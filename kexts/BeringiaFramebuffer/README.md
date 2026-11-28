@@ -65,8 +65,17 @@ Run `20261128-121723`: `agdc 0x100000127 /BeringiaGPUControl` in the GPU record,
 `Unable to acquire map`** - the map exists. The display is still offline: the next step is the IOAccelerator and its
 display pipe (`accel 0` in the record).
 
-Next (W2 checklist steps 7-13): the log shows `agdc 0` and `accel 0`, and IOPresentment still says `Unable to acquire
-map`. The GPU record needs an AppleGraphicsDeviceControl (with the capability array naming our framebuffer) and an
-IOAccelerator with a display pipe; then CoreDisplay builds a real (non-virtual) display and SkyLight scans out.
-The next step is a decision between an ACPI host bridge the loader describes (so Apple's own `AppleACPIPCI` enumerates
-the device and owns that state) and a further look at what the configurator needs from a synthetic one.
+## The accelerator (BeringiaAccelerator; `beringia_pci=1`, switch off with `beringia_accel=0`)
+
+`BeringiaAccelerator.cpp` is a display-only `IOGraphicsAccelerator2` with a display machine and one display pipe
+(`IOGraphicsAccelerator2.h` and `BeringiaIOAF2Aux.h` are reconstructions from the KDK binary). With it, CoreDisplay
+builds a real display on the pipe (gate 13, run `20261128-141144`; kernel clean, pipe active) and then WindowServer
+asserts `Failed to create MetalDevice`: a display with a pipe needs a Metal device for the accelerator, and there is no
+Metal driver yet. The plan (v5, phase P1B) is a CPU Metal plugin named by this service, as xnulinux does. Pipe
+transactions so far carry no plane-0 surface, so `submitTransaction()` has not presented a frame yet. The history
+and the corrections to earlier claims: [docs/audit/2026-11-28-p1-accelerator-audit.md](../../docs/audit/2026-11-28-p1-accelerator-audit.md).
+
+`beringia_accel=0` keeps the PCI device, the AGDC service and the framebuffer but creates no accelerator. CoreDisplay
+then takes its VRAM-mapped display path, the one Apple's own `AppleBochVGAFB` uses: it chooses the IOPresentment/pipe
+path only for framebuffer class names containing Intel, AMD, NVDA or AppleParavirt
+(local notes, `$BERINGIA_WORK/analysis/q1-bochs/notes.md`).

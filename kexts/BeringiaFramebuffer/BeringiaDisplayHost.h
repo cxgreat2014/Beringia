@@ -14,6 +14,8 @@
 #include "BeringiaPCI.h"
 #include "BeringiaGPUControl.h"
 
+class BeringiaAccelerator;
+
 class BeringiaDisplayHost : public IOService
 {
 	OSDeclareDefaultStructors(BeringiaDisplayHost)
@@ -21,6 +23,7 @@ class BeringiaDisplayHost : public IOService
 	BeringiaPCIBridge *fPCIBridge;
 	BeringiaPCIDevice *fPCI;
 	BeringiaGPUControl *fGPUControl;
+	BeringiaAccelerator *fAccel;
 
 public:
 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;

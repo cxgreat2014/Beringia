@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$BERINGIA_BUILD/kexts/BeringiaFramebuffer
 bundle=$out/BeringiaFramebuffer.kext
 exe=$bundle/Contents/MacOS/BeringiaFramebuffer
-srcs=(BeringiaFramebuffer BeringiaPCI BeringiaGPUControl BeringiaDisplayHost)
+srcs=(BeringiaFramebuffer BeringiaPCI BeringiaGPUControl BeringiaDisplayHost BeringiaAccelerator)
 objs=()
 cxx=$BERINGIA_TOOLCHAIN/binx86/target-clang++
 ld=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-ld
@@ -34,7 +34,7 @@ for src in "${srcs[@]}"; do
 		-DCURRENT_MACHINE_CONFIG_LC=none \
 		-I"$BERINGIA_ROOT/xnu/include" -isystem "$kheaders" -isystem "$BERINGIA_SDK/usr/include" \
 		-Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers \
-		-Wno-deprecated-declarations
+		-Wno-deprecated-declarations -Wno-inconsistent-missing-override
 	objs+=("$out/$src.o")
 done
 

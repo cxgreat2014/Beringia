@@ -54,6 +54,8 @@ class BeringiaFramebuffer : public IOFramebuffer
 {
 	OSDeclareDefaultStructors(BeringiaFramebuffer);
 
+	friend bool beringia_framebuffer_info(IOService *, BeringiaFramebufferInfo *);
+
 	IODeviceMemory *fVRAM;     /* the provider's range 0: the whole reserved framebuffer region */
 	UInt32 fWidth, fHeight, fStride;
 	UInt32 fVBlank;
@@ -654,6 +656,21 @@ BeringiaFramebuffer::setInterruptState(void *interruptRef, UInt32 state)
 		return IOFramebuffer::setInterruptState(interruptRef, state);
 	}
 	return kIOReturnSuccess;        /* raised at most once anyway */
+}
+
+bool
+beringia_framebuffer_info(IOService *framebuffer, BeringiaFramebufferInfo *info)
+{
+	BeringiaFramebuffer *fb = OSDynamicCast(BeringiaFramebuffer, framebuffer);
+
+	if (!fb || !info || !fb->fVRAM) {
+		return false;
+	}
+	info->vram = fb->fVRAM;
+	info->width = fb->fWidth;
+	info->height = fb->fHeight;
+	info->stride = fb->fStride;
+	return true;
 }
 
 /* BeringiaDisplayHost's way in: a new, initialised instance under the virtual PCI device. */
