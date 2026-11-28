@@ -12,10 +12,21 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 | M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (boot path done: legacy prelinked kernel + security stack, 14-min clean root-device wait; standalone BeringiaCPU not done) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system's launchd and ~130 daemons run from BeringiaDisk; no console input, so no shell yet) |
 | M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | ⬜ |
-| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | 🔨 (boot framebuffer + `BeringiaFramebuffer`; WindowServer runs, CoreDisplay accepts the mode and draws its cursor, screenshots through `/dev/beringia-fb`; the software compositor does not present yet, no input) |
+| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | 🔨 (boot framebuffer + `BeringiaFramebuffer`; WindowServer composites app windows into the framebuffer (run `20261129-000838`, `beringia_pci=1 beringia_accel=0`); screenshots through `/dev/beringia-fb`; no input yet; Language Chooser's own windows are black) |
 | M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | ⬜ |
 
 ## Now
+
+- 2026-11-29: **the first app window on screen.** A probe app (`tools/macos/redwindow.m`), run as a LaunchAgent in the
+  loginwindow session, opens a red/green window and it appears in the host's screenshot, composited by WindowServer
+  into the framebuffer through CoreDisplay's VRAM-mapped path (`beringia_pci=1 beringia_accel=0`, no Metal, run
+  `20261129-000838`; the boot-progress screen with the wait cursor at 70 s, the window at 100 s). The earlier reading
+  that "the software compositor does not present" was wrong: WindowServer presents, and Language Chooser's two
+  full-screen windows are simply black (no chooser panel yet). CoreDisplay takes the IOPresentment/display-pipe path
+  only for framebuffer class names containing Intel, AMD, NVDA or AppleParavirt; a pipe display additionally needs a
+  Metal device, which the accelerator work (`beringia_accel=1`, the default with `beringia_pci=1`) still lacks. Probes
+  that run inside macOS are built on Linux (`tools/macos/`, clang + the SDK + `ld64.lld`) and installed per run
+  (`tools/disk/probe-daemon.py`, `tools/disk/tcc-grant.py`, `tools/debug/run-files.sh`).
 
 - 2026-11-28: WindowServer runs and draws. Its own unified log (now readable on Linux) said `IOHIDSystem not found`;
   user-space backtraces in the thread dump then showed each next wait (GPU wrangler, IOSurface, Bluetooth, FSKit's
