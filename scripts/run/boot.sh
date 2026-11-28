@@ -124,6 +124,9 @@ fi
 dmesg -n 7
 
 dmesg -C
+# A marker in the kernel log: the host-side console log the watchdog mirrors into runs/<id>/console.log holds the
+# whole VM's history, and experiment.sh cuts this run's part out of it from here (console-run.log).
+echo "beringia: run $run_id begins" > /dev/kmsg
 [ -z "${BERINGIA_TRACE:-}" ] || : > "$BERINGIA_TRACE"
 
 # Arm the watchdog just before the risky part (scripts/run/wsl-watchdog.ps1 reads this; stop.sh removes it). At the

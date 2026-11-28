@@ -40,6 +40,11 @@ while [ $# -gt 0 ]; do
 done
 : "${BERINGIA_GOLDEN:?set BERINGIA_GOLDEN (local.env)}"
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the evidence goes there}"
+# One experiment at a time, from the disk copy on: boot.sh's lock covers only the module load, so two experiments
+# started close together both made (and patched) a 30 GB copy before the second was refused (2026-11-28).
+mkdir -p /run/beringia
+exec 8>/run/beringia/experiment.lock
+flock -n 8 || die "another experiment.sh is running (/run/beringia/experiment.lock)"
 grep -q -E '^beringia_(xnu|host) ' /proc/modules && die "a run is still active: end it with scripts/run/stop.sh"
 root=$BERINGIA_ROOT
 cache=${BERINGIA_DYLD_CACHE:-$BERINGIA_ASSETS/final-root/System/Library/dyld/dyld_shared_cache_x86_64h}
@@ -103,6 +108,16 @@ if [ "$keep" = 1 ]; then
 fi
 panicked || sleep "$settle"
 "$root/scripts/run/stop.sh" > /dev/null
+# The host-side console log (.wslconfig wsl2.debugConsoleLogFile; the watchdog mirrors it into the run directory as
+# console.log every few seconds) is the whole VM's console since it booted. Keep this run's part, read from the live
+# file so the mirror's last interval is not lost.
+console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
+[ -f "$console" ] || console=$run_dir/console.log
+if [ -f "$console" ]; then
+	LC_ALL=C awk -v m="beringia: run $run_id begins" 'index($0, m) { on = 1 } on' "$console" > "$run_dir/console-run.log" ||
+		log "warning: reading $console failed"
+	[ -s "$run_dir/console-run.log" ] || log "warning: no 'run $run_id begins' marker in $console; console-run.log is empty"
+fi
 apfs_loaded || log "no apfs module: the harvest will fail"
 "$root/tools/debug/harvest.sh" "$copy" "$run_dir/macos-logs" > /dev/null 2>&1 || log "harvest failed"
 python3 -I "$root/tools/debug/run-summary.py" "$run_dir" "${greps[@]}"
