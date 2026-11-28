@@ -8,6 +8,7 @@
 #include <pexpert/pexpert.h>
 #include "BeringiaDisplayHost.h"
 #include "BeringiaFramebufferFactory.h"
+#include "BeringiaAccelerator.h"
 
 OSDefineMetaClassAndStructors(BeringiaDisplayHost, IOService);
 
@@ -82,6 +83,42 @@ BeringiaDisplayHost::start(IOService *provider)
 	fb->registerService();
 	fb->release();                  /* the provider's child link holds it now */
 	fGPUControl->setFramebuffer(fb);
+
+	/*
+	 * The accelerator is what makes CoreDisplay build a real DisplayPipe. It attaches to the same PCI device and is
+	 * started only after the framebuffer is published (the display machine enumerates the framebuffer children). A
+	 * failure here leaves the boot framebuffer working; only the display stays offline.
+	 */
+	/* beringia_accel=0 keeps the PCI device and the framebuffer but no accelerator: CoreDisplay then takes its
+	 * VRAM-mapped display path (no display pipe, so no Metal device is required); default 1 */
+	uint32_t accel = 1;
+	BeringiaFramebufferInfo info;
+	if (PE_parse_boot_argn("beringia_accel", &accel, sizeof(accel)) && !accel) {
+		IOLog("BeringiaDisplayHost: no accelerator (beringia_accel=0)\n");
+	} else if (beringia_framebuffer_info(fb, &info)) {
+		fAccel = new BeringiaAccelerator;
+		if (fAccel && fAccel->init(NULL)) {
+			fAccel->setScanoutMemory(info.vram, info.width, info.height, info.stride);
+			bool attached = fAccel->IOService::attach(fPCI);
+			if (attached && fAccel->start(fPCI)) {
+				fAccel->registerService(0);
+				if (!fAccel->startDisplayMachine(fPCI)) {
+					IOLog("BeringiaDisplayHost: the display machine did not start\n");
+				}
+			} else {
+				IOLog("BeringiaDisplayHost: the accelerator did not start\n");
+				if (attached) {
+					fAccel->detach(fPCI);   /* drop the registry link attach() took */
+				}
+				OSSafeReleaseNULL(fAccel);
+			}
+		} else {
+			IOLog("BeringiaDisplayHost: the accelerator did not initialize\n");
+			OSSafeReleaseNULL(fAccel);
+		}
+	} else {
+		IOLog("BeringiaDisplayHost: no framebuffer info for the accelerator\n");
+	}
 	IOLog("BeringiaDisplayHost: hosted under virtual PCI %04x:%04x\n", BERINGIA_PCI_VENDOR, BERINGIA_PCI_DEVICE);
 	return true;
 }
@@ -89,7 +126,8 @@ BeringiaDisplayHost::start(IOService *provider)
 void
 BeringiaDisplayHost::free(void)
 {
-	OSSafeReleaseNULL(fGPUControl);     /* before the device it hangs from */
+	OSSafeReleaseNULL(fAccel);          /* before the device it hangs from */
+	OSSafeReleaseNULL(fGPUControl);
 	OSSafeReleaseNULL(fPCI);
 	OSSafeReleaseNULL(fPCIBridge);
 	IOService::free();

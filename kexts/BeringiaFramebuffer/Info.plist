@@ -51,11 +51,17 @@
 		<string>2.9</string>
 		<key>com.apple.AppleGraphicsDeviceControl</key>
 		<string>1.0</string>
+		<key>com.apple.iokit.IOAcceleratorFamily2</key>
+		<string>486</string>
+		<key>com.apple.iokit.IOSurface</key>
+		<string>392.5</string>
 		<key>com.apple.kpi.iokit</key>
 		<string>18.0.0</string>
 		<key>com.apple.kpi.libkern</key>
 		<string>18.0.0</string>
 		<key>com.apple.kpi.mach</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.private</key>
 		<string>18.0.0</string>
 		<key>com.apple.kpi.unsupported</key>
 		<string>18.0.0</string>

@@ -185,9 +185,9 @@ public:
 	/* 0x850 */ virtual void init(IOGraphicsAccelerator2 *accelerator);
 	/* 0x858 */ virtual bool start(IOPCIDevice *provider);
 	/* 0x860 */ virtual void stop(void);
-	/* 0x868 */ virtual void displayModeWillChange(void) = 0;      /* pure in base */
-	/* 0x870 */ virtual void displayModeDidChange(void) = 0;       /* pure in base */
-	/* 0x878 */ virtual void initFramebufferResource(unsigned int index, unsigned int count,
+	/* 0x868 */ virtual bool displayModeWillChange(void) = 0;      /* pure in base; al = ok */
+	/* 0x870 */ virtual bool displayModeDidChange(void) = 0;       /* pure in base; al = ok */
+	/* 0x878 */ virtual IOAccelMemoryMap *initFramebufferResource(unsigned int index, unsigned int count,
 	                                                 IOFramebuffer *fb, IOAccelResource2 *resource);
 	/* 0x880 */ virtual void destroyFramebufferResource(unsigned int index, unsigned int count,
 	                                                    IOFramebuffer *fb, IOAccelResource2 *resource);
@@ -203,7 +203,18 @@ public:
 	/* 0x8c8 */ virtual void display_mode_will_change(unsigned int index);
 	/* 0x8d0 */ virtual void display_mode_did_change(unsigned int index);
 	/* 0x8d8 */ virtual void found_framebuffer(IOFramebuffer *fb);
+	/* non-virtual accessors used by Beringia for its log lines and to activate
+	 * the pipe once directly (both exported by IOAF2) */
+	unsigned int getFramebufferCount(void) const;
+	IOAccelDisplayPipe *getDisplayPipe(unsigned int index) const;
+private:
+	/* Beringia: opaque tail padding.  The real IOAccelDisplayMachine instance is
+	 * 0x178 bytes (from its MetaClass ctor immediate), with its first field at
+	 * sizeof(IOService)=0x88; subclasses must place their ivars after 0x178. */
+	UInt8 _beringiaReserved[0x178 - sizeof(IOService)];
 };
+static_assert(sizeof(IOAccelDisplayMachine) == 0x178, "IOAccelDisplayMachine size");
+
 
 /* ==================================================================================
  * IOAccelDisplayPipe : IOService
@@ -218,7 +229,7 @@ public:
 	/* 0x850 */ virtual bool init(IOGraphicsAccelerator2 *accelerator,
 	                              IOAccelDisplayMachine *machine,
 	                              IOFramebuffer *framebuffer, unsigned int index);
-	/* 0x858 */ virtual void initFramebufferResource(unsigned int index, IOAccelResource2 *resource);
+	/* 0x858 */ virtual IOAccelMemoryMap *initFramebufferResource(unsigned int index, IOAccelResource2 *resource);
 	/* 0x860 */ virtual void destroyFramebufferResource(unsigned int index, IOAccelResource2 *resource);
 	/* 0x868 */ virtual void displayModeWillChange(void);
 	/* 0x870 */ virtual void displayModeDidChange(void);
@@ -230,7 +241,7 @@ public:
 	/* 0x8a0 */ virtual bool validateTransaction(IOAccelDisplayPipeTransaction2 *txn);
 	/* 0x8a8 */ virtual void performTransaction(IOAccelDisplayPipeTransaction2 *txn);
 	/* 0x8b0 */ virtual bool isTransactionComplete(IOAccelDisplayPipeTransaction2 *txn);
-	/* 0x8b8 */ virtual void submitTransaction(IOAccelDisplayPipeTransaction2 *txn);
+	/* 0x8b8 */ virtual IOReturn submitTransaction(IOAccelDisplayPipeTransaction2 *txn);
 	/* 0x8c0 */ virtual void getDisplayModePipeScalerSetup(IOAccelDisplayPipeScaler *scaler);
 	/* 0x8c8 */ virtual IOWorkLoop *createWorkLoop(void);
 	/* 0x8d0 */ virtual OSObject *copyCapabilities(void);
@@ -259,7 +270,14 @@ public:
 	/* 0x978 */ virtual void framebuffer_will_power_off(void);
 	/* 0x980 */ virtual void framebuffer_did_power_on(void);
 	/* 0x988 */ virtual void framebuffer_terminated(void);
+	bool isActive(void) const;
+private:
+	/* Beringia: opaque tail padding to the real 0x318-byte IOAccelDisplayPipe
+	 * instance (MetaClass ctor immediate); subclasses place ivars after it. */
+	UInt8 _beringiaReserved[0x318 - sizeof(IOService)];
 };
+static_assert(sizeof(IOAccelDisplayPipe) == 0x318, "IOAccelDisplayPipe size");
+
 
 /* ==================================================================================
  * IOGraphicsAccelerator2 : IOAccelerator
@@ -391,6 +409,13 @@ public:
 	/* 0xad8 */ virtual void describeDriverAllocations(IOAccelAllocationInfo *info);
 	/* 0xae0 */ virtual IOAccelCommandQueue *newCommandQueue(void);
 	/* 0xae8 */ virtual void ktraceStateChanged(void);
+private:
+	/* Beringia: opaque tail padding to the real 0xdd8-byte IOGraphicsAccelerator2
+	 * instance (MetaClass ctor immediate).  The base writes config at 0xc88..0xcf0
+	 * and its own ivars through 0xdd8; subclasses place ivars after it. */
+	UInt8 _beringiaReserved[0xdd8 - sizeof(IOAccelerator)];
 };
+static_assert(sizeof(IOGraphicsAccelerator2) == 0xdd8, "IOGraphicsAccelerator2 size");
+
 
 #endif /* _BERINGIA_IO_GRAPHICS_ACCELERATOR2_H */
