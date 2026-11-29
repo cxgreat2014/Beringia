@@ -12,10 +12,16 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 | M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (boot path done: legacy prelinked kernel + security stack, 14-min clean root-device wait; standalone BeringiaCPU not done) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system's launchd and ~130 daemons run from BeringiaDisk; no console input, so no shell yet) |
 | M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | ⬜ |
-| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | 🔨 (boot framebuffer + `BeringiaFramebuffer`; WindowServer composites app windows into the framebuffer (run `20261129-000838`, `beringia_pci=1 beringia_accel=0`); screenshots through `/dev/beringia-fb`; no input yet; Language Chooser's own windows are black) |
+| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | 🔨 (boot framebuffer + `BeringiaFramebuffer`; WindowServer composites app windows into the framebuffer (run `20261129-000838`, `beringia_pci=1 beringia_accel=0`); screenshots through `/dev/beringia-fb`; keyboard and pointer input from Linux (run `20261129-133424`); Language Chooser's own windows are black; no live viewer yet) |
 | M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | ⬜ |
 
 ## Now
+
+- 2026-11-29: **keyboard and pointer.** `kexts/BeringiaInput` is a synthetic HID keyboard + absolute pointer; Linux
+  writes records to `/dev/beringia-input` (`host/input.c`, `tools/input/inject.py`) and the kext takes them with host
+  call 36. The cursor follows injected moves (run `20261129-132938`), and a probe app with a text field receives a
+  click and the typed text "Beringia 26" with the menu bar drawn (run `20261129-133424`, `tools/macos/inputprobe.m`).
+  `experiment.sh --do SECS:COMMAND` drives input during a run.
 
 - 2026-11-29: **the first app window on screen.** A probe app (`tools/macos/redwindow.m`), run as a LaunchAgent in the
   loginwindow session, opens a red/green window and it appears in the host's screenshot, composited by WindowServer

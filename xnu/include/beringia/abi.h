@@ -21,6 +21,9 @@
 #define BERINGIA_ABI_H
 
 #define BERINGIA_ABI_VERSION    4       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP */
+/* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
+ * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ) does not change it: an older loader answers -ENOSYS and the
+ * kext carries on without that service. */
 #define BERINGIA_KERNEL_BASE    0xffffff8000000000ULL   /* x86_64 XNU KERNEL_BASE: image PA = VA - this */
 #define BERINGIA_MAX_CPUS       64
 
@@ -49,6 +52,7 @@ enum beringia_call {
 	BERINGIA_CALL_RANDOM        = 33,   /* a1 = PA, a2 = length (<= 4096, within one page): host CSPRNG bytes */
 	BERINGIA_CALL_BLOCK_RW      = 34,   /* a1 = PA of struct beringia_block_req, a2 = 0; result is in the request */
 	BERINGIA_CALL_BLOCK_INFO    = 35,   /* a1 = PA of struct beringia_block_info, a2 = 0; host fills the structure */
+	BERINGIA_CALL_INPUT_READ    = 36,   /* a1 = PA of struct beringia_input_req, a2 = 0: take queued input records */
 };
 
 /* Bits of the per-CPU pending word (set by the host or another CPU, taken by XNU in its interrupt context). */
@@ -128,6 +132,32 @@ struct beringia_block_info {
 	unsigned long long size;            /* bytes; 0 when the unit does not exist */
 	unsigned int read_only;
 	unsigned int pad;
+};
+
+/* BERINGIA_CALL_INPUT_READ: keyboard and pointer records the host queued (Linux user space writes them to
+ * /dev/beringia-input), oldest first. The kext (kexts/BeringiaInput) polls; the host copies at most max records into
+ * ev[], sets count and the cumulative number it dropped on overflow, and returns 0. */
+#define BERINGIA_INPUT_MAX_BATCH    16
+#define BERINGIA_INPUT_KEY          1       /* code = HID usage, Keyboard/Keypad page 0x07; down = 1 press, 0 release */
+#define BERINGIA_INPUT_POINTER      2       /* x, y absolute 0..32767 (< 0: keep); buttons = bit mask or KEEP */
+#define BERINGIA_INPUT_KEEP         0xffffffffu
+
+struct beringia_input_event {
+	unsigned int type;                  /* BERINGIA_INPUT_KEY or _POINTER */
+	unsigned int code;
+	int x;
+	int y;
+	unsigned int buttons;
+	unsigned int down;
+	unsigned long long timestamp;       /* host monotonic ns, 0 if unknown */
+};
+
+struct beringia_input_req {
+	unsigned int max;                   /* in: capacity of ev[], at most BERINGIA_INPUT_MAX_BATCH */
+	unsigned int count;                 /* out: records written */
+	unsigned int dropped;               /* out: records the host dropped so far (its ring was full) */
+	unsigned int pad;
+	struct beringia_input_event ev[BERINGIA_INPUT_MAX_BATCH];
 };
 
 #endif /* BERINGIA_ABI_H */

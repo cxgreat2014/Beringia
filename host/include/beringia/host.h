@@ -105,4 +105,24 @@ void bh_wallclock(bh_u64 *sec, bh_u64 *nsec);
 int bh_fb_publish(bh_u64 pa, bh_u64 size, unsigned int width, unsigned int height, unsigned int stride);
 void bh_fb_unpublish(void);
 
+/* ---- input for the foreign kernel ---- */
+
+/* One keyboard or pointer record as Linux user space writes it to /dev/beringia-input (32 bytes; the loader checks at
+ * build time that the hosted ABI's struct beringia_input_event has the same layout). type 1: key, code = HID usage
+ * (page 0x07), down = 1/0. type 2: pointer, x/y absolute 0..32767 or < 0 to keep, buttons = mask or 0xffffffff to
+ * keep. */
+struct bh_input_event {
+	unsigned int type;
+	unsigned int code;
+	int x;
+	int y;
+	unsigned int buttons;
+	unsigned int down;
+	bh_u64 timestamp;
+};
+
+/* Take up to max queued records, oldest first, into out; returns how many. *dropped is the cumulative number of
+ * records lost to a full ring. Any context (a spinlock, never sleeps). The device exists while the module is loaded. */
+unsigned int bh_input_read(struct bh_input_event *out, unsigned int max, unsigned int *dropped);
+
 #endif /* BERINGIA_HOST_H */

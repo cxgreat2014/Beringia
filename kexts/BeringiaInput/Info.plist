@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: APSL-2.0 -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleExecutable</key>
+	<string>BeringiaInput</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.beringia.input</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Beringia synthetic input</string>
+	<key>CFBundlePackageType</key>
+	<string>KEXT</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1.0.0</string>
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>BeringiaHIDDevice</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.beringia.input</string>
+			<key>IOClass</key>
+			<string>BeringiaHIDDevice</string>
+			<key>IOResourceMatch</key>
+			<string>IOBSD</string>
+			<key>IOProviderClass</key>
+			<string>IOResources</string>
+			<key>IOProbeScore</key>
+			<integer>1000</integer>
+		</dict>
+	</dict>
+	<key>OSBundleCompatibleVersion</key>
+	<string>1.0.0</string>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.iokit.IOHIDFamily</key>
+		<string>1.0.0b1</string>
+		<key>com.apple.kpi.bsd</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.iokit</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.libkern</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.mach</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.private</key>
+		<string>18.0.0</string>
+		<key>com.apple.kpi.unsupported</key>
+		<string>18.0.0</string>
+	</dict>
+	<key>OSBundleRequired</key>
+	<string>Root</string>
+</dict>
+</plist>

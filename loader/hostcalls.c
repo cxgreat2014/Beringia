@@ -57,6 +57,23 @@ static long ldr_block_result(struct beringia_block_req *shared, long long result
 	return 0;
 }
 
+/* BERINGIA_CALL_INPUT_READ: queued keyboard/pointer records into the kext's request page */
+static_assert(sizeof(struct beringia_input_event) == sizeof(struct bh_input_event), "input record layout");
+static_assert(offsetof(struct beringia_input_event, timestamp) == offsetof(struct bh_input_event, timestamp),
+	      "input record layout");
+
+static long ldr_input_read(unsigned long a1)
+{
+	struct beringia_input_req *req = bh_phys(a1, sizeof(*req));
+	unsigned int max;
+
+	if (!req)
+		return -EFAULT;
+	max = min_t(unsigned int, READ_ONCE(req->max), BERINGIA_INPUT_MAX_BATCH);
+	req->count = bh_input_read((struct bh_input_event *)req->ev, max, &req->dropped);
+	return 0;
+}
+
 static long ldr_block_rw(unsigned long a1)
 {
 	struct beringia_block_req *shared = bh_phys(a1, sizeof(*shared));
@@ -233,6 +250,8 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 		return ldr_block_info(a1);
 	case BERINGIA_CALL_BLOCK_RW:
 		return ldr_block_rw(a1);
+	case BERINGIA_CALL_INPUT_READ:
+		return ldr_input_read(a1);
 	case BH_HC_TRAP:
 		bh_logf("xnu: exception %lu at %#lx before XNU had its own IDT", a1, a2);
 		return BH_ABORT;
