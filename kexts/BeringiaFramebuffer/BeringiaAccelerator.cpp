@@ -192,7 +192,7 @@ BeringiaDisplayPipe::displayModeDidChange(void)
 	 * only sets the per-pipe active byte at +0x298 (the field the base sets, KDK
 	 * 25A349), which transaction_end checks; the pixels are copied to the scanout
 	 * memory by submitTransaction().  It is a bring-up stand-in, not equivalent to
-	 * the base.  Known consequences, to fix with the Metal work (plan v5, P1B), before presents
+	 * the base.  Known consequences, to fix with the CPU Metal plugin work, before presents
 	 * are relied on: (1) the base's VBL interrupt is never registered, and queued
 	 * transactions are retired from the VBL path, so once four are queued the next
 	 * present waits with no timeout; (2) the base sees the pipe active on the next

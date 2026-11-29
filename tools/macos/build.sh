@@ -13,7 +13,7 @@ mkdir -p "$out"
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 ld=${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}
 names=("$@")
-[ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do [ -e "$f" ] && names+=("$(basename "${f%.*}")"); done
+[ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do [ -e "$f" ] && names+=("$(basename "${f%.*}")") || true; done
 for n in "${names[@]}"; do
 	if [ -f "$here/$n.m" ]; then
 		srcf=$here/$n.m; extra=(-fobjc-arc -framework AppKit -framework Foundation)
