@@ -12,12 +12,13 @@ directory (`$BERINGIA_WIN_DIR/runs/<id>/`, see [debugging.md](debugging.md)) tha
 (the virtual PCI GPU without the accelerator), a probe app's window appears in the host screenshot (run
 `20261129-000838`, `tools/macos/redwindow.m` as a loginwindow-session LaunchAgent), and so do the boot-progress screen
 and the wait cursor before Language Chooser takes the screen. WindowServer reports one online, active 1280x800 display
-and Language Chooser's two full-screen windows (layers -1 and -2), which are black; its chooser panel never appears.
+and Language Chooser's two full-screen windows (layers -1 and -2), which are black; its chooser panel never appears
+(`tools/macos/cgprobe.c`, runs `20261128-234915` and `20261129-000123`).
 The analysis below that blamed the compositor (IOPresentment's "Unable to acquire map", "a bare IOFramebuffer
 never receives pixels") is superseded: CoreDisplay uses its VRAM-mapped path for a framebuffer whose class name is not
 Intel/AMD/NVDA/AppleParavirt, and "Setting offline display 0x00000000" appears on every boot. Next: why Language
-Chooser shows no panel, then input (plan v5, P2). The accelerator path (`beringia_accel=1`) builds a display pipe and
-then needs a Metal device (plan v5, P1B); details in [audit/2026-11-28-p1-accelerator-audit.md](audit/2026-11-28-p1-accelerator-audit.md).
+Chooser shows no panel, then input. The accelerator path (`beringia_accel=1`) builds a display pipe and
+then needs a Metal device (next: a CPU Metal plugin, as xnulinux has); details in [audit/2026-11-28-p1-accelerator-audit.md](audit/2026-11-28-p1-accelerator-audit.md).
 
 The state of 2026-11-28, kept for the record:
 
