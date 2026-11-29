@@ -4,8 +4,9 @@
  *
  * write(2) takes whole 32-byte struct bh_input_event records (tools/input/inject.py, a viewer); the foreign kernel's
  * input kext takes them in order with a host call (bh_input_read, through the loader). Ring of 256 records under one
- * spinlock. When it is full, a new absolute pointer move replaces the oldest queued move (moves are absolute, only the
- * newest matters); otherwise the oldest record is dropped and counted. Key and button transitions are never merged.
+ * spinlock. A pointer move that follows another queued move replaces it (moves are absolute: only the newest matters,
+ * and the order of everything else is kept); when the ring is full otherwise, the oldest record is dropped and counted.
+ * Key and button transitions are never merged.
  * /sys/class/misc/beringia-input/stats: "queued N dropped N coalesced N".
  *
  * Adapted from the P2 input design (2026-11-28); the kext side is kexts/BeringiaInput.
@@ -35,21 +36,18 @@ static bool is_move(const struct bh_input_event *e)
 static void input_push(const struct bh_input_event *event)
 {
 	unsigned long flags;
-	unsigned int i;
 
 	spin_lock_irqsave(&input_lock, flags);
-	if (input_head - input_tail >= INPUT_RING) {
-		if (is_move(event)) {
-			for (i = input_tail; i != input_head; i++) {
-				struct bh_input_event *slot = &input_ring[i % INPUT_RING];
+	if (is_move(event) && input_head != input_tail) {
+		struct bh_input_event *last = &input_ring[(input_head - 1) % INPUT_RING];
 
-				if (is_move(slot)) {
-					*slot = *event;
-					input_coalesced++;
-					goto out;
-				}
-			}
+		if (is_move(last)) {
+			*last = *event;
+			input_coalesced++;
+			goto out;
 		}
+	}
+	if (input_head - input_tail >= INPUT_RING) {
 		input_tail++;
 		input_dropped++;
 	}
@@ -70,7 +68,7 @@ static ssize_t input_write(struct file *file, const char __user *buf, size_t len
 		if (copy_from_user(&event, buf + done, sizeof(event)))
 			return done ? (ssize_t)done : -EFAULT;
 		if ((event.type != INPUT_KEY && event.type != INPUT_POINTER) ||
-		    (event.type == INPUT_KEY && event.code > 0xe7))
+		    (event.type == INPUT_KEY && (event.code > 0xe7 || (event.code > 0x65 && event.code < 0xe0))))
 			return done ? (ssize_t)done : -EINVAL;
 		if (!event.timestamp)
 			event.timestamp = ktime_get_ns();

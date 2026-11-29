@@ -243,6 +243,6 @@ if __name__ == "__main__":
     except KeyError as exc:
         raise SystemExit("inject.py: no key named %s" % exc)
     except FileNotFoundError:
-        raise SystemExit("inject.py: no input device; load beringia_host.ko with input=1")
+        raise SystemExit("inject.py: no input device; /dev/beringia-input exists while beringia_host.ko is loaded")
     except PermissionError:
         raise SystemExit("inject.py: permission denied; run with access to /dev/beringia-input")

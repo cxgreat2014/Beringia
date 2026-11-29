@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The KDK kexts of the full-system prelinked kernel (M5), in link order: bundle paths relative to
-# $BERINGIA_KDK_EXTENSIONS, one per line; '#' lines are comments. scripts/kc/build.sh appends nothing by itself: add
-# BeringiaDisk and BeringiaSMC after these (docs/research/m5-userspace-bringup.md, "Reproduce the full-system boot").
+# $BERINGIA_KDK_EXTENSIONS, one per line; '#' lines are comments. scripts/kc/build.sh appends nothing by itself;
+# scripts/kc/build-full.sh builds the KC from these plus Beringia's kexts (BeringiaDisk, BeringiaSMC,
+# BeringiaFramebuffer, BeringiaInput).
 #
 # Why some of them are here:
 #   AppleSMC + Dont Steal Mac OS X     DSMOS (decrypts protected binaries); BeringiaSMC answers its SMC keys
