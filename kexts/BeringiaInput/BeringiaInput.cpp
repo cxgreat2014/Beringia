@@ -216,11 +216,13 @@ BeringiaHIDDevice::drain(void)
 	fReq->count = 0;
 	result = hostCall(fHostCall, BERINGIA_CALL_INPUT_READ, fReqPA, 0);
 	if (result != 0) {
+		/* a loader without the call (-ENOSYS) or a bad request page: stop polling (one log line, not 125/s);
+		 * the device stays, idle */
 		if (!fNoHostCallLogged) {
 			fNoHostCallLogged = true;
-			IOLog("BeringiaHIDDevice: input host call failed (%ld); injection off\n",
-			    result);
+			IOLog("BeringiaHIDDevice: input host call failed (%ld); input from the host is off\n", result);
 		}
+		fStopping = true;
 		return;
 	}
 	if (fReq->count > BERINGIA_INPUT_MAX_BATCH)

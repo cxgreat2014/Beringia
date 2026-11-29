@@ -92,7 +92,12 @@ while IFS=$'\t' read -r t _ what; do
 	if [ "$what" = shot ]; then
 		python3 -I "$root/tools/debug/fbshot.py" "$run_dir/fb-${t}s.png" > /dev/null || log "screenshot at ${t}s failed"
 	else
-		{ echo "== ${t}s: $what"; (cd "$root" && bash -c "$what") 2>&1; echo "== exit $?"; } >> "$run_dir/actions.log"
+		# A failing action must not end this script (set -e) with XNU still running, and an action must not read
+		# the timeline from stdin.
+		rc=0
+		{ echo "== ${t}s: $what"; (cd "$root" && bash -c "$what") < /dev/null 2>&1 || rc=$?; echo "== exit $rc"; } \
+			>> "$run_dir/actions.log"
+		[ "$rc" = 0 ] || log "action at ${t}s exited $rc (actions.log)"
 	fi
 done <<< "$timeline"
 if panicked; then
