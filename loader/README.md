@@ -1,11 +1,11 @@
 # loader/ — beringia_xnu.ko (APSL-2.0)
 
-Loads XNU and runs it on the host. Planned layout (M2):
+Loads XNU and runs it on the host through `beringia_host.ko`'s interface (`host/include/beringia/host.h`).
 
 | File | What |
 |---|---|
-| `main.c` | Module init/exit, parameters (`kernel=`, `cpus=`, `boot_args=`) |
-| `macho.c` | Mach-O parsing, segment placement at `PA = VA - KERNEL_BASE + slide`, local relocations |
-| `bootargs.c` | `boot_args` v2, EFI memory map, flattened device tree |
-| `pagetables.c` | Boot page tables for `vstart` |
-| `hostcalls.c` | Dispatch of `enum beringia_call` to host services |
+| `main.c` | Module init/exit and parameters (`kernel=`, `boot_args=`, `disk=`, `ramdisk=`, `fb=`, `osk=`, `linux_cpu=`; at run time `dump`, `shutdown`, `state`), the run's lifecycle |
+| `macho.c` | Mach-O and prelinked-kernel parsing, segment placement at `PA = VA - KERNEL_BASE + slide`, local relocations |
+| `boot.c` | `boot_args` v2, the EFI memory map, the flattened device tree (platform UUID, `/display`), boot page tables for `vstart` |
+| `hostcalls.c` | Dispatch of `enum beringia_call` (`xnu/include/beringia/abi.h`) to host services: console, timers, idle, IPIs, wall clock, random, the disk, input, network |
+| `loader.h`, `xnu_boot.h` | Internal declarations; the XNU boot structures the loader builds |

@@ -5,7 +5,7 @@
 CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令模拟。验证用的是 x86_64 macOS 26.0（25A353）系统盘。
 
 项目**公开开发**（build in public）。进度见 [ROADMAP.md](../../ROADMAP.md)，设计见 [architecture.md](../architecture.md)，
-工作分解见 [plan.md](../plan.md)。
+计划见 [plan.md](../plan.md)。
 
 ## 方案要点
 
@@ -15,22 +15,33 @@ CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令
 | CPU 状态 | XNU 运行时使用**自己的** CR3、GDT、IDT、TSS、GS、syscall MSR、XSAVE 状态；回到 Linux 时整套切回 | [0002](../adr/0002-full-world-switch.md)：段选择子冲突，XNU 原生机器层不用改 |
 | 宿主中断 | 硬件中断进入 XNU 的 IDT 后立即切回 Linux，用 `int $vector` 交给 Linux 原处理程序（由它 EOI）；XNU 的时钟和 IPI 由宿主投递 | [0003](../adr/0003-interrupt-forwarding.md) |
 | 地址空间 | PML4[511] 在 PDPT 粒度上共享（XNU 用 0–509，Linux 用 510/511）；physmap、双映射放在 Linux 不用的槽；跨 ABI 只传物理地址 | [0004](../adr/0004-address-space-sharing.md) |
-| 平台 | 自写 `BeringiaPlatform`/`BeringiaCPU` 等 kext，不用 AppleACPIPlatform；Apple 的通用 kext 取自 25A353 的 BootKC | [0005](../adr/0005-own-platform-kexts.md) |
+| 平台与设备 | 自写 `BeringiaPlatform` 及磁盘、SMC、显示、输入、网络 kext，不用 AppleACPIPlatform；Apple 的通用 kext 取自用户自己的 25A353 KDK | [0005](../adr/0005-own-platform-kexts.md) |
 | 版本 | 只用 `xnu-12377.1.9` 配 25A353 资产 | [0006](../adr/0006-target-macos-26-25A353.md) |
 
 ## 里程碑
 
 | | 内容 | 状态 |
 |---|---|---|
-| M0 | Linux 上可复现地编译 XNU | ✅ 原版 tag + 3 个构建补丁，编出 23.6 MB 的 `kernel.development` |
+| M0 | Linux 上可复现地编译 XNU | ✅ 原版 tag + 构建补丁，编出 `kernel.development` |
 | M1 | 宿主基础：预留内存、完整世界切换、中断转发（不依赖 XNU 的自测） | ✅ 6 CPU × 30 s：1087 万次世界往返、2.4 万次中断转发，零内核告警 |
-| M2 | XNU 早期启动到 `kernel_bootstrap_thread`，控制台/panic 输出到宿主 | ✅ 已启动到 IOKit 平台匹配 |
-| M3 | 时钟、idle、抢占让渡、多 CPU | 🔨 单核：宿主定时器+idle 已通，多核未做 |
-| M4 | 平台 kext 与内核集合（KC）构建，IOKit 到"等待根设备" | ⏳ 下一步（需要 BeringiaPlatform） |
-| M5 | 第一个 macOS 26 用户态：用 25A353 恢复 ramdisk 启动 `launchd` | ⬜ |
-| M6 | 完整 macOS 26 系统卷，多用户启动，网络、ssh | ⬜ |
-| M7 | 显示与输入，WindowServer | ⬜ |
-| M8 | 产品化：CLI、CI、测试 | ⬜ |
+| M2 | XNU 早期启动到 `kernel_bootstrap_thread`，控制台/panic 输出到宿主 | ✅ |
+| M3 | 时钟、idle、抢占让渡、多 CPU | 🔨 单核：宿主定时器、idle、中断转发已撑起整个桌面；多核与 10 分钟无 RCU stall 尚未完成 |
+| M4 | 平台与内核集合（KC） | ✅ legacy prelinked kernel，55 个 kext（`scripts/kc/build-full.sh`）；`BeringiaPlatform` 链接进内核，独立的 `BeringiaCPU` 未做 |
+| M5 | 第一个 macOS 26 用户态 | ✅ 完整系统从 BeringiaDisk 启动，launchd 与约 200 个进程运行 |
+| M6 | 完整系统卷、多用户启动、网络、ssh | 🔨 网络已通（DHCP、DNS、HTTPS，run `20261129-185216`）；本地用户自动登录；系统镜像仍为手工制作、缺大部分 OS cryptex；ssh 未试 |
+| M7 | 显示与输入，WindowServer | ✅ 桌面：Finder 菜单栏、Spotlight、控制中心、时钟（run `20261129-201117`）；键鼠从 Linux 输入；应用可用 CPU 上的 Metal；Dock 与壁纸尚未绘出 |
+| M8 | 产品化：CLI、systemd 服务、CI、测试 | ⬜ |
+
+## 当前状态（2026-11-29）
+
+托管的 macOS 26 已能启动到桌面：测试账号 `beringia`（密码 `beringia`，与 xnulinux 的做法一致）自动登录；键盘和指针由
+Linux 注入（`tools/input/viewer.py` 在 WSLg 上提供实时窗口）；`en0` 通过 Linux 的 `beringia0` 上网；应用程序能拿到一个
+在 CPU 上运行的 Metal 设备（`gpu/cpu-metal`，移植自 xnulinux：Metal → metal2vulkan → Vulkan → Mesa lavapipe，整条链在
+Linux 上交叉编译）。仍是 bring-up 阶段：单 CPU、手工系统镜像、Dock 与壁纸未绘出、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
+
+接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：Dock 与壁纸 → 应用（Terminal、Safari、Chrome）→ 由脚本
+从 OTA 构建完整系统镜像（含完整 OS cryptex）→ 多 CPU 与 30 分钟压力测试 → CLI、服务、CI。
+运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)，已知问题见 [current-issues.md](../current-issues.md)。
 
 ## 与 xnulinux 的关系
 

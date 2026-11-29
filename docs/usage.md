@@ -7,14 +7,15 @@ A practical guide to the repository: what each part does, how to build and run i
 
 | Path | Module | Role |
 |---|---|---|
-| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging. |
-| `loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls. |
-| `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue), plus `xnu/include/beringia/abi.h`, the shared ABI. |
-| `kexts/` | (APSL-2.0) | Hosted platform/device drivers. `BeringiaPlatform` is currently linked into the kernel directly; more come in M4. |
-| `scripts/` | (GPL-2.0) | Toolchain, XNU build, WSL2 kernel and memory reservation, boot, self-test, watchdog. |
-| `tools/` | (GPL-2.0) | Build helpers (`iig_fixup.py`), and later the KC and disk builders. |
+| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`). |
+| `loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
+| `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `xnu/include/beringia/abi.h`, the shared ABI. |
+| `kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../kexts/README.md](../kexts/README.md)). |
+| `gpu/cpu-metal/` | (GPL-2.0-or-later) | The CPU Metal plugin (from xnulinux) and the scripts that cross-build it and its dependencies for x86_64 macOS on Linux. |
+| `scripts/` | (GPL-2.0) | Toolchain, XNU build, prelinked kernel, WSL2 kernel and memory reservation, boot, stop, experiments, self-test, watchdog. |
+| `tools/` | (GPL-2.0, BSD-3-Clause in `tools/kc`) | Prelinked-kernel linker helpers, disk-image tools, debugging, input and viewer, network, macOS-side probes ([../tools/README.md](../tools/README.md)). |
 | `docs/` | (GPL-2.0) | Architecture, plan, ADRs, setup, current issues, debugging, this guide. |
-| `tests/` | (GPL-2.0) | Self-test evidence (`tests/results/`). |
+| `tests/` | (GPL-2.0) | Host isolation tests and recorded self-test results. |
 
 The two modules meet **only** at `host/include/beringia/host.h` (MIT), a small C interface of plain integer types and
 opaque handles. XNU-side code talks to the host through `xnu/include/beringia/abi.h` (MIT), the `beringia_call` ABI.
@@ -27,21 +28,79 @@ scripts/host/wsl-kernel.sh      # build the WSL2 kernel (needed for out-of-tree 
 scripts/xnu/prepare.sh          # fetch xnu-12377.1.9 and apply xnu/series
 scripts/xnu/fakeroot.sh         # header-only SDK root + libfirehose_kernel
 scripts/xnu/build.sh            # build the x86_64 kernel
+scripts/kc/build-full.sh        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
 ```
 
 Set up `.wslconfig` (memory reservation and a custom kernel) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
 Everything Beringia downloads or builds lives under `~/beringia-work` (override with `BERINGIA_WORK`). Machine-local
-paths go in `local.env` (git-ignored).
+paths and settings go in `local.env` (git-ignored): the carve-outs, the kernel, the boot arguments, the golden image.
 
-## Build and run each iteration
+The CPU Metal plugin is optional (needed for Metal; the desktop runs without it). It needs clang-21, ld64.lld-21, the
+macOS SDK and Rust's `x86_64-apple-darwin` target, and builds LLVM, so it takes a while and about 8 GB of memory at
+`-j4`:
 
 ```sh
-make -C host    KDIR=$LINUX_KDIR     # as your normal user
-make -C loader  KDIR=$LINUX_KDIR
-bash scripts/run/boot.sh             # as root
+gpu/cpu-metal/scripts/fetch-sources.sh     # metal2vulkan, Mesa, LLVM, Vulkan-Loader at pinned revisions
+gpu/cpu-metal/scripts/build-m2v.sh         # the Metal-to-Vulkan bridge (Rust)
+gpu/cpu-metal/scripts/build-llvm.sh        # LLVM for llvmpipe's JIT
+gpu/cpu-metal/scripts/build-lavapipe.sh    # Mesa lavapipe
+gpu/cpu-metal/scripts/build-vkloader.sh    # the Vulkan loader
+gpu/cpu-metal/scripts/build-bundle.sh      # XnuCpuMetal.bundle in $BERINGIA_WORK/gpu/dist/
 ```
 
-See [debugging.md](debugging.md) for console/panic reading and VM recovery.
+## Run
+
+```sh
+sudo scripts/run/selftest.sh          # the world switch against a tiny payload, no XNU (do this after host changes)
+sudo scripts/run/boot.sh 60           # build the modules, load them and boot XNU; watch the console for 60 s
+sudo scripts/run/stop.sh              # end the run in order and unload the modules
+```
+
+For experiments, `scripts/run/experiment.sh` does a whole run as one command: a fresh copy of the golden image
+(optionally patched), screenshots at given times, timed actions, thread dumps, an orderly stop, macOS's own logs and a
+summary, all in the run directory. Its header lists the options; [debugging.md](debugging.md) explains the evidence.
+Only one run at a time: `boot.sh` and `stop.sh` take a lock.
+
+### Running the desktop
+
+The configuration that boots to the desktop (2026-11-29). The boot arguments (in `local.env` as `BERINGIA_BOOT_ARGS`):
+
+```
+-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1
+beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1
+```
+
+`beringia_pci=1 beringia_accel=0` gives WindowServer the framebuffer it composites into; `beringia_metal=1` names the
+CPU Metal plugin for applications (it needs `amfi_get_out_of_my_way=1`, which turns off library validation; leave both
+out to run without Metal). The image needs the plugin, the hosted settings and the test account; with
+`experiment.sh` they go onto the run's copy, and the network comes up three seconds after the modules load:
+
+```sh
+sudo scripts/run/experiment.sh --note "desktop" --shots 120,180,240 \
+  --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle "$MNT" && python3 -I tools/disk/hosted-settings.py "$MNT" && python3 -I tools/disk/gui-user.py' \
+  --do "3:tools/net/beringia-net.sh up"
+sudo tools/net/beringia-net.sh down     # after the run
+```
+
+`--image-patch` appends the mount point to the command line, so its **last** command gets no `"$MNT"`; the others
+take it from the `MNT` variable the script sets. The account is `beringia`, password `beringia` (a test account, as
+xnulinux's is; `gui-user.py NAME PASSWORD UID` makes another). With one CPU the login takes a few minutes.
+
+To watch and use it, run the viewer on WSLg while the run is up (`--keep-running` keeps XNU running after the last
+screenshot):
+
+```sh
+sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
+sudo tools/input/inject.py text "hello"             # or script the keyboard and pointer
+sudo tools/debug/fbshot.py out.png                  # one screenshot
+```
+
+### Probes inside macOS
+
+`tools/macos/` holds small macOS programs (window list, Metal test, input and network probes), built on Linux by
+`tools/macos/build.sh`. `tools/disk/probe-daemon.py` installs one in a run's image as a LaunchDaemon (or, with
+`--agent`/`--aqua`, a LaunchAgent in the login window's or the user's session); its output goes to
+`/var/tmp/LABEL.log`, which `tools/debug/run-files.sh RUN_ID /var/tmp/LABEL.log` copies out after the run.
 
 ## Changing XNU
 
@@ -53,6 +112,7 @@ XNU changes are **patches**, one topic per patch, generated from a git tree, nev
 scripts/xnu/export.sh            # regenerate xnu/patches/ and xnu/series from those commits
 scripts/xnu/prepare.sh --check   # verify the series applies to a pristine tag
 scripts/xnu/build.sh             # rebuild the kernel
+scripts/kc/build-full.sh         # and the prelinked kernel that contains it
 ```
 
 Hosted changes are guarded by `beringia_hosted()` so a non-hosted build still behaves as stock XNU.
@@ -61,12 +121,14 @@ Hosted changes are guarded by `beringia_hosted()` so a non-hosted build still be
 
 `host/` (GPL) may use Linux internals but must not include XNU code. `loader/` (APSL) must not use Linux headers or
 functions beyond the module ABI and `host.h`. Every source file carries an `SPDX-License-Identifier`
-(`scripts/check-spdx.sh` enforces it in CI).
+(`scripts/check-spdx.sh` checks it).
 
-- `host/arch/x86_64/world.S`, `world.c`, `world.h` — the world switch. Read these first if touching CPU state; offsets
-  are fixed by hand and checked with `_Static_assert`.
+- `host/arch/x86_64/world_asm.S`, `world.c`, `world.h` — the world switch. Read these first if touching CPU state;
+  offsets are fixed by hand and checked with `_Static_assert`.
 - `host/mem.c` — carve-out claim and physical-address access for host services.
 - `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`).
+- `host/fb.c`, `host/input.c`, `host/net.c` — `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`.
+- `host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
 - `loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
 - `loader/boot.c` — boot_args, EFI memory map, the flattened device tree, boot page tables.
 - `loader/hostcalls.c` — the `enum beringia_call` dispatch.
@@ -74,21 +136,34 @@ functions beyond the module ABI and `host.h`. Every source file carries an `SPDX
 ## The host-call ABI in one page
 
 XNU calls the host via `beringia_hook(nr, a1, a2)` (SysV: `rdi=nr, rsi=a1, rdx=a2`, `rax=result`). The host switches
-to the Linux world for the call's duration and dispatches `ldr_hostcall`. Calls used today: `CONSOLE`, `PANIC`, `HALT`,
-`MARK`, `FORWARD_IRQ`, `SET_TIMER`, `IDLE`, `IPI`, `YIELD`, `WALLCLOCK`, `RANDOM`. Numbers and the shared structures
-(`beringia_shared`, per-CPU pending words) are in `xnu/include/beringia/abi.h`.
+to the Linux world for the call's duration and dispatches `ldr_hostcall`, with interrupts and preemption off (a
+service that waits, such as the idle wait, turns them on while it sleeps). The calls:
+
+| Numbers | Calls |
+|---|---|
+| 1-4 | `CONSOLE`, `PANIC`, `HALT`, `MARK` |
+| 16-19 | `FORWARD_IRQ`, `SET_TIMER`, `IDLE`, `IPI` |
+| 20 | `CPU_START` (defined; not dispatched yet — multi-CPU is future work) |
+| 21 | `YIELD` |
+| 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
+| 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
+
+Numbers, arguments and the shared structures (`beringia_shared`, per-CPU pending words, the block, input and network
+records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 4) changes when the kernel's
+side changes.
 
 ## What to read next
 
-- [architecture.md](architecture.md) — the two-world model, memory layout, interrupt model.
-- [current-issues.md](current-issues.md) — the active timer-delivery blocker and every known limitation.
+- [architecture.md](architecture.md) — the two-world model, memory layout, interrupt model, devices.
+- [current-issues.md](current-issues.md) — what works, what is open, every known limitation.
 - [debugging.md](debugging.md) — how to boot, read panics, symbolize, and recover.
-- [plan.md](plan.md) and [../ROADMAP.md](../ROADMAP.md) — the milestone breakdown.
+- [plan.md](plan.md) and [../ROADMAP.md](../ROADMAP.md) — where the project is going and the milestones.
 - [adr/](adr/) — why the design is this way (real physical memory, full world switch, interrupt forwarding, …).
 
 ## Ground rules for contributions
 
 - No Apple binaries in the repository (kernels, kexts, KCs, trust caches, SDKs, disk images).
-- Respect the license line (`host/` GPL, `loader/`/`xnu/`/`kexts/` APSL, interface headers MIT).
-- A milestone is done when its exit criterion is observed and recorded (a log line, a test).
+- Respect the license line (`host/` GPL, `loader/`/`xnu/` APSL, `kexts/` APSL except `BeringiaNet` BSD-2-Clause-Patent, `tools/kc` BSD-3-Clause, interface headers MIT); code adapted from
+  xnulinux keeps its license and says where it came from.
+- A step is done when its check is observed and recorded (a run directory, a log line, a test).
 - Decisions with real alternatives get an ADR in `docs/adr/`.

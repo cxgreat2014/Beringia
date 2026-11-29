@@ -1,9 +1,12 @@
-# tools/ (GPL-2.0-only)
+# tools/ (GPL-2.0-only; tools/kc BSD-3-Clause)
 
 | Directory | What |
 |---|---|
-| `build/` | Build helpers (`iig_fixup.py`) |
-| `kc/` | Prelinked kernel builder: the kernel plus Apple kexts linked with OpenCorePkg (M4) |
-| `disk/` | System image tooling: `mtree.py` checks a staged tree against the OTA's system-volume mtree and restores lost hard links ([disk/README.md](disk/README.md)); the full image builder is still to come |
-| `debug/` | Run-time debugging ([../docs/debugging.md](../docs/debugging.md)): `symbolize.py` (kernel addresses), `dyldsym.py` (user addresses in the dyld shared cache), `peek2bin.py` (memory peeks to a binary), `fbshot.py` (screenshots of the framebuffer), `harvest.sh` (macOS's own logs from the image), `run-summary.py` (summary.txt/json of a run directory; `scripts/run/experiment.sh` chains the boot, screenshot,
-symbolization and harvest steps for one experiment) |
+| `build/` | Build helpers for the kexts (`iig_fixup.py`, `gen_ioaf2_aux.py`) |
+| `kc/` | Prelinked kernel builder: the kernel plus Apple kexts linked with OpenCorePkg ([kc/README.md](kc/README.md)); `scripts/kc/build-full.sh` drives it |
+| `disk/` | Changes to a mounted system image: hard-link repair (`mtree.py`), bring-up overrides, the test account and automatic login (`gui-user.py`), hosted settings, copying files in, probes, TCC grants, WindowServer's JIT ([disk/README.md](disk/README.md)) |
+| `debug/` | Run-time debugging ([../docs/debugging.md](../docs/debugging.md)): `symbolize.py` (kernel addresses), `dyldsym.py` (user addresses in the dyld shared cache), `peek2bin.py` (memory peeks to a binary), `fbshot.py` (screenshots of the framebuffer), `harvest.sh` (macOS's own logs from the image), `run-summary.py` (summary.txt/json of a run directory), `run-files.sh` (files from a finished run's image) |
+| `input/` | `inject.py` (keys, text, pointer moves and clicks to `/dev/beringia-input`) and `viewer.py` (a live window with keyboard and pointer, on WSLg or any X11/Wayland display) |
+| `net/` | `beringia-net.sh up/down/status`: the Linux end of macOS's `en0` (address, DHCP and DNS with dnsmasq, NAT) |
+| `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py` |
+| `init/` | A minimal hand-written `launchd` and `hello` for early ramdisk bring-up |
