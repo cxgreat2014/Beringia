@@ -11,13 +11,18 @@
 | Linux (microsoft/WSL2-Linux-Kernel) | GPL-2.0 | The host kernel |
 | [OpenCorePkg](https://github.com/acidanthera/OpenCorePkg) | BSD-3-Clause | OcAppleKernelLib links Apple's kexts into the prelinked kernel (`tools/kc`); `tools/kc/kcinject.c` is derived from its `Utilities/TestKextInject` (Copyright (C) 2018, vit9696) |
 | [audk](https://github.com/acidanthera/audk) (acidanthera's EDK2) | BSD-2-Clause-Patent | Headers OpenCorePkg's userspace build needs |
+| [metal2vulkan](https://github.com/steelbrain/metal2vulkan) | GPL-2.0-or-later OR LGPL-3.0-or-later | The CPU Metal plugin's Metal runtime (`gpu/cpu-metal`) |
+| [Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader) | Apache-2.0 | The Vulkan loader inside the CPU Metal plugin |
+| [Mesa](https://mesa3d.org) (lavapipe) | MIT | The CPU Vulkan driver inside the CPU Metal plugin |
 
 ## Reference project
 
 [xnulinux](https://github.com/AFK-surf/xnulinux) (Copyright (c) 2026 Heyang Zhou and contributors; GPL-2.0-only /
 APSL-2.0 / others per file) runs arm64 XNU as a Linux kernel module. Beringia is an independent x86_64 project that
 follows its architecture. Any file adapted from xnulinux states so in its header and keeps the original license and
-copyright notice.
+copyright notice. `gpu/cpu-metal/src/` (the CPU Metal plugin, GPL-2.0-or-later, and its shim, BSD-2-Clause-Patent, which xnulinux
+adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `gpu/cpu-metal/patches/` and parts of
+`gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`.
 
 ## Apple software
 
