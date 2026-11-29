@@ -20,10 +20,14 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 The hosted macOS 26 boots to the desktop on one CPU, logs a local user in automatically, takes keyboard and pointer
 input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
 work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock and the wallpaper; applications (Safari,
-Chrome, Terminal); a reproducible system image with the whole OS cryptex; several CPUs and a 30-minute stress run;
-a service, a CLI and CI.
+[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock's icons and the wallpaper; applications (Safari,
+Chrome); a reproducible system image with the whole OS cryptex; several CPUs and a 30-minute stress run; a service, a
+CLI and CI.
 
+- 2026-11-30: **applications.** `tools/macos/launch-app.sh` (an Aqua LaunchAgent) runs `open -a`; Terminal and
+  TextEdit both launch and open real on-screen windows — CGWindowList lists Terminal 877x499 and TextEdit 603x509 at
+  layer 0, and the framebuffer shows their pixels (run `20261130-011526`). The Dock now composites its backdrop bar,
+  but its icons are still placeholders.
 - 2026-11-29: **the desktop.** `tools/disk/gui-user.py` (from xnulinux) makes a local administrator (`beringia` /
   `beringia`, a test account) with automatic login, and `tools/disk/hosted-settings.py` the system settings a hosted
   machine needs. The user logs in, Finder's menu bar, Spotlight, Control Center and the clock are drawn, and Dock,

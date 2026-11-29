@@ -20,6 +20,7 @@ How the system got from `launchd` to WindowServer is recorded in
 | WindowServer composites application windows onto the screen (the VRAM-mapped path, `beringia_pci=1 beringia_accel=0`) | run `20261129-000838` |
 | Metal for applications: `metaltest` blit and compute PASS on the CPU Metal device; Language Chooser draws its Metal background | run `20261129-171848` |
 | Network: `en0` gets 192.168.77.42 by DHCP from Linux, pings the host and 1.1.1.1, resolves names, fetches `https://kernel.org` (200) | run `20261129-185216` |
+| **Applications**: `open -a Terminal` and `open -a TextEdit` launch both and they open real on-screen windows (Terminal 877x499, TextEdit 603x509; in CGWindowList and in the framebuffer) | run `20261130-011526` |
 
 The kernel is a legacy prelinked kernel with **55 kexts**: the 50 Apple kexts in
 [scripts/kc/full-system.kexts](../scripts/kc/full-system.kexts) (security, storage, APFS, SMC, DSMOS, serial, HID,
@@ -30,13 +31,13 @@ graphics, GPU wrangler, IOSurface, LiveFS, EndpointSecurity, networking) and Ber
 
 | Problem | What is known | Next |
 |---|---|---|
-| **The Dock is not drawn** | The Dock process runs but logs errors — `bootstrap_look_up failed 1102` and icon-image failures (`NSCocoaErrorDomain` 4097, a placeholder fallback) — which may be why it is not drawn; the menu bar (SystemUIServer, Control Center) is drawn | A window-list probe in the user's session (`tools/macos/cgprobe.c` as an Aqua LaunchAgent). In its first try (run `20261129-212332`) launchd started the agent at login, but the run ended before the probe's first round: run longer |
+| **The Dock's icons are not drawn** | The Dock's window is now composited (a flat dark backdrop bar across the bottom of the screen), but its app icons do not render — the Dock logs `bootstrap_look_up failed 1102` and icon-image failures (`NSCocoaErrorDomain` 4097, `imageForImageDescriptor returned placeholder`); the menu bar (SystemUIServer, Control Center) is drawn | Find why icon images are placeholders; the window list comes from `tools/macos/cgprobe.c` as an Aqua LaunchAgent (runs `20261129-212332`, `20261130-011526`) |
 | **The wallpaper is the fallback colour** | The wallpaper extension's Aerials provider fails (`WallpaperExtensionError` 3) | Find why; meanwhile a still-image wallpaper for the test user |
 | **WindowServer on CPU Metal is too slow** | WindowServer's sandbox denies dynamic code generation, so llvmpipe cannot JIT there (`OutOfMemory(Host)` from the plugin); `tools/disk/sandbox-allow-jit.py` lifts that, but with one CPU the login did not finish in 200 s (run `20261129-190732`). The desktop configuration therefore leaves WindowServer on the VRAM path and gives Metal to applications only | Several CPUs (P6), a persistent shader cache; then try again |
 | The welcome screen's "hello" lettering is missing | Language Chooser draws its background but not the animated lettering | Low priority: the desktop configuration skips Setup Assistant |
 | Language Chooser shows no panel without Metal | With `beringia_metal=0` its two full-screen windows stay black (runs `20261128-234915`, `20261129-000123`) | Skipped by `gui-user.py` (Setup Assistant marked done) |
 | Crash and exit loops | `pkd` crashes (`PlugInKitDaemon.framework` is not on disk), `mobileassetd` exits (`libmobileassetd.dylib`), both because the image has only 19 of the OS cryptex's 2757 files; `distnoted` agent and `iconservicesagent` restarts are not analysed yet | The whole OS cryptex in the image (P3) |
-| Not tried yet | `ssh` into and out of macOS, Screen Sharing, Safari, Chrome, Terminal | P5 and the applications step |
+| Not tried yet | `ssh` into and out of macOS, Screen Sharing, Safari, Chrome | P5 and the applications step |
 
 ## Known limitations and deliberate bring-up choices
 
