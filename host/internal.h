@@ -18,6 +18,10 @@ void bh_cpu_exit(void);
 int bh_input_init(void);
 void bh_input_exit(void);
 
+/* net.c: the beringia0 link */
+int bh_net_init(void);
+void bh_net_exit(void);
+
 /* selftest.c */
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin);
 

@@ -74,6 +74,21 @@ static long ldr_input_read(unsigned long a1)
 	return 0;
 }
 
+/* BERINGIA_CALL_NET_SEND / _NET_RECV: one frame through beringia0, the buffer validated as one physical range */
+static long ldr_net(unsigned long nr, unsigned long a1, unsigned long a2)
+{
+	void *buf;
+
+	if (a2 == 0 || a2 > 4096)
+		return -EINVAL;
+	buf = bh_phys(a1, a2);
+	if (!buf)
+		return -EFAULT;
+	if (nr == BERINGIA_CALL_NET_SEND)
+		return a2 > BERINGIA_NET_FRAME_MAX ? -EMSGSIZE : bh_net_send(buf, a2);
+	return bh_net_recv(buf, a2);
+}
+
 static long ldr_block_rw(unsigned long a1)
 {
 	struct beringia_block_req *shared = bh_phys(a1, sizeof(*shared));
@@ -252,6 +267,9 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 		return ldr_block_rw(a1);
 	case BERINGIA_CALL_INPUT_READ:
 		return ldr_input_read(a1);
+	case BERINGIA_CALL_NET_SEND:
+	case BERINGIA_CALL_NET_RECV:
+		return ldr_net(nr, a1, a2);
 	case BH_HC_TRAP:
 		bh_logf("xnu: exception %lu at %#lx before XNU had its own IDT", a1, a2);
 		return BH_ABORT;

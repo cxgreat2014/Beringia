@@ -22,7 +22,7 @@
 
 #define BERINGIA_ABI_VERSION    4       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP */
 /* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
- * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ) does not change it: an older loader answers -ENOSYS and the
+ * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ, _NET_SEND, _NET_RECV) does not change it: an older loader answers -ENOSYS and the
  * kext carries on without that service. */
 #define BERINGIA_KERNEL_BASE    0xffffff8000000000ULL   /* x86_64 XNU KERNEL_BASE: image PA = VA - this */
 #define BERINGIA_MAX_CPUS       64
@@ -53,6 +53,8 @@ enum beringia_call {
 	BERINGIA_CALL_BLOCK_RW      = 34,   /* a1 = PA of struct beringia_block_req, a2 = 0; result is in the request */
 	BERINGIA_CALL_BLOCK_INFO    = 35,   /* a1 = PA of struct beringia_block_info, a2 = 0; host fills the structure */
 	BERINGIA_CALL_INPUT_READ    = 36,   /* a1 = PA of struct beringia_input_req, a2 = 0: take queued input records */
+	BERINGIA_CALL_NET_SEND      = 37,   /* a1 = PA of one Ethernet frame (no FCS), a2 = its length: 0 or -errno */
+	BERINGIA_CALL_NET_RECV      = 38,   /* a1 = PA of a buffer, a2 = its size: the next frame's length, 0: none */
 };
 
 /* Bits of the per-CPU pending word (set by the host or another CPU, taken by XNU in its interrupt context). */
@@ -159,5 +161,10 @@ struct beringia_input_req {
 	unsigned int pad;
 	struct beringia_input_event ev[BERINGIA_INPUT_MAX_BATCH];
 };
+
+/* BERINGIA_CALL_NET_SEND / _NET_RECV: the hosted kernel's Ethernet link (kexts/BeringiaNet) is the Linux network device
+ * beringia0 (host/net.c). Frames are 14..BERINGIA_NET_FRAME_MAX bytes, header included, no FCS, in physically
+ * contiguous memory. A frame that does not fit the receive buffer is dropped (-EMSGSIZE). */
+#define BERINGIA_NET_FRAME_MAX      1514
 
 #endif /* BERINGIA_ABI_H */

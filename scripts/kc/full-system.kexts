@@ -2,7 +2,7 @@
 # The KDK kexts of the full-system prelinked kernel (M5), in link order: bundle paths relative to
 # $BERINGIA_KDK_EXTENSIONS, one per line; '#' lines are comments. scripts/kc/build.sh appends nothing by itself;
 # scripts/kc/build-full.sh builds the KC from these plus Beringia's kexts (BeringiaDisk, BeringiaSMC,
-# BeringiaFramebuffer, BeringiaInput).
+# BeringiaFramebuffer, BeringiaInput, BeringiaNet).
 #
 # Why some of them are here:
 #   AppleSMC + Dont Steal Mac OS X     DSMOS (decrypts protected binaries); BeringiaSMC answers its SMC keys
@@ -64,6 +64,8 @@ IOHIDFamily.kext
 IOHIDFamily.kext/Contents/PlugIns/IOHIDSystem.kext
 # IOHIDEventDriver (personalities only; the class is in IOHIDFamily): parses BeringiaInput's report descriptor
 IOHIDFamily.kext/Contents/PlugIns/IOHIDEventDriver.kext
+# IONetworkingFamily: IOEthernetController, which BeringiaNet subclasses (en0 through the host's beringia0)
+IONetworkingFamily.kext
 IOGraphicsFamily.kext
 IONDRVSupport.kext
 AppleGraphicsControl.kext/Contents/PlugIns/AppleGraphicsDeviceControl.kext
