@@ -125,4 +125,12 @@ struct bh_input_event {
  * records lost to a full ring. Any context (a spinlock, never sleeps). The device exists while the module is loaded. */
 unsigned int bh_input_read(struct bh_input_event *out, unsigned int max, unsigned int *dropped);
 
+/* ---- an Ethernet link to the foreign kernel ---- */
+
+/* The Linux network device beringia0 (exists while the module is loaded). bh_net_send: the foreign kernel sent one frame
+ * (header included, no FCS): it arrives on beringia0. bh_net_recv: the next frame Linux sent on beringia0, copied into
+ * buf; returns its length, 0 when none waits, -EMSGSIZE (frame dropped) if it does not fit. Any context, never sleep. */
+long bh_net_send(const void *frame, unsigned long len);
+long bh_net_recv(void *buf, unsigned long size);
+
 #endif /* BERINGIA_HOST_H */
