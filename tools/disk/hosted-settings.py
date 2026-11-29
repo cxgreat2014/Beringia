@@ -10,12 +10,25 @@ From xnulinux's scripts/mk-macvm-disk.sh (github.com/AFK-surf/xnulinux at dc8b09
   that asks for it (WindowServer, WebKit's GPU process), over the jetsam high-water marks set for a real GPU's clients;
   with them on, the plugin's Vulkan device fails in WindowServer with OutOfMemory(Host). launchd applies sysctl.conf.
 - /Library/Preferences/com.apple.keyboardtype.plist: the type of BeringiaInput's keyboard (vendor 0x1209, product 1:
-  "1-4617-0") as ANSI (40), as Keyboard Setup Assistant records a keyboard it cannot identify; without it the assistant
-  opens at each login.
+  "1-4617-0") as ANSI (40), as Keyboard Setup Assistant records a keyboard it cannot identify. What actually keeps the
+  assistant away at login is BeringiaInput reporting its identity (vendor 0x1209 / product 1); this plist is the
+  belt-and-suspenders (run 20261129-201117).
+- No display or system sleep (a LaunchDaemon running pmset): a hosted display has no one to wake it, and its sleep locks
+  the session after ten idle minutes.
+- No screen saver (a LaunchAgent writing the user's per-host setting at login): after its idle time it plays the aerial
+  video, decoded in software, which takes the CPUs, then locks the session.
 """
 import os
 import plistlib
 import sys
+
+
+def dump(path, value, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        plistlib.dump(value, f)
+    os.chown(path, 0, 0)
+    os.chmod(path, mode)
 
 
 def main():
@@ -41,7 +54,14 @@ def main():
         plistlib.dump(prefs, f)
     os.chown(path, 0, 0)
     os.chmod(path, 0o644)
-    print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI")
+    dump(os.path.join(root, "Library/LaunchDaemons/org.beringia.awake.plist"), {
+        "Label": "org.beringia.awake", "RunAtLoad": True,
+        "ProgramArguments": ["/usr/bin/pmset", "-a", "displaysleep", "0", "sleep", "0", "disksleep", "0"]})
+    dump(os.path.join(root, "Library/LaunchAgents/org.beringia.nosaver.plist"), {
+        "Label": "org.beringia.nosaver", "RunAtLoad": True, "LimitLoadToSessionType": "Aqua",
+        "ProgramArguments": ["/usr/bin/defaults", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int",
+                             "0"]})
+    print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI, no sleep, no screen saver")
 
 
 if __name__ == "__main__":
