@@ -70,6 +70,10 @@ if [ -n "$patch" ]; then
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" || die "the image patch failed"
 fi
+# Copying the 30 GB image fills Linux's page cache, which WSL's VM keeps from Windows until it is freed; on a 32 GB
+# host that has run Windows out of memory (2026-11-29). Drop the clean cache before booting and after the run.
+drop_caches() { sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true; }
+drop_caches
 
 env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$copy" BERINGIA_NOTE="$note" BERINGIA_NO_BUILD=1 \
 	"$root/scripts/run/boot.sh" 1 > /dev/null
@@ -138,3 +142,4 @@ fi
 apfs_loaded || log "no apfs module: the harvest will fail"
 "$root/tools/debug/harvest.sh" "$copy" "$run_dir/macos-logs" > /dev/null 2>&1 || log "harvest failed"
 python3 -I "$root/tools/debug/run-summary.py" "$run_dir" "${greps[@]}"
+drop_caches

@@ -342,6 +342,42 @@ BeringiaHIDDevice::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 	return *descriptor ? kIOReturnSuccess : kIOReturnNoMemory;
 }
 
+OSString *
+BeringiaHIDDevice::newTransportString(void) const
+{
+	return OSString::withCString("Virtual");
+}
+
+OSString *
+BeringiaHIDDevice::newManufacturerString(void) const
+{
+	return OSString::withCString("Beringia");
+}
+
+OSString *
+BeringiaHIDDevice::newProductString(void) const
+{
+	return OSString::withCString("Beringia Keyboard and Pointer");
+}
+
+OSNumber *
+BeringiaHIDDevice::newVendorIDNumber(void) const
+{
+	return OSNumber::withNumber(0x1209ULL, 32);
+}
+
+OSNumber *
+BeringiaHIDDevice::newProductIDNumber(void) const
+{
+	return OSNumber::withNumber(0x0001ULL, 32);
+}
+
+OSNumber *
+BeringiaHIDDevice::newLocationIDNumber(void) const
+{
+	return OSNumber::withNumber(0x42520001ULL, 32);    /* "BR", device 1 */
+}
+
 void
 BeringiaHIDDevice::stop(IOService *provider)
 {

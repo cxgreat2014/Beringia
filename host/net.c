@@ -6,8 +6,10 @@
  * (bh_net_recv); what the foreign kernel sends (bh_net_send) arrives on beringia0 as received frames. Linux does the
  * rest: an address on beringia0, DHCP and NAT (tools/net/beringia-net.sh). The design follows xnulinux's fki xnu0 link.
  *
- * Both host calls run in the host-call context (interrupts off, no sleeping): GFP_ATOMIC allocations, netif_rx (any
- * context), a spinlocked skb queue. The queue is bounded; when it is full, Linux's frames are dropped and counted.
+ * Both host calls run in the host-call context (interrupts and preemption off, no sleeping): GFP_ATOMIC allocations
+ * and a spinlocked skb queue. netif_rx() must not run with interrupts off (it enables bottom halves, which may run the
+ * network softirq on the spot), so bh_net_send turns them on around it, as xnulinux's fki does; the loader's block
+ * calls do the same around file I/O. The queue is bounded; when it is full, Linux's frames are dropped and counted.
  */
 #include <linux/etherdevice.h>
 #include <linux/module.h>
@@ -29,6 +31,7 @@ static netdev_tx_t net_xmit(struct sk_buff *skb, struct net_device *dev)
 	}
 	dev->stats.tx_packets++;
 	dev->stats.tx_bytes += skb->len;
+	skb_orphan(skb);        /* queued until the foreign kernel polls: do not keep a Linux socket's memory charged */
 	skb_queue_tail(&net_queue, skb);
 	return NETDEV_TX_OK;
 }
@@ -76,7 +79,13 @@ long bh_net_send(const void *frame, unsigned long len)
 	skb->protocol = eth_type_trans(skb, dev);
 	dev->stats.rx_packets++;
 	dev->stats.rx_bytes += len;
-	netif_rx(skb);
+	if (irqs_disabled()) {  /* the host-call context: netif_rx needs interrupts on (see the top of the file) */
+		local_irq_enable();
+		netif_rx(skb);
+		local_irq_disable();
+	} else {
+		netif_rx(skb);
+	}
 	return 0;
 }
 EXPORT_SYMBOL(bh_net_send);
@@ -95,7 +104,7 @@ long bh_net_recv(void *buf, unsigned long size)
 		dev_kfree_skb_any(skb);
 		return -EMSGSIZE;
 	}
-	dev_kfree_skb_any(skb);
+	dev_consume_skb_any(skb);       /* delivered, not dropped */
 	return len;
 }
 EXPORT_SYMBOL(bh_net_recv);
