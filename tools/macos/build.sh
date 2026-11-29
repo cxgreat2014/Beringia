@@ -16,7 +16,7 @@ names=("$@")
 [ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do [ -e "$f" ] && names+=("$(basename "${f%.*}")") || true; done
 for n in "${names[@]}"; do
 	if [ -f "$here/$n.m" ]; then
-		srcf=$here/$n.m; extra=(-fobjc-arc -framework AppKit -framework Foundation)
+		srcf=$here/$n.m; extra=(-fobjc-arc -framework AppKit -framework Foundation -framework Metal)
 	else
 		srcf=$here/$n.c; extra=()
 	fi

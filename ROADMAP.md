@@ -17,6 +17,12 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 
 ## Now
 
+- 2026-11-29: **Metal, on the CPU.** xnulinux's CPU Metal plugin (metal2vulkan → Vulkan → Mesa lavapipe) is built for
+  x86_64 macOS entirely on Linux (`gpu/cpu-metal`) and named by `BeringiaMetalAccelerator` (`beringia_metal=1`). In
+  run `20261129-171848` `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute
+  kernel compiled at run time give correct results, and the first-boot welcome screen draws (white, with its
+  "Continue" button cycling through languages); without Metal it stayed black.
+
 - 2026-11-29: **keyboard and pointer.** `kexts/BeringiaInput` is a synthetic HID keyboard + absolute pointer; Linux
   writes records to `/dev/beringia-input` (`host/input.c`, `tools/input/inject.py`) and the kext takes them with host
   call 36. The cursor follows injected moves (run `20261129-132938`), and a probe app with a text field receives a
