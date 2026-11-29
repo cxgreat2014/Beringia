@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# CPU Metal for the hosted macOS
+
+`XnuCpuMetal.bundle` gives the hosted macOS a Metal device that runs on the CPU, built entirely on Linux for x86_64:
+Metal API → `XnuCpuMetalDevice` (an `IOGPUMetalDevice` subclass) → metal2vulkan (AIR → SPIR-V, the Metal runtime on
+Vulkan) → the Khronos Vulkan loader → Mesa lavapipe (llvmpipe, LLVM's JIT). The plugin and its bridge are xnulinux's
+`gpu/xnu-cpu-metal` (github.com/AFK-surf/xnulinux, at `dc8b093`), rebuilt for x86_64; the kernel side is
+`BeringiaMetalAccelerator` in `kexts/BeringiaFramebuffer` (boot argument `beringia_metal=1`), an `IOAccelerator` that
+names the plugin. Metal loads `/Library/GPUBundles/XnuCpuMetal.bundle`, which macOS trusts with
+`CSR_ALLOW_UNRESTRICTED_FS`; platform processes (WindowServer, Setup Assistant) load an ad-hoc-signed plugin only with
+`amfi_get_out_of_my_way=1`, as on xnulinux.
+
+Run `20261129-171848` (`beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1`):
+`MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute kernel compiled at run time
+give correct results (`tools/macos/metaltest.m`), and the first-boot welcome screen draws (it needs Metal).
+
+## Build (on the Linux host)
+
+    gpu/cpu-metal/scripts/fetch-sources.sh     # pinned upstream sources into $BERINGIA_WORK/gpu/src (never committed)
+    gpu/cpu-metal/scripts/build-m2v.sh         # metal2vulkan bridge (Rust, target x86_64-apple-darwin)
+    gpu/cpu-metal/scripts/build-llvm.sh        # LLVM 22 static libraries (X86) + an llvm-config for the cross build
+    gpu/cpu-metal/scripts/build-lavapipe.sh    # Mesa lavapipe (meson cross build; meson from a venv)
+    gpu/cpu-metal/scripts/build-vkloader.sh    # the Vulkan loader
+    gpu/cpu-metal/scripts/build-bundle.sh      # -> $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
+
+`BERINGIA_JOBS` (default 4) sets the parallelism; LLVM at -j12 ran the Windows host out of memory once. The C/C++ side
+uses `scripts/darwin-cc`/`darwin-c++` (host clang-21, the macOS SDK, ld64.lld) and `scripts/darwin.cmake`; Rust needs
+rustup with the `x86_64-apple-darwin` target. Install into a run's disk copy:
+
+    experiment.sh --image-patch "python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle"
+
+## Upstream, fetched at pinned revisions and never committed
+
+| Project | Revision | License |
+|---|---|---|
+| metal2vulkan | `d9236a8` (v0.2.0) | GPL-2.0-or-later OR LGPL-3.0-or-later |
+| Vulkan-Loader | vulkan-sdk-1.4.363.0 | Apache-2.0 |
+| Mesa (lavapipe) | 26.3.1 | MIT |
+| LLVM | 22.1.8 | Apache-2.0 WITH LLVM-exception |
+
+`patches/metal2vulkan/0001-0003` are xnulinux's (under metal2vulkan's license); its arm64e and Venus patches are not
+needed here.

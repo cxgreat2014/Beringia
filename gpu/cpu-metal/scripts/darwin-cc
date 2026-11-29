@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A C/C++ compiler and linker driver for x86_64 macOS on a Linux host: the host's clang, the macOS SDK and LLVM's Mach-O
+# linker (ld64.lld reads the SDK's .tbd stubs). Used as CC/CXX/linker by the CPU Metal plugin builds (cargo, meson,
+# cmake). Invoked as darwin-c++ (a symlink) it drives clang++. The linker options are added only when the command
+# links: on a compile-only command (-c, -S, -E) clang warns that they are unused, and build systems probe features
+# with -Werror=unused-command-line-argument, which turned every meson check into a "no".
+: "${BERINGIA_SDK:?set BERINGIA_SDK (scripts/lib/env.sh)}"
+cc=${BERINGIA_HOST_CLANG:-clang-21}
+case $(basename "$0") in *c++*) cc=${BERINGIA_HOST_CLANGXX:-clang++-21} ;; esac
+link=1
+for a in "$@"; do
+	case $a in -c|-S|-E|-M|-MM) link=0 ;; esac
+done
+if [ "$link" = 1 ]; then
+	exec "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld \
+		--ld-path="${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}" -mlinker-version=900 "$@"
+fi
+exec "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" "$@"
