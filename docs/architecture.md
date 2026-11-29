@@ -28,7 +28,7 @@ than 26.x x86_64.
             │ macOS userspace (ring 3, XNU's user pmaps)  │
             │ XNU kernel (ring 0): native x86_64 layer +  │
             │   xnu/patches/hosted (BERINGIA machine glue)│
-            │ kexts/: BeringiaPlatform, CPU, Disk, ...    │
+            │ kexts/: Disk, SMC, Framebuffer, Input, Net  │
             └───────────────┬─────────────────────────────┘
                             │ beringia ABI: host calls, forwarded interrupts
             ┌───────────────┴─────────────────────────────┐
@@ -76,8 +76,9 @@ native trap and syscall code unchanged, and it is a few microseconds.
 1. **Entry** — a hosted CPU's kernel thread enters XNU (`vstart` for the boot CPU, the AP entry for others) and does
    not return; the thread *is* that XNU CPU from then on.
 2. **Host call** — XNU calls `beringia_hook(call, arg)`. The trampoline saves XNU's state, loads Linux's, switches to
-   the CPU thread's own Linux stack, runs the call in ordinary kernel-thread context (it may sleep), and switches back.
-3. **Forwarded interrupt** — a hardware interrupt, NMI or machine check that arrives in the XNU world enters XNU's IDT;
+   the CPU thread's own Linux stack, runs the call with interrupts and preemption off (a service that waits, such as
+   the idle wait, turns them on while it sleeps), and switches back.
+3. **Forwarded interrupt** — a hardware interrupt that arrives in the XNU world enters XNU's IDT;
    XNU's (patched) `interrupt()` immediately makes a host call that switches to the Linux world and re-delivers the
    vector there with `int $vector`, so Linux's own handler runs and sends the EOI. Back in the XNU world, XNU delivers
    whatever the host marked pending for it (its timer, IPIs from other XNU CPUs), in a real interrupt context, and its
@@ -146,30 +147,55 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
 
 ## 6. CPUs
 
-Each hosted XNU CPU is a kernel thread bound to one Linux CPU. The boot CPU enters `vstart`; the others are started by
-XNU (`ml_processor_register` → host call) and enter XNU's slave start path. Topology (one logical CPU per thread,
-APIC ids from the host) is presented to XNU through the device tree and boot arguments instead of ACPI.
+Each hosted XNU CPU is a kernel thread bound to one Linux CPU (`beringia_xnu.ko linux_cpu=`). The boot CPU enters
+`vstart`; the others are to be started by XNU (`ml_processor_register` → `BERINGIA_CALL_CPU_START`) and enter XNU's
+slave start path. Topology (one logical CPU per thread, APIC ids from the host) is presented to XNU through the device
+tree and boot arguments instead of ACPI. **Today the loader runs one CPU** (and the boot arguments say `cpus=1`):
+the shared pending words are atomic already, but the thread dump still assumes one CPU (see
+[current-issues.md](current-issues.md)).
 
 ## 7. Platform and devices
 
 x86 XNU normally gets its platform expert, interrupt controller and timers from `AppleACPIPlatform`. Beringia
-replaces that whole layer with its own kexts (`kexts/`):
+replaces that whole layer with its own code (the platform expert in `xnu/patches/hosted/`, the device drivers in `kexts/`):
 
-- `BeringiaPlatform` — an `IOPlatformExpert` for the hosted machine (no ACPI, no PCI, no SMC).
-- `BeringiaCPU` — `IOCPU` instances backed by host calls.
-- `BeringiaDisk` — a paravirtual block device backed by a host file (the macOS 26 system disk image).
-- `BeringiaConsole`, `BeringiaNet`, `BeringiaFramebuffer`, `BeringiaInput` — later milestones.
+- `BeringiaPlatform` — an `IOPlatformExpert` for the hosted machine (no ACPI, no SMC), linked into the kernel by the
+  hosted patches. It publishes the CPU count, the RTC and NVRAM services and the platform UUID.
+- `BeringiaCPU` — `IOCPU` instances backed by host calls: not done (one CPU runs without it).
+- `BeringiaDisk` — `disk0`, a paravirtual block device backed by a host file (the macOS 26 system disk image; host calls
+  `BLOCK_RW`/`BLOCK_INFO`).
+- `BeringiaSMC` — a minimal `AppleSMC` stand-in that gives DSMOS (`Dont Steal Mac OS X.kext`) its key.
+- `BeringiaFramebuffer` — the display. The loader reserves a framebuffer (`fb=`, default 1280x800) and describes it in
+  the device tree as `/display`; Linux reads it as `/dev/beringia-fb`. CoreDisplay drives a framebuffer in one of two
+  ways: through a display pipe, which needs a PCI GPU with an `IOAccelerator` and a Metal device, or by mapping its
+  VRAM, which it does for a framebuffer whose class is not one of the vendor drivers'. With `beringia_pci=1` the kext
+  puts the framebuffer under a virtual PCI GPU (`BeringiaPCI`, 106b:0be1, with an AGDC service, `BeringiaGPUControl`),
+  so AppleGPUWrangler accepts it; with `beringia_accel=0` WindowServer composites into the VRAM (the configuration in
+  use); with `beringia_accel=1` the kext adds an accelerator with a display pipe (`BeringiaAccelerator`), kept for a
+  hardware Metal device later.
+- `BeringiaMetalAccelerator` (`beringia_metal=1`) — names the Metal plugin (`MetalPluginName`) so Metal finds a device:
+  the CPU Metal plugin from `gpu/cpu-metal` (xnulinux's: Metal → metal2vulkan → Vulkan → Mesa lavapipe, whose shaders
+  llvmpipe compiles at run time), installed in the image as `/Library/GPUBundles/XnuCpuMetal.bundle`. Applications
+  get Metal this way; WindowServer stays on the VRAM path, because its sandbox forbids the JIT and one CPU is too slow
+  for it.
+- `BeringiaInput` — an `IOHIDDevice` with a keyboard and an absolute pointer (the shape of QEMU's tablet), so Apple's
+  HID drivers and the HID system treat it as real hardware. Linux writes records into `/dev/beringia-input`; the kext
+  takes them with `BERINGIA_CALL_INPUT_READ` and turns them into reports.
+- `BeringiaNet` — `en0`, an `IOEthernetController` (adapted from xnulinux). Frames macOS sends go to the Linux network
+  device `beringia0` (`BERINGIA_CALL_NET_SEND`); frames Linux sends on it are queued until the kext takes them
+  (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
+  (dnsmasq) and NAT.
 
-Apple's own kexts (corecrypto, AMFI, Sandbox, APFS, IOStorageFamily, ...) come from the user's macOS 26.0 (25A353)
-kernel collection and are linked with Beringia's kernel and kexts into a new boot kernel collection by
-`tools/kc/`.
+Apple's own kexts (corecrypto, AMFI, Sandbox, APFS, IOStorageFamily, IOGraphics, HID, IONetworkingFamily, ...) come
+from the user's Kernel Debug Kit for 25A353 and are linked with Beringia's kernel and kexts into a legacy prelinked
+kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-system.kexts`).
 
 ## 8. Boot sequence
 
 1. Linux boots with the carve-outs reserved (`memmap=`).
 2. `insmod beringia_host.ko carve=...` — claims the carve-outs, sets up per-CPU world areas.
-3. `insmod beringia_xnu.ko kernel=... cpus=N boot_args=...` — loads and relocates the kernel (later: the kernel
-   collection), builds `boot_args`, the EFI memory map, the device tree and the boot page tables, then starts CPU 0's
+3. `insmod beringia_xnu.ko kernel=... boot_args=... disk=...` — loads and relocates the kernel (the prelinked kernel
+   with its kexts), builds `boot_args`, the EFI memory map, the device tree and the boot page tables, then starts CPU 0's
    thread, which enters `vstart` in the XNU world.
 4. XNU boots natively: `vstart` → `i386_init` → `kernel_bootstrap` → IOKit → `launchd`.
 5. Stopping: XNU halts or panics → host call → every CPU thread leaves the XNU world through its abort path; the

@@ -3,105 +3,88 @@
 
 An honest account of where Beringia stands, what is broken, and what is next. Every "reaches X" below names the run
 directory (`$BERINGIA_WIN_DIR/runs/<id>/`, see [debugging.md](debugging.md)) that shows it. For the architecture, see
-[architecture.md](architecture.md); for milestones, [../ROADMAP.md](../ROADMAP.md). The detailed M5 experiment log is
+[architecture.md](architecture.md); for the plan, [plan.md](plan.md); for milestones, [../ROADMAP.md](../ROADMAP.md).
+How the system got from `launchd` to WindowServer is recorded in
 [research/m5-userspace-bringup.md](research/m5-userspace-bringup.md).
 
-## Where XNU gets to today (2026-11-29)
+## Where things stand (2026-11-29)
 
-**Update 2026-11-29: WindowServer composites app windows onto the screen.** With `beringia_pci=1 beringia_accel=0`
-(the virtual PCI GPU without the accelerator), a probe app's window appears in the host screenshot (run
-`20261129-000838`, `tools/macos/redwindow.m` as a loginwindow-session LaunchAgent), and so do the boot-progress screen
-and the wait cursor before Language Chooser takes the screen. WindowServer reports one online, active 1280x800 display
-and Language Chooser's two full-screen windows (layers -1 and -2), which are black; its chooser panel never appears
-(`tools/macos/cgprobe.c`, runs `20261128-234915` and `20261129-000123`).
-The analysis below that blamed the compositor (IOPresentment's "Unable to acquire map", "a bare IOFramebuffer
-never receives pixels") is superseded: CoreDisplay uses its VRAM-mapped path for a framebuffer whose class name is not
-Intel/AMD/NVDA/AppleParavirt, and "Setting offline display 0x00000000" appears on every boot. Next: why Language
-Chooser shows no panel, then input. The accelerator path (`beringia_accel=1`) builds a display pipe and
-then needs a Metal device (next: a CPU Metal plugin, as xnulinux has); details in [audit/2026-11-28-p1-accelerator-audit.md](audit/2026-11-28-p1-accelerator-audit.md).
+**The hosted macOS 26 boots to the desktop** with the configuration in [usage.md](usage.md#running-the-desktop):
 
-The state of 2026-11-28, kept for the record:
+| What | Evidence |
+|---|---|
+| A local user (`beringia`, `tools/disk/gui-user.py`) logs in automatically; Finder's menu bar, Spotlight, Control Center and the clock are drawn; Dock, Finder and SystemUIServer run | runs `20261129-185759`, `20261129-201117`, `20261129-212332` (kernel clean) |
+| Keyboard Setup Assistant no longer opens at login (BeringiaInput reports vendor 0x1209 / product 1 through `IOHIDDevice`'s identity methods; `hosted-settings.py` records it as ANSI) | run `20261129-201117` |
+| Keyboard and pointer from Linux: the cursor follows injected moves, an app receives clicks and text, 102 of 102 keys arrive, 200 coalesced moves lose nothing | runs `20261129-132938`, `-133424`, `-134106`, `-135055` |
+| A live viewer on WSLg (`tools/input/viewer.py`) | `viewer.py --bench`: 3.3 ms per frame |
+| WindowServer composites application windows onto the screen (the VRAM-mapped path, `beringia_pci=1 beringia_accel=0`) | run `20261129-000838` |
+| Metal for applications: `metaltest` blit and compute PASS on the CPU Metal device; Language Chooser draws its Metal background | run `20261129-171848` |
+| Network: `en0` gets 192.168.77.42 by DHCP from Linux, pings the host and 1.1.1.1, resolves names, fetches `https://kernel.org` (200) | run `20261129-185216` |
 
-**WindowServer runs and draws on a framebuffer, and the first-boot Language Chooser app runs**: the full macOS 26
-system boots from a 40 GiB APFS image on BeringiaDisk, WindowServer finishes initializing and sits in its server loop,
-the screen (seen through `/dev/beringia-fb`) shows WindowServer's black desktop and the arrow cursor, and Language
-Chooser is idle in `-[NSApplication run]` (run `20261128-023734`). Its window does not reach the screen yet, and
-there is no input. How each blocker on the way was found and fixed:
-[research/m5-userspace-bringup.md, section 7](research/m5-userspace-bringup.md).
+The kernel is a legacy prelinked kernel with **55 kexts**: the 50 Apple kexts in
+[scripts/kc/full-system.kexts](../scripts/kc/full-system.kexts) (security, storage, APFS, SMC, DSMOS, serial, HID,
+graphics, GPU wrangler, IOSurface, LiveFS, EndpointSecurity, networking) and Beringia's five, built together by
+`scripts/kc/build-full.sh`.
 
-- The legacy prelinked kernel links **50 kexts**: [scripts/kc/full-system.kexts](../scripts/kc/full-system.kexts)
-  (47: security, storage, APFS, AppleSMC, DSMOS, serial, HID, graphics, GPU wrangler, IOSurface, LiveFS,
-  EndpointSecurity) plus `BeringiaDisk`, `BeringiaSMC` and `BeringiaFramebuffer`; the recipe is in
-  [research/m5-userspace-bringup.md](research/m5-userspace-bringup.md).
-- The display is the loader's boot framebuffer (`fb=WxH`, default 1280x800), driven through the device-tree node
-  `/display` by `BeringiaFramebuffer` (one fully described 60 Hz mode, an EDID; it opens itself at boot so the display
-  is attached before WindowServer looks). CoreDisplay now accepts the mode (`Mode has dimensions 1280x800`, run
-  `20261128-035849`) and WindowServer orders Language Chooser's window front, **but only the cursor reaches the
-  screen**. Run `20261128-042946` narrowed it: `Installer Progress` releases its shield window 20 s into the boot;
-  SkyLight starts its `Software compositor`; and while WindowServer builds the CoreDisplay framebuffer, IOPresentment
-  reports `Error: Unable to acquire map`, followed by a CoreDisplay error breadcrumb from
-  `CoreDisplay::Framebuffer::Framebuffer`. Disassembling the display frameworks shows that the software compositor
-  still scans out through the CoreDisplay DisplayPipe, whose presentation needs an
-  AppleGPUWrangler GPU with an `IOAccelerator` under an `IOPCIDevice`; a bare IOFramebuffer has no such identity
-  (GPUWrangler: `(NG) ... pci 0 ... accel 0`), and its VRAM is never mapped by WindowServer. Apple's own software
-  path, `AppleParavirtGPU`, is a fake PCI GPU. A virtual `IOPCIDevice` (BeringiaPCI) now gets that far: with
-  `beringia_pci=1`, GPUWrangler lists it as `gpu 0xf9ce flags 0x10 (IG) vid.did=106b.0be1 ... fb0:-1 ...
-  /BeringiaFramebuffer` (run `20261128-065909`, kernel clean) — a PCI GPU with the framebuffer under it, not the
-  0x8000 no-PCI fallback. Its record still shows `agdc 0` and `accel 0`, so IOPresentment still says `Unable to
-  acquire map`; the next step is the AppleGraphicsDeviceControl capability array and an IOAccelerator with a
-  display pipe. WindowServer also cannot register `com.apple.CARenderServer` (`Operation already in
-  progress`: the job's plist already owns that name), and the display ID stays 0. Without BeringiaFramebuffer,
-  IONDRVSupport's `IONDRVFramebuffer`/`IOBootNDRV` drives the node, and CoreDisplay keeps that display offline.
-- The image had lost **23 427 hard-linked file names** in extraction (powerd's launchd plist among them, so powerd
-  never ran); `tools/disk/mtree.py` restored them from the OTA's mtree. bluetoothd is disabled in the image for now:
-  with no Bluetooth controller it never answers, and its clients (Language Chooser) waited forever.
+## Open problems
 
-The state as of the audit (2026-11-27), kept for the record:
-- The system image (`$BERINGIA_ASSETS/system.apfs.img`) is a **single APFS volume** with the 25A353 OTA system tree
-  and its OS-cryptex runtime (dyld shared cache, libSystem). It was assembled by hand during M5 with apfsprogs
-  `mkapfs` and the experimental linux-apfs-rw write support; **no script in this repository rebuilds it yet**, and
-  once macOS has mounted it read-write apfsprogs' `apfsck` no longer understands it ("Cloneinfo id epoch: not
-  supported"). Keep a copy before experiments.
-- launchd completes `Early boot complete. Continuing system boot.`; kernelmanagerd checks in (`KextLog:
-  kernelmanagerd is active`), so deferred driver matching runs. The previous blockers and their fixes:
-  - shared cache refused (`vnode is not SIP-protected`): the loader set `csrActiveConfig` without
-    `kBootArgsFlagCSRActiveConfig`; now `0x6f` with the flag (the image's files lack `SF_RESTRICTED`, so
-    `CSR_ALLOW_UNRESTRICTED_FS` is what is needed);
-  - CarbonCore FileIDTree abort: `/System/Volumes/Preboot` is a plain directory on the root volume (hosted patch
-    0039 hides it from `statfs64` with `beringia_hide_preboot=1`; a real multi-volume container is the proper fix);
-  - DSMOS waiting for an SMC: `BeringiaSMC`;
-  - **`gethostuuid()` blocked configd, opendirectoryd, remoted and kernelmanagerd**: the platform UUID must come from
-    `/efi/platform/system-id` (the first attempt, `/options/platform-uuid`, is hidden by the NVRAM stub and never
-    worked);
-  - **a registry entry without a property table** (an `IOPlatformDevice` made from the NVRAM stub) panicked the kernel
-    as soon as softwareupdated read the registry: hosted patch 0045.
-  - **WindowServer waited forever in `IOKitWaitQuiet()`**: a serial dext matching `IOUserResources` needed
-    `IOUserSerial`, which kernelmanagerd cannot load for a legacy prelinked kernel; it is in the KC now.
-- **WindowServer exited with `exit(1)` 86 ms after each launch** (fixed 2026-11-28: its unified log said `IOHIDSystem
-  not found`).
-- **The image lacks most of the OS cryptex**: only 19 runtime files (dyld caches, libSystem, ...) of its 2757 file
-  forks were staged. `pkd` crash-loops on `PlugInKitDaemon.framework` (not on disk, not in the dyld cache). The App
-  cryptex is not staged either. (`coreduetd`'s PeopleSuggester resource was a lost hard link; fixed.)
-- Other crash loops: `timed` (fixed: it was powerd); `fskitd` (fixed: lifs.kext); `endpointsecurityd` (fixed:
-  `EndpointSecurity.kext` in the KC, run `20261128-051403`); `cryptexd` (fixed: patch 0049 exempts it from the
-  Preboot hide, whose statfs64 ENOENT made `codex_init` abort; run `20261128-054029`); `mobileassetd` exits cleanly
-  because `dlopen("/usr/lib/libmobileassetd.dylib")` fails — the missing OS cryptex content; the `distnoted`
-  `exit(78)` loop and `Kerberos.digest-service` reports were historical (per-user uid without an account, and an
-  on-demand job). `data-protection` (`seputil`, arm64e only) fails with `Bad CPU type`, which is expected on Intel.
-- A self-written unsigned `/sbin/launchd` is rejected by AMFI ("The system only allows platform binaries").
+| Problem | What is known | Next |
+|---|---|---|
+| **The Dock is not drawn** | The Dock process runs but logs errors — `bootstrap_look_up failed 1102` and icon-image failures (`NSCocoaErrorDomain` 4097, a placeholder fallback) — which may be why it is not drawn; the menu bar (SystemUIServer, Control Center) is drawn | A window-list probe in the user's session (`tools/macos/cgprobe.c` as an Aqua LaunchAgent). In its first try (run `20261129-212332`) launchd started the agent at login, but the run ended before the probe's first round: run longer |
+| **The wallpaper is the fallback colour** | The wallpaper extension's Aerials provider fails (`WallpaperExtensionError` 3) | Find why; meanwhile a still-image wallpaper for the test user |
+| **WindowServer on CPU Metal is too slow** | WindowServer's sandbox denies dynamic code generation, so llvmpipe cannot JIT there (`OutOfMemory(Host)` from the plugin); `tools/disk/sandbox-allow-jit.py` lifts that, but with one CPU the login did not finish in 200 s (run `20261129-190732`). The desktop configuration therefore leaves WindowServer on the VRAM path and gives Metal to applications only | Several CPUs (P6), a persistent shader cache; then try again |
+| The welcome screen's "hello" lettering is missing | Language Chooser draws its background but not the animated lettering | Low priority: the desktop configuration skips Setup Assistant |
+| Language Chooser shows no panel without Metal | With `beringia_metal=0` its two full-screen windows stay black (runs `20261128-234915`, `20261129-000123`) | Skipped by `gui-user.py` (Setup Assistant marked done) |
+| Crash and exit loops | `pkd` crashes (`PlugInKitDaemon.framework` is not on disk), `mobileassetd` exits (`libmobileassetd.dylib`), both because the image has only 19 of the OS cryptex's 2757 files; `distnoted` agent and `iconservicesagent` restarts are not analysed yet | The whole OS cryptex in the image (P3) |
+| Not tried yet | `ssh` into and out of macOS, Screen Sharing, Safari, Chrome, Terminal | P5 and the applications step |
 
-## Important fixes in this round
+## Known limitations and deliberate bring-up choices
+
+| Area | State |
+|---|---|
+| CPUs | **One hosted CPU.** The pending word is atomic on both sides already; the block host call is already multi-CPU-safe (it copies its request once under `block_io_lock`); the thread dump refuses to run with more than one CPU (its walk takes no lock). |
+| System image | One APFS volume (role 0), not the System/Data/Preboot/VM container macOS expects; built by hand during M5 (`mkapfs` and linux-apfs-rw), not reproducible from this repository yet. Each run boots a 30 GB copy of a golden image (`scripts/run/disk-copy.sh`), with per-run changes applied by `experiment.sh --image-patch`: the CPU Metal bundle, `hosted-settings.py`, `gui-user.py`. No `SF_RESTRICTED` flags (hence `CSR_ALLOW_UNRESTRICTED_FS`); `/System/Volumes/Preboot` is a directory hidden from `statfs64` (patch 0039, `beringia_hide_preboot=1`). bluetoothd is disabled (no controller). |
+| Code signing | `amfi_get_out_of_my_way=1` in the desktop configuration: the CPU Metal plugin's libraries are ad-hoc signed, and WindowServer and apps load them only without library validation. A self-written unsigned `/sbin/launchd` is still rejected ("platform binaries only"). No full-system static trust cache from the loader; patch 0029 remains as the no-image4 fallback. |
+| kexts | A legacy prelinked kernel; kernelmanagerd cannot load the on-disk `SystemKernelExtensions.kc` (expected). BeringiaPlatform is linked into the kernel; a standalone BeringiaCPU kext is not done. BeringiaSMC serves DSMOS only, with the key the user supplies (`BERINGIA_OSK_FILE`). |
+| Display | 1280x800, one mode, through `/dev/beringia-fb`. The accelerator path (`beringia_accel=1`, a display pipe) is kept for a hardware Metal device later; WindowServer needs Metal on it. XNU runs under Linux's PAT, so the framebuffer's WC mappings are UC- (correct, slower than on hardware). |
+| Input | One keyboard (US key positions) and one absolute pointer with buttons; no scrolling or trackpad gestures yet. |
+| Network | One link, NAT through Linux (`tools/net/beringia-net.sh`, run by hand or by `experiment.sh --do`); no bridging, no IPv6 routing/connectivity (a link-local `fe80::` address only). The WSL kernel has no `nft_ct`, so the NAT table has no connection-state rule. |
+| kalloc_type | Degraded to size-based data zones (upstream LLVM has no `__builtin_xnu_type_summary`); no hang observed. |
+| Block I/O | BeringiaDisk mounts APFS read-write, reports a volatile write cache; a flush is an `fsync` of the image on the host; force-unit-access writes are not honoured individually. |
+| NMI / #MC | **Not forwarded yet**: in the foreign world they enter XNU's own handlers. |
+| NVRAM | IODTNVRAM is a stub; IONVRAM is announced as ready. |
+| Linux latency | While XNU runs with interrupts off, that Linux CPU takes no interrupts. Measure before SMP. |
+| Host memory | Copying 30 GB images fills WSL's page cache, which Windows does not get back by itself. `.wslconfig` has `autoMemoryReclaim=dropCache`, and `experiment.sh` drops the cache after the copy and after the run. |
+
+## Next steps, in order
+
+1. The desktop: the Dock and a wallpaper; check that the screen stays unlocked past ten minutes (the no-sleep and
+   no-screen-saver settings in `hosted-settings.py` run, run `20261129-212332`, but a long run has not been made).
+2. Applications: Terminal and TextEdit, then Safari and Chrome. Safari and WebKit need the OS cryptex's content and
+   the App cryptex, so this is also the start of P3.
+3. The system image from this repository (P3): the hard-link repair, the overrides, the account and the settings as
+   build steps; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) with `SF_RESTRICTED`,
+   so the Preboot hide and `CSR_ALLOW_UNRESTRICTED_FS` can go.
+4. `ssh` both ways and Screen Sharing; `beringia-net.sh` started with the run.
+5. Several CPUs, NMI/#MC forwarding, then the 30-minute stress run (P6); the CLI, service and CI (P7).
+
+## Important fixes during M5 and M7
 
 | Problem | Root cause | Fix |
 |---|---|---|
 | launchd waited forever after the ignition banner | `hw.osenvironment` is released by `registerNVRAMController`, which the hosted NVRAM stub bypasses | hosted patch 0035: BeringiaPlatform calls `sysctl_unblock_osenvironment()` |
-| launchd died with `EXC_BAD_ACCESS`, code `0xd 0` after ignition | Linux left **CR4.UMIP** set; macOS executes `sidt` in userspace in `__os_cpu_number`, which then raises #GP | `world_asm.S` clears CR4.UMIP on every foreign entry (commit `f661243`); since the audit, `to_linux` restores Linux's saved CR4 unconditionally |
-| registry matching crashed in `ramrod`; later softwareupdated panicked the kernel in `serializeProperties` | an `IOPlatformDevice` without a property table: `createNubs` made a platform nub from the IODTNVRAM stub, whose `dictionaryWithProperties()` is NULL | patch 0038 was a per-accessor workaround; patch 0044 names such entries, patch 0045 (BeringiaPlatform does not make a nub of the NVRAM service) removes the cause |
-| configd, opendirectoryd, remoted and kernelmanagerd blocked in `gethostuuid()` | x86 derives `IOPlatformUUID` from `/efi/platform/system-id`; the loader's `/options/platform-uuid` is hidden by the NVRAM stub | the loader supplies `system-id`; patch 0041 publishes the UUID |
-| XNU could write the host's RAM through its physmap | every physical page up to `phys_top` was mapped writable | hosted patch 0037 (P2): only conventional EFI ranges, exactly the carve-outs, are mapped |
-| no disk for a full system | RAM-disk images are limited by the carve-out | `BeringiaDisk` and the loader's `disk=PATH` backend, with `BERINGIA_DISK` forwarded by `boot.sh` |
-
-The detailed boot arguments and reproduction commands are in [research/m5-userspace-bringup.md](research/m5-userspace-bringup.md).
+| launchd died with `EXC_BAD_ACCESS`, code `0xd 0` after ignition | Linux left **CR4.UMIP** set; macOS executes `sidt` in userspace in `__os_cpu_number`, which then raises #GP | `world_asm.S` clears CR4.UMIP on every foreign entry; `to_linux` restores Linux's saved CR4 unconditionally |
+| softwareupdated panicked the kernel in `serializeProperties` | an `IOPlatformDevice` without a property table, made from the IODTNVRAM stub | patch 0045: BeringiaPlatform does not make a nub of the NVRAM service (0038 and 0044 were the earlier workarounds) |
+| configd, opendirectoryd, remoted and kernelmanagerd blocked in `gethostuuid()` | x86 derives `IOPlatformUUID` from `/efi/platform/system-id` | the loader supplies `system-id`; patch 0041 publishes the UUID |
+| XNU could write the host's RAM through its physmap | every physical page up to `phys_top` was mapped writable | hosted patch 0037: only the carve-outs are mapped |
+| The shared cache was refused (`vnode is not SIP-protected`) | the loader set `csrActiveConfig` without `kBootArgsFlagCSRActiveConfig` | `0x6f` with the flag |
+| CarbonCore aborted; then `cryptexd` aborted | `/System/Volumes/Preboot` is a plain directory on the root volume | patch 0039 hides it from `statfs64`; patch 0049 exempts `cryptexd` |
+| WindowServer waited forever in `IOKitWaitQuiet()`; then exited after 86 ms | a serial dext needed `IOUserSerial`; `IOHIDSystem not found` | both in the prelinked kernel |
+| powerd never ran (`timed`, `coreaudiod`, `apsd` failed) | 23 427 hard-linked file names lost in the image's extraction | `tools/disk/mtree.py --fix-hardlinks` |
+| Only the cursor reached the screen | CoreDisplay's DisplayPipe needs a PCI GPU with an accelerator; but for a framebuffer whose class name is not Intel/AMD/NVDA/AppleParavirt it maps VRAM instead | `BeringiaPCI` (a virtual PCI GPU) with `beringia_accel=0`: WindowServer composites into the VRAM (run `20261129-000838`) |
+| WindowServer refused the CPU Metal plugin | its libraries were unsigned | ad-hoc signatures and `@rpath` names at link time (`gpu/cpu-metal`) |
+| Keyboard Setup Assistant opened at every login | `IOHIDDevice::start()` publishes the identity methods' values over properties set before it | `BeringiaInput` overrides `newVendorIDNumber()` and the other identity methods |
+| `netif_rx` ran with interrupts off (found in review) | the host-call context has interrupts off, and `netif_rx` enables bottom halves | `bh_net_send` enables interrupts around it, as xnulinux does |
 
 ## Earlier host-stability fixes
 
@@ -129,39 +112,12 @@ The detailed boot arguments and reproduction commands are in [research/m5-usersp
 - **Thread dump** (`echo 1 > /sys/module/beringia_xnu/parameters/dump`), `tools/debug/symbolize.py`, and fatal
   userspace exception logging (hosted patch 0036); since patch 0047 also user stacks (`dump=NAME`, named with
   `tools/debug/dyldsym.py`) and user-memory peeks. macOS's own logs: `tools/debug/harvest.sh`.
+- **One experiment at a time**: `scripts/run/experiment.sh` takes a lock, boots a fresh copy of the golden image,
+  takes screenshots, runs timed actions (`--do`), stops the run in order (patch 0048) and keeps everything in the run
+  directory; `tools/debug/run-files.sh` reads files from a run's image afterwards.
 - **Run directories, host-side console log and the watchdog**: [debugging.md](debugging.md).
 - **Host isolation tests**: `tests/host/` memcheck/fpcheck pass on a quiet host and detect deliberate corruption.
 
-## Known limitations and deliberate bring-up choices
-
-| Area | State |
-|---|---|
-| Userland | The full system's launchd and ~200 processes run, WindowServer and Language Chooser among them. No interactive shell, no input, no login yet. bluetoothd is disabled in the image (no controller). |
-| System image | One APFS volume (role 0), not the System/Data/Preboot/VM container macOS expects; hand-built, not reproducible from this repository yet; no `SF_RESTRICTED` flags (hence `CSR_ALLOW_UNRESTRICTED_FS`). DroidVM found single-volume and union layouts a source of daemon crash loops and moved to a real multi-volume container. |
-| kexts | A legacy prelinked kernel (50 kexts). kernelmanagerd cannot load the on-disk `SystemKernelExtensions.kc` (expected with a legacy prelinked kernel). BeringiaPlatform is linked into the kernel; a standalone BeringiaCPU kext is not done. BeringiaSMC serves DSMOS only, with the DSMOS key the user supplies (`BERINGIA_OSK_FILE`). |
-| trust caches | `trust_cache_init` succeeds with the img4 interface; no full-system static trust cache is supplied by the loader yet. Patch 0029 remains as the no-image4 fallback. |
-| kalloc_type | Degraded to size-based data zones (upstream LLVM has no `__builtin_xnu_type_summary`). Kext views use the external fallback in the static format; no hang has been observed. |
-| Block I/O | BeringiaDisk mounts APFS read-write. It reports a volatile write cache and a flush is an `fsync` of the image on the host; force-unit-access writes are not honoured individually. The read-only fallback is not validated. |
-| LAPIC | A RAM page with no-op init; timer and IPIs go through the host. |
-| NMI / #MC | **Not forwarded yet**: in the foreign world they enter XNU's own handlers. |
-| NVRAM | IODTNVRAM is a stub; IONVRAM is announced as ready. NVRAM writes from ramrod report unsupported function. |
-| SMP | One hosted CPU. The pending word is atomic on both sides already. The block host call reads its request once, and the thread dump refuses to run with more than one CPU (its walk takes no lock). |
-| Display / input | A boot framebuffer (loader `fb=`), `BeringiaFramebuffer` (formerly `IONDRVFramebuffer`), screenshots through `/dev/beringia-fb`; no GPU, no Metal, a single fixed mode. No input device yet. XNU runs under Linux's PAT, so its WT mappings (PA1) are write-combining and its WC mappings (PA6), the framebuffer's, are UC- (hosted patch 0025 leaves the host PAT alone): correct, but drawing is slower than on real hardware. |
-| Linux latency | While XNU runs with interrupts off, that Linux CPU takes no interrupts. Measure before SMP. |
-
-## Next steps, in order
-
-1. Get Language Chooser's window (and then loginwindow's) onto the screen. It is ordered front on a configured
-   display; find out why WindowServer does not composite into the framebuffer (its render server port, no Metal
-   device, the display ID 0, the Installer Progress shield).
-2. Input: a keyboard and an absolute pointer the HID system accepts, fed from a viewer on the Windows side; a live
-   viewer instead of screenshots.
-3. Make the system image reproducible from this repository (`tools/disk/`): the hard-link repair and the launchd
-   overrides as build steps; the **whole** OS cryptex volume (RIDIFF forks + its APFS template); a real APFS container
-   (System, Data, Preboot, VM) with `SF_RESTRICTED`, so the Preboot hack and `CSR_ALLOW_UNRESTRICTED_FS` can go. Boot
-   from a fresh working copy of a pristine image, so each run's logs are its own.
-4. Skip Setup Assistant with a local account, then launch apps. Keep NMI/#MC forwarding, SMP and `tools/kc` CI tests
-   as separate hardening work.
-
 The 2026-11-27 audit of the M5 work, with every finding and what was done about it, is
-[audit/2026-11-27-m5-session-audit.md](audit/2026-11-27-m5-session-audit.md).
+[audit/2026-11-27-m5-session-audit.md](audit/2026-11-27-m5-session-audit.md); the display work is audited in
+[audit/2026-11-28-p1-accelerator-audit.md](audit/2026-11-28-p1-accelerator-audit.md).

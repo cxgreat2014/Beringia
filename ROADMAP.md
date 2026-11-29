@@ -8,14 +8,37 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 | M0 | Reproducible XNU build on Linux | `scripts/xnu/build.sh` produces `kernel.development` (x86_64, `xnu-12377.1.9`) from a pristine tag + `xnu/series` | ✅ |
 | M1 | Host foundation | Carve-outs claimed; world-switch self-test: enter a test world (own CR3/GDT/IDT/TSS), take and forward a Linux timer interrupt, return, 10⁶ round trips without a Linux warning | ✅ |
 | M2 | XNU early boot | `vstart` → `i386_init` → `kernel_bootstrap_thread`; XNU's console and panics reach the host log | ✅ |
-| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | 🔨 (single CPU: host timer, idle and interrupt forwarding work; 10-min run and SMP not done) |
-| M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (boot path done: legacy prelinked kernel + security stack, 14-min clean root-device wait; standalone BeringiaCPU not done) |
-| M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system's launchd and ~130 daemons run from BeringiaDisk; no console shell yet; keyboard and pointer reach GUI apps, see M7) |
-| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | ⬜ |
-| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | 🔨 (boot framebuffer + `BeringiaFramebuffer`; WindowServer composites app windows into the framebuffer (run `20261129-000838`, `beringia_pci=1 beringia_accel=0`); screenshots through `/dev/beringia-fb`; keyboard and pointer input from Linux (run `20261129-133424`); Language Chooser's own windows are black; no live viewer yet) |
+| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | 🔨 (one CPU: host timer, idle and interrupt forwarding carry the whole desktop; SMP and the 10-min criterion not done) |
+| M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel of 55 kexts is built by `scripts/kc/build-full.sh`; IOKit runs far past "waiting for root device", to the desktop. Open: a standalone `BeringiaCPU` kext, and a true `MH_FILESET` boot KC — not needed so far) |
+| M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system (not the recovery ramdisk) boots from BeringiaDisk and launchd (PID 1) runs ~200 processes; shell scripts run as launchd jobs, but no interactive console shell — deferred to M6) |
+| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` not tried yet) |
+| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | ✅ (the desktop: Finder's menu bar, Spotlight, Control Center, clock, run `20261129-201117`; keyboard and pointer from Linux; a CPU Metal device for applications; open: the Dock and the wallpaper are not drawn) |
 | M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | ⬜ |
 
 ## Now
+
+The hosted macOS 26 boots to the desktop on one CPU, logs a local user in automatically, takes keyboard and pointer
+input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
+work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
+[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock and the wallpaper; applications (Safari,
+Chrome, Terminal); a reproducible system image with the whole OS cryptex; several CPUs and a 30-minute stress run;
+a service, a CLI and CI.
+
+- 2026-11-29: **the desktop.** `tools/disk/gui-user.py` (from xnulinux) makes a local administrator (`beringia` /
+  `beringia`, a test account) with automatic login, and `tools/disk/hosted-settings.py` the system settings a hosted
+  machine needs. The user logs in, Finder's menu bar, Spotlight, Control Center and the clock are drawn, and Dock,
+  Finder, SystemUIServer, ControlCenter and WallpaperAgent run (runs `20261129-185759`, `20261129-201117`). Keyboard
+  Setup Assistant stays away once BeringiaInput reports its identity through IOHIDDevice's getters.
+- 2026-11-29: **the network.** `kexts/BeringiaNet` (adapted from xnulinux's XnuEthernet) is `en0`; frames go through
+  host calls 37/38 to the Linux device `beringia0` (`host/net.c`), where `tools/net/beringia-net.sh` runs DHCP, DNS and
+  NAT. macOS gets 192.168.77.42, pings the host and 1.1.1.1, resolves names and fetches https://kernel.org/ (run
+  `20261129-185216`).
+- 2026-11-29: **Metal, on the CPU (WindowServer excepted).** WindowServer loads the plugin once it is signed, but its
+  sandbox denies run-time code generation, so llvmpipe cannot JIT there; `tools/disk/sandbox-allow-jit.py` lifts that,
+  and WindowServer then translates its pipelines, but on one CPU the login did not finish in 200 s (run
+  `20261129-190732`). The desktop configuration leaves WindowServer without Metal for now.
+
+## History
 
 - 2026-11-29: **Metal, on the CPU.** xnulinux's CPU Metal plugin (metal2vulkan → Vulkan → Mesa lavapipe) is built for
   x86_64 macOS entirely on Linux (`gpu/cpu-metal`) and named by `BeringiaMetalAccelerator` (`beringia_metal=1`). In
@@ -95,8 +118,12 @@ Tracked as issues once the repository is public; listed here so they are not for
 - **iig output.** DriverKit interface code is pre-generated for a later XNU and adapted by `tools/build/iig_fixup.py`.
 - **Hyper-V specifics.** TSC frequency, x2APIC, synthetic timers and MSRs that Hyper-V refuses (#GP) on paths XNU
   takes at boot (power management, MCA, microcode).
-- **Code signing.** The kernel is not Apple's; AMFI policy for 25A353 userspace (trust caches, `amfi_get_out_of_my_way`)
-  needs a decision for M5.
-- **Kernel collection on Linux.** Building an x86_64 `MH_FILESET` boot KC without `kmutil`.
+- **Code signing.** The desktop runs with `amfi_get_out_of_my_way=1` (platform processes load the ad-hoc-signed CPU
+  Metal plugin only with library validation off, as on xnulinux) and `CSR_ALLOW_UNRESTRICTED_FS`. Keeping AMFI on
+  would need our own trust cache for Beringia's binaries.
+- **Sandbox and JIT.** WindowServer's sandbox denies run-time code generation, which the CPU Metal device needs;
+  `tools/disk/sandbox-allow-jit.py` lifts it on test images only. A hardware Vulkan driver (no JIT) would not need it.
+- **Kernel collection on Linux.** The legacy prelinked kernel works (`tools/kc`); an x86_64 `MH_FILESET` boot KC
+  without `kmutil` is not needed so far.
 
 The previous, abandoned approach and why: [docs/audit/2026-11-prior-x86-attempt.md](docs/audit/2026-11-prior-x86-attempt.md).

@@ -22,7 +22,8 @@ APSL-2.0 / others per file) runs arm64 XNU as a Linux kernel module. Beringia is
 follows its architecture. Any file adapted from xnulinux states so in its header and keeps the original license and
 copyright notice. `gpu/cpu-metal/src/` (the CPU Metal plugin, GPL-2.0-or-later, and its shim, BSD-2-Clause-Patent, which xnulinux
 adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `gpu/cpu-metal/patches/` and parts of
-`gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`.
+`gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`; `kexts/BeringiaNet` (BSD-2-Clause-Patent) from its Ethernet driver,
+and `tools/disk/gui-user.py` and parts of `tools/disk/hosted-settings.py` (GPL-2.0-only) from its tools and disk script.
 
 ## Apple software
 

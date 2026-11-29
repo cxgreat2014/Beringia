@@ -10,8 +10,13 @@ no hypervisor and no emulation in between. Linux lends XNU memory, time, interru
 The first target is **WSL2 on an x86_64 Windows PC**, validated with a **macOS 26.0 (build 25A353) x86_64 system
 disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 
-> Status: **early bring-up, built in public.** Nothing boots yet. See [ROADMAP.md](ROADMAP.md) for where we are and
-> [docs/plan.md](docs/plan.md) for how we intend to get there. 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
+> Status (2026-11-29): **the hosted macOS 26 boots to the desktop.** A local user logs in automatically and Finder's
+> menu bar, Spotlight, Control Center and the clock are drawn (screenshots from the host); the keyboard and pointer are
+> driven from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (an HTTPS fetch of kernel.org
+> returns 200); applications get a Metal device that runs on the CPU. It is still bring-up: one CPU, a hand-built
+> system image, the Dock and the wallpaper not drawn yet, AMFI relaxed. Where things stand and what is next:
+> [ROADMAP.md](ROADMAP.md), [docs/current-issues.md](docs/current-issues.md), [docs/plan.md](docs/plan.md).
+> 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
 
 The name: Beringia was the land bridge between two continents. Here the continents are two kernels, and the bridge is
 a world switch.
@@ -19,13 +24,13 @@ a world switch.
 ## How it works (short version)
 
 ```
- macOS processes (launchd, ...)          Linux processes (systemd, sshd, ...)
- ───────────────────────────────         ───────────────────────────────────
- XNU, x86_64, hosted machine layer  │
+ macOS processes (launchd, WindowServer, Finder, ...)   Linux processes (systemd, sshd, dnsmasq, a viewer, ...)
+ ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
+ XNU, x86_64, hosted machine layer + Beringia kexts  │
    ↕ beringia ABI (xnu/include/beringia/abi.h): host calls, forwarded interrupts
  beringia_xnu.ko   (APSL-2.0)  loads XNU, builds its boot environment, dispatches host calls
    ↕ host interface (host/include/beringia/host.h)
- beringia_host.ko  (GPL-2.0)   memory, world switch, interrupt forwarding, timers, CPUs, files
+ beringia_host.ko  (GPL-2.0)   memory, world switch, interrupt forwarding, timers, CPUs, files, devices
  Linux kernel (x86_64; first target: WSL2)
 ```
 
@@ -36,47 +41,59 @@ a world switch.
   its own pmap, so the page tables it builds are walked by the hardware.
 - **Interrupts stay Linux's.** A hardware interrupt that arrives while XNU runs enters XNU's IDT and is handed straight
   back to Linux's handler; XNU's own timer and IPIs are delivered by the host.
-- **Devices are paravirtual.** Disk, console, network and display are small IOKit drivers talking to the host.
+- **Devices are paravirtual kexts** talking to the host: a disk (a file on the Linux side, `BeringiaDisk`), a display
+  (a framebuffer Linux reads as `/dev/beringia-fb`, `BeringiaFramebuffer`), a keyboard and pointer fed from
+  `/dev/beringia-input` (`BeringiaInput`), an Ethernet link that is the Linux network device `beringia0`
+  (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
+- **Metal on the CPU.** `BeringiaMetalAccelerator` names a Metal plugin (`gpu/cpu-metal`, xnulinux's CPU Metal device:
+  Metal → metal2vulkan → Vulkan → Mesa lavapipe), built for x86_64 macOS entirely on Linux.
 
-Details: [docs/architecture.md](docs/architecture.md).
+Details: [docs/architecture.md](docs/architecture.md). How to build and run it: [docs/usage.md](docs/usage.md).
 
 ## Repository layout
 
 | Path | License | What |
 |---|---|---|
-| `host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals |
-| `loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/kernel-collection loader, boot environment, host-call dispatch |
+| `host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
+| `loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
 | `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`xnu/series`) and the shared ABI header |
-| `kexts/` | APSL-2.0 | Hosted platform, CPU and paravirtual device drivers for XNU |
-| `scripts/` | GPL-2.0-only | Toolchain, XNU build, host setup, boot and asset scripts |
-| `tools/` | GPL-2.0-only | Mach-O / kernel-collection / disk / debugging tools |
-| `tests/` | GPL-2.0-only | Tests |
-| `docs/` | GPL-2.0-only | Design, plan, ADRs, setup guides |
+| `kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([kexts/README.md](kexts/README.md)) |
+| `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
+| `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
+| `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, input, network and macOS-side probe tools |
+| `tests/` | GPL-2.0-only | Tests and recorded results |
+| `docs/` | GPL-2.0-only | Design, plan, ADRs, setup guides, research notes, audits |
 
 Interface headers shared across the license line (`host/include/beringia/host.h`, `xnu/include/beringia/abi.h`) are
-MIT. Every file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE).
+MIT. Every file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
-## Building (work in progress)
+## Building
 
 ```sh
-scripts/toolchain/setup.sh     # Darwin cross toolchain on Linux (cctools/ld64, MIG, SDK, KDK headers)
-scripts/xnu/prepare.sh         # fetch xnu-12377.1.9, apply xnu/series
-scripts/xnu/fakeroot.sh        # header-only SDK root + libfirehose_kernel
-scripts/xnu/build.sh           # kernel.development for x86_64
-scripts/host/build-modules.sh  # beringia_host.ko + beringia_xnu.ko against the running kernel
+scripts/toolchain/setup.sh             # Darwin cross toolchain on Linux (cctools/ld64, MIG, SDK, KDK headers)
+scripts/xnu/prepare.sh                 # fetch xnu-12377.1.9, apply xnu/series
+scripts/xnu/fakeroot.sh                # header-only SDK root + libfirehose_kernel
+scripts/xnu/build.sh                   # kernel.development for x86_64
+scripts/kc/build-full.sh               # Beringia's kexts + Apple's kexts from your KDK -> the prelinked kernel
+gpu/cpu-metal/scripts/fetch-sources.sh # then build-m2v, build-llvm, build-lavapipe, build-vkloader, build-bundle
 ```
 
-Host setup for WSL2 (custom kernel, reserved memory): [docs/setup/wsl2.md](docs/setup/wsl2.md).
+The host modules are built by `scripts/run/boot.sh` against the running kernel. Host setup for WSL2 (custom kernel,
+reserved memory): [docs/setup/wsl2.md](docs/setup/wsl2.md). Running the desktop: [docs/usage.md](docs/usage.md).
 
 ## What this repository never contains
 
 No Apple binaries: no kernels, kexts, kernel collections, trust caches, SDKs, KDKs or system disks. Scripts fetch or
-read them from your own sources at build time; see [docs/setup/macos-assets.md](docs/setup/macos-assets.md).
+read them from your own sources at build time; see [docs/setup/macos-assets.md](docs/setup/macos-assets.md). Upstream
+sources the CPU Metal plugin builds against (metal2vulkan, Mesa, LLVM, the Vulkan loader) are fetched at pinned
+revisions and never committed.
 
 ## Acknowledgements
 
 - [xnulinux](https://github.com/AFK-surf/xnulinux) — the arm64 project that first ran macOS userspace this way (XNU as
-  a Linux module on arm64). Beringia's design follows its proven split between a GPL host module and an APSL XNU-side
-  module; where code is adapted from it, the file says so and keeps its license. See [NOTICE.md](NOTICE.md).
+  a Linux module on arm64). Beringia's design follows its split between a GPL host module and an APSL XNU-side module,
+  and several parts are adapted from it (the CPU Metal plugin, the Ethernet driver, the test account tool); every such
+  file says so and keeps its license. See [NOTICE.md](NOTICE.md).
 - [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) — the Linux-hosted Darwin toolchain and XNU build support.
+- [metal2vulkan](https://github.com/steelbrain/metal2vulkan), [Mesa](https://mesa3d.org) and the Khronos Vulkan loader.
 - Apple's open-source [XNU](https://github.com/apple-oss-distributions/xnu).

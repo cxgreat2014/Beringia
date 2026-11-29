@@ -26,7 +26,7 @@ missing name with link(2) from a name of the same inode that is present; ROOT ca
 itself mounted read-write with linux-apfs-rw.
 
 Decoding the IM4P needs an LZFSE decoder (Apple's open-source lzfse, BSD-3-Clause); extracting `mtree.txt` from the
-archive is a few lines over the AA01 format. Both belong in the image builder that is still to be written (M6).
+archive is a few lines over the AA01 format. Both belong in the image builder that is still to be written (P3).
 
 ## overrides.sh, launchd-disabled.py: bring-up changes to the image
 
@@ -42,3 +42,19 @@ the mount point last it fits `scripts/run/experiment.sh --image-patch`, which tr
 sudo scripts/run/experiment.sh --note "without Installer Progress" \
   --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 ```
+
+## Per-run changes for the desktop and for probes
+
+These change a mounted image (as root) and all take the mount point last, so each fits `--image-patch`; chain several
+with `&&`, giving `"$MNT"` to all but the last (see [../../docs/usage.md](../../docs/usage.md#running-the-desktop)).
+They are meant for a run's copy, not for the golden image. Until the image builder exists (P3 in
+[../../docs/plan.md](../../docs/plan.md)), the desktop configuration applies the first three on every run.
+
+| Tool | What |
+|---|---|
+| `gui-user.py [NAME PASSWORD UID] MNT` | The local administrator (default `beringia` / `beringia`, uid 501), its home from the system template, automatic login, Setup Assistant marked done. From xnulinux's `tools/hosted/gui-user.py`. |
+| `hosted-settings.py MNT` | What a hosted machine needs (adapted from xnulinux's disk script): `kern.memorystatus_highwater_enabled=0` (the CPU Metal device does a GPU's work inside its clients), BeringiaInput's keyboard recorded as ANSI, no display or system sleep, no screen saver |
+| `copy-into.py SRC DEST MNT` | Copies a file or a tree into the image owned by root:wheel, e.g. the CPU Metal plugin to `/Library/GPUBundles/XnuCpuMetal.bundle` |
+| `probe-daemon.py [--agent \| --aqua] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
+| `tcc-grant.py SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database |
+| `sandbox-allow-jit.py PROFILE... MNT` | Allows dynamic code generation in the named sandbox profiles (WindowServer's, for llvmpipe); weakens them, so test images only |
