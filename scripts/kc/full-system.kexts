@@ -61,6 +61,8 @@ Dont Steal Mac OS X.kext
 IOReportFamily.kext
 IOHIDFamily.kext
 IOHIDFamily.kext/Contents/PlugIns/IOHIDSystem.kext
+# IOHIDEventDriver (personalities only; the class is in IOHIDFamily): parses BeringiaInput's report descriptor
+IOHIDFamily.kext/Contents/PlugIns/IOHIDEventDriver.kext
 IOGraphicsFamily.kext
 IONDRVSupport.kext
 AppleGraphicsControl.kext/Contents/PlugIns/AppleGraphicsDeviceControl.kext

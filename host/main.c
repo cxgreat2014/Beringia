@@ -229,6 +229,9 @@ static int __init bh_init(void)
 		if (err)
 			goto out_mem;
 	}
+	err = bh_input_init();
+	if (err)
+		goto out_mem;
 	return 0;
 out_mem:
 	bh_mem_exit();
@@ -245,6 +248,7 @@ static void __exit bh_exit(void)
 	bh_cpu_stop_all();
 	bh_cpu_exit();
 	bh_fb_unpublish();	/* normally the loader's job; never leave the device pointing at unmapped memory */
+	bh_input_exit();
 	bh_mem_exit();
 	bh_log("beringia_host unloaded");
 	flush_work(&trace_work);

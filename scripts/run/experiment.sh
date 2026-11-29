@@ -13,6 +13,9 @@
 #                          --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 #     --grep REGEX         put unified-log messages (or processes) matching REGEX into the summary; repeatable
 #     --settle SECS        wait this long after the last screenshot before stopping, so logd persists more (default 30)
+#     --do SECS:COMMAND    at SECS seconds (the same clock as --shots), run the shell command line COMMAND from the
+#                          repository root, e.g. --do "90:python3 -I tools/input/inject.py move 0.5 0.5"; repeatable;
+#                          output in actions.log
 #     --keep-running       leave XNU running at the end (no stop, no harvest)
 #
 # Needs BERINGIA_GOLDEN (the image is copied by scripts/run/disk-copy.sh) and the usual boot.sh settings (local.env,
@@ -25,7 +28,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
 
 note= shots=60,120,180 dumps= patch= settle=30 keep=0
-greps=()
+greps=() actions=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--note) note=$2; shift 2 ;;
@@ -34,6 +37,7 @@ while [ $# -gt 0 ]; do
 	--image-patch) patch=$2; shift 2 ;;
 	--grep) greps+=(--grep "$2"); shift 2 ;;
 	--settle) settle=$2; shift 2 ;;
+	--do) case $2 in [0-9]*:*) actions+=("$2") ;; *) die "--do wants SECS:COMMAND" ;; esac; shift 2 ;;
 	--keep-running) keep=1; shift ;;
 	*) die "unknown option $1 (see the header of $0)" ;;
 	esac
@@ -75,14 +79,22 @@ t0=$(date +%s)
 log "running; run directory $run_dir"
 
 panicked() { dmesg | grep -q "XNU PANIC"; }
+# One timeline: screenshots and --do actions, in time order (an action and a shot at the same second: the action first).
 IFS=, read -r -a times <<< "$shots"
-for t in "${times[@]}"; do
+timeline=$( { for t in "${times[@]}"; do printf '%s\t1\tshot\n' "$t"; done
+	for a in "${actions[@]}"; do printf '%s\t0\t%s\n' "${a%%:*}" "${a#*:}"; done; } | sort -t $'\t' -k1,1n -k2,2n)
+while IFS=$'\t' read -r t _ what; do
+	[ -n "$t" ] || continue
 	while [ $(( $(date +%s) - t0 )) -lt "$t" ]; do
 		panicked && break 2
-		sleep 2
+		sleep 1
 	done
-	python3 -I "$root/tools/debug/fbshot.py" "$run_dir/fb-${t}s.png" > /dev/null || log "screenshot at ${t}s failed"
-done
+	if [ "$what" = shot ]; then
+		python3 -I "$root/tools/debug/fbshot.py" "$run_dir/fb-${t}s.png" > /dev/null || log "screenshot at ${t}s failed"
+	else
+		{ echo "== ${t}s: $what"; (cd "$root" && bash -c "$what") 2>&1; echo "== exit $?"; } >> "$run_dir/actions.log"
+	fi
+done <<< "$timeline"
 if panicked; then
 	log "XNU panicked"
 fi

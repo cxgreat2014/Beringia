@@ -14,6 +14,10 @@ int bh_cpu_init(void);
 void bh_cpu_exit(void);
 
 
+/* input.c: /dev/beringia-input */
+int bh_input_init(void);
+void bh_input_exit(void);
+
 /* selftest.c */
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin);
 

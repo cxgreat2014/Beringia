@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: APSL-2.0
+/*
+ * BeringiaHIDDevice: one synthetic HID transport (IOHIDDevice) presenting a 6-key-rollover keyboard and an absolute
+ * pointer. Apple's IOHIDEventDriver, attached to the IOHIDInterfaces this device publishes, parses the report
+ * descriptor and turns the reports fed here into keyboard and pointer events for IOHIDSystem and WindowServer.
+ *
+ * Records come from the host through BERINGIA_CALL_INPUT_READ (xnu/include/beringia/abi.h); Linux user space writes
+ * them to /dev/beringia-input (host/input.c, tools/input/inject.py).
+ */
+#ifndef _BERINGIA_INPUT_H_
+#define _BERINGIA_INPUT_H_
+
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/hid/IOHIDDevice.h>
+#include <kern/thread_call.h>
+
+extern "C" {
+#include <beringia/abi.h>
+}
+
+class BeringiaHIDDevice : public IOHIDDevice
+{
+	OSDeclareDefaultStructors(BeringiaHIDDevice)
+
+	UInt64 fHostCall;                       /* beringia_hc boot argument, 0: none */
+	IOBufferMemoryDescriptor *fDMA;         /* one physically contiguous request page */
+	beringia_input_req *fReq;
+	UInt64 fReqPA;
+	thread_call_t fPoll;
+	volatile bool fStopping;                /* set before the poll is cancelled: a running poll does not re-arm */
+	bool fNoHostCallLogged;
+	bool fFirstRecordLogged;
+
+	/* current HID state, sent as a full report after every change */
+	UInt8 fModifiers;
+	UInt8 fKeys[6];
+	UInt16 fX, fY;
+	UInt8 fButtons;
+
+	void schedulePoll(void);
+	static void poll(thread_call_param_t self, thread_call_param_t unused);
+	void drain(void);
+	void apply(const beringia_input_event *event);
+	void sendKeyboard(void);
+	void sendPointer(void);
+	IOReturn sendReport(const void *report, IOByteCount length);
+
+public:
+	virtual bool handleStart(IOService *provider) APPLE_KEXT_OVERRIDE;
+	virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
+	virtual void free(void) APPLE_KEXT_OVERRIDE;
+	virtual IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const APPLE_KEXT_OVERRIDE;
+};
+
+#endif /* _BERINGIA_INPUT_H_ */
