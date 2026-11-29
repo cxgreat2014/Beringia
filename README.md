@@ -10,12 +10,13 @@ no hypervisor and no emulation in between. Linux lends XNU memory, time, interru
 The first target is **WSL2 on an x86_64 Windows PC**, validated with a **macOS 26.0 (build 25A353) x86_64 system
 disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 
-> Status (2026-11-29): **the hosted macOS 26 boots to the desktop.** A local user logs in automatically and Finder's
-> menu bar, Spotlight, Control Center and the clock are drawn (screenshots from the host); the keyboard and pointer are
-> driven from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (an HTTPS fetch of kernel.org
-> returns 200); applications get a Metal device that runs on the CPU. It is still bring-up: one CPU, a hand-built
-> system image, the Dock and the wallpaper not drawn yet, AMFI relaxed. Where things stand and what is next:
-> [ROADMAP.md](ROADMAP.md), [docs/current-issues.md](docs/current-issues.md), [docs/plan.md](docs/plan.md).
+> Status (2026-11-30): **the hosted macOS 26 boots to the desktop and runs applications.** A local user logs in
+> automatically; Finder's menu bar, Spotlight, Control Center and the clock are drawn, and `open -a Terminal` and
+> `open -a TextEdit` both open real windows on screen (run `20261130-011526`). The keyboard and pointer are driven
+> from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (HTTPS 200); applications get a
+> Metal device that runs on the CPU. It is still bring-up: one CPU, a hand-built system image, the Dock's icons and
+> the wallpaper not drawn yet, AMFI relaxed. Where things stand and what is next: [ROADMAP.md](ROADMAP.md),
+> [docs/current-issues.md](docs/current-issues.md), [docs/plan.md](docs/plan.md).
 > 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
 
 The name: Beringia was the land bridge between two continents. Here the continents are two kernels, and the bridge is
