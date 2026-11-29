@@ -1,3 +1,8 @@
+Upstream: steelbrain/metal2vulkan (d9236a8a11d3b90a1aa27b54e2d74d3891c4d2e5)
+Upstream-License: GPL-2.0-or-later OR LGPL-3.0-or-later
+Patch-License: GPL-2.0-or-later OR LGPL-3.0-or-later (provided under the same license as upstream)
+Subject: Hand the loader the chosen ICD directly (VK_LUNARG_direct_driver_loading); from xnulinux at dc8b093
+
 diff --git a/crates/metal2vulkan-runtime/src/device/adopt.rs b/crates/metal2vulkan-runtime/src/device/adopt.rs
 index 4a81bc8..57c84bf 100644
 --- a/crates/metal2vulkan-runtime/src/device/adopt.rs

@@ -38,7 +38,8 @@ cat > "$prefix/bin/llvm-config" <<'EOF'
 # the target's system libraries.
 out=$("$(dirname "$0")/llvm-config-native" "$@") || exit $?
 case " $* " in
-*" --system-libs "*) printf '%s\n' "$out" | sed -E 's/(^| )-l(rt|dl|zstd|xml2|z)( |$)/ /g; s/(^| )-l(rt|dl|zstd|xml2|z)( |$)/ /g' ;;
+*" --system-libs "*) printf '%s\n' "$out" |
+	awk '{ n = 0; for (i = 1; i <= NF; i++) if ($i !~ /^-l(rt|dl|zstd|xml2|z)$/) printf "%s%s", (n++ ? " " : ""), $i; print "" }' ;;
 *) printf '%s\n' "$out" ;;
 esac
 EOF

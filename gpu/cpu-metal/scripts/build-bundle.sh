@@ -26,13 +26,15 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Content
 	"$tmp/stubs/IOGPU.framework"
 cp "$here/src/bundle/Info.plist" "$bundle/Contents/Info.plist"
 
-# 1. the libraries, with @rpath install names
-inst=/usr/bin/llvm-install-name-tool-21
+# 1. the libraries, as built: @rpath install names set and ad-hoc signed at link time. Rewriting an install name here
+# would invalidate the signature, and WindowServer (library validation) refuses unsigned code, so check, do not fix.
+otool=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-otool
 cp -L "$dist/m2v/lib/libxnu_m2v.dylib" "$dist/vulkan-loader/lib/libvulkan.1.dylib" \
 	"$dist/lavapipe/lib/libvulkan_lvp.dylib" "$bundle/Contents/Frameworks/"
 for lib in libxnu_m2v.dylib libvulkan.1.dylib libvulkan_lvp.dylib; do
-	chmod u+w "$bundle/Contents/Frameworks/$lib"
-	"$inst" -id "@rpath/$lib" "$bundle/Contents/Frameworks/$lib"
+	f=$bundle/Contents/Frameworks/$lib
+	[ "$("$otool" -D "$f" | tail -1)" = "@rpath/$lib" ] || die "$lib: install name is not @rpath/$lib (rebuild it)"
+	"$otool" -l "$f" | grep -q LC_CODE_SIGNATURE || die "$lib: not signed (rebuild it with darwin-cc / darwin.cmake)"
 done
 
 # 2. relocatable ICD manifests (top level for explicit selection, vulkan/icd.d for the loader's search)

@@ -34,7 +34,6 @@ export PATH=$tools:$PATH
 # The compilers are the darwin-cc/darwin-c++ drivers (target, SDK and ld64.lld in one command): meson detects the
 # linker by running the compiler alone with -Wl,--version, so link flags in the cross file's options come too late.
 export BERINGIA_SDK
-ln -sf darwin-cc "$here/darwin-c++"
 cross=$gpu/build/darwin-x86_64.cross
 cat > "$cross" <<EOF
 [binaries]
@@ -73,4 +72,7 @@ if [ ! -f "$build/build.ninja" ]; then
 fi
 nice -n 15 ninja -C "$build" -j"$jobs"
 ninja -C "$build" install > /dev/null
+# meson's install rewrites the install name (invalidating the ad-hoc signature darwin-cc gave the link): keep the
+# build tree's dylib, which is signed and named @rpath/libvulkan_lvp.dylib
+cp -f "$build/src/gallium/targets/lavapipe/libvulkan_lvp.dylib" "$prefix/lib/libvulkan_lvp.dylib"
 log "lavapipe for x86_64 macOS in $prefix"

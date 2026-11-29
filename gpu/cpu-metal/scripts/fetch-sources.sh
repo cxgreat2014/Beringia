@@ -44,14 +44,16 @@ git_at metal2vulkan  https://github.com/steelbrain/metal2vulkan.git   d9236a8a11
 git_at Vulkan-Loader https://github.com/KhronosGroup/Vulkan-Loader.git fa218055ff4948b159f31d43f800c808a13d51df  # vulkan-sdk-1.4.363.0, Apache-2.0
 fetch() {   # fetch URL FILE SHA256: resumable download, then checked against the pinned hash
 	local try
-	if ! echo "$3  $2" | sha256sum -c --quiet - 2> /dev/null; then
-		for try in 1 2 3 4 5 6; do
-			curl -fsSL -C - -o "$2" "$1" && break
-			[ "$try" = 6 ] && return 1
-			sleep $((try * 5))
-		done
-	fi
-	echo "$3  $2" | sha256sum -c --quiet - || { rm -f "$2"; die "$2: checksum mismatch (removed; run again)"; }
+	sha_ok() { echo "$3  $2" | sha256sum -c --quiet - > /dev/null 2>&1; }
+	sha_ok "$@" && return 0
+	for try in 1 2 3 4 5 6; do
+		# resume a partial file first; a whole but corrupt one cannot be resumed, so the last tries start afresh
+		[ "$try" -ge 4 ] && rm -f "$2"
+		curl -fsSL -C - -o "$2" "$1" && sha_ok "$@" && return 0
+		sleep $((try * 5))
+	done
+	rm -f "$2"
+	die "$1: download failed or its checksum does not match (partial file removed)"
 }
 untar() {   # untar FILE DIR: extract into a temporary directory and move it into place only when complete
 	rm -rf "$2.tmp"
@@ -61,13 +63,15 @@ untar() {   # untar FILE DIR: extract into a temporary directory and move it int
 # LLVM as the release tarball (llvmorg-22.1.8 = ca7933e47d3a), resumable; Apache-2.0 WITH LLVM-exception
 llvm_tar=$BERINGIA_WORK/gpu/build/llvm-project-22.1.8.src.tar.xz
 [ -d llvm-project ] || {
-	fetch https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/llvm-project-22.1.8.src.tar.xz "$llvm_tar" 		922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888
+	fetch https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/llvm-project-22.1.8.src.tar.xz "$llvm_tar" \
+		922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888
 	untar "$llvm_tar" llvm-project
 }
 echo "llvm-project 22.1.8"
 tarball=$BERINGIA_WORK/gpu/build/mesa-26.3.1.tar.xz
 [ -d mesa ] || {   # MIT (lavapipe)
-	fetch https://archive.mesa3d.org/mesa-26.3.1.tar.xz "$tarball" 		4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
+	fetch https://archive.mesa3d.org/mesa-26.3.1.tar.xz "$tarball" \
+		4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
 	untar "$tarball" mesa
 }
 apply_patches metal2vulkan  metal2vulkan

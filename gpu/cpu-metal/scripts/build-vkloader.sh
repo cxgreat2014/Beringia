@@ -18,7 +18,8 @@ if [ ! -f "$build/build.ninja" ]; then
 	cmake -G Ninja -S "$src" -B "$build" \
 		-DCMAKE_TOOLCHAIN_FILE="$here/darwin.cmake" \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-		-DUPDATE_DEPS=ON -DBUILD_TESTS=OFF -DBUILD_WERROR=OFF
+		-DUPDATE_DEPS=ON -DBUILD_TESTS=OFF -DBUILD_WERROR=OFF \
+		-DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
 fi
 nice -n 15 ninja -C "$build" -j"$jobs"
 ninja -C "$build" install > /dev/null

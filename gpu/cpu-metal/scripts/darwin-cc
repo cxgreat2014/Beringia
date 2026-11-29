@@ -4,16 +4,18 @@
 # linker (ld64.lld reads the SDK's .tbd stubs). Used as CC/CXX/linker by the CPU Metal plugin builds (cargo, meson,
 # cmake). Invoked as darwin-c++ (a symlink) it drives clang++. The linker options are added only when the command
 # links: on a compile-only command (-c, -S, -E) clang warns that they are unused, and build systems probe features
-# with -Werror=unused-command-line-argument, which turned every meson check into a "no".
+# with -Werror=unused-command-line-argument, which turned every meson check into a "no". Every link is ad-hoc signed
+# (-adhoc_codesign): macOS refuses unsigned code in processes with library validation (WindowServer: "Code has to be
+# at least ad-hoc signed"), and a signature must not be invalidated afterwards (no install_name_tool on the output).
 : "${BERINGIA_SDK:?set BERINGIA_SDK (scripts/lib/env.sh)}"
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 case $(basename "$0") in *c++*) cc=${BERINGIA_HOST_CLANGXX:-clang++-21} ;; esac
 link=1
 for a in "$@"; do
-	case $a in -c|-S|-E|-M|-MM) link=0 ;; esac
+	case $a in -c|-S|-E|-M|-MM|-fsyntax-only) link=0 ;; esac
 done
 if [ "$link" = 1 ]; then
 	exec "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld \
-		--ld-path="${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}" -mlinker-version=900 "$@"
+		--ld-path="${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}" -mlinker-version=900 -Wl,-adhoc_codesign "$@"
 fi
 exec "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" "$@"
