@@ -203,6 +203,30 @@ load_failed() {
 }
 trap load_failed EXIT
 
+# Keep Hyper-V's VMBus channels off the CPUs XNU will run on. With 4 hosted CPUs on Linux CPUs 1-4, where Hyper-V had
+# bound four of netvsc's channels, eth0 received nothing for the whole run (2026-12-01); moving the channels while XNU
+# ran did not revive it, and it recovered once the run ended. The likely cause: a hosted CPU runs the softirqs (NAPI)
+# that its channels' interrupts raise only between its stretches in XNU. A channel that cannot be moved is left alone.
+first=${BERINGIA_LINUX_CPU:-1} count=${BERINGIA_NCPUS:-1}
+spares=()
+for ((c = 0; c < $(nproc --all); c++)); do
+	[ "$c" -ge "$first" ] && [ "$c" -lt $((first + count)) ] || spares+=("$c")
+done
+moved=0 moves=
+for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
+	[ ${#spares[@]} -gt 0 ] && [ -w "$f" ] || continue
+	cpu=$(cat "$f")
+	[ "$cpu" -ge "$first" ] && [ "$cpu" -lt $((first + count)) ] || continue
+	to=${spares[$((moved % ${#spares[@]}))]}
+	if echo "$to" > "$f" 2> /dev/null; then
+		moved=$((moved + 1))
+		dev=${f%/channels/*}
+		log "VMBus channel $(basename "$(dirname "$f")") of $(basename "$dev"): CPU $cpu -> $to"
+		moves="$moves $(basename "$(dirname "$f")"):$cpu->$to"
+	fi
+done
+[ -z "$run_dir" ] || echo "vmbus_moved=${moves# }" >> "$run_dir/meta.txt"
+
 insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_RAM:+ram="$BERINGIA_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
