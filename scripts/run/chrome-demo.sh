@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Boot the hosted macOS with Google Chrome open, and leave it running for the WSLg viewer. Run as root:
+#
+#   scripts/run/chrome-demo.sh [URL]          default URL: the offline test page (tools/macos/beringia.html)
+#
+# Before: scripts/apps/fetch-chrome.sh ($BERINGIA_WORK/apps/Google Chrome.app), the CPU Metal bundle
+# (gpu/cpu-metal/scripts/build-bundle.sh), tools/macos/build.sh (cgprobe), and the host modules built as the tree's
+# owner (experiment.sh checks). The network comes up three seconds after the modules load (tools/net/beringia-net.sh).
+# After: the viewer on WSLg, tools/input/viewer.py (as root, with WSLg's DISPLAY/WAYLAND_DISPLAY); to end the run,
+# scripts/run/stop.sh, then tools/net/beringia-net.sh down.
+#
+# BERINGIA_CHROME_GOLDEN   the image (default: $BERINGIA_ASSETS/system.cryptex.img, the one with the OS cryptex merged)
+# BERINGIA_NCPUS           hosted CPUs (default 4)
+# BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
+# BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
+#
+# experiment.sh reads local.env again: it must set BERINGIA_GOLDEN, BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
+# ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
+set -euo pipefail
+. "$(dirname "$0")/../lib/env.sh"
+[ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
+
+url=${1:-file:///Users/Shared/beringia.html}
+app=$BERINGIA_WORK/apps/Google\ Chrome.app
+bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
+cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
+[ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
+[ -d "$bundle" ] || die "no $bundle (gpu/cpu-metal/scripts/build-bundle.sh)"
+[ -x "$cgprobe" ] || die "no $cgprobe (tools/macos/build.sh)"
+
+export BERINGIA_GOLDEN=${BERINGIA_CHROME_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
+export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
+export BERINGIA_BOOT_ARGS=${BERINGIA_CHROME_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
+# No first-run dialogs, no keychain, software rendering and compositing, no updater or background traffic, a
+# throwaway profile, and Chrome's own log on stderr (open-app.sh keeps it in /var/tmp). If helpers fail to start,
+# add --no-sandbox.
+flags=${BERINGIA_CHROME_FLAGS:-"--user-data-dir=/tmp/beringia-chrome --no-first-run --no-default-browser-check --use-mock-keychain --disable-gpu --disable-gpu-compositing --disable-updater-scheduler --disable-component-update --disable-background-networking --disable-features=MachPortRendezvousValidatePeerRequirements --enable-logging=stderr --v=1"}
+
+# The image patch is one shell command line; experiment.sh appends the mount point to its last command and sets MNT.
+q() { printf '%q' "$1"; }
+patch="python3 -I tools/disk/copy-into.py $(q "$bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
+patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
+patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
+patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
+# shellcheck disable=SC2086  # the flags are separate words
+patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
+patch+=" $(q "Google Chrome") $flags $(q "$url") \"\$MNT\""
+patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
+patch+=" --interval 60 \"\$MNT\""
+patch+=" && python3 -I tools/disk/gui-user.py"
+
+log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
+"$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots 120,240,360,480 \
+	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running
+log "running. Watch and use it on WSLg (as root):"
+echo "  env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py"
+echo "End it: scripts/run/stop.sh && tools/net/beringia-net.sh down"
