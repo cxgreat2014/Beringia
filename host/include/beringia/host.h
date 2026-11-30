@@ -103,8 +103,9 @@ void bh_wallclock(bh_u64 *sec, bh_u64 *nsec);
 /* ---- a framebuffer for Linux user space ---- */
 
 /* Publish [pa, pa + size) of a carve-out, which the foreign kernel uses as its framebuffer (XRGB8888, width x height,
- * stride bytes per row), as /dev/beringia-fb: pread(2) the pixels; the geometry is in the device's sysfs attribute
- * "geometry". One at a time. Unpublish before the foreign kernel stops using the memory for it. May sleep. */
+ * stride bytes per row), as /dev/beringia-fb: pread(2) or mmap(2) (read-only, shared) the pixels; the geometry is in
+ * the device's sysfs attribute "geometry". One at a time. Unpublish (which also takes the mappings back) before the
+ * foreign kernel stops using the memory for it. May sleep. */
 int bh_fb_publish(bh_u64 pa, bh_u64 size, unsigned int width, unsigned int height, unsigned int stride);
 void bh_fb_unpublish(void);
 
