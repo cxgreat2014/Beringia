@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- A local test page for a browser in the hosted macOS: it needs no network, and its script shows that the
+     browser's JavaScript engine runs (tools/macos/open-app.sh opens it). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beringia: a browser in the hosted macOS</title>
+<style>
+  body { margin: 0; font: 20px -apple-system, Helvetica, sans-serif; background: #0b3d5c; color: #f4f1e8; }
+  main { padding: 48px 64px; }
+  h1 { font-size: 44px; margin: 0 0 16px; }
+  .band { height: 24px; background: linear-gradient(90deg, #e94f37, #f6c90e, #3fb950, #1f6feb, #a371f7); }
+  table { border-collapse: collapse; margin-top: 24px; }
+  td { padding: 6px 16px 6px 0; vertical-align: top; }
+  td:first-child { color: #9ec9e2; }
+  #tick { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="band"></div>
+<main>
+  <h1>macOS on Linux: this page is drawn by a macOS browser</h1>
+  <p>Hosted XNU (Beringia) on WSL2, shown through /dev/beringia-fb.</p>
+  <table>
+    <tr><td>User agent</td><td id="ua"></td></tr>
+    <tr><td>Platform</td><td id="platform"></td></tr>
+    <tr><td>CPUs</td><td id="cpus"></td></tr>
+    <tr><td>Script running for</td><td id="tick">0 s</td></tr>
+  </table>
+</main>
+<div class="band"></div>
+<script>
+  document.getElementById('ua').textContent = navigator.userAgent;
+  document.getElementById('platform').textContent = navigator.platform;
+  document.getElementById('cpus').textContent = navigator.hardwareConcurrency;
+  const t0 = Date.now();
+  setInterval(() => {
+    document.getElementById('tick').textContent = Math.round((Date.now() - t0) / 1000) + ' s';
+  }, 1000);
+</script>
+</body>
+</html>
