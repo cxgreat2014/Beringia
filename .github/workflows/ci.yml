@@ -15,7 +15,11 @@ jobs:
       - name: shellcheck
         run: |
           sudo apt-get install -y shellcheck
-          shellcheck -S error scripts/*.sh scripts/*/*.sh
+          # bash scripts run on the Linux host
+          shellcheck -S error scripts/*.sh scripts/*/*.sh tools/*/*.sh kexts/*/build.sh tests/host/*.sh \
+            gpu/cpu-metal/scripts/*.sh
+          # POSIX sh scripts that run inside the hosted macOS (a LaunchAgent's minimal environment)
+          shellcheck -S error -s sh tools/macos/*.sh
       - name: python syntax
         run: python3 -m py_compile scripts/*/*.py tools/*/*.py
 
