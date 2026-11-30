@@ -119,6 +119,11 @@ static int find_low_range(void)
 	int i;
 
 	ldr.nranges = bh_mem_ranges(ldr.ranges, LDR_MAX_RANGES);
+	if (ldr.nranges > LDR_MAX_RANGES) {
+		bh_logf("xnu: %d memory ranges, only the first %d are used", ldr.nranges, LDR_MAX_RANGES);
+		ldr.nranges = LDR_MAX_RANGES;
+	}
+	/* the first fit: the carve-outs come first, so the kernel's range is a memmap= reservation */
 	for (i = 0; i < ldr.nranges; i++) {
 		if (ldr.ranges[i].pa + ldr.ranges[i].size <= (4ULL << 30) && ldr.ranges[i].size >= (256ULL << 20) &&
 		    !(ldr.ranges[i].pa & ((2ULL << 20) - 1))) {

@@ -32,9 +32,12 @@ struct bh_mem_range {
 	bh_u64 size;
 };
 
-/* The carve-outs (RAM Linux does not manage) claimed at load; returns how many, fills at most max. */
+/*
+ * The foreign kernel's RAM, claimed or taken at load: the carve-outs (RAM Linux does not manage) first, in the order
+ * given, then the pieces taken from Linux (above 4 GiB, in no particular order). Returns how many; fills at most max.
+ */
 int bh_mem_ranges(struct bh_mem_range *r, int max);
-/* The host's address of [pa, pa + len) when it lies within one carve-out, else NULL. */
+/* The host's address of [pa, pa + len) when it lies within one of those ranges, else NULL. */
 void *bh_phys(bh_u64 pa, bh_u64 len);
 
 /* ---- the foreign world ---- */

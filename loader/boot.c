@@ -367,10 +367,22 @@ int ldr_boot_build(const char *cmdline)
 
 	memset(ba, 0, sizeof(*ba));
 	memset(mm, 0, 4096);
+	/*
+	 * In ascending order, as firmware gives it: i386_vm_init coalesces neighbours and takes the last region as the
+	 * top of memory. The pieces beringia_host.ko takes from Linux (ram=) come in no particular order.
+	 */
+	BUILD_BUG_ON(LDR_MAX_RANGES * sizeof(*mm) > 4096);
 	for (i = 0; i < ldr.nranges; i++) {
-		mm[n].Type = kEfiConventionalMemory;
-		mm[n].PhysicalStart = ldr.ranges[i].pa;
-		mm[n].NumberOfPages = ldr.ranges[i].size >> 12;
+		int j = n;
+
+		while (j > 0 && mm[j - 1].PhysicalStart > ldr.ranges[i].pa) {
+			mm[j] = mm[j - 1];
+			j--;
+		}
+		memset(&mm[j], 0, sizeof(mm[j]));
+		mm[j].Type = kEfiConventionalMemory;
+		mm[j].PhysicalStart = ldr.ranges[i].pa;
+		mm[j].NumberOfPages = ldr.ranges[i].size >> 12;
 		total += ldr.ranges[i].size;
 		n++;
 	}

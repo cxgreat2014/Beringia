@@ -7,7 +7,7 @@
 #include <beringia/host.h>
 #include <beringia/abi.h>
 
-#define LDR_MAX_RANGES 8
+#define LDR_MAX_RANGES 32	/* beringia_host.ko's own limit: carve-outs plus the pieces of ram= */
 
 struct ldr {
 	struct bh_mem_range ranges[LDR_MAX_RANGES];
