@@ -41,3 +41,13 @@ rustup with the `x86_64-apple-darwin` target; Mesa's meson setup needs `glslangV
 
 `patches/metal2vulkan/0001-0003` are xnulinux's (under metal2vulkan's license); its arm64e and Venus patches are not
 needed here.
+
+`patches/mesa/0001` and `0002` are xnulinux's Mesa patches 0002 and 0003 (MIT, each says where it comes from); its
+arm64-only Mesa patches 0001 and 0004 are not needed here.
+- 0001: a pushed descriptor set keeps its immutable samplers. Without it, iconservicesagent crashes in lavapipe when it
+  draws icons (SIGSEGV, 17 times in a row in run `20261201-054038`). launchd then delays its next start by more than
+  ten minutes, the Dock's icons stay blank, and an application that asks iconservices for an icon synchronously (Chrome
+  building its Share menu) hangs until then. With the patch the Dock shows its icons, and Chrome's menus open at once
+  (run `20261201-061639`).
+- 0002: the threads Mesa starts leave SIGBUS, SIGILL, SIGFPE and SIGTRAP unblocked. On Darwin a fault whose signal is
+  blocked on the faulting thread is not delivered, so the thread faults forever at full CPU instead of crashing.
