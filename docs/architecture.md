@@ -102,8 +102,13 @@ virtual `0xffffff8000200000 + S` with the slide `S` = the low carve-out's base, 
 relocations, and reports `kslide = S` in the boot arguments. The low carve-out must therefore be below 4 GiB and its
 kernel + early allocations below ~1 GiB (the reach of XNU's bootstrap `KPTphys`). Further carve-outs can be anywhere.
 
-The EFI memory map given to XNU lists the carve-outs as conventional memory and the kernel / boot data as loader data;
-everything else is absent.
+More RAM can come from Linux for the length of a run (ADR 0007, `beringia_host.ko ram=SIZE`): physically contiguous
+pieces above 4 GiB from the default CMA area (`cma=` on the Linux command line), or else from `alloc_contig_pages()`.
+They are zeroed before XNU sees them, and given back to Linux when the host module unloads. The kernel's range is
+always a carve-out.
+
+The EFI memory map given to XNU lists every range as conventional memory, in ascending order; everything else is
+absent.
 
 ### 4.2 Virtual address space
 

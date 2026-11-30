@@ -10,9 +10,11 @@ no hypervisor and no emulation in between. Linux lends XNU memory, time, interru
 The first target is **WSL2 on an x86_64 Windows PC**, validated with a **macOS 26.0 (build 25A353) x86_64 system
 disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 
-> Status (2026-11-30): **the hosted macOS 26 boots to the desktop and runs applications.** A local user logs in
-> automatically; Finder's menu bar, Spotlight, Control Center and the clock are drawn, and `open -a Terminal` and
-> `open -a TextEdit` both open real windows on screen (run `20261130-011526`). The keyboard and pointer are driven
+> Status (2026-12-01): **the hosted macOS 26 boots to the desktop and runs applications, Google Chrome included.** A
+> local user logs in automatically; Finder's menu bar, Spotlight, Control Center and the clock are drawn, `open -a
+> Terminal` and `open -a TextEdit` both open real windows on screen (run `20261130-011526`), and Google Chrome 158 loads web
+> pages, shown live on the Windows desktop through WSLg (runs `20261201-050757`, `20261201-054038`,
+> [docs/usage.md](docs/usage.md#running-google-chrome)). The keyboard and pointer are driven
 > from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (HTTPS 200); applications get a
 > Metal device that runs on the CPU. It is still bring-up: SMP is new (1 to 4 CPUs tested), a hand-built system image, the Dock's icons and
 > the wallpaper not drawn yet, AMFI relaxed. Where things stand and what is next: [ROADMAP.md](ROADMAP.md),

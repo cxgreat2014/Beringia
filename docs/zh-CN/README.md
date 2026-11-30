@@ -32,15 +32,25 @@ CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令
 | M7 | 显示与输入，WindowServer | ✅ 桌面：Finder 菜单栏、Spotlight、控制中心、时钟（run `20261129-201117`）；键鼠从 Linux 输入；应用可用 CPU 上的 Metal；Dock 与壁纸尚未绘出 |
 | M8 | 产品化：CLI、systemd 服务、CI、测试 | ⬜ |
 
-## 当前状态（2026-11-29）
+## 当前状态（2026-12-01）
 
 托管的 macOS 26 已能启动到桌面：测试账号 `beringia`（密码 `beringia`，与 xnulinux 的做法一致）自动登录；键盘和指针由
 Linux 注入（`tools/input/viewer.py` 在 WSLg 上提供实时窗口）；`en0` 通过 Linux 的 `beringia0` 上网；应用程序能拿到一个
 在 CPU 上运行的 Metal 设备（`gpu/cpu-metal`，移植自 xnulinux：Metal → metal2vulkan → Vulkan → Mesa lavapipe，整条链在
-Linux 上交叉编译）。仍是 bring-up 阶段：多核刚完成（已测 1 至 4 核）、手工系统镜像、Dock 与壁纸未绘出、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
+Linux 上交叉编译）。
 
-接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：Dock 与壁纸 → 应用（Terminal、Safari、Chrome）→ 由脚本
-从 OTA 构建完整系统镜像（含完整 OS cryptex）→ 多 CPU 与 30 分钟压力测试 → CLI、服务、CI。
+**Google 官方的 macOS 版 Chrome 已经能运行并打开网页**：Chrome 158 在 4 个 CPU 上打开离线测试页，页面脚本持续运行，用户代理为
+`Chrome/158 (Macintosh; Intel Mac OS X)`，能接收键盘输入，并通过 WSLg 查看器实时显示在 Windows 桌面上（约 13 帧/秒，运行 `20261201-050757`）；
+也能从互联网加载真实网页（百度首页，图片和字体完整，运行 `20261201-054038`）。
+方法见 [usage.md](../usage.md#running-google-chrome)。
+
+多核下 Linux 网卡停止收包的问题已修复（`boot.sh` 启动前把 VMBus 通道移出 XNU 占用的 CPU）。
+
+仍是 bring-up 阶段：手工系统镜像、Dock 图标未绘出（多半是 lavapipe 的 bug，待移植 xnulinux 的 Mesa 补丁）、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
+与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
+
+接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：Dock 图标（Mesa 补丁）→ 滚轮与 ssh → Safari → 由脚本从 OTA 构建完整系统镜像
+（含完整 OS cryptex）→ 30 分钟压力测试 → CLI、服务、CI。
 运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)，已知问题见 [current-issues.md](../current-issues.md)。
 
 ## 与 xnulinux 的关系

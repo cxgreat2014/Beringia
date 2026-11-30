@@ -36,7 +36,7 @@ Everything Beringia downloads or builds lives under `~/beringia-work` (override 
 paths and settings go in `local.env` (git-ignored): the carve-outs, the kernel, the boot arguments, the golden image.
 
 The CPU Metal plugin is optional (needed for Metal; the desktop runs without it). It needs clang-21, ld64.lld-21, the
-macOS SDK and Rust's `x86_64-apple-darwin` target, and builds LLVM, so it takes a while and about 8 GB of memory at
+macOS SDK, Rust's `x86_64-apple-darwin` target and `glslangValidator` (`glslang-tools`), and builds LLVM, so it takes a while and about 8 GB of memory at
 `-j4`:
 
 ```sh
@@ -94,6 +94,37 @@ sudo -E tools/input/viewer.py                       # live window; the Windows k
 sudo tools/input/inject.py text "hello"             # or script the keyboard and pointer
 sudo tools/debug/fbshot.py out.png                  # one screenshot
 ```
+
+### Running Google Chrome
+
+Google's own Chrome for macOS (the universal DMG; it has an x86_64 slice and supports macOS 13 and later) runs in the
+hosted macOS. It was first run on 2026-12-01 (run `20261201-050757`: Chrome 158, 4 CPUs, its page script running, shown
+live on WSLg); run `20261201-054038` loaded `https://www.baidu.com`. Chrome is fetched on the Linux side and copied into a run's disk copy; nothing of it goes into the
+repository.
+
+```sh
+scripts/apps/fetch-chrome.sh                       # as your user: $BERINGIA_WORK/apps/Google Chrome.app
+make -C host KDIR=$LINUX_KDIR && make -C loader KDIR=$LINUX_KDIR   # as your user, just before the run
+sudo scripts/run/chrome-demo.sh [URL]              # default: the offline test page tools/macos/beringia.html
+sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
+     python3 -I tools/input/viewer.py              # the macOS screen in a window on the Windows desktop
+sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
+```
+
+- `fetch-chrome.sh` needs 7-Zip 24.01 or later: the DMG's blocks are XZ (ULMO), and Ubuntu 24.04's 7zip is 23.01. It
+  fetches the official 7-Zip 25.01 build (checked against a pinned SHA-256) when there is no new enough one. It checks
+  the framework's `Versions/Current` symlink and the x86_64 slice.
+- `chrome-demo.sh` boots `system.cryptex.img` on 4 CPUs with the desktop boot arguments and the CPU Metal bundle. It
+  installs Chrome to `/Applications`, puts the test page in `/Users/Shared`, and opens Chrome after the login through
+  an Aqua LaunchAgent (`tools/macos/open-app.sh`, whose log and Chrome's own stderr are in `/var/tmp/`). It brings up
+  the network and leaves the run going (`--keep-running`).
+- Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
+  (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
+  stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.
+- Drive it from the viewer, or script it: `sudo tools/input/inject.py key cmd down`, `key l`, `key cmd up`,
+  `text https://www.baidu.com`, `key return`.
+- The viewer keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
+  idle distribution and would take the viewer and the network with it.
 
 ### Probes inside macOS
 
