@@ -12,7 +12,8 @@ exist. A previous attempt linked AppleACPIPlatform into the kernel and presented
 ## Decision
 
 Beringia provides its own `BeringiaPlatform` (IOPlatformExpert) and `BeringiaCPU` (IOCPU) kexts, plus paravirtual
-device kexts. Apple kexts are used only where they do not depend on hardware: corecrypto, AMFI, Sandbox, APFS, the
+device kexts. (2026-11-30: both ended up linked into the kernel through the hosted patches instead of being kexts;
+the decision, Beringia's own platform layer instead of AppleACPIPlatform, stands.) Apple kexts are used only where they do not depend on hardware: corecrypto, AMFI, Sandbox, APFS, the
 storage and network families, and so on.
 
 ## Consequences

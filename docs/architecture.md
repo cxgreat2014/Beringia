@@ -147,12 +147,28 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
 
 ## 6. CPUs
 
-Each hosted XNU CPU is a kernel thread bound to one Linux CPU (`beringia_xnu.ko linux_cpu=`). The boot CPU enters
-`vstart`; the others are to be started by XNU (`ml_processor_register` → `BERINGIA_CALL_CPU_START`) and enter XNU's
-slave start path. Topology (one logical CPU per thread, APIC ids from the host) is presented to XNU through the device
-tree and boot arguments instead of ACPI. **Today the loader runs one CPU** (and the boot arguments say `cpus=1`):
-the shared pending words are atomic already, but the thread dump still assumes one CPU (see
-[current-issues.md](current-issues.md)).
+Each hosted XNU CPU is a kernel thread bound to one Linux CPU: hosted CPU *i* runs on Linux CPU `linux_cpu + i`
+(`beringia_xnu.ko linux_cpu=N ncpus=M`; `boot.sh` takes `BERINGIA_LINUX_CPU` and `BERINGIA_NCPUS`). The boot CPU
+enters `vstart`. The platform expert registers every CPU with XNU the way AppleACPICPU does on a Mac, then announces
+the count (`ml_set_max_cpus`) and starts them; starting a secondary CPU goes through `i386_start_cpu`, which asks the
+host (`BERINGIA_CALL_CPU_START`) to run a thread for it, and that thread enters `vstart` in long mode on XNU's slave
+path (kernel CR3, `mp_slave_stack`). The order matters: the count unblocks `vm_commpage_init`, and the commpage
+records the CPU counts registration built up (libmalloc sizes its per-CPU magazines from them).
+
+- **Topology.** The APIC ids are the CPU numbers, 0..M-1. CPUID describes the host's package, and under Hyper-V
+  `MSR_CORE_THREAD_COUNT` reads 0, so the hosted kernel overrides both: one package of M single-thread cores sharing
+  the last-level cache.
+- **IPIs.** The LAPIC is a RAM page, so its ICR reaches nobody. `lapic_send_ipi` sets `BERINGIA_PENDING_IPI` in the
+  target's pending word and makes `BERINGIA_CALL_IPI`; the host wakes the target from its idle wait or, if it is
+  running, interrupts its Linux CPU (`smp_call_function_single_async`), and the target runs `cpu_signal_handler` from
+  its interrupt path.
+- **Linux's view.** A CPU busy in the foreign world takes Linux's tick through `FORWARD_IRQ`; the host runs Linux's
+  handler with preemption enabled (so RCU sees quiescent states) and yields when Linux wants the CPU, like any
+  CPU-bound kernel thread. A CPU must not stay in the foreign world with interrupts off for long: the WSL kernel panics
+  on an RCU stall or soft lockup. CPUs parked by another CPU's panic (`mp_kdp_wait`) therefore call the host while they
+  wait, and every host call ends the CPU once the run is over.
+- **Not done.** NMIs are not forwarded, so a CPU stuck with interrupts off cannot be stopped or sampled; the thread
+  dump refuses to run with more than one CPU (see [current-issues.md](current-issues.md)).
 
 ## 7. Platform and devices
 
@@ -160,8 +176,11 @@ x86 XNU normally gets its platform expert, interrupt controller and timers from 
 replaces that whole layer with its own code (the platform expert in `xnu/patches/hosted/`, the device drivers in `kexts/`):
 
 - `BeringiaPlatform` — an `IOPlatformExpert` for the hosted machine (no ACPI, no SMC), linked into the kernel by the
-  hosted patches. It publishes the CPU count, the RTC and NVRAM services and the platform UUID.
-- `BeringiaCPU` — `IOCPU` instances backed by host calls: not done (one CPU runs without it).
+  hosted patches. It registers and starts the CPUs (section 6), and publishes the RTC and NVRAM services and the
+  platform UUID.
+- `BeringiaCPU` — one `IOCPU` per hosted CPU, made by `BeringiaPlatform` (in the kernel, not a kext): the `cpu_id`
+  XNU's per-CPU platform hooks expect (`PE_cpu_machine_init` panics without one). It only keeps its state; starting
+  and signalling CPUs is the machine layer's work through the host.
 - `BeringiaDisk` — `disk0`, a paravirtual block device backed by a host file (the macOS 26 system disk image; host calls
   `BLOCK_RW`/`BLOCK_INFO`).
 - `BeringiaSMC` — a minimal `AppleSMC` stand-in that gives DSMOS (`Dont Steal Mac OS X.kext`) its key.
