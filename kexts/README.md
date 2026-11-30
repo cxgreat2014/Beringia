@@ -11,5 +11,5 @@ XNU drivers for the hosted machine. Each is built by its `build.sh` and linked i
 | [BeringiaInput](BeringiaInput/README.md) | A keyboard and an absolute pointer (`IOHIDDevice`) fed from `/dev/beringia-input` (host call 36) |
 | [BeringiaNet](BeringiaNet/README.md) | `en0`: an `IOEthernetController` whose other end is the Linux device `beringia0` (host calls 37/38); BSD-2-Clause-Patent, adapted from xnulinux |
 
-The platform expert, `BeringiaPlatform`, is part of the kernel (`xnu/patches/hosted/`), not a kext; a standalone
-`BeringiaCPU` is not done. See [../docs/architecture.md](../docs/architecture.md), section 7.
+The platform expert, `BeringiaPlatform`, and its `BeringiaCPU` objects (one `IOCPU` per hosted CPU) are part of the
+kernel (`xnu/patches/hosted/`), not kexts. See [../docs/architecture.md](../docs/architecture.md), section 7.

@@ -66,7 +66,7 @@ Only one run at a time: `boot.sh` and `stop.sh` take a lock.
 The configuration that boots to the desktop (2026-11-29). The boot arguments (in `local.env` as `BERINGIA_BOOT_ARGS`):
 
 ```
--v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1
+-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1
 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1
 ```
 
@@ -143,7 +143,7 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 |---|---|
 | 1-4 | `CONSOLE`, `PANIC`, `HALT`, `MARK` |
 | 16-19 | `FORWARD_IRQ`, `SET_TIMER`, `IDLE`, `IPI` |
-| 20 | `CPU_START` (defined; not dispatched yet — multi-CPU is future work) |
+| 20 | `CPU_START` (a secondary CPU: the host runs a thread for it on Linux CPU `linux_cpu` + its number) |
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |

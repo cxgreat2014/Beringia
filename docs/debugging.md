@@ -258,8 +258,9 @@ side flushes the cache lines it reads, so a screenshot shows what is in memory.
 | `beringia_xnu.ko kernel=PATH` | the kernel Mach-O to load (default `/lib/firmware/beringia/kernel`). |
 | `beringia_xnu.ko ramdisk=PATH` | a memory-disk image for memdev (`pmd0` + `rd=md0`). |
 | `beringia_xnu.ko disk=PATH` | a raw host file used by BeringiaDisk (block unit 0); opened read/write when possible, otherwise read-only. |
-| `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default includes `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1`. |
-| `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1). |
+| `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1` (`cpus=N` would cap XNU below `ncpus`). |
+| `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1); hosted CPU *i* runs on Linux CPU N + *i*. |
+| `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `boot.sh` passes `BERINGIA_NCPUS`. |
 
 ## Recovering a wedged WSL VM
 

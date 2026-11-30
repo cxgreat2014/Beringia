@@ -20,7 +20,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done |
 | Applications | Safari and Chrome load a page (screenshot compare) | ⬜ |
 | System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image |
-| CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ⬜ one CPU |
+| CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; 10-minute 4-CPU soak clean (run `20261130-101342`) |
 | Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ |
 | Service | a `beringia` CLI; a systemd service that restarts after a panic and keeps each run's logs | ⬜ (`scripts/run/experiment.sh` for development) |
 | CI and tests | modules and tools built in CI, SPDX checked; tests with expected results | ⬜ |
@@ -82,7 +82,7 @@ What the bring-up does now and what replaces it; each is recorded where it is se
 | Risk | Mitigation |
 |---|---|
 | A world-switch bug takes the WSL VM down | Self-test first; the watchdog keeps evidence; `wsl --shutdown --force` |
-| CPU rendering is slow on one CPU | P6 (several CPUs); a persistent shader cache; WindowServer off Metal meanwhile |
+| CPU rendering is slow | P6 (several CPUs, now working); a persistent shader cache; WindowServer off Metal meanwhile |
 | The host runs out of memory (WSL's page cache after copying 30 GB images) | `autoMemoryReclaim=dropCache` in `.wslconfig`; `experiment.sh` drops the cache; builds at `-j4`, never during a run |
 | Apple kexts or daemons expect real Intel hardware (SMC, Bluetooth, sensors) | Minimal stand-ins (BeringiaSMC) or disabling the daemon with a reason |
 | Upstream LLVM vs Apple clang differences (kalloc_type, iig) | Documented compat patches; a clang plugin if zone behaviour diverges |
