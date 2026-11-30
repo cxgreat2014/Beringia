@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: leave VMX to the host
+
+cpu_machine_init (now run on every CPU, see the platform expert) and the
+secondary start path call vmx_enable, which sets CR4.VMXE and may write
+IA32_FEATURE_CONTROL: that state is the host's (WSL2 exposes VMX to Linux). The
+hosted kernel offers no hypervisor.
+---
+ osfmk/i386/vmx/vmx_cpu.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/osfmk/i386/vmx/vmx_cpu.c b/osfmk/i386/vmx/vmx_cpu.c
+index f9cf568..28c2014 100644
+--- a/osfmk/i386/vmx/vmx_cpu.c
++++ b/osfmk/i386/vmx/vmx_cpu.c
+@@ -36,6 +36,7 @@
+ #include <i386/vmx/vmx_shims.h>
+ #include <i386/vmx/vmx_cpu.h>
+ #include <mach/mach_host.h>             /* for host_info() */
++#include <beringia_hosted.h>
+ 
+ #define VMX_KPRINTF(x...) /* kprintf("vmx: " x) */
+ 
+@@ -52,6 +53,10 @@ static LCK_MTX_DECLARE(vmx_lck_mtx, &vmx_lck_grp);
+ static inline boolean_t
+ vmx_is_available(void)
+ {
++	/* BERINGIA: VMX (CR4.VMXE, IA32_FEATURE_CONTROL) is the host's; the hosted kernel offers no hypervisor. */
++	if (beringia_hosted()) {
++		return FALSE;
++	}
+ 	return 0 != (cpuid_features() & CPUID_FEATURE_VMX);
+ }
+ 

@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/errno.h>
+#include <linux/cpumask.h>
 #include "loader.h"
 
 static char *kernel = "/lib/firmware/beringia/kernel";
@@ -26,10 +27,13 @@ MODULE_PARM_DESC(ramdisk, "a memory-disk image (HFS+ root filesystem) for memdev
 static char *disk = "";
 module_param(disk, charp, 0444);
 MODULE_PARM_DESC(disk, "a raw disk image for BeringiaDisk, 512-byte sectors, host block unit 0");
-static char *boot_args = "-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1";
+static char *boot_args = "-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1";
 module_param(boot_args, charp, 0444);
 static int linux_cpu = 1;
 module_param(linux_cpu, int, 0444);
+static int ncpus = 1;
+module_param(ncpus, int, 0444);
+MODULE_PARM_DESC(ncpus, "how many hosted XNU CPUs to run (1..64); XNU's boot args must drop cpus=1");
 /* Not readable through sysfs: it names the user's own key file. */
 static char *osk = "";
 module_param(osk, charp, 0);
@@ -261,11 +265,21 @@ static int __init ldr_init(void)
 	int err;
 
 	bh_logf("xnu: Beringia loader, ABI %d, kernel %s", BERINGIA_ABI_VERSION, kernel);
+	if (ncpus < 1 || ncpus > BERINGIA_MAX_CPUS) {
+		bh_logf("xnu: ncpus=%d: want 1..%d", ncpus, BERINGIA_MAX_CPUS);
+		return -EINVAL;
+	}
+	if (ncpus > 1 && linux_cpu + ncpus > num_online_cpus()) {
+		bh_logf("xnu: ncpus=%d needs Linux CPUs %d..%d but only %d are online", ncpus,
+		    linux_cpu, linux_cpu + ncpus - 1, num_online_cpus());
+		return -EINVAL;
+	}
+	ldr.linux_cpu = linux_cpu;
 	err = find_low_range();
 	if (err)
 		return err;
 	ldr.slide = ldr.low.pa;
-	ldr.ncpus = 1;
+	ldr.ncpus = ncpus;
 	err = read_kernel(&image, &size);
 	if (err)
 		return err;

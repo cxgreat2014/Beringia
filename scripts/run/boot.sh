@@ -96,6 +96,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "dsmos_key=$([ -n "$osk_param" ] && echo supplied || echo none)"
 		echo "fb=${BERINGIA_FB-<loader default>}"
 		echo "linux_cpu=${BERINGIA_LINUX_CPU:-1}"
+		echo "ncpus=${BERINGIA_NCPUS:-1}"
 	} > "$run_dir/meta.txt"
 else
 	echo "warning: BERINGIA_WIN_DIR is not set: no run directory, and the watchdog is not armed" >&2
@@ -157,7 +158,7 @@ trap load_failed EXIT
 
 insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
-insmod "$BERINGIA_ROOT/loader/beringia_xnu.ko" linux_cpu="${BERINGIA_LINUX_CPU:-1}" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
+insmod "$BERINGIA_ROOT/loader/beringia_xnu.ko" linux_cpu="${BERINGIA_LINUX_CPU:-1}" ncpus="${BERINGIA_NCPUS:-1}" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
 trap - EXIT
 flock -u 9	# the loaded modules now mark the run as active; stop.sh may take the lock

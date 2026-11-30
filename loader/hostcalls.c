@@ -9,6 +9,8 @@
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
 #include <linux/preempt.h>
+#include <linux/sched.h>
+#include <linux/cpumask.h>
 #include "loader.h"
 
 #define BH_HC_TRAP 0xfff0	/* the host's initial IDT: an exception before XNU's own IDT was loaded */
@@ -218,8 +220,21 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	case BERINGIA_CALL_FORWARD_IRQ:
 		fwd_count++;
 		if (fwd_count % 100 == 0 || fwd_count <= 5)
-			bh_logf("xnu: forwarded %lu irqs (vec %lu)", fwd_count, a1);
+			bh_logf("xnu: forwarded %lu irqs (vec %lu; cpu %d was at %s %#lx)", fwd_count, a1, cpu,
+				(a2 & 1) ? "user" : "kernel", a2 & ~1UL);
+		/*
+		 * Run Linux's handler as if it had interrupted an ordinary preemptible kernel thread (preemption is only
+		 * off for the world switch): a CPU that stays busy in the foreign world then still reports RCU quiescent
+		 * states from its tick (rcu_preempt: preempt count 0 at the tick), instead of stalling RCU, which panics
+		 * the WSL kernel after 21 s. Interrupts stay off, so preempt_enable() cannot schedule here; scheduling
+		 * waits for bh_yield below.
+		 */
+		preempt_enable();
 		bh_reinject_irq(a1);
+		preempt_disable();
+		/* and give Linux the CPU when it wants it (other tasks bound to it), as any CPU-bound kthread would */
+		if (need_resched())
+			bh_yield();
 		return bh_stop_requested(cpu) ? BH_ABORT : 0;
 	case BERINGIA_CALL_SET_TIMER:
 		tmr_count++;
@@ -242,6 +257,37 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 		if (a1 < BERINGIA_MAX_CPUS)
 			bh_kick(a1);
 		return 0;
+	case BERINGIA_CALL_CPU_START: {
+		struct beringia_cpu_start *s = bh_phys(a2, sizeof(*s));
+		struct bh_world_start st;
+		int lcpu;
+		long ret;
+
+		if (!s)
+			return -EFAULT;
+		if (a1 == 0 || a1 >= (unsigned long)ldr.ncpus)
+			return -EINVAL;         /* CPU 0 already runs; the rest must be < ncpus */
+		lcpu = ldr.linux_cpu + (int)a1;
+		if (!cpu_online(lcpu))
+			return -EINVAL;
+		st.cr3 = s->cr3;
+		st.rip = s->entry;
+		st.rsp = s->stack & ~15ULL;
+		st.rdi = s->arg;
+		st.rsi = 0;
+		bh_logf("xnu: start cpu %lu on linux cpu %d (entry %#llx, cr3 %#llx)", a1, lcpu, st.rip, st.cr3);
+		/*
+		 * Creating the CPU's thread sleeps (kthread_create waits for kthreadd), so do it as ordinary kernel-thread
+		 * context, as block I/O does, and restore the world-switch invariant (interrupts and preemption off) before
+		 * returning: sleeping with them off is a scheduler bug, and the scheduler would come back with interrupts on.
+		 */
+		preempt_enable();
+		local_irq_enable();
+		ret = bh_cpu_start((int)a1, lcpu, &st, ldr_hostcall);
+		local_irq_disable();
+		preempt_disable();
+		return ret;
+	}
 	case BERINGIA_CALL_YIELD:
 		bh_yield();
 		return bh_stop_requested(cpu) ? BH_ABORT : 0;

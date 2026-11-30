@@ -52,3 +52,12 @@ hosted/0047-user-space-backtraces-and-memory-peeks-in-the-th.patch
 hosted/0048-an-orderly-shutdown-from-the-host.patch
 hosted/0049-let-cryptexd-stat-the-hidden-preboot-directory.patch
 hosted/0050-abi-4-for-the-shutdown-bits.patch
+hosted/0051-start-secondary-cpus-and-send-ipis-through-the-h.patch
+hosted/0052-sync-the-shared-abi-header-with-the-loader-copy.patch
+hosted/0053-beringiacpu-and-the-platform-expert-registers-an.patch
+hosted/0054-present-the-cpus-as-one-package-of-single-thread.patch
+hosted/0055-leave-vmx-to-the-host.patch
+hosted/0056-allow-console-output-with-interrupts-off.patch
+hosted/0057-no-printf-from-a-starting-secondary-cpu.patch
+hosted/0058-cpus-parked-by-a-panic-yield-to-the-host.patch
+hosted/0059-report-the-interrupted-rip-with-forwarded-interr.patch

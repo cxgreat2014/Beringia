@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:25 +0800
+Subject: [PATCH] hosted: report the interrupted rip with forwarded interrupts
+
+FORWARD_IRQ's second argument was 0; it now carries the interrupted rip (bit 0:
+user mode), which the host prints with its sampled forwarding log: a cheap
+profile of where a busy CPU is.
+---
+ osfmk/i386/trap.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
+index 6050a21..498c55d 100644
+--- a/osfmk/i386/trap.c
++++ b/osfmk/i386/trap.c
+@@ -388,7 +388,8 @@ interrupt(x86_saved_state_t *state)
+ 		boolean_t xnu_ipi = interrupt_num == (LAPIC_DEFAULT_INTERRUPT_BASE + LAPIC_INTERPROCESSOR_INTERRUPT);
+ 
+ 		if (!xnu_timer && !xnu_ipi) {
+-			beringia_call(BERINGIA_CALL_FORWARD_IRQ, interrupt_num, 0);
++			/* a2: where this CPU was, for the host's sampled log (bit 0: user mode) */
++			beringia_call(BERINGIA_CALL_FORWARD_IRQ, interrupt_num, (rip & ~1ULL) | (user_mode ? 1 : 0));
+ 		}
+ 		/*
+ 		 * Taken after forwarding: the forwarded interrupt is usually the host timer whose handler sets

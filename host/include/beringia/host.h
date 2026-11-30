@@ -69,7 +69,7 @@ void bh_reinject_irq(unsigned int vector);
 void bh_yield(void);
 /* From a handler: wait until the TSC passes deadline (0: no deadline), *wake becomes nonzero, or a kick. */
 void bh_idle(int cpu, bh_u64 tsc_deadline, const volatile unsigned int *wake);
-/* Wake a CPU waiting in bh_idle (from any context). */
+/* Make a CPU look at its pending work (from any context): wake it from bh_idle, or interrupt it if it runs. */
 void bh_kick(int cpu);
 /* Arm (or with 0 cancel) this CPU's one-shot timer; fire(cpu) runs in hard-interrupt context when it expires. */
 void bh_timer_set(int cpu, bh_u64 tsc_deadline, void (*fire)(int cpu));
