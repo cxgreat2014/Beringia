@@ -44,12 +44,12 @@ Linux 上交叉编译）。
 也能从互联网加载真实网页（百度首页，图片和字体完整，运行 `20261201-054038`）。
 方法见 [usage.md](../usage.md#running-google-chrome)。
 
-多核下 Linux 网卡停止收包的问题已修复（`boot.sh` 启动前把 VMBus 通道移出 XNU 占用的 CPU）。
+多核下 Linux 网卡停止收包的问题已修复（`boot.sh` 启动前把 VMBus 通道移出 XNU 占用的 CPU）。运行中途 WSL 访问外网的新连接会断几分钟：证据指向 Windows 主机侧通往互联网的路径（这台机器上经过代理的 TUN 网卡），而不是虚拟机的网卡；只在 macOS 运行时出现，触发原因还没测出来；经反向 SOCKS 代理，macOS 里的 Chrome 能打开 YouTube（运行 `20261201-064340`）。Dock 图标与应用卡死已由 Mesa 补丁修复（运行 `20261201-061639`）。
 
-仍是 bring-up 阶段：手工系统镜像、Dock 图标未绘出（多半是 lavapipe 的 bug，待移植 xnulinux 的 Mesa 补丁）、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
+仍是 bring-up 阶段：停机时偶尔有 CPU 回不来（会导致 VM 重启）、手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
 与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
 
-接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：Dock 图标（Mesa 补丁）→ 滚轮与 ssh → Safari → 由脚本从 OTA 构建完整系统镜像
+接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：停机稳定性 → 通过 `/dev/dxg` 用上 GPU → 1920×1080 下 60 fps → 滚轮与 ssh → Safari → 由脚本从 OTA 构建完整系统镜像
 （含完整 OS cryptex）→ 30 分钟压力测试 → CLI、服务、CI。
 运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)，已知问题见 [current-issues.md](../current-issues.md)。
 
