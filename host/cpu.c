@@ -10,6 +10,7 @@
 #include <linux/hrtimer.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
+#include <linux/smp.h>
 #include <asm/tsc.h>
 #include "internal.h"
 #include "arch/x86_64/world.h"
@@ -26,6 +27,8 @@ struct bh_cpu {
 	struct hrtimer timer;
 	void (*fire)(int cpu);
 	long result;
+	call_single_data_t kick_csd;	/* bh_kick's interrupt for a CPU that is running, not idle */
+	atomic_t kick_inflight;		/* kick_csd is queued: it takes one sender at a time */
 };
 
 static struct bh_cpu cpus[BH_MAX_CPUS];
@@ -62,6 +65,7 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	c->linux_cpu = linux_cpu;
 	c->stop = 0;
 	c->kicked = 0;
+	atomic_set(&c->kick_inflight, 0);
 	init_completion(&c->done);
 	t = kthread_create(bh_cpu_thread, c, "beringia/%d", cpu);
 	if (IS_ERR(t))
@@ -110,13 +114,34 @@ void bh_yield(void)
 }
 EXPORT_SYMBOL(bh_yield);
 
+/*
+ * The interrupt itself makes the foreign kernel look at its pending word (it exits to Linux for it); here only the csd
+ * is released for the next sender (the kernel has already unlocked it before calling this).
+ */
+static void bh_kick_ipi(void *info)
+{
+	struct bh_cpu *c = info;
+
+	atomic_set(&c->kick_inflight, 0);
+}
+
 void bh_kick(int cpu)
 {
 	struct bh_cpu *c = &cpus[cpu];
 
 	WRITE_ONCE(c->kicked, 1);
-	if (c->thread)
-		wake_up_process(c->thread);
+	if (!c->thread || wake_up_process(c->thread))
+		return;		/* no CPU, or it slept in bh_idle: woken, it returns and looks */
+	/*
+	 * It is running: in the foreign world it would only see its pending word at its next interrupt (the host tick,
+	 * up to 1/HZ away). Interrupt its Linux CPU now. Several CPUs may kick the same one at once, and
+	 * smp_call_function_single_async() lets only one caller use a csd (two would queue it twice and make its CPU's
+	 * call list a cycle): the first sender claims it, and the others rely on that interrupt, which is still to come
+	 * (the flag is cleared on the target, before it returns to the foreign kernel and reads its pending word).
+	 */
+	if (READ_ONCE(c->running) && c->linux_cpu != raw_smp_processor_id() && !atomic_xchg(&c->kick_inflight, 1) &&
+	    smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
+		atomic_set(&c->kick_inflight, 0);
 }
 EXPORT_SYMBOL(bh_kick);
 
@@ -186,8 +211,10 @@ int bh_cpu_init(void)
 {
 	int i;
 
-	for (i = 0; i < BH_MAX_CPUS; i++)
+	for (i = 0; i < BH_MAX_CPUS; i++) {
 		hrtimer_setup(&cpus[i].timer, bh_timer_fn, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
+		INIT_CSD(&cpus[i].kick_csd, bh_kick_ipi, &cpus[i]);
+	}
 	return 0;
 }
 

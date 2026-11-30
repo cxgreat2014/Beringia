@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: sync the shared abi header with the loader copy
+
+The kext-only host calls 36-38 (input, network) were added to the loader's copy
+only; scripts/xnu/export.sh refuses to export while the two differ. The ABI
+version does not change (kext-only calls).
+---
+ EXTERNAL_HEADERS/beringia/abi.h | 37 +++++++++++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index f036fbe..870b251 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -21,6 +21,9 @@
+ #define BERINGIA_ABI_H
+ 
+ #define BERINGIA_ABI_VERSION    4       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP */
++/* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
++ * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ, _NET_SEND, _NET_RECV) does not change it: an older loader answers -ENOSYS and the
++ * kext carries on without that service. */
+ #define BERINGIA_KERNEL_BASE    0xffffff8000000000ULL   /* x86_64 XNU KERNEL_BASE: image PA = VA - this */
+ #define BERINGIA_MAX_CPUS       64
+ 
+@@ -49,6 +52,9 @@ enum beringia_call {
+ 	BERINGIA_CALL_RANDOM        = 33,   /* a1 = PA, a2 = length (<= 4096, within one page): host CSPRNG bytes */
+ 	BERINGIA_CALL_BLOCK_RW      = 34,   /* a1 = PA of struct beringia_block_req, a2 = 0; result is in the request */
+ 	BERINGIA_CALL_BLOCK_INFO    = 35,   /* a1 = PA of struct beringia_block_info, a2 = 0; host fills the structure */
++	BERINGIA_CALL_INPUT_READ    = 36,   /* a1 = PA of struct beringia_input_req, a2 = 0: take queued input records */
++	BERINGIA_CALL_NET_SEND      = 37,   /* a1 = PA of one Ethernet frame (no FCS), a2 = its length: 0 or -errno */
++	BERINGIA_CALL_NET_RECV      = 38,   /* a1 = PA of a buffer, a2 = its size: the next frame's length, 0: none */
+ };
+ 
+ /* Bits of the per-CPU pending word (set by the host or another CPU, taken by XNU in its interrupt context). */
+@@ -130,4 +136,35 @@ struct beringia_block_info {
+ 	unsigned int pad;
+ };
+ 
++/* BERINGIA_CALL_INPUT_READ: keyboard and pointer records the host queued (Linux user space writes them to
++ * /dev/beringia-input), oldest first. The kext (kexts/BeringiaInput) polls; the host copies at most max records into
++ * ev[], sets count and the cumulative number it dropped on overflow, and returns 0. */
++#define BERINGIA_INPUT_MAX_BATCH    16
++#define BERINGIA_INPUT_KEY          1       /* code = HID usage, Keyboard/Keypad page 0x07; down = 1 press, 0 release */
++#define BERINGIA_INPUT_POINTER      2       /* x, y absolute 0..32767 (< 0: keep); buttons = bit mask or KEEP */
++#define BERINGIA_INPUT_KEEP         0xffffffffu
++
++struct beringia_input_event {
++	unsigned int type;                  /* BERINGIA_INPUT_KEY or _POINTER */
++	unsigned int code;
++	int x;
++	int y;
++	unsigned int buttons;
++	unsigned int down;
++	unsigned long long timestamp;       /* host monotonic ns, 0 if unknown */
++};
++
++struct beringia_input_req {
++	unsigned int max;                   /* in: capacity of ev[], at most BERINGIA_INPUT_MAX_BATCH */
++	unsigned int count;                 /* out: records written */
++	unsigned int dropped;               /* out: records the host dropped so far (its ring was full) */
++	unsigned int pad;
++	struct beringia_input_event ev[BERINGIA_INPUT_MAX_BATCH];
++};
++
++/* BERINGIA_CALL_NET_SEND / _NET_RECV: the hosted kernel's Ethernet link (kexts/BeringiaNet) is the Linux network device
++ * beringia0 (host/net.c). Frames are 14..BERINGIA_NET_FRAME_MAX bytes, header included, no FCS, in physically
++ * contiguous memory. A frame that does not fit the receive buffer is dropped (-EMSGSIZE). */
++#define BERINGIA_NET_FRAME_MAX      1514
++
+ #endif /* BERINGIA_ABI_H */

@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: BeringiaCPU, and the platform expert registers and
+ starts the CPUs
+
+On a Mac AppleACPICPU registers each processor (ml_processor_register), and
+that IOCPU is the cpu_id XNU passes to the per-CPU platform hooks:
+PE_cpu_machine_init panics without one. With no ACPI, BeringiaPlatform makes
+one BeringiaCPU per hosted CPU (under a "cpuN" nub) and brings them up in the
+Mac's order: register all, then announce the count (ml_set_max_cpus), then
+start them.
+
+The order matters. The count unblocks vm_commpage_init, and the commpage
+records the CPU counts registration builds up (machine_info.logical_cpu_max).
+Announced before registration, the commpage said one CPU, libmalloc made one
+magazine, and every process faulted on CPU 1's (run 20261130-092540: dozens of
+KERN_INVALID_ADDRESS crashes at region+8/+0x10, all on CPU 1, then logd's exit
+panicked).
+---
+ iokit/Kernel/BeringiaPlatform.cpp | 121 +++++++++++++++++++++++++++++-
+ 1 file changed, 117 insertions(+), 4 deletions(-)
+
+diff --git a/iokit/Kernel/BeringiaPlatform.cpp b/iokit/Kernel/BeringiaPlatform.cpp
+index 455b5f6..57d1149 100644
+--- a/iokit/Kernel/BeringiaPlatform.cpp
++++ b/iokit/Kernel/BeringiaPlatform.cpp
+@@ -38,12 +38,73 @@
+  */
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IONVRAM.h>
++#include <IOKit/IOCPU.h>
+ #include <machine/machine_routines.h>
+ extern "C" void sysctl_unblock_osenvironment(void);
+ extern "C" {
+ #include <beringia_hosted.h>
+ }
+ 
++/*
++ * The hosted CPUs. On a Mac, AppleACPICPU (an IOCPU) registers each ACPI processor with the kernel
++ * (ml_processor_register), and that IOCPU is the cpu_id every per-CPU platform hook gets: cpu_machine_init's
++ * PE_cpu_machine_init panics without one. The hosted platform has no ACPI, so the platform expert makes one BeringiaCPU
++ * per host CPU. Starting a CPU is the machine layer's job (cpu_start -> intel_startCPU -> i386_start_cpu, which asks the
++ * host: BERINGIA_CALL_CPU_START) and so are IPIs (lapic_send_ipi -> BERINGIA_CALL_IPI): this class only exists and
++ * keeps its state. Its shape follows xnulinux's XnuCPU (arm64).
++ */
++class BeringiaCPU : public IOCPU
++{
++	OSDeclareDefaultStructors(BeringiaCPU);
++	const OSSymbol *fName;
++
++public:
++	bool
++	initWithBoot(bool boot)
++	{
++		if (!IOCPU::init()) {
++			return false;
++		}
++		fName = OSSymbol::withCStringNoCopy(boot ? "Beringia boot CPU" : "Beringia CPU");
++		return fName != NULL;
++	}
++	void
++	setRegistered(UInt32 number, processor_t processor)
++	{
++		setCPUNumber(number);
++		machProcessor = processor;
++	}
++	virtual void free(void) APPLE_KEXT_OVERRIDE
++	{
++		OSSafeReleaseNULL(fName);
++		IOCPU::free();
++	}
++	virtual void initCPU(bool boot) APPLE_KEXT_OVERRIDE
++	{
++		(void)boot;
++		setCPUState(kIOCPUStateRunning);
++	}
++	virtual void quiesceCPU(void) APPLE_KEXT_OVERRIDE
++	{
++	}
++	virtual kern_return_t startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr) APPLE_KEXT_OVERRIDE
++	{
++		(void)start_paddr;
++		(void)arg_paddr;
++		return KERN_SUCCESS;    /* not called on x86: cpu_start starts the CPU through the host */
++	}
++	virtual void haltCPU(void) APPLE_KEXT_OVERRIDE
++	{
++		setCPUState(kIOCPUStateStopped);
++	}
++	virtual const OSSymbol * getCPUName(void) APPLE_KEXT_OVERRIDE
++	{
++		return fName;
++	}
++};
++
++OSDefineMetaClassAndStructors(BeringiaCPU, IOCPU);
++
+ /*
+  * Bring-up (boot argument beringia_busy_report=1): name what keeps the IOKit registry busy. A user-space
+  * IOKitWaitQuiet() (WindowServer's, for one) waits forever and says nothing; waitQuietWithOptions() with a timeout of
+@@ -89,18 +150,70 @@ public:
+ 		return IODTPlatformExpert::createNub(from);
+ 	}
+ 
++	/*
++	 * Make a BeringiaCPU per host CPU (each under a "cpuN" nub of the platform) and bring them up in the order a Mac
++	 * does: AppleACPICPU registers every CPU (start == FALSE), the CPU interrupt controller then announces the count
++	 * (ml_set_max_cpus), and the CPUs are started in number order (start == TRUE; the topology is sorted once, at the
++	 * first start). The order matters: announcing the count lets vm_commpage_init run, and the commpage records the
++	 * CPU counts registration built up (machine_info.logical_cpu_max): announced first, it said 1, libmalloc made one
++	 * magazine, and every process faulted on CPU 1's. Starting CPU 0 initializes the running boot CPU
++	 * (cpu_machine_init); starting another one asks the host to run it and waits until it runs (intel_startCPU). A
++	 * failure panics rather than boot with fewer CPUs than the host gave.
++	 */
++	void
++	registerCPUs(unsigned int ncpus)
++	{
++		BeringiaCPU *cpu[BERINGIA_MAX_CPUS] = {};
++		processor_t processor;
++		unsigned int i;
++		kern_return_t kr;
++		char name[16];
++
++		for (i = 0; i < ncpus; i++) {
++			IOService *nub = OSTypeAlloc(IOService);
++
++			cpu[i] = OSTypeAlloc(BeringiaCPU);
++			snprintf(name, sizeof(name), "cpu%u", i);
++			if (nub == NULL || !nub->init() || cpu[i] == NULL || !cpu[i]->initWithBoot(i == 0)) {
++				panic("BERINGIA: cannot create CPU %u", i);
++			}
++			nub->setName(name);
++			if (!nub->attach(this) || !cpu[i]->attach(nub) || !cpu[i]->start(nub)) {
++				panic("BERINGIA: cannot attach CPU %u", i);
++			}
++			nub->release();         /* the registry holds it now */
++			kr = ml_processor_register((cpu_id_t)cpu[i], i, &processor, i == 0, FALSE);
++			if (kr != KERN_SUCCESS) {
++				panic("BERINGIA: registering CPU %u: %d", i, kr);
++			}
++			cpu[i]->setRegistered(i, processor);
++			cpu[i]->registerService();
++		}
++		ml_set_max_cpus(ncpus);
++		for (i = 0; i < ncpus; i++) {
++			kr = ml_processor_register((cpu_id_t)cpu[i], i, &processor, i == 0, TRUE);
++			IOLog("BERINGIA: CPU %u %s (%d)\n", i, kr == KERN_SUCCESS ? "started" : "did not start", kr);
++			cpu[i]->release();      /* the registry holds it now */
++		}
++	}
++
+ 	/*
+ 	 * The number of CPUs normally reaches the kernel from the CPU interrupt controller the ACPI platform sets up
+-	 * (IOCPUInterruptController::initCPUInterruptController -> ml_set_max_cpus). Until Beringia has its own IOCPU
+-	 * drivers, the platform expert announces the host's count itself: without it, vm_commpage_init (through
+-	 * ml_wait_max_cpus) blocks the bootstrap thread forever.
++	 * (IOCPUInterruptController::initCPUInterruptController -> ml_set_max_cpus). The hosted platform has none, so the
++	 * platform expert registers the CPUs and announces their count itself (registerCPUs; without the count,
++	 * vm_commpage_init, through ml_wait_max_cpus, blocks the bootstrap thread forever).
+ 	 */
+ 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE
+ 	{
++		unsigned int ncpus = beringia_shared.ncpus ? beringia_shared.ncpus : 1;
++
+ 		if (!IODTPlatformExpert::start(provider)) {
+ 			return false;
+ 		}
+-		ml_set_max_cpus(beringia_shared.ncpus ? beringia_shared.ncpus : 1);
++		if (ncpus > BERINGIA_MAX_CPUS) {
++			ncpus = BERINGIA_MAX_CPUS;
++		}
++		registerCPUs(ncpus);
+ 		/*
+ 		 * IOKitInitializeTime waits (30 s each) for an RTC and for NVRAM. The time of day is the host's
+ 		 * (getUTCTimeOfDay below), so the platform is the RTC. There is no NVRAM (IODTNVRAM is a stub): announce

@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: allow console output with interrupts off
+
+A secondary CPU prints from i386_init_slave with interrupts off, and
+console_io_allowed panics on that in DEVELOPMENT kernels; the panic prints
+through the same console, recurses, and leaves the CPU spinning with
+interrupts off, which stalls RCU on its Linux CPU and panics the WSL VM (run
+20261130-090157). The hosted console is a per-CPU line buffer handed to the
+host by a host call: no device latency to protect.
+---
+ osfmk/console/serial_console.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index 7784e72..0fcc2be 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -51,6 +51,9 @@
+ #include <machine/machine_routines.h>
+ #include <arm/cpu_data_internal.h>
+ #endif
++#if defined(__x86_64__)
++#include <beringia_hosted.h>
++#endif
+ 
+ #ifdef CONFIG_XNUPOST
+ #include <tests/xnupost.h>
+@@ -166,6 +169,17 @@ int disableConsoleOutput;
+ static inline bool
+ console_io_allowed(void)
+ {
++#if defined(__x86_64__)
++	/*
++	 * BERINGIA: the hosted console is a per-CPU line buffer handed to the host a line at a time (a host call, no
++	 * device to wait on), so printing with interrupts off adds no device latency. A secondary CPU prints from
++	 * i386_init_slave with interrupts off, and the panic this check raises there recurses through the same console
++	 * and leaves that CPU spinning with interrupts off (its Linux CPU then stalls RCU).
++	 */
++	if (beringia_hosted()) {
++		return true;
++	}
++#endif
+ 	if (!allow_printf_from_interrupts_disabled_context &&
+ 	    !console_suspended &&
+ 	    startup_phase >= STARTUP_SUB_EARLY_BOOT &&

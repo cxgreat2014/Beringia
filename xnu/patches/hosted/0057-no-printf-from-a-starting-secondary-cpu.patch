@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: no printf from a starting secondary CPU
+
+pmap_pcid_configure prints with printf when the boot arguments carry
+-pmap_pcid_disable (Beringia's do); printf goes through os_log, which needs a
+thread, and a secondary CPU configures its PCIDs from i386_init_slave before it
+has one: it hung there with interrupts off (run 20261130-092135). The boot CPU
+still says it; kprintf stays on every CPU.
+---
+ osfmk/x86_64/pmap_pcid.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/x86_64/pmap_pcid.c b/osfmk/x86_64/pmap_pcid.c
+index 35099ec..44c91ab 100644
+--- a/osfmk/x86_64/pmap_pcid.c
++++ b/osfmk/x86_64/pmap_pcid.c
+@@ -75,7 +75,13 @@ pmap_pcid_configure(void)
+ 
+ 	if (PE_parse_boot_argn("-pmap_pcid_disable", &pmap_pcid_disabled, sizeof(pmap_pcid_disabled))) {
+ 		pmap_pcid_log("PMAP: PCID feature disabled\n");
+-		printf("PMAP: PCID feature disabled, %u\n", pmap_pcid_disabled);
++		/*
++		 * BERINGIA: printf goes through os_log, which needs a thread; a secondary CPU configures its PCIDs from
++		 * i386_init_slave, before it has one, and hangs there (interrupts off). Say it once, from the boot CPU.
++		 */
++		if (!beringia_hosted() || ccpu == master_cpu) {
++			printf("PMAP: PCID feature disabled, %u\n", pmap_pcid_disabled);
++		}
+ 		kprintf("PMAP: PCID feature disabled %u\n", pmap_pcid_disabled);
+ 	}
+ 	/* no_shared_cr3+PCID is currently unsupported */

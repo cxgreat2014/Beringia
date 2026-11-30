@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 30 Nov 2026 10:12:24 +0800
+Subject: [PATCH] hosted: CPUs parked by a panic yield to the host
+
+A panic parks the other CPUs in mp_kdp_wait with interrupts off; the panicking
+CPU then ends the run on the host and never releases them. The Linux CPU under
+a parked CPU would never run Linux again: RCU stalls, a soft lockup and a WSL
+kernel panic (run 20261130-092540). Parked CPUs now make a host call every 1024
+spins: once the run is over every host call ends the calling CPU, and until
+then the host runs its own work.
+---
+ osfmk/i386/mp.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/osfmk/i386/mp.c b/osfmk/i386/mp.c
+index b385bfb..5595622 100644
+--- a/osfmk/i386/mp.c
++++ b/osfmk/i386/mp.c
+@@ -66,6 +66,7 @@
+ #include <i386/postcode.h>
+ #include <i386/machine_routines.h>
+ #include <i386/mp.h>
++#include <beringia_hosted.h>
+ #include <i386/mp_events.h>
+ #include <i386/lapic.h>
+ #include <i386/cpuid.h>
+@@ -1887,7 +1888,18 @@ mp_kdp_wait(boolean_t flush, boolean_t isNMI)
+ 		stackshot_aux_cpu_entry();
+ 	}
+ 
++	unsigned int beringia_spins = 0;
++
+ 	while (mp_kdp_trap || (isNMI == TRUE)) {
++		/*
++		 * BERINGIA: a CPU parked here by another CPU's panic waits with interrupts off, and that CPU ends the run
++		 * on the host and never releases it: the Linux CPU under it would never run Linux again (RCU stalls, then
++		 * a soft-lockup panic of the whole WSL VM). Call the host now and then: once the run has ended every host
++		 * call ends the calling CPU, and until then the host gets to run its own work.
++		 */
++		if (beringia_hosted() && (++beringia_spins % 1024) == 0) {
++			(void)beringia_call(BERINGIA_CALL_YIELD, 0, 0);
++		}
+ 		/*
+ 		 * A TLB shootdown request may be pending--this would result
+ 		 * in the requesting processor waiting in PMAP_UPDATE_TLBS()
