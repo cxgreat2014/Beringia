@@ -15,11 +15,27 @@ if [ ! -d "$kdir/.git" ]; then
 	git clone -q --depth 1 --branch "$tag" https://github.com/microsoft/WSL2-Linux-Kernel.git "$kdir"
 fi
 cd "$kdir"
+# The running configuration exactly, plus KALLSYMS_ALL (Beringia's own kernel has it already). Nothing else may change:
+# options such as DEBUG_INFO_BTF_MODULES change the layout of struct module, and the running kernel then refuses every
+# module built here (".gnu.linkonce.this_module section size must match the kernel's built struct module size").
+# BTF needs pahole (Debian/Ubuntu: dwarves).
 zcat /proc/config.gz > .config
-scripts/config -e KALLSYMS_ALL -d DEBUG_INFO_BTF
-make olddefconfig > /dev/null
+scripts/config -e KALLSYMS_ALL
+make LOCALVERSION= olddefconfig > /dev/null
+cfg() { grep -E '^CONFIG_' | grep -v '^CONFIG_KALLSYMS_ALL=' | sort; }
+changed=$(diff <(zcat /proc/config.gz | cfg) <(cfg < .config) | grep -E '^[<>]' || true)
+if [ -n "$changed" ]; then
+	echo "$changed" | grep -v -E '^[<>] CONFIG_[A-Z0-9_]*VERSION(_TEXT)?=' >&2 &&
+		die "the configuration differs from the running kernel's (above; is pahole installed for BTF?)"
+	echo "warning: only the toolchain versions differ from the running kernel's configuration:" >&2
+	echo "$changed" >&2
+fi
+# LOCALVERSION set but empty: scripts/setlocalversion does not recognise the linux-msft-wsl-* tag and would append
+# "+", and the modules' vermagic must name the running kernel's release exactly.
 log "building (this takes a while)"
-make -j"$BERINGIA_JOBS" bzImage modules > "$BERINGIA_WORK/wsl-kernel-build.log" 2>&1 || die "build failed ($BERINGIA_WORK/wsl-kernel-build.log)"
-log "done: $kdir/arch/x86/boot/bzImage"
+make -j"$BERINGIA_JOBS" LOCALVERSION= bzImage modules > "$BERINGIA_WORK/wsl-kernel-build.log" 2>&1 || die "build failed ($BERINGIA_WORK/wsl-kernel-build.log)"
+rel=$(make -s LOCALVERSION= kernelrelease)
+[ "$rel" = "$ver" ] || die "the tree's release is $rel, the running kernel's $ver: modules built against it will not load"
+log "done: $kdir/arch/x86/boot/bzImage ($rel)"
 echo "Copy it to Windows (e.g. C:\\Users\\<you>\\wsl-x86\\bzImage), point .wslconfig at it (docs/setup/wsl2.md),"
 echo "and set LINUX_KDIR=$kdir in local.env."
