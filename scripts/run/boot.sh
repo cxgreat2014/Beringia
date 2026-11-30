@@ -22,7 +22,9 @@
 #   BERINGIA_RUN_ID=ID             use this run id (scripts/run/experiment.sh sets it); default: the date and time
 #
 # One run at a time: boot.sh and stop.sh serialize on /run/beringia/run.lock, and boot.sh refuses to start while the
-# modules of an earlier run are still loaded (end that run with stop.sh first; it keeps its own evidence).
+# modules of an earlier run are still loaded (end that run with stop.sh first; it keeps its own evidence). Every
+# distribution of the WSL VM shares one kernel and its carve-outs but has its own /run, so with BERINGIA_WIN_DIR a
+# run also holds the directory $BERINGIA_WIN_DIR/run.lock (taken atomically with mkdir) from here until stop.sh.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
@@ -36,6 +38,42 @@ if grep -q -E '^beringia_(xnu|host) ' /proc/modules; then
 	die "a run is still active (the Beringia modules are loaded; ${BERINGIA_WIN_DIR:+see $BERINGIA_WIN_DIR/run/armed, }end it with scripts/run/stop.sh)"
 fi
 run_id=${BERINGIA_RUN_ID:-$(date +%Y%m%d-%H%M%S)}
+
+# The lock across distributions. It is on the Windows side and survives a reset of the VM, so a lock recorded under
+# another boot_id (an earlier boot of the VM, when no module can still be loaded) is stale and taken over.
+xlock=
+release_xlock() { [ -z "$xlock" ] || rm -rf "$xlock"; }
+trap release_xlock EXIT	# until the modules are loaded; from then on the run holds it until stop.sh
+if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
+	# It must really be the Windows side: an unmounted mount point is an empty local directory, where the evidence
+	# would not survive a reset of the VM and the watchdog would never see run/armed. (BERINGIA_WIN_DIR_ANY=1: tests.)
+	d=$BERINGIA_WIN_DIR	# it may not exist yet (made below): ask about its nearest existing ancestor
+	while [ ! -e "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
+	fstype=$(findmnt -n -o FSTYPE -T "$d" 2>/dev/null || true)
+	case "$fstype" in
+	9p|drvfs|virtiofs) ;;
+	*) [ "${BERINGIA_WIN_DIR_ANY:-0}" = 1 ] ||
+		die "BERINGIA_WIN_DIR=$BERINGIA_WIN_DIR is on ${fstype:-no} file system, not a Windows (drvfs) mount: is it mounted?" ;;
+	esac
+	mkdir -p "$BERINGIA_WIN_DIR"
+	lockdir=$BERINGIA_WIN_DIR/run.lock lockowner=$BERINGIA_WIN_DIR/run.lock/owner
+	boot_id=$(cat /proc/sys/kernel/random/boot_id)
+	if ! mkdir "$lockdir" 2>/dev/null; then
+		held=$(tr '\n' ' ' 2>/dev/null < "$lockowner" || true)
+		# Stale only when its owner recorded another boot of the VM. No owner file, or one without a boot_id, may be
+		# one that another boot.sh is writing right now (it writes a temporary file and renames it): the lock is held.
+		if grep -q '^boot_id=' "$lockowner" 2>/dev/null && ! grep -qx "boot_id=$boot_id" "$lockowner"; then
+			log "taking over a stale run lock from an earlier boot of the VM ($held)"
+			rm -rf "$lockdir"
+			mkdir "$lockdir" || die "cannot take $lockdir"
+		else
+			die "another run holds $lockdir (${held:-no owner recorded}); end it with scripts/run/stop.sh in that distribution, or remove the directory if no distribution runs Beringia"
+		fi
+	fi
+	xlock=$lockdir
+	printf 'distro=%s\nrun_id=%s\nboot_id=%s\nstarted=%s\n' "$(wsl_distro)" "$run_id" "$boot_id" "$(date -Is)" > "$lockowner.tmp"
+	mv -f "$lockowner.tmp" "$lockowner"
+fi
 
 if [ "${BERINGIA_NO_BUILD:-0}" != 1 ]; then
 	# Build as the owner of the tree, never as root: root-owned objects break the next build as the normal user.
@@ -140,26 +178,33 @@ if [ -n "$run_dir" ]; then
 		echo "run_id=$run_id"
 		echo "run_dir=$(wslpath -w "$run_dir")"
 		echo "run_dir_wsl=$run_dir"
-		echo "distro=${WSL_DISTRO_NAME:-}"
+		echo "distro=$(wsl_distro)"	# the watchdog runs stop_script there
 		echo "expires=$(( $(date +%s) + ${BERINGIA_WATCH_MINUTES:-60} * 60 ))"
 		echo "stop_script=$BERINGIA_ROOT/scripts/run/stop.sh"
 	} > "$arm.tmp"
 	mv -f "$arm.tmp" "$arm"
 	echo "$run_dir" > "$BERINGIA_WIN_DIR/run/last"
 fi
-# If loading fails, do not leave a dead run armed for the watchdog to act on later.
+# If loading fails, do not leave a dead run armed for the watchdog to act on later, nor the fail-fast settings on.
+# Unload only what this script loaded: a module of that name may be another distribution's run.
+loaded_host=0 loaded_xnu=0
 load_failed() {
-	rmmod beringia_xnu 2>/dev/null || true
-	rmmod beringia_host 2>/dev/null || true
+	set +e	# an EXIT trap stops at its first failing command under set -e: the lock must still be released
+	[ "$loaded_xnu" = 0 ] || rmmod beringia_xnu 2>/dev/null || true
+	[ "$loaded_host" = 0 ] || rmmod beringia_host 2>/dev/null || true
 	[ -z "$arm" ] || [ ! -f "$arm" ] || mv -f "$arm" "$run_dir/armed.load-failed"
+	restore_host_settings
+	release_xlock
 	echo "error: loading the modules failed; watchdog disarmed" >&2
 }
 trap load_failed EXIT
 
 insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
+loaded_host=1
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
 insmod "$BERINGIA_ROOT/loader/beringia_xnu.ko" linux_cpu="${BERINGIA_LINUX_CPU:-1}" ncpus="${BERINGIA_NCPUS:-1}" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
+loaded_xnu=1
 trap - EXIT
 flock -u 9	# the loaded modules now mark the run as active; stop.sh may take the lock
 sleep "$secs"

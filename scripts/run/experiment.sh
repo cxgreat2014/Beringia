@@ -50,6 +50,10 @@ mkdir -p /run/beringia
 exec 8>/run/beringia/experiment.lock
 flock -n 8 || die "another experiment.sh is running (/run/beringia/experiment.lock)"
 grep -q -E '^beringia_(xnu|host) ' /proc/modules && die "a run is still active: end it with scripts/run/stop.sh"
+# boot.sh runs with BERINGIA_NO_BUILD=1 below: the modules must be built (as the tree's owner) before the disk copy.
+for m in host/beringia_host.ko loader/beringia_xnu.ko; do
+	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m: build the modules first (make -C host KDIR=\$LINUX_KDIR; the same for loader)"
+done
 root=$BERINGIA_ROOT
 cache=${BERINGIA_DYLD_CACHE:-$BERINGIA_ASSETS/final-root/System/Library/dyld/dyld_shared_cache_x86_64h}
 

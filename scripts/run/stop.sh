@@ -16,6 +16,8 @@ exec 9>/run/beringia/run.lock
 flock -w "${BERINGIA_LOCK_WAIT:-600}" 9 || die "another boot.sh or stop.sh holds /run/beringia/run.lock"
 
 loaded() { grep -q -E '^beringia_(xnu|host) ' /proc/modules; }
+was_loaded=0
+loaded && was_loaded=1
 
 arm=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run/armed}
 run_dir=
@@ -65,21 +67,24 @@ if loaded; then
 fi
 
 # The host settings boot.sh changed (fail-fast panics, RCU stall timeout, console log level).
-settings=/run/beringia/host-settings
-if [ -f "$settings" ]; then
-	while read -r kind key value; do
-		case $kind in
-		sysctl) sysctl -qw "$key=$value" ;;
-		rcu_cpu_stall_timeout) echo "$key" > /sys/module/rcupdate/parameters/rcu_cpu_stall_timeout ;;
-		console_loglevel) dmesg -n "$key" ;;
-		esac
-	done < "$settings"
-	rm -f "$settings"
-fi
+restore_host_settings
 
 if [ -n "$arm" ] && [ -f "$arm" ]; then
 	if [ -n "$run_dir" ] && [ -d "$run_dir" ]; then mv -f "$arm" "$run_dir/armed.stopped"; else rm -f "$arm"; fi
 	echo "watchdog disarmed${run_dir:+ (run directory $run_dir)}"
 fi
 [ -z "${BERINGIA_WIN_DIR:-}" ] || rm -f "$BERINGIA_WIN_DIR/run/last"
+# The lock across distributions (boot.sh). It is this run's to release when this script ended a loaded run, or when it
+# was taken from this distribution (a boot.sh here cannot be between the lock and insmod: it holds the flock above
+# until it has loaded the modules). Otherwise it may belong to a boot.sh in another distribution that has not loaded
+# yet, and it stays.
+if [ -n "${BERINGIA_WIN_DIR:-}" ] && [ -d "$BERINGIA_WIN_DIR/run.lock" ]; then
+	owner=$(sed -n 's/^distro=//p' "$BERINGIA_WIN_DIR/run.lock/owner" 2>/dev/null || true)
+	me=$(wsl_distro)
+	if [ "$was_loaded" = 1 ] || { [ -n "$owner" ] && [ "$owner" = "$me" ]; }; then
+		rm -rf "$BERINGIA_WIN_DIR/run.lock"
+	else
+		echo "left $BERINGIA_WIN_DIR/run.lock: it belongs to distribution '${owner:-?}', and no run was loaded" >&2
+	fi
+fi
 echo "stopped"

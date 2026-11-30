@@ -49,3 +49,26 @@ export BERINGIA_ROOT BERINGIA_WORK BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
+
+# Put back the host settings scripts/run/boot.sh changed for a run (fail-fast panics, the RCU stall timeout, the
+# console log level), from what it saved in /run/beringia/host-settings. Used by stop.sh and by a failed boot.sh.
+# This WSL distribution's name, also under sudo, whose env_reset drops WSL_DISTRO_NAME: the UNC path of / names it
+# (\\wsl.localhost\NAME\). Empty outside WSL.
+wsl_distro() {
+	local n=${WSL_DISTRO_NAME:-}
+	[ -n "$n" ] || n=$(wslpath -w / 2>/dev/null | sed -n -E 's/^\\\\wsl(\.localhost|\$)\\([^\\]+).*/\2/p') || true
+	printf '%s\n' "$n"
+}
+
+restore_host_settings() {
+	local settings=/run/beringia/host-settings kind key value
+	[ -f "$settings" ] || return 0
+	while read -r kind key value; do
+		case $kind in
+		sysctl) sysctl -qw "$key=$value" ;;
+		rcu_cpu_stall_timeout) echo "$key" > /sys/module/rcupdate/parameters/rcu_cpu_stall_timeout ;;
+		console_loglevel) dmesg -n "$key" ;;
+		esac
+	done < "$settings"
+	rm -f "$settings"
+}
