@@ -58,8 +58,21 @@ if loaded && [ "${BERINGIA_SHUTDOWN:-1}" != 0 ] && [ -w /sys/module/beringia_xnu
 		echo "XNU did not halt in time: unloading it as it is" >&2
 	fi
 fi
+# "halted" means XNU made its halt call, not that every hosted CPU has left the foreign world. If one has not, rmmod
+# waits for it, a kernel IPI to it (a TLB flush) never completes, and the CPU that sent it spins with preemption off
+# (run 20261201-061639: "cpu 1: still in the foreign world", then an RCU stall). With the fail-fast settings on, that
+# stall panics and resets the whole VM. Put them back before unloading: such a VM is then wedged (grace periods stop,
+# rmmod and umount hang) but still there to inspect, until the watchdog ends it. A hosted CPU that does not come back
+# is a bug in the halt path; this only keeps its evidence.
+[ "$(cat /sys/module/beringia_xnu/parameters/state 2>/dev/null)" != halted ] || restore_host_settings
 rmmod beringia_xnu 2>/dev/null
-rmmod beringia_host 2>/dev/null
+# A program that still has /dev/beringia-fb mapped or /dev/beringia-input open (a viewer) holds beringia_host until
+# it notices the framebuffer has gone (within a second): try for a few seconds.
+for _ in 1 2 3 4 5 6; do
+	rmmod beringia_host 2>/dev/null && break
+	grep -q '^beringia_host ' /proc/modules || break
+	sleep 1
+done
 if loaded; then
 	# Keep the run armed: XNU (or the host module) is still in the kernel, and the watchdog must keep watching it.
 	die "the Beringia modules are still loaded ($(grep -o -E '^beringia_[a-z]+' /proc/modules | tr '\n' ' '))" \
