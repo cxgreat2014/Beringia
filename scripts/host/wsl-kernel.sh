@@ -25,9 +25,13 @@ make LOCALVERSION= olddefconfig > /dev/null
 cfg() { grep -E '^CONFIG_' | grep -v '^CONFIG_KALLSYMS_ALL=' | sort; }
 changed=$(diff <(zcat /proc/config.gz | cfg) <(cfg < .config) | grep -E '^[<>]' || true)
 if [ -n "$changed" ]; then
-	echo "$changed" | grep -v -E '^[<>] CONFIG_[A-Z0-9_]*VERSION(_TEXT)?=' >&2 &&
+	# What the toolchain reports about itself (its versions, CC_HAS_*, AS_*, TOOLS_SUPPORT_*, ...) may differ with
+	# another gcc, binutils, pahole or rustc. Anything else, such as CC_OPTIMIZE_FOR_SIZE, DEBUG_INFO_BTF or RUST, is
+	# a difference in what is built.
+	toolchain='CONFIG_([A-Z0-9_]*VERSION(_TEXT)?|(CC|LD)_(HAS|CAN|IS)_[A-Z0-9_]+|(AS|GCC|CLANG|RUSTC|BINDGEN|PAHOLE)_[A-Z0-9_]+|TOOLS_SUPPORT_[A-Z0-9_]+|RUST_IS_AVAILABLE)='
+	echo "$changed" | grep -v -E "^[<>] $toolchain" >&2 &&
 		die "the configuration differs from the running kernel's (above; is pahole installed for BTF?)"
-	echo "warning: only the toolchain versions differ from the running kernel's configuration:" >&2
+	echo "warning: only what the toolchain reports about itself differs from the running kernel's configuration:" >&2
 	echo "$changed" >&2
 fi
 # LOCALVERSION set but empty: scripts/setlocalversion does not recognise the linux-msft-wsl-* tag and would append
