@@ -16,7 +16,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Display | a WindowServer-composited screen in a host screenshot | ✅ |
 | Input | keys and clicks from Linux reach an app | ✅ |
 | Metal | `MTLCreateSystemDefaultDevice()` works, a compute kernel gives correct results | ✅ for applications; WindowServer too slow on one CPU |
-| Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar, Finder and the wallpaper; the Dock's icons blank (likely lavapipe: xnulinux's Mesa patches 0002/0003) |
+| Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar, Finder, the wallpaper and the Dock with its icons (run `20261201-061639`, after xnulinux's Mesa patches); five cold boots not yet |
 | Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done |
 | Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome loads pages from the internet on 4 CPUs (run `20261201-054038`); Safari ⬜ |
 | System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image |
@@ -47,15 +47,25 @@ before it is pushed.
 
 ## Next steps (2026-12-01)
 
-From the [gap analysis against xnulinux and Darling](research/2026-12-01-gap-analysis.md), by value for effort:
+From the [gap analysis against xnulinux and Darling](research/2026-12-01-gap-analysis.md) and today's runs, by value
+for effort:
 
-1. The Dock's icons: xnulinux's Mesa patches 0002 (immutable samplers in pushed descriptor sets) and 0003 (fault
-   signals unblocked) under `gpu/cpu-metal/patches/mesa/`, with a run with and without them.
-2. The scroll wheel in `BeringiaInput`, the viewer and `inject.py`.
-3. `ssh` into macOS (sshd and a key in the hosted settings), then a byte channel for a console and `beringia exec`.
-4. WindowServer on Metal: `MAP_JIT` allowed while AMFI is off (xnulinux's XNU patch 0003) in place of
+1. A hosted CPU that does not come back after the halt (docs/current-issues.md): find the halt path that leaves it
+   with interrupts off, and bring such a CPU back with an NMI (P6's NMI forwarding).
+2. GPU acceleration through `/dev/dxg` early: dozen (Mesa's Vulkan on D3D12) runs on this host's GPU (a compute test
+   about 540 times faster than lavapipe), so a remote Metal device (xnulinux's `xnu-m2v-remote` over Beringia's host
+   calls) is next, then WindowServer and Chrome on the GPU.
+3. Performance: at least 60 frames per second at 1920x1080 on the Windows desktop. The native viewer
+   (`tools/viewer`, mmap, damage, Wayland) reaches WSLg's 59-60 fps; a 1920x1080 framebuffer works
+   (`BERINGIA_FB=1920x1080`). Next: a 60 Hz VBL for WindowServer, then measurements (frames out of macOS, input
+   latency, microbenchmarks).
+4. The scroll wheel in `BeringiaInput`, the viewer and `inject.py`.
+5. `ssh` into macOS (sshd and a key in the hosted settings), then a byte channel for a console and `beringia exec`.
+6. WindowServer on Metal: `MAP_JIT` allowed while AMFI is off (xnulinux's XNU patch 0003) in place of
    `sandbox-allow-jit.py`; the CPU Metal plugin brought up to xnulinux's current one.
-5. The service and CLI (P7), the image builder (P3), then the 30-minute stress run, which needs `ssh`.
+7. The service and CLI (P7), the image builder (P3), then the 30-minute stress run, which needs `ssh`.
+
+Every run is checked by `tests/e2e/chrome-desktop.sh`.
 
 ## Principles
 

@@ -20,9 +20,19 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 The hosted macOS 26 boots to the desktop on up to 4 CPUs (tested; 2.7x faster than on one), logs a local user in automatically, takes keyboard and pointer
 input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
 work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock's icons (xnulinux's Mesa
-patches); the scroll wheel and `ssh`; Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run;
-a service, a CLI and CI.
+[docs/current-issues.md](docs/current-issues.md). Next, in order: a CPU that does not come back after the halt; GPU acceleration through `/dev/dxg`; 60 fps at 1920x1080; the scroll
+wheel and `ssh`; Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run; a service, a
+CLI and CI.
+
+- 2026-12-01: **the Dock's icons, and applications that no longer hang.** iconservicesagent crashed in lavapipe each
+  time it drew an icon, launchd delayed its restarts by up to ten minutes, and Chrome, asking it synchronously for the
+  Share menu's icons, hung that long. xnulinux's two Mesa patches (`gpu/cpu-metal/patches/mesa/`) fix it: in run
+  `20261201-061639` the Dock shows its icons, Chrome's menus open at once, and iconservicesagent did not crash
+  (17 crashes in a row before). The same run is the first of the end-to-end test `tests/e2e/chrome-desktop.sh`; it
+  found a hosted CPU that did not come back after the halt, which reset the VM, and new connections from WSL to the
+  internet that stall during a run. The evidence points to the host's internet path (a proxy's TUN adapter here), not
+  the VM's device; it happens only while macOS runs, and the trigger is not measured yet. Through a
+  reverse SOCKS proxy that leaves from Windows, Chrome in macOS opened YouTube (run `20261201-064340`).
 
 - 2026-12-01: **Google Chrome.** `scripts/apps/fetch-chrome.sh` fetches Google's universal DMG and extracts the app
   (7-Zip 25; the framework's `Versions/Current` symlink and the x86_64 slice checked). `scripts/run/chrome-demo.sh` boots the cryptex image on 4 CPUs and opens
