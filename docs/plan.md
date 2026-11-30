@@ -10,15 +10,15 @@ their exit criteria are in [../ROADMAP.md](../ROADMAP.md); open problems are in 
 Safari and Chrome, a 30-minute stress run without a crash, and a systemd service. Beringia's goal is the same for
 x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 
-| Capability | Check | State (2026-11-29) |
+| Capability | Check | State (2026-12-01) |
 |---|---|---|
 | Host modules, XNU, prelinked kernel | XNU from source boots with Apple's kexts | ✅ |
 | Display | a WindowServer-composited screen in a host screenshot | ✅ |
 | Input | keys and clicks from Linux reach an app | ✅ |
 | Metal | `MTLCreateSystemDefaultDevice()` works, a compute kernel gives correct results | ✅ for applications; WindowServer too slow on one CPU |
-| Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar and Finder; Dock and wallpaper not drawn |
+| Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar, Finder and the wallpaper; the Dock's icons blank (likely lavapipe: xnulinux's Mesa patches 0002/0003) |
 | Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done |
-| Applications | Safari and Chrome load a page (screenshot compare) | ⬜ |
+| Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome loads pages from the internet on 4 CPUs (run `20261201-054038`); Safari ⬜ |
 | System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image |
 | CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; 10-minute 4-CPU soak clean (run `20261130-101342`) |
 | Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ |
@@ -44,6 +44,18 @@ The order follows what blocks what: the desktop (P4) first, then applications, w
 (WebKit, Safari's App cryptex), then P6, because CPU rendering on one CPU is slow; P7 last. A phase ends when its check
 is observed and recorded in a run directory, and its work is reviewed by someone (or an agent) who did not write it
 before it is pushed.
+
+## Next steps (2026-12-01)
+
+From the [gap analysis against xnulinux and Darling](research/2026-12-01-gap-analysis.md), by value for effort:
+
+1. The Dock's icons: xnulinux's Mesa patches 0002 (immutable samplers in pushed descriptor sets) and 0003 (fault
+   signals unblocked) under `gpu/cpu-metal/patches/mesa/`, with a run with and without them.
+2. The scroll wheel in `BeringiaInput`, the viewer and `inject.py`.
+3. `ssh` into macOS (sshd and a key in the hosted settings), then a byte channel for a console and `beringia exec`.
+4. WindowServer on Metal: `MAP_JIT` allowed while AMFI is off (xnulinux's XNU patch 0003) in place of
+   `sandbox-allow-jit.py`; the CPU Metal plugin brought up to xnulinux's current one.
+5. The service and CLI (P7), the image builder (P3), then the 30-minute stress run, which needs `ssh`.
 
 ## Principles
 

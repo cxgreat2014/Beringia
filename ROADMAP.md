@@ -20,9 +20,25 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 The hosted macOS 26 boots to the desktop on up to 4 CPUs (tested; 2.7x faster than on one), logs a local user in automatically, takes keyboard and pointer
 input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
 work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock's icons and the wallpaper; applications (Safari,
-Chrome); a reproducible system image with the whole OS cryptex; several CPUs and a 30-minute stress run; a service, a
-CLI and CI.
+[docs/current-issues.md](docs/current-issues.md). Next, in order: the Dock's icons (xnulinux's Mesa
+patches); the scroll wheel and `ssh`; Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run;
+a service, a CLI and CI.
+
+- 2026-12-01: **Google Chrome.** `scripts/apps/fetch-chrome.sh` fetches Google's universal DMG and extracts the app
+  (7-Zip 25; the framework's `Versions/Current` symlink and the x86_64 slice checked). `scripts/run/chrome-demo.sh` boots the cryptex image on 4 CPUs and opens
+  Chrome 158 on an offline test page: user agent `Chrome/158 (Macintosh; Intel Mac OS X)`, its script running. It took
+  keyboard input and was shown live on the Windows desktop through the WSLg viewer at about 13 fps (run
+  `20261201-050757`). A network page timed out: with XNU on Linux CPUs 1-4, Linux's `eth0` stopped receiving, because
+  four of netvsc's VMBus channels were bound to those CPUs. `boot.sh` now moves them first, and Chrome loads
+  `https://www.baidu.com` while XNU runs on 4 CPUs (run `20261201-054038`).
+- 2026-12-01: **a gap analysis against xnulinux and Darling**
+  ([docs/research/2026-12-01-gap-analysis.md](docs/research/2026-12-01-gap-analysis.md)). The likely cause of the
+  blank Dock icons is a lavapipe bug that xnulinux fixed with Mesa patches Beringia does not apply yet.
+- 2026-12-01: **a fresh environment from the repository's scripts.** Setting up a new WSL distribution from scratch
+  found and fixed the WSL kernel tree's release string and configuration (BTF), the missing reference sources, the
+  need for gawk, glslang-tools and pahole, and a run lock shared by the distributions that use the same evidence directory. The baseline run reproduced
+  run `20261130-011526` (run `20261201-031831`). The same day a full Windows drive (one 31 GB image copy per run)
+  broke that distribution. `disk-copy.sh` now keeps at most two copies, deletes before it copies, and trims.
 
 - 2026-11-30: **applications.** `tools/macos/launch-app.sh` (an Aqua LaunchAgent) runs `open -a`; Terminal and
   TextEdit both launch and open real on-screen windows — CGWindowList lists Terminal 877x499 and TextEdit 603x509 at

@@ -25,7 +25,8 @@ give correct results (`tools/macos/metaltest.m`), and the first-boot welcome scr
 
 `BERINGIA_JOBS` (default 4) sets the parallelism; LLVM at -j12 ran the Windows host out of memory once. The C/C++ side
 uses `scripts/darwin-cc`/`darwin-c++` (host clang-21, the macOS SDK, ld64.lld) and `scripts/darwin.cmake`; Rust needs
-rustup with the `x86_64-apple-darwin` target. Install into a run's disk copy:
+rustup with the `x86_64-apple-darwin` target; Mesa's meson setup needs `glslangValidator` on the host (Debian/Ubuntu:
+`glslang-tools`). Install into a run's disk copy:
 
     experiment.sh --image-patch "python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle"
 

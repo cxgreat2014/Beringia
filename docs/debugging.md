@@ -42,7 +42,12 @@ runs as root.
 
 One XNU at a time: `boot.sh` and `stop.sh` serialize on `/run/beringia/run.lock` (`BERINGIA_LOCK_WAIT` seconds,
 default 600), and `boot.sh` refuses to start while the modules of an earlier run are still loaded. End that run with
-`stop.sh` first; its evidence stays in its own run directory.
+`stop.sh` first; its evidence stays in its own run directory. The WSL distributions of one VM share its kernel and
+its carve-outs but each has its own `/run`, so with `BERINGIA_WIN_DIR` a run also holds `$BERINGIA_WIN_DIR/run.lock`,
+a directory on the Windows side, from `boot.sh` until `stop.sh`. Its `owner` file names the distribution, the run and
+the VM's boot. A lock from an earlier boot of the VM is stale and taken over; `stop.sh` removes the lock when it ends
+a loaded run, or when its own distribution took it. This works across distributions that use the same
+`BERINGIA_WIN_DIR`.
 
 `stop.sh` ends a run the way a power key would, not by pulling the plug: it writes `1` to the module parameter
 `shutdown`, the kernel sends launchd SIGTERM (patch 0048), launchd shuts the system down — logd flushes its buffer,
@@ -80,8 +85,10 @@ sudo chattr +i "$BERINGIA_GOLDEN"           # once (local.env); not even root wr
 sudo scripts/run/disk-copy.sh RUN_ID        # sparse copy to $BERINGIA_WORK/runs/RUN_ID/system.img, prints the path
 ```
 
-`disk-copy.sh` keeps the newest `BERINGIA_KEEP_COPIES` (3) copies and deletes older ones; the evidence of every run
-stays in its run directory. To change the image, change the golden one deliberately (`chattr -i`, mount, change,
+`disk-copy.sh` keeps at most `BERINGIA_KEEP_COPIES` (2) copies: it deletes older ones before it copies, then trims the
+file system. The evidence of every run stays in its run directory. Each copy is about 31 GB on WSL's virtual disk,
+which grows on the Windows drive and gives space back only when it is sparse (`wsl --manage DISTRO --set-sparse true`);
+when that drive fills up, the whole distribution fails with I/O errors (2026-12-01). To change the image, change the golden one deliberately (`chattr -i`, mount, change,
 `chattr +i`) and say so in the next run's note.
 
 `scripts/run/experiment.sh` runs a whole experiment as one command (as root): copy the golden image, optionally patch
@@ -219,7 +226,8 @@ sudo env BERINGIA_UNIFIEDLOG=/path/to/unifiedlog_iterator BERINGIA_APFS_KO=/path
 It mounts the image read-only with linux-apfs-rw inside a private mount namespace (a mount in the shared namespace
 also appears in WSL's own service namespaces, where it outlives `umount` and keeps the loop device and the module
 busy). With `BERINGIA_UNIFIEDLOG` pointing at Mandiant's `unifiedlog_iterator` (macos-UnifiedLogs, Apache-2.0; build
-it yourself) it also writes `unifiedlog.jsonl.gz`, one JSON object per log entry with `process`, `pid`, `subsystem`,
+it yourself: `cargo build --release` in `examples/unifiedlog_iterator` of a checkout of its main branch, for example
+`8d543d9`; the v1.0.0 tag does not have it) it also writes `unifiedlog.jsonl.gz`, one JSON object per log entry with `process`, `pid`, `subsystem`,
 `message` and `boot_uuid` (decoded on a Linux scratch directory, which is much faster than on `/mnt/c`). A per-run
 copy of the golden image holds one boot; on an image booted again, filter by the newest `boot_uuid`, or empty the logs
 after harvesting with `--clear`.
