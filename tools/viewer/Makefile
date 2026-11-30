@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The native framebuffer viewer (a Wayland client) and its test-pattern generator.
+# Needs a C compiler, pkg-config, libwayland-dev and wayland-protocols (apt install libwayland-dev wayland-protocols
+# pkg-config). The xdg-shell glue is generated here from wayland-protocols' XML with wayland-scanner.
+PKG_CONFIG ?= pkg-config
+CFLAGS ?= -O2 -g
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter
+PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
+SCANNER := $(or $(shell $(PKG_CONFIG) --variable=wayland_scanner wayland-scanner),wayland-scanner)
+XDG_SHELL := $(PROTOCOLS)/stable/xdg-shell/xdg-shell.xml
+
+all: beringia-viewer fbgen
+
+xdg-shell-client.h: $(XDG_SHELL)
+	$(SCANNER) client-header $< $@
+
+xdg-shell.c: $(XDG_SHELL)
+	$(SCANNER) private-code $< $@
+
+beringia-viewer: viewer.c xdg-shell.c xdg-shell-client.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags wayland-client) -o $@ viewer.c xdg-shell.c \
+		$(LDFLAGS) $(shell $(PKG_CONFIG) --libs wayland-client)
+
+fbgen: fbgen.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< $(LDFLAGS)
+
+clean:
+	rm -f beringia-viewer fbgen xdg-shell.c xdg-shell-client.h
+
+.PHONY: all clean

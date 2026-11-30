@@ -95,6 +95,43 @@ sudo tools/input/inject.py text "hello"             # or script the keyboard and
 sudo tools/debug/fbshot.py out.png                  # one screenshot
 ```
 
+#### The native viewer
+
+`tools/viewer/beringia-viewer` is a Wayland client that keeps up with the screen. It maps `/dev/beringia-fb`
+read-only and finds the 32x32 tiles that changed. It copies and damages only those, and takes its pace from the
+compositor's frame callbacks. On WSLg at 1280x800 it shows 59 fps when every pixel changes in every frame (the limit
+of WSLg's compositor for a full-window update; a bare wl_shm client gets the same) and about 60 fps (59-62) for smaller changes,
+using about a tenth of one CPU. `viewer.py` reaches about 13 fps. The keyboard and pointer go to `/dev/beringia-input`
+as with `viewer.py`: keys by position (evdev codes as HID usages), the Windows key as Command, Alt as Option, no wheel.
+
+```sh
+make -C tools/viewer                 # needs pkg-config, libwayland-dev, wayland-protocols
+sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir tools/viewer/beringia-viewer
+sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, compare and copy cycles
+```
+
+- `--view-only`: send no input. Without `/dev/beringia-input` it is view-only anyway.
+- `--fb PATH`, `--size WxH`: another source. A plain file has no geometry attribute, so it needs `--size`.
+- `--bench N`, `--seconds N` (close after N seconds and print the frame rate), `--title TEXT` (start of the title).
+- `--read`: pread instead of mapping the device. It falls back to this by itself when `beringia_host.ko` is older
+  than the mapping.
+- `--no-flush`: do not flush the mapped lines from the cache before comparing (see `host/fb.c`).
+
+The title shows the frame rate. On WSLg the window has no title bar, because WSLg's compositor offers Wayland
+clients no server-side decorations. Close it from its taskbar button, with Ctrl-C, or with `--seconds`. It closes by
+itself when the framebuffer is unpublished, even while minimized, so `stop.sh` can unload the modules.
+
+To try it without Beringia, `tools/viewer/fbgen` writes a test pattern into a file at 60 Hz. `--mode full` changes
+every pixel in every frame, `--mode box` moves a 64x64 square, and `--mode still` draws one frame:
+
+```sh
+tools/viewer/fbgen --mode full &
+tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only
+```
+
+`viewer.py` (Tk through XWayland) stays as the fallback, for where the native viewer cannot be built or there is no
+Wayland display.
+
 ### Running Google Chrome
 
 Google's own Chrome for macOS (the universal DMG; it has an x86_64 slice and supports macOS 13 and later) runs in the

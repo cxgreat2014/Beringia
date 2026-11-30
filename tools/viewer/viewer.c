@@ -1,0 +1,1045 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * beringia-viewer: a live window onto the hosted macOS, with its keyboard and pointer (a native Wayland client: WSLg
+ * or any Wayland compositor with xdg-shell).
+ *
+ * Maps /dev/beringia-fb read-only (or reads it with pread(2) where it cannot be mapped), finds the 32x32 tiles that
+ * changed since the frame before, copies only those into one of two wl_shm buffers and damages only them. The
+ * compositor's frame callbacks pace the frames (60 Hz on WSLg); while nothing changes the framebuffer is looked at 60
+ * times a second. The pointer (absolute position, buttons) and the keys (evdev codes as HID usages, by key position)
+ * go to /dev/beringia-input as the records of tools/input/inject.py. The Super/Windows key is Command, Alt is Option.
+ *
+ *   sudo -E tools/viewer/beringia-viewer [--view-only]
+ *   tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only   (see fbgen.c)
+ *   sudo tools/viewer/beringia-viewer --bench 600      no window: time 600 grab, compare and copy cycles
+ *
+ * Options: --fb PATH (default /dev/beringia-fb), --size WxH (the geometry of a plain file; the device's comes from
+ * sysfs), --view-only (send no input), --bench N, --title TEXT (the start of the window title, default "Beringia"),
+ * --seconds N (close after N seconds and print the frame rate), --no-flush (see flush_lines), --read (pread even
+ * when the framebuffer can be mapped, as with an older beringia_host.ko). $BERINGIA_INPUT_DEV names another input
+ * device, as for inject.py.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <getopt.h>
+#include <linux/input-event-codes.h>
+#include <poll.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "xdg-shell-client.h"
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
+
+#define DEFAULT_FB	"/dev/beringia-fb"
+#define GEOMETRY	"/sys/class/misc/beringia-fb/geometry"
+#define DEFAULT_INPUT	"/dev/beringia-input"
+#define TILE		32	/* pixels; tiles are compared, copied and damaged whole */
+#define NBUF		2
+#define POLL_HZ		60
+
+static struct {
+	const char *fb, *title;
+	unsigned int w, h;	/* --size */
+	unsigned int bench, seconds;
+	bool view_only, no_flush, read;
+} opt = { .fb = DEFAULT_FB, .title = "Beringia" };
+
+static double now(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+__attribute__((format(printf, 1, 2), noreturn)) static void die(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	fprintf(stderr, "beringia-viewer: ");
+	vfprintf(stderr, fmt, ap);
+	fprintf(stderr, "\n");
+	va_end(ap);
+	exit(1);
+}
+
+/* ---- the framebuffer ---- */
+
+static struct {
+	int fd;
+	const uint8_t *map;	/* the mapping, or NULL: frames are read with pread into buf */
+	size_t maplen;
+	uint8_t *buf;
+	size_t len;		/* stride * h */
+	unsigned int w, h, stride, pitch;	/* pitch: w * 4, the rows of prev and of the buffers */
+	bool flush;
+} src;
+
+/*
+ * The tiles. prev is the newest frame seen; the window shows it once the buffer being committed has caught up with it:
+ * stale[b] marks the tiles buffer b does not have yet, damage the tiles changed since the last commit.
+ */
+static struct {
+	unsigned int cols, rows, n;
+	uint8_t *prev;
+	uint8_t *damage;
+	uint8_t *stale[NBUF];
+	uint8_t *pixels[NBUF];
+	uint8_t *row;		/* scratch: the changed tiles of one row of tiles */
+} fr;
+
+static sigjmp_buf bus_jmp;
+static volatile sig_atomic_t in_map;
+
+/* The mapping is taken back when the framebuffer is unpublished (or a plain file shrinks): the next read is SIGBUS. */
+static void on_sigbus(int sig)
+{
+	if (in_map)
+		siglongjmp(bus_jmp, 1);
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+static bool have_clflushopt;
+
+/*
+ * The foreign kernel writes the framebuffer through an uncached or write-combining mapping; ours is write-back, as the
+ * kernel's own view is (host/fb.c). read() flushes the lines before it copies them, so that it returns what is in
+ * memory, and so does a mapped frame: clflushopt (clflush on older CPUs) is allowed in user space. --no-flush skips it.
+ */
+static void flush_lines(const void *p, size_t len)
+{
+#if defined(__x86_64__)
+	const char *c = (const char *)((uintptr_t)p & ~(uintptr_t)63), *end = (const char *)p + len;
+
+	if (have_clflushopt)
+		for (; c < end; c += 64)
+			__asm__ volatile("clflushopt %0" : "+m"(*(volatile char *)c));
+	else
+		for (; c < end; c += 64)
+			__asm__ volatile("clflush %0" : "+m"(*(volatile char *)c));
+	__asm__ volatile("mfence" ::: "memory");
+#else
+	(void)p;
+	(void)len;
+#endif
+}
+
+static void read_geometry(void)
+{
+	char fmt[32];
+	FILE *f;
+
+	if (opt.w) {
+		src.w = opt.w;
+		src.h = opt.h;
+		src.stride = opt.w * 4;
+		return;
+	}
+	f = fopen(GEOMETRY, "r");
+	if (!f)
+		die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", GEOMETRY);
+	if (fscanf(f, "%u %u %u %31s", &src.w, &src.h, &src.stride, fmt) != 4 || strcmp(fmt, "xrgb8888"))
+		die("cannot use the geometry in %s", GEOMETRY);
+	fclose(f);
+}
+
+static void open_source(void)
+{
+	struct stat st;
+
+	read_geometry();
+	/* 8192x8192 at 4 bytes a pixel and NBUF buffers keeps the wl_shm pool, whose size is an int32, under 2 GiB. */
+	if (!src.w || !src.h || src.w > 8192 || src.h > 8192 || src.stride < src.w * 4 ||
+	    (uint64_t)src.w * 4 * src.h * NBUF > INT32_MAX)
+		die("bad geometry for %s", opt.fb);
+	src.pitch = src.w * 4;
+	src.len = (size_t)src.stride * src.h;
+	src.fd = open(opt.fb, O_RDONLY | O_CLOEXEC);
+	if (src.fd < 0)
+		die("cannot open %s: %s%s", opt.fb, strerror(errno), errno == EACCES ? " (the device is root-only)" : "");
+	if (fstat(src.fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size < src.len)
+		die("%s is smaller than the geometry says", opt.fb);
+	src.maplen = (src.len + 4095) & ~(size_t)4095;
+	src.map = opt.read ? MAP_FAILED : mmap(NULL, src.maplen, PROT_READ, MAP_SHARED, src.fd, 0);
+	if (src.map == MAP_FAILED) {
+		if (!opt.read)
+			fprintf(stderr, "beringia-viewer: cannot map %s (%s); reading it instead\n", opt.fb,
+				strerror(errno));
+		src.map = NULL;
+		src.buf = malloc(src.len);
+		if (!src.buf)
+			die("out of memory");
+	}
+	src.flush = src.map && !opt.no_flush;
+#if defined(__x86_64__)
+	{
+		unsigned int a, b, c, d;
+
+		have_clflushopt = __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & (1u << 23));
+	}
+#endif
+}
+
+static int read_frame(void)
+{
+	size_t done = 0;
+
+	while (done < src.len) {
+		ssize_t n = pread(src.fd, src.buf + done, src.len - done, done);
+
+		if (n <= 0) {
+			fprintf(stderr, "beringia-viewer: reading %s: %s\n", opt.fb, n ? strerror(errno) : "short read");
+			return -1;
+		}
+		done += n;
+	}
+	return 0;
+}
+
+static void alloc_tiles(void)
+{
+	int b;
+
+	fr.cols = (src.w + TILE - 1) / TILE;
+	fr.rows = (src.h + TILE - 1) / TILE;
+	fr.n = fr.cols * fr.rows;
+	fr.prev = calloc(src.h, src.pitch);
+	fr.damage = malloc(fr.n);
+	fr.row = malloc(fr.cols);
+	for (b = 0; b < NBUF; b++) {
+		fr.stale[b] = malloc(fr.n);
+		if (!fr.stale[b])
+			die("out of memory");
+		memset(fr.stale[b], 1, fr.n);	/* the first frame fills every buffer whole */
+	}
+	if (!fr.prev || !fr.damage || !fr.row)
+		die("out of memory");
+	memset(fr.damage, 1, fr.n);
+}
+
+/* Bytes x0..x1 of the tiles t0..t1 - 1 of a row, the last tile clipped to the width. */
+static void tile_span(unsigned int t0, unsigned int t1, size_t *x0, size_t *len)
+{
+	size_t end = (size_t)t1 * TILE * 4;
+
+	*x0 = (size_t)t0 * TILE * 4;
+	*len = (end < src.pitch ? end : src.pitch) - *x0;
+}
+
+/* Compares cur with prev a row of tiles at a time and copies the changed tiles into prev; returns how many changed. */
+static unsigned int compare(const uint8_t *cur)
+{
+	unsigned int ty, tx, t0, y, y0, y1, left, n = 0;
+	int b;
+
+	for (ty = 0; ty < fr.rows; ty++) {
+		y0 = ty * TILE;
+		y1 = y0 + TILE < src.h ? y0 + TILE : src.h;
+		left = fr.cols;
+		memset(fr.row, 0, fr.cols);
+		for (y = y0; y < y1 && left; y++) {
+			const uint8_t *a = cur + (size_t)y * src.stride, *p = fr.prev + (size_t)y * src.pitch;
+
+			if (!memcmp(a, p, src.pitch))
+				continue;
+			for (tx = 0; tx < fr.cols; tx++) {
+				size_t x0, len;
+
+				if (fr.row[tx])
+					continue;
+				tile_span(tx, tx + 1, &x0, &len);
+				if (memcmp(a + x0, p + x0, len)) {
+					fr.row[tx] = 1;
+					left--;
+				}
+			}
+		}
+		for (tx = 0; tx < fr.cols;) {
+			size_t x0, len;
+
+			if (!fr.row[tx]) {
+				tx++;
+				continue;
+			}
+			for (t0 = tx; tx < fr.cols && fr.row[tx]; tx++) {
+				fr.damage[ty * fr.cols + tx] = 1;
+				for (b = 0; b < NBUF; b++)
+					fr.stale[b][ty * fr.cols + tx] = 1;
+			}
+			n += tx - t0;
+			tile_span(t0, tx, &x0, &len);
+			for (y = y0; y < y1; y++)
+				memcpy(fr.prev + (size_t)y * src.pitch + x0, cur + (size_t)y * src.stride + x0, len);
+		}
+	}
+	return n;
+}
+
+/* One look at the framebuffer: the number of tiles that changed, or -1 when it went away. */
+static int grab(void)
+{
+	int n;
+
+	if (!src.map) {
+		if (read_frame())
+			return -1;
+		return compare(src.buf);
+	}
+	if (sigsetjmp(bus_jmp, 1)) {
+		in_map = 0;
+		fprintf(stderr, "beringia-viewer: the framebuffer went away (SIGBUS on its mapping)\n");
+		return -1;
+	}
+	in_map = 1;
+	if (src.flush)
+		flush_lines(src.map, src.len);
+	n = compare(src.map);
+	in_map = 0;
+	return n;
+}
+
+/*
+ * Whether the framebuffer is still there. A hidden window gets no frame callbacks, so nothing looks at the framebuffer;
+ * this does, once a second, so that the viewer still closes (and lets beringia_host.ko unload) when it is unpublished.
+ */
+static bool alive(void)
+{
+	uint8_t byte;
+
+	if (!src.map)
+		return pread(src.fd, &byte, 1, 0) == 1;
+	if (sigsetjmp(bus_jmp, 1)) {
+		in_map = 0;
+		return false;
+	}
+	in_map = 1;
+	byte = *(volatile const uint8_t *)src.map;
+	in_map = 0;
+	(void)byte;
+	return true;
+}
+
+/* Brings buffer b up to date with prev: copies the tiles it lacks. */
+static void fill(int b)
+{
+	unsigned int ty, tx, t0, y, y0, y1;
+	uint8_t *stale = fr.stale[b];
+
+	for (ty = 0; ty < fr.rows; ty++) {
+		y0 = ty * TILE;
+		y1 = y0 + TILE < src.h ? y0 + TILE : src.h;
+		for (tx = 0; tx < fr.cols;) {
+			size_t x0, len, off;
+
+			if (!stale[ty * fr.cols + tx]) {
+				tx++;
+				continue;
+			}
+			for (t0 = tx; tx < fr.cols && stale[ty * fr.cols + tx]; tx++)
+				stale[ty * fr.cols + tx] = 0;
+			tile_span(t0, tx, &x0, &len);
+			for (y = y0; y < y1; y++) {
+				off = (size_t)y * src.pitch + x0;
+				memcpy(fr.pixels[b] + off, fr.prev + off, len);
+			}
+		}
+	}
+}
+
+static unsigned int count(const uint8_t *tiles)
+{
+	unsigned int i, n = 0;
+
+	for (i = 0; i < fr.n; i++)
+		n += tiles[i];
+	return n;
+}
+
+/* ---- input: struct bh_input_event records, as tools/input/inject.py writes them ---- */
+
+struct input_record {
+	uint32_t type, code;
+	int32_t x, y;
+	uint32_t buttons, down;
+	uint64_t timestamp;	/* 0: the host stamps it */
+};
+_Static_assert(sizeof(struct input_record) == 32, "struct bh_input_event is 32 bytes");
+
+#define INPUT_KEY	1
+#define INPUT_POINTER	2
+#define INPUT_KEEP	0xffffffffu
+
+/* evdev key codes (what wl_keyboard sends) to Keyboard page usages, the part BeringiaInput's report descriptor has */
+static const uint8_t hid_usage[KEY_COMPOSE + 1] = {
+	[KEY_A] = 0x04, [KEY_B] = 0x05, [KEY_C] = 0x06, [KEY_D] = 0x07, [KEY_E] = 0x08, [KEY_F] = 0x09,
+	[KEY_G] = 0x0a, [KEY_H] = 0x0b, [KEY_I] = 0x0c, [KEY_J] = 0x0d, [KEY_K] = 0x0e, [KEY_L] = 0x0f,
+	[KEY_M] = 0x10, [KEY_N] = 0x11, [KEY_O] = 0x12, [KEY_P] = 0x13, [KEY_Q] = 0x14, [KEY_R] = 0x15,
+	[KEY_S] = 0x16, [KEY_T] = 0x17, [KEY_U] = 0x18, [KEY_V] = 0x19, [KEY_W] = 0x1a, [KEY_X] = 0x1b,
+	[KEY_Y] = 0x1c, [KEY_Z] = 0x1d,
+	[KEY_1] = 0x1e, [KEY_2] = 0x1f, [KEY_3] = 0x20, [KEY_4] = 0x21, [KEY_5] = 0x22, [KEY_6] = 0x23,
+	[KEY_7] = 0x24, [KEY_8] = 0x25, [KEY_9] = 0x26, [KEY_0] = 0x27,
+	[KEY_ENTER] = 0x28, [KEY_ESC] = 0x29, [KEY_BACKSPACE] = 0x2a, [KEY_TAB] = 0x2b, [KEY_SPACE] = 0x2c,
+	[KEY_MINUS] = 0x2d, [KEY_EQUAL] = 0x2e, [KEY_LEFTBRACE] = 0x2f, [KEY_RIGHTBRACE] = 0x30,
+	[KEY_BACKSLASH] = 0x31, [KEY_SEMICOLON] = 0x33, [KEY_APOSTROPHE] = 0x34, [KEY_GRAVE] = 0x35,
+	[KEY_COMMA] = 0x36, [KEY_DOT] = 0x37, [KEY_SLASH] = 0x38, [KEY_CAPSLOCK] = 0x39,
+	[KEY_F1] = 0x3a, [KEY_F2] = 0x3b, [KEY_F3] = 0x3c, [KEY_F4] = 0x3d, [KEY_F5] = 0x3e, [KEY_F6] = 0x3f,
+	[KEY_F7] = 0x40, [KEY_F8] = 0x41, [KEY_F9] = 0x42, [KEY_F10] = 0x43, [KEY_F11] = 0x44, [KEY_F12] = 0x45,
+	[KEY_SYSRQ] = 0x46, [KEY_SCROLLLOCK] = 0x47, [KEY_PAUSE] = 0x48, [KEY_INSERT] = 0x49, [KEY_HOME] = 0x4a,
+	[KEY_PAGEUP] = 0x4b, [KEY_DELETE] = 0x4c, [KEY_END] = 0x4d, [KEY_PAGEDOWN] = 0x4e, [KEY_RIGHT] = 0x4f,
+	[KEY_LEFT] = 0x50, [KEY_DOWN] = 0x51, [KEY_UP] = 0x52, [KEY_NUMLOCK] = 0x53,
+	[KEY_KPSLASH] = 0x54, [KEY_KPASTERISK] = 0x55, [KEY_KPMINUS] = 0x56, [KEY_KPPLUS] = 0x57,
+	[KEY_KPENTER] = 0x58, [KEY_KP1] = 0x59, [KEY_KP2] = 0x5a, [KEY_KP3] = 0x5b, [KEY_KP4] = 0x5c,
+	[KEY_KP5] = 0x5d, [KEY_KP6] = 0x5e, [KEY_KP7] = 0x5f, [KEY_KP8] = 0x60, [KEY_KP9] = 0x61,
+	[KEY_KP0] = 0x62, [KEY_KPDOT] = 0x63, [KEY_102ND] = 0x64, [KEY_COMPOSE] = 0x65,
+	[KEY_LEFTCTRL] = 0xe0, [KEY_LEFTSHIFT] = 0xe1, [KEY_LEFTALT] = 0xe2, [KEY_LEFTMETA] = 0xe3,
+	[KEY_RIGHTCTRL] = 0xe4, [KEY_RIGHTSHIFT] = 0xe5, [KEY_RIGHTALT] = 0xe6, [KEY_RIGHTMETA] = 0xe7,
+};
+
+static struct {
+	int fd;
+	uint32_t buttons;
+	bool down[256];
+} in = { .fd = -1 };
+
+static void send_record(uint32_t type, uint32_t code, int32_t x, int32_t y, uint32_t buttons, uint32_t down)
+{
+	struct input_record r = { type, code, x, y, buttons, down, 0 };
+
+	if (in.fd < 0)
+		return;
+	if (write(in.fd, &r, sizeof(r)) != sizeof(r)) {
+		fprintf(stderr, "beringia-viewer: writing input: %s; no more input is sent\n", strerror(errno));
+		close(in.fd);
+		in.fd = -1;
+	}
+}
+
+static void send_move(wl_fixed_t sx, wl_fixed_t sy)
+{
+	int x = wl_fixed_to_int(sx), y = wl_fixed_to_int(sy);
+	int wmax = src.w > 1 ? src.w - 1 : 1, hmax = src.h > 1 ? src.h - 1 : 1;
+
+	x = x < 0 ? 0 : x > wmax ? wmax : x;
+	y = y < 0 ? 0 : y > hmax ? hmax : y;
+	send_record(INPUT_POINTER, 0, x * 32767 / wmax, y * 32767 / hmax, INPUT_KEEP, 0);
+}
+
+static void release_buttons(void)
+{
+	if (in.buttons) {
+		in.buttons = 0;
+		send_record(INPUT_POINTER, 0, -1, -1, 0, 0);
+	}
+}
+
+static void release_all(void)
+{
+	unsigned int u;
+
+	for (u = 0; u < 256; u++)
+		if (in.down[u]) {
+			in.down[u] = false;
+			send_record(INPUT_KEY, u, 0, 0, 0, 0);
+		}
+	release_buttons();
+}
+
+/* ---- the window ---- */
+
+static struct {
+	struct wl_display *display;
+	struct wl_compositor *compositor;
+	struct wl_shm *shm;
+	struct xdg_wm_base *wm_base;
+	struct wl_seat *seat;
+	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard;
+	struct wl_surface *surface;
+	struct xdg_surface *xdg_surface;
+	struct xdg_toplevel *toplevel;
+	struct wl_buffer *buffer[NBUF];
+	bool busy[NBUF];
+	int last;		/* the buffer committed last */
+	bool configured, waiting;	/* waiting: a frame callback is outstanding */
+	bool pending;		/* changes are waiting for a buffer to be released */
+	bool running;
+	unsigned int frames, interval_frames;
+	double grab_s, fill_s, tiles;
+	unsigned int grabs;
+	double started, interval_start;
+	unsigned int rates[64], nrates;	/* frames in each second of --seconds */
+} win = { .last = NBUF - 1 };
+
+static volatile sig_atomic_t stop;
+
+static void on_signal(int sig)
+{
+	(void)sig;
+	stop = 1;
+}
+
+static void present(void);
+
+static void frame_done(void *data, struct wl_callback *cb, uint32_t time)
+{
+	wl_callback_destroy(cb);
+	win.waiting = false;
+}
+
+static const struct wl_callback_listener frame_listener = { .done = frame_done };
+
+static void buffer_release(void *data, struct wl_buffer *buffer)
+{
+	win.busy[(intptr_t)data] = false;
+	if (win.pending && !win.waiting)
+		present();
+}
+
+static const struct wl_buffer_listener buffer_listener = { .release = buffer_release };
+
+/* Commits the changes in a free buffer, damaging the changed tiles only; or waits for a buffer to be released. */
+static void present(void)
+{
+	unsigned int ty, tx, t0;
+	double t;
+	int b = (win.last + 1) % NBUF;
+	struct wl_callback *cb;
+
+	if (win.busy[b])
+		b = win.last;
+	if (win.busy[b]) {
+		win.pending = true;
+		return;
+	}
+	win.pending = false;
+	t = now();
+	fill(b);
+	win.fill_s += now() - t;
+	wl_surface_attach(win.surface, win.buffer[b], 0, 0);
+	for (ty = 0; ty < fr.rows; ty++)
+		for (tx = 0; tx < fr.cols;) {
+			if (!fr.damage[ty * fr.cols + tx]) {
+				tx++;
+				continue;
+			}
+			for (t0 = tx; tx < fr.cols && fr.damage[ty * fr.cols + tx]; tx++)
+				fr.damage[ty * fr.cols + tx] = 0;
+			wl_surface_damage_buffer(win.surface, t0 * TILE, ty * TILE, (tx - t0) * TILE, TILE);
+		}
+	cb = wl_surface_frame(win.surface);
+	wl_callback_add_listener(cb, &frame_listener, NULL);
+	wl_surface_commit(win.surface);
+	win.busy[b] = true;
+	win.last = b;
+	win.waiting = true;
+	win.frames++;
+	win.interval_frames++;
+}
+
+/* A look at the framebuffer when the compositor is ready for a frame; a commit if anything changed. */
+static void next_frame(void)
+{
+	double t = now();
+	int n = grab();
+
+	if (n < 0) {
+		win.running = false;
+		return;
+	}
+	win.grab_s += now() - t;
+	win.grabs++;
+	win.tiles += n;
+	if (n || count(fr.damage))
+		present();
+}
+
+static void xdg_wm_base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
+{
+	xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_listener = { .ping = xdg_wm_base_ping };
+
+static void xdg_surface_configure(void *data, struct xdg_surface *surface, uint32_t serial)
+{
+	xdg_surface_ack_configure(surface, serial);
+	win.configured = true;
+}
+
+static const struct xdg_surface_listener xdg_surface_listener = { .configure = xdg_surface_configure };
+
+static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
+{
+	/* the window is the framebuffer's size whatever is asked (min and max size say so) */
+}
+
+static void toplevel_close(void *data, struct xdg_toplevel *t)
+{
+	win.running = false;
+}
+
+static void toplevel_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h)
+{
+}
+
+static void toplevel_capabilities(void *data, struct xdg_toplevel *t, struct wl_array *caps)
+{
+}
+
+static const struct xdg_toplevel_listener toplevel_listener = {
+	.configure = toplevel_configure,
+	.close = toplevel_close,
+	.configure_bounds = toplevel_bounds,
+	.wm_capabilities = toplevel_capabilities,
+};
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t sx,
+			  wl_fixed_t sy)
+{
+	wl_pointer_set_cursor(p, serial, NULL, 0, 0);	/* macOS draws its own */
+	send_move(sx, sy);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
+{
+	release_buttons();
+}
+
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t sx, wl_fixed_t sy)
+{
+	send_move(sx, sy);
+}
+
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
+			   uint32_t state)
+{
+	uint32_t bit = button == BTN_LEFT ? 1 : button == BTN_RIGHT ? 2 : button == BTN_MIDDLE ? 4 : 0;
+
+	if (!bit)
+		return;
+	in.buttons = state == WL_POINTER_BUTTON_STATE_PRESSED ? in.buttons | bit : in.buttons & ~bit;
+	send_record(INPUT_POINTER, 0, -1, -1, in.buttons, 0);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+	/* the input record has no wheel */
+}
+
+static void pointer_frame(void *data, struct wl_pointer *p)
+{
+}
+
+static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source)
+{
+}
+
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis)
+{
+}
+
+static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete)
+{
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_enter,
+	.leave = pointer_leave,
+	.motion = pointer_motion,
+	.button = pointer_button,
+	.axis = pointer_axis,
+	.frame = pointer_frame,
+	.axis_source = pointer_axis_source,
+	.axis_stop = pointer_axis_stop,
+	.axis_discrete = pointer_axis_discrete,
+};
+
+static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size)
+{
+	close(fd);	/* keys go by position (evdev code), not by symbol */
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+			   struct wl_array *keys)
+{
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
+{
+	release_all();
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
+			 uint32_t state)
+{
+	uint8_t usage = key < sizeof(hid_usage) ? hid_usage[key] : 0;
+	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+
+	if (!usage || down == in.down[usage])
+		return;
+	in.down[usage] = down;
+	send_record(INPUT_KEY, usage, 0, 0, 0, down);
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
+			       uint32_t latched, uint32_t locked, uint32_t group)
+{
+	/* the modifier keys arrive as keys of their own */
+}
+
+static void keyboard_repeat_info(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+	/* macOS repeats a held key itself */
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+	.keymap = keyboard_keymap,
+	.enter = keyboard_enter,
+	.leave = keyboard_leave,
+	.key = keyboard_key,
+	.modifiers = keyboard_modifiers,
+	.repeat_info = keyboard_repeat_info,
+};
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
+{
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !win.pointer) {
+		win.pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(win.pointer, &pointer_listener, NULL);
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && win.pointer) {
+		wl_pointer_destroy(win.pointer);
+		win.pointer = NULL;
+	}
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !win.keyboard) {
+		win.keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(win.keyboard, &keyboard_listener, NULL);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && win.keyboard) {
+		wl_keyboard_destroy(win.keyboard);
+		win.keyboard = NULL;
+	}
+}
+
+static void seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+}
+
+static const struct wl_seat_listener seat_listener = { .capabilities = seat_capabilities, .name = seat_name };
+
+static void registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version)
+{
+	if (!strcmp(iface, wl_compositor_interface.name) && version >= 4) {
+		win.compositor = wl_registry_bind(reg, name, &wl_compositor_interface, 4);
+	} else if (!strcmp(iface, wl_shm_interface.name)) {
+		win.shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+	} else if (!strcmp(iface, xdg_wm_base_interface.name)) {
+		win.wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
+		xdg_wm_base_add_listener(win.wm_base, &wm_base_listener, NULL);
+	} else if (!strcmp(iface, wl_seat_interface.name) && !win.seat && in.fd >= 0) {
+		win.seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 5 ? version : 5);
+		wl_seat_add_listener(win.seat, &seat_listener, NULL);
+	}
+}
+
+static void registry_remove(void *data, struct wl_registry *reg, uint32_t name)
+{
+}
+
+static const struct wl_registry_listener registry_listener = { .global = registry_global,
+							       .global_remove = registry_remove };
+
+static void create_buffers(void)
+{
+	size_t size = (size_t)src.pitch * src.h;
+	struct wl_shm_pool *pool;
+	uint8_t *mem;
+	int fd, b;
+
+	fd = memfd_create("beringia-viewer", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, size * NBUF) < 0)
+		die("cannot make the shared buffers: %s", strerror(errno));
+	mem = mmap(NULL, size * NBUF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (mem == MAP_FAILED)
+		die("cannot map the shared buffers: %s", strerror(errno));
+	pool = wl_shm_create_pool(win.shm, fd, size * NBUF);
+	for (b = 0; b < NBUF; b++) {
+		fr.pixels[b] = mem + b * size;
+		win.buffer[b] = wl_shm_pool_create_buffer(pool, b * size, src.w, src.h, src.pitch,
+							  WL_SHM_FORMAT_XRGB8888);
+		wl_buffer_add_listener(win.buffer[b], &buffer_listener, (void *)(intptr_t)b);
+	}
+	wl_shm_pool_destroy(pool);
+	close(fd);
+}
+
+static void set_title(double fps)
+{
+	char title[256];
+
+	if (fps < 0)
+		snprintf(title, sizeof(title), "%s %ux%u%s", opt.title, src.w, src.h, in.fd < 0 ? " (view only)" : "");
+	else
+		snprintf(title, sizeof(title), "%s %ux%u - %.0f fps%s", opt.title, src.w, src.h, fps,
+			 in.fd < 0 ? " (view only)" : "");
+	xdg_toplevel_set_title(win.toplevel, title);
+}
+
+/* Once a second: the frame rate in the title, and the end of --seconds. */
+static void every_second(double t)
+{
+	double fps = win.interval_frames / (t - win.interval_start);
+
+	set_title(fps);
+	if (opt.seconds && win.nrates < sizeof(win.rates) / sizeof(win.rates[0]))
+		win.rates[win.nrates++] = fps + 0.5;
+	if (!alive()) {
+		fprintf(stderr, "beringia-viewer: the framebuffer went away\n");
+		win.running = false;
+	}
+	win.interval_frames = 0;
+	win.interval_start = t;
+	if (opt.seconds && t - win.started >= opt.seconds)
+		win.running = false;
+}
+
+static int run(void)
+{
+	struct itimerspec its = { .it_interval = { 0, 1000000000 / POLL_HZ }, .it_value = { 0, 1000000000 / POLL_HZ } };
+	struct pollfd fds[2];
+	struct wl_registry *reg;
+	const char *dev = getenv("BERINGIA_INPUT_DEV");
+	double t;
+	int timer;
+
+	if (!opt.view_only) {
+		in.fd = open(dev && *dev ? dev : DEFAULT_INPUT, O_WRONLY | O_CLOEXEC);
+		if (in.fd < 0)
+			fprintf(stderr, "beringia-viewer: no input (%s: %s): view only\n", dev && *dev ? dev : DEFAULT_INPUT,
+				strerror(errno));
+	}
+	win.display = wl_display_connect(NULL);
+	if (!win.display)
+		die("cannot connect to the Wayland display (WAYLAND_DISPLAY, XDG_RUNTIME_DIR)");
+	reg = wl_display_get_registry(win.display);
+	wl_registry_add_listener(reg, &registry_listener, NULL);
+	wl_display_roundtrip(win.display);
+	if (!win.compositor || !win.shm || !win.wm_base)
+		die("the compositor lacks wl_compositor 4, wl_shm or xdg_wm_base");
+	create_buffers();
+	win.surface = wl_compositor_create_surface(win.compositor);
+	win.xdg_surface = xdg_wm_base_get_xdg_surface(win.wm_base, win.surface);
+	xdg_surface_add_listener(win.xdg_surface, &xdg_surface_listener, NULL);
+	win.toplevel = xdg_surface_get_toplevel(win.xdg_surface);
+	xdg_toplevel_add_listener(win.toplevel, &toplevel_listener, NULL);
+	xdg_toplevel_set_app_id(win.toplevel, "beringia-viewer");
+	xdg_toplevel_set_min_size(win.toplevel, src.w, src.h);
+	xdg_toplevel_set_max_size(win.toplevel, src.w, src.h);
+	set_title(-1);
+	wl_surface_commit(win.surface);
+	while (!win.configured)
+		if (wl_display_dispatch(win.display) < 0)
+			die("lost the Wayland display");
+
+	timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	if (timer < 0 || timerfd_settime(timer, 0, &its, NULL) < 0)
+		die("timerfd: %s", strerror(errno));
+	fds[0] = (struct pollfd){ .fd = wl_display_get_fd(win.display), .events = POLLIN };
+	fds[1] = (struct pollfd){ .fd = timer, .events = POLLIN };
+	win.running = true;
+	win.started = win.interval_start = now();
+	next_frame();
+	while (win.running && !stop) {
+		bool was_waiting, look;
+
+		while (wl_display_prepare_read(win.display))
+			wl_display_dispatch_pending(win.display);
+		if (wl_display_flush(win.display) < 0 && errno != EAGAIN) {
+			wl_display_cancel_read(win.display);
+			break;
+		}
+		if (poll(fds, 2, -1) < 0) {
+			wl_display_cancel_read(win.display);
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (fds[0].revents & POLLIN) {
+			if (wl_display_read_events(win.display) < 0)
+				break;
+		} else {
+			wl_display_cancel_read(win.display);
+		}
+		was_waiting = win.waiting;
+		if (wl_display_dispatch_pending(win.display) < 0)
+			break;
+		/* the compositor has shown the last frame (look for the next one at once), or it is time to look again */
+		look = was_waiting && !win.waiting;
+		if (fds[1].revents & POLLIN) {
+			uint64_t ticks;
+
+			if (read(timer, &ticks, sizeof(ticks)) < 0)
+				ticks = 0;
+			look = true;
+			t = now();
+			if (t - win.interval_start >= 1)
+				every_second(t);
+		}
+		if (look && win.running && !win.waiting && !win.pending)
+			next_frame();
+	}
+	t = now() - win.started;
+	release_all();
+	if (win.grabs)
+		printf("beringia-viewer: %u frames in %.1f s: %.1f fps; per look %.2f ms (%.1f%% of the tiles changed), "
+		       "per frame %.2f ms of copying\n", win.frames, t, win.frames / t, win.grab_s * 1000 / win.grabs,
+		       win.tiles * 100 / win.grabs / fr.n, win.frames ? win.fill_s * 1000 / win.frames : 0.0);
+	if (win.nrates) {
+		unsigned int i;
+
+		printf("beringia-viewer: frames in each second:");
+		for (i = 0; i < win.nrates; i++)
+			printf(" %u", win.rates[i]);
+		printf("\n");
+	}
+	wl_display_disconnect(win.display);
+	return 0;
+}
+
+/* ---- --bench ---- */
+
+static int bench(unsigned int n)
+{
+	double t, dt, all = 0, with = 0, without = 0, max = 0, tiles = 0;
+	unsigned int i, y, changed = 0, bad = 0;
+	int b, k;
+
+	for (b = 0; b < NBUF; b++)
+		if (!(fr.pixels[b] = calloc(src.h, src.pitch)))
+			die("out of memory");
+	for (i = 0; i < n; i++) {
+		t = now();
+		k = grab();
+		if (k < 0)
+			return 1;
+		fill(i % NBUF);
+		memset(fr.damage, 0, fr.n);
+		dt = now() - t;
+		all += dt;
+		max = dt > max ? dt : max;
+		if (k) {
+			changed++;
+			with += dt;
+			tiles += k;
+		} else {
+			without += dt;
+		}
+	}
+	printf("%ux%u from %s (%s%s): %u cycles, %.3f ms each (max %.3f)\n", src.w, src.h, opt.fb,
+	       src.map ? "mapped" : "read", src.flush ? ", lines flushed" : "", n, all * 1000 / n, max * 1000);
+	if (changed)
+		printf("  %u with changes: %.3f ms each, %.1f%% of the tiles changed\n", changed, with * 1000 / changed,
+		       tiles * 100 / changed / fr.n);
+	if (n > changed)
+		printf("  %u without: %.3f ms each\n", n - changed, without * 1000 / (n - changed));
+	/* both buffers brought up to date must hold the source as it is now (meaningful when it is still) */
+	if (grab() < 0)
+		return 1;
+	for (b = 0; b < NBUF; b++)
+		fill(b);
+	if (!src.map && read_frame())
+		return 1;
+	for (b = 0; b < NBUF; b++)
+		for (y = 0; y < src.h; y++)
+			bad += memcmp(fr.pixels[b] + (size_t)y * src.pitch,
+				      (src.map ? src.map : src.buf) + (size_t)y * src.stride, src.pitch) != 0;
+	if (bad)
+		printf("check: %u rows of the buffers differ from the source (it was still changing?)\n", bad);
+	else
+		printf("check: both buffers match the source\n");
+	return 0;
+}
+
+static void usage(void)
+{
+	fprintf(stderr, "usage: beringia-viewer [--fb PATH] [--size WxH] [--view-only] [--title TEXT] [--seconds N] "
+			"[--no-flush] [--read] [--bench N]\n");
+	exit(2);
+}
+
+int main(int argc, char **argv)
+{
+	static const struct option longopts[] = {
+		{ "fb", required_argument, NULL, 'f' },
+		{ "size", required_argument, NULL, 's' },
+		{ "bench", required_argument, NULL, 'b' },
+		{ "view-only", no_argument, NULL, 'v' },
+		{ "title", required_argument, NULL, 't' },
+		{ "seconds", required_argument, NULL, 'S' },
+		{ "no-flush", no_argument, NULL, 'n' },
+		{ "read", no_argument, NULL, 'r' },
+		{ "help", no_argument, NULL, 'h' },
+		{ 0 }
+	};
+	struct sigaction sa = { 0 };
+	int c;
+
+	while ((c = getopt_long(argc, argv, "", longopts, NULL)) != -1) {
+		switch (c) {
+		case 'f':
+			opt.fb = optarg;
+			break;
+		case 's':
+			if (sscanf(optarg, "%ux%u", &opt.w, &opt.h) != 2 || !opt.w || !opt.h)
+				usage();
+			break;
+		case 'b':
+			opt.bench = strtoul(optarg, NULL, 0);
+			if (!opt.bench)
+				usage();
+			break;
+		case 'v':
+			opt.view_only = true;
+			break;
+		case 't':
+			opt.title = optarg;
+			break;
+		case 'S':
+			opt.seconds = strtoul(optarg, NULL, 0);
+			break;
+		case 'n':
+			opt.no_flush = true;
+			break;
+		case 'r':
+			opt.read = true;
+			break;
+		default:
+			usage();
+		}
+	}
+	if (optind != argc)
+		usage();
+	sa.sa_handler = on_sigbus;
+	sigaction(SIGBUS, &sa, NULL);
+	sa.sa_handler = on_signal;
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	open_source();
+	alloc_tiles();
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	return opt.bench ? bench(opt.bench) : run();
+}
