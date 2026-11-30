@@ -2,28 +2,32 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Darwin cross toolchain for building x86_64 XNU on a Linux host.
 #
-#   scripts/toolchain/setup.sh [step...]     steps: deps droidvm cctools shims appleclang makeconfig (default: all)
+#   scripts/toolchain/setup.sh [step...]     steps: deps droidvm refs cctools shims appleclang makeconfig (default: all)
 #
 # Built on macOS-DroidVM's Linux toolchain support (pinned in scripts/lib/env.sh): its setup-env.py fetches the macOS
-# SDK, the KDK headers and the reference sources; Beringia adds cctools/MIG for the x86_64-apple-darwin target, the
-# Darwin tool shims configured for x86_64, AppleClang's kext runtime, and the make configuration XNU's build reads.
+# SDK and the Linux tool sources, and its lock file pins the reference sources scripts/xnu/fakeroot.sh builds from;
+# Beringia adds cctools/MIG for the x86_64-apple-darwin target, the Darwin tool shims configured for x86_64,
+# AppleClang's kext runtime, and the make configuration XNU's build reads.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 
-steps=${*:-deps droidvm cctools shims appleclang makeconfig}
+steps=${*:-deps droidvm refs cctools shims appleclang makeconfig}
 tc=$BERINGIA_TOOLCHAIN
 dv=$BERINGIA_DROIDVM
 mkdir -p "$tc/logs"
 
 step_deps() {
 	log "host packages"
+	# gawk: XNU's makesyscalls.sh writes "\(" in printf strings, which gawk (like macOS's awk) prints as "(" and
+	# mawk, Ubuntu's default awk, prints with the backslash: init_sysent.c then does not compile.
 	local pkgs="git make cmake ninja-build clang-21 llvm-21 lld-21 python3 python3-pip autoconf automake libtool \
-		bison flex m4 tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio"
+		bison flex m4 gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio"
 	if command -v apt-get >/dev/null; then
 		echo "sudo apt-get install -y $pkgs"
 		[ "${BERINGIA_INSTALL:-0}" = 1 ] && sudo apt-get install -y $pkgs
 	fi
 	[ -x "$LLVM_BIN/clang" ] || die "LLVM 21 not found at $LLVM_BIN"
+	[ "$(echo | awk '{ printf("\(") }' 2>/dev/null)" = "(" ] || die "awk is not gawk (XNU's makesyscalls.sh needs it): install gawk"
 }
 
 step_droidvm() {
@@ -37,6 +41,40 @@ step_droidvm() {
 	(cd "$dv" && python3 scripts/setup-env.py sdks && python3 compat/xnu-linux/scripts/setup-linux.py fetch \
 		--sources toolchains/linux-sources) > "$tc/logs/droidvm.log" 2>&1 || die "DroidVM setup failed ($tc/logs/droidvm.log)"
 	[ -d "$BERINGIA_SDK" ] || die "no SDK at $BERINGIA_SDK"
+}
+
+step_refs() {
+	# libdispatch, libplatform and AvailabilityVersions at the commits DroidVM's lock pins, where scripts/xnu/fakeroot.sh
+	# looks for them (BERINGIA_REFS, default $BERINGIA_DROIDVM/out/x12377). DroidVM's own "setup-env.py x12377" would
+	# fetch them too, but it also builds DroidVM's arm64 kernel environment, which Beringia does not use.
+	log "reference sources (libdispatch, libplatform, AvailabilityVersions) at DroidVM's pins"
+	python3 -I - "$dv" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+
+dv = Path(sys.argv[1])
+lock = json.loads((dv / 'configs/env.lock.json').read_text())['git']
+
+
+def git(path, *args, **kw):
+    return subprocess.run(['git', '-C', str(path), *args], check=True, **kw)
+
+
+for name in ('refer-libdispatch', 'refer-libplatform', 'refer-AvailabilityVersions'):
+    entry, path = lock[name], dv / lock[name]['path']
+    if not (path / '.git').exists():
+        if path.exists() and any(path.iterdir()):
+            sys.exit(f'{path} exists but is not a git checkout; move it aside')
+        path.mkdir(parents=True, exist_ok=True)
+        git(path, 'init', '-q')
+        git(path, 'remote', 'add', 'origin', entry['url'])
+    head = subprocess.run(['git', '-C', str(path), 'rev-parse', '-q', '--verify', 'HEAD'], capture_output=True,
+                          text=True).stdout.strip()
+    if head != entry['commit']:
+        git(path, 'fetch', '-q', '--depth', '1', 'origin', entry['commit'])
+        git(path, '-c', 'advice.detachedHead=false', 'checkout', '-q', entry['commit'])
+    print(f"{name} at {entry['commit'][:12]} ({entry.get('tag', '')})")
+PY
 }
 
 step_cctools() {
