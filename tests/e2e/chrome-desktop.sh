@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# End-to-end test: the hosted macOS desktop and Google Chrome, from the boot to the shutdown (run as root).
+#
+#   tests/e2e/chrome-desktop.sh [--attach] [--keep-running] [URL]
+#
+# Without --attach it boots a run with scripts/run/chrome-demo.sh URL (default https://www.baidu.com, a site this host
+# reaches without a proxy; for others give Chrome a proxy in BERINGIA_CHROME_FLAGS). With --attach it tests the run
+# that is going already (the one in $BERINGIA_WIN_DIR/run/armed). With --keep-running it skips the shutdown and the
+# checks that need it.
+#
+# While the run goes: XNU running; no VMBus channel on a hosted CPU; Linux's network receiving and answering
+# ($BERINGIA_E2E_PROBE, default https://www.baidu.com); a DHCP lease for macOS; the desktop and the Dock's icons in the
+# framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
+# that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes).
+# After the shutdown: a clean halt and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
+# of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); URL in Chrome's
+# own log; the crash reports listed.
+#
+# Results: <run dir>/e2e/result.txt, one PASS, FAIL or SKIP line per check, and the frames compared. Exit status 0
+# only if no check failed. The input checks assume chrome-demo.sh's Chrome window, Chrome's menu layout and, for the
+# typing check, Chrome's address bar suggestions. Positions are in pixels from the top left, as macOS lays out its menu
+# bar and chrome-demo.sh's window at any screen size (tested at 1280x800 and 1920x1080).
+set -uo pipefail
+. "$(dirname "$0")/../../scripts/lib/env.sh"
+[ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
+attach=0 keep=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--attach) attach=1 ;;
+	--keep-running) keep=1 ;;
+	-*) die "unknown option $1" ;;
+	*) break ;;
+	esac
+	shift
+done
+url=${1:-https://www.baidu.com}
+probe=${BERINGIA_E2E_PROBE:-https://www.baidu.com}
+root=$BERINGIA_ROOT
+: "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR: the test reads the run directory}"
+fb() { python3 -I "$root/tests/e2e/fbcheck.py" "$@"; }
+inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
+gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
+# Pixels to fractions of the screen, for inject.py and fbcheck.py: at X Y, box X Y W H.
+geom() { read -r W H _ _ < /sys/class/misc/beringia-fb/geometry; }
+at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
+box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \
+	'BEGIN { printf "%.5f %.5f %.5f %.5f", x / w, y / h, bw / w, bh / h }'; }
+
+if [ "$attach" = 0 ]; then
+	"$root/scripts/run/chrome-demo.sh" "$url" || die "scripts/run/chrome-demo.sh failed"
+fi
+arm=$BERINGIA_WIN_DIR/run/armed
+[ -f "$arm" ] || die "no run is armed ($arm): boot one, or run without --attach"
+rd=$(sed -n 's/^run_dir_wsl=//p' "$arm")
+run_id=$(sed -n 's/^run_id=//p' "$arm")
+[ -d "$rd" ] || die "no run directory $rd"
+out=$rd/e2e
+mkdir -p "$out"
+: > "$out/result.txt"
+rm -f "$out"/*.raw "$out"/*.geom "$out"/*.png	# frames of an earlier test of this run: never compare those
+started=$(date -d "$(sed -n 's/^date=//p' "$rd/meta.txt")" +%s 2>/dev/null || echo 0)
+fails=0 passes=0
+res() {	# res CHECK PASS|FAIL|SKIP DETAIL
+	printf '%-4s %-26s %s\n' "$2" "$1" "$3" | tee -a "$out/result.txt"
+	case $2 in FAIL) fails=$((fails + 1)) ;; PASS) passes=$((passes + 1)) ;; esac
+}
+echo "e2e run $run_id, $url, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null)" | tee -a "$out/result.txt"
+
+# ---- while the run goes
+st=$(cat /sys/module/beringia_xnu/parameters/state 2>/dev/null || echo "not loaded")
+if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; fi
+
+first=$(sed -n 's/^linux_cpu=//p' "$rd/meta.txt") count=$(sed -n 's/^ncpus=//p' "$rd/meta.txt")
+on=0
+for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
+	[ -r "$f" ] || continue
+	c=$(cat "$f")
+	if [ "$c" -ge "${first:-1}" ] && [ "$c" -lt $((${first:-1} + ${count:-1})) ]; then on=$((on + 1)); fi
+done
+moved=$(sed -n 's/^vmbus_moved=//p' "$rd/meta.txt")
+if [ "$on" = 0 ]; then res vmbus-off-hosted-cpus PASS "moved: ${moved:-none recorded}"
+else res vmbus-off-hosted-cpus FAIL "$on channels on CPUs $first-$((first + count - 1))"; fi
+
+dev=$(ip route | awk '/^default/ { print $5; exit }')
+a=$(cat "/sys/class/net/$dev/statistics/rx_packets"); sleep 5; b=$(cat "/sys/class/net/$dev/statistics/rx_packets")
+code=$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$probe" 2>/dev/null)
+if [ "$b" -gt "$a" ] && [ "${code:-000}" != 000 ]; then res linux-network PASS "$dev rx +$((b - a)) in 5 s, $probe $code"
+else
+	# With BERINGIA_E2E_LAN (e.g. the LAN router's http://192.168.1.1), tell a host-side internet path that drops WSL's
+	# new connections (run 20261201-064340: the router answered while the internet did not) from a dead device.
+	lan=
+	if [ -n "${BERINGIA_E2E_LAN:-}" ]; then
+		lan=$(curl -sS -o /dev/null -m 6 -w '%{http_code}' "$BERINGIA_E2E_LAN" 2>/dev/null)
+		lan=", LAN $BERINGIA_E2E_LAN ${lan:-000}"
+	fi
+	res linux-network FAIL "$dev rx +$((b - a)) in 5 s, $probe ${code:-000}$lan"
+fi
+
+# dnsmasq keeps unexpired leases across restarts: only one given during this run counts (12 h leases, beringia-net.sh).
+lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' /run/beringia/dnsmasq.leases 2>/dev/null)
+if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
+else res macos-dhcp-lease FAIL "no lease given during this run in /run/beringia/dnsmasq.leases"; fi
+
+# Chrome loads URL again (Command-L, the URL, Return): the page and the window are in a known state from here on.
+geom
+inj key cmd down; inj key l; inj key cmd up; sleep 1
+inj text "$url"; inj key return; sleep 10
+fb grab "$out/desktop" > /dev/null
+n=$(fb colours "$out/desktop")
+if gt "$n" 1500; then res desktop-drawn PASS "$n colours"; else res desktop-drawn FAIL "$n colours"; fi
+n=$(fb colours "$out/desktop" 0.03 0.905 0.94 0.085)
+if gt "$n" 250; then res dock-icons PASS "$n colours in the Dock's strip"; else res dock-icons FAIL "$n colours in the Dock's strip"; fi
+
+# Typing: text in the address bar opens its suggestions under it (Command-L, the text, no Return; Escape twice).
+inj key cmd down; inj key l; inj key cmd up; sleep 1
+fb grab "$out/before-typing" > /dev/null
+inj text "beringia e2e"; sleep 4
+fb grab "$out/after-typing" > /dev/null
+inj key escape; inj key escape; sleep 1
+# shellcheck disable=SC2046	# box prints four words
+d=$(fb changed "$out/before-typing" "$out/after-typing" $(box 22 130 1200 300))
+if gt "$d" 0.01; then res chrome-takes-typing PASS "$d of the area under the address bar changed"
+else res chrome-takes-typing FAIL "$d of the area under the address bar changed"; fi
+
+fb grab "$out/before-menu" > /dev/null
+# shellcheck disable=SC2046
+inj move $(at 135 14); inj click; sleep 3
+fb grab "$out/file-menu" > /dev/null
+# shellcheck disable=SC2046
+d=$(fb changed "$out/before-menu" "$out/file-menu" $(box 110 30 235 310))
+if gt "$d" 0.2; then res chrome-file-menu PASS "$d of the menu's area changed"; else res chrome-file-menu FAIL "$d of the menu's area changed"; fi
+# shellcheck disable=SC2046
+inj move $(at 150 286); sleep 6
+fb grab "$out/share-menu" > /dev/null
+# shellcheck disable=SC2046
+d=$(fb changed "$out/file-menu" "$out/share-menu" $(box 340 268 172 178))
+if gt "$d" 0.2; then res chrome-share-submenu PASS "$d of the submenu's area changed"
+else res chrome-share-submenu FAIL "$d of the submenu's area changed: is Chrome hung?"; fi
+inj key escape; inj key escape; sleep 1
+
+if [ "$keep" = 1 ]; then
+	res after-shutdown SKIP "--keep-running"
+	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+	exit $((fails > 0))
+fi
+
+# ---- after the shutdown
+timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
+timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
+if grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
+else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
+if grep -q -E '^beringia_(xnu|host) ' /proc/modules; then
+	# XNU may still be writing its disk image, and a CPU left behind can make umount and network changes hang.
+	res modules-unloaded FAIL "$(grep -o -E '^beringia_[a-z]+' /proc/modules | tr '\n' ' ')still loaded: the rest skipped"
+	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+	exit 1
+fi
+res modules-unloaded PASS "beringia_xnu and beringia_host"
+
+# The whole run's log (boot.sh cleared it at the start), taken after the halt and the unload.
+dmesg > "$out/dmesg-after-stop.txt"
+n=$(grep -c -E 'BUG:|Oops:|WARNING:|rcu: INFO|soft lockup|hung_task|general protection' "$out/dmesg-after-stop.txt")
+if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
+else res linux-log-clean FAIL "$n lines in e2e/dmesg-after-stop.txt"; fi
+
+img=$(sed -n 's/^disk=//p' "$rd/meta.txt")
+timeout 1200 "$root/tools/debug/harvest.sh" "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
+ul=$rd/macos-logs/unifiedlog.jsonl.gz
+if [ -s "$ul" ]; then
+	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" "$ul" iconservicesagent WindowServer com.apple.Dock com.apple.Finder \
+		> "$out/services.txt" 2>&1
+	rc=$?
+	w=$(grep '^watched' "$out/services.txt" | awk '{ printf "%s %s/%s, ", $2, $4, $6 }')
+	if [ "$rc" = 0 ]; then res desktop-services-stable PASS "crashes/throttled: ${w%, }"
+	else res desktop-services-stable FAIL "crashes/throttled: ${w%, }"; fi
+else
+	res desktop-services-stable SKIP "no decoded unified log (BERINGIA_UNIFIEDLOG; see $out/harvest.txt)"
+fi
+reports=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' 2>/dev/null |
+	sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '{ printf "%s x%s, ", $2, $1 }')
+res crash-reports SKIP "${reports:-none}"
+
+# Chrome's own log is in the image's /var/tmp: mount the image read-only in a private namespace.
+if [ -f "$img" ]; then
+	timeout 300 unshare -m --propagation private bash -s "$img" "$out" <<'IN' > "$out/chrome-log.txt" 2>&1
+set -u
+img=$1 out=$2 m=$(mktemp -d)
+lsmod | grep -q '^apfs ' || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
+mount -t apfs -o ro,loop "$img" "$m" || exit 1
+for f in "$m"/private/var/tmp/open-app.* "$m"/private/var/tmp/org.beringia.*.log; do [ -f "$f" ] && cp "$f" "$out/"; done
+umount "$m"
+IN
+	host=$(printf '%s\n' "$url" | sed -E 's#^[a-z]+://([^/]+).*#\1#')
+	if grep -q "NotifyBeforeURLRequest: https\?://$host" "$out"/open-app.Google_Chrome.err 2>/dev/null; then
+		res chrome-requested-url PASS "$host in Chrome's log"
+	else
+		res chrome-requested-url FAIL "no request for $host in Chrome's log ($out/chrome-log.txt)"
+	fi
+else
+	res chrome-requested-url SKIP "no disk image recorded in meta.txt"
+fi
+
+echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+exit $((fails > 0))

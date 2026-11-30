@@ -107,6 +107,13 @@ pixels and the colour count of each screenshot, kernel panics and Linux warnings
 process, launchd's exits by service, the unified log's top writers and the messages matching `--grep`. A panic ends
 the screenshot loop early. `--keep-running` leaves XNU up for interactive work.
 
+## The end-to-end test
+
+`tests/e2e/chrome-desktop.sh` checks a whole run: it boots the Chrome demo (or, with `--attach`, takes the run that
+is going), checks XNU, the VMBus channels, the network, the desktop, the Dock's icons and Chrome's input and menus,
+then stops the run, harvests macOS's logs and checks the halt, Linux's log and the desktop services' crashes. Each
+check is a line in `<run dir>/e2e/result.txt`. See [tests/README.md](../tests/README.md#end-to-end-the-desktop-and-google-chrome).
+
 ## Where the console output goes
 
 - **The host-side console log** (`.wslconfig`: `debugConsoleLogFile`, see [setup/wsl2.md](setup/wsl2.md)). Written by
