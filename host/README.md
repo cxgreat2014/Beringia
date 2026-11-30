@@ -4,8 +4,8 @@ The only code that touches Linux internals.
 
 | File | What |
 |---|---|
-| `main.c` | Module init/exit, parameters (`carve=`, `trace=`, `selftest=` and its options; `statecheck=` is in `world.c`) |
-| `mem.c` | Carve-out claim and mapping, physical-address access for host services |
+| `main.c` | Module init/exit, parameters (`carve=`, `ram=`, `trace=`, `selftest=` and its options; `statecheck=` is in `world.c`) |
+| `mem.c` | XNU's RAM: carve-out claim and mapping, pieces taken from Linux for `ram=` (CMA area, `alloc_contig_pages`; ADR 0007), physical-address access for host services |
 | `arch/x86_64/world_asm.S`, `world.c`, `world.h` | The world switch: enter, host call, forwarded interrupt, abort; capture and restore of Linux's CPU state, the state safety net |
 | `cpu.c` | Pinned CPU threads, kicks, idle waits, one-shot timers |
 | `fb.c` | `/dev/beringia-fb`: the hosted framebuffer for Linux readers (screenshots, the viewer) |

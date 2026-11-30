@@ -12,3 +12,4 @@ One file per decision that had a real alternative. Format: context, decision, co
 | [0004](0004-address-space-sharing.md) | Kernel-half sharing: PDPT-level in slot 511, physical addresses across the ABI | accepted |
 | [0005](0005-own-platform-kexts.md) | Own platform kexts instead of AppleACPIPlatform | accepted |
 | [0006](0006-target-macos-26-25A353.md) | Target macOS 26.0 (25A353) and xnu-12377.1.9 | accepted |
+| [0007](0007-ram-from-cma.md) | Only the kernel's range is reserved; the rest of XNU's RAM is taken from Linux per run (CMA, `alloc_contig_pages`) | proposed |

@@ -17,4 +17,9 @@ lowend=$((lowbase + (low << 30)))
 highbase=0x400000000
 echo
 echo "kernelCommandLine=memmap=${low}G\$${lowbase} memmap=${high}G\$${highbase} nopti ibt=off nmi_watchdog=0"
-echo "# then: beringia_host.ko carve=${lowbase}:$((low << 30)),${highbase}:$((high << 30))"
+printf '# then: beringia_host.ko carve=%#x:%#x,%s:%#x\n' $lowbase $((low << 30)) $highbase $((high << 30))
+echo
+echo "# or the high part from a CMA area, Linux's between runs (ADR 0007):"
+printf 'kernelCommandLine=memmap=%sG$%s cma=%sG@%s-%#x nopti ibt=off nmi_watchdog=0\n' $low $lowbase $high $highbase \
+	$((highbase + (high << 30)))
+printf '# then: beringia_host.ko carve=%#x:%#x ram=%sG (BERINGIA_CARVE, BERINGIA_RAM)\n' $lowbase $((low << 30)) $high

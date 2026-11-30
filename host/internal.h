@@ -5,8 +5,8 @@
 
 #include <beringia/host.h>
 
-/* mem.c */
-int bh_mem_init(const char *carve);
+/* mem.c: carve= (memmap= reservations), then ram= (pieces taken from Linux: CMA area, else alloc_contig_pages) */
+int bh_mem_init(const char *carve, const char *ram);
 void bh_mem_exit(void);
 
 /* cpu.c */

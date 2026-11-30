@@ -7,6 +7,9 @@
 # Required in local.env or the environment:
 #   BERINGIA_CARVE='0x20000000:0xc0000000,0x400000000:0x100000000'   the memmap= reservations
 # Optional:
+#   BERINGIA_RAM=4G                more RAM for XNU, taken from Linux when the modules load and given back when they
+#                                  unload: the CMA area (cma= on the Linux command line), else alloc_contig_pages
+#                                  (beringia_host.ko ram=, host/mem.c; docs/setup/wsl2.md)
 #   BERINGIA_BOOT_ARGS='-v debug=0x8 ...'  XNU boot-args (default: the loader's built-in set)
 #   BERINGIA_WIN_DIR=/mnt/c/Users/<you>/xnu-work
 #                                  per-run directory runs/<id>/ (meta, trace, dmesg; survives a VM crash) and the
@@ -126,6 +129,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "xnu_rev=$(rev "$BERINGIA_XNU_SRC")"
 		echo "kernel_sha256=$(sha256sum "$img" | cut -d' ' -f1)"
 		echo "carve=$BERINGIA_CARVE"
+		echo "ram=${BERINGIA_RAM:-<none>}"
 		echo "boot_args=${BERINGIA_BOOT_ARGS:-<loader default>}"
 		echo "ramdisk=${BERINGIA_RAMDISK:-<none>}"
 		echo "disk=${BERINGIA_DISK:-<none>}"
@@ -199,7 +203,8 @@ load_failed() {
 }
 trap load_failed EXIT
 
-insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
+insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_RAM:+ram="$BERINGIA_RAM"} \
+	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
 insmod "$BERINGIA_ROOT/loader/beringia_xnu.ko" linux_cpu="${BERINGIA_LINUX_CPU:-1}" ncpus="${BERINGIA_NCPUS:-1}" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \

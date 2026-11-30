@@ -5,6 +5,8 @@
  *
  * Parameters:
  *   carve=BASE:SIZE[,BASE:SIZE...]   physical RAM reserved with memmap= for the foreign kernel
+ *   ram=SIZE                         more RAM taken from Linux at load (the CMA area, else alloc_contig_pages), given
+ *                                    back at unload (mem.c)
  *   trace=PATH                       also append log lines to this file (survives a VM crash on a drvfs path)
  *   selftest=SECONDS                 run the world-switch self-test at load (no foreign kernel needed)
  *   selftest_cpus=N                  on N CPUs at once (default 1)
@@ -28,6 +30,9 @@
 static char *carve;
 module_param(carve, charp, 0444);
 MODULE_PARM_DESC(carve, "BASE:SIZE[,BASE:SIZE...] of RAM reserved with memmap= for the foreign kernel");
+static char *ram;
+module_param(ram, charp, 0444);
+MODULE_PARM_DESC(ram, "SIZE (e.g. 4G) of RAM taken from Linux at load for the foreign kernel: the CMA area, else alloc_contig_pages");
 static char *trace;
 module_param(trace, charp, 0444);
 MODULE_PARM_DESC(trace, "append log lines to this file");
@@ -221,7 +226,7 @@ static int __init bh_init(void)
 	err = bh_cpu_init();
 	if (err)
 		goto out;
-	err = bh_mem_init(carve);
+	err = bh_mem_init(carve, ram);
 	if (err)
 		goto out_cpu;
 	if (selftest) {
