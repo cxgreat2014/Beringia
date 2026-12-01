@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Framebuffer checks for the end-to-end tests: grab /dev/beringia-fb, count colours in a region, compare two frames.
-# Regions are fractions of the screen (x y w h, 0..1), so the checks do not depend on the resolution.
+# Regions are fractions of the screen (x y w h, 0..1), so the checks do not depend on the resolution. The framebuffer is
+# instance $BERINGIA_INSTANCE's (/dev/beringia-fbN for N >= 1; docs/adr/0009-two-instances.md), as in fbshot.py.
 #
 #   fbcheck.py grab OUT              OUT.raw (XRGB8888, with OUT.geom) and OUT.png
 #   fbcheck.py colours OUT [X Y W H] distinct colours in the region (every second pixel), printed as a number
