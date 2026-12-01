@@ -100,7 +100,8 @@ Native x86_64 XNU assumes its kernel image sits at `physical = virtual - KERNEL_
 slides both by the same amount). The loader keeps that invariant: it places the kernel at physical `0x200000 + S` and
 virtual `0xffffff8000200000 + S` with the slide `S` = the low carve-out's base, applies the kernel's local
 relocations, and reports `kslide = S` in the boot arguments. The low carve-out must therefore be below 4 GiB and its
-kernel + early allocations below ~1 GiB (the reach of XNU's bootstrap `KPTphys`). Further carve-outs can be anywhere.
+kernel + early allocations below 1000 MiB: XNU's bootstrap `KPTphys` (`NKPT` = 500 page tables) maps physical memory
+from 0 up to the end of those allocations with 4 KiB pages. Further carve-outs can be anywhere.
 
 More RAM can come from Linux for the length of a run (ADR 0007, `beringia_host.ko ram=SIZE`): physically contiguous
 pieces above 4 GiB from the default CMA area (`cma=` on the Linux command line), or else from `alloc_contig_pages()`.
@@ -246,7 +247,22 @@ kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-
   before any XNU code is executed.
 - WSL2 recovery: `wsl --shutdown --force` (see [setup/wsl2.md](setup/wsl2.md)).
 
-## 10. Relation to xnulinux
+## 10. Two instances
+
+Two hosted kernels can run at once, each a run of its own ([ADR 0009](adr/0009-two-instances.md)). An instance is a
+pair of modules built for it from the same sources: `beringia_host.ko` and `beringia_xnu.ko` for instance 0,
+`beringia_host1.ko` and `beringia_xnu1.ko` for instance 1 (`BERINGIA_INSTANCE=1` at build time). Instance 1's host
+exports the interface of `host.h` as `bh1_*`, so both host modules load side by side and each loader links only against
+its own host. It names what it creates with its number: `/dev/beringia-fb1`, `/dev/beringia-input1`, `beringia1`, the
+`beringia1:` prefix in the kernel log.
+
+The two share nothing but Linux. Each has its own world-switch code, per-CPU areas, IDTs and NMI handler, on its own
+Linux CPUs (1-4 and 5-8), its own carve-outs and its own disk. Each XNU builds its own page tables; both copy Linux's
+PDPT entries 510 and 511, so each finds its own module's trampolines there. Each kernel range must start low enough for
+XNU's bootstrap page tables (section 4.1), so the low reservation is shared out kernel ranges first: 256 MiB from its
+start for instance 0, the next 256 MiB for instance 1, then half of the rest each. Every other range is halved.
+
+## 11. Relation to xnulinux
 
 [xnulinux](https://github.com/AFK-surf/xnulinux) runs arm64 XNU inside arm64 Linux. Beringia follows its overall
 design (GPL host module + APSL XNU module, host calls, kernel threads as CPUs, paravirtual kexts) but not its

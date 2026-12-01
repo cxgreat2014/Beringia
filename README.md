@@ -48,6 +48,9 @@ a world switch.
   (a framebuffer Linux reads as `/dev/beringia-fb`, `BeringiaFramebuffer`), a keyboard and pointer fed from
   `/dev/beringia-input` (`BeringiaInput`), an Ethernet link that is the Linux network device `beringia0`
   (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
+- **Two at once.** The modules are built once per instance, so two hosted macOS instances can run side by side, each
+  with half of the reserved memory and its own CPUs, display, input, network and disk
+  ([ADR 0009](docs/adr/0009-two-instances.md)); each run's disk is a copy-on-write snapshot of the golden image.
 - **Metal on the CPU.** `BeringiaMetalAccelerator` names a Metal plugin (`gpu/cpu-metal`, xnulinux's CPU Metal device:
   Metal → metal2vulkan → Vulkan → Mesa lavapipe), built for x86_64 macOS entirely on Linux.
 

@@ -57,6 +57,27 @@ places the area exactly, so XNU sees the same physical layout as with two reserv
 its pieces with `alloc_contig_pages()`, which works best soon after boot. `scripts/host/wslconfig.sh` prints both
 variants.
 
+### Two instances at once
+
+Two runs can share the reservation, with no change to `.wslconfig` ([ADR 0009](../adr/0009-two-instances.md),
+[usage.md](../usage.md#two-runs-at-once)): with `BERINGIA_INSTANCE=0` or `1`, a run takes its instance's share of
+`BERINGIA_CARVE`. From the range below 4 GiB, each instance gets a kernel range of 256 MiB, instance 0's at the range's
+start and instance 1's right after it, then half of the rest; every other range is halved. With the reservation
+above, each instance has 3.5 GiB:
+
+| | Instance 0 | Instance 1 |
+|---|---|---|
+| kernel range | `0x20000000`, 256 MiB | `0x30000000`, 256 MiB |
+| rest below 4 GiB | `0x40000000`, 1280 MiB | `0x90000000`, 1280 MiB |
+| above 4 GiB | `0x400000000`, 2 GiB | `0x480000000`, 2 GiB |
+
+A kernel range must start low enough for XNU's bootstrap page tables to reach the kernel and its boot data (they map
+the first 1000 MiB): the reservation below 4 GiB must start below about 680 MiB, as `0x20000000` does, and be at
+least 1 GiB. Otherwise set `BERINGIA_CARVE_0` and `BERINGIA_CARVE_1` in `local.env`. More RAM per run can come from
+Linux (`BERINGIA_RAM_0`, `BERINGIA_RAM_1`: `ram=` of ADR 0007); without `cma=` it comes from `alloc_contig_pages()`,
+which found no 256 MiB piece at all after the VM had been up for 1.5 hours (run `20261201-231054`), so in practice it
+needs the CMA area. In 3.5 GiB macOS logs in more slowly than with 7 (see [tests/README.md](../../tests/README.md)).
+
 Restart WSL (`wsl --shutdown`) and check:
 
 ```sh
@@ -66,8 +87,9 @@ sudo grep -v '^ ' /proc/iomem      # the reserved ranges are no longer System RA
 
 ## Disk space on the Windows side
 
-The distribution's virtual disk (`ext4.vhdx`) holds the golden image, a 31 GB copy per run (`scripts/run/disk-copy.sh`
-keeps two) and the build trees, and it grows on its Windows drive. Put it on a drive with a few hundred GB free and make
+The distribution's virtual disk (`ext4.vhdx`) holds the golden image, each kept run's disk (`scripts/run/disk-copy.sh`
+keeps two besides those of running runs: a snapshot holds only the blocks the run wrote, a copy 31 GB) and the build
+trees, and it grows on its Windows drive. Put it on a drive with a few hundred GB free and make
 it sparse (`wsl --manage DISTRO --set-sparse true`, with the distribution stopped) so that space freed inside it returns
 to Windows after `fstrim`. A full drive makes every file access in the distribution fail (`Input/output error`,
 `Bus error`), and WSL then cannot start it again until there is space.

@@ -36,13 +36,18 @@ running after the script returns. Settings (in `local.env` or the environment; s
 
 It also sets `kernel.panic_on_oops=0` (an oops in a module thread does not reset the VM) and the console log level to
 7, so Beringia's `pr_info` lines reach the console and therefore the host-side console log. The values these settings
-had before the first boot are saved in `/run/beringia/host-settings`, and `stop.sh` puts them back (otherwise a later,
-unrelated stall would still reset the whole VM). `boot.sh` builds the modules as the owner of the tree even when it
+had before the first boot are saved in `/mnt/wsl/beringia/host-settings` (`/run/beringia/` outside WSL2: the machine's
+state, shared by all distributions), and `stop.sh` puts them back (otherwise a later,
+unrelated stall would still reset the whole VM); with two instances running, the last one to stop does. `boot.sh` builds the modules as the owner of the tree even when it
 runs as root.
 
-One XNU at a time: `boot.sh` and `stop.sh` serialize on `/run/beringia/run.lock` (`BERINGIA_LOCK_WAIT` seconds,
-default 600), and `boot.sh` refuses to start while the modules of an earlier run are still loaded. End that run with
-`stop.sh` first; its evidence stays in its own run directory. The WSL distributions of one VM share its kernel and
+One XNU per instance at a time ([ADR 0009](adr/0009-two-instances.md): instance 1's paths below have a 1 added,
+`/run/beringia1/`, `run1.lock`, `run1/armed`): `boot.sh` and `stop.sh` serialize on `/run/beringia/run.lock`
+(`BERINGIA_LOCK_WAIT` seconds, default 600), and `boot.sh` refuses to start while the modules of an earlier run of
+the instance are still loaded, or while another instance holds memory or CPUs the run needs. End that run with
+`stop.sh` first; its evidence stays in its own run directory. From that check through both insmods, every `boot.sh`
+(and `selftest.sh`), of either instance and in any distribution, takes its turn under `/mnt/wsl/beringia/boot.lock`.
+The WSL distributions of one VM share its kernel and
 its carve-outs but each has its own `/run`, so with `BERINGIA_WIN_DIR` a run also holds `$BERINGIA_WIN_DIR/run.lock`,
 a directory on the Windows side, from `boot.sh` until `stop.sh`. Its `owner` file names the distribution, the run and
 the VM's boot. A lock from an earlier boot of the VM is stale and taken over; `stop.sh` removes the lock when it ends
@@ -149,11 +154,13 @@ start from different conditions. Keep one **golden image** that is never booted,
 ```sh
 sudo chattr +i "$BERINGIA_GOLDEN"           # once (local.env); not even root writes to it by accident
 # per run (boot.sh does this itself when BERINGIA_GOLDEN is set and BERINGIA_DISK is not):
-sudo scripts/run/disk-copy.sh RUN_ID        # sparse copy to $BERINGIA_WORK/runs/RUN_ID/system.img, prints the path
+sudo scripts/run/disk-copy.sh RUN_ID        # a snapshot, /dev/mapper/beringia-RUN_ID (BERINGIA_DISK_MODE=copy: a
+                                            # sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img); prints the path
+sudo scripts/run/disk-copy.sh --attach RUN_ID   # a kept run's disk, its snapshot made again after a WSL restart
 ```
 
-`disk-copy.sh` keeps at most `BERINGIA_KEEP_COPIES` (2) copies: it deletes older ones before it copies, then trims the
-file system. The evidence of every run stays in its run directory. Each copy is about 31 GB on WSL's virtual disk,
+`disk-copy.sh` keeps at most `BERINGIA_KEEP_COPIES` (2) disks per instance (snapshots by default, copies with
+`BERINGIA_DISK_MODE=copy`): it deletes older ones before it makes the new one, then trims the file system. The evidence of every run stays in its run directory. Each copy is about 31 GB on WSL's virtual disk,
 which grows on the Windows drive and gives space back only when it is sparse (`wsl --manage DISTRO --set-sparse true`);
 when that drive fills up, the whole distribution fails with I/O errors (2026-12-01). To change the image, change the golden one deliberately (`chattr -i`, mount, change,
 `chattr +i`) and say so in the next run's note.
@@ -246,7 +253,8 @@ example.
 When XNU stops making progress without a panic (it idles with a far deadline), ask it for its threads:
 
 ```sh
-echo 1 > /sys/module/beringia_xnu/parameters/dump        # as root, while beringia_xnu.ko is loaded
+echo 1 > /sys/module/beringia_xnu/parameters/dump        # as root, while beringia_xnu.ko is loaded (instance 1:
+                                                         # beringia_xnu1, its lines prefixed beringia1:)
 dmesg | grep 'BERINGIA dump' | sed 's/^.*BERINGIA dump: //' |
 	python3 tools/debug/symbolize.py ~/beringia-work/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 ```
@@ -365,8 +373,8 @@ until the watchdog ended the VM.
 
 `scripts/run/wsl-watchdog.ps1` (Windows PowerShell, a scheduled task) protects **armed runs** only:
 
-- `boot.sh` arms it by writing `$BERINGIA_WIN_DIR/run/armed` (run id, run directory, distro, expiry, stop script)
-  just before it loads the modules (and disarms it again if loading fails); `stop.sh` disarms it, but only once both
+- `boot.sh` arms it by writing `$BERINGIA_WIN_DIR/run/armed` (run id, instance, run directory, distro, expiry, stop
+  script; instance 1 writes `run1/armed`) just before it loads the modules (and disarms it again if loading fails); `stop.sh` disarms it, but only once both
   modules are really unloaded.
 - **expired** (after `BERINGIA_WATCH_MINUTES`): the watchdog runs the run's `stop.sh` itself (as root, an orderly
   unload) and then disarms. It must: its 10-second probes are what keep an otherwise idle WSL VM running, and once
@@ -381,6 +389,11 @@ until the watchdog ended the VM.
 - **vm-exited** (VM process gone or replaced, typically a panic with `panic=-1`): evidence saved, run disarmed.
 - **hang** (no answer three polls in a row, about a minute and a half): evidence saved, then
   `wsl --shutdown --force` (this kills all WSL distros), run disarmed.
+- Version 3 watches every marker (`run/armed`, `run1/armed`) as a run of its own: each is mirrored and expires on its
+  own, and its `stop.sh` runs with its `BERINGIA_INSTANCE`. A dead or hung VM is an incident of every armed run (each
+  run directory gets the evidence), and the VM is shut down once. Tested with `-DryRun -Once` on markers in a scratch
+  `-StateDir`: an expired instance 1 run disarmed while instance 0's stayed armed, and a simulated hang made an
+  incident in both run directories.
 - Evidence: `incident-*.txt`, `console-*.log` and `watchdog-*.log` in the run directory. The watchdog's own log is
   `%USERPROFILE%\xnu-work\beringia-watchdog.log` (state changes and incidents only).
 
