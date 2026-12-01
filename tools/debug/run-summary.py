@@ -67,7 +67,8 @@ def main():
         for line in open(os.path.join(d, "meta.txt"), errors="replace"):
             k, _, v = line.rstrip("\n").partition("=")
             meta[k] = v
-    s["meta"] = {k: meta[k] for k in ("run_id", "date", "boot_args", "disk", "golden", "fb", "note", "image_patch") if k in meta}
+    s["meta"] = {k: meta[k] for k in ("run_id", "instance", "date", "boot_args", "disk", "golden", "fb", "note", "image_patch")
+                 if k in meta}
 
     shots = []
     for f in sorted(glob.glob(os.path.join(d, "fb-*.png")), key=lambda f: int(re.sub(r"\D", "", os.path.basename(f)) or 0)):
@@ -77,13 +78,17 @@ def main():
 
     kern = collections.Counter()
     panic_lines = []
+    # XNU's lines carry the run's instance's prefix (docs/adr/0009-two-instances.md); the kernel log may also hold
+    # another instance's run, whose panic is not this run's. Linux's own warnings are the machine's either way.
+    inst = meta.get("instance", "0").split()[0]
+    prefix = "beringia%s: " % ("" if inst == "0" else inst)
     for f in glob.glob(os.path.join(d, "dmesg*.txt")):
         for line in open(f, errors="replace"):
             for key, pat in (("xnu_panic", "XNU PANIC"), ("linux_bug", "BUG:"), ("linux_oops", "Oops:"),
                              ("linux_warning", "WARNING:"), ("rcu_stall", "rcu: INFO"), ("soft_lockup", "soft lockup")):
-                if pat in line:
+                if pat in line and (key != "xnu_panic" or prefix in line):
                     kern[key] += 1
-            if "panic(cpu" in line and len(panic_lines) < 5:
+            if "panic(cpu" in line and prefix in line and len(panic_lines) < 5:
                 panic_lines.append(line.strip()[-200:])
     s["kernel"] = dict(kern)
     s["panic"] = panic_lines

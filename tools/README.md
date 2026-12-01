@@ -10,5 +10,11 @@
 | `viewer/` | `beringia-viewer`, the native Wayland viewer (maps the framebuffer, copies and damages only the changed tiles, 60 fps on WSLg; keyboard and pointer as `viewer.py`), and `fbgen`, a test-pattern source for it ([../docs/usage.md](../docs/usage.md#the-native-viewer)) |
 | `perf/` | `fbperf`: the hosted macOS's new frames per second (tile compare of the mapped framebuffer, 240 looks a second), the hosted CPUs' load, and input-to-pixel latency (events through `/dev/beringia-input`); `fbperf.sh` puts its numbers in the run directory, `chrome-set.sh` runs the standard set on Chrome, `summary.py` compares runs, `macos-top.sh` and `topsum.py` name the busiest processes inside macOS ([../docs/usage.md](../docs/usage.md#measuring-the-display)) |
 | `net/` | `beringia-net.sh up/down/status`: the Linux end of macOS's `en0` (address, DHCP and DNS with dnsmasq, NAT) |
+
+With two instances ([../docs/adr/0009-two-instances.md](../docs/adr/0009-two-instances.md)), the tools take the
+instance from `BERINGIA_INSTANCE`: `beringia-net.sh` sets up `beringiaN` on 192.168.(77+N).0/24, `inject.py` (`-i N`),
+`viewer.py`, `fbshot.py` and `beringia-viewer` (`--instance N`) and `fbperf` use `/dev/beringia-fbN` and
+`/dev/beringia-inputN`, `fbperf.sh` and `chrome-set.sh` the instance's run directory. An explicit device path still
+wins.
 | `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py`; `metal-remote.sh` runs the Metal test on the CPU device and on the host's GPU in turns ([../gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified)) |
 | `init/` | A minimal hand-written `launchd` and `hello` for early ramdisk bring-up |

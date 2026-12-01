@@ -6,7 +6,7 @@ Shows /dev/beringia-fb (the framebuffer macOS draws into) and sends this window'
 /dev/beringia-input as BeringiaInput records (the same records as tools/input/inject.py). Run as root, because both
 devices are root-only:
 
-    sudo -E tools/input/viewer.py [--fps 15] [--scale 1.0] [--view-only]
+    sudo -E tools/input/viewer.py [--fps 15] [--scale 1.0] [--view-only] [--instance N]
     sudo tools/input/viewer.py --bench 20        no window: time 20 frame grabs and conversions, then exit
 
 Keys are sent as US-layout HID usages by key position (Tk keysyms mapped through inject.py's tables); the Super/Windows
@@ -20,9 +20,20 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inject  # noqa: E402  (the record format and key tables)
 
-FB = "/dev/beringia-fb"
-GEOMETRY = "/sys/class/misc/beringia-fb/geometry"
-INPUT = os.environ.get("BERINGIA_INPUT_DEV", "/dev/beringia-input")
+# instance N's devices (docs/adr/0009-two-instances.md; --instance, default $BERINGIA_INSTANCE): set in main()
+FB = GEOMETRY = INPUT = None
+
+
+def use_instance(n=None):
+    global FB, GEOMETRY, INPUT
+    sfx = inject.instance_suffix(n)
+    FB = "/dev/beringia-fb" + sfx
+    GEOMETRY = "/sys/class/misc/beringia-fb%s/geometry" % sfx
+    INPUT = os.environ.get("BERINGIA_INPUT_DEV") if n is None and os.environ.get("BERINGIA_INPUT_DEV") else \
+        inject.input_device(n)
+
+
+use_instance()
 
 # Tk keysyms that differ from inject.py's names.
 KEYSYMS = {
@@ -197,7 +208,10 @@ def main():
     p.add_argument("--scale", type=float, default=1.0, help="2 = double size, 0.5 = half size")
     p.add_argument("--view-only", action="store_true", help="do not send input")
     p.add_argument("--bench", type=int, metavar="N", help="time N frame conversions without a window")
+    p.add_argument("--instance", metavar="N", help="instance N's display and input (default $BERINGIA_INSTANCE, else 0)")
     args = p.parse_args()
+    if args.instance is not None:
+        use_instance(args.instance)
     if args.scale <= 0 or args.fps <= 0:
         p.error("--scale and --fps must be positive")
     if args.bench:

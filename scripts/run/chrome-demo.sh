@@ -22,7 +22,10 @@
 #                          from "$MNT" (e.g. a probe: python3 -I tools/disk/probe-daemon.py LABEL PROGRAM "$MNT")
 # BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
 #                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
-#                          /run/beringia/dnsmasq.leases. Keep the key outside the repository.
+#                          /run/beringia/dnsmasq.leases (instance 1: /run/beringia1/). Keep the key outside the
+#                          repository.
+# BERINGIA_INSTANCE        0 or 1: one of two runs at once (docs/adr/0009-two-instances.md); each has its own display,
+#                          input, network (192.168.77.0/24, 192.168.78.0/24), disk and share of the memory and CPUs
 #
 # experiment.sh reads local.env again: it must set BERINGIA_GOLDEN, BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
 # ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
@@ -74,6 +77,7 @@ log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
 "$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots "${BERINGIA_CHROME_SHOTS:-120,240,360,480}" \
 	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running \
 	"$@"
+e=${BERINGIA_INSTANCE:+BERINGIA_INSTANCE=$bi }
 log "running. Watch and use it on WSLg (as root):"
-echo "  env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py"
-echo "End it: scripts/run/stop.sh && tools/net/beringia-net.sh down"
+echo "  env ${e}DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py"
+echo "End it: ${e}scripts/run/stop.sh && ${e}tools/net/beringia-net.sh down"

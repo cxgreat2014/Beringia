@@ -30,7 +30,9 @@ Usage:
     inject.py raw 1 0x04 0 0 0 1    raw record: type code x y buttons down
 
 Options:
-    -d DEV / --device DEV   default $BERINGIA_INPUT_DEV or /dev/beringia-input
+    -d DEV / --device DEV   default $BERINGIA_INPUT_DEV, else the instance's device
+    -i N / --instance N     instance N's device (docs/adr/0009-two-instances.md): /dev/beringia-input for 0,
+                            /dev/beringia-inputN for N >= 1; default $BERINGIA_INSTANCE, else 0
     -n / --dry-run          print the 32-byte records instead of writing
     --delay MS              down/up gap for taps and text (default 25 ms)
 
@@ -49,6 +51,18 @@ TYPE_SCROLL = 3
 NOTCH = 120          # scroll units per wheel notch
 SCROLL = {"up": (0, 1), "down": (0, -1), "left": (-1, 0), "right": (1, 0)}   # direction -> (x, y) sign
 BUTTONS = {"left": 1, "right": 2, "middle": 4}
+
+
+def instance_suffix(n=None):
+    """The device suffix of instance n (default $BERINGIA_INSTANCE): "" for instance 0, as before, else the number."""
+    n = str(os.environ.get("BERINGIA_INSTANCE", "") if n is None else n) or "0"
+    if not n.isdigit():
+        raise SystemExit("not an instance number: %s" % n)
+    return "" if int(n) == 0 else str(int(n))
+
+
+def input_device(n=None):
+    return "/dev/beringia-input" + instance_suffix(n)
 
 # Keyboard/Keypad page (0x07) usages.  The kext passes them to IOHIDDevice as
 # report bytes; IOHIDEventDriver maps them to macOS keycodes.
@@ -192,13 +206,15 @@ class Injector:
 
 
 def parse_args(argv):
-    opts = {"device": os.environ.get("BERINGIA_INPUT_DEV", "/dev/beringia-input"),
-            "dry_run": False, "delay": 25}
+    opts = {"dry_run": False, "delay": 25}
+    device = instance = None
     args = list(argv)
     while args and args[0].startswith("-"):
         a = args.pop(0)
         if a in ("-d", "--device"):
-            opts["device"] = args.pop(0)
+            device = args.pop(0)
+        elif a in ("-i", "--instance"):
+            instance = args.pop(0)
         elif a in ("-n", "--dry-run"):
             opts["dry_run"] = True
         elif a == "--delay":
@@ -208,6 +224,13 @@ def parse_args(argv):
             sys.exit(0)
         else:
             raise SystemExit("inject.py: unknown option %s" % a)
+    # an explicit -d wins, in whatever order; then -i; then $BERINGIA_INPUT_DEV, then $BERINGIA_INSTANCE's device
+    if device is not None:
+        opts["device"] = device
+    elif instance is not None:
+        opts["device"] = input_device(instance)
+    else:
+        opts["device"] = os.environ.get("BERINGIA_INPUT_DEV") or input_device()
     return opts, args
 
 
@@ -274,7 +297,8 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
     except KeyError as exc:
         raise SystemExit("inject.py: no key named %s" % exc)
-    except FileNotFoundError:
-        raise SystemExit("inject.py: no input device; /dev/beringia-input exists while beringia_host.ko is loaded")
-    except PermissionError:
-        raise SystemExit("inject.py: permission denied; run with access to /dev/beringia-input")
+    except FileNotFoundError as exc:
+        raise SystemExit("inject.py: no input device %s; /dev/beringia-input (instance N: /dev/beringia-inputN) exists "
+                         "while beringia_host.ko (beringia_hostN.ko) is loaded" % exc.filename)
+    except PermissionError as exc:
+        raise SystemExit("inject.py: permission denied; run with access to %s" % exc.filename)

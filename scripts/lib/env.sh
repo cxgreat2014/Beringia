@@ -50,8 +50,168 @@ export BERINGIA_ROOT BERINGIA_WORK BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
-# Put back the host settings scripts/run/boot.sh changed for a run (fail-fast panics, the RCU stall timeout, the
-# console log level), from what it saved in /run/beringia/host-settings. Used by stop.sh and by a failed boot.sh.
+# ---- Instances (docs/adr/0009-two-instances.md)
+# BERINGIA_INSTANCE unset: one run with all of the machine, as before (instance 0's names, BERINGIA_CARVE, BERINGIA_RAM,
+# Linux CPUs from BERINGIA_LINUX_CPU). Set to 0 or 1: that instance, with its share of the machine, so that the other
+# one can run at the same time: BERINGIA_CARVE_N (default: beringia_share N), BERINGIA_RAM_N (default none), Linux CPUs
+# from BERINGIA_LINUX_CPU_N (default 1 + 4N). The names below follow from the number; the user's own settings are left
+# as they are, and what this run uses is in BERINGIA_RUN_CARVE, BERINGIA_RUN_RAM and BERINGIA_RUN_LINUX_CPU.
+BERINGIA_INSTANCES=2		# instances the machine is shared between (beringia_share halves the reservations)
+# bi: this run's instance number, 0 when BERINGIA_INSTANCE is unset
+case ${BERINGIA_INSTANCE-} in
+'') bi=0 ;;
+[0-1]) bi=$BERINGIA_INSTANCE; export BERINGIA_INSTANCE ;;
+*) die "BERINGIA_INSTANCE=$BERINGIA_INSTANCE: want 0 or 1 (docs/adr/0009-two-instances.md)" ;;
+esac
+BERINGIA_SFX=${bi#0}			# "" for instance 0, as before; "1" for instance 1
+BERINGIA_HOST_MOD=beringia_host$BERINGIA_SFX
+BERINGIA_XNU_MOD=beringia_xnu$BERINGIA_SFX
+BERINGIA_FB_DEV=/dev/beringia-fb$BERINGIA_SFX
+BERINGIA_FB_GEOMETRY=/sys/class/misc/beringia-fb$BERINGIA_SFX/geometry
+BERINGIA_NETDEV=beringia$bi
+BERINGIA_LOG_PREFIX="beringia$BERINGIA_SFX:"	# beringia_host's lines in the kernel log
+BERINGIA_STATE=/run/beringia$BERINGIA_SFX		# this instance's locks and network state on the Linux side
+# What belongs to the machine, not to one instance: the boot lock, the saved host settings, IPv4 forwarding's saved
+# value. In the tmpfs every WSL2 distribution of the VM shares (/mnt/wsl), since a run in another distribution shares
+# the kernel; /run/beringia where there is none.
+if grep -q ' /mnt/wsl ' /proc/mounts 2>/dev/null; then BERINGIA_MACHINE_STATE=/mnt/wsl/beringia
+else BERINGIA_MACHINE_STATE=/run/beringia; fi
+BERINGIA_WIN_RUN=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX}	# its watchdog marker (armed) and run/last
+BERINGIA_WIN_LOCK=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX.lock}
+
+# beringia_share N: instance N's share of BERINGIA_CARVE, as BASE:SIZE,... The first range below 4 GiB gives each
+# instance in turn 256 MiB from its start (its kernel's range, which must start low enough for XNU's bootstrap page
+# tables to reach the kernel: NKPT 500 x 2 MiB), then each a half of the rest; every other range is halved. No two
+# ranges of one share are neighbours (XNU would merge them, and bh_phys cannot follow a buffer across carve-outs).
+beringia_share() {
+	local n=$1 r base size half k=$((256 << 20)) low=0 out=
+	local IFS=,
+	for r in ${BERINGIA_CARVE:-}; do
+		base=$((${r%%:*})) size=$((${r#*:}))
+		if [ "$low" = 0 ] && [ $((base + size)) -le $((4 << 30)) ]; then
+			low=1
+			# instance 1's kernel (staged in at most 64 MiB) and its boot data must end below 1000 MiB
+			[ "$size" -ge $((4 * k)) ] && [ $((base + k + (64 << 20))) -le $((1000 << 20)) ] || return 1
+			half=$(( (size - 2 * k) / 2 & ~0x1fffff ))
+			out+=$(printf ',%#x:%#x,%#x:%#x' $((base + n * k)) "$k" $((base + 2 * k + n * half)) "$half")
+		else
+			half=$(( size / 2 & ~0x1fffff ))
+			out+=$(printf ',%#x:%#x' $((base + n * half)) "$half")
+		fi
+	done
+	[ "$low" = 1 ] || return 1
+	printf '%s\n' "${out#,}"
+}
+
+# beringia_half SIZE: half of a size as ram= takes it (4G, 4096M, 4294967296), in MiB; nothing below 512 MiB.
+beringia_half() {
+	local n=${1%[kKmMgG]} u=${1#"${1%[kKmMgG]}"}
+	case $n in ''|*[!0-9]*) return 1 ;; esac
+	case $u in k|K) n=$((n >> 10)) ;; m|M) ;; g|G) n=$((n << 10)) ;; '') n=$((n >> 20)) ;; esac
+	[ $((n / 2)) -ge 512 ] || return 1
+	echo "$((n / 2))M"
+}
+
+BERINGIA_RUN_CARVE=${BERINGIA_CARVE:-} BERINGIA_RUN_RAM=${BERINGIA_RAM:-} BERINGIA_RUN_LINUX_CPU=${BERINGIA_LINUX_CPU:-1}
+if [ -n "${BERINGIA_INSTANCE-}" ]; then
+	v=BERINGIA_CARVE_$bi; BERINGIA_RUN_CARVE=${!v:-}
+	# not fatal here: only boot.sh needs it (stop.sh, the network and the tools must work whatever the memory is)
+	[ -n "$BERINGIA_RUN_CARVE" ] || [ -z "${BERINGIA_CARVE:-}" ] || BERINGIA_RUN_CARVE=$(beringia_share "$bi") || true
+	# BERINGIA_RAM is shared out like the reservation: half each, unless BERINGIA_RAM_N says otherwise
+	v=BERINGIA_RAM_$bi; BERINGIA_RUN_RAM=${!v:-}
+	[ -n "$BERINGIA_RUN_RAM" ] || [ -z "${BERINGIA_RAM:-}" ] || BERINGIA_RUN_RAM=$(beringia_half "$BERINGIA_RAM") || true
+	v=BERINGIA_LINUX_CPU_$bi; BERINGIA_RUN_LINUX_CPU=${!v:-$((1 + 4 * bi))}
+	unset v
+fi
+
+# The module names of the instances that have a module loaded, one "N MODULE" per line.
+beringia_loaded() {
+	local m _
+	while read -r m _; do
+		case $m in
+		beringia_host|beringia_xnu) echo "0 $m" ;;
+		beringia_host[1-9]) echo "${m#beringia_host} $m" ;;
+		beringia_xnu[1-9]) echo "${m#beringia_xnu} $m" ;;
+		esac
+	done < /proc/modules
+	return 0
+}
+# Whether this instance has a module loaded; whether another one has. (Not `beringia_loaded | grep -q`: under pipefail,
+# grep's early exit can end the function with SIGPIPE, and 141 would read as "no".)
+beringia_active() { local l; l=$(beringia_loaded); grep -q "^$bi " <<< "$l"; }
+beringia_others_active() { local l; l=$(beringia_loaded); grep -q -v -e "^$bi " -e '^$' <<< "$l"; }
+# BASE:SIZE,... as "START END" lines (bytes).
+beringia_ranges() {
+	local r
+	local IFS=,
+	for r in $1; do [ -n "$r" ] && echo "$((${r%%:*})) $((${r%%:*} + ${r#*:}))"; done
+	return 0
+}
+# beringia_check_others FIRST COUNT [CARVE]: refuse (die) when another loaded instance has one of the Linux CPUs
+# FIRST..FIRST+COUNT-1 (its loader's linux_cpu and ncpus) or memory in CARVE (its host module's carve=). The other
+# instances' CPUs are left in BERINGIA_OTHER_CPUS ("FIRST:COUNT" each). Callers hold the machine's boot lock, so no
+# other instance is between its two insmods.
+beringia_check_others() {
+	local first=$1 count=$2 carve=${3:-} i m c f n a1 a2 b1 b2 l
+	BERINGIA_OTHER_CPUS=()
+	l=$(beringia_loaded)
+	while read -r i m; do
+		[ -n "$i" ] && [ "$i" != "$bi" ] || continue
+		case $m in
+		beringia_host*)
+			[ -n "$carve" ] || continue
+			c=$(cat "/sys/module/$m/parameters/carve" 2>/dev/null || true)
+			while read -r a1 a2; do
+				while read -r b1 b2; do
+					[ "$a1" -ge "$b2" ] || [ "$b1" -ge "$a2" ] || die "instance $i ($m) holds memory this run" \
+						"needs ($c; this run: $carve): share the machine with BERINGIA_INSTANCE=0 and 1"
+				done < <(beringia_ranges "$c")
+			done < <(beringia_ranges "$carve") ;;
+		beringia_xnu*)
+			f=$(cat "/sys/module/$m/parameters/linux_cpu" 2>/dev/null || echo -1)
+			n=$(cat "/sys/module/$m/parameters/ncpus" 2>/dev/null || echo 0)
+			[ "$f" -ge $((first + count)) ] || [ $((f + n)) -le "$first" ] ||
+				die "instance $i ($m) runs on Linux CPUs $f-$((f + n - 1)); this run wants $first-$((first + count - 1))"
+			BERINGIA_OTHER_CPUS+=("$f:$n") ;;
+		esac
+	done <<< "$l"
+	return 0
+}
+# The module name of instance N's host or loader: beringia_mod host|xnu N.
+beringia_mod() { if [ "$2" = 0 ]; then echo "beringia_$1"; else echo "beringia_$1$2"; fi; }
+
+# beringia_disk_id PATH: what a disk is whatever the path that names it (a symlink, /dev/mapper/X or /dev/dm-N, a
+# relative path): "b MAJ:MIN" for a block device, "f DEV:INODE" for a file.
+beringia_disk_id() {
+	local p
+	p=$(realpath -e "$1" 2>/dev/null) || return 1
+	if [ -b "$p" ]; then stat -L -c 'b %t:%T' "$p"; else stat -L -c 'f %d:%i' "$p"; fi
+}
+# beringia_disk_in_use PATH: whether a loaded loader, of any instance, has that disk (its disk= parameter).
+beringia_disk_in_use() {
+	local id p d
+	id=$(beringia_disk_id "$1") || return 1
+	for p in /sys/module/beringia_xnu*/parameters/disk; do
+		[ -r "$p" ] || continue
+		d=$(cat "$p" 2>/dev/null) || continue
+		[ -n "$d" ] && [ "$(beringia_disk_id "$d" 2>/dev/null)" = "$id" ] && return 0
+	done
+	return 1
+}
+# beringia_runs [N]: instance N's run directories under $BERINGIA_WIN_DIR/runs (default this run's instance), oldest
+# first (run ids are timestamps; instance N >= 1's end in -iN).
+beringia_runs() {
+	local n=${1:-$bi} d i
+	[ -n "${BERINGIA_WIN_DIR:-}" ] && [ -d "$BERINGIA_WIN_DIR/runs" ] || return 0
+	# (every command ends with status 0: under set -e and pipefail, a last "no" would fail the caller's assignment)
+	for d in "$BERINGIA_WIN_DIR"/runs/2*; do
+		[ -d "$d" ] || continue
+		case ${d##*/} in *-i[0-9]) i=${d##*-i} ;; *) i=0 ;; esac
+		if [ "$i" = "$n" ]; then echo "$d"; fi
+	done | sort
+	return 0
+}
+
 # This WSL distribution's name, also under sudo, whose env_reset drops WSL_DISTRO_NAME: the UNC path of / names it
 # (\\wsl.localhost\NAME\). Empty outside WSL.
 wsl_distro() {
@@ -60,9 +220,31 @@ wsl_distro() {
 	printf '%s\n' "$n"
 }
 
+# Put back the host settings scripts/run/boot.sh changed for a run (fail-fast panics, the RCU stall timeout, the
+# console log level), from what it saved in $BERINGIA_MACHINE_STATE/host-settings. Used by stop.sh and by a failed
+# boot.sh. They are the machine's, not one run's: the last instance to stop puts them back, under the lock boot.sh
+# saves them under, and not while another boot.sh is loading its modules (it holds the boot lock; BERINGIA_BOOTING=1
+# is that boot.sh itself, after a failed load).
 restore_host_settings() {
-	local settings=/run/beringia/host-settings kind key value
+	local settings=$BERINGIA_MACHINE_STATE/host-settings kind key value lk
 	[ -f "$settings" ] || return 0
+	mkdir -p "$BERINGIA_MACHINE_STATE"
+	exec {lk}>"$BERINGIA_MACHINE_STATE/host-settings.lock"
+	flock -w 60 "$lk" || { echo "host settings left: cannot lock $BERINGIA_MACHINE_STATE/host-settings.lock" >&2; return 0; }
+	if [ ! -f "$settings" ]; then
+		exec {lk}>&-
+		return 0
+	fi
+	if beringia_others_active; then
+		echo "host settings left as the runs need them: another instance is still loaded" >&2
+		exec {lk}>&-
+		return 0
+	fi
+	if [ "${BERINGIA_BOOTING:-0}" != 1 ] && ! flock -n "$BERINGIA_MACHINE_STATE/boot.lock" true 2>/dev/null; then
+		echo "host settings left as the runs need them: another instance is booting" >&2
+		exec {lk}>&-
+		return 0
+	fi
 	while read -r kind key value; do
 		case $kind in
 		sysctl) sysctl -qw "$key=$value" ;;
@@ -71,4 +253,5 @@ restore_host_settings() {
 		esac
 	done < "$settings"
 	rm -f "$settings"
+	exec {lk}>&-
 }
