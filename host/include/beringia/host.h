@@ -24,6 +24,17 @@ typedef unsigned long long bh_u64;
 
 /* Handler return value that ends the run on this CPU (the thread leaves the foreign world for good). */
 #define BH_ABORT        (-4096L)
+/*
+ * Debug only, to test bh_cpu_stop_all: return to the foreign world but, instead of returning to the caller there, spin
+ * with interrupts off (BH_DEBUG_SPIN: a CPU wedged in the foreign kernel, which only an NMI reaches), or on
+ * (BH_DEBUG_SPIN_IRQ: the next interrupt enters the foreign kernel's handler, which forwards it), or keep making host
+ * calls with interrupts off (BH_DEBUG_SPIN_CALLS: host call BH_DEBUG_SPIN_CALL_NR, a1 = a2 = 0, in a loop; the handler
+ * returns 0 to go on, BH_ABORT to end).
+ */
+#define BH_DEBUG_SPIN       (-4097L)
+#define BH_DEBUG_SPIN_IRQ   (-4098L)
+#define BH_DEBUG_SPIN_CALLS (-4099L)
+#define BH_DEBUG_SPIN_CALL_NR 0xfff1
 
 /* ---- memory ---- */
 
@@ -61,12 +72,25 @@ unsigned long bh_hostcall_entry(void);
 
 /* Start foreign CPU `cpu` (0..BH_MAX_CPUS-1) in a thread bound to Linux CPU `linux_cpu`. */
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn);
-/* Ask every running foreign CPU to stop (its next host call returns BH_ABORT) and wait for the threads to exit. */
+/*
+ * Ask every running foreign CPU to stop and wait for the threads to exit; a CPU started meanwhile is asked too. A
+ * handler should end the run (BH_ABORT) at the next host call once bh_stop_requested() says so. A CPU that is in the
+ * foreign world and has made no host call for beringia_host.ko recall_secs is sent NMIs: the NMI enters the foreign
+ * kernel's NMI handler, which forwards it as a host call, and the handler sees bh_cpu_claim_recall_nmi() and returns
+ * BH_ABORT. If that fails too, it waits for the thread as long as it takes.
+ */
 void bh_cpu_stop_all(void);
-/* Nonzero once a stop was requested for this CPU (a handler can return BH_ABORT itself). */
+/* Nonzero once a stop was requested for this CPU: the handler should return BH_ABORT. */
 int bh_stop_requested(int cpu);
+/* Nonzero, and taken, if bh_cpu_stop_all sent this CPU a recall NMI that nobody has claimed yet: a forwarded NMI is
+ * then the host's, not Linux's. */
+int bh_cpu_claim_recall_nmi(int cpu);
 
-/* From a handler: re-deliver a hardware interrupt vector to Linux (runs Linux's handler, which sends the EOI). */
+/*
+ * From a handler: re-deliver a hardware interrupt vector to Linux (runs Linux's handler, which sends the EOI). A vector
+ * the foreign kernel took stays in service in the local APIC until then, so a handler must forward it even when it
+ * ends the run (the host re-delivers any vector still in service when a CPU leaves the foreign world, and logs it).
+ */
 void bh_reinject_irq(unsigned int vector);
 /* From a handler: let Linux schedule other work on this CPU if it wants to (RCU, fairness). */
 void bh_yield(void);

@@ -6,7 +6,12 @@
  * syscall MSRs, TSC_AUX, XCR0, CR0 and XSAVE state. Switching order is chosen so that at every instruction the stack
  * and the code in use are mapped in the active page tables (the per-CPU transition stack and this code live in module
  * memory, which both worlds map), and the IDT is a transition IDT (world.c) whose gates are valid in the active GDT,
- * except for one or two instructions around each descriptor-table load. An NMI in those windows is the residual risk.
+ * except for one or two instructions around each descriptor-table load. An NMI is not safe anywhere in to_linux or
+ * to_foreign, though: in those windows its gate's CS is not a 64-bit code segment of the loaded GDT (#GP, #DF, a triple
+ * fault that resets the VM), and between the GDT load and the far return that reloads CS, bh_tidt_nmi's iretq reloads
+ * the interrupted CS and SS from the other world's GDT (#GP, and the CPU is lost in bh_tidt_other). Linux's own NMIs
+ * (a backtrace request) take that risk; the host's recall NMI is only sent to a CPU whose host-call count (BHW_CALLS,
+ * counted before any switch) has not moved for seconds and that is in the foreign world (bh_cpu_stop_all).
  *
  * r15 holds the struct bh_world pointer throughout. In the foreign world TSC_AUX = BHW_TSC_AUX_MAGIC | index, which
  * the host-call trampoline reads with rdpid to find its world without touching memory first.
@@ -265,6 +270,7 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	shlq	$14, %rax			/* sizeof(struct bh_world) == 16 KiB */
 	leaq	bh_worlds(%rip), %r15
 	addq	%rax, %r15
+	incq	BHW_CALLS(%r15)			/* before any switch: bh_cpu_stop_all's sign that this CPU is not wedged */
 	movq	%rdi, BHW_NR(%r15)
 	movq	%rsi, BHW_A1(%r15)
 	movq	%rdx, BHW_A2(%r15)
@@ -327,6 +333,12 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	call	to_foreign
 	movq	BHW_X_RSP(%r15), %rsp
 	movq	BHW_RESULT(%r15), %rax
+	cmpq	$BH_SPIN_VALUE, %rax
+	je	.Lspin
+	cmpq	$BH_SPIN_IRQ_VALUE, %rax
+	je	.Lspin_irq
+	cmpq	$BH_SPIN_CALLS_VALUE, %rax
+	je	.Lspin_calls
 	popq	%r15
 	popq	%r14
 	popq	%r13
@@ -347,6 +359,29 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	popq	%rbp
 	ANNOTATE_UNRET_SAFE
 	ret
+	/*
+	 * Debug (BH_DEBUG_SPIN, _IRQ, _CALLS): stay in the foreign world, on the caller's stack and with all of its state,
+	 * but never return to it. With interrupts off this is a CPU wedged in the foreign kernel: only an NMI gets in,
+	 * through the foreign kernel's NMI handler, whose host call is how bh_cpu_stop_all recalls it. With interrupts on,
+	 * the next interrupt enters the foreign kernel's handler. _CALLS keeps calling the host (BH_SPIN_CALL_NR) with
+	 * interrupts off, as a foreign kernel spinning on console output would: such a CPU must never be sent an NMI, which
+	 * would most likely arrive in the middle of a world switch. Each way the CPU leaves through .Labort of a host call.
+	 */
+.Lspin_irq:
+	sti
+1:	pause
+	jmp	1b
+.Lspin:
+	cli
+2:	pause
+	jmp	2b
+.Lspin_calls:
+	cli
+3:	movl	$BH_SPIN_CALL_NR, %edi
+	xorl	%esi, %esi
+	xorl	%edx, %edx
+	call	bh_hostcall_trampoline
+	jmp	3b
 SYM_CODE_END(bh_hostcall_trampoline)
 
 /*
@@ -365,8 +400,9 @@ SYM_CODE_START(bh_int_table)
 SYM_CODE_END(bh_int_table)
 
 /*
- * Transition IDT handlers: an NMI during a switch is dropped (iretq), anything else is a bug and spins with
- * interrupts off (the soft-lockup detector reports it).
+ * Transition IDT handlers: an NMI during a switch returns at once (iretq), which is only safe where the interrupted CS
+ * and SS are valid in the loaded GDT (see the top of this file); anything else is a bug and spins with interrupts off
+ * (the soft-lockup detector reports it).
  */
 SYM_CODE_START(bh_tidt_nmi)
 	UNWIND_HINT_UNDEFINED

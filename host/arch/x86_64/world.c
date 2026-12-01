@@ -15,7 +15,10 @@
 #include <asm/processor.h>
 #include <asm/tlbflush.h>
 #include <asm/debugreg.h>
+#include <asm/apic.h>
+#include <asm/irq_vectors.h>
 #include <linux/atomic.h>
+#include <linux/bitops.h>
 #include <linux/moduleparam.h>
 #include "world.h"
 #include "../../internal.h"
@@ -304,6 +307,56 @@ void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u
 	bh_entry[i].ist1 = ist1;
 }
 
+/*
+ * After the run ended on this CPU, interrupts still off. An interrupt the foreign kernel took stays in service in the
+ * local APIC until Linux's handler, run by its forwarding host call, sends the EOI (ADR 0003). If the run ended before
+ * that, two things are lost: the EOI, so the CPU takes no interrupt of that priority class or below again (for an IPI
+ * vector, none at all: TLB flushes to it never complete and a task asleep on it never wakes, run 20261201-061639), and
+ * the handler's work (for the timer vector, the next timer interrupt is never programmed, so that CPU's timers and RCU
+ * callbacks stop, run 20261201-111713). So each vector still in service is handed to Linux now, highest first, as the
+ * forwarding host call would have: its handler runs and sends the EOI. No handler of Linux's runs here, so every
+ * vector in service was taken in the foreign world and not forwarded: expected when a recall NMI ended the run inside
+ * the foreign kernel's interrupt path, a bug in a host-call handler otherwise. One that is still in service afterwards
+ * (a handler that sent no EOI) gets a plain EOI.
+ *
+ * Lazy EOI: with Hyper-V's enlightened APIC (HV_X64_APIC_ACCESS_RECOMMENDED), apic->eoi is hv_apic_eoi_write, which
+ * leaves an EOI to the hypervisor when the VP assist page allows it; a vector Linux had already handled might then
+ * read as in service here and see its handler run twice. That is not the case on the WSL hosts measured (hints
+ * 0x9a4e24: that bit is clear, and the kernel never logs "Using enlightened APIC"), where apic->eoi is the plain x2APIC
+ * EOI. Where it would be, the error is on the safe side: Linux's handlers take a spurious call in their stride (an
+ * empty IPI queue, a timer that reads the clock again, a device with nothing to report), while a vector that is not
+ * handed over leaves the CPU deaf or its timer dead.
+ */
+static void bh_world_redeliver(int index)
+{
+	char list[96];
+	int i, n = 0, left = 0, len = 0;
+
+	for (i = APIC_ISR_NR - 1; i >= 0; i--) {
+		u32 isr = apic->read(APIC_ISR + i * 0x10);
+
+		while (isr) {
+			int bit = fls(isr) - 1;
+			unsigned int vector = i * 32 + bit;
+
+			isr &= ~BIT(bit);
+			n++;
+			if (len < (int)sizeof(list) - 8)
+				len += scnprintf(list + len, sizeof(list) - len, " %#x", vector);
+			if (vector >= FIRST_EXTERNAL_VECTOR)
+				bh_reinject_irq(vector);
+		}
+	}
+	if (!n)
+		return;
+	for (i = 0; i < APIC_ISR_NR; i++)
+		left += hweight32(apic->read(APIC_ISR + i * 0x10));
+	for (i = 0; i < left; i++)
+		apic->eoi();
+	bh_logf("cpu %d: vector(s)%s in service when it left the foreign world: handed to Linux's handler%s", index,
+		list, left ? ", and an EOI sent for what its handler left" : "");
+}
+
 long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 		  long (*fn)(int, unsigned long, unsigned long, unsigned long))
 {
@@ -350,6 +403,7 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	w->x_cr0 = w->l_cr0 & ~(u64)(X86_CR0_TS | X86_CR0_EM);
 	r = bh_world_enter(w);
 	/* back for good: bh_world_dispatch has already given the FPU back */
+	bh_world_redeliver(index);
 	preempt_enable();
 	local_irq_enable();
 	bh_entry[index].idt = NULL;	/* the next run on this world starts from the boot IDT again */

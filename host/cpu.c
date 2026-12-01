@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Foreign CPUs: one kernel thread per foreign CPU, bound to a Linux CPU; idle waits, kicks, one-shot timers, yields.
- * (docs/architecture.md, sections 5 and 6)
+ * Foreign CPUs: one kernel thread per foreign CPU, bound to a Linux CPU; idle waits, kicks, one-shot timers, yields,
+ * and the stop. (docs/architecture.md, sections 5 and 6)
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/kthread.h>
 #include <linux/sched.h>
+#include <linux/sched/task.h>
 #include <linux/hrtimer.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/smp.h>
+#include <linux/atomic.h>
+#include <linux/rcupdate.h>
+#include <linux/jiffies.h>
 #include <asm/tsc.h>
+#include <asm/apic.h>
+#include <asm/nmi.h>
 #include "internal.h"
 #include "arch/x86_64/world.h"
 
 struct bh_cpu {
-	struct task_struct *thread;
+	struct task_struct *thread;	/* bh_kick reads it under rcu_read_lock; the stop clears it, then waits for RCU */
 	struct completion done;
 	struct bh_world_start st;
 	bh_hostcall_fn fn;
@@ -29,9 +35,34 @@ struct bh_cpu {
 	long result;
 	call_single_data_t kick_csd;	/* bh_kick's interrupt for a CPU that is running, not idle */
 	atomic_t kick_inflight;		/* kick_csd is queued: it takes one sender at a time */
+	atomic_t nmi_pending;		/* recall NMIs sent to it that nobody has claimed yet */
+	unsigned int nmi_seen;		/* how many of them found it in Linux (bh_cpu_nmi), and where: */
+	unsigned long nmi_ip, nmi_flags;
 };
 
 static struct bh_cpu cpus[BH_MAX_CPUS];
+
+/*
+ * The recall. A foreign CPU that is in the foreign world and has made no host call for this long since
+ * bh_cpu_stop_all asked it to stop is sent an NMI, the only interrupt that reaches a CPU running with interrupts off.
+ * The NMI enters the foreign kernel's NMI handler, whose hosted path forwards it like any other vector (a host call);
+ * the module's handler claims it (bh_cpu_claim_recall_nmi) and ends the run on that CPU, which returns to Linux.
+ *
+ * Only such a CPU: an NMI that arrives during a world switch can kill the CPU or reset the VM (world_asm.S), and a CPU
+ * that still makes host calls does not need one, because every host call after the stop ends its run. Its host-call
+ * count (BHW_CALLS) is taken in the foreign world before any switch, so a count that has not moved for a whole second,
+ * with the CPU in the foreign world, means it is not switching. A CPU stuck in Linux gets none either: there is
+ * nothing for the NMI to do, and it could arrive just as the CPU switches back. 0: never send one, and wait for the
+ * thread as long as it takes (as before).
+ */
+static unsigned int recall_secs = 5;
+module_param(recall_secs, uint, 0644);
+MODULE_PARM_DESC(recall_secs, "seconds a stopping foreign CPU may make no host call before it is recalled with an NMI (0: never)");
+/* Then wait as before: an NMI does nothing to a foreign kernel that is in its own NMI handler, or wedged in a way
+ * that its NMI handler cannot get past (bh_tidt_other, a corrupt stack). */
+#define BH_RECALL_NMIS		3
+#define BH_RECALL_INTERVAL	2	/* seconds without a host call between them */
+static bool nmi_registered;
 
 static u64 tsc_to_ns(u64 cycles)
 {
@@ -46,8 +77,50 @@ static int bh_cpu_thread(void *arg)
 	c->result = bh_world_run(index, c->st.cr3, c->st.rip, c->st.rsp, c->st.rdi, c->st.rsi, c->fn);
 	bh_logf("cpu %d: left the foreign world (%ld)", index, c->result);
 	c->running = 0;
-	complete(&c->done);
+	/* complete_all: done for good until the next start, however many times it is waited for or tested (the stop
+	 * waits, then tests every CPU again, and a wait would otherwise use the completion up) */
+	complete_all(&c->done);
 	return 0;
+}
+
+/*
+ * The tasks are kept (get_task_struct) until here: bh_kick may still hold one under rcu_read_lock. A thread that has
+ * completed its done may still be on its way out through this module's code (bh_cpu_thread's return); kthread_stop
+ * waits until it has exited, so the module cannot be freed under it.
+ */
+static void bh_cpu_put_tasks(struct task_struct **t, int n)
+{
+	if (!n)
+		return;
+	synchronize_rcu();
+	while (n) {
+		kthread_stop(t[--n]);
+		put_task_struct(t[n]);
+	}
+}
+
+/* Take back a CPU's thread that has ended (or is ending): its timer first, which kicks it and calls fire. */
+static struct task_struct *bh_cpu_detach(struct bh_cpu *c)
+{
+	struct task_struct *t = c->thread;
+
+	hrtimer_cancel(&c->timer);
+	WRITE_ONCE(c->fire, NULL);
+	WRITE_ONCE(c->thread, NULL);
+	return t;
+}
+
+/*
+ * Wait (until end, in jiffies) for a kick's interrupt that is still queued to have run: its csd must not be queued
+ * again while it is (a cycle in that CPU's call list), and its function must not outlive the module. If it does not
+ * run, the flag stays set and kicks to that CPU go without an interrupt (it still sees them at its next tick).
+ */
+static void bh_cpu_drain_kick(int i, unsigned long end)
+{
+	while (atomic_read(&cpus[i].kick_inflight) && time_before(jiffies, end))
+		msleep(1);
+	if (atomic_read(&cpus[i].kick_inflight))
+		bh_logf("cpu %d: its kick interrupt is still queued after the stop", i);
 }
 
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn)
@@ -60,19 +133,28 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	c = &cpus[cpu];
 	if (c->running)
 		return -EBUSY;
+	if (c->thread) {		/* a thread of this CPU that ended without a bh_cpu_stop_all */
+		wait_for_completion(&c->done);
+		t = bh_cpu_detach(c);
+		bh_cpu_put_tasks(&t, 1);
+		bh_cpu_drain_kick(cpu, jiffies + HZ);
+	}
 	c->st = *st;
 	c->fn = fn;
 	c->linux_cpu = linux_cpu;
 	c->stop = 0;
 	c->kicked = 0;
-	atomic_set(&c->kick_inflight, 0);
+	atomic_set(&c->nmi_pending, 0);
+	c->nmi_seen = 0;
 	init_completion(&c->done);
 	t = kthread_create(bh_cpu_thread, c, "beringia/%d", cpu);
 	if (IS_ERR(t))
 		return PTR_ERR(t);
 	kthread_bind(t, linux_cpu);
-	c->thread = t;
-	c->running = 1;
+	/* bh_kick may still wake it after it has ended (its timer, a kick from another CPU): keep the task until the stop */
+	get_task_struct(t);
+	WRITE_ONCE(c->thread, t);
+	WRITE_ONCE(c->running, 1);
 	wake_up_process(t);
 	return 0;
 }
@@ -84,23 +166,193 @@ int bh_stop_requested(int cpu)
 }
 EXPORT_SYMBOL(bh_stop_requested);
 
-void bh_cpu_stop_all(void)
+int bh_cpu_claim_recall_nmi(int cpu)
+{
+	return cpu >= 0 && cpu < BH_MAX_CPUS && atomic_dec_if_positive(&cpus[cpu].nmi_pending) >= 0;
+}
+EXPORT_SYMBOL(bh_cpu_claim_recall_nmi);
+
+/*
+ * NMI context, on any CPU, for every NMI Linux takes: claim one that bh_cpu_recall sent to a CPU that turned out to be
+ * in Linux after all (it left the foreign world just then), and keep where it was for the log. Only as many as were
+ * sent, so Linux's own NMIs (a backtrace request) still reach their handlers. Nothing here may take a lock or log:
+ * the NMI may have interrupted either.
+ */
+static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
+{
+	int me = smp_processor_id(), i;
+
+	for (i = 0; i < BH_MAX_CPUS; i++) {
+		struct bh_cpu *c = &cpus[i];
+
+		if (READ_ONCE(c->linux_cpu) != me || atomic_dec_if_positive(&c->nmi_pending) < 0)
+			continue;
+		c->nmi_ip = regs->ip;
+		c->nmi_flags = regs->flags;
+		smp_wmb();
+		WRITE_ONCE(c->nmi_seen, c->nmi_seen + 1);
+		return NMI_HANDLED;
+	}
+	return NMI_DONE;
+}
+
+/*
+ * Send the recall NMI, if the CPU is still where the samples saw it: in the foreign world with the same host-call
+ * count. Checked again right before the NMI, with nothing of this CPU's in between (interrupts off): logging or
+ * anything else in between can take long enough for the CPU to start a host call, and an NMI that lands in its world
+ * switch can kill it (world_asm.S). Returns whether it was sent.
+ */
+static bool bh_cpu_recall(int i, u64 calls)
+{
+	struct bh_cpu *c = &cpus[i];
+	struct bh_world *w = &bh_worlds[i];
+	unsigned long flags;
+	bool sent = false;
+
+	atomic_inc(&c->nmi_pending);
+	smp_mb__after_atomic();		/* the count before the NMI (its handler on that CPU reads it) and the check */
+	local_irq_save(flags);
+	if (READ_ONCE(w->calls) == calls && READ_ONCE(w->in_foreign)) {
+		apic->send_IPI(c->linux_cpu, NMI_VECTOR);
+		sent = true;
+	}
+	local_irq_restore(flags);
+	if (!sent)
+		atomic_dec_if_positive(&c->nmi_pending);	/* never below 0: a Linux NMI may have been claimed meanwhile */
+	return sent;
+}
+
+/* What bh_cpu_nmi saw since the last call (*seen: how many NMIs were reported already). */
+static void bh_cpu_report_nmi(int i, unsigned int *seen)
+{
+	struct bh_cpu *c = &cpus[i];
+	unsigned int n = READ_ONCE(c->nmi_seen);
+
+	if (n == *seen)
+		return;
+	*seen = n;
+	smp_rmb();
+	bh_logf("cpu %d: an NMI found Linux CPU %d in Linux, at %pS with interrupts %s", i, c->linux_cpu,
+		(void *)c->nmi_ip, (c->nmi_flags & X86_EFLAGS_IF) ? "on" : "off");
+}
+
+/* Ask every running CPU that has not been asked yet: also one that another CPU started after the stop began. */
+static void bh_cpu_ask_stop(void)
 {
 	int i;
 
 	for (i = 0; i < BH_MAX_CPUS; i++) {
-		if (!cpus[i].running)
+		if (!READ_ONCE(cpus[i].running) || READ_ONCE(cpus[i].stop))
 			continue;
 		WRITE_ONCE(cpus[i].stop, 1);
 		bh_kick(i);
 	}
-	for (i = 0; i < BH_MAX_CPUS; i++) {
-		if (!cpus[i].thread)
-			continue;
-		while (!wait_for_completion_timeout(&cpus[i].done, 10 * HZ))
-			bh_logf("cpu %d: still in the foreign world, waiting", i);
-		cpus[i].thread = NULL;
+}
+
+/* bh_cpu_stop_all's view of each CPU while it waits (one stop at a time: the modules' exit, the self-test) */
+static struct bh_stop_view {
+	u64 calls;			/* host-call count at the last sample */
+	unsigned int quiet;		/* samples in a row (a second or more apart) in the foreign world without a host call */
+	unsigned int nmis, seen;	/* recall NMIs sent; NMIs bh_cpu_nmi reported */
+	bool back;
+} views[BH_MAX_CPUS];
+
+/* One sample of CPU i, which has not ended yet: recall it if it has been wedged in the foreign world long enough. */
+static void bh_cpu_sample(int i, unsigned long t0, unsigned int waits)
+{
+	struct bh_stop_view *v = &views[i];
+	struct bh_world *w = &bh_worlds[i];
+	unsigned int limit = READ_ONCE(recall_secs);
+	u64 now = READ_ONCE(w->calls);
+	bool foreign = READ_ONCE(w->in_foreign), moved = now != v->calls;
+
+	bh_cpu_report_nmi(i, &v->seen);
+	if (moved || !foreign)
+		v->quiet = 0;	/* making host calls (the next one ends its run), or in one in Linux: no NMI */
+	else
+		v->quiet++;
+	v->calls = now;
+	if (nmi_registered && limit && v->nmis < BH_RECALL_NMIS && v->quiet >= (v->nmis ? BH_RECALL_INTERVAL : limit)) {
+		unsigned int quiet = v->quiet;
+
+		v->quiet = 0;
+		if (bh_cpu_recall(i, now)) {
+			v->nmis++;
+			bh_logf("cpu %d: in the foreign world and no host call for %u s, %u ms after the stop: sent an NMI to Linux CPU %d",
+				i, quiet, jiffies_to_msecs(jiffies - t0), cpus[i].linux_cpu);
+		} else {
+			bh_logf("cpu %d: moved just before its recall NMI: not sent", i);
+		}
+	} else if (waits % 10 == 0) {
+		bh_logf("cpu %d: still not back %u s after the stop (%s), waiting", i, jiffies_to_msecs(jiffies - t0) / 1000,
+			!foreign ? "in Linux, in a host call" : moved ? "in the foreign world, making host calls" :
+			"in the foreign world, making no host calls");
 	}
+}
+
+/* CPU i's thread has ended: once. */
+static void bh_cpu_back(int i, unsigned long t0)
+{
+	struct bh_stop_view *v = &views[i];
+
+	if (v->back)
+		return;
+	v->back = true;
+	if (v->nmis) {
+		bh_cpu_report_nmi(i, &v->seen);
+		bh_logf("cpu %d: back after %u NMI(s), %u ms after the stop", i, v->nmis, jiffies_to_msecs(jiffies - t0));
+	}
+	atomic_set(&cpus[i].nmi_pending, 0);	/* an NMI still on its way is unknown to Linux, which only logs it */
+}
+
+void bh_cpu_stop_all(void)
+{
+	struct task_struct *gone[BH_MAX_CPUS];
+	unsigned long t0 = jiffies, end;
+	unsigned int waits = 0;
+	int i, n = 0;
+
+	memset(views, 0, sizeof(views));
+	for (i = 0; i < BH_MAX_CPUS; i++)
+		views[i].calls = READ_ONCE(bh_worlds[i].calls);
+	/*
+	 * Until no CPU is left (one that is still running may start another, BERINGIA_CALL_CPU_START). Every CPU that
+	 * has not ended is sampled each second, not only the one being waited for: one CPU may be stuck in a host call
+	 * in Linux, which no NMI helps, while another is wedged in the foreign world and needs its recall now.
+	 */
+	for (;;) {
+		int first = -1;
+
+		bh_cpu_ask_stop();
+		for (i = 0; i < BH_MAX_CPUS; i++) {
+			if (!READ_ONCE(cpus[i].thread))
+				continue;
+			if (completion_done(&cpus[i].done))
+				bh_cpu_back(i, t0);
+			else if (first < 0)
+				first = i;
+		}
+		if (first < 0)
+			break;
+		if (wait_for_completion_timeout(&cpus[first].done, HZ))
+			continue;	/* that one ended: look at all of them again, a sample comes a full second later */
+		waits++;
+		for (i = 0; i < BH_MAX_CPUS; i++)
+			if (READ_ONCE(cpus[i].thread) && !completion_done(&cpus[i].done))
+				bh_cpu_sample(i, t0, waits);
+	}
+	/*
+	 * Every CPU is back, so none can start, kick or arm anything now. A timer could still fire (it kicks, and its
+	 * fire function is the foreign-kernel module's, which is unloading), a kick from elsewhere (the loader's dump
+	 * and shutdown parameters) could still hold a thread, and a kick's interrupt could still be queued.
+	 */
+	for (i = 0; i < BH_MAX_CPUS; i++)
+		if (cpus[i].thread)
+			gone[n++] = bh_cpu_detach(&cpus[i]);
+	bh_cpu_put_tasks(gone, n);
+	end = jiffies + HZ;
+	for (i = 0; i < BH_MAX_CPUS; i++)
+		bh_cpu_drain_kick(i, end);
 }
 EXPORT_SYMBOL(bh_cpu_stop_all);
 
@@ -128,20 +380,23 @@ static void bh_kick_ipi(void *info)
 void bh_kick(int cpu)
 {
 	struct bh_cpu *c = &cpus[cpu];
+	struct task_struct *t;
 
 	WRITE_ONCE(c->kicked, 1);
-	if (!c->thread || wake_up_process(c->thread))
-		return;		/* no CPU, or it slept in bh_idle: woken, it returns and looks */
+	rcu_read_lock();		/* the stop clears the thread, then waits for RCU before it lets the task go */
+	t = READ_ONCE(c->thread);
 	/*
-	 * It is running: in the foreign world it would only see its pending word at its next interrupt (the host tick,
-	 * up to 1/HZ away). Interrupt its Linux CPU now. Several CPUs may kick the same one at once, and
-	 * smp_call_function_single_async() lets only one caller use a csd (two would queue it twice and make its CPU's
-	 * call list a cycle): the first sender claims it, and the others rely on that interrupt, which is still to come
-	 * (the flag is cleared on the target, before it returns to the foreign kernel and reads its pending word).
+	 * No CPU, or it slept in bh_idle: woken, it returns and looks. Otherwise it is running: in the foreign world it
+	 * would only see its pending word at its next interrupt (the host tick, up to 1/HZ away). Interrupt its Linux CPU
+	 * now. Several CPUs may kick the same one at once, and smp_call_function_single_async() lets only one caller use
+	 * a csd (two would queue it twice and make its CPU's call list a cycle): the first sender claims it, and the
+	 * others rely on that interrupt, which is still to come (the flag is cleared on the target, before it returns to
+	 * the foreign kernel and reads its pending word).
 	 */
-	if (READ_ONCE(c->running) && c->linux_cpu != raw_smp_processor_id() && !atomic_xchg(&c->kick_inflight, 1) &&
-	    smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
+	if (t && !wake_up_process(t) && READ_ONCE(c->running) && c->linux_cpu != raw_smp_processor_id() &&
+	    !atomic_xchg(&c->kick_inflight, 1) && smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
 		atomic_set(&c->kick_inflight, 0);
+	rcu_read_unlock();
 }
 EXPORT_SYMBOL(bh_kick);
 
@@ -214,7 +469,12 @@ int bh_cpu_init(void)
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		hrtimer_setup(&cpus[i].timer, bh_timer_fn, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
 		INIT_CSD(&cpus[i].kick_csd, bh_kick_ipi, &cpus[i]);
+		cpus[i].linux_cpu = -1;		/* bh_cpu_nmi: no CPU of Linux's until bh_cpu_start */
 	}
+	/* Without it an NMI that finds the CPU in Linux is unknown to Linux, which may panic on one: no recall then. */
+	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, "beringia");
+	if (!nmi_registered)
+		bh_log("could not register an NMI handler: a foreign CPU that does not stop cannot be recalled");
 	return 0;
 }
 
@@ -222,6 +482,9 @@ void bh_cpu_exit(void)
 {
 	int i;
 
+	if (nmi_registered)
+		unregister_nmi_handler(NMI_LOCAL, "beringia");
+	nmi_registered = false;
 	for (i = 0; i < BH_MAX_CPUS; i++)
 		hrtimer_cancel(&cpus[i].timer);
 }

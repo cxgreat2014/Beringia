@@ -11,12 +11,119 @@
 #include <linux/preempt.h>
 #include <linux/sched.h>
 #include <linux/cpumask.h>
+#include <linux/moduleparam.h>
+#include <linux/delay.h>
 #include "loader.h"
 
 #define BH_HC_TRAP 0xfff0	/* the host's initial IDT: an exception before XNU's own IDT was loaded */
+#define LDR_NMI_VECTOR 2
 
 static unsigned long fwd_count, tmr_count;
 static DEFINE_MUTEX(block_io_lock);
+
+/*
+ * Debug only, to reproduce a hosted CPU that does not come back after the halt (docs/current-issues.md); all off (-1)
+ * by default, and read when XNU halts, so they can be set while the run goes. From the halt on, hosted CPU N:
+ *   debug_halt_spin=N   spins in the foreign world with interrupts off instead of ending its run (on XNU's stack and
+ *                       tables, making no host call): only beringia_host.ko's recall by NMI brings it back.
+ *   debug_halt_drop=N   drops the next interrupt it forwards, as host calls did before every forwarded vector went to
+ *                       Linux: the vector stays in service, and the host has to hand it to Linux when the CPU leaves.
+ *   debug_halt_calls=N  keeps making host calls with interrupts off, as XNU spinning on console output would, until
+ *                       the stop: it must leave at its next host call and never be sent an NMI.
+ *   debug_halt_block=N  spends its next host call 15 s asleep in Linux, stop or not, as a slow block flush would: the
+ *                       stop must still recall a CPU wedged in XNU meanwhile, not only the one it is waiting for.
+ * Without the recall (recall_secs=0), debug_halt_spin wedges rmmod and that Linux CPU for good.
+ */
+static int debug_halt_spin = -1;
+module_param(debug_halt_spin, int, 0644);
+MODULE_PARM_DESC(debug_halt_spin, "debug: this hosted CPU spins in XNU with interrupts off after the halt (-1: none)");
+static int debug_halt_drop = -1;
+module_param(debug_halt_drop, int, 0644);
+MODULE_PARM_DESC(debug_halt_drop, "debug: this hosted CPU drops its next forwarded interrupt after the halt (-1: none)");
+static int debug_halt_calls = -1;
+module_param(debug_halt_calls, int, 0644);
+MODULE_PARM_DESC(debug_halt_calls, "debug: this hosted CPU makes host calls in a loop with interrupts off after the halt (-1: none)");
+static int debug_halt_block = -1;
+module_param(debug_halt_block, int, 0644);
+MODULE_PARM_DESC(debug_halt_block, "debug: this hosted CPU sleeps 15 s in its next host call after the halt (-1: none)");
+static int halt_spun, halt_dropped, halt_looped, halt_blocked;	/* each knob acts once per load */
+static unsigned long halt_loop_calls;
+
+/* A host call from a CPU that is still running after XNU halted: the run is over, unless a debug knob says otherwise. */
+static long ldr_after_halt(int cpu, unsigned long nr)
+{
+	if (nr == BH_DEBUG_SPIN_CALL_NR) {	/* the loop debug_halt_calls started */
+		if (!bh_stop_requested(cpu)) {
+			halt_loop_calls++;
+			return 0;
+		}
+		bh_logf("xnu: debug: cpu %d leaves its host-call loop at the stop, after %lu calls", cpu, halt_loop_calls);
+		return BH_ABORT;
+	}
+	if (cpu == READ_ONCE(debug_halt_spin) && !xchg(&halt_spun, 1)) {
+		bh_logf("xnu: debug: cpu %d spins in the foreign world with interrupts off (debug_halt_spin)", cpu);
+		return BH_DEBUG_SPIN;
+	}
+	if (cpu == READ_ONCE(debug_halt_block) && !xchg(&halt_blocked, 1)) {
+		bh_logf("xnu: debug: cpu %d sleeps 15 s in a host call (debug_halt_block)", cpu);
+		preempt_enable();	/* as block I/O does (block_io_enter): ordinary kernel-thread context */
+		local_irq_enable();
+		msleep(15000);
+		local_irq_disable();
+		preempt_disable();
+		bh_logf("xnu: debug: cpu %d wakes from its 15 s host call", cpu);
+		return BH_ABORT;
+	}
+	if (cpu == READ_ONCE(debug_halt_calls) && !xchg(&halt_looped, 1)) {
+		bh_logf("xnu: debug: cpu %d makes host calls in a loop with interrupts off (debug_halt_calls)", cpu);
+		return BH_DEBUG_SPIN_CALLS;
+	}
+	if (cpu == READ_ONCE(debug_halt_drop) && !READ_ONCE(halt_dropped))
+		return BH_DEBUG_SPIN_IRQ;	/* wait in XNU for the next interrupt, which ldr_forward drops */
+	return BH_ABORT;
+}
+
+/*
+ * BERINGIA_CALL_FORWARD_IRQ. The vector is in service in this CPU's local APIC until Linux's handler sends its EOI, so
+ * it goes to Linux even when the host call then ends the run (ADR 0003). Before, a CPU's first host call after XNU's
+ * halt returned BH_ABORT at once: when that call forwarded an IPI vector, its Linux CPU never took another interrupt
+ * (run 20261201-061639: its CPU thread fell asleep in Linux and was never woken, a TLB flush to it never completed,
+ * and the RCU stall that followed reset the VM). Vector 2 is an NMI: the one beringia_host.ko sends to recall a CPU
+ * that did not stop (bh_cpu_claim_recall_nmi) is not Linux's, and ends the run on this CPU.
+ */
+static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
+{
+	int halted = READ_ONCE(ldr.halted);
+
+	if (vec == LDR_NMI_VECTOR && bh_cpu_claim_recall_nmi(cpu)) {
+		bh_logf("xnu: cpu %d recalled by the host's NMI (it was at %s %#lx)", cpu, (where & 1) ? "user" : "kernel",
+			where & ~1UL);
+		return BH_ABORT;
+	}
+	if (halted && cpu == READ_ONCE(debug_halt_drop) && !xchg(&halt_dropped, 1)) {
+		bh_logf("xnu: debug: cpu %d drops vector %lu without forwarding it (debug_halt_drop)", cpu, vec);
+		return BH_ABORT;
+	}
+	fwd_count++;
+	if (fwd_count % 100 == 0 || fwd_count <= 5)
+		bh_logf("xnu: forwarded %lu irqs (vec %lu; cpu %d was at %s %#lx)", fwd_count, vec, cpu,
+			(where & 1) ? "user" : "kernel", where & ~1UL);
+	/*
+	 * Run Linux's handler as if it had interrupted an ordinary preemptible kernel thread (preemption is only off for
+	 * the world switch): a CPU that stays busy in the foreign world then still reports RCU quiescent states from its
+	 * tick (rcu_preempt: preempt count 0 at the tick), instead of stalling RCU, which panics the WSL kernel after 21 s.
+	 * Interrupts stay off, so preempt_enable() cannot schedule here; scheduling waits for bh_yield below.
+	 */
+	preempt_enable();
+	bh_reinject_irq(vec);
+	preempt_disable();
+	if (halted)
+		return ldr_after_halt(cpu, BERINGIA_CALL_FORWARD_IRQ);	/* now that Linux has had its interrupt */
+	/* and give Linux the CPU when it wants it (other tasks bound to it), as any CPU-bound kthread would */
+	if (need_resched())
+		bh_yield();
+	return bh_stop_requested(cpu) ? BH_ABORT : 0;
+}
 
 /* Host calls enter with preemption and interrupts off. Positional file I/O may sleep, so run just that section as
  * ordinary Linux kernel-thread context and restore the world-switch invariant before returning. */
@@ -195,11 +302,19 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	static unsigned long hc_count;
 
-	hc_count++;
-	if (READ_ONCE(ldr.halted))
-		return BH_ABORT;        /* the run ended: unwind every CPU that still calls in */
-	if (hc_count <= 40)
+	if (++hc_count <= 40)
 		bh_logf("xnu: hc %lu nr=%#lx", hc_count, nr);
+	if (nr == BERINGIA_CALL_FORWARD_IRQ)
+		return ldr_forward(cpu, a1, a2);	/* also after the halt: Linux must have its interrupt */
+	if (READ_ONCE(ldr.halted))
+		return ldr_after_halt(cpu, nr);	/* the run ended: unwind every CPU that still calls in */
+	/*
+	 * The host is ending the run (rmmod): every host call ends it on this CPU, so that a CPU that still makes host
+	 * calls is never left running (and recalled with an NMI, which could land in a world switch), and none starts
+	 * another CPU. A panic's message still reaches the log.
+	 */
+	if (bh_stop_requested(cpu) && nr != BERINGIA_CALL_PANIC)
+		return BH_ABORT;
 	switch (nr) {
 	case BERINGIA_CALL_CONSOLE:
 		if (a1 < BERINGIA_MAX_CPUS)
@@ -213,29 +328,10 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	case BERINGIA_CALL_HALT:
 		WRITE_ONCE(ldr.halted, 1);
 		bh_logf("xnu: halt (%lu): the run ended itself", a1);
-		return BH_ABORT;
+		return ldr_after_halt(cpu, nr);
 	case BERINGIA_CALL_MARK:
 		bh_logf("xnu: mark %lu %#lx", a1, a2);
 		return 0;
-	case BERINGIA_CALL_FORWARD_IRQ:
-		fwd_count++;
-		if (fwd_count % 100 == 0 || fwd_count <= 5)
-			bh_logf("xnu: forwarded %lu irqs (vec %lu; cpu %d was at %s %#lx)", fwd_count, a1, cpu,
-				(a2 & 1) ? "user" : "kernel", a2 & ~1UL);
-		/*
-		 * Run Linux's handler as if it had interrupted an ordinary preemptible kernel thread (preemption is only
-		 * off for the world switch): a CPU that stays busy in the foreign world then still reports RCU quiescent
-		 * states from its tick (rcu_preempt: preempt count 0 at the tick), instead of stalling RCU, which panics
-		 * the WSL kernel after 21 s. Interrupts stay off, so preempt_enable() cannot schedule here; scheduling
-		 * waits for bh_yield below.
-		 */
-		preempt_enable();
-		bh_reinject_irq(a1);
-		preempt_disable();
-		/* and give Linux the CPU when it wants it (other tasks bound to it), as any CPU-bound kthread would */
-		if (need_resched())
-			bh_yield();
-		return bh_stop_requested(cpu) ? BH_ABORT : 0;
 	case BERINGIA_CALL_SET_TIMER:
 		tmr_count++;
 		if (tmr_count <= 5 || tmr_count % 100 == 0)

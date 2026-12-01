@@ -68,6 +68,7 @@
 #define BHW_START_RSI       472
 #define BHW_L_CR4           480     /* Linux's CR4 at the last entry; to_linux puts it back unconditionally */
 #define BHW_X_CR4           488     /* the foreign world's CR4 at the last exit (for the safety net) */
+#define BHW_CALLS           496     /* host calls entered, counted in the foreign world before any switch */
 #define BHW_BOOT_GDT        512     /* 16 descriptors: the initial foreign GDT (XNU layout) */
 #define BHW_BOOT_TSS        640     /* 128 bytes: its TSS */
 #define BHW_XSAVE           4096    /* 8 KiB, 64-byte aligned: the foreign FPU/XSAVE state */
@@ -86,6 +87,10 @@
 #define BHW_L_KDS           0x18    /* Linux __KERNEL_DS */
 
 #define BH_ABORT_VALUE      (-4096)  /* BH_ABORT in host.h */
+#define BH_SPIN_VALUE       (-4097)  /* BH_DEBUG_SPIN */
+#define BH_SPIN_IRQ_VALUE   (-4098)  /* BH_DEBUG_SPIN_IRQ */
+#define BH_SPIN_CALLS_VALUE (-4099)  /* BH_DEBUG_SPIN_CALLS */
+#define BH_SPIN_CALL_NR     0xfff1   /* BH_DEBUG_SPIN_CALL_NR */
 
 #ifndef __ASSEMBLER__
 #include <linux/types.h>
@@ -102,7 +107,8 @@ struct bh_world {
 	u64 fn, abort_rsp, tstack_top, result, in_foreign, nr, a1, a2;
 	u64 start_rip, start_rsp, start_rdi, start_rsi;
 	u64 l_cr4, x_cr4;
-	u64 pad1[2];
+	u64 calls;
+	u64 pad1;
 	u64 boot_gdt[16];
 	u8 boot_tss[128];
 	u8 pad0[BHW_XSAVE - 768];
@@ -119,6 +125,7 @@ static_assert(offsetof(struct bh_world, a2) == BHW_A2);
 static_assert(offsetof(struct bh_world, start_rsi) == BHW_START_RSI);
 static_assert(offsetof(struct bh_world, l_cr4) == BHW_L_CR4);
 static_assert(offsetof(struct bh_world, x_cr4) == BHW_X_CR4);
+static_assert(offsetof(struct bh_world, calls) == BHW_CALLS);
 static_assert(offsetof(struct bh_world, boot_gdt) == BHW_BOOT_GDT);
 static_assert(offsetof(struct bh_world, boot_tss) == BHW_BOOT_TSS);
 static_assert(offsetof(struct bh_world, xsave) == BHW_XSAVE);
