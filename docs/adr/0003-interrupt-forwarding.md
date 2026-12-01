@@ -27,3 +27,7 @@ the host marked pending for it (timer deadline, IPIs) in that same interrupt con
 - XNU never programs the LAPIC; its timer and IPIs are host services.
 - The forwarded handler runs on the CPU thread's Linux stack, with Linux's CR3 and GS. From Linux's point of view it
   is an ordinary interrupt from kernel mode, with preemption disabled.
+- A forwarding host call must hand the vector to Linux even when it ends the run: run `20261201-061639` dropped one
+  after XNU's halt, and that Linux CPU never took another interrupt. When a CPU leaves the foreign world, the host
+  hands any vector still in service to Linux (its handler runs and sends the EOI) and logs it: a bare EOI is not
+  enough, because a dropped timer interrupt also leaves the CPU's next timer interrupt unprogrammed.

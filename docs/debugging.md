@@ -56,6 +56,73 @@ reads `halted`. If that does not happen in `BERINGIA_SHUTDOWN_WAIT` seconds (def
 `escalate`, and the kernel runs the BSD shutdown itself (`reboot_kernel`, `BERINGIA_ESTOP_WAIT`, default 30), before
 it unloads the modules anyway. `BERINGIA_SHUTDOWN=0` unloads at once, for a run that is known to be wedged.
 
+### Stopping a run
+
+Unloading `beringia_xnu.ko` asks every hosted CPU that still runs to stop, also one that another CPU starts while the
+stop goes on: every host call it makes from then on ends its run, and its thread logs `cpu N: left the foreign world
+(-4096)`. A forwarded interrupt is handed to Linux first, also after XNU's halt, because the vector stays in service
+in the local APIC until Linux's handler sends the EOI. When a CPU leaves the foreign world the host checks for that
+too, and hands any vector still in service to Linux's handler, as forwarding would have, logging `cpu N: vector(s)
+0x.. in service when it left the foreign world: handed to Linux's handler`. That is expected after a recall (below)
+or the debug knob `debug_halt_drop`, and a bug otherwise. Run `20261201-061639` most likely lost an IPI vector that
+way (the cause is inferred, the natural failure not reproduced), and that Linux CPU never took another interrupt. A
+bare EOI is not enough: in run `20261201-111713` a lost timer interrupt left that CPU's next timer interrupt
+unprogrammed, its RCU callbacks never ran, and `rmmod beringia_host` hung in `rcu_barrier`.
+
+A CPU that is in the foreign world and has made no host call for `recall_secs` seconds after the stop
+(`beringia_host.ko`, default 5, writable; 0 turns the recall off) is wedged there with interrupts off. The host sends
+its Linux CPU an NMI, up to three, two seconds apart, then waits as before (a line every 10 s). In the foreign world
+the NMI enters XNU's own NMI handler, whose hosted path forwards it as vector 2 like any other interrupt; the loader
+claims the host's NMI (`bh_cpu_claim_recall_nmi`) and ends the run on that CPU instead of handing it to Linux:
+
+```
+beringia: xnu: debug: cpu 3 makes host calls in a loop with interrupts off (debug_halt_calls)
+beringia: xnu: debug: cpu 1 spins in the foreign world with interrupts off (debug_halt_spin)
+beringia: xnu: debug: cpu 3 leaves its host-call loop at the stop, after 24524 calls
+beringia: cpu 3: left the foreign world (-4096)
+beringia: cpu 1: in the foreign world and no host call for 5 s, 5100 ms after the stop: sending an NMI to Linux CPU 2
+beringia: xnu: cpu 1 recalled by the host's NMI (it was at kernel 0xffffffffc062514e)
+beringia: cpu 1: left the foreign world (-4096)
+beringia: cpu 1: back after 1 NMI(s), 5100 ms after the stop
+```
+
+(run `20261201-134702`, with the debug knobs below; the address is the host's spin stub. CPU 3, which kept making
+host calls, left at its first one after the stop and was sent no NMI.)
+
+What the recall cannot do:
+
+- It only reaches a CPU that makes no host calls. An NMI that arrives during a world switch can kill the CPU or reset
+  the VM (`world_asm.S`), so a CPU whose host-call count still moves, or that is in Linux, is never sent one; such a
+  CPU leaves at its next host call anyway.
+- It does nothing for a CPU that XNU's NMI handler cannot get past: XNU already in its NMI handler (NMIs blocked), a
+  CPU lost in the world switch's `bh_tidt_other`, a corrupt XNU stack or per-CPU area. The stop then waits as before.
+- An NMI that finds the CPU in Linux after all (it just left the foreign world) is claimed by the host's NMI handler
+  and logged with where it was (`cpu N: an NMI found Linux CPU M in Linux, at SYMBOL with interrupts on|off`).
+
+Four debug knobs of `beringia_xnu.ko` reproduce the failures (all `-1`, off, by default; read at the halt, so they
+can be written while the run goes). From the halt on, hosted CPU N:
+
+- `debug_halt_spin=N` spins in the foreign world with interrupts off (on XNU's stack and tables, a host stub that
+  never returns to XNU), which only the recall brings back;
+- `debug_halt_drop=N` drops the next interrupt it forwards, as host calls did before the fix, which the host's
+  re-delivery repairs;
+- `debug_halt_calls=N` keeps making host calls with interrupts off, as XNU spinning on console output would; it must
+  leave at its first host call after the stop and get no NMI.
+- `debug_halt_block=N` spends its next host call 15 s asleep in Linux, stop or not, as a slow block flush would; a
+  CPU wedged in XNU meanwhile must still be recalled after 5 s (the stop samples every CPU each second, not only the
+  one it waits for).
+
+For example, with a run going:
+
+```sh
+echo 1 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_spin
+echo 2 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_drop
+echo 3 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_calls
+sudo scripts/run/stop.sh
+```
+
+Without the recall (`recall_secs=0`) `debug_halt_spin` wedges rmmod and that Linux CPU for good.
+
 `LINUX_KDIR` is the WSL2 kernel tree you built (`scripts/host/wsl-kernel.sh`). Paths are in `local.env` (git-ignored;
 absolute paths so they also work under sudo/root).
 
@@ -264,6 +331,8 @@ side flushes the cache lines it reads, so a screenshot shows what is in memory.
 | Parameter | Effect |
 |---|---|
 | `beringia_host.ko statecheck=1` | (default) the state safety net: Linux's unswitched CPU state is compared after every foreign-world exit, reported and restored. |
+| `beringia_host.ko recall_secs=5` | (default; writable) seconds a stopping hosted CPU may stay in the foreign world without a host call before it is recalled with an NMI; 0: never ([Stopping a run](#stopping-a-run)). |
+| `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
 | `beringia_xnu.ko dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
 | `beringia_xnu.ko fb=WxH` | the boot framebuffer (default 1280x800, `""` none), `/dev/beringia-fb`. |
@@ -287,6 +356,10 @@ wsl.exe --shutdown --force     # plain --shutdown can block forever on a stuck i
 
 There is also `scripts/run/wsl-recover.sh`. During an armed run the watchdog does this for you, after saving the
 evidence (below). Afterwards, read the run directory (the console log first), then boot again.
+
+Do not try to free a stuck `rmmod` by taking a Linux CPU offline (`/sys/devices/system/cpu/cpuN/online`): with that
+CPU's timer dead (a lost timer interrupt, run `20261201-111713`), the offline itself hung and WSL stopped answering
+until the watchdog ended the VM.
 
 ## The watchdog
 

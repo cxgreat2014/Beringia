@@ -143,7 +143,13 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
 - **IPIs between XNU CPUs**: the sender sets the target's pending word and asks the host to kick the target's Linux
   CPU (wake its idle wait or send a reschedule IPI, which is forwarded and followed by XNU's `cpu_signal_handler`).
 - **NMI / #MC** are meant to be forwarded to Linux (XNU's own NMI-based facilities, panic NMIs, are then
-  unavailable). **Not implemented yet**: in the foreign world they currently enter XNU's own handlers.
+  unavailable). An NMI in the foreign world enters XNU's NMI handler, whose hosted `interrupt()` path forwards it as
+  vector 2 like any other vector; the host uses that to recall a CPU that does not stop (section 6). A #MC still
+  enters XNU's own handler.
+- **Every forwarded vector reaches Linux**, also when the host call then ends the run: until Linux's handler sends
+  the EOI, the vector stays in service and that Linux CPU takes no interrupt of its priority class or below, and
+  what the handler would have done is not done (the timer's handler programs the next timer interrupt). When a CPU
+  leaves the foreign world for good, the host hands anything still in service to Linux's handler and logs it.
 - **State XNU must leave alone.** CR4, CR8, DR7, IA32_PAT, EFER, IA32_APIC_BASE, DEBUGCTL, MTRRs, MISC_ENABLE and
   the PMU are not switched. XNU's code paths that program them (LAPIC init, PAT/MTRR, MCA, CPU errata workarounds,
   monotonic) are disabled when hosted, and the host checks after every foreign-world exit that they are
@@ -172,8 +178,14 @@ records the CPU counts registration built up (libmalloc sizes its per-CPU magazi
   CPU-bound kernel thread. A CPU must not stay in the foreign world with interrupts off for long: the WSL kernel panics
   on an RCU stall or soft lockup. CPUs parked by another CPU's panic (`mp_kdp_wait`) therefore call the host while they
   wait, and every host call ends the CPU once the run is over.
-- **Not done.** NMIs are not forwarded, so a CPU stuck with interrupts off cannot be stopped or sampled; the thread
-  dump refuses to run with more than one CPU (see [current-issues.md](current-issues.md)).
+- **The stop.** `bh_cpu_stop_all` asks every CPU to stop and kicks it, also one started meanwhile; every host call
+  after that ends the CPU's run. One that stays in the foreign world without a host call for `recall_secs` (default
+  5 s; its host-call count is taken in the foreign world before any switch) is sent an NMI, up to three. XNU
+  forwards it (above), and the loader, claiming the host's NMI (`bh_cpu_claim_recall_nmi`), ends the run on that CPU.
+  No NMI goes to a CPU that still makes host calls or is in Linux: one that lands in a world switch can kill the CPU
+  or reset the VM. If that fails too, the stop waits as before.
+- **Not done.** A CPU stuck with interrupts off while the run goes on cannot be sampled (the NMI is only sent at the
+  stop); the thread dump refuses to run with more than one CPU (see [current-issues.md](current-issues.md)).
 
 ## 7. Platform and devices
 
