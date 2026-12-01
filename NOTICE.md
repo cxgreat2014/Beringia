@@ -24,6 +24,7 @@ copyright notice. `gpu/cpu-metal/src/` (the CPU Metal plugin, GPL-2.0-or-later, 
 adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `gpu/cpu-metal/patches/` and parts of
 `gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`; `kexts/BeringiaNet` (BSD-2-Clause-Patent) from its Ethernet driver,
 and `tools/disk/gui-user.py` and parts of `tools/disk/hosted-settings.py` (GPL-2.0-only) from its tools and disk script.
+`gpu/dxg/test/t2/*.ll` are its `gpu/xnu-m2v-remote/t2.metal` (GPL-2.0-or-later) written as AIR.
 
 ## Apple software
 
