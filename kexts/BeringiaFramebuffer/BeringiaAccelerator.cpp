@@ -11,8 +11,13 @@
  *     finds the IOFramebuffer client and creates one IOAccelDisplayPipe.
  *   - the pipe's submitTransaction() copies plane 0's IOSurface into the boot
  *     framebuffer memory supplied by setScanoutMemory().
+ *   - the pipe takes the framebuffer's 60 Hz vertical blank (BeringiaFramebuffer's
+ *     timer) through the base's own handler, and a live transaction completes at the
+ *     first VBL after it went live, or a frame's time later if no VBL comes: presents
+ *     are meant to be paced at 60 Hz and never pile up (built, not exercised yet).
  */
 #include "BeringiaAccelerator.h"
+#include <kern/clock.h>
 #include <libkern/libkern.h>
 
 /* The abstract IOAF2 classes are turned into concrete Beringia objects by the
@@ -52,6 +57,14 @@ BeringiaDisplayPipe::init(IOGraphicsAccelerator2 *accelerator,
 	fScanoutMap = nullptr;
 	fLoggedPresent = false;
 	fLoggedFailure = false;
+	/* retained: the framebuffer's timer calls this pipe until free() unregisters, through this pointer */
+	if (framebuffer) {
+		framebuffer->retain();
+	}
+	fFramebuffer = framebuffer;
+	fVBLCount = 0;
+	fLiveTxn = nullptr;
+	nanoseconds_to_absolutetime(1000000000ULL / 60, &fFrameTime);
 
 	/* the base allocates the scanout resource through the accelerator's
 	 * createResource(shared=0, type=0x40), registers the framebuffer notification
@@ -61,6 +74,54 @@ BeringiaDisplayPipe::init(IOGraphicsAccelerator2 *accelerator,
 		return false;
 	}
 	return true;
+}
+
+/*
+ * The framebuffer's VBL (on its work loop, under the graphics gate): count it for isTransactionComplete, then the
+ * base's handler. signalVBLInterrupt (IOAF2 0x4aa58) only stamps the time and calls interruptOccurred on the pipe's
+ * transaction and VBL event sources (+0xd0, +0xc8): it never takes the pipe's gate, so the graphics gate held here is
+ * never ordered before the pipe's.
+ */
+void
+BeringiaDisplayPipe::vblInterrupt(OSObject *target, void *ref)
+{
+	BeringiaDisplayPipe *pipe = (BeringiaDisplayPipe *)target;
+
+	OSIncrementAtomic64(&pipe->fVBLCount);
+	pipe->signalVBLInterrupt(ref);
+}
+
+bool
+BeringiaDisplayPipe::isTransactionComplete(IOAccelDisplayPipeTransaction2 *txn)
+{
+	/* the base's live transaction (+0x248) and a transaction's sequence number (+0x54), as the base's own
+	 * isTransactionComplete (IOAF2 0x4defe) reads them; callers hold the pipe's gate */
+	IOAccelDisplayPipeTransaction2 *live = *(IOAccelDisplayPipeTransaction2 * volatile *)((UInt8 *)this + 0x248);
+	UInt64 now = mach_absolute_time();
+	UInt32 id;
+
+	if (IOAccelDisplayPipe::isTransactionComplete(txn)) {
+		return true;            /* older than the live one */
+	}
+	if (!txn || txn != live) {
+		return false;
+	}
+	if (!*(void * volatile *)((UInt8 *)this + 0xd8)) {
+		return true;            /* no VBL to wait for (beringia_vbl=0): complete at once, never pile up */
+	}
+	id = *(volatile UInt32 *)((UInt8 *)txn + 0x54);
+	if (txn != fLiveTxn || id != fLiveID) {
+		/* it just went live (event_interrupt_gated asks at once): on screen from the next VBL */
+		fLiveTxn = txn;
+		fLiveID = id;
+		fLiveVBL = fVBLCount;
+		fLiveSince = now;
+		return false;
+	}
+	/* a counted VBL, or a frame's time: VBLs reach the pipe only while its VBL is enabled, so a path that waits for
+	 * the live transaction without enabling it (a drain, the queue-slot wait) still sees it complete on its next
+	 * query (the base's transaction timeout timer asks too) */
+	return fVBLCount != fLiveVBL || now - fLiveSince >= fFrameTime;
 }
 
 /* Copy the presented IOSurface rows into the framebuffer's memory.  This is the
@@ -184,28 +245,51 @@ BeringiaDisplayPipe::submitTransaction(IOAccelDisplayPipeTransaction2 *txn)
 void
 BeringiaDisplayPipe::displayModeDidChange(void)
 {
+	void **vblRef = (void **)((UInt8 *)this + 0xd8);
+	IOReturn r = *vblRef ? kIOReturnSuccess : kIOReturnNotAttached;
+
 	/* IOAccelDisplayPipe's own implementation (IOAF2 0x4a8b4) registers the VBL
 	 * interrupt and then calls init_framebuffer_resource(), which asks the display
 	 * machine for a framebuffer resource and treats the answer as an
 	 * IOAccelMemoryMap (it calls slot +0x138 on it).  The boot framebuffer has no
 	 * GPU memory map, so that path cannot succeed for this device.  This override
-	 * only sets the per-pipe active byte at +0x298 (the field the base sets, KDK
-	 * 25A349), which transaction_end checks; the pixels are copied to the scanout
-	 * memory by submitTransaction().  It is a bring-up stand-in, not equivalent to
-	 * the base.  Known consequences, to fix with the CPU Metal plugin work, before presents
-	 * are relied on: (1) the base's VBL interrupt is never registered, and queued
-	 * transactions are retired from the VBL path, so once four are queued the next
-	 * present waits with no timeout; (2) the base sees the pipe active on the next
-	 * mode change and tears down a framebuffer resource that was never set up, which
-	 * drives that resource's prepare count (+0x28) negative (null checks keep it
-	 * from faulting today). */
+	 * does the first part as the base does: it registers the base's VBL handler
+	 * (through vblInterrupt) with the framebuffer, keeps the reference at +0xd8 where
+	 * the base's enableVBLInterrupt/disableVBLInterrupt find it, and leaves it
+	 * disabled until a transaction arms it. Then it sets the per-pipe active byte at
+	 * +0x298 (the field the base sets, KDK 25A349), which transaction_end checks;
+	 * the pixels are copied to the scanout memory by submitTransaction().  Still a
+	 * bring-up stand-in for the second part: the base sees the pipe active on the
+	 * next mode change and tears down a framebuffer resource that was never set up,
+	 * which drives that resource's prepare count (+0x28) negative (null checks keep
+	 * it from faulting today).  Before the VBL (2026-12-01) queued transactions were
+	 * never retired, so once four were queued the next present waited forever. */
+	if (fFramebuffer && !*vblRef) {
+		r = fFramebuffer->registerForInterruptType(kIOFBVBLInterruptType, &BeringiaDisplayPipe::vblInterrupt,
+		    this, NULL, vblRef);
+		if (r == kIOReturnSuccess && *vblRef) {
+			fFramebuffer->setInterruptState(*vblRef, kDisabledInterruptState);
+		} else {
+			*vblRef = NULL;
+		}
+	}
 	*(volatile UInt8 *)((UInt8 *)this + 0x298) = 1;
-	IOLog("BeringiaDisplayPipe: display mode changed; pipe active\n");
+	IOLog("BeringiaDisplayPipe: display mode changed; pipe active, VBL %s (%#x)\n",
+	    *vblRef ? "registered" : "not registered: transactions complete at once", r);
 }
 
 void
 BeringiaDisplayPipe::free(void)
 {
+	void **vblRef = (void **)((UInt8 *)this + 0xd8);
+
+	/* the framebuffer's timer must not call a freed pipe; once unregisterInterrupt returns it will not (this runs
+	 * without the pipe's gate; unregisterInterrupt takes the graphics gate to wait for a running tick) */
+	if (fFramebuffer && *vblRef) {
+		fFramebuffer->unregisterInterrupt(*vblRef);
+		*vblRef = NULL;
+	}
+	OSSafeReleaseNULL(fFramebuffer);
 	OSSafeReleaseNULL(fScanoutMap);
 	OSSafeReleaseNULL(fScanoutMemory);
 	IOAccelDisplayPipe::free();

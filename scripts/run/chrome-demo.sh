@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Boot the hosted macOS with Google Chrome open, and leave it running for the WSLg viewer. Run as root:
 #
-#   scripts/run/chrome-demo.sh [URL]          default URL: the offline test page (tools/macos/beringia.html)
+#   scripts/run/chrome-demo.sh [URL] [EXPERIMENT-OPTIONS...]
+#
+# The default URL is the offline test page (tools/macos/beringia.html). The options (the first starts with -) go to
+# experiment.sh as they are, e.g. --do "250:tools/perf/chrome-set.sh before" (measurements while the run goes).
 #
 # Before: scripts/apps/fetch-chrome.sh ($BERINGIA_WORK/apps/Google Chrome.app), the CPU Metal bundle
 # (gpu/cpu-metal/scripts/build-bundle.sh), tools/macos/build.sh (cgprobe), and the host modules built as the tree's
@@ -14,6 +17,9 @@
 # BERINGIA_NCPUS           hosted CPUs (default 4)
 # BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
 # BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
+# BERINGIA_CHROME_SHOTS    screenshot times, in seconds after the modules load (default 120,240,360,480)
+# BERINGIA_CHROME_EXTRA_PATCH  more image-patch commands, run before the account is made; each takes the mount point
+#                          from "$MNT" (e.g. a probe: python3 -I tools/disk/probe-daemon.py LABEL PROGRAM "$MNT")
 # BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
 #                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
 #                          /run/beringia/dnsmasq.leases. Keep the key outside the repository.
@@ -24,7 +30,12 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
 
-url=${1:-file:///Users/Shared/beringia.html}
+url=file:///Users/Shared/beringia.html
+# an experiment option in first place (it starts with -) keeps the default URL
+case ${1:-} in
+'' | -*) ;;
+*) url=$1; shift ;;
+esac
 app=$BERINGIA_WORK/apps/Google\ Chrome.app
 bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
 cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
@@ -33,7 +44,7 @@ cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
 [ -x "$cgprobe" ] || die "no $cgprobe (tools/macos/build.sh)"
 [ -z "${BERINGIA_SSH_KEY:-}" ] || [ -f "$BERINGIA_SSH_KEY.pub" ] || die "no $BERINGIA_SSH_KEY.pub (BERINGIA_SSH_KEY)"
 # experiment.sh runs the image patch from the repository root: a relative path must not depend on the caller's directory
-[ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath "$BERINGIA_SSH_KEY")
+[ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath -s "$BERINGIA_SSH_KEY")   # -s: the .pub sits next to the name given
 
 export BERINGIA_GOLDEN=${BERINGIA_CHROME_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
@@ -54,13 +65,15 @@ patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp to
 patch+=" $(q "Google Chrome") $flags $(q "$url") \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
 patch+=" --interval 60 \"\$MNT\""
+[ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
 patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
 # after gui-user.py: the key goes into the account's home
 patch+=" && python3 -I tools/disk/remote-login.py${BERINGIA_SSH_KEY:+ --key $(q "$BERINGIA_SSH_KEY.pub")}"
 
 log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
-"$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots 120,240,360,480 \
-	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running
+"$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots "${BERINGIA_CHROME_SHOTS:-120,240,360,480}" \
+	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running \
+	"$@"
 log "running. Watch and use it on WSLg (as root):"
 echo "  env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py"
 echo "End it: scripts/run/stop.sh && tools/net/beringia-net.sh down"

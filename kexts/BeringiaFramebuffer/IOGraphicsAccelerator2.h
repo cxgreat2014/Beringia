@@ -271,6 +271,13 @@ public:
 	/* 0x980 */ virtual void framebuffer_did_power_on(void);
 	/* 0x988 */ virtual void framebuffer_terminated(void);
 	bool isActive(void) const;
+	/* The base's VBL handler (exported, non-virtual): the base displayModeDidChange (IOAF2 0x4a8b4) registers it
+	 * with the framebuffer as registerForInterruptType('vbl ', handler, target = the pipe, ref = NULL, &+0xd8) and
+	 * then disables it (setInterruptState(+0xd8, 0)); enableVBLInterrupt/disableVBLInterrupt (0x4d6ea/0x4d728)
+	 * switch it through the framebuffer at +0x98 with that ref. It stamps the VBL time (+0x268), raises the
+	 * transaction interrupt when one is armed (+0x281; transaction_interrupt_gated retires the live transaction
+	 * once isTransactionComplete says so) and wakes the VBL waiters (+0x2a0). */
+	void signalVBLInterrupt(void *ref);
 private:
 	/* Beringia: opaque tail padding to the real 0x318-byte IOAccelDisplayPipe
 	 * instance (MetaClass ctor immediate); subclasses place ivars after it. */

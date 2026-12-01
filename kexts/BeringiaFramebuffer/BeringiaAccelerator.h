@@ -64,11 +64,21 @@ class BeringiaDisplayPipe : public IOAccelDisplayPipe
 
 	IODeviceMemory *fScanoutMemory;   /* retained; the framebuffer's VRAM range */
 	IOMemoryMap *fScanoutMap;         /* lazily mapped kernel view of it */
+	IOFramebuffer *fFramebuffer;      /* retained; the VBL is registered with it */
 	UInt32 fWidth, fHeight, fStride;
 	bool fLoggedPresent;
 	bool fLoggedFailure;
+	/* VBLs seen (the framebuffer's 60 Hz timer through vblInterrupt), the live transaction as first seen (its VBL
+	 * count and absolute time), and a frame's absolute time */
+	volatile SInt64 fVBLCount;
+	IOAccelDisplayPipeTransaction2 *fLiveTxn;
+	UInt32 fLiveID;
+	SInt64 fLiveVBL;
+	UInt64 fLiveSince;
+	UInt64 fFrameTime;
 
 	IOReturn presentSurface(IOSurface *surface);
+	static void vblInterrupt(OSObject *target, void *ref);
 
 public:
 	void setScanoutMemory(IODeviceMemory *memory, UInt32 width, UInt32 height, UInt32 stride);
@@ -85,8 +95,14 @@ public:
 	 * made the base dispatch into IOAccelResource2::init with mismatched
 	 * arguments (run 20261128-140400, CR2=0xffffff9a5b6fc69c).  The display pipe
 	 * only needs to be marked active so transaction_end accepts presents; the
-	 * pixels are copied by submitTransaction(), not by a GPU mapping. */
+	 * pixels are copied by submitTransaction(), not by a GPU mapping. It also registers the base's VBL handler
+	 * with the framebuffer, as the base does, so that transactions retire. */
 	virtual void displayModeDidChange(void) APPLE_KEXT_OVERRIDE;
+	/* vtable slot 0x8b0.  The base answers "complete" only for a transaction older than the live one (+0x248), so
+	 * the live one never completes by itself: hardware pipes override this with their flip status. submitTransaction
+	 * copies the pixels at once, so the live transaction is complete at the first VBL after it went live, or once a
+	 * frame's time has passed (whether or not the VBL is enabled). */
+	virtual bool isTransactionComplete(IOAccelDisplayPipeTransaction2 *txn) APPLE_KEXT_OVERRIDE;
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
 };
 
