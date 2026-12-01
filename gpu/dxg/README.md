@@ -6,7 +6,9 @@ plan is to run that Vulkan on the Windows host's GPU instead: WSL2 gives Linux D
 paravirtualized GPU of `dxgkrnl`, with Microsoft's `libd3d12.so`/`libdxcore.so` and the GPU vendor's user-mode driver
 in `/usr/lib/wsl`), and Mesa's **dozen** (dzn, `-Dvulkan-drivers=microsoft-experimental`) is a Vulkan driver over
 D3D12. In later stages the macOS side sends metal2vulkan's calls to a Linux process that makes them on dzn. This stage
-answers whether dzn builds reproducibly here and how metal2vulkan's own tests fare on it. Everything below was
+answers whether dzn builds reproducibly here and how metal2vulkan's own tests fare on it, and makes the first such
+calls from inside the hosted macOS, over TCP from an unsandboxed process ([the macOS half](#the-macos-half-verified)).
+Everything below was
 measured on 2026-12-01 in the WSL distribution Ubuntu-24.04 (kernel 6.18.58.1-microsoft-standard-WSL2, 20 CPUs) on an
 NVIDIA GeForce RTX 3060 Ti (driver 610.88, `nvidia-smi`), while a hosted macOS run used the same machine.
 
@@ -230,6 +232,106 @@ written as AIR by hand, put in a metallib by `gpu/dxg/test/mkmetallib` with meta
 t2's 1000 frames of 100 draws into a 256x256 target, not waited for: 0.758 ms a frame on dzn and 3.502 ms on
 lavapipe in-process, 0.748 and 3.498 ms through the server (9.3 MB sent for the 1000 frames). dzn reports at most
 1024x1024x64 threads per threadgroup (D3D12's z limit) where lavapipe reports 1024 in each.
+
+## The macOS half (verified)
+
+    gpu/dxg/scripts/build-remote-client.sh   # -> $BERINGIA_WORK/gpu/dzn/remote-client/
+    sudo gpu/dxg/scripts/remote-run.sh       # one run: xm2v-server on dzn, metaltest in macOS on both devices
+    gpu/dxg/scripts/remote-server.sh         # the server alone, on 192.168.77.1:17001 (it waits for the run's network)
+
+`build-remote-client.sh` builds xnulinux's stand-in `libxnu_m2v.dylib` for x86_64 macOS: `switch.c`, `client.c` and
+`gen.py`'s output, copied out of the checkout `xnulinux.sh` pins (GPL-2.0-or-later; nothing of it is committed here).
+It uses the flags of xnulinux's `into-bundle.sh` (`-DXR_SWITCH`, IOKit, CoreFoundation) and `gpu/cpu-metal`'s
+`darwin-cc`, which sets the install name `@rpath/libxnu_m2v.dylib` and signs ad hoc at link time: 130 KB, in 1.7 s
+with nothing to fetch. `gen.py` reads Beringia's `xnu_m2v.h`, the header the bundle's bridge and the Linux server are
+built from. The library exports the 145 functions (and five counters of the client), and the script checks with
+`llvm-nm` that the 142 the plugin imports are among them. Its output, in `$BERINGIA_WORK/gpu/dzn/remote-client/`, is
+the library, `XnuCpuMetal.bundle` and `macos/metaltest`. The bundle is a copy of `build-bundle.sh`'s: the real bridge
+is renamed `libxnu_m2v_local.dylib` (its install name and signature unchanged) and the switch takes its place. It is
+installed with `--image-patch`, as the CPU bundle is.
+
+A process chooses at its first call (`switch.c`):
+
+- With `XM2V_REMOTE=host:port` in its environment, every call goes to xm2v-server over TCP. That is what stage 0 uses.
+- Otherwise, with `xm2v-remote=` (any value but 0) in `kern.bootargs`, it chooses the remote device too. On macOS,
+  though, `client.c` then looks for the user client of xnulinux's `XnuCpuMetalAccelerator` or `XnuDrm` service, which
+  Beringia does not have (stage 1 gives `BeringiaMetalAccelerator` a user client and `client.c` a ring). It reads
+  `/etc/xnu-m2v-remote` only off macOS. So on Beringia the boot-arg leaves every process without a Metal device: do
+  not set it before stage 1.
+- Otherwise it gets the real bridge beside it (`dlopen` by path, then a `dlsym` per function): the CPU device, as
+  before. The remote device is therefore not the default (checked below).
+
+`remote-run.sh` (as root) boots the desktop configuration as `chrome-demo.sh` does: the image with the OS cryptex, 4
+CPUs, `beringia_metal=1 amfi_get_out_of_my_way=1`, and the remote-capable bundle. Before the boot it starts
+`remote-server.sh` as the tree's owner: `xm2v-server` on dzn, listening on the Linux end of `beringia0` once
+`beringia-net.sh up` has put 192.168.77.1 there (`XM2V_STATS=1`, each line time-stamped). In macOS a root
+LaunchDaemon, `tools/macos/metal-remote.sh`, is not sandboxed and may open sockets. It waits for `en0`'s address, 90 s
+of uptime (the login's own Metal work) and the server's port, pings the server, then runs `metaltest` in rounds. Each
+round runs once on the CPU device and once with `XM2V_REMOTE=192.168.77.1:17001` on the remote one, each under
+`/usr/bin/time -p`. `metaltest` now times each step and has `--repeat` (dispatches, each committed and waited for),
+`--render` (mt.m's scene: a triangle into a 1280x800 BGRA8 target, compiled from source because mt.m's library needs
+Apple's compiler) and `--hold`. The remote turns hold the device 11 s, so that the server's 10-second statistics
+include them. The daemon sends its log to a listener on 192.168.77.1:17002 after each turn, and the run ends once the
+log says it has finished. Everything lands in the run directory's `remote/`.
+
+Runs `20261201-102728` and `20261201-104554` (dzn on the RTX 3060 Ti, metaltest's default rounds): every check passed
+on both devices in both runs. The blit read back 0x5a. The kernel `out[i] = in[i] * 2 + 1` gave `out[5]=11` with 0
+mismatches of 1024 (and of 1048576). The frame read back the triangle's colour in the centre and the clear colour in
+the corner. `MTLCreateSystemDefaultDevice` named `Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Ti)` in the remote
+turns and `llvmpipe (LLVM 22.1.8, 256 bits)` in the CPU turns. The server opened three dzn devices per run, one per
+remote turn, and its statistics name the calls. One remote turn of the second run, for example: `2949 messages, 309528
+bytes in, 422 answers: command_buffer_wait_until_completed 404 command_buffer_new 302 command_buffer_commit 302 ...
+render_encoder_draw_primitives 200 ...; read back 4000 of 4000 KB`. Pinging the server from macOS took 1.04 ms on
+average (0.28 to 2.05). The second run's warm round, and its round with 4 MB buffers:
+
+| metaltest step (round 2: 4 KB buffers; round 3: 4 MB) | CPU device (lavapipe) | remote device (dzn, TCP) |
+|---|---|---|
+| making the device (`MTLCopyAllDevices`) | 324 ms | 1075 ms |
+| blit (fill and copy), committed and waited for | 3.3 ms | 21.5 ms |
+| `newLibraryWithSource` (MTLCompiler, in macOS either way) | 23.4 ms | 27.7 ms |
+| first dispatch of the kernel | 19.0 ms | 12.1 ms |
+| a dispatch committed and waited for: median (min, max) of 100 | 1.47 ms (1.12, 3.1) | 2.94 ms (1.91, 55) |
+| 200 frames, the last waited for | 2.43 ms a frame | 0.23 ms a frame |
+| the 4 MB frame read back (`getBytes`) | 3.5 ms | 119 ms |
+| the process's CPU time (`time -p` user + sys) | 1.25 s | 0.54 s |
+| round 3: blit of 4 MB | 10.8 ms | 266 ms |
+| round 3: first dispatch over 4 MB (the input goes up, the output comes back) | 13.2 ms | 222 ms |
+| round 3: a dispatch over 4 MB, input and output unchanged: median of 10 | 3.8 ms | 6.2 ms |
+
+- Frames that are not waited for are ten times cheaper on the remote device (0.23-0.32 ms against 2.4-3.4 ms in both
+  runs). A frame's calls are a few hundred bytes of messages, and the GPU's time is not the caller's. xnulinux measured
+  0.10 ms against 6.1 ms on lavapipe on its own hosts.
+- A dispatch that is waited for costs about twice as much remotely (medians 2.8-3.3 ms against 1.5-2.0 ms), a little
+  under three of the link's round trips.
+- Bytes that cross are dear: 4 MB take 120 ms each way (34 MB/s over TCP on `beringia0`; 120-290 ms in the first
+  run). Unchanged pages do not cross again (`client.c` compares page fingerprints), which is why round 3's repeated
+  dispatch costs 6 ms and not a quarter of a second. The ring of stage 1 is meant to remove this cost. `BeringiaNet`'s
+  throughput was not measured apart from this.
+- Making the remote device took 2.1 s in the first remote turn of each run and 0.8-1.1 s after: a connection, a
+  server process and a dzn device per process. The CPU device took 0.3-0.5 s.
+- What is paid once: in the first run, the first round ran during the login (16 s after the modules loaded: a bug
+  in the daemon's wait, fixed for the second run). There `newLibraryWithSource` took 19.8 s on the CPU device and 5.6 s
+  in the remote turn; in the second run's first round it took 0.53 s. The first remote pipeline took 1.0 s in the
+  first run (translation and a dzn pipeline on the server, with its caches cold) and 4.5 ms in the second, whose
+  server found its caches under `$BERINGIA_WORK/gpu/dzn/cache`. One dispatch of the first run's first remote turn
+  took 6.3 s (seen once, during the login, not explained), which made their mean 156 ms against a median of 6.7 ms.
+- `time -p`'s user and sys are what the hosted macOS reports, not checked against the host.
+- In the remote turn the plugin still loads lavapipe into the process: it loads the driver (`xcmLoadDirectDriver`)
+  before `xm2v_device_open_direct`, whose driver argument `client.c` ignores. MTLCompiler still compiles Metal source
+  in macOS, and buffer contents still live in the process.
+- The CPU device stays everyone else's:
+  - WindowServer's attempt failed exactly as it does without the switch (`device open: OutOfMemory(Host)`: its
+    sandbox denies llvmpipe's JIT).
+  - iconservicesagent and Spotlight, both sandboxed, logged Metal's binary-archive message, as in a run without the
+    switch (20261201-103204). They log it only with a device.
+  - No other process logged a failure of the plugin.
+  - The screenshot taken after the rounds (named 240 s; the wait holds experiment.sh's timeline, so it came later)
+    showed the menu bar and the widgets, as the CPU-bundle run's 240 s screenshot did (neither had the wallpaper or
+    the Dock yet).
+  - The Dock's icons were not checked; `tests/e2e` checks them later in a run.
+- Not tried: a sandboxed process on the remote device (sockets are denied there; stage 1's ring is the answer), a
+  second device in one process (`client.c` allows one), xnulinux's `mt.m` itself, and WindowServer or an application
+  on the remote device.
 
 ## Notes
 
