@@ -20,16 +20,25 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 The hosted macOS 26 boots to the desktop on up to 4 CPUs (tested; 2.7x faster than on one), logs a local user in automatically, takes keyboard and pointer
 input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
 work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: a CPU that does not come back after the halt; GPU acceleration through `/dev/dxg`; 60 fps at 1920x1080;
-Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run; a service, a CLI and CI.
+[docs/current-issues.md](docs/current-issues.md). Next, in order: two hosted macOS instances at once (more throughput
+for every test); GPU acceleration through `/dev/dxg` (stage 1 of ADR 0008, the ring); 60 fps at 1920x1080; a console
+and `beringia exec`; Safari; Windows folders in macOS; a reproducible system image with the whole OS cryptex; a
+service, a CLI and CI; a 30-minute stress run.
 
+- 2026-12-01: **the halt that wedged or reset the VM: the mechanism fixed.** After XNU halted, the loader answered
+  every host call with an abort, a forwarded interrupt among them: Linux's handler never ran, the vector most likely
+  stayed in service in a Linux CPU's local APIC, that CPU took no more interrupts, and a TLB flush to it stalled until
+  RCU reset the VM (inferred from one failure, which was not reproduced). The loader now hands every forwarded vector
+  to Linux before it ends a CPU's run, the host hands a vector still in service to Linux's handler when a CPU leaves
+  the foreign world, every host call after the stop ends the CPU's run, and a CPU that stays in XNU without a host call
+  for 5 s is recalled with an NMI (runs `20261201-134702`, `20261201-135002`).
 - 2026-12-01: **Metal from inside macOS on the host's GPU, the scroll wheel, ssh.** Stage 0 of ADR 0008 is done:
   `metaltest`, an unsandboxed macOS process with `XM2V_REMOTE` set, sends its Metal calls over TCP to xnulinux's
   `xm2v-server` on dzn and gets the RTX 3060 Ti; its blit, compute and render checks pass (runs `20261201-102728`,
   `20261201-104554`; `gpu/dxg/scripts/remote-run.sh`). No other process uses it yet. The wheel scrolls Chrome (scroll
   records through `inject.py scroll`; the native viewer forwards a real wheel, not yet tried), `ssh` into macOS works
   with a key, and the two agents that spun on a missing Bluetooth service are disabled for the user (run
-  `20261201-105147`: `tests/e2e` 16 of 17, the failure the host's internet path).
+  `20261201-105147`).
 - 2026-12-01: **dozen on the host's GPU (stage 0 of [ADR 0008](docs/adr/0008-remote-metal-device.md), Linux
   side).** `gpu/dxg` builds Mesa's Vulkan-on-D3D12 driver for WSL2's `/dev/dxg` and runs metal2vulkan's tests on it:
   2838 of 3308 GPU device tests pass (35 only when run alone), and xnulinux's remote renderer passes `t2` and `t3`,

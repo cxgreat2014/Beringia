@@ -55,10 +55,10 @@ macOS 一侧也已打通：macOS 里不带沙箱的 `metaltest` 设置 `XM2V_REM
 
 鼠标滚轮能滚动 Chrome 页面，能用密钥 `ssh` 进 macOS，两个在缺失的蓝牙服务上空转的后台进程已为用户禁用（运行 `20261201-105147`，端到端 17 项通过 16 项，失败的是主机外网问题）。
 
-仍是 bring-up 阶段：停机时偶尔有 CPU 回不来（会导致 VM 重启）、手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
+仍是 bring-up 阶段：手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。停机时 CPU 回不来的问题：机制已修好（转发的中断一律先交给 Linux；停机后每次 host call 都结束这个 CPU 的运行；5 秒没有 host call 的 CPU 用 NMI 召回），但最初那次自然出现的故障没能复现。
 与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
 
-接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：停机稳定性 → 通过 `/dev/dxg` 用上 GPU → 1920×1080 下 60 fps → Safari → 由脚本从 OTA 构建完整系统镜像
+接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：通过 `/dev/dxg` 用上 GPU（ADR 0008 第 1 阶段，共享内存环形队列）→ 1920×1080 下 60 fps → 控制台与 `beringia exec` → Safari → Windows 目录挂进 macOS → 30 分钟压力测试 → 由脚本从 OTA 构建完整系统镜像
 （含完整 OS cryptex）→ 30 分钟压力测试 → CLI、服务、CI。
 运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)，已知问题见 [current-issues.md](../current-issues.md)。
 

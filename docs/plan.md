@@ -50,8 +50,14 @@ before it is pushed.
 From the [gap analysis against xnulinux and Darling](research/2026-12-01-gap-analysis.md) and today's runs, by value
 for effort:
 
-1. A hosted CPU that does not come back after the halt (docs/current-issues.md): find the halt path that leaves it
-   with interrupts off, and bring such a CPU back with an NMI (P6's NMI forwarding).
+1. A hosted CPU that did not come back after the halt (docs/current-issues.md): the mechanism is fixed, the natural
+   failure was not reproduced. The CPU had come back, but its Linux CPU most likely took no more interrupts: after
+   the halt the loader ended a CPU's run on a `FORWARD_IRQ` without handing the vector to Linux, so its EOI was never
+   sent. Now the loader forwards first; the host hands anything left in service to Linux's handler when a CPU leaves
+   the foreign world; every host call after the stop ends the CPU's run; and a CPU that stays in XNU without a host
+   call for 5 s is recalled with an NMI, which XNU's NMI handler forwards (runs `20261201-134702`, `20261201-135002`). Left for P6:
+   NMIs to sample a CPU that is stuck while the run goes on (a backtrace before the RCU stall), a world switch that
+   survives an NMI anywhere, and #MC.
 2. GPU acceleration through `/dev/dxg` early, as [ADR 0008](adr/0008-remote-metal-device.md) lays out. Stage 0's
    Linux half is done (`gpu/dxg`): dozen (Mesa's Vulkan on D3D12) builds from the pinned Mesa, xnulinux's remote
    renderer passes its tests on it (0.76 ms a frame for `t2` against 3.5 ms on lavapipe), and 85.8% of
@@ -61,10 +67,26 @@ for effort:
    takes 0.23 ms against 2.43 ms on the CPU device, but a 4 MB read-back takes 119 ms (about 34 MB/s) and sandboxes
    deny the socket, so next is the ring transport (stage 1), then WindowServer (stage 2) and the display pipe
    (stage 3).
-3. Performance: at least 60 frames per second at 1920x1080 on the Windows desktop. The native viewer
-   (`tools/viewer`, mmap, damage, Wayland) reaches WSLg's 59-60 fps; a 1920x1080 framebuffer works
-   (`BERINGIA_FB=1920x1080`). Next: a 60 Hz VBL for WindowServer, then measurements (frames out of macOS, input
-   latency, microbenchmarks).
+3. Performance: at least 60 frames per second at 1920x1080 on the Windows desktop, macOS itself making 60 new frames
+   a second while a window is dragged and while Chrome scrolls, and input reaching the pixels in under 50 ms. The
+   native viewer (`tools/viewer`) reaches WSLg's 59-60 fps; a 1920x1080 framebuffer works (`BERINGIA_FB=1920x1080`).
+   Done (2026-12-01): the measurements (`tools/perf`: macOS's new frames from a compare of the framebuffer at 240
+   looks a second, the hosted CPUs' load, input-to-pixel latency; numbers into the run directory) and a 60 Hz VBL
+   (BeringiaFramebuffer). Built but not exercised: the display pipe retiring its transactions at the VBL (nothing
+   presents through the pipe until WindowServer runs on Metal). Measured at 1920x1080 on 4 CPUs
+   ([current-issues.md](current-issues.md#performance)): macOS makes 7-30 frames a second while dragging or scrolling,
+   with the four hosted CPUs 88-97% busy; the viewer presented every frame macOS made; the cursor follows in
+   15-19 ms, Chrome's page in 50-80 ms. On the VRAM path the VBL bought nothing (IOFramebuffer derives the period
+   from the mode's timing with or without it, and throttles it to one VBL every five seconds), and in two of three
+   runs with it Chrome scrolled at half the rate of the two runs without, so it is on by default only with the
+   display pipe (`beringia_vbl=1` elsewhere).
+   `top` inside macOS (`tools/perf/macos-top.sh`) names the load: iconservicesagent 1.2-1.9 CPUs for minutes after
+   every boot (icon caches on the CPU Metal device, for a fresh image copy), WindowServer 1.4-1.8 CPUs while a window
+   is dragged. Next, by expected gain: (a) the icon caches built once into the golden image, and measurements after
+   the boot's work is done; (b) a cacheable framebuffer: XNU maps it uncached because it lies outside XNU's managed
+   RAM (about 190 MB/s writes and 50-110 MB/s reads, against 4.8 GB/s writes on XNU's own RAM); a hosted pmap patch
+   for that range, then `beringia_fbcache=1`, which already makes CoreDisplay map it copy-back; (c) WindowServer and
+   Chrome on the GPU (step 2).
 4. ~~The scroll wheel in `BeringiaInput`, the viewer and `inject.py`~~ (done: scroll records, `inject.py scroll`,
    `tests/e2e` `chrome-scrolls`; the native viewer forwards Wayland's wheel but has not met a real wheel yet, and
    horizontal scrolling is untested). Pixel-precise scrolling and gestures for touchpads would need a digitizer or a

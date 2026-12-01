@@ -16,8 +16,8 @@ disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 > pages, shown live on the Windows desktop through WSLg (runs `20261201-050757`, `20261201-054038`,
 > [docs/usage.md](docs/usage.md#running-google-chrome)). The keyboard and pointer are driven
 > from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (HTTPS 200); applications get a
-> Metal device that runs on the CPU. It is still bring-up: SMP is new (1 to 4 CPUs tested), a hosted CPU can fail to come back after the halt, a
-> hand-built system image, AMFI relaxed. Where things stand and what is next: [ROADMAP.md](ROADMAP.md),
+> Metal device that runs on the CPU. It is still bring-up: SMP is new (1 to 4 CPUs tested), the fix for a hosted CPU that did not come back after
+> the halt is new, a hand-built system image, AMFI relaxed. Where things stand and what is next: [ROADMAP.md](ROADMAP.md),
 > [docs/current-issues.md](docs/current-issues.md), [docs/plan.md](docs/plan.md).
 > 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
 
