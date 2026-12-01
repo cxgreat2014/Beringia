@@ -12,6 +12,7 @@ A practical guide to the repository: what each part does, how to build and run i
 | `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `xnu/include/beringia/abi.h`, the shared ABI. |
 | `kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../kexts/README.md](../kexts/README.md)). |
 | `gpu/cpu-metal/` | (GPL-2.0-or-later) | The CPU Metal plugin (from xnulinux) and the scripts that cross-build it and its dependencies for x86_64 macOS on Linux. |
+| `gpu/dxg/` | (GPL-2.0-or-later) | Mesa's dozen (Vulkan on the host's GPU through `/dev/dxg`), metal2vulkan's tests on it, and xnulinux's remote renderer: its server on Linux and its client in the CPU Metal bundle ([ADR 0008](adr/0008-remote-metal-device.md) stage 0). |
 | `scripts/` | (GPL-2.0) | Toolchain, XNU build, prelinked kernel, WSL2 kernel and memory reservation, boot, stop, experiments, self-test, watchdog. |
 | `tools/` | (GPL-2.0, BSD-3-Clause in `tools/kc`) | Prelinked-kernel linker helpers, disk-image tools, debugging, input and viewer, network, macOS-side probes ([../tools/README.md](../tools/README.md)). |
 | `docs/` | (GPL-2.0) | Architecture, plan, ADRs, setup, current issues, debugging, this guide. |
@@ -92,8 +93,14 @@ screenshot):
 ```sh
 sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
 sudo tools/input/inject.py text "hello"             # or script the keyboard and pointer
+sudo tools/input/inject.py scroll down 5            # and the wheel (up, down, left, right; notches, fractions too)
 sudo tools/debug/fbshot.py out.png                  # one screenshot
 ```
+
+The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `hosted-settings.py`
+turns macOS's "natural" direction off for the account (System Settings, Mouse, can turn it back on). macOS gets a wheel
+in whole notches; a touchpad's fractions of a notch add up in the kext, but there is no pixel-precise scrolling, no
+momentum and no gestures.
 
 #### The native viewer
 
@@ -102,7 +109,10 @@ read-only and finds the 32x32 tiles that changed. It copies and damages only tho
 compositor's frame callbacks. On WSLg at 1280x800 it shows 59 fps when every pixel changes in every frame (the limit
 of WSLg's compositor for a full-window update; a bare wl_shm client gets the same) and about 60 fps (59-62) for smaller changes,
 using about a tenth of one CPU. `viewer.py` reaches about 13 fps. The keyboard and pointer go to `/dev/beringia-input`
-as with `viewer.py`: keys by position (evdev codes as HID usages), the Windows key as Command, Alt as Option, no wheel.
+as with `viewer.py`: keys by position (evdev codes as HID usages), the Windows key as Command, Alt as Option, and the
+wheel (Wayland's axis events, 10 units per notch from WSLg, or `axis_value120` where the compositor sends it; vertical
+and horizontal). `--trace-input` prints the pointer entering the window and each scroll record with the axis values
+it came from.
 
 ```sh
 make -C tools/viewer                 # needs pkg-config, libwayland-dev, wayland-protocols
@@ -163,12 +173,60 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
 - The viewer keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
   idle distribution and would take the viewer and the network with it.
 
+### ssh into macOS
+
+`chrome-demo.sh` turns on Remote Login (`tools/disk/remote-login.py`: sshd enabled in launchd's overrides, the account
+in `com.apple.access_ssh`). With `BERINGIA_SSH_KEY` naming a private key, its `.pub` also goes into the account's
+`~/.ssh/authorized_keys`. Use a key made for this, kept outside the repository (and not your own `~/.ssh` keys):
+
+```sh
+mkdir -p -m 700 ~/beringia-work/ssh && ssh-keygen -t ed25519 -N '' -f ~/beringia-work/ssh/id_ed25519
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 scripts/run/chrome-demo.sh
+cat /run/beringia/dnsmasq.leases          # the macOS address on beringia0, e.g. 192.168.77.42
+ssh -i ~/beringia-work/ssh/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    beringia@192.168.77.42 'uname -a; sw_vers'
+```
+
+The address is the newest lease in `/run/beringia/dnsmasq.leases` (written by `tools/net/beringia-net.sh`'s dnsmasq; its
+log is `/run/beringia/dnsmasq.log`). sshd is socket-activated, and the first connection also makes its host keys, so it
+takes a few seconds; every run's image makes new ones, hence no known-hosts file. The password `beringia` works too, for
+an administrator: sshd answers on the VM's address on `beringia0`, behind Linux's NAT, and anything that can route to
+192.168.77.0/24 through the WSL VM (`beringia-net.sh` turns IPv4 forwarding on) could try it, so do not route that
+network from elsewhere. Any image patch can do the same: `remote-login.py [--key PUBKEY] [--user NAME] MNT`, after
+`gui-user.py`.
+
 ### Probes inside macOS
 
 `tools/macos/` holds small macOS programs (window list, Metal test, input and network probes), built on Linux by
 `tools/macos/build.sh`. `tools/disk/probe-daemon.py` installs one in a run's image as a LaunchDaemon (or, with
 `--agent`/`--aqua`, a LaunchAgent in the login window's or the user's session); its output goes to
 `/var/tmp/LABEL.log`, which `tools/debug/run-files.sh RUN_ID /var/tmp/LABEL.log` copies out after the run.
+
+### Metal on the host's GPU for one process (ADR 0008, stage 0)
+
+A macOS process can have its Metal calls made on the Windows host's GPU. xnulinux's remote client, in the CPU Metal
+bundle, sends them over TCP to `xm2v-server` on Linux, which makes them on Mesa's dozen (`/dev/dxg`). Only a process
+that is not sandboxed can do this (it opens a socket), and only one with `XM2V_REMOTE` in its environment; every other
+process keeps the CPU device. Results and limits are in
+[gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified).
+
+```sh
+gpu/dxg/scripts/build-dzn.sh                 # as your user: dozen
+gpu/dxg/scripts/test-m2v.sh setup            # the Rust toolchain and metal2vulkan's tree, for the bridge on Linux
+gpu/dxg/scripts/test-m2v-remote.sh           # the bridge on Linux and xm2v-server (and their tests)
+gpu/dxg/scripts/build-remote-client.sh       # the client for macOS, the CPU Metal bundle with it, metaltest
+sudo gpu/dxg/scripts/remote-run.sh           # one run: metaltest on the CPU device and on the GPU, in turns
+```
+
+- `remote-run.sh` takes metaltest's arguments for each round, with rounds separated by `--` (default:
+  `--repeat 100 --render 200 -- --repeat 100 --render 200 -- --n 1048576 --repeat 10`), and `--keep-running`. Its
+  results are in the run directory's `remote/` (`summary.txt`, the daemon's log and the server's).
+- To do it by hand, install `$BERINGIA_WORK/gpu/dzn/remote-client/XnuCpuMetal.bundle` as
+  `/Library/GPUBundles/XnuCpuMetal.bundle` with `--image-patch`, in place of the CPU bundle. Then run
+  `gpu/dxg/scripts/remote-server.sh` as your user (it waits until 192.168.77.1 is on `beringia0`), and start the
+  process in macOS with `XM2V_REMOTE=192.168.77.1:17001`.
+- Do not boot with `xm2v-remote=1`: on Beringia it leaves every process without a Metal device until stage 1.
+- The server has no authentication or encryption, which is why it listens on `beringia0` only.
 
 ## Changing XNU
 

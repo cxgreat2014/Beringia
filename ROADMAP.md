@@ -11,7 +11,7 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 | M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`. Open, tracked in current-issues: NMIs are not forwarded, and the thread dump refuses more than one CPU) |
 | M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel of 55 kexts is built by `scripts/kc/build-full.sh`; IOKit runs far past "waiting for root device", to the desktop. `BeringiaCPU` objects are made by the platform expert, also in the kernel. Open: a true `MH_FILESET` boot KC — not needed so far) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system (not the recovery ramdisk) boots from BeringiaDisk and launchd (PID 1) runs ~200 processes; shell scripts run as launchd jobs, but no interactive console shell — deferred to M6) |
-| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` not tried yet) |
+| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` into macOS with a key, run `20261201-103204`) |
 | M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | ✅ (the desktop: Finder's menu bar, Spotlight, Control Center, clock, run `20261129-201117`; keyboard and pointer from Linux; a CPU Metal device for applications; open: the Dock and the wallpaper are not drawn) |
 | M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | ⬜ |
 
@@ -20,10 +20,16 @@ screenshot), and nothing is marked done without it. Status legend: ✅ done · �
 The hosted macOS 26 boots to the desktop on up to 4 CPUs (tested; 2.7x faster than on one), logs a local user in automatically, takes keyboard and pointer
 input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
 work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: a CPU that does not come back after the halt; GPU acceleration through `/dev/dxg`; 60 fps at 1920x1080; the scroll
-wheel and `ssh`; Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run; a service, a
-CLI and CI.
+[docs/current-issues.md](docs/current-issues.md). Next, in order: a CPU that does not come back after the halt; GPU acceleration through `/dev/dxg`; 60 fps at 1920x1080;
+Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run; a service, a CLI and CI.
 
+- 2026-12-01: **Metal from inside macOS on the host's GPU, the scroll wheel, ssh.** Stage 0 of ADR 0008 is done:
+  `metaltest`, an unsandboxed macOS process with `XM2V_REMOTE` set, sends its Metal calls over TCP to xnulinux's
+  `xm2v-server` on dzn and gets the RTX 3060 Ti; its blit, compute and render checks pass (runs `20261201-102728`,
+  `20261201-104554`; `gpu/dxg/scripts/remote-run.sh`). No other process uses it yet. The wheel scrolls Chrome (scroll
+  records through `inject.py scroll`; the native viewer forwards a real wheel, not yet tried), `ssh` into macOS works
+  with a key, and the two agents that spun on a missing Bluetooth service are disabled for the user (run
+  `20261201-105147`: `tests/e2e` 16 of 17, the failure the host's internet path).
 - 2026-12-01: **dozen on the host's GPU (stage 0 of [ADR 0008](docs/adr/0008-remote-metal-device.md), Linux
   side).** `gpu/dxg` builds Mesa's Vulkan-on-D3D12 driver for WSL2's `/dev/dxg` and runs metal2vulkan's tests on it:
   2838 of 3308 GPU device tests pass (35 only when run alone), and xnulinux's remote renderer passes `t2` and `t3`,
