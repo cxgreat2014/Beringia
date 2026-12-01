@@ -46,6 +46,10 @@ Linux 上交叉编译）。
 
 多核下 Linux 网卡停止收包的问题已修复（`boot.sh` 启动前把 VMBus 通道移出 XNU 占用的 CPU）。运行中途 WSL 访问外网的新连接会断几分钟：证据指向 Windows 主机侧通往互联网的路径（这台机器上经过代理的 TUN 网卡），而不是虚拟机的网卡；只在 macOS 运行时出现，触发原因还没测出来；经反向 SOCKS 代理，macOS 里的 Chrome 能打开 YouTube（运行 `20261201-064340`）。Dock 图标与应用卡死已由 Mesa 补丁修复（运行 `20261201-061639`）。
 
+GPU 加速（[ADR 0008](../adr/0008-remote-metal-device.md)）的第 0 阶段已完成 Linux 一侧（`gpu/dxg`）：Mesa 的 dozen
+（D3D12 上的 Vulkan，经 WSL2 的 `/dev/dxg` 用上主机显卡）能从固定版本的 Mesa 构建；metal2vulkan 的 3308 个 GPU 设备测试中
+2838 个通过（其中 35 个只在单独运行时通过）；xnulinux 的远程渲染器测试 `t2`、`t3` 全部通过，`t2` 每帧 0.76 ms（lavapipe 为 3.5 ms）。macOS 里还没有用上。
+
 仍是 bring-up 阶段：停机时偶尔有 CPU 回不来（会导致 VM 重启）、手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
 与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
 

@@ -52,9 +52,11 @@ for effort:
 
 1. A hosted CPU that does not come back after the halt (docs/current-issues.md): find the halt path that leaves it
    with interrupts off, and bring such a CPU back with an NMI (P6's NMI forwarding).
-2. GPU acceleration through `/dev/dxg` early: dozen (Mesa's Vulkan on D3D12) runs on this host's GPU (a compute test
-   about 540 times faster than lavapipe), so a remote Metal device (xnulinux's `xnu-m2v-remote` over Beringia's host
-   calls) is next, then WindowServer and Chrome on the GPU.
+2. GPU acceleration through `/dev/dxg` early, as [ADR 0008](adr/0008-remote-metal-device.md) lays out. Stage 0's
+   Linux half is done (`gpu/dxg`): dozen (Mesa's Vulkan on D3D12) builds from the pinned Mesa, xnulinux's remote
+   renderer passes its tests on it (0.76 ms a frame for `t2` against 3.5 ms on lavapipe), and 85.8% of
+   metal2vulkan's GPU device tests pass (some only when run alone). Next: `client.c` over TCP from an unsandboxed
+   macOS test program, then the ring transport (stage 1), then WindowServer and Chrome on the GPU.
 3. Performance: at least 60 frames per second at 1920x1080 on the Windows desktop. The native viewer
    (`tools/viewer`, mmap, damage, Wayland) reaches WSLg's 59-60 fps; a 1920x1080 framebuffer works
    (`BERINGIA_FB=1920x1080`). Next: a 60 Hz VBL for WindowServer, then measurements (frames out of macOS, input

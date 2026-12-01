@@ -62,6 +62,7 @@ Details: [docs/architecture.md](docs/architecture.md). How to build and run it: 
 | `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`xnu/series`) and the shared ABI header |
 | `kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([kexts/README.md](kexts/README.md)) |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
+| `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it, toward a remote Metal device ([ADR 0008](docs/adr/0008-remote-metal-device.md)) |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, input, network and macOS-side probe tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |

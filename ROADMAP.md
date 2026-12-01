@@ -24,6 +24,10 @@ work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the 
 wheel and `ssh`; Safari; a reproducible system image with the whole OS cryptex; a 30-minute stress run; a service, a
 CLI and CI.
 
+- 2026-12-01: **dozen on the host's GPU (stage 0 of [ADR 0008](docs/adr/0008-remote-metal-device.md), Linux
+  side).** `gpu/dxg` builds Mesa's Vulkan-on-D3D12 driver for WSL2's `/dev/dxg` and runs metal2vulkan's tests on it:
+  2838 of 3308 GPU device tests pass (35 only when run alone), and xnulinux's remote renderer passes `t2` and `t3`,
+  drawing `t2`'s frames 4.6 times faster than on lavapipe. Nothing runs in macOS yet.
 - 2026-12-01: **the Dock's icons, and applications that no longer hang.** iconservicesagent crashed in lavapipe each
   time it drew an icon, launchd delayed its restarts by up to ten minutes, and Chrome, asking it synchronously for the
   Share menu's icons, hung that long. xnulinux's two Mesa patches (`gpu/cpu-metal/patches/mesa/`) fix it: in run
