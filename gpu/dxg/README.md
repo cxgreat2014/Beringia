@@ -1,0 +1,254 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# dzn: Vulkan on the host GPU through WSL2's /dev/dxg (D0, feasibility)
+
+The CPU Metal plugin (`gpu/cpu-metal`) runs Metal as metal2vulkan → Vulkan → lavapipe inside the hosted macOS. The
+plan is to run that Vulkan on the Windows host's GPU instead: WSL2 gives Linux D3D12 through `/dev/dxg` (the
+paravirtualized GPU of `dxgkrnl`, with Microsoft's `libd3d12.so`/`libdxcore.so` and the GPU vendor's user-mode driver
+in `/usr/lib/wsl`), and Mesa's **dozen** (dzn, `-Dvulkan-drivers=microsoft-experimental`) is a Vulkan driver over
+D3D12. In later stages the macOS side sends metal2vulkan's calls to a Linux process that makes them on dzn. This stage
+answers whether dzn builds reproducibly here and how metal2vulkan's own tests fare on it. Everything below was
+measured on 2026-12-01 in the WSL distribution Ubuntu-24.04 (kernel 6.18.58.1-microsoft-standard-WSL2, 20 CPUs) on an
+NVIDIA GeForce RTX 3060 Ti (driver 610.88, `nvidia-smi`), while a hosted macOS run used the same machine.
+
+## Build
+
+    gpu/dxg/scripts/build-dzn.sh             # -> $BERINGIA_WORK/gpu/dzn/{install/lib/libvulkan_dzn.so,dzn_icd.json}
+    VK_DRIVER_FILES=$BERINGIA_WORK/gpu/dzn/dzn_icd.json vulkaninfo --summary
+
+`build-dzn.sh` checks the tarball against fetch-sources.sh's sha256 (fetching it if it is missing), extracts it again
+under `$BERINGIA_WORK/gpu/dzn/src` (the lavapipe tree carries the CPU Metal patches and is not written to), puts
+DirectX-Headers v1.619.1 (commit `9e393d6`, the version Mesa's wrap names) where the wrap expects it, builds with
+`--wrap-mode=nodownload` (Vulkan only: no window system, no Gallium, no LLVM), copies meson's ICD manifest to
+`dzn_icd.json` and checks that the loader, given that manifest alone, finds a `DRIVER_ID_MESA_DOZEN` device. Meson comes
+from the venv `build-lavapipe.sh` uses (meson 1.12.1). This is a native build with the host's gcc 13.3; meson found
+libdrm 2.4.125, zlib 1.3, libelf 0.190, libudev, SPIRV-Tools 2025.1.1, bison and flex among the distribution's packages,
+all already installed here. `vulkaninfo` (vulkan-tools) does the check.
+
+| Step (verified) | Time |
+|---|---|
+| clean build, -j8, no ccache (534 ninja steps), DirectX-Headers already fetched | 39 s (meson setup 15 s, ninja 24 s) |
+| first run, ccache warm from an earlier build of the same tree | 192 s, of which 134 s a GitHub connect that timed out and was retried |
+| second run (nothing to do) | 1 s |
+
+## The device (verified, `vulkaninfo`)
+
+`Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Ti)`, `DISCRETE_GPU`, apiVersion 1.2.363, driverVersion 26.3.1,
+`DRIVER_ID_MESA_DOZEN`, conformanceVersion 0.0.0.0 (dzn prints "not a conformant Vulkan implementation"). Memory: a
+15.93 GiB host-visible system heap and a 7.84 GiB device-local heap that the host cannot map (no ReBAR type).
+`maxMemoryAllocationCount` 4096, `maxComputeSharedMemorySize` 32768, `maxBoundDescriptorSets` 8,
+`maxPushConstantsSize` 128, subgroup size 32. 47 device extensions (Ubuntu's lavapipe: 161). It has
+`bufferDeviceAddress`, `timelineSemaphore`, descriptor indexing, dynamic rendering, synchronization2,
+`VK_KHR_external_memory_fd`/`external_semaphore_fd`, `shaderFloat16`, `shaderInt16`, `shaderInt64`, `shaderFloat64`,
+`geometryShader`, BC textures.
+
+### What it lacks that metal2vulkan uses or asks for
+
+Absent on dzn and present on lavapipe (from the two `vulkaninfo` dumps): `VK_EXT_external_memory_host`,
+`VK_KHR_push_descriptor`, `VK_EXT_robustness2`, `VK_EXT_image_robustness`, `VK_EXT_extended_dynamic_state`,
+`VK_KHR_maintenance4`/`5`, `VK_EXT_shader_demote_to_helper_invocation`, `VK_KHR_shader_terminate_invocation`,
+`VK_KHR_8bit_storage`, `VK_KHR_vulkan_memory_model`, `VK_KHR_shader_quad_control`, `VK_EXT_4444_formats`,
+`VK_EXT_custom_border_color`, `VK_EXT_graphics_pipeline_library`, `VK_EXT_host_image_copy`, `VK_EXT_mesh_shader`,
+`VK_EXT_transform_feedback`, `VK_EXT_fragment_shader_interlock`, `VK_EXT_line_rasterization`,
+`VK_EXT_depth_clip_enable`, `VK_EXT_shader_atomic_float`, `VK_KHR_shader_atomic_int64`, `VK_KHR_index_type_uint8`,
+`VK_KHR_sampler_ycbcr_conversion`, `VK_EXT_external_memory_dma_buf`, `VK_EXT_conditional_rendering`,
+`VK_EXT_provoking_vertex`. Features off:
+`tessellationShader`, `shaderInt8`, `storageBuffer8BitAccess`, `dualSrcBlend`, `logicOp`, `wideLines`,
+`largePoints`, `multiViewport`, `shaderOutputLayer`, `shaderOutputViewportIndex`, `sparseBinding`,
+`variableMultisampleRate`. Neither has `VK_KHR_pipeline_binary`.
+
+What metal2vulkan's runs (below) showed it refuses or works around on this device:
+
+- **Host memory** (`Unsupported { feature: HostMemory, needs: ExtExternalMemoryHost }`): no-copy buffers over the
+  caller's pages (`newBufferWithBytesNoCopy`), host-page textures and the runtime's host-RAM paths. The largest single
+  cause of failures; in the remote design the caller's pages are in another machine anyway, but the daemon will have
+  to copy.
+- **Formats**: `D32_SFLOAT_S8_UINT` as a depth/stencil attachment (Metal's `Depth32Float_Stencil8`),
+  `R5G5B5A1_UNORM_PACK16` sampled, the 4444 formats, `A2B10G10R10_UNORM_PACK32` as a colour attachment; linear
+  (row-pitched) images, so a texture over a buffer's bytes is a shadow copy rather than in place.
+- **Render features**: framebuffer fetch (needs `fragmentShaderPixelInterlock` or rasterization-order attachment
+  access), programmable sample positions, stencil export, alpha-to-one, dual-source blending, border-colour swizzle.
+- **Shaders**: `ShaderQuadControl` (simdgroup counts around a discard). The lane's logs show tessellation drawn
+  emulated (`emulated-tessellation-draws`), amplified draws through a synthesized geometry stage
+  (`synthesized-geometry-stage`), and `implementation-defined-reconvergence` ("the device does not reconverge
+  maximally": simdgroup operations after divergent control flow), which lavapipe did not announce for t2's shaders.
+- **Placement**: a 16x16 RGBA8 texture in a heap takes 0x10000 bytes at an alignment of 0x10000 (D3D12's 64 KiB
+  placement) where Metal answers 0x400 at 0x80 (`heap_placement` example, `heap-texture-larger-than-metal`).
+
+## Tests
+
+Scripts (run from the repository, outputs in `$BERINGIA_WORK/gpu/dzn/results`):
+
+    gpu/dxg/scripts/test-m2v.sh setup          # rustup + the tree's nightly + cargo-nextest in $BERINGIA_WORK/gpu/dzn/rust,
+                                               # a copy of $BERINGIA_WORK/gpu/src/metal2vulkan in $BERINGIA_WORK/gpu/dzn
+    gpu/dxg/scripts/test-m2v.sh examples       # the runtime's five documented examples, dzn and lavapipe
+    gpu/dxg/scripts/test-m2v.sh lane           # metal2vulkan's --cfg m2v_gpu device lane on dzn
+    gpu/dxg/scripts/test-m2v.sh conformance    # the conformance replay, each case in its own process: dzn, lavapipe
+    gpu/dxg/scripts/test-m2v-remote.sh         # xnulinux's xnu-m2v-remote server and its t2/t3 tests, dzn and lavapipe
+
+The tree is metal2vulkan `d9236a8` (v0.2.0) with `gpu/cpu-metal/patches/metal2vulkan` applied, built with its pinned
+`nightly-2026-11-03` (rustc 1.101.0-nightly 1c3a65069), cargo-nextest 0.9.152, and the crates in
+`gpu/dxg/metal2vulkan.Cargo.lock` (66 packages; the tree keeps no lock file). Two things about this host: the
+workspace's `scripts/rustc-wrapper` is a `#!/bin/sh` script, and Ubuntu's dash drops `CARGO_BIN_EXE_scratch-holder`
+(a name with a hyphen) from the environment it passes on, so a conformance test does not compile: the scripts set
+`RUSTC_WRAPPER=` (the tree's documented way to run rustc directly). The lane's engine and L4 tests need
+`VK_LAYER_KHRONOS_validation` with `VK_EXT_layer_settings`; Ubuntu 24.04's `vulkan-validationlayers` (1.3.275,
+installed for this) has the layer but not the extension.
+
+### Runtime examples (verified)
+
+| Example | dzn | lavapipe (Mesa 25.2.8, LLVM 20.1.2) |
+|---|---|---|
+| compute_dispatch | pass, 0.76 s | pass, 0.17 s |
+| render_to_texture | pass, 0.67 s | pass, 0.12 s |
+| indirect_command_buffer | pass, 0.63 s | pass, 0.11 s |
+| heap_placement | pass, 0.64 s | pass, 0.10 s |
+| adopted_buffer | pass, 0.65 s | pass, 0.10 s |
+
+Each is one process (`test-m2v.sh examples`, a second run; the first took 0.68 to 1.64 s on dzn); on dzn about
+0.5 s of it is making the device.
+
+### The device lane (verified)
+
+`scripts/device-lane/device-lane --profile debug`, everything `--cfg m2v_gpu` adds: 3529 tests (2270 validation,
+1245 runtime, 14 conformance), 221 of them `#[ignore]`d, 3308 run in 27 shards of 4 test threads. 2393 s with the
+build (346 s for the plain and cfg builds before it, at -j8).
+
+| | tests |
+|---|---|
+| pass | 2803 (84.7%) |
+| fail | 476 |
+| SIGSEGV | 29 |
+
+Shards that passed whole: `conformance-cases.buffer_target_clears` (14), `validation-runtime_lane.ycbcr_srgb_twins`
+(41); `results/lane-dzn-failures.tsv` has each failure's message. The validation layer was installed while the lane
+ran (the engine shard ran without it), and 10 tests met the driver refusing a device (`ERROR_INITIALIZATION_FAILED`
+with 5 queues, then with 2) while other test processes held devices.
+
+Every one of the 505 was run again alone (by hand, not by these scripts: `cargo nextest run -j 1` with a filter
+naming them, 1036 s, the layer installed; a test still running after 150 s was killed): 24 passed, and a stretch of
+validation tests met the driver refusing devices again (133) and crashing (171). The first refusal came right after
+a commit-work test that, run alone later, printed "D3D12: Removing Device." (its device removed) and failed with
+`OutOfMemory(Host)`. Those 171 were run once more, alone, five seconds apart (`results/lane-dzn-paced`, 1577 s):
+11 passed, 150 failed, 9 crashed, 1 ran past 180 s, none met a refused device, and 12 printed "D3D12: Removing
+Device.". Taking each test's last run (`results/lane-dzn-final.tsv`):
+
+| Final cause of the 505 | Tests |
+|---|---|
+| passed when run alone (24 in the `-j 1` run, 11 in the paced one): likely contention between test processes (not shown) | 35 |
+| no `VK_EXT_external_memory_host` | 98 |
+| this host's validation layer: Ubuntu's 1.3.275 does not provide `VK_EXT_layer_settings`, which the engine and L4 tests require (not about dzn) | 61 |
+| `VK_ERROR_EXTENSION_NOT_PRESENT` making the instance or device (24 of the 26 configure the validation layer, likely the same cause; not checked) | 26 |
+| `D32_SFLOAT_S8_UINT` depth/stencil attachment | 44 |
+| a degrade notice the test does not expect (`implementation-defined-reconvergence`, `synthesized-geometry-stage`, ...) | 30 |
+| other formats, no linear images | 14 |
+| `OutOfMemory` (host, device or heap) | 11 |
+| the validation layer reported an error | 8 |
+| `ShaderQuadControl` and other typed refusals | 4 |
+| other Vulkan errors (`ERROR_INVALID_EXTERNAL_HANDLE` importing exported memory into a second device) | 1 |
+| crashes: `SIGSEGV` (8), and one that spun at 100% of a CPU past 60 s and was killed | 9 |
+| ran past 180 s (`host_memory::remaps_reported_from_any_thread_change_no_answer`) | 1 |
+| other assertions: values or paths that differ from Metal's or from what the test expects | 163 |
+
+So of the 3308 tests, 2838 (85.8%) passed in the lane or alone, 61 to 87 did not test dzn (this host's validation
+layer), and the rest (383 to 409) fail on dzn for the causes above. The 163 assertions are spread over many areas; the
+largest are `runtime_lane::kernel_textures` (16, kernels with textures and samplers whose results differ from Metal's
+recorded ones), `predication` (14), `view_attachments` (11), `queue_share_device` (8, the queue-sharing self-check
+answers `Adaptive` where the tests expect another plan), `parity::sequences` (8, command sequences whose results differ
+from Metal's) and `provoking` (4: flat varyings take the first vertex where Metal takes the last; dzn has no
+`VK_EXT_provoking_vertex`). The crashes (causes not looked into): `icb_carry_race` (the one that spun),
+`memoryless_fresh`, two in `presenting` (a test swapchain; dzn here is built with no window system), two in
+`triangle_points`, `color_writes::draws_store_metals_codes`, `int_attributes`, and one engine test
+(`the_formats_capture_...`).
+
+The NVIDIA driver logged 14 GPU errors in the Windows System log during the lane (nvlddmkm event 153, "Error
+occurred on GPUID: 100", 07:24 to 07:31, while the engine, attachment-read, commit-work, device-recovery and exit
+shards ran with four test processes at a time) and none during the two single-test reruns; no display driver reset
+(event 4101).
+
+A crash seen under a debugger (the conformance replay below, all cases in one process): `SIGSEGV` in NVIDIA's
+`libnvwgf2umx.so`, called from `libd3d12core.so` from `dzn_cmd_buffer_reset`, from `vkResetCommandPool` as the
+runtime reused a command pool (`Spares::command_pool`), in the `surface_fills` case's texture fill, after some
+hundred cases had run in the process. Run alone, that case does not crash; only `integer-vertex-attributes` does
+(below).
+
+### Conformance replay (verified)
+
+`conformance replay` compares each case's observations against the committed Metal recordings. All cases in one
+process crashed on dzn (the `SIGSEGV` above) and aborted on lavapipe ("the runtime's thread metal2vulkan-handlers
+reached the device outside an exit-guard section"), so `test-m2v.sh conformance` replays each of the 1277 cases in a
+process of its own (`results/conformance-{dzn,lvp}-cases`, `results/conformance-verdicts.tsv`). `llvm-as` must be
+on `PATH`: a first pass without it reported most cases exact while their counters showed no translation and no
+device work (the case had assembled nothing), so those numbers are not used.
+
+| Verdict | dzn | lavapipe |
+|---|---|---|
+| exact | 281 | 435 |
+| announced (differs where a degrade notice says it may) | 555 | 486 |
+| divergent | 311 | 310 |
+| lacks-feature (the venue cannot run it) | 120 | 40 |
+| refused | 5 | 1 |
+| never-returned (Metal's own answer) | 4 | 4 |
+| crash | 1 (`SIGSEGV`, `integer-vertex-attributes`) | 1 (abort, `detach-in-a-completed-handler`) |
+| exact or announced | 836 (65.5%) | 921 (72.1%) |
+| summed time | 806 s | 178 s |
+
+Neither venue is in metal2vulkan's `known-gaps.tsv` as it stands for dzn (its lavapipe rows name another LLVM and
+host), so the exit status is not the measure; the verdicts are. 803 cases are exact or announced on both and 214
+divergent on both. 118 cases fall short on dzn alone and 33 on lavapipe alone. dzn's gaps by kind (all of them /
+those where lavapipe is exact or announced; `results/conformance-dzn-gaps.txt` has each case's first line):
+
+| Kind | dzn | dzn alone |
+|---|---|---|
+| divergent: values differ (elements, digests, lines, texels) | 238 | 30 |
+| lacks framebuffer fetch (`FragmentShaderPixelInterlock` or `RasterizationOrderColorAttachmentAccess`) | 65 | 4 |
+| divergent only by a degrade notice the case does not declare: `implementation-defined-reconvergence` (26), `device-signed-zero-inf-nan` (29), `unordered-fetch-within-draw` (11), `shadowed-texture` (3), `staged-texture-buffer` (2), others (2) | 73 | 51 |
+| lacks programmable sample positions (`SampleLocationSampleCount`) | 17 | 0 |
+| lacks `D32_SFLOAT_S8_UINT` attachments | 13 | 11 |
+| lacks `VK_EXT_external_memory_host` | 5 | 4 |
+| lacks other formats (R4G4B4A4/R5G5B5A1, the 4444 formats), texture sizes, border-colour swizzle, stencil export, alpha-to-one, dual-source blend, quad control, imageblocks, a depth sample count | 20 | 16 |
+| refused (`OutOfMemory` making events; `EncoderAbandoned`; `MultisampledBufferCopy` not implemented; a two-plane format) | 5 | 2 |
+
+Making a device costs about 0.5 s on dzn against 0.1 s on lavapipe, which is most of the summed time.
+
+### xnulinux's remote renderer (verified)
+
+`gpu/xnu-m2v-remote` at xnulinux `4a9ff2d` is the cut the later stages need: the plugin's C interface (`xnu_m2v.h`)
+as messages over TCP to `xm2v-server`, which makes the calls on the bridge library on the machine with the GPU. Its
+server, client library and tests build unchanged on Linux against the bridge (Beringia's `gpu/cpu-metal/src/m2v-bridge`,
+the same source) built for Linux (`libxnu_m2v.so`, 4 min 6 s at -j4, release with thin LTO). Its tests read
+`t2.metal`'s library, which needs Apple's compiler: `gpu/dxg/test/t2/*.ll` are its three functions (a kernel, a
+vertex function with stage-in attributes, a fragment function with a constant buffer, a texture and a sampler)
+written as AIR by hand, put in a metallib by `gpu/dxg/test/mkmetallib` with metal2vulkan-devtools' writer.
+
+| Test | dzn | lavapipe |
+|---|---|---|
+| t2-local (buffers both ways, a render pass, 1000 frames of 100 draws) | all as expected, 1.9 s | all as expected, 3.8 s |
+| t3-local (status before the wait, partial read-backs, BC1 blocks, null unbind) | all as expected, 0.8 s | all as expected, 0.4 s |
+| t2-remote (the same through `xm2v-server` on 127.0.0.1) | all as expected, 1.3 s | all as expected, 3.6 s |
+| t3-remote (and the renderer killed mid-command-buffer: status 5) | all as expected, 0.9 s | all as expected, 0.4 s |
+
+t2's 1000 frames of 100 draws into a 256x256 target, not waited for: 0.758 ms a frame on dzn and 3.502 ms on
+lavapipe in-process, 0.748 and 3.498 ms through the server (9.3 MB sent for the 1000 frames). dzn reports at most
+1024x1024x64 threads per threadgroup (D3D12's z limit) where lavapipe reports 1024 in each.
+
+## Notes
+
+- `/tmp` in this distribution goes when the distribution stops (it stopped once during this work). The scripts keep
+  everything under `$BERINGIA_WORK`, Mesa's shader cache (`MESA_SHADER_CACHE_DIR`) and `xm2v-server`'s cache
+  included, except `/tmp/m2v-cache`, which xnulinux's `t2.c` and `t3.c` hard-code for their in-process runs. The runs
+  above still used `~/.cache/mesa_shader_cache` and the server's default `/tmp/m2v-cache`, shared between runs, so
+  the timings mix cold and warm caches. Disk: `gpu/dzn` took 74 GB, of which the tree's two debug target directories
+  (the lane's `--cfg m2v_gpu` and plain builds) 37 and 34 GB, the toolchain 0.9 GB, Mesa's source and build 0.6 GB.
+- While a hosted macOS run was going, WSL's eth0 dropped new connections for minutes at a time (that run's own
+  network monitor saw its probes fail too); the downloads of this stage went through a local SOCKS proxy that leaves
+  from Windows (`ALL_PROXY=socks5h://127.0.0.1:1080`, `CARGO_HTTP_PROXY` for cargo, apt's `Acquire::https::Proxy`).
+  The scripts honour those variables and set none.
+- Nothing here loads a kernel module or touches the hosted run; the GPU is shared with the Windows desktop.
+- The retry and paced reruns and the files `results/lane-dzn-failures.tsv`, `lane-dzn-final.tsv`,
+  `conformance-verdicts.tsv` and `conformance-dzn-gaps.txt` were made by hand (ad-hoc scripts over the scripts'
+  output), not by the scripts here.
+- The crates: `metal2vulkan.Cargo.lock` for the tree, `m2v-bridge.Cargo.lock` for the bridge built on Linux and
+  `test/mkmetallib/Cargo.lock`, which the scripts copy into place; their builds take `--locked`, except the lane's
+  runner, which calls cargo itself (the script warns if it changed the lock file).
+- Not done in D0: the m2v_cpu_icd lane on lavapipe (metal2vulkan's own CI runs it), a validation layer with
+  `VK_EXT_layer_settings`, and any look into the causes of the crashes and of the 163 assertions.

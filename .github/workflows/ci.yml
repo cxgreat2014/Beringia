@@ -17,7 +17,7 @@ jobs:
           sudo apt-get install -y shellcheck
           # bash scripts run on the Linux host
           shellcheck -S error scripts/*.sh scripts/*/*.sh tools/*/*.sh kexts/*/build.sh tests/host/*.sh tests/e2e/*.sh \
-            gpu/cpu-metal/scripts/*.sh
+            gpu/cpu-metal/scripts/*.sh gpu/dxg/scripts/*.sh
           # POSIX sh scripts that run inside the hosted macOS (a LaunchAgent's minimal environment)
           shellcheck -S error -s sh tools/macos/*.sh
       - name: python syntax

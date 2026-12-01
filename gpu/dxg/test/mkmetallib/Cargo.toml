@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Wraps AIR bitcode modules into a metallib with metal2vulkan-devtools' writer (a host with no Metal compiler).
+# gpu/dxg/scripts/test-m2v-remote.sh builds it from a copy beside the tree test-m2v.sh makes
+# ($BERINGIA_WORK/gpu/dzn/metal2vulkan), which the path below names.
+[package]
+name = "mkmetallib"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+metal2vulkan-devtools = { path = "../metal2vulkan/crates/metal2vulkan-devtools" }
+
+[workspace]
