@@ -23,24 +23,38 @@
 #                                  tools/debug/fbshot.py through /dev/beringia-fb
 #   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image (scripts/run/disk-copy.sh)
 #   BERINGIA_RUN_ID=ID             use this run id (scripts/run/experiment.sh sets it); default: the date and time
+#                                  (with -iN for instance N >= 1)
+#   BERINGIA_INSTANCE=0|1          one of two instances that share the machine (docs/adr/0009-two-instances.md): its own
+#                                  modules, devices, network, locks and watchdog marker, and its share of the memory
+#                                  (BERINGIA_CARVE_N, by default half of BERINGIA_CARVE) and of the CPUs (Linux CPUs
+#                                  from BERINGIA_LINUX_CPU_N, default 1 and 5). Unset: one run with all of it, as before
 #
-# One run at a time: boot.sh and stop.sh serialize on /run/beringia/run.lock, and boot.sh refuses to start while the
-# modules of an earlier run are still loaded (end that run with stop.sh first; it keeps its own evidence). Every
-# distribution of the WSL VM shares one kernel and its carve-outs but has its own /run, so with BERINGIA_WIN_DIR a
-# run also holds the directory $BERINGIA_WIN_DIR/run.lock (taken atomically with mkdir) from here until stop.sh.
+# One run per instance at a time: boot.sh and stop.sh serialize on the instance's run.lock (/run/beringia/ for instance
+# 0, /run/beringia1/ for instance 1), and boot.sh refuses to start while the modules of an earlier run of the instance
+# are still loaded (end that run with stop.sh first; it keeps its own evidence), or while another instance uses some of
+# the same memory or CPUs. Every distribution of the WSL VM shares one kernel and its carve-outs but has its own
+# /run, so with BERINGIA_WIN_DIR a run also holds the directory $BERINGIA_WIN_DIR/run.lock (instance 1: run1.lock),
+# taken atomically with mkdir, from here until stop.sh.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
-: "${BERINGIA_CARVE:?set BERINGIA_CARVE to the memmap= reservations (docs/setup/wsl2.md)}"
+[ -n "${BERINGIA_CARVE:-}${BERINGIA_RUN_CARVE:-}" ] || die "set BERINGIA_CARVE to the memmap= reservations (docs/setup/wsl2.md)"
+[ -n "$BERINGIA_RUN_CARVE" ] || die "BERINGIA_CARVE=$BERINGIA_CARVE cannot be shared by $BERINGIA_INSTANCES instances:" \
+	"set BERINGIA_CARVE_0 and BERINGIA_CARVE_1 (docs/adr/0009-two-instances.md)"
 secs=${1:-10}
 
-mkdir -p /run/beringia
-exec 9>/run/beringia/run.lock
-flock -w "${BERINGIA_LOCK_WAIT:-600}" 9 || die "another boot.sh or stop.sh holds /run/beringia/run.lock"
-if grep -q -E '^beringia_(xnu|host) ' /proc/modules; then
-	die "a run is still active (the Beringia modules are loaded; ${BERINGIA_WIN_DIR:+see $BERINGIA_WIN_DIR/run/armed, }end it with scripts/run/stop.sh)"
+mkdir -p "$BERINGIA_STATE"
+exec 9>"$BERINGIA_STATE/run.lock"
+flock -w "${BERINGIA_LOCK_WAIT:-600}" 9 || die "another boot.sh or stop.sh holds $BERINGIA_STATE/run.lock"
+if beringia_active; then
+	die "a run of instance $bi is still active (${BERINGIA_HOST_MOD} or ${BERINGIA_XNU_MOD} is loaded; ${BERINGIA_WIN_RUN:+see $BERINGIA_WIN_RUN/armed, }end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh)"
 fi
-run_id=${BERINGIA_RUN_ID:-$(date +%Y%m%d-%H%M%S)}
+run_id=${BERINGIA_RUN_ID:-$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}}
+
+# Another instance that runs must keep its memory and its CPUs: say so now rather than with a failed claim or a CPU
+# shared by two hosted kernels. Checked again under the machine's boot lock below, where it counts.
+first=$BERINGIA_RUN_LINUX_CPU count=${BERINGIA_NCPUS:-1}
+beringia_check_others "$first" "$count" "$BERINGIA_RUN_CARVE"
 
 # The lock across distributions. It is on the Windows side and survives a reset of the VM, so a lock recorded under
 # another boot_id (an earlier boot of the VM, when no module can still be loaded) is stale and taken over.
@@ -59,7 +73,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		die "BERINGIA_WIN_DIR=$BERINGIA_WIN_DIR is on ${fstype:-no} file system, not a Windows (drvfs) mount: is it mounted?" ;;
 	esac
 	mkdir -p "$BERINGIA_WIN_DIR"
-	lockdir=$BERINGIA_WIN_DIR/run.lock lockowner=$BERINGIA_WIN_DIR/run.lock/owner
+	lockdir=$BERINGIA_WIN_LOCK lockowner=$BERINGIA_WIN_LOCK/owner
 	boot_id=$(cat /proc/sys/kernel/random/boot_id)
 	if ! mkdir "$lockdir" 2>/dev/null; then
 		held=$(tr '\n' ' ' 2>/dev/null < "$lockowner" || true)
@@ -74,7 +88,8 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		fi
 	fi
 	xlock=$lockdir
-	printf 'distro=%s\nrun_id=%s\nboot_id=%s\nstarted=%s\n' "$(wsl_distro)" "$run_id" "$boot_id" "$(date -Is)" > "$lockowner.tmp"
+	printf 'distro=%s\nrun_id=%s\ninstance=%s\nboot_id=%s\nstarted=%s\n' "$(wsl_distro)" "$run_id" "$bi" "$boot_id" "$(date -Is)" \
+		> "$lockowner.tmp"
 	mv -f "$lockowner.tmp" "$lockowner"
 fi
 
@@ -87,13 +102,15 @@ if [ "${BERINGIA_NO_BUILD:-0}" != 1 ]; then
 fi
 img=${BERINGIA_KERNEL:-$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped}
 [ -f "$img" ] || die "no $img (scripts/xnu/build.sh)"
-mkdir -p /lib/firmware/beringia
-install -m 0644 "$img" /lib/firmware/beringia/kernel
+# per instance: another instance's boot.sh may be installing its own kernel at the same time
+fw=/lib/firmware/beringia$BERINGIA_SFX
+mkdir -p "$fw"
+install -m 0644 "$img" "$fw/kernel"
 ramdisk_param=
 if [ -n "${BERINGIA_RAMDISK:-}" ]; then
 	[ -f "$BERINGIA_RAMDISK" ] || die "no ramdisk image at $BERINGIA_RAMDISK"
-	install -m 0644 "$BERINGIA_RAMDISK" /lib/firmware/beringia/ramdisk
-	ramdisk_param="ramdisk=/lib/firmware/beringia/ramdisk"
+	install -m 0644 "$BERINGIA_RAMDISK" "$fw/ramdisk"
+	ramdisk_param="ramdisk=$fw/ramdisk"
 fi
 disk_param=
 if [ -z "${BERINGIA_DISK:-}" ] && [ -n "${BERINGIA_GOLDEN:-}" ]; then
@@ -101,7 +118,7 @@ if [ -z "${BERINGIA_DISK:-}" ] && [ -n "${BERINGIA_GOLDEN:-}" ]; then
 	BERINGIA_DISK=$("$BERINGIA_ROOT/scripts/run/disk-copy.sh" "$run_id")
 fi
 if [ -n "${BERINGIA_DISK:-}" ]; then
-	[ -f "$BERINGIA_DISK" ] || die "no disk image at $BERINGIA_DISK"
+	[ -f "$BERINGIA_DISK" ] || [ -b "$BERINGIA_DISK" ] || die "no disk image at $BERINGIA_DISK"
 	disk_param="disk=$BERINGIA_DISK"
 fi
 osk_param=
@@ -128,8 +145,9 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "xnu_src=$BERINGIA_XNU_SRC"
 		echo "xnu_rev=$(rev "$BERINGIA_XNU_SRC")"
 		echo "kernel_sha256=$(sha256sum "$img" | cut -d' ' -f1)"
-		echo "carve=$BERINGIA_CARVE"
-		echo "ram=${BERINGIA_RAM:-<none>}"
+		echo "instance=$bi${BERINGIA_INSTANCE:+ (of $BERINGIA_INSTANCES)}"
+		echo "carve=$BERINGIA_RUN_CARVE"
+		echo "ram=${BERINGIA_RUN_RAM:-<none>}"
 		echo "boot_args=${BERINGIA_BOOT_ARGS:-<loader default>}"
 		echo "ramdisk=${BERINGIA_RAMDISK:-<none>}"
 		echo "disk=${BERINGIA_DISK:-<none>}"
@@ -137,16 +155,32 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		[ -z "${BERINGIA_NOTE:-}" ] || echo "note=$BERINGIA_NOTE"
 		echo "dsmos_key=$([ -n "$osk_param" ] && echo supplied || echo none)"
 		echo "fb=${BERINGIA_FB-<loader default>}"
-		echo "linux_cpu=${BERINGIA_LINUX_CPU:-1}"
+		echo "linux_cpu=$BERINGIA_RUN_LINUX_CPU"
 		echo "ncpus=${BERINGIA_NCPUS:-1}"
 	} > "$run_dir/meta.txt"
 else
 	echo "warning: BERINGIA_WIN_DIR is not set: no run directory, and the watchdog is not armed" >&2
 fi
 
-# The host settings changed below are saved once (not again by a second boot without stop.sh) and put back by stop.sh.
-state=/run/beringia
-mkdir -p "$state"
+# From here to the insmods, one boot.sh at a time on the whole machine, whatever the instance or the distribution (the
+# lock is in $BERINGIA_MACHINE_STATE, /mnt/wsl/beringia on WSL2): the check that no other instance has this run's
+# CPUs or memory, which then never finds another instance between its two insmods; the saved host settings; the
+# kernel log; the VMBus channel moves. Two writes for the same VMBus channel at once can leave one writer waiting for
+# good (Linux matches Hyper-V's answers to ModifyChannel by channel, and two answers can complete the same request;
+# the other waits uninterruptibly): that held instance 0's boot.sh when both instances booted at once (run
+# 20261201-221042).
+mkdir -p "$BERINGIA_MACHINE_STATE"
+exec 6>"$BERINGIA_MACHINE_STATE/boot.lock"
+flock -w "${BERINGIA_LOCK_WAIT:-600}" 6 || die "another boot.sh holds $BERINGIA_MACHINE_STATE/boot.lock"
+export BERINGIA_BOOTING=1	# restore_host_settings: this boot.sh holds the boot lock itself
+beringia_check_others "$first" "$count" "$BERINGIA_RUN_CARVE"
+others_cpus=(${BERINGIA_OTHER_CPUS[@]+"${BERINGIA_OTHER_CPUS[@]}"})
+
+# The host settings changed below are saved once (not again by a second boot without stop.sh, nor by a second instance)
+# and put back by the stop.sh of the last instance to stop, both under host-settings.lock.
+state=$BERINGIA_MACHINE_STATE
+exec 7>"$state/host-settings.lock"
+flock -w 60 7 || die "cannot lock $state/host-settings.lock"
 if [ ! -f "$state/host-settings" ]; then
 	{
 		for k in kernel.panic_on_oops kernel.softlockup_panic kernel.softlockup_all_cpu_backtrace kernel.panic_on_rcu_stall; do
@@ -165,11 +199,22 @@ fi
 # Console log level 7: Beringia's pr_info lines also reach the console, which the host records
 # (.wslconfig wsl2.debugConsoleLogFile) even when the guest is wedged.
 dmesg -n 7
+flock -u 7
 
-dmesg -C
+# The kernel log is the machine's: cleared only when no other instance is loaded (any distribution: the kernel is
+# shared) and none is booting or stopping in this one (its run.lock is held). An instance booting elsewhere has
+# written nothing yet: its marker comes under the boot lock this boot.sh holds.
+clear_log=1
+beringia_others_active && clear_log=0
+for ((i = 0; i < BERINGIA_INSTANCES; i++)); do
+	[ "$i" != "$bi" ] || continue
+	l=/run/beringia${i#0}/run.lock
+	[ ! -e "$l" ] || flock -n "$l" true || clear_log=0
+done
+[ "$clear_log" = 0 ] || dmesg -C
 # A marker in the kernel log: the host-side console log the watchdog mirrors into runs/<id>/console.log holds the
 # whole VM's history, and experiment.sh cuts this run's part out of it from here (console-run.log).
-echo "beringia: run $run_id begins" > /dev/kmsg
+echo "$BERINGIA_LOG_PREFIX run $run_id begins" > /dev/kmsg
 [ -z "${BERINGIA_TRACE:-}" ] || : > "$BERINGIA_TRACE"
 
 # Arm the watchdog just before the risky part (scripts/run/wsl-watchdog.ps1 reads this; stop.sh removes it). At the
@@ -177,9 +222,11 @@ echo "beringia: run $run_id begins" > /dev/kmsg
 # kill a still-running XNU (with its disk image mounted read-write) instead of stopping it.
 arm=
 if [ -n "$run_dir" ]; then
-	arm=$BERINGIA_WIN_DIR/run/armed
+	mkdir -p "$BERINGIA_WIN_RUN"
+	arm=$BERINGIA_WIN_RUN/armed
 	{
 		echo "run_id=$run_id"
+		echo "instance=$bi"	# the watchdog runs stop_script with BERINGIA_INSTANCE set to it
 		echo "run_dir=$(wslpath -w "$run_dir")"
 		echo "run_dir_wsl=$run_dir"
 		echo "distro=$(wsl_distro)"	# the watchdog runs stop_script there
@@ -187,15 +234,15 @@ if [ -n "$run_dir" ]; then
 		echo "stop_script=$BERINGIA_ROOT/scripts/run/stop.sh"
 	} > "$arm.tmp"
 	mv -f "$arm.tmp" "$arm"
-	echo "$run_dir" > "$BERINGIA_WIN_DIR/run/last"
+	echo "$run_dir" > "$BERINGIA_WIN_RUN/last"
 fi
 # If loading fails, do not leave a dead run armed for the watchdog to act on later, nor the fail-fast settings on.
 # Unload only what this script loaded: a module of that name may be another distribution's run.
 loaded_host=0 loaded_xnu=0
 load_failed() {
 	set +e	# an EXIT trap stops at its first failing command under set -e: the lock must still be released
-	[ "$loaded_xnu" = 0 ] || rmmod beringia_xnu 2>/dev/null || true
-	[ "$loaded_host" = 0 ] || rmmod beringia_host 2>/dev/null || true
+	[ "$loaded_xnu" = 0 ] || rmmod "$BERINGIA_XNU_MOD" 2>/dev/null || true
+	[ "$loaded_host" = 0 ] || rmmod "$BERINGIA_HOST_MOD" 2>/dev/null || true
 	[ -z "$arm" ] || [ ! -f "$arm" ] || mv -f "$arm" "$run_dir/armed.load-failed"
 	restore_host_settings
 	release_xlock
@@ -207,16 +254,27 @@ trap load_failed EXIT
 # bound four of netvsc's channels, eth0 received nothing for the whole run (2026-12-01); moving the channels while XNU
 # ran did not revive it, and it recovered once the run ended. The likely cause: a hosted CPU runs the softirqs (NAPI)
 # that its channels' interrupts raise only between its stretches in XNU. A channel that cannot be moved is left alone.
-first=${BERINGIA_LINUX_CPU:-1} count=${BERINGIA_NCPUS:-1}
+# Off the CPUs of every instance that runs, and with BERINGIA_INSTANCE off both instances' default CPUs (4 each), so
+# that the second run's moves do not put channels on the first run's CPUs.
+hosted=("$first:$count" "${others_cpus[@]}")
+[ -z "${BERINGIA_INSTANCE-}" ] || for ((i = 0; i < BERINGIA_INSTANCES; i++)); do
+	v=BERINGIA_LINUX_CPU_$i; hosted+=("${!v:-$((1 + 4 * i))}:4")
+done
+is_hosted() {
+	local h
+	for h in "${hosted[@]}"; do [ "$1" -ge "${h%:*}" ] && [ "$1" -lt $((${h%:*} + ${h#*:})) ] && return 0; done
+	return 1
+}
 spares=()
 for ((c = 0; c < $(nproc --all); c++)); do
-	[ "$c" -ge "$first" ] && [ "$c" -lt $((first + count)) ] || spares+=("$c")
+	is_hosted "$c" || spares+=("$c")
 done
+# Each channel's CPU is read under the boot lock, so a second boot.sh finds the first one's moves done.
 moved=0 moves=
 for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 	[ ${#spares[@]} -gt 0 ] && [ -w "$f" ] || continue
 	cpu=$(cat "$f")
-	[ "$cpu" -ge "$first" ] && [ "$cpu" -lt $((first + count)) ] || continue
+	is_hosted "$cpu" || continue
 	to=${spares[$((moved % ${#spares[@]}))]}
 	if echo "$to" > "$f" 2> /dev/null; then
 		moved=$((moved + 1))
@@ -227,15 +285,17 @@ for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 done
 [ -z "$run_dir" ] || echo "vmbus_moved=${moves# }" >> "$run_dir/meta.txt"
 
-insmod "$BERINGIA_ROOT/host/beringia_host.ko" carve="$BERINGIA_CARVE" ${BERINGIA_RAM:+ram="$BERINGIA_RAM"} \
+insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
-insmod "$BERINGIA_ROOT/loader/beringia_xnu.ko" linux_cpu="${BERINGIA_LINUX_CPU:-1}" ncpus="${BERINGIA_NCPUS:-1}" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
+insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
 loaded_xnu=1
 trap - EXIT
 flock -u 9	# the loaded modules now mark the run as active; stop.sh may take the lock
+flock -u 6	# and another instance's boot.sh may go on: both modules are in, with their parameters
+unset BERINGIA_BOOTING
 sleep "$secs"
-dmesg | grep -E "beringia|BUG:|Oops:|RIP:|WARNING:|rcu:|watchdog:" | tail -200
-[ -z "$run_dir" ] || { dmesg > "$run_dir/dmesg.txt"; echo "run $run_id: $run_dir (watchdog armed; scripts/run/stop.sh to end)"; }
+dmesg | grep -E "$BERINGIA_LOG_PREFIX|BUG:|Oops:|RIP:|WARNING:|rcu:|watchdog:" | tail -200
+[ -z "$run_dir" ] || { dmesg > "$run_dir/dmesg.txt"; echo "run $run_id: $run_dir (watchdog armed;${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh to end)"; }

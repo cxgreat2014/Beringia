@@ -5,14 +5,16 @@
 #
 #   sudo tools/debug/harvest.sh [--clear] [IMAGE] [OUTDIR]
 #
-# OUTDIR defaults to "macos-logs" in the newest run directory under $BERINGIA_WIN_DIR/runs, IMAGE to the disk that run
-# booted (its meta.txt: with BERINGIA_GOLDEN, the run's own copy), else $BERINGIA_DISK. --clear then empties the
+# OUTDIR defaults to "macos-logs" in the newest run directory under $BERINGIA_WIN_DIR/runs of instance
+# $BERINGIA_INSTANCE (default 0), IMAGE to the disk that run booted (its meta.txt: with BERINGIA_GOLDEN, the run's own
+# snapshot or copy; a snapshot gone with a restart of the WSL VM is put together again), else $BERINGIA_DISK. --clear then empties the
 # image's unified log, launchd log and crash reports, for an image that is booted again (a per-run copy needs none).
 #
 # The image is mounted with the linux-apfs-rw driver ($BERINGIA_APFS_KO, or an apfs module already loaded/installed)
 # in a private mount namespace, so the mount does not leak into other namespaces (WSL services hold copies of shared
-# mounts, which keeps the loop device and the module busy). Refuses to run while beringia_xnu is loaded: XNU has the
-# image open read-write.
+# mounts, which keeps the loop device and the module busy). Refuses to run while a loaded loader (beringia_xnu, or
+# another instance's beringia_xnuN) has the image open: XNU writes it. A run's snapshot (scripts/run/disk-copy.sh) is a
+# block device and is mounted as it is; a copy is a file, mounted through a loop device.
 #
 # Unified log decoding uses Mandiant's macos-UnifiedLogs (Apache-2.0) "unifiedlog_iterator" from $BERINGIA_UNIFIEDLOG
 # (path to the binary). It runs on a Linux scratch copy (much faster than on /mnt/c) and leaves unifiedlog.jsonl.gz
@@ -27,19 +29,35 @@ if [ "${1:-}" = --clear ]; then
 	shift
 fi
 [ "$(id -u)" = 0 ] || die "run as root (mount)"
-grep -q '^beringia_xnu ' /proc/modules && die "beringia_xnu is loaded: end the run first (scripts/run/stop.sh)"
-last=
-if [ -n "${BERINGIA_WIN_DIR:-}" ] && [ -d "$BERINGIA_WIN_DIR/runs" ]; then
-	# run ids are timestamps (YYYYmmdd-HHMMSS), so the last one in sort order is the newest run
-	last=$(find "$BERINGIA_WIN_DIR/runs" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-fi
+# the newest run of this instance (run ids are timestamps; instance 1's end in -i1)
+runs=$(beringia_runs)
+last=${runs##*$'\n'}
 img=${1:-}
 if [ -z "$img" ] && [ -n "$last" ] && [ -f "$last/meta.txt" ]; then
 	img=$(sed -n 's/^disk=//p' "$last/meta.txt")
 fi
 [ -n "$img" ] && [ "$img" != "<none>" ] || img=${BERINGIA_DISK:-}
-[ -n "$img" ] && [ -f "$img" ] || die "no image ${img:-given, none in the meta.txt of the newest run, no BERINGIA_DISK}"
+# a run's snapshot is gone after a restart of the WSL VM; its files are not
+case $img in
+/dev/mapper/beringia-*) [ -e "$img" ] || img=$("$BERINGIA_ROOT/scripts/run/disk-copy.sh" --attach "${img#/dev/mapper/beringia-}") ;;
+esac
+[ -n "$img" ] && { [ -f "$img" ] || [ -b "$img" ]; } ||
+	die "no image ${img:-given, none in the meta.txt of the newest run, no BERINGIA_DISK}"
+# Never while XNU may write it: the disk of any loaded loader, compared as a device or a file (not as a path), and the
+# disk of a run whose instance is still loaded with that run armed.
+beringia_disk_in_use "$img" && die "$img is the disk of a loaded run: end the run first (scripts/run/stop.sh)"
 out=${2:-}
+rd=$last
+[ -z "$out" ] || [ ! -f "$(dirname "$out")/meta.txt" ] || rd=$(cd "$(dirname "$out")" && pwd)
+if [ -n "$rd" ] && [ -f "$rd/meta.txt" ]; then
+	ri=$(sed -n 's/^instance=\([0-9]*\).*/\1/p' "$rd/meta.txt"); ri=${ri:-0}
+	armed=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run${ri#0}/armed}
+	l=$(beringia_loaded)
+	if grep -q "^$ri " <<< "$l" && [ -n "$armed" ] && [ -f "$armed" ] &&
+		[ "$(sed -n 's/^run_dir_wsl=//p' "$armed")" = "$rd" ]; then
+		die "run $(basename "$rd") of instance $ri is still loaded: end it first (BERINGIA_INSTANCE=$ri scripts/run/stop.sh)"
+	fi
+fi
 if [ -z "$out" ]; then
 	[ -n "$last" ] || die "no OUTDIR and no run directory under \$BERINGIA_WIN_DIR/runs"
 	out=$last/macos-logs
@@ -50,7 +68,7 @@ owner=$(stat -c %U "$(dirname "$out")")
 
 if ! grep -q '^apfs ' /proc/modules; then
 	if [ -n "${BERINGIA_APFS_KO:-}" ]; then
-		insmod "$BERINGIA_APFS_KO"
+		insmod "$BERINGIA_APFS_KO" || grep -q '^apfs ' /proc/modules	# or another instance's harvest loaded it
 	else
 		modprobe apfs || die "no apfs module: set BERINGIA_APFS_KO to linux-apfs-rw's apfs.ko"
 	fi
@@ -63,11 +81,12 @@ log "copying logs from $img"
 unshare -m --propagation private bash -s "$img" "$scratch" "$clear" <<'EOF'
 set -euo pipefail
 img=$1 dst=$2 clear=$3
-mnt=$(mktemp -d)
+mnt=$(mktemp -d) loop=,loop
+[ ! -b "$img" ] || loop=
 if [ "$clear" = 1 ]; then
-	mount -t apfs -o readwrite,loop "$img" "$mnt"
+	mount -t apfs -o "readwrite$loop" "$img" "$mnt"
 else
-	mount -t apfs -o ro,loop "$img" "$mnt"
+	mount -t apfs -o "ro$loop" "$img" "$mnt"
 fi
 trap 'sync; umount "$mnt"; rmdir "$mnt"' EXIT
 copy() {	# source relative to the volume root, destination

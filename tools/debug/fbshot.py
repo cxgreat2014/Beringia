@@ -4,6 +4,8 @@
 #
 #   sudo tools/debug/fbshot.py [OUT.png]          default: fb-YYYYmmdd-HHMMSS.png in the current directory
 #   sudo tools/debug/fbshot.py --every 5 DIR      one screenshot every 5 seconds into DIR, until interrupted
+#   --instance N                                 instance N's framebuffer (/dev/beringia-fbN; docs/adr/0009-two-instances.md)
+#                                                default $BERINGIA_INSTANCE, else instance 0's /dev/beringia-fb
 #
 # The device is root-only (it shows whatever macOS displays). Pixels are XRGB8888 (bytes B, G, R, X).
 import argparse
@@ -13,8 +15,21 @@ import sys
 import time
 import zlib
 
-DEV = "/dev/beringia-fb"
-GEOMETRY = "/sys/class/misc/beringia-fb/geometry"
+DEV = GEOMETRY = None
+
+
+def use_instance(n=None):
+    """Instance n's framebuffer (default $BERINGIA_INSTANCE): no suffix for instance 0, as before."""
+    global DEV, GEOMETRY
+    n = str(os.environ.get("BERINGIA_INSTANCE", "") if n is None else n) or "0"
+    if not n.isdigit():
+        raise SystemExit("not an instance number: %s" % n)
+    sfx = "" if int(n) == 0 else str(int(n))
+    DEV = "/dev/beringia-fb" + sfx
+    GEOMETRY = "/sys/class/misc/beringia-fb%s/geometry" % sfx
+
+
+use_instance()
 
 
 def geometry():
@@ -67,7 +82,10 @@ def main():
     p = argparse.ArgumentParser(description="Save the hosted XNU framebuffer as PNG")
     p.add_argument("out", nargs="?", help="PNG file, or a directory with --every")
     p.add_argument("--every", type=float, metavar="SECONDS", help="keep taking screenshots at this interval")
+    p.add_argument("--instance", metavar="N", help="instance N's framebuffer (default $BERINGIA_INSTANCE, else 0)")
     a = p.parse_args()
+    if a.instance is not None:
+        use_instance(a.instance)
     stamp = lambda: time.strftime("fb-%Y%m%d-%H%M%S.png")
     if a.every:
         d = a.out or "."

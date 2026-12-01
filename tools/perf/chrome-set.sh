@@ -3,7 +3,7 @@
 # The standard display measurements on the Chrome window scripts/run/chrome-demo.sh opens, into the run directory
 # (tools/perf/fbperf.sh), each labelled PREFIX-NAME. Run as root while the run goes, or as an experiment action:
 #
-#   sudo tools/perf/chrome-set.sh [PREFIX]                 PREFIX defaults to "run"
+#   sudo tools/perf/chrome-set.sh [PREFIX]                 PREFIX defaults to "run"; BERINGIA_INSTANCE=N: instance N's
 #   sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"
 #
 #   idle            10 s of frames with nothing driven (the menu bar clock is all that should change)
@@ -28,7 +28,9 @@ root=$(cd "$here/../.." && pwd)
 p=${1:-run}
 perf() { "$here/fbperf.sh" "$@" || echo "chrome-set: fbperf $* failed; going on" >&2; }
 inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
-read -r W H _ _ < /sys/class/misc/beringia-fb/geometry
+# instance N's devices and run (docs/adr/0009-two-instances.md); fbperf.sh and inject.py take BERINGIA_INSTANCE too
+sfx=${BERINGIA_INSTANCE:-0}; sfx=${sfx#0}
+read -r W H _ _ < "/sys/class/misc/beringia-fb$sfx/geometry"
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
 # two desktop points right of the window (x 22..1222), below the notifications and above the Dock
 ax=$((W * 5 / 6)) ay=$((H / 2)) bx=$((W * 5 / 6 + 60)) by=$((H / 2 + 80))
@@ -58,7 +60,7 @@ inj key escape
 inj move $(at "$ax" "$ay")
 
 viewer=$root/tools/viewer/beringia-viewer
-arm=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run/armed}
+arm=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$sfx/armed}
 rd=
 if [ -n "$arm" ] && [ -f "$arm" ]; then rd=$(sed -n 's/^run_dir_wsl=//p' "$arm"); fi
 out=${BERINGIA_PERF_OUT:-${rd:+$rd/perf}}

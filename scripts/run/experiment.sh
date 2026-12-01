@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# One experiment, start to finish, as one command: boot a fresh copy of the golden image (optionally patched), take
+# One experiment, start to finish, as one command: boot a fresh snapshot of the golden image (optionally patched), take
 # screenshots, dump the threads of chosen processes with their user stacks, stop, harvest macOS's own logs, and write
-# summary.json / summary.txt into the run directory. Run as root (wsl -u root).
+# summary.json / summary.txt into the run directory. Run as root (wsl -u root). With BERINGIA_INSTANCE (boot.sh), the
+# run is that instance's, and another instance can run an experiment at the same time (docs/adr/0009-two-instances.md).
 #
 #   scripts/run/experiment.sh [options]
 #     --note TEXT          what the experiment tests (meta.txt, summary)
@@ -18,11 +19,11 @@
 #                          output in actions.log
 #     --keep-running       leave XNU running at the end (no stop, no harvest)
 #
-# Needs BERINGIA_GOLDEN (the image is copied by scripts/run/disk-copy.sh) and the usual boot.sh settings (local.env,
-# BERINGIA_BOOT_ARGS, BERINGIA_KERNEL, ...). Optional: BERINGIA_APFS_KO (linux-apfs-rw, for --image-patch and the
-# harvest), BERINGIA_UNIFIEDLOG (log decoder), BERINGIA_DYLD_CACHE (to name user frames; default: the extracted
-# system tree's cache under $BERINGIA_ASSETS/final-root). The evidence is in the run directory
-# ($BERINGIA_WIN_DIR/runs/<id>/); the disk copy stays in $BERINGIA_WORK/runs/<id>/ until disk-copy.sh prunes it.
+# Needs BERINGIA_GOLDEN (each run's disk is a snapshot or a copy of it, scripts/run/disk-copy.sh) and the usual boot.sh
+# settings (local.env, BERINGIA_BOOT_ARGS, BERINGIA_KERNEL, ...). Optional: BERINGIA_APFS_KO (linux-apfs-rw, for
+# --image-patch and the harvest), BERINGIA_UNIFIEDLOG (log decoder), BERINGIA_DYLD_CACHE (to name user frames; default:
+# the extracted system tree's cache under $BERINGIA_ASSETS/final-root). The evidence is in the run directory
+# ($BERINGIA_WIN_DIR/runs/<id>/); the run's disk stays in $BERINGIA_WORK/runs/<id>/ until disk-copy.sh prunes it.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
@@ -44,14 +45,14 @@ while [ $# -gt 0 ]; do
 done
 : "${BERINGIA_GOLDEN:?set BERINGIA_GOLDEN (local.env)}"
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the evidence goes there}"
-# One experiment at a time, from the disk copy on: boot.sh's lock covers only the module load, so two experiments
-# started close together both made (and patched) a 30 GB copy before the second was refused (2026-11-28).
-mkdir -p /run/beringia
-exec 8>/run/beringia/experiment.lock
-flock -n 8 || die "another experiment.sh is running (/run/beringia/experiment.lock)"
-grep -q -E '^beringia_(xnu|host) ' /proc/modules && die "a run is still active: end it with scripts/run/stop.sh"
+# One experiment per instance at a time, from the disk copy on: boot.sh's lock covers only the module load, so two
+# experiments started close together both made (and patched) a 30 GB copy before the second was refused (2026-11-28).
+mkdir -p "$BERINGIA_STATE"
+exec 8>"$BERINGIA_STATE/experiment.lock"
+flock -n 8 || die "another experiment.sh is running ($BERINGIA_STATE/experiment.lock)"
+beringia_active && die "a run of instance $bi is still active: end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh"
 # boot.sh runs with BERINGIA_NO_BUILD=1 below: the modules must be built (as the tree's owner) before the disk copy.
-for m in host/beringia_host.ko loader/beringia_xnu.ko; do
+for m in "host/$BERINGIA_HOST_MOD.ko" "loader/$BERINGIA_XNU_MOD.ko"; do
 	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m: build the modules first (make -C host KDIR=\$LINUX_KDIR; the same for loader)"
 done
 root=$BERINGIA_ROOT
@@ -59,17 +60,20 @@ cache=${BERINGIA_DYLD_CACHE:-$BERINGIA_ASSETS/final-root/System/Library/dyld/dyl
 
 apfs_loaded() {
 	grep -q '^apfs ' /proc/modules && return
-	if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi
+	# another instance's experiment may be loading it at the same moment
+	if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi || grep -q '^apfs ' /proc/modules
 }
 
-run_id=$(date +%Y%m%d-%H%M%S)
+run_id=$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}
 run_dir=$BERINGIA_WIN_DIR/runs/$run_id
 log "experiment $run_id${note:+: $note}"
 copy=$("$root/scripts/run/disk-copy.sh" "$run_id")
 if [ -n "$patch" ]; then
 	apfs_loaded
-	log "patching the disk copy: $patch"
-	unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); mount -t apfs -o readwrite,loop "$1" "$m"
+	log "patching the run's disk: $patch"
+	# a snapshot is a block device of its own; a copy is a file, mounted through a loop device
+	unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); o=readwrite; [ -b "$1" ] || o=$o,loop
+		mount -t apfs -o "$o" "$1" "$m"
 		trap "sync; umount \"$m\"; rmdir \"$m\"" EXIT
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" || die "the image patch failed"
@@ -86,7 +90,9 @@ t0=$(date +%s)
 [ -z "$patch" ] || echo "image_patch=$patch" >> "$run_dir/meta.txt"
 log "running; run directory $run_dir"
 
-panicked() { dmesg | grep -c "XNU PANIC" > /dev/null; }   # not grep -q: an early exit is SIGPIPE under pipefail
+# this instance's lines only: another instance's panic is that run's (not grep -q: an early exit is SIGPIPE under
+# pipefail)
+panicked() { dmesg | grep -F "$BERINGIA_LOG_PREFIX" | grep -c "XNU PANIC" > /dev/null; }
 # One timeline: screenshots and --do actions, in time order (an action and a shot at the same second: the action first).
 IFS=, read -r -a times <<< "$shots"
 timeline=$( { for t in "${times[@]}"; do printf '%s\t1\tshot\n' "$t"; done
@@ -116,10 +122,13 @@ if [ -n "$dumps" ] && ! panicked; then
 	dmesg > "$run_dir/dmesg-before-dumps.txt"
 	IFS=, read -r -a procs <<< "$dumps"
 	for p in "${procs[@]}"; do
-		dmesg -C
-		echo "$p" > /sys/module/beringia_xnu/parameters/dump
+		# from a marker on, and only this instance's lines: the kernel log is not cleared while another instance runs
+		mark="$BERINGIA_LOG_PREFIX dump $p of run $run_id"
+		echo "$mark" > /dev/kmsg
+		echo "$p" > "/sys/module/$BERINGIA_XNU_MOD/parameters/dump"
 		sleep 3
-		dmesg | grep -a "BERINGIA dump" | sed 's/^.*BERINGIA dump: //' > "$run_dir/dump-$p.txt" || true
+		dmesg | awk -v m="$mark" 'index($0, m) { on = 1 } on' | grep -a -F "$BERINGIA_LOG_PREFIX" | grep -a "BERINGIA dump" |
+			sed 's/^.*BERINGIA dump: //' > "$run_dir/dump-$p.txt" || true
 		if [ -f "$cache" ]; then
 			python3 -I "$root/tools/debug/dyldsym.py" "$cache" < "$run_dir/dump-$p.txt" > "$run_dir/dump-$p-sym.txt" ||
 				log "symbolizing the dump of $p failed"
@@ -128,7 +137,7 @@ if [ -n "$dumps" ] && ! panicked; then
 fi
 
 if [ "$keep" = 1 ]; then
-	log "left running (--keep-running): end it with scripts/run/stop.sh, then tools/debug/harvest.sh"
+	log "left running (--keep-running): end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh, then tools/debug/harvest.sh"
 	exit 0
 fi
 panicked || sleep "$settle"
@@ -139,7 +148,7 @@ panicked || sleep "$settle"
 console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
 [ -f "$console" ] || console=$run_dir/console.log
 if [ -f "$console" ]; then
-	LC_ALL=C awk -v m="beringia: run $run_id begins" 'index($0, m) { on = 1 } on' "$console" > "$run_dir/console-run.log" ||
+	LC_ALL=C awk -v m="$BERINGIA_LOG_PREFIX run $run_id begins" 'index($0, m) { on = 1 } on' "$console" > "$run_dir/console-run.log" ||
 		log "warning: reading $console failed"
 	[ -s "$run_dir/console-run.log" ] || log "warning: no 'run $run_id begins' marker in $console; console-run.log is empty"
 fi

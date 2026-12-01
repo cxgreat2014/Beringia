@@ -18,6 +18,8 @@
  * PATH (default $BERINGIA_INPUT_DEV or /dev/beringia-input), --no-flush, --timeout MS (latency, default 1000),
  * --hosted FIRST-LAST (the Linux CPUs that run the hosted CPUs: their busy share during a rate measurement, from
  * /proc/stat; a hosted CPU's thread sleeps in the host's idle wait while XNU idles, so this is XNU's own load).
+ * $BERINGIA_INSTANCE=N picks instance N's devices, /dev/beringia-fbN and /dev/beringia-inputN for N >= 1
+ * (docs/adr/0009-two-instances.md). A device's geometry is /sys/class/misc/NAME/geometry for /dev/NAME.
  *
  * How a frame is counted: the framebuffer is mapped read-only, as tools/viewer maps it, and looked at --hz times a
  * second on an absolute timer (240 by default, four looks per 60 Hz frame). Each look flushes the region's cache lines
@@ -66,8 +68,7 @@
 #include <cpuid.h>
 #endif
 
-#define DEFAULT_FB	"/dev/beringia-fb"
-#define GEOMETRY	"/sys/class/misc/beringia-fb/geometry"
+#define DEFAULT_FB	"/dev/beringia-fb"		/* instance N >= 1: with N appended */
 #define DEFAULT_INPUT	"/dev/beringia-input"
 #define TILE		32
 #define BIG_TILES	16	/* a frame that changed more tiles than this is more than a moving cursor */
@@ -93,7 +94,7 @@ static struct {
 	char **args;
 	int nargs;
 } opt = {
-	.fb = DEFAULT_FB, .seconds = 10, .hz = 240, .move_hz = 120, .key_hz = 8, .sweep = 2,
+	.seconds = 10, .hz = 240, .move_hz = 120, .key_hz = 8, .sweep = 2,
 	.count = 40, .gap_ms = 300, .timeout_ms = 1000, .min_tiles = 1, .cpu = -1, .hosted_first = -1,
 	.hosted_last = -1,
 };
@@ -304,11 +305,15 @@ static void open_fb(void)
 		fb_h = opt.h;
 		src.stride = opt.w * 4;
 	} else {
-		f = fopen(GEOMETRY, "r");
+		char geometry[96];
+
+		snprintf(geometry, sizeof(geometry), "/sys/class/misc/%s/geometry",
+			 strncmp(opt.fb, "/dev/", 5) ? "beringia-fb" : opt.fb + 5);
+		f = fopen(geometry, "r");
 		if (!f)
-			die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", GEOMETRY);
+			die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", geometry);
 		if (fscanf(f, "%u %u %u %31s", &fb_w, &fb_h, &src.stride, fmt) != 4 || strcmp(fmt, "xrgb8888"))
-			die("cannot use the geometry in %s", GEOMETRY);
+			die("cannot use the geometry in %s", geometry);
 		fclose(f);
 	}
 	if (!fb_w || !fb_h || fb_w > 8192 || fb_h > 8192 || src.stride < fb_w * 4)
@@ -1148,8 +1153,22 @@ int main(int argc, char **argv)
 	opt.nargs = argc - optind - 1;
 	if (!opt.label)
 		opt.label = cmd_names[opt.cmd];
-	if (!opt.input)
-		opt.input = getenv("BERINGIA_INPUT_DEV") ? getenv("BERINGIA_INPUT_DEV") : DEFAULT_INPUT;
+	{
+		/* instance N's devices: no suffix for instance 0, as before */
+		static char fb[64], input[64];
+		const char *n = getenv("BERINGIA_INSTANCE");
+
+		if (!n || !strcmp(n, "0"))
+			n = "";
+		if (strspn(n, "0123456789") != strlen(n) || strlen(n) > 3)
+			die("BERINGIA_INSTANCE=%s: not an instance number", n);
+		snprintf(fb, sizeof(fb), DEFAULT_FB "%s", n);
+		snprintf(input, sizeof(input), DEFAULT_INPUT "%s", n);
+		if (!opt.fb)
+			opt.fb = fb;
+		if (!opt.input)
+			opt.input = getenv("BERINGIA_INPUT_DEV") ? getenv("BERINGIA_INPUT_DEV") : input;
+	}
 	if (opt.hz > 2000)
 		die("--hz above 2000 only measures the tool itself");
 	wall = time(NULL);

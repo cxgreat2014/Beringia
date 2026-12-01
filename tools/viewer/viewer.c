@@ -14,8 +14,10 @@
  *   tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only   (see fbgen.c)
  *   sudo tools/viewer/beringia-viewer --bench 600      no window: time 600 grab, compare and copy cycles
  *
- * Options: --fb PATH (default /dev/beringia-fb), --size WxH (the geometry of a plain file; the device's comes from
- * sysfs), --view-only (send no input), --bench N, --title TEXT (the start of the window title, default "Beringia"),
+ * Options: --fb PATH (default /dev/beringia-fb), --size WxH (the geometry of a plain file; a device's comes from
+ * sysfs, /sys/class/misc/NAME/geometry for /dev/NAME), --instance N (instance N's framebuffer and input,
+ * /dev/beringia-fbN and /dev/beringia-inputN for N >= 1, docs/adr/0009-two-instances.md; default $BERINGIA_INSTANCE,
+ * else 0; the title then says "Beringia N"), --view-only (send no input), --bench N, --title TEXT (the start of the window title, default "Beringia"),
  * --seconds N (close after N seconds and print the frame rate), --no-flush (see flush_lines), --read (pread even
  * when the framebuffer can be mapped, as with an older beringia_host.ko), --trace-input (print the pointer's entering
  * and each scroll record with the wl_pointer axis events it came from). $BERINGIA_INPUT_DEV names another input device, as for inject.py.
@@ -45,19 +47,20 @@
 #include <cpuid.h>
 #endif
 
-#define DEFAULT_FB	"/dev/beringia-fb"
-#define GEOMETRY	"/sys/class/misc/beringia-fb/geometry"
+#define DEFAULT_FB	"/dev/beringia-fb"	/* instance N >= 1: with N appended */
 #define DEFAULT_INPUT	"/dev/beringia-input"
 #define TILE		32	/* pixels; tiles are compared, copied and damaged whole */
 #define NBUF		2
 #define POLL_HZ		60
 
 static struct {
-	const char *fb, *title;
+	const char *fb, *title, *instance;
 	unsigned int w, h;	/* --size */
 	unsigned int bench, seconds;
-	bool view_only, no_flush, read, trace_input;
-} opt = { .fb = DEFAULT_FB, .title = "Beringia" };
+	bool view_only, no_flush, read, trace_input, instance_given;
+} opt;
+
+static char fb_path[64], input_path[64], geometry[96], title[32];
 
 static double now(void)
 {
@@ -152,11 +155,14 @@ static void read_geometry(void)
 		src.stride = opt.w * 4;
 		return;
 	}
-	f = fopen(GEOMETRY, "r");
+	/* the misc device's attribute: /sys/class/misc/NAME/geometry for /dev/NAME */
+	snprintf(geometry, sizeof(geometry), "/sys/class/misc/%s/geometry",
+		 strncmp(opt.fb, "/dev/", 5) ? "beringia-fb" : opt.fb + 5);
+	f = fopen(geometry, "r");
 	if (!f)
-		die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", GEOMETRY);
+		die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", geometry);
 	if (fscanf(f, "%u %u %u %31s", &src.w, &src.h, &src.stride, fmt) != 4 || strcmp(fmt, "xrgb8888"))
-		die("cannot use the geometry in %s", GEOMETRY);
+		die("cannot use the geometry in %s", geometry);
 	fclose(f);
 }
 
@@ -913,11 +919,13 @@ static int run(void)
 	double t;
 	int timer;
 
+	/* $BERINGIA_INPUT_DEV names another device, as for inject.py, unless --instance chose one */
+	if (!dev || !*dev || opt.instance_given)
+		dev = input_path;
 	if (!opt.view_only) {
-		in.fd = open(dev && *dev ? dev : DEFAULT_INPUT, O_WRONLY | O_CLOEXEC);
+		in.fd = open(dev, O_WRONLY | O_CLOEXEC);
 		if (in.fd < 0)
-			fprintf(stderr, "beringia-viewer: no input (%s: %s): view only\n", dev && *dev ? dev : DEFAULT_INPUT,
-				strerror(errno));
+			fprintf(stderr, "beringia-viewer: no input (%s: %s): view only\n", dev, strerror(errno));
 	}
 	win.display = wl_display_connect(NULL);
 	if (!win.display)
@@ -1063,8 +1071,8 @@ static int bench(unsigned int n)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: beringia-viewer [--fb PATH] [--size WxH] [--view-only] [--title TEXT] [--seconds N] "
-			"[--no-flush] [--read] [--trace-input] [--bench N]\n");
+	fprintf(stderr, "usage: beringia-viewer [--instance N] [--fb PATH] [--size WxH] [--view-only] [--title TEXT] "
+			"[--seconds N] [--no-flush] [--read] [--trace-input] [--bench N]\n");
 	exit(2);
 }
 
@@ -1072,6 +1080,7 @@ int main(int argc, char **argv)
 {
 	static const struct option longopts[] = {
 		{ "fb", required_argument, NULL, 'f' },
+		{ "instance", required_argument, NULL, 'i' },
 		{ "size", required_argument, NULL, 's' },
 		{ "bench", required_argument, NULL, 'b' },
 		{ "view-only", no_argument, NULL, 'v' },
@@ -1084,12 +1093,18 @@ int main(int argc, char **argv)
 		{ 0 }
 	};
 	struct sigaction sa = { 0 };
+	const char *sfx;
 	int c;
 
+	opt.instance = getenv("BERINGIA_INSTANCE");
 	while ((c = getopt_long(argc, argv, "", longopts, NULL)) != -1) {
 		switch (c) {
 		case 'f':
 			opt.fb = optarg;
+			break;
+		case 'i':
+			opt.instance = optarg;
+			opt.instance_given = true;
 			break;
 		case 's':
 			if (sscanf(optarg, "%ux%u", &opt.w, &opt.h) != 2 || !opt.w || !opt.h)
@@ -1124,6 +1139,17 @@ int main(int argc, char **argv)
 	}
 	if (optind != argc)
 		usage();
+	/* instance N's devices (docs/adr/0009-two-instances.md): no suffix for instance 0, as before */
+	sfx = opt.instance && *opt.instance && strcmp(opt.instance, "0") ? opt.instance : "";
+	if (strspn(sfx, "0123456789") != strlen(sfx) || strlen(sfx) > 3)
+		die("not an instance number: %s", sfx);
+	snprintf(fb_path, sizeof(fb_path), DEFAULT_FB "%s", sfx);
+	snprintf(input_path, sizeof(input_path), DEFAULT_INPUT "%s", sfx);
+	snprintf(title, sizeof(title), "Beringia%s%s", *sfx ? " " : "", sfx);
+	if (!opt.fb)
+		opt.fb = fb_path;
+	if (!opt.title)
+		opt.title = title;
 	sa.sa_handler = on_sigbus;
 	sigaction(SIGBUS, &sa, NULL);
 	sa.sa_handler = on_signal;

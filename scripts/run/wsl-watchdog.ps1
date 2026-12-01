@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# wsl-watchdog.ps1 - Beringia WSL watchdog, v2 (Windows PowerShell 5.1+).
+# wsl-watchdog.ps1 - Beringia WSL watchdog, v3 (Windows PowerShell 5.1+).
 #
 # Why: a hosted-XNU experiment can wedge the whole WSL2 VM (a CPU stuck in the foreign world with interrupts off
 # eventually takes the rest of Linux down). When that happens the evidence has to be kept and the VM restarted, even
@@ -7,22 +7,24 @@
 #
 # How:
 #   * It does NOTHING unless a run is armed. scripts/run/boot.sh writes <StateDir>\run\armed (key=value lines: run_id,
-#     run_dir, distro, expires = unix seconds, stop_script) right before it loads the modules; scripts/run/stop.sh
-#     removes it; an armed run also expires on its own (BERINGIA_WATCH_MINUTES), and then the watchdog runs its
-#     stop_script (an orderly unload) before disarming, because once the probes stop WSL idles the VM out and would
-#     kill a still-running XNU. While nothing is armed the watchdog never runs
-#     wsl.exe, so it neither keeps the VM alive nor starts it again after a crash (which would overwrite the console
-#     log of the crash).
+#     instance, run_dir, distro, expires = unix seconds, stop_script) right before it loads the modules; instance N >= 1
+#     of two that share the machine (docs/adr/0009-two-instances.md) writes <StateDir>\runN\armed. Every marker is a
+#     run of its own. scripts/run/stop.sh removes it; an armed run also expires on its own (BERINGIA_WATCH_MINUTES), and
+#     then the watchdog runs its stop_script (an orderly unload, with BERINGIA_INSTANCE set to the run's instance) before
+#     disarming, because once the probes stop WSL idles the VM out and would kill a still-running XNU. While nothing is
+#     armed the watchdog never runs wsl.exe, so it neither keeps the VM alive nor starts it again after a crash (which
+#     would overwrite the console log of the crash).
 #   * While a run is armed, every PollSeconds it
-#       - mirrors the host-side kernel console log (.wslconfig: wsl2.debugConsoleLogFile) into the run directory,
+#       - mirrors the host-side kernel console log (.wslconfig: wsl2.debugConsoleLogFile) into each run directory,
 #       - checks that the WSL VM is alive (its vmmemWSL process, same id as when the run was armed) and that the
 #         distro answers (wsl -d <distro> -e true). Not `wsl --list --running`: WSL stops an idle distro after a few
 #         seconds while the VM, and the hosted XNU in its kernel, keep running.
 #   * Outcomes:
 #       - VM process gone or replaced       -> incident "vm-exited" (usually a guest panic; panic=-1 resets the VM)
 #       - no answer for StrikeLimit polls   -> incident "hang": evidence saved, then wsl --shutdown --force
-#     An incident saves the console log, the watchdog log tail and a summary in the run directory, then disarms the
-#     run (armed -> armed.<reason>), so the watchdog never acts twice on the same run.
+#     Both are the VM's, so they are incidents of every armed run: each run directory gets the console log, the watchdog
+#     log tail and a summary, then each run is disarmed (armed -> armed.<reason>), so the watchdog never acts twice on
+#     the same run; a hung VM is shut down once.
 #
 # Logging: state changes and incidents only, to $LogFile.
 # Testing: -DryRun (never shuts WSL down), -Once (a single poll), -ProbeCommand 'sleep 60' (simulate a hang).
@@ -44,7 +46,6 @@ param(
 
 $ErrorActionPreference = 'Continue'
 if (-not $LogFile) { $LogFile = Join-Path $StateDir 'beringia-watchdog.log' }
-$ArmFile = Join-Path $StateDir 'run\armed'
 
 function Log([string]$msg) {
     $line = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg
@@ -98,7 +99,19 @@ function Copy-Shared([string]$Src, [string]$Dst) {
     }
 }
 
-function Read-Arm {
+# The markers of armed runs: run\armed (instance 0) and runN\armed (instance N).
+function Get-ArmFiles {
+    $files = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $StateDir -Directory -ErrorAction SilentlyContinue)) {
+        if ($d.Name -match '^run\d*$') {
+            $f = Join-Path $d.FullName 'armed'
+            if (Test-Path -LiteralPath $f -PathType Leaf) { $files += $f }
+        }
+    }
+    return $files
+}
+
+function Read-Arm([string]$ArmFile) {
     if (-not (Test-Path -LiteralPath $ArmFile)) { return $null }
     $h = @{}
     foreach ($line in @(Get-Content -LiteralPath $ArmFile -ErrorAction SilentlyContinue)) {
@@ -107,6 +120,11 @@ function Read-Arm {
     }
     if (-not $h['run_id']) { $h['run_id'] = 'unknown' }
     if (-not $h['distro']) { $h['distro'] = $Distro }
+    $h['arm_file'] = $ArmFile
+    if (-not $h['instance']) {
+        $n = Split-Path -Leaf (Split-Path -Parent $ArmFile)
+        $h['instance'] = if ($n -match '^run(\d+)$') { $Matches[1] } else { '' }
+    }
     return $h
 }
 
@@ -120,11 +138,11 @@ function Get-RunDir($arm) {
 
 function Disarm($arm, [string]$reason) {
     # Only this run's marker: boot.sh may have armed a new run in the meantime.
-    $now = Read-Arm
+    $now = Read-Arm $arm['arm_file']
     if (-not $now -or $now['run_id'] -ne $arm['run_id']) { return }
     $dest = Join-Path (Get-RunDir $arm) ('armed.' + $reason)
-    try { Move-Item -LiteralPath $ArmFile -Destination $dest -Force -ErrorAction Stop }
-    catch { Remove-Item -LiteralPath $ArmFile -Force -ErrorAction SilentlyContinue }
+    try { Move-Item -LiteralPath $arm['arm_file'] -Destination $dest -Force -ErrorAction Stop }
+    catch { Remove-Item -LiteralPath $arm['arm_file'] -Force -ErrorAction SilentlyContinue }
 }
 
 # The WSL VM's memory process. vmmemWSL on current WSL; plain vmmem (also used by other Hyper-V VMs such as Windows
@@ -143,6 +161,7 @@ function Save-Incident($arm, [string]$reason, [string]$detail) {
         "reason=$reason",
         "time=$(Get-Date -Format o)",
         "run_id=$($arm['run_id'])",
+        "instance=$($arm['instance'])",
         "distro=$($arm['distro'])",
         "detail=$detail",
         "console_log_saved=$haveConsole",
@@ -155,102 +174,136 @@ function Save-Incident($arm, [string]$reason, [string]$detail) {
     return $dir
 }
 
-$mirrorStamp = ''
+# Each watched run: its run_id, the console log's size and time when last mirrored, its last heartbeat. By marker file.
+$watched = @{}
 function Update-Mirror($arm) {
     if (-not (Test-Path -LiteralPath $ConsoleLog)) { return }
+    $w = $watched[$arm['arm_file']]
     $f = Get-Item -LiteralPath $ConsoleLog
     $stamp = '{0}/{1}' -f $f.Length, $f.LastWriteTimeUtc.Ticks
-    if ($stamp -eq $script:mirrorStamp) { return }
-    if (Copy-Shared $ConsoleLog (Join-Path (Get-RunDir $arm) 'console.log')) { $script:mirrorStamp = $stamp }
+    if ($w -and $stamp -eq $w.MirrorStamp) { return }
+    if ((Copy-Shared $ConsoleLog (Join-Path (Get-RunDir $arm) 'console.log')) -and $w) { $w.MirrorStamp = $stamp }
 }
 
-Log ("watchdog v2 started: state $StateDir, console log $ConsoleLog, poll ${PollSeconds}s, probe timeout " +
+function Show-Run($arm) {
+    if ($arm['instance']) { return "$($arm['run_id']) (instance $($arm['instance']))" }
+    return $arm['run_id']
+}
+
+Log ("watchdog v3 started: state $StateDir, console log $ConsoleLog, poll ${PollSeconds}s, probe timeout " +
      "${ProbeTimeoutSeconds}s x $StrikeLimit strikes, dryRun=$DryRun")
 if (-not (Test-Path -LiteralPath $ConsoleLog)) {
     Log "note: $ConsoleLog does not exist (yet); set wsl2.debugConsoleLogFile in .wslconfig to keep crash consoles"
 }
 
-$current = $null          # run_id of the armed run being watched
-$vmId = ''                # vmmemWSL process id(s) when the run was first seen
+$vmId = ''                # vmmemWSL process id(s) when the first of the armed runs was seen
 $strikes = 0
-$lastBeat = Get-Date
 
 while ($true) {
     try {
-        $arm = Read-Arm
-        if (-not $arm) {
-            if ($current) { Log "run ${current}: disarmed (marker removed)"; $current = $null }
-        } else {
-            if ($current -ne $arm['run_id']) {
-                $current = $arm['run_id']
-                $vmId = ''
-                $strikes = 0
-                $mirrorStamp = ''
-                $lastBeat = Get-Date
+        $arms = @(Get-ArmFiles | ForEach-Object { Read-Arm $_ } | Where-Object { $_ })
+        # Runs whose marker is gone or belongs to a new run now
+        foreach ($key in @($watched.Keys)) {
+            $a = $arms | Where-Object { $_['arm_file'] -eq $key } | Select-Object -First 1
+            if (-not $a -or $a['run_id'] -ne $watched[$key].RunId) {
+                Log "run $($watched[$key].Name): disarmed (marker removed)"
+                $watched.Remove($key)
+            }
+        }
+        if (-not $arms) {
+            $vmId = ''
+            $strikes = 0
+        }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $live = @()
+        foreach ($arm in $arms) {
+            $name = Show-Run $arm
+            if (-not $watched.ContainsKey($arm['arm_file'])) {
+                $watched[$arm['arm_file']] = [pscustomobject]@{ RunId = $arm['run_id']; Name = $name; MirrorStamp = ''
+                                                                LastBeat = (Get-Date) }
                 $exp = 'never'
                 if ($arm['expires']) { $exp = [DateTimeOffset]::FromUnixTimeSeconds([int64]$arm['expires']).LocalDateTime }
-                Log "run ${current}: armed (distro $($arm['distro']), dir $($arm['run_dir']), expires $exp)"
+                Log "run ${name}: armed (distro $($arm['distro']), dir $($arm['run_dir']), expires $exp)"
             }
-            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             if ($arm['expires'] -and [int64]$arm['expires'] -lt $now) {
                 Update-Mirror $arm
                 # Stop the run instead of just walking away: without the probes WSL idles the VM out within a
                 # minute or so, which would kill a still-running XNU with its disk image mounted read-write.
                 if ($arm['stop_script'] -and (Get-VmIds)) {
                     if ($DryRun) {
-                        Log "run ${current}: armed period expired; DRY RUN, not running $($arm['stop_script'])"
+                        Log "run ${name}: armed period expired; DRY RUN, not running $($arm['stop_script'])"
                     } else {
-                        $st = Invoke-Wsl ('-d ' + $arm['distro'] + ' -u root -e ' + $arm['stop_script']) 180
+                        $cmd = $arm['stop_script']
+                        if ($arm['instance']) { $cmd = "env BERINGIA_INSTANCE=$($arm['instance']) $cmd" }
+                        $st = Invoke-Wsl ('-d ' + $arm['distro'] + ' -u root -e ' + $cmd) 180
                         $res = if ($st.TimedOut) { 'timed out' } else { "exit $($st.ExitCode)" }
-                        Log "run ${current}: armed period expired; ran $($arm['stop_script']) ($res)"
+                        Log "run ${name}: armed period expired; ran $cmd ($res)"
                     }
                 }
                 Update-Mirror $arm
                 Disarm $arm 'expired'
-                Log "run ${current}: disarmed (expired)"
-                $current = $null
+                Log "run ${name}: disarmed (expired)"
+                $watched.Remove($arm['arm_file'])
             } else {
                 Update-Mirror $arm
-                $fail = $null
-                # The VM, not the distro: WSL stops an idle distro after a few seconds while the VM (and the hosted
-                # XNU in its kernel) keeps running. vmmemWSL is the VM's memory process; a new id means a new VM.
-                $vmNow = Get-VmIds
-                if (-not $vmId) { $vmId = $vmNow }
-                if (-not $vmNow -or $vmNow -ne $vmId) {
-                    $why = 'WSL VM process gone (guest panic/reset, or shut down by hand)'
-                    if ($vmNow) { $why = "WSL VM restarted (process $vmId -> $vmNow)" }
+                $live += $arm
+            }
+        }
+        if ($live) {
+            # The VM, not the distro: WSL stops an idle distro after a few seconds while the VM (and the hosted
+            # XNU in its kernel) keeps running. vmmemWSL is the VM's memory process; a new id means a new VM. The VM
+            # and its answers are every armed run's: an incident is an incident of each.
+            $fail = $null
+            $vmNow = Get-VmIds
+            if (-not $vmId) { $vmId = $vmNow }
+            if (-not $vmNow -or $vmNow -ne $vmId) {
+                $why = 'WSL VM process gone (guest panic/reset, or shut down by hand)'
+                if ($vmNow) { $why = "WSL VM restarted (process $vmId -> $vmNow)" }
+                foreach ($arm in $live) {
                     $dir = Save-Incident $arm 'vm-exited' $why
                     Disarm $arm 'vm-exited'
-                    Log "run ${current}: INCIDENT vm-exited ($why); evidence in $dir"
-                    $current = $null
-                } else {
-                    # Starts the distro again if WSL stopped it for being idle; that is harmless (the VM is up).
-                    $pr = Invoke-Wsl ('-d ' + $arm['distro'] + ' -e ' + $ProbeCommand) $ProbeTimeoutSeconds
-                    if ($pr.TimedOut) { $fail = "probe timed out after ${ProbeTimeoutSeconds}s" }
-                    elseif ($pr.ExitCode -ne 0) { $fail = "probe exited $($pr.ExitCode)" }
+                    Log "run $(Show-Run $arm): INCIDENT vm-exited ($why); evidence in $dir"
+                    $watched.Remove($arm['arm_file'])
                 }
-                if ($current) {
-                    if ($fail) {
-                        $strikes++
-                        Log "run ${current}: no answer ($fail), strike $strikes/$StrikeLimit"
-                        if ($strikes -ge $StrikeLimit) {
-                            $dir = Save-Incident $arm 'hang' $fail
-                            if ($DryRun) {
-                                Log "run ${current}: INCIDENT hang; DRY RUN, not shutting down; evidence in $dir"
-                            } else {
-                                Log "run ${current}: INCIDENT hang; evidence in $dir; running wsl --shutdown --force"
-                                $sd = Invoke-Wsl '--shutdown --force' 120
-                                Log ("run ${current}: shutdown " + $(if ($sd.TimedOut) { 'timed out' } else { "exit $($sd.ExitCode)" }))
-                            }
-                            Disarm $arm 'hang'
-                            $current = $null
+                $vmId = ''
+                $live = @()
+            } else {
+                # Starts the distro again if WSL stopped it for being idle; that is harmless (the VM is up).
+                foreach ($d in @($live | ForEach-Object { $_['distro'] } | Sort-Object -Unique)) {
+                    $pr = Invoke-Wsl ('-d ' + $d + ' -e ' + $ProbeCommand) $ProbeTimeoutSeconds
+                    if ($pr.TimedOut) { $fail = "probe of $d timed out after ${ProbeTimeoutSeconds}s"; break }
+                    elseif ($pr.ExitCode -ne 0) { $fail = "probe of $d exited $($pr.ExitCode)"; break }
+                }
+            }
+            if ($live) {
+                $names = ($live | ForEach-Object { Show-Run $_ }) -join ', '
+                if ($fail) {
+                    $strikes++
+                    Log "runs ${names}: no answer ($fail), strike $strikes/$StrikeLimit"
+                    if ($strikes -ge $StrikeLimit) {
+                        $dirs = @($live | ForEach-Object { Save-Incident $_ 'hang' $fail })
+                        if ($DryRun) {
+                            Log "runs ${names}: INCIDENT hang; DRY RUN, not shutting down; evidence in $($dirs -join ', ')"
+                        } else {
+                            Log "runs ${names}: INCIDENT hang; evidence in $($dirs -join ', '); running wsl --shutdown --force"
+                            $sd = Invoke-Wsl '--shutdown --force' 120
+                            Log ("runs ${names}: shutdown " + $(if ($sd.TimedOut) { 'timed out' } else { "exit $($sd.ExitCode)" }))
                         }
-                    } else {
-                        if ($strikes) { Log "run ${current}: answering again after $strikes strike(s)" }
+                        foreach ($arm in $live) {
+                            Disarm $arm 'hang'
+                            $watched.Remove($arm['arm_file'])
+                        }
                         $strikes = 0
-                        if (((Get-Date) - $lastBeat).TotalMinutes -ge $HeartbeatMinutes) {
-                            Log "run ${current}: still armed, WSL answering"
-                            $lastBeat = Get-Date
+                        $vmId = ''
+                    }
+                } else {
+                    if ($strikes) { Log "runs ${names}: answering again after $strikes strike(s)" }
+                    $strikes = 0
+                    foreach ($arm in $live) {
+                        $w = $watched[$arm['arm_file']]
+                        if ($w -and ((Get-Date) - $w.LastBeat).TotalMinutes -ge $HeartbeatMinutes) {
+                            Log "run $($w.Name): still armed, WSL answering"
+                            $w.LastBeat = Get-Date
                         }
                     }
                 }
