@@ -16,11 +16,10 @@
 # Output: $BERINGIA_WORK/gpu/dzn/results/remote/.
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
+. "$(dirname "$0")/xnulinux.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 dzn=$BERINGIA_WORK/gpu/dzn
 tree=$dzn/metal2vulkan
-xnulinux=$dzn/xnulinux
-xnulinux_commit=4a9ff2df47e2b7cc7305e366b17efa377bc348d9   # gpu/xnu-m2v-remote last changed in 0d79856
 remote=$xnulinux/gpu/xnu-m2v-remote
 results=$dzn/results/remote
 loader=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}
@@ -41,19 +40,7 @@ command -v llvm-as > /dev/null || die "llvm-as is missing (Debian/Ubuntu: llvm-2
 RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$tree/rust-toolchain.toml")
 export RUSTUP_TOOLCHAIN
 
-# xnulinux at the pinned commit (a 4 MB tree at depth 1): the remote, and gpu/xnu-drm's header it includes
-if [ "$(git -C "$xnulinux" rev-parse -q --verify HEAD 2> /dev/null)" != "$xnulinux_commit" ]; then
-	rm -rf "$xnulinux"
-	git init -q "$xnulinux"
-	git -C "$xnulinux" remote add origin https://github.com/AFK-surf/xnulinux.git
-	for try in 1 2 3 4; do
-		git -C "$xnulinux" fetch -q --depth 1 origin "$xnulinux_commit" && break
-		[ "$try" = 4 ] && die "fetching xnulinux $xnulinux_commit failed"
-		sleep $((try * 5))
-	done
-	git -C "$xnulinux" checkout -q "$xnulinux_commit"
-fi
-echo "xnulinux at $xnulinux_commit"
+fetch_xnulinux
 
 # The bridge beside the tree (its manifest names ../metal2vulkan), in place of xnulinux's copy of it (the same
 # source), where build.sh looks for it

@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 0008 — A remote Metal device: each process's `xnu_m2v.h` calls run in a Linux daemon on dzn (`/dev/dxg`)
 
-Status: proposed. Stage 0's Linux half is done (`gpu/dxg`, 2026-12-01); nothing runs in macOS yet.
+Status: proposed. Stage 0 is done (2026-12-01): the Linux half (`gpu/dxg`), and in macOS `client.c` over TCP from an
+unsandboxed `metaltest` on dzn (runs `20261201-102728`, `20261201-104554`).
 
 ## Context
 
@@ -27,6 +28,16 @@ conformance replay, 65.5% of cases are exact or announced on dzn against 72.1% o
 120 cases, 65 of them framebuffer fetch. Making a device takes about 0.5 s. The whole replay in one process crashes in
 NVIDIA's D3D12 driver (from `vkResetCommandPool`). Some tests make D3D12 remove the device, and device creation in
 the processes after them was then refused for a while (seen, not explained).
+
+Stage 0 in macOS ([gpu/dxg/README.md](../../gpu/dxg/README.md#the-macos-half-verified)): xnulinux's `switch.c` and
+`client.c` build for x86_64 macOS on Linux as the bundle's `libxnu_m2v.dylib`, with the real bridge beside it. A root
+LaunchDaemon's `metaltest` with `XM2V_REMOTE` got the RTX 3060 Ti as its Metal device. Its blit, its compute kernel and
+a 1280x800 triangle (mt.m's scene) gave correct results there. The other processes behaved as without the switch:
+iconservicesagent and Spotlight kept the CPU device, and WindowServer's Metal device failed to open
+(`OutOfMemory(Host)`) as it always does. Warm, 200 frames not waited for took 0.23 ms each against 2.43 ms on lavapipe.
+A dispatch committed and waited for took 2.94 ms (median) against 1.47 ms, where the link's ping takes 1.04 ms. Moving 4
+MB over TCP on `beringia0` took 120 ms each way, against 3.5 ms for lavapipe's read-back. The boot-arg path
+(`xm2v-remote=1`) needs the user client of stage 1.
 
 xnulinux's `GPU=remote` (`gpu/xnu-m2v-remote` at `4a9ff2d`, GPL-2.0-or-later) works like this. A stand-in
 `libxnu_m2v.dylib` serializes the calls (`proto.h`: `xr_hdr {op, len, req}`; `gen.py`). Callers choose the object ids,
@@ -124,7 +135,7 @@ pending word carries only the timer, IPI and stop bits.
 
 | Stage | What | Exit criteria |
 |---|---|---|
-| 0 | Linux: bridge and `xm2v-server` on dzn | `t2` and `t3` pass on dzn, or each failure names the missing Vulkan feature (done). `client.c` over TCP from unsandboxed `metaltest` and `mt.m` |
+| 0 | Linux: bridge and `xm2v-server` on dzn | `t2` and `t3` pass on dzn, or each failure names the missing Vulkan feature (done). `client.c` over TCP from unsandboxed `metaltest` and `mt.m` (done: `metaltest`, with mt.m's scene, runs `20261201-102728` and `20261201-104554`) |
 | 1 | Ring transport, process per device | Tests pass sandboxed. An empty commit+wait takes under 100 µs median over 10,000 runs (target inferred). 0 host calls/s idle. A client killed with `-9` leaves nothing in the daemon. A daemon killed with `-9` fails its clients within 1 s, with no panic |
 | 2 | WindowServer and apps on the remote device, VRAM path | Desktop login. Frames/s during a 10 s window drag at 1920x1080 (`inject.py`, `beringia-viewer --seconds`) against the CPU device |
 | 3 | Display pipe, VBL, one daemon | The same drag at ≥ 55 fps median, at the pipe and at the viewer. No stuck presents in 30 minutes |

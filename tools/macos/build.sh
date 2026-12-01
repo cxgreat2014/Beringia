@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Build the small macOS-side probes in tools/macos/ with the host clang, the macOS SDK and LLVM's Mach-O linker
 # (ld64.lld reads the SDK's .tbd stubs; the cctools ld64 used for kexts is built without TAPI and cannot).
-# Output, ad-hoc signed: $BERINGIA_BUILD/tools/macos/<name>.
+# Output, ad-hoc signed: $BERINGIA_BUILD/tools/macos/<name>, or $BERINGIA_MACOS_OUT/<name> (a build of its own, e.g.
+# gpu/dxg/scripts/build-remote-client.sh's; local.env sets BERINGIA_BUILD outright, so that cannot be overridden).
 #
 #   tools/macos/build.sh [name...]      (default: every *.c and *.m here; .m is Objective-C with ARC and AppKit)
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 here=$(cd "$(dirname "$0")" && pwd)
-out=$BERINGIA_BUILD/tools/macos
+out=${BERINGIA_MACOS_OUT:-$BERINGIA_BUILD/tools/macos}
 mkdir -p "$out"
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 ld=${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}
