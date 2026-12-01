@@ -74,6 +74,8 @@ static int bh_cpu_thread(void *arg)
 	struct bh_cpu *c = arg;
 	int index = c - cpus;
 
+	/* where the thread really runs (bound by kthread_bind): the record that two instances keep to their own CPUs */
+	bh_logf("cpu %d: thread on Linux CPU %d", index, raw_smp_processor_id());
 	c->result = bh_world_run(index, c->st.cr3, c->st.rip, c->st.rsp, c->st.rdi, c->st.rsi, c->fn);
 	bh_logf("cpu %d: left the foreign world (%ld)", index, c->result);
 	c->running = 0;
@@ -147,7 +149,7 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	atomic_set(&c->nmi_pending, 0);
 	c->nmi_seen = 0;
 	init_completion(&c->done);
-	t = kthread_create(bh_cpu_thread, c, "beringia/%d", cpu);
+	t = kthread_create(bh_cpu_thread, c, BH_NAME "/%d", cpu);	/* beringia1/N for instance 1 */
 	if (IS_ERR(t))
 		return PTR_ERR(t);
 	kthread_bind(t, linux_cpu);
@@ -472,7 +474,8 @@ int bh_cpu_init(void)
 		cpus[i].linux_cpu = -1;		/* bh_cpu_nmi: no CPU of Linux's until bh_cpu_start */
 	}
 	/* Without it an NMI that finds the CPU in Linux is unknown to Linux, which may panic on one: no recall then. */
-	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, "beringia");
+	/* named per instance: unregistering removes the first handler of that name, which must be this module's own */
+	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, BH_NAME);
 	if (!nmi_registered)
 		bh_log("could not register an NMI handler: a foreign CPU that does not stop cannot be recalled");
 	return 0;
@@ -483,7 +486,7 @@ void bh_cpu_exit(void)
 	int i;
 
 	if (nmi_registered)
-		unregister_nmi_handler(NMI_LOCAL, "beringia");
+		unregister_nmi_handler(NMI_LOCAL, BH_NAME);
 	nmi_registered = false;
 	for (i = 0; i < BH_MAX_CPUS; i++)
 		hrtimer_cancel(&cpus[i].timer);

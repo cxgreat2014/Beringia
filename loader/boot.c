@@ -17,6 +17,15 @@
 #define PTE_PS  (1ULL << 7)
 #define GiB     (1ULL << 30)
 #define RAMDISK_HEADROOM (32U << 20)	/* left free after a RAM disk for XNU's early allocations (load_ramdisk) */
+/*
+ * XNU's bootstrap page tables (Idle_PTs_init) map physical memory from 0 up to the end of what it allocates first with
+ * 4 KiB pages from KPTphys, which has NKPT = 500 of them (osfmk/i386/pmap.h): 1000 MiB. Past that, fillkpt writes
+ * beyond KPTphys and the kernel dies before it prints anything. What it allocates first comes after kaddr + ksize:
+ * KPTphys itself (2 MiB) and the page tables of the kernel, the physmap and the double map; BOOT_TABLES covers them,
+ * with room to spare.
+ */
+#define KPT_REACH	(500ULL * (2ULL << 20))
+#define BOOT_TABLES	(16ULL << 20)
 
 /* ---- device tree ---- */
 
@@ -441,6 +450,12 @@ int ldr_boot_build(const char *cmdline)
 	 * Idle_PTs_init) at kaddr + ksize, so the RAM disk must be inside the used extent or they overwrite it. */
 	ba->ksize = (ldr.ramdisk_size ? ldr.ramdisk_pa + ldr.ramdisk_size : ldr.physfree) - ldr.kaddr;
 	ba->kslide = ldr.slide;
+	if ((u64)ba->kaddr + ba->ksize + BOOT_TABLES > KPT_REACH) {
+		bh_logf("xnu: the kernel and its boot data end at %#llx, and XNU's bootstrap page tables reach only the first "
+			"%llu MiB: the kernel's range (the first carve-out below 4 GiB, at %#llx) must start lower",
+			(u64)ba->kaddr + ba->ksize, KPT_REACH >> 20, ldr.low.pa);
+		return -ERANGE;
+	}
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	/*

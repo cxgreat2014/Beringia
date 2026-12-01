@@ -15,6 +15,50 @@
 #define BH_VERSION      1
 #define BH_MAX_CPUS     64
 
+/*
+ * Instances (docs/adr/0009-two-instances.md). The host and the loader are built once per instance, with
+ * BERINGIA_INSTANCE=N (Kbuild). Instance N >= 1 exports every function below as bhN_... instead of bh_..., so that the
+ * modules of two instances load side by side, and a loader links only against its own instance's host. Every new
+ * export needs a line here: host/Makefile fails instance 1's build when an export is left out.
+ */
+#ifndef BERINGIA_INSTANCE
+#define BERINGIA_INSTANCE 0
+#endif
+#if BERINGIA_INSTANCE
+#define BH__NAME2(i, n)         bh##i##n
+#define BH__NAME(i, n)          BH__NAME2(i, n)
+#define BH_RENAME(n)            BH__NAME(BERINGIA_INSTANCE, n)
+#define bh_mem_ranges           BH_RENAME(_mem_ranges)
+#define bh_phys                 BH_RENAME(_phys)
+#define bh_hostcall_entry       BH_RENAME(_hostcall_entry)
+#define bh_cpu_start            BH_RENAME(_cpu_start)
+#define bh_cpu_stop_all         BH_RENAME(_cpu_stop_all)
+#define bh_stop_requested       BH_RENAME(_stop_requested)
+#define bh_cpu_claim_recall_nmi BH_RENAME(_cpu_claim_recall_nmi)
+#define bh_reinject_irq         BH_RENAME(_reinject_irq)
+#define bh_yield                BH_RENAME(_yield)
+#define bh_idle                 BH_RENAME(_idle)
+#define bh_kick                 BH_RENAME(_kick)
+#define bh_timer_set            BH_RENAME(_timer_set)
+#define bh_tsc_hz               BH_RENAME(_tsc_hz)
+#define bh_linux_pdpt           BH_RENAME(_linux_pdpt)
+#define bh_pml4_used            BH_RENAME(_pml4_used)
+#define bh_log                  BH_RENAME(_log)
+#define bh_logf                 BH_RENAME(_logf)
+#define bh_console              BH_RENAME(_console)
+#define bh_file_open            BH_RENAME(_file_open)
+#define bh_file_rw              BH_RENAME(_file_rw)
+#define bh_file_sync            BH_RENAME(_file_sync)
+#define bh_file_close           BH_RENAME(_file_close)
+#define bh_random               BH_RENAME(_random)
+#define bh_wallclock            BH_RENAME(_wallclock)
+#define bh_fb_publish           BH_RENAME(_fb_publish)
+#define bh_fb_unpublish         BH_RENAME(_fb_unpublish)
+#define bh_input_read           BH_RENAME(_input_read)
+#define bh_net_send             BH_RENAME(_net_send)
+#define bh_net_recv             BH_RENAME(_net_recv)
+#endif
+
 #ifdef __KERNEL__
 #include <linux/types.h>
 typedef u64 bh_u64;
@@ -114,7 +158,8 @@ void bh_log(const char *s);
 void bh_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Console output from a host call: to dmesg and, synchronously, to the trace file (survives a VM crash). */
 void bh_console(const char *s);
-/* A host file for the foreign kernel's devices (disk images): open, size, positional read/write. */
+/* A host file for the foreign kernel's devices (disk images): open, size, positional read/write. A block device
+ * (a snapshot of a disk image, scripts/run/disk-copy.sh) works too; its size is the device's. */
 void *bh_file_open(const char *path, int writable, bh_u64 *size);
 long bh_file_rw(void *f, int write, void *buf, unsigned long len, bh_u64 off);
 /* Everything written so far on stable storage (fsync); 0 or a negative errno. May sleep. */
@@ -127,7 +172,8 @@ void bh_wallclock(bh_u64 *sec, bh_u64 *nsec);
 /* ---- a framebuffer for Linux user space ---- */
 
 /* Publish [pa, pa + size) of a carve-out, which the foreign kernel uses as its framebuffer (XRGB8888, width x height,
- * stride bytes per row), as /dev/beringia-fb: pread(2) or mmap(2) (read-only, shared) the pixels; the geometry is in
+ * stride bytes per row), as /dev/beringia-fb (instance N >= 1: /dev/beringia-fbN; the same suffix for the input and
+ * network devices below): pread(2) or mmap(2) (read-only, shared) the pixels; the geometry is in
  * the device's sysfs attribute "geometry". One at a time. Unpublish (which also takes the mappings back) before the
  * foreign kernel stops using the memory for it. May sleep. */
 int bh_fb_publish(bh_u64 pa, bh_u64 size, unsigned int width, unsigned int height, unsigned int stride);
@@ -156,8 +202,8 @@ unsigned int bh_input_read(struct bh_input_event *out, unsigned int max, unsigne
 
 /* ---- an Ethernet link to the foreign kernel ---- */
 
-/* The Linux network device beringia0 (exists while the module is loaded). bh_net_send: the foreign kernel sent one frame
- * (header included, no FCS): it arrives on beringia0. bh_net_recv: the next frame Linux sent on beringia0, copied into
+/* The Linux network device beringia0 (instance N: beringiaN; exists while the module is loaded). bh_net_send: the
+ * foreign kernel sent one frame (header included, no FCS): it arrives on beringia0. bh_net_recv: the next frame Linux sent on beringia0, copied into
  * buf; returns its length, 0 when none waits, -EMSGSIZE (frame dropped) if it does not fit. Any context, never sleep. */
 long bh_net_send(const void *frame, unsigned long len);
 long bh_net_recv(void *buf, unsigned long size);

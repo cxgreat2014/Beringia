@@ -195,12 +195,12 @@ int bh_world_init(void)
 	int v;
 
 	if (!boot_cpu_has(X86_FEATURE_XSAVE) || !boot_cpu_has(X86_FEATURE_RDPID) || !boot_cpu_has(X86_FEATURE_FSGSBASE)) {
-		pr_err("beringia: this CPU lacks XSAVE, RDPID or FSGSBASE\n");
+		pr_err(BH_NAME ": this CPU lacks XSAVE, RDPID or FSGSBASE\n");
 		return -ENODEV;
 	}
 	cpuid_count(0xd, 0, &eax, &ebx, &ecx, &edx);
 	if (ecx > sizeof(bh_worlds[0].xsave)) {
-		pr_err("beringia: XSAVE area of %u bytes does not fit\n", ecx);
+		pr_err(BH_NAME ": XSAVE area of %u bytes does not fit\n", ecx);
 		return -ENODEV;
 	}
 	for (v = 0; v < 256; v++) {

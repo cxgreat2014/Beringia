@@ -29,3 +29,7 @@ payload.[0-9][0-9][0-9]
 .*.d
 Module.symvers
 modules.order
+
+# instance N >= 1 of the modules (docs/adr/0009-two-instances.md)
+/host/i[1-9]/
+/loader/i[1-9]/

@@ -5,7 +5,7 @@
  * The loader publishes it (bh_fb_publish) once it has reserved the memory and described it to the foreign kernel; a
  * viewer or a screenshot tool reads the pixels with pread(2) or maps them with mmap(2) (read-only and shared), and
  * takes the geometry from the device's "geometry" attribute (/sys/class/misc/beringia-fb/geometry: "WIDTH HEIGHT
- * STRIDE FORMAT", FORMAT xrgb8888).
+ * STRIDE FORMAT", FORMAT xrgb8888). Instance N >= 1 (docs/adr/0009-two-instances.md) publishes /dev/beringia-fbN.
  *
  * The foreign kernel maps the memory write-combining or uncached; Linux's view of the carve-out is write-back. Before
  * copying, read() flushes the lines it is about to read, so it returns what is in memory, not a stale cached copy.
@@ -183,7 +183,7 @@ ATTRIBUTE_GROUPS(fb);
 
 static struct miscdevice fb_dev = {
 	.minor = MISC_DYNAMIC_MINOR,
-	.name = "beringia-fb",
+	.name = BH_DEV_NAME("beringia-fb"),
 	.fops = &fb_fops,
 	.groups = fb_groups,
 	.mode = 0440,
@@ -221,7 +221,7 @@ int bh_fb_publish(bh_u64 pa, bh_u64 size, unsigned int width, unsigned int heigh
 		mutex_unlock(&fb_lock);
 		return err;
 	}
-	bh_logf("framebuffer %ux%u (stride %u) at PA %#llx: /dev/beringia-fb", width, height, stride, pa);
+	bh_logf("framebuffer %ux%u (stride %u) at PA %#llx: /dev/%s", width, height, stride, pa, fb_dev.name);
 	return 0;
 }
 EXPORT_SYMBOL(bh_fb_publish);

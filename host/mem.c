@@ -3,8 +3,8 @@
  * The foreign kernel's RAM (ADR 0001, ADR 0007). Two sources, in this order in bh_mem_ranges():
  *
  * - carve=BASE:SIZE[,...]: carve-outs, physical RAM that Linux was told not to use (memmap=SIZE$BASE), claimed in
- *   /proc/iomem as "beringia" and mapped write-back for host-side access. The range below 4 GiB that holds XNU's
- *   kernel at a fixed slide is always one of these.
+ *   /proc/iomem as "beringia" ("beringiaN" for instance N) and mapped write-back for host-side access. The range below
+ *   4 GiB that holds XNU's kernel at a fixed slide is always one of these.
  * - ram=SIZE: more RAM taken from Linux when the module loads and given back when it unloads, in physically contiguous
  *   pieces above 4 GiB. Each piece comes from the default CMA area if there is one (cma=SIZE[@BASE[-END]] on the
  *   kernel command line: its pages serve Linux's movable allocations until they are taken here), else from anywhere
@@ -92,7 +92,7 @@ static int claim(u64 pa, u64 size)
 		bh_logf("carve-out %#llx+%#llx overlaps Linux's RAM (reserve it with memmap=SIZE$BASE)", pa, size);
 		return -EBUSY;
 	}
-	if (!request_mem_region(pa, size, "beringia")) {
+	if (!request_mem_region(pa, size, BH_NAME)) {
 		bh_logf("carve-out %#llx+%#llx is in use", pa, size);
 		return -EBUSY;
 	}

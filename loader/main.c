@@ -12,6 +12,10 @@
  *   fb=WxH            the boot framebuffer (default 1280x800, "" for none), readable as /dev/beringia-fb
  *
  * This module uses Linux only through beringia_host.ko's interface (host.h) and the module ABI.
+ *
+ * Built once per instance (docs/adr/0009-two-instances.md): instance N >= 1 is beringia_xnuN.ko, linked against
+ * beringia_hostN.ko (whose devices are /dev/beringia-fbN and so on), with its parameters in
+ * /sys/module/beringia_xnuN/parameters/.
  */
 #include <linux/module.h>
 #include <linux/string.h>
@@ -269,7 +273,8 @@ static int __init ldr_init(void)
 	u64 size;
 	int err;
 
-	bh_logf("xnu: Beringia loader, ABI %d, kernel %s", BERINGIA_ABI_VERSION, kernel);
+	bh_logf("xnu: Beringia loader, ABI %d, instance %d, kernel %s", BERINGIA_ABI_VERSION, BERINGIA_INSTANCE,
+		kernel);
 	if (ncpus < 1 || ncpus > BERINGIA_MAX_CPUS) {
 		bh_logf("xnu: ncpus=%d: want 1..%d", ncpus, BERINGIA_MAX_CPUS);
 		return -EINVAL;
@@ -307,7 +312,7 @@ static int __init ldr_init(void)
 		return err;
 	/* not fatal: XNU still has its framebuffer, only Linux cannot look at it */
 	if (ldr.fb_size && bh_fb_publish(ldr.fb_pa, ldr.fb_size, ldr.fb_width, ldr.fb_height, ldr.fb_stride))
-		bh_log("xnu: could not publish /dev/beringia-fb");
+		bh_log("xnu: could not publish the framebuffer to Linux");
 
 	/* CPU 0 enters vstart(boot_args) as pstart would: on low_eintstack, interrupts off */
 	st.cr3 = ldr.pml4_pa;

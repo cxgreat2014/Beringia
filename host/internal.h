@@ -5,6 +5,21 @@
 
 #include <beringia/host.h>
 
+/*
+ * The names this instance gives what it creates (docs/adr/0009-two-instances.md): "beringia" and devices without a
+ * suffix for instance 0, as before; "beringia1", "beringia-fb1", ... for instance 1. BH_NAME is also the kernel log's
+ * prefix, the CPU threads' and the NMI handler's name.
+ */
+#define BH__STR(x)      #x
+#define BH_STR(x)       BH__STR(x)
+#if BERINGIA_INSTANCE
+#define BH_SUFFIX       BH_STR(BERINGIA_INSTANCE)
+#else
+#define BH_SUFFIX       ""
+#endif
+#define BH_NAME         "beringia" BH_SUFFIX
+#define BH_DEV_NAME(base) base BH_SUFFIX
+
 /* mem.c: carve= (memmap= reservations), then ram= (pieces taken from Linux: CMA area, else alloc_contig_pages) */
 int bh_mem_init(const char *carve, const char *ram);
 void bh_mem_exit(void);
