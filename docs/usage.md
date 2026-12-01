@@ -57,6 +57,11 @@ sudo scripts/run/boot.sh 60           # build the modules, load them and boot XN
 sudo scripts/run/stop.sh              # end the run in order and unload the modules
 ```
 
+`stop.sh` asks macOS to shut down, waits for XNU's halt and unloads the modules. Once the unload has asked a hosted
+CPU to stop, its next host call ends its run; one that stays in XNU without a host call for 5 s
+(`beringia_host.ko recall_secs`) is sent NMIs, which bring it back unless XNU is past its own NMI handler's help;
+[debugging.md](debugging.md#stopping-a-run) has the log lines and the limits.
+
 For experiments, `scripts/run/experiment.sh` does a whole run as one command: a fresh copy of the golden image
 (optionally patched), screenshots at given times, timed actions, thread dumps, an orderly stop, macOS's own logs and a
 summary, all in the run directory. Its header lists the options; [debugging.md](debugging.md) explains the evidence.
@@ -172,6 +177,64 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
   `text https://www.baidu.com`, `key return`.
 - The viewer keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
   idle distribution and would take the viewer and the network with it.
+- Options after the URL go to `experiment.sh` as they are (`--do "250:..."`, actions while the run goes), and
+  `BERINGIA_CHROME_SHOTS` replaces the screenshot times (default `120,240,360,480`).
+
+### Measuring the display
+
+`tools/perf/fbperf` measures, from Linux, what the hosted macOS shows: how many new frames it puts into the
+framebuffer each second, how busy the hosted CPUs are meanwhile, and how long a key or pointer event takes to change
+the pixels it should change. It maps `/dev/beringia-fb` read-only, as the native viewer does, and looks at it 240 times
+a second on an absolute timer; each look flushes the region's cache lines and compares it, 32x32 tile by tile, with
+the look before. Build it once (`make -C tools/perf`, as the tree's owner; no dependencies) and run it as root
+through `tools/perf/fbperf.sh`, which puts the numbers into the run directory (`<run dir>/perf/perf.txt`, one line per
+measurement, and `perf.jsonl` with the distributions) and passes the hosted CPUs from `meta.txt`:
+
+```sh
+sudo tools/perf/fbperf.sh rate --seconds 10 --label idle            # frames per second, nothing driven
+sudo tools/perf/fbperf.sh drag 800,72 1100,250 --label drag          # drag from 800,72 to 1100,250 and back
+sudo tools/perf/fbperf.sh keys pagedown --key-hz 8 --label scroll    # Page Down 8 times a second
+sudo tools/perf/fbperf.sh latency --count 40 move:1600,540 move:1660,620    # pointer to the cursor's pixels
+sudo tools/perf/fbperf.sh latency --region 22,140,1200,840 key:pagedown key:pageup   # key to the page's pixels
+sudo tools/perf/chrome-set.sh before                                 # all of the above on chrome-demo.sh's window
+sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"   # the same as an experiment action
+```
+
+- Positions are framebuffer pixels from the top left. `--region X,Y,W,H` limits what is compared; a `move:` trial
+  watches a 64x64 box at its target.
+- Three counts, none exact: macOS marks no frame boundaries, and its stores into the uncached framebuffer take
+  milliseconds (6-13 ms for a 2.5 MB frame). **frames** counts looks that saw a change: a frame still being written
+  shows in two or more looks, so it overcounts. **updates** counts runs of changed looks once: right only with an
+  unchanged look between frames, so near the goal (40-60 frames a second, written back to back) frames merge and it
+  undercounts badly. **estimated** adds a new frame wherever a look changes more than 2 pixel rows that already
+  changed in the run, since a frame writes each row it changes once: frames generated row by row at uncached-store pace
+  (60, 50 and 40 a second written over 14-22 ms, back to back) read as 60.5-60.7, 50.2 and 40.2 estimated against
+  0.2-0.7 updates, and frames with gaps (60, 30, 20 a second) as 59.9, 30.2 and 20.2 for both. It counts a frame
+  written in two passes over the same rows twice and back-to-back frames that change disjoint rows once, and it
+  overcounts frames written as fast as the tool reads (`fbgen --mode full`, memory speed: 69 for 60), which matters
+  only once the framebuffer is cacheable. Each comes as a mean and as the median and percentiles of the one-second
+  windows, with the gaps between changed looks, the share of the region a frame changed, and **big** frames (more than
+  16 tiles: more than the cursor alone).
+- **hosted CPUs busy**: each hosted CPU's busy share from `/proc/stat` (`--hosted FIRST-LAST`): a hosted CPU's
+  thread sleeps in the host's idle wait while XNU idles, so this is XNU's own load.
+- **latency**: the event is written, then the region is looked at again and again (every 0.2 ms for a small box) until a
+  tile changes; trials are spaced by `--gap` plus a random part of a 60 Hz frame. A key or a click is released after
+  30 ms.
+- `--fb PATH --size WxH` reads another source, for example `tools/viewer/fbgen`'s file, to check the tool itself:
+  `fbgen --mode box` reads as 60.0 updates a second, `--mode still` as 0. `--raw` also writes every changed look
+  (`LABEL-samples.csv`). The tool runs on the last Linux CPU, away from the hosted ones (`--cpu N`; with `--hosted`
+  it also avoids that range), and `chrome-set.sh` runs the viewer on another CPU that runs no hosted CPU.
+- The boot arguments that change the display's timing and memory (BeringiaFramebuffer): `beringia_vbl=1` a 60 Hz
+  vertical blank (by default only with the display pipe: `beringia_pci=1` and `beringia_accel` not 0), `0` none, `2`
+  its handlers called on every tick; `beringia_fbcache=1` tells CoreDisplay the VRAM may be cached, so it maps it
+  copy-back (no effect on speed until XNU maps the framebuffer cacheable; off by default); `beringia_fbbench=1` the
+  VRAM's bandwidth through each mapping type, and XNU's own RAM's, once, in the run's `trace.txt`
+  (`BeringiaFramebuffer: bench: ...`).
+- `tools/perf/macos-top.sh` samples `top` inside macOS during a run (a probe:
+  `BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
+  after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`
+  lists the busiest processes per sample and on average. `tools/perf/summary.py RUN_DIR...` puts several runs'
+  numbers side by side. The numbers so far are in [current-issues.md](current-issues.md#performance).
 
 ### ssh into macOS
 
@@ -252,7 +315,8 @@ functions beyond the module ABI and `host.h`. Every source file carries an `SPDX
 - `host/arch/x86_64/world_asm.S`, `world.c`, `world.h` — the world switch. Read these first if touching CPU state;
   offsets are fixed by hand and checked with `_Static_assert`.
 - `host/mem.c` — carve-out claim and physical-address access for host services.
-- `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`).
+- `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`), the stop
+  (`bh_cpu_stop_all`, which recalls a CPU that does not come back with an NMI).
 - `host/fb.c`, `host/input.c`, `host/net.c` — `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`.
 - `host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
 - `loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
