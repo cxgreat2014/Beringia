@@ -34,8 +34,11 @@ archive is a few lines over the AA01 format. Both belong in the image builder th
 header says what and why); it is idempotent and `--undo` reverts it. The golden image is `chattr +i`: lift that for
 the change and put it back after.
 
-`tools/disk/launchd-disabled.py [--undo] LABEL... ROOT` disables launchd jobs through launchd's own override file
-(`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a mounted volume, without touching the jobs' plists. With
+`tools/disk/launchd-disabled.py [--undo | --enable] [--user UID] LABEL... ROOT` disables launchd jobs through launchd's
+own override file (`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a mounted volume, without touching the
+jobs' plists. `--user UID` writes the user's file instead (`disabled.UID.plist`, for the LaunchAgents of its `gui/UID`
+and `user/UID` domains, as `launchctl disable gui/UID/LABEL` does; macOS 26's launchd reads both). `--enable` records a
+job as enabled although its plist says `Disabled` (Remote Login's `com.openssh.sshd`); `--undo` removes the entry. With
 the mount point last it fits `scripts/run/experiment.sh --image-patch`, which tries a change on one run's copy only:
 
 ```sh
@@ -53,7 +56,8 @@ They are meant for a run's copy, not for the golden image. Until the image build
 | Tool | What |
 |---|---|
 | `gui-user.py [NAME PASSWORD UID] MNT` | The local administrator (default `beringia` / `beringia`, uid 501), its home from the system template, automatic login, Setup Assistant marked done. From xnulinux's `tools/hosted/gui-user.py`. |
-| `hosted-settings.py MNT` | What a hosted machine needs (adapted from xnulinux's disk script): `kern.memorystatus_highwater_enabled=0` (the CPU Metal device does a GPU's work inside its clients), BeringiaInput's keyboard recorded as ANSI, no display or system sleep, no screen saver |
+| `hosted-settings.py MNT` | What a hosted machine needs (adapted from xnulinux's disk script): `kern.memorystatus_highwater_enabled=0` (the CPU Metal device does a GPU's work inside its clients), BeringiaInput's keyboard recorded as ANSI, no display or system sleep, no screen saver; and Beringia's own: `ContextStoreAgent` and `tipsd` disabled for uid 501 (they spin on the missing Bluetooth service), the wheel's classic direction (natural scrolling off) |
+| `remote-login.py [--key PUBKEY] [--user NAME] MNT` | Remote Login: sshd enabled in launchd's overrides, NAME (default `beringia`) in `com.apple.access_ssh`, and with `--key` the public key file's keys in NAME's `~/.ssh/authorized_keys`. After `gui-user.py` (the account and its home come from it); the key stays outside the repository ([../../docs/usage.md](../../docs/usage.md#ssh-into-macos)) |
 | `copy-into.py SRC DEST MNT` | Copies a file or a tree into the image owned by root:wheel, e.g. the CPU Metal plugin to `/Library/GPUBundles/XnuCpuMetal.bundle` |
 | `probe-daemon.py [--agent \| --aqua] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
 | `tcc-grant.py SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database |

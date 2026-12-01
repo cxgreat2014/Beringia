@@ -14,6 +14,9 @@
 # BERINGIA_NCPUS           hosted CPUs (default 4)
 # BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
 # BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
+# BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
+#                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
+#                          /run/beringia/dnsmasq.leases. Keep the key outside the repository.
 #
 # experiment.sh reads local.env again: it must set BERINGIA_GOLDEN, BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
 # ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
@@ -28,6 +31,9 @@ cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
 [ -d "$bundle" ] || die "no $bundle (gpu/cpu-metal/scripts/build-bundle.sh)"
 [ -x "$cgprobe" ] || die "no $cgprobe (tools/macos/build.sh)"
+[ -z "${BERINGIA_SSH_KEY:-}" ] || [ -f "$BERINGIA_SSH_KEY.pub" ] || die "no $BERINGIA_SSH_KEY.pub (BERINGIA_SSH_KEY)"
+# experiment.sh runs the image patch from the repository root: a relative path must not depend on the caller's directory
+[ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath "$BERINGIA_SSH_KEY")
 
 export BERINGIA_GOLDEN=${BERINGIA_CHROME_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
@@ -48,7 +54,9 @@ patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp to
 patch+=" $(q "Google Chrome") $flags $(q "$url") \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
 patch+=" --interval 60 \"\$MNT\""
-patch+=" && python3 -I tools/disk/gui-user.py"
+patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
+# after gui-user.py: the key goes into the account's home
+patch+=" && python3 -I tools/disk/remote-login.py${BERINGIA_SSH_KEY:+ --key $(q "$BERINGIA_SSH_KEY.pub")}"
 
 log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
 "$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots 120,240,360,480 \
