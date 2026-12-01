@@ -6,8 +6,9 @@
  * Maps /dev/beringia-fb read-only (or reads it with pread(2) where it cannot be mapped), finds the 32x32 tiles that
  * changed since the frame before, copies only those into one of two wl_shm buffers and damages only them. The
  * compositor's frame callbacks pace the frames (60 Hz on WSLg); while nothing changes the framebuffer is looked at 60
- * times a second. The pointer (absolute position, buttons) and the keys (evdev codes as HID usages, by key position)
- * go to /dev/beringia-input as the records of tools/input/inject.py. The Super/Windows key is Command, Alt is Option.
+ * times a second. The pointer (absolute position, buttons, the wheel) and the keys (evdev codes as HID usages, by key
+ * position) go to /dev/beringia-input as the records of tools/input/inject.py. The Super/Windows key is Command, Alt is
+ * Option.
  *
  *   sudo -E tools/viewer/beringia-viewer [--view-only]
  *   tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only   (see fbgen.c)
@@ -16,8 +17,8 @@
  * Options: --fb PATH (default /dev/beringia-fb), --size WxH (the geometry of a plain file; the device's comes from
  * sysfs), --view-only (send no input), --bench N, --title TEXT (the start of the window title, default "Beringia"),
  * --seconds N (close after N seconds and print the frame rate), --no-flush (see flush_lines), --read (pread even
- * when the framebuffer can be mapped, as with an older beringia_host.ko). $BERINGIA_INPUT_DEV names another input
- * device, as for inject.py.
+ * when the framebuffer can be mapped, as with an older beringia_host.ko), --trace-input (print the pointer's entering
+ * and each scroll record with the wl_pointer axis events it came from). $BERINGIA_INPUT_DEV names another input device, as for inject.py.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -55,7 +56,7 @@ static struct {
 	const char *fb, *title;
 	unsigned int w, h;	/* --size */
 	unsigned int bench, seconds;
-	bool view_only, no_flush, read;
+	bool view_only, no_flush, read, trace_input;
 } opt = { .fb = DEFAULT_FB, .title = "Beringia" };
 
 static double now(void)
@@ -383,7 +384,10 @@ _Static_assert(sizeof(struct input_record) == 32, "struct bh_input_event is 32 b
 
 #define INPUT_KEY	1
 #define INPUT_POINTER	2
+#define INPUT_SCROLL	3	/* x, y: 120 per notch, y > 0 away from the user (up), x > 0 right */
 #define INPUT_KEEP	0xffffffffu
+#define WHEEL_NOTCH	120
+#define SCROLL_MAX	(1 << 20)	/* host/input.c refuses a larger delta with EINVAL, which turns the wheel off */
 
 /* evdev key codes (what wl_keyboard sends) to Keyboard page usages, the part BeringiaInput's report descriptor has */
 static const uint8_t hid_usage[KEY_COMPOSE + 1] = {
@@ -415,15 +419,22 @@ static struct {
 	int fd;
 	uint32_t buttons;
 	bool down[256];
+	bool no_scroll;		/* the host module predates scroll records */
 } in = { .fd = -1 };
 
 static void send_record(uint32_t type, uint32_t code, int32_t x, int32_t y, uint32_t buttons, uint32_t down)
 {
 	struct input_record r = { type, code, x, y, buttons, down, 0 };
 
-	if (in.fd < 0)
+	if (in.fd < 0 || (type == INPUT_SCROLL && in.no_scroll))
 		return;
 	if (write(in.fd, &r, sizeof(r)) != sizeof(r)) {
+		if (type == INPUT_SCROLL && errno == EINVAL) {
+			/* an older beringia_host.ko refuses the record type: keep the keys and the pointer */
+			fprintf(stderr, "beringia-viewer: the host module takes no scroll records; the wheel is off\n");
+			in.no_scroll = true;
+			return;
+		}
 		fprintf(stderr, "beringia-viewer: writing input: %s; no more input is sent\n", strerror(errno));
 		close(in.fd);
 		in.fd = -1;
@@ -613,6 +624,8 @@ static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, str
 			  wl_fixed_t sy)
 {
 	wl_pointer_set_cursor(p, serial, NULL, 0, 0);	/* macOS draws its own */
+	if (opt.trace_input)
+		fprintf(stderr, "beringia-viewer: pointer enters at %d,%d\n", wl_fixed_to_int(sx), wl_fixed_to_int(sy));
 	send_move(sx, sy);
 }
 
@@ -637,26 +650,96 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 	send_record(INPUT_POINTER, 0, -1, -1, in.buttons, 0);
 }
 
-static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
+/*
+ * The wheel. Wayland sends a scroll as axis events grouped into a frame (wl_seat 5 and later): the continuous value
+ * always, and per notch axis_discrete (wl_seat 5-7) or axis_value120 (8 and later, in 120ths of a notch, exact for
+ * high-resolution wheels). The frame's sum goes out as one scroll record in 120ths of a notch: value120 when the
+ * compositor sent it, else the continuous value at 10 per notch, which is what WSLg's compositor (Weston 9's RDP
+ * backend) sends for Windows' 120 per notch, fractions from a precision touchpad included. axis_discrete is not used:
+ * WSLg's compositor counts it from a running remainder alongside the continuous value, so it would count twice.
+ * Wayland's vertical axis grows downwards (towards the user), the record's upwards.
+ */
+static struct {
+	double value[2];	/* continuous, this frame */
+	int32_t v120[2];
+	bool has_v120[2], any;
+	double rest[2];		/* fractions of a 120th left from earlier frames */
+	uint32_t version;	/* of the bound wl_seat: frames come with 5 and later */
+} axis;
+
+static void flush_axis(void)
 {
-	/* the input record has no wheel */
+	int32_t units[2];
+	int a;
+
+	if (!axis.any)
+		return;
+	for (a = 0; a < 2; a++) {
+		if (axis.has_v120[a]) {
+			units[a] = axis.v120[a] > SCROLL_MAX ? SCROLL_MAX :
+				   axis.v120[a] < -SCROLL_MAX ? -SCROLL_MAX : axis.v120[a];
+		} else {
+			double d = axis.value[a] * (WHEEL_NOTCH / 10) + axis.rest[a];
+
+			d = d > SCROLL_MAX ? SCROLL_MAX : d < -SCROLL_MAX ? -SCROLL_MAX : d;
+			units[a] = (int32_t)d;	/* towards zero; the rest waits for the next frame */
+			axis.rest[a] = d - units[a];
+		}
+	}
+	if (opt.trace_input)
+		fprintf(stderr, "beringia-viewer: axis v %.2f (v120 %s%d) h %.2f (v120 %s%d) -> scroll x %d y %d\n",
+			axis.value[0], axis.has_v120[0] ? "" : "none ", axis.v120[0], axis.value[1],
+			axis.has_v120[1] ? "" : "none ", axis.v120[1], units[1], -units[0]);
+	if (units[0] || units[1])
+		send_record(INPUT_SCROLL, 0, units[1], -units[0], 0, 0);
+	axis.value[0] = axis.value[1] = 0;
+	axis.v120[0] = axis.v120[1] = 0;
+	axis.has_v120[0] = axis.has_v120[1] = false;
+	axis.any = false;
+}
+
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t which, wl_fixed_t value)
+{
+	if (which > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
+		return;
+	axis.value[which] += wl_fixed_to_double(value);
+	axis.any = true;
+	if (axis.version < WL_POINTER_FRAME_SINCE_VERSION)
+		flush_axis();	/* no frame will follow */
 }
 
 static void pointer_frame(void *data, struct wl_pointer *p)
 {
+	flush_axis();
 }
 
 static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source)
 {
 }
 
-static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis)
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t which)
 {
+	/* the end of a touchpad scroll: macOS gets no momentum phases from a wheel, nothing to send */
 }
 
-static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete)
+static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t which, int32_t discrete)
 {
+	/* the continuous value carries the same scroll (see flush_axis) */
 }
+
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+static void pointer_axis_value120(void *data, struct wl_pointer *p, uint32_t which, int32_t value120)
+{
+	if (which > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
+		return;
+	axis.v120[which] += value120;
+	axis.has_v120[which] = true;
+	axis.any = true;
+}
+#define SEAT_VERSION	WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+#else
+#define SEAT_VERSION	WL_POINTER_FRAME_SINCE_VERSION
+#endif
 
 static const struct wl_pointer_listener pointer_listener = {
 	.enter = pointer_enter,
@@ -668,6 +751,9 @@ static const struct wl_pointer_listener pointer_listener = {
 	.axis_source = pointer_axis_source,
 	.axis_stop = pointer_axis_stop,
 	.axis_discrete = pointer_axis_discrete,
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+	.axis_value120 = pointer_axis_value120,
+#endif
 };
 
 static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size)
@@ -751,7 +837,8 @@ static void registry_global(void *data, struct wl_registry *reg, uint32_t name, 
 		win.wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(win.wm_base, &wm_base_listener, NULL);
 	} else if (!strcmp(iface, wl_seat_interface.name) && !win.seat && in.fd >= 0) {
-		win.seat = wl_registry_bind(reg, name, &wl_seat_interface, version < 5 ? version : 5);
+		axis.version = version < SEAT_VERSION ? version : SEAT_VERSION;
+		win.seat = wl_registry_bind(reg, name, &wl_seat_interface, axis.version);
 		wl_seat_add_listener(win.seat, &seat_listener, NULL);
 	}
 }
@@ -977,7 +1064,7 @@ static int bench(unsigned int n)
 static void usage(void)
 {
 	fprintf(stderr, "usage: beringia-viewer [--fb PATH] [--size WxH] [--view-only] [--title TEXT] [--seconds N] "
-			"[--no-flush] [--read] [--bench N]\n");
+			"[--no-flush] [--read] [--trace-input] [--bench N]\n");
 	exit(2);
 }
 
@@ -992,6 +1079,7 @@ int main(int argc, char **argv)
 		{ "seconds", required_argument, NULL, 'S' },
 		{ "no-flush", no_argument, NULL, 'n' },
 		{ "read", no_argument, NULL, 'r' },
+		{ "trace-input", no_argument, NULL, 'T' },
 		{ "help", no_argument, NULL, 'h' },
 		{ 0 }
 	};
@@ -1026,6 +1114,9 @@ int main(int argc, char **argv)
 			break;
 		case 'r':
 			opt.read = true;
+			break;
+		case 'T':
+			opt.trace_input = true;
 			break;
 		default:
 			usage();

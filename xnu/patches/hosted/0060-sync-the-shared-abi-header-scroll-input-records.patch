@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Tue, 1 Dec 2026 11:40:00 +0900
+Subject: [PATCH] hosted: sync the shared abi header (scroll input records)
+
+The scroll record (BERINGIA_INPUT_SCROLL, type 3) was added to xnu/include/beringia/abi.h for the host module and
+BeringiaInput; scripts/xnu/export.sh refuses to export while the tree's copy differs. XNU itself does not read input
+records, so the kernel is unchanged and the ABI version stays 4.
+---
+ EXTERNAL_HEADERS/beringia/abi.h | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index 870b251..38d07a9 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -142,10 +142,16 @@ struct beringia_block_info {
+ #define BERINGIA_INPUT_MAX_BATCH    16
+ #define BERINGIA_INPUT_KEY          1       /* code = HID usage, Keyboard/Keypad page 0x07; down = 1 press, 0 release */
+ #define BERINGIA_INPUT_POINTER      2       /* x, y absolute 0..32767 (< 0: keep); buttons = bit mask or KEEP */
++#define BERINGIA_INPUT_SCROLL       3       /* x, y: wheel deltas in BERINGIA_INPUT_WHEEL_NOTCH units; code, buttons, down 0 */
+ #define BERINGIA_INPUT_KEEP         0xffffffffu
++/* A scroll record's y > 0 turns the wheel away from the user (the page scrolls up), x > 0 tilts it right: the signs of
++ * Linux's REL_WHEEL/REL_HWHEEL and of HID's Wheel and AC Pan. 120 units are one notch (Linux's hi-res wheel and Windows'
++ * WHEEL_DELTA), so a touchpad's fraction of a notch fits. A new record type, so the record stays 32 bytes: an older
++ * host refuses it (EINVAL), an older kext ignores it. */
++#define BERINGIA_INPUT_WHEEL_NOTCH  120
+ 
+ struct beringia_input_event {
+-	unsigned int type;                  /* BERINGIA_INPUT_KEY or _POINTER */
++	unsigned int type;                  /* BERINGIA_INPUT_KEY, _POINTER or _SCROLL */
+ 	unsigned int code;
+ 	int x;
+ 	int y;

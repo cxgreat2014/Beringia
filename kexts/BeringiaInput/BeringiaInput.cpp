@@ -7,8 +7,9 @@
  * handleStart(), fetches the descriptor through newReportDescriptor(), creates
  * one IOHIDInterface per DeviceUsagePairs entry and registers.  Apple's
  * IOHIDEventDriver (added to the collection at integration time) matches the
- * keyboard interface, parses the whole descriptor and dispatches keyboard and
- * absolute-pointer events to WindowServer through IOHIDSystem's legacy nubs.
+ * keyboard interface, parses the whole descriptor and dispatches keyboard,
+ * absolute-pointer and scroll wheel events to WindowServer through IOHIDSystem's
+ * legacy nubs.
  *
  * Input: BERINGIA_CALL_INPUT_READ (call 36, xnu/include/beringia/abi.h) drains the host's ring into
  * one physically contiguous request page; a repeating thread call runs at
@@ -50,7 +51,7 @@ static const UInt8 kReportDescriptor[] = {	/* ---- keyboard: 6KRO boot-style, re
 	0x81, 0x00,        /*   Input (Data, Array): 6 key codes */
 	0xC0,              /* End Collection */
 
-	/* ---- absolute pointer: report ID 2, 6-byte input report ---- */
+	/* ---- absolute pointer with a wheel: report ID 2, 8-byte input report (QEMU's usb-tablet with a tilt wheel) ---- */
 	0x05, 0x01,        /* Usage Page (Generic Desktop) */
 	0x09, 0x02,        /* Usage (Mouse) */
 	0xA1, 0x01,        /* Collection (Application) */
@@ -76,6 +77,22 @@ static const UInt8 kReportDescriptor[] = {	/* ---- keyboard: 6KRO boot-style, re
 	0x75, 0x10,        /*     Report Size (16) */
 	0x95, 0x02,        /*     Report Count (2) */
 	0x81, 0x02,        /*     Input (Data, Variable, Absolute) */
+	/* Relative wheel axes: the HID event driver (on 25A353 the DriverKit AppleUserHIDEventDriver opens this device)
+	 * takes a relative Wheel (vertical) and Consumer AC Pan (horizontal) as the device's scroll elements and posts
+	 * scroll wheel events, as for any USB mouse. One count is one notch. */
+	0x09, 0x38,        /*     Usage (Wheel) */
+	0x15, 0x81,        /*     Logical Minimum (-127) */
+	0x25, 0x7F,        /*     Logical Maximum (127) */
+	0x75, 0x08,        /*     Report Size (8) */
+	0x95, 0x01,        /*     Report Count (1) */
+	0x81, 0x06,        /*     Input (Data, Variable, Relative) */
+	0x05, 0x0C,        /*     Usage Page (Consumer) */
+	0x0A, 0x38, 0x02,  /*     Usage (AC Pan) */
+	0x15, 0x81,        /*     Logical Minimum (-127) */
+	0x25, 0x7F,        /*     Logical Maximum (127) */
+	0x75, 0x08,        /*     Report Size (8) */
+	0x95, 0x01,        /*     Report Count (1) */
+	0x81, 0x06,        /*     Input (Data, Variable, Relative) */
 	0xC0,              /*   End Collection */
 	0xC0,              /* End Collection */
 };
@@ -284,8 +301,42 @@ BeringiaHIDDevice::apply(const beringia_input_event *event)
 		}
 		if (event->buttons != BERINGIA_INPUT_KEEP)
 			fButtons = (UInt8)(event->buttons & 0x7);
-		sendPointer();
+		sendPointer(0, 0);
+	} else if (event->type == BERINGIA_INPUT_SCROLL) {
+		SInt32 wheel = notches(&fWheelRest, event->y), pan = notches(&fPanRest, event->x);
+
+		if (!fFirstScrollLogged) {
+			fFirstScrollLogged = true;
+			IOLog("BeringiaHIDDevice: first scroll record (x %d y %d: %d, %d notches)\n", event->x, event->y,
+			    (int)pan, (int)wheel);
+		}
+
+		/* the report carries at most 127 notches per axis: a bigger turn goes out as several reports */
+		while (wheel || pan) {
+			SInt32 w = wheel > 127 ? 127 : wheel < -127 ? -127 : wheel;
+			SInt32 p = pan > 127 ? 127 : pan < -127 ? -127 : pan;
+
+			sendPointer((SInt8)w, (SInt8)p);
+			wheel -= w;
+			pan -= p;
+		}
 	}
+}
+
+/* Whole notches in *rest plus delta (BERINGIA_INPUT_WHEEL_NOTCH units); the fraction stays in *rest for the next
+ * record, so a touchpad's small steps add up. A turn the other way drops the fraction left from the last one: it would
+ * otherwise swallow most of the first notch back. */
+SInt32
+BeringiaHIDDevice::notches(SInt32 *rest, int delta)
+{
+	SInt32 n;
+
+	if ((delta > 0 && *rest < 0) || (delta < 0 && *rest > 0))
+		*rest = 0;
+	*rest += delta;		/* the host bounds a record's delta to 2^20: no overflow */
+	n = *rest / BERINGIA_INPUT_WHEEL_NOTCH;
+	*rest -= n * BERINGIA_INPUT_WHEEL_NOTCH;
+	return n;
 }
 
 void
@@ -306,9 +357,9 @@ BeringiaHIDDevice::sendKeyboard(void)
 }
 
 void
-BeringiaHIDDevice::sendPointer(void)
+BeringiaHIDDevice::sendPointer(SInt8 wheel, SInt8 pan)
 {
-	UInt8 report[6];
+	UInt8 report[8];
 
 	report[0] = 0x02;           /* Report ID */
 	report[1] = fButtons;
@@ -316,6 +367,8 @@ BeringiaHIDDevice::sendPointer(void)
 	report[3] = (UInt8)(fX >> 8);
 	report[4] = (UInt8)(fY & 0xFF);
 	report[5] = (UInt8)(fY >> 8);
+	report[6] = (UInt8)wheel;   /* relative: 0 in a move or button report */
+	report[7] = (UInt8)pan;
 	(void)sendReport(report, sizeof(report));
 }
 

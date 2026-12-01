@@ -114,7 +114,8 @@ void bh_fb_unpublish(void);
 /* One keyboard or pointer record as Linux user space writes it to /dev/beringia-input (32 bytes; the loader checks at
  * build time that the hosted ABI's struct beringia_input_event has the same layout). type 1: key, code = HID usage
  * (page 0x07: 0x00..0x65 or the modifiers 0xe0..0xe7, what the keyboard's report descriptor covers), down = 1/0. type 2: pointer, x/y absolute 0..32767 or < 0 to keep, buttons = mask or 0xffffffff to
- * keep. */
+ * keep. type 3: scroll, x/y = horizontal/vertical wheel deltas, 120 per notch, y > 0 away from the user (up), x > 0
+ * right (Linux's REL_WHEEL/REL_HWHEEL signs); code, buttons and down are 0. */
 struct bh_input_event {
 	unsigned int type;
 	unsigned int code;

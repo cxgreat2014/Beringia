@@ -5,8 +5,9 @@
  * write(2) takes whole 32-byte struct bh_input_event records (tools/input/inject.py, a viewer); the foreign kernel's
  * input kext takes them in order with a host call (bh_input_read, through the loader). Ring of 256 records under one
  * spinlock. A pointer move that follows another queued move replaces it (moves are absolute: only the newest matters,
- * and the order of everything else is kept); when the ring is full otherwise, the oldest record is dropped and counted.
- * Key and button transitions are never merged.
+ * and the order of everything else is kept); a scroll that follows another queued scroll is added to it (deltas: the
+ * sum is what matters, and a spun wheel does not push keys out of the ring); when the ring is full otherwise, the
+ * oldest record is dropped and counted. Key and button transitions are never merged.
  * /sys/class/misc/beringia-input/stats: "queued N dropped N coalesced N".
  *
  * Adapted from the P2 input design (2026-11-28); the kext side is kexts/BeringiaInput.
@@ -21,7 +22,9 @@
 #define INPUT_RING      256     /* power of two: head and tail run free and index modulo the size */
 #define INPUT_KEY       1
 #define INPUT_POINTER   2
+#define INPUT_SCROLL    3
 #define INPUT_KEEP      0xffffffffu
+#define INPUT_SCROLL_MAX (1 << 20)     /* per record and per merged record: about 8700 notches, far from overflow */
 
 static DEFINE_SPINLOCK(input_lock);
 static struct bh_input_event input_ring[INPUT_RING];
@@ -33,16 +36,32 @@ static bool is_move(const struct bh_input_event *e)
 	return e->type == INPUT_POINTER && e->x >= 0 && e->y >= 0 && e->buttons == INPUT_KEEP;
 }
 
+static bool add_scroll(struct bh_input_event *last, const struct bh_input_event *e)
+{
+	int x = last->x + e->x, y = last->y + e->y;	/* both within +-2 * INPUT_SCROLL_MAX: no overflow */
+
+	if (x < -INPUT_SCROLL_MAX || x > INPUT_SCROLL_MAX || y < -INPUT_SCROLL_MAX || y > INPUT_SCROLL_MAX)
+		return false;
+	last->x = x;
+	last->y = y;
+	last->timestamp = e->timestamp;
+	return true;
+}
+
 static void input_push(const struct bh_input_event *event)
 {
 	unsigned long flags;
 
 	spin_lock_irqsave(&input_lock, flags);
-	if (is_move(event) && input_head != input_tail) {
+	if (input_head != input_tail) {
 		struct bh_input_event *last = &input_ring[(input_head - 1) % INPUT_RING];
 
-		if (is_move(last)) {
+		if (is_move(event) && is_move(last)) {
 			*last = *event;
+			input_coalesced++;
+			goto out;
+		}
+		if (event->type == INPUT_SCROLL && last->type == INPUT_SCROLL && add_scroll(last, event)) {
 			input_coalesced++;
 			goto out;
 		}
@@ -67,8 +86,11 @@ static ssize_t input_write(struct file *file, const char __user *buf, size_t len
 	for (done = 0; done < len; done += sizeof(event)) {
 		if (copy_from_user(&event, buf + done, sizeof(event)))
 			return done ? (ssize_t)done : -EFAULT;
-		if ((event.type != INPUT_KEY && event.type != INPUT_POINTER) ||
-		    (event.type == INPUT_KEY && (event.code > 0xe7 || (event.code > 0x65 && event.code < 0xe0))))
+		if ((event.type != INPUT_KEY && event.type != INPUT_POINTER && event.type != INPUT_SCROLL) ||
+		    (event.type == INPUT_KEY && (event.code > 0xe7 || (event.code > 0x65 && event.code < 0xe0))) ||
+		    (event.type == INPUT_SCROLL && (event.code || event.buttons || event.down ||
+						    event.x < -INPUT_SCROLL_MAX || event.x > INPUT_SCROLL_MAX ||
+						    event.y < -INPUT_SCROLL_MAX || event.y > INPUT_SCROLL_MAX)))
 			return done ? (ssize_t)done : -EINVAL;
 		if (!event.timestamp)
 			event.timestamp = ktime_get_ns();

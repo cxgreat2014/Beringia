@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: APSL-2.0
 /*
  * BeringiaHIDDevice: one synthetic HID transport (IOHIDDevice) presenting a 6-key-rollover keyboard and an absolute
- * pointer. Apple's IOHIDEventDriver, attached to the IOHIDInterfaces this device publishes, parses the report
- * descriptor and turns the reports fed here into keyboard and pointer events for IOHIDSystem and WindowServer.
+ * pointer with a scroll wheel (vertical and horizontal). Apple's IOHIDEventDriver, attached to the IOHIDInterfaces this
+ * device publishes, parses the report descriptor and turns the reports fed here into keyboard, pointer and scroll
+ * events for IOHIDSystem and WindowServer.
  *
  * Records come from the host through BERINGIA_CALL_INPUT_READ (xnu/include/beringia/abi.h); Linux user space writes
  * them to /dev/beringia-input (host/input.c, tools/input/inject.py).
@@ -31,19 +32,22 @@ class BeringiaHIDDevice : public IOHIDDevice
 	volatile bool fStopping;                /* set before the poll is cancelled: a running poll does not re-arm */
 	bool fNoHostCallLogged;
 	bool fFirstRecordLogged;
+	bool fFirstScrollLogged;
 
 	/* current HID state, sent as a full report after every change */
 	UInt8 fModifiers;
 	UInt8 fKeys[6];
 	UInt16 fX, fY;
 	UInt8 fButtons;
+	SInt32 fWheelRest, fPanRest;            /* fractions of a notch not sent yet (BERINGIA_INPUT_WHEEL_NOTCH units) */
 
 	void schedulePoll(void);
 	static void poll(thread_call_param_t self, thread_call_param_t unused);
 	void drain(void);
 	void apply(const beringia_input_event *event);
 	void sendKeyboard(void);
-	void sendPointer(void);
+	static SInt32 notches(SInt32 *rest, int delta);
+	void sendPointer(SInt8 wheel, SInt8 pan);
 	IOReturn sendReport(const void *report, IOByteCount length);
 
 public:

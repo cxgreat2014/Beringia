@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """
-inject.py: drive Beringia's synthetic keyboard and absolute pointer from Linux.
+inject.py: drive Beringia's synthetic keyboard, absolute pointer and wheel from Linux.
 
 Writes fixed-size struct beringia_input_event records to /dev/beringia-input
 (the ring the hosted kernel drains through BERINGIA_CALL_INPUT_READ).  The
 layout is struct beringia_input_event in xnu/include/beringia/abi.h:
 
     u32 type, u32 code, s32 x, s32 y, u32 buttons, u32 down, u64 timestamp
+
+A scroll record (type 3) carries wheel deltas in x (right > 0) and y (away from
+the user, up > 0), 120 per notch.
 
 Usage:
     inject.py key a                 tap 'a' (press + release)
@@ -20,6 +23,10 @@ Usage:
     inject.py click                  left click
     inject.py click right down      hold the right button
     inject.py click right up        release it
+    inject.py scroll down 5         turn the wheel 5 notches towards you (the page moves down
+                                    with macOS's "natural" scrolling off, as hosted-settings.py sets it)
+    inject.py scroll up 0.5         half a notch away from you (fractions add up in the kext)
+    inject.py scroll left 2         tilt the wheel left (also: right)
     inject.py raw 1 0x04 0 0 0 1    raw record: type code x y buttons down
 
 Options:
@@ -38,6 +45,9 @@ KEEP = 0xFFFFFFFF
 EVENT = struct.Struct("<IIiiIIQ")
 TYPE_KEY = 1
 TYPE_POINTER = 2
+TYPE_SCROLL = 3
+NOTCH = 120          # scroll units per wheel notch
+SCROLL = {"up": (0, 1), "down": (0, -1), "left": (-1, 0), "right": (1, 0)}   # direction -> (x, y) sign
 BUTTONS = {"left": 1, "right": 2, "middle": 4}
 
 # Keyboard/Keypad page (0x07) usages.  The kext passes them to IOHIDDevice as
@@ -102,6 +112,11 @@ def pointer_event(x, y, buttons):
     return EVENT.pack(TYPE_POINTER, 0, x, y, buttons, 0, 0)
 
 
+def scroll_event(dx, dy):
+    """dx, dy in 120ths of a notch: right and away from the user (up) are positive."""
+    return EVENT.pack(TYPE_SCROLL, 0, dx, dy, 0, 0, 0)
+
+
 class Injector:
     def __init__(self, device, dry_run=False, delay_ms=25):
         self.device = device
@@ -162,6 +177,19 @@ class Injector:
             time.sleep(self.delay)
             self.emit(pointer_event(-1, -1, 0))
 
+    def scroll(self, direction, notches=1.0):
+        """One record per notch, `delay` apart, as a wheel turns: macOS accelerates a fast turn."""
+        sx, sy = SCROLL[direction.lower()]
+        units = round(float(notches) * NOTCH)
+        if units <= 0:
+            raise SystemExit("inject.py: scroll needs a positive number of notches")
+        while units > 0:
+            step = min(units, NOTCH)
+            self.emit(scroll_event(sx * step, sy * step))
+            units -= step
+            if units:
+                time.sleep(self.delay)
+
 
 def parse_args(argv):
     opts = {"device": os.environ.get("BERINGIA_INPUT_DEV", "/dev/beringia-input"),
@@ -216,6 +244,10 @@ def main(argv):
                 raise SystemExit("inject.py: click action must be down/up")
             action = rest[0]
         inj.click(button, action)
+    elif cmd == "scroll":
+        if not rest or rest[0].lower() not in SCROLL or len(rest) > 2:
+            raise SystemExit("inject.py: scroll up|down|left|right [NOTCHES]")
+        inj.scroll(rest[0], rest[1] if len(rest) > 1 else 1)
     elif cmd == "raw":
         if len(rest) != 6:
             raise SystemExit("inject.py: raw TYPE CODE X Y BUTTONS DOWN")
