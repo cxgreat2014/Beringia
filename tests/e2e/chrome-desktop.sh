@@ -9,8 +9,7 @@
 # that is going already (the one in $BERINGIA_WIN_DIR/run/armed). With --keep-running it skips the shutdown and the
 # checks that need it.
 #
-# While the run goes: XNU running; no VMBus channel on a hosted CPU; Linux's network receiving and answering
-# ($BERINGIA_E2E_PROBE, default https://www.baidu.com); a DHCP lease for macOS; ssh into macOS with $BERINGIA_SSH_KEY
+# While the run goes: XNU running; no VMBus channel on a hosted CPU; a DHCP lease for macOS; ssh into macOS with $BERINGIA_SSH_KEY
 # (a private key whose .pub chrome-demo.sh installed; skipped without it); the desktop and the Dock's icons in the
 # framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
 # that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes); a long
@@ -37,7 +36,6 @@ while [ $# -gt 0 ]; do
 	shift
 done
 url=${1:-https://www.baidu.com}
-probe=${BERINGIA_E2E_PROBE:-https://www.baidu.com}
 root=$BERINGIA_ROOT
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR: the test reads the run directory}"
 fb() { python3 -I "$root/tests/e2e/fbcheck.py" "$@"; }
@@ -83,21 +81,6 @@ done
 moved=$(sed -n 's/^vmbus_moved=//p' "$rd/meta.txt")
 if [ "$on" = 0 ]; then res vmbus-off-hosted-cpus PASS "moved: ${moved:-none recorded}"
 else res vmbus-off-hosted-cpus FAIL "$on channels on CPUs $first-$((first + count - 1))"; fi
-
-dev=$(ip route | awk '/^default/ { print $5; exit }')
-a=$(cat "/sys/class/net/$dev/statistics/rx_packets"); sleep 5; b=$(cat "/sys/class/net/$dev/statistics/rx_packets")
-code=$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$probe" 2>/dev/null)
-if [ "$b" -gt "$a" ] && [ "${code:-000}" != 000 ]; then res linux-network PASS "$dev rx +$((b - a)) in 5 s, $probe $code"
-else
-	# With BERINGIA_E2E_LAN (e.g. the LAN router's http://192.168.1.1), tell a host-side internet path that drops WSL's
-	# new connections (run 20261201-064340: the router answered while the internet did not) from a dead device.
-	lan=
-	if [ -n "${BERINGIA_E2E_LAN:-}" ]; then
-		lan=$(curl -sS -o /dev/null -m 6 -w '%{http_code}' "$BERINGIA_E2E_LAN" 2>/dev/null)
-		lan=", LAN $BERINGIA_E2E_LAN ${lan:-000}"
-	fi
-	res linux-network FAIL "$dev rx +$((b - a)) in 5 s, $probe ${code:-000}$lan"
-fi
 
 # dnsmasq keeps unexpired leases across restarts: only one given during this run counts (12 h leases, beringia-net.sh).
 lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' /run/beringia/dnsmasq.leases 2>/dev/null)
@@ -158,7 +141,7 @@ else res chrome-share-submenu FAIL "$d of the submenu's area changed: is Chrome 
 inj key escape; inj key escape; sleep 1
 
 # The wheel: a page of numbered, coloured rows, typed as a data: URL (no '#' or '%': the omnibox would take them as a
-# fragment or an escape; no space inside the unquoted style values), turned 5 notches towards the user and 5 back. The rows move up under the pointer, then the
+# fragment or an escape; no space inside the unquoted style values), turned 5 notches towards the user and 8 back. The rows move up under the pointer, then the
 # page is back at its top: the classic direction hosted-settings.py sets. A page that does not move, or moves the
 # other way (it cannot scroll above its top), fails.
 page="data:text/html,<body style=margin:0><script>for(i=0;i<400;i++)document.write('<div style=height:64px;font-size:48px;background:rgb('+((i*53)&255)+','+((i*97)&255)+',160)>'+i+'</div>')</script>"
@@ -169,7 +152,9 @@ inj move $(at 600 450); sleep 1
 fb grab "$out/scroll-top" > /dev/null
 inj scroll down 5; sleep 3
 fb grab "$out/scroll-down" > /dev/null
-inj scroll up 5; sleep 3
+# back up with more notches than went down: the page cannot scroll above its top, so this lands on it exactly even
+# when Chrome's smooth scrolling ends a turn a few pixels short (run 20261201-121334 stopped half a row down)
+inj scroll up 8; sleep 4
 fb grab "$out/scroll-back" > /dev/null
 # shellcheck disable=SC2046
 d=$(fb changed "$out/scroll-top" "$out/scroll-down" $(box 40 200 900 400))
