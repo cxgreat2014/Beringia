@@ -18,6 +18,9 @@
 # of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); no process
 # spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed.
 #
+# With BERINGIA_INSTANCE=N it boots or attaches to instance N's run (docs/adr/0009-two-instances.md), and checks that
+# instance's display, input, network and modules; another instance can run its own test at the same time.
+#
 # Results: <run dir>/e2e/result.txt, one PASS, FAIL or SKIP line per check, and the frames compared. Exit status 0
 # only if no check failed. The input checks assume chrome-demo.sh's Chrome window, Chrome's menu layout and, for the
 # typing check, Chrome's address bar suggestions. Positions are in pixels from the top left, as macOS lays out its menu
@@ -42,7 +45,7 @@ fb() { python3 -I "$root/tests/e2e/fbcheck.py" "$@"; }
 inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
 # Pixels to fractions of the screen, for inject.py and fbcheck.py: at X Y, box X Y W H.
-geom() { read -r W H _ _ < /sys/class/misc/beringia-fb/geometry; }
+geom() { read -r W H _ _ < "$BERINGIA_FB_GEOMETRY"; }
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
 box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \
 	'BEGIN { printf "%.5f %.5f %.5f %.5f", x / w, y / h, bw / w, bh / h }'; }
@@ -50,7 +53,7 @@ box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \
 if [ "$attach" = 0 ]; then
 	"$root/scripts/run/chrome-demo.sh" "$url" || die "scripts/run/chrome-demo.sh failed"
 fi
-arm=$BERINGIA_WIN_DIR/run/armed
+arm=$BERINGIA_WIN_RUN/armed
 [ -f "$arm" ] || die "no run is armed ($arm): boot one, or run without --attach"
 rd=$(sed -n 's/^run_dir_wsl=//p' "$arm")
 run_id=$(sed -n 's/^run_id=//p' "$arm")
@@ -68,7 +71,7 @@ res() {	# res CHECK PASS|FAIL|SKIP DETAIL
 echo "e2e run $run_id, $url, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null)" | tee -a "$out/result.txt"
 
 # ---- while the run goes
-st=$(cat /sys/module/beringia_xnu/parameters/state 2>/dev/null || echo "not loaded")
+st=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo "not loaded")
 if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; fi
 
 first=$(sed -n 's/^linux_cpu=//p' "$rd/meta.txt") count=$(sed -n 's/^ncpus=//p' "$rd/meta.txt")
@@ -83,9 +86,9 @@ if [ "$on" = 0 ]; then res vmbus-off-hosted-cpus PASS "moved: ${moved:-none reco
 else res vmbus-off-hosted-cpus FAIL "$on channels on CPUs $first-$((first + count - 1))"; fi
 
 # dnsmasq keeps unexpired leases across restarts: only one given during this run counts (12 h leases, beringia-net.sh).
-lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' /run/beringia/dnsmasq.leases 2>/dev/null)
+lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' "$BERINGIA_STATE/dnsmasq.leases" 2>/dev/null)
 if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
-else res macos-dhcp-lease FAIL "no lease given during this run in /run/beringia/dnsmasq.leases"; fi
+else res macos-dhcp-lease FAIL "no lease given during this run in $BERINGIA_STATE/dnsmasq.leases"; fi
 
 # ssh: Remote Login (tools/disk/remote-login.py) with the key chrome-demo.sh installed for the account. The first
 # connection also makes sshd's host keys (sshd-keygen-wrapper), hence the generous timeout.
@@ -174,15 +177,16 @@ timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1	# a hosted CPU th
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
 if grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
 else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
-if grep -q -E '^beringia_(xnu|host) ' /proc/modules; then
+if beringia_active; then
 	# XNU may still be writing its disk image, and a CPU left behind can make umount and network changes hang.
-	res modules-unloaded FAIL "$(grep -o -E '^beringia_[a-z]+' /proc/modules | tr '\n' ' ')still loaded: the rest skipped"
+	res modules-unloaded FAIL "$(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }')still loaded: the rest skipped"
 	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
 	exit 1
 fi
-res modules-unloaded PASS "beringia_xnu and beringia_host"
+res modules-unloaded PASS "$BERINGIA_XNU_MOD and $BERINGIA_HOST_MOD"
 
-# The whole run's log (boot.sh cleared it at the start), taken after the halt and the unload.
+# The whole run's log (boot.sh cleared it at the start unless another instance ran: then it has that run's lines too,
+# and Linux's warnings are the machine's either way), taken after the halt and the unload.
 dmesg > "$out/dmesg-after-stop.txt"
 n=$(grep -c -E 'BUG:|Oops:|WARNING:|rcu: INFO|soft lockup|hung_task|general protection' "$out/dmesg-after-stop.txt")
 if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
@@ -216,12 +220,14 @@ reports=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -pri
 res crash-reports SKIP "${reports:-none}"
 
 # Chrome's own log is in the image's /var/tmp: mount the image read-only in a private namespace.
-if [ -f "$img" ]; then
+if [ -f "$img" ] || [ -b "$img" ]; then
 	timeout 300 unshare -m --propagation private bash -s "$img" "$out" <<'IN' > "$out/chrome-log.txt" 2>&1
 set -u
-img=$1 out=$2 m=$(mktemp -d)
-lsmod | grep -q '^apfs ' || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
-mount -t apfs -o ro,loop "$img" "$m" || exit 1
+img=$1 out=$2 m=$(mktemp -d) o=ro
+grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; } ||
+	grep -q '^apfs ' /proc/modules	# another instance's test may have loaded it at the same moment
+[ -b "$img" ] || o=ro,loop	# a snapshot (scripts/run/disk-copy.sh) is a block device; a copy is a file
+mount -t apfs -o "$o" "$img" "$m" || exit 1
 for f in "$m"/private/var/tmp/open-app.* "$m"/private/var/tmp/org.beringia.*.log; do [ -f "$f" ] && cp "$f" "$out/"; done
 umount "$m"
 IN

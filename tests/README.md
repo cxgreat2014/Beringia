@@ -52,3 +52,54 @@ Results so far, all with the shutdown unless noted:
 Each of these runs also failed `linux-network`, a check of Linux's own connection to the internet. It failed because
 of the host's internet path during runs (docs/current-issues.md), which says nothing about Beringia, so it was removed
 on 2026-12-01.
+
+With `BERINGIA_INSTANCE=0` or `1` it boots or attaches to that instance's run ([ADR 0009](../docs/adr/0009-two-instances.md))
+and checks that instance's display, input, network, lease file and modules, so the two instances' tests can run at
+the same time.
+
+## End-to-end: two instances at once
+
+```sh
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/two-instances.sh [URL]
+```
+
+It boots instance 0 and instance 1 at the same time (`scripts/run/chrome-demo.sh URL` twice, screenshots at 120, 300
+and 600 s), checks them while both run, then runs `chrome-desktop.sh --attach URL` on both at once: each drives its own
+Chrome through its own input device and ends its own run. Results: `<run dir>/two/result.txt` in both run directories
+(and each run's own `e2e/result.txt`).
+
+| Check | What passes |
+|---|---|
+| `boot-N` | `chrome-demo.sh` for instance N returned 0 |
+| `running-N` | instance N's host module is loaded and its loader's `state` is `running` |
+| `devices-N` | `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0` for instance 0; `...-fb1`, `...-input1`, `beringia1` for 1 |
+| `memory-N` | the claims in `/proc/iomem` named after the instance (`beringia`, `beringia1`) are exactly the share `scripts/lib/env.sh` gives it |
+| `cpus-N` | each of the `ncpus` CPU threads ran on Linux CPU `BERINGIA_RUN_LINUX_CPU + K`, as the host logged it from inside the thread (`cpu K: thread on Linux CPU L` in the trace; the threads are not visible from inside a WSL distribution) |
+| `memory-disjoint`, `cpus-disjoint` | no claim of one instance overlaps one of the other's; the two CPU ranges are disjoint, and no thread of one ran on the other's CPUs |
+| `vmbus-off-both` | no VMBus channel on either instance's CPUs |
+| `lease-N` | a lease given during the run (by its `meta.txt` date; no date fails), in 192.168.(77+N).0/24, in the instance's lease file |
+| `desktop-N` | the instance's framebuffer has more than 1500 colours |
+| `ssh-N` | ssh into the instance answers with Darwin (with the memory and CPUs macOS sees, and its memory use, in the result) |
+| `e2e-N` | the instance's `chrome-desktop.sh --attach` passed (its failed checks are listed otherwise) |
+| `modules-unloaded`, `nothing-left` | no Beringia module left; no `beringia0`/`beringia1`, dnsmasq of theirs, NAT table or memory claim; IPv4 forwarding and the host settings as before |
+| `linux-memory` | (information) Linux's memory while both run |
+
+First result (runs `20261201-221042` and `20261201-221042-i1`, 1280x800, with the patched `host/cpu.c` and `stop.sh`
+of this series in the run tree): both booted to Chrome on Baidu, each on its own 3.5 GiB, CPUs, devices and network
+(`192.168.77.42` and `192.168.78.42`), and both were driven and stopped at the same time: 17 of 21 checks passed, the
+`modules-unloaded` and `nothing-left` checks included. Instance 1's own `chrome-desktop.sh` passed 16 of 17 checks,
+instance 0's 15 of 17; both failed `linux-network` (the host's own internet path, as in single runs; that check is gone
+now), and instance 0 also `dock-icons` (223 colours: its boot started 11 minutes late, see below, and it was still busy, load average 54).
+`cpus-N` failed because that version looked for the CPU threads with `ps`, which cannot see kernel threads from inside
+a WSL distribution; it now reads the loader's trace. Instance 0's `boot.sh` had hung in a VMBus channel move that
+instance 1's `boot.sh` made at the same moment (Linux can lose one of two answers to ModifyChannel for the same
+channel), until a move of that channel by hand 11 minutes later completed it; the moves are now serialized (under the machine's boot
+lock, `/mnt/wsl/beringia/boot.lock`).
+
+On batch 5 (runs `20261201-225436` and `20261201-225436-i1`, both booted at the same moment): 19 of 21 checks passed.
+Each instance's own `chrome-desktop.sh` passed 15 of 16; both failed only `dock-icons` (238 and 245 colours): about
+six minutes after the boot, with both logging in at once in 3.5 GiB each, the Dock was not drawn yet (load average
+47-48, 1.1 GB of each one's memory compressed). Right after it, one instance with all 7 GiB passed all 16 checks of
+`chrome-desktop.sh` (run `20261201-230126`). With the checks after the 600 s screenshot (now the default), both
+instances passed everything: 21 of 21, and 16 of 16 in each one's `chrome-desktop.sh`, the Dock with 4330 and 4298
+colours (runs `20261201-232004` and `20261201-232004-i1`, 12 minutes for the whole test).
