@@ -7,6 +7,8 @@
  *                    path a hosted kernel's idle takes, and the one the plain yield test never exercised
  * selftest_tamper=1  the foreign kernel changes IA32_PAT behind the host's back; the state safety net (world.c) must
  *                    notice and restore it. Without tamper, any state difference is a failure.
+ * selftest_cpu=N     the first Linux CPU (default 1), to keep off another instance's CPUs
+ *                    (docs/adr/0009-two-instances.md)
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -46,6 +48,9 @@ MODULE_PARM_DESC(selftest_sleep, "self-test: every Nth host call sleeps ~1 ms in
 static unsigned int selftest_tamper;
 module_param(selftest_tamper, uint, 0444);
 MODULE_PARM_DESC(selftest_tamper, "self-test: the foreign kernel changes IA32_PAT; the host must restore it");
+static unsigned int selftest_cpu = 1;
+module_param(selftest_cpu, uint, 0444);
+MODULE_PARM_DESC(selftest_cpu, "self-test: the first Linux CPU it runs on (default 1)");
 static ktime_t st_end;
 static int st_failed;
 
@@ -137,8 +142,8 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
 		st.rdi = spin ?: 1;
 		st.rsi = selftest_tamper ? 1 : 0;
-		/* Linux CPUs 1..n: CPU 0 keeps running the rest of the system */
-		err = bh_cpu_start(i, i + 1, &st, st_hostcall);
+		/* Linux CPUs selftest_cpu.. (1..n by default): CPU 0 keeps running the rest of the system */
+		err = bh_cpu_start(i, selftest_cpu + i, &st, st_hostcall);
 		if (err)
 			break;
 		started++;

@@ -10,6 +10,9 @@
  *   trace=PATH                       also append log lines to this file (survives a VM crash on a drvfs path)
  *   selftest=SECONDS                 run the world-switch self-test at load (no foreign kernel needed)
  *   selftest_cpus=N                  on N CPUs at once (default 1)
+ *
+ * Built once per instance (docs/adr/0009-two-instances.md): instance N >= 1 is beringia_hostN.ko, whose exports,
+ * devices and log prefix carry the number (internal.h, host.h).
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -92,7 +95,7 @@ void bh_log(const char *s)
 {
 	unsigned long flags;
 
-	pr_info("beringia: %s\n", s);
+	pr_info(BH_NAME ": %s\n", s);
 	if (!trace_file)
 		return;
 	if (!in_interrupt() && !irqs_disabled() && preemptible()) {
@@ -167,8 +170,9 @@ void *bh_file_open(const char *path, int writable, bh_u64 *size)
 
 	if (IS_ERR(f))
 		return NULL;
+	/* the mapping's host: the file itself, or for a block device its bdev inode (the device node's own size is 0) */
 	if (size)
-		*size = i_size_read(file_inode(f));
+		*size = i_size_read(f->f_mapping->host);
 	return f;
 }
 EXPORT_SYMBOL(bh_file_open);
@@ -219,7 +223,7 @@ static int __init bh_init(void)
 		if (IS_ERR(trace_file))
 			trace_file = NULL;
 	}
-	bh_logf("beringia_host %d loading (tsc %llu Hz)", BH_VERSION, bh_tsc_hz());
+	bh_logf("beringia_host %d loading, instance %d (tsc %llu Hz)", BH_VERSION, BERINGIA_INSTANCE, bh_tsc_hz());
 	err = bh_world_init();
 	if (err)
 		goto out;

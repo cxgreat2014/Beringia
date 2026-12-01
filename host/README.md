@@ -14,3 +14,20 @@ The only code that touches Linux internals.
 | `selftest.c`, `selftest_asm.S` | A minimal foreign world for testing the switch without XNU |
 | `internal.h` | Declarations shared inside the module |
 | `include/beringia/host.h` | The interface `beringia_xnu.ko` uses (MIT) |
+
+## Instances
+
+`make` builds two modules from these sources (docs/adr/0009-two-instances.md): `beringia_host.ko` for instance 0 and
+`beringia_host1.ko` for instance 1, whose objects Kbuild compiles in `i1/` from generated one-line sources that define
+`BERINGIA_INSTANCE=1` and include the real ones (`BERINGIA_EXTRA_INSTANCES=` builds instance 0 only). Instance 1:
+
+- exports every function of `host.h` as `bh1_...` (the list in `host.h`), so both host modules load side by side. A
+  new export needs a line there: `make` fails when instance 1 exports a name without the `bh1_` prefix;
+- names what it creates with its number (`internal.h`'s `BH_NAME` and `BH_DEV_NAME`): `/dev/beringia-fb1`,
+  `/dev/beringia-input1`, `beringia1`, the `beringia1:` prefix in the kernel log, the threads `beringia1/N`, the NMI
+  handler, the `/proc/iomem` claims. Instance 0 keeps the names it always had;
+- is otherwise the same code with its own state, its CPUs on other Linux CPUs than instance 0's.
+
+`bh_file_open` takes a file's size from its mapping, so a disk can also be a block device (a run's snapshot,
+`scripts/run/disk-copy.sh`). `selftest_cpu=N` runs the self-test from Linux CPU N (default 1), away from another
+instance's CPUs.

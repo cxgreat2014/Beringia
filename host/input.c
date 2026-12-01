@@ -8,7 +8,8 @@
  * and the order of everything else is kept); a scroll that follows another queued scroll is added to it (deltas: the
  * sum is what matters, and a spun wheel does not push keys out of the ring); when the ring is full otherwise, the
  * oldest record is dropped and counted. Key and button transitions are never merged.
- * /sys/class/misc/beringia-input/stats: "queued N dropped N coalesced N".
+ * /sys/class/misc/beringia-input/stats: "queued N dropped N coalesced N". Instance N >= 1
+ * (docs/adr/0009-two-instances.md) has /dev/beringia-inputN.
  *
  * Adapted from the P2 input design (2026-11-28); the kext side is kexts/BeringiaInput.
  */
@@ -126,7 +127,7 @@ ATTRIBUTE_GROUPS(input);
 
 static struct miscdevice input_dev = {
 	.minor = MISC_DYNAMIC_MINOR,
-	.name = "beringia-input",
+	.name = BH_DEV_NAME("beringia-input"),
 	.fops = &input_fops,
 	.groups = input_groups,
 	.mode = 0660,
