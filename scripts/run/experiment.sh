@@ -86,7 +86,7 @@ t0=$(date +%s)
 [ -z "$patch" ] || echo "image_patch=$patch" >> "$run_dir/meta.txt"
 log "running; run directory $run_dir"
 
-panicked() { dmesg | grep -q "XNU PANIC"; }
+panicked() { dmesg | grep -c "XNU PANIC" > /dev/null; }   # not grep -q: an early exit is SIGPIPE under pipefail
 # One timeline: screenshots and --do actions, in time order (an action and a shot at the same second: the action first).
 IFS=, read -r -a times <<< "$shots"
 timeline=$( { for t in "${times[@]}"; do printf '%s\t1\tshot\n' "$t"; done

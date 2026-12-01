@@ -17,10 +17,25 @@ From xnulinux's scripts/mk-macvm-disk.sh (github.com/AFK-surf/xnulinux at dc8b09
   the session after ten idle minutes.
 - No screen saver (a LaunchAgent writing the user's per-host setting at login): after its idle time it plays the aerial
   video, decoded in software, which takes the CPUs, then locks the session.
+
+Beringia's own:
+
+- ContextStoreAgent and tipsd off for uid 501 (gui-user.py's account), in launchd's per-user overrides
+  (/private/var/db/com.apple.xpc.launchd/disabled.501.plist, tools/disk/launchd-disabled.py --user): with bluetoothd
+  disabled (no controller, tools/disk/overrides.sh) both retry com.apple.server.bluetooth.general.xpc without pause,
+  about 1.3 million failed lookups each over run 20261201-054038, every one logged by launchd.
+- The scroll wheel's classic direction (com.apple.swipescrolldirection false, macOS's "natural scrolling" off) in the
+  user templates' global preferences, which gui-user.py copies into the new home, and in homes that exist already:
+  the wheel comes from a PC's mouse or touchpad through the viewer (BeringiaInput), and turned towards the user it
+  should move the page down as it does on Windows and Linux.
 """
+import importlib.util
 import os
 import plistlib
 import sys
+
+SPIN_AGENTS = ["com.apple.ContextStoreAgent", "com.apple.tipsd"]
+GUI_UID = 501   # tools/disk/gui-user.py's default account
 
 
 def dump(path, value, mode=0o644):
@@ -29,6 +44,42 @@ def dump(path, value, mode=0o644):
         plistlib.dump(value, f)
     os.chown(path, 0, 0)
     os.chmod(path, mode)
+
+
+def launchd_disabled():
+    spec = importlib.util.spec_from_file_location(
+        "launchd_disabled", os.path.join(os.path.dirname(os.path.abspath(__file__)), "launchd-disabled.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def classic_scrolling(root):
+    """com.apple.swipescrolldirection false in the user templates' and the existing homes' global preferences."""
+    # gui-user.py copies Non_localized, then English.lproj over it, and English.lproj brings its own
+    # Library/Preferences/.GlobalPreferences.plist (run 20261201-103204: the key set in Non_localized alone was gone)
+    template = os.path.join(root, "System/Library/User Template")
+    targets = []
+    for sub in sorted(os.listdir(template)) if os.path.isdir(template) else []:
+        path = os.path.join(template, sub, "Library/Preferences/.GlobalPreferences.plist")
+        if os.path.exists(path) or sub == "Non_localized":
+            targets.append((path, 0, 0))
+    users = os.path.join(root, "Users")
+    for name in sorted(os.listdir(users)) if os.path.isdir(users) else []:
+        home = os.path.join(users, name)
+        if name != "Shared" and os.path.isdir(os.path.join(home, "Library")):
+            st = os.stat(home)
+            targets.append((os.path.join(home, "Library/Preferences/.GlobalPreferences.plist"), st.st_uid, st.st_gid))
+    for path, uid, gid in targets:
+        if not os.path.isdir(os.path.dirname(os.path.dirname(path))):
+            continue
+        prefs, mode = {}, 0o600
+        if os.path.exists(path):
+            prefs, mode = plistlib.load(open(path, "rb")), os.stat(path).st_mode & 0o777
+        prefs["com.apple.swipescrolldirection"] = False
+        dump(path, prefs, mode)
+        os.chown(path, uid, gid)
+        os.chown(os.path.dirname(path), uid, gid)
 
 
 def main():
@@ -61,7 +112,10 @@ def main():
         "Label": "org.beringia.nosaver", "RunAtLoad": True, "LimitLoadToSessionType": "Aqua",
         "ProgramArguments": ["/usr/bin/defaults", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int",
                              "0"]})
-    print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI, no sleep, no screen saver")
+    launchd_disabled().update(root, SPIN_AGENTS, True, uid=GUI_UID)
+    classic_scrolling(root)
+    print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI, no sleep, no screen saver, "
+          "%s off for uid %d, classic scroll direction" % (" and ".join(a.split(".")[-1] for a in SPIN_AGENTS), GUI_UID))
 
 
 if __name__ == "__main__":
