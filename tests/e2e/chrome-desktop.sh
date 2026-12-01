@@ -10,12 +10,14 @@
 # checks that need it.
 #
 # While the run goes: XNU running; no VMBus channel on a hosted CPU; Linux's network receiving and answering
-# ($BERINGIA_E2E_PROBE, default https://www.baidu.com); a DHCP lease for macOS; the desktop and the Dock's icons in the
+# ($BERINGIA_E2E_PROBE, default https://www.baidu.com); a DHCP lease for macOS; ssh into macOS with $BERINGIA_SSH_KEY
+# (a private key whose .pub chrome-demo.sh installed; skipped without it); the desktop and the Dock's icons in the
 # framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
-# that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes).
+# that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes); a long
+# page scrolling down with the wheel and back up.
 # After the shutdown: a clean halt and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
-# of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); URL in Chrome's
-# own log; the crash reports listed.
+# of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); no process
+# spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed.
 #
 # Results: <run dir>/e2e/result.txt, one PASS, FAIL or SKIP line per check, and the frames compared. Exit status 0
 # only if no check failed. The input checks assume chrome-demo.sh's Chrome window, Chrome's menu layout and, for the
@@ -102,6 +104,22 @@ lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' /run/berin
 if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
 else res macos-dhcp-lease FAIL "no lease given during this run in /run/beringia/dnsmasq.leases"; fi
 
+# ssh: Remote Login (tools/disk/remote-login.py) with the key chrome-demo.sh installed for the account. The first
+# connection also makes sshd's host keys (sshd-keygen-wrapper), hence the generous timeout.
+if [ -z "${BERINGIA_SSH_KEY:-}" ]; then
+	res ssh-into-macos SKIP "no BERINGIA_SSH_KEY (a private key whose .pub chrome-demo.sh installs)"
+elif [ -z "$lease" ]; then
+	res ssh-into-macos FAIL "no address for macOS"
+else
+	timeout 120 ssh -i "$BERINGIA_SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-o ConnectTimeout=60 -o LogLevel=ERROR "beringia@$lease" 'uname -a; sw_vers' > "$out/ssh.txt" 2>&1
+	if grep -q '^Darwin ' "$out/ssh.txt" && grep -q 'ProductVersion' "$out/ssh.txt"; then
+		res ssh-into-macos PASS "$(awk '/^Darwin/ { k = $3 } /ProductVersion/ { v = $2 } /BuildVersion/ { b = $2 } END { printf "Darwin %s, macOS %s (%s)", k, v, b }' "$out/ssh.txt")"
+	else
+		res ssh-into-macos FAIL "$(tail -1 "$out/ssh.txt")"
+	fi
+fi
+
 # Chrome loads URL again (Command-L, the URL, Return): the page and the window are in a known state from here on.
 geom
 inj key cmd down; inj key l; inj key cmd up; sleep 1
@@ -139,6 +157,27 @@ if gt "$d" 0.2; then res chrome-share-submenu PASS "$d of the submenu's area cha
 else res chrome-share-submenu FAIL "$d of the submenu's area changed: is Chrome hung?"; fi
 inj key escape; inj key escape; sleep 1
 
+# The wheel: a page of numbered, coloured rows, typed as a data: URL (no '#' or '%': the omnibox would take them as a
+# fragment or an escape; no space inside the unquoted style values), turned 5 notches towards the user and 5 back. The rows move up under the pointer, then the
+# page is back at its top: the classic direction hosted-settings.py sets. A page that does not move, or moves the
+# other way (it cannot scroll above its top), fails.
+page="data:text/html,<body style=margin:0><script>for(i=0;i<400;i++)document.write('<div style=height:64px;font-size:48px;background:rgb('+((i*53)&255)+','+((i*97)&255)+',160)>'+i+'</div>')</script>"
+inj key cmd down; inj key l; inj key cmd up; sleep 1
+inj text "$page"; inj key return; sleep 6
+# shellcheck disable=SC2046
+inj move $(at 600 450); sleep 1
+fb grab "$out/scroll-top" > /dev/null
+inj scroll down 5; sleep 3
+fb grab "$out/scroll-down" > /dev/null
+inj scroll up 5; sleep 3
+fb grab "$out/scroll-back" > /dev/null
+# shellcheck disable=SC2046
+d=$(fb changed "$out/scroll-top" "$out/scroll-down" $(box 40 200 900 400))
+# shellcheck disable=SC2046
+b=$(fb changed "$out/scroll-top" "$out/scroll-back" $(box 40 200 900 400))
+if gt "$d" 0.3 && gt 0.05 "$b"; then res chrome-scrolls PASS "$d of the page changed scrolling down, $b differs back at the top"
+else res chrome-scrolls FAIL "$d of the page changed scrolling down, $b differs back at the top"; fi
+
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
 	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
@@ -167,15 +206,25 @@ else res linux-log-clean FAIL "$n lines in e2e/dmesg-after-stop.txt"; fi
 img=$(sed -n 's/^disk=//p' "$rd/meta.txt")
 timeout 1200 "$root/tools/debug/harvest.sh" "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
 ul=$rd/macos-logs/unifiedlog.jsonl.gz
+bt=com.apple.server.bluetooth.general.xpc
 if [ -s "$ul" ]; then
-	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" "$ul" iconservicesagent WindowServer com.apple.Dock com.apple.Finder \
-		> "$out/services.txt" 2>&1
+	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" --lookups "$bt" "$ul" \
+		iconservicesagent WindowServer com.apple.Dock com.apple.Finder > "$out/services.txt" 2>&1
 	rc=$?
 	w=$(grep '^watched' "$out/services.txt" | awk '{ printf "%s %s/%s, ", $2, $4, $6 }')
 	if [ "$rc" = 0 ]; then res desktop-services-stable PASS "crashes/throttled: ${w%, }"
 	else res desktop-services-stable FAIL "crashes/throttled: ${w%, }"; fi
+	# ContextStoreAgent and tipsd made about 1.3 million failed lookups each of the missing Bluetooth service in a run
+	# (20261201-054038) before hosted-settings.py disabled them; WindowServer's own few at login are fine.
+	n=$(awk '$1 == "lookups-total" { print $3 }' "$out/services.txt")
+	top=$(awk '$1 == "lookups" { printf "%s %s, ", $2, $3 }' "$out/services.txt")
+	# 0 proves nothing: WindowServer's own lookups at login (about 200-400) show that the count works
+	if [ "${n:-0}" = 0 ]; then res no-bluetooth-spin SKIP "no failed lookup of $bt counted (has launchd's message changed?)"
+	elif [ "$n" -lt 1000 ]; then res no-bluetooth-spin PASS "$n failed lookups of $bt${top:+ (${top%, })}"
+	else res no-bluetooth-spin FAIL "$n failed lookups of $bt${top:+ (${top%, })}"; fi
 else
 	res desktop-services-stable SKIP "no decoded unified log (BERINGIA_UNIFIEDLOG; see $out/harvest.txt)"
+	res no-bluetooth-spin SKIP "no decoded unified log"
 fi
 reports=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' 2>/dev/null |
 	sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '{ printf "%s x%s, ", $2, $1 }')

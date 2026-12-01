@@ -11,6 +11,7 @@
 sudo tests/e2e/chrome-desktop.sh [URL]                  # boots a run (scripts/run/chrome-demo.sh), tests it, stops it
 sudo tests/e2e/chrome-desktop.sh --attach [URL]         # tests the run that is going, then stops it
 sudo tests/e2e/chrome-desktop.sh --attach --keep-running   # only the checks that need no shutdown
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/chrome-desktop.sh   # with the ssh check
 ```
 
 It writes `<run dir>/e2e/result.txt`, one `PASS`, `FAIL` or `SKIP` line per check, and keeps the frames it
@@ -22,11 +23,14 @@ compared. The exit status is 0 only if no check failed. It takes about ten minut
 | `vmbus-off-hosted-cpus` | no VMBus channel targets a hosted CPU (boot.sh moved them; the moves are in `meta.txt`) |
 | `linux-network` | Linux's network device received packets and `$BERINGIA_E2E_PROBE` (default Baidu) answered; on a failure `$BERINGIA_E2E_LAN` (a LAN address) is tried too, to tell the host's internet path from the VM |
 | `macos-dhcp-lease` | dnsmasq gave macOS an address |
+| `ssh-into-macos` | `ssh beringia@ADDRESS 'uname -a; sw_vers'` with `$BERINGIA_SSH_KEY` prints Darwin and the macOS version (skipped without the variable; `chrome-demo.sh` installs the key's `.pub`) |
 | `desktop-drawn`, `dock-icons` | the framebuffer has more than 1500 colours, the Dock's strip more than 250 (blank icons give far fewer) |
 | `chrome-takes-typing` | after URL is loaded again, text typed into the address bar opens its suggestions |
 | `chrome-file-menu`, `chrome-share-submenu` | Chrome's File menu and its Share submenu open; the submenu needs iconservicesagent, whose crashes once hung Chrome |
+| `chrome-scrolls` | a long page (a `data:` URL typed into the address bar) moves under the pointer when the wheel turns 5 notches towards the user (more than 30% of the region changes), and is back at its top after 5 notches the other way (under 5% differs): the wheel works, in the classic direction |
 | `clean-halt`, `modules-unloaded`, `linux-log-clean` | `stop.sh` halted XNU (launchd's path or the kernel's); both modules unloaded (otherwise the rest is skipped); no BUG, Oops, WARNING or stall in Linux's log after the shutdown |
 | `desktop-services-stable` | iconservicesagent, WindowServer, the Dock and Finder neither crashed nor were throttled by launchd (unified log, through `tools/debug/harvest.sh` and `tests/e2e/logcheck.py`) |
+| `no-bluetooth-spin` | launchd logged fewer than 1000 failed lookups of `com.apple.server.bluetooth.general.xpc` in the whole run (`logcheck.py --lookups`); ContextStoreAgent and tipsd made about 1.3 million each before `hosted-settings.py` disabled them |
 | `chrome-requested-url` | Chrome's own log has a request for URL's host |
 | `crash-reports` | (information) the crash reports macOS wrote, by process |
 
@@ -54,3 +58,9 @@ At 1920x1080 (`BERINGIA_FB=1920x1080`) the first version's screen-fraction posit
 `20261201-070146`), so positions are now pixels from the top left. This version, run `20261201-071305` at 1920x1080
 from the boot to the shutdown: 13 of 14 checks passed, the Chrome checks and `modules-unloaded` included, with the
 native viewer mapping the framebuffer until the end; `linux-network` failed with the LAN answering.
+
+With `ssh-into-macos`, `chrome-scrolls` and `no-bluetooth-spin` (run `20261201-105147`, 1920x1080, from the boot to the
+shutdown, `BERINGIA_SSH_KEY` set): 16 of 17 checks passed. ssh answered with Darwin 25.0.0 and macOS 26.0 (25A353);
+5 notches changed the whole page region and 5 back restored it exactly; the run had 204 failed Bluetooth lookups
+(WindowServer's at login), against about 1.3 million each from ContextStoreAgent and tipsd before. `linux-network`
+failed as before (the host's internet path).
