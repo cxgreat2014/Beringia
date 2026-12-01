@@ -61,3 +61,4 @@ hosted/0056-allow-console-output-with-interrupts-off.patch
 hosted/0057-no-printf-from-a-starting-secondary-cpu.patch
 hosted/0058-cpus-parked-by-a-panic-yield-to-the-host.patch
 hosted/0059-report-the-interrupted-rip-with-forwarded-interr.patch
+hosted/0060-sync-the-shared-abi-header-scroll-input-records.patch

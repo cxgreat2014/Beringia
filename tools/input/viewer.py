@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """viewer.py: a live window onto the hosted macOS, with its keyboard and pointer (WSLg or any X11/Wayland display).
 
-Shows /dev/beringia-fb (the framebuffer macOS draws into) and sends this window's mouse moves, buttons and keys to
+Shows /dev/beringia-fb (the framebuffer macOS draws into) and sends this window's mouse moves, buttons, wheel and keys to
 /dev/beringia-input as BeringiaInput records (the same records as tools/input/inject.py). Run as root, because both
 devices are root-only:
 
@@ -41,6 +41,8 @@ KEYSYMS = {
     "less": ",", "greater": ".", "question": "/",
 }
 BUTTONS = {1: 1, 3: 2, 2: 4}    # Tk button number -> HID button bit (left, right, middle)
+# X11 reports a wheel notch as a press of button 4 (up), 5 (down), 6 (left) or 7 (right); Tk 8.6 passes those on
+WHEEL = {4: (0, inject.NOTCH), 5: (0, -inject.NOTCH), 6: (-inject.NOTCH, 0), 7: (inject.NOTCH, 0)}
 
 
 def geometry():
@@ -94,6 +96,10 @@ class Input:
         self.send(inject.pointer_event(x * 32767 // max(self.w - 1, 1), y * 32767 // max(self.h - 1, 1), inject.KEEP))
 
     def button(self, number, down):
+        if number in WHEEL:
+            if down:
+                self.send(inject.scroll_event(*WHEEL[number]))
+            return
         bit = BUTTONS.get(number)
         if not bit:
             return
@@ -174,6 +180,9 @@ def run(args):
         label.bind("<Motion>", lambda e: inp.move(*pos(e)))
         label.bind("<ButtonPress>", lambda e: (inp.move(*pos(e)), inp.button(e.num, True)))
         label.bind("<ButtonRelease>", lambda e: inp.button(e.num, False))
+        # Tk 8.7 and later turn the wheel buttons into MouseWheel events, delta 120 per notch (up > 0)
+        label.bind("<MouseWheel>", lambda e: inp.send(inject.scroll_event(0, e.delta)))
+        label.bind("<Shift-MouseWheel>", lambda e: inp.send(inject.scroll_event(-e.delta, 0)))
         root.bind("<KeyPress>", lambda e: inp.key(e.keysym, True))
         root.bind("<KeyRelease>", lambda e: inp.key(e.keysym, False))
         root.bind("<FocusOut>", lambda e: inp.release_all())
