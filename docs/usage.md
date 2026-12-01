@@ -62,10 +62,21 @@ CPU to stop, its next host call ends its run; one that stays in XNU without a ho
 (`beringia_host.ko recall_secs`) is sent NMIs, which bring it back unless XNU is past its own NMI handler's help;
 [debugging.md](debugging.md#stopping-a-run) has the log lines and the limits.
 
-For experiments, `scripts/run/experiment.sh` does a whole run as one command: a fresh copy of the golden image
+For experiments, `scripts/run/experiment.sh` does a whole run as one command: a fresh disk made from the golden image
 (optionally patched), screenshots at given times, timed actions, thread dumps, an orderly stop, macOS's own logs and a
 summary, all in the run directory. Its header lists the options; [debugging.md](debugging.md) explains the evidence.
-Only one run at a time: `boot.sh` and `stop.sh` take a lock.
+One run per instance at a time: `boot.sh` and `stop.sh` take the instance's lock. Two instances can run at once
+([Two runs at once](#two-runs-at-once)).
+
+Each run's disk is a device-mapper snapshot of the golden image (`scripts/run/disk-copy.sh`): the run's writes go to a
+sparse file, `$BERINGIA_WORK/runs/RUN_ID/disk.cow`, and the disk is `/dev/mapper/beringia-RUN_ID`. It is made in a
+fraction of a second, where the copy took about a minute and 31 GB. It needs the `dm-snapshot` module, which the WSL
+kernel does not ship: `disk-copy.sh` loads `$LINUX_KDIR/drivers/md/dm-snapshot.ko` when the kernel tree has built
+its modules, or the one `scripts/host/dm-snapshot.sh` builds. Without it, or with `BERINGIA_DISK_MODE=copy`, the run
+gets a copy as before. After a restart of the WSL VM, `scripts/run/disk-copy.sh --attach RUN_ID` makes a kept run's
+snapshot again from its files (`tools/debug/run-files.sh` does this by itself). The last `BERINGIA_KEEP_COPIES`
+(default 2) disks of each instance are kept, and so is any disk a loaded run uses; no disk is made with less than
+`BERINGIA_DISK_FREE_GIB` (16) GiB free, since a full file system invalidates a snapshot mid-run.
 
 ### Running the desktop
 
@@ -180,6 +191,49 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
 - Options after the URL go to `experiment.sh` as they are (`--do "250:..."`, actions while the run goes), and
   `BERINGIA_CHROME_SHOTS` replaces the screenshot times (default `120,240,360,480`).
 
+### Two runs at once
+
+The machine holds two runs at once ([ADR 0009](adr/0009-two-instances.md)): instance 0 and instance 1. Each has its
+own modules, display, input, network and disk, half of the memory reservation (3.5 GiB of today's 7) and four Linux
+CPUs. Scripts and tools take the instance from `BERINGIA_INSTANCE`:
+
+```sh
+sudo BERINGIA_INSTANCE=0 scripts/run/chrome-demo.sh &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
+sudo BERINGIA_INSTANCE=1 scripts/run/chrome-demo.sh      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
+sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
+sudo tools/debug/fbshot.py --instance 1 out.png                    # viewer.py and beringia-viewer: --instance 1
+sudo BERINGIA_INSTANCE=1 scripts/run/stop.sh && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
+sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)
+```
+
+| | Instance 0 | Instance 1 |
+|---|---|---|
+| modules | `beringia_host`, `beringia_xnu` | `beringia_host1`, `beringia_xnu1` (`/sys/module/beringia_xnu1/parameters/`) |
+| devices | `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0` | `/dev/beringia-fb1`, `/dev/beringia-input1`, `beringia1` |
+| network, leases | 192.168.77.0/24, `/run/beringia/dnsmasq.leases` | 192.168.78.0/24, `/run/beringia1/dnsmasq.leases` |
+| kernel log prefix | `beringia:` | `beringia1:` |
+| watchdog marker, run ids | `$BERINGIA_WIN_DIR/run/armed`, `YYYYmmdd-HHMMSS` | `$BERINGIA_WIN_DIR/run1/armed`, `YYYYmmdd-HHMMSS-i1` |
+
+- In 3.5 GiB, macOS 26 with Chrome on Baidu reported `hw.memsize` 3.50 GiB and used about 3.45 GB of it, about 1 GB
+  of that compressed, with no swap (runs `20261201-221042` and `-i1`, through ssh with `top` and `memory_pressure`).
+  Logging in takes longer than with 7 GiB: six minutes after both booted the Dock was not drawn yet (runs
+  `20261201-225436` and `-i1`), so `tests/e2e/two-instances.sh` tests them after the 600 s screenshot, and then
+  both passed every check (runs `20261201-232004` and `-i1`).
+- With `BERINGIA_INSTANCE` unset, a run is instance 0 with all of the memory, as before, apart from details the ADR
+  lists (a snapshot disk by default, no `dmesg -C` before thread dumps, `selftest.sh` from `BERINGIA_LINUX_CPU`). Such a run and an
+  instance 1 cannot run together: the second `boot.sh` refuses, and says which memory or CPUs the other run holds.
+- The shares come from `BERINGIA_CARVE` (`scripts/lib/env.sh`, `beringia_share`): from the range below 4 GiB, each
+  instance's kernel range (256 MiB, instance 1's starting 256 MiB after instance 0's), then half of the rest; half of
+  every other range. `BERINGIA_CARVE_0` and `BERINGIA_CARVE_1` set them by hand (the loader refuses a kernel range
+  that would end above 1000 MiB), `BERINGIA_RAM` is halved between them, `BERINGIA_RAM_0` and
+  `BERINGIA_RAM_1` add RAM from Linux (ADR 0007; without a CMA area, `alloc_contig_pages` found none, run
+  `20261201-231054`), `BERINGIA_LINUX_CPU_0` and `BERINGIA_LINUX_CPU_1` move the CPUs.
+- The kernel log is the machine's: `boot.sh` clears it only when no other instance is loaded, booting or stopping.
+  Machine-wide state (the boot lock that serializes every `boot.sh` from its checks to its insmods, the saved host
+  settings, IPv4 forwarding's saved value) is in `/mnt/wsl/beringia`, which all WSL2 distributions share. A run's own trace file
+  has only its own lines. The fail-fast settings and the console log level are put back when the last instance stops.
+- The watchdog watches `run1/armed` from version 3 on (`powershell -File scripts/run/install-watchdog.ps1`).
+
 ### Measuring the display
 
 `tools/perf/fbperf` measures, from Linux, what the hosted macOS shows: how many new frames it puts into the
@@ -245,7 +299,7 @@ in `com.apple.access_ssh`). With `BERINGIA_SSH_KEY` naming a private key, its `.
 ```sh
 mkdir -p -m 700 ~/beringia-work/ssh && ssh-keygen -t ed25519 -N '' -f ~/beringia-work/ssh/id_ed25519
 sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 scripts/run/chrome-demo.sh
-cat /run/beringia/dnsmasq.leases          # the macOS address on beringia0, e.g. 192.168.77.42
+cat /run/beringia/dnsmasq.leases          # the macOS address on beringia0, e.g. 192.168.77.42 (instance 1: /run/beringia1/)
 ssh -i ~/beringia-work/ssh/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     beringia@192.168.77.42 'uname -a; sw_vers'
 ```
