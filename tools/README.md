@@ -4,10 +4,10 @@
 |---|---|
 | `build/` | Build helpers for the kexts (`iig_fixup.py`, `gen_ioaf2_aux.py`) |
 | `kc/` | Prelinked kernel builder: the kernel plus Apple kexts linked with OpenCorePkg ([kc/README.md](kc/README.md)); `scripts/kc/build-full.sh` drives it |
-| `disk/` | Changes to a mounted system image: hard-link repair (`mtree.py`), bring-up overrides, the test account and automatic login (`gui-user.py`), hosted settings, copying files in, probes, TCC grants, WindowServer's JIT ([disk/README.md](disk/README.md)) |
+| `disk/` | Changes to a mounted system image: hard-link repair (`mtree.py`), bring-up overrides, the test account and automatic login (`gui-user.py`), hosted settings, Remote Login (`remote-login.py`), copying files in, probes, TCC grants, WindowServer's JIT ([disk/README.md](disk/README.md)) |
 | `debug/` | Run-time debugging ([../docs/debugging.md](../docs/debugging.md)): `symbolize.py` (kernel addresses), `dyldsym.py` (user addresses in the dyld shared cache), `peek2bin.py` (memory peeks to a binary), `fbshot.py` (screenshots of the framebuffer), `harvest.sh` (macOS's own logs from the image), `run-summary.py` (summary.txt/json of a run directory), `run-files.sh` (files from a finished run's image) |
-| `input/` | `inject.py` (keys, text, pointer moves and clicks to `/dev/beringia-input`) and `viewer.py` (a live window with keyboard and pointer, on WSLg or any X11/Wayland display) |
+| `input/` | `inject.py` (keys, text, pointer moves, clicks and the scroll wheel to `/dev/beringia-input`) and `viewer.py` (a live window with keyboard, pointer and wheel, on WSLg or any X11/Wayland display) |
 | `viewer/` | `beringia-viewer`, the native Wayland viewer (maps the framebuffer, copies and damages only the changed tiles, 60 fps on WSLg; keyboard and pointer as `viewer.py`), and `fbgen`, a test-pattern source for it ([../docs/usage.md](../docs/usage.md#the-native-viewer)) |
 | `net/` | `beringia-net.sh up/down/status`: the Linux end of macOS's `en0` (address, DHCP and DNS with dnsmasq, NAT) |
-| `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py` |
+| `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py`; `metal-remote.sh` runs the Metal test on the CPU device and on the host's GPU in turns ([../gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified)) |
 | `init/` | A minimal hand-written `launchd` and `hello` for early ramdisk bring-up |

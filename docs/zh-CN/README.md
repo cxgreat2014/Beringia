@@ -28,7 +28,7 @@ CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令
 | M3 | 时钟、idle、抢占让渡、多 CPU | ✅ 1、2、4 个宿主 CPU 均能启动到桌面，4 核时桌面出现快 2.7 倍；4 核 10 分钟压力运行无 RCU stall / soft lockup（run `20261130-101342`） |
 | M4 | 平台与内核集合（KC） | ✅ legacy prelinked kernel，55 个 kext（`scripts/kc/build-full.sh`）；`BeringiaPlatform` 及其 `BeringiaCPU` 对象均链接进内核（不是 kext） |
 | M5 | 第一个 macOS 26 用户态 | ✅ 完整系统从 BeringiaDisk 启动，launchd 与约 200 个进程运行 |
-| M6 | 完整系统卷、多用户启动、网络、ssh | 🔨 网络已通（DHCP、DNS、HTTPS，run `20261129-185216`）；本地用户自动登录；系统镜像仍为手工制作、缺大部分 OS cryptex；ssh 未试 |
+| M6 | 完整系统卷、多用户启动、网络、ssh | 🔨 网络已通（DHCP、DNS、HTTPS，run `20261129-185216`）；本地用户自动登录；系统镜像仍为手工制作、缺大部分 OS cryptex；能用密钥 ssh 进 macOS（run `20261201-103204`） |
 | M7 | 显示与输入，WindowServer | ✅ 桌面：Finder 菜单栏、Spotlight、控制中心、时钟（run `20261129-201117`）；键鼠从 Linux 输入；应用可用 CPU 上的 Metal；Dock 与壁纸尚未绘出 |
 | M8 | 产品化：CLI、systemd 服务、CI、测试 | ⬜ |
 
@@ -48,12 +48,17 @@ Linux 上交叉编译）。
 
 GPU 加速（[ADR 0008](../adr/0008-remote-metal-device.md)）的第 0 阶段已完成 Linux 一侧（`gpu/dxg`）：Mesa 的 dozen
 （D3D12 上的 Vulkan，经 WSL2 的 `/dev/dxg` 用上主机显卡）能从固定版本的 Mesa 构建；metal2vulkan 的 3308 个 GPU 设备测试中
-2838 个通过（其中 35 个只在单独运行时通过）；xnulinux 的远程渲染器测试 `t2`、`t3` 全部通过，`t2` 每帧 0.76 ms（lavapipe 为 3.5 ms）。macOS 里还没有用上。
+2838 个通过（其中 35 个只在单独运行时通过）；xnulinux 的远程渲染器测试 `t2`、`t3` 全部通过，`t2` 每帧 0.76 ms（lavapipe 为 3.5 ms）。
+macOS 一侧也已打通：macOS 里不带沙箱的 `metaltest` 设置 `XM2V_REMOTE` 后，经 TCP 把 Metal 调用交给 Linux 上 dozen 的
+`xm2v-server`，拿到 RTX 3060 Ti 并通过全部检查（运行 `20261201-102728`、`20261201-104554`，`gpu/dxg/scripts/remote-run.sh`）；
+其他进程仍用 CPU 设备。WindowServer 要用 GPU，还要先做共享内存环形队列（第 1 阶段）。
+
+鼠标滚轮能滚动 Chrome 页面，能用密钥 `ssh` 进 macOS，两个在缺失的蓝牙服务上空转的后台进程已为用户禁用（运行 `20261201-105147`，端到端 17 项通过 16 项，失败的是主机外网问题）。
 
 仍是 bring-up 阶段：停机时偶尔有 CPU 回不来（会导致 VM 重启）、手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。
 与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
 
-接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：停机稳定性 → 通过 `/dev/dxg` 用上 GPU → 1920×1080 下 60 fps → 滚轮与 ssh → Safari → 由脚本从 OTA 构建完整系统镜像
+接下来的顺序（对标 xnulinux，详见 [plan.md](../plan.md)）：停机稳定性 → 通过 `/dev/dxg` 用上 GPU → 1920×1080 下 60 fps → Safari → 由脚本从 OTA 构建完整系统镜像
 （含完整 OS cryptex）→ 30 分钟压力测试 → CLI、服务、CI。
 运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)，已知问题见 [current-issues.md](../current-issues.md)。
 

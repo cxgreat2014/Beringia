@@ -17,7 +17,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Input | keys and clicks from Linux reach an app | ✅ |
 | Metal | `MTLCreateSystemDefaultDevice()` works, a compute kernel gives correct results | ✅ for applications; WindowServer too slow on one CPU |
 | Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar, Finder, the wallpaper and the Dock with its icons (run `20261201-061639`, after xnulinux's Mesa patches); five cold boots not yet |
-| Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done |
+| Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done; `ssh` into macOS with a key (run `20261201-103204`) |
 | Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome loads pages from the internet on 4 CPUs (run `20261201-054038`); Safari ⬜ |
 | System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image |
 | CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; 10-minute 4-CPU soak clean (run `20261130-101342`) |
@@ -32,7 +32,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 |---|---|---|
 | P0 | Experiment discipline: one run at a time, per-run logs, review before push | ✅ |
 | P1 | Display: the VRAM-mapped path that WindowServer composites into (`beringia_pci=1 beringia_accel=0`), and a CPU Metal device (`gpu/cpu-metal`, `beringia_metal=1`) | ✅ (WindowServer on Metal waits for P6) |
-| P2 | Input: `BeringiaInput`, `/dev/beringia-input`, `tools/input/inject.py`, `tools/input/viewer.py` | ✅ |
+| P2 | Input: `BeringiaInput`, `/dev/beringia-input`, `tools/input/inject.py`, `tools/input/viewer.py`; the scroll wheel | ✅ |
 | P3 | System image: `tools/disk/` builds it from the OTA; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) so the Preboot hide and `CSR_ALLOW_UNRESTRICTED_FS` can go | ⬜ next after the desktop |
 | P4 | Desktop: the test account and automatic login (`tools/disk/gui-user.py`), hosted settings; the Dock and the wallpaper; Setup Assistant out of the way | 🔨 |
 | P5 | Network: `BeringiaNet`, `beringia0`, DHCP/DNS/NAT; `ssh` both ways; Screen Sharing from Windows; `beringia-net.sh` started by the boot | 🔨 |
@@ -55,14 +55,22 @@ for effort:
 2. GPU acceleration through `/dev/dxg` early, as [ADR 0008](adr/0008-remote-metal-device.md) lays out. Stage 0's
    Linux half is done (`gpu/dxg`): dozen (Mesa's Vulkan on D3D12) builds from the pinned Mesa, xnulinux's remote
    renderer passes its tests on it (0.76 ms a frame for `t2` against 3.5 ms on lavapipe), and 85.8% of
-   metal2vulkan's GPU device tests pass (some only when run alone). Next: `client.c` over TCP from an unsandboxed
-   macOS test program, then the ring transport (stage 1), then WindowServer and Chrome on the GPU.
+   metal2vulkan's GPU device tests pass (some only when run alone). The macOS half is done too
+   (`gpu/dxg/scripts/remote-run.sh`): `metaltest`, unsandboxed and with `XM2V_REMOTE` set, gets the RTX 3060 Ti
+   through dzn and every check passes (runs `20261201-102728`, `20261201-104554`). Over TCP a frame not waited for
+   takes 0.23 ms against 2.43 ms on the CPU device, but a 4 MB read-back takes 119 ms (about 34 MB/s) and sandboxes
+   deny the socket, so next is the ring transport (stage 1), then WindowServer (stage 2) and the display pipe
+   (stage 3).
 3. Performance: at least 60 frames per second at 1920x1080 on the Windows desktop. The native viewer
    (`tools/viewer`, mmap, damage, Wayland) reaches WSLg's 59-60 fps; a 1920x1080 framebuffer works
    (`BERINGIA_FB=1920x1080`). Next: a 60 Hz VBL for WindowServer, then measurements (frames out of macOS, input
    latency, microbenchmarks).
-4. The scroll wheel in `BeringiaInput`, the viewer and `inject.py`.
-5. `ssh` into macOS (sshd and a key in the hosted settings), then a byte channel for a console and `beringia exec`.
+4. ~~The scroll wheel in `BeringiaInput`, the viewer and `inject.py`~~ (done: scroll records, `inject.py scroll`,
+   `tests/e2e` `chrome-scrolls`; the native viewer forwards Wayland's wheel but has not met a real wheel yet, and
+   horizontal scrolling is untested). Pixel-precise scrolling and gestures for touchpads would need a digitizer or a
+   scroll event with phases.
+5. ~~`ssh` into macOS~~ (done: `tools/disk/remote-login.py`, `BERINGIA_SSH_KEY`, `tests/e2e` `ssh-into-macos`); next
+   a byte channel for a console and `beringia exec`.
 6. WindowServer on Metal: `MAP_JIT` allowed while AMFI is off (xnulinux's XNU patch 0003) in place of
    `sandbox-allow-jit.py`; the CPU Metal plugin brought up to xnulinux's current one.
 7. The service and CLI (P7), the image builder (P3), then the 30-minute stress run, which needs `ssh`.
