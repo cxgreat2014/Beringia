@@ -1,0 +1,828 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""beringia: a shell or a command in the hosted macOS over the console channel, without the network.
+
+    beringia [-i N] [--chan PATH] [--wait SECS] exec [-u USER] [-C DIR] [-e NAME=VALUE]... [-t] [-n] [--] CMD [ARG...]
+    beringia [-i N] [--chan PATH] [--wait SECS] console [-u USER] [-C DIR]
+    beringia [-i N] [--chan PATH] [--wait SECS] ping
+    beringia [-i N] [--chan PATH] mux [--idle SECS]
+
+exec runs COMMAND with ARGs as given (no shell: `beringia exec sh -c '...'` for one), streams its stdout and stderr
+here, feeds it this program's stdin (-n: none) and exits with its exit status (128 + N for signal N, 255 when the
+channel fails). -t runs it on a pseudo-terminal, as console does. console starts the user's login shell on a pty;
+the session ends when the shell does. USER defaults to macOS's beringia account (gui-user.py), else root. ping prints
+what answered on macOS's end.
+
+The channel is instance N's /dev/beringia-chan (-i N or BERINGIA_INSTANCE, default 0; instance 1's is
+/dev/beringia-chan1, docs/adr/0009-two-instances.md); BERINGIA_CHAN or --chan names another (unix:PATH: a test daemon
+on a Unix socket). One process holds it at a time: the first command starts `beringia mux`, which holds it and
+multiplexes every command's sessions, and exits when it has had no client for --idle seconds (default 30). The protocol is in
+tools/beringia/README.md; the macOS end is beringia-chand (tools/beringia/chand.c).
+"""
+import argparse
+import errno
+import fcntl
+import hashlib
+import os
+import select
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+# ---- the protocol (tools/beringia/proto.h has the same numbers)
+
+MAGIC = 0x4342
+VERSION = 1
+HDR = struct.Struct("<HBBII")       # magic, type, flags, session, payload length
+MAX_PAYLOAD = 65536
+HELLO, OPEN, OPENED, DATA, EOF, WINDOW, SIGNAL, RESIZE, EXIT, CLOSE = range(1, 11)
+HELLO_REPLY = 1
+STDIN, STDOUT, STDERR = 0, 1, 2
+T_ARG, T_ENV, T_USER, T_CWD, T_PTY, T_WINDOW = range(1, 7)
+EXITED, SIGNALED, FAILED = 0, 1, 2
+WINDOW_DEFAULT = 256 * 1024
+CHUNK = 32768
+
+DEFAULT_CHAN = "/dev/beringia-chan"
+DEV_TX_HIGH = 1 << 20           # the multiplexer stops reading clients while this much waits for the device
+CLIENT_TX_MAX = 16 << 20        # a client this far behind does not respect its windows: dropped
+
+
+class ProtocolError(Exception):
+    pass
+
+
+def frame(type_, sid=0, payload=b"", flags=0):
+    return HDR.pack(MAGIC, type_, flags, sid, len(payload)) + payload
+
+
+def hello(want_reply, text):
+    return frame(HELLO, 0, struct.pack("<II", VERSION, HELLO_REPLY if want_reply else 0) + text.encode())
+
+
+def field(tag, data):
+    return struct.pack("<BI", tag, len(data)) + data
+
+
+class Parser:
+    """Frames out of a byte stream."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        self.buf += data
+
+    def frames(self):
+        out, off, b = [], 0, self.buf
+        while len(b) - off >= HDR.size:
+            magic, type_, flags, sid, n = HDR.unpack_from(b, off)
+            if magic != MAGIC or n > MAX_PAYLOAD:
+                raise ProtocolError("bad frame header %s" % bytes(b[off:off + HDR.size]).hex())
+            if len(b) - off - HDR.size < n:
+                break
+            out.append((type_, flags, sid, bytes(b[off + HDR.size:off + HDR.size + n])))
+            off += HDR.size + n
+        if off:
+            del b[:off]
+        return out
+
+
+def die(msg, code=255):
+    sys.stderr.write("beringia: %s\n" % msg)
+    sys.exit(code)
+
+
+def log(msg):
+    sys.stderr.write("%s beringia mux[%d]: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), msg))
+    sys.stderr.flush()
+
+
+def peer_uid(sock):
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[1]
+
+
+def unchangeable(path):
+    """A directory only its owner, this user or root, can change (nobody else can replace what is in it)."""
+    st = os.lstat(path)
+    return stat.S_ISDIR(st.st_mode) and st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022
+
+
+def private_dir(path):
+    """path, made if missing, as a directory only this user can enter; anything else there is refused."""
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        die("%s is not a directory only you can enter (uid %d, mode %03o): refusing it" %
+            (path, st.st_uid, st.st_mode & 0o777))
+    return path
+
+
+def mux_paths(instance, chan):
+    """The multiplexer's socket and lock: in a 0700 directory of this user's, $XDG_RUNTIME_DIR/beringia (systemd's
+    /run/user/UID), else /run/beringiaN/mux-UID (the instance's state directory), whose parent only its owner can
+    change. Nobody else can bind there, and the client still checks who answers (SO_PEERCRED). One per instance and
+    channel."""
+    spec = chan if chan.startswith("unix:") else os.path.realpath(chan)
+    sfx = str(instance) if instance else ""
+    name = "mux%s-%s" % (sfx, hashlib.sha256(spec.encode()).hexdigest()[:16])
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+    try:
+        ok = os.path.isabs(xdg) and unchangeable(xdg) and os.lstat(xdg).st_uid == os.geteuid()
+    except OSError:
+        ok = False
+    if ok:
+        d = private_dir(os.path.join(xdg, "beringia"))
+    else:
+        base = "/run/beringia" + sfx
+        try:
+            if os.geteuid() == 0:
+                os.makedirs(base, 0o755, exist_ok=True)
+            if not unchangeable(base):
+                die("%s can be changed by others: no place for the multiplexer's socket" % base)
+            d = private_dir(os.path.join(base, "mux-%d" % os.geteuid()))
+        except OSError as e:
+            die("no private place for the multiplexer's socket (%s: %s): set XDG_RUNTIME_DIR to a 0700 directory of "
+                "yours" % (e.filename or base, e.strerror))
+    return os.path.join(d, name + ".sock"), os.path.join(d, name + ".lock")
+
+
+# ---- the multiplexer: holds the channel, maps every client's sessions onto it
+
+class Client:
+    def __init__(self, sock):
+        self.sock = sock
+        self.rx = Parser()
+        self.tx = bytearray()
+        self.sess = {}          # the client's session id -> ours on the channel
+        self.greeted = False
+
+
+class Mux:
+    def __init__(self, chan, idle):
+        self.chan = chan
+        self.idle = idle
+        self.dev = None         # an fd (the device) or a socket (unix:PATH)
+        self.dev_rx = Parser()
+        self.dev_tx = bytearray()
+        self.ready = False      # macOS's daemon answered on this stream
+        self.info = ""
+        self.clients = {}       # fd -> Client
+        self.gsess = {}         # our session id -> (client, its session id)
+        self.next_gsid = 1
+        self.idle_since = time.monotonic()
+        self.retry_at = None    # unix:PATH: when to connect again
+        self.uid = os.geteuid()     # the only client it serves: the user whose private directory holds its socket
+
+    # the channel
+
+    def open_dev(self):
+        if self.chan.startswith("unix:"):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(self.chan[5:])
+            s.setblocking(False)
+            self.dev = s
+        else:
+            # The host resets the stream on open: the macOS end sees ECONNRESET and starts afresh.
+            self.dev = os.open(self.chan, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+        self.dev_rx = Parser()
+        self.dev_tx = bytearray(hello(True, "beringia mux %d" % VERSION))
+        self.ready = False
+
+    def dev_fd(self):
+        return self.dev if isinstance(self.dev, int) else self.dev.fileno()
+
+    def fail_all(self, why):
+        for gsid, (c, lsid) in list(self.gsess.items()):
+            c.tx += frame(EXIT, lsid, struct.pack("<B3xi", FAILED, 255) + why.encode())
+            c.sess.pop(lsid, None)
+        self.gsess.clear()
+
+    def dev_reset(self, why):
+        """The macOS end restarted (or we lost framing): every session is gone; greet the new stream."""
+        if self.gsess:
+            log("%s: %d session(s) lost" % (why, len(self.gsess)))
+        self.fail_all("the channel to macOS was reset (%s)" % why)
+        self.dev_rx = Parser()
+        self.dev_tx = bytearray(hello(True, "beringia mux %d" % VERSION))
+        self.ready = False
+
+    def dev_lost(self, why):
+        """unix:PATH closed: like a reset, then connect again."""
+        if isinstance(self.dev, socket.socket):
+            self.dev.close()
+            self.dev = None
+            self.dev_reset(why)
+            self.retry_at = time.monotonic()
+            return
+        self.fail_all("the channel to macOS closed (%s)" % why)
+        for c in list(self.clients.values()):
+            self.flush_client(c)
+        log("the channel closed (%s): exiting" % why)
+        sys.exit(1)
+
+    def dev_read(self):
+        try:
+            if isinstance(self.dev, int):
+                data = os.read(self.dev, 65536)
+            else:
+                data = self.dev.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except ConnectionResetError:
+            if isinstance(self.dev, int):
+                self.dev_reset("the macOS end restarted")
+            else:
+                self.dev_lost("connection reset")
+            return
+        except OSError as e:
+            self.dev_lost(e.strerror)
+            return
+        if not data:
+            self.dev_lost("end of file")
+            return
+        self.dev_rx.feed(data)
+        try:
+            frames = self.dev_rx.frames()
+        except ProtocolError as e:
+            # Reopening resets both ends of the stream.
+            log("%s: reopening the channel" % e)
+            if isinstance(self.dev, int):
+                os.close(self.dev)
+                self.open_dev()
+                self.fail_all("the channel to macOS lost its framing")
+            else:
+                self.dev_lost(str(e))
+            return
+        for f in frames:
+            self.from_daemon(*f)
+
+    def dev_write(self):
+        try:
+            if isinstance(self.dev, int):
+                n = os.write(self.dev, self.dev_tx[:65536])
+            else:
+                n = self.dev.send(self.dev_tx[:65536])
+            del self.dev_tx[:n]
+        except (BlockingIOError, InterruptedError):
+            pass
+        except ConnectionResetError:
+            if isinstance(self.dev, int):
+                self.dev_reset("the macOS end restarted")
+            else:
+                self.dev_lost("connection reset")
+        except OSError as e:
+            self.dev_lost(e.strerror)
+
+    def from_daemon(self, type_, flags, sid, payload):
+        if type_ == HELLO:
+            hflags = struct.unpack_from("<I", payload, 4)[0] if len(payload) >= 8 else 0
+            info = payload[8:].decode(errors="replace")
+            if hflags & HELLO_REPLY:
+                # macOS's end (re)started its stream: what it ran for us is gone
+                if self.gsess:
+                    self.fail_all("macOS's beringia-chand restarted")
+                self.dev_tx += hello(False, "beringia mux %d" % VERSION)
+            if not self.ready or info != self.info:
+                log("macOS answered: %s" % info)
+            self.ready, self.info = True, info
+            for c in self.clients.values():
+                self.greet(c)
+            return
+        entry = self.gsess.get(sid)
+        if not entry:
+            return                      # a session its client gave up
+        c, lsid = entry
+        c.tx += frame(type_, lsid, payload, flags)
+        if type_ == EXIT:
+            del self.gsess[sid]
+            c.sess.pop(lsid, None)
+
+    # clients
+
+    def greet(self, c):
+        if self.ready and not c.greeted:
+            c.tx += hello(False, self.info)
+            c.greeted = True
+
+    def accept(self, lsock):
+        try:
+            sock, _ = lsock.accept()
+        except (BlockingIOError, InterruptedError):
+            return
+        uid = peer_uid(sock)
+        if uid != self.uid:
+            log("refused a client of uid %d (this multiplexer serves uid %d only)" % (uid, self.uid))
+            sock.close()
+            return
+        sock.setblocking(False)
+        c = Client(sock)
+        self.clients[sock.fileno()] = c
+        self.greet(c)
+
+    def drop_client(self, c):
+        for lsid, gsid in c.sess.items():
+            self.dev_tx += frame(CLOSE, gsid)
+            self.gsess.pop(gsid, None)
+        c.sess.clear()
+        self.clients.pop(c.sock.fileno(), None)
+        c.sock.close()
+        if not self.clients:
+            self.idle_since = time.monotonic()
+
+    def flush_client(self, c):
+        try:
+            c.sock.setblocking(True)
+            c.sock.settimeout(2)
+            c.sock.sendall(c.tx)
+        except OSError:
+            pass
+
+    def alloc_gsid(self):
+        while True:
+            gsid = self.next_gsid
+            self.next_gsid = self.next_gsid % 0xffffffff + 1
+            if gsid not in self.gsess:
+                return gsid
+
+    def client_read(self, c):
+        try:
+            data = c.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            data = b""
+        if not data:
+            self.drop_client(c)
+            return
+        c.rx.feed(data)
+        try:
+            frames = c.rx.frames()
+        except ProtocolError as e:
+            log("client: %s: dropped" % e)
+            self.drop_client(c)
+            return
+        for type_, flags, lsid, payload in frames:
+            if type_ == HELLO:
+                continue
+            if type_ == OPEN:
+                if lsid == 0 or lsid in c.sess:
+                    continue
+                if not self.ready:
+                    c.tx += frame(EXIT, lsid, struct.pack("<B3xi", FAILED, 255) + b"macOS's end has not answered")
+                    continue
+                gsid = self.alloc_gsid()
+                c.sess[lsid] = gsid
+                self.gsess[gsid] = (c, lsid)
+                self.dev_tx += frame(OPEN, gsid, payload)
+                continue
+            gsid = c.sess.get(lsid)
+            if gsid is None:
+                continue
+            self.dev_tx += frame(type_, gsid, payload, flags)
+            if type_ == CLOSE:
+                del c.sess[lsid]
+                self.gsess.pop(gsid, None)
+
+    def client_write(self, c):
+        try:
+            n = c.sock.send(c.tx[:262144])
+            del c.tx[:n]
+        except (BlockingIOError, InterruptedError):
+            pass
+        except OSError:
+            self.drop_client(c)
+
+    def run(self, lsock):
+        while True:
+            now = time.monotonic()
+            if not self.clients and not self.gsess and now - self.idle_since >= self.idle:
+                return
+            if self.dev is None and self.retry_at is not None and now >= self.retry_at:
+                try:
+                    self.open_dev()
+                    self.retry_at = None
+                except OSError:
+                    self.retry_at = now + 0.5
+            rl, wl = [lsock], []
+            if self.dev is not None:
+                rl.append(self.dev_fd())
+                if self.dev_tx:
+                    wl.append(self.dev_fd())
+            for fd, c in self.clients.items():
+                if len(self.dev_tx) < DEV_TX_HIGH:
+                    rl.append(fd)
+                if c.tx:
+                    wl.append(fd)
+            timeout = 1.0 if self.clients else max(0.1, self.idle - (now - self.idle_since))
+            if self.dev is None:
+                timeout = min(timeout, 0.5)
+            try:
+                r, w, _ = select.select(rl, wl, [], timeout)
+            except InterruptedError:
+                continue
+            if lsock in r:
+                self.accept(lsock)
+            if self.dev is not None and self.dev_fd() in r:
+                self.dev_read()
+            for fd in r:
+                c = self.clients.get(fd)
+                if c:
+                    self.client_read(c)
+            if self.dev is not None and self.dev_tx:
+                self.dev_write()
+            for c in list(self.clients.values()):
+                if len(c.tx) > CLIENT_TX_MAX:
+                    log("a client is %d bytes behind: dropped" % len(c.tx))
+                    self.drop_client(c)
+                elif c.tx:
+                    self.client_write(c)
+
+
+def cmd_mux(args):
+    """Take the lock (one multiplexer per user, instance and channel), bind, then open the channel; report to whoever
+    started us."""
+    ready = os.fdopen(args.ready_fd, "w") if args.ready_fd is not None else None
+
+    def report(msg):
+        if ready:
+            ready.write(msg + "\n")
+            ready.flush()
+
+    path, lockpath = mux_paths(args.instance, args.chan)
+    lockfd = os.open(lockpath, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        report("busy")          # this user's other multiplexer: the client checks who answers before it talks
+        return 0
+    try:
+        os.unlink(path)         # what an earlier multiplexer left (it held the lock while it ran)
+    except FileNotFoundError:
+        pass
+    lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        lsock.bind(path)
+    except OSError as e:
+        report("error: cannot bind %s: %s" % (path, e.strerror))
+        return 1
+    try:
+        return serve_mux(args, lsock, report, ready)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def serve_mux(args, lsock, report, ready):
+    lsock.listen(16)
+    lsock.setblocking(False)
+    mux = Mux(args.chan, args.idle)
+    try:
+        mux.open_dev()
+    except OSError as e:
+        hint = ""
+        if e.errno == errno.EBUSY:
+            hint = " (another process holds it: fuser -v %s)" % args.chan
+        elif e.errno == errno.ENOENT:
+            hint = " (no run, or a host module without the channel)"
+        report("error: cannot open %s: %s%s" % (args.chan, e.strerror or e, hint))
+        return 1
+    report("ok")
+    if ready:
+        ready.close()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    log("holding %s" % args.chan)
+    mux.run(lsock)
+    log("idle for %g s: exiting" % args.idle)
+    return 0
+
+
+# ---- a client
+
+def connect(args):
+    path, _ = mux_paths(args.instance, args.chan)
+    for attempt in range(30):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(path)
+        except (ConnectionRefusedError, FileNotFoundError):
+            s.close()
+            if attempt == 0:
+                start_mux(args)
+            else:
+                time.sleep(0.1)     # a multiplexer that answered "busy" may not have bound its socket yet
+            continue
+        # nothing is said before the other end is known to be this user's own multiplexer
+        uid = peer_uid(s)
+        if uid != os.geteuid():
+            s.close()
+            die("%s answers as uid %d, not as you (uid %d): refusing it" % (path, uid, os.geteuid()))
+        return s
+    die("cannot reach the multiplexer of %s" % args.chan)
+
+
+def start_mux(args):
+    r, w = os.pipe()
+    logf = os.environ.get("BERINGIA_MUX_LOG")
+    err = open(logf, "ab") if logf else subprocess.DEVNULL
+    subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "-i", str(args.instance), "--chan", args.chan, "mux",
+                      "--ready-fd", str(w), "--idle", str(args.idle)],
+                     pass_fds=(w,), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=err)
+    os.close(w)
+    if logf:
+        err.close()
+    out = b""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        rl, _, _ = select.select([r], [], [], deadline - time.monotonic())
+        if not rl:
+            break
+        chunk = os.read(r, 4096)
+        if not chunk:
+            break
+        out += chunk
+    os.close(r)
+    msg = out.decode(errors="replace").strip()
+    if msg in ("ok", "busy"):
+        return
+    die(msg[len("error: "):] if msg.startswith("error: ") else "the multiplexer did not start (%s)" %
+        (msg or "no answer"))
+
+
+def await_hello(sock, wait):
+    parser = Parser()
+    deadline = time.monotonic() + wait
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            die("macOS's end of the channel did not answer in %g s (is the run up and beringia-chand running? "
+                "--wait SECS waits longer)" % wait)
+        rl, _, _ = select.select([sock], [], [], left)
+        if not rl:
+            continue
+        data = sock.recv(65536)
+        if not data:
+            die("the multiplexer closed the connection")
+        parser.feed(data)
+        for type_, _, _, payload in parser.frames():
+            if type_ == HELLO:
+                return payload[8:].decode(errors="replace"), parser
+
+
+def linux_signal_status(name):
+    try:
+        return 128 + signal.Signals["SIG" + name].value
+    except KeyError:
+        return 255
+
+
+class Session:
+    """One session over the multiplexer: frames to and from it, the local terminal, signals."""
+
+    def __init__(self, sock, parser, pty, forward_stdin):
+        self.sock, self.parser = sock, parser
+        self.pty = pty
+        self.stdin_open = forward_stdin
+        self.in_window = 0          # stdin bytes the daemon lets us send (from OPENED)
+        self.opened = False
+        self.credit = 0             # output bytes written here since our last WINDOW
+        self.ints = []
+        self.saved_tty = None
+
+    def send(self, data):
+        try:
+            self.sock.sendall(data)
+        except OSError:
+            die("the connection to the multiplexer was lost")
+
+    def run(self, fields):
+        import termios
+        import tty
+
+        self.send(frame(OPEN, 1, b"".join(fields)))
+        if not self.stdin_open:
+            self.send(frame(EOF, 1, flags=STDIN))
+        if self.pty and os.isatty(0):
+            self.saved_tty = termios.tcgetattr(0)
+            tty.setraw(0)
+        sigr, sigw = os.pipe()
+        os.set_blocking(sigr, False)
+        os.set_blocking(sigw, False)
+        caught = []
+        handled = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGWINCH]
+        for s in handled:
+            signal.signal(s, lambda n, _f: caught.append(n))
+        signal.set_wakeup_fd(sigw)
+        try:
+            return self.loop(sigr, caught)
+        finally:
+            signal.set_wakeup_fd(-1)
+            for s in handled:
+                signal.signal(s, signal.SIG_DFL)
+            if self.saved_tty is not None:
+                termios.tcsetattr(0, termios.TCSADRAIN, self.saved_tty)
+
+    def on_signal(self, n):
+        if n == signal.SIGWINCH:
+            if self.pty:
+                rows, cols = terminal_size()
+                self.send(frame(RESIZE, 1, struct.pack("<HH", rows, cols)))
+            return None
+        name = signal.Signals(n).name[3:]
+        self.send(frame(SIGNAL, 1, name.encode()))
+        if n in (signal.SIGTERM, signal.SIGHUP):
+            self.send(frame(CLOSE, 1))
+            return 128 + n
+        if n == signal.SIGINT:
+            # a command that ignores SIGINT: the third Ctrl-C within two seconds gives up on it
+            now = time.monotonic()
+            self.ints = [t for t in self.ints if now - t < 2] + [now]
+            if len(self.ints) >= 3:
+                self.send(frame(CLOSE, 1))
+                sys.stderr.write("\r\nberingia: session abandoned\r\n")
+                return 130
+        return None
+
+    def output(self, fd, data):
+        try:
+            view = memoryview(data)
+            while view:
+                n = os.write(fd, view)
+                view = view[n:]
+        except BrokenPipeError:
+            self.send(frame(CLOSE, 1))
+            return 128 + signal.SIGPIPE
+        self.credit += len(data)
+        if self.credit >= WINDOW_DEFAULT // 2:
+            self.send(frame(WINDOW, 1, struct.pack("<I", self.credit)))
+            self.credit = 0
+        return None
+
+    def loop(self, sigr, caught):
+        while True:
+            rl = [self.sock, sigr]
+            if self.stdin_open and self.opened and self.in_window > 0:
+                rl.append(0)
+            try:
+                r, _, _ = select.select(rl, [], [])
+            except InterruptedError:
+                r = []
+            if sigr in r:
+                try:
+                    os.read(sigr, 64)
+                except BlockingIOError:
+                    pass
+            while caught:
+                status = self.on_signal(caught.pop(0))
+                if status is not None:
+                    return status
+            if 0 in r:
+                data = os.read(0, min(CHUNK, self.in_window))
+                if data:
+                    self.in_window -= len(data)
+                    self.send(frame(DATA, 1, data, STDIN))
+                else:
+                    self.stdin_open = False
+                    self.send(frame(EOF, 1, flags=STDIN))
+            if self.sock in r:
+                data = self.sock.recv(262144)
+                if not data:
+                    die("the connection to the multiplexer was lost")
+                self.parser.feed(data)
+                for type_, flags, sid, payload in self.parser.frames():
+                    if sid != 1:
+                        continue
+                    if type_ == OPENED:
+                        _, self.in_window = struct.unpack_from("<II", payload)
+                        self.opened = True
+                    elif type_ == DATA:
+                        status = self.output(2 if flags == STDERR else 1, payload)
+                        if status is not None:
+                            return status
+                    elif type_ == WINDOW:
+                        self.in_window += struct.unpack_from("<I", payload)[0]
+                    elif type_ == EXIT:
+                        how, code = struct.unpack_from("<B3xi", payload)
+                        text = payload[8:].decode(errors="replace")
+                        if self.saved_tty is not None:
+                            import termios
+                            termios.tcsetattr(0, termios.TCSADRAIN, self.saved_tty)
+                            self.saved_tty = None
+                        if how == EXITED:
+                            return code
+                        if how == SIGNALED:
+                            return linux_signal_status(text)
+                        sys.stderr.write("beringia: %s\n" % text)
+                        return code if 0 < code < 256 else 255
+
+
+def terminal_size():
+    for fd in (1, 0, 2):
+        try:
+            sz = os.get_terminal_size(fd)
+            return sz.lines, sz.columns
+        except OSError:
+            continue
+    return 24, 80
+
+
+def session_fields(args, argv, pty):
+    fields = [field(T_ARG, a.encode()) for a in argv]
+    fields += [field(T_ENV, e.encode()) for e in args.env or []]
+    if args.user:
+        fields.append(field(T_USER, args.user.encode()))
+    if args.cwd:
+        fields.append(field(T_CWD, args.cwd.encode()))
+    if pty:
+        rows, cols = terminal_size()
+        term = os.environ.get("TERM") or "xterm-256color"
+        fields.append(field(T_PTY, struct.pack("<HH", rows, cols) + term.encode()))
+    fields.append(field(T_WINDOW, struct.pack("<I", WINDOW_DEFAULT)))
+    return fields
+
+
+def cmd_exec(args):
+    argv = args.command
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    if not argv:
+        die("exec needs a command", 2)
+    for e in args.env or []:
+        if "=" not in e:
+            die("-e wants NAME=VALUE, not %r" % e, 2)
+    sock = connect(args)
+    _, parser = await_hello(sock, args.wait)
+    return Session(sock, parser, args.tty, not args.no_stdin).run(session_fields(args, argv, args.tty))
+
+
+def cmd_console(args):
+    args.env = []
+    sock = connect(args)
+    _, parser = await_hello(sock, args.wait)
+    return Session(sock, parser, True, True).run(session_fields(args, [], True))
+
+
+def cmd_ping(args):
+    sock = connect(args)
+    t0 = time.monotonic()
+    info, _ = await_hello(sock, args.wait)
+    print("%s (%.0f ms)" % (info, (time.monotonic() - t0) * 1000))
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="beringia", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog="\n\n".join(__doc__.split("\n\n")[1:]))
+    p.add_argument("-i", "--instance", type=int, default=None,
+                   help="the hosted instance (default: BERINGIA_INSTANCE, else 0)")
+    p.add_argument("--chan", default=os.environ.get("BERINGIA_CHAN"),
+                   help="the channel device (default: the instance's %s), or unix:PATH" % DEFAULT_CHAN)
+    p.add_argument("--wait", type=float, default=10, help="seconds to wait for macOS's end to answer (default 10)")
+    p.add_argument("--idle", type=float, default=30, help=argparse.SUPPRESS)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    e = sub.add_parser("exec", help="run a command")
+    e.add_argument("-u", "--user", help="run as USER (default: beringia, else root)")
+    e.add_argument("-C", "--cwd", help="in this directory (default: the user's home)")
+    e.add_argument("-e", "--env", action="append", metavar="NAME=VALUE", help="set an environment variable")
+    e.add_argument("-t", "--tty", action="store_true", help="on a pseudo-terminal")
+    e.add_argument("-n", "--no-stdin", action="store_true", help="give the command no stdin")
+    e.add_argument("command", nargs=argparse.REMAINDER)
+    c = sub.add_parser("console", help="an interactive login shell")
+    c.add_argument("-u", "--user", help="as USER (default: beringia, else root)")
+    c.add_argument("-C", "--cwd", help="in this directory (default: the user's home)")
+    sub.add_parser("ping", help="show what answers on macOS's end")
+    m = sub.add_parser("mux", help="hold the channel and multiplex it (started on demand)")
+    m.add_argument("--idle", type=float, default=None, help="exit after this many seconds without a client")
+    m.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    args = p.parse_args()
+    if args.instance is None:
+        try:
+            args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
+        except ValueError:
+            die("BERINGIA_INSTANCE=%s: want a number" % os.environ["BERINGIA_INSTANCE"], 2)
+    if args.instance < 0:
+        die("the instance is 0 or more", 2)
+    if not args.chan:
+        args.chan = DEFAULT_CHAN + (str(args.instance) if args.instance else "")
+    if args.cmd == "mux":
+        if args.idle is None:
+            args.idle = 30
+        return cmd_mux(args)
+    return {"exec": cmd_exec, "console": cmd_console, "ping": cmd_ping}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

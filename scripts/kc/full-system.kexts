@@ -2,7 +2,7 @@
 # The KDK kexts of the full-system prelinked kernel (M5), in link order: bundle paths relative to
 # $BERINGIA_KDK_EXTENSIONS, one per line; '#' lines are comments. scripts/kc/build.sh appends nothing by itself;
 # scripts/kc/build-full.sh builds the KC from these plus Beringia's kexts (BeringiaDisk, BeringiaSMC,
-# BeringiaFramebuffer, BeringiaInput, BeringiaNet).
+# BeringiaFramebuffer, BeringiaInput, BeringiaNet, BeringiaChannel).
 #
 # Why some of them are here:
 #   AppleSMC + Dont Steal Mac OS X     DSMOS (decrypts protected binaries); BeringiaSMC answers its SMC keys

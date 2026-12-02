@@ -91,8 +91,11 @@ for effort:
    `tests/e2e` `chrome-scrolls`; the native viewer forwards Wayland's wheel but has not met a real wheel yet, and
    horizontal scrolling is untested). Pixel-precise scrolling and gestures for touchpads would need a digitizer or a
    scroll event with phases.
-5. ~~`ssh` into macOS~~ (done: `tools/disk/remote-login.py`, `BERINGIA_SSH_KEY`, `tests/e2e` `ssh-into-macos`); next
-   a byte channel for a console and `beringia exec`.
+5. ~~`ssh` into macOS~~ (done: `tools/disk/remote-login.py`, `BERINGIA_SSH_KEY`, `tests/e2e` `ssh-into-macos`).
+   ~~A byte channel for a console and `beringia exec`~~ (done: `tools/beringia`, `kexts/BeringiaChannel`,
+   `host/chan.c`, calls 42-43, both instances; run `20261202-002732`; `tests/chan`; the `tests/e2e` check
+   `beringia-exec`, which passed in the merged batch's full test, run `20261202-073851`).
+   Then the Windows drives as `/Volumes/C` without the network ([ADR 0010](adr/0010-host-filesystem.md), proposed).
 6. WindowServer on Metal: `MAP_JIT` allowed while AMFI is off (xnulinux's XNU patch 0003) in place of
    `sandbox-allow-jit.py`; the CPU Metal plugin brought up to xnulinux's current one.
 7. The service and CLI (P7), the image builder (P3), then the 30-minute stress run, which needs `ssh`.

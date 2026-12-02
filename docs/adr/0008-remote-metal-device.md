@@ -168,7 +168,7 @@ host services today (BeringiaInput, BeringiaNet); stage 1 adds the first way for
 | `BERINGIA_CALL_GPU_OPEN` | 39 | a1 = PA of `struct beringia_gpu_open` | 0 or -errno; the host fills `id` |
 | `BERINGIA_CALL_GPU_KICK` | 40 | a1 = id | 0, or -errno (`-ENODEV`: the ring is dead). The guest produced or consumed. |
 | `BERINGIA_CALL_GPU_CLOSE` | 41 | a1 = id | 0. Never blocks; the host tells the daemon, which confirms, then the host revokes its mapping (forcibly after 1 s) and sets `state` to `CLOSED` |
-| `BERINGIA_CALL_CHAN_WRITE` | 42 | a1 = PA, a2 = length (at most 4096, within one page) | bytes taken, `-EAGAIN` when Linux's buffer is full, or -errno. The console channel's guest-to-Linux bytes. |
+| `BERINGIA_CALL_CHAN_WRITE` | 42 | a1 = PA, a2 = length (at most 4096, within one page) | bytes taken, `-EAGAIN` when Linux's buffer is full, or -errno. The console channel's guest-to-Linux bytes. a1 = a2 = 0: the guest's end restarted (below) |
 | `BERINGIA_CALL_CHAN_READ` | 43 | a1 = PA, a2 = size (at most 4096, within one page) | bytes read (0: none) |
 | (reserved) | 44-47 | | the host-call file system (its own ADR) |
 
@@ -247,7 +247,13 @@ and opened by one process at a time.
   - An ioctl `CLOSED(id)` confirms a close.
   - When the daemon exits, every ring is marked `DEAD` and the event is raised.
 - `/dev/beringia-chan`: the console channel as a byte stream, with `read`, `write` and `poll`. A write raises device
-  event bit 1. Until then, the guest polls `CHAN_READ` as BeringiaInput polls its records: 1 ms while busy, 10 ms idle.
+  event bit 1. Until then, the guest polls `CHAN_READ` as BeringiaNet polls its frames: 1 ms while busy, 10 ms idle.
+  - Resets (added with the implementation, `host/chan.c`, `kexts/BeringiaChannel`): either end restarts on its own,
+    a Linux process by opening or closing the device, the guest's user of the channel by opening or closing its end,
+    which the guest reports as `CHAN_WRITE(0, 0)`. A restart empties both directions and fails the other end's next
+    call once with `ECONNRESET` (`-ECONNRESET` for the guest); its writes are refused until then. So every byte after
+    a reset belongs to the new stream, and neither end has to find a message boundary in the middle of a stream.
+  - With nobody holding Linux's end, `CHAN_WRITE` takes the guest's bytes and drops them.
 
 **Who builds what.**
 - **gpu-linux**:

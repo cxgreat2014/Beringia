@@ -3,6 +3,9 @@
 - `host/`: the world-switch self-test of `beringia_host.ko` (M1) and the memory and FPU checks it runs
   (`tests/host/run.sh`).
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
+- `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the
+  multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `host/chan.c` in a test
+  module, `tests/chan/kmod`).
 - `results/`: recorded results of milestone checks.
 
 ## End-to-end: the desktop and Google Chrome
@@ -23,6 +26,7 @@ compared. The exit status is 0 only if no check failed. It takes about ten minut
 | `vmbus-off-hosted-cpus` | no VMBus channel targets a hosted CPU (boot.sh moved them; the moves are in `meta.txt`) |
 | `macos-dhcp-lease` | dnsmasq gave macOS an address |
 | `ssh-into-macos` | `ssh beringia@ADDRESS 'uname -a; sw_vers'` with `$BERINGIA_SSH_KEY` prints Darwin and the macOS version (skipped without the variable; `chrome-demo.sh` installs the key's `.pub`) |
+| `beringia-exec` | `tools/beringia/beringia exec` reaches macOS over the console channel, without the network: `uname -a` prints Darwin, a line on stdin comes back through `tr`, and `sh -c 'exit 3'` gives 3 (skipped without the host's `/dev/beringia-chan` or without `beringia-chand` in the image) |
 | `desktop-drawn`, `dock-icons` | the framebuffer has more than 1500 colours, the Dock's strip more than 250 (blank icons give far fewer) |
 | `chrome-takes-typing` | after URL is loaded again, text typed into the address bar opens its suggestions |
 | `chrome-file-menu`, `chrome-share-submenu` | Chrome's File menu and its Share submenu open; the submenu needs iconservicesagent, whose crashes once hung Chrome |

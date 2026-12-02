@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# host/chan.c and a stand-in for the foreign kernel's end (chantest.c), for tests/chan/run.sh.
+obj-m += beringia_chantest.o
+beringia_chantest-y := chantest.o chanhost.o
+ccflags-y += -I$(src)/../../../host/include -include $(src)/protos.h -DBH_CHAN_NAME='"beringia-chan-test"'

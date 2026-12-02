@@ -57,6 +57,9 @@
 #define bh_input_read           BH_RENAME(_input_read)
 #define bh_net_send             BH_RENAME(_net_send)
 #define bh_net_recv             BH_RENAME(_net_recv)
+#define bh_chan_write           BH_RENAME(_chan_write)
+#define bh_chan_read            BH_RENAME(_chan_read)
+#define bh_chan_hangup          BH_RENAME(_chan_hangup)
 #endif
 
 #ifdef __KERNEL__
@@ -207,5 +210,17 @@ unsigned int bh_input_read(struct bh_input_event *out, unsigned int max, unsigne
  * buf; returns its length, 0 when none waits, -EMSGSIZE (frame dropped) if it does not fit. Any context, never sleep. */
 long bh_net_send(const void *frame, unsigned long len);
 long bh_net_recv(void *buf, unsigned long size);
+
+/* ---- the console channel ---- */
+
+/* /dev/beringia-chan (instance N: /dev/beringia-chanN; exists while the module is loaded): one byte stream between a
+ * Linux process and the foreign kernel (host/chan.c, ADR 0008). bh_chan_write: the foreign kernel's bytes for Linux,
+ * at most 4096; returns how many were taken, -EAGAIN when Linux's buffer is full, -ECONNRESET once after Linux's end
+ * restarted; buf NULL and len 0: the foreign kernel's end restarted. bh_chan_read: Linux's bytes, at most size (4096);
+ * returns how many (0: none), -ECONNRESET once after Linux's end restarted. Any context, never sleep. bh_chan_hangup:
+ * the run ended; Linux's reads see end of file, so the process holding the device lets it and the module go. */
+long bh_chan_write(const void *buf, unsigned long len);
+long bh_chan_read(void *buf, unsigned long size);
+void bh_chan_hangup(void);
 
 #endif /* BERINGIA_HOST_H */

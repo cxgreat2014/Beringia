@@ -10,7 +10,8 @@
 # checks that need it.
 #
 # While the run goes: XNU running; no VMBus channel on a hosted CPU; a DHCP lease for macOS; ssh into macOS with $BERINGIA_SSH_KEY
-# (a private key whose .pub chrome-demo.sh installed; skipped without it); the desktop and the Dock's icons in the
+# (a private key whose .pub chrome-demo.sh installed; skipped without it); a command through the console channel
+# (tools/beringia; skipped without it); the desktop and the Dock's icons in the
 # framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
 # that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes); a long
 # page scrolling down with the wheel and back up.
@@ -103,6 +104,29 @@ else
 		res ssh-into-macos PASS "$(awk '/^Darwin/ { k = $3 } /ProductVersion/ { v = $2 } /BuildVersion/ { b = $2 } END { printf "Darwin %s, macOS %s (%s)", k, v, b }' "$out/ssh.txt")"
 	else
 		res ssh-into-macos FAIL "$(tail -1 "$out/ssh.txt")"
+	fi
+fi
+
+# The console channel (tools/beringia): a command in macOS through the host, without the network, with its stdout,
+# its stdin and its exit status. Skipped without the host's /dev/beringia-chan or without beringia-chand in the image
+# (chrome-demo.sh installs it when tools/beringia/build.sh has built it); --wait covers a daemon that launchd starts late.
+bch() { timeout 90 python3 -I "$root/tools/beringia/beringia" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
+if [ ! -c "$BERINGIA_CHAN_DEV" ]; then
+	res beringia-exec SKIP "no $BERINGIA_CHAN_DEV (a host module without the console channel)"
+elif ! grep -q 'chan-daemon\.py' "$rd/meta.txt"; then
+	res beringia-exec SKIP "no beringia-chand in the image (tools/beringia/build.sh)"
+else
+	bch exec -n uname -a > "$out/beringia-exec.txt" 2>&1
+	a=$?
+	s=$(printf 'beringia e2e\n' | bch exec tr a-z A-Z 2>&1)
+	b=$?
+	bch exec -n sh -c 'exit 3' > /dev/null 2>&1
+	c=$?
+	if [ "$a" = 0 ] && grep -q '^Darwin ' "$out/beringia-exec.txt" && [ "$b" = 0 ] && [ "$s" = "BERINGIA E2E" ] &&
+		[ "$c" = 3 ]; then
+		res beringia-exec PASS "$(awk '/^Darwin/ { print $1, $3; exit }' "$out/beringia-exec.txt"); stdin and exit status 3 through the channel"
+	else
+		res beringia-exec FAIL "uname rc $a ($(tail -1 "$out/beringia-exec.txt")); stdin rc $b '$s'; 'exit 3' gave $c"
 	fi
 fi
 

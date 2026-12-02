@@ -331,6 +331,7 @@ static int __init ldr_init(void)
 
 static void __exit ldr_exit(void)
 {
+	bh_chan_hangup();       /* a process holding /dev/beringia-chan sees end of file and lets beringia_host go */
 	bh_cpu_stop_all();
 	bh_fb_unpublish();
 	close_disk();

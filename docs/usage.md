@@ -7,7 +7,7 @@ A practical guide to the repository: what each part does, how to build and run i
 
 | Path | Module | Role |
 |---|---|---|
-| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`). |
+| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`). |
 | `loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
 | `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `xnu/include/beringia/abi.h`, the shared ABI. |
 | `kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../kexts/README.md](../kexts/README.md)). |
@@ -209,7 +209,7 @@ sudo tests/e2e/two-instances.sh                                    # both at onc
 | | Instance 0 | Instance 1 |
 |---|---|---|
 | modules | `beringia_host`, `beringia_xnu` | `beringia_host1`, `beringia_xnu1` (`/sys/module/beringia_xnu1/parameters/`) |
-| devices | `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0` | `/dev/beringia-fb1`, `/dev/beringia-input1`, `beringia1` |
+| devices | `/dev/beringia-fb`, `/dev/beringia-input`, `/dev/beringia-chan`, `beringia0` | `/dev/beringia-fb1`, `/dev/beringia-input1`, `/dev/beringia-chan1`, `beringia1` |
 | network, leases | 192.168.77.0/24, `/run/beringia/dnsmasq.leases` | 192.168.78.0/24, `/run/beringia1/dnsmasq.leases` |
 | kernel log prefix | `beringia:` | `beringia1:` |
 | watchdog marker, run ids | `$BERINGIA_WIN_DIR/run/armed`, `YYYYmmdd-HHMMSS` | `$BERINGIA_WIN_DIR/run1/armed`, `YYYYmmdd-HHMMSS-i1` |
@@ -312,6 +312,38 @@ an administrator: sshd answers on the VM's address on `beringia0`, behind Linux'
 network from elsewhere. Any image patch can do the same: `remote-login.py [--key PUBKEY] [--user NAME] MNT`, after
 `gui-user.py`.
 
+### A shell and commands without the network
+
+`tools/beringia/beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
+the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
+([tools/beringia/README.md](../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `chrome-demo.sh`
+installs whenever `tools/beringia/build.sh` has built it.
+
+```sh
+tools/beringia/build.sh                                  # once: beringia-chand for the image
+sudo scripts/run/chrome-demo.sh                          # or any run whose image has it (tools/disk/chan-daemon.py)
+tools/beringia/beringia exec uname -a                    # stdout and stderr here, the exit status as its own
+echo hi | tools/beringia/beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
+tools/beringia/beringia exec -u root -C / -e LC_ALL=C ls -la
+tools/beringia/beringia exec -t top -l 1                 # on a pseudo-terminal
+tools/beringia/beringia console                          # beringia's login shell; exit ends it
+tools/beringia/beringia --wait 300 ping                  # wait until macOS's end answers (it starts with launchd)
+tools/beringia/beringia -i 1 console                     # instance 1's macOS (or BERINGIA_INSTANCE=1)
+```
+
+Commands run as given, without a shell (`exec sh -c '...'` for a pipeline), as the account `beringia` unless `-u`
+names another, in its home unless `-C` names a directory. Ctrl-C reaches the command (three within two seconds give
+up on it). Several commands and a console run at once: the first `beringia` starts `beringia mux`, which holds the
+device for all of them and exits after 30 s without clients. The device, `/dev/beringia-chan` (instance 1:
+`/dev/beringia-chan1`, `-i 1` or `BERINGIA_INSTANCE=1`), is mode 0600 and `boot.sh` gives it to the owner of the tree;
+root can use it too, though not while the owner's multiplexer holds it: each user has their own, on a socket in a
+directory only that user can enter ([tools/beringia/README.md](../tools/beringia/README.md)). A run's end hangs the
+channel up (the loader's unload), so the multiplexer lets go of the device and `stop.sh` can unload the host module.
+
+Tested in macOS in run `20261202-002732` (exec with stdin, stdout, stderr and exit statuses, `-u root`, a console
+on a pty, 32 MiB of output at 67 MB/s), and on Linux without macOS with `tests/chan/loopback.py` over a Unix socket or
+through `host/chan.c` (`tests/chan/run.sh`).
+
 ### Probes inside macOS
 
 `tools/macos/` holds small macOS programs (window list, Metal test, input and network probes), built on Linux by
@@ -371,7 +403,8 @@ functions beyond the module ABI and `host.h`. Every source file carries an `SPDX
 - `host/mem.c` — carve-out claim and physical-address access for host services.
 - `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`), the stop
   (`bh_cpu_stop_all`, which recalls a CPU that does not come back with an NMI).
-- `host/fb.c`, `host/input.c`, `host/net.c` — `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`.
+- `host/fb.c`, `host/input.c`, `host/net.c`, `host/chan.c` — `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`,
+  `/dev/beringia-chan`.
 - `host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
 - `loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
 - `loader/boot.c` — boot_args, EFI memory map, the flattened device tree, boot page tables.
@@ -391,6 +424,7 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
+| 42-43 | `CHAN_WRITE`, `CHAN_READ`: the console channel (kext-only; `CHAN_WRITE(0, 0)` is a reset) |
 
 Numbers, arguments and the shared structures (`beringia_shared`, per-CPU pending words, the block, input and network
 records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 4) changes when the kernel's

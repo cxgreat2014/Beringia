@@ -198,6 +198,23 @@ static long ldr_net(unsigned long nr, unsigned long a1, unsigned long a2)
 	return bh_net_recv(buf, a2);
 }
 
+/* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel, at most a page and within one; WRITE(0, 0) is a reset */
+static long ldr_chan(unsigned long nr, unsigned long a1, unsigned long a2)
+{
+	void *buf;
+
+	if (nr == BERINGIA_CALL_CHAN_WRITE && a1 == 0 && a2 == 0)
+		return bh_chan_write(NULL, 0);
+	if (a2 > 4096 || (a1 & 4095) + a2 > 4096)
+		return -EINVAL;
+	buf = bh_phys(a1, a2 ? a2 : 1);         /* a READ of 0 bytes is BeringiaChannel's probe */
+	if (!buf)
+		return -EFAULT;
+	if (nr == BERINGIA_CALL_CHAN_WRITE)
+		return a2 ? bh_chan_write(buf, a2) : 0;
+	return bh_chan_read(buf, a2);
+}
+
 static long ldr_block_rw(unsigned long a1)
 {
 	struct beringia_block_req *shared = bh_phys(a1, sizeof(*shared));
@@ -412,6 +429,9 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	case BERINGIA_CALL_NET_SEND:
 	case BERINGIA_CALL_NET_RECV:
 		return ldr_net(nr, a1, a2);
+	case BERINGIA_CALL_CHAN_WRITE:
+	case BERINGIA_CALL_CHAN_READ:
+		return ldr_chan(nr, a1, a2);
 	case BH_HC_TRAP:
 		bh_logf("xnu: exception %lu at %#lx before XNU had its own IDT", a1, a2);
 		return BH_ABORT;

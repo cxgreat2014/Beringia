@@ -222,6 +222,9 @@ replaces that whole layer with its own code (the platform expert in `xnu/patches
   device `beringia0` (`BERINGIA_CALL_NET_SEND`); frames Linux sends on it are queued until the kext takes them
   (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
   (dnsmasq) and NAT.
+- `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
+  `/dev/beringia-chan` (`host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
+  `beringia-chand` holds it and runs what `tools/beringia/beringia exec` and `console` ask for, without the network.
 
 Apple's own kexts (corecrypto, AMFI, Sandbox, APFS, IOStorageFamily, IOGraphics, HID, IONetworkingFamily, ...) come
 from the user's Kernel Debug Kit for 25A353 and are linked with Beringia's kernel and kexts into a legacy prelinked

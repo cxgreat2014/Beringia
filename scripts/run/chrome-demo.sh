@@ -10,6 +10,8 @@
 # Before: scripts/apps/fetch-chrome.sh ($BERINGIA_WORK/apps/Google Chrome.app), the CPU Metal bundle
 # (gpu/cpu-metal/scripts/build-bundle.sh), tools/macos/build.sh (cgprobe), and the host modules built as the tree's
 # owner (experiment.sh checks). The network comes up three seconds after the modules load (tools/net/beringia-net.sh).
+# When tools/beringia/build.sh has built beringia-chand (or BERINGIA_CHAND names it), the image gets it too
+# (tools/disk/chan-daemon.py), and tools/beringia/beringia exec and console reach macOS without the network.
 # After: the viewer on WSLg, tools/input/viewer.py (as root, with WSLg's DISPLAY/WAYLAND_DISPLAY); to end the run,
 # scripts/run/stop.sh, then tools/net/beringia-net.sh down.
 #
@@ -42,6 +44,7 @@ esac
 app=$BERINGIA_WORK/apps/Google\ Chrome.app
 bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
 cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
+chand=${BERINGIA_CHAND:-$BERINGIA_BUILD/tools/beringia/beringia-chand}
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
 [ -d "$bundle" ] || die "no $bundle (gpu/cpu-metal/scripts/build-bundle.sh)"
 [ -x "$cgprobe" ] || die "no $cgprobe (tools/macos/build.sh)"
@@ -68,6 +71,11 @@ patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp to
 patch+=" $(q "Google Chrome") $flags $(q "$url") \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
 patch+=" --interval 60 \"\$MNT\""
+if [ -x "$chand" ]; then
+	patch+=" && python3 -I tools/disk/chan-daemon.py $(q "$chand") \"\$MNT\""
+else
+	log "no $chand (tools/beringia/build.sh): no console channel daemon in this run"
+fi
 [ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
 patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
 # after gui-user.py: the key goes into the account's home
