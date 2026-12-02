@@ -38,6 +38,8 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 | `ringio.c`, `ringio.h` | Blocking reads and writes for Linux user space: spin, then sleep on an eventfd |
 | `gpudev.c`, `gpudev.h` | The daemon's view of `/dev/beringia-gpu`, and the loopback stand-in for it (`loop:PATH`) |
 | `gpud.c` | `beringia-gpud`: the supervisor and the per-ring processes around `server.c`'s `serve()` |
+| `gputrace.c`, `gputrace.h` | Debugging aids in each serving process: the library dump, the trace, the snapshots (below) |
+| `scripts/trace-summary.py`, `scripts/snap2png.py` | A trace's summary; PNGs of a snapshot's textures |
 | `loopclient.c` | `libxnu_m2v_ring.so`: `client.c` on the guest's side of a loopback ring, or TCP without `XM2V_RING` |
 | `test/ringtest.c` | The ring alone, no GPU |
 | `test/bench.c` | The stage 1 measurements, through any `libxnu_m2v` |
@@ -52,7 +54,19 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/beringia-gpu` for instance 0,
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
-prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50).
+prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50),
+and for debugging (`gputrace.c`; the files hold the guest's libraries and pixels, Apple's among them, and stay on the
+machine):
+- `BERINGIA_GPUD_DUMP_LIBS=DIR`: each library a guest hands a serving process is written to DIR once, as
+  `LENGTH-HASH.metallib`, and logged as `[pid] library LENGTH-HASH`, so that a failing lookup or compile can be
+  repeated on Linux.
+- `BERINGIA_GPUD_TRACE=DIR` (`BERINGIA_GPUD_TRACE_RINGS=0,17` for some rings): `DIR/ringN-PID.trace`, a line for each
+  texture made, upload, read-back, pipeline, render pass, texture bound, draw, dispatch, blit and commit;
+  `scripts/trace-summary.py` sums it up.
+- `BERINGIA_GPUD_SNAP=SECONDS,COUNT` with the trace: the textures of COUNT command buffers from SECONDS on, read back
+  once each completes, into `DIR/snapN-PID/`; `scripts/snap2png.py` makes PNGs.
+- `BERINGIA_GPUD_ICD`: another driver's manifest in place of the command line's (lavapipe's, to tell dzn's part in a
+  rendering from the path's; T12 used it that way, `docs/adr/0008-remote-metal-device.md`).
 `build.sh` takes `BERINGIA_M2V_BRIDGE`, another build's directory of `libxnu_m2v.so` (a bridge against a metal2vulkan
 tree with a patch under test), which the daemon and the `-local` tests then load.
 The loopback client takes `XM2V_RING=PATH` (the loopback device) or `XM2V_RING=dev:PATH` (the test module's stand-in

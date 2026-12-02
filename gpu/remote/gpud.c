@@ -27,10 +27,15 @@
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
+ * For debugging (gputrace.c): BERINGIA_GPUD_DUMP_LIBS (the guest's libraries), BERINGIA_GPUD_TRACE (each serving
+ * process's textures, passes, draws, blits and commits) and BERINGIA_GPUD_SNAP (the textures a few command buffers use,
+ * read back); BERINGIA_GPUD_ICD, another Vulkan driver's manifest in place of the command line's (lavapipe's, to tell
+ * dzn's part in a rendering from the rest of the path).
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -50,6 +55,7 @@
 #include <unistd.h>
 #include "ringio.h"
 #include "gpudev.h"
+#include "gputrace.h"
 
 static struct bgr_io *gpud_io;	// the ring this process serves; NULL: TCP
 
@@ -77,6 +83,52 @@ static ssize_t gpud_send(int s, const void *p, size_t n, int flags)
 // go to threads that stay (gpud_spawn, below).
 static int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg);
 
+// The bridge calls server.c makes that gputrace.c notes (BERINGIA_GPUD_TRACE, BERINGIA_GPUD_DUMP_LIBS): while server.c
+// is compiled here, they are gputrace.c's gpud_* functions, which make the call.
+#define xm2v_device_open gpud_device_open
+#define xm2v_library_new_with_data gpud_library_new_with_data
+#define xm2v_library_new_function gpud_library_new_function
+#define xm2v_library_new_extern_function gpud_library_new_extern_function
+#define xm2v_library_new_function_specialized gpud_library_new_function_specialized
+#define xm2v_library_new_function_specialized_zero_rest gpud_library_new_function_specialized_zero_rest
+#define xm2v_library_new_function_with_descriptor gpud_library_new_function_with_descriptor
+#define xm2v_render_pipeline_new gpud_render_pipeline_new
+#define xm2v_compute_pipeline_new gpud_compute_pipeline_new
+#define xm2v_compute_pipeline_new_with_linked gpud_compute_pipeline_new_with_linked
+#define xm2v_texture_new gpud_texture_new
+#define xm2v_buffer_new_texture gpud_buffer_new_texture
+#define xm2v_buffer_new_linear_texture gpud_buffer_new_linear_texture
+#define xm2v_texture_new_view gpud_texture_new_view
+#define xm2v_texture_release gpud_texture_release
+#define xm2v_texture_replace_region gpud_texture_replace_region
+#define xm2v_texture_get_bytes gpud_texture_get_bytes
+#define xm2v_command_buffer_new gpud_command_buffer_new
+#define xm2v_command_buffer_release gpud_command_buffer_release
+#define xm2v_command_buffer_commit gpud_command_buffer_commit
+#define xm2v_render_encoder_new gpud_render_encoder_new
+#define xm2v_render_encoder_set_pipeline gpud_render_encoder_set_pipeline
+#define xm2v_render_encoder_set_vertex_texture gpud_render_encoder_set_vertex_texture
+#define xm2v_render_encoder_set_fragment_texture gpud_render_encoder_set_fragment_texture
+#define xm2v_render_encoder_use_texture gpud_render_encoder_use_texture
+#define xm2v_render_encoder_set_scissor gpud_render_encoder_set_scissor
+#define xm2v_render_encoder_set_viewport gpud_render_encoder_set_viewport
+#define xm2v_render_encoder_draw_primitives gpud_render_encoder_draw_primitives
+#define xm2v_render_encoder_draw_indexed_primitives gpud_render_encoder_draw_indexed_primitives
+#define xm2v_render_encoder_end gpud_render_encoder_end
+#define xm2v_compute_encoder_new gpud_compute_encoder_new
+#define xm2v_compute_encoder_set_pipeline gpud_compute_encoder_set_pipeline
+#define xm2v_compute_encoder_set_texture gpud_compute_encoder_set_texture
+#define xm2v_compute_encoder_use_texture gpud_compute_encoder_use_texture
+#define xm2v_compute_encoder_dispatch_threadgroups gpud_compute_encoder_dispatch_threadgroups
+#define xm2v_compute_encoder_dispatch_threads gpud_compute_encoder_dispatch_threads
+#define xm2v_compute_encoder_end gpud_compute_encoder_end
+#define xm2v_blit_encoder_new gpud_blit_encoder_new
+#define xm2v_blit_encoder_copy_buffer_to_texture gpud_blit_encoder_copy_buffer_to_texture
+#define xm2v_blit_encoder_copy_texture_to_buffer gpud_blit_encoder_copy_texture_to_buffer
+#define xm2v_blit_encoder_copy_texture_to_texture gpud_blit_encoder_copy_texture_to_texture
+#define xm2v_blit_encoder_generate_mipmaps gpud_blit_encoder_generate_mipmaps
+#define xm2v_blit_encoder_end gpud_blit_encoder_end
+#define xm2v_argument_encoder_set_texture gpud_argument_encoder_set_texture
 #define recv gpud_recv
 #define send gpud_send
 #define main xm2v_server_main
@@ -216,6 +268,7 @@ static void serve_ring(unsigned int id, unsigned int ring_size)
 		_exit(1);	// the supervisor marks it DEAD
 	}
 	gpud_io = &io;
+	gputrace_begin((int)id);
 	signal(SIGTERM, on_term);
 	if (stats) {
 		pthread_t t;
@@ -223,6 +276,7 @@ static void serve_ring(unsigned int id, unsigned int ring_size)
 		pthread_create(&t, 0, ring_stats, 0);
 	}
 	serve();	// server.c; it ends the process when the ring is closed or dead
+	gputrace_flush();
 	_exit(0);
 }
 
@@ -449,6 +503,8 @@ int main(int argc, char **argv)
 	}
 	loader = argv[optind];
 	icd = argv[optind + 1];
+	if (getenv("BERINGIA_GPUD_ICD") && *getenv("BERINGIA_GPUD_ICD"))	// debugging: another driver
+		icd = getenv("BERINGIA_GPUD_ICD");
 	if (argc - optind > 2)
 		cache = argv[optind + 2];
 	stats = getenv("XM2V_STATS") != 0;

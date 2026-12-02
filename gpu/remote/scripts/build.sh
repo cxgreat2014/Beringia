@@ -36,7 +36,7 @@ inc=(-I"$here" -I"$root/xnu/include" -I"$root/host/include" -I"$root/tests/gpu/k
 # xnulinux's own flags (its build.sh), and ours are kept warning-free under them
 cflags=(-O2 -g -Wall -Wno-discarded-qualifiers -Wno-unused-function -pthread)
 log "beringia-gpud"
-gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" \
+gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" \
 	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/beringia-gpud"
 log "libxnu_m2v_ring.so"
 gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
