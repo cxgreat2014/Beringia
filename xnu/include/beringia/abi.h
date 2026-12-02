@@ -60,8 +60,25 @@ enum beringia_call {
 	BERINGIA_CALL_GPU_CLOSE     = 41,   /* a1 = id: close it; never blocks (the open's state word says when it is closed) */
 	BERINGIA_CALL_CHAN_WRITE    = 42,   /* a1 = PA, a2 = length (<= 4096, one page): console channel bytes to Linux */
 	BERINGIA_CALL_CHAN_READ     = 43,   /* a1 = PA, a2 = size (<= 4096, one page): bytes from Linux; 0: none */
-	/* 44-47: reserved for the host-call file system */
+	                                    /* (the channel's resets: below the enum) */
+	/* 44-47: reserved for the host-call file system (ADR 0010, proposed) */
 };
+
+/* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
+ * ECONNRESET 54). The ones a kext acts on: */
+#define BERINGIA_EAGAIN         11
+#define BERINGIA_ENOSYS         38      /* a call this loader does not have */
+#define BERINGIA_EMSGSIZE       90
+#define BERINGIA_ECONNRESET     104
+
+/* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; kexts/BeringiaChannel, host/chan.c),
+ * one byte stream each way with Linux's /dev/beringia-chan. WRITE returns the bytes taken (fewer than a2 when Linux's
+ * buffer is nearly full) or -EAGAIN when it is full; with nobody holding Linux's end it takes everything and drops it.
+ * READ returns the bytes read, 0 when none wait.
+ * Resets: either end restarts on its own, and every byte after a restart belongs to the new stream. WRITE with
+ * a1 = 0, a2 = 0 says the guest's end restarted (its user opened or closed it): the host empties both directions and
+ * Linux's next read or write fails with ECONNRESET. When Linux's end restarts, the host empties both directions and
+ * fails the guest's next CHAN_READ or CHAN_WRITE with -ECONNRESET, once; the bytes after it are the new stream. */
 
 /* Bits of the per-CPU pending word (set by the host or another CPU, taken by XNU in its interrupt context). */
 #define BERINGIA_PENDING_TIMER  (1u << 0)   /* the CPU's timer deadline passed */

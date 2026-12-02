@@ -288,6 +288,9 @@ done
 insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
+# The console channel's device (host/chan.c, 0600) is the tree owner's too, so tools/beringia/beringia works without
+# sudo for the user who runs Beringia.
+[ ! -c "$BERINGIA_CHAN_DEV" ] || chown "$(stat -c %u "$BERINGIA_ROOT")" "$BERINGIA_CHAN_DEV"
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
 insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}

@@ -222,7 +222,7 @@ void BeringiaNet::pollReceive()
 		if (length < ETHER_HDR_LEN) {
 			if (length < 0 && ++fRxDrops <= 3)
 				IOLog("BeringiaNet: receive failed (%ld)\n", length);
-			if (length == -EMSGSIZE)
+			if (length == -BERINGIA_EMSGSIZE)       // the host's errno (90), not macOS's EMSGSIZE (40)
 				continue;       // the host dropped an oversized frame; take the next one
 			return;
 		}

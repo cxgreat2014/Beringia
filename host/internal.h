@@ -37,6 +37,10 @@ void bh_input_exit(void);
 int bh_net_init(void);
 void bh_net_exit(void);
 
+/* chan.c: /dev/beringia-chan, the console channel */
+int bh_chan_init(void);
+void bh_chan_exit(void);
+
 /* selftest.c */
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin);
 

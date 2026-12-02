@@ -11,6 +11,7 @@ The only code that touches Linux internals.
 | `fb.c` | `/dev/beringia-fb`: the hosted framebuffer for Linux readers (screenshots, the viewers): `read`, and a read-only shared `mmap` that unpublishing revokes |
 | `input.c` | `/dev/beringia-input`: a ring of keyboard and pointer records written by Linux, drained by `BeringiaInput` |
 | `net.c` | `beringia0`: the Linux network device at the other end of `BeringiaNet` |
+| `chan.c` | `/dev/beringia-chan`: the console channel, a byte stream with `BeringiaChannel` (calls 42-43); its resets, and the hangup at the run's end ([tools/beringia/README.md](../tools/beringia/README.md)) |
 | `selftest.c`, `selftest_asm.S` | A minimal foreign world for testing the switch without XNU |
 | `internal.h` | Declarations shared inside the module |
 | `include/beringia/host.h` | The interface `beringia_xnu.ko` uses (MIT) |
@@ -24,7 +25,7 @@ The only code that touches Linux internals.
 - exports every function of `host.h` as `bh1_...` (the list in `host.h`), so both host modules load side by side. A
   new export needs a line there: `make` fails when instance 1 exports a name without the `bh1_` prefix;
 - names what it creates with its number (`internal.h`'s `BH_NAME` and `BH_DEV_NAME`): `/dev/beringia-fb1`,
-  `/dev/beringia-input1`, `beringia1`, the `beringia1:` prefix in the kernel log, the threads `beringia1/N`, the NMI
+  `/dev/beringia-input1`, `/dev/beringia-chan1`, `beringia1`, the `beringia1:` prefix in the kernel log, the threads `beringia1/N`, the NMI
   handler, the `/proc/iomem` claims. Instance 0 keeps the names it always had;
 - is otherwise the same code with its own state, its CPUs on other Linux CPUs than instance 0's.
 
