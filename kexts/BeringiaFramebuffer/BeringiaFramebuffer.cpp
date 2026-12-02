@@ -17,9 +17,11 @@
  *
  * The "VRAM" is ordinary RAM (a carve-out) that Linux maps write-back. With boot-arg beringia_fbcache=1 the pixel
  * information says the memory may be cached (kFramebufferSupportsCopybackCache), and CoreDisplay maps it copy-back
- * instead of write-combining, which under Linux's PAT is uncached (UC-, every store a bus transaction). It is off by
- * default because it cannot work yet: XNU's pmap maps every page outside its managed RAM uncached, whatever the
- * mapping asks for, and the loader puts the framebuffer outside it. beringia_fbbench=1 measures the memory's bandwidth
+ * instead of write-combining, which under Linux's PAT is uncached (UC-, every store a bus transaction). Stock XNU maps
+ * every page outside its managed RAM uncached whatever the mapping asks for, and the loader puts the framebuffer
+ * outside it; hosted patch 0063 (beringia_fbwb, on by default) gives the framebuffer's pages write-back, so the flag
+ * makes WindowServer's stores cached. It is off by default: with WindowServer CPU-bound, macOS made as many frames
+ * with it as without (docs/current-issues.md, Performance). beringia_fbbench=1 measures the memory's bandwidth
  * through each mapping type once at start, and that of XNU's own RAM for comparison.
  *
  * The display (IODisplayConnect, then AppleDisplay) attaches only once WindowServer opens the framebuffer, after
@@ -71,6 +73,7 @@ class BeringiaFramebuffer : public IOFramebuffer
 	OSDeclareDefaultStructors(BeringiaFramebuffer);
 
 	friend bool beringia_framebuffer_info(IOService *, BeringiaFramebufferInfo *);
+	friend bool beringia_framebuffer_hold_vbl(IOService *, void *);
 
 	IODeviceMemory *fVRAM;     /* the provider's range 0: the whole reserved framebuffer region */
 	UInt32 fWidth, fHeight, fStride;
@@ -92,17 +95,20 @@ class BeringiaFramebuffer : public IOFramebuffer
 	 * outside the spin lock (the pipe's handler never takes the pipe's gate: BeringiaDisplayPipe::vblInterrupt). The
 	 * graphics gate is taken only on IOFramebuffer's paths: the timer is added for IOFramebuffer's own handler, at
 	 * open, and unregisterInterrupt's barrier runs from IOFramebuffer (gate held) or the pipe's free (no pipe gate).
-	 * VBL n is due at fVBLBase + n / 60 s, so the phase holds across disable and enable.
+	 * VBL n is due at fVBLBase + n * fVBLPeriod, so the phase holds across disable and enable.
 	 */
 	struct VBLClient {
 		IOFBInterruptProc proc;
 		OSObject *target;
 		void *ref;
 		bool enabled;
+		bool held;         /* one VBL wanted whatever the enable state (beringia_framebuffer_hold_vbl) */
 	} fVBL[kVBLClients];
 	IOSimpleLock *fVBLLock;
 	IOTimerEventSource *fVBLTimer;
-	UInt64 fVBLBase;           /* absolute time of VBL 0, the first time the timer was armed */
+	UInt64 fVBLBase;           /* absolute time of VBL 0: beringia_vblphase, or the first arm with beringia_vblgrid=0 */
+	UInt64 fVBLPeriod;         /* absolute time from one VBL to the next, IOFramebuffer's own (setVBLTiming) */
+	bool fVBLFromZero;         /* the grid starts at absolute time 0 (default), not at the first arm */
 	UInt64 fVBLFrame;          /* the number of the VBL the timer is armed for */
 	UInt64 fVBLTicks;          /* VBLs delivered */
 	UInt32 fVBLMode;           /* beringia_vbl: 0 none, 1 while enabled (default), 2 on every tick */
@@ -124,9 +130,11 @@ class BeringiaFramebuffer : public IOFramebuffer
 	static void raiseConnectChange(OSObject *owner, IOTimerEventSource *sender);
 	static void earlyOpen(thread_call_param_t self, thread_call_param_t unused);
 	UInt64 vblDeadline(UInt64 frame) const;
+	UInt64 vblFrameAfter(UInt64 now) const;
 	bool vblWanted(void) const;
 	bool vblArmLocked(UInt64 *deadline);
 	VBLClient *vblClient(void *interruptRef);
+	bool holdVBL(void *interruptRef);
 	static void vblTick(OSObject *owner, IOTimerEventSource *sender);
 	static IOReturn gateBarrier(OSObject *, void *, void *, void *, void *) { return kIOReturnSuccess; }
 	IOReturn registerVBL(IOFBInterruptProc proc, OSObject *target, void *ref, void **interruptRef);
@@ -311,8 +319,26 @@ BeringiaFramebuffer::start(IOService *provider)
 		    !(PE_parse_boot_argn("beringia_accel", &accel, sizeof(accel)) && !accel);
 
 		fVBLMode = PE_parse_boot_argn("beringia_vbl", &v, sizeof(v)) ? v : (pipe ? 1 : 0);
-		/* off by default: XNU maps the framebuffer uncached whatever the mapping asks for (see benchmark()), and a
-		 * CoreDisplay that believes the VRAM cacheable may read it back, at uncached speed */
+		/*
+		 * The VBL grid. The period is the one IOFramebuffer computes from this mode's timing (setVBLTiming: the
+		 * pixel count over the pixel clock, in whole nanoseconds), so the two cannot drift apart. Until a VBL has
+		 * come, IOFramebuffer's shared VBL time is 0, and getTimeOfVBL puts VBLs on that period's grid from
+		 * absolute time 0; with VBL throttling (its default) a VBL every five seconds or so then moves that grid
+		 * to the timer's. So the timer's grid starts at absolute time 0 too, plus beringia_vblphase microseconds
+		 * (default 0, an experiment knob). beringia_vblgrid=0 starts it at the first arm instead, as the first
+		 * version did, which put it at whatever phase the boot left it.
+		 */
+		nanoseconds_to_absolutetime((UInt64)(fWidth + kHBlank) * (fHeight + fVBlank) * 1000000000ULL / pixelClock(),
+		    &fVBLPeriod);
+		fVBLFromZero = !(PE_parse_boot_argn("beringia_vblgrid", &v, sizeof(v)) && v == 0);
+		if (fVBLFromZero) {
+			v = 0;
+			PE_parse_boot_argn("beringia_vblphase", &v, sizeof(v));
+			nanoseconds_to_absolutetime((UInt64)v * 1000ULL, &fVBLBase);
+			fVBLBase %= fVBLPeriod;
+		}
+		/* off by default: it makes WindowServer's stores cached only with hosted patch 0063 (beringia_fbwb), and
+		 * with both macOS made no more frames than without, its compositing being CPU-bound (current-issues.md) */
 		fCopyback = PE_parse_boot_argn("beringia_fbcache", &v, sizeof(v)) && v != 0;
 		/* before IOFramebuffer maps the memory (its mappings are write-combining), once */
 		if (PE_parse_boot_argn("beringia_fbbench", &v, sizeof(v)) && v) {
@@ -329,8 +355,10 @@ BeringiaFramebuffer::start(IOService *provider)
 		return false;
 	}
 	IOLog("BeringiaFramebuffer: %ux%u, %u bytes per row, at %#llx; %u lines of vertical blanking, %llu Hz pixel clock; "
-	    "VBL %s, %s\n", fWidth, fHeight, fStride, (unsigned long long)fVRAM->getPhysicalAddress(), fVBlank,
-	    (unsigned long long)pixelClock(), fVBLMode == 0 ? "off" : fVBLMode == 2 ? "on every tick" : "60 Hz",
+	    "VBL %s, grid %s +%llu, period %llu; %s\n", fWidth, fHeight, fStride,
+	    (unsigned long long)fVRAM->getPhysicalAddress(), fVBlank, (unsigned long long)pixelClock(),
+	    fVBLMode == 0 ? "off" : fVBLMode == 2 ? "on every tick" : "60 Hz", fVBLFromZero ? "from 0" : "from the first arm",
+	    (unsigned long long)fVBLBase, (unsigned long long)fVBLPeriod,
 	    fCopyback ? "copy-back VRAM" : "write-combining VRAM");
 	if (!IOFramebuffer::start(provider)) {
 		return false;
@@ -427,14 +455,18 @@ BeringiaFramebuffer::free(void)
 
 /* ---- the vertical blank ---- */
 
-/* VBL n's absolute time: n / 60 s after VBL 0, computed from n so that no rounding accumulates. */
+/* VBL n's absolute time: n periods after VBL 0, computed from n so that no rounding accumulates. */
 UInt64
 BeringiaFramebuffer::vblDeadline(UInt64 frame) const
 {
-	uint64_t offset;
+	return fVBLBase + frame * fVBLPeriod;
+}
 
-	nanoseconds_to_absolutetime(frame * 1000000000ULL / kRefreshHz, &offset);
-	return fVBLBase + offset;
+/* The number of the first VBL after now. */
+UInt64
+BeringiaFramebuffer::vblFrameAfter(UInt64 now) const
+{
+	return now >= fVBLBase ? (now - fVBLBase) / fVBLPeriod + 1 : 0;
 }
 
 /* Whether any handler wants VBLs now. Under fVBLLock. */
@@ -444,7 +476,7 @@ BeringiaFramebuffer::vblWanted(void) const
 	unsigned i;
 
 	for (i = 0; i < kVBLClients; i++) {
-		if (fVBL[i].proc && (fVBL[i].enabled || fVBLMode == 2)) {
+		if (fVBL[i].proc && (fVBL[i].enabled || fVBL[i].held || fVBLMode == 2)) {
 			return true;
 		}
 	}
@@ -458,17 +490,16 @@ BeringiaFramebuffer::vblWanted(void) const
 bool
 BeringiaFramebuffer::vblArmLocked(UInt64 *deadline)
 {
-	UInt64 now, ns;
+	UInt64 now;
 
 	if (fVBLArmed || !fVBLTimer || !vblWanted()) {
 		return false;
 	}
 	now = mach_absolute_time();
-	if (!fVBLBase) {
+	if (!fVBLFromZero && !fVBLBase) {
 		fVBLBase = now;
 	}
-	absolutetime_to_nanoseconds(now - fVBLBase, &ns);
-	fVBLFrame = ns * kRefreshHz / 1000000000ULL + 1;
+	fVBLFrame = vblFrameAfter(now);
 	*deadline = vblDeadline(fVBLFrame);
 	fVBLArmed = true;
 	return true;
@@ -482,6 +513,47 @@ BeringiaFramebuffer::vblClient(void *interruptRef)
 	return c >= &fVBL[0] && c < &fVBL[kVBLClients] ? c : NULL;
 }
 
+/*
+ * beringia_framebuffer_hold_vbl: one VBL for this handler whatever its enable state. Only fVBLLock and the timer's
+ * wakeAtTime (a thread call), as in setInterruptState, so the display pipe can ask with its gate held. Whether a VBL is
+ * coming: the timer exists, the handler is registered and the framebuffer is not stopping.
+ */
+bool
+BeringiaFramebuffer::holdVBL(void *interruptRef)
+{
+	VBLClient *c = vblClient(interruptRef);
+	IOTimerEventSource *timer = NULL;
+	UInt64 deadline = 0;
+	bool coming;
+
+	if (!c || !fVBLLock) {
+		return false;
+	}
+	IOSimpleLockLock(fVBLLock);
+	coming = c->proc && fVBLTimer && !fStopping;
+	if (coming) {
+		c->held = true;
+		if (vblArmLocked(&deadline)) {
+			timer = fVBLTimer;      /* stop() may drop fVBLTimer once unlocked: hold a reference */
+			timer->retain();
+		}
+	}
+	IOSimpleLockUnlock(fVBLLock);
+	if (timer) {
+		timer->wakeAtTime(kIOTimeOptionsWithLeeway, deadline, 0);
+		timer->release();
+	}
+	return coming;
+}
+
+bool
+beringia_framebuffer_hold_vbl(IOService *framebuffer, void *interruptRef)
+{
+	BeringiaFramebuffer *fb = OSDynamicCast(BeringiaFramebuffer, framebuffer);
+
+	return fb && fb->holdVBL(interruptRef);
+}
+
 /* On the work loop, under the graphics gate: call the handlers that want this VBL, and arm the timer for the next. */
 void
 BeringiaFramebuffer::vblTick(OSObject *owner, IOTimerEventSource *sender)
@@ -489,7 +561,7 @@ BeringiaFramebuffer::vblTick(OSObject *owner, IOTimerEventSource *sender)
 	BeringiaFramebuffer *self = (BeringiaFramebuffer *)owner;
 	VBLClient calls[kVBLClients];
 	unsigned i, n = 0;
-	UInt64 now, next = 0, ns;
+	UInt64 now, next = 0;
 	bool rearm = false;
 
 	IOSimpleLockLock(self->fVBLLock);
@@ -498,18 +570,18 @@ BeringiaFramebuffer::vblTick(OSObject *owner, IOTimerEventSource *sender)
 		return;         /* disarmed (stop) after the timer fired */
 	}
 	for (i = 0; i < kVBLClients; i++) {
-		if (self->fVBL[i].proc && (self->fVBL[i].enabled || self->fVBLMode == 2)) {
+		if (self->fVBL[i].proc && (self->fVBL[i].enabled || self->fVBL[i].held || self->fVBLMode == 2)) {
 			calls[n++] = self->fVBL[i];
+			self->fVBL[i].held = false;     /* a hold is for one VBL */
 		}
 	}
-	if (n) {
+	if (self->vblWanted()) {
 		/* the next VBL on the grid; after a late tick (the gate was held) skip to the next one still ahead */
 		now = mach_absolute_time();
 		self->fVBLFrame++;
 		next = self->vblDeadline(self->fVBLFrame);
 		if (next <= now) {
-			absolutetime_to_nanoseconds(now - self->fVBLBase, &ns);
-			self->fVBLFrame = ns * kRefreshHz / 1000000000ULL + 1;
+			self->fVBLFrame = self->vblFrameAfter(now);
 			next = self->vblDeadline(self->fVBLFrame);
 		}
 		rearm = true;
@@ -545,6 +617,9 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 	if (!fVBLMode || !proc || !interruptRef || !fVBLLock) {
 		return kIOReturnUnsupported;
 	}
+	if (fStopping) {
+		return kIOReturnNotReady;       /* and again under fVBLLock below, where it counts */
+	}
 	IOSimpleLockLock(fVBLLock);
 	have = fVBLTimer != NULL;
 	IOSimpleLockUnlock(fVBLLock);
@@ -571,18 +646,27 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 			IOLog("BeringiaFramebuffer: no timer for the vertical blank\n");
 			return kIOReturnNoResources;
 		}
+		/*
+		 * Installed only while the framebuffer is not stopping: stop() sets fStopping before it takes fVBLLock to
+		 * remove fVBLTimer, so a timer installed after that would stay on the work loop and tick on a freed
+		 * framebuffer (the pipe registers again from displayModeDidChange during termination).
+		 */
 		IOSimpleLockLock(fVBLLock);
-		if (!fVBLTimer) {
+		if (!fVBLTimer && !fStopping) {
 			fVBLTimer = timer;      /* the reference timerEventSource returned */
 			timer = NULL;
 		}
 		IOSimpleLockUnlock(fVBLLock);
-		if (timer) {                    /* another registration added one meanwhile */
+		if (timer) {                    /* another registration added one meanwhile, or stopping */
 			wl->removeEventSource(timer);
 			OSSafeReleaseNULL(timer);
 		}
 	}
 	IOSimpleLockLock(fVBLLock);
+	if (fStopping) {
+		IOSimpleLockUnlock(fVBLLock);
+		return kIOReturnNotReady;
+	}
 	for (i = 0; i < kVBLClients && !c; i++) {
 		if (!fVBL[i].proc) {
 			c = &fVBL[i];
@@ -671,9 +755,10 @@ BeringiaFramebuffer::benchmark(IODeviceMemory *vram, UInt32 stride, UInt32 heigh
 		m->release();
 	}
 	/*
-	 * The same loop on RAM XNU manages, for comparison: XNU's pmap maps a page outside its managed RAM uncached
+	 * The same loop on RAM XNU manages, for comparison: stock XNU's pmap maps a page outside its managed RAM uncached
 	 * whatever the mapping asks for (pmap_get_cache_attributes), and the loader puts the framebuffer outside it, so
-	 * the three numbers above come out alike; this is what a cacheable framebuffer would give.
+	 * without hosted patch 0063 (beringia_fbwb=0) the three numbers above come out alike. The framebuffer's reads come
+	 * first, from cold memory; these re-read what was just written, from the cache.
 	 */
 	{
 		IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut, len, PAGE_SIZE);
@@ -809,8 +894,7 @@ BeringiaFramebuffer::getPixelInformation(IODisplayModeID mode, IOIndex depth, IO
 	/* CoreDisplay maps the VRAM (IOConnectMapMemory, kIOFBVRAMMemory) with kIOMapCopybackCache when this flag is
 	 * set, otherwise write-combining, which Linux's PAT turns into uncached: every store of WindowServer's
 	 * compositing a bus transaction (docs/current-issues.md). The memory is RAM, and Linux's view of it is write-back
-	 * too; but see fCopyback: until XNU's pmap maps this range cacheable the flag changes nothing but CoreDisplay's
-	 * belief. */
+	 * too, as XNU's is with hosted patch 0063 (see fCopyback). */
 	if (fCopyback) {
 		pixelInfo->flags |= kFramebufferSupportsCopybackCache;
 	}

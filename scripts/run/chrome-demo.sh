@@ -22,6 +22,9 @@
 # BERINGIA_CHROME_SHOTS    screenshot times, in seconds after the modules load (default 120,240,360,480)
 # BERINGIA_CHROME_EXTRA_PATCH  more image-patch commands, run before the account is made; each takes the mount point
 #                          from "$MNT" (e.g. a probe: python3 -I tools/disk/probe-daemon.py LABEL PROGRAM "$MNT")
+# BERINGIA_ICON_CACHES=1   experimental, off by default: install the icon caches harvested from an earlier run
+#                          (tools/disk/icon-caches.sh). iconservicesagent throws them away and builds its own, and a
+#                          first version of the tool broke a run's login (docs/current-issues.md, Performance)
 # BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
 #                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
 #                          /run/beringia/dnsmasq.leases (instance 1: /run/beringia1/). Keep the key outside the
@@ -92,6 +95,7 @@ else
 	log "no $chand (tools/beringia/build.sh): no console channel daemon in this run"
 fi
 [ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
+[ "${BERINGIA_ICON_CACHES:-0}" = 0 ] || patch+=" && tools/disk/icon-caches.sh install \"\$MNT\""
 patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
 # Windows folders: this run's account and password now, smbd once the network is up (beringia-net.sh up starts it);
 # after gui-user.py, whose account mounts them

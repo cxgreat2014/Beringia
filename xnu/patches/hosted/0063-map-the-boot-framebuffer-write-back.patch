@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Tue, 1 Dec 2026 12:45:56 +0900
+Subject: [PATCH] hosted: map the boot framebuffer write-back
+
+The loader takes the boot framebuffer from the top of the low carve-out
+and leaves it out of the EFI memory map, so it is not managed RAM, and
+pmap_get_cache_attributes made every mapping of it uncached (UC- under
+the host's PAT), whatever the mapping asked for: 0.1-0.2 GB/s for
+stores and 0.05-0.1 GB/s for loads, against 4.8 and 16.6 GB/s on XNU's
+own RAM (BeringiaFramebuffer's beringia_fbbench=1). The memory is
+ordinary RAM that the host maps write-back, so pmap_init now records
+the framebuffer's pages from the boot arguments' video base, row bytes
+and height, and pmap_get_cache_attributes gives them write-back. A
+mapping that asks for write-combining or uncached still gets that.
+Boot-arg beringia_fbwb=0 keeps the stock behaviour.
+---
+ osfmk/i386/pmap_common.c   | 43 ++++++++++++++++++++++++++++++++++++++
+ osfmk/i386/pmap_internal.h |  2 ++
+ osfmk/x86_64/pmap.c        |  1 +
+ 3 files changed, 46 insertions(+)
+
+diff --git a/osfmk/i386/pmap_common.c b/osfmk/i386/pmap_common.c
+index 47f2099..26bfa42 100644
+--- a/osfmk/i386/pmap_common.c
++++ b/osfmk/i386/pmap_common.c
+@@ -28,6 +28,8 @@
+ #include <vm/pmap.h>
+ #include <kern/ledger.h>
+ #include <i386/pmap_internal.h>
++#include <pexpert/pexpert.h>
++#include <beringia_hosted.h>
+ 
+ 
+ /*
+@@ -142,6 +144,44 @@ pmap_set_cache_attributes(ppnum_t pn, unsigned int cacheattr)
+ 	}
+ }
+ 
++/*
++ * BERINGIA: the boot framebuffer's pages, [beringia_fb_first, beringia_fb_end), are mapped write-back.
++ *
++ * Stock XNU maps every page outside its managed RAM uncached, as it would a graphics card's aperture. The Beringia
++ * loader takes the boot framebuffer from the top of the low carve-out and leaves it out of the EFI memory map, as
++ * firmware does with a real one, so every mapping of it was uncached whatever it asked for: UC- under the host's
++ * PAT, which the hosted kernel runs with, and 0.1-0.2 GB/s for stores against 4.8 GB/s on XNU's own RAM
++ * (BeringiaFramebuffer's beringia_fbbench=1). But it is ordinary RAM, which the host maps write-back too
++ * (beringia_host.ko's /dev/beringia-fb), so write-back is also the type that agrees with the host's mapping of the
++ * same pages. A mapping that asks for the default or for copy-back gets write-back; one that asks for write-combining
++ * or uncached still gets that, as pmap_enter adds it to these bits. Set by the boot CPU in pmap_init, before any other
++ * CPU runs, and read without a lock. Boot-arg beringia_fbwb=0 keeps the stock behaviour.
++ */
++static ppnum_t beringia_fb_first, beringia_fb_end;
++
++void
++beringia_pmap_fb_init(void)
++{
++	boot_args *args = (boot_args *) PE_state.bootArgs;
++	uint32_t wb = 1;
++	uint64_t base, len;
++
++	if (!beringia_hosted() || !args || !args->Video.v_baseAddr) {
++		return;
++	}
++	(void) PE_parse_boot_argn("beringia_fbwb", &wb, sizeof(wb));
++	if (!wb) {
++		printf("BERINGIA: the boot framebuffer stays uncached (beringia_fbwb=0)\n");
++		return;
++	}
++	/* the booter's geometry, before PE_init_platform swaps a rotated one: the memory is v_rowBytes by v_height */
++	base = args->Video.v_baseAddr;
++	len = (uint64_t) args->Video.v_rowBytes * args->Video.v_height;
++	beringia_fb_first = (ppnum_t) i386_btop(base);
++	beringia_fb_end = (ppnum_t) i386_btop(round_page_64(base + len));
++	printf("BERINGIA: boot framebuffer pages %#x-%#x mapped write-back\n", beringia_fb_first, beringia_fb_end - 1);
++}
++
+ unsigned
+ pmap_get_cache_attributes(ppnum_t pn, boolean_t is_ept)
+ {
+@@ -150,6 +190,9 @@ pmap_get_cache_attributes(ppnum_t pn, boolean_t is_ept)
+ 	}
+ 
+ 	if (!IS_MANAGED_PAGE(ppn_to_pai(pn))) {
++		if (pn >= beringia_fb_first && pn < beringia_fb_end) {
++			return is_ept ? INTEL_EPT_WB : 0;       /* BERINGIA: the boot framebuffer, write-back (above) */
++		}
+ 		return PTE_NCACHE(is_ept);
+ 	}
+ 
+diff --git a/osfmk/i386/pmap_internal.h b/osfmk/i386/pmap_internal.h
+index bf94f3b..a4cce74 100644
+--- a/osfmk/i386/pmap_internal.h
++++ b/osfmk/i386/pmap_internal.h
+@@ -506,6 +506,8 @@ extern uint64_t pde_mapped_size;
+ 
+ extern char             *pmap_phys_attributes;
+ extern ppnum_t          last_managed_page;
++/* BERINGIA: which unmanaged pages are the boot framebuffer, mapped write-back (pmap_common.c) */
++extern void             beringia_pmap_fb_init(void);
+ 
+ /*
+  * Used to record high memory allocated to kernel before
+diff --git a/osfmk/x86_64/pmap.c b/osfmk/x86_64/pmap.c
+index b121737..57ed667 100644
+--- a/osfmk/x86_64/pmap.c
++++ b/osfmk/x86_64/pmap.c
+@@ -896,6 +896,7 @@ pmap_init(void)
+ 			}
+ 		}
+ 	}
++	beringia_pmap_fb_init();        /* BERINGIA: after the managed pages are known */
+ 	while (vsize) {
+ 		ppn = pmap_find_phys(kernel_pmap, vaddr);
+ 

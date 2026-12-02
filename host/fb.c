@@ -7,11 +7,23 @@
  * takes the geometry from the device's "geometry" attribute (/sys/class/misc/beringia-fb/geometry: "WIDTH HEIGHT
  * STRIDE FORMAT", FORMAT xrgb8888). Instance N >= 1 (docs/adr/0009-two-instances.md) publishes /dev/beringia-fbN.
  *
- * The foreign kernel maps the memory write-combining or uncached; Linux's view of the carve-out is write-back. Before
- * copying, read() flushes the lines it is about to read, so it returns what is in memory, not a stale cached copy.
- * A mapping is write-back too: PAT gives it the type of the module's own view, and x86 refuses a second, different
- * type for memory the kernel has mapped. A mapped reader that wants read()'s guarantee flushes the lines itself before
- * reading them (clflush and clflushopt work in user space; tools/viewer does).
+ * Memory types. Linux maps every carve-out write-back (memremap, mem.c), this memory included, and a user mapping is
+ * write-back too: PAT gives it the type of the module's own view, and x86 refuses a second, different type for memory
+ * the kernel has mapped. The foreign kernel runs with Linux's PAT (the world switch leaves IA32_PAT alone, XNU's own
+ * PAT setup is patched out, and the state safety net checks it) and maps its RAM write-back; since hosted patch 0063
+ * it maps the framebuffer write-back as well, wherever a mapping asks for the default or copy-back cache mode
+ * (CoreDisplay's with beringia_fbcache=1), so those pages have one memory type on both sides, as x86 wants. XNU's
+ * write-combining and uncached mappings of it (IOFramebuffer's own, the boot console's, CoreDisplay's without the
+ * flag; all of them with boot-arg beringia_fbwb=0) are UC- under Linux's PAT: XNU's write-combining slot (PAT entry
+ * 6) is UC- there. An uncached access to memory another mapping caches stays coherent on a CPU that snoops its own
+ * caches (CPUID self-snoop); what Intel forbids is a write-combining alias of cacheable memory, whose stores may pass
+ * the caches by, and XNU has no such mapping under Linux's PAT.
+ *
+ * Before copying, read() flushes the lines it is about to read, so it returns what is in memory even when XNU wrote
+ * it uncached and Linux still holds an older copy of the line. With write-back on both sides the caches keep the two
+ * views coherent and the flush only costs time; it stays for the uncached case. A mapped reader that wants read()'s
+ * guarantee flushes the lines itself before reading them (clflush and clflushopt work in user space; tools/viewer and
+ * tools/perf do, unless told not to).
  *
  * Mappings are filled a page at a time when they are first touched, not all at mmap time, so that unpublishing can
  * take them back: every open file is on a list, unpublishing removes the pages from the mappings of each, and a
