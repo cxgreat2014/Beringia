@@ -25,9 +25,14 @@
 # BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
 #                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
 #                          /run/beringia/dnsmasq.leases (instance 1: /run/beringia1/). Keep the key outside the
-#                          repository.
+#                          repository. With a key sshd takes keys only;
+#                          BERINGIA_SSH_PASSWORDS=1 keeps password logins too.
 # BERINGIA_INSTANCE        0 or 1: one of two runs at once (docs/adr/0009-two-instances.md); each has its own display,
 #                          input, network (192.168.77.0/24, 192.168.78.0/24), disk and share of the memory and CPUs
+# BERINGIA_SHARES          Windows folders for macOS (tools/net/beringia-share.sh; default the Windows Desktop, mounted
+#                          at /Volumes/Desktop; "none" for none). Needs smbd (docs/setup/wsl2.md).
+# BERINGIA_APP_CRYPTEX     the App cryptex image, for Safari (tools/disk/app-cryptex.sh; for 25A353 x86_64
+#                          090-87766-656.dmg); unset: no Safari. Usually set in local.env.
 #
 # experiment.sh reads local.env again: it must set BERINGIA_GOLDEN, BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
 # ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
@@ -64,6 +69,16 @@ flags=${BERINGIA_CHROME_FLAGS:-"--user-data-dir=/tmp/beringia-chrome --no-first-
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
+# the OS cryptex's frameworks (WebKit, Safari's) came into the image without their symlinks: remotemanagementd's crash
+# loop and Safari need them
+patch+=" && python3 -I tools/disk/framework-links.py \"\$MNT\""
+if [ -z "${BERINGIA_APP_CRYPTEX:-}" ]; then
+	log "no BERINGIA_APP_CRYPTEX (the App cryptex image, docs/usage.md#safari-and-other-applications): no Safari"
+elif [ -f "$BERINGIA_APP_CRYPTEX" ]; then
+	patch+=" && bash tools/disk/app-cryptex.sh $(q "$BERINGIA_APP_CRYPTEX") \"\$MNT\""
+else
+	die "no App cryptex $BERINGIA_APP_CRYPTEX (BERINGIA_APP_CRYPTEX)"
+fi
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
@@ -78,8 +93,29 @@ else
 fi
 [ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
 patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
+# Windows folders: this run's account and password now, smbd once the network is up (beringia-net.sh up starts it);
+# after gui-user.py, whose account mounts them
+share=$BERINGIA_STATE/share/client.conf
+# The default share (the Windows Desktop, read-write) only when macOS takes no password over ssh: without a key, or
+# with BERINGIA_SSH_PASSWORDS=1, its admin account answers to a password anyone may know. BERINGIA_SHARES set
+# explicitly is honoured either way.
+if [ -z "${BERINGIA_SHARES+set}" ] && { [ -z "${BERINGIA_SSH_KEY:-}" ] || [ "${BERINGIA_SSH_PASSWORDS:-0}" != 0 ]; }; then
+	log "no Windows folders by default: macOS takes a password over ssh (set BERINGIA_SSH_KEY, or BERINGIA_SHARES)"
+	BERINGIA_SHARES=none
+fi
+if [ "${BERINGIA_SHARES:-}" = none ]; then
+	"$(dirname "$0")/../../tools/net/beringia-share.sh" down > /dev/null
+elif ! command -v smbd > /dev/null; then
+	log "no smbd (apt install samba samba-vfs-modules): no Windows folders"
+else
+	# a new password replaces the one of a run that may still be going: experiment.sh would refuse it anyway
+	! beringia_active || die "a run of instance $bi is still active: end it with scripts/run/stop.sh"
+	"$(dirname "$0")/../../tools/net/beringia-share.sh" prepare || die "tools/net/beringia-share.sh prepare failed"
+	patch+=" && python3 -I tools/disk/windows-share.py $(q "$share") \"\$MNT\""
+fi
 # after gui-user.py: the key goes into the account's home
 patch+=" && python3 -I tools/disk/remote-login.py${BERINGIA_SSH_KEY:+ --key $(q "$BERINGIA_SSH_KEY.pub")}"
+[ "${BERINGIA_SSH_PASSWORDS:-0}" = 0 ] || patch+=" --allow-passwords"
 
 log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
 "$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots "${BERINGIA_CHROME_SHOTS:-120,240,360,480}" \

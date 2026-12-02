@@ -18,8 +18,8 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Metal | `MTLCreateSystemDefaultDevice()` works, a compute kernel gives correct results | ✅ for applications; WindowServer too slow on one CPU |
 | Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 menu bar, Finder, the wallpaper and the Dock with its icons (run `20261201-061639`, after xnulinux's Mesa patches); five cold boots not yet |
 | Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 DHCP, DNS, HTTPS done; `ssh` into macOS with a key (run `20261201-103204`) |
-| Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome loads pages from the internet on 4 CPUs (run `20261201-054038`); Safari ⬜ |
-| System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image |
+| Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome loads pages from the internet on 4 CPUs (run `20261201-054038`); Safari, from the App cryptex, loads a page served from Linux and runs its script, and `www.baidu.com` through the reverse SOCKS proxy; Notes, Calculator, TextEdit and System Settings open their windows (runs `20261201-130437`, `20261201-233146`) |
+| System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | ⬜ hand-built image; per run: the App cryptex and the OS cryptex's lost framework links (`tools/disk/app-cryptex.sh`, `framework-links.py`), which also ended remotemanagementd's crash loop (run `20261201-130437`) |
 | CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; 10-minute 4-CPU soak clean (run `20261130-101342`) |
 | Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ |
 | Service | a `beringia` CLI; a systemd service that restarts after a panic and keeps each run's logs | ⬜ (`scripts/run/experiment.sh` for development) |

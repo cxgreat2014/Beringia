@@ -94,6 +94,19 @@ it sparse (`wsl --manage DISTRO --set-sparse true`, with the distribution stoppe
 to Windows after `fstrim`. A full drive makes every file access in the distribution fail (`Input/output error`,
 `Bus error`), and WSL then cannot start it again until there is space.
 
+## Packages for the Windows folders
+
+The Windows folders in macOS ([../usage.md](../usage.md#windows-folders-in-macos)) need Samba in the distribution.
+Beringia runs its own `smbd` for each run, with a configuration in `/run/beringia/share`; the distribution's own
+servers would serve `/etc/samba/smb.conf` on every interface, so keep them masked:
+
+```sh
+sudo apt install samba samba-vfs-modules        # smbd, pdbedit, and the fruit and streams_xattr modules for macOS
+sudo systemctl mask --now smbd nmbd samba-ad-dc
+```
+
+Without `smbd`, `scripts/run/chrome-demo.sh` says so and runs without the shares.
+
 ## 3. Crash handling
 
 - `sudo sysctl -w kernel.panic_on_oops=0`: WSL sets `panic_on_oops=1` and `panic=-1`, which turns any bug into an
