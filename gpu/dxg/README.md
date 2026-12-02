@@ -336,10 +336,11 @@ average (0.28 to 2.05). The second run's warm round, and its round with 4 MB buf
 ## Stage 1: the ring, from the macOS side
 
 ADR 0008's stage 1 moves the byte stream from TCP into a ring of wired XNU memory that `beringia-gpud` maps on Linux
-([the interface](../../docs/adr/0008-remote-metal-device.md#stage-1-interface-decided-2026-12-01-before-the-implementation)).
+([the interface](../../docs/adr/0008-remote-metal-device.md#stage-1-interface-decided-2026-12-01-before-the-implementation-amended-the-same-day)).
 The macOS side is three pieces, plus the loader's half of ABI 5 (`loader/README.md`: the attachment of
 `device_events` to `host/event.c`'s `bh_device_event`, and a `device_event` parameter for tests). The rest of the host
-side (`/dev/beringia-gpu`, calls 39-41 in the loader, the daemon) is gpu-linux's (`gpu/remote`).
+side (`/dev/beringia-gpu`, calls 39-41 in the loader, `beringia-gpud` and its loopback test on Linux) is in
+[gpu/remote](../remote/README.md).
 
 - **Device events (ABI 5)**, the hosted XNU patch `xnu/patches/hosted/0062-device-events-for-hosted-kexts-abi-5.patch`
   (with `0061`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the

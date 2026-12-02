@@ -3,8 +3,14 @@
 
 Status: proposed. Stage 0 is done (2026-12-01): the Linux half (`gpu/dxg`), and in macOS `client.c` over TCP from an
 unsandboxed `metaltest` on dzn (runs `20261201-102728`, `20261201-104554`). Stage 1's macOS side is built: the ABI 5
-kernel patch, `AGXDeviceUserClient` and `client.c`'s ring transport ([gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side));
-its host side and the joint tests are not done.
+kernel patch, `AGXDeviceUserClient` and `client.c`'s ring transport ([gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side)).
+So is its Linux half ([gpu/remote](../../gpu/remote/README.md)): `beringia-gpud` on the ring passes a loopback test on
+Linux, and `/dev/beringia-gpu` (`host/gpu.c`) is in each instance's host module, with the loader's calls 39-41, tested
+through a test module that stands in for the guest (`tests/gpu`). The two halves ran together first in run
+`20261202-080606` (`gpu/dxg/scripts/ring-run.sh --expect-open`, with `beringia-gpud` serving the instance): rings
+opened from a sandboxed process too, and `metaltest` with `XM2V_REMOTE=ring` ran on the RTX 3060 Ti with 0 failures.
+Run `20261202-085728` repeated that with the guest freeing a ring only on its kernel-only state word (below): a
+`CLOSED` forged in the ring's header left the pages alone. The joint tests (T4) are not done.
 
 ## Context
 
@@ -138,7 +144,7 @@ pending word carries only the timer, IPI and stop bits.
 | Stage | What | Exit criteria |
 |---|---|---|
 | 0 | Linux: bridge and `xm2v-server` on dzn | `t2` and `t3` pass on dzn, or each failure names the missing Vulkan feature (done). `client.c` over TCP from unsandboxed `metaltest` and `mt.m` (done: `metaltest`, with mt.m's scene, runs `20261201-102728` and `20261201-104554`) |
-| 1 | Ring transport, process per device (macOS side built: ABI 5, `AGXDeviceUserClient`, the ring in `client.c`; against a loader without calls 39-41 the user client opens, sandboxed too, and `XM2V_REMOTE=ring` falls back to the CPU device, runs `20261201-231308`, `20261202-001127`; device events from the host reach the kext, run `20261202-030345`; the joint tests are not done) | Tests pass sandboxed. An empty commit+wait takes under 100 µs median over 10,000 runs (target inferred). 0 host calls/s idle. A client killed with `-9` leaves nothing in the daemon. A daemon killed with `-9` fails its clients within 1 s, with no panic |
+| 1 | Ring transport, process per device (macOS side built: ABI 5, `AGXDeviceUserClient`, the ring in `client.c`; against a loader without calls 39-41 the user client opens, sandboxed too, and `XM2V_REMOTE=ring` falls back to the CPU device, runs `20261201-231308`, `20261202-001127`; device events from the host reach the kext, run `20261202-030345`; with the Linux half, rings from a sandboxed process and `metaltest` on dzn, runs `20261202-080606`, `20261202-085728`; the joint tests (T4) are not done) | Tests pass sandboxed. An empty commit+wait takes under 100 µs median over 10,000 runs (target inferred). 0 host calls/s idle. A client killed with `-9` leaves nothing in the daemon. A daemon killed with `-9` fails its clients within 1 s, with no panic (Linux half, `gpu/remote` and `tests/gpu`: `t2` and `t3` pass on dzn and lavapipe, on a memfd ring and through `host/gpu.c` with a stand-in for the guest. Through `host/gpu.c`, with the machine to itself, an empty commit+wait took a median of 39.5-47.9 µs on dzn (p99 107-167 µs) in three runs, against 5-26 µs for the bridge in the process. No doorbell while idle. A close the daemon does not confirm is revoked after 1 s. The client fails 12-89 ms after the daemon's `kill -9` and 87-113 ms after its serving process's, and a killed client leaves no serving process. With macOS: runs `20261202-080606`, `20261202-085728`) |
 | 2 | WindowServer and apps on the remote device, VRAM path | Desktop login. Frames/s during a 10 s window drag at 1920x1080 (`inject.py`, `beringia-viewer --seconds`) against the CPU device |
 | 3 | Display pipe, VBL, one daemon | The same drag at ≥ 55 fps median, at the pipe and at the viewer. No stuck presents in 30 minutes |
 | 4 | Buffers in daemon-mapped XNU pages | Half the bytes copied per frame of stage 3, at the same frame rate |
@@ -157,19 +163,24 @@ frame, and the CPU time of WindowServer, the daemon and the viewer.
 - Latency: every answer is a round trip. xnulinux's WindowServer waited for answers 13% of the time.
 - Drift in WSL's dzn, `libd3d12` and the Windows driver.
 
-## Stage 1 interface (decided 2026-12-01, before the implementation)
+## Stage 1 interface (decided 2026-12-01, before the implementation; amended the same day)
 
 Fixed here so that the Linux side, the XNU side and the console channel can be built in parallel. Kexts poll their
 host services today (BeringiaInput, BeringiaNet); stage 1 adds the first way for the host to wake a kext.
+
+Amended after the Linux side's loopback test (`gpu/remote`): the sleeping words carry a reason, consumers ring too,
+the padding between messages is spelled out, the guest's close sets `CLOSING`, `GPU_OPEN` fails while no daemon runs,
+and on Linux the rings are `16 MiB` apart in the device's offsets and each has an eventfd. `gpu/remote/ring.h` (MIT,
+no OS calls, C and C++) implements the ring for either side.
 
 **Host calls.** These are kext-only calls, so the numbering does not change the ABI version: an older loader answers
 `-ENOSYS`.
 
 | Call | Number | Arguments | Result |
 |---|---|---|---|
-| `BERINGIA_CALL_GPU_OPEN` | 39 | a1 = PA of `struct beringia_gpu_open` | 0 or -errno; the host fills `id` |
-| `BERINGIA_CALL_GPU_KICK` | 40 | a1 = id | 0, or -errno (`-ENODEV`: the ring is dead). The guest produced or consumed. |
-| `BERINGIA_CALL_GPU_CLOSE` | 41 | a1 = id | 0. Never blocks; the host tells the daemon, which confirms, then the host revokes its mapping (forcibly after 1 s) and sets `state` to `CLOSED` |
+| `BERINGIA_CALL_GPU_OPEN` | 39 | a1 = PA of `struct beringia_gpu_open` | 0 or -errno; the host fills `id`. `-ENODEV` while no daemon has the device open: a daemon serves only devices opened after it started |
+| `BERINGIA_CALL_GPU_KICK` | 40 | a1 = id | 0, or -errno (`-ENODEV`: the ring is dead or closing). The guest produced or consumed (Doorbells below). |
+| `BERINGIA_CALL_GPU_CLOSE` | 41 | a1 = id | 0. Never blocks. The host sets `state` to `CLOSING` and tells the daemon, which confirms. Then the host revokes its mapping (forcibly after 1 s) and stores `CLOSED` in the open's state word (below), and only then may the guest free the pages |
 | `BERINGIA_CALL_CHAN_WRITE` | 42 | a1 = PA, a2 = length (at most 4096, within one page) | bytes taken, `-EAGAIN` when Linux's buffer is full, or -errno. The console channel's guest-to-Linux bytes. a1 = a2 = 0: the guest's end restarted (below) |
 | `BERINGIA_CALL_CHAN_READ` | 43 | a1 = PA, a2 = size (at most 4096, within one page) | bytes read (0: none) |
 | (reserved) | 44-47 | | the host-call file system (its own ADR) |
@@ -209,18 +220,30 @@ rings early (decided 2026-12-02, after the batch 7 review found the kext freeing
     };
 
 **Messages and counters.**
-- The messages are xnulinux's `proto.h` messages (`xr_hdr {op, len, req}`), back to back and 8-byte aligned. One may
-  straddle the end of the ring.
+- The messages are xnulinux's `proto.h` messages, back to back and 8-byte aligned. One may straddle the end of the
+  ring. Guest-to-host messages start with the 24-byte `xr_hdr {op, pad, len, req}`, host-to-guest answers with the
+  16-byte `xr_ans {req, len}`. `len` is the payload's length after the header, without padding. After a payload
+  whose length is not a multiple of 8, the writer adds zero bytes up to the next multiple of 8, and the reader skips
+  them.
+- A writer publishes at xnulinux's flush points: when its stream is between two messages, or when the ring is full
+  (a longer message streams through).
 - The counters only grow; a position is the counter modulo `data_size`.
 - A writer stores the data, then the head with release order. A reader loads the head with acquire order.
 - Both sides read the other side's counters once per pass and check `head - tail <= data_size`. If the check fails,
   the ring is broken: the host sets `DEAD`, and the guest stops using it.
 
 **Doorbells.**
-- A side that runs out of work spins for tens of µs. Then it sets its `*_sleeping` flag, issues a full barrier,
-  checks the other head once more, and sleeps.
-- A producer issues a full barrier after publishing, then reads the consumer's flag. It rings only if that flag is set:
-  the guest with `GPU_KICK`, the daemon with the device event below.
+- A `*_sleeping` word holds why its side sleeps, as a bitmask: bit 0 (`1`), for data in the ring it consumes; bit 1
+  (`2`), for room in the ring it produces. Two threads of a side may sleep at once, one for each. A side sets its bit
+  with an atomic OR and clears it with an atomic AND.
+- A side that runs out of work spins for tens of µs (50 in `ring.h`'s users). Then it sets its bit, issues a full
+  barrier, checks the other side's counter once more, and sleeps.
+- A producer issues a full barrier after publishing its head, then rings only if the consumer's word has bit 0. A
+  consumer issues a full barrier after storing its tail, then rings only if the producer's word has bit 1. The guest
+  rings with `GPU_KICK`, the daemon with the device event below.
+- Why both: with only producers ringing, a writer asleep on a full ring never wakes (a 4 MB answer through a 1 MiB
+  ring). With one "asleep" flag, a consumer cannot tell that writer from a reader waiting for data. In the loopback
+  test, about a quarter of the guest's wake-ups then found nothing to do; with the bits, 2-6 in 12,000 round trips.
 - So an idle device makes no host calls, and a busy one makes few.
 
 **Host-to-guest events (ABI 5).**
@@ -230,7 +253,9 @@ rings early (decided 2026-12-02, after the batch 7 review found the kext freeing
   - bit 1: the console channel.
   - bit 2: reserved for the file system.
 - **Host side.** The host ORs the bit in atomically, sets `BERINGIA_PENDING_DEVICE` in CPU 0's pending word, and
-  kicks that CPU: `bh_device_event(bit)` in `host.h`.
+  kicks that CPU: `bh_device_event(bit)` in `host.h`. The host module does not know `struct beringia_shared`, so the
+  loader attaches the two words (`bh_device_events_attach`) once the kernel's `kernel_abi` is 5 or more; before that,
+  events are only counted.
 - **XNU side.**
   - XNU's interrupt path takes the word with an atomic exchange and calls the handlers registered for its bits.
   - Registration goes through a hosted patch's `beringia_device_event_register(bit, handler, refcon)`. The handlers
@@ -240,13 +265,16 @@ rings early (decided 2026-12-02, after the batch 7 review found the kext freeing
 
 **On Linux.** These devices are created by `beringia_host.ko`. Each is owned by the run tree's owner with mode 0600,
 and opened by one process at a time.
-- `/dev/beringia-gpu`, opened by `beringia-gpud`:
-  - `read` returns fixed-size records `{type, id, ring_size}`: `OPEN` or `CLOSE`.
-  - `poll` reports a kick from any ring.
-  - `mmap` with offset `id * 8 MiB` maps that ring. The mapping is filled on fault and revocable, like
-    `/dev/beringia-fb`.
+- `/dev/beringia-gpu` (instance N: `/dev/beringia-gpuN`, ADR 0009), opened by `beringia-gpud`; its interface is
+  `host/include/beringia/gpu_dev.h`:
+  - `read` returns fixed-size records `{type, id, ring_size, reserved}`: `OPEN`, `CLOSE`, or `KICK` for a ring with
+    no eventfd.
+  - An ioctl `EVENTFD(id, fd)`: the guest's kicks of that ring signal the eventfd from the host call itself, so the
+    process serving the ring wakes directly. `poll` reports records.
+  - `mmap` with offset `id * 16 MiB` maps that ring (the largest ring is 8 MiB + 4 KiB, and rings must not share
+    offsets). The mapping is filled on fault and revocable, like `/dev/beringia-fb`.
   - An ioctl `KICK(id)` raises device event bit 0.
-  - An ioctl `CLOSED(id)` confirms a close.
+  - An ioctl `CLOSED(id)` confirms a close. A ring revoked by force keeps its id until then.
   - When the daemon exits, every ring is marked `DEAD` and the event is raised.
 - `/dev/beringia-chan`: the console channel as a byte stream, with `read`, `write` and `poll`. A write raises device
   event bit 1. Until then, the guest polls `CHAN_READ` as BeringiaNet polls its frames: 1 ms while busy, 10 ms idle.

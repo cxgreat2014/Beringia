@@ -9,8 +9,7 @@
  * pending bit once the kernel says it has them (kernel_abi >= 5) and detaches them before the run ends. Until then, and
  * after, an event is only counted, and the kexts poll.
  *
- * Callable from any context, with interrupts off too (host calls, device file operations). The same code as the first
- * version in host/gpu.c (ADR 0008's host side), which raises bit 0; one copy stays at merge.
+ * Callable from any context, with interrupts off too (host calls, device file operations). host/gpu.c raises bit 0.
  */
 #include <linux/export.h>
 #include <linux/spinlock.h>
@@ -66,3 +65,10 @@ void bh_device_event(unsigned int bit)
 		bh_kick(cpu);
 }
 EXPORT_SYMBOL(bh_device_event);
+
+/* For host/gpu.c's stats: the events raised, and those dropped before the loader attached the word (or after). */
+void bh_device_event_counts(unsigned long *raised, unsigned long *dropped)
+{
+	*raised = READ_ONCE(ev.raised);
+	*dropped = READ_ONCE(ev.dropped);
+}

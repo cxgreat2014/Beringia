@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
-bh-c := main mem cpu fb input net chan event selftest arch/x86_64/world
+bh-c := main mem cpu fb input net chan gpu event selftest arch/x86_64/world
 bh-S := selftest_asm arch/x86_64/world_asm
 bh-objs := $(addsuffix .o,$(bh-c) $(bh-S))
 obj-m += beringia_host.o
 beringia_host-y := $(bh-objs)
-ccflags-y += -I$(src)/include
+ccflags-y += -I$(src)/include -I$(src)/../xnu/include
 asflags-y += -I$(src)/include
 # Code that runs in the foreign world must not be rewritten into call-depth-tracking thunks (see world.S).
 OBJECT_FILES_NON_STANDARD_world_asm.o := y

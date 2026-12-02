@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # xm2v-server (xnulinux's gpu/xnu-m2v-remote, built by test-m2v-remote.sh) on dzn for the hosted macOS: it listens on
-# the Linux end of beringia0, where a macOS process whose CPU Metal plugin has the switch library
-# (build-remote-client.sh) and XM2V_REMOTE=192.168.77.1:17001 in its environment sends its Metal device's calls.
+# the Linux end of the instance's link (beringia0, or beringiaN for BERINGIA_INSTANCE=N), where a macOS process whose
+# CPU Metal plugin has the switch library (build-remote-client.sh) and XM2V_REMOTE=192.168.77.1:17001 (instance N:
+# 192.168.(77+N).1:(17001+N), docs/adr/0009-two-instances.md) in its environment sends its Metal device's calls.
 #
-#   gpu/dxg/scripts/remote-server.sh [ADDRESS:PORT]      default ${BERINGIA_NET_PREFIX:-192.168.77}.1:17001
+#   gpu/dxg/scripts/remote-server.sh [ADDRESS:PORT]      default: the instance's, as above (BERINGIA_NET_PREFIX: .1)
 #
 # - Run it as your user: it opens /dev/dxg as any Vulkan program does and needs no privilege.
 # - It waits until ADDRESS is on an interface (BERINGIA_REMOTE_WAIT seconds, default 900), so it can be started before
@@ -18,7 +19,7 @@ set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 dzn=$BERINGIA_WORK/gpu/dzn
 server=$dzn/xnulinux/gpu/xnu-m2v-remote/xm2v-server
-listen=${1:-${BERINGIA_NET_PREFIX:-192.168.77}.1:17001}
+listen=${1:-${BERINGIA_NET_PREFIX:-192.168.$((77 + bi))}.1:$((17001 + bi))}
 addr=${listen%:*} port=${listen##*:}
 [ "$addr" != "$listen" ] && [ -n "$port" ] || die "usage: $0 [ADDRESS:PORT]"
 loader=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}

@@ -60,6 +60,10 @@
 #define bh_chan_write           BH_RENAME(_chan_write)
 #define bh_chan_read            BH_RENAME(_chan_read)
 #define bh_chan_hangup          BH_RENAME(_chan_hangup)
+#define bh_gpu_open             BH_RENAME(_gpu_open)
+#define bh_gpu_kick             BH_RENAME(_gpu_kick)
+#define bh_gpu_close            BH_RENAME(_gpu_close)
+#define bh_gpu_reset            BH_RENAME(_gpu_reset)
 #define bh_device_events_attach BH_RENAME(_device_events_attach)
 #define bh_device_events_detach BH_RENAME(_device_events_detach)
 #define bh_device_event         BH_RENAME(_device_event)
@@ -225,6 +229,25 @@ long bh_net_recv(void *buf, unsigned long size);
 long bh_chan_write(const void *buf, unsigned long len);
 long bh_chan_read(void *buf, unsigned long size);
 void bh_chan_hangup(void);
+
+/* ---- remote Metal devices (docs/adr/0008-remote-metal-device.md, stage 1; host/gpu.c) ---- */
+
+/*
+ * The foreign kernel's calls BERINGIA_CALL_GPU_OPEN, _KICK and _CLOSE, from the loader's host-call handler (interrupts
+ * off; none of them sleeps or waits for Linux user space). bh_gpu_open registers the ring at [ring_pa, ring_pa +
+ * ring_size), which must be page aligned, inside one range of the foreign kernel's RAM, of a size T1 allows, with a
+ * version 1 header in the OPEN state; it fails with -ENODEV while no daemon has /dev/beringia-gpu open. state_pa (or
+ * 0) is the guest's kernel-only word (8-byte aligned, inside its RAM, outside the ring) where the host stores
+ * BERINGIA_GPU_CLOSED once it is done with the ring's pages for good. 0 or -errno; *id is the ring's id. bh_gpu_kick
+ * rings the daemon (-ENODEV: the ring is dead or closing). bh_gpu_close sets the ring CLOSING and tells the daemon; the
+ * state word says CLOSED once the daemon's mapping is revoked (within about 1 s).
+ */
+long bh_gpu_open(bh_u64 ring_pa, unsigned int ring_size, unsigned int flags, bh_u64 state_pa, unsigned int *id);
+long bh_gpu_kick(unsigned int id);
+long bh_gpu_close(unsigned int id);
+/* The run ended: every ring is revoked and closed at once, the daemon gets a CLOSE for each, and the device events are
+ * detached. Process context (it sleeps); after the foreign CPUs stopped. */
+void bh_gpu_reset(void);
 
 /* ---- device events (ABI 5, host/event.c) ---- */
 

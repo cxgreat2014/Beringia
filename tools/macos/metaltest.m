@@ -8,8 +8,11 @@
  * CPU one, or the remote one on the host's GPU when the plugin's libxnu_m2v is xnulinux's switch and XM2V_REMOTE is
  * set (gpu/dxg/README.md). The last line is a summary for scripts; the exit status is 3 if a check failed.
  *
- *   metaltest [--delay N] [--n ELEMENTS] [--repeat N] [--render FRAMES] [--hold N]
+ *   metaltest [--delay N] [--empty N] [--n ELEMENTS] [--repeat N] [--render FRAMES] [--hold N]
  *
+ *   --empty N        first, N empty command buffers, each committed and waited for: their median and p99 in us (ADR
+ *                    0008 stage 1's latency criterion); the first one that does not complete ends the program (exit
+ *                    4), so a test that kills the remote device's daemon sees the failure at once
  *   --n ELEMENTS     the blit's and the kernel's buffers, in 32-bit elements (default 1024; rounded up to 64)
  *   --repeat N       N more dispatches of the kernel, each committed and waited for: their median and mean
  *   --render FRAMES  a triangle into a 1280x800 BGRA8 target FRAMES times, the last one waited for, then read back
@@ -61,7 +64,7 @@ static int near(int got, int want)
 
 int main(int argc, char **argv)
 {
-	int delay = 0, repeat = 0, frames = 0, hold = 0, failures = 0;
+	int delay = 0, empty = 0, repeat = 0, frames = 0, hold = 0, failures = 0;
 	unsigned long n = 1024;
 	for (int i = 1; i < argc; i += 2) {
 		const char *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -71,6 +74,8 @@ int main(int argc, char **argv)
 		}
 		if (!strcmp(argv[i], "--delay"))
 			delay = atoi(v);
+		else if (!strcmp(argv[i], "--empty"))
+			empty = atoi(v);
 		else if (!strcmp(argv[i], "--n"))
 			n = strtoul(v, NULL, 0);
 		else if (!strcmp(argv[i], "--repeat"))
@@ -80,12 +85,13 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--hold"))
 			hold = atoi(v);
 		else {
-			fprintf(stderr, "usage: metaltest [--delay N] [--n ELEMENTS] [--repeat N] [--render FRAMES] [--hold N]\n");
+			fprintf(stderr, "usage: metaltest [--delay N] [--empty N] [--n ELEMENTS] [--repeat N] [--render FRAMES]"
+			    " [--hold N]\n");
 			return 64;
 		}
 	}
 	/* the buffers take n * 4 bytes, and the repeat times are an array */
-	if (delay < 0 || repeat < 0 || frames < 0 || hold < 0 || n > (1ul << 28)) {
+	if (delay < 0 || empty < 0 || repeat < 0 || frames < 0 || hold < 0 || n > (1ul << 28)) {
 		fprintf(stderr, "metaltest: counts must not be negative, and --n at most %lu\n", 1ul << 28);
 		return 64;
 	}
@@ -94,7 +100,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sleep((unsigned)delay);
 	double t_start = now_ms(), t, t_create, t_blit = -1, t_compile = -1, t_pipeline = -1, t_compute = -1;
-	double rep_median = -1, rep_mean = -1, per_frame = -1, t_readback = -1, t_total = -1;
+	double rep_median = -1, rep_mean = -1, per_frame = -1, t_readback = -1, t_total = -1, empty_median = -1;
 	char devname[256] = "nil";
 	@autoreleasepool {
 		/* the first call opens the plugin's one device (for the remote one: a connection and a device on the host) */
@@ -119,6 +125,39 @@ int main(int argc, char **argv)
 		    (__bridge void *)b, n * 4);
 		if (!queue || !a || !b)
 			return 2;
+
+		/* empty command buffers, each committed and waited for, after 100 not counted */
+		if (empty > 0) {
+			double *et = calloc((size_t)empty, sizeof *et);
+			if (!et) {
+				fprintf(stderr, "metaltest: no memory for %d empty command buffers\n", empty);
+				return 70;
+			}
+			for (int r = -100; r < empty; r++) {
+				@autoreleasepool {
+					t = now_ms();
+					id<MTLCommandBuffer> ecb = [queue commandBuffer];
+					[ecb commit];
+					[ecb waitUntilCompleted];
+					if (ecb.status != MTLCommandBufferStatusCompleted) {
+						printf("metaltest: empty command buffer %d: status %ld error %s -> FAIL\n", r, (long)ecb.status,
+						    ecb.error ? ecb.error.localizedDescription.UTF8String : "none");
+						return 4;
+					}
+					if (r >= 0)
+						et[r] = (now_ms() - t) * 1e3;
+				}
+			}
+			double sum = 0;
+			for (int r = 0; r < empty; r++)
+				sum += et[r];
+			qsort(et, (size_t)empty, sizeof *et, cmp_double);
+			empty_median = et[empty / 2];
+			printf("metaltest: %d empty command buffers, each committed and waited for: median %.1f us p99 %.1f us mean "
+			    "%.1f us min %.1f us max %.1f us\n", empty, empty_median, et[(int)(empty * 0.99)], sum / empty, et[0],
+			    et[empty - 1]);
+			free(et);
+		}
 
 		/* blit: fill a with 0x5a, copy it to b */
 		t = now_ms();
@@ -271,9 +310,9 @@ int main(int argc, char **argv)
 		}
 	}
 	printf("metaltest: summary device '%s' n %lu create %.1f blit %.1f compile %.1f pipeline %.1f compute %.1f"
-	       " repeat-median %.3f repeat-mean %.3f frame %.3f readback %.1f total %.1f ms, %d failed\n",
+	       " repeat-median %.3f repeat-mean %.3f frame %.3f readback %.1f total %.1f ms, empty-median %.1f us, %d failed\n",
 	    devname, n, t_create, t_blit, t_compile, t_pipeline, t_compute, rep_median, rep_mean, per_frame, t_readback,
-	    t_total, failures);
+	    t_total, empty_median, failures);
 	printf("metaltest: done\n");
 	return failures ? 3 : 0;
 }
