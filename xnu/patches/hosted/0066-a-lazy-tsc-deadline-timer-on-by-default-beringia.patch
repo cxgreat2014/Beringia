@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Wed, 2 Dec 2026 09:08:15 +0900
+Subject: [PATCH] hosted: a lazy TSC-deadline timer (on by default;
+ beringia_lazytimer=0)
+
+Every XNU timer deadline was a host call, 2,000-5,300 a second on a
+busy CPU, each a world switch of about 20 us. lapic_set_tsc_deadline_
+timer now skips the call when the host has a timer armed at or before
+the new deadline, or the new deadline is none: that timer pops first,
+timer_intr finds nothing due and sets the real deadline, with a host
+call then. It relies on the host clearing timer_deadline when its
+timer fires, as the TSC-deadline MSR reads 0 once it has fired.
+Measured (T15): 61% fewer timer calls in a run; a pipe round trip in
+macOS 58 us instead of 127, a thread round trip 41 us instead of 128.
+Boot-arg beringia_lazytimer=0 sends every deadline, as before.
+---
+ EXTERNAL_HEADERS/beringia_hosted.h |  4 +++-
+ osfmk/i386/lapic_native.c          | 14 ++++++++++++++
+ osfmk/x86_64/beringia.c            |  6 ++++++
+ 3 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia_hosted.h b/EXTERNAL_HEADERS/beringia_hosted.h
+index d9b5ac3..ad8b386 100644
+--- a/EXTERNAL_HEADERS/beringia_hosted.h
++++ b/EXTERNAL_HEADERS/beringia_hosted.h
+@@ -71,8 +71,10 @@ void beringia_dump_threads(void);
+ /* The host asked for an orderly end of the run (BERINGIA_PENDING_STOP / _ESTOP): set up once from bsd_init, take
+  * the request in interrupt context, act on it from a thread call. */
+ void beringia_shutdown_init(void);
+-/* Host-call round trips measured (boot-arg beringia_hcstats, off by default): set up from bsd_init. */
++/* Host-call round trips measured (boot-arg beringia_hcstats, off by default): set up from bsd_init, which also reads
++ * the lazy timer's boot-arg (beringia_lazytimer=0 turns it off; lapic_set_tsc_deadline_timer). */
+ void beringia_hcstats_init(void);
++extern int beringia_lazy_timer;
+ void beringia_shutdown_signal(unsigned int pending);
+ /* End the run from halt_all_cpus: reason 0 halt, 1 reboot. */
+ void beringia_halt(unsigned int reason) __attribute__((noreturn));
+diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
+index 029980f..5055d42 100644
+--- a/osfmk/i386/lapic_native.c
++++ b/osfmk/i386/lapic_native.c
+@@ -856,6 +856,20 @@ lapic_set_tsc_deadline_timer(uint64_t deadline)
+ {
+ 	/* BERINGIA: the host owns the real TSC-deadline MSR; arm its timer, which marks this CPU pending and kicks it. */
+ 	if (beringia_hosted()) {
++		/*
++		 * The lazy timer (on by default from bsd_init; boot-arg beringia_lazytimer=0 turns it off): the host keeps
++		 * the deadline it has armed in timer_deadline and clears it when that timer fires, as the MSR reads 0 after
++		 * it fired. A deadline at or after the armed one, or none, needs no host call: the armed timer pops first,
++		 * timer_intr finds nothing due and sets the real deadline then, with a host call. Called at splclock, so
++		 * the host's timer cannot fire between the look and the return.
++		 */
++		if (beringia_lazy_timer) {
++			uint64_t armed = beringia_shared.cpu[beringia_cpu()].timer_deadline;
++
++			if (armed && (deadline == 0 || deadline >= armed)) {
++				return;
++			}
++		}
+ 		beringia_call(BERINGIA_CALL_SET_TIMER, deadline, 0);
+ 		return;
+ 	}
+diff --git a/osfmk/x86_64/beringia.c b/osfmk/x86_64/beringia.c
+index 2755c19..567c5ed 100644
+--- a/osfmk/x86_64/beringia.c
++++ b/osfmk/x86_64/beringia.c
+@@ -75,6 +75,7 @@ static const char *const beringia_hcs_names[HCS_KINDS] = {
+ static uint32_t beringia_hcs_hist[BERINGIA_HCS_CPUS][HCS_KINDS][BERINGIA_HCS_BUCKETS];
+ static uint64_t beringia_hcs_sum[BERINGIA_HCS_CPUS][HCS_KINDS];
+ static int beringia_hcs_on;
++int beringia_lazy_timer;
+ static thread_call_t beringia_hcs_call;
+ static unsigned int beringia_hcs_interval;
+ 
+@@ -214,6 +215,11 @@ beringia_hcstats_init(void)
+ {
+ 	int v = 0;
+ 
++	if (!PE_parse_boot_argn("beringia_lazytimer", &v, sizeof(v)) || v) {
++		beringia_lazy_timer = 1;
++		printf("BERINGIA: lazy timer: a deadline at or after the one the host has armed is not sent\n");
++	}
++	v = 0;
+ 	if (!PE_parse_boot_argn("beringia_hcstats", &v, sizeof(v)) || !v) {
+ 		return;
+ 	}

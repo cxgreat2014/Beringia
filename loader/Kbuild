@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: APSL-2.0
-ldr-objs := main.o macho.o boot.o hostcalls.o
+ldr-objs := main.o macho.o boot.o hostcalls.o cpustats.o
 obj-m += beringia_xnu.o
 beringia_xnu-y := $(ldr-objs)
 ccflags-y += -I$(src)/../host/include -I$(src)/../xnu/include

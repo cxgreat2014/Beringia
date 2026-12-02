@@ -355,6 +355,10 @@ mappings). The read side flushes the cache lines it reads, so a screenshot shows
 | `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1` (`cpus=N` would cap XNU below `ncpus`). |
 | `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1); hosted CPU *i* runs on Linux CPU N + *i*. |
 | `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `boot.sh` passes `BERINGIA_NCPUS`. |
+| `beringia_host.ko statecheck_every=1` | (default; writable) the state safety net's snapshot and check on every Nth host call only: in a Hyper-V guest its MSR and DR7 reads exit to the hypervisor, and a change the foreign kernel makes is then found at most N - 1 exits later (`host/arch/x86_64/world.c`). |
+| `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
+| `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0065: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `tools/perf/hcstats.py RUN_DIR` gives each kind's world-switch cost. |
+| `beringia_xnu.ko stats_secs=30` | (default; writable) every 30 s one line per hosted CPU: the share of the time it gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle 92.4% (412/s), timer ...`; `loader/cpustats.c`); 0: none. |
 
 ## Recovering a wedged WSL VM
 

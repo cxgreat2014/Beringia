@@ -13,6 +13,7 @@
 #include <linux/cpumask.h>
 #include <linux/moduleparam.h>
 #include <linux/delay.h>
+#include <asm/tsc.h>
 #include "loader.h"
 
 #define BH_HC_TRAP 0xfff0	/* the host's initial IDT: an exception before XNU's own IDT was loaded */
@@ -343,6 +344,12 @@ static void ldr_timer_fire(int cpu)
 {
 	static unsigned long fire_count;
 
+	/*
+	 * Nothing is armed any more: the TSC-deadline MSR also reads 0 once its timer fired, and XNU's lazy timer (hosted
+	 * patch 0066, beringia_lazytimer) sends a deadline only when it is earlier than the armed one or none is armed.
+	 * Cleared before the pending bit, so an XNU that sees the bit sees nothing armed.
+	 */
+	WRITE_ONCE(ldr.shared->cpu[cpu].timer_deadline, 0);
 	/* atomic: XNU takes the word with __atomic_fetch_and, other CPUs set IPI bits concurrently */
 	__atomic_fetch_or(&ldr.shared->cpu[cpu].pending, BERINGIA_PENDING_TIMER, __ATOMIC_SEQ_CST);
 	if (++fire_count <= 10)
@@ -364,12 +371,29 @@ static void console_line(int cpu, unsigned long len, const char *prefix)
 	bh_console(console_full[cpu]);
 }
 
+static long ldr_hostcall_body(int cpu, unsigned long nr, unsigned long a1, unsigned long a2);
+
+/* With stats_timing (cpustats.c) the time each host call spends here, in Linux, by kind. */
 long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
+{
+	u64 t0;
+	long r;
+
+	if (!ldr_stats_timing())
+		return ldr_hostcall_body(cpu, nr, a1, a2);
+	t0 = rdtsc();
+	r = ldr_hostcall_body(cpu, nr, a1, a2);
+	ldr_stats_time(cpu, nr, rdtsc() - t0);
+	return r;
+}
+
+static long ldr_hostcall_body(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	static unsigned long hc_count;
 
 	if (++hc_count <= 40)
 		bh_logf("xnu: hc %lu nr=%#lx", hc_count, nr);
+	ldr_stats_call(cpu, nr, a1);
 	if (nr == BERINGIA_CALL_FORWARD_IRQ)
 		return ldr_forward(cpu, a1, a2);	/* also after the halt: Linux must have its interrupt */
 	if (READ_ONCE(ldr.halted))
@@ -416,10 +440,13 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 		return 0;
 	case BERINGIA_CALL_IDLE: {
 		static unsigned long idle_count;
+		u64 t0;
 
 		if (++idle_count <= 10 || idle_count % 1000 == 0)
 			bh_logf("xnu: idle %lu (deadline %#lx, pending %#x)", idle_count, a1, ldr.shared->cpu[cpu].pending);
+		t0 = rdtsc();
 		bh_idle(cpu, a1, &ldr.shared->cpu[cpu].pending);
+		ldr_stats_idle(cpu, rdtsc() - t0);
 		if (idle_count <= 10)
 			bh_logf("xnu: idle return %lu (pending %#x)", idle_count, ldr.shared->cpu[cpu].pending);
 		return bh_stop_requested(cpu) ? BH_ABORT : 0;

@@ -124,6 +124,11 @@ Each instance gets half of each reservation, with the kernel ranges first:
 
 Instance 0 runs on Linux CPUs 1-4 and instance 1 on 5-8 (`BERINGIA_LINUX_CPU_N`, `BERINGIA_NCPUS`).
 
+How many (T17, 2026-12-02): 4 per instance, the default (`BERINGIA_NCPUS`, `chrome-demo.sh`). A whole-machine run (no
+`BERINGIA_INSTANCE`) may take up to 8, Linux CPUs 1-8: that leaves Linux 12 (CPU 0 and 9-19, for the VMBus channels,
+fbperf and the viewer), and it overlaps instance 1's CPUs, so `boot.sh` refuses it while instance 1 runs. Its default
+stays 4 too: with 6 and 8 hosted CPUs Chrome was no faster than with 4 (docs/current-issues.md, Performance).
+
 - `boot.sh` moves the VMBus channels off the CPUs of both instances, and of any instance that runs.
 - It refuses a CPU range that overlaps one a running instance uses. It reads that from the instance loader's module
   parameters (`linux_cpu`, `ncpus`), under the machine's boot lock (below), so the other instance is never between

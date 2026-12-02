@@ -54,7 +54,7 @@ graphics, GPU wrangler, IOSurface, LiveFS, EndpointSecurity, networking) and Ber
 | A hosted CPU that did not come back after the halt reset the VM (mechanism fixed; the natural failure not reproduced) | Run `20261201-061639`: after XNU's halt (launchd's path) rmmod waited in `bh_cpu_stop_all` ("cpu 1: still in the foreign world, waiting" every 10 s), a TLB flush to Linux CPU 2 never completed, and the RCU stall reset the VM. But hosted CPU 1 had left the foreign world: dmesg has "cpu 1: left the foreign world (-4096)" 54 µs after the halt, the same line never reached the trace file, and RCU did not report CPU 2 itself (it was idle in Linux). The most likely cause (inferred from this one failure): after the halt every host call returned `BH_ABORT` at once, also a `FORWARD_IRQ`, so Linux's handler never ran and never sent the EOI. That vector (most likely 0xfb, the kick IPI, which CPUs 1-3 were forwarding just before) stayed in service in Linux CPU 2's local APIC, so the CPU took no interrupt of its class or below again: none at all. The CPU thread then fell asleep in `bh_log`'s trace write and was never woken. Runs `050757` and `054038` stopped cleanly only because no CPU happened to forward an IPI as its first host call after the halt | Handled three ways. The loader forwards every vector before it ends a CPU's run (`ldr_forward`). When a CPU leaves the foreign world the host hands any vector still in service to Linux's handler, which sends the EOI, and logs it (an EOI alone is not enough: run `20261201-111713` dropped a timer interrupt, the EOI freed the APIC, but that CPU's next timer interrupt was never programmed, its RCU callbacks stopped and `rmmod beringia_host` hung in `rcu_barrier`). Once the stop is asked, every host call ends the CPU's run; a CPU that stays in XNU without a host call for 5 s (`beringia_host.ko recall_secs`) is sent NMIs: XNU's NMI handler forwards the NMI, and the loader ends the run on that CPU. NMIs go to no CPU that still makes host calls or is in Linux, because one that lands in a world switch can kill the CPU or reset the VM ([debugging.md](debugging.md#stopping-a-run), with what the recall cannot do). Reproduced with the debug knobs `debug_halt_spin`, `debug_halt_drop` and `debug_halt_calls` (run `20261201-134702`: the recall by one NMI, the re-delivery, and a CPU that kept making host calls with interrupts off left at the stop with no NMI; earlier runs `111713`, `114455`, `125635`); a normal run stops cleanly with no vector left and no NMI (run `20261201-135002`; `tests/e2e` passed clean-halt, modules-unloaded and linux-log-clean on the previous code, run `114739`). Open: in run `111713` the recalled CPU also had vector 0x20 in service from before the halt, which no Linux path should leave; the re-delivery covers it, and its log line will show whether it comes back |
 | A WSL hang at the end of a ring run (once) | In run `20261202-125610` (`gpu/dxg/scripts/ring-run.sh --expect-open` with `beringia-gpud`) the Windows watchdog's probes went unanswered three times and it shut WSL down, while Linux was running (a job's logger in it wrote every 10 s throughout) and the run halted and unloaded cleanly. The hosted CPUs were idle (`ml_set_interrupts_enabled` in `machine_idle`), with the usual stream of forwarded kicks (vector 0xfb, `bh_kick`'s `smp_call_function_single_async`), as in the ring runs that passed and in batch 6's. Once in four ring runs; the cause is not known. A candidate load: every ring run writes about 1.3 GB of console log to `/mnt/c` | Reduce the console log of ring runs; see whether it happens again |
 | Some sites time out from WSL | From WSL, and so from macOS, some sites (GitHub, YouTube, example.com on this host) time out while others answer. The Windows host reaches them through a local proxy that WSL's NAT traffic does not pass, and the proxy does not accept connections from WSL. A reverse SOCKS proxy whose connections leave from Windows (Windows' `ssh.exe -R` into a private sshd in WSL) works: Chrome in macOS opened YouTube through it in run `20261201-064340` (YouTube then asks a datacenter exit address to sign in before it plays a video) | A host-network question, not Beringia's: use a site WSL reaches, or a proxy that WSL can reach, added to Chrome's flags (`--proxy-server=...`; `BERINGIA_CHROME_FLAGS` replaces the defaults, so give them too) |
-| **60 frames per second at 1920x1080** | Measured (below, [Performance](#performance)): macOS itself makes 7-30 new frames a second while a window is dragged or Chrome scrolls, with all four hosted CPUs 88-97% busy, and the viewer presents what it makes. iconservicesagent takes 1.2-1.9 CPUs for minutes after every boot (icon caches on the CPU Metal device, fresh image), WindowServer 1.4-1.8 CPUs while dragging. The VBL is in, on by default only with the display pipe: on the VRAM path it bought nothing, and in two of three runs with it Chrome scrolled at half the rate. Since hosted patch 0063 XNU maps the framebuffer write-back (a copy-back mapping's stores 5.6-7.3 GB/s instead of 0.12), but with the copy-back flag macOS made no more frames (drag 20, scroll 30): WindowServer's compositing is CPU-bound, so the flag stays off. Neither VBL grid halved the scroll this time (one run each). Icon caches installed into a run's copy are thrown away and rebuilt (`tools/disk/icon-caches.sh`, run `20261202-000410`) | The icon store with the LaunchServices database it was built against, or one copy of the golden image booted once and used as the image every run copies, then the copy-back flag measured again with the CPUs free (readers not flushing); WindowServer and Chrome on the GPU (ADR 0008) |
+| **60 frames per second at 1920x1080** | Measured (below, [Performance](#performance)): macOS itself makes 7-30 new frames a second while a window is dragged or Chrome scrolls, with all four hosted CPUs 88-97% busy, and the viewer presents what it makes. iconservicesagent takes 1.2-1.9 CPUs for minutes after every boot (icon caches on the CPU Metal device, fresh image), WindowServer 1.4-1.8 CPUs while dragging. The VBL is in, on by default only with the display pipe: on the VRAM path it bought nothing, and in two of three runs with it Chrome scrolled at half the rate. Since hosted patch 0063 XNU maps the framebuffer write-back (a copy-back mapping's stores 5.6-7.3 GB/s instead of 0.12), but with the copy-back flag macOS made no more frames (drag 20, scroll 30): WindowServer's compositing is CPU-bound, so the flag stays off. Neither VBL grid halved the scroll this time (one run each). Icon caches installed into a run's copy are thrown away and rebuilt (`tools/disk/icon-caches.sh`, run `20261202-000410`). 6 and 8 hosted CPUs made Chrome slower than 4 (scroll 11-16 against 31 a second, Page Down 95-134 ms against 50), with the CPUs less busy; an idle hosted CPU does give its Linux CPU back (2.8-4.4% busy once macOS is quiet; T17) | The icon store with the LaunchServices database it was built against, or one copy of the golden image booted once and used as the image every run copies, then the copy-back flag measured again with the CPUs free (readers not flushing); fewer host calls and an idle CPU's wakeup made cheaper (polling, `idle_poll_us`, helped 8 CPUs but hurt 4) before more than 4 hosted CPUs can help; WindowServer and Chrome on the GPU (ADR 0008) |
 | Not tried yet | `ssh` out of macOS, Screen Sharing; Safari on an internet page without the proxy while WSL's new connections are answered | P5 and the applications step |
 
 ## Performance
@@ -197,6 +197,146 @@ first: estimate / updates (looks)), with the hosted CPUs' mean busy share; laten
   whenever a transaction goes live, whatever its VBL enable state, so the transaction completes even if nothing else
   would ask; the pipe releases its framebuffer after the base's `free()`. The VRAM path booted and halted cleanly with
   them; the pipe's parts are built, not exercised (nothing presents through the pipe until WindowServer runs on Metal).
+
+### More hosted CPUs, and what an idle one costs Linux (T17, 2026-12-02)
+
+The same set on 4, 6 and 8 hosted CPUs (Linux CPUs 1-4, 1-6, 1-8), one job, then 30 s of Linux's own view of its CPUs
+once macOS is quiet (660 s after the modules load: `tools/perf/linux-cpu.sh`), and the loader's per-CPU lines every
+30 s (`beringia_xnu.ko stats_secs`: the share of the time each hosted CPU spent in `BERINGIA_CALL_IDLE`, and its host
+calls a second by kind). Rates are estimated / updates (changed looks), CPUs the hosted CPUs' busy share:
+
+| measurement | batch 5 / T5, 4 CPUs | 4 CPUs (`031008`) | 4 CPUs (`032827`) | 6 CPUs (`034032`) | 8 CPUs (`035251`) |
+|---|---|---|---|---|---|
+| drag | 16-21 updates, 87-98% | 23.0 / 18.1 (29.0), 97% | 23.6 / 18.4 (30.7), 98% | 20.0 / 15.4 (23.2), 78% | 19.1 / 15.7 (21.4), 68% |
+| scroll | 28-33 updates, 87-90% | 31.0 / 29.1 (46.6), 98% | 31.2 / 29.9 (46.3), 98% | **11.2 / 11.1** (18.9), 79% | **16.0 / 15.5** (20.3), 67% |
+| Page Down / Up | 49-52 / 63-79 ms | 53.6 / 73.8 ms | 50.2 / 72.3 ms | **95.3 / 109.7 ms** | **133.7 / 150.6 ms** |
+| File menu | 71-91 ms | 71.5 / 126.7 ms | 88.3 / 107.3 ms | 92.5 / 108.3 ms | 108.7 / 130.7 ms |
+| cursor | 15-19 ms | 17.7 / 28.9 ms | 16.1 / 21.6 ms | 18.8 / 53.8 ms | 17.5 / 24.9 ms |
+| host calls per CPU a second, during the set | - | 4,500-11,100 | 4,300-10,600 | 3,000-8,700 | 2,700-8,400 |
+| quiet: hosted CPUs busy in Linux | - | **4.4%** (the others 2.4%) | 42.5% (the others 52.5%) | **2.8%** | **2.8%** |
+| quiet: time in `BERINGIA_CALL_IDLE` | - | 93-96% | 91-92% | 95-97% | 96-97% |
+| iconservicesagent, mean CPU (T17: over 60-700 s, the last 2-3 minutes quiet; T5: 60-540 s) | 1.5 | 1.03 | 1.04 | 1.12 | 1.05 |
+| with `idle_poll_us=200`: drag; scroll; Page Down | - | - | 24.9 / 18.8; 31.3 / 28.2; 80.5 / 195.2 ms (`084517`) | 20.4 / 15.9; 15.4 / 14.8; 78.6 / 97.5 ms (`083307`) | 17.5 / 14.4; 31.0 / 29.5; 90.6 / 182.6 ms (`082046`) |
+| with `idle_poll_us=200`: quiet, hosted CPUs busy in Linux | - | - | 5.8% | 6.4% (the others 7.3%) | 3.4% |
+
+- **An idle hosted CPU already gives its Linux CPU back.** XNU's `machine_idle` makes `BERINGIA_CALL_IDLE` with its
+  next timer deadline, and `bh_idle` sleeps in Linux until that deadline, a kick from another CPU, a pending interrupt
+  or the stop (4 ms at most when XNU has no deadline). Once macOS was quiet the loader counted 91-98% of each hosted
+  CPU's time in that call, and Linux counted the hosted CPUs 2.8-4.4% busy (runs `031008`, `034032`, `035251`; the
+  second 4-CPU run's quiet sample, 42.5%, came while the rest of Linux was 52.5% busy with something else). The
+  hosted CPUs read 87-98% busy only while macOS itself was busy: iconservicesagent and BackgroundShortcutRunner for
+  the first 8-9 minutes after every boot, then the measured drags and scrolls.
+- **More CPUs made Chrome slower, not faster.** With 6 and 8 CPUs the hosted CPUs were 67-79% busy during the drags
+  and scrolls instead of 97-98%, but Chrome scrolled at 11-16 updates a second instead of 30-31 and answered Page Down
+  in 95-134 ms instead of 50. macOS's own background load was the same (iconservicesagent 1.0-1.1 CPUs on average).
+  The likeliest cause (inferred): with more CPUs idle at any moment, more of XNU's hand-offs between CPUs (a thread made
+  runnable on another CPU, a TLB shootdown) wake a CPU that sleeps in Linux, and each such wakeup goes through Linux's
+  scheduler and, in this VM, Hyper-V's wakeup of the halted virtual CPU. In the 8-CPU run 10% of the Linux interrupts
+  that reached a hosted CPU landed just after `machine_idle`'s host call returned, against 4% with 4 CPUs.
+  `beringia_host.ko idle_poll_us` (new, off by default) makes an idle CPU poll for a wakeup before it sleeps, with an
+  adaptive window as KVM's halt polling has. With a 200 us window (one run each: `082046` with 8 CPUs, `083307` with
+  6, `084517` with 4) the 8-CPU scroll came back to 31.0 updates a second (29.5) and its Page Down to 90.6 ms median
+  (182.6 at p90), 6 CPUs scrolled at 15.4 and answered in 78.6 ms, but 4 CPUs answered Page Down in 80.5 ms (195.2 at
+  p90) instead of 50, with drag and scroll as before (24.9 and 31.3 estimated). Quiet, the hosted CPUs read 3.4-6.4%
+  busy instead of 2.8-4.4%. None of it beats 4 CPUs without polling, and it hurt the default 4, so `idle_poll_us`
+  stays 0. (Inferred, not measured: a polling CPU may slow the XNU work on its hyperthread sibling, another hosted
+  CPU.)
+- **Host calls.** While macOS was busy each hosted CPU made 3,000-15,000 host calls a second, each a world switch out
+  and back: 2,000-5,300 timer programmings (`SET_TIMER`; fewer than 3% to the deadline already set), 700-2,600 IPIs
+  sent, 1,000-3,900 Linux interrupts forwarded (the ticks, the kicks of those IPIs, the timers) and, during the boot,
+  up to 4,000 block I/O and other calls. The world-switch self-test made about 60,000 host calls a second per CPU
+  (`tests/results/m1-selftest.log`), so at these rates the switches alone may take 5-25% of a busy CPU (inferred: the
+  cost of one switch in a running macOS is not measured). Quiet, a hosted CPU made 600-1,700 a second.
+- **For T18 (lock spinning, IPIs).** Where Linux's interrupts found the hosted CPUs in the kernel (every 100th forwarded
+  interrupt is logged with its address): `ml_set_interrupts_enabled` 52-54% (interrupts held while XNU had them off),
+  `machine_idle` 4-10%, then `hw_lck_ticket_contended` 1.0-1.4% and `lck_rw_grab` 0.7-0.9% (spinning on contended
+  ticket and read-write locks), `pmap_flush_tlbs` 0.7-0.8% (TLB shootdowns waiting for the other CPUs), rising slightly
+  with the CPU count. A ticket lock that spins while its holder's CPU is out of XNU (a host call, a Linux interrupt, a
+  yield) is what a paravirtual ticket lock fixes. The sample is biased toward where interrupts get in: it sees only
+  code that runs with interrupts on, so spinning with them off hides in the `ml_set_interrupts_enabled` share and the
+  1-1.4% is a floor. Assessment (not measured): at 4 CPUs a paravirtual ticket lock would likely buy a few percent;
+  the 3,000-15,000 host calls a second of a busy CPU and the cost of waking an idle one look like the larger targets,
+  and spin time measured directly (an XNU counter in `hw_lck_ticket_contended`) should come before T18.
+
+### Where a hosted CPU's time goes (T15, 2026-12-02)
+
+Measured with XNU timing every host call's round trip (hosted patch 0065, `beringia_hcstats=1`) and the loader timing
+its own handling of the same calls (`beringia_xnu.ko stats_timing=1`), both from the TSC, in quarter-octave histograms
+every 30 s (`tools/perf/hcstats.py RUN_DIR`), on the Chrome set with 4 hosted CPUs (runs `20261202-102327`, the timer
+as before, and `-103536`, the lazy timer):
+
+| kind (base run, whole run) | calls | XNU's round trip, mean / median | the loader's handling, mean / median | the rest: the world switch out and back |
+|---|---|---|---|---|
+| timer programming (`SET_TIMER`) | 7,957,101 | 27.1 / 18.8 us | 4.7 / 0.44 us | **22.4 us** |
+| forwarded Linux interrupt | 4,368,438 | 30.2 / 18.8 us | 7.2 / 0.73 us | **23.0 us** |
+| IPI sent | 3,395,105 | 25.6 / 18.8 us | 2.4 / 1.0 us | **23.2 us** |
+| idle (sleeps in Linux) | 1,109,537 | 0.97 ms / 94 us | - | - |
+| console line | 1,718 | 9.2 / 0.53 ms | - | - |
+
+(Medians are bucket floors: 18.8 us is the bucket from 65,536 to 81,920 TSC cycles, 18.8-23.4 us; the p99 of a timer
+call was 225 us, of a forwarded interrupt 300 us.)
+
+- **A world switch out and back costs about 20 us**, 20-50 times the host's handling of most calls. While macOS was
+  busy a hosted CPU made about 10,000 such calls a second (interval 10: 1.26 million timer, IPI and interrupt calls in
+  30 s on 4 CPUs), so the switches took about a quarter of its time. The likeliest cause (inferred, measured next):
+  each round trip reads and writes about 60 MSRs and DR7 (the switch's own 44 MSR accesses, and the state safety net's
+  snapshot before the entry and check after the exit, 2 x 9 more), and in a Hyper-V guest many of them (IA32_APIC_BASE,
+  MTRR_DEF_TYPE, MISC_ENABLE, DEBUGCTL, the PMU controls, DR7) exit to the hypervisor. The self-test's 60,000 host calls
+  a second per CPU (16.5 us a loop, `tests/results/m1-selftest.log`) agree.
+- **What the forwarded interrupts are** (busy intervals, all 4 CPUs, a second): 3,600-8,700 kicks (vector 0xfb, the
+  call-function IPI `bh_kick` sends a running CPU when XNU sends it an IPI), 1,300-2,900 timers (0xed, Hyper-V's
+  synthetic timer: Linux's own 250 Hz tick and the host timers that carry XNU's deadlines), 400-1,200 device
+  interrupts (below 0xe0). An XNU IPI to a running CPU thus costs two round trips, the sender's and the target's.
+- **Kernel paths from user space** (`tools/perf/hcbench.sh`, `tools/macos/hcbench.c`; macOS in the quiet phase, 600 s
+  after the boot, Linux on CPU 18 of the same VM):
+
+  | test | Linux (WSL2) | macOS, timer as before (`102327`) | macOS, lazy timer (`103536`) |
+  |---|---|---|---|
+  | getppid | 55 ns | 663 ns | 689 ns |
+  | pipe round trip (two processes) | 1.6 us | 127 us | 58 us |
+  | fork + wait | 88-102 us | 1.52 ms | 0.81 ms |
+  | posix_spawn of true(1) + wait | 236-247 us | 18.2 ms | 18.4 ms |
+  | mmap + munmap, 64 KiB | 1.2-1.3 us | 2.4 us | 2.4 us |
+  | page fault (first write) | 0.81-0.84 us | 2.6 us | 2.6 us |
+  | thread round trip (condition variables) | 2.5 us | 128 us | 41 us |
+
+  A system call costs 12 times Linux's: XNU boots with `-pmap_pcid_disable`, so its kernel entries and exits that
+  change CR3 flush the TLB (inferred, not measured apart). Anything that wakes another CPU (a pipe, a condition
+  variable) costs 25-80 times Linux's: an IPI to a running CPU is two world switches, and one to a sleeping CPU also a
+  Linux wakeup. posix_spawn's 18 ms is mostly the new process's own start (dyld, the shared cache, code signing);
+  not broken down. Reference numbers from a real Mac were not measured here.
+- **The lazy timer** (hosted patch 0066, now on by default; `beringia_lazytimer=0` turns it off): XNU leaves out a
+  timer programming when the host's armed timer fires at or before the new deadline (the host clears the armed
+  deadline when its timer fires, as the TSC-deadline MSR does). In the busy phase 40-49% of the timer calls were of
+  that kind (`later` in the loader's lines); over the whole run the timer calls fell from 7.96 to 3.12 million (-61%),
+  all host calls from 16.8 to 11.2 million, and in the microbenchmarks a pipe round trip took 58 us instead of 127, a
+  thread round trip 41 us instead of 128, fork 0.81 ms instead of 1.52 (and again in run `151816`: 3.58 million timer
+  calls, a pipe round trip 62 us, a thread round trip 44 us, fork 0.84 ms). The Chrome set did not settle it either way:
+  each run had one outlier (scroll 9.4 a second with the old timer, drag 8.3 with the lazy one) against otherwise
+  equal numbers (drag 23.3 and scroll 31.6, Page Down 122 and 48 ms).
+- **The state safety net's share of a switch** (`statecheck_every`, runs `20261202-151816` with the net on every
+  round trip and `-153032` on every 64th, both with the lazy timer): the round trip's median fell from the 18.8 us
+  bucket to the 16.4 us one, its mean from 27.7 to 22.3 us for timer calls, 31.2 to 25.7 for interrupts and 26.4 to
+  21.0 for IPIs: the net's snapshot and check (2 x 8 MSRs and DR7) cost about 5.5 us of each round trip. A pipe round
+  trip in macOS took 48 us instead of 62, a thread round trip 41 instead of 44. The remaining 17-18 us is the switch
+  itself. `statecheck_every` stays 1 by default: with a larger N a change the foreign kernel makes in the N - 1
+  unchecked round trips before a run ends is never put back (the self-test's `selftest_tamper` relies on the check
+  after every exit); runs that want the speed can set it (it is writable).
+- **The reductions, by expected gain** (a busy hosted CPU makes about 10,000 host calls a second at about 25 us
+  each, a quarter of its time):
+  1. **A cheaper world switch** (all kinds): the net on every Nth exit saves 5.5 us of 25 (above). The rest of the
+     17-18 us is about 44 MSR accesses, two CR3 loads (XNU runs without PCIDs, so each flushes the TLB),
+     XSAVE/XRSTOR and the FPU hand-over; `bh_world_capture_linux` alone re-reads 11 of Linux's MSRs on every round
+     trip although they do not change while the thread runs. Estimated: if half of what is left goes, about 8-10% of
+     a busy CPU. Not measured apart yet.
+  2. **The lazy timer** (done, on by default): 55-61% fewer timer calls, 1,700-3,300 fewer round trips a second on a
+     busy CPU, about 5-9% of it; the microbenchmarks that wake another CPU halved.
+  3. **IPIs without the host** (not done): an XNU IPI to a running CPU costs two round trips (the sender's IPI call
+     and the target's forwarded kick, vector 0xfb), 1,000-2,600 a second each on a busy CPU. XNU writing the target's
+     x2APIC ICR itself, with a vector it handles and acknowledges itself, would save both: about 5-12% of a busy CPU,
+     but it needs a vector Linux never uses on the hosted CPUs.
+  Linux's own 250 Hz tick (part of vector 0xed) costs about 0.6% of a busy CPU; without `nohz_full` in the WSL kernel
+  it stays.
 
 ## Known limitations and deliberate bring-up choices
 

@@ -42,6 +42,11 @@ int ldr_macho_load(const u8 *f, u64 n);
 int ldr_boot_build(const char *cmdline);
 /* hostcalls.c */
 long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2);
+/* cpustats.c: host calls by kind and idle time per hosted CPU, logged every stats_secs seconds */
+void ldr_stats_call(int cpu, unsigned long nr, unsigned long a1);
+void ldr_stats_idle(int cpu, u64 tsc_cycles);
+bool ldr_stats_timing(void);
+void ldr_stats_time(int cpu, unsigned long nr, u64 tsc_cycles);
 
 /* host address of a kernel-image VA (slid) or physical address; NULL when outside XNU's RAM */
 static inline void *ldr_kva(u64 va, u64 len)

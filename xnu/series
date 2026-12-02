@@ -66,3 +66,5 @@ hosted/0061-sync-the-shared-abi-header-remote-gpu-and-consol.patch
 hosted/0062-device-events-for-hosted-kexts-abi-5.patch
 hosted/0063-map-the-boot-framebuffer-write-back.patch
 hosted/0064-sync-the-shared-abi-header-beringiafs.patch
+hosted/0065-measure-host-call-round-trips-beringia-hcstats.patch
+hosted/0066-a-lazy-tsc-deadline-timer-on-by-default-beringia.patch

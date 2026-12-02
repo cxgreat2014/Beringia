@@ -30,6 +30,8 @@ struct bh_cpu {
 	int running;
 	int stop;
 	int kicked;
+	int polling;			/* in bh_idle's poll: a kick needs no interrupt (bh_kick) */
+	u64 poll_cycles;		/* bh_idle's adaptive poll window, TSC cycles (idle_poll_us) */
 	struct hrtimer timer;
 	void (*fire)(int cpu);
 	long result;
@@ -385,6 +387,7 @@ void bh_kick(int cpu)
 	struct task_struct *t;
 
 	WRITE_ONCE(c->kicked, 1);
+	smp_mb();			/* the kick before the look at polling; bh_idle_poll sets polling, then looks */
 	rcu_read_lock();		/* the stop clears the thread, then waits for RCU before it lets the task go */
 	t = READ_ONCE(c->thread);
 	/*
@@ -395,19 +398,67 @@ void bh_kick(int cpu)
 	 * others rely on that interrupt, which is still to come (the flag is cleared on the target, before it returns to
 	 * the foreign kernel and reads its pending word).
 	 */
-	if (t && !wake_up_process(t) && READ_ONCE(c->running) && c->linux_cpu != raw_smp_processor_id() &&
+	if (t && !wake_up_process(t) && !READ_ONCE(c->polling) && READ_ONCE(c->running) &&
+	    c->linux_cpu != raw_smp_processor_id() &&
 	    !atomic_xchg(&c->kick_inflight, 1) && smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
 		atomic_set(&c->kick_inflight, 0);
 	rcu_read_unlock();
 }
 EXPORT_SYMBOL(bh_kick);
 
+/*
+ * Polling before sleeping in bh_idle, as KVM's halt polling does. A hosted CPU that sleeps in Linux takes a scheduler
+ * wakeup to come back, and in a VM also the hypervisor's wakeup of its halted virtual CPU: tens to hundreds of
+ * microseconds. XNU hands work from CPU to CPU all the time (a thread made runnable on another CPU, a TLB shootdown),
+ * and with 6 and 8 hosted CPUs, more of them idle at any moment, Chrome scrolled at half the rate of 4 and answered
+ * Page Down in 95-134 ms instead of 50 (docs/current-issues.md, Performance). So an idle CPU first spins, for up to its
+ * window, watching for what would end its sleep, and for Linux wanting the CPU. The window grows (doubling, up to
+ * idle_poll_us) after a sleep that a wakeup ended within idle_poll_us, and halves after a longer one, so a CPU that
+ * stays idle soon polls hardly at all; its cost shows in Linux as busy time. 0: never poll, the default: with a 200 us
+ * window the 8-CPU scroll came back to 31 a second, but 4 CPUs, the default count, answered Page Down in 80 ms instead
+ * of 50 (one run each, T17).
+ */
+static unsigned int idle_poll_us;
+module_param(idle_poll_us, uint, 0644);
+MODULE_PARM_DESC(idle_poll_us, "longest poll for a wakeup before an idle foreign CPU sleeps, in microseconds (0: none)");
+#define BH_POLL_START_US	10	/* the window after a short sleep, from no window */
+
+static bool bh_idle_ready(struct bh_cpu *c, u64 now, bh_u64 tsc_deadline, const volatile unsigned int *wake)
+{
+	return READ_ONCE(c->kicked) || READ_ONCE(c->stop) || (wake && *wake) || (tsc_deadline && now >= tsc_deadline);
+}
+
+/* Interrupts and preemption on. Whether something ended the poll that should end the idle wait. */
+static bool bh_idle_poll(struct bh_cpu *c, bh_u64 tsc_deadline, const volatile unsigned int *wake)
+{
+	u64 end = rdtsc() + c->poll_cycles;
+	bool ready = false;
+
+	WRITE_ONCE(c->polling, 1);
+	smp_mb();			/* polling before the look at kicked; bh_kick sets kicked, then looks at polling */
+	for (;;) {
+		u64 now = rdtsc();
+
+		ready = bh_idle_ready(c, now, tsc_deadline, wake);
+		if (ready || now >= end || need_resched())
+			break;
+		cpu_relax();
+	}
+	WRITE_ONCE(c->polling, 0);
+	return ready;
+}
+
 void bh_idle(int cpu, bh_u64 tsc_deadline, const volatile unsigned int *wake)
 {
 	struct bh_cpu *c = &cpus[cpu];
+	u64 max = (u64)READ_ONCE(idle_poll_us) * tsc_khz / 1000, slept;
 
 	preempt_enable();
 	local_irq_enable();
+	c->poll_cycles = min(c->poll_cycles, max);
+	if (c->poll_cycles && bh_idle_poll(c, tsc_deadline, wake))
+		goto out;
+	slept = rdtsc();
 	for (;;) {
 		u64 now = rdtsc();
 		ktime_t t;
@@ -431,6 +482,16 @@ void bh_idle(int cpu, bh_u64 tsc_deadline, const volatile unsigned int *wake)
 			break;	/* deadline passed */
 		}
 	}
+	if (max) {
+		/* a wakeup soon after it slept: a poll that long would have caught it; a long sleep: poll less */
+		slept = rdtsc() - slept;
+		if (slept <= max)
+			c->poll_cycles = c->poll_cycles ? min(c->poll_cycles * 2, max) :
+				min(max, (u64)BH_POLL_START_US * tsc_khz / 1000);
+		else
+			c->poll_cycles /= 2;
+	}
+out:
 	__set_current_state(TASK_RUNNING);
 	WRITE_ONCE(c->kicked, 0);
 	local_irq_disable();

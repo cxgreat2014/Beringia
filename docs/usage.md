@@ -177,10 +177,11 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
 - `fetch-chrome.sh` needs 7-Zip 24.01 or later: the DMG's blocks are XZ (ULMO), and Ubuntu 24.04's 7zip is 23.01. It
   fetches the official 7-Zip 25.01 build (checked against a pinned SHA-256) when there is no new enough one. It checks
   the framework's `Versions/Current` symlink and the x86_64 slice.
-- `chrome-demo.sh` boots `system.cryptex.img` on 4 CPUs with the desktop boot arguments and the CPU Metal bundle. It
-  installs Chrome to `/Applications`, puts the test page in `/Users/Shared`, and opens Chrome after the login through
-  an Aqua LaunchAgent (`tools/macos/open-app.sh`, whose log and Chrome's own stderr are in `/var/tmp/`). It brings up
-  the network and leaves the run going (`--keep-running`).
+- `chrome-demo.sh` boots `system.cryptex.img` on 4 CPUs with the desktop boot arguments and the CPU Metal bundle
+  (`BERINGIA_NCPUS`: up to 8 for a whole-machine run, Linux CPUs 1-8; 6 and 8 were slower than 4 in T17,
+  [current-issues.md](current-issues.md#performance)). It installs Chrome to `/Applications`, puts the test page in
+  `/Users/Shared`, and opens Chrome after the login through an Aqua LaunchAgent (`tools/macos/open-app.sh`, whose log
+  and Chrome's own stderr are in `/var/tmp/`). It brings up the network and leaves the run going (`--keep-running`).
 - Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
   (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
   stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.
@@ -297,6 +298,23 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   copy (1.9 GB in about 10 s); `BERINGIA_ICON_CACHES=1` makes `chrome-demo.sh` do that. It does not help yet:
   iconservicesagent throws the installed store away and builds its own, and the tool's first version broke a run's
   login ([current-issues.md](current-issues.md#performance)).
+- What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0065) makes XNU time every host call's round
+  trip and print a line per kind every 30 s; `beringia_xnu.ko stats_timing=1` (writable: `echo 1 >
+  /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py
+  RUN_DIR [FIRST [LAST]]` puts the two side by side, and the difference is the world switch. Both off by default.
+  The lazy timer (hosted patch 0066, on by default; `beringia_lazytimer=0` turns it off) leaves out the timer
+  programming that the host's armed timer already covers. `beringia_host.ko statecheck_every=N` (writable) runs the
+  state safety net on every Nth host call only.
+- Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
+  pipe round trip, fork, posix_spawn, mmap, page faults, a thread round trip) on Linux, on a CPU that runs no hosted
+  CPU, or in macOS over the console channel, into the run's `perf/hcbench.txt`. For macOS, build it
+  (`tools/macos/build.sh hcbench`) and put it into the image at `/usr/local/bin/hcbench` (`copy-into.py`, an image
+  patch).
+- Linux's side of the CPUs: `tools/perf/linux-cpu.sh [SECONDS [LABEL]]` gives every Linux CPU's busy share over
+  SECONDS from `/proc/stat`, the hosted ones marked, into the run's `perf/linux-cpu.txt`, with the loader's last line
+  for each hosted CPU: every 30 s (`beringia_xnu.ko stats_secs`) the loader logs the share of the time each hosted CPU
+  gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle ...`, in
+  `trace.txt`). A hosted CPU's thread counts as busy in Linux for all the time it is in XNU, whatever XNU does there.
 - `tools/perf/macos-top.sh` samples `top` inside macOS during a run (a probe:
   `BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
   after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`

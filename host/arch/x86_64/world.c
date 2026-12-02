@@ -41,6 +41,19 @@ static unsigned int statecheck = 1;
 module_param(statecheck, uint, 0444);
 MODULE_PARM_DESC(statecheck, "compare (and restore) Linux's unswitched CPU state after every foreign-world exit");
 
+/*
+ * statecheck_every=N (writable, default 1): the snapshot and the check on every Nth round trip only. Reading these
+ * registers is not free in a VM: DR7 and MSRs such as IA32_APIC_BASE, MTRR_DEF_TYPE, MISC_ENABLE, DEBUGCTL and the
+ * PMU controls trap to the hypervisor, and the snapshot before an entry and the check after the exit read all of them
+ * on every host call (T15: with N = 64 a host call's round trip took about 5.5 us less, 22 instead of 27.7 on average).
+ * With N > 1 a change the foreign kernel makes is still found and put back, at most N - 1 exits later; in between,
+ * Linux runs with it, and one made in the last unchecked round trips of a run stays (selftest_tamper needs N = 1). A
+ * snapshot is taken only for an entry whose exit will be checked, so changing N during a run is safe. 0 counts as 1.
+ */
+static unsigned int statecheck_every = 1;
+module_param(statecheck_every, uint, 0644);
+MODULE_PARM_DESC(statecheck_every, "the state safety net on every Nth foreign-world exit only (default 1: every one)");
+
 enum {
 	HW_CR4, HW_CR8, HW_DR7, HW_PAT, HW_EFER, HW_APIC_BASE, HW_DEBUGCTL, HW_MTRR_DEF, HW_MISC_ENABLE,
 	HW_PERF_GLOBAL, HW_PERF_FIXED, HW_N
@@ -68,6 +81,8 @@ static unsigned int hw_present;		/* bit i: hw_regs[i] can be read on this machin
 static struct {
 	u64 v[HW_N];
 	unsigned int reported;
+	unsigned int count;	/* round trips since the last snapshot (statecheck_every) */
+	bool armed;		/* a snapshot was taken for this entry: check the exit */
 } hw_snap[BH_MAX_CPUS];
 static atomic_long_t hw_diffs;
 
@@ -263,8 +278,15 @@ void bh_world_capture_linux(struct bh_world *w)
 	w->l_cr0 = read_cr0();
 	w->l_sel = read_sel(0) | ((u64)read_sel(1) << 16) | ((u64)read_sel(2) << 32) | ((u64)read_sel(3) << 48);
 	w->l_ss = read_sel(4);
-	if (statecheck)
-		hw_read(hw_snap[w->index].v);
+	if (statecheck) {
+		unsigned int every = max(READ_ONCE(statecheck_every), 1U);
+
+		if (++hw_snap[w->index].count >= every) {
+			hw_snap[w->index].count = 0;
+			hw_read(hw_snap[w->index].v);
+			hw_snap[w->index].armed = true;
+		}
+	}
 }
 
 /* The initial foreign GDT (XNU's selector layout) and TSS of world w. */
@@ -387,6 +409,8 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	w->x_sel = 0;
 	w->x_tsc_aux = BHW_TSC_AUX_MAGIC | index;
 	hw_snap[index].reported = 0;
+	hw_snap[index].count = 0;
+	hw_snap[index].armed = false;
 
 	local_irq_disable();
 	preempt_disable();
@@ -419,8 +443,11 @@ long bh_world_dispatch(struct bh_world *w)
 
 	kernel_fpu_end();
 	/* before anything in Linux can run on a state the foreign kernel changed (interrupts are still off) */
-	if (statecheck && !hw_check(w))
-		return BH_ABORT_VALUE;
+	if (statecheck && hw_snap[w->index].armed) {
+		hw_snap[w->index].armed = false;
+		if (!hw_check(w))
+			return BH_ABORT_VALUE;
+	}
 	r = fn((int)w->index, w->nr, w->a1, w->a2);
 	local_irq_disable();
 	if (r == BH_ABORT_VALUE)

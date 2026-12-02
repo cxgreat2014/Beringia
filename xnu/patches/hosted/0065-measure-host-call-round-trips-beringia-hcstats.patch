@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Wed, 2 Dec 2026 09:08:15 +0900
+Subject: [PATCH] hosted: measure host-call round trips (beringia_hcstats)
+
+With boot-arg beringia_hcstats=1 (off by default) beringia_call takes
+the TSC before and after every host call and counts the cycles in a
+per-CPU histogram of the call's kind (timer, IPI, forwarded interrupt,
+idle, console, GPU kick, console channel, yield, other), in quarter
+octaves. Every 30 s a thread call prints one line per kind for the
+interval: calls, mean, median, p90 and p99 in nanoseconds. This is the
+world switch out and back plus the host's handling, as XNU sees it;
+the loader's hc_timing gives the handling alone.
+---
+ EXTERNAL_HEADERS/beringia_hosted.h |   2 +
+ bsd/kern/bsd_init.c                |   1 +
+ osfmk/x86_64/beringia.c            | 168 +++++++++++++++++++++++++++--
+ 3 files changed, 165 insertions(+), 6 deletions(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia_hosted.h b/EXTERNAL_HEADERS/beringia_hosted.h
+index cb437e6..d9b5ac3 100644
+--- a/EXTERNAL_HEADERS/beringia_hosted.h
++++ b/EXTERNAL_HEADERS/beringia_hosted.h
+@@ -71,6 +71,8 @@ void beringia_dump_threads(void);
+ /* The host asked for an orderly end of the run (BERINGIA_PENDING_STOP / _ESTOP): set up once from bsd_init, take
+  * the request in interrupt context, act on it from a thread call. */
+ void beringia_shutdown_init(void);
++/* Host-call round trips measured (boot-arg beringia_hcstats, off by default): set up from bsd_init. */
++void beringia_hcstats_init(void);
+ void beringia_shutdown_signal(unsigned int pending);
+ /* End the run from halt_all_cpus: reason 0 halt, 1 reboot. */
+ void beringia_halt(unsigned int reason) __attribute__((noreturn));
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index a84476c..8db1be1 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -513,6 +513,7 @@ bsd_init(void)
+ 	 * thread_call_initialize, which runs before bsd_init). */
+ 	if (beringia_hosted()) {
+ 		beringia_shutdown_init();
++		beringia_hcstats_init();
+ 	}
+ 
+ 	printf(copyright);
+diff --git a/osfmk/x86_64/beringia.c b/osfmk/x86_64/beringia.c
+index 702236f..2755c19 100644
+--- a/osfmk/x86_64/beringia.c
++++ b/osfmk/x86_64/beringia.c
+@@ -41,6 +41,9 @@
+ #include <i386/machine_routines.h>
+ #include <kern/thread_call.h>
+ #include <sys/reboot.h>
++#include <pexpert/pexpert.h>
++#include <i386/proc_reg.h>
++#include <i386/tsc.h>
+ /* BSD-private, declared here as osfmk/kern/task.c and bsd_kern.c do: bsd/sys/proc_internal.h cannot be included
+  * from osfmk, its sys/types.h conflicts with the kernel's. */
+ extern void *XNU_PTRAUTH_SIGNED_PTR("initproc") initproc;
+@@ -54,15 +57,67 @@ struct beringia_shared beringia_shared __attribute__((aligned(4096)));
+ 
+ static unsigned int beringia_console_pos[BERINGIA_MAX_CPUS];
+ 
+-long
+-beringia_call(unsigned long nr, unsigned long a1, unsigned long a2)
++/*
++ * BERINGIA: host-call round trips as this kernel sees them (boot-arg beringia_hcstats=1; off by default). Each call's
++ * TSC cycles from before the call into the host to after its return go into a per-CPU histogram of its kind, in
++ * quarter octaves (each bucket is 19% wider than the one before), and every 30 s a thread call prints one line per
++ * kind for the interval: calls, mean, median, p90 and p99 in nanoseconds. The round trip is the world switch out and
++ * back plus the host's handling; beringia_xnu.ko's hc_timing gives the handling alone, so the difference is the
++ * switch (tools/perf/hcstats.py puts the two side by side). The counters are per CPU and unlocked; the report reads
++ * and clears them while other CPUs count, so an interval can gain or lose a call.
++ */
++#define BERINGIA_HCS_CPUS       16
++#define BERINGIA_HCS_BUCKETS    100     /* 4 per octave: up to 2^25 cycles, about 10 ms; longer calls share the last */
++enum { HCS_TIMER, HCS_IPI, HCS_IRQ, HCS_IDLE, HCS_CONSOLE, HCS_GPU, HCS_CHAN, HCS_YIELD, HCS_OTHER, HCS_KINDS };
++static const char *const beringia_hcs_names[HCS_KINDS] = {
++	"timer", "ipi", "irq", "idle", "console", "gpu_kick", "chan", "yield", "other",
++};
++static uint32_t beringia_hcs_hist[BERINGIA_HCS_CPUS][HCS_KINDS][BERINGIA_HCS_BUCKETS];
++static uint64_t beringia_hcs_sum[BERINGIA_HCS_CPUS][HCS_KINDS];
++static int beringia_hcs_on;
++static thread_call_t beringia_hcs_call;
++static unsigned int beringia_hcs_interval;
++
++static unsigned int
++beringia_hcs_kind(unsigned long nr)
+ {
+-	long r;
++	switch (nr) {
++	case BERINGIA_CALL_SET_TIMER: return HCS_TIMER;
++	case BERINGIA_CALL_IPI: return HCS_IPI;
++	case BERINGIA_CALL_FORWARD_IRQ: return HCS_IRQ;
++	case BERINGIA_CALL_IDLE: return HCS_IDLE;
++	case BERINGIA_CALL_CONSOLE: return HCS_CONSOLE;
++	case BERINGIA_CALL_GPU_KICK: return HCS_GPU;
++	case BERINGIA_CALL_CHAN_WRITE: case BERINGIA_CALL_CHAN_READ: return HCS_CHAN;
++	case BERINGIA_CALL_YIELD: return HCS_YIELD;
++	default: return HCS_OTHER;
++	}
++}
+ 
+-	/* let the loader see which header this kernel was built with before it uses beringia_shared fields */
+-	if (beringia_shared.kernel_abi != BERINGIA_ABI_VERSION) {
+-		beringia_shared.kernel_abi = BERINGIA_ABI_VERSION;
++static unsigned int
++beringia_hcs_bucket(uint64_t c)
++{
++	unsigned int e, b;
++
++	if (c < 8) {
++		return (unsigned int)c;         /* below 8 cycles: exact (never happens for a real round trip) */
+ 	}
++	e = 63 - __builtin_clzll(c);            /* 2^e <= c < 2^(e+1), e >= 3 */
++	b = 4 * e + (unsigned int)((c >> (e - 2)) & 3);
++	return b < BERINGIA_HCS_BUCKETS ? b : BERINGIA_HCS_BUCKETS - 1;
++}
++
++/* The smallest cycle count in bucket b. */
++static uint64_t
++beringia_hcs_floor(unsigned int b)
++{
++	return b < 8 ? b : (uint64_t)(4 + (b & 3)) << (b / 4 - 2);
++}
++
++static inline long
++beringia_call_raw(unsigned long nr, unsigned long a1, unsigned long a2)
++{
++	long r;
+ 
+ 	/* SysV call: the host preserves rbx, rbp, r12-r15, the FPU state and the interrupt flag */
+ 	__asm__ volatile ("call *%[hook]"
+@@ -72,6 +127,107 @@ beringia_call(unsigned long nr, unsigned long a1, unsigned long a2)
+ 	return r;
+ }
+ 
++long
++beringia_call(unsigned long nr, unsigned long a1, unsigned long a2)
++{
++	uint64_t t0, dt;
++	unsigned int cpu, k;
++	long r;
++
++	/* let the loader see which header this kernel was built with before it uses beringia_shared fields */
++	if (beringia_shared.kernel_abi != BERINGIA_ABI_VERSION) {
++		beringia_shared.kernel_abi = BERINGIA_ABI_VERSION;
++	}
++	if (!beringia_hcs_on) {
++		return beringia_call_raw(nr, a1, a2);
++	}
++	t0 = rdtsc64();
++	r = beringia_call_raw(nr, a1, a2);
++	dt = rdtsc64() - t0;
++	cpu = beringia_cpu();
++	if (cpu < BERINGIA_HCS_CPUS) {
++		k = beringia_hcs_kind(nr);
++		beringia_hcs_hist[cpu][k][beringia_hcs_bucket(dt)]++;
++		beringia_hcs_sum[cpu][k] += dt;
++	}
++	return r;
++}
++
++static uint64_t
++beringia_hcs_ns(uint64_t cycles)
++{
++	return tscFreq ? cycles * 1000 / (tscFreq / 1000000) : 0;
++}
++
++/* Every 30 s: one line per kind that was called, for the interval, then the counters start again. */
++static void
++beringia_hcs_report(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	static uint32_t hist[BERINGIA_HCS_BUCKETS];
++	unsigned int k, cpu, b, ix = ++beringia_hcs_interval;
++	uint64_t deadline;
++
++	for (k = 0; k < HCS_KINDS; k++) {
++		uint64_t n = 0, sum = 0, seen = 0, p50 = 0, p90 = 0, p99 = 0;
++
++		bzero(hist, sizeof(hist));
++		for (cpu = 0; cpu < BERINGIA_HCS_CPUS; cpu++) {
++			for (b = 0; b < BERINGIA_HCS_BUCKETS; b++) {
++				uint32_t c = beringia_hcs_hist[cpu][k][b];
++
++				if (c) {
++					hist[b] += c;
++					beringia_hcs_hist[cpu][k][b] = 0;
++				}
++			}
++			sum += beringia_hcs_sum[cpu][k];
++			beringia_hcs_sum[cpu][k] = 0;
++		}
++		for (b = 0; b < BERINGIA_HCS_BUCKETS; b++) {
++			n += hist[b];
++		}
++		if (!n) {
++			continue;
++		}
++		for (b = 0; b < BERINGIA_HCS_BUCKETS; b++) {
++			seen += hist[b];
++			if (!p50 && seen * 2 >= n) {
++				p50 = beringia_hcs_floor(b);
++			}
++			if (!p90 && seen * 10 >= n * 9) {
++				p90 = beringia_hcs_floor(b);
++			}
++			if (!p99 && seen * 100 >= n * 99) {
++				p99 = beringia_hcs_floor(b);
++			}
++		}
++		printf("BERINGIA hc %u %s: %llu calls, mean %llu ns, p50 %llu, p90 %llu, p99 %llu (bucket floors)\n", ix,
++		    beringia_hcs_names[k], n, beringia_hcs_ns(sum / n), beringia_hcs_ns(p50), beringia_hcs_ns(p90),
++		    beringia_hcs_ns(p99));
++	}
++	clock_interval_to_deadline(30, NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(beringia_hcs_call, deadline);
++}
++
++void
++beringia_hcstats_init(void)
++{
++	int v = 0;
++
++	if (!PE_parse_boot_argn("beringia_hcstats", &v, sizeof(v)) || !v) {
++		return;
++	}
++	beringia_hcs_call = thread_call_allocate(&beringia_hcs_report, NULL);
++	if (beringia_hcs_call) {
++		uint64_t deadline;
++
++		beringia_hcs_on = 1;
++		clock_interval_to_deadline(30, NSEC_PER_SEC, &deadline);
++		thread_call_enter_delayed(beringia_hcs_call, deadline);
++		printf("BERINGIA: host-call round trips measured, a report every 30 s\n");
++	}
++}
++
+ static void
+ beringia_console_flush(unsigned int cpu)
+ {

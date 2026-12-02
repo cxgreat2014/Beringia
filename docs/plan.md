@@ -91,7 +91,16 @@ for effort:
    `tools/disk/icon-caches.sh` harvests them and installs them into a run's copy, but iconservicesagent throws them
    away and renders everything again (1.5 CPUs for the first 7-8 minutes, then BackgroundShortcutRunner about one CPU
    for 1-2 more); next the LaunchServices database with them, or one copy of the golden image booted once and used as
-   the image every run copies; (c) WindowServer and Chrome on the GPU (step 2). Numbers:
+   the image every run copies; (c) WindowServer and Chrome on the GPU (step 2). More CPUs (T17): 6 and 8 hosted
+   CPUs made Chrome slower than 4 (scroll 11-16 a second against 31, Page Down 95-134 ms against 50), with the CPUs
+   less busy, so the default stays 4; an idle hosted CPU already sleeps in Linux (its Linux CPU 2.8-4.4% busy once
+   macOS is quiet). Polling before an idle CPU sleeps (`idle_poll_us`, off by default) brought the 8-CPU scroll back to
+   31 a second but made the default 4 slower to answer Page Down. Where the time goes (T15): a host call's round trip
+   costs about 25 us, 20 of them the world switch, and a busy CPU makes about 10,000 a second; the lazy timer (on by
+   default) cut the timer calls by 55-61% and halved a pipe or thread round trip in macOS, and the state safety net
+   costs 5.5 us of each switch (`statecheck_every`). Next: a cheaper switch, IPIs without the host, fewer host
+   calls (2,700-15,000 a second per busy CPU, mostly timer programming, IPIs and the interrupts they bring) and a
+   paravirtual ticket lock (T18). Numbers:
    [current-issues.md](current-issues.md#a-write-back-framebuffer-icon-caches-and-the-vbl-grid-2026-12-01-evening).
 4. ~~The scroll wheel in `BeringiaInput`, the viewer and `inject.py`~~ (done: scroll records, `inject.py scroll`,
    `tests/e2e` `chrome-scrolls`; the native viewer forwards Wayland's wheel but has not met a real wheel yet, and
