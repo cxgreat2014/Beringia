@@ -25,6 +25,9 @@
 # BERINGIA_ICON_CACHES=1   experimental, off by default: install the icon caches harvested from an earlier run
 #                          (tools/disk/icon-caches.sh). iconservicesagent throws them away and builds its own, and a
 #                          first version of the tool broke a run's login (docs/current-issues.md, Performance)
+# BERINGIA_FS_DRIVES       Windows folders as macOS volumes through BeringiaFS (ADR 0010): NAME=PATH entries separated
+#                          by ";" (tools/fs/beringia-fs.sh), each mounted at /Volumes/NAME at boot (tools/disk/fs-mount.py);
+#                          the server starts with the network. Unset: no drives.
 # BERINGIA_SSH_KEY         a private key whose .pub goes into the account's authorized_keys (tools/disk/remote-login.py;
 #                          Remote Login is on either way); then: ssh -i KEY beringia@ADDRESS, the address from
 #                          /run/beringia/dnsmasq.leases (instance 1: /run/beringia1/). Keep the key outside the
@@ -53,6 +56,7 @@ app=$BERINGIA_WORK/apps/Google\ Chrome.app
 bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
 cgprobe=$BERINGIA_BUILD/tools/macos/cgprobe
 chand=${BERINGIA_CHAND:-$BERINGIA_BUILD/tools/beringia/beringia-chand}
+fsmount=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}/beringia-mount
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
 [ -d "$bundle" ] || die "no $bundle (gpu/cpu-metal/scripts/build-bundle.sh)"
 [ -x "$cgprobe" ] || die "no $cgprobe (tools/macos/build.sh)"
@@ -94,6 +98,15 @@ if [ -x "$chand" ]; then
 else
 	log "no $chand (tools/beringia/build.sh): no console channel daemon in this run"
 fi
+fs_do=()
+if [ -n "${BERINGIA_FS_DRIVES:-}" ]; then
+	[ -x "$fsmount" ] || die "no $fsmount (tools/fs/build.sh)"
+	names=()
+	IFS=';' read -r -a entries <<< "$BERINGIA_FS_DRIVES"
+	for e in "${entries[@]}"; do [ -z "$e" ] || names+=("$(q "${e%%=*}")"); done
+	patch+=" && python3 -I tools/disk/fs-mount.py $(q "$fsmount") ${names[*]} \"\$MNT\""
+	fs_do=(--do "3:tools/fs/beringia-fs.sh up")
+fi
 [ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
 [ "${BERINGIA_ICON_CACHES:-0}" = 0 ] || patch+=" && tools/disk/icon-caches.sh install \"\$MNT\""
 patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
@@ -123,8 +136,8 @@ patch+=" && python3 -I tools/disk/remote-login.py${BERINGIA_SSH_KEY:+ --key $(q 
 
 log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
 "$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots "${BERINGIA_CHROME_SHOTS:-120,240,360,480}" \
-	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running \
-	"$@"
+	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" "${fs_do[@]}" --image-patch "$patch" \
+	--keep-running "$@"
 e=${BERINGIA_INSTANCE:+BERINGIA_INSTANCE=$bi }
 log "running. Watch and use it on WSLg (as root):"
 echo "  env ${e}DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py"

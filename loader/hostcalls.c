@@ -232,6 +232,38 @@ static long ldr_gpu_open(unsigned long a1)
 	return ret;
 }
 
+/* BERINGIA_CALL_FS_OPEN / _KICK / _CLOSE: BeringiaFS's ring (ADR 0010), which must lie in one of XNU's RAM ranges */
+static_assert(sizeof(struct beringia_gpu_ring_hdr) == sizeof(struct bh_ring_hdr), "ring header layout");
+static_assert(offsetof(struct beringia_gpu_ring_hdr, rx_tail) == offsetof(struct bh_ring_hdr, rx_tail),
+	      "ring header layout");
+static_assert(offsetof(struct beringia_gpu_ring_hdr, host_sleeping) == offsetof(struct bh_ring_hdr, host_sleeping),
+	      "ring header layout");
+
+static long ldr_fs(unsigned long nr, unsigned long a1)
+{
+	struct beringia_fs_open *o;
+	unsigned int id = 0;
+	void *ring;
+	long r;
+
+	if (nr == BERINGIA_CALL_FS_KICK)
+		return bh_fs_kick(a1);
+	if (nr == BERINGIA_CALL_FS_CLOSE)
+		return bh_fs_close(a1);
+	o = bh_phys(a1, sizeof(*o));
+	if (!o)
+		return -EFAULT;
+	if ((o->ring_pa & 4095) || o->ring_size < 4096 + 2 * (64u << 10) || o->ring_size > 4096 + 2 * (4u << 20))
+		r = -EINVAL;
+	else if (!(ring = bh_phys(o->ring_pa, o->ring_size)))
+		r = -EFAULT;
+	else
+		r = bh_fs_open(ring, o->ring_size, &id);
+	o->id = id;
+	o->status = (int)r;
+	return r;
+}
+
 static long ldr_block_rw(unsigned long a1)
 {
 	struct beringia_block_req *shared = bh_phys(a1, sizeof(*shared));
@@ -464,6 +496,10 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	case BERINGIA_CALL_CHAN_WRITE:
 	case BERINGIA_CALL_CHAN_READ:
 		return ldr_chan(nr, a1, a2);
+	case BERINGIA_CALL_FS_OPEN:
+	case BERINGIA_CALL_FS_KICK:
+	case BERINGIA_CALL_FS_CLOSE:
+		return ldr_fs(nr, a1);
 	case BH_HC_TRAP:
 		bh_logf("xnu: exception %lu at %#lx before XNU had its own IDT", a1, a2);
 		return BH_ABORT;

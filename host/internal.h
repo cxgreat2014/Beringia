@@ -48,6 +48,10 @@ void bh_gpu_exit(void);
 /* event.c: the device events raised, and those dropped before the loader attached them (gpu.c's stats) */
 void bh_device_event_counts(unsigned long *raised, unsigned long *dropped);
 
+/* fs.c: /dev/beringia-fs, BeringiaFS's server end */
+int bh_fs_init(void);
+void bh_fs_exit(void);
+
 /* selftest.c */
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin);
 

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 0010 — Windows drives in macOS as `/Volumes/C`, `/Volumes/D`: a file system kext served from Linux over a ring
 
-Status: proposed (2026-12-01). Nothing of it is implemented. The facts below marked as checked were checked on this
-machine on that date; the rest is the proposal.
+Status: accepted (2026-12-02), being implemented. Proposed 2026-12-01; the facts below marked as checked were checked
+on this machine that day.
 
 ## Context
 
@@ -174,6 +174,27 @@ idle, per round trip), which the ring's doorbells avoid. Metadata, a round trip 
    close-to-open revalidation.
 3. mmap (pagein/pageout), the AppleDouble behaviour with Finder, locks, then the measured optimizations (call 47,
    batching, read-ahead).
+
+### As implemented (2026-12-02)
+
+Three details changed while building it; the rest is as above.
+
+- **The server does not map the ring.** It reads requests from `/dev/beringia-fs` and writes replies to it, and
+  `host/fs.c` copies between the ring and the server's buffers under its lock. The server never has a view of XNU's
+  memory, and nothing touches a ring once the guest closed it, at the cost of one more copy (measured in
+  `tools/fs/README.md`).
+- **Nodes are paths, not descriptors.** On drvfs an `O_PATH` descriptor follows the name it was opened by: after a
+  rename it fails with `ENOENT` (checked 2026-12-02). So a node is a path from the drive's root, renames move the
+  table's paths, and every operation opens what it needs from the root's descriptor with
+  `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV)`. One node per NTFS file
+  id, so other cases of a name are the same node.
+- **Data goes straight to the server.** `read` and `write` are requests of up to 256 KiB, with no copy kept in macOS;
+  only `mmap` goes through the UBC (pagein, pageout). Dirty mapped pages are pushed before a direct read or write,
+  and a write drops the pages it covers, so both views agree. The cluster layer can come later if numbers ask for it.
+
+Measured (runs `20261202-042207` and `20261202-081547`, one copy each way of a 64 MiB file from inside macOS, a scratch
+folder on the Windows Desktop): 84.9 and 91.5 MB/s into macOS, 44.0 and 48.3 MB/s out of it, against Samba's 35-38 MB/s
+on this machine (run `20261201-233146`). The metadata targets above are not measured yet.
 
 ## Alternatives
 

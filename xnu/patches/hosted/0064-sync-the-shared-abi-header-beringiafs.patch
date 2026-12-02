@@ -1,0 +1,368 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Wed, 2 Dec 2026 14:08:59 +0900
+Subject: [PATCH] hosted: sync the shared abi header (BeringiaFS)
+
+ADR 0010's file system added host calls 44-46 (FS_OPEN, FS_KICK,
+FS_CLOSE) and struct beringia_fs_open to xnu/include/beringia/abi.h, and
+the FUSE subset it speaks in beringia/bfs.h. Only the BeringiaFS kext uses
+them, so the kernel is unchanged and the ABI version stays 5;
+scripts/xnu/export.sh refuses to export while the tree's copies differ.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ EXTERNAL_HEADERS/beringia/abi.h |  29 +++-
+ EXTERNAL_HEADERS/beringia/bfs.h | 299 ++++++++++++++++++++++++++++++++
+ 2 files changed, 327 insertions(+), 1 deletion(-)
+ create mode 100644 EXTERNAL_HEADERS/beringia/bfs.h
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index 026709d..ace7c6f 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -62,7 +62,10 @@ enum beringia_call {
+ 	BERINGIA_CALL_CHAN_WRITE    = 42,   /* a1 = PA, a2 = length (<= 4096, one page): console channel bytes to Linux */
+ 	BERINGIA_CALL_CHAN_READ     = 43,   /* a1 = PA, a2 = size (<= 4096, one page): bytes from Linux; 0: none */
+ 	                                    /* (the channel's resets: below the enum) */
+-	/* 44-47: reserved for the host-call file system (ADR 0010, proposed) */
++	BERINGIA_CALL_FS_OPEN       = 44,   /* a1 = PA of struct beringia_fs_open: BeringiaFS's ring (ADR 0010) */
++	BERINGIA_CALL_FS_KICK       = 45,   /* a1 = id: the guest produced requests or consumed replies */
++	BERINGIA_CALL_FS_CLOSE      = 46,   /* a1 = id: the host forgets the ring; never blocks */
++	/* 47: reserved for the file system (a copy straight into the request's pages) */
+ };
+ 
+ /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
+@@ -252,4 +255,28 @@ struct beringia_gpu_ring_hdr {
+ 	volatile unsigned int host_sleeping __attribute__((aligned(64)));
+ };
+ 
++/* BERINGIA_CALL_FS_OPEN: BeringiaFS's ring (ADR 0010; kexts/BeringiaFS, host/fs.c, tools/fs/beringia-fsd). The ring
++ * has the layout of the GPU's (struct beringia_gpu_ring_hdr, then the guest-to-host bytes at 4096 and the host-to-guest
++ * bytes at 4096 + data_size) with BERINGIA_FS_RING_MAGIC; it carries FUSE messages (beringia/bfs.h): requests guest to
++ * host, replies host to guest. It is page aligned and physically contiguous in XNU's RAM (the loader checks); the host
++ * copies through it, under its lock, and never maps it for Linux user space. One ring at a time.
++ * state, written by the host: BERINGIA_FS_SERVED while Linux's server holds /dev/beringia-fs, else
++ * BERINGIA_FS_NO_SERVER. When the server goes, the host forgets the ring: the kext fails what was in flight and opens a
++ * new ring, which a new server finds empty. The doorbells are the GPU ring's: the guest kicks (BERINGIA_CALL_FS_KICK)
++ * when host_sleeping is set; the host's wakeup is device event bit 2 (ABI 5), and until then the kext polls rx_head
++ * while it has requests in flight. */
++struct beringia_fs_open {
++	unsigned long long ring_pa;
++	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */
++	unsigned int flags;                 /* 0 */
++	unsigned int id;                    /* out */
++	int status;                         /* out: 0 or -errno, as the call's result */
++	unsigned long long reserved[2];
++};
++
++#define BERINGIA_FS_RING_MAGIC      0x4e524642u     /* "BFRN" */
++#define BERINGIA_FS_RING_VERSION    1
++#define BERINGIA_FS_SERVED          1
++#define BERINGIA_FS_NO_SERVER       4
++
+ #endif /* BERINGIA_ABI_H */
+diff --git a/EXTERNAL_HEADERS/beringia/bfs.h b/EXTERNAL_HEADERS/beringia/bfs.h
+new file mode 100644
+index 0000000..ff35925
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/bfs.h
+@@ -0,0 +1,299 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * BeringiaFS's messages (docs/adr/0010-host-filesystem.md): FUSE's wire format, protocol 7.31, for the operations
++ * BeringiaFS uses, plus one Beringia operation (BFS_ATTACH). Shared by the kext (kexts/BeringiaFS) and the Linux
++ * server (tools/fs/beringia-fsd.c); includes nothing. The layouts are FUSE's (written out here, not copied), so a
++ * FUSE server could serve them.
++ *
++ * The stream. Requests go guest to host, replies host to guest, each a header and its arguments, back to back and
++ * 8-byte aligned (BFS_ALIGN), in the ring of xnu/include/beringia/abi.h (BERINGIA_CALL_FS_OPEN). A request's
++ * bfs_in_header.len and a reply's bfs_out_header.len count the whole message, header included, before alignment.
++ * Replies come in any order; unique matches them to requests. FORGET and BATCH_FORGET have no reply.
++ *
++ * Node ids. The server chooses them. BFS_ATTACH returns a drive's root; every other id comes from LOOKUP, CREATE,
++ * MKDIR, SYMLINK, LINK or READDIRPLUS, each of which adds one to the node's lookup count, and FORGET takes them back.
++ * A node id is never reused while the stream lasts. Errors are negated Linux errno values (the kext translates them).
++ */
++#ifndef BERINGIA_BFS_H
++#define BERINGIA_BFS_H
++
++#define BFS_MAJOR               7
++#define BFS_MINOR               31
++#define BFS_ALIGN(n)            (((n) + 7u) & ~7u)
++#define BFS_MAX_IO              (256u * 1024)    /* the most one READ or WRITE carries */
++#define BFS_NAME_MAX            255
++#define BFS_DRIVE_MAX           32
++
++enum bfs_opcode {
++	BFS_LOOKUP = 1,
++	BFS_FORGET = 2,
++	BFS_GETATTR = 3,
++	BFS_SETATTR = 4,
++	BFS_READLINK = 5,
++	BFS_SYMLINK = 6,
++	BFS_MKDIR = 9,
++	BFS_UNLINK = 10,
++	BFS_RMDIR = 11,
++	BFS_RENAME = 12,
++	BFS_LINK = 13,
++	BFS_OPEN = 14,
++	BFS_READ = 15,
++	BFS_WRITE = 16,
++	BFS_STATFS = 17,
++	BFS_RELEASE = 18,
++	BFS_FSYNC = 20,
++	BFS_FLUSH = 25,
++	BFS_INIT = 26,
++	BFS_OPENDIR = 27,
++	BFS_READDIR = 28,
++	BFS_RELEASEDIR = 29,
++	BFS_CREATE = 35,
++	BFS_BATCH_FORGET = 42,
++	BFS_READDIRPLUS = 44,
++	BFS_RENAME2 = 45,
++	/* Beringia's own */
++	BFS_ATTACH = 4096,      /* name of a drive (NUL-terminated) -> struct bfs_attach_out */
++};
++
++struct bfs_attr {
++	unsigned long long ino;
++	unsigned long long size;
++	unsigned long long blocks;
++	unsigned long long atime;
++	unsigned long long mtime;
++	unsigned long long ctime;
++	unsigned int atimensec;
++	unsigned int mtimensec;
++	unsigned int ctimensec;
++	unsigned int mode;              /* Linux's S_IF* and permission bits (the same values as macOS's) */
++	unsigned int nlink;
++	unsigned int uid;
++	unsigned int gid;
++	unsigned int rdev;
++	unsigned int blksize;
++	unsigned int flags;
++};
++
++struct bfs_in_header {
++	unsigned int len;
++	unsigned int opcode;
++	unsigned long long unique;
++	unsigned long long nodeid;
++	unsigned int uid;
++	unsigned int gid;
++	unsigned int pid;
++	unsigned short total_extlen;
++	unsigned short padding;
++};
++
++struct bfs_out_header {
++	unsigned int len;
++	int error;                      /* 0 or a negated Linux errno */
++	unsigned long long unique;
++};
++
++struct bfs_entry_out {
++	unsigned long long nodeid;
++	unsigned long long generation;
++	unsigned long long entry_valid; /* seconds the name may be cached */
++	unsigned long long attr_valid;  /* seconds the attributes may be cached */
++	unsigned int entry_valid_nsec;
++	unsigned int attr_valid_nsec;
++	struct bfs_attr attr;
++};
++
++struct bfs_attr_out {
++	unsigned long long attr_valid;
++	unsigned int attr_valid_nsec;
++	unsigned int dummy;
++	struct bfs_attr attr;
++};
++
++struct bfs_getattr_in {
++	unsigned int getattr_flags;
++	unsigned int dummy;
++	unsigned long long fh;
++};
++
++#define BFS_FATTR_MODE          (1u << 0)
++#define BFS_FATTR_UID           (1u << 1)
++#define BFS_FATTR_GID           (1u << 2)
++#define BFS_FATTR_SIZE          (1u << 3)
++#define BFS_FATTR_ATIME         (1u << 4)
++#define BFS_FATTR_MTIME         (1u << 5)
++#define BFS_FATTR_FH            (1u << 6)
++#define BFS_FATTR_ATIME_NOW     (1u << 7)
++#define BFS_FATTR_MTIME_NOW     (1u << 8)
++
++struct bfs_setattr_in {
++	unsigned int valid;             /* BFS_FATTR_* */
++	unsigned int padding;
++	unsigned long long fh;
++	unsigned long long size;
++	unsigned long long lock_owner;
++	unsigned long long atime;
++	unsigned long long mtime;
++	unsigned long long ctime;
++	unsigned int atimensec;
++	unsigned int mtimensec;
++	unsigned int ctimensec;
++	unsigned int mode;
++	unsigned int unused4;
++	unsigned int uid;
++	unsigned int gid;
++	unsigned int unused5;
++};
++
++/* OPEN, OPENDIR: flags are Linux's O_* access mode and O_APPEND, O_TRUNC */
++struct bfs_open_in {
++	unsigned int flags;
++	unsigned int open_flags;
++};
++
++struct bfs_open_out {
++	unsigned long long fh;
++	unsigned int open_flags;
++	unsigned int padding;
++};
++
++struct bfs_release_in {
++	unsigned long long fh;
++	unsigned int flags;
++	unsigned int release_flags;
++	unsigned long long lock_owner;
++};
++
++/* READ, READDIR, READDIRPLUS (offset: the index of the next entry; 0 is the start), WRITE */
++struct bfs_read_in {
++	unsigned long long fh;
++	unsigned long long offset;
++	unsigned int size;
++	unsigned int read_flags;
++	unsigned long long lock_owner;
++	unsigned int flags;
++	unsigned int padding;
++};
++
++struct bfs_write_in {
++	unsigned long long fh;
++	unsigned long long offset;
++	unsigned int size;
++	unsigned int write_flags;
++	unsigned long long lock_owner;
++	unsigned int flags;
++	unsigned int padding;
++};
++
++struct bfs_write_out {
++	unsigned int size;
++	unsigned int padding;
++};
++
++struct bfs_mkdir_in {
++	unsigned int mode;
++	unsigned int umask;
++};
++
++struct bfs_create_in {
++	unsigned int flags;             /* Linux O_* (O_CREAT implied; O_EXCL honoured) */
++	unsigned int mode;
++	unsigned int umask;
++	unsigned int open_flags;
++};
++
++/* RENAME2 flags are Linux's renameat2 flags */
++#define BFS_RENAME_NOREPLACE    (1u << 0)
++#define BFS_RENAME_EXCHANGE     (1u << 1)
++
++struct bfs_rename2_in {
++	unsigned long long newdir;
++	unsigned int flags;
++	unsigned int padding;
++};
++
++struct bfs_link_in {
++	unsigned long long oldnodeid;
++};
++
++struct bfs_fsync_in {
++	unsigned long long fh;
++	unsigned int fsync_flags;
++	unsigned int padding;
++};
++
++struct bfs_forget_in {
++	unsigned long long nlookup;
++};
++
++struct bfs_forget_one {
++	unsigned long long nodeid;
++	unsigned long long nlookup;
++};
++
++struct bfs_batch_forget_in {
++	unsigned int count;
++	unsigned int dummy;
++};
++
++struct bfs_kstatfs {
++	unsigned long long blocks;
++	unsigned long long bfree;
++	unsigned long long bavail;
++	unsigned long long files;
++	unsigned long long ffree;
++	unsigned int bsize;
++	unsigned int namelen;
++	unsigned int frsize;
++	unsigned int padding;
++	unsigned int spare[6];
++};
++
++struct bfs_init_in {
++	unsigned int major;
++	unsigned int minor;
++	unsigned int max_readahead;
++	unsigned int flags;
++};
++
++struct bfs_init_out {
++	unsigned int major;
++	unsigned int minor;
++	unsigned int max_readahead;
++	unsigned int flags;
++	unsigned short max_background;
++	unsigned short congestion_threshold;
++	unsigned int max_write;
++	unsigned int time_gran;
++	unsigned short max_pages;
++	unsigned short map_alignment;
++	unsigned int flags2;
++	unsigned int unused[7];
++};
++
++/* READDIRPLUS replies: records back to back, each a struct bfs_direntplus, the name (namelen bytes, no NUL) right
++ * after it, padded to BFS_DIRENTPLUS_SIZE */
++struct bfs_dirent {
++	unsigned long long ino;
++	unsigned long long off;         /* the offset that continues after this entry */
++	unsigned int namelen;
++	unsigned int type;              /* DT_* (the same values on Linux and macOS) */
++};
++
++struct bfs_direntplus {
++	struct bfs_entry_out entry_out;
++	struct bfs_dirent dirent;
++};
++
++#define BFS_DIRENTPLUS_SIZE(namelen) BFS_ALIGN((unsigned int)sizeof(struct bfs_direntplus) + (namelen))
++
++#define BFS_ATTACH_READONLY     (1u << 0)
++
++struct bfs_attach_out {
++	unsigned long long root;        /* the drive's root node (its lookup count needs no FORGET) */
++	unsigned int flags;             /* BFS_ATTACH_* */
++	unsigned int drive;             /* the server's index of the drive */
++	char linux_root[256];           /* the drive's root on Linux (NUL-terminated), to translate absolute links */
++	struct bfs_attr attr;
++};
++
++#endif /* BERINGIA_BFS_H */

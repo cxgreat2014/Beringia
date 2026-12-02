@@ -229,6 +229,9 @@ replaces that whole layer with its own code (the platform expert in `xnu/patches
   device `beringia0` (`BERINGIA_CALL_NET_SEND`); frames Linux sends on it are queued until the kext takes them
   (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
   (dnsmasq) and NAT.
+- `BeringiaFS` — the file system `beringiafs`: Windows folders as `/Volumes/NAME`. Every vnode operation is a FUSE
+  request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `host/fs.c` gives Linux's `tools/fs/beringia-fsd`
+  as a byte stream; the server carries it out on drvfs, confined to the folder (ADR 0010).
 - `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
   `/dev/beringia-chan` (`host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
   `beringia-chand` holds it and runs what `tools/beringia/beringia exec` and `console` ask for, without the network.

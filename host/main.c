@@ -250,7 +250,12 @@ static int __init bh_init(void)
 	err = bh_gpu_init();
 	if (err)
 		goto out_chan;
+	err = bh_fs_init();
+	if (err)
+		goto out_gpu;
 	return 0;
+out_gpu:
+	bh_gpu_exit();
 out_chan:
 	bh_chan_exit();
 out_net:
@@ -272,6 +277,7 @@ static void __exit bh_exit(void)
 	bh_cpu_stop_all();
 	bh_cpu_exit();
 	bh_fb_unpublish();	/* normally the loader's job; never leave the device pointing at unmapped memory */
+	bh_fs_exit();
 	bh_gpu_exit();		/* no daemon is left (its open file holds the module), nor a host call to come */
 	bh_chan_exit();
 	bh_net_exit();

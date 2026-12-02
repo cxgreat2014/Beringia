@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# host/fs.c and a stand-in for the foreign kernel's end of BeringiaFS's ring (fsguest.c), for tests/fs/run.sh.
+obj-m += beringia_fstest.o
+beringia_fstest-y := fsguest.o fshost.o
+ccflags-y += -I$(src)/../../../host -I$(src)/../../../host/include -DBH_FS_NAME='"beringia-fs-test"'

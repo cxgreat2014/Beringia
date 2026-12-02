@@ -11,6 +11,7 @@ The only code that touches Linux internals.
 | `fb.c` | `/dev/beringia-fb`: the hosted framebuffer for Linux readers (screenshots, the viewers): `read`, and a read-only shared `mmap` that unpublishing revokes |
 | `input.c` | `/dev/beringia-input`: a ring of keyboard and pointer records written by Linux, drained by `BeringiaInput` |
 | `net.c` | `beringia0`: the Linux network device at the other end of `BeringiaNet` |
+| `fs.c` | `/dev/beringia-fs`: BeringiaFS's ring (calls 44-46) as a byte stream for `beringia-fsd`; the server never maps XNU's memory ([tools/fs/README.md](../tools/fs/README.md)) |
 | `chan.c` | `/dev/beringia-chan`: the console channel, a byte stream with `BeringiaChannel` (calls 42-43); its resets, and the hangup at the run's end ([tools/beringia/README.md](../tools/beringia/README.md)) |
 | `gpu.c` | `/dev/beringia-gpu`: the rings of the remote Metal devices (ADR 0008 stage 1) for `beringia-gpud`, and the guest's calls 39-41 (`bh_gpu_*`); interface in `include/beringia/gpu_dev.h` |
 | `event.c` | Device events (ABI 5): `bh_device_event(bit)` wakes a hosted kext through `beringia_shared.device_events` and CPU 0's `BERINGIA_PENDING_DEVICE`, once the loader has attached them |
@@ -27,9 +28,9 @@ The only code that touches Linux internals.
 - exports every function of `host.h` as `bh1_...` (the list in `host.h`), so both host modules load side by side. A
   new export needs a line there: `make` fails when instance 1 exports a name without the `bh1_` prefix;
 - names what it creates with its number (`internal.h`'s `BH_NAME` and `BH_DEV_NAME`): `/dev/beringia-fb1`,
-  `/dev/beringia-input1`, `/dev/beringia-chan1`, `/dev/beringia-gpu1`, `beringia1`, the `beringia1:` prefix in the
-  kernel log, the threads `beringia1/N`, the NMI handler, the `/proc/iomem` claims. Instance 0 keeps the names it always
-  had;
+  `/dev/beringia-input1`, `/dev/beringia-chan1`, `/dev/beringia-gpu1`, `/dev/beringia-fs1`, `beringia1`, the
+  `beringia1:` prefix in the kernel log, the threads `beringia1/N`, the NMI handler, the `/proc/iomem` claims.
+  Instance 0 keeps the names it always had;
 - is otherwise the same code with its own state, its CPUs on other Linux CPUs than instance 0's.
 
 `bh_file_open` takes a file's size from its mapping, so a disk can also be a block device (a run's snapshot,

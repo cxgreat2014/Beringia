@@ -6,6 +6,9 @@
   then a test module with `host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
   xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; gpu/remote/README.md).
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
+- `fs/`: BeringiaFS without macOS (`tests/fs/fstest.py`: `beringia-fsd` against a new folder through the protocol,
+  escapes and races included; `tests/fs/run.sh`, as root: the same through `host/fs.c` in a test module,
+  `tests/fs/kmod`).
 - `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the
   multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `host/chan.c` in a test
   module, `tests/chan/kmod`).

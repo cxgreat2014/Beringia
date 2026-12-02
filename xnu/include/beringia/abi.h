@@ -62,7 +62,10 @@ enum beringia_call {
 	BERINGIA_CALL_CHAN_WRITE    = 42,   /* a1 = PA, a2 = length (<= 4096, one page): console channel bytes to Linux */
 	BERINGIA_CALL_CHAN_READ     = 43,   /* a1 = PA, a2 = size (<= 4096, one page): bytes from Linux; 0: none */
 	                                    /* (the channel's resets: below the enum) */
-	/* 44-47: reserved for the host-call file system (ADR 0010, proposed) */
+	BERINGIA_CALL_FS_OPEN       = 44,   /* a1 = PA of struct beringia_fs_open: BeringiaFS's ring (ADR 0010) */
+	BERINGIA_CALL_FS_KICK       = 45,   /* a1 = id: the guest produced requests or consumed replies */
+	BERINGIA_CALL_FS_CLOSE      = 46,   /* a1 = id: the host forgets the ring; never blocks */
+	/* 47: reserved for the file system (a copy straight into the request's pages) */
 };
 
 /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
@@ -251,5 +254,29 @@ struct beringia_gpu_ring_hdr {
 	volatile unsigned int guest_sleeping __attribute__((aligned(64)));
 	volatile unsigned int host_sleeping __attribute__((aligned(64)));
 };
+
+/* BERINGIA_CALL_FS_OPEN: BeringiaFS's ring (ADR 0010; kexts/BeringiaFS, host/fs.c, tools/fs/beringia-fsd). The ring
+ * has the layout of the GPU's (struct beringia_gpu_ring_hdr, then the guest-to-host bytes at 4096 and the host-to-guest
+ * bytes at 4096 + data_size) with BERINGIA_FS_RING_MAGIC; it carries FUSE messages (beringia/bfs.h): requests guest to
+ * host, replies host to guest. It is page aligned and physically contiguous in XNU's RAM (the loader checks); the host
+ * copies through it, under its lock, and never maps it for Linux user space. One ring at a time.
+ * state, written by the host: BERINGIA_FS_SERVED while Linux's server holds /dev/beringia-fs, else
+ * BERINGIA_FS_NO_SERVER. When the server goes, the host forgets the ring: the kext fails what was in flight and opens a
+ * new ring, which a new server finds empty. The doorbells are the GPU ring's: the guest kicks (BERINGIA_CALL_FS_KICK)
+ * when host_sleeping is set; the host's wakeup is device event bit 2 (ABI 5), and until then the kext polls rx_head
+ * while it has requests in flight. */
+struct beringia_fs_open {
+	unsigned long long ring_pa;
+	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */
+	unsigned int flags;                 /* 0 */
+	unsigned int id;                    /* out */
+	int status;                         /* out: 0 or -errno, as the call's result */
+	unsigned long long reserved[2];
+};
+
+#define BERINGIA_FS_RING_MAGIC      0x4e524642u     /* "BFRN" */
+#define BERINGIA_FS_RING_VERSION    1
+#define BERINGIA_FS_SERVED          1
+#define BERINGIA_FS_NO_SERVER       4
 
 #endif /* BERINGIA_ABI_H */

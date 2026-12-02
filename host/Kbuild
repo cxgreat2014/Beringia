@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-bh-c := main mem cpu fb input net chan gpu event selftest arch/x86_64/world
+bh-c := main mem cpu fb input net chan fs gpu event selftest arch/x86_64/world
 bh-S := selftest_asm arch/x86_64/world_asm
 bh-objs := $(addsuffix .o,$(bh-c) $(bh-S))
 obj-m += beringia_host.o

@@ -288,9 +288,10 @@ done
 insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
-# The devices of the console channel (host/chan.c) and of the remote Metal rings (host/gpu.c), both 0600, are the
-# tree owner's too: tools/beringia/beringia and beringia-gpud (gpu/remote) run as that user, without sudo.
-for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV"; do
+# The devices of the console channel (host/chan.c), the remote Metal rings (host/gpu.c) and BeringiaFS's server end
+# (host/fs.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud (gpu/remote) and
+# beringia-fsd (tools/fs, which opens its device again after a broken stream) run as that user, without sudo.
+for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV"; do
 	[ ! -c "$cdev" ] || chown "$(stat -c %u "$BERINGIA_ROOT")" "$cdev"
 done
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.

@@ -67,6 +67,10 @@
 #define bh_device_events_attach BH_RENAME(_device_events_attach)
 #define bh_device_events_detach BH_RENAME(_device_events_detach)
 #define bh_device_event         BH_RENAME(_device_event)
+#define bh_fs_open              BH_RENAME(_fs_open)
+#define bh_fs_kick              BH_RENAME(_fs_kick)
+#define bh_fs_close             BH_RENAME(_fs_close)
+#define bh_fs_hangup            BH_RENAME(_fs_hangup)
 #endif
 
 #ifdef __KERNEL__
@@ -260,5 +264,32 @@ void bh_gpu_reset(void);
 void bh_device_events_attach(volatile bh_u64 *events, volatile unsigned int *pending, unsigned int pending_bit, int cpu);
 void bh_device_events_detach(void);
 void bh_device_event(unsigned int bit);
+
+/* ---- BeringiaFS's ring ---- */
+
+/* The header page of a ring the foreign kernel shares (ADR 0008's layout; the loader checks that it matches abi.h's
+ * struct beringia_gpu_ring_hdr). Counters only grow; each side reads the other's with acquire order. */
+struct bh_ring_hdr {
+	unsigned int magic;
+	unsigned int version;
+	unsigned int data_size;
+	volatile unsigned int state;
+	volatile bh_u64 tx_head __attribute__((aligned(64)));      /* guest: bytes produced */
+	volatile bh_u64 tx_tail __attribute__((aligned(64)));      /* host: bytes consumed */
+	volatile bh_u64 rx_head __attribute__((aligned(64)));      /* host: bytes produced */
+	volatile bh_u64 rx_tail __attribute__((aligned(64)));      /* guest: bytes consumed */
+	volatile unsigned int guest_sleeping __attribute__((aligned(64)));
+	volatile unsigned int host_sleeping __attribute__((aligned(64)));
+};
+
+/* /dev/beringia-fs (instance N: /dev/beringia-fsN; host/fs.c, ADR 0010), the server's end of BeringiaFS's ring.
+ * bh_fs_open: ring (a host address of the whole ring, 4096 + 2 * data_size bytes, page aligned, empty) becomes the one
+ * ring, replacing any other; its id into *id; 0 or -EINVAL. bh_fs_kick: the guest produced or consumed; 0, or -ENODEV
+ * when id is not the ring. bh_fs_close: the host forgets the ring and never touches it again once this returns. Any
+ * context, never sleep. bh_fs_hangup: the run ended (the server sees end of file). */
+long bh_fs_open(void *ring, unsigned long size, unsigned int *id);
+long bh_fs_kick(unsigned int id);
+long bh_fs_close(unsigned int id);
+void bh_fs_hangup(void);
 
 #endif /* BERINGIA_HOST_H */
