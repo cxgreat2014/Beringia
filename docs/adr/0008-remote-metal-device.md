@@ -311,6 +311,146 @@ side sleeps, every message is padded to 8 bytes, both sides use `gpu/remote/ring
   - a macOS-side daemon that runs a shell or a command on the channel;
   - `beringia exec` and `beringia console` on Linux.
 
+## Stage 2 plan: WindowServer and applications on the remote device (T12; proposed 2026-12-02)
+
+Status: proposed, not decided. Stage 2 puts every process's Metal device on the remote one, WindowServer's included,
+while frames still come back into the framebuffer (the VRAM path, `beringia_accel=0`). Each claim below is marked
+**verified** (with its run or source) or **inferred**. gpu-xnu is recording what WindowServer, CoreAnimation and
+applications actually ask of the accelerator (`r0/scratchpad/gpu-xnu-agent/t12-discovery.md`); until that exists, every
+statement about those requests is inferred.
+
+**Why.** Verified (fb, runs `20261201-131712` to `20261202-000410`, [current-issues.md](../current-issues.md#performance)):
+at 1920x1080 on 4 hosted CPUs, macOS makes 16-21 frames a second during a window drag (7-9 with the viewer
+presenting) and 30-33 while Chrome scrolls, with the CPUs 87-98% busy. WindowServer takes 1.4-1.8 CPUs while dragging (about 90 ms of CPU a frame), and
+iconservicesagent 1.1-2.0 CPUs for minutes after each boot, on the CPU Metal device. A write-back framebuffer (hosted
+patch 0061) made WindowServer's stores fast but no more frames: compositing on the CPUs is the limit. Verified (stage
+0 and stage 1): WindowServer cannot use the CPU device, because its sandbox denies llvmpipe's JIT (`OutOfMemory(Host)`).
+The remote device needs no JIT in the process.
+
+### How a process gets its Metal device
+
+- Verified (`BeringiaMetalAccelerator.cpp`, xnulinux's findings): Metal.framework watches `IOServiceMatching
+  ("IOAccelerator")`, and for a service with `MetalPluginName` loads that bundle from `/Library/GPUBundles` and makes
+  its `MetalPluginClassName` (an `IOGPUMetalDevice` subclass). On Beringia that is `XnuCpuMetal` on
+  `BeringiaMetalAccelerator` (`beringia_metal=1`), the only Metal device, so `MTLCreateSystemDefaultDevice` and
+  `MTLCopyAllDevices` give it to every process.
+- Verified (gpu-xnu, gpu/dxg/README.md): the plugin's `libxnu_m2v` is `switch.c`, which chooses once per process.
+  `XM2V_REMOTE=ring` takes the ring, and `beringia_metal=2` makes every process without `XM2V_REMOTE` take it. If the
+  ring does not open, the process gets the CPU device and stderr says why. So stage 2 is switched on with
+  `beringia_metal=2`, and a process left on the CPU device shows in its log.
+- Verified (stage 0, runs `20261201-102728` and `20261201-104554`): WindowServer asks for a Metal device on the VRAM
+  path too: its attempt failed with the plugin's `OutOfMemory(Host)`. So on the VRAM path WindowServer reaches the plugin, and with
+  `beringia_metal=2` it would get the remote device.
+- Inferred: CoreAnimation in an application renders layers in WindowServer (the render server). An application's own
+  Metal drawing (a `CAMetalLayer`, Chrome's compositor when it uses the GPU) goes into IOSurfaces that WindowServer
+  samples. The applications' devices and WindowServer's are therefore all the default one, our plugin.
+- Inferred: on the display pipe (`beringia_accel=1`, stage 3), CoreDisplay asks for the Metal device of the display's
+  accelerator (`Failed to create MetalDevice`, verified on run `20261128-141144`). `BeringiaAccelerator` must then
+  name the plugin itself, or the display must point at `BeringiaMetalAccelerator`. Stage 2 does not need this.
+
+### What the accelerator and its user client must answer
+
+- Verified (gpu-xnu, runs `20261201-231308`, `20261202-001127`, `20261202-030345`): `AGXDeviceUserClient` opens from a
+  process in a sandbox that admits only that class, and a sandbox that admits none gets MACF's denial. Inferred
+  (XnuDrm's finding, carried in decision 1): WindowServer's real sandbox admits the AGX name. That is the first thing
+  to check, from WindowServer's own log line (`libxnu_m2v: no remote device ...` or the ring's device line).
+- Inferred: since the plugin runs its device in the process, WindowServer needs no IOAccelerator surface or command
+  queue from the kernel: none of `IOAccelSurface`, `IOAccelSharedUserClient`, `IOGPUDeviceUserClient` should be
+  opened. If `IOGPUMetalDevice`'s base class opens one anyway, the discovery file will show it, and the accelerator
+  must answer that open with a stub, or the plugin must avoid it.
+- IOSurfaces between processes. Verified (decision 3, xnulinux's notes): the plugin keeps an IOSurface's bytes in
+  macOS memory and syncs them around GPU work (`syncFromIOSurfaceIfNeeded`, `syncToIOSurface`), and `client.c`
+  sends only the 4 KB pages that changed. Inferred: an application's frame therefore crosses the ring twice. It comes
+  down from the application's daemon process into the IOSurface, then goes up into WindowServer's when WindowServer
+  samples it. No kernel object is shared, so nothing new is needed in the accelerator for this; the cost is copies.
+- Shared events. Verified (xnulinux's notes): a shared event's handle means something only in the daemon process
+  that made it. Inferred: wherever WindowServer and an application signal and wait on one `MTLSharedEvent` (a
+  `MTLSharedEventHandle` passed over XPC), stage 2 must relay the value. One way is through the kext: the event's value
+  lives in a page the kext owns, and the daemons ring each other through the host's device. Or stage 2 waits for stage
+  3's single daemon. Which one the system needs depends on whether those processes use shared events at all
+  (discovery).
+- Displays. Inferred: on the VRAM path WindowServer composites into a GPU texture and copies the result into the
+  VRAM-mapped framebuffer: either with `getBytes` into a CPU mapping, or by the plugin's IOSurface sync, if the
+  framebuffer is an IOSurface to it. Either way, each composited frame is a read-back through the ring.
+
+### Where frames come back, and the copy budget
+
+At 1920x1080, a frame is 8.3 MB, and 60 frames a second leave 16.7 ms for each. Measured rates:
+
+| Step | Rate (verified) | 8.3 MB (inferred from the rate) | A drag's 2.5 MB changed (inferred) |
+|---|---|---|---|
+| GPU to the process through the ring (dzn's read-back, the ring, `client.c`; `tests/gpu`, the machine alone) | 4 MB in 2.2-2.8 ms | 4.6-5.8 ms | 1.4-1.8 ms |
+| The process to the GPU through the ring (upload) | 4 MB in 1.37-2.28 ms | 2.8-4.7 ms | 0.9-1.4 ms |
+| Stores into the framebuffer, copy-back mapping (patch 0061, `beringia_fbcache=1`) | 5.6-7.3 GB/s | 1.1-1.5 ms | 0.3-0.5 ms |
+| The same, write-combining (CoreDisplay's default, UC- under Linux's PAT) | 0.16-0.20 GB/s | 41-52 ms | 12-16 ms |
+
+- So WindowServer's own frame costs about 5.7-7.3 ms of copies when the whole screen changes, and about 2 ms for a
+  drag's damage (inferred, from the rates). That holds only with the copy-back flag: without it, one full frame's
+  stores alone take longer than the frame, at fb's measured rate. Stage 2 therefore runs with `beringia_fbcache=1`, which today brings no gain on the CPU device.
+- An application's full-window frame crossing twice adds 7.4-10.5 ms. So 60 frames a second with an application
+  redrawing the whole screen is out of reach in stage 2 (inferred). A drag, or a scroll that changes part of a window,
+  fits the budget. Stage 3 removes WindowServer's read-back (the display pipe hands the GPU image to the viewer), and
+  its single daemon removes the double crossing.
+- Not counted: WindowServer's GPU time, the round trips it waits for (xnulinux measured WindowServer waiting for
+  answers 13% of the time on its hosts), and the fingerprints (a hash of every 4 KB page on both ends).
+
+### The daemon
+
+- Stage 2 keeps one process per device (decision 5). Inferred: a desktop has about 20 processes with a Metal device
+  (WindowServer, the Dock, Finder, iconservicesagent, Chrome's GPU process, ...). That is about 20 serving processes,
+  each with a dzn device, about 0.5 s to make (verified on dzn, stage 0), and they are made at login all at once.
+  Verified on another driver (xnulinux, NVIDIA on a DGX Spark): about 190 MB a process as PSS, and one process could
+  not hold more than about 20 device contexts. That is why a process per device suits this stage.
+- IOSurface-backed textures across clients: in stage 2 each daemon process uploads what its client samples. Inferred:
+  a cache in each serving process, keyed by IOSurface id and the surface's seed, would spare an unchanged surface's
+  fingerprints. `client.c` already sends no unchanged page, but it hashes all of them.
+- The rings: 2 MiB of wired contiguous XNU memory each (40 MiB for 20). Whether contiguous allocations still succeed
+  late in a run is an open question. gpu-xnu's OPEN fails only when not even the smallest ring (64 KiB of data) can
+  be had (its interface header).
+- `beringia-gpud` should run on Linux CPUs outside XNU's (`tests/gpu/joint.sh` pins it there; first run
+  `20261202-144744`). With 20 processes, their scheduling against the viewer and WSLg's compositor is to be measured.
+
+### Measurement plan
+
+- The same set as fb's (`tools/perf/chrome-set.sh` 250 s after the modules load, 1920x1080, 4 hosted CPUs,
+  `tools/perf/macos-top.sh`): idle, a window drag, Chrome scrolling, and the latencies (cursor, Page Down, the File
+  menu). It runs with `beringia_metal=1` (the CPU device; fb's numbers above are the baseline) and with
+  `beringia_metal=2` (everything on the remote device), both with `beringia_fbcache=1`, two runs each.
+- Also recorded: WindowServer's and iconservicesagent's CPU (`top`), the hosted CPUs' busy share, each serving
+  process's CPU on Linux, the ring's bytes each way per frame (`XM2V_STATS`), the doorbells a second
+  (`/sys/class/misc/beringia-gpu/stats`: `kicks`, `rung`), and which processes ended up on the CPU device (their
+  `libxnu_m2v` lines).
+- Exit (the stage table): a desktop login on the remote device, and frames a second during a 10 s drag at 1920x1080
+  against the CPU device. Also: `tests/e2e/chrome-desktop.sh` passes with `beringia_metal=2`, and the hosted CPUs are
+  well below fb's 87-98% while dragging.
+
+### Risks
+
+- WindowServer needs something dzn lacks (`D32_SFLOAT_S8_UINT` attachments, framebuffer fetch, programmable sample
+  positions; stage 0's list), or a shader dzn's DXIL path refuses. There is no CPU fallback inside a process once it
+  has chosen. The login then fails at once, which is at least easy to see. Verified in gpu-xnu's first trial (run
+  `20261202-091312`): the login went on, but CoreDisplay's GPU pass, which renders into `BGR10A2Unorm`
+  (`A2R10G10B10_UNORM_PACK32`, which Direct3D 12 does not have), had its pipeline refused, the only refused pipeline
+  in the daemon's log. `gpu/cpu-metal/patches/metal2vulkan/0004` emulates that format in `A2B10G10R10` with red and
+  blue exchanged (verified on Linux on dzn, [gpu/remote](../../gpu/remote/README.md#bgr10a2unorm-on-dzn), and in run
+  `20261202-122233`: no refused pipeline left, the desktop's defects unchanged, so they have another cause). They are
+  the same with the remote device on lavapipe (runs `20261202-132201` and `20261202-133133`, lit 0.933 on both):
+  without a display pipe WindowServer composites no frame on the device, only layer contents and backdrop sources,
+  which it reads back (gpu-linux's daemon trace). The other
+  gaps metal2vulkan finds on dzn beside lavapipe are `A1BGR5Unorm`, `BGRA4Unorm` and linear filtering of the
+  stencil-bearing formats.
+- A lost device: does WindowServer survive its serving process dying (an open question)? A dzn device removal under
+  load (seen in stage 0) would end the session.
+- WindowServer's sandbox may not admit `AGXDeviceUserClient` after all. The switch then leaves it on the CPU device,
+  where it fails as today.
+- Copies set the frame rate (above), and the frame budget assumes the copy-back flag, whose effect on the CPU device
+  was nil.
+- Twenty dzn devices at login: the time to make them, memory, and the D3D12 driver's behaviour with that many
+  processes on one GPU (not measured).
+- Coherence of IOSurfaces written on the GPU and the CPU at once: a page the GPU wrote replaces the whole page in the
+  process, so a CPU write elsewhere on it since the last commit is lost (xnulinux's notes).
+- Shared events across processes, if the system uses them (above).
+
 ## Consequences
 
 - WindowServer gets Metal without the JIT, and processes stop loading LLVM and lavapipe.

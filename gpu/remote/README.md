@@ -282,11 +282,11 @@ blending, storage) finds, with the patch, these gaps on dzn that lavapipe does n
 
 ## Not done here
 
-- The joint test with the kext and `client.c`'s macOS ring transport (T4). A first run with macOS was run
-  `20261202-080606` (`gpu/dxg/scripts/ring-run.sh --expect-open`, with `beringia-gpud` started for the instance as
-  the tree's owner on the Linux CPUs outside XNU's): the daemon served `gpuring`'s rings and `metaltest`'s
-  (`XM2V_REMOTE=ring`, on dzn, 0 failures), and `/dev/beringia-gpu` counted 36 device events, 28 kicks and 28
-  doorbells rung. Run `20261202-085728` did it again with the guest freeing a ring only on its kernel-only state word.
+- ADR 0008's latency target from macOS. The joint test with the kext and `client.c`'s macOS ring transport (T4) is
+  `tests/gpu/joint.sh`. In batch 8's merged run its part a passed (run `20261202-144744`), and part b passed every check
+  but that one (run `20261202-145412`): an empty commit+wait from a sandboxed macOS process took a median of 345.7 µs
+  (p99 2947.5 µs) over 10,000, against the target of 100 µs. Through `host/gpu.c` with the stand-in guest it is 40-48 µs
+  (above), so the rest is in the macOS side or the hosted CPUs (inferred).
 - `server.c`'s decoder is xnulinux's, "not hardened against a hostile client". The ring's counters are checked; the
   messages are not fuzzed.
 - In stage 1 a Metal device still costs its process a dzn device and the D3D12 runtime's threads.
