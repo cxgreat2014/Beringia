@@ -7,7 +7,8 @@
 #
 # - Boots the desktop configuration as chrome-demo.sh does (the image with the OS cryptex, 4 CPUs, Metal for
 #   applications), with the remote-capable CPU Metal bundle (build-remote-client.sh) in /Library/GPUBundles.
-# - Runs xm2v-server on dzn on 192.168.77.1:17001 as the tree's owner (remote-server.sh) from before the boot to the end.
+# - Runs xm2v-server on dzn on 192.168.77.1:17001 as the tree's owner (remote-server.sh) from before the boot to the end;
+#   with BERINGIA_INSTANCE=N, on instance N's link, 192.168.(77+N).1:(17001+N) (docs/adr/0009-two-instances.md).
 # - A root LaunchDaemon in macOS (tools/macos/metal-remote.sh) runs metaltest in rounds, each on the CPU device and then
 #   with XM2V_REMOTE on the remote one. ARGs are metaltest's for each round, rounds separated by "--" (default:
 #   --repeat 100 --render 200 twice, cold and warm, then --n 1048576 --repeat 10). The remote device is not the default:
@@ -20,7 +21,7 @@
 # BERINGIA_REMOTE_GOLDEN (default $BERINGIA_ASSETS/system.cryptex.img), BERINGIA_NCPUS (4), BERINGIA_REMOTE_BOOT_ARGS
 # (the desktop's, beringia_metal=1 amfi_get_out_of_my_way=1 included: the bundle's libraries are ad-hoc signed),
 # BERINGIA_REMOTE_SETTLE (seconds after the boot before the first turn, default 90: the login's own Metal work is over),
-# BERINGIA_REMOTE_PORT (17001; the listener takes the next one), BERINGIA_REMOTE_SHOTS (screenshots, default 240:
+# BERINGIA_REMOTE_PORT (17001 + N; the listener takes the next one), BERINGIA_REMOTE_SHOTS (screenshots, default 240:
 # experiment.sh's timeline waits in the --wait action at 4 s, so they are taken once the daemon has finished, whatever
 # their names say).
 set -euo pipefail
@@ -44,8 +45,8 @@ keep=0
 [ $# -gt 0 ] || set -- --repeat 100 --render 200 -- --repeat 100 --render 200 -- --n 1048576 --repeat 10
 root=$BERINGIA_ROOT
 rc=$BERINGIA_WORK/gpu/dzn/remote-client
-prefix=${BERINGIA_NET_PREFIX:-192.168.77}
-port=${BERINGIA_REMOTE_PORT:-17001}
+prefix=${BERINGIA_NET_PREFIX:-192.168.$((77 + bi))}   # the instance's link (docs/adr/0009-two-instances.md)
+port=${BERINGIA_REMOTE_PORT:-$((17001 + bi))}
 server=$prefix.1:$port collector=$prefix.1:$((port + 1))
 timeout=${BERINGIA_REMOTE_TIMEOUT:-900}
 settle=${BERINGIA_REMOTE_SETTLE:-90}
@@ -57,7 +58,7 @@ done
 [ -x "$BERINGIA_WORK/gpu/dzn/xnulinux/gpu/xnu-m2v-remote/xm2v-server" ] ||
 	die "no xm2v-server (gpu/dxg/scripts/test-m2v-remote.sh builds it)"
 [ -f "$BERINGIA_WORK/gpu/dzn/dzn_icd.json" ] || die "no dzn (gpu/dxg/scripts/build-dzn.sh)"
-[ ! -d /sys/module/beringia_xnu ] || die "a run is active"
+[ ! -d "/sys/module/$BERINGIA_XNU_MOD" ] || die "a run of instance $bi is active"
 
 export BERINGIA_GOLDEN=${BERINGIA_REMOTE_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}

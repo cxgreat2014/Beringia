@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * beringia-gpud's side of /dev/beringia-gpu (host/gpu.c, host/include/beringia/gpu_dev.h), and a stand-in for it on a
+ * unix socket that needs no host module (spec "loop:PATH"; loopclient.c is the client's half). The daemon sees the same
+ * thing either way:
+ *
+ * - records: OPEN {id, ring_size} when the guest registered a ring, CLOSE {id} when it closes it (or its process
+ *   died); gpudev_fd() is readable while one waits;
+ * - gpudev_map(): the ring's pages, shared with the guest;
+ * - gpudev_bell(): an eventfd that the guest's doorbell for that ring makes readable;
+ * - gpudev_kick(): ring the guest;
+ * - gpudev_closed(): the ring's client is gone from the daemon, and its mapping too.
+ *
+ * With the loopback device the daemon also plays the host's part: it marks a closed ring CLOSED, and its own death
+ * reaches the client as a hang-up of the socket (the host marks every ring DEAD).
+ */
+#ifndef BERINGIA_GPUDEV_H
+#define BERINGIA_GPUDEV_H
+
+#include <stddef.h>
+#include "beringia/gpu_dev.h"
+
+struct gpudev;
+
+struct gpudev *gpudev_open(const char *spec, char *err, size_t errlen);
+int gpudev_fd(struct gpudev *d);
+/* The next record: 1, 0 when none waits, -errno when the device failed. */
+int gpudev_next(struct gpudev *d, struct beringia_gpu_rec *rec);
+/* len bytes of ring id from its start (its ring_size, or 4096 for the header alone); NULL on failure. */
+void *gpudev_map(struct gpudev *d, unsigned int id, size_t len);
+int gpudev_bell(struct gpudev *d, unsigned int id);
+int gpudev_kick(struct gpudev *d, unsigned int id);
+int gpudev_closed(struct gpudev *d, unsigned int id);
+/* In the process forked to serve ring id: let go of everything that belongs to the others and to the records. */
+void gpudev_child(struct gpudev *d, unsigned int id);
+
+/* ---- the loopback device's messages (SOCK_SEQPACKET) ---- */
+
+enum {
+	GPULOOP_OPEN = 1,       /* client: ring_size; with the ring's memfd and the eventfd that rings the client */
+	GPULOOP_CLOSE = 2,      /* client: the client closes its ring */
+	GPULOOP_OPENED = 3,     /* device: id, status; with the eventfd that rings the daemon */
+	GPULOOP_CLOSED = 4,     /* device: the ring is closed */
+};
+
+struct gpuloop_msg {
+	unsigned int type;
+	unsigned int id;
+	unsigned int ring_size;
+	int status;
+};
+
+#endif

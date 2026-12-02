@@ -73,6 +73,9 @@ fi
 # until the watchdog ends it.
 halted && restore_host_settings	# not while another instance runs (env.sh)
 rmmod "$xnu" 2>/dev/null
+# beringia-gpud holds beringia_host while it has the instance's /dev/beringia-gpu open, and the loader's unload has sent
+# it a CLOSE for every ring: end it (its serving processes die with it).
+fuser -s -k -TERM "$BERINGIA_GPU_DEV" 2> /dev/null || true
 # A program that still has /dev/beringia-fb mapped or /dev/beringia-input open (a viewer) holds beringia_host until
 # it notices the framebuffer has gone (within a second): try for a few seconds.
 for _ in 1 2 3 4 5 6; do

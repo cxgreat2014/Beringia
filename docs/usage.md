@@ -7,7 +7,7 @@ A practical guide to the repository: what each part does, how to build and run i
 
 | Path | Module | Role |
 |---|---|---|
-| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`). |
+| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`), the remote Metal devices' rings `/dev/beringia-gpu` (`gpu.c`), and the device events that wake a hosted kext (`event.c`). |
 | `loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
 | `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `xnu/include/beringia/abi.h`, the shared ABI. |
 | `kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../kexts/README.md](../kexts/README.md)). |
@@ -209,7 +209,7 @@ sudo tests/e2e/two-instances.sh                                    # both at onc
 | | Instance 0 | Instance 1 |
 |---|---|---|
 | modules | `beringia_host`, `beringia_xnu` | `beringia_host1`, `beringia_xnu1` (`/sys/module/beringia_xnu1/parameters/`) |
-| devices | `/dev/beringia-fb`, `/dev/beringia-input`, `/dev/beringia-chan`, `beringia0` | `/dev/beringia-fb1`, `/dev/beringia-input1`, `/dev/beringia-chan1`, `beringia1` |
+| devices | `/dev/beringia-fb`, `/dev/beringia-input`, `/dev/beringia-chan`, `/dev/beringia-gpu`, `beringia0` | `/dev/beringia-fb1`, `/dev/beringia-input1`, `/dev/beringia-chan1`, `/dev/beringia-gpu1`, `beringia1` |
 | network, leases | 192.168.77.0/24, `/run/beringia/dnsmasq.leases` | 192.168.78.0/24, `/run/beringia1/dnsmasq.leases` |
 | kernel log prefix | `beringia:` | `beringia1:` |
 | watchdog marker, run ids | `$BERINGIA_WIN_DIR/run/armed`, `YYYYmmdd-HHMMSS` | `$BERINGIA_WIN_DIR/run1/armed`, `YYYYmmdd-HHMMSS-i1` |
@@ -403,8 +403,9 @@ functions beyond the module ABI and `host.h`. Every source file carries an `SPDX
 - `host/mem.c` — carve-out claim and physical-address access for host services.
 - `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`), the stop
   (`bh_cpu_stop_all`, which recalls a CPU that does not come back with an NMI).
-- `host/fb.c`, `host/input.c`, `host/net.c`, `host/chan.c` — `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`,
-  `/dev/beringia-chan`.
+- `host/fb.c`, `host/input.c`, `host/net.c`, `host/chan.c`, `host/gpu.c` — `/dev/beringia-fb`, `/dev/beringia-input`,
+  `beringia0`, `/dev/beringia-chan`, `/dev/beringia-gpu`.
+- `host/event.c` — device events (ABI 5): `bh_device_event`, the host's way to wake a hosted kext.
 - `host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
 - `loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
 - `loader/boot.c` — boot_args, EFI memory map, the flattened device tree, boot page tables.
@@ -424,7 +425,7 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
-| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; today's loader answers `-ENOSYS`) |
+| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; `host/gpu.c` serves them for `beringia-gpud`, [gpu/remote](../gpu/remote/README.md), and answers `-ENODEV` while no daemon runs) |
 | 42-43 | `CHAN_WRITE`, `CHAN_READ`: the console channel (kext-only; `CHAN_WRITE(0, 0)` is a reset) |
 
 Numbers, arguments and the shared structures (`beringia_shared`, per-CPU pending words, the block, input and network

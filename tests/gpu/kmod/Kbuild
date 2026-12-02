@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# host/gpu.c and host/event.c as instance 9 (/dev/beringia-gpu9, exports bh9_*) and a stand-in for the guest's end
+# (gputest.c), for tests/gpu/run.sh.
+obj-m += beringia_gputest.o
+beringia_gputest-y := gputest.o gpuhost.o eventhost.o
+ccflags-y += -DBERINGIA_INSTANCE=9 -I$(src)/../../../host/include -I$(src)/../../../xnu/include -I$(src)/../../../gpu/remote

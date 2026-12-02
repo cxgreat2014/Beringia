@@ -41,6 +41,13 @@ void bh_net_exit(void);
 int bh_chan_init(void);
 void bh_chan_exit(void);
 
+/* gpu.c: /dev/beringia-gpu */
+int bh_gpu_init(void);
+void bh_gpu_exit(void);
+
+/* event.c: the device events raised, and those dropped before the loader attached them (gpu.c's stats) */
+void bh_device_event_counts(unsigned long *raised, unsigned long *dropped);
+
 /* selftest.c */
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin);
 

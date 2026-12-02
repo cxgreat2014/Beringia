@@ -215,6 +215,23 @@ static long ldr_chan(unsigned long nr, unsigned long a1, unsigned long a2)
 	return bh_chan_read(buf, a2);
 }
 
+/* BERINGIA_CALL_GPU_OPEN: a remote Metal device's ring (ADR 0008, stage 1), which host/gpu.c checks and registers; the
+ * id and the status go back into the kext's request */
+static long ldr_gpu_open(unsigned long a1)
+{
+	struct beringia_gpu_open *req = bh_phys(a1, sizeof(*req));
+	unsigned int id = 0;
+	long ret;
+
+	if (!req)
+		return -EFAULT;
+	ret = bh_gpu_open(READ_ONCE(req->ring_pa), READ_ONCE(req->ring_size), READ_ONCE(req->flags),
+			  READ_ONCE(req->state_pa), &id);
+	WRITE_ONCE(req->id, ret ? 0 : id);
+	WRITE_ONCE(req->status, (int)ret);
+	return ret;
+}
+
 static long ldr_block_rw(unsigned long a1)
 {
 	struct beringia_block_req *shared = bh_phys(a1, sizeof(*shared));
@@ -438,6 +455,12 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	case BERINGIA_CALL_NET_SEND:
 	case BERINGIA_CALL_NET_RECV:
 		return ldr_net(nr, a1, a2);
+	case BERINGIA_CALL_GPU_OPEN:
+		return ldr_gpu_open(a1);
+	case BERINGIA_CALL_GPU_KICK:
+		return a1 > UINT_MAX ? -EINVAL : bh_gpu_kick(a1);
+	case BERINGIA_CALL_GPU_CLOSE:
+		return a1 > UINT_MAX ? -EINVAL : bh_gpu_close(a1);
 	case BERINGIA_CALL_CHAN_WRITE:
 	case BERINGIA_CALL_CHAN_READ:
 		return ldr_chan(nr, a1, a2);
