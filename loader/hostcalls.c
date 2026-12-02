@@ -332,6 +332,15 @@ long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 	 */
 	if (bh_stop_requested(cpu) && nr != BERINGIA_CALL_PANIC)
 		return BH_ABORT;
+	/*
+	 * ABI 5: the kernel wrote its header version before its first host call. One that has device_events gets the
+	 * host's device events (host/event.c) on CPU 0; an older one ends before that word, and its kexts poll.
+	 */
+	if (unlikely(!READ_ONCE(ldr.events_attached)) && ldr.shared && ldr.shared->kernel_abi >= 5) {
+		WRITE_ONCE(ldr.events_attached, 1);
+		bh_device_events_attach(&ldr.shared->device_events, &ldr.shared->cpu[0].pending, BERINGIA_PENDING_DEVICE, 0);
+		bh_logf("xnu: kernel ABI %u: device events on CPU 0", ldr.shared->kernel_abi);
+	}
 	switch (nr) {
 	case BERINGIA_CALL_CONSOLE:
 		if (a1 < BERINGIA_MAX_CPUS)

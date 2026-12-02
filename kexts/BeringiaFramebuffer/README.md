@@ -111,3 +111,41 @@ yet, because nothing presents through the pipe until WindowServer runs on Metal 
 then takes its VRAM-mapped display path, the one Apple's own `AppleBochVGAFB` uses: it chooses the IOPresentment/pipe
 path only for framebuffer class names containing Intel, AMD, NVDA or AppleParavirt
 (local notes, `$BERINGIA_WORK/analysis/q1-bochs/notes.md`).
+
+## The Metal device and the remote device's user client (BeringiaMetalAccelerator; `beringia_metal=1` or `2`)
+
+`BeringiaMetalAccelerator.cpp` is the registry entry that names the CPU Metal plugin ([gpu/cpu-metal](../../gpu/cpu-metal/README.md)).
+For ADR 0008's stage 1 it also names a user client, `AGXDeviceUserClient` (`BeringiaGPUUserClient.cpp`): Apple GPUs'
+class name, which sandbox profiles admit (xnulinux's finding with its XnuDrm kext). The interface the client library
+uses is `BeringiaGPUUserClient.h` (MIT, so that the GPL client library includes it too):
+
+- `IOServiceOpen` with type `'BGRN'` (any other type gets no client), then OPEN (selector 0, in: the ring's data size,
+  0 for 1 MiB; out: id, data size, ring size, flags). OPEN allocates the ring (wired, physically contiguous,
+  `4096 + 2 * data_size`; smaller rings, down to 64 KiB, if contiguous memory is short), fills its header and
+  registers it with `BERINGIA_CALL_GPU_OPEN`. The request sits in a kernel-only page, so a process never names a
+  physical address. `IOConnectMapMemory64` type 0 maps the ring into the process.
+- KICK (selector 1) makes `BERINGIA_CALL_GPU_KICK`; WAIT (selector 2) sets the bit of what it waits for in
+  `guest_sleeping` (`gpu/remote/ring.h`: data or room; counted per bit, so one thread waking does not clear it under
+  another), looks again after a full barrier and sleeps until the watched counter moves, the ring stops being OPEN, a
+  timeout or a signal. The header is `ring.h`'s too (`bgr_init_header`). Sleepers are
+  woken by device event bit 0 (`BERINGIA_DEVICE_GPU`, ABI 5), registered at start through
+  `callPlatformFunction("beringia_device_event_register")`: the handler runs in interrupt context and only wakes. On
+  a kernel without device events WAIT sleeps at most 1 ms at a time.
+- Closing the connection, or the process dying (`clientDied`), makes `BERINGIA_CALL_GPU_CLOSE`, which never blocks. A
+  reaper frees the pages only once the host has stored CLOSED in the ring's state word (on the device event, and
+  every 100 ms while a ring waits). The word is in the kernel-only page of the open request (`state_pa`): the ring's
+  header is the process's to write, and a process that writes CLOSED there only gets a log line ("its header says
+  CLOSED and its host does not: the pages stay"). A ring whose host never says CLOSED is never freed.
+- No IOKit per-client lock around the methods (`kIOUserClientDefaultLockingKey` false): a WAIT asleep does not hold
+  `IOServiceClose`. The methods and the close order themselves (the client's lock, the ring's references).
+- Against a loader without calls 39-41, `GPU_OPEN` answers `-ENOSYS` and OPEN `kIOReturnUnsupported` (one log line);
+  with no daemon on the host, `-ENODEV` and `kIOReturnNotAttached`. The client library then gives the process the CPU
+  device.
+- At most 64 rings (128 MiB wired at the default size).
+- Before its first ring the kext asks the host once whether it has the calls (a `GPU_KICK` of no ring: `-ENOSYS` or
+  not), so that against an older loader no process wires and frees a ring for nothing.
+- The accelerator's `BeringiaDeviceEvents` property counts the device events of bit 0 it has taken (updated from a
+  thread call), for tests.
+
+Built and linked into the KC (`kcinject: OK`, every import bound); the run that checks it is in
+[gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side).

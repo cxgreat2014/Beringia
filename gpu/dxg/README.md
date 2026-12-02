@@ -253,11 +253,11 @@ installed with `--image-patch`, as the CPU bundle is.
 A process chooses at its first call (`switch.c`):
 
 - With `XM2V_REMOTE=host:port` in its environment, every call goes to xm2v-server over TCP. That is what stage 0 uses.
-- Otherwise, with `xm2v-remote=` (any value but 0) in `kern.bootargs`, it chooses the remote device too. On macOS,
-  though, `client.c` then looks for the user client of xnulinux's `XnuCpuMetalAccelerator` or `XnuDrm` service, which
-  Beringia does not have (stage 1 gives `BeringiaMetalAccelerator` a user client and `client.c` a ring). It reads
-  `/etc/xnu-m2v-remote` only off macOS. So on Beringia the boot-arg leaves every process without a Metal device: do
-  not set it before stage 1.
+- Otherwise, with `xm2v-remote=` (any value but 0) in `kern.bootargs`, it chooses the remote device too. In stage 0
+  `client.c` then looked for the user client of xnulinux's `XnuCpuMetalAccelerator` or `XnuDrm` service, which Beringia
+  does not have, and every process was left without a Metal device. Since stage 1 that is the ring, and the CPU device
+  when the ring does not open ([below](#stage-1-the-ring-from-the-macos-side)). It reads `/etc/xnu-m2v-remote` only
+  off macOS.
 - Otherwise it gets the real bridge beside it (`dlopen` by path, then a `dlsym` per function): the CPU device, as
   before. The remote device is therefore not the default (checked below).
 
@@ -332,6 +332,101 @@ average (0.28 to 2.05). The second run's warm round, and its round with 4 MB buf
 - Not tried: a sandboxed process on the remote device (sockets are denied there; stage 1's ring is the answer), a
   second device in one process (`client.c` allows one), xnulinux's `mt.m` itself, and WindowServer or an application
   on the remote device.
+
+## Stage 1: the ring, from the macOS side
+
+ADR 0008's stage 1 moves the byte stream from TCP into a ring of wired XNU memory that `beringia-gpud` maps on Linux
+([the interface](../../docs/adr/0008-remote-metal-device.md#stage-1-interface-decided-2026-12-01-before-the-implementation)).
+The macOS side is three pieces, plus the loader's half of ABI 5 (`loader/README.md`: the attachment of
+`device_events` to `host/event.c`'s `bh_device_event`, and a `device_event` parameter for tests). The rest of the host
+side (`/dev/beringia-gpu`, calls 39-41 in the loader, the daemon) is gpu-linux's (`gpu/remote`).
+
+- **Device events (ABI 5)**, the hosted XNU patch `xnu/patches/hosted/0062-device-events-for-hosted-kexts-abi-5.patch`
+  (with `0061`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the
+  `device_events` word at the end of `beringia_shared`, the exchange and dispatch in `interrupt()`, and
+  `beringia_device_event_register`, which kexts reach through `callPlatformFunction` (they cannot import non-KPI
+  kernel symbols).
+- **`AGXDeviceUserClient`** on `BeringiaMetalAccelerator` ([kexts/BeringiaFramebuffer](../../kexts/BeringiaFramebuffer/README.md#the-metal-device-and-the-remote-devices-user-client-beringiametalaccelerator-beringia_metal1-or-2)):
+  the ring, calls 39-41, sleeping waiters woken by device event bit 0, and the close that frees the pages only once
+  the host says CLOSED.
+- **The client library's ring transport**: `src/xr_ring.c` (spinning, sleeping in the kernel, the doorbell) on
+  `gpu/remote/ring.h` (gpu-linux's, shared with `beringia-gpud` and the kext: the counters, the padding, when to
+  ring), and `patches/xnulinux/0001-xnu-m2v-remote-the-beringia-ring-transport.patch`, which makes xnulinux's
+  `client.c` move its bytes through it and `switch.c` choose it. `build-remote-client.sh` applies the patch to its
+  copies of the sources; nothing of xnulinux is committed.
+
+How a process chooses its device, once, at its first call (`switch.c`):
+
+| The process's environment and the boot arguments | Device |
+|---|---|
+| `XM2V_REMOTE=host:port` | remote, over TCP (stage 0's tests) |
+| `XM2V_REMOTE=ring` | remote, through the ring |
+| no `XM2V_REMOTE`, and `beringia_metal=2` (or xnulinux's `xm2v-remote=1`) | remote, through the ring, for every process |
+| otherwise (`beringia_metal=1`) | the CPU device, as before |
+
+The ring is opened when the process chooses. If it does not open (a loader without calls 39-41 answers `-ENOSYS`,
+a host without `beringia-gpud` `-ENODEV`, or there is no contiguous memory), the process gets the CPU device and
+stderr says why (`libxnu_m2v: no remote device (the host has no remote device (0xe00002c7)): the CPU device`). A ring
+that dies later is a lost device, not a switch. The boot argument makes the ring the remote mode's default: on
+Beringia there is no XnuDrm for `client.c`'s other macOS path.
+
+The transport, as built (ADR 0008's stage 1 interface as amended on 2026-12-01):
+
+- `client.c`'s messages and buffering are unchanged (flush points: an answer wanted, 1 MB written, 1 ms passed).
+  `ring.h` pads every message to 8 bytes in the ring and drops the padding on the way out (`len` excludes it), so
+  `client.c` sees its TCP stream. A flush copies what fits and publishes; a message longer than the ring streams.
+- Doorbells: the sleeping words say why a side sleeps (1 for data, 2 for room). After publishing, the client rings
+  (KICK) only if the daemon's word has the data bit; after consuming, only if it has the room bit. A side out of work
+  spins 50 µs, then sleeps in WAIT, which sets the bit of what it waits for (an answer: at most 1 s at a time, then a
+  look at the ring's state; room: 10 ms). An idle device makes no host calls, and one WAIT a second.
+- Counters are read once per pass and checked (`head - tail <= data_size`); a broken ring, or a state other than
+  OPEN, ends the device (`xr_die`).
+
+Tests:
+
+    gpu/dxg/test/ring/run.sh                 # Linux: the transport against a stand-in kext and daemon
+    sudo gpu/dxg/scripts/ring-run.sh --expect-unsupported   # one run: the kernel, the user client, the fallback
+
+`test/ring/run.sh` (verified 2026-12-01, gcc 14 and Ubuntu's cc): `xr_ring.c` built on Linux against `fake_iokit.h`
+(its WAIT as the kext's, with `ring.h`'s sleeping bits) and a stand-in daemon thread on `ring.h`'s host side that
+sleeps after 30 µs. 3000 messages of 0 to 3 rings' length, written in random pieces, and 1000 answers of up to 1.5
+rings arrived intact and in order through 64 KiB rings (7.4 MB) and 1 MiB rings (103 MB), also under AddressSanitizer
+and UBSan, each message 8-byte aligned in the ring. An idle second rang nobody; an `rx_head` set past the ring
+stopped the reader ("the ring is broken") and every later write; OPEN refused as an older loader and as a host
+without the daemon refuse it gave the fallback's message. Device events went only to a guest asleep for what the
+daemon had done (142 to 527 a run, at most 1 after the guest had woken). Kicks were many (3387 to 10127): the test
+writes each message in random pieces, and every publish while the daemon is still marked asleep for data rings it.
+
+`ring-run.sh` boots the desktop as `remote-run.sh` does, with the remote-capable bundle, `gpuring` and `metaltest`
+from build-remote-client.sh (`BERINGIA_REMOTE_CLIENT_OUT` for a tree's own copy), and a root LaunchDaemon
+(`tools/macos/metal-ring.sh`). It runs `tools/macos/gpuring` (the user client without Metal: refusals before OPEN,
+OPEN, the mapping, a WAIT that times out, KICK; also in a sandbox that admits only `AGXDeviceUserClient`, and in one
+that admits no user client), then `metaltest` on the CPU device and with `XM2V_REMOTE=ring`. Results:
+
+- Run `20261201-231308` (this tree's ABI 5 kernel and KC, a loader built from the same `abi.h`, which has no calls
+  39-41): the loader logged "ABI 5"; `BeringiaMetalAccelerator` logged "remote device user client ready (host calls on,
+  device events on)", so `callPlatformFunction("beringia_device_event_register")` reached the kernel's registration;
+  the orderly stop worked ("shutdown requested (stop)", "halt (1): the run ended itself").
+- `gpuring`, plain and in a sandbox that admits only `AGXDeviceUserClient`: every check passed (type 0 refused,
+  KICK, WAIT and the mapping refused before OPEN, a bad selector and a bad size refused, OPEN `kIOReturnUnsupported`,
+  the close). In a sandbox that denies every user client the open was refused (`0xe00002e2`, kernel: "IOUC
+  AGXDeviceUserClient failed MACF"), so a profile's `iokit-user-client-class` rule is what admits it (the real
+  profiles of WindowServer and applications are not tried yet). The kext logged its `-38` once.
+- `metaltest` on the CPU device passed (blit, compute). With `XM2V_REMOTE=ring` stderr said `libxnu_m2v: no remote
+  device (the host has no remote device (0xe00002c7)): the CPU device`, and every check passed on llvmpipe.
+- Run `20261202-001127` (the same, with the kext asking the host once, by a `GPU_KICK` of no ring, before it allocates
+  a ring): the kext logged the `-ENOSYS` once; `gpuring`'s OPEN took 1.05 ms the first time and 0.00 ms after; the
+  sandbox that denies every user client refused the open (`--expect-denied` passed). `MTLCreateSystemDefaultDevice`
+  took 1664 ms in the first process (a CPU turn), then 289 and 267 ms with `XM2V_REMOTE=ring` and 285 ms on the CPU
+  device: the fallback costs nothing measurable, and the first Metal process after the login is the slow one (in the
+  first run that was the ring turn, 1477 ms).
+- Run `20261202-030345` (on `draft6t1`, ADR 0009's two instances, with the loader's half of ABI 5): the loader logged
+  "kernel ABI 5: device events on CPU 0" at XNU's first host call. At 130 s the loader's `device_event` parameter
+  raised bit 0 three times and bit 5 (nobody's) once; `BeringiaMetalAccelerator`'s `BeringiaDeviceEvents` read 0
+  before and 3 after (uptime 163 s): the host's word and pending bit, CPU 0's kick, `interrupt()`'s exchange and
+  dispatch, and the kext's handler all work. The other checks passed as in the second run.
+- The desktop drew as without the change: the 300 s screenshot shows the menu bar, the widgets and the Dock's icons;
+  the kernel log was clean, in all three runs. The full e2e was not run here.
 
 ## Notes
 

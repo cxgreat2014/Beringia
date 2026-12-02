@@ -60,8 +60,8 @@ static int dump_set(const char *val, const struct kernel_param *kp)
 
 	if (!ldr.shared)
 		return -ENODEV;
-	/* the kernel writes its header version on its first host call; without it, the struct ends before dump_filter */
-	if (ldr.shared->kernel_abi != BERINGIA_ABI_VERSION) {
+	/* the kernel writes its header version on its first host call; below 2, the struct ends before dump_filter */
+	if (ldr.shared->kernel_abi < 2) {
 		bh_logf("xnu: the kernel was built with beringia ABI %u, this loader has %u: no dump",
 		    ldr.shared->kernel_abi, BERINGIA_ABI_VERSION);
 		return -EINVAL;
@@ -94,7 +94,7 @@ static int shutdown_set(const char *val, const struct kernel_param *kp)
 
 	if (!ldr.shared)
 		return -ENODEV;
-	if (ldr.shared->kernel_abi != BERINGIA_ABI_VERSION)
+	if (ldr.shared->kernel_abi < 4)         /* STOP and ESTOP came with ABI 4 */
 		return -EINVAL;
 	bit = (!strncmp(val, "esc", 3) || val[0] == '2') ? BERINGIA_PENDING_ESTOP : BERINGIA_PENDING_STOP;
 	bh_logf("xnu: shutdown requested (%s)", bit == BERINGIA_PENDING_ESTOP ? "escalate" : "stop");
@@ -108,6 +108,29 @@ static int shutdown_set(const char *val, const struct kernel_param *kp)
 static const struct kernel_param_ops shutdown_ops = { .set = shutdown_set };
 module_param_cb(shutdown, &shutdown_ops, NULL, 0200);
 MODULE_PARM_DESC(shutdown, "1: orderly shutdown; escalate: the kernel's own shutdown path");
+
+/*
+ * Tests: `echo BIT > .../device_event` raises device event BIT (ABI 5) as a host device would. BeringiaMetalAccelerator
+ * counts the events of bit 0 (its registry property BeringiaDeviceEvents); a bit nobody registered is dropped by XNU.
+ */
+static int device_event_set(const char *val, const struct kernel_param *kp)
+{
+	unsigned int bit;
+
+	if (!ldr.shared)
+		return -ENODEV;
+	if (kstrtouint(val, 0, &bit) || bit >= 64)
+		return -EINVAL;
+	if (!READ_ONCE(ldr.events_attached))
+		return -ENXIO;          /* the kernel is older than ABI 5, or has made no host call yet */
+	bh_logf("xnu: device event %u raised by hand", bit);
+	bh_device_event(bit);
+	return 0;
+}
+
+static const struct kernel_param_ops device_event_ops = { .set = device_event_set };
+module_param_cb(device_event, &device_event_ops, NULL, 0200);
+MODULE_PARM_DESC(device_event, "tests: raise device event BIT (0: the remote Metal rings) in the hosted XNU");
 
 static int state_get(char *buf, const struct kernel_param *kp)
 {
@@ -332,6 +355,7 @@ static int __init ldr_init(void)
 static void __exit ldr_exit(void)
 {
 	bh_chan_hangup();       /* a process holding /dev/beringia-chan sees end of file and lets beringia_host go */
+	bh_device_events_detach();      /* nothing may write into XNU's memory once its CPUs are gone */
 	bh_cpu_stop_all();
 	bh_fb_unpublish();
 	close_disk();

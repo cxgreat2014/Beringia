@@ -9,7 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$BERINGIA_BUILD/kexts/BeringiaFramebuffer
 bundle=$out/BeringiaFramebuffer.kext
 exe=$bundle/Contents/MacOS/BeringiaFramebuffer
-srcs=(BeringiaFramebuffer BeringiaPCI BeringiaGPUControl BeringiaDisplayHost BeringiaAccelerator BeringiaMetalAccelerator)
+srcs=(BeringiaFramebuffer BeringiaPCI BeringiaGPUControl BeringiaDisplayHost BeringiaAccelerator BeringiaMetalAccelerator
+	BeringiaGPUUserClient)
 objs=()
 cxx=$BERINGIA_TOOLCHAIN/binx86/target-clang++
 ld=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-ld
@@ -32,7 +33,8 @@ for src in "${srcs[@]}"; do
 		-DXNU_TARGET_OS_OSX -DXNU_PLATFORM_MacOSX -DLIBKERNCPP -DIOKIT \
 		-Dx86_64 -DX86_64 -D__X86_64__ -DLP64 -DPAGE_SIZE_FIXED \
 		-DCURRENT_MACHINE_CONFIG_LC=none \
-		-I"$BERINGIA_ROOT/xnu/include" -isystem "$kheaders" -isystem "$BERINGIA_SDK/usr/include" \
+		-I"$BERINGIA_ROOT/xnu/include" -I"$BERINGIA_ROOT/gpu/remote" -isystem "$kheaders" \
+		-isystem "$BERINGIA_SDK/usr/include" \
 		-Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers \
 		-Wno-deprecated-declarations -Wno-inconsistent-missing-override
 	objs+=("$out/$src.o")

@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Tue, 1 Dec 2026 13:47:24 +0900
+Subject: [PATCH] hosted: device events for hosted kexts (ABI 5)
+
+Until now the host could not wake a kext: the pending word carried only the
+timer, IPI and stop bits, and BeringiaInput and BeringiaNet poll. A remote
+Metal ring (ADR 0008) must not poll, or an idle device would make host calls.
+
+The host ORs a BERINGIA_DEVICE_* bit into beringia_shared.device_events (a word
+appended to the shared structure: ABI 5), sets BERINGIA_PENDING_DEVICE in CPU
+0's pending word and kicks the CPU. interrupt() takes the word with an atomic
+exchange and calls the handler registered for each bit; the idle path wakes
+for the new pending bit too. Handlers run in interrupt context and only wake a
+thread or a thread call.
+
+beringia_device_event_register(bit, handler, refcon) claims a bit. Hosted
+kexts cannot import non-KPI kernel symbols, so BeringiaPlatform answers
+callPlatformFunction("beringia_device_event_register", ...) with it; an older
+kernel answers kIOReturnUnsupported and its kexts poll.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ EXTERNAL_HEADERS/beringia/abi.h    | 14 ++++++-
+ EXTERNAL_HEADERS/beringia_hosted.h | 13 +++++++
+ iokit/Kernel/BeringiaPlatform.cpp  | 19 ++++++++++
+ osfmk/i386/pmCPU.c                 |  2 +-
+ osfmk/i386/trap.c                  |  5 ++-
+ osfmk/x86_64/beringia.c            | 61 ++++++++++++++++++++++++++++++
+ 6 files changed, 111 insertions(+), 3 deletions(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index 2ebeb18..026709d 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -20,7 +20,8 @@
+ #ifndef BERINGIA_ABI_H
+ #define BERINGIA_ABI_H
+ 
+-#define BERINGIA_ABI_VERSION    4       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP */
++#define BERINGIA_ABI_VERSION    5       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP;
++                                         * 5: device_events and BERINGIA_PENDING_DEVICE */
+ /* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
+  * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ, _NET_SEND, _NET_RECV) does not change it: an older loader answers -ENOSYS and the
+  * kext carries on without that service. */
+@@ -86,6 +87,12 @@ enum beringia_call {
+ #define BERINGIA_PENDING_STOP   (1u << 2)   /* the host is ending the run */
+ #define BERINGIA_PENDING_DUMP   (1u << 3)   /* bring-up: print every thread's state and backtrace */
+ #define BERINGIA_PENDING_ESTOP  (1u << 4)   /* the host is ending the run and it did not end in time */
++#define BERINGIA_PENDING_DEVICE (1u << 5)   /* the host raised bits in shared.device_events (ABI 5) */
++
++/* Bits of shared.device_events: which hosted service the host has news for (ADR 0008). */
++#define BERINGIA_DEVICE_GPU     0           /* a remote Metal ring: its rx_head or its state changed */
++#define BERINGIA_DEVICE_CHAN    1           /* the console channel has bytes for the guest */
++#define BERINGIA_DEVICE_FS      2           /* reserved for the host-call file system */
+ 
+ 
+ struct beringia_cpu_shared {
+@@ -116,6 +123,11 @@ struct beringia_shared {
+ 	/* written by XNU (BERINGIA_ABI_VERSION of the header it was built with) the first time it calls the host, so the
+ 	 * loader can tell a kernel without dump_filter (0) from its own; it is 0 for a kernel built before this field. */
+ 	unsigned int kernel_abi;
++	/* Host-to-kext events (ABI 5). The host ORs a BERINGIA_DEVICE_* bit in atomically, then sets BERINGIA_PENDING_DEVICE
++	 * in CPU 0's pending word and kicks that CPU; XNU's interrupt path takes the word with an atomic exchange and calls
++	 * the handler a kext registered for each bit. A kernel whose kernel_abi is below 5 ends before this word: the host
++	 * must not write it then. Appended last. */
++	volatile unsigned long long device_events;
+ };
+ 
+ /* BERINGIA_CALL_CPU_START: where a secondary CPU enters XNU. */
+diff --git a/EXTERNAL_HEADERS/beringia_hosted.h b/EXTERNAL_HEADERS/beringia_hosted.h
+index 1483202..cb437e6 100644
+--- a/EXTERNAL_HEADERS/beringia_hosted.h
++++ b/EXTERNAL_HEADERS/beringia_hosted.h
+@@ -74,5 +74,18 @@ void beringia_shutdown_init(void);
+ void beringia_shutdown_signal(unsigned int pending);
+ /* End the run from halt_all_cpus: reason 0 halt, 1 reboot. */
+ void beringia_halt(unsigned int reason) __attribute__((noreturn));
++/*
++ * Host-to-kext events (ABI 5, beringia_shared.device_events). A hosted kext registers a handler for one bit
++ * (BERINGIA_DEVICE_*); handler NULL unregisters (a handler already running on another CPU still finishes, so its
++ * refcon must outlive it). Handlers run in interrupt context with interrupts off: they only wake a thread, a thread call
++ * or a work loop. Kexts cannot import this non-KPI symbol: they reach it through the platform expert,
++ * callPlatformFunction("beringia_device_event_register", false, (void *)bit, handler, refcon, NULL) (BeringiaPlatform).
++ * Returns KERN_SUCCESS, KERN_INVALID_ARGUMENT (no such bit, or not hosted) or KERN_NO_SPACE (another handler holds
++ * the bit).
++ */
++typedef void (*beringia_device_event_handler_t)(void *refcon, unsigned int bit);
++int beringia_device_event_register(unsigned int bit, beringia_device_event_handler_t handler, void *refcon);
++/* Interrupt context: take beringia_shared.device_events and call the handlers of its bits. */
++void beringia_device_events_dispatch(void);
+ 
+ #endif /* _BERINGIA_HOSTED_H_ */
+diff --git a/iokit/Kernel/BeringiaPlatform.cpp b/iokit/Kernel/BeringiaPlatform.cpp
+index 57d1149..68ead76 100644
+--- a/iokit/Kernel/BeringiaPlatform.cpp
++++ b/iokit/Kernel/BeringiaPlatform.cpp
+@@ -267,6 +267,25 @@ public:
+ 		(void)secs;
+ 	}
+ 
++	/*
++	 * Host-to-kext events (beringia_device_event_register, ABI 5) for hosted kexts, which cannot import the kernel's
++	 * non-KPI symbols: getPlatform()->callPlatformFunction("beringia_device_event_register", false, (void *)bit,
++	 * handler, refcon, NULL). kIOReturnUnsupported from an older kernel means no events: the kext polls.
++	 */
++	virtual IOReturn callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1,
++	    void *param2, void *param3, void *param4) APPLE_KEXT_OVERRIDE
++	{
++		if (functionName && functionName->isEqualTo("beringia_device_event_register")) {
++			int kr = beringia_device_event_register((unsigned int)(uintptr_t)param1,
++			    (beringia_device_event_handler_t)param2, param3);
++
++			return kr == KERN_SUCCESS ? kIOReturnSuccess :
++			       kr == KERN_NO_SPACE ? kIOReturnExclusiveAccess : kIOReturnBadArgument;
++		}
++		return IODTPlatformExpert::callPlatformFunction(functionName, waitForFunction, param1, param2, param3,
++		           param4);
++	}
++
+ 	/* There is no NVRAM on the hosted platform, and saving the panic log to it would wedge the machine; the host
+ 	 * already captures the whole console (including the backtrace) synchronously to a file on the Windows side. */
+ 	virtual IOByteCount savePanicInfo(UInt8 *buffer, IOByteCount length) APPLE_KEXT_OVERRIDE
+diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
+index 702e45e..90510dc 100644
+--- a/osfmk/i386/pmCPU.c
++++ b/osfmk/i386/pmCPU.c
+@@ -188,7 +188,7 @@ machine_idle(void)
+ 			beringia_call(BERINGIA_CALL_IDLE, deadline, (unsigned long)&beringia_shared.cpu[cpu].pending);
+ 			if (beringia_shared.cpu[cpu].pending &
+ 			    (BERINGIA_PENDING_TIMER | BERINGIA_PENDING_IPI | BERINGIA_PENDING_DUMP |
+-			    BERINGIA_PENDING_STOP | BERINGIA_PENDING_ESTOP)) {
++			    BERINGIA_PENDING_STOP | BERINGIA_PENDING_ESTOP | BERINGIA_PENDING_DEVICE)) {
+ 				lapic_timer_swi();       /* interrupt() takes every pending bit */
+ 			}
+ 		} else {
+diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
+index 498c55d..fdf9d04 100644
+--- a/osfmk/i386/trap.c
++++ b/osfmk/i386/trap.c
+@@ -397,7 +397,7 @@ interrupt(x86_saved_state_t *state)
+ 		 */
+ 		pending = __atomic_fetch_and(&beringia_shared.cpu[beringia_cpu()].pending,
+ 		    ~(BERINGIA_PENDING_TIMER | BERINGIA_PENDING_IPI | BERINGIA_PENDING_DUMP |
+-		    BERINGIA_PENDING_STOP | BERINGIA_PENDING_ESTOP), __ATOMIC_SEQ_CST);
++		    BERINGIA_PENDING_STOP | BERINGIA_PENDING_ESTOP | BERINGIA_PENDING_DEVICE), __ATOMIC_SEQ_CST);
+ 		if (xnu_timer) {
+ 			pending |= BERINGIA_PENDING_TIMER;
+ 		}
+@@ -416,6 +416,9 @@ interrupt(x86_saved_state_t *state)
+ 		if (pending & (BERINGIA_PENDING_STOP | BERINGIA_PENDING_ESTOP)) {
+ 			beringia_shutdown_signal(pending);
+ 		}
++		if (pending & BERINGIA_PENDING_DEVICE) {
++			beringia_device_events_dispatch();
++		}
+ 		return;
+ 	}
+ 
+diff --git a/osfmk/x86_64/beringia.c b/osfmk/x86_64/beringia.c
+index cd359e3..702236f 100644
+--- a/osfmk/x86_64/beringia.c
++++ b/osfmk/x86_64/beringia.c
+@@ -181,6 +181,67 @@ beringia_shutdown_signal(unsigned int pending)
+ 	thread_call_enter1(beringia_shutdown_call, (thread_call_param_t)(uintptr_t)how);
+ }
+ 
++/*
++ * Host-to-kext events (ABI 5, ADR 0008): the host ORs a BERINGIA_DEVICE_* bit into beringia_shared.device_events, sets
++ * BERINGIA_PENDING_DEVICE in CPU 0's pending word and kicks it, and interrupt() calls the dispatch below. Until stage 1
++ * kexts could only poll their host services (BeringiaInput, BeringiaNet); a remote Metal ring must not, or an idle
++ * device would make host calls.
++ *
++ * A slot is claimed with a compare-and-swap (so two kexts cannot both take a bit), its refcon stored, then its handler
++ * published with release order; the dispatch loads the handler with acquire order before the refcon, so it never calls
++ * a handler with another one's refcon. An event for a bit with no handler is dropped and counted: its kext polls, or is
++ * not loaded.
++ */
++#define BERINGIA_DEVICE_BITS    64
++#define BERINGIA_DEVICE_CLAIMED ((beringia_device_event_handler_t)(uintptr_t)1)
++
++static struct {
++	beringia_device_event_handler_t handler;
++	void *refcon;
++} beringia_device_handlers[BERINGIA_DEVICE_BITS];
++unsigned long long beringia_device_events_dropped;
++
++int
++beringia_device_event_register(unsigned int bit, beringia_device_event_handler_t handler, void *refcon)
++{
++	beringia_device_event_handler_t expected = NULL;
++
++	if (!beringia_hosted() || bit >= BERINGIA_DEVICE_BITS || handler == BERINGIA_DEVICE_CLAIMED) {
++		return KERN_INVALID_ARGUMENT;
++	}
++	if (handler == NULL) {
++		__atomic_store_n(&beringia_device_handlers[bit].handler, NULL, __ATOMIC_RELEASE);
++		return KERN_SUCCESS;
++	}
++	if (!__atomic_compare_exchange_n(&beringia_device_handlers[bit].handler, &expected, BERINGIA_DEVICE_CLAIMED,
++	    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++		return KERN_NO_SPACE;
++	}
++	beringia_device_handlers[bit].refcon = refcon;
++	__atomic_store_n(&beringia_device_handlers[bit].handler, handler, __ATOMIC_RELEASE);
++	return KERN_SUCCESS;
++}
++
++/* Interrupt context, interrupts off. The word is taken whole: bits the host sets meanwhile raise PENDING_DEVICE again. */
++void
++beringia_device_events_dispatch(void)
++{
++	unsigned long long events = __atomic_exchange_n(&beringia_shared.device_events, 0ULL, __ATOMIC_SEQ_CST);
++
++	while (events) {
++		unsigned int bit = (unsigned int)__builtin_ctzll(events);
++		beringia_device_event_handler_t handler;
++
++		events &= events - 1;
++		handler = __atomic_load_n(&beringia_device_handlers[bit].handler, __ATOMIC_ACQUIRE);
++		if (handler != NULL && handler != BERINGIA_DEVICE_CLAIMED) {
++			handler(beringia_device_handlers[bit].refcon, bit);
++		} else {
++			beringia_device_events_dropped++;
++		}
++	}
++}
++
+ /*
+  * Random bytes from the host CSPRNG, for the hosted build before the corecrypto kext registers (g_crypto_funcs is
+  * NULL then). The host call reads a physical address, so bounce through a buffer in the kernel image, whose physical

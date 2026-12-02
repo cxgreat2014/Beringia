@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The remote Metal device's user client (ADR 0008, stage 1): the interface between BeringiaMetalAccelerator's
+ * AGXDeviceUserClient (APSL-2.0) and the macOS client library (gpu/dxg, GPL-2.0-or-later). Plain C, includes nothing;
+ * the ring itself is struct beringia_gpu_ring_hdr in xnu/include/beringia/abi.h.
+ *
+ * A process opens the user client on the "IOAccelerator" service BeringiaMetalAccelerator with IOServiceOpen type
+ * BERINGIA_GPU_CONNECT_TYPE (any other type gets no client: Metal itself opens accelerators), calls OPEN, maps the ring
+ * with IOConnectMapMemory64(BERINGIA_GPU_MEMORY_RING), and then moves bytes in the mapped ring by itself. It calls into
+ * the kernel only to ring the host (KICK, when the header says the host sleeps) and to sleep (WAIT, after spinning).
+ * Closing the connection, or the process dying, closes the ring: the kext makes BERINGIA_CALL_GPU_CLOSE and frees the
+ * pages once the host says the ring is closed (in a kernel-only word: the ring's header is the process's to write).
+ */
+#ifndef BERINGIA_GPU_USER_CLIENT_H
+#define BERINGIA_GPU_USER_CLIENT_H
+
+#define BERINGIA_GPU_CONNECT_TYPE   0x4247524eu     /* IOServiceOpen type: 'BGRN' */
+#define BERINGIA_GPU_MEMORY_RING    0               /* IOConnectMapMemory64 type: the whole ring, read-write */
+
+/* IOConnectCallScalarMethod selectors */
+enum beringia_gpu_method {
+	/* in: data_size (0: the default, 1 MiB; else a power of two, 64 KiB to 4 MiB)
+	 * out: id, data_size, ring size, flags (BERINGIA_GPU_FLAG_*)
+	 * One ring per connection. kIOReturnUnsupported: no remote device here (no host call entry, or a host without
+	 * calls 39-41, which answers -ENOSYS): use the CPU device. kIOReturnNotAttached: the host has no daemon (-ENODEV).
+	 * kIOReturnNoMemory: no contiguous memory, even for the smallest ring. */
+	BERINGIA_GPU_METHOD_OPEN = 0,
+	/* in: nothing. BERINGIA_CALL_GPU_KICK: the process produced into or consumed from its ring and the header's
+	 * host_sleeping was set. kIOReturnNotAttached: the ring is dead. */
+	BERINGIA_GPU_METHOD_KICK = 1,
+	/* in: which (BERINGIA_GPU_WAIT_*), the value of that counter the caller last saw, a timeout in microseconds (0:
+	 * none). While it sleeps, guest_sleeping has the bit of what it waits for (gpu/remote/ring.h: BGR_WAIT_DATA for
+	 * WAIT_RX, BGR_WAIT_SPACE for WAIT_TX). Returns kIOReturnSuccess once the counter differs, kIOReturnTimeout,
+	 * kIOReturnAborted (a signal), or kIOReturnNotAttached once the ring's state is no longer OPEN. */
+	BERINGIA_GPU_METHOD_WAIT = 2,
+	BERINGIA_GPU_METHOD_COUNT
+};
+
+#define BERINGIA_GPU_WAIT_RX        0               /* wait for rx_head to move: the host produced */
+#define BERINGIA_GPU_WAIT_TX        1               /* wait for tx_tail to move: the host consumed (room to write) */
+
+#define BERINGIA_GPU_FLAG_EVENTS    1u              /* device events wake WAIT; without them WAIT polls every 1 ms */
+
+#endif /* BERINGIA_GPU_USER_CLIENT_H */

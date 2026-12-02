@@ -60,6 +60,9 @@
 #define bh_chan_write           BH_RENAME(_chan_write)
 #define bh_chan_read            BH_RENAME(_chan_read)
 #define bh_chan_hangup          BH_RENAME(_chan_hangup)
+#define bh_device_events_attach BH_RENAME(_device_events_attach)
+#define bh_device_events_detach BH_RENAME(_device_events_detach)
+#define bh_device_event         BH_RENAME(_device_event)
 #endif
 
 #ifdef __KERNEL__
@@ -222,5 +225,17 @@ long bh_net_recv(void *buf, unsigned long size);
 long bh_chan_write(const void *buf, unsigned long len);
 long bh_chan_read(void *buf, unsigned long size);
 void bh_chan_hangup(void);
+
+/* ---- device events (ABI 5, host/event.c) ---- */
+
+/*
+ * The loader attaches the foreign kernel's beringia_shared.device_events, the pending word of the CPU that takes the
+ * events and the pending bit (BERINGIA_PENDING_DEVICE) once the kernel says it has them (kernel_abi >= 5), and detaches
+ * them before the run ends. bh_device_event(bit), from any context: OR the bit in, set the pending bit, kick the CPU.
+ * Without an attachment it only counts: the guest's kexts poll.
+ */
+void bh_device_events_attach(volatile bh_u64 *events, volatile unsigned int *pending, unsigned int pending_bit, int cpu);
+void bh_device_events_detach(void);
+void bh_device_event(unsigned int bit);
 
 #endif /* BERINGIA_HOST_H */

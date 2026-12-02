@@ -143,6 +143,13 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
   quiescent state, other Linux tasks run).
 - **IPIs between XNU CPUs**: the sender sets the target's pending word and asks the host to kick the target's Linux
   CPU (wake its idle wait or send a reschedule IPI, which is forwarded and followed by XNU's `cpu_signal_handler`).
+- **Device events (ABI 5)**: the way the host wakes a hosted kext. The host ORs a bit into
+  `beringia_shared.device_events`, sets `BERINGIA_PENDING_DEVICE` in CPU 0's pending word and kicks that CPU;
+  `interrupt()` (and the idle path) takes the word with an atomic exchange and calls the handler registered for each
+  bit (`beringia_device_event_register`, which kexts reach through the platform expert's `callPlatformFunction`).
+  Handlers run in interrupt context and only wake a thread. Bit 0 is the remote Metal device's rings (ADR 0008), bit 1
+  the console channel. The loader attaches the word and the pending bit to the host's `bh_device_event`
+  (`host/event.c`) at XNU's first host call, when `kernel_abi` is at least 5. BeringiaInput and BeringiaNet still poll.
 - **NMI / #MC** are meant to be forwarded to Linux (XNU's own NMI-based facilities, panic NMIs, are then
   unavailable). An NMI in the foreign world enters XNU's NMI handler, whose hosted `interrupt()` path forwards it as
   vector 2 like any other vector; the host uses that to recall a CPU that does not stop (section 6). A #MC still

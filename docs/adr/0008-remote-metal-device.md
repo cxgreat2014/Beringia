@@ -2,7 +2,9 @@
 # 0008 — A remote Metal device: each process's `xnu_m2v.h` calls run in a Linux daemon on dzn (`/dev/dxg`)
 
 Status: proposed. Stage 0 is done (2026-12-01): the Linux half (`gpu/dxg`), and in macOS `client.c` over TCP from an
-unsandboxed `metaltest` on dzn (runs `20261201-102728`, `20261201-104554`).
+unsandboxed `metaltest` on dzn (runs `20261201-102728`, `20261201-104554`). Stage 1's macOS side is built: the ABI 5
+kernel patch, `AGXDeviceUserClient` and `client.c`'s ring transport ([gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side));
+its host side and the joint tests are not done.
 
 ## Context
 
@@ -136,7 +138,7 @@ pending word carries only the timer, IPI and stop bits.
 | Stage | What | Exit criteria |
 |---|---|---|
 | 0 | Linux: bridge and `xm2v-server` on dzn | `t2` and `t3` pass on dzn, or each failure names the missing Vulkan feature (done). `client.c` over TCP from unsandboxed `metaltest` and `mt.m` (done: `metaltest`, with mt.m's scene, runs `20261201-102728` and `20261201-104554`) |
-| 1 | Ring transport, process per device | Tests pass sandboxed. An empty commit+wait takes under 100 µs median over 10,000 runs (target inferred). 0 host calls/s idle. A client killed with `-9` leaves nothing in the daemon. A daemon killed with `-9` fails its clients within 1 s, with no panic |
+| 1 | Ring transport, process per device (macOS side built: ABI 5, `AGXDeviceUserClient`, the ring in `client.c`; against a loader without calls 39-41 the user client opens, sandboxed too, and `XM2V_REMOTE=ring` falls back to the CPU device, runs `20261201-231308`, `20261202-001127`; device events from the host reach the kext, run `20261202-030345`; the joint tests are not done) | Tests pass sandboxed. An empty commit+wait takes under 100 µs median over 10,000 runs (target inferred). 0 host calls/s idle. A client killed with `-9` leaves nothing in the daemon. A daemon killed with `-9` fails its clients within 1 s, with no panic |
 | 2 | WindowServer and apps on the remote device, VRAM path | Desktop login. Frames/s during a 10 s window drag at 1920x1080 (`inject.py`, `beringia-viewer --seconds`) against the CPU device |
 | 3 | Display pipe, VBL, one daemon | The same drag at ≥ 55 fps median, at the pipe and at the viewer. No stuck presents in 30 minutes |
 | 4 | Buffers in daemon-mapped XNU pages | Half the bytes copied per frame of stage 3, at the same frame rate |
@@ -254,6 +256,18 @@ and opened by one process at a time.
     call once with `ECONNRESET` (`-ECONNRESET` for the guest); its writes are refused until then. So every byte after
     a reset belongs to the new stream, and neither end has to find a message boundary in the middle of a stream.
   - With nobody holding Linux's end, `CHAN_WRITE` takes the guest's bytes and drops them.
+
+**As built on the macOS side** (gpu-xnu, 2026-12-01, with the amendments of that day: the sleeping words say why a
+side sleeps, every message is padded to 8 bytes, both sides use `gpu/remote/ring.h`):
+- The kext fills the header before `GPU_OPEN` (`bgr_init_header`: `magic`, `version`, `data_size`, `state = OPEN`,
+  the rest 0). The open request lives in a kernel-only page, never in the ring.
+- A guest thread sleeps in the kext's WAIT, which sets `BGR_WAIT_DATA` or `BGR_WAIT_SPACE` in `guest_sleeping` while
+  any thread of the client sleeps for it. The client rings (`GPU_KICK`) after publishing only if `host_sleeping` has
+  the data bit, after consuming only if it has the room bit.
+- `GPU_OPEN` answering `-ENOSYS` (an older loader) or `-ENODEV` (no daemon) leaves the process on the CPU device.
+- Kexts reach `beringia_device_event_register` through `callPlatformFunction("beringia_device_event_register")` on the
+  platform expert (they cannot import non-KPI kernel symbols). The host must write `device_events` only when
+  `kernel_abi >= 5`.
 
 **Who builds what.**
 - **gpu-linux**:
