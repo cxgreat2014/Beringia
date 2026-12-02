@@ -12,6 +12,8 @@
 # BERINGIA_INSTANCE=N (docs/adr/0009-two-instances.md): instance N's link, beringiaN on 192.168.(77+N).0/24, with its
 # own dnsmasq (leases in /run/beringiaN/, or /run/beringia/ for instance 0) and NAT table (beringiaN). IPv4 forwarding
 # is the host's: the first up saves it, and the down of the last instance whose link is up puts it back.
+# The Windows folders go with the network: up starts tools/net/beringia-share.sh's smbd when its prepare has run (as
+# scripts/run/chrome-demo.sh does before the boot), and down stops it.
 set -euo pipefail
 inst=${BERINGIA_INSTANCE:-0}
 case $inst in [0-9]) ;; *) echo "beringia-net: BERINGIA_INSTANCE=$inst: want a number" >&2; exit 1 ;; esac
@@ -81,9 +83,14 @@ EOF
 		echo "beringia-net: warning: no NAT (default route: ${wan:-none}); the link reaches the host only" >&2
 	fi
 	echo "beringia-net: $dev $p.1/24, NAT $nat, DHCP $p.10-50 (leases $state/dnsmasq.leases)"
+	# the shares need the address; a share that fails must not take the network down with it
+	if [ -f "$state/share/smb.conf" ]; then
+		"$(dirname "$0")/beringia-share.sh" up || echo "beringia-net: warning: the Windows folders did not start" >&2
+	fi
 }
 
 down() {
+	"$(dirname "$0")/beringia-share.sh" down > /dev/null || true
 	stop_dnsmasq
 	nft delete table ip "$table" 2> /dev/null || true
 	# another instance's link still forwards (its NAT table is there): leave forwarding on for it

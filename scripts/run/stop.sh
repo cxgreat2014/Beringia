@@ -91,6 +91,8 @@ fi
 
 # The host settings boot.sh changed (fail-fast panics, RCU stall timeout, console log level).
 restore_host_settings
+# The run's Windows folders: smbd and this run's password end with the run (the network stays up for the harvest).
+"$BERINGIA_ROOT/tools/net/beringia-share.sh" down > /dev/null 2>&1 || echo "tools/net/beringia-share.sh down failed" >&2
 
 if [ -n "$arm" ] && [ -f "$arm" ]; then
 	if [ -n "$run_dir" ] && [ -d "$run_dir" ]; then mv -f "$arm" "$run_dir/armed.stopped"; else rm -f "$arm"; fi

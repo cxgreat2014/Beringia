@@ -306,11 +306,98 @@ ssh -i ~/beringia-work/ssh/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHo
 
 The address is the newest lease in `/run/beringia/dnsmasq.leases` (written by `tools/net/beringia-net.sh`'s dnsmasq; its
 log is `/run/beringia/dnsmasq.log`). sshd is socket-activated, and the first connection also makes its host keys, so it
-takes a few seconds; every run's image makes new ones, hence no known-hosts file. The password `beringia` works too, for
-an administrator: sshd answers on the VM's address on `beringia0`, behind Linux's NAT, and anything that can route to
-192.168.77.0/24 through the WSL VM (`beringia-net.sh` turns IPv4 forwarding on) could try it, so do not route that
-network from elsewhere. Any image patch can do the same: `remote-login.py [--key PUBKEY] [--user NAME] MNT`, after
-`gui-user.py`.
+takes a few seconds; every run's image makes new ones, hence no known-hosts file.
+
+With a key, sshd takes keys only: `remote-login.py --key` adds `/etc/ssh/sshd_config.d/050-beringia-keys-only.conf`
+(`PasswordAuthentication no`, `KbdInteractiveAuthentication no`). macOS 26's `sshd_config` includes that directory
+before its own settings, and sshd keeps the first value it reads. The test account's password `beringia` is in this
+repository, and sshd answers on the VM's address on `beringia0`, behind Linux's NAT, where anything that can route to
+192.168.77.0/24 through the WSL VM (`beringia-net.sh` turns IPv4 forwarding on) could try it.
+`BERINGIA_SSH_PASSWORDS=1` (`remote-login.py --allow-passwords`) keeps password logins; without a key they stay on, as
+there is no other way in, so do not route that network from elsewhere. Any image patch can do the same:
+`remote-login.py [--key PUBKEY] [--allow-passwords] [--user NAME] MNT`, after `gui-user.py`. In run `20261201-130437`
+the key logged in and the password, really offered, was refused (`Permission denied (publickey)`).
+
+### Windows folders in macOS
+
+Folders on the Windows side show in macOS as network volumes at `/Volumes/NAME`. Linux shares them with Samba over
+the instance's link (`beringia0`, or `beringiaN`); macOS mounts them at boot. By default it is the Windows user's
+Desktop, as `/Volumes/Desktop`. In run `20261201-233146` the Desktop was mounted 9 s after the mount daemon started, a
+file made on the Windows side read in macOS and one written in macOS appeared on Windows, 64 MB went at 37.9 MB/s from
+Windows to macOS (MD5 checked) and at 34.8 MB/s the other way (`dd`, SMB 3.1.1 with AES-128-GMAC signing), Finder
+opened it on the Windows Desktop's files (`open /Volumes/Desktop`), and the share was unmounted at the shutdown; run
+`20261202-001845`: 39.2 and 33.2 MB/s. Samba is set up once ([setup/wsl2.md](setup/wsl2.md#packages-for-the-windows-folders)):
+
+```sh
+sudo scripts/run/chrome-demo.sh                       # the default: BERINGIA_SHARES unset, the Windows Desktop
+sudo BERINGIA_SHARES='C:/Users/me/Documents=Documents;D:/data=Data:ro' scripts/run/chrome-demo.sh
+sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS's connection
+```
+
+- `BERINGIA_SHARES` lists `PATH=NAME` entries separated by `;`, `:ro` for read-only; `PATH` is a Windows path (as
+  `wslpath` takes it) or a Linux one, `NAME` the share and the volume. Unset, Windows is asked for the Desktop folder
+  (it may have moved, e.g. into OneDrive); `none` shares nothing.
+- `tools/net/beringia-share.sh prepare` (run by `chrome-demo.sh` before the boot) writes everything into the
+  instance's `/run/beringia/share` (`/run/beringiaN/share`, 0700): a `smb.conf` of its own, the shares, a new random password, the account in a passdb of
+  its own, and `client.conf` for macOS. The system's `/etc/samba` is not used. `beringia-net.sh up` starts `smbd` once
+  link has its address, `beringia-net.sh down` stops it and deletes the password and the passdb; `smbd`'s log
+  stays as `log.*` there. With two instances ([adr/0009-two-instances.md](adr/0009-two-instances.md)) each has its own
+  `smbd`, bound to its own address (192.168.77.1, 192.168.78.1), with its own shares and password: the runs start and
+  stop on their own, and one shared `smbd` would have to be reconfigured, its clients disturbed, whenever one did.
+- In macOS, `tools/disk/windows-share.py` puts `client.conf` into the run's image copy, root-only
+  (`/private/var/db/beringia/windows-share.conf`, 0600), and installs the LaunchDaemon `org.beringia.windows-share`
+  (`tools/net/share-mount.sh`). It mounts each share as the account `beringia`, onto a mount point that account owns,
+  as Finder would, retrying every 5 s until the server answers, and unmounts at the shutdown. Its log is
+  `/var/tmp/org.beringia.windows-share.log`. It mounts with `-o soft` (`BERINGIA_SHARE_MOUNT`): calls fail rather than
+  hang if the Linux side goes away first. The account's Finder is set to show connected servers on the desktop.
+- Spotlight does not cope with them yet: in Beringia's single-volume image mds cannot make its record of the boot data
+  disk when another volume appears ("Couldn't create MDSDisk for boot data disk"), fails an assertion
+  (`MDSDiskStorePolicy.m:608`), and does so again each time launchd restarts it, with longer pauses each time: 10 times
+  in 11 minutes in run `20261202-022914`, so Spotlight is down while a share is mounted. Neither Spotlight's
+  `ExternalVolumesIgnore` (run `20261202-001845`, which mds logged it had read) nor a `nobrowse` mount
+  (`BERINGIA_SHARE_MOUNT=soft,nobrowse`, run `20261202-022914`) keeps mds away from it. The fix is a real Data volume
+  (P3 in [plan.md](plan.md)); until then `BERINGIA_SHARES=none` keeps Spotlight up.
+- macOS needs the SMB client kext: `smbfs.kext` (with `triggers.kext` and `Compression.kext`) is in the prelinked
+  kernel (`scripts/kc/full-system.kexts`), and `kexts/BeringiaSMB`, a codeless kext, starts it at boot through an IOKit
+  personality. `mount_smbfs` would load it through kernelmanagerd, which cannot load anything from Beringia's prelinked
+  kernel: without smbfs (run `20261201-130437`), and with smbfs linked in but not started (run `20261201-211554`),
+  every mount failed with "failed to intitialize the smb library: Device not configured". The SMB library asks for
+  the kext only when no `smbfs` file system is registered (`getvfsbyname`); with BeringiaSMB, `lsvfs` lists `smbfs`
+  (run `20261201-233146`).
+- macOS's metadata (resource forks, Finder info) is kept as extended attributes, which drvfs stores as NTFS extended
+  attributes, not as `._` files in the Windows folder; Finder's `.DS_Store` files are refused there. Files are read
+  and written as the Linux owner of the first share's folder (on `/mnt/c`, the WSL default user), never as root.
+
+Security: `smbd` listens on 192.168.77.1:445 only (instance N: 192.168.(77+N).1), the Linux end of the instance's link
+(bound to that address, and configured to refuse any client outside its /24), with SMB3 at least, no guest access and one account whose password is new for
+every run and is stored only root-readable on both sides. The password is in `mount_smbfs`'s arguments while it mounts;
+macOS shows a process's arguments to its own user and root only. Against a copy of the configuration on 127.0.0.1,
+`smbclient` with a wrong password, as a guest and over SMB2 was refused. As with ssh, anything that can route to
+192.168.77.0/24 through the WSL VM could try it, so do not route that network from elsewhere.
+
+### Safari and other applications
+
+Safari is not on the system volume since macOS 13: it is in the App cryptex, an APFS image that `cryptexd` grafts at
+`/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points. Beringia's image has no Preboot volume
+and nothing grafts it, so `chrome-demo.sh` copies the cryptex's tree there on the run's image copy
+(`tools/disk/app-cryptex.sh`; the golden image is not changed). For 25A353 x86_64 the App cryptex is
+`090-87766-656.dmg` (`AppCryptex.apfs`, 48 MB, a raw APFS image; its trust cache `090-87766-656.dmg.trustcache` is
+among the OTA's x86 sidecars). Name it in `local.env`, e.g.
+`BERINGIA_APP_CRYPTEX=$BERINGIA_ASSETS/.../090-87766-656.dmg` with the absolute path where your assets keep it; unset,
+`chrome-demo.sh` says so and runs without Safari. WebKit and Safari's frameworks are in the OS cryptex, which was
+merged into `system.cryptex.img` without its symlinks: `tools/disk/framework-links.py` gives the 25 frameworks concerned their
+`Versions/Current` and top-level links again, also on the run's copy.
+
+What works (runs `20261201-130437`, `20261201-211554` and `20261201-233146`, 4 CPUs, 1920x1080, opened over ssh with
+`open -a`):
+
+| Application | Result |
+|---|---|
+| Safari 26.0 | Opens a window; loads a page served from Linux on `beringia0` and runs its script (`Safari/605.1.15`, WebKit's WebContent, Networking and GPU processes, Safari's History and SafeBrowsing services). An internet page (`image.baidu.com`, opened about 5 minutes after the boot) stayed blank: macOS resolved the name, but its TCP connections to every internet address (Baidu's, Apple's, Google's, Chrome's too) stayed in `SYN_SENT` until they timed out, while Chrome had loaded `www.baidu.com` earlier in the run. In run `20261201-211554` Safari opened `www.baidu.com` 150 s after the boot and stayed blank the same way, while Linux's own `curl` of that page timed out at the same moment: new connections from WSL to the internet were going unanswered ([current-issues.md](current-issues.md)), not a Safari problem. Through the reverse SOCKS proxy on the Linux side, whose connections leave from Windows (as Chrome uses with `--proxy-server`), Safari loaded `www.baidu.com` with its images (run `20261201-233146`; macOS's proxy set with `networksetup -setsocksfirewallproxy Ethernet 192.168.77.1 1080`) |
+| Notes, Calculator, TextEdit, System Settings | Each opens its window (in WindowServer's window list and on screen); System Settings shows its General pane. None wrote a crash report |
+
+`tests/e2e/chrome-desktop.sh` checks Safari with a page it serves itself (`safari-loads-page`) and the four
+applications (`apps-open`).
 
 ### A shell and commands without the network
 

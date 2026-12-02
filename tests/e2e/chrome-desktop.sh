@@ -14,10 +14,13 @@
 # (tools/beringia; skipped without it); the desktop and the Dock's icons in the
 # framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
 # that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes); a long
-# page scrolling down with the wheel and back up.
+# page scrolling down with the wheel and back up. Over ssh as well: the test account's password refused (keys only);
+# the Windows folders (tools/net/beringia-share.sh) read and written both ways; Safari loading a page served on the
+# link (beringiaN); Notes, Calculator, TextEdit and System Settings opening their windows.
 # After the shutdown: a clean halt and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
 # of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); no process
-# spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed.
+# spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed; no process with three
+# or more of them.
 #
 # With BERINGIA_INSTANCE=N it boots or attaches to instance N's run (docs/adr/0009-two-instances.md), and checks that
 # instance's display, input, network and modules; another instance can run its own test at the same time.
@@ -64,10 +67,10 @@ mkdir -p "$out"
 : > "$out/result.txt"
 rm -f "$out"/*.raw "$out"/*.geom "$out"/*.png	# frames of an earlier test of this run: never compare those
 started=$(date -d "$(sed -n 's/^date=//p' "$rd/meta.txt")" +%s 2>/dev/null || echo 0)
-fails=0 passes=0
-res() {	# res CHECK PASS|FAIL|SKIP DETAIL
+fails=0 passes=0 known=0
+res() {	# res CHECK PASS|FAIL|SKIP|KNOWN DETAIL (KNOWN: a known problem, neither a pass nor a failure)
 	printf '%-4s %-26s %s\n' "$2" "$1" "$3" | tee -a "$out/result.txt"
-	case $2 in FAIL) fails=$((fails + 1)) ;; PASS) passes=$((passes + 1)) ;; esac
+	case $2 in FAIL) fails=$((fails + 1)) ;; PASS) passes=$((passes + 1)) ;; KNOWN) known=$((known + 1)) ;; esac
 }
 echo "e2e run $run_id, $url, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null)" | tee -a "$out/result.txt"
 
@@ -130,6 +133,65 @@ else
 	fi
 fi
 
+# Commands in macOS over ssh, for the checks below (they need BERINGIA_SSH_KEY and an address).
+mac() {
+	timeout "${MAC_TIMEOUT:-120}" ssh -i "$BERINGIA_SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=no \
+		-o UserKnownHostsFile=/dev/null -o ConnectTimeout=60 -o LogLevel=ERROR "beringia@$lease" "$@"
+}
+can_ssh() { [ -n "${BERINGIA_SSH_KEY:-}" ] && [ -n "$lease" ]; }
+
+# With a key, sshd takes keys only (remote-login.py's drop-in): the test account's well-known password is refused.
+# The password is really offered (ssh's askpass), so a server that still took passwords would log in.
+if ! can_ssh; then
+	res ssh-password-refused SKIP "needs BERINGIA_SSH_KEY and an address"
+elif [ "${BERINGIA_SSH_PASSWORDS:-0}" != 0 ]; then
+	res ssh-password-refused SKIP "BERINGIA_SSH_PASSWORDS: password logins allowed on purpose"
+else
+	askpass=$(mktemp)
+	printf '#!/bin/sh\necho beringia\n' > "$askpass"
+	chmod 700 "$askpass"
+	SSH_ASKPASS=$askpass SSH_ASKPASS_REQUIRE=force timeout 90 setsid ssh -o PubkeyAuthentication=no \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=60 -o NumberOfPasswordPrompts=1 \
+		"beringia@$lease" 'echo logged-in' < /dev/null > "$out/ssh-password.txt" 2>&1
+	rm -f "$askpass"
+	if grep -q 'logged-in' "$out/ssh-password.txt"; then res ssh-password-refused FAIL "the password logged in"
+	elif grep -q 'Permission denied (publickey)' "$out/ssh-password.txt"; then
+		res ssh-password-refused PASS "$(grep -m1 'Permission denied' "$out/ssh-password.txt")"
+	else res ssh-password-refused FAIL "$(tail -1 "$out/ssh-password.txt")"; fi
+fi
+
+# Windows folders (tools/net/beringia-share.sh, tools/disk/windows-share.py): a file made in the first shared folder on
+# the Linux side is read in macOS at /Volumes/NAME, a file written there in macOS appears in the folder, and 64 MB go
+# each way through the share (dd's rates in the detail; the 64 MB read is checked by its MD5 on both sides).
+shares=$BERINGIA_STATE/share/shares.tsv
+if [ ! -s "$shares" ]; then
+	res windows-share SKIP "no shares (BERINGIA_SHARES=none, no smbd, or beringia-share.sh prepare did not run)"
+elif ! can_ssh; then
+	res windows-share SKIP "needs BERINGIA_SSH_KEY and an address"
+else
+	IFS=$'\t' read -r sname spath _ < "$shares"
+	tag=beringia-e2e-$run_id-$$
+	echo "from Linux $tag" > "$spath/$tag-linux.txt"
+	dd if=/dev/urandom of="$spath/$tag-read.bin" bs=1M count=64 status=none
+	# share-mount.sh mounts once the server answers; give it a minute if it has not yet
+	MAC_TIMEOUT=600 mac "for i in \$(seq 60); do mount | grep -q ' on /Volumes/$sname (smbfs' && break; sleep 1; done
+		mount | grep ' on /Volumes/$sname (smbfs'; cat /Volumes/$sname/$tag-linux.txt
+		echo 'from macOS $tag' > /Volumes/$sname/$tag-mac.txt
+		dd if=/Volumes/$sname/$tag-read.bin of=/dev/null bs=1m 2>&1 | tail -1; md5 -q /Volumes/$sname/$tag-read.bin
+		dd if=/dev/zero of=/Volumes/$sname/$tag-write.bin bs=1m count=64 2>&1 | tail -1" > "$out/share.txt" 2>&1
+	sum=$(md5sum < "$spath/$tag-read.bin" | cut -d' ' -f1)
+	wrote=$(stat -c %s "$spath/$tag-write.bin" 2>/dev/null || echo 0)
+	# dd's "N bytes transferred in S secs (R bytes/sec)": MB/s
+	rates=$(awk '/bytes transferred/ { gsub(/\(/, "", $7); printf "%s%.1f MB/s", (n++ ? " write " : "read "), $7 / 1e6 }' "$out/share.txt")
+	if grep -q "from Linux $tag" "$out/share.txt" && grep -q "from macOS $tag" "$spath/$tag-mac.txt" 2>/dev/null &&
+		grep -q "^$sum\$" "$out/share.txt" && [ "$wrote" = 67108864 ]; then
+		res windows-share PASS "/Volumes/$sname = $spath both ways; $rates"
+	else
+		res windows-share FAIL "/Volumes/$sname: $(tail -1 "$out/share.txt") (e2e/share.txt)"
+	fi
+	rm -f "$spath/$tag"-*
+fi
+
 # Chrome loads URL again (Command-L, the URL, Return): the page and the window are in a known state from here on.
 geom
 inj key cmd down; inj key l; inj key cmd up; sleep 1
@@ -190,9 +252,61 @@ b=$(fb changed "$out/scroll-top" "$out/scroll-back" $(box 40 200 900 400))
 if gt "$d" 0.3 && gt 0.05 "$b"; then res chrome-scrolls PASS "$d of the page changed scrolling down, $b differs back at the top"
 else res chrome-scrolls FAIL "$d of the page changed scrolling down, $b differs back at the top"; fi
 
+# Safari (the App cryptex, tools/disk/app-cryptex.sh, and the OS cryptex's frameworks with their links,
+# tools/disk/framework-links.py) loads a page served from Linux on the instance's link, so the host's internet path
+# does not matter: its script reports Safari's user agent back to the server (WebKit's networking and web content
+# processes work and run JavaScript), and the page's red fills the middle of the screen (Safari draws it).
+if ! can_ssh; then
+	res safari-loads-page SKIP "needs BERINGIA_SSH_KEY and an address"
+elif ! mac test -d /Applications/Safari.app/Contents; then
+	res safari-loads-page SKIP "no Safari in the image (BERINGIA_APP_CRYPTEX)"
+else
+	web=$(mktemp -d)
+	lip=$(ip -4 -o addr show dev "$BERINGIA_NETDEV" | awk '{ split($4, a, "/"); print a[1]; exit }')
+	printf '%s\n' '<!doctype html><title>Beringia e2e</title><body style="margin:0;background:#c8102e">' \
+		'<h1 style="color:#fff;font:72px sans-serif;margin:2em">Safari on Beringia</h1>' \
+		"<script>fetch('/js-ran?ua=' + encodeURIComponent(navigator.userAgent))</script>" > "$web/e2e.html"
+	(cd "$web" && exec timeout 120 python3 -I -m http.server 8642 --bind "$lip" > "$web/http.log" 2>&1) &
+	srv=$!
+	fb grab "$out/before-safari" > /dev/null
+	sleep 1
+	mac "open -a Safari http://$lip:8642/e2e.html" > "$out/safari.txt" 2>&1
+	sleep 40
+	fb grab "$out/safari" > /dev/null
+	mac 'ps -axo comm | grep -E "Safari$|WebKit.WebContent$|WebKit.Networking$"' >> "$out/safari.txt" 2>&1
+	cp "$web/http.log" "$out/safari-http.log" 2>/dev/null
+	d=$(fb changed "$out/before-safari" "$out/safari" 0.35 0.35 0.3 0.3)
+	ua=$(sed -n 's/.*GET \/js-ran?ua=\([^ ]*\) .*/\1/p' "$web/http.log" | head -1 | python3 -I -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.stdin.read().strip()))')
+	if [[ $ua == *Safari/* ]] && gt "$d" 0.5; then res safari-loads-page PASS "$d of the middle changed; its script ran: ${ua##* }"
+	else res safari-loads-page FAIL "$d of the middle changed; script: ${ua:-no report} (e2e/safari*.txt, safari-http.log)"; fi
+	kill "$srv" 2>/dev/null
+	rm -rf "$web"
+fi
+
+# Four of macOS's own applications, opened over ssh: each has a process and an on-screen window in WindowServer's list
+# (tools/macos/cgprobe, which chrome-demo.sh installs, run as root through sudo with the test account's password).
+if ! can_ssh; then
+	res apps-open SKIP "needs BERINGIA_SSH_KEY and an address"
+else
+	apps=("Notes" "Calculator" "TextEdit" "System Settings")
+	for a in "${apps[@]}"; do
+		mac "open -a '$a'" >> "$out/apps.txt" 2>&1
+		sleep 25
+	done
+	fb grab "$out/apps" > /dev/null
+	mac "echo beringia | sudo -S -p '' /usr/local/libexec/beringia/cgprobe --rounds 1; ps -axo comm" > "$out/apps-windows.txt" 2>&1
+	ok= bad=
+	for a in "${apps[@]}"; do
+		if grep -q "owner '$a' .* layer 0 " "$out/apps-windows.txt" && grep -q "/$a.app/Contents/MacOS/$a\$" "$out/apps-windows.txt"
+		then ok+="$a, "; else bad+="$a, "; fi
+	done
+	if [ -z "$bad" ]; then res apps-open PASS "windows: ${ok%, }"
+	else res apps-open FAIL "no window or process: ${bad%, } (e2e/apps-windows.txt)"; fi
+fi
+
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
-	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+	echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
 	exit $((fails > 0))
 fi
 
@@ -204,7 +318,7 @@ else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
 if beringia_active; then
 	# XNU may still be writing its disk image, and a CPU left behind can make umount and network changes hang.
 	res modules-unloaded FAIL "$(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }')still loaded: the rest skipped"
-	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+	echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
 	exit 1
 fi
 res modules-unloaded PASS "$BERINGIA_XNU_MOD and $BERINGIA_HOST_MOD"
@@ -265,5 +379,31 @@ else
 	res chrome-requested-url SKIP "no disk image recorded in meta.txt"
 fi
 
-echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
+# No crash loop: no process left three or more crash reports. remotemanagementd left about 15 a run (an abort on a nil
+# URL from SafariFoundation, whose links the OS cryptex merge lost) until tools/disk/framework-links.py. mds crashes
+# each time a volume is mounted after the boot and each time launchd restarts it, because the single-volume image has
+# no Data volume (docs/usage.md#windows-folders-in-macos; T22 in docs/plan.md): with a Windows folder mounted in this
+# run (share-mount.sh's log, copied out above) and its assertion in the unified log, that is reported on its own line as
+# KNOWN, neither a pass nor a failure; otherwise it fails like any other loop.
+if [ -d "$rd/macos-logs/DiagnosticReports" ]; then
+	counts=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' |
+		sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '$1 >= 3 { print $2, $1 }')
+	mds=$(awk '$1 == "mds" { print $2 }' <<< "$counts")
+	# Known only as that failure: a Windows folder mounted and mds's assertion on the boot data disk in the unified log
+	# (the crash reports do not carry it); any other mds loop fails. zgrep -c, not -q: -q stops reading early, and
+	# where SIGPIPE is ignored (a systemd unit's default) gzip then fails with "Broken pipe" and the match is lost.
+	n608=0
+	[ -z "$mds" ] || n608=$(timeout 300 zgrep -c 'MDSDiskStorePolicy.m:608' "$rd/macos-logs/unifiedlog.jsonl.gz" 2>/dev/null)
+	if [ -n "$mds" ] && grep -q ' mounted //' "$out/org.beringia.windows-share.log" 2>/dev/null && [ "${n608:-0}" -gt 0 ]; then
+		res mds-crash-loop KNOWN "(no Data volume, T22): mds x$mds with a Windows folder mounted, its MDSDiskStorePolicy.m:608 assertion"
+		counts=$(awk '$1 != "mds"' <<< "$counts")
+	fi
+	loops=$(awk 'NF { printf "%s x%s, ", $1, $2 }' <<< "$counts")
+	if [ -z "$loops" ]; then res no-crash-loops PASS "no process with 3 or more crash reports${mds:+ but mds (above)}"
+	else res no-crash-loops FAIL "${loops%, }"; fi
+else
+	res no-crash-loops SKIP "no DiagnosticReports harvested (see e2e/harvest.txt)"
+fi
+
+echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
 exit $((fails > 0))

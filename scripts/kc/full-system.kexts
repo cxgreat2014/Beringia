@@ -2,7 +2,7 @@
 # The KDK kexts of the full-system prelinked kernel (M5), in link order: bundle paths relative to
 # $BERINGIA_KDK_EXTENSIONS, one per line; '#' lines are comments. scripts/kc/build.sh appends nothing by itself;
 # scripts/kc/build-full.sh builds the KC from these plus Beringia's kexts (BeringiaDisk, BeringiaSMC,
-# BeringiaFramebuffer, BeringiaInput, BeringiaNet, BeringiaChannel).
+# BeringiaFramebuffer, BeringiaInput, BeringiaNet, BeringiaChannel, BeringiaSMB).
 #
 # Why some of them are here:
 #   AppleSMC + Dont Steal Mac OS X     DSMOS (decrypts protected binaries); BeringiaSMC answers its SMC keys
@@ -77,3 +77,10 @@ lifs.kext
 # endpointsecurityd waits for the EndpointSecurityDriver personality (IOResources) and exits without it, in a loop
 # that fills launchd's log; its libraries (AppleMobileFileIntegrity, Quarantine) are already here.
 EndpointSecurity.kext
+# smbfs (+ triggers, Compression, its libraries): the SMB client, for the Windows folders (tools/net/beringia-share.sh).
+# Without it mount_smbfs fails "failed to intitialize the smb library: Device not configured" (run 20261201-130437):
+# kernelmanagerd cannot load it from the on-disk collection, not even when it is linked in here (run 20261201-211554).
+# None of the three has IOKit personalities; kexts/BeringiaSMB's personality makes IOKit start smbfs at boot.
+Compression.kext
+triggers.kext
+smbfs.kext

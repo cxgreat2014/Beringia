@@ -11,6 +11,7 @@ XNU drivers for the hosted machine. Each is built by its `build.sh` and linked i
 | [BeringiaInput](BeringiaInput/README.md) | A keyboard and an absolute pointer (`IOHIDDevice`) fed from `/dev/beringia-input` (host call 36) |
 | [BeringiaNet](BeringiaNet/README.md) | `en0`: an `IOEthernetController` whose other end is the Linux device `beringia0` (host calls 37/38); BSD-2-Clause-Patent, adapted from xnulinux |
 | [BeringiaChannel](BeringiaChannel/README.md) | `/dev/beringia-chan`: the console channel, a byte stream with Linux's `/dev/beringia-chan` (host calls 42/43) for `beringia exec` and `beringia console` (`tools/beringia/`) |
+| [BeringiaSMB](BeringiaSMB/README.md) | Codeless: a personality that makes IOKit start Apple's `smbfs` at boot, for the Windows folders (kernelmanagerd cannot load it from the prelinked kernel) |
 
 The platform expert, `BeringiaPlatform`, and its `BeringiaCPU` objects (one `IOCPU` per hosted CPU) are part of the
 kernel (`xnu/patches/hosted/`), not kexts. See [../docs/architecture.md](../docs/architecture.md), section 7.
