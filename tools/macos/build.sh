@@ -23,6 +23,7 @@ for n in "${names[@]}"; do
 	fi
 	"$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld --ld-path="$ld" -mlinker-version=900 \
 		-Wl,-adhoc_codesign -O2 -Wall -Wextra -Werror "${extra[@]}" \
+		-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" \
 		-o "$out/$n" "$srcf" -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ImageIO
 	log "built $out/$n"
 done

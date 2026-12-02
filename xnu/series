@@ -62,3 +62,5 @@ hosted/0057-no-printf-from-a-starting-secondary-cpu.patch
 hosted/0058-cpus-parked-by-a-panic-yield-to-the-host.patch
 hosted/0059-report-the-interrupted-rip-with-forwarded-interr.patch
 hosted/0060-sync-the-shared-abi-header-scroll-input-records.patch
+hosted/0061-sync-the-shared-abi-header-remote-gpu-and-consol.patch
+hosted/0062-device-events-for-hosted-kexts-abi-5.patch

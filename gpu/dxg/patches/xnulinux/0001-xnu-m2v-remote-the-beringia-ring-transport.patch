@@ -1,0 +1,109 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: the Beringia ring transport (ADR 0008, stage 1)
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote (GPL-2.0-or-later); applied by
+gpu/dxg/scripts/build-remote-client.sh to its copies of client.c and switch.c, which it builds with
+gpu/dxg/src/xr_ring.c and gpu/remote/ring.h.
+
+On macOS, client.c moves its bytes through the ring BeringiaMetalAccelerator's AGXDeviceUserClient maps into the
+process, in place of XnuDrm's user client: with XM2V_REMOTE=ring, or with no XM2V_REMOTE when a boot argument chose
+the remote device. XM2V_REMOTE=host:port keeps TCP. The messages are unchanged: ring.h pads each to 8 bytes in the
+ring and drops the padding on the way out, so client.c sees its TCP stream.
+
+switch.c also takes beringia_metal=2 as the boot argument for the remote device, and opens the ring when it decides:
+a host without the remote device (an older loader, or no beringia-gpud) leaves the process on the CPU device.
+
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -28,6 +28,9 @@
+ #ifdef __APPLE__
+ #include <IOKit/IOKitLib.h>
+ #include "xnudrm_proto.h"
++// Beringia: the remote device's ring (gpu/dxg/src/xr_ring.c, ADR 0008 stage 1), in place of XnuDrm's user client
++#include "xr_ring.h"
++static bool xr_ring;
+ static io_connect_t xr_conn;	// the bridge's user client, when that is the way to the renderer (a sandbox has no sockets)
+ static uint8_t *xr_kout, *xr_kin; static size_t xr_kpos, xr_klen;
+ enum { XR_KCHUNK = 4 << 20 };
+@@ -85,6 +88,12 @@
+ }
+ static void xr_write(const void *p, size_t n) {
+ #ifdef __APPLE__
++    if (xr_ring) {
++        if (xr_dead) return;
++        if (!xr_ring_write(p, n)) { errno = EPIPE; xr_die(xr_ring_error()); return; }
++        xm2v_remote_bytes_out += n;
++        return;
++    }
+     while (xr_conn && n && !xr_dead) {
+         size_t k = n < XR_KCHUNK ? n : XR_KCHUNK;
+         if (xr_kcall(xr_kout, 1, 0, p, k) < 0) { errno = EPIPE; xr_die("send through the bridge"); return; }
+@@ -190,6 +199,11 @@
+ static void *xr_notify_thread(void *p) { struct notify *n = p; n->fn(n->ctx, n->value); free(n); return 0; }
+ static bool xr_read(void *p, size_t n) {
+ #ifdef __APPLE__
++    if (xr_ring) {
++        if (!xr_ring_read(p, n)) { errno = EPIPE; return false; }
++        xm2v_remote_bytes_in += n;
++        return true;
++    }
+     unsigned idle = 0;
+     while (xr_conn && n) {
+         if (xr_kpos < xr_klen) { size_t k = xr_klen - xr_kpos < n ? xr_klen - xr_kpos : n; memcpy(p, xr_kin + sizeof(struct xnudrm_hdr) + xr_kpos, k); xr_kpos += k; p = (char *)p + k; n -= k; xm2v_remote_bytes_in += k; idle = 0; continue; }
+@@ -369,13 +383,10 @@
+     char addr[256] = "";
+     const char *e = getenv("XM2V_REMOTE");
+ #ifdef __APPLE__
+-    if (!e) {	// through the bridge: xm2v-relay on the host knows where the renderer is
+-        io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuCpuMetalAccelerator"));
+-        if (!sv) sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("XnuDrm"));
+-        kern_return_t kr = sv ? IOServiceOpen(sv, mach_task_self(), XNUDRM_CONNECT_TYPE, &xr_conn) : KERN_FAILURE;
+-        if (sv) IOObjectRelease(sv);
+-        if (kr != KERN_SUCCESS) { xr_conn = 0; snprintf(xr_err, sizeof xr_err, "no way to the renderer: the bridge's user client did not open (%#x)", kr); return false; }
+-        xr_kout = malloc(sizeof(struct xnudrm_hdr) + XNUDRM_MAX_MSG); xr_kin = malloc(sizeof(struct xnudrm_hdr) + XNUDRM_MAX_MSG);
++    if (!e || !strcmp(e, "ring")) {	// Beringia: through the ring to beringia-gpud (switch.c may have opened it)
++        char why[256];
++        if (xr_ring_open(why, sizeof why)) { snprintf(xr_err, sizeof xr_err, "no remote device: %s", why); return false; }
++        xr_ring = true;
+         xr_fd = 0;	// "connected"
+         xr_start_threads();
+         return true;
+--- a/gpu/xnu-m2v-remote/switch.c
++++ b/gpu/xnu-m2v-remote/switch.c
+@@ -11,15 +11,34 @@
+ #include <sys/sysctl.h>
+ #include "xnu_m2v.h"
+ #include "gen_switch.inc"
++#ifdef __APPLE__
++#include "xr_ring.h"	// Beringia: the remote device is a ring (gpu/dxg/src/xr_ring.c)
++#endif
+ 
+ static int xs_mode = -1;	// 0 local, 1 remote, 2 neither (every function fails)
+ static void xs_decide(void) {
+     char args[1024] = ""; size_t n = sizeof args - 1;
+-    int remote = getenv("XM2V_REMOTE") != 0;
++    const char *env = getenv("XM2V_REMOTE");
++    int remote = env != 0;
+     if (!remote && sysctlbyname("kern.bootargs", args, &n, 0, 0) == 0) {
+         const char *p = strstr(args, "xm2v-remote=");
+         remote = p && (p == args || p[-1] == ' ') && p[12] != '0';
++        // Beringia: beringia_metal=2 is the remote device for every process (ADR 0008); 1 stays the CPU device
++        for (p = args; !remote && (p = strstr(p, "beringia_metal=")); p += 15)
++            remote = (p == args || p[-1] == ' ') && p[15] == '2' && (p[16] == 0 || p[16] == ' ');
+     }
++#ifdef __APPLE__
++    // Beringia: the ring (XM2V_REMOTE=ring, or a boot argument) is opened now, so that a host without the remote
++    // device (a loader without calls 39-41, no beringia-gpud) leaves the process on the CPU device rather than on none.
++    // A process chooses once: a ring that dies later is a lost device, not a switch.
++    if (remote && (!env || !strcmp(env, "ring"))) {
++        char why[256];
++        if (xr_ring_open(why, sizeof why)) {
++            fprintf(stderr, "libxnu_m2v: no remote device (%s): the CPU device\n", why);
++            remote = 0;
++        }
++    }
++#endif
+     if (!remote) {	// the real one's functions, by name
+         Dl_info me; char path[1024] = "libxnu_m2v_local.dylib";
+         if (dladdr((void *)xs_decide, &me) && me.dli_fname) {

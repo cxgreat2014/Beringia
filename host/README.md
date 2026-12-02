@@ -12,6 +12,7 @@ The only code that touches Linux internals.
 | `input.c` | `/dev/beringia-input`: a ring of keyboard and pointer records written by Linux, drained by `BeringiaInput` |
 | `net.c` | `beringia0`: the Linux network device at the other end of `BeringiaNet` |
 | `chan.c` | `/dev/beringia-chan`: the console channel, a byte stream with `BeringiaChannel` (calls 42-43); its resets, and the hangup at the run's end ([tools/beringia/README.md](../tools/beringia/README.md)) |
+| `event.c` | Device events (ABI 5): `bh_device_event(bit)` wakes a hosted kext through `beringia_shared.device_events` and CPU 0's `BERINGIA_PENDING_DEVICE`, once the loader has attached them |
 | `selftest.c`, `selftest_asm.S` | A minimal foreign world for testing the switch without XNU |
 | `internal.h` | Declarations shared inside the module |
 | `include/beringia/host.h` | The interface `beringia_xnu.ko` uses (MIT) |

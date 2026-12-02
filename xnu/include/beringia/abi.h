@@ -20,7 +20,8 @@
 #ifndef BERINGIA_ABI_H
 #define BERINGIA_ABI_H
 
-#define BERINGIA_ABI_VERSION    4       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP */
+#define BERINGIA_ABI_VERSION    5       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP;
+                                         * 5: device_events and BERINGIA_PENDING_DEVICE */
 /* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
  * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ, _NET_SEND, _NET_RECV) does not change it: an older loader answers -ENOSYS and the
  * kext carries on without that service. */
@@ -86,6 +87,12 @@ enum beringia_call {
 #define BERINGIA_PENDING_STOP   (1u << 2)   /* the host is ending the run */
 #define BERINGIA_PENDING_DUMP   (1u << 3)   /* bring-up: print every thread's state and backtrace */
 #define BERINGIA_PENDING_ESTOP  (1u << 4)   /* the host is ending the run and it did not end in time */
+#define BERINGIA_PENDING_DEVICE (1u << 5)   /* the host raised bits in shared.device_events (ABI 5) */
+
+/* Bits of shared.device_events: which hosted service the host has news for (ADR 0008). */
+#define BERINGIA_DEVICE_GPU     0           /* a remote Metal ring: its rx_head or its state changed */
+#define BERINGIA_DEVICE_CHAN    1           /* the console channel has bytes for the guest */
+#define BERINGIA_DEVICE_FS      2           /* reserved for the host-call file system */
 
 
 struct beringia_cpu_shared {
@@ -116,6 +123,11 @@ struct beringia_shared {
 	/* written by XNU (BERINGIA_ABI_VERSION of the header it was built with) the first time it calls the host, so the
 	 * loader can tell a kernel without dump_filter (0) from its own; it is 0 for a kernel built before this field. */
 	unsigned int kernel_abi;
+	/* Host-to-kext events (ABI 5). The host ORs a BERINGIA_DEVICE_* bit in atomically, then sets BERINGIA_PENDING_DEVICE
+	 * in CPU 0's pending word and kicks that CPU; XNU's interrupt path takes the word with an atomic exchange and calls
+	 * the handler a kext registered for each bit. A kernel whose kernel_abi is below 5 ends before this word: the host
+	 * must not write it then. Appended last. */
+	volatile unsigned long long device_events;
 };
 
 /* BERINGIA_CALL_CPU_START: where a secondary CPU enters XNU. */

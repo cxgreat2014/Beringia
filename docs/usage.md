@@ -424,11 +424,12 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
+| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; today's loader answers `-ENOSYS`) |
 | 42-43 | `CHAN_WRITE`, `CHAN_READ`: the console channel (kext-only; `CHAN_WRITE(0, 0)` is a reset) |
 
 Numbers, arguments and the shared structures (`beringia_shared`, per-CPU pending words, the block, input and network
-records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 4) changes when the kernel's
-side changes.
+records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 5: `device_events` and
+`BERINGIA_PENDING_DEVICE`, the host's way to wake a hosted kext) changes when the kernel's side changes.
 
 ## What to read next
 
