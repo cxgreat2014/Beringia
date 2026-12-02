@@ -17,4 +17,12 @@ struct BeringiaFramebufferInfo {
 };
 bool beringia_framebuffer_info(IOService *framebuffer, BeringiaFramebufferInfo *info);
 
+/*
+ * One VBL for the handler registered as interruptRef (registerForInterruptType 'vbl '), whether or not its interrupt
+ * is enabled: the display pipe asks for it while a transaction is live, so that something asks the pipe again whether
+ * the transaction is complete. Takes only a spin lock, so the pipe may call it with its gate held. Returns whether a
+ * VBL is coming (false: there is no VBL timer, so nothing will call the handler).
+ */
+bool beringia_framebuffer_hold_vbl(IOService *framebuffer, void *interruptRef);
+
 #endif /* _BERINGIA_FRAMEBUFFER_FACTORY_H_ */

@@ -17,23 +17,43 @@ What it adds over IONDRVSupport's `IOBootNDRV`, and why:
 
 - **A 60 Hz vertical blank** (2026-12-01): a timer on the framebuffer's work loop calls every registered `'vbl '`
   handler while its interrupt is enabled (`registerForInterruptType` / `setInterruptState` /
-  `unregisterInterrupt`), on a fixed grid (VBL *n* at *n*/60 s after the first), so the phase holds across disable and
-  enable. IOFramebuffer's own handler keeps the VBL time and period in the shared memory WindowServer reads (with
-  IOFramebuffer's default VBL throttling it enables the interrupt for one VBL about every five seconds); the display
-  pipe's handler is meant to retire its transactions (built, not exercised). It is on by default only with the display
-  pipe (`beringia_pci=1`, `beringia_accel` not 0): on the VRAM path it bought nothing measurable, and in two of three
-  runs with it Chrome scrolled at half the rate (docs/current-issues.md, Performance). `beringia_vbl=1` turns it on, `0` off, `2` calls the handlers on every tick
-  even while disabled. IOGraphics' own `niog=2` (clears `kIOGDbgVBLThrottle`) keeps IOFramebuffer's interrupt
-  enabled, so that every VBL updates the shared VBL time and count (not tried yet).
-- **Copy-back VRAM, prepared** (`beringia_fbcache=1`, off by default): the "VRAM" is carve-out RAM that Linux maps
-  write-back, so `getPixelInformation` may set `kFramebufferSupportsCopybackCache`, and CoreDisplay then maps it with
+  `unregisterInterrupt`), on a fixed grid (below), so the phase holds across disable and enable. IOFramebuffer's own
+  handler keeps the VBL time and period in the shared memory WindowServer reads (with IOFramebuffer's default VBL
+  throttling it enables the interrupt for one VBL about every five seconds); the display pipe's handler is meant to
+  retire its transactions (built, not exercised). It is on by default only with the display pipe (`beringia_pci=1`,
+  `beringia_accel` not 0): on the VRAM path it bought nothing measurable, and in two of three runs with it Chrome
+  scrolled at half the rate (docs/current-issues.md, Performance). `beringia_vbl=1` turns it on, `0` off, `2` calls
+  the handlers on every tick even while disabled. IOGraphics' own `niog=2` (clears `kIOGDbgVBLThrottle`) keeps
+  IOFramebuffer's interrupt enabled, so that every VBL updates the shared VBL time and count (not tried yet). A
+  registration that comes while the framebuffer stops is refused, so no timer is left on the work loop of a freed
+  framebuffer (the pipe registers again from `displayModeDidChange` during termination).
+- **The VBL grid** (2026-12-01, second version): VBL *n* is due at *n* periods after absolute time 0. The period is
+  IOFramebuffer's own (`setVBLTiming`: the mode's pixel count over its pixel clock, in whole nanoseconds, 16666666 ns
+  here), so the timer and IOFramebuffer cannot drift apart. Until a VBL has come, IOFramebuffer's shared VBL time is 0,
+  and its `getTimeOfVBL` puts VBLs on that period's grid from absolute time 0; each throttled VBL then moves the shared
+  time to the timer's tick. The first version started its grid at the first arm, at whatever phase the boot left it.
+  `beringia_vblphase=US` moves the grid by US microseconds (an experiment knob); `beringia_vblgrid=0` brings back the
+  first version's grid. The `BeringiaFramebuffer: WxH ...` line at start names the grid and the period. With the VBL
+  on, neither grid halved Chrome's scroll (runs `20261201-234948`, old grid, and `-235701`, grid from 0: 30.5 and 28.1
+  updates a second against 30.1-30.7 without the VBL), so the halving seen before did not reproduce and the VBL stays
+  off by default on the VRAM path.
+- **Copy-back VRAM** (`beringia_fbcache=1`, off by default): the "VRAM" is carve-out RAM that Linux maps write-back,
+  so `getPixelInformation` may set `kFramebufferSupportsCopybackCache`, and CoreDisplay then maps it with
   `kIOMapCopybackCache` (it tests that flag before its `IOConnectMapMemory(kIOFBVRAMMemory)`); without it, it maps the
-  VRAM write-combining, which under Linux's PAT is UC-. It cannot speed anything up yet: XNU's pmap maps every page
-  outside its managed RAM uncached whatever the mapping asks for (`pmap_get_cache_attributes`), and the framebuffer is
-  outside it. `beringia_fbbench=1` logs the VRAM's bandwidth through copy-back, write-combining and uncached mappings,
-  and XNU's own RAM's for comparison, once at start (`BeringiaFramebuffer: bench: ...`, in the run's `trace.txt`):
-  about 190 MB/s writes and 50-110 MB/s reads through all three (run `20261201-110216`), against 4.8 GB/s writes on
-  XNU's own RAM (its read figure re-reads the 4 MB just written, from the cache, and overstates memory reads).
+  VRAM write-combining, which under Linux's PAT is UC-. Stock XNU's pmap maps every page outside its managed RAM
+  uncached whatever the mapping asks for, and the framebuffer is outside it; hosted XNU patch 0063 gives the
+  framebuffer's pages write-back (`beringia_fbwb=0` brings back the stock behaviour), so a copy-back mapping is now
+  cached. `beringia_fbbench=1` logs the VRAM's bandwidth through copy-back, write-combining and uncached mappings, and
+  XNU's own RAM's for comparison, once at start (`BeringiaFramebuffer: bench: ...`, in the run's `trace.txt`): with
+  the patch the copy-back mapping writes 5.6-7.3 GB/s (0.12 GB/s without it) and reads 0.94-1.0 GB/s from cold
+  memory (0.09 GB/s), while write-combining and uncached stay at 0.16-0.20 GB/s writes and 0.11 GB/s reads (runs
+  `20261201-214939`, `-215635`, against `-131712` with `beringia_fbwb=0`); XNU's own RAM gave 2.0-6.2 GB/s writes
+  (its read figure re-reads the 4 MB just written, from the cache, and overstates memory reads). With the flag
+  WindowServer's frames land in memory within one of fbperf's looks, but macOS made no more of them (drag 20.5 and
+  scroll 30.1 a second, run `20261201-234209`, against 18.4-21.1 and 28-33 without): its compositing is CPU-bound,
+  so the flag stays off by default. With it, read the framebuffer without flushing (`fbperf --no-flush`, the viewer's
+  `--no-flush`): flushing the whole screen 240 times a second evicts the lines WindowServer works on and tripled
+  Chrome's Page Down latency (run `-215635`).
 
 No cursor, gamma or CLUT hardware: the cursor is IOFramebuffer's software cursor, gamma and CLUT calls succeed and are
 ignored. The first calls of each entry point are logged (`BeringiaFramebuffer: ...`).
@@ -102,10 +122,14 @@ transaction arms it. The base completes the live transaction only when `isTransa
 answer ("older than the live one") is never true for the live one itself, so a pipe used to keep its first
 transaction live forever and block the fifth `transaction_queue` in `wait_for_queue_slot_gated`.
 `BeringiaDisplayPipe::isTransactionComplete` now completes the live transaction at the first VBL after it went live,
-or once a frame's time (1/60 s) has passed since, whether the VBL is enabled or not (`submitTransaction` has copied
-its pixels by then): presents are meant to be paced at 60 Hz and never pile up; with `beringia_vbl=0` it completes at
-once. The pipe retains its framebuffer and unregisters its VBL handler in `free()`. Built and linked; not exercised
-yet, because nothing presents through the pipe until WindowServer runs on Metal (`beringia_accel=1`).
+or once a frame's time (1/60 s) has passed since (`submitTransaction` has copied its pixels by then): presents are
+meant to be paced at 60 Hz and never pile up; with `beringia_vbl=0` it completes at once. "Not yet" only works if
+something asks again, and the pipe's VBL, which makes the base ask, may be disabled while a path waits for the live
+transaction (nothing shows that the base's own timeout timer asks). So when a transaction goes live the pipe asks the
+framebuffer for one VBL whatever its enable state (`beringia_framebuffer_hold_vbl`); that tick counts the VBL and
+signals the base, which asks again and completes it. The pipe retains its framebuffer, unregisters its VBL handler in
+`free()` and releases the framebuffer after the base's `free()`. Built and linked; not exercised yet, because nothing
+presents through the pipe until WindowServer runs on Metal (`beringia_accel=1`).
 
 `beringia_accel=0` keeps the PCI device, the AGDC service and the framebuffer but creates no accelerator. CoreDisplay
 then takes its VRAM-mapped display path, the one Apple's own `AppleBochVGAFB` uses: it chooses the IOPresentment/pipe

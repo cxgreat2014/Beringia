@@ -100,8 +100,9 @@ public:
 	virtual void displayModeDidChange(void) APPLE_KEXT_OVERRIDE;
 	/* vtable slot 0x8b0.  The base answers "complete" only for a transaction older than the live one (+0x248), so
 	 * the live one never completes by itself: hardware pipes override this with their flip status. submitTransaction
-	 * copies the pixels at once, so the live transaction is complete at the first VBL after it went live, or once a
-	 * frame's time has passed (whether or not the VBL is enabled). */
+	 * copies the pixels at once, so the live transaction is complete at the first VBL after it went live (one the pipe
+	 * asks the framebuffer for, beringia_framebuffer_hold_vbl, whether or not its VBL is enabled), or once a frame's
+	 * time has passed when it is asked again before that VBL. */
 	virtual bool isTransactionComplete(IOAccelDisplayPipeTransaction2 *txn) APPLE_KEXT_OVERRIDE;
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
 };

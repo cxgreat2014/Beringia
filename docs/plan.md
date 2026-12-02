@@ -82,11 +82,17 @@ for effort:
    display pipe (`beringia_vbl=1` elsewhere).
    `top` inside macOS (`tools/perf/macos-top.sh`) names the load: iconservicesagent 1.2-1.9 CPUs for minutes after
    every boot (icon caches on the CPU Metal device, for a fresh image copy), WindowServer 1.4-1.8 CPUs while a window
-   is dragged. Next, by expected gain: (a) the icon caches built once into the golden image, and measurements after
-   the boot's work is done; (b) a cacheable framebuffer: XNU maps it uncached because it lies outside XNU's managed
-   RAM (about 190 MB/s writes and 50-110 MB/s reads, against 4.8 GB/s writes on XNU's own RAM); a hosted pmap patch
-   for that range, then `beringia_fbcache=1`, which already makes CoreDisplay map it copy-back; (c) WindowServer and
-   Chrome on the GPU (step 2).
+   is dragged. Done since: (b) a cacheable framebuffer: hosted patch 0063 maps the framebuffer's pages write-back
+   (`beringia_fbwb`, on by default), so a copy-back mapping stores at 5.6-7.3 GB/s instead of 0.12; with
+   `beringia_fbcache=1` WindowServer's frames land in memory within a look, but macOS made no more of them (drag 20,
+   scroll 30 a second), so the flag stays off until the CPUs are free; the readers must not flush with it
+   (`BERINGIA_PERF_NO_FLUSH=1`). The VBL's grid now starts at absolute time 0, IOFramebuffer's own grid; neither grid
+   halved the scroll in its one run, so the VBL stays off on the VRAM path. Open: (a) the icon caches:
+   `tools/disk/icon-caches.sh` harvests them and installs them into a run's copy, but iconservicesagent throws them
+   away and renders everything again (1.5 CPUs for the first 7-8 minutes, then BackgroundShortcutRunner about one CPU
+   for 1-2 more); next the LaunchServices database with them, or one copy of the golden image booted once and used as
+   the image every run copies; (c) WindowServer and Chrome on the GPU (step 2). Numbers:
+   [current-issues.md](current-issues.md#a-write-back-framebuffer-icon-caches-and-the-vbl-grid-2026-12-01-evening).
 4. ~~The scroll wheel in `BeringiaInput`, the viewer and `inject.py`~~ (done: scroll records, `inject.py scroll`,
    `tests/e2e` `chrome-scrolls`; the native viewer forwards Wayland's wheel but has not met a real wheel yet, and
    horizontal scrolling is untested). Pixel-precise scrolling and gestures for touchpads would need a digitizer or a

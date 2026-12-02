@@ -278,12 +278,25 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   `fbgen --mode box` reads as 60.0 updates a second, `--mode still` as 0. `--raw` also writes every changed look
   (`LABEL-samples.csv`). The tool runs on the last Linux CPU, away from the hosted ones (`--cpu N`; with `--hosted`
   it also avoids that range), and `chrome-set.sh` runs the viewer on another CPU that runs no hosted CPU.
-- The boot arguments that change the display's timing and memory (BeringiaFramebuffer): `beringia_vbl=1` a 60 Hz
-  vertical blank (by default only with the display pipe: `beringia_pci=1` and `beringia_accel` not 0), `0` none, `2`
-  its handlers called on every tick; `beringia_fbcache=1` tells CoreDisplay the VRAM may be cached, so it maps it
-  copy-back (no effect on speed until XNU maps the framebuffer cacheable; off by default); `beringia_fbbench=1` the
-  VRAM's bandwidth through each mapping type, and XNU's own RAM's, once, in the run's `trace.txt`
-  (`BeringiaFramebuffer: bench: ...`).
+- The boot arguments that change the display's timing and memory: `beringia_vbl=1` a 60 Hz vertical blank
+  (BeringiaFramebuffer; by default only with the display pipe: `beringia_pci=1` and `beringia_accel` not 0), `0` none, `2` its handlers called
+  on every tick; `beringia_vblgrid=0` its grid from the first VBL armed (the first version) instead of from absolute
+  time 0, and `beringia_vblphase=US` the grid moved by US microseconds; `beringia_fbcache=1` tells CoreDisplay the
+  VRAM may be cached, so it maps it copy-back; `beringia_fbwb=0` (XNU, hosted patch 0063) keeps stock XNU's uncached
+  mappings of the framebuffer (by default a copy-back mapping of it is write-back); `beringia_fbbench=1` the VRAM's
+  bandwidth through each mapping type, and XNU's own RAM's, once, in the run's `trace.txt`
+  (`BeringiaFramebuffer: bench: ...`; XNU logs `BERINGIA: boot framebuffer pages ... mapped write-back`).
+- With `beringia_fbcache=1` XNU's stores into the framebuffer are cached, and the readers' flushes get in their way:
+  flushing the whole screen 240 times a second raised Chrome's Page Down latency from 49 to 139 ms. Then read
+  without them: `BERINGIA_PERF_NO_FLUSH=1` for `chrome-set.sh` (fbperf and the viewer), `--no-flush` for fbperf and
+  `tools/viewer` by hand. The two views are coherent without the flush when both are write-back.
+- Icon caches (experimental, off by default): every run boots a fresh copy of the golden image, so iconservicesagent
+  renders every icon again on the CPU Metal device for minutes after the boot. `sudo tools/disk/icon-caches.sh
+  harvest RUN_ID` keeps a finished run's caches in `$BERINGIA_WORK/icon-caches/25A353` (Apple's software's output:
+  never in the repository), and the image patch `tools/disk/icon-caches.sh install "$MNT"` puts them into a run's
+  copy (1.9 GB in about 10 s); `BERINGIA_ICON_CACHES=1` makes `chrome-demo.sh` do that. It does not help yet:
+  iconservicesagent throws the installed store away and builds its own, and the tool's first version broke a run's
+  login ([current-issues.md](current-issues.md#performance)).
 - `tools/perf/macos-top.sh` samples `top` inside macOS during a run (a probe:
   `BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
   after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`

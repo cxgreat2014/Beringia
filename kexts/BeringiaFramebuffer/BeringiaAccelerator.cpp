@@ -13,10 +13,12 @@
  *     framebuffer memory supplied by setScanoutMemory().
  *   - the pipe takes the framebuffer's 60 Hz vertical blank (BeringiaFramebuffer's
  *     timer) through the base's own handler, and a live transaction completes at the
- *     first VBL after it went live, or a frame's time later if no VBL comes: presents
- *     are meant to be paced at 60 Hz and never pile up (built, not exercised yet).
+ *     first VBL after it went live, a VBL the pipe asks the framebuffer for whether or
+ *     not its interrupt is enabled: presents are meant to be paced at 60 Hz and never
+ *     pile up (built, not exercised yet).
  */
 #include "BeringiaAccelerator.h"
+#include "BeringiaFramebufferFactory.h"
 #include <kern/clock.h>
 #include <libkern/libkern.h>
 
@@ -111,16 +113,21 @@ BeringiaDisplayPipe::isTransactionComplete(IOAccelDisplayPipeTransaction2 *txn)
 	}
 	id = *(volatile UInt32 *)((UInt8 *)txn + 0x54);
 	if (txn != fLiveTxn || id != fLiveID) {
-		/* it just went live (event_interrupt_gated asks at once): on screen from the next VBL */
+		/*
+		 * It just went live (event_interrupt_gated asks at once): on screen from the next VBL. Answering "not yet"
+		 * only works if something asks again, and nothing shows that the base's transaction timeout timer does; with
+		 * the pipe's VBL disabled (a drain, the queue-slot wait) signalVBLInterrupt would never run. So ask the
+		 * framebuffer for that VBL whatever the enable state: its tick calls vblInterrupt, which counts it and
+		 * signals the base, whose transaction event source asks again. No VBL coming: complete at once. The count
+		 * is taken before the VBL is asked for, so a tick that comes at once still counts as after it.
+		 */
 		fLiveTxn = txn;
 		fLiveID = id;
 		fLiveVBL = fVBLCount;
 		fLiveSince = now;
-		return false;
+		return !beringia_framebuffer_hold_vbl(fFramebuffer, *(void * volatile *)((UInt8 *)this + 0xd8));
 	}
-	/* a counted VBL, or a frame's time: VBLs reach the pipe only while its VBL is enabled, so a path that waits for
-	 * the live transaction without enabling it (a drain, the queue-slot wait) still sees it complete on its next
-	 * query (the base's transaction timeout timer asks too) */
+	/* a counted VBL (the one asked for above, or an enabled one), or a frame's time for a query that comes anyway */
 	return fVBLCount != fLiveVBL || now - fLiveSince >= fFrameTime;
 }
 
@@ -282,17 +289,20 @@ void
 BeringiaDisplayPipe::free(void)
 {
 	void **vblRef = (void **)((UInt8 *)this + 0xd8);
+	IOFramebuffer *framebuffer = fFramebuffer;
 
 	/* the framebuffer's timer must not call a freed pipe; once unregisterInterrupt returns it will not (this runs
 	 * without the pipe's gate; unregisterInterrupt takes the graphics gate to wait for a running tick) */
-	if (fFramebuffer && *vblRef) {
-		fFramebuffer->unregisterInterrupt(*vblRef);
+	if (framebuffer && *vblRef) {
+		framebuffer->unregisterInterrupt(*vblRef);
 		*vblRef = NULL;
 	}
-	OSSafeReleaseNULL(fFramebuffer);
 	OSSafeReleaseNULL(fScanoutMap);
 	OSSafeReleaseNULL(fScanoutMemory);
+	/* the base's free may still use the framebuffer it was given at init: release ours only after it */
+	fFramebuffer = NULL;
 	IOAccelDisplayPipe::free();
+	OSSafeReleaseNULL(framebuffer);
 }
 
 /* ================================================================== machine */

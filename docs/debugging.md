@@ -331,8 +331,10 @@ sudo tools/debug/fbshot.py shot.png                   # one PNG
 sudo tools/debug/fbshot.py --every 5 shots/           # one every 5 s until interrupted
 ```
 
-XNU maps the framebuffer write-combining, which under Linux's PAT is UC- (see current-issues.md, Display); the read
-side flushes the cache lines it reads, so a screenshot shows what is in memory.
+Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0063, maps it write-back too
+wherever a mapping asks for the default or copy-back cache mode; its write-combining and uncached mappings are UC-
+under Linux's PAT (`host/fb.c` explains why that mix is safe; `beringia_fbwb=0` brings back stock XNU's uncached
+mappings). The read side flushes the cache lines it reads, so a screenshot shows what is in memory either way.
 
 ## Useful module parameters
 

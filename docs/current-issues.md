@@ -54,7 +54,7 @@ graphics, GPU wrangler, IOSurface, LiveFS, EndpointSecurity, networking) and Ber
 | A hosted CPU that did not come back after the halt reset the VM (mechanism fixed; the natural failure not reproduced) | Run `20261201-061639`: after XNU's halt (launchd's path) rmmod waited in `bh_cpu_stop_all` ("cpu 1: still in the foreign world, waiting" every 10 s), a TLB flush to Linux CPU 2 never completed, and the RCU stall reset the VM. But hosted CPU 1 had left the foreign world: dmesg has "cpu 1: left the foreign world (-4096)" 54 µs after the halt, the same line never reached the trace file, and RCU did not report CPU 2 itself (it was idle in Linux). The most likely cause (inferred from this one failure): after the halt every host call returned `BH_ABORT` at once, also a `FORWARD_IRQ`, so Linux's handler never ran and never sent the EOI. That vector (most likely 0xfb, the kick IPI, which CPUs 1-3 were forwarding just before) stayed in service in Linux CPU 2's local APIC, so the CPU took no interrupt of its class or below again: none at all. The CPU thread then fell asleep in `bh_log`'s trace write and was never woken. Runs `050757` and `054038` stopped cleanly only because no CPU happened to forward an IPI as its first host call after the halt | Handled three ways. The loader forwards every vector before it ends a CPU's run (`ldr_forward`). When a CPU leaves the foreign world the host hands any vector still in service to Linux's handler, which sends the EOI, and logs it (an EOI alone is not enough: run `20261201-111713` dropped a timer interrupt, the EOI freed the APIC, but that CPU's next timer interrupt was never programmed, its RCU callbacks stopped and `rmmod beringia_host` hung in `rcu_barrier`). Once the stop is asked, every host call ends the CPU's run; a CPU that stays in XNU without a host call for 5 s (`beringia_host.ko recall_secs`) is sent NMIs: XNU's NMI handler forwards the NMI, and the loader ends the run on that CPU. NMIs go to no CPU that still makes host calls or is in Linux, because one that lands in a world switch can kill the CPU or reset the VM ([debugging.md](debugging.md#stopping-a-run), with what the recall cannot do). Reproduced with the debug knobs `debug_halt_spin`, `debug_halt_drop` and `debug_halt_calls` (run `20261201-134702`: the recall by one NMI, the re-delivery, and a CPU that kept making host calls with interrupts off left at the stop with no NMI; earlier runs `111713`, `114455`, `125635`); a normal run stops cleanly with no vector left and no NMI (run `20261201-135002`; `tests/e2e` passed clean-halt, modules-unloaded and linux-log-clean on the previous code, run `114739`). Open: in run `111713` the recalled CPU also had vector 0x20 in service from before the halt, which no Linux path should leave; the re-delivery covers it, and its log line will show whether it comes back |
 | A WSL hang at the end of a ring run (once) | In run `20261202-125610` (`gpu/dxg/scripts/ring-run.sh --expect-open` with `beringia-gpud`) the Windows watchdog's probes went unanswered three times and it shut WSL down, while Linux was running (a job's logger in it wrote every 10 s throughout) and the run halted and unloaded cleanly. The hosted CPUs were idle (`ml_set_interrupts_enabled` in `machine_idle`), with the usual stream of forwarded kicks (vector 0xfb, `bh_kick`'s `smp_call_function_single_async`), as in the ring runs that passed and in batch 6's. Once in four ring runs; the cause is not known. A candidate load: every ring run writes about 1.3 GB of console log to `/mnt/c` | Reduce the console log of ring runs; see whether it happens again |
 | Some sites time out from WSL | From WSL, and so from macOS, some sites (GitHub, YouTube, example.com on this host) time out while others answer. The Windows host reaches them through a local proxy that WSL's NAT traffic does not pass, and the proxy does not accept connections from WSL. A reverse SOCKS proxy whose connections leave from Windows (Windows' `ssh.exe -R` into a private sshd in WSL) works: Chrome in macOS opened YouTube through it in run `20261201-064340` (YouTube then asks a datacenter exit address to sign in before it plays a video) | A host-network question, not Beringia's: use a site WSL reaches, or a proxy that WSL can reach, added to Chrome's flags (`--proxy-server=...`; `BERINGIA_CHROME_FLAGS` replaces the defaults, so give them too) |
-| **60 frames per second at 1920x1080** | Measured (below, [Performance](#performance)): macOS itself makes 7-30 new frames a second while a window is dragged or Chrome scrolls, with all four hosted CPUs 88-97% busy, and the viewer presents what it makes. iconservicesagent takes 1.2-1.9 CPUs for minutes after every boot (icon caches on the CPU Metal device, fresh image), WindowServer 1.4-1.8 CPUs while dragging. The VBL is in, on by default only with the display pipe: on the VRAM path it bought nothing, and in two of three runs with it Chrome scrolled at half the rate. The framebuffer is uncached in XNU whatever its mappings ask for (82-193 MB/s writes, 49-113 MB/s reads, against 4.8 GB/s writes on XNU's own RAM) | Icon caches built into the golden image (or measure after iconservicesagent is done); a cacheable framebuffer (a hosted pmap patch, then `beringia_fbcache=1`); WindowServer and Chrome on the GPU (ADR 0008) |
+| **60 frames per second at 1920x1080** | Measured (below, [Performance](#performance)): macOS itself makes 7-30 new frames a second while a window is dragged or Chrome scrolls, with all four hosted CPUs 88-97% busy, and the viewer presents what it makes. iconservicesagent takes 1.2-1.9 CPUs for minutes after every boot (icon caches on the CPU Metal device, fresh image), WindowServer 1.4-1.8 CPUs while dragging. The VBL is in, on by default only with the display pipe: on the VRAM path it bought nothing, and in two of three runs with it Chrome scrolled at half the rate. Since hosted patch 0063 XNU maps the framebuffer write-back (a copy-back mapping's stores 5.6-7.3 GB/s instead of 0.12), but with the copy-back flag macOS made no more frames (drag 20, scroll 30): WindowServer's compositing is CPU-bound, so the flag stays off. Neither VBL grid halved the scroll this time (one run each). Icon caches installed into a run's copy are thrown away and rebuilt (`tools/disk/icon-caches.sh`, run `20261202-000410`) | The icon store with the LaunchServices database it was built against, or one copy of the golden image booted once and used as the image every run copies, then the copy-back flag measured again with the CPUs free (readers not flushing); WindowServer and Chrome on the GPU (ADR 0008) |
 | Not tried yet | `ssh` out of macOS, Screen Sharing; Safari on an internet page without the proxy while WSL's new connections are answered | P5 and the applications step |
 
 ## Performance
@@ -103,10 +103,11 @@ written before.)
   30.4): possibly a phase effect, Chrome's frames missing every other composite, not measured. So the VBL is on by
   default only with the display pipe (`beringia_pci=1` and `beringia_accel` not 0), for its transactions; on the VRAM
   path `beringia_vbl=1` turns it on. The pipe's VBL is built but not exercised: nothing presents through the pipe
-  until WindowServer runs on Metal. Next for the VRAM path: the timer's phase
-  anchored at absolute time 0, the grid IOFramebuffer predicts when no VBL has come, and the scroll measured again.
+  until WindowServer runs on Metal. The timer's grid anchored at absolute time 0 was tried since (below): the halving
+  did not come back with either grid.
 - **The copy-back flag made drags slower** (7.3 frames a second against about 19, one run): CoreDisplay, told the VRAM
   may be cached, probably reads it back, at uncached speed (below). It is off by default; `beringia_fbcache=1` sets it.
+  With the framebuffer write-back (below) the flag no longer slows drags.
 - **The framebuffer is uncached in XNU**, whatever a mapping asks for: `beringia_fbbench=1` measured 182-193 MB/s
   writes and 49-93 MB/s reads through a copy-back mapping, the same as write-combining (82-194 / 100-113) and
   uncached (147-181 / 52-101), with 8-byte stores and loads, against 4823 MB/s writes on RAM XNU manages (runs
@@ -116,7 +117,7 @@ written before.)
   copy-back when the framebuffer sets `kFramebufferSupportsCopybackCache` (BeringiaFramebuffer does with
   `beringia_fbcache=1`; off by default), but the pages stay uncached. A drag writes about 2.5 MB a frame, 6-13 ms of
   stores at these rates (less with WindowServer's wider stores); if WindowServer also reads the VRAM back, every MB
-  read costs 10-20 ms.
+  read costs 10-20 ms. Hosted patch 0063 changed that (below).
 - **Latency**: the cursor follows a move in 15-19 ms (median; the target is 50 ms); Chrome's page answers Page Down in
   50-80 ms and its File menu opens in about 80 ms, both CPU-bound like the frame rate.
 - **The row estimate**, measured once (run `20261201-135358`, the final kext, default configuration): a drag read 27.0
@@ -126,6 +127,76 @@ written before.)
   shutdown hung (a hosted CPU stayed in the foreign world, the known halt problem) and the watchdog reset the VM. The
   kext before the review fixes passed every `tests/e2e/chrome-desktop.sh` check at 1920x1080 but `linux-network` (run
   `20261201-115920`); that check measured the host's internet path, not Beringia, and has been removed.
+
+### A write-back framebuffer, icon caches and the VBL grid (2026-12-01, evening)
+
+The same set (`chrome-set.sh` 250 s after the modules load, 1920x1080, 4 CPUs, `top` inside macOS), one run each:
+
+Rates are updates a second (changed looks in brackets; with fbperf's row estimate, from run `234209` on, the estimate
+first: estimate / updates (looks)), with the hosted CPUs' mean busy share; latencies median / p90.
+
+| measurement | `beringia_fbwb=0` (`131712`) | patch 0063 (`214939`) | + copy-back flag, readers flushing (`215635`) | + flag, readers not flushing (`234209`) | VBL, old grid (`234948`) | VBL, grid from 0 (`235701`) | icon caches installed (`000410`) |
+|---|---|---|---|---|---|---|---|
+| idle | 7.6 (7.8), 88% | 8.7 (8.8), 75% | 7.6 (7.7), 71% | 5.1 / 5.1 (5.1), 61% | 4.7 / 4.7 (4.8), 59% | 7.6 / 7.6 (7.6), 64% | 6.5 / 6.4 (6.6), 75% |
+| drag | 16.0 (26.5), 96% | 18.4 (31.9), 98% | 19.4 (20.6), 90% | 20.5 / 20.2 (22.4), 89% | 21.1 / 16.3 (26.5), 90% | 19.8 / 15.8 (27.1), 95% | 10.3 / 7.7 (12.9), 94% |
+| scroll (Page Down 8/s) | 30.1 (45.2), 89% | 30.5 (46.1), 90% | 25.3 (27.8), 88% | 30.1 / 30.1 (33.2), 87% | 33.0 / 30.5 (46.1), 88% | 29.7 / 28.1 (42.0), 90% | 33.5 / 30.7 (46.6), 89% |
+| drag with the viewer; viewer fps | 7.0 (11.5); 7.4 | 7.0 (11.8); 7.2 | 7.4 (8.0); 6.6 | 7.3 / 7.3 (8.2); 6.6 | 9.0 / 7.0 (11.6); 7.1 | 8.8 / 7.2 (11.7); 7.6 | 9.5 / 7.4 (12.6); 7.3 |
+| cursor | 19.0 / 26.1 ms | 16.9 / 23.0 ms | 16.2 / 23.3 ms | 16.6 / 25.7 ms | 17.4 / 25.4 ms | 18.4 / 23.6 ms | 17.6 / 24.6 ms |
+| Page Down / Up | 51.9 / 72.3 ms | 52.4 / 73.1 ms | **139.4 / 235.8 ms** | 49.3 / 65.6 ms | 51.4 / 79.3 ms | 50.6 / 63.4 ms | 49.3 / 64.4 ms |
+| File menu | 74.8 / 95.4 ms | 85.5 / 103.4 ms | 90.9 / 109.0 ms | 77.8 / 100.6 ms | 70.6 / 99.0 ms | 75.3 / 102.1 ms | 86.2 / 100.2 ms |
+| iconservicesagent, mean CPU | 1.14 (11 min, the last 2 idle) | 1.52 | 1.50 | 1.54 | 1.52 | 1.50 | 1.57 |
+
+(Runs `20261201-...` and `20261202-000410`; every run halted cleanly.)
+
+- **XNU maps the framebuffer write-back now** (hosted patch 0063, `beringia_fbwb`, on by default): `pmap_init` takes
+  the framebuffer's pages from the boot arguments' video base, row bytes and height, and `pmap_get_cache_attributes`
+  gives them write-back instead of the uncached type of every other page outside XNU's managed RAM. A mapping that
+  asks for write-combining or uncached still gets that. Through a copy-back mapping (`beringia_fbbench=1`) stores went
+  from 0.12 GB/s to 5.6-7.3 GB/s and loads from cold memory from 0.09 to 0.94-1.0 GB/s; write-combining and uncached
+  mappings stayed at 0.16-0.20 / 0.11 GB/s (runs `214939`, `215635`; `131712` with `beringia_fbwb=0`). Linux maps the
+  same memory write-back (`host/fb.c`) and XNU runs with Linux's PAT, so a copy-back mapping now has one memory type
+  on both sides; XNU's write-combining and uncached mappings are UC- under Linux's PAT, which a CPU that snoops its own
+  caches keeps coherent (`host/fb.c` has the reasoning).
+- **The patch alone changes nothing for WindowServer** (`beringia_fbwb` 0 against 1: drag 16.0 and 18.4, scroll 30.1
+  and 30.5): CoreDisplay maps the VRAM write-combining unless the framebuffer sets the copy-back flag
+  (`beringia_fbcache=1`), and that is UC- under Linux's PAT.
+- **The copy-back flag** (`beringia_fbcache=1`) with the patch makes WindowServer's stores cached: a frame now lands in
+  one look (changed looks about equal to updates, against 1.5-1.7 times without), and the copy-back mapping's stores
+  run at 5.6-7.3 GB/s. But macOS made no more frames: drag 20.5 estimated (20.2 updates) against 18.4 updates without
+  the flag (`214939`) and 19.8-21.1 estimated in the two runs without it that had the row estimate (`234948`,
+  `235701`, with the VBL); scroll 30.1 against 30.5 and 29.7-33.0; the hosted CPUs as busy. WindowServer's compositing, not its stores, is what the CPUs
+  spend the frame on. Measured with the readers flushing, as before, it looked worse (scroll 25.3, Page Down 139 ms):
+  fbperf flushes the whole screen 240 times a second, which with a write-back framebuffer evicts the lines
+  WindowServer is working on; without the flush (`BERINGIA_PERF_NO_FLUSH=1`, `chrome-set.sh`) the latency was 49 ms
+  again. So `beringia_fbwb` is on by default (no change without the flag, and the memory types now agree) and the flag
+  stays off; it is worth measuring again once the CPUs are not saturated, with readers that do not flush.
+- **iconservicesagent** used 1.1-2.0 CPUs (mean 1.5) through every measurement, and BackgroundShortcutRunner about one
+  more for minutes; in run `131712`, kept 11 minutes, iconservicesagent stopped about 7.5 minutes after the boot and
+  BackgroundShortcutRunner about 1.5 minutes later, and macOS then idled at 97% (`top` from about 60 s on, every 4 s). What it builds:
+  `/Library/Caches/com.apple.iconservices.store` (1335 `.isdata` files, 1.4 GB, after 9 minutes in run `121334`; 1727,
+  1.9 GB, after 13 minutes in run `124047`), the account's index of it and the CPU Metal plugin's shader caches in
+  the account's `C/` directory. `tools/disk/icon-caches.sh` harvests them from a finished run and installs them into
+  a run's copy (10 s for 1.9 GB). The first try installed `C/` without the account directory's other parts (`0/`, with
+  LaunchServices' database, `T/` and `X/`): iconservicesagent still used 1.6 CPUs, Chrome did not take the drag or the
+  scroll (run `223732`), and in the next run lsd and trustd kept the four CPUs fully busy and Chrome drew nothing by
+  250 s (`224452`); the tool now makes the whole account directory. With the account directory whole (run `000410`) Chrome
+  behaved, but iconservicesagent still used 1.6 CPUs, and afterwards the store held 1162 files of that run's own: it
+  had thrown the installed ones away. Most likely the store is valid only with the LaunchServices database it was built
+  against, which every run makes fresh (not verified). The baseline stands: iconservicesagent 1.5 CPUs and
+  BackgroundShortcutRunner up to one more for the first 8-9 minutes of every run. Next: the LaunchServices database
+  harvested with the store, or one copy of the golden image booted once and used as the image every run copies.
+- **The VBL grid** (BeringiaFramebuffer, second version): VBL *n* is now due *n* periods after absolute time 0, with
+  IOFramebuffer's own period (16666666 ns at 60 Hz), the grid IOFramebuffer's `getTimeOfVBL` puts VBLs on until a VBL
+  has come; `beringia_vblgrid=0` brings back the first version's grid from the first arm, `beringia_vblphase=US`
+  moves it. Neither grid halved Chrome's scroll this time (30.5 updates with the old grid, 28.1 with the new, against
+  30.1-30.7 without the VBL, one run each), so the halving in two of the perf runs did not reproduce and the new grid
+  cannot be shown to help. The VBL stays off by default on the VRAM path. Both runs with it halted cleanly with the
+  timer armed.
+- **The kext review fixes** are in every run of this table from `234209` on: a VBL registration that comes while the
+  framebuffer stops is refused, so no timer is left on its work loop; the display pipe asks the framebuffer for one VBL
+  whenever a transaction goes live, whatever its VBL enable state, so the transaction completes even if nothing else
+  would ask; the pipe releases its framebuffer after the base's `free()`. The VRAM path booted and halted cleanly with
+  them; the pipe's parts are built, not exercised (nothing presents through the pipe until WindowServer runs on Metal).
 
 ## Known limitations and deliberate bring-up choices
 

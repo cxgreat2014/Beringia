@@ -19,6 +19,11 @@
 # Positions are pixels from the top left, where macOS puts its menu bar and chrome-demo.sh's window at any screen size
 # (tests/e2e); the desktop points for the cursor are right of the window at 1920x1080. A measurement that fails (every
 # latency trial timed out, say) is reported and the set goes on, so Chrome is left where the set leaves it.
+#
+# BERINGIA_PERF_NO_FLUSH=1: fbperf and the viewer read the framebuffer without flushing its cache lines first. Use it
+# when XNU maps the framebuffer write-back for WindowServer (hosted patch 0063 with beringia_fbcache=1): the two views
+# are then coherent without the flush, and flushing the whole screen 240 times a second evicts the lines WindowServer
+# is working on, which slows what is being measured. With XNU's uncached mappings keep the flush (host/fb.c).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -26,7 +31,13 @@ root=$(cd "$here/../.." && pwd)
 # shellcheck source=../../scripts/lib/env.sh
 . "$root/scripts/lib/env.sh"
 p=${1:-run}
-perf() { "$here/fbperf.sh" "$@" || echo "chrome-set: fbperf $* failed; going on" >&2; }
+nf=()
+[ "${BERINGIA_PERF_NO_FLUSH:-0}" = 0 ] || nf=(--no-flush)
+perf() {
+	local mode=$1
+	shift
+	"$here/fbperf.sh" "$mode" "${nf[@]}" "$@" || echo "chrome-set: fbperf $mode $* failed; going on" >&2
+}
 inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
 # instance N's devices and run (docs/adr/0009-two-instances.md); fbperf.sh and inject.py take BERINGIA_INSTANCE too
 sfx=${BERINGIA_INSTANCE:-0}; sfx=${sfx#0}
@@ -84,7 +95,7 @@ else
 	mkdir -p "$out"
 	sleep 1
 	env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
-		taskset -c "$cpu" "$viewer" --view-only --seconds 12 --title "fbperf $p" > "$out/viewer-$p.txt" 2>&1 &
+		taskset -c "$cpu" "$viewer" --view-only "${nf[@]}" --seconds 12 --title "fbperf $p" > "$out/viewer-$p.txt" 2>&1 &
 	vpid=$!
 	sleep 1
 	perf drag 800,72 1100,250 --seconds 10 --label "$p-drag-viewer"

@@ -64,3 +64,4 @@ hosted/0059-report-the-interrupted-rip-with-forwarded-interr.patch
 hosted/0060-sync-the-shared-abi-header-scroll-input-records.patch
 hosted/0061-sync-the-shared-abi-header-remote-gpu-and-consol.patch
 hosted/0062-device-events-for-hosted-kexts-abi-5.patch
+hosted/0063-map-the-boot-framebuffer-write-back.patch
