@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Builds and tests that need no hardware: the macOS cross builds, the kernel modules against the WSL2 kernel, and the
+# user-space tests under sanitizers. Each job runs one script of scripts/ci/, which runs the same way on a developer's
+# machine; ci.yml keeps the lint, the XNU patch series and the modules against the runner's own kernel.
+name: build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-cross:
+    name: macOS cross builds (CPU Metal plugin, remote client, macOS tools)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      # The macOS SDK is Apple's and is not redistributable: it comes only from the repository's secret (a private
+      # tarball of MacOSX26.1.sdk), lives in the runner's temporary directory, and is never cached or uploaded. Forks
+      # and their pull requests have no secret: the job then skips with a notice.
+      - name: macOS SDK
+        id: sdk
+        env:
+          SDK_URL: ${{ secrets.BERINGIA_MACOS_SDK_URL }}
+        run: |
+          echo "BERINGIA_WORK=$RUNNER_TEMP/beringia-work" >> "$GITHUB_ENV"
+          if [ -z "$SDK_URL" ]; then
+            echo "::notice title=macos-cross skipped::No BERINGIA_MACOS_SDK_URL secret. The macOS SDK is Apple's and not redistributable, so it is in neither the repository nor a CI cache."
+            echo "have=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/sdk"
+          curl -fsSL --retry 3 "$SDK_URL" | tar -xJ -C "$RUNNER_TEMP/sdk"
+          sdk=$(find "$RUNNER_TEMP/sdk" -maxdepth 3 -name SDKSettings.json -printf '%h\n' | head -1)
+          if [ -z "$sdk" ]; then echo "::error::the SDK tarball has no SDKSettings.json"; exit 1; fi
+          echo "BERINGIA_SDK=$sdk" >> "$GITHUB_ENV"
+          echo "have=1" >> "$GITHUB_OUTPUT"
+      - name: toolchain (LLVM 21, Rust's x86_64-apple-darwin target, Mesa's build tools)
+        if: steps.sdk.outputs.have == '1'
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+          sudo bash "$RUNNER_TEMP/llvm.sh" 21
+          sudo apt-get install -y clang-21 lld-21 llvm-21 glslang-tools ninja-build python3-venv
+          rustup target add x86_64-apple-darwin
+      # Caches hold open source only: the upstream sources, LLVM's own libraries built for macOS, cargo's registry.
+      - name: cache the fetched sources
+        if: steps.sdk.outputs.have == '1'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/beringia-work/gpu/build/*.tar.xz
+            ${{ runner.temp }}/beringia-work/gpu/src/metal2vulkan
+            ${{ runner.temp }}/beringia-work/gpu/src/Vulkan-Loader
+          key: gpu-src-${{ hashFiles('gpu/cpu-metal/scripts/fetch-sources.sh', 'gpu/cpu-metal/patches/**') }}
+      - name: cache LLVM for macOS
+        if: steps.sdk.outputs.have == '1'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/beringia-work/gpu/dist/llvm
+          key: llvm-darwin-${{ hashFiles('gpu/cpu-metal/scripts/build-llvm.sh', 'gpu/cpu-metal/scripts/darwin.cmake', 'gpu/cpu-metal/scripts/darwin-cc', 'gpu/cpu-metal/scripts/fetch-sources.sh') }}
+      - name: cache cargo's registry
+        if: steps.sdk.outputs.have == '1'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-darwin-${{ hashFiles('gpu/cpu-metal/src/m2v-bridge/Cargo.toml', 'gpu/cpu-metal/patches/metal2vulkan/**') }}
+      - name: build
+        if: steps.sdk.outputs.have == '1'
+        run: bash scripts/ci/macos-cross.sh
+
+  modules-wsl:
+    name: modules against the WSL2 kernel (both instances, W=1, test modules)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BERINGIA_WSL_KERNEL_TAG: linux-msft-wsl-6.18.58.1
+    steps:
+      - uses: actions/checkout@v5
+      - name: kernel build dependencies
+        run: |
+          echo "BERINGIA_WORK=$RUNNER_TEMP/beringia-work" >> "$GITHUB_ENV"
+          sudo apt-get install -y bc bison flex libelf-dev libssl-dev cpio dwarves
+      # The prepared tree (headers, configuration, built scripts and objtool, vmlinux's symbols; GPL-2.0)
+      - name: cache the WSL2 kernel tree
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/beringia-work/ci/wsl-kernel
+          key: wsl-kernel-${{ env.BERINGIA_WSL_KERNEL_TAG }}-${{ hashFiles('scripts/ci/modules.sh', 'scripts/ci/wsl-kernel.config') }}
+      - name: build
+        run: bash scripts/ci/modules.sh
+
+  userspace:
+    name: user-space tests under ASan and UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: test
+        run: bash scripts/ci/userspace.sh "$RUNNER_TEMP/userspace"
+      - name: logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: userspace-logs
+          path: ${{ runner.temp }}/userspace/*.log

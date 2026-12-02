@@ -242,5 +242,8 @@ int main(void)
 		printf("WRONG: the guest wrote into a DEAD ring\n"), fails++;
 
 	printf(fails ? "ringtest: %d WRONG\n" : "ringtest: all as expected\n", fails);
+	free(lens);	// (LeakSanitizer, scripts/ci/userspace.sh)
+	free(gbuf);
+	free(hbuf);
 	return fails != 0;
 }
