@@ -40,7 +40,9 @@ rustup with the `x86_64-apple-darwin` target; Mesa's meson setup needs `glslangV
 | LLVM | 22.1.8 | Apache-2.0 WITH LLVM-exception |
 
 `patches/metal2vulkan/0001-0003` are xnulinux's (under metal2vulkan's license); its arm64e and Venus patches are not
-needed here.
+needed here. `0004` is Beringia's (under the same license): `BGR10A2Unorm` as a render target on a device that renders
+no `A2R10G10B10_UNORM_PACK32`, dzn among them ([gpu/remote](../remote/README.md#bgr10a2unorm-on-dzn)); it changes
+nothing on lavapipe, which renders that format.
 
 `patches/mesa/0001` and `0002` are xnulinux's Mesa patches 0002 and 0003 (MIT, each says where it comes from); its
 arm64-only Mesa patches 0001 and 0004 are not needed here.

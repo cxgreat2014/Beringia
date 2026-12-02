@@ -14,6 +14,9 @@
 # - ringtest: the ring alone (framing, wrap-around, messages longer than the ring, a broken counter; latency).
 # - t2, t3: xnulinux's tests through the ring. t3's last part kills the daemon with -9 (its supervisor; the serving
 #   process dies with it) and expects the committed command buffer to fail.
+# - bgr10: test/bgr10.c, BGR10A2Unorm as a render target (CoreDisplay's GPU pass renders into it), through the ring
+#   and against the bridge in the process: clears, draws, write masks, blends and the blend constant read back as
+#   Metal's bytes, and sampled.
 # - bench (dzn only): test/bench.c through the ring, without spinning, with a 4 MiB ring (T1's largest; not with
 #   --kmod, whose stand-in takes its pages from the page allocator), and without --kmod over TCP to the same daemon on
 #   127.0.0.1 and against the bridge in the process. During the bench's idle part the serving process's CPU time is
@@ -103,7 +106,8 @@ check() {   # check NAME COMMAND...: run, log, record the exit status, the time 
 	t0=$(date +%s%N)
 	timeout 600 "$@" > "$results/$name.log" 2>&1 || rc=$?
 	printf '%-22s exit %-3s %7d ms  %s\n' "$name" "$rc" $((($(date +%s%N) - t0) / 1000000)) \
-		"$(grep -E 'as expected|WRONG|FAILED|ringtest:' "$results/$name.log" | tail -1 | cut -c1-100)" | tee -a "$summary"
+		"$(grep -E 'as expected|WRONG|FAILED|ringtest:|^(PASS|FAIL):' "$results/$name.log" | tail -1 | cut -c1-100)" |
+		tee -a "$summary"
 }
 threads_ns() {   # one line per thread of process $1: tid, CPU ns, name
 	local t a
@@ -128,7 +132,9 @@ for icd in "${icds[@]}"; do
 	[ -f "$file" ] || die "no ICD manifest for $icd"
 	start_gpud "$results/$icd-t2-gpud.log" "$file"
 	check "$icd-t2-ring" env "${ring_env[@]}" "$out/t2-ring" - - "$metallib"
+	check "$icd-bgr10-ring" env "${ring_env[@]}" "$out/bgr10-ring" - - "$metallib"
 	stop_gpud
+	check "$icd-bgr10-local" "$out/bgr10-local" "$loader" "$file" "$metallib"
 	start_gpud "$results/$icd-t3-gpud.log" "$file"
 	check "$icd-t3-ring" env "${ring_env[@]}" "$out/t3-ring" - - "$metallib" "$gpud"
 	wait "$gpud" 2> /dev/null || true

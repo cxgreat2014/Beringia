@@ -7,15 +7,18 @@
 # Output in $BERINGIA_WORK/gpu/remote (or $BERINGIA_GPUD_OUT):
 #   beringia-gpud          the daemon (gpud.c): /dev/beringia-gpu, loop:PATH or TCP
 #   libxnu_m2v_ring.so     client.c on the loopback ring, or TCP without XM2V_RING (loopclient.c)
-#   bench-ring, t2-ring, t3-ring    test/bench.c and xnulinux's t2.c and t3.c against that library
-#   bench-local            test/bench.c against the bridge itself, in the process
+#   bench-ring, t2-ring, t3-ring, bgr10-ring    test/bench.c, xnulinux's t2.c and t3.c, and test/bgr10.c against
+#                          that library
+#   bench-local, bgr10-local    test/bench.c and test/bgr10.c against the bridge itself, in the process
 #   ringtest               test/ringtest.c: the ring alone, no GPU
+# BERINGIA_M2V_BRIDGE: another build of the bridge's directory (its libxnu_m2v.so), which the daemon and the -local
+# tests then load (their run path), e.g. one built against a metal2vulkan tree with a patch under test.
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 . "$(dirname "$0")/../../dxg/scripts/xnulinux.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../.." && pwd)
-bridge=$BERINGIA_WORK/gpu/dzn/m2v-bridge/target/release
+bridge=${BERINGIA_M2V_BRIDGE:-$BERINGIA_WORK/gpu/dzn/m2v-bridge/target/release}
 out=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}
 remote=$xnulinux/gpu/xnu-m2v-remote
 [ -f "$bridge/libxnu_m2v.so" ] ||
@@ -43,6 +46,9 @@ gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" 
 origin='-Wl,-rpath,$ORIGIN'
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/bench-local"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/bgr10.c" -L"$out" -lxnu_m2v_ring "$origin" -lm -o "$out/bgr10-ring"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/bgr10.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lm \
+	-o "$out/bgr10-local"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t2.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t2-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t3.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t3-ring"
 # t3 ends the renderer with pkill -f xm2v-server.t3: the daemon under that name

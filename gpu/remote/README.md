@@ -41,6 +41,7 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 | `loopclient.c` | `libxnu_m2v_ring.so`: `client.c` on the guest's side of a loopback ring, or TCP without `XM2V_RING` |
 | `test/ringtest.c` | The ring alone, no GPU |
 | `test/bench.c` | The stage 1 measurements, through any `libxnu_m2v` |
+| `test/bgr10.c` | `BGR10A2Unorm` as a render target ([below](#bgr10a2unorm-on-dzn)), through any `libxnu_m2v` |
 | `scripts/test-loopback.sh` | The loopback test, on the daemon's loopback device or (`--kmod`) through the test module |
 | `../../host/gpu.c`, `../../host/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
 | `../../tests/gpu/kmod/`, `../../tests/gpu/run.sh` | The test module (`host/gpu.c` as instance 9 and a stand-in for the guest's end) and its test |
@@ -52,6 +53,8 @@ The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/berin
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
 prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50).
+`build.sh` takes `BERINGIA_M2V_BRIDGE`, another build's directory of `libxnu_m2v.so` (a bridge against a metal2vulkan
+tree with a patch under test), which the daemon and the `-local` tests then load.
 The loopback client takes `XM2V_RING=PATH` (the loopback device) or `XM2V_RING=dev:PATH` (the test module's stand-in
 for the guest), `XM2V_REMOTE=host:port` (any; `client.c` wants one) and `XM2V_RING_DATA` (data_size in bytes, default
 1 MiB).
@@ -223,6 +226,45 @@ The bench through the kernel ring, medians (the lowest and highest of three runs
 - The kernel ring had the machine to itself in these runs, the memfd ring above did not, so the two sets of numbers
   are not a comparison of the transports.
 - Idle for 10 s: the client used 0.1-0.3 ms of CPU, and no doorbell was rung either way.
+
+## BGR10A2Unorm on dzn
+
+CoreDisplay's GPU pass renders into `MTLPixelFormatBGR10A2Unorm` (blue in bits 0-9, green 10-19, red 20-29, alpha
+30-31): Vulkan's `A2R10G10B10_UNORM_PACK32`. Direct3D 12 has no such format and dzn reports no feature of it at all
+(`A2B10G10R10_UNORM_PACK32`, red in bits 0-9, has every one), so WindowServer's GPU pass pipeline was refused in the
+first trial of stage 2 (`newRenderPSO failed (... fmt0=94)`, run `20261202-091312`).
+[`patches/metal2vulkan/0004`](../cpu-metal/patches/metal2vulkan/) emulates it: the image is `A2B10G10R10` holding
+Metal's bytes exactly (red in the image's blue field), as the sampled twin's image already did, so copies, `getBytes`
+and `replaceRegion` are unchanged and sampling keeps the twin's swizzle; a fragment output to such an attachment, a
+colour input from it, its clear colour, its write mask and the blend constant are exchanged. A device that renders
+`A2R10G10B10` (lavapipe, the CPU device) keeps the direct format.
+
+`test/bgr10.c` checks it through the bridge interface; each case reads the texels back with `get_bytes` (a code may
+differ by 1 where a device rounds a half its own way). On 2026-12-02 (`bgr10-local` in the process, `bgr10-ring`
+through `beringia-gpud`'s loopback ring):
+
+| Case | lavapipe, unpatched | dzn, unpatched | dzn, patched (both ways) |
+|---|---|---|---|
+| clear (0.25, 0.5, 0.75, 1) | `0xd00802ff` | the render pass refused (`Unsupported`: needs `A2B10G10R10_UNORM_PACK32` as a colour attachment); the test stops there | `0xd007feff` (green 511) |
+| draw (0.2, 0.4, 0.6, 1) | `0xccc66666` | | `0xccd66666` |
+| sampled into RGBA8 | 51 102 153 255 | | the same |
+| write mask red and alpha; blue | `0xccc00000`; `0x00000266` | | `0xccd00000`; `0x00000266` |
+| One + One; SourceAlpha over, alpha 0.5 | `0xdcda6766`; `0x8e6531b3` | | `0xdcda6766`; `0x4e7531b3` (alpha 1) |
+| BlendColor (0.25, 0.5, 1, 1) | `0xd00803ff` | | `0xd007ffff` |
+| replaceRegion, get_bytes, sampled | `0xfff00000`, red | | the same |
+
+On the machine (run `20261202-122233`, gpu-xnu's `ws-metal-trial.sh res` with this daemon, 1920x1080): WindowServer
+still logs `Metal compositor activated`, 19 rings open, and neither the daemon's log nor WindowServer's lines have a
+refused pipeline (`newRenderPSO failed`, `GetGPUPassRenderPipelineState`) any more. The desktop's defects stay as they
+were without the patch (run `20261202-094552`): the menu bar's text nearly invisible, no Dock or notification
+background, the widgets and the area a moved window left black; the screenshots' lit fraction is 0.9325, 0.9325 and
+0.9372 at 120, 240 and 480 s, against 0.9325, 0.9325 and 0.9371 unpatched and 0.9998, 0.9998 and 0.9944 on the CPU
+device (`beringia_metal=1`, run `20261202-093633`). So the GPU pass's format was not their cause.
+
+A scan of metal2vulkan's representation of every Metal pixel format on both devices (sampling, filtering, rendering,
+blending, storage) finds, with the patch, these gaps on dzn that lavapipe does not have: `A1BGR5Unorm` (no
+`R5G5B5A1`), `BGRA4Unorm` (no `VK_EXT_4444_formats`) and linear filtering of the stencil-bearing depth formats.
+`BGRA8Unorm`, `RGBA16Float`, `BGR10A2Unorm` and the extended-range formats render and blend as on lavapipe.
 
 ## Not done here
 

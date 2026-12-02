@@ -1,0 +1,809 @@
+Upstream: steelbrain/metal2vulkan (d9236a8a11d3b90a1aa27b54e2d74d3891c4d2e5)
+Upstream-License: GPL-2.0-or-later OR LGPL-3.0-or-later
+Patch-License: GPL-2.0-or-later OR LGPL-3.0-or-later (provided under the same license as upstream)
+Subject: Render BGR10A2Unorm where the device renders no A2R10G10B10 (dzn): Metal's bytes in A2B10G10R10, red and blue exchanged
+
+Beringia, gpu-linux, 2026-12-02. CoreDisplay's GPU pass renders into MTLPixelFormatBGR10A2Unorm, which is Vulkan's
+A2R10G10B10_UNORM_PACK32; Direct3D 12 has no such format, so dzn exposes none of its features and the pass's render
+pipeline was refused (Unsupported Format A2R10G10B10_UNORM_PACK32 ColorAttachment).
+
+- metal::format: a new emulation, FormatEmulation::RedBlueExchanged, a third candidate of BGR10A2Unorm after the
+  sampled twin: the image is A2B10G10R10_UNORM_PACK32 holding Metal's bytes exactly (red in the image's blue field),
+  as the twin's image already did for sampling, so copies, getBytes and replaceRegion move the texels unchanged and
+  sampling and storage keep the twin's swizzle. attachment_exchanged() says where a color attachment is held so,
+  exchanged_format() which image format holds a format's bytes exchanged, to_exchanged_image() the channel order.
+- Lowering: LoweringInputs::exchanged_colors (from the pipeline's attachments): a float output of three or four lanes,
+  of either dual-source index, stores red and blue exchanged after Metal's conversion; a color input reads them
+  exchanged back; a logic operation into such an attachment is refused (as for the other held-otherwise formats).
+  StageIo::exchanged_colors records it, and link holds a stage to the pipeline's set (NeedsInput(ColorWrites)).
+- Link: the attachment's write mask is exchanged; the blend factors stay Metal's (red, green and blue take the same
+  factors); GraphicsState::blend_color_exchanged tells the runtime to exchange the blend constant, and a pipeline
+  where one attachment that reads the constant's colour is exchanged and another is not is refused.
+- Runtime: the image plan holds such a texture in A2B10G10R10 for every use (render target usage and the storage
+  alias included); a clear of an image of exchanged_format() is exchanged (held_color); a draw's blend constant is
+  exchanged where the pipeline says so.
+- SEMANTICS_VERSION, ARTIFACT_FORMAT_VERSION (StageIo and GraphicsState grew a field) and RUNTIME_VERSION are each
+  bumped by one, so no cache entry of the unpatched build is read by this one or the other way round. The validation
+  crate's pinned runtime-sources hash is not updated (its suite is not run here).
+
+- Tests: the image plan test's storage check takes the exchanged image as the storage alias's own view.
+
+A device that renders A2R10G10B10 (lavapipe, the CPU device) keeps the direct format: nothing changes there.
+Checked on Linux with gpu/remote/test/bgr10.c (clears, draws, write masks, additive, alpha and constant blends,
+sampling, replaceRegion) on dzn in the process and through beringia-gpud's ring, against lavapipe's native format;
+the crates' unit tests of format, color_writes, link, clear, stage_io, api_tests, clear_value and image_plan pass
+(single-threaded: two tessellation and fan-out tests lose spirv-val's temporary file now and then in parallel).
+
+diff --git a/crates/metal2vulkan-runtime/src/clear_value.rs b/crates/metal2vulkan-runtime/src/clear_value.rs
+--- a/crates/metal2vulkan-runtime/src/clear_value.rs
++++ b/crates/metal2vulkan-runtime/src/clear_value.rs
+@@ -70,8 +70,8 @@
+ 
+ use ash::vk;
+ use metal2vulkan::metal::format::{
+-    alpha_in_red_format, rotated_channels, to_rotated_image, ycbcr_renders, ClearRoute,
+-    ExtendedRange, WordAttachment,
++    alpha_in_red_format, exchanged_format, rotated_channels, to_exchanged_image, to_rotated_image,
++    ycbcr_renders, ClearRoute, ExtendedRange, WordAttachment,
+ };
+ use metal2vulkan::metal::PixelFormat;
+ use metal2vulkan::vk::Format;
+@@ -349,7 +349,8 @@
+ /// [`color`] for an attachment of `pf` whose image is of Vulkan format `format`: an `A8Unorm`
+ /// image held in `R8_UNORM` (`metal::format::FormatEmulation::AlphaInRed`) takes the clear's alpha
+ /// in red, as it holds Metal's alpha (Metal's clear stores the color's alpha, probe `a8`, an M3
+-/// Max under macOS 27.0.1).
++/// Max under macOS 27.0.1), and a `BGR10A2Unorm` image held in `A2B10G10R10_UNORM_PACK32` its red
++/// and blue exchanged, as it holds Metal's bytes (`metal::format::exchanged_format`).
+ pub(super) fn held_color(
+     pf: PixelFormat,
+     format: Format,
+@@ -357,6 +358,16 @@
+     route: ClearRoute,
+ ) -> Option<vk::ClearColorValue> {
+     let value = self::color(pf, color, route)?;
++    // An image holding Metal's bytes with red and blue exchanged in its own terms (`BGR10A2Unorm`
++    // in `A2B10G10R10_UNORM_PACK32`, `metal::format::FormatEmulation::RedBlueExchanged`) takes
++    // the clear's red and blue exchanged, so it stores the bytes Metal's clear stores.
++    if exchanged_format(pf) == Some(format) {
++        // SAFETY: `color` gives a normalized format's clear as `float32`.
++        let float32 = unsafe { value.float32 };
++        return Some(vk::ClearColorValue {
++            float32: to_exchanged_image(float32),
++        });
++    }
+     if alpha_in_red_format(pf) != Some(format) {
+         return Some(value);
+     }
+@@ -1024,6 +1035,17 @@
+     /// `R8_UNORM` image's red where the image holds Metal's alpha there; another format's image
+     /// takes [`color`]'s value as it is.
+     #[test]
++    fn an_exchanged_clear_takes_red_and_blue_exchanged() {
++        let color = [0.2, 0.4, 0.6, 1.0];
++        let route = ClearRoute::ThroughHalf;
++        let pf = PixelFormat::BGR10A2Unorm;
++        // SAFETY: a normalized format's clear is `float32`.
++        let held = |format| unsafe { held_color(pf, format, color, route).unwrap().float32 };
++        assert_eq!(held(Format::A2B10G10R10_UNORM_PACK32), [0.6, 0.4, 0.2, 1.0]);
++        assert_eq!(held(Format::A2R10G10B10_UNORM_PACK32), [0.2, 0.4, 0.6, 1.0]);
++    }
++
++    #[test]
+     fn an_alpha_in_red_clear_takes_the_alpha_in_red() {
+         let color = [0.2, 0.4, 0.6, 0.8];
+         let route = ClearRoute::ThroughHalf;
+diff --git a/crates/metal2vulkan-runtime/src/image_plan.rs b/crates/metal2vulkan-runtime/src/image_plan.rs
+--- a/crates/metal2vulkan-runtime/src/image_plan.rs
++++ b/crates/metal2vulkan-runtime/src/image_plan.rs
+@@ -75,9 +75,9 @@
+     Capability, Error as CompileError, Feature, Needs, RuntimeDriverDefect, Unsupported,
+ };
+ use metal2vulkan::metal::format::{
+-    alpha_in_red, alpha_in_red_format, direct_format, image_type, is_depth_stencil, srgb_raw_twin,
+-    storage_image_choice, storage_view_formats, vk_format, FormatEmulation, FormatMapping,
+-    WordAttachment,
++    alpha_in_red, alpha_in_red_format, attachment_exchanged, direct_format, exchanged_format,
++    image_type, is_depth_stencil, srgb_raw_twin, storage_image_choice, storage_view_formats,
++    vk_format, FormatEmulation, FormatMapping, WordAttachment,
+ };
+ use metal2vulkan::metal::{PixelFormat, TextureType, TextureUsage};
+ use metal2vulkan::vk::{
+@@ -596,9 +596,14 @@
+     let any = vk_format(pf, &BTreeSet::new(), profile).map_err(ImageRefusal::of)?;
+     // An `A8Unorm` texture on a device that holds no `A8_UNORM` image is held in `R8_UNORM`, its
+     // alpha in red, for every use (`metal::format::alpha_in_red`): that is its direct format here.
++    // So is `A2B10G10R10_UNORM_PACK32` a `BGR10A2Unorm` texture's on a device that renders no
++    // `A2R10G10B10_UNORM_PACK32` (`metal::format::attachment_exchanged`): the image holds Metal's
++    // bytes, which its sampled view and a storage alias exchange back and a pass renders
++    // exchanged, so it serves every use.
++    let exchanged = exchanged_format(pf).filter(|_| attachment_exchanged(pf, profile));
+     let direct = match alpha_in_red_format(pf).filter(|_| alpha_in_red(pf, profile)) {
+         Some(red) => red,
+-        None => direct_format(pf).unwrap_or(any.format),
++        None => exchanged.or(direct_format(pf)).unwrap_or(any.format),
+     };
+     let depth_stencil = is_depth_stencil(pf);
+     let attachment_usage = if depth_stencil {
+diff --git a/crates/metal2vulkan-runtime/src/render/draw_shape.rs b/crates/metal2vulkan-runtime/src/render/draw_shape.rs
+--- a/crates/metal2vulkan-runtime/src/render/draw_shape.rs
++++ b/crates/metal2vulkan-runtime/src/render/draw_shape.rs
+@@ -662,7 +662,12 @@
+             fixed,
+             stencil_reference: self.state.stencil_reference(),
+             depth_bias,
+-            blend_color: self.state.blend_color(),
++            // Exchanged where the attachments whose blend reads it hold Metal's red and blue
++            // exchanged (`GraphicsState::blend_color_exchanged`).
++            blend_color: match graphics.blend_color_exchanged {
++                true => metal2vulkan::metal::format::to_exchanged_image(self.state.blend_color()),
++                false => self.state.blend_color(),
++            },
+             draws: 1,
+             region_box: None,
+         };
+diff --git a/crates/metal2vulkan-runtime/src/tests/image_plan.rs b/crates/metal2vulkan-runtime/src/tests/image_plan.rs
+--- a/crates/metal2vulkan-runtime/src/tests/image_plan.rs
++++ b/crates/metal2vulkan-runtime/src/tests/image_plan.rs
+@@ -191,13 +191,20 @@
+         assert!(supports(FormatUsage::StorageImage) || extended, "{what}");
+         // The format's own, or the UNORM twin of an 8-bit sRGB format the device holds no image
+         // of, which serves its storage alias, or the red image of an `A8Unorm` texture the
+-        // device holds no `A8_UNORM` image of.
++        // device holds no `A8_UNORM` image of, or the exchanged image of a `BGR10A2Unorm`
++        // texture on a device that renders no `A2R10G10B10_UNORM_PACK32` (its storage alias's
++        // own view).
+         let own = direct_format(pf);
+         let unheld = own.filter(|&f| facts.optimal(f).is_empty());
+         let twin = unheld.and(srgb_raw_twin(pf).and_then(direct_format));
+         let red = unheld.and(alpha_in_red_format(pf));
++        let exchanged = metal2vulkan::metal::format::exchanged_format(pf)
++            .filter(|_| metal2vulkan::metal::format::attachment_exchanged(pf, profile));
+         assert!(
+-            Some(plan.format) == own || Some(plan.format) == twin || Some(plan.format) == red,
++            Some(plan.format) == own
++                || Some(plan.format) == twin
++                || Some(plan.format) == red
++                || Some(plan.format) == exchanged,
+             "{what}"
+         );
+     }
+diff --git a/crates/metal2vulkan/src/cache/codec.rs b/crates/metal2vulkan/src/cache/codec.rs
+--- a/crates/metal2vulkan/src/cache/codec.rs
++++ b/crates/metal2vulkan/src/cache/codec.rs
+@@ -1171,8 +1171,8 @@
+         rotated_colors, rotated_factors, rotated_blends, decoded_fetches,
+         texture_write_rounding, uniform_outputs, uniform_inputs, instanced_attributes,
+         half_blend_colors, half_fast_colors, half_outputs, float_blend_colors, zero_indices,
+-        color_group, word_colors, alpha_in_red_colors, alpha_test, depth_compares,
+-        logic_operation,
++        color_group, word_colors, alpha_in_red_colors, exchanged_colors, alpha_test,
++        depth_compares, logic_operation,
+     }
+     DepthCompares { samplers, clamped }
+     ColorGroup { present, width, group }
+@@ -1425,7 +1425,7 @@
+         reads_position_depth,
+         fragment_writes_memory, color_outputs, sample_mask, shader_tests, snapshot_reads,
+         color_group, logic_op, line_band, interpolates_at_sample, writes_sample_mask,
+-        region_fan_out,
++        region_fan_out, blend_color_exchanged,
+     }
+     TessellationState {
+         patch_control_points, domain, control_points, factor_step_function, push_offset,
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -61,7 +61,7 @@
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2122;
++pub const SEMANTICS_VERSION: u32 = 2123;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+@@ -71,7 +71,7 @@
+ /// re-typed in an encoded type, its `codec` body or its `envelope`. A variant removed while its tag
+ /// stays unused needs no bump: an entry holding it fails to decode, which is a miss. The commit that
+ /// bumps it says what changed; this comment keeps no history.
+-pub const ARTIFACT_FORMAT_VERSION: u32 = 523;
++pub const ARTIFACT_FORMAT_VERSION: u32 = 524;
+ 
+ /// The version of what this crate's runtime does with a compiled pipeline: instantiating a binding
+ /// plan (`BindingPlan::instantiate_*`: descriptor ranges, push bytes, root, argument, and handle
+@@ -94,7 +94,7 @@
+ /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
+ /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
+ /// keeps no history.
+-pub const RUNTIME_VERSION: u32 = 2342;
++pub const RUNTIME_VERSION: u32 = 2343;
+ 
+ /// The digest of the sources this build of the crate was compiled from: SHA-256, as lowercase hex,
+ /// of the manifest, the build script, and exactly the files the crate roots' module tree compiles
+diff --git a/crates/metal2vulkan/src/lower/fragment/color.rs b/crates/metal2vulkan/src/lower/fragment/color.rs
+--- a/crates/metal2vulkan/src/lower/fragment/color.rs
++++ b/crates/metal2vulkan/src/lower/fragment/color.rs
+@@ -110,6 +110,10 @@
+     /// The attachment's image holds Metal's alpha in red (`LoweringInputs::alpha_in_red_colors`,
+     /// `A8Unorm` in `R8_UNORM`): a read, `(r, 0, 0, 1)` from the image, is Metal's `(0, 0, 0, r)`.
+     pub alpha_red: bool,
++    /// The attachment's image holds Metal's red and blue exchanged
++    /// (`LoweringInputs::exchanged_colors`, `BGR10A2Unorm` in `A2B10G10R10_UNORM_PACK32`): a read
++    /// exchanges the image's red and blue back into Metal's.
++    pub exchanged: bool,
+ }
+ 
+ /// An upper estimate of the words one input attachment declares (type, variable, decorations).
+@@ -176,6 +180,7 @@
+         form,
+         extended: extended.map(|e| e.form),
+         alpha_red: cx.inputs.alpha_in_red_colors.contains(&color),
++        exchanged: cx.inputs.exchanged_colors.contains(&color),
+     };
+     // The interlocked storage form `fetch::plan` chose.
+     if super::fetch::is_storage(cx, color) {
+@@ -277,6 +282,16 @@
+             .alpha_in_red_colors
+             .insert(color);
+     }
++    // An attachment whose image holds Metal's red and blue exchanged reads them exchanged back.
++    // The interface records the attachment, which link holds the pipeline's to
++    // (`color_writes::check`).
++    if input.exchanged {
++        cx.families
++            .stage_io
++            .interface
++            .exchanged_colors
++            .insert(color);
++    }
+     super::fetch::plan_sample(cx)?;
+     Ok(input)
+ }
+@@ -481,6 +496,11 @@
+             let texel = input_texel(cx, fb, c.color)?;
+             alpha_in_red(fb, texel)?
+         }
++        // The image's blue and red, Metal's red and blue.
++        (None, _) if c.exchanged => {
++            let texel = input_texel(cx, fb, c.color)?;
++            fb.vector_shuffle(texel, texel, &[2, 1, 0, 3])?
++        }
+         (None, _) => input_texel(cx, fb, c.color)?,
+     };
+     let x = match c.form.lanes {
+diff --git a/crates/metal2vulkan/src/lower/fragment/logic.rs b/crates/metal2vulkan/src/lower/fragment/logic.rs
+--- a/crates/metal2vulkan/src/lower/fragment/logic.rs
++++ b/crates/metal2vulkan/src/lower/fragment/logic.rs
+@@ -501,7 +501,8 @@
+         };
+         let held_otherwise = cx.inputs.word_colors.contains_key(&color)
+             || cx.inputs.rotated_colors.contains(&color)
+-            || cx.inputs.alpha_in_red_colors.contains(&color);
++            || cx.inputs.alpha_in_red_colors.contains(&color)
++            || cx.inputs.exchanged_colors.contains(&color);
+         let form =
+             super::color::form(cx, ty).map_err(|e| e.at_attachment(Attachment::Color(color)))?;
+         if held_otherwise || !takes(channels, form) {
+diff --git a/crates/metal2vulkan/src/lower/stage_io/mod.rs b/crates/metal2vulkan/src/lower/stage_io/mod.rs
+--- a/crates/metal2vulkan/src/lower/stage_io/mod.rs
++++ b/crates/metal2vulkan/src/lower/stage_io/mod.rs
+@@ -353,6 +353,11 @@
+     /// the image's alpha lane (Metal's blue) holds Metal's blue times Metal's alpha, each clamped
+     /// to `[0, 1]` with a NaN taken as 0, multiplied without contraction.
+     pub premultiplied: bool,
++    /// A fragment function's color output, of either dual-source index, of three or four lanes,
++    /// to an attachment whose image holds Metal's red and blue exchanged
++    /// (`LoweringInputs::exchanged_colors`): its red and blue lanes are stored exchanged
++    /// (`metal::format::to_exchanged_image`), after their conversion.
++    pub exchanged: bool,
+     /// The `u32` push field added to the part before `below` holds it: under
+     /// `LoweringInputs::amplification_draws`, the amplification's offset added to a vertex
+     /// function's viewport and render target slice indices, in their builtins and raw varyings
+@@ -2384,6 +2389,14 @@
+         (true, true) => fb.vector_shuffle(part, part, &[3, 0, 1, 3])?,
+         (false, _) => part,
+     };
++    // Metal's red and blue, held as the image's blue and red (`BGR10A2Unorm`'s bits in
++    // `A2B10G10R10_UNORM_PACK32`).
++    let part = match (o.exchanged, o.link.form.lanes) {
++        (true, 4) => fb.vector_shuffle(part, part, &[2, 1, 0, 3])?,
++        (true, 3) => fb.vector_shuffle(part, part, &[2, 1, 0])?,
++        (true, _) => return Err(cx.fail("an exchanged color output of fewer than three lanes")),
++        (false, _) => part,
++    };
+     match o.premultiplied {
+         true => premultiplied_blue(fb, o.link.form, part),
+         false => Ok(part),
+diff --git a/crates/metal2vulkan/src/lower/stage_io/plan.rs b/crates/metal2vulkan/src/lower/stage_io/plan.rs
+--- a/crates/metal2vulkan/src/lower/stage_io/plan.rs
++++ b/crates/metal2vulkan/src/lower/stage_io/plan.rs
+@@ -2426,6 +2426,7 @@
+                     rotated: false,
+                     alpha_red: false,
+                     premultiplied: false,
++                    exchanged: false,
+                     offset: offset(PushField::AmplificationLayerOffset),
+                 });
+                 continue;
+@@ -2583,6 +2584,7 @@
+                 rotated: false,
+                 alpha_red: false,
+                 premultiplied: false,
++                exchanged: false,
+                 offset: offset(PushField::AmplificationViewportOffset),
+             });
+             continue;
+@@ -2667,6 +2669,31 @@
+             }
+             _ => false,
+         };
++        // An output to an attachment whose image holds Metal's red and blue exchanged
++        // (`BGR10A2Unorm` in `A2B10G10R10_UNORM_PACK32`) stores them exchanged, of either
++        // dual-source index: the device's blend then reads the second output in the image's order
++        // too. Three lanes keep their places but red's and blue's; fewer have no blue to exchange.
++        let exchanged = match o.role {
++            OutputRole::RenderTarget {
++                attachment: AbiInt::Const(attachment),
++                ..
++            } if cx.stage == Stage::Fragment
++                && cx.inputs.exchanged_colors.contains(&attachment)
++                && link.form.float_fmt().is_some() =>
++            {
++                if link.form.lanes < 3 {
++                    let refused = Unsupported::not_implemented(Feature::Format);
++                    return Err(refused.at_attachment(Attachment::Color(attachment)).into());
++                }
++                cx.families
++                    .stage_io
++                    .interface
++                    .exchanged_colors
++                    .insert(attachment);
++                true
++            }
++            _ => false,
++        };
+         let added = raw.and_then(|(_, _, field)| offset(field));
+         cx.families.stage_io.outputs.push(PlannedOutput {
+             field: o.field,
+@@ -2676,6 +2703,7 @@
+             rotated,
+             alpha_red,
+             premultiplied,
++            exchanged,
+             offset: added,
+         });
+         if let Some((index, count, _)) = raw {
+@@ -2693,6 +2721,7 @@
+                 rotated: false,
+                 alpha_red: false,
+                 premultiplied: false,
++                exchanged: false,
+                 offset: added,
+             });
+         }
+diff --git a/crates/metal2vulkan/src/metal/format/mod.rs b/crates/metal2vulkan/src/metal/format/mod.rs
+--- a/crates/metal2vulkan/src/metal/format/mod.rs
++++ b/crates/metal2vulkan/src/metal/format/mod.rs
+@@ -51,7 +51,8 @@
+     /// The format of the Vulkan image (and of its views).
+     pub format: vk::Format,
+     /// The view's component mapping that presents Metal's channels (identity unless
+-    /// [`FormatEmulation::SwizzledView`] or [`FormatEmulation::AlphaInRed`]). Texture swizzles
++    /// [`FormatEmulation::SwizzledView`], [`FormatEmulation::RedBlueExchanged`] or
++    /// [`FormatEmulation::AlphaInRed`]). Texture swizzles
+     /// the guest requests compose on top.
+     pub components: vk::ComponentMapping,
+     /// The aspects the Metal format has (a sampled view selects one of them).
+@@ -160,6 +161,19 @@
+     /// factor gives the fragment function computes over the texel where the device orders
+     /// framebuffer fetch (`pipeline::color_writes::shader_rotated_blend`).
+     RotatedView,
++    /// `BGR10A2Unorm`'s bits held in `A2B10G10R10_UNORM_PACK32` on a device that renders no
++    /// `A2R10G10B10_UNORM_PACK32` (Direct3D 12 has no such format, so dzn has none): the image
++    /// holds Metal's bytes exactly, the red field in the image's blue and the blue in its red
++    /// ([`to_exchanged_image`]), as [`FormatEmulation::SwizzledView`]'s twin holds them, so
++    /// copies move the texels unchanged and [`FormatMapping::components`] exchanges red and blue
++    /// back for sampling (exact as that emulation is). A color attachment a fragment function
++    /// writes exchanged (`LoweringInputs::exchanged_colors`), and reads exchanged through an
++    /// input attachment, whose clear color, write mask and blend constant the consumer and link
++    /// exchange too; Metal's blend treats red, green and blue alike, so the factors stay
++    /// Metal's (a second output is exchanged as the first). Admitted for sampling and for a color
++    /// attachment and its blend; a storage image takes the twin's view as before
++    /// (`StorageImageClass::SwizzleBgra`).
++    RedBlueExchanged,
+     /// A render pass's color attachment of a two-plane YCbCr format whose store Metal's planes
+     /// are matched for ([`ycbcr_renders`]): `R32G32B32A32_SFLOAT` of the values the pass leaves
+     /// in each texel (the fragment function's output, the clear color through `float`, or the
+@@ -241,7 +255,7 @@
+                     | U::ColorAttachment
+                     | U::ColorAttachmentBlend
+             ),
+-            FormatEmulation::RotatedView => matches!(
++            FormatEmulation::RotatedView | FormatEmulation::RedBlueExchanged => matches!(
+                 usage,
+                 U::SampledImage
+                     | U::SampledImageFilterLinear
+@@ -1069,6 +1083,15 @@
+     }
+ }
+ 
++/// [`red_blue_twin`]'s image as a color attachment too ([`FormatEmulation::RedBlueExchanged`]):
++/// after the twin, which serves sampling alone, so a sampled texture's mapping stays the twin's.
++const fn red_blue_exchanged_twin(format: vk::Format) -> Candidate {
++    Candidate {
++        emulation: FormatEmulation::RedBlueExchanged,
++        ..red_blue_twin(format)
++    }
++}
++
+ const fn combined(format: vk::Format, emulation: FormatEmulation) -> Candidate {
+     Candidate {
+         format,
+@@ -1413,6 +1436,90 @@
+     alpha_in_red_format(pf).is_some() && direct_format(pf).is_some_and(|own| !held(own))
+ }
+ 
++/// The format of `pf`'s image where it holds Metal's red and blue exchanged
++/// ([`FormatEmulation::RedBlueExchanged`]): `A2B10G10R10_UNORM_PACK32` for `BGR10A2Unorm`, `None`
++/// for every other format. An image of this format holds `pf`'s bytes whenever it holds `pf`'s
++/// texels (the sampled twin's image too), so a clear or a store into it is exchanged on every
++/// device.
++pub fn exchanged_format(pf: PixelFormat) -> Option<vk::Format> {
++    match repr(pf) {
++        Repr::Candidates(_, candidates) => candidates
++            .iter()
++            .find(|c| c.emulation == FormatEmulation::RedBlueExchanged)
++            .map(|c| c.format),
++        Repr::NotImplemented | Repr::NotAFormat => None,
++    }
++}
++
++/// Whether a color attachment of `pf` holds Metal's red and blue exchanged on `profile`
++/// ([`FormatEmulation::RedBlueExchanged`]: `BGR10A2Unorm` on a device that renders no
++/// `A2R10G10B10_UNORM_PACK32` and renders `A2B10G10R10_UNORM_PACK32`): its image is
++/// [`exchanged_format`]'s, and the function's output to it, its clear color, its write mask
++/// and the blend constant its blend reads go through [`to_exchanged_image`].
++pub fn attachment_exchanged(pf: PixelFormat, profile: &DeviceProfile) -> bool {
++    if exchanged_format(pf).is_none() {
++        return false;
++    }
++    let usages = BTreeSet::from([FormatUsage::ColorAttachment]);
++    vk_format(pf, &usages, profile).is_ok_and(|m| m.emulation == FormatEmulation::RedBlueExchanged)
++}
++
++/// Whether `a` blends through a factor that reads the blend constant's red, green or blue: a red,
++/// green and blue factor of `BlendColor` or `OneMinusBlendColor`.
++fn reads_blend_color(a: &crate::pipeline::ColorAttachmentDescriptor) -> bool {
++    use crate::metal::BlendFactor as F;
++    a.blending_enabled
++        && [a.source_rgb_blend_factor, a.destination_rgb_blend_factor]
++            .into_iter()
++            .any(|f| matches!(f, F::BlendColor | F::OneMinusBlendColor))
++}
++
++/// Whether a draw through a render pipeline whose color attachments are `colors` takes the blend
++/// constant with its red and blue exchanged on `profile` ([`to_exchanged_image`]): an attachment
++/// whose blend reads the constant's red, green or blue holds Metal's red and blue exchanged
++/// ([`attachment_exchanged`]), so its blend reads the constant's red where the image holds Metal's
++/// red. Link refuses a pipeline where another such attachment does not
++/// ([`blend_color_disagrees`]).
++pub fn blend_color_exchanged(
++    colors: &[Option<crate::pipeline::ColorAttachmentDescriptor>],
++    profile: &DeviceProfile,
++) -> bool {
++    colors
++        .iter()
++        .flatten()
++        .filter(|a| reads_blend_color(a))
++        .any(|a| attachment_exchanged(a.pixel_format, profile))
++}
++
++/// The first color attachment of `colors` whose blend reads the blend constant's red, green or
++/// blue where an earlier such attachment holds Metal's red and blue exchanged on `profile` and it
++/// does not, or the other way round: one constant cannot serve both. `None` where they agree.
++pub fn blend_color_disagrees(
++    colors: &[Option<crate::pipeline::ColorAttachmentDescriptor>],
++    profile: &DeviceProfile,
++) -> Option<u32> {
++    let mut first = None;
++    for (index, a) in colors.iter().enumerate() {
++        let Some(a) = a.as_ref().filter(|a| reads_blend_color(a)) else {
++            continue;
++        };
++        let exchanged = attachment_exchanged(a.pixel_format, profile);
++        match first {
++            None => first = Some(exchanged),
++            Some(other) if other != exchanged => return Some(index as u32),
++            Some(_) => {}
++        }
++    }
++    None
++}
++
++/// Metal's channels `[red, green, blue, alpha]` as an image holding them exchanged
++/// ([`FormatEmulation::RedBlueExchanged`]) holds them in its red, green, blue and alpha: blue,
++/// green, red, alpha. Its own inverse.
++pub fn to_exchanged_image<T: Copy>(metal: [T; 4]) -> [T; 4] {
++    [metal[2], metal[1], metal[0], metal[3]]
++}
++
+ /// The format a texel buffer view of a texture buffer of `pf` takes for `usage` (a texel buffer
+ /// usage) on `profile` where the format's own does not serve it and the bytes hold Metal's alpha in
+ /// red ([`FormatEmulation::AlphaInRed`]): `R8_UNORM` for `A8Unorm` on a device that views no
+@@ -1628,6 +1735,7 @@
+         P::BGR10A2Unorm => color(vec![
+             direct(F::A2R10G10B10_UNORM_PACK32),
+             red_blue_twin(F::A2B10G10R10_UNORM_PACK32),
++            red_blue_exchanged_twin(F::A2B10G10R10_UNORM_PACK32),
+         ]),
+         // Apple's extended-range formats: 10-bit codes `c` of the value `(c - 384) / 510`
+         // (sRGB-encoded in the `_sRGB` twins), which no Vulkan format has, held raw in the
+diff --git a/crates/metal2vulkan/src/pipeline/api_tests.rs b/crates/metal2vulkan/src/pipeline/api_tests.rs
+--- a/crates/metal2vulkan/src/pipeline/api_tests.rs
++++ b/crates/metal2vulkan/src/pipeline/api_tests.rs
+@@ -711,6 +711,7 @@
+                 primitive: crate::pipeline::BandPrimitive::Triangles,
+             }),
+             interpolates_at_sample: true,
++            blend_color_exchanged: true,
+             region_fan_out: Some(crate::pipeline::FanOutState {
+                 mode: crate::pipeline::RegionFanOut::Probe,
+                 copies: 7,
+diff --git a/crates/metal2vulkan/src/pipeline/color_writes.rs b/crates/metal2vulkan/src/pipeline/color_writes.rs
+--- a/crates/metal2vulkan/src/pipeline/color_writes.rs
++++ b/crates/metal2vulkan/src/pipeline/color_writes.rs
+@@ -326,7 +326,9 @@
+ /// has no attachment and is not color 0 under alpha to coverage, and the second outputs it writes
+ /// for rotated attachments are the pipeline's ([`wanted_rotated_factors`]), and so are the forms of
+ /// their blends ([`wanted_rotated_blends`]), and the attachments holding Metal's alpha in red it
+-/// writes or reads are the pipeline's ([`wanted_alpha_in_red`]), and its texture writes
++/// writes or reads are the pipeline's ([`wanted_alpha_in_red`]), and so are the attachments
++/// holding Metal's red and blue exchanged it writes or reads ([`wanted_exchanged`]), and its
++/// texture writes
+ /// that Metal's mode 2 stores otherwise compiled under the pipeline's `textureWriteRoundingMode`
+ /// (`StageIo::texture_write_rounding`), else `NeedsInput(ColorWrites)`.
+ pub(crate) fn check(
+@@ -347,6 +349,7 @@
+         && wanted_word_colors(fragment, colors, alpha_to_coverage, p) == io.word_colors
+         && wanted_rotated(fragment, colors, p) == io.rotated_colors
+         && wanted_alpha_in_red(fragment, colors, p) == io.alpha_in_red_colors
++        && wanted_exchanged(fragment, colors, p) == io.exchanged_colors
+         && wanted_rotated_factors(fragment, colors, p) == io.rotated_factors
+         && wanted_rotated_blends(fragment, colors, p) == io.rotated_blends
+         && io.texture_write_rounding.is_none_or(|m| m == rounding)
+@@ -664,6 +667,55 @@
+     out.retain(|a| used.contains(a));
+     out
+ }
++
++/// The color attachments of a render pipeline whose color attachments are `colors` whose image
++/// holds Metal's red and blue exchanged on `p` (`metal::format::attachment_exchanged`:
++/// `BGR10A2Unorm` in `A2B10G10R10_UNORM_PACK32`), by color index
++/// (`LoweringInputs::exchanged_colors`).
++pub(crate) fn exchanged_colors(
++    colors: &[Option<ColorAttachmentDescriptor>],
++    p: &DeviceProfile,
++) -> BTreeSet<u32> {
++    colors
++        .iter()
++        .enumerate()
++        .filter(|(_, c)| c.is_some_and(|c| metal::format::attachment_exchanged(c.pixel_format, p)))
++        .map(|(i, _)| i as u32)
++        .collect()
++}
++
++/// The attachments holding Metal's red and blue exchanged that the fragment stage `fragment`
++/// writes or reads in a render pipeline whose color attachments are `colors` on `p`:
++/// [`exchanged_colors`]'s, for the attachments it writes through output variables of either
++/// dual-source index or reads through an input attachment, the set it must have compiled under
++/// (`StageIo::exchanged_colors`).
++pub(crate) fn wanted_exchanged(
++    fragment: &FunctionArtifact,
++    colors: &[Option<ColorAttachmentDescriptor>],
++    p: &DeviceProfile,
++) -> BTreeSet<u32> {
++    let written = fragment
++        .interface
++        .io
++        .outputs
++        .iter()
++        .filter_map(|v| match v.role {
++            IoRole::Color { attachment, .. } => Some(attachment),
++            _ => None,
++        });
++    let inputs = fragment
++        .interface
++        .descriptors
++        .iter()
++        .filter_map(|d| match d.slot.kind {
++            crate::pipeline::sym::ResourceKind::InputAttachment(color) => Some(color),
++            _ => None,
++        });
++    let used: BTreeSet<u32> = written.chain(inputs).collect();
++    let mut out = exchanged_colors(colors, p);
++    out.retain(|a| used.contains(a));
++    out
++}
+ 
+ /// Whether the fragment function computes Metal's blend into color attachment `c` of a render
+ /// pipeline on `p` itself, over the texel it reads: an attachment held with its channels rotated
+diff --git a/crates/metal2vulkan/src/pipeline/compile.rs b/crates/metal2vulkan/src/pipeline/compile.rs
+--- a/crates/metal2vulkan/src/pipeline/compile.rs
++++ b/crates/metal2vulkan/src/pipeline/compile.rs
+@@ -2451,6 +2451,7 @@
+     out.rotated_colors = crate::pipeline::color_writes::rotated_colors(d.color_attachments, p);
+     out.alpha_in_red_colors =
+         crate::pipeline::color_writes::alpha_in_red_colors(d.color_attachments, p);
++    out.exchanged_colors = crate::pipeline::color_writes::exchanged_colors(d.color_attachments, p);
+     out.rotated_factors = crate::pipeline::color_writes::rotated_factors(d.color_attachments, p);
+     out.rotated_blends = crate::pipeline::color_writes::rotated_blends(d.color_attachments, p);
+     out.sample_mask = d.sample_mask;
+diff --git a/crates/metal2vulkan/src/pipeline/compile/key.rs b/crates/metal2vulkan/src/pipeline/compile/key.rs
+--- a/crates/metal2vulkan/src/pipeline/compile/key.rs
++++ b/crates/metal2vulkan/src/pipeline/compile/key.rs
+@@ -291,6 +291,11 @@
+             .bytes(format!("{:?}", inputs.alpha_in_red_colors).as_bytes());
+     }
+     // Appended only when set, as `storage_view_slots`.
++    if !inputs.exchanged_colors.is_empty() {
++        h.bytes(b"exchanged-colors")
++            .bytes(format!("{:?}", inputs.exchanged_colors).as_bytes());
++    }
++    // Appended only when set, as `storage_view_slots`.
+     if !inputs.rotated_factors.is_empty() {
+         h.bytes(b"rotated-factors")
+             .bytes(format!("{:?}", inputs.rotated_factors).as_bytes());
+diff --git a/crates/metal2vulkan/src/pipeline/graphics.rs b/crates/metal2vulkan/src/pipeline/graphics.rs
+--- a/crates/metal2vulkan/src/pipeline/graphics.rs
++++ b/crates/metal2vulkan/src/pipeline/graphics.rs
+@@ -339,6 +339,13 @@
+     /// only at the device's own sample positions.
+     #[cfg_attr(feature = "serde", serde(default))]
+     pub interpolates_at_sample: bool,
++    /// The blend constant reaches the device with its red and blue exchanged
++    /// (`metal::format::blend_color_exchanged`): the attachments whose blend reads its red, green
++    /// or blue hold Metal's red and blue exchanged (`BGR10A2Unorm` in
++    /// `A2B10G10R10_UNORM_PACK32`), so the consumer records Metal's blend color as
++    /// `metal::format::to_exchanged_image` gives it in `VK_DYNAMIC_STATE_BLEND_CONSTANTS`.
++    #[cfg_attr(feature = "serde", serde(default))]
++    pub blend_color_exchanged: bool,
+ }
+ 
+ /// What a consumer and the binder need of a tessellation pipeline.
+@@ -611,6 +618,7 @@
+             color_group: None,
+             logic_op: None,
+             interpolates_at_sample: false,
++            blend_color_exchanged: false,
+         }
+     }
+ 
+diff --git a/crates/metal2vulkan/src/pipeline/link/graphics.rs b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+--- a/crates/metal2vulkan/src/pipeline/link/graphics.rs
++++ b/crates/metal2vulkan/src/pipeline/link/graphics.rs
+@@ -388,6 +388,14 @@
+             metal: MetalAnswer::EndsProcess,
+         }));
+     }
++    // The draw sets one blend constant for every attachment, which the consumer exchanges where
++    // the attachments whose blend reads its red, green or blue hold Metal's red and blue
++    // exchanged (`metal::format::blend_color_exchanged`): where some of them do and some do
++    // not, no one constant serves both.
++    if let Some(index) = metal::format::blend_color_disagrees(&r.color_attachments, p) {
++        let refused = Unsupported::not_implemented(Feature::Format);
++        return Err(refused.at_attachment(Attachment::Color(index)).into());
++    }
+     let mut color_attachments = Vec::with_capacity(used as usize);
+     for (index, a) in r.color_attachments.iter().take(used as usize).enumerate() {
+         color_attachments.push(match a {
+@@ -490,6 +498,15 @@
+                         (false, true) => rotated_mask(descriptor_mask),
+                         (false, false) => descriptor_mask,
+                     };
++                    // An attachment whose image holds Metal's red and blue exchanged takes the
++                    // function's exchanged output and the descriptor's mask exchanged; its blend
++                    // is Metal's (red, green and blue take the same factors), the constant
++                    // exchanged by the consumer.
++                    let exchanged = metal::format::attachment_exchanged(a.pixel_format, p);
++                    let descriptor_mask = match exchanged {
++                        true => exchanged_mask(descriptor_mask),
++                        false => descriptor_mask,
++                    };
+                     // An extended-range attachment holds its raw texels, whose components the
+                     // function writes whole (`extended_write_mask`). An unwritten attachment's mask
+                     // is empty whatever the descriptor's.
+@@ -566,6 +583,11 @@
+                     if (mapping.emulation == FormatEmulation::AlphaInRed) != alpha_red {
+                         return Err(Unsupported::not_implemented(Feature::Format).into());
+                     }
++                    // And Metal's red and blue exchanged exactly where the function's output is
++                    // (`attachment_exchanged`, of the attachment usage alone).
++                    if (mapping.emulation == FormatEmulation::RedBlueExchanged) != exchanged {
++                        return Err(Unsupported::not_implemented(Feature::Format).into());
++                    }
+                     let format = mapping.format;
+                     Ok(ColorAttachmentState {
+                         format,
+@@ -812,6 +834,7 @@
+         // (`private_state::logic_operation`).
+         logic_op: None,
+         interpolates_at_sample: fs.is_some_and(|fs| interpolates_at_sample(&fs.io)),
++        blend_color_exchanged: metal::format::blend_color_exchanged(&r.color_attachments, p),
+     };
+     // The sample count against the attachments' sample counts.
+     state.sample_count_properties(&p.fields().enabled.properties)?;
+@@ -1368,6 +1391,19 @@
+     Ok(())
+ }
+ 
++/// The write mask `mask` of Metal's channels, of an image holding Metal's red and blue exchanged
++/// (`metal::format::to_exchanged_image`).
++fn exchanged_mask(mask: vk::ColorComponentFlags) -> vk::ColorComponentFlags {
++    use vk::ColorComponentFlags as C;
++    let channels = [C::R, C::G, C::B, C::A].map(|c| mask.contains(c));
++    let image = metal::format::to_exchanged_image(channels);
++    [C::R, C::G, C::B, C::A]
++        .into_iter()
++        .zip(image)
++        .filter(|&(_, on)| on)
++        .fold(C::empty(), |out, (c, _)| out | c)
++}
++
+ /// The write mask `mask` of Metal's channels, of an image holding them rotated
+ /// (`metal::format::to_rotated_image`): Metal's alpha, red, green and blue are the image's red,
+ /// green, blue and alpha.
+diff --git a/crates/metal2vulkan/src/pipeline/lower_inputs.rs b/crates/metal2vulkan/src/pipeline/lower_inputs.rs
+--- a/crates/metal2vulkan/src/pipeline/lower_inputs.rs
++++ b/crates/metal2vulkan/src/pipeline/lower_inputs.rs
+@@ -694,6 +694,19 @@
+     /// `NeedsInput(ColorWrites)`. Empty for any other function.
+     #[cfg_attr(feature = "serde", serde(default))]
+     pub alpha_in_red_colors: BTreeSet<u32>,
++    /// The color attachments whose image holds Metal's red and blue exchanged
++    /// (`metal::format::attachment_exchanged`: `BGR10A2Unorm` in `A2B10G10R10_UNORM_PACK32` on a
++    /// device that renders no `A2R10G10B10_UNORM_PACK32`), by color index: the function writes
++    /// each `float` or `half` output to such an attachment, of either dual-source index, with its
++    /// red and blue lanes exchanged (`metal::format::to_exchanged_image`), after Metal's
++    /// conversion of its channels, and a color input (`[[color(n)]]`) of one reads the input
++    /// attachment's texel exchanged back. An output of fewer than three lanes there is
++    /// `NotImplemented(Format)`, and so is a logic operation into one or a read in the
++    /// interlocked storage form. `Device::compile_render_pipeline` sets it for a `Function`
++    /// fragment stage from the pipeline's color attachments, and link refuses a fragment compiled
++    /// under another set as `NeedsInput(ColorWrites)`. Empty for any other function.
++    #[cfg_attr(feature = "serde", serde(default))]
++    pub exchanged_colors: BTreeSet<u32>,
+     /// The second output (`[[color(n), index(1)]]`) the fragment function writes for an
+     /// attachment of `rotated_colors` whose blend reads a value no channel of the image holds where
+     /// Vulkan's factors read it (Metal's source alpha in a color factor), by color index: per
+diff --git a/crates/metal2vulkan/src/pipeline/stage_io.rs b/crates/metal2vulkan/src/pipeline/stage_io.rs
+--- a/crates/metal2vulkan/src/pipeline/stage_io.rs
++++ b/crates/metal2vulkan/src/pipeline/stage_io.rs
+@@ -257,6 +257,15 @@
+     /// (`NeedsInput(ColorWrites)`).
+     #[cfg_attr(feature = "serde", serde(default))]
+     pub alpha_in_red_colors: std::collections::BTreeSet<u32>,
++    /// The attachments whose image holds Metal's red and blue exchanged
++    /// (`LoweringInputs::exchanged_colors`) that the fragment function writes through an output
++    /// variable of either dual-source index, or reads (`[[color(n)]]`) through an input
++    /// attachment, by color index: each such output stores Metal's channels exchanged
++    /// (`metal::format::to_exchanged_image`), and each read exchanges the image's back, so link
++    /// gives the attachment its image's format and its write mask exchanged, and refuses a stage
++    /// compiled for another set than the pipeline's (`NeedsInput(ColorWrites)`).
++    #[cfg_attr(feature = "serde", serde(default))]
++    pub exchanged_colors: std::collections::BTreeSet<u32>,
+     /// The second outputs the fragment function writes for attachments held with their channels
+     /// rotated (`LoweringInputs::rotated_factors`), by color index: those of the attachments it
+     /// writes through a first output, each with what it holds in each channel of the image. Link
+diff --git a/crates/metal2vulkan/src/pipeline/testing.rs b/crates/metal2vulkan/src/pipeline/testing.rs
+--- a/crates/metal2vulkan/src/pipeline/testing.rs
++++ b/crates/metal2vulkan/src/pipeline/testing.rs
+@@ -232,6 +232,8 @@
+     inputs.rotated_colors = crate::pipeline::color_writes::rotated_colors(&r.color_attachments, p);
+     inputs.alpha_in_red_colors =
+         crate::pipeline::color_writes::alpha_in_red_colors(&r.color_attachments, p);
++    inputs.exchanged_colors =
++        crate::pipeline::color_writes::exchanged_colors(&r.color_attachments, p);
+     inputs.rotated_factors =
+         crate::pipeline::color_writes::rotated_factors(&r.color_attachments, p);
+     inputs.rotated_blends = crate::pipeline::color_writes::rotated_blends(&r.color_attachments, p);
