@@ -55,6 +55,12 @@ enum beringia_call {
 	BERINGIA_CALL_INPUT_READ    = 36,   /* a1 = PA of struct beringia_input_req, a2 = 0: take queued input records */
 	BERINGIA_CALL_NET_SEND      = 37,   /* a1 = PA of one Ethernet frame (no FCS), a2 = its length: 0 or -errno */
 	BERINGIA_CALL_NET_RECV      = 38,   /* a1 = PA of a buffer, a2 = its size: the next frame's length, 0: none */
+	BERINGIA_CALL_GPU_OPEN      = 39,   /* a1 = PA of struct beringia_gpu_open: a ring for one Metal device (ADR 0008) */
+	BERINGIA_CALL_GPU_KICK      = 40,   /* a1 = id: the guest produced into or consumed from that ring */
+	BERINGIA_CALL_GPU_CLOSE     = 41,   /* a1 = id: close it; never blocks (the open's state word says when it is closed) */
+	BERINGIA_CALL_CHAN_WRITE    = 42,   /* a1 = PA, a2 = length (<= 4096, one page): console channel bytes to Linux */
+	BERINGIA_CALL_CHAN_READ     = 43,   /* a1 = PA, a2 = size (<= 4096, one page): bytes from Linux; 0: none */
+	/* 44-47: reserved for the host-call file system */
 };
 
 /* Bits of the per-CPU pending word (set by the host or another CPU, taken by XNU in its interrupt context). */
@@ -172,5 +178,49 @@ struct beringia_input_req {
  * beringia0 (host/net.c). Frames are 14..BERINGIA_NET_FRAME_MAX bytes, header included, no FCS, in physically
  * contiguous memory. A frame that does not fit the receive buffer is dropped (-EMSGSIZE). */
 #define BERINGIA_NET_FRAME_MAX      1514
+
+/* BERINGIA_CALL_GPU_OPEN: a remote Metal device's ring (ADR 0008, stage 1). The ring is page aligned, physically
+ * contiguous and wired, inside XNU's RAM; the host checks that, maps it for beringia-gpud and returns its id.
+ * The guest's process maps the ring too, header included, so nothing in the ring may tell the guest when it can free
+ * the pages. state_pa names a 32-bit word of the guest's that no process can write (8-byte aligned, inside XNU's RAM,
+ * outside the ring). The host stores BERINGIA_GPU_CLOSED there, with release order, once it is done with the pages
+ * for good: after the daemon's mapping is revoked, or when no daemon maps them. The guest frees the ring only then, or
+ * if the open failed. 0: no word (the guest can then never free the ring). */
+struct beringia_gpu_open {
+	unsigned long long ring_pa;
+	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */
+	unsigned int flags;                 /* 0 */
+	unsigned int id;                    /* out */
+	int status;                         /* out: 0 or -errno, as the call's result */
+	unsigned long long state_pa;        /* the guest's kernel-only word the host sets to BERINGIA_GPU_CLOSED, or 0 */
+	unsigned long long reserved;
+};
+
+#define BERINGIA_GPU_RING_MAGIC     0x4e524742u     /* "BGRN" */
+#define BERINGIA_GPU_RING_VERSION   1
+#define BERINGIA_GPU_OPEN_STATE     1
+#define BERINGIA_GPU_CLOSING        2
+#define BERINGIA_GPU_CLOSED         3
+#define BERINGIA_GPU_DEAD           4               /* the daemon died or the ring broke */
+
+/* The ring's first page. Then the guest-to-host bytes at 4096 and the host-to-guest bytes at 4096 + data_size, each a
+ * byte ring of data_size bytes holding xnulinux's proto.h messages back to back (8-byte aligned; one may straddle the
+ * end). The counters only grow; a producer stores its data, then its head with release order, a consumer loads the
+ * head with acquire order; either side reads the other's counters once per pass and treats head - tail > data_size as
+ * a broken ring. A side that runs out of work spins, then sets its sleeping flag, issues a full barrier, checks the
+ * other head once more and sleeps; a producer, after publishing and a full barrier, rings only if the consumer's flag
+ * is set (the guest with BERINGIA_CALL_GPU_KICK, the host with a device event). */
+struct beringia_gpu_ring_hdr {
+	unsigned int magic;
+	unsigned int version;
+	unsigned int data_size;
+	volatile unsigned int state;                                        /* BERINGIA_GPU_* */
+	volatile unsigned long long tx_head __attribute__((aligned(64)));   /* guest: bytes produced */
+	volatile unsigned long long tx_tail __attribute__((aligned(64)));   /* host: bytes consumed */
+	volatile unsigned long long rx_head __attribute__((aligned(64)));   /* host: bytes produced */
+	volatile unsigned long long rx_tail __attribute__((aligned(64)));   /* guest: bytes consumed */
+	volatile unsigned int guest_sleeping __attribute__((aligned(64)));
+	volatile unsigned int host_sleeping __attribute__((aligned(64)));
+};
 
 #endif /* BERINGIA_ABI_H */
