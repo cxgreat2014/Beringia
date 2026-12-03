@@ -502,6 +502,27 @@ run `20261204-051535`（SHOTS=120,240）**无效**：早期启动挂住，`rings
 - 内容到达 framebuffer：`fb-20s` 是登录 UI（0xBF 底 + 文字）；`fb-90s/120s` 是桌面（3,7xx / 4,5xx 色，
   壁纸 `0x0a3d5c`/`0x2d2d32`）。35–60 s 的黑帧是 installer/login 转场（本机图形会话约 85–90 s 起来），
   不是管线故障；同一时刻 presents 持续、图像像素来自合成器。
+### 结果（2026-12-04 晚）：viewer link 黑屏与 keep run
+
+- **黑屏根因（viewer 侧，不是 daemon）**：`tools/viewer/viewer.c` 只在 framebuffer 映射失败时才分配
+  `src.buf`；`/dev/beringia-fb` 正常映射时它是 NULL。link 分支把 NULL 交给 `bgr_link_client_frame()`，
+  后者在 `!dst` 时返回 0，viewer 把它当成“没有新帧”：窗口保持最后一帧 framebuffer 画面（启动时黑），
+  只有 FPS 叠加层刷新。gpud 侧 `link: 1 client, N published, K doorbells` 一直正常。修复：首次用 link
+  像素时按需分配 `src.buf`。验证：假 daemon 向真实 viewer 发布纯绿 1920x1080，修复前整窗黑、修复后整窗绿；
+  独立客户端对 `viewer_link` 库的回环测试 PASS（发布像素逐字节读回）。
+- **ring 关闭后的冻结**：gpud 只在 display ring 打开时发布；ring 关闭（trial 结束、daemon supervisor
+  退出）后连接仍在但帧计数不动，viewer 原先不会回看 framebuffer。现在 link 静默 0.5 s 后同时比较
+  framebuffer，link 恢复后自动切回。
+- **present=2 与 keep**：`beringia_present=2` 先发送、发送失败才拷 framebuffer；实测 ring 打开时
+  `0 copied, N sent, N shown`（不再每帧 8.3 MB 的 CPU 拷贝）。`BERINGIA_TRIAL_KEEP` 下 trial 脚本保留
+  beringia-gpud 和 viewer 并留在 job 内；此前脚本退出会带走 daemon supervisor，客机记录
+  `gpu: the daemon closed the device; N rings dead or closed`，display ring 关闭、presents 全部退回拷贝。
+  验证 run `20261204-075810`：18 个 AGX ring（WindowServer 的 `AGXDeviceUserClient` + 应用）、
+  `present-path: daemon`、ring 关闭后由 viewer 的 fb 回退保持画面；客机约 15 分钟时 launchd 自行
+  `reboot(2)` 一次（installer 流程），重启后 boot args 保留（present=2 metal=2），display ring 重新打开。
+- 仍开放：link 只传整帧、不带 damage 矩形；gpud 对同一 IOSurface 的读回与 memfd 生命周期（审计记录在
+  `docs/current-issues.md` 的 2026-12-04 晚一节）。
+
 - 仍开放：WindowServer 启动早期仍出现 `AddMainOfflineBreadcrumb`。online 字节在第一次
   `IOFBCreateSharedCursor` 的 pass 0 一次算出（0x7ff804fcb333：`connect+0x1de` 写 0x101 哨兵，随后
   `IOFBUpdateConnectState` 0x7ff804fc4e94 由 `IODisplayForFramebuffer` 决定 `connect+0x9c` bit0）。镜像补丁
