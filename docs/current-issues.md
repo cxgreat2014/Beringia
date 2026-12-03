@@ -297,3 +297,18 @@ The 2026-11-27 audit of the M5 work, with every finding and what was done about 
 `GET_BYTES_CHANGED` 的编号在两端错位，读回应答被误解析。修复是从同一份 `xnu_m2v.h` 重建 dist m2v、CPU bundle、
 remote client shim 和 daemon；详见 `research/2026-12-03-display-gate.md` 的 2026-12-04 一节。CPU 启动的
 10 秒超时问题已单独修复（host AP 线程预创建，见 `architecture.md` §6）。
+
+
+### 2026-12-04 更新：op 表问题已解决；seed 与 run 目录
+
+- 上面的 op 表错位已修复并验证：dist m2v → CPU bundle → remote client shim → daemon（同一 checkout 的
+  `gen.py`，再链接 BGR10A2 补丁的 bridge）。`message 148 is not a call` 0 次，注册/读回成功，
+  `syncToIOSurface` 无错误；随后 30/30、123/123 PRESENT 为 SHOWN。
+- seed 是写锁计数（`IOSurface::lockSurface` 0x9014），不是内容代次；插件注册解锁后的 seed，daemon 只在
+  present 比图像更旧时拒绝。详见 display-gate 的 2026-12-04 结果一节。
+- 运行目录：live run 目录必须留在 Windows 挂载（watchdog 把 console.log 镜像进去并读 `run/armed`）；
+  已完成 run 的证据归档到 `/home/solar/beringia-work/evidence`，与
+  `$BERINGIA_WORK/runs/<id>/disk.cow`（40 GiB 稀疏磁盘副本，同名冲突）分开。`BERINGIA_RUNS_DIR` 已加入
+  `scripts/lib/env.sh`，本机 `local.env` 指回 Windows 的 runs。
+- AP vCPU 线程的 10 秒启动超时：host 在模块加载时预创建并绑定，`CPU_START` 只唤醒；4 vCPU 实测唤醒
+  6–22 µs，见 `architecture.md` §6。

@@ -65,7 +65,7 @@ apfs_loaded() {
 }
 
 run_id=$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}
-run_dir=$BERINGIA_WIN_DIR/runs/$run_id
+run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 log "experiment $run_id${note:+: $note}"
 copy=$("$root/scripts/run/disk-copy.sh" "$run_id")
 if [ -n "$patch" ]; then
@@ -82,6 +82,12 @@ fi
 # host that has run Windows out of memory (2026-11-29). Drop the clean cache before booting and after the run.
 drop_caches() { sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true; }
 drop_caches
+
+# The console log is the whole WSL session's; remember where this run starts, so the extraction below reads
+# only this run's part (the log reaches gigabytes; scanning it from the beginning held the queue for minutes).
+console_path=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
+console_start=0
+[ -f "$console_path" ] && console_start=$(stat -c %s "$console_path" 2>/dev/null || echo 0)
 
 env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$copy" BERINGIA_NOTE="$note" BERINGIA_NO_BUILD=1 \
 	"$root/scripts/run/boot.sh" 1 > /dev/null
@@ -148,7 +154,9 @@ panicked || sleep "$settle"
 console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
 [ -f "$console" ] || console=$run_dir/console.log
 if [ -f "$console" ]; then
-	LC_ALL=C awk -v m="$BERINGIA_LOG_PREFIX run $run_id begins" 'index($0, m) { on = 1 } on' "$console" > "$run_dir/console-run.log" ||
+	# this run's part only: the log is the whole WSL session's and reaches gigabytes
+	[ "${console_start:-0}" -gt 0 ] 2>/dev/null || console_start=0
+	tail -c +$((console_start + 1)) "$console" | LC_ALL=C awk -v m="$BERINGIA_LOG_PREFIX run $run_id begins" 'index($0, m) { on = 1 } on' > "$run_dir/console-run.log" ||
 		log "warning: reading $console failed"
 	[ -s "$run_dir/console-run.log" ] || log "warning: no 'run $run_id begins' marker in $console; console-run.log is empty"
 fi

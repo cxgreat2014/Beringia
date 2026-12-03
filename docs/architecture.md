@@ -174,6 +174,15 @@ host (`BERINGIA_CALL_CPU_START`) to run a thread for it, and that thread enters 
 path (kernel CR3, `mp_slave_stack`). The order matters: the count unblocks `vm_commpage_init`, and the commpage
 records the CPU counts registration built up (libmalloc sizes its per-CPU magazines from them).
 
+- **AP threads are prepared, not created at start.** XNU's `start_cpu` polls `cpu_running` for 10 s
+  (`mp_wait_for_cpu_up`, 1000 × 100 µs) and reboots if the AP does not come up — a hardware timeout. The host used to
+  call `kthread_create` inside that window (`BERINGIA_CALL_CPU_START`); on a busy host, kthreadd/scheduler delay could
+  push the AP thread's first instruction past 10 s (observed: CPU3's thread entered right after `Failed to start CPU
+  03`, 33 serial lines late). `beringia_host.ko` now takes the same `linux_cpu=`/`ncpus=` (boot.sh passes them) and
+  creates and binds every AP thread at module load (`bh_cpu_prepare`), not running; `CPU_START` only fills the start
+  state and wakes it. The thread logs wake-to-run latency: 6–22 µs on the same loaded host. A prepared thread that is
+  never started is woken with `stop` by `bh_cpu_stop_all`, so it leaves at its entry.
+
 - **Topology.** The APIC ids are the CPU numbers, 0..M-1. CPUID describes the host's package, and under Hyper-V
   `MSR_CORE_THREAD_COUNT` reads 0, so the hosted kernel overrides both: one package of M single-thread cores sharing
   the last-level cache.

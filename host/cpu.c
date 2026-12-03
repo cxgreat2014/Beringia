@@ -15,6 +15,7 @@
 #include <linux/atomic.h>
 #include <linux/rcupdate.h>
 #include <linux/jiffies.h>
+#include <linux/ktime.h>
 #include <asm/tsc.h>
 #include <asm/apic.h>
 #include <asm/nmi.h>
@@ -28,6 +29,8 @@ struct bh_cpu {
 	bh_hostcall_fn fn;
 	int linux_cpu;
 	int running;
+	int prepared;			/* thread created and bound, not woken: CPU_START only wakes it */
+	u64 wake_ns;			/* ktime of the wake: the thread logs wake-to-run latency */
 	int stop;
 	int kicked;
 	struct hrtimer timer;
@@ -64,6 +67,18 @@ MODULE_PARM_DESC(recall_secs, "seconds a stopping foreign CPU may make no host c
 #define BH_RECALL_INTERVAL	2	/* seconds without a host call between them */
 static bool nmi_registered;
 
+/*
+ * The placement boot.sh already gives the loader (linux_cpu=, ncpus=), repeated here so every AP's thread can be
+ * created and bound at module load, before the guest starts any CPU: see bh_cpu_prepare. 0 ncpus: not told, and
+ * threads are created at their CPU_START as before.
+ */
+static unsigned int bh_first_linux_cpu = (unsigned int)-1;
+static unsigned int bh_ncpus_param;
+module_param_named(linux_cpu, bh_first_linux_cpu, uint, 0444);
+MODULE_PARM_DESC(linux_cpu, "Linux CPU of foreign CPU 0 (boot.sh passes the loader's linux_cpu)");
+module_param_named(ncpus, bh_ncpus_param, uint, 0444);
+MODULE_PARM_DESC(ncpus, "foreign CPUs this instance starts (boot.sh passes the loader's ncpus): their threads are prepared at load");
+
 static u64 tsc_to_ns(u64 cycles)
 {
 	return mul_u64_u32_div(cycles, 1000000, tsc_khz);
@@ -74,11 +89,22 @@ static int bh_cpu_thread(void *arg)
 	struct bh_cpu *c = arg;
 	int index = c - cpus;
 
-	/* where the thread really runs (bound by kthread_bind): the record that two instances keep to their own CPUs */
-	bh_logf("cpu %d: thread on Linux CPU %d", index, raw_smp_processor_id());
+	/* A prepared thread woken by the stop (it never ran the world) leaves at once, without entering it. */
+	if (READ_ONCE(c->stop) || kthread_should_stop()) {
+		c->running = 0;
+		c->prepared = 0;
+		complete_all(&c->done);
+		return 0;
+	}
+	/* where the thread really runs (bound by kthread_bind): the record that two instances keep to their own CPUs.
+	 * The wake-to-run time is what the guest's 10 s CPU bring-up waits on (XNU mp_wait_for_cpu_up): it must be
+	 * microseconds to milliseconds, whatever the host's load. */
+	bh_logf("cpu %d: thread on Linux CPU %d (%llu us after the wake)", index, raw_smp_processor_id(),
+		c->wake_ns ? (ktime_get_ns() - c->wake_ns) / 1000 : 0);
 	c->result = bh_world_run(index, c->st.cr3, c->st.rip, c->st.rsp, c->st.rdi, c->st.rsi, c->fn);
 	bh_logf("cpu %d: left the foreign world (%ld)", index, c->result);
 	c->running = 0;
+	c->prepared = 0;
 	/* complete_all: done for good until the next start, however many times it is waited for or tested (the stop
 	 * waits, then tests every CPU again, and a wait would otherwise use the completion up) */
 	complete_all(&c->done);
@@ -109,6 +135,7 @@ static struct task_struct *bh_cpu_detach(struct bh_cpu *c)
 	hrtimer_cancel(&c->timer);
 	WRITE_ONCE(c->fire, NULL);
 	WRITE_ONCE(c->thread, NULL);
+	c->prepared = 0;
 	return t;
 }
 
@@ -125,22 +152,64 @@ static void bh_cpu_drain_kick(int i, unsigned long end)
 		bh_logf("cpu %d: its kick interrupt is still queued after the stop", i);
 }
 
+/*
+ * Create a foreign CPU's thread ahead of the start that needs it, bound and not yet running. The guest's bring-up
+ * polls cpu_running for 10 s (XNU mp_wait_for_cpu_up) as if it were waiting for hardware; here there is none, and
+ * kthread_create can sleep behind kthreadd, so a thread created inside CPU_START may miss that window when the host
+ * is busy. Prepared at load (bh_cpu_init, with linux_cpu=/ncpus= from boot.sh) or at the first start that finds no
+ * thread, later starts are a wake: the only latency left is the scheduler's, microseconds to milliseconds.
+ */
+static bool bh_cpu_prepare(int cpu, int linux_cpu)
+{
+	struct bh_cpu *c = &cpus[cpu];
+	struct task_struct *t;
+	u64 t0;
+
+	if (cpu < 0 || cpu >= BH_MAX_CPUS || linux_cpu < 0 || !cpu_online(linux_cpu))
+		return false;
+	if (c->thread)
+		return false;
+	t0 = ktime_get_ns();
+	t = kthread_create(bh_cpu_thread, c, BH_NAME "/%d", cpu);	/* beringia1/N for instance 1 */
+	if (IS_ERR(t))
+		return false;
+	kthread_bind(t, linux_cpu);
+	/* bh_kick may still wake it after it has ended (its timer, a kick from another CPU): keep the task until the stop */
+	get_task_struct(t);
+	c->linux_cpu = linux_cpu;
+	c->stop = 0;
+	c->kicked = 0;
+	c->running = 0;
+	c->prepared = 1;
+	c->wake_ns = 0;
+	atomic_set(&c->nmi_pending, 0);
+	c->nmi_seen = 0;
+	init_completion(&c->done);
+	WRITE_ONCE(c->thread, t);
+	bh_logf("cpu %d: prepared on Linux CPU %d in %llu us", cpu, linux_cpu, (ktime_get_ns() - t0) / 1000);
+	return true;
+}
+
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn)
 {
 	struct bh_cpu *c;
 	struct task_struct *t;
+	bool prepared;
 
 	if (cpu < 0 || cpu >= BH_MAX_CPUS || !cpu_online(linux_cpu))
 		return -EINVAL;
 	c = &cpus[cpu];
-	if (c->running)
+	if (READ_ONCE(c->running))
 		return -EBUSY;
-	if (c->thread) {		/* a thread of this CPU that ended without a bh_cpu_stop_all */
+	if (c->thread && !c->prepared) {	/* a thread of this CPU that ended without a bh_cpu_stop_all */
 		wait_for_completion(&c->done);
 		t = bh_cpu_detach(c);
 		bh_cpu_put_tasks(&t, 1);
 		bh_cpu_drain_kick(cpu, jiffies + HZ);
 	}
+	prepared = c->thread != NULL;
+	if (!prepared && !bh_cpu_prepare(cpu, linux_cpu))
+		return -ENOMEM;
 	c->st = *st;
 	c->fn = fn;
 	c->linux_cpu = linux_cpu;
@@ -148,16 +217,11 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	c->kicked = 0;
 	atomic_set(&c->nmi_pending, 0);
 	c->nmi_seen = 0;
-	init_completion(&c->done);
-	t = kthread_create(bh_cpu_thread, c, BH_NAME "/%d", cpu);	/* beringia1/N for instance 1 */
-	if (IS_ERR(t))
-		return PTR_ERR(t);
-	kthread_bind(t, linux_cpu);
-	/* bh_kick may still wake it after it has ended (its timer, a kick from another CPU): keep the task until the stop */
-	get_task_struct(t);
-	WRITE_ONCE(c->thread, t);
+	c->wake_ns = ktime_get_ns();
+	c->prepared = 0;
 	WRITE_ONCE(c->running, 1);
-	wake_up_process(t);
+	wake_up_process(c->thread);
+	bh_logf("cpu %d: start on Linux CPU %d (thread was %s)", cpu, linux_cpu, prepared ? "prepared" : "just created");
 	return 0;
 }
 EXPORT_SYMBOL(bh_cpu_start);
@@ -317,6 +381,16 @@ void bh_cpu_stop_all(void)
 	memset(views, 0, sizeof(views));
 	for (i = 0; i < BH_MAX_CPUS; i++)
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
+	/* A thread prepared but never started is parked in kthread_create (not running): wake it with stop set, so it
+	 * leaves at its entry and its done completes; bh_cpu_ask_stop below only sees running CPUs. */
+	for (i = 0; i < BH_MAX_CPUS; i++) {
+		if (READ_ONCE(cpus[i].thread) && READ_ONCE(cpus[i].prepared)) {
+			WRITE_ONCE(cpus[i].stop, 1);
+			cpus[i].prepared = 0;
+			cpus[i].wake_ns = ktime_get_ns();
+			wake_up_process(cpus[i].thread);
+		}
+	}
 	/*
 	 * Until no CPU is left (one that is still running may start another, BERINGIA_CALL_CPU_START). Every CPU that
 	 * has not ended is sampled each second, not only the one being waited for: one CPU may be stuck in a host call
@@ -478,6 +552,18 @@ int bh_cpu_init(void)
 	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, BH_NAME);
 	if (!nmi_registered)
 		bh_log("could not register an NMI handler: a foreign CPU that does not stop cannot be recalled");
+	/* Every AP's thread now, so no CPU_START creates one (boot.sh passes the loader's placement). */
+	if (bh_ncpus_param > 1 && bh_first_linux_cpu != (unsigned int)-1) {
+		unsigned int i;
+		int n = 0;
+
+		for (i = 1; i < BH_MAX_CPUS && i < bh_ncpus_param; i++)
+			if (bh_cpu_prepare((int)i, (int)bh_first_linux_cpu + (int)i))
+				n++;
+		if (n)
+			bh_logf("cpu: %d AP thread(s) prepared at load (ncpus %u, first Linux CPU %u)", n, bh_ncpus_param,
+				bh_first_linux_cpu);
+	}
 	return 0;
 }
 

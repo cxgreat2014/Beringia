@@ -25,12 +25,25 @@
  * Waits: server.c runs each on a thread it creates. Here a wait whose command buffer is done already is answered at
  * once, and the others go to threads that stay (gpud_spawn).
  *
+ * The display ring (ADR 0008 stage 3, display.h) is an OPEN whose flags carry BERINGIA_GPU_OPEN_DISPLAY. It is served by
+ * this process itself, in the supervisor's poll loop, not by a forked Metal process: the supervisor reads the PRESENTs
+ * the guest produces, answers each in order with PRESENTED, and never rings that ring's doorbell (display.h: the guest
+ * never waits for an answer). A PRESENT names an IOSurface id and the ring of the task that presented; the supervisor
+ * looks that pair up in the daemon's image table (display_lookup_image), which a ring's serving process fills over a
+ * socketpair channel (bgr_gpud_image_register; server.c's IOSurface registration op, image-lookup.md). The plugin calls
+ * xm2v_texture_display_register after each IOSurface sync (gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm); the serving
+ * process reads the texture into a memfd and registers it (Cut 1 below). A surface with no registered image (a
+ * CPU-drawn one) is UNKNOWN, and display.h shows the pipe's framebuffer copy; SHOWN means the viewer actually took the
+ * frame. When the answer ring has no room the answer is dropped and counted: the guest is never blocked. Its counters
+ * print every 10 s.
+ *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -44,12 +57,19 @@
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "ringio.h"
+#include "display.h"
 #include "gpudev.h"
+#include "viewer_link.h"
+
+/* display_publish() hands PRESENT.flags straight to the viewer link, which reads its own BGR_LINK_F_* values
+ * (viewer_link.h:108-109): they must stay the same bit. */
+_Static_assert(BGR_DISPLAY_IN_FB == BGR_LINK_F_IN_FB, "PRESENT flags are the viewer link's flags");
 
 static struct bgr_io *gpud_io;	// the ring this process serves; NULL: TCP
 
@@ -81,6 +101,24 @@ static int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *)
 #define send gpud_send
 #define main xm2v_server_main
 #define pthread_create gpud_spawn
+/*
+ * What a ring's serving process registers when the plugin makes an IOSurface-backed image (the new op in
+ * image-lookup.md): the descriptor and dzn's exported fd go to the supervisor over the ring's image channel. All of
+ * this is visible to server.c's op handler, which is included below.
+ */
+struct display_image_reg {
+	uint32_t ring;
+	uint32_t surface_id;
+	uint32_t width, height;
+	uint32_t pixel_format;
+	uint32_t bytes_per_row;
+	uint64_t seed;
+	uint64_t resource_id;
+	uint64_t reserved;
+};
+int bgr_gpud_image_register(const struct display_image_reg *reg, int fd);
+unsigned int bgr_gpud_ring_id(void);   // the ring this serving process owns, for a registration
+static int image_pub_fd = -1;          // a serving process's end of its ring's image channel; -1 in the supervisor
 #include "server.c"
 #undef pthread_create
 #undef main
@@ -149,12 +187,28 @@ static struct gpudev *dev;
 static unsigned int ring_id;
 static pid_t supervisor;
 
+unsigned int bgr_gpud_ring_id(void)
+{
+	return ring_id;
+}
+
+static int link_instance;		// this instance's number, for the viewer link's paths
+static struct bgr_link_server *disp_link;	// the presented frames' handoff to beringia-viewer
+
 static uint64_t now_ms(void)
 {
 	struct timespec t;
 
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+
+static uint64_t now_ns(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 
 /* ---- a process serving one ring ---- */
@@ -232,10 +286,12 @@ static struct {
 	pid_t pid;
 	bool closing;           // the guest closed it: the process is being ended
 	uint64_t kill_at;       // then SIGKILL at this time (ms)
+	int img_fd;             // the supervisor's end of the ring's image channel, or -1
 } kid[BERINGIA_GPU_MAX_RINGS];
 
-// The process of a ring died by itself: the ring is DEAD (unless the guest is closing it already) and the guest is told
-static void mark_dead(unsigned int id)
+// The process of a ring died by itself: the ring is DEAD (unless the guest is closing it already) and the guest is told.
+// A display ring is never rung (display.h): ring_guest is 0 for it, and the guest learns of the state from the header.
+static void mark_dead(unsigned int id, int ring_guest)
 {
 	struct beringia_gpu_ring_hdr *h = gpudev_map(dev, id, BGR_HDR_PAGE);
 	unsigned int open = BERINGIA_GPU_OPEN_STATE;
@@ -244,7 +300,658 @@ static void mark_dead(unsigned int id)
 		__atomic_compare_exchange_n(&h->state, &open, BERINGIA_GPU_DEAD, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 		munmap(h, BGR_HDR_PAGE);
 	}
-	gpudev_kick(dev, id);
+	if (ring_guest)
+		gpudev_kick(dev, id);
+}
+
+/* ---- the display ring (display.h): the supervisor serves it itself ---- */
+
+#define DISPLAY_STATS_MS 10000u
+/* GPU images the daemon knows; the oldest is replaced when the table is full. A daemon-local capacity, not an ABI
+ * value (image-lookup.md section 3/8). */
+#define DISPLAY_IMAGES	128u
+
+/*
+ * A GPU image a PRESENT can name. ADR 0008 stage 3's xm2v_texture_display_register (xnu_m2v.h, called by the plugin
+ * after a sync) makes the serving process register one per IOSurface-backed display texture by (ring, surface id); it
+ * hands it to the supervisor over the ring's image channel (struct display_image_reg, above server.c). Cut 1 fills
+ * `fd` with a memfd holding the texture's pixels: a regular file the supervisor maps as `shm`. `resource_id` is
+ * dzn's id for the same image, for a later same-device import. This is the image table; `struct display_image`
+ * below is the one frame viewer-handoff consumes (pixels, geometry, format).
+ */
+struct display_image_entry {
+	int used;
+	uint32_t ring;                  // the ring of the task that presented (PRESENT.ring)
+	uint32_t surface_id;            // plane 0's IOSurface id (global in the guest)
+	uint64_t seed;                  // the IOSurface seed the image was made from: a newer seed is newer content
+	uint32_t width, height;
+	uint32_t pixel_format;          // the guest's fourcc ('BGRA' = 0x42475241)
+	uint32_t bytes_per_row;
+	uint64_t resource_id;           // xm2v_texture_gpu_resource_id: dzn's id for the image, for a same-device import
+	int fd;                         // dzn's exported image, or -1
+	void *shm;                      // the image mapped here (read-only), or NULL
+	size_t shm_len;
+	uint64_t order;                 // registration order: the oldest is replaced when the table is full
+	uint64_t last_seq;              // the last PRESENT answered from this image
+};
+
+enum { DISP_HDR, DISP_PAY, DISP_PAD };
+
+struct display_ring {
+	int display;                    // an OPEN with BERINGIA_GPU_OPEN_DISPLAY named this id
+	int open;                       // mapped here and served by the supervisor
+	unsigned int id;
+	void *base;
+	uint64_t ring_size;
+	int bell;                       // the eventfd the guest's kicks of this ring make readable
+	struct bgr r;
+	int phase;                      // where the message being parsed is
+	unsigned int hgot;              // header bytes collected
+	unsigned char hdr[24];
+	uint64_t seq;
+	uint64_t left;                  // payload bytes still to take
+	unsigned int pgot, pad;
+	int present;                    // the message is a well-formed PRESENT
+	bool link_bad;                  // the viewer link refused a frame (logged once)
+	unsigned char pay[sizeof(struct bgr_display_present)];
+	// sent: PRESENTs the guest produced; answers: PRESENTEDs written; shown/unknown: their statuses (DROPPED is never
+	// used here); dropped: answers the full ring had no room for; bad: malformed messages or a broken ring
+	uint64_t sent, answers, shown, unknown, dropped, bad;
+};
+
+static struct display_ring disp[BERINGIA_GPU_MAX_RINGS];
+
+static struct display_image_entry images[DISPLAY_IMAGES];
+static uint64_t image_order;
+
+static void display_image_close(struct display_image_entry *img)
+{
+	if (img->fd >= 0)
+		close(img->fd);
+	if (img->shm)
+		munmap(img->shm, img->shm_len);
+	memset(img, 0, sizeof(*img));
+	img->fd = -1;
+}
+
+static struct display_image_entry *display_image_find(uint32_t ring, uint32_t surface_id)
+{
+	for (unsigned int i = 0; i < DISPLAY_IMAGES; i++)
+		if (images[i].used && images[i].ring == ring && images[i].surface_id == surface_id)
+			return &images[i];
+	return 0;
+}
+
+/* Take a registration from a ring's serving process. A newer seed replaces the old image of the same surface (its
+ * pixels are the newer ones); a repeated seed with a valid fd is the same image and the fd is closed. */
+static void display_image_put(const struct display_image_reg *reg, int fd)
+{
+	struct display_image_entry *img = display_image_find(reg->ring, reg->surface_id);
+	struct display_image_entry *slot = img;
+	struct stat st;
+
+	if (!reg->surface_id || !reg->width || !reg->height) {	// retirement: a released texture names no image
+		if (img)
+			display_image_close(img);
+		if (fd >= 0)
+			close(fd);
+		return;
+	}
+	if (img && fd < 0) {
+		/* A seed/geometry update with no new image: image-lookup.md's "seed update after each sync" (the plugin
+		 * synced the same texture again). Keep the fd and its mapping; the newer seed is what a PRESENT must match. */
+		img->seed = reg->seed;
+		img->width = reg->width;
+		img->height = reg->height;
+		img->pixel_format = reg->pixel_format;
+		img->bytes_per_row = reg->bytes_per_row;
+		img->resource_id = reg->resource_id;
+		return;
+	}
+	if (img && img->seed == reg->seed && img->fd >= 0) {
+		if (fd >= 0)
+			close(fd);
+		return;
+	}
+	if (!slot) {
+		struct display_image_entry *oldest = 0;
+
+		for (unsigned int i = 0; i < DISPLAY_IMAGES; i++) {
+			if (!images[i].used) {
+				slot = &images[i];
+				break;
+			}
+			if (!oldest || images[i].order < oldest->order)
+				oldest = &images[i];
+		}
+		if (!slot)
+			slot = oldest;
+	}
+	if (!slot) {
+		if (fd >= 0)
+			close(fd);
+		return;
+	}
+	if (slot->used)
+		display_image_close(slot);
+	*slot = (struct display_image_entry){
+		.used = 1, .ring = reg->ring, .surface_id = reg->surface_id, .seed = reg->seed,
+		.width = reg->width, .height = reg->height, .pixel_format = reg->pixel_format,
+		.bytes_per_row = reg->bytes_per_row, .resource_id = reg->resource_id, .fd = fd,
+		.order = ++image_order,
+	};
+	/*
+	 * The CPU view the viewer link copies from. Cut 1 registers a memfd, a regular file; dzn's exported OPAQUE_FD is
+	 * not expected to be mappable (image-lookup.md section 8), so a registration that is one still answers UNKNOWN
+	 * (the framebuffer copy), never SHOWN. The fd is kept either way for a later sink that imports the image.
+	 */
+	if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+		void *p = mmap(0, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+
+		if (p != MAP_FAILED) {
+			slot->shm = p;
+			slot->shm_len = (size_t)st.st_size;
+		}
+	}
+}
+
+static void display_images_drop_ring(uint32_t ring)
+{
+	for (unsigned int i = 0; i < DISPLAY_IMAGES; i++)
+		if (images[i].used && images[i].ring == ring)
+			display_image_close(&images[i]);
+}
+
+/* The supervisor's end of a ring's image channel: registrations until the process closes it. */
+static void display_image_recv(unsigned int id, int fd)
+{
+	for (;;) {
+		struct display_image_reg reg;
+		char cbuf[CMSG_SPACE(sizeof(int))];
+		struct iovec iov = { .iov_base = &reg, .iov_len = sizeof(reg) };
+		struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf) };
+		ssize_t n = recvmsg(fd, &mh, MSG_DONTWAIT);
+		int img_fd = -1;
+
+		if (n <= 0) {
+			if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+				return;
+			display_images_drop_ring(id);	// its images cannot be shown any more
+			close(fd);
+			kid[id].img_fd = -1;
+			return;
+		}
+		for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+			if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int)))
+				memcpy(&img_fd, CMSG_DATA(c), sizeof(img_fd));
+		if (n == (ssize_t)sizeof(reg) && reg.ring == id)
+			display_image_put(&reg, img_fd);
+		else if (img_fd >= 0)
+			close(img_fd);
+	}
+}
+
+/* A ring's serving process: register an image with the supervisor (the new op's call, image-lookup.md). Takes
+ * ownership of fd: it is sent (the supervisor gets its own copy) and closed here. */
+int bgr_gpud_image_register(const struct display_image_reg *reg, int fd)
+{
+	struct msghdr mh = { 0 };
+	struct iovec iov = { .iov_base = (void *)reg, .iov_len = sizeof(*reg) };
+	char cbuf[CMSG_SPACE(sizeof(int))];
+	int pub = image_pub_fd;
+	ssize_t n;
+
+	if (pub < 0) {
+		if (fd >= 0)
+			close(fd);
+		return -1;
+	}
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	if (fd >= 0) {
+		memset(cbuf, 0, sizeof(cbuf));
+		mh.msg_control = cbuf;
+		mh.msg_controllen = sizeof(cbuf);
+		struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+
+		c->cmsg_level = SOL_SOCKET;
+		c->cmsg_type = SCM_RIGHTS;
+		c->cmsg_len = CMSG_LEN(sizeof(int));
+		memcpy(CMSG_DATA(c), &fd, sizeof(fd));
+	}
+	n = sendmsg(pub, &mh, MSG_NOSIGNAL);
+	if (fd >= 0)
+		close(fd);
+	return n == (ssize_t)sizeof(*reg) ? 0 : -1;
+}
+
+/*
+ * The registration the plugin makes after syncing an IOSurface-backed texture (xnu_m2v.h's
+ * xm2v_texture_display_register, generated into server.c's op switch by gen.py). It is not a bridge call in this
+ * process: this definition is what server.c's serving process calls, with the Xm2vTexture it already holds.
+ *
+ * Cut 1 of ADR 0008 stage 3: the daemon cannot map dzn's OPAQUE_FD (display_image_put only maps a regular file), and
+ * the plugin cannot pass an fd over the ring. So the serving process reads the texture it has (the one the plugin just
+ * synced to the IOSurface) into a memfd, a regular file, and sends that fd to the supervisor over the ring's image
+ * channel (bgr_gpud_image_register). The supervisor maps the memfd in display_image_put; display_lookup_image then
+ * finds it by (ring, surface id) and a PRESENT answers SHOWN. The metadata is the PRESENT's: the id and seed from
+ * IOSurfaceGetID/IOSurfaceGetSeed (IOSurface.bin 0x7ff80ec6b088/0x7ff80ec6b4ed; the seed is the kernel's
+ * IOSurface::getLockSeed, IOSurfaceKext 0x108b6), the plane-0 geometry and fourcc. Only 'BGRA' is registered: the
+ * viewer link's pool is XRGB8888, the same bytes (viewer_link.h:105), and display_lookup_image converts nothing else.
+ *
+ * The readback happens on the serving process's ring thread, so it delays later messages of that ring while it copies;
+ * Cut 1 accepts that for correctness. Returns false (server.c's generated op logs the failure) when the texture is not
+ * a displayable image or there is no image channel; the ring itself never waits for an answer.
+ */
+#define DISPLAY_IMAGE_MAX	(256u << 20)	// a CU-wide sanity bound, not an ABI value
+
+bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+				   uint32_t width, uint32_t height, uint32_t pixel_format,
+				   uint32_t bytes_per_row)
+{
+	struct display_image_reg reg;
+	static int sFailLogs;
+	uint64_t len;
+	void *map;
+	int fd;
+
+	if (!tex || !surface_id || !width || !height || !bytes_per_row || pixel_format != 0x42475241u)
+		return false;
+	if ((uint64_t)bytes_per_row < (uint64_t)width * 4)
+		return false;
+	len = (uint64_t)bytes_per_row * height;
+	if (len > DISPLAY_IMAGE_MAX)
+		return false;
+	fd = memfd_create("beringia-display", MFD_CLOEXEC);
+	if (fd < 0)
+		return false;
+	if (ftruncate(fd, (off_t)len)) {
+		if (sFailLogs++ < 5)
+			fprintf(stderr, "[%d] display register: ftruncate(%llu): %s\n", getpid(),
+				(unsigned long long)len, strerror(errno));
+		close(fd);
+		return false;
+	}
+	map = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) {
+		if (sFailLogs++ < 5)
+			fprintf(stderr, "[%d] display register: mmap(%llu): %s\n", getpid(),
+				(unsigned long long)len, strerror(errno));
+		close(fd);
+		return false;
+	}
+	if (!xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0)) {
+		if (sFailLogs++ < 5)
+			fprintf(stderr, "[%d] display register: get_bytes(sid=%u %ux%u bpr=%u): %s\n", getpid(),
+				surface_id, width, height, bytes_per_row, xm2v_last_error() ?: "?");
+		munmap(map, (size_t)len);
+		close(fd);
+		return false;
+	}
+	munmap(map, (size_t)len);	// the supervisor maps its own copy of the memfd
+	reg = (struct display_image_reg){
+		.ring = bgr_gpud_ring_id(),
+		.surface_id = surface_id,
+		.seed = seed,
+		.width = width,
+		.height = height,
+		.pixel_format = pixel_format,
+		.bytes_per_row = bytes_per_row,
+		.resource_id = xm2v_texture_gpu_resource_id(tex),
+	};
+	if (bgr_gpud_image_register(&reg, fd)) {	// takes the fd, even on failure
+		if (sFailLogs++ < 5)
+			fprintf(stderr, "[%d] display register: no image channel for ring %u\n", getpid(),
+				bgr_gpud_ring_id());
+		return false;
+	}
+	return true;
+}
+
+/*
+ * The one frame viewer-handoff consumes: pixels, geometry and format for bgr_link_server_publish(). The image table
+ * above (struct display_image_entry) says what the serving process registered; this is the CPU view of it.
+ */
+struct display_image {
+	const void *pixels;
+	uint32_t width, height, stride, format;	// format: BGR_LINK_FMT_*
+};
+
+/*
+ * The image a PRESENT names, or false: a CPU-drawn surface (never registered), a ring that has gone, or an image the
+ * daemon has no CPU mapping for. There is no per-client server.c table to consult: server.c's obj[] is keyed by the
+ * client's own object ids, lives in the forked process serving that ring, and never learns an IOSurface id
+ * (image-lookup.md). Without a registered image the framebuffer bootstrap below may still have the pixels, and the
+ * answer stays BGR_DISPLAY_UNKNOWN.
+ */
+/* Why a PRESENT found no image: the present's key/geometry/format/seed against the entry's (first 12 only). */
+static void display_lookup_log(const struct bgr_display_present *p, const char *why,
+			       const struct display_image_entry *e)
+{
+	static int n;
+
+	if (n++ >= 12)
+		return;
+	fprintf(stderr, "beringia-gpud: display lookup miss ring=%u sid=%u (%s): present %ux%u pf=%#x bpr=%u seed=%#x; "
+		"image %s%s%ux%u pf=%#x bpr=%u seed=%#x\n",
+		p->ring, p->surface_id, why, p->width, p->height, p->pixel_format, p->bytes_per_row, p->seed,
+		e ? "" : "none", e ? "" : "", e ? e->width : 0, e ? e->height : 0, e ? e->pixel_format : 0,
+		e ? e->bytes_per_row : 0, e ? e->seed : 0);
+}
+
+static bool display_lookup_image(struct display_ring *d, const struct bgr_display_present *p,
+				 struct display_image *img)
+{
+	struct display_image_entry *e;
+	const uint32_t ring = p->ring;
+
+	(void)d;
+	/* display.h: BGR_DISPLAY_RING_NONE (0xffffffff) means the kext found no device ring for the presenting task.
+	 * Do not look that up: the image table is keyed by a real ring id. (Ring ids are the host's slots,
+	 * host/gpu.c:150, 0..BERINGIA_GPU_MAX_RINGS-1.) */
+	if (ring == BGR_DISPLAY_RING_NONE || ring >= BERINGIA_GPU_MAX_RINGS) {
+		display_lookup_log(p, "ring none or out of range", NULL);
+		return false;
+	}
+	e = display_image_find(ring, p->surface_id);
+	if (!e || !e->shm || !e->bytes_per_row) {
+		display_lookup_log(p, e ? "no shm/bpr" : "no entry", e);
+		return false;		// no CPU view of the GPU image: the fb bootstrap may have the pixels
+	}
+	/* The registration is the image the plugin last synced. A PRESENT naming other geometry, format or seed means
+	 * the surface has moved on since (a CPU draw changes the seed, t13-host.md #4): show the fb (UNKNOWN), not a
+	 * stale image. A zero seed is "unknown" on either side and is not compared. */
+	if (e->width != p->width || e->height != p->height || e->pixel_format != p->pixel_format ||
+	    (p->bytes_per_row && e->bytes_per_row != p->bytes_per_row) ||
+	    (p->seed && e->seed > p->seed)) {
+		/* A greater present seed is the display locks after the plugin's own unlock (same contents);
+		 * only a present older than the registered image is stale. */
+		display_lookup_log(p, "geometry/format/seed", e);
+		return false;
+	}
+	/* The CPU pool is XRGB8888 bytes only: 'BGRA' (0x42475241) is B,G,R,X in memory, the same bytes as wl_shm's
+	 * XRGB8888 (viewer_link.h:105). Any other format needs a conversion this path has not got, so it is UNKNOWN. */
+	if (p->pixel_format != 0x42475241u) {
+		display_lookup_log(p, "pixel format not BGRA", e);
+		return false;
+	}
+	img->pixels = e->shm;
+	img->width = e->width;
+	img->height = e->height;
+	img->stride = e->bytes_per_row;
+	img->format = BGR_LINK_FMT_XRGB8888;
+	{
+		static int dumped;
+		dumped++;
+		if (dumped == 1 || dumped % 8 == 0) {
+			const uint8_t *q = e->shm;
+			fprintf(stderr, "beringia-gpud: image #%d sid=%u seed=%#x bpr=%u first B,G,R,A: "
+				"%02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x\n",
+				dumped, p->surface_id, p->seed, e->bytes_per_row,
+				q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7],
+				q[8], q[9], q[10], q[11], q[12], q[13], q[14], q[15]);
+		}
+	}
+	return true;
+}
+
+/* ---- the bootstrap frame source: the framebuffer the pipe also copied the frame into ---- */
+/*
+ * Until ADR 0008's per-client GPU-image table exists, a PRESENT carries only the surface id; the pipe's
+ * BGR_DISPLAY_IN_FB flag says it copied the pixels into /dev/beringia-fbN, and that copy is what this reads.
+ * The viewer link can then feed the native viewer while no GPU image is resolvable. It needs read access to
+ * the device; when the daemon cannot open it, only GPU images are published and the viewer keeps reading the
+ * framebuffer itself. BERINGIA_VIEWER_LINK_FB=0 turns this bootstrap off.
+ */
+static struct {
+	int fd;
+	const uint8_t *map;
+	size_t len;
+	uint32_t width, height, stride;
+	bool tried, ok;
+} fbsrc = { .fd = -1 };
+
+static bool display_fb_image(const struct bgr_display_present *p, struct display_image *img)
+{
+	/* Instance N's device is /dev/beringia-fbN with no suffix for 0 (host/fb.c: BH_DEV_NAME("beringia-fb"),
+	 * docs/adr/0009-two-instances.md:170, scripts/lib/env.sh:66,69-70); "beringia-fb0" names nothing. */
+	char path[64], geom[96], fmt[16], sfx[12] = "";
+	FILE *f;
+
+	if (!fbsrc.tried) {
+		fbsrc.tried = true;
+		if (getenv("BERINGIA_VIEWER_LINK_FB") && !atoi(getenv("BERINGIA_VIEWER_LINK_FB")))
+			return false;
+		if (link_instance)
+			snprintf(sfx, sizeof(sfx), "%d", link_instance);
+		snprintf(geom, sizeof(geom), "/sys/class/misc/beringia-fb%s/geometry", sfx);
+		f = fopen(geom, "r");
+		if (!f)
+			return false;
+		if (fscanf(f, "%u %u %u %15s", &fbsrc.width, &fbsrc.height, &fbsrc.stride, fmt) != 4 ||
+		    strcmp(fmt, "xrgb8888")) {
+			fclose(f);
+			return false;
+		}
+		fclose(f);
+		snprintf(path, sizeof(path), "/dev/beringia-fb%s", sfx);
+		fbsrc.fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fbsrc.fd < 0) {
+			fprintf(stderr, "beringia-gpud: viewer link: no %s (%s): only GPU images are published\n",
+				path, strerror(errno));
+			return false;
+		}
+		fbsrc.len = (size_t)fbsrc.stride * fbsrc.height;
+		fbsrc.map = mmap(NULL, fbsrc.len, PROT_READ, MAP_SHARED, fbsrc.fd, 0);
+		if (fbsrc.map == MAP_FAILED) {
+			fprintf(stderr, "beringia-gpud: viewer link: mmap %s: %s\n", path, strerror(errno));
+			fbsrc.map = NULL;
+			close(fbsrc.fd);
+			fbsrc.fd = -1;
+			return false;
+		}
+		fbsrc.ok = true;
+		fprintf(stderr, "beringia-gpud: viewer link: frames also from %s (%ux%u)\n", path, fbsrc.width,
+			fbsrc.height);
+	}
+	if (!fbsrc.ok || !(p->flags & BGR_DISPLAY_IN_FB))
+		return false;
+	img->pixels = fbsrc.map;
+	img->width = fbsrc.width;
+	img->height = fbsrc.height;
+	img->stride = fbsrc.stride;
+	img->format = BGR_LINK_FMT_XRGB8888;
+	return true;
+}
+
+static void display_unmap(unsigned int id)
+{
+	struct display_ring *d = &disp[id];
+
+	if (!d->open)
+		return;
+	munmap(d->base, d->ring_size);
+	d->base = 0;
+	d->open = 0;
+}
+
+/*
+ * One whole answer, or none: a message written in part would break the framing, and waiting for room could block the
+ * guest. When the answer ring is full the answer is dropped and counted; the guest's PRESENT was still consumed. The
+ * ring is never rung (bgr_publish's "ring the guest" answer is ignored: display.h keeps guest_sleeping at 0).
+ * The wire is display.h's: 16 bytes (proto.h xr_ans, len at offset 8: sizeof(struct bgr_display_presented) == 24)
+ * then the 24-byte payload; 40 is a multiple of 8, so ring.h writes no padding. display_answer() runs as each PRESENT
+ * is drained, so answers are written in PRESENT (seq) order.
+ */
+static void display_answer(struct display_ring *d, uint32_t status, uint32_t surface_id)
+{
+	struct {
+		struct bgr_display_ans a;
+		struct bgr_display_presented p;
+	} ans;
+
+	memset(&ans, 0, sizeof(ans));
+	ans.a.op = BGR_DISPLAY_PRESENT;
+	ans.a.status = status;
+	ans.a.len = sizeof(ans.p);
+	ans.p.seq = d->seq;
+	ans.p.host_ns = status == BGR_DISPLAY_SHOWN ? now_ns() : 0;   // 0: not shown
+	ans.p.surface_id = surface_id;
+	if (bgr_room(&d->r) < sizeof(ans) || bgr_write(&d->r, &ans, sizeof(ans)) != sizeof(ans)) {
+		d->dropped++;
+		return;
+	}
+	bgr_publish(&d->r);
+	d->answers++;
+}
+
+/* Hands one frame to the viewer link; a pool the link refuses is logged once per ring. True when the viewer took it. */
+static bool display_publish(struct display_ring *d, const struct bgr_display_present *p,
+			    const struct display_image *img)
+{
+	int r;
+
+	if (!disp_link)
+		return false;
+	r = bgr_link_server_publish(disp_link, img->pixels, img->width, img->height, img->stride, img->format,
+				    d->seq, p->vbl, p->flags);
+	if (r < 0 && !d->link_bad) {
+		d->link_bad = true;
+		fprintf(stderr, "beringia-gpud: ring %u: viewer link: %s\n", d->id, strerror(-r));
+	}
+	return r == 0;
+}
+
+static void display_present(struct display_ring *d)
+{
+	struct bgr_display_present p;
+	struct display_image img;
+
+	memcpy(&p, d->pay, sizeof(p));
+	d->sent++;
+	if (display_lookup_image(d, &p, &img)) {
+		// the GPU image goes into the viewer's pool, and only then does the answer say SHOWN
+		if (display_publish(d, &p, &img)) {
+			d->shown++;
+			display_answer(d, BGR_DISPLAY_SHOWN, p.surface_id);
+			return;
+		}
+	} else if (display_fb_image(&p, &img)) {
+		(void)display_publish(d, &p, &img);	// the framebuffer copy: still UNKNOWN
+	}
+	// Never DROPPED, which means a newer PRESENT displaced this one.
+	d->unknown++;
+	display_answer(d, BGR_DISPLAY_UNKNOWN, p.surface_id);
+}
+
+/* Takes what the guest produced, without ever waiting for room to answer. Nonzero if it took any byte. */
+static int display_drain(struct display_ring *d)
+{
+	int did = 0;
+
+	for (;;) {
+		uint64_t avail = bgr_avail(&d->r), take;
+
+		if (!avail)
+			break;
+		if (d->phase == DISP_HDR) {
+			/* display.h: 24 bytes (proto.h xr_hdr), the payload length at offset 8, the message padded with
+			 * ring.h's rule (pad = -len & 7) */
+			take = sizeof(d->hdr) - d->hgot;
+			if (take > avail)
+				take = avail;
+			bgr_copy_from(&d->r, d->hdr + d->hgot, d->r.in_pos, take);
+			d->hgot += (unsigned int)take;
+			d->r.in_pos += take;
+			if (d->hgot == sizeof(d->hdr)) {
+				struct bgr_display_hdr h;
+
+				memcpy(&h, d->hdr, sizeof(h));
+				d->seq = h.seq;
+				d->left = h.len;
+				d->pgot = 0;
+				d->pad = (unsigned int)(-h.len & 7);
+				d->present = h.op == BGR_DISPLAY_PRESENT && h.version == BGR_DISPLAY_VERSION &&
+					     h.len == sizeof(struct bgr_display_present);
+				if (h.op != BGR_DISPLAY_PRESENT || !d->present)
+					d->bad++;
+				d->phase = d->left ? DISP_PAY : DISP_PAD;
+			}
+		} else if (d->phase == DISP_PAY) {
+			uint64_t npay = 0;
+
+			take = d->left < avail ? d->left : avail;
+			if (d->present) {
+				npay = sizeof(d->pay) - d->pgot;
+				if (npay > take)
+					npay = take;
+				bgr_copy_from(&d->r, d->pay + d->pgot, d->r.in_pos, npay);
+				d->pgot += (unsigned int)npay;
+			}
+			d->left -= take;
+			d->r.in_pos += take;
+			if (!d->left) {
+				if (d->present)
+					display_present(d);
+				d->phase = DISP_PAD;
+			}
+		} else {
+			take = d->pad < avail ? d->pad : avail;
+			d->pad -= (unsigned int)take;
+			d->r.in_pos += take;
+			if (!d->pad) {
+				d->phase = DISP_HDR;
+				d->hgot = 0;
+			}
+		}
+		did = 1;
+	}
+	bgr_consumed(&d->r);    // publishes the tail; its "ring the guest" answer is ignored: this ring is never rung
+	if (d->r.broken)
+		d->bad++;
+	return did;
+}
+
+static int display_stats(const struct display_ring *d, char *buf, size_t size)
+{
+	return snprintf(buf, size, "ring %u (display): %llu sent, %llu answers, %llu shown, %llu unknown, %llu dropped, "
+			"%llu bad", d->id, (unsigned long long)d->sent, (unsigned long long)d->answers,
+			(unsigned long long)d->shown, (unsigned long long)d->unknown, (unsigned long long)d->dropped,
+			(unsigned long long)d->bad);
+}
+
+static void display_open(unsigned int id, unsigned int ring_size)
+{
+	struct display_ring *d = &disp[id];
+	void *base;
+	int bell;
+
+	if (d->open)    // the host does not reuse an id while it is mapped; do not leak it if it does
+		display_unmap(id);
+	memset(d, 0, sizeof(*d));
+	d->display = 1;
+	d->id = id;
+	bell = gpudev_bell(dev, id);
+	if (bell < 0) {
+		fprintf(stderr, "beringia-gpud: ring %u: display ring: no doorbell: %s\n", id, strerror(errno));
+		mark_dead(id, 0);
+		return;
+	}
+	base = gpudev_map(dev, id, ring_size);
+	if (!base || bgr_attach(&d->r, base, ring_size, 0)) {
+		fprintf(stderr, "beringia-gpud: ring %u (%u bytes): display ring: %s\n", id, ring_size, !base ?
+			"cannot map it" : "not a version 1 ring of a size T1 allows");
+		if (base)
+			munmap(base, ring_size);
+		mark_dead(id, 0);
+		return;
+	}
+	d->base = base;
+	d->ring_size = ring_size;
+	d->bell = bell;
+	d->phase = DISP_HDR;
+	d->open = 1;
+	fprintf(stderr, "beringia-gpud: ring %u (%u bytes): display ring served here\n", id, ring_size);
 }
 
 static void reap(void)
@@ -260,6 +967,11 @@ static void reap(void)
 		if (id == BERINGIA_GPU_MAX_RINGS)
 			continue;
 		kid[id].pid = 0;
+		if (kid[id].img_fd >= 0) {
+			close(kid[id].img_fd);          // its images cannot be shown any more
+			kid[id].img_fd = -1;
+		}
+		display_images_drop_ring(id);
 		if (kid[id].closing) {
 			kid[id].closing = false;
 			if (gpudev_closed(dev, id))
@@ -274,7 +986,7 @@ static void reap(void)
 		else
 			fprintf(stderr, "beringia-gpud: ring %u: process %d exited (%d); the ring is dead\n", id, p,
 				WEXITSTATUS(st));
-		mark_dead(id);
+		mark_dead(id, 1);
 	}
 }
 
@@ -287,25 +999,77 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		return;
 	switch (rec->type) {
 	case BERINGIA_GPU_REC_OPEN:
+		if (rec->flags & BERINGIA_GPU_OPEN_DISPLAY) {	// the display pipe's ring: served here, not forked
+			if (kid[id].pid) {
+				fprintf(stderr, "beringia-gpud: ring %u opened as display while process %d serves it\n", id,
+					kid[id].pid);
+				kill(kid[id].pid, SIGKILL);
+				waitpid(kid[id].pid, 0, 0);
+				kid[id].pid = 0;
+			}
+			if (kid[id].img_fd >= 0) {	// a display ring names images; it registers none
+				close(kid[id].img_fd);
+				kid[id].img_fd = -1;
+			}
+			display_images_drop_ring(id);
+			display_open(id, rec->ring_size);
+			break;
+		}
+		if (disp[id].display) {	// a Metal ring with the id a closed display ring had
+			display_unmap(id);
+			disp[id].display = 0;
+		}
 		if (kid[id].pid) {	// the host does not reuse an id while it is mapped: an older process is still going
 			fprintf(stderr, "beringia-gpud: ring %u opened again while process %d serves it\n", id, kid[id].pid);
 			kill(kid[id].pid, SIGKILL);
 			waitpid(kid[id].pid, 0, 0);
 			kid[id].pid = 0;
+			if (kid[id].img_fd >= 0) {	// that process's registrations are not this ring's any more
+				close(kid[id].img_fd);
+				kid[id].img_fd = -1;
+			}
+			display_images_drop_ring(id);
 		}
 		if (gpudev_bell(dev, id) < 0) {	// made before the fork, so that the process inherits it
 			fprintf(stderr, "beringia-gpud: ring %u: no doorbell: %s\n", id, strerror(errno));
-			mark_dead(id);
+			mark_dead(id, 1);
 			return;
+		}
+		{
+			int sv[2];
+
+			if (!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
+				kid[id].img_fd = sv[0];         // the supervisor's end
+				image_pub_fd = sv[1];           // the child's
+			} else {
+				image_pub_fd = -1;
+				fprintf(stderr, "beringia-gpud: ring %u: image channel: %s\n", id, strerror(errno));
+			}
 		}
 		p = fork();
 		if (p == 0) {
 			close(sfd);
+			// the supervisor's display rings and image channels are its own: a Metal process inherits them
+			for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {
+				if (disp[i].open)
+					munmap(disp[i].base, disp[i].ring_size);
+				if (kid[i].img_fd >= 0)
+					close(kid[i].img_fd);
+			}
+			bgr_link_server_child(disp_link);
 			serve_ring(id, rec->ring_size);
+		}
+		if (image_pub_fd >= 0) {        // only the child keeps the write end
+			close(image_pub_fd);
+			image_pub_fd = -1;
 		}
 		if (p < 0) {
 			fprintf(stderr, "beringia-gpud: ring %u: fork: %s\n", id, strerror(errno));
-			mark_dead(id);
+			if (kid[id].img_fd >= 0) {
+				close(kid[id].img_fd);
+				kid[id].img_fd = -1;
+			}
+			mark_dead(id, 1);
 			return;
 		}
 		kid[id].pid = p;
@@ -313,6 +1077,15 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		fprintf(stderr, "beringia-gpud: ring %u (%u bytes): process %d\n", id, rec->ring_size, p);
 		break;
 	case BERINGIA_GPU_REC_CLOSE:
+		if (disp[id].display) {	// the supervisor's own: unmap first, then let the host close it
+			display_unmap(id);
+			disp[id].display = 0;
+			if (gpudev_closed(dev, id))
+				fprintf(stderr, "beringia-gpud: ring %u: confirming the close: %s\n", id, strerror(errno));
+			else
+				fprintf(stderr, "beringia-gpud: ring %u closed\n", id);
+			break;
+		}
 		if (!kid[id].pid) {	// its process is gone already
 			if (gpudev_closed(dev, id))
 				fprintf(stderr, "beringia-gpud: ring %u: confirming the close: %s\n", id, strerror(errno));
@@ -335,7 +1108,7 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 // daemon holds the device (it may be opened by one process at a time) and a new daemon can start at once
 static int shutdown_rings(void)
 {
-	unsigned int n = 0;
+	unsigned int n = 0, d = 0;
 
 	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 		if (kid[id].pid) {
@@ -344,7 +1117,21 @@ static int shutdown_rings(void)
 			kid[id].pid = 0;
 			n++;
 		}
-	fprintf(stderr, "beringia-gpud: stopped (%u serving processes ended)\n", n);
+	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+		if (kid[id].img_fd >= 0) {
+			close(kid[id].img_fd);
+			kid[id].img_fd = -1;
+		}
+		display_images_drop_ring(id);
+	}
+	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+		if (disp[id].open) {
+			display_unmap(id);	// the device's release marks the ring DEAD; this ring is never rung
+			d++;
+		}
+	bgr_link_server_destroy(disp_link);	// BYE to the viewers, socket unlinked, pool closed
+	disp_link = 0;
+	fprintf(stderr, "beringia-gpud: stopped (%u serving processes, %u display rings ended)\n", n, d);
 	return 0;
 }
 
@@ -353,9 +1140,12 @@ static int supervise(const char *spec)
 	char err[256];
 	sigset_t chld;
 	int sfd;
+	uint64_t disp_stats_at;
 
 	if (!getuid() || !geteuid())
 		fprintf(stderr, "beringia-gpud: warning: running as root; it needs no privilege\n");
+	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+		kid[id].img_fd = -1;
 	dev = gpudev_open(spec, err, sizeof(err));
 	if (!dev) {
 		fprintf(stderr, "beringia-gpud: %s\n", err);
@@ -371,23 +1161,84 @@ static int supervise(const char *spec)
 	signal(SIGPIPE, SIG_IGN);
 	fprintf(stderr, "beringia-gpud: rings of %s, %s, spin %llu us\n", spec, icd,
 		(unsigned long long)bgr_io_spin_ns() / 1000);
+	// The presented frames' handoff to the native viewer: one socket per instance. Off with
+	// BERINGIA_VIEWER_LINK=0 (tests of the ring alone).
+	if (!getenv("BERINGIA_VIEWER_LINK") || atoi(getenv("BERINGIA_VIEWER_LINK"))) {
+		char lpath[108], lerr[160];
+
+		if (bgr_link_socket_path(lpath, sizeof(lpath), link_instance, geteuid(), 1) == 0) {
+			disp_link = bgr_link_server_create(lpath, geteuid(), lerr, sizeof(lerr));
+			if (disp_link)
+				fprintf(stderr, "beringia-gpud: viewer link on %s\n", lpath);
+			else
+				fprintf(stderr, "beringia-gpud: viewer link off: %s\n", lerr);
+		} else {
+			fprintf(stderr, "beringia-gpud: viewer link off: no socket directory for uid %u\n",
+				(unsigned int)geteuid());
+		}
+	}
+	disp_stats_at = now_ms() + DISPLAY_STATS_MS;
 	for (;;) {
 		struct beringia_gpu_rec rec;
 		struct signalfd_siginfo si;
-		int r, timeout = -1;
+		int r, timeout = -1, nfds, pending = 0, any = 0;
+		unsigned int pfid[2 * BERINGIA_GPU_MAX_RINGS];
+		unsigned char pfkind[2 * BERINGIA_GPU_MAX_RINGS];       /* 0: a display ring's bell, 1: an image channel */
+		struct pollfd pf[2 + 2 * BERINGIA_GPU_MAX_RINGS + 1 + BGR_LINK_MAX_CLIENTS];
+		int link_base, link_n;
 		uint64_t now;
 
 		while ((r = gpudev_next(dev, &rec)) > 0)
 			on_record(&rec, sfd);
 		if (r < 0) {
 			fprintf(stderr, "beringia-gpud: the device failed: %s\n", strerror(-r));
+			bgr_link_server_destroy(disp_link);	// the socket goes with the daemon
+			disp_link = 0;
 			return 1;	// the serving processes die with this one
 		}
 		while (read(sfd, &si, sizeof(si)) == sizeof(si))
 			if (si.ssi_signo != SIGCHLD)
 				return shutdown_rings();
 		reap();
+
+		// Registrations that arrived since the last poll: a PRESENT that names one is not a miss
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (kid[id].img_fd >= 0)
+				display_image_recv(id, kid[id].img_fd);
+
+		// The display rings are the supervisor's own: take what the guest produced, never waiting for room to answer
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+			if (!disp[id].open)
+				continue;
+			display_drain(&disp[id]);
+			if (disp[id].r.broken) {
+				fprintf(stderr, "beringia-gpud: ring %u: display ring: the other side's counter is out of range: "
+					"the ring is dead\n", id);
+				display_unmap(id);
+				mark_dead(id, 0);
+			}
+		}
+
 		now = now_ms();
+		if (now >= disp_stats_at) {
+			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+				if (disp[id].open) {
+					char b[256];
+
+					display_stats(&disp[id], b, sizeof(b));
+					fprintf(stderr, "[%d] %s\n", getpid(), b);
+				}
+			if (disp_link) {
+				char b[256];
+
+				bgr_link_server_stats(disp_link, b, sizeof(b));
+				fprintf(stderr, "[%d] %s\n", getpid(), b);
+			}
+			disp_stats_at = now + DISPLAY_STATS_MS;
+		}
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (disp[id].open)
+				any++;
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (!kid[id].pid || !kid[id].closing)
 				continue;
@@ -398,9 +1249,62 @@ static int supervise(const char *spec)
 			if (timeout < 0 || kid[id].kill_at - now < (uint64_t)timeout)
 				timeout = (int)(kid[id].kill_at - now);
 		}
-		struct pollfd pf[2] = { { gpudev_fd(dev), POLLIN, 0 }, { sfd, POLLIN, 0 } };
+		if (any && disp_stats_at > now && (timeout < 0 || disp_stats_at - now < (uint64_t)timeout))
+			timeout = (int)(disp_stats_at - now);
 
-		poll(pf, 2, timeout);
+		// Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
+		// doorbell (ring.h); waking clears it. Data that is already there means not sleeping yet.
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (disp[id].open) {
+				bgr_sleep_begin(&disp[id].r, BGR_WAIT_DATA);
+				if (bgr_peek_data(&disp[id].r))
+					pending = 1;
+			}
+		if (pending) {
+			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+				if (disp[id].open)
+					bgr_sleep_end(&disp[id].r, BGR_WAIT_DATA);
+			continue;	// read it before sleeping
+		}
+
+		pf[0] = (struct pollfd){ gpudev_fd(dev), POLLIN, 0 };
+		pf[1] = (struct pollfd){ sfd, POLLIN, 0 };
+		nfds = 2;
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (disp[id].open) {
+				pfid[nfds - 2] = id;
+				pfkind[nfds - 2] = 0;
+				pf[nfds++] = (struct pollfd){ disp[id].bell, POLLIN, 0 };
+			}
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (kid[id].img_fd >= 0) {
+				pfid[nfds - 2] = id;
+				pfkind[nfds - 2] = 1;
+				pf[nfds++] = (struct pollfd){ kid[id].img_fd, POLLIN, 0 };
+			}
+		link_base = nfds;
+		link_n = bgr_link_server_pollfds(disp_link, pf + nfds, (int)(sizeof(pf) / sizeof(pf[0])) - nfds);
+		nfds += link_n;
+		poll(pf, nfds, timeout);
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (disp[id].open)
+				bgr_sleep_end(&disp[id].r, BGR_WAIT_DATA);
+		for (int i = 2; i < link_base; i++)
+			if (pf[i].revents && pfkind[i - 2]) {	// registrations first: a PRESENT of the same loop can name one
+				display_image_recv(pfid[i - 2], pf[i].fd);
+				pf[i].revents = 0;		// handled; the ring pass below must not read the bell twice
+			}
+		for (int i = 2; i < link_base; i++)
+			if (pf[i].revents) {
+				uint64_t v;
+
+				while (read(pf[i].fd, &v, sizeof(v)) == sizeof(v))
+					;
+				if (disp[pfid[i - 2]].open)
+					display_drain(&disp[pfid[i - 2]]);
+			}
+		if (link_n)
+			bgr_link_server_polled(disp_link, pf + link_base, link_n);
 	}
 }
 
@@ -444,9 +1348,16 @@ int main(int argc, char **argv)
 
 		if (n < 0 || n > 9)
 			return fprintf(stderr, "beringia-gpud: instance %s: want 0 to 9\n", inst), 2;
-		snprintf(path, sizeof(path), "%s%.0ld", BERINGIA_GPU_DEVICE, n);
+		/* The host module names instance N's device BH_DEV_NAME("beringia-gpu"): /dev/beringia-gpu for instance 0,
+		 * /dev/beringia-gpuN from 1 on (host/include/beringia/gpu_dev.h:4-5, docs/adr/0009-two-instances.md:170,
+		 * scripts/lib/env.sh:66,72). Appending "0" would open a device no module creates. */
+		if (n)
+			snprintf(path, sizeof(path), "%s%ld", BERINGIA_GPU_DEVICE, n);
+		else
+			snprintf(path, sizeof(path), "%s", BERINGIA_GPU_DEVICE);
 		spec = path;
 	}
+	link_instance = inst && *inst ? (int)strtol(inst, 0, 10) : 0;
 	loader = argv[optind];
 	icd = argv[optind + 1];
 	if (argc - optind > 2)

@@ -80,6 +80,10 @@ if grep -q ' /mnt/wsl ' /proc/mounts 2>/dev/null; then BERINGIA_MACHINE_STATE=/m
 else BERINGIA_MACHINE_STATE=/run/beringia; fi
 BERINGIA_WIN_RUN=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX}	# its watchdog marker (armed) and run/last
 BERINGIA_WIN_LOCK=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX.lock}
+# Run output (trace, console copy, screenshots, macos-logs) need not live on the Windows mount the watchdog
+# needs: BERINGIA_RUNS_DIR puts it on ext4 when set (local.env), and defaults to the old WIN_DIR/runs.
+BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/runs}}
+export BERINGIA_RUNS_DIR
 
 # beringia_share N: instance N's share of BERINGIA_CARVE, as BASE:SIZE,... The first range below 4 GiB gives each
 # instance in turn 256 MiB from its start (its kernel's range, which must start low enough for XNU's bootstrap page
@@ -200,13 +204,13 @@ beringia_disk_in_use() {
 	done
 	return 1
 }
-# beringia_runs [N]: instance N's run directories under $BERINGIA_WIN_DIR/runs (default this run's instance), oldest
+# beringia_runs [N]: instance N's run directories under $BERINGIA_RUNS_DIR (default this run's instance), oldest
 # first (run ids are timestamps; instance N >= 1's end in -iN).
 beringia_runs() {
 	local n=${1:-$bi} d i
-	[ -n "${BERINGIA_WIN_DIR:-}" ] && [ -d "$BERINGIA_WIN_DIR/runs" ] || return 0
+	[ -n "${BERINGIA_RUNS_DIR:-}" ] && [ -d "$BERINGIA_RUNS_DIR" ] || return 0
 	# (every command ends with status 0: under set -e and pipefail, a last "no" would fail the caller's assignment)
-	for d in "$BERINGIA_WIN_DIR"/runs/2*; do
+	for d in "$BERINGIA_RUNS_DIR"/2*; do
 		[ -d "$d" ] || continue
 		case ${d##*/} in *-i[0-9]) i=${d##*-i} ;; *) i=0 ;; esac
 		if [ "$i" = "$n" ]; then echo "$d"; fi

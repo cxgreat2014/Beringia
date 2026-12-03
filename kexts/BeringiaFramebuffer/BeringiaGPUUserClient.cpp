@@ -31,8 +31,18 @@
  *
  * Against a loader without calls 39-41, GPU_OPEN answers -ENOSYS and OPEN kIOReturnUnsupported: the library falls back
  * to the CPU device.
+ *
+ * The accelerator: BeringiaMetalAccelerator on IOResources (beringia_accel=0, the VRAM display), or the display's own
+ * BeringiaAccelerator under the virtual PCI GPU (beringia_accel=1: one accelerator with the display pipe and the Metal
+ * device, which GPUWrangler pairs with the framebuffer), whose newUserClient hands the ring's type to
+ * beringiaGPUNewUserClient. Either carries BeringiaRingDevice, which the client library matches.
+ *
+ * The display ring (ADR 0008 stage 3, draft; gpu/remote/display.h): with beringia_present, the display pipe opens one
+ * ring of its own (GPU_OPEN with BERINGIA_GPU_OPEN_DISPLAY) and sends each live transaction's plane-0 IOSurface id
+ * through it; a host that does not take the flag leaves the pipe copying pixels into the framebuffer.
  */
 #include "BeringiaMetalAccelerator.h"
+#include "BeringiaAccelProbe.h"
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -43,6 +53,7 @@
 #include <pexpert/pexpert.h>
 
 #include "ring.h"
+#include "display.h"
 
 static_assert(sizeof(beringia_gpu_open) == 40, "ABI open request layout");
 static_assert(sizeof(beringia_gpu_ring_hdr) <= 4096, "ABI ring header fits its page");
@@ -52,10 +63,13 @@ enum { kLinuxENOMEM = 12, kLinuxEBUSY = 16, kLinuxENODEV = 19, kLinuxEINVAL = 22
 
 enum {
 	kRingHeader = BGR_HDR_PAGE,
-	kDataDefault = 1u << 20,
+	kDataDefault = 1u << 20,        /* a policy choice within ring.h's BGR_DATA_MIN..BGR_DATA_MAX, not an ABI value */
 	kDataMin = BGR_DATA_MIN,
 	kDataMax = BGR_DATA_MAX,
-	kMaxRings = 64,                 /* 2 MiB wired each by default: 128 MiB at most */
+	/* The host's ring id range: BERINGIA_GPU_MAX_RINGS is 64 in host/include/beringia/gpu_dev.h:32, and a ring's
+	 * id is that slot. abi.h does not carry the number, so it is repeated here. 2 MiB wired each by default: 128 MiB
+	 * at most. */
+	kMaxRings = 64,
 	kPollUs = 1000,                 /* WAIT's longest sleep without device events */
 	kMaxWaitUs = 10 * 1000 * 1000,
 	kReapMs = 100,
@@ -88,6 +102,10 @@ static struct {
 	volatile UInt32 sleepers;
 	UInt32 waiting[2];
 	bool used;
+	/* the open ring's owning task and id (for the display ring's PRESENT: which ring presents), under gLock; the task
+	 * is only compared, never followed */
+	task_t task;
+	UInt32 id;
 } gSlots[kMaxRings];
 
 static UInt64 gHostCall;                /* beringia_hc: the host call entry, 0: none */
@@ -107,6 +125,12 @@ static volatile int gRemote;
 static volatile SInt32 gEventCount;
 static thread_call_t gStats;
 static IOService *gAccelerator;
+/* The display ring (below): its lock, the ring, and 0 not tried, 1 open, -1 refused or ended (copies only from then on) */
+static IOLock *gDisplayLock;
+static BeringiaGPURing *gDisplay;
+static int gDisplayState;
+
+static void ringClose(BeringiaGPURing *ring, const char *who);
 
 /* SysV host-call stub, same convention as BeringiaInput and osfmk/x86_64/beringia.c. */
 static long
@@ -260,6 +284,7 @@ beringiaGPUStart(IOService *accelerator)
 		gHostCall = 0;  /* OPEN answers kIOReturnUnsupported: the CPU device */
 	}
 	gLock = IOLockAlloc();
+	gDisplayLock = IOLockAlloc();
 	gReap = thread_call_allocate(&reap, NULL);
 	gOpenMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
 	    (IOOptionBits)kIOMemoryPhysicallyContiguous | (IOOptionBits)kIODirectionOutIn, 4096, ~(mach_vm_address_t)0);
@@ -270,6 +295,10 @@ beringiaGPUStart(IOService *accelerator)
 	if (!gLock || !gReap || !gOpen || !gOpenPA || length < kStateWords + 8 * kMaxRings) {
 		IOLog("BeringiaMetalAccelerator: no remote device (out of memory)\n");
 		OSSafeReleaseNULL(gOpenMem);
+		if (gDisplayLock) {
+			IOLockFree(gDisplayLock);
+			gDisplayLock = NULL;
+		}
 		gOpen = NULL;
 		if (gReap) {
 			thread_call_free(gReap);
@@ -291,10 +320,10 @@ beringiaGPUStart(IOService *accelerator)
 	    (void *)&deviceEvent, accelerator, NULL) : kIOReturnNoMemory;
 	OSSafeReleaseNULL(name);
 	gEvents = ret == kIOReturnSuccess;
-	IOLog("BeringiaMetalAccelerator: remote device user client ready (host calls %s, device events %s)\n",
-	    gHostCall ? "on" : "off", gEvents ? "on" : "off: waiters poll");
+	IOLog("%s: remote device user client ready (host calls %s, device events %s)\n",
+	    accelerator->getMetaClass()->getClassName(), gHostCall ? "on" : "off", gEvents ? "on" : "off: waiters poll");
 	if (!gEvents) {
-		IOLog("BeringiaMetalAccelerator: device event registration answered %#x\n", ret);
+		IOLog("%s: device event registration answered %#x\n", accelerator->getMetaClass()->getClassName(), ret);
 	}
 	return true;
 }
@@ -304,6 +333,15 @@ beringiaGPUStop(void)
 {
 	const OSSymbol *name;
 
+	if (gDisplayLock) {
+		IOLockLock(gDisplayLock);
+		if (gDisplay) {
+			ringClose(gDisplay, "BeringiaDisplayPipe");
+			gDisplay = NULL;
+		}
+		gDisplayState = -1;
+		IOLockUnlock(gDisplayLock);
+	}
 	if (!gEvents) {
 		return;
 	}
@@ -321,8 +359,15 @@ OSDefineMetaClassAndStructors(AGXDeviceUserClient, IOUserClient);
 bool
 AGXDeviceUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
 {
-	/* only the client library's opens: Metal or anything else opening the accelerator gets no ring */
-	if (type != BERINGIA_GPU_CONNECT_TYPE || !gLock) {
+	/*
+	 * Only the client library's opens: Metal or anything else opening the accelerator gets no ring. Discovery
+	 * (beringia_probe=2) takes any other type too, as a probe client that logs each call and refuses it, to see what
+	 * a process asks of a GPU's device user client once the open succeeds.
+	 */
+	fProbe = type != BERINGIA_GPU_CONNECT_TYPE && beringiaProbeAGX();
+	fType = type;
+	fTask = owningTask;
+	if ((type != BERINGIA_GPU_CONNECT_TYPE && !fProbe) || !gLock) {
 		return false;
 	}
 	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
@@ -376,15 +421,19 @@ openError(long result)
 	}
 }
 
-IOReturn
-AGXDeviceUserClient::open(IOExternalMethodArguments *args)
+/*
+ * A ring of `want` data bytes registered with the host (GPU_OPEN with `flags`): a process's (flags 0) or the display
+ * pipe's (BERINGIA_GPU_OPEN_DISPLAY). On success *out has one reference, the caller's.
+ */
+static IOReturn
+ringOpen(UInt64 want, unsigned flags, BeringiaGPURing **out)
 {
-	UInt64 want = args->scalarInput[0];
 	BeringiaGPURing *ring;
 	IOByteCount length = 0;
 	unsigned slot;
 	long result;
 
+	*out = NULL;
 	if (!gHostCall) {
 		if (!gNoHostLogged) {
 			gNoHostLogged = true;
@@ -409,14 +458,8 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 		return kIOReturnUnsupported;
 	}
 
-	IOLockLock(fLock);
-	if (fRing || fClosed) {
-		IOLockUnlock(fLock);
-		return kIOReturnExclusiveAccess;
-	}
 	ring = static_cast<BeringiaGPURing *>(IOMallocZero(sizeof(*ring)));
 	if (!ring) {
-		IOLockUnlock(fLock);
 		return kIOReturnNoMemory;
 	}
 	IOLockLock(gLock);
@@ -426,11 +469,14 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 		gSlots[slot].used = true;
 		gSlots[slot].sleepers = 0;
 		gSlots[slot].waiting[0] = gSlots[slot].waiting[1] = 0;
+		/* A reused slot must not keep the previous ring's task or id: the display ring is not the open() path and
+		 * never sets them, and beringiaGPURingOfTask() compares the task (possibly freed and reused by then). */
+		gSlots[slot].task = NULL;
+		gSlots[slot].id = 0;
 	}
 	IOLockUnlock(gLock);
 	if (slot == kMaxRings) {
 		IOFree(ring, sizeof(*ring));
-		IOLockUnlock(fLock);
 		return kIOReturnNoResources;
 	}
 	ring->slot = slot;
@@ -455,7 +501,6 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 	if (!ring->mem) {
 		IOLog("AGXDeviceUserClient: no contiguous memory for a ring\n");
 		freeRing(ring);
-		IOLockUnlock(fLock);
 		return kIOReturnNoMemory;
 	}
 	ring->hdr = static_cast<volatile beringia_gpu_ring_hdr *>(ring->mem->getBytesNoCopy());
@@ -464,7 +509,6 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 	if (bgr_attach(&ring->guest, (void *)ring->hdr, ring->size, 1) != 0) {
 		IOLog("AGXDeviceUserClient: a ring of %u bytes is not a stage 1 ring\n", ring->size);
 		freeRing(ring);
-		IOLockUnlock(fLock);
 		return kIOReturnInternalError;
 	}
 
@@ -473,6 +517,7 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 	bzero(gOpen, sizeof(*gOpen));
 	gOpen->ring_pa = ring->pa;
 	gOpen->ring_size = ring->size;
+	gOpen->flags = flags;
 	__atomic_store_n(stateWord(ring->slot), 0, __ATOMIC_RELAXED);     /* the host sets CLOSED when it is done */
 	gOpen->state_pa = statePA(ring->slot);
 	result = hostCall(gHostCall, BERINGIA_CALL_GPU_OPEN, gOpenPA, 0);
@@ -482,8 +527,9 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 		static bool enosysLogged, enodevLogged;
 		bool *once = result == -kLinuxENOSYS ? &enosysLogged : result == -kLinuxENODEV ? &enodevLogged : NULL;
 
-		/* every Metal process asks once (beringia_metal=2): the expected refusals are logged once each */
-		if (!once || !*once) {
+		/* every Metal process asks once (beringia_metal=2): the expected refusals are logged once each; the display
+		 * ring's caller logs its own */
+		if (!flags && (!once || !*once)) {
 			if (once) {
 				*once = true;
 			}
@@ -495,13 +541,60 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 			gRemote = -1;
 		}
 		freeRing(ring);         /* not registered: the host does not map it */
-		IOLockUnlock(fLock);
 		return openError(result);
 	}
 	ring->registered = true;
 	ring->refs = 1;
+	*out = ring;
+	return kIOReturnSuccess;
+}
+
+/* GPU_CLOSE, then the ring waits on gClosing for its host to say CLOSED (the caller's reference goes) */
+static void
+ringClose(BeringiaGPURing *ring, const char *who)
+{
+	long result = hostCall(gHostCall, BERINGIA_CALL_GPU_CLOSE, ring->id, 0);
+
+	if (result != 0) {
+		ring->closeFailed = true;
+		IOLog("%s: GPU_CLOSE of ring %u failed (%ld): its pages stay allocated\n", who, ring->id, result);
+	}
+	ring->closedAt = mach_absolute_time();
+	thread_wakeup_prim((event_t)&gSlots[ring->slot], FALSE, THREAD_AWAKENED);
+	IOLockLock(gLock);
+	ring->next = gClosing;
+	gClosing = ring;
+	IOLockUnlock(gLock);
+	dropRing(ring);
+	thread_call_enter(gReap);
+}
+
+IOReturn
+AGXDeviceUserClient::open(IOExternalMethodArguments *args)
+{
+	BeringiaGPURing *ring;
+	IOReturn ret;
+
+	/* fLock across the whole open: one ring per connection, even with two OPENs at once */
+	IOLockLock(fLock);
+	if (fRing || fClosed) {
+		IOLockUnlock(fLock);
+		return kIOReturnExclusiveAccess;
+	}
+	ret = ringOpen(args->scalarInput[0], 0, &ring);
+	if (ret != kIOReturnSuccess) {
+		IOLockUnlock(fLock);
+		return ret;
+	}
 	fRing = ring;
+	IOLockLock(gLock);
+	gSlots[ring->slot].task = fTask;
+	gSlots[ring->slot].id = ring->id;
+	IOLockUnlock(gLock);
 	IOLockUnlock(fLock);
+	if (beringiaProbeOn()) {
+		beringiaProbeLog("ring", ring->id, "ring %u open, %u-byte rings", ring->id, ring->dataSize);
+	}
 
 	args->scalarOutput[0] = ring->id;
 	args->scalarOutput[1] = ring->dataSize;
@@ -607,6 +700,35 @@ AGXDeviceUserClient::wait(uint32_t which, uint64_t seen, uint64_t timeoutUs)
 	return ret;
 }
 
+/* Discovery: one external method call, its shape and the first bytes of an inline structure */
+static void
+probeMethod(UInt32 type, uint32_t selector, const IOExternalMethodArguments *args)
+{
+	char scalars[96] = "", bytes[100] = "";
+	size_t n = 0;
+
+	for (uint32_t i = 0; i < args->scalarInputCount && i < 4 && n < sizeof(scalars); i++) {
+		n += (size_t)snprintf(scalars + n, sizeof(scalars) - n, "%s%#llx", i ? "," : "",
+		    (unsigned long long)args->scalarInput[i]);
+	}
+	n = 0;
+	if (args->structureInput) {
+		const UInt8 *b = static_cast<const UInt8 *>(args->structureInput);
+
+		for (uint32_t i = 0; i < args->structureInputSize && i < 32 && n < sizeof(bytes); i++) {
+			n += (size_t)snprintf(bytes + n, sizeof(bytes) - n, "%02x", b[i]);
+		}
+	}
+	beringiaProbeLog("method", ((UInt64)type << 32) | selector,
+	    "type %#x selector %u scalars in %u [%s] out %u, struct in %u%s (desc %llu) out %u (desc %llu)%s [%s]",
+	    (unsigned)type, selector, args->scalarInputCount, scalars, args->scalarOutputCount, args->structureInputSize,
+	    args->structureInput ? "" : " (none)",
+	    (unsigned long long)(args->structureInputDescriptor ? args->structureInputDescriptor->getLength() : 0),
+	    args->structureOutputSize,
+	    (unsigned long long)(args->structureOutputDescriptor ? args->structureOutputDescriptor->getLength() : 0),
+	    args->asyncWakePort ? " async" : "", bytes);
+}
+
 IOReturn
 AGXDeviceUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
@@ -614,6 +736,12 @@ AGXDeviceUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 	(void)dispatch;
 	(void)target;
 	(void)reference;
+	if (beringiaProbeOn()) {
+		probeMethod(fType, selector, args);
+	}
+	if (fProbe) {
+		return kIOReturnUnsupported;
+	}
 	switch (selector) {
 	case BERINGIA_GPU_METHOD_OPEN:
 		if (args->scalarInputCount != 1 || args->scalarOutputCount != 4) {
@@ -640,8 +768,12 @@ AGXDeviceUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOM
 {
 	IOReturn ret = kIOReturnNotReady;
 
-	if (type != BERINGIA_GPU_MEMORY_RING) {
-		return kIOReturnBadArgument;
+	if (beringiaProbeOn()) {
+		beringiaProbeLog("memory", ((UInt64)fType << 32) | type, "type %#x memory type %u", (unsigned)fType,
+		    (unsigned)type);
+	}
+	if (fProbe || type != BERINGIA_GPU_MEMORY_RING) {
+		return fProbe ? kIOReturnUnsupported : kIOReturnBadArgument;
 	}
 	IOLockLock(fLock);
 	if (fRing) {
@@ -659,29 +791,60 @@ void
 AGXDeviceUserClient::closeRing(void)
 {
 	BeringiaGPURing *ring;
-	long result;
 
 	IOLockLock(fLock);
 	fClosed = true;
 	ring = fRing;
 	fRing = NULL;
 	IOLockUnlock(fLock);
-	if (!ring) {
-		return;
+	if (ring) {
+		IOLockLock(gLock);
+		gSlots[ring->slot].task = NULL;
+		IOLockUnlock(gLock);
+		ringClose(ring, "AGXDeviceUserClient");     /* the client's own reference */
 	}
-	result = hostCall(gHostCall, BERINGIA_CALL_GPU_CLOSE, ring->id, 0);
-	if (result != 0) {
-		ring->closeFailed = true;
-		IOLog("AGXDeviceUserClient: GPU_CLOSE of ring %u failed (%ld): its pages stay allocated\n", ring->id, result);
+}
+
+IOReturn
+AGXDeviceUserClient::registerNotificationPort(mach_port_t port, UInt32 type, io_user_reference_t refCon)
+{
+	if (beringiaProbeOn()) {
+		beringiaProbeLog("notification-port", ((UInt64)fType << 32) | type, "type %#x notification type %u refcon %#llx",
+		    (unsigned)fType, (unsigned)type, (unsigned long long)refCon);
 	}
-	ring->closedAt = mach_absolute_time();
-	thread_wakeup_prim((event_t)&gSlots[ring->slot], FALSE, THREAD_AWAKENED);
-	IOLockLock(gLock);
-	ring->next = gClosing;
-	gClosing = ring;
-	IOLockUnlock(gLock);
-	dropRing(ring);                 /* the client's own reference */
-	thread_call_enter(gReap);
+	return fProbe ? kIOReturnUnsupported : IOUserClient::registerNotificationPort(port, type, refCon);
+}
+
+IOReturn
+AGXDeviceUserClient::registerNotificationPort(mach_port_t port, UInt32 type, UInt32 refCon)
+{
+	if (beringiaProbeOn()) {
+		beringiaProbeLog("notification-port", ((UInt64)fType << 32) | type, "type %#x notification type %u refcon %#x (32)",
+		    (unsigned)fType, (unsigned)type, (unsigned)refCon);
+	}
+	return fProbe ? kIOReturnUnsupported : IOUserClient::registerNotificationPort(port, type, refCon);
+}
+
+IOReturn
+AGXDeviceUserClient::connectClient(IOUserClient *client)
+{
+	if (beringiaProbeOn()) {
+		beringiaProbeLog("connect-client", ((UInt64)fType << 32), "type %#x with a %s", (unsigned)fType,
+		    client ? client->getMetaClass()->getClassName() : "null");
+	}
+	return fProbe ? kIOReturnUnsupported : IOUserClient::connectClient(client);
+}
+
+IOReturn
+AGXDeviceUserClient::setProperties(OSObject *properties)
+{
+	if (beringiaProbeOn()) {
+		char keys[256];
+
+		beringiaProbeKeys(properties, keys, sizeof(keys));
+		beringiaProbeLog("client-set-properties", beringiaProbeHash(keys), "type %#x %s", (unsigned)fType, keys);
+	}
+	return fProbe ? kIOReturnUnsupported : IOUserClient::setProperties(properties);
 }
 
 IOReturn
@@ -701,4 +864,232 @@ AGXDeviceUserClient::free(void)
 		fLock = NULL;
 	}
 	IOUserClient::free();
+}
+
+/*
+ * An AGXDeviceUserClient for an open of `provider` that is not BeringiaMetalAccelerator (IOService::newUserClient makes
+ * one there from IOUserClientClass): the display's BeringiaAccelerator, whose own newUserClient serves IOAccelerator
+ * Family 2's types and hands the ring's type (and, for discovery, others) to this.
+ */
+IOReturn
+beringiaGPUNewUserClient(IOService *provider, task_t owningTask, void *securityID, UInt32 type,
+    OSDictionary *properties, IOUserClient **handler)
+{
+	AGXDeviceUserClient *client = OSTypeAlloc(AGXDeviceUserClient);
+
+	if (!client) {
+		return kIOReturnNoMemory;
+	}
+	/* the 4-argument initWithTask, as IOService::newUserClient calls it: it takes the properties and calls ours */
+	if (!static_cast<IOUserClient *>(client)->initWithTask(owningTask, securityID, type, properties)) {
+		client->release();
+		return kIOReturnBadArgument;
+	}
+	if (!client->attach(provider)) {
+		client->release();
+		return kIOReturnUnsupported;
+	}
+	if (!client->start(provider)) {
+		client->detach(provider);
+		client->release();
+		return kIOReturnUnsupported;
+	}
+	*handler = client;
+	return kIOReturnSuccess;
+}
+
+/*
+ * The display ring (ADR 0008, stage 3, draft; gpu/remote/display.h): the kernel's own ring to beringia-gpud, opened
+ * by the first present that asks for it (beringia_present). The display pipe calls in from its transaction path, one
+ * at a time; gDisplayLock is for the stop. Nothing here waits: a full ring drops the message and the caller copies the
+ * pixels into the framebuffer as before.
+ */
+/* BGR_DATA_MIN (ring.h: 64 KiB, the smallest data_size T1 allows; ADR 0008 stage 3's "one ring of its own (64 KiB
+ * data areas)"). A PRESENT is 96 bytes (24-byte header + 72-byte payload) and an answer 40 (16 + 24): ample. */
+enum { kDisplayData = BGR_DATA_MIN };
+
+static UInt64 gDisplaySeq;
+static struct {
+	UInt64 sent, full, shown, unknown, dropped, answers;
+	UInt64 lastSeq, lastHostNs;
+} gDisplayStats;
+static UInt8 gAns[sizeof(bgr_display_ans) + 64];   /* an answer as far as it has come */
+static UInt32 gAnsGot, gAnsWant;
+
+/*
+ * The answers there are now: counted, nothing else (presents are paced by the VBL, not by them). The wire is
+ * display.h's: proto.h's 16-byte xr_ans with len at offset 8, then len payload bytes, 8-byte aligned (bgr_read
+ * skips ring.h's padding). The daemon writes them in PRESENT order (display_answer() as it drains); this only
+ * counts them, it does not wait.
+ */
+static void
+displayDrain(BeringiaGPURing *ring)
+{
+	struct bgr *r = &ring->guest;
+
+	for (;;) {
+		UInt32 want = gAnsWant ? gAnsWant : (UInt32)sizeof(bgr_display_ans);
+		size_t n = bgr_read(r, gAns + gAnsGot, want - gAnsGot);
+
+		gAnsGot += (UInt32)n;
+		if (gAnsGot < want) {
+			break;
+		}
+		if (!gAnsWant) {
+			const bgr_display_ans *a = reinterpret_cast<const bgr_display_ans *>(gAns);
+
+			/* a payload of another size (a later version) is read as far as this one knows it and skipped */
+			gAnsWant = (UInt32)sizeof(bgr_display_ans) + (UInt32)(a->len < 64 ? a->len : 64);
+			if (a->len > 64) {
+				IOLog("BeringiaDisplayPipe: the display ring's answer has %llu bytes: the ring is not used any more\n",
+				    (unsigned long long)a->len);
+				gDisplayState = -1;
+				break;
+			}
+			if (gAnsWant > gAnsGot) {
+				continue;
+			}
+		}
+		const bgr_display_ans *a = reinterpret_cast<const bgr_display_ans *>(gAns);
+		gDisplayStats.answers++;
+		/* T13 SHOWN probe: the counters came out "answers 21, shown 0, unknown 0, dropped 0", which
+		 * means the parse below never ran.  Log the first answer that misses its op/size test so the
+		 * reason (misaligned read, foreign op, short payload) is visible. */
+		if (a->op != BGR_DISPLAY_PRESENT || a->len < sizeof(bgr_display_presented)) {
+			static bool loggedOddAnswer;
+
+			if (!loggedOddAnswer) {
+				loggedOddAnswer = true;
+				IOLog("BeringiaDisplayPipe: display answer not parsed: op=%#x status=%u len=%llu (answers %llu)\n",
+				    a->op, a->status, (unsigned long long)a->len, (unsigned long long)gDisplayStats.answers);
+			}
+		}
+		if (a->op == BGR_DISPLAY_PRESENT && a->len >= sizeof(bgr_display_presented)) {
+			const bgr_display_presented *p = reinterpret_cast<const bgr_display_presented *>(gAns + sizeof(*a));
+
+			gDisplayStats.lastSeq = p->seq;
+			gDisplayStats.lastHostNs = p->host_ns;
+			switch (a->status) {
+			case BGR_DISPLAY_SHOWN:
+				gDisplayStats.shown++;
+				break;
+			case BGR_DISPLAY_UNKNOWN:
+				gDisplayStats.unknown++;
+				break;
+			default:
+				gDisplayStats.dropped++;
+				break;
+			}
+		}
+		gAnsGot = gAnsWant = 0;
+	}
+	if (bgr_consumed(r)) {
+		hostCall(gHostCall, BERINGIA_CALL_GPU_KICK, ring->id, 0);
+	}
+}
+
+bool
+beringiaGPUDisplayPresent(bgr_display_present *present)
+{
+	struct {
+		bgr_display_hdr h;
+		bgr_display_present p;
+	} m;
+	BeringiaGPURing *ring;
+	bool sent = false;
+
+	/* display.h: 24-byte guest-to-host header (proto.h xr_hdr) with len at offset 8 = 72, then the 72-byte payload;
+	 * 96 is a multiple of 8, so ring.h writes no padding. It never waits (the daemon answers in order and never
+	 * rings this ring); a full ring drops the PRESENT and the pipe copies instead. */
+	static_assert(sizeof(m) % 8 == 0, "a present needs no padding");
+	if (!gLock || !gDisplayLock) {
+		return false;
+	}
+	IOLockLock(gDisplayLock);
+	if (gDisplayState == 0) {
+		IOReturn ret = ringOpen(kDisplayData, BERINGIA_GPU_OPEN_DISPLAY, &ring);
+
+		gDisplayState = ret == kIOReturnSuccess ? 1 : -1;
+		if (ret == kIOReturnSuccess) {
+			gDisplay = ring;
+			IOLog("BeringiaDisplayPipe: display ring %u open: presents go to beringia-gpud by IOSurface id\n", ring->id);
+		} else {
+			IOLog("BeringiaDisplayPipe: no display ring (%#x%s): presents are copied into the framebuffer\n", ret,
+			    ret == kIOReturnBadArgument ? ", the host does not take BERINGIA_GPU_OPEN_DISPLAY" : "");
+		}
+	}
+	ring = gDisplay;
+	if (gDisplayState == 1 && ring) {
+		if (ring->guest.broken || bgr_state(&ring->guest) != BERINGIA_GPU_OPEN_STATE) {
+			IOLog("BeringiaDisplayPipe: the display ring is %s: presents are copied into the framebuffer\n",
+			    ring->guest.broken ? "broken" : "no longer open");
+			gDisplayState = -1;
+		} else {
+			displayDrain(ring);
+		}
+	}
+	if (gDisplayState == 1 && ring) {
+		if (bgr_room(&ring->guest) < sizeof(m) || !bgr_frame_boundary(&ring->guest.wr)) {
+			gDisplayStats.full++;
+		} else {
+			bzero(&m, sizeof(m));
+			m.h.op = BGR_DISPLAY_PRESENT;
+			m.h.version = BGR_DISPLAY_VERSION;
+			m.h.len = sizeof(m.p);
+			m.h.seq = ++gDisplaySeq;
+			m.p = *present;
+			bgr_write(&ring->guest, &m, sizeof(m));
+			if (bgr_publish(&ring->guest)) {
+				hostCall(gHostCall, BERINGIA_CALL_GPU_KICK, ring->id, 0);
+			}
+			gDisplayStats.sent++;
+			sent = true;
+		}
+	}
+	if (gDisplayState < 0 && gDisplay) {
+		ring = gDisplay;
+		gDisplay = NULL;
+		ringClose(ring, "BeringiaDisplayPipe");
+	}
+	IOLockUnlock(gDisplayLock);
+	return sent;
+}
+
+/*
+ * The device ring a task has open (the first found), or BGR_DISPLAY_RING_NONE: which process's images a PRESENT
+ * names. The sentinel cannot be 0: ring ids are the host's slots and start at 0 (host/gpu.c:150), so 0 is a real
+ * ring. display.h carries BGR_DISPLAY_RING_NONE for this.
+ */
+UInt32
+beringiaGPURingOfTask(task_t task)
+{
+	UInt32 id = BGR_DISPLAY_RING_NONE;
+
+	if (!gLock || !task) {
+		return BGR_DISPLAY_RING_NONE;
+	}
+	IOLockLock(gLock);
+	for (unsigned i = 0; i < kMaxRings && id == BGR_DISPLAY_RING_NONE; i++) {
+		if (gSlots[i].used && gSlots[i].task == task) {
+			id = gSlots[i].id;
+		}
+	}
+	IOLockUnlock(gLock);
+	return id;
+}
+
+/* One line about the display ring for the pipe's periodic log; empty when it was never asked for */
+void
+beringiaGPUDisplayDescribe(char *buf, size_t size)
+{
+	buf[0] = 0;
+	if (!gDisplayLock || !gDisplayState) {
+		return;
+	}
+	IOLockLock(gDisplayLock);
+	snprintf(buf, size, "display ring %s: %llu sent, %llu not sent (full), %llu answers: %llu shown, %llu unknown "
+	    "surfaces, %llu dropped",
+	    gDisplayState > 0 ? "open" : "off", gDisplayStats.sent, gDisplayStats.full, gDisplayStats.answers,
+	    gDisplayStats.shown, gDisplayStats.unknown, gDisplayStats.dropped);
+	IOLockUnlock(gDisplayLock);
 }
