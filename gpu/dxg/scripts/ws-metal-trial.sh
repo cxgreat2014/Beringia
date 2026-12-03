@@ -143,14 +143,19 @@ stop_gpud() {
 trap stop_gpud EXIT
 
 # A live window onto the trial, so the screen can be watched while it runs (BERINGIA_TRIAL_VIEW=0 turns it off).
-# View-only: it never injects input into a trial. It waits for the framebuffer the boot publishes, then attaches.
+# View-only by default: it never injects input into a trial. A demo kept for use (BERINGIA_TRIAL_KEEP plus
+# BERINGIA_TRIAL_VIEW_INPUT) runs it with input instead. It waits for the framebuffer the boot publishes, then
+# attaches; with the link fixed it takes beringia-gpud's frames, else the framebuffer.
 viewer_pid=
 start_viewer() {
+	local vo=--view-only
+
 	[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] && return 0
+	[ -z "${BERINGIA_TRIAL_VIEW_INPUT:-}" ] || vo=
 	( for _ in $(seq 180); do [ -c /dev/beringia-fb ] && break; sleep 1; done
 	  [ -c /dev/beringia-fb ] || exit 0
 	  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-	      "$root/tools/viewer/beringia-viewer" --instance 0 --view-only ) &
+	      "$root/tools/viewer/beringia-viewer" --instance 0 $vo ) &
 	viewer_pid=$!
 }
 stop_viewer() {
@@ -175,7 +180,8 @@ for v in "$@"; do
 		fbattr) args+=" beringia_fbattr=1" ;;
 		fbmsg) args+=" beringia_fbmsg=1" ;;
 		present) present=1; args+=" beringia_present=1" ;;
-		*) die "variant $v: +${v##*+}? (+fbcache, +reconnect, +pipereg, +t4probe, +t4steal, +connects, +fbprobe, +noap, +probe, +fbassoc, +fbattr, +fbmsg, +present)" ;;
+		present2) present=1; args+=" beringia_present=2" ;;	# send first; copy into the framebuffer only when the send fails
+		*) die "variant $v: +${v##*+}? (+fbcache, +reconnect, +pipereg, +t4probe, +t4steal, +connects, +fbprobe, +noap, +probe, +fbassoc, +fbattr, +fbmsg, +present, +present2)" ;;
 		esac
 		v=${v%+*}
 	done
@@ -235,14 +241,20 @@ for v in "$@"; do
 	[ -z "$doarg" ] || exp+=( --do "$doarg" )
 	[ -z "${BERINGIA_TRIAL_KEEP:-}" ] || exp+=( --keep-running )
 	"${exp[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
-	stop_viewer
-	stop_gpud
+	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
+		# The run is kept on purpose: the daemon and the window belong to it (Metal commands from a kept
+		# guest must still be served; without beringia-gpud every present falls back to the CPU copy).
+		echo "trial: keeping beringia-gpud and the viewer with the run; stop with scripts/run/stop.sh"
+	else
+		stop_viewer
+		stop_gpud
+	fi
 	run_id=$(sed -n 's/^==> experiment \([0-9]\{8\}-[0-9]\{6\}\(-i[0-9]\)\{0,1\}\).*/\1/p' "$tmp/experiment.log" | head -1)
 	run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 	[ -n "$run_id" ] && [ -d "$run_dir" ] || { rm -rf "$tmp"; die "$label: experiment.sh made no run directory (exit $status)"; }
 	mkdir -p "$run_dir/trial"
 	cp "$tmp"/*.log "$tmp"/*.txt "$run_dir/trial/" 2> /dev/null || true
-	rm -rf "$tmp"
+	[ -n "${BERINGIA_TRIAL_KEEP:-}" ] || rm -rf "$tmp"	# kept: gpud still writes $tmp/gpud.log
 	"$root/tools/debug/run-files.sh" "$run_id" /var/tmp/org.beringia.top.log || true
 	cp "$run_dir/files/var_tmp_org.beringia.top.log" "$run_dir/trial/top.log" 2> /dev/null || true
 	grep -a 'AGXDISC' "$run_dir/trial/../trace.txt" | sed 's/\r$//' > "$run_dir/trial/agxdisc.txt" || true
@@ -284,6 +296,13 @@ for v in "$@"; do
 		ls "$run_dir/perf" 2> /dev/null | head -30 || true
 	} > "$run_dir/trial/summary.txt"
 	cat "$run_dir/trial/summary.txt"
+	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
+		# Stay in the job so the daemon supervisor (and thus the display ring) and the viewer live as long
+		# as the kept run does; runq keeps the slot until scripts/run/stop.sh ends the run, which unloads
+		# the module and ends this wait.
+		echo "trial: kept run; waiting for the module to go (scripts/run/stop.sh ends it)"
+		while [ -d /sys/module/beringia_xnu ]; do sleep 5; done
+	fi
 	# the drag measurement's frame rate, when drag-fps.sh and its input are there: keep its numbers with the run's
 	if [ -x "$root/gpu/dxg/scripts/drag-fps.sh" ] && [ -f "$run_dir/trial/drag.json" ]; then
 		mkdir -p "$run_dir/perf"

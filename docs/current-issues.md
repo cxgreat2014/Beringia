@@ -452,3 +452,42 @@ remote client shim 和 daemon；详见 `research/2026-12-03-display-gate.md` 的
   `scripts/lib/env.sh`，本机 `local.env` 指回 Windows 的 runs。
 - AP vCPU 线程的 10 秒启动超时：host 在模块加载时预创建并绑定，`CPU_START` 只唤醒；4 vCPU 实测唤醒
   6–22 µs，见 `architecture.md` §6。
+
+### 2026-12-04 晚：viewer-link 黑屏、粉块、present 模式与 keep run
+
+这一轮用源码 + 回环实验（假 daemon 喂已知图案）定位并修掉了四个用户可见问题：
+
+- **viewer-link 黑屏（根因）**：`tools/viewer/viewer.c` 只在 framebuffer 映射失败（`--read`）时才分配
+  `src.buf`；正常映射 `/dev/beringia-fb` 时它是 NULL。link 路径把 `src.buf` 传给
+  `bgr_link_client_frame()`，后者在 `!dst` 时直接返回 0，于是每一帧都被当成“没有新帧”丢掉，窗口保持
+  framebuffer 的最后一帧（启动时是黑的），只有 FPS 叠加层在刷新；gpud 侧 `link: 1 client, N published`
+  完全正常。修复：link 首次接管像素时按需分配 `src.buf`（viewer.c 的 grab() link 分支）。用假 daemon
+  发布纯绿 1920x1080 验证：修复前窗口黑、修复后整窗绿；独立客户端回环测试 `viewer_link` 库本身 PASS。
+- **ring 关闭后 viewer 冻结**：gpud 只在 display ring 打开时发布；ring 关闭（keep run 的 daemon supervisor
+  退出、或 pipes 回落到 framebuffer）后连接仍在，但帧计数不动。viewer 现在在 link 静默 0.5 s 后同时
+  比较 framebuffer，link 恢复发布时再切回（`src.link_last`，viewer.c grab()）。
+- **右下角粉块**：`BeringiaAccelerator.cpp` presentSurface 的 16×16 `0x00FF00FF` 诊断哨兵，每次把
+  帧拷进 framebuffer 就覆盖屏幕右下角。删除哨兵与每次 present 的 4096 字节采样探针（保留一次性 scanout
+  日志）。ring 关闭后由 kext 拷贝时不再出现粉块。
+- **present 模式与可用的 keep run**：新增 `present2` 变体（`beringia_present=2`：先发送，发送失败才拷贝），
+  实测 ring 打开时 `0 copied, N sent`，去掉了每帧 8.3 MB 的 CPU 拷贝。`ws-metal-trial.sh` 在
+  `BERINGIA_TRIAL_KEEP` 下保留 beringia-gpud 和 viewer，并留在 job 里等模块卸载（`BERINGIA_TRIAL_VIEW_INPUT`
+  给 viewer 输入）；此前 trial 脚本退出会带走 daemon supervisor，guest 侧出现
+  `gpu: the daemon closed the device; N rings dead`，display ring 关闭、所有 present 退回 CPU 拷贝，
+  这正是“keep 实例越用越卡”的原因。
+- **main ABI 补洞**：main 的 `xnu_m2v.h` 与 `lib.rs` 缺 `xm2v_texture_display_register`（plugin 和 gpud
+  都在用），从 main 重编会生成不同的 op 表。已按 gpu12 追加到原型列表末尾（gen.py 的编号是位置相关的），
+  Rust 侧补 no-op 桩；gpud 用同一头文件重建。
+- **gpud framebuffer 引导发布补 flush**：link 的 fb bootstrap 用 write-back 映射读 `/dev/beringia-fb`，
+  `host/fb.c` 要求映射读者自行 clflush；`display_fb_image()` 现在发布前 flush。
+
+仍未关闭（按影响排序，均有源码位置）：
+- gpud 每帧对同一 IOSurface 做两次读回并新建 ~8 MB memfd（`gpu/remote/gpud.c` 的 display 读回与 image
+  注册路径）；回环实测 4 MB≈4–5 ms，两次 1080p 读回约 16–20 ms/帧，构成 50–60 fps 上限，但不是当前
+  1–9 fps 的唯一原因（8 fps 时的 hosted CPU 接近饱和，见 perf-lag 审计）。
+- viewer-link 只传整帧、不带 PRESENT 的 damage 矩形，发布端和客户端各整帧拷贝一次。
+- `displayModeDidChange` 手工置 pipe active 字节（+0x298），没有建立基类的 framebuffer resource；
+  `isTransactionComplete` 用 VBL/帧定时器而不是真实显示完成事件。
+- `display_lookup_image` 的 seed 守卫（`p->seed && e->seed > p->seed`）对等值/回退的旧 image 仍偏宽松；
+  link 客户端表在 `pollfds()` 与 `polled()` 之间被 publish 压缩，文档的 fd/index 配对只在无 drop 时成立。
+- gpu12 树仍是粉块/黑屏修复前的版本（main 已修）；构建一律以 main 为准。

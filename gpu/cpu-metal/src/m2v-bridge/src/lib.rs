@@ -2665,3 +2665,21 @@ pub extern "C" fn xm2v_fence_new(dev: *mut Device) -> *mut Fence {
 pub extern "C" fn xm2v_fence_release(f: *mut Fence) {
     release(f);
 }
+
+/*
+ * Display registration (ADR 0008 stage 3, Cut 1; xnu_m2v.h). The local CPU bridge has no display ring and no daemon
+ * that could show an image: the switch in a process without XM2V_REMOTE (or on the CPU device) forwards here and gets
+ * "not served". beringia-gpud interposes its own definition (gpu/remote/gpud.c), so only the ring path registers.
+ */
+#[no_mangle]
+pub extern "C" fn xm2v_texture_display_register(
+    _tex: *const Texture,
+    _surface_id: u32,
+    _seed: u64,
+    _width: u32,
+    _height: u32,
+    _pixel_format: u32,
+    _bytes_per_row: u32,
+) -> bool {
+    false
+}

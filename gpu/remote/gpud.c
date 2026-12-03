@@ -764,6 +764,25 @@ static struct {
 	bool tried, ok;
 } fbsrc = { .fd = -1 };
 
+/*
+ * The framebuffer the pipe writes is a write-back mapping on this side (host/fb.c): a mapped reader must flush the
+ * lines it is about to read, as read() does, or the publish can copy a stale line. clflush/clflushopt are allowed in
+ * user space; only the mapped framebuffer needs it (the GPU image is this daemon's own memory).
+ */
+static void fb_flush_lines(const void *p, size_t len)
+{
+#if defined(__x86_64__)
+	const char *c = (const char *)((uintptr_t)p & ~(uintptr_t)63), *end = (const char *)p + len;
+
+	for (; c < end; c += 64)
+		__asm__ volatile("clflush %0" : "+m"(*(volatile char *)c));
+	__asm__ volatile("mfence" ::: "memory");
+#else
+	(void)p;
+	(void)len;
+#endif
+}
+
 static bool display_fb_image(const struct bgr_display_present *p, struct display_image *img)
 {
 	/* Instance N's device is /dev/beringia-fbN with no suffix for 0 (host/fb.c: BH_DEV_NAME("beringia-fb"),
@@ -809,6 +828,7 @@ static bool display_fb_image(const struct bgr_display_present *p, struct display
 	}
 	if (!fbsrc.ok || !(p->flags & BGR_DISPLAY_IN_FB))
 		return false;
+	fb_flush_lines(fbsrc.map, fbsrc.len);
 	img->pixels = fbsrc.map;
 	img->width = fbsrc.width;
 	img->height = fbsrc.height;

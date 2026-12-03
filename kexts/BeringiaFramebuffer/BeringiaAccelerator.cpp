@@ -443,16 +443,11 @@ BeringiaDisplayPipe::presentSurface(IOSurface *surface)
 		rowBytes = width * 4;
 	}
 	if (destination && source) {
-		/* T13 black-frame probe: a cheap content sample on both sides of the copy.  The scanout is
-		 * 1920x1080x4 = 8.3 MB; reading all of it back from write-combined memory every frame is not
-		 * free, so sample at most 4096 bytes spread over the mapped rows, on the first presents and
-		 * then every 60th.  srcNZ==0 with dstNZ==0 means the compositor's surface itself is black; a
-		 * nonzero source with a zero destination means the copy or the scanout target is wrong.
-		 * srcFF counts 0xFF bytes: a whole-screen 0xFF source means the surface map, not a frame.
-		 * The first present also logs the scanout memory's own PA/length, and every present paints a
-		 * 16x16 magenta block in the bottom-right corner: the screenshot shows whether this mapping
-		 * is the framebuffer /dev/beringia-fb exposes (the loader's grey would be gone, ours stays). */
-		static unsigned probeCount;
+		/* One-time scanout log: the memory's own PA/length against the mapping we copy into.  The
+		 * earlier black-frame sampling probe and its magenta corner sentinel are gone: the sentinel
+		 * corrupted the bottom-right 16x16 of every presented frame on screen once the display ring
+		 * closed and the pipe copied into the framebuffer, and the sampling read write-combined
+		 * memory on the submit thread. */
 		static bool loggedScanout;
 
 		if (!loggedScanout) {
@@ -467,41 +462,6 @@ BeringiaDisplayPipe::presentSurface(IOSurface *surface)
 			memcpy(destination + (size_t)y * stride, source + (size_t)y * pitch, rowBytes);
 		}
 		OSSynchronizeIO();
-		if (rows > 16 && width > 16 && stride) {
-			UInt32 x;
-
-			for (y = rows - 16; y < rows; y++) {
-				for (x = width - 16; x < width; x++) {
-					*(volatile UInt32 *)(destination + (size_t)y * stride + (size_t)x * 4) = 0x00FF00FF;
-				}
-			}
-		}
-		if (rowBytes && (probeCount < 3 || probeCount % 60 == 0)) {
-			IOByteCount span = (IOByteCount)rows * rowBytes;
-			UInt32 step = span / 4096 > 1 ? (UInt32)(span / 4096) : 1;
-			UInt32 srcNZ = 0, srcFF = 0, dstNZ = 0, n = 0;
-
-			for (IOByteCount i = 0; i < span && n < 4096; i += step, n++) {
-				UInt32 sy = (UInt32)(i / rowBytes);
-				UInt32 sx = (UInt32)(i % rowBytes);
-				UInt8 v = source[(size_t)sy * pitch + sx];
-
-				if (v != 0) {
-					srcNZ++;
-				}
-				if (v == 0xFF) {
-					srcFF++;
-				}
-				if (destination[(size_t)sy * stride + sx] != 0) {
-					dstNZ++;
-				}
-			}
-			IOLog("BeringiaDisplayPipe: present probe #%u sid=%u fmt=%#x %ux%u pitch=%u stride=%u "
-			    "mapLen=%llu rows=%u srcNZ=%u srcFF=%u dstNZ=%u/%u\n", probeCount,
-			    surface->getSurfaceID(), surface->getPixelFormat(), width, height, pitch, stride,
-			    (unsigned long long)surfaceMap->getLength(), rows, srcNZ, srcFF, dstNZ, n);
-		}
-		probeCount++;
 	}
 	surfaceMap->release();
 

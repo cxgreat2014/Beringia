@@ -381,6 +381,23 @@ void xm2v_shared_event_handle_release(Xm2vSharedEventHandle *h);
 Xm2vFence *xm2v_fence_new(Xm2vDevice *dev);
 void xm2v_fence_release(Xm2vFence *f);
 
+/*
+ * Display registration (ADR 0008 stage 3, Cut 1), appended after the existing calls so that their op numbers and the
+ * wire's named operations stay as they were. The plugin calls this for an IOSurface-backed texture after it has synced
+ * the remote texture with the IOSurface; it names the texture by the IOSurface's id, seed and plane-0 geometry
+ * (gpu/remote/display.h's PRESENT fields). Nothing is answered: the call is one more message on the ring, and the
+ * serving process turns it into the daemon's image registration. In a process without a display ring (the local CPU
+ * bridge, or the plain xm2v-server) it is a no-op that returns false. Returns true when the registration was made.
+ *
+ * The id and seed are the userspace accessors the plugin reads: IOSurface.bin _IOSurfaceGetID (0x7ff80ec6b088) returns
+ * the 32-bit global id, and _IOSurfaceGetSeed (0x7ff80ec6b4ed) reads shared-surface +0xc, the same word the kernel's
+ * IOSurface::getLockSeed (IOSurfaceKext 0x108b6) returns. The 96-byte PRESENT (display.h) carries the same four values
+ * from the kext; the daemon matches them by (ring, surface id).
+ */
+bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+                                   uint32_t width, uint32_t height, uint32_t pixel_format,
+                                   uint32_t bytes_per_row);
+
 #ifdef __cplusplus
 }
 #endif

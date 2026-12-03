@@ -6,9 +6,10 @@
  * Maps /dev/beringia-fb read-only (or reads it with pread(2) where it cannot be mapped), finds the 32x32 tiles that
  * changed since the frame before, copies only those into one of two wl_shm buffers and damages only them. The
  * compositor's frame callbacks pace the frames (60 Hz on WSLg); while nothing changes the framebuffer is looked at 60
- * times a second. The pointer (absolute position, buttons, the wheel) and the keys (evdev codes as HID usages, by key
- * position) go to /dev/beringia-input as the records of tools/input/inject.py. The Super/Windows key is Command, Alt is
- * Option.
+ * times a second. The frame rate is drawn on the screen every second at the top left, below the menu bar ("FPS N";
+ * WSLg offers no server-side decorations, so a title would not be seen). The pointer (absolute position, buttons, the
+ * wheel) and the keys (evdev codes as HID usages, by key position) go to /dev/beringia-input as the records of
+ * tools/input/inject.py. The Super/Windows key is Command, Alt is Option.
  *
  *   sudo -E tools/viewer/beringia-viewer [--view-only]
  *   tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only   (see fbgen.c)
@@ -43,6 +44,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell-client.h"
+#include "viewer_link.h"
 #if defined(__x86_64__)
 #include <cpuid.h>
 #endif
@@ -52,15 +54,20 @@
 #define TILE		32	/* pixels; tiles are compared, copied and damaged whole */
 #define NBUF		2
 #define POLL_HZ		60
+#define OV_SCALE	3	/* the frame rate drawn on the screen: 5x7 glyphs, tripled */
+#define OV_PAD		5
 
 static struct {
 	const char *fb, *title, *instance;
 	unsigned int w, h;	/* --size */
 	unsigned int bench, seconds;
-	bool view_only, no_flush, read, trace_input, instance_given;
+	bool view_only, no_flush, read, trace_input, instance_given, no_link;
+	const char *link;	/* --link PATH: the daemon's socket; NULL: the per-instance default */
 } opt;
 
 static char fb_path[64], input_path[64], geometry[96], title[32];
+static char instance_sfx[8];	/* "" for instance 0, "1" for instance 1 (docs/adr/0009) */
+static int instance_num;
 
 static double now(void)
 {
@@ -92,7 +99,13 @@ static struct {
 	size_t len;		/* stride * h */
 	unsigned int w, h, stride, pitch;	/* pitch: w * 4, the rows of prev and of the buffers */
 	bool flush;
+	struct bgr_link_client *link;	/* the daemon's handoff, when one is connected */
+	bool link_pixels;		/* frames come from the link, not from the framebuffer */
+	double link_next_try;		/* when to try connecting again (now()) */
+	double link_last;		/* when the link last handed over a frame (now()) */
 } src;
+
+static void link_connect(void);	/* open_source() connects before the link code below is defined */
 
 /*
  * The tiles. prev is the newest frame seen; the window shows it once the buffer being committed has caught up with it:
@@ -194,6 +207,8 @@ static void open_source(void)
 			die("out of memory");
 	}
 	src.flush = src.map && !opt.no_flush;
+	if (!opt.no_link)
+		link_connect();		/* the daemon's frames may replace the framebuffer's at any look */
 #if defined(__x86_64__)
 	{
 		unsigned int a, b, c, d;
@@ -298,11 +313,134 @@ static unsigned int compare(const uint8_t *cur)
 	return n;
 }
 
-/* One look at the framebuffer: the number of tiles that changed, or -1 when it went away. */
+/* ---- the viewer link: frames from beringia-gpud instead of /dev/beringia-fb ---- */
+
+/*
+ * The daemon runs as the tree's owner (boot.sh gives it /dev/beringia-gpu, 0600); the viewer may run as
+ * root. The socket is per owner and instance, so take the owner from that device.
+ */
+static uid_t link_owner(void)
+{
+	char dev[64];
+	struct stat st;
+
+	snprintf(dev, sizeof(dev), "/dev/beringia-gpu%s", instance_sfx);
+	if (stat(dev, &st) == 0)
+		return st.st_uid;
+	return geteuid();
+}
+
+/* Connect (or reconnect) to the daemon's socket. Non-blocking in effect: SETUP may come later. */
+static void link_connect(void)
+{
+	char path[108], err[160];
+	uid_t owner = link_owner();
+	struct stat st;
+
+	if (opt.link) {
+		snprintf(path, sizeof(path), "%s", opt.link);
+	} else if (bgr_link_socket_path(path, sizeof(path), instance_num, owner, 0) < 0) {
+		return;		/* no daemon has made its directory yet */
+	} else if (stat(path, &st) < 0 && errno == ENOENT) {
+		return;		/* the daemon has not bound it yet */
+	}
+	src.link = bgr_link_client_connect(path, 100, err, sizeof(err));
+	if (src.link)
+		fprintf(stderr, "beringia-viewer: viewer link: connected to %s\n", path);
+}
+
+/*
+ * Services the link every look: connects or reconnects at most once a second, reads SETUP/BYE, and
+ * switches the pixels to the link once its geometry matches the window's. The framebuffer stays the
+ * fallback: when the link is gone the next grab() reads it again, exactly as before.
+ */
+static void link_watch(void)
+{
+	int r;
+
+	if (!src.link) {
+		if (now() < src.link_next_try)
+			return;
+		src.link_next_try = now() + 1.0;
+		link_connect();
+		if (!src.link)
+			return;
+	}
+	r = bgr_link_client_service(src.link);
+	if (r < 0) {
+		bgr_link_client_close(src.link);
+		src.link = NULL;
+		src.link_pixels = false;
+		src.link_next_try = now() + 1.0;
+		return;
+	}
+	if (r > 0 && !src.link_pixels && bgr_link_client_attached(src.link)) {
+		uint32_t w, h, stride, fmt;
+
+		bgr_link_client_geometry(src.link, &w, &h, &stride, &fmt);
+		if (w != src.w || h != src.h || stride != src.stride || fmt != BGR_LINK_FMT_XRGB8888) {
+			fprintf(stderr, "beringia-viewer: viewer link: %ux%u/%u is not the window's %ux%u/%u; "
+				"staying on the framebuffer\n", w, h, stride, src.w, src.h, src.stride);
+			bgr_link_client_close(src.link);
+			src.link = NULL;
+			src.link_next_try = now() + 5.0;
+			return;
+		}
+		src.link_pixels = true;
+		fprintf(stderr, "beringia-viewer: viewer link: frames from beringia-gpud (%ux%u)\n", w, h);
+	}
+}
+
+/* One look at the framebuffer (or the link): the number of tiles that changed, or -1 when it went away. */
 static int grab(void)
 {
 	int n;
 
+	if (!opt.no_link)
+		link_watch();
+	if (src.link_pixels) {
+		int r;
+
+		if (!bgr_link_client_alive(src.link)) {
+			bgr_link_client_close(src.link);
+			src.link = NULL;
+			src.link_pixels = false;
+			src.link_next_try = now() + 1.0;
+		} else {
+			/* The link hands its frames over through src.buf, but the framebuffer path allocates it only
+			 * when the framebuffer could not be mapped (src.map == NULL): with a mapped framebuffer
+			 * src.buf is NULL, and every link frame was silently "no newer frame" (the window kept the
+			 * last framebuffer look). Allocate it when the link takes the pixels. */
+			if (!src.buf) {
+				src.buf = malloc(src.len);
+				if (!src.buf)
+					die("out of memory");
+			}
+			r = bgr_link_client_frame(src.link, src.buf, src.len, NULL);
+			if (r < 0) {
+				fprintf(stderr, "beringia-viewer: viewer link: unusable frame pool; the framebuffer\n");
+				bgr_link_client_close(src.link);
+				src.link = NULL;
+				src.link_pixels = false;
+				src.link_next_try = now() + 5.0;
+				return 0;
+			}
+			if (r > 0) {
+				src.link_last = now();
+				return compare(src.buf);
+			}
+			/* The daemon publishes only while the display ring is open. When the pipe falls back to
+			 * copying the framebuffer (the ring closed, a mode change), the link goes quiet while the
+			 * connection stays alive: keep the window live from the framebuffer, and let a later link
+			 * frame take over again. */
+			if (src.map && now() >= src.link_last + 0.5) {
+				if (src.flush)
+					flush_lines(src.map, src.len);
+				return compare(src.map);
+			}
+			return 0;
+		}
+	}
 	if (!src.map) {
 		if (read_frame())
 			return -1;
@@ -329,6 +467,20 @@ static bool alive(void)
 {
 	uint8_t byte;
 
+	/* A hidden window gets no frame callbacks, so grab() may not run: service the link here too, so a
+	 * BYE or the daemon's exit ends the viewer as the framebuffer's disappearance would. */
+	if (src.link) {
+		int r = bgr_link_client_service(src.link);
+
+		if (r < 0 || !bgr_link_client_alive(src.link)) {
+			bgr_link_client_close(src.link);
+			src.link = NULL;
+			src.link_pixels = false;
+			src.link_next_try = now() + 1.0;
+		} else if (bgr_link_client_attached(src.link)) {
+			return true;
+		}
+	}
 	if (!src.map)
 		return pread(src.fd, &byte, 1, 0) == 1;
 	if (sigsetjmp(bus_jmp, 1)) {
@@ -503,6 +655,80 @@ static struct {
 	unsigned int rates[64], nrates;	/* frames in each second of --seconds */
 } win = { .last = NBUF - 1 };
 
+/* The frame rate, drawn on the screen at the bottom left: WSLg offers no server-side decorations, so the title WSLg
+ * never shows is not enough to see it. A 5x7 font, tripled; the box is redrawn on the buffer being committed. */
+static const char ov_chars[] = "0123456789.FPS-% ";
+static const uint8_t ov_font[][7] = {
+	{ 0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e },	/* 0 */
+	{ 0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e },	/* 1 */
+	{ 0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f },	/* 2 */
+	{ 0x1f, 0x01, 0x01, 0x0f, 0x01, 0x01, 0x1f },	/* 3 */
+	{ 0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02 },	/* 4 */
+	{ 0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e },	/* 5 */
+	{ 0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e },	/* 6 */
+	{ 0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },	/* 7 */
+	{ 0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e },	/* 8 */
+	{ 0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c },	/* 9 */
+	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x0c },	/* . */
+	{ 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10 },	/* F */
+	{ 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10 },	/* P */
+	{ 0x1f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1f },	/* S */
+	{ 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00 },	/* - */
+	{ 0x19, 0x1a, 0x04, 0x04, 0x08, 0x0b, 0x13 },	/* % */
+	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },	/* space */
+};
+static double ov_fps = -1.0;	/* the frame rate of the last whole second; < 0: not yet */
+static bool ov_dirty = true;	/* the rate changed: commit even if the screen did not */
+static int ov_x, ov_y, ov_w, ov_h;	/* the box on the surface, 0x0 when not drawn */
+
+static void ov_box(uint8_t *px, int x, int y, int w, int h, uint32_t colour)
+{
+	int i, j;
+
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (x + w > (int)src.w) w = (int)src.w - x;
+	if (y + h > (int)src.h) h = (int)src.h - y;
+	for (j = 0; j < h; j++) {
+		uint32_t *row = (uint32_t *)(px + (size_t)(y + j) * src.pitch) + x;
+
+		for (i = 0; i < w; i++)
+			row[i] = colour;
+	}
+}
+
+/* Draws "fps N" below the menu bar at the top left of the buffer being committed. The bottom edge is where the Dock
+ * is and where a window on a scaled display loses its last rows, so the rate goes where it is always seen. The box is
+ * sized for the longest text ("FPS 000"): a shorter text then cannot leave an earlier, longer one visible beside it,
+ * because the box repaints the whole area it may ever use. */
+static void draw_overlay(int b)
+{
+	char text[24];
+	int len = ov_fps < 0 ? snprintf(text, sizeof(text), "FPS --") : snprintf(text, sizeof(text), "FPS %.0f", ov_fps);
+	int cw = 6 * OV_SCALE, ch = 7 * OV_SCALE, i, r, c, k, x, y;
+	uint8_t *px = fr.pixels[b];
+
+	ov_w = OV_PAD * 2 + 7 * cw - OV_SCALE;	/* "FPS 000" */
+	ov_h = OV_PAD * 2 + ch;
+	ov_x = 8;
+	ov_y = 34;	/* the menu bar is about 24-28 px */
+	ov_box(px, ov_x, ov_y, ov_w, ov_h, 0x00202020);
+	for (i = 0; i < len; i++) {
+		const char *p = strchr(ov_chars, text[i]);
+		const uint8_t *g = p ? ov_font[p - ov_chars] : ov_font[16];
+
+		for (r = 0; r < 7; r++)
+			for (c = 0; c < 5; c++) {
+				if (!(g[r] & (0x10 >> c)))
+					continue;
+				x = ov_x + OV_PAD + i * cw + c * OV_SCALE;
+				y = ov_y + OV_PAD + r * OV_SCALE;
+				for (k = 0; k < OV_SCALE; k++)
+					ov_box(px, x, y + k, OV_SCALE, 1, 0x00ffffff);
+			}
+	}
+}
+
 static volatile sig_atomic_t stop;
 
 static void on_signal(int sig)
@@ -548,6 +774,7 @@ static void present(void)
 	t = now();
 	fill(b);
 	win.fill_s += now() - t;
+	draw_overlay(b);
 	wl_surface_attach(win.surface, win.buffer[b], 0, 0);
 	for (ty = 0; ty < fr.rows; ty++)
 		for (tx = 0; tx < fr.cols;) {
@@ -559,6 +786,9 @@ static void present(void)
 				fr.damage[ty * fr.cols + tx] = 0;
 			wl_surface_damage_buffer(win.surface, t0 * TILE, ty * TILE, (tx - t0) * TILE, TILE);
 		}
+	if (ov_w > 0)
+		wl_surface_damage_buffer(win.surface, ov_x, ov_y, ov_w, ov_h);
+	ov_dirty = false;
 	cb = wl_surface_frame(win.surface);
 	wl_callback_add_listener(cb, &frame_listener, NULL);
 	wl_surface_commit(win.surface);
@@ -582,7 +812,7 @@ static void next_frame(void)
 	win.grab_s += now() - t;
 	win.grabs++;
 	win.tiles += n;
-	if (n || count(fr.damage))
+	if (n || count(fr.damage) || ov_dirty)
 		present();
 }
 
@@ -897,6 +1127,8 @@ static void every_second(double t)
 {
 	double fps = win.interval_frames / (t - win.interval_start);
 
+	ov_fps = fps;
+	ov_dirty = true;
 	set_title(fps);
 	if (opt.seconds && win.nrates < sizeof(win.rates) / sizeof(win.rates[0]))
 		win.rates[win.nrates++] = fps + 0.5;
@@ -913,11 +1145,11 @@ static void every_second(double t)
 static int run(void)
 {
 	struct itimerspec its = { .it_interval = { 0, 1000000000 / POLL_HZ }, .it_value = { 0, 1000000000 / POLL_HZ } };
-	struct pollfd fds[2];
+	struct pollfd fds[3];
 	struct wl_registry *reg;
 	const char *dev = getenv("BERINGIA_INPUT_DEV");
 	double t;
-	int timer;
+	int timer, nfds;
 
 	/* $BERINGIA_INPUT_DEV names another device, as for inject.py, unless --instance chose one */
 	if (!dev || !*dev || opt.instance_given)
@@ -955,6 +1187,7 @@ static int run(void)
 		die("timerfd: %s", strerror(errno));
 	fds[0] = (struct pollfd){ .fd = wl_display_get_fd(win.display), .events = POLLIN };
 	fds[1] = (struct pollfd){ .fd = timer, .events = POLLIN };
+	fds[2] = (struct pollfd){ .fd = -1, .events = POLLIN };
 	win.running = true;
 	win.started = win.interval_start = now();
 	next_frame();
@@ -967,7 +1200,15 @@ static int run(void)
 			wl_display_cancel_read(win.display);
 			break;
 		}
-		if (poll(fds, 2, -1) < 0) {
+		if (src.link && bgr_link_client_fd(src.link) >= 0) {
+			fds[2].fd = bgr_link_client_fd(src.link);
+			fds[2].events = POLLIN;
+			fds[2].revents = 0;
+		} else {
+			fds[2].fd = -1;		/* no link (or between reconnects): the timer still looks */
+		}
+		nfds = fds[2].fd >= 0 ? 3 : 2;
+		if (poll(fds, nfds, -1) < 0) {
 			wl_display_cancel_read(win.display);
 			if (errno == EINTR)
 				continue;
@@ -994,6 +1235,8 @@ static int run(void)
 			if (t - win.interval_start >= 1)
 				every_second(t);
 		}
+		if (nfds > 2 && (fds[2].revents & (POLLIN | POLLHUP | POLLERR)))
+			look = true;	/* a frame or a BYE waits: look at the link now */
 		if (look && win.running && !win.waiting && !win.pending)
 			next_frame();
 	}
@@ -1072,7 +1315,7 @@ static int bench(unsigned int n)
 static void usage(void)
 {
 	fprintf(stderr, "usage: beringia-viewer [--instance N] [--fb PATH] [--size WxH] [--view-only] [--title TEXT] "
-			"[--seconds N] [--no-flush] [--read] [--trace-input] [--bench N]\n");
+			"[--seconds N] [--no-flush] [--read] [--trace-input] [--link PATH] [--no-link] [--bench N]\n");
 	exit(2);
 }
 
@@ -1089,6 +1332,8 @@ int main(int argc, char **argv)
 		{ "no-flush", no_argument, NULL, 'n' },
 		{ "read", no_argument, NULL, 'r' },
 		{ "trace-input", no_argument, NULL, 'T' },
+		{ "link", required_argument, NULL, 'L' },
+		{ "no-link", no_argument, NULL, 'N' },
 		{ "help", no_argument, NULL, 'h' },
 		{ 0 }
 	};
@@ -1133,6 +1378,12 @@ int main(int argc, char **argv)
 		case 'T':
 			opt.trace_input = true;
 			break;
+		case 'L':
+			opt.link = optarg;
+			break;
+		case 'N':
+			opt.no_link = true;
+			break;
 		default:
 			usage();
 		}
@@ -1143,6 +1394,8 @@ int main(int argc, char **argv)
 	sfx = opt.instance && *opt.instance && strcmp(opt.instance, "0") ? opt.instance : "";
 	if (strspn(sfx, "0123456789") != strlen(sfx) || strlen(sfx) > 3)
 		die("not an instance number: %s", sfx);
+	instance_num = *sfx ? (int)strtol(sfx, NULL, 10) : 0;
+	snprintf(instance_sfx, sizeof(instance_sfx), "%s", sfx);
 	snprintf(fb_path, sizeof(fb_path), DEFAULT_FB "%s", sfx);
 	snprintf(input_path, sizeof(input_path), DEFAULT_INPUT "%s", sfx);
 	snprintf(title, sizeof(title), "Beringia%s%s", *sfx ? " " : "", sfx);
