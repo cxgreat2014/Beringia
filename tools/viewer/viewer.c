@@ -102,7 +102,6 @@ static struct {
 	struct bgr_link_client *link;	/* the daemon's handoff, when one is connected */
 	bool link_pixels;		/* frames come from the link, not from the framebuffer */
 	double link_next_try;		/* when to try connecting again (now()) */
-	double link_last;		/* when the link last handed over a frame (now()) */
 } src;
 
 static void link_connect(void);	/* open_source() connects before the link code below is defined */
@@ -425,19 +424,13 @@ static int grab(void)
 				src.link_next_try = now() + 5.0;
 				return 0;
 			}
-			if (r > 0) {
-				src.link_last = now();
+			if (r > 0)
 				return compare(src.buf);
-			}
-			/* The daemon publishes only while the display ring is open. When the pipe falls back to
-			 * copying the framebuffer (the ring closed, a mode change), the link goes quiet while the
-			 * connection stays alive: keep the window live from the framebuffer, and let a later link
-			 * frame take over again. */
-			if (src.map && now() >= src.link_last + 0.5) {
-				if (src.flush)
-					flush_lines(src.map, src.len);
-				return compare(src.map);
-			}
+			/* No newer frame. Do NOT fall back to the framebuffer here: with beringia_present=2 the
+			 * pipe stops copying into it as soon as the display ring opens, so it holds the boot
+			 * screen. A short link pause on an idle desktop would paint that stale frame and the next
+			 * link frame would paint the desktop again (flicker). The framebuffer is used only when
+			 * the link is not attached or the connection is gone. */
 			return 0;
 		}
 	}
