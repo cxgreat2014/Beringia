@@ -487,3 +487,23 @@ run `20261204-051535`（SHOTS=120,240）**无效**：早期启动挂住，`rings
   `gpu/remote/scripts/build.sh`（重新生成 server op 表）再链接打过 BGR10A2 补丁的 bridge。
 - 验收：gpud 不再报 `message 148 is not a call`；`texture_display_register` / `get_bytes` 成功；显示环
   `shown` 才能从 0 变正。
+
+
+### 结果（2026-12-04 07:00）：读回、SHOWN 与桌面
+
+- 三端同源重建完成（dist m2v → CPU bundle → remote client shim → 同一 checkout 的 daemon，daemon 再链接打过
+  BGR10A2 补丁的 bridge）。验证 run：`message 148 is not a call` 归零；`texture_display_register` /
+  `get_bytes` 不再失败；`syncToIOSurface` 不再报错。
+- seed 的语义按源码确定：`IOSurface::lockSurface`（0x9014）在写锁（flags bit0=0）时把
+  `*(surface+0x178+0xc)` 加一，读锁不改；`unlockSurface`（0x9550）只把 +0x10（unlock seed）加一。插件原先
+  注册加锁前的 seed，而 PRESENT 读取加锁后的值（present == image + 1），`display_lookup_image` 把它当成
+  “CPU 之后又画过”。修复：插件在解锁后注册 `IOSurfaceGetSeed`；daemon 只在 `image.seed > present.seed`
+  （present 更旧）时拒绝。验证：30/30、123/123 PRESENT 全部 SHOWN。
+- 内容到达 framebuffer：`fb-20s` 是登录 UI（0xBF 底 + 文字）；`fb-90s/120s` 是桌面（3,7xx / 4,5xx 色，
+  壁纸 `0x0a3d5c`/`0x2d2d32`）。35–60 s 的黑帧是 installer/login 转场（本机图形会话约 85–90 s 起来），
+  不是管线故障；同一时刻 presents 持续、图像像素来自合成器。
+- 仍开放：WindowServer 启动早期仍出现 `AddMainOfflineBreadcrumb`。online 字节在第一次
+  `IOFBCreateSharedCursor` 的 pass 0 一次算出（0x7ff804fcb333：`connect+0x1de` 写 0x101 哨兵，随后
+  `IOFBUpdateConnectState` 0x7ff804fc4e94 由 `IODisplayForFramebuffer` 决定 `connect+0x9c` bit0）。镜像补丁
+  （`core-display-online-patch.py`）会让客机在签名校验后 panic（dyld cache `tainted:1`），不能作为验证或修复
+  手段；合法的 online 生产者仍待实现。

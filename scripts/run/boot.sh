@@ -132,7 +132,7 @@ fb_param=
 # The per-run directory on the Windows side: never reused, so one run's evidence is not overwritten by the next.
 run_dir=
 if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
-	run_dir=$BERINGIA_WIN_DIR/runs/$run_id
+	run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 	mkdir -p "$run_dir" "$BERINGIA_WIN_DIR/run"
 	: "${BERINGIA_TRACE:=$run_dir/trace.txt}"
 	rev() { git -c safe.directory='*' -C "$1" describe --always --dirty 2>/dev/null || echo unknown; }
@@ -285,7 +285,9 @@ for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 done
 [ -z "$run_dir" ] || echo "vmbus_moved=${moves# }" >> "$run_dir/meta.txt"
 
-insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
+# linux_cpu=/ncpus=: the same placement the loader gets below, so beringia_host can create every AP thread at load
+# instead of inside the guest's CPU_START (whose 10 s poll a busy host can miss: host/cpu.c, bh_cpu_prepare).
+insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" linux_cpu="$first" ncpus="$count" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
 # The devices of the console channel (host/chan.c), the remote Metal rings (host/gpu.c) and BeringiaFS's server end

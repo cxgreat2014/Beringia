@@ -33,6 +33,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "xnu_m2v.h"
@@ -381,6 +382,10 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 - (instancetype)initWithHandle:(Xm2vTexture *)h device:(id)dev descriptor:(MTLTextureDescriptor *)desc;
 - (void)syncFromIOSurfaceIfNeeded;
 - (void)syncToIOSurface;
+/* ADR 0008 stage 3, Cut 1: after a sync, name this texture's IOSurface to the daemon (xnu_m2v.h). The seed is the
+ * one the kext's PRESENT will carry (the pre-write lock seed for a sync-to), not the seed this process's own write
+ * leaves behind. */
+- (void)registerDisplayImage:(uint32_t)seed;
 @end
 
 @implementation XcmTexture
@@ -532,19 +537,29 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                 }
             }
             IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
-            _iosurfaceSeed = seed;
+            /* After the unlock: the kext reads getLockSeed() at PRESENT time, and locking bumps the seed
+             * (field: present == registered + 1), which display_lookup_image reads as a stale image. */
+            _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
             _iosurfaceSyncedIn = YES;
+            [self registerDisplayImage:_iosurfaceSeed];   // the remote texture now holds the IOSurface's current bytes
         }
     }
 }
 - (void)syncToIOSurface {
+    uint32_t seed_before;
+
     @synchronized(self) {
         if (!_iosurface || !_handle) return;
+        /* The kext reads this seed when the transaction goes to the display pipe; capture it before IOSurfaceLock
+         * changes it, so the registration names the same frame the PRESENT will (a nonzero PRESENT.seed is compared,
+         * display_lookup_image). */
+        seed_before = IOSurfaceGetSeed(_iosurface);
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
+            bool ok = false;
             if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
-                bool ok = xm2v_texture_get_bytes(_handle, base, bpr, 0, 0, 0, 0, _width, _height, 1, 0, 0);
+                ok = xm2v_texture_get_bytes(_handle, base, bpr, 0, 0, 0, 0, _width, _height, 1, 0, 0);
                 if (!ok) {
                     static int sSyncFailLogs = 0;
                     if (sSyncFailLogs < 10) {
@@ -565,12 +580,58 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                             (unsigned long)_width, (unsigned long)_height, bpr, ok, nz, bpr * _height,
                             ok ? "ok" : xm2v_last_error());
                 }
+            } else {
+                /* The branch above produced the empty "%{public}s" in the field: layout refused the
+                 * surface before the bridge was called, so last_error says nothing. Log what it saw. */
+                static int sLayoutFailLogs = 0;
+                if (sLayoutFailLogs < 5) {
+                    sLayoutFailLogs++;
+                    os_log_error(OS_LOG_DEFAULT,
+                                 "XnuCpuMetal: syncToIOSurface plane layout failed (sid=0x%x plane=%lu planeCount=%zu "
+                                 "rootBase=%p alloc=%zu bpr=%zu %lux%lu fmt=%lu surfFmt=0x%x)",
+                                 IOSurfaceGetID(_iosurface), (unsigned long)_iosurfacePlane,
+                                 IOSurfaceGetPlaneCount(_iosurface), IOSurfaceGetBaseAddress(_iosurface),
+                                 IOSurfaceGetAllocSize(_iosurface), IOSurfaceGetBytesPerRow(_iosurface),
+                                 (unsigned long)_width, (unsigned long)_height, (unsigned long)_pixelFormat,
+                                 IOSurfaceGetPixelFormat(_iosurface));
+                }
             }
             IOSurfaceUnlock(_iosurface, 0, nullptr);
             _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
             _iosurfaceSyncedIn = YES;
+            /* seed_before is the value the lock started from; the PRESENT carries getLockSeed() after the
+             * lock, i.e. _iosurfaceSeed. Registering seed_before made every PRESENT an UNKNOWN. */
+            if (ok) [self registerDisplayImage:_iosurfaceSeed];   // the daemon's copy is the frame PRESENT names
         }
     }
+}
+/*
+ * ADR 0008 stage 3, Cut 1. The plugin cannot hand a Linux daemon an IOSurface or a dzn OPAQUE_FD: the IOSurface is in
+ * this (macOS) process and OPAQUE_FD is not mappable by the daemon (gpu/remote/gpud.c, display_image_put). So the
+ * plugin only names the texture; the serving process on the Linux side (same ring) reads the texture it already holds
+ * into a memfd and registers that regular file with the supervisor through the ring's image channel
+ * (bgr_gpud_image_register). This call is the generated-op path of xnu_m2v.h/gen.py: a message with the texture's id
+ * and six scalars, no answer (the daemon is never rung by a display ring: display.h).
+ *
+ * IOSurface 'BGRA' plane 0 only: the viewer's pool is XRGB8888, the same bytes (viewer_link.h:105), and any other
+ * format would need a conversion display_lookup_image does not do. The width/height must be the surface's own: a
+ * texture view over the same IOSurface would otherwise register geometry the kext's PRESENT does not carry.
+ * IOSurfaceGetID: IOSurface.bin 0x7ff80ec6b088; IOSurfaceGetSeed: IOSurface.bin 0x7ff80ec6b4ed (shared +0xc, the word
+ * IOSurfaceKext's IOSurface::getLockSeed 0x108b6 reads). The kext sends PRESENT.seed as 0 until it reads the same word
+ * (returned patch text, not edited here).
+ */
+- (void)registerDisplayImage:(uint32_t)seed {
+    uint32_t sid, pf, w, h;
+    size_t bpr;
+
+    if (!_iosurface || !_handle || _iosurfacePlane != 0) return;
+    sid = IOSurfaceGetID(_iosurface);
+    pf = IOSurfaceGetPixelFormat(_iosurface);
+    w = (uint32_t)IOSurfaceGetWidth(_iosurface);
+    h = (uint32_t)IOSurfaceGetHeight(_iosurface);
+    bpr = IOSurfaceGetBytesPerRow(_iosurface);
+    if (!sid || pf != 0x42475241u || !w || !h || !bpr || w != _width || h != _height) return;
+    (void)xm2v_texture_display_register(_handle, sid, seed, w, h, pf, (uint32_t)bpr);
 }
 - (id<MTLDevice>)device { return _device; }
 - (MTLTextureType)textureType { return _textureType; }
@@ -730,6 +791,13 @@ static void xcmFillTextureDesc(MTLTextureDescriptor *desc, Xm2vTextureDesc &td) 
     }
     return (id<MTLTexture>)tex;
 }
+/* MetalTiledBacking::PrepareForUse asks not the device but the MTLBuffer it made with
+ * newBufferWithBytesNoCopy:length:options:deallocator: for a tiled texture view of the buffer's bytes (the
+ * send at SkyLight 0x7ff808ebf635, selector 0x7ff840af3270).  dzn textures have no tiling, so the linear
+ * buffer-backed texture above is the same view: the same offset, row bytes and descriptor. */
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)desc offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bytesPerRow {
+    return [self newTextureWithDescriptor:desc offset:offset bytesPerRow:bytesPerRow];
+}
 - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)desc offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage {
     if (!_handle || !desc) return nil;
     [self syncFromFallbackHostMemory];
@@ -823,6 +891,14 @@ static void xcmFillTextureDesc(MTLTextureDescriptor *desc, Xm2vTextureDesc &td) 
     Xm2vLibrary *_handle;
     id _device;
     NSData *_metallibData;
+    // A library never changes, so what it has is asked for once: on the remote device each name is a round trip to
+    // beringia-gpud (CoreImage asked iconservicesagent's libraries for their names about 1,600 times in 10 s), and a
+    // name that is not there stays not there (CoreImage looked up _lanczosDownH/V and _asgDownH/V again and again).
+    NSArray<NSString *> *_functionNamesCache;
+    NSArray<NSString *> *_externFunctionNamesCache;
+    NSMutableSet<NSString *> *_missingFunctions;    // neither lookup found it (asked without constants)
+    std::string _dataKey;                           // the metallib's length and hash: libraries made from the same
+    bool _dataKeyDone;                              // bytes share what is missing (gXcmMissingByData)
 }
 - (instancetype)initWithHandle:(Xm2vLibrary *)h device:(id)dev data:(NSData *)data;
 @end
@@ -939,6 +1015,9 @@ static XcmFunction *xcmLookupCIKernelFunction(XcmLibrary *lib, NSString *name) {
 - (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
 - (NSString *)installName { return nil; }
 - (NSArray<NSString *> *)functionNames {
+    @synchronized(self) {
+        if (_functionNamesCache) return _functionNamesCache;
+    }
     NSMutableArray<NSString *> *arr = [NSMutableArray array];
     if (!_handle) return arr;
     size_t count = xm2v_library_function_count(_handle);
@@ -947,9 +1026,15 @@ static XcmFunction *xcmLookupCIKernelFunction(XcmLibrary *lib, NSString *name) {
         size_t len = xm2v_library_function_name_at(_handle, i, buf, sizeof(buf));
         if (len > 0) [arr addObject:[NSString stringWithUTF8String:buf]];
     }
-    return arr;
+    @synchronized(self) {
+        if (!_functionNamesCache) _functionNamesCache = [arr copy];
+        return _functionNamesCache;
+    }
 }
 - (NSArray<NSString *> *)externFunctionNames {
+    @synchronized(self) {
+        if (_externFunctionNamesCache) return _externFunctionNamesCache;
+    }
     NSMutableArray<NSString *> *arr = [NSMutableArray array];
     if (_handle) {
         size_t count = xm2v_library_extern_function_count(_handle);
@@ -965,16 +1050,73 @@ static XcmFunction *xcmLookupCIKernelFunction(XcmLibrary *lib, NSString *name) {
             return true;
         });
     }
-    return arr;
+    if (!_handle) return arr;   // as before: nothing to remember without a library
+    @synchronized(self) {
+        if (!_externFunctionNamesCache) _externFunctionNamesCache = [arr copy];
+        return _externFunctionNamesCache;
+    }
+}
+// A name neither lookup found before (only lookups without constants are remembered: with them a failure may be the
+// specialization's). CoreImage makes a new library from the same metallib for each try (T13: _asgDownH/V failed 42
+// times each in a boot with a cache per library object), so what is missing is kept per metallib too, keyed by its
+// length and an FNV-1a hash of its bytes.
+static std::mutex gXcmMissingLock;
+static std::unordered_map<std::string, std::unordered_set<std::string>> gXcmMissingByData;
+
+- (const std::string &)xcmDataKey {
+    @synchronized(self) {
+        if (!_dataKeyDone) {
+            _dataKeyDone = true;
+            if (_metallibData.length) {
+                const uint8_t *b = (const uint8_t *)_metallibData.bytes;
+                uint64_t h = 1469598103934665603ULL;
+                for (NSUInteger i = 0; i < _metallibData.length; i++) {
+                    h ^= b[i];
+                    h *= 1099511628211ULL;
+                }
+                char key[48];
+                snprintf(key, sizeof(key), "%lu:%016llx", (unsigned long)_metallibData.length, (unsigned long long)h);
+                _dataKey = key;
+            }
+        }
+        return _dataKey;
+    }
+}
+- (BOOL)xcmKnownMissing:(NSString *)name {
+    @synchronized(self) {
+        if ([_missingFunctions containsObject:name]) return YES;
+    }
+    const std::string &key = [self xcmDataKey];
+    if (key.empty() || !name.UTF8String) return NO;
+    std::lock_guard<std::mutex> guard(gXcmMissingLock);
+    auto it = gXcmMissingByData.find(key);
+    return it != gXcmMissingByData.end() && it->second.count(name.UTF8String) ? YES : NO;
+}
+- (void)xcmRememberMissing:(NSString *)name {
+    @synchronized(self) {
+        if (!_missingFunctions) _missingFunctions = [NSMutableSet set];
+        if (_missingFunctions.count < 4096) [_missingFunctions addObject:[name copy]];
+    }
+    const std::string &key = [self xcmDataKey];
+    if (key.empty() || !name.UTF8String) return;
+    std::lock_guard<std::mutex> guard(gXcmMissingLock);
+    if (gXcmMissingByData.size() < 1024) {
+        auto &names = gXcmMissingByData[key];
+        if (names.size() < 4096) names.insert(name.UTF8String);
+    }
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
     if (!functionName) return nil;
     if (XcmFunction *ciFn = xcmLookupCIKernelFunction(self, functionName))
         return (id<MTLFunction>)ciFn;
     if (!_handle) return nil;
+    if ([self xcmKnownMissing:functionName]) return nil;
     Xm2vFunction *fn = xm2v_library_new_function(_handle, functionName.UTF8String);
     if (!fn) fn = xm2v_library_new_extern_function(_handle, functionName.UTF8String);
-    if (!fn) return nil;
+    if (!fn) {
+        [self xcmRememberMissing:functionName];
+        return nil;
+    }
     return (id<MTLFunction>)[[XcmFunction alloc] initWithHandle:fn device:_device library:self name:functionName type:MTLFunctionTypeKernel];
 }
 static void xcmExtractConstants(MTLFunctionConstantValues *constantValues,
@@ -1027,11 +1169,16 @@ static void xcmExtractConstants(MTLFunctionConstantValues *constantValues,
     std::deque<std::string> nameStorage;
     std::deque<std::vector<uint8_t>> byteStorage;
     xcmExtractConstants(constantValues, constants, nameStorage, byteStorage);
+    if (constants.empty() && [self xcmKnownMissing:name]) {
+        if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, "Function not found");
+        return nil;
+    }
     Xm2vFunction *fn = constants.empty()
         ? xm2v_library_new_function(_handle, name.UTF8String)
         : xm2v_library_new_function_specialized(_handle, name.UTF8String, constants.data(), (uint32_t)constants.size());
     if (!fn) fn = xm2v_library_new_extern_function(_handle, name.UTF8String);
     if (!fn) {
+        if (constants.empty()) [self xcmRememberMissing:name];
         if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, "Function not found");
         return nil;
     }
@@ -1065,6 +1212,12 @@ static void xcmExtractConstants(MTLFunctionConstantValues *constantValues,
     std::deque<std::string> nameStorage;
     std::deque<std::vector<uint8_t>> byteStorage;
     xcmExtractConstants(d.constantValues, constants, nameStorage, byteStorage);
+    // a plain descriptor (no constants, no specialized name, no options) is the name alone
+    bool plain = constants.empty() && !d.specializedName && !d.options;
+    if (plain && [self xcmKnownMissing:d.name]) {
+        if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, "Function not found");
+        return nil;
+    }
     Xm2vFunction *fn = xm2v_library_new_function_with_descriptor(
         _handle,
         d.name.UTF8String,
@@ -1074,6 +1227,7 @@ static void xcmExtractConstants(MTLFunctionConstantValues *constantValues,
         (uint64_t)d.options);
     if (!fn) fn = xm2v_library_new_extern_function(_handle, d.name.UTF8String);
     if (!fn) {
+        if (plain) [self xcmRememberMissing:d.name];
         if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorFunctionNotFound, "Function not found");
         return nil;
     }
@@ -1959,6 +2113,19 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     xm2v_blit_encoder_copy_buffer_to_texture(_handle, ((XcmBuffer *)src)->_handle, srcOff, bpr, bpi,
         sz.width, sz.height, sz.depth, ((XcmTexture *)dst)->_handle, slice, level, origin.x, origin.y, origin.z);
 }
+/* The options: form is a distinct selector; CoreDisplay::DisplayPipe::RunFullDisplayPipe sends exactly this one
+ * (CoreDisplay 0x7ff80507665b, selector decoded from the selref at 0x7ff840528700) and aborts WindowServer with
+ * "unrecognized selector" when the encoder only has the options-less method.  The xm2v blit has no option bits;
+ * MTLBlitOptionNone (0) is what CoreDisplay passes (XOR ECX,ECX + [RSP+0x48]=0 at that call). */
+- (void)copyFromBuffer:(id<MTLBuffer>)src sourceOffset:(NSUInteger)srcOff
+     sourceBytesPerRow:(NSUInteger)bpr sourceBytesPerImage:(NSUInteger)bpi
+            sourceSize:(MTLSize)sz toTexture:(id<MTLTexture>)dst
+      destinationSlice:(NSUInteger)slice destinationLevel:(NSUInteger)level destinationOrigin:(MTLOrigin)origin
+               options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromBuffer:src sourceOffset:srcOff sourceBytesPerRow:bpr sourceBytesPerImage:bpi
+              sourceSize:sz toTexture:dst destinationSlice:slice destinationLevel:level destinationOrigin:origin];
+}
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)slice sourceLevel:(NSUInteger)level
            sourceOrigin:(MTLOrigin)origin sourceSize:(MTLSize)sz toBuffer:(id<MTLBuffer>)dst
       destinationOffset:(NSUInteger)dstOff destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi {
@@ -1967,6 +2134,16 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     [(XcmTexture *)src syncFromIOSurfaceIfNeeded];
     xm2v_blit_encoder_copy_texture_to_buffer(_handle, ((XcmTexture *)src)->_handle, slice, level,
         origin.x, origin.y, origin.z, sz.width, sz.height, sz.depth, ((XcmBuffer *)dst)->_handle, dstOff, bpr, bpi);
+}
+/* Same selector split as the buffer->texture copy above; provided so a caller that uses the options: form
+ * (CoreDisplay's read-back paths) does not hit -doesNotRecognizeSelector:. */
+- (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)slice sourceLevel:(NSUInteger)level
+           sourceOrigin:(MTLOrigin)origin sourceSize:(MTLSize)sz toBuffer:(id<MTLBuffer>)dst
+      destinationOffset:(NSUInteger)dstOff destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi
+                options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromTexture:src sourceSlice:slice sourceLevel:level sourceOrigin:origin sourceSize:sz
+                 toBuffer:dst destinationOffset:dstOff destinationBytesPerRow:bpr destinationBytesPerImage:bpi];
 }
 - (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl
            sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz toTexture:(id<MTLTexture>)dst
@@ -1978,6 +2155,14 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         [_cmdBuf markDirtyIOSurfaceTexture:(XcmTexture *)dst];
     xm2v_blit_encoder_copy_texture_to_texture(_handle, ((XcmTexture *)src)->_handle, ss, sl,
         so.x, so.y, so.z, sz.width, sz.height, sz.depth, ((XcmTexture *)dst)->_handle, ds, dl, do_.x, do_.y, do_.z);
+}
+- (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl
+           sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz toTexture:(id<MTLTexture>)dst
+       destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)do_
+                options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromTexture:src sourceSlice:ss sourceLevel:sl sourceOrigin:so sourceSize:sz toTexture:dst
+         destinationSlice:ds destinationLevel:dl destinationOrigin:do_];
 }
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
     if (!_handle || !buffer || ![(id)buffer isKindOfClass:[XcmBuffer class]]) return;
@@ -2609,6 +2794,19 @@ static id xcmDev_newTexture(id self, SEL, MTLTextureDescriptor *desc) {
                 (unsigned long)desc.mipmapLevelCount, (unsigned long)desc.usage, (unsigned long)desc.resourceOptions);
     }
     return t ? [[XcmTexture alloc] initWithHandle:t device:self descriptor:desc] : nil;
+}
+/* MetalTiledBacking::PrepareForUse (SkyLight 0x7ff808ebf37c, the send at +0x2bc) creates its tile
+ * textures through this SPI; the device is our dynamic XcmBackendDevice, which otherwise forwards to
+ * _MTLDevice and throws -doesNotRecognizeSelector: (run 20261204-035059: 16 WindowServer aborts in
+ * render_update). dzn stores every texture linearly, so a regular XcmTexture of the same descriptor is
+ * the same render target and sampler input; offset/bytesPerRow only describe the tiling inside the
+ * backing's allocation and have no meaning here. */
+static id xcmDev_newTiledTextureWithDescriptor(id self, SEL, MTLTextureDescriptor *desc, NSUInteger offset,
+                                               NSUInteger bytesPerRow) {
+    if (xcmTraceOn()) fprintf(stderr, "XCM newTiledTexture desc=%p offset=%lu bpr=%lu\n", (__bridge void *)desc,
+                              (unsigned long)offset, (unsigned long)bytesPerRow);
+    if (!desc) return nil;
+    return xcmDev_newTexture(self, nullptr, desc);
 }
 static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, IOSurfaceRef surface, NSUInteger plane) {
     if (xcmTraceOn()) fprintf(stderr, "XCM enter newTextureIOSurface desc=%p surf=%p plane=%lu\n", (__bridge void *)desc, surface, (unsigned long)plane);
@@ -3454,6 +3652,7 @@ static Class createBackendDeviceClass(void) {
             {"newBufferWithBytesNoCopy:length:options:deallocator:", (IMP)xcmDev_newBufferNoCopy, "@48@0:8^v16Q24Q32@?40"},
             {"xcmNoCopyStats", (IMP)xcmDev_noCopyStats, "@16@0:8"},
             {"newTextureWithDescriptor:", (IMP)xcmDev_newTexture, "@24@0:8@16"},
+            {"newTiledTextureWithDescriptor:offset:bytesPerRow:", (IMP)xcmDev_newTiledTextureWithDescriptor, "@40@0:8@16Q24Q32"},
             {"newTextureWithDescriptor:iosurface:plane:", (IMP)xcmDev_newTextureIOSurface, "@40@0:8@16^{__IOSurface=}24Q32"},
             {"newTextureWithDescriptor:iosurface:plane:slice:", (IMP)xcmDev_newTextureIOSurfaceSlice, "@48@0:8@16^{__IOSurface=}24Q32Q40"},
             {"newDefaultLibrary", (IMP)xcmDev_newDefaultLibrary, "@16@0:8"},
