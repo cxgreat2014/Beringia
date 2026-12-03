@@ -71,6 +71,9 @@ patch+=" && python3 -I tools/disk/framework-links.py \"\$MNT\""
 # open with OutOfMemory(Host); CoreDisplay needs that device to create a display with a pipe. Test images only.
 patch+=" && python3 -I tools/disk/sandbox-allow-jit.py com.apple.WindowServer \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
+# Safari is not on the system volume (macOS 13+): it ships in the App cryptex and the Dock's default tile points into
+# it, so without this step the tile is a question mark and Safari cannot start. chrome-demo.sh does the same step.
+[ -z "${BERINGIA_APP_CRYPTEX:-}" ] || patch+=" && bash tools/disk/safari-app.sh \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"

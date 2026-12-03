@@ -491,3 +491,13 @@ remote client shim 和 daemon；详见 `research/2026-12-03-display-gate.md` 的
 - `display_lookup_image` 的 seed 守卫（`p->seed && e->seed > p->seed`）对等值/回退的旧 image 仍偏宽松；
   link 客户端表在 `pollfds()` 与 `polled()` 之间被 publish 压缩，文档的 fd/index 配对只在无 drop 时成立。
 - gpu12 树仍是粉块/黑屏修复前的版本（main 已修）；构建一律以 main 为准。
+
+### 2026-12-04 晚：Safari 在 trial 镜像里是问号
+
+T13 trial 的镜像补丁从不安装 App cryptex（`chrome-demo.sh` 会装），而 macOS 13+ 的 Safari 不在系统卷上：
+Dock 的默认 tile（`Dock.app/Contents/Resources/default.plist`）与 `/Applications/Safari.app` 都经过
+`/System/Cryptexes/App -> /System/Volumes/Preboot/Cryptexes/App`，后者不存在时链接悬空，Dock 画成问号、
+Safari 无法启动（LaunchServices 无关）。新增 `tools/disk/safari-app.sh MOUNTPOINT`：按 chrome-demo 的顺序
+跑 `framework-links.py` + `app-cryptex.sh`，并在启动前断言两个 cryptex 路径存在；`ws-metal-trial.sh` 在
+Chrome 拷贝之后、`gui-user.py` 之前调用它（`BERINGIA_APP_CRYPTEX` 未配置时跳过，与 chrome-demo 一致）。
+本机 `local.env` 增补 `BERINGIA_APP_CRYPTEX=.../090-87766-656.dmg`。
