@@ -218,6 +218,9 @@ struct beringia_input_req {
  * outside the ring). The host stores BERINGIA_GPU_CLOSED there, with release order, once it is done with the pages
  * for good: after the daemon's mapping is revoked, or when no daemon maps them. The guest frees the ring only then, or
  * if the open failed. 0: no word (the guest can then never free the ring). */
+/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
+#define BERINGIA_GPU_OPEN_DISPLAY   1u
+
 struct beringia_gpu_open {
 	unsigned long long ring_pa;
 	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */

@@ -88,6 +88,7 @@ enum {
 	kAGDCFramebufferInfo        = 3,      /* flags in; create FB / accelerator        */
 	kAGDCGPUInfo                = 0x920,  /* accelerator / framebuffer enumeration    */
 	kAGDCDisplayInfo            = 0x921,  /* 0xb0-byte display description out        */
+	kAGDCPipelineCapability     = 0x711,  /* 0x196c bytes in and out: one capability block per query type */
 	kAGDCGPUCapability          = 0x980,  /* AGDCGPUCapability     out-only, 0xdc bytes*/
 	kAGDCGPUDeviceInfo          = 0x2001,
 	kAGDCSetGPUId               = 0x301,  /* setDeviceAttribute: u16 GPU id, arg 2    */

@@ -173,3 +173,123 @@ uses is `BeringiaGPUUserClient.h` (MIT, so that the GPL client library includes 
 
 Built and linked into the KC (`kcinject: OK`, every import bound); the run that checks it is in
 [gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side).
+
+### One accelerator for the display and Metal (T13, `beringia_pci=1 beringia_accel=1` with `beringia_metal`)
+
+With the display's accelerator, `BeringiaAccelerator` is the Metal device too: its `start` publishes
+`MetalPluginName`/`MetalPluginClassName`, sets up the rings' shared state (`beringiaGPUStart`) and `BeringiaRingDevice`,
+and its `newUserClient` (the one with properties, which `IOServiceOpen` calls) gives the ring's type 'BGRN' to
+`AGXDeviceUserClient` (`beringiaGPUNewUserClient`) and every other type to IOAcceleratorFamily2's own. So GPUWrangler
+pairs one accelerator, with the display pipe and Metal, with the framebuffer, and IOPresentment's display pipe (type
+4, `IOAccelDisplayPipeUserClient2`) opens on the accelerator Metal runs on. `BeringiaMetalAccelerator` on IOResources
+steps aside (`beringia_metal_on_display`). The client library finds either by `BeringiaRingDevice`. With
+`beringia_accel=0` nothing changes. Built and linked (gpu12, 2026-12-02); the boots are in the T13 notes.
+
+- With `beringia_probe=1` each open of the accelerator is logged ("AGXDISC: ... open type ... on the display's
+  accelerator"), and so is each type 0 (`IOAccelSurface`, which `newSurface` refuses, as `AppleParavirtAccelerator`
+  does). With `beringia_probe=2` type 0 gets a logging `AGXDeviceUserClient` that refuses every method instead.
+- The pipe logs its presents every 10 s with presents ("BeringiaDisplayPipe: N ms: P presents (R/s), C copied, S
+  sent, K surface changes"), and the 1st, 2nd, 3rd, 10th, 100th... time of each transaction step
+  (`transaction_begin`, `transaction_end`, validate, perform, submit, `get_capabilities`), with the process. Run
+  `20261202-172253` (`beringia_metal=2`): `get_capabilities` once from WindowServer, no `transaction_begin`.
+- `beringia_present=1` (ADR 0008 stage 3, draft): the pipe also sends each present's plane-0 IOSurface id to the
+  host's display ring (`gpu/remote/display.h`), opened once with `BERINGIA_GPU_OPEN_DISPLAY`; `=2` sends only and
+  copies what it could not send. A host that does not take the flag (all of them today: `-EINVAL`) leaves the pipe
+  copying, with one log line.
+
+### The AGDC attributes after run 20261202-181340 (T13, `beringia_accel=1 beringia_metal=2`)
+
+- `0x3` (`kAGDCFramebufferInfo`) now follows AppleParavirtGPUControl (0x14af): a GET (`p2 == 0`, `*p4 == 4`)
+  returns the flags mask 3 (framebuffer and accelerator), and a SET (`p2 == 4`, a u32 mask in `p1`) acknowledges,
+  because the display host and `BeringiaAccelerator` already build those objects at start. GPUWrangler logged
+  "attribute 0x3 unanswered (in 0, out 4)" in every trial before this.
+- The GPU capability (0x980) now carries AppleParavirtGPUControl's mask too: `((1 << framebuffers) - 1) << 1` in
+  all four u64s, so 2 for the one framebuffer.
+- 0x921 and 0x711, added for T13, fixed IOPresentment's "capabilities with no devices": run `20261202-181340` does
+  not log it and builds the device array. It still does not present: the desktop stays on `com.apple.VirtualDisplay`,
+  the pipe logs `0 windows with presents`, and `transaction_begin` stays 0. The display is marked offline during
+  `CGXDisplayDriverInitialize`, before `CGXMappedDisplayStart`; the pipe itself is created and its capabilities read.
+  The 0x711 answers were checked one by one against AppleParavirtFramebuffer (25A353, its switch at 0x698e and the
+  jump table at 0x6db4); type 2's +0x1c is now 8 (Apple's 0x6bf3), where it was 0x80. Types 1, 4, 8, 0x10, 0x20,
+  0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000 and 0x8000 already matched.
+- 0x2001 is unsupported in AppleParavirtGPUControl as well (dispatcher 0x1255), so it stays unsupported. 0x40 is
+  unsupported by AppleParavirtFramebuffer (0x6a67: it falls through 0x10 and 0x20 to the default), so it stays
+  unsupported here. 0x925 is asked only when 0x921 says a link is present (IOPresentment
+  `__GatherAGDCLinkCapabilities`); ours reports none and IOPresentment continues without it.
+
+### Run 20261203-113315: the 0x3 answer does not bring presents
+
+- The AGDC answers 0x3 (GET a flags mask of 3, SET acknowledged) and 0x980 (mask 2), and 0x711 type 2 now has +0x1c
+  8. The pipe is created, `copyCapabilities` runs once, and the pipe is active with its VBL registered, but its only
+  counted step is `get_capabilities`: `begin`/`end`/`validate`/`perform`/`submit` stay 0 and the trial logs
+  `pipe: 0 windows with presents`.
+- WindowServer opens type 4 three times, type 0 three times and type 2 once in the run. The type-0 and type-2 opens
+  fail with `kIOReturnUnsupported` (0xe00002c7). AppleParavirtGPU's `newSurface` also returns NULL, but its
+  `new2DContext` serves `AppleParavirt2DContext`: the 2D context remains the one driver-provided client Apple has and
+  Beringia does not, and the run does not show it on the present path.
+- CoreDisplay's unified log: it creates FB 1 of 1, fails to get mode info for mode 0x0/depth 0x0, then sets mode 0x1
+  (1920x1080) on fbRegID 0x100000135, maps display 0 to 0x13800040, and marks display 0x0 offline in
+  `AddCGXDisplayDeviceToDeviceList` and `setup_virtual_framebuffers` (02:33:56–02:34:00). Those offline messages
+  appear in every boot, with and without a pipe. At shutdown `CGXShutdownDisplays` logs "Unable to find display pipe
+  for IOFB service / regID: 0xaa03 / 0x100000135" (02:41:50); whether that is normal teardown is not established.
+- Perf: pipe drag 3.4 fps at 1920x1080, against 11.7 fps for the CPU path in run `20261202-142305`. Kernel clean, no
+  crash reports.
+
+### Run 20261203-133128: IOFBDependentID/Index published, still no presents
+
+- `start()` now publishes the framebuffer's place on the GPU as AppleParavirtFramebuffer does: `IOFBDependentID` = the
+  provider's registry ID before `IOFramebuffer::start` (that ID groups framebuffers into one `IOFBController`), then
+  `IOFBDependentID` = this framebuffer's registry ID and `IOFBDependentIndex` 0 after it. The console logs
+  `IOFBDependentID 0x100000132 (this framebuffer), IOFBDependentIndex 0; provider BeringiaGPU 0x100000130`, and
+  CoreDisplay opens fbRegID 0x100000132 and sets 1920x1080 on it.
+- The pipe's behaviour is unchanged: AppleDisplay attaches, the pipe is created and its capabilities read, but
+  `transaction_begin` stays 0 and the trial logs `0 windows with presents`. Kernel clean, 0 crash reports, drag 3.4 fps.
+- The dependent-ID association is therefore not the present gate; the display-online decision remains open.
+
+### The type-2 open (default on) and the identity experiment
+
+- Type 2 is served by `Beringia2DUserClient`, a plain `IOUserClient` that logs each external method and refuses it
+  (Apple's `IOAccel2DContext2` layout exists only in the committed IOAF2 binary; the KDK ships no header, so the
+  subclass cannot be written safely yet). Run `20261203-140706` (forced on) showed WindowServer opening it and making
+  one call, selector 256 with 2 scalars (the shape of `set_surface(surfaceID, modeBits)`), refused; nothing else.
+- Run `20261203-143506` (default on): `WindowServer open #1 type 2 (0x2) -> 0, a Beringia2DUserClient`; the UI was
+  live, but the new 10 s line stayed `begin 0 end 0 validate 0 perform 0 submit 0, last txn 0, presents 0` through
+  713 s. So a served type-2 open is necessary for WindowServer's output but not sufficient for the pipe's present
+  path. `beringia_2dprobe=0` restores the failing open for an A/B.
+- Run `20261203-150710`: publishing `AppleParavirtFramebuffer` = true on the IOFB service (`beringia_fbident`,
+  default on) changed nothing: type-2 open 0, three type-4 opens 0, ring 0, type-0 0xe00002c7 four times, the 10 s
+  counters all 0, `pipe: 0 windows with presents`, kernel clean, 0 crashes, 19 rings. Note AppleParavirtGPU never
+  publishes that property (the string is only its MetaClass name), so the experiment tested presence, not an
+  established Apple behaviour. `beringia_fbident=0` turns it off.
+
+### Runs 20261203-154953 / 162207: the online change reaches nobody
+
+- t13i raised the connect-change twice (before WindowServer's open and after the userspace mode set) and WindowServer's
+  probe showed `'chng' -> 0xe00002c7`, `'cena' -> 0`. t13j answered `'chng'` with success at 6641.39 s, yet the 10 s
+  counters stayed 0 through 7120 s. IOFramebuffer 25A353 shows `processConnectChange` ignores `'chng'`'s return, so
+  t13i's reading was wrong: the transition already completed.
+- The framebuffer is online from `earlyOpen`'s open at 6626.66 s (kernel task): `'cena'` value 1, flags 0x2041,
+  shell 0, and `displaysOnline` creates the IODisplayConnect (AppleDisplay attaches 3 ms later). `IOFramebuffer::open`
+  sends `kIOFBNotifyDisplayModeDidChange`, then `kIOFBNotifyOnlineChange` only if controller 0x27d (online) differs
+  from 0x280 (last notified). The early open sets 0x280 = 1 with no client, and later opens return early (0x198 bit 0),
+  so WindowServer never gets the online event; CoreDisplay builds its devices offline at 07:22:33.66–33.76, before the
+  1920x1080 mode set at 33.97.
+- `beringia_fbnotify` (default on) re-delivers the mode and online notifications from the connect-change timer after
+  the userspace mode set (5 s, 15 s, 45 s). Run `20261203-164010` (t13k) fired all three (`online notification 1/2/3:
+  online 1, last notified 1` at 7727.59, 7737.59, 7771.16 s) with no effect: counters all 0, presents 0, kernel
+  clean; no reconfiguration or online breadcrumb follows. The first wall↔uptime correlation (device before pipe)
+  was wrong — it anchored on CoreDisplay's `Setting mode 0x0` line. Re-anchored on the driver's `setDisplayMode`
+  trace, run `20261203-170530` (t13m) shows the pipe's type-4 open and `copyCapabilities` at console 9240.448,
+  ~1.7 s *before* `AddCGXDisplayDeviceToDeviceList` at 08:05:54.680, and the device still logs offline with the
+  counters at 0 (drag 3.5 fps, kernel clean). Creation order is not the gate: it varies between boots and both
+  orders end offline. `beringia_fbnotify=0` restores the old behaviour.
+- t13m also tried `beringia_fbmode0` (answer the early `Setting mode 0x0` probe as the current mode): inert and
+  reverted. The driver's trace shows the early setup calls `getInformationForDisplayMode(1)`/`setDisplayMode(1, 0)`,
+  never mode 0; `IOFramebuffer::doSetDisplayMode` treats mode 0 as "set no mode" and does not call the driver, and
+  the "mode 0x0" line is CoreDisplay's record of the first mode-1 set.
+- `beringia_fbreconnect` (off by default) instead destroys and recreates the IODisplayConnect nubs 5 s after the
+  userspace mode set (`IODisplayWrangler::destroyDisplayConnects` + `makeDisplayConnects`, as
+  `extProcessConnectionChange` does). Run `20261203-165423` (t13l, `pipe+reconnect`) logs `fb-reconnect: before
+  destroy/make` / `display connects destroyed` / `makeDisplayConnects -> 1` at 8581.07 s: counters still 0, presents
+  0, drag 3.5 fps, kernel clean, no CGX reconfiguration and no new `AddCGXDisplayDeviceToDeviceList`; the recreated
+  connect got no new IODisplay match. WindowServer does not react to in-kernel nub recreation.

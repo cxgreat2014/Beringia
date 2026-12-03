@@ -10,7 +10,7 @@ out=$BERINGIA_BUILD/kexts/BeringiaFramebuffer
 bundle=$out/BeringiaFramebuffer.kext
 exe=$bundle/Contents/MacOS/BeringiaFramebuffer
 srcs=(BeringiaFramebuffer BeringiaPCI BeringiaGPUControl BeringiaDisplayHost BeringiaAccelerator BeringiaMetalAccelerator
-	BeringiaGPUUserClient)
+	BeringiaGPUUserClient BeringiaAccelProbe BeringiaType4Probe BeringiaFbProbe)
 objs=()
 cxx=$BERINGIA_TOOLCHAIN/binx86/target-clang++
 ld=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-ld

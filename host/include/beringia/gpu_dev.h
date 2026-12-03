@@ -4,7 +4,8 @@
  * hosted kernel's remote Metal devices (ADR 0008, stage 1). One open file at a time. Instance N >= 1's is
  * /dev/beringia-gpuN (docs/adr/0009-two-instances.md).
  *
- * - read(2) returns whole records, oldest first: OPEN when the guest registered a ring (BERINGIA_CALL_GPU_OPEN), CLOSE
+ * - read(2) returns whole records, oldest first: OPEN when the guest registered a ring (BERINGIA_CALL_GPU_OPEN), with
+ *   the ring's size and the open's flags (BERINGIA_GPU_OPEN_DISPLAY: the display pipe's ring); CLOSE
  *   when it closes one (BERINGIA_CALL_GPU_CLOSE, or the process that had it died), KICK when the guest rang a ring
  *   that has no eventfd (one record per ring, however many kicks). -EAGAIN when there is none and the file is
  *   O_NONBLOCK; otherwise it waits.
@@ -28,6 +29,8 @@
 /* mmap offset of ring id (ADR 0008): its rings never overlap in the file's offsets, the largest (data_size 4 MiB) being
  * 8 MiB + 4 KiB, so that revoking one takes back nothing of another */
 #define BERINGIA_GPU_RING_STRIDE    (16ull << 20)
+/* The host's ring-id range: a ring's id is its slot here, 0..BERINGIA_GPU_MAX_RINGS-1. abi.h does not carry the
+ * number (a ring id is opaque to the guest); the kext repeats it as kMaxRings and the daemon indexes by it. */
 #define BERINGIA_GPU_MAX_RINGS      64
 
 enum beringia_gpu_rec_type {
@@ -40,8 +43,13 @@ struct beringia_gpu_rec {
 	unsigned int type;          /* enum beringia_gpu_rec_type */
 	unsigned int id;
 	unsigned int ring_size;     /* OPEN: the ring's size (4096 + 2 * data_size); otherwise 0 */
-	unsigned int reserved;
+	unsigned int flags;         /* OPEN: struct beringia_gpu_open's flags (BERINGIA_GPU_OPEN_DISPLAY); otherwise 0 */
 };
+#ifdef __cplusplus
+static_assert(sizeof(struct beringia_gpu_rec) == 16, "read(2) returns one whole record");
+#else
+_Static_assert(sizeof(struct beringia_gpu_rec) == 16, "read(2) returns one whole record");
+#endif
 
 struct beringia_gpu_eventfd {
 	unsigned int id;

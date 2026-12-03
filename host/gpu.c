@@ -26,6 +26,7 @@
  * item, under gpu_map_lock, which the fault handler holds across filling a page: a page is never put into a mapping
  * after its ring was revoked. Everything else is under gpu_lock, a spinlock taken with interrupts off.
  */
+#include <linux/build_bug.h>
 #include <linux/eventfd.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
@@ -52,6 +53,7 @@ struct gpu_ring {
 	int state;
 	u64 pa;
 	unsigned int size;
+	unsigned int flags;                     /* struct beringia_gpu_open's flags, as opened */
 	struct beringia_gpu_ring_hdr *hdr;      /* the host's view of the ring's header */
 	u32 *done;                              /* the guest's state word (struct beringia_gpu_open's state_pa), or NULL */
 	unsigned long generation;               /* a mapping belongs to one registration */
@@ -75,12 +77,14 @@ static unsigned long forced;                    /* rings revoked after 1 s witho
 static unsigned long kicks, rung;               /* doorbells: the guest's (BERINGIA_CALL_GPU_KICK), the daemon's */
 static bool published;
 
-static void put_record(unsigned int type, unsigned int id, unsigned int size)    /* with gpu_lock */
+/* false when the queue is full: the caller decides, because an OPEN has no second chance and a KICK has one */
+static bool put_record(unsigned int type, unsigned int id, unsigned int size, unsigned int flags)   /* with gpu_lock */
 {
-	if (WARN_ON_ONCE(q_tail - q_head >= RECORDS))
-		return;
-	queue[q_tail++ % RECORDS] = (struct beringia_gpu_rec){ type, id, size, 0 };
+	if (q_tail - q_head >= RECORDS)
+		return false;
+	queue[q_tail++ % RECORDS] = (struct beringia_gpu_rec){ type, id, size, flags };
 	wake_up_interruptible(&gpu_wq);
+	return true;
 }
 
 static void set_state(struct gpu_ring *r, unsigned int state)        /* the header's, for the guest */
@@ -96,7 +100,12 @@ static void gpu_done(struct gpu_ring *r)
 	r->done = NULL;
 }
 
-/* T1's sizes: 4096 + 2 * data_size, data_size a power of two from 64 KiB to 4 MiB */
+/* The ring's header page is 4096 in the ABI (ring.h BGR_HDR_PAGE; abi.h's "The ring's first page"). PAGE_SIZE is
+ * 4096 on the only target (x86_64 Linux), and this makes a different one a build error rather than a ring the guest
+ * and the host size differently. */
+static_assert(PAGE_SIZE == 4096, "the ring header page is 4096 (ring.h BGR_HDR_PAGE)");
+
+/* T1's sizes: 4096 + 2 * data_size, data_size a power of two from 64 KiB to 4 MiB (ring.h BGR_DATA_MIN/_MAX) */
 static u64 data_size(unsigned int ring_size)
 {
 	u64 d = ring_size > PAGE_SIZE ? (ring_size - PAGE_SIZE) / 2 : 0;
@@ -114,7 +123,9 @@ long bh_gpu_open(bh_u64 ring_pa, unsigned int ring_size, unsigned int flags, bh_
 	unsigned int i;
 	u64 d = data_size(ring_size);
 
-	if (flags || !d || !PAGE_ALIGNED(ring_pa))
+	/* abi.h is the contract: only BERINGIA_GPU_OPEN_DISPLAY is known, and a host that does not know a flag answers
+	 * -EINVAL (abi.h:219-221). The flag is passed to the daemon in the OPEN record's flags field. */
+	if ((flags & ~BERINGIA_GPU_OPEN_DISPLAY) || !d || !PAGE_ALIGNED(ring_pa))
 		return -EINVAL;
 	hdr = bh_phys(ring_pa, ring_size);      /* contiguous, inside one range of the foreign kernel's RAM */
 	if (!hdr)
@@ -150,16 +161,26 @@ long bh_gpu_open(bh_u64 ring_pa, unsigned int ring_size, unsigned int flags, bh_
 		spin_unlock_irqrestore(&gpu_lock, irq);
 		return -ENOSPC;
 	}
+	/*
+	 * The OPEN record before the slot is committed: a ring whose open the daemon is never told about would be mapped
+	 * at the guest, never served and never closed, and the daemon would wait for the CLOSE of a ring it never saw.
+	 * The record queue is the only announcement, so a full queue fails this open, while no ring is registered
+	 * (single-daemon.md F1).
+	 */
+	if (!put_record(BERINGIA_GPU_REC_OPEN, i, ring_size, flags)) {
+		spin_unlock_irqrestore(&gpu_lock, irq);
+		return -ENOSPC;
+	}
 	rings[i].state = R_OPEN;
 	rings[i].pa = ring_pa;
 	rings[i].size = ring_size;
+	rings[i].flags = flags;
 	rings[i].hdr = hdr;
 	rings[i].done = done;
 	rings[i].generation = ++generation;
 	rings[i].live = true;
 	rings[i].confirmed = false;
 	rings[i].kick_queued = false;
-	put_record(BERINGIA_GPU_REC_OPEN, i, ring_size);
 	spin_unlock_irqrestore(&gpu_lock, irq);
 	*id = i;
 	return 0;
@@ -182,8 +203,9 @@ long bh_gpu_kick(unsigned int id)
 	else if (r->efd)
 		eventfd_signal(r->efd);         /* wakes the serving process directly; safe with interrupts off */
 	else if (!r->kick_queued) {
+		/* a KICK lost to a full queue is only a lost doorbell: the guest's ring is polled and rung anyway */
 		r->kick_queued = true;
-		put_record(BERINGIA_GPU_REC_KICK, id, 0);
+		put_record(BERINGIA_GPU_REC_KICK, id, 0, 0);
 	}
 	spin_unlock_irqrestore(&gpu_lock, irq);
 	return ret;
@@ -207,7 +229,8 @@ long bh_gpu_close(unsigned int id)
 	case R_OPEN:
 		r->state = R_CLOSING;
 		set_state(r, BERINGIA_GPU_CLOSING);
-		put_record(BERINGIA_GPU_REC_CLOSE, id, 0);
+		/* a CLOSE lost to a full queue is caught by gpu_finish(): the ring is revoked after 1 s regardless */
+		put_record(BERINGIA_GPU_REC_CLOSE, id, 0, 0);
 		mod_delayed_work(system_wq, &r->finish, HZ);    /* revoked by force after 1 s */
 		break;
 	case R_DEAD:            /* no daemon: nothing maps it */
@@ -563,7 +586,7 @@ void bh_gpu_reset(void)
 		struct gpu_ring *r = &rings[i];
 
 		if (r->state == R_OPEN)
-			put_record(BERINGIA_GPU_REC_CLOSE, i, 0);
+			put_record(BERINGIA_GPU_REC_CLOSE, i, 0, 0);
 		/* the id stays taken until the daemon confirms, as after a forced revocation */
 		if (r->state == R_OPEN || r->state == R_CLOSING)
 			r->state = daemon ? R_REVOKED : R_FREE;

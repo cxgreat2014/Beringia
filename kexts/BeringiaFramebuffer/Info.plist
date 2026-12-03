@@ -68,6 +68,8 @@
 		<string>486</string>
 		<key>com.apple.iokit.IOSurface</key>
 		<string>392.5</string>
+		<key>com.apple.kpi.bsd</key>
+		<string>18.0.0</string>
 		<key>com.apple.kpi.iokit</key>
 		<string>18.0.0</string>
 		<key>com.apple.kpi.libkern</key>

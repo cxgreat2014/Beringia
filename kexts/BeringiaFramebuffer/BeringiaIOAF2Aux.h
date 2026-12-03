@@ -362,6 +362,8 @@ class BeringiaMemoryMap : public IOAccelMemoryMap
 	OSDeclareDefaultStructors(BeringiaMemoryMap)
 public:
 	/*  36 +0x120 local */ virtual bool matchOptionBits(unsigned int) APPLE_KEXT_OVERRIDE;
+	/*  39 +0x138 ext */ virtual bool prepare() APPLE_KEXT_OVERRIDE;
+	/*  42 +0x150 ext */ virtual bool allocGPUVirtualAddress() APPLE_KEXT_OVERRIDE;
 	/*  45 +0x168 local */ virtual unsigned long long getLength() const APPLE_KEXT_OVERRIDE;
 	/*  46 +0x170 pure */ virtual bool commitIntoGPUPageTable() APPLE_KEXT_OVERRIDE;
 	/*  47 +0x178 pure */ virtual bool releaseFromGPUPageTable() APPLE_KEXT_OVERRIDE;
@@ -373,8 +375,10 @@ class BeringiaSysMemory : public IOAccelSysMemory
 	OSDeclareDefaultStructors(BeringiaSysMemory)
 public:
 	/*  36 +0x120 local */ virtual unsigned long long getLength() const APPLE_KEXT_OVERRIDE;
+	/*  41 +0x148 ext */ virtual bool prepare() APPLE_KEXT_OVERRIDE;
 	/*  45 +0x168 local */ virtual bool setTag(unsigned int) APPLE_KEXT_OVERRIDE;
 	/*  46 +0x170 local */ virtual bool getTag() APPLE_KEXT_OVERRIDE;
+	/*  54 +0x1b0 ext */ virtual bool wire() APPLE_KEXT_OVERRIDE;
 };
 
 class BeringiaVidMemory : public IOAccelVidMemory

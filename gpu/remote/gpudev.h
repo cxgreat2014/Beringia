@@ -4,15 +4,18 @@
  * unix socket that needs no host module (spec "loop:PATH"; loopclient.c is the client's half). The daemon sees the same
  * thing either way:
  *
- * - records: OPEN {id, ring_size} when the guest registered a ring, CLOSE {id} when it closes it (or its process
- *   died); gpudev_fd() is readable while one waits;
+ * - records: OPEN {id, ring_size, flags} when the guest registered a ring (flags: struct beringia_gpu_open's,
+ *   BERINGIA_GPU_OPEN_DISPLAY for the display pipe's ring, host/include/beringia/gpu_dev.h), CLOSE {id} when it
+ *   closes it (or its process died); gpudev_fd() is readable while one waits;
  * - gpudev_map(): the ring's pages, shared with the guest;
  * - gpudev_bell(): an eventfd that the guest's doorbell for that ring makes readable;
  * - gpudev_kick(): ring the guest;
  * - gpudev_closed(): the ring's client is gone from the daemon, and its mapping too.
  *
  * With the loopback device the daemon also plays the host's part: it marks a closed ring CLOSED, and its own death
- * reaches the client as a hang-up of the socket (the host marks every ring DEAD).
+ * reaches the client as a hang-up of the socket (the host marks every ring DEAD). The loopback's protocol has no
+ * flags field, so its OPEN records always carry flags 0: it exercises a Metal ring, not the display ring, which needs
+ * a real /dev/beringia-gpu.
  */
 #ifndef BERINGIA_GPUDEV_H
 #define BERINGIA_GPUDEV_H

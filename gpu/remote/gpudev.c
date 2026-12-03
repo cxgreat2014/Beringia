@@ -36,15 +36,26 @@ struct gpudev {
 	struct lring ring[BERINGIA_GPU_MAX_RINGS];
 	struct beringia_gpu_rec q[QUEUE];       // the loopback's records not yet taken
 	unsigned int qhead, qtail;
+	int qfull_logged;       // the queue overflowed once already
 };
 
-static void put(struct gpudev *d, unsigned int type, unsigned int id, unsigned int size)
+// 0, or -ENOSPC when the queue is full: never abort, one client's burst must not end the daemon and every client with it
+static int put(struct gpudev *d, unsigned int type, unsigned int id, unsigned int size)
 {
-	if (d->qtail - d->qhead >= QUEUE) {	// more than 64 rings could ever make: a bug, not a load
-		fprintf(stderr, "gpudev: record queue full\n");
-		abort();
-	}
+	if (d->qtail - d->qhead >= QUEUE)
+		return -ENOSPC;
+	/* flags 0: the loopback protocol (gpudev.h) has no flags field, so a display ring cannot be asked for here */
 	d->q[d->qtail++ % QUEUE] = (struct beringia_gpu_rec){ type, id, size, 0 };
+	return 0;
+}
+
+// The queue overflowed: say so once (twice makes a log storm, not more information), and let the caller refuse the request
+static void queue_full(struct gpudev *d)
+{
+	if (d->qfull_logged)
+		return;
+	d->qfull_logged = 1;
+	fprintf(stderr, "gpudev: record queue full (%u records): refusing the request, not aborting\n", QUEUE);
 }
 
 struct gpudev *gpudev_open(const char *spec, char *err, size_t errlen)
@@ -186,9 +197,16 @@ static void loop_conn(struct gpudev *d, unsigned int id, uint32_t events)
 		l->memfd = fds[0];
 		l->guest_bell = fds[1];
 		l->ring_size = m.ring_size;
+		// the record before the answer: an OPEN the daemon is never told about would be a ring the guest maps and
+		// nobody serves. No room for it now: fail this open, with the same -ENOSPC a full device answers (loop_accept)
+		if (put(d, BERINGIA_GPU_REC_OPEN, id, m.ring_size)) {
+			queue_full(d);
+			reply(l->sock, GPULOOP_OPENED, id, -ENOSPC, -1);
+			lring_free(d, id);
+			return;
+		}
 		l->state = L_OPEN;
 		reply(l->sock, GPULOOP_OPENED, id, 0, l->host_bell);
-		put(d, BERINGIA_GPU_REC_OPEN, id, m.ring_size);
 		return;
 	}
 	for (int i = 0; i < nfd && i < 2; i++)
@@ -198,9 +216,17 @@ static void loop_conn(struct gpudev *d, unsigned int id, uint32_t events)
 	if (l->state == L_PENDING) {
 		lring_free(d, id);
 	} else if (l->state == L_OPEN) {
+		int hung_up = n <= 0 || m.type != GPULOOP_CLOSE;	// nobody to tell CLOSED, and the socket goes now
+
+		// the record is what frees the ring in the daemon: with no room for it the close is refused, not lost
+		if (put(d, BERINGIA_GPU_REC_CLOSE, id, 0)) {
+			queue_full(d);
+			if (!hung_up)	// the client may ask again; a hang-up is retried by the next epoll pass
+				reply(l->sock, GPULOOP_CLOSED, id, -EAGAIN, -1);
+			return;
+		}
 		l->state = L_CLOSING;
-		put(d, BERINGIA_GPU_REC_CLOSE, id, 0);
-		if (n <= 0 || m.type != GPULOOP_CLOSE) {	// hung up: nobody to tell CLOSED
+		if (hung_up) {
 			epoll_ctl(d->fd, EPOLL_CTL_DEL, l->sock, 0);
 			close_fd(&l->sock);
 		}

@@ -24,6 +24,7 @@ class BeringiaDisplayHost : public IOService
 	BeringiaPCIDevice *fPCI;
 	BeringiaGPUControl *fGPUControl;
 	BeringiaAccelerator *fAccel;
+	IOService *fMetalAccel;         /* beringia_metal_gpu=1 (trial): the Metal accelerator under the PCI device */
 
 public:
 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;

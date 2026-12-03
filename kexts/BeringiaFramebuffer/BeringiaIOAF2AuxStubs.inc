@@ -75,27 +75,101 @@ bool BeringiaMemoryMap::matchOptionBits(unsigned int p0)
 
 unsigned long long BeringiaMemoryMap::getLength() const
 {
-	return 0;   /* IOAccelMemoryMap::getLength forwards to the mapped memory */
+	/* IOAccelMemoryMap::init stores the mapped IOAccelMemory at +0x18 (IOAF2 0x5237e), and
+	 * IOAccelTask::allocate (0x39460) allocates the GPU virtual address with the length this returns
+	 * (map vtable +0x168).  Returning 0 made that allocation zero-sized, so allocGPUVirtualAddress
+	 * failed and every display transaction's resource prepare failed (run 20261204-041334: 601
+	 * "Fallback GPU Display Pipe transaction submission failed", presents 0).  The base's node says
+	 * "forwards to the mapped memory": call the memory's getLength (IOAccelMemory vtable +0x120). */
+	IOAccelMemory *memory = *(IOAccelMemory * const volatile *)((const UInt8 *)this + 0x18);
+	/* IOAccelMemoryMap::getLength (0x52d8c) is exactly a virtual call to the memory's
+	 * vtable+0x120, so do the same; each concrete memory decides (the map's video memory has the
+	 * length at resource+0xd0, see BeringiaVidMemory::getLength).  The 20261204-044234 probe's
+	 * direct +0x40 read returned 0 because that memory is a VidMemory, not a SysMemory. */
+	unsigned long long length = memory ? memory->getLength() : 0;
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaMemoryMap: getLength -> %llu mem %p cls %s\n",
+		    length, memory, memory ? memory->getMetaClass()->getClassName() : "(none)");
+	}
+	return length;
 }
 
+/* Temp bring-up probes: every step of IOAccelResource2::prepare's map path, so a serial trace says
+ * which call failed instead of another boot with a bare error code. */
+bool BeringiaMemoryMap::prepare()
+{
+	bool ok = IOAccelMemoryMap::prepare();
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaMemoryMap: prepare -> %d\n", ok);
+	}
+	return ok;
+}
+
+bool BeringiaMemoryMap::allocGPUVirtualAddress()
+{
+	bool ok = IOAccelMemoryMap::allocGPUVirtualAddress();
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaMemoryMap: allocGPUVirtualAddress -> %d (len %llu)\n", ok, getLength());
+	}
+	return ok;
+}
+
+/* The GPU page table is the remote device's, not a guest structure: there is no PTE array here to
+ * commit, release or update.  commit_pte (0x52984) calls +0x170 and treats false as failure, which
+ * is what kept IOAccelMemoryMap::prepare failing after the address allocation worked.  These are
+ * no-ops that report success; the address from allocGPUVirtualAddress is the only bookkeeping the
+ * display path uses. */
 bool BeringiaMemoryMap::commitIntoGPUPageTable()
 {
-	return false;
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaMemoryMap: commitIntoGPUPageTable\n");
+	}
+	return true;
 }
 
 bool BeringiaMemoryMap::releaseFromGPUPageTable()
 {
-	return false;
+	return true;
 }
 
 bool BeringiaMemoryMap::updateGPUPageTable()
 {
-	return false;
+	return true;
 }
 
 unsigned long long BeringiaSysMemory::getLength() const
 {
 	return *(volatile const unsigned long long *)((const UInt8 *)this + 0x40);
+}
+
+bool BeringiaSysMemory::prepare()
+{
+	bool ok = IOAccelMemory::prepare();
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaSysMemory: prepare -> %d (len %llu)\n", ok, getLength());
+	}
+	return ok;
+}
+
+bool BeringiaSysMemory::wire()
+{
+	bool ok = IOAccelSysMemory::wire();
+	static int logged;
+
+	if (logged++ < 3) {
+		IOLog("BeringiaSysMemory: wire -> %d (len %llu)\n", ok, getLength());
+	}
+	return ok;
 }
 
 bool BeringiaSysMemory::setTag(unsigned int p0)
@@ -110,7 +184,23 @@ bool BeringiaSysMemory::getTag()
 
 unsigned long long BeringiaVidMemory::getLength() const
 {
-	return *(volatile const unsigned long long *)((const UInt8 *)this + 0x40);
+	unsigned long long length = *(volatile const unsigned long long *)((const UInt8 *)this + 0x40);
+
+	/* IOAccelMemory::getLength (0x1936/0x2a2c) is literally "return *(this+0x40)".
+	 * IOAccelResource2::allocMemory (0x239c0) passes resource+0xc8 to createVidMemory as that
+	 * field, but for an IOSurface device-cache resource IOAccelResource2::init (0x2118e) leaves
+	 * +0xc8 zero while the real memory-descriptor length sits at resource+0xd0
+	 * (newResourceWithIOSurfaceDeviceCache 0x22780).  IOAccelVidMemory::init (0x55cbe) keeps the
+	 * owning resource at +0x38, so report its length when +0x40 is empty (run 20161204-050057
+	 * logged getLength -> 0 and the prepare error 0xe00002be). */
+	if (length == 0) {
+		const UInt8 *resource = *(const UInt8 * const volatile *)((const UInt8 *)this + 0x38);
+
+		if (resource != NULL) {
+			length = *(volatile const unsigned long long *)(resource + 0xd0);
+		}
+	}
+	return length;
 }
 
 bool BeringiaVidMemory::getPhysicalSegment(unsigned long long p0, unsigned long long* p1)
@@ -130,12 +220,15 @@ bool BeringiaVidMemory::getTag()
 
 bool BeringiaVidMemory::allocPhysical()
 {
-	return false;
+	/* IOAccelVidMemory::wire (0x55e68) calls slot +0x1e8 and returns 0 when it fails; the remote
+	 * device's page table is host-side, so there is no VRAM allocation to make here.  Returning
+	 * true is the successful no-op the wire path expects (the next failure after the length fix). */
+	return true;
 }
 
 bool BeringiaVidMemory::deallocPhysical()
 {
-	return false;
+	return true;
 }
 
 bool BeringiaEventMachine::collectAllLiveEventIfNeeded()
