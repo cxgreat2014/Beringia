@@ -1731,14 +1731,27 @@ struct capture_ring {
 	struct bgr_capture_unmap u;
 	uint64_t skip;                  // payload bytes of an ignored message still to take
 	uint64_t bad;                   // malformed messages
+	unsigned char *chunk;           // this ring's chunk buffer, allocated on its first FRAME (a chunk may span drains)
 };
 
 static struct capture_ring cap[BERINGIA_GPU_MAX_RINGS];
 static struct capture_registry *capture_reg;
-static unsigned char capture_chunk[BGR_CAPTURE_CHUNK_MAX];
 static uint64_t capture_sink_frames;
+static int capture_check;               // BERINGIA_CAPTURE_CHECK: log each published frame's checksum (tests)
 
 void capture_close(unsigned int ring);
+
+static uint64_t capture_sum(const void *p, size_t n)
+{
+	const unsigned char *b = p;
+	uint64_t h = 1469598103934665603ull;
+
+	while (n--) {
+		h ^= *b++;
+		h *= 1099511628211ull;
+	}
+	return h;
+}
 
 /*
  * A3 sink; B1 replaces it with the viewer link. Until gpud has one, record that the frame reached the assembly buffer
@@ -1748,11 +1761,17 @@ void capture_close(unsigned int ring);
 static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
 {
 	(void)ctx;
-	(void)pixels;
 	if (!capture_sink_frames)
 		fprintf(stderr, "beringia-gpud: capture: first frame surface %u frame %llu epoch %llu\n",
 			m->surface_id, (unsigned long long)m->frame, (unsigned long long)m->epoch);
 	capture_sink_frames++;
+	if (capture_check) {
+		size_t len = (size_t)m->stride * m->height;
+
+		fprintf(stderr, "beringia-gpud: capture check surface=%u frame=%llu epoch=%llu sum=%016llx len=%zu\n",
+			m->surface_id, (unsigned long long)m->frame, (unsigned long long)m->epoch,
+			(unsigned long long)capture_sum(pixels, len), len);
+	}
 	capture_ack(capture_reg, m->surface_id, m->frame, m->epoch);
 	return 0;
 }
@@ -1835,7 +1854,17 @@ static int capture_drain(struct capture_ring *c)
 			c->phase = CAP_CHUNK;
 			break;
 		case CAP_CHUNK:
-			k = bgr_read(&c->r, capture_chunk + c->got, c->f.len - c->got);
+			/* A chunk can span drains, so its bytes must stay in this ring's own buffer: another ring's drain must
+			 * never write where this one will append. Allocated on the first FRAME, not as static BSS. */
+			if (!c->chunk) {
+				c->chunk = malloc(BGR_CAPTURE_CHUNK_MAX);
+				if (!c->chunk) {
+					fprintf(stderr, "beringia-gpud: ring %u: capture chunk buffer: out of memory\n", c->id);
+					c->r.broken = 1;
+					goto out;
+				}
+			}
+			k = bgr_read(&c->r, c->chunk + c->got, c->f.len - c->got);
 			if (!k)
 				goto out;
 			c->got += (unsigned int)k;
@@ -1843,7 +1872,7 @@ static int capture_drain(struct capture_ring *c)
 			if (c->got < c->f.len)
 				break;
 			if (capture_reg)
-				capture_frame_chunk(capture_reg, c->id, &c->f, capture_chunk);
+				capture_frame_chunk(capture_reg, c->id, &c->f, c->chunk);
 			c->got = 0;
 			c->phase = CAP_HDR;
 			break;
@@ -1941,6 +1970,7 @@ void capture_close(unsigned int ring)
 	if (capture_reg)
 		capture_ring_unmap(capture_reg, ring);  // its surfaces are not published again
 	munmap(c->base, c->ring_size);
+	free(c->chunk);
 	if (c->bad)
 		fprintf(stderr, "beringia-gpud: ring %u: capture ring closed (%llu malformed messages)\n", ring,
 			(unsigned long long)c->bad);
@@ -2481,5 +2511,6 @@ int main(int argc, char **argv)
 	if (argc - optind > 2)
 		cache = argv[optind + 2];
 	stats = getenv("XM2V_STATS") != 0;
+	capture_check = getenv("BERINGIA_CAPTURE_CHECK") != 0;
 	return supervise(spec);
 }

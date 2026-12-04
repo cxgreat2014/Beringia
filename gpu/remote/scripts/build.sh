@@ -14,6 +14,7 @@
 #   ringtest               test/ringtest.c: the ring alone, no GPU
 #   capture-ring-test      test/capture_ring_test.c: the capture wire format and chunk sender/parser on a ring
 #   capture-surface-test   test/capture_surface_test.c: the two-slot surface registry with a fake publish and clock
+#   capture-rings-test     test/capture_rings_test.c: two capture rings with a chunk split across drains (loopback)
 #   capture-open-test      test/capture_open_test.c: one ring open with chosen flags through the loopback device or the
 #                          guest stand-in (tests/gpu/kmod), for the capture ring's opening path
 set -euo pipefail
@@ -57,6 +58,7 @@ gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_ring_test.c" "$here/c
 	-o "$out/capture-ring-test"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_surface_test.c" "$here/capture_surface.c" \
 	-o "$out/capture-surface-test"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_rings_test.c" -o "$out/capture-rings-test"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_open_test.c" -o "$out/capture-open-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'

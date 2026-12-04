@@ -3,12 +3,17 @@
 # ADR 0008 stage 1 on Linux alone: beringia-gpud, and the guest's side of the ring in xnulinux's client.c built for
 # Linux (libxnu_m2v_ring.so). No macOS.
 #
-#   gpu/remote/scripts/test-loopback.sh [--kmod] [capture-open] [ICD...]        dzn (default) and/or lvp
+#   gpu/remote/scripts/test-loopback.sh [--kmod] [capture-open|capture-rings] [ICD...]        dzn (default) and/or lvp
 #
 # - capture-open: the capture ring's opening path only (Task A2): an OPEN with flags BERINGIA_GPU_OPEN_CAPTURE must be
 #   accepted and reach gpud's capture route, with no Metal serving process forked, while an undefined flag (4) must be
 #   refused. It runs through the same stand-ins as the rest: the loopback device, or with --kmod the test module's
 #   guest stand-in and the real host/gpu.c. No GPU, ICD or metallib is used.
+# - capture-rings: two capture rings with one ring's FRAME chunk split across two drains. Ring A's chunk is half
+#   written, the daemon drains it, ring B's whole frame is written and drained, then A's second half is written. With
+#   one shared chunk buffer A would publish a mix of B's and A's bytes; with a buffer per ring each frame must match
+#   its own checksum (gpud runs with BERINGIA_CAPTURE_CHECK=1, which logs each published frame's checksum). No GPU,
+#   ICD or metallib is used.
 #
 # - Without --kmod, no host module either: the daemon's loopback device (a unix socket standing in for
 #   /dev/beringia-gpu), the ring in a memfd both map, the doorbells eventfds.
@@ -38,7 +43,7 @@ mode=all
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--kmod) kmod=1; shift ;;
-	capture-open) mode=capture-open; shift ;;
+	capture-open|capture-rings) mode=$1; shift ;;
 	*) break ;;
 	esac
 done
@@ -185,8 +190,42 @@ capture_open_mode() {
 	return $rc
 }
 
+# Two capture rings with a FRAME chunk split across drains (the per-ring chunk buffer's regression): the client writes
+# half of ring A's chunk, lets gpud drain it, writes all of ring B's frame, then writes A's second half. gpud's sink
+# logs each published frame's checksum; each must be the checksum of the bytes that ring sent.
+capture_rings_mode() {
+	local file=$dzn/dzn_icd.json log=$results/capture-rings-gpud.log client=$results/capture-rings.log
+	local rc=0 a b asurf asum bsurf bsum
+	[ -f "$file" ] || die "no ICD manifest for dzn"
+	[ -x "$out/capture-rings-test" ] || die "run gpu/remote/scripts/build.sh first"
+	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_CHECK=1
+	env "${ring_env[@]}" "$out/capture-rings-test" > "$client" 2>&1 || rc=1
+	stop_gpud
+	a=$(sed -n 's/.*A surface=\([0-9]*\) sum=\([0-9a-f]*\).*/\1 \2/p' "$client" | head -1)
+	b=$(sed -n 's/.*B surface=\([0-9]*\) sum=\([0-9a-f]*\).*/\1 \2/p' "$client" | head -1)
+	asurf=${a%% *}
+	asum=${a##* }
+	bsurf=${b%% *}
+	bsum=${b##* }
+	if [ "$rc" = 0 ] && [ -n "$a" ] && [ -n "$b" ] &&
+		grep -q "capture check surface=$asurf frame=1 epoch=1 sum=$asum" "$log" &&
+		grep -q "capture check surface=$bsurf frame=1 epoch=1 sum=$bsum" "$log"; then
+		note "PASS capture-rings: two rings interleaved across drains publish their own bytes (A $asum, B $bsum)"
+	else
+		note "FAIL capture-rings: client rc $rc; A [$a] B [$b];" \
+			"daemon: $(grep 'capture check' "$log" | tr '\n' ' ' | cut -c1-200)"
+		rc=1
+	fi
+	return $rc
+}
+
 if [ "$mode" = capture-open ]; then
 	capture_open_mode
+	exit
+fi
+
+if [ "$mode" = capture-rings ]; then
+	capture_rings_mode
 	exit
 fi
 
