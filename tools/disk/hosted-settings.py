@@ -24,6 +24,10 @@ Beringia's own:
   (/private/var/db/com.apple.xpc.launchd/disabled.501.plist, tools/disk/launchd-disabled.py --user): with bluetoothd
   disabled (no controller, tools/disk/overrides.sh) both retry com.apple.server.bluetooth.general.xpc without pause,
   about 1.3 million failed lookups each over run 20261201-054038, every one logged by launchd.
+- siriactionsd off for uid 501 at login: it starts WorkflowKit's BackgroundShortcutRunner
+  (com.apple.WorkflowKit.BackgroundShortcutRunner.sb), which in the hosted system spins at 98-99% of one CPU with no
+  automations to run. In run 20261204-084704's guest top (macos-top.sh) it was the largest CPU user during the boot
+  window, ahead of WindowServer (5-21%), with the guest at 0% idle; Shortcuts automation has nothing to do here.
 - The scroll wheel's classic direction (com.apple.swipescrolldirection false, macOS's "natural scrolling" off) in the
   user templates' global preferences, which gui-user.py copies into the new home, and in homes that exist already:
   the wheel comes from a PC's mouse or touchpad through the viewer (BeringiaInput), and turned towards the user it
@@ -34,7 +38,7 @@ import os
 import plistlib
 import sys
 
-SPIN_AGENTS = ["com.apple.ContextStoreAgent", "com.apple.tipsd"]
+SPIN_AGENTS = ["com.apple.ContextStoreAgent", "com.apple.tipsd", "com.apple.siriactionsd"]
 GUI_UID = 501   # tools/disk/gui-user.py's default account
 
 

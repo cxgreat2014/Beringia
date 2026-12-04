@@ -501,3 +501,22 @@ Safari 无法启动（LaunchServices 无关）。新增 `tools/disk/safari-app.s
 跑 `framework-links.py` + `app-cryptex.sh`，并在启动前断言两个 cryptex 路径存在；`ws-metal-trial.sh` 在
 Chrome 拷贝之后、`gui-user.py` 之前调用它（`BERINGIA_APP_CRYPTEX` 未配置时跳过，与 chrome-demo 一致）。
 本机 `local.env` 增补 `BERINGIA_APP_CRYPTEX=.../090-87766-656.dmg`。
+
+### 2026-12-04 夜：guest 侧 CPU 与 damage 的源码结论
+
+- **交互时的 CPU 大头不是 WindowServer**：在 run `20261204-084704` 的 guest top（`macos-top.sh`，boot 后
+  100–140 s，同时注入指针移动）里，`BackgroundShortcuts`（WorkflowKit 的 BackgroundShortcutRunner，由
+  `com.apple.siriactionsd` 启动）稳定在 **98–99% 的一个 CPU**，`iconservicesagent` 30–80%，
+  `WindowServer` 只有 5–21%，`kernel_task` 5–21%，整机 **0% idle**（38% user / 61% sys）。这不是 GPU
+  管线单点，而是 guest 后台服务在 4 个 vCPU 上与合成器抢时间。
+- 修复：`hosted-settings.py` 的 `SPIN_AGENTS` 增加 `com.apple.siriactionsd`（与 ContextStoreAgent/tipsd
+  同一机制，对 uid 501 在 launchd 用户覆盖里禁用）。run `20261204-085450` 复测：`BackgroundShortcuts`
+  从 top 消失，idle 从 0% 升到 20–60%；剩余大头是 `iconservicesagent`（42–64%，每次 boot 重建图标缓存）
+  和 `ReportCrash`（18–42%，待查）。
+- **damage 矩形不可用（源码 + 实测）**：IOAF2 确实导出
+  `IOAccelDisplayPipeTransaction2::getPlaneDirtyRect`（0x4f224，读 `*(this+0x38)+plane*0x70+0x68/0x70`），
+  但运行中的值不是矩形（例如 `1676646144,-39 0x0`），说明 WindowServer 没有通过
+  `set_transaction_args` 填它。`bgr_display_present.damage_*` 继续是整屏；端到端 damage 需要另找来源
+  （比较帧或 SkyLight 的 damage 跟踪），不能靠这个 API。
+- `tools/perf/link-fps`：present2 下 framebuffer 是旧帧，`fbperf`/`fbshot` 失效；新工具按 viewer 的方式
+  连接 viewer link，统计每秒帧数与拷贝 MB/s（`sudo tools/perf/link-fps --seconds 20`）。

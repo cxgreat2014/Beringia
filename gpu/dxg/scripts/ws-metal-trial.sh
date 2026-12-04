@@ -78,7 +78,9 @@ patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/
 # shellcheck disable=SC2086  # the flags are separate words
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
 patch+=" $(q "Google Chrome") $flags file:///Users/Shared/beringia.html \"\$MNT\""
-patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh 240 40 4 \"\$MNT\""
+# macos-top.sh's DELAY COUNT INTERVAL: the default starts after the soak's first minute; a short soak or a CPU
+# measurement wants it earlier (BERINGIA_TRIAL_TOP="60 20 2").
+patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
 patch+=" && python3 -I tools/disk/gui-user.py"	# experiment.sh appends the mount point to the last command
 
 # WindowServer's own unified-log lines about compositing, Metal, CoreDisplay and the GPU
