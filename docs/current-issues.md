@@ -597,3 +597,10 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   到 10.x caps）。`vendor/` 是空的：weston/FreeRDP 按 `config/BUILD.md` 从 microsoft/weston-mirror、
   microsoft/FreeRDP-mirror 克隆后构建。所以 WSLg 的加速模型是“应用用 dzn/D3D12 渲染 + weston 合成 + RDP
   位图更新传输”，没有共享 GPU 表面；与 `wayland-info` 没有 dmabuf/`wl_drm` 一致。
+- `C:\...\ws\WSL2-Linux-Kernel`（dxgkrnl）确认内核层也没有零拷贝/显示加速可借：`drivers/hv/dxgkrnl/`
+  没有 dma-buf/PRIME 导出（搜到的 `dma_buffer` 是 D3D11 的 test buffer 字段）；`Microsoft/config-wsl` 里
+  `CONFIG_UDMABUF`、`CONFIG_DMABUF_HEAPS`、`CONFIG_DRM_VKMS`、`CONFIG_DRM_VIRTIO_GPU` **全部未启用**，
+  内核里没有任何虚拟显示驱动。GPU 只有 D3D12 命令提交，且每个同步调用是一次 VMBus 往返
+  （`dxgvmbus.c`: `vmbus_sendpacket(... COMPLETION_REQUESTED)` + completion 等待）——这是每个远程 Metal
+  调用（dzn→D3DKMT→VMBus）的延迟下限。三层（dzn / WSLg 合成器 / 内核）都堵死零拷贝；能优化的只有
+  “减少往返次数/命令数”（C）和 guest 侧工作。
