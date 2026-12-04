@@ -12,6 +12,7 @@
 #   bgr10-ring, bgr10-local test/bgr10.c through the ring and against the bridge itself
 #   display-readback-ring, display-readback-local  fused display ABI, whole/changed-page and padded-stride tests
 #   ringtest               test/ringtest.c: the ring alone, no GPU
+#   capture-ring-test      test/capture_ring_test.c: the capture wire format and chunk sender/parser on a ring
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 . "$(dirname "$0")/../../dxg/scripts/xnulinux.sh"
@@ -48,6 +49,8 @@ log "libxnu_m2v_ring.so"
 gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
 log "tests"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" -o "$out/ringtest"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_ring_test.c" "$here/capture_ring.c" \
+	-o "$out/capture-ring-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"
