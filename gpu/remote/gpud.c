@@ -538,6 +538,9 @@ struct display_ring {
 	// used here); dropped: answers the full ring had no room for; bad: malformed messages or a broken ring
 	uint64_t sent, answers, shown, unknown, dropped, bad;
 	uint64_t last_seq, seq_gaps, seq_gap_events, seq_repeats, seq_out_of_order;
+	// An accepted lookup compares the registered image seed with the PRESENT seed. B7's exact-frame matching needs
+	// to know whether they are equal in the real path or whether a lock/seed bump makes the PRESENT seed newer.
+	uint64_t seed_eq, seed_lt, seed_none, seed_lt_max;
 	bool have_seq;
 	struct budget_metric process_ns, publish_ns;
 	uint64_t anchor_at;              // one guest/host clock pair per second, never one per frame
@@ -1072,7 +1075,6 @@ static bool display_lookup_image(struct display_ring *d, const struct bgr_displa
 	struct display_image_entry *e;
 	const uint32_t ring = p->ring;
 
-	(void)d;
 	/* display.h: BGR_DISPLAY_RING_NONE (0xffffffff) means the kext found no device ring for the presenting task.
 	 * Do not look that up: the image table is keyed by a real ring id. (Ring ids are the host's slots,
 	 * host/gpu.c:150, 0..BERINGIA_GPU_MAX_RINGS-1.) */
@@ -1101,6 +1103,17 @@ static bool display_lookup_image(struct display_ring *d, const struct bgr_displa
 	if (p->pixel_format != 0x42475241u) {
 		display_lookup_log(p, "pixel format not BGRA", e);
 		return false;
+	}
+	if (p->seed && e->seed) {
+		if (e->seed == p->seed)
+			d->seed_eq++;
+		else {
+			d->seed_lt++;
+			if (p->seed - e->seed > d->seed_lt_max)
+				d->seed_lt_max = p->seed - e->seed;
+		}
+	} else {
+		d->seed_none++;
 	}
 	img->pixels = e->shm;
 	img->width = e->width;
@@ -1457,12 +1470,15 @@ static int display_drain(struct display_ring *d)
 static int display_stats(const struct display_ring *d, char *buf, size_t size)
 {
 	return snprintf(buf, size, "ring %u (display): %llu sent, %llu answers, %llu shown, %llu unknown, %llu dropped, "
-			"%llu bad, %llu seq_gaps, %llu seq_gap_events, %llu seq_repeats, %llu seq_out_of_order",
+			"%llu bad, %llu seq_gaps, %llu seq_gap_events, %llu seq_repeats, %llu seq_out_of_order, "
+			"seed_eq %llu, seed_lt %llu (max %llu), seed_none %llu",
 			d->id, (unsigned long long)d->sent, (unsigned long long)d->answers,
 			(unsigned long long)d->shown, (unsigned long long)d->unknown, (unsigned long long)d->dropped,
 			(unsigned long long)d->bad, (unsigned long long)d->seq_gaps,
 			(unsigned long long)d->seq_gap_events, (unsigned long long)d->seq_repeats,
-			(unsigned long long)d->seq_out_of_order);
+			(unsigned long long)d->seq_out_of_order, (unsigned long long)d->seed_eq,
+			(unsigned long long)d->seed_lt, (unsigned long long)d->seed_lt_max,
+			(unsigned long long)d->seed_none);
 }
 
 static void display_open(unsigned int id, unsigned int ring_size)
@@ -1768,7 +1784,7 @@ static int supervise(const char *spec)
 		if (now >= disp_stats_at) {
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 				if (disp[id].open) {
-					char b[256];
+					char b[384];
 
 					display_stats(&disp[id], b, sizeof(b));
 					fprintf(stderr, "[%d] %s\n", getpid(), b);
