@@ -412,6 +412,18 @@ bool xm2v_texture_display_readback(const Xm2vTexture *tex,
                                    uint32_t width, uint32_t height, uint32_t pixel_format,
                                    uint32_t bytes_per_row);
 
+/*
+ * Upload CPU-drawn pixels to the remote texture and install the same bytes as the display image in one synchronous
+ * operation. The caller holds the IOSurface read lock and passes its plane-0 pixels. A new daemon uploads the bytes
+ * and acknowledges the display registration without a GPU readback; an old daemon rejects the mode and the caller
+ * falls back to replace_region plus the legacy registration. The local bridge performs the upload only (it has no
+ * display registration channel). This is the syncFromIOSurfaceIfNeeded counterpart of display_readback.
+ */
+bool xm2v_texture_display_upload_register(const Xm2vTexture *tex, const void *bytes,
+                                          uint32_t surface_id, uint64_t seed,
+                                          uint32_t width, uint32_t height, uint32_t pixel_format,
+                                          uint32_t bytes_per_row);
+
 #ifdef __cplusplus
 }
 #endif

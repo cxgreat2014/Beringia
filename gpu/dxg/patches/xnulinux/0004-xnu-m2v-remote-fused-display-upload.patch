@@ -1,0 +1,100 @@
+diff --git a/gpu/xnu-m2v-remote/client.c b/gpu/xnu-m2v-remote/client.c
+index c84bb92..1a24b5e 100644
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -613,6 +613,27 @@ bool xm2v_texture_display_readback(const Xm2vTexture *tex, void *out, uint32_t s
+     free(p); return ok;
+ }
+ 
++bool xm2v_texture_display_upload_register(const Xm2vTexture *tex, const void *bytes, uint32_t surface_id,
++                                          uint64_t seed, uint32_t width, uint32_t height,
++                                          uint32_t pixel_format, uint32_t bpr) {
++    struct xr_lay L;
++    if (!tex || !bytes || !surface_id || !width || !height || pixel_format != 0x42475241u ||
++        bpr < (uint64_t)width * 4 || (uint64_t)bpr * height > (256ull << 20)) return false;
++    if (!xr_tex_layout(tex, &L, bpr, 0, width, height, 1) || L.rowlen != (uint64_t)width * 4 ||
++        L.rows != height || L.mem != (uint64_t)bpr * height) return false;
++    uint8_t *packed = 0;
++    if (!xr_lay_dense(&L)) { packed = malloc(L.packed + 8); if (!packed) return false; xr_lay_pack(&L, packed, bytes); }
++    uint64_t a[17] = { XID(tex), bpr, 0, 0, 0, 0, width, height, 1, 0, 0, L.rowlen, L.rows,
++                       surface_id, seed, pixel_format, 2 };
++    xr_lock();
++    uint8_t *m = xr_begin(OP_xm2v_texture_display_readback, xr_req()); uint64_t req = xr_cur_req;
++    m = xr_bytes(m, a, sizeof a); xr_end_raw(m, packed ? packed : bytes, L.packed);
++    free(packed);
++    uint64_t len = 0; uint8_t *p = xr_wait(req, &len);
++    bool ok = p && len == 8 && p[0];
++    free(p); return ok;
++}
++
+ /* ---- libraries, functions, pipelines ---- */
+ 
+ static Xm2vLibrary *xr_sync_new(struct xh *nh, uint64_t req) {	// with the stream held; lets go of it
+diff --git a/gpu/xnu-m2v-remote/gen.py b/gpu/xnu-m2v-remote/gen.py
+index c24fdc3..8e07bde 100644
+--- a/gpu/xnu-m2v-remote/gen.py
++++ b/gpu/xnu-m2v-remote/gen.py
+@@ -24,6 +24,8 @@ xm2v_shared_event_notify xm2v_shared_event_wait_until xm2v_pixel_format_is_ycbcr
+ xm2v_argument_encoder_set_argument_buffer xm2v_argument_encoder_set_argument_buffer_array_element xm2v_argument_encoder_set_buffer
+ xm2v_argument_encoder_set_texture xm2v_argument_encoder_set_sampler xm2v_argument_encoder_set_compute_pipeline
+ xm2v_argument_encoder_set_render_pipeline'''.split())
++# C entry points whose wire form is another operation's: no opcode and no generated server case of their own.
++ALIASES = set('''xm2v_texture_display_upload_register'''.split())
+ # creations answered (ok or not): rare, and their callers act on a failure
+ SYNC_NEW = set('''xm2v_library_new_function xm2v_library_new_extern_function xm2v_compute_pipeline_new xm2v_function_new_argument_encoder
+ xm2v_argument_encoder_new_nested xm2v_shared_event_new_with_handle xm2v_shared_event_new_handle'''.split())
+@@ -46,6 +48,7 @@ def parse_param(p):
+     return t, n, m.group(3)
+ for ret, name, params in protos:
+     ret = ' '.join(ret.split()); names.append(name)
++    if name in ALIASES: manual.append(name); continue
+     ps = [] if params.strip() in ('', 'void') else [parse_param(p) for p in params.split(',')]
+     ops.append(name)
+     if name in MANUAL: manual.append(name); continue
+diff --git a/gpu/xnu-m2v-remote/server.c b/gpu/xnu-m2v-remote/server.c
+index df1d5cf..316f18f 100644
+--- a/gpu/xnu-m2v-remote/server.c
++++ b/gpu/xnu-m2v-remote/server.c
+@@ -182,6 +182,19 @@ static bool sv_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t s
+ static void sv_display_release(void *owner, uint8_t *px, uint64_t len) { (void)owner; (void)len; free(px); }
+ #endif
+ 
++// A synchronous upload+register: the request already carries the packed pixels, so a plain server only uploads them.
++// gpud replaces this hook to install the same bytes as the display image without a GPU readback.
++#ifndef XR_DISPLAY_UPLOAD
++#define XR_DISPLAY_UPLOAD sv_display_upload
++static bool sv_display_upload(Xm2vTexture *tex, const uint8_t *packed, uint64_t rowlen, uint32_t surface_id,
++                              uint64_t seed, uint32_t width, uint32_t height, uint32_t pixel_format,
++                              uint32_t surface_bpr) {
++    (void)tex; (void)packed; (void)rowlen; (void)surface_id; (void)seed;
++    (void)width; (void)height; (void)pixel_format; (void)surface_bpr;
++    return true;
++}
++#endif
++
+ static void serve(void) {
+     size_t cap = 1 << 20; uint8_t *msg = aligned_alloc(64, cap);
+     if (stats) { pthread_t t; pthread_create(&t, 0, stats_thread, 0); }
+@@ -284,13 +297,20 @@ static void serve(void) {
+             bool shape = t && a[2] == 0 && !a[3] && !a[4] && !a[5] && a[8] == 1 && !a[9] && !a[10] &&
+                 a[6] && a[6] <= (256ull << 20) / 4 && a[7] && a[1] >= a[6] * 4 && a[1] <= (256ull << 20) &&
+                 a[7] <= (256ull << 20) / a[1] && a[11] == a[6] * 4 && a[12] == a[7] && a[13] &&
+-                a[15] == 0x42475241u && a[16] <= 1 && !sv_bad;
++                a[15] == 0x42475241u && a[16] <= 2 && !sv_bad;
+             if (shape) shape = xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) &&
+                 L.mem == a[1] * a[7] && L.mem <= (256ull << 20) && L.rowlen == a[6] * 4 && L.rows == a[7];
+             uint64_t np = shape ? (L.packed + XR_PAGE - 1) / XR_PAGE : 0;
+-            if (!shape || (a[16] == 0 ? sv_left(m) != 0 : sv_left(m) != np * 8)) {
++            uint64_t tail = a[16] == 0 ? 0 : a[16] == 1 ? np * 8 : L.packed;
++            if (!shape || sv_left(m) != tail) {
+                 sv_null(h.op, 0); sv_answer(h.req, &ok, 8); break;
+             }
++            if (a[16] == 2) {
++                ok = xm2v_texture_replace_region(t, 0, 0, 0, a[6], a[7], 1, 0, 0, m, L.rowlen, 0) &&
++                     XR_DISPLAY_UPLOAD(t, m, L.rowlen, a[13], a[14], a[6], a[7], a[15], a[1]);
++                if (!ok) sv_fail(h.op);
++                sv_answer(h.req, &ok, 8); break;
++            }
+             uint8_t *px = 0, *packed, *scratch = 0, *out = 0; void *owner = 0;
+             ok = XR_DISPLAY_ACQUIRE(t, a[13], a[14], a[6], a[7], a[15], a[1], &px, &owner);
+             if (!ok) { sv_fail(h.op); sv_answer(h.req, &ok, 8); break; }

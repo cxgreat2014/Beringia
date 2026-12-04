@@ -3,7 +3,9 @@
 Status: implementation contract for the `work-144hz` branch. Loopback tests and
 the real T2 run pass (`docs/research/2026-12-05-t2-fused-display-run.md`); the
 legacy `get_bytes + display_register` path remains the fallback and is still the
-default for builds that do not define `XCM_DISPLAY_FUSED_DEFAULT`.
+default for builds that do not define `XCM_DISPLAY_FUSED_DEFAULT`. Mode 2
+(upload+register) extends the same opcode for the CPU-drawn direction; its
+loopback tests pass and the T3 run records the real result.
 
 ## Purpose
 
@@ -54,6 +56,25 @@ registration channel. Eligibility in the plugin is plane 0, BGRA, matching
 surface/texture geometry and a nonzero surface id and stride. The seed is read
 after the IOSurface write lock succeeds.
 
+The opposite direction (CPU-drawn pixels that must reach both the remote
+texture and the display image) uses the same opcode in mode 2:
+
+```c
+bool xm2v_texture_display_upload_register(const Xm2vTexture *tex,
+    const void *bytes, uint32_t surface_id, uint64_t seed,
+    uint32_t width, uint32_t height, uint32_t pixel_format,
+    uint32_t bytes_per_row);
+```
+
+`xm2v_texture_display_upload_register` is a C entry point only: it is listed in
+`ALIASES` in `gen.py`, so it gets no opcode of its own, no generated server
+case and no renumbering of the existing operations. The local Rust export
+performs the upload with `replace_region` and returns its result (it has no
+registration channel). The ring client packs rows to `width * 4` and sends mode
+2. The plugin calls it from `syncFromIOSurfaceIfNeeded` while holding the
+IOSurface read lock; success replaces both the legacy `replace_region` and the
+registration readback.
+
 ## Request
 
 The body is 17 eight-byte slots followed by an optional hash tail:
@@ -65,7 +86,7 @@ The body is 17 eight-byte slots followed by an optional hash tail:
  9 mip = 0          10 slice = 0          11 layout rowlen = width * 4
 12 layout rows = height                    13 surface_id
 14 seed             15 pixel_format = 'BGRA'
-16 response mode: 0 = whole, 1 = changed pages
+16 response mode: 0 = whole, 1 = changed pages, 2 = upload+register
 ```
 
 The output pointer is never put on the wire. The packed layout is
@@ -77,6 +98,13 @@ Changed-page mode has `ceil(packed / 4096)` 64-bit hashes of the caller's
 current packed pixels. As with `get_bytes`, large reads use this mode unless
 `/var/tmp/xm2v-read-whole` exists; small reads and forced-whole reads use mode
 0.
+
+Mode 2's tail is the packed pixels themselves, `rowlen * height` bytes, with no
+hash table. The server writes them into the remote texture with
+`replace_region`, then passes the same bytes to the display-upload hook, which
+writes them into a host-owned image and installs it with the same synchronous
+registration ACK as mode 0/1. The client sends `rowlen == width * 4`; a padded
+surface stride is packed before transmission.
 
 ## Response
 
@@ -102,6 +130,12 @@ validates every record and the complete response length before returning
 success. Padded row bytes and guard bytes outside the region's rows are not
 written in the guest. Registration storage keeps its original stride; packing
 for the response uses separate scratch memory when necessary.
+
+Mode 2 returns only the eight-byte `ok`; the pixels travel in the request.
+Success means both the texture upload and the display registration ACK
+completed. A failure after the upload leaves the texture written but the
+registration absent; the plugin's legacy fallback then performs the normal
+registration readback, so PRESENT never uses an unacknowledged image.
 
 ## Registration ordering and failure
 
@@ -152,3 +186,11 @@ from a future asynchronous CPU-flush/display-ready ACK.
    a fused success; repeated frames cannot install the preceding memfd.
 10. Real T2 uses a visible viewer and checks zero old/torn/zero frames before
     reporting performance.
+11. Upload mode: dense and padded source rows reach the texture unchanged,
+    the caller's guard bytes are untouched, and the upload export works both
+    through the ring and against the local bridge.
+12. An upload in a registration drop/EOF fault mode returns failure, and the
+    legacy readback still returns the uploaded pixels; invalid texture,
+    surface, format, stride and null bytes return false without a request.
+13. Adding the upload entry point changes no opcode: the static assertions on
+    27, 146, 147, 148, 149, 150 and 151 still hold.

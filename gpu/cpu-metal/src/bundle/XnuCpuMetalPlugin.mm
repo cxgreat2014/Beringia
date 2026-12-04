@@ -236,6 +236,7 @@ enum XcmPerfKind : size_t {
     XCM_PERF_WRITER_WAIT,
     XCM_PERF_GET_BYTES,
     XCM_PERF_DISPLAY_FUSED,
+    XCM_PERF_DISPLAY_UPLOAD,
     XCM_PERF_FLUSH_IOSURFACES,
     XCM_PERF_KINDS
 };
@@ -248,7 +249,7 @@ static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
 static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
-    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "flush_iosurfaces"
+    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces"
 };
 static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
     10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000,
@@ -632,6 +633,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
         uint32_t seed = IOSurfaceGetSeed(_iosurface);
         if (_iosurfaceSyncedIn && seed == _iosurfaceSeed) return;
         if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess) {
+            bool uploaded = false;
             if (_iosurfaceIsYCbCrBacking && _buffer && _buffer->_handle) {
                 void *src = IOSurfaceGetBaseAddress(_iosurface);
                 size_t allocSz = IOSurfaceGetAllocSize(_iosurface);
@@ -642,7 +644,35 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                 void *base = nullptr;
                 size_t bpr = 0;
                 if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
-                    xm2v_texture_replace_region(_handle, 0, 0, 0, _width, _height, 1, 0, 0, base, bpr, 0);
+                    uint32_t sid = IOSurfaceGetID(_iosurface);
+                    uint32_t pf = IOSurfaceGetPixelFormat(_iosurface);
+                    uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface);
+                    uint32_t h = (uint32_t)IOSurfaceGetHeight(_iosurface);
+                    size_t surfaceBpr = IOSurfaceGetBytesPerRow(_iosurface);
+#if defined(XCM_DISPLAY_FUSED_DEFAULT)
+                    const bool allowFused = true;
+#else
+                    const bool allowFused = false;
+#endif
+                    if (allowFused && _iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width &&
+                        h == _height && w && h && surfaceBpr == bpr && bpr <= UINT32_MAX) {
+                        /* One request uploads these locked bytes to the remote texture and installs the same bytes
+                         * as the display image, acknowledged before it returns. An old daemon or any failure uses
+                         * the legacy replace_region plus registration readback below. */
+                        uint64_t perf = xcmPerfStart();
+                        uploaded = xm2v_texture_display_upload_register(_handle, base, sid, seed, w, h, pf,
+                                                                        (uint32_t)bpr);
+                        xcmPerfRecord(XCM_PERF_DISPLAY_UPLOAD, xcmPerfElapsed(perf));
+                        if (!uploaded) {
+                            static int sUploadFallbackLogs = 0;
+                            if (sUploadFallbackLogs++ < 10)
+                                os_log_error(OS_LOG_DEFAULT,
+                                             "XnuCpuMetal: fused display upload failed; legacy fallback (sid=0x%x)",
+                                             sid);
+                        }
+                    }
+                    if (!uploaded)
+                        xm2v_texture_replace_region(_handle, 0, 0, 0, _width, _height, 1, 0, 0, base, bpr, 0);
                 }
             }
             IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
@@ -650,7 +680,10 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
              * (field: present == registered + 1), which display_lookup_image reads as a stale image. */
             _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
             _iosurfaceSyncedIn = YES;
-            [self registerDisplayImage:_iosurfaceSeed];   // the remote texture now holds the IOSurface's current bytes
+            /* The upload already registered the same locked bytes under the entry seed; a newer PRESENT seed is
+             * accepted by display_lookup_image, and registering again would read the texture back. */
+            if (!uploaded)
+                [self registerDisplayImage:_iosurfaceSeed];   // the remote texture now holds the IOSurface's bytes
         }
     }
 }

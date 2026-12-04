@@ -29,4 +29,6 @@ nm=${BERINGIA_HOST_NM:-llvm-nm-21}
 command -v "$nm" > /dev/null || die "$nm is missing (Debian/Ubuntu: llvm-21; or set BERINGIA_HOST_NM)"
 "$nm" -gU "$dist/lib/libxnu_m2v.dylib" | grep -q '_xm2v_texture_display_readback$' ||
 	die "$dist/lib/libxnu_m2v.dylib: the local fused display readback export is missing"
+"$nm" -gU "$dist/lib/libxnu_m2v.dylib" | grep -q '_xm2v_texture_display_upload_register$' ||
+	die "$dist/lib/libxnu_m2v.dylib: the local fused display upload export is missing"
 log "built $dist/lib/libxnu_m2v.dylib"

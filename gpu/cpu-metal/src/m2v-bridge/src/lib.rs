@@ -2684,6 +2684,45 @@ pub extern "C" fn xm2v_texture_display_register(
     false
 }
 
+/* The local fused upload has no display registration channel either; it owes the texture the caller's CPU pixels. */
+#[no_mangle]
+pub extern "C" fn xm2v_texture_display_upload_register(
+    tex: *const Texture,
+    bytes: *const c_void,
+    surface_id: u32,
+    _seed: u64,
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    bytes_per_row: u32,
+) -> bool {
+    if tex.is_null()
+        || bytes.is_null()
+        || surface_id == 0
+        || width == 0
+        || height == 0
+        || pixel_format != 0x42475241
+        || bytes_per_row < width.saturating_mul(4)
+        || (bytes_per_row as u64) * (height as u64) > (256u64 << 20)
+    {
+        return false;
+    }
+    xm2v_texture_replace_region(
+        tex,
+        0,
+        0,
+        0,
+        width as u64,
+        height as u64,
+        1,
+        0,
+        0,
+        bytes,
+        bytes_per_row as u64,
+        0,
+    )
+}
+
 /* The local fused path still owes the caller real CPU-visible pixels. Only display registration is absent locally. */
 #[no_mangle]
 pub extern "C" fn xm2v_texture_display_readback(

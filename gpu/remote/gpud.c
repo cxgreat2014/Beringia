@@ -186,11 +186,16 @@ static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t
 	uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bytes_per_row,
 	uint8_t **out, void **owner);
 static void gpud_display_release(void *owner, uint8_t *pixels, uint64_t len);
+static bool gpud_display_upload(Xm2vTexture *tex, const uint8_t *packed, uint64_t rowlen,
+	uint32_t surface_id, uint64_t seed, uint32_t width, uint32_t height,
+	uint32_t pixel_format, uint32_t bytes_per_row);
 #define XR_DISPLAY_ACQUIRE gpud_display_acquire
 #define XR_DISPLAY_RELEASE gpud_display_release
+#define XR_DISPLAY_UPLOAD gpud_display_upload
 #include "server.c"
 #undef XR_DISPLAY_ACQUIRE
 #undef XR_DISPLAY_RELEASE
+#undef XR_DISPLAY_UPLOAD
 #undef pthread_create
 #undef main
 #undef send
@@ -290,7 +295,9 @@ struct budget_metric {
 };
 static struct budget_metric registration_total, registration_readback;
 static struct budget_metric fused_total, fused_readback;
+static struct budget_metric upload_total, upload_copy;
 static uint64_t fused_ack_ok, fused_ack_fail;
+static uint64_t upload_ack_ok, upload_ack_fail;
 static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
 static int budget_report(struct budget_metric *m, const char *name, char *buf, size_t size,
 			 pthread_mutex_t *lock);
@@ -320,6 +327,12 @@ static void *ring_stats(void *unused)
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		fprintf(stderr, "[%d] FUSED ack_ok=%llu ack_fail=%llu\n", getpid(),
 			(unsigned long long)fused_ack_ok, (unsigned long long)fused_ack_fail);
+		budget_report(&upload_total, "upload_total", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&upload_copy, "upload_copy", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		fprintf(stderr, "[%d] UPLOAD ack_ok=%llu ack_fail=%llu\n", getpid(),
+			(unsigned long long)upload_ack_ok, (unsigned long long)upload_ack_fail);
 	}
 	return 0;
 }
@@ -955,6 +968,71 @@ static void gpud_display_release(void *owner, uint8_t *pixels, uint64_t len)
 {
 	(void)owner;
 	munmap(pixels, (size_t)len);
+}
+
+/* server.c's upload hook: the guest has already written these pixels into the remote texture with replace_region.
+ * Copy the same CPU bytes into a host image and install it synchronously, instead of reading the texture back. */
+static bool gpud_display_upload(Xm2vTexture *tex, const uint8_t *packed, uint64_t rowlen,
+	uint32_t surface_id, uint64_t seed, uint32_t width, uint32_t height,
+	uint32_t pixel_format, uint32_t bytes_per_row)
+{
+	uint64_t started = now_ns(), len = (uint64_t)bytes_per_row * height, copy_at;
+	struct display_image_reg reg;
+	uint8_t *map;
+	uint32_t y;
+	int fd, ack;
+
+	if (!tex || !packed || !surface_id || !width || !height || pixel_format != 0x42475241u ||
+	    (uint64_t)bytes_per_row < (uint64_t)width * 4 || rowlen != (uint64_t)width * 4 ||
+	    len > DISPLAY_IMAGE_MAX || (uint64_t)rowlen * height > len) {
+		upload_ack_fail++;
+		return false;
+	}
+	fd = memfd_create("beringia-display-upload", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, (off_t)len)) {
+		if (fd >= 0) close(fd);
+		upload_ack_fail++;
+		return false;
+	}
+	map = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) {
+		close(fd);
+		upload_ack_fail++;
+		return false;
+	}
+	copy_at = now_ns();
+	if (rowlen == bytes_per_row) {
+		memcpy(map, packed, (size_t)rowlen * height);
+	} else {
+		for (y = 0; y < height; y++)
+			memcpy(map + (uint64_t)y * bytes_per_row, packed + (uint64_t)y * rowlen, (size_t)rowlen);
+	}
+	budget_record(&upload_copy, now_ns() - copy_at, &registration_lock);
+	reg = (struct display_image_reg){
+		.ring = bgr_gpud_ring_id(),
+		.surface_id = surface_id,
+		.seed = seed,
+		.width = width,
+		.height = height,
+		.pixel_format = pixel_format,
+		.bytes_per_row = bytes_per_row,
+		.resource_id = xm2v_texture_gpu_resource_id(tex),
+	};
+	ack = bgr_gpud_image_register_sync(&reg, fd); // takes and closes fd on every path
+	if (ack) {
+		static int fail_logs;
+		if (fail_logs++ < 8)
+			fprintf(stderr, "[%d] upload display registration sid=%u seq=%llu failed: %s\n", getpid(),
+				surface_id, (unsigned long long)reg.reserved, strerror(-ack));
+		munmap(map, (size_t)len);
+		upload_ack_fail++;
+		budget_record(&upload_total, now_ns() - started, &registration_lock);
+		return false;
+	}
+	upload_ack_ok++;
+	budget_record(&upload_total, now_ns() - started, &registration_lock);
+	munmap(map, (size_t)len);
+	return true;
 }
 
 /*

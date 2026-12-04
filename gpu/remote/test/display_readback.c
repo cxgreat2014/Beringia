@@ -47,7 +47,10 @@ static void check_rows(const char *what, const uint8_t *got, const uint8_t *want
 {
     for (uint32_t y = 0; y < h; y++)
         if (memcmp(got + y * bpr, want + y * bpr, (size_t)w * 4)) {
-            fprintf(stderr, "FAIL: %s differs at row %u\n", what, y);
+            size_t i = 0;
+            while (i < (size_t)w * 4 && got[y * bpr + i] == want[y * bpr + i]) i++;
+            fprintf(stderr, "FAIL: %s differs at row %u byte %zu: got %02x want %02x\n", what, y, i,
+                    got[y * bpr + i], want[y * bpr + i]);
             exit(1);
         }
 }
@@ -61,6 +64,17 @@ static void fused(Xm2vTexture *t, void *out, uint32_t sid, uint64_t seed,
                   uint32_t w, uint32_t h, size_t bpr)
 {
     CK(xm2v_texture_display_readback(t, out, sid, seed, w, h, 0x42475241u, (uint32_t)bpr));
+}
+
+static void upload(Xm2vTexture *t, const void *pixels, uint32_t sid, uint64_t seed,
+                   uint32_t w, uint32_t h, size_t bpr)
+{
+    CK(xm2v_texture_display_upload_register(t, pixels, sid, seed, w, h, 0x42475241u, (uint32_t)bpr));
+}
+
+static void readback(Xm2vTexture *t, void *out, uint32_t w, uint32_t h, size_t bpr)
+{
+    CK(xm2v_texture_get_bytes(t, out, bpr, 0, 0, 0, 0, w, h, 1, 0, 0));
 }
 
 static void ack_fault_case(const char *mode)
@@ -84,6 +98,10 @@ static void ack_fault_case(const char *mode)
         CK(!xm2v_texture_display_readback(t, out, 9, 301, SMALL_W, SMALL_H, 0x42475241u, (uint32_t)bpr));
         CK(xm2v_texture_get_bytes(t, out, bpr, 0, 0, 0, 0, SMALL_W, SMALL_H, 1, 0, 0));
         check_rows("ACK failure legacy fallback", out, want, bpr, SMALL_W, SMALL_H);
+        /* The upload is gated by the same ACK: no acknowledgement, no success. */
+        CK(!xm2v_texture_display_upload_register(t, want, 9, 302, SMALL_W, SMALL_H, 0x42475241u, (uint32_t)bpr));
+        CK(xm2v_texture_get_bytes(t, out, bpr, 0, 0, 0, 0, SMALL_W, SMALL_H, 1, 0, 0));
+        check_rows("ACK failure upload", out, want, bpr, SMALL_W, SMALL_H);
     } else {
         fprintf(stderr, "unknown DISPLAY_READBACK_ACK_MODE=%s\n", mode);
         exit(2);
@@ -128,6 +146,12 @@ int main(int argc, char **argv)
     memcpy(out, b, small_len);
     fused(small, out, 1, 101, SMALL_W, SMALL_H, small_bpr);
     check_rows("small whole", out, a, small_bpr, SMALL_W, SMALL_H);
+
+    /* Upload+register installs the caller's CPU bytes in the texture without a GPU readback. */
+    upload(small, b, 1, 102, SMALL_W, SMALL_H, small_bpr);
+    memset(out, 0x5a, small_len);
+    readback(small, out, SMALL_W, SMALL_H, small_bpr);
+    check_rows("upload dense", out, b, small_bpr, SMALL_W, SMALL_H);
 
     /* A large no-change read, then a full change and a one-page change, use changed-page mode unless forced whole. */
     size_t large_bpr = LARGE_W * 4, large_len = large_bpr * LARGE_H;
@@ -177,10 +201,28 @@ int main(int argc, char **argv)
     check_rows("padded rows", padded, padded_expected, padded_bpr, LARGE_W, LARGE_H);
     check_guards("padded", padded, padded_bpr, LARGE_W, LARGE_H, padded_len);
 
+    /* The upload packs padded source rows on the way out and must not touch the caller's guards. */
+    for (uint32_t y = 0; y < LARGE_H; y++) memcpy(padded + y * padded_bpr, lb + y * large_bpr, large_bpr);
+    for (uint32_t y = 0; y < LARGE_H; y++) memcpy(lo + y * large_bpr, padded + y * padded_bpr, large_bpr);
+    check_rows("upload source", lo, lb, large_bpr, LARGE_W, LARGE_H);
+    CK(xm2v_texture_replace_region(large, 0, 0, 0, LARGE_W, LARGE_H, 1, 0, 0, padded, padded_bpr, 0));
+    memset(lo, 0x5a, large_len);
+    readback(large, lo, LARGE_W, LARGE_H, large_bpr);
+    check_rows("control padded replace", lo, lb, large_bpr, LARGE_W, LARGE_H);
+    upload(large, padded, 2, 205, LARGE_W, LARGE_H, padded_bpr);
+    memset(lo, 0x5a, large_len);
+    readback(large, lo, LARGE_W, LARGE_H, large_bpr);
+    check_rows("upload padded rows", lo, lb, large_bpr, LARGE_W, LARGE_H);
+    check_guards("upload padded source", padded, padded_bpr, LARGE_W, LARGE_H, padded_len);
+
     /* Public validation failures do not send a request. */
     CK(!xm2v_texture_display_readback(large, padded, 0, 1, LARGE_W, LARGE_H, 0x42475241u, padded_bpr));
     CK(!xm2v_texture_display_readback(large, padded, 2, 1, LARGE_W, LARGE_H, 0x52474241u, padded_bpr));
     CK(!xm2v_texture_display_readback(large, padded, 2, 1, LARGE_W, LARGE_H, 0x42475241u, LARGE_W * 4 - 4));
+    CK(!xm2v_texture_display_upload_register(large, NULL, 2, 1, LARGE_W, LARGE_H, 0x42475241u, padded_bpr));
+    CK(!xm2v_texture_display_upload_register(large, padded, 0, 1, LARGE_W, LARGE_H, 0x42475241u, padded_bpr));
+    CK(!xm2v_texture_display_upload_register(large, padded, 2, 1, LARGE_W, LARGE_H, 0x52474241u, padded_bpr));
+    CK(!xm2v_texture_display_upload_register(large, padded, 2, 1, LARGE_W, LARGE_H, 0x42475241u, LARGE_W * 4 - 4));
 
     xm2v_texture_release(small); xm2v_texture_release(large); xm2v_device_release(dev);
     free(a); free(b); free(out); free(la); free(lb); free(expected); free(lo);
