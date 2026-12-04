@@ -28,6 +28,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 out=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
 cpu_bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
 include=$here/../cpu-metal/src/m2v-bridge/include
+agent_flags=()
+[ -z "${BERINGIA_CPU_METAL_AGENTS:-}" ] || agent_flags=(-DXR_CPU_AGENT="\"${BERINGIA_CPU_METAL_AGENTS}\"")
 otool=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-otool
 nm=${BERINGIA_HOST_NM:-llvm-nm-21}
 [ -f "$cpu_bundle/Contents/Frameworks/libxnu_m2v.dylib" ] ||
@@ -50,6 +52,7 @@ python3 -I "$src/gen.py" "$include/xnu_m2v.h"   # writes beside itself
 lib=$out/libxnu_m2v.dylib
 export BERINGIA_SDK
 "$here/../cpu-metal/scripts/darwin-cc" -O2 -Wall -dynamiclib -DXR_SWITCH -I"$src" -I"$include" \
+	"${agent_flags[@]}" \
 	-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" -I"$here/../remote" \
 	"$src/client.c" "$src/switch.c" "$src/xr_ring.c" -framework IOKit -framework CoreFoundation \
 	-install_name @rpath/libxnu_m2v.dylib -Wno-incompatible-pointer-types-discards-qualifiers -o "$lib"
