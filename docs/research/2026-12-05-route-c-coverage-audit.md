@@ -130,6 +130,16 @@ supporting tables. The screen-capture service is `kTCCServiceScreenCapture`.
 
 P1 must measure which of these works and survives a tccd restart.
 
+The repository already implements path 3 for bring-up probes:
+`tools/disk/tcc-grant.py` inserts
+`(service, client, client_type=1, auth_value=2, auth_reason=4, auth_version=1,
+csreq=NULL, flags=0)` into the system database by client path, and
+`tools/disk/probe-daemon.py` installs the probe as a LaunchDaemon/LaunchAgent. That
+was written for `cgprobe` (CoreGraphics display capture) and has not yet been proven
+for a ScreenCaptureKit stream; P1 should reuse it and record whether tccd keeps the
+grant across a reboot and whether replayd sees `hasTCC`. The prompt path (1) remains
+the product path; the database seed is a per-run test-image mechanism only.
+
 ## Runtime unknowns, not source gaps
 
 These cannot be resolved by reading more code:
