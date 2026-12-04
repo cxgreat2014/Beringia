@@ -568,7 +568,7 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
 - **零拷贝 spike（结论：当前栈不可行）**：`tools/perf/vk-probe`（`-lvulkan`，`VK_ICD_FILENAMES=dzn_icd.json`）
   查询 dzn：实例扩展 **没有 `VK_KHR_surface`/`VK_KHR_wayland_surface`**（dzn 未启用 Wayland WSI，也没有
   swapchain）；设备扩展有 `VK_KHR_external_memory_fd`/`external_semaphore_fd`，但 **没有
-  `VK_EXT_external_memory_dma_buf`、没有 DRM format modifiers**。因此既不能由 dzn 直接向 WSLg 的
+  `VK_EXT_external_memory_dma_buf`、没有 DRM format modifiers、也没有 `VK_EXT_external_memory_host`（47 个设备扩展全列过，无法导入 host/guest 指针）**。因此既不能由 dzn 直接向 WSLg 的
   Wayland 合成器 present，也不能导出 dmabuf 给 viewer/合成器导入；OPAQUE_FD 外部内存没有显示端的导入方。
   60 fps 的零拷贝前提在 dzn/WSLg 上不成立，需要 dzn 增加 dma_buf 导出或 Wayland WSI，或换一条显示通路
   （例如 host 侧直接合成）。探针工具已加入 `tools/perf`。
