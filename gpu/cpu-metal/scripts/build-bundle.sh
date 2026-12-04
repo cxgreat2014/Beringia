@@ -17,6 +17,8 @@ dist=$gpu/dist
 bundle=$dist/XnuCpuMetal.bundle
 tmp=$gpu/build/bundle
 export BERINGIA_SDK
+perf_flags=()
+[ -z "${BERINGIA_XCM_PERF_DEFAULT:-}" ] || perf_flags=(-DXCM_PERF_DEFAULT=1)
 for f in "$dist/m2v/lib/libxnu_m2v.dylib" "$dist/vulkan-loader/lib/libvulkan.1.dylib" \
 	"$dist/lavapipe/lib/libvulkan_lvp.dylib"; do
 	[ -f "$f" ] || die "missing $f (run the build-*.sh scripts first)"
@@ -57,7 +59,7 @@ exports:
 ...
 EOF
 "$here/scripts/darwin-c++" -bundle -O2 -std=c++20 -fobjc-arc -x objective-c++ \
-	-Wno-deprecated-declarations \
+	-Wno-deprecated-declarations "${perf_flags[@]}" \
 	-I"$dist/m2v/include" -I"$here/src/bundle" \
 	"$here/src/bundle/XnuCpuMetalPlugin.mm" \
 	-L"$bundle/Contents/Frameworks" -lxnu_m2v \

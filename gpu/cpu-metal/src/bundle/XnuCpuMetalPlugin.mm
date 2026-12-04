@@ -228,6 +228,84 @@ static void xcmAtomicMax(std::atomic<uint64_t> &slot, uint64_t val) {
     while (val > cur && !slot.compare_exchange_weak(cur, val, std::memory_order_relaxed)) {}
 }
 
+/* Opt-in command/IOSurface latency histograms. No per-frame logging: one snapshot every 15 s. The categories
+ * are call contexts, not additive frame stages (writer_wait can nest waitUntilCompleted). */
+enum XcmPerfKind : size_t {
+    XCM_PERF_WAIT_ASYNC,
+    XCM_PERF_WAIT_EXPLICIT,
+    XCM_PERF_WRITER_WAIT,
+    XCM_PERF_GET_BYTES,
+    XCM_PERF_FLUSH_IOSURFACES,
+    XCM_PERF_KINDS
+};
+static constexpr size_t XCM_PERF_BINS = 16;
+struct XcmPerfMetric {
+    std::atomic<uint64_t> count{0}, total{0}, max{0};
+    std::atomic<uint64_t> bins[XCM_PERF_BINS]{};
+};
+static XcmPerfMetric gXcmPerf[XCM_PERF_KINDS];
+static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
+static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
+    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "flush_iosurfaces"
+};
+static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
+    10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000,
+    4000000, 6940000, 10000000, 16670000, 33333000, 50000000, 100000000, UINT64_MAX
+};
+
+static inline bool xcmPerfOn() {
+#if defined(XCM_PERF_DEFAULT)
+    static bool on = true;
+#else
+    static bool on = getenv("XNU_CPU_METAL_PERF") != nullptr;
+#endif
+    return on;
+}
+static inline uint64_t xcmPerfStart() { return xcmPerfOn() ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0; }
+static inline uint64_t xcmPerfElapsed(uint64_t start) {
+    return start ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start : 0;
+}
+
+static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
+    if (!ns) return;
+    XcmPerfMetric &m = gXcmPerf[kind];
+    m.count.fetch_add(1, std::memory_order_relaxed);
+    m.total.fetch_add(ns, std::memory_order_relaxed);
+    xcmAtomicMax(m.max, ns);
+    size_t bin = 0;
+    while (bin + 1 < XCM_PERF_BINS && ns > gXcmPerfEdges[bin]) bin++;
+    m.bins[bin].fetch_add(1, std::memory_order_relaxed);
+
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    uint64_t prev = gXcmPerfLastLogNs.load(std::memory_order_relaxed);
+    if (prev != 0 && now - prev < 15ULL * 1000000000ULL) return;
+    if (!gXcmPerfLastLogNs.compare_exchange_strong(prev, now, std::memory_order_relaxed)) return;
+    for (size_t k = 0; k < XCM_PERF_KINDS; k++) {
+        XcmPerfMetric &s = gXcmPerf[k];
+        uint64_t count = s.count.exchange(0, std::memory_order_relaxed);
+        uint64_t total = s.total.exchange(0, std::memory_order_relaxed);
+        uint64_t max = s.max.exchange(0, std::memory_order_relaxed);
+        uint64_t bins[XCM_PERF_BINS];
+        if (!count) continue;
+        for (size_t i = 0; i < XCM_PERF_BINS; i++) bins[i] = s.bins[i].exchange(0, std::memory_order_relaxed);
+        double percentile[3];
+        const unsigned int wanted[3] = { 50, 95, 99 };
+        for (size_t p = 0; p < 3; p++) {
+            uint64_t target = (count * wanted[p] + 99) / 100, seen = 0;
+            size_t i = 0;
+            for (; i + 1 < XCM_PERF_BINS; i++) {
+                seen += bins[i];
+                if (seen >= target) break;
+            }
+            percentile[p] = (double)gXcmPerfEdges[i] / 1e6;
+        }
+        os_log_info(OS_LOG_DEFAULT,
+                    "XCM PERF %{public}s n=%llu mean=%.3f ms p50<=%.3f p95<=%.3f p99<=%.3f max=%.3f ms",
+                    gXcmPerfNames[k], (unsigned long long)count, (double)total / count / 1e6,
+                    percentile[0], percentile[1], percentile[2], (double)max / 1e6);
+    }
+}
+
 static void xcmMaybeLogNoCopyStats(void) {
     uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     uint64_t prev = gNoCopyLastLogNs.load(std::memory_order_relaxed);
@@ -441,7 +519,9 @@ static void xcmFlushIOSurfaceWriter(IOSurfaceRef surf) {
     }
     if (writer && [writer respondsToSelector:@selector(waitUntilCompleted)] &&
         [(id<MTLCommandBuffer>)writer status] >= MTLCommandBufferStatusCommitted) {
+        uint64_t perf = xcmPerfStart();
         [(id<MTLCommandBuffer>)writer waitUntilCompleted];
+        xcmPerfRecord(XCM_PERF_WRITER_WAIT, xcmPerfElapsed(perf));
     }
 }
 
@@ -559,7 +639,9 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             size_t bpr = 0;
             bool ok = false;
             if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
+                uint64_t perf = xcmPerfStart();
                 ok = xm2v_texture_get_bytes(_handle, base, bpr, 0, 0, 0, 0, _width, _height, 1, 0, 0);
+                xcmPerfRecord(XCM_PERF_GET_BYTES, xcmPerfElapsed(perf));
                 if (!ok) {
                     static int sSyncFailLogs = 0;
                     if (sSyncFailLogs < 10) {
@@ -2272,12 +2354,14 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     }
 }
 - (void)_flushIOSurfacesOnce {
+    uint64_t perf = xcmPerfStart();
     @synchronized(self) {
         if (_iosurfaceFlushed) return;
         _iosurfaceFlushed = YES;
         for (XcmTexture *tex in _dirtyIOSurfaceTextures) [tex syncToIOSurface];
         [_dirtyIOSurfaceTextures removeAllObjects];
     }
+    xcmPerfRecord(XCM_PERF_FLUSH_IOSURFACES, xcmPerfElapsed(perf));
 }
 - (void)_fireHandlersOnce {
     NSArray<MTLCommandBufferHandler> *sched = nil;
@@ -2373,7 +2457,9 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         dispatch_once(&once, ^{ waitQ = dispatch_queue_create("xcm.cb.wait", DISPATCH_QUEUE_CONCURRENT); });
         dispatch_async(waitQ, ^{
             if (_handle) {
+                uint64_t perf = xcmPerfStart();
                 bool wok = xm2v_command_buffer_wait_until_completed(_handle, 0);
+                xcmPerfRecord(XCM_PERF_WAIT_ASYNC, xcmPerfElapsed(perf));
                 uint32_t st = xm2v_command_buffer_status(_handle);
                 if (!wok || xcmTraceOn()) {
                     char ebuf[256] = {};
@@ -2395,7 +2481,11 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     [self waitUntilCompleted];
 }
 - (void)waitUntilCompleted {
-    if (_handle) xm2v_command_buffer_wait_until_completed(_handle, 0);
+    if (_handle) {
+        uint64_t perf = xcmPerfStart();
+        xm2v_command_buffer_wait_until_completed(_handle, 0);
+        xcmPerfRecord(XCM_PERF_WAIT_EXPLICIT, xcmPerfElapsed(perf));
+    }
     [self _flushIOSurfacesOnce];
     [self _fireHandlersOnce];
     [self _releaseRetainedResourcesOnce];
