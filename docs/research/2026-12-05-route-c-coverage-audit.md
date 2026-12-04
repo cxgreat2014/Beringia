@@ -178,6 +178,24 @@ real boot (install with `tools/disk/probe-daemon.py`, grant by path with
 `/var/tmp/<label>.log`). It is the first go/no-go; the capture ring and windows
 presenter follow only if it passes.
 
+### P1 run conditions (write before boot)
+
+- Single variable: only the capture probe is new; the full-screen Path B configuration
+  stays exactly at the T5/T6 state.
+- Per-run image patch: copy `capture-probe` to
+  `/usr/local/libexec/beringia/capture-probe`; run
+  `tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe`;
+  install the probe and a window owner (for example `redwindow`) as LaunchAgents in the
+  loginwindow/user session.
+- Visible viewer is mandatory; runq only, no headless boot; Windows display unchanged.
+- Observe: TCC preflight 1 after the grant; the target window in the shareable list;
+  at least 55 complete frames/s over 60 s at `--fps 60`; distinct IOSurface seeds;
+  IOSurfaceLock checksum succeeds; non-empty dirty-rect sets while the window changes;
+  resize/minimize/close do not crash and do not deliver stale frames.
+- Not claimed by P1: full-screen 144 Hz, per-window 144 Hz, end-to-end latency. A pass
+  only proves the capture source and TCC; the capture ring, VAIL v2 and presenter are
+  separate gates.
+
 ## References
 
 - `docs/research/2026-12-05-route-c-capture-plan.md`
