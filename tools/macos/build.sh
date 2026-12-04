@@ -22,12 +22,21 @@ for n in "${names[@]}"; do
 		srcf=$here/$n.c; extra=()
 	fi
 	extra_link=()
+	extra_src=()
+	extra_inc=()
 	if [ "$n" = capture-probe ]; then
+		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
+	fi
+	if [ "$n" = beringia-capture ]; then
+		# The agent is the capture ring's producer: capture_ring.c (bgr_capture_send) is compiled into it, so that the
+		# sender the tests cover on Linux is the one the guest runs. gpu/remote/capture.h and ring.h come with it.
+		extra_src=("$here/../../gpu/remote/capture_ring.c")
+		extra_inc=(-I"$here/../../gpu/remote")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
 	"$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld --ld-path="$ld" -mlinker-version=900 \
 		-Wl,-adhoc_codesign -O2 -Wall -Wextra -Werror "${extra[@]}" \
-		-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" \
-		-o "$out/$n" "$srcf" -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ImageIO "${extra_link[@]}"
+		-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" "${extra_inc[@]}" \
+		-o "$out/$n" "$srcf" "${extra_src[@]}" -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ImageIO "${extra_link[@]}"
 	log "built $out/$n"
 done

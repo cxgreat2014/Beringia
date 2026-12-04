@@ -69,3 +69,21 @@ They are meant for a run's copy, not for the golden image. Until the image build
 | `probe-daemon.py [--agent \| --aqua] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
 | `tcc-grant.py SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database |
 | `sandbox-allow-jit.py PROFILE... MNT` | Allows dynamic code generation in the named sandbox profiles (WindowServer's, for llvmpipe); weakens them, so test images only |
+
+### The Route C capture agent
+
+`tools/macos/build.sh beringia-capture` builds the guest capture agent (`tools/macos/beringia-capture.m`), which sends
+ScreenCaptureKit window frames to `beringia-gpud` over the capture ring. It is put in a run's image like the other
+probes, and screen recording is granted by path (a daemon gets no prompt):
+
+```sh
+python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$MNT"
+python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
+  /usr/local/libexec/beringia/beringia-capture "$MNT"
+```
+
+The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least one frame reached the ring. `--all`
+captures up to 16 on-screen layer-0 windows (the focused application's at 120 fps, the rest at 60 unless `--fps`
+says otherwise), and `--synthetic` writes patterned frames without ScreenCaptureKit, so a failed P2 run can be
+narrowed to the ring/agent or to SCK/TCC.
