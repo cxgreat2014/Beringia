@@ -913,10 +913,11 @@ static bool display_publish(struct display_ring *d, const struct bgr_display_pre
 }
 
 /*
- * The scanout surface's own guest RAM (PRESENT.phys), mapped through /dev/beringia-gpu: the guest's syncToIOSurface
- * already brought the pixels into it, so publishing from here avoids the serving process reading the same texture back
- * a second time (ADR 0008 stage 3, single-readback cut). The mapping is kept while the surface's PA stays the same. A
- * PA that is zero, short, or not mappable falls through to the image table as before.
+ * Experimental single-readback path, disabled by default. A display transaction/fence covers the GPU writer, but
+ * not the plugin's later asynchronous syncToIOSurface. Publishing this mapping without a CPU-flush acknowledgement
+ * exposed zero, stale and partially written scanout pages (2026-12-04 visual A/B and per-page comparison).
+ * BERINGIA_DISPLAY_GUEST=1 keeps the path available for a future completion protocol; the registered readback image
+ * is the correct default until that acknowledgement exists.
  */
 static struct {
 	unsigned long long pa;
@@ -928,6 +929,8 @@ static bool display_guest_image(const struct bgr_display_present *p, struct disp
 {
 	size_t need = (size_t)p->bytes_per_row * p->height;
 
+	if (!getenv("BERINGIA_DISPLAY_GUEST") || !atoi(getenv("BERINGIA_DISPLAY_GUEST")))
+		return false;
 	if (!p->pagelist_pa || !p->bytes_per_row || (size_t)p->pagelist_pages * 4096 < need)
 		return false;
 	if (!gsurf.map || gsurf.pa != p->pagelist_pa || gsurf.len < need) {

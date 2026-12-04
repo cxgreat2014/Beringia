@@ -4,7 +4,8 @@
  * AGXDeviceUserClient (APSL-2.0) and the macOS client library (gpu/dxg, GPL-2.0-or-later). Plain C, includes nothing;
  * the ring itself is struct beringia_gpu_ring_hdr in xnu/include/beringia/abi.h.
  *
- * A process opens the user client on the "IOAccelerator" service BeringiaMetalAccelerator with IOServiceOpen type
+ * A process finds the IOAccelerator carrying BERINGIA_RING_DEVICE_KEY (BeringiaAccelerator on the display, or
+ * BeringiaMetalAccelerator on IOResources) and opens its user client with IOServiceOpen type
  * BERINGIA_GPU_CONNECT_TYPE (any other type gets no client: Metal itself opens accelerators), calls OPEN, maps the ring
  * with IOConnectMapMemory64(BERINGIA_GPU_MEMORY_RING), and then moves bytes in the mapped ring by itself. It calls into
  * the kernel only to ring the host (KICK, when the header says the host sleeps) and to sleep (WAIT, after spinning).
@@ -14,6 +15,7 @@
 #ifndef BERINGIA_GPU_USER_CLIENT_H
 #define BERINGIA_GPU_USER_CLIENT_H
 
+#define BERINGIA_RING_DEVICE_KEY    "BeringiaRingDevice" /* IOAccelerator property: serves this connect type */
 #define BERINGIA_GPU_CONNECT_TYPE   0x4247524eu     /* IOServiceOpen type: 'BGRN' */
 #define BERINGIA_GPU_MEMORY_RING    0               /* IOConnectMapMemory64 type: the whole ring, read-write */
 

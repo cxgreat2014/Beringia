@@ -81,6 +81,8 @@ patch+=" $(q "Google Chrome") $flags file:///Users/Shared/beringia.html \"\$MNT\
 # macos-top.sh's DELAY COUNT INTERVAL: the default starts after the soak's first minute; a short soak or a CPU
 # measurement wants it earlier (BERINGIA_TRIAL_TOP="60 20 2").
 patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
+# A/B for client.c's changed-page readback fingerprints: the guest file selects its whole-texture path instead.
+[ -z "${BERINGIA_TRIAL_READ_WHOLE:-}" ] || patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.readwhole tools/macos/read-whole.sh \"\$MNT\""
 patch+=" && python3 -I tools/disk/gui-user.py"	# experiment.sh appends the mount point to the last command
 
 # WindowServer's own unified-log lines about compositing, Metal, CoreDisplay and the GPU

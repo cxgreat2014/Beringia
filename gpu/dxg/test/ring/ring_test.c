@@ -45,8 +45,21 @@ static void deadline(struct timespec *t, uint64_t us) {
 #define FAIL(...) do { fprintf(stderr, "ring_test: FAIL: " __VA_ARGS__); fputc('\n', stderr); errors++; } while (0)
 
 /* ---- the stand-in kext ---- */
-const char *IOServiceMatching(const char *name) { return name; }
-io_service_t IOServiceGetMatchingService(mach_port_t port, const char *m) { (void)port; return !strcmp(m, "BeringiaMetalAccelerator"); }
+/* The display's BeringiaAccelerator and the older IOResources BeringiaMetalAccelerator are different classes.
+ * Only the shared BeringiaRingDevice property is a stable match; this stand-in rejects the old class-only lookup. */
+struct FakeIOMatch { const char *class_name; bool ring_device; };
+static struct FakeIOMatch fake_match;
+const int fake_iokit_true;
+CFMutableDictionaryRef IOServiceMatching(const char *name) {
+    fake_match = (struct FakeIOMatch){ .class_name = name, .ring_device = false };
+    return &fake_match;
+}
+void CFDictionarySetValue(CFMutableDictionaryRef m, const void *key, const void *value) {
+    if (m && !strcmp(key, BERINGIA_RING_DEVICE_KEY) && value == kCFBooleanTrue) m->ring_device = true;
+}
+io_service_t IOServiceGetMatchingService(mach_port_t port, CFMutableDictionaryRef m) {
+    (void)port; return m && !strcmp(m->class_name, "IOAccelerator") && m->ring_device;
+}
 kern_return_t IOObjectRelease(io_service_t o) { (void)o; return 0; }
 kern_return_t IOServiceOpen(io_service_t s, mach_port_t t, uint32_t type, io_connect_t *c) {
     (void)s; (void)t; if (type != BERINGIA_GPU_CONNECT_TYPE) return kIOReturnUnsupported; *c = 7; return 0;

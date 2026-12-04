@@ -50,9 +50,6 @@ IOService *beringia_metal_accelerator_create(void);
 unsigned beringia_metal_mode(void);
 bool beringia_metal_on_display(void);
 
-/* The property the client library matches (gpu/dxg/src/xr_ring.c): this accelerator serves the ring's connect type */
-#define BERINGIA_RING_DEVICE_KEY    "BeringiaRingDevice"
-
 /* The remote device's shared state, set up once by the accelerator that serves the rings (BeringiaGPUUserClient.cpp). */
 bool beringiaGPUStart(IOService *accelerator);
 void beringiaGPUStop(void);

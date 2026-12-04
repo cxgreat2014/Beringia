@@ -22,8 +22,15 @@ typedef struct { uint32_t numer, denom; } mach_timebase_info_data_t;
 #define kIOReturnNotOpen            ((kern_return_t)0xe00002cd)
 #define kIOReturnAborted            ((kern_return_t)0xe00002eb)
 
-const char *IOServiceMatching(const char *name);
-io_service_t IOServiceGetMatchingService(mach_port_t port, const char *matching);
+struct FakeIOMatch;
+typedef struct FakeIOMatch *CFMutableDictionaryRef;
+#define CFSTR(s)                    (s)
+extern const int fake_iokit_true;
+#define kCFBooleanTrue              ((const void *)&fake_iokit_true)
+
+CFMutableDictionaryRef IOServiceMatching(const char *name);
+void CFDictionarySetValue(CFMutableDictionaryRef matching, const void *key, const void *value);
+io_service_t IOServiceGetMatchingService(mach_port_t port, CFMutableDictionaryRef matching);
 kern_return_t IOObjectRelease(io_service_t object);
 kern_return_t IOServiceOpen(io_service_t service, mach_port_t task, uint32_t type, io_connect_t *connect);
 kern_return_t IOServiceClose(io_connect_t connect);

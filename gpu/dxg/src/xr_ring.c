@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The ring transport of ADR 0008 stage 1 (xr_ring.h). The process opens AGXDeviceUserClient on BeringiaMetalAccelerator
-// (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h), which allocates a ring of wired XNU memory and registers it with
+// The ring transport of ADR 0008 stage 1 (xr_ring.h). The process finds an IOAccelerator with BeringiaRingDevice and
+// opens AGXDeviceUserClient on it (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h), which allocates a ring of wired XNU memory and registers it with
 // the host; beringia-gpud maps the same pages on Linux. The ring itself is gpu/remote/ring.h, the guest's side of it,
 // shared with the daemon and the kext: the counters and their order, the 8-byte padding of every message (so the bytes
 // client.c writes and reads are exactly its TCP stream), and when to ring. This file adds what ring.h leaves to its
@@ -15,6 +15,7 @@
 #ifdef XR_RING_FAKE
 #include "fake_iokit.h"	// gpu/dxg/test/ring: the loopback test on Linux, against a stand-in kext and daemon
 #else
+#include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -54,8 +55,10 @@ static bool rg_fail(const char *what, kern_return_t kr) {
 
 int xr_ring_open(char *err, size_t errlen) {
     if (rg_open) return 0;
-    io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("BeringiaMetalAccelerator"));
-    if (!sv) { snprintf(err, errlen, "no BeringiaMetalAccelerator (boot argument beringia_metal)"); return -1; }
+    CFMutableDictionaryRef match = IOServiceMatching("IOAccelerator");
+    if (match) CFDictionarySetValue(match, CFSTR(BERINGIA_RING_DEVICE_KEY), kCFBooleanTrue);
+    io_service_t sv = match ? IOServiceGetMatchingService(kIOMainPortDefault, match) : 0;
+    if (!sv) { snprintf(err, errlen, "no IOAccelerator with BeringiaRingDevice (boot argument beringia_metal)"); return -1; }
     kern_return_t kr = IOServiceOpen(sv, mach_task_self(), BERINGIA_GPU_CONNECT_TYPE, &rg_conn);
     IOObjectRelease(sv);
     if (kr != KERN_SUCCESS) { rg_conn = 0; snprintf(err, errlen, "its user client did not open (%#x)", kr); return -1; }

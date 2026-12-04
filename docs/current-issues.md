@@ -555,6 +555,11 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   无 agent 崩溃；拖动 12 s：link-fps **16.5 帧/s**（基线 10.9，+50%），presents 8.75/s，hosted CPU 96%。
 - 仍剩：guest 的 `syncToIOSurface` 读回（每帧 8–10 ms）与 WindowServer 的命令量是当前上限；下一步是
   帧差 damage（减少 daemon/viewer 的整帧拷贝）与零拷贝 spike。
+- **2026-12-04  correctness 回退**：后续 A/B 证明 PRESENT/fence 不包含插件异步 CPU flush 的完成确认，
+  直映射可读到全零或旧页面，连续截图出现正常帧与水平噪线交替；registered readback 对照则持续正常。
+  `BERINGIA_DISPLAY_GUEST` 现在默认关闭，只有显式设为 1 才启用该实验路径；默认恢复 registered
+  readback。要重新启用 single-readback，必须先增加 GPU 完成 → CPU flush → display PRESENT 的明确 ack，
+  不能把 IOAF2 fence 或 shared-event host setter 当作这个 ack（run `20261204-181141`，12/12 正常）。
 
 ### 2026-12-04 深夜（二）：帧差 damage 实测为负、零拷贝 spike 结论
 

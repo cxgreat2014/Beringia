@@ -2684,17 +2684,37 @@ static BOOL xcmDev_yes(id, SEL) { return YES; }
 static BOOL xcmDev_supportsSampleCount(id, SEL, NSUInteger c) { return c == 1; }
 static BOOL xcmDev_supportsFeatureSet(id, SEL, NSUInteger) { return YES; }
 static BOOL xcmDev_supportsFamily(id, SEL, MTLGPUFamily family) {
-    if (gXm2vDevice && xm2v_device_supports_family(gXm2vDevice, (int64_t)family)) return YES;
+    /* Core Animation can ask this hundreds of times per second. The answer is immutable for the device, but the remote
+     * query is a synchronous ring round trip. Cache the final answer (including false) for both local and remote devices. */
+    struct XcmFamilyAnswer { Xm2vDevice *device; int64_t family; bool supported; };
+    static XcmFamilyAnswer answers[32];
+    static size_t next;
+    static std::mutex lock;
+    Xm2vDevice *device = gXm2vDevice;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        for (const XcmFamilyAnswer &a : answers)
+            if (a.device == device && a.family == (int64_t)family) return a.supported ? YES : NO;
+    }
+    bool supported = device && xm2v_device_supports_family(device, (int64_t)family);
     // Report Apple1/Apple2, Mac1/Mac2, Common1..3 so QuartzCore enables framebuffer fetch (programmable blending)
     // and standard macOS/Apple GPU paths that lavapipe + metal2vulkan support.
-    switch ((int64_t)family) {
-        case 1001: case 1002:             // MTLGPUFamilyApple1..Apple2
-        case 2001: case 2002:             // MTLGPUFamilyMac1..Mac2
-        case 3001: case 3002: case 3003:  // MTLGPUFamilyCommon1..Common3
-            return YES;
-        default:
-            return NO;
+    if (!supported) {
+        switch ((int64_t)family) {
+            case 1001: case 1002:             // MTLGPUFamilyApple1..Apple2
+            case 2001: case 2002:             // MTLGPUFamilyMac1..Mac2
+            case 3001: case 3002: case 3003:  // MTLGPUFamilyCommon1..Common3
+                supported = true;
+                break;
+            default:
+                break;
+        }
     }
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        answers[next++ % (sizeof answers / sizeof *answers)] = {device, (int64_t)family, supported};
+    }
+    return supported ? YES : NO;
 }
 
 static id xcmDev_newCommandQueue(id self, SEL) NS_RETURNS_RETAINED;
