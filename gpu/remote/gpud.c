@@ -513,9 +513,10 @@ struct display_image_entry {
 	size_t shm_len;
 	uint64_t order;                 // registration order: the oldest is replaced when the table is full
 	uint64_t last_seq;              // the last PRESENT answered from this image
+	uint64_t visible_at_ns;         // B7 fault injection: hidden from lookup until this CLOCK_MONOTONIC time (0: now)
 };
 
-enum { DISP_HDR, DISP_PAY, DISP_PAD };
+enum { DISP_HDR, DISP_PAY, DISP_PAD, DISP_HELD };
 
 struct display_ring {
 	int display;                    // an OPEN with BERINGIA_GPU_OPEN_DISPLAY named this id
@@ -541,6 +542,12 @@ struct display_ring {
 	// An accepted lookup compares the registered image seed with the PRESENT seed. B7's exact-frame matching needs
 	// to know whether they are equal in the real path or whether a lock/seed bump makes the PRESENT seed newer.
 	uint64_t seed_eq, seed_lt, seed_none, seed_lt_max;
+	// B7 pending PRESENT: one held frame waits at the ring head for its exact image. The deadline bounds the wait;
+	// later messages stay unread in the ring so answers remain in PRESENT order (display.h).
+	bool pending;
+	struct bgr_display_present pending_p;
+	uint64_t pending_seq, pending_since_ns;
+	uint64_t pending_held, pending_shown, pending_dropped;
 	bool have_seq;
 	struct budget_metric process_ns, publish_ns;
 	uint64_t anchor_at;              // one guest/host clock pair per second, never one per frame
@@ -569,6 +576,59 @@ static struct display_image_entry *display_image_find(uint32_t ring, uint32_t su
 	return 0;
 }
 
+/* B7 fault injection: hide a freshly installed image from lookup for N ms, reproducing the async order in which a
+ * PRESENT reaches the daemon before its registration is visible. 0 (the default) leaves the image visible at once. */
+static uint64_t display_image_hold_ns(void)
+{
+	const char *s = getenv("BERINGIA_DISPLAY_PENDING_HOLD_MS");
+	char *end;
+	long ms;
+
+	if (!s || !*s)
+		return 0;
+	ms = strtol(s, &end, 0);
+	if (end == s || ms <= 0)
+		return 0;
+	if (ms > 1000)
+		ms = 1000;
+	return (uint64_t)ms * 1000000ull;
+}
+
+static bool display_pending_on(void)
+{
+	const char *s = getenv("BERINGIA_DISPLAY_PENDING");
+
+	return s && *s && strcmp(s, "0");
+}
+
+static uint64_t display_pending_deadline_ns(void)
+{
+	const char *s = getenv("BERINGIA_DISPLAY_PENDING_MS");
+	char *end;
+	long ms = s && *s ? strtol(s, &end, 0) : 14;
+
+	if (ms < 1)
+		ms = 1;
+	if (ms > 50)
+		ms = 50;
+	return (uint64_t)ms * 1000000ull;
+}
+
+/* T4 measured seed_eq 3379, seed_lt 2 with a largest delta of 1 out of 3381 shows. The default is exact equality
+ * (never publish an image that is not proven to be the frame); the override lets a run test the one-seed allowance. */
+static uint64_t display_pending_seed_delta(void)
+{
+	const char *s = getenv("BERINGIA_DISPLAY_PENDING_SEED_DELTA");
+	char *end;
+	long d = s && *s ? strtol(s, &end, 0) : 0;
+
+	if (d < 0)
+		d = 0;
+	if (d > 2)
+		d = 2;
+	return (uint64_t)d;
+}
+
 /* Take a registration from a ring's serving process. A newer seed replaces the old image of the same surface (its
  * pixels are the newer ones); a repeated seed with a valid fd is the same image and the fd is closed. */
 static bool display_image_put(const struct display_image_reg *reg, int fd)
@@ -593,6 +653,11 @@ static bool display_image_put(const struct display_image_reg *reg, int fd)
 		img->pixel_format = reg->pixel_format;
 		img->bytes_per_row = reg->bytes_per_row;
 		img->resource_id = reg->resource_id;
+		{
+			uint64_t hold = display_image_hold_ns();
+
+			img->visible_at_ns = hold ? now_ns() + hold : 0;
+		}
 		return img->shm != NULL;
 	}
 	if (img && img->seed == reg->seed && img->fd >= 0) {
@@ -627,6 +692,11 @@ static bool display_image_put(const struct display_image_reg *reg, int fd)
 		.bytes_per_row = reg->bytes_per_row, .resource_id = reg->resource_id, .fd = fd,
 		.order = ++image_order,
 	};
+	{
+		uint64_t hold = display_image_hold_ns();
+
+		slot->visible_at_ns = hold ? now_ns() + hold : 0;
+	}
 	/*
 	 * The CPU view the viewer link copies from. Cut 1 registers a memfd, a regular file; dzn's exported OPAQUE_FD is
 	 * not expected to be mappable (image-lookup.md section 8), so a registration that is one still answers UNKNOWN
@@ -1333,7 +1403,76 @@ static bool display_guest_image(const struct bgr_display_present *p, struct disp
 	return true;
 }
 
-static void display_present_one(struct display_ring *d)
+enum display_image_rel { DIMG_NONE, DIMG_OLDER, DIMG_EXACT, DIMG_NEWER };
+
+/* The registered image for a PRESENT, ignoring the B7 hold. DIMG_EXACT covers the no-seed comparison (either side
+ * zero) as well as equal seeds; visible says whether the hold has expired. */
+static enum display_image_rel display_image_relation(const struct bgr_display_present *p,
+						     struct display_image *img, bool *visible)
+{
+	struct display_image_entry *e = display_image_find(p->ring, p->surface_id);
+
+	if (!e || !e->shm || !e->bytes_per_row)
+		return DIMG_NONE;
+	if (e->width != p->width || e->height != p->height || e->pixel_format != p->pixel_format ||
+	    (p->bytes_per_row && e->bytes_per_row != p->bytes_per_row) || p->pixel_format != 0x42475241u)
+		return DIMG_NONE;
+	*visible = !e->visible_at_ns || e->visible_at_ns <= now_ns();
+	img->pixels = e->shm;
+	img->width = e->width;
+	img->height = e->height;
+	img->stride = e->bytes_per_row;
+	img->format = BGR_LINK_FMT_XRGB8888;
+	if (!p->seed || !e->seed ||
+	    (p->seed >= e->seed && (uint64_t)(p->seed - e->seed) <= display_pending_seed_delta()))
+		return DIMG_EXACT;
+	return e->seed < p->seed ? DIMG_OLDER : DIMG_NEWER;
+}
+
+/* Resolve the one held PRESENT at this ring's head. True when it was answered (the parser may continue). Commit=false
+ * is the deadline/settle pass; commit=true is the registration pass, which the drop fault ignores. */
+static bool display_pending_resolve(struct display_ring *d, bool commit)
+{
+	struct display_image img;
+	bool visible;
+	enum display_image_rel rel;
+	uint64_t now;
+
+	if (!d->pending)
+		return false;
+	if (commit) {
+		const char *fault = getenv("BERINGIA_DISPLAY_PENDING_FAULT");
+
+		if (fault && !strcmp(fault, "drop"))
+			return false;
+	}
+	now = now_ns();
+	d->seq = d->pending_seq;
+	rel = display_image_relation(&d->pending_p, &img, &visible);
+	if (rel == DIMG_EXACT && visible) {
+		if (display_publish(d, &d->pending_p, &img)) {
+			d->shown++;
+			d->pending_shown++;
+			display_answer(d, BGR_DISPLAY_SHOWN, d->pending_p.surface_id);
+		} else {
+			d->unknown++;
+			display_answer(d, BGR_DISPLAY_UNKNOWN, d->pending_p.surface_id);
+		}
+		d->pending = false;
+		d->phase = DISP_PAD;
+		return true;
+	}
+	if (rel == DIMG_NEWER || now - d->pending_since_ns >= display_pending_deadline_ns()) {
+		d->pending_dropped++;
+		display_answer(d, BGR_DISPLAY_DROPPED, d->pending_p.surface_id);
+		d->pending = false;
+		d->phase = DISP_PAD;
+		return true;
+	}
+	return false;
+}
+
+static bool display_present_one(struct display_ring *d)
 {
 	struct bgr_display_present p;
 	struct display_image img;
@@ -1344,14 +1483,40 @@ static void display_present_one(struct display_ring *d)
 		if (display_publish(d, &p, &img)) {
 			d->shown++;
 			display_answer(d, BGR_DISPLAY_SHOWN, p.surface_id);
-			return;
+			return true;
 		}
-	} else if (display_lookup_image(d, &p, &img)) {
+	} else if (display_pending_on() && p.seed) {
+		bool visible;
+		enum display_image_rel rel = display_image_relation(&p, &img, &visible);
+
+		if (rel == DIMG_EXACT && !visible) {
+			d->pending = true;
+			d->pending_p = p;
+			d->pending_seq = d->seq;
+			d->pending_since_ns = now_ns();
+			d->pending_held++;
+			return false;   // held: the answer waits for the visible exact image
+		}
+		if (rel == DIMG_NEWER) {
+			d->pending_dropped++;
+			display_answer(d, BGR_DISPLAY_DROPPED, p.surface_id);
+			return true;
+		}
+		if (rel == DIMG_OLDER) {
+			d->pending = true;
+			d->pending_p = p;
+			d->pending_seq = d->seq;
+			d->pending_since_ns = now_ns();
+			d->pending_held++;
+			return false;   // an older image is not this frame: wait for the exact one or the deadline
+		}
+	}
+	if (display_lookup_image(d, &p, &img)) {
 		// the GPU image goes into the viewer's pool, and only then does the answer say SHOWN
 		if (display_publish(d, &p, &img)) {
 			d->shown++;
 			display_answer(d, BGR_DISPLAY_SHOWN, p.surface_id);
-			return;
+			return true;
 		}
 	} else if (display_fb_image(&p, &img)) {
 		(void)display_publish(d, &p, &img);	// the framebuffer copy: still UNKNOWN
@@ -1359,9 +1524,10 @@ static void display_present_one(struct display_ring *d)
 	// Never DROPPED, which means a newer PRESENT displaced this one.
 	d->unknown++;
 	display_answer(d, BGR_DISPLAY_UNKNOWN, p.surface_id);
+	return true;
 }
 
-static void display_present(struct display_ring *d)
+static bool display_present(struct display_ring *d)
 {
 	const struct bgr_display_present *p = (const struct bgr_display_present *)d->pay;
 	uint64_t started = now_ns(), done;
@@ -1381,22 +1547,26 @@ static void display_present(struct display_ring *d)
 	}
 	d->last_seq = d->seq;
 	d->have_seq = true;
-	display_present_one(d);
+	bool answered = display_present_one(d);
 	done = now_ns();
 	budget_record(&d->process_ns, done - started, NULL);
 	if (anchor) {
 		fprintf(stderr,
 			"[%d] FRAME ring=%u seq=%llu sid=%u seed=%#x guest_ns=%llu recv_ns=%llu done_ns=%llu "
 			"sent=%llu answers=%llu shown=%llu unknown=%llu dropped=%llu bad=%llu "
-			"seq_gaps=%llu seq_gap_events=%llu seq_repeats=%llu seq_out_of_order=%llu\n",
+			"seq_gaps=%llu seq_gap_events=%llu seq_repeats=%llu seq_out_of_order=%llu "
+			"pending_held=%llu pending_shown=%llu pending_dropped=%llu\n",
 			getpid(), d->id, (unsigned long long)d->seq, p->surface_id, p->seed,
 			(unsigned long long)p->guest_ns, (unsigned long long)started, (unsigned long long)done,
 			(unsigned long long)d->sent, (unsigned long long)d->answers,
 			(unsigned long long)d->shown, (unsigned long long)d->unknown,
 			(unsigned long long)d->dropped, (unsigned long long)d->bad,
 			(unsigned long long)d->seq_gaps, (unsigned long long)d->seq_gap_events,
-			(unsigned long long)d->seq_repeats, (unsigned long long)d->seq_out_of_order);
+			(unsigned long long)d->seq_repeats, (unsigned long long)d->seq_out_of_order,
+			(unsigned long long)d->pending_held, (unsigned long long)d->pending_shown,
+			(unsigned long long)d->pending_dropped);
 	}
+	return answered;
 }
 
 /* Takes what the guest produced, without ever waiting for room to answer. Nonzero if it took any byte. */
@@ -1404,6 +1574,8 @@ static int display_drain(struct display_ring *d)
 {
 	int did = 0;
 
+	if (d->phase == DISP_HELD)
+		return 0;
 	for (;;) {
 		uint64_t avail = bgr_avail(&d->r), take;
 
@@ -1446,8 +1618,11 @@ static int display_drain(struct display_ring *d)
 			d->left -= take;
 			d->r.in_pos += take;
 			if (!d->left) {
-				if (d->present)
-					display_present(d);
+				if (d->present && !display_present(d)) {
+					d->phase = DISP_HELD;
+					did = 1;
+					break;
+				}
 				d->phase = DISP_PAD;
 			}
 		} else {
@@ -1471,14 +1646,16 @@ static int display_stats(const struct display_ring *d, char *buf, size_t size)
 {
 	return snprintf(buf, size, "ring %u (display): %llu sent, %llu answers, %llu shown, %llu unknown, %llu dropped, "
 			"%llu bad, %llu seq_gaps, %llu seq_gap_events, %llu seq_repeats, %llu seq_out_of_order, "
-			"seed_eq %llu, seed_lt %llu (max %llu), seed_none %llu",
+			"seed_eq %llu, seed_lt %llu (max %llu), seed_none %llu, "
+			"pending_held %llu, pending_shown %llu, pending_dropped %llu",
 			d->id, (unsigned long long)d->sent, (unsigned long long)d->answers,
 			(unsigned long long)d->shown, (unsigned long long)d->unknown, (unsigned long long)d->dropped,
 			(unsigned long long)d->bad, (unsigned long long)d->seq_gaps,
 			(unsigned long long)d->seq_gap_events, (unsigned long long)d->seq_repeats,
 			(unsigned long long)d->seq_out_of_order, (unsigned long long)d->seed_eq,
 			(unsigned long long)d->seed_lt, (unsigned long long)d->seed_lt_max,
-			(unsigned long long)d->seed_none);
+			(unsigned long long)d->seed_none, (unsigned long long)d->pending_held,
+			(unsigned long long)d->pending_shown, (unsigned long long)d->pending_dropped);
 }
 
 static void display_open(unsigned int id, unsigned int ring_size)
@@ -1763,15 +1940,26 @@ static int supervise(const char *spec)
 		reap();
 
 		// Registrations that arrived since the last poll: a PRESENT that names one is not a miss
+		bool got_reg = false;
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
-			if (kid[id].img_fd >= 0)
+			if (kid[id].img_fd >= 0) {
 				display_image_recv(id, kid[id].img_fd);
+				got_reg = true;
+			}
 
 		// The display rings are the supervisor's own: take what the guest produced, never waiting for room to answer
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (!disp[id].open)
 				continue;
 			display_drain(&disp[id]);
+			// A commit this loop may complete the held PRESENT; the second pass applies the deadline even when a
+			// commit was seen (display_pending_resolve's drop fault ignores only the commit pass).
+			if (disp[id].pending) {
+				if (display_pending_resolve(&disp[id], got_reg))
+					display_drain(&disp[id]);
+				if (disp[id].pending && display_pending_resolve(&disp[id], false))
+					display_drain(&disp[id]);
+			}
 			if (disp[id].r.broken) {
 				fprintf(stderr, "beringia-gpud: ring %u: display ring: the other side's counter is out of range: "
 					"the ring is dead\n", id);
@@ -1816,6 +2004,22 @@ static int supervise(const char *spec)
 		}
 		if (any && disp_stats_at > now && (timeout < 0 || disp_stats_at - now < (uint64_t)timeout))
 			timeout = (int)(disp_stats_at - now);
+		{
+			uint64_t pnow = now_ns();
+
+			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+				uint64_t deadline, left;
+				int left_ms;
+
+				if (!disp[id].open || !disp[id].pending)
+					continue;
+				deadline = disp[id].pending_since_ns + display_pending_deadline_ns();
+				left = deadline > pnow ? deadline - pnow : 0;
+				left_ms = (int)((left + 999999) / 1000000);
+				if (timeout < 0 || left_ms < timeout)
+					timeout = left_ms;
+			}
+		}
 
 		// Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
 		// doorbell (ring.h); waking clears it. Data that is already there means not sleeping yet.
