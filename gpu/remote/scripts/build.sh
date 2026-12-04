@@ -13,6 +13,7 @@
 #   display-readback-ring, display-readback-local  fused display ABI, whole/changed-page and padded-stride tests
 #   ringtest               test/ringtest.c: the ring alone, no GPU
 #   capture-ring-test      test/capture_ring_test.c: the capture wire format and chunk sender/parser on a ring
+#   capture-surface-test   test/capture_surface_test.c: the two-slot surface registry with a fake publish and clock
 #   capture-open-test      test/capture_open_test.c: one ring open with chosen flags through the loopback device or the
 #                          guest stand-in (tests/gpu/kmod), for the capture ring's opening path
 set -euo pipefail
@@ -46,6 +47,7 @@ else
 fi
 log "beringia-gpud"
 gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" "$here/viewer_link.c" \
+	"$here/capture_ring.c" "$here/capture_surface.c" \
 	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/beringia-gpud"
 log "libxnu_m2v_ring.so"
 gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
@@ -53,6 +55,8 @@ log "tests"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" -o "$out/ringtest"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_ring_test.c" "$here/capture_ring.c" \
 	-o "$out/capture-ring-test"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_surface_test.c" "$here/capture_surface.c" \
+	-o "$out/capture-surface-test"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_open_test.c" -o "$out/capture-open-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'

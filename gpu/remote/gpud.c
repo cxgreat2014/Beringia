@@ -38,8 +38,11 @@
  * print every 10 s.
  *
  * The capture ring (Route C, capture.h) is an OPEN whose flags carry BERINGIA_GPU_OPEN_CAPTURE. It is this process's
- * too, never a forked Metal process. A2 (this commit) only takes the route and logs the ring; A3 replaces
- * capture_open/capture_close below with capture_surface.c's registry and the supervisor reads the ring's frames.
+ * too, never a forked Metal process: the supervisor assembles its FRAME chunks into capture_surface.c's registry,
+ * which holds two acknowledged slots per surface and publishes whole frames. Until B1 there is no viewer link to hand
+ * them to, so the publish callback records the frame and acknowledges it at once (capture_sink_publish below). The
+ * ring's producer never kicks the daemon, so the supervisor polls capture rings every CAPTURE_POLL_MS and runs
+ * capture_tick each pass; a presenter that stops acknowledging turns its surface STALLED after 500 ms.
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
@@ -72,6 +75,9 @@
 #include <unistd.h>
 #include "ringio.h"
 #include "display.h"
+#include "capture.h"
+#include "capture_ring.h"
+#include "capture_surface.h"
 #include "gpudev.h"
 #include "gputrace.h"
 #include "viewer_link.h"
@@ -1697,12 +1703,228 @@ static void display_open(unsigned int id, unsigned int ring_size)
 }
 
 /*
- * The capture ring's server (A2's stub; Task A3 replaces it with capture_surface.c's registry and the supervisor's
- * read loop). host/gpu.c has checked the ring and its OPEN record announced it; here gpud keeps it open and logs it.
- * No frames are read and no Metal serving process is forked for it.
+ * The capture ring's server: host/gpu.c has checked the ring and its OPEN record announced it, so the supervisor maps
+ * it, assembles its FRAME chunks with capture_surface.c, and never forks a Metal serving process for it.
+ *
+ * A capture message is capture.h's 24-byte header (its payload length at offset 8, which ring.h frames by), then:
+ * FRAME's 88-byte descriptor and the chunk, or a HELLO/UNMAP's 16 bytes. bgr_read keeps the framing state and skips
+ * each message's padding, so the phases below only track how much of the current header, descriptor, chunk or small
+ * payload was taken when the ring ran dry.
  */
+#define CAPTURE_POLL_MS 10      /* the producer never kicks this ring: look for data and run capture_tick this often */
+#define CAPTURE_MSG_MAX (sizeof(struct bgr_capture_frame) + (uint64_t)BGR_CAPTURE_CHUNK_MAX)
+
+enum { CAP_HDR, CAP_DESC, CAP_CHUNK, CAP_SMALL, CAP_SKIP };
+
+struct capture_ring {
+	int open;
+	unsigned int id;
+	void *base;
+	uint64_t ring_size;
+	int bell;
+	struct bgr r;
+	int phase;
+	unsigned int got;
+	unsigned char msg[sizeof(struct bgr_capture_hdr) + sizeof(struct bgr_capture_frame)];
+	struct bgr_capture_hdr h;
+	struct bgr_capture_frame f;
+	struct bgr_capture_unmap u;
+	uint64_t skip;                  // payload bytes of an ignored message still to take
+	uint64_t bad;                   // malformed messages
+};
+
+static struct capture_ring cap[BERINGIA_GPU_MAX_RINGS];
+static struct capture_registry *capture_reg;
+static unsigned char capture_chunk[BGR_CAPTURE_CHUNK_MAX];
+static uint64_t capture_sink_frames;
+
+void capture_close(unsigned int ring);
+
+/*
+ * A3 sink; B1 replaces it with the viewer link. Until gpud has one, record that the frame reached the assembly buffer
+ * and acknowledge it immediately: without the ACK both slots would stay busy until the 500 ms stall and the P2 gate
+ * would measure nothing after the second frame.
+ */
+static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
+{
+	(void)ctx;
+	(void)pixels;
+	if (!capture_sink_frames)
+		fprintf(stderr, "beringia-gpud: capture: first frame surface %u frame %llu epoch %llu\n",
+			m->surface_id, (unsigned long long)m->frame, (unsigned long long)m->epoch);
+	capture_sink_frames++;
+	capture_ack(capture_reg, m->surface_id, m->frame, m->epoch);
+	return 0;
+}
+
+/* Takes every whole capture message the ring holds. Nonzero if it took any byte; the caller checks r.broken. */
+static int capture_drain(struct capture_ring *c)
+{
+	int did = 0;
+
+	for (;;) {
+		size_t k;
+
+		switch (c->phase) {
+		case CAP_HDR:
+			k = bgr_read(&c->r, c->msg + c->got, sizeof(struct bgr_capture_hdr) - c->got);
+			if (!k)
+				goto out;
+			c->got += (unsigned int)k;
+			did = 1;
+			if (c->got < sizeof(struct bgr_capture_hdr))
+				break;
+			memcpy(&c->h, c->msg, sizeof(c->h));
+			c->got = 0;
+			if (c->h.version != BGR_CAPTURE_VERSION || c->h.len > CAPTURE_MSG_MAX) {
+				c->bad++;
+				if (c->h.len > CAPTURE_MSG_MAX) {
+					fprintf(stderr, "beringia-gpud: ring %u: capture message of %llu bytes: the ring is dead\n",
+						c->id, (unsigned long long)c->h.len);
+					c->r.broken = 1;
+					goto out;
+				}
+				c->skip = c->h.len;
+				c->phase = CAP_SKIP;
+				break;
+			}
+			switch (c->h.op) {
+			case BGR_CAPTURE_OP_FRAME:
+				if (c->h.len < sizeof(struct bgr_capture_frame)) {
+					c->bad++;
+					c->skip = c->h.len;
+					c->phase = CAP_SKIP;
+				} else {
+					c->phase = CAP_DESC;
+				}
+				break;
+			case BGR_CAPTURE_OP_HELLO:
+			case BGR_CAPTURE_OP_UNMAP:
+				if (c->h.len != sizeof(struct bgr_capture_unmap)) {
+					c->bad++;
+					c->skip = c->h.len;
+					c->phase = CAP_SKIP;
+				} else {
+					c->phase = CAP_SMALL;
+				}
+				break;
+			default:
+				c->bad++;
+				c->skip = c->h.len;
+				c->phase = CAP_SKIP;
+				break;
+			}
+			break;
+		case CAP_DESC:
+			k = bgr_read(&c->r, c->msg + sizeof(struct bgr_capture_hdr) + c->got,
+				     sizeof(struct bgr_capture_frame) - c->got);
+			if (!k)
+				goto out;
+			c->got += (unsigned int)k;
+			did = 1;
+			if (c->got < sizeof(struct bgr_capture_frame))
+				break;
+			if (bgr_capture_parse(c->msg, sizeof(c->msg), &c->f)) {
+				c->bad++;
+				c->skip = c->h.len - sizeof(struct bgr_capture_frame);
+				c->got = 0;
+				c->phase = CAP_SKIP;
+				break;
+			}
+			c->got = 0;
+			c->phase = CAP_CHUNK;
+			break;
+		case CAP_CHUNK:
+			k = bgr_read(&c->r, capture_chunk + c->got, c->f.len - c->got);
+			if (!k)
+				goto out;
+			c->got += (unsigned int)k;
+			did = 1;
+			if (c->got < c->f.len)
+				break;
+			if (capture_reg)
+				capture_frame_chunk(capture_reg, c->id, &c->f, capture_chunk);
+			c->got = 0;
+			c->phase = CAP_HDR;
+			break;
+		case CAP_SMALL:
+			k = bgr_read(&c->r, &c->u, sizeof(c->u) - c->got);
+			if (!k)
+				goto out;
+			c->got += (unsigned int)k;
+			did = 1;
+			if (c->got < sizeof(c->u))
+				break;
+			if (c->h.op == BGR_CAPTURE_OP_UNMAP && capture_reg)
+				capture_surface_unmap(capture_reg, c->u.surface_id, c->u.epoch);
+			c->got = 0;
+			c->phase = CAP_HDR;
+			break;
+		default:                /* CAP_SKIP */
+			if (!c->skip) {
+				c->got = 0;
+				c->phase = CAP_HDR;
+				break;
+			}
+			k = bgr_read(&c->r, &c->u, c->skip < sizeof(c->u) ? (size_t)c->skip : sizeof(c->u));
+			if (!k)
+				goto out;
+			c->skip -= k;
+			did = 1;
+			if (!c->skip) {
+				c->got = 0;
+				c->phase = CAP_HDR;
+			}
+			break;
+		}
+	}
+out:
+	bgr_consumed(&c->r);
+	return did;
+}
+
 int capture_open(unsigned int ring, uint64_t ring_size)
 {
+	struct capture_ring *c;
+	void *base;
+	int bell;
+
+	if (ring >= BERINGIA_GPU_MAX_RINGS)
+		return -1;
+	if (cap[ring].open)
+		capture_close(ring);
+	c = &cap[ring];
+	if (!capture_reg) {
+		struct capture_ops ops = { .publish = capture_sink_publish, .ctx = NULL };
+
+		capture_reg = capture_registry_new(&ops);
+		if (!capture_reg) {
+			fprintf(stderr, "beringia-gpud: ring %u: capture registry: out of memory\n", ring);
+			return -1;
+		}
+	}
+	memset(c, 0, sizeof(*c));
+	c->id = ring;
+	c->bell = -1;
+	bell = gpudev_bell(dev, ring);
+	if (bell < 0) {
+		fprintf(stderr, "beringia-gpud: ring %u: capture ring: no doorbell: %s\n", ring, strerror(errno));
+		return -1;
+	}
+	base = gpudev_map(dev, ring, ring_size);
+	if (!base || bgr_attach(&c->r, base, ring_size, 0)) {
+		fprintf(stderr, "beringia-gpud: ring %u (%llu bytes): capture ring: %s\n", ring,
+			(unsigned long long)ring_size,
+			!base ? "cannot map it" : "not a version 1 ring of a size T1 allows");
+		if (base)
+			munmap(base, ring_size);
+		return -1;
+	}
+	c->base = base;
+	c->ring_size = ring_size;
+	c->bell = bell;
+	c->phase = CAP_HDR;
+	c->open = 1;
 	fprintf(stderr,
 	    "beringia-gpud: ring %u (%llu bytes): capture ring open (served by this process, no Metal process)\n",
 	    ring, (unsigned long long)ring_size);
@@ -1711,7 +1933,20 @@ int capture_open(unsigned int ring, uint64_t ring_size)
 
 void capture_close(unsigned int ring)
 {
-	fprintf(stderr, "beringia-gpud: ring %u: capture ring closed\n", ring);
+	struct capture_ring *c;
+
+	if (ring >= BERINGIA_GPU_MAX_RINGS || !cap[ring].open)
+		return;
+	c = &cap[ring];
+	if (capture_reg)
+		capture_ring_unmap(capture_reg, ring);  // its surfaces are not published again
+	munmap(c->base, c->ring_size);
+	if (c->bad)
+		fprintf(stderr, "beringia-gpud: ring %u: capture ring closed (%llu malformed messages)\n", ring,
+			(unsigned long long)c->bad);
+	else
+		fprintf(stderr, "beringia-gpud: ring %u: capture ring closed\n", ring);
+	memset(c, 0, sizeof(*c));
 }
 
 static void reap(void)
@@ -1760,10 +1995,28 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 	switch (rec->type) {
 	case BERINGIA_GPU_REC_OPEN:
 		if (rec->flags & BERINGIA_GPU_OPEN_CAPTURE) {	// the capture agent's ring: served here, not forked
+			if (disp[id].display) {	// the host does not reuse an id while it is mapped
+				display_unmap(id);
+				disp[id].display = 0;
+			}
+			if (kid[id].pid) {
+				fprintf(stderr, "beringia-gpud: ring %u opened as capture while process %d serves it\n", id,
+					kid[id].pid);
+				kill(kid[id].pid, SIGKILL);
+				waitpid(kid[id].pid, 0, 0);
+				kid[id].pid = 0;
+				if (kid[id].img_fd >= 0) {
+					close(kid[id].img_fd);
+					kid[id].img_fd = -1;
+				}
+				display_images_drop_ring(id);
+			}
 			if (capture_open(id, rec->ring_size))
 				mark_dead(id, 1);
 			break;
 		}
+		if (cap[id].open)	// a Metal or display ring with a capture ring's id
+			capture_close(id);
 		if (rec->flags & BERINGIA_GPU_OPEN_DISPLAY) {	// the display pipe's ring: served here, not forked
 			if (kid[id].pid) {
 				fprintf(stderr, "beringia-gpud: ring %u opened as display while process %d serves it\n", id,
@@ -1814,10 +2067,12 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		p = fork();
 		if (p == 0) {
 			close(sfd);
-			// the supervisor's display rings and image channels are its own: a Metal process inherits them
+			// the supervisor's display and capture rings and image channels are its own: a Metal process inherits them
 			for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {
 				if (disp[i].open)
 					munmap(disp[i].base, disp[i].ring_size);
+				if (cap[i].open)
+					munmap(cap[i].base, cap[i].ring_size);
 				if (kid[i].img_fd >= 0)
 					close(kid[i].img_fd);
 			}
@@ -1842,6 +2097,14 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		fprintf(stderr, "beringia-gpud: ring %u (%u bytes): process %d\n", id, rec->ring_size, p);
 		break;
 	case BERINGIA_GPU_REC_CLOSE:
+		if (cap[id].open) {	// the supervisor's own: unmap first, then let the host close it
+			capture_close(id);
+			if (gpudev_closed(dev, id))
+				fprintf(stderr, "beringia-gpud: ring %u: confirming the close: %s\n", id, strerror(errno));
+			else
+				fprintf(stderr, "beringia-gpud: ring %u closed\n", id);
+			break;
+		}
 		if (disp[id].display) {	// the supervisor's own: unmap first, then let the host close it
 			display_unmap(id);
 			disp[id].display = 0;
@@ -1894,9 +2157,18 @@ static int shutdown_rings(void)
 			display_unmap(id);	// the device's release marks the ring DEAD; this ring is never rung
 			d++;
 		}
+	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+		if (cap[id].open) {
+			capture_close(id);
+			d++;
+		}
+	if (capture_reg) {
+		capture_registry_free(capture_reg);
+		capture_reg = NULL;
+	}
 	bgr_link_server_destroy(disp_link);	// BYE to the viewers, socket unlinked, pool closed
 	disp_link = 0;
-	fprintf(stderr, "beringia-gpud: stopped (%u serving processes, %u display rings ended)\n", n, d);
+	fprintf(stderr, "beringia-gpud: stopped (%u serving processes, %u supervisor-served rings ended)\n", n, d);
 	return 0;
 }
 
@@ -1948,7 +2220,8 @@ static int supervise(const char *spec)
 		struct signalfd_siginfo si;
 		int r, timeout = -1, nfds, pending = 0, any = 0;
 		unsigned int pfid[2 * BERINGIA_GPU_MAX_RINGS];
-		unsigned char pfkind[2 * BERINGIA_GPU_MAX_RINGS];       /* 0: a display ring's bell, 1: an image channel */
+		unsigned char pfkind[2 * BERINGIA_GPU_MAX_RINGS];       /* 0: a display ring's bell, 1: an image channel,
+									 * 2: a capture ring's bell */
 		struct pollfd pf[2 + 2 * BERINGIA_GPU_MAX_RINGS + 1 + BGR_LINK_MAX_CLIENTS];
 		int link_base, link_n;
 		uint64_t now;
@@ -1995,6 +2268,21 @@ static int supervise(const char *spec)
 			}
 		}
 
+		// The capture rings too: their producer never kicks the daemon, so this loop polls them every
+		// CAPTURE_POLL_MS; capture_tick then turns a presenter that stopped acknowledging into STALLED.
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+			if (!cap[id].open)
+				continue;
+			capture_drain(&cap[id]);
+			if (cap[id].r.broken) {
+				fprintf(stderr, "beringia-gpud: ring %u: capture ring: the ring is dead\n", id);
+				capture_close(id);
+				mark_dead(id, 0);
+			}
+		}
+		if (capture_reg)
+			capture_tick(capture_reg, now_ns());
+
 		now = now_ms();
 		if (now >= disp_stats_at) {
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
@@ -2014,10 +2302,22 @@ static int supervise(const char *spec)
 				bgr_link_server_stats(disp_link, b, sizeof(b));
 				fprintf(stderr, "[%d] %s\n", getpid(), b);
 			}
+			if (capture_reg) {
+				struct capture_stats cs;
+				char b[160];
+
+				capture_stats(capture_reg, &cs);
+				snprintf(b, sizeof(b),
+					 "CAPTURE surfaces=%llu dropped=%llu partial=%llu stalled=%llu acks=%llu",
+					 (unsigned long long)cs.surfaces, (unsigned long long)cs.dropped,
+					 (unsigned long long)cs.partial, (unsigned long long)cs.stalled,
+					 (unsigned long long)cs.acks);
+				fprintf(stderr, "[%d] %s\n", getpid(), b);
+			}
 			disp_stats_at = now + DISPLAY_STATS_MS;
 		}
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
-			if (disp[id].open)
+			if (disp[id].open || cap[id].open)
 				any++;
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (!kid[id].pid || !kid[id].closing)
@@ -2033,6 +2333,7 @@ static int supervise(const char *spec)
 			timeout = (int)(disp_stats_at - now);
 		{
 			uint64_t pnow = now_ns();
+			bool cap_any = false;
 
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 				uint64_t deadline, left;
@@ -2046,6 +2347,15 @@ static int supervise(const char *spec)
 				if (timeout < 0 || left_ms < timeout)
 					timeout = left_ms;
 			}
+			/* A capture ring's producer never kicks this daemon (bgr_capture_send has no kick): never sleep on
+			 * BGR_WAIT_DATA without this bound, or nothing would read the ring and capture_tick would not run. */
+			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+				if (cap[id].open) {
+					cap_any = true;
+					break;
+				}
+			if (cap_any && (timeout < 0 || timeout > CAPTURE_POLL_MS))
+				timeout = CAPTURE_POLL_MS;
 		}
 
 		// Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
@@ -2073,6 +2383,12 @@ static int supervise(const char *spec)
 				pf[nfds++] = (struct pollfd){ disp[id].bell, POLLIN, 0 };
 			}
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
+			if (cap[id].open) {
+				pfid[nfds - 2] = id;
+				pfkind[nfds - 2] = 2;
+				pf[nfds++] = (struct pollfd){ cap[id].bell, POLLIN, 0 };
+			}
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 			if (kid[id].img_fd >= 0) {
 				pfid[nfds - 2] = id;
 				pfkind[nfds - 2] = 1;
@@ -2086,7 +2402,7 @@ static int supervise(const char *spec)
 			if (disp[id].open)
 				bgr_sleep_end(&disp[id].r, BGR_WAIT_DATA);
 		for (int i = 2; i < link_base; i++)
-			if (pf[i].revents && pfkind[i - 2]) {	// registrations first: a PRESENT of the same loop can name one
+			if (pf[i].revents && pfkind[i - 2] == 1) {	// registrations first: a PRESENT of the same loop can name one
 				display_image_recv(pfid[i - 2], pf[i].fd);
 				pf[i].revents = 0;		// handled; the ring pass below must not read the bell twice
 			}
@@ -2096,8 +2412,12 @@ static int supervise(const char *spec)
 
 				while (read(pf[i].fd, &v, sizeof(v)) == sizeof(v))
 					;
-				if (disp[pfid[i - 2]].open)
+				if (pfkind[i - 2] == 2) {
+					if (cap[pfid[i - 2]].open)
+						capture_drain(&cap[pfid[i - 2]]);
+				} else if (disp[pfid[i - 2]].open) {
 					display_drain(&disp[pfid[i - 2]]);
+				}
 			}
 		if (link_n)
 			bgr_link_server_polled(disp_link, pf + link_base, link_n);
