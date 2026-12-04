@@ -86,4 +86,6 @@ python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
 The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least one frame reached the ring. `--all`
 captures up to 16 on-screen layer-0 windows (the focused application's at 120 fps, the rest at 60 unless `--fps`
 says otherwise), and `--synthetic` writes patterned frames without ScreenCaptureKit, so a failed P2 run can be
-narrowed to the ring/agent or to SCK/TCC.
+narrowed to the ring/agent or to SCK/TCC. A closed window is withdrawn from the host and its stream stopped; a
+minimized one is withdrawn (Blank) and returns under a new epoch; a resized window gets an updated stream
+configuration so the epoch moves with its new geometry.

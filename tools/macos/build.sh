@@ -14,7 +14,12 @@ mkdir -p "$out"
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 ld=${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}
 names=("$@")
-[ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do [ -e "$f" ] && names+=("$(basename "${f%.*}")") || true; done
+# sck-window.m is the shared ScreenCaptureKit source of capture-probe and beringia-capture, not a program of its own.
+[ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do
+	[ -e "$f" ] || continue
+	[ "$(basename "${f%.*}")" = sck-window ] && continue
+	names+=("$(basename "${f%.*}")")
+done
 for n in "${names[@]}"; do
 	if [ -f "$here/$n.m" ]; then
 		srcf=$here/$n.m; extra=(-fobjc-arc -framework AppKit -framework Foundation -framework Metal)
@@ -25,12 +30,13 @@ for n in "${names[@]}"; do
 	extra_src=()
 	extra_inc=()
 	if [ "$n" = capture-probe ]; then
+		extra_src=("$here/sck-window.m")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
 	if [ "$n" = beringia-capture ]; then
 		# The agent is the capture ring's producer: capture_ring.c (bgr_capture_send) is compiled into it, so that the
 		# sender the tests cover on Linux is the one the guest runs. gpu/remote/capture.h and ring.h come with it.
-		extra_src=("$here/../../gpu/remote/capture_ring.c")
+		extra_src=("$here/sck-window.m" "$here/../../gpu/remote/capture_ring.c")
 		extra_inc=(-I"$here/../../gpu/remote")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi

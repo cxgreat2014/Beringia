@@ -32,6 +32,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import <unistd.h>
+#import "sck-window.h"
 
 typedef struct {
     long frames, complete, idle, blank, started, stopped, other;
@@ -57,19 +58,6 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
         h *= 1099511628211ull;
     }
     return h;
-}
-
-static const char *status_name(int status)
-{
-    switch (status) {
-    case SCFrameStatusComplete: return "complete";
-    case SCFrameStatusIdle: return "idle";
-    case SCFrameStatusBlank: return "blank";
-    case SCFrameStatusSuspended: return "suspended";
-    case SCFrameStatusStarted: return "started";
-    case SCFrameStatusStopped: return "stopped";
-    default: return "other";
-    }
 }
 
 @class ProbeOutput;
@@ -101,16 +89,12 @@ static const char *status_name(int status)
     ProbeStats *s = &self->_stats;
     s->frames++;
 
-    int status = -1;
+    int status;
     CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
     CFDictionaryRef info = NULL;
     if (attachments && CFArrayGetCount(attachments) > 0)
         info = (CFDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-    if (info) {
-        CFTypeRef v = CFDictionaryGetValue(info, (__bridge CFStringRef)SCStreamFrameInfoStatus);
-        if (v && CFGetTypeID(v) == CFNumberGetTypeID())
-            CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &status);
-    }
+    status = sck_sample_status(info);
 
     switch (status) {
     case SCFrameStatusComplete: s->complete++; break;
@@ -121,12 +105,7 @@ static const char *status_name(int status)
     default: s->other++; break;
     }
 
-    long dirty = -1;
-    if (info) {
-        CFTypeRef v = CFDictionaryGetValue(info, (__bridge CFStringRef)SCStreamFrameInfoDirtyRects);
-        if (v && CFGetTypeID(v) == CFArrayGetTypeID())
-            dirty = (long)CFArrayGetCount((CFArrayRef)v);
-    }
+    long dirty = sck_sample_dirty_rect_count(info);
 
     CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sampleBuffer);
     IOSurfaceRef surface = pixels ? CVPixelBufferGetIOSurface(pixels) : NULL;
@@ -169,7 +148,7 @@ static const char *status_name(int status)
     if (self.verbose || s->complete <= 3) {
         printf("capture-probe: frame %ld status=%s ios=%u seed=%u %ux%u bpr=%u rows=%016llx "
                "dirty=%ld lock=%d\n",
-               s->frames, status_name(status), sid, seed, width, height, bpr,
+               s->frames, sck_status_name(status), sid, seed, width, height, bpr,
                (unsigned long long)row_hash, dirty, locked);
     }
 
@@ -203,54 +182,6 @@ typedef struct {
     int verbose;
     int delay;
 } Options;
-
-static void print_window(SCWindow *w, int index)
-{
-    NSString *owner = w.owningApplication.applicationName ?: @"?";
-    NSString *bundle = w.owningApplication.bundleIdentifier ?: @"?";
-    NSString *title = w.title ?: @"";
-    printf("capture-probe:   [%d] id=%u pid=%d layer=%ld onscreen=%d %.0fx%.0f@%.0f,%.0f "
-           "owner='%s' bundle='%s' title='%s'\n",
-           index, (unsigned)w.windowID, w.owningApplication ? w.owningApplication.processID : -1,
-           (long)w.windowLayer, w.onScreen ? 1 : 0, w.frame.size.width, w.frame.size.height,
-           w.frame.origin.x, w.frame.origin.y, owner.UTF8String, bundle.UTF8String,
-           title.UTF8String);
-}
-
-static SCWindow *pick_window(SCShareableContent *content, const Options *o)
-{
-    NSArray<SCWindow *> *windows = content.windows ?: @[];
-    pid_t self = getpid();
-    SCWindow *best = nil;
-    double best_area = 0;
-
-    printf("capture-probe: shareable windows=%ld displays=%ld applications=%ld\n",
-           (long)windows.count, (long)content.displays.count, (long)content.applications.count);
-
-    for (NSUInteger i = 0; i < windows.count; i++) {
-        SCWindow *w = windows[i];
-        print_window(w, (int)i);
-        if (o->window_id && w.windowID != o->window_id)
-            continue;
-        if (o->owner && !(w.owningApplication.applicationName &&
-                          [w.owningApplication.applicationName containsString:[NSString stringWithUTF8String:o->owner]]))
-            continue;
-        if (o->title && !(w.title && [w.title containsString:[NSString stringWithUTF8String:o->title]]))
-            continue;
-        if (w.owningApplication && w.owningApplication.processID == self)
-            continue;
-        if (!w.onScreen || w.windowLayer != 0)
-            continue;
-        double area = (double)w.frame.size.width * (double)w.frame.size.height;
-        if (area <= 0)
-            continue;
-        if (!best || (o->window_id && w.windowID == o->window_id) || area > best_area) {
-            best = w;
-            best_area = area;
-        }
-    }
-    return best;
-}
 
 int main(int argc, char **argv)
 {
@@ -326,7 +257,15 @@ int main(int argc, char **argv)
         return 3;
     }
 
-    SCWindow *window = pick_window(content, &o);
+    struct sck_select_options select = {
+        .window_id = o.window_id,
+        .owner = o.owner,
+        .title = o.title,
+        .all = 0,
+        .cap = 1,
+    };
+    NSArray<SCWindow *> *matches = sck_select_windows(content, &select, "capture-probe");
+    SCWindow *window = matches.count ? matches.firstObject : nil;
     if (o.list_only)
         return 0;
     if (!window) {
@@ -338,28 +277,14 @@ int main(int argc, char **argv)
            (window.owningApplication.applicationName ?: @"?").UTF8String,
            (window.title ?: @"").UTF8String, window.frame.size.width, window.frame.size.height);
 
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-    float scale = filter.pointPixelScale;
-    if (!(scale >= 1.0f))
-        scale = 1.0f;
-    size_t width = o.width ? o.width : (size_t)llround(window.frame.size.width * scale);
-    size_t height = o.height ? o.height : (size_t)llround(window.frame.size.height * scale);
-    if (!width)
-        width = 640;
-    if (!height)
-        height = 360;
-
-    SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-    config.width = width;
-    config.height = height;
-    config.minimumFrameInterval = CMTimeMake(1, (int32_t)o.fps);
-    config.pixelFormat = kCVPixelFormatType_32BGRA;
-    config.queueDepth = 2;
-    config.showsCursor = NO;
-    config.capturesAudio = NO;
-    config.scalesToFit = YES;
-    config.preservesAspectRatio = YES;
-    config.colorSpaceName = kCGColorSpaceSRGB;
+    SCContentFilter *filter = nil;
+    SCStreamConfiguration *config = nil;
+    size_t width = 0, height = 0;
+    float scale = 1.0f;
+    if (sck_stream_setup(window, o.fps, o.width, o.height, &filter, &config, &width, &height, &scale)) {
+        fprintf(stderr, "capture-probe: cannot build the stream setup\n");
+        return 5;
+    }
     printf("capture-probe: filter scale=%.2f content=%.0fx%.0f output=%zux%zu format=BGRA\n",
            scale, filter.contentRect.size.width, filter.contentRect.size.height, width, height);
 

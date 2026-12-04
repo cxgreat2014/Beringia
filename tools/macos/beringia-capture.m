@@ -56,6 +56,7 @@
 #import <unistd.h>
 #include "capture_ring.h"
 #include "ring.h"
+#import "sck-window.h"
 
 #define CAPTURE_SERVICE             "BeringiaMetalAccelerator"
 #define CAPTURE_CONNECT_TYPE        0x4247524eu         /* 'BGRN', BERINGIA_GPU_CONNECT_TYPE */
@@ -469,146 +470,60 @@ static void *sender_main(void *arg)
 
 /* ---- ScreenCaptureKit ---- */
 
-static const char *status_name(int status)
-{
-	switch (status) {
-	case SCFrameStatusComplete: return "complete";
-	case SCFrameStatusIdle: return "idle";
-	case SCFrameStatusBlank: return "blank";
-	case SCFrameStatusSuspended: return "suspended";
-	case SCFrameStatusStarted: return "started";
-	case SCFrameStatusStopped: return "stopped";
-	default: return "other";
-	}
-}
-
-static int sample_status(CFDictionaryRef info)
-{
-	CFTypeRef value;
-	int status = -1;
-
-	if (!info)
-		return -1;
-	value = CFDictionaryGetValue(info, (__bridge CFStringRef)SCStreamFrameInfoStatus);
-	if (value && CFGetTypeID(value) == CFNumberGetTypeID())
-		CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &status);
-	return status;
-}
-
-/* The attachment is a mach absolute time (the moment WindowServer displayed the frame); ns from the timebase. */
-static uint64_t sample_display_time(CFDictionaryRef info)
-{
-	static mach_timebase_info_data_t timebase;
-	static dispatch_once_t timebase_once;
-	CFTypeRef value;
-	int64_t ticks = 0;
-	uint64_t whole, rem;
-
-	if (!info)
-		return 0;
-	value = CFDictionaryGetValue(info, (__bridge CFStringRef)SCStreamFrameInfoDisplayTime);
-	if (!value || CFGetTypeID(value) != CFNumberGetTypeID())
-		return 0;
-	if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, &ticks) || ticks <= 0)
-		return 0;
-	dispatch_once(&timebase_once, ^{
-		mach_timebase_info(&timebase);
-	});
-	whole = (uint64_t)ticks / timebase.denom;
-	rem = (uint64_t)ticks % timebase.denom;
-	return whole * timebase.numer + rem * timebase.numer / timebase.denom;
-}
-
-/* The union of the frame's dirty rectangles, in pixels, clamped to the surface; the whole surface if none came. */
-static void sample_dirty_rect(CFDictionaryRef info, uint32_t width, uint32_t height, struct capture_frame_meta *meta)
-{
-	CFTypeRef value;
-	NSArray *rects;
-	CGFloat x0 = CGFLOAT_MAX, y0 = CGFLOAT_MAX, x1 = -CGFLOAT_MAX, y1 = -CGFLOAT_MAX;
-	BOOL any = NO;
-	uint32_t ix0, iy0, ix1, iy1;
-
-	meta->dirty_x = 0;
-	meta->dirty_y = 0;
-	meta->dirty_w = width;
-	meta->dirty_h = height;
-	if (!info)
-		return;
-	value = CFDictionaryGetValue(info, (__bridge CFStringRef)SCStreamFrameInfoDirtyRects);
-	if (!value || CFGetTypeID(value) != CFArrayGetTypeID())
-		return;
-	rects = (__bridge NSArray *)value;
-	for (id element in rects) {
-		CGRect r;
-
-		if (![element isKindOfClass:[NSValue class]])
-			continue;
-		r = [(NSValue *)element rectValue];
-		if (r.size.width <= 0 || r.size.height <= 0)
-			continue;
-		any = YES;
-		if (CGRectGetMinX(r) < x0)
-			x0 = CGRectGetMinX(r);
-		if (CGRectGetMinY(r) < y0)
-			y0 = CGRectGetMinY(r);
-		if (CGRectGetMaxX(r) > x1)
-			x1 = CGRectGetMaxX(r);
-		if (CGRectGetMaxY(r) > y1)
-			y1 = CGRectGetMaxY(r);
-	}
-	if (!any)
-		return;
-	if (x0 < 0)
-		x0 = 0;
-	if (y0 < 0)
-		y0 = 0;
-	if (x1 > width)
-		x1 = width;
-	if (y1 > height)
-		y1 = height;
-	if (x1 <= x0 || y1 <= y0)
-		return;
-	ix0 = (uint32_t)x0;
-	iy0 = (uint32_t)y0;
-	ix1 = (uint32_t)x1;
-	iy1 = (uint32_t)y1;
-	if (x1 > (CGFloat)ix1)
-		ix1++;
-	if (y1 > (CGFloat)iy1)
-		iy1++;
-	if (ix1 > width)
-		ix1 = width;
-	if (iy1 > height)
-		iy1 = height;
-	if (ix1 <= ix0 || iy1 <= iy0)
-		return;
-	meta->dirty_x = ix0;
-	meta->dirty_y = iy0;
-	meta->dirty_w = ix1 - ix0;
-	meta->dirty_h = iy1 - iy0;
-}
+/* The window selection, filter/configuration and the frame attachments (status, dirty rectangle union, display
+ * time) are sck-window.h's, shared with capture-probe. */
 
 @class CaptureStream;
 
 @interface CaptureStream : NSObject <SCStreamOutput, SCStreamDelegate>
 @property (nonatomic, assign) struct sender *sender;
 @property (nonatomic, assign) uint32_t window_id;
+@property (nonatomic, assign) int fps;
+@property (nonatomic, assign) float scale;
 @property (nonatomic, assign) BOOL verbose;
 @property (nonatomic, copy) NSString *label;
 @property (atomic) BOOL accepting;
+@property (atomic) BOOL closed;                         /* the window is gone: stop observing it */
+@property (atomic) size_t configured_width, configured_height;
 @property (nonatomic, assign) uint32_t surface_id;      /* last surface this stream sent */
 @property (nonatomic, assign) uint64_t epoch;           /* increments on a resize or a new surface */
 @property (nonatomic, assign) uint64_t frame;           /* per-surface monotonic */
 @property (nonatomic, assign) uint32_t last_width, last_height, last_stride;
+@property (nonatomic, assign) int last_status;
 @property (atomic) uint64_t complete_frames;
 @property (atomic) uint64_t other_frames;
 @property (atomic) uint64_t bad_frames;
 @property (atomic) uint64_t lock_failures;
 @property (atomic) uint64_t queued;
 @property (atomic) uint64_t queue_drops;
+- (void)unmapSurface;          /* withdraw {surface_id, epoch}, keep accepting a later Complete frame */
+- (void)stopAndUnmap;          /* withdraw and stop accepting: close or stream error */
 @end
 
 @implementation CaptureStream
+
+/* Withdraw the current surface from the host. The epoch moves on, so a Complete frame after a blank/minimize is a
+ * new stream to gpud and cannot be confused with the frames the host was told to forget. */
+- (void)unmapSurface
+{
+	@synchronized (self) {
+		uint32_t surface = self.surface_id;
+		uint64_t epoch = self.epoch;
+
+		if (!surface)
+			return;
+		queue_push_unmap(self.sender, surface, epoch);
+		self.epoch = epoch + 1;
+		self.surface_id = 0;
+		self.frame = 0;
+	}
+}
+
+- (void)stopAndUnmap
+{
+	self.accepting = NO;
+	[self unmapSurface];
+}
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 	  ofType:(SCStreamOutputType)type
@@ -626,17 +541,33 @@ static void sample_dirty_rect(CFDictionaryRef info, uint32_t width, uint32_t hei
 		uint32_t surface_id, width, height, stride, format;
 		uint64_t total;
 		size_t len;
-		uint64_t old_epoch = self.epoch;
-		uint32_t old_surface = self.surface_id;
-		BOOL changed;
+		BOOL log_frame;
 		unsigned char *copy;
 		struct capture_frame_meta meta;
+		struct sck_rect dirty;
+		uint64_t frame_now = 0, epoch_now = 0;
 		int status;
 
 		attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
 		if (attachments && CFArrayGetCount(attachments) > 0)
 			info = (CFDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-		status = sample_status(info);
+		status = sck_sample_status(info);
+
+		/* Blank: the window is hidden or minimized; Stopped: the stream is over. Neither may leave the host's surface
+		 * published (and ACKable by a presenter), so withdraw it. Stopped also ends this stream's output. */
+		if (status == SCFrameStatusStopped) {
+			self.last_status = status;
+			self.closed = YES;
+			[self stopAndUnmap];
+			return;
+		}
+		if (status == SCFrameStatusBlank) {
+			if (self.last_status != SCFrameStatusBlank)
+				[self unmapSurface];
+			self.last_status = status;
+			return;
+		}
+		self.last_status = status;
 		if (status != SCFrameStatusComplete) {
 			__atomic_fetch_add(&self->_other_frames, 1, __ATOMIC_RELAXED);
 			return;
@@ -662,19 +593,6 @@ static void sample_dirty_rect(CFDictionaryRef info, uint32_t width, uint32_t hei
 			return;
 		}
 
-		/* A new IOSurface or a new geometry is a new epoch; frames of the old one must not be mixed with it. */
-		changed = self.surface_id && (surface_id != self.surface_id || width != self.last_width ||
-					      height != self.last_height || stride != self.last_stride);
-		if (changed) {
-			self.epoch = old_epoch + 1;
-			queue_push_unmap(self.sender, old_surface, old_epoch);
-		}
-		if (surface_id != self.surface_id) {
-			self.surface_id = surface_id;
-			self.frame = 0;
-		}
-		self.frame++;
-
 		copy = malloc(len);
 		if (!copy) {
 			__atomic_fetch_add(&self->_bad_frames, 1, __ATOMIC_RELAXED);
@@ -693,39 +611,74 @@ static void sample_dirty_rect(CFDictionaryRef info, uint32_t width, uint32_t hei
 		IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
 
 		memset(&meta, 0, sizeof(meta));
-		meta.surface_id = surface_id;
 		meta.window_id = self.window_id;
-		meta.frame = self.frame;
-		meta.epoch = self.epoch;
-		meta.display_time = sample_display_time(info);
+		meta.display_time = sck_sample_display_time(info);
 		meta.width = width;
 		meta.height = height;
 		meta.stride = stride;
 		meta.format = format;
-		sample_dirty_rect(info, width, height, &meta);
+		sck_sample_dirty_rect(info, width, height, &dirty);
+		meta.dirty_x = dirty.x;
+		meta.dirty_y = dirty.y;
+		meta.dirty_w = dirty.width;
+		meta.dirty_h = dirty.height;
 
-		if (self.verbose || self.complete_frames < 3)
+		log_frame = self.verbose || self.complete_frames < 3;
+		__atomic_fetch_add(&self->_complete_frames, 1, __ATOMIC_RELAXED);
+		@synchronized (self) {
+			uint64_t old_epoch, old_epoch_next;
+			uint32_t old_surface;
+			BOOL changed;
+
+			/* stopAndUnmap may have run while the frame was being copied: never republish a closed surface. */
+			if (!self.accepting) {
+				__atomic_fetch_add(&self->_queue_drops, 1, __ATOMIC_RELAXED);
+				free(copy);
+				return;
+			}
+			/* A new IOSurface or a new geometry is a new epoch; frames of the old one must not be mixed with it. */
+			old_epoch = self.epoch;
+			old_epoch_next = old_epoch + 1;
+			old_surface = self.surface_id;
+			changed = self.surface_id && (surface_id != self.surface_id || width != self.last_width ||
+						      height != self.last_height || stride != self.last_stride);
+			if (changed) {
+				self.epoch = old_epoch_next;
+				queue_push_unmap(self.sender, old_surface, old_epoch);
+			}
+			if (surface_id != self.surface_id) {
+				self.surface_id = surface_id;
+				self.frame = 0;
+			}
+			self.frame++;
+			meta.surface_id = surface_id;
+			meta.frame = self.frame;
+			meta.epoch = self.epoch;
+			frame_now = self.frame;
+			epoch_now = self.epoch;
+			if (queue_push(self.sender, &meta, copy, len, BGR_CAPTURE_CHUNK_MAX) == 0)
+				__atomic_fetch_add(&self->_queued, 1, __ATOMIC_RELAXED);
+			else
+				__atomic_fetch_add(&self->_queue_drops, 1, __ATOMIC_RELAXED);
+			self.last_width = width;
+			self.last_height = height;
+			self.last_stride = stride;
+		}
+		if (log_frame)
 			printf("beringia-capture: %s: frame %llu status=%s ios=%u %ux%u bpr=%u epoch=%llu display=%llu "
 			       "dirty=%u,%u %ux%u\n",
-			       self.label.UTF8String ?: "?", (unsigned long long)self.frame, status_name(status),
-			       surface_id, width, height, stride, (unsigned long long)self.epoch,
-			       (unsigned long long)meta.display_time, meta.dirty_x, meta.dirty_y, meta.dirty_w,
-			       meta.dirty_h);
-		__atomic_fetch_add(&self->_complete_frames, 1, __ATOMIC_RELAXED);
-		if (queue_push(self.sender, &meta, copy, len, BGR_CAPTURE_CHUNK_MAX) == 0)
-			__atomic_fetch_add(&self->_queued, 1, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&self->_queue_drops, 1, __ATOMIC_RELAXED);
-		self.last_width = width;
-		self.last_height = height;
-		self.last_stride = stride;
+			       self.label.UTF8String ?: "?", (unsigned long long)frame_now,
+			       sck_status_name(status), surface_id, width, height, stride,
+			       (unsigned long long)epoch_now, (unsigned long long)meta.display_time, meta.dirty_x,
+			       meta.dirty_y, meta.dirty_w, meta.dirty_h);
 	}
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error
 {
 	(void)stream;
-	self.accepting = NO;
+	self.closed = YES;
+	[self stopAndUnmap];
 	fprintf(stderr, "beringia-capture: %s: stream stopped: %s (%s %ld)\n", self.label.UTF8String ?: "?",
 		error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?", (long)error.code);
 }
@@ -739,68 +692,6 @@ static void sample_dirty_rect(CFDictionaryRef info, uint32_t width, uint32_t hei
 
 @implementation StreamSlot
 @end
-
-static void print_window(SCWindow *window, int index)
-{
-	NSString *owner = window.owningApplication.applicationName ?: @"?";
-	NSString *bundle = window.owningApplication.bundleIdentifier ?: @"?";
-	NSString *title = window.title ?: @"";
-
-	printf("beringia-capture:   [%d] id=%u pid=%d layer=%ld onscreen=%d %.0fx%.0f@%.0f,%.0f owner='%s' "
-	       "bundle='%s' title='%s'\n",
-	       index, (unsigned)window.windowID,
-	       window.owningApplication ? window.owningApplication.processID : -1, (long)window.windowLayer,
-	       window.onScreen ? 1 : 0, window.frame.size.width, window.frame.size.height,
-	       window.frame.origin.x, window.frame.origin.y, owner.UTF8String, bundle.UTF8String,
-	       title.UTF8String);
-}
-
-/* capture-probe's selection, plus --all: on-screen layer-0 windows, not this process's, largest first. */
-static NSArray<SCWindow *> *select_windows(SCShareableContent *content, const Options *options)
-{
-	NSMutableArray<SCWindow *> *selected = [NSMutableArray array];
-	NSArray<SCWindow *> *windows = content.windows ?: @[];
-	pid_t self = getpid();
-
-	printf("beringia-capture: shareable windows=%ld displays=%ld applications=%ld\n", (long)windows.count,
-	       (long)content.displays.count, (long)content.applications.count);
-	for (NSUInteger i = 0; i < windows.count; i++) {
-		SCWindow *window = windows[i];
-
-		print_window(window, (int)i);
-		if (options->window_id && window.windowID != options->window_id)
-			continue;
-		if (options->owner && !(window.owningApplication.applicationName &&
-					[window.owningApplication.applicationName
-					    containsString:[NSString stringWithUTF8String:options->owner]]))
-			continue;
-		if (options->title && !(window.title &&
-					[window.title containsString:[NSString stringWithUTF8String:options->title]]))
-			continue;
-		if (window.owningApplication && window.owningApplication.processID == self)
-			continue;
-		if (!window.onScreen || window.windowLayer != 0)
-			continue;
-		if ((double)window.frame.size.width * (double)window.frame.size.height <= 0)
-			continue;
-		[selected addObject:window];
-	}
-	[selected sortUsingComparator:^NSComparisonResult(SCWindow *a, SCWindow *b) {
-		double area_a = (double)a.frame.size.width * (double)a.frame.size.height;
-		double area_b = (double)b.frame.size.width * (double)b.frame.size.height;
-
-		if (area_a < area_b)
-			return NSOrderedDescending;
-		if (area_a > area_b)
-			return NSOrderedAscending;
-		return NSOrderedSame;
-	}];
-	if (!options->all && selected.count > 1)
-		[selected removeObjectsInRange:NSMakeRange(1, selected.count - 1)];
-	if (selected.count > CAPTURE_MAX_WINDOWS)
-		[selected removeObjectsInRange:NSMakeRange(CAPTURE_MAX_WINDOWS, selected.count - CAPTURE_MAX_WINDOWS)];
-	return selected;
-}
 
 static int fps_for_window(const Options *options, SCWindow *window, pid_t front_pid)
 {
@@ -816,8 +707,8 @@ static int fps_for_window(const Options *options, SCWindow *window, pid_t front_
 
 static StreamSlot *start_stream(SCWindow *window, int fps, struct sender *sender, int verbose)
 {
-	SCContentFilter *filter;
-	SCStreamConfiguration *config;
+	SCContentFilter *filter = nil;
+	SCStreamConfiguration *config = nil;
 	CaptureStream *output;
 	SCStream *stream;
 	StreamSlot *slot;
@@ -825,37 +716,24 @@ static StreamSlot *start_stream(SCWindow *window, int fps, struct sender *sender
 	dispatch_semaphore_t started;
 	__block NSError *start_error = nil;
 	NSError *error = nil;
-	float scale;
-	size_t width, height;
+	float scale = 1.0f;
+	size_t width = 0, height = 0;
 	NSString *owner = window.owningApplication.applicationName ?: @"?";
 	NSString *title = window.title ?: @"";
 
-	filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-	scale = filter.pointPixelScale;
-	if (!(scale >= 1.0f))
-		scale = 1.0f;
-	width = (size_t)llround(window.frame.size.width * scale);
-	height = (size_t)llround(window.frame.size.height * scale);
-	if (!width)
-		width = 640;
-	if (!height)
-		height = 360;
-
-	config = [[SCStreamConfiguration alloc] init];
-	config.width = width;
-	config.height = height;
-	config.minimumFrameInterval = CMTimeMake(1, (int32_t)fps);
-	config.pixelFormat = kCVPixelFormatType_32BGRA;
-	config.queueDepth = 2;
-	config.showsCursor = NO;
-	config.capturesAudio = NO;
-	config.scalesToFit = YES;
-	config.preservesAspectRatio = YES;
-	config.colorSpaceName = kCGColorSpaceSRGB;
+	if (sck_stream_setup(window, fps, 0, 0, &filter, &config, &width, &height, &scale)) {
+		fprintf(stderr, "beringia-capture: window %u: cannot build the stream setup\n",
+			(unsigned)window.windowID);
+		return nil;
+	}
 
 	output = [[CaptureStream alloc] init];
 	output.sender = sender;
 	output.window_id = (uint32_t)window.windowID;
+	output.fps = fps;
+	output.scale = scale;
+	output.configured_width = width;
+	output.configured_height = height;
 	output.verbose = verbose ? YES : NO;
 	output.accepting = YES;
 	output.epoch = 1;
@@ -915,6 +793,107 @@ static void stop_stream(StreamSlot *slot)
 	if (stop_error)
 		fprintf(stderr, "beringia-capture: %s: stopCapture: %s\n", slot.output.label.UTF8String,
 			stop_error.localizedDescription.UTF8String ?: "?");
+}
+
+/* Follow a guest window resize: SCStreamConfiguration fixes the output size at creation, so without this an enlarged
+ * window is only scaled into the old surface and the epoch would never move. The new geometry makes the next
+ * Complete frame a new epoch in the callback (which also withdraws the old one). */
+static int update_stream_size(StreamSlot *slot, size_t width, size_t height)
+{
+	SCStreamConfiguration *config = sck_stream_configuration(slot.output.fps, width, height);
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	__block NSError *error = nil;
+
+	[slot.stream updateConfiguration:config completionHandler:^(NSError *e) {
+		error = e;
+		dispatch_semaphore_signal(done);
+	}];
+	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+		fprintf(stderr, "beringia-capture: %s: updateConfiguration(%zux%zu) timed out\n",
+			slot.output.label.UTF8String, width, height);
+		return -1;
+	}
+	if (error) {
+		fprintf(stderr, "beringia-capture: %s: updateConfiguration(%zux%zu): %s (%s %ld)\n",
+			slot.output.label.UTF8String, width, height,
+			error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?",
+			(long)error.code);
+		return -1;
+	}
+	slot.output.configured_width = width;
+	slot.output.configured_height = height;
+	printf("beringia-capture: %s: resized to %zux%zu; the next frame starts a new epoch\n",
+	       slot.output.label.UTF8String, width, height);
+	return 0;
+}
+
+/* The same enumeration that selected the windows, asked again: SCShareableContent sees the session the capture
+ * lives in (a CGWindowList lookup from a launchd context need not), and includes minimized/off-screen windows. */
+static NSArray<SCWindow *> *current_windows(void)
+{
+	dispatch_semaphore_t got = dispatch_semaphore_create(0);
+	__block SCShareableContent *content = nil;
+	__block NSError *error = nil;
+
+	[SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *e) {
+		content = c;
+		error = e;
+		dispatch_semaphore_signal(got);
+	}];
+	if (dispatch_semaphore_wait(got, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0) {
+		fprintf(stderr, "beringia-capture: window watch: shareable content timed out\n");
+		return nil;
+	}
+	if (!content) {
+		fprintf(stderr, "beringia-capture: window watch: shareable content failed: %s (%s %ld)\n",
+			error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?",
+			(long)error.code);
+		return nil;
+	}
+	return content.windows ?: @[];
+}
+
+/* Closed windows do not reliably reach the SCStream delegate, so main looks each one up once a second: a closed
+ * window is withdrawn and its stream stopped at once; a resized on-screen window gets an updateConfiguration so the
+ * epoch path actually fires. A minimized window keeps its stream (SCK sends Blank, which withdraws the surface) and
+ * resumes with a new epoch when it comes back. */
+static void watch_windows(NSArray<StreamSlot *> *slots)
+{
+	NSArray<SCWindow *> *windows = current_windows();
+
+	if (!windows)
+		return;
+	for (StreamSlot *slot in slots) {
+		CaptureStream *output = slot.output;
+		SCWindow *window = nil;
+		size_t width, height;
+
+		if (output.closed)
+			continue;
+		for (SCWindow *candidate in windows)
+			if (candidate.windowID == output.window_id) {
+				window = candidate;
+				break;
+			}
+		if (!window) {
+			printf("beringia-capture: %s: the window is gone; withdrawing its surface and stopping the stream\n",
+			       output.label.UTF8String);
+			[output stopAndUnmap];
+			stop_stream(slot);
+			output.closed = YES;
+			continue;
+		}
+		if (!window.onScreen || window.frame.size.width <= 0 || window.frame.size.height <= 0)
+			continue;
+		width = (size_t)llround(window.frame.size.width * output.scale);
+		height = (size_t)llround(window.frame.size.height * output.scale);
+		if (!width)
+			width = 640;
+		if (!height)
+			height = 360;
+		if (width != output.configured_width || height != output.configured_height)
+			update_stream_size(slot, width, height);
+	}
 }
 
 /* ---- --synthetic ---- */
@@ -1020,8 +999,10 @@ static void usage(FILE *out)
 int main(int argc, char **argv)
 {
 	Options options = { 0 };
-	struct agent_ring ring;
-	struct sender sender;
+	/* Static: an SCStream delegate may still call back while the process tears down after main returns, and it must
+	 * find a live sender (its queue is closed, so a late frame is dropped). The mutex/cond are never destroyed. */
+	static struct agent_ring ring;
+	static struct sender sender;
 	NSMutableArray<StreamSlot *> *slots;
 	NSMutableArray<CaptureStream *> *outputs;
 	__block SCShareableContent *content = nil;
@@ -1118,8 +1099,6 @@ int main(int argc, char **argv)
 		       (unsigned long long)__atomic_load_n(&sender.send_errors, __ATOMIC_RELAXED),
 		       (unsigned long long)__atomic_load_n(&sender.reopens, __ATOMIC_RELAXED));
 		ring_close(&ring);
-		pthread_mutex_destroy(&sender.mu);
-		pthread_cond_destroy(&sender.cv);
 		return sent > 0 ? 0 : 6;
 	}
 
@@ -1159,7 +1138,14 @@ int main(int argc, char **argv)
 	}
 
 	{
-		NSArray<SCWindow *> *windows = select_windows(content, &options);
+		struct sck_select_options select = {
+			.window_id = options.window_id,
+			.owner = options.owner,
+			.title = options.title,
+			.all = options.all,
+			.cap = CAPTURE_MAX_WINDOWS,
+		};
+		NSArray<SCWindow *> *windows = sck_select_windows(content, &select, "beringia-capture");
 
 		if (options.list_only)
 			return 0;
@@ -1203,8 +1189,6 @@ int main(int argc, char **argv)
 			fprintf(stderr, "beringia-capture: no stream could start\n");
 			queue_close(&sender);
 			ring_close(&ring);
-			pthread_mutex_destroy(&sender.mu);
-			pthread_cond_destroy(&sender.cv);
 			return 5;
 		}
 
@@ -1217,11 +1201,10 @@ int main(int argc, char **argv)
 			if (pthread_create(&thread, NULL, sender_main, &sender)) {
 				fprintf(stderr, "beringia-capture: no sender thread\n");
 				for (StreamSlot *slot in slots)
-					stop_stream(slot);
+					if (!slot.output.closed)
+						stop_stream(slot);
 				queue_close(&sender);
 				ring_close(&ring);
-				pthread_mutex_destroy(&sender.mu);
-				pthread_cond_destroy(&sender.cv);
 				return 8;
 			}
 			printf("beringia-capture: capturing %lu window(s) for %d s\n", (unsigned long)slots.count,
@@ -1234,6 +1217,7 @@ int main(int argc, char **argv)
 				if (CFAbsoluteTimeGetCurrent() - last_report >= 1.0) {
 					unsigned long long complete = 0, other = 0, bad = 0;
 
+					watch_windows(slots);
 					for (CaptureStream *output in outputs) {
 						complete += output.complete_frames;
 						other += output.other_frames;
@@ -1250,10 +1234,10 @@ int main(int argc, char **argv)
 				}
 			}
 			for (StreamSlot *slot in slots)
-				stop_stream(slot);
+				if (!slot.output.closed)
+					stop_stream(slot);
 			for (CaptureStream *output in outputs)
-				if (output.surface_id)
-					queue_push_unmap(&sender, output.surface_id, output.epoch);
+				[output unmapSurface];
 			queue_close(&sender);
 			pthread_join(thread, NULL);
 			{
@@ -1284,8 +1268,6 @@ int main(int argc, char **argv)
 				       (unsigned long long)output.lock_failures, (unsigned long long)output.queued,
 				       (unsigned long long)output.queue_drops);
 			ring_close(&ring);
-			pthread_mutex_destroy(&sender.mu);
-			pthread_cond_destroy(&sender.cv);
 		}
 	}
 	return rc;
