@@ -65,7 +65,9 @@ int main(void)
 		    VK_VERSION_PATCH(props.apiVersion), ndev);
 		for (const char **w = want_dev; *w; w++)
 			printf("  %-48s %s\n", *w, has_ext(dev, ndev, *w) ? "yes" : "no");
-	}
+
+		for (uint32_t e = 0; e < ndev; e++)
+			printf("  ext: %s\n", dev[e].extensionName);	}
 	vkDestroyInstance(inst, NULL);
 	return 0;
 }
