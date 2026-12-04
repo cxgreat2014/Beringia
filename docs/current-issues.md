@@ -555,3 +555,20 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   无 agent 崩溃；拖动 12 s：link-fps **16.5 帧/s**（基线 10.9，+50%），presents 8.75/s，hosted CPU 96%。
 - 仍剩：guest 的 `syncToIOSurface` 读回（每帧 8–10 ms）与 WindowServer 的命令量是当前上限；下一步是
   帧差 damage（减少 daemon/viewer 的整帧拷贝）与零拷贝 spike。
+
+### 2026-12-04 深夜（二）：帧差 damage 实测为负、零拷贝 spike 结论
+
+- **帧差 damage（已实现、实测、回退）**：在 viewer_link 里加了每帧行掩码（`damage_valid/damage_seq/
+  damage_mask`）：发布端与上一槽逐行 `memcmp`、只让 viewer 跳过未变化行；`need_full`（新 viewer 接入/重建
+  pool）强制整帧；客户端只有 `f1 == last_frame + 1` 才按掩码拷贝，跳帧时整帧（否则掩码相对的是上一发布帧，
+  会留下残影——第一次实现就是这样出错的）。实测 run `20261204-102139`（稳定后）：拖动 12 s link-fps
+  **6.2 帧/s**，对比单次读回的 **16.5 帧/s**，host CPU 63%；每帧多一次 8.3 MB `memcmp`、跳帧又退回整帧拷贝，
+  净收益为负。已 `git checkout` 回退，damage 需要真正的 damage 来源（transaction API 已被证明不可用），
+  暂缓。
+- **零拷贝 spike（结论：当前栈不可行）**：`tools/perf/vk-probe`（`-lvulkan`，`VK_ICD_FILENAMES=dzn_icd.json`）
+  查询 dzn：实例扩展 **没有 `VK_KHR_surface`/`VK_KHR_wayland_surface`**（dzn 未启用 Wayland WSI，也没有
+  swapchain）；设备扩展有 `VK_KHR_external_memory_fd`/`external_semaphore_fd`，但 **没有
+  `VK_EXT_external_memory_dma_buf`、没有 DRM format modifiers**。因此既不能由 dzn 直接向 WSLg 的
+  Wayland 合成器 present，也不能导出 dmabuf 给 viewer/合成器导入；OPAQUE_FD 外部内存没有显示端的导入方。
+  60 fps 的零拷贝前提在 dzn/WSLg 上不成立，需要 dzn 增加 dma_buf 导出或 Wayland WSI，或换一条显示通路
+  （例如 host 侧直接合成）。探针工具已加入 `tools/perf`。

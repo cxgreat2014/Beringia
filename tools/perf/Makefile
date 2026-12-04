@@ -5,7 +5,7 @@ CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 CPPFLAGS += -I../../gpu/remote
 
-all: fbperf link-fps
+all: fbperf link-fps vk-probe
 
 fbperf: fbperf.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< $(LDFLAGS) -lm
@@ -13,7 +13,10 @@ fbperf: fbperf.c
 link-fps: link-fps.c ../../gpu/remote/viewer_link.c ../../gpu/remote/viewer_link.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ link-fps.c ../../gpu/remote/viewer_link.c $(LDFLAGS)
 
+vk-probe: vk-probe.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DVK_USE_PLATFORM_WAYLAND_KHR -o $@ $< $(LDFLAGS) -lvulkan
+
 clean:
-	rm -f fbperf link-fps
+	rm -f fbperf link-fps vk-probe
 
 .PHONY: all clean
