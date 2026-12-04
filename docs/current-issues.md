@@ -572,3 +572,15 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   Wayland 合成器 present，也不能导出 dmabuf 给 viewer/合成器导入；OPAQUE_FD 外部内存没有显示端的导入方。
   60 fps 的零拷贝前提在 dzn/WSLg 上不成立，需要 dzn 增加 dma_buf 导出或 Wayland WSI，或换一条显示通路
   （例如 host 侧直接合成）。探针工具已加入 `tools/perf`。
+- **每帧一次 GPU→CPU 读回是结构性的**：显示端（viewer 的 wl_shm pool）消费的是 CPU 内存里的像素。guest 的
+  `syncToIOSurface` 和 daemon 的 image registration 是同一份拷贝的两种来源，单次读回 cut 只是选了前者；
+  去掉最后一次只能是零拷贝，而零拷贝被 dzn 挡住（上一节）。所以“消除读回”不可行，能做的只是优化它的成本。
+- **拖动时的 guest top（run `20261204-121704`，登录后 300–340 s，同时拖动）**：guest **50–77% idle**（不是
+  CPU 饱和）；`iconservicesagent` 仍占 **35–131%**（0.5–1.3 个核），`WindowServer` **22–42%**，
+  `kernel_task` 峰值 77%，其余是 Spotlight/corespotlightd/mobileassetd。16 fps 是串行延迟（读回 ~10 ms +
+  publish/viewer 拷贝 + WindowServer 每帧工作）而不是算力耗尽。
+- **15 分钟重启的证据不足**：XNU 的 userspace watchdog 触发的是 **panic**（`DEBUGGER_OPTION_USER_WATCHDOG`），
+  而 console 里的 shutdown 是 launchd 收到 SIGTERM 的优雅路径，与 `stop.sh` 的 halt 一致；先前看到的“开机
+  画面”已确认是 viewer 回退 bug（已修）。B 项降级为 30 分钟 soak 验证，不先改代码。
+- 新增 `tests/gpu/viewer-link.{c,sh}`：无 guest/daemon 的 link 回环测试（两帧、第二帧改首行），已通过；
+  `ws-metal-trial.sh` 的 summary 在配置了 `BERINGIA_APP_CRYPTEX` 时检查 Safari 安装行，缺失即 FAILLINE。
