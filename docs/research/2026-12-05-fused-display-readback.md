@@ -1,8 +1,9 @@
 # Fused display readback ABI (2026-12-05)
 
-Status: implementation contract for the `work-144hz` branch. The legacy
-`get_bytes + display_register` path remains the default until the fused path
-passes loopback and real-display correctness tests.
+Status: implementation contract for the `work-144hz` branch. Loopback tests and
+the real T2 run pass (`docs/research/2026-12-05-t2-fused-display-run.md`); the
+legacy `get_bytes + display_register` path remains the fallback and is still the
+default for builds that do not define `XCM_DISPLAY_FUSED_DEFAULT`.
 
 ## Purpose
 
