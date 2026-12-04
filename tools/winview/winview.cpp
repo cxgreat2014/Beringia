@@ -400,6 +400,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	ShowWindow(hwnd, SW_SHOW);
+	SetForegroundWindow(hwnd);
 	UpdateWindow(hwnd);
 
 	DXGI_SWAP_CHAIN_DESC sd = {};
@@ -413,7 +414,7 @@ int main(int argc, char **argv)
 	sd.BufferCount = 2;
 	sd.OutputWindow = hwnd;
 	sd.Windowed = TRUE;
-	sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 	sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 
 	ID3D11Device *device = nullptr;
@@ -426,6 +427,11 @@ int main(int argc, char **argv)
 	if (failed(hr, "D3D11CreateDeviceAndSwapChain")) {
 		DestroyWindow(hwnd);
 		return 1;
+	}
+	IDXGIDevice1 *dxgi_device = nullptr;
+	if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice1), reinterpret_cast<void **>(&dxgi_device)))) {
+		dxgi_device->SetMaximumFrameLatency(1);
+		release(&dxgi_device);
 	}
 	FullscreenGuard fullscreen;
 	fullscreen.swap = swap;
@@ -721,6 +727,8 @@ int main(int argc, char **argv)
 	for (double v : intervals)
 		if (v > 1.5 / opt.refresh)
 			slow++;
+	std::printf("winview: window visible=%d iconic=%d foreground=%d\n",
+	    IsWindowVisible(hwnd), IsIconic(hwnd), GetForegroundWindow() == hwnd);
 	std::printf("winview: RESULT %llu presents in %.3f s = %.2f fps; frame interval p50 %.3f ms p95 %.3f ms p99 %.3f ms; >1.5 target: %zu/%zu\n",
 	    (unsigned long long)frame, elapsed, elapsed > 0 ? frame / elapsed : 0, p50, p95, p99, slow, intervals.size());
 	std::printf("winview: uploaded %.3f GB of RGBA pixels\n",

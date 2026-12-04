@@ -86,12 +86,21 @@ incomplete probe.
 
 ## Next gate: real gpud relay
 
-Add a separate Linux relay from the existing viewer-link client protocol to
-AF_VSOCK. Blocking sends belong in this relay, not in gpud's supervisor loop.
-When the Windows client is slow or disconnects, gpud must continue publishing to
-other clients and the relay must resume from the newest complete link frame.
-The first real-guest run must use `runq` and show a live viewer with FPS, then
-record separately:
+`tools/winview/winfeed.c` now implements the separate Linux relay from the
+existing viewer-link client protocol to AF_VSOCK. Blocking sends belong in this
+relay, not in gpud's supervisor loop. When the Windows client is slow or
+disconnects, gpud continues publishing to other clients and the relay resumes
+from the newest complete link frame.
+
+A fake 60 Hz link daemon verified HELLO/SETUP, relay and native presentation.
+The relay sent 59.15 fps. With a flip-model swapchain and frame latency 1,
+Windows reported 144.00 presents/s and 57.20 texture updates/s from a 57.45 fps
+source, with p50 6.936 ms and no slow frames. The earlier discard swapchain gave
+31.56 presents/s with similar input and was therefore replaced; low source rates
+must not throttle the native Present loop.
+
+For a real guest, use `runq` and show the existing live WSLg viewer as a control,
+then record separately:
 
 1. gpud PRESENT production rate;
 2. relay receive/send rate and send blocking time;

@@ -92,3 +92,30 @@ the proposed display architecture.
 This is still a fake-gpud result. End-to-end macOS 144 Hz requires the real
 viewer-link relay and a guest frame-production pipeline whose every stage also
 fits the 6.94 ms throughput budget.
+
+## Real viewer-link relay
+
+`winfeed.c` is the separate relay process. It connects to gpud as an ordinary
+viewer-link client and forwards each newest complete frame over AF_VSOCK. Only
+the relay blocks on a slow Windows client; gpud's supervisor and the existing
+WSLg viewer continue independently.
+
+The fourth build output is the relay:
+
+```sh
+tools/winview/build.sh /mnt/c/Users/$USER/AppData/Local/Temp/beringia-winview.exe \
+  /home/solar/beringia-work/build/winview/feed-server \
+  /home/solar/beringia-work/build/winview/shm-server \
+  /home/solar/beringia-work/build/winview/winfeed
+```
+
+With gpud running, start `winfeed --instance 0 --port 18145`, then use the same
+Windows `--hvsock` command. `--link /path/to/viewer.sock` overrides the default
+per-instance socket. The relay prints its own frame rate and send average/max;
+compare those with the Windows receive/upload/Present lines.
+
+A fake 60 Hz viewer-link daemon validated the complete relay. With a flip-model
+swapchain and maximum frame latency 1, Windows reported 144.00 presents/s and
+57.20 texture updates/s from a 57.45 fps received source. The older discard
+swapchain dropped to about 31 presents/s with the same input, so it has been
+replaced. `tests/gpu/viewer-link.sh` also passes.
