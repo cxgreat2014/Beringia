@@ -1,0 +1,102 @@
+# 144 Hz display branch: H1 evidence (2026-12-04)
+
+Branch: `work-144hz`. This is a display-transport experiment, not a claim that
+macOS itself already produces 144 frames/s.
+
+## Starting constraints and measurements
+
+- The real macOS drag measurement on main was 16.5 fps = 60.6 ms/frame
+  (run `20261204-101316`). `syncToIOSurface` accounts for 8–10 ms; the remaining
+  roughly 50 ms has not been assigned to individual functions.
+- A fake gpud through the existing viewer-link and WSLg reached 59.5 fps, so the
+  current WSLg path is sufficient for 60 Hz but is not the 144 Hz endpoint.
+- The monitor is currently configured by the user as a 1920x1080 **desktop mode**
+  and a 2560x1440 **active signal mode**, both at 144 Hz. Experiments after this
+  setting stayed windowed and did not change display modes.
+
+## What was proven
+
+### Native D3D11 endpoint
+
+An exclusive 2560x1440 @ 144 Hz test, before the user fixed the current desktop
+configuration, produced:
+
+```
+1439 presents in 10.002 s = 143.88 fps
+frame interval p50 6.944 ms, p95 7.008 ms, p99 7.176 ms
+21.219 GB of changing RGBA texture uploads in 10 s
+```
+
+This proves that the RTX 3060 Ti, D3D11 swapchain and monitor can sustain the
+target display rate. A windowed `Present` count alone was not treated as proof;
+this run also reported the actual Windows display mode as 2560x1440 @ 144 Hz.
+
+### Transport comparisons, 1920x1080 changing RGBA frames
+
+| Path | Present/result | Receive or source evidence | Conclusion |
+|---|---:|---:|---|
+| localhost TCP, sequential receive | 95.81 fps | receive p50 8.553 ms; 0.795 GB/s | insufficient |
+| localhost TCP, `--sync0` | 89.03 fps | receive p50 9.655 ms; 0.738 GB/s | not a vsync problem |
+| NTFS file-backed mmap, publisher | 160.00 fps | 1600 frames in 10 s | producer only |
+| NTFS file-backed mmap, Windows | one new frame | only final seq 1600 after publisher exit | no real-time coherence; rejected |
+| AF_HYPERV, sequential header+payload | 139.55 fps | receive p50 6.760 ms; 1.157 GB/s | close, still short |
+| AF_HYPERV, combined message | 141.82 fps | receive p50 6.496 ms; 1.176 GB/s | better, still short |
+| AF_HYPERV, 64-byte aligned header | 139.59 fps | receive p50 6.709 ms | alignment was not the fix |
+| **AF_HYPERV, async double-buffered receive** | **144.06 presents/s** | **261.52 received fps / 2.169 GB/s** | **H1 transport passed** |
+
+Final async run:
+
+```
+RESULT 1441 presents in 10.003 s = 144.06 fps
+frame interval p50 6.951 ms p95 7.255 ms p99 7.461 ms
+>1.5 target: 0/1440
+Hyper-V received 2616 frames (261.52 fps), uploaded 1402 (140.16 fps)
+receive p50 3.517 ms p95 5.407 ms; received payload 2.169 GB/s
+```
+
+The receive rate and the texture-update rate are intentionally different:
+the receiver drains the transport continuously while the 144 Hz renderer takes
+only the latest complete frame. An earlier run exhausted its 2160-frame input in
+8.165 s (264.55 fps), so its lower update count was an input-duration artifact,
+not a receive cap.
+
+## Source-guided implementation details
+
+- WSLg's `WSLGd/main.cpp` binds an `AF_VSOCK` listener and derives the Windows
+  service GUID from the port.
+- WSL's `src/windows/common/hvsocket.cpp` supplies the native sequence:
+  `AF_HYPERV/HV_PROTOCOL_RAW`, `HVSOCKET_CONNECTED_SUSPEND`, wildcard bind, then
+  `HV_GUID_VSOCK_TEMPLATE` with `ServiceId.Data1 = port`.
+- `tools/winview/winview.cpp` uses the same mechanism. Its receiver owns the
+  socket; only two pointers are swapped under a mutex. D3D uploads occur under
+  that mutex so a publisher can never replace a buffer during upload. No frame
+  pixels are copied between the two Windows receive buffers.
+- Build products go outside the repository. No WSL networking, proxy, firewall,
+  `.wslconfig` or display settings are changed by the current windowed tests.
+
+## Failed route retained only for reproduction
+
+`--shm` and `shm_server.c` reproduce the NTFS-mapped-file experiment. They are
+not the architecture: a small `flush()+close()` probe initially looked coherent,
+but the sustained three-slot test showed that updates were not visible to
+Windows until the publisher ended. The WSLg virtiofs/DAX share was also probed
+in a private mount namespace. `readdir` was unsupported and the initial file
+creation/truncation returned `EINVAL`; no performance claim was made from that
+incomplete probe.
+
+## Next gate: real gpud relay
+
+Add a separate Linux relay from the existing viewer-link client protocol to
+AF_VSOCK. Blocking sends belong in this relay, not in gpud's supervisor loop.
+When the Windows client is slow or disconnects, gpud must continue publishing to
+other clients and the relay must resume from the newest complete link frame.
+The first real-guest run must use `runq` and show a live viewer with FPS, then
+record separately:
+
+1. gpud PRESENT production rate;
+2. relay receive/send rate and send blocking time;
+3. Windows receive, texture-update and actual Present rates;
+4. stale/duplicate frame counts and input correctness.
+
+Only after those numbers are available should the guest command-wait/readback
+pipeline be changed for 144 Hz.
