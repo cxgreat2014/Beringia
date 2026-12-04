@@ -584,3 +584,11 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   画面”已确认是 viewer 回退 bug（已修）。B 项降级为 30 分钟 soak 验证，不先改代码。
 - 新增 `tests/gpu/viewer-link.{c,sh}`：无 guest/daemon 的 link 回环测试（两帧、第二帧改首行），已通过；
   `ws-metal-trial.sh` 的 summary 在配置了 `BERINGIA_APP_CRYPTEX` 时检查 Safari 安装行，缺失即 FAILLINE。
+- **WSLg 的显示通路（实测接口）**：`wayland-info` 在 WSLg 的 `wayland-0` 上列出 `wl_shm`、
+  `weston_rdprail_shell`、`wp_presentation`，但**没有 `zwp_linux_dmabuf_v1`、没有 `wl_drm`**。WSLg 的合成器
+  只能接收 CPU 像素（wl_shm），再经 RDP RAIL 送到 Windows。也就是说 WSLg 的“加速”在渲染侧（dzn 经
+  `/dev/dxg` 用 D3D12 渲染），显示传输本身就是 wl_shm→RDP 的 CPU 通路；它不能导入 dmabuf，与 dzn 不能导出
+  dmabuf 一起，把零拷贝两端都堵死了。我们的 viewer 走的就是同一条通路，而且已经在用 tile damage 调
+  `wl_surface_damage_buffer`，RDP 后端按这些区域发送——显示传输已经是 damage 化的，瓶颈在 guest 的帧生产。
+  （本地 `C:\...\ws\WSL` 源码只有 WSLg 的薄启动器 `src/windows/wslg/main.cpp`；weston/RDP 后端在独立的
+  wslg 仓库，dxgkrnl 在内核分支。）
