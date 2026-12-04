@@ -39,6 +39,7 @@ Options:
 Only the Linux side parses names; the ring and the kext see HID usages.
 """
 import os
+import stat
 import struct
 import sys
 import time
@@ -142,8 +143,20 @@ class Injector:
         if self.dry_run:
             self.records.append(record)
             return
-        with open(self.device, "wb", buffering=0) as f:
-            f.write(record)
+        # O_WRONLY only: "wb" would create a regular file when the device node is missing (a run before the modules
+        # load, or a tree whose module failed to register it), and every later write would silently go to that file
+        # instead of the guest. A stale file also shadows the misc device on the next load, so the run looks deaf.
+        fd = os.open(self.device, os.O_WRONLY | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISCHR(st.st_mode):
+                raise SystemExit("inject.py: %s is not a character device (is beringia_host loaded? remove the file)"
+                                 % self.device)
+            n = os.write(fd, record)
+            if n != len(record):
+                raise SystemExit("inject.py: %s: short write (%d of %d)" % (self.device, n, len(record)))
+        finally:
+            os.close(fd)
 
     def tap_key(self, usage):
         self.emit(key_event(usage, True))

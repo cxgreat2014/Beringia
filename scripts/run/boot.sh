@@ -285,6 +285,16 @@ for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 done
 [ -z "$run_dir" ] || echo "vmbus_moved=${moves# }" >> "$run_dir/meta.txt"
 
+# A regular file left at a device path (an injector's "wb" open while the module was not loaded) shadows the misc
+# device devtmpfs would create: every write goes to the file and the run looks deaf (2026-12-04: /dev/beringia-input
+# was a 32-byte file, Input stall). Remove anything that is not a character device before the modules register theirs.
+for dev in beringia-gpu beringia-fb beringia-input beringia-chan beringia-fs; do
+	if [ -e "/dev/$dev$BERINGIA_SFX" ] && [ ! -c "/dev/$dev$BERINGIA_SFX" ]; then
+		echo "removing stale non-device /dev/$dev$BERINGIA_SFX"
+		rm -f "/dev/$dev$BERINGIA_SFX"
+	fi
+done
+
 # linux_cpu=/ncpus=: the same placement the loader gets below, so beringia_host can create every AP thread at load
 # instead of inside the guest's CPU_START (whose 10 s poll a busy host can miss: host/cpu.c, bh_cpu_prepare).
 insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" linux_cpu="$first" ncpus="$count" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \

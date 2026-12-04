@@ -1148,9 +1148,18 @@ static int run(void)
 	if (!dev || !*dev || opt.instance_given)
 		dev = input_path;
 	if (!opt.view_only) {
+		struct stat st;
+
 		in.fd = open(dev, O_WRONLY | O_CLOEXEC);
-		if (in.fd < 0)
+		if (in.fd >= 0 && (fstat(in.fd, &st) < 0 || !S_ISCHR(st.st_mode))) {
+			/* A regular file at the device path (a stale "wb" open by an injector) takes every report and the
+			 * guest never sees them: say so instead of presenting a window that cannot be driven. */
+			close(in.fd);
+			in.fd = -1;
+			fprintf(stderr, "beringia-viewer: no input (%s: not a character device): view only\n", dev);
+		} else if (in.fd < 0) {
 			fprintf(stderr, "beringia-viewer: no input (%s: %s): view only\n", dev, strerror(errno));
+		}
 	}
 	win.display = wl_display_connect(NULL);
 	if (!win.display)

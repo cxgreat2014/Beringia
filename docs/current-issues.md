@@ -520,3 +520,13 @@ Chrome 拷贝之后、`gui-user.py` 之前调用它（`BERINGIA_APP_CRYPTEX` 未
   （比较帧或 SkyLight 的 damage 跟踪），不能靠这个 API。
 - `tools/perf/link-fps`：present2 下 framebuffer 是旧帧，`fbperf`/`fbshot` 失效；新工具按 viewer 的方式
   连接 viewer link，统计每秒帧数与拷贝 MB/s（`sudo tools/perf/link-fps --seconds 20`）。
+- **输入 stall 的根因（已修）**：`/dev/beringia-input` 不再是字符设备，而是**普通文件**。
+  `inject.py` 的 `open(device, "wb")` 在设备节点缺失时会 O_CREAT 建出这个文件，之后所有输入写进文件、guest
+  一无所知；更糟的是它会在下次模块加载时**遮住** misc 设备节点，于是后续 run 全都“聋”。修复：
+  - `inject.py` 改为 `os.open(O_WRONLY|O_CLOEXEC)`，`fstat` 必须是字符设备，否则报错退出；
+  - `viewer.c` 打开后同样校验 `S_ISCHR`，不是设备则 “view only” 并报错；
+  - `boot.sh` 在加载模块前删除 `/dev/beringia-*` 下任何非字符设备（针对 `BERINGIA_SFX`）。
+  验证 run `20261204-093324`：节点为 `crw-rw---- 10,261`，trace 出现
+  `BeringiaHIDDevice: first input record`，点击能打开 Chrome 的 File 菜单；拖动 10 s：link-fps
+  **10.9 帧/s**（峰值 15，86 MB/s），hosted CPU 1-4 **75%** 忙。fbperf 读 framebuffer（present2 下是旧帧），
+  其 “frames 0” 不再作为判据，改用 link-fps。
