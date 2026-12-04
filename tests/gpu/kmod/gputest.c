@@ -200,7 +200,7 @@ static long g_make(struct gfile *f, struct gputest_open __user *arg)
 	spin_unlock_irqrestore(&g_lock, flags);
 	/* the loader's BERINGIA_CALL_GPU_OPEN: in a host call, interrupts off */
 	local_irq_save(flags);
-	ret = bh_gpu_open(r->pa, r->size, 0, 0, &id);	/* no state word: no process maps the stand-in's rings */
+	ret = bh_gpu_open(r->pa, r->size, o.flags, 0, &id);	/* no state word: no process maps the stand-in's rings */
 	local_irq_restore(flags);
 	o.ring_size = r->size;
 	o.id = id;

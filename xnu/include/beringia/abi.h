@@ -220,6 +220,9 @@ struct beringia_input_req {
  * if the open failed. 0: no word (the guest can then never free the ring). */
 /* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
 #define BERINGIA_GPU_OPEN_DISPLAY   1u
+/* The ring is the capture agent's (Route C; gpu/remote/capture.h): gpud serves its messages itself, not in a Metal
+ * serving process. A host that does not know a flag answers -EINVAL. */
+#define BERINGIA_GPU_OPEN_CAPTURE   2u
 
 /* The mmap offset on /dev/beringia-gpu of a display PRESENT's guest physical range (struct bgr_display_present.phys):
  * the daemon maps the pixels instead of reading the same texture back a second time (ADR 0008 stage 3,
@@ -230,7 +233,7 @@ struct beringia_input_req {
 struct beringia_gpu_open {
 	unsigned long long ring_pa;
 	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */
-	unsigned int flags;                 /* 0 */
+	unsigned int flags;                 /* 0, BERINGIA_GPU_OPEN_DISPLAY or _CAPTURE */
 	unsigned int id;                    /* out */
 	int status;                         /* out: 0 or -errno, as the call's result */
 	unsigned long long state_pa;        /* the guest's kernel-only word the host sets to BERINGIA_GPU_CLOSED, or 0 */

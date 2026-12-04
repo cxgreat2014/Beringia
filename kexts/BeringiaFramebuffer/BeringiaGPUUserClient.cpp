@@ -422,8 +422,9 @@ openError(long result)
 }
 
 /*
- * A ring of `want` data bytes registered with the host (GPU_OPEN with `flags`): a process's (flags 0) or the display
- * pipe's (BERINGIA_GPU_OPEN_DISPLAY). On success *out has one reference, the caller's.
+ * A ring of `want` data bytes registered with the host (GPU_OPEN with `flags`): a process's (flags 0), the display
+ * pipe's (BERINGIA_GPU_OPEN_DISPLAY) or the capture agent's (BERINGIA_GPU_OPEN_CAPTURE). On success *out has one
+ * reference, the caller's.
  */
 static IOReturn
 ringOpen(UInt64 want, unsigned flags, BeringiaGPURing **out)
@@ -572,6 +573,13 @@ ringClose(BeringiaGPURing *ring, const char *who)
 IOReturn
 AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 {
+	return openWithFlags(args, 0);
+}
+
+/* OPEN (flags 0) and OPEN_FLAGS (the capture agent's ring, BERINGIA_GPU_OPEN_CAPTURE) share this body. */
+IOReturn
+AGXDeviceUserClient::openWithFlags(IOExternalMethodArguments *args, UInt64 flags)
+{
 	BeringiaGPURing *ring;
 	IOReturn ret;
 
@@ -581,7 +589,7 @@ AGXDeviceUserClient::open(IOExternalMethodArguments *args)
 		IOLockUnlock(fLock);
 		return kIOReturnExclusiveAccess;
 	}
-	ret = ringOpen(args->scalarInput[0], 0, &ring);
+	ret = ringOpen(args->scalarInput[0], (unsigned)flags, &ring);
 	if (ret != kIOReturnSuccess) {
 		IOLockUnlock(fLock);
 		return ret;
@@ -748,6 +756,13 @@ AGXDeviceUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 			return kIOReturnBadArgument;
 		}
 		return open(args);
+	case BERINGIA_GPU_METHOD_OPEN_FLAGS:
+		/* the capture agent's ring: no other flag is a process's to ask for here (0 is OPEN) */
+		if (args->scalarInputCount != 2 || args->scalarOutputCount != 4 ||
+		    args->scalarInput[1] != BERINGIA_GPU_OPEN_CAPTURE) {
+			return kIOReturnBadArgument;
+		}
+		return openWithFlags(args, args->scalarInput[1]);
 	case BERINGIA_GPU_METHOD_KICK:
 		if (args->scalarInputCount != 0) {
 			return kIOReturnBadArgument;

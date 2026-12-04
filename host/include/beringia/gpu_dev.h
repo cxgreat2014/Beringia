@@ -43,7 +43,7 @@ struct beringia_gpu_rec {
 	unsigned int type;          /* enum beringia_gpu_rec_type */
 	unsigned int id;
 	unsigned int ring_size;     /* OPEN: the ring's size (4096 + 2 * data_size); otherwise 0 */
-	unsigned int flags;         /* OPEN: struct beringia_gpu_open's flags (BERINGIA_GPU_OPEN_DISPLAY); otherwise 0 */
+	unsigned int flags;         /* OPEN: struct beringia_gpu_open's flags (BERINGIA_GPU_OPEN_DISPLAY, _CAPTURE) */
 };
 #ifdef __cplusplus
 static_assert(sizeof(struct beringia_gpu_rec) == 16, "read(2) returns one whole record");

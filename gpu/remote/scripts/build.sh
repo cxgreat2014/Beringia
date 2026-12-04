@@ -13,6 +13,8 @@
 #   display-readback-ring, display-readback-local  fused display ABI, whole/changed-page and padded-stride tests
 #   ringtest               test/ringtest.c: the ring alone, no GPU
 #   capture-ring-test      test/capture_ring_test.c: the capture wire format and chunk sender/parser on a ring
+#   capture-open-test      test/capture_open_test.c: one ring open with chosen flags through the loopback device or the
+#                          guest stand-in (tests/gpu/kmod), for the capture ring's opening path
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 . "$(dirname "$0")/../../dxg/scripts/xnulinux.sh"
@@ -51,6 +53,7 @@ log "tests"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" -o "$out/ringtest"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_ring_test.c" "$here/capture_ring.c" \
 	-o "$out/capture-ring-test"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_open_test.c" -o "$out/capture-open-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"

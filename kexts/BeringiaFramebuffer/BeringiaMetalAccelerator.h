@@ -84,6 +84,7 @@ class AGXDeviceUserClient : public IOUserClient
 
 	BeringiaGPURing *take(void);    /* fRing with a reference, or NULL */
 	IOReturn open(IOExternalMethodArguments *args);
+	IOReturn openWithFlags(IOExternalMethodArguments *args, UInt64 flags);
 	IOReturn kick(void);
 	IOReturn wait(uint32_t which, uint64_t seen, uint64_t timeoutUs);
 	void closeRing(void);

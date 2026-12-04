@@ -3,7 +3,12 @@
 # ADR 0008 stage 1 on Linux alone: beringia-gpud, and the guest's side of the ring in xnulinux's client.c built for
 # Linux (libxnu_m2v_ring.so). No macOS.
 #
-#   gpu/remote/scripts/test-loopback.sh [--kmod] [ICD...]        dzn (default) and/or lvp
+#   gpu/remote/scripts/test-loopback.sh [--kmod] [capture-open] [ICD...]        dzn (default) and/or lvp
+#
+# - capture-open: the capture ring's opening path only (Task A2): an OPEN with flags BERINGIA_GPU_OPEN_CAPTURE must be
+#   accepted and reach gpud's capture route, with no Metal serving process forked, while an undefined flag (4) must be
+#   refused. It runs through the same stand-ins as the rest: the loopback device, or with --kmod the test module's
+#   guest stand-in and the real host/gpu.c. No GPU, ICD or metallib is used.
 #
 # - Without --kmod, no host module either: the daemon's loopback device (a unix socket standing in for
 #   /dev/beringia-gpu), the ring in a memfd both map, the doorbells eventfds.
@@ -29,7 +34,14 @@
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 kmod=0
-[ "${1:-}" != --kmod ] || { kmod=1; shift; }
+mode=all
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--kmod) kmod=1; shift ;;
+	capture-open) mode=capture-open; shift ;;
+	*) break ;;
+	esac
+done
 dzn=$BERINGIA_WORK/gpu/dzn
 out=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}
 results=$out/results
@@ -99,7 +111,15 @@ stop_gpud() {
 	gpud=
 	wait_free
 }
-trap stop_gpud EXIT
+# The daemon stops on any exit; the exit status stays the script's (a bare `trap stop_gpud EXIT` replaces it with
+# stop_gpud's own, so a failed check would end as 0).
+on_exit() {
+	local status=$?
+
+	stop_gpud
+	exit "$status"
+}
+trap on_exit EXIT
 check() {   # check NAME COMMAND...: run, log, record the exit status, the time and the verdict
 	local name=$1 t0 rc=0
 	shift
@@ -125,6 +145,50 @@ wait_exit() {   # wait_exit PID SECONDS: 0 once it is gone
 	done
 	return 1
 }
+
+# The capture ring's opening path (Task A2), through the daemon and the host's stand-in the rest of this script uses:
+# - an OPEN with flags 2 (BERINGIA_GPU_OPEN_CAPTURE) is accepted, its OPEN record reaches gpud's capture route, and no
+#   Metal serving process is forked for it (the helper holds the ring open while the daemon handles the record);
+# - an OPEN with flags 4 (undefined) is refused, and the daemon never sees an OPEN for it.
+capture_open_mode() {
+	local file=$dzn/dzn_icd.json log=$results/capture-open-gpud.log client=$results/capture-open.log
+	local bad=$results/capture-open-badflag.log rc=0 routed=0 child pid forked
+	[ -f "$file" ] || die "no ICD manifest for dzn"
+	[ -x "$out/capture-open-test" ] || die "run gpu/remote/scripts/build.sh first"
+	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0
+	env "${ring_env[@]}" "$out/capture-open-test" 2 1500 > "$client" 2>&1 &
+	pid=$!
+	for _ in $(seq 100); do
+		if grep -q 'capture ring open' "$log"; then routed=1; break; fi
+		if grep -q ': process [0-9]*$' "$log"; then break; fi	# a Metal serving process: not routed
+		kill -0 "$pid" 2> /dev/null || break
+		sleep 0.05
+	done
+	child=$(child_of "$gpud")
+	forked=$(grep -c ': process [0-9]*$' "$log" || true)
+	wait "$pid" || rc=1
+	if [ "$routed" = 1 ] && [ -z "$child" ] && [ "$forked" = 0 ]; then
+		note "PASS capture-open: flags CAPTURE accepted, the OPEN record routed to the capture ring, no Metal process"
+	else
+		note "FAIL capture-open: flags CAPTURE: routed $routed, Metal processes forked $forked," \
+			"serving process ${child:-none}, client: $(tail -1 "$client")"
+		rc=1
+	fi
+	if env "${ring_env[@]}" "$out/capture-open-test" --expect-fail 4 0 > "$bad" 2>&1 &&
+		grep -q 'open refused' "$bad" && [ "$(grep -c 'capture ring open' "$log")" = 1 ]; then
+		note "PASS capture-open: flags 4 refused ($(tail -1 "$bad"))"
+	else
+		note "FAIL capture-open: flags 4: $(tail -1 "$bad")"
+		rc=1
+	fi
+	stop_gpud
+	return $rc
+}
+
+if [ "$mode" = capture-open ]; then
+	capture_open_mode
+	exit
+fi
 
 [ -x "$out/ringtest" ] && check ringtest "$out/ringtest"
 

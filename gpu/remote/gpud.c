@@ -37,6 +37,10 @@
  * frame. When the answer ring has no room the answer is dropped and counted: the guest is never blocked. Its counters
  * print every 10 s.
  *
+ * The capture ring (Route C, capture.h) is an OPEN whose flags carry BERINGIA_GPU_OPEN_CAPTURE. It is this process's
+ * too, never a forked Metal process. A2 (this commit) only takes the route and logs the ring; A3 replaces
+ * capture_open/capture_close below with capture_surface.c's registry and the supervisor reads the ring's frames.
+ *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
  * For debugging (gputrace.c): BERINGIA_GPUD_DUMP_LIBS (the guest's libraries), BERINGIA_GPUD_TRACE (each serving
@@ -1692,6 +1696,24 @@ static void display_open(unsigned int id, unsigned int ring_size)
 	fprintf(stderr, "beringia-gpud: ring %u (%u bytes): display ring served here\n", id, ring_size);
 }
 
+/*
+ * The capture ring's server (A2's stub; Task A3 replaces it with capture_surface.c's registry and the supervisor's
+ * read loop). host/gpu.c has checked the ring and its OPEN record announced it; here gpud keeps it open and logs it.
+ * No frames are read and no Metal serving process is forked for it.
+ */
+int capture_open(unsigned int ring, uint64_t ring_size)
+{
+	fprintf(stderr,
+	    "beringia-gpud: ring %u (%llu bytes): capture ring open (served by this process, no Metal process)\n",
+	    ring, (unsigned long long)ring_size);
+	return 0;
+}
+
+void capture_close(unsigned int ring)
+{
+	fprintf(stderr, "beringia-gpud: ring %u: capture ring closed\n", ring);
+}
+
 static void reap(void)
 {
 	pid_t p;
@@ -1737,6 +1759,11 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		return;
 	switch (rec->type) {
 	case BERINGIA_GPU_REC_OPEN:
+		if (rec->flags & BERINGIA_GPU_OPEN_CAPTURE) {	// the capture agent's ring: served here, not forked
+			if (capture_open(id, rec->ring_size))
+				mark_dead(id, 1);
+			break;
+		}
 		if (rec->flags & BERINGIA_GPU_OPEN_DISPLAY) {	// the display pipe's ring: served here, not forked
 			if (kid[id].pid) {
 				fprintf(stderr, "beringia-gpud: ring %u opened as display while process %d serves it\n", id,

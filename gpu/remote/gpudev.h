@@ -13,9 +13,9 @@
  * - gpudev_closed(): the ring's client is gone from the daemon, and its mapping too.
  *
  * With the loopback device the daemon also plays the host's part: it marks a closed ring CLOSED, and its own death
- * reaches the client as a hang-up of the socket (the host marks every ring DEAD). The loopback's protocol has no
- * flags field, so its OPEN records always carry flags 0: it exercises a Metal ring, not the display ring, which needs
- * a real /dev/beringia-gpu.
+ * reaches the client as a hang-up of the socket (the host marks every ring DEAD). Its OPEN record carries the open's
+ * flags (struct beringia_gpu_open's, as host/gpu.c's does), and an unknown flag is refused with -EINVAL, as the host
+ * refuses it.
  */
 #ifndef BERINGIA_GPUDEV_H
 #define BERINGIA_GPUDEV_H
@@ -43,7 +43,7 @@ void gpudev_child(struct gpudev *d, unsigned int id);
 /* ---- the loopback device's messages (SOCK_SEQPACKET) ---- */
 
 enum {
-	GPULOOP_OPEN = 1,       /* client: ring_size; with the ring's memfd and the eventfd that rings the client */
+	GPULOOP_OPEN = 1,       /* client: ring_size, flags; with the ring's memfd and the eventfd that rings the client */
 	GPULOOP_CLOSE = 2,      /* client: the client closes its ring */
 	GPULOOP_OPENED = 3,     /* device: id, status; with the eventfd that rings the daemon */
 	GPULOOP_CLOSED = 4,     /* device: the ring is closed */
@@ -54,6 +54,7 @@ struct gpuloop_msg {
 	unsigned int id;
 	unsigned int ring_size;
 	int status;
+	unsigned int flags;     /* GPULOOP_OPEN: struct beringia_gpu_open's flags; otherwise 0 */
 };
 
 #endif

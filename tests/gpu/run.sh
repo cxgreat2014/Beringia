@@ -151,6 +151,18 @@ else
 fi
 echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
 
+echo "== 2b. the capture ring's opening path (host/gpu.c's mask, gpud's capture route)"
+clean_start "capture-open"
+"${as_owner[@]}" bash "$root/gpu/remote/scripts/test-loopback.sh" --kmod capture-open > "$logs/capture-open.log" 2>&1
+r=$?
+if [ "$r" = 0 ] && grep -q '^PASS capture-open' "$out/results-kmod/summary.txt"; then
+	pass "capture-open: $(grep '^PASS capture-open' "$out/results-kmod/summary.txt" | paste -sd'; ' | cut -c1-200)"
+else
+	fail "capture-open (exit $r): $(grep -E '^(PASS|FAIL) capture-open' "$out/results-kmod/summary.txt" 2>/dev/null |
+		tail -2 | tr '\n' ' ' | cut -c1-300)"
+fi
+echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
+
 echo "== 3. no daemon; a close the daemon does not confirm"
 clean_start "section 3"
 "${as_owner[@]}" env "${ring_env[@]}" "$out/t2-ring" - - "$metallib" > "$logs/nodaemon.log" 2>&1

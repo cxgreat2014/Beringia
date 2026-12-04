@@ -123,9 +123,9 @@ long bh_gpu_open(bh_u64 ring_pa, unsigned int ring_size, unsigned int flags, bh_
 	unsigned int i;
 	u64 d = data_size(ring_size);
 
-	/* abi.h is the contract: only BERINGIA_GPU_OPEN_DISPLAY is known, and a host that does not know a flag answers
-	 * -EINVAL (abi.h:219-221). The flag is passed to the daemon in the OPEN record's flags field. */
-	if ((flags & ~BERINGIA_GPU_OPEN_DISPLAY) || !d || !PAGE_ALIGNED(ring_pa))
+	/* abi.h is the contract: only BERINGIA_GPU_OPEN_DISPLAY and _CAPTURE are known, and a host that does not know a
+	 * flag answers -EINVAL (abi.h:221-224). The flag is passed to the daemon in the OPEN record's flags field. */
+	if ((flags & ~(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE)) || !d || !PAGE_ALIGNED(ring_pa))
 		return -EINVAL;
 	hdr = bh_phys(ring_pa, ring_size);      /* contiguous, inside one range of the foreign kernel's RAM */
 	if (!hdr)

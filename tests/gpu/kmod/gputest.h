@@ -21,6 +21,7 @@ struct gputest_open {
 	unsigned int ring_size;     /* out */
 	unsigned int id;            /* out */
 	int status;                 /* out: bh_gpu_open's result */
+	unsigned int flags;         /* in: struct beringia_gpu_open's flags (BERINGIA_GPU_OPEN_DISPLAY, _CAPTURE) */
 };
 
 #define GPUTEST_IOC_OPEN        _IOWR(0xbf, 1, struct gputest_open)
