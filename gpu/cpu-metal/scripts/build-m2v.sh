@@ -25,4 +25,8 @@ cargo build --manifest-path "$src/m2v-bridge/Cargo.toml" --release --target x86_
 out=$src/m2v-bridge/target/x86_64-apple-darwin/release
 cp -f "$out/libxnu_m2v.dylib" "$dist/lib/"
 cp -f "$here/src/m2v-bridge/include/xnu_m2v.h" "$dist/include/"
+nm=${BERINGIA_HOST_NM:-llvm-nm-21}
+command -v "$nm" > /dev/null || die "$nm is missing (Debian/Ubuntu: llvm-21; or set BERINGIA_HOST_NM)"
+"$nm" -gU "$dist/lib/libxnu_m2v.dylib" | grep -q '_xm2v_texture_display_readback$' ||
+	die "$dist/lib/libxnu_m2v.dylib: the local fused display readback export is missing"
 log "built $dist/lib/libxnu_m2v.dylib"

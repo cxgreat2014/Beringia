@@ -28,7 +28,9 @@
 # - Each boot: the remote-capable bundle ($BERINGIA_REMOTE_CLIENT_OUT, build-remote-client.sh), Chrome on the offline
 #   page with software rendering (scripts/run/chrome-demo.sh's flags), beringia_probe=1 (the kext logs each process's
 #   ring: "AGXDISC ... ring N open"), tools/perf/macos-top.sh from 240 s, and tools/perf/chrome-set.sh at 250 s (the
-#   viewer part skipped).
+#   viewer part skipped). beringia0 gets DHCP/DNS/NAT at 3 s, as in chrome-demo.sh; BERINGIA_TRIAL_NET=0 opts out.
+#   BERINGIA_TRIAL_PROXY=socks5://192.168.77.1:1080 sends Chrome through a SOCKS listener on the Linux end and installs
+#   netprobe.sh to compare direct and proxied HTTPS. Empty (the default) leaves Chrome on the direct NAT path.
 # - With beringia_metal=2, beringia-gpud ($BERINGIA_GPUD, default $BERINGIA_WORK/build/gpu/remote/beringia-gpud) serves
 #   the instance from the moment the loader is in, as the tree's owner, on the Linux CPUs the hosted ones do not use,
 #   with XM2V_STATS=1 (each serving process prints its ring's counters every 10 s). /sys/class/misc/beringia-gpu/stats
@@ -57,6 +59,9 @@ export BERINGIA_GOLDEN=${BERINGIA_REMOTE_GOLDEN:-$BERINGIA_ASSETS/system.cryptex
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
 desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
 flags="--user-data-dir=/tmp/beringia-chrome --no-first-run --no-default-browser-check --use-mock-keychain --disable-gpu --disable-gpu-compositing --disable-updater-scheduler --disable-component-update --disable-background-networking --disable-features=MachPortRendezvousValidatePeerRequirements --enable-logging=stderr --v=1"
+proxy=${BERINGIA_TRIAL_PROXY:-}
+# Chrome resolves and connects through SOCKS5. This is a per-run guest setting, not a Windows proxy/firewall change.
+[ -z "$proxy" ] || [ "$proxy" = 0 ] || flags+=" --proxy-server=$proxy"
 
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
@@ -83,6 +88,12 @@ patch+=" $(q "Google Chrome") $flags file:///Users/Shared/beringia.html \"\$MNT\
 patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
 # A/B for client.c's changed-page readback fingerprints: the guest file selects its whole-texture path instead.
 [ -z "${BERINGIA_TRIAL_READ_WHOLE:-}" ] || patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.readwhole tools/macos/read-whole.sh \"\$MNT\""
+if [ -n "$proxy" ] && [ "$proxy" != 0 ]; then
+	# socks5h for curl and socks5 for Chrome name the same listener; the h makes curl's DNS remote too.
+	probeproxy=$proxy
+	[ "${probeproxy#socks5://}" = "$probeproxy" ] || probeproxy=socks5h://${probeproxy#socks5://}
+	patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.netprobe tools/macos/netprobe.sh 20 $(q "$probeproxy") \"\$MNT\""
+fi
 patch+=" && python3 -I tools/disk/gui-user.py"	# experiment.sh appends the mount point to the last command
 
 # WindowServer's own unified-log lines about compositing, Metal, CoreDisplay and the GPU
@@ -140,12 +151,16 @@ print("%d %d %d %d" % (n["presents"], n["submit"], n["validate"], n["perform"]))
 EOF
 }
 
-gpud_pid='' watch_pid=''
+gpud_pid='' watch_pid='' net_configured=0
 stop_gpud() {
 	# the watcher has usually ended with the run (the module went): kill finds nothing then
 	[ -z "$watch_pid" ] || { kill "$watch_pid" 2> /dev/null || true; wait "$watch_pid" 2> /dev/null || true; watch_pid=; }
 	pkill -TERM -f "$gpud" 2> /dev/null && sleep 2
 	pkill -KILL -f "$gpud" 2> /dev/null || true
+	if [ "$net_configured" = 1 ]; then
+		"$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
+		net_configured=0
+	fi
 }
 trap stop_gpud EXIT
 
@@ -245,6 +260,12 @@ for v in "$@"; do
 	fi
 	exp=( "$root/scripts/run/experiment.sh" --note "T12 trial $label: $args" --shots "$shots" --settle "$settle"
 		--image-patch "$patch" )
+	# chrome-demo.sh brings the guest link up here too. Without this, en0 gets no DHCP/DNS and Chrome has no
+	# default route or NAT. BERINGIA_TRIAL_NET=0 is an explicit offline-only experiment, not the desktop default.
+	if [ "${BERINGIA_TRIAL_NET:-1}" != 0 ]; then
+		net_configured=1
+		exp+=( --do "3:tools/net/beringia-net.sh up" )
+	fi
 	[ -z "$doarg" ] || exp+=( --do "$doarg" )
 	[ -z "${BERINGIA_TRIAL_KEEP:-}" ] || exp+=( --keep-running )
 	"${exp[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
@@ -264,6 +285,10 @@ for v in "$@"; do
 	[ -n "${BERINGIA_TRIAL_KEEP:-}" ] || rm -rf "$tmp"	# kept: gpud still writes $tmp/gpud.log
 	"$root/tools/debug/run-files.sh" "$run_id" /var/tmp/org.beringia.top.log || true
 	cp "$run_dir/files/var_tmp_org.beringia.top.log" "$run_dir/trial/top.log" 2> /dev/null || true
+	if [ -n "$proxy" ] && [ "$proxy" != 0 ]; then
+		"$root/tools/debug/run-files.sh" "$run_id" /var/tmp/org.beringia.netprobe.log || true
+		cp "$run_dir/files/var_tmp_org.beringia.netprobe.log" "$run_dir/trial/netprobe.log" 2> /dev/null || true
+	fi
 	grep -a 'AGXDISC' "$run_dir/trial/../trace.txt" | sed 's/\r$//' > "$run_dir/trial/agxdisc.txt" || true
 	grep -a -E 'Beringia(Accelerator|DisplayPipe|DisplayMachine|DisplayHost|MetalAccelerator|GPUControl|Type4)|AGXDeviceUserClient' \
 		"$run_dir/trace.txt" | sed 's/\r$//' > "$run_dir/trial/pipe.txt" || true
@@ -302,7 +327,7 @@ for v in "$@"; do
 		# The Dock's Safari tile points into the App cryptex; without the image step it is a question mark. A run
 		# that has BERINGIA_APP_CRYPTEX must show the step's line in the image patch output.
 		if [ -n "${BERINGIA_APP_CRYPTEX:-}" ]; then
-			if grep -q "safari-app: Safari installed" "$tmp/experiment.log" 2> /dev/null; then
+			if grep -q "safari-app: Safari installed" "$run_dir/trial/experiment.log" 2> /dev/null; then
 				echo "safari: installed from the App cryptex"
 			else
 				echo "FAILLINE: safari: the App cryptex step did not install Safari"

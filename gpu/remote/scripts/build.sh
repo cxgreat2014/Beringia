@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# beringia-gpud and the loopback client of gpu/remote, built against xnulinux's gpu/xnu-m2v-remote at the commit
-# gpu/dxg/scripts/xnulinux.sh pins (its server.c and client.c are compiled in unchanged from that checkout; nothing of
-# it is copied here) and the bridge that gpu/dxg/scripts/test-m2v-remote.sh builds for Linux.
+# beringia-gpud and the loopback client of gpu/remote, built against the same patched xnulinux gpu/xnu-m2v-remote
+# checkout used by the TCP and macOS builds (gpu/dxg/scripts/xnulinux.sh applies patches/xnulinux once), and the
+# bridge that gpu/dxg/scripts/test-m2v-remote.sh builds for Linux. Nothing of xnulinux is committed here.
 #
 # Output in $BERINGIA_WORK/gpu/remote (or $BERINGIA_GPUD_OUT):
 #   beringia-gpud          the daemon (gpud.c): /dev/beringia-gpu, loop:PATH or TCP
 #   libxnu_m2v_ring.so     client.c on the loopback ring, or TCP without XM2V_RING (loopclient.c)
 #   bench-ring, t2-ring, t3-ring    test/bench.c and xnulinux's t2.c and t3.c against that library
 #   bench-local            test/bench.c against the bridge itself, in the process
+#   bgr10-ring, bgr10-local test/bgr10.c through the ring and against the bridge itself
+#   display-readback-ring, display-readback-local  fused display ABI, whole/changed-page and padded-stride tests
 #   ringtest               test/ringtest.c: the ring alone, no GPU
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
@@ -31,8 +33,14 @@ fetch_xnulinux
 mkdir -p "$out"
 inc=(-I"$here" -I"$root/xnu/include" -I"$root/host/include" -I"$root/tests/gpu/kmod" -I"$remote"
 	-I"$root/gpu/cpu-metal/src/m2v-bridge/include")
-# xnulinux's own flags (its build.sh), and ours are kept warning-free under them
-cflags=(-O2 -g -Wall -Wno-discarded-qualifiers -Wno-unused-function -pthread)
+# xnulinux's own flags (its build.sh), and ours are kept warning-free under them. BERINGIA_GPUD_SANITIZE=address
+# selects an instrumented debug build for crash forensics; normal builds remain optimized.
+cflags=(-g -Wall -Wno-discarded-qualifiers -Wno-unused-function -pthread)
+if [ -n "${BERINGIA_GPUD_SANITIZE:-}" ]; then
+	cflags+=(-O1 "-fsanitize=${BERINGIA_GPUD_SANITIZE}" -fno-omit-frame-pointer)
+else
+	cflags+=(-O2)
+fi
 log "beringia-gpud"
 gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" "$here/viewer_link.c" \
 	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/beringia-gpud"
@@ -44,6 +52,10 @@ gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" 
 origin='-Wl,-rpath,$ORIGIN'
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/bench-local"
+gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$out" -lxnu_m2v_ring "$origin" -lm -o "$out/bgr10-ring"
+gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lm -o "$out/bgr10-local"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/display_readback.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/display-readback-ring"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/display_readback.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/display-readback-local"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t2.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t2-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t3.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t3-ring"
 # t3 ends the renderer with pkill -f xm2v-server.t3: the daemon under that name

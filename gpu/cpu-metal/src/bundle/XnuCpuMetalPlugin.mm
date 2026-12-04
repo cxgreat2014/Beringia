@@ -235,6 +235,7 @@ enum XcmPerfKind : size_t {
     XCM_PERF_WAIT_EXPLICIT,
     XCM_PERF_WRITER_WAIT,
     XCM_PERF_GET_BYTES,
+    XCM_PERF_DISPLAY_FUSED,
     XCM_PERF_FLUSH_IOSURFACES,
     XCM_PERF_KINDS
 };
@@ -247,7 +248,7 @@ static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
 static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
-    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "flush_iosurfaces"
+    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "flush_iosurfaces"
 };
 static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
     10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000,
@@ -304,7 +305,7 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
             bin_total += bins[i];
         }
         if (!count || !bin_total) continue;
-        double percentile[3];
+        char percentile[3][24];
         const unsigned int wanted[3] = { 50, 95, 99 };
         for (size_t p = 0; p < 3; p++) {
             uint64_t target = (bin_total * wanted[p] + 99) / 100, seen = 0;
@@ -313,12 +314,24 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
                 seen += bins[i];
                 if (seen >= target) break;
             }
-            percentile[p] = (double)gXcmPerfEdges[i] / 1e6;
+            if (i + 1 == XCM_PERF_BINS)
+                snprintf(percentile[p], sizeof(percentile[p]), ">100.000");
+            else
+                snprintf(percentile[p], sizeof(percentile[p]), "<=%.3f", (double)gXcmPerfEdges[i] / 1e6);
         }
         os_log_error(OS_LOG_DEFAULT,
-                    "XCM PERF %{public}s n=%llu mean=%.3f ms p50<=%.3f p95<=%.3f p99<=%.3f max=%.3f ms",
+                    "XCM PERF %{public}s n=%llu mean=%.3f ms p50%s p95%s p99%s max=%.3f ms "
+                    "bins=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu",
                     gXcmPerfNames[k], (unsigned long long)count, (double)total / count / 1e6,
-                    percentile[0], percentile[1], percentile[2], (double)max / 1e6);
+                    percentile[0], percentile[1], percentile[2], (double)max / 1e6,
+                    (unsigned long long)bins[0], (unsigned long long)bins[1],
+                    (unsigned long long)bins[2], (unsigned long long)bins[3],
+                    (unsigned long long)bins[4], (unsigned long long)bins[5],
+                    (unsigned long long)bins[6], (unsigned long long)bins[7],
+                    (unsigned long long)bins[8], (unsigned long long)bins[9],
+                    (unsigned long long)bins[10], (unsigned long long)bins[11],
+                    (unsigned long long)bins[12], (unsigned long long)bins[13],
+                    (unsigned long long)bins[14], (unsigned long long)bins[15]);
     }
 }
 
@@ -642,22 +655,45 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
     }
 }
 - (void)syncToIOSurface {
-    uint32_t seed_before;
-
     @synchronized(self) {
         if (!_iosurface || !_handle) return;
-        /* The kext reads this seed when the transaction goes to the display pipe; capture it before IOSurfaceLock
-         * changes it, so the registration names the same frame the PRESENT will (a nonzero PRESENT.seed is compared,
-         * display_lookup_image). */
-        seed_before = IOSurfaceGetSeed(_iosurface);
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
-            bool ok = false;
+            bool ok = false, fused = false;
             if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
-                uint64_t perf = xcmPerfStart();
-                ok = xm2v_texture_get_bytes(_handle, base, bpr, 0, 0, 0, 0, _width, _height, 1, 0, 0);
-                xcmPerfRecord(XCM_PERF_GET_BYTES, xcmPerfElapsed(perf));
+                uint32_t sid = IOSurfaceGetID(_iosurface);
+                uint32_t pf = IOSurfaceGetPixelFormat(_iosurface);
+                uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface);
+                uint32_t h = (uint32_t)IOSurfaceGetHeight(_iosurface);
+                size_t surfaceBpr = IOSurfaceGetBytesPerRow(_iosurface);
+#if defined(XCM_DISPLAY_FUSED_DEFAULT)
+                const bool allowFused = true;
+#else
+                const bool allowFused = false;
+#endif
+                if (allowFused && _iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width && h == _height &&
+                    w && h && surfaceBpr == bpr && bpr <= UINT32_MAX) {
+                    /* The lock seed names the same frame the kext reads at PRESENT. Registration is acknowledged
+                     * before the RPC returns; an old daemon or any registration/readback failure uses legacy below. */
+                    uint64_t perf = xcmPerfStart();
+                    fused = xm2v_texture_display_readback(_handle, base, sid, IOSurfaceGetSeed(_iosurface),
+                                                         w, h, pf, (uint32_t)bpr);
+                    xcmPerfRecord(XCM_PERF_DISPLAY_FUSED, xcmPerfElapsed(perf));
+                    ok = fused;
+                    if (!fused) {
+                        static int sFusedFallbackLogs = 0;
+                        if (sFusedFallbackLogs++ < 10)
+                            os_log_error(OS_LOG_DEFAULT,
+                                         "XnuCpuMetal: fused display readback failed; legacy fallback (sid=0x%x)",
+                                         sid);
+                    }
+                }
+                if (!fused) {
+                    uint64_t perf = xcmPerfStart();
+                    ok = xm2v_texture_get_bytes(_handle, base, bpr, 0, 0, 0, 0, _width, _height, 1, 0, 0);
+                    xcmPerfRecord(XCM_PERF_GET_BYTES, xcmPerfElapsed(perf));
+                }
                 if (!ok) {
                     static int sSyncFailLogs = 0;
                     if (sSyncFailLogs < 10) {
@@ -673,9 +709,9 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                     const uint8_t *p = (const uint8_t *)base;
                     size_t nz = 0;
                     for (size_t i = 0; i < bpr * _height; i++) if (p[i]) nz++;
-                    fprintf(stderr, "XCM syncToIOSurface(%p surf=%p fmt=%lu %lux%lu bpr=%zu) ok=%d nz=%zu/%zu err=%s\n",
+                    fprintf(stderr, "XCM syncToIOSurface(%p surf=%p fmt=%lu %lux%lu bpr=%zu) ok=%d fused=%d nz=%zu/%zu err=%s\n",
                             (__bridge void *)self, _iosurface, (unsigned long)_pixelFormat,
-                            (unsigned long)_width, (unsigned long)_height, bpr, ok, nz, bpr * _height,
+                            (unsigned long)_width, (unsigned long)_height, bpr, ok, fused, nz, bpr * _height,
                             ok ? "ok" : xm2v_last_error());
                 }
             } else {
@@ -697,9 +733,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             IOSurfaceUnlock(_iosurface, 0, nullptr);
             _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
             _iosurfaceSyncedIn = YES;
-            /* seed_before is the value the lock started from; the PRESENT carries getLockSeed() after the
-             * lock, i.e. _iosurfaceSeed. Registering seed_before made every PRESENT an UNKNOWN. */
-            if (ok) [self registerDisplayImage:_iosurfaceSeed];   // the daemon's copy is the frame PRESENT names
+            if (ok && !fused) [self registerDisplayImage:_iosurfaceSeed];
         }
     }
 }

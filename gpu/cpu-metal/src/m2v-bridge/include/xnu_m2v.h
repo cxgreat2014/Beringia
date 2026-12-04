@@ -398,6 +398,20 @@ bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64
                                    uint32_t width, uint32_t height, uint32_t pixel_format,
                                    uint32_t bytes_per_row);
 
+/*
+ * Fused display readback (ADR 0008 stage 3, 144 Hz work), appended at the true ABI end after the internal
+ * operations. The serving process reads the texture once into an owned CPU destination, registers that same
+ * destination for display, and answers with the same pixels for the caller's locked IOSurface. out_bytes uses the
+ * ordinary get_bytes row semantics: only the region's rows are written, including through changed-page responses.
+ * Success means the guest pixels were returned and, on gpud, the new registration was installed. Any failure lets
+ * the caller use the legacy get_bytes plus display_register path before it presents. The local bridge performs the
+ * readback without registration; a plain TCP server has no display registration channel.
+ */
+bool xm2v_texture_display_readback(const Xm2vTexture *tex,
+                                   void *out_bytes, uint32_t surface_id, uint64_t seed,
+                                   uint32_t width, uint32_t height, uint32_t pixel_format,
+                                   uint32_t bytes_per_row);
+
 #ifdef __cplusplus
 }
 #endif

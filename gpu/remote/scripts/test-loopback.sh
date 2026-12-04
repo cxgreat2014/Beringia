@@ -114,6 +114,7 @@ threads_ns() {   # one line per thread of process $1: tid, CPU ns, name
 	for t in /proc/"$1"/task/*; do
 		read -r a _ < "$t/schedstat" 2> /dev/null && echo "${t##*/} $a $(cat "$t/comm" 2> /dev/null)"
 	done
+	return 0   # a thread may exit between the glob and its schedstat read
 }
 child_of() { pgrep -P "$1" | head -1 || true; }
 wait_exit() {   # wait_exit PID SECONDS: 0 once it is gone
@@ -131,14 +132,28 @@ for icd in "${icds[@]}"; do
 	file=$(icd_file "$icd")
 	[ -f "$file" ] || die "no ICD manifest for $icd"
 	start_gpud "$results/$icd-t2-gpud.log" "$file"
+	check "$icd-display-readback-ring" env "${ring_env[@]}" "$out/display-readback-ring" - -
+	whole_created=0
+	if [ ! -e /var/tmp/xm2v-read-whole ]; then : > /var/tmp/xm2v-read-whole; whole_created=1; fi
+	check "$icd-display-readback-whole" env "${ring_env[@]}" "$out/display-readback-ring" - -
+	[ "$whole_created" = 0 ] || rm -f /var/tmp/xm2v-read-whole
 	check "$icd-t2-ring" env "${ring_env[@]}" "$out/t2-ring" - - "$metallib"
 	check "$icd-bgr10-ring" env "${ring_env[@]}" "$out/bgr10-ring" - - "$metallib"
 	stop_gpud
+	check "$icd-display-readback-local" "$out/display-readback-local" "$loader" "$file"
 	check "$icd-bgr10-local" "$out/bgr10-local" "$loader" "$file" "$metallib"
 	start_gpud "$results/$icd-t3-gpud.log" "$file"
 	check "$icd-t3-ring" env "${ring_env[@]}" "$out/t3-ring" - - "$metallib" "$gpud"
 	wait "$gpud" 2> /dev/null || true
 	gpud=
+	for fault in stale duplicate drop eof; do
+		client_mode=$fault
+		[ "$fault" != duplicate ] || client_mode=repeat
+		start_gpud "$results/$icd-ack-$fault-gpud.log" "$file" "BERINGIA_DISPLAY_ACK_FAULT=$fault"
+		check "$icd-display-ack-$fault" env "${ring_env[@]}" DISPLAY_READBACK_ACK_MODE="$client_mode" \
+			BERINGIA_DISPLAY_ACK_TIMEOUT_MS=100 "$out/display-readback-ring" - -
+		stop_gpud
+	done
 done
 
 case " ${icds[*]} " in *" dzn "*) ;; *) log "results in $results"; exit 0 ;; esac

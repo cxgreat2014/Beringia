@@ -119,3 +119,110 @@ swapchain and maximum frame latency 1, Windows reported 144.00 presents/s and
 57.20 texture updates/s from a 57.45 fps received source. The older discard
 swapchain dropped to about 31 presents/s with the same input, so it has been
 replaced. `tests/gpu/viewer-link.sh` also passes.
+
+## WSLg VAIL sections and the ACK-owned two-slot viewer
+
+Build all VAIL diagnostics, the Linux producer/relay and native reader outside
+the source tree. Build `winview-vail.exe` separately with `build.sh` as above:
+
+```sh
+tools/winview/build-vail.sh /home/solar/beringia-work/build144-b4/vail
+tools/winview/build.sh /home/solar/beringia-work/build144-b4/vail/winview-vail.exe
+```
+
+The VAIL pool has a 64-byte global header and two fixed 1920x1080 BGRA slots.
+Each 64-byte slot header contains a seqlock, the viewer-link publish counter,
+guest display PRESENT seq/VBL and guest publish timestamp. Linux may reuse a
+slot only after the exact `{slot, frame}` ACK arrives over AF_VSOCK. Windows
+also retires stable older slots superseded before selection, and deduplicates
+ACKs shared by its receiver and render threads. That early retirement is limited
+to `--vail-no-trigger`; the QPC trigger benchmark instead preserves upload/local-
+merge ACK backpressure. A lost ACK causes a stall or bounded merge, never a
+timeout overwrite. STOP may leave the final never-read slot busy; that is
+reported rather than falsely acknowledged.
+
+WSLg mounts `virtiofs("wslg", ..., "dax")` in the system distribution. The relay
+therefore runs there as `wslg` and creates the pool in `/mnt/shared_memory`.
+`/mnt/wslg` is shared with the user distribution and carries the viewer-link
+Unix socket; `/mnt/wslg/distro` makes the user distribution's relay executable
+visible. A native viewer accepts the relay's relative object name
+`WSL\\<VM-GUID>\\wslg\\{pool-GUID}` and prepends the current session's
+`BaseNamedObjects` path itself.
+
+### Fake viewer-link protocol test
+
+From Windows PowerShell (paths below are this machine's build outputs):
+
+```powershell
+python -I '\\wsl.localhost\Ubuntu-24.04\home\solar\wt\gpu-main\tools\winview\vail_relay_test.py' `
+  --viewer '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\winview-vail.exe' `
+  --relay '/home/solar/beringia-work/build144-b4/vail/vail-relay' `
+  --feed '/home/solar/beringia-work/build144-b4/vail/vail-feed' `
+  --out '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\relay-new' `
+  --vm '<VM-GUID>' --port 47840 --seconds 10 --fps 144
+```
+
+The runner starts the fake server in the user distribution, the relay in the
+system distribution and the native viewer with `--vail-no-trigger`. It checks
+both exit statuses, rejected ACKs and native ACK failures. Free-running Linux
+and Windows clocks are not rate-calibrated, so this is a protocol test, not a
+144 Hz acceptance run. The older `vail_pool_matrix.py` remains the QPC-triggered
+slot-depth and ACK fault-injection benchmark. `vail_present_test.py` runs the
+same QPC producer against the native flip presenter:
+
+```powershell
+python -I '\\wsl.localhost\Ubuntu-24.04\home\solar\wt\gpu-main\tools\winview\vail_present_test.py' `
+  --viewer '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\winview-vail.exe' `
+  --writer '/home/solar/beringia-work/build144-b4/vail/vail-pool-write' `
+  --out '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\present-new' `
+  --vm '<VM-GUID>' --port 47842 --seconds 120
+```
+
+Its acceptance checks are >=143.5 new uploads/s and p95 trigger-to-Present age
+below two VBLs (13.888 ms), not merely 144 repeated Present calls.
+
+### Real gpud viewer-link
+
+Select a current gpud build and `pipe+present2`; plain `pipe` is copy-only and
+older daemons may accept clients without publishing display frames. Export a
+shared socket to both the existing live viewer and the VAIL relay:
+
+```sh
+BERINGIA_GPUD=/home/solar/beringia-work/build144-b4/gpud/beringia-gpud \
+BERINGIA_VIEWER_SOCK=/mnt/wslg/beringia-vail-real.sock \
+  gpu/dxg/scripts/ws-metal-trial.sh pipe+present2
+```
+
+Then, while that run is active, use the same runner without `--feed`:
+
+```powershell
+python -I '\\wsl.localhost\Ubuntu-24.04\home\solar\wt\gpu-main\tools\winview\vail_relay_test.py' `
+  --viewer '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\winview-vail.exe' `
+  --relay '/home/solar/beringia-work/build144-b4/vail/vail-relay' `
+  --real-link '/mnt/wslg/beringia-vail-real.sock' --connect-timeout 600 `
+  --out '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\build144-b4\vail\real-new' `
+  --vm '<VM-GUID>' --port 47841 --seconds 120
+```
+
+Use runq for macOS boots and keep the trial's normal live viewer enabled. The
+VAIL viewer is an additional viewer-link client, not a replacement required for
+the boot. The existing Windows 1920x1080 desktop / 2560x1440 active-signal mode
+at 144 Hz remains unchanged.
+
+For a manual native invocation, the equivalent options are:
+
+```powershell
+.\winview-vail.exe --vail 'WSL\<VM-GUID>\wslg\{pool-GUID}' `
+  --vail-control 47841 --vm '<VM-GUID>' --vail-no-trigger --seconds 120
+```
+
+`--capture-compat` selects `DXGI_SWAP_EFFECT_DISCARD` only for visual capture;
+flip/MPO captures through GDI or PrintWindow can otherwise be black even when
+the D3D backbuffer is valid. `--check-frame` reads the backbuffer directly.
+Performance measurements use the normal flip path. In no-trigger mode,
+trigger-age statistics are `n/a`; receive/upload rates use Windows QPC, while
+Linux relay spans and copy durations are diagnostic only. Add `--screenshot`
+to the Python runner to capture the native client area through
+`PrintWindow(PW_RENDERFULLCONTENT)`; `--screenshot-delay N` selects the capture
+time in seconds. Use it with `--capture-compat`, not as a flip-path performance
+measurement. The PNG and `relay-fake.log` stay in the external output directory.

@@ -1,0 +1,181 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: add fused display readback
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Add a synchronous operation that performs one GPU readback and returns those
+same owned bytes for both display registration and the guest IOSurface. Keep
+old opcodes stable by emitting the new operation after the original internal
+operations. Plain servers acquire malloc storage; gpud supplies its memfd and
+registration hooks at compile time.
+---
+diff --git a/gpu/xnu-m2v-remote/client.c b/gpu/xnu-m2v-remote/client.c
+index f4bca13..fd91e1d 100644
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -550,6 +550,58 @@ bool xm2v_texture_get_bytes(const Xm2vTexture *tex, void *out, uint64_t bpr, uin
+     free(p); return ok;
+ }
+
++// One GPU readback serves both the display registration and the locked IOSurface. The request and response are
++// synchronous and use the same packed-row and changed-page rules as get_bytes, with three display scalars and a mode
++// appended. A zero response from an old daemon is a clean signal to use the legacy two-call path.
++bool xm2v_texture_display_readback(const Xm2vTexture *tex, void *out, uint32_t surface_id, uint64_t seed,
++                                   uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bpr) {
++    struct xr_lay L;
++    if (!tex || !out || !surface_id || !width || !height || pixel_format != 0x42475241u ||
++        bpr < (uint64_t)width * 4 || (uint64_t)bpr * height > (256ull << 20)) return false;
++    if (!xr_tex_layout(tex, &L, bpr, 0, width, height, 1) || L.rowlen != (uint64_t)width * 4 ||
++        L.rows != height || L.mem != (uint64_t)bpr * height) return false;
++    bool dense = xr_lay_dense(&L);
++    uint64_t n = L.packed;
++    uint64_t a[17] = { XID(tex), bpr, 0, 0, 0, 0, width, height, 1, 0, 0, L.rowlen, L.rows,
++                       surface_id, seed, pixel_format, 0 };
++    static unsigned calls; static bool whole;
++    if (!(calls++ & 63)) whole = access("/var/tmp/xm2v-read-whole", F_OK) == 0;
++    if (whole || n < 16 * XR_PAGE) {
++        xr_lock();
++        uint8_t *m = xr_begin(OP_xm2v_texture_display_readback, xr_req()); uint64_t req = xr_cur_req;
++        m = xr_bytes(m, a, sizeof a); xr_end(m);
++        uint64_t len = 0; uint8_t *p = xr_wait(req, &len);
++        bool ok = p && len == 8 + n && p[0];
++        if (ok) { if (dense) memcpy(out, p + 8, n); else xr_lay_unpack(&L, out, p + 8); }
++        free(p); return ok;
++    }
++    a[16] = 1;
++    uint8_t *packed = dense ? out : malloc(n + 8);
++    uint64_t pages = (n + XR_PAGE - 1) / XR_PAGE, *have = malloc(pages * 8);
++    if (!packed || !have) { if (!dense) free(packed); free(have); return false; }
++    if (!dense) xr_lay_pack(&L, packed, out);
++    for (uint64_t i = 0; i < pages; i++) have[i] = xr_hash(packed + i * XR_PAGE, n - i * XR_PAGE < XR_PAGE ? n - i * XR_PAGE : XR_PAGE);
++    if (!dense) free(packed);
++    xr_lock();
++    uint8_t *m = xr_begin(OP_xm2v_texture_display_readback, xr_req()); uint64_t req = xr_cur_req;
++    m = xr_bytes(m, a, sizeof a); xr_end_raw(m, have, pages * 8);
++    free(have);
++    uint64_t len = 0; uint8_t *p = xr_wait(req, &len);
++    bool ok = p && len >= 8 && p[0];
++    uint8_t *q = ok ? p + 8 : 0, *end = ok ? p + len : 0;
++    while (ok && q < end) {
++        uint64_t off, l;
++        if ((uint64_t)(end - q) < 16) { ok = false; break; }
++        memcpy(&off, q, 8); memcpy(&l, q + 8, 8); q += 16;
++        if (off > n || l > n - off || l > (uint64_t)(end - q)) { ok = false; break; }
++        if (dense) memcpy((uint8_t *)out + off, q, l); else xr_lay_put(&L, out, off, q, l);
++        uint64_t padded = (l + 7) & ~7ull;
++        if (padded > (uint64_t)(end - q)) { ok = false; break; }
++        q += padded;
++    }
++    free(p); return ok;
++}
++
+ /* ---- libraries, functions, pipelines ---- */
+
+ static Xm2vLibrary *xr_sync_new(struct xh *nh, uint64_t req) {	// with the stream held; lets go of it
+diff --git a/gpu/xnu-m2v-remote/gen.py b/gpu/xnu-m2v-remote/gen.py
+index a6de704..c24fdc3 100644
+--- a/gpu/xnu-m2v-remote/gen.py
++++ b/gpu/xnu-m2v-remote/gen.py
+@@ -15,7 +15,7 @@ SCALARS = {'uint64_t', 'uint32_t', 'int64_t', 'bool', 'uint8_t', 'size_t', 'floa
+ MANUAL = set('''xm2v_last_error xm2v_device_open xm2v_device_open_direct xm2v_device_release xm2v_device_name
+ xm2v_device_max_threads_per_threadgroup xm2v_buffer_new xm2v_buffer_new_page_aligned xm2v_buffer_new_no_copy
+ xm2v_buffer_new_no_copy_dealloc xm2v_buffer_release xm2v_buffer_contents xm2v_buffer_length xm2v_buffer_did_modify_range
+-xm2v_texture_replace_region xm2v_texture_get_bytes xm2v_library_new_with_data xm2v_library_function_name_at
++xm2v_texture_replace_region xm2v_texture_get_bytes xm2v_texture_display_readback xm2v_library_new_with_data xm2v_library_function_name_at
+ xm2v_library_extern_function_name_at xm2v_library_new_function_specialized xm2v_library_new_function_specialized_zero_rest
+ xm2v_library_new_function_with_descriptor xm2v_argument_encoder_constant_data xm2v_compute_pipeline_new_with_linked
+ xm2v_render_pipeline_new xm2v_command_buffer_commit xm2v_command_buffer_wait_until_completed xm2v_command_buffer_error
+@@ -129,8 +129,13 @@ for ret, name, params in protos:
+     if release or end: s.append('    sv_set(i0, 0);')
+     s.append('    break; }')
+     sv.append('\n'.join(s))
+-open('gen_ops.h', 'w').write('enum {\n    OP_NONE,\n' + ''.join(f'    OP_{n},\n' for n in ops) + '    OP_BUFFER_WRITE, OP_BUFFER_READ, OP_GET_BYTES_CHANGED, OP_COUNT\n};\n' +
+-    'static const char *const op_names[] = { "none", ' + ', '.join(f'"{n[5:]}"' for n in ops) + ', "buffer_write", "buffer_read", "get_bytes_changed" };\n' +
++# ABI additions go after the original internal operations, not merely at the end of the public header.
++appended = ['xm2v_texture_display_readback']
++wire_ops = [n for n in ops if n not in appended] + ['OP_BUFFER_WRITE', 'OP_BUFFER_READ', 'OP_GET_BYTES_CHANGED'] + appended
++wire_ops = [n if n.startswith('OP_') else 'OP_' + n for n in wire_ops]
++wire_names = [n[5:] if n.startswith('OP_xm2v_') else n[3:].lower() for n in wire_ops]
++open('gen_ops.h', 'w').write('enum {\n    OP_NONE,\n' + ''.join(f'    {n},\n' for n in wire_ops) + '    OP_COUNT\n};\n' +
++    'static const char *const op_names[] = { "none", ' + ', '.join(f'"{n}"' for n in wire_names) + ' };\n' +
+     'enum { K_NONE, ' + ', '.join('K_' + h for h in HANDLES) + ' };\n')
+ open('gen_client.inc', 'w').write('\n'.join(cl) + '\n')
+ open('gen_server.inc', 'w').write('\n'.join(sv) + '\n')
+diff --git a/gpu/xnu-m2v-remote/server.c b/gpu/xnu-m2v-remote/server.c
+index ba17cd2..df1d5cf 100644
+--- a/gpu/xnu-m2v-remote/server.c
++++ b/gpu/xnu-m2v-remote/server.c
+@@ -163,6 +163,25 @@ static void *stats_thread(void *unused) {
+     return 0;
+ }
+
++// The fused display operation has one acquire/release pair. A plain server reads into malloc; gpud replaces these
++// hooks at compile time with a memfd and a synchronously acknowledged registration. The response always comes from
++// the acquired bytes, never from a second texture readback.
++#ifndef XR_DISPLAY_ACQUIRE
++#define XR_DISPLAY_ACQUIRE sv_display_acquire
++#define XR_DISPLAY_RELEASE sv_display_release
++static bool sv_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
++                               uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bpr,
++                               uint8_t **out, void **owner) {
++    (void)surface_id; (void)seed; (void)pixel_format;
++    uint64_t len = (uint64_t)bpr * height;
++    uint8_t *px = malloc(len + 8);
++    if (!px) return false;
++    if (!xm2v_texture_get_bytes(tex, px, bpr, 0, 0, 0, 0, width, height, 1, 0, 0)) { free(px); return false; }
++    *out = px; *owner = 0; return true;
++}
++static void sv_display_release(void *owner, uint8_t *px, uint64_t len) { (void)owner; (void)len; free(px); }
++#endif
++
+ static void serve(void) {
+     size_t cap = 1 << 20; uint8_t *msg = aligned_alloc(64, cap);
+     if (stats) { pthread_t t; pthread_create(&t, 0, stats_thread, 0); }
+@@ -259,6 +278,48 @@ static void serve(void) {
+             st_changed += on; st_whole += n;
+             answer2(h.req, &ok, 8, out, on); break; }
+
++        case OP_xm2v_texture_display_readback: {
++            uint64_t *a = sv_blob(&m, 136), ok = 0; struct xr_lay L;
++            Xm2vTexture *t = sv_bad ? 0 : sv_obj(a[0]);
++            bool shape = t && a[2] == 0 && !a[3] && !a[4] && !a[5] && a[8] == 1 && !a[9] && !a[10] &&
++                a[6] && a[6] <= (256ull << 20) / 4 && a[7] && a[1] >= a[6] * 4 && a[1] <= (256ull << 20) &&
++                a[7] <= (256ull << 20) / a[1] && a[11] == a[6] * 4 && a[12] == a[7] && a[13] &&
++                a[15] == 0x42475241u && a[16] <= 1 && !sv_bad;
++            if (shape) shape = xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) &&
++                L.mem == a[1] * a[7] && L.mem <= (256ull << 20) && L.rowlen == a[6] * 4 && L.rows == a[7];
++            uint64_t np = shape ? (L.packed + XR_PAGE - 1) / XR_PAGE : 0;
++            if (!shape || (a[16] == 0 ? sv_left(m) != 0 : sv_left(m) != np * 8)) {
++                sv_null(h.op, 0); sv_answer(h.req, &ok, 8); break;
++            }
++            uint8_t *px = 0, *packed, *scratch = 0, *out = 0; void *owner = 0;
++            ok = XR_DISPLAY_ACQUIRE(t, a[13], a[14], a[6], a[7], a[15], a[1], &px, &owner);
++            if (!ok) { sv_fail(h.op); sv_answer(h.req, &ok, 8); break; }
++            packed = px;
++            if (!xr_lay_dense(&L)) {
++                scratch = malloc(L.packed + 8);
++                if (!scratch) ok = 0;
++                else { xr_lay_pack(&L, scratch, px); packed = scratch; }
++            }
++            if (!ok) { XR_DISPLAY_RELEASE(owner, px, L.mem); sv_answer(h.req, &ok, 8); break; }
++            if (a[16] == 0) {
++                answer2(h.req, &ok, 8, packed, L.packed);
++            } else {
++                out = malloc(L.packed + np * 24 + 64);
++                if (!out) ok = 0;
++                uint64_t on = 0, run = ~0ull; const uint64_t *have = (const uint64_t *)m;
++                for (uint64_t i = 0; ok && i <= np; i++) {
++                    uint64_t l = i < np ? (L.packed - i * XR_PAGE < XR_PAGE ? L.packed - i * XR_PAGE : XR_PAGE) : 0;
++                    if (i < np && xr_hash(packed + i * XR_PAGE, l) != have[i]) { if (run == ~0ull) run = i; continue; }
++                    if (run == ~0ull) continue;
++                    uint64_t rec[2] = { run * XR_PAGE, (i < np ? i * XR_PAGE : L.packed) - run * XR_PAGE };
++                    memcpy(out + on, rec, 16); memcpy(out + on + 16, packed + rec[0], rec[1]);
++                    memset(out + on + 16 + rec[1], 0, -rec[1] & 7); on += 16 + ((rec[1] + 7) & ~7ull); run = ~0ull;
++                }
++                st_changed += on; st_whole += L.packed;
++                answer2(h.req, &ok, 8, ok ? out : 0, ok ? on : 0); free(out);
++            }
++            free(scratch); XR_DISPLAY_RELEASE(owner, px, L.mem); break; }
++
+         case OP_xm2v_library_new_with_data: {
+             uint64_t nid = sv_u64(&m); void *d = sv_obj(sv_u64(&m));
+             void *l = d && !sv_bad ? xm2v_library_new_with_data(d, m, sv_left(m)) : 0;

@@ -153,6 +153,12 @@ static int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *)
 #define main xm2v_server_main
 #define pthread_create gpud_spawn
 /*
+ * Include the bridge header while the gpud_* macros above are active. This declares every wrapped call with its real
+ * return type under its gpud_* name; including it earlier would leave those wrappers implicitly typed as int and truncate
+ * returned pointers to 32 bits. server.c's own include is then skipped by the header guard.
+ */
+#include "xnu_m2v.h"
+/*
  * What a ring's serving process registers when the plugin makes an IOSurface-backed image (the new op in
  * image-lookup.md): the descriptor and dzn's exported fd go to the supervisor over the ring's image channel. All of
  * this is visible to server.c's op handler, which is included below.
@@ -165,12 +171,26 @@ struct display_image_reg {
 	uint32_t bytes_per_row;
 	uint64_t seed;
 	uint64_t resource_id;
-	uint64_t reserved;
+	uint64_t reserved;             // nonzero: a fused registration sequence requiring an ACK
+};
+struct display_image_ack {
+	uint32_t ring;
+	int32_t status;
+	uint64_t sequence;
 };
 int bgr_gpud_image_register(const struct display_image_reg *reg, int fd);
+int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd);
 unsigned int bgr_gpud_ring_id(void);   // the ring this serving process owns, for a registration
 static int image_pub_fd = -1;          // a serving process's end of its ring's image channel; -1 in the supervisor
+static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+	uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bytes_per_row,
+	uint8_t **out, void **owner);
+static void gpud_display_release(void *owner, uint8_t *pixels, uint64_t len);
+#define XR_DISPLAY_ACQUIRE gpud_display_acquire
+#define XR_DISPLAY_RELEASE gpud_display_release
 #include "server.c"
+#undef XR_DISPLAY_ACQUIRE
+#undef XR_DISPLAY_RELEASE
 #undef pthread_create
 #undef main
 #undef send
@@ -264,6 +284,17 @@ static uint64_t now_ns(void)
 
 /* ---- a process serving one ring ---- */
 
+#define BUDGET_BINS 17
+struct budget_metric {
+	uint64_t n, sum_ns, max_ns, bins[BUDGET_BINS];
+};
+static struct budget_metric registration_total, registration_readback;
+static struct budget_metric fused_total, fused_readback;
+static uint64_t fused_ack_ok, fused_ack_fail;
+static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
+static int budget_report(struct budget_metric *m, const char *name, char *buf, size_t size,
+			 pthread_mutex_t *lock);
+
 static int ring_kick(struct bgr_io *io)
 {
 	(void)io;
@@ -279,6 +310,16 @@ static void *ring_stats(void *unused)
 		sleep(10);
 		bgr_io_stats(gpud_io, b, sizeof(b));
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&registration_total, "register_total", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&registration_readback, "register_readback", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&fused_total, "fused_total", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&fused_readback, "fused_readback", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		fprintf(stderr, "[%d] FUSED ack_ok=%llu ack_fail=%llu\n", getpid(),
+			(unsigned long long)fused_ack_ok, (unsigned long long)fused_ack_fail);
 	}
 	return 0;
 }
@@ -360,6 +401,79 @@ static void mark_dead(unsigned int id, int ring_guest)
 /* ---- the display ring (display.h): the supervisor serves it itself ---- */
 
 #define DISPLAY_STATS_MS 10000u
+
+/* G0's frame-budget evidence. Recording is one lock and a histogram update per operation; reporting resets a private
+ * snapshot every 10 s, so a live 144 Hz stream never writes a log line per frame. The last bin is >100 ms, not a fake
+ * maximum. display rings are supervisor-only and pass no lock; registration shares its metrics with ring_stats. */
+static const uint64_t budget_edges_ns[BUDGET_BINS - 1] = {
+	50000, 100000, 200000, 350000, 500000, 750000, 1000000, 1500000,
+	2000000, 3000000, 4000000, 6944000, 10000000, 20000000, 50000000, 100000000
+};
+
+static void budget_record(struct budget_metric *m, uint64_t ns, pthread_mutex_t *lock)
+{
+	size_t i = 0;
+
+	if (lock)
+		pthread_mutex_lock(lock);
+	while (i + 1 < BUDGET_BINS && ns > budget_edges_ns[i])
+		i++;
+	m->n++;
+	m->sum_ns += ns;
+	m->bins[i]++;
+	if (ns > m->max_ns)
+		m->max_ns = ns;
+	if (lock)
+		pthread_mutex_unlock(lock);
+}
+
+static void budget_percentile(const struct budget_metric *m, unsigned int pct, char out[24])
+{
+	uint64_t want = (m->n * pct + 99) / 100, seen = 0;
+
+	for (size_t i = 0; i < BUDGET_BINS; i++) {
+		seen += m->bins[i];
+		if (seen >= want) {
+			if (i + 1 == BUDGET_BINS)
+				snprintf(out, 24, ">100.000");
+			else
+				snprintf(out, 24, "<=%.3f", budget_edges_ns[i] / 1e6);
+			return;
+		}
+	}
+	snprintf(out, 24, "=n/a");
+}
+
+static int budget_report(struct budget_metric *m, const char *name, char *buf, size_t size,
+			 pthread_mutex_t *lock)
+{
+	struct budget_metric s;
+	char p50[24], p95[24], p99[24];
+
+	if (lock)
+		pthread_mutex_lock(lock);
+	s = *m;
+	memset(m, 0, sizeof(*m));
+	if (lock)
+		pthread_mutex_unlock(lock);
+	if (!s.n)
+		return snprintf(buf, size, "BUDGET %s n=0", name);
+	budget_percentile(&s, 50, p50);
+	budget_percentile(&s, 95, p95);
+	budget_percentile(&s, 99, p99);
+	int off = snprintf(buf, size,
+		"BUDGET %s n=%llu mean=%.3f ms p50%s ms p95%s ms p99%s ms max=%.3f ms",
+		name, (unsigned long long)s.n, s.sum_ns / (double)s.n / 1e6, p50, p95, p99,
+		s.max_ns / 1e6);
+	for (size_t i = 0; i < BUDGET_BINS; i++) {
+		if (off < 0 || (size_t)off >= size)
+			break;
+		off += snprintf(buf + off, size - (size_t)off, "%s%llu", i ? "," : " bins=",
+				(unsigned long long)s.bins[i]);
+	}
+	return off;
+}
+
 /* GPU images the daemon knows; the oldest is replaced when the table is full. A daemon-local capacity, not an ABI
  * value (image-lookup.md section 3/8). */
 #define DISPLAY_IMAGES	128u
@@ -410,6 +524,10 @@ struct display_ring {
 	// sent: PRESENTs the guest produced; answers: PRESENTEDs written; shown/unknown: their statuses (DROPPED is never
 	// used here); dropped: answers the full ring had no room for; bad: malformed messages or a broken ring
 	uint64_t sent, answers, shown, unknown, dropped, bad;
+	uint64_t last_seq, seq_gaps, seq_gap_events, seq_repeats, seq_out_of_order;
+	bool have_seq;
+	struct budget_metric process_ns, publish_ns;
+	uint64_t anchor_at;              // one guest/host clock pair per second, never one per frame
 };
 
 static struct display_ring disp[BERINGIA_GPU_MAX_RINGS];
@@ -437,7 +555,7 @@ static struct display_image_entry *display_image_find(uint32_t ring, uint32_t su
 
 /* Take a registration from a ring's serving process. A newer seed replaces the old image of the same surface (its
  * pixels are the newer ones); a repeated seed with a valid fd is the same image and the fd is closed. */
-static void display_image_put(const struct display_image_reg *reg, int fd)
+static bool display_image_put(const struct display_image_reg *reg, int fd)
 {
 	struct display_image_entry *img = display_image_find(reg->ring, reg->surface_id);
 	struct display_image_entry *slot = img;
@@ -448,7 +566,7 @@ static void display_image_put(const struct display_image_reg *reg, int fd)
 			display_image_close(img);
 		if (fd >= 0)
 			close(fd);
-		return;
+		return true;
 	}
 	if (img && fd < 0) {
 		/* A seed/geometry update with no new image: image-lookup.md's "seed update after each sync" (the plugin
@@ -459,12 +577,12 @@ static void display_image_put(const struct display_image_reg *reg, int fd)
 		img->pixel_format = reg->pixel_format;
 		img->bytes_per_row = reg->bytes_per_row;
 		img->resource_id = reg->resource_id;
-		return;
+		return img->shm != NULL;
 	}
 	if (img && img->seed == reg->seed && img->fd >= 0) {
 		if (fd >= 0)
 			close(fd);
-		return;
+		return img->shm != NULL;
 	}
 	if (!slot) {
 		struct display_image_entry *oldest = 0;
@@ -483,7 +601,7 @@ static void display_image_put(const struct display_image_reg *reg, int fd)
 	if (!slot) {
 		if (fd >= 0)
 			close(fd);
-		return;
+		return false;
 	}
 	if (slot->used)
 		display_image_close(slot);
@@ -506,6 +624,7 @@ static void display_image_put(const struct display_image_reg *reg, int fd)
 			slot->shm_len = (size_t)st.st_size;
 		}
 	}
+	return slot->shm != NULL;
 }
 
 static void display_images_drop_ring(uint32_t ring)
@@ -516,6 +635,15 @@ static void display_images_drop_ring(uint32_t ring)
 }
 
 /* The supervisor's end of a ring's image channel: registrations until the process closes it. */
+static void display_image_ack_send(unsigned int id, int fd, uint32_t ring, uint64_t sequence, int32_t status)
+{
+	struct display_image_ack ack = { .ring = ring, .status = status, .sequence = sequence };
+
+	if (send(fd, &ack, sizeof(ack), MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof(ack))
+		fprintf(stderr, "beringia-gpud: ring %u: registration ACK seq=%llu failed: %s\n",
+			id, (unsigned long long)sequence, strerror(errno));
+}
+
 static void display_image_recv(unsigned int id, int fd)
 {
 	for (;;) {
@@ -537,9 +665,31 @@ static void display_image_recv(unsigned int id, int fd)
 		for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
 			if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int)))
 				memcpy(&img_fd, CMSG_DATA(c), sizeof(img_fd));
-		if (n == (ssize_t)sizeof(reg) && reg.ring == id)
-			display_image_put(&reg, img_fd);
-		else if (img_fd >= 0)
+		if (n == (ssize_t)sizeof(reg)) {
+			bool installed = false;
+
+			if (reg.ring == id)
+				installed = display_image_put(&reg, img_fd);
+			else if (img_fd >= 0)
+				close(img_fd);
+			if (reg.reserved) {
+				const char *fault = getenv("BERINGIA_DISPLAY_ACK_FAULT");
+				int32_t status = reg.ring == id && installed ? 0 : -EIO;
+
+				if (fault && !strcmp(fault, "stale"))
+					display_image_ack_send(id, fd, reg.ring, reg.reserved + 1, status);
+				if (!fault || (strcmp(fault, "drop") && strcmp(fault, "eof"))) {
+					display_image_ack_send(id, fd, reg.ring, reg.reserved, status);
+					if (fault && !strcmp(fault, "duplicate"))
+						display_image_ack_send(id, fd, reg.ring, reg.reserved, status);
+				}
+				if (fault && !strcmp(fault, "eof")) {	// the child's blocking read sees its peer close
+					close(fd);
+					kid[id].img_fd = -1;
+					return;
+				}
+			}
+		} else if (img_fd >= 0)
 			close(img_fd);
 	}
 }
@@ -578,6 +728,48 @@ int bgr_gpud_image_register(const struct display_image_reg *reg, int fd)
 	return n == (ssize_t)sizeof(*reg) ? 0 : -1;
 }
 
+/* A fused registration is complete only after the supervisor has installed and mapped its image. The channel is
+ * one-outstanding-per-serving-process (server.c's request loop), and a sequence rejects late ACKs after a timeout. */
+int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd)
+{
+	static uint64_t sequence;
+	const char *e = getenv("BERINGIA_DISPLAY_ACK_TIMEOUT_MS");
+	uint64_t timeout = e && *e ? strtoull(e, 0, 0) : 1000;
+	uint64_t seq = ++sequence, deadline;
+
+	if (!seq) seq = ++sequence;
+	if (timeout < 1) timeout = 1;
+	if (timeout > 10000) timeout = 10000;
+	reg->reserved = seq;
+	if (bgr_gpud_image_register(reg, fd))
+		return -EIO;
+	deadline = now_ms() + timeout;
+	for (;;) {
+		struct display_image_ack ack;
+		uint64_t left = deadline > now_ms() ? deadline - now_ms() : 0;
+		struct pollfd p = { .fd = image_pub_fd, .events = POLLIN };
+		int r = poll(&p, 1, (int)left);
+		ssize_t n;
+
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		if (!r)
+			return -ETIMEDOUT;
+		n = recv(image_pub_fd, &ack, sizeof(ack), MSG_DONTWAIT);
+		if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+			continue;
+		if (n < 0)
+			return -errno;
+		if (!n)
+			return -ECONNRESET;
+		if (n != (ssize_t)sizeof(ack) || ack.ring != reg->ring || ack.sequence != seq)
+			continue;
+		return ack.status ? ack.status : 0;
+	}
+}
+
 /*
  * The registration the plugin makes after syncing an IOSurface-backed texture (xnu_m2v.h's
  * xm2v_texture_display_register, generated into server.c's op switch by gen.py). It is not a bridge call in this
@@ -598,13 +790,14 @@ int bgr_gpud_image_register(const struct display_image_reg *reg, int fd)
  */
 #define DISPLAY_IMAGE_MAX	(256u << 20)	// a CU-wide sanity bound, not an ABI value
 
-bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+static bool display_register_impl(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
 				   uint32_t width, uint32_t height, uint32_t pixel_format,
 				   uint32_t bytes_per_row)
 {
 	struct display_image_reg reg;
 	static int sFailLogs;
-	uint64_t len;
+	uint64_t len, readback_at;
+	bool readback_ok;
 	void *map;
 	int fd;
 
@@ -650,7 +843,10 @@ bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64
 		close(fd);
 		return false;
 	}
-	if (!xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0)) {
+	readback_at = now_ns();
+	readback_ok = xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
+	budget_record(&registration_readback, now_ns() - readback_at, &registration_lock);
+	if (!readback_ok) {
 		if (sFailLogs++ < 5)
 			fprintf(stderr, "[%d] display register: get_bytes(sid=%u %ux%u bpr=%u): %s\n", getpid(),
 				surface_id, width, height, bytes_per_row, xm2v_last_error() ?: "?");
@@ -676,6 +872,89 @@ bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64
 		return false;
 	}
 	return true;
+}
+
+bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+				   uint32_t width, uint32_t height, uint32_t pixel_format,
+				   uint32_t bytes_per_row)
+{
+	uint64_t started = now_ns();
+	bool ok = display_register_impl(tex, surface_id, seed, width, height, pixel_format, bytes_per_row);
+
+	budget_record(&registration_total, now_ns() - started, &registration_lock);
+	return ok;
+}
+
+/* server.c's fused hook: allocate and populate one memfd, install that exact image, then let server.c build the guest
+ * response from the same mapping. No display_register_impl call and no second texture readback occurs here. */
+static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
+	uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bytes_per_row,
+	uint8_t **out, void **owner)
+{
+	uint64_t started = now_ns(), len = (uint64_t)bytes_per_row * height, readback_at;
+	struct display_image_reg reg;
+	void *map;
+	int fd, ack;
+
+	if (!tex || !surface_id || !width || !height || pixel_format != 0x42475241u ||
+	    (uint64_t)bytes_per_row < (uint64_t)width * 4 || len > DISPLAY_IMAGE_MAX) {
+		fused_ack_fail++;
+		return false;
+	}
+	fd = memfd_create("beringia-display-fused", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, (off_t)len)) {
+		if (fd >= 0) close(fd);
+		fused_ack_fail++;
+		return false;
+	}
+	map = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) {
+		close(fd);
+		fused_ack_fail++;
+		return false;
+	}
+	readback_at = now_ns();
+	bool ok = xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
+	budget_record(&fused_readback, now_ns() - readback_at, &registration_lock);
+	if (!ok) {
+		munmap(map, (size_t)len);
+		close(fd);
+		fused_ack_fail++;
+		budget_record(&fused_total, now_ns() - started, &registration_lock);
+		return false;
+	}
+	reg = (struct display_image_reg){
+		.ring = bgr_gpud_ring_id(),
+		.surface_id = surface_id,
+		.seed = seed,
+		.width = width,
+		.height = height,
+		.pixel_format = pixel_format,
+		.bytes_per_row = bytes_per_row,
+		.resource_id = xm2v_texture_gpu_resource_id(tex),
+	};
+	ack = bgr_gpud_image_register_sync(&reg, fd); // takes and closes fd on every path
+	if (ack) {
+		static int fail_logs;
+		if (fail_logs++ < 8)
+			fprintf(stderr, "[%d] fused display registration sid=%u seq=%llu failed: %s\n", getpid(),
+				surface_id, (unsigned long long)reg.reserved, strerror(-ack));
+		munmap(map, (size_t)len);
+		fused_ack_fail++;
+		budget_record(&fused_total, now_ns() - started, &registration_lock);
+		return false;
+	}
+	fused_ack_ok++;
+	budget_record(&fused_total, now_ns() - started, &registration_lock);
+	*out = map;
+	*owner = map;
+	return true;
+}
+
+static void gpud_display_release(void *owner, uint8_t *pixels, uint64_t len)
+{
+	(void)owner;
+	munmap(pixels, (size_t)len);
 }
 
 /*
@@ -900,11 +1179,14 @@ static bool display_publish(struct display_ring *d, const struct bgr_display_pre
 			    const struct display_image *img)
 {
 	int r;
+	uint64_t started;
 
 	if (!disp_link)
 		return false;
+	started = now_ns();
 	r = bgr_link_server_publish(disp_link, img->pixels, img->width, img->height, img->stride, img->format,
 				    d->seq, p->vbl, p->flags);
+	budget_record(&d->publish_ns, now_ns() - started, NULL);
 	if (r < 0 && !d->link_bad) {
 		d->link_bad = true;
 		fprintf(stderr, "beringia-gpud: ring %u: viewer link: %s\n", d->id, strerror(-r));
@@ -960,7 +1242,7 @@ static bool display_guest_image(const struct bgr_display_present *p, struct disp
 	return true;
 }
 
-static void display_present(struct display_ring *d)
+static void display_present_one(struct display_ring *d)
 {
 	struct bgr_display_present p;
 	struct display_image img;
@@ -986,6 +1268,44 @@ static void display_present(struct display_ring *d)
 	// Never DROPPED, which means a newer PRESENT displaced this one.
 	d->unknown++;
 	display_answer(d, BGR_DISPLAY_UNKNOWN, p.surface_id);
+}
+
+static void display_present(struct display_ring *d)
+{
+	const struct bgr_display_present *p = (const struct bgr_display_present *)d->pay;
+	uint64_t started = now_ns(), done;
+	bool anchor = started >= d->anchor_at;
+
+	if (anchor)
+		d->anchor_at = started + 1000000000ull;
+	if (d->have_seq) {
+		if (d->seq == d->last_seq)
+			d->seq_repeats++;
+		else if (d->seq < d->last_seq)
+			d->seq_out_of_order++;
+		else if (d->seq > d->last_seq + 1) {
+			d->seq_gaps += d->seq - d->last_seq - 1;
+			d->seq_gap_events++;
+		}
+	}
+	d->last_seq = d->seq;
+	d->have_seq = true;
+	display_present_one(d);
+	done = now_ns();
+	budget_record(&d->process_ns, done - started, NULL);
+	if (anchor) {
+		fprintf(stderr,
+			"[%d] FRAME ring=%u seq=%llu sid=%u seed=%#x guest_ns=%llu recv_ns=%llu done_ns=%llu "
+			"sent=%llu answers=%llu shown=%llu unknown=%llu dropped=%llu bad=%llu "
+			"seq_gaps=%llu seq_gap_events=%llu seq_repeats=%llu seq_out_of_order=%llu\n",
+			getpid(), d->id, (unsigned long long)d->seq, p->surface_id, p->seed,
+			(unsigned long long)p->guest_ns, (unsigned long long)started, (unsigned long long)done,
+			(unsigned long long)d->sent, (unsigned long long)d->answers,
+			(unsigned long long)d->shown, (unsigned long long)d->unknown,
+			(unsigned long long)d->dropped, (unsigned long long)d->bad,
+			(unsigned long long)d->seq_gaps, (unsigned long long)d->seq_gap_events,
+			(unsigned long long)d->seq_repeats, (unsigned long long)d->seq_out_of_order);
+	}
 }
 
 /* Takes what the guest produced, without ever waiting for room to answer. Nonzero if it took any byte. */
@@ -1059,9 +1379,12 @@ static int display_drain(struct display_ring *d)
 static int display_stats(const struct display_ring *d, char *buf, size_t size)
 {
 	return snprintf(buf, size, "ring %u (display): %llu sent, %llu answers, %llu shown, %llu unknown, %llu dropped, "
-			"%llu bad", d->id, (unsigned long long)d->sent, (unsigned long long)d->answers,
+			"%llu bad, %llu seq_gaps, %llu seq_gap_events, %llu seq_repeats, %llu seq_out_of_order",
+			d->id, (unsigned long long)d->sent, (unsigned long long)d->answers,
 			(unsigned long long)d->shown, (unsigned long long)d->unknown, (unsigned long long)d->dropped,
-			(unsigned long long)d->bad);
+			(unsigned long long)d->bad, (unsigned long long)d->seq_gaps,
+			(unsigned long long)d->seq_gap_events, (unsigned long long)d->seq_repeats,
+			(unsigned long long)d->seq_out_of_order);
 }
 
 static void display_open(unsigned int id, unsigned int ring_size)
@@ -1370,6 +1693,10 @@ static int supervise(const char *spec)
 					char b[256];
 
 					display_stats(&disp[id], b, sizeof(b));
+					fprintf(stderr, "[%d] %s\n", getpid(), b);
+					budget_report(&disp[id].process_ns, "display_process", b, sizeof(b), NULL);
+					fprintf(stderr, "[%d] %s\n", getpid(), b);
+					budget_report(&disp[id].publish_ns, "viewer_publish", b, sizeof(b), NULL);
 					fprintf(stderr, "[%d] %s\n", getpid(), b);
 				}
 			if (disp_link) {

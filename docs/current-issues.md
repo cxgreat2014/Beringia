@@ -351,7 +351,7 @@ call was 225 us, of a forwarded interrupt 300 us.)
 | kexts | A legacy prelinked kernel; kernelmanagerd cannot load the on-disk `SystemKernelExtensions.kc` (expected). BeringiaPlatform and its BeringiaCPU objects are linked into the kernel (no kexts). BeringiaSMC serves DSMOS only, with the key the user supplies (`BERINGIA_OSK_FILE`). |
 | Display | One mode at the boot framebuffer's size (`BERINGIA_FB`, default 1280x800; 1920x1080 tested), 60 Hz, through `/dev/beringia-fb`, with a 60 Hz VBL from a kext timer (`beringia_vbl`). The accelerator path (`beringia_accel=1`, a display pipe) is kept for a hardware Metal device later; WindowServer needs Metal on it. XNU maps the framebuffer uncached whatever a mapping asks for (it is outside XNU's managed RAM, see [Performance](#performance)), and under Linux's PAT its WC mappings would be UC- anyway. |
 | Input | One keyboard (US key positions) and one absolute pointer with buttons and a tilt wheel (scrolling in whole notches, vertical checked in a run, horizontal not yet; a touchpad's fractions add up in the kext). No pixel-precise scrolling, momentum or trackpad gestures. The wheel scrolls the classic way (natural scrolling off, `hosted-settings.py`). The native viewer's wheel (Wayland axis events from WSLg) is built but untested with a real Windows mouse, which needs a person at the machine: wheel events injected on the Windows side (`mouse_event`) did not reach the WSLg window, so it cannot be automated here. |
-| Network | One link, NAT through Linux (`tools/net/beringia-net.sh`, run by hand or by `experiment.sh --do`); no bridging, no IPv6 routing/connectivity (a link-local `fe80::` address only). The WSL kernel has no `nft_ct`, so the NAT table has no connection-state rule. |
+| Network | One link, NAT through Linux (`tools/net/beringia-net.sh`, run by hand or by `experiment.sh --do`); no bridging, no IPv6 routing/connectivity (a link-local `fe80::` address only). The WSL kernel has no `nft_ct`, so the NAT table has no connection-state rule. `ws-metal-trial.sh` now starts DHCP/DNS/NAT at 3 s like `chrome-demo.sh` and cleans it up on exit; `BERINGIA_TRIAL_NET=0` is the explicit offline-only switch. On this host WSL's direct internet path can time out while its Windows-egress reverse SOCKS tunnel works; `BERINGIA_TRIAL_PROXY=socks5://192.168.77.1:1080` gives only the trial's Chrome that route and installs a direct-versus-proxy guest probe. |
 | kalloc_type | Degraded to size-based data zones (upstream LLVM has no `__builtin_xnu_type_summary`); no hang observed. |
 | Block I/O | BeringiaDisk mounts APFS read-write, reports a volatile write cache; a flush is an `fsync` of the image on the host; force-unit-access writes are not honoured individually. |
 | NMI / #MC | In the foreign world an NMI enters XNU's NMI handler, whose hosted path forwards it as vector 2 (to Linux's handler through `int $2`, or, for the host's own recall NMI at the stop, it ends the CPU's run); not otherwise used yet (no sampling of a running CPU). A #MC enters XNU's own handler. |
@@ -602,10 +602,95 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   到 10.x caps）。`vendor/` 是空的：weston/FreeRDP 按 `config/BUILD.md` 从 microsoft/weston-mirror、
   microsoft/FreeRDP-mirror 克隆后构建。所以 WSLg 的加速模型是“应用用 dzn/D3D12 渲染 + weston 合成 + RDP
   位图更新传输”，没有共享 GPU 表面；与 `wayland-info` 没有 dmabuf/`wl_drm` 一致。
-- `C:\...\ws\WSL2-Linux-Kernel`（dxgkrnl）确认内核层也没有零拷贝/显示加速可借：`drivers/hv/dxgkrnl/`
-  没有 dma-buf/PRIME 导出（搜到的 `dma_buffer` 是 D3D11 的 test buffer 字段）；`Microsoft/config-wsl` 里
-  `CONFIG_UDMABUF`、`CONFIG_DMABUF_HEAPS`、`CONFIG_DRM_VKMS`、`CONFIG_DRM_VIRTIO_GPU` **全部未启用**，
-  内核里没有任何虚拟显示驱动。GPU 只有 D3D12 命令提交，且每个同步调用是一次 VMBus 往返
-  （`dxgvmbus.c`: `vmbus_sendpacket(... COMPLETION_REQUESTED)` + completion 等待）——这是每个远程 Metal
-  调用（dzn→D3DKMT→VMBus）的延迟下限。三层（dzn / WSLg 合成器 / 内核）都堵死零拷贝；能优化的只有
-  “减少往返次数/命令数”（C）和 guest 侧工作。
+- `C:\...\ws\WSL2-Linux-Kernel`（dxgkrnl）确认内核没有 dma-buf/PRIME 导出（搜到的 `dma_buffer` 是 D3D11
+  的 test buffer 字段）；`Microsoft/config-wsl` 里 `CONFIG_UDMABUF`、`CONFIG_DMABUF_HEAPS`、`CONFIG_DRM_VKMS`、
+  `CONFIG_DRM_VIRTIO_GPU` **全部未启用**，内核里没有虚拟显示驱动。GPU 命令提交仍有 D3DKMT→VMBus 往返，
+  不能把普通同步调用的延迟忽略。上述“零拷贝不可行”结论只适用于当时的 **dzn→WSLg/wl_shm** 路线；
+  后续 144 Hz B4/B5 源码审计另发现 `D3DKMTShareObjectWithHost`/`object_vail_nt_handle`，可把 D3D 对象交给
+  VAIL，native Windows import 是否可用仍需最小原型验证，不能继续笼统写成内核没有任何共享句柄通路。
+
+### 2026-12-04：144 Hz G0 首个真 GPU 预算基线
+
+- run `20261204-214144` 使用已验证的 `build144-family/remote-client` 和带 G0 的 gpud，WindowServer 真 remote
+  ring 打开。guest 几何是 **1280×800**，不是 1080p；1080p 数据目前只来自独立 bench，二者不能混写。
+- display ring 共 **2,253/2,253 SHOWN**，UNKNOWN/dropped/bad 和 seq gap/repeat/out-of-order 全为 0。
+  288 个逐秒时钟锚点覆盖 454.480 s，display seq **4.949/s**；这不是 144 Hz 验收，而是当前稳定版基线。
+- gpud 第二次 registration readback 共 8,165 次：mean **7.291 ms**，整段直方图 p50≤6.944 ms、p95≤20 ms、
+  p99≤50 ms。display process mean 0.952 ms、p95≤2 ms；viewer publish mean 0.944 ms、p95≤2 ms。
+  超支首先在 readback 与 guest 生产，不在 viewer publish。
+- 原始 unified log 的 guest 直方图（调用上下文，**不能相加**）：`get_bytes` 10,595 次 mean 13.098 ms；
+  `flush_iosurfaces` 15,553 次 mean 9.010 ms；`wait_async` 15,558 次 mean 26.210 ms；
+  `writer_wait` 3,827 次 mean 37.701 ms。旧 guest 日志未输出 bins，因此只能汇总均值和逐窗口范围，不能伪造
+  整段 p95；后续日志已补 16 个原始 bin。
+- 报告由 `tools/perf/frame-budget.py` 从 gpud log 与 `unifiedlog.jsonl.gz` 生成，保存在该 run 的
+  `trial/frame-budget.{md,json}` 和 `frame-anchors.csv`。`recv_ns-guest_ns` 同时含时钟偏差和传输延迟，报告不把它
+  当成绝对单向延迟。
+- 另一次 run `20261204-213120` 因 trial 默认装入 2026-12-01 旧 bundle，WindowServer 缺少 selector 连续崩溃，
+  0 serving/display ring，明确排除。`20261204-214144` 的 macOS 无崩溃报告，但 gpud 在 run teardown 时出现
+  SIGBUS；发生在帧数据采完之后，仍需修正 teardown 顺序，不能把 daemon 崩溃写成正常退出。
+
+### 2026-12-05：B4 仍被 host 拒绝，B5/B6 共享 Section 微基准通过
+
+- B4 的合法 cross-adapter heap、row-major copy-only 1080p texture 和 shared fence 都创建成功，但
+  `ID3D12VirtualizationGuestDevice::ShareWithHost` 对 heap 与 fence 都被 host 以 `c0000001` 拒绝；
+  ioctl 确实到达 `LX_DXSHAREOBJECTWITHHOST`。目前没有有效 VAIL NT handle，也没有成功 native GPU import，
+  不再无依据更换 flags。
+- B5 已定位早先 `OpenFileMappingW` 失败的真正原因：WSL 在
+  `\Sessions\<id>\BaseNamedObjects\WSL\<VM-GUID>\wslg` 下创建 Section，普通 GUID 相对名找错目录。
+  native `NtOpenSection` 用完整路径成功映射真实 Weston pool，区域恰为 8,294,400 B，受控像素持续变化。
+  `OPEN_POOL` 是 msrdc 的显示注册，不是另一 native 进程直接映射自有 Section 的前提。
+- host→guest 的同页控制字写入在 5 秒后仍不可见，不能用于 ACK；控制走 AF_VSOCK，guest→host 像素走 VAIL。
+  延迟验收只使用 Windows QPC 的“触发→完整 payload 可读”，不再混用 guest wall/monotonic 与 Windows 时钟。
+- 自有 3 槽、逐 32-bit word 校验的 60 s B5：**8640/8640、144.000 新帧/s**，gap/old/stable-bad/zero 全 0；
+  p50/p95/p99 = **3.804/5.433/6.128 ms**，最大 20.224 ms。B6 的 1/2/3/4 槽 × 0/5 ms 矩阵也全 0
+  stable-bad/zero。1 槽虽能跑 144，但 10 s 重试 9,934,418 次；2 槽仅 23,630 次，p95/p99=5.954/6.571 ms，
+  因此先选 2 槽。5 ms 同步末端延迟让所有槽降到约 64 新帧/s，证明必须异步 upload/Present 和有界合并，
+  不能靠更多槽或无界队列。完整依据与矩阵见 `docs/research/2026-12-04-high-refresh.md` 和仓库外
+  `build144-b4/vail/matrix-20261205-001/`。
+- 以上只证明共享数据面微基准，不代表 macOS 已生产 144 新帧/s，也未完成 VAIL→D3D11/D3D12 upload/Present、
+  slot ACK/ownership、CPU flush ack 或真实 guest 联调。G2 的故障注入仍是进入产品路径前的硬门槛。
+
+### 2026-12-05：G2 通过，G3 尾延迟未过；真实 VAIL 已接通但 guest 仍约 1.24 新帧/s
+
+- **G2 已完成**：`g2-20261205-002` 的 normal/reorder/duplicate/drop/stale/timeout 全部 `old_seq=0`、
+  `stable_bad=0`、`zero=0`。Linux 只接受精确 `{slot, frame}` ACK；重复/旧 ACK 拒绝，丢 ACK 安全停顿或合并，
+  不会超时覆写。最新槽 odd 时不再回退显示旧槽。STOP 允许留下一个从未读取的最终 busy 槽，不伪造 ACK。
+- **G3 吞吐通过、延迟未通过**：独立 VAIL receiver + 两个 Windows 本地 buffer + D3D11 flip presenter 在
+  120 秒内上传 17,273/17,280 新帧（143.93/s），ACK failure=0；但 p95 Present 年龄为 **14.719 ms**，仍高于
+  2 VBL=13.888 ms，不能记为完整 G3 验收。flip/MPO 下 GDI/PrintWindow/Desktop Duplication 黑图是捕获限制；
+  backbuffer 直接读回与 `DXGI_SWAP_EFFECT_DISCARD` 对照已证明 RGB 像素存在，性能仍只取 flip 路径。
+- **真实 relay 已实现**：`vail_relay.c` 将 viewer-link 帧直接复制到空闲 VAIL 槽，native 用
+  `--vail-no-trigger` 接收。槽内分别保存 link publish seq、guest display PRESENT seq 和 VBL。异步生产暴露出
+  “旧的未选中槽永远不 ACK、双槽退化成单槽”的问题；Windows 现在对稳定且已被取代的源槽发精确 ACK，并在
+  pool 内去重所有 ACK，不再让 `busy=20,...` 永久占用。
+- **运行位置按 WSL 源码修正**：`WSLGd` 只在 system distro 挂载 `virtiofs("wslg", ..., "dax")`，relay 因此
+  在 system distro 使用现有 `/mnt/shared_memory`；`/mnt/wslg` 是 user/system 共享 tmpfs，可放 viewer-link
+  socket，`/mnt/wslg/distro` 可访问 user distro 的 relay 二进制。不再尝试给 user distro 添加持久 mount。
+- **旧路径不是有效真实帧**：plain `pipe` 为 copy-only，旧 `remote-bgr10` 即使收到 `present2` 的 PRESENT 也始终
+  `link: 2 clients, 0 published`，原 viewer 实际走 framebuffer fallback。当前 `gpu-main` 已重新构建 gpud 到
+  `build144-b4/gpud`，真实验证必须显式选择它和 `pipe+present2`。
+- **首个真实关联结果**：run `20261205-031300` 的原 live viewer 明确显示 `frames from beringia-gpud`。
+  native 收到 149 个真实 macOS 帧、upload 148，link/display gap 都为 0，display seq=151、VBL=151；
+  relay ACK 149/149、拒收 0。可是 active receive 仅 **1.24 fps**，Windows 143.44 Present/s 大部分是重复帧，
+  严格 144 仍未实现。native receive p50/p95=4.838/5.486 ms，单项已占 6.944 ms 预算的大部。
+- **仍未关闭**：guest 生产端 B1/B2/B3、receive copy 与 G3 尾延迟、B7 CPU flush ack、30 分钟 soak、真实多应用/
+  多站点可见验收。run `20261205-031300` 仍复现 gpud teardown SIGBUS。所有日志均在 `build144-b4/vail/`，
+  详细 G2/G3/真实数据见 `docs/research/2026-12-04-high-refresh.md`。
+
+### 2026-12-05：active 预算与 guest-page ACK 实验回退
+
+- **G3 后续已完整通过**：trigger 模式恢复 upload ACK 背压，只有 no-trigger relay 提前退休旧源槽。120 秒
+  `present-20261205-003` 上传 17,263/17,280 新帧（**143.86/s**），Present age p95=**10.604 ms**，
+  同时满足 ≥143.5/s 和 <2 VBL；receive p50=0.612 ms，ACK failure=0。该结果仍仅是 Windows/VAIL 合成验收。
+- native VAIL 拷贝从逐字节改为对齐 64-bit 纯加载后，真实 receive p50/p95 从 4.838/5.486 ms 降到
+  **2.106/3.317 ms**；合成对照 p50=0.624 ms。seqlock 和只读映射约束未变。
+- run `20261205-033955` 使用 144 Hz 输入 drag，active 10 秒窗口峰值只有 **9.49 新 display seq/s**。
+  `display_process=1.549 ms`、`viewer_publish=1.542 ms` 在预算内，但 `register_readback=8.479 ms`、
+  `register_total=8.649 ms`，第二次 GPU readback 是当前首个明确超 6.944 ms 的生产环节。
+- run `20261205-035330` 尝试用精确 registration/seed 作为 guest 物理页直接映射的 ACK。虽然第二次 readback
+  降为 0、active 峰值暂时到 13.1/s，但出现 **447 SHOWN / 1078 UNKNOWN、native display gaps=562**，110 秒
+  真实截图仍满幅水平彩色噪线。该路线 correctness 失败，代码已撤回，稳定 gpud 已重建，默认路径未启用。
+- WSL 源码给出的同步语义是：GL draw 后由 `glReadPixels` 写入 CPU target，返回后才 `PresentBuffer`，客户端
+  `PresentBufferAck` 后才复用 buffer（`rdprail.c:2737-2795,1305-1329`、`gl-renderer.c:2817-2834`）。
+  后续 single-readback 必须保留“CPU 可见同步完成→发布→ACK→复用”，不能把 registration 当作 guest RAM
+  alias 已可安全发布的证明。下一步应优化实际 readback 的目标缓冲和所有权，而不是绕过 CPU sync。

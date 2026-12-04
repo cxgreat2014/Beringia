@@ -9,9 +9,8 @@
 # (patches/xnulinux, src/xr_ring.c on gpu/remote/ring.h), and a host without the remote device leaves the process on
 # the CPU device.
 # - gen.py reads Beringia's xnu_m2v.h (gpu/cpu-metal/src/m2v-bridge), the header the bundle's bridge and the Linux
-#   server are built from, so the three agree. The sources are copied out of the checkout, where test-m2v-remote.sh
-#   builds, into $out/src, and patches/xnulinux/*.patch applied there (Beringia's changes, GPL-2.0-or-later like the
-#   sources; nothing of xnulinux is committed here).
+#   server are built from, so the three agree. fetch_xnulinux applies patches/xnulinux once to the shared build
+#   checkout; this script copies those same patched sources into $out/src, never maintaining a second patch variant.
 # - Built with gpu/cpu-metal/scripts/darwin-cc, so the install name (@rpath/libxnu_m2v.dylib, which the plugin links
 #   against) is set and the link ad-hoc signed in one step, as for the bundle's other libraries: nothing rewrites a
 #   signed file. Checked: the install name, the signature, and that every xm2v_ symbol the plugin imports is exported.
@@ -42,9 +41,6 @@ src=$out/src
 rm -rf "$src"
 mkdir -p "$src"
 cp "$xnulinux/gpu/xnu-m2v-remote/"{client.c,switch.c,proto.h,gen.py} "$xnulinux/gpu/xnu-drm/xnudrm_proto.h" "$src/"
-for p in "$here"/patches/xnulinux/*.patch; do
-	patch -s -p3 -d "$src" --no-backup-if-mismatch < "$p" || die "$(basename "$p") does not apply to xnulinux $xnulinux_commit"
-done
 cp "$here/src/xr_ring.c" "$here/src/xr_ring.h" "$src/"
 python3 -I "$src/gen.py" "$include/xnu_m2v.h"   # writes beside itself
 

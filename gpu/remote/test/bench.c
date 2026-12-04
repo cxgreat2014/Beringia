@@ -14,7 +14,9 @@
  *   wait brings the changed pages);
  * - upload: 4 MB into the texture with xm2v_texture_replace_region, then a ping, 20 times;
  * - idle: the device open and unused for IDLE_S seconds: this process's CPU time, and the ring's doorbells.
- * Times are wall-clock per round: median, p99, mean, min, max. One line per measurement starting with "bench:".
+ * BENCH_WIDTH/BENCH_HEIGHT change the readback/fill/upload geometry (default 1024x1024); BENCH_IO_ROUNDS changes
+ * those three loops (default 20), so a 1920x1080 budget run can get useful percentiles without changing the other tests.
+ * Times are wall-clock per round: median, p95, p99, mean, min, max. One line per measurement starting with "bench:".
  */
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -51,8 +53,9 @@ static void report(const char *what, double *t, int n, double bytes)
 	for (int i = 0; i < n; i++)
 		sum += t[i];
 	qsort(t, (size_t)n, sizeof(*t), cmp);
-	printf("bench: %-10s n %-6d median %9.1f us  p99 %9.1f us  mean %9.1f us  min %9.1f us  max %9.1f us", what, n,
-	       t[n / 2] * 1e6, t[(int)(n * 0.99) < n ? (int)(n * 0.99) : n - 1] * 1e6, sum / n * 1e6, t[0] * 1e6,
+	printf("bench: %-10s n %-6d median %9.1f us  p95 %9.1f us  p99 %9.1f us  mean %9.1f us  min %9.1f us  max %9.1f us", what, n,
+	       t[n / 2] * 1e6, t[(int)(n * 0.95) < n ? (int)(n * 0.95) : n - 1] * 1e6,
+	       t[(int)(n * 0.99) < n ? (int)(n * 0.99) : n - 1] * 1e6, sum / n * 1e6, t[0] * 1e6,
 	       t[n - 1] * 1e6);
 	if (bytes)
 		printf("  %.0f MB/s at the median", bytes / t[n / 2] / 1e6);
@@ -81,12 +84,19 @@ static double cpu_s(void)
 int main(int argc, char **argv)
 {
 	int n = argc > 4 ? atoi(argv[4]) : 10000, idle = argc > 5 ? atoi(argv[5]) : 10, wrong = 0;
+	int W = getenv("BENCH_WIDTH") ? atoi(getenv("BENCH_WIDTH")) : 1024;
+	int H = getenv("BENCH_HEIGHT") ? atoi(getenv("BENCH_HEIGHT")) : 1024;
+	int rounds = getenv("BENCH_IO_ROUNDS") ? atoi(getenv("BENCH_IO_ROUNDS")) : 20;
 	double *t, t0, c0;
 	char name[256];
 	static unsigned char lib[1 << 20];
 
 	if (argc < 4) {
 		fprintf(stderr, "usage: %s LOADER ICD METALLIB [N] [IDLE_S]\n", argv[0]);
+		return 2;
+	}
+	if (W <= 0 || H <= 0 || W > 8192 || H > 8192 || rounds <= 0 || rounds > 10000) {
+		fprintf(stderr, "invalid BENCH_WIDTH/BENCH_HEIGHT/BENCH_IO_ROUNDS\n");
 		return 2;
 	}
 	setvbuf(stdout, 0, _IOLBF, 0);	// test-loopback.sh watches for "before idle"
@@ -157,14 +167,17 @@ int main(int argc, char **argv)
 		wrong++, printf("bench: WRONG: out[5] %g out[1023] %g\n", po[5], po[1023]);
 	report("dispatch", t, 1000, 0);
 
-	// 4 MB back: a texture cleared on the GPU, read with get_bytes; a buffer filled by a blit, brought by the wait
-	enum { W = 1024, H = 1024 };
+	// 4 MB back by default: a texture cleared on the GPU, read with get_bytes; a buffer filled by a blit
 	Xm2vTextureDesc td = { 2, 80, W, H, 1, 1, 1, 1, 16, 5 };
 	Xm2vTexture *tex = xm2v_texture_new(dev, &td);
 	CK(tex);
 	unsigned char *px = malloc((size_t)W * H * 4);
-	double tb[20];
-	for (int i = 0; i < 20; i++) {
+	double *tb = malloc((size_t)rounds * sizeof(*tb));
+	if (!px || !tb) {
+		fprintf(stderr, "out of memory for %dx%d readback\n", W, H);
+		return 1;
+	}
+	for (int i = 0; i < rounds; i++) {
 		Xm2vCommandBuffer *cb = xm2v_command_buffer_new(q);
 		Xm2vRenderPassDesc rp;
 		memset(&rp, 0, sizeof(rp));
@@ -186,10 +199,10 @@ int main(int argc, char **argv)
 		if (abs(c[2] - (i % 5) * 255 / 4) > 2 || abs(c[0] - (i % 3) * 255 / 2) > 2)
 			wrong++, printf("bench: WRONG: round %d: last pixel bgra %d %d %d %d\n", i, c[0], c[1], c[2], c[3]);
 	}
-	report("readback", tb, 20, (double)W * H * 4);
+	report("readback", tb, rounds, (double)W * H * 4);
 	Xm2vBuffer *big = xm2v_buffer_new(dev, (uint64_t)W * H * 4, 0, 0);
 	CK(big);
-	for (int i = 0; i < 20; i++) {
+	for (int i = 0; i < rounds; i++) {
 		t0 = now();
 		Xm2vCommandBuffer *cb = xm2v_command_buffer_new(q);
 		Xm2vBlitEncoder *e = xm2v_blit_encoder_new(cb);
@@ -202,17 +215,17 @@ int main(int argc, char **argv)
 		if (m[0] != i + 1 || m[(size_t)W * H * 4 - 1] != i + 1)
 			wrong++, printf("bench: WRONG: round %d: buffer bytes %d %d\n", i, m[0], m[(size_t)W * H * 4 - 1]);
 	}
-	report("fill+wait", tb, 20, (double)W * H * 4);
+	report("fill+wait", tb, rounds, (double)W * H * 4);
 
 	// 4 MB up
-	for (int i = 0; i < 20; i++) {
+	for (int i = 0; i < rounds; i++) {
 		memset(px, i * 7 + 1, (size_t)W * H * 4);
 		t0 = now();
 		CK(xm2v_texture_replace_region(tex, 0, 0, 0, W, H, 1, 0, 0, px, W * 4, 0));
 		xm2v_device_name(dev, name, sizeof(name));
 		tb[i] = now() - t0;
 	}
-	report("upload", tb, 20, (double)W * H * 4);
+	report("upload", tb, rounds, (double)W * H * 4);
 	ring_line("before idle");
 
 	// idle

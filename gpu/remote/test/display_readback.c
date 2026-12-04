@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Fused display readback ABI and pixel tests, against either the local bridge or the loopback ring. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "xnu_m2v.h"
+#include "gen_ops.h"
+
+_Static_assert(OP_xm2v_texture_get_bytes == 27, "legacy get_bytes ABI changed");
+_Static_assert(OP_xm2v_texture_display_register == 146, "legacy display registration ABI changed");
+_Static_assert(OP_BUFFER_WRITE == 147, "buffer write ABI changed");
+_Static_assert(OP_BUFFER_READ == 148, "buffer read ABI changed");
+_Static_assert(OP_GET_BYTES_CHANGED == 149, "changed-page ABI changed");
+_Static_assert(OP_xm2v_texture_display_readback == 150, "fused readback must append after the internal operations");
+_Static_assert(OP_COUNT == 151, "fused readback must add exactly one opcode");
+
+enum { SMALL_W = 64, SMALL_H = 64, LARGE_W = 256, LARGE_H = 256, GUARD = 0xa5 };
+static Xm2vDevice *dev;
+
+#define CK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s: %s\n", __LINE__, #x, \
+    xm2v_last_error() ? xm2v_last_error() : "?"); exit(2); } } while (0)
+
+static Xm2vTexture *texture(uint32_t w, uint32_t h)
+{
+    Xm2vTextureDesc d = { 2, 80, w, h, 1, 1, 1, 1, 0, 0 }; /* 2D, BGRA8Unorm */
+    Xm2vTexture *t = xm2v_texture_new(dev, &d);
+    CK(t);
+    return t;
+}
+
+static uint8_t pixel(unsigned int seed, uint32_t x, uint32_t y, uint32_t c)
+{
+    return (uint8_t)(seed + x * 13u + y * 29u + c * 67u);
+}
+
+static void fill_rows(uint8_t *p, size_t bpr, uint32_t w, uint32_t h, unsigned int seed)
+{
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (uint32_t c = 0; c < 4; c++)
+                p[y * bpr + x * 4 + c] = pixel(seed, x, y, c);
+}
+
+static void check_rows(const char *what, const uint8_t *got, const uint8_t *want,
+                       size_t bpr, uint32_t w, uint32_t h)
+{
+    for (uint32_t y = 0; y < h; y++)
+        if (memcmp(got + y * bpr, want + y * bpr, (size_t)w * 4)) {
+            fprintf(stderr, "FAIL: %s differs at row %u\n", what, y);
+            exit(1);
+        }
+}
+
+static void replace(Xm2vTexture *t, const void *pixels, size_t bpr, uint32_t w, uint32_t h)
+{
+    CK(xm2v_texture_replace_region(t, 0, 0, 0, w, h, 1, 0, 0, pixels, bpr, 0));
+}
+
+static void fused(Xm2vTexture *t, void *out, uint32_t sid, uint64_t seed,
+                  uint32_t w, uint32_t h, size_t bpr)
+{
+    CK(xm2v_texture_display_readback(t, out, sid, seed, w, h, 0x42475241u, (uint32_t)bpr));
+}
+
+static void ack_fault_case(const char *mode)
+{
+    size_t bpr = SMALL_W * 4, len = bpr * SMALL_H;
+    uint8_t *want = malloc(len), *out = malloc(len);
+    CK(want && out);
+    fill_rows(want, bpr, SMALL_W, SMALL_H, 151);
+    memset(out, 0x5a, len);
+    Xm2vTexture *t = texture(SMALL_W, SMALL_H);
+    replace(t, want, bpr, SMALL_W, SMALL_H);
+    if (!strcmp(mode, "repeat") || !strcmp(mode, "stale") || !strcmp(mode, "duplicate")) {
+        fused(t, out, 9, 301, SMALL_W, SMALL_H, bpr);
+        check_rows("ACK fault first frame", out, want, bpr, SMALL_W, SMALL_H);
+        if (strcmp(mode, "stale")) {
+            memset(out, 0x5a, len);
+            fused(t, out, 9, 302, SMALL_W, SMALL_H, bpr);
+            check_rows("ACK fault second frame", out, want, bpr, SMALL_W, SMALL_H);
+        }
+    } else if (!strcmp(mode, "drop") || !strcmp(mode, "eof")) {
+        CK(!xm2v_texture_display_readback(t, out, 9, 301, SMALL_W, SMALL_H, 0x42475241u, (uint32_t)bpr));
+        CK(xm2v_texture_get_bytes(t, out, bpr, 0, 0, 0, 0, SMALL_W, SMALL_H, 1, 0, 0));
+        check_rows("ACK failure legacy fallback", out, want, bpr, SMALL_W, SMALL_H);
+    } else {
+        fprintf(stderr, "unknown DISPLAY_READBACK_ACK_MODE=%s\n", mode);
+        exit(2);
+    }
+    xm2v_texture_release(t);
+    free(want); free(out);
+    printf("PASS: registration ACK fault mode %s\n", mode);
+}
+
+static void check_guards(const char *what, const uint8_t *p, size_t bpr, uint32_t w, uint32_t h, size_t bytes)
+{
+    for (uint32_t y = 0; y < h; y++)
+        for (size_t x = (size_t)w * 4; x < bpr; x++)
+            if (p[y * bpr + x] != GUARD) { fprintf(stderr, "FAIL: %s row guard changed\n", what); exit(1); }
+    for (size_t i = bpr * h; i < bytes; i++)
+        if (p[i] != GUARD) { fprintf(stderr, "FAIL: %s trailing guard changed\n", what); exit(1); }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        fprintf(stderr, "usage: %s LOADER ICD\n", argv[0]);
+        return 2;
+    }
+    dev = xm2v_device_open(argv[1], argv[2], "/tmp/m2v-cache");
+    CK(dev);
+    const char *ack_mode = getenv("DISPLAY_READBACK_ACK_MODE");
+    if (ack_mode) {
+        ack_fault_case(ack_mode);
+        xm2v_device_release(dev);
+        return 0;
+    }
+
+    /* Small dense reads take the whole-response path. */
+    size_t small_bpr = SMALL_W * 4, small_len = small_bpr * SMALL_H;
+    uint8_t *a = malloc(small_len), *b = malloc(small_len), *out = malloc(small_len);
+    CK(a && b && out);
+    fill_rows(a, small_bpr, SMALL_W, SMALL_H, 11);
+    fill_rows(b, small_bpr, SMALL_W, SMALL_H, 97);
+    Xm2vTexture *small = texture(SMALL_W, SMALL_H);
+    replace(small, a, small_bpr, SMALL_W, SMALL_H);
+    memcpy(out, b, small_len);
+    fused(small, out, 1, 101, SMALL_W, SMALL_H, small_bpr);
+    check_rows("small whole", out, a, small_bpr, SMALL_W, SMALL_H);
+
+    /* A large no-change read, then a full change and a one-page change, use changed-page mode unless forced whole. */
+    size_t large_bpr = LARGE_W * 4, large_len = large_bpr * LARGE_H;
+    uint8_t *la = malloc(large_len), *lb = malloc(large_len), *expected = malloc(large_len), *lo = malloc(large_len);
+    CK(la && lb && expected && lo);
+    fill_rows(la, large_bpr, LARGE_W, LARGE_H, 23);
+    fill_rows(lb, large_bpr, LARGE_W, LARGE_H, 71);
+    Xm2vTexture *large = texture(LARGE_W, LARGE_H);
+    replace(large, la, large_bpr, LARGE_W, LARGE_H);
+    memcpy(lo, la, large_len);
+    fused(large, lo, 2, 201, LARGE_W, LARGE_H, large_bpr);
+    check_rows("large no-change", lo, la, large_bpr, LARGE_W, LARGE_H);
+
+    replace(large, lb, large_bpr, LARGE_W, LARGE_H);
+    fused(large, lo, 2, 202, LARGE_W, LARGE_H, large_bpr);
+    check_rows("large full-change", lo, lb, large_bpr, LARGE_W, LARGE_H);
+
+    enum { PATCH_W = 64, PATCH_H = 4, PATCH_Y = 16 }; /* one 4 KiB page, one quarter of each row */
+    size_t patch_bpr = PATCH_W * 4, patch_len = patch_bpr * PATCH_H;
+    uint8_t *patch = malloc(patch_len);
+    CK(patch);
+    fill_rows(patch, patch_bpr, PATCH_W, PATCH_H, 139);
+    CK(xm2v_texture_replace_region(large, 0, PATCH_Y, 0, PATCH_W, PATCH_H, 1, 0, 0, patch, patch_bpr, 0));
+    memcpy(expected, lb, large_len);
+    for (uint32_t y = 0; y < PATCH_H; y++)
+        memcpy(expected + (PATCH_Y + y) * large_bpr, patch + y * patch_bpr, patch_bpr);
+    fused(large, lo, 2, 203, LARGE_W, LARGE_H, large_bpr);
+    check_rows("large one-page-change", lo, expected, large_bpr, LARGE_W, LARGE_H);
+
+    /* Non-dense rows must preserve every guard, while the registered/readback side keeps the original stride. */
+    size_t padded_bpr = large_bpr + 64, padded_len = padded_bpr * LARGE_H + 64;
+    uint8_t *padded = malloc(padded_len), *padded_expected = malloc(padded_len);
+    CK(padded && padded_expected);
+    memset(padded, GUARD, padded_len); memset(padded_expected, GUARD, padded_len);
+    for (uint32_t y = 0; y < LARGE_H; y++) {
+        memcpy(padded + y * padded_bpr, expected + y * large_bpr, large_bpr);
+        memcpy(padded_expected + y * padded_bpr, expected + y * large_bpr, large_bpr);
+    }
+    /* Force one changed page so the non-dense changed-page unpack path is exercised even with an otherwise equal image. */
+    CK(xm2v_texture_replace_region(large, 0, PATCH_Y, 0, PATCH_W, 1, 1, 0, 0, patch, patch_bpr, 0));
+    for (uint32_t x = 0; x < PATCH_W * 4; x++) padded_expected[PATCH_Y * padded_bpr + x] ^= 0xff;
+    uint8_t *inverse = malloc(patch_bpr);
+    CK(inverse);
+    for (uint32_t x = 0; x < patch_bpr; x++) inverse[x] = patch[x] ^ 0xff;
+    CK(xm2v_texture_replace_region(large, 0, PATCH_Y, 0, PATCH_W, 1, 1, 0, 0, inverse, patch_bpr, 0));
+    fused(large, padded, 2, 204, LARGE_W, LARGE_H, padded_bpr);
+    check_rows("padded rows", padded, padded_expected, padded_bpr, LARGE_W, LARGE_H);
+    check_guards("padded", padded, padded_bpr, LARGE_W, LARGE_H, padded_len);
+
+    /* Public validation failures do not send a request. */
+    CK(!xm2v_texture_display_readback(large, padded, 0, 1, LARGE_W, LARGE_H, 0x42475241u, padded_bpr));
+    CK(!xm2v_texture_display_readback(large, padded, 2, 1, LARGE_W, LARGE_H, 0x52474241u, padded_bpr));
+    CK(!xm2v_texture_display_readback(large, padded, 2, 1, LARGE_W, LARGE_H, 0x42475241u, LARGE_W * 4 - 4));
+
+    xm2v_texture_release(small); xm2v_texture_release(large); xm2v_device_release(dev);
+    free(a); free(b); free(out); free(la); free(lb); free(expected); free(lo);
+    free(patch); free(inverse); free(padded); free(padded_expected);
+    puts("PASS: display readback ABI, whole, changed pages, padded stride and local/remote pixels");
+    return 0;
+}
