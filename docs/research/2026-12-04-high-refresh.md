@@ -102,6 +102,16 @@ must not throttle the native Present loop.
 For a real guest, use `runq` and show the existing live WSLg viewer as a control,
 then record separately:
 
+The first attempted real run, `20261204-145631`, was rejected and stopped: its
+summary was `FAILLINE: display: no presents`. Inspection showed that the trial
+had started a gpud from 2026-12-02, while its Linux bridge, macOS bridge and
+remote-client were from 2026-12-01. That binary had no viewer-link support and
+could not exercise the current display ABI. The complete bridge → CPU bundle →
+remote-client → gpud chain is therefore rebuilt from the same `xnu_m2v.h` before
+any real-guest performance claim. `winfeed` also now retries the viewer-link
+connection for a bounded period so a stale socket from an earlier run does not
+win the race against the new gpud.
+
 1. gpud PRESENT production rate;
 2. relay receive/send rate and send blocking time;
 3. Windows receive, texture-update and actual Present rates;

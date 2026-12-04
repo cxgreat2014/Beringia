@@ -77,7 +77,12 @@ int main(int argc, char **argv)
 			link = path;
 		}
 	}
-	struct bgr_link_client *c = bgr_link_client_connect(link, 1000, err, sizeof(err));
+	struct bgr_link_client *c = NULL;
+	for (int tries = 0; tries < 60 && !c; tries++) {
+		c = bgr_link_client_connect(link, 1000, err, sizeof(err));
+		if (!c)
+			usleep(100000);
+	}
 	if (!c) {
 		fprintf(stderr, "winfeed: %s\n", err);
 		return 1;
