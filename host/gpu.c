@@ -386,6 +386,37 @@ static __poll_t gpu_poll(struct file *file, poll_table *wait)
 	return READ_ONCE(q_head) != READ_ONCE(q_tail) ? EPOLLIN | EPOLLRDNORM : 0;
 }
 
+/*
+ * The display ring's PRESENT names the scanout IOSurface's physical page list (struct bgr_display_present.pagelist_pa):
+ * IOSurface memory is UPL-backed and its first contiguous run is one 4 KiB page (probed 2026-12-04), so a list, not
+ * one PA. The list is a physically contiguous, wired u64 array in the foreign kernel's RAM; the daemon maps the frame
+ * through it here, instead of the daemon's serving process reading the same texture back a second time (ADR 0008
+ * stage 3, single-readback cut). The offset namespace starts at GPU_GUEST_BASE (1 TiB): ring mappings are id * stride
+ * at the bottom, so the two cannot collide, and a guest PA plus the base stays far inside off_t. bh_phys() validates
+ * every page and the list itself; the guest kernel is trusted with what it names (it already names the rings' pages).
+ */
+#define GPU_GUEST_BASE	BERINGIA_GPU_GUEST_MAP_BASE
+#define GPU_GUEST_MAX	(64ULL << 20)
+
+static vm_fault_t gpu_guest_fault(struct vm_fault *vmf)
+{
+	u64 list_pa = ((u64)vmf->vma->vm_pgoff << PAGE_SHIFT) - GPU_GUEST_BASE;
+	u64 in = vmf->address - vmf->vma->vm_start;
+	u64 *ent = bh_phys(list_pa + (in >> PAGE_SHIFT) * sizeof(u64), sizeof(u64));
+	u64 pa;
+
+	if (!ent)
+		return VM_FAULT_SIGBUS;
+	pa = READ_ONCE(*ent);
+	if (!pa || (pa & ~PAGE_MASK) || !bh_phys(pa, PAGE_SIZE))
+		return VM_FAULT_SIGBUS;
+	return vmf_insert_pfn(vmf->vma, vmf->address, pa >> PAGE_SHIFT);
+}
+
+static const struct vm_operations_struct gpu_guest_vm_ops = {
+	.fault = gpu_guest_fault,
+};
+
 static vm_fault_t gpu_fault(struct vm_fault *vmf)
 {
 	struct vm_area_struct *vma = vmf->vma;
@@ -426,6 +457,16 @@ static int gpu_mmap(struct file *file, struct vm_area_struct *vma)
 
 	if (!(vma->vm_flags & VM_SHARED))
 		return -EINVAL;
+	if (off >= GPU_GUEST_BASE) {            /* the page list a display PRESENT named */
+		u64 list_pa = off - GPU_GUEST_BASE;
+
+		if (!len || len > GPU_GUEST_MAX || (len & ~PAGE_MASK) ||
+		    !bh_phys(list_pa, (len >> PAGE_SHIFT) * sizeof(u64)))
+			return -EINVAL;
+		vm_flags_set(vma, VM_PFNMAP | VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
+		vma->vm_ops = &gpu_guest_vm_ops;
+		return 0;
+	}
 	if (off % BERINGIA_GPU_RING_STRIDE || id >= BERINGIA_GPU_MAX_RINGS)     /* from a ring's start only */
 		return -EINVAL;
 	spin_lock_irqsave(&gpu_lock, irq);

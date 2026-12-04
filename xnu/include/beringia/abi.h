@@ -221,6 +221,12 @@ struct beringia_input_req {
 /* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
 #define BERINGIA_GPU_OPEN_DISPLAY   1u
 
+/* The mmap offset on /dev/beringia-gpu of a display PRESENT's guest physical range (struct bgr_display_present.phys):
+ * the daemon maps the pixels instead of reading the same texture back a second time (ADR 0008 stage 3,
+ * single-readback cut). Ring mappings are id * BERINGIA_GPU_RING_STRIDE from offset 0, so the two cannot collide; a
+ * guest PA is far below the 1 TiB base. */
+#define BERINGIA_GPU_GUEST_MAP_BASE (1ULL << 40)
+
 struct beringia_gpu_open {
 	unsigned long long ring_pa;
 	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */

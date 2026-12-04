@@ -88,6 +88,15 @@ struct bgr_display_present {
 	uint64_t guest_ns;              /* the guest's clock (mach_absolute_time in ns) when it went live */
 	uint32_t flags;                 /* BGR_DISPLAY_IN_FB */
 	uint32_t reserved;
+	/* The scanout IOSurface's physical page list: the daemon maps the pixels instead of reading the texture back a
+	 * second time (ADR 0008 stage 3, single-readback cut). IOSurface memory is UPL-backed and its first contiguous
+	 * run is one 4 KiB page (probed 2026-12-04: seg 4096 of 8294400), so a list, not one PA.
+	 * pagelist_pa names pagelist_pages u64 guest physical addresses in one physically contiguous, wired buffer the
+	 * kext keeps per surface; the daemon maps the frame through it. Zero when the kext could not build the list (it
+	 * then copies the frame into the framebuffer and sets BGR_DISPLAY_IN_FB as before). */
+	uint64_t pagelist_pa;
+	uint32_t pagelist_pages;
+	uint32_t pagelist_reserved;
 };
 
 struct bgr_display_ans {                        /* host to guest: proto.h's 16-byte xr_ans, payload length at 8 */
@@ -107,14 +116,14 @@ struct bgr_display_presented {
 #ifdef __cplusplus
 static_assert(sizeof(struct bgr_display_hdr) == 24, "display ring: guest-to-host header");
 static_assert(__builtin_offsetof(struct bgr_display_hdr, len) == 8, "display ring: len at offset 8");
-static_assert(sizeof(struct bgr_display_present) == 72, "display ring: PRESENT");
+static_assert(sizeof(struct bgr_display_present) == 88, "display ring: PRESENT");
 static_assert(sizeof(struct bgr_display_ans) == 16, "display ring: host-to-guest header");
 static_assert(__builtin_offsetof(struct bgr_display_ans, len) == 8, "display ring: len at offset 8");
 static_assert(sizeof(struct bgr_display_presented) == 24, "display ring: PRESENTED");
 #else
 _Static_assert(sizeof(struct bgr_display_hdr) == 24, "display ring: guest-to-host header");
 _Static_assert(__builtin_offsetof(struct bgr_display_hdr, len) == 8, "display ring: len at offset 8");
-_Static_assert(sizeof(struct bgr_display_present) == 72, "display ring: PRESENT");
+_Static_assert(sizeof(struct bgr_display_present) == 88, "display ring: PRESENT");
 _Static_assert(sizeof(struct bgr_display_ans) == 16, "display ring: host-to-guest header");
 _Static_assert(__builtin_offsetof(struct bgr_display_ans, len) == 8, "display ring: len at offset 8");
 _Static_assert(sizeof(struct bgr_display_presented) == 24, "display ring: PRESENTED");

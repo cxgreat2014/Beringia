@@ -31,6 +31,9 @@ int gpudev_fd(struct gpudev *d);
 int gpudev_next(struct gpudev *d, struct beringia_gpu_rec *rec);
 /* len bytes of ring id from its start (its ring_size, or 4096 for the header alone); NULL on failure. */
 void *gpudev_map(struct gpudev *d, unsigned int id, size_t len);
+/* len bytes of the guest's physical range pa (a display PRESENT's phys), read-only; NULL on failure (the loopback
+ * device has no guest RAM). */
+void *gpudev_map_guest(struct gpudev *d, unsigned long long pa, size_t len);
 int gpudev_bell(struct gpudev *d, unsigned int id);
 int gpudev_kick(struct gpudev *d, unsigned int id);
 int gpudev_closed(struct gpudev *d, unsigned int id);

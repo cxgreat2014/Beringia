@@ -530,3 +530,28 @@ Chrome 拷贝之后、`gui-user.py` 之前调用它（`BERINGIA_APP_CRYPTEX` 未
   `BeringiaHIDDevice: first input record`，点击能打开 Chrome 的 File 菜单；拖动 10 s：link-fps
   **10.9 帧/s**（峰值 15，86 MB/s），hosted CPU 1-4 **75%** 忙。fbperf 读 framebuffer（present2 下是旧帧），
   其 “frames 0” 不再作为判据，改用 link-fps。
+
+### 2026-12-04 深夜：单次读回（single-readback cut）
+
+目标：去掉每帧两次 8.3 MB 的 GPU→CPU 读回（guest 的 `syncToIOSurface` 一次，daemon 的 image
+registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 scanout IOSurface 的**物理页列表**，daemon
+直接映射 guest RAM 发布。
+
+- **实测发现 IOSurface 内存不是连续的**：`getPhysicalSegment(0)` 只给 4096 字节（UPL 后备），单 PA 方案
+  不成立；而且 `getPhysicalSegment` 在 descriptor 未 wire 时会 panic
+  （`IOGMD: not wired for the IODMACommand`, `IOMemoryDescriptor.cpp:3316`），必须先 `prepare()`。
+- ABI：`bgr_display_present` 改为 `pagelist_pa`/`pagelist_pages`（88 字节）；`abi.h` 增加
+  `BERINGIA_GPU_GUEST_MAP_BASE`（1 TiB，mmap 偏移命名空间，与 ring 的 id*stride 不冲突）。
+- kext（`BeringiaAccelerator.cpp`）：`surfacePageList()` 按 **surface id + 几何** 缓存页表（16 KiB，
+  物理连续、wired），一次性 `prepare`→逐段 `getPhysicalSegment`→`complete`；**不要按 descriptor 指针缓存**
+  —— `getMemoryDescriptor()` 可能每次返回新包装，按指针缓存会导致每帧重建页表（2048 次取段，guest CPU
+  98%、WindowServer 饿死、UI agent 连环崩溃，已实测并修掉）。
+- host（`host/gpu.c`）：`gpu_mmap` 的 1 TiB 命名空间映射页表；fault 时从 guest 页表取该页的 PA，
+  `bh_phys` 校验后 `vmf_insert_pfn`。
+- daemon：`gpudev_map_guest()` 映射页表，`display_guest_image()` 优先用它发布；`BERINGIA_DISPLAY_REG=0`
+  时 `xm2v_texture_display_register` 只注册元数据（fd=-1，无读回），PRESENT 没有可用页表时 kext 回退到
+  framebuffer 拷贝并置 `BGR_DISPLAY_IN_FB`。
+- 验证 run `20261204-101316`：`0 copied, 36/36 shown`，daemon 无 “page list PA not mappable”，无 panic、
+  无 agent 崩溃；拖动 12 s：link-fps **16.5 帧/s**（基线 10.9，+50%），presents 8.75/s，hosted CPU 96%。
+- 仍剩：guest 的 `syncToIOSurface` 读回（每帧 8–10 ms）与 WindowServer 的命令量是当前上限；下一步是
+  帧差 damage（减少 daemon/viewer 的整帧拷贝）与零拷贝 spike。

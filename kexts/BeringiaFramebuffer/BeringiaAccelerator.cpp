@@ -587,6 +587,90 @@ BeringiaDisplayPipe::countPresent(IOSurface *surface, bool copied, bool sent)
 	}
 }
 
+/*
+ * The scanout surface's physical pages as the daemon maps them (display.h's pagelist_pa). IOSurface memory is
+ * UPL-backed: getPhysicalSegment's first run was one 4096-byte page (probed 2026-12-04), so the pipe keeps a page
+ * list per surface. The descriptor is prepared once and stays wired (the scanout surface lives for the run); the
+ * list buffer is physically contiguous (16 KiB at 1080p) and its PA goes in every PRESENT. Rebuilt only if the
+ * surface's memory descriptor changes (a new surface reusing the id).
+ */
+bool
+BeringiaDisplayPipe::surfacePageList(IOSurface *surface, UInt64 *pa, UInt32 *pages)
+{
+	IOMemoryDescriptor *desc;
+	IOByteCount len, off, segLen;
+	IOPhysicalAddress lpa, seg;
+	UInt64 *list;
+	UInt32 i, n, slot = 4, bytes, sid;
+
+	if (!surface || !pa || !pages)
+		return false;
+	len = (IOByteCount)surface->getBytesPerRow() * surface->getHeight();
+	n = (UInt32)((len + PAGE_SIZE - 1) / PAGE_SIZE);
+	sid = surface->getSurfaceID();
+	bytes = (UInt32)len;
+	if (!n)
+		return false;
+	/* Keyed by surface and geometry, not by the memory descriptor object: getMemoryDescriptor() may hand back a new
+	 * wrapper each call (a per-call subrange), which made the old pointer-keyed cache miss every frame and rebuild
+	 * the list (2048 getPhysicalSegment calls per present: guest CPU 98%, WindowServer starved). The surface's
+	 * pages are fixed for its life, so the list is stable. */
+	for (i = 0; i < 4; i++) {
+		if (fSurfacePages[i].list && fSurfacePages[i].surface_id == sid && fSurfacePages[i].bytes == bytes) {
+			*pa = fSurfacePages[i].listPA;
+			*pages = fSurfacePages[i].pages;
+			return true;
+		}
+		if (!fSurfacePages[i].list && slot == 4)
+			slot = i;
+	}
+	if (slot == 4) {                        /* evict slot 0: one scanout surface at a time in practice */
+		slot = 0;
+		OSSafeReleaseNULL(fSurfacePages[slot].list);
+	}
+	if (!fSurfacePages[slot].list || fSurfacePages[slot].pages < n) {
+		OSSafeReleaseNULL(fSurfacePages[slot].list);
+		fSurfacePages[slot].list = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+		    (IOOptionBits)kIOMemoryPhysicallyContiguous | (IOOptionBits)kIODirectionOutIn,
+		    (IOByteCount)n * sizeof(UInt64), ~(mach_vm_address_t)0);
+		if (!fSurfacePages[slot].list)
+			return false;
+		fSurfacePages[slot].pages = n;
+	}
+	desc = surface->getMemoryDescriptor();
+	if (!desc)
+		return false;
+	/* Wire the surface for this fill: getPhysicalSegment panics on an unwired UPL descriptor
+	 * (IOMemoryDescriptor.cpp:3316). The descriptor is not kept (it may be transient); the pages are fixed. */
+	if (desc->prepare(kIODirectionOutIn) != kIOReturnSuccess)
+		return false;
+	list = (UInt64 *)fSurfacePages[slot].list->getBytesNoCopy();
+	for (off = 0; off < len; ) {
+		IOByteCount k;
+
+		segLen = 0;
+		seg = desc->getPhysicalSegment(off, &segLen, kIOMemoryMapperNone);
+		if (!seg || !segLen) {
+			desc->complete(kIODirectionOutIn);
+			return false;
+		}
+		for (k = 0; k < segLen && off + k < len; k += PAGE_SIZE)
+			list[(off + k) / PAGE_SIZE] = (UInt64)(seg + k);
+		off += segLen;
+	}
+	desc->complete(kIODirectionOutIn);
+	segLen = 0;
+	lpa = fSurfacePages[slot].list->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+	if (!lpa)
+		return false;
+	fSurfacePages[slot].surface_id = sid;
+	fSurfacePages[slot].bytes = bytes;
+	fSurfacePages[slot].listPA = lpa;
+	*pa = lpa;
+	*pages = n;
+	return true;
+}
+
 IOReturn
 BeringiaDisplayPipe::submitTransaction(IOAccelDisplayPipeTransaction2 *txn)
 {
@@ -657,6 +741,21 @@ BeringiaDisplayPipe::submitTransaction(IOAccelDisplayPipeTransaction2 *txn)
 		p.vbl = (UInt64)fVBLCount;
 		p.guest_ns = ns;
 		p.seed = surface->getLockSeed();
+		/* The surface's own pages, as a list the daemon maps: the guest's syncToIOSurface already brought
+		 * the pixels here, so the daemon does not read the same texture back a second time. No list (a
+		 * surface whose pages the pipe cannot get, or no display image registration to fall back on): copy
+		 * the frame as mode 1 does and say so in the flag. */
+		{
+			UInt64 lpa = 0;
+			UInt32 np = 0;
+
+			if (surfacePageList(surface, &lpa, &np)) {
+				p.pagelist_pa = lpa;
+				p.pagelist_pages = np;
+			}
+		}
+		if (fPresentMode == 2 && !p.pagelist_pa && !copied)
+			copied = presentSurface(surface) == kIOReturnSuccess;
 		p.flags = copied ? BGR_DISPLAY_IN_FB : 0;
 		sent = beringiaGPUDisplayPresent(&p);
 		if (!sent && !copied) {
@@ -730,6 +829,8 @@ BeringiaDisplayPipe::free(void)
 	}
 	OSSafeReleaseNULL(fScanoutMap);
 	OSSafeReleaseNULL(fScanoutMemory);
+	for (unsigned int i = 0; i < 4; i++)
+		OSSafeReleaseNULL(fSurfacePages[i].list);
 	/* the base's free may still use the framebuffer it was given at init: release ours only after it */
 	fFramebuffer = NULL;
 	IOAccelDisplayPipe::free();

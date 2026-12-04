@@ -297,6 +297,16 @@ void *gpudev_map(struct gpudev *d, unsigned int id, size_t len)
 	return p == MAP_FAILED ? 0 : p;
 }
 
+void *gpudev_map_guest(struct gpudev *d, unsigned long long pa, size_t len)
+{
+	void *p;
+
+	if (!d || d->loop || !pa || (pa & 4095) || !len)
+		return 0;
+	p = mmap(0, len, PROT_READ, MAP_SHARED, d->fd, (off_t)(BERINGIA_GPU_GUEST_MAP_BASE + pa));
+	return p == MAP_FAILED ? 0 : p;
+}
+
 int gpudev_bell(struct gpudev *d, unsigned int id)
 {
 	struct beringia_gpu_eventfd e = { id, -1 };

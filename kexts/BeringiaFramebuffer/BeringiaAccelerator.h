@@ -118,6 +118,18 @@ class BeringiaDisplayPipe : public IOAccelDisplayPipe
 	 * counter (transaction_begin 0x4b3a2), +0x2a4 the transaction-interrupt/queue flag (enable_transaction_
 	 * interrupt 0x4d312, disable 0x4d386, transaction_queue_gated 0x4d20a), and +0x1a4 is on the *user client*
 	 * (its selected pipe index, setPipeIndex 0x50abc), not on the pipe. */
+	/* Per scanout surface: its memory descriptor (kept prepared, so the pages stay wired) and the u64 physical
+	 * page list the daemon maps (display.h's pagelist_pa). IOSurface memory is UPL-backed (first run 4096 B), so
+	 * a list, not one PA. Small fixed table: the scanout surface is stable for a run. */
+	struct SurfacePages {
+		UInt32 surface_id;
+		UInt32 bytes;                    /* the surface's frame bytes: a new geometry rebuilds */
+		IOBufferMemoryDescriptor *list;  /* the page list, physically contiguous and wired */
+		UInt64 listPA;
+		UInt32 pages;
+	} fSurfacePages[4];
+	bool surfacePageList(IOSurface *surface, UInt64 *pa, UInt32 *pages);
+
 	IOReturn presentSurface(IOSurface *surface);
 	void countPresent(IOSurface *surface, bool copied, bool sent);
 	void noteStep(unsigned step, UInt32 detail);

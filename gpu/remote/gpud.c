@@ -615,6 +615,23 @@ bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64
 	len = (uint64_t)bytes_per_row * height;
 	if (len > DISPLAY_IMAGE_MAX)
 		return false;
+	if (getenv("BERINGIA_DISPLAY_REG") && !atoi(getenv("BERINGIA_DISPLAY_REG"))) {
+		/* The guest's PRESENT carries the scanout surface's own RAM (display.h's phys), so the supervisor
+		 * publishes from it: reading the same texture back here would be the second 8.3 MB readback of every
+		 * frame. Register the metadata without pixels: a PRESENT whose phys is unusable then falls back to the
+		 * framebuffer copy (BGR_DISPLAY_IN_FB), never to a stale image. */
+		reg = (struct display_image_reg){
+			.ring = bgr_gpud_ring_id(),
+			.surface_id = surface_id,
+			.seed = seed,
+			.width = width,
+			.height = height,
+			.pixel_format = pixel_format,
+			.bytes_per_row = bytes_per_row,
+			.resource_id = xm2v_texture_gpu_resource_id(tex),
+		};
+		return bgr_gpud_image_register(&reg, -1) == 0;
+	}
 	fd = memfd_create("beringia-display", MFD_CLOEXEC);
 	if (fd < 0)
 		return false;
@@ -895,6 +912,51 @@ static bool display_publish(struct display_ring *d, const struct bgr_display_pre
 	return r == 0;
 }
 
+/*
+ * The scanout surface's own guest RAM (PRESENT.phys), mapped through /dev/beringia-gpu: the guest's syncToIOSurface
+ * already brought the pixels into it, so publishing from here avoids the serving process reading the same texture back
+ * a second time (ADR 0008 stage 3, single-readback cut). The mapping is kept while the surface's PA stays the same. A
+ * PA that is zero, short, or not mappable falls through to the image table as before.
+ */
+static struct {
+	unsigned long long pa;
+	size_t len;
+	uint8_t *map;
+} gsurf;
+
+static bool display_guest_image(const struct bgr_display_present *p, struct display_image *img)
+{
+	size_t need = (size_t)p->bytes_per_row * p->height;
+
+	if (!p->pagelist_pa || !p->bytes_per_row || (size_t)p->pagelist_pages * 4096 < need)
+		return false;
+	if (!gsurf.map || gsurf.pa != p->pagelist_pa || gsurf.len < need) {
+		if (gsurf.map) {
+			munmap(gsurf.map, gsurf.len);
+			gsurf.map = NULL;
+		}
+		gsurf.pa = p->pagelist_pa;
+		gsurf.len = need;
+		gsurf.map = gpudev_map_guest(dev, p->pagelist_pa, need);
+		if (!gsurf.map) {
+			static bool logged;
+
+			if (!logged) {
+				logged = true;
+				fprintf(stderr, "beringia-gpud: display page list PA %#llx is not mappable; using the framebuffer\n",
+				    p->pagelist_pa);
+			}
+			return false;
+		}
+	}
+	img->pixels = gsurf.map;
+	img->width = p->width;
+	img->height = p->height;
+	img->stride = p->bytes_per_row;
+	img->format = BGR_LINK_FMT_XRGB8888;
+	return true;
+}
+
 static void display_present(struct display_ring *d)
 {
 	struct bgr_display_present p;
@@ -902,7 +964,13 @@ static void display_present(struct display_ring *d)
 
 	memcpy(&p, d->pay, sizeof(p));
 	d->sent++;
-	if (display_lookup_image(d, &p, &img)) {
+	if (display_guest_image(&p, &img)) {
+		if (display_publish(d, &p, &img)) {
+			d->shown++;
+			display_answer(d, BGR_DISPLAY_SHOWN, p.surface_id);
+			return;
+		}
+	} else if (display_lookup_image(d, &p, &img)) {
 		// the GPU image goes into the viewer's pool, and only then does the answer say SHOWN
 		if (display_publish(d, &p, &img)) {
 			d->shown++;
