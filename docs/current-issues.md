@@ -592,3 +592,8 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   `wl_surface_damage_buffer`，RDP 后端按这些区域发送——显示传输已经是 damage 化的，瓶颈在 guest 的帧生产。
   （本地 `C:\...\ws\WSL` 源码只有 WSLg 的薄启动器 `src/windows/wslg/main.cpp`；weston/RDP 后端在独立的
   wslg 仓库，dxgkrnl 在内核分支。）
+- `C:\...\ws\wslg` 仓库确认了启动方式：`weston --backend=rdp-backend.so --xwayland
+  --shell=rdprail-shell.so`（weston 9 + FreeRDP 2.4.0，RDP 走 **vsock**，RAIL 应用窗口；`rdpgfx` 通道协商
+  到 10.x caps）。`vendor/` 是空的：weston/FreeRDP 按 `config/BUILD.md` 从 microsoft/weston-mirror、
+  microsoft/FreeRDP-mirror 克隆后构建。所以 WSLg 的加速模型是“应用用 dzn/D3D12 渲染 + weston 合成 + RDP
+  位图更新传输”，没有共享 GPU 表面；与 `wayland-info` 没有 dmabuf/`wl_drm` 一致。
