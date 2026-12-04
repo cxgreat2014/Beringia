@@ -297,6 +297,16 @@ for v in "$@"; do
 			echo "present-path: $ppath"
 		fi
 		tail -2 "$run_dir/trial/gpu-stats.txt" 2> /dev/null || true
+		# The Dock's Safari tile points into the App cryptex; without the image step it is a question mark. A run
+		# that has BERINGIA_APP_CRYPTEX must show the step's line in the image patch output.
+		if [ -n "${BERINGIA_APP_CRYPTEX:-}" ]; then
+			if grep -q "safari-app: Safari installed" "$tmp/experiment.log" 2> /dev/null; then
+				echo "safari: installed from the App cryptex"
+			else
+				echo "FAILLINE: safari: the App cryptex step did not install Safari"
+				failed=1
+			fi
+		fi
 		grep -E '^(kernel|screenshots|crash reports)' "$run_dir/summary.txt" 2> /dev/null || true
 		ls "$run_dir/perf" 2> /dev/null | head -30 || true
 	} > "$run_dir/trial/summary.txt"
