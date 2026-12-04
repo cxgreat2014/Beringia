@@ -702,11 +702,11 @@ static void display_lookup_log(const struct bgr_display_present *p, const char *
 
 	if (n++ >= 12)
 		return;
-	fprintf(stderr, "beringia-gpud: display lookup miss ring=%u sid=%u (%s): present %ux%u pf=%#x bpr=%u seed=%#x; "
-		"image %s%s%ux%u pf=%#x bpr=%u seed=%#x\n",
-		p->ring, p->surface_id, why, p->width, p->height, p->pixel_format, p->bytes_per_row, p->seed,
-		e ? "" : "none", e ? "" : "", e ? e->width : 0, e ? e->height : 0, e ? e->pixel_format : 0,
-		e ? e->bytes_per_row : 0, e ? e->seed : 0);
+	fprintf(stderr, "beringia-gpud: display lookup miss ring=%u sid=%u (%s): present %ux%u pf=%#x bpr=%u seed=%#llx; "
+		"image %s%s%ux%u pf=%#x bpr=%u seed=%#llx\n",
+		p->ring, p->surface_id, why, p->width, p->height, p->pixel_format, p->bytes_per_row,
+		(unsigned long long)p->seed, e ? "" : "none", e ? "" : "", e ? e->width : 0, e ? e->height : 0,
+		e ? e->pixel_format : 0, e ? e->bytes_per_row : 0, (unsigned long long)(e ? e->seed : 0));
 }
 
 static bool display_lookup_image(struct display_ring *d, const struct bgr_display_present *p,
@@ -944,7 +944,7 @@ static bool display_guest_image(const struct bgr_display_present *p, struct disp
 			if (!logged) {
 				logged = true;
 				fprintf(stderr, "beringia-gpud: display page list PA %#llx is not mappable; using the framebuffer\n",
-				    p->pagelist_pa);
+				    (unsigned long long)p->pagelist_pa);
 			}
 			return false;
 		}
