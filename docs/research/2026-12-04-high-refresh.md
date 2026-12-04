@@ -119,3 +119,34 @@ win the race against the new gpud.
 
 Only after those numbers are available should the guest command-wait/readback
 pipeline be changed for 144 Hz.
+
+## Real guest baseline (run 20261204-151037)
+
+The rebuilt run completed its trial with no failure line. Its desktop is
+1280x800, so its byte rates are not directly comparable with the earlier
+1920x1080 runs. The existing WSLg viewer stayed live and the new native Windows
+viewer ran in parallel.
+
+Idle for 15 s: 17 received/uploaded frames (1.13 fps), while Windows produced
+2162 presents in 15.004 s = 144.10 fps, p50 6.943 ms and no slow frames.
+
+A 25 s window covering a 20 s, 120 Hz-input drag plus idle time gave:
+
+```
+winfeed: 240 frames in 24.102 s = 9.96 fps
+send average 2.010 ms, max 3.980 ms
+Windows: 240 received/uploaded frames (9.60 fps)
+Windows: 3601 presents in 25.000 s = 144.04 fps
+frame interval p50 6.945 ms p95 7.288 ms p99 8.043 ms
+0/3600 intervals over 1.5 target
+```
+
+The relay and native endpoint are therefore not the real-guest limit. gpud's
+PRESENT production remains the limit. `fbperf` reported zero framebuffer frames
+as expected under present2 (its framebuffer is stale); its 2399/2400 input
+records, not that stale-frame counter, are the drag evidence.
+
+The first instrumented run, `20261204-152126`, loaded the correct new Mach-O
+UUID but archived no `XCM PERF` entries: macOS did not persist the experiment's
+`os_log_info` calls. The summary was changed to `os_log_error` so the next run's
+histogram survives `harvest.sh`; the run itself was not used as latency evidence.

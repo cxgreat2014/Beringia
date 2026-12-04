@@ -243,7 +243,8 @@ struct XcmPerfMetric {
     std::atomic<uint64_t> count{0}, total{0}, max{0};
     std::atomic<uint64_t> bins[XCM_PERF_BINS]{};
 };
-static XcmPerfMetric gXcmPerf[XCM_PERF_KINDS];
+static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
+static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
     "wait_async", "wait_explicit", "writer_wait", "get_bytes", "flush_iosurfaces"
@@ -268,7 +269,7 @@ static inline uint64_t xcmPerfElapsed(uint64_t start) {
 
 static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
     if (!ns) return;
-    XcmPerfMetric &m = gXcmPerf[kind];
+    XcmPerfMetric &m = gXcmPerf[gXcmPerfActive.load(std::memory_order_relaxed)][kind];
     m.count.fetch_add(1, std::memory_order_relaxed);
     m.total.fetch_add(ns, std::memory_order_relaxed);
     xcmAtomicMax(m.max, ns);
@@ -280,18 +281,33 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
     uint64_t prev = gXcmPerfLastLogNs.load(std::memory_order_relaxed);
     if (prev != 0 && now - prev < 15ULL * 1000000000ULL) return;
     if (!gXcmPerfLastLogNs.compare_exchange_strong(prev, now, std::memory_order_relaxed)) return;
+    /* Rotate, rather than reset the live histogram. The slot being cleared was read one interval ago and has had a
+     * full interval for any in-flight recorder to leave it, so count and bins cannot tear into an impossible p95. */
+    uint32_t next = gXcmPerfActive.load(std::memory_order_relaxed) ^ 1;
     for (size_t k = 0; k < XCM_PERF_KINDS; k++) {
-        XcmPerfMetric &s = gXcmPerf[k];
-        uint64_t count = s.count.exchange(0, std::memory_order_relaxed);
-        uint64_t total = s.total.exchange(0, std::memory_order_relaxed);
-        uint64_t max = s.max.exchange(0, std::memory_order_relaxed);
-        uint64_t bins[XCM_PERF_BINS];
-        if (!count) continue;
-        for (size_t i = 0; i < XCM_PERF_BINS; i++) bins[i] = s.bins[i].exchange(0, std::memory_order_relaxed);
+        XcmPerfMetric &s = gXcmPerf[next][k];
+        s.count.store(0, std::memory_order_relaxed);
+        s.total.store(0, std::memory_order_relaxed);
+        s.max.store(0, std::memory_order_relaxed);
+        for (size_t i = 0; i < XCM_PERF_BINS; i++) s.bins[i].store(0, std::memory_order_relaxed);
+    }
+    gXcmPerfActive.store(next, std::memory_order_release);
+    uint32_t old = next ^ 1;
+    for (size_t k = 0; k < XCM_PERF_KINDS; k++) {
+        XcmPerfMetric &s = gXcmPerf[old][k];
+        uint64_t count = s.count.load(std::memory_order_relaxed);
+        uint64_t total = s.total.load(std::memory_order_relaxed);
+        uint64_t max = s.max.load(std::memory_order_relaxed);
+        uint64_t bins[XCM_PERF_BINS], bin_total = 0;
+        for (size_t i = 0; i < XCM_PERF_BINS; i++) {
+            bins[i] = s.bins[i].load(std::memory_order_relaxed);
+            bin_total += bins[i];
+        }
+        if (!count || !bin_total) continue;
         double percentile[3];
         const unsigned int wanted[3] = { 50, 95, 99 };
         for (size_t p = 0; p < 3; p++) {
-            uint64_t target = (count * wanted[p] + 99) / 100, seen = 0;
+            uint64_t target = (bin_total * wanted[p] + 99) / 100, seen = 0;
             size_t i = 0;
             for (; i + 1 < XCM_PERF_BINS; i++) {
                 seen += bins[i];
@@ -299,7 +315,7 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
             }
             percentile[p] = (double)gXcmPerfEdges[i] / 1e6;
         }
-        os_log_info(OS_LOG_DEFAULT,
+        os_log_error(OS_LOG_DEFAULT,
                     "XCM PERF %{public}s n=%llu mean=%.3f ms p50<=%.3f p95<=%.3f p99<=%.3f max=%.3f ms",
                     gXcmPerfNames[k], (unsigned long long)count, (double)total / count / 1e6,
                     percentile[0], percentile[1], percentile[2], (double)max / 1e6);
