@@ -11,10 +11,10 @@
  *     finds the IOFramebuffer client and creates one IOAccelDisplayPipe.
  *   - the pipe's submitTransaction() copies plane 0's IOSurface into the boot
  *     framebuffer memory supplied by setScanoutMemory().
- *   - the pipe takes the framebuffer's 60 Hz vertical blank (BeringiaFramebuffer's
+ *   - the pipe takes the framebuffer's 144 Hz vertical blank (BeringiaFramebuffer's
  *     timer) through the base's own handler, and a live transaction completes at the
  *     first VBL after it went live, a VBL the pipe asks the framebuffer for whether or
- *     not its interrupt is enabled: presents are meant to be paced at 60 Hz and never
+ *     not its interrupt is enabled: presents are meant to be paced at 144 Hz and never
  *     pile up (built, not exercised yet).
  *   - T13, with beringia_metal: the accelerator is the Metal device too (MetalPluginName, the
  *     remote device's rings through newUserClient), and with beringia_present the pipe sends
@@ -22,6 +22,7 @@
  *     stage 3, draft; gpu/remote/display.h). Every 10 s with presents, the pipe logs how many.
  */
 #include "BeringiaAccelerator.h"
+#include "BeringiaDisplayTiming.h"
 #include "BeringiaAccelProbe.h"
 #include "BeringiaFramebufferFactory.h"
 #include "BeringiaMetalAccelerator.h"
@@ -221,7 +222,7 @@ BeringiaDisplayPipe::init(IOGraphicsAccelerator2 *accelerator,
 	fFramebuffer = framebuffer;
 	fVBLCount = 0;
 	fLiveTxn = nullptr;
-	nanoseconds_to_absolutetime(1000000000ULL / 60, &fFrameTime);
+	nanoseconds_to_absolutetime(kFrameTimeNs, &fFrameTime);
 	if (!PE_parse_boot_argn("beringia_present", &fPresentMode, sizeof(fPresentMode))) {
 		fPresentMode = 0;
 	}
@@ -979,9 +980,8 @@ beringiaPresentmentCapabilities(void)
 	setCapabilityNumber(caps, "PipelineDictionaryVersion", 0x71, 64);
 
 	/* sEndPointDictionary: __endPointFromDictionary requires every field through VerticalSyncConfig.
-	 * The values are the 1920x1080 CVT-RB mode BeringiaFramebuffer publishes (kRefreshHz 60,
-	 * kHBlank 160, kHFront 48, kHSync 32, kVFront 3, kVSync 6, fVBlank 31);
-	 * IOPCapabilities::GetEndpointSize() reads HorizontalActive and VerticalActive here. */
+	 * The values are the fixed 1920x1080 CVT-RB mode shared with BeringiaFramebuffer through
+	 * BeringiaDisplayTiming.h; IOPCapabilities::GetEndpointSize() reads HorizontalActive and VerticalActive here. */
 	endpoint = OSDictionary::withCapacity(24);
 	if (!endpoint) {
 		goto fail;
@@ -991,24 +991,24 @@ beringiaPresentmentCapabilities(void)
 	 * (IOPPixelFormatMaskForIOSurfacePixelFormat, CoreDisplay 0x7ff804fbfc0a); SupportsPixelFormat
 	 * (0x7ff804fc034c) ANDs this field with that mask.  1ULL << 48 was incomplete. */
 	setCapabilityNumber(endpoint, "PixelFormats", 0x1000100000000ULL, 64);
-	setCapabilityNumber(endpoint, "LooksLikeWidth", 1920, 32);
-	setCapabilityNumber(endpoint, "LooksLikeHeight", 1080, 32);
-	setCapabilityNumber(endpoint, "RefreshTime", 60, 32);
-	setCapabilityNumber(endpoint, "MinRefreshTime", 60, 32);
-	setCapabilityNumber(endpoint, "MaxRefreshTime", 60, 32);
-	setCapabilityNumber(endpoint, "PixelClock", 138652800, 64);
+	setCapabilityNumber(endpoint, "LooksLikeWidth", kDisplayWidth, 32);
+	setCapabilityNumber(endpoint, "LooksLikeHeight", kDisplayHeight, 32);
+	setCapabilityNumber(endpoint, "RefreshTime", kRefreshHz, 32);
+	setCapabilityNumber(endpoint, "MinRefreshTime", kRefreshHz, 32);
+	setCapabilityNumber(endpoint, "MaxRefreshTime", kRefreshHz, 32);
+	setCapabilityNumber(endpoint, "PixelClock", kPixelClockHz, 64);
 	/* Not reversed: the parser requires these keys (0x7ff8150c0214), so the values are assumed bounds. */
 	setCapabilityNumber(endpoint, "MinPixelClock", 25175000, 64);
 	setCapabilityNumber(endpoint, "MaxPixelClock", 600000000, 64);
-	setCapabilityNumber(endpoint, "HorizontalActive", 1920, 32);
-	setCapabilityNumber(endpoint, "HorizontalBlanking", 160, 32);
-	setCapabilityNumber(endpoint, "HorizontalSyncOffset", 48, 32);
-	setCapabilityNumber(endpoint, "HorizontalSyncPulseWidth", 32, 32);
+	setCapabilityNumber(endpoint, "HorizontalActive", kDisplayWidth, 32);
+	setCapabilityNumber(endpoint, "HorizontalBlanking", kHBlank, 32);
+	setCapabilityNumber(endpoint, "HorizontalSyncOffset", kHFront, 32);
+	setCapabilityNumber(endpoint, "HorizontalSyncPulseWidth", kHSync, 32);
 	setCapabilityNumber(endpoint, "HorizontalSyncConfig", 0, 32);
-	setCapabilityNumber(endpoint, "VerticalActive", 1080, 32);
-	setCapabilityNumber(endpoint, "VerticalBlanking", 31, 32);
-	setCapabilityNumber(endpoint, "VerticalSyncOffset", 3, 32);
-	setCapabilityNumber(endpoint, "VerticalSyncPulseWidth", 6, 32);
+	setCapabilityNumber(endpoint, "VerticalActive", kDisplayHeight, 32);
+	setCapabilityNumber(endpoint, "VerticalBlanking", kVBlank, 32);
+	setCapabilityNumber(endpoint, "VerticalSyncOffset", kVFront, 32);
+	setCapabilityNumber(endpoint, "VerticalSyncPulseWidth", kVSync, 32);
 	setCapabilityNumber(endpoint, "VerticalSyncConfig", 0, 32);
 	setCapabilityNumber(endpoint, "LinkCurrentMaximumBPC", 8, 32); /* not reversed; parser default is 2 */
 	caps->setObject("EndPointDictionary", endpoint);
@@ -1021,8 +1021,8 @@ beringiaPresentmentCapabilities(void)
 	setCapabilityNumber(inlineBuffer, "Flags", 0, 64);
 	setCapabilityNumber(inlineBuffer, "ActivationLatency", 0, 32);
 	setCapabilityNumber(inlineBuffer, "DeactivationLatency", 0, 32);
-	setCapabilityNumber(inlineBuffer, "MaxWidth", 1920, 32);
-	setCapabilityNumber(inlineBuffer, "MaxHeight", 1080, 32);
+	setCapabilityNumber(inlineBuffer, "MaxWidth", kDisplayWidth, 32);
+	setCapabilityNumber(inlineBuffer, "MaxHeight", kDisplayHeight, 32);
 	setCapabilityNumber(inlineBuffer, "PixelFormats", 0x1000100000000ULL, 64); /* 'ARGB', bits 48|32; see endpoint */
 	caps->setObject("InlineBufferDictionary", inlineBuffer);
 
@@ -1041,8 +1041,8 @@ beringiaPresentmentCapabilities(void)
 	setCapabilityNumber(plane, "Flags", 0, 64);         /* not reversed; 0 = no AGDC plane flags */
 	setCapabilityNumber(plane, "BlendType", 0, 64);     /* not reversed; 0 = no blending */
 	setCapabilityNumber(plane, "PixelFormats", 0x1000100000000ULL, 64); /* 'ARGB', bits 48|32; see endpoint */
-	setCapabilityNumber(plane, "Width", 1920, 32);
-	setCapabilityNumber(plane, "Height", 1080, 32);
+	setCapabilityNumber(plane, "Width", kDisplayWidth, 32);
+	setCapabilityNumber(plane, "Height", kDisplayHeight, 32);
 	planes->setObject(plane);
 	device = OSDictionary::withCapacity(2);
 	if (!device) {

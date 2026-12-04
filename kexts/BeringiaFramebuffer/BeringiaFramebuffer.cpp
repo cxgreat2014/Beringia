@@ -4,11 +4,11 @@
  *
  * The memory is the device-tree node /display's "reg" range, outside XNU's RAM; its geometry is the boot console's
  * (boot_args Video, through PE_Video). Linux shows the same memory (/dev/beringia-fb). There is one mode, at the
- * boot geometry, 32 bpp, which this driver describes completely, unlike IONDRVSupport's IOBootNDRV: a 60 Hz detailed
+ * boot geometry, 32 bpp, which this driver describes completely, unlike IONDRVSupport's IOBootNDRV: a 144 Hz detailed
  * timing and an EDID, so that CoreDisplay can build a mode list and a display identity (with IOBootNDRV it found no
  * usable mode, kept the display offline and composited into a virtual framebuffer).
  *
- * No hardware: no cursor and no gamma. The vertical blank is a 60 Hz timer on the work loop that calls every
+ * No hardware: no cursor and no gamma. The vertical blank is a 144 Hz timer on the work loop that calls every
  * registered 'vbl ' handler (IOFramebuffer's own, which keeps the VBL time in the shared memory WindowServer reads,
  * and the display pipe's, which retires its transactions), each while its interrupt is enabled. It is on by default
  * only with the display pipe (beringia_pci=1, beringia_accel not 0); boot-arg beringia_vbl=1 turns it on, 0 off,
@@ -54,6 +54,7 @@
 #include <pexpert/pexpert.h>
 #include <libkern/c++/OSNumber.h>
 #include "BeringiaFbProbe.h"
+#include "BeringiaDisplayTiming.h"
 
 /*
  * T13 online probe (run 20261204 experiments): CoreDisplay's IOFBUpdateConnectState (0x7ff804fc4e94) computes the
@@ -124,14 +125,7 @@ beringiaFBCaller(char *name, size_t len)
 
 enum {
 	kMode = 1,                 /* the only display mode */
-	kRefreshHz = 60,
-	kHBlank = 160,             /* CVT reduced blanking: front porch 48, sync 32, back porch 80 */
-	kHFront = 48,
-	kHSync = 32,
-	kVFront = 3,
-	kVSync = 6,
 	kVBLClients = 4,           /* IOFramebuffer's own handler and the display pipe's, with room to spare */
-	kVBLLogEvery = 3600,       /* a log line per minute of continuous VBLs */
 };
 
 /*
@@ -199,6 +193,8 @@ class BeringiaAppleParavirtFramebuffer : public IOFramebuffer
 	bool fVBLFromZero;         /* the grid starts at absolute time 0 (default), not at the first arm */
 	UInt64 fVBLFrame;          /* the number of the VBL the timer is armed for */
 	UInt64 fVBLTicks;          /* VBLs delivered */
+	UInt64 fVBLLateTicks;       /* delivered after their grid deadline */
+	UInt64 fVBLSkipped;         /* future grid points skipped while catching up */
 	UInt32 fVBLMode;           /* beringia_vbl: 0 none, 1 while enabled (default), 2 on every tick */
 	bool fVBLArmed;
 	bool fCopyback;            /* beringia_fbcache: tell CoreDisplay the memory may be cached */
@@ -293,7 +289,12 @@ BeringiaFramebuffer::buildEDID(void)
 	UInt8 *e = fEDID, sum = 0;
 	UInt8 *d;
 	UInt64 clk = pixelClock() / 10000;      /* EDID unit: 10 kHz */
+	UInt64 total = (UInt64)(fWidth + kHBlank) * (fHeight + fVBlank);
 	UInt32 hmm = fWidth * 264 / 1000, vmm = fHeight * 264 / 1000;  /* ~96 dpi */
+	UInt32 vmin = (UInt32)(clk * 10000 / total);
+	UInt32 vmax = (UInt32)((clk * 10000 + total - 1) / total);
+	UInt32 hmin = (UInt32)(clk * 10 / (fWidth + kHBlank));
+	UInt32 hmax = (UInt32)((clk * 10 + (fWidth + kHBlank) - 1) / (fWidth + kHBlank));
 	UInt32 i;
 	/* "BRN": letters A..Z as 1..26, 5 bits each, big-endian */
 	UInt16 mfg = (UInt16)((('B' - 64) << 10) | (('R' - 64) << 5) | ('N' - 64));
@@ -343,13 +344,13 @@ BeringiaFramebuffer::buildEDID(void)
 	for (i = 0; i < 13; i++) {
 		d[5 + i] = i < sizeof(name) - 1 ? (UInt8)name[i] : (i == sizeof(name) - 1 ? 0x0a : 0x20);
 	}
-	d = e + 90;                             /* range limits, around this mode: no display may be told they exclude it */
+	d = e + 90;                             /* range limits bracketing the quantized detailed timing */
 	d[3] = 0xfd;
-	d[5] = 50;                              /* minimum vertical, Hz */
-	d[6] = kRefreshHz + 10;
-	d[7] = 30;                              /* minimum horizontal, kHz */
-	d[8] = (UInt8)min(255u, (unsigned)(((UInt64)(fWidth + kHBlank) * (kRefreshHz + 10) + 999) / 1000));
-	d[9] = (UInt8)((clk / 1000 + 1) & 0xff); /* max pixel clock, 10 MHz units */
+	d[5] = (UInt8)vmin;                     /* minimum vertical, Hz */
+	d[6] = (UInt8)vmax;                     /* maximum vertical, Hz */
+	d[7] = (UInt8)hmin;                     /* minimum horizontal, kHz */
+	d[8] = (UInt8)hmax;                     /* maximum horizontal, kHz: no 8-bit saturation */
+	d[9] = (UInt8)((clk + 999) / 1000);     /* max pixel clock, rounded up to 10 MHz units */
 	d[10] = 0x00;
 	d[11] = 0x0a;
 	for (i = 12; i < 18; i++) {
@@ -478,11 +479,9 @@ BeringiaFramebuffer::start(IOService *provider)
 	fWidth = (UInt32)video.v_width;
 	fHeight = (UInt32)video.v_height;
 	fStride = (UInt32)video.v_rowBytes;
-	/* vertical blanking of at least 460 us (CVT-RB): lines / (total lines * refresh) >= 460e-6 s */
-	fVBlank = 23;
-	while ((UInt64)fVBlank * 1000000ULL < 460ULL * (fHeight + fVBlank) * kRefreshHz) {
-		fVBlank++;
-	}
+	/* The fixed CVT-RB mode's vertical blanking: 77 lines, at least 460 us at 144 Hz. */
+	fVBlank = kVBlank;
+	fVBLTicks = fVBLLateTicks = fVBLSkipped = 0;
 	/* provider memory: the device-tree node describes the region the loader reserved; a virtual PCI device has no
 	 * bars, and the loader's PE_Video already names the same memory */
 	mem = provider->getDeviceMemoryWithIndex(0);
@@ -520,16 +519,15 @@ BeringiaFramebuffer::start(IOService *provider)
 
 		fVBLMode = PE_parse_boot_argn("beringia_vbl", &v, sizeof(v)) ? v : (pipe ? 1 : 0);
 		/*
-		 * The VBL grid. The period is the one IOFramebuffer computes from this mode's timing (setVBLTiming: the
-		 * pixel count over the pixel clock, in whole nanoseconds), so the two cannot drift apart. Until a VBL has
+		 * The VBL grid. kFrameTimeNs is the whole-nanosecond period IOFramebuffer computes from this mode's pixel count
+		 * over its pixel clock (setVBLTiming), so the two cannot drift apart. Until a VBL has
 		 * come, IOFramebuffer's shared VBL time is 0, and getTimeOfVBL puts VBLs on that period's grid from
 		 * absolute time 0; with VBL throttling (its default) a VBL every five seconds or so then moves that grid
 		 * to the timer's. So the timer's grid starts at absolute time 0 too, plus beringia_vblphase microseconds
 		 * (default 0, an experiment knob). beringia_vblgrid=0 starts it at the first arm instead, as the first
 		 * version did, which put it at whatever phase the boot left it.
 		 */
-		nanoseconds_to_absolutetime((UInt64)(fWidth + kHBlank) * (fHeight + fVBlank) * 1000000000ULL / pixelClock(),
-		    &fVBLPeriod);
+		nanoseconds_to_absolutetime(kFrameTimeNs, &fVBLPeriod);
 		fVBLFromZero = !(PE_parse_boot_argn("beringia_vblgrid", &v, sizeof(v)) && v == 0);
 		if (fVBLFromZero) {
 			v = 0;
@@ -557,7 +555,7 @@ BeringiaFramebuffer::start(IOService *provider)
 	IOLog("BeringiaFramebuffer: %ux%u, %u bytes per row, at %#llx; %u lines of vertical blanking, %llu Hz pixel clock; "
 	    "VBL %s, grid %s +%llu, period %llu; %s\n", fWidth, fHeight, fStride,
 	    (unsigned long long)fVRAM->getPhysicalAddress(), fVBlank, (unsigned long long)pixelClock(),
-	    fVBLMode == 0 ? "off" : fVBLMode == 2 ? "on every tick" : "60 Hz", fVBLFromZero ? "from 0" : "from the first arm",
+	    fVBLMode == 0 ? "off" : fVBLMode == 2 ? "on every tick" : "on", fVBLFromZero ? "from 0" : "from the first arm",
 	    (unsigned long long)fVBLBase, (unsigned long long)fVBLPeriod,
 	    fCopyback ? "copy-back VRAM" : "write-combining VRAM");
 	/*
@@ -860,7 +858,10 @@ BeringiaFramebuffer::vblTick(OSObject *owner, IOTimerEventSource *sender)
 		self->fVBLFrame++;
 		next = self->vblDeadline(self->fVBLFrame);
 		if (next <= now) {
-			self->fVBLFrame = self->vblFrameAfter(now);
+			UInt64 catchup = self->vblFrameAfter(now);
+			self->fVBLLateTicks++;
+			self->fVBLSkipped += catchup - self->fVBLFrame;
+			self->fVBLFrame = catchup;
 			next = self->vblDeadline(self->fVBLFrame);
 		}
 		rearm = true;
@@ -879,7 +880,8 @@ BeringiaFramebuffer::vblTick(OSObject *owner, IOTimerEventSource *sender)
 
 		/* at 1, 2, 4, ... 4096 and then once a minute of continuous VBLs: the log's timestamps give the rate */
 		if ((t <= 4096 && !(t & (t - 1))) || t % kVBLLogEvery == 0) {
-			IOLog("BeringiaFramebuffer: VBL %llu (%u handler%s)\n", t, n, n == 1 ? "" : "s");
+			IOLog("BeringiaFramebuffer: VBL %llu (%u handler%s), late %llu, skipped %llu\n",
+				t, n, n == 1 ? "" : "s", self->fVBLLateTicks, self->fVBLSkipped);
 		}
 	}
 }
