@@ -28,7 +28,7 @@ needed to design or verify the chosen path.
 | ScreenCaptureKit | public `SCStream` client | 1,279 functions | covered |
 | replayd | SCK server side (`SCCaptureSession` -> `SLContentStream`) | 3,658 functions | covered |
 | TCC.framework | authorization client API | 622 functions (added this round) | covered |
-| tccd | authorization daemon, prompts, TCC.db | added this round | covered; schema recovered |
+| tccd | authorization daemon, prompts, TCC.db | 371 targeted functions (added this round) | covered; schema and check path read |
 | ReplayKit / ReplayKitMacHelper | recording/sharing sessions | 1,247 / 269 | not needed for window capture |
 | IOSurface / IOSurfaceKext / AppleParavirtIOSurface | shared surfaces | 639 / 2,158 / 556 | covered |
 | Metal, MetalTools, QuartzCore, CoreDisplay, IOKit, IOGraphicsFamily, AppleParavirt* | full-screen timebase and display transactions | dumped | covered; verified by T1-T6 |
@@ -115,6 +115,21 @@ with primary key `(service, client, client_type, indirect_object_identifier)`.
 `admin`, `policies`, `active_policy`, `access_overrides` and `expired` are the
 supporting tables. The screen-capture service is `kTCCServiceScreenCapture`.
 
+The targeted tccd corpus (371 functions: `TCCDDatabaseRegistry`, `TCCDAccessIdentity`,
+`TCCDServer`, `TCCDPlatform`) confirms the read path used by a check:
+
+```text
+SELECT auth_value, auth_reason, csreq, age, flags
+  FROM access WHERE service = ? AND client = ? AND client_type = ?
+```
+
+A row's `csreq` is enforced only when the caller asks for code-requirement checking and
+the row carries one; a NULL `csreq` (as `tcc-grant.py` writes) matches by client
+identity alone. The modification calls (`TCCAccessSet*`) are gated inside tccd by
+`com.apple.private.tcc.manager` or a per-function entitlement (`canProcess:callFunction:
+forService:withAccessIdentity:`), so an ad-hoc guest tool cannot use them without a
+platform-signed helper.
+
 ### Grant paths for P1
 
 1. **System prompt**: `TCCAccessRequest` -> tccd prompt -> user chooses Allow. Needs a
@@ -156,8 +171,12 @@ These cannot be resolved by reading more code:
 ## Next
 
 P1 `tools/macos/capture-probe`: one-window SCK capture with a real TCC grant, IOSurface
-extraction, frame/geometry/dirty-rect logging, and resize/minimize/close handling. It
-is the first go/no-go; the capture ring and windows presenter follow only if it passes.
+extraction, frame/geometry/dirty-rect logging, and resize/minimize/close handling. The
+probe source and its cross-build are added with this note; the gate itself still needs a
+real boot (install with `tools/disk/probe-daemon.py`, grant by path with
+`tools/disk/tcc-grant.py`, run as a LaunchDaemon/Aqua agent, and read
+`/var/tmp/<label>.log`). It is the first go/no-go; the capture ring and windows
+presenter follow only if it passes.
 
 ## References
 
