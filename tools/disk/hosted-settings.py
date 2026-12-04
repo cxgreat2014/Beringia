@@ -116,10 +116,15 @@ def main():
         "Label": "org.beringia.nosaver", "RunAtLoad": True, "LimitLoadToSessionType": "Aqua",
         "ProgramArguments": ["/usr/bin/defaults", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int",
                              "0"]})
-    launchd_disabled().update(root, SPIN_AGENTS, True, uid=GUI_UID)
+    spin_agents = list(SPIN_AGENTS)
+    # High-refresh A/B only: the latency histogram showed iconservicesagent issuing as many command waits as
+    # WindowServer on the same remote queue. This is opt-in; a normal desktop keeps its icon service.
+    if os.environ.get("BERINGIA_DISABLE_ICONSERVICES") == "1":
+        spin_agents.append("com.apple.iconservicesagent")
+    launchd_disabled().update(root, spin_agents, True, uid=GUI_UID)
     classic_scrolling(root)
     print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI, no sleep, no screen saver, "
-          "%s off for uid %d, classic scroll direction" % (" and ".join(a.split(".")[-1] for a in SPIN_AGENTS), GUI_UID))
+          "%s off for uid %d, classic scroll direction" % (" and ".join(a.split(".")[-1] for a in spin_agents), GUI_UID))
 
 
 if __name__ == "__main__":
