@@ -33,18 +33,22 @@ static double now(void)
 	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 
-/* The run's owner: the uid of the instance's framebuffer device (boot.sh gives the daemon /dev/beringia-gpu, 0600). */
-static uid_t fb_owner(int instance)
+/* The run's owner: the uid of the instance's GPU device (boot.sh gives the daemon /dev/beringia-gpu, 0600; the
+ * framebuffer is root's, so it cannot be used, and the socket directory is the daemon's). */
+static uid_t run_owner(int instance)
 {
 	char path[64], sfx[12] = "";
 	struct stat st;
 
 	if (instance)
 		snprintf(sfx, sizeof(sfx), "%d", instance);
+	snprintf(path, sizeof(path), "/dev/beringia-gpu%s", sfx);
+	if (stat(path, &st) == 0)
+		return st.st_uid;
 	snprintf(path, sizeof(path), "/dev/beringia-fb%s", sfx);
-	if (stat(path, &st) < 0)
-		return getuid();
-	return st.st_uid;
+	if (stat(path, &st) == 0)
+		return st.st_uid;
+	return getuid();
 }
 
 int main(int argc, char **argv)
@@ -76,7 +80,7 @@ int main(int argc, char **argv)
 	if (!link) {
 		link = getenv("BERINGIA_VIEWER_SOCK");
 		if (!link || !*link) {
-			if (bgr_link_socket_path(path, sizeof(path), instance, fb_owner(instance), 0) < 0) {
+			if (bgr_link_socket_path(path, sizeof(path), instance, run_owner(instance), 0) < 0) {
 				fprintf(stderr, "link-fps: no socket path for instance %d\n", instance);
 				return 1;
 			}
