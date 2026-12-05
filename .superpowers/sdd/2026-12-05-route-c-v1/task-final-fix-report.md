@@ -6,7 +6,9 @@ Branch `work-144hz`, base `827cf0f`. Commits (local only, never pushed):
   Windows tools)
 - `834eefe` — `docs: correct the Route C V1 runbook, TCC and input claims`
 - `f37fdee` — `docs: record the committed-tree capture-chain rate`
-- this report's commit (below)
+- `0c66cb3` — `docs: record the Route C V1 final fix report` (this file, plus a follow-up
+  edit; added with `git add -f` because `.superpowers/sdd/.gitignore` ignores the SDD work
+  artifacts, and this report was explicitly required in git)
 
 No macOS guest, runq or VM was booted. No Apple binary or pseudocode was added. The untracked
 `tools/perf/link-fps` and `tools/perf/vk-probe` were not touched. The display ring / B7 path and
