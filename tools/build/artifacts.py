@@ -63,6 +63,21 @@ ARTIFACTS = {
         manifest_dir="{work}/gpu/dzn/remote-client",
         deps=("cpu-bundle",),
     ),
+    "m2v-bridge": Artifact(
+        name="m2v-bridge",
+        builder=("bash", "gpu/dxg/scripts/build-m2v-bridge.sh"),
+        outputs=("target/release/libxnu_m2v.so",),
+        sources=(
+            "gpu/cpu-metal/src/m2v-bridge",
+            "gpu/cpu-metal/patches/metal2vulkan",
+            "gpu/dxg/scripts/build-m2v-bridge.sh",
+            "gpu/dxg/scripts/test-m2v.sh",
+            "gpu/dxg/scripts/test-m2v-remote.sh",
+            "gpu/dxg/m2v-bridge.Cargo.lock",
+            "gpu/dxg/metal2vulkan.Cargo.lock",
+        ),
+        manifest_dir="{work}/gpu/dzn/m2v-bridge",
+    ),
     "gpud": Artifact(
         name="gpud",
         builder=("bash", "gpu/remote/scripts/build.sh"),
@@ -76,6 +91,7 @@ ARTIFACTS = {
         sources=("gpu/remote", "gpu/remote/scripts/build.sh", "xnu/include", "host/include",
                  "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include"),
         manifest_dir="{work}/gpu/remote",
+        deps=("m2v-bridge",),
     ),
     "macos": Artifact(
         name="macos",

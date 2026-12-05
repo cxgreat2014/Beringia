@@ -22,7 +22,9 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 | `p3` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance P3 variant | recorded in the run |
 | `soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |
 
-Gate artifacts are checked before the disk copy. A gate may only claim a result
+Gate artifacts are checked before the disk copy. `gpud` depends on `m2v-bridge` (the
+metal2vulkan bridge it loads), so every gate that includes `gpud` also checks the bridge's
+manifest and rebuilds it first. A gate may only claim a result
 from a run whose `meta.txt` carries the preflight provenance.
 
 ## Before a gate

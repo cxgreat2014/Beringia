@@ -80,8 +80,8 @@
 
 ## 6. 验收
 
-1. `scripts/build/artifacts.sh --gate p1-gpu` 一次构建出 gpud、cpu-bundle、remote-client、macos probes，
-   每个产物目录有 `manifest.json`；构建中任一环节失败则该产物无新 manifest。
+1. `scripts/build/artifacts.sh --gate p1-gpu` 一次构建出 gpud、cpu-bundle、remote-client、macos probes
+   及其依赖 `m2v-bridge`，每个产物目录有 `manifest.json`；构建中任一环节失败则该产物无新 manifest。
 2. 修改 `gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm` 后，`check_artifacts.py --gate p1-gpu` 立即失败，
    并提示重建 `remote-client`（含依赖 cpu-bundle）。
 3. 一个真实 P1 GPU run 的 `meta.txt`/`preflight.json` 含 commit、manifest 哈希、golden sha256、boot args；
@@ -126,6 +126,8 @@
 - 清理：`clean.py --work ... --runs ... --older-than 1 --dry-run` 得到 69 个动作（2 个 archive、
   67 个 run 候选），dry-run 存 `/home/solar/beringia-work/p1/clean-dry-run.json`；`--apply` 把
   `build144-cpuicons`、`build144-perf` 归档到 `archive/2026-12-05/`，受保护路径未动，run 候选未删除。
-- 仍开放：metal2vulkan bridge 是 gpud 的运行时依赖，但不在五个 artifact 中；bridge-only 变化对
-  manifest 不可见。后续任务应新增 `m2v-bridge` artifact（应用补丁 + cargo build）并让 gpud 依赖它。
-  本记录提交后 HEAD 前移，下一次 gate 必须先重建（manifest 的 commit 检查会拒绝旧产物，这是预期行为）。
+- metal2vulkan bridge 已注册为 `m2v-bridge` artifact（应用 `gpu/cpu-metal/patches/metal2vulkan` + cargo
+  build），`gpud` 依赖它；之前 bridge-only 变化对 manifest 不可见的问题已修复。仍开放：`cpu-bundle`
+  直接复制的 `$dist/{m2v,vulkan-loader,lavapipe}` 预编译库尚未注册为 artifact；kernel/loader 模块与 Linux
+  viewer 也不在 gate 产物内。本记录提交后 HEAD 前移，下一次 gate 必须先重建（manifest 的 commit 检查会拒绝
+  旧产物，这是预期行为）。

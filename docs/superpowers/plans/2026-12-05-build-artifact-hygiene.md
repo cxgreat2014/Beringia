@@ -14,7 +14,7 @@
 
 - manifest schema 固定为 `1`；字段：`artifact`、`schema`、`built_at`（UTC ISO-8601）、`builder`（argv）、`git{commit,dirty,branch}`、`sources[{path,sha256,size}]`、`outputs[{path,sha256,size}]`、`deps{name: sha256}`（依赖 manifest 文件的哈希）；manifest 写在产物目录（`manifest_dir`）内。
 - `sources[].path` 相对 repo；`outputs[].path` 相对 `manifest_dir`；每个 output 必须位于 `manifest_dir` 内，manifest 不记录自身。目录型 output（bundle）递归列出其中的文件。
-- artifact 名固定为：`cpu-bundle`、`remote-client`、`gpud`、`macos`、`winview`。gate 名固定为：`p1`、`p1-gpu`、`p2`、`p3`、`soak`。
+- artifact 名固定为：`cpu-bundle`、`remote-client`、`gpud`、`macos`、`winview`、`m2v-bridge`。gate 名固定为：`p1`、`p1-gpu`、`p2`、`p3`、`soak`。
 - `p1-gpu` 的启动参数必须包含且仅要求这四个 token：`beringia_pci=1`、`beringia_accel=1`、`beringia_metal=2`、`beringia_present=2`；golden 为 `$BERINGIA_ASSETS/system.cryptex.img`。`p1/p2/p3/soak` 只记录 golden 与 boot args，不强制镜像名。
 - 产物必须在仓库外：`$BERINGIA_BUILD`（每 tree）与 `$BERINGIA_WORK/gpu/{remote,dist,dzn}`（共享）；任何 manifest 的输出路径落在 repo 内都是错误。
 - 共享产物的 manifest 的 `git.commit` 必须等于当前 `git rev-parse HEAD`；dirty 允许但记录在 manifest 与 run 元数据里。跨 worktree 的 commit 不匹配即失败。
@@ -53,7 +53,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from tools.build.artifacts import ARTIFACTS, GATES, order
 
 def test_registry_and_order():
-    assert set(ARTIFACTS) == {"cpu-bundle", "remote-client", "gpud", "macos", "winview"}
+    assert set(ARTIFACTS) == {"cpu-bundle", "remote-client", "gpud", "macos", "winview", "m2v-bridge"}
     assert order(["remote-client"]) == ["cpu-bundle", "remote-client"]
     a = ARTIFACTS["remote-client"]
     assert a.manifest_dir == "{work}/gpu/dzn/remote-client"
@@ -77,7 +77,8 @@ Entry values（`{repo}`/`{work}`/`{build}` 模板；outputs 相对 `manifest_dir
 |---|---|---|---|---|---|
 | `cpu-bundle` | `bash gpu/cpu-metal/scripts/build-bundle.sh` | `{work}/gpu/dist/XnuCpuMetal.bundle` | `.`（整个 bundle） | `gpu/cpu-metal/src`, `gpu/cpu-metal/scripts` | — |
 | `remote-client` | `bash gpu/dxg/scripts/build-remote-client.sh` | `{work}/gpu/dzn/remote-client` | `XnuCpuMetal.bundle`, `libxnu_m2v.dylib`, `macos/metaltest` | `gpu/dxg/scripts`, `gpu/dxg/patches/xnulinux`, `gpu/cpu-metal/src/m2v-bridge` | `cpu-bundle` |
-| `gpud` | `bash gpu/remote/scripts/build.sh` | `{work}/gpu/remote` | `beringia-gpud`, `libxnu_m2v_ring.so`, `capture-ring-test`, `capture-surface-test`, `capture-chain-test` | `gpu/remote` | — |
+| `m2v-bridge` | `bash gpu/dxg/scripts/build-m2v-bridge.sh` | `{work}/gpu/dzn/m2v-bridge` | `target/release/libxnu_m2v.so` | `gpu/cpu-metal/src/m2v-bridge`, `gpu/cpu-metal/patches/metal2vulkan`, 两个 Cargo.lock | — |
+| `gpud` | `bash gpu/remote/scripts/build.sh` | `{work}/gpu/remote` | `beringia-gpud`, `libxnu_m2v_ring.so`, `capture-ring-test`, `capture-surface-test`, `capture-chain-test` | `gpu/remote` | `m2v-bridge` |
 | `macos` | `bash tools/macos/build.sh capture-probe redwindow beringia-capture` | `{build}/tools/macos` | `capture-probe`, `redwindow`, `beringia-capture` | `tools/macos`（含 `sck-window.m`） | — |
 | `winview` | `bash tools/winview/build.sh {manifest_dir}/winview.exe {manifest_dir}/feed-server {manifest_dir}/shm-server {manifest_dir}/winfeed {manifest_dir}/vail-relay2 {manifest_dir}/vail-map2.exe {manifest_dir}/beringia-presenter.exe` | `{build}/tools/winview` | 上述 7 个文件 | `tools/winview` | — |
 

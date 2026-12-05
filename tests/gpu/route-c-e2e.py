@@ -216,7 +216,9 @@ def build_steps(out, out_wsl, repo_wsl):
         "vail-relay2", "vail-map2.exe", "beringia-presenter.exe"))
     steps = [
         ("build/gpu-remote", 1800,
-         ". scripts/lib/env.sh && bash gpu/remote/scripts/build.sh && "
+         ". scripts/lib/env.sh && bash gpu/dxg/scripts/build-m2v-bridge.sh && "
+         "python3 -I tools/build/manifest.py write m2v-bridge && "
+         "bash gpu/remote/scripts/build.sh && "
          "python3 -I tools/build/manifest.py write gpud"),
         ("build/agent-check", 1200, "bash tests/gpu/build-agent-check.sh"),
         ("build/winview", 900,

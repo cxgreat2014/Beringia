@@ -18,16 +18,23 @@ CROSS_INPUTS = {
     "winview": ("gpu/remote",),
     "gpud": ("xnu/include", "host/include", "tests/gpu/kmod",
              "gpu/cpu-metal/src/m2v-bridge/include"),
+    "m2v-bridge": ("gpu/cpu-metal/src/m2v-bridge",
+                   "gpu/cpu-metal/patches/metal2vulkan"),
 }
 
 
 class ArtifactsTest(unittest.TestCase):
     def test_registry_and_order(self):
-        self.assertEqual(set(ARTIFACTS), {"cpu-bundle", "remote-client", "gpud", "macos", "winview"})
+        self.assertEqual(set(ARTIFACTS),
+                         {"cpu-bundle", "remote-client", "gpud", "macos", "winview",
+                          "m2v-bridge"})
         self.assertEqual(order(["remote-client"]), ["cpu-bundle", "remote-client"])
+        self.assertEqual(order(["gpud"]), ["m2v-bridge", "gpud"])
         a = ARTIFACTS["remote-client"]
         self.assertEqual(a.manifest_dir, "{work}/gpu/dzn/remote-client")
         self.assertIn("gpu/dxg/scripts/build-remote-client.sh", a.sources)
+        self.assertEqual(ARTIFACTS["m2v-bridge"].manifest_dir, "{work}/gpu/dzn/m2v-bridge")
+        self.assertEqual(ARTIFACTS["gpud"].deps, ("m2v-bridge",))
 
     def test_unknown_gate(self):
         with self.assertRaises(ValueError):

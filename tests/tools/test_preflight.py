@@ -32,6 +32,17 @@ class PreflightTest(unittest.TestCase):
         (self.repo / "tools/macos/build.sh").write_text("#!/bin/sh\n")
         (self.repo / "gpu/remote/scripts").mkdir(parents=True)
         (self.repo / "gpu/remote/scripts/build.sh").write_text("#!/bin/sh\n")
+        for relative in ("xnu/include", "kexts/BeringiaFramebuffer", "host/include",
+                         "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include",
+                         "gpu/cpu-metal/src/m2v-bridge",
+                         "gpu/cpu-metal/patches/metal2vulkan"):
+            (self.repo / relative).mkdir(parents=True, exist_ok=True)
+        for relative in ("gpu/dxg/scripts/build-m2v-bridge.sh", "gpu/dxg/scripts/test-m2v.sh",
+                         "gpu/dxg/scripts/test-m2v-remote.sh",
+                         "gpu/dxg/m2v-bridge.Cargo.lock", "gpu/dxg/metal2vulkan.Cargo.lock"):
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("placeholder\n")
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "Test")
@@ -69,6 +80,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_preflight_env_records_manifest_hash(self):
         self.write_artifact("macos")
+        self.write_artifact("m2v-bridge")
         self.write_artifact("gpud")
         rc, stderr = self.run_preflight(gate="p1", boot_args="", golden="")
         self.assertEqual(rc, 0, stderr)
@@ -77,7 +89,7 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("golden_sha256=", env)
         self.assertIn("commit=", env)
         data = json.loads((self.run / "preflight.json").read_text())
-        self.assertEqual(set(data["artifacts"]), {"macos", "gpud"})
+        self.assertEqual(set(data["artifacts"]), {"macos", "gpud", "m2v-bridge"})
         self.assertEqual(data["gate"], "p1")
 
     def test_unknown_gate_writes_nothing(self):

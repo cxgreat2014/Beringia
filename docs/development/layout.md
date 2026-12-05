@@ -14,6 +14,9 @@ committed; the repository holds sources and documentation only.
 
 `tools/build/artifacts.py` is the single registry: it names each artifact, its
 builder, outputs, source roots, dependencies and the artifacts a gate needs.
+`gpud` depends on `m2v-bridge`; the bridge is built from the pinned metal2vulkan
+tree with `gpu/cpu-metal/patches/metal2vulkan` applied, and `gpud`'s manifest
+records the bridge's manifest hash.
 
 Build through `scripts/build/artifacts.sh`, never by calling a builder directly
 for a gate. The entrypoint builds dependencies first, removes the artifact's old
