@@ -197,7 +197,8 @@ Build the probe and the window owner:
 bash tools/macos/build.sh capture-probe redwindow
 ```
 
-One image patch creates the GUI account (`gui-user.py`), installs `redwindow` (a `RunAtLoad`
+One image patch applies the hosted settings (`hosted-settings.py`: the virtual keyboard as ANSI, no sleep,
+no screen saver), creates the GUI account (`gui-user.py`), installs `redwindow` (a `RunAtLoad`
 LaunchAgent), a second `redwindow` behind `wait-go.sh` for the window events, and `capture-probe`
 with `--owner redwindow --delay 30 --verbose`, grants ScreenCapture by path in the system and the
 user TCC database (`tcc-grant.py`, then `--user`), and enables sshd (`remote-login.py`):
@@ -205,12 +206,14 @@ user TCC database (`tcc-grant.py`, then `--user`), and enables sshd (`remote-log
 ```
 scripts/run/experiment.sh --note "P1 capture-probe" --keep-running --shots 60,120,180 \
   --do "3:tools/net/beringia-net.sh up" \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "tools/macos/wait-go.sh" /var/tmp/redwindow2-go --level 0 --seconds 120 --resize 45 --hide 55 --show 60 --close 85 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 --verbose "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "tools/macos/wait-go.sh" /var/tmp/redwindow2-go --level 0 --seconds 120 --resize 45 --hide 55 --show 60 --close 85 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 --verbose "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
 
 **The GUI account and the user TCC database are per-run.** The golden image carries neither the
 account nor a user TCC database, so `gui-user.py` (uid 501, automatic login) must run in every GUI
-patch; without it no Aqua LaunchAgent starts. An Aqua agent's ScreenCapture request is a
+patch; without it no Aqua LaunchAgent starts. Without `hosted-settings.py` the first login also
+shows the Keyboard Setup Assistant (the virtual keyboard is unidentified): the 2026-12-05 P1
+attempt sat on that pane. An Aqua agent's ScreenCapture request is a
 user-context request, which a row in the system database does not cover, hence the second
 `tcc-grant.py --user` (it creates the user database from the system one). `remote-login.py` leaves
 password logins on for the test account (`beringia`), and the `beringia-net.sh up` action is the
@@ -271,7 +274,7 @@ One image patch installs `redwindow` and the agent, then grants TCC by path. The
 export BERINGIA_CAPTURE_SINK=1      # P2 has no relay: the A3 test sink acknowledges each frame
 scripts/run/experiment.sh --note "P2 agent one window" --keep-running \
   --do "3:tools/net/beringia-net.sh up" \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
 
 `BERINGIA_CAPTURE_SINK=1` is inherited by the trial's `beringia-gpud` and selects the A3 sink:
@@ -312,7 +315,7 @@ One image patch installs two `redwindow` instances (two windows) and the agent, 
 ```
 scripts/run/experiment.sh --note "P3 two windows" --keep-running \
   --do "3:tools/net/beringia-net.sh up" \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
 
 The two `redwindow`s open at the same centre; both are on-screen layer-0 windows (`--level 0`),

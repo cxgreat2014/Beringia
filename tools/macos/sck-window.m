@@ -100,6 +100,15 @@ int sck_stream_setup(SCWindow *window, int fps, size_t width_override, size_t he
 
 	if (!window || !filter || !config)
 		return -1;
+	/* A desktop-independent SCContentFilter asks SkyLight which displays intersect the window
+	 * (SLSGetDisplaysWithRect), and that function asserts (CGS_REQUIRE_INIT, CGInitialization.c) unless this
+	 * process has a WindowServer connection. A plain command-line tool has none until a CGS call makes one;
+	 * SCK's shareable-content XPC does not. One window-list call initializes it (SLWindowListCopyWindowInfo ->
+	 * SLSMainConnection). Without this, capture-probe aborted right after selecting its window on the
+	 * 2026-12-05 P1 run. */
+	CFArrayRef cgs_init = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+	if (cgs_init)
+		CFRelease(cgs_init);
 	content_filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
 	if (!content_filter)
 		return -1;
