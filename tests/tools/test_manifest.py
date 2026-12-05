@@ -103,6 +103,27 @@ class ManifestTest(unittest.TestCase):
         for argv in calls:
             self.assertIn(f"safe.directory={self.repo}", argv)
 
+    def test_registry_builder_change_is_stale(self):
+        art = self.artifact()
+        self.write(art)
+        changed = Artifact("t", ("false",), art.outputs, art.sources, art.manifest_dir)
+        self.assertTrue(any("builder changed:" in error for error in self.check(changed)))
+
+    def test_registry_new_output_is_stale(self):
+        art = self.artifact()
+        self.write(art)
+        (self.repo / "out/y").write_text("y")
+        changed = Artifact("t", art.builder,
+                           (str(self.repo / "out/x"), str(self.repo / "out/y")),
+                           art.sources, art.manifest_dir)
+        self.assertTrue(any("new output:" in error for error in self.check(changed)))
+
+    def test_registry_artifact_name_change_is_stale(self):
+        art = self.artifact()
+        self.write(art)
+        changed = Artifact("other", art.builder, art.outputs, art.sources, art.manifest_dir)
+        self.assertTrue(any("manifest: artifact" in error for error in self.check(changed)))
+
 
 if __name__ == "__main__":
     unittest.main()

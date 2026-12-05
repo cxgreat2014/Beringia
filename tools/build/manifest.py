@@ -200,6 +200,31 @@ def check_manifest(repo: Path, work: Path, build: Path, artifact: Artifact,
         errors.append(f"commit: built at {data.get('git', {}).get('commit')}, "
                       f"HEAD is {git['commit']}")
 
+    if data.get("artifact") != artifact.name:
+        errors.append(f"manifest: artifact is {data.get('artifact')}, "
+                      f"expected {artifact.name}")
+    try:
+        expected_builder = builder_argv(artifact, repo, work, build)
+    except ValueError as error:
+        errors.append(f"manifest: {error}")
+    else:
+        if data.get("builder") != expected_builder:
+            errors.append("builder changed: the registry's builder differs from the recorded one")
+    try:
+        current_outputs = {
+            path.resolve().relative_to(directory.resolve()).as_posix()
+            for registered in expand_outputs(artifact, repo, work, build)
+            for path in _output_files(registered)
+        }
+    except ValueError as error:
+        errors.append(f"manifest: {error}")
+        current_outputs = set()
+    recorded_outputs = {entry.get("path", "") for entry in data.get("outputs", [])}
+    for relative in sorted(current_outputs - recorded_outputs):
+        errors.append(f"new output: {relative}")
+    for relative in sorted(recorded_outputs - current_outputs):
+        errors.append(f"removed output: {relative}")
+
     current = source_set(repo, artifact)
     recorded = {entry["path"]: entry["sha256"] for entry in data.get("sources", [])}
     for source, digest in sorted(recorded.items()):

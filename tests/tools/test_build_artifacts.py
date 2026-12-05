@@ -74,11 +74,12 @@ class BuildArtifactsTest(unittest.TestCase):
         self.assertFalse((out / "manifest.json").exists())
 
     def test_success_writes_the_manifest(self):
-        reg = self.registry(["bash", "-c", "mkdir -p out; echo x > out/x"])
+        builder = ["bash", "-c", "mkdir -p out; echo x > out/x"]
+        reg = self.registry(builder)
         completed = self.run_entry("--names", "t", "--registry", str(reg))
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertTrue((self.repo / "out/manifest.json").is_file())
-        art = Artifact("t", ("true",), ("x",), ("src",), str(self.repo / "out"))
+        art = Artifact("t", tuple(builder), ("x",), ("src",), str(self.repo / "out"))
         self.assertEqual(check_manifest(self.repo, self.work, self.build, art), [])
 
     def test_missing_output_fails_and_writes_no_manifest(self):
