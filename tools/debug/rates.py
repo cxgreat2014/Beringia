@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Parse one P1 run's evidence directory into a rates dict.
+#
+#   python3 -I tools/debug/rates.py EVIDENCE_DIR [--json]
+#
+# Reads probe1.log (phase A), probe2.log (phase B), gpud.log and viewer.log when they are present and
+# reports the capture-probe rates, the guest present count, the viewer rate and the gpud display
+# budget. A missing file leaves its fields None and the command still exits 0. Standard library only.
+import argparse
+import json
+import pathlib
+import re
+
+# capture-probe: pid=... seconds=60 fps=120
+_HEADER_RE = re.compile(r"seconds=(\d+) fps=(\d+)")
+# capture-probe: t=1755000001s fps=13.4 frames=807 ... (one line per reporting interval)
+_SERIES_RE = re.compile(r"capture-probe: t=[\d.]+s fps=([\d.]+)")
+# capture-probe: startCapture timed out / shareable content failed: ...
+_START_ERROR_RE = re.compile(r"capture-probe: (shareable content .*|startCapture .*)")
+# Key order is the order capture-probe.m prints its SUMMARY line.
+_SUMMARY_KEYS = ("frames", "complete", "idle", "blank", "started", "stopped", "other",
+                 "seed_changes", "no_surface", "lock_failed", "avg_fps", "best_fps",
+                 "last_dirty", "stoppedWithError")
+_SUMMARY_FLOATS = {"avg_fps", "best_fps"}
+_SUMMARY_RE = re.compile(
+    r"capture-probe: SUMMARY frames=(\d+) complete=(\d+) idle=(\d+) blank=(\d+) "
+    r"started=(\d+) stopped=(\d+) other=(\d+) seed_changes=(\d+) "
+    r"no_surface=(\d+) lock_failed=(\d+) avg_fps=([\d.]+) best_fps=([\d.]+) "
+    r"last_dirty=(\d+) stoppedWithError=(\d+)")
+# [683467] ring 1 (display): 5523 sent, ...
+_GPUD_RING_RE = re.compile(r"ring 1 \(display\): (\d+) sent")
+# [683467] BUDGET display_process n=11 mean=1.275 ms ...
+_GPUD_BUDGET_RE = re.compile(r"BUDGET display_process n=\d+ mean=([\d.]+) ms")
+# beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; ...
+_VIEWER_RE = re.compile(r"(\d+) frames in ([\d.]+) s: ([\d.]+) fps")
+
+
+def parse_probe(text):
+    """Capture-probe log -> header seconds, SUMMARY, start error and the per-interval fps series."""
+    header = _HEADER_RE.search(text)
+    summary = None
+    m = _SUMMARY_RE.search(text)
+    if m:
+        summary = {}
+        for key, value in zip(_SUMMARY_KEYS, m.groups()):
+            summary[key] = float(value) if key in _SUMMARY_FLOATS else int(value)
+    error = _START_ERROR_RE.search(text)
+    return {
+        "seconds": int(header.group(1)) if header else None,
+        "summary": summary,
+        "start_error": error.group(1).strip() if error else None,
+        "fps_series": [float(v) for v in _SERIES_RE.findall(text)],
+    }
+
+
+def parse_gpud(text):
+    """gpud log -> the last display-ring sent count and the last display_process budget mean."""
+    presents = _GPUD_RING_RE.findall(text)
+    means = _GPUD_BUDGET_RE.findall(text)
+    return {
+        "display_presents": int(presents[-1]) if presents else None,
+        "display_process_ms": float(means[-1]) if means else None,
+    }
+
+
+def parse_viewer(text):
+    """Viewer log -> its final frames / seconds / fps line, or None when it never printed one."""
+    found = _VIEWER_RE.findall(text)
+    if not found:
+        return None
+    frames, seconds, fps = found[-1]
+    return {"frames": int(frames), "seconds": float(seconds), "fps": float(fps)}
+
+
+def _read(path):
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _elapsed(summary):
+    """Seconds the probe actually ran for, from its own frames and average rate."""
+    if summary["avg_fps"] <= 0:
+        return None
+    elapsed = summary["frames"] / summary["avg_fps"]
+    return elapsed if elapsed > 0 else None
+
+
+def _probe_rate(probe):
+    """Frames that made progress (frames - idle) per second, or None without a SUMMARY."""
+    if not probe or not probe["summary"]:
+        return None
+    summary = probe["summary"]
+    elapsed = _elapsed(summary)
+    if elapsed is None:
+        return None
+    return (summary["frames"] - summary["idle"]) / elapsed
+
+
+def _seed_rate(summary):
+    """Captured seed changes per second, or None without a SUMMARY."""
+    if not summary:
+        return None
+    elapsed = _elapsed(summary)
+    if elapsed is None:
+        return None
+    return summary["seed_changes"] / elapsed
+
+
+def rates(evidence_dir):
+    """Read an evidence directory into {probe_a, probe_b, gpud, viewer, derived}.
+
+    Missing probe1.log/probe2.log/viewer.log give None; gpud stays a dict with None fields so a
+    caller can read display_presents unconditionally.
+    """
+    evidence_dir = pathlib.Path(evidence_dir)
+
+    def probe(name):
+        text = _read(evidence_dir / name)
+        return parse_probe(text) if text is not None else None
+
+    probe_a = probe("probe1.log")
+    probe_b = probe("probe2.log")
+    gpud_text = _read(evidence_dir / "gpud.log")
+    viewer_text = _read(evidence_dir / "viewer.log")
+    # One seed-change rate for the run: the measured phase B, falling back to phase A when B did not
+    # produce a SUMMARY (a phase A timeout leaves only what B recorded).
+    seed_probe = probe_b if probe_b and probe_b["summary"] else probe_a
+    return {
+        "probe_a": probe_a,
+        "probe_b": probe_b,
+        "gpud": parse_gpud(gpud_text if gpud_text is not None else ""),
+        "viewer": parse_viewer(viewer_text) if viewer_text is not None else None,
+        "derived": {
+            "probe_a_rate": _probe_rate(probe_a),
+            "probe_b_rate": _probe_rate(probe_b),
+            "seed_changes_per_s": _seed_rate(seed_probe["summary"]) if seed_probe else None,
+        },
+    }
+
+
+def _probe_line(label, probe, rate):
+    if probe is None:
+        return "%s: missing" % label
+    if rate is None:
+        return "%s: %s" % (label, probe["start_error"] or "no SUMMARY")
+    s = probe["summary"]
+    return ("%s: %.1f/s frames=%d idle=%d avg_fps=%.1f seed_changes=%d seconds=%s"
+            % (label, rate, s["frames"], s["idle"], s["avg_fps"], s["seed_changes"],
+               "missing" if probe["seconds"] is None else probe["seconds"]))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Print the rates a P1 run's evidence records.")
+    parser.add_argument("evidence_dir", type=pathlib.Path, help="run evidence directory")
+    parser.add_argument("--json", action="store_true", help="print the whole dict as JSON")
+    args = parser.parse_args(argv)
+    r = rates(args.evidence_dir)
+    if args.json:
+        print(json.dumps(r, indent=2, sort_keys=True))
+        return 0
+    derived = r["derived"]
+    print(_probe_line("probe A", r["probe_a"], derived["probe_a_rate"]))
+    print(_probe_line("probe B", r["probe_b"], derived["probe_b_rate"]))
+    seed = derived["seed_changes_per_s"]
+    print("seed_changes: %s" % ("missing" if seed is None else "%.1f/s" % seed))
+    gpud = r["gpud"]
+    print("guest presents: %s" % ("missing" if gpud["display_presents"] is None
+                                  else gpud["display_presents"]))
+    print("gpud display_process: %s" % ("missing" if gpud["display_process_ms"] is None
+                                        else "%.3f ms" % gpud["display_process_ms"]))
+    viewer = r["viewer"]
+    print("viewer: %s" % ("missing" if viewer is None
+                          else "%.1f fps (%d frames in %.1f s)"
+                          % (viewer["fps"], viewer["frames"], viewer["seconds"])))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

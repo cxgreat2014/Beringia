@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+import pathlib, sys, tempfile, unittest
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+from tools.debug.rates import parse_probe, parse_gpud, parse_viewer, rates
+
+PROBE_B = """capture-probe: pid=2346 user=501 exe=/usr/local/libexec/beringia/capture-probe seconds=60 fps=120
+capture-probe: TCC preflight=1 request=-1
+capture-probe: selected id=39 owner='redwindow' title='' 640x400
+capture-probe: capture started, running 60 s
+capture-probe: frame 1 status=complete ios=58 seed=1 640x400 bpr=2560 rows=b4d58dcc94e7f85e dirty=1 lock=0
+capture-probe: t=1755000001s fps=13.4 frames=807 complete=807 idle=0 blank=0 started=0 stopped=0 other=0 seed_changes=404
+capture-probe: SUMMARY frames=807 complete=807 idle=0 blank=0 started=0 stopped=0 other=0 seed_changes=404 no_surface=0 lock_failed=0 avg_fps=13.4 best_fps=18.2 last_dirty=2 stoppedWithError=0
+"""
+
+PROBE_TIMEOUT = """capture-probe: pid=485 user=501 exe=/usr/local/libexec/beringia/capture-probe seconds=60 fps=120
+capture-probe: TCC preflight=1 request=-1
+capture-probe: selected id=30 owner='redwindow' title='' 640x400
+capture-probe: startCapture timed out
+"""
+
+GPUD = """[683467] ring 1 (display): 5523 sent, 5523 answers, 5523 shown, 0 unknown, 0 dropped, 0 bad
+[683467] BUDGET display_process n=11 mean=1.275 ms p50<=0.750 ms p95<=6.944 ms p99<=6.944 ms max=6.820 ms
+"""
+
+VIEWER = "beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; per look 0.09 ms (0.4% of the tiles changed)\n"
+
+class RatesTest(unittest.TestCase):
+    def test_probe_summary_and_derived_rate(self):
+        p = parse_probe(PROBE_B)
+        self.assertEqual(p["seconds"], 60)
+        self.assertEqual(p["summary"]["frames"], 807)
+        self.assertEqual(p["summary"]["seed_changes"], 404)
+        self.assertAlmostEqual(p["summary"]["avg_fps"], 13.4)
+        self.assertEqual(p["fps_series"], [13.4])
+        self.assertIsNone(p["start_error"])
+
+    def test_probe_timeout_is_an_error_not_a_summary(self):
+        p = parse_probe(PROBE_TIMEOUT)
+        self.assertIsNone(p["summary"])
+        self.assertEqual(p["start_error"], "startCapture timed out")
+
+    def test_gpud_and_viewer(self):
+        g = parse_gpud(GPUD)
+        self.assertEqual(g["display_presents"], 5523)
+        self.assertAlmostEqual(g["display_process_ms"], 1.275)
+        v = parse_viewer(VIEWER)
+        self.assertEqual(v["frames"], 6492)
+        self.assertAlmostEqual(v["seconds"], 1009.2)
+        self.assertAlmostEqual(v["fps"], 6.4)
+
+    def test_rates_degrades_when_files_are_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "probe2.log").write_text(PROBE_B)
+            r = rates(p)
+            self.assertEqual(r["probe_b"]["summary"]["frames"], 807)
+            self.assertIsNone(r["probe_a"])
+            self.assertIsNone(r["gpud"]["display_presents"])
+            self.assertIsNone(r["viewer"])
+            self.assertAlmostEqual(r["derived"]["probe_b_rate"], 13.4, places=1)
+
+if __name__ == "__main__":
+    unittest.main()
