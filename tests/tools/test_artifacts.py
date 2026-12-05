@@ -8,6 +8,17 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from tools.build.artifacts import ARTIFACTS, GATES, order
+from tools.build.e2e_provenance import artifact_for
+
+
+CROSS_INPUTS = {
+    "remote-client": ("gpu/dxg/src", "tools/macos", "xnu/include",
+                      "kexts/BeringiaFramebuffer"),
+    "macos": ("gpu/remote", "xnu/include", "kexts/BeringiaFramebuffer"),
+    "winview": ("gpu/remote",),
+    "gpud": ("xnu/include", "host/include", "tests/gpu/kmod",
+             "gpu/cpu-metal/src/m2v-bridge/include"),
+}
 
 
 class ArtifactsTest(unittest.TestCase):
@@ -21,6 +32,15 @@ class ArtifactsTest(unittest.TestCase):
     def test_unknown_gate(self):
         with self.assertRaises(ValueError):
             order(["nope"])
+
+    def test_compiled_inputs_are_sources(self):
+        for name, roots in CROSS_INPUTS.items():
+            for root in roots:
+                self.assertIn(root, ARTIFACTS[name].sources,
+                              f"{name} misses the compiled input {root}")
+
+    def test_e2e_winview_sources_include_the_relays(self):
+        self.assertIn("gpu/remote", artifact_for(pathlib.Path("/tmp/e2e")).sources)
 
 
 if __name__ == "__main__":
