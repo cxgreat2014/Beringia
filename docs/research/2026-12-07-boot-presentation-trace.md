@@ -41,4 +41,11 @@
 
 - FRAME 轨迹是 1 Hz；换面时刻的精度约 ±1 s。若后续 A/B 需要更细，再把 per-frame trace 加进 `display_publish()`。
 - 显示配置事件的引用来自同配置的 decoded 日志（`20261206-023527`）；`20261206-052329` 的 `trace.txt` 只有内核行，没有 userspace 的 MirrorDisplays 行（console 抓取差异），但两者的 guest 启动链一致，且 052329 自身的 `BridgingDisplayPipe` 行与 gpud FRAME 时间线吻合。
-- 下一步（Task 4）：`P1_DISPLAY=stable`（固定显示偏好 + 禁用 `MirrorDisplays`）A/B，用 `boot_ui_check` 判定“抑制这次换面后启动 UI 是否保持呈现到桌面”。
+## A/B：禁用登录时的显示配置（2026-12-07）
+
+- 变体 `P1_DISPLAY=stable`：`tools/disk/display-stable.py` 在 launchd override（`disabled.plist`、`disabled.501.plist`）里禁用 `com.apple.preference.displays.MirrorDisplays` 与 `com.apple.displaypolicyd`；run-p1.sh 的 patch 链调用，summary 记 `display=stable`。
+- run `20261206-055002`，capture `C:\Users\solar\xnu-work\boot-visual\20261206-055002`（327 viewer + 304 fb 帧）。
+- **`boot_ui_check`：FAIL**——boot T+0、blank 自 T+15、desktop T+86；**blank 段 71.0 s**（baseline 80.0 s，形状相同）。
+- 同轮 FRAME 轨迹：`surfaces: sid 2 n=1, sid 3 n=88, sid 5 n=96, sid 52 n=1`；**`sid 2` 仍只在 guest 14.5 s 出现一次**，`2→3 @16.3 s`、`3→5 @18.4 s`，此后 3/5 双缓冲——与 baseline（14.75/16.5/18.7 s）几乎完全一致。
+- 桌面未破坏：桌面帧仍 1280x800、content 0.245，与 baseline 相同。
+- **结论：换面不是 `MirrorDisplays`/`displaypolicyd` 触发的。** 它在 WindowServer/CoreDisplay 的显示设置内部（guest ~14–16.5 s 的首次显示面建立/模式设置），禁掉这两个 job 不改变它。下一目标见 `docs/research/2026-12-07-boot-presentation-decision.md`。
