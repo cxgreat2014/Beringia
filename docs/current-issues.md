@@ -708,9 +708,11 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   否则拒绝并计数。
 - **模式与输入**：`Alt+F11` 隐藏/显示窗口（捕获、Present、ACK 继续，全屏不受影响）；`Alt+drag` 移动窗口；
   裸 F11 转发给聚焦的 guest 窗口；不按 Alt 时整个客户区都是 guest 输入。
-- **TCC**：产品路径是系统屏幕录制提示（用户 Aqua 会话里的 LaunchAgent，授权一次并跨重启保留）；
-  测试镜像才用 `tools/disk/tcc-grant.py` 按路径预置（LaunchDaemon 不会弹提示）。未授权时 agent 明确
-  退出，不产生半流。
+- **TCC**：产品路径是用户 Aqua 会话里的 LaunchAgent 加 `--request`：首次启动触发系统屏幕录制提示，
+  之后 `preflight=1` 依赖已保存的授权（跨重启保留）；安装 `--all` 时不传 `--fps`，否则聚焦窗口会被
+  压到 60。测试镜像才用 `tools/disk/tcc-grant.py` 按路径预置；`probe-daemon.py --agent` 装的是
+  LoginWindow/Aqua LaunchAgent（不是 LaunchDaemon），登录窗口会话不会弹提示。未授权时 agent 在
+  preflight 以 3 退出，不产生半流。
 - **回退**：不启动 `beringia-presenter` 就不显示窗口，全屏不受影响；不启动 agent 或 relay 就没有
   capture surface；旧 host 拒绝新 capture/open flag 或 v2 消息时 agent 退出，不产生半流，全屏保持。
 - **不在 V1**：C2 的 `SLContentStream`、C3 的 WindowServer 内 `WSCaptureStream`、每窗口 144、

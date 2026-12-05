@@ -2,32 +2,39 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Check the Route C V1 acceptance note and READMEs against the repository.
 
-    python -I tests/gpu/route-c-docs-check.py [--repo PATH] [--build-dir DIR] [--skip-probes]
+    python -I tests/gpu/route-c-docs-check.py [--repo PATH]
+        [--work-dir DIR] [--out-dir DIR] [--skip-probes]
 
 What it checks
 --------------
 * Every document it names exists and is readable: the acceptance note,
-  ``tools/winview/README.md`` and ``tools/disk/README.md``.
+  ``tools/winview/README.md``, ``tools/disk/README.md`` and
+  ``docs/current-issues.md``.
 * Every repository-relative path named by those documents (in fenced command
   blocks and in backticked spans) exists. Absolute guest paths
   (``/usr/local/libexec``...), output paths (``$BERINGIA_WORK``...), URLs and
   placeholders are not repository paths and are skipped; a short, explicit
-  allowlist covers paths quoted from another tree (provenance only).
+  allowlist covers paths quoted from another tree (provenance only). A
+  backticked path whose first segment is one edit away from a repository root
+  (``toolz/...`` for ``tools/...``) is a failure; an unknown first segment is
+  warned about rather than silently ignored.
 * The acceptance note still marks every real gate P1, P2, P3 and Soak as
-  PENDING. A gate row that says PASS/COMPLETE/DONE, or a missing gate, is a
-  failure.
+  PENDING, and every per-task "Real gate" cell is PENDING too. A gate row or
+  cell that says PASS/COMPLETE/DONE, or a missing gate/task row, is a failure.
 * The tools that can answer without a guest run their help/list modes:
   ``tests/gpu/route-c-e2e.py --help``, ``--list`` and ``--real``, and the two
   Windows-side Python test runners with ``--help``. ``--real`` must still say
   STATUS: PENDING. Nothing here boots macOS, calls runq, starts a VM or runs a
   stage suite.
-* With ``--build-dir DIR`` (the directory the C3 runner built into), the
-  expected built artifacts must exist. Without it, that check is skipped.
+* With ``--work-dir DIR`` (the ``$BERINGIA_WORK`` root), the ``gpu/remote``
+  test binaries must exist; with ``--out-dir DIR`` (a C3 runner ``--out``),
+  the ``winview`` binaries must exist. Either or both may be given; without
+  them that check is skipped.
 
 Exit status is 0 only when every check passes; a missing document, a missing
-path, a gate wrongly marked PASS or a failing probe exits 1. Run it from WSL
-(the repository's own shell) or from Windows; probes use this interpreter and
-do not depend on the working directory.
+path, a misspelled repository root, a gate wrongly marked PASS or a failing
+probe exits 1. Run it from WSL (the repository's own shell) or from Windows;
+probes use this interpreter and do not depend on the working directory.
 """
 
 import argparse
@@ -45,19 +52,38 @@ DOCS = (
     "docs/research/2026-12-05-route-c-v1-acceptance.md",
     "tools/winview/README.md",
     "tools/disk/README.md",
+    "docs/current-issues.md",
 )
 
 GATES = ("P1", "P2", "P3", "Soak")
+TASK_IDS = ("A1", "A2", "A3", "A4", "B1", "B2", "B3", "C0", "C1", "C2", "C3", "C4")
+TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "host", "kexts", "xnu", "docs")
 
 # Paths quoted from another tree; the reason is printed. Keep this list short.
 EXTERNAL_PATHS = {
     "tools/hosted/gui-user.py": "xnulinux's tree, quoted as provenance (not this repository)",
 }
 
-# The artifacts the C3 runner builds. Only checked when --build-dir is given.
-BUILT_ARTIFACTS = (
+# First segments that are deliberately not repository roots in these documents:
+# guest/host absolute paths, WSL/Windows namespaces, run/build/output trees, and
+# relative prose paths. A path starting with one is not checked.
+NONREPO_PREFIXES = {
+    "home", "mnt", "usr", "var", "private", "system", "library", "applications",
+    "volumes", "dev", "proc", "sys", "tmp", "etc", "opt", "bin", "sbin", "root",
+    "wsl", "wslg", "sessions", "session", "basenamedobjects",
+    "runs", "build", "out", "src", "deps", "vendor", "node_modules", "config",
+    "perf", "apps", "gui", "e2e", "research", "run", "chrome", "dock.app",
+    "microsoft", "safari", "version", "versions", "build144-b4", "build144-family",
+    "user", "powerd.bundle",
+}
+
+# The artifacts each build root receives. The gpu/remote build writes under
+# $BERINGIA_WORK; the C3 runner writes winview binaries under its --out.
+WORK_ARTIFACTS = (
     "gpu/remote/capture-ring-test",
     "gpu/remote/capture-surface-test",
+)
+OUT_ARTIFACTS = (
     "winview/vail-relay2",
     "winview/vail-map2.exe",
     "winview/beringia-presenter.exe",
@@ -65,11 +91,10 @@ BUILT_ARTIFACTS = (
 
 FENCE = "```"
 INLINE_RE = re.compile(r"`([^`\n]+)`")
-# A repository-relative path: a known top-level directory and at least one
-# more segment. The lookbehind keeps absolute paths and embedded fragments out.
-PATH_RE = re.compile(
-    r"(?<![\w./$-])((?:gpu|tools|tests|scripts|host|kexts|xnu|docs)/"
-    r"[A-Za-z0-9_./+-]*[A-Za-z0-9_+-])")
+# A path-like token: a first segment and at least one more. Braces, wildcards and
+# placeholders are kept in the token so the whole pattern can be skipped.
+PATH_CANDIDATE_RE = re.compile(
+    r"(?<![\w./$-])([A-Za-z][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.{}<>*?+,-]+)+)")
 PATH_TRIM = ".,;:)]}\"'"
 PATH_SKIP = set("{}$<>*?[]|\\")
 
@@ -101,6 +126,9 @@ class Checker(object):
     def pass_(self, text):
         print("PASS " + text, flush=True)
 
+    def warn(self, text):
+        print("WARN " + text, flush=True)
+
     def fail(self, text):
         print("FAIL " + text, flush=True)
         self.failures.append(text)
@@ -108,6 +136,22 @@ class Checker(object):
 
 def canon_gate(name):
     return "Soak" if name.lower() == "soak" else name.upper()
+
+
+def edit_distance_at_most_one(left, right):
+    """0 when equal, 1 for one insertion/deletion/substitution, 2 otherwise."""
+    if left == right:
+        return 0
+    if abs(len(left) - len(right)) > 1:
+        return 2
+    if len(left) == len(right):
+        return 1 if sum(a != b for a, b in zip(left, right)) == 1 else 2
+    if len(left) > len(right):
+        left, right = right, left
+    index = 0
+    while index < len(left) and left[index] == right[index]:
+        index += 1
+    return 1 if left[index:] == right[index + 1:] else 2
 
 
 def iter_units(text):
@@ -124,15 +168,33 @@ def iter_units(text):
                 yield "span", match.group(1)
 
 
-def paths_in(unit):
-    """Repository-relative path tokens in one command line or code span."""
-    for match in PATH_RE.finditer(unit):
+def classify_paths(unit):
+    """Yield (token, kind, suggestion) for path-like tokens in one unit.
+
+    kind is "repo" (a known repository root), "near" (one edit from a root)
+    or "unknown" (not a root and not a known non-repository namespace).
+    """
+    for match in PATH_CANDIDATE_RE.finditer(unit):
         token = match.group(1).rstrip(PATH_TRIM)
         if not token or any(char in token for char in PATH_SKIP):
             continue
         token = token.rstrip("/")
-        if token:
-            yield token
+        if not token:
+            continue
+        first = token.split("/")[0].lower()
+        if len(first) < 2:
+            continue
+        if first in TOP_LEVEL:
+            yield token, "repo", None
+        elif first in NONREPO_PREFIXES:
+            continue
+        else:
+            suggestions = [root for root in TOP_LEVEL
+                           if edit_distance_at_most_one(first, root) == 1]
+            if suggestions:
+                yield token, "near", sorted(suggestions)[0]
+            else:
+                yield token, "unknown", None
 
 
 def check_documents(checker):
@@ -156,32 +218,77 @@ def check_paths(checker, texts):
     for rel, text in texts.items():
         commands = 0
         spans = 0
-        seen = set()
+        repo_tokens = set()
+        near_misses = set()
+        unknown = set()
         for kind, unit in iter_units(text):
             if kind == "command":
                 if unit.strip():
                     commands += 1
             else:
                 spans += 1
-            for token in paths_in(unit):
-                seen.add(token)
+            for token, token_kind, suggestion in classify_paths(unit):
+                if token_kind == "repo":
+                    repo_tokens.add(token)
+                elif token_kind == "near":
+                    near_misses.add((token, suggestion))
+                else:
+                    unknown.add(token)
         missing = []
         allowlisted = []
-        for token in sorted(seen):
+        for token in sorted(repo_tokens):
             if token in EXTERNAL_PATHS:
                 allowlisted.append(token)
             elif not (checker.repo / token).exists():
                 missing.append(token)
+        for token, suggestion in sorted(near_misses):
+            checker.fail("path %s (named in %s) has an unknown top-level prefix; "
+                         "did you mean %s/?" % (token, rel, suggestion))
+        for token in sorted(unknown):
+            checker.warn("path %s (named in %s) has an unrecognized top-level "
+                         "prefix; not checked" % (token, rel))
         if missing:
             for token in missing:
                 checker.fail("path %s (named in %s) does not exist"
                              % (token, rel))
         else:
             checker.pass_("paths %s (%d commands, %d spans, %d unique paths)"
-                          % (rel, commands, spans, len(seen)))
+                          % (rel, commands, spans, len(repo_tokens)))
         for token in allowlisted:
             checker.pass_("external %s (allowlisted: %s)"
                           % (token, EXTERNAL_PATHS[token]))
+
+
+def split_table_row(line):
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def is_separator(cells):
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", ""))
+                               for cell in cells)
+
+
+def iter_tables(text):
+    """Yield (header_cells, data_rows) for each markdown table."""
+    lines = text.splitlines()
+    index = 0
+    while index + 1 < len(lines):
+        if lines[index].lstrip().startswith("|") and lines[index + 1].lstrip().startswith("|"):
+            header = split_table_row(lines[index])
+            if is_separator(split_table_row(lines[index + 1])):
+                rows = []
+                index += 2
+                while index < len(lines) and lines[index].lstrip().startswith("|"):
+                    rows.append(split_table_row(lines[index]))
+                    index += 1
+                yield header, rows
+                continue
+        index += 1
+
+
+def status_word(cell):
+    text = cell.strip().strip("*_` ").upper()
+    return text.split()[0] if text else ""
 
 
 def check_gates(checker, texts):
@@ -189,15 +296,15 @@ def check_gates(checker, texts):
     text = texts.get(rel)
     if text is None:
         return
+
+    # The P1/P2/P3/Soak status table.
     statuses = {}
     for line in text.splitlines():
         match = GATE_ROW_RE.match(line)
         if not match:
             continue
         gate = canon_gate(match.group(1))
-        status = match.group(2).strip().strip("*_` ").upper()
-        statuses.setdefault(gate, []).append(status)
-
+        statuses.setdefault(gate, []).append(status_word(match.group(2)))
     for gate in GATES:
         rows = statuses.get(gate)
         if not rows:
@@ -210,6 +317,30 @@ def check_gates(checker, texts):
         else:
             checker.pass_("gate %s PENDING (%d row%s)"
                           % (gate, len(rows), "" if len(rows) == 1 else "s"))
+
+    # The per-task table's "Real gate" column.
+    task_status = {}
+    for header, rows in iter_tables(text):
+        lowered = [cell.lower().strip("*_` ") for cell in header]
+        if "real gate" not in lowered:
+            continue
+        column = lowered.index("real gate")
+        for row in rows:
+            task = row[0].strip("*_` ").upper() if row else ""
+            if not re.fullmatch(r"[ABC]\d+", task):
+                continue
+            if column >= len(row):
+                checker.fail("task %s has no Real gate cell in %s" % (task, rel))
+                continue
+            task_status[task] = status_word(row[column])
+    for task in TASK_IDS:
+        if task not in task_status:
+            checker.fail("task %s has no Real gate row in %s" % (task, rel))
+        elif task_status[task] != "PENDING":
+            checker.fail("task %s is marked Real gate %s in %s; every task's real "
+                         "gate must stay PENDING" % (task, task_status[task], rel))
+        else:
+            checker.pass_("task %s Real gate PENDING" % task)
 
     # A sentence such as "P1 PASSED" outside the table is also a wrong claim.
     for number, line in enumerate(text.splitlines(), 1):
@@ -249,27 +380,36 @@ def run_probe(checker, label, arguments, expected, timeout=180):
                   % (label, ", %d expected strings" % len(expected) if expected else ""))
 
 
-def check_build_dir(checker, build_dir):
-    if build_dir is None:
-        print("SKIP built artifacts (no --build-dir; nothing was built for this check)",
-              flush=True)
+def check_artifacts(checker, root, artifacts, label):
+    if root is None:
         return
-    if not build_dir.is_dir():
-        checker.fail("build dir %s is not a directory" % build_dir)
+    if not root.is_dir():
+        checker.fail("%s %s is not a directory" % (label, root))
         return
-    missing = [rel for rel in BUILT_ARTIFACTS if not (build_dir / rel).exists()]
+    missing = [rel for rel in artifacts if not (root / rel).exists()]
     if missing:
-        checker.fail("build dir %s lacks %s" % (build_dir, ", ".join(missing)))
+        checker.fail("%s %s lacks %s" % (label, root, ", ".join(missing)))
     else:
-        checker.pass_("built artifacts (%d under %s)" % (len(BUILT_ARTIFACTS), build_dir))
+        checker.pass_("%s (%d under %s)" % (label, len(artifacts), root))
+
+
+def check_build_roots(checker, work_dir, out_dir):
+    if work_dir is None and out_dir is None:
+        print("SKIP built artifacts (no --work-dir or --out-dir; nothing was "
+              "built for this check)", flush=True)
+        return
+    check_artifacts(checker, work_dir, WORK_ARTIFACTS, "work artifacts")
+    check_artifacts(checker, out_dir, OUT_ARTIFACTS, "out artifacts")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Check the Route C V1 acceptance note and READMEs.")
     parser.add_argument("--repo", help="repository root to check (default: derived from this file)")
-    parser.add_argument("--build-dir", metavar="DIR",
-                        help="the C3 runner's build directory; its artifacts must exist")
+    parser.add_argument("--work-dir", metavar="DIR",
+                        help="the $BERINGIA_WORK root; its gpu/remote test binaries must exist")
+    parser.add_argument("--out-dir", metavar="DIR",
+                        help="a C3 runner --out directory; its winview binaries must exist")
     parser.add_argument("--skip-probes", action="store_true",
                         help="do not run the tools' help/list modes")
     args = parser.parse_args(argv)
@@ -287,8 +427,9 @@ def main(argv=None):
         for label, arguments, expected in PROBES:
             run_probe(checker, label, arguments, expected)
 
-    check_build_dir(checker,
-                    pathlib.Path(args.build_dir).resolve() if args.build_dir else None)
+    check_build_roots(checker,
+                      pathlib.Path(args.work_dir).resolve() if args.work_dir else None,
+                      pathlib.Path(args.out_dir).resolve() if args.out_dir else None)
 
     failures = len(checker.failures)
     print("route-c-docs-check: %s (%d failure%s)"

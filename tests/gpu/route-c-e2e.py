@@ -364,16 +364,25 @@ Build the Windows-side binaries through WSL:
       "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
 One image patch installs two redwindow instances (two windows) and the agent, then grants TCC:
   scripts/run/experiment.sh --note "P3 two windows" --keep-running \\
-    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 The two redwindows open at the same centre; both are on-screen layer-0 windows (--level 0), so
---all yields surfaces 1 and 2. Move one aside if distinct geometry is wanted.
+--all yields surfaces 1 and 2. Move one aside if distinct geometry is wanted. --all captures
+every on-screen layer-0 window, so surfaces=2 holds only when the two redwindows are the only
+layer-0 windows: close or minimize other applications' windows, or read the actual count from
+beringia-capture --list and select exactly two with --window-id. With --fps omitted, --all gives
+the focused application's window 120 fps and the rest 60.
+Ordering: both redwindows and beringia-capture are RunAtLoad LaunchAgents and the agent has no
+--delay, so --all can enumerate before the windows exist and exit 4. redwindow must be installed
+with --level 0 (the selector drops layer != 0). Exit 4 is ordering, not SCK/TCC; rerun (or
+confirm both windows with the agent's --list) and add a delay if it persists; do not score P3 on
+an exit-4 run.
 In the user distribution, with the guest's viewer-link v2 socket:
   <vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \\
       --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
 On Windows, beside the existing full-screen process:
   beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
 Required observations:
-  * CAPTURE surfaces=2; each window >=55 frames/s.
+  * CAPTURE surfaces=2 (the two redwindows only); each window >=55 frames/s.
   * unknown=0; dropped=0 (bounded drops of NEW frames are allowed only if the log proves no OLD frame
     was overwritten; an unacknowledged slot is never reused).
   * Full-screen T5/T6 counters unchanged and the full-screen rate still ~143.5/s while both windows run.

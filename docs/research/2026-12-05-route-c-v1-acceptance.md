@@ -10,8 +10,9 @@ binary or pseudocode is included. A local PASS is evidence for the local suite o
 evidence for P1, P2, P3 or the soak. The real gates need the run-queue machine and the user's
 authorization, and they must be run there before V1 is called accepted.
 
-Branch `work-144hz`; C3's work completed at `c6b9efb`, the base for C4. The C4 commit adds
-this note, `tests/gpu/route-c-docs-check.py` and the README/current-issues updates.
+Branch `work-144hz`; C3's work completed at `c6b9efb`, the base for C4. C4's documentation
+commit is `0df1e0d`; it adds this note, `tests/gpu/route-c-docs-check.py` and the
+README/current-issues updates. The review pass that follows updates the same files.
 
 ## 1. What V1 delivers
 
@@ -53,7 +54,7 @@ deliberately PENDING everywhere; see section 4.
 | C0 | guest window origin across every layer | `32a714c` | four suites plus `tests/gpu/build-agent-check.sh` PASS with `BGR_CAPTURE_VERSION 2` | PENDING |
 | C2 | window lifecycle and input bridge | `f2f54b8`, `a4d23fd`, `7a14b57`, `2ce547a` | presenter lifecycle/input/eviction phases and the relay input phase PASS; Alt+F11 and bare-F11 repeat sequences covered | PENDING |
 | C3 | end-to-end runner and real-run checklists | `9a36f09`, `e7ad559`, `c6b9efb` | `tests/gpu/route-c-e2e.py`: 5/5 local stages PASS; missing-binary failure path, `--list`, `--real`, `--soak` refusal PASS | PENDING |
-| C4 | acceptance note, docs check, install/fallback docs | this commit (base `c6b9efb`) | `tests/gpu/route-c-docs-check.py` PASS; C3 runner re-run 5/5 (section 3) | PENDING |
+| C4 | acceptance note, docs check, install/fallback docs | `0df1e0d` (base `c6b9efb`) | `tests/gpu/route-c-docs-check.py` PASS (also with `--work-dir`/`--out-dir`); C3 runner re-run 5/5 (section 3) | PENDING |
 
 The task reports under `.superpowers/sdd/2026-12-05-route-c-v1/` hold the full per-task
 evidence (RED/GREEN output, review rounds and deferred minors). The deferred minors are not
@@ -84,7 +85,8 @@ The runner builds `gpu/remote/scripts/build.sh`, `tests/gpu/build-agent-check.sh
 
 C3's recorded result was 5/5 at `9a36f09`; the C3 hardening at `e7ad559` and `c6b9efb` changed
 the checklists and the runner only. C4 re-ran the same five stages at the C4 commit with 5/5
-PASS (logs outside git, under `$BERINGIA_WORK/build/route-c/e2e-c4/`). The runner always reports
+PASS (logs outside git, under `$BERINGIA_WORK/build/route-c/e2e-c4/`, and again under
+`$BERINGIA_WORK/build/route-c/e2e-c4b/` after the review fixes). The runner always reports
 P1/P2/P3/soak as PENDING in its summary, whatever the local stages say.
 
 The stage runners can also be invoked one at a time; the plan's per-stage commands are:
@@ -102,13 +104,25 @@ python -I tools/winview/vail2_present_test.py --out "$BERINGIA_WORK/build/route-
 python -I tests/gpu/route-c-docs-check.py
 ```
 
-It parses the fenced commands and backticked paths of this note, `tools/winview/README.md` and
-`tools/disk/README.md`, requires every repository-relative path to exist, requires the gate
-table below to keep P1, P2, P3 and Soak PENDING, and runs `tests/gpu/route-c-e2e.py --help`,
-`--list` and `--real` plus the two Windows-side test runners with `--help`. It never boots,
-never calls runq and never runs a stage. A missing path, a gate wrongly marked PASS or a
-failing probe exits nonzero. `--build-dir DIR` additionally requires the C3 runner's artifacts;
-without it that check is skipped.
+It parses the fenced commands and backticked paths of this note, `tools/winview/README.md`,
+`tools/disk/README.md` and `docs/current-issues.md`, requires every repository-relative path
+to exist (a first segment one edit away from a repository root, such as `toolz` for `tools`, is
+a failure; an unrecognized prefix is warned), requires both the P1/P2/P3/Soak table and every
+per-task "Real gate" cell to stay PENDING, and runs `tests/gpu/route-c-e2e.py --help`, `--list`
+and `--real` plus the two Windows-side test runners with `--help`. It never boots, never calls
+runq and never runs a stage. A missing path, a gate wrongly marked PASS or a failing probe
+exits nonzero.
+
+The C3 runner writes two separate roots: `gpu/remote/scripts/build.sh` puts the `gpu/remote`
+test binaries under `$BERINGIA_WORK`, while `tests/gpu/route-c-e2e.py` puts the `winview`
+binaries under its `--out`. The checker takes both explicitly:
+
+```
+python -I tests/gpu/route-c-docs-check.py --work-dir "$BERINGIA_WORK" \
+  --out-dir "$BERINGIA_WORK/build/route-c/e2e-c4"
+```
+
+Either option may be omitted; without both, the artifact check is skipped.
 
 ## 4. Real-run gates - ALL PENDING
 
@@ -119,7 +133,7 @@ before building or running P2/P3.
 |---|---|---|
 | P1 | PENDING | capture-probe: TCC preflight=1, one `redwindow` selected at layer 0, 60 s at >=55 frames/s, IOSurface checksum matches, resize/minimize/close handled |
 | P2 | PENDING | agent + gpud: `CAPTURE surfaces=1 dropped=0`, >=55 frames/s for 60 s, full-screen T5/T6 unchanged, path grant survives a tccd restart |
-| P3 | PENDING | two windows: `CAPTURE surfaces=2`, each >=55 frames/s, `unknown=0`, `dropped=0`, full-screen still about 143.5/s, ACKs one-to-one, presenter RSS flat |
+| P3 | PENDING | two windows (the two `redwindow`s the only layer-0 windows): `CAPTURE surfaces=2`, each >=55 frames/s, `unknown=0`, `dropped=0`, full-screen still about 143.5/s, ACKs one-to-one, presenter RSS flat |
 | Soak | PENDING | the P3 setup for 1800 s: no crash/restart, RSS and slots bounded and flat, both window rates and the full-screen rate hold |
 
 ### Preconditions for every gate
@@ -222,11 +236,15 @@ One image patch installs two `redwindow` instances (two windows) and the agent, 
 
 ```
 scripts/run/experiment.sh --note "P3 two windows" --keep-running \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 ```
 
 The two `redwindow`s open at the same centre; both are on-screen layer-0 windows (`--level 0`),
-so `--all` yields surfaces 1 and 2. Move one aside if distinct geometry is wanted.
+so `--all` yields surfaces 1 and 2. Move one aside if distinct geometry is wanted. `--all`
+captures every on-screen layer-0 window, so `surfaces=2` holds only when the two `redwindow`s
+are the only layer-0 windows: close or minimize other applications' windows for the gate, or
+read the actual count from `beringia-capture --list` and select exactly two with `--window-id`.
+With `--fps` omitted, `--all` gives the focused application's window 120 fps and the rest 60.
 
 **Ordering.** Both `redwindow` instances and `beringia-capture` are `RunAtLoad` LaunchAgents and
 `beringia-capture --all` has no `--delay`, so it can enumerate before the two windows exist and
@@ -282,7 +300,7 @@ rate hold; `unknown=0` throughout. Record run id, commit, commands and observati
 | Full-screen | Surface 0 is reserved for the display ring. The B7 state machine and the existing full-screen presenter are untouched; window surfaces are separate (1..16) and topmost beside it. |
 | Close and eviction | `WM_CLOSE` hides the Windows window and stops presenting/ACKing that surface. V1 cannot stop the guest's SCK stream or close the guest window; the relay's 500 ms stall policy releases the unACKed slots and the guest keeps capturing. At 16 surfaces a hidden/minimized window is evicted first, otherwise the surface is rejected and counted. |
 | Modes and input | `Alt+F11` toggles window visibility (capture, Present and ACKs continue; full-screen unaffected). Bare F11 is forwarded to the focused guest window. `Alt+drag` moves a window; without Alt the whole client area is guest input. Keyboard goes only to the focused surface. |
-| TCC | The product path uses the system Screen Recording prompt once, from the user's Aqua session; the grant survives reboots. Test images use the path-based grant (`tools/disk/tcc-grant.py`) because a LaunchDaemon gets no prompt. If capture is not authorized, the agent exits explicitly before starting a stream; no half-stream is produced. |
+| TCC | The product path installs an Aqua LaunchAgent with `--request`: the first launch calls `CGRequestScreenCaptureAccess` and macOS shows the Screen Recording prompt; later launches find `preflight=1` and rely on the saved grant, which survives reboots. Test images use `probe-daemon.py --agent` (a LoginWindow/Aqua LaunchAgent, not a LaunchDaemon) plus the path-based grant (`tools/disk/tcc-grant.py`), because the login-window session cannot show a user prompt. If capture is not authorized, the agent exits 3 before starting a stream; no half-stream is produced. |
 | Not in V1 | C2's `SLContentStream`, C3's in-WindowServer `WSCaptureStream`, per-window 144, multi-display/DPI, menu-bar/Dock windowing, code signing, notarization and an installer (P6). |
 | Bounds | At most 16 window surfaces (VAIL v2 table), two slots per surface. The window pool, the link2 pool (256 MiB) and the VAIL section (256 MiB) are bounded; over-cap publishes/rejections are counted, never silently retried into an unbounded queue. |
 
@@ -290,27 +308,34 @@ rate hold; `unknown=0` throughout. Record run id, commit, commands and observati
 
 ### 6.1 Guest capture agent
 
-Product install (recommended): a LaunchAgent in the user's Aqua session, so ScreenCaptureKit's
-system prompt is attributed to the user and can be approved once:
+Product install (recommended): an Aqua LaunchAgent with `--request`. The first launch calls
+`CGRequestScreenCaptureAccess`, so macOS shows the Screen Recording prompt for the user; after
+approval, later launches find `preflight=1` and rely on the saved grant (it survives reboots).
+Omit `--fps` so `--all` keeps the V1 rates (focused application 120 fps, the rest 60); passing
+`--fps 60` would cap the focused window at 60:
 
 ```
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
-  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --fps 60 "$MNT"
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --request "$MNT"
 ```
 
-Test-image install (no prompt): a LaunchDaemon plus the path-based grant. This is for test
-images only and must not be presented as the product flow:
+Test-image install (no prompt): `probe-daemon.py --agent` installs a LoginWindow/Aqua
+LaunchAgent, not a LaunchDaemon, plus the path-based grant. The login-window session cannot
+show a user prompt, so the run's image is granted by path. This is for test images only and
+must not be presented as the product flow:
 
 ```
 python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \
-  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --fps 60 "$MNT"
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all "$MNT"
 python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
   /usr/local/libexec/beringia/beringia-capture "$MNT"
 ```
 
 The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least one frame
-reached the ring. `--synthetic` writes patterned frames without ScreenCaptureKit and exists to
-separate a ring/agent failure from an SCK/TCC failure during P2; it is not a product mode.
+reached the ring, and exits 3 at preflight when capture is not authorized. `--request` is what
+makes the first product launch prompt; later launches rely on the saved grant. `--synthetic`
+writes patterned frames without ScreenCaptureKit and exists to separate a ring/agent failure
+from an SCK/TCC failure during P2; it is not a product mode.
 
 ### 6.2 Relay and window presenter
 

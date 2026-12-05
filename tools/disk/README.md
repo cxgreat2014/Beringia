@@ -92,19 +92,22 @@ configuration so the epoch moves with its new geometry.
 
 ### Installing and running the agent in V1
 
-The product path is the system Screen Recording prompt: install the agent as a LaunchAgent in
-the user's Aqua session so the prompt is attributed to the user and approved once (it survives
-reboots):
+The product path is the system Screen Recording prompt: install the agent as an Aqua LaunchAgent
+with `--request`, so the first launch calls `CGRequestScreenCaptureAccess` and macOS shows the
+prompt for the user (later launches find `preflight=1` and rely on the saved grant, which
+survives reboots). Omit `--fps` so `--all` keeps the V1 rates (focused application 120 fps, the
+rest 60):
 
 ```sh
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
-  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --fps 60 "$MNT"
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --request "$MNT"
 ```
 
-The path-based grant above is for test images only: a LaunchDaemon gets no prompt, so the run's
-copy is granted by path with `tools/disk/tcc-grant.py`. Do not present that as the product
-flow. If capture is not authorized the agent exits explicitly before starting a stream; no
-half-stream is produced.
+The path-based grant above is for test images only: `probe-daemon.py --agent` installs a
+LoginWindow/Aqua LaunchAgent (not a LaunchDaemon), and the login-window session cannot show a
+user prompt, so the run's copy is granted by path with `tools/disk/tcc-grant.py`. Do not
+present that as the product flow. If capture is not authorized the agent exits 3 at preflight
+before starting a stream; no half-stream is produced.
 
 V1 limits: 60 fps per window by default and 120 for the focused application's window; per-window
 144 is not in V1. The mapping assumes a fixed 1920x1080 guest display at 1:1 point/pixel and
