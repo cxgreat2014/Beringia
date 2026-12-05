@@ -51,7 +51,7 @@ Result on 2026-12-05 for the tested content: commit `9a36f09` on base `2ce547a` 
 git under `/home/solar/beringia-work/build/route-c/e2e/`; this was before the `capture-chain`
 stage existed, so the total is five). The final review's fix wave re-ran all six stages at
 `6f1e8fd` with 6/6 PASS (the runner's `--out` stayed outside the repository); `capture-chain`
-measured 94.8 fps on its 1080p case.
+measured 100.5 fps on its 1080p case.
 
 ```
 PASS build/gpu-remote 5.5s

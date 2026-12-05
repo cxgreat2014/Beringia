@@ -115,7 +115,7 @@ the checklists and the runner only. C4 re-ran those five stages at the C4 commit
 PASS (logs outside git, under `$BERINGIA_WORK/build/route-c/e2e-c4/`, and again under
 `$BERINGIA_WORK/build/route-c/e2e-c4b/` after the review fixes). The final fix wave re-ran all
 six stages at `6f1e8fd` with 6/6 PASS; `capture-chain` printed
-`frame 1 sum=045cd43a38f45383; 65 frames, 94.8 fps, kicks=0 over the 1080p rate case`, and
+`frame 1 sum=045cd43a38f45383; 65 frames, 100.5 fps, kicks=0 over the 1080p rate case`, and
 gpud's `capture check ... frame=1 ... sum=045cd43a38f45383` matched it. The runner always
 reports P1/P2/P3/soak as PENDING in its summary, whatever the local stages say.
 
