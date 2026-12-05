@@ -173,6 +173,36 @@ def wsl_run(command, log_path, timeout, repo_wsl):
     return run_logged(["wsl.exe", "-d", DISTRO, "--exec", "bash", "-lc", script], log_path, timeout)
 
 
+def capture_wsl(script, timeout, repo_wsl):
+    """Run a command in the repository and capture its output (provenance checks)."""
+    command = f"cd {shlex.quote(str(repo_wsl))} && {script}"
+    argv = (["wsl.exe", "-d", DISTRO, "--exec", "bash", "-lc", command]
+            if WINDOWS else ["bash", "-lc", command])
+    try:
+        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"timeout after {timeout}s")
+
+
+def artifact_check(out_wsl, repo_wsl):
+    """--skip-build consumes these: gpud and this out's winview must be fresh."""
+    checks = (
+        ("gpud", ". scripts/lib/env.sh && python3 -I tools/build/check_artifacts.py --need gpud"),
+        ("winview",
+         ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py check "
+         + shlex.quote(out_wsl)),
+    )
+    for label, script in checks:
+        result = capture_wsl(script, 120, repo_wsl)
+        if result.returncode != 0:
+            say(f"FAIL artifact check: {label} is stale or has no manifest")
+            for line in (result.stderr or result.stdout).splitlines():
+                say(f"  {line}")
+            return False
+    return True
+
+
 def native_run(command, log_path, timeout, repo_path):
     script = f"cd {shlex.quote(str(repo_path))} && {command}"
     return run_logged(["bash", "-lc", script], log_path, timeout)
@@ -185,9 +215,13 @@ def build_steps(out, out_wsl, repo_wsl):
         "winview.exe", "feed-server", "shm-server", "winfeed",
         "vail-relay2", "vail-map2.exe", "beringia-presenter.exe"))
     steps = [
-        ("build/gpu-remote", 1800, "bash gpu/remote/scripts/build.sh"),
+        ("build/gpu-remote", 1800,
+         ". scripts/lib/env.sh && bash gpu/remote/scripts/build.sh && "
+         "python3 -I tools/build/manifest.py write gpud"),
         ("build/agent-check", 1200, "bash tests/gpu/build-agent-check.sh"),
-        ("build/winview", 900, f"bash tools/winview/build.sh {winview_args}"),
+        ("build/winview", 900,
+         f"bash tools/winview/build.sh {winview_args} && . scripts/lib/env.sh && "
+         f"python3 -I tools/build/e2e_provenance.py write {shlex.quote(out_wsl)}"),
     ]
     results = []
     for label, timeout, command in steps:
@@ -216,7 +250,7 @@ def presenter_command(out, repo_wsl):
             "--distro", DISTRO, "--repo", str(repo_wsl)]
 
 
-def run_local(out, skip_build, stages=STAGES, repo=None):
+def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=False):
     if inside_repo(out):
         say(f"FAIL setup: --out {out} is inside the repository ({REPO}); write logs outside it")
         return 2
@@ -237,6 +271,9 @@ def run_local(out, skip_build, stages=STAGES, repo=None):
 
     build_ok = True
     if skip_build:
+        if not skip_artifact_check and not artifact_check(out_wsl, repo_wsl):
+            say("FAIL preflight: --skip-build refuses stale artifacts")
+            return 2
         say("SKIP build (--skip-build)")
     else:
         steps = build_steps(out, out_wsl, repo_wsl)
@@ -274,11 +311,17 @@ def run_local(out, skip_build, stages=STAGES, repo=None):
     passed = sum(1 for result in results if result[1])
     total = len(stages)
     ok = passed == total and build_ok
+    provenance = capture_wsl(
+        ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary "
+        + shlex.quote(out_wsl), 120, repo_wsl)
+    provenance_lines = (provenance.stdout.splitlines() if provenance.returncode == 0
+                        else ["provenance: unavailable"])
     summary = [
         "route-c-e2e local stages (no guest, no macOS boot, no runq, no VM)",
         f"repo: {REPO}",
         f"distro: {DISTRO}",
         f"build: {'PASS' if build_ok else 'FAIL'}",
+        *provenance_lines,
     ]
     for name, stage_ok, seconds, detail, log in results:
         summary.append(f"{name}: {'PASS' if stage_ok else 'FAIL'} ({detail}, {seconds:.1f}s)")
@@ -479,16 +522,30 @@ def self_test(out=None, repo=None):
         out = out / "self-test"
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
-        code = run_local(out, skip_build=True, stages=SELF_TEST_STAGES, repo=repo)
+        code = run_local(out, skip_build=True, stages=SELF_TEST_STAGES, repo=repo,
+                         skip_artifact_check=True)
     printed = buffer.getvalue()
     log = out / "capture-ring.log"
     log_text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    provenance_out = out / "provenance-self-test"
+    (provenance_out / "winview").mkdir(parents=True, exist_ok=True)
+    provenance_ok = False
+    try:
+        repo_wsl = repo or (to_wsl_path(REPO) if WINDOWS else str(REPO))
+        out_arg = to_wsl_path(provenance_out) if WINDOWS else str(provenance_out)
+        result = capture_wsl(
+            ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py check "
+            + shlex.quote(out_arg), 60, repo_wsl)
+        provenance_ok = result.returncode == 2 and "STALE" in (result.stderr + result.stdout)
+    except (OSError, subprocess.SubprocessError, RunnerError):
+        provenance_ok = False
     checks = [
         (code == 1, "exit code 1"),
         ("FAIL capture-ring" in printed, "'FAIL capture-ring' printed"),
         ("No such file or directory" in log_text, "log shows the missing binary"),
         ("No such file or directory" in printed, "failure tail printed"),
         ("result: FAIL (0/1 local stages)" in printed, "summary reports FAIL (0/1)"),
+        (provenance_ok, "provenance check rejects a manifest-less out"),
     ]
     for ok, detail in checks:
         say(f"{'PASS' if ok else 'FAIL'} self-test: {detail}")
