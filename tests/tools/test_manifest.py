@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Manifest writing and checking: sources, outputs, commit and dependencies."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+
+from tools.build.artifacts import Artifact
+from tools.build.manifest import check_manifest, write_manifest
+
+
+class ManifestTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = pathlib.Path(self.tmp.name)
+        (self.repo / "src").mkdir()
+        (self.repo / "src/a.txt").write_text("one")
+        (self.repo / "src2").mkdir()
+        (self.repo / "src2/b.txt").write_text("two")
+        (self.repo / "out/dep").mkdir(parents=True)
+        (self.repo / "out/dep/x").write_text("x")
+        (self.repo / "out/top").mkdir()
+        (self.repo / "out/top/y").write_text("y")
+        (self.repo / "out/x").write_text("x")
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "Test")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "one")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def artifact(self):
+        return Artifact("t", ("true",), (str(self.repo / "out/x"),), ("src",), str(self.repo / "out"))
+
+    def write(self, artifact, registry=None):
+        return write_manifest(self.repo, self.repo, self.repo, artifact, registry=registry)
+
+    def check(self, artifact, registry=None):
+        return check_manifest(self.repo, self.repo, self.repo, artifact, registry=registry)
+
+    def test_write_then_detect_source_change_and_new_file(self):
+        art = self.artifact()
+        self.write(art)
+        self.assertEqual(self.check(art), [])
+        (self.repo / "src/a.txt").write_text("changed")
+        self.assertTrue(any("source changed" in e for e in self.check(art)))
+        (self.repo / "src/new.txt").write_text("new")
+        self.assertTrue(any("new source" in e for e in self.check(art)))
+
+    def test_partial_output_fails(self):
+        art = self.artifact()
+        self.write(art)
+        (self.repo / "out/x").unlink()
+        self.assertTrue(any("missing output" in e for e in self.check(art)))
+
+    def test_commit_mismatch(self):
+        art = self.artifact()
+        self.write(art)
+        self.git("commit", "--allow-empty", "-m", "next")
+        self.assertTrue(any("commit:" in e for e in self.check(art)))
+
+    def test_dependency_rebuild_makes_dependent_stale(self):
+        dep = Artifact("dep", ("true",), ("x",), ("src",), str(self.repo / "out/dep"))
+        top = Artifact("top", ("true",), ("y",), ("src2",), str(self.repo / "out/top"),
+                       deps=("dep",))
+        registry = {"dep": dep, "top": top}
+        self.write(dep, registry)
+        self.write(top, registry)
+        self.assertEqual(self.check(top, registry), [])
+        (self.repo / "out/dep/x").write_text("v2")
+        self.write(dep, registry)
+        self.assertTrue(any("dependency changed: dep" in e for e in self.check(top, registry)))
+
+    def test_output_outside_manifest_dir(self):
+        elsewhere = self.repo / "elsewhere"
+        elsewhere.write_text("x")
+        art = Artifact("t", ("true",), (str(elsewhere),), ("src",), str(self.repo / "out"))
+        with self.assertRaises(ValueError):
+            self.write(art)
+
+
+if __name__ == "__main__":
+    unittest.main()
