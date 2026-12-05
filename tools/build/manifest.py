@@ -115,7 +115,8 @@ def dep_hashes(repo: Path, work: Path, build: Path, artifact: Artifact,
 
 
 def _git(repo: Path, *args: str) -> str:
-    completed = subprocess.run(["git", "-C", str(repo), *args],
+    completed = subprocess.run(["git", "-c", f"safe.directory={repo}",
+                                "-C", str(repo), *args],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if completed.returncode != 0:
         raise ValueError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")

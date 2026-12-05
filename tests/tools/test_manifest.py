@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from tools.build.artifacts import Artifact
-from tools.build.manifest import check_manifest, write_manifest
+from tools.build.manifest import check_manifest, git_info, write_manifest
 
 
 class ManifestTest(unittest.TestCase):
@@ -87,6 +88,20 @@ class ManifestTest(unittest.TestCase):
         art = Artifact("t", ("true",), (str(elsewhere),), ("src",), str(self.repo / "out"))
         with self.assertRaises(ValueError):
             self.write(art)
+
+    def test_git_reads_pass_safe_directory(self):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
+
+        with mock.patch("tools.build.manifest.subprocess.run", side_effect=fake_run):
+            info = git_info(self.repo)
+        self.assertEqual(info["commit"], "deadbeef")
+        self.assertTrue(calls)
+        for argv in calls:
+            self.assertIn(f"safe.directory={self.repo}", argv)
 
 
 if __name__ == "__main__":
