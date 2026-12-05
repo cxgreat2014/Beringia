@@ -6,7 +6,9 @@ param(
 )
 # Captures the live viewer's client area once per interval into $OutDir as cap-<epoch-ms>.bmp, plus
 # captures.log (epoch-ms, fps from the window title, title). The viewer window is found by its title
-# prefix, restored, and kept topmost so the frames show it whatever else is in front. Run through
+# prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If the
+# window is covered, the frames show what covers it — the viewer's own frame dump (BERINGIA_VIEWER_DUMP,
+# exported by scripts/run/boot-visual.sh) is the occlusion-free source. Run through
 # scripts/run/boot-visual.sh, which copies this file next to the frames for Windows to execute.
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -22,7 +24,6 @@ public class WinCap {
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   public struct RECT { public int L, T, R, B; }
   public struct POINT { public int X, Y; }
@@ -48,8 +49,6 @@ while ((Get-Date) -lt $deadline -and $hwnd -eq [IntPtr]::Zero) {
 }
 if ($hwnd -eq [IntPtr]::Zero) { Write-Output "no viewer window with prefix '$TitlePrefix'"; exit 1 }
 [void][WinCap]::ShowWindow($hwnd, 9)
-# Keep the viewer above other windows for the whole capture: the frames must show the viewer, not whatever is in front.
-[void][WinCap]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x0003)
 [void][WinCap]::SetForegroundWindow($hwnd)
 Start-Sleep -Milliseconds 300
 $log = Join-Path $OutDir "captures.log"
