@@ -264,9 +264,14 @@ static inline bool xcmPerfOn() {
 #endif
     return on;
 }
-/* Opt-in per-command-buffer flush trace: one line per dirty IOSurface flushed at completion. */
+/* Opt-in per-command-buffer flush trace: one line per dirty IOSurface flushed at completion. The WindowServer job's
+ * runtime environment does not reach the process (2026-12-06), so the instrumented bundle compiles it in. */
 static inline bool xcmFlushTraceOn() {
+#if defined(XCM_FLUSH_TRACE_DEFAULT)
+    static bool on = true;
+#else
     static bool on = getenv("XNU_CPU_METAL_FLUSH_TRACE") != nullptr;
+#endif
     return on;
 }
 static inline uint64_t xcmPerfStart() { return xcmPerfOn() ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0; }
@@ -2456,8 +2461,9 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         _iosurfaceFlushed = YES;
         for (XcmTexture *tex in _dirtyIOSurfaceTextures) {
             if (xcmFlushTraceOn())
-                fprintf(stderr, "XCM FLUSH cb=%p sid=0x%x bytes=%zu\n", (__bridge void *)self,
-                        [tex iosurfaceID], [tex iosurfaceAllocSize]);
+                os_log_error(OS_LOG_DEFAULT, "XCM FLUSH cb=0x%{public}llx sid=0x%{public}x bytes=%{public}zu",
+                             (unsigned long long)(uintptr_t)(__bridge void *)self,
+                             [tex iosurfaceID], [tex iosurfaceAllocSize]);
             [tex syncToIOSurface];
         }
         [_dirtyIOSurfaceTextures removeAllObjects];

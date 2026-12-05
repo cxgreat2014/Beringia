@@ -20,6 +20,7 @@ export BERINGIA_SDK
 perf_flags=()
 [ -z "${BERINGIA_XCM_PERF_DEFAULT:-}" ] || perf_flags=(-DXCM_PERF_DEFAULT=1)
 [ -z "${BERINGIA_DISPLAY_FUSED_DEFAULT:-}" ] || perf_flags+=(-DXCM_DISPLAY_FUSED_DEFAULT=1)
+[ -z "${BERINGIA_XCM_FLUSH_TRACE_DEFAULT:-}" ] || perf_flags+=(-DXCM_FLUSH_TRACE_DEFAULT=1)
 for f in "$dist/m2v/lib/libxnu_m2v.dylib" "$dist/vulkan-loader/lib/libvulkan.1.dylib" \
 	"$dist/lavapipe/lib/libvulkan_lvp.dylib"; do
 	[ -f "$f" ] || die "missing $f (run the build-*.sh scripts first)"

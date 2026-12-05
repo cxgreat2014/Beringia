@@ -19,6 +19,15 @@ class FlushTraceTest(unittest.TestCase):
             self.assertEqual(s["by_sid"][0x2b], 1)
             self.assertEqual(s["per_cb"][0x2], 1)
 
+    def test_summary_parses_a_log_show_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d) / "c.log"
+            p.write_text("2026-12-05 10:00:43.123456-0800 0x1 Error 0x0 139 0 WindowServer: "
+                         "(XnuCpuMetal) XCM FLUSH cb=0x7f1a sid=0x2a bytes=4096000\n")
+            s = summary(p)
+            self.assertEqual(s["flushes"], 1)
+            self.assertEqual(s["by_sid"][0x2a], 1)
+
     def test_empty_or_other_lines_are_ignored(self):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "c.log"
