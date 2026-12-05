@@ -13,10 +13,16 @@
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 root=$(cd "$(dirname "$0")/../.." && pwd)
-out=${BERINGIA_MACOS_OUT:-$BERINGIA_BUILD/tools/macos}
+agent_out=
+if [ -z "${BERINGIA_MACOS_OUT:-}" ]; then
+	agent_out=$(mktemp -d)
+	out=$agent_out
+else
+	out=$BERINGIA_MACOS_OUT
+fi
 bin=$out/beringia-capture
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; [ -z "$agent_out" ] || rm -rf "$agent_out"' EXIT
 
 fail() {
 	echo "FAIL $*" >&2
@@ -24,7 +30,7 @@ fail() {
 }
 
 echo "==> building beringia-capture into $out"
-bash "$root/tools/macos/build.sh" beringia-capture || fail "tools/macos/build.sh beringia-capture"
+BERINGIA_MACOS_OUT="$out" bash "$root/tools/macos/build.sh" beringia-capture || fail "tools/macos/build.sh beringia-capture"
 
 [ -f "$bin" ] || fail "no $bin"
 [ -x "$bin" ] || fail "$bin is not executable"
