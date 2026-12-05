@@ -67,6 +67,12 @@ apfs_loaded() {
 run_id=$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 log "experiment $run_id${note:+: $note}"
+if [ -n "${BERINGIA_GATE:-}" ]; then
+	python3 -I "$root/tests/gates/preflight.py" --gate "$BERINGIA_GATE" \
+		--repo "$root" --work "$BERINGIA_WORK" --build "$BERINGIA_BUILD" \
+		--run-dir "$run_dir" --boot-args "${BERINGIA_BOOT_ARGS:-}" \
+		--golden "${BERINGIA_GOLDEN:-}" || die "the $BERINGIA_GATE preflight failed"
+fi
 copy=$("$root/scripts/run/disk-copy.sh" "$run_id")
 if [ -n "$patch" ]; then
 	apfs_loaded
@@ -94,6 +100,9 @@ env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$copy" BERINGIA_NOTE="$note" BERING
 t0=$(date +%s)
 [ -d "$run_dir" ] || die "boot.sh made no run directory $run_dir"
 [ -z "$patch" ] || echo "image_patch=$patch" >> "$run_dir/meta.txt"
+if [ -n "${BERINGIA_GATE:-}" ]; then
+	cat "$run_dir/preflight.env" >> "$run_dir/meta.txt"
+fi
 log "running; run directory $run_dir"
 
 # this instance's lines only: another instance's panic is that run's (not grep -q: an early exit is SIGPIPE under

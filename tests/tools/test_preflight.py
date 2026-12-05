@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Gate preflight: artifacts, boot variant, golden, and the run metadata files."""
+import contextlib
+import io
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gates"))
+
+from preflight import preflight
+from tools.build.artifacts import ARTIFACTS
+from tools.build.manifest import manifest_dir_of, write_manifest
+
+
+class PreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.tmp.name)
+        self.repo = base / "repo"
+        self.work = base / "work"
+        self.build = base / "build"
+        self.run = base / "run"
+        for directory in (self.repo, self.work, self.build):
+            directory.mkdir()
+        (self.repo / "tools/macos").mkdir(parents=True)
+        (self.repo / "tools/macos/build.sh").write_text("#!/bin/sh\n")
+        (self.repo / "gpu/remote/scripts").mkdir(parents=True)
+        (self.repo / "gpu/remote/scripts/build.sh").write_text("#!/bin/sh\n")
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.com")
+        self.git("config", "user.name", "Test")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "one")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def write_artifact(self, name):
+        artifact = ARTIFACTS[name]
+        directory = manifest_dir_of(artifact, self.repo, self.work, self.build)
+        for output in artifact.outputs:
+            path = directory / ("payload" if output == "." else output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("output\n")
+        write_manifest(self.repo, self.work, self.build, artifact)
+
+    def run_preflight(self, **kwargs):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = preflight(repo=self.repo, work=self.work, build=self.build,
+                           run_dir=self.run, **kwargs)
+        return rc, stderr.getvalue()
+
+    def test_p1_gpu_requires_boot_tokens(self):
+        rc, stderr = self.run_preflight(gate="p1-gpu",
+                                        boot_args="-v debug=0x8 beringia_pci=1")
+        self.assertEqual(rc, 2)
+        self.assertIn("beringia_metal=2", stderr)
+
+    def test_preflight_env_records_manifest_hash(self):
+        self.write_artifact("macos")
+        self.write_artifact("gpud")
+        rc, stderr = self.run_preflight(gate="p1", boot_args="", golden="")
+        self.assertEqual(rc, 0, stderr)
+        env = (self.run / "preflight.env").read_text()
+        self.assertIn("artifacts=macos:", env)
+        self.assertIn("golden_sha256=", env)
+        self.assertIn("commit=", env)
+        data = json.loads((self.run / "preflight.json").read_text())
+        self.assertEqual(set(data["artifacts"]), {"macos", "gpud"})
+        self.assertEqual(data["gate"], "p1")
+
+    def test_unknown_gate_writes_nothing(self):
+        rc, stderr = self.run_preflight(gate="__bogus__")
+        self.assertEqual(rc, 2)
+        self.assertIn("unknown gate", stderr)
+        self.assertFalse(self.run.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
