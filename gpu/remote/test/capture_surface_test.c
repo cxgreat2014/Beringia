@@ -71,6 +71,9 @@ struct fake {
 	int ack_inside;                 /* acknowledge in publish, as gpud's A3 sink does */
 	unsigned n;
 	struct published pub[32];
+	unsigned unmaps;
+	uint32_t unmap_id;
+	uint64_t unmap_epoch;
 };
 
 static int fake_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
@@ -87,12 +90,22 @@ static int fake_publish(void *ctx, const struct capture_frame_meta *m, const voi
 	return 0;
 }
 
+static void fake_unmap(void *ctx, uint32_t surface_id, uint64_t epoch)
+{
+	struct fake *f = ctx;
+
+	f->unmaps++;
+	f->unmap_id = surface_id;
+	f->unmap_epoch = epoch;
+}
+
 static struct capture_registry *fake_registry(struct fake *f)
 {
-	struct capture_ops ops;
+	struct capture_ops ops = { 0 };
 
 	memset(f, 0, sizeof(*f));
 	ops.publish = fake_publish;
+	ops.unmap = fake_unmap;
 	ops.ctx = f;
 	f->reg = capture_registry_new(&ops);
 	CHECK(f->reg);
@@ -286,6 +299,7 @@ static void test_epoch_change(void)
 	s = stats(r);
 	CHECK(s.dropped >= 1);          /* the old IN_FLIGHT frame */
 	CHECK(s.partial >= 1);          /* the old partial */
+	CHECK(f.unmaps == 1 && f.unmap_id == SURFACE && f.unmap_epoch == EPOCH);
 	capture_ack(r, SURFACE, 130, EPOCH);    /* too late: that epoch is gone */
 	CHECK(stats(r).acks == 0);
 	capture_registry_free(r);
@@ -303,6 +317,7 @@ static void test_unmap(void)
 	CHECK(f.n == 1);
 	capture_surface_unmap(r, SURFACE, EPOCH);
 	CHECK(stats(r).surfaces == 0);
+	CHECK(f.unmaps == 1 && f.unmap_id == SURFACE && f.unmap_epoch == EPOCH);
 	send_frame(r, SURFACE, 151, EPOCH, a, -1);
 	CHECK(f.n == 1);                        /* frames of the unmapped epoch are ignored */
 	CHECK(stats(r).surfaces == 0);
@@ -375,6 +390,7 @@ static void test_ring_unmap(void)
 	CHECK(stats(r).surfaces == 2);
 	capture_ring_unmap(r, RING);            /* as capture_close() does */
 	CHECK(stats(r).surfaces == 1);
+	CHECK(f.unmaps == 1 && f.unmap_id == 31 && f.unmap_epoch == EPOCH);
 	send_frame_ring(r, RING, 31, 182, EPOCH, a, -1);
 	CHECK(f.n == 2);                        /* the closed ring's surface is not published again */
 	send_frame_ring(r, RING + 1, 32, 183, EPOCH, a, -1);
@@ -382,6 +398,59 @@ static void test_ring_unmap(void)
 	CHECK(f.pub[2].meta.surface_id == 32 && f.pub[2].meta.frame == 183);
 	capture_registry_free(r);
 	printf("ring unmap: one ring's surfaces are forgotten, another ring's keep publishing\n");
+}
+
+/*
+ * Geometry is validated at offset 0, before a slot is allocated: every consumer reads stride * height bytes, so a
+ * frame whose total_len differs (or whose width/height/stride/format is not sane) must be dropped whole, and the
+ * surface must recover for the next, valid frame.
+ */
+static void send_bad_first_chunk(struct capture_registry *r, uint32_t surface_id, uint64_t frame, uint32_t width,
+				 uint32_t height, uint32_t stride, uint32_t format, uint64_t total_len,
+				 const unsigned char *src)
+{
+	struct bgr_capture_frame m;
+
+	memset(&m, 0, sizeof(m));
+	m.meta.surface_id = surface_id;
+	m.meta.frame = frame;
+	m.meta.epoch = EPOCH;
+	m.meta.width = width;
+	m.meta.height = height;
+	m.meta.stride = stride;
+	m.meta.format = format;
+	m.total_len = total_len;
+	m.offset = 0;
+	m.len = CHUNK_BYTES;
+	CHECK(capture_frame_chunk(r, RING, &m, src) == 0);
+}
+
+static void test_geometry(void)
+{
+	struct fake f;
+	struct capture_registry *r = fake_registry(&f);
+	unsigned char src[FRAME_BYTES];
+	struct capture_stats s;
+
+	fill(src, sizeof(src), 14);
+	/* total_len is not stride * height: the host allocates 4096 but every reader would read 8192 */
+	send_bad_first_chunk(r, SURFACE, 200, 64, 32, 256, BGR_CAPTURE_FMT_BGRA, 4096, src);
+	/* stride smaller than one BGRA row */
+	send_bad_first_chunk(r, SURFACE, 201, 64, 32, 128, BGR_CAPTURE_FMT_BGRA, 4096, src);
+	/* not the one format V1 defines */
+	send_bad_first_chunk(r, SURFACE, 202, 64, 32, 256, 0x42475240u, FRAME_BYTES, src);
+	/* a zero dimension */
+	send_bad_first_chunk(r, SURFACE, 203, 0, 32, 256, BGR_CAPTURE_FMT_BGRA, FRAME_BYTES, src);
+	CHECK(f.n == 0);                        /* none of them was published */
+	s = stats(r);
+	CHECK(s.dropped == 4);
+	send_frame(r, SURFACE, 204, EPOCH, src, -1);
+	CHECK(f.n == 1);                        /* the next well-formed frame is assembled again */
+	CHECK(f.pub[0].meta.frame == 204);
+	CHECK(f.pub[0].sum == fnv1a(FNV_BASIS, src, sizeof(src)));
+	capture_registry_free(r);
+	printf("geometry: a frame whose total_len/stride/format/dimensions disagree is dropped whole (4), "
+	       "and the surface recovers\n");
 }
 
 int main(void)
@@ -396,6 +465,7 @@ int main(void)
 	test_stalled();
 	test_synchronous_ack();
 	test_ring_unmap();
+	test_geometry();
 	printf("capture-surface-test: all as expected\n");
 	return 0;
 }

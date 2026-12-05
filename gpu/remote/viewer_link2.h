@@ -96,7 +96,12 @@
 #include "capture.h"
 
 #define BGR_LINK2_MAGIC         0x324c4742u     /* "BGL2" */
-#define BGR_LINK2_VERSION       2
+/* Wire version, independent of the module's v2 name. 3 since C0 added window_x/window_y to the
+ * surface record (the record grew from 80 to 88 bytes): viewer_link2 and vail_pool_v2 ship
+ * together and their surface layouts are frozen in lockstep, so a peer built before C0 must be
+ * refused by the version check instead of misreading the table. Bump this, and VAIL2_VERSION,
+ * together with any change to the surface record's layout. */
+#define BGR_LINK2_VERSION       3
 
 #define BGR_LINK2_HDR           4096u           /* the resident header's page */
 #define BGR_LINK2_MAX_SURFACES  16u             /* Route C's V1 window cap */
@@ -294,6 +299,13 @@ void bgr_link2_server_stats(const struct bgr_link2_server *s, struct bgr_link2_s
 
 /* BYE(SERVER_EXIT) to every viewer, close them, unlink the socket, unmap and close the pool. */
 void bgr_link2_server_destroy(struct bgr_link2_server *s);
+
+/*
+ * In a process the daemon forked (a Metal serving process): close the listen socket, every viewer
+ * and the pool, without unlinking the socket. The link belongs to the supervisor; a child must not
+ * keep its fds open (or a viewer would not see EOF when the supervisor exits).
+ */
+void bgr_link2_server_child(struct bgr_link2_server *s);
 
 /* ---- the relay's end (tools/winview/vail-relay2) ---- */
 

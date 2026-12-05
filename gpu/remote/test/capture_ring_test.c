@@ -7,7 +7,8 @@
  * 2. parse: a valid 24 + 96 byte message parses; a tampered version or payload length is -EINVAL.
  * 3. broken: a producer tail more than data_size past the head is -EPIPE.
  * 4. timeout: no reader, so the 64 KiB ring fills, and a 100 ms deadline is -ETIMEDOUT.
- * 5. stream: 1920x1080x4 bytes sent in 1 MiB chunks through the 64 KiB ring; the reader parses every message,
+ * 5. kick: a publish that finds the host waiting for data calls the sender's kick callback; an awake host is not rung.
+ * 6. stream: 1920x1080x4 bytes sent in 1 MiB chunks through the 64 KiB ring; the reader parses every message,
  *    reassembles by offset and checks the checksum and bytes against the source. The ring is far smaller than one
  *    chunk, so this is the case that fails unless every write that made progress is published.
  *
@@ -44,6 +45,14 @@ static uint64_t now_ns(void)
 }
 
 static void wait_noop(void *ctx) { (void)ctx; }
+
+/* The sender's callbacks: no wait side effect; the kick counter is for test_kick. */
+static int kicks;
+
+static void kick_count(void *ctx) { (void)ctx; kicks++; }
+
+static const struct bgr_capture_callbacks no_callbacks;
+static const struct bgr_capture_callbacks kick_callbacks = { wait_noop, kick_count, NULL };
 
 static uint64_t fnv1a(uint64_t h, const void *p, size_t n)
 {
@@ -134,7 +143,7 @@ static void test_broken(void)
 	ring_open(&ring);
 	/* the guest produces on tx; a tx_tail past tx_head is the broken ring bgr_room() detects */
 	__atomic_store_n(&ring.guest.h->tx_tail, ring.data + 8, __ATOMIC_RELEASE);
-	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, 0, wait_noop, NULL);
+	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, 0, &no_callbacks);
 	CHECK(rc == -EPIPE);
 	CHECK(ring.guest.broken);
 	ring_close(&ring);
@@ -154,7 +163,7 @@ static void test_timeout(void)
 	memset(px, 0xa5, sizeof(px));
 	ring_open(&ring);
 	t0 = now_ns();
-	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, t0 + 100000000ull, wait_noop, NULL);
+	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, t0 + 100000000ull, &no_callbacks);
 	dt = now_ns() - t0;
 	CHECK(rc == -ETIMEDOUT);
 	CHECK(!ring.guest.broken);
@@ -162,6 +171,40 @@ static void test_timeout(void)
 	CHECK(dt < 2000000000ull);
 	ring_close(&ring);
 	printf("timeout: no reader, a 100 ms deadline is -ETIMEDOUT after %llu ms\n", (unsigned long long)(dt / 1000000));
+}
+
+/*
+ * The host's doorbell: bgr_publish answers whether the consumer announced BGR_WAIT_DATA, and the sender's kick
+ * callback must run exactly then. The host here is the same ring's other side; no reader is needed for a small
+ * frame, so this isolates the publish answer from the data path.
+ */
+static void test_kick(void)
+{
+	struct ring ring;
+	struct capture_frame_meta meta;
+	unsigned char px[4096];
+	int rc;
+
+	memset(&meta, 0, sizeof(meta));
+	meta.surface_id = 5;
+	meta.frame = 1;
+	memset(px, 0x33, sizeof(px));
+	ring_open(&ring);
+
+	kicks = 0;
+	bgr_sleep_begin(&ring.host, BGR_WAIT_DATA);
+	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, 0, &kick_callbacks);
+	CHECK(rc == 0);
+	CHECK(kicks > 0);               /* the host said it was about to sleep: ring it */
+	bgr_sleep_end(&ring.host, BGR_WAIT_DATA);
+
+	kicks = 0;
+	meta.frame = 2;
+	rc = bgr_capture_send(&ring.guest, &meta, px, sizeof(px), MAX_CHUNK, 0, &kick_callbacks);
+	CHECK(rc == 0);
+	CHECK(kicks == 0);              /* awake: no doorbell for a publish it will see by polling */
+	ring_close(&ring);
+	printf("kick: a publish with the host waiting rings it; an awake host is not rung\n");
 }
 
 struct reader {
@@ -286,7 +329,7 @@ static void test_stream(void)
 	CHECK(pthread_create(&th, NULL, reader_main, &rd) == 0);
 	/* the reader never sleeps here, so the 10 s deadline only catches a reader that gave up */
 	rc = bgr_capture_send(&ring.guest, &meta, src, FRAME_BYTES, MAX_CHUNK, now_ns() + 10000000000ull,
-			      wait_noop, NULL);
+			      &no_callbacks);
 	CHECK(pthread_join(th, NULL) == 0);
 	CHECK(rc == 0);
 	CHECK(!rd.failed);
@@ -307,6 +350,7 @@ int main(void)
 	test_parse();
 	test_broken();
 	test_timeout();
+	test_kick();
 	test_stream();
 	printf("capture-ring-test: all as expected\n");
 	return 0;

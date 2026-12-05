@@ -11,8 +11,11 @@
  * A record is read with the vail_pool_v2.h seqlock: publish_seq must be even before the
  * latest_frame/latest_slot read and unchanged after it, otherwise the read is retried. The pixels
  * are copied only once the record is stable, and the writer cannot reuse that slot until this
- * process ACKs the frame, so a torn frame is never presented. A stable record whose frame/epoch is
- * already on screen is skipped, so polling cannot turn one published frame into repeated ACKs.
+ * process ACKs the frame, so a torn frame is never presented. Exception: the relay's 500 ms stall
+ * policy (--stall-ms) releases a slot whose frame was not ACKed in time (a crashed or hung
+ * presenter) and forwards it upstream as a release; that frame may then be overwritten without
+ * this process's ACK. A stable record whose frame/epoch is already on screen is skipped, so polling
+ * cannot turn one published frame into repeated ACKs.
  *
  * The control channel is AF_HYPERV in production (--control-port PORT --vm GUID).
  * --control-tcp HOST:PORT accepts the same 32-byte struct vail2_control records (and the 64-byte
@@ -684,7 +687,8 @@ int usage()
 	    "usage: beringia-presenter --section NAME\n"
 	    "           (--control-port PORT --vm GUID | --control-tcp HOST:PORT)\n"
 	    "           [--seconds N] [--sync0] [--capture-compat] [--window-cap N]\n"
-	    "  --section NAME: the VAIL v2 section the relay published.\n"
+	    "  --section NAME: the VAIL v2 section the relay published. With --vm, a bare NAME is\n"
+	    "      read as WSL\\<VM-GUID>\\wslg\\NAME; the relay's READY path= can be passed instead.\n"
 	    "  --control-port PORT --vm GUID: AF_HYPERV control (production).\n"
 	    "  --control-tcp HOST:PORT: TCP control with the same records (test only).\n"
 	    "  --seconds N: exit cleanly after N seconds (0 runs until ESC/close).\n"
@@ -736,6 +740,12 @@ bool parse_options(int argc, char **argv, Options &options)
 	if (options.seconds > 3600 || options.window_cap == 0 ||
 	    options.window_cap > VAIL2_MAX_SURFACES)
 		return false;
+	/* The relay creates the section under WSLg's shared-memory namespace: the Windows object is
+	 * \Sessions\<n>\BaseNamedObjects\WSL\<VM-GUID>\wslg\<name>. A bare --section NAME with the
+	 * production --vm is that relative WSL object; open_section() adds the session prefix. The
+	 * relay's VAIL2_RELAY_READY line prints the same path=, which can be passed verbatim. */
+	if (!options.vm.empty() && options.section.find('\\') == std::string::npos)
+		options.section = "WSL\\" + options.vm + "\\wslg\\" + options.section;
 	return true;
 }
 

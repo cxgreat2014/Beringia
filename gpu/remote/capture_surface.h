@@ -35,11 +35,16 @@
 
 /* publish: hand one whole frame to this layer's sink. m is the frame's first chunk's meta (surface_id, frame, epoch,
  * display_time, geometry and dirty rectangle); pixels is the assembled frame the agent sent (its descriptor's
- * total_len bytes; a well-formed frame has total_len == stride * height), valid only until publish returns (or until
- * an ACK frees the slot). Return 0 when taken, nonzero when refused (the frame is then dropped and its slot freed).
- * ctx is ops.ctx. */
+ * total_len bytes). A frame is validated at offset 0 before any slot is taken: width/height must be nonzero and at
+ * most 16384, stride at least width * 4 (BGRA), format BGR_CAPTURE_FMT_BGRA, and total_len exactly stride * height.
+ * A frame that fails is dropped whole (dropped++) and none of its chunks are assembled, so every consumer may read
+ * m->stride * m->height bytes. pixels is valid only until publish returns (or until an ACK frees the slot). Return 0
+ * when taken, nonzero when refused (the frame is then dropped and its slot freed). ctx is ops.ctx. */
 struct capture_ops {
 	int (*publish)(void *ctx, const struct capture_frame_meta *m, const void *pixels);
+	/* unmap: the surface's epoch is withdrawn (UNMAP, ring close, or a new epoch). Optional; gpud forwards it to
+	 * the viewer link so the relay withdraws the surface too. Called after the registry forgot the surface. */
+	void (*unmap)(void *ctx, uint32_t surface_id, uint64_t epoch);
 	void *ctx;
 };
 

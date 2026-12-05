@@ -2,9 +2,9 @@
 /*
  * window_manager.cpp: the surface -> Win32 window/swapchain lifecycle for the v2 presenter.
  *
- * Windows are borderless, topmost and exactly the surface's size. The client area forwards input
- * (the presenter's window procedure), except for a narrow drag strip at the top: WM_NCHITTEST maps
- * that strip to HTCAPTION so the window can still be moved without a title bar.
+ * Windows are borderless, topmost and exactly the surface's size. The whole client area is guest
+ * input (the presenter's window procedure); WM_NCHITTEST returns HTCAPTION only while Alt is held,
+ * so Alt+drag moves the window like a title bar and a plain drag/click goes to the guest.
  */
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -212,10 +212,12 @@ void WindowManager::remove(Window *window)
 void WindowManager::drop_blocked_missing(const std::vector<uint32_t> &live)
 {
 	for (auto it = blocked_.begin(); it != blocked_.end();) {
-		if (std::find(live.begin(), live.end(), *it) == live.end())
+		if (std::find(live.begin(), live.end(), *it) == live.end()) {
+			counted_.erase(*it);    /* a later rejection of the same id is a new one */
 			it = blocked_.erase(it);
-		else
+		} else {
 			++it;
+		}
 	}
 }
 
@@ -271,6 +273,12 @@ bool WindowManager::attach(Window &window, std::string &error)
 	if (!create_swapchain(window, DXGI_FORMAT_B8G8R8A8_UNORM) &&
 	    !create_swapchain(window, DXGI_FORMAT_R8G8B8A8_UNORM)) {
 		error = "CreateSwapChain failed for both BGRA and RGBA";
+		return false;
+	}
+	/* Alt+Enter must not take a surface window exclusive-fullscreen (and change the display mode):
+	 * it goes to the guest like any other key. Every surface HWND gets the association. */
+	if (FAILED(factory_->MakeWindowAssociation(window.hwnd, DXGI_MWA_NO_ALT_ENTER))) {
+		error = "MakeWindowAssociation(DXGI_MWA_NO_ALT_ENTER) failed";
 		return false;
 	}
 	ID3D11Texture2D *back = nullptr;

@@ -160,7 +160,7 @@ capture_open_mode() {
 	local bad=$results/capture-open-badflag.log rc=0 routed=0 child pid forked
 	[ -f "$file" ] || die "no ICD manifest for dzn"
 	[ -x "$out/capture-open-test" ] || die "run gpu/remote/scripts/build.sh first"
-	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0
+	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_SINK=1
 	env "${ring_env[@]}" "$out/capture-open-test" 2 1500 > "$client" 2>&1 &
 	pid=$!
 	for _ in $(seq 100); do
@@ -198,7 +198,7 @@ capture_rings_mode() {
 	local rc=0 a b asurf asum bsurf bsum
 	[ -f "$file" ] || die "no ICD manifest for dzn"
 	[ -x "$out/capture-rings-test" ] || die "run gpu/remote/scripts/build.sh first"
-	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_CHECK=1
+	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_CHECK=1 BERINGIA_CAPTURE_SINK=1
 	env "${ring_env[@]}" "$out/capture-rings-test" > "$client" 2>&1 || rc=1
 	stop_gpud
 	a=$(sed -n 's/.*A surface=\([0-9]*\) sum=\([0-9a-f]*\).*/\1 \2/p' "$client" | head -1)

@@ -102,6 +102,9 @@ bool InputBridge::send(uint32_t surface_id, const struct input_event_wire &event
 	struct vail2_input record;
 	std::memset(&record, 0, sizeof(record));
 	record.control.type = VAIL2_CTRL_INPUT;
+	/* V1 carries the surface id but does not route by it: the relay writes the event to the
+	 * global input device and the guest's own focus decides which window receives it (see the
+	 * README's V1 limits). The field is here for a later per-surface router. */
 	record.control.surface_id = surface_id;
 	record.event = event;
 	if (!vail2_send_all(control_, &record, sizeof(record))) {

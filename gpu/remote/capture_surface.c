@@ -181,6 +181,27 @@ struct capture_registry *capture_registry_new(const struct capture_ops *ops)
 	return r;
 }
 
+/*
+ * A frame's geometry must describe exactly its bytes before any of it is assembled: every consumer
+ * (viewer-link v2's copy, the debug checksum) reads stride * height bytes and allocates total_len,
+ * so a mismatched frame would be an out-of-bounds read on the host. width/height are bounded by
+ * V1's window cap, the format is the only one defined, and stride is at least one BGRA row.
+ */
+#define CAPTURE_DIM_MAX 16384u
+
+static int capture_meta_sane(const struct capture_frame_meta *m, uint64_t total_len)
+{
+	uint64_t stride = m->stride;
+
+	if (!m->width || !m->height || m->width > CAPTURE_DIM_MAX || m->height > CAPTURE_DIM_MAX)
+		return 0;
+	if (m->format != BGR_CAPTURE_FMT_BGRA)
+		return 0;
+	if (stride < (uint64_t)m->width * 4 || stride > (uint64_t)CAPTURE_DIM_MAX * 4)
+		return 0;
+	return stride * m->height == total_len;
+}
+
 void capture_registry_free(struct capture_registry *r)
 {
 	if (!r)
@@ -225,12 +246,16 @@ int capture_frame_chunk(struct capture_registry *r, unsigned ring, const struct 
 		s->ring = ring;
 	} else if (m->meta.epoch != s->epoch) {
 		/* a resize or a new stream: nothing of the old epoch is published */
+		uint64_t old_epoch = s->epoch;
+
 		surface_discard(r, s);
 		s->epoch = m->meta.epoch;
 		s->ring = ring;
 		s->gone = 0;
 		s->stalled = 0;
 		s->have_dropped = 0;
+		if (r->ops.unmap)
+			r->ops.unmap(r->ops.ctx, s->surface_id, old_epoch);
 	} else if (s->ring != ring) {
 		surface_discard(r, s);
 		s->ring = ring;
@@ -244,6 +269,16 @@ int capture_frame_chunk(struct capture_registry *r, unsigned ring, const struct 
 	if (s->stalled) {
 		if (m->offset == 0)
 			r->dropped++;   /* one count per frame, not per chunk */
+		return 0;
+	}
+
+	/* A frame whose geometry does not describe exactly total_len is dropped whole at offset 0, before
+	 * a slot (and its total_len-byte buffer) exists; its remaining chunks match have_dropped below. */
+	if (m->offset == 0 && !capture_meta_sane(&m->meta, m->total_len)) {
+		r->dropped++;
+		s->have_dropped = 1;
+		s->dropped_frame = m->meta.frame;
+		s->dropped_epoch = m->meta.epoch;
 		return 0;
 	}
 
@@ -337,6 +372,8 @@ void capture_surface_unmap(struct capture_registry *r, uint32_t surface_id, uint
 	s->gone = 1;
 	s->stalled = 0;
 	s->have_dropped = 0;
+	if (r->ops.unmap)
+		r->ops.unmap(r->ops.ctx, surface_id, epoch);
 }
 
 void capture_ring_unmap(struct capture_registry *r, unsigned ring)
@@ -352,6 +389,8 @@ void capture_ring_unmap(struct capture_registry *r, unsigned ring)
 		s->gone = 1;
 		s->stalled = 0;
 		s->have_dropped = 0;
+		if (r->ops.unmap)
+			r->ops.unmap(r->ops.ctx, s->surface_id, s->epoch);
 	}
 }
 

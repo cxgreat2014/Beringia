@@ -37,6 +37,9 @@
 #define BGR_CAPTURE_OP_FRAME 2u
 #define BGR_CAPTURE_OP_UNMAP 3u
 
+/* The only format V1 defines: IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory. */
+#define BGR_CAPTURE_FMT_BGRA 0x42475241u
+
 /* Every capture message's first 24 bytes; len is the payload length ring.h frames the message with. seq is the
  * FRAME chunk index within its frame (0 for the first chunk); the offset in struct bgr_capture_frame is what
  * reassembly uses, seq only makes a duplicate or a gap visible. */

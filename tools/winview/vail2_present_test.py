@@ -51,7 +51,7 @@ from ctypes import wintypes
 
 # ---- tools/winview/vail_pool_v2.h (frozen by B2; do not change) ----
 VAIL2_MAGIC = 0x4C494156
-VAIL2_VERSION = 2
+VAIL2_VERSION = 3
 VAIL2_MAX_SURFACES = 16
 VAIL2_SLOTS = 2
 VAIL2_MAX_BYTES = 256 << 20

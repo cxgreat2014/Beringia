@@ -580,7 +580,8 @@ static void relay_input_write(struct relay *r, const struct input_event_wire *ev
 	ssize_t n;
 
 	if (r->input_fd < 0) {
-		r->input_fd = open(r->input_device, O_WRONLY | O_CLOEXEC);
+		/* O_NONBLOCK: a FIFO with no reader must not stop the control loop (open would block). */
+		r->input_fd = open(r->input_device, O_WRONLY | O_CLOEXEC | O_NONBLOCK);
 		if (r->input_fd < 0) {
 			if (!r->input_open_error) {
 				fprintf(stderr, "vail-relay2: open input device %s: %s\n",
@@ -592,24 +593,34 @@ static void relay_input_write(struct relay *r, const struct input_event_wire *ev
 		}
 	}
 	n = write(r->input_fd, ev, sizeof(*ev));
-	if (n != (ssize_t)sizeof(*ev)) {
-		if (n < 0) {
-			fprintf(stderr, "vail-relay2: write input device %s: %s\n",
-				r->input_device, strerror(errno));
-			close(r->input_fd);
-			r->input_fd = -1;
-		} else {
-			fprintf(stderr, "vail-relay2: short write to %s (%zd of %zu)\n",
-				r->input_device, n, sizeof(*ev));
-		}
+	if (n == (ssize_t)sizeof(*ev)) {
+		r->inputs++;
+		return;
+	}
+	if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+		/* Nothing was written (a record this small is atomic): drop it, keep the fd. */
 		r->input_errors++;
 		return;
 	}
-	r->inputs++;
+	/* A short write or another error corrupts the event stream: retire the fd rather than append. */
+	if (n < 0)
+		fprintf(stderr, "vail-relay2: write input device %s: %s\n",
+			r->input_device, strerror(errno));
+	else
+		fprintf(stderr, "vail-relay2: short write to %s (%zd of %zu); closing it\n",
+			r->input_device, n, sizeof(*ev));
+	close(r->input_fd);
+	r->input_fd = -1;
+	r->input_open_error = 0;        /* the next event may find a reader again */
+	r->input_errors++;
 }
 
 static void relay_handle_input(struct relay *r, const struct input_event_wire *ev)
 {
+	/* V1 input is global HID routing: the control record carries a surface_id, but this relay
+	 * writes only the 32-byte event to --input-device and the guest's focused window receives it.
+	 * Per-surface targeting (guest-side window activation) is not implemented; the README and the
+	 * acceptance note say so, and P3 records the observation. */
 	if (!relay_input_valid(ev)) {
 		r->input_invalid++;
 	} else {
@@ -707,7 +718,10 @@ static int control_listen(const char *unix_path, uint32_t port, char *err, size_
  */
 static void relay_control_adopt(struct relay *r)
 {
-	struct timeval timeout = { .tv_sec = 30, .tv_usec = 0 };
+	/* Bounded, so a half-written 32/64-byte record cannot stall the relay (and the link's ACK
+	 * path) for long; a presenter that cannot finish a record in this time is treated as gone and
+	 * may reconnect. */
+	struct timeval timeout = { .tv_sec = 0, .tv_usec = 250000 };
 	int fd = accept(r->control_listener, NULL, NULL);
 
 	if (fd < 0) {

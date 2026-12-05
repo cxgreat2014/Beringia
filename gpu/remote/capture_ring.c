@@ -49,10 +49,11 @@ int bgr_capture_parse(const void *msg, size_t len, struct bgr_capture_frame *out
 /*
  * Writes one message's bytes and the padding that follows it, publishing after every write that made progress.
  * bgr_write's return value counts source bytes only, so progress is out_pos: it also moves for padding written
- * when n is already 0.
+ * when n is already 0. bgr_publish answers whether the consumer announced it was waiting for data; that is the
+ * one moment a doorbell is useful, so kick (when the caller has one) rings it then.
  */
 static int write_all(struct bgr *ring, const void *src, size_t n, uint64_t deadline_ns,
-		     void (*wait)(void *), void *wait_ctx)
+		     const struct bgr_capture_callbacks *cb)
 {
 	const unsigned char *p = src;
 
@@ -63,7 +64,8 @@ static int write_all(struct bgr *ring, const void *src, size_t n, uint64_t deadl
 		if (ring->out_pos != before) {
 			p += k;
 			n -= k;
-			bgr_publish(ring);
+			if (bgr_publish(ring) && cb && cb->kick)
+				cb->kick(cb->ctx);
 		}
 		if (!n && !bgr_pad_pending(ring))
 			return 0;
@@ -71,13 +73,13 @@ static int write_all(struct bgr *ring, const void *src, size_t n, uint64_t deadl
 			return -EPIPE;
 		if (deadline_ns && now_ns() >= deadline_ns)
 			return -ETIMEDOUT;
-		if (wait)
-			wait(wait_ctx);
+		if (cb && cb->wait)
+			cb->wait(cb->ctx);
 	}
 }
 
 int bgr_capture_send(struct bgr *ring, const struct capture_frame_meta *m, const void *pixels, size_t len,
-		     uint32_t max_chunk, uint64_t deadline_ns, void (*wait)(void *), void *wait_ctx)
+		     uint32_t max_chunk, uint64_t deadline_ns, const struct bgr_capture_callbacks *cb)
 {
 	struct {
 		struct bgr_capture_hdr h;
@@ -105,9 +107,9 @@ int bgr_capture_send(struct bgr *ring, const struct capture_frame_meta *m, const
 		msg.h.seq = seq;
 		msg.f.offset = off;
 		msg.f.len = (uint32_t)chunk;
-		if ((rc = write_all(ring, &msg, sizeof(msg), deadline_ns, wait, wait_ctx)))
+		if ((rc = write_all(ring, &msg, sizeof(msg), deadline_ns, cb)))
 			return rc;
-		if ((rc = write_all(ring, (const unsigned char *)pixels + off, chunk, deadline_ns, wait, wait_ctx)))
+		if ((rc = write_all(ring, (const unsigned char *)pixels + off, chunk, deadline_ns, cb)))
 			return rc;
 	}
 	return 0;

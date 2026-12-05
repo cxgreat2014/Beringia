@@ -39,10 +39,15 @@
  *
  * The capture ring (Route C, capture.h) is an OPEN whose flags carry BERINGIA_GPU_OPEN_CAPTURE. It is this process's
  * too, never a forked Metal process: the supervisor assembles its FRAME chunks into capture_surface.c's registry,
- * which holds two acknowledged slots per surface and publishes whole frames. Until B1 there is no viewer link to hand
- * them to, so the publish callback records the frame and acknowledges it at once (capture_sink_publish below). The
- * ring's producer never kicks the daemon, so the supervisor polls capture rings every CAPTURE_POLL_MS and runs
- * capture_tick each pass; a presenter that stops acknowledging turns its surface STALLED after 500 ms.
+ * which holds two acknowledged slots per surface and publishes whole frames over viewer-link v2 (viewer_link2.c) to
+ * the relay in the WSLg system distribution; that layer's ACK comes back through bgr_link2_server_poll() and frees
+ * the registry's slot. The socket is /mnt/wslg/beringia-vail2.sock when /mnt/wslg exists (the path both WSLg
+ * distributions see), else the v1 directory convention with a viewer2.sock name; the daemon prints
+ * "viewer link v2 READY path=..." for the relay. A capture ring's producer rings the daemon's doorbell when a
+ * publish finds it waiting (GPU_KICK), and the supervisor also polls capture rings every CAPTURE_POLL_MS; a
+ * presenter that stops acknowledging turns its surface STALLED after 500 ms. BERINGIA_CAPTURE_SINK=1 selects the
+ * old A3 sink (record the frame, ACK at once) for a capture-only test such as P2, which has no relay; it is a
+ * test/debug mode, never the product path. BERINGIA_VIEWER_LINK2=0 disables the v2 link.
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
@@ -78,6 +83,7 @@
 #include "capture.h"
 #include "capture_ring.h"
 #include "capture_surface.h"
+#include "viewer_link2.h"
 #include "gpudev.h"
 #include "gputrace.h"
 #include "viewer_link.h"
@@ -1707,11 +1713,11 @@ static void display_open(unsigned int id, unsigned int ring_size)
  * it, assembles its FRAME chunks with capture_surface.c, and never forks a Metal serving process for it.
  *
  * A capture message is capture.h's 24-byte header (its payload length at offset 8, which ring.h frames by), then:
- * FRAME's 88-byte descriptor and the chunk, or a HELLO/UNMAP's 16 bytes. bgr_read keeps the framing state and skips
+ * FRAME's 96-byte descriptor and the chunk, or a HELLO/UNMAP's 16 bytes. bgr_read keeps the framing state and skips
  * each message's padding, so the phases below only track how much of the current header, descriptor, chunk or small
  * payload was taken when the ring ran dry.
  */
-#define CAPTURE_POLL_MS 10      /* the producer never kicks this ring: look for data and run capture_tick this often */
+#define CAPTURE_POLL_MS 1       /* a floor for the supervisor's sleep while capture rings are open; the producer also kicks */
 #define CAPTURE_MSG_MAX (sizeof(struct bgr_capture_frame) + (uint64_t)BGR_CAPTURE_CHUNK_MAX)
 
 enum { CAP_HDR, CAP_DESC, CAP_CHUNK, CAP_SMALL, CAP_SKIP };
@@ -1736,8 +1742,11 @@ struct capture_ring {
 
 static struct capture_ring cap[BERINGIA_GPU_MAX_RINGS];
 static struct capture_registry *capture_reg;
-static uint64_t capture_sink_frames;
+static struct bgr_link2_server *disp_link2;     // the capture surfaces' handoff to vail-relay2
+static uint64_t capture_published_frames;
 static int capture_check;               // BERINGIA_CAPTURE_CHECK: log each published frame's checksum (tests)
+static int capture_sink_mode;           // BERINGIA_CAPTURE_SINK: the A3 test sink instead of viewer-link v2
+static int capture_link_warned;
 
 void capture_close(unsigned int ring);
 
@@ -1753,18 +1762,13 @@ static uint64_t capture_sum(const void *p, size_t n)
 	return h;
 }
 
-/*
- * A3 sink; B1 replaces it with the viewer link. Until gpud has one, record that the frame reached the assembly buffer
- * and acknowledge it immediately: without the ACK both slots would stay busy until the 500 ms stall and the P2 gate
- * would measure nothing after the second frame.
- */
-static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
+/* The first-frame line and the BERINGIA_CAPTURE_CHECK checksum, shared by the real link and the test sink. */
+static void capture_note_publish(const struct capture_frame_meta *m, const void *pixels)
 {
-	(void)ctx;
-	if (!capture_sink_frames)
+	if (!capture_published_frames)
 		fprintf(stderr, "beringia-gpud: capture: first frame surface %u frame %llu epoch %llu\n",
 			m->surface_id, (unsigned long long)m->frame, (unsigned long long)m->epoch);
-	capture_sink_frames++;
+	capture_published_frames++;
 	if (capture_check) {
 		size_t len = (size_t)m->stride * m->height;
 
@@ -1772,6 +1776,56 @@ static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, c
 			m->surface_id, (unsigned long long)m->frame, (unsigned long long)m->epoch,
 			(unsigned long long)capture_sum(pixels, len), len);
 	}
+}
+
+/*
+ * The product sink: hand the frame to viewer-link v2, which copies it into one of the surface's FREE slots and
+ * sends FRAME to the relay. The ACK that frees the registry slot arrives later through bgr_link2_server_poll().
+ * A persistent failure (both slots in flight, no room in the pool) is counted by the registry's dropped counter;
+ * only a missing link is worth a line, once.
+ */
+static int capture_link_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
+{
+	int rc;
+
+	(void)ctx;
+	capture_note_publish(m, pixels);
+	if (!disp_link2) {
+		if (!capture_link_warned) {
+			fprintf(stderr, "beringia-gpud: capture: no viewer link v2; captured frames are dropped "
+				"(start the relay, or set BERINGIA_CAPTURE_SINK=1 for a capture-only run)\n");
+			capture_link_warned = 1;
+		}
+		return -ENOSYS;
+	}
+	rc = bgr_link2_server_publish(disp_link2, pixels, m);
+	return rc;
+}
+
+/* The relay ACKed {surface_id, frame, epoch}: free the registry slot that frame was assembled in. */
+static void capture_link_ack(void *ctx, uint32_t surface_id, uint64_t frame, uint64_t epoch)
+{
+	(void)ctx;
+	capture_ack(capture_reg, surface_id, frame, epoch);
+}
+
+/* UNMAP or a new epoch: withdraw the surface from the relay's pool as well. */
+static void capture_link_unmap(void *ctx, uint32_t surface_id, uint64_t epoch)
+{
+	(void)ctx;
+	if (disp_link2)
+		bgr_link2_server_unmap(disp_link2, surface_id, epoch);
+}
+
+/*
+ * The A3 sink, kept for capture-only tests (BERINGIA_CAPTURE_SINK=1) such as P2, which has no relay: record that the
+ * frame reached the assembly buffer and acknowledge it immediately, so both slots do not stay busy until the 500 ms
+ * stall. It must never be the default: P3's whole point is that the frames reach the relay and the presenter.
+ */
+static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
+{
+	(void)ctx;
+	capture_note_publish(m, pixels);
 	capture_ack(capture_reg, m->surface_id, m->frame, m->epoch);
 	return 0;
 }
@@ -1924,7 +1978,11 @@ int capture_open(unsigned int ring, uint64_t ring_size)
 		capture_close(ring);
 	c = &cap[ring];
 	if (!capture_reg) {
-		struct capture_ops ops = { .publish = capture_sink_publish, .ctx = NULL };
+		struct capture_ops ops = {
+			.publish = capture_sink_mode ? capture_sink_publish : capture_link_publish,
+			.unmap = capture_link_unmap,
+			.ctx = NULL,
+		};
 
 		capture_reg = capture_registry_new(&ops);
 		if (!capture_reg) {
@@ -2107,6 +2165,7 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 					close(kid[i].img_fd);
 			}
 			bgr_link_server_child(disp_link);
+			bgr_link2_server_child(disp_link2);
 			serve_ring(id, rec->ring_size);
 		}
 		if (image_pub_fd >= 0) {        // only the child keeps the write end
@@ -2198,8 +2257,51 @@ static int shutdown_rings(void)
 	}
 	bgr_link_server_destroy(disp_link);	// BYE to the viewers, socket unlinked, pool closed
 	disp_link = 0;
+	bgr_link2_server_destroy(disp_link2);	// BYE to the relay, socket unlinked, pool closed
+	disp_link2 = 0;
 	fprintf(stderr, "beringia-gpud: stopped (%u serving processes, %u supervisor-served rings ended)\n", n, d);
 	return 0;
+}
+
+/*
+ * The viewer-link v2 socket. WSLg's system distribution runs the relay and shares /mnt/wslg, so that is the first
+ * choice; the v1 convention's directory (viewer_link.h) is the fallback on a machine without WSLg, with viewer2.sock
+ * as the name so it never collides with v1's viewer.sock. $BERINGIA_VIEWER_LINK2_SOCK overrides both (tests).
+ */
+static int link2_socket_path(char *buf, size_t len, int instance)
+{
+	const char *env = getenv("BERINGIA_VIEWER_LINK2_SOCK");
+	char name[64];
+	int n;
+
+	if (env && *env) {
+		n = snprintf(buf, len, "%s", env);
+		return n >= 0 && (size_t)n < len ? 0 : -ENAMETOOLONG;
+	}
+	if (instance)
+		snprintf(name, sizeof(name), "beringia-vail2-%d.sock", instance);
+	else
+		snprintf(name, sizeof(name), "beringia-vail2.sock");
+	if (access("/mnt/wslg", W_OK) == 0) {
+		n = snprintf(buf, len, "/mnt/wslg/%s", name);
+		return n >= 0 && (size_t)n < len ? 0 : -ENAMETOOLONG;
+	}
+	{
+		char v1[108], v2[64];
+		const char *slash;
+		size_t dirlen;
+
+		if (bgr_link_socket_path(v1, sizeof(v1), instance, geteuid(), 1) < 0)
+			return -ENOENT;
+		slash = strrchr(v1, '/');
+		dirlen = slash ? (size_t)(slash - v1) : 0;
+		if (instance)
+			snprintf(v2, sizeof(v2), "viewer2%d.sock", instance);
+		else
+			snprintf(v2, sizeof(v2), "viewer2.sock");
+		n = snprintf(buf, len, "%.*s/%s", (int)dirlen, v1, v2);
+		return n >= 0 && (size_t)n < len ? 0 : -ENAMETOOLONG;
+	}
 }
 
 static int supervise(const char *spec)
@@ -2244,6 +2346,26 @@ static int supervise(const char *spec)
 				(unsigned int)geteuid());
 		}
 	}
+	// The capture surfaces' handoff to vail-relay2. Off with BERINGIA_VIEWER_LINK2=0; the A3 test sink
+	// (BERINGIA_CAPTURE_SINK=1) has no relay to hand anything to, so it does not create the socket.
+	if (capture_sink_mode) {
+		fprintf(stderr, "beringia-gpud: viewer link v2 off: BERINGIA_CAPTURE_SINK=1\n");
+	} else if (!getenv("BERINGIA_VIEWER_LINK2") || atoi(getenv("BERINGIA_VIEWER_LINK2"))) {
+		char l2path[108], l2err[160];
+
+		if (link2_socket_path(l2path, sizeof(l2path), link_instance) == 0) {
+			disp_link2 = bgr_link2_server_create(l2path, geteuid(), l2err, sizeof(l2err));
+			if (disp_link2) {
+				bgr_link2_server_set_ack_cb(disp_link2, capture_link_ack, NULL);
+				fprintf(stderr, "beringia-gpud: viewer link v2 READY path=%s\n", l2path);
+			} else {
+				fprintf(stderr, "beringia-gpud: viewer link v2 off: %s\n", l2err);
+			}
+		} else {
+			fprintf(stderr, "beringia-gpud: viewer link v2 off: no socket path for uid %u\n",
+				(unsigned int)geteuid());
+		}
+	}
 	disp_stats_at = now_ms() + DISPLAY_STATS_MS;
 	for (;;) {
 		struct beringia_gpu_rec rec;
@@ -2262,6 +2384,8 @@ static int supervise(const char *spec)
 			fprintf(stderr, "beringia-gpud: the device failed: %s\n", strerror(-r));
 			bgr_link_server_destroy(disp_link);	// the socket goes with the daemon
 			disp_link = 0;
+			bgr_link2_server_destroy(disp_link2);
+			disp_link2 = 0;
 			return 1;	// the serving processes die with this one
 		}
 		while (read(sfd, &si, sizeof(si)) == sizeof(si))
@@ -2298,8 +2422,16 @@ static int supervise(const char *spec)
 			}
 		}
 
-		// The capture rings too: their producer never kicks the daemon, so this loop polls them every
-		// CAPTURE_POLL_MS; capture_tick then turns a presenter that stopped acknowledging into STALLED.
+		// The relay's HELLOs, ACKs and hangups: poll before draining the capture rings so an ACK frees a
+		// registry slot before a new frame is refused. 0 ms here; the loop's own timeout is CAPTURE_POLL_MS
+		// while a capture ring is open, so this runs at that cadence, and a FRAME published later in this
+		// pass still reaches a viewer accepted now.
+		if (disp_link2)
+			(void)bgr_link2_server_poll(disp_link2, 0);
+
+		// The capture rings too: the producer kicks the daemon when a publish finds it waiting, and this
+		// loop also polls them every CAPTURE_POLL_MS; capture_tick then turns a presenter that stopped
+		// acknowledging into STALLED.
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (!cap[id].open)
 				continue;
@@ -2344,6 +2476,20 @@ static int supervise(const char *spec)
 					 (unsigned long long)cs.acks);
 				fprintf(stderr, "[%d] %s\n", getpid(), b);
 			}
+			if (disp_link2) {
+				struct bgr_link2_stats ls;
+				char b[256];
+
+				bgr_link2_server_stats(disp_link2, &ls);
+				snprintf(b, sizeof(b),
+					 "VIEWER_LINK2 clients=%llu surfaces=%llu publishes=%llu dropped=%llu acks=%llu "
+					 "ignored_acks=%llu denied=%llu pool_bytes=%llu",
+					 (unsigned long long)ls.clients, (unsigned long long)ls.surfaces,
+					 (unsigned long long)ls.publishes, (unsigned long long)ls.dropped,
+					 (unsigned long long)ls.acks, (unsigned long long)ls.ignored_acks,
+					 (unsigned long long)ls.denied, (unsigned long long)ls.pool_bytes);
+				fprintf(stderr, "[%d] %s\n", getpid(), b);
+			}
 			disp_stats_at = now + DISPLAY_STATS_MS;
 		}
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
@@ -2377,8 +2523,9 @@ static int supervise(const char *spec)
 				if (timeout < 0 || left_ms < timeout)
 					timeout = left_ms;
 			}
-			/* A capture ring's producer never kicks this daemon (bgr_capture_send has no kick): never sleep on
-			 * BGR_WAIT_DATA without this bound, or nothing would read the ring and capture_tick would not run. */
+			/* The producer kicks when a publish finds the daemon waiting, but a kick can be missed or a chunk
+			 * can be written without one: never sleep on BGR_WAIT_DATA without this bound, or nothing would
+			 * read the ring and capture_tick would not run. */
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 				if (cap[id].open) {
 					cap_any = true;
@@ -2512,5 +2659,6 @@ int main(int argc, char **argv)
 		cache = argv[optind + 2];
 	stats = getenv("XM2V_STATS") != 0;
 	capture_check = getenv("BERINGIA_CAPTURE_CHECK") != 0;
+	capture_sink_mode = getenv("BERINGIA_CAPTURE_SINK") && atoi(getenv("BERINGIA_CAPTURE_SINK"));
 	return supervise(spec);
 }

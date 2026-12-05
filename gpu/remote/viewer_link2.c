@@ -1031,6 +1031,38 @@ void bgr_link2_server_destroy(struct bgr_link2_server *s)
 	free(s);
 }
 
+/*
+ * A forked serving process inherits the supervisor's link. It never polls it, so it only has to
+ * stop holding the fds (the socket must go when the supervisor exits) and the mapping; the path
+ * and the pool belong to the supervisor, so the socket is not unlinked and no BYE is sent (the
+ * supervisor's own client uses its own copy; a viewer sees the supervisor's connection).
+ */
+void bgr_link2_server_child(struct bgr_link2_server *s)
+{
+	int i;
+
+	if (!s)
+		return;
+	for (i = 0; i < s->nclients; i++)
+		if (s->cl[i].fd >= 0) {
+			close(s->cl[i].fd);
+			s->cl[i].fd = -1;
+		}
+	s->nclients = 0;
+	if (s->base)
+		munmap(s->base, s->map_size);
+	s->base = 0;
+	if (s->pool_fd >= 0) {
+		close(s->pool_fd);
+		s->pool_fd = -1;
+	}
+	if (s->listen_fd >= 0) {
+		close(s->listen_fd);
+		s->listen_fd = -1;
+	}
+	s->hdr = 0;
+}
+
 /* ---- the relay's end ---- */
 
 struct bgr_link2_client {

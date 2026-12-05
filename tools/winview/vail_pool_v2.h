@@ -15,7 +15,10 @@
  * Writer (vail-relay2): for each FRAME it copies the pixels into one of the surface's FREE slots, then
  * stores latest_frame, latest_slot and bumps publish_seq (the seqlock word) with release ordering. A
  * slot is FREE only after the presenter ACKed its frame; a frame whose ACK frees a slot is forwarded
- * upstream as {surface_id, frame, epoch}.
+ * upstream as {surface_id, frame, epoch}. The one exception is the relay's 500 ms stall policy
+ * (--stall-ms, mirroring gpud's STALLED): a slot whose frame the presenter has not ACKed for that
+ * long is released to the free list anyway and its frame is forwarded as a release, so a crashed or
+ * hung presenter cannot pin the section forever. It is not presented afterwards.
  *
  * Reader (the Windows presenter): loads publish_seq with acquire, reads latest_frame/latest_slot,
  * copies/presents that slot, loads publish_seq again; a changed word means a publish was in flight and
@@ -33,7 +36,10 @@
 #include <stdint.h>
 
 #define VAIL2_MAGIC             0x4c494156u     /* "VAIL" in little endian */
-#define VAIL2_VERSION           2u
+/* Wire version, independent of the module's v2 name. 3 since C0 added window_x/window_y to the
+ * surface record: vail_pool_v2 and viewer_link2 ship together with the same surface fields, so
+ * their versions move in lockstep and an older peer is refused instead of misreading the table. */
+#define VAIL2_VERSION           3u
 #define VAIL2_MAX_SURFACES      16u             /* Route C's V1 window cap */
 #define VAIL2_SLOTS             2u              /* per surface: one shown, one being filled/copied */
 #define VAIL2_MAX_BYTES         (256u << 20)    /* the whole section, header page included */

@@ -32,8 +32,17 @@ int bgr_capture_chunk_count(uint64_t total, uint32_t max_chunk);
 int bgr_capture_parse(const void *msg, size_t len, struct bgr_capture_frame *out);
 
 /* Sends one frame (meta and len bytes of pixels) as chunks of at most max_chunk bytes. wait (optional) is called
- * with wait_ctx whenever the ring is full. Returns 0, -EINVAL (bad arguments), -EPIPE or -ETIMEDOUT. */
+ * with cb->ctx whenever the ring is full. kick (optional) is called with cb->ctx after a publish that found the
+ * consumer waiting for data (bgr_publish's answer), so a producer can ring the host's doorbell instead of relying
+ * on its poll interval alone; gpud handles the kick as GPU_KICK. cb may be NULL. Returns 0, -EINVAL (bad
+ * arguments), -EPIPE or -ETIMEDOUT. */
+struct bgr_capture_callbacks {
+	void (*wait)(void *ctx);
+	void (*kick)(void *ctx);
+	void *ctx;
+};
+
 int bgr_capture_send(struct bgr *ring, const struct capture_frame_meta *m, const void *pixels, size_t len,
-		     uint32_t max_chunk, uint64_t deadline_ns, void (*wait)(void *), void *wait_ctx);
+		     uint32_t max_chunk, uint64_t deadline_ns, const struct bgr_capture_callbacks *cb);
 
 #endif /* BERINGIA_GPU_CAPTURE_RING_H */

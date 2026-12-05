@@ -112,7 +112,7 @@ GATE_CLAIM_RE = re.compile(
 PROBES = (
     ("route-c-e2e.py --help", ("tests/gpu/route-c-e2e.py", "--help"), ()),
     ("route-c-e2e.py --list", ("tests/gpu/route-c-e2e.py", "--list"),
-     ("capture-ring", "capture-surface", "viewer-link2", "vail-relay2",
+     ("capture-ring", "capture-surface", "capture-chain", "viewer-link2", "vail-relay2",
       "vail2-present")),
     ("route-c-e2e.py --real", ("tests/gpu/route-c-e2e.py", "--real"),
      ("STATUS: PENDING", "P1", "P2", "P3", "Soak")),

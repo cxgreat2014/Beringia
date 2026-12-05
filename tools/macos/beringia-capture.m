@@ -12,18 +12,24 @@
  * The ScreenCaptureKit callback queue only copies the frame (and its metadata) into a bounded queue; one sender
  * thread owns the ring and calls bgr_capture_send with a finite deadline. When the ring is full the wait callback
  * backs off for 200 us, so a slow reader (or a stalled gpud) never blocks WindowServer's delivery of later frames.
- * A frame that cannot be sent is dropped and counted; -EPIPE/-ETIMEDOUT leaves the ring mid-message, so the sender
- * closes it and opens a new one (the protocol requires the caller to close such a ring), and the agent continues.
+ * When a publish finds the daemon waiting for data (bgr_publish's answer), the sender rings its ring's doorbell
+ * (CAPTURE_METHOD_KICK) instead of leaving it to gpud's poll interval. A frame that cannot be sent is dropped and
+ * counted; -EPIPE/-ETIMEDOUT leaves the ring mid-message, so the sender closes it and opens a new one (the protocol
+ * requires the caller to close such a ring), and the agent continues.
  *
  * --synthetic writes a patterned frame without ScreenCaptureKit: the same ring, meta and chunking, so a P2 run can
  * tell "ring/agent" from "SCK/TCC" when something fails.
+ *
+ * --delay SECONDS sleeps before enumerating the shareable windows, so a RunAtLoad agent installed beside its test
+ * windows does not enumerate before they exist (exit 4). --seconds 0 runs until SIGINT/SIGTERM; other out-of-range
+ * values are clamped to the defaults (fps 60, seconds 60) as before, and only --seconds 0 has this meaning.
  *
  * TCC: screen recording is checked with CGPreflightScreenCaptureAccess before any stream is created (--request also
  * asks for it); an ungranted agent exits without producing a partial stream. A LaunchDaemon is granted by path with
  * tools/disk/tcc-grant.py. --synthetic needs no TCC.
  *
  *   beringia-capture [--owner SUBSTR | --window-id ID | --title SUBSTR | --all]
- *                    [--fps N] [--seconds N] [--synthetic] [--list] [--request] [--verbose]
+ *                    [--fps N] [--seconds N | --seconds 0] [--delay N] [--synthetic] [--list] [--request] [--verbose]
  *
  * Exit 0 means at least one frame was delivered to the ring; 2 usage, 3 TCC/shareable content, 4 no window,
  * 5 no stream could start, 6 no frame was sent, 8 the capture ring did not open.
@@ -85,6 +91,7 @@ typedef struct {
 	const char *title;
 	int all;
 	int seconds;
+	int delay;
 	int fps;
 	int fps_given;
 	int synthetic;
@@ -145,7 +152,7 @@ struct sender {
 	struct agent_ring *ring;
 	/* written by the sender thread (or under mu) and read by the reporting loop with __atomic_load_n */
 	volatile uint64_t sent, send_drops, send_errors, reopens, bytes_sent;
-	volatile uint64_t queue_drops;
+	volatile uint64_t queue_drops, kicks;
 	volatile int ring_dead;
 };
 
@@ -227,6 +234,19 @@ static void ring_close(struct agent_ring *ring)
 	memset(ring, 0, sizeof(*ring));
 }
 
+/*
+ * The guest's doorbell: BERINGIA_CALL_GPU_KICK for this ring, exactly as the loader's ring library kicks after a
+ * produce or consume. The capture ring has no wait method in its send path, so without this the daemon would only
+ * find new bytes on its own poll; bgr_publish says when the daemon announced it was waiting, and only then is a
+ * kick useful.
+ */
+static kern_return_t ring_kick(struct agent_ring *ring)
+{
+	if (!ring->open)
+		return kIOReturnNotOpen;
+	return IOConnectCallScalarMethod(ring->conn, CAPTURE_METHOD_KICK, NULL, 0, NULL, NULL);
+}
+
 /* Writes one small capture message (a HELLO or an UNMAP) into the ring, waiting for room as capture_ring.c does. */
 static int ring_write_message(struct agent_ring *ring, const void *msg, size_t len, uint64_t deadline_ns)
 {
@@ -240,7 +260,8 @@ static int ring_write_message(struct agent_ring *ring, const void *msg, size_t l
 		if (ring->r.out_pos != before) {
 			p += k;
 			n -= k;
-			bgr_publish(&ring->r);
+			if (bgr_publish(&ring->r))
+				ring_kick(ring);
 		}
 		if (!n && !bgr_pad_pending(&ring->r))
 			return 0;
@@ -387,6 +408,14 @@ static void send_wait(void *ctx)
 	usleep(200);
 }
 
+static void sender_kick(void *ctx)
+{
+	struct sender *s = ctx;
+
+	if (ring_kick(s->ring) == KERN_SUCCESS)
+		__atomic_fetch_add(&s->kicks, 1, __ATOMIC_RELAXED);
+}
+
 /* The sender thread owns the ring: after -EPIPE/-ETIMEDOUT the ring is mid-message and must be closed, so open a new
  * one and announce it again. Frames of the old ring are gone; gpud forgets its surfaces when the old ring closes. */
 static void sender_ring_reopen(struct sender *s)
@@ -442,8 +471,9 @@ static void *sender_main(void *arg)
 		}
 		if (s->ring->open) {
 			uint64_t deadline = mono_ns() + CAPTURE_SEND_DEADLINE_NS;
+			const struct bgr_capture_callbacks cb = { send_wait, sender_kick, s };
 			int rc = bgr_capture_send(&s->ring->r, &item->meta, item->pixels, item->len, item->max_chunk,
-						  deadline, send_wait, NULL);
+						  deadline, &cb);
 
 			if (rc == 0) {
 				__atomic_fetch_add(&s->sent, 1, __ATOMIC_RELAXED);
@@ -701,8 +731,8 @@ static int fps_for_window(const Options *options, SCWindow *window, pid_t front_
 {
 	int fps = options->fps;
 
-	/* --all's default: the focused application's windows get 120 fps instead of 60. An explicit --fps is the rate
-	 * for every window, so --fps 30 means 30. */
+	/* --all's default: every window of the frontmost application gets 120 fps instead of 60. An explicit --fps is
+	 * the rate for every window, so --fps 30 means 30. */
 	if (options->all && !options->fps_given && front_pid > 0 && window.owningApplication &&
 	    window.owningApplication.processID == front_pid)
 		fps = 120;
@@ -933,14 +963,16 @@ static uint64_t synthetic_run(struct sender *sender, const Options *options)
 	const size_t len = (size_t)stride * height;
 	uint64_t frame = 0;
 	uint64_t period = 1000000000ull / (uint64_t)options->fps;
-	uint64_t deadline = mono_ns() + (uint64_t)options->seconds * 1000000000ull;
+	uint64_t deadline = options->seconds > 0 ?
+		mono_ns() + (uint64_t)options->seconds * 1000000000ull : 0;
 	uint64_t next;
 	double last_report = CFAbsoluteTimeGetCurrent();
 
-	printf("beringia-capture: synthetic %ux%u BGRA surface=%u for %d s at %d fps\n", width, height,
-	       CAPTURE_SYNTH_SURFACE, options->seconds, options->fps);
+	printf("beringia-capture: synthetic %ux%u BGRA surface=%u for %s at %d fps\n", width, height,
+	       CAPTURE_SYNTH_SURFACE, options->seconds > 0 ? "the requested time" : "until a signal",
+	       options->fps);
 	next = mono_ns();
-	while (!g_stop && mono_ns() < deadline &&
+	while (!g_stop && (options->seconds == 0 || mono_ns() < deadline) &&
 	       !__atomic_load_n(&sender->ring_dead, __ATOMIC_ACQUIRE)) {
 		unsigned char *pixels = malloc(len);
 		struct capture_frame_meta meta;
@@ -998,10 +1030,14 @@ static void usage(FILE *out)
 {
 	fprintf(out,
 		"usage: beringia-capture [--owner SUBSTR | --window-id ID | --title SUBSTR | --all]\n"
-		"                        [--fps N] [--seconds N] [--synthetic] [--list] [--request] [--verbose]\n"
-		"  --all       one stream per on-screen layer-0 window (up to 16 by area); with no --fps the focused\n"
+		"                        [--fps N] [--seconds N] [--delay N] [--synthetic] [--list] [--request]\n"
+		"                        [--verbose]\n"
+		"  --all       one stream per on-screen layer-0 window (up to 16 by area); with no --fps the frontmost\n"
 		"              application's windows run at 120 fps and the rest at 60\n"
+		"  --seconds 0 keep capturing until SIGINT/SIGTERM (the product mode); N > 0 runs N seconds\n"
+		"  --delay N   wait N seconds before enumerating windows (a RunAtLoad agent beside its test windows)\n"
 		"  --synthetic patterned frames without ScreenCaptureKit (the ring and the agent only)\n"
+		"  Values outside fps 1..240 or seconds 1..3600 (except 0) fall back to 60.\n"
 		"  exit 0 when at least one frame reached the capture ring\n");
 }
 
@@ -1046,6 +1082,8 @@ int main(int argc, char **argv)
 			options.title = argv[++i];
 		} else if (i + 1 < argc && !strcmp(argv[i], "--seconds")) {
 			options.seconds = atoi(argv[++i]);
+		} else if (i + 1 < argc && !strcmp(argv[i], "--delay")) {
+			options.delay = atoi(argv[++i]);
 		} else if (i + 1 < argc && !strcmp(argv[i], "--fps")) {
 			options.fps = atoi(argv[++i]);
 			options.fps_given = 1;
@@ -1057,8 +1095,10 @@ int main(int argc, char **argv)
 	}
 	if (options.fps <= 0 || options.fps > 240)
 		options.fps = 60;
-	if (options.seconds <= 0 || options.seconds > 3600)
+	if (options.seconds < 0 || options.seconds > 3600)
 		options.seconds = 60;
+	if (options.delay < 0 || options.delay > 600)
+		options.delay = 0;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	signal(SIGINT, on_signal);
@@ -1102,13 +1142,14 @@ int main(int argc, char **argv)
 		pthread_join(thread, NULL);
 		sent = __atomic_load_n(&sender.sent, __ATOMIC_RELAXED);
 		printf("beringia-capture: SUMMARY synthetic frames=%llu sent=%llu bytes=%llu queue_drops=%llu "
-		       "send_drops=%llu send_errors=%llu reopens=%llu\n",
+		       "send_drops=%llu send_errors=%llu reopens=%llu kicks=%llu\n",
 		       (unsigned long long)produced, (unsigned long long)sent,
 		       (unsigned long long)__atomic_load_n(&sender.bytes_sent, __ATOMIC_RELAXED),
 		       (unsigned long long)__atomic_load_n(&sender.queue_drops, __ATOMIC_RELAXED),
 		       (unsigned long long)__atomic_load_n(&sender.send_drops, __ATOMIC_RELAXED),
 		       (unsigned long long)__atomic_load_n(&sender.send_errors, __ATOMIC_RELAXED),
-		       (unsigned long long)__atomic_load_n(&sender.reopens, __ATOMIC_RELAXED));
+		       (unsigned long long)__atomic_load_n(&sender.reopens, __ATOMIC_RELAXED),
+		       (unsigned long long)__atomic_load_n(&sender.kicks, __ATOMIC_RELAXED));
 		ring_close(&ring);
 		return sent > 0 ? 0 : 6;
 	}
@@ -1126,6 +1167,21 @@ int main(int argc, char **argv)
 				"kTCCServiceScreenCapture ...) or run once with --request\n");
 			return 3;
 		}
+	}
+
+	/* RunAtLoad starts the agent and its test windows together: wait before enumerating, or --all/--owner finds
+	 * nothing and exits 4. The run loop keeps the process responsive to SIGINT/SIGTERM during the delay. */
+	if (options.delay > 0) {
+		double until = CFAbsoluteTimeGetCurrent() + (double)options.delay;
+
+		printf("beringia-capture: delaying %d s before enumerating windows\n", options.delay);
+		while (!g_stop && CFAbsoluteTimeGetCurrent() < until) {
+			NSDate *slice = [NSDate dateWithTimeIntervalSinceNow:0.25];
+
+			[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:slice];
+		}
+		if (g_stop)
+			return 0;
 	}
 
 	{
@@ -1218,9 +1274,9 @@ int main(int argc, char **argv)
 				ring_close(&ring);
 				return 8;
 			}
-			printf("beringia-capture: capturing %lu window(s) for %d s\n", (unsigned long)slots.count,
-			       options.seconds);
-			while (!g_stop && CFAbsoluteTimeGetCurrent() < deadline &&
+			printf("beringia-capture: capturing %lu window(s) %s\n", (unsigned long)slots.count,
+			       options.seconds > 0 ? "for the requested time" : "until a signal");
+			while (!g_stop && (options.seconds == 0 || CFAbsoluteTimeGetCurrent() < deadline) &&
 			       !__atomic_load_n(&sender.ring_dead, __ATOMIC_ACQUIRE)) {
 				NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.25];
 
@@ -1258,14 +1314,15 @@ int main(int argc, char **argv)
 				if (elapsed < 0.001)
 					elapsed = 0.001;
 				printf("beringia-capture: SUMMARY windows=%lu sent=%llu bytes=%llu queue_drops=%llu "
-				       "send_drops=%llu send_errors=%llu reopens=%llu stream_failures=%d elapsed=%.1fs "
-				       "avg_fps=%.1f\n",
+				       "send_drops=%llu send_errors=%llu reopens=%llu kicks=%llu stream_failures=%d "
+				       "elapsed=%.1fs avg_fps=%.1f\n",
 				       (unsigned long)slots.count, (unsigned long long)sent,
 				       (unsigned long long)__atomic_load_n(&sender.bytes_sent, __ATOMIC_RELAXED),
 				       (unsigned long long)__atomic_load_n(&sender.queue_drops, __ATOMIC_RELAXED),
 				       (unsigned long long)__atomic_load_n(&sender.send_drops, __ATOMIC_RELAXED),
 				       (unsigned long long)__atomic_load_n(&sender.send_errors, __ATOMIC_RELAXED),
 				       (unsigned long long)__atomic_load_n(&sender.reopens, __ATOMIC_RELAXED),
+				       (unsigned long long)__atomic_load_n(&sender.kicks, __ATOMIC_RELAXED),
 				       stream_failures, elapsed, (double)sent / elapsed);
 				rc = sent > 0 ? 0 : 6;
 			}

@@ -5,10 +5,11 @@
     python -I tests/gpu/route-c-e2e.py --out DIR [--list] [--real] [--soak SECONDS] [--self-test]
                                        [--skip-build] [--distro NAME] [--repo WSL_PATH]
 
-Default: build the Linux/Windows-stage artifacts, then run the five stage suites in this order:
+Default: build the Linux/Windows-stage artifacts, then run the six stage suites in this order:
 
     capture-ring      gpu/remote/test/capture_ring_test.c    (the capture wire format on a real ring)
-    capture-surface   gpu/remote/test/capture_surface_test.c (two-slot registry, epoch, ACK, stall)
+    capture-surface   gpu/remote/test/capture_surface_test.c (two-slot registry, epoch, ACK, stall, geometry)
+    capture-chain     tests/gpu/route-c-chain.sh             (capture ring -> gpud -> viewer-link v2 -> fake relay)
     viewer-link2      tests/gpu/viewer-link2.sh              (viewer-link v2 round trip, no guest)
     vail-relay2       tools/winview/vail_relay2_test.py      (relay into a VAIL v2 section, no guest)
     vail2-present     tools/winview/vail2_present_test.py    (native presenter on a fake producer)
@@ -61,6 +62,7 @@ STAGES = [
      '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/capture-ring-test"'),
     ("capture-surface", "linux", 300,
      '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/capture-surface-test"'),
+    ("capture-chain", "linux", 300, "bash tests/gpu/route-c-chain.sh"),
     ("viewer-link2", "linux", 300, "bash tests/gpu/viewer-link2.sh"),
     ("vail-relay2", "linux", 600,
      'python3 -I tools/winview/vail_relay2_test.py --out "{out}/vail-relay2"'),
@@ -319,9 +321,10 @@ P1 - capture-probe (FIRST GO/NO-GO)
 -----------------------------------
 Build the probe and the window owner:
   bash tools/macos/build.sh capture-probe redwindow
-One image patch installs redwindow first and capture-probe second, then grants TCC by path:
+One image patch installs redwindow first and capture-probe second, then grants TCC by path
+(--aqua installs one user-session agent; --agent would install LoginWindow and Aqua copies):
   scripts/run/experiment.sh --note "P1 capture-probe" --keep-running \\
-    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
 Layer 0 is required: the shared selector (tools/macos/sck-window.m) drops every window whose
 windowLayer != 0, while redwindow defaults to NSScreenSaverWindowLevel. Pass redwindow --level 0
 (or the selector finds nothing). Enumeration guarantee: capture-probe sleeps --delay 30 s and then
@@ -343,19 +346,32 @@ Required observations:
 P2 - agent + beringia-gpud (one window)
 ---------------------------------------
 Build check (executable locally, already green): bash tests/gpu/build-agent-check.sh
+P2 has no relay, so start the trial with BERINGIA_CAPTURE_SINK=1: the A3 test sink acknowledges
+each frame at once. Without it gpud publishes over viewer-link v2 and, with no relay, both slots
+fill and later frames are counted as dropped (the correct product default, not a P2 failure).
 One image patch installs redwindow and the agent, then grants TCC by path:
+  export BERINGIA_CAPTURE_SINK=1
   scripts/run/experiment.sh --note "P2 agent one window" --keep-running \\
-    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
-Ordering: both are RunAtLoad LaunchAgents and beringia-capture has no --delay, so it can enumerate
-before redwindow's window exists and exit 4. redwindow must be installed with --level 0 (the
-selector drops layer != 0). Exit 4 is an ordering failure, not capture/TCC; rerun the experiment
-(or confirm the window with the agent's --list) instead of scoring P2. First isolate the transport
-with no window at all: beringia-capture --synthetic --seconds 60 --fps 60.
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+--aqua installs one LaunchAgent in the user session; --agent would install two (LoginWindow and
+Aqua) and they can race for the same windows. Ordering: the agent's --delay 20 keeps its single
+enumeration after redwindow's window exists. redwindow must be installed with --level 0 (the
+selector drops layer != 0). Exit 4 is an ordering failure, not capture/TCC; increase --delay and
+rerun (or confirm the window with the agent's --list) instead of scoring P2. First isolate the
+transport with no window at all: beringia-capture --synthetic --seconds 60 --fps 60.
 Required observations:
-  * gpud counters: CAPTURE surfaces=1 dropped=0.
-  * >=55 frames/s for 60 s; the agent log reports sent=/avg_fps= and exits 0.
+  * gpud counters: CAPTURE surfaces=1 dropped=0 (with BERINGIA_CAPTURE_SINK=1).
+  * >=55 frames/s for 60 s; the agent log reports sent=/avg_fps=/kicks= and exits 0.
+  * The agent's started: line reports pointPixelScale; V1 requires 1.00. Record it.
   * Full-screen T5/T6 counters are unchanged from the P0 baseline (143.5/s and the T5/T6 counts).
   * Restart tccd, rerun, and confirm the path grant still produces surfaces=1 (record both runs).
+
+Product TCC prompt (P1b/P2b) - PENDING
+--------------------------------------
+P1/P2 grant screen capture by path and never exercise the product prompt. Install the agent with
+--request in an Aqua LaunchAgent, approve the prompt, confirm preflight=1 and a stream, relaunch
+and confirm the saved grant. Not run; see the acceptance note section 4. Do not report this path
+as delivered until that run is recorded.
 
 P3 - relay + presenter + full-screen regression (two windows)
 -------------------------------------------------------------
@@ -364,31 +380,38 @@ Build the Windows-side binaries through WSL:
       "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
 One image patch installs two redwindow instances (two windows) and the agent, then grants TCC:
   scripts/run/experiment.sh --note "P3 two windows" --keep-running \\
-    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 The two redwindows open at the same centre; both are on-screen layer-0 windows (--level 0), so
---all yields surfaces 1 and 2. Move one aside if distinct geometry is wanted. --all captures
-every on-screen layer-0 window, so surfaces=2 holds only when the two redwindows are the only
-layer-0 windows: close or minimize other applications' windows, or read the actual count from
-beringia-capture --list and select exactly two with --window-id. With --fps omitted, --all gives
-the focused application's window 120 fps and the rest 60.
-Ordering: both redwindows and beringia-capture are RunAtLoad LaunchAgents and the agent has no
---delay, so --all can enumerate before the windows exist and exit 4. redwindow must be installed
-with --level 0 (the selector drops layer != 0). Exit 4 is ordering, not SCK/TCC; rerun (or
-confirm both windows with the agent's --list) and do not score P3 on an exit-4 run.
-beringia-capture has no --delay; if it recurs, read the window ids with --list and select two
-with --window-id, or relaunch the agent with launchctl kickstart -k gui/$(id -u)/org.beringia.capture
-once the windows exist.
-In the user distribution, with the guest's viewer-link v2 socket:
+--all --owner redwindow captures exactly those two processes' windows (surfaces 1 and 2) without
+depending on other applications' windows being closed. Move one aside if distinct geometry is
+wanted. --delay 30 keeps the agent's one enumeration after both windows exist; if exit 4 still
+recurs, relaunch the agent once the windows exist and do not score P3 on that run.
+The trial's gpud publishes over viewer-link v2 (no BERINGIA_CAPTURE_SINK) and prints
+"viewer link v2 READY path=..."; that is the relay's --link path. Run the relay in the WSLg
+SYSTEM distribution (wsl.exe --system, user wslg), not the user distribution: it mounts
+/mnt/shared_memory, shares /mnt/wslg with the user distribution, and reaches the user tree under
+/mnt/wslg/distro:
   <vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \\
       --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
-On Windows, beside the existing full-screen process:
+The relay prints VAIL2_RELAY_READY file=... path=...; path= is the Windows object
+(WSL\\<VM-GUID>\\wslg\\<name>) and is the source of truth for the presenter. On Windows, beside
+the existing full-screen process:
   beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
+With --vm and a --section without a backslash, the presenter derives WSL\\<VM-GUID>\\wslg\\<section>
+itself; the relay's printed path= may be passed verbatim instead.
 Required observations:
-  * CAPTURE surfaces=2 (the two redwindows only); each window >=55 frames/s.
-  * unknown=0; dropped=0 (bounded drops of NEW frames are allowed only if the log proves no OLD frame
-    was overwritten; an unacknowledged slot is never reused).
+  * CAPTURE surfaces=2 (the two redwindows only); each window >=55 frames/s from the presenter's
+    per-surface "presenter: surface id=N presented=COUNT" line (and/or the relay's published=),
+    not from gpud's aggregate CAPTURE counters alone. Both per-surface counts must grow.
+  * unknown=0 is the FULL-SCREEN stats line (display_stats: sent=... unknown=...); the capture path
+    has no unknown counter. The window path's counters are gpud's CAPTURE ... dropped=0 and the
+    relay's VIEWER_LINK2 ... dropped=/acks=. Bounded drops of NEW frames are allowed only if the
+    log proves no OLD frame was overwritten; an unacknowledged slot is never reused.
   * Full-screen T5/T6 counters unchanged and the full-screen rate still ~143.5/s while both windows run.
   * No duplicate/stale/wrong-epoch ACK; presenter RSS is flat.
+  * Input observation: click a known point in window A, type a known string, and verify the guest
+    focused the expected window; then click a point of A covered by B and confirm B receives it.
+    V1 input is global HID routing (no per-surface targeting).
   * T-P2 uses one window (surfaces=1); T-P3 uses two windows (surfaces=2).
 
 Soak - 30 minutes (real gate only; see --soak SECONDS)
@@ -410,13 +433,14 @@ presenter running beside it). Keep every process up for {seconds} s without a re
   * relay: the P3 vail-relay2 command, kept running
   * full-screen: the existing viewer/winview process, untouched
 Sample every 60 s:
-  * presenter RSS and thread/handle counts;
-  * beringia-gpud's CAPTURE lines (surfaces, dropped, stalled, unknown);
-  * full-screen T5/T6 counters and the full-screen rate.
+  * presenter RSS and thread/handle counts, and each surface's "presenter: surface id=N presented=";
+  * beringia-gpud's CAPTURE lines (surfaces, dropped, partial, stalled, acks) and VIEWER_LINK2 lines;
+  * the full-screen stats line's unknown= counter, and T5/T6 counters/frame rate.
 Required observations:
   * {seconds} s continuous with no crash, no restart and no process death.
   * Presenter RSS and slot counts bounded and flat (no monotonic growth); no unACKed-slot growth.
-  * Both window rates (>=55 frames/s each) and the full-screen rate (~143.5/s) hold; unknown=0.
+  * Both per-surface presented= counts (>=55 frames/s each) and the full-screen rate (~143.5/s) hold;
+    the full-screen unknown= stays 0 (the capture path has no unknown counter).
 Record the run id, commit, commands and observations in docs/research/2026-12-05-route-c-update.md.
 """
 

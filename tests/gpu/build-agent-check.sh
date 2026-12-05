@@ -35,10 +35,10 @@ magic=$(od -An -tx1 -N4 "$bin" | tr -d ' \n')
 echo "PASS mach-o magic $magic"
 
 strings -a "$bin" > "$tmp/strings"
-for s in --synthetic --all --window-id --owner --seconds --fps; do
+for s in --synthetic --all --window-id --owner --seconds --fps --delay; do
 	grep -q -- "$s" "$tmp/strings" || fail "the usage string $s is not in $bin"
 done
-echo "PASS usage strings (--synthetic --all --window-id --owner --seconds --fps)"
+echo "PASS usage strings (--synthetic --all --window-id --owner --seconds --fps --delay)"
 
 objdump=
 for c in "${LLVM_BIN:-/usr/lib/llvm-21/bin}/llvm-objdump" llvm-objdump-21 llvm-objdump; do

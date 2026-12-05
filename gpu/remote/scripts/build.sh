@@ -17,6 +17,8 @@
 #   capture-rings-test     test/capture_rings_test.c: two capture rings with a chunk split across drains (loopback)
 #   capture-open-test      test/capture_open_test.c: one ring open with chosen flags through the loopback device or the
 #                          guest stand-in (tests/gpu/kmod), for the capture ring's opening path
+#   capture-chain-test     test/capture_chain_test.c: a capture producer -> gpud's loopback -> viewer-link v2 ->
+#                          a fake relay (SETUP/FRAME/UNMAP/ACK), including the 1080p end-to-end rate case
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 . "$(dirname "$0")/../../dxg/scripts/xnulinux.sh"
@@ -48,7 +50,7 @@ else
 fi
 log "beringia-gpud"
 gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" "$here/viewer_link.c" \
-	"$here/capture_ring.c" "$here/capture_surface.c" \
+	"$here/viewer_link2.c" "$here/capture_ring.c" "$here/capture_surface.c" \
 	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/beringia-gpud"
 log "libxnu_m2v_ring.so"
 gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
@@ -60,6 +62,8 @@ gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_surface_test.c" "$her
 	-o "$out/capture-surface-test"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_rings_test.c" -o "$out/capture-rings-test"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_open_test.c" -o "$out/capture-open-test"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/capture_chain_test.c" "$here/capture_ring.c" \
+	"$here/viewer_link2.c" -o "$out/capture-chain-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"
