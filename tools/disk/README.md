@@ -89,3 +89,32 @@ says otherwise), and `--synthetic` writes patterned frames without ScreenCapture
 narrowed to the ring/agent or to SCK/TCC. A closed window is withdrawn from the host and its stream stopped; a
 minimized one is withdrawn (Blank) and returns under a new epoch; a resized window gets an updated stream
 configuration so the epoch moves with its new geometry.
+
+### Installing and running the agent in V1
+
+The product path is the system Screen Recording prompt: install the agent as a LaunchAgent in
+the user's Aqua session so the prompt is attributed to the user and approved once (it survives
+reboots):
+
+```sh
+python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --fps 60 "$MNT"
+```
+
+The path-based grant above is for test images only: a LaunchDaemon gets no prompt, so the run's
+copy is granted by path with `tools/disk/tcc-grant.py`. Do not present that as the product
+flow. If capture is not authorized the agent exits explicitly before starting a stream; no
+half-stream is produced.
+
+V1 limits: 60 fps per window by default and 120 for the focused application's window; per-window
+144 is not in V1. The mapping assumes a fixed 1920x1080 guest display at 1:1 point/pixel and
+scales input to the HID's 0..32767 axes. When the *guest* window closes, the agent stops that
+stream and withdraws the surface (minimized and resized windows are described above); closing
+the Windows presenter's window only stops presenting/ACKing and leaves the guest stream
+running. The agent does not move or resize the guest window.
+
+Fallback: do not start the agent (or the relay/presenter) and no window surface exists; the
+full-screen B7 path is unaffected. If an older host rejects the new capture/open flag or v2
+messages, the agent exits without a stream rather than producing a partial one. The real
+P1/P2/P3/soak gates are still PENDING; see
+`docs/research/2026-12-05-route-c-v1-acceptance.md`.

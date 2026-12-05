@@ -283,3 +283,63 @@ events to a temp file:
 ```sh
 python3 tools/winview/vail_relay2_test.py --out "$HOME/beringia-work/c2-vail2"
 ```
+
+## Route C V1: run, install and fallback
+
+V1 is the window path beside the unchanged full-screen stream. `beringia-presenter` maps the
+VAIL v2 section read-only and gives each captured window surface (ids 1..16) one borderless,
+topmost Win32 window. Surface 0 stays with the existing full-screen presenter and the B7 state
+machine; the window path never opens, ACKs or displays it.
+
+Build every output (through WSL, outside the repository):
+
+```sh
+tools/winview/build.sh /path/outside/repo/winview.exe /path/outside/repo/feed-server \
+  /path/outside/repo/shm-server /path/outside/repo/winfeed /path/outside/repo/vail-relay2 \
+  /path/outside/repo/vail-map2.exe /path/outside/repo/beringia-presenter.exe
+```
+
+In the user distribution, with the guest's viewer-link v2 socket (the relay runs in the system
+distribution and writes the section under `/mnt/shared_memory`):
+
+```sh
+vail-relay2 --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
+  --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
+```
+
+On Windows, beside the existing full-screen process (no service or installer in V1; the
+binaries are plain executables):
+
+```powershell
+.\beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm "<VM-GUID>"
+```
+
+`--seconds N` bounds a test run. `--control-tcp` is the test-only transport used by
+`tools/winview/vail2_present_test.py`; production uses the hvsocket `--vm` path.
+
+### V1 limits
+
+- 60 fps per window by default; the focused application's window may run at 120 fps. Per-window
+  144 is not in V1.
+- Fixed 1920x1080 guest display at 1:1 point/pixel. Input is scaled to the guest HID's absolute
+  0..32767 axes; non-1080p, Retina/non-1:1 and multiple displays are not handled.
+- Close or eviction stops presenting and ACKing; it does not stop the guest's capture stream.
+  The relay's 500 ms stall policy releases unACKed slots instead. At most 16 surfaces.
+- `Alt+F11` hides/shows the windows (capture, Present and ACKs continue; full-screen is
+  unaffected); `Alt+drag` moves a window; bare F11 goes to the focused guest window. Without
+  Alt, the whole client area is guest input.
+- Code signing, notarization and an installer are P6, not V1.
+
+### Fallback
+
+- Do not start `beringia-presenter`: window surfaces are simply not displayed; the full-screen
+  stream is unaffected.
+- Do not start the capture agent or the relay: no capture surface exists; full-screen is
+  unaffected.
+- If an older host or relay rejects the new capture/open or v2 messages, the agent exits
+  without a stream; no partial window appears and full-screen stays up.
+- `--capture-compat` is for screenshots of a flip/MPO window only; it is not a display fallback
+  and not a performance path.
+
+The real P1/P2/P3/soak gates are still PENDING; see
+`docs/research/2026-12-05-route-c-v1-acceptance.md` for the exact commands and observations.

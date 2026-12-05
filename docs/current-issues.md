@@ -694,3 +694,27 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
   `PresentBufferAck` 后才复用 buffer（`rdprail.c:2737-2795,1305-1329`、`gl-renderer.c:2817-2834`）。
   后续 single-readback 必须保留“CPU 可见同步完成→发布→ACK→复用”，不能把 registration 当作 guest RAM
   alias 已可安全发布的证明。下一步应优化实际 readback 的目标缓冲和所有权，而不是绕过 CPU sync。
+
+### 2026-12-05：Route C V1 窗口显示（安装、回退与限制）
+
+- **本机（无 guest）五个 loopback 阶段全部 PASS**：capture-ring、capture-surface、viewer-link2、
+  vail-relay2、vail2-present（`tests/gpu/route-c-e2e.py` 5/5）。真实 **P1/P2/P3/30 分钟 soak 全部
+  PENDING**：没有 boot、没有 runq、没有 VM；本机 PASS 不能当作真实验收。
+- **行为**：窗口默认 60 fps，聚焦应用窗口 120 fps，**不做每窗口 144**；固定 1920×1080、1:1 点/像素，
+  输入按 HID 绝对轴 0..32767 归一化；surface 0 的全屏 B7 状态机与现有 presenter 完全不变，窗口
+  surface 1..16 置顶在旁边，最多 16 个。
+- **关闭/淘汰**：`WM_CLOSE` 只隐藏 Windows 窗口并停止 Present/ACK，**不停 guest 的 SCK 流、不关 guest
+  窗口**；relay 的 500 ms stall 释放未 ACK 槽，guest 继续捕获。第 17 个 surface 先淘汰隐藏/最小化窗口，
+  否则拒绝并计数。
+- **模式与输入**：`Alt+F11` 隐藏/显示窗口（捕获、Present、ACK 继续，全屏不受影响）；`Alt+drag` 移动窗口；
+  裸 F11 转发给聚焦的 guest 窗口；不按 Alt 时整个客户区都是 guest 输入。
+- **TCC**：产品路径是系统屏幕录制提示（用户 Aqua 会话里的 LaunchAgent，授权一次并跨重启保留）；
+  测试镜像才用 `tools/disk/tcc-grant.py` 按路径预置（LaunchDaemon 不会弹提示）。未授权时 agent 明确
+  退出，不产生半流。
+- **回退**：不启动 `beringia-presenter` 就不显示窗口，全屏不受影响；不启动 agent 或 relay 就没有
+  capture surface；旧 host 拒绝新 capture/open flag 或 v2 消息时 agent 退出，不产生半流，全屏保持。
+- **不在 V1**：C2 的 `SLContentStream`、C3 的 WindowServer 内 `WSCaptureStream`、每窗口 144、
+  多显示器/DPI、菜单栏/Dock 的窗口化、代码签名/公证/安装器（P6）。
+- **依据**：`docs/research/2026-12-05-route-c-v1-acceptance.md`（验收表、P1/P2/P3/soak 命令与观测）、
+  `tests/gpu/route-c-e2e.py`、`tests/gpu/route-c-docs-check.py`；安装与回退另见
+  `tools/winview/README.md` 和 `tools/disk/README.md` 的 Route C V1 一节。
