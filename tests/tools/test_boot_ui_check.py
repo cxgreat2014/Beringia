@@ -58,6 +58,49 @@ def desktop_frame(w, h):
     return rows
 
 
+def dock_desktop_frame(w, h):
+    """A dark-mode desktop (mean < 80) with a Dock: a bar-shaped dark run in the checker's
+    progress-bar band, plus a bright window over the band's middle. Content is still above 3%,
+    so it must classify as desktop, not as the dark boot screen."""
+    rows = [[(44, 44, 44)] * w for _ in range(h)]
+    y0, y1 = int(h * 0.88), int(h * 0.95)  # the Dock bar
+    for y in range(y0, y1):
+        for x in range(int(w * 0.06), int(w * 0.94)):
+            rows[y][x] = (10, 10, 10)
+    for y in range(int(h * 0.60), h):  # a bright window covering the band's middle
+        for x in range(int(w * 0.44), int(w * 0.56)):
+            rows[y][x] = (210, 210, 210)
+    return rows
+
+
+def dark_boot_frame(w, h):
+    """The early dark progress screen: mean < 80, no bright content, a thin bar (fill 2 px)."""
+    rows = [[(48, 48, 48)] * w for _ in range(h)]
+    y0 = int(h * 0.88)  # bar_fill samples every second row: keep the bar on a sampled row
+    for y in range(y0, y0 + 2):
+        for x in range(int(w * 0.45), int(w * 0.45) + 2):
+            rows[y][x] = (16, 16, 16)  # below the row background (48) minus the 25 threshold
+    return rows
+
+
+def test_dark_desktop_with_dock_is_desktop():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(2)]
+    frames += [(3000 + i * 1000, dock_desktop_frame(w, h), w, h) for i in range(5)]
+    r = run(make_dir(frames))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "PASS" in r.stdout
+
+
+def test_dark_progress_screen_is_boot():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, dark_boot_frame(w, h), w, h) for i in range(3)]
+    frames += [(4000 + i * 1000, desktop_frame(w, h), w, h) for i in range(5)]
+    r = run(make_dir(frames))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "PASS" in r.stdout
+
+
 def blank_frame(w, h):
     return [[(0, 0, 0)] * w for _ in range(h)]
 

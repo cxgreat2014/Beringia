@@ -98,10 +98,15 @@ def bar_fill(w, h, bpp, px):
 def classify(w, h, bpp, px):
     mean, gray, content = frame_metrics(w, h, bpp, px)
     fill = bar_fill(w, h, bpp, px)
-    if gray >= BOOTGRAY_MIN or (mean < DARK_MEAN and fill > 0):
+    if gray >= BOOTGRAY_MIN:
         cls = "boot"
-    elif mean < BLANK_MEAN or (mean < DARK_MEAN and content < DARK_CONTENT_MAX):
+    elif mean < BLANK_MEAN:
         cls = "blank"
+    elif mean < DARK_MEAN and content < DARK_CONTENT_MAX:
+        # The dark progress screen carries a bar and no real content; the dark WindowServer
+        # root (cursor only) is blank. A dark desktop clears DARK_CONTENT_MAX and falls
+        # through: its Dock is a bar-shaped dark run too, so content is the discriminator.
+        cls = "boot" if fill > 0 else "blank"
     elif content >= DESKTOP_CONTENT_MIN:
         cls = "desktop"
     else:
