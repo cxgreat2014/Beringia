@@ -314,6 +314,7 @@ struct budget_metric {
 static struct budget_metric registration_total, registration_readback;
 static struct budget_metric fused_total, fused_readback;
 static struct budget_metric upload_total, upload_copy;
+static struct budget_metric readback;
 static uint64_t fused_ack_ok, fused_ack_fail;
 static uint64_t upload_ack_ok, upload_ack_fail;
 static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -348,6 +349,8 @@ static void *ring_stats(void *unused)
 		budget_report(&upload_total, "upload_total", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		budget_report(&upload_copy, "upload_copy", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&readback, "readback", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		fprintf(stderr, "[%d] UPLOAD ack_ok=%llu ack_fail=%llu\n", getpid(),
 			(unsigned long long)upload_ack_ok, (unsigned long long)upload_ack_fail);
@@ -456,6 +459,12 @@ static void budget_record(struct budget_metric *m, uint64_t ns, pthread_mutex_t 
 		m->max_ns = ns;
 	if (lock)
 		pthread_mutex_unlock(lock);
+}
+
+/* The plain xm2v_texture_get_bytes call, timed in its gputrace wrapper (gputrace.c). */
+void gpud_budget_readback(uint64_t ns)
+{
+	budget_record(&readback, ns, &registration_lock);
 }
 
 static void budget_percentile(const struct budget_metric *m, unsigned int pct, char out[24])

@@ -32,6 +32,8 @@ _SUMMARY_RE = re.compile(
 _GPUD_RING_RE = re.compile(r"ring 1 \(display\): (\d+) sent")
 # [683467] BUDGET display_process n=11 mean=1.275 ms ...
 _GPUD_BUDGET_RE = re.compile(r"BUDGET display_process n=\d+ mean=([\d.]+) ms")
+# [683467] BUDGET readback n=120 mean=8.734 ms ...
+_GPUD_READBACK_RE = re.compile(r"BUDGET readback n=\d+ mean=([\d.]+) ms")
 # beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; ...
 _VIEWER_RE = re.compile(r"(\d+) frames in ([\d.]+) s: ([\d.]+) fps")
 
@@ -55,12 +57,14 @@ def parse_probe(text):
 
 
 def parse_gpud(text):
-    """gpud log -> the last display-ring sent count and the last display_process budget mean."""
+    """gpud log -> the last display-ring sent count, display_process mean and plain readback mean."""
     presents = _GPUD_RING_RE.findall(text)
     means = _GPUD_BUDGET_RE.findall(text)
+    readbacks = _GPUD_READBACK_RE.findall(text)
     return {
         "display_presents": int(presents[-1]) if presents else None,
         "display_process_ms": float(means[-1]) if means else None,
+        "readback_ms": float(readbacks[-1]) if readbacks else None,
     }
 
 

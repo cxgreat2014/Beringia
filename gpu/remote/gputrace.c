@@ -30,6 +30,14 @@
 #include "xnu_m2v.h"
 #include "gputrace.h"
 
+static uint64_t trace_now_ns(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
 /* ---- objects and their numbers ---- */
 
 enum kind { K_TEX = 1, K_FN, K_RPSO, K_CPSO, K_CB, K_RENC, K_CENC, K_BENC, K_QUEUE };
@@ -563,8 +571,10 @@ bool gpud_texture_replace_region(const Xm2vTexture *t, uint64_t x, uint64_t y, u
 bool gpud_texture_get_bytes(const Xm2vTexture *t, void *out_bytes, uint64_t bpr, uint64_t bpi, uint64_t x, uint64_t y,
 			    uint64_t z, uint64_t w, uint64_t h, uint64_t d, uint64_t mip, uint64_t slice)
 {
+	uint64_t t0 = trace_now_ns();
 	bool ok = xm2v_texture_get_bytes(t, out_bytes, bpr, bpi, x, y, z, w, h, d, mip, slice);
 
+	gpud_budget_readback(trace_now_ns() - t0);
 	pthread_mutex_lock(&mu);
 	emit("getbytes t%lu %llu,%llu %llux%llu%s", num(t, K_TEX), (unsigned long long)x, (unsigned long long)y,
 	     (unsigned long long)w, (unsigned long long)h, ok ? "" : " FAILED");
