@@ -1,0 +1,115 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: offload texture readbacks from the serving loop
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d with patches 0001-0004 applied, gpu/xnu-m2v-remote
+(GPL-2.0-or-later); applied by gpu/dxg/scripts/xnulinux.sh.
+
+OP_xm2v_texture_get_bytes and OP_GET_BYTES_CHANGED copy the texture on the GPU, wait for the copy and unpack it on
+the CPU -- the longest calls the one message loop serves. On a connection with several callers (Metal's threads), a
+readback in the loop holds every later message behind it. Both handlers now run on a thread of their own, as
+wait_until_completed already does: the job carries its arguments and the client's fingerprints out of the loop's
+message buffer, the answer goes out under the answers' lock, and the client matches it by req. The texture handle is
+not refcounted, the same lifetime the existing wait offload has.
+
+---
+--- a/gpu/xnu-m2v-remote/server.c
++++ b/gpu/xnu-m2v-remote/server.c
+@@ -144,6 +144,49 @@
+     if (pthread_create(&t, &a, wait_thread, j)) wait_thread(j);
+     pthread_attr_destroy(&a);
+ }
++// A readback copies the texture on the GPU, waits for the copy and unpacks it on the CPU. Like a wait, it runs on a
++// thread of its own, so the messages after it (another texture's commit, a light call) are served while it runs; its
++// answer goes out under the answers' lock and the client matches it by req. The job carries the message's arguments
++// and the client's fingerprints out of the loop's message buffer, which the loop reuses for the next message.
++struct readback_job { uint64_t req; void *tex; uint64_t a[13], np; uint8_t *have; bool changed; };
++static void answer_readback(struct readback_job *j) {
++    struct xr_lay L; uint8_t *px = 0; uint64_t ok = 0;
++    uint32_t op = j->changed ? OP_GET_BYTES_CHANGED : OP_xm2v_texture_get_bytes;
++    if (!j->tex || !xr_layout(&L, j->a[1], j->a[2], j->a[7], j->a[8], j->a[11], j->a[12]) || (j->changed && !L.packed)) {
++        sv_fail(op); sv_answer_u64(j->req, 0); return;
++    }
++    uint64_t n = L.packed;
++    uint8_t *out = j->changed ? malloc(n + (j->np + 1) * 24 + 64) : 0;
++    px = malloc(L.mem + 8);
++    if (px && (!j->changed || out))
++        ok = xm2v_texture_get_bytes(j->tex, px, j->a[1], j->a[2], j->a[3], j->a[4], j->a[5], j->a[6], j->a[7], j->a[8], j->a[9], j->a[10]);
++    if (!ok) { sv_fail(op); sv_answer_u64(j->req, 0); free(px); free(out); return; }
++    if (L.rowlen) xr_lay_pack(&L, px, px);
++    if (!j->changed) { answer2(j->req, &ok, 8, px, n); free(px); return; }
++    uint64_t on = 0, run = ~0ull; const uint64_t *have = (const uint64_t *)j->have;
++    for (uint64_t i = 0; i <= j->np; i++) {
++        uint64_t l = i < j->np ? (n - i * XR_PAGE < XR_PAGE ? n - i * XR_PAGE : XR_PAGE) : 0;
++        if (i < j->np && xr_hash(px + i * XR_PAGE, l) != have[i]) { if (run == ~0ull) run = i; continue; }
++        if (run == ~0ull) continue;
++        uint64_t rec[2] = { run * XR_PAGE, (i < j->np ? i * XR_PAGE : n) - run * XR_PAGE };
++        memcpy(out + on, rec, 16); memcpy(out + on + 16, px + rec[0], rec[1]); memset(out + on + 16 + rec[1], 0, -rec[1] & 7);
++        on += 16 + ((rec[1] + 7) & ~7ull); run = ~0ull;
++    }
++    st_changed += on; st_whole += n;
++    answer2(j->req, &ok, 8, out, on);
++    free(px); free(out);
++}
++static void *readback_thread(void *p) {
++    struct readback_job *j = p;
++    answer_readback(j);
++    free(j->have); free(j);
++    return 0;
++}
++static void start_readback(struct readback_job *j) {
++    pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 256 << 10); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
++    if (pthread_create(&t, &a, readback_thread, j)) readback_thread(j);
++    pthread_attr_destroy(&a);
++}
+ static void notified(void *ctx, uint64_t value) { uint64_t d[2] = { (uint64_t)(uintptr_t)ctx, value }; sv_answer(XR_CALLBACK, d, sizeof d); }
+ static Xm2vFunction **fn_list(uint8_t **m, uint32_t *n) {	// the caller's to free
+     *n = (uint32_t)sv_count(m, 8);
+@@ -263,33 +306,22 @@
+             if (mem != m) free(mem);
+             break; }
+         case OP_xm2v_texture_get_bytes: {
+-            uint64_t *a = sv_blob(&m, 104); void *t = sv_bad ? 0 : sv_obj(a[0]); uint64_t ok = 0; struct xr_lay L;
+-            uint8_t *px = t && xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) ? malloc(L.mem + 8) : 0;
+-            if (px) ok = xm2v_texture_get_bytes(t, px, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10]);
+-            if (!ok) sv_fail(h.op);
+-            else if (L.rowlen) xr_lay_pack(&L, px, px);
+-            answer2(h.req, &ok, 8, px, ok ? L.packed : 0); free(px); break; }
++            uint64_t *a = sv_blob(&m, 104); void *t = sv_bad ? 0 : sv_obj(a[0]);
++            struct readback_job *j = calloc(1, sizeof *j);
++            if (!j) { sv_answer_u64(h.req, 0); break; }
++            j->req = h.req; j->tex = t; memcpy(j->a, a, sizeof j->a);
++            start_readback(j); break; }
+ 
+         case OP_GET_BYTES_CHANGED: {	// the texture's bytes where they are not what the client says it has
+-            uint64_t *a = sv_blob(&m, 104); void *t = sv_bad ? 0 : sv_obj(a[0]); uint64_t ok = 0; struct xr_lay L;
+-            static uint8_t *px, *out; static uint64_t cap;
+-            if (!t || !xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) || !L.packed || sv_left(m) < (L.packed + XR_PAGE - 1) / XR_PAGE * 8) { sv_null(h.op, 0); sv_answer(h.req, &ok, 8); break; }
+-            uint64_t n = L.packed, np = (n + XR_PAGE - 1) / XR_PAGE;
+-            if (L.mem > cap) { free(px); free(out); cap = L.mem; px = malloc(cap + 8); out = malloc(cap + (cap / XR_PAGE + 1) * 24 + 64); }
+-            if (px && out) ok = xm2v_texture_get_bytes(t, px, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10]);
+-            if (!ok) { sv_fail(h.op); sv_answer(h.req, &ok, 8); break; }
+-            if (L.rowlen) xr_lay_pack(&L, px, px);
+-            uint64_t on = 0, run = ~0ull; const uint64_t *have = (const uint64_t *)m;
+-            for (uint64_t i = 0; i <= np; i++) {
+-                uint64_t l = i < np ? (n - i * XR_PAGE < XR_PAGE ? n - i * XR_PAGE : XR_PAGE) : 0;
+-                if (i < np && xr_hash(px + i * XR_PAGE, l) != have[i]) { if (run == ~0ull) run = i; continue; }
+-                if (run == ~0ull) continue;
+-                uint64_t rec[2] = { run * XR_PAGE, (i < np ? i * XR_PAGE : n) - run * XR_PAGE };
+-                memcpy(out + on, rec, 16); memcpy(out + on + 16, px + rec[0], rec[1]); memset(out + on + 16 + rec[1], 0, -rec[1] & 7);
+-                on += 16 + ((rec[1] + 7) & ~7ull); run = ~0ull;
+-            }
+-            st_changed += on; st_whole += n;
+-            answer2(h.req, &ok, 8, out, on); break; }
++            uint64_t *a = sv_blob(&m, 104); void *t = sv_bad ? 0 : sv_obj(a[0]); struct xr_lay L;
++            if (!t || !xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) || !L.packed || sv_left(m) < (L.packed + XR_PAGE - 1) / XR_PAGE * 8) { sv_null(h.op, 0); sv_answer_u64(h.req, 0); break; }
++            uint64_t np = (L.packed + XR_PAGE - 1) / XR_PAGE;
++            struct readback_job *j = calloc(1, sizeof *j);
++            uint8_t *have = malloc(np * 8);
++            if (!j || !have) { free(j); free(have); sv_answer_u64(h.req, 0); break; }
++            j->req = h.req; j->tex = t; j->changed = true; j->np = np;
++            memcpy(j->a, a, sizeof j->a); memcpy(have, m, np * 8); j->have = have;
++            start_readback(j); break; }
+ 
+         case OP_xm2v_texture_display_readback: {
+             uint64_t *a = sv_blob(&m, 136), ok = 0; struct xr_lay L;

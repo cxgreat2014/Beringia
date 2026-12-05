@@ -12,6 +12,7 @@
 #   bgr10-ring, bgr10-local test/bgr10.c through the ring and against the bridge itself
 #   display-readback-ring, display-readback-local  fused display ABI, whole/changed-page and padded-stride tests
 #   ringtest               test/ringtest.c: the ring alone, no GPU
+#   readback-offload       test/readback_offload.c: a get_bytes must not make a later light op wait (TCP, pipelined)
 #   capture-ring-test      test/capture_ring_test.c: the capture wire format and chunk sender/parser on a ring
 #   capture-surface-test   test/capture_surface_test.c: the two-slot surface registry with a fake publish and clock
 #   capture-rings-test     test/capture_rings_test.c: two capture rings with a chunk split across drains (loopback)
@@ -72,6 +73,7 @@ gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$out" -lxnu_m2v_ring "$or
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lm -o "$out/bgr10-local"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/display_readback.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/display-readback-ring"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/display_readback.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/display-readback-local"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/readback_offload.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/readback-offload"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t2.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t2-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$remote/t3.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t3-ring"
 # t3 ends the renderer with pkill -f xm2v-server.t3: the daemon under that name
