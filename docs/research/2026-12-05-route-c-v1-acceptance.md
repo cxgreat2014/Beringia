@@ -203,11 +203,8 @@ python3 -I tools/build/check_artifacts.py --gate p1
 The pipe+present2 variant uses `BERINGIA_GATE=p1-gpu` with the same two commands and
 `--gate p1-gpu`; it also requires the four GPU boot tokens and `system.cryptex.img`.
 
-Build the probe and the window owner:
-
-```
-bash tools/macos/build.sh capture-probe redwindow
-```
+The gate build above already produced `capture-probe`, `redwindow` and `beringia-capture` in
+`$BERINGIA_BUILD/tools/macos`; do not rebuild them after the manifest is written.
 
 One image patch applies the hosted settings (`hosted-settings.py`: the virtual keyboard as ANSI, no sleep,
 no screen saver), creates the GUI account (`gui-user.py`), installs `redwindow` (a `RunAtLoad`
@@ -344,11 +341,10 @@ scripts/build/artifacts.sh --gate p3
 python3 -I tools/build/check_artifacts.py --gate p3
 ```
 
-Build the Windows-side binaries through WSL:
+The gate build above already produced the winview binaries; use the registered directory:
 
 ```
-bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \
-    "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
+OUT="$BERINGIA_BUILD/tools/winview"
 ```
 
 One image patch installs two `redwindow` instances (two windows) and the agent, then grants TCC:
@@ -521,11 +517,11 @@ from an SCK/TCC failure during P2; it is not a product mode.
 
 ### 6.2 Relay and window presenter
 
-Build the Windows binaries (through WSL; output outside the repository):
+The gate build (`scripts/build/artifacts.sh --gate p3` or `soak`) already produced the Windows
+binaries; use the registered directory:
 
 ```
-bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \
-    "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
+OUT="$BERINGIA_BUILD/tools/winview"
 ```
 
 In the WSLg **system distribution** (`wsl.exe --system`, user `wslg`; the user distribution's

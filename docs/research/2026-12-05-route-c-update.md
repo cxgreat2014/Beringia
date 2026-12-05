@@ -109,11 +109,8 @@ python3 -I tools/build/check_artifacts.py --gate p1
 The pipe+present2 variant uses `BERINGIA_GATE=p1-gpu` and the same commands with
 `--gate p1-gpu`.
 
-Build the probe and the window owner:
-
-```
-bash tools/macos/build.sh capture-probe redwindow
-```
+The gate build above already produced `capture-probe`, `redwindow` and `beringia-capture` in
+`$BERINGIA_BUILD/tools/macos`; do not rebuild them after the manifest is written.
 
 One image patch applies the hosted settings (`hosted-settings.py`: the virtual keyboard as ANSI, no sleep or
 screen saver; without it the first login shows the Keyboard Setup Assistant), creates the GUI
@@ -242,11 +239,10 @@ scripts/build/artifacts.sh --gate p3
 python3 -I tools/build/check_artifacts.py --gate p3
 ```
 
-Build the Windows-side binaries through WSL:
+The gate build above already produced the winview binaries; use the registered directory:
 
 ```
-bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \
-    "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
+OUT="$BERINGIA_BUILD/tools/winview"
 ```
 
 One image patch installs two `redwindow` instances (two windows) and the agent, then grants TCC:
