@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """boot_ui_check: the boot UI continuity oracle over a boot's viewer capture.
 
-    python3 -I tests/gpu/boot_ui_check.py DIR [--gap-max S] [--json OUT]
+    python3 -I tests/gpu/boot_ui_check.py DIR [--gap-max S] [--boot-window S] [--json OUT]
 
 DIR is a boot-visual capture directory (scripts/run/boot-visual.sh): cap-<epoch-ms>.bmp frames of the
 viewer window's client area, one per second (or another interval), plus captures.log.
 
 The checker classifies every frame and fails when the viewer shows blank content (the black screen with
 at most a cursor) for longer than --gap-max seconds between the first boot-progress frame and the first
-desktop frame. The boot UI counts as visible when the frame is the light-grey Apple screen or the dark
-progress screen with a progress bar; the desktop counts as visible from the moment the frame carries
-real content (at least 3% of pixels with a channel above 180: the menu bar/windows/an alert).
+desktop frame. With --boot-window S the contract is narrower (the short verification runs): the boot UI
+must stay visible from the first boot frame through S seconds, the capture must reach that far, and no
+desktop is expected (the run stops before the login session). The boot UI counts as visible when the
+frame is the light-grey Apple screen or the dark progress screen with a progress bar; the desktop counts
+as visible from the moment the frame carries real content (at least 3% of pixels with a channel above
+180: the menu bar/windows/an alert).
 
 Exit codes: 0 pass, 1 fail, 2 input error.
 """
@@ -136,6 +139,9 @@ def main():
     ap = argparse.ArgumentParser(description="boot UI continuity over a viewer capture")
     ap.add_argument("dir")
     ap.add_argument("--gap-max", type=float, default=GAP_MAX_S, metavar="S")
+    ap.add_argument("--boot-window", type=float, metavar="S",
+                    help="require the boot UI from the first boot frame through S seconds "
+                         "(the short verification runs; no desktop expected)")
     ap.add_argument("--json", metavar="OUT")
     a = ap.parse_args()
     frames = load_frames(a.dir)
@@ -167,7 +173,40 @@ def main():
 
     summary = dict(dir=a.dir, frames=len(seq), first_boot_ms=t_boot,
                    first_desktop_ms=first_desk[0] if first_desk else None,
-                   gap_max_s=a.gap_max, longest_blank_s=0.0, verdict="fail")
+                   gap_max_s=a.gap_max, boot_window_s=a.boot_window,
+                   longest_blank_s=0.0, verdict="fail")
+    if a.boot_window:
+        # The short verification: the boot UI must stay visible through the window, and the capture
+        # must reach its end (a run stopped early must not pass on the frames it happened to keep).
+        step = median_step([(ms, None) for ms, _c, _s in seq])
+        end = t_boot + int(a.boot_window * 1000)
+        last_ms = seq[-1][0]
+        if last_ms + step < end:
+            print("FAIL: the capture ends at T%+.1f s, before the %.1f s boot window ends" % (
+                (last_ms - t_boot) / 1000.0, a.boot_window))
+            if a.json:
+                with open(a.json, "w") as f:
+                    json.dump(summary, f, indent=2)
+            return 1
+        for ms, cls, st in seq:
+            if ms < t_boot or ms > end:
+                continue
+            if cls != "boot":
+                print("FAIL: %s at T%+.1f s inside the %.1f s boot window (mean %5.1f bootgray %.2f "
+                      "content %.3f fill %3d)" % (
+                          cls, (ms - t_boot) / 1000.0, a.boot_window,
+                          st["mean"], st["bootgray"], st["content"], st["fill"]))
+                if a.json:
+                    with open(a.json, "w") as f:
+                        json.dump(summary, f, indent=2)
+                return 1
+        summary["verdict"] = "pass"
+        print("PASS: boot UI kept from T+0.0 s through T%.1f s (window %.1f s)" % (
+            a.boot_window, a.boot_window))
+        if a.json:
+            with open(a.json, "w") as f:
+                json.dump(summary, f, indent=2)
+        return 0
     if first_desk is None:
         print("FAIL: no desktop frame after the boot UI; the viewer never showed the desktop")
         if a.json:

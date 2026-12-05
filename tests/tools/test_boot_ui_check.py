@@ -178,6 +178,31 @@ def test_no_boot_frame():
     assert r.returncode == 2, r.stdout + r.stderr
 
 
+def test_boot_window_pass():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(31)]
+    r = run(make_dir(frames), "--boot-window", "30")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "window" in r.stdout
+
+
+def test_boot_window_fails_when_the_ui_goes_blank():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(10)]
+    frames += [(11000 + i * 1000, blank_frame(w, h), w, h) for i in range(21)]
+    r = run(make_dir(frames), "--boot-window", "30")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "boot window" in (r.stdout + r.stderr)
+
+
+def test_boot_window_needs_the_capture_to_reach_it():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(10)]
+    r = run(make_dir(frames), "--boot-window", "30")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "window" in (r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
