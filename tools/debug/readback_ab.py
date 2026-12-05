@@ -47,15 +47,20 @@ def _get_bytes(directory):
 
 
 def compare(off_dir, on_dir):
-    """Two evidence dirs -> {off_rate, on_rate, off_get_bytes_ms, on_get_bytes_ms, off_readback_ms, on_readback_ms}."""
+    """Two evidence dirs -> {off_rate, on_rate, off_get_bytes_ms, on_get_bytes_ms, off_readback_ms, on_readback_ms,
+    off_read_whole, on_read_whole}."""
     def side(directory):
         directory = pathlib.Path(directory)
         path = directory / "gpud.log"
         gpud = parse_gpud(path.read_text(errors="replace")) if path.is_file() else {}
-        return _probe_rate(directory), _get_bytes(directory), gpud.get("readback_ms")
+        summary_path = directory / "summary.txt"
+        summary_text = summary_path.read_text(errors="replace") if summary_path.is_file() else ""
+        switch = re.search(r"^read_whole=([01])", summary_text, re.MULTILINE)
+        return (_probe_rate(directory), _get_bytes(directory), gpud.get("readback_ms"),
+                int(switch.group(1)) if switch else None)
 
-    off_rate, off_get_bytes, off_readback = side(off_dir)
-    on_rate, on_get_bytes, on_readback = side(on_dir)
+    off_rate, off_get_bytes, off_readback, off_switch = side(off_dir)
+    on_rate, on_get_bytes, on_readback, on_switch = side(on_dir)
     return {
         "off_rate": off_rate,
         "on_rate": on_rate,
@@ -63,6 +68,8 @@ def compare(off_dir, on_dir):
         "on_get_bytes_ms": on_get_bytes,
         "off_readback_ms": off_readback,
         "on_readback_ms": on_readback,
+        "off_read_whole": off_switch,
+        "on_read_whole": on_switch,
     }
 
 
@@ -79,6 +86,13 @@ def main(argv=None):
     print("probe rate: off %s -> on %s (fps)" % (fmt(r["off_rate"]), fmt(r["on_rate"])))
     print("get_bytes:  off %s -> on %s (ms)" % (fmt(r["off_get_bytes_ms"]), fmt(r["on_get_bytes_ms"])))
     print("readback:   off %s -> on %s (ms)" % (fmt(r["off_readback_ms"]), fmt(r["on_readback_ms"])))
+
+    def state(value):
+        return "n/a" if value is None else str(value)
+
+    print("read_whole: off %s -> on %s" % (state(r["off_read_whole"]), state(r["on_read_whole"])))
+    if r["off_read_whole"] is not None and r["off_read_whole"] == r["on_read_whole"]:
+        print("warning: both sides have the same read_whole state")
     return 0
 
 

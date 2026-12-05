@@ -33,6 +33,16 @@ class ReadbackABTest(unittest.TestCase):
             self.assertAlmostEqual(r["off_readback_ms"], 9.5)
             self.assertAlmostEqual(r["on_readback_ms"], 7.5)
 
+    def test_compare_reads_the_switch_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            off = make_evidence(pathlib.Path(d) / "off", 9.0, 10.0, 9.5)
+            on = make_evidence(pathlib.Path(d) / "on", 10.5, 8.0, 7.5)
+            (off / "summary.txt").write_text("read_whole=0\n")
+            (on / "summary.txt").write_text("read_whole=1\n")
+            r = compare(off, on)
+            self.assertEqual(r["off_read_whole"], 0)
+            self.assertEqual(r["on_read_whole"], 1)
+
     def test_missing_files_degrade_to_none(self):
         with tempfile.TemporaryDirectory() as d:
             off = pathlib.Path(d) / "off"
