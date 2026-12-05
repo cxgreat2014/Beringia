@@ -243,9 +243,10 @@ surface 0 is the reserved full-screen ring and gets no window). The manager:
   otherwise the surface is rejected and counted. A rejected (or evicted) surface
   is not presented or ACKed, so the relay's 500 ms stall policy releases its
   unACKed slots; the guest keeps capturing.
-- hides every window in `WM_MODE_FULLSCREEN` (F11, a thread hotkey so it still
-  works once the windows are hidden). Capture, presentation and ACKs continue
-  while hidden. Surface 0 is unaffected.
+- hides every window in `WM_MODE_FULLSCREEN` (Alt+F11, a thread hotkey so it
+  still works once the windows are hidden; bare F11 stays available to other
+  applications). Capture, presentation and ACKs continue while hidden. Surface 0
+  is unaffected.
 - treats `WM_CLOSE` on a surface window as "hide this Windows window and stop
   presenting/ACKing the surface". V1 cannot stop the guest's capture stream or
   close the guest window; the relay's stall policy bounds the unACKed slots. ESC
@@ -254,17 +255,18 @@ surface 0 is the reserved full-screen ring and gets no window). The manager:
 The client area forwards input: mouse moves/buttons and the wheel become
 pointer/scroll events, and keyboard messages become HID key events for the
 surface of the window that received them (Win32 delivers keyboard messages only
-to the focused window). A 24-pixel strip at the top of each window is
-`HTCAPTION`, so the borderless window can still be dragged; a click there does
-not reach the guest. V1 maps `guest_abs = surface window origin
-(window_x/window_y) + client-local point` at 1:1 pixels/points. The 32-byte event
-travels as the payload of a 64-byte `VAIL2_CTRL_INPUT` record on the presenter's
-control connection; `vail-relay2 --input-device PATH` (default
-`/dev/beringia-input`) validates it and writes exactly the event's 32 bytes. The
-host HID pointer axes are 0..32767, so the mapping assumes a guest display at
-most that size and 1:1 with the Windows desktop; out-of-range or malformed
-events are dropped and counted. A non-1:1 point/pixel scale (Retina) is not
-handled in V1.
+to the focused window). Alt+drag moves the borderless window; without Alt the
+whole client area is guest input, so the guest's own title-bar controls remain
+clickable. V1 maps a client point to `guest_abs = surface window origin
+(window_x/window_y) + client-local point` in points and then scales it onto the
+guest HID's absolute 0..32767 axes for a fixed 1920x1080 display
+(`round(guest_abs_x * 32767 / 1920)`, `round(guest_abs_y * 32767 / 1080)`,
+clamped). The 32-byte event travels as the payload of a 64-byte
+`VAIL2_CTRL_INPUT` record on the presenter's control connection;
+`vail-relay2 --input-device PATH` (default `/dev/beringia-input`) validates it
+and writes exactly the event's 32 bytes. A non-1920x1080 guest display or a
+non-1:1 point/pixel scale (Retina) is not handled in V1; points outside the
+display clamp to its edge.
 
 Test from Windows (the fake producer hosts the `--control-tcp` endpoint and
 asserts the mapped input records, lifecycle, ACKs, eviction and rejection):

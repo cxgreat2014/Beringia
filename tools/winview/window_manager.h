@@ -41,6 +41,13 @@ enum window_mode {
 	WM_MODE_FULLSCREEN = 1,
 };
 
+/* ensure() distinguishes "the cap refused this surface" from "window creation failed". */
+enum window_ensure {
+	WINDOW_ENSURE_OK = 0,
+	WINDOW_ENSURE_REJECTED = 1,
+	WINDOW_ENSURE_ERROR = 2,
+};
+
 /* What the VAIL v2 surface record says about one live window surface. */
 struct window_surface_info {
 	uint32_t id;
@@ -106,8 +113,9 @@ public:
 	Window *by_hwnd(HWND hwnd);
 	const std::vector<Window *> &windows() const { return windows_; }
 
-	/* Create the surface's window if it has none, obeying the cap. nullptr means rejected. */
-	Window *ensure(const window_surface_info &info, std::string &error);
+	/* Create the surface's window if it has none, obeying the cap. A rejected surface is counted;
+	 * a real Win32/D3D creation failure returns WINDOW_ENSURE_ERROR and the caller must exit. */
+	window_ensure ensure(const window_surface_info &info, Window **window, std::string &error);
 
 	/* Destroy windows of surfaces no longer present, then retry surfaces the cap blocked. */
 	void remove_missing(const std::vector<uint32_t> &live);

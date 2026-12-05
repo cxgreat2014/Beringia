@@ -143,15 +143,17 @@ WindowManager::Window *WindowManager::create(const window_surface_info &info, st
 	return windows_.back();
 }
 
-WindowManager::Window *WindowManager::ensure(const window_surface_info &info, std::string &error)
+window_ensure WindowManager::ensure(const window_surface_info &info, Window **out,
+				    std::string &error)
 {
 	Window *window = find(info.id);
 	if (window) {
 		update_info(*window, info);
-		return window;
+		*out = window;
+		return WINDOW_ENSURE_OK;
 	}
 	if (blocked_.count(info.id))
-		return nullptr;
+		return WINDOW_ENSURE_REJECTED;
 	if (windows_.size() >= cap_) {
 		Window *victim = evict_victim();
 		if (!victim) {
@@ -160,7 +162,7 @@ WindowManager::Window *WindowManager::ensure(const window_surface_info &info, st
 				counted_.insert(info.id);
 				rejected_++;
 			}
-			return nullptr;
+			return WINDOW_ENSURE_REJECTED;
 		}
 		std::printf("presenter: window cap %u: evicting surface id=%u for surface id=%u\n",
 		    cap_, victim->id, info.id);
@@ -168,7 +170,11 @@ WindowManager::Window *WindowManager::ensure(const window_surface_info &info, st
 		evicted_++;
 		remove(victim);
 	}
-	return create(info, error);
+	window = create(info, error);
+	if (!window)
+		return WINDOW_ENSURE_ERROR;
+	*out = window;
+	return WINDOW_ENSURE_OK;
 }
 
 /*

@@ -3,6 +3,32 @@
 
 #include <cstring>
 
+namespace {
+
+int32_t scale_axis(int32_t guest, int32_t extent)
+{
+	int64_t scaled = int64_t(guest) * INPUT_HID_MAX;
+
+	if (scaled <= 0)
+		return 0;               /* the top-left of the display, and negative points, clamp */
+	scaled = (scaled + extent / 2) / extent;      /* round to nearest */
+	if (scaled > INPUT_HID_MAX)
+		return INPUT_HID_MAX;
+	return int32_t(scaled);
+}
+
+} // namespace
+
+int32_t input_bridge_scale_x(int32_t guest_x)
+{
+	return scale_axis(guest_x, INPUT_DISPLAY_WIDTH);
+}
+
+int32_t input_bridge_scale_y(int32_t guest_y)
+{
+	return scale_axis(guest_y, INPUT_DISPLAY_HEIGHT);
+}
+
 bool vail2_send_all(SOCKET socket, const void *data, size_t len)
 {
 	const uint8_t *p = static_cast<const uint8_t *>(data);
@@ -86,13 +112,13 @@ bool InputBridge::send(uint32_t surface_id, const struct input_event_wire &event
 	return true;
 }
 
-bool InputBridge::pointer(uint32_t surface_id, int32_t x, int32_t y, uint32_t buttons)
+bool InputBridge::pointer(uint32_t surface_id, int32_t guest_x, int32_t guest_y, uint32_t buttons)
 {
 	struct input_event_wire event;
 	std::memset(&event, 0, sizeof(event));
 	event.type = VAIL2_INPUT_POINTER;
-	event.x = x;
-	event.y = y;
+	event.x = input_bridge_scale_x(guest_x);
+	event.y = input_bridge_scale_y(guest_y);
 	event.buttons = buttons;
 	return send(surface_id, event);
 }

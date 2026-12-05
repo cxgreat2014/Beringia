@@ -21,11 +21,12 @@ frame exactly once after the final frame stayed stable (a duplicate Present woul
 Phase 3 (C2): window lifecycle and input. The fake producer adds surface 2 next to surface 1,
 changes surface 1's epoch (the window must be rebuilt), sends mouse and keyboard messages to a
 surface window (the presenter must emit a 64-byte VAIL2_CTRL_INPUT record on the same control
-channel with guest_abs = surface origin + client-local coordinates), toggles WM_MODE_FULLSCREEN
-with F11 (windows hidden, ACKs still advance), removes surface 1 (its window is destroyed) and
-closes surface 2 (its window is hidden and stops ACKing). A fourth phase starts the presenter with
-the test-only --window-cap 2: a hidden window is evicted for a third surface and a fourth surface
-is rejected and counted.
+channel, mapping the client point to guest_abs = surface origin + local and then scaling it onto the
+HID 0..32767 axes as round(guest * 32767 / 1920 or / 1080)), toggles WM_MODE_FULLSCREEN with Alt+F11
+(windows hidden, ACKs still advance), removes surface 1 (its window is destroyed) and closes
+surface 2 (its window is hidden and stops ACKing). A fourth phase starts the presenter with the
+test-only --window-cap 2: a hidden window is evicted for a third surface and a fourth surface is
+rejected and counted.
 
 beringia-presenter.exe and vail-map2.exe are built from source by tools/winview/build.sh through WSL
 (the MinGW cross compiler lives there); --mapper/--presenter skip their builds. Run from Windows:
@@ -126,11 +127,28 @@ GLOBAL_SURFACES_OFF = 8
 WM_CLOSE = 0x0010
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
 WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
+WM_NCHITTEST = 0x0084
+HTCLIENT = 1
 VK_F11 = 0x7A
 MK_LBUTTON = 0x0001
+
+# V1 input scaling: guest screen points -> the guest HID's absolute 0..32767 axes, assuming the
+# ruling's fixed 1920x1080 guest display (tools/winview/input_bridge.h).
+INPUT_DISPLAY_WIDTH = 1920
+INPUT_DISPLAY_HEIGHT = 1080
+INPUT_HID_MAX = 32767
+
+
+def hid_axis(guest, extent):
+    """input_bridge.cpp's scale_axis(): round to nearest and clamp to 0..32767."""
+    scaled = guest * INPUT_HID_MAX
+    if scaled <= 0:
+        return 0
+    return min(INPUT_HID_MAX, (scaled + extent // 2) // extent)
 
 
 def MAKELPARAM(x, y):
@@ -609,6 +627,10 @@ class RECT(ctypes.Structure):
                 ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
 
 
+class POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
 def enumerate_presenter_windows(pid, visible_only=True):
     """Return the presenter's top-level windows of its class (visible ones by default)."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -680,10 +702,14 @@ def user32():
     lib = ctypes.WinDLL("user32", use_last_error=True)
     lib.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     lib.PostMessageW.restype = wintypes.BOOL
+    lib.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    lib.SendMessageW.restype = wintypes.LPARAM
     lib.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     lib.ShowWindow.restype = wintypes.BOOL
     lib.IsWindow.argtypes = [wintypes.HWND]
     lib.IsWindow.restype = wintypes.BOOL
+    lib.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(POINT)]
+    lib.ClientToScreen.restype = wintypes.BOOL
     return lib
 
 
@@ -859,10 +885,20 @@ def run_lifecycle_phase(lib, presenter, log):
         log.write("lifecycle windows: " + repr(sorted(
             (w["title"], w["client"], w["window"], w["visible"]) for w in windows)))
 
-        # ---- mouse and keyboard on surface 2 map to guest screen points ----
+        # ---- mouse and keyboard on surface 2 map to guest points, then to the HID axes ----
         u32 = user32()
         window2 = window_for(windows, 2)
         hwnd2 = window2["hwnd"]
+
+        # The whole client area is clickable without Alt; Alt+drag is the move affordance.
+        screen = POINT(5, 5)
+        if not u32.ClientToScreen(hwnd2, ctypes.byref(screen)):
+            raise Failure(f"ClientToScreen: {ctypes.get_last_error()}")
+        hit = u32.SendMessageW(hwnd2, WM_NCHITTEST, 0, MAKELPARAM(screen.x, screen.y))
+        if hit != HTCLIENT:
+            raise Failure(f"WM_NCHITTEST without Alt returned {hit}, wanted HTCLIENT ({HTCLIENT})")
+        log.write("lifecycle hit test: the top-left client point is HTCLIENT without Alt")
+
         base_inputs = len(server.inputs)
         for message, wp, x, y in ((WM_MOUSEMOVE, 0, 13, 9),
                                   (WM_LBUTTONDOWN, MK_LBUTTON, 13, 9),
@@ -872,13 +908,16 @@ def run_lifecycle_phase(lib, presenter, log):
         inputs = server.wait_inputs(base_inputs + 3, 5)
         pointer_events = inputs[base_inputs:]
         origin_x, origin_y = (300, 42)
+        wanted_xy = (hid_axis(origin_x + 13, INPUT_DISPLAY_WIDTH),
+                     hid_axis(origin_y + 9, INPUT_DISPLAY_HEIGHT))
         wanted_buttons = (VAIL2_INPUT_KEEP, 1, 0)
         for index, record in enumerate(pointer_events):
             if record["surface_id"] != 2 or record["type"] != VAIL2_INPUT_POINTER:
                 raise Failure(f"pointer record {index} is {record}")
-            if (record["x"], record["y"]) != (origin_x + 13, origin_y + 9):
+            if (record["x"], record["y"]) != wanted_xy:
                 raise Failure(f"pointer record {index} maps to ({record['x']},{record['y']}), "
-                              f"wanted ({origin_x + 13},{origin_y + 9})")
+                              f"wanted {wanted_xy} (guest "
+                              f"({origin_x + 13},{origin_y + 9}) scaled to 0..32767)")
             if record["buttons"] != wanted_buttons[index]:
                 raise Failure(f"pointer record {index} buttons {record['buttons']:#x}, "
                               f"wanted {wanted_buttons[index]:#x}")
@@ -886,6 +925,8 @@ def run_lifecycle_phase(lib, presenter, log):
                 raise Failure(f"pointer record {index} carries code/down {record['code']}/"
                               f"{record['down']}")
         log.write(f"lifecycle pointer input: {[(r['x'], r['y'], r['buttons']) for r in pointer_events]}")
+        log.write(f"lifecycle pointer scaling: guest ({origin_x + 13},{origin_y + 9}) -> "
+                  f"{wanted_xy} on the 0..32767 HID axes")
 
         base_inputs = len(server.inputs)
         if not u32.PostMessageW(hwnd2, WM_KEYDOWN, 0x41, 0):   # 'A' -> HID usage 0x04
@@ -921,9 +962,9 @@ def run_lifecycle_phase(lib, presenter, log):
         log.write(f"lifecycle epoch: surface 1 rebuilt {old_window1['hwnd']:#x} -> "
                   f"{new_window1['hwnd']:#x}")
 
-        # ---- F11 hides the window surfaces; the capture stream and ACKs continue ----
-        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
-            raise Failure(f"PostMessageW VK_F11: {ctypes.get_last_error()}")
+        # ---- Alt+F11 hides the window surfaces; the capture stream and ACKs continue ----
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW Alt+F11: {ctypes.get_last_error()}")
         windows = wait_windows("WM_MODE_FULLSCREEN to hide both windows", process.pid,
                                lambda ws: len(ws) == 2 and not any(w["visible"] for w in ws))
         for surface in layout:
@@ -931,8 +972,8 @@ def run_lifecycle_phase(lib, presenter, log):
             server.wait_frame(surface["id"], 3, 5)
         log.write("lifecycle fullscreen: both windows hidden, ACKs advanced")
 
-        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
-            raise Failure(f"PostMessageW VK_F11: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW Alt+F11: {ctypes.get_last_error()}")
         windows = wait_windows("WM_MODE_WINDOWS to show both windows", process.pid,
                                lambda ws: len(ws) == 2 and all(w["visible"] for w in ws))
 

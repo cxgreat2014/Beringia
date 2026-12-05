@@ -54,7 +54,7 @@
 
 /* input_event_wire::type, the values of struct beringia_input_event in xnu/include/beringia/abi.h. */
 #define VAIL2_INPUT_KEY         1u              /* code = HID usage, down = 1 press, 0 release */
-#define VAIL2_INPUT_POINTER     2u              /* x, y = guest screen points; buttons = mask or KEEP */
+#define VAIL2_INPUT_POINTER     2u              /* x, y = HID absolute 0..32767; buttons mask or KEEP */
 #define VAIL2_INPUT_SCROLL      3u              /* x, y = wheel deltas, 120 units per notch */
 #define VAIL2_INPUT_KEEP        0xffffffffu     /* pointer: keep the current buttons / axis */
 
@@ -117,9 +117,11 @@ struct vail2_control {
  * struct beringia_input_event, but a Windows build must not include beringia/abi.h; this is the
  * independent copy. The relay writes exactly these 32 bytes to --input-device.
  *
- * x/y are guest screen coordinates (the V1 mapping is surface window origin + client-local point);
- * the host HID device interprets its absolute axes as 0..32767, so V1 assumes the guest display is
- * no larger than that and 1:1 with Windows. A pointer x or y of -1 keeps the current axis.
+ * x/y are the guest HID's absolute pointer axes, 0..32767 (the layout and meaning of
+ * xnu/include/beringia/abi.h's BERINGIA_INPUT_POINTER). The presenter first maps a surface client
+ * point to guest screen points (surface window origin + client-local point), then scales with the
+ * V1 fixed 1920x1080 display (input_bridge.h) and clamps to 0..32767. A pointer x or y of -1 keeps
+ * the current axis.
  */
 struct input_event_wire {
 	uint32_t type;                  /* VAIL2_INPUT_KEY, _POINTER or _SCROLL */

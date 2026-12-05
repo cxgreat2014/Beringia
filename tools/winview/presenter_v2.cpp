@@ -506,9 +506,8 @@ InputBridge *g_input = nullptr;
 bool g_control_failed = false;
 uint32_t g_buttons = 0;
 
-/* The top strip drags the borderless window; the rest is client input for the guest. */
-const int drag_strip_height = 24;
-
+/* Alt+drag moves the borderless window; without Alt the whole client area is guest input, so the
+ * guest's own title-bar controls stay clickable. */
 void send_pointer(WindowManager::Window &window, LPARAM lp, uint32_t buttons)
 {
 	if (!g_input)
@@ -522,11 +521,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
 	WindowManager::Window *window = g_windows ? g_windows->by_hwnd(hwnd) : nullptr;
 	switch (message) {
-	case WM_NCHITTEST: {
-		POINT point = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-		ScreenToClient(hwnd, &point);
-		return point.y < drag_strip_height ? HTCAPTION : HTCLIENT;
-	}
+	case WM_NCHITTEST:
+		return GetKeyState(VK_MENU) < 0 ? HTCAPTION : HTCLIENT;
 	case WM_MOUSEMOVE:
 		if (window && !window->closed)
 			send_pointer(*window, lp, g_buttons ? g_buttons : VAIL2_INPUT_KEEP);
@@ -568,24 +564,31 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 			g_control_failed = true;
 		return 0;
 	case WM_KEYDOWN:
-	case WM_SYSKEYDOWN: {
+		if (wp == VK_ESCAPE) {
+			PostQuitMessage(0);
+			return 0;
+		}
+		if (window && !window->closed && g_input) {
+			uint32_t usage = input_bridge_hid_usage(wp);
+			if (usage && !g_input->key(window->id, usage, true))
+				g_control_failed = true;
+		}
+		return 0;
+	case WM_SYSKEYDOWN:
+		/* Alt+F11 is the mode switch; bare F11 is left to the rest of the desktop. */
 		if (wp == VK_F11) {
-			/* Ignore auto-repeat: holding F11 must not flap the mode. */
+			/* Ignore auto-repeat: holding Alt+F11 must not flap the mode. */
 			if (!(lp & (1 << 30)) && g_windows)
 				g_windows->set_mode(g_windows->mode() == WM_MODE_WINDOWS ?
 				    WM_MODE_FULLSCREEN : WM_MODE_WINDOWS);
 			return 0;
 		}
-		if (wp == VK_ESCAPE) {
-			PostQuitMessage(0);
-			return 0;
+		if (window && !window->closed && g_input) {
+			uint32_t usage = input_bridge_hid_usage(wp);
+			if (usage && !g_input->key(window->id, usage, true))
+				g_control_failed = true;
 		}
-		uint32_t usage = input_bridge_hid_usage(wp);
-		if (usage && window && !window->closed && g_input &&
-		    !g_input->key(window->id, usage, true))
-			g_control_failed = true;
 		return 0;
-	}
 	case WM_KEYUP:
 	case WM_SYSKEYUP: {
 		uint32_t usage = input_bridge_hid_usage(wp);
@@ -757,11 +760,12 @@ int main(int argc, char **argv)
 	g_input = &input;
 	g_control_failed = false;
 	g_buttons = 0;
-	/* FULLSCREEN hides every window, so F11 must still reach the process: a thread hotkey posts
-	 * WM_HOTKEY while the window procedure handles a directly posted F11 (tests, or no hotkey). */
-	const bool hotkey = RegisterHotKey(nullptr, 1, MOD_NOREPEAT, VK_F11) != 0;
+	/* FULLSCREEN hides every window, so Alt+F11 must still reach the process: a thread hotkey posts
+	 * WM_HOTKEY while the window procedure handles a directly posted Alt+F11 (tests, or no hotkey).
+	 * Bare F11 is deliberately not grabbed; other applications keep it. */
+	const bool hotkey = RegisterHotKey(nullptr, 1, MOD_ALT | MOD_NOREPEAT, VK_F11) != 0;
 	if (!hotkey)
-		std::fprintf(stderr, "presenter: F11 hotkey unavailable; use a focused window\n");
+		std::fprintf(stderr, "presenter: Alt+F11 hotkey unavailable; use a focused window\n");
 
 	LARGE_INTEGER frequency, start, now;
 	QueryPerformanceFrequency(&frequency);
@@ -824,9 +828,17 @@ int main(int argc, char **argv)
 			info.height = snapshot.height;
 			info.epoch = snapshot.epoch;
 			std::string error;
-			WindowManager::Window *window = windows.ensure(info, error);
-			if (!window)
-				continue;       /* the window cap rejected this surface; it is counted */
+			WindowManager::Window *window = nullptr;
+			window_ensure status = windows.ensure(info, &window, error);
+			if (status == WINDOW_ENSURE_REJECTED)
+				continue;       /* the window cap refused this surface; it is counted */
+			if (status == WINDOW_ENSURE_ERROR) {
+				std::fprintf(stderr, "presenter: surface id=%u: %s\n", id,
+				    error.c_str());
+				running = false;
+				result = 1;
+				break;
+			}
 			if (!windows.presentable(*window))
 				continue;       /* a close request stopped this surface's ACKs */
 			window_frame frame;
