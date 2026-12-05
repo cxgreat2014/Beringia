@@ -6,11 +6,11 @@
 
 - **验收 oracle**：`tests/gpu/boot_ui_check.py`（viewer 逐秒序列；boot→桌面之间 blank 段 >5 s 即 FAIL；7 个单元测试）。baseline `20261206-052328`：blank 80.0 s。
 - **呈现面时间线**：`tools/debug/present_trace.py` 解析 gpud 既有的每秒 `FRAME … sid=…` 轨迹。baseline `20261206-052329`：**sid 2 只在 guest 14.75 s 出现一次**（启动 UI 的表面），`2→3 @16.5 s`、`3→5 @18.7 s`，之后 3/5 双缓冲；黑屏起点与 sid 5 首次出现重合。
-- **A/B**：`P1_DISPLAY=stable`（禁用 `com.apple.preference.displays.MirrorDisplays` + `com.apple.displaypolicyd`）run `20261206-055002`：checker **FAIL**（blank 71.0 s）；`sid 2` 仍只出现一次（guest 14.5 s），`2→3 @16.3 s`、`3→5 @18.4 s`——与 baseline 几乎相同。**显示配置的这两个 agent 不是换面的原因**。
+- **A/B**：`P1_DISPLAY=stable`（禁用 `com.apple.preference.displays.MirrorDisplays` + `com.apple.displaypolicyd`）run `20261206-055002`：checker **FAIL**（blank 72.0 s）；`sid 2` 仍只出现一次（guest 14.5 s），`2→3 @16.3 s`、`3→5 @18.4 s`——与 baseline 几乎相同。**在本轮可观察的证据下，没有看到这两个 agent 影响换面；但 override 是否在 guest 内生效未经验证（无 userspace 日志、无 `launchctl print-disabled` 记录），该排除是暂定的。**
 
 ## 结论
 
-换面发生在 WindowServer/CoreDisplay 的显示设置内部（guest ~14–16.5 s 的首次显示面建立/模式设置），不是登录阶段某个 launchd agent 触发的；启动 UI 的表面（sid 2）被新的双缓冲显示面（sid 3/5）替换，且启动 UI 没有被重新合成进新面。与真机的差别仍是显示面连续性（真机上 `FindDisplayPipeForService` 让启动 UI 与桌面共用同一个 display surface）。
+换面发生在 WindowServer/CoreDisplay 的显示设置内部（guest ~14–16.5 s 的首次显示面建立/模式设置）；“由登录阶段某个 launchd agent 触发”这一层没有被观察到证据，但 stable A/B 的 override 生效性未验证，故这一条保持暂定。启动 UI 的表面（sid 2）被新的双缓冲显示面（sid 3/5）替换，且启动 UI 没有被重新合成进新面。与真机的差别仍是显示面连续性（真机上 `FindDisplayPipeForService` 让启动 UI 与桌面共用同一个 display surface）。
 
 ## 下一步目标（后续 plan 的输入）
 
@@ -23,4 +23,4 @@
 ## 明确不做的
 
 - 不以 viewer 侧兜底（方案 B）冒充修复；本计划的验收只认 boot_ui_check 在真实 boot 上的 PASS。
-- 不把这次 A/B 的 null 结果解读为“显示面无法连续”；它排除的是 agent 触发这一层。
+- 不把这次 A/B 的 null 结果解读为“显示面无法连续”；它只是没有观察到 agent 触发这一层的证据（stable 变体的 launchd override 生效性未验证，排除暂定；如需证实，下一次 stable boot 记录 `launchctl print-disabled system|gui/501`）。
