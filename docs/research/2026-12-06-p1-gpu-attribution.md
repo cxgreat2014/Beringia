@@ -1,0 +1,101 @@
+# P1 GPU capture rate attribution (2026-12-06)
+
+Status: **PENDING.** One controlled `p1-gpu` run on a quiet host. The checker
+(`tests/gpu/p1_check.py`) exits 2 because both probe phases captured about 6-7 frames/s
+against the 55/s rule. Every other P1 rule passed. This note records the run, the measured
+rates and their attribution; the P1 gate row in
+`docs/research/2026-12-05-route-c-v1-acceptance.md` is unchanged.
+
+The run used the `pipe+present2` GPU variant from the acceptance note
+(`beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2`,
+`system.cryptex.img`), booted through `runq` with the live viewer up for the whole run
+(never headless), and ran `/home/solar/beringia-work/p1/run-p1.sh` as-is (phase A, then the
+tccd kickstart and phase B).
+
+## 1. Run record
+
+| Field | Value |
+|---|---|
+| run id | `20261206-013301` (runq job `20261206-013258-p1-gpu-attribution-1132294`) |
+| commit | `73cf78fad0143e87a953f432ea3ad79f785ba7c9` (`work-144hz`, `git_dirty=0`) |
+| gate / artifacts | `p1-gpu`; `macos` `443ef2d9bdfc1bd69072899995ac2665ef3a2a25e7c8d763262aae9fb0e8ecb0`, `cpu-bundle` `d16b8bc0295219bd249015357d519a71ed813b685c1c9f3a90d7d5cf4ea61397`, `remote-client` `edb437f235fdec2b2070689b796c09192c88dc433517396ddb0affd93b3c7ddd`, `m2v-bridge` `6847ff12ca4f3ecee844cef6c2275e4f24cf74b6191c61f190db77483f25500e`, `gpud` `ddeb906edca1aecac3943fa9d4f879501b0cf5071594085cde86182d5b0e9766` |
+| golden | `system.cryptex.img`, sha256 `c42eb255a395e175c7207832ec42ef610e31488425dc24e5ed5182c681079ae5` |
+| host load1 | 0.36 at preflight; no `beringia_*` module loaded and no stray `beringia-gpud`/`beringia-viewer` process |
+| phase A start attempts | `start attempt 1/2: started (45s)` — 1 attempt, no retry |
+| phase B start attempts | `start attempt 1/2: started (45s)` — 1 attempt, no retry |
+| probe rate | A 5.7/s (346 frames, avg_fps 5.7); B 7.4/s (448 frames, avg_fps 7.4) |
+| seed_changes/s | 4.0/s (phase B: 240 seed changes over 60.5 s) |
+| guest presents | 1703 display-ring frames sent = answered = shown, 0 unknown, 0 dropped; about 5.6/s over the viewer's measured 304.1 s |
+| viewer fps | 6.5 fps (1974 frames in 304.1 s), per frame 0.06 ms of copying |
+| gpud display_process | 0.961 ms mean (n=48; p50 <= 0.750 ms, p95 <= 1.500 ms, max 7.786 ms) |
+| checker verdict | `PENDING` (exit 2): `phase A: rate 5.7 below 55`, `phase B: rate 7.4 below 55` |
+
+The two reasons above are the only ones the checker printed. The rest of the P1 rule set
+passed:
+
+- `capture-probe: TCC preflight=1` in both phases; phase B ran after
+  `launchctl kickstart -k system/com.apple.tccd`, so the path grant survived the restart.
+- Both phases selected the expected window: `selected id=28 owner='redwindow'` (A) and
+  `selected id=36 owner='redwindow'` (B), 640x400.
+- Both SUMMARY lines have `complete=frames`, `idle=0`, `no_surface=0`, `lock_failed=0`,
+  `stoppedWithError=0`, and `seed_changes` 211/240 (non-zero); every verbose frame line
+  sampled carries `dirty=2`.
+- `redwindow.log` records `resized to 800x500 at 45s`, `hidden (ordered out) at 55s`,
+  `shown (ordered front) at 60s`, `closed at 85s`; `summary.txt`'s `redwindow_events`
+  carries `resized`, `shown` and `closed`.
+
+The 45 s first attempt is the new probe default from Task 4. Both phases started on
+attempt 1/2, so the retry (2/2) path was not exercised; the 2026-12-05 phase-A timeout under
+the old 10 s window did not recur.
+
+## 2. Attribution
+
+The lowest rate in this run is the guest's own display-present rate: gpud's display ring
+forwarded 1703 frames over the viewer's 304.1 s window (about 5.6/s), the viewer consumed
+them at 6.5 fps, and probe A (5.7/s) sits on the same line, with probe B (7.4/s) just above
+it. gpud's per-frame display work is 0.961 ms mean (p95 <= 1.5 ms), roughly 0.6% of the
+154 ms period a 6.5 fps stream implies, and the ring reports 1703 sent = 1703 shown with
+0 unknown and 0 dropped. The host was quiet (load1 0.36, no `beringia_*` module, no stray
+gpud/viewer). That rules out capture-probe overhead, gpud processing, viewer backpressure
+and host load as the cause of the sub-55 result, and it rules in the guest-side
+present/composite path: WindowServer is presenting the guest display at only about 6
+frames/s under this `metal=2`/`present=2` variant, so the animated window's content reaches
+ScreenCaptureKit at roughly that rate and the probe cannot exceed its source.
+
+What this run does not establish is the capture path's own ceiling: with the source at
+about 6-7 frames/s the probe is never driven hard enough to separate "SCK is slow" from
+"the guest presents slowly". The earlier 2026-12-05 run recorded a phase B at 13.4/s while
+its viewer held 6.4 fps, so the probe can run ahead of the viewer and equality with the
+present rate is not a hard cap. Raising the guest display-present rate to at least 55/s is
+the prerequisite for a P1 PASS; the same two commands then measure capture itself.
+
+## 3. Evidence and commands
+
+Evidence lives outside the repository in
+`/home/solar/beringia-work/p1/evidence-20261206-013301` (probe logs, `summary.txt`,
+`gpud.log`, `viewer.log`, harvested guest logs under `run-files/`).
+
+```
+ev=/home/solar/beringia-work/p1/evidence-20261206-013301
+python3 -I tools/debug/rates.py "$ev"
+python3 -I tests/gpu/p1_check.py --evidence "$ev"
+```
+
+`rates.py` printed:
+
+```
+probe A: 5.7/s frames=346 idle=0 avg_fps=5.7 seed_changes=211 seconds=60
+probe B: 7.4/s frames=448 idle=0 avg_fps=7.4 seed_changes=240 seconds=60
+seed_changes: 4.0/s
+guest presents: 1703
+gpud display_process: 0.961 ms
+viewer: 6.5 fps (1974 frames in 304.1 s)
+```
+
+`p1_check.py` printed (exit 2):
+
+```
+PENDING
+phase A: rate 5.7 below 55
+phase B: rate 7.4 below 55
+```

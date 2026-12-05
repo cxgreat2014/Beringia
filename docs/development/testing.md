@@ -49,6 +49,24 @@ manifest hash, the golden sha256 and the boot args.
 unchecked. The summary records the commit, dirty flag and the sha256 of the
 binaries the stages used.
 
+## After a real P1 run
+
+`run-p1.sh` leaves one evidence directory per run under `$BERINGIA_WORK/p1/evidence-*`.
+Judge the newest one with the rates parser and the P1 checker:
+
+```bash
+ev=$(ls -dt "$BERINGIA_WORK"/p1/evidence-* | head -1)
+python3 -I tools/debug/rates.py "$ev"
+python3 -I tests/gpu/p1_check.py --evidence "$ev"
+```
+
+`rates.py` prints the probe A/B rates, seed changes per second, guest presents,
+viewer fps and gpud `display_process`; a missing file leaves its fields
+`missing` and the command still exits 0. `p1_check.py` prints `PASS` (exit 0) or
+`PENDING` with one reason per line (exit 2), and reports a missing or truncated
+log as a reason instead of raising. Only a `PASS` may change the P1 gate row in
+`docs/research/2026-12-05-route-c-v1-acceptance.md`.
+
 ## When an artifact is stale
 
 Run the checker first: `python3 -I tools/build/check_artifacts.py --gate NAME`.
