@@ -7,15 +7,20 @@
         --boot-args "..." --golden PATH
 
 Checks the gate's artifacts with tools/build/check_artifacts.py, then the boot
-variant (p1-gpu must carry the four GPU tokens and system.cryptex.img). On
-success it writes RUN/preflight.json and RUN/preflight.env, which experiment.sh
-appends to meta.txt after boot.sh has written it. The run directory is created
-only on success; an unknown gate or a stale artifact leaves nothing behind.
+variant (p1-gpu must carry the four GPU tokens and system.cryptex.img), then the
+host: another instance's modules loaded or a previous run's beringia-gpud or
+beringia-viewer still alive refuse the boot, and a load1 above MAX_LOAD1 warns
+(fatal when BERINGIA_GATE_STRICT_HOST=1) because the run's fps would not be
+trustworthy. On success it writes RUN/preflight.json and RUN/preflight.env,
+which experiment.sh appends to meta.txt after boot.sh has written it. The run
+directory is created only on success; an unknown gate, a stale artifact or a
+busy host leaves nothing behind.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,9 +46,71 @@ GATE_CONFIG = {
     "soak": {"boot_tokens": (), "golden_name": None},
 }
 
+MAX_LOAD1 = 4.0
+HOST_MODULE_PREFIXES = ("beringia_host", "beringia_xnu")
+HOST_PROCESS_NAMES = frozenset({"beringia-gpud", "beringia-viewer"})
+
+
+def host_problems(load1: float, modules: list[str],
+                  processes: list[tuple[int, str]],
+                  strict: bool) -> tuple[list[str], list[str]]:
+    """The reasons a gate must not boot on this host, as (errors, warnings).
+
+    A loaded Beringia module or a live beringia-gpud/beringia-viewer belongs to
+    another instance (or a previous run that did not stop), so it is fatal. A
+    load1 above MAX_LOAD1 only makes this run's fps suspect: a warning, or an
+    error under BERINGIA_GATE_STRICT_HOST=1.
+    """
+    errors = []
+    warnings = []
+    for name in modules:
+        if name.startswith(HOST_MODULE_PREFIXES):
+            errors.append(f"host: {name} is loaded")
+    for pid, name in processes:
+        if name in HOST_PROCESS_NAMES:
+            errors.append(f"host: {name} is running (pid {pid})")
+    if load1 > MAX_LOAD1:
+        message = (f"host: load1 {load1:.1f} above {MAX_LOAD1:.1f}; "
+                   "the fps measurement may be invalid")
+        if strict:
+            errors.append(message)
+        else:
+            warnings.append(message)
+    return errors, warnings
+
+
+def host_info() -> dict:
+    """This host's load1, loaded module names and (pid, name) processes, from /proc.
+
+    Outside Linux (no /proc) the load is 0.0 and the lists are empty, so the
+    check degrades to nothing rather than failing.
+    """
+    try:
+        load1 = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
+    except (OSError, ValueError, IndexError):
+        load1 = 0.0
+    modules = []
+    try:
+        for line in Path("/proc/modules").read_text(encoding="utf-8").splitlines():
+            fields = line.split()
+            if fields:
+                modules.append(fields[0])
+    except OSError:
+        pass
+    processes = []
+    for entry in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            processes.append([int(entry.parent.name),
+                              entry.read_text(encoding="utf-8").strip()])
+        except (OSError, ValueError):  # the process exited between the glob and the read
+            continue
+    processes.sort()
+    return {"load1": load1, "modules": modules, "processes": processes}
+
 
 def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
-              boot_args: str = "", golden: str = "") -> int:
+              boot_args: str = "", golden: str = "",
+              host: dict | None = None) -> int:
     if gate not in GATE_CONFIG:
         print(f"preflight: unknown gate: {gate} "
               f"(known: {', '.join(sorted(GATE_CONFIG))})", file=sys.stderr)
@@ -67,10 +134,19 @@ def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
     if golden_path is not None and not golden_path.is_file():
         errors.append(f"golden not found: {golden_path}")
 
+    if host is None:
+        host = host_info()
+    strict = os.environ.get("BERINGIA_GATE_STRICT_HOST") == "1"
+    host_errors, host_warnings = host_problems(
+        host["load1"], host["modules"], host["processes"], strict)
+    errors.extend(host_errors)
+
     if errors:
         for error in errors:
             print(f"preflight: {error}", file=sys.stderr)
         return 2
+    for warning in host_warnings:
+        print(f"preflight: {warning}", file=sys.stderr)
 
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -88,6 +164,7 @@ def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
         "golden": str(golden_path) if golden_path is not None else "",
         "golden_sha256": golden_sha,
         "boot_args": boot_args,
+        "host": host,
         "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
     }
     (run_dir / "preflight.json").write_text(
@@ -100,6 +177,7 @@ def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
         f"golden={golden_path if golden_path is not None else ''}",
         f"golden_sha256={golden_sha}",
         f"boot_args={boot_args}",
+        f"host_load1={host['load1']:.2f}",
     ]
     (run_dir / "preflight.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 0

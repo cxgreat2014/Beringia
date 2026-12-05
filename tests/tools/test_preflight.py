@@ -4,11 +4,13 @@
 import contextlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gates"))
@@ -66,6 +68,9 @@ class PreflightTest(unittest.TestCase):
         write_manifest(self.repo, self.work, self.build, artifact)
 
     def run_preflight(self, **kwargs):
+        # A clean host by default: the unit suite must not depend on this machine's /proc state (a developer may run
+        # it while a boot is active). Tests that exercise the host check pass their own snapshot.
+        kwargs.setdefault("host", {"load1": 0.0, "modules": [], "processes": []})
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             rc = preflight(repo=self.repo, work=self.work, build=self.build,
@@ -96,6 +101,44 @@ class PreflightTest(unittest.TestCase):
         rc, stderr = self.run_preflight(gate="__bogus__")
         self.assertEqual(rc, 2)
         self.assertIn("unknown gate", stderr)
+        self.assertFalse(self.run.exists())
+
+    def test_stray_gpud_and_loaded_module_refuse(self):
+        self.write_artifact("macos")
+        self.write_artifact("m2v-bridge")
+        self.write_artifact("gpud")
+        rc, stderr = self.run_preflight(
+            gate="p1", boot_args="", golden="",
+            host={"load1": 0.5, "modules": ["beringia_xnu"],
+                  "processes": [[123, "beringia-gpud"]]})
+        self.assertEqual(rc, 2)
+        self.assertIn("host: beringia_xnu is loaded", stderr)
+        self.assertIn("host: beringia-gpud is running (pid 123)", stderr)
+        self.assertFalse(self.run.exists())
+
+    def test_high_load_warns_and_records_load1(self):
+        self.write_artifact("macos")
+        self.write_artifact("m2v-bridge")
+        self.write_artifact("gpud")
+        rc, stderr = self.run_preflight(
+            gate="p1", boot_args="", golden="",
+            host={"load1": 7.5, "modules": [], "processes": []})
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("host: load1 7.5 above 4.0", stderr)
+        self.assertIn("host_load1=7.50", (self.run / "preflight.env").read_text())
+        data = json.loads((self.run / "preflight.json").read_text())
+        self.assertEqual(data["host"]["load1"], 7.5)
+
+    def test_strict_host_makes_high_load_fatal(self):
+        self.write_artifact("macos")
+        self.write_artifact("m2v-bridge")
+        self.write_artifact("gpud")
+        with mock.patch.dict(os.environ, {"BERINGIA_GATE_STRICT_HOST": "1"}):
+            rc, stderr = self.run_preflight(
+                gate="p1", boot_args="", golden="",
+                host={"load1": 7.5, "modules": [], "processes": []})
+        self.assertEqual(rc, 2)
+        self.assertIn("host: load1 7.5 above 4.0", stderr)
         self.assertFalse(self.run.exists())
 
 
