@@ -101,6 +101,17 @@ class BuildArtifactsTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 2)
         self.assertIn("unknown gate", completed.stderr)
 
+    def test_shell_wrapper_dry_run(self):
+        env = dict(os.environ)
+        env.pop("BERINGIA_WORK", None)
+        env.pop("BERINGIA_BUILD", None)
+        completed = subprocess.run(
+            ["bash", str(REPO / "scripts/build/artifacts.sh"), "--gate", "p1-gpu", "--dry-run"],
+            cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertLess(completed.stdout.index("cpu-bundle"),
+                        completed.stdout.index("remote-client"))
+
 
 if __name__ == "__main__":
     unittest.main()

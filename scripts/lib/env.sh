@@ -45,7 +45,7 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 # The Linux kernel tree the host modules build against (needs Module.symvers).
 : "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"
 
-export BERINGIA_ROOT BERINGIA_WORK BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD
+export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
