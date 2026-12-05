@@ -130,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep", type=int, default=3, help="run directories to keep (newest)")
     parser.add_argument("--older-than", type=int, default=7, dest="days",
                         help="age in days before an experiment directory is archived")
-    parser.add_argument("--apply", action="store_true", help="perform the actions")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="perform the actions")
+    mode.add_argument("--dry-run", action="store_true",
+                      help="print the actions (the default; accepted for runbooks)")
     parser.add_argument("--delete-runs", action="store_true",
                         help="with --apply, delete the run candidates instead of reporting them")
     parser.add_argument("--json", action="store_true")

@@ -3,6 +3,7 @@
 """The cleanup planner: old experiment directories and run retention."""
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,15 @@ class CleanTest(unittest.TestCase):
         self.assertTrue((self.runs / "20261201-000000").exists())
         apply(actions, archive, delete_runs=True)
         self.assertFalse((self.runs / "20261201-000000").exists())
+
+    def test_cli_dry_run_is_accepted(self):
+        completed = subprocess.run(
+            [sys.executable, "-I",
+             str(pathlib.Path(__file__).resolve().parents[2] / "tools/worktree/clean.py"),
+             "--work", str(self.work), "--runs", str(self.runs), "--dry-run"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("dry-run:", completed.stdout)
 
 
 if __name__ == "__main__":
