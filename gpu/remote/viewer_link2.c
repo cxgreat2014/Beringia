@@ -27,8 +27,8 @@
 
 #include "viewer_link2.h"
 
-/* A slot larger than this is not a display: refuse before growing the pool. */
-#define LINK2_SLOT_MAX (1ull << 30)
+/* A freed surface region waits here for the next surface (or resize) to reuse it. */
+#define LINK2_MAX_FREE 64
 
 enum link2_slot_state {
 	LINK2_SLOT_FREE = 0,
@@ -41,12 +41,18 @@ struct link2_slot {
 	uint64_t epoch;
 };
 
+struct link2_region {
+	uint64_t off;
+	uint64_t size;
+};
+
 /* The server's own view of one table entry; surf[i] in the header mirrors it. */
 struct link2_surface_state {
 	int used;
 	uint32_t id;
 	uint64_t epoch;
-	uint64_t slot_size;             /* capacity of each slot_off[] region, page aligned */
+	uint64_t slot_size;             /* capacity of each slot, page aligned */
+	uint64_t region_size;           /* bytes reserved for the two slots (>= 2 * slot_size) */
 	uint64_t slot_off[BGR_LINK2_SLOTS];
 	struct link2_slot slot[BGR_LINK2_SLOTS];
 };
@@ -67,12 +73,15 @@ struct bgr_link2_server {
 	void *base;
 	size_t map_size;
 	struct bgr_link2_shm *hdr;
-	uint64_t next_off;              /* first free byte in the memfd after the header and slot regions */
+	uint64_t next_off;              /* first never-allocated byte; the pool's high-water mark */
+	struct link2_region free_regions[LINK2_MAX_FREE];
+	int nfree;
 	struct link2_surface_state surf[BGR_LINK2_MAX_SURFACES];
 	uint64_t publishes;
 	uint64_t dropped;
 	uint64_t acks;
 	uint64_t ignored_acks;
+	uint64_t denied;
 	uint64_t doorbells;
 	uint64_t dropped_doorbells;
 	void (*ack_cb)(void *, uint32_t, uint64_t, uint64_t);
@@ -241,6 +250,8 @@ static int link2_reserve(struct bgr_link2_server *s, uint64_t end)
 	if (end <= s->map_size)
 		return 0;
 	new_size = link2_align4k(end);
+	if (new_size > BGR_LINK2_POOL_MAX)
+		return -ENOSPC;
 	if (ftruncate(s->pool_fd, (off_t)new_size) < 0)
 		return -errno;
 	base = mremap(s->base, s->map_size, (size_t)new_size, MREMAP_MAYMOVE);
@@ -380,36 +391,157 @@ static struct link2_surface_state *link2_surface_alloc(struct bgr_link2_server *
 	return NULL;
 }
 
+/* Merge adjacent free regions, then pull a tail region back into next_off (the high-water mark). */
+static void link2_pool_coalesce(struct bgr_link2_server *s)
+{
+	int i, j, merged = 1;
+
+	while (merged) {
+		merged = 0;
+		for (i = 0; i < s->nfree && !merged; i++)
+			for (j = i + 1; j < s->nfree; j++) {
+				struct link2_region *a = &s->free_regions[i];
+				struct link2_region *b = &s->free_regions[j];
+
+				if (a->off + a->size == b->off) {
+					a->size += b->size;
+				} else if (b->off + b->size == a->off) {
+					a->off = b->off;
+					a->size += b->size;
+				} else {
+					continue;
+				}
+				s->free_regions[j] = s->free_regions[--s->nfree];
+				merged = 1;
+				break;
+			}
+	}
+	for (;;) {
+		int tail = -1;
+
+		for (i = 0; i < s->nfree; i++)
+			if (s->free_regions[i].off + s->free_regions[i].size == s->next_off) {
+				tail = i;
+				break;
+			}
+		if (tail < 0)
+			break;
+		s->next_off = s->free_regions[tail].off;
+		s->free_regions[tail] = s->free_regions[--s->nfree];
+	}
+}
+
+/* Return a surface's two-slot region to the free list (UNMAP, or a resize that moves it). */
+static void link2_pool_free(struct bgr_link2_server *s, uint64_t off, uint64_t size)
+{
+	int i;
+
+	if (!size)
+		return;
+	if (s->nfree == LINK2_MAX_FREE) {
+		/* full: fold into a neighbour if there is one, else leave the bytes reserved */
+		for (i = 0; i < s->nfree; i++) {
+			struct link2_region *r = &s->free_regions[i];
+
+			if (r->off + r->size == off) {
+				r->size += size;
+				link2_pool_coalesce(s);
+				return;
+			}
+			if (off + size == r->off) {
+				r->off = off;
+				r->size += size;
+				link2_pool_coalesce(s);
+				return;
+			}
+		}
+		return;
+	}
+	s->free_regions[s->nfree].off = off;
+	s->free_regions[s->nfree].size = size;
+	s->nfree++;
+	link2_pool_coalesce(s);
+}
+
+/* Reserve a contiguous region of at least need bytes; *size is what was reserved. 0 or -ENOSPC. */
+static int link2_pool_alloc(struct bgr_link2_server *s, uint64_t need, uint64_t *off, uint64_t *size)
+{
+	int i;
+
+	for (i = 0; i < s->nfree; i++) {
+		struct link2_region *r = &s->free_regions[i];
+
+		if (r->size < need)
+			continue;
+		*off = r->off;
+		if (r->size >= need + BGR_LINK2_HDR) {
+			/* split, so the remainder can serve another surface later */
+			r->off += need;
+			r->size -= need;
+			*size = need;
+		} else {
+			*size = r->size;
+			s->free_regions[i] = s->free_regions[--s->nfree];
+		}
+		return 0;
+	}
+	if (need > BGR_LINK2_POOL_MAX || s->next_off > BGR_LINK2_POOL_MAX - need)
+		return -ENOSPC;
+	*off = s->next_off;
+	*size = need;
+	s->next_off += need;
+	return 0;
+}
+
+static void link2_surface_free_region(struct bgr_link2_server *s, struct link2_surface_state *ls)
+{
+	if (!ls->slot_off[0])
+		return;
+	link2_pool_free(s, ls->slot_off[0], ls->region_size);
+	ls->slot_off[0] = 0;
+	ls->slot_off[1] = 0;
+	ls->region_size = 0;
+	ls->slot_size = 0;
+}
+
 /* A new epoch (resize or new stream): nothing of the old epoch may still be presented. */
-static void link2_surface_new_epoch(struct bgr_link2_server *s, struct link2_surface_state *ls, uint64_t epoch)
+static void link2_surface_new_epoch(struct link2_surface_state *ls, uint64_t epoch)
 {
 	unsigned i;
 
-	(void)s;
 	for (i = 0; i < BGR_LINK2_SLOTS; i++)
 		memset(&ls->slot[i], 0, sizeof(ls->slot[i]));
 	ls->epoch = epoch;
 }
 
-/* Give the surface two slots of at least slot_size bytes; 0 or -errno. */
+/* Give the surface two slots of at least slot_size bytes; 0, -EAGAIN (a frame is in flight) or -ENOSPC. */
 static int link2_surface_space(struct bgr_link2_server *s, struct link2_surface_state *ls, uint64_t slot_size)
 {
-	uint64_t off;
+	uint64_t need = BGR_LINK2_SLOTS * slot_size, off, size;
+	unsigned i;
 	int r;
 
 	if (ls->slot_size >= slot_size && ls->slot_off[0])
 		return 0;
-	/* its region is the last one: reclaim it instead of leaking an obsolete size */
-	if (ls->slot_size && ls->slot_off[0] + BGR_LINK2_SLOTS * ls->slot_size == s->next_off)
-		s->next_off = ls->slot_off[0];
-	off = s->next_off;
-	r = link2_reserve(s, off + BGR_LINK2_SLOTS * slot_size);
+	if (ls->slot_off[0]) {
+		/* moving the region would strand a frame that is still on the wire */
+		for (i = 0; i < BGR_LINK2_SLOTS; i++)
+			if (ls->slot[i].state == LINK2_SLOT_IN_FLIGHT)
+				return -EAGAIN;
+		link2_surface_free_region(s, ls);
+	}
+	r = link2_pool_alloc(s, need, &off, &size);
 	if (r < 0)
 		return r;
+	r = link2_reserve(s, off + size);
+	if (r < 0) {
+		link2_pool_free(s, off, size);
+		return r;
+	}
 	ls->slot_off[0] = off;
 	ls->slot_off[1] = off + slot_size;
 	ls->slot_size = slot_size;
-	s->next_off = off + BGR_LINK2_SLOTS * slot_size;
+	ls->region_size = size;
 	return 0;
 }
 
@@ -427,12 +559,12 @@ int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, con
 	    m->format != BGR_LINK2_FMT_BGRA)
 		return -EINVAL;
 	slot_size = link2_align4k((uint64_t)m->stride * m->height);
-	if (!slot_size || slot_size > LINK2_SLOT_MAX)
+	if (!slot_size || slot_size > BGR_LINK2_SLOT_MAX)
 		return -EINVAL;
 
 	ls = link2_surface_find(s, m->surface_id);
 	if (ls && ls->epoch != m->epoch)
-		link2_surface_new_epoch(s, ls, m->epoch);
+		link2_surface_new_epoch(ls, m->epoch);
 	if (!ls) {
 		ls = link2_surface_alloc(s, m->surface_id);
 		if (!ls)
@@ -447,9 +579,6 @@ int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, con
 			return -EALREADY;
 		}
 	}
-	r = link2_surface_space(s, ls, slot_size);
-	if (r < 0)
-		return r;
 	slot = -1;
 	for (i = 0; i < (int)BGR_LINK2_SLOTS; i++)
 		if (ls->slot[i].state == LINK2_SLOT_FREE) {
@@ -459,6 +588,11 @@ int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, con
 	if (slot < 0) {
 		s->dropped++;           /* never write over a frame that was not ACKed */
 		return -EAGAIN;
+	}
+	r = link2_surface_space(s, ls, slot_size);
+	if (r < 0) {
+		s->dropped++;           /* no room in the pool, or a resize under an in-flight frame */
+		return r;
 	}
 
 	for (y = 0; y < m->height; y++)
@@ -563,6 +697,7 @@ void bgr_link2_server_unmap(struct bgr_link2_server *s, uint32_t surface_id, uin
 	for (i = 0; i < (int)BGR_LINK2_SLOTS; i++)
 		memset(&ls->slot[i], 0, sizeof(ls->slot[i]));
 	memset(&s->hdr->surf[ls - s->surf], 0, sizeof(s->hdr->surf[0]));
+	link2_surface_free_region(s, ls);       /* the bytes are reusable by the next surface */
 	memset(ls, 0, sizeof(*ls));
 	if (s->hdr->nsurfaces)
 		s->hdr->nsurfaces--;
@@ -584,6 +719,69 @@ void bgr_link2_server_unmap(struct bgr_link2_server *s, uint32_t surface_id, uin
 
 /* ---- the server's socket pass ---- */
 
+static int link2_client_alive(const struct bgr_link2_server *s, int i)
+{
+	uint8_t b[256];
+	ssize_t n = recv(s->cl[i].fd, b, sizeof(b), MSG_PEEK | MSG_DONTWAIT);
+
+	if (n == 0)
+		return 0;
+	if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+		return 0;
+	return 1;
+}
+
+static int link2_other_client_ready(struct bgr_link2_server *s, int i)
+{
+	int k;
+
+	for (k = 0; k < s->nclients; k++) {
+		if (k == i || s->cl[k].fd < 0 || !s->cl[k].ready)
+			continue;
+		if (!link2_client_alive(s, k)) {
+			link2_client_drop(s, k);        /* a viewer that just exited must not block a HELLO */
+			continue;
+		}
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * After SETUP: ring a FRAME for every slot still waiting for its ACK. A reconnecting viewer presents
+ * and ACKs every frame the previous connection left behind, so no frame is pinned and A3 never stalls
+ * on a slot whose frame number only the server knew.
+ */
+static void link2_replay_inflight(struct bgr_link2_server *s, int i)
+{
+	unsigned si;
+	int k;
+
+	for (si = 0; si < BGR_LINK2_MAX_SURFACES; si++) {
+		struct link2_surface_state *ls = &s->surf[si];
+
+		if (!ls->used)
+			continue;
+		for (k = 0; k < (int)BGR_LINK2_SLOTS; k++) {
+			struct bgr_link2_frame fm;
+
+			if (ls->slot[k].state != LINK2_SLOT_IN_FLIGHT)
+				continue;
+			memset(&fm, 0, sizeof(fm));
+			fm.type = BGR_LINK2_FRAME;
+			fm.surface_id = ls->id;
+			fm.slot = (uint32_t)k;
+			fm.frame = ls->slot[k].frame;
+			fm.epoch = ls->slot[k].epoch;
+			if (link2_send(s->cl[i].fd, &fm, sizeof(fm), -1) < 0) {
+				link2_client_drop(s, i);
+				return;
+			}
+			s->doorbells++;
+		}
+	}
+}
+
 static void link2_client_hello(struct bgr_link2_server *s, int i, const void *buf, size_t n)
 {
 	struct bgr_link2_hello h;
@@ -601,8 +799,19 @@ static void link2_client_hello(struct bgr_link2_server *s, int i, const void *bu
 		link2_client_drop(s, i);
 		return;
 	}
+	if (link2_other_client_ready(s, i)) {
+		/* one presenter owns the pool and every ACK in it */
+		struct bgr_link2_bye b = { BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED };
+
+		link2_send(s->cl[i].fd, &b, sizeof(b), -1);
+		link2_client_drop(s, i);
+		s->denied++;
+		return;
+	}
 	s->cl[i].ready = 1;
 	link2_send_setup(s, i);
+	if (s->cl[i].fd >= 0)
+		link2_replay_inflight(s, i);
 }
 
 /* Read every record that is there. -1 when the client was dropped, else the records processed. */
@@ -740,8 +949,8 @@ int bgr_link2_server_poll(struct bgr_link2_server *s, int timeout_ms)
 		return -errno;
 	if (r == 0)
 		return 0;
-	if (s->listen_fd >= 0 && (pf[0].revents & POLLIN))
-		events += link2_accept(s);
+	/* Existing clients first: a viewer that just exited must be dropped before a new HELLO is judged
+	 * a second viewer (the link serves exactly one). */
 	for (i = 0; i < nc; i++) {
 		int idx = i + (s->listen_fd >= 0 ? 1 : 0);
 		int ci = map[i];
@@ -762,6 +971,8 @@ int bgr_link2_server_poll(struct bgr_link2_server *s, int timeout_ms)
 				events += p;
 		}
 	}
+	if (s->listen_fd >= 0 && (pf[0].revents & POLLIN))
+		events += link2_accept(s);
 	link2_clients_compact(s);
 	return events;
 }
@@ -784,8 +995,10 @@ void bgr_link2_server_stats(const struct bgr_link2_server *s, struct bgr_link2_s
 	out->dropped = s->dropped;
 	out->acks = s->acks;
 	out->ignored_acks = s->ignored_acks;
+	out->denied = s->denied;
 	out->doorbells = s->doorbells;
 	out->dropped_doorbells = s->dropped_doorbells;
+	out->pool_bytes = s->map_size;
 }
 
 void bgr_link2_server_destroy(struct bgr_link2_server *s)

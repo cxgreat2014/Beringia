@@ -348,14 +348,14 @@ static int lookup_slot(const struct observed *seen, int n, uint32_t sid, uint64_
 }
 
 /* The first viewer: two surfaces, three frames each, duplicate/out-of-order/mismatched ACKs, then a
- * fourth A frame it deliberately leaves in flight for the reconnect. */
+ * fourth and fifth A frame it deliberately leaves in flight for the reconnect. */
 static int run_first(struct viewer *v)
 {
 	static const struct { uint32_t sid; uint64_t frame; } seq[] = {
 		{ SURF_A, 1 }, { SURF_A, 2 }, { SURF_B, 1 }, { SURF_B, 2 },
-		{ SURF_A, 3 }, { SURF_B, 3 }, { SURF_A, 4 },
+		{ SURF_A, 3 }, { SURF_B, 3 }, { SURF_A, 4 }, { SURF_A, 5 },
 	};
-	struct observed seen[8];
+	struct observed seen[10];
 	struct bgr_link2_frame fr;
 	struct bgr_link2_unmap um;
 	struct bgr_link2_bye bye;
@@ -404,7 +404,7 @@ static int run_first(struct viewer *v)
 					report(v->rep, 'F');
 				else if (nseen == 6)
 					report(v->rep, 'G');
-				else if (nseen == 7)
+				else if (nseen == 8)
 					report(v->rep, 'X');
 			} else if (t == VMSG_SETUP) {
 				continue;       /* the pool grew: a fresh SETUP, handled */
@@ -422,38 +422,48 @@ static int run_first(struct viewer *v)
 	CHECK(lookup_slot(seen, nseen, SURF_B, 1) != lookup_slot(seen, nseen, SURF_B, 2));
 	CHECK(lookup_slot(seen, nseen, SURF_B, 3) == lookup_slot(seen, nseen, SURF_B, 2));
 	CHECK(lookup_slot(seen, nseen, SURF_A, 4) == lookup_slot(seen, nseen, SURF_A, 1));
+	CHECK(lookup_slot(seen, nseen, SURF_A, 5) == lookup_slot(seen, nseen, SURF_A, 2));
 	{
 		struct bgr_link2_surface *a = find_surface(v->hdr, SURF_A);
 
-		CHECK(a && a->latest_frame == 4);
-		CHECK(a->latest_slot == (uint32_t)lookup_slot(seen, nseen, SURF_A, 4));
+		CHECK(a && a->latest_frame == 5);
+		CHECK(a->latest_slot == (uint32_t)lookup_slot(seen, nseen, SURF_A, 5));
 		CHECK(v->hdr->nsurfaces == 2);
 	}
 	return 0;
 }
 
-/* The reconnect viewer: SETUP is rebuilt with both surfaces; each surface's latest frame is presented
- * and ACKed (A4 releases the frame the first connection left in flight, B3 is a duplicate). */
+/* The reconnect viewer: SETUP is rebuilt with both surfaces, and the server replays a FRAME for each
+ * slot the first connection left in flight. Presenting and ACKing both is what stops the older frame
+ * from being pinned forever (and A3 from stalling). */
 static int run_second(struct viewer *v)
 {
-	struct bgr_link2_surface *a, *b;
 	struct bgr_link2_frame fr;
 	struct bgr_link2_unmap um;
 	struct bgr_link2_bye bye;
-	int seen_a5 = 0, seen_unmap = 0;
+	int replayed4 = 0, replayed5 = 0, seen_a6 = 0, seen_unmap = 0;
 
 	CHECK(v->hdr->nsurfaces == 2);
-	a = find_surface(v->hdr, SURF_A);
-	b = find_surface(v->hdr, SURF_B);
-	CHECK(a && a->epoch == EPOCH_A && a->slots == BGR_LINK2_SLOTS);
-	CHECK(b && b->epoch == EPOCH_B && b->slots == BGR_LINK2_SLOTS);
-	CHECK(a->publish_seq > 0 && b->publish_seq > 0);
+	CHECK(find_surface(v->hdr, SURF_A) && find_surface(v->hdr, SURF_A)->epoch == EPOCH_A);
+	CHECK(find_surface(v->hdr, SURF_B) && find_surface(v->hdr, SURF_B)->epoch == EPOCH_B);
 	report(v->rep, 'R');
-	/* present the latest of each surface from the header, then ACK it */
-	CHECK(check_pixels(v->base, a->slot_off[a->latest_slot], a, SURF_A, a->latest_frame));
-	CHECK(check_pixels(v->base, b->slot_off[b->latest_slot], b, SURF_B, b->latest_frame));
-	send_ack(v, SURF_A, a->latest_frame, a->epoch);
-	send_ack(v, SURF_B, b->latest_frame, b->epoch);
+	/* exactly the two in-flight A frames, in either slot order */
+	while (!replayed4 || !replayed5) {
+		struct pollfd pf = { v->sock, POLLIN, 0 };
+		int t;
+
+		CHECK(poll(&pf, 1, 5000) > 0);
+		t = viewer_recv(v, &fr, &um, &bye);
+		CHECK(t == VMSG_FRAME);
+		CHECK(fr.surface_id == SURF_A && fr.epoch == EPOCH_A);
+		CHECK((fr.frame == 4 && !replayed4) || (fr.frame == 5 && !replayed5));
+		check_frame(v, &fr, &(struct observed){ 0 });
+		send_ack(v, fr.surface_id, fr.frame, fr.epoch);
+		if (fr.frame == 4)
+			replayed4 = 1;
+		else
+			replayed5 = 1;
+	}
 	report(v->rep, 'K');
 
 	for (;;) {
@@ -472,10 +482,10 @@ static int run_second(struct viewer *v)
 			int t = viewer_recv(v, &fr, &um, &bye);
 
 			if (t == VMSG_FRAME) {
-				CHECK(fr.surface_id == SURF_A && fr.frame == 5 && fr.epoch == EPOCH_A);
+				CHECK(fr.surface_id == SURF_A && fr.frame == 6 && fr.epoch == EPOCH_A);
 				check_frame(v, &fr, &(struct observed){ 0 });
-				send_ack(v, SURF_A, 5, EPOCH_A);
-				seen_a5++;
+				send_ack(v, SURF_A, 6, EPOCH_A);
+				seen_a6++;
 				report(v->rep, 'Y');
 			} else if (t == VMSG_UNMAP) {
 				CHECK(um.surface_id == SURF_B && um.epoch == EPOCH_B);
@@ -492,7 +502,7 @@ static int run_second(struct viewer *v)
 		if (pf[0].revents & (POLLHUP | POLLERR | POLLNVAL))
 			CHECK(0);
 	}
-	CHECK(seen_a5 == 1);
+	CHECK(seen_a6 == 1);
 	CHECK(seen_unmap == 1);
 	return 0;
 }
@@ -540,25 +550,31 @@ static void on_ack(void *ctx, uint32_t sid, uint64_t frame, uint64_t epoch)
 	recs[nrecs++] = (struct ack_rec){ sid, frame, epoch };
 }
 
-static int publish(struct bgr_link2_server *s, uint32_t sid, uint64_t epoch, uint64_t frame)
+static int publish_buf(struct bgr_link2_server *s, uint32_t sid, uint64_t epoch, uint64_t frame,
+		       uint32_t w, uint32_t h, const uint8_t *buf)
 {
-	uint32_t w = sid == SURF_A ? WA : WB, h = sid == SURF_A ? HA : HB;
-	uint32_t stride = w * 4;
 	struct capture_frame_meta m;
-	uint8_t *buf = malloc((size_t)stride * h);
-	int r;
 
-	CHECK(buf != NULL);
 	memset(&m, 0, sizeof(m));
 	m.surface_id = sid;
 	m.frame = frame;
 	m.epoch = epoch;
 	m.width = w;
 	m.height = h;
-	m.stride = stride;
+	m.stride = w * 4;
 	m.format = BGR_LINK2_FMT_BGRA;
-	fill(buf, w, h, stride, sid, frame);
-	r = bgr_link2_server_publish(s, buf, &m);
+	return bgr_link2_server_publish(s, buf, &m);
+}
+
+static int publish(struct bgr_link2_server *s, uint32_t sid, uint64_t epoch, uint64_t frame)
+{
+	uint32_t w = sid == SURF_A ? WA : WB, h = sid == SURF_A ? HA : HB;
+	uint8_t *buf = malloc((size_t)w * 4 * h);
+	int r;
+
+	CHECK(buf != NULL);
+	fill(buf, w, h, w * 4, sid, frame);
+	r = publish_buf(s, sid, epoch, frame, w, h, buf);
 	free(buf);
 	return r;
 }
@@ -623,6 +639,35 @@ static void wait_stats(struct bgr_link2_server *s, uint64_t acks, uint64_t ignor
 	}
 }
 
+/*
+ * A second connection's HELLO must be refused while the first viewer is active: one viewer owns the
+ * pool and every ACK, so a second one could free a slot mid-copy.
+ */
+static void expect_denied(struct bgr_link2_server *s, const char *sock)
+{
+	struct bgr_link2_hello h = { BGR_LINK2_HELLO, BGR_LINK2_VERSION, 0, 0 };
+	struct bgr_link2_bye b;
+	struct bgr_link2_stats st;
+	int fd, got = -1, waited = 0;
+	ssize_t n;
+
+	fd = xconnect(sock);
+	CHECK(xsend(fd, &h, sizeof(h), -1) == 0);
+	for (;;) {
+		bgr_link2_server_stats(s, &st);
+		if (st.denied)
+			break;
+		CHECK(waited < 5000);
+		CHECK(bgr_link2_server_poll(s, 5) >= 0);
+		waited += 5;
+	}
+	CHECK(st.denied == 1);
+	n = xrecv(fd, &b, sizeof(b), &got);
+	CHECK(n == (ssize_t)sizeof(b));
+	CHECK(b.type == BGR_LINK2_BYE && b.reason == BGR_LINK2_BYE_DENIED);
+	close(fd);
+}
+
 static void wait_child(pid_t pid, const char *who)
 {
 	int status = -1;
@@ -659,7 +704,7 @@ int main(void)
 	CHECK(pipe(p2c) == 0 && pipe(c2p) == 0);
 	set_nonblock(c2p[0]);
 
-	/* ---- first viewer: fill both surfaces, ACK some, leave A4 in flight ---- */
+	/* ---- first viewer: fill both surfaces, ACK some, leave A4 and A5 in flight ---- */
 	pid = fork();
 	CHECK(pid >= 0);
 	if (pid == 0) {
@@ -670,6 +715,7 @@ int main(void)
 	close(p2c[0]);
 
 	wait_byte(s, c2p[0], 'R');
+	expect_denied(s, sock);         /* one viewer owns the pool and its ACKs */
 	CHECK(publish(s, SURF_A, EPOCH_A, 1) == 0);
 	CHECK(publish(s, SURF_A, EPOCH_A, 2) == 0);
 	CHECK(publish(s, SURF_A, EPOCH_A, 3) == -EAGAIN);       /* both slots unACKed */
@@ -699,14 +745,16 @@ int main(void)
 	wait_byte(s, c2p[0], 'D');
 	wait_stats(s, 6, 2);
 
-	/* A4 succeeds once A1/A3 were ACKed; the first viewer will not ACK it */
+	/* A4 and A5 fill both slots once A1/A3 were ACKed; the first viewer ACKs neither, so both are
+	 * still in flight when it disconnects. */
 	CHECK(publish(s, SURF_A, EPOCH_A, 4) == 0);
+	CHECK(publish(s, SURF_A, EPOCH_A, 5) == 0);
 	wait_byte(s, c2p[0], 'X');
 	CHECK(write(p2c[1], "q", 1) == 1);
 	wait_child(pid, "first viewer");
 	close(p2c[1]);
 
-	/* ---- reconnect: SETUP rebuilt; the new viewer recovers A4 and re-ACKs B3 ---- */
+	/* ---- reconnect: SETUP rebuilt, both in-flight frames replayed and ACKed ---- */
 	CHECK(pipe(p2c) == 0);
 	pid = fork();
 	CHECK(pid >= 0);
@@ -718,11 +766,11 @@ int main(void)
 	close(p2c[0]);
 	wait_byte(s, c2p[0], 'R');
 	wait_byte(s, c2p[0], 'K');
-	wait_stats(s, 7, 3);            /* A4 released; B3's second ACK ignored */
+	wait_stats(s, 8, 2);            /* the six earlier ACKs plus replayed A4 and A5 */
 
-	CHECK(publish(s, SURF_A, EPOCH_A, 5) == 0);
+	CHECK(publish(s, SURF_A, EPOCH_A, 6) == 0);
 	wait_byte(s, c2p[0], 'Y');
-	wait_stats(s, 8, 3);
+	wait_stats(s, 9, 2);
 
 	/* a stale UNMAP must not withdraw the live epoch */
 	bgr_link2_server_unmap(s, SURF_B, EPOCH_B + 100);
@@ -747,6 +795,7 @@ int main(void)
 			{ SURF_A, 3, EPOCH_A }, { SURF_A, 1, EPOCH_A },
 			{ SURF_B, 3, EPOCH_B }, { SURF_B, 1, EPOCH_B },
 			{ SURF_A, 4, EPOCH_A }, { SURF_A, 5, EPOCH_A },
+			{ SURF_A, 6, EPOCH_A },
 		};
 		int i;
 
@@ -756,15 +805,62 @@ int main(void)
 			      recs[i].epoch == want[i].epoch);
 	}
 	bgr_link2_server_stats(s, &st);
-	CHECK(st.publishes == 8);
+	CHECK(st.publishes == 9);
 	CHECK(st.dropped == 4);
-	CHECK(st.acks == 8);
-	CHECK(st.ignored_acks == 3);
-	CHECK(st.doorbells == 8);
+	CHECK(st.acks == 9);
+	CHECK(st.ignored_acks == 2);
+	CHECK(st.denied == 1);
+	CHECK(st.doorbells == 11);      /* 8 to the first viewer, 2 replays + A6 to the second */
 	CHECK(st.dropped_doorbells == 0);
 	CHECK(st.surfaces == 1);
 
 	bgr_link2_server_destroy(s);
+
+	/* ---- pool reuse and the aggregate bound (no viewer needed) ---- */
+	{
+		char pool_sock[256];
+		struct bgr_link2_server *p;
+		uint8_t small[16 * 16 * 4];
+		uint8_t *big;
+		uint64_t before, after;
+
+		snprintf(pool_sock, sizeof(pool_sock), "%s/pool.sock", dir);
+		p = bgr_link2_server_create(pool_sock, getuid(), err, sizeof(err));
+		CHECK(p != NULL);
+		memset(small, 0, sizeof(small));
+		CHECK(publish_buf(p, 301, 1, 1, 16, 16, small) == 0);
+		CHECK(publish_buf(p, 302, 1, 1, 16, 16, small) == 0);
+		CHECK(publish_buf(p, 303, 1, 1, 16, 16, small) == 0);
+		bgr_link2_server_stats(p, &st);
+		before = st.pool_bytes;
+		CHECK(before == BGR_LINK2_HDR + 3 * 2 * 4096);
+		/* 301 is not the tail (302 and 303 follow): its region must be reused, not appended */
+		bgr_link2_server_unmap(p, 301, 1);
+		CHECK(publish_buf(p, 301, 2, 1, 16, 16, small) == 0);
+		bgr_link2_server_stats(p, &st);
+		after = st.pool_bytes;
+		CHECK(after == before);
+
+		/* a 64 MiB slot fits; a second one exceeds the 256 MiB pool */
+		big = calloc(1, (size_t)BGR_LINK2_SLOT_MAX);
+		CHECK(big != NULL);
+		CHECK(publish_buf(p, 401, 1, 1, 4096, 4096, big) == 0);
+		bgr_link2_server_stats(p, &st);
+		before = st.pool_bytes;
+		CHECK(before <= BGR_LINK2_POOL_MAX);
+		CHECK(publish_buf(p, 402, 1, 1, 4096, 4096, big) == -ENOSPC);
+		bgr_link2_server_stats(p, &st);
+		CHECK(st.pool_bytes == before);
+		/* withdrawing the big surface frees its bytes for the refused one */
+		bgr_link2_server_unmap(p, 401, 1);
+		CHECK(publish_buf(p, 402, 1, 1, 4096, 4096, big) == 0);
+		bgr_link2_server_stats(p, &st);
+		CHECK(st.pool_bytes == before);
+		CHECK(st.pool_bytes <= BGR_LINK2_POOL_MAX);
+		free(big);
+		bgr_link2_server_destroy(p);
+	}
+
 	rmdir(dir);
 	close(c2p[0]);
 	printf("viewer-link2: overall PASS\n");

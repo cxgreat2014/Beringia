@@ -48,8 +48,19 @@
  *
  * Reader (relay): on SETUP it maps the memfd. A surface whose publish_seq moved since the last visit has
  * a new latest slot; the relay copies it (row by row if its stride differs) and ACKs {surface_id,
- * frame, epoch}. On a reconnect the relay may present and ACK each surface's latest frame, which also
- * releases a frame the previous relay connection left in flight.
+ * frame, epoch}. After SETUP the server replays a FRAME doorbell for every slot still in flight, so a
+ * relay that reconnects releases not only the latest frame of each surface but every frame the previous
+ * connection left behind; without that replay the older frame's ACK would never arrive and A3 would
+ * STALL the surface.
+ *
+ * One viewer, and ACK ownership
+ * -----------------------------
+ * The link serves exactly one presenter (the relay). A second HELLO while a client is active is
+ * refused with BYE(BYE_DENIED) and counted (stats.denied); that connection is closed. This is what
+ * makes the single shared pool safe: every ACK belongs to the one viewer that copied the slot, so an
+ * ACK can never free a frame another viewer is still copying. (v1 accepts several viewers because it
+ * has no ACK; v2 cannot.) A disconnected viewer's frames stay in flight for the next connection to
+ * ACK, as described above.
  *
  * Geometry and format
  * -------------------
@@ -62,10 +73,13 @@
  * - A publish with a new surface_id allocates a table entry (up to BGR_LINK2_MAX_SURFACES).
  * - A publish with another epoch for a known surface is a resize or a new stream: the old epoch's slots
  *   are released and never presented (their ACKs are mismatched and ignored).
- * - bgr_link2_server_unmap withdraws a surface: its slots are released, the table entry is cleared and
- *   every viewer is told with UNMAP. A later publish of that surface_id (a new epoch) makes it live again.
- * - A viewer disconnect leaves in-flight frames in place: the next viewer's SETUP shows the table and its
- *   latest-frame ACK releases them. Upstream, A3's STALLED deadline bounds a link that never reconnects.
+ * - bgr_link2_server_unmap withdraws a surface: its slots are released, its table entry is cleared, its
+ *   pool region returns to the free list (a later publish of any surface reuses those bytes, so
+ *   unmap/create churn does not grow the memfd) and every viewer is told with UNMAP. A later publish of
+ *   that surface_id (a new epoch) makes it live again.
+ * - A viewer disconnect leaves in-flight frames in place: the next viewer's SETUP is followed by a
+ *   replay FRAME for each of them, and its ACKs release them (and reach A3). Upstream, A3's STALLED
+ *   deadline bounds a link that never reconnects.
  *
  * Who may connect
  * ---------------
@@ -88,6 +102,11 @@
 #define BGR_LINK2_MAX_SURFACES  16u             /* Route C's V1 window cap */
 #define BGR_LINK2_SLOTS         2u              /* per surface: one shown, one being filled/copied */
 #define BGR_LINK2_MAX_CLIENTS   8
+
+/* One slot and the whole pool are bounded: a window stream is not a framebuffer-sized allocation run
+ * away, and a withdrawn surface's bytes are reusable (see unmap). */
+#define BGR_LINK2_SLOT_MAX      (64ull << 20)   /* a slot's capacity, page aligned */
+#define BGR_LINK2_POOL_MAX      (256ull << 20)  /* the whole memfd, header included */
 
 /* IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory: the same bytes as XRGB8888. */
 #define BGR_LINK2_FMT_BGRA      0x42475241u
@@ -209,14 +228,16 @@ BGR_LINK2_ASSERT(sizeof(struct bgr_link2_bye) == 8, "viewer link v2: BYE");
 
 /* The counters a supervisor prints. */
 struct bgr_link2_stats {
-	uint64_t clients;               /* connected and HELLOed */
+	uint64_t clients;               /* connected and HELLOed (0 or 1: one viewer is served) */
 	uint64_t surfaces;              /* live entries */
 	uint64_t publishes;             /* frames placed in a slot */
-	uint64_t dropped;               /* publishes refused: no FREE slot or a duplicate frame */
+	uint64_t dropped;               /* publishes refused: no FREE slot, a duplicate frame or no room */
 	uint64_t acks;                  /* ACKs that freed a slot (and called ack_cb) */
 	uint64_t ignored_acks;          /* duplicate, late or mismatched ACKs */
-	uint64_t doorbells;             /* FRAME messages delivered */
+	uint64_t denied;                /* second (or later) HELLOs refused while a viewer is active */
+	uint64_t doorbells;             /* FRAME messages delivered (publishes and reconnect replays) */
 	uint64_t dropped_doorbells;     /* FRAME messages a full viewer socket refused */
+	uint64_t pool_bytes;            /* the memfd's current size (<= BGR_LINK2_POOL_MAX) */
 };
 
 /* ---- the daemon's end (beringia-gpud) ---- */
@@ -236,8 +257,10 @@ struct bgr_link2_server *bgr_link2_server_create(const char *path, uid_t owner, 
  * is never written over an unacknowledged frame: with both slots in flight the publish fails with
  * -EAGAIN (counted in stats.dropped) and the caller drops the frame. A frame number already in flight
  * for the same surface and epoch also fails (-EALREADY), because its ACK could not tell the two apart.
- * The first publish of a surface allocates the table entry and the slot regions; the memfd may grow and
- * a fresh SETUP is sent to every viewer. Never blocks. 0 on success.
+ * A slot over BGR_LINK2_SLOT_MAX is -EINVAL; a pool that would exceed BGR_LINK2_POOL_MAX is -ENOSPC
+ * (also counted in stats.dropped). The first publish of a surface allocates the table entry and the
+ * slot regions; the memfd may grow and a fresh SETUP is sent to every viewer. Never blocks. 0 on
+ * success.
  */
 int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, const struct capture_frame_meta *m);
 
@@ -255,9 +278,10 @@ void bgr_link2_server_set_ack_cb(struct bgr_link2_server *s, void (*cb)(void *, 
 				 void *ctx);
 
 /*
- * Withdraw surface_id's epoch: free its slots, clear its table entry, count any ACK still to arrive as
- * ignored, and send UNMAP to every viewer. An epoch that does not match the live one is ignored, so a
- * stale UNMAP cannot withdraw a resized surface. A later publish of the same id (new epoch) revives it.
+ * Withdraw surface_id's epoch: free its slots, clear its table entry, return its pool region to the
+ * free list, count any ACK still to arrive as ignored, and send UNMAP to every viewer. An epoch that
+ * does not match the live one is ignored, so a stale UNMAP cannot withdraw a resized surface. A later
+ * publish of the same id (new epoch) revives it and reuses the freed bytes.
  */
 void bgr_link2_server_unmap(struct bgr_link2_server *s, uint32_t surface_id, uint64_t epoch);
 
