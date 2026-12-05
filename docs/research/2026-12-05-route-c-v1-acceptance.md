@@ -308,7 +308,8 @@ python3 -I tests/gpu/p1_check.py --evidence EVIDENCE_DIR
 `rates.py` prints the probe A/B rates, seed changes per second, guest presents per second (with
 its basis), viewer fps and gpud `display_process`. `p1_check.py` prints `PENDING` with one reason
 per line (exit 2) or a passing exit 0, and now covers the tccd-restart and window-hide rules, not
-only the rate. A `PENDING` from either tool leaves the P1 gate row PENDING.
+only the rate. A `PENDING` from `p1_check.py` (or a `rates.py` parse that cannot produce the three
+rates) leaves the P1 gate row PENDING.
 
 ### P2 - agent + beringia-gpud (one window)
 

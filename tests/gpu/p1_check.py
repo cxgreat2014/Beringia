@@ -33,7 +33,7 @@ _SELECTED_RE = re.compile(r"selected id=\d+ owner='redwindow'")
 _DIRTY_RE = re.compile(r"(?<![A-Za-z0-9_])dirty=(\d+)")
 # summary.txt's redwindow_events value must show the phase-B window events.
 _SUMMARY_EVENTS = ("resized", "shown", "closed")
-# redwindow.log fallback: the four scheduled events (resize, hide, show, close).
+# redwindow.log is authoritative when present: the four scheduled events (resize, hide, show, close).
 _REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
 # Lines in tccd-restart.log that mean the kickstart did not restart the daemon.
 _TCCD_FAILURES = ("Could not find service", "Could not kickstart", "No such process")
