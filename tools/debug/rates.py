@@ -109,6 +109,25 @@ def _seed_rate(summary):
     return summary["seed_changes"] / elapsed
 
 
+def _presents_rate(presents, viewer, probe_a, probe_b):
+    """Guest display presents per second and the basis it was measured over.
+
+    The viewer's own seconds are the most direct span; without them the measured
+    phase-B elapsed (frames / avg_fps) is used, then phase A. No presents or no
+    span leaves (None, None).
+    """
+    if presents is None:
+        return None, None
+    if viewer is not None and viewer["seconds"] > 0:
+        return presents / viewer["seconds"], "viewer"
+    for basis, probe in (("probe_b", probe_b), ("probe_a", probe_a)):
+        if probe and probe["summary"]:
+            elapsed = _elapsed(probe["summary"])
+            if elapsed is not None:
+                return presents / elapsed, basis
+    return None, None
+
+
 def rates(evidence_dir):
     """Read an evidence directory into {probe_a, probe_b, gpud, viewer, derived}.
 
@@ -125,18 +144,24 @@ def rates(evidence_dir):
     probe_b = probe("probe2.log")
     gpud_text = _read(evidence_dir / "gpud.log")
     viewer_text = _read(evidence_dir / "viewer.log")
+    gpud = parse_gpud(gpud_text if gpud_text is not None else "")
+    viewer = parse_viewer(viewer_text) if viewer_text is not None else None
+    presents_per_s, presents_basis = _presents_rate(
+        gpud["display_presents"], viewer, probe_a, probe_b)
     # One seed-change rate for the run: the measured phase B, falling back to phase A when B did not
     # produce a SUMMARY (a phase A timeout leaves only what B recorded).
     seed_probe = probe_b if probe_b and probe_b["summary"] else probe_a
     return {
         "probe_a": probe_a,
         "probe_b": probe_b,
-        "gpud": parse_gpud(gpud_text if gpud_text is not None else ""),
-        "viewer": parse_viewer(viewer_text) if viewer_text is not None else None,
+        "gpud": gpud,
+        "viewer": viewer,
         "derived": {
             "probe_a_rate": _probe_rate(probe_a),
             "probe_b_rate": _probe_rate(probe_b),
             "seed_changes_per_s": _seed_rate(seed_probe["summary"]) if seed_probe else None,
+            "display_presents_per_s": presents_per_s,
+            "presents_basis": presents_basis,
         },
     }
 
@@ -167,8 +192,12 @@ def main(argv=None):
     seed = derived["seed_changes_per_s"]
     print("seed_changes: %s" % ("missing" if seed is None else "%.1f/s" % seed))
     gpud = r["gpud"]
-    print("guest presents: %s" % ("missing" if gpud["display_presents"] is None
-                                  else gpud["display_presents"]))
+    presents = gpud["display_presents"]
+    if presents is not None and derived["display_presents_per_s"] is not None:
+        print("guest presents: %d (%.1f/s over %s)"
+              % (presents, derived["display_presents_per_s"], derived["presents_basis"]))
+    else:
+        print("guest presents: %s" % ("missing" if presents is None else presents))
     print("gpud display_process: %s" % ("missing" if gpud["display_process_ms"] is None
                                         else "%.3f ms" % gpud["display_process_ms"]))
     viewer = r["viewer"]

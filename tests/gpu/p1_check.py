@@ -5,9 +5,11 @@
     python3 -I tests/gpu/p1_check.py --evidence DIR [--json]
 
 The run has two capture-probe phases: phase A (probe1.log) and phase B (probe2.log, after the TCC
-daemon restart and the second agent start). Both phases must satisfy every rule, and the run's
-window events must be recorded in summary.txt (or redwindow.log). A missing, unreadable or empty
-file is a PENDING reason naming it, never an exception. Exit 0 on PASS, 2 on PENDING.
+daemon restart and the second agent start). Both phases must satisfy every rule; phase B's
+tccd-restart.log must record a successful `launchctl kickstart`; and the run's window events must
+be recorded in redwindow.log (authoritative when present, with the hide/show pair) or, when that
+log is absent, in summary.txt. A missing, unreadable or empty file is a PENDING reason naming it,
+never an exception. Exit 0 on PASS, 2 on PENDING.
 Standard library only.
 """
 import argparse
@@ -33,6 +35,8 @@ _DIRTY_RE = re.compile(r"(?<![A-Za-z0-9_])dirty=(\d+)")
 _SUMMARY_EVENTS = ("resized", "shown", "closed")
 # redwindow.log fallback: the four scheduled events (resize, hide, show, close).
 _REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
+# Lines in tccd-restart.log that mean the kickstart did not restart the daemon.
+_TCCD_FAILURES = ("Could not find service", "Could not kickstart", "No such process")
 
 
 def _read(path):
@@ -63,7 +67,7 @@ def _check_phase(phase, text, reasons):
         return
     rate = _rate(summary)
     if rate < MIN_RATE:
-        reasons.append("phase %s: rate %.1f below 55" % (phase, rate))
+        reasons.append("phase %s: rate %.2f below 55" % (phase, rate))
     if summary["no_surface"] > summary["idle"]:
         reasons.append("phase %s: no_surface %d above idle %d"
                        % (phase, summary["no_surface"], summary["idle"]))
@@ -77,17 +81,38 @@ def _check_phase(phase, text, reasons):
 
 
 def _window_events_ok(evidence_dir):
-    """summary.txt's redwindow_events, or redwindow.log, records the phase-B window events."""
+    """redwindow.log records all four events; summary.txt covers only its three.
+
+    The real run writes redwindow.log with ``hidden (ordered out)``; when it is
+    present it is authoritative and must show the hide/show pair. Only when the
+    log is absent does summary.txt's redwindow_events (resized/shown/closed)
+    stand in for it.
+    """
+    log_text = _read(evidence_dir / "redwindow.log")
+    if log_text is not None:
+        return all(word in log_text for word in _REDWINDOW_EVENTS)
     summary_text = _read(evidence_dir / "summary.txt")
     if summary_text is not None:
         for line in summary_text.splitlines():
             if line.startswith("redwindow_events="):
                 events = line[len("redwindow_events="):]
-                if all(word in events for word in _SUMMARY_EVENTS):
-                    return True
-                break
-    log_text = _read(evidence_dir / "redwindow.log")
-    return log_text is not None and all(word in log_text for word in _REDWINDOW_EVENTS)
+                return all(word in events for word in _SUMMARY_EVENTS)
+    return False
+
+
+def _tccd_restart_reason(evidence_dir):
+    """Reason string when phase B's tccd restart is missing or failed, else None.
+
+    An empty tccd-restart.log records a kickstart that printed nothing, i.e. it
+    succeeded; any failure marker line is reported verbatim.
+    """
+    text = _read(evidence_dir / "tccd-restart.log")
+    if text is None:
+        return "phase B: tccd-restart.log missing"
+    for line in text.splitlines():
+        if any(marker in line for marker in _TCCD_FAILURES):
+            return "phase B: tccd restart failed: %s" % line.strip()
+    return None
 
 
 def check_evidence(evidence_dir):
@@ -105,6 +130,9 @@ def check_evidence(evidence_dir):
     # --verbose logs a dirty= count per frame; the changing window must show a non-empty one.
     if not any(int(count) >= 1 for count in _DIRTY_RE.findall("\n".join(dirty_text))):
         reasons.append("phase B: no verbose dirty= line")
+    tccd_reason = _tccd_restart_reason(evidence_dir)
+    if tccd_reason is not None:
+        reasons.append(tccd_reason)
     if not _window_events_ok(evidence_dir):
         reasons.append("phase B: window events missing")
     return ("PASS" if not reasons else "PENDING"), reasons

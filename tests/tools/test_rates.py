@@ -60,5 +60,25 @@ class RatesTest(unittest.TestCase):
             self.assertIsNone(r["viewer"])
             self.assertAlmostEqual(r["derived"]["probe_b_rate"], 13.4, places=1)
 
+    def test_presents_rate_uses_viewer_seconds(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "gpud.log").write_text(GPUD)
+            (p / "viewer.log").write_text(VIEWER)
+            r = rates(p)
+            self.assertEqual(r["derived"]["presents_basis"], "viewer")
+            self.assertAlmostEqual(r["derived"]["display_presents_per_s"],
+                                   5523 / 1009.2, places=3)
+
+    def test_presents_rate_uses_probe_b_elapsed_without_viewer(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "gpud.log").write_text(GPUD)
+            (p / "probe2.log").write_text(PROBE_B)
+            r = rates(p)
+            self.assertEqual(r["derived"]["presents_basis"], "probe_b")
+            self.assertAlmostEqual(r["derived"]["display_presents_per_s"],
+                                   5523 / (807 / 13.4), places=2)
+
 if __name__ == "__main__":
     unittest.main()

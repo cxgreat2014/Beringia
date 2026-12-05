@@ -30,11 +30,21 @@ capture-probe: SUMMARY frames=807 complete=807 idle=0 blank=0 started=0 stopped=
 
 EVENTS = "redwindow: resized to 800x500 at 45s;redwindow: shown (ordered front) at 60s;redwindow: closed at 85s;\n"
 
-def write_evidence(root, a, b):
+REDWINDOW_LOG = ("redwindow: resized to 800x500 at 45s\n"
+                 "redwindow: hidden (ordered out) at 55s\n"
+                 "redwindow: shown (ordered front) at 60s\n"
+                 "redwindow: closed at 85s\n")
+
+TCCD_FAILED = 'Password:Could not find service "com.apple.tccd" in domain for system\n'
+
+def write_evidence(root, a, b, redwindow_log=REDWINDOW_LOG, tccd=""):
     root.mkdir(parents=True, exist_ok=True)
     (root / "probe1.log").write_text(a)
     (root / "probe2.log").write_text(b)
     (root / "summary.txt").write_text("redwindow_events=" + EVENTS.strip() + "\n")
+    (root / "tccd-restart.log").write_text(tccd)
+    if redwindow_log is not None:
+        (root / "redwindow.log").write_text(redwindow_log)
 
 class P1CheckTest(unittest.TestCase):
     def test_both_phases_pass(self):
@@ -67,6 +77,42 @@ class P1CheckTest(unittest.TestCase):
             verdict, reasons = check_evidence(ev)
             self.assertEqual(verdict, "PENDING")
             self.assertTrue(any("probe1.log" in r for r in reasons))
+
+    def test_failed_tccd_restart_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, tccd=TCCD_FAILED)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("tccd restart failed" in r and "Could not find service" in r
+                                for r in reasons))
+
+    def test_missing_tccd_restart_log_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A)
+            (ev / "tccd-restart.log").unlink()
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("tccd-restart.log missing" in r for r in reasons))
+
+    def test_redwindow_log_without_hidden_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            without_hidden = ("redwindow: resized to 800x500 at 45s\n"
+                              "redwindow: shown (ordered front) at 60s\n"
+                              "redwindow: closed at 85s\n")
+            write_evidence(ev, PASS_A, PASS_A, redwindow_log=without_hidden)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("window events missing" in r for r in reasons))
+
+    def test_summary_events_used_when_redwindow_log_is_absent(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, redwindow_log=None)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PASS", reasons)
 
 if __name__ == "__main__":
     unittest.main()

@@ -246,6 +246,13 @@ window id is needed because `--owner redwindow` selects the window; for an expli
 `capture-probe --list` once - it prints the enumerated `[i] id=... layer=... owner=...` lines
 and returns before `selected id=...`.
 
+**Cold-start retry.** The probe's first `startCapture` can time out while the login session is
+still settling. It starts with `--start-timeout` 45 s and `--start-attempts` 2 (Task 4), so a
+first attempt may time out and a second may start. A log that reaches
+`start attempt 2/2: started` records the retry; `start attempt 1/2: started` did not need one.
+The 2026-12-06 run started on attempt 1/2 in both phases; the 2026-12-05 phase-A timeout under
+the old 10 s window did not recur.
+
 **Second start and window events (phase B).** After the first run, over ssh to the guest's lease
 address as `beringia` (password `beringia`): `launchctl kickstart -k system/com.apple.tccd`, then
 `touch /var/tmp/redwindow2-go` and `launchctl kickstart -k gui/501/org.beringia.capture-probe`.
@@ -255,6 +262,17 @@ stream. `--hide`/`--show` are order out/front (a borderless window cannot be min
 minimize-equivalent check. The second run's `preflight=1` is the grant-survival observation.
 `--verbose` makes every frame log its `rows=` checksum and `dirty=` count, so a steady run can be
 checked against the redwindow's known top-left red and middle-row green.
+
+**Fix the tccd kickstart before the next attempt (2026-12-06 run).** The 2026-12-06 controlled
+run's `launchctl kickstart -k system/com.apple.tccd` answered
+`Could not find service "com.apple.tccd" in domain for system`, so the daemon never restarted and
+the grant-survival observation is still open
+(`docs/research/2026-12-06-p1-gpu-attribution.md`). Before rerunning, locate the service on the
+guest with `launchctl print system | grep -i tccd` and `launchctl print gui/501 | grep -i tccd`,
+and correct the kickstart in `run-p1.sh` to whatever domain or label the guest actually exposes.
+`tests/gpu/p1_check.py` now refuses to return a passing verdict when `tccd-restart.log` is missing
+or records a failed kickstart, so a rerun has to show a clean restart before the P1 gate row can
+change.
 
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes: a static window gives one frame with an IOSurface and then
@@ -278,6 +296,19 @@ Required observations:
 - Resize, hide/show (the minimize equivalent) and close are handled without a crash or a stalled
   stream.
 - PASS only if all of the above hold; otherwise this is the go/no-go failure to escalate.
+
+**Evidence and checkers.** `run-p1.sh` leaves one evidence directory per run under
+`$BERINGIA_WORK/p1/evidence-*`. Judge it with both tools:
+
+```
+python3 -I tools/debug/rates.py EVIDENCE_DIR
+python3 -I tests/gpu/p1_check.py --evidence EVIDENCE_DIR
+```
+
+`rates.py` prints the probe A/B rates, seed changes per second, guest presents per second (with
+its basis), viewer fps and gpud `display_process`. `p1_check.py` prints `PENDING` with one reason
+per line (exit 2) or a passing exit 0, and now covers the tccd-restart and window-hide rules, not
+only the rate. A `PENDING` from either tool leaves the P1 gate row PENDING.
 
 ### P2 - agent + beringia-gpud (one window)
 
