@@ -136,6 +136,7 @@ public:
 	uint64_t rebuilt() const { return rebuilt_; }
 	uint64_t evicted() const { return evicted_; }
 	uint64_t rejected() const { return rejected_; }
+	uint64_t counted_count() const { return counted_.size(); }   /* debug: stale ids must not stay */
 	uint64_t closed_count() const { return closed_; }
 
 private:
@@ -145,6 +146,7 @@ private:
 	Window *evict_victim();
 	void remove(Window *window);
 	void drop_blocked_missing(const std::vector<uint32_t> &live);
+	void prune_counted(const std::vector<uint32_t> &live);
 	void apply_mode(Window &window);
 	void update_info(Window &window, const window_surface_info &info);
 

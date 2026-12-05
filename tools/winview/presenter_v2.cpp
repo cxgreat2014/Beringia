@@ -964,9 +964,10 @@ int main(int argc, char **argv)
 		std::printf("presenter: surface id=%u presented=%llu closed=%d\n", window->id,
 		    (unsigned long long)window->acked, window->closed ? 1 : 0);
 	std::printf("presenter: summary created=%llu rebuilt=%llu evicted=%llu rejected=%llu "
-	    "closed=%llu input=%llu input_errors=%llu mode=%s\n",
+	    "counted=%llu closed=%llu input=%llu input_errors=%llu mode=%s\n",
 	    (unsigned long long)windows.created(), (unsigned long long)windows.rebuilt(),
 	    (unsigned long long)windows.evicted(), (unsigned long long)windows.rejected(),
+	    (unsigned long long)windows.counted_count(),
 	    (unsigned long long)windows.closed_count(), (unsigned long long)input.sent(),
 	    (unsigned long long)input.errors(),
 	    windows.mode() == WM_MODE_WINDOWS ? "windows" : "fullscreen");

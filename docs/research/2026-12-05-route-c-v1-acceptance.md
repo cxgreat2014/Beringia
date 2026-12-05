@@ -17,9 +17,11 @@ README/current-issues updates. The review pass that follows updates the same fil
 After the final whole-branch review, the fix wave (commit `6f1e8fd`) wired gpud's capture
 registry to the real viewer-link v2 server (previously the A3 sink was the only path, so P3's
 socket could not exist), added the integrated `capture-chain` stage, validated each frame's
-`total_len == stride * height` before assembly, reduced gpud's capture poll to 1 ms and made the
-agent ring the host doorbell, added the agent's `--delay`/`--seconds 0` and the product
-`KeepAlive`, and corrected the P3 distribution/object-path, product-TCC and input claims below.
+`total_len == stride * height` before assembly, reduced gpud's capture poll to 1 ms, added the
+agent's `--delay`/`--seconds 0` and the product `KeepAlive`, and corrected the P3
+distribution/object-path, product-TCC and input claims below. The 1 ms poll is what drains a
+capture ring: gpud does not announce `BGR_WAIT_DATA` for one, so the agent's doorbell kick is
+never armed and `kicks=` stays 0 (that plumbing is reserved/defensive, not an active wake-up).
 Every local stage was re-run at that commit (6/6); the real P1/P2/P3/soak gates remain PENDING.
 
 ## 1. What V1 delivers
@@ -92,7 +94,7 @@ The runner builds `gpu/remote/scripts/build.sh`, `tests/gpu/build-agent-check.sh
 
 | Stage | Suite | Covers |
 |---|---|---|
-| `capture-ring` | `gpu/remote/test/capture_ring_test.c` | chunk send/parse, `-EPIPE`, `-ETIMEDOUT`, the host doorbell (kick), 1080p through a 64 KiB ring |
+| `capture-ring` | `gpu/remote/test/capture_ring_test.c` | chunk send/parse, `-EPIPE`, `-ETIMEDOUT`, the kick callback (unit-level; gpud does not arm it for capture rings), 1080p through a 64 KiB ring |
 | `capture-surface` | `gpu/remote/test/capture_surface_test.c` | two-slot registry, partial frames, epoch, ACK, 500 ms STALLED, `total_len == stride * height` and geometry validation |
 | `capture-chain` | `tests/gpu/route-c-chain.sh` | capture ring -> real gpud loopback -> real viewer-link v2 -> fake relay: SETUP/FRAME/UNMAP/ACK, frame-1 checksum, 1080p >=55 fps end to end |
 | `viewer-link2` | `tests/gpu/viewer-link2.sh` | viewer-link v2 SETUP/FRAME/UNMAP and ACK/STOP |
@@ -116,7 +118,8 @@ PASS (logs outside git, under `$BERINGIA_WORK/build/route-c/e2e-c4/`, and again 
 `$BERINGIA_WORK/build/route-c/e2e-c4b/` after the review fixes). The final fix wave re-ran all
 six stages at `6f1e8fd` with 6/6 PASS; `capture-chain` printed
 `frame 1 sum=045cd43a38f45383; 65 frames, 100.5 fps, kicks=0 over the 1080p rate case`, and
-gpud's `capture check ... frame=1 ... sum=045cd43a38f45383` matched it. The runner always
+gpud's `capture check ... frame=1 ... sum=045cd43a38f45383` matched it. `kicks=0` is the expected
+value: the 1 ms drain, not the doorbell, moves capture frames. The runner always
 reports P1/P2/P3/soak as PENDING in its summary, whatever the local stages say.
 
 The stage runners can also be invoked one at a time; the plan's per-stage commands are:
@@ -263,7 +266,8 @@ scoring P2. First isolate the transport with no window at all:
 Required observations:
 
 - gpud counters `CAPTURE surfaces=1 dropped=0` (with `BERINGIA_CAPTURE_SINK=1`).
-- >=55 frames/s for 60 s; the agent log reports `sent=`/`avg_fps=` (and `kicks=`) and exits 0.
+- >=55 frames/s for 60 s; the agent log reports `sent=`/`avg_fps=` and exits 0 (`kicks=` stays 0:
+  the capture doorbell is not armed, gpud drains at 1 ms).
 - The agent's started lines report the real `pointPixelScale`; V1 requires 1.00. Record it.
 - Full-screen T5/T6 counters unchanged from the P0 baseline (143.5/s and the T5/T6 counts).
 - Restart tccd, rerun, and confirm the path grant still produces `surfaces=1`; record both runs

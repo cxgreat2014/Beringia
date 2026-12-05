@@ -27,7 +27,10 @@ HID 0..32767 axes as round(guest * 32767 / 1920 or / 1080)), toggles WM_MODE_FUL
 guest, removes surface 1 (its window is destroyed) and closes surface 2 (its window is hidden and
 stops ACKing). A fourth phase starts the presenter with the
 test-only --window-cap 2: a hidden window is evicted for a third surface and a fourth surface is
-rejected and counted.
+rejected and counted. A fifth phase drives the rejection bookkeeping: a surface rejected at the cap,
+accepted after a slot frees, removed, and then a new surface rejected (the removed id must not stay
+in the counted set), and (in a second presenter life) the same id rejected again (that rejection
+must be counted again).
 
 beringia-presenter.exe and vail-map2.exe are built from source by tools/winview/build.sh through WSL
 (the MinGW cross compiler lives there); --mapper/--presenter skip their builds. Run from Windows:
@@ -1183,6 +1186,126 @@ def run_eviction_phase(lib, presenter, log):
         producer.close()
 
 
+def run_rejection_case(lib, presenter, log, re_reject):
+    """One presenter life at --window-cap 1: A holds the slot, X is rejected, accepted and removed,
+    A returns, then Y is rejected. With re_reject, X also returns and its rejection is counted anew."""
+    layout, total = rejection_layout()
+    holder, removed, fresh = layout[0], layout[1], layout[2]
+    name = f"beringia-vail2-reject-{uuid.uuid4().hex}"
+    producer = create_dynamic_section(lib, name, total)
+    server = ControlServer({surface["id"]: surface["epoch"] for surface in layout}, 10)
+    process = None
+    publishes = 0
+    label = "re-reject" if re_reject else "stale-prune"
+    try:
+        for surface in layout:
+            write_surface(producer, surface, live=False)
+        set_surface_count(producer, len(layout))
+        command = [str(presenter), "--section", name,
+                   "--control-tcp", f"127.0.0.1:{server.port}", "--seconds", "8", "--sync0",
+                   "--window-cap", "1"]
+        log.write(f"{label} presenter: {command!r}")
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding="utf-8", errors="replace")
+        server.accept(timeout=20)
+
+        # A holds the only window slot.
+        write_surface(producer, holder, live=True)
+        publishes = publish_lifecycle_frame(producer, holder, 1, server, publishes)
+        server.wait_frame(holder["id"], 1, 5)
+        wait_windows(f"{label}: the cap holder's window", process.pid,
+                     lambda ws: window_for(ws, holder["id"]) is not None)
+
+        # The removed id is rejected at the cap.
+        publish_frame(producer, removed["index"], removed, 1, 0, publishes + 1)
+        publishes += 1
+        write_surface(producer, removed, live=True)
+        server.wait_no_frame(removed["id"], 1, 1.0)
+
+        # Free the slot: the removed id takes it.
+        write_surface(producer, holder, live=False)
+        server.wait_frame(removed["id"], 1, 5)
+        wait_windows(f"{label}: the freed slot goes to the rejected id", process.pid,
+                     lambda ws: window_for(ws, removed["id"]) is not None and
+                     window_for(ws, holder["id"]) is None)
+
+        # Remove it again: its counted entry must be pruned with it.
+        write_surface(producer, removed, live=False)
+        wait_windows(f"{label}: the accepted window is gone", process.pid, lambda ws: not ws)
+
+        # A returns under a new epoch and holds the slot again.
+        change_epoch(producer, holder, holder["epoch"] + 0x10)
+        server.set_epoch(holder["id"], holder["epoch"])
+        publishes = publish_lifecycle_frame(producer, holder, 2, server, publishes)
+        write_surface(producer, holder, live=True)
+        server.wait_frame(holder["id"], 2, 5)
+        wait_windows(f"{label}: the cap holder's rebuilt window", process.pid,
+                     lambda ws: window_for(ws, holder["id"]) is not None)
+
+        # A different id is rejected now; the set must hold it alone, not the removed id.
+        publish_frame(producer, fresh["index"], fresh, 1, 0, publishes + 1)
+        publishes += 1
+        write_surface(producer, fresh, live=True)
+        server.wait_no_frame(fresh["id"], 1, 1.0)
+
+        if re_reject:
+            # The removed id returns and is rejected again: this is a new rejection.
+            change_epoch(producer, removed, removed["epoch"] + 0x10)
+            server.set_epoch(removed["id"], removed["epoch"])
+            publish_frame(producer, removed["index"], removed, 2, 1, publishes + 1)
+            publishes += 1
+            write_surface(producer, removed, live=True)
+            server.wait_no_frame(removed["id"], 2, 1.0)
+        else:
+            time.sleep(0.2)
+
+        stdout, stderr = process.communicate(timeout=20)
+        log.write(f"{label} presenter exit: {process.returncode}")
+        log.write(f"{label} presenter stdout:\n{stdout.rstrip()}")
+        log.write(f"{label} presenter stderr:\n{stderr.rstrip()}")
+        if process.returncode != 0:
+            raise Failure(f"{label} presenter exited {process.returncode}: {stderr.strip()}")
+        if server.invalid:
+            raise Failure(f"{label}: bad control records: {server.invalid[:4]}")
+        if server.duplicates:
+            raise Failure(f"{label}: duplicate ACKs: {server.duplicates[:8]}")
+        summary = parse_summary(stdout)
+        # created: the holder, the removed id once accepted, the holder again.
+        # stale-prune: X and Y rejected, only Y stays counted.
+        # re-reject: X, Y and the returned X rejected, X and Y stay counted.
+        wanted = {"created": "3", "evicted": "0",
+                  "rejected": "3" if re_reject else "2",
+                  "counted": "2" if re_reject else "1"}
+        for key, value in wanted.items():
+            if summary.get(key) != value:
+                raise Failure(f"{label} summary {key}={summary.get(key)}, wanted {value}: "
+                              f"{summary}")
+        log.write(f"{label} summary: {summary}")
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate()
+        server.close()
+        producer.close()
+
+
+def rejection_layout():
+    """A cap holder, an id that is rejected then accepted and removed, and a fresh id."""
+    specs = (
+        {"id": 1, "epoch": 0x51, "width": 64, "height": 48},
+        {"id": 3, "epoch": 0x53, "width": 64, "height": 48},
+        {"id": 4, "epoch": 0x54, "width": 64, "height": 48},
+    )
+    return lifecycle_layout(specs)
+
+
+def run_rejection_count_phase(lib, presenter, log):
+    """C2: counted_ keeps only live/blocked ids; a returning id's rejection is counted again."""
+    run_rejection_case(lib, presenter, log, re_reject=False)
+    run_rejection_case(lib, presenter, log, re_reject=True)
+    log.write("rejection bookkeeping: stale ids pruned, a returning rejection counted again")
+
+
 def expect_failure(completed, description, needle):
     if completed.returncode == 0:
         raise Failure(f"{description}: vail-map2 exited 0")
@@ -1292,6 +1415,7 @@ def run(args):
     run_presenter_phase(lib, presenter, log)
     run_lifecycle_phase(lib, presenter, log)
     run_eviction_phase(lib, presenter, log)
+    run_rejection_count_phase(lib, presenter, log)
     log.write("PASS")
     print("vail2_present_test: PASS")
     return 0

@@ -202,7 +202,9 @@ void WindowManager::remove(Window *window)
 		if (*it == window) {
 			windows_.erase(it);
 			delete window;
-			/* a window was freed: let the cap retry previously rejected surfaces */
+			/* a window was freed: let the cap retry previously rejected surfaces. counted_ is
+			 * pruned against the full live set by remove_missing(), which follows every scan and
+			 * therefore every remove; pruning here, mid-scan, has no authoritative live set. */
 			blocked_.clear();
 			return;
 		}
@@ -212,12 +214,26 @@ void WindowManager::remove(Window *window)
 void WindowManager::drop_blocked_missing(const std::vector<uint32_t> &live)
 {
 	for (auto it = blocked_.begin(); it != blocked_.end();) {
-		if (std::find(live.begin(), live.end(), *it) == live.end()) {
-			counted_.erase(*it);    /* a later rejection of the same id is a new one */
+		if (std::find(live.begin(), live.end(), *it) == live.end())
 			it = blocked_.erase(it);
-		} else {
+		else
 			++it;
-		}
+	}
+}
+
+/*
+ * Keep counted_ equal to the ids whose rejection must not be counted again: the ones the cap still
+ * blocks and the ones still live. An id that left the live table is forgotten, so if it returns and
+ * is rejected again that is a new rejection. Without this, an id rejected, accepted, removed and
+ * rejected again kept its old counted_ entry and the new rejection was silently dropped.
+ */
+void WindowManager::prune_counted(const std::vector<uint32_t> &live)
+{
+	for (auto it = counted_.begin(); it != counted_.end();) {
+		if (!blocked_.count(*it) && std::find(live.begin(), live.end(), *it) == live.end())
+			it = counted_.erase(it);
+		else
+			++it;
 	}
 }
 
@@ -235,6 +251,7 @@ void WindowManager::remove_missing(const std::vector<uint32_t> &live)
 		}
 	}
 	drop_blocked_missing(live);
+	prune_counted(live);
 }
 
 bool WindowManager::create_swapchain(Window &window, DXGI_FORMAT format)

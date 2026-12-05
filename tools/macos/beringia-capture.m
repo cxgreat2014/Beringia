@@ -12,10 +12,11 @@
  * The ScreenCaptureKit callback queue only copies the frame (and its metadata) into a bounded queue; one sender
  * thread owns the ring and calls bgr_capture_send with a finite deadline. When the ring is full the wait callback
  * backs off for 200 us, so a slow reader (or a stalled gpud) never blocks WindowServer's delivery of later frames.
- * When a publish finds the daemon waiting for data (bgr_publish's answer), the sender rings its ring's doorbell
- * (CAPTURE_METHOD_KICK) instead of leaving it to gpud's poll interval. A frame that cannot be sent is dropped and
- * counted; -EPIPE/-ETIMEDOUT leaves the ring mid-message, so the sender closes it and opens a new one (the protocol
- * requires the caller to close such a ring), and the agent continues.
+ * The kick callback is wired, but gpud does not announce BGR_WAIT_DATA for capture rings, so bgr_publish never
+ * reports a waiting consumer there and the sender's doorbell is not armed: gpud's 1 ms drain is the working
+ * mechanism and the agent's `kicks=` stays 0. The callback is reserved/defensive plumbing. A frame that cannot be
+ * sent is dropped and counted; -EPIPE/-ETIMEDOUT leaves the ring mid-message, so the sender closes it and opens a
+ * new one (the protocol requires the caller to close such a ring), and the agent continues.
  *
  * --synthetic writes a patterned frame without ScreenCaptureKit: the same ring, meta and chunking, so a P2 run can
  * tell "ring/agent" from "SCK/TCC" when something fails.
@@ -236,9 +237,9 @@ static void ring_close(struct agent_ring *ring)
 
 /*
  * The guest's doorbell: BERINGIA_CALL_GPU_KICK for this ring, exactly as the loader's ring library kicks after a
- * produce or consume. The capture ring has no wait method in its send path, so without this the daemon would only
- * find new bytes on its own poll; bgr_publish says when the daemon announced it was waiting, and only then is a
- * kick useful.
+ * produce or consume. It is kept as reserved/defensive plumbing: gpud does not announce BGR_WAIT_DATA for capture
+ * rings, so bgr_publish never answers "waiting" and this is not called on the capture path; gpud's 1 ms drain is
+ * what reads the ring, and the agent's `kicks=` therefore stays 0.
  */
 static kern_return_t ring_kick(struct agent_ring *ring)
 {

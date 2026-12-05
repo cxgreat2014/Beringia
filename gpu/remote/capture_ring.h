@@ -33,9 +33,10 @@ int bgr_capture_parse(const void *msg, size_t len, struct bgr_capture_frame *out
 
 /* Sends one frame (meta and len bytes of pixels) as chunks of at most max_chunk bytes. wait (optional) is called
  * with cb->ctx whenever the ring is full. kick (optional) is called with cb->ctx after a publish that found the
- * consumer waiting for data (bgr_publish's answer), so a producer can ring the host's doorbell instead of relying
- * on its poll interval alone; gpud handles the kick as GPU_KICK. cb may be NULL. Returns 0, -EINVAL (bad
- * arguments), -EPIPE or -ETIMEDOUT. */
+ * consumer waiting for data (bgr_publish's answer), for a consumer that announces BGR_WAIT_DATA; gpud's capture
+ * supervisor does not, so for a capture ring this callback is never invoked and the 1 ms poll is the working
+ * mechanism. The hook is kept as reserved/defensive plumbing (and exercised by capture_ring_test's simulated
+ * waiter). cb may be NULL. Returns 0, -EINVAL (bad arguments), -EPIPE or -ETIMEDOUT. */
 struct bgr_capture_callbacks {
 	void (*wait)(void *ctx);
 	void (*kick)(void *ctx);

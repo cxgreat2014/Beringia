@@ -43,11 +43,13 @@
  * the relay in the WSLg system distribution; that layer's ACK comes back through bgr_link2_server_poll() and frees
  * the registry's slot. The socket is /mnt/wslg/beringia-vail2.sock when /mnt/wslg exists (the path both WSLg
  * distributions see), else the v1 directory convention with a viewer2.sock name; the daemon prints
- * "viewer link v2 READY path=..." for the relay. A capture ring's producer rings the daemon's doorbell when a
- * publish finds it waiting (GPU_KICK), and the supervisor also polls capture rings every CAPTURE_POLL_MS; a
- * presenter that stops acknowledging turns its surface STALLED after 500 ms. BERINGIA_CAPTURE_SINK=1 selects the
- * old A3 sink (record the frame, ACK at once) for a capture-only test such as P2, which has no relay; it is a
- * test/debug mode, never the product path. BERINGIA_VIEWER_LINK2=0 disables the v2 link.
+ * "viewer link v2 READY path=..." for the relay. The supervisor drains capture rings every CAPTURE_POLL_MS (1 ms);
+ * that poll is the working mechanism. It does not announce BGR_WAIT_DATA for a capture ring, so the producer's
+ * GPU_KICK doorbell path is never armed there (the kick plumbing is kept as reserved/defensive code, not an active
+ * wake-up); a presenter that stops acknowledging turns its surface STALLED after 500 ms.
+ * BERINGIA_CAPTURE_SINK=1 selects the old A3 sink (record the frame, ACK at once) for a capture-only test such as
+ * P2, which has no relay; it is a test/debug mode, never the product path. BERINGIA_VIEWER_LINK2=0 disables the v2
+ * link.
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
@@ -1717,7 +1719,8 @@ static void display_open(unsigned int id, unsigned int ring_size)
  * each message's padding, so the phases below only track how much of the current header, descriptor, chunk or small
  * payload was taken when the ring ran dry.
  */
-#define CAPTURE_POLL_MS 1       /* a floor for the supervisor's sleep while capture rings are open; the producer also kicks */
+#define CAPTURE_POLL_MS 1       /* the supervisor's sleep bound while capture rings are open: this poll drains them;
+				 * no BGR_WAIT_DATA is announced for a capture ring, so no kick is armed */
 #define CAPTURE_MSG_MAX (sizeof(struct bgr_capture_frame) + (uint64_t)BGR_CAPTURE_CHUNK_MAX)
 
 enum { CAP_HDR, CAP_DESC, CAP_CHUNK, CAP_SMALL, CAP_SKIP };
@@ -2429,9 +2432,9 @@ static int supervise(const char *spec)
 		if (disp_link2)
 			(void)bgr_link2_server_poll(disp_link2, 0);
 
-		// The capture rings too: the producer kicks the daemon when a publish finds it waiting, and this
-		// loop also polls them every CAPTURE_POLL_MS; capture_tick then turns a presenter that stopped
-		// acknowledging into STALLED.
+		// The capture rings too, drained by this loop's CAPTURE_POLL_MS bound alone: a capture ring is never
+		// announced as BGR_WAIT_DATA, so the producer's kick is not armed; capture_tick then turns a presenter
+		// that stopped acknowledging into STALLED.
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (!cap[id].open)
 				continue;
@@ -2523,9 +2526,9 @@ static int supervise(const char *spec)
 				if (timeout < 0 || left_ms < timeout)
 					timeout = left_ms;
 			}
-			/* The producer kicks when a publish finds the daemon waiting, but a kick can be missed or a chunk
-			 * can be written without one: never sleep on BGR_WAIT_DATA without this bound, or nothing would
-			 * read the ring and capture_tick would not run. */
+			/* Capture rings are drained by this poll bound: the daemon never announces BGR_WAIT_DATA for
+			 * one, so no kick wakes this loop. Never sleep longer than CAPTURE_POLL_MS while a capture
+			 * ring is open, or nothing would read the ring and capture_tick would not run. */
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 				if (cap[id].open) {
 					cap_any = true;

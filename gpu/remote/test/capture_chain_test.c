@@ -15,7 +15,7 @@
  * 4. the 1080p rate case: 60 measured 1920x1080 BGRA frames (8,294,400 bytes each) through a 4 MiB ring, gpud's
  *    1 ms poll and the link, at >= 55 frames/s end to end (the P3 gate's per-window floor). A 10 ms poll can move
  *    at most 4 MiB per pass (419 MB/s), below the 497 MB/s a 1080p60 stream needs, so this case fails without the
- *    producer's GPU_KICK and the 1 ms bound.
+ *    1 ms poll bound (gpud does not arm the producer's GPU_KICK for capture rings).
  *
  * BERINGIA_CAPTURE_CHECK=1 on the daemon makes it log each published frame's FNV-1a checksum; this test prints the
  * same sum for frame 1, and the shell compares them. XM2V_RING is the loopback socket, BERINGIA_LINK2_SOCK the
@@ -52,6 +52,8 @@
 #define FRAME_BYTES ((size_t)FRAME_W * FRAME_H * 4)
 #define SURFACE 0x42470011u
 #define SURFACE2 0x42470012u
+#define WINDOW_X 120
+#define WINDOW_Y (-30)
 #define EPOCH 7ull
 #define EPOCH2 9ull
 #define WARMUP 5u
@@ -174,7 +176,7 @@ static int ring_open(const char *path, struct ring *r)
 			int got;
 
 			memcpy(&got, CMSG_DATA(ch), sizeof(got));
-			r->host_bell = got;     /* the daemon's doorbell: the producer kicks it */
+			r->host_bell = got;     /* the daemon's doorbell, wired here but never rung: no wait is announced */
 		}
 	if (m.type != GPULOOP_OPENED || m.status)
 		goto fail;
@@ -303,6 +305,7 @@ static void viewer_frame(void *ctx, const struct bgr_link2_frame *msg, const str
 	unsigned char want = (unsigned char)(0x40u + (msg->frame & 0x3fu));
 
 	if (meta->surface_id != expect_id || meta->frame != msg->frame || meta->epoch != msg->epoch ||
+	    meta->window_x != WINDOW_X || meta->window_y != WINDOW_Y ||
 	    !meta->width || !meta->height || meta->stride < meta->width * 4 ||
 	    meta->format != BGR_LINK2_FMT_BGRA || first != want) {
 		__atomic_fetch_add(&v->bad, 1, __ATOMIC_RELAXED);
@@ -401,8 +404,8 @@ static void frame_meta(struct capture_frame_meta *m, uint32_t surface_id, uint64
 	memset(m, 0, sizeof(*m));
 	m->surface_id = surface_id;
 	m->window_id = 1;
-	m->window_x = 120;
-	m->window_y = -30;
+	m->window_x = WINDOW_X;
+	m->window_y = WINDOW_Y;
 	m->frame = frame;
 	m->epoch = epoch;
 	m->display_time = 1000000000ull + frame;
@@ -442,7 +445,7 @@ int main(void)
 	CHECK(pthread_create(&viewer_thread, NULL, viewer_main, &viewer) == 0);
 
 	CHECK(ring_open(ring_path, &ring) == 0);
-	CHECK(ring.host_bell >= 0);     /* the loopback's doorbell: the kick path below uses it */
+	CHECK(ring.host_bell >= 0);     /* the loopback's doorbell, wired but never rung: gpud does not arm it */
 	CHECK(ring_hello(&ring) == 0);
 
 	cb.wait = sender_wait;
