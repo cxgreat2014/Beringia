@@ -28,6 +28,7 @@ from a run whose `meta.txt` carries the preflight provenance.
 ## Before a gate
 
 ```bash
+. scripts/lib/env.sh
 export BERINGIA_GATE=p1-gpu
 scripts/build/artifacts.sh --gate p1-gpu
 python3 -I tools/build/check_artifacts.py --gate p1-gpu

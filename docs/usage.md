@@ -34,7 +34,8 @@ scripts/kc/build-full.sh        # build Beringia's kexts and link them with Appl
 
 Real gates do not use these builders directly: `scripts/build/artifacts.sh --gate NAME` builds the registered
 artifacts in dependency order and writes a manifest for each, and `tools/build/check_artifacts.py --gate NAME`
-refuses a stale one (see `docs/development/testing.md`). The individual builders below are for development.
+refuses a stale one (source `scripts/lib/env.sh` first; see `docs/development/testing.md`). The individual
+builders below are for development.
 
 Set up `.wslconfig` (memory reservation and a custom kernel) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
 Everything Beringia downloads or builds lives under `~/beringia-work` (override with `BERINGIA_WORK`). Machine-local

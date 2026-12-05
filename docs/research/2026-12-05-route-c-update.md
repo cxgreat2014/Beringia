@@ -100,6 +100,7 @@ building or running P2/P3.
 Build and check the artifacts first:
 
 ```
+. scripts/lib/env.sh
 export BERINGIA_GATE=p1
 scripts/build/artifacts.sh --gate p1
 python3 -I tools/build/check_artifacts.py --gate p1
@@ -183,6 +184,7 @@ Required observations:
 Build and check the artifacts first:
 
 ```
+. scripts/lib/env.sh
 export BERINGIA_GATE=p2
 scripts/build/artifacts.sh --gate p2
 python3 -I tools/build/check_artifacts.py --gate p2
@@ -234,6 +236,7 @@ prompts, approval yields `preflight=1` and a stream, and a relaunch finds the sa
 Build and check the artifacts first:
 
 ```
+. scripts/lib/env.sh
 export BERINGIA_GATE=p3
 scripts/build/artifacts.sh --gate p3
 python3 -I tools/build/check_artifacts.py --gate p3

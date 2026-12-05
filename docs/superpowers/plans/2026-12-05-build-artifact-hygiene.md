@@ -415,6 +415,7 @@ Expected: FAIL（文档缺失 / runbook 缺 gate）
 每个 runbook 的命令块改为：
 
 ```bash
+. scripts/lib/env.sh
 export BERINGIA_GATE=p1-gpu
 scripts/build/artifacts.sh --gate p1-gpu
 python3 -I tools/build/check_artifacts.py --gate p1-gpu
@@ -447,6 +448,7 @@ git commit -m "docs: define the artifact layout and test-run standard"
 
 Run:
 ```bash
+. scripts/lib/env.sh
 scripts/build/artifacts.sh --gate p1-gpu
 python3 -I tools/build/check_artifacts.py --all
 ```
@@ -455,6 +457,7 @@ Expected: 每条 `==> build` 成功；checker 0 errors；五个 manifest 存在�
 - [ ] **Step 2: 陈旧检测负例**
 
 ```bash
+. scripts/lib/env.sh
 cp gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm /tmp/xmm.bak
 printf '\n/* stale test */\n' >> gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm
 python3 -I tools/build/check_artifacts.py --gate p1-gpu; echo rc=$?
