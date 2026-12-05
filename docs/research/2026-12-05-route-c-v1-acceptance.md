@@ -200,13 +200,13 @@ bash tools/macos/build.sh capture-probe redwindow
 One image patch applies the hosted settings (`hosted-settings.py`: the virtual keyboard as ANSI, no sleep,
 no screen saver), creates the GUI account (`gui-user.py`), installs `redwindow` (a `RunAtLoad`
 LaunchAgent), a second `redwindow` behind `wait-go.sh` for the window events, and `capture-probe`
-with `--owner redwindow --delay 30 --verbose`, grants ScreenCapture by path in the system and the
+with `--owner redwindow --delay 30 --fps 120 --verbose`, grants ScreenCapture by path in the system and the
 user TCC database (`tcc-grant.py`, then `--user`), and enables sshd (`remote-login.py`):
 
 ```
 scripts/run/experiment.sh --note "P1 capture-probe" --keep-running --shots 60,120,180 \
   --do "3:tools/net/beringia-net.sh up" \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 60 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "tools/macos/wait-go.sh" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 60 --resize 45 --hide 55 --show 60 --close 85 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 --verbose "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 120 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "tools/macos/wait-go.sh" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
 
 **The GUI account and the user TCC database are per-run.** The golden image carries neither the
@@ -250,18 +250,20 @@ checked against the redwindow's known top-left red and middle-row green.
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes: a static window gives one frame with an IOSurface and then
 `status=idle` callbacks without one (the first real run: 3,447 callbacks, one with a surface).
-`redwindow --animate 60` moves a layer square with Core Animation (composited by
-WindowServer's display link, as a real window animates), so the SUMMARY's frame counts,
-`seed_changes=` and `dirty=` measure real captured frames. The gate is >=55 frames with a surface
-per second, not the idle callback rate.
+`redwindow --animate 120` moves a layer square with Core Animation (composited by
+WindowServer's display link at the 144 Hz guest mode, as a real window animates), so the SUMMARY's
+frame counts, `seed_changes=` and `dirty=` measure real captured frames. The probe runs at
+`--fps 120` (V1's active-window rate): the 60 fps stream measured a 56-58 fps plateau, i.e. it was
+testing the stream cap, not the capture path. The gate is >=55 frames with a surface per second,
+not the idle callback rate.
 
 Required observations:
 
 - The log shows `capture-probe: TCC preflight=1` before any stream; the grant survives
   `launchctl kickstart -k system/com.apple.tccd` and a second agent start.
 - The log shows `selected id=... owner='redwindow'`; one window's SCK stream runs 60 s at
-  >=55 frames with a surface per second (SUMMARY frames minus idle, `avg_fps`) with `--fps 60`
-  and `--animate 60` on the window.
+  >=55 frames with a surface per second (SUMMARY frames minus idle, `avg_fps`) with `--fps 120`
+  and `--animate 120` on the window.
 - The IOSurface checksum matches the guest, seeds are distinct, and dirty rects are non-empty
   while the window changes.
 - Resize, hide/show (the minimize equivalent) and close are handled without a crash or a stalled
