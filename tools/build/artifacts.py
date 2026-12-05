@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""The artifact registry: the single source of truth for what is built, from
+what, into which manifest directory, and which artifacts each real gate
+needs.
+
+Every path is a template over {repo}, {work} (BERINGIA_WORK) and {build}
+(BERINGIA_BUILD); the winview builder additionally uses {manifest_dir}, which
+resolves to the artifact's own manifest directory. Outputs are relative to
+that directory; sources are relative to the repository.
+
+    python3 -I tools/build/artifacts.py --list
+    python3 -I tools/build/artifacts.py --gate p1-gpu
+    python3 -I tools/build/artifacts.py --order remote-client
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Artifact:
+    name: str
+    builder: tuple[str, ...]
+    outputs: tuple[str, ...]
+    sources: tuple[str, ...]
+    manifest_dir: str
+    deps: tuple[str, ...] = ()
+
+
+ARTIFACTS = {
+    "cpu-bundle": Artifact(
+        name="cpu-bundle",
+        builder=("bash", "gpu/cpu-metal/scripts/build-bundle.sh"),
+        outputs=(".",),
+        sources=(
+            "gpu/cpu-metal/src",
+            "gpu/cpu-metal/scripts",
+            "gpu/cpu-metal/scripts/build-bundle.sh",
+        ),
+        manifest_dir="{work}/gpu/dist/XnuCpuMetal.bundle",
+    ),
+    "remote-client": Artifact(
+        name="remote-client",
+        builder=("bash", "gpu/dxg/scripts/build-remote-client.sh"),
+        outputs=("XnuCpuMetal.bundle", "libxnu_m2v.dylib", "macos/metaltest"),
+        sources=(
+            "gpu/dxg/scripts",
+            "gpu/dxg/scripts/build-remote-client.sh",
+            "gpu/dxg/patches/xnulinux",
+            "gpu/cpu-metal/src/m2v-bridge",
+        ),
+        manifest_dir="{work}/gpu/dzn/remote-client",
+        deps=("cpu-bundle",),
+    ),
+    "gpud": Artifact(
+        name="gpud",
+        builder=("bash", "gpu/remote/scripts/build.sh"),
+        outputs=(
+            "beringia-gpud",
+            "libxnu_m2v_ring.so",
+            "capture-ring-test",
+            "capture-surface-test",
+            "capture-chain-test",
+        ),
+        sources=("gpu/remote", "gpu/remote/scripts/build.sh"),
+        manifest_dir="{work}/gpu/remote",
+    ),
+    "macos": Artifact(
+        name="macos",
+        builder=("bash", "tools/macos/build.sh", "capture-probe", "redwindow", "beringia-capture"),
+        outputs=("capture-probe", "redwindow", "beringia-capture"),
+        sources=("tools/macos", "tools/macos/build.sh"),
+        manifest_dir="{build}/tools/macos",
+    ),
+    "winview": Artifact(
+        name="winview",
+        builder=(
+            "bash",
+            "tools/winview/build.sh",
+            "{manifest_dir}/winview.exe",
+            "{manifest_dir}/feed-server",
+            "{manifest_dir}/shm-server",
+            "{manifest_dir}/winfeed",
+            "{manifest_dir}/vail-relay2",
+            "{manifest_dir}/vail-map2.exe",
+            "{manifest_dir}/beringia-presenter.exe",
+        ),
+        outputs=(
+            "winview.exe",
+            "feed-server",
+            "shm-server",
+            "winfeed",
+            "vail-relay2",
+            "vail-map2.exe",
+            "beringia-presenter.exe",
+        ),
+        sources=("tools/winview", "tools/winview/build.sh"),
+        manifest_dir="{build}/tools/winview",
+    ),
+}
+
+GATES = {
+    "p1": ("macos", "gpud"),
+    "p1-gpu": ("macos", "cpu-bundle", "remote-client", "gpud"),
+    "p2": ("macos", "gpud", "winview"),
+    "p3": ("macos", "gpud", "remote-client", "winview"),
+    "soak": ("macos", "gpud", "remote-client", "winview"),
+}
+
+
+def resolve(template: str, repo: Path, work: Path, build: Path,
+            manifest_dir: Path | None = None) -> Path:
+    """Expand a registry template into a path."""
+    values = {"repo": str(repo), "work": str(work), "build": str(build)}
+    if manifest_dir is not None:
+        values["manifest_dir"] = str(manifest_dir)
+    return Path(template.format(**values))
+
+
+def paths_from_env() -> tuple[Path, Path, Path]:
+    """The repository, BERINGIA_WORK and BERINGIA_BUILD for this invocation."""
+    completed = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if completed.returncode != 0:
+        print("artifacts: not in a git repository", file=sys.stderr)
+        raise SystemExit(2)
+    repo = Path(completed.stdout.strip())
+    work = os.environ.get("BERINGIA_WORK")
+    build = os.environ.get("BERINGIA_BUILD")
+    if not work or not build:
+        print("artifacts: source scripts/lib/env.sh first "
+              "(BERINGIA_WORK/BERINGIA_BUILD are unset)", file=sys.stderr)
+        raise SystemExit(2)
+    return repo, Path(work), Path(build)
+
+
+def load_registry(path: str | None) -> dict[str, Artifact]:
+    """The built-in registry, or a JSON override used by the tests."""
+    if not path:
+        return ARTIFACTS
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    registry = {}
+    for name, spec in raw.items():
+        registry[name] = Artifact(
+            name=name,
+            builder=tuple(spec["builder"]),
+            outputs=tuple(spec["outputs"]),
+            sources=tuple(spec["sources"]),
+            manifest_dir=spec["manifest_dir"],
+            deps=tuple(spec.get("deps", ())),
+        )
+    return registry
+
+
+def order(names: list[str] | tuple[str, ...], registry: dict[str, Artifact] | None = None) -> list[str]:
+    """The names in dependency order; unknown names and cycles raise ValueError."""
+    artifacts = ARTIFACTS if registry is None else registry
+    seen: set[str] = set()
+    visiting: set[str] = set()
+    ordered: list[str] = []
+
+    def visit(name: str) -> None:
+        if name in seen:
+            return
+        if name not in artifacts:
+            raise ValueError(f"unknown artifact: {name}")
+        if name in visiting:
+            raise ValueError(f"dependency cycle at: {name}")
+        visiting.add(name)
+        for dep in artifacts[name].deps:
+            visit(dep)
+        visiting.remove(name)
+        seen.add(name)
+        ordered.append(name)
+
+    for name in names:
+        visit(name)
+    return ordered
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="the Beringia artifact registry")
+    parser.add_argument("--list", action="store_true", help="the artifact names (the default)")
+    parser.add_argument("--gate", help="the artifacts one gate needs, in dependency order")
+    parser.add_argument("--order", nargs="+", metavar="NAME", help="names in dependency order")
+    parser.add_argument("--json", action="store_true", help="print a JSON array")
+    parser.add_argument("--registry", metavar="PATH", help="a JSON registry override (tests)")
+    args = parser.parse_args(argv)
+
+    registry = load_registry(args.registry)
+    try:
+        if args.gate is not None:
+            if args.gate not in GATES:
+                raise ValueError(f"unknown gate: {args.gate} "
+                                 f"(known: {', '.join(sorted(GATES))})")
+            names = order(GATES[args.gate], registry)
+        elif args.order:
+            names = order(args.order, registry)
+        else:
+            names = list(registry)
+    except ValueError as error:
+        print(f"artifacts: {error}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(names))
+    else:
+        print("\n".join(names))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
