@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""P1 acceptance checker: turn one run's evidence directory into PASS or PENDING reasons.
+
+    python3 -I tests/gpu/p1_check.py --evidence DIR [--json]
+
+The run has two capture-probe phases: phase A (probe1.log) and phase B (probe2.log, after the TCC
+daemon restart and the second agent start). Both phases must satisfy every rule, and the run's
+window events must be recorded in summary.txt (or redwindow.log). A missing, unreadable or empty
+file is a PENDING reason naming it, never an exception. Exit 0 on PASS, 2 on PENDING.
+Standard library only.
+"""
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+_REPO = pathlib.Path(__file__).resolve().parents[2]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+from tools.debug.rates import parse_probe
+
+# Phase label -> capture-probe log. The phase name prefixes every reason.
+_PHASES = (("A", "probe1.log"), ("B", "probe2.log"))
+# Frames with a surface per second, from the SUMMARY: (frames - idle) / (frames / avg_fps).
+MIN_RATE = 55.0
+# capture-probe: selected id=31 owner='redwindow' title='' 640x400
+_SELECTED_RE = re.compile(r"selected id=\d+ owner='redwindow'")
+# A verbose frame line's dirty count; the lookbehind keeps SUMMARY's last_dirty= out.
+_DIRTY_RE = re.compile(r"(?<![A-Za-z0-9_])dirty=(\d+)")
+# summary.txt's redwindow_events value must show the phase-B window events.
+_SUMMARY_EVENTS = ("resized", "shown", "closed")
+# redwindow.log fallback: the four scheduled events (resize, hide, show, close).
+_REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
+
+
+def _read(path):
+    """File text, or None when it is missing or unreadable."""
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _rate(summary):
+    """Frames that made progress per second, 0.0 when frames or avg_fps cannot define it."""
+    if summary["frames"] <= 0 or summary["avg_fps"] <= 0:
+        return 0.0
+    return (summary["frames"] - summary["idle"]) / (summary["frames"] / summary["avg_fps"])
+
+
+def _check_phase(phase, text, reasons):
+    """Append one reason per failed rule for one phase's probe log."""
+    probe = parse_probe(text)
+    if "TCC preflight=1" not in text:
+        reasons.append("phase %s: TCC preflight is not 1" % phase)
+    if not _SELECTED_RE.search(text):
+        reasons.append("phase %s: redwindow is not the selected window" % phase)
+    summary = probe["summary"]
+    if summary is None:
+        reasons.append("phase %s: %s" % (phase, probe["start_error"] or "no SUMMARY"))
+        return
+    rate = _rate(summary)
+    if rate < MIN_RATE:
+        reasons.append("phase %s: rate %.1f below 55" % (phase, rate))
+    if summary["no_surface"] > summary["idle"]:
+        reasons.append("phase %s: no_surface %d above idle %d"
+                       % (phase, summary["no_surface"], summary["idle"]))
+    if summary["lock_failed"] != 0:
+        reasons.append("phase %s: lock_failed is %d" % (phase, summary["lock_failed"]))
+    if summary["stoppedWithError"] != 0:
+        reasons.append("phase %s: stoppedWithError is %d"
+                       % (phase, summary["stoppedWithError"]))
+    if summary["seed_changes"] <= 0:
+        reasons.append("phase %s: seed_changes is 0" % phase)
+
+
+def _window_events_ok(evidence_dir):
+    """summary.txt's redwindow_events, or redwindow.log, records the phase-B window events."""
+    summary_text = _read(evidence_dir / "summary.txt")
+    if summary_text is not None:
+        for line in summary_text.splitlines():
+            if line.startswith("redwindow_events="):
+                events = line[len("redwindow_events="):]
+                if all(word in events for word in _SUMMARY_EVENTS):
+                    return True
+                break
+    log_text = _read(evidence_dir / "redwindow.log")
+    return log_text is not None and all(word in log_text for word in _REDWINDOW_EVENTS)
+
+
+def check_evidence(evidence_dir):
+    """Evidence directory -> ("PASS", []) or ("PENDING", reasons)."""
+    evidence_dir = pathlib.Path(evidence_dir)
+    reasons = []
+    dirty_text = []
+    for phase, name in _PHASES:
+        text = _read(evidence_dir / name)
+        if not text:
+            reasons.append("phase %s: %s missing" % (phase, name))
+            continue
+        dirty_text.append(text)
+        _check_phase(phase, text, reasons)
+    # --verbose logs a dirty= count per frame; the changing window must show a non-empty one.
+    if not any(int(count) >= 1 for count in _DIRTY_RE.findall("\n".join(dirty_text))):
+        reasons.append("phase B: no verbose dirty= line")
+    if not _window_events_ok(evidence_dir):
+        reasons.append("phase B: window events missing")
+    return ("PASS" if not reasons else "PENDING"), reasons
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Check a P1 run's evidence against the acceptance rules.")
+    parser.add_argument("--evidence", required=True, type=pathlib.Path,
+                        help="run evidence directory")
+    parser.add_argument("--json", action="store_true",
+                        help='print {"verdict": ..., "reasons": [...]}')
+    args = parser.parse_args(argv)
+    verdict, reasons = check_evidence(args.evidence)
+    if args.json:
+        print(json.dumps({"verdict": verdict, "reasons": reasons}))
+    else:
+        print(verdict)
+        for reason in reasons:
+            print(reason)
+    return 0 if verdict == "PASS" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
