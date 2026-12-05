@@ -1007,6 +1007,50 @@ def run_lifecycle_phase(lib, presenter, log):
                           f"guest")
         log.write("lifecycle Alt+F11: mode toggled both ways, no input records")
 
+        # ---- F11 held across an Alt press: the Alt+F11 auto-repeat (lParam bit 30) is ignored
+        # whole, so the bare down's release still reaches the guest and the key cannot stick. ----
+        repeat = 0x40000001     # WM_KEY*DOWN bit 30: an auto-repeat, not a fresh press
+        key_up = 0xC0000001     # WM_KEY*UP bits 30+31: previous state down, released
+        base_inputs = len(server.inputs)
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW bare F11 down: {ctypes.get_last_error()}")
+        inputs = server.wait_inputs(base_inputs + 1, 5)
+        if (inputs[base_inputs]["code"], inputs[base_inputs]["down"]) != (0x44, 1):
+            raise Failure(f"bare F11 down record is {inputs[base_inputs]}")
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, repeat):
+            raise Failure(f"PostMessageW Alt+F11 repeat: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYUP, VK_F11, key_up):
+            raise Failure(f"PostMessageW Alt+F11 up: {ctypes.get_last_error()}")
+        inputs = server.wait_inputs(base_inputs + 2, 5)
+        if (inputs[base_inputs + 1]["code"], inputs[base_inputs + 1]["down"]) != (0x44, 0):
+            raise Failure(f"F11 up record after the Alt repeat is {inputs[base_inputs + 1]}")
+        plain = enumerate_presenter_windows(process.pid)
+        if len(plain) != 2 or not all(w["visible"] for w in plain):
+            raise Failure("an Alt+F11 repeat toggled the mode while F11 was held")
+        log.write("lifecycle F11 repeat 1: bare down + Alt repeat + release -> one down/up, no toggle")
+
+        # ---- the reverse: a consumed Alt+F11 down, Alt released, then a bare F11 repeat and up.
+        # Nothing may reach the guest and the repeat must not toggle a second time. ----
+        base_inputs = len(server.inputs)
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW Alt+F11 down: {ctypes.get_last_error()}")
+        wait_windows("Alt+F11 repeat sequence to hide both windows", process.pid,
+                     lambda ws: len(ws) == 2 and not any(w["visible"] for w in ws))
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, repeat):
+            raise Failure(f"PostMessageW bare F11 repeat: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_KEYUP, VK_F11, key_up):
+            raise Failure(f"PostMessageW bare F11 up: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW Alt+F11 down: {ctypes.get_last_error()}")
+        wait_windows("Alt+F11 repeat sequence to show both windows", process.pid,
+                     lambda ws: len(ws) == 2 and all(w["visible"] for w in ws))
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYUP, VK_F11, key_up):
+            raise Failure(f"PostMessageW Alt+F11 up: {ctypes.get_last_error()}")
+        if len(server.inputs) != base_inputs:
+            raise Failure(f"the consumed Alt+F11 sequence leaked "
+                          f"{len(server.inputs) - base_inputs} guest key records")
+        log.write("lifecycle F11 repeat 2: Alt down + bare repeat + up -> no guest key, one toggle")
+
         # ---- a removed surface's window is destroyed ----
         write_surface(producer, layout[0], live=False)
         windows = wait_windows("surface 1's window to be destroyed", process.pid,
@@ -1037,7 +1081,7 @@ def run_lifecycle_phase(lib, presenter, log):
             raise Failure(f"bad control records: {server.invalid[:4]}")
         summary = parse_summary(stdout)
         wanted = {"created": "2", "rebuilt": "1", "evicted": "0", "rejected": "0",
-                  "closed": "1", "input": "7", "input_errors": "0", "mode": "windows"}
+                  "closed": "1", "input": "9", "input_errors": "0", "mode": "windows"}
         for key, value in wanted.items():
             if summary.get(key) != value:
                 raise Failure(f"summary {key}={summary.get(key)}, wanted {value}: {summary}")
