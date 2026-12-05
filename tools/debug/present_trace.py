@@ -19,7 +19,7 @@ KEXT_RE = re.compile(
     r"(\d+) sent, (\d+) surface changes; (\d+) in all; display ring open: (\d+) sent, "
     r"(\d+) not sent \(full\), (\d+) answers: (\d+) shown, (\d+) unknown surfaces, (\d+) dropped")
 FRAME_RE = re.compile(
-    r"\[(\d+)\] FRAME ring=(\d+) seq=(\d+) sid=\d+ seed=\S+ "
+    r"\[(\d+)\] FRAME ring=(\d+) seq=(\d+) sid=(\d+) seed=\S+ "
     r"guest_ns=(\d+) recv_ns=(\d+) done_ns=(\d+)")
 
 
@@ -46,9 +46,10 @@ def _frame(match):
     return {
         "ring": int(match.group(2)),
         "seq": int(match.group(3)),
-        "guest_ns": int(match.group(4)),
-        "recv_ns": int(match.group(5)),
-        "done_ns": int(match.group(6)),
+        "sid": int(match.group(4)),
+        "guest_ns": int(match.group(5)),
+        "recv_ns": int(match.group(6)),
+        "done_ns": int(match.group(7)),
     }
 
 
@@ -78,8 +79,24 @@ def _percentiles(values, scale):
 def _frames_result(frames):
     intervals = [b["guest_ns"] - a["guest_ns"] for a, b in zip(frames, frames[1:])]
     latencies = [f["done_ns"] - f["recv_ns"] for f in frames]
+    surfaces = {}
+    transitions = []
+    for f in frames:
+        key = str(f["sid"])
+        s = surfaces.get(key)
+        if s is None:
+            surfaces[key] = {"n": 1, "first_guest_ns": f["guest_ns"], "last_guest_ns": f["guest_ns"],
+                             "first_recv_ns": f["recv_ns"], "last_recv_ns": f["recv_ns"]}
+        else:
+            s["n"] += 1
+            s["last_guest_ns"] = f["guest_ns"]
+            s["last_recv_ns"] = f["recv_ns"]
+        if not transitions or transitions[-1]["sid"] != f["sid"]:
+            transitions.append({"sid": f["sid"], "guest_ns": f["guest_ns"], "recv_ns": f["recv_ns"]})
     return {
         "frames": frames,
+        "surfaces": surfaces,
+        "transitions": transitions,
         "guest_interval_ms": _percentiles(intervals, 1e6),
         "host_latency_ms": _percentiles(latencies, 1e6),
     }
@@ -125,6 +142,13 @@ def main(argv=None):
     print("kext presents: median %s/s max %s/s (%d windows); "
           "frames: guest interval p50 %s ms, host latency p50 %s ms"
           % (median, maximum, len(kext["windows"]), p50, host))
+    surf = result["frames"]["surfaces"]
+    if surf:
+        print("surfaces: " + ", ".join("sid %s n=%d" % (key, surf[key]["n"])
+                                        for key in sorted(surf, key=int)))
+    for t in result["frames"]["transitions"]:
+        print("transition sid %d at guest %.1f s (recv %.1f s)"
+              % (t["sid"], t["guest_ns"] / 1e9, t["recv_ns"] / 1e9))
     return 0
 
 
