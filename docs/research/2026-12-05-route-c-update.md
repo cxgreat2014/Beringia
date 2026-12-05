@@ -148,9 +148,9 @@ because `--owner redwindow` selects the window; for an explicit id, run `capture
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes; a static window gives one frame with an IOSurface and then idle
 callbacks without one (the first real run: 3,447 callbacks, one with a surface). `redwindow
---animate 60` moves a small square at 60 Hz and logs its tick rate, so the SUMMARY frame counts
-and the seed/dirty counters measure real captured frames. The gate is >=55 frames with a surface
-per second, not the idle callback rate.
+--animate 60` moves a layer square with Core Animation, composited by WindowServer's display link,
+so the SUMMARY frame counts and the seed/dirty counters measure real captured frames. The gate is
+>=55 frames with a surface per second, not the idle callback rate.
 
 Required observations:
 

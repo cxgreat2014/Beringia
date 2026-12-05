@@ -15,13 +15,14 @@
  * The optional events are seconds after the window is shown: --resize sets it to 800x500, --hide orders it out (the
  * minimize equivalent for a borderless window), --show orders it back, --close closes it. They let a capture probe
  * observe a geometry change, the window leaving and returning, and the window going away, without a second process.
- * --animate re-draws a small moving square at FPS and logs the tick rate: ScreenCaptureKit delivers a real frame
- * only when the window's content changes, so a capture-rate test needs an animating window (a static one gives one
- * frame with an IOSurface and then idle frames). The damage is kept small on purpose: a full-window pulse measured
- * ~20 frames/s on the CPU Metal renderer, limiting what the test could observe.
+ * --animate moves a small layer square across the window with Core Animation: ScreenCaptureKit delivers a real
+ * frame only when the window's content changes, and a render-server animation is what a real window does. It is
+ * driven by WindowServer's display link, not by the app's run loop (an NSTimer redraw of the same square reached
+ * only ~25-46 ticks/s because drawing blocked the app thread).
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,6 @@ static void brg_after(int at, dispatch_block_t block)
 }
 
 @interface BRGView : NSView
-@property(nonatomic) NSRect square;
 @end
 
 @implementation BRGView
@@ -45,8 +45,6 @@ static void brg_after(int at, dispatch_block_t block)
 	NSRectFill(self.bounds);
 	[[NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:1] setFill];
 	NSRectFill(NSInsetRect(self.bounds, 80, 80));
-	[[NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:1] setFill];
-	NSRectFill(self.square);
 }
 @end
 
@@ -90,39 +88,29 @@ int main(int argc, char **argv)
 		w.level = (NSWindowLevel)level;
 		w.opaque = YES;
 		BRGView *view = [[BRGView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
-		view.square = NSMakeRect(0, 40, 64, 64);
 		w.contentView = view;
 		[w orderFrontRegardless];
 		[w display];
 		printf("redwindow: window %ld ordered front at %.0f,%.0f (visible %d, onActiveSpace %d)\n",
 		    (long)w.windowNumber, r.origin.x, r.origin.y, w.visible, w.onActiveSpace);
 		if (animate_fps > 0) {
-			/* App Nap tames timers of an accessory with no user input; keep this one at its rate. */
-			id activity = [[NSProcessInfo processInfo] beginActivityWithOptions:
-			    NSActivityUserInitiated | NSActivityLatencyCritical reason:@"redwindow animation"];
-			(void)activity;
-			__block unsigned long ticks = 0, last_ticks = 0;
-			/* A small moving square: the damage (old and new square) is what WindowServer must
-			 * composite each tick, so its size does not cap the rate the way a full-window redraw
-			 * did (a 640x400 pulse measured ~20 frames/s on the CPU Metal renderer). */
-			NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / (double)animate_fps
-			    repeats:YES block:^(NSTimer *t) {
-				    (void)t;
-				    NSRect old = view.square;
-				    view.square = NSMakeRect(fmod(old.origin.x + 8.0, 560.0), 40, 64, 64);
-				    [view setNeedsDisplayInRect:NSInsetRect(old, -2, -2)];
-				    [view setNeedsDisplayInRect:NSInsetRect(view.square, -2, -2)];
-				    ticks++;
-			    }];
-			timer.tolerance = 0;
-			[[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-			NSTimer *log = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
-				(void)t;
-				printf("redwindow: ticks=%lu/s\n", ticks - last_ticks);
-				last_ticks = ticks;
-			}];
-			(void)log;
-			printf("redwindow: animating at %d fps\n", animate_fps);
+			/* Animate in the render server: a CALayer with a repeating position animation is
+			 * composited by WindowServer's display link, not by this process's run loop. An
+			 * NSTimer redraw of the same square only reached ~25-46 ticks/s: each draw and
+			 * composite blocked the app thread, capping the captured frames with it. */
+			view.wantsLayer = YES;
+			CALayer *square = [CALayer layer];
+			square.backgroundColor = [NSColor whiteColor].CGColor;
+			square.frame = CGRectMake(0, 40, 64, 64);
+			[view.layer addSublayer:square];
+			CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position.x"];
+			move.fromValue = @(32.0);
+			move.toValue = @(592.0);
+			move.duration = 560.0 / (8.0 * (double)animate_fps);
+			move.repeatCount = HUGE_VALF;
+			move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+			[square addAnimation:move forKey:@"move"];
+			printf("redwindow: animating a layer (%.2f s per sweep)\n", move.duration);
 		}
 		if (at_resize >= 0)
 			brg_after(at_resize, ^{

@@ -300,6 +300,13 @@ int main(int argc, char **argv)
     printf("capture-probe: filter scale=%.2f content=%.0fx%.0f output=%zux%zu format=BGRA\n",
            scale, filter.contentRect.size.width, filter.contentRect.size.height, width, height);
 
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(kCGDirectMainDisplay);
+    if (mode) {
+        printf("capture-probe: display %zux%zu refresh=%.2f Hz\n",
+               CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode), CGDisplayModeGetRefreshRate(mode));
+        CFRelease(mode);
+    }
+
     ProbeOutput *output = [[ProbeOutput alloc] init];
     output.verbose = o.verbose;
     dispatch_queue_t queue = dispatch_queue_create("org.beringia.capture-probe", DISPATCH_QUEUE_SERIAL);

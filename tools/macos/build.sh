@@ -40,6 +40,9 @@ for n in "${names[@]}"; do
 		extra_inc=(-I"$here/../../gpu/remote")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
+	if [ "$n" = redwindow ]; then
+		extra_link=(-framework QuartzCore)   # --animate's layer animation
+	fi
 	"$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld --ld-path="$ld" -mlinker-version=900 \
 		-Wl,-adhoc_codesign -O2 -Wall -Wextra -Werror "${extra[@]}" \
 		-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" "${extra_inc[@]}" \
