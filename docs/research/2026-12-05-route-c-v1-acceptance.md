@@ -254,8 +254,9 @@ The 2026-12-06 run started on attempt 1/2 in both phases; the 2026-12-05 phase-A
 the old 10 s window did not recur.
 
 **Second start and window events (phase B).** After the first run, over ssh to the guest's lease
-address as `beringia` (password `beringia`): `launchctl kickstart -k system/com.apple.tccd`, then
-`touch /var/tmp/redwindow2-go` and `launchctl kickstart -k gui/501/org.beringia.capture-probe`.
+address as `beringia` (password `beringia`): restart tccd by process (`pkill -x tccd`; launchd
+relaunches it), confirming the pid changed, then `touch /var/tmp/redwindow2-go` and
+`launchctl kickstart -k gui/501/org.beringia.capture-probe`.
 `wait-go.sh` then ends the steady `redwindow` and starts the second one with `--resize 45
 --hide 55 --show 60 --close 85`; the probe's `--delay 30` puts those events inside its second
 stream. `--hide`/`--show` are order out/front (a borderless window cannot be miniaturized), the
@@ -263,16 +264,15 @@ minimize-equivalent check. The second run's `preflight=1` is the grant-survival 
 `--verbose` makes every frame log its `rows=` checksum and `dirty=` count, so a steady run can be
 checked against the redwindow's known top-left red and middle-row green.
 
-**Fix the tccd kickstart before the next attempt (2026-12-06 run).** The 2026-12-06 controlled
-run's `launchctl kickstart -k system/com.apple.tccd` answered
-`Could not find service "com.apple.tccd" in domain for system`, so the daemon never restarted and
-the grant-survival observation is still open
-(`docs/research/2026-12-06-p1-gpu-attribution.md`). Before rerunning, locate the service on the
-guest with `launchctl print system | grep -i tccd` and `launchctl print gui/501 | grep -i tccd`,
-and correct the kickstart in `run-p1.sh` to whatever domain or label the guest actually exposes.
-`tests/gpu/p1_check.py` now refuses to return a passing verdict when `tccd-restart.log` is missing
-or records a failed kickstart, so a rerun has to show a clean restart before the P1 gate row can
-change.
+**tccd restart by process (2026-12-06 run).** The 2026-12-06 controlled run's
+`launchctl kickstart -k system/com.apple.tccd` answered
+`Could not find service "com.apple.tccd" in domain for system`, so the daemon never restarted; the
+service label/domain is not assumed again. `run-p1.sh` now restarts tccd by process: `pgrep -x
+tccd` before, `sudo pkill -x tccd`, and `pgrep -x tccd` 2 s later; it writes `before=... after=...`
+to `tccd-restart.log` and `tccd_restarted=1` to `summary.txt` only when both pids exist and differ.
+`tests/gpu/p1_check.py` requires the marker when it is present and falls back to the
+`tccd-restart.log` heuristic for older evidence, so a rerun has to show a clean restart before the
+P1 gate row can change.
 
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes: a static window gives one frame with an IOSurface and then
@@ -286,8 +286,9 @@ not the idle callback rate.
 
 Required observations:
 
-- The log shows `capture-probe: TCC preflight=1` before any stream; the grant survives
-  `launchctl kickstart -k system/com.apple.tccd` and a second agent start.
+- The log shows `capture-probe: TCC preflight=1` before any stream; the grant survives a tccd
+  process restart (`pkill -x tccd`, launchd relaunches it; `tccd_restarted=1`) and a second agent
+  start.
 - The log shows `selected id=... owner='redwindow'`; one window's SCK stream runs 60 s at
   >=55 frames with a surface per second (SUMMARY frames minus idle, `avg_fps`) with `--fps 120`
   and `--animate 120` on the window.

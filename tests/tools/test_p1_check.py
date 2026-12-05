@@ -114,5 +114,23 @@ class P1CheckTest(unittest.TestCase):
             verdict, reasons = check_evidence(ev)
             self.assertEqual(verdict, "PASS", reasons)
 
+    def test_marker_one_overrides_a_failed_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A)
+            (ev / "summary.txt").write_text("redwindow_events=" + EVENTS.strip() + "\ntccd_restarted=1\n")
+            (ev / "tccd-restart.log").write_text("Could not find service\n")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PASS", reasons)
+
+    def test_marker_zero_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A)
+            (ev / "summary.txt").write_text("redwindow_events=" + EVENTS.strip() + "\ntccd_restarted=0\n")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("tccd restart failed (marker)" in r for r in reasons))
+
 if __name__ == "__main__":
     unittest.main()

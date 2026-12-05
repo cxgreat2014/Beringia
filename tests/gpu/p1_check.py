@@ -6,10 +6,11 @@
 
 The run has two capture-probe phases: phase A (probe1.log) and phase B (probe2.log, after the TCC
 daemon restart and the second agent start). Both phases must satisfy every rule; phase B's
-tccd-restart.log must record a successful `launchctl kickstart`; and the run's window events must
-be recorded in redwindow.log (authoritative when present, with the hide/show pair) or, when that
-log is absent, in summary.txt. A missing, unreadable or empty file is a PENDING reason naming it,
-never an exception. Exit 0 on PASS, 2 on PENDING.
+summary.txt must carry tccd_restarted=1 (the run restarts tccd by process and records whether the
+pid changed), falling back to the old tccd-restart.log heuristic when the marker is absent; and
+the run's window events must be recorded in redwindow.log (authoritative when present, with the
+hide/show pair) or, when that log is absent, in summary.txt. A missing, unreadable or empty file is
+a PENDING reason naming it, never an exception. Exit 0 on PASS, 2 on PENDING.
 Standard library only.
 """
 import argparse
@@ -37,6 +38,8 @@ _SUMMARY_EVENTS = ("resized", "shown", "closed")
 _REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
 # Lines in tccd-restart.log that mean the kickstart did not restart the daemon.
 _TCCD_FAILURES = ("Could not find service", "Could not kickstart", "No such process")
+# summary.txt's authoritative restart signal: run-p1.sh writes 1 only when tccd's pid changed.
+_TCCD_MARKER_RE = re.compile(r"^tccd_restarted=(\d+)[ \t]*$", re.MULTILINE)
 
 
 def _read(path):
@@ -103,9 +106,16 @@ def _window_events_ok(evidence_dir):
 def _tccd_restart_reason(evidence_dir):
     """Reason string when phase B's tccd restart is missing or failed, else None.
 
-    An empty tccd-restart.log records a kickstart that printed nothing, i.e. it
-    succeeded; any failure marker line is reported verbatim.
+    summary.txt's tccd_restarted marker is authoritative when present: run-p1.sh
+    writes 1 only after tccd's pid changed across the process restart. Older
+    evidence without the marker falls back to tccd-restart.log, where an empty
+    file records a restart that printed nothing, i.e. it succeeded.
     """
+    summary_text = _read(evidence_dir / "summary.txt")
+    if summary_text is not None:
+        match = _TCCD_MARKER_RE.search(summary_text)
+        if match:
+            return None if match.group(1) == "1" else "phase B: tccd restart failed (marker)"
     text = _read(evidence_dir / "tccd-restart.log")
     if text is None:
         return "phase B: tccd-restart.log missing"
