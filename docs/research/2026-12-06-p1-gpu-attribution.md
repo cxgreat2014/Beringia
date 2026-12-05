@@ -2,15 +2,16 @@
 
 Status: **PENDING.** One controlled `p1-gpu` run on a quiet host. The checker
 (`tests/gpu/p1_check.py`) exits 2 because both probe phases captured about 6-7 frames/s
-against the 55/s rule. Every other P1 rule passed. This note records the run, the measured
-rates and their attribution; the P1 gate row in
-`docs/research/2026-12-05-route-c-v1-acceptance.md` is unchanged.
+against the 55/s rule, and one required P1 observation was not exercised: the tccd restart
+that phase B was meant to follow failed, so grant survival across a tccd restart is still
+open (section 1). This note records the run, the measured rates and their attribution; the
+P1 gate row in `docs/research/2026-12-05-route-c-v1-acceptance.md` is unchanged.
 
 The run used the `pipe+present2` GPU variant from the acceptance note
 (`beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2`,
 `system.cryptex.img`), booted through `runq` with the live viewer up for the whole run
 (never headless), and ran `/home/solar/beringia-work/p1/run-p1.sh` as-is (phase A, then the
-tccd kickstart and phase B).
+attempted tccd kickstart and phase B).
 
 ## 1. Run record
 
@@ -30,19 +31,30 @@ tccd kickstart and phase B).
 | gpud display_process | 0.961 ms mean (n=48; p50 <= 0.750 ms, p95 <= 1.500 ms, max 7.786 ms) |
 | checker verdict | `PENDING` (exit 2): `phase A: rate 5.7 below 55`, `phase B: rate 7.4 below 55` |
 
-The two reasons above are the only ones the checker printed. The rest of the P1 rule set
-passed:
+The two reasons above are the only ones the checker printed. The rest of the checker's
+rules passed:
 
-- `capture-probe: TCC preflight=1` in both phases; phase B ran after
-  `launchctl kickstart -k system/com.apple.tccd`, so the path grant survived the restart.
+- `capture-probe: TCC preflight=1` in both phases. Phase B followed the attempted
+  `launchctl kickstart -k system/com.apple.tccd`; the kickstart itself failed
+  (`tccd-restart.log`: `Could not find service "com.apple.tccd" in domain for system`), so
+  no tccd restart happened (the missing observation is recorded below).
 - Both phases selected the expected window: `selected id=28 owner='redwindow'` (A) and
   `selected id=36 owner='redwindow'` (B), 640x400.
 - Both SUMMARY lines have `complete=frames`, `idle=0`, `no_surface=0`, `lock_failed=0`,
-  `stoppedWithError=0`, and `seed_changes` 211/240 (non-zero); every verbose frame line
-  sampled carries `dirty=2`.
+  `stoppedWithError=0`, and `seed_changes` 211/240 (non-zero). Both SUMMARY lines end with
+  `last_dirty=2`, and every observed `dirty=` count while the window changes is non-empty
+  (>=1), not a single fixed value: phase A logs `dirty=1` 38 times, `dirty=2` 304,
+  `dirty=3` 3 and `dirty=4` 2; phase B logs 35 / 411 / 2 / 1.
 - `redwindow.log` records `resized to 800x500 at 45s`, `hidden (ordered out) at 55s`,
   `shown (ordered front) at 60s`, `closed at 85s`; `summary.txt`'s `redwindow_events`
   carries `resized`, `shown` and `closed`.
+
+One required P1 observation is therefore missing beyond the rate: the grant-survival check
+across a tccd restart. `run-p1.sh` attempted the restart and the guest answered
+`Could not find service "com.apple.tccd" in domain for system`, so no restart happened;
+phase B's `preflight=1` after the agent relaunch proves the path grant survives a fresh
+`capture-probe` launch only. The acceptance note's P1 procedure requires the restart (and a
+second agent start) before P1 can pass.
 
 The 45 s first attempt is the new probe default from Task 4. Both phases started on
 attempt 1/2, so the retry (2/2) path was not exercised; the 2026-12-05 phase-A timeout under
