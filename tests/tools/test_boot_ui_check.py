@@ -186,6 +186,25 @@ def test_boot_window_pass():
     assert "window" in r.stdout
 
 
+def partial_gray_frame(w, h):
+    """The grey Apple screen fading in: dark with a large light-grey region (mean < 80, bootgray ~0.25,
+    content ~0.25). It is boot UI, not a desktop."""
+    rows = [[(10, 10, 10)] * w for _ in range(h)]
+    for y in range(int(h * 0.3), int(h * 0.8)):
+        for x in range(int(w * 0.3), int(w * 0.8)):
+            rows[y][x] = (212, 212, 212)
+    return rows
+
+
+def test_boot_window_tolerates_the_grey_fading_in():
+    w, h = 160, 100
+    frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(5)]
+    frames += [(6000, partial_gray_frame(w, h), w, h)]
+    frames += [(7000 + i * 1000, gray_frame(w, h), w, h) for i in range(25)]
+    r = run(make_dir(frames), "--boot-window", "30")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_boot_window_fails_when_the_ui_goes_blank():
     w, h = 160, 100
     frames = [(1000 + i * 1000, gray_frame(w, h), w, h) for i in range(10)]
