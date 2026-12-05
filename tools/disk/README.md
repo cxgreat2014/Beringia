@@ -66,7 +66,7 @@ They are meant for a run's copy, not for the golden image. Until the image build
 | `app-cryptex.sh CRYPTEX_IMAGE MNT` | Safari: the App cryptex's tree (for 25A353 `090-87766-656.dmg`, a raw APFS image) copied to `/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points and `cryptexd` would graft it ([../../docs/usage.md](../../docs/usage.md#safari-and-other-applications)) |
 | `framework-links.py [--dry-run] MNT` | `Versions/Current` and the top-level links (`Resources`, `XPCServices`, `Frameworks`, ...) for versioned frameworks that have none: the OS cryptex's 25 (WebKit, JavaScriptCore, Safari's) came into `system.cryptex.img` without symlinks, so CFBundle found none of their resources; remotemanagementd crashed on that about 15 times a run |
 | `copy-into.py SRC DEST MNT` | Copies a file or a tree into the image owned by root:wheel, e.g. the CPU Metal plugin to `/Library/GPUBundles/XnuCpuMetal.bundle` |
-| `probe-daemon.py [--agent \| --aqua] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
+| `probe-daemon.py [--agent \| --aqua] [--keepalive] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); `--keepalive` adds `KeepAlive`/`ThrottleInterval` for a long-running product agent; output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
 | `tcc-grant.py SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database |
 | `sandbox-allow-jit.py PROFILE... MNT` | Allows dynamic code generation in the named sandbox profiles (WindowServer's, for llvmpipe); weakens them, so test images only |
 
@@ -74,55 +74,66 @@ They are meant for a run's copy, not for the golden image. Until the image build
 
 `tools/macos/build.sh beringia-capture` builds the guest capture agent (`tools/macos/beringia-capture.m`), which sends
 ScreenCaptureKit window frames to `beringia-gpud` over the capture ring. It is put in a run's image like the other
-probes, and for a test image screen recording is granted by path (`--agent` installs a LoginWindow/Aqua LaunchAgent;
-the login-window session cannot show a user prompt):
+probes, and for a test image screen recording is granted by path (`--aqua` installs one user-session LaunchAgent;
+`--agent` would install a LoginWindow and an Aqua instance that can race for the same windows, and the login-window
+session cannot show a user prompt):
 
 ```sh
-python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \
-  "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$MNT"
+python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$MNT"
 python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
   /usr/local/libexec/beringia/beringia-capture "$MNT"
 ```
 
-The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least one frame reached the ring. `--all`
-captures up to 16 on-screen layer-0 windows (the focused application's at 120 fps, the rest at 60 unless `--fps`
-says otherwise), and `--synthetic` writes patterned frames without ScreenCaptureKit, so a failed P2 run can be
-narrowed to the ring/agent or to SCK/TCC. A closed window is withdrawn from the host and its stream stopped; a
-minimized one is withdrawn (Blank) and returns under a new epoch; a resized window gets an updated stream
-configuration so the epoch moves with its new geometry.
+The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least one frame reached the ring. `--delay N`
+waits N seconds before its single window enumeration, so a `RunAtLoad` agent installed beside its window does not
+exit 4 first; `--seconds 0` runs until SIGINT/SIGTERM. `--all` captures up to 16 on-screen layer-0 windows (every
+window of the frontmost application at 120 fps, the rest at 60 unless `--fps` says otherwise), and `--synthetic`
+writes patterned frames without ScreenCaptureKit, so a failed P2 run can be narrowed to the ring/agent or to
+SCK/TCC. A closed window is withdrawn from the host and its stream stopped; a minimized one is withdrawn (Blank)
+and returns under a new epoch; a resized window gets an updated stream configuration so the epoch moves with its new
+geometry. Out-of-range `--fps`/`--seconds` values are silently clamped to 60, and `--delay` outside 0..600 is ignored.
 
 ### Installing and running the agent in V1
 
 The product path is the system Screen Recording prompt: install the agent as an Aqua LaunchAgent
 with `--request`, so the first launch calls `CGRequestScreenCaptureAccess` and macOS shows the
 prompt for the user (later launches find `preflight=1` and rely on the saved grant, which
-survives reboots). Omit `--fps` so `--all` keeps the V1 rates (focused application 120 fps, the
-rest 60):
+survives reboots). `--seconds 0` keeps it running until a signal, `--delay 20` waits for the
+login session's windows, and `--keepalive` restarts it after a crash (a signal); an ordinary exit
+(exit 3/8 or a deliberate stop) is not restarted.
+This path is **PENDING**: P1/P2 grant by path and have not exercised the prompt; see
+`docs/research/2026-12-05-route-c-v1-acceptance.md` section 4. Omit `--fps` so `--all` keeps the
+V1 rates (the frontmost application's windows 120 fps, the rest 60):
 
 ```sh
-python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
-  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --request "$MNT"
+python3 -I tools/disk/probe-daemon.py --aqua --keepalive org.beringia.capture \
+  "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --delay 20 --seconds 0 --request "$MNT"
 ```
 
 After the first launch has the grant, the `RunAtLoad` agent starts again at the next login and
 finds `preflight=1`. To start it immediately after approving the prompt (or after an exit-3
 launch), run `launchctl kickstart -k gui/$(id -u)/org.beringia.capture`.
 
-The path-based grant above is for test images only: `probe-daemon.py --agent` installs a
-LoginWindow/Aqua LaunchAgent (not a LaunchDaemon), and the login-window session cannot show a
-user prompt, so the run's copy is granted by path with `tools/disk/tcc-grant.py`. Do not
-present that as the product flow. If capture is not authorized the agent exits 3 at preflight
-before starting a stream; no half-stream is produced.
+The path-based grant above is for test images only: `probe-daemon.py --aqua` installs one
+user-session LaunchAgent (not a LaunchDaemon), and the run's copy is granted by path with
+`tools/disk/tcc-grant.py`. Do not present that as the product flow. If capture is not authorized
+the agent exits 3 at preflight before starting a stream; no half-stream is produced.
 
-V1 limits: 60 fps per window by default and 120 for the focused application's window; per-window
-144 is not in V1. The mapping assumes a fixed 1920x1080 guest display at 1:1 point/pixel and
-scales input to the HID's 0..32767 axes. When the *guest* window closes, the agent stops that
+V1 limits: 60 fps per window by default and 120 for every window of the frontmost application;
+per-window 144 is not in V1. The mapping assumes a fixed 1920x1080 guest display at 1:1
+point/pixel and scales input to the HID's 0..32767 axes. Input is global HID routing: the guest's
+focused window receives keys, and clicking an occluded Windows window hits whatever is on top in
+the guest (no per-surface targeting). `Alt+Enter` is forwarded to the guest and cannot take a
+surface window exclusive-fullscreen. Window placement is a fixed cascade, not the guest origin;
+the origin is used only for pointer mapping. When the *guest* window closes, the agent stops that
 stream and withdraws the surface (minimized and resized windows are described above); closing
 the Windows presenter's window only stops presenting/ACKing and leaves the guest stream
 running. The agent does not move or resize the guest window.
 
 Fallback: do not start the agent (or the relay/presenter) and no window surface exists; the
-full-screen B7 path is unaffected. If an older host rejects the new capture/open flag or v2
-messages, the agent exits without a stream rather than producing a partial one. The real
-P1/P2/P3/soak gates are still PENDING; see
+full-screen B7 path is unaffected. If an older host rejects the capture/open flag or the
+OPEN_FLAGS method, the agent exits 8 before sending a frame rather than producing a partial one.
+A relay that rejects the v2 messages or disconnects does not stop the agent: gpud drops/stalls
+frames (counted) and the agent keeps capturing. The real P1/P2/P3/soak gates are still PENDING; see
 `docs/research/2026-12-05-route-c-v1-acceptance.md`.

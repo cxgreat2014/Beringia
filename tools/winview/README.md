@@ -245,7 +245,7 @@ surface 0 is the reserved full-screen ring and gets no window). The manager:
   unACKed slots; the guest keeps capturing.
 - hides every window in `WM_MODE_FULLSCREEN` (Alt+F11, a thread hotkey so it
   still works once the windows are hidden; bare F11 is not grabbed, so other
-  applications keep it and a focused surface forwards both halves of it to the
+  applications keep it and the focused window's both key halves go to the
   guest). Capture, presentation and ACKs continue while hidden. Surface 0 is
   unaffected.
 - treats `WM_CLOSE` on a surface window as "hide this Windows window and stop
@@ -254,11 +254,17 @@ surface 0 is the reserved full-screen ring and gets no window). The manager:
   still exits the presenter.
 
 The client area forwards input: mouse moves/buttons and the wheel become
-pointer/scroll events, and keyboard messages become HID key events for the
-surface of the window that received them (Win32 delivers keyboard messages only
-to the focused window). Alt+drag moves the borderless window; without Alt the
-whole client area is guest input, so the guest's own title-bar controls remain
-clickable. V1 maps a client point to `guest_abs = surface window origin
+pointer/scroll events, and keyboard messages become HID key events. V1 input is
+global HID routing: the relay writes every event to the guest's input device, so
+the guest's own focused window receives keys, and clicking an occluded Windows
+window hits whatever is on top in the guest (no per-surface targeting). Win32
+delivers keyboard messages only to the focused window; the event's surface id is
+carried on the wire but not used for routing. Alt+drag moves the borderless
+window; without Alt the whole client area is guest input, so the guest's own
+title-bar controls remain clickable. Alt+Enter is forwarded to the guest; every
+surface HWND has `MakeWindowAssociation(DXGI_MWA_NO_ALT_ENTER)`, so it cannot
+take a surface window exclusive-fullscreen. V1 maps a client point to
+`guest_abs = surface window origin
 (window_x/window_y) + client-local point` in points and then scales it onto the
 guest HID's absolute 0..32767 axes for a fixed 1920x1080 display
 (`round(guest_abs_x * 32767 / 1920)`, `round(guest_abs_y * 32767 / 1080)`,
@@ -299,35 +305,50 @@ tools/winview/build.sh /path/outside/repo/winview.exe /path/outside/repo/feed-se
   /path/outside/repo/vail-map2.exe /path/outside/repo/beringia-presenter.exe
 ```
 
-In the user distribution, with the guest's viewer-link v2 socket (the relay runs in the system
-distribution and writes the section under `/mnt/shared_memory`):
+gpud prints `viewer link v2 READY path=...` when it starts; that is the relay's `--link` path.
+Run the relay in the WSLg **system distribution** (`wsl.exe --system`, user `wslg`), not the user
+distribution: the system distribution mounts `/mnt/shared_memory`, shares `/mnt/wslg` with the
+user distribution, and reaches the user tree through `/mnt/wslg/distro`:
 
 ```sh
-vail-relay2 --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
+<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
   --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
 ```
 
-On Windows, beside the existing full-screen process (no service or installer in V1; the
-binaries are plain executables):
+The relay prints `VAIL2_RELAY_READY file=... path=...`; `path=` is the Windows section object
+(`WSL\<VM-GUID>\wslg\<name>`, opened by the presenter under the session's `BaseNamedObjects`) and
+is the source of truth. On Windows, beside the existing full-screen process (no service or
+installer in V1; the binaries are plain executables):
 
 ```powershell
 .\beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm "<VM-GUID>"
 ```
+
+With `--vm` and a `--section` that has no backslash, the presenter derives
+`WSL\<VM-GUID>\wslg\<section>` itself; the relay's printed `path=` may be passed verbatim instead.
+A bare `--section` without `--vm` (or without the `--control-tcp` test transport) opens the wrong
+object in the session namespace.
 
 `--seconds N` bounds a test run. `--control-tcp` is the test-only transport used by
 `tools/winview/vail2_present_test.py`; production uses the hvsocket `--vm` path.
 
 ### V1 limits
 
-- 60 fps per window by default; the focused application's window may run at 120 fps. Per-window
-  144 is not in V1.
+- 60 fps per window by default; every window of the frontmost application may run at 120 fps.
+  Per-window 144 is not in V1.
 - Fixed 1920x1080 guest display at 1:1 point/pixel. Input is scaled to the guest HID's absolute
   0..32767 axes; non-1080p, Retina/non-1:1 and multiple displays are not handled.
 - Close or eviction stops presenting and ACKing; it does not stop the guest's capture stream.
   The relay's 500 ms stall policy releases unACKed slots instead. At most 16 surfaces.
 - `Alt+F11` hides/shows the windows (capture, Present and ACKs continue; full-screen is
-  unaffected); `Alt+drag` moves a window; bare F11 goes to the focused guest window. Without
-  Alt, the whole client area is guest input.
+  unaffected); `Alt+drag` moves a window; the whole client area is guest input otherwise, and
+  `Alt+Enter` goes to the guest (it cannot take a surface window exclusive-fullscreen).
+- Input is global HID routing: the guest's own focused window receives keys, and clicking an
+  occluded Windows window hits whatever is on top in the guest. V1 has no per-surface input
+  targeting or guest-side window activation. Window placement is a fixed Windows cascade, not the
+  guest window's origin; the origin is used only for pointer mapping.
+- The relay's 500 ms stall exception means an unACKed VAIL slot can be released without the
+  presenter's ACK (a crashed/hung presenter), but it is never presented afterwards.
 - Code signing, notarization and an installer are P6, not V1.
 
 ### Fallback
@@ -336,8 +357,10 @@ binaries are plain executables):
   stream is unaffected.
 - Do not start the capture agent or the relay: no capture surface exists; full-screen is
   unaffected.
-- If an older host or relay rejects the new capture/open or v2 messages, the agent exits
-  without a stream; no partial window appears and full-screen stays up.
+- If an older host rejects the capture/open flag or the OPEN_FLAGS method, the agent exits 8
+  before any frame; no partial window appears and full-screen stays up. A relay that rejects the
+  v2 messages or disconnects does not stop the agent: gpud drops/stalls frames (counted) and the
+  agent keeps capturing.
 - `--capture-compat` is for screenshots of a flip/MPO window only; it is not a display fallback
   and not a performance path.
 

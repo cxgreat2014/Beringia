@@ -697,24 +697,33 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
 
 ### 2026-12-05：Route C V1 窗口显示（安装、回退与限制）
 
-- **本机（无 guest）五个 loopback 阶段全部 PASS**：capture-ring、capture-surface、viewer-link2、
-  vail-relay2、vail2-present（`tests/gpu/route-c-e2e.py` 5/5）。真实 **P1/P2/P3/30 分钟 soak 全部
-  PENDING**：没有 boot、没有 runq、没有 VM；本机 PASS 不能当作真实验收。
-- **行为**：窗口默认 60 fps，聚焦应用窗口 120 fps，**不做每窗口 144**；固定 1920×1080、1:1 点/像素，
+- **本机（无 guest）六个 loopback 阶段全部 PASS**：capture-ring、capture-surface、capture-chain、
+  viewer-link2、vail-relay2、vail2-present（`tests/gpu/route-c-e2e.py` 6/6）。`capture-chain` 跑真实
+  gpud loopback → capture ring → surface 表 → viewer-link v2 → fake relay，断言 FRAME 像素、ACK、两条 UNMAP
+  路径与 1080p ≥55 fps 端到端速率。真实 **P1/P2/P3/30 分钟 soak 全部 PENDING**：没有 boot、没有 runq、
+  没有 VM；本机 PASS 不能当作真实验收。
+- **链路**：gpud 默认把窗口帧经 viewer-link v2 交给运行在 **WSLg system distribution** 的 relay，并打印
+  `viewer link v2 READY path=...`；relay 的 object 在 Windows 的
+  `\Sessions\<n>\BaseNamedObjects\WSL\<VM-GUID>\wslg\<name>`，presenter 用 `--vm` + section 名自行推导。
+  P2 没有 relay，用 `BERINGIA_CAPTURE_SINK=1` 的 A3 测试 sink 只测 capture/assembly；默认路径不会假装
+  帧已被显示。
+- **行为**：窗口默认 60 fps，最前台应用的所有窗口 120 fps，**不做每窗口 144**；固定 1920×1080、1:1 点/像素，
   输入按 HID 绝对轴 0..32767 归一化；surface 0 的全屏 B7 状态机与现有 presenter 完全不变，窗口
   surface 1..16 置顶在旁边，最多 16 个。
 - **关闭/淘汰**：`WM_CLOSE` 只隐藏 Windows 窗口并停止 Present/ACK，**不停 guest 的 SCK 流、不关 guest
   窗口**；relay 的 500 ms stall 释放未 ACK 槽，guest 继续捕获。第 17 个 surface 先淘汰隐藏/最小化窗口，
   否则拒绝并计数。
 - **模式与输入**：`Alt+F11` 隐藏/显示窗口（捕获、Present、ACK 继续，全屏不受影响）；`Alt+drag` 移动窗口；
-  裸 F11 转发给聚焦的 guest 窗口；不按 Alt 时整个客户区都是 guest 输入。
-- **TCC**：产品路径是用户 Aqua 会话里的 LaunchAgent 加 `--request`：首次启动触发系统屏幕录制提示，
-  之后 `preflight=1` 依赖已保存的授权（跨重启保留）；安装 `--all` 时不传 `--fps`，否则聚焦窗口会被
-  压到 60。测试镜像才用 `tools/disk/tcc-grant.py` 按路径预置；`probe-daemon.py --agent` 装的是
-  LoginWindow/Aqua LaunchAgent（不是 LaunchDaemon），登录窗口会话不会弹提示。未授权时 agent 在
-  preflight 以 3 退出，不产生半流。
+  其余客户区都是 guest 输入；`Alt+Enter` 转发给 guest，不会被 surface 窗口拿去独占全屏。输入是**全局 HID
+  路由**：按键到 guest 自己聚焦的窗口，点击被遮挡的 Windows 窗口会命中 guest 最上面的窗口；V1 没有按 surface
+  定向或 guest 侧窗口激活。窗口位置是固定级联，不是 guest 原点；原点只用于指针映射。
+- **TCC**：产品路径（Aqua LaunchAgent + `--request` + `--keepalive` + `--seconds 0`）的系统提示**尚未验证，
+  PENDING**（P1b/P2b；P1/P2 只用 `tcc-grant.py` 按路径授权）。测试镜像用
+  `probe-daemon.py --aqua`（单一用户会话，不是 LoginWindow/Aqua 两个实例）加路径授权；未授权时 agent 在
+  preflight 以 3 退出，不产生半流。`--all` 不传 `--fps` 时最前台应用的所有窗口 120 fps，其余 60。
 - **回退**：不启动 `beringia-presenter` 就不显示窗口，全屏不受影响；不启动 agent 或 relay 就没有
-  capture surface；旧 host 拒绝新 capture/open flag 或 v2 消息时 agent 退出，不产生半流，全屏保持。
+  capture surface；旧 host 拒绝 capture/open flag 时 agent 以 8 退出，不产生半流；relay 拒绝 v2 或断开
+  不会停掉 agent（gpud 计数丢帧/进入 STALLED），全屏保持。
 - **不在 V1**：C2 的 `SLContentStream`、C3 的 WindowServer 内 `WSCaptureStream`、每窗口 144、
   多显示器/DPI、菜单栏/Dock 的窗口化、代码签名/公证/安装器（P6）。
 - **依据**：`docs/research/2026-12-05-route-c-v1-acceptance.md`（验收表、P1/P2/P3/soak 命令与观测）、
