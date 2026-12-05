@@ -186,6 +186,8 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
 /*
  * One probe run's capture objects. A cold startCapture can time out once, so a TIMEOUT is retried with a fresh
  * SCStream; these strong references give the C retry helper (capture-start.h) a single ctx to work from.
+ * Each attempt builds its own ProbeOutput, so a discarded attempt's late didStopWithError: cannot touch the
+ * successful attempt's stats; output is that successful attempt's delegate, assigned on OK.
  */
 @interface ProbeStart : NSObject
 @property(nonatomic, strong) SCContentFilter *filter;
@@ -193,6 +195,7 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
 @property(nonatomic, strong) ProbeOutput *output;
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic, strong) SCStream *stream;
+@property(nonatomic) BOOL verbose;
 @property(nonatomic) int timeout;
 @property(nonatomic) int attempts;
 @property(nonatomic) int last_attempt;
@@ -201,20 +204,23 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
 @implementation ProbeStart
 @end
 
-/* One startCapture attempt: a fresh SCStream each time, stopped and discarded when its wait expires. */
+/* One startCapture attempt: a fresh SCStream and a fresh delegate each time, stopped and discarded on timeout. */
 static capture_start_result probe_start_once(void *vctx)
 {
     ProbeStart *start = (__bridge ProbeStart *)vctx;
+    ProbeOutput *output = [[ProbeOutput alloc] init];
+    output.verbose = start.verbose;
+
     SCStream *stream = [[SCStream alloc] initWithFilter:start.filter
                                           configuration:start.configuration
-                                               delegate:start.output];
+                                               delegate:output];
     if (!stream) {
         fprintf(stderr, "capture-probe: SCStream init returned nil\n");
         return CAPTURE_START_ERROR;
     }
 
     NSError *error = nil;
-    if (![stream addStreamOutput:start.output type:SCStreamOutputTypeScreen
+    if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen
               sampleHandlerQueue:start.queue error:&error]) {
         fprintf(stderr, "capture-probe: addStreamOutput failed: %s (%s %ld)\n",
                 error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?",
@@ -247,6 +253,7 @@ static capture_start_result probe_start_once(void *vctx)
         return CAPTURE_START_ERROR;
     }
     start.stream = stream;
+    start.output = output;
     return CAPTURE_START_OK;
 }
 
@@ -398,15 +405,13 @@ int main(int argc, char **argv)
         CFRelease(mode);
     }
 
-    ProbeOutput *output = [[ProbeOutput alloc] init];
-    output.verbose = o.verbose;
     dispatch_queue_t queue = dispatch_queue_create("org.beringia.capture-probe", DISPATCH_QUEUE_SERIAL);
 
     ProbeStart *start = [[ProbeStart alloc] init];
     start.filter = filter;
     start.configuration = config;
-    start.output = output;
     start.queue = queue;
+    start.verbose = o.verbose;
     start.timeout = o.start_timeout;
     start.attempts = o.start_attempts;
 
@@ -421,7 +426,9 @@ int main(int argc, char **argv)
         /* probe_start_once already printed the startCapture failed line for the refusal. */
         return 5;
     }
+    /* The successful attempt's own stream, delegate and stats, so a discarded attempt cannot affect them. */
     SCStream *stream = start.stream;
+    ProbeOutput *output = start.output;
     printf("capture-probe: capture started (attempt %d), running %d s\n", start.last_attempt, o.seconds);
 
     CFAbsoluteTime run_started = now_sec();
