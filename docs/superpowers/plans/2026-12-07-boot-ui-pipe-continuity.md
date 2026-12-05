@@ -61,14 +61,14 @@ Expected: FAIL（checker 模块不存在 / 全部用例失败）。
 
 `tests/gpu/boot_ui_check.py`：
 - `read_bmp(path)`：BMP 40 字节 V3 头（字段偏移同现有分析脚本：width=+18，height=+22，bpp=+28，compression=+30），32/24bpp、自底向上。
-- 每帧：mean luma；`bootgray` = 通道差 ≤8 且 luma 185..235 的占比；`blank` = mean < 8；底部条填充 `fill`（行区间 [0.82h,0.97h]，暗于轨道背景 ≥25 的最长 run，≥4 px 记为有 bar）；`boot` = bootgray ≥ 0.40 或（mean < 80 且 fill > 0）；`desktop` = 非 boot、非 blank、顶部 3.5% 行均值 ≥ 140；其余 `other`。
+- 每帧：mean luma；`bootgray` = 通道差 ≤8 且 luma 185..235 的占比；`content` = max(r,g,b) > 180 的像素占比；`blank` = mean < 8 或（mean < 80 且 content < 0.02）；底部条填充 `fill`（行区间 [0.82h,0.97h]，暗于轨道背景 ≥25 的最长 run，≥4 px 记为有 bar）；`boot` = bootgray ≥ 0.40 或（mean < 80 且 fill > 0）；`desktop` = 非 boot、非 blank、`content` ≥ 0.03；其余 `other`。（2026-12-07 在真实 capture 上标定：桌面帧 content 0.245–0.274、暗根窗口 0.001、纯黑 0.000；P1 run 的桌面是暗色模式，浅色菜单栏不存在，所以“桌面”用 content 而不是顶栏亮度。）
 - 规则：`t_boot` = 第一帧 boot；`t_desk` = 其后第一帧 desktop；无 `t_boot` → RC 2；无 `t_desk` → RC 1（"no desktop frame in the capture"）；在 `[t_boot, t_desk)` 内找连续 blank 段，段时长 > `gap-max`（默认 5.0 s）→ RC 1 并打印该段起止与相对秒数；否则 RC 0。始终打印分类转移行（`T+%.1fs class ...`）与关键时间点。
 
 - [ ] **Step 4: 跑测试并通过，然后在真实 capture 上标定**
 
 Run: `python3 -I tests/tools/test_boot_ui_check.py` → PASS。
 Run: `python3 -I tests/gpu/boot_ui_check.py /mnt/c/Users/solar/xnu-work/boot-visual/20261206-052328`
-Expected: RC 1，报告约 85 s 的 blank 段（boot 画面在 T+0、黑屏 T+6→桌面）。若真实帧的分类不符（例如 desktop 未被识别），在 checker 内调整阈值并复跑；**不允许**把 gap-max 调大来通过。
+Expected: RC 1，报告一段约 80 s 的 blank（boot 画面 T+0、黑屏 T+14→桌面 T+94，2026-12-07 实测）。若真实帧的分类不符，在 checker 内调整阈值并复跑；**不允许**把 gap-max 调大来通过。
 
 - [ ] **Step 5: 提交**
 
