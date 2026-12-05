@@ -67,21 +67,25 @@ They are meant for a run's copy, not for the golden image. Until the image build
 | `framework-links.py [--dry-run] MNT` | `Versions/Current` and the top-level links (`Resources`, `XPCServices`, `Frameworks`, ...) for versioned frameworks that have none: the OS cryptex's 25 (WebKit, JavaScriptCore, Safari's) came into `system.cryptex.img` without symlinks, so CFBundle found none of their resources; remotemanagementd crashed on that about 15 times a run |
 | `copy-into.py SRC DEST MNT` | Copies a file or a tree into the image owned by root:wheel, e.g. the CPU Metal plugin to `/Library/GPUBundles/XnuCpuMetal.bundle` |
 | `probe-daemon.py [--agent \| --aqua] [--keepalive] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); `--keepalive` adds `KeepAlive`/`ThrottleInterval` for a long-running product agent; output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
-| `tcc-grant.py SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database |
+| `tcc-grant.py [--user] SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database; `--user` writes the same row into the GUI user's database (created from the system one), where tccd reads an Aqua agent's user-context request. After `gui-user.py` |
 | `sandbox-allow-jit.py PROFILE... MNT` | Allows dynamic code generation in the named sandbox profiles (WindowServer's, for llvmpipe); weakens them, so test images only |
 
 ### The Route C capture agent
 
 `tools/macos/build.sh beringia-capture` builds the guest capture agent (`tools/macos/beringia-capture.m`), which sends
 ScreenCaptureKit window frames to `beringia-gpud` over the capture ring. It is put in a run's image like the other
-probes, and for a test image screen recording is granted by path (`--aqua` installs one user-session LaunchAgent;
-`--agent` would install a LoginWindow and an Aqua instance that can race for the same windows, and the login-window
-session cannot show a user prompt):
+probes, and for a test image screen recording is granted by path in both TCC databases: the agent is a user-session
+(Aqua) client, so the user database carries the row too, and its account comes from `gui-user.py` (`--aqua` installs
+one user-session LaunchAgent; `--agent` would install a LoginWindow and an Aqua instance that can race for the same
+windows, and the login-window session cannot show a user prompt):
 
 ```sh
+python3 -I tools/disk/gui-user.py "$MNT"
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
   "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$MNT"
 python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
+  /usr/local/libexec/beringia/beringia-capture "$MNT"
+python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture \
   /usr/local/libexec/beringia/beringia-capture "$MNT"
 ```
 
@@ -116,9 +120,10 @@ finds `preflight=1`. To start it immediately after approving the prompt (or afte
 launch), run `launchctl kickstart -k gui/$(id -u)/org.beringia.capture`.
 
 The path-based grant above is for test images only: `probe-daemon.py --aqua` installs one
-user-session LaunchAgent (not a LaunchDaemon), and the run's copy is granted by path with
-`tools/disk/tcc-grant.py`. Do not present that as the product flow. If capture is not authorized
-the agent exits 3 at preflight before starting a stream; no half-stream is produced.
+user-session LaunchAgent (not a LaunchDaemon), and the run's copy is granted by path in the system
+and user TCC databases with `tools/disk/tcc-grant.py` (and `--user`). Do not present that as the
+product flow. If capture is not authorized the agent exits 3 at preflight before starting a
+stream; no half-stream is produced.
 
 V1 limits: 60 fps per window by default and 120 for every window of the frontmost application;
 per-window 144 is not in V1. The mapping assumes a fixed 1920x1080 guest display at 1:1

@@ -10,7 +10,11 @@
  * The level defaults to NSScreenSaverWindowLevel (the bring-up behaviour). ScreenCaptureKit window selection drops
  * every window whose windowLayer != 0 (sck-window.m), so probes that must be selectable pass --level 0.
  *
- *   redwindow [--seconds N] [--delay N] [--level N]
+ *   redwindow [--seconds N] [--delay N] [--level N] [--resize N] [--hide N] [--show N] [--close N]
+ *
+ * The optional events are seconds after the window is shown: --resize sets it to 800x500, --hide orders it out (the
+ * minimize equivalent for a borderless window), --show orders it back, --close closes it. They let a capture probe
+ * observe a geometry change, the window leaving and returning, and the window going away, without a second process.
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -18,6 +22,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+static void brg_after(int at, dispatch_block_t block)
+{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)at * NSEC_PER_SEC), dispatch_get_main_queue(), block);
+}
 
 @interface BRGView : NSView
 @end
@@ -36,6 +45,7 @@
 int main(int argc, char **argv)
 {
 	int seconds = 120, delay = 0;
+	int at_resize = -1, at_hide = -1, at_show = -1, at_close = -1;
 	NSInteger level = NSScreenSaverWindowLevel;
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--seconds"))
@@ -44,6 +54,14 @@ int main(int argc, char **argv)
 			delay = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--level"))
 			level = (NSInteger)strtol(argv[i + 1], NULL, 0);
+		else if (!strcmp(argv[i], "--resize"))
+			at_resize = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--hide"))
+			at_hide = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--show"))
+			at_show = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--close"))
+			at_close = atoi(argv[i + 1]);
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sleep((unsigned)delay);
@@ -64,6 +82,27 @@ int main(int argc, char **argv)
 		[w display];
 		printf("redwindow: window %ld ordered front at %.0f,%.0f (visible %d, onActiveSpace %d)\n",
 		    (long)w.windowNumber, r.origin.x, r.origin.y, w.visible, w.onActiveSpace);
+		if (at_resize >= 0)
+			brg_after(at_resize, ^{
+				NSRect f = w.frame;
+				[w setFrame:NSMakeRect(NSMidX(f) - 400, NSMidY(f) - 250, 800, 500) display:YES];
+				printf("redwindow: resized to 800x500 at %ds\n", at_resize);
+			});
+		if (at_hide >= 0)
+			brg_after(at_hide, ^{
+				[w orderOut:nil];
+				printf("redwindow: hidden (ordered out) at %ds\n", at_hide);
+			});
+		if (at_show >= 0)
+			brg_after(at_show, ^{
+				[w orderFrontRegardless];
+				printf("redwindow: shown (ordered front) at %ds\n", at_show);
+			});
+		if (at_close >= 0)
+			brg_after(at_close, ^{
+				[w close];
+				printf("redwindow: closed at %ds\n", at_close);
+			});
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
 			CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,
 			    (CGWindowID)w.windowNumber);
