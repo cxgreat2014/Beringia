@@ -74,7 +74,8 @@ They are meant for a run's copy, not for the golden image. Until the image build
 
 `tools/macos/build.sh beringia-capture` builds the guest capture agent (`tools/macos/beringia-capture.m`), which sends
 ScreenCaptureKit window frames to `beringia-gpud` over the capture ring. It is put in a run's image like the other
-probes, and screen recording is granted by path (a daemon gets no prompt):
+probes, and for a test image screen recording is granted by path (`--agent` installs a LoginWindow/Aqua LaunchAgent;
+the login-window session cannot show a user prompt):
 
 ```sh
 python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \
@@ -102,6 +103,10 @@ rest 60):
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
   "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --request "$MNT"
 ```
+
+After the first launch has the grant, the `RunAtLoad` agent starts again at the next login and
+finds `preflight=1`. To start it immediately after approving the prompt (or after an exit-3
+launch), run `launchctl kickstart -k gui/$(id -u)/org.beringia.capture`.
 
 The path-based grant above is for test images only: `probe-daemon.py --agent` installs a
 LoginWindow/Aqua LaunchAgent (not a LaunchDaemon), and the login-window session cannot show a

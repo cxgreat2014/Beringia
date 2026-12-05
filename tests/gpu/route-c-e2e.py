@@ -374,8 +374,10 @@ the focused application's window 120 fps and the rest 60.
 Ordering: both redwindows and beringia-capture are RunAtLoad LaunchAgents and the agent has no
 --delay, so --all can enumerate before the windows exist and exit 4. redwindow must be installed
 with --level 0 (the selector drops layer != 0). Exit 4 is ordering, not SCK/TCC; rerun (or
-confirm both windows with the agent's --list) and add a delay if it persists; do not score P3 on
-an exit-4 run.
+confirm both windows with the agent's --list) and do not score P3 on an exit-4 run.
+beringia-capture has no --delay; if it recurs, read the window ids with --list and select two
+with --window-id, or relaunch the agent with launchctl kickstart -k gui/$(id -u)/org.beringia.capture
+once the windows exist.
 In the user distribution, with the guest's viewer-link v2 socket:
   <vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \\
       --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>

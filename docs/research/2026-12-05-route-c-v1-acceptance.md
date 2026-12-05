@@ -250,8 +250,10 @@ With `--fps` omitted, `--all` gives the focused application's window 120 fps and
 `beringia-capture --all` has no `--delay`, so it can enumerate before the two windows exist and
 exit 4. `redwindow` must be installed with `--level 0` (the selector drops layer != 0), or no
 run can succeed. Exit 4 is an ordering/enumeration failure, not an SCK/TCC failure: rerun the
-experiment (or confirm both windows with the agent's `--list`) and add a delay if it persists;
-do not score P3 on an exit-4 run.
+experiment (or confirm both windows with the agent's `--list`) and do not score P3 on an exit-4
+run. `beringia-capture` has no `--delay`; if the ordering recurs, read the window ids with
+`--list` and select exactly two with `--window-id`, or relaunch the agent with
+`launchctl kickstart -k gui/$(id -u)/org.beringia.capture` once the windows exist.
 
 In the user distribution, with the guest's viewer-link v2 socket:
 
@@ -318,6 +320,10 @@ Omit `--fps` so `--all` keeps the V1 rates (focused application 120 fps, the res
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture \
   "$BERINGIA_BUILD/tools/macos/beringia-capture" --all --request "$MNT"
 ```
+
+After the first launch has the grant, the `RunAtLoad` agent starts again at the next login and
+finds `preflight=1`. To start it immediately after approving the prompt (or after an exit-3
+launch), run `launchctl kickstart -k gui/$(id -u)/org.beringia.capture`.
 
 Test-image install (no prompt): `probe-daemon.py --agent` installs a LoginWindow/Aqua
 LaunchAgent, not a LaunchDaemon, plus the path-based grant. The login-window session cannot

@@ -59,9 +59,12 @@ GATES = ("P1", "P2", "P3", "Soak")
 TASK_IDS = ("A1", "A2", "A3", "A4", "B1", "B2", "B3", "C0", "C1", "C2", "C3", "C4")
 TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "host", "kexts", "xnu", "docs")
 
-# Paths quoted from another tree; the reason is printed. Keep this list short.
+# Paths quoted from another tree or deliberately untracked; the reason is
+# printed. Keep this list short.
 EXTERNAL_PATHS = {
     "tools/hosted/gui-user.py": "xnulinux's tree, quoted as provenance (not this repository)",
+    "tools/perf/link-fps": "built locally, deliberately untracked; referenced in current-issues",
+    "tools/perf/vk-probe": "built locally, deliberately untracked; referenced in current-issues",
 }
 
 # First segments that are deliberately not repository roots in these documents:
@@ -286,9 +289,21 @@ def iter_tables(text):
         index += 1
 
 
-def status_word(cell):
-    text = cell.strip().strip("*_` ").upper()
-    return text.split()[0] if text else ""
+STATUS_FORBIDDEN = ("PASS", "PASSED", "COMPLETE", "COMPLETED", "DONE", "GREEN", "成功")
+
+
+def normalize_status(cell):
+    return cell.strip().strip("*_` ").upper()
+
+
+def status_is_pending(cell):
+    """True only for PENDING, optionally with a non-PASS parenthetical qualifier."""
+    text = normalize_status(cell)
+    if text == "PENDING":
+        return True
+    if not (text.startswith("PENDING (") and text.endswith(")")):
+        return False
+    return not any(word in text for word in STATUS_FORBIDDEN)
 
 
 def check_gates(checker, texts):
@@ -304,13 +319,13 @@ def check_gates(checker, texts):
         if not match:
             continue
         gate = canon_gate(match.group(1))
-        statuses.setdefault(gate, []).append(status_word(match.group(2)))
+        statuses.setdefault(gate, []).append(normalize_status(match.group(2)))
     for gate in GATES:
         rows = statuses.get(gate)
         if not rows:
             checker.fail("gate %s has no status row in %s" % (gate, rel))
             continue
-        wrong = [status for status in rows if status != "PENDING"]
+        wrong = [status for status in rows if not status_is_pending(status)]
         if wrong:
             checker.fail("gate %s is marked %s in %s; every real gate must stay "
                          "PENDING" % (gate, ", ".join(sorted(set(wrong))), rel))
@@ -332,11 +347,11 @@ def check_gates(checker, texts):
             if column >= len(row):
                 checker.fail("task %s has no Real gate cell in %s" % (task, rel))
                 continue
-            task_status[task] = status_word(row[column])
+            task_status[task] = normalize_status(row[column])
     for task in TASK_IDS:
         if task not in task_status:
             checker.fail("task %s has no Real gate row in %s" % (task, rel))
-        elif task_status[task] != "PENDING":
+        elif not status_is_pending(task_status[task]):
             checker.fail("task %s is marked Real gate %s in %s; every task's real "
                          "gate must stay PENDING" % (task, task_status[task], rel))
         else:
