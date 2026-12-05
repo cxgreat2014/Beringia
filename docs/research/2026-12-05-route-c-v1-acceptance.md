@@ -250,9 +250,9 @@ checked against the redwindow's known top-left red and middle-row green.
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes: a static window gives one frame with an IOSurface and then
 `status=idle` callbacks without one (the first real run: 3,447 callbacks, one with a surface).
-`redwindow --animate 60` alternates the window's colours at 60 Hz, so the SUMMARY's frame counts,
-`seed_changes=` and `dirty=` measure real captured frames. The gate is >=55 frames with a surface
-per second, not the idle callback rate.
+`redwindow --animate 60` moves a small square at 60 Hz and logs its tick rate, so the SUMMARY's
+frame counts, `seed_changes=` and `dirty=` measure real captured frames. The gate is >=55 frames
+with a surface per second, not the idle callback rate.
 
 Required observations:
 

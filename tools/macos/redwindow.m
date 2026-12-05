@@ -15,12 +15,14 @@
  * The optional events are seconds after the window is shown: --resize sets it to 800x500, --hide orders it out (the
  * minimize equivalent for a borderless window), --show orders it back, --close closes it. They let a capture probe
  * observe a geometry change, the window leaving and returning, and the window going away, without a second process.
- * --animate re-draws the window at FPS with alternating colours: ScreenCaptureKit delivers a complete frame only
- * when the window's content changes, so a capture-rate test needs an animating window (a static one gives one
- * complete frame and then idle frames).
+ * --animate re-draws a small moving square at FPS and logs the tick rate: ScreenCaptureKit delivers a real frame
+ * only when the window's content changes, so a capture-rate test needs an animating window (a static one gives one
+ * frame with an IOSurface and then idle frames). The damage is kept small on purpose: a full-window pulse measured
+ * ~20 frames/s on the CPU Metal renderer, limiting what the test could observe.
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,19 +34,19 @@ static void brg_after(int at, dispatch_block_t block)
 }
 
 @interface BRGView : NSView
-@property(nonatomic) BOOL pulse;
+@property(nonatomic) NSRect square;
 @end
 
 @implementation BRGView
 - (void)drawRect:(NSRect)dirty
 {
 	(void)dirty;
-	CGFloat red = self.pulse ? 1.0 : 0.78;
-	CGFloat green = self.pulse ? 0.90 : 1.0;
-	[[NSColor colorWithSRGBRed:red green:0 blue:0 alpha:1] setFill];
+	[[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] setFill];
 	NSRectFill(self.bounds);
-	[[NSColor colorWithSRGBRed:0 green:green blue:0 alpha:1] setFill];
+	[[NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:1] setFill];
 	NSRectFill(NSInsetRect(self.bounds, 80, 80));
+	[[NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:1] setFill];
+	NSRectFill(self.square);
 }
 @end
 
@@ -88,21 +90,38 @@ int main(int argc, char **argv)
 		w.level = (NSWindowLevel)level;
 		w.opaque = YES;
 		BRGView *view = [[BRGView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+		view.square = NSMakeRect(0, 40, 64, 64);
 		w.contentView = view;
 		[w orderFrontRegardless];
 		[w display];
 		printf("redwindow: window %ld ordered front at %.0f,%.0f (visible %d, onActiveSpace %d)\n",
 		    (long)w.windowNumber, r.origin.x, r.origin.y, w.visible, w.onActiveSpace);
 		if (animate_fps > 0) {
-			__block int tick = 0;
-			NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / (double)animate_fps
+			/* App Nap tames timers of an accessory with no user input; keep this one at its rate. */
+			id activity = [[NSProcessInfo processInfo] beginActivityWithOptions:
+			    NSActivityUserInitiated | NSActivityLatencyCritical reason:@"redwindow animation"];
+			(void)activity;
+			__block unsigned long ticks = 0, last_ticks = 0;
+			/* A small moving square: the damage (old and new square) is what WindowServer must
+			 * composite each tick, so its size does not cap the rate the way a full-window redraw
+			 * did (a 640x400 pulse measured ~20 frames/s on the CPU Metal renderer). */
+			NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / (double)animate_fps
 			    repeats:YES block:^(NSTimer *t) {
 				    (void)t;
-				    tick++;
-				    view.pulse = (tick & 1) != 0;
-				    [view setNeedsDisplay:YES];
+				    NSRect old = view.square;
+				    view.square = NSMakeRect(fmod(old.origin.x + 8.0, 560.0), 40, 64, 64);
+				    [view setNeedsDisplayInRect:NSInsetRect(old, -2, -2)];
+				    [view setNeedsDisplayInRect:NSInsetRect(view.square, -2, -2)];
+				    ticks++;
 			    }];
-			(void)timer;
+			timer.tolerance = 0;
+			[[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+			NSTimer *log = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+				(void)t;
+				printf("redwindow: ticks=%lu/s\n", ticks - last_ticks);
+				last_ticks = ticks;
+			}];
+			(void)log;
 			printf("redwindow: animating at %d fps\n", animate_fps);
 		}
 		if (at_resize >= 0)
