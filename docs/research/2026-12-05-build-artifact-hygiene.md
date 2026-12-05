@@ -1,6 +1,6 @@
 # 构建产物卫生与测试运行标准（spec）
 
-状态：proposed（2026-12-05）。范围：仓库与 `$BERINGIA_WORK` 的产物布局、构建入口、真实测试门禁、清理策略与文档规范。实现计划：`docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md`。
+状态：implemented（2026-12-05；见 §7 实施记录）。范围：仓库与 `$BERINGIA_WORK` 的产物布局、构建入口、真实测试门禁、清理策略与文档规范。实现计划：`docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md`。
 
 ## 1. 事故（为什么总会用到旧文件）
 
@@ -91,3 +91,41 @@
    归档可在 `archive/<date>/` 找回。
 6. `docs/development/layout.md`、`docs/development/testing.md` 存在并被 docs checker 引用；
    P1/P2/P3 runbook 含 `BERINGIA_GATE` 与 preflight 命令。
+
+## 7. 实施记录（2026-12-05）
+
+- 工具：`tools/build/{artifacts,manifest,check_artifacts,build_artifacts,e2e_provenance}.py`、
+  `scripts/build/artifacts.sh`、`tests/gates/preflight.py`、`tools/worktree/clean.py`；
+  `scripts/lib/env.sh` 现在导出 `BERINGIA_BUILD`；runbook 与计划里的直接命令先 `. scripts/lib/env.sh`。
+- 构建：在 HEAD `cac2bcd` 上 `scripts/build/artifacts.sh --gate p1-gpu` 构建 macos、cpu-bundle、
+  remote-client、gpud，winview 单独构建；五个 `manifest.json` 全部通过 `check_artifacts.py --all`。
+- 陈旧负例：给 `XnuCpuMetalPlugin.mm` 追加一行后，`--gate p1-gpu` 返回 2：
+  `STALE cpu-bundle: source changed: gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm` 与
+  `STALE remote-client: dependency stale: cpu-bundle`；随后已恢复该文件。
+- 本地 e2e：Windows 运行 6/6 PASS；summary 记录 commit 与 `git_dirty=0`，以及 gpud 与 7 个 winview
+  二进制的 sha256；日志在 `C:\Users\solar\.claude\jobs\b3eead4b\tmp\route-c-e2e-hygiene-final`。
+- 真机 P1 GPU：job `20261205-161614-p1-gpu-gated2-683226`（evidence
+  `$BERINGIA_WORK/p1/evidence-20261205-161618`）。preflight 在 boot 前 PASS，`meta.txt` 含
+  `gate=p1-gpu`、`commit=cac2bcd`、`git_dirty=0`、四个 artifact manifest 哈希、`golden_sha256` 与完整
+  boot args。boot 成功，viewer 6492 帧/1009 s；gpud 日志 **0** 次 render-pipeline 拒绝。phase B
+  （tccd 重启后的第二次 probe 启动）807 帧全部 complete，avg 13.4 / min 10.0 / best 18.2 fps，
+  resize/hide/show/close 均处理；phase A 在 `--delay 30` 下 `startCapture timed out`，没有 SUMMARY。
+  P1 GPU 的 gate 状态保持 **PENDING**：功能路径通过，但 phase A 未完成，且帧率低于 acceptance 的
+  ≥55 fps（GPU 变体的 WindowServer 渲染速率）。acceptance 表未改动。
+- 事故与修复：首次 fresh-gpud run（`20261205-160132`）的 gpud 日志出现
+  `2v_render_pipeline_new failed ... VK_FORMAT_A2R10G10B10_UNORM_PACK32`，probe 停滞。根因是
+  metal2vulkan patch 0004（BGR10A2 在 dzn 上以 A2B10G10R10 承载）没有应用到 fetched tree
+  （`RedBlueExchanged` 缺失），2026-12-05 06:46 构建的 bridge 因此缺少该路径。已把 0004 应用到
+  `$BERINGIA_WORK/gpu/src/metal2vulkan`，用 `test-m2v.sh setup` 刷新
+  `$BERINGIA_WORK/gpu/dzn/metal2vulkan`，重建 bridge；`bgr10-ring` / `bgr10-local` 在 dzn 上 PASS
+  （0 failures），随后 gate run 的 pipeline 拒绝为 0。
+- preflight 的第二个问题：runq 以 root 运行，`git` 对 solar 拥有的仓库报 dubious ownership
+  （`20261205-161509` 的 gate 在 boot 前被拒绝）。`manifest._git` 现在传
+  `-c safe.directory=<repo>`；新增测试 RED→GREEN，并以 root + `env -i HOME=/root` 单独验证 preflight
+  通过（commit `cac2bcd`、四个 manifest 哈希、`git_dirty=0`）。
+- 清理：`clean.py --work ... --runs ... --older-than 1 --dry-run` 得到 69 个动作（2 个 archive、
+  67 个 run 候选），dry-run 存 `/home/solar/beringia-work/p1/clean-dry-run.json`；`--apply` 把
+  `build144-cpuicons`、`build144-perf` 归档到 `archive/2026-12-05/`，受保护路径未动，run 候选未删除。
+- 仍开放：metal2vulkan bridge 是 gpud 的运行时依赖，但不在五个 artifact 中；bridge-only 变化对
+  manifest 不可见。后续任务应新增 `m2v-bridge` artifact（应用补丁 + cargo build）并让 gpud 依赖它。
+  本记录提交后 HEAD 前移，下一次 gate 必须先重建（manifest 的 commit 检查会拒绝旧产物，这是预期行为）。
