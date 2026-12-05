@@ -97,16 +97,22 @@ second with `--owner redwindow --delay 30`, then grants TCC by path:
 
 ```
 scripts/run/experiment.sh --note "P1 capture-probe" --keep-running \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
 ```
+
+**Layer 0 is required.** The shared selector (`tools/macos/sck-window.m`) drops every window whose
+`windowLayer != 0`; `redwindow` defaults to `NSScreenSaverWindowLevel`, so it must be launched with
+`--level 0` or the selector finds nothing and the probe exits 4. `--level` was added to
+`redwindow.m` for exactly this; the default is unchanged for the bring-up uses.
 
 **Enumeration guarantee.** `capture-probe` sleeps `--delay 30` s and then calls
 `getShareableContent` exactly once. `redwindow` is installed before it as a `RunAtLoad` LaunchAgent
-and its 640x400 window must already be on screen when the delay ends; if it is not, the probe exits
-4 (`no matching window`). Exit 4 is an ordering/enumeration failure, not a TCC failure: increase
-`--delay` and rerun, and do not record it as a P1 go/no-go result. No window id is needed because
-`--owner redwindow` selects the window; for an explicit id, add `--list` to `capture-probe` once and
-read the `selected id=...` line from `/var/tmp/org.beringia.capture-probe.log`.
+and its 640x400 layer-0 window must already be on screen when the delay ends; if it is not, the
+probe exits 4 (`no matching window`). Exit 4 is an ordering/enumeration failure, not a TCC failure:
+increase `--delay` and rerun, and do not record it as a P1 go/no-go result. No window id is needed
+because `--owner redwindow` selects the window; for an explicit id, run `capture-probe --list` once
+— it prints the enumerated `[i] id=... layer=... owner=...` lines and returns before
+`selected id=...`, so read the id from those lines in `/var/tmp/org.beringia.capture-probe.log`.
 
 Required observations:
 
@@ -131,13 +137,14 @@ One image patch installs `redwindow` and the agent, then grants TCC by path:
 
 ```
 scripts/run/experiment.sh --note "P2 agent one window" --keep-running \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 ```
 
 **Ordering.** Both are `RunAtLoad` LaunchAgents and `beringia-capture` has no `--delay`, so it can
-enumerate before `redwindow`'s window exists and exit 4. Exit 4 is an ordering failure, not a
-capture/TCC failure: rerun the experiment (or confirm the window with the agent's `--list`) instead
-of scoring P2. First isolate the transport with no window at all:
+enumerate before `redwindow`'s window exists and exit 4. `redwindow` must be installed with
+`--level 0` (the selector drops layer != 0), or no run can succeed. Exit 4 is an ordering failure,
+not a capture/TCC failure: rerun the experiment (or confirm the window with the agent's `--list`)
+instead of scoring P2. First isolate the transport with no window at all:
 `beringia-capture --synthetic --seconds 60 --fps 60`.
 
 Required observations:
@@ -160,11 +167,11 @@ One image patch installs two `redwindow` instances (two windows) and the agent, 
 
 ```
 scripts/run/experiment.sh --note "P3 two windows" --keep-running \
-  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 ```
 
-The two `redwindow`s open at the same centre; both are on-screen layer-0 windows, so `--all` yields
-surfaces 1 and 2. Move one aside if distinct geometry is wanted.
+The two `redwindow`s open at the same centre; both are on-screen layer-0 windows (`--level 0`), so
+`--all` yields surfaces 1 and 2. Move one aside if distinct geometry is wanted.
 
 In the user distribution, with the guest's viewer-link v2 socket:
 

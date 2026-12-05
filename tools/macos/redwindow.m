@@ -7,7 +7,10 @@
  * green inner rectangle, and keeps it up for --seconds; it logs the window number and what CoreGraphics reports
  * for it. A host screenshot taken meanwhile shows either the rectangle (compositing works) or not.
  *
- *   redwindow [--seconds N] [--delay N]
+ * The level defaults to NSScreenSaverWindowLevel (the bring-up behaviour). ScreenCaptureKit window selection drops
+ * every window whose windowLayer != 0 (sck-window.m), so probes that must be selectable pass --level 0.
+ *
+ *   redwindow [--seconds N] [--delay N] [--level N]
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -33,11 +36,14 @@
 int main(int argc, char **argv)
 {
 	int seconds = 120, delay = 0;
+	NSInteger level = NSScreenSaverWindowLevel;
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--seconds"))
 			seconds = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--delay"))
 			delay = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--level"))
+			level = (NSInteger)strtol(argv[i + 1], NULL, 0);
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sleep((unsigned)delay);
@@ -51,7 +57,7 @@ int main(int argc, char **argv)
 		NSRect r = NSMakeRect(NSMidX(frame) - 320, NSMidY(frame) - 200, 640, 400);
 		NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless
 		    backing:NSBackingStoreBuffered defer:NO];
-		w.level = NSScreenSaverWindowLevel;
+		w.level = (NSWindowLevel)level;
 		w.opaque = YES;
 		w.contentView = [[BRGView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
 		[w orderFrontRegardless];
