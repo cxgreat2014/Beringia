@@ -19,6 +19,10 @@ capture-probe: selected id=30 owner='redwindow' title='' 640x400
 capture-probe: startCapture timed out
 """
 
+# Phase B hid the window: capture-probe prints last_dirty=-1 when it never saw a dirty sample.
+PROBE_HIDDEN = """capture-probe: SUMMARY frames=725 complete=458 idle=267 blank=0 started=0 stopped=0 other=0 seed_changes=258 no_surface=267 lock_failed=0 avg_fps=12.0 best_fps=109.7 last_dirty=-1 stoppedWithError=0
+"""
+
 GPUD = """[683467] ring 1 (display): 5523 sent, 5523 answers, 5523 shown, 0 unknown, 0 dropped, 0 bad
 [683467] BUDGET display_process n=11 mean=1.275 ms p50<=0.750 ms p95<=6.944 ms p99<=6.944 ms max=6.820 ms
 """
@@ -39,6 +43,12 @@ class RatesTest(unittest.TestCase):
         p = parse_probe(PROBE_TIMEOUT)
         self.assertIsNone(p["summary"])
         self.assertEqual(p["start_error"], "startCapture timed out")
+
+    def test_probe_summary_accepts_negative_last_dirty(self):
+        p = parse_probe(PROBE_HIDDEN)
+        self.assertIsNotNone(p["summary"])
+        self.assertEqual(p["summary"]["frames"], 725)
+        self.assertEqual(p["summary"]["last_dirty"], -1)
 
     def test_gpud_and_viewer(self):
         g = parse_gpud(GPUD)

@@ -40,6 +40,8 @@ _REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
 _TCCD_FAILURES = ("Could not find service", "Could not kickstart", "No such process")
 # summary.txt's authoritative restart signal: run-p1.sh writes 1 only when tccd's pid changed.
 _TCCD_MARKER_RE = re.compile(r"^tccd_restarted=(\d+)[ \t]*$", re.MULTILINE)
+# tccd-restart.log's pid line: run-p1.sh writes before=<pid> after=<pid> ("none" when not running).
+_TCCD_PIDS_RE = re.compile(r"^before=(\S+) after=(\S+)[ \t]*$", re.MULTILINE)
 
 
 def _read(path):
@@ -109,7 +111,8 @@ def _tccd_restart_reason(evidence_dir):
     summary.txt's tccd_restarted marker is authoritative when present: run-p1.sh
     writes 1 only after tccd's pid changed across the process restart. Older
     evidence without the marker falls back to tccd-restart.log, where an empty
-    file records a restart that printed nothing, i.e. it succeeded.
+    file records a restart that printed nothing, i.e. it succeeded; when the log
+    carries its before=<pid> after=<pid> line, both pids must be live and differ.
     """
     summary_text = _read(evidence_dir / "summary.txt")
     if summary_text is not None:
@@ -122,6 +125,11 @@ def _tccd_restart_reason(evidence_dir):
     for line in text.splitlines():
         if any(marker in line for marker in _TCCD_FAILURES):
             return "phase B: tccd restart failed: %s" % line.strip()
+    match = _TCCD_PIDS_RE.search(text)
+    if match:
+        before, after = match.group(1), match.group(2)
+        if before == "none" or after == "none" or before == after:
+            return "phase B: tccd did not restart (before=%s after=%s)" % (before, after)
     return None
 
 

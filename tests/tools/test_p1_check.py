@@ -132,5 +132,21 @@ class P1CheckTest(unittest.TestCase):
             self.assertEqual(verdict, "PENDING")
             self.assertTrue(any("tccd restart failed (marker)" in r for r in reasons))
 
+    def test_unchanged_tccd_pid_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, tccd="before=140308 after=140308\n")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("tccd did not restart" in r and "140308" in r
+                                for r in reasons))
+
+    def test_changed_tccd_pid_passes_without_marker(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, tccd="before=140308 after=140999\n")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PASS", reasons)
+
 if __name__ == "__main__":
     unittest.main()

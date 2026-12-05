@@ -27,7 +27,7 @@ _SUMMARY_RE = re.compile(
     r"capture-probe: SUMMARY frames=(\d+) complete=(\d+) idle=(\d+) blank=(\d+) "
     r"started=(\d+) stopped=(\d+) other=(\d+) seed_changes=(\d+) "
     r"no_surface=(\d+) lock_failed=(\d+) avg_fps=([\d.]+) best_fps=([\d.]+) "
-    r"last_dirty=(\d+) stoppedWithError=(\d+)")
+    r"last_dirty=(-?\d+) stoppedWithError=(\d+)")
 # [683467] ring 1 (display): 5523 sent, ...
 _GPUD_RING_RE = re.compile(r"ring 1 \(display\): (\d+) sent")
 # [683467] BUDGET display_process n=11 mean=1.275 ms ...
