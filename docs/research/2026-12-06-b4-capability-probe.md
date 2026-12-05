@@ -66,6 +66,46 @@ kretprobe:dxgvmb_send_sync_msg /@armed[tid] == 1/ {
   (`docs/research/2026-12-06-zero-copy-protocol.md`), plus B7 overlap. Both still require
   the per-command-buffer readback cost to fall (E1–E3).
 
+## Host prerequisite audit (2026-12-06)
+
+A commonly cited prerequisite list for VAIL/`ShareWithHost` (Windows 11 22H2+, WDDM 2.7+
+GPU-PV, a WSL-capable vendor driver, `/dev/dxg`, Mesa d3d12) was checked against this host.
+Every item that can be checked is already satisfied, yet the host still reports
+`is_vail_supported = 0`:
+
+| requirement | this host | verdict |
+|---|---|---|
+| Windows 11 22H2+ | 10.0.26300 (well above 22621) | met |
+| WDDM 2.7+ GPU-PV | dxdiag: Driver Model **WDDM 3.2** | met |
+| WSL-capable vendor driver | NVIDIA RTX 3060 Ti, driver 32.0.16.1088 (2026-07); `/dev/dxg` present; dzn enumerates the GPU | met |
+| guest `/dev/dxg` | present (`crw-rw-rw- 10,258`) | met |
+| Mesa d3d12 / dzn stack | WSLg works, Dozen enumerates the adapter | met (irrelevant to the bit) |
+| `GpuVirtualizationFlags` | absent under `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers` (no `WDDMVersion` value either) | a dev override, not a normal switch; absent |
+| IOMMU isolation | this is WSL's Mirror assignment, not a GPU-P partition | not applicable |
+
+The full adapter info read in the same probe explains the gap: `types = 0x000c03` is
+`post_device | post_device_certain | child_id_support_dwm_clone(2)` with **no
+`virtual_render_device` bit**, the description is the physical **NVIDIA GeForce RTX 3060 Ti**,
+and `va_backed_vm = 1, async_msg_enabled = 1, hw_sch_enabled = 1` — the host knows the GPU
+and the stack is complete, but it does not offer VAIL sharing for the mirrored physical
+adapter. Two clarifications about the cited list:
+
+- dxgkrnl's `vail_nt_handle` / `is_vail_supported` is the **D3D12/GPU-PV object-sharing**
+  capability (`ID3D12VirtualizationGuestDevice::ShareWithHost`, Windows 11 22H2+), not the
+  WSLg/FreeRDP shared-section Present path that this project also calls VAIL. The probe
+  called `ShareWithHost` through `/usr/lib/wsl/lib/libd3d12core` + DXCore, so the value read
+  is the GPU-PV bit.
+- The Mesa/dzn/GALLIUM_DRIVER items belong to the WSLg client GL/Vulkan stack; they cannot
+  influence `is_vail_supported`, which the host returns in `GETINTERNALADAPTERINFO` before
+  any Mesa code runs.
+
+There is therefore no guest-side or documented WSL switch: WSL's GPU assignment enum has
+only `Mirror` (`IVirtualMachineBackend.h:587-594`, `hcs.cpp:482-495`), `.wslconfig`'s
+`wsl2.gpuSupport` only enables the mirror (`WslCoreConfig.h:273,358`), and the decisive
+condition is the host's vGPU mode/policy. Enabling it would require a host that exposes a
+GPU-PV/virtual-render adapter (e.g. a Hyper-V GPU-partition VM) or a Windows/WSL vGPU build
+that advertises VAIL for mirror adapters; neither is available on this machine.
+
 ## Tool
 
 `tools/debug/vail_probe.py --log FILE` reads a saved log and prints
