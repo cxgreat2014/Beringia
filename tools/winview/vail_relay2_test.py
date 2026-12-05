@@ -4,18 +4,22 @@
 
 The test process is the fake viewer-link v2 server (a memfd pool plus SCM_RIGHTS SETUP, FRAME and
 UNMAP over AF_UNIX/SOCK_SEQPACKET) and the presenter (32-byte ACK/STOP controls). It builds the relay
-from source, starts it against both endpoints, and inspects the VAIL v2 section file the relay creates:
+from source, starts it against both endpoints, and inspects the VAIL v2 section file the relay creates.
 
-  * two surfaces appear at surface[] with their geometry, latest_frame/latest_slot and a slot offset
-    4 KiB aligned at or after 0x1000; each publish moves the surface's seqlock (publish_seq) and the
-    slot named by latest_slot holds exactly that frame's pixels;
-  * a presenter ACK {surface_id, frame, epoch} frees the surface's VAIL slot by frame and is forwarded
-    to the link server as the same {surface_id, frame, epoch};
-  * a duplicate, a late (unknown frame) and a wrong-epoch ACK are ignored: nothing is forwarded and
-    no slot is freed;
-  * a surface that does not fit the section is refused, not half-written;
-  * UNMAP clears the surface's record;
-  * STOP freezes the section: a frame published afterwards is not copied.
+Phases (--phase, default all):
+
+  main     two surfaces appear at surface[] with their geometry, window_id, latest_frame/latest_slot
+           and 4 KiB-aligned slots at or after 0x1000; each publish moves the surface's seqlock
+           (publish_seq) and the slot named by latest_slot holds exactly that frame's pixels. A
+           presenter ACK {surface_id, frame, epoch} frees the VAIL slot by frame and is forwarded to
+           the link server. Duplicate, late and wrong-epoch ACKs are ignored. A presenter reconnect
+           is adopted without restarting the relay. A surface that does not fit is refused whole and
+           its frame is ACKed upstream (buffer release); once UNMAP frees room the same surface is
+           retried and published. STOP freezes the section.
+  death    the link dies -> the relay exits nonzero and unlinks the section.
+  restart  a clean exit unlinks the section, and a second run with the same --section NAME starts.
+  stall    a silent presenter: the relay releases the oldest unACKed slot after --stall-ms (default
+           500 ms, mirroring A3's STALLED), ACKs it upstream and publishes fresh frames again.
 
 The relay's vsock control channel cannot be exercised in the WSL user distro (there is no vsock
 loopback here), so the relay accepts --control PATH: the same 32-byte records over AF_UNIX/SOCK_STREAM.
@@ -49,7 +53,7 @@ BGR_LINK2_UNMAP = 5
 BGR_LINK2_BYE = 6
 BGR_LINK2_FMT_BGRA = 0x42475241
 
-# struct bgr_link2_surface, 80 bytes: 8 u32 then 6 u64
+# struct bgr_link2_surface, 80 bytes: 8 u32 then 6 u64; the 8th u32 is window_id
 LINK2_SURF_FMT = "<8I6Q"
 LINK2_SURF_BYTES = struct.calcsize(LINK2_SURF_FMT)
 # struct bgr_link2_shm's fixed part, 56 bytes: 6 u32 then 4 u64
@@ -81,6 +85,9 @@ SURF_C = 303
 EPOCH_A = 11
 EPOCH_B = 22
 EPOCH_C = 33
+WIN_A = 7001
+WIN_B = 7002
+WIN_C = 7003
 
 # The VAIL section is exactly two 4 KiB-aligned slots per surface for A and B; C cannot fit.
 SECTION_BYTES = VAIL2_DATA_OFF + 2 * (VAIL2_SLOTS * 8192)
@@ -102,12 +109,10 @@ class Failure(Exception):
 class Log:
     def __init__(self, path):
         self.path = path
-        self.lines = []
         self.lock = threading.Lock()
 
     def write(self, line):
         with self.lock:
-            self.lines.append(line)
             try:
                 with open(self.path, "a", encoding="utf-8") as stream:
                     stream.write(line + "\n")
@@ -177,7 +182,7 @@ class FakePool:
         self.header_map_size = size
         self._write_header()
 
-    def add_surface(self, sid, epoch, width, height, fmt=BGR_LINK2_FMT_BGRA):
+    def add_surface(self, sid, epoch, width, height, window_id, fmt=BGR_LINK2_FMT_BGRA):
         stride = width * 4
         slot_size = align4k(stride * height)
         offsets = []
@@ -186,6 +191,7 @@ class FakePool:
             self.next_off += slot_size
         self.surfaces[sid] = {
             "id": sid,
+            "window_id": window_id,
             "epoch": epoch,
             "width": width,
             "height": height,
@@ -216,9 +222,9 @@ class FakePool:
             struct.pack_into(
                 LINK2_SURF_FMT, self.map, LINK2_HDR_BYTES + record["index"] * LINK2_SURF_BYTES,
                 record["id"], record["width"], record["height"], record["stride"], record["format"],
-                record["slots"], record["latest_slot"], 0, record["epoch"], record["latest_frame"],
-                record["publish_seq"], record["slot_size"], record["slot_off"][0],
-                record["slot_off"][1],
+                record["slots"], record["latest_slot"], record["window_id"], record["epoch"],
+                record["latest_frame"], record["publish_seq"], record["slot_size"],
+                record["slot_off"][0], record["slot_off"][1],
             )
 
     def _fill(self, offset, record, frame):
@@ -273,10 +279,6 @@ def frame_message(sid, slot, frame, epoch):
     return struct.pack("<4I2Q", BGR_LINK2_FRAME, sid, slot, 0, frame, epoch)
 
 
-def ack_message(sid, frame, epoch):
-    return struct.pack("<2I2Q", BGR_LINK2_ACK, sid, frame, epoch)
-
-
 def unmap_message(sid, epoch):
     return struct.pack("<2IQ", BGR_LINK2_UNMAP, sid, epoch)
 
@@ -329,9 +331,13 @@ class LinkServer:
             raise Failure(f"record of type {kind}, not ACK")
         return sid, frame, epoch
 
-    def close(self):
+    def close_conn(self):
         if self.conn is not None:
             self.conn.close()
+            self.conn = None
+
+    def close(self):
+        self.close_conn()
         self.listener.close()
 
 
@@ -407,6 +413,100 @@ class Vail:
                     f"surface {sid} slot {slot} frame {frame} pixel ({x},{y}): {got:#x} != {want:#x}")
 
 
+class RelayRun:
+    """One vail-relay2 process plus its fake link server and presenter."""
+
+    def __init__(self, binary, work, section, link_name, log, extra=()):
+        self.binary = binary
+        self.work = work
+        self.section = section
+        self.section_path = work / section
+        self.link_path = str(work / link_name)
+        self.control_path = str(work / (link_name + ".control"))
+        self.extra = list(extra)
+        self.log = log
+        self.link = LinkServer(self.link_path)
+        self.proc = None
+        self.output = None
+        self.control = None
+        self.ready = ""
+        self.stats = {}
+
+    def start(self):
+        command = [
+            str(self.binary), "--link", self.link_path, "--control", self.control_path,
+            "--mount", str(self.work), "--section", self.section,
+            "--object-root", "\\TEST\\wslg", "--connect-timeout", "10",
+        ] + self.extra
+        self.log.write(f"relay: {command!r}")
+        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, encoding="utf-8", errors="replace", bufsize=1)
+        self.output = Output(self.proc)
+
+    def wait_ready(self, timeout=15):
+        ready = self.output.wait_for("VAIL2_RELAY_READY ", timeout)
+        if ready is None:
+            raise Failure(f"relay never became ready; output:\n{self.output.text()}")
+        self.ready = ready
+        self.log.write(f"ready: {ready}")
+        fields = dict(item.split("=", 1) for item in ready.split()[1:] if "=" in item)
+        if pathlib.Path(fields["file"]) != self.section_path:
+            raise Failure(f"section file {fields['file']} != {self.section_path}")
+        if fields.get("path") != "\\TEST\\wslg\\" + self.section:
+            raise Failure(f"object path {fields.get('path')!r} ignores --object-root")
+        return fields
+
+    def accept(self):
+        self.link.accept(10)
+
+    def connect_control(self):
+        self.control = Control(self.control_path, 10)
+
+    def reconnect_control(self):
+        if self.control is not None:
+            self.control.close()
+        self.control = Control(self.control_path, 10)
+
+    def close_control(self):
+        if self.control is not None:
+            self.control.close()
+            self.control = None
+
+    def terminate(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+
+    def finish(self, expected_result, timeout=10):
+        done = self.output.wait_for("VAIL2_RELAY_DONE ", timeout)
+        if done is None:
+            raise Failure(f"relay did not finish; output:\n{self.output.text()}")
+        self.log.write(f"done: {done}")
+        self.stats = dict(item.split("=", 1) for item in done.split()[1:] if "=" in item)
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise Failure(f"relay did not exit; output:\n{self.output.text()}")
+        if self.stats.get("result") != str(expected_result):
+            raise Failure(f"DONE result={self.stats.get('result')}, wanted {expected_result}: {done}")
+        if self.proc.returncode != expected_result:
+            raise Failure(f"relay exited {self.proc.returncode}, wanted {expected_result}")
+        return self.stats
+
+    def check_section_gone(self):
+        if self.section_path.exists():
+            raise Failure(f"the relay left {self.section_path} behind")
+
+    def cleanup(self):
+        try:
+            self.close_control()
+        except OSError:
+            pass
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self.link.close()
+
+
 def build_relay(root, out, cc, log):
     binary = out / "vail-relay2"
     command = [
@@ -425,58 +525,33 @@ def build_relay(root, out, cc, log):
     return binary
 
 
-def run(args):
-    out = pathlib.Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    log_path = out / "vail-relay2-test.log"
-    log_path.write_text("", encoding="utf-8")
-    log = Log(str(log_path))
-    root = pathlib.Path(__file__).resolve().parent.parent.parent
-    relay_binary = build_relay(root, out, args.cc, log)
+def check_stats(stats, want):
+    for key, value in want.items():
+        if stats.get(key) != value:
+            raise Failure(f"DONE {key}={stats.get(key)}, wanted {value}: {stats}")
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vail-relay2-"))
-    link_path = str(work / "link.sock")
-    control_path = str(work / "control.sock")
-    section_name = "vail2-section"
-    section_path = work / section_name
-    link = LinkServer(link_path)
-    relay_command = [
-        str(relay_binary), "--link", link_path, "--control", control_path,
-        "--mount", str(work), "--section", section_name,
-        "--section-bytes", str(SECTION_BYTES),
-        "--object-root", "\\TEST\\wslg", "--connect-timeout", "10",
-    ]
-    log.write(f"relay: {relay_command!r}")
-    relay = subprocess.Popen(relay_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, encoding="utf-8", errors="replace", bufsize=1)
-    output = Output(relay)
-    control = None
+
+def phase_main(binary, work, log):
+    run = RelayRun(binary, work, "vail2-main", "link-main.sock", log,
+                   ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000"])
+    run.start()
     try:
-        ready = output.wait_for("VAIL2_RELAY_READY ", 15)
-        if ready is None:
-            raise Failure(f"relay never became ready; output:\n{output.text()}")
-        fields = dict(item.split("=", 1) for item in ready.split()[1:] if "=" in item)
-        log.write(f"ready: {ready}")
+        fields = run.wait_ready()
         if int(fields["bytes"]) != SECTION_BYTES:
             raise Failure(f"section is {fields['bytes']} bytes, wanted {SECTION_BYTES}")
-        if pathlib.Path(fields["file"]) != section_path:
-            raise Failure(f"section file {fields['file']} != {section_path}")
-        if fields.get("path") != "\\TEST\\wslg\\" + section_name:
-            raise Failure(f"object path {fields.get('path')!r} ignores --object-root")
-
-        link.accept(10)
-        control = Control(control_path, 10)
+        run.accept()
+        run.connect_control()
 
         pool = FakePool(0xD000)
         # B1 starts header-only and re-sends SETUP when the pool grows; exercise both mappings.
-        link.send_setup(pool)
+        run.link.send_setup(pool)
         pool.set_map_size(0xD000)
-        pool.add_surface(SURF_A, EPOCH_A, 64, 32)
-        pool.add_surface(SURF_B, EPOCH_B, 48, 24)
-        pool.add_surface(SURF_C, EPOCH_C, 64, 32)
-        link.send_setup(pool)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A)
+        pool.add_surface(SURF_B, EPOCH_B, 48, 24, WIN_B)
+        pool.add_surface(SURF_C, EPOCH_C, 64, 32, WIN_C)
+        run.link.send_setup(pool)
 
-        vail = Vail(str(section_path), SECTION_BYTES)
+        vail = Vail(str(run.section_path), SECTION_BYTES)
         header = vail.global_header()
         log.write(f"global: {header}")
         if header["magic"] != VAIL2_MAGIC or header["version"] != VAIL2_VERSION:
@@ -486,15 +561,15 @@ def run(args):
 
         # ---- A and B appear, each slot holds exactly its frame ----
         slot1 = pool.publish(SURF_A, 1)
-        link.send(frame_message(SURF_A, slot1, 1, EPOCH_A))
+        run.link.send(frame_message(SURF_A, slot1, 1, EPOCH_A))
         wait_until("A latest_frame 1", lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 1)
         record = vail.surface(SURF_A)
         log.write(f"after A1: {record}")
         if record["epoch"] != EPOCH_A or record["width"] != 64 or record["height"] != 32 or \
                 record["stride"] != 256 or record["format"] != BGR_LINK2_FMT_BGRA:
             raise Failure(f"surface A geometry is wrong: {record}")
-        if record["window_id"] != 0:
-            raise Failure(f"surface A window_id {record['window_id']}")
+        if record["window_id"] != WIN_A:
+            raise Failure(f"surface A window_id {record['window_id']} != {WIN_A}")
         if record["slot_size"] != 8192:
             raise Failure(f"surface A slot_size {record['slot_size']}")
         for offset in record["slot_off"]:
@@ -509,7 +584,7 @@ def run(args):
         vail.check_frame_pixels(SURF_A, record["latest_slot"], 1)
 
         slot2 = pool.publish(SURF_A, 2)
-        link.send(frame_message(SURF_A, slot2, 2, EPOCH_A))
+        run.link.send(frame_message(SURF_A, slot2, 2, EPOCH_A))
         wait_until("A latest_frame 2", lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 2)
         record = vail.surface(SURF_A)
         log.write(f"after A2: {record}")
@@ -523,21 +598,27 @@ def run(args):
         vail.check_frame_pixels(SURF_A, record["latest_slot"], 2)
 
         slotb = pool.publish(SURF_B, 1)
-        link.send(frame_message(SURF_B, slotb, 1, EPOCH_B))
+        run.link.send(frame_message(SURF_B, slotb, 1, EPOCH_B))
         wait_until("B latest_frame 1", lambda: (vail.surface(SURF_B) or {}).get("latest_frame") == 1)
         recordb = vail.surface(SURF_B)
         log.write(f"after B1: {recordb}")
         if recordb["width"] != 48 or recordb["height"] != 24 or recordb["stride"] != 192 or \
                 recordb["epoch"] != EPOCH_B:
             raise Failure(f"surface B geometry is wrong: {recordb}")
+        if recordb["window_id"] != WIN_B:
+            raise Failure(f"surface B window_id {recordb['window_id']} != {WIN_B}")
         vail.check_frame_pixels(SURF_B, recordb["latest_slot"], 1)
         header = vail.global_header()
         if header["surfaces"] != 2:
             raise Failure(f"section has {header['surfaces']} surfaces, wanted 2")
 
+        # ---- the presenter may reconnect without restarting the relay ----
+        run.reconnect_control()
+        log.write("presenter reconnected")
+
         # ---- an ACK frees by frame and is forwarded verbatim ----
-        control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 1, EPOCH_A))
-        forwarded = link.recv_ack(5)
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 1, EPOCH_A))
+        forwarded = run.link.recv_ack(5)
         if forwarded != (SURF_A, 1, EPOCH_A):
             raise Failure(f"forwarded ACK {forwarded} != ({SURF_A}, 1, {EPOCH_A})")
         if not pool.ack(SURF_A, 1, EPOCH_A):
@@ -545,7 +626,7 @@ def run(args):
         log.write(f"forwarded ACK: {forwarded}")
 
         slot3 = pool.publish(SURF_A, 3)
-        link.send(frame_message(SURF_A, slot3, 3, EPOCH_A))
+        run.link.send(frame_message(SURF_A, slot3, 3, EPOCH_A))
         wait_until("A latest_frame 3", lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 3)
         record = vail.surface(SURF_A)
         log.write(f"after A3: {record}")
@@ -563,70 +644,85 @@ def run(args):
             ("late", control_message(VAIL2_CONTROL_ACK, SURF_A, 999, EPOCH_A)),
             ("wrong epoch", control_message(VAIL2_CONTROL_ACK, SURF_A, 2, EPOCH_A + 1000)),
         ):
-            control.send(message)
-            if link.recv_record(0.3) is not None:
+            run.control.send(message)
+            if run.link.recv_record(0.3) is not None:
                 raise Failure(f"{description} ACK was forwarded")
             log.write(f"{description} ACK: ignored")
 
         # ---- the free slot was frame-keyed: A2's ACK frees slot 1, not A3's ----
-        control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 2, EPOCH_A))
-        forwarded = link.recv_ack(5)
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 2, EPOCH_A))
+        forwarded = run.link.recv_ack(5)
         if forwarded != (SURF_A, 2, EPOCH_A):
             raise Failure(f"forwarded ACK {forwarded} != ({SURF_A}, 2, {EPOCH_A})")
         if not pool.ack(SURF_A, 2, EPOCH_A):
             raise Failure("fake pool did not hold A2")
         slot4 = pool.publish(SURF_A, 4)
-        link.send(frame_message(SURF_A, slot4, 4, EPOCH_A))
+        run.link.send(frame_message(SURF_A, slot4, 4, EPOCH_A))
         wait_until("A latest_frame 4", lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 4)
         record = vail.surface(SURF_A)
         log.write(f"after A4: {record}")
         vail.check_frame_pixels(SURF_A, record["latest_slot"], 4)
 
         # A3's ACK is the fourth and last accepted one (it also frees a fake-pool slot for A5).
-        control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 3, EPOCH_A))
-        forwarded = link.recv_ack(5)
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 3, EPOCH_A))
+        forwarded = run.link.recv_ack(5)
         if forwarded != (SURF_A, 3, EPOCH_A):
             raise Failure(f"forwarded ACK {forwarded} != ({SURF_A}, 3, {EPOCH_A})")
         if not pool.ack(SURF_A, 3, EPOCH_A):
             raise Failure("fake pool did not hold A3")
 
         # ---- B's ACK, then a second B frame ----
-        control.send(control_message(VAIL2_CONTROL_ACK, SURF_B, 1, EPOCH_B))
-        forwarded = link.recv_ack(5)
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_B, 1, EPOCH_B))
+        forwarded = run.link.recv_ack(5)
         if forwarded != (SURF_B, 1, EPOCH_B):
             raise Failure(f"forwarded ACK {forwarded} != ({SURF_B}, 1, {EPOCH_B})")
         if not pool.ack(SURF_B, 1, EPOCH_B):
             raise Failure("fake pool did not hold B1")
         slotb2 = pool.publish(SURF_B, 2)
-        link.send(frame_message(SURF_B, slotb2, 2, EPOCH_B))
+        run.link.send(frame_message(SURF_B, slotb2, 2, EPOCH_B))
         wait_until("B latest_frame 2", lambda: (vail.surface(SURF_B) or {}).get("latest_frame") == 2)
         vail.check_frame_pixels(SURF_B, vail.surface(SURF_B)["latest_slot"], 2)
 
-        # ---- a surface that does not fit is refused and not half-written ----
+        # ---- a surface that does not fit is refused whole and its frame is released upstream ----
         before = vail.global_header()
         slotc = pool.publish(SURF_C, 1)
-        link.send(frame_message(SURF_C, slotc, 1, EPOCH_C))
-        time.sleep(0.3)
+        run.link.send(frame_message(SURF_C, slotc, 1, EPOCH_C))
+        released = run.link.recv_ack(5)
+        if released != (SURF_C, 1, EPOCH_C):
+            raise Failure(f"refused frame was not ACKed upstream: {released}")
+        if not pool.ack(SURF_C, 1, EPOCH_C):
+            raise Failure("fake pool did not hold C1")
+        time.sleep(0.05)
         after = vail.global_header()
         if vail.surface(SURF_C) is not None:
             raise Failure("a surface that does not fit was written to the section")
         if after["surfaces"] != 2 or after["publishes"] != before["publishes"]:
             raise Failure(f"refused surface changed the section: {before} -> {after}")
-        log.write(f"surface C refused: {before} -> {after}")
+        log.write(f"surface C refused and released upstream: {before} -> {after}")
 
-        # ---- UNMAP clears the record ----
-        link.send(unmap_message(SURF_B, EPOCH_B))
+        # ---- UNMAP frees B's region; the refused surface is retried and now fits ----
+        run.link.send(unmap_message(SURF_B, EPOCH_B))
         wait_until("B unmap", lambda: vail.surface(SURF_B) is None)
         if vail.global_header()["surfaces"] != 1:
             raise Failure("UNMAP did not decrement the live surface count")
+        slotc2 = pool.publish(SURF_C, 2)
+        run.link.send(frame_message(SURF_C, slotc2, 2, EPOCH_C))
+        wait_until("C retried", lambda: (vail.surface(SURF_C) or {}).get("latest_frame") == 2)
+        recordc = vail.surface(SURF_C)
+        log.write(f"after C2: {recordc}")
+        if recordc["window_id"] != WIN_C:
+            raise Failure(f"surface C window_id {recordc['window_id']} != {WIN_C}")
+        vail.check_frame_pixels(SURF_C, recordc["latest_slot"], 2)
+        if vail.global_header()["surfaces"] != 2:
+            raise Failure("the retried surface was not added to the section")
 
         # ---- STOP freezes the section ----
-        control.send(control_message(VAIL2_CONTROL_STOP))
+        run.control.send(control_message(VAIL2_CONTROL_STOP))
         wait_until("global stop", lambda: vail.global_header()["stop"] == 1)
         record = vail.surface(SURF_A)
         frozen = (record["latest_frame"], record["publish_seq"], vail.global_header()["publishes"])
         slot5 = pool.publish(SURF_A, 5)
-        link.send(frame_message(SURF_A, slot5, 5, EPOCH_A))
+        run.link.send(frame_message(SURF_A, slot5, 5, EPOCH_A))
         time.sleep(0.3)
         record = vail.surface(SURF_A)
         now = (record["latest_frame"], record["publish_seq"], vail.global_header()["publishes"])
@@ -634,53 +730,169 @@ def run(args):
             raise Failure(f"STOP did not freeze the section: {frozen} -> {now}")
         log.write(f"STOP froze the section at {frozen}")
 
-        control.close()
-        control = None
-        try:
-            done = output.wait_for("VAIL2_RELAY_DONE ", 10)
-        except Exception:
-            done = None
-        if done is None:
-            raise Failure(f"relay did not finish; output:\n{output.text()}")
-        log.write(f"done: {done}")
-        stats = dict(item.split("=", 1) for item in done.split()[1:] if "=" in item)
-        if stats.get("result") != "0":
-            raise Failure(f"relay result {stats.get('result')}: {done}")
-        want = {
-            "published": "6",   # A1, A2, A3, A4, B1, B2
-            "acks": "4",        # A1, A2, A3, B1
+        # ---- a clean shutdown (SIGTERM, not a dying link) exits zero and unlinks the section ----
+        run.close_control()
+        run.terminate()
+        stats = run.finish(0)
+        check_stats(stats, {
+            "published": "7",   # A1, A2, A3, A4, B1, B2, C2
+            "acks": "4",        # presenter ACKs A1, A2, A3, B1
             "ignored": "3",     # duplicate, late, wrong epoch
             "dropped": "0",
             "refused": "1",     # C1
             "refused_surfaces": "1",
+            "released": "1",    # C1 was ACKed upstream on refusal
+            "stalled": "0",
             "stopped": "1",     # A5 after STOP
-            "surfaces": "1",    # B was unmapped
+            "surfaces": "2",    # A and the retried C
             "stop": "1",
-            "setups": "2",      # the header-only SETUP and the grown one
-        }
-        for key, value in want.items():
-            if stats.get(key) != value:
-                raise Failure(f"DONE {key}={stats.get(key)}, wanted {value}: {done}")
-        relay.wait(timeout=10)
-        if relay.returncode != 0:
-            raise Failure(f"relay exited {relay.returncode}")
+            "setups": "2",
+            "unmaps": "1",
+            "control_connects": "2",
+            "ack_errors": "0",
+            "link_gone": "0",
+        })
+        run.check_section_gone()
+        log.write("phase main: PASS")
+    finally:
+        run.cleanup()
+
+
+def phase_death(binary, work, log):
+    run = RelayRun(binary, work, "vail2-death", "link-death.sock", log,
+                   ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000"])
+    run.start()
+    try:
+        run.wait_ready()
+        run.accept()
+        run.connect_control()
+        # The daemon dies: the relay must notice EOF, exit nonzero and clean the section up.
+        run.link.close_conn()
+        stats = run.finish(1)
+        if stats.get("link_gone") != "1":
+            raise Failure(f"link death was not reported: {stats}")
+        run.check_section_gone()
+        log.write("phase death: PASS")
+    finally:
+        run.cleanup()
+
+
+def phase_restart(binary, work, log):
+    first = RelayRun(binary, work, "vail2-restart", "link-restart1.sock", log,
+                     ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000"])
+    first.start()
+    try:
+        first.wait_ready()
+        if not first.section_path.exists():
+            raise Failure("the relay did not create its section file")
+        first.terminate()
+        first.finish(0)
+        first.check_section_gone()
+    finally:
+        first.cleanup()
+    # The same --section NAME must start again: the previous run left no file behind.
+    second = RelayRun(binary, work, "vail2-restart", "link-restart2.sock", log,
+                      ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000"])
+    second.start()
+    try:
+        second.wait_ready()
+        second.terminate()
+        second.finish(0)
+        second.check_section_gone()
+        log.write("phase restart: PASS")
+    finally:
+        second.cleanup()
+
+
+def phase_stall(binary, work, log):
+    run = RelayRun(binary, work, "vail2-stall", "link-stall.sock", log,
+                   ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "150"])
+    run.start()
+    try:
+        run.wait_ready()
+        run.accept()
+        run.connect_control()
+        pool = FakePool(0x5000)
+        pool.set_map_size(0x5000)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A)
+        run.link.send_setup(pool)
+        vail = Vail(str(run.section_path), SECTION_BYTES)
+
+        slot1 = pool.publish(SURF_A, 1)
+        run.link.send(frame_message(SURF_A, slot1, 1, EPOCH_A))
+        wait_until("stall A latest_frame 1",
+                   lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 1)
+        slot2 = pool.publish(SURF_A, 2)
+        run.link.send(frame_message(SURF_A, slot2, 2, EPOCH_A))
+        wait_until("stall A latest_frame 2",
+                   lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 2)
+
+        # No presenter ACK: after the stall deadline the relay releases the unACKed slots upstream.
+        time.sleep(0.4)
+        released = []
+        while True:
+            forwarded = run.link.recv_ack(0.4)
+            if forwarded is None:
+                break
+            released.append(forwarded)
+            if not pool.ack(*forwarded):
+                raise Failure(f"stall released a frame the fake pool did not hold: {forwarded}")
+        if not released:
+            raise Failure("a silent presenter left both slots wedged (no upstream release)")
+        for sid, frame, epoch in released:
+            if sid != SURF_A or epoch != EPOCH_A or frame not in (1, 2):
+                raise Failure(f"unexpected stall release {sid, frame, epoch}")
+        log.write(f"stall released: {released}")
+
+        # The freed slot accepts a fresh frame again.
+        slot3 = pool.publish(SURF_A, 3)
+        run.link.send(frame_message(SURF_A, slot3, 3, EPOCH_A))
+        wait_until("stall A latest_frame 3",
+                   lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 3)
+        vail.check_frame_pixels(SURF_A, vail.surface(SURF_A)["latest_slot"], 3)
+
+        run.close_control()
+        run.terminate()
+        stats = run.finish(0)
+        if int(stats.get("stalled", "0")) < 1:
+            raise Failure(f"no stalled frame was counted: {stats}")
+        if int(stats.get("released", "0")) < 1:
+            raise Failure(f"no released frame was counted: {stats}")
+        if stats.get("published") != "3" or stats.get("surfaces") != "1":
+            raise Failure(f"unexpected stall-run counters: {stats}")
+        run.check_section_gone()
+        log.write("phase stall: PASS")
+    finally:
+        run.cleanup()
+
+
+PHASES = {
+    "main": phase_main,
+    "death": phase_death,
+    "restart": phase_restart,
+    "stall": phase_stall,
+}
+
+
+def run(args):
+    out = pathlib.Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    log_path = out / "vail-relay2-test.log"
+    log_path.write_text("", encoding="utf-8")
+    log = Log(str(log_path))
+    root = pathlib.Path(__file__).resolve().parent.parent.parent
+    relay_binary = build_relay(root, out, args.cc, log)
+
+    work = pathlib.Path(tempfile.mkdtemp(prefix="vail-relay2-"))
+    try:
+        selected = list(PHASES) if args.phase == "all" else [args.phase]
+        for name in selected:
+            log.write(f"=== phase {name}")
+            PHASES[name](relay_binary, work, log)
         log.write("PASS")
         print("vail_relay2_test: PASS")
         return 0
     finally:
-        if control is not None:
-            try:
-                control.close()
-            except OSError:
-                pass
-        if relay.poll() is None:
-            relay.terminate()
-            try:
-                relay.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                relay.kill()
-                relay.wait()
-        link.close()
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -688,6 +900,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="directory for the build and the test log")
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    parser.add_argument("--phase", choices=["all"] + list(PHASES), default="all")
     args = parser.parse_args()
     try:
         return run(args)

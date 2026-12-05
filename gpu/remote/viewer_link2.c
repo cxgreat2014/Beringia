@@ -611,6 +611,7 @@ int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, con
 	sh->format = m->format;
 	sh->slots = BGR_LINK2_SLOTS;
 	sh->epoch = m->epoch;
+	sh->window_id = m->window_id;
 	sh->slot_size = ls->slot_size;
 	sh->slot_off[0] = ls->slot_off[0];
 	sh->slot_off[1] = ls->slot_off[1];
@@ -1267,6 +1268,7 @@ static void link2_client_deliver_frame(struct bgr_link2_client *c, const struct 
 		return;
 	memset(&meta, 0, sizeof(meta));
 	meta.surface_id = sh->id;
+	meta.window_id = sh->window_id;
 	meta.frame = f->frame;
 	meta.epoch = f->epoch;
 	meta.width = sh->width;

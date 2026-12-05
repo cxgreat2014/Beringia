@@ -111,6 +111,7 @@ struct relay_surface {
 	uint64_t slot_off[VAIL2_SLOTS];
 	uint64_t busy[VAIL2_SLOTS];     /* the frame in flight in this slot, 0 when FREE */
 	uint64_t busy_epoch[VAIL2_SLOTS];
+	uint64_t busy_ns[VAIL2_SLOTS];  /* CLOCK_MONOTONIC when the slot was filled (stall policy) */
 };
 
 struct relay {
@@ -130,6 +131,7 @@ struct relay {
 	int stopped;
 	int link_gone;
 	int result;
+	uint64_t stall_ns;              /* an unACKed slot older than this is released (A3's STALLED) */
 	/* counters printed in VAIL2_RELAY_STATS / VAIL2_RELAY_DONE */
 	uint64_t published;
 	uint64_t acks;
@@ -138,9 +140,12 @@ struct relay {
 	uint64_t refused;
 	uint64_t refused_surfaces;
 	uint64_t stopped_frames;
+	uint64_t released;              /* frames ACKed upstream without the presenter seeing them */
+	uint64_t stalled;               /* slots released because the presenter did not ACK */
 	uint64_t control_seq;
 	uint64_t setups;
 	uint64_t unmaps;
+	uint64_t control_connects;
 	uint64_t ack_errors;
 };
 
@@ -193,6 +198,16 @@ static void relay_region_coalesce(struct relay *r)
 	}
 }
 
+/* A freed region may be the room a refused surface was waiting for; its next FRAME retries. */
+static void relay_refused_retry(struct relay *r)
+{
+	unsigned i;
+
+	for (i = 0; i < VAIL2_MAX_SURFACES; i++)
+		if (r->surf[i].used && r->surf[i].refused)
+			r->surf[i].refused = 0;
+}
+
 static void relay_region_free(struct relay *r, uint64_t off, uint64_t size)
 {
 	int i;
@@ -205,14 +220,12 @@ static void relay_region_free(struct relay *r, uint64_t off, uint64_t size)
 
 			if (f->off + f->size == off) {
 				f->size += size;
-				relay_region_coalesce(r);
-				return;
+				goto freed;
 			}
 			if (off + size == f->off) {
 				f->off = off;
 				f->size += size;
-				relay_region_coalesce(r);
-				return;
+				goto freed;
 			}
 		}
 		return;                 /* full: leave the bytes reserved */
@@ -220,7 +233,9 @@ static void relay_region_free(struct relay *r, uint64_t off, uint64_t size)
 	r->free_regions[r->nfree].off = off;
 	r->free_regions[r->nfree].size = size;
 	r->nfree++;
+freed:
 	relay_region_coalesce(r);
+	relay_refused_retry(r);
 }
 
 /* Reserve need bytes inside the section; *size is what was reserved. 0 or -ENOSPC. */
@@ -277,7 +292,8 @@ static int relay_surface_space(struct relay *r, struct relay_surface *rs, uint64
 	return 0;
 }
 
-/* Forget every in-flight frame of the surface: a new epoch invalidates them all. */
+/* Forget every in-flight frame of the surface: a new epoch invalidates them all, and a new geometry
+ * gets a fresh chance to fit the section. */
 static void relay_surface_new_epoch(struct relay_surface *rs, uint64_t epoch)
 {
 	unsigned i;
@@ -285,8 +301,52 @@ static void relay_surface_new_epoch(struct relay_surface *rs, uint64_t epoch)
 	for (i = 0; i < VAIL2_SLOTS; i++) {
 		rs->busy[i] = 0;
 		rs->busy_epoch[i] = 0;
+		rs->busy_ns[i] = 0;
 	}
+	rs->refused = 0;
 	rs->epoch = epoch;
+}
+
+/* Hand a frame the relay will never present back to the daemon: the ACK is a buffer release. */
+static void relay_release(struct relay *r, uint32_t surface_id, uint64_t frame, uint64_t epoch)
+{
+	if (bgr_link2_client_ack(r->link, surface_id, frame, epoch) < 0)
+		r->ack_errors++;
+	else
+		r->released++;
+}
+
+/*
+ * A presenter that stops ACKing must not pin both slots forever (A3 gives a surface 500 ms before it
+ * is STALLED). Release the oldest unACKed slot upstream and let a fresh frame take it. The presenter
+ * loses its copy guarantee for that slot; its seqlock retry sees the next publish.
+ */
+static void relay_expire_stalls(struct relay *r)
+{
+	uint64_t now = monotonic_ns();
+	unsigned i, k;
+
+	for (i = 0; i < VAIL2_MAX_SURFACES; i++) {
+		struct relay_surface *rs = &r->surf[i];
+
+		if (!rs->used)
+			continue;
+		for (k = 0; k < VAIL2_SLOTS; k++) {
+			uint64_t frame, epoch;
+
+			if (!rs->busy[k] || !rs->busy_ns[k])
+				continue;
+			if (now - rs->busy_ns[k] < r->stall_ns)
+				continue;
+			frame = rs->busy[k];
+			epoch = rs->busy_epoch[k];
+			rs->busy[k] = 0;
+			rs->busy_epoch[k] = 0;
+			rs->busy_ns[k] = 0;
+			r->stalled++;
+			relay_release(r, rs->id, frame, epoch);
+		}
+	}
 }
 
 /* ---- the viewer-link v2 callbacks ---- */
@@ -308,8 +368,10 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 	struct vail2_surface *vs;
 	uint64_t slot_size, seq;
 	size_t y;
+	unsigned i;
 	int slot;
 
+	relay_expire_stalls(r);
 	if (r->stopped) {
 		r->stopped_frames++;
 		return;
@@ -317,14 +379,13 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 	if (!m->width || !m->height || m->stride < (uint64_t)m->width * 4 ||
 	    m->format != VAIL2_FMT_BGRA || (uint64_t)m->height > VAIL2_MAX_BYTES / m->stride) {
 		r->refused++;
+		relay_release(r, f->surface_id, f->frame, f->epoch);
 		return;
 	}
 	slot_size = vail2_align4k((uint64_t)m->stride * m->height);
 
 	rs = relay_surface_find(r, f->surface_id);
 	if (!rs) {
-		unsigned i;
-
 		for (i = 0; i < VAIL2_MAX_SURFACES; i++)
 			if (!r->surf[i].used) {
 				rs = &r->surf[i];
@@ -332,6 +393,7 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 			}
 		if (!rs) {
 			r->refused++;
+			relay_release(r, f->surface_id, f->frame, f->epoch);
 			return;
 		}
 		memset(rs, 0, sizeof(*rs));
@@ -343,15 +405,15 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 		relay_surface_new_epoch(rs, f->epoch);
 	if (rs->refused) {
 		r->refused++;
+		relay_release(r, f->surface_id, f->frame, f->epoch);
 		return;
 	}
 	if (slot_size > rs->slot_cap) {
-		unsigned i;
-
 		/* moving the region would strand a frame the presenter may still be reading */
 		for (i = 0; i < VAIL2_SLOTS; i++)
 			if (rs->busy[i]) {
 				r->dropped++;
+				relay_release(r, f->surface_id, f->frame, f->epoch);
 				return;
 			}
 	}
@@ -364,23 +426,23 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 			rs->live = 0;
 			__atomic_store_n(&r->global->surfaces, r->nsurfaces, __ATOMIC_RELEASE);
 		}
-		rs->refused = 1;
+		if (!rs->refused) {
+			rs->refused = 1;
+			r->refused_surfaces++;
+		}
 		r->refused++;
-		r->refused_surfaces++;
+		relay_release(r, f->surface_id, f->frame, f->epoch);
 		return;
 	}
 	slot = -1;
-	{
-		unsigned i;
-
-		for (i = 0; i < VAIL2_SLOTS; i++)
-			if (!rs->busy[i]) {
-				slot = (int)i;
-				break;
-			}
-	}
+	for (i = 0; i < VAIL2_SLOTS; i++)
+		if (!rs->busy[i]) {
+			slot = (int)i;
+			break;
+		}
 	if (slot < 0) {
 		r->dropped++;           /* the presenter has not ACKed either slot */
+		relay_release(r, f->surface_id, f->frame, f->epoch);
 		return;
 	}
 
@@ -389,7 +451,7 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 	seq = __atomic_load_n(&vs->publish_seq, __ATOMIC_RELAXED);
 	__atomic_store_n(&vs->publish_seq, seq + 1, __ATOMIC_RELEASE);
 	vs->id = f->surface_id;
-	vs->window_id = 0;              /* viewer-link v2 does not carry one yet */
+	vs->window_id = m->window_id;
 	vs->epoch = f->epoch;
 	vs->width = m->width;
 	vs->height = m->height;
@@ -408,6 +470,7 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 
 	rs->busy[slot] = f->frame;
 	rs->busy_epoch[slot] = f->epoch;
+	rs->busy_ns[slot] = monotonic_ns();
 	if (!rs->live) {
 		rs->live = 1;
 		r->nsurfaces++;
@@ -460,6 +523,7 @@ static void relay_handle_control(struct relay *r, const struct vail2_control *m)
 		if (rs->busy[i] == m->frame && rs->busy_epoch[i] == m->epoch) {
 			rs->busy[i] = 0;
 			rs->busy_epoch[i] = 0;
+			rs->busy_ns[i] = 0;
 			r->acks++;
 			/* the slot is free before the daemon may reuse its own: ACK upstream now */
 			if (bgr_link2_client_ack(r->link, m->surface_id, m->frame, m->epoch) < 0)
@@ -541,28 +605,30 @@ static int control_listen(const char *unix_path, uint32_t port, char *err, size_
 	return fd;
 }
 
-static int control_accept(int listener, int timeout_seconds)
+/*
+ * Take a presenter connection, replacing a stale one. Called only when the listener is readable, so
+ * accept() does not block. A crashed presenter is replaced without restarting the relay.
+ */
+static void relay_control_adopt(struct relay *r)
 {
-	struct pollfd pfd = { .fd = listener, .events = POLLIN };
 	struct timeval timeout = { .tv_sec = 30, .tv_usec = 0 };
-	int ready, client;
+	int fd = accept(r->control_listener, NULL, NULL);
 
-	do {
-		ready = poll(&pfd, 1, timeout_seconds * 1000);
-	} while (ready < 0 && errno == EINTR && !quit);
-	if (ready != 1) {
-		fprintf(stderr, "vail-relay2: control accept timeout/error\n");
-		return -1;
+	if (fd < 0) {
+		if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+			fprintf(stderr, "vail-relay2: control accept: %s\n", strerror(errno));
+		return;
 	}
-	client = accept(listener, NULL, NULL);
-	if (client < 0) {
-		fprintf(stderr, "vail-relay2: control accept: %s\n", strerror(errno));
-		return -1;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+	if (r->control >= 0) {
+		close(r->control);
+		printf("VAIL2_RELAY_CONTROL replaced\n");
+	} else {
+		printf("VAIL2_RELAY_CONTROL connected\n");
 	}
-	setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-	printf("VAIL2_RELAY_CONTROL connected\n");
+	r->control = fd;
+	r->control_connects++;
 	fflush(stdout);
-	return client;
 }
 
 /* ---- the section file ---- */
@@ -578,6 +644,8 @@ static int section_create(const char *file, size_t bytes, struct relay *r, char 
 		return -1;
 	}
 	bytes &= ~(size_t)4095;
+	/* a survived section file is stale: a restart with the same --section NAME must succeed */
+	unlink(file);
 	fd = open(file, O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
 	if (fd < 0) {
 		relay_err(err, errlen, "open %s: %s", file, strerror(errno));
@@ -586,12 +654,14 @@ static int section_create(const char *file, size_t bytes, struct relay *r, char 
 	if (fallocate(fd, 0, 0, (off_t)bytes) < 0 && ftruncate(fd, (off_t)bytes) < 0) {
 		relay_err(err, errlen, "size %s: %s", file, strerror(errno));
 		close(fd);
+		unlink(file);
 		return -1;
 	}
 	base = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (base == MAP_FAILED) {
 		relay_err(err, errlen, "mmap %s: %s", file, strerror(errno));
 		close(fd);
+		unlink(file);
 		return -1;
 	}
 	/* only the header page needs clearing: a slot is written before latest_frame names it */
@@ -613,10 +683,11 @@ static int section_create(const char *file, size_t bytes, struct relay *r, char 
 static void relay_print_stats(const struct relay *r, const char *tag)
 {
 	printf("%s published=%llu acks=%llu ignored=%llu dropped=%llu refused=%llu "
-	       "refused_surfaces=%llu stopped=%llu surfaces=%u stop=%d\n", tag,
+	       "refused_surfaces=%llu released=%llu stalled=%llu stopped=%llu surfaces=%u stop=%d\n", tag,
 	       (unsigned long long)r->published, (unsigned long long)r->acks,
 	       (unsigned long long)r->ignored, (unsigned long long)r->dropped,
 	       (unsigned long long)r->refused, (unsigned long long)r->refused_surfaces,
+	       (unsigned long long)r->released, (unsigned long long)r->stalled,
 	       (unsigned long long)r->stopped_frames, r->nsurfaces, r->stopped);
 }
 
@@ -625,30 +696,53 @@ static void relay_mainloop(struct relay *r)
 	uint64_t last_report = monotonic_ns();
 
 	while (!quit) {
-		struct pollfd pfd = { .fd = r->control, .events = POLLIN };
-		int ready;
+		struct pollfd pf[2];
+		int control_idx = -1, listener_idx, n = 0, ready, adopted = 0;
 
+		relay_expire_stalls(r);
 		if (bgr_link2_client_poll(r->link, 2) < 0) {
 			r->link_gone = 1;
+			r->result = 1;          /* the daemon died: do not report a clean run */
 			break;
 		}
-		ready = poll(&pfd, 1, 0);
+		relay_expire_stalls(r);
+
+		if (r->control >= 0) {
+			control_idx = n;
+			pf[n].fd = r->control;
+			pf[n].events = POLLIN;
+			pf[n].revents = 0;
+			n++;
+		}
+		listener_idx = n;
+		pf[n].fd = r->control_listener;
+		pf[n].events = POLLIN;
+		pf[n].revents = 0;
+		n++;
+		ready = poll(pf, (nfds_t)n, 0);
 		if (ready < 0) {
 			if (errno == EINTR)
 				continue;
 			r->result = 1;
 			break;
 		}
-		if (ready > 0 && (pfd.revents & POLLIN)) {
+		if (ready > 0 && (pf[listener_idx].revents & POLLIN)) {
+			relay_control_adopt(r);         /* a new presenter replaces a stale one */
+			adopted = 1;
+		}
+		if (!adopted && control_idx >= 0 &&
+		    (pf[control_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
 			struct vail2_control message;
 
 			if (socket_read_all(r->control, &message, sizeof(message))) {
+				/* the presenter went away: keep relaying and wait for a replacement */
 				printf("VAIL2_RELAY_CONTROL closed\n");
-				break;
+				fflush(stdout);
+				close(r->control);
+				r->control = -1;
+			} else {
+				relay_handle_control(r, &message);
 			}
-			relay_handle_control(r, &message);
-		} else if (ready > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
-			break;
 		}
 		{
 			uint64_t now = monotonic_ns();
@@ -702,6 +796,7 @@ int main(int argc, char **argv)
 	char err[256];
 	size_t section_bytes = VAIL2_MAX_BYTES;
 	uint32_t port = 47839, connect_timeout = 60;
+	uint64_t stall_ms = 500;
 	int instance = 0, i, listener;
 	struct bgr_link2_client_cbs cbs;
 	struct relay relay;
@@ -737,17 +832,24 @@ int main(int argc, char **argv)
 			if (parse_u32(argv[++i], &value) < 0)
 				return 2;
 			connect_timeout = value;
+		} else if (!strcmp(argv[i], "--stall-ms") && i + 1 < argc) {
+			uint32_t value;
+
+			if (parse_u32(argv[++i], &value) < 0)
+				return 2;
+			stall_ms = value;
 		} else if (!strcmp(argv[i], "--vm") && i + 1 < argc) {
 			vm_id = argv[++i];
 		} else {
 			fprintf(stderr,
 				"usage: vail-relay2 --link SOCK --section NAME [--port N | --control PATH] "
 				"[--mount DIR] [--section-bytes N] [--object-root ROOT] [--vm VM-GUID] "
-				"[--instance N] [--connect-timeout SEC]\n");
+				"[--instance N] [--connect-timeout SEC] [--stall-ms MS]\n");
 			return 2;
 		}
 	}
-	if (!link_path || port < 1024 || instance < 0 || instance > 999 || connect_timeout < 1)
+	if (!link_path || port < 1024 || instance < 0 || instance > 999 || connect_timeout < 1 ||
+	    stall_ms < 10 || stall_ms > 60000)
 		return 2;
 	if (!section) {
 		int fd = open("/proc/sys/kernel/random/uuid", O_RDONLY);
@@ -791,8 +893,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	relay.control_listener = listener;
-	printf("VAIL2_RELAY_READY file=%s path=%s bytes=%zu slots=%u surfaces=%u\n",
-	       file, object, relay.bytes, VAIL2_SLOTS, VAIL2_MAX_SURFACES);
+	relay.stall_ns = stall_ms * 1000000ull;
+	printf("VAIL2_RELAY_READY file=%s path=%s bytes=%zu slots=%u surfaces=%u stall_ms=%llu\n",
+	       file, object, relay.bytes, VAIL2_SLOTS, VAIL2_MAX_SURFACES,
+	       (unsigned long long)stall_ms);
 	fflush(stdout);
 
 	memset(&action, 0, sizeof(action));
@@ -802,26 +906,22 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 
 	deadline = monotonic_ns() + (uint64_t)connect_timeout * 1000000000ull;
-	while (!relay.link && monotonic_ns() < deadline) {
+	while (!relay.link && !quit && monotonic_ns() < deadline) {
 		relay.link = bgr_link2_client_connect(link_path, run_owner(instance), err, sizeof(err));
 		if (!relay.link)
 			usleep(100000);
 	}
-	if (!relay.link) {
+	if (!relay.link && !quit) {
 		fprintf(stderr, "vail-relay2: %s\n", err);
 		relay.result = 1;
 		goto done;
 	}
-	memset(&cbs, 0, sizeof(cbs));
-	cbs.setup = relay_on_setup;
-	cbs.frame = relay_on_frame;
-	cbs.unmap = relay_on_unmap;
-	bgr_link2_client_set_cbs(relay.link, &cbs, &relay);
-
-	relay.control = control_accept(relay.control_listener, 30);
-	if (relay.control < 0) {
-		relay.result = 1;
-		goto done;
+	if (relay.link) {
+		memset(&cbs, 0, sizeof(cbs));
+		cbs.setup = relay_on_setup;
+		cbs.frame = relay_on_frame;
+		cbs.unmap = relay_on_unmap;
+		bgr_link2_client_set_cbs(relay.link, &cbs, &relay);
 	}
 
 	relay_mainloop(&relay);
@@ -831,15 +931,17 @@ done:
 		__atomic_store_n(&relay.global->stop, 1, __ATOMIC_RELEASE);
 	relay_print_stats(&relay, "VAIL2_RELAY_STATS");
 	printf("VAIL2_RELAY_DONE published=%llu acks=%llu ignored=%llu dropped=%llu refused=%llu "
-	       "refused_surfaces=%llu stopped=%llu surfaces=%u stop=%d result=%d "
-	       "control_seq=%llu setups=%llu unmaps=%llu ack_errors=%llu link_gone=%d\n",
+	       "refused_surfaces=%llu released=%llu stalled=%llu stopped=%llu surfaces=%u stop=%d "
+	       "result=%d control_seq=%llu setups=%llu unmaps=%llu control_connects=%llu "
+	       "ack_errors=%llu link_gone=%d\n",
 	       (unsigned long long)relay.published, (unsigned long long)relay.acks,
 	       (unsigned long long)relay.ignored, (unsigned long long)relay.dropped,
 	       (unsigned long long)relay.refused, (unsigned long long)relay.refused_surfaces,
+	       (unsigned long long)relay.released, (unsigned long long)relay.stalled,
 	       (unsigned long long)relay.stopped_frames, relay.nsurfaces, relay.stopped, relay.result,
 	       (unsigned long long)relay.control_seq, (unsigned long long)relay.setups,
-	       (unsigned long long)relay.unmaps, (unsigned long long)relay.ack_errors,
-	       relay.link_gone);
+	       (unsigned long long)relay.unmaps, (unsigned long long)relay.control_connects,
+	       (unsigned long long)relay.ack_errors, relay.link_gone);
 	fflush(stdout);
 	if (relay.control >= 0)
 		close(relay.control);
@@ -851,7 +953,10 @@ done:
 		unlink(control_path);
 	if (relay.base)
 		munmap(relay.base, relay.bytes);
-	if (relay.section_fd >= 0)
+	if (relay.section_fd >= 0) {
 		close(relay.section_fd);
+		/* the section belongs to this run; a restart with the same --section NAME starts clean */
+		unlink(file);
+	}
 	return relay.result;
 }
