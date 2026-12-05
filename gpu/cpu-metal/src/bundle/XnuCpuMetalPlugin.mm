@@ -264,6 +264,11 @@ static inline bool xcmPerfOn() {
 #endif
     return on;
 }
+/* Opt-in per-command-buffer flush trace: one line per dirty IOSurface flushed at completion. */
+static inline bool xcmFlushTraceOn() {
+    static bool on = getenv("XNU_CPU_METAL_FLUSH_TRACE") != nullptr;
+    return on;
+}
 static inline uint64_t xcmPerfStart() { return xcmPerfOn() ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) : 0; }
 static inline uint64_t xcmPerfElapsed(uint64_t start) {
     return start ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start : 0;
@@ -490,6 +495,8 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 - (instancetype)initWithHandle:(Xm2vTexture *)h device:(id)dev descriptor:(MTLTextureDescriptor *)desc;
 - (void)syncFromIOSurfaceIfNeeded;
 - (void)syncToIOSurface;
+- (uint32_t)iosurfaceID;
+- (size_t)iosurfaceAllocSize;
 /* ADR 0008 stage 3, Cut 1: after a sync, name this texture's IOSurface to the daemon (xnu_m2v.h). The seed is the
  * one the kext's PRESENT will carry (the pre-write lock seed for a sync-to), not the seed this process's own write
  * leaves behind. */
@@ -769,6 +776,12 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             if (ok && !fused) [self registerDisplayImage:_iosurfaceSeed];
         }
     }
+}
+- (uint32_t)iosurfaceID {
+    return _iosurface ? IOSurfaceGetID(_iosurface) : 0;
+}
+- (size_t)iosurfaceAllocSize {
+    return _iosurface ? IOSurfaceGetAllocSize(_iosurface) : 0;
 }
 /*
  * ADR 0008 stage 3, Cut 1. The plugin cannot hand a Linux daemon an IOSurface or a dzn OPAQUE_FD: the IOSurface is in
@@ -2441,7 +2454,12 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     @synchronized(self) {
         if (_iosurfaceFlushed) return;
         _iosurfaceFlushed = YES;
-        for (XcmTexture *tex in _dirtyIOSurfaceTextures) [tex syncToIOSurface];
+        for (XcmTexture *tex in _dirtyIOSurfaceTextures) {
+            if (xcmFlushTraceOn())
+                fprintf(stderr, "XCM FLUSH cb=%p sid=0x%x bytes=%zu\n", (__bridge void *)self,
+                        [tex iosurfaceID], [tex iosurfaceAllocSize]);
+            [tex syncToIOSurface];
+        }
         [_dirtyIOSurfaceTextures removeAllObjects];
     }
     xcmPerfRecord(XCM_PERF_FLUSH_IOSURFACES, xcmPerfElapsed(perf));
