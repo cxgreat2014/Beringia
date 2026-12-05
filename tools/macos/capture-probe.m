@@ -40,6 +40,7 @@ typedef struct {
     uint64_t last_seed;
     long seed_changes;
     long last_dirty;
+    long sampled;
     CFAbsoluteTime last_report;
     long last_report_frames;
     double best_fps;
@@ -137,6 +138,17 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
                 uint64_t h0 = fnv1a(base, span);
                 uint64_t h1 = fnv1a(base + (size_t)(height / 2) * bpr, span);
                 row_hash = h0 ^ (h1 * 31);
+                /* The first complete frame's pixels, so the log alone shows the captured content (BGRA). */
+                if (status == SCFrameStatusComplete && !s->sampled && width >= 16) {
+                    const uint8_t *a = base;
+                    const uint8_t *b = base + 40;
+                    const uint8_t *m = base + (size_t)(height / 2) * bpr + (size_t)(width / 2) * 4;
+                    printf("capture-probe: sample (0,0)=%02x%02x%02x%02x (10,0)=%02x%02x%02x%02x "
+                           "mid=%02x%02x%02x%02x mid+1=%02x%02x%02x%02x\n",
+                           a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3],
+                           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7]);
+                    s->sampled = 1;
+                }
             }
             IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
             locked = 0;

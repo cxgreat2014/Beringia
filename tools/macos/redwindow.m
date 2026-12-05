@@ -10,11 +10,14 @@
  * The level defaults to NSScreenSaverWindowLevel (the bring-up behaviour). ScreenCaptureKit window selection drops
  * every window whose windowLayer != 0 (sck-window.m), so probes that must be selectable pass --level 0.
  *
- *   redwindow [--seconds N] [--delay N] [--level N] [--resize N] [--hide N] [--show N] [--close N]
+ *   redwindow [--seconds N] [--delay N] [--level N] [--resize N] [--hide N] [--show N] [--close N] [--animate FPS]
  *
  * The optional events are seconds after the window is shown: --resize sets it to 800x500, --hide orders it out (the
  * minimize equivalent for a borderless window), --show orders it back, --close closes it. They let a capture probe
  * observe a geometry change, the window leaving and returning, and the window going away, without a second process.
+ * --animate re-draws the window at FPS with alternating colours: ScreenCaptureKit delivers a complete frame only
+ * when the window's content changes, so a capture-rate test needs an animating window (a static one gives one
+ * complete frame and then idle frames).
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -29,15 +32,18 @@ static void brg_after(int at, dispatch_block_t block)
 }
 
 @interface BRGView : NSView
+@property(nonatomic) BOOL pulse;
 @end
 
 @implementation BRGView
 - (void)drawRect:(NSRect)dirty
 {
 	(void)dirty;
-	[[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] setFill];
+	CGFloat red = self.pulse ? 1.0 : 0.78;
+	CGFloat green = self.pulse ? 0.90 : 1.0;
+	[[NSColor colorWithSRGBRed:red green:0 blue:0 alpha:1] setFill];
 	NSRectFill(self.bounds);
-	[[NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:1] setFill];
+	[[NSColor colorWithSRGBRed:0 green:green blue:0 alpha:1] setFill];
 	NSRectFill(NSInsetRect(self.bounds, 80, 80));
 }
 @end
@@ -45,7 +51,7 @@ static void brg_after(int at, dispatch_block_t block)
 int main(int argc, char **argv)
 {
 	int seconds = 120, delay = 0;
-	int at_resize = -1, at_hide = -1, at_show = -1, at_close = -1;
+	int at_resize = -1, at_hide = -1, at_show = -1, at_close = -1, animate_fps = 0;
 	NSInteger level = NSScreenSaverWindowLevel;
 	for (int i = 1; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--seconds"))
@@ -62,7 +68,11 @@ int main(int argc, char **argv)
 			at_show = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--close"))
 			at_close = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--animate"))
+			animate_fps = atoi(argv[i + 1]);
 	}
+	if (animate_fps > 240)
+		animate_fps = 240;
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sleep((unsigned)delay);
 	@autoreleasepool {
@@ -77,11 +87,24 @@ int main(int argc, char **argv)
 		    backing:NSBackingStoreBuffered defer:NO];
 		w.level = (NSWindowLevel)level;
 		w.opaque = YES;
-		w.contentView = [[BRGView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+		BRGView *view = [[BRGView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+		w.contentView = view;
 		[w orderFrontRegardless];
 		[w display];
 		printf("redwindow: window %ld ordered front at %.0f,%.0f (visible %d, onActiveSpace %d)\n",
 		    (long)w.windowNumber, r.origin.x, r.origin.y, w.visible, w.onActiveSpace);
+		if (animate_fps > 0) {
+			__block int tick = 0;
+			NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / (double)animate_fps
+			    repeats:YES block:^(NSTimer *t) {
+				    (void)t;
+				    tick++;
+				    view.pulse = (tick & 1) != 0;
+				    [view setNeedsDisplay:YES];
+			    }];
+			(void)timer;
+			printf("redwindow: animating at %d fps\n", animate_fps);
+		}
 		if (at_resize >= 0)
 			brg_after(at_resize, ^{
 				NSRect f = w.frame;
