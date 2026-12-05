@@ -149,6 +149,21 @@ reentrancy with WindowServer transactions and plugin lifecycle, so this is not V
 The P1 TCC/SCK result is the first go/no-go. If it fails, evaluate C2 and C3 before
 building the transport or window manager.
 
+### C3 status (2026-12-05)
+
+`tests/gpu/route-c-e2e.py` now builds and runs the five guest-free stage suites
+(`capture-ring`, `capture-surface`, `viewer-link2`, `vail-relay2`, `vail2-present`);
+all five pass locally and the runner exits 0 only when they do. That is a protocol
+and binary check, not a real gate.
+
+**P1, P2, P3 and the 30-minute soak remain PENDING.** They need `runq`, a visible
+viewer and the user's authorization, and this branch has not booted macOS. The exact
+commands and required observations (TCC preflight, `CAPTURE surfaces=1/2`,
+`dropped=0`, >=55 frames/s per window, T5/T6 unchanged, 30 min soak) are recorded in
+`docs/research/2026-12-05-route-c-update.md` and printed by
+`python -I tests/gpu/route-c-e2e.py --real`. No gate may be marked PASS from the
+local loopback run. P1 stays the first go/no-go.
+
 ## Budget notes
 
 - Full-screen 1920x1080: 8.29 MB per frame; 144 fps is 1.194 GB/s per copy.
