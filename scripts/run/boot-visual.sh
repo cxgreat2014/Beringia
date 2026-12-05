@@ -18,6 +18,10 @@ seconds=${2:-330}
 ts=$(date +%Y%m%d-%H%M%S)
 out=$BERINGIA_WIN_DIR/boot-visual/$ts
 mkdir -p "$out" || exit 1
+mkdir -p "$out/viewer" || exit 1
+export BERINGIA_VIEWER_DUMP="$out/viewer"
+# 4 frames a second pin the display-surface handoff; override with BERINGIA_VIEWER_DUMP_MS.
+export BERINGIA_VIEWER_DUMP_MS="${BERINGIA_VIEWER_DUMP_MS:-250}"
 win_out=$(wslpath -w "$out")
 cp "$root/tools/debug/boot-visual.ps1" "$out/boot-visual.ps1"
 win_ps1=$(wslpath -w "$out/boot-visual.ps1")
