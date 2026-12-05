@@ -97,6 +97,17 @@ building or running P2/P3.
 
 ### P1 — capture-probe (first go/no-go)
 
+Build and check the artifacts first:
+
+```
+export BERINGIA_GATE=p1
+scripts/build/artifacts.sh --gate p1
+python3 -I tools/build/check_artifacts.py --gate p1
+```
+
+The pipe+present2 variant uses `BERINGIA_GATE=p1-gpu` and the same commands with
+`--gate p1-gpu`.
+
 Build the probe and the window owner:
 
 ```
@@ -169,6 +180,14 @@ Required observations:
 
 ### P2 — agent + `beringia-gpud` (one window)
 
+Build and check the artifacts first:
+
+```
+export BERINGIA_GATE=p2
+scripts/build/artifacts.sh --gate p2
+python3 -I tools/build/check_artifacts.py --gate p2
+```
+
 Build check (executable locally, already PASS):
 
 ```
@@ -211,6 +230,14 @@ run in `docs/research/2026-12-05-route-c-v1-acceptance.md` section 4 is recorded
 prompts, approval yields `preflight=1` and a stream, and a relaunch finds the saved grant.
 
 ### P3 — relay + presenter + full-screen regression (two windows)
+
+Build and check the artifacts first:
+
+```
+export BERINGIA_GATE=p3
+scripts/build/artifacts.sh --gate p3
+python3 -I tools/build/check_artifacts.py --gate p3
+```
 
 Build the Windows-side binaries through WSL:
 

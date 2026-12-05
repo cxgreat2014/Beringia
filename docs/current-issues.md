@@ -729,3 +729,18 @@ registration 一次），只保留 guest 那次。做法是让 PRESENT 携带 sc
 - **依据**：`docs/research/2026-12-05-route-c-v1-acceptance.md`（验收表、P1/P2/P3/soak 命令与观测）、
   `tests/gpu/route-c-e2e.py`、`tests/gpu/route-c-docs-check.py`；安装与回退另见
   `tools/winview/README.md` 和 `tools/disk/README.md` 的 Route C V1 一节。
+
+### 2026-12-05：旧构建产物事故与 manifest 门禁
+
+- **事故**：P1 GPU 连续两次 boot 卡在启动画面，WindowServer 在 `MetalTiledBacking::PrepareForUse` abort；
+  每 run 复制的是 **2026-12-01** 的 `XnuCpuMetal.bundle`，而 12-04 已修好该选择器。同一天 `run-p1.sh`
+  又从 `$BERINGIA_WORK/build/gpu/remote/beringia-gpud`（12-02）取 gpud，当前产物在
+  `$BERINGIA_WORK/gpu/remote`（12-05）。按路径取文件、无来源记录、无新鲜度检查是根因。
+- **门禁**：产物统一由 `scripts/build/artifacts.sh` 构建，每个产物目录写 `manifest.json`（schema 1：
+  commit/dirty、源码与输出的 sha256、依赖 manifest 哈希）。`tools/build/check_artifacts.py --gate NAME`
+  在本地 e2e、`BERINGIA_GATE` 真机 preflight 前拒绝陈旧产物；`scripts/run/experiment.sh` 把 preflight 的
+  来源行写进 `meta.txt`。规范见 `docs/development/layout.md` 与 `docs/development/testing.md`，设计与执行
+  记录见 `docs/research/2026-12-05-build-artifact-hygiene.md`。
+- **现状**：上述 P1 GPU run 的 capture 结果功能上通过（phase A/B preflight=1、红窗内容、
+  resize/hide/show/close），但它用了旧 gpud，不能当作 HEAD 的 gate 证据；已修 `run-p1.sh` 的 gpud
+  路径并用新 gpud 重跑。

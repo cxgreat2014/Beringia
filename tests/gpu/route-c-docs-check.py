@@ -53,7 +53,15 @@ DOCS = (
     "tools/winview/README.md",
     "tools/disk/README.md",
     "docs/current-issues.md",
+    "docs/development/layout.md",
+    "docs/development/testing.md",
 )
+
+GATE_MARKERS = {
+    "P1": ("BERINGIA_GATE=p1", "BERINGIA_GATE=p1-gpu"),
+    "P2": ("BERINGIA_GATE=p2",),
+    "P3": ("BERINGIA_GATE=p3",),
+}
 
 GATES = ("P1", "P2", "P3", "Soak")
 TASK_IDS = ("A1", "A2", "A3", "A4", "B1", "B2", "B3", "C0", "C1", "C2", "C3", "C4")
@@ -214,6 +222,18 @@ def check_documents(checker):
         else:
             checker.fail("doc %s is missing" % path)
     return texts
+
+
+def check_gate_markers(checker, texts):
+    """The acceptance runbooks must name the gate whose preflight guards them."""
+    rel = DOCS[0]
+    text = texts.get(rel, "")
+    for gate, markers in GATE_MARKERS.items():
+        for marker in markers:
+            if marker in text:
+                checker.pass_("%s runbook names %s" % (gate, marker))
+            else:
+                checker.fail("%s runbook does not name %s (%s)" % (gate, marker, rel))
 
 
 def check_paths(checker, texts):
@@ -435,6 +455,7 @@ def main(argv=None):
     texts = check_documents(checker)
     check_paths(checker, texts)
     check_gates(checker, texts)
+    check_gate_markers(checker, texts)
 
     if args.skip_probes:
         print("SKIP probes (--skip-probes)", flush=True)

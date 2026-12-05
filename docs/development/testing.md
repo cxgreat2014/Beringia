@@ -1,0 +1,55 @@
+# Testing and real-run gates
+
+## Test layers
+
+| level | command | what it proves |
+|---|---|---|
+| L0 local | `python3 -I tests/gpu/route-c-e2e.py --out DIR` from Windows | the stage suites and their protocols; no guest and no boot |
+| L1 guest smoke | `scripts/run/experiment.sh` with a gate | the loader and boot path reach the desktop |
+| L2 P2/P3 | the acceptance runbooks | capture over viewer-link v2 and the Windows presenter |
+| L3 soak | the acceptance soak procedure | the same paths hold for a long run without restarts |
+
+The local runner refuses `--out` inside the repository. The presenter stage
+needs Windows; a WSL-only run reports that stage as FAIL by design.
+
+## Gates
+
+| gate | artifacts (`--gate`) | boot variant | golden |
+|---|---|---|---|
+| `p1` | `macos`, `gpud` | the default bring-up | recorded in the run |
+| `p1-gpu` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.cryptex.img` |
+| `p2` | `macos`, `gpud`, `winview` | the acceptance P2 variant | recorded in the run |
+| `p3` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance P3 variant | recorded in the run |
+| `soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |
+
+Gate artifacts are checked before the disk copy. A gate may only claim a result
+from a run whose `meta.txt` carries the preflight provenance.
+
+## Before a gate
+
+```bash
+export BERINGIA_GATE=p1-gpu
+scripts/build/artifacts.sh --gate p1-gpu
+python3 -I tools/build/check_artifacts.py --gate p1-gpu
+# then the runbook's experiment.sh command
+```
+
+`scripts/run/experiment.sh` runs `tests/gates/preflight.py` when
+`BERINGIA_GATE` is set. The preflight checks the gate's artifacts, the required
+boot tokens and the golden image; it refuses an unknown gate before any module
+loads or disk is copied. On success it writes `preflight.json` and
+`preflight.env`, and `meta.txt` carries the commit, dirty flag, every artifact
+manifest hash, the golden sha256 and the boot args.
+
+`--skip-build` on the local runner performs the same artifact checks for the
+`gpud` binary and its own winview directory; it no longer consumes them
+unchecked. The summary records the commit, dirty flag and the sha256 of the
+binaries the stages used.
+
+## When an artifact is stale
+
+Run the checker first: `python3 -I tools/build/check_artifacts.py --gate NAME`.
+Every `STALE` line names the artifact whose source, dependency, commit or output
+changed. Rebuild through `scripts/build/artifacts.sh` — never rerun a gate on an
+artifact the checker rejected, and never rebuild a dependent without its
+dependency.
