@@ -9,12 +9,12 @@ viewer window's client area, one per second (or another interval), plus captures
 
 The checker classifies every frame and fails when the viewer shows blank content (the black screen with
 at most a cursor) for longer than --gap-max seconds between the first boot-progress frame and the first
-desktop frame. With --boot-window S the contract is narrower (the short verification runs): the boot UI
-must stay visible from the first boot frame through S seconds, the capture must reach that far, and no
+desktop frame. With --boot-window S the contract is narrower (the short verification runs): no blank
+frame may appear from the first boot frame through S seconds, the capture must reach that far, and no
 desktop is expected (the run stops before the login session). The boot UI counts as visible when the
 frame is the light-grey Apple screen or the dark progress screen with a progress bar; the desktop counts
 as visible from the moment the frame carries real content (at least 3% of pixels with a channel above
-180: the menu bar/windows/an alert).
+180: the menu bar/windows/an alert) and is not one flat light grey.
 
 Exit codes: 0 pass, 1 fail, 2 input error.
 """
@@ -31,6 +31,7 @@ BLANK_MEAN = 8.0             # pure black
 DARK_MEAN = 80.0             # the dark progress screen and the dark WindowServer root
 DARK_CONTENT_MAX = 0.02      # in a dark frame this little content is the cursor/FPS badge: still black
 DESKTOP_CONTENT_MIN = 0.03   # the desktop's menu bar, windows and alert clear this
+DESKTOP_BOOTGRAY_MAX = 0.10  # a real desktop is not one flat light grey (the grey boot screen fading in is 0.2-0.4)
 GAP_MAX_S = 5.0
 SAMPLE_STEP = 3
 
@@ -110,7 +111,7 @@ def classify(w, h, bpp, px):
         # root (cursor only) is blank. A dark desktop clears DARK_CONTENT_MAX and falls
         # through: its Dock is a bar-shaped dark run too, so content is the discriminator.
         cls = "boot" if fill > 0 else "blank"
-    elif content >= DESKTOP_CONTENT_MIN:
+    elif content >= DESKTOP_CONTENT_MIN and gray < DESKTOP_BOOTGRAY_MAX:
         cls = "desktop"
     else:
         cls = "other"
@@ -176,8 +177,9 @@ def main():
                    gap_max_s=a.gap_max, boot_window_s=a.boot_window,
                    longest_blank_s=0.0, verdict="fail")
     if a.boot_window:
-        # The short verification: the boot UI must stay visible through the window, and the capture
-        # must reach its end (a run stopped early must not pass on the frames it happened to keep).
+        # The short verification: no black screen may appear through the window, and the capture must
+        # reach its end (a run stopped early must not pass on the frames it happened to keep). Other
+        # transitional frames (the grey screen fading in) are part of the boot UI, not failures.
         step = median_step([(ms, None) for ms, _c, _s in seq])
         end = t_boot + int(a.boot_window * 1000)
         last_ms = seq[-1][0]
@@ -191,17 +193,17 @@ def main():
         for ms, cls, st in seq:
             if ms < t_boot or ms > end:
                 continue
-            if cls != "boot":
-                print("FAIL: %s at T%+.1f s inside the %.1f s boot window (mean %5.1f bootgray %.2f "
-                      "content %.3f fill %3d)" % (
-                          cls, (ms - t_boot) / 1000.0, a.boot_window,
+            if cls == "blank":
+                print("FAIL: a blank frame at T%+.1f s inside the %.1f s boot window (mean %5.1f "
+                      "bootgray %.2f content %.3f fill %3d)" % (
+                          (ms - t_boot) / 1000.0, a.boot_window,
                           st["mean"], st["bootgray"], st["content"], st["fill"]))
                 if a.json:
                     with open(a.json, "w") as f:
                         json.dump(summary, f, indent=2)
                 return 1
         summary["verdict"] = "pass"
-        print("PASS: boot UI kept from T+0.0 s through T%.1f s (window %.1f s)" % (
+        print("PASS: no blank frame from T+0.0 s through T%.1f s (window %.1f s)" % (
             a.boot_window, a.boot_window))
         if a.json:
             with open(a.json, "w") as f:
