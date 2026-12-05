@@ -18,8 +18,8 @@ xdg-shell-client.h: $(XDG_SHELL)
 xdg-shell.c: $(XDG_SHELL)
 	$(SCANNER) private-code $< $@
 
-beringia-viewer: viewer.c xdg-shell.c xdg-shell-client.h ../../gpu/remote/viewer_link.c ../../gpu/remote/viewer_link.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags wayland-client) -o $@ viewer.c xdg-shell.c \
+beringia-viewer: viewer.c viewer-dump.c viewer-dump.h xdg-shell.c xdg-shell-client.h ../../gpu/remote/viewer_link.c ../../gpu/remote/viewer_link.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags wayland-client) -o $@ viewer.c viewer-dump.c xdg-shell.c \
 		../../gpu/remote/viewer_link.c $(LDFLAGS) $(shell $(PKG_CONFIG) --libs wayland-client)
 
 fbgen: fbgen.c

@@ -45,6 +45,7 @@
 #include <wayland-client.h>
 #include "xdg-shell-client.h"
 #include "viewer_link.h"
+#include "viewer-dump.h"
 #if defined(__x86_64__)
 #include <cpuid.h>
 #endif
@@ -749,6 +750,58 @@ static void buffer_release(void *data, struct wl_buffer *buffer)
 
 static const struct wl_buffer_listener buffer_listener = { .release = buffer_release };
 
+/* ---- the frame dump: each committed buffer as a BMP for the boot UI oracle ---- */
+
+static struct {
+	const char *dir;
+	unsigned int interval_ms;
+	unsigned long long last_ms;
+} vdump;
+
+static unsigned long long dump_now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return (unsigned long long)ts.tv_sec * 1000 + (unsigned long long)ts.tv_nsec / 1000000;
+}
+
+static void dump_init(void)
+{
+	const char *ms;
+
+	vdump.dir = getenv("BERINGIA_VIEWER_DUMP");
+	if (!vdump.dir || !*vdump.dir) {
+		vdump.dir = NULL;
+		return;
+	}
+	vdump.interval_ms = 1000;
+	ms = getenv("BERINGIA_VIEWER_DUMP_MS");
+	if (ms && atoi(ms) > 0)
+		vdump.interval_ms = (unsigned int)atoi(ms);
+	if (mkdir(vdump.dir, 0777) && errno != EEXIST) {
+		fprintf(stderr, "beringia-viewer: dump dir %s: %s\n", vdump.dir, strerror(errno));
+		vdump.dir = NULL;
+		return;
+	}
+	fprintf(stderr, "beringia-viewer: dumping frames to %s every %u ms\n",
+		vdump.dir, vdump.interval_ms);
+}
+
+static void dump_present(const uint8_t *px)
+{
+	unsigned long long now_ms = dump_now_ms();
+	char path[4096];
+
+	if (!vdump.dir)
+		return;
+	if (vdump.last_ms && now_ms - vdump.last_ms < vdump.interval_ms)
+		return;
+	vdump.last_ms = now_ms;
+	if (viewer_dump_frame(vdump.dir, src.w, src.h, px, now_ms, path, sizeof path))
+		fprintf(stderr, "beringia-viewer: frame dump failed: %s\n", path);
+}
+
 /* Commits the changes in a free buffer, damaging the changed tiles only; or waits for a buffer to be released. */
 static void present(void)
 {
@@ -785,6 +838,7 @@ static void present(void)
 	cb = wl_surface_frame(win.surface);
 	wl_callback_add_listener(cb, &frame_listener, NULL);
 	wl_surface_commit(win.surface);
+	dump_present(fr.pixels[b]);
 	win.busy[b] = true;
 	win.last = b;
 	win.waiting = true;
@@ -1410,6 +1464,7 @@ int main(int argc, char **argv)
 	sa.sa_handler = on_signal;
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
+	dump_init();
 	open_source();
 	alloc_tiles();
 	setvbuf(stdout, NULL, _IOLBF, 0);
