@@ -20,6 +20,9 @@ Phases (--phase, default all):
   restart  a clean exit unlinks the section, and a second run with the same --section NAME starts.
   stall    a silent presenter: the relay releases the oldest unACKed slot after --stall-ms (default
            500 ms, mirroring A3's STALLED), ACKs it upstream and publishes fresh frames again.
+  input    a 64-byte VAIL2_CTRL_INPUT record (a 32-byte control header plus a 32-byte
+           input_event_wire) is written to --input-device as exactly its 32-byte event; invalid
+           events and an unwritable device are counted without dropping the control loop.
 
 The relay's vsock control channel cannot be exercised in the WSL user distro (there is no vsock
 loopback here), so the relay accepts --control PATH: the same 32-byte records over AF_UNIX/SOCK_STREAM.
@@ -72,7 +75,16 @@ VAIL2_SURFACE_BYTES = 128
 VAIL2_DATA_OFF = 0x1000
 VAIL2_CONTROL_ACK = 2
 VAIL2_CONTROL_STOP = 3
+VAIL2_CTRL_INPUT = 4
 VAIL2_CONTROL_FMT = "<4I2Q"
+
+# struct input_event_wire: type, code, x, y, buttons, down, timestamp (the inject.py layout).
+INPUT_FMT = "<IIiiIIQ"
+assert struct.calcsize(INPUT_FMT) == 32
+INPUT_TYPE_KEY = 1
+INPUT_TYPE_POINTER = 2
+INPUT_TYPE_SCROLL = 3
+INPUT_KEEP = 0xFFFFFFFF
 
 # struct vail2_global: magic, version, surfaces, stop, control_seq, publishes, bytes + 3 reserved u64
 VAIL2_GLOBAL_FMT = "<4I3Q3Q"
@@ -371,6 +383,13 @@ class Control:
         if len(data) != 32:
             raise Failure("control record is not 32 bytes")
         self.sock.sendall(data)
+
+    def send_input(self, surface_id, event):
+        """One 64-byte VAIL2_CTRL_INPUT record: a 32-byte header plus a 32-byte event."""
+        if len(event) != 32:
+            raise Failure("input event is not 32 bytes")
+        header = struct.pack(VAIL2_CONTROL_FMT, VAIL2_CTRL_INPUT, surface_id, 0, 0, 0, 0)
+        self.sock.sendall(header + event)
 
     def close(self):
         self.sock.close()
@@ -882,11 +901,114 @@ def phase_stall(binary, work, log):
         run.cleanup()
 
 
+def phase_input(binary, work, log):
+    """C2: 64-byte VAIL2_CTRL_INPUT records reach --input-device as their 32-byte events.
+
+    Run 1 writes valid pointer/key/scroll events to a temp file, drops two invalid events
+    without writing them, and proves the control loop still forwards a later ACK. Run 2 points
+    --input-device at an unwritable path: the write failure is counted and the loop stays alive.
+    """
+    device = work / "beringia-input0"
+    device.write_bytes(b"")
+    run = RelayRun(binary, work, "vail2-input", "link-input.sock", log,
+                   ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000",
+                    "--input-device", str(device)])
+    run.start()
+    try:
+        fields = run.wait_ready()
+        if fields.get("input") != str(device):
+            raise Failure(f"relay did not report --input-device {device}: {fields}")
+        run.accept()
+        run.connect_control()
+        pool = FakePool(0x5000)
+        pool.set_map_size(0x5000)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A, ORIGIN_A)
+        run.link.send_setup(pool)
+        vail = Vail(str(run.section_path), SECTION_BYTES)
+        slot1 = pool.publish(SURF_A, 1)
+        run.link.send(frame_message(SURF_A, slot1, 1, EPOCH_A))
+        wait_until("input phase A1", lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 1)
+
+        pointer = struct.pack(INPUT_FMT, INPUT_TYPE_POINTER, 0, 320, 51, 1, 0, 0)
+        key = struct.pack(INPUT_FMT, INPUT_TYPE_KEY, 0x04, 0, 0, 0, 1, 0)
+        scroll = struct.pack(INPUT_FMT, INPUT_TYPE_SCROLL, 0, 0, 120, 0, 0, 0)
+        expected = b""
+        for event in (pointer, key, scroll):
+            run.control.send_input(SURF_A, event)
+            expected += event
+            wait_until(f"input device received {len(expected)} bytes",
+                       lambda: device.read_bytes() == expected)
+        log.write(f"input: {len(expected)} bytes written to {device}")
+
+        # Invalid embedded events are consumed but never written.
+        for bad in (struct.pack(INPUT_FMT, 9, 0, 0, 0, 0, 0, 0),
+                    struct.pack(INPUT_FMT, INPUT_TYPE_POINTER, 0, 40000, 0, 1, 0, 0)):
+            run.control.send_input(SURF_A, bad)
+        time.sleep(0.1)
+        if device.read_bytes() != expected:
+            raise Failure("an invalid input event reached --input-device")
+
+        # The control loop survived: the next ACK is still forwarded to the link server.
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 1, EPOCH_A))
+        forwarded = run.link.recv_ack(5)
+        if forwarded != (SURF_A, 1, EPOCH_A):
+            raise Failure(f"forwarded ACK after inputs {forwarded} != ({SURF_A}, 1, {EPOCH_A})")
+        if not pool.ack(SURF_A, 1, EPOCH_A):
+            raise Failure("fake pool did not hold A1")
+
+        run.close_control()
+        run.terminate()
+        stats = run.finish(0)
+        check_stats(stats, {"inputs": "3", "input_invalid": "2", "input_errors": "0"})
+        log.write("phase input: valid/invalid events PASS")
+    finally:
+        run.cleanup()
+
+    # An input device that cannot be opened is a counted error, not a dead control loop.
+    missing = work / "missing" / "beringia-input"
+    run = RelayRun(binary, work, "vail2-input-error", "link-input-error.sock", log,
+                   ["--section-bytes", str(SECTION_BYTES), "--stall-ms", "5000",
+                    "--input-device", str(missing)])
+    run.start()
+    try:
+        run.wait_ready()
+        run.accept()
+        run.connect_control()
+        pool = FakePool(0x5000)
+        pool.set_map_size(0x5000)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A, ORIGIN_A)
+        run.link.send_setup(pool)
+        vail = Vail(str(run.section_path), SECTION_BYTES)
+        slot1 = pool.publish(SURF_A, 1)
+        run.link.send(frame_message(SURF_A, slot1, 1, EPOCH_A))
+        wait_until("input error phase A1",
+                   lambda: (vail.surface(SURF_A) or {}).get("latest_frame") == 1)
+
+        run.control.send_input(SURF_A, struct.pack(INPUT_FMT, INPUT_TYPE_KEY, 0x04, 0, 0, 0, 1, 0))
+        time.sleep(0.1)
+        run.control.send(control_message(VAIL2_CONTROL_ACK, SURF_A, 1, EPOCH_A))
+        forwarded = run.link.recv_ack(5)
+        if forwarded != (SURF_A, 1, EPOCH_A):
+            raise Failure(f"forwarded ACK after a write failure {forwarded}")
+        if not pool.ack(SURF_A, 1, EPOCH_A):
+            raise Failure("fake pool did not hold A1")
+
+        run.close_control()
+        run.terminate()
+        stats = run.finish(0)
+        check_stats(stats, {"inputs": "0", "input_invalid": "0", "input_errors": "1"})
+        log.write("phase input: unwritable device is counted and the loop survives")
+    finally:
+        run.cleanup()
+    log.write("phase input: PASS")
+
+
 PHASES = {
     "main": phase_main,
     "death": phase_death,
     "restart": phase_restart,
     "stall": phase_stall,
+    "input": phase_input,
 }
 
 

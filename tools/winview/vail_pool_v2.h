@@ -19,7 +19,9 @@
  *
  * Reader (the Windows presenter): loads publish_seq with acquire, reads latest_frame/latest_slot,
  * copies/presents that slot, loads publish_seq again; a changed word means a publish was in flight and
- * the read is retried. It then sends a 32-byte struct vail2_control ACK. The control channel is
+ * the read is retried. It then sends a 32-byte struct vail2_control ACK. Input events travel the same
+ * channel as 64-byte struct vail2_input records (a control header plus a 32-byte input_event_wire);
+ * the relay writes their event to --input-device. The control channel is
  * AF_VSOCK in production; the relay also accepts an AF_UNIX test endpoint with the same records.
  *
  * The bytes are native-endian: both ends are x86_64 on the same machine.
@@ -48,14 +50,21 @@
 #define VAIL2_CONTROL_TRIGGER   1u              /* reserved: "show now" for a timer-driven presenter */
 #define VAIL2_CONTROL_ACK       2u              /* the presenter took {surface_id, frame, epoch} */
 #define VAIL2_CONTROL_STOP      3u              /* stop writing the section */
+#define VAIL2_CTRL_INPUT        4u              /* a 64 B input record: vail2_control + input_event_wire */
+
+/* input_event_wire::type, the values of struct beringia_input_event in xnu/include/beringia/abi.h. */
+#define VAIL2_INPUT_KEY         1u              /* code = HID usage, down = 1 press, 0 release */
+#define VAIL2_INPUT_POINTER     2u              /* x, y = guest screen points; buttons = mask or KEEP */
+#define VAIL2_INPUT_SCROLL      3u              /* x, y = wheel deltas, 120 units per notch */
+#define VAIL2_INPUT_KEEP        0xffffffffu     /* pointer: keep the current buttons / axis */
 
 /* IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory: the same bytes as XRGB8888. */
 #define VAIL2_FMT_BGRA          0x42475241u
 
 /*
  * The section's first 64 bytes. surfaces is the number of live surface records, stop is set when a
- * STOP control arrived (the section is frozen), control_seq counts the control records processed, and
- * publishes counts the frames copied into a slot.
+ * STOP control arrived (the section is frozen), control_seq counts the control records (ACK, STOP
+ * and INPUT) processed, and publishes counts the frames copied into a slot.
  */
 struct vail2_global {
 	uint32_t magic;                 /* VAIL2_MAGIC */
@@ -94,12 +103,38 @@ struct vail2_surface {
 
 /* The presenter -> relay control message; 32 bytes, one write per record. */
 struct vail2_control {
-	uint32_t type;                  /* VAIL2_CONTROL_* */
+	uint32_t type;                  /* VAIL2_CONTROL_* / VAIL2_CTRL_INPUT */
 	uint32_t surface_id;
 	uint32_t reserved;              /* 0 */
 	uint32_t reserved2;             /* 0 */
 	uint64_t frame;
 	uint64_t epoch;
+};
+
+/*
+ * One input event, the Windows side's own 32-byte structure. Its layout matches
+ * tools/input/inject.py's struct beringia_input_event and the guest's
+ * struct beringia_input_event, but a Windows build must not include beringia/abi.h; this is the
+ * independent copy. The relay writes exactly these 32 bytes to --input-device.
+ *
+ * x/y are guest screen coordinates (the V1 mapping is surface window origin + client-local point);
+ * the host HID device interprets its absolute axes as 0..32767, so V1 assumes the guest display is
+ * no larger than that and 1:1 with Windows. A pointer x or y of -1 keeps the current axis.
+ */
+struct input_event_wire {
+	uint32_t type;                  /* VAIL2_INPUT_KEY, _POINTER or _SCROLL */
+	uint32_t code;                  /* key: HID usage; others: 0 */
+	int32_t x;
+	int32_t y;
+	uint32_t buttons;               /* pointer: button mask or VAIL2_INPUT_KEEP */
+	uint32_t down;                  /* key: 1 press, 0 release; others: 0 */
+	uint64_t timestamp;             /* host monotonic ns, 0 if unknown */
+};
+
+/* The 64-byte presenter -> relay record on the control channel. */
+struct vail2_input {
+	struct vail2_control control;   /* type = VAIL2_CTRL_INPUT, surface_id = target surface */
+	struct input_event_wire event;
 };
 
 static inline uint64_t vail2_align4k(uint64_t n)
@@ -118,6 +153,10 @@ VAIL2_ASSERT(sizeof(struct vail2_surface) == VAIL2_SURFACE_BYTES, "VAIL v2: surf
 VAIL2_ASSERT(offsetof(struct vail2_surface, window_x) == 8, "VAIL v2: surface window_x offset");
 VAIL2_ASSERT(offsetof(struct vail2_surface, window_y) == 12, "VAIL v2: surface window_y offset");
 VAIL2_ASSERT(sizeof(struct vail2_control) == 32, "VAIL v2: control message");
+VAIL2_ASSERT(sizeof(struct input_event_wire) == 32, "VAIL v2: input event");
+VAIL2_ASSERT(offsetof(struct input_event_wire, timestamp) == 24, "VAIL v2: input timestamp");
+VAIL2_ASSERT(sizeof(struct vail2_input) == 64, "VAIL v2: input record");
+VAIL2_ASSERT(offsetof(struct vail2_input, event) == 32, "VAIL v2: input event offset");
 VAIL2_ASSERT(VAIL2_SURFACE_OFF + VAIL2_MAX_SURFACES * VAIL2_SURFACE_BYTES <= VAIL2_DATA_OFF,
 	     "VAIL v2: the surface table ends before the slot area");
 VAIL2_ASSERT(VAIL2_SURFACE_OFF >= VAIL2_GLOBAL_BYTES, "VAIL v2: the global header precedes the table");

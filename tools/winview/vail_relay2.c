@@ -147,6 +147,13 @@ struct relay {
 	uint64_t unmaps;
 	uint64_t control_connects;
 	uint64_t ack_errors;
+	/* input events forwarded to --input-device */
+	int input_fd;                   /* opened on the first input record */
+	const char *input_device;
+	int input_open_error;           /* the one-shot open diagnostic was printed */
+	uint64_t inputs;
+	uint64_t input_invalid;
+	uint64_t input_errors;
 };
 
 static struct relay_surface *relay_surface_find(struct relay *r, uint32_t id)
@@ -539,6 +546,79 @@ out:
 	__atomic_store_n(&r->global->control_seq, r->control_seq, __ATOMIC_RELAXED);
 }
 
+/* ---- the presenter's input records ---- */
+
+/*
+ * The embedded input_event_wire is validated before it is written: a malformed record must not put
+ * four random bytes into the guest's HID ring. The relay writes the event's 32 bytes verbatim.
+ */
+static int relay_input_valid(const struct input_event_wire *ev)
+{
+	if (ev->type == VAIL2_INPUT_KEY) {
+		if (!ev->code || ev->code > 0xE7u || ev->down > 1)
+			return 0;
+		if (ev->x || ev->y || ev->buttons)
+			return 0;
+	} else if (ev->type == VAIL2_INPUT_POINTER) {
+		if (ev->x < -1 || ev->x > 32767 || ev->y < -1 || ev->y > 32767)
+			return 0;
+		if (ev->down)
+			return 0;
+		if (ev->buttons != VAIL2_INPUT_KEEP && (ev->buttons & ~7u))
+			return 0;
+	} else if (ev->type == VAIL2_INPUT_SCROLL) {
+		if (ev->code || ev->buttons || ev->down)
+			return 0;
+	} else {
+		return 0;
+	}
+	return 1;
+}
+
+static void relay_input_write(struct relay *r, const struct input_event_wire *ev)
+{
+	ssize_t n;
+
+	if (r->input_fd < 0) {
+		r->input_fd = open(r->input_device, O_WRONLY | O_CLOEXEC);
+		if (r->input_fd < 0) {
+			if (!r->input_open_error) {
+				fprintf(stderr, "vail-relay2: open input device %s: %s\n",
+					r->input_device, strerror(errno));
+				r->input_open_error = 1;
+			}
+			r->input_errors++;
+			return;
+		}
+	}
+	n = write(r->input_fd, ev, sizeof(*ev));
+	if (n != (ssize_t)sizeof(*ev)) {
+		if (n < 0) {
+			fprintf(stderr, "vail-relay2: write input device %s: %s\n",
+				r->input_device, strerror(errno));
+			close(r->input_fd);
+			r->input_fd = -1;
+		} else {
+			fprintf(stderr, "vail-relay2: short write to %s (%zd of %zu)\n",
+				r->input_device, n, sizeof(*ev));
+		}
+		r->input_errors++;
+		return;
+	}
+	r->inputs++;
+}
+
+static void relay_handle_input(struct relay *r, const struct input_event_wire *ev)
+{
+	if (!relay_input_valid(ev)) {
+		r->input_invalid++;
+	} else {
+		relay_input_write(r, ev);
+	}
+	r->control_seq++;
+	__atomic_store_n(&r->global->control_seq, r->control_seq, __ATOMIC_RELAXED);
+}
+
 /* ---- the control socket ---- */
 
 static int socket_read_all(int fd, void *buffer, size_t size)
@@ -556,6 +636,20 @@ static int socket_read_all(int fd, void *buffer, size_t size)
 		size -= (size_t)n;
 	}
 	return 0;
+}
+
+/* 32-byte control records and 64-byte input records share the channel; the type word picks one.
+ * Returns 1 for VAIL2_CTRL_INPUT (event filled), 0 for another control, -1 on close/error. */
+static int socket_read_control(int fd, struct vail2_control *message,
+			       struct input_event_wire *event)
+{
+	if (socket_read_all(fd, message, sizeof(*message)))
+		return -1;
+	if (message->type != VAIL2_CTRL_INPUT)
+		return 0;
+	if (socket_read_all(fd, event, sizeof(*event)))
+		return -1;
+	return 1;
 }
 
 /* Bind and listen now, so the presenter may connect before the link is up; accept later. */
@@ -685,12 +779,15 @@ static int section_create(const char *file, size_t bytes, struct relay *r, char 
 static void relay_print_stats(const struct relay *r, const char *tag)
 {
 	printf("%s published=%llu acks=%llu ignored=%llu dropped=%llu refused=%llu "
-	       "refused_surfaces=%llu released=%llu stalled=%llu stopped=%llu surfaces=%u stop=%d\n", tag,
+	       "refused_surfaces=%llu released=%llu stalled=%llu stopped=%llu surfaces=%u stop=%d "
+	       "inputs=%llu input_invalid=%llu input_errors=%llu\n", tag,
 	       (unsigned long long)r->published, (unsigned long long)r->acks,
 	       (unsigned long long)r->ignored, (unsigned long long)r->dropped,
 	       (unsigned long long)r->refused, (unsigned long long)r->refused_surfaces,
 	       (unsigned long long)r->released, (unsigned long long)r->stalled,
-	       (unsigned long long)r->stopped_frames, r->nsurfaces, r->stopped);
+	       (unsigned long long)r->stopped_frames, r->nsurfaces, r->stopped,
+	       (unsigned long long)r->inputs, (unsigned long long)r->input_invalid,
+	       (unsigned long long)r->input_errors);
 }
 
 static void relay_mainloop(struct relay *r)
@@ -735,13 +832,17 @@ static void relay_mainloop(struct relay *r)
 		if (!adopted && control_idx >= 0 &&
 		    (pf[control_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
 			struct vail2_control message;
+			struct input_event_wire event;
+			int kind = socket_read_control(r->control, &message, &event);
 
-			if (socket_read_all(r->control, &message, sizeof(message))) {
+			if (kind < 0) {
 				/* the presenter went away: keep relaying and wait for a replacement */
 				printf("VAIL2_RELAY_CONTROL closed\n");
 				fflush(stdout);
 				close(r->control);
 				r->control = -1;
+			} else if (kind == 1) {
+				relay_handle_input(r, &event);
 			} else {
 				relay_handle_control(r, &message);
 			}
@@ -792,6 +893,7 @@ int main(int argc, char **argv)
 	const char *object_root = NULL;
 	const char *vm_id = NULL;
 	const char *control_path = NULL;
+	const char *input_device = "/dev/beringia-input";
 	char uuid[64];
 	char section_name[64];
 	char file[4096], object[512];
@@ -809,6 +911,8 @@ int main(int argc, char **argv)
 	relay.control = -1;
 	relay.control_listener = -1;
 	relay.section_fd = -1;
+	relay.input_fd = -1;
+	relay.input_device = "/dev/beringia-input";
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--link") && i + 1 < argc) {
 			link_path = argv[++i];
@@ -824,6 +928,8 @@ int main(int argc, char **argv)
 				return 2;
 		} else if (!strcmp(argv[i], "--control") && i + 1 < argc) {
 			control_path = argv[++i];
+		} else if (!strcmp(argv[i], "--input-device") && i + 1 < argc) {
+			input_device = argv[++i];
 		} else if (!strcmp(argv[i], "--object-root") && i + 1 < argc) {
 			object_root = argv[++i];
 		} else if (!strcmp(argv[i], "--instance") && i + 1 < argc) {
@@ -846,7 +952,8 @@ int main(int argc, char **argv)
 			fprintf(stderr,
 				"usage: vail-relay2 --link SOCK --section NAME [--port N | --control PATH] "
 				"[--mount DIR] [--section-bytes N] [--object-root ROOT] [--vm VM-GUID] "
-				"[--instance N] [--connect-timeout SEC] [--stall-ms MS]\n");
+				"[--instance N] [--connect-timeout SEC] [--stall-ms MS] "
+				"[--input-device PATH]\n");
 			return 2;
 		}
 	}
@@ -896,9 +1003,11 @@ int main(int argc, char **argv)
 	}
 	relay.control_listener = listener;
 	relay.stall_ns = stall_ms * 1000000ull;
-	printf("VAIL2_RELAY_READY file=%s path=%s bytes=%zu slots=%u surfaces=%u stall_ms=%llu\n",
+	relay.input_device = input_device;
+	printf("VAIL2_RELAY_READY file=%s path=%s bytes=%zu slots=%u surfaces=%u stall_ms=%llu "
+	       "input=%s\n",
 	       file, object, relay.bytes, VAIL2_SLOTS, VAIL2_MAX_SURFACES,
-	       (unsigned long long)stall_ms);
+	       (unsigned long long)stall_ms, input_device);
 	fflush(stdout);
 
 	memset(&action, 0, sizeof(action));
@@ -935,7 +1044,7 @@ done:
 	printf("VAIL2_RELAY_DONE published=%llu acks=%llu ignored=%llu dropped=%llu refused=%llu "
 	       "refused_surfaces=%llu released=%llu stalled=%llu stopped=%llu surfaces=%u stop=%d "
 	       "result=%d control_seq=%llu setups=%llu unmaps=%llu control_connects=%llu "
-	       "ack_errors=%llu link_gone=%d\n",
+	       "ack_errors=%llu link_gone=%d inputs=%llu input_invalid=%llu input_errors=%llu\n",
 	       (unsigned long long)relay.published, (unsigned long long)relay.acks,
 	       (unsigned long long)relay.ignored, (unsigned long long)relay.dropped,
 	       (unsigned long long)relay.refused, (unsigned long long)relay.refused_surfaces,
@@ -943,8 +1052,12 @@ done:
 	       (unsigned long long)relay.stopped_frames, relay.nsurfaces, relay.stopped, relay.result,
 	       (unsigned long long)relay.control_seq, (unsigned long long)relay.setups,
 	       (unsigned long long)relay.unmaps, (unsigned long long)relay.control_connects,
-	       (unsigned long long)relay.ack_errors, relay.link_gone);
+	       (unsigned long long)relay.ack_errors, relay.link_gone,
+	       (unsigned long long)relay.inputs, (unsigned long long)relay.input_invalid,
+	       (unsigned long long)relay.input_errors);
 	fflush(stdout);
+	if (relay.input_fd >= 0)
+		close(relay.input_fd);
 	if (relay.control >= 0)
 		close(relay.control);
 	if (relay.link)

@@ -18,6 +18,15 @@ epoch} only after Present returns. The test asserts the window set, geometry and
 real HWNDs, that no surface-0 window exists, and that every surface ACKed each published complete
 frame exactly once after the final frame stayed stable (a duplicate Present would add a second ACK).
 
+Phase 3 (C2): window lifecycle and input. The fake producer adds surface 2 next to surface 1,
+changes surface 1's epoch (the window must be rebuilt), sends mouse and keyboard messages to a
+surface window (the presenter must emit a 64-byte VAIL2_CTRL_INPUT record on the same control
+channel with guest_abs = surface origin + client-local coordinates), toggles WM_MODE_FULLSCREEN
+with F11 (windows hidden, ACKs still advance), removes surface 1 (its window is destroyed) and
+closes surface 2 (its window is hidden and stops ACKing). A fourth phase starts the presenter with
+the test-only --window-cap 2: a hidden window is evicted for a third surface and a fourth surface
+is rejected and counted.
+
 beringia-presenter.exe and vail-map2.exe are built from source by tools/winview/build.sh through WSL
 (the MinGW cross compiler lives there); --mapper/--presenter skip their builds. Run from Windows:
 
@@ -95,10 +104,37 @@ VAIL2_CONTROL_ACK = 2
 VAIL2_CONTROL_FMT = "<4I2Q"
 assert struct.calcsize(VAIL2_CONTROL_FMT) == 32
 
+# ---- C2: window lifecycle and the input bridge ----
+VAIL2_CTRL_INPUT = 4
+VAIL2_INPUT_KEY = 1
+VAIL2_INPUT_POINTER = 2
+VAIL2_INPUT_SCROLL = 3
+VAIL2_INPUT_KEEP = 0xFFFFFFFF
+# struct input_event_wire, the Windows twin of tools/input/inject.py's EVENT struct.
+INPUT_FMT = "<IIiiIIQ"
+assert struct.calcsize(INPUT_FMT) == 32
+
 # Byte offsets inside one 128-byte struct vail2_surface that the publisher updates per frame.
 SURF_LATEST_FRAME_OFF = 40
 SURF_LATEST_SLOT_OFF = 48
 SURF_PUBLISH_SEQ_OFF = 80
+SURF_EPOCH_OFF = 16
+SURF_FLAGS_OFF = 52
+GLOBAL_SURFACES_OFF = 8
+
+# Win32 messages the lifecycle phase posts to a surface window.
+WM_CLOSE = 0x0010
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+VK_F11 = 0x7A
+MK_LBUTTON = 0x0001
+
+
+def MAKELPARAM(x, y):
+    return (x & 0xFFFF) | ((y & 0xFFFF) << 16)
 # Global publishes counter (struct vail2_global: magic, version, surfaces, stop, control_seq,
 # publishes, bytes, reserved[3]).
 GLOBAL_PUBLISHES_OFF = 24
@@ -307,6 +343,105 @@ def publish_frame(producer, index, surface, frame, slot, publishes):
     producer.write(GLOBAL_PUBLISHES_OFF, struct.pack("<Q", publishes))
 
 
+# ---- C2: mutable section helpers for lifecycle phases ----
+
+def align4k(n):
+    return (n + 4095) & ~4095
+
+
+def lifecycle_layout(specs):
+    """Lay out dynamic window surfaces, each with two contiguous page-aligned slots."""
+    base = VAIL2_DATA_OFF
+    layout = []
+    for spec in specs:
+        stride = spec["width"] * 4
+        slot_size = align4k(stride * spec["height"])
+        origin = spec.get("origin", (0, 0))
+        layout.append({
+            "id": spec["id"], "window_id": spec.get("window_id", 7000 + spec["id"]),
+            "window_x": origin[0], "window_y": origin[1], "epoch": spec["epoch"],
+            "width": spec["width"], "height": spec["height"], "stride": stride,
+            "format": VAIL2_FMT_BGRA, "slot_size": slot_size,
+            "slot_off": (base, base + slot_size), "publish_seq": 0,
+            "latest_frame": 0, "latest_slot": 0, "slot_frame": [None, None],
+            "index": len(layout),
+        })
+        base += 2 * slot_size
+    return layout, base
+
+
+def create_dynamic_section(lib, name, total):
+    """A section with an empty surface table that the test fills and empties in place."""
+    producer = Producer(lib, name, total)
+    try:
+        producer.write(0, struct.pack(VAIL2_GLOBAL_FMT, VAIL2_MAGIC, VAIL2_VERSION, 0, 0, 0, 0,
+                                      total, 0, 0, 0))
+        return producer
+    except Exception:
+        producer.close()
+        raise
+
+
+def set_surface_count(producer, count):
+    producer.write(GLOBAL_SURFACES_OFF, struct.pack("<I", count))
+
+
+def write_surface(producer, surface, live=True):
+    """Publish one surface record; the LIVE flag is the last store, so a reader never sees a
+    half-written record. A dead surface keeps its slot bytes but its flag is cleared."""
+    offset = VAIL2_SURFACE_OFF + surface["index"] * VAIL2_SURFACE_BYTES
+    producer.write(offset, struct.pack(
+        VAIL2_SURF_FMT, surface["id"], surface["window_id"],
+        surface["window_x"], surface["window_y"], surface["epoch"],
+        surface["width"], surface["height"], surface["stride"], surface["format"],
+        surface["latest_frame"], surface["latest_slot"], 0,
+        surface["slot_off"][0], surface["slot_off"][1], surface["slot_size"],
+        surface["publish_seq"], 0, 0, 0, 0, 0))
+    producer.write(offset + SURF_FLAGS_OFF, struct.pack("<I", VAIL2_SURFACE_LIVE if live else 0))
+
+
+def change_epoch(producer, surface, epoch):
+    """Retire the old epoch's latest frame and install a new epoch, inside the seqlock."""
+    offset = VAIL2_SURFACE_OFF + surface["index"] * VAIL2_SURFACE_BYTES
+    surface_field(producer, surface["index"], SURF_PUBLISH_SEQ_OFF, "<Q",
+                  surface["publish_seq"] + 1)
+    surface["publish_seq"] += 1
+    producer.write(offset + SURF_LATEST_FRAME_OFF, struct.pack("<Q", 0))
+    surface["latest_frame"] = 0
+    producer.write(offset + SURF_EPOCH_OFF, struct.pack("<Q", epoch))
+    surface["epoch"] = epoch
+    surface_field(producer, surface["index"], SURF_PUBLISH_SEQ_OFF, "<Q",
+                  surface["publish_seq"] + 1)
+    surface["publish_seq"] += 1
+
+
+def publish_lifecycle_frame(producer, surface, frame, server, publishes):
+    """Publish frame N after its slot's previous frame was ACKed, then count it."""
+    slot = (frame - 1) % VAIL2_SLOTS
+    previous = surface["slot_frame"][slot]
+    if previous is not None:
+        server.wait_frame(surface["id"], previous, 5)
+    publish_frame(producer, surface["index"], surface, frame, slot, publishes + 1)
+    surface["slot_frame"][slot] = frame
+    return publishes + 1
+
+
+def check_lifecycle_window(window, surface):
+    wanted = (surface["width"], surface["height"])
+    if window["client"] != wanted or window["window"] != wanted:
+        raise Failure(f"surface {surface['id']} window geometry {window['client']}/"
+                      f"{window['window']}, wanted {wanted}")
+    if window["style"] & 0x00C00000:  # WS_CAPTION
+        raise Failure(f"surface {surface['id']} window is not borderless")
+
+
+def parse_summary(stdout):
+    for line in stdout.splitlines():
+        if line.startswith("presenter: summary "):
+            return dict(item.split("=", 1) for item in line.split()[2:] if "=" in item)
+    raise Failure(f"presenter printed no summary line: {stdout[-2000:]}")
+
+
 class ControlServer:
     """The test-only --control-tcp endpoint: collect and validate the presenter's ACK records."""
 
@@ -323,6 +458,8 @@ class ControlServer:
         self.by_frame = {surface_id: {} for surface_id in self.epochs}
         self.duplicates = []
         self.invalid = []
+        self.inputs = []
+        self.input_invalid = []
         self.closed = False
         self.reader = None
 
@@ -344,8 +481,15 @@ class ControlServer:
                     break
                 buffer += chunk
                 while len(buffer) >= 32:
-                    self._record(buffer[:32])
-                    buffer = buffer[32:]
+                    message_type = struct.unpack_from("<I", buffer, 0)[0]
+                    if message_type == VAIL2_CTRL_INPUT:
+                        if len(buffer) < 64:
+                            break
+                        self._input_record(buffer[:64])
+                        buffer = buffer[64:]
+                    else:
+                        self._record(buffer[:32])
+                        buffer = buffer[32:]
         except OSError:
             pass
         finally:
@@ -376,6 +520,42 @@ class ControlServer:
                 self.by_frame[surface_id][frame] = epoch
             self.cond.notify_all()
 
+    def _input_record(self, raw):
+        """One 64-byte VAIL2_CTRL_INPUT record: a 32-byte control header plus a 32-byte event."""
+        message_type, surface_id, reserved, reserved2, frame, epoch = struct.unpack(
+            VAIL2_CONTROL_FMT, raw[:32])
+        etype, code, x, y, buttons, down, timestamp = struct.unpack(INPUT_FMT, raw[32:])
+        problem = None
+        if message_type != VAIL2_CTRL_INPUT:
+            problem = f"type {message_type}"
+        elif surface_id not in self.by_frame:
+            problem = f"surface_id {surface_id}"
+        elif reserved or reserved2 or frame or epoch:
+            problem = f"header {reserved}/{reserved2}/{frame}/{epoch}"
+        elif etype not in (VAIL2_INPUT_KEY, VAIL2_INPUT_POINTER, VAIL2_INPUT_SCROLL):
+            problem = f"event type {etype}"
+        elif etype == VAIL2_INPUT_KEY and (code == 0 or down not in (0, 1)):
+            problem = f"key code {code} down {down}"
+        elif etype == VAIL2_INPUT_POINTER and down:
+            problem = f"pointer down {down}"
+        elif etype == VAIL2_INPUT_POINTER and (x < -1 or x > 32767 or y < -1 or y > 32767):
+            problem = f"pointer x/y {x}/{y}"
+        elif etype == VAIL2_INPUT_POINTER and buttons != VAIL2_INPUT_KEEP and buttons & ~0x7:
+            problem = f"pointer buttons {buttons:#x}"
+        elif etype == VAIL2_INPUT_SCROLL and (code or buttons or down):
+            problem = f"scroll code/buttons/down {code}/{buttons}/{down}"
+        record = {"surface_id": surface_id, "type": etype, "code": code, "x": x, "y": y,
+                  "buttons": buttons, "down": down, "timestamp": timestamp, "raw": raw}
+        with self.cond:
+            if problem:
+                self.input_invalid.append(f"input record {raw.hex()}: {problem}")
+            self.inputs.append(record)
+            self.cond.notify_all()
+
+    def set_epoch(self, surface_id, epoch):
+        with self.cond:
+            self.epochs[surface_id] = epoch
+
     def wait_frame(self, surface_id, frame, timeout):
         deadline = time.monotonic() + timeout
         with self.cond:
@@ -387,6 +567,29 @@ class ControlServer:
                 if remaining <= 0:
                     raise Failure(f"timeout waiting for surface {surface_id} frame {frame} ACK")
                 self.cond.wait(remaining)
+
+    def wait_no_frame(self, surface_id, frame, timeout):
+        deadline = time.monotonic() + timeout
+        with self.cond:
+            while time.monotonic() < deadline:
+                if frame in self.by_frame[surface_id]:
+                    raise Failure(f"surface {surface_id} frame {frame} was ACKed, but that "
+                                  f"surface should have stopped presenting")
+                self.cond.wait(min(0.05, max(0.0, deadline - time.monotonic())))
+
+    def wait_inputs(self, count, timeout):
+        deadline = time.monotonic() + timeout
+        with self.cond:
+            while len(self.inputs) < count:
+                if self.closed and len(self.inputs) < count:
+                    raise Failure(f"control channel closed after {len(self.inputs)} input "
+                                  f"records, wanted {count}")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Failure(f"timeout waiting for {count} input records, saw "
+                                  f"{len(self.inputs)}")
+                self.cond.wait(remaining)
+            return list(self.inputs[:count])
 
     def close(self):
         if self.conn:
@@ -406,8 +609,8 @@ class RECT(ctypes.Structure):
                 ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
 
 
-def enumerate_presenter_windows(pid):
-    """Return the visible top-level windows of presenter PID with its window class."""
+def enumerate_presenter_windows(pid, visible_only=True):
+    """Return the presenter's top-level windows of its class (visible ones by default)."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     # Compare physical pixels like the presenter does: the window sizes are surface geometry.
     try:
@@ -426,6 +629,8 @@ def enumerate_presenter_windows(pid):
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
@@ -439,11 +644,14 @@ def enumerate_presenter_windows(pid):
     def callback(hwnd, _lparam):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value != pid or not user32.IsWindowVisible(hwnd):
+        if owner.value != pid:
             return True
         class_name = ctypes.create_unicode_buffer(128)
         user32.GetClassNameW(hwnd, class_name, 128)
         if class_name.value != PRESENTER_CLASS:
+            return True
+        visible = bool(user32.IsWindowVisible(hwnd))
+        if visible_only and not visible:
             return True
         title = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, title, 256)
@@ -453,6 +661,8 @@ def enumerate_presenter_windows(pid):
         windows.append({
             "hwnd": int(hwnd),
             "title": title.value,
+            "visible": visible,
+            "iconic": bool(user32.IsIconic(hwnd)),
             "client": (client.right - client.left, client.bottom - client.top),
             "window": (window.right - window.left, window.bottom - window.top),
             "style": user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF,   # GWL_STYLE
@@ -463,6 +673,42 @@ def enumerate_presenter_windows(pid):
     if not user32.EnumWindows(callback, 0):
         raise Failure(f"EnumWindows: {ctypes.get_last_error()}")
     return windows
+
+
+def user32():
+    """The Win32 message/show calls the lifecycle phase uses on the presenter's windows."""
+    lib = ctypes.WinDLL("user32", use_last_error=True)
+    lib.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    lib.PostMessageW.restype = wintypes.BOOL
+    lib.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    lib.ShowWindow.restype = wintypes.BOOL
+    lib.IsWindow.argtypes = [wintypes.HWND]
+    lib.IsWindow.restype = wintypes.BOOL
+    return lib
+
+
+def presenter_title_surface(title):
+    match = re.fullmatch(re.escape(PRESENTER_PREFIX) + r"(\d+)", title)
+    return int(match.group(1)) if match else None
+
+
+def window_for(windows, surface_id):
+    for window in windows:
+        if presenter_title_surface(window["title"]) == surface_id:
+            return window
+    return None
+
+
+def wait_windows(description, pid, predicate, timeout=8.0):
+    deadline = time.monotonic() + timeout
+    windows = []
+    while time.monotonic() < deadline:
+        windows = enumerate_presenter_windows(pid, visible_only=False)
+        if predicate(windows):
+            return windows
+        time.sleep(0.02)
+    raise Failure(f"timed out waiting for {description}; windows="
+                  f"{[(w['title'], w['visible'], w['iconic']) for w in windows]}")
 
 
 def check_presenter_windows(windows, layout):
@@ -564,6 +810,256 @@ def run_presenter_phase(lib, presenter, log):
             raise Failure(f"published {publishes} frames, wanted {PRESENTER_FRAMES * len(layout)}")
         log.write(f"presenter: {len(windows)} windows, {publishes} published frames, "
                   f"{sum(len(v) for v in server.by_frame.values())} ACKs, no duplicates")
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate()
+        server.close()
+        producer.close()
+
+
+def run_lifecycle_phase(lib, presenter, log):
+    """C2: epoch rebuild, input mapping, fullscreen mode, removal and close."""
+    specs = (
+        {"id": 1, "epoch": 0x31, "width": 160, "height": 120, "origin": (120, -30)},
+        {"id": 2, "epoch": 0x32, "width": 140, "height": 100, "origin": (300, 42)},
+    )
+    layout, total = lifecycle_layout(specs)
+    name = f"beringia-vail2-lifecycle-{uuid.uuid4().hex}"
+    producer = create_dynamic_section(lib, name, total)
+    server = ControlServer({surface["id"]: surface["epoch"] for surface in layout}, 10)
+    process = None
+    publishes = 0
+    try:
+        command = [str(presenter), "--section", name,
+                   "--control-tcp", f"127.0.0.1:{server.port}", "--seconds", "10", "--sync0"]
+        log.write(f"lifecycle presenter: {command!r}")
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding="utf-8", errors="replace")
+        server.accept(timeout=20)
+        log.write("lifecycle presenter: control channel connected")
+
+        for surface in layout:
+            write_surface(producer, surface)
+        set_surface_count(producer, len(layout))
+
+        # ---- two surfaces appear, each with its own window ----
+        for surface in layout:
+            publishes = publish_lifecycle_frame(producer, surface, 1, server, publishes)
+            server.wait_frame(surface["id"], 1, 5)
+        windows = wait_windows("two lifecycle windows", process.pid,
+                               lambda ws: len(ws) == 2)
+        for surface in layout:
+            window = window_for(windows, surface["id"])
+            if window is None:
+                raise Failure(f"surface {surface['id']} has no window: {windows}")
+            check_lifecycle_window(window, surface)
+            if not window["visible"]:
+                raise Failure(f"surface {surface['id']} window is not visible in WM_MODE_WINDOWS")
+        log.write("lifecycle windows: " + repr(sorted(
+            (w["title"], w["client"], w["window"], w["visible"]) for w in windows)))
+
+        # ---- mouse and keyboard on surface 2 map to guest screen points ----
+        u32 = user32()
+        window2 = window_for(windows, 2)
+        hwnd2 = window2["hwnd"]
+        base_inputs = len(server.inputs)
+        for message, wp, x, y in ((WM_MOUSEMOVE, 0, 13, 9),
+                                  (WM_LBUTTONDOWN, MK_LBUTTON, 13, 9),
+                                  (WM_LBUTTONUP, 0, 13, 9)):
+            if not u32.PostMessageW(hwnd2, message, wp, MAKELPARAM(x, y)):
+                raise Failure(f"PostMessageW mouse {message:#x}: {ctypes.get_last_error()}")
+        inputs = server.wait_inputs(base_inputs + 3, 5)
+        pointer_events = inputs[base_inputs:]
+        origin_x, origin_y = (300, 42)
+        wanted_buttons = (VAIL2_INPUT_KEEP, 1, 0)
+        for index, record in enumerate(pointer_events):
+            if record["surface_id"] != 2 or record["type"] != VAIL2_INPUT_POINTER:
+                raise Failure(f"pointer record {index} is {record}")
+            if (record["x"], record["y"]) != (origin_x + 13, origin_y + 9):
+                raise Failure(f"pointer record {index} maps to ({record['x']},{record['y']}), "
+                              f"wanted ({origin_x + 13},{origin_y + 9})")
+            if record["buttons"] != wanted_buttons[index]:
+                raise Failure(f"pointer record {index} buttons {record['buttons']:#x}, "
+                              f"wanted {wanted_buttons[index]:#x}")
+            if record["down"] or record["code"]:
+                raise Failure(f"pointer record {index} carries code/down {record['code']}/"
+                              f"{record['down']}")
+        log.write(f"lifecycle pointer input: {[(r['x'], r['y'], r['buttons']) for r in pointer_events]}")
+
+        base_inputs = len(server.inputs)
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, 0x41, 0):   # 'A' -> HID usage 0x04
+            raise Failure(f"PostMessageW WM_KEYDOWN: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_KEYUP, 0x41, 0xC0000001):
+            raise Failure(f"PostMessageW WM_KEYUP: {ctypes.get_last_error()}")
+        inputs = server.wait_inputs(base_inputs + 2, 5)
+        for index, record in enumerate(inputs[base_inputs:]):
+            if record["surface_id"] != 2 or record["type"] != VAIL2_INPUT_KEY:
+                raise Failure(f"key record {index} is {record}")
+            if (record["code"], record["down"]) != (0x04, 1 - index):
+                raise Failure(f"key record {index} is code {record['code']} down "
+                              f"{record['down']}")
+            if record["x"] or record["y"] or record["buttons"]:
+                raise Failure(f"key record {index} carries pointer fields {record}")
+        log.write("lifecycle keyboard input: HID usage 0x04 down/up on surface 2")
+
+        # ---- an epoch change rebuilds only that surface's window ----
+        old_window1 = window_for(windows, 1)
+        change_epoch(producer, layout[0], 0x99)
+        server.set_epoch(1, 0x99)
+        publishes = publish_lifecycle_frame(producer, layout[0], 2, server, publishes)
+        server.wait_frame(1, 2, 5)
+        windows = wait_windows("surface 1's rebuilt window", process.pid,
+                               lambda ws: (window_for(ws, 1) or {}).get("hwnd") not in
+                               (None, old_window1["hwnd"]))
+        new_window1 = window_for(windows, 1)
+        if new_window1["hwnd"] == old_window1["hwnd"]:
+            raise Failure("the epoch change did not rebuild surface 1's window")
+        check_lifecycle_window(new_window1, layout[0])
+        if window_for(windows, 2)["hwnd"] != hwnd2:
+            raise Failure("the epoch change of surface 1 rebuilt surface 2's window")
+        log.write(f"lifecycle epoch: surface 1 rebuilt {old_window1['hwnd']:#x} -> "
+                  f"{new_window1['hwnd']:#x}")
+
+        # ---- F11 hides the window surfaces; the capture stream and ACKs continue ----
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW VK_F11: {ctypes.get_last_error()}")
+        windows = wait_windows("WM_MODE_FULLSCREEN to hide both windows", process.pid,
+                               lambda ws: len(ws) == 2 and not any(w["visible"] for w in ws))
+        for surface in layout:
+            publishes = publish_lifecycle_frame(producer, surface, 3, server, publishes)
+            server.wait_frame(surface["id"], 3, 5)
+        log.write("lifecycle fullscreen: both windows hidden, ACKs advanced")
+
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW VK_F11: {ctypes.get_last_error()}")
+        windows = wait_windows("WM_MODE_WINDOWS to show both windows", process.pid,
+                               lambda ws: len(ws) == 2 and all(w["visible"] for w in ws))
+
+        # ---- a removed surface's window is destroyed ----
+        write_surface(producer, layout[0], live=False)
+        windows = wait_windows("surface 1's window to be destroyed", process.pid,
+                               lambda ws: window_for(ws, 1) is None and window_for(ws, 2) is not None)
+        log.write("lifecycle remove: surface 1's window is gone")
+
+        # ---- a close request hides the window and stops its ACKs ----
+        window2 = window_for(windows, 2)
+        if not u32.PostMessageW(window2["hwnd"], WM_CLOSE, 0, 0):
+            raise Failure(f"PostMessageW WM_CLOSE: {ctypes.get_last_error()}")
+        wait_windows("WM_CLOSE to hide surface 2's window", process.pid,
+                     lambda ws: (window_for(ws, 2) or {}).get("visible") is False)
+        publishes = publish_lifecycle_frame(producer, layout[1], 4, server, publishes)
+        server.wait_no_frame(2, 4, 1.0)
+        if not u32.IsWindow(window2["hwnd"]):
+            raise Failure("WM_CLOSE destroyed the window; V1 only hides it and stops the stream")
+        log.write("lifecycle close: surface 2's window is hidden and stopped ACKing")
+
+        stdout, stderr = process.communicate(timeout=20)
+        log.write(f"lifecycle presenter exit: {process.returncode}")
+        log.write(f"lifecycle presenter stdout:\n{stdout.rstrip()}")
+        log.write(f"lifecycle presenter stderr:\n{stderr.rstrip()}")
+        if process.returncode != 0:
+            raise Failure(f"lifecycle presenter exited {process.returncode}: {stderr.strip()}")
+        if server.input_invalid:
+            raise Failure(f"bad input records: {server.input_invalid[:4]}")
+        if server.invalid:
+            raise Failure(f"bad control records: {server.invalid[:4]}")
+        summary = parse_summary(stdout)
+        wanted = {"created": "2", "rebuilt": "1", "evicted": "0", "rejected": "0",
+                  "closed": "1", "input": "5", "input_errors": "0", "mode": "windows"}
+        for key, value in wanted.items():
+            if summary.get(key) != value:
+                raise Failure(f"summary {key}={summary.get(key)}, wanted {value}: {summary}")
+        log.write(f"lifecycle summary: {summary}")
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate()
+        server.close()
+        producer.close()
+
+
+def run_eviction_phase(lib, presenter, log):
+    """C2: at the window cap, evict a hidden window, then reject and count the next surface."""
+    specs = (
+        {"id": 1, "epoch": 0x41, "width": 64, "height": 48},
+        {"id": 2, "epoch": 0x42, "width": 64, "height": 48},
+        {"id": 3, "epoch": 0x43, "width": 64, "height": 48},
+        {"id": 4, "epoch": 0x44, "width": 64, "height": 48},
+    )
+    layout, total = lifecycle_layout(specs)
+    name = f"beringia-vail2-evict-{uuid.uuid4().hex}"
+    producer = create_dynamic_section(lib, name, total)
+    # The section's 16-entry table is the production cap; a test-only lower cap reaches the same
+    # eviction/rejection branch without needing a 17th table entry.
+    server = ControlServer({1: 0x41, 2: 0x42, 3: 0x43, 4: 0x44}, 10)
+    process = None
+    publishes = 0
+    try:
+        command = [str(presenter), "--section", name,
+                   "--control-tcp", f"127.0.0.1:{server.port}", "--seconds", "10", "--sync0",
+                   "--window-cap", "2"]
+        log.write(f"eviction presenter: {command!r}")
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding="utf-8", errors="replace")
+        server.accept(timeout=20)
+        u32 = user32()
+
+        for surface in layout[:2]:
+            write_surface(producer, surface)
+        set_surface_count(producer, 2)
+        for surface in layout[:2]:
+            publishes = publish_lifecycle_frame(producer, surface, 1, server, publishes)
+            server.wait_frame(surface["id"], 1, 5)
+        windows = wait_windows("two windows at cap 2", process.pid, lambda ws: len(ws) == 2)
+        victim = window_for(windows, 2)
+        if not u32.ShowWindow(victim["hwnd"], 0):  # SW_HIDE
+            raise Failure(f"ShowWindow(SW_HIDE): {ctypes.get_last_error()}")
+        wait_windows("surface 2's window to be hidden", process.pid,
+                     lambda ws: (window_for(ws, 2) or {}).get("visible") is False)
+
+        # ---- the third surface evicts the hidden window ----
+        write_surface(producer, layout[2])
+        set_surface_count(producer, 3)
+        publishes = publish_lifecycle_frame(producer, layout[2], 1, server, publishes)
+        server.wait_frame(3, 1, 5)
+        windows = wait_windows("surface 3 to replace the hidden surface 2", process.pid,
+                               lambda ws: window_for(ws, 3) is not None and
+                               window_for(ws, 2) is None)
+        if window_for(windows, 1) is None:
+            raise Failure("the eviction also removed surface 1's window")
+        if u32.IsWindow(victim["hwnd"]):
+            raise Failure("the evicted window was hidden but not destroyed")
+        log.write("eviction: surface 2's hidden window was evicted for surface 3")
+
+        # ---- the fourth surface is refused while both windows are visible ----
+        write_surface(producer, layout[3])
+        set_surface_count(producer, 4)
+        publishes = publish_lifecycle_frame(producer, layout[3], 1, server, publishes)
+        server.wait_no_frame(4, 1, 1.0)
+        windows = enumerate_presenter_windows(process.pid, visible_only=False)
+        if window_for(windows, 4) is not None:
+            raise Failure("the rejected surface 4 got a window")
+        log.write("eviction: surface 4 was rejected at the window cap")
+
+        stdout, stderr = process.communicate(timeout=20)
+        log.write(f"eviction presenter exit: {process.returncode}")
+        log.write(f"eviction presenter stdout:\n{stdout.rstrip()}")
+        log.write(f"eviction presenter stderr:\n{stderr.rstrip()}")
+        if process.returncode != 0:
+            raise Failure(f"eviction presenter exited {process.returncode}: {stderr.strip()}")
+        if server.input_invalid:
+            raise Failure(f"bad input records: {server.input_invalid[:4]}")
+        summary = parse_summary(stdout)
+        # Surface 2 is still live after its window was evicted, so its next frame is retried and
+        # rejected at the now-full cap as well: two rejections (surface 2's retry and surface 4).
+        wanted = {"created": "3", "rebuilt": "0", "evicted": "1", "rejected": "2",
+                  "closed": "0", "mode": "windows"}
+        for key, value in wanted.items():
+            if summary.get(key) != value:
+                raise Failure(f"eviction summary {key}={summary.get(key)}, wanted {value}: "
+                              f"{summary}")
+        log.write(f"eviction summary: {summary}")
     finally:
         if process is not None and process.poll() is None:
             process.kill()
@@ -679,6 +1175,8 @@ def run(args):
     lib = kernel32()
     run_cases(lib, mapper, log)
     run_presenter_phase(lib, presenter, log)
+    run_lifecycle_phase(lib, presenter, log)
+    run_eviction_phase(lib, presenter, log)
     log.write("PASS")
     print("vail2_present_test: PASS")
     return 0

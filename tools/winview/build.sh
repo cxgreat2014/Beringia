@@ -28,6 +28,7 @@ mkdir -p "$(dirname "$out")" "$(dirname "$feed_out")" "$(dirname "$shm_out")" "$
 	-o "$map2_out" "$here/vail_map2.cpp"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE \
 	-static -static-libgcc -static-libstdc++ \
-	-o "$presenter_out" "$here/presenter_v2.cpp" \
+	-o "$presenter_out" "$here/presenter_v2.cpp" "$here/window_manager.cpp" \
+	"$here/input_bridge.cpp" \
 	-ld3d11 -ldxgi -ld3dcompiler -lws2_32 -lrpcrt4 -luser32 -lgdi32 -lwinmm
 printf 'built %s\nbuilt %s\nbuilt %s\nbuilt %s\nbuilt %s\nbuilt %s\nbuilt %s\n' "$out" "$feed_out" "$shm_out" "$relay_out" "$relay2_out" "$map2_out" "$presenter_out"

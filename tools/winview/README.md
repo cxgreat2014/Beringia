@@ -226,3 +226,57 @@ to the Python runner to capture the native client area through
 `PrintWindow(PW_RENDERFULLCONTENT)`; `--screenshot-delay N` selects the capture
 time in seconds. Use it with `--capture-compat`, not as a flip-path performance
 measurement. The PNG and `relay-fake.log` stay in the external output directory.
+
+## Route C v2 presenter: window lifecycle and input
+
+`beringia-presenter` (built from `presenter_v2.cpp`, `window_manager.cpp` and
+`input_bridge.cpp`) maps a VAIL v2 section and maintains one borderless, topmost
+Win32 window and one D3D11 flip swapchain per live window surface (ids >= 1;
+surface 0 is the reserved full-screen ring and gets no window). The manager:
+
+- rebuilds a surface's window and swapchain when its `epoch` or geometry changes,
+  dropping the old epoch's frame; the relay's new frame is presented and ACKed
+  with the new epoch.
+- destroys a surface's window when the surface leaves the section.
+- caps the window surfaces at 16 (the VAIL v2 table size). When a new surface
+  would exceed the cap, a closed, minimized or hidden window is evicted first;
+  otherwise the surface is rejected and counted. A rejected (or evicted) surface
+  is not presented or ACKed, so the relay's 500 ms stall policy releases its
+  unACKed slots; the guest keeps capturing.
+- hides every window in `WM_MODE_FULLSCREEN` (F11, a thread hotkey so it still
+  works once the windows are hidden). Capture, presentation and ACKs continue
+  while hidden. Surface 0 is unaffected.
+- treats `WM_CLOSE` on a surface window as "hide this Windows window and stop
+  presenting/ACKing the surface". V1 cannot stop the guest's capture stream or
+  close the guest window; the relay's stall policy bounds the unACKed slots. ESC
+  still exits the presenter.
+
+The client area forwards input: mouse moves/buttons and the wheel become
+pointer/scroll events, and keyboard messages become HID key events for the
+surface of the window that received them (Win32 delivers keyboard messages only
+to the focused window). A 24-pixel strip at the top of each window is
+`HTCAPTION`, so the borderless window can still be dragged; a click there does
+not reach the guest. V1 maps `guest_abs = surface window origin
+(window_x/window_y) + client-local point` at 1:1 pixels/points. The 32-byte event
+travels as the payload of a 64-byte `VAIL2_CTRL_INPUT` record on the presenter's
+control connection; `vail-relay2 --input-device PATH` (default
+`/dev/beringia-input`) validates it and writes exactly the event's 32 bytes. The
+host HID pointer axes are 0..32767, so the mapping assumes a guest display at
+most that size and 1:1 with the Windows desktop; out-of-range or malformed
+events are dropped and counted. A non-1:1 point/pixel scale (Retina) is not
+handled in V1.
+
+Test from Windows (the fake producer hosts the `--control-tcp` endpoint and
+asserts the mapped input records, lifecycle, ACKs, eviction and rejection):
+
+```powershell
+python -I '\\wsl.localhost\Ubuntu-24.04\home\solar\wt\gpu-main\tools\winview\vail2_present_test.py' `
+  --out '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\c2-vail2'
+```
+
+From the user distribution, the relay test adds an input phase that writes
+events to a temp file:
+
+```sh
+python3 tools/winview/vail_relay2_test.py --out "$HOME/beringia-work/c2-vail2"
+```

@@ -15,7 +15,8 @@
  * already on screen is skipped, so polling cannot turn one published frame into repeated ACKs.
  *
  * The control channel is AF_HYPERV in production (--control-port PORT --vm GUID).
- * --control-tcp HOST:PORT accepts the same 32-byte struct vail2_control records from a TCP socket
+ * --control-tcp HOST:PORT accepts the same 32-byte struct vail2_control records (and the 64-byte
+ * VAIL2_CTRL_INPUT records) from a TCP socket
  * and exists only for the fake-producer test, which has no VM; the present/ACK path is identical.
  *
  * usage: beringia-presenter --section NAME
@@ -42,7 +43,10 @@
 #include <dxgi.h>
 #include <d3dcompiler.h>
 #include <mmsystem.h>
+#include <windowsx.h>
+#include "input_bridge.h"
 #include "vail_pool_v2.h"
+#include "window_manager.h"
 
 #include <algorithm>
 #include <atomic>
@@ -86,19 +90,6 @@ unsigned int parse_uint(const char *s, const char *option, bool allow_zero)
 template <typename T> T load_acquire(const T *p)
 {
 	return __atomic_load_n(p, __ATOMIC_ACQUIRE);
-}
-
-bool send_all(SOCKET socket, const void *data, size_t len)
-{
-	const uint8_t *p = static_cast<const uint8_t *>(data);
-	while (len) {
-		int n = send(socket, reinterpret_cast<const char *>(p), int(len), 0);
-		if (n <= 0)
-			return false;
-		p += n;
-		len -= size_t(n);
-	}
-	return true;
 }
 
 SOCKET connect_hvsock_control(unsigned int port, const std::string &vm_id)
@@ -294,6 +285,8 @@ bool open_section(const char *name, Section &section)
 
 struct Snapshot {
 	uint32_t width = 0, height = 0, stride = 0, format = 0, slot = 0;
+	uint32_t window_id = 0;
+	int32_t window_x = 0, window_y = 0;
 	uint64_t epoch = 0, frame = 0, slot_size = 0;
 	uint64_t slot_off[VAIL2_SLOTS] = {};
 	uint64_t offset = 0; /* slot_off[slot], captured with the record */
@@ -351,6 +344,9 @@ bool read_latest(const vail2_surface &surface, uint64_t bytes, Snapshot &snapsho
 		candidate.height = load_acquire(&surface.height);
 		candidate.stride = load_acquire(&surface.stride);
 		candidate.format = load_acquire(&surface.format);
+		candidate.window_id = load_acquire(&surface.window_id);
+		candidate.window_x = load_acquire(&surface.window_x);
+		candidate.window_y = load_acquire(&surface.window_y);
 		candidate.epoch = load_acquire(&surface.epoch);
 		candidate.frame = load_acquire(&surface.latest_frame);
 		candidate.slot = load_acquire(&surface.latest_slot);
@@ -409,40 +405,6 @@ ID3DBlob *compile(const char *source, const char *target)
 	return code;
 }
 
-const wchar_t window_class[] = L"BeringiaPresenterV2";
-
-struct SurfaceWindow {
-	uint32_t id = 0;
-	uint32_t position = 0;
-	uint32_t width = 0, height = 0;
-	uint64_t epoch = 0;
-	HWND hwnd = nullptr;
-	IDXGISwapChain *swap = nullptr;
-	ID3D11RenderTargetView *rtv = nullptr;
-	ID3D11Texture2D *image = nullptr;
-	ID3D11ShaderResourceView *srv = nullptr;
-	std::vector<uint8_t> pixels;
-	bool presented = false;
-	uint64_t last_frame = 0, last_epoch = 0;
-	uint64_t acked = 0;
-
-	void destroy()
-	{
-		release(&rtv);
-		release(&srv);
-		release(&image);
-		release(&swap);
-		if (hwnd) {
-			DestroyWindow(hwnd);
-			hwnd = nullptr;
-		}
-		pixels.clear();
-		presented = false;
-		last_frame = last_epoch = 0;
-	}
-	~SurfaceWindow() { destroy(); }
-};
-
 struct Presenter {
 	ID3D11Device *device = nullptr;
 	ID3D11DeviceContext *context = nullptr;
@@ -451,18 +413,9 @@ struct Presenter {
 	ID3D11PixelShader *ps = nullptr;
 	ID3D11SamplerState *sampler = nullptr;
 	HINSTANCE instance = nullptr;
-	bool sync0 = false;
-	bool capture_compat = false;
-	std::vector<std::unique_ptr<SurfaceWindow>> windows;
-	uint32_t next_position = 0;
 
 	bool init_d3d();
 	void shutdown();
-	SurfaceWindow *create_window(uint32_t id, const Snapshot &snapshot, std::string &error);
-	bool rebuild_window(SurfaceWindow &window, const Snapshot &snapshot, std::string &error);
-	bool create_swapchain(SurfaceWindow &window, DXGI_FORMAT format);
-	bool attach_window(SurfaceWindow &window, std::string &error);
-	bool present(SurfaceWindow &window, const Snapshot &snapshot, const Section &section);
 };
 
 bool Presenter::init_d3d()
@@ -537,7 +490,6 @@ bool Presenter::init_d3d()
 
 void Presenter::shutdown()
 {
-	windows.clear();
 	release(&sampler);
 	release(&ps);
 	release(&vs);
@@ -546,148 +498,108 @@ void Presenter::shutdown()
 	release(&device);
 }
 
-bool Presenter::create_swapchain(SurfaceWindow &window, DXGI_FORMAT format)
-{
-	DXGI_SWAP_CHAIN_DESC desc = {};
-	desc.BufferDesc.Width = window.width;
-	desc.BufferDesc.Height = window.height;
-	desc.BufferDesc.Format = format;
-	desc.SampleDesc.Count = 1;
-	desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	desc.BufferCount = 2;
-	desc.OutputWindow = window.hwnd;
-	desc.Windowed = TRUE;
-	desc.SwapEffect = capture_compat ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-	desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-	return SUCCEEDED(factory->CreateSwapChain(device, &desc, &window.swap));
-}
-
-bool Presenter::attach_window(SurfaceWindow &window, std::string &error)
-{
-	const std::wstring title = L"Beringia surface " + std::to_wstring(window.id);
-	const int x = 64 + int(window.position) * 32;
-	const int y = 64 + int(window.position) * 32;
-	window.hwnd = CreateWindowExW(WS_EX_TOPMOST, window_class, title.c_str(), WS_POPUP | WS_VISIBLE,
-	    x, y, int(window.width), int(window.height), nullptr, nullptr, instance, nullptr);
-	if (!window.hwnd) {
-		error = "CreateWindowExW: error " + std::to_string(GetLastError());
-		return false;
-	}
-	if (!create_swapchain(window, DXGI_FORMAT_B8G8R8A8_UNORM) &&
-	    !create_swapchain(window, DXGI_FORMAT_R8G8B8A8_UNORM)) {
-		error = "CreateSwapChain failed for both BGRA and RGBA";
-		return false;
-	}
-	ID3D11Texture2D *back = nullptr;
-	if (failed(window.swap->GetBuffer(0, __uuidof(ID3D11Texture2D),
-	    reinterpret_cast<void **>(&back)), "GetBuffer")) {
-		error = "swapchain has no back buffer";
-		return false;
-	}
-	HRESULT hr = device->CreateRenderTargetView(back, nullptr, &window.rtv);
-	release(&back);
-	if (failed(hr, "CreateRenderTargetView")) {
-		error = "cannot create the render target view";
-		return false;
-	}
-	D3D11_TEXTURE2D_DESC texture = {};
-	texture.Width = window.width;
-	texture.Height = window.height;
-	texture.MipLevels = 1;
-	texture.ArraySize = 1;
-	texture.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-	texture.SampleDesc.Count = 1;
-	texture.Usage = D3D11_USAGE_DEFAULT;
-	texture.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-	if (failed(device->CreateTexture2D(&texture, nullptr, &window.image), "CreateTexture2D") ||
-	    failed(device->CreateShaderResourceView(window.image, nullptr, &window.srv),
-	        "CreateShaderResourceView")) {
-		error = "cannot create the frame texture";
-		return false;
-	}
-	window.pixels.resize(size_t(window.width) * window.height * 4);
-	ShowWindow(window.hwnd, SW_SHOW);
-	return true;
-}
-
-SurfaceWindow *Presenter::create_window(uint32_t id, const Snapshot &snapshot, std::string &error)
-{
-	auto owned = std::make_unique<SurfaceWindow>();
-	SurfaceWindow &window = *owned;
-	window.id = id;
-	window.position = next_position++;
-	window.width = snapshot.width;
-	window.height = snapshot.height;
-	window.epoch = snapshot.epoch;
-	if (!attach_window(window, error))
-		return nullptr;
-	std::printf("presenter: surface id=%u epoch=%llu window=0x%llx geometry=%ux%u slot=%u\n",
-	    id, (unsigned long long)snapshot.epoch, (unsigned long long)(uintptr_t)window.hwnd,
-	    window.width, window.height, snapshot.slot);
-	std::fflush(stdout);
-	windows.push_back(std::move(owned));
-	return windows.back().get();
-}
-
-bool Presenter::rebuild_window(SurfaceWindow &window, const Snapshot &snapshot, std::string &error)
-{
-	window.destroy();
-	window.width = snapshot.width;
-	window.height = snapshot.height;
-	window.epoch = snapshot.epoch;
-	if (!attach_window(window, error))
-		return false;
-	std::printf("presenter: surface id=%u epoch=%llu window=0x%llx geometry=%ux%u (resize)\n",
-	    window.id, (unsigned long long)snapshot.epoch,
-	    (unsigned long long)(uintptr_t)window.hwnd, window.width, window.height);
-	std::fflush(stdout);
-	return true;
-}
-
-bool Presenter::present(SurfaceWindow &window, const Snapshot &snapshot, const Section &section)
-{
-	const uint8_t *source = section.base + snapshot.offset;
-	const size_t row_bytes = size_t(window.width) * 4;
-	if (snapshot.stride == row_bytes) {
-		std::memcpy(window.pixels.data(), source, row_bytes * window.height);
-	} else {
-		for (uint32_t y = 0; y < window.height; y++)
-			std::memcpy(window.pixels.data() + size_t(y) * row_bytes,
-			    source + size_t(y) * snapshot.stride, row_bytes);
-	}
-	ID3D11ShaderResourceView *unbind = nullptr;
-	context->PSSetShaderResources(0, 1, &unbind);
-	context->UpdateSubresource(window.image, 0, nullptr, window.pixels.data(),
-	    UINT(row_bytes), 0);
-	D3D11_VIEWPORT viewport = {};
-	viewport.Width = float(window.width);
-	viewport.Height = float(window.height);
-	viewport.MaxDepth = 1.0f;
-	context->RSSetViewports(1, &viewport);
-	context->OMSetRenderTargets(1, &window.rtv, nullptr);
-	context->PSSetShaderResources(0, 1, &window.srv);
-	context->Draw(3, 0);
-	HRESULT hr = window.swap->Present(sync0 ? 0 : 1, 0);
-	if (failed(hr, "Present"))
-		return false;
-	return true;
-}
-
 /* ---- Win32 ---- */
+
+/* Set while the message loop runs; the window procedure forwards input for these. */
+WindowManager *g_windows = nullptr;
+InputBridge *g_input = nullptr;
+bool g_control_failed = false;
+uint32_t g_buttons = 0;
+
+/* The top strip drags the borderless window; the rest is client input for the guest. */
+const int drag_strip_height = 24;
+
+void send_pointer(WindowManager::Window &window, LPARAM lp, uint32_t buttons)
+{
+	if (!g_input)
+		return;
+	if (!g_input->pointer(window.id, window.origin_x + GET_X_LPARAM(lp),
+	        window.origin_y + GET_Y_LPARAM(lp), buttons))
+		g_control_failed = true;
+}
 
 LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
+	WindowManager::Window *window = g_windows ? g_windows->by_hwnd(hwnd) : nullptr;
 	switch (message) {
-	case WM_NCHITTEST:
-		/* Borderless but movable: the whole client area is the drag handle. */
-		return HTCAPTION;
+	case WM_NCHITTEST: {
+		POINT point = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+		ScreenToClient(hwnd, &point);
+		return point.y < drag_strip_height ? HTCAPTION : HTCLIENT;
+	}
+	case WM_MOUSEMOVE:
+		if (window && !window->closed)
+			send_pointer(*window, lp, g_buttons ? g_buttons : VAIL2_INPUT_KEEP);
+		return 0;
+	case WM_LBUTTONDOWN:
+	case WM_RBUTTONDOWN:
+	case WM_MBUTTONDOWN: {
+		uint32_t bit = message == WM_LBUTTONDOWN ? 1u :
+		    message == WM_RBUTTONDOWN ? 2u : 4u;
+		g_buttons |= bit;
+		if (window && !window->closed) {
+			SetCapture(hwnd);
+			send_pointer(*window, lp, g_buttons);
+		}
+		return 0;
+	}
+	case WM_LBUTTONUP:
+	case WM_RBUTTONUP:
+	case WM_MBUTTONUP: {
+		uint32_t bit = message == WM_LBUTTONUP ? 1u :
+		    message == WM_RBUTTONUP ? 2u : 4u;
+		g_buttons &= ~bit;
+		if (window && !window->closed) {
+			send_pointer(*window, lp, g_buttons);
+			if (!g_buttons)
+				ReleaseCapture();
+		}
+		return 0;
+	}
+	case WM_MOUSEWHEEL:
+		/* The wheel arrives at the focused window with screen coordinates; the surface is by HWND. */
+		if (window && !window->closed && g_input &&
+		    !g_input->scroll(window->id, 0, GET_WHEEL_DELTA_WPARAM(wp)))
+			g_control_failed = true;
+		return 0;
+	case WM_MOUSEHWHEEL:
+		if (window && !window->closed && g_input &&
+		    !g_input->scroll(window->id, GET_WHEEL_DELTA_WPARAM(wp), 0))
+			g_control_failed = true;
+		return 0;
 	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN: {
+		if (wp == VK_F11) {
+			/* Ignore auto-repeat: holding F11 must not flap the mode. */
+			if (!(lp & (1 << 30)) && g_windows)
+				g_windows->set_mode(g_windows->mode() == WM_MODE_WINDOWS ?
+				    WM_MODE_FULLSCREEN : WM_MODE_WINDOWS);
+			return 0;
+		}
 		if (wp == VK_ESCAPE) {
 			PostQuitMessage(0);
 			return 0;
 		}
-		break;
+		uint32_t usage = input_bridge_hid_usage(wp);
+		if (usage && window && !window->closed && g_input &&
+		    !g_input->key(window->id, usage, true))
+			g_control_failed = true;
+		return 0;
+	}
+	case WM_KEYUP:
+	case WM_SYSKEYUP: {
+		uint32_t usage = input_bridge_hid_usage(wp);
+		if (wp != VK_F11 && wp != VK_ESCAPE && usage && window && !window->closed && g_input &&
+		    !g_input->key(window->id, usage, false))
+			g_control_failed = true;
+		return 0;
+	}
 	case WM_CLOSE:
+		/* V1 cannot stop the guest's capture stream: hide this surface and stop ACKing it. */
+		if (window && g_windows) {
+			g_windows->close(*window);
+			return 0;
+		}
 		PostQuitMessage(0);
 		return 0;
 	default:
@@ -712,6 +624,7 @@ struct Options {
 	std::string vm;
 	std::string control_tcp;
 	unsigned int seconds = 0;
+	unsigned int window_cap = VAIL2_MAX_SURFACES;
 	bool sync0 = false;
 	bool capture_compat = false;
 };
@@ -721,13 +634,14 @@ int usage()
 	std::fprintf(stderr,
 	    "usage: beringia-presenter --section NAME\n"
 	    "           (--control-port PORT --vm GUID | --control-tcp HOST:PORT)\n"
-	    "           [--seconds N] [--sync0] [--capture-compat]\n"
+	    "           [--seconds N] [--sync0] [--capture-compat] [--window-cap N]\n"
 	    "  --section NAME: the VAIL v2 section the relay published.\n"
 	    "  --control-port PORT --vm GUID: AF_HYPERV control (production).\n"
-	    "  --control-tcp HOST:PORT: TCP control with the same 32-byte records (test only).\n"
+	    "  --control-tcp HOST:PORT: TCP control with the same records (test only).\n"
 	    "  --seconds N: exit cleanly after N seconds (0 runs until ESC/close).\n"
 	    "  --sync0: present without vsync (throughput only).\n"
-	    "  --capture-compat: use the discard swap effect for screenshot compatibility.\n");
+	    "  --capture-compat: use the discard swap effect for screenshot compatibility.\n"
+	    "  --window-cap N: lower the 16-window cap (test only).\n");
 	return 2;
 }
 
@@ -752,6 +666,8 @@ bool parse_options(int argc, char **argv, Options &options)
 			options.control_tcp = value("--control-tcp");
 		else if (a == "--seconds")
 			options.seconds = parse_uint(value("--seconds"), "--seconds", true);
+		else if (a == "--window-cap")
+			options.window_cap = parse_uint(value("--window-cap"), "--window-cap", false);
 		else if (a == "--sync0")
 			options.sync0 = true;
 		else if (a == "--capture-compat")
@@ -768,7 +684,8 @@ bool parse_options(int argc, char **argv, Options &options)
 		return false;
 	if (!hvsock && options.control_tcp.empty())
 		return false;
-	if (options.seconds > 3600)
+	if (options.seconds > 3600 || options.window_cap == 0 ||
+	    options.window_cap > VAIL2_MAX_SURFACES)
 		return false;
 	return true;
 }
@@ -811,12 +728,10 @@ int main(int argc, char **argv)
 	make_dpi_aware();
 	Presenter presenter;
 	presenter.instance = GetModuleHandleW(nullptr);
-	presenter.sync0 = options.sync0;
-	presenter.capture_compat = options.capture_compat;
 	WNDCLASSW wc = {};
 	wc.lpfnWndProc = window_proc;
 	wc.hInstance = presenter.instance;
-	wc.lpszClassName = window_class;
+	wc.lpszClassName = BERINGIA_WINDOW_CLASS;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	if (!RegisterClassW(&wc)) {
 		std::fprintf(stderr, "presenter: RegisterClassW failed\n");
@@ -834,6 +749,20 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	WindowManager windows;
+	windows.init(presenter.device, presenter.context, presenter.factory, presenter.instance,
+	    options.window_cap, options.capture_compat, options.sync0);
+	InputBridge input(control);
+	g_windows = &windows;
+	g_input = &input;
+	g_control_failed = false;
+	g_buttons = 0;
+	/* FULLSCREEN hides every window, so F11 must still reach the process: a thread hotkey posts
+	 * WM_HOTKEY while the window procedure handles a directly posted F11 (tests, or no hotkey). */
+	const bool hotkey = RegisterHotKey(nullptr, 1, MOD_NOREPEAT, VK_F11) != 0;
+	if (!hotkey)
+		std::fprintf(stderr, "presenter: F11 hotkey unavailable; use a focused window\n");
+
 	LARGE_INTEGER frequency, start, now;
 	QueryPerformanceFrequency(&frequency);
 	QueryPerformanceCounter(&start);
@@ -849,13 +778,18 @@ int main(int argc, char **argv)
 				running = false;
 				break;
 			}
+			if (msg.message == WM_HOTKEY && msg.wParam == 1) {
+				windows.set_mode(windows.mode() == WM_MODE_WINDOWS ?
+				    WM_MODE_FULLSCREEN : WM_MODE_WINDOWS);
+				continue;
+			}
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg);
 		}
 		if (!running)
 			break;
 
-		/* Scan the frozen table; a window is created the first time a live surface appears. */
+		/* Scan the frozen table; the manager creates/rebuilds/evicts windows per live surface. */
 		std::vector<uint32_t> live;
 		for (unsigned i = 0; i < VAIL2_MAX_SURFACES && running; i++) {
 			const vail2_surface &record = section.table[i];
@@ -881,40 +815,43 @@ int main(int argc, char **argv)
 				}
 				continue;
 			}
-			SurfaceWindow *window = nullptr;
-			for (auto &candidate : presenter.windows) {
-				if (candidate->id == id) {
-					window = candidate.get();
-					break;
-				}
-			}
+			window_surface_info info;
+			info.id = id;
+			info.window_id = snapshot.window_id;
+			info.origin_x = snapshot.window_x;
+			info.origin_y = snapshot.window_y;
+			info.width = snapshot.width;
+			info.height = snapshot.height;
+			info.epoch = snapshot.epoch;
 			std::string error;
-			if (!window) {
-				window = presenter.create_window(id, snapshot, error);
-				if (!window) {
-					std::fprintf(stderr, "presenter: surface id=%u: %s\n", id,
-					    error.c_str());
-					running = false;
-					result = 1;
-					break;
-				}
-			} else if (window->width != snapshot.width ||
-			    window->height != snapshot.height) {
-				if (!presenter.rebuild_window(*window, snapshot, error)) {
-					std::fprintf(stderr, "presenter: surface id=%u resize: %s\n", id,
-					    error.c_str());
-					running = false;
-					result = 1;
-					break;
-				}
-			} else if (window->epoch != snapshot.epoch) {
-				window->epoch = snapshot.epoch;
-				window->presented = false;
+			WindowManager::Window *window = windows.ensure(info, error);
+			if (!window)
+				continue;       /* the window cap rejected this surface; it is counted */
+			if (!windows.presentable(*window))
+				continue;       /* a close request stopped this surface's ACKs */
+			window_frame frame;
+			frame.width = snapshot.width;
+			frame.height = snapshot.height;
+			frame.stride = snapshot.stride;
+			frame.format = snapshot.format;
+			frame.slot = snapshot.slot;
+			frame.epoch = snapshot.epoch;
+			frame.frame = snapshot.frame;
+			frame.slot_size = snapshot.slot_size;
+			frame.slot_off[0] = snapshot.slot_off[0];
+			frame.slot_off[1] = snapshot.slot_off[1];
+			frame.offset = snapshot.offset;
+			if (!windows.prepare(*window, frame, error)) {
+				std::fprintf(stderr, "presenter: surface id=%u rebuild: %s\n", id,
+				    error.c_str());
+				running = false;
+				result = 1;
+				break;
 			}
 			if (window->presented && window->last_frame == snapshot.frame &&
 			    window->last_epoch == snapshot.epoch)
 				continue;
-			if (!presenter.present(*window, snapshot, section)) {
+			if (!windows.present(*window, frame, section.base)) {
 				running = false;
 				result = 1;
 				break;
@@ -922,7 +859,7 @@ int main(int argc, char **argv)
 			/* ACK only after Present returned, and only for the frame that was presented. */
 			vail2_control ack = { VAIL2_CONTROL_ACK, id, 0, 0, snapshot.frame,
 				snapshot.epoch };
-			if (!send_all(control, &ack, sizeof(ack))) {
+			if (!vail2_send_all(control, &ack, sizeof(ack))) {
 				std::fprintf(stderr, "presenter: control send failed (WSA %d)\n",
 				    WSAGetLastError());
 				running = false;
@@ -935,14 +872,12 @@ int main(int argc, char **argv)
 			window->acked++;
 		}
 
-		/* A surface the relay unmapped no longer gets a window. */
-		for (auto it = presenter.windows.begin(); it != presenter.windows.end();) {
-			if (std::find(live.begin(), live.end(), (*it)->id) == live.end()) {
-				std::printf("presenter: surface id=%u gone, closing its window\n", (*it)->id);
-				it = presenter.windows.erase(it);
-			} else {
-				++it;
-			}
+		windows.remove_missing(live);
+		if (g_control_failed) {
+			std::fprintf(stderr, "presenter: input control send failed\n");
+			running = false;
+			result = 1;
+			break;
 		}
 
 		if (!running)
@@ -955,10 +890,22 @@ int main(int argc, char **argv)
 		MsgWaitForMultipleObjectsEx(0, nullptr, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
 	}
 
-	for (const auto &window : presenter.windows)
-		std::printf("presenter: surface id=%u presented=%llu\n", window->id,
-		    (unsigned long long)window->acked);
+	for (WindowManager::Window *window : windows.windows())
+		std::printf("presenter: surface id=%u presented=%llu closed=%d\n", window->id,
+		    (unsigned long long)window->acked, window->closed ? 1 : 0);
+	std::printf("presenter: summary created=%llu rebuilt=%llu evicted=%llu rejected=%llu "
+	    "closed=%llu input=%llu input_errors=%llu mode=%s\n",
+	    (unsigned long long)windows.created(), (unsigned long long)windows.rebuilt(),
+	    (unsigned long long)windows.evicted(), (unsigned long long)windows.rejected(),
+	    (unsigned long long)windows.closed_count(), (unsigned long long)input.sent(),
+	    (unsigned long long)input.errors(),
+	    windows.mode() == WM_MODE_WINDOWS ? "windows" : "fullscreen");
 	std::fflush(stdout);
+	if (hotkey)
+		UnregisterHotKey(nullptr, 1);
+	g_windows = nullptr;
+	g_input = nullptr;
+	windows.shutdown();
 	presenter.shutdown();
 	closesocket(control);
 	WSACleanup();
