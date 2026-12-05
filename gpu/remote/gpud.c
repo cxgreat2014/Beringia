@@ -176,6 +176,12 @@ static int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *)
  * returned pointers to 32 bits. server.c's own include is then skipped by the header guard.
  */
 #include "xnu_m2v.h"
+/* The display registration/fused readbacks keep their own budgets (register_readback/fused_readback);
+ * this alias calls the bridge without touching the plain `readback` meter, which is the
+ * per-command-buffer display path E1 measures. */
+extern bool gpud_texture_get_bytes_untraced(const Xm2vTexture *t, void *out_bytes, uint64_t bpr,
+					    uint64_t bpi, uint64_t x, uint64_t y, uint64_t z, uint64_t w,
+					    uint64_t h, uint64_t d, uint64_t mip, uint64_t slice);
 /*
  * What a ring's serving process registers when the plugin makes an IOSurface-backed image (the new op in
  * image-lookup.md): the descriptor and dzn's exported fd go to the supervisor over the ring's image channel. All of
@@ -957,7 +963,7 @@ static bool display_register_impl(Xm2vTexture *tex, uint32_t surface_id, uint64_
 		return false;
 	}
 	readback_at = now_ns();
-	readback_ok = xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
+	readback_ok = gpud_texture_get_bytes_untraced(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
 	budget_record(&registration_readback, now_ns() - readback_at, &registration_lock);
 	if (!readback_ok) {
 		if (sFailLogs++ < 5)
@@ -1027,7 +1033,7 @@ static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t
 		return false;
 	}
 	readback_at = now_ns();
-	bool ok = xm2v_texture_get_bytes(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
+	bool ok = gpud_texture_get_bytes_untraced(tex, map, bytes_per_row, 0, 0, 0, 0, width, height, 1, 0, 0);
 	budget_record(&fused_readback, now_ns() - readback_at, &registration_lock);
 	if (!ok) {
 		munmap(map, (size_t)len);

@@ -582,6 +582,15 @@ bool gpud_texture_get_bytes(const Xm2vTexture *t, void *out_bytes, uint64_t bpr,
 	return ok;
 }
 
+/* The display registration/fused readbacks call this: the bridge call without the plain-path meter
+ * (they have register_readback/fused_readback budgets of their own). */
+bool gpud_texture_get_bytes_untraced(const Xm2vTexture *t, void *out_bytes, uint64_t bpr, uint64_t bpi,
+				     uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h, uint64_t d,
+				     uint64_t mip, uint64_t slice)
+{
+	return xm2v_texture_get_bytes(t, out_bytes, bpr, bpi, x, y, z, w, h, d, mip, slice);
+}
+
 /* command buffers and encoders */
 
 Xm2vCommandBuffer *gpud_command_buffer_new(Xm2vQueue *q)

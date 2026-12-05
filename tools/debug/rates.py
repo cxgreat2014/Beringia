@@ -32,8 +32,8 @@ _SUMMARY_RE = re.compile(
 _GPUD_RING_RE = re.compile(r"ring 1 \(display\): (\d+) sent")
 # [683467] BUDGET display_process n=11 mean=1.275 ms ...
 _GPUD_BUDGET_RE = re.compile(r"BUDGET display_process n=\d+ mean=([\d.]+) ms")
-# [683467] BUDGET readback n=120 mean=8.734 ms ...
-_GPUD_READBACK_RE = re.compile(r"BUDGET readback n=\d+ mean=([\d.]+) ms")
+# [683467] BUDGET readback n=120 mean=8.734 ms ... (pid and n are used to pick the serving process)
+_GPUD_READBACK_RE = re.compile(r"(?:\[(\d+)\] )?BUDGET readback n=(\d+) mean=([\d.]+) ms")
 # beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; ...
 _VIEWER_RE = re.compile(r"(\d+) frames in ([\d.]+) s: ([\d.]+) fps")
 
@@ -57,14 +57,24 @@ def parse_probe(text):
 
 
 def parse_gpud(text):
-    """gpud log -> the last display-ring sent count, display_process mean and plain readback mean."""
+    """gpud log -> the last display-ring sent count, the display_process mean and the plain readback
+    mean of the serving process with the most readback samples (budget lines are per pid and reset
+    every window, so the last line alone can come from an arbitrary process)."""
     presents = _GPUD_RING_RE.findall(text)
     means = _GPUD_BUDGET_RE.findall(text)
-    readbacks = _GPUD_READBACK_RE.findall(text)
+    by_pid = {}
+    for pid, n, mean in _GPUD_READBACK_RE.findall(text):
+        by_pid.setdefault(pid, []).append((int(n), float(mean)))
+    readback = None
+    if by_pid:
+        best = max(by_pid, key=lambda pid: sum(n for n, _ in by_pid[pid]))
+        windows = by_pid[best]
+        total = sum(n for n, _ in windows)
+        readback = sum(n * mean for n, mean in windows) / total if total else None
     return {
         "display_presents": int(presents[-1]) if presents else None,
         "display_process_ms": float(means[-1]) if means else None,
-        "readback_ms": float(readbacks[-1]) if readbacks else None,
+        "readback_ms": readback,
     }
 
 

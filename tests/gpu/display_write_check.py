@@ -2,15 +2,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Acceptance gate for the zero-copy direct-write (Z1) experiment.
 
-    python3 -I tests/gpu/display_write_check.py --evidence DIR [--min-fps 7.0]
+    python3 -I tests/gpu/display_write_check.py --evidence DIR [--min-fps 11.1] [--injected]
 
-The experiment replaces the guest IOSurface readback with a daemon write into the guest
-pages and uses the PRESENT answer as the reuse ACK. Its evidence must show a clean display
-ring (no unknown / dropped / seq gaps), a nonzero pending_shown (the ACK path was actually
-exercised), a viewer rate at least the baseline, and no recorded noise/stale marker (the
-operator records a visual failure by creating noise.txt or stale.txt in the evidence dir).
-A missing file is a PENDING reason naming it, never an exception. Exit 0 on PASS, 2 on
-PENDING. Standard library only.
+The normal gate: the display ring shows no unknown / dropped / seq gaps, a nonzero
+pending_shown (the ACK path was exercised), a viewer rate at least 1.5x the measured
+7.4 fps baseline, and no recorded noise/stale marker (the operator records a visual
+failure by creating noise.txt or stale.txt in the evidence dir).
+
+--injected is for the 50/500 ms delay runs: they must drop frames (dropped or
+pending_dropped above zero) and must not record noise/stale; the viewer-rate and
+pending_shown rules do not apply, because a stalled pipeline is the point of the run.
+
+A missing or unreadable file is a PENDING reason naming it, never an exception. The
+pending counters are cumulative and are printed from the first present on, so every
+value is taken from the **last** match in the log. Exit 0 on PASS, 2 on PENDING.
+Standard library only.
 """
 import argparse
 import pathlib
@@ -20,11 +26,13 @@ import re
 _RING_RE = re.compile(
     r"ring \d+ \(display\): (\d+) sent, (\d+) answers, (\d+) shown, (\d+) unknown, "
     r"(\d+) dropped, (\d+) bad, (\d+) seq_gaps")
-# pending_shown 3216 (the ring line) or pending_shown=3216 (the T5/T6 records)
+# pending_shown 3216 (the ring line) or pending_shown=3216 (FRAME lines and the T5/T6 records)
 _PENDING_RE = re.compile(r"pending_shown\s*=?\s*(\d+)")
-# beringia-viewer: 2375 frames in 322.9 s: 7.4 fps; ...
+_PENDING_DROPPED_RE = re.compile(r"pending_dropped\s*=?\s*(\d+)")
+# beringia-viewer: 2375 frames in 322.9 s: 12.0 fps; ...
 _VIEWER_RE = re.compile(r"([\d.]+) fps")
-MIN_FPS = 7.0
+# 1.5x the measured 7.4 fps baseline (docs/research/2026-12-06-zero-copy-protocol.md).
+MIN_FPS = 11.1
 _MARKERS = ("noise.txt", "stale.txt")
 
 
@@ -36,7 +44,13 @@ def _read(path):
         return None
 
 
-def check(evidence_dir, min_fps=MIN_FPS):
+def _last_int(pattern, text):
+    """The last integer a pattern matches in the text, or None."""
+    matches = pattern.findall(text or "")
+    return int(matches[-1]) if matches else None
+
+
+def check(evidence_dir, min_fps=MIN_FPS, injected=False):
     """Evidence directory -> ("PASS", []) or ("PENDING", reasons)."""
     evidence_dir = pathlib.Path(evidence_dir)
     reasons = []
@@ -53,19 +67,24 @@ def check(evidence_dir, min_fps=MIN_FPS):
         sent, answers, shown, unknown, dropped, bad, gaps = (int(v) for v in ring.groups())
         if unknown:
             reasons.append("ring: unknown=%d" % unknown)
-        if dropped:
-            reasons.append("ring: dropped=%d" % dropped)
         if gaps:
             reasons.append("ring: seq_gaps=%d" % gaps)
-    pending = _PENDING_RE.search(gpud or "")
-    if not pending or int(pending.group(1)) <= 0:
-        reasons.append("pending_shown is 0 (the ACK path was not exercised)")
-    viewer = _read(evidence_dir / "viewer.log")
-    rate = _VIEWER_RE.search(viewer or "")
-    if rate is None:
-        reasons.append("viewer.log: no fps line")
-    elif float(rate.group(1)) < min_fps:
-        reasons.append("viewer %.1f fps below %.1f" % (float(rate.group(1)), min_fps))
+        if injected:
+            pending_dropped = _last_int(_PENDING_DROPPED_RE, gpud) or 0
+            if dropped <= 0 and pending_dropped <= 0:
+                reasons.append("injected run: no dropped frame (the delay path was not exercised)")
+        else:
+            if dropped:
+                reasons.append("ring: dropped=%d" % dropped)
+            if not (_last_int(_PENDING_RE, gpud) or 0):
+                reasons.append("pending_shown is 0 (the ACK path was not exercised)")
+    if not injected:
+        viewer = _read(evidence_dir / "viewer.log")
+        rate = _VIEWER_RE.search(viewer or "")
+        if rate is None:
+            reasons.append("viewer.log: no fps line")
+        elif float(rate.group(1)) < min_fps:
+            reasons.append("viewer %.1f fps below %.1f" % (float(rate.group(1)), min_fps))
     for name in _MARKERS:
         if (evidence_dir / name).exists():
             reasons.append("%s recorded" % name)
@@ -76,8 +95,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="check a Z1 direct-write run's evidence")
     parser.add_argument("--evidence", required=True, type=pathlib.Path)
     parser.add_argument("--min-fps", type=float, default=MIN_FPS)
+    parser.add_argument("--injected", action="store_true",
+                        help="judge a 50/500 ms delay run (drops required; no fps rule)")
     args = parser.parse_args(argv)
-    verdict, reasons = check(args.evidence, args.min_fps)
+    verdict, reasons = check(args.evidence, args.min_fps, args.injected)
     print(verdict)
     for reason in reasons:
         print(reason)

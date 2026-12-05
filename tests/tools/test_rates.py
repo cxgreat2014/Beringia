@@ -30,6 +30,10 @@ GPUD = """[683467] ring 1 (display): 5523 sent, 5523 answers, 5523 shown, 0 unkn
 GPUD_READBACK = ("[1] BUDGET display_process n=7 mean=0.935 ms p50<=0.750 ms\n"
                  "[1] BUDGET readback n=120 mean=8.734 ms p50<=6.944 ms p95<=33.333 ms max=42.1 ms bins=0,0,0,0,0,0,1,2,3,4,5,6,7,8,9,10\n")
 
+GPUD_READBACK_MULTI = ("[100] BUDGET readback n=10 mean=9.0 ms p50<=1 ms\n"
+                       "[100] BUDGET readback n=10 mean=9.2 ms p50<=1 ms\n"
+                       "[200] BUDGET readback n=1 mean=2.0 ms p50<=1 ms\n")
+
 VIEWER = "beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; per look 0.09 ms (0.4% of the tiles changed)\n"
 
 class RatesTest(unittest.TestCase):
@@ -65,6 +69,10 @@ class RatesTest(unittest.TestCase):
     def test_gpud_parses_readback_budget(self):
         g = parse_gpud(GPUD_READBACK)
         self.assertAlmostEqual(g["readback_ms"], 8.734)
+
+    def test_readback_uses_the_dominant_serving_pid(self):
+        g = parse_gpud(GPUD_READBACK_MULTI)
+        self.assertAlmostEqual(g["readback_ms"], 9.1)
 
     def test_rates_degrades_when_files_are_missing(self):
         with tempfile.TemporaryDirectory() as d:

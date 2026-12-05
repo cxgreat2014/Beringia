@@ -41,18 +41,24 @@ exists (T5/T6); this path reuses it.
 ## 3. Failure injection (must pass before any product claim)
 
 - **Delayed write 50 ms:** the next frame waits or merges; no stale frame is displayed.
-- **Delayed write 500 ms:** the surface is not reused; the pipe drops the frame or shows the
-  previous complete frame, never a torn/old one.
+- **Delayed write 500 ms:** the surface is not reused; the frame is **dropped**. The pipeline
+  must never show a stale or torn surface. Keeping the previous already-complete frame on
+  screen is acceptable only while no surface was reused for it; a reused surface that shows
+  older content is a failure.
 - **Killed daemon mid-write:** the guest observes the ring close and falls back to the
   CPU copy (the `beringia_present=2` fallback), with no noise.
 
 ## 4. Acceptance gate
 
-`python3 -I tests/gpu/display_write_check.py --evidence DIR [--min-fps 7.0]` must PASS:
-0 unknown, 0 dropped, 0 seq gaps, `pending_shown > 0` (the ACK path was used), viewer fps at
-least the baseline, and no `noise.txt`/`stale.txt` marker (the operator records a visual
-failure there). A pass must also show fps ≥ 1.5× the current baseline (7.4 fps → ≥ 11.1 fps)
-in the same run.
+The normal run: `python3 -I tests/gpu/display_write_check.py --evidence DIR [--min-fps 11.1]`
+must PASS — 0 unknown, 0 dropped, 0 seq gaps, `pending_shown > 0` (the ACK path was used),
+viewer fps at least 1.5× the measured 7.4 fps baseline (≥ 11.1 fps), and no
+`noise.txt`/`stale.txt` marker (the operator records a visual failure there).
+
+An injection run is judged with `--injected`: it must show a dropped frame (`dropped > 0` or
+`pending_dropped > 0`) and no marker; the viewer-rate and `pending_shown` rules do not apply,
+because a stalled pipeline is the point of that run. The normal gate's `dropped == 0` rule
+never applies to an injected run.
 
 ## 5. Explicitly out of scope
 
