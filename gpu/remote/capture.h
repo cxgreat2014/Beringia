@@ -13,7 +13,7 @@
  * len is that payload length:
  *
  *   HELLO  struct bgr_capture_hello                                  16 bytes
- *   FRAME  struct bgr_capture_frame, then frame.len bytes of pixels  88 + len bytes
+ *   FRAME  struct bgr_capture_frame, then frame.len bytes of pixels  96 + len bytes
  *   UNMAP  struct bgr_capture_unmap                                  16 bytes
  *
  * A new frame's first chunk has offset 0; gpud drops an unfinished frame of the same surface when it arrives, so an
@@ -29,7 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BGR_CAPTURE_VERSION 1u                  /* this protocol's own; every message carries it */
+#define BGR_CAPTURE_VERSION 2u                  /* this protocol's own; every message carries it */
 #define BGR_CAPTURE_CHUNK_MAX (1u << 20)        /* largest chunk the parser accepts */
 
 /* op tags; local to this protocol (nothing of Apple or xnulinux sets them) */
@@ -56,10 +56,14 @@ struct bgr_capture_hello {
 
 /* A captured window frame's properties, repeated in every chunk. frame is the surface's monotonic frame number,
  * epoch changes on a resize or a new capture stream, display_time is the IOSurface's display time, format is the
- * IOSurface fourcc ('BGRA' is 0x42475241), and the dirty rectangle is in pixels. */
+ * IOSurface fourcc ('BGRA' is 0x42475241), and the dirty rectangle is in pixels. window_x/window_y are the guest
+ * window's top-left corner in guest screen points (SCWindow.frame.origin); V1 assumes pointPixelScale == 1 (a
+ * 1920x1080 VM), so the presenter maps a click with them unscaled. */
 struct capture_frame_meta {
 	uint32_t surface_id;
 	uint32_t window_id;
+	int32_t window_x;
+	int32_t window_y;
 	uint64_t frame;
 	uint64_t epoch;
 	uint64_t display_time;
@@ -93,10 +97,12 @@ struct bgr_capture_unmap {
 _Static_assert(sizeof(struct bgr_capture_hdr) == 24, "capture header ABI");
 _Static_assert(offsetof(struct bgr_capture_hdr, len) == 8, "ring.h reads the payload length at offset 8");
 _Static_assert(sizeof(struct bgr_capture_hello) == 16, "capture hello ABI");
-_Static_assert(sizeof(struct capture_frame_meta) == 64, "capture frame meta ABI");
-_Static_assert(sizeof(struct bgr_capture_frame) == 88, "capture frame ABI");
+_Static_assert(sizeof(struct capture_frame_meta) == 72, "capture frame meta ABI");
+_Static_assert(offsetof(struct capture_frame_meta, window_x) == 8, "capture frame window_x offset");
+_Static_assert(offsetof(struct capture_frame_meta, window_y) == 12, "capture frame window_y offset");
+_Static_assert(sizeof(struct bgr_capture_frame) == 96, "capture frame ABI");
 _Static_assert(offsetof(struct bgr_capture_frame, meta) == 0, "capture frame meta offset");
-_Static_assert(offsetof(struct bgr_capture_frame, len) == 80, "capture frame len offset");
+_Static_assert(offsetof(struct bgr_capture_frame, len) == 88, "capture frame len offset");
 _Static_assert(sizeof(struct bgr_capture_unmap) == 16, "capture unmap ABI");
 
 #endif /* BERINGIA_GPU_CAPTURE_H */

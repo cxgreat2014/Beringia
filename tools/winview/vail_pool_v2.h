@@ -75,7 +75,9 @@ struct vail2_global {
  */
 struct vail2_surface {
 	uint32_t id;                    /* the capture surface_id */
-	uint32_t window_id;             /* 0: viewer-link v2 does not carry one yet */
+	uint32_t window_id;             /* capture_frame_meta::window_id */
+	int32_t window_x;               /* guest window's top-left, screen points (capture_frame_meta::window_x) */
+	int32_t window_y;
 	uint64_t epoch;                 /* changes on a resize or a new capture stream */
 	uint32_t width;
 	uint32_t height;
@@ -87,7 +89,7 @@ struct vail2_surface {
 	uint64_t slot_off[VAIL2_SLOTS]; /* offsets from the section's base, 4 KiB aligned */
 	uint64_t slot_size;             /* capacity of each slot, page aligned */
 	uint64_t publish_seq;           /* +2 per publish; odd means a copy is in flight */
-	uint64_t reserved[6];
+	uint64_t reserved[5];
 };
 
 /* The presenter -> relay control message; 32 bytes, one write per record. */
@@ -113,6 +115,8 @@ static inline uint64_t vail2_align4k(uint64_t n)
 
 VAIL2_ASSERT(sizeof(struct vail2_global) == VAIL2_GLOBAL_BYTES, "VAIL v2: global header");
 VAIL2_ASSERT(sizeof(struct vail2_surface) == VAIL2_SURFACE_BYTES, "VAIL v2: surface record");
+VAIL2_ASSERT(offsetof(struct vail2_surface, window_x) == 8, "VAIL v2: surface window_x offset");
+VAIL2_ASSERT(offsetof(struct vail2_surface, window_y) == 12, "VAIL v2: surface window_y offset");
 VAIL2_ASSERT(sizeof(struct vail2_control) == 32, "VAIL v2: control message");
 VAIL2_ASSERT(VAIL2_SURFACE_OFF + VAIL2_MAX_SURFACES * VAIL2_SURFACE_BYTES <= VAIL2_DATA_OFF,
 	     "VAIL v2: the surface table ends before the slot area");

@@ -452,6 +452,8 @@ static void relay_on_frame(void *ctx, const struct bgr_link2_frame *f,
 	__atomic_store_n(&vs->publish_seq, seq + 1, __ATOMIC_RELEASE);
 	vs->id = f->surface_id;
 	vs->window_id = m->window_id;
+	vs->window_x = m->window_x;
+	vs->window_y = m->window_y;
 	vs->epoch = f->epoch;
 	vs->width = m->width;
 	vs->height = m->height;

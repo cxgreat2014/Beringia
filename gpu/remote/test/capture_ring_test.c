@@ -4,7 +4,7 @@
  * process and a pthread as the reader:
  *
  * 1. format: the wire structures' sizes and the one offset the host indexes by, and the chunk count of a 1080p frame.
- * 2. parse: a valid 24 + 88 byte message parses; a tampered version or payload length is -EINVAL.
+ * 2. parse: a valid 24 + 96 byte message parses; a tampered version or payload length is -EINVAL.
  * 3. broken: a producer tail more than data_size past the head is -EPIPE.
  * 4. timeout: no reader, so the 64 KiB ring fills, and a 100 ms deadline is -ETIMEDOUT.
  * 5. stream: 1920x1080x4 bytes sent in 1 MiB chunks through the 64 KiB ring; the reader parses every message,
@@ -79,15 +79,17 @@ static void test_format(void)
 {
 	CHECK(sizeof(struct bgr_capture_hdr) == 24);
 	CHECK(sizeof(struct bgr_capture_hello) == 16);
-	CHECK(sizeof(struct capture_frame_meta) == 64);
-	CHECK(sizeof(struct bgr_capture_frame) == 88);
+	CHECK(sizeof(struct capture_frame_meta) == 72);
+	CHECK(sizeof(struct bgr_capture_frame) == 96);
 	CHECK(sizeof(struct bgr_capture_unmap) == 16);
 	CHECK(offsetof(struct bgr_capture_frame, meta) == 0);
-	CHECK(offsetof(struct bgr_capture_frame, len) == 80);
-	CHECK(BGR_CAPTURE_VERSION == 1u);
+	CHECK(offsetof(struct bgr_capture_frame, len) == 88);
+	CHECK(offsetof(struct capture_frame_meta, window_x) == 8);
+	CHECK(offsetof(struct capture_frame_meta, window_y) == 12);
+	CHECK(BGR_CAPTURE_VERSION == 2u);
 	CHECK(BGR_CAPTURE_CHUNK_MAX == (1u << 20));
 	CHECK(bgr_capture_chunk_count(8294400, 1u << 20) == 8);
-	printf("format: 24/16/64/88/16 bytes, 8294400 bytes in 8 chunks\n");
+	printf("format: 24/16/72/96/16 bytes, window origin at 8/12, 8294400 bytes in 8 chunks\n");
 }
 
 static void test_parse(void)
@@ -258,6 +260,8 @@ static void test_stream(void)
 	memset(&meta, 0, sizeof(meta));
 	meta.surface_id = 3;
 	meta.window_id = 17;
+	meta.window_x = -12;
+	meta.window_y = 34;
 	meta.frame = 42;
 	meta.epoch = 2;
 	meta.display_time = 123456789;

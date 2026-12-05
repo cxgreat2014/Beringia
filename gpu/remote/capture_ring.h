@@ -2,7 +2,7 @@
 /*
  * The capture ring's producer (guest agent) and parser (gpud): capture.h's messages in a ring.h ring.
  *
- * bgr_capture_send splits one frame into chunks of at most max_chunk bytes, writes each as a 24 + 88 + chunk
+ * bgr_capture_send splits one frame into chunks of at most max_chunk bytes, writes each as a 24 + 96 + chunk
  * message, and publishes after every write that made progress. bgr_write accepts fewer bytes than offered and
  * publishes nothing, so without the publish the reader of a 64 KiB ring would never see the first fill and the
  * sender would wait forever; when a message is not done and the ring has no room, the caller's wait() runs and the
@@ -26,8 +26,8 @@
  * larger than BGR_CAPTURE_CHUNK_MAX, or if the count does not fit an int. */
 int bgr_capture_chunk_count(uint64_t total, uint32_t max_chunk);
 
-/* Parses one FRAME message's 24-byte header and 88-byte descriptor from msg (len bytes available, at least 112;
- * the chunk follows outside this call). Returns 0 or -EINVAL: bad op or version, hdr.len != 88 + frame.len, a
+/* Parses one FRAME message's 24-byte header and 96-byte descriptor from msg (len bytes available, at least 120;
+ * the chunk follows outside this call). Returns 0 or -EINVAL: bad op or version, hdr.len != 96 + frame.len, a
  * chunk length outside 1..BGR_CAPTURE_CHUNK_MAX, or offset/len outside total_len. Never reads past len. */
 int bgr_capture_parse(const void *msg, size_t len, struct bgr_capture_frame *out);
 

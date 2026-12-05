@@ -115,6 +115,18 @@ static struct bgr_link2_surface *find_surface(struct bgr_link2_shm *hdr, uint32_
 	return NULL;
 }
 
+/* The guest window origin each surface's frames carry (publish_buf sets it from the surface). */
+static void expected_origin(uint32_t sid, int32_t *x, int32_t *y)
+{
+	if (sid == SURF_A) {
+		*x = 12;
+		*y = -56;
+	} else {
+		*x = -34;
+		*y = 78;
+	}
+}
+
 /* ---- the fake viewer's wire side ---- */
 
 static int xconnect(const char *path)
@@ -247,8 +259,11 @@ static void on_setup(struct viewer *v, const struct bgr_link2_setup *m, int fd)
 static void check_frame(const struct viewer *v, const struct bgr_link2_frame *f, struct observed *seen)
 {
 	struct bgr_link2_surface *sh = find_surface(v->hdr, f->surface_id);
+	int32_t wx, wy;
 
 	CHECK(sh != NULL);
+	expected_origin(f->surface_id, &wx, &wy);
+	CHECK(sh->window_x == wx && sh->window_y == wy);
 	CHECK(sh->epoch == f->epoch);
 	CHECK(f->slot < sh->slots);
 	CHECK(sh->width && sh->height && sh->stride >= sh->width * 4);
@@ -446,6 +461,9 @@ static int run_second(struct viewer *v)
 	CHECK(v->hdr->nsurfaces == 2);
 	CHECK(find_surface(v->hdr, SURF_A) && find_surface(v->hdr, SURF_A)->epoch == EPOCH_A);
 	CHECK(find_surface(v->hdr, SURF_B) && find_surface(v->hdr, SURF_B)->epoch == EPOCH_B);
+	/* SETUP remaps the header: the surface records still carry the guest window origins. */
+	CHECK(find_surface(v->hdr, SURF_A)->window_x == 12 && find_surface(v->hdr, SURF_A)->window_y == -56);
+	CHECK(find_surface(v->hdr, SURF_B)->window_x == -34 && find_surface(v->hdr, SURF_B)->window_y == 78);
 	report(v->rep, 'R');
 	/* exactly the two in-flight A frames, in either slot order */
 	while (!replayed4 || !replayed5) {
@@ -554,9 +572,13 @@ static int publish_buf(struct bgr_link2_server *s, uint32_t sid, uint64_t epoch,
 		       uint32_t w, uint32_t h, const uint8_t *buf)
 {
 	struct capture_frame_meta m;
+	int32_t wx, wy;
 
 	memset(&m, 0, sizeof(m));
 	m.surface_id = sid;
+	expected_origin(sid, &wx, &wy);
+	m.window_x = wx;
+	m.window_y = wy;
 	m.frame = frame;
 	m.epoch = epoch;
 	m.width = w;

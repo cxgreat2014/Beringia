@@ -478,6 +478,8 @@ static void *sender_main(void *arg)
 @interface CaptureStream : NSObject <SCStreamOutput, SCStreamDelegate>
 @property (nonatomic, assign) struct sender *sender;
 @property (nonatomic, assign) uint32_t window_id;
+@property (nonatomic, assign) int32_t window_x;         /* the window's screen origin, guest points */
+@property (nonatomic, assign) int32_t window_y;
 @property (nonatomic, assign) int fps;
 @property (nonatomic, assign) float scale;
 @property (nonatomic, assign) BOOL verbose;
@@ -612,6 +614,8 @@ static void *sender_main(void *arg)
 
 		memset(&meta, 0, sizeof(meta));
 		meta.window_id = self.window_id;
+		meta.window_x = self.window_x;
+		meta.window_y = self.window_y;
 		meta.display_time = sck_sample_display_time(info);
 		meta.width = width;
 		meta.height = height;
@@ -666,11 +670,11 @@ static void *sender_main(void *arg)
 		}
 		if (log_frame)
 			printf("beringia-capture: %s: frame %llu status=%s ios=%u %ux%u bpr=%u epoch=%llu display=%llu "
-			       "dirty=%u,%u %ux%u\n",
+			       "dirty=%u,%u %ux%u origin=%d,%d\n",
 			       self.label.UTF8String ?: "?", (unsigned long long)frame_now,
 			       sck_status_name(status), surface_id, width, height, stride,
 			       (unsigned long long)epoch_now, (unsigned long long)meta.display_time, meta.dirty_x,
-			       meta.dirty_y, meta.dirty_w, meta.dirty_h);
+			       meta.dirty_y, meta.dirty_w, meta.dirty_h, meta.window_x, meta.window_y);
 	}
 }
 
@@ -730,6 +734,10 @@ static StreamSlot *start_stream(SCWindow *window, int fps, struct sender *sender
 	output = [[CaptureStream alloc] init];
 	output.sender = sender;
 	output.window_id = (uint32_t)window.windowID;
+	/* V1 assumes pointPixelScale == 1 (1920x1080 VM): the origin stays in points, unscaled. P2 records the
+	 * actual scale; if it is not 1, C2's mapping scales the origin by point_width/width instead. */
+	output.window_x = (int32_t)llround(window.frame.origin.x);
+	output.window_y = (int32_t)llround(window.frame.origin.y);
 	output.fps = fps;
 	output.scale = scale;
 	output.configured_width = width;
@@ -768,8 +776,8 @@ static StreamSlot *start_stream(SCWindow *window, int fps, struct sender *sender
 		return nil;
 	}
 
-	printf("beringia-capture: %s started: %zux%zu @ %d fps (filter scale %.2f)\n",
-	       output.label.UTF8String, width, height, fps, scale);
+	printf("beringia-capture: %s started: %zux%zu @ %d fps (pointPixelScale %.2f, origin %d,%d)\n",
+	       output.label.UTF8String, width, height, fps, scale, output.window_x, output.window_y);
 	slot = [[StreamSlot alloc] init];
 	slot.stream = stream;
 	slot.output = output;
@@ -883,6 +891,9 @@ static void watch_windows(NSArray<StreamSlot *> *slots)
 			output.closed = YES;
 			continue;
 		}
+		/* the window may have moved; the origin stays in points (V1: pointPixelScale == 1) */
+		output.window_x = (int32_t)llround(window.frame.origin.x);
+		output.window_y = (int32_t)llround(window.frame.origin.y);
 		if (!window.onScreen || window.frame.size.width <= 0 || window.frame.size.height <= 0)
 			continue;
 		width = (size_t)llround(window.frame.size.width * output.scale);

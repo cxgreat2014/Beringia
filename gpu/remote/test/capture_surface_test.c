@@ -107,6 +107,8 @@ static void send_chunk_ring(struct capture_registry *r, unsigned ring, uint32_t 
 	memset(&m, 0, sizeof(m));
 	m.meta.surface_id = surface_id;
 	m.meta.window_id = 11;
+	m.meta.window_x = -7;
+	m.meta.window_y = 19;
 	m.meta.frame = frame;
 	m.meta.epoch = epoch;
 	m.meta.display_time = 1000000ull + frame;
@@ -165,6 +167,8 @@ static void test_one_frame(void)
 	send_frame(r, SURFACE, 100, EPOCH, src, -1);
 	CHECK(f.n == 1);
 	CHECK(f.pub[0].meta.surface_id == SURFACE);
+	CHECK(f.pub[0].meta.window_id == 11);
+	CHECK(f.pub[0].meta.window_x == -7 && f.pub[0].meta.window_y == 19);
 	CHECK(f.pub[0].meta.frame == 100);
 	CHECK(f.pub[0].meta.epoch == EPOCH);
 	CHECK(f.pub[0].meta.display_time == 1000100ull);

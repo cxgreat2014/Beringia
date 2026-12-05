@@ -179,10 +179,11 @@ int main(int argc, char **argv)
 			result = 1;
 			continue;
 		}
-		std::printf("vail-map2: surface index=%u id=%u window_id=%u epoch=%llu width=%u height=%u "
-			    "stride=%u format=0x%08x latest_frame=%llu latest_slot=%u flags=0x%x "
+		std::printf("vail-map2: surface index=%u id=%u window_id=%u win_x=%d win_y=%d epoch=%llu "
+			    "width=%u height=%u stride=%u format=0x%08x latest_frame=%llu latest_slot=%u flags=0x%x "
 			    "slot_off0=0x%llx slot_off1=0x%llx slot_size=%llu publish_seq=%llu\n",
-			    i, surface.id, surface.window_id, (unsigned long long)surface.epoch,
+			    i, surface.id, surface.window_id, (int)surface.window_x, (int)surface.window_y,
+			    (unsigned long long)surface.epoch,
 			    surface.width, surface.height, surface.stride, surface.format,
 			    (unsigned long long)surface.latest_frame, surface.latest_slot, surface.flags,
 			    (unsigned long long)surface.slot_off[0],

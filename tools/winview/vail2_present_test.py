@@ -4,9 +4,9 @@
 
 Phase 1 (B3, unchanged): the test process is the fake producer. Python ctypes creates a
 pagefile-backed section in this session's BaseNamedObjects, writes the frozen vail_pool_v2.h header
-and two surfaces with known geometry and latest frames, and keeps the section mapped while
+and two surfaces with known geometry, window origin and latest frames, and keeps the section mapped while
 vail-map2.exe opens it read-only. The mapper must print each surface's
-id/window_id/epoch/geometry/format/latest_frame/latest_slot and exit 0. A missing section, a bad
+id/window_id/win_x/win_y/epoch/geometry/format/latest_frame/latest_slot and exit 0. A missing section, a bad
 magic/version, a total size outside the frozen 256 MiB ceiling or larger than the mapping, and an
 out-of-bounds slot offset must each exit nonzero with a message on stderr.
 
@@ -53,9 +53,9 @@ VAIL2_FMT_BGRA = 0x42475241
 
 # struct vail2_global: magic, version, surfaces, stop, control_seq, publishes, bytes + 3 reserved u64
 VAIL2_GLOBAL_FMT = "<4I3Q3Q"
-# struct vail2_surface: id, window_id, epoch, w, h, stride, format, latest_frame, latest_slot, flags,
-#                       slot_off[2], slot_size, publish_seq, reserved[6]
-VAIL2_SURF_FMT = "<2IQ4IQ2I2QQQ6Q"
+# struct vail2_surface: id, window_id, window_x, window_y, epoch, w, h, stride, format, latest_frame,
+#                       latest_slot, flags, slot_off[2], slot_size, publish_seq, reserved[5]
+VAIL2_SURF_FMT = "<2I2iQ4IQ2I2QQQ5Q"
 assert struct.calcsize(VAIL2_GLOBAL_FMT) == VAIL2_GLOBAL_BYTES
 assert struct.calcsize(VAIL2_SURF_FMT) == VAIL2_SURFACE_BYTES
 
@@ -67,12 +67,14 @@ FILE_MAP_WRITE = 0x0002
 SECTION_BYTES = 0x9000
 SURFACES = (
     {
-        "id": 101, "window_id": 7001, "epoch": 11, "width": 64, "height": 32, "stride": 256,
+        "id": 101, "window_id": 7001, "window_x": 11, "window_y": -7, "epoch": 11,
+        "width": 64, "height": 32, "stride": 256,
         "format": VAIL2_FMT_BGRA, "latest_frame": 41, "latest_slot": 1, "slot_size": 8192,
         "publish_seq": 8, "slot_off": (0x1000, 0x3000),
     },
     {
-        "id": 202, "window_id": 7002, "epoch": 22, "width": 48, "height": 24, "stride": 192,
+        "id": 202, "window_id": 7002, "window_x": 300, "window_y": 42, "epoch": 22,
+        "width": 48, "height": 24, "stride": 192,
         "format": VAIL2_FMT_BGRA, "latest_frame": 42, "latest_slot": 0, "slot_size": 8192,
         "publish_seq": 4, "slot_off": (0x5000, 0x7000),
     },
@@ -94,9 +96,9 @@ VAIL2_CONTROL_FMT = "<4I2Q"
 assert struct.calcsize(VAIL2_CONTROL_FMT) == 32
 
 # Byte offsets inside one 128-byte struct vail2_surface that the publisher updates per frame.
-SURF_LATEST_FRAME_OFF = 32
-SURF_LATEST_SLOT_OFF = 40
-SURF_PUBLISH_SEQ_OFF = 72
+SURF_LATEST_FRAME_OFF = 40
+SURF_LATEST_SLOT_OFF = 48
+SURF_PUBLISH_SEQ_OFF = 80
 # Global publishes counter (struct vail2_global: magic, version, surfaces, stop, control_seq,
 # publishes, bytes, reserved[3]).
 GLOBAL_PUBLISHES_OFF = 24
@@ -177,11 +179,12 @@ def create_section(lib, name, magic=VAIL2_MAGIC, version=VAIL2_VERSION, header_b
             if slot_override is not None and index == slot_override[0]:
                 offsets[slot_override[1]] = slot_override[2]
             producer.write(VAIL2_SURFACE_OFF + index * VAIL2_SURFACE_BYTES, struct.pack(
-                VAIL2_SURF_FMT, surface["id"], surface["window_id"], surface["epoch"],
+                VAIL2_SURF_FMT, surface["id"], surface["window_id"],
+                surface["window_x"], surface["window_y"], surface["epoch"],
                 surface["width"], surface["height"], surface["stride"], surface["format"],
                 surface["latest_frame"], surface["latest_slot"], VAIL2_SURFACE_LIVE,
                 offsets[0], offsets[1], surface["slot_size"], surface["publish_seq"],
-                0, 0, 0, 0, 0, 0))
+                0, 0, 0, 0, 0))
         return producer
     except Exception:
         producer.close()
@@ -227,6 +230,10 @@ def check_surface(fields, surface):
         got = int(fields[key], 0)
         if got != surface[key]:
             raise Failure(f"surface {surface['id']} {key}={got}, wanted {surface[key]}")
+    for mapper_key, spec_key in (("win_x", "window_x"), ("win_y", "window_y")):
+        got = int(fields[mapper_key], 0)
+        if got != surface[spec_key]:
+            raise Failure(f"surface {surface['id']} {mapper_key}={got}, wanted {surface[spec_key]}")
     for key, wanted in zip(("slot_off0", "slot_off1"), surface["slot_off"]):
         got = int(fields[key], 0)
         if got != wanted:
@@ -243,7 +250,7 @@ def presenter_layout():
         stride = spec["width"] * 4
         slot_size = (stride * spec["height"] + 4095) & ~4095
         layout.append({
-            "id": spec["id"], "window_id": 0, "epoch": spec["epoch"],
+            "id": spec["id"], "window_id": 0, "window_x": 0, "window_y": 0, "epoch": spec["epoch"],
             "width": spec["width"], "height": spec["height"], "stride": stride,
             "format": VAIL2_FMT_BGRA, "slot_size": slot_size,
             "slot_off": (base, base + slot_size),
@@ -262,11 +269,12 @@ def create_presenter_section(lib, name, layout, total):
                                       0, 0, total, 0, 0, 0))
         for index, surface in enumerate(layout):
             producer.write(VAIL2_SURFACE_OFF + index * VAIL2_SURFACE_BYTES, struct.pack(
-                VAIL2_SURF_FMT, surface["id"], surface["window_id"], surface["epoch"],
+                VAIL2_SURF_FMT, surface["id"], surface["window_id"],
+                surface["window_x"], surface["window_y"], surface["epoch"],
                 surface["width"], surface["height"], surface["stride"], surface["format"],
                 surface["latest_frame"], surface["latest_slot"], VAIL2_SURFACE_LIVE,
                 surface["slot_off"][0], surface["slot_off"][1], surface["slot_size"],
-                surface["publish_seq"], 0, 0, 0, 0, 0, 0))
+                surface["publish_seq"], 0, 0, 0, 0, 0))
         return producer
     except Exception:
         producer.close()

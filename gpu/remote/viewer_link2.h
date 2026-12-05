@@ -142,6 +142,8 @@ struct bgr_link2_surface {
 	uint32_t slots;                 /* BGR_LINK2_SLOTS when live, 0 when withdrawn */
 	uint32_t latest_slot;           /* the slot holding latest_frame */
 	uint32_t window_id;             /* capture_frame_meta::window_id of the published frame */
+	int32_t window_x;               /* guest window's top-left, screen points (capture_frame_meta::window_x) */
+	int32_t window_y;
 	uint64_t epoch;
 	uint64_t latest_frame;
 	uint64_t publish_seq;           /* +1 per publish (the seqlock word) */
@@ -219,6 +221,7 @@ struct bgr_link2_bye {
 #endif
 
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_shm) <= BGR_LINK2_HDR, "viewer link v2: header fits its page");
+BGR_LINK2_ASSERT(sizeof(struct bgr_link2_surface) == 88, "viewer link v2: surface record");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_hello) == 16, "viewer link v2: HELLO");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_setup) == 48, "viewer link v2: SETUP");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_frame) == 32, "viewer link v2: FRAME");
@@ -259,8 +262,8 @@ struct bgr_link2_server *bgr_link2_server_create(const char *path, uid_t owner, 
  * for the same surface and epoch also fails (-EALREADY), because its ACK could not tell the two apart.
  * A slot over BGR_LINK2_SLOT_MAX is -EINVAL; a pool that would exceed BGR_LINK2_POOL_MAX is -ENOSPC
  * (also counted in stats.dropped). The first publish of a surface allocates the table entry and the
- * slot regions; the memfd may grow and a fresh SETUP is sent to every viewer. The frame's window_id
- * (capture_frame_meta::window_id) is stored in the surface record for the presenter. Never blocks. 0
+ * slot regions; the memfd may grow and a fresh SETUP is sent to every viewer. The frame's window_id and
+ * window_x/window_y (capture_frame_meta) are stored in the surface record for the presenter. Never blocks. 0
  * on success.
  */
 int bgr_link2_server_publish(struct bgr_link2_server *s, const void *pixels, const struct capture_frame_meta *m);
@@ -303,9 +306,9 @@ struct bgr_link2_client;
  *        or the server re-sent it); the previous mapping is unmapped before this call, so a caller must
  *        not keep pointers into it and must re-derive them from the next setup/frame call.
  * frame: a doorbell for {surface_id, frame, slot, epoch}. meta is the surface's geometry from the
- *        header at processing time (window_id included) and pixels points at the FRAME's slot
- *        (meta->stride * meta->height bytes are valid; the slot stays stable until this client ACKs
- *        the frame).
+ *        header at processing time (window_id and window_x/window_y included) and pixels points at the
+ *        FRAME's slot (meta->stride * meta->height bytes are valid; the slot stays stable until this client
+ *        ACKs the frame).
  * unmap: the surface was withdrawn; its record is gone from the header.
  */
 struct bgr_link2_client_cbs {

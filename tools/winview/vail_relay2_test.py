@@ -8,7 +8,7 @@ from source, starts it against both endpoints, and inspects the VAIL v2 section 
 
 Phases (--phase, default all):
 
-  main     two surfaces appear at surface[] with their geometry, window_id, latest_frame/latest_slot
+  main     two surfaces appear at surface[] with their geometry, window_id, window origin, latest_frame/latest_slot
            and 4 KiB-aligned slots at or after 0x1000; each publish moves the surface's seqlock
            (publish_seq) and the slot named by latest_slot holds exactly that frame's pixels. A
            presenter ACK {surface_id, frame, epoch} frees the VAIL slot by frame and is forwarded to
@@ -53,9 +53,10 @@ BGR_LINK2_UNMAP = 5
 BGR_LINK2_BYE = 6
 BGR_LINK2_FMT_BGRA = 0x42475241
 
-# struct bgr_link2_surface, 80 bytes: 8 u32 then 6 u64; the 8th u32 is window_id
-LINK2_SURF_FMT = "<8I6Q"
+# struct bgr_link2_surface, 88 bytes: 8 u32, window_x/window_y (int32), then 6 u64
+LINK2_SURF_FMT = "<8I2i6Q"
 LINK2_SURF_BYTES = struct.calcsize(LINK2_SURF_FMT)
+assert LINK2_SURF_BYTES == 88
 # struct bgr_link2_shm's fixed part, 56 bytes: 6 u32 then 4 u64
 LINK2_HDR_FMT = "<6I4Q"
 LINK2_HDR_BYTES = struct.calcsize(LINK2_HDR_FMT)
@@ -75,9 +76,10 @@ VAIL2_CONTROL_FMT = "<4I2Q"
 
 # struct vail2_global: magic, version, surfaces, stop, control_seq, publishes, bytes + 3 reserved u64
 VAIL2_GLOBAL_FMT = "<4I3Q3Q"
-# struct vail2_surface: id, window_id, epoch, w, h, stride, format, latest_frame, latest_slot, flags,
-#                       slot_off[2], slot_size, publish_seq, reserved[6]
-VAIL2_SURF_FMT = "<2IQ4IQ2I2QQQ6Q"
+# struct vail2_surface: id, window_id, window_x, window_y, epoch, w, h, stride, format, latest_frame,
+#                       latest_slot, flags, slot_off[2], slot_size, publish_seq, reserved[5]
+VAIL2_SURF_FMT = "<2I2iQ4IQ2I2QQQ5Q"
+assert struct.calcsize(VAIL2_SURF_FMT) == VAIL2_SURFACE_BYTES
 
 SURF_A = 101
 SURF_B = 202
@@ -88,6 +90,10 @@ EPOCH_C = 33
 WIN_A = 7001
 WIN_B = 7002
 WIN_C = 7003
+# The guest window origin (screen points) each surface carries through the link and into the section.
+ORIGIN_A = (120, -30)
+ORIGIN_B = (-64, 75)
+ORIGIN_C = (300, 400)
 
 # The VAIL section is exactly two 4 KiB-aligned slots per surface for A and B; C cannot fit.
 SECTION_BYTES = VAIL2_DATA_OFF + 2 * (VAIL2_SLOTS * 8192)
@@ -182,7 +188,7 @@ class FakePool:
         self.header_map_size = size
         self._write_header()
 
-    def add_surface(self, sid, epoch, width, height, window_id, fmt=BGR_LINK2_FMT_BGRA):
+    def add_surface(self, sid, epoch, width, height, window_id, origin=(0, 0), fmt=BGR_LINK2_FMT_BGRA):
         stride = width * 4
         slot_size = align4k(stride * height)
         offsets = []
@@ -192,6 +198,8 @@ class FakePool:
         self.surfaces[sid] = {
             "id": sid,
             "window_id": window_id,
+            "window_x": origin[0],
+            "window_y": origin[1],
             "epoch": epoch,
             "width": width,
             "height": height,
@@ -222,7 +230,8 @@ class FakePool:
             struct.pack_into(
                 LINK2_SURF_FMT, self.map, LINK2_HDR_BYTES + record["index"] * LINK2_SURF_BYTES,
                 record["id"], record["width"], record["height"], record["stride"], record["format"],
-                record["slots"], record["latest_slot"], record["window_id"], record["epoch"],
+                record["slots"], record["latest_slot"], record["window_id"],
+                record["window_x"], record["window_y"], record["epoch"],
                 record["latest_frame"], record["publish_seq"], record["slot_size"],
                 record["slot_off"][0], record["slot_off"][1],
             )
@@ -386,13 +395,14 @@ class Vail:
     def surface(self, sid):
         for i in range(VAIL2_MAX_SURFACES):
             values = struct.unpack_from(VAIL2_SURF_FMT, self.map, VAIL2_SURFACE_OFF + i * VAIL2_SURFACE_BYTES)
-            if values[0] == sid and values[9] != 0:
+            if values[0] == sid and values[11] != 0:
                 return {
-                    "index": i, "id": values[0], "window_id": values[1], "epoch": values[2],
-                    "width": values[3], "height": values[4], "stride": values[5], "format": values[6],
-                    "latest_frame": values[7], "latest_slot": values[8], "flags": values[9],
-                    "slot_off": [values[10], values[11]], "slot_size": values[12],
-                    "publish_seq": values[13],
+                    "index": i, "id": values[0], "window_id": values[1],
+                    "window_x": values[2], "window_y": values[3], "epoch": values[4],
+                    "width": values[5], "height": values[6], "stride": values[7], "format": values[8],
+                    "latest_frame": values[9], "latest_slot": values[10], "flags": values[11],
+                    "slot_off": [values[12], values[13]], "slot_size": values[14],
+                    "publish_seq": values[15],
                 }
         return None
 
@@ -546,9 +556,9 @@ def phase_main(binary, work, log):
         # B1 starts header-only and re-sends SETUP when the pool grows; exercise both mappings.
         run.link.send_setup(pool)
         pool.set_map_size(0xD000)
-        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A)
-        pool.add_surface(SURF_B, EPOCH_B, 48, 24, WIN_B)
-        pool.add_surface(SURF_C, EPOCH_C, 64, 32, WIN_C)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A, ORIGIN_A)
+        pool.add_surface(SURF_B, EPOCH_B, 48, 24, WIN_B, ORIGIN_B)
+        pool.add_surface(SURF_C, EPOCH_C, 64, 32, WIN_C, ORIGIN_C)
         run.link.send_setup(pool)
 
         vail = Vail(str(run.section_path), SECTION_BYTES)
@@ -570,6 +580,8 @@ def phase_main(binary, work, log):
             raise Failure(f"surface A geometry is wrong: {record}")
         if record["window_id"] != WIN_A:
             raise Failure(f"surface A window_id {record['window_id']} != {WIN_A}")
+        if (record["window_x"], record["window_y"]) != ORIGIN_A:
+            raise Failure(f"surface A origin {record['window_x'], record['window_y']} != {ORIGIN_A}")
         if record["slot_size"] != 8192:
             raise Failure(f"surface A slot_size {record['slot_size']}")
         for offset in record["slot_off"]:
@@ -607,6 +619,8 @@ def phase_main(binary, work, log):
             raise Failure(f"surface B geometry is wrong: {recordb}")
         if recordb["window_id"] != WIN_B:
             raise Failure(f"surface B window_id {recordb['window_id']} != {WIN_B}")
+        if (recordb["window_x"], recordb["window_y"]) != ORIGIN_B:
+            raise Failure(f"surface B origin {recordb['window_x'], recordb['window_y']} != {ORIGIN_B}")
         vail.check_frame_pixels(SURF_B, recordb["latest_slot"], 1)
         header = vail.global_header()
         if header["surfaces"] != 2:
@@ -712,6 +726,8 @@ def phase_main(binary, work, log):
         log.write(f"after C2: {recordc}")
         if recordc["window_id"] != WIN_C:
             raise Failure(f"surface C window_id {recordc['window_id']} != {WIN_C}")
+        if (recordc["window_x"], recordc["window_y"]) != ORIGIN_C:
+            raise Failure(f"surface C origin {recordc['window_x'], recordc['window_y']} != {ORIGIN_C}")
         vail.check_frame_pixels(SURF_C, recordc["latest_slot"], 2)
         if vail.global_header()["surfaces"] != 2:
             raise Failure("the retried surface was not added to the section")
@@ -814,7 +830,7 @@ def phase_stall(binary, work, log):
         run.connect_control()
         pool = FakePool(0x5000)
         pool.set_map_size(0x5000)
-        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A)
+        pool.add_surface(SURF_A, EPOCH_A, 64, 32, WIN_A, ORIGIN_A)
         run.link.send_setup(pool)
         vail = Vail(str(run.section_path), SECTION_BYTES)
 
