@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Route C V1 end-to-end runner: the stages that are executable without a macOS guest.
 
-    python -I tests/gpu/route-c-e2e.py --out DIR [--list] [--real] [--skip-build]
+    python -I tests/gpu/route-c-e2e.py --out DIR [--list] [--real] [--soak SECONDS] [--self-test]
+                                       [--skip-build] [--distro NAME] [--repo WSL_PATH]
 
 Default: build the Linux/Windows-stage artifacts, then run the five stage suites in this order:
 
@@ -14,6 +15,7 @@ Default: build the Linux/Windows-stage artifacts, then run the five stage suites
 
 Each stage prints PASS <stage> or FAIL <stage>; the command exits 0 only when every stage passed.
 Every stage's output is kept under --out, and a failure's tail is printed, so nothing is hidden.
+--out must not be inside the repository (the runner refuses with exit 2).
 
 What this is not
 ----------------
@@ -21,22 +23,31 @@ This machine cannot run the guest half: ScreenCaptureKit, TCC, the capture ring 
 beringia-gpud's CAPTURE counters, the real VAIL section and the visible full-screen viewer all need a
 runq macOS boot. Those are the P1/P2/P3/soak gates. The local run proves the stage suites and their
 protocols only; it never reports a real gate as PASS. `--real` prints the pending gate checklist with
-the exact commands and required observations and exits 0 without booting anything.
+the exact commands and required observations and exits 0 without booting anything. `--soak` is a
+real-gate-only mode: it prints the soak procedure and exits 2 locally instead of faking a run.
 
 Run the full runner from Windows (Git Bash or PowerShell): the presenter stage is a Windows process
 and needs real HWNDs. From a WSL shell stages 1-4 run natively and stage 5 fails with that reason.
 Linux stages are invoked through `wsl.exe -d <distro> --exec bash -lc ...`; `--exec` (not a bare `--`)
 forwards the arguments after the bash script (the same workaround the other Windows-side tests use).
 
+Timeouts start the child in its own session/process group and kill that group. On Windows
+`taskkill /T` kills wsl.exe and its Windows children; a Linux process already running under WSL may
+outlive a killed wsl.exe. The stage is still reported FAIL with its log, so the timeout is visible.
+
 The repository is three directories above this file; output goes to --out (never into the repository).
 """
 
 import argparse
+import contextlib
+import io
 import os
 import pathlib
 import shlex
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 DISTRO = "Ubuntu-24.04"
@@ -54,6 +65,12 @@ STAGES = [
     ("vail-relay2", "linux", 600,
      'python3 -I tools/winview/vail_relay2_test.py --out "{out}/vail-relay2"'),
     ("vail2-present", "windows", 900, None),
+]
+
+# The self-test's one stage points at a binary that does not exist; it must FAIL visibly and exit 1.
+SELF_TEST_STAGES = [
+    ("capture-ring", "linux", 120,
+     '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/route-c-e2e-self-test-missing"'),
 ]
 
 
@@ -84,6 +101,14 @@ def to_wsl_path(path, distro=None):
     return completed.stdout.strip()
 
 
+def inside_repo(path):
+    try:
+        path.resolve().relative_to(REPO.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def tail(path, lines=40):
     try:
         text = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -92,27 +117,47 @@ def tail(path, lines=40):
     return "\n".join(text[-lines:])
 
 
+def kill_tree(process):
+    """Kill the child's process group (POSIX) or process tree (Windows)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=False)
+    else:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+
+
 def run_logged(command, log_path, timeout):
     """Run command with combined output in log_path. Returns (ok, seconds, detail)."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     header = "$ " + " ".join(shlex.quote(str(part)) for part in command)
     started = time.monotonic()
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+             if os.name == "nt" else {"start_new_session": True})
     try:
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             log.write(header + "\n")
             log.flush()
-            completed = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                                       timeout=timeout)
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **group)
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(process)
+                process.wait()
+                return False, time.monotonic() - started, f"timeout after {timeout}s"
         seconds = time.monotonic() - started
-        if completed.returncode != 0:
-            return False, seconds, f"exit {completed.returncode}"
+        if process.returncode != 0:
+            return False, seconds, f"exit {process.returncode}"
         return True, seconds, "ok"
-    except subprocess.TimeoutExpired:
-        seconds = time.monotonic() - started
-        return False, seconds, f"timeout after {timeout}s"
     except FileNotFoundError as error:
-        seconds = time.monotonic() - started
-        return False, seconds, str(error)
+        return False, time.monotonic() - started, str(error)
 
 
 def wsl_run(command, log_path, timeout, repo_wsl):
@@ -120,14 +165,13 @@ def wsl_run(command, log_path, timeout, repo_wsl):
     return run_logged(["wsl.exe", "-d", DISTRO, "--exec", "bash", "-lc", script], log_path, timeout)
 
 
-def native_run(command, log_path, timeout):
-    script = f"cd {shlex.quote(str(REPO))} && {command}"
+def native_run(command, log_path, timeout, repo_path):
+    script = f"cd {shlex.quote(str(repo_path))} && {command}"
     return run_logged(["bash", "-lc", script], log_path, timeout)
 
 
 def build_steps(out, out_wsl, repo_wsl):
-    """The three build steps; each returns (label, ok, seconds, detail)."""
-    winview = out / "winview"
+    """The three build steps; each returns (label, ok, seconds, detail, log)."""
     winview_wsl = out_wsl.rstrip("/") + "/winview"
     winview_args = " ".join(shlex.quote(f"{winview_wsl}/{leaf}") for leaf in (
         "winview.exe", "feed-server", "shm-server", "winfeed",
@@ -143,7 +187,7 @@ def build_steps(out, out_wsl, repo_wsl):
         if WINDOWS:
             ok, seconds, detail = wsl_run(command, log, timeout, repo_wsl)
         else:
-            ok, seconds, detail = native_run(command, log, timeout)
+            ok, seconds, detail = native_run(command, log, timeout, repo_wsl)
         results.append((label, ok, seconds, detail, log))
         say(f"{'PASS' if ok else 'FAIL'} {label} {seconds:.1f}s (log {log})")
         if not ok:
@@ -153,33 +197,35 @@ def build_steps(out, out_wsl, repo_wsl):
     return results
 
 
-def presenter_command(out):
-    """The Windows presenter stage: the test is run with python -I, as the other Windows tests are."""
+def presenter_command(out, repo_wsl):
+    """The Windows presenter stage: run with python -I as the other Windows tests, with the same
+    --distro/--repo the runner was given (the test uses them if it has to build the binaries)."""
     test = REPO / "tools" / "winview" / "vail2_present_test.py"
     winview = out / "winview"
     return [sys.executable, "-I", str(test), "--out", str(out / "vail2-present"),
             "--mapper", str(winview / "vail-map2.exe"),
-            "--presenter", str(winview / "beringia-presenter.exe")]
+            "--presenter", str(winview / "beringia-presenter.exe"),
+            "--distro", DISTRO, "--repo", str(repo_wsl)]
 
 
-def run_local(out, skip_build):
+def run_local(out, skip_build, stages=STAGES, repo=None):
+    if inside_repo(out):
+        say(f"FAIL setup: --out {out} is inside the repository ({REPO}); write logs outside it")
+        return 2
     out.mkdir(parents=True, exist_ok=True)
-    repo_wsl = None
-    out_wsl = None
-    if not WINDOWS:
-        out_wsl = str(out)
-    else:
-        try:
-            out_wsl = to_wsl_path(out)
-        except RunnerError as error:
-            say(f"FAIL setup: {error}")
-            return 1
-    if WINDOWS:
-        try:
+    out_wsl = str(out) if not WINDOWS else None
+    try:
+        if repo:
+            repo_wsl = repo
+        elif WINDOWS:
             repo_wsl = to_wsl_path(REPO)
-        except RunnerError as error:
-            say(f"FAIL setup: {error}")
-            return 1
+        else:
+            repo_wsl = str(REPO)
+        if WINDOWS and out_wsl is None:
+            out_wsl = to_wsl_path(out)
+    except RunnerError as error:
+        say(f"FAIL setup: {error}")
+        return 1
 
     build_ok = True
     if skip_build:
@@ -191,7 +237,7 @@ def run_local(out, skip_build):
             say("FAIL build (a build step failed; the stages are not run)")
 
     results = []
-    for name, kind, timeout, linux_command in STAGES:
+    for name, kind, timeout, linux_command in stages:
         if not build_ok:
             results.append((name, False, 0.0, "not run: build failed", None))
             say(f"FAIL {name} (not run: build failed)")
@@ -202,13 +248,13 @@ def run_local(out, skip_build):
             continue
         log = out / f"{name}.log"
         if kind == "windows":
-            ok, seconds, detail = run_logged(presenter_command(out), log, timeout)
+            ok, seconds, detail = run_logged(presenter_command(out, repo_wsl), log, timeout)
         elif WINDOWS:
             command = linux_command.replace("{out}", out_wsl.rstrip("/"))
             ok, seconds, detail = wsl_run(command, log, timeout, repo_wsl)
         else:
             command = linux_command.replace("{out}", out_wsl.rstrip("/"))
-            ok, seconds, detail = native_run(command, log, timeout)
+            ok, seconds, detail = native_run(command, log, timeout, repo_wsl)
         results.append((name, ok, seconds, detail, log))
         say(f"{'PASS' if ok else 'FAIL'} {name} {seconds:.1f}s (log {log})")
         if not ok:
@@ -218,7 +264,7 @@ def run_local(out, skip_build):
                 say(f"  {detail}")
 
     passed = sum(1 for result in results if result[1])
-    total = len(STAGES)
+    total = len(stages)
     ok = passed == total and build_ok
     summary = [
         "route-c-e2e local stages (no guest, no macOS boot, no runq, no VM)",
@@ -232,7 +278,7 @@ def run_local(out, skip_build):
         "P1 capture-probe: PENDING (real runq gate; run --real)",
         "P2 agent + gpud: PENDING (real runq gate; run --real)",
         "P3 relay + presenter: PENDING (real runq gate; run --real)",
-        "soak 1800 s: PENDING (real runq gate; run --real)",
+        "soak: PENDING (real runq gate; run --soak SECONDS)",
         f"result: {'PASS' if ok else 'FAIL'} ({passed}/{total} local stages)",
     ]
     (out / "summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
@@ -256,39 +302,45 @@ Preconditions for every gate
 * Boot variant pipe+present2: beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2.
 * Full-screen stays on the existing viewer/winview process; the window presenter runs beside it.
 * Windows display settings are not changed (1920x1080 / 2560x1440 active signal stay as they are).
-* Image edits are made on the per-run disk copy by experiment.sh --image-patch, never on the golden image.
+* Image edits are made on the per-run disk copy by experiment.sh --image-patch, never on the golden
+  image. experiment.sh runs one --image-patch shell line from the repository root and appends the
+  mount point as its last argument; the strings below consume that argument once through a shell
+  function and never pass "$MNT" to experiment.sh itself.
+* The probe path below is this tree's build directory ($BERINGIA_WORK/wt/gpu-main/build/tools/macos,
+  BERINGIA_BUILD in local.env); substitute it if the run uses another build.
 
 P1 - capture-probe (FIRST GO/NO-GO)
 -----------------------------------
-Build and install into the per-run image:
-  bash tools/macos/build.sh capture-probe
-  python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe \\
-      tools/macos/build/capture-probe --window-id <ID> --seconds 60 "$MNT"
-Grant TCC by path on the per-run copy:
-  python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \\
-      /usr/local/libexec/beringia/capture-probe "$MNT"
-Boot (one visible window, e.g. redwindow):
+Build the probe and the window owner:
+  bash tools/macos/build.sh capture-probe redwindow
+One image patch installs redwindow first and capture-probe second, then grants TCC by path:
   scripts/run/experiment.sh --note "P1 capture-probe" --keep-running \\
-      --image-patch "<install capture-probe + tcc-grant>" --do "20:<launch redwindow>"
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
+Enumeration guarantee: capture-probe sleeps --delay 30 s and then calls getShareableContent exactly
+once. redwindow is installed as a RunAtLoad LaunchAgent and must already have its 640x400 window on
+screen when those 30 s end; if it does not, the probe exits 4 ("no matching window"). Exit 4 is an
+enumeration/ordering failure, not a TCC failure; increase --delay and rerun rather than reading it
+as a P1 go/no-go result. No window id is needed: --owner redwindow selects it. For an explicit id,
+add --list to capture-probe once and read "selected id=..." (and the window list) from
+/var/tmp/org.beringia.capture-probe.log.
 Required observations:
-  * CGPreflightScreenCaptureAccess is true before any stream; the grant survives a tccd restart
-    (launchctl kickstart -k system/com.apple.tccd) and a second agent start.
-  * One window's SCK stream runs 60 s at >=55 frames/s; the IOSurface checksum matches the guest.
-  * Resize, minimize and close are handled without a crash and without a stalled stream.
+  * The log shows TCC preflight=1 before any stream (the grant survives launchctl kickstart -k
+    system/com.apple.tccd and a second agent start).
+  * selected id=... owner='redwindow'; one window's SCK stream runs 60 s at >=55 frames/s at --fps 60.
+  * The IOSurface checksum matches the guest; distinct seeds; dirty rects non-empty while it changes.
+  * Resize, minimize and close are handled without a crash or a stalled stream.
   * PASS only if all of the above hold; otherwise this is the go/no-go failure to escalate.
 
 P2 - agent + beringia-gpud (one window)
 ---------------------------------------
 Build check (executable locally, already green): bash tests/gpu/build-agent-check.sh
-Install the agent and grant TCC by path:
-  python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \\
-      "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$MNT"
-  python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \\
-      /usr/local/libexec/beringia/beringia-capture "$MNT"
-  # isolate the transport first: beringia-capture --synthetic --seconds 60 --fps 60 (no SCK/TCC)
-Boot with one visible window:
+One image patch installs redwindow and the agent, then grants TCC by path:
   scripts/run/experiment.sh --note "P2 agent one window" --keep-running \\
-      --image-patch "<install agent + tcc-grant>" --do "20:<launch redwindow>" --do "30:<agent start>"
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+Ordering: both are RunAtLoad LaunchAgents and beringia-capture has no --delay, so it can enumerate
+before redwindow's window exists and exit 4. Exit 4 is an ordering failure, not capture/TCC; rerun
+the experiment (or confirm the window with the agent's --list) instead of scoring P2. First isolate
+the transport with no window at all: beringia-capture --synthetic --seconds 60 --fps 60.
 Required observations:
   * gpud counters: CAPTURE surfaces=1 dropped=0.
   * >=55 frames/s for 60 s; the agent log reports sent=/avg_fps= and exits 0.
@@ -300,12 +352,16 @@ P3 - relay + presenter + full-screen regression (two windows)
 Build the Windows-side binaries through WSL:
   bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \\
       "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
-Boot pipe+present2 with the visible full-screen viewer, then start the relay in the user distribution:
+One image patch installs two redwindow instances (two windows) and the agent, then grants TCC:
+  scripts/run/experiment.sh --note "P3 two windows" --keep-running \\
+    --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+The two redwindows open at the same centre; both are on-screen layer-0 windows, so --all yields
+surfaces=1 and 2. Move one aside if distinct geometry is wanted.
+In the user distribution, with the guest's viewer-link v2 socket:
   <vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \\
       --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
-Start the native window presenter beside the existing full-screen process (Windows):
+On Windows, beside the existing full-screen process:
   beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
-Guest workload: two visible windows (e.g. redwindow and a second app), agent --all --seconds 300 --fps 60.
 Required observations:
   * CAPTURE surfaces=2; each window >=55 frames/s.
   * unknown=0; dropped=0 (bounded drops of NEW frames are allowed only if the log proves no OLD frame
@@ -314,60 +370,128 @@ Required observations:
   * No duplicate/stale/wrong-epoch ACK; presenter RSS is flat.
   * T-P2 uses one window (surfaces=1); T-P3 uses two windows (surfaces=2).
 
-Soak - 30 minutes
-------------------
-Keep the P3 setup (two windows, full-screen viewer, relay, presenter) running for 1800 s:
-  repeat the P3 commands with --seconds 1800 (presenter and agent), and sample every 60 s:
-  * presenter RSS and process thread/handle counts;
-  * gpud CAPTURE lines (surfaces, dropped, stalled, unknown);
-  * full-screen T5/T6 counters and frame rate.
+Soak - 30 minutes (real gate only; see --soak SECONDS)
+------------------------------------------------------
+Keep the P3 setup running for 1800 s; sample every 60 s and record the run id, commit, commands and
+observations in docs/research/2026-12-05-route-c-update.md before the next boot.
+"""
+
+SOAK_CHECKLIST = """\
+Route C V1 30-minute soak (REAL GATE ONLY; nothing was run)
+===========================================================
+This mode never executes locally: a fake-producer soak would exercise the presenter test harness,
+not the guest, beringia-gpud or the real VAIL section, so it would not be the gate. It prints the
+procedure and exits 2.
+
+Setup: the completed P3 configuration (two visible windows, full-screen viewer, relay and window
+presenter running beside it). Keep every process up for {seconds} s without a restart.
+  * presenter and agent: the P3 commands with --seconds {seconds}
+  * relay: the P3 vail-relay2 command, kept running
+  * full-screen: the existing viewer/winview process, untouched
+Sample every 60 s:
+  * presenter RSS and thread/handle counts;
+  * beringia-gpud's CAPTURE lines (surfaces, dropped, stalled, unknown);
+  * full-screen T5/T6 counters and the full-screen rate.
 Required observations:
-  * 30 min continuous with no crash and no restart.
-  * RSS and slot counts bounded and flat (no monotonic growth); no unACKed-slot growth.
-  * Both window rates and the full-screen rate hold; unknown=0 throughout.
-Record every gate's run id, commit, commands and observations in
-docs/research/2026-12-05-route-c-update.md before the next boot.
+  * {seconds} s continuous with no crash, no restart and no process death.
+  * Presenter RSS and slot counts bounded and flat (no monotonic growth); no unACKed-slot growth.
+  * Both window rates (>=55 frames/s each) and the full-screen rate (~143.5/s) hold; unknown=0.
+Record the run id, commit, commands and observations in docs/research/2026-12-05-route-c-update.md.
 """
 
 
+def write_and_say(text, out, name):
+    say(text)
+    if out is None:
+        return
+    if inside_repo(out):
+        say(f"not writing {name} inside the repository ({REPO})")
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / name
+    path.write_text(text, encoding="utf-8")
+    say(f"checklist: {path}")
+
+
 def print_real(out=None):
-    say(REAL_CHECKLIST)
-    if out is not None:
-        out.mkdir(parents=True, exist_ok=True)
-        path = out / "real-run-checklist.txt"
-        path.write_text(REAL_CHECKLIST, encoding="utf-8")
-        say(f"checklist: {path}")
+    write_and_say(REAL_CHECKLIST, out, "real-run-checklist.txt")
     say("route-c-e2e --real: checklist printed; no boot, no runq, no VM was started.")
     return 0
+
+
+def print_soak(seconds, out=None):
+    write_and_say(SOAK_CHECKLIST.format(seconds=seconds), out, "soak-checklist.txt")
+    say(f"route-c-e2e --soak {seconds}: REFUSED locally (real-gate-only mode); no boot, no runq, "
+        f"no VM was started.")
+    return 2
+
+
+def self_test(out=None, repo=None):
+    """Drive the runner's failure path with one stage pointed at a missing binary."""
+    if out is None:
+        out = pathlib.Path(tempfile.mkdtemp(prefix="route-c-e2e-self-test-"))
+    else:
+        out = out / "self-test"
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = run_local(out, skip_build=True, stages=SELF_TEST_STAGES, repo=repo)
+    printed = buffer.getvalue()
+    log = out / "capture-ring.log"
+    log_text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    checks = [
+        (code == 1, "exit code 1"),
+        ("FAIL capture-ring" in printed, "'FAIL capture-ring' printed"),
+        ("No such file or directory" in log_text, "log shows the missing binary"),
+        ("No such file or directory" in printed, "failure tail printed"),
+        ("result: FAIL (0/1 local stages)" in printed, "summary reports FAIL (0/1)"),
+    ]
+    for ok, detail in checks:
+        say(f"{'PASS' if ok else 'FAIL'} self-test: {detail}")
+    ok = all(check[0] for check in checks)
+    say(f"route-c-e2e --self-test: {'PASS' if ok else 'FAIL'} (logs under {out})")
+    return 0 if ok else 1
 
 
 def main(argv=None):
     global DISTRO
     parser = argparse.ArgumentParser(
         description="Route C V1 end-to-end runner: local stage suites and the pending real-run gates.")
-    parser.add_argument("--out", help="directory for the logs and summary.txt")
+    parser.add_argument("--out", help="directory for the logs and summary.txt (outside the repository)")
     parser.add_argument("--list", action="store_true", dest="list_stages",
                         help="print the stage names and exit")
     parser.add_argument("--real", action="store_true",
                         help="print the P1/P2/P3/soak checklist and exit without booting")
+    parser.add_argument("--soak", type=int, metavar="SECONDS",
+                        help="print the real-run soak checklist and exit nonzero (never runs locally)")
+    parser.add_argument("--self-test", action="store_true",
+                        help="run one stage at a missing binary and assert FAIL, a printed tail, exit 1")
     parser.add_argument("--skip-build", action="store_true",
                         help="skip the runner's build steps and use existing artifacts "
                              "(a stage may still build its own binaries)")
     parser.add_argument("--distro", default=DISTRO, help="WSL distribution for the Linux stages")
+    parser.add_argument("--repo",
+                        help="WSL path of the repository root (default: derived from this file; "
+                             "under Git Bash prefix the command with MSYS_NO_PATHCONV=1 so a leading "
+                             "/ is not rewritten)")
     args = parser.parse_args(argv)
 
     DISTRO = args.distro
-
+    if args.soak is not None:
+        if args.soak <= 0 or args.soak > 86400:
+            parser.error("--soak wants a positive number of seconds (<= 86400)")
+        return print_soak(args.soak, pathlib.Path(args.out) if args.out else None)
     if args.list_stages:
         for name, _kind, _timeout, _command in STAGES:
             say(name)
         return 0
     if args.real:
         return print_real(pathlib.Path(args.out) if args.out else None)
+    if args.self_test:
+        return self_test(pathlib.Path(args.out) if args.out else None, repo=args.repo)
     if not args.out:
-        parser.error("--out is required for a run (or use --list / --real)")
+        parser.error("--out is required for a run (or use --list / --real / --soak / --self-test)")
     try:
-        return run_local(pathlib.Path(args.out).resolve(), args.skip_build)
+        return run_local(pathlib.Path(args.out).resolve(), args.skip_build, repo=args.repo)
     except KeyboardInterrupt:
         say("route-c-e2e: interrupted")
         return 130

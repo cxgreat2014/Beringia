@@ -40,8 +40,8 @@ python -I //wsl.localhost/Ubuntu-24.04/home/solar/wt/gpu-main/tests/gpu/route-c-
   --out //wsl.localhost/Ubuntu-24.04/home/solar/beringia-work/build/route-c/e2e
 ```
 
-Result on 2026-12-05 from `work-144hz` at base `2ce547a` (logs kept outside git under
-`/home/solar/beringia-work/build/route-c/e2e/`):
+Result on 2026-12-05 for the tested content: commit `9a36f09` on base `2ce547a` (logs kept outside
+git under `/home/solar/beringia-work/build/route-c/e2e/`):
 
 ```
 PASS build/gpu-remote 5.5s
@@ -76,40 +76,69 @@ building or running P2/P3.
 - Windows display settings are unchanged (1920x1080 / 2560x1440 active signal as they are).
 - Image edits are made on the per-run disk copy by `experiment.sh --image-patch`; never on the
   golden image. TCC for offline probes is granted by path with `tools/disk/tcc-grant.py`; the
-  product path is the system prompt.
+  product path is the system prompt. `experiment.sh` runs one patch shell line from the repository
+  root and appends the mount point as its **last argument**; the strings below consume it once
+  through a shell function (`patch() { m=$1; ...; }; patch`) and do not pass `"$MNT"` to
+  `experiment.sh` itself.
+- The probe paths below are this tree's build directory
+  (`$BERINGIA_WORK/wt/gpu-main/build/tools/macos`, `BERINGIA_BUILD` in `local.env`); substitute it
+  if the run uses another build.
 
 ### P1 — capture-probe (first go/no-go)
 
+Build the probe and the window owner:
+
 ```
-bash tools/macos/build.sh capture-probe
-python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe \
-    tools/macos/build/capture-probe --window-id <ID> --seconds 60 "$MNT"
-python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
-    /usr/local/libexec/beringia/capture-probe "$MNT"
+bash tools/macos/build.sh capture-probe redwindow
+```
+
+One image patch installs `redwindow` first (a `RunAtLoad` LaunchAgent), installs `capture-probe`
+second with `--owner redwindow --delay 30`, then grants TCC by path:
+
+```
 scripts/run/experiment.sh --note "P1 capture-probe" --keep-running \
-    --image-patch "<install capture-probe + tcc-grant>" --do "20:<launch redwindow>"
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
 ```
+
+**Enumeration guarantee.** `capture-probe` sleeps `--delay 30` s and then calls
+`getShareableContent` exactly once. `redwindow` is installed before it as a `RunAtLoad` LaunchAgent
+and its 640x400 window must already be on screen when the delay ends; if it is not, the probe exits
+4 (`no matching window`). Exit 4 is an ordering/enumeration failure, not a TCC failure: increase
+`--delay` and rerun, and do not record it as a P1 go/no-go result. No window id is needed because
+`--owner redwindow` selects the window; for an explicit id, add `--list` to `capture-probe` once and
+read the `selected id=...` line from `/var/tmp/org.beringia.capture-probe.log`.
 
 Required observations:
 
-- `CGPreflightScreenCaptureAccess` is true before any stream, and the grant survives
+- The log shows `capture-probe: TCC preflight=1` before any stream; the grant survives
   `launchctl kickstart -k system/com.apple.tccd` and a second agent start.
-- One visible window's SCK stream runs 60 s at >=55 frames/s; the IOSurface checksum matches the guest.
+- The log shows `selected id=... owner='redwindow'`; one window's SCK stream runs 60 s at
+  >=55 frames/s with `--fps 60`.
+- The IOSurface checksum matches the guest, seeds are distinct, and dirty rects are non-empty while
+  the window changes.
 - Resize, minimize and close are handled without a crash or a stalled stream.
-- PASS only if all of the above hold.
+- PASS only if all of the above hold; otherwise this is the go/no-go failure to escalate.
 
 ### P2 — agent + `beringia-gpud` (one window)
 
+Build check (executable locally, already PASS):
+
 ```
-bash tests/gpu/build-agent-check.sh                      # executable locally, already PASS
-python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture \
-    "$BERINGIA_BUILD/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$MNT"
-python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture \
-    /usr/local/libexec/beringia/beringia-capture "$MNT"
-# isolate the transport first: beringia-capture --synthetic --seconds 60 --fps 60 (no SCK/TCC)
+bash tests/gpu/build-agent-check.sh
+```
+
+One image patch installs `redwindow` and the agent, then grants TCC by path:
+
+```
 scripts/run/experiment.sh --note "P2 agent one window" --keep-running \
-    --image-patch "<install agent + tcc-grant>" --do "20:<launch redwindow>" --do "30:<agent start>"
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 ```
+
+**Ordering.** Both are `RunAtLoad` LaunchAgents and `beringia-capture` has no `--delay`, so it can
+enumerate before `redwindow`'s window exists and exit 4. Exit 4 is an ordering failure, not a
+capture/TCC failure: rerun the experiment (or confirm the window with the agent's `--list`) instead
+of scoring P2. First isolate the transport with no window at all:
+`beringia-capture --synthetic --seconds 60 --fps 60`.
 
 Required observations:
 
@@ -120,18 +149,35 @@ Required observations:
 
 ### P3 — relay + presenter + full-screen regression (two windows)
 
+Build the Windows-side binaries through WSL:
+
 ```
 bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \
     "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
-# in the user distribution, with the guest's viewer-link v2 socket:
-<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
-    --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
-# on Windows, beside the existing full-screen process:
-beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
 ```
 
-Guest workload: two visible windows (for example `redwindow` and a second app),
-`beringia-capture --all --seconds 300 --fps 60`.
+One image patch installs two `redwindow` instances (two windows) and the agent, then grants TCC:
+
+```
+scripts/run/experiment.sh --note "P3 two windows" --keep-running \
+  --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --agent org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --seconds 300 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
+```
+
+The two `redwindow`s open at the same centre; both are on-screen layer-0 windows, so `--all` yields
+surfaces 1 and 2. Move one aside if distinct geometry is wanted.
+
+In the user distribution, with the guest's viewer-link v2 socket:
+
+```
+<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
+    --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
+```
+
+On Windows, beside the existing full-screen process:
+
+```
+beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
+```
 
 Required observations:
 
@@ -143,32 +189,42 @@ Required observations:
 - No duplicate, stale or wrong-epoch ACK; presenter RSS flat.
 - T-P2 uses one window (`surfaces=1`); T-P3 uses two windows (`surfaces=2`).
 
-### Soak — 30 minutes
+### Soak — 30 minutes (real gate only)
 
-Repeat the P3 setup with `--seconds 1800` for the presenter and the agent, sampling every 60 s:
+`python -I tests/gpu/route-c-e2e.py --soak 1800` prints this procedure and exits 2 locally; it never
+runs a fake soak. On the run-queue machine, keep the P3 setup (two windows, full-screen viewer,
+relay, presenter) running for 1800 s without a restart, sampling every 60 s:
 
 - presenter RSS and thread/handle counts;
 - gpud `CAPTURE` lines (surfaces, dropped, stalled, unknown);
 - full-screen T5/T6 counters and frame rate.
 
-Required observations: 30 minutes continuous with no crash or restart; RSS and slot counts bounded
-and flat (no monotonic growth, no unACKed-slot growth); both window rates and the full-screen rate
-hold; `unknown=0` throughout. Record run id, commit, commands and observations here before the next
-boot.
+Required observations: 1800 s continuous with no crash or restart; RSS and slot counts bounded and
+flat (no monotonic growth, no unACKed-slot growth); both window rates and the full-screen rate hold;
+`unknown=0` throughout. Record run id, commit, commands and observations here before the next boot.
 
 ## Runner behaviour and limits
 
 - `--list` prints the five stage names and exits 0. `--real` prints this checklist (and writes
   `real-run-checklist.txt` when `--out` is given) and exits 0; it never boots, never calls `runq`
   and never starts a VM.
+- `--soak SECONDS` is a real-gate-only mode: it prints the soak procedure (and `soak-checklist.txt`
+  when `--out` is given) and exits 2. It does not fake a local soak, because a fake-producer soak
+  would not exercise the guest, gpud or the real VAIL section.
+- `--self-test` runs one stage pointed at a nonexistent binary and asserts that the runner prints
+  `FAIL capture-ring`, prints the failure tail, writes the missing-binary message to the log, and
+  exits 1. It is committed so the failure path stays covered.
 - Default mode builds, then runs the five stages in order; `--skip-build` skips the runner's build
   steps (a stage may still build its own binaries). A build failure prints the failing step, marks
   the stages not run and exits 1.
-- Logs and `summary.txt` go under `--out`; a failing stage's last 40 lines are printed, so a
-  failure is never hidden.
-- The runner has no local `--soak` mode. A fake-producer soak would not exercise the guest, gpud or
-  the real VAIL section, so the 30-minute soak exists only in the real-run checklist above until
-  the run-queue machine is available.
+- `--out` must be outside the repository; the runner refuses (exit 2) rather than write logs into
+  the tree. Logs and `summary.txt` go under `--out`; a failing stage's last 40 lines are printed,
+  so a failure is never hidden.
+- `--distro` selects the WSL distribution and `--repo` the WSL repository path; both are forwarded
+  to `vail2_present_test.py` when it has to build the Windows binaries.
+- On timeout the child is started in its own session/process group and the group is killed
+  (`taskkill /T` on Windows). A Linux process already running under WSL may outlive a killed
+  `wsl.exe`; the stage is still reported FAIL with its log, so the timeout is visible.
 - The full runner must be started from Windows (Git Bash or PowerShell): `vail2-present` opens real
   windows. From a WSL shell stages 1-4 run natively and stage 5 reports that it needs Windows.
 
