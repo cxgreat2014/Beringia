@@ -244,9 +244,10 @@ surface 0 is the reserved full-screen ring and gets no window). The manager:
   is not presented or ACKed, so the relay's 500 ms stall policy releases its
   unACKed slots; the guest keeps capturing.
 - hides every window in `WM_MODE_FULLSCREEN` (Alt+F11, a thread hotkey so it
-  still works once the windows are hidden; bare F11 stays available to other
-  applications). Capture, presentation and ACKs continue while hidden. Surface 0
-  is unaffected.
+  still works once the windows are hidden; bare F11 is not grabbed, so other
+  applications keep it and a focused surface forwards both halves of it to the
+  guest). Capture, presentation and ACKs continue while hidden. Surface 0 is
+  unaffected.
 - treats `WM_CLOSE` on a surface window as "hide this Windows window and stop
   presenting/ACKing the surface". V1 cannot stop the guest's capture stream or
   close the guest window; the relay's stall policy bounds the unACKed slots. ESC

@@ -23,8 +23,9 @@ changes surface 1's epoch (the window must be rebuilt), sends mouse and keyboard
 surface window (the presenter must emit a 64-byte VAIL2_CTRL_INPUT record on the same control
 channel, mapping the client point to guest_abs = surface origin + local and then scaling it onto the
 HID 0..32767 axes as round(guest * 32767 / 1920 or / 1080)), toggles WM_MODE_FULLSCREEN with Alt+F11
-(windows hidden, ACKs still advance), removes surface 1 (its window is destroyed) and closes
-surface 2 (its window is hidden and stops ACKing). A fourth phase starts the presenter with the
+(both halves consumed; windows hidden, ACKs still advance), forwards bare F11 down and up to the
+guest, removes surface 1 (its window is destroyed) and closes surface 2 (its window is hidden and
+stops ACKing). A fourth phase starts the presenter with the
 test-only --window-cap 2: a hidden window is evicted for a third surface and a fourth surface is
 rejected and counted.
 
@@ -128,6 +129,7 @@ WM_CLOSE = 0x0010
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
 WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
@@ -944,6 +946,24 @@ def run_lifecycle_phase(lib, presenter, log):
                 raise Failure(f"key record {index} carries pointer fields {record}")
         log.write("lifecycle keyboard input: HID usage 0x04 down/up on surface 2")
 
+        # ---- bare F11 is a guest key: both halves are forwarded, and the mode does not change ----
+        base_inputs = len(server.inputs)
+        if not u32.PostMessageW(hwnd2, WM_KEYDOWN, VK_F11, 0):
+            raise Failure(f"PostMessageW bare F11 down: {ctypes.get_last_error()}")
+        if not u32.PostMessageW(hwnd2, WM_KEYUP, VK_F11, 0xC0000001):
+            raise Failure(f"PostMessageW bare F11 up: {ctypes.get_last_error()}")
+        inputs = server.wait_inputs(base_inputs + 2, 5)
+        for index, record in enumerate(inputs[base_inputs:]):
+            if record["surface_id"] != 2 or record["type"] != VAIL2_INPUT_KEY:
+                raise Failure(f"bare F11 record {index} is {record}")
+            if (record["code"], record["down"]) != (0x44, 1 - index):
+                raise Failure(f"bare F11 record {index} is code {record['code']} down "
+                              f"{record['down']}, wanted 0x44 {1 - index}")
+        plain = enumerate_presenter_windows(process.pid)
+        if len(plain) != 2 or not all(w["visible"] for w in plain):
+            raise Failure("bare F11 changed the window mode")
+        log.write("lifecycle bare F11: down/up forwarded to the guest, mode unchanged")
+
         # ---- an epoch change rebuilds only that surface's window ----
         old_window1 = window_for(windows, 1)
         change_epoch(producer, layout[0], 0x99)
@@ -962,20 +982,30 @@ def run_lifecycle_phase(lib, presenter, log):
         log.write(f"lifecycle epoch: surface 1 rebuilt {old_window1['hwnd']:#x} -> "
                   f"{new_window1['hwnd']:#x}")
 
-        # ---- Alt+F11 hides the window surfaces; the capture stream and ACKs continue ----
+        # ---- Alt+F11 hides the window surfaces; the capture stream and ACKs continue. Both the
+        # down and the up are consumed: the combination only toggles the mode. ----
+        alt_base = len(server.inputs)
         if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
-            raise Failure(f"PostMessageW Alt+F11: {ctypes.get_last_error()}")
+            raise Failure(f"PostMessageW Alt+F11 down: {ctypes.get_last_error()}")
         windows = wait_windows("WM_MODE_FULLSCREEN to hide both windows", process.pid,
                                lambda ws: len(ws) == 2 and not any(w["visible"] for w in ws))
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYUP, VK_F11, 0xC0000001):
+            raise Failure(f"PostMessageW Alt+F11 up: {ctypes.get_last_error()}")
         for surface in layout:
             publishes = publish_lifecycle_frame(producer, surface, 3, server, publishes)
             server.wait_frame(surface["id"], 3, 5)
         log.write("lifecycle fullscreen: both windows hidden, ACKs advanced")
 
         if not u32.PostMessageW(hwnd2, WM_SYSKEYDOWN, VK_F11, 0):
-            raise Failure(f"PostMessageW Alt+F11: {ctypes.get_last_error()}")
+            raise Failure(f"PostMessageW Alt+F11 down: {ctypes.get_last_error()}")
         windows = wait_windows("WM_MODE_WINDOWS to show both windows", process.pid,
                                lambda ws: len(ws) == 2 and all(w["visible"] for w in ws))
+        if not u32.PostMessageW(hwnd2, WM_SYSKEYUP, VK_F11, 0xC0000001):
+            raise Failure(f"PostMessageW Alt+F11 up: {ctypes.get_last_error()}")
+        if len(server.inputs) != alt_base:
+            raise Failure(f"Alt+F11 leaked {len(server.inputs) - alt_base} input records to the "
+                          f"guest")
+        log.write("lifecycle Alt+F11: mode toggled both ways, no input records")
 
         # ---- a removed surface's window is destroyed ----
         write_surface(producer, layout[0], live=False)
@@ -1007,7 +1037,7 @@ def run_lifecycle_phase(lib, presenter, log):
             raise Failure(f"bad control records: {server.invalid[:4]}")
         summary = parse_summary(stdout)
         wanted = {"created": "2", "rebuilt": "1", "evicted": "0", "rejected": "0",
-                  "closed": "1", "input": "5", "input_errors": "0", "mode": "windows"}
+                  "closed": "1", "input": "7", "input_errors": "0", "mode": "windows"}
         for key, value in wanted.items():
             if summary.get(key) != value:
                 raise Failure(f"summary {key}={summary.get(key)}, wanted {value}: {summary}")

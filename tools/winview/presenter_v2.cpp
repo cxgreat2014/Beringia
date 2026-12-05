@@ -504,6 +504,7 @@ void Presenter::shutdown()
 WindowManager *g_windows = nullptr;
 InputBridge *g_input = nullptr;
 bool g_control_failed = false;
+bool g_f11_down_forwarded = false;      /* a bare F11 down reached the guest; balance its up */
 uint32_t g_buttons = 0;
 
 /* Alt+drag moves the borderless window; without Alt the whole client area is guest input, so the
@@ -522,7 +523,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 	WindowManager::Window *window = g_windows ? g_windows->by_hwnd(hwnd) : nullptr;
 	switch (message) {
 	case WM_NCHITTEST:
-		return GetKeyState(VK_MENU) < 0 ? HTCAPTION : HTCLIENT;
+		/* The async state is not stale on the first click of an unfocused window. */
+		return (GetAsyncKeyState(VK_MENU) & 0x8000) ? HTCAPTION : HTCLIENT;
 	case WM_MOUSEMOVE:
 		if (window && !window->closed)
 			send_pointer(*window, lp, g_buttons ? g_buttons : VAIL2_INPUT_KEEP);
@@ -570,17 +572,25 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 		}
 		if (window && !window->closed && g_input) {
 			uint32_t usage = input_bridge_hid_usage(wp);
-			if (usage && !g_input->key(window->id, usage, true))
-				g_control_failed = true;
+			if (usage) {
+				/* Bare F11 is not a mode key: forward it like any other guest key, and remember
+				 * that its release must be forwarded too. */
+				if (wp == VK_F11)
+					g_f11_down_forwarded = true;
+				if (!g_input->key(window->id, usage, true))
+					g_control_failed = true;
+			}
 		}
 		return 0;
 	case WM_SYSKEYDOWN:
-		/* Alt+F11 is the mode switch; bare F11 is left to the rest of the desktop. */
+		/* Alt+F11 is the mode switch and is consumed whole; bare F11 is left to the guest (or to
+		 * whichever application has focus). */
 		if (wp == VK_F11) {
 			/* Ignore auto-repeat: holding Alt+F11 must not flap the mode. */
 			if (!(lp & (1 << 30)) && g_windows)
 				g_windows->set_mode(g_windows->mode() == WM_MODE_WINDOWS ?
 				    WM_MODE_FULLSCREEN : WM_MODE_WINDOWS);
+			g_f11_down_forwarded = false;
 			return 0;
 		}
 		if (window && !window->closed && g_input) {
@@ -591,8 +601,19 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 		return 0;
 	case WM_KEYUP:
 	case WM_SYSKEYUP: {
+		if (wp == VK_ESCAPE)
+			return 0;
+		if (wp == VK_F11) {
+			/* Symmetric with the down: a forwarded bare F11 gets its up even if Alt turned the
+			 * release into WM_SYSKEYUP; a consumed Alt+F11 down gets no event. */
+			if (g_f11_down_forwarded && window && !window->closed && g_input &&
+			    !g_input->key(window->id, input_bridge_hid_usage(VK_F11), false))
+				g_control_failed = true;
+			g_f11_down_forwarded = false;
+			return 0;
+		}
 		uint32_t usage = input_bridge_hid_usage(wp);
-		if (wp != VK_F11 && wp != VK_ESCAPE && usage && window && !window->closed && g_input &&
+		if (usage && window && !window->closed && g_input &&
 		    !g_input->key(window->id, usage, false))
 			g_control_failed = true;
 		return 0;
@@ -760,6 +781,7 @@ int main(int argc, char **argv)
 	g_input = &input;
 	g_control_failed = false;
 	g_buttons = 0;
+	g_f11_down_forwarded = false;
 	/* FULLSCREEN hides every window, so Alt+F11 must still reach the process: a thread hotkey posts
 	 * WM_HOTKEY while the window procedure handles a directly posted Alt+F11 (tests, or no hotkey).
 	 * Bare F11 is deliberately not grabbed; other applications keep it. */
