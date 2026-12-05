@@ -15,7 +15,7 @@
  *
  *   capture-probe [--list] [--window-id ID] [--owner SUBSTR] [--title SUBSTR]
  *                 [--seconds N] [--fps N] [--width W] [--height H] [--request]
- *                 [--verbose] [--delay S]
+ *                 [--verbose] [--delay S] [--start-timeout S] [--start-attempts N]
  */
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -32,6 +32,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import <unistd.h>
+#import "capture-start.h"
 #import "sck-window.h"
 
 typedef struct {
@@ -182,6 +183,84 @@ static uint64_t fnv1a(const uint8_t *p, size_t n)
 
 @end
 
+/*
+ * One probe run's capture objects. A cold startCapture can time out once, so a TIMEOUT is retried with a fresh
+ * SCStream; these strong references give the C retry helper (capture-start.h) a single ctx to work from.
+ */
+@interface ProbeStart : NSObject
+@property(nonatomic, strong) SCContentFilter *filter;
+@property(nonatomic, strong) SCStreamConfiguration *configuration;
+@property(nonatomic, strong) ProbeOutput *output;
+@property(nonatomic, strong) dispatch_queue_t queue;
+@property(nonatomic, strong) SCStream *stream;
+@property(nonatomic) int timeout;
+@property(nonatomic) int attempts;
+@property(nonatomic) int last_attempt;
+@end
+
+@implementation ProbeStart
+@end
+
+/* One startCapture attempt: a fresh SCStream each time, stopped and discarded when its wait expires. */
+static capture_start_result probe_start_once(void *vctx)
+{
+    ProbeStart *start = (__bridge ProbeStart *)vctx;
+    SCStream *stream = [[SCStream alloc] initWithFilter:start.filter
+                                          configuration:start.configuration
+                                               delegate:start.output];
+    if (!stream) {
+        fprintf(stderr, "capture-probe: SCStream init returned nil\n");
+        return CAPTURE_START_ERROR;
+    }
+
+    NSError *error = nil;
+    if (![stream addStreamOutput:start.output type:SCStreamOutputTypeScreen
+              sampleHandlerQueue:start.queue error:&error]) {
+        fprintf(stderr, "capture-probe: addStreamOutput failed: %s (%s %ld)\n",
+                error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?",
+                (long)error.code);
+        return CAPTURE_START_ERROR;
+    }
+
+    dispatch_semaphore_t started = dispatch_semaphore_create(0);
+    __block NSError *start_error = nil;
+    [stream startCaptureWithCompletionHandler:^(NSError *e) {
+        start_error = e;
+        dispatch_semaphore_signal(started);
+    }];
+    if (dispatch_semaphore_wait(started,
+                                dispatch_time(DISPATCH_TIME_NOW,
+                                              (int64_t)start.timeout * NSEC_PER_SEC)) != 0) {
+        /* Discard this attempt's stream before the retry creates another one. */
+        dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
+        [stream stopCaptureWithCompletionHandler:^(NSError *e) {
+            (void)e;
+            dispatch_semaphore_signal(stopped);
+        }];
+        dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        return CAPTURE_START_TIMEOUT;
+    }
+    if (start_error) {
+        fprintf(stderr, "capture-probe: startCapture failed: %s (%s %ld)\n",
+                start_error.localizedDescription.UTF8String ?: "?",
+                start_error.domain.UTF8String ?: "?", (long)start_error.code);
+        return CAPTURE_START_ERROR;
+    }
+    start.stream = stream;
+    return CAPTURE_START_OK;
+}
+
+static void probe_start_report(void *vctx, int attempt, capture_start_result result)
+{
+    ProbeStart *start = (__bridge ProbeStart *)vctx;
+    const char *name = result == CAPTURE_START_OK ? "started"
+                     : result == CAPTURE_START_TIMEOUT ? "timed out" : "failed";
+
+    start.last_attempt = attempt;
+    printf("capture-probe: start attempt %d/%d: %s (%ds)\n",
+           attempt, start.attempts, name, start.timeout);
+}
+
 typedef struct {
     CGWindowID window_id;
     const char *owner;
@@ -193,6 +272,8 @@ typedef struct {
     int request;
     int verbose;
     int delay;
+    int start_timeout;
+    int start_attempts;
 } Options;
 
 int main(int argc, char **argv)
@@ -200,6 +281,8 @@ int main(int argc, char **argv)
     Options o = {0};
     o.seconds = 60;
     o.fps = 60;
+    o.start_timeout = 45;
+    o.start_attempts = 2;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--list")) {
@@ -224,6 +307,10 @@ int main(int argc, char **argv)
             o.height = (size_t)strtoul(argv[++i], NULL, 0);
         } else if (i + 1 < argc && !strcmp(argv[i], "--delay")) {
             o.delay = atoi(argv[++i]);
+        } else if (i + 1 < argc && !strcmp(argv[i], "--start-timeout")) {
+            o.start_timeout = atoi(argv[++i]);
+        } else if (i + 1 < argc && !strcmp(argv[i], "--start-attempts")) {
+            o.start_attempts = atoi(argv[++i]);
         } else {
             fprintf(stderr, "capture-probe: unknown argument %s\n", argv[i]);
             return 2;
@@ -233,6 +320,10 @@ int main(int argc, char **argv)
         o.fps = 60;
     if (o.seconds <= 0 || o.seconds > 3600)
         o.seconds = 60;
+    if (o.start_timeout < 1 || o.start_timeout > 300)
+        o.start_timeout = 45;
+    if (o.start_attempts < 1 || o.start_attempts > 5)
+        o.start_attempts = 2;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     char path[PATH_MAX];
@@ -311,36 +402,27 @@ int main(int argc, char **argv)
     output.verbose = o.verbose;
     dispatch_queue_t queue = dispatch_queue_create("org.beringia.capture-probe", DISPATCH_QUEUE_SERIAL);
 
-    NSError *error = nil;
-    SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
-    if (!stream) {
-        fprintf(stderr, "capture-probe: SCStream init returned nil\n");
-        return 5;
-    }
-    if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error]) {
-        fprintf(stderr, "capture-probe: addStreamOutput failed: %s (%s %ld)\n",
-                error.localizedDescription.UTF8String ?: "?", error.domain.UTF8String ?: "?",
-                (long)error.code);
-        return 5;
-    }
+    ProbeStart *start = [[ProbeStart alloc] init];
+    start.filter = filter;
+    start.configuration = config;
+    start.output = output;
+    start.queue = queue;
+    start.timeout = o.start_timeout;
+    start.attempts = o.start_attempts;
 
-    dispatch_semaphore_t started = dispatch_semaphore_create(0);
-    __block NSError *start_error = nil;
-    [stream startCaptureWithCompletionHandler:^(NSError *e) {
-        start_error = e;
-        dispatch_semaphore_signal(started);
-    }];
-    if (dispatch_semaphore_wait(started, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
-        fprintf(stderr, "capture-probe: startCapture timed out\n");
+    capture_start_result start_result = capture_start_with_retries(
+        probe_start_once, probe_start_report, (__bridge void *)start, o.start_attempts);
+    if (start_result == CAPTURE_START_TIMEOUT) {
+        fprintf(stderr, "capture-probe: startCapture failed: timed out after %d attempts\n",
+                o.start_attempts);
         return 5;
     }
-    if (start_error) {
-        fprintf(stderr, "capture-probe: startCapture failed: %s (%s %ld)\n",
-                start_error.localizedDescription.UTF8String ?: "?",
-                start_error.domain.UTF8String ?: "?", (long)start_error.code);
+    if (start_result != CAPTURE_START_OK) {
+        /* probe_start_once already printed the startCapture failed line for the refusal. */
         return 5;
     }
-    printf("capture-probe: capture started, running %d s\n", o.seconds);
+    SCStream *stream = start.stream;
+    printf("capture-probe: capture started (attempt %d), running %d s\n", start.last_attempt, o.seconds);
 
     CFAbsoluteTime run_started = now_sec();
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:o.seconds];

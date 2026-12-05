@@ -14,10 +14,12 @@ mkdir -p "$out"
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 ld=${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}
 names=("$@")
-# sck-window.m is the shared ScreenCaptureKit source of capture-probe and beringia-capture, not a program of its own.
+# sck-window.m is the shared ScreenCaptureKit source of capture-probe and beringia-capture, capture-start.c the
+# retry helper capture-probe compiles in; neither is a program of its own.
 [ ${#names[@]} -gt 0 ] || for f in "$here"/*.c "$here"/*.m; do
 	[ -e "$f" ] || continue
 	[ "$(basename "${f%.*}")" = sck-window ] && continue
+	[ "$(basename "${f%.*}")" = capture-start ] && continue
 	names+=("$(basename "${f%.*}")")
 done
 for n in "${names[@]}"; do
@@ -30,7 +32,7 @@ for n in "${names[@]}"; do
 	extra_src=()
 	extra_inc=()
 	if [ "$n" = capture-probe ]; then
-		extra_src=("$here/sck-window.m")
+		extra_src=("$here/sck-window.m" "$here/capture-start.c")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
 	if [ "$n" = beringia-capture ]; then
