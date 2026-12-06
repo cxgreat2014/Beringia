@@ -619,10 +619,9 @@ static void bh_cpu_back(int i, unsigned long t0)
 	if (v->back)
 		return;
 	v->back = true;
-	if (v->nmis) {
-		bh_cpu_report_nmi(i, &v->seen);
+	bh_cpu_report_nmi(i, &v->seen);	/* a recall NMI, or the watch's last one, that found it in Linux */
+	if (v->nmis)
 		bh_logf("cpu %d: back after %u NMI(s), %u ms after the stop", i, v->nmis, jiffies_to_msecs(jiffies - t0));
-	}
 	atomic_set(&cpus[i].nmi_pending, 0);	/* an NMI still on its way is unknown to Linux, which only logs it */
 	atomic_set(&cpus[i].diag_pending, 0);	/* the same for the watch's last one; its view is forgotten at the end */
 }
@@ -637,9 +636,14 @@ void bh_cpu_stop_all(void)
 	/* the watch first: it and the recall never act on a CPU at the same time */
 	bh_watch_block(true);
 	memset(views, 0, sizeof(views));
+	/*
+	 * The NMI count from where the watch's reports end (its timer is stopped, so that count no longer moves, and it is
+	 * never above nmi_seen): a diagnostic NMI sent at its last tick, which only its next tick would have reported, is
+	 * reported by the stop if it found the CPU in Linux.
+	 */
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
-		views[i].seen = READ_ONCE(cpus[i].nmi_seen);	/* only NMIs from now on: the watch reported its own */
+		views[i].seen = wviews[i].seen;
 	}
 	/* A thread prepared but never started is parked in kthread_create (not running): wake it with stop set, so it
 	 * leaves at its entry and its done completes; bh_cpu_ask_stop below only sees running CPUs. */

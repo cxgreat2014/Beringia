@@ -143,6 +143,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 {
 	unsigned long pml4[ST_MAX] = { 0 };
 	int i, v, phase, started = 0, err = 0;
+	bool restarted = false;		/* selftest_restart's second phase began: its checks have something to check */
 	long irqs, yields, sleeps, diffs0, diffs, diag, inside;
 	unsigned int reports0, reports, held0, held, lines0, lines1 = 0, lines;
 	u64 pat0, pat;
@@ -182,6 +183,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		unsigned int secs = phase ? ST_RESTART_SECS : seconds;
 
 		if (phase) {
+			restarted = true;
 			lines1 = bh_cpu_nmi_reports();
 			bh_logf("selftest: every CPU starts again for %u s", secs);
 		}
@@ -242,7 +244,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	}
 	if (!selftest_boot_idt && held) { bh_logf("selftest: a diagnostic NMI was held back off the boot IDT"); st_failed = 1; }
 	lines = bh_cpu_nmi_reports();
-	if (selftest_restart) {
+	if (restarted) {	/* not when the first phase failed (err): it never restarted, and lines1 means nothing */
 		bh_logf("selftest: NMIs that found Linux: reported %u before the restart, %u after", lines1 - lines0,
 			lines - lines1);
 		if (selftest_wedge && lines1 == lines0) {
