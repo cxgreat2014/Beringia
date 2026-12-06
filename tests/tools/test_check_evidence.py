@@ -96,7 +96,8 @@ class CheckEvidenceTest(unittest.TestCase):
                           ("docs/gone/", False), ("tools/a.py/", False)])
 
     def test_protect_list_only_existing(self):
-        self.archive(f"{RUN_ARCHIVED} D:\\beringia-archive\\runs\n")
+        # RUN_B is both archived and still in the runs dir: it exists, so it is protected
+        self.archive(f"{RUN_ARCHIVED} D:\\beringia-archive\\runs\n{RUN_B} D:\\beringia-archive\\runs (copy)\n")
         self.doc(f"{RUN_B} {RUN_MISSING}\n{RUN_ARCHIVED} {RUN_A}\n")
         self.doc(f"again {RUN_A}\n", name="other.md")
         r = self.cli("--runs", str(self.runs), "--protect-list", "docs/doc.md", "docs/other.md")
@@ -124,8 +125,15 @@ class CheckEvidenceTest(unittest.TestCase):
 
     def test_run_id_boundaries(self):
         p = self.doc(f"运行{RUN_A}完成 `/mnt/c/runs/{RUN_B}/console.log`\n"
-                     f"not runs: 1{RUN_MISSING} {RUN_MISSING}0 x{RUN_MISSING}\n")
-        self.assertEqual(self.refs(self.scan(p), "run"), [(RUN_A, True), (RUN_B, True)])
+                     f"next to letters: run{RUN_B} x{RUN_A}y\n"
+                     f"not runs: 1{RUN_MISSING} {RUN_MISSING}0 1{RUN_MISSING}0\n")
+        self.assertEqual(self.refs(self.scan(p), "run"), [(RUN_A, True), (RUN_B, True), (RUN_B, True), (RUN_A, True)])
+
+    def test_run_id_next_to_underscore(self):
+        p = self.doc(f"![shot](shots/shot_{RUN_B}.png) and `{RUN_A}_frame.png`\n")
+        self.assertEqual(self.refs(self.scan(p), "run"), [(RUN_B, True), (RUN_A, True)])
+        r = self.cli("--runs", str(self.runs), "--protect-list", "docs/doc.md")
+        self.assertEqual((r.returncode, r.stdout), (0, f"{RUN_A}\n{RUN_B}\n"), r.stderr)
 
     def test_archived_list_rejects_malformed_lines(self):
         self.archive(f"{RUN_ARCHIVED}\n")
@@ -141,20 +149,37 @@ class CheckEvidenceTest(unittest.TestCase):
         text = ("| [A](2026-12-06-a.md) | `docs/superpowers/plans/b.html` |\n"
                 "| [gone](2026-12-06-gone.md#step-2) | `docs/superpowers/plans/gone2.md` |\n"
                 "[ref]: missing-ref.html\n"
-                "[spec](../specs/s.md) [web](https://example.com/x.md) `2026-12-06-a.md`\n")
+                "[spec](../specs/s.md) [web](https://example.com/x.md) `2026-12-06-a.md` `2026-12-06-bare-gone.md`\n"
+                "`docs/research/r.md` `../specs/s.md` `2026-12-*.md` `docs/superpowers/plans/*.md` `see x.md`\n")
         index = plans / "INDEX.md"
         index.write_text(text)
         results = self.scan(index)
         self.assertEqual(self.refs(results, "plan"),
                          [("2026-12-06-a.md", True), ("docs/superpowers/plans/b.html", True),
                           ("2026-12-06-gone.md#step-2", False), ("docs/superpowers/plans/gone2.md", False),
-                          ("missing-ref.html", False)])
-        self.assertEqual(self.refs(results, "path"), [])
+                          ("missing-ref.html", False),
+                          ("2026-12-06-a.md", True), ("2026-12-06-bare-gone.md", False)])
+        # a code span with another repository prefix stays a path; globs are neither
+        self.assertEqual(self.refs(results, "path"), [("docs/research/r.md", False)])
         # the same text anywhere else is not the plan ledger
         other = self.doc(text)
         self.assertEqual(self.refs(self.scan(other), "plan"), [])
         self.assertEqual(self.refs(self.scan(other), "path"),
-                         [("docs/superpowers/plans/b.html", True), ("docs/superpowers/plans/gone2.md", False)])
+                         [("docs/superpowers/plans/b.html", True), ("docs/superpowers/plans/gone2.md", False),
+                          ("docs/research/r.md", False)])
+
+    def test_index_without_plans_warns(self):
+        plans = self.repo / "docs" / "superpowers" / "plans"
+        plans.mkdir(parents=True)
+        index = plans / "INDEX.md"
+        index.write_text("# Plans\n\nnone named here\n")
+        r = self.cli("--runs", str(self.runs), "docs/superpowers/plans/INDEX.md")
+        self.assertEqual((r.returncode, r.stdout), (0, "DANGLING 0\n"))
+        self.assertIn("warning:", r.stderr)
+        index.write_text("| `a.md` | in progress |\n")
+        r = self.cli("--runs", str(self.runs), "docs/superpowers/plans/INDEX.md")
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, "docs/superpowers/plans/INDEX.md:1\tplan\ta.md\nDANGLING 1\n", ""))
 
     def test_cli_output_and_exit_code(self):
         self.doc(f"ok {RUN_A} `tools/a.py`\nbad {RUN_MISSING}\n`tools/missing.py` `deadbee`\n")

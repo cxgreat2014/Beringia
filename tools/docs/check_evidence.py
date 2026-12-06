@@ -2,7 +2,8 @@
 """Check the evidence that docs cite: run ids, commits, repository paths and plans.
 
 Kinds of reference, and when each is ok:
-  run     20YYMMDD-HHMMSS anywhere in the text; ok if <DIR>/<id> exists for one of the
+  run     20YYMMDD-HHMMSS anywhere in the text, with no digit right before or after it
+          (so shot_20261204-051045.png counts); ok if <DIR>/<id> exists for one of the
           --runs dirs, or if the id is listed in docs/runs-archived.txt of the repository
           (one "<run-id> <where it went>" per line; # comments and blank lines allowed)
   commit  a code span that is wholly 7-40 lower-case hex digits; ok if it names a commit
@@ -12,10 +13,13 @@ Kinds of reference, and when each is ok:
           the repository root (a trailing / asks for a directory); words holding any of
           * ? < > { } $ are globs or placeholders and are not checked
   plan    in docs/superpowers/plans/INDEX.md alone: every .md or .html file under
-          docs/superpowers/plans/ that it links to or names in a code span must exist
+          docs/superpowers/plans/ that it links to or names in a code span must exist;
+          links and code spans without a repository prefix (bare file names) are read
+          relative to INDEX.md, code spans starting docs/superpowers/plans/ from the root
 
 Prints one line per dangling reference, "<file>:<line>\\t<kind>\\t<ref>", then
-"DANGLING <n>"; exits 0 if n is 0, 1 if not, 2 on a usage or I/O error. With
+"DANGLING <n>"; exits 0 if n is 0, 1 if not, 2 on a usage or I/O error. A scanned
+INDEX.md that yields no plan reference gets a warning on stderr. With
 --protect-list it prints instead, one per line, the referenced run ids that exist in a
 --runs dir (ids that are only archived are left out), and exits 0.
 """
@@ -29,7 +33,7 @@ from urllib.parse import unquote
 
 GIT = ["git", "-c", "safe.directory=*"]
 
-RUN_RE = re.compile(r"\b20\d{6}-\d{6}\b", re.ASCII)
+RUN_RE = re.compile(r"(?<![0-9])20\d{6}-\d{6}(?![0-9])", re.ASCII)
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 PATH_PREFIXES = ("tools/", "scripts/", "docs/", "host/", "loader/", "gpu/", "kexts/", "tests/", "xnu/")
@@ -108,21 +112,33 @@ def _path_ok(repo, word):
     return os.path.isdir(full) if target.endswith("/") else os.path.exists(full)
 
 
-def _plan_link(target):
-    """Repository path of the plan file a link in INDEX.md points to, or None if it is no plan."""
-    t = unquote(target.split("#", 1)[0].split("?", 1)[0])
+def _plan_rel(t):
+    """Repository path of the plan file that t, relative to INDEX.md's directory, names, or None."""
     if not t or t.startswith("/") or URL_SCHEME_RE.match(t):
         return None
     rel = posixpath.normpath(posixpath.join(PLANS_DIR, t))
     return rel if rel.startswith(PLANS_DIR + "/") and rel.endswith(PLAN_SUFFIXES) else None
 
 
+def _plan_link(target):
+    """Repository path of the plan file a link in INDEX.md points to, or None if it is no plan."""
+    return _plan_rel(unquote(target.split("#", 1)[0].split("?", 1)[0]))
+
+
 def _plan_name(code):
-    """Repository path of the plan file a code span in INDEX.md names, or None if it is no plan."""
-    if not code.startswith(PLANS_DIR + "/") or not code.endswith(PLAN_SUFFIXES):
+    """Repository path of the plan file a code span in INDEX.md names, or None if it is no plan.
+
+    A span starting docs/superpowers/plans/ is read from the repository root, one with no
+    repository prefix (a bare file name) relative to INDEX.md, as a link would be."""
+    if any(ch.isspace() for ch in code) or PLACEHOLDER_CHARS.intersection(code):
         return None
-    rel = posixpath.normpath(code)
-    return rel if rel.startswith(PLANS_DIR + "/") else None
+    if code.startswith(PLANS_DIR + "/"):
+        return _plan_rel(code[len(PLANS_DIR) + 1:])
+    return None if code.startswith(PATH_PREFIXES) else _plan_rel(code)
+
+
+def _plan_index(repo):
+    return os.path.realpath(os.path.join(repo, PLAN_INDEX))
 
 
 def _read(path):
@@ -136,7 +152,7 @@ def scan(paths, runs_dirs, repo):
     repo = os.path.abspath(str(repo))
     runs_dirs = _checked_runs_dirs(runs_dirs)
     archived = load_archived(repo)
-    index = os.path.realpath(os.path.join(repo, PLAN_INDEX))
+    index = _plan_index(repo)
     run_ok = {}
     results = []
     for path in paths:
@@ -209,6 +225,10 @@ def main(argv=None):
     sys.stdout.reconfigure(errors="surrogateescape")
     repo = repo_root(args.repo or os.getcwd())
     results = scan(args.files, args.runs, repo)
+    index = _plan_index(repo)
+    if (any(os.path.realpath(f) == index for f in args.files)
+            and not any(r["kind"] == "plan" for r in results)):
+        print(f"warning: {PLAN_INDEX} names no plan file; the plan rule checked nothing", file=sys.stderr)
     if args.protect_list:
         for run_id in protected_runs(results, args.runs):
             print(run_id)
