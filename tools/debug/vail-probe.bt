@@ -1,0 +1,56 @@
+#!/usr/bin/env bpftrace
+/*
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * Catch the host's internal-adapter-info reply while the dxg adapter is recreated.
+ *
+ * dxgkrnl asks for the reply once per adapter start (dxgadapter_set_vmbus ->
+ * dxgvmb_send_get_internal_adapter_info -> dxgvmb_send_sync_msg) and drops the capability
+ * bits, so they can only be read here, during an ordered PCI/VMBus rebind of the adapter
+ * (docs/research/2026-12-06-b4-capability-probe.md).
+ *
+ *     bpftrace tools/debug/vail-probe.bt > LOG     # as root; rebind; then SIGINT
+ *     python3 -I tools/debug/vail_probe.py --log LOG
+ *
+ * Prints "vail_probe: armed" at start, one "vail_probe: ret=..." line per reply and
+ * "vail_probe: done=0|1" at exit. w0..w3 are the first 16 bytes of
+ * struct dxgkvmb_command_getinternaladapterinfo_return; the four bits after them come from
+ * w3 (byte 12: bit 2 is_vail_supported, 5 va_backed_vm, 6 async_msg_enabled,
+ * 3 hw_sch_enabled). vail_probe.py re-derives the bits from w3 and rejects a line where
+ * they disagree, a failed call (ret < 0) and a reply too short to hold w3.
+ */
+
+BEGIN { printf("vail_probe: armed\n"); }
+
+kprobe:dxg_pci_probe_device { printf("EV pci_probe\n"); }
+kprobe:dxgglobal_create_adapter { printf("EV create_adapter\n"); }
+kprobe:dxgadapter_start { printf("EV adapter_start\n"); }
+kprobe:dxgadapter_set_vmbus { printf("EV set_vmbus\n"); }
+kprobe:dxgvmb_send_get_internal_adapter_info { printf("EV getinfo\n"); @armed[tid] = 1; }
+
+/* dxgvmb_send_sync_msg(channel, command, cmd_size, result, result_size) */
+kprobe:dxgvmb_send_sync_msg /@armed[tid] == 1/ {
+	@buf[tid] = arg3;
+	@size[tid] = (uint32)arg4;
+}
+
+kretprobe:dxgvmb_send_sync_msg /@armed[tid] == 1/ {
+	$p = @buf[tid];
+	$w0 = *(uint32 *)($p + 0);
+	$w1 = *(uint32 *)($p + 4);
+	$w2 = *(uint32 *)($p + 8);
+	$w3 = *(uint32 *)($p + 12);
+	/* the function returns int: keep the low 32 bits so that -22 prints as -22 */
+	printf("vail_probe: ret=%d size=%u w0=%08x w1=%08x w2=%08x w3=%08x vail_supported=%d va_backed=%d async_msg=%d hw_sch=%d\n",
+	       (int32)retval, @size[tid], $w0, $w1, $w2, $w3,
+	       ($w3 >> 2) & 1, ($w3 >> 5) & 1, ($w3 >> 6) & 1, ($w3 >> 3) & 1);
+	delete(@armed[tid]);
+	delete(@buf[tid]);
+	delete(@size[tid]);
+	@done = 1;
+}
+
+END {
+	printf("vail_probe: done=%d\n", @done);
+	clear(@done);
+}
