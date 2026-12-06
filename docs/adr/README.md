@@ -17,3 +17,4 @@ One file per decision that had a real alternative. Format: context, decision, co
 | [0009](0009-two-instances.md) | Two hosted instances at once: one pair of modules per instance, the reservation shared out, a snapshot disk per run | accepted |
 | [0010](0010-host-filesystem.md) | Windows drives as `/Volumes/C`, `/Volumes/D`: a vnode-ops file system kext whose requests (FUSE messages on an ADR 0008-style ring, calls 44-46) a Linux user-space server carries out on drvfs | accepted |
 | [0011](0011-apfs-container-image.md) | The system image as an APFS container with a volume group (System, Data, Preboot, VM), built by a script from the OTA; the System volume booted unsealed | proposed |
+| [0012](0012-trees-branches-and-run-locations.md) | Which trees and branches are current (gpu-main on work-144hz, main integrates, gpu12 frozen), where builds and runs live, and who owns which status document | accepted |
