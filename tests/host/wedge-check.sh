@@ -14,14 +14,10 @@
 # recalls it (BERINGIA_SHUTDOWN=0: XNU cannot shut down orderly with a CPU gone). Stop right after the check, or boot
 # with BERINGIA_STALL_SECS=60: fail-fast panics on an RCU stall after 20 s by default. debug_wedge acts once per load
 # of beringia_xnu.ko.
-# Diagnostic NMIs are off by default (beringia_host.ko wedge_nmis=0): the check turns them on for its wait
-# (WEDGE_CHECK_NMIS, default 3) and puts the old value back. Before that it refuses (exit 2) while any XNU CPU has not
-# been seen in user mode: before its first user thread an XNU CPU's NMI path is not valid, and an NMI most likely
-# resets the VM. It looks for "xnu: forwarded N irqs (vec V; cpu C was at user ADDR)" for every CPU of the run, after
-# the host module's last load line, in the run's trace file (beringia_host.ko trace=, which boot.sh sets) or else in
-# dmesg. WEDGE_CHECK_NMIS=0 sends no NMI, skips that test and check (c).
+# It sets beringia_host.ko's wedge_nmis to WEDGE_CHECK_NMIS (default 3) for its wait and puts the old value back;
+# WEDGE_CHECK_NMIS=0 sends no NMI and skips check (c).
 # It waits wedge_secs + 5 s (beringia_host.ko's wedge_secs): the report, then the NMIs a second apart.
-# Exit 0: every check passed; 1: one failed; 2: usage, setup or a precondition not met (nothing was changed).
+# Exit 0: every check passed; 1: one failed; 2: usage or setup error (nothing was changed).
 # WEDGE_CHECK_SYS (default /sys): another sysfs root, to try the script without a run.
 set -uo pipefail
 
@@ -42,35 +38,6 @@ wsecs=$(cat "$hp/wedge_secs" 2>/dev/null)
 ncpus=$(cat "$xp/ncpus" 2>/dev/null)
 [[ $ncpus =~ ^[1-9][0-9]*$ ]] || { echo "no CPU count in $xp/ncpus" >&2; exit 2; }
 [ "$cpu" -lt "$ncpus" ] || { echo "cpu $cpu: the run has $ncpus CPU(s)" >&2; exit 2; }
-
-# The precondition for any NMI: every XNU CPU of this run has been seen in user mode.
-if [ "$want" -gt 0 ]; then
-	# The CPUs seen at user since the host module's last load (an earlier run's samples do not count).
-	user_cpus() {
-		awk '/beringia_host [0-9]+ loading, instance 0/ { delete s }
-		     /xnu: forwarded [0-9]+ irqs \(vec [0-9]+; cpu [0-9]+ was at user / {
-			match($0, /; cpu [0-9]+ was at user /); s[substr($0, RSTART + 6, RLENGTH - 19)] = 1 }
-		     END { for (c in s) print c }'
-	}
-	trace=$(cat "$hp/trace" 2>/dev/null)
-	if [ -n "$trace" ] && [ "$trace" != "(null)" ] && [ -r "$trace" ]; then
-		src=$trace
-		seen=$(user_cpus < "$trace")
-	else
-		src=dmesg
-		seen=$(dmesg | user_cpus)
-	fi
-	missing=
-	for c in $(seq 0 $((ncpus - 1))); do
-		grep -qx "$c" <<< "$seen" || missing="$missing $c"
-	done
-	if [ -n "$missing" ]; then
-		echo "cpu(s)$missing not seen in user mode yet (in $src): before its first user thread an XNU CPU's NMI path" \
-			"is not valid, and an NMI most likely resets the VM (docs/debugging.md). Try again later, or with" \
-			"WEDGE_CHECK_NMIS=0 (no NMI, no check (c)). Nothing was changed." >&2
-		exit 2
-	fi
-fi
 
 secs=$((wsecs + 5))
 log=$(mktemp) || exit 2

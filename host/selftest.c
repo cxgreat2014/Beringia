@@ -12,7 +12,7 @@
  * selftest_wedge=N   one CPU, once, spins N seconds in the foreign world with interrupts off and no host call: the
  *                    run-time watch (cpu.c, wedge_secs) must report it, and must report nothing without it. Every
  *                    diagnostic NMI the watch sends must find that CPU in the wedge, and without a wedge none may be
- *                    sent. Its checks expect diagnostic NMIs: pass wedge_nmis=3 with it (the default is 0)
+ *                    sent: its checks need the diagnostic NMIs (wedge_nmis 1 or more)
  * selftest_boot_idt=1  that wedge instead on CPU 0 right at its entry, still on the host's boot IDT, as an early-boot
  *                    XNU would be: the watch must report it and send it no diagnostic NMI (one would end its run)
  * selftest_restart=1 the wedged CPU's diagnostic NMIs go to Linux unclaimed, as from a forwarder that does not know
@@ -151,7 +151,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	if (ncpus < 1 || ncpus > ST_MAX || ncpus >= num_online_cpus())
 		return -EINVAL;
 	if (selftest_wedge && !bh_watch_nmis()) {
-		bh_logf("selftest: selftest_wedge checks the diagnostic NMIs: load with wedge_nmis=3 (the default is 0)");
+		bh_logf("selftest: selftest_wedge checks the diagnostic NMIs: wedge_nmis must be 1 or more");
 		return -EINVAL;
 	}
 	for (v = 0; v < 32; v++)

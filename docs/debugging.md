@@ -101,9 +101,6 @@ What the recall cannot do:
   CPU leaves at its next host call anyway.
 - It does nothing for a CPU that XNU's NMI handler cannot get past: XNU already in its NMI handler (NMIs blocked), a
   CPU lost in the world switch's `bh_tidt_other`, a corrupt XNU stack or per-CPU area. The stop then waits as before.
-- It must not reach an XNU CPU that has not yet switched to a user thread: there XNU's NMI path is not valid, and the
-  NMI most likely resets the VM ([The run-time wedge watch](#the-run-time-wedge-watch)). A run stopped early in its
-  boot, with a CPU wedged that early, has that risk.
 - An NMI that finds the CPU in Linux after all (it just left the foreign world) is claimed by the host's NMI handler
   and logged with where it was (`cpu N: an NMI found Linux CPU M in Linux, at SYMBOL with interrupts on|off`).
 
@@ -133,7 +130,7 @@ Without the recall (`recall_secs=0`) `debug_halt_spin` wedges rmmod and that Lin
 
 With the run-time watch on (below), a CPU that `debug_halt_spin` keeps spinning, or that `debug_halt_block` keeps
 asleep in its host call, for `wedge_secs` or more before the stop also gets the watch's lines (read from the code, not
-run): A and M for the spin (and its diagnostic NMIs, with `wedge_nmis` set); B for the block.
+run): A and M, and its diagnostic NMIs, for the spin; B for the block.
 
 ### The run-time wedge watch
 
@@ -147,7 +144,7 @@ the recall never act on a CPU at once.
 | Parameter | Effect |
 |---|---|
 | `beringia_host.ko wedge_secs=3` | (default; writable) seconds in a row in the foreign world without a host call before a running CPU is reported; 0: no watch. |
-| `beringia_host.ko wedge_nmis=0` | (default; writable) diagnostic NMIs sent to a reported CPU, one a second while it stays wedged, to learn where XNU is; 0: none. Off by default (below). |
+| `beringia_host.ko wedge_nmis=3` | (default; writable) diagnostic NMIs sent to a reported CPU, one a second while it stays wedged, to learn where XNU is; 0: none. |
 | `beringia_xnu.ko debug_wedge=N` | (debug; writable, default -1) from its next forwarded interrupt on (after Linux's handler has had it), hosted CPU N spins in the foreign world with interrupts off, as `debug_halt_spin` does, but while the run goes on. Once per load. |
 | `beringia_host.ko debug_early_nmis=K` | (debug; writable, default 0) fault injection into the foreign kernel's early NMI path: each CPU gets K NMIs from its first host call seen off the host's boot IDT on (an XNU AP's first console line, CPU 0's first in `i386_init`), each only after 1 ms in the foreign world without a host call (`host/cpu.c`: the recall's guard alone lets an NMI into the host-call trampoline of a busy CPU), claimed as diagnostic NMIs (D lines). |
 
@@ -182,34 +179,44 @@ What the diagnostic NMIs must not reach, and what holds them back:
 - A CPU whose IDT at its last host call was the host's boot IDT (`bh_boot_idt`; an XNU CPU from its entry until its
   first host call). There an NMI is an exception (`BH_HC_TRAP`) that ends the CPU's run, so the watch sends none and
   logs `still on the host's boot IDT: no diagnostic NMI`.
-- An XNU CPU that has not yet switched to a user thread. Nothing holds the NMIs back there. That is why `wedge_nmis`
-  is 0 by default (below).
 
-An XNU CPU's NMI path is not valid until its first switch to a user thread. This is read from XNU's source (the hosted
-tree, `xnu-12377.1.9` with its patches) and not reproduced:
+XNU's NMI path itself must be valid wherever an NMI can land, and before hosted patch 0068
+(`xnu/patches/hosted/0068-an-nmi-is-safe-on-every-cpu-from-its-first-instr.patch`) it was not until a CPU's first
+switch to a user thread. This is read from XNU's source (the hosted tree, `xnu-12377.1.9` with patches up to 0067;
+the line numbers are before 0068):
 
-- XNU's NMI entry loads CR3 from the CPU's `cpu_shadowtask_cr3` (`osfmk/x86_64/idt64.s:472-476`). That field lives in
-  `cpshadows[]` (`osfmk/i386/mp_desc.c:176`), which starts at 0, and only `set_dirbase` writes it
-  (`osfmk/i386/pmap.h:656`), at the CPU's first switch to a user map (`osfmk/i386/pcb.c:446`).
-- An application processor's current thread is a fake id, its CPU number (`mp_desc.c:660`), until `load_context`
-  (`osfmk/kern/startup.c:1017`). The dispatch every trap and interrupt goes through first writes through it, in
-  `L_common_dispatch`'s `L_set_act` (`idt64.s:1370-1373`), which skips only a NULL thread; `hndl_allintrs` reads it
-  next (`idt64.s:1665-1666`). CPU 0's thread is NULL until `i386_init.c:1061`, which `hndl_allintrs` does not
-  check either.
-- An AP makes its first host calls (console lines) from `i386_init_slave` (`osfmk/i386/i386_init.c:1090`), before
-  either of those. That host call ends the boot-IDT hold-back.
+- The NMI entry loads CR3 from the CPU's `cpu_shadowtask_cr3` (`osfmk/x86_64/idt64.s:472-476`), which starts at 0
+  (`osfmk/i386/mp_desc.c:176`) and is written only at the first switch to a user map (`osfmk/i386/pmap.h:656`,
+  `osfmk/i386/pcb.c:446`). XNU maps nothing global, so with CR3 = 0 the next fetch has no translation.
+- The way back to kernel code goes through the CPU's exception stack (`ks_64bit_return`), set only at its first thread
+  (`osfmk/i386/pcb_native.c:580`).
+- The dispatch writes through the current thread (`L_set_act`, `idt64.s:1370-1373`), and `hndl_allintrs` and
+  `return_to_iret` read it. That thread is NULL on CPU 0 until `i386_init.c:1061` and a fake id (the CPU number,
+  `mp_desc.c:660`) on an AP until `load_context` (`osfmk/kern/startup.c:1017`).
+- On `master_boot_idt64` vector 2 is `vstart_trap_handler`'s `hlt` (`locore.s:500-502`), and CPU 0 already prints
+  there.
 
-In run `20261207-033735` this window ran from about 20 ms to 2.0-3.6 s after each AP's start. An NMI there most
-likely resets the VM (CR3 = 0) or panics XNU. That holds for the watch's NMIs, for the stop's recall NMI (above), and
-for Linux's own backtrace NMI after an RCU stall, which has no guard at all. So the diagnostic NMIs are opt-in
-(`wedge_nmis=0`) until XNU's hosted patches make the path valid on every CPU from its first host call. Before then,
-set `wedge_nmis` only on a run whose every XNU CPU has run a user thread: a CPU that appears at `user` in an
-`xnu: forwarded N irqs (vec V; cpu C was at user ADDR)` line has.
+An AP's first host call (`i386_init.c:1090`) and CPU 0's first prints come before all of that, and they end the host's
+boot-IDT hold-back. So an NMI there, the watch's, the stop's recall or Linux's own backtrace request after an RCU
+stall, most likely reset the VM. Patch 0068 makes the path valid from the moment a CPU loads XNU's IDT:
 
-`tests/host/wedge-check.sh N` (root) refuses, changing nothing, until every XNU CPU of the run has such a line
-(it reads the run's `trace.txt`, or else dmesg, from the host module's last load on). Then it sets `debug_wedge=N`,
-turns the diagnostic NMIs on for `wedge_secs` + 5 s (`WEDGE_CHECK_NMIS`, 3; the old value is put back, also when
-it is interrupted), and checks the W, A and D lines (each D inside `bh_hostcall_trampoline`, where the spin is), that
+- `cpu_desc_load` seeds the shadow task CR3 with the kernel's and the exception stack with its later value;
+- a thread pointer below a page counts as no thread;
+- a hosted CPU keeps the host's boot IDT until `cpu_desc_load`;
+- a hosted NMI only forwards: the pending timer and IPI work it used to do would run inside the NMI, on a CPU that may
+  hold, with interrupts off, the locks that work takes (`osfmk/kern/timer_call.c:74-75`, `osfmk/i386/mp.c:1070`).
+
+`beringia_host.ko debug_early_nmis=K` checks this on a real run. In run `20261207-044506` (a normal P1 run with
+`debug_early_nmis=3`):
+- CPU 0's three NMIs landed in `vm_page_bootstrap`, during `kernel_bootstrap`. That was 2.4 s before the APs started
+  and 3.3 s before any CPU was seen in user mode.
+- CPU 2's three landed in `ast_pending`, `bzero` and `bcopy`, 0.6 s before any user-mode sample. On the old kernel each
+  of those six would have loaded CR3 = 0.
+- All twelve were claimed (D lines). The desktop came up and the run shut down orderly.
+- CPU 0 was armed at host call 17, its first off the host's boot IDT: its prints in `vstart` now come on that IDT.
+
+`tests/host/wedge-check.sh N` (root) sets `debug_wedge=N` and `wedge_nmis` (`WEDGE_CHECK_NMIS`, 3) for
+`wedge_secs` + 5 s (the old values are put back, also when it is interrupted), and checks the W, A and D lines (each D inside `bh_hostcall_trampoline`, where the spin is), that
 there is no L line and no `Uhhuh`. It leaves the CPU wedged, its Linux CPU taking no tick: boot such a run with
 `BERINGIA_STALL_SECS=60`, or stop it right after the check (in the run below the wedge lasted 13.9 s, against the
 20 s fail-fast stall timeout). End it with `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` (XNU cannot shut down orderly
@@ -230,8 +237,7 @@ beringia: cpu 1: left the foreign world (-4096)
 beringia: cpu 1: back after 1 NMI(s), 5124 ms after the stop
 ```
 
-(run `20261207-033735`, a P1 boot with `wedge_nmis` then 3 by default, `wedge-check.sh 1` 31 s after `start cpu 3`,
-every CPU seen in user mode by then; the address is the spin in
+(run `20261207-033735`, a P1 boot, `wedge-check.sh 1` 31 s after `start cpu 3`; the address is the spin in
 `bh_hostcall_trampoline`. The other CPUs went on, idle in Linux, and were never reported.)
 
 Verified only by reading the code so far: N′, L, B, F (no self-test goes through the loader's `ldr_forward`, and no
@@ -453,7 +459,7 @@ mappings). The read side flushes the cache lines it reads, so a screenshot shows
 |---|---|
 | `beringia_host.ko statecheck=1` | (default) the state safety net: Linux's unswitched CPU state is compared after every foreign-world exit, reported and restored. |
 | `beringia_host.ko recall_secs=5` | (default; writable) seconds a stopping hosted CPU may stay in the foreign world without a host call before it is recalled with an NMI; 0: never ([Stopping a run](#stopping-a-run)). |
-| `beringia_host.ko wedge_secs=3 wedge_nmis=0`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs (off by default: XNU's NMI path); `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](#the-run-time-wedge-watch)). |
+| `beringia_host.ko wedge_secs=3 wedge_nmis=3`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs; `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](#the-run-time-wedge-watch)). |
 | `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
 | `beringia_xnu.ko dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
