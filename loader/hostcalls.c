@@ -34,6 +34,10 @@ static DEFINE_MUTEX(block_io_lock);
  *   debug_halt_block=N  spends its next host call 15 s asleep in Linux, stop or not, as a slow block flush would: the
  *                       stop must still recall a CPU wedged in XNU meanwhile, not only the one it is waiting for.
  * Without the recall (recall_secs=0), debug_halt_spin wedges rmmod and that Linux CPU for good.
+ * One more acts while the run goes on, also read at every forwarded interrupt, once per load:
+ *   debug_wedge=N       from its next forwarded interrupt on (once Linux has had it), spins in the foreign world with
+ *                       interrupts off as debug_halt_spin does, before any halt: beringia_host.ko's run-time watch
+ *                       reports it and sends it diagnostic NMIs (claimed in ldr_forward), and the stop recalls it.
  */
 static int debug_halt_spin = -1;
 module_param(debug_halt_spin, int, 0644);
@@ -47,7 +51,10 @@ MODULE_PARM_DESC(debug_halt_calls, "debug: this hosted CPU makes host calls in a
 static int debug_halt_block = -1;
 module_param(debug_halt_block, int, 0644);
 MODULE_PARM_DESC(debug_halt_block, "debug: this hosted CPU sleeps 15 s in its next host call after the halt (-1: none)");
-static int halt_spun, halt_dropped, halt_looped, halt_blocked;	/* each knob acts once per load */
+static int debug_wedge = -1;
+module_param(debug_wedge, int, 0644);
+MODULE_PARM_DESC(debug_wedge, "debug: this hosted CPU spins in XNU with interrupts off from its next forwarded interrupt on, while the run goes on (-1: none)");
+static int halt_spun, halt_dropped, halt_looped, halt_blocked, wedge_spun;	/* each knob acts once per load */
 static unsigned long halt_loop_calls;
 
 /* A host call from a CPU that is still running after XNU halted: the run is over, unless a debug knob says otherwise. */
@@ -89,26 +96,35 @@ static long ldr_after_halt(int cpu, unsigned long nr)
  * it goes to Linux even when the host call then ends the run (ADR 0003). Before, a CPU's first host call after XNU's
  * halt returned BH_ABORT at once: when that call forwarded an IPI vector, its Linux CPU never took another interrupt
  * (run 20261201-061639: its CPU thread fell asleep in Linux and was never woken, a TLB flush to it never completed,
- * and the RCU stall that followed reset the VM). Vector 2 is an NMI: the one beringia_host.ko sends to recall a CPU
- * that did not stop (bh_cpu_claim_recall_nmi) is not Linux's, and ends the run on this CPU.
+ * and the RCU stall that followed reset the VM). Vector 2 is an NMI, and two kinds are beringia_host.ko's, not Linux's:
+ * the one it sends to recall a CPU that did not stop (bh_cpu_claim_recall_nmi) ends the run on this CPU; a diagnostic
+ * one from its run-time watch (bh_cpu_claim_diag_nmi) only says where XNU was, and XNU goes on. The recall's is claimed
+ * first (host.h). Any other NMI is Linux's (a backtrace request): logged every time, with where XNU was, then handed
+ * to Linux.
  */
 static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 {
 	int halted = READ_ONCE(ldr.halted);
+	const char *mode = (where & 1) ? "user" : "kernel";
 
 	if (vec == LDR_NMI_VECTOR && bh_cpu_claim_recall_nmi(cpu)) {
-		bh_logf("xnu: cpu %d recalled by the host's NMI (it was at %s %#lx)", cpu, (where & 1) ? "user" : "kernel",
-			where & ~1UL);
+		bh_logf("xnu: cpu %d recalled by the host's NMI (it was at %s %#lx)", cpu, mode, where & ~1UL);
 		return BH_ABORT;
 	}
+	if (vec == LDR_NMI_VECTOR && bh_cpu_claim_diag_nmi(cpu)) {
+		bh_logf("xnu: cpu %d: diagnostic NMI: it was at %s %#lx", cpu, mode, where & ~1UL);
+		return bh_stop_requested(cpu) ? BH_ABORT : 0;
+	}
+	if (vec == LDR_NMI_VECTOR)
+		bh_logf("xnu: cpu %d: Linux's NMI, forwarded (it was at %s %#lx)", cpu, mode, where & ~1UL);
 	if (halted && cpu == READ_ONCE(debug_halt_drop) && !xchg(&halt_dropped, 1)) {
 		bh_logf("xnu: debug: cpu %d drops vector %lu without forwarding it (debug_halt_drop)", cpu, vec);
 		return BH_ABORT;
 	}
 	fwd_count++;
 	if (fwd_count % 100 == 0 || fwd_count <= 5)
-		bh_logf("xnu: forwarded %lu irqs (vec %lu; cpu %d was at %s %#lx)", fwd_count, vec, cpu,
-			(where & 1) ? "user" : "kernel", where & ~1UL);
+		bh_logf("xnu: forwarded %lu irqs (vec %lu; cpu %d was at %s %#lx)", fwd_count, vec, cpu, mode,
+			where & ~1UL);
 	/*
 	 * Run Linux's handler as if it had interrupted an ordinary preemptible kernel thread (preemption is only off for
 	 * the world switch): a CPU that stays busy in the foreign world then still reports RCU quiescent states from its
@@ -120,6 +136,11 @@ static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 	preempt_disable();
 	if (halted)
 		return ldr_after_halt(cpu, BERINGIA_CALL_FORWARD_IRQ);	/* now that Linux has had its interrupt */
+	/* after Linux's handler, so the vector is not left in service; not in XNU's NMI handler, where NMIs nest badly */
+	if (cpu == READ_ONCE(debug_wedge) && vec != LDR_NMI_VECTOR && !xchg(&wedge_spun, 1)) {
+		bh_logf("xnu: debug: cpu %d spins in the foreign world with interrupts off while running (debug_wedge)", cpu);
+		return BH_DEBUG_SPIN;
+	}
 	/* and give Linux the CPU when it wants it (other tasks bound to it), as any CPU-bound kthread would */
 	if (need_resched())
 		bh_yield();
