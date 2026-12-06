@@ -8,11 +8,12 @@
 # Pre-checks, else "vail-capture: refused: <why>" and exit 3 with nothing written: root; no other vail-capture;
 # bpftrace, python3, vulkaninfo and dmesg present; dzn (VK_DRIVER_FILES=$BERINGIA_WORK/gpu/dzn/dzn_icd.json, as in
 # gpu/dxg/scripts/build-dzn.sh) enumerates a device now; the run queue's running/ is empty; no beringia-gpud; no
-# beringia module loaded; no process has /dev/dxg open (/proc of this distro: other WSL distros are not visible).
+# beringia module loaded; no process has /dev/dxg open, neither in this distro (/proc) nor, when WSLg is up
+# (/mnt/wslg), in its system distro (wsl.exe -d DISTRO --system; refused when it cannot be looked into).
 # The devices are read at run time: the one PCI function bound to dxgkrnl, and the one VMBus device bound to it whose
 # class is the per-adapter vGPU channel (HV_GPUP_DXGK_VGPU_GUID, include/linux/hyperv.h; dxg_vmbus_id_table in
 # drivers/hv/dxgkrnl/dxgmodule.c). The global dxgkrnl channel (HV_GPUP_DXGK_GLOBAL_GUID), the other VMBus device
-# dxgkrnl drives, is not touched.
+# dxgkrnl drives, is not touched (why: the comment at discover()).
 #
 # --dry-run: the pre-checks, the devices, the probe gate run with no bpftrace attached, and the four writes in order
 #   as "would write ID > PATH": PCI unbind, VMBus unbind, PCI bind, VMBus bind. Exit 0.
@@ -20,12 +21,13 @@
 #   vail-probe.bt > probe.log, waited on until it prints "armed" (30 s) and then until the probe gate passes (30 s:
 #   bpftrace alive, no ERROR in probe.log, the kprobe and kretprobe of dxgvmb_send_sync_msg and of
 #   dxgvmb_send_get_internal_adapter_info in /sys/kernel/debug/kprobes/list; else "refused: probes not attached",
-#   exit 3, sysfs untouched); the pre-checks again; the four writes, 2 s apart, SIGINT/SIGTERM/SIGHUP ignored
-#   meanwhile (steps.txt); up to 10 s for a capture line; SIGINT to bpftrace; the number of capture lines
-#   (steps.txt); dmesg since the marker (dmesg.txt); the post-check (post.txt: /dev/dxg, both devices bound again,
-#   dzn enumerates a device); python3 -I vail_probe.py --log probe.log.
-# Exit: vail_probe.py's (0 captured, 2 mismatch, 1 otherwise), 3 refused, 4 the GPU did not come back (the manual
-#   recovery order is printed).
+#   exit 3, sysfs untouched); the pre-checks and the probe gate again; the four writes, 2 s apart, each given 60 s (a
+#   write still blocked then: "step N hung", dmesg.txt, the recovery order, exit 4); up to 10 s for a capture line;
+#   SIGINT to bpftrace; the number of capture lines (steps.txt); dmesg since the marker (dmesg.txt); the post-check
+#   (post.txt: /dev/dxg, both devices bound again, dzn enumerates a device) and its verdict; python3 -I vail_probe.py
+#   --log probe.log. SIGINT, SIGTERM and SIGHUP are ignored from the first write until the verdict is printed.
+# Exit: vail_probe.py's (0 captured, 2 mismatch, 1 otherwise), 3 refused, 4 a step hung or the GPU did not come back
+#   (the manual recovery order is printed).
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -39,11 +41,12 @@ pci_drv=/sys/bus/pci/drivers/dxgkrnl
 vmbus_drv=/sys/bus/vmbus/drivers/dxgkrnl
 vgpu_class=6e382d18-3336-4f4b-acc4-2b7703d4df4a	# HV_GPUP_DXGK_VGPU_GUID
 global_class=dde9cbc0-5060-4436-9448-ea1254a5d177	# HV_GPUP_DXGK_GLOBAL_GUID
+step_secs=60	# per sysfs write: closing the adapter waits on the host without a timeout (dxgvmbus.c:493)
 # what the probe gate waits for in the kprobes list: "TYPE FUNCTION", k = kprobe, r = kretprobe
 gate_probes=("k dxgvmb_send_sync_msg" "r dxgvmb_send_sync_msg"
 	"k dxgvmb_send_get_internal_adapter_info" "r dxgvmb_send_get_internal_adapter_info")
 
-dry=0 out='' dir='' own_top='' bpid='' pci='' vmb='' vmb_others=''
+dry=0 out='' dir='' own_top='' bpid='' writer='' pci='' vmb='' vmb_others='' distro='' marker=''
 
 say() { echo "vail-capture: $*"; }
 note() { [ -z "$dir" ] || printf '%s %s\n' "$(date '+%F %T.%3N')" "$*" >> "$dir/steps.txt"; }
@@ -124,7 +127,7 @@ dzn_summary() {
 }
 dzn_name() { sed -n 's/^[[:space:]]*deviceName *= *//p' "$1" | head -1; }
 
-# dxg_holders: "PID(COMM)" of each process, other than this one, with /dev/dxg open
+# dxg_holders: "PID(COMM)" of each process here, other than this one, with /dev/dxg open
 dxg_holders() {
 	local d pid out=''
 	for d in $(find /proc/[0-9]*/fd -maxdepth 1 -lname /dev/dxg -printf '%h\n' 2> /dev/null | sort -u); do
@@ -136,7 +139,49 @@ dxg_holders() {
 	echo "${out% }"
 }
 
-# idle_checks: the machine is idle for a rebind (the plan's rebind conditions); the /dev/dxg check last
+# distro_name: this distro's name: $WSL_DISTRO_NAME, else (sudo drops it) the one value the processes here carry;
+# fails when there is none or more than one
+distro_name() {
+	local e n
+	if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+		echo "$WSL_DISTRO_NAME"
+		return 0
+	fi
+	n=$(for e in /proc/[0-9]*/environ; do
+		tr '\0' '\n' < "$e" | sed -n 's/^WSL_DISTRO_NAME=//p'
+	done 2> /dev/null | sort -u)
+	[ -n "$n" ] && [[ $n != *$'\n'* ]] && echo "$n"
+}
+wsl_exe() {
+	command -v wsl.exe && return 0
+	[ -x /mnt/c/Windows/System32/wsl.exe ] && echo /mnt/c/Windows/System32/wsl.exe
+}
+
+# wslg_holders: "/proc/PID/fd/N(COMM)" for each /dev/dxg descriptor open in this distro's WSLg system distro (another
+# PID namespace, not in /proc here); empty: none; returns 1 with the reason when it cannot look. wsl.exe runs from /
+# (a Linux cwd makes it print "Failed to translate"), with stdin from /dev/null (it reads stdin) and --exec (no shell
+# between: the arguments arrive as given). find prints "scanned" after the whole of /proc (-depth), which tells an
+# empty answer from a failed one; its exit status is not used (vanishing /proc entries make it 1).
+wslg_holders() {
+	local wsl out h pid res=''
+	local -A comm=()
+	wsl=$(wsl_exe) || { echo "no wsl.exe (Windows interop) to look into it"; return 1; }
+	[ -n "$distro" ] || { echo "this distro's name is unknown (no WSL_DISTRO_NAME here)"; return 1; }
+	out=$(cd / && timeout 30 "$wsl" -d "$distro" --system -u root --exec find /proc -maxdepth 3 -depth \
+		-path '/proc/[0-9]*/fd/*' -lname /dev/dxg -printf 'holder %p\n' -o -path /proc -printf 'scanned\n' \
+		< /dev/null 2> /dev/null | tr -d '\r')
+	grep -qx scanned <<< "$out" || { echo "wsl.exe -d $distro --system could not list its open files"; return 1; }
+	while IFS= read -r h; do
+		pid=${h#/proc/}
+		pid=${pid%%/*}
+		[ -n "${comm[$pid]:-}" ] || comm[$pid]=$(cd / && timeout 30 "$wsl" -d "$distro" --system -u root --exec \
+			cat "/proc/$pid/comm" < /dev/null 2> /dev/null | tr -d '\r')
+		res+="$h(${comm[$pid]:-?}) "
+	done < <(sed -n 's/^holder //p' <<< "$out")
+	echo "${res% }"
+}
+
+# idle_checks: the machine is idle for a rebind (the plan's rebind conditions); the /dev/dxg checks last
 idle_checks() {
 	local jobs p n
 	if [ -d "$runq/running" ]; then
@@ -149,9 +194,26 @@ idle_checks() {
 	[ "$n" = 0 ] || refuse "$n beringia module(s) loaded: $(lsmod | awk '/^beringia/ { printf "%s ", $1 }')"
 	p=$(dxg_holders)
 	[ -z "$p" ] || refuse "/dev/dxg is open in $p"
+	if [ -d /mnt/wslg ]; then
+		p=$(wslg_holders) || refuse "cannot check the WSLg system distro for /dev/dxg holders: $p"
+		[ -z "$p" ] || refuse "/dev/dxg is open in the WSLg system distro: $p"
+	fi
 }
 
-# discover: the PCI function and the vGPU VMBus device bound to dxgkrnl, exactly one of each
+# discover: the PCI function and the vGPU VMBus device bound to dxgkrnl, exactly one of each.
+# Why the vGPU channel (drivers/hv/dxgkrnl of linux-msft-wsl-6.18.58.1), in the order of the four writes:
+# - PCI unbind: dxg_pci_remove_device (dxgmodule.c:602) stops the adapter, dxgadapter_stop closing it on the host and
+#   destroying its channel (dxgadapter.c:102-131), and drops it;
+# - vGPU unbind: dxg_remove_vmbus (dxgmodule.c:809) -> dxgglobal_stop_adapter_vmbus (dxgmodule.c:732), and the vGPU
+#   channel's entry is removed from the list dxgadapter_start searches;
+# - PCI bind: dxg_pci_probe_device (dxgmodule.c:516) -> dxgglobal_create_adapter (dxgmodule.c:263, WAITING_VMBUS) ->
+#   dxgglobal_start_adapters (dxgmodule.c:591, :308) -> dxgadapter_start returns, no vGPU channel yet
+#   (dxgadapter.c:56-77);
+# - vGPU bind: dxg_probe_vmbus (dxgmodule.c:759) adds the channel -> dxgglobal_start_adapters (dxgmodule.c:783) ->
+#   dxgadapter_start -> dxgadapter_set_vmbus (dxgadapter.c:25) -> dxgvmb_send_get_internal_adapter_info
+#   (dxgadapter.c:48): the reply the probe reads.
+# Rebinding the global channel instead would also restart the adapter, but through dxgglobal_destroy_global_channel
+# (dxgmodule.c:708) and a rebuild of that channel; this order leaves it up.
 discover() {
 	local d n c pcis=() vgpus=() others=()
 	for d in "$pci_drv"/*; do
@@ -231,30 +293,56 @@ wait_probes() {
 # --- the rebind
 
 recovery() {
+	echo "vail-capture: manual recovery, as root, in this order (a bind that answers \"Device or resource busy\" is already bound):"
+	[ -z "$writer" ] ||
+		echo "  0. a write is still blocked in the kernel (pid $writer; /proc/$writer/stack shows where): wait until it returns"
 	cat << EOF
-vail-capture: the GPU did not come back
-vail-capture: manual recovery, as root, in this order (a bind that answers "Device or resource busy" is already bound):
   1. echo $pci > $pci_drv/bind
   2. echo $vmb > $vmbus_drv/bind
   3. check: ls -l /dev/dxg; ls $pci_drv $vmbus_drv; VK_DRIVER_FILES=$dzn_icd vulkaninfo --summary | grep -A8 '^GPU'
   4. if both are bound and dzn still sees no device (the adapter stayed stopped), the ordered rebind once more:
      echo $pci > $pci_drv/unbind; sleep 2; echo $vmb > $vmbus_drv/unbind; sleep 2
      echo $pci > $pci_drv/bind; sleep 2; echo $vmb > $vmbus_drv/bind
-  5. last resort, from Windows: wsl.exe --shutdown, then start Ubuntu-24.04 again (restarts the WSL VM)
+  5. last resort, from Windows: wsl.exe --shutdown, then start ${distro:-this distro} again (restarts the WSL VM)
 EOF
 }
 
-# write_step N ID PATH: one sysfs write, logged in steps.txt
+# write_step N ID PATH: one sysfs write, in the background, given step_secs; logged in steps.txt. Returns 0 written,
+# 1 failed, 2 still blocked after step_secs (its pid left in $writer)
 write_step() {
-	local err
-	if err=$({ printf '%s\n' "$2" > "$3"; } 2>&1); then
-		note "step $1: wrote $2 > $3"
-		say "step $1: $2 > $3"
+	local n=$1 id=$2 path=$3 errf pid i rc err
+	errf=$(mktemp)
+	{ printf '%s\n' "$id" > "$path"; } 2> "$errf" &
+	pid=$!
+	for i in $(seq $((step_secs * 2))); do
+		alive "$pid" || break
+		sleep 0.5
+	done
+	if alive "$pid"; then
+		writer=$pid
+		note "step $n hung: $id > $path still blocked after $step_secs s (writer pid $pid)"
+		say "step $n hung: $id > $path still blocked after $step_secs s (writer pid $pid)"
+		rm -f "$errf"
+		return 2
+	fi
+	wait "$pid"
+	rc=$?
+	err=$(cat "$errf")
+	rm -f "$errf"
+	if [ $rc = 0 ]; then
+		note "step $n: wrote $id > $path"
+		say "step $n: $id > $path"
 		return 0
 	fi
-	note "step $1: FAILED: $2 > $3: $err"
-	say "step $1: FAILED: $2 > $3: $err"
+	note "step $n: FAILED: $id > $path: $err"
+	say "step $n: FAILED: $id > $path: $err"
 	return 1
+}
+
+save_dmesg() {	# dmesg from the start marker on into dmesg.txt
+	echo "vail-capture: end pid $$" > /dev/kmsg
+	dmesg | awk -v m="$marker" 'index($0, m) { f = 1 } f' > "$dir/dmesg.txt"
+	[ -s "$dir/dmesg.txt" ] || note "the marker is no longer in dmesg: dmesg.txt is empty"
 }
 
 # post_check: appends to post.txt; prints each failure; 0 when the GPU is back
@@ -294,6 +382,7 @@ lock=/run/lock
 [ -d "$lock" ] || lock=/run
 exec 8> "$lock/vail-capture.lock"
 flock -n 8 || refuse "another vail-capture is running ($lock/vail-capture.lock)"
+distro=$(distro_name) || distro=''
 
 vk=$(mktemp)
 if ! dzn_summary "$vk"; then
@@ -304,11 +393,15 @@ gpu_name=$(dzn_name "$vk")
 rm -f "$vk"
 idle_checks
 discover
+ids=("$pci" "$vmb" "$pci" "$vmb")
+paths=("$pci_drv/unbind" "$vmbus_drv/unbind" "$pci_drv/bind" "$vmbus_drv/bind")
+scope="this distro"
+[ ! -d /mnt/wslg ] || scope="this distro and the WSLg system distro of $distro"
+passed="dzn sees $gpu_name; run queue idle; no beringia-gpud; no beringia module; /dev/dxg not open ($scope)"
 
 if [ $dry = 1 ]; then
 	say "dry-run: nothing is written"
-	say "pre-checks passed: dzn sees $gpu_name; run queue idle; no beringia-gpud; no beringia module; /dev/dxg not open"
-	[ ! -d /mnt/wslg ] || say "note: WSLg is up; its processes (another distro) are not visible here, so the /dev/dxg check cannot see them"
+	say "pre-checks passed: $passed"
 	say "pci: $pci ($pci_drv)"
 	say "vmbus: $vmb, the vGPU channel ($vmbus_drv); not touched: ${vmb_others:-nothing else}"
 	if base=$(kp_counts); then
@@ -321,10 +414,7 @@ if [ $dry = 1 ]; then
 		say "probe gate: $kplist is not readable (debugfs) in this dry-run: a real run would refuse (probes not attached)"
 	fi
 	say "a real run writes into ${out:-$work/evidence/vail-<YYYYmmdd-HHMMSS>}"
-	echo "would write $pci > $pci_drv/unbind"
-	echo "would write $vmb > $vmbus_drv/unbind"
-	echo "would write $pci > $pci_drv/bind"
-	echo "would write $vmb > $vmbus_drv/bind"
+	for i in 0 1 2 3; do echo "would write ${ids[i]} > ${paths[i]}"; done
 	exit 0
 fi
 
@@ -337,8 +427,8 @@ fi
 mkdir -p "$d" || refuse "cannot create $d"
 [ ! -e "$d/probe.log" ] || refuse "$d already holds a capture"
 dir=$d
-note "vail-capture $ts, kernel $(uname -r)"
-note "pre-checks passed: dzn sees $gpu_name; run queue idle; no beringia-gpud; no beringia module; /dev/dxg not open"
+note "vail-capture $ts, kernel $(uname -r), distro ${distro:-unknown}"
+note "pre-checks passed: $passed"
 note "pci $pci; vmbus $vmb (vGPU channel); not touched: ${vmb_others:-nothing else}"
 say "evidence: $dir"
 
@@ -360,19 +450,37 @@ fi
 note "probe gate passed: armed, and listed now: $(kp_counts)"
 idle_checks
 note "pre-checks passed again"
-
-trap '' INT TERM HUP	# once begun, the four writes run to the end
-if write_step 1 "$pci" "$pci_drv/unbind"; then
-	sleep 2
-	write_step 2 "$vmb" "$vmbus_drv/unbind"
-	sleep 2
-	write_step 3 "$pci" "$pci_drv/bind"
-	sleep 2
-	write_step 4 "$vmb" "$vmbus_drv/bind"
-else
-	note "step 1 failed: nothing was unbound, steps 2-4 skipped"
+if ! why=$(probe_gate "$bpid" "$dir/probe.log" "$base"); then	# the last look before the first write
+	say "$why"
+	note "$why"
+	stop_bpftrace
+	refuse "probes not attached"
 fi
-trap - INT TERM HUP
+note "probe gate passed again: listed now: $(kp_counts)"
+
+trap '' INT TERM HUP	# from the first write until the post-check's verdict is printed
+hung=0
+for i in 0 1 2 3; do
+	[ "$i" = 0 ] || sleep 2
+	write_step $((i + 1)) "${ids[i]}" "${paths[i]}"
+	r=$?
+	if [ $r = 2 ]; then
+		hung=$((i + 1))
+		break
+	fi
+	if [ $r = 1 ] && [ "$i" = 0 ]; then
+		note "step 1 failed: nothing was unbound, steps 2-4 skipped"
+		break
+	fi
+done
+if [ $hung != 0 ]; then
+	stop_bpftrace
+	save_dmesg
+	note "step $hung hung: the steps after it were not written; exit 4"
+	say "step $hung did not finish in $step_secs s: the GPU may not come back"
+	recovery
+	exit 4
+fi
 
 seen=0
 for i in $(seq 20); do
@@ -390,27 +498,24 @@ if [ "$n" -gt 1 ]; then
 	note "more than one capture line: all are kept in probe.log, vail_probe.py decodes the last"
 	say "$n capture lines in probe.log (all kept; the decoder uses the last)"
 fi
-
-echo "vail-capture: end pid $$" > /dev/kmsg
-dmesg | awk -v m="$marker" 'index($0, m) { f = 1 } f' > "$dir/dmesg.txt"
-[ -s "$dir/dmesg.txt" ] || note "the marker is no longer in dmesg: dmesg.txt is empty"
+save_dmesg
 
 post_ok=1
 if why=$(post_check); then
 	note "post-check passed: /dev/dxg, $pci and $vmb bound, dzn enumerates a device"
+	say "post-check passed: /dev/dxg, $pci and $vmb bound, dzn enumerates a device"
 else
 	post_ok=0
 	note "post-check FAILED: ${why//$'\n'/; }"
+	while IFS= read -r l; do say "post-check: $l"; done <<< "$why"
+	say "the GPU did not come back"
+	recovery
 fi
+trap - INT TERM HUP
 
 dec=$(python3 -I "$decoder" --log "$dir/probe.log")
 rc=$?
 echo "$dec"
 note "vail_probe.py: ${dec//$'\n'/ } (exit $rc)"
-
-if [ $post_ok = 0 ]; then
-	while IFS= read -r l; do say "post-check: $l"; done <<< "$why"
-	recovery
-	exit 4
-fi
+[ $post_ok = 1 ] || exit 4
 exit $rc
