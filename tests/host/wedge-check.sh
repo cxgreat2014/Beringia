@@ -8,44 +8,99 @@
 #       in /proc/kallsyms is bh_hostcall_trampoline [beringia_host] (the spin is its .Lspin, world_asm.S);
 #   (d) no L line (a diagnostic NMI nobody claimed);
 #   (e) no "Uhhuh" (an NMI Linux did not know).
-# Only kernel lines from the check's own marker on count. Run as root, on instance 0's run while it goes on; the
-# check does not stop the run, and the CPU stays wedged until scripts/run/stop.sh recalls it (BERINGIA_SHUTDOWN=0:
-# XNU cannot shut down orderly with a CPU gone). debug_wedge acts once per load of beringia_xnu.ko.
-# Diagnostic NMIs are off by default (beringia_host.ko wedge_nmis=0): the check turns them on (WEDGE_CHECK_NMIS, 3)
-# for its wait and puts the old value back. Only on a run whose every XNU CPU has already run a user thread: before
-# that an XNU CPU's NMI path is not valid, and an NMI most likely resets the VM (docs/debugging.md, "The run-time
-# wedge watch"); a CPU seen at user in a "xnu: forwarded N irqs (...; cpu C was at user ...)" line has.
+# Only kernel lines from the check's own marker on count. Run as root, on instance 0's run while it goes on.
 #   tests/host/wedge-check.sh CPU
-# WEDGE_CHECK_SECS (default 8): how long to wait after the knob is set. Exit 0: every check passed; 1: one failed;
-# 2: usage or setup error.
+# The check does not stop the run: the CPU stays wedged, with its Linux CPU taking no tick, until scripts/run/stop.sh
+# recalls it (BERINGIA_SHUTDOWN=0: XNU cannot shut down orderly with a CPU gone). Stop right after the check, or boot
+# with BERINGIA_STALL_SECS=60: fail-fast panics on an RCU stall after 20 s by default. debug_wedge acts once per load
+# of beringia_xnu.ko.
+# Diagnostic NMIs are off by default (beringia_host.ko wedge_nmis=0): the check turns them on for its wait
+# (WEDGE_CHECK_NMIS, default 3) and puts the old value back. Before that it refuses (exit 2) while any XNU CPU has not
+# been seen in user mode: before its first user thread an XNU CPU's NMI path is not valid, and an NMI most likely
+# resets the VM. It looks for "xnu: forwarded N irqs (vec V; cpu C was at user ADDR)" for every CPU of the run, after
+# the host module's last load line, in the run's trace file (beringia_host.ko trace=, which boot.sh sets) or else in
+# dmesg. WEDGE_CHECK_NMIS=0 sends no NMI, skips that test and check (c).
+# It waits wedge_secs + 5 s (beringia_host.ko's wedge_secs): the report, then the NMIs a second apart.
+# Exit 0: every check passed; 1: one failed; 2: usage, setup or a precondition not met (nothing was changed).
+# WEDGE_CHECK_SYS (default /sys): another sysfs root, to try the script without a run.
 set -uo pipefail
 
 cpu=${1:-}
 [[ $# -eq 1 && $cpu =~ ^[0-9]+$ ]] || { echo "usage: $0 CPU" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
-param=/sys/module/beringia_xnu/parameters/debug_wedge
+sys=${WEDGE_CHECK_SYS:-/sys}
+hp=$sys/module/beringia_host/parameters
+xp=$sys/module/beringia_xnu/parameters
+param=$xp/debug_wedge
+nmis=$hp/wedge_nmis
 [ -w "$param" ] || { echo "no $param: no run, or a loader without debug_wedge" >&2; exit 2; }
-nmis=/sys/module/beringia_host/parameters/wedge_nmis
 [ -w "$nmis" ] || { echo "no $nmis: a host module without the watch's diagnostic NMIs" >&2; exit 2; }
-secs=${WEDGE_CHECK_SECS:-8}
 want=${WEDGE_CHECK_NMIS:-3}
-[[ $want =~ ^[1-9][0-9]*$ ]] || { echo "WEDGE_CHECK_NMIS must be 1 or more" >&2; exit 2; }
+[[ $want =~ ^[0-9]+$ ]] || { echo "WEDGE_CHECK_NMIS must be a number" >&2; exit 2; }
+wsecs=$(cat "$hp/wedge_secs" 2>/dev/null)
+[[ $wsecs =~ ^[1-9][0-9]*$ ]] || { echo "the watch is off (wedge_secs '$wsecs')" >&2; exit 2; }
+ncpus=$(cat "$xp/ncpus" 2>/dev/null)
+[[ $ncpus =~ ^[1-9][0-9]*$ ]] || { echo "no CPU count in $xp/ncpus" >&2; exit 2; }
+[ "$cpu" -lt "$ncpus" ] || { echo "cpu $cpu: the run has $ncpus CPU(s)" >&2; exit 2; }
 
+# The precondition for any NMI: every XNU CPU of this run has been seen in user mode.
+if [ "$want" -gt 0 ]; then
+	# The CPUs seen at user since the host module's last load (an earlier run's samples do not count).
+	user_cpus() {
+		awk '/beringia_host [0-9]+ loading, instance 0/ { delete s }
+		     /xnu: forwarded [0-9]+ irqs \(vec [0-9]+; cpu [0-9]+ was at user / {
+			match($0, /; cpu [0-9]+ was at user /); s[substr($0, RSTART + 6, RLENGTH - 19)] = 1 }
+		     END { for (c in s) print c }'
+	}
+	trace=$(cat "$hp/trace" 2>/dev/null)
+	if [ -n "$trace" ] && [ "$trace" != "(null)" ] && [ -r "$trace" ]; then
+		src=$trace
+		seen=$(user_cpus < "$trace")
+	else
+		src=dmesg
+		seen=$(dmesg | user_cpus)
+	fi
+	missing=
+	for c in $(seq 0 $((ncpus - 1))); do
+		grep -qx "$c" <<< "$seen" || missing="$missing $c"
+	done
+	if [ -n "$missing" ]; then
+		echo "cpu(s)$missing not seen in user mode yet (in $src): before its first user thread an XNU CPU's NMI path" \
+			"is not valid, and an NMI most likely resets the VM (docs/debugging.md). Try again later, or with" \
+			"WEDGE_CHECK_NMIS=0 (no NMI, no check (c)). Nothing was changed." >&2
+		exit 2
+	fi
+fi
+
+secs=$((wsecs + 5))
 log=$(mktemp) || exit 2
 follow=
+armed=0
 old_nmis=$(cat "$nmis")
-trap '[ -z "$follow" ] || kill "$follow" 2>/dev/null; echo "$old_nmis" > "$nmis"; rm -f "$log"' EXIT
+# shellcheck disable=SC2317  # runs from the EXIT trap
+cleanup() {
+	[ -z "$follow" ] || kill "$follow" 2>/dev/null
+	if [ "$armed" = 1 ]; then
+		echo -1 > "$param"
+		echo "$old_nmis" > "$nmis"
+	fi
+	rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 marker="wedge-check $$ $(date +%s) debug_wedge $cpu"
 # Every new kernel line from here on: a busy run's console can wrap the ring buffer within the wait.
 dmesg -W > "$log" 2>/dev/null &
 follow=$!
 sleep 0.5
 echo "$marker" > /dev/kmsg
+armed=1
 echo "$want" > "$nmis"
 echo "$cpu" > "$param"
 sleep "$secs"
 echo -1 > "$param"
 echo "$old_nmis" > "$nmis"
+armed=0
 kill "$follow" 2>/dev/null
 wait "$follow" 2>/dev/null
 follow=
@@ -83,8 +138,12 @@ while read -r line; do
 	grep -qx 'bh_hostcall_trampoline \[beringia_host\]' <<< "$sym" || bad=$((bad + 1))
 	printf '  D: %s %s -> %s\n' "$mode" "$addr" "$(tr '\n' ' ' <<< "${sym:-no symbol}")"
 done <<< "$d"
-result "$([ "$nd" -ge 1 ] && [ "$bad" = 0 ]; echo $?)" c \
-	"D lines for cpu $cpu: $nd, not in bh_hostcall_trampoline [beringia_host]: $bad"
+if [ "$want" -gt 0 ]; then
+	result "$([ "$nd" -ge 1 ] && [ "$bad" = 0 ]; echo $?)" c \
+		"D lines for cpu $cpu: $nd, not in bh_hostcall_trampoline [beringia_host]: $bad"
+else
+	printf 'SKIP (c) no diagnostic NMI asked (WEDGE_CHECK_NMIS=0); D lines for cpu %s: %s\n' "$cpu" "$nd"
+fi
 
 n=$(count ": its diagnostic NMI was never claimed")
 result "$([ "$n" = 0 ]; echo $?)" d "L lines (any CPU): $n"

@@ -136,8 +136,9 @@ static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 	preempt_disable();
 	if (halted)
 		return ldr_after_halt(cpu, BERINGIA_CALL_FORWARD_IRQ);	/* now that Linux has had its interrupt */
-	/* after Linux's handler, so the vector is not left in service; not in XNU's NMI handler, where NMIs nest badly */
-	if (cpu == READ_ONCE(debug_wedge) && vec != LDR_NMI_VECTOR && !xchg(&wedge_spun, 1)) {
+	/* after Linux's handler, so the vector is not left in service; not in XNU's NMI handler, where NMIs nest badly;
+	 * never on a CPU asked to stop, which must leave at this host call */
+	if (cpu == READ_ONCE(debug_wedge) && vec != LDR_NMI_VECTOR && !bh_stop_requested(cpu) && !xchg(&wedge_spun, 1)) {
 		bh_logf("xnu: debug: cpu %d spins in the foreign world with interrupts off while running (debug_wedge)", cpu);
 		return BH_DEBUG_SPIN;
 	}

@@ -191,7 +191,10 @@ tree, `xnu-12377.1.9` with its patches) and not reproduced:
   `cpshadows[]` (`osfmk/i386/mp_desc.c:176`), which starts at 0, and only `set_dirbase` writes it
   (`osfmk/i386/pmap.h:656`), at the CPU's first switch to a user map (`osfmk/i386/pcb.c:446`).
 - An application processor's current thread is a fake id, its CPU number (`mp_desc.c:660`), until `load_context`
-  (`osfmk/kern/startup.c:1017`). `hndl_allintrs` dereferences it (`idt64.s:1665-1666`).
+  (`osfmk/kern/startup.c:1017`). The dispatch every trap and interrupt goes through first writes through it, in
+  `L_common_dispatch`'s `L_set_act` (`idt64.s:1370-1373`), which skips only a NULL thread; `hndl_allintrs` reads it
+  next (`idt64.s:1665-1666`). CPU 0's thread is NULL until `i386_init.c:1061`, which `hndl_allintrs` does not
+  check either.
 - An AP makes its first host calls (console lines) from `i386_init_slave` (`osfmk/i386/i386_init.c:1090`), before
   either of those. That host call ends the boot-IDT hold-back.
 
@@ -202,11 +205,14 @@ for Linux's own backtrace NMI after an RCU stall, which has no guard at all. So 
 set `wedge_nmis` only on a run whose every XNU CPU has run a user thread: a CPU that appears at `user` in an
 `xnu: forwarded N irqs (vec V; cpu C was at user ADDR)` line has.
 
-`tests/host/wedge-check.sh N` (root, on such a run) sets `debug_wedge=N`, turns the diagnostic NMIs on for its wait
-(`WEDGE_CHECK_NMIS`, 3; the old value is put back), and checks the W, A and D lines (each D inside
-`bh_hostcall_trampoline`, where the spin is), that there is no L line and no `Uhhuh`; it leaves the CPU wedged. End
-such a run with `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` (XNU cannot shut down orderly with a CPU gone), whose recall
-brings the CPU back:
+`tests/host/wedge-check.sh N` (root) refuses, changing nothing, until every XNU CPU of the run has such a line
+(it reads the run's `trace.txt`, or else dmesg, from the host module's last load on). Then it sets `debug_wedge=N`,
+turns the diagnostic NMIs on for `wedge_secs` + 5 s (`WEDGE_CHECK_NMIS`, 3; the old value is put back, also when
+it is interrupted), and checks the W, A and D lines (each D inside `bh_hostcall_trampoline`, where the spin is), that
+there is no L line and no `Uhhuh`. It leaves the CPU wedged, its Linux CPU taking no tick: boot such a run with
+`BERINGIA_STALL_SECS=60`, or stop it right after the check (in the run below the wedge lasted 13.9 s, against the
+20 s fail-fast stall timeout). End it with `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` (XNU cannot shut down orderly
+with a CPU gone), whose recall brings the CPU back:
 
 ```
 beringia: xnu: debug: cpu 1 spins in the foreign world with interrupts off while running (debug_wedge)
@@ -227,7 +233,8 @@ beringia: cpu 1: back after 1 NMI(s), 5124 ms after the stop
 every CPU seen in user mode by then; the address is the spin in
 `bh_hostcall_trampoline`. The other CPUs went on, idle in Linux, and were never reported.)
 
-Verified only by reading the code so far: N′, L, B, the `no longer watched` line, and a diagnostic NMI that found Linux
+Verified only by reading the code so far: N′, L, B, F (no self-test goes through the loader's `ldr_forward`, and no
+run has had a Linux NMI reach XNU since F exists), the `no longer watched` line, and a diagnostic NMI that found Linux
 at the watch's last tick before a stop (the stop reports it); the self-test (`selftest_wedge`, `selftest_boot_idt`,
 `selftest_restart`, each with `wedge_nmis=3`) and the run above cover the rest.
 
