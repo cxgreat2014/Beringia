@@ -10,15 +10,19 @@ no hypervisor and no emulation in between. Linux lends XNU memory, time, interru
 The first target is **WSL2 on an x86_64 Windows PC**, validated with a **macOS 26.0 (build 25A353) x86_64 system
 disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 
-> Status (2026-12-01): **the hosted macOS 26 boots to the desktop and runs applications, Google Chrome included.** A
-> local user logs in automatically; Finder's menu bar, Spotlight, Control Center and the clock are drawn, `open -a
-> Terminal` and `open -a TextEdit` both open real windows on screen (run `20261130-011526`), and Google Chrome 158 loads web
-> pages, shown live on the Windows desktop through WSLg (runs `20261201-050757`, `20261201-054038`,
-> [docs/usage.md](docs/usage.md#running-google-chrome)). The keyboard and pointer are driven
-> from Linux; `en0` gets an address by DHCP and reaches the internet through Linux (HTTPS 200); applications get a
-> Metal device that runs on the CPU. It is still bring-up: SMP is new (1 to 4 CPUs tested), the fix for a hosted CPU that did not come back after
-> the halt is new, a hand-built system image, AMFI relaxed. Where things stand and what is next: [ROADMAP.md](ROADMAP.md),
-> [docs/current-issues.md](docs/current-issues.md), [docs/plan.md](docs/plan.md).
+> Status (2026-12-07): **the hosted macOS 26 boots to the desktop on 4 hosted CPUs and runs Google Chrome; the screen
+> is not smooth yet.** The pinned baseline run `20261207-012709` ([docs/baseline.md](docs/baseline.md); WindowServer
+> composites into the framebuffer, applications get a Metal device on the CPU) passes 17 end-to-end checks with none
+> failed: the desktop and the Dock's icons are drawn, macOS gets an address by DHCP, `beringia exec` runs a command in
+> it, Chrome asks for `www.baidu.com`, takes typing, opens its menus and scrolls the page, and the run halts cleanly.
+> On the GPU path WindowServer renders through a remote Metal device on the host's GPU (an RTX 3060 Ti through Mesa's
+> dozen): in P1 run `20261206-025613` the display ring showed all 2099 frames it was sent, but a capture of one window
+> averaged 6.8 and 12.6 frames a second, where the goal is 144 at 1920x1080 ([ROADMAP.md](ROADMAP.md#goal-144-hz)).
+> Safari, Terminal and TextEdit windows and `ssh` into macOS were shown in runs before 2026-12-04 that no longer exist
+> (ROADMAP's History). It is still bring-up: a hand-built system image, AMFI relaxed, and open problems with plans: a
+> hosted CPU that wedges during a run, a black screen during the boot, whether the host can share GPU objects
+> ([docs/current-issues.md](docs/current-issues.md)). Milestones: [ROADMAP.md](ROADMAP.md); the plan:
+> [docs/plan.md](docs/plan.md).
 > 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
 
 The name: Beringia was the land bridge between two continents. Here the continents are two kernels, and the bridge is

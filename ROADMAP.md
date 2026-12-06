@@ -2,28 +2,57 @@
 
 Beringia is built in public. Each milestone has an **exit criterion that can be checked** (a log line, a test, a
 screenshot), and nothing is marked done without it. Status legend: ✅ done · 🔨 in progress · ⏳ next · ⬜ not started.
+† after a run id: that run's directory no longer exists (checked 2026-12-07; [docs/runs-archived.txt](docs/runs-archived.txt)),
+so what rests on it is as recorded then and was not re-checked.
 
 | | Milestone | Exit criterion | Status |
 |---|---|---|---|
 | M0 | Reproducible XNU build on Linux | `scripts/xnu/build.sh` produces `kernel.development` (x86_64, `xnu-12377.1.9`) from a pristine tag + `xnu/series` | ✅ |
 | M1 | Host foundation | Carve-outs claimed; world-switch self-test: enter a test world (own CR3/GDT/IDT/TSS), take and forward a Linux timer interrupt, return, 10⁶ round trips without a Linux warning | ✅ |
 | M2 | XNU early boot | `vstart` → `i386_init` → `kernel_bootstrap_thread`; XNU's console and panics reach the host log | ✅ |
-| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`. Open, tracked in current-issues: NMIs are not forwarded, and the thread dump refuses more than one CPU) |
+| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`†. Open, tracked in current-issues: NMIs are not forwarded, and the thread dump refuses more than one CPU) |
 | M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel of 55 kexts is built by `scripts/kc/build-full.sh`; IOKit runs far past "waiting for root device", to the desktop. `BeringiaCPU` objects are made by the platform expert, also in the kernel. Open: a true `MH_FILESET` boot KC — not needed so far) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system (not the recovery ramdisk) boots from BeringiaDisk and launchd (PID 1) runs ~200 processes; shell scripts run as launchd jobs, but no interactive console shell — deferred to M6) |
-| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` into macOS with a key, run `20261201-103204`) |
-| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | ✅ (the desktop: Finder's menu bar, Spotlight, Control Center, clock, run `20261129-201117`; keyboard and pointer from Linux; a CPU Metal device for applications; open: the Dock and the wallpaper are not drawn) |
-| M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | ⬜ |
+| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`†; a local user logs in, run `20261129-185759`†; the image is still hand-built and lacks most of the OS cryptex; `ssh` into macOS with a key, run `20261201-103204`†) |
+| M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | ✅ (the desktop: Finder's menu bar, Spotlight, Control Center, clock, run `20261129-201117`†; keyboard and pointer from Linux; a CPU Metal device for applications; the desktop and the Dock's icons are drawn in the baseline run `20261207-012709`, `desktop-drawn` and `dock-icons` in its `e2e/result.txt`) |
+| M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | 🔨 (CI since 2026-12-02: `.github/workflows/build.yml` from `f4a7365`, macOS cross builds, the modules against the WSL2 kernel, sanitized user-space tests; whether it has run green is not verified. `tools/beringia` gives a console and `beringia exec` (`fb4bd95`); no build, disk or boot commands and no service yet) |
 
-## Now
+## Now (2026-12-07)
 
-The hosted macOS 26 boots to the desktop on up to 4 CPUs (tested; 2.7x faster than on one), logs a local user in automatically, takes keyboard and pointer
-input from Linux, is on the network through Linux, and gives applications a Metal device that runs on the CPU. The
-work plan from here (parity with xnulinux) is [docs/plan.md](docs/plan.md); the open issues are in
-[docs/current-issues.md](docs/current-issues.md). Next, in order: two hosted macOS instances at once (more throughput
-for every test); GPU acceleration through `/dev/dxg` (stage 1 of ADR 0008, the ring); 60 fps at 1920x1080; a console
-and `beringia exec`; Safari; Windows folders in macOS; a reproducible system image with the whole OS cryptex; a
-service, a CLI and CI; a 30-minute stress run.
+Work happens on the branch `work-144hz` ([ADR 0012](docs/adr/0012-trees-branches-and-run-locations.md)). The pinned
+baseline is run `20261207-012709` ([docs/baseline.md](docs/baseline.md)): on 4 hosted CPUs, with WindowServer
+compositing into the framebuffer, it passes 17 end-to-end checks and fails none (the desktop and the Dock's icons
+drawn, a DHCP lease, `beringia exec`, Google Chrome taking typing, opening its menus and scrolling, a clean halt).
+Since 2026-12-01 the remote Metal device has reached WindowServer: stage 1's ring was committed on 2026-12-02
+(`be0bbd8`, `1346fdf`), and in P1 run `20261206-025613` WindowServer renders on the host's GPU and the display ring
+showed all 2099 frames it was sent. CI exists since 2026-12-02 (`f4a7365`). The work log of 2026-12-04..05 is
+[docs/research/2026-12-04-06-worklog.md](docs/research/2026-12-04-06-worklog.md).
+
+Next, in order ([docs/plan.md](docs/plan.md)): the three open problems that have plans, before anything merges into
+`main` (a hosted CPU that wedges during a run, the black screen during the boot, whether the host shares GPU objects
+through VAIL); then the per-frame readback cost on the way to 144 Hz; then the APFS container image (so far only on a
+rescue branch, not on `work-144hz`) with Spotlight and installing applications; sound, `ssh` out of macOS and Screen
+Sharing; a 30-minute stress run, the service and the CLI. Every open problem with its evidence:
+[docs/current-issues.md](docs/current-issues.md).
+
+### Goal: 144 Hz
+
+The monitor here runs at 144 Hz. The goal is the macOS desktop at 1920x1080 shown on Windows at that rate: macOS
+making a new frame every 6.944 ms and each one presented
+([docs/research/2026-12-04-high-refresh.md](docs/research/2026-12-04-high-refresh.md)). Measured so far:
+
+| Part | Measured | Evidence |
+|---|---|---|
+| macOS's frames: P1's capture of one window, WindowServer on the remote Metal device | 6.8 frames a second (phase A) and 12.6 (phase B); Route C's gate asks at least 55 | run `20261206-025613`: `summary.txt:5` and `:10` in `/home/solar/beringia-work/p1/evidence-20261206-025613/`; `tests/gpu/route-c-e2e.py:409` |
+| One readback in the guest (`get_bytes`) | 11.75 ms on average over 13,621 calls, against 6.944 ms for a whole frame | the same run's `xcm-perf.log` |
+| The first true-GPU baseline, 1280x800 | 4.949 display updates a second over 454 s; the daemon's readback 7.291 ms on average | run `20261204-214144`: `trial/frame-budget.md` |
+| The Windows side alone: the VAIL relay and a D3D11 presenter, synthetic frames, no guest | 17,263 new frames uploaded in 120 s (143.86 a second), 143.98 presents a second | `/home/solar/beringia-work/build144-b4/vail/present-20261205-003/present.log` |
+
+So the Windows side carries 144 frames a second, macOS makes 6.8-12.6 of them, and one synchronous readback in the
+guest already takes longer than a frame. Plans: [the readback cost and zero copy](docs/superpowers/plans/2026-12-06-144hz-readback-zerocopy.md),
+[the VAIL re-check](docs/superpowers/plans/2026-12-06-vail-recheck.md).
+
+## History
 
 - 2026-12-01: **the halt that wedged or reset the VM: the mechanism fixed.** After XNU halted, the loader answered
   every host call with an abort, a forwarded interrupt among them: Linux's handler never ran, the vector most likely
@@ -31,14 +60,14 @@ service, a CLI and CI; a 30-minute stress run.
   RCU reset the VM (inferred from one failure, which was not reproduced). The loader now hands every forwarded vector
   to Linux before it ends a CPU's run, the host hands a vector still in service to Linux's handler when a CPU leaves
   the foreign world, every host call after the stop ends the CPU's run, and a CPU that stays in XNU without a host call
-  for 5 s is recalled with an NMI (runs `20261201-134702`, `20261201-135002`).
+  for 5 s is recalled with an NMI (runs `20261201-134702`†, `20261201-135002`†).
 - 2026-12-01: **Metal from inside macOS on the host's GPU, the scroll wheel, ssh.** Stage 0 of ADR 0008 is done:
   `metaltest`, an unsandboxed macOS process with `XM2V_REMOTE` set, sends its Metal calls over TCP to xnulinux's
-  `xm2v-server` on dzn and gets the RTX 3060 Ti; its blit, compute and render checks pass (runs `20261201-102728`,
-  `20261201-104554`; `gpu/dxg/scripts/remote-run.sh`). No other process uses it yet. The wheel scrolls Chrome (scroll
+  `xm2v-server` on dzn and gets the RTX 3060 Ti; its blit, compute and render checks pass (runs `20261201-102728`†,
+  `20261201-104554`†; `gpu/dxg/scripts/remote-run.sh`). No other process uses it yet. The wheel scrolls Chrome (scroll
   records through `inject.py scroll`; the native viewer forwards a real wheel, not yet tried), `ssh` into macOS works
   with a key, and the two agents that spun on a missing Bluetooth service are disabled for the user (run
-  `20261201-105147`).
+  `20261201-105147`†).
 - 2026-12-01: **dozen on the host's GPU (stage 0 of [ADR 0008](docs/adr/0008-remote-metal-device.md), Linux
   side).** `gpu/dxg` builds Mesa's Vulkan-on-D3D12 driver for WSL2's `/dev/dxg` and runs metal2vulkan's tests on it:
   2838 of 3308 GPU device tests pass (35 only when run alone), and xnulinux's remote renderer passes `t2` and `t3`,
@@ -46,65 +75,62 @@ service, a CLI and CI; a 30-minute stress run.
 - 2026-12-01: **the Dock's icons, and applications that no longer hang.** iconservicesagent crashed in lavapipe each
   time it drew an icon, launchd delayed its restarts by up to ten minutes, and Chrome, asking it synchronously for the
   Share menu's icons, hung that long. xnulinux's two Mesa patches (`gpu/cpu-metal/patches/mesa/`) fix it: in run
-  `20261201-061639` the Dock shows its icons, Chrome's menus open at once, and iconservicesagent did not crash
+  `20261201-061639`† the Dock shows its icons, Chrome's menus open at once, and iconservicesagent did not crash
   (17 crashes in a row before). The same run is the first of the end-to-end test `tests/e2e/chrome-desktop.sh`; it
   found a hosted CPU that did not come back after the halt, which reset the VM, and new connections from WSL to the
   internet that stall during a run. The evidence points to the host's internet path (a proxy's TUN adapter here), not
   the VM's device; it happens only while macOS runs, and the trigger is not measured yet. Through a
-  reverse SOCKS proxy that leaves from Windows, Chrome in macOS opened YouTube (run `20261201-064340`).
+  reverse SOCKS proxy that leaves from Windows, Chrome in macOS opened YouTube (run `20261201-064340`†).
 
 - 2026-12-01: **Google Chrome.** `scripts/apps/fetch-chrome.sh` fetches Google's universal DMG and extracts the app
   (7-Zip 25; the framework's `Versions/Current` symlink and the x86_64 slice checked). `scripts/run/chrome-demo.sh` boots the cryptex image on 4 CPUs and opens
   Chrome 158 on an offline test page: user agent `Chrome/158 (Macintosh; Intel Mac OS X)`, its script running. It took
   keyboard input and was shown live on the Windows desktop through the WSLg viewer at about 13 fps (run
-  `20261201-050757`). A network page timed out: with XNU on Linux CPUs 1-4, Linux's `eth0` stopped receiving, because
+  `20261201-050757`†). A network page timed out: with XNU on Linux CPUs 1-4, Linux's `eth0` stopped receiving, because
   four of netvsc's VMBus channels were bound to those CPUs. `boot.sh` now moves them first, and Chrome loads
-  `https://www.baidu.com` while XNU runs on 4 CPUs (run `20261201-054038`).
+  `https://www.baidu.com` while XNU runs on 4 CPUs (run `20261201-054038`†).
 - 2026-12-01: **a gap analysis against xnulinux and Darling**
   ([docs/research/2026-12-01-gap-analysis.md](docs/research/2026-12-01-gap-analysis.md)). The likely cause of the
   blank Dock icons is a lavapipe bug that xnulinux fixed with Mesa patches Beringia does not apply yet.
 - 2026-12-01: **a fresh environment from the repository's scripts.** Setting up a new WSL distribution from scratch
   found and fixed the WSL kernel tree's release string and configuration (BTF), the missing reference sources, the
   need for gawk, glslang-tools and pahole, and a run lock shared by the distributions that use the same evidence directory. The baseline run reproduced
-  run `20261130-011526` (run `20261201-031831`). The same day a full Windows drive (one 31 GB image copy per run)
+  run `20261130-011526`† (run `20261201-031831`†). The same day a full Windows drive (one 31 GB image copy per run)
   broke that distribution. `disk-copy.sh` now keeps at most two copies, deletes before it copies, and trims.
 
 - 2026-11-30: **applications.** `tools/macos/launch-app.sh` (an Aqua LaunchAgent) runs `open -a`; Terminal and
   TextEdit both launch and open real on-screen windows — CGWindowList lists Terminal 877x499 and TextEdit 603x509 at
-  layer 0, and the framebuffer shows their pixels (run `20261130-011526`). The Dock now composites its backdrop bar,
+  layer 0, and the framebuffer shows their pixels (run `20261130-011526`†). The Dock now composites its backdrop bar,
   but its icons are still placeholders.
 - 2026-11-29: **the desktop.** `tools/disk/gui-user.py` (from xnulinux) makes a local administrator (`beringia` /
   `beringia`, a test account) with automatic login, and `tools/disk/hosted-settings.py` the system settings a hosted
   machine needs. The user logs in, Finder's menu bar, Spotlight, Control Center and the clock are drawn, and Dock,
-  Finder, SystemUIServer, ControlCenter and WallpaperAgent run (runs `20261129-185759`, `20261129-201117`). Keyboard
+  Finder, SystemUIServer, ControlCenter and WallpaperAgent run (runs `20261129-185759`†, `20261129-201117`†). Keyboard
   Setup Assistant stays away once BeringiaInput reports its identity through IOHIDDevice's getters.
 - 2026-11-29: **the network.** `kexts/BeringiaNet` (adapted from xnulinux's XnuEthernet) is `en0`; frames go through
   host calls 37/38 to the Linux device `beringia0` (`host/net.c`), where `tools/net/beringia-net.sh` runs DHCP, DNS and
   NAT. macOS gets 192.168.77.42, pings the host and 1.1.1.1, resolves names and fetches https://kernel.org/ (run
-  `20261129-185216`).
+  `20261129-185216`†).
 - 2026-11-29: **Metal, on the CPU (WindowServer excepted).** WindowServer loads the plugin once it is signed, but its
   sandbox denies run-time code generation, so llvmpipe cannot JIT there; `tools/disk/sandbox-allow-jit.py` lifts that,
   and WindowServer then translates its pipelines, but on one CPU the login did not finish in 200 s (run
-  `20261129-190732`). The desktop configuration leaves WindowServer without Metal for now.
-
-## History
-
+  `20261129-190732`†). The desktop configuration leaves WindowServer without Metal for now.
 - 2026-11-29: **Metal, on the CPU.** xnulinux's CPU Metal plugin (metal2vulkan → Vulkan → Mesa lavapipe) is built for
   x86_64 macOS entirely on Linux (`gpu/cpu-metal`) and named by `BeringiaMetalAccelerator` (`beringia_metal=1`). In
-  run `20261129-171848` `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute
+  run `20261129-171848`† `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute
   kernel compiled at run time give correct results, and the first-boot welcome screen draws (white, with its
   "Continue" button cycling through languages); without Metal it stayed black.
 
 - 2026-11-29: **keyboard and pointer.** `kexts/BeringiaInput` is a synthetic HID keyboard + absolute pointer; Linux
   writes records to `/dev/beringia-input` (`host/input.c`, `tools/input/inject.py`) and the kext takes them with host
-  call 36. The cursor follows injected moves (run `20261129-132938`), and a probe app with a text field receives a
-  click and the typed text "Beringia 26" with the menu bar drawn (run `20261129-133424`, `tools/macos/inputprobe.m`).
+  call 36. The cursor follows injected moves (run `20261129-132938`†), and a probe app with a text field receives a
+  click and the typed text "Beringia 26" with the menu bar drawn (run `20261129-133424`†, `tools/macos/inputprobe.m`).
   `experiment.sh --do SECS:COMMAND` drives input during a run.
 
 - 2026-11-29: **the first app window on screen.** A probe app (`tools/macos/redwindow.m`), run as a LaunchAgent in the
   loginwindow session, opens a red/green window and it appears in the host's screenshot, composited by WindowServer
   into the framebuffer through CoreDisplay's VRAM-mapped path (`beringia_pci=1 beringia_accel=0`, no Metal, run
-  `20261129-000838`; the boot-progress screen with the wait cursor at 70 s, the window at 100 s). The earlier reading
+  `20261129-000838`†; the boot-progress screen with the wait cursor at 70 s, the window at 100 s). The earlier reading
   that "the software compositor does not present" was wrong: WindowServer presents, and Language Chooser's two
   full-screen windows are simply black (no chooser panel yet). CoreDisplay takes the IOPresentment/display-pipe path
   only for framebuffer class names containing Intel, AMD, NVDA or AppleParavirt; a pipe display additionally needs a
