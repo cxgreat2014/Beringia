@@ -170,7 +170,7 @@
 </ol>
 
 <div class="task" id="t1">
-<h3>Task 1：树清点工具与全量备份 <span class="tag ro">只读 + 备份</span></h3>
+<h3>Task 1：树清点工具与全量备份 <span class="tag ro">只读 + 备份</span> <span class="tag ro">done: f67b2f0, 1631636</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>tools/repo/tree_inventory.py</code></li>
@@ -189,7 +189,7 @@
   <li><b>判定方法</b>：commit 是否独有，看它的 sha 在规范仓库里是否存在（<code>git cat-file -e</code>），对 <code>rev-list --all</code> 逐个判断。</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：先写测试 <code>test_tree_inventory.py</code></b>（unittest）。
+  <li><input type="checkbox" checked> <b>Step 1：先写测试 <code>test_tree_inventory.py</code></b>（unittest）。
     <ul>
       <li>在临时目录里建一个 canonical 仓库，再克隆一份；在克隆中各造一项：一个新提交、一处未提交修改、一个未跟踪文件、一个 stash。</li>
       <li><code>test_finds_each_kind</code>：断言四种 kind 各出现一次。</li>
@@ -197,11 +197,11 @@
       <li><code>test_ignored_files_are_not_unique</code>：<code>.gitignore</code> 里的构建产物不计入。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_tree_inventory.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
-  <li><input type="checkbox"> <b>Step 3：实现 <code>tree_inventory.py</code></b>。只用标准库，git 通过 <code>subprocess</code> 调用，并带 <code>-c safe.directory=*</code>。</li>
-  <li><input type="checkbox"> <b>Step 4：运行并确认通过</b>：同一条命令，预期 3 个测试全部 OK。</li>
-  <li><input type="checkbox"> <b>Step 5：盘点全部树</b>，范围是现状清单里的每一棵，外加 Windows 检出（<code>/mnt/c/Users/solar/Desktop/ws/Beringia</code>，以及它下面的 <code>r0/wt/gpu12</code>）。输出存到 <code>/home/solar/beringia-work/evidence/consolidation-20261206/inventory.tsv</code>。</li>
-  <li><input type="checkbox"> <b>Step 6：备份</b>。
+  <li><input type="checkbox" checked> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_tree_inventory.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 3：实现 <code>tree_inventory.py</code></b>。只用标准库，git 通过 <code>subprocess</code> 调用，并带 <code>-c safe.directory=*</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 4：运行并确认通过</b>：同一条命令，预期 3 个测试全部 OK。</li>
+  <li><input type="checkbox" checked> <b>Step 5：盘点全部树</b>，范围是现状清单里的每一棵，外加 Windows 检出（<code>/mnt/c/Users/solar/Desktop/ws/Beringia</code>，以及它下面的 <code>r0/wt/gpu12</code>）。输出存到 <code>/home/solar/beringia-work/evidence/consolidation-20261206/inventory.tsv</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 6：备份</b>。
     <ul>
       <li>每棵树执行 <code>git bundle create &lt;name&gt;.bundle --all</code>；</li>
       <li>未提交的内容另存：<code>git diff HEAD &gt; &lt;name&gt;.patch</code>，未跟踪且非 ignore 的文件打成 <code>tar</code>；</li>
@@ -209,21 +209,21 @@
       <li>对每个 bundle 执行 <code>git bundle verify</code>，预期全部输出 “is okay”，结果写入 <code>backup.txt</code>。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 7：Commit</b>：<code>git add tools/repo/tree_inventory.py tests/tools/test_tree_inventory.py &amp;&amp; git commit -m "feat(tools): a tree inventory that lists content found in no canonical ref"</code></li>
+  <li><input type="checkbox" checked> <b>Step 7：Commit</b>：<code>git add tools/repo/tree_inventory.py tests/tools/test_tree_inventory.py &amp;&amp; git commit -m "feat(tools): a tree inventory that lists content found in no canonical ref"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t2">
-<h3>Task 2：救回独有内容 <span class="tag gate">依赖 D5</span></h3>
+<h3>Task 2：救回独有内容 <span class="tag gate">依赖 D5</span> <span class="tag ro">done: 33 refs under rescue/</span></h3>
 <p><b>Interfaces:</b></p>
 <ul>
   <li>Consumes：Task 1 的 <code>inventory.tsv</code> 和 CLI。</li>
   <li>Produces：规范仓库里的 <code>rescue/&lt;tree&gt;-20261206</code> 分支，以及证据目录里的 <code>rescue.tsv</code>（列为：清点项 → 落到的 ref）。</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：导入独有提交</b>：对每棵有 <code>commit</code> 项的树，执行 <code>git -C /home/solar/wt/gpu12 fetch &lt;tree&gt; '+refs/heads/*:refs/heads/rescue/&lt;tree&gt;-20261206/*'</code>。</li>
-  <li><input type="checkbox"> <b>Step 2：保存未提交内容</b>：对每棵有 <code>uncommitted</code>、<code>untracked</code> 或 <code>stash</code> 项的树，在它自己 HEAD 的临时 worktree 上应用 patch，解开 tar，再提交到 <code>rescue/&lt;tree&gt;-20261206/wip</code>，提交信息写明来源路径。Windows 检出的 plan.md 重写和 <code>tests/stress/</code> 也走这一步。</li>
-  <li><input type="checkbox"> <b>Step 3：复核</b>：重新运行 Task 1 的清点，规范仓库这时已包含 rescue 分支。预期：除了 Windows 检出里 <code>darwin-c++</code> 那个假的修改（drvfs 把符号链接读成了空文件）之外，每棵树的 <code>TOTAL</code> 都是 0。剩下的每一项都要在 <code>rescue.tsv</code> 里注明原因。</li>
+  <li><input type="checkbox" checked> <b>Step 1：导入独有提交</b>：对每棵有 <code>commit</code> 项的树，执行 <code>git -C /home/solar/wt/gpu12 fetch &lt;tree&gt; '+refs/heads/*:refs/heads/rescue/&lt;tree&gt;-20261206/*'</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 2：保存未提交内容</b>：对每棵有 <code>uncommitted</code>、<code>untracked</code> 或 <code>stash</code> 项的树，在它自己 HEAD 的临时 worktree 上应用 patch，解开 tar，再提交到 <code>rescue/&lt;tree&gt;-20261206/wip</code>，提交信息写明来源路径。Windows 检出的 plan.md 重写和 <code>tests/stress/</code> 也走这一步。</li>
+  <li><input type="checkbox" checked> <b>Step 3：复核</b>：重新运行 Task 1 的清点，规范仓库这时已包含 rescue 分支。预期：除了 Windows 检出里 <code>darwin-c++</code> 那个假的修改（drvfs 把符号链接读成了空文件）之外，每棵树的 <code>TOTAL</code> 都是 0。剩下的每一项都要在 <code>rescue.tsv</code> 里注明原因。</li>
 </ul>
 </div>
 
