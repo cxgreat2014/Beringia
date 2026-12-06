@@ -54,6 +54,13 @@ binaries the stages used.
 A real P1 run is `scripts/run/p1/run-p1.sh`, run as root with no arguments (the `P1_*`
 variables in its header pick the variant). It leaves one evidence directory per run under
 `$BERINGIA_WORK/p1/evidence-*`.
+
+The gate is `p1-gpu` unless `P1_GATE` says otherwise; `P1_GATE=` (set and empty) boots with
+no gate, which is how the boot UI runs go. That replaces the gate-off copy of the entry
+(`tcc-observe-run.sh`) that older plans regenerate with `sed`, e.g.
+`docs/superpowers/plans/2026-12-06-boot-ui-window-state.md:68` and
+`docs/superpowers/plans/2026-12-06-display-association-verification.md:89`: that recipe is
+obsolete.
 Judge the newest one with the rates parser and the P1 checker:
 
 ```bash
