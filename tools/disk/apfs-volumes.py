@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""List the volumes of an APFS container image or device: name, role, volume group, features (read-only).
+
+    apfs-volumes.py [--json] IMAGE
+
+Reads the container superblock of the newest valid checkpoint, the container's object map, and each volume's
+superblock, and checks their Fletcher-64 checksums, without mounting anything: for the golden image (chattr +i), a
+run's disk, or a container that tools/disk/build-apfsprogs.sh's mkapfs made (docs/adr/0011-apfs-container-image.md).
+A volume is in the volume group when it has APFS_FEATURE_VOLGRP_SYSTEM_INO_SPACE; its next_obj_id shows which inode
+number space its new files get (a system volume in a group: from 0x0FFFFFFF00000000, the group's
+system space; a data volume: from 16).
+"""
+import json
+import struct
+import sys
+
+ROLES = {0: 'none', 1: 'system', 2: 'user', 4: 'recovery', 8: 'vm', 0x10: 'preboot', 0x20: 'installer',
+         0x40: 'data', 0x80: 'baseband', 0xc0: 'update', 0x100: 'xart', 0x140: 'hardware', 0x180: 'backup',
+         0x240: 'enterprise', 0x2c0: 'prelogin'}
+VOLGRP = 0x10                      # APFS_FEATURE_VOLGRP_SYSTEM_INO_SPACE
+
+
+def fletcher64(block):
+    s1 = s2 = 0
+    for (w,) in struct.iter_unpack('<I', block[8:]):
+        s1 = (s1 + w) % 0xffffffff
+        s2 = (s2 + s1) % 0xffffffff
+    c1 = 0xffffffff - ((s1 + s2) % 0xffffffff)
+    c2 = 0xffffffff - ((s1 + c1) % 0xffffffff)
+    return (c2 << 32) | c1
+
+
+def valid(block):
+    return fletcher64(block) == struct.unpack_from('<Q', block, 0)[0]
+
+
+def uuid(b):
+    h = b.hex()
+    return '%s-%s-%s-%s-%s' % (h[:8], h[8:12], h[12:16], h[16:20], h[20:])
+
+
+class Container:
+    def __init__(self, f):
+        self.f = f
+        b0 = self.block(0, 4096)
+        if b0[32:36] != b'NXSB':
+            raise SystemExit('not an APFS container (no NXSB in block 0)')
+        self.bs = struct.unpack_from('<I', b0, 36)[0]
+        # the newest valid container superblock in the checkpoint descriptor area (block 0 may be older)
+        best = (struct.unpack_from('<Q', b0, 16)[0], b0)
+        base = struct.unpack_from('<Q', b0, 112)[0]
+        nblk = struct.unpack_from('<I', b0, 104)[0] & 0x7fffffff
+        for i in range(nblk):
+            b = self.block(base + i)
+            if b[32:36] == b'NXSB' and valid(b) and struct.unpack_from('<Q', b, 16)[0] > best[0]:
+                best = (struct.unpack_from('<Q', b, 16)[0], b)
+        self.xid, self.sb = best
+        omap = self.block(struct.unpack_from('<Q', self.sb, 160)[0])
+        self.omap_tree = struct.unpack_from('<Q', omap, 48)[0]
+
+    def block(self, n, bs=None):
+        bs = bs or self.bs
+        self.f.seek(n * bs)
+        return self.f.read(bs)
+
+    def lookup(self, addr, oid):
+        """The physical address of virtual object OID in the object map's B-tree, newest xid not past ours."""
+        n = self.block(addr)
+        flags, level, nkeys = struct.unpack_from('<HHI', n, 32)
+        kstart = 56 + struct.unpack_from('<H', n, 42)[0]
+        vend = self.bs - (40 if flags & 1 else 0)          # a root node ends with the tree's info
+        found = None
+        for i in range(nkeys):
+            if flags & 4:                                    # fixed-size keys and values (object maps)
+                k_off, v_off = struct.unpack_from('<HH', n, 56 + 4 * i)
+            else:
+                k_off, _, v_off, _ = struct.unpack_from('<HHHH', n, 56 + 8 * i)
+            k_oid, k_xid = struct.unpack_from('<QQ', n, kstart + k_off)
+            v = vend - v_off
+            if level == 0:
+                if k_oid == oid and k_xid <= self.xid and (found is None or k_xid > found[0]):
+                    found = (k_xid, struct.unpack_from('<Q', n, v + 8)[0])
+            elif k_oid <= oid:
+                found = struct.unpack_from('<Q', n, v)[0]
+        if level:
+            return self.lookup(found, oid) if found is not None else None
+        return found[1] if found else None
+
+    def volumes(self):
+        out = []
+        for oid in (o for o in struct.unpack_from('<100Q', self.sb, 184) if o):
+            pa = self.lookup(self.omap_tree, oid)
+            if pa is None:
+                raise SystemExit('volume oid %d is not in the object map' % oid)
+            v = self.block(pa)
+            if v[32:36] != b'APSB' or not valid(v):
+                raise SystemExit('bad volume superblock at block %d' % pa)
+            role = struct.unpack_from('<H', v, 964)[0]
+            features = struct.unpack_from('<Q', v, 40)[0]
+            group = v[1008:1024]
+            out.append({
+                'name': v[704:960].split(b'\0')[0].decode('utf-8', 'replace'),
+                'index': struct.unpack_from('<I', v, 36)[0],
+                'oid': oid, 'block': pa,
+                'role': role, 'role_name': ROLES.get(role, 'unknown'),
+                'features': features, 'in_group': bool(features & VOLGRP),
+                'group': None if group == bytes(16) else uuid(group),
+                'uuid': uuid(v[240:256]),
+                'next_obj_id': struct.unpack_from('<Q', v, 176)[0],
+                'files': struct.unpack_from('<Q', v, 184)[0],
+                'directories': struct.unpack_from('<Q', v, 192)[0],
+            })
+        return out
+
+
+def main(argv):
+    as_json = bool(argv) and argv[0] == '--json'
+    if as_json:
+        argv = argv[1:]
+    if len(argv) != 1:
+        sys.exit('usage: apfs-volumes.py [--json] IMAGE')
+    with open(argv[0], 'rb') as f:
+        c = Container(f)
+        vols = c.volumes()
+    if as_json:
+        print(json.dumps({'xid': c.xid, 'block_size': c.bs, 'volumes': vols}, indent=1))
+        return
+    print('container: xid %d, block size %d, %d volume(s)' % (c.xid, c.bs, len(vols)))
+    for v in vols:
+        print('  %d %-24r role %-8s %s next_obj_id %#x files %d dirs %d' % (
+            v['index'], v['name'], v['role_name'], ('group ' + v['group']) if v['in_group'] else 'no group',
+            v['next_obj_id'], v['files'], v['directories']))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
