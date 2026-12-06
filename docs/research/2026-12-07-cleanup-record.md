@@ -42,8 +42,9 @@ run“按规则直接移”，构建目录“未引用的直接删除”。下�
 
 - 保护清单由它自己算：对仓库工作树里所有 `*.md`、`*.html`（已跟踪的，以及未跟踪且未被忽略的）调用
   `tools/docs/check_evidence.py` 的扫描，取被引用且在 runs 目录里的 run id，和 `--protect-list` 是同一份逻辑。
-- 目录里有 `armed` 文件（`armed.*` 不算）的 run，以及 runq 的 running/、pending/ 里有作业在 `cwd=` 或 `cmd=` 里提到的 run，
-  算正在使用，不动。
+- 目录里有 `armed` 文件（`armed.*` 不算）的 run，runq 的 running/、pending/ 里有作业在 `cwd=` 或 `cmd=` 里提到的 run，
+  以及 id 不早于某个正在跑的作业开始时刻（`started=`，没有就用 `submitted=` 或作业文件的修改时间）的 run，算正在使用，
+  不动：最后这条让作业自己新建的 run 即使不在最近 10 个里也留着。
 - 默认只打印计划；加 `--apply` 才移。逐个 run 先复制（边读边算 sha256），再比对两边的文件清单、类型、大小和链接目标，
   并逐个文件重算副本的 sha256，全部一致才改名到位、删除源目录。任何一步失败就停下，已移走的照常记录。
 - 显式点名一个规则要保留的 run，它报错退出（退出码 1），什么都不改。
@@ -72,7 +73,15 @@ python3 -I tools/docs/archive_runs.py ... --apply       # 同样的参数；日�
   （`f8d29da`，它的 runs-archived.txt 里还没有这 40 个 id）、同一组文档、同一个 runs 目录是 300，两边逐行相同，只差本次在
   ADR 0012 里改掉的 docs/status.md 一条。所以这 299 条都是此前就有的（不存在的旧 run、改名或尚未产出的路径、别的仓库的
   commit），没有一条来自这次移动。输出在证据目录的 task10-check-evidence-all-docs.txt 和 task10-check-evidence-all-docs-before.txt。
-- 以后按规则清理，用同样的命令（`--note` 写当次的来由）。新的文档引用会自动进入保护清单。
+  本记录落地前在 work-144hz `de7d8d9` 上重跑，是 DANGLING 295：少掉的 4 条是 wedge 计划引用的 tests/host/wedge-check.sh，
+  之后的提交建了它；其余逐行相同（证据目录 task10-check-evidence-all-docs-fix1.txt）。
+- 以后按规则清理，用同样的命令（`--note` 写当次的来由），但要注意两点：
+  - 保护清单来自运行它的那棵树的文档（当前目录所在的仓库，或 `--repo` 指定的），所以要在 `/home/solar/wt/gpu-main`
+    （work-144hz）里运行，或在检出 work-144hz 最新提交的树里运行。在旧提交或别的分支上运行，那里没有的文档引用就保护不到。
+    新的文档引用会自动进入保护清单。
+  - Windows 检出里的 CLAUDE.md（D6 一节）规定每次迁移都要用户确认：先跑不带 `--apply` 的计划给用户看，得到同意再加 `--apply`。
+- 移动开始后的任何失败（复制或校验失败、放不下、读不了 runq、写不了 `docs/runs-archived.txt`）都以退出码 3 停下；
+  已移走却没能记进清单的 run，会在 stderr 上写明 id、去向和要补的那一行。
 
 ## 3. 构建目录
 

@@ -192,6 +192,67 @@ class ArchiveRunsTest(unittest.TestCase):
         for rid in (R1, R2, R3, R4, R7, R8):
             self.assertTrue((self.runs / rid).is_dir(), rid)
 
+    def test_keeps_runs_made_since_a_running_job_started(self):
+        def at(rid):  # the epoch second a run id stands for (run ids are local time)
+            return int(time.mktime(time.strptime(rid, "%Y%m%d-%H%M%S")))
+
+        # a live run that made its own directory, not armed and not named by the job: R5 and later stay, even
+        # outside the newest N
+        (self.runq / "running" / "20261201-000005-live-1").write_text(
+            f"name=live\ncwd=/home/solar/wt/gpu-main\ncmd=bash live.sh\nsubmitted={at(R3)}\nstarted={at(R5)}\n")
+        why = "in use (made since runq job 20261201-000005-live-1 started at 20261201-000005)"
+        for keep in (2, 0):
+            rc, out, err = self.cli(keep=keep)
+            self.assertEqual(rc, 0, err)
+            plan = self.plan(out)
+            self.assertEqual(self.moves(out), RUNS[:4], keep)
+            self.assertEqual(plan[R5], ("keep", why))
+            self.assertEqual(plan[R6], ("keep", why))
+        # explicitly naming such a run is refused
+        rc, out, err = self.cli("--apply", R6)
+        self.assertEqual((rc, R6 in err), (1, True), out + err)
+        # without started=, submitted= (earlier, so safer) bounds it; a pending job's times do not count
+        (self.runq / "running" / "20261201-000005-live-1").write_text(f"name=live\ncmd=x\nsubmitted={at(R3)}\n")
+        (self.runq / "pending" / "20261201-000001-next-2").write_text(f"name=next\ncmd=x\nsubmitted={at(R1)}\n")
+        rc, out, err = self.cli(keep=0)
+        self.assertEqual(self.moves(out), [R1, R2])
+        # with neither, the job file's mtime does
+        job = self.runq / "running" / "20261201-000005-live-1"
+        job.write_text("name=live\ncmd=x\n")
+        os.utime(job, (at(R7), at(R7)))
+        rc, out, err = self.cli(keep=0)
+        self.assertEqual(self.moves(out), RUNS[:6])
+
+    def test_unwritable_archive_list_after_a_move_exits_3(self):
+        with mock.patch.object(archive_runs, "record", side_effect=OSError(13, "Permission denied")):
+            rc, out, err = self.cli("--apply", "--note", "Task 10")
+        self.assertEqual(rc, 3, out + err)
+        # the run that went is named with where it went and the line to add; nothing after it moved
+        self.assertIn(f"{R1} is moved to {self.dest / R1}", err)
+        self.assertIn(self.line(R1), err)
+        self.assertFalse((self.runs / R1).exists())
+        self.assertTrue((self.dest / R1 / "console.log").is_file())
+        for rid in RUNS[1:]:
+            self.assertTrue((self.runs / rid).is_dir(), rid)
+        self.assertEqual(self.archived.read_text(encoding="utf-8"), HEADER + OLD_LINE)
+
+    def test_unreadable_runq_after_a_move_exits_3(self):
+        real_jobs, calls = archive_runs._jobs, []
+
+        def jobs(runq_dir):
+            calls.append(runq_dir)
+            if len(calls) == 3:  # the plan, before R1, then before R2
+                raise OSError(5, "Input/output error")
+            return real_jobs(runq_dir)
+
+        with mock.patch.object(archive_runs, "_jobs", jobs):
+            rc, out, err = self.cli("--apply", "--note", "Task 10")
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn(R2, err)
+        self.assertFalse((self.runs / R1).exists())
+        self.assertTrue((self.runs / R2).is_dir())
+        self.assertEqual(self.archived.read_text(encoding="utf-8"), HEADER + OLD_LINE + self.line(R1) + "\n")
+
     def test_dry_run_changes_nothing(self):
         before = self.snapshot()
         rc, out, err = self.cli("--note", "Task 10")
