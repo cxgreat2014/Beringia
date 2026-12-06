@@ -60,9 +60,10 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
   Until then no run is deleted.
 - Not chosen: the old rule "keep 3 runs plus a milestone". Its milestone no longer exists, and 3 runs are too few
   to compare a regression against.
-- `p1` runs: today `bash /home/solar/beringia-work/p1/run-p1.sh` (not in git). The planned home is
-  `scripts/run/p1/run-p1.sh`, with an exec forwarder left at the old path. `scripts/run/p1/` does not exist on
-  2026-12-07, so this is a plan, not a fact yet.
+- `p1` runs: `bash scripts/run/p1/run-p1.sh`, in git since the consolidation plan's Task 9 (2026-12-07). Before
+  that the entry was `/home/solar/beringia-work/p1/run-p1.sh`, outside git; that path is kept as a one-line exec
+  forwarder to the copy in `/home/solar/wt/gpu-main` (written once the entry is on work-144hz), so that queued jobs
+  keep working.
 
 ### D7 — Who owns which status document
 
