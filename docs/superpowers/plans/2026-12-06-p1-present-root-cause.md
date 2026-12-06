@@ -95,7 +95,7 @@ Stream lines with `for line in f`; regexes exactly as the fixtures: kext `Bering
 Run: `python3 -I tests/tools/test_present_trace.py`
 Expected: `Ran 3 tests ... OK`
 
-- [x] **Step 5: Run it on the last run's console (streaming, no copy)** — `97bf67f`
+- [ ] **Step 5: Run it on the last run's console (streaming, no copy)**
 
 Run: `python3 -I tools/debug/present_trace.py /mnt/c/Users/solar/xnu-work/runs/20261206-013301/console.log`
 Expected: median/max present rates near the kext's own values (roughly 2–11/s), `host latency p50` around 1 ms; no traceback.
