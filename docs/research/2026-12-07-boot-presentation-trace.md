@@ -50,3 +50,7 @@
 - 同轮 FRAME 轨迹：`surfaces: sid 2 n=1, sid 3 n=88, sid 5 n=96, sid 52 n=1`；**`sid 2` 仍只在 guest 14.5 s 出现一次**，`2→3 @16.3 s`、`3→5 @18.4 s`，此后 3/5 双缓冲——与 baseline（14.75/16.5/18.7 s）几乎完全一致。
 - 桌面未破坏：桌面帧仍 1280x800、content 0.245，与 baseline 相同。
 - **结论（暂定）：没有观察到 `MirrorDisplays`/`displaypolicyd` 改变了换面时间线，但这两个 job 的禁用是否在 guest 内生效未经验证**（本轮没有 userspace 日志，也没有记录 `launchctl print-disabled`）。若 launchd 忽略了 override，这一轮就等同于 baseline，null 不可解读。可观察到的部分：换面时间线与 baseline 几乎一致；换面仍在 WindowServer/CoreDisplay 的显示设置内部（guest ~14–16.5 s 的首次显示面建立/模式设置）。下一目标见 `docs/research/2026-12-07-boot-presentation-decision.md`。
+
+## 更正（2026-12-07 双审计）
+
+本文的因果读法未获证实：`sid 2` 只出现一次与 fb 冻结，不足以证明“显示重配置放弃了启动 UI 的面”。pipe 的 send-vs-copy 是驱动自身策略（先 send、失败才 copy），fb 冻结是正常行为；`CGXConstructVirtualFramebuffer` 的 offline 行发生在 `CGXOnlineEnabledHardwareDisplayDevices()` 计数之前，是虚拟显示 0 的构建行为，不是硬件离线判定；DisplaySurfacePool 的保留/析构/轮换未测量。后续判定以 `2026-12-07-display-association-boot.md` 与 `2026-12-07-problem-audit.md` 的更正为准。
