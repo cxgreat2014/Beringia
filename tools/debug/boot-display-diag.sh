@@ -51,7 +51,7 @@ if [ -n "$up" ]; then
   fi
 fi
 
-timeout 25 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+timeout 45 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=5 \
   "beringia@$ip" 'bash -s' >> "$log" 2>&1 <<'EOS'
 date; sysctl -n kern.boottime; echo "== uptime"; uptime
