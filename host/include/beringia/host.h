@@ -147,7 +147,9 @@ int bh_cpu_claim_recall_nmi(int cpu);
 /* Nonzero, and taken, if beringia_host.ko's run-time watch sent this CPU a diagnostic NMI (wedge_nmis: it found the CPU
  * in the foreign world, making no host call, for wedge_secs) that nobody has claimed yet. The handler should note
  * where the NMI found the foreign kernel and go on (0), not end the run: a forwarded NMI is then the host's, not
- * Linux's. One that is not claimed within a second is given up (the watch logs it) and an NMI after that is Linux's. */
+ * Linux's. One that is not claimed within a second is given up (the watch logs it) and an NMI after that is Linux's.
+ * A handler that forwards NMIs must try bh_cpu_claim_recall_nmi first, then this: during a stop the watch is stopped
+ * and cannot give up its last one, and a recall NMI taken for it would not end the run. */
 int bh_cpu_claim_diag_nmi(int cpu);
 
 /*

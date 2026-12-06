@@ -13,6 +13,8 @@
  *                    run-time watch (cpu.c, wedge_secs) must report it, and must report nothing without it. Every
  *                    diagnostic NMI the watch sends (wedge_nmis) must find that CPU in the wedge, and without a wedge
  *                    none may be sent
+ * selftest_boot_idt=1  that wedge instead on CPU 0 right at its entry, still on the host's boot IDT, as an early-boot
+ *                    XNU would be: the watch must report it and send it no diagnostic NMI (one would end its run)
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -24,6 +26,7 @@
 #include <asm/tlbflush.h>
 #include <asm/msr.h>
 #include <asm/tsc.h>
+#include <asm/desc_defs.h>
 #include <linux/moduleparam.h>
 #include "internal.h"
 #include "arch/x86_64/world.h"
@@ -34,9 +37,12 @@ void bh_st_main(void);
 void bh_st_ud(void);
 void bh_st_vectors(void);
 void bh_st_nmi(void);
+void bh_st_boot(void);
 extern u64 bh_st_loops, bh_st_uds;
 extern u64 bh_st_wedge_cycles;		/* the wedge's length in TSC cycles; the CPU that runs it takes it (0) */
+extern u64 bh_st_boot_cycles;		/* the same for selftest_boot_idt's wedge (bh_st_boot) */
 extern const char bh_st_wedge_loop[], bh_st_wedge_end[];	/* the wedge's spin: where a diagnostic NMI must land */
+struct desc_ptr bh_st_idtr;		/* st_idt, which bh_st_boot loads after its wedge on the boot IDT */
 
 struct bh_gate16 {
 	u16 off0, sel;
@@ -62,6 +68,9 @@ MODULE_PARM_DESC(selftest_cpu, "self-test: the first Linux CPU it runs on (defau
 static unsigned int selftest_wedge;
 module_param(selftest_wedge, uint, 0444);
 MODULE_PARM_DESC(selftest_wedge, "seconds one self-test CPU spins once with interrupts off and no host call (0: none); must exceed beringia_host wedge_secs + 1");
+static unsigned int selftest_boot_idt;
+module_param(selftest_boot_idt, uint, 0444);
+MODULE_PARM_DESC(selftest_boot_idt, "self-test: CPU 0 spins the selftest_wedge seconds at its entry, still on the host's boot IDT: no diagnostic NMI may reach it");
 static ktime_t st_end;
 static int st_failed;
 
@@ -82,6 +91,9 @@ static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned lo
 {
 	switch (nr) {
 	case 16:	/* forwarded interrupt; a2: the rip it interrupted */
+		/* the stop's recall NMI first (host.h): it ends the run */
+		if (a1 == 2 && bh_cpu_claim_recall_nmi(cpu))
+			return BH_ABORT;
 		/* the run-time watch's diagnostic NMI (cpu.c, wedge_nmis): the host's, not Linux's; it must find the wedge */
 		if (a1 == 2 && bh_cpu_claim_diag_nmi(cpu)) {
 			atomic_long_inc(&st_diag);
@@ -124,7 +136,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	unsigned long pml4[ST_MAX] = { 0 };
 	int i, v, started = 0, err = 0;
 	long irqs, yields, sleeps, diffs0, diffs, diag, inside;
-	unsigned int reports0, reports;
+	unsigned int reports0, reports, held0, held;
 	u64 pat0, pat;
 
 	if (ncpus < 1 || ncpus > ST_MAX || ncpus >= num_online_cpus())
@@ -149,12 +161,17 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	st_failed = 0;
 	st_end = ktime_add_ms(ktime_get(), seconds * 1000ULL);
 	bh_logf("selftest: %u CPU(s), %u s, %u spins per host call", ncpus, seconds, spin);
-	/* the first CPU back from a yield takes it (bh_st_main); tsc_khz cycles = 1 ms */
-	bh_st_wedge_cycles = selftest_wedge * 1000ULL * tsc_khz;
+	/* the first CPU back from a yield takes it (bh_st_main), or CPU 0 at its entry (bh_st_boot); tsc_khz cycles = 1 ms */
+	bh_st_wedge_cycles = selftest_boot_idt ? 0 : selftest_wedge * 1000ULL * tsc_khz;
+	bh_st_boot_cycles = selftest_boot_idt ? selftest_wedge * 1000ULL * tsc_khz : 0;
+	bh_st_idtr.size = sizeof(st_idt) - 1;
+	bh_st_idtr.address = (unsigned long)st_idt;
 	reports0 = bh_watch_reports();
+	held0 = bh_watch_boot_idt_skips();
 
 	for (i = 0; i < ncpus; i++) {
 		struct bh_world_start st;
+		bool boot = selftest_boot_idt && i == 0;	/* enters on the host's boot IDT (NULL), as XNU does */
 
 		/* a CR3 of its own: a copy of Linux's top-level table (so the module stays mapped) */
 		pml4[i] = get_zeroed_page(GFP_KERNEL);
@@ -163,9 +180,10 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 			break;
 		}
 		memcpy((void *)pml4[i], __va(__read_cr3() & CR3_ADDR_MASK), PAGE_SIZE);
-		bh_world_set_entry_idt(&bh_worlds[i], st_idt, sizeof(st_idt) - 1, (u64)(st_ist[i] + sizeof(st_ist[i])));
+		bh_world_set_entry_idt(&bh_worlds[i], boot ? NULL : st_idt, sizeof(st_idt) - 1,
+				       (u64)(st_ist[i] + sizeof(st_ist[i])));
 		st.cr3 = __pa(pml4[i]);
-		st.rip = (u64)bh_st_main;
+		st.rip = (u64)(boot ? bh_st_boot : bh_st_main);
 		st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
 		st.rdi = spin ?: 1;
 		st.rsi = selftest_tamper ? 1 : 0;
@@ -184,15 +202,25 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 
 	reports = bh_watch_reports() - reports0;
 	bh_logf("selftest: wedge %u s, watch reports %u", selftest_wedge, reports);
-	if (selftest_wedge && READ_ONCE(bh_st_wedge_cycles)) { bh_logf("selftest: the wedge never ran"); st_failed = 1; }
+	if (selftest_wedge && (READ_ONCE(bh_st_wedge_cycles) || READ_ONCE(bh_st_boot_cycles))) {
+		bh_logf("selftest: the wedge never ran");
+		st_failed = 1;
+	}
 	if (selftest_wedge && !reports) { bh_logf("selftest: the watch did not report the wedge"); st_failed = 1; }
 	if (!selftest_wedge && reports) { bh_logf("selftest: the watch reported a CPU that never wedged"); st_failed = 1; }
 	diag = atomic_long_read(&st_diag);
 	inside = atomic_long_read(&st_diag_in);
 	bh_logf("selftest: diagnostic NMIs %ld, inside the wedge loop %ld", diag, inside);
-	if (selftest_wedge && !diag) { bh_logf("selftest: no diagnostic NMI reached the wedged CPU"); st_failed = 1; }
+	if (selftest_wedge && !selftest_boot_idt && !diag) { bh_logf("selftest: no diagnostic NMI reached the wedged CPU"); st_failed = 1; }
 	if (diag != inside) { bh_logf("selftest: a diagnostic NMI landed outside the wedge loop"); st_failed = 1; }
 	if (!selftest_wedge && diag) { bh_logf("selftest: a diagnostic NMI was sent to a CPU that never wedged"); st_failed = 1; }
+	held = bh_watch_boot_idt_skips() - held0;
+	bh_logf("selftest: boot IDT %s, diagnostic NMIs held back %u", selftest_boot_idt ? "on" : "off", held);
+	if (selftest_boot_idt && selftest_wedge && !held) {
+		bh_logf("selftest: the watch did not hold back its diagnostic NMI on the boot IDT");
+		st_failed = 1;
+	}
+	if (!selftest_boot_idt && held) { bh_logf("selftest: a diagnostic NMI was held back off the boot IDT"); st_failed = 1; }
 	for (i = 0; i < started; i++)
 		if (bh_cpu_claim_diag_nmi(i)) { bh_logf("selftest: cpu %d: a diagnostic NMI was left pending", i); st_failed = 1; }
 

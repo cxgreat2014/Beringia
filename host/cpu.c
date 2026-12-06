@@ -63,7 +63,9 @@ static struct bh_cpu cpus[BH_MAX_CPUS];
  * count (BHW_CALLS) is taken in the foreign world before any switch, so a count that has not moved for a whole second,
  * with the CPU in the foreign world, means it is not switching. A CPU stuck in Linux gets none either: there is
  * nothing for the NMI to do, and it could arrive just as the CPU switches back. 0: never send one, and wait for the
- * thread as long as it takes (as before).
+ * thread as long as it takes (as before). The run-time watch's diagnostic NMIs (wedge_nmis, below) are sent under the
+ * same guard (bh_cpu_send_nmi), after the same test, except that the watch does not count as movement a host call
+ * that only forwarded one of its own NMIs; and never to a CPU still on the host's boot IDT.
  */
 static unsigned int recall_secs = 5;
 module_param(recall_secs, uint, 0644);
@@ -85,7 +87,8 @@ static bool nmi_registered;
  * stop with it. A stop (bh_cpu_stop_all) stops the watch first, so that it and the recall never look at a CPU at once.
  *
  * To learn where a reported CPU is, the watch also sends it up to wedge_nmis diagnostic NMIs, one a tick while it stays
- * wedged (N), under exactly the recall's guard (bh_cpu_send_nmi). The foreign kernel's NMI handler forwards each as a
+ * wedged (N), under exactly the recall's guard (bh_cpu_send_nmi), and none while it is still on the host's boot IDT,
+ * where an NMI would end its run (an early-boot wedge: logged once). The foreign kernel's NMI handler forwards each as a
  * host call; the handler claims it (bh_cpu_claim_diag_nmi), notes where the kernel was, and lets it go on. That host
  * call is the NMI's, not the kernel's, so it does not end the stretch. One that nobody claimed by the next tick is
  * given up (L): a later NMI is Linux's own (a backtrace request), never taken for it.
@@ -225,6 +228,7 @@ static struct timer_list bh_watch_timer;
 static DEFINE_SPINLOCK(bh_watch_lock);	/* arming the timer: bh_cpu_start, the tick's own re-arm and the stop */
 static bool watch_blocked;		/* a stop is under way, or the module is leaving: the timer is not armed */
 static atomic_t watch_reports;		/* A lines since the module was loaded */
+static atomic_t watch_boot_idt_skips;	/* stretches whose diagnostic NMIs were held back: on the host's boot IDT */
 
 /* Its view of each CPU from tick to tick: only the tick uses it, and the stop while the timer is stopped. */
 static struct bh_watch_view {
@@ -234,6 +238,7 @@ static struct bh_watch_view {
 	bool reported, held_reported;	/* this stretch was logged: A (counted; R when it ends), B */
 	unsigned int nmis;		/* diagnostic NMIs sent in this stretch (wedge_nmis) */
 	bool diag_sent;			/* one was sent at the last tick: claimed by now, or given up (L) */
+	bool boot_idt;			/* this stretch's were held back: it is on the host's boot IDT (logged once) */
 	unsigned int seen;		/* NMIs bh_cpu_nmi reported */
 } wviews[BH_MAX_CPUS];
 
@@ -253,12 +258,18 @@ unsigned int bh_watch_reports(void)
 	return atomic_read(&watch_reports);
 }
 
-/* Forget what the watch saw: a CPU's next stretch is counted from its host-call count now. */
+unsigned int bh_watch_boot_idt_skips(void)
+{
+	return atomic_read(&watch_boot_idt_skips);
+}
+
+/* Forget what the watch saw: a CPU's next stretch is counted from its host-call count, and NMI count, now. */
 static void bh_watch_forget(int i, u64 calls)
 {
 	memset(&wviews[i], 0, sizeof(wviews[i]));
 	wviews[i].calls = calls;
 	wviews[i].forwarded = atomic_read(&cpus[i].diag_forwarded);
+	wviews[i].seen = READ_ONCE(cpus[i].nmi_seen);	/* never report an old one again */
 }
 
 /*
@@ -281,6 +292,19 @@ static void bh_watch_send_diag(int i, struct bh_watch_view *v, u64 calls)
 
 	if (!nmi_registered || v->nmis >= max)
 		return;
+	/*
+	 * Not on the host's boot IDT (an early-boot kernel): there an NMI is an exception, which ends the run
+	 * (BH_HC_TRAP). The IDT is the one saved at its last host call: one it loaded since is skipped too, which is safe,
+	 * and a host call that would save a newer one ends the stretch.
+	 */
+	if (bh_world_on_boot_idt(&bh_worlds[i])) {
+		if (!v->boot_idt) {
+			v->boot_idt = true;
+			atomic_inc(&watch_boot_idt_skips);
+			bh_logf("cpu %d: still on the host's boot IDT: no diagnostic NMI", i);
+		}
+		return;
+	}
 	if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
 		v->nmis++;
 		v->diag_sent = true;
@@ -355,6 +379,7 @@ static void bh_watch_tick(struct timer_list *unused)
 			v->reported = false;
 			v->held_reported = false;
 			v->nmis = 0;	/* a new stretch gets its own NMIs; diag_pending is 0: expired above */
+			v->boot_idt = false;
 		}
 		v->calls = s->calls;
 		v->forwarded = s->forwarded;
@@ -606,7 +631,8 @@ void bh_cpu_stop_all(void)
 	memset(views, 0, sizeof(views));
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
-		views[i].seen = wviews[i].seen;	/* NMIs the watch already reported (its diagnostic ones) */
+		/* only NMIs from now on: the watch reported its own; a CPU that starts later counts from 0 (bh_cpu_start) */
+		views[i].seen = READ_ONCE(cpus[i].running) ? READ_ONCE(cpus[i].nmi_seen) : 0;
 	}
 	/* A thread prepared but never started is parked in kthread_create (not running): wake it with stop set, so it
 	 * leaves at its entry and its done completes; bh_cpu_ask_stop below only sees running CPUs. */

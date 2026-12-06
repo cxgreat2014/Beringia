@@ -10,8 +10,10 @@
  * to_foreign, though: in those windows its gate's CS is not a 64-bit code segment of the loaded GDT (#GP, #DF, a triple
  * fault that resets the VM), and between the GDT load and the far return that reloads CS, bh_tidt_nmi's iretq reloads
  * the interrupted CS and SS from the other world's GDT (#GP, and the CPU is lost in bh_tidt_other). Linux's own NMIs
- * (a backtrace request) take that risk; the host's recall NMI is only sent to a CPU whose host-call count (BHW_CALLS,
- * counted before any switch) has not moved for seconds and that is in the foreign world (bh_cpu_stop_all).
+ * (a backtrace request) take that risk; the host's own NMIs (bh_cpu_stop_all's recall, the run-time watch's diagnostic
+ * ones) are only sent to a CPU that is in the foreign world and whose host-call count (BHW_CALLS, counted before any
+ * switch) has not moved for seconds, re-checked with interrupts off right before the NMI (cpu.c, bh_cpu_send_nmi); the
+ * watch does not count as movement a host call that only forwarded one of its own diagnostic NMIs.
  *
  * r15 holds the struct bh_world pointer throughout. In the foreign world TSC_AUX = BHW_TSC_AUX_MAGIC | index, which
  * the host-call trampoline reads with rdpid to find its world without touching memory first.

@@ -29,6 +29,8 @@ int bh_cpu_init(void);
 void bh_cpu_exit(void);
 /* the run-time watch (wedge_secs): how many CPUs it has reported wedged in the foreign world since the module loaded */
 unsigned int bh_watch_reports(void);
+/* and how often it held back a diagnostic NMI because the CPU was still on the host's boot IDT (once per stretch) */
+unsigned int bh_watch_boot_idt_skips(void);
 
 
 /* input.c: /dev/beringia-input */
