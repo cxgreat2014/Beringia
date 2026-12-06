@@ -26,6 +26,8 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 : "${OPENCORE_COMMIT:=ebea824880706ac9faa8ee45604245de62be658b}"
 : "${AUDK_GIT:=https://github.com/acidanthera/audk.git}"              # the EDK2 headers OpenCorePkg builds against
 : "${AUDK_COMMIT:=dfd5516702b4911f1fc1919a429d637b456df913}"
+: "${APFSPROGS_GIT:=https://github.com/eafer/apfsprogs.git}"           # mkapfs and apfsck, for the system image
+: "${APFSPROGS_COMMIT:=3721463ba7f539e532907bc1d10ed5b9a97d0449}"      # v0.2.1, + tools/disk/apfsprogs/*.patch
 
 # Layout under BERINGIA_WORK.
 : "${BERINGIA_DROIDVM:=$BERINGIA_WORK/deps/macOS-DroidVM}"
@@ -35,6 +37,7 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 : "${BERINGIA_KDK_EXTENSIONS:=$BERINGIA_KDK/System/Library/Extensions}"  # its kexts (M4)
 : "${BERINGIA_OPENCORE:=$BERINGIA_WORK/deps/OpenCorePkg}"           # tools/kc dependencies
 : "${BERINGIA_AUDK:=$BERINGIA_WORK/deps/audk}"
+: "${BERINGIA_APFSPROGS:=$BERINGIA_WORK/deps/apfsprogs}"           # tools/disk/build-apfsprogs.sh
 : "${BERINGIA_FAKEROOT:=$BERINGIA_WORK/fakeroot}"               # the header-only SDK root XNU compiles against
 : "${BERINGIA_XNU_SRC:=$BERINGIA_WORK/src/xnu}"                 # pristine tag + xnu/series applied
 : "${BERINGIA_BUILD:=$BERINGIA_WORK/build}"
