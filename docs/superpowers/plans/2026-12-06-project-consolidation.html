@@ -362,7 +362,7 @@
 </div>
 
 <div class="task" id="t8">
-<h3>Task 8：计划台账</h3>
+<h3>Task 8：计划台账 <span class="tag ro">done: 49994fb, 45f304a</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>docs/superpowers/plans/INDEX.md</code></li>
@@ -370,7 +370,7 @@
   <li><code>git mv</code>：6 份 <code>docs/research/2026-12-07-*</code></li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：建台账 INDEX.md</b>。每份计划一行，列为：
+  <li><input type="checkbox" checked> <b>Step 1：建台账 INDEX.md</b>。每份计划一行，列为：
     <ul>
       <li>状态：<code>active</code>、<code>done</code>、<code>superseded</code>、<code>abandoned</code> 之一；</li>
       <li>证据：完成它的 commit，或取代它的计划；</li>
@@ -378,9 +378,9 @@
     </ul>
     已知的取代关系有两条：<code>boot-ui-*</code> 三份和 <code>display-association-verification</code> 由 <code>2026-12-06-boot-black-screen.md</code> 接手；<code>144hz-readback-zerocopy</code> 的 Task 4（E4）由 <code>2026-12-06-vail-recheck.md</code> 接手。
   </li>
-  <li><input type="checkbox"> <b>Step 2：对勾</b>：对每份计划的每个 Task，用 <code>git log --oneline -- &lt;它创建或修改的文件&gt;</code> 判断是否做过。做过的勾上，并在行尾附上 commit；拿不准的不勾。</li>
-  <li><input type="checkbox"> <b>Step 3：日期错位的研究文件</b>：6 个 <code>2026-12-07-*</code> 研究文件按首次提交日期 <code>git mv</code> 为 <code>2026-12-06-*</code>，同时改掉仓库里所有对它们的引用。验证：<code>grep -rn "2026-12-07-" docs tools scripts tests</code> 只剩下对真正 12-07 事物的引用（预期为 0），并且 <code>check_evidence.py</code> 预期 <code>DANGLING 0</code>。</li>
-  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs(plan): a plan ledger with evidence; plans ticked from git; misdated research files renamed"</code></li>
+  <li><input type="checkbox" checked> <b>Step 2：对勾</b>：对每份计划的每个 Task，用 <code>git log --oneline -- &lt;它创建或修改的文件&gt;</code> 判断是否做过。做过的勾上，并在行尾附上 commit；拿不准的不勾。</li>
+  <li><input type="checkbox" checked> <b>Step 3：日期错位的研究文件</b>：6 个 <code>2026-12-07-*</code> 研究文件按首次提交日期 <code>git mv</code> 为 <code>2026-12-06-*</code>，同时改掉仓库里所有对它们的引用。验证：<code>grep -rn "2026-12-07-" docs tools scripts tests</code> 只剩下对真正 12-07 事物的引用（预期为 0），并且 <code>check_evidence.py</code> 预期 <code>DANGLING 0</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 4：Commit</b>：<code>git commit -m "docs(plan): a plan ledger with evidence; plans ticked from git; misdated research files renamed"</code></li>
 </ul>
 </div>
 
@@ -412,7 +412,7 @@
 </div>
 
 <div class="task" id="t10">
-<h3>Task 10：归档与删除 <span class="tag gate">依赖 D4、D6，且每项单独确认</span> <span class="tag ro">done: de2d694</span></h3>
+<h3>Task 10：归档与删除 <span class="tag gate">依赖 D4、D6，且每项单独确认</span> <span class="tag ro">done: 5987fc6</span></h3>
 <p><b>Interfaces:</b></p>
 <ul>
   <li>Consumes：Task 1 的清点工具；Task 5 的 <code>--protect-list</code>；Task 9 的删除清单。</li>
@@ -424,7 +424,7 @@
     <ul>
       <li>保护清单 = <code>check_evidence.py --protect-list</code> 的输出，加上 Task 6 的基线 run；</li>
       <li>其余 run 移到 <code>D:\beringia-archive\runs\</code>，移走的 id 追加到 <code>docs/runs-archived.txt</code>；</li>
-      <li>完成后对全部文档再跑一次检查器，预期 <code>DANGLING 0</code>。</li>
+      <li>完成后对全部文档再跑一次检查器，预期 <code>DANGLING 0</code>。<i>全部文档 DANGLING 295，均为此前已有，见 <code>docs/research/2026-12-07-cleanup-record.md</code> §2。</i></li>
     </ul>
   </li>
   <li><input type="checkbox" checked> <b>Step 4：Commit</b>：<code>git commit -m "docs: the archived runs and trees, and where they went"</code></li>

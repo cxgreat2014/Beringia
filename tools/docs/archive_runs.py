@@ -7,8 +7,9 @@ The rule keeps, and every other run directory is moved to --dest:
              check_evidence.py --protect-list over all the docs, i.e. every *.md and *.html file in the
              repository's working tree (tracked, or untracked and not ignored)
   extra      the ids given with --protect (e.g. the baseline run)
-  in use     a run whose directory holds a file named armed (armed.* does not count), or that a runq job in
-             running/ or pending/ names in its cwd= or cmd=
+  in use     a run whose directory holds a file named armed (armed.* does not count), that a runq job in
+             running/ or pending/ names in its cwd= or cmd=, or whose id is at or after the start of a running
+             job (started=, else submitted=, else the job file's mtime), as that job may have made it
 
 Without --apply it prints the plan and changes nothing. With --apply it moves the runs one at a time, oldest
 first: copy to <dest>/.<id>.archive-tmp (each file's sha256 taken as it is read), compare the copy with the
@@ -21,8 +22,9 @@ runs moved before it stay recorded.
 With run ids as arguments only those are moved, and only if the rule would move them: an id the rule keeps
 is refused (exit 1) and nothing is changed.
 
-Exit status: 0 done (or the plan printed), 1 refused, 2 usage or I/O error before any change, 3 a move failed
-or the next run did not fit in --dest (the runs moved before it are recorded).
+Exit status: 0 done (or the plan printed), 1 refused, 2 usage or I/O error before any change, 3 a failure once
+moving has begun: a move failed, the next run did not fit in --dest, the runq queue could not be read, or the
+archive list could not be written (each run moved before it is recorded, or else named on stderr with its line).
 """
 import argparse
 import hashlib
@@ -85,8 +87,14 @@ def list_runs(runs_dir):
     return runs, others
 
 
+def _run_id_at(seconds):
+    """The run id a run started at this time would get (run ids are local time)."""
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(seconds))
+
+
 def _jobs(runq_dir):
-    """(job id, cwd, cmd) of every job in runq's running/ and pending/."""
+    """(job id, cwd, cmd, since) of every job in runq's running/ and pending/. since is, for a running job, the
+    run id of the moment it started (started=, else submitted=, else its file's mtime: never later), else None."""
     running = os.path.join(runq_dir, "running")
     if not os.path.isdir(running):
         raise UsageError(f"no runq queue at {runq_dir} (no running/); give --runq DIR")
@@ -98,16 +106,22 @@ def _jobs(runq_dir):
         for name in sorted(os.listdir(d)):
             if name.startswith(".") or name.endswith(".tmp"):
                 continue
+            path = os.path.join(d, name)
             fields = {}
             try:
-                with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+                with open(path, encoding="utf-8", errors="replace") as f:
                     for line in f:
                         k, sep, v = line.rstrip("\n").partition("=")
                         if sep and k not in fields:
                             fields[k] = v
+                since = None
+                if state == "running":
+                    t = next((int(fields[k]) for k in ("started", "submitted") if fields.get(k, "").isdigit()),
+                             None)
+                    since = _run_id_at(os.stat(path).st_mtime if t is None else t)
             except FileNotFoundError:  # it just moved on (pending -> running -> done)
                 continue
-            jobs.append((name, fields.get("cwd", ""), fields.get("cmd", "")))
+            jobs.append((name, fields.get("cwd", ""), fields.get("cmd", ""), since))
     return jobs
 
 
@@ -115,9 +129,11 @@ def in_use(runs_dir, run_id, jobs):
     """Why the run is in use, or None."""
     if os.path.lexists(os.path.join(runs_dir, run_id, "armed")):
         return "in use (armed)"
-    for name, cwd, cmd in jobs:
+    for name, cwd, cmd, since in jobs:
         if run_id in cwd or run_id in cmd:
             return f"in use (runq job {name})"
+        if since is not None and run_id >= since:  # the job may have made it, armed or not
+            return f"in use (made since runq job {name} started at {since})"
     return None
 
 
@@ -358,25 +374,46 @@ def run(args):
     os.makedirs(dest, exist_ok=True)
     note = f"，{args.note}" if args.note else ""
     moved, moved_bytes = 0, 0
+
+    def failed(msg):  # after the first change: exit 3, never 2
+        print(f"moved {moved} runs, {moved_bytes} bytes before the failure")
+        print(f"error: {msg}", file=sys.stderr)
+        return 3
+
+    def recorded(rid, final, line):
+        """Write the archive-list line; on failure, a message naming the run and where it went."""
+        try:
+            record(list_path, rid, line)
+            return None
+        except OSError as e:
+            return (f"{rid} is moved to {final}, but writing {list_path} failed ({e}); "
+                    f"add this line to it by hand: {line}")
+
     for rid in todo:
-        use = in_use(runs_dir, rid, _jobs(args.runq))
+        final = os.path.join(dest, rid)
+        line = f"{rid} {final}（移动于 {date}{note}）"
+        try:
+            use = in_use(runs_dir, rid, _jobs(args.runq))
+        except (OSError, UsageError) as e:
+            return failed(f"reading the runq queue before moving {rid}: {e}")
         if use:
             print(f"skipped {rid}: {use} now")
             continue
         try:
             files, size = move_run(runs_dir, dest, rid)
-        except MoveError as e:
-            if e.moved:
-                record(list_path, rid, f"{rid} {os.path.join(dest, rid)}（移动于 {date}{note}）")
-                moved += 1
-            print(f"moved {moved} runs, {moved_bytes} bytes before the failure; recorded in {list_path}")
-            print(f"error: {e}", file=sys.stderr)
-            return 3
-        record(list_path, rid, f"{rid} {os.path.join(dest, rid)}（移动于 {date}{note}）")
+        except (MoveError, OSError) as e:
+            if not getattr(e, "moved", False):
+                return failed(f"{rid}: {e}")
+            moved += 1
+            return failed(f"{e}; " + (recorded(rid, final, line) or f"{rid} is recorded in {list_path}"))
         moved += 1
         moved_bytes += size
-        print(f"moved {rid} -> {os.path.join(dest, rid)}: {files} files, {size} bytes, sha256 verified")
+        err = recorded(rid, final, line)
+        print(f"moved {rid} -> {final}: {files} files, {size} bytes, sha256 verified"
+              + (" (NOT recorded)" if err else ""))
         sys.stdout.flush()
+        if err:
+            return failed(err)
     print(f"moved {moved} runs, {moved_bytes} bytes; recorded in {list_path}")
     return 0
 
