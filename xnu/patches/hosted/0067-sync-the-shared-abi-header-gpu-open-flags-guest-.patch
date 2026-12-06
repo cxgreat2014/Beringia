@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 7 Dec 2026 04:23:04 +0900
+Subject: [PATCH] hosted: sync the shared abi header (GPU open flags, guest map
+ base)
+
+---
+ EXTERNAL_HEADERS/beringia/abi.h | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index ace7c6f..f791324 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -218,10 +218,22 @@ struct beringia_input_req {
+  * outside the ring). The host stores BERINGIA_GPU_CLOSED there, with release order, once it is done with the pages
+  * for good: after the daemon's mapping is revoked, or when no daemon maps them. The guest frees the ring only then, or
+  * if the open failed. 0: no word (the guest can then never free the ring). */
++/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
++#define BERINGIA_GPU_OPEN_DISPLAY   1u
++/* The ring is the capture agent's (Route C; gpu/remote/capture.h): gpud serves its messages itself, not in a Metal
++ * serving process. A host that does not know a flag answers -EINVAL. */
++#define BERINGIA_GPU_OPEN_CAPTURE   2u
++
++/* The mmap offset on /dev/beringia-gpu of a display PRESENT's guest physical range (struct bgr_display_present.phys):
++ * the daemon maps the pixels instead of reading the same texture back a second time (ADR 0008 stage 3,
++ * single-readback cut). Ring mappings are id * BERINGIA_GPU_RING_STRIDE from offset 0, so the two cannot collide; a
++ * guest PA is far below the 1 TiB base. */
++#define BERINGIA_GPU_GUEST_MAP_BASE (1ULL << 40)
++
+ struct beringia_gpu_open {
+ 	unsigned long long ring_pa;
+ 	unsigned int ring_size;             /* 4096 + 2 * data_size; data_size a power of two, 64 KiB to 4 MiB */
+-	unsigned int flags;                 /* 0 */
++	unsigned int flags;                 /* 0, BERINGIA_GPU_OPEN_DISPLAY or _CAPTURE */
+ 	unsigned int id;                    /* out */
+ 	int status;                         /* out: 0 or -errno, as the call's result */
+ 	unsigned long long state_pa;        /* the guest's kernel-only word the host sets to BERINGIA_GPU_CLOSED, or 0 */

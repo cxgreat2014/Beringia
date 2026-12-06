@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 7 Dec 2026 04:23:17 +0900
+Subject: [PATCH] hosted: an NMI is safe on every CPU from its first
+ instruction on XNU's IDT
+
+A hosted CPU takes NMIs at any time: the host's (the stop's recall, the run-time watch's diagnostic ones) and Linux's
+own (a backtrace request after an RCU stall), forwarded as vector 2. XNU's NMI path assumed a CPU that has run a user
+thread:
+
+- idt64_nmi loads CR3 from the shadow task CR3, which set_dirbase writes only at the CPU's first switch to a user map:
+  0 before, so the NMI ran on CR3 = 0 (no global pages: a triple fault);
+- ks_64bit_return returns through the CPU's exception stack, set only at its first thread (act_machine_switch_pcb);
+- L_set_act, hndl_allintrs and return_to_iret dereference the active thread, NULL on CPU 0 before thread_bootstrap
+  and a fake id (the CPU number) on an AP before its first thread;
+- on master_boot_idt64 vector 2 is vstart_trap_handler's hlt, and CPU 0 already prints (host calls) there.
+
+So, hosted: cpu_desc_load gives the shadow task CR3 the CPU's CR3 (the kernel's) and the exception stack its
+sysenter stack top, as XNU later would; a thread pointer below a page counts as no thread; a CPU keeps the host's
+boot IDT until cpu_desc_load; and an NMI only forwards, without the pending timer/IPI work, which would run inside
+the NMI on a CPU that may hold the locks that work takes with interrupts off, and without touching CR0.TS (early boot
+runs with TS clear and no thread to give an FPU context to).
+---
+ osfmk/i386/i386_init.c | 10 ++++++++++
+ osfmk/i386/mp_desc.c   | 20 ++++++++++++++++++++
+ osfmk/i386/trap.c      | 10 ++++++++++
+ osfmk/x86_64/idt64.s   | 29 +++++++++++++++++++++++++++--
+ 4 files changed, 67 insertions(+), 2 deletions(-)
+
+diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
+index 0874070..b599c6b 100644
+--- a/osfmk/i386/i386_init.c
++++ b/osfmk/i386/i386_init.c
+@@ -635,6 +635,16 @@ vstart_idt_init(boolean_t master)
+ 		master_boot_idt64
+ 	};
+ 
++	/*
++	 * BERINGIA: a hosted CPU keeps the host's boot IDT until cpu_desc_load loads master_idt64. On master_boot_idt64
++	 * every vector, NMI included, goes to vstart_trap_handler's hlt (locore.s) with NMIs blocked, and CPU 0 prints
++	 * (makes host calls) from here on, after which the host stops holding its NMIs back as it does while the CPU is
++	 * on its own boot IDT: an NMI (the host's, or Linux's own) would lose the CPU for good. The host's boot IDT
++	 * reports any vector through a host call instead.
++	 */
++	if (beringia_hosted()) {
++		return;
++	}
+ 	if (master) {
+ 		fix_desc64(master_boot_idt64, 32);
+ 	}
+diff --git a/osfmk/i386/mp_desc.c b/osfmk/i386/mp_desc.c
+index 9d70163..8ea5396 100644
+--- a/osfmk/i386/mp_desc.c
++++ b/osfmk/i386/mp_desc.c
+@@ -76,6 +76,7 @@
+ #include <i386/mp.h>
+ #include <i386/pmap.h>
+ #include <i386/postcode.h>
++#include <beringia_hosted.h>
+ #include <i386/pmap_internal.h>
+ #if CONFIG_MCA
+ #include <i386/machine_check.h>
+@@ -489,6 +490,25 @@ cpu_desc_load(cpu_data_t *cdp)
+ 	cdi->cdi_idtb.size = 0x1000 + cdp->cpu_number;
+ 	cdi->cdi_idtu.size = cdi->cdi_idtb.size;
+ 
++	/*
++	 * BERINGIA: from the lidt below an NMI reaches idt64_nmi, which loads CR3 from this CPU's shadow task CR3, and
++	 * returns through its exception stack (ks_64bit_return). XNU sets the first at the CPU's first switch to a user
++	 * map (set_dirbase) and the second at its first thread (act_machine_switch_pcb): until then both are 0, and an
++	 * NMI would run on CR3 = 0 and return through a stack at 0. A hosted CPU takes NMIs from its start (the host's,
++	 * and Linux's own, which it forwards), so give them now the values XNU gives them later: this CPU's CR3, the
++	 * kernel's IdlePML4 (vstart set it), and its sysenter stack top (cpu_desc_init), as act_machine_switch_pcb does.
++	 */
++	if (beringia_hosted()) {
++		cpu_data_t *shadow = (cpu_data_t *)cdp->cd_shadow;
++
++		if (shadow->cpu_shadowtask_cr3 == 0) {
++			shadow->cpu_shadowtask_cr3 = get_cr3_raw();
++		}
++		if (cdp->cd_estack == 0) {
++			cdp->cd_estack = shadow->cd_estack = cdi->cdi_sstku;
++		}
++	}
++
+ 	postcode(CPU_DESC_LOAD_GDT);
+ 	lgdt((uintptr_t *) &cdi->cdi_gdtu);
+ 	postcode(CPU_DESC_LOAD_IDT);
+diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
+index fdf9d04..a10d86e 100644
+--- a/osfmk/i386/trap.c
++++ b/osfmk/i386/trap.c
+@@ -391,6 +391,16 @@ interrupt(x86_saved_state_t *state)
+ 			/* a2: where this CPU was, for the host's sampled log (bit 0: user mode) */
+ 			beringia_call(BERINGIA_CALL_FORWARD_IRQ, interrupt_num, (rip & ~1ULL) | (user_mode ? 1 : 0));
+ 		}
++		/*
++		 * An NMI is the host's (its recall, or a diagnostic one) or Linux's own, never XNU's (the hosted LAPIC is a
++		 * RAM page) and never a kick: the host marks work pending with an ordinary interrupt. Doing that work here
++		 * would run it inside the NMI, on a CPU that may hold, with interrupts off, the locks it takes (the timer
++		 * queue's, timer_call.c; this CPU's call queue, mp.c), or be halfway through its timer state: the next
++		 * interrupt does it.
++		 */
++		if (interrupt_num == T_NMI) {
++			return;
++		}
+ 		/*
+ 		 * Taken after forwarding: the forwarded interrupt is usually the host timer whose handler sets
+ 		 * PENDING_TIMER. Atomically, because other CPUs set PENDING_IPI concurrently.
+diff --git a/osfmk/x86_64/idt64.s b/osfmk/x86_64/idt64.s
+index f96a481..1387299 100644
+--- a/osfmk/x86_64/idt64.s
++++ b/osfmk/x86_64/idt64.s
+@@ -1368,8 +1368,12 @@ L_common_dispatch:
+ 4:
+ L_set_act:
+ 	mov	%gs:CPU_ACTIVE_THREAD, %rcx	/* Get the active thread */
+-	testq	%rcx, %rcx
+-	je	L_intcnt
++	/*
++	 * BERINGIA: a pointer below one page is no thread: NULL (CPU 0 before thread_bootstrap) or the fake id an AP
++	 * has until its first thread (cpu_data_alloc). A hosted CPU can take an NMI then (the host's, or Linux's own).
++	 */
++	cmpq	$(4096), %rcx
++	jb	L_intcnt
+ 	movl	$-1, TH_IOTIER_OVERRIDE(%rcx)	/* Reset IO tier override to -1 before handling trap */
+ 	cmpq	$0, TH_PCB_IDS(%rcx)	/* Is there a debug register state? */
+ 	jnz	L_dr7_island
+@@ -1649,9 +1653,19 @@ UNWIND_PROLOGUE
+ 1:
+ 	xchgq	%rcx,%rsp		/* switch to interrupt stack */
+ 
++	/*
++	 * BERINGIA: a hosted NMI only forwards (trap.c), so it leaves CR0.TS as the interrupted code had it: early boot
++	 * runs with TS clear and has no thread to give an FPU context to (return_to_iret skips the same for it).
++	 */
++	cmpl	$(T_NMI), R64_TRAPNO(%r15)
++	jne	L_allintrs_set_ts
++	cmpq	$0, EXT(beringia_hook)(%rip)
++	jne	L_allintrs_ts_done
++L_allintrs_set_ts:
+ 	mov	%cr0,%rax		/* get cr0 */
+ 	orl	$(CR0_TS),%eax		/* or in TS bit */
+ 	mov	%rax,%cr0		/* set cr0 */
++L_allintrs_ts_done:
+ 
+ 	pushq	%rcx			/* save pointer to old stack */
+ 	pushq	%gs:CPU_INT_STATE	/* save previous intr state */
+@@ -1663,8 +1677,11 @@ UNWIND_DIRECTIVES
+ 
+ 	/* Check for active vtimers in the current task */
+ 	mov	%gs:CPU_ACTIVE_THREAD, %rcx
++	cmpq	$(4096), %rcx		/* BERINGIA: no thread yet (L_set_act): no task */
++	jb	L_allintrs_no_task
+ 	mov	TH_TASK(%rcx), %rbx
+ 	TASK_VTIMER_CHECK(%rbx, %rcx)
++L_allintrs_no_task:
+ 
+ 	incl	%gs:CPU_PREEMPTION_LEVEL
+ 	incl	%gs:CPU_INTERRUPT_LEVEL
+@@ -1684,7 +1701,15 @@ LEXT(return_to_iret)			/* (label for kdb_kintr and hardclock) */
+ 	popq	%gs:CPU_INT_STATE 	/* reset/clear intr state pointer */
+ 	popq	%rsp			/* switch back to old stack */
+ 
++	/* BERINGIA: a hosted NMI left CR0.TS alone (hndl_allintrs) */
++	cmpl	$(T_NMI), R64_TRAPNO(%r15)
++	jne	L_iret_fp_state
++	cmpq	$0, EXT(beringia_hook)(%rip)
++	jne	2f
++L_iret_fp_state:
+ 	movq	%gs:CPU_ACTIVE_THREAD,%rax
++	cmpq	$(4096),%rax		/* BERINGIA: no thread yet (L_set_act): no context */
++	jb	1f
+ 	movq	TH_PCB_FPS(%rax),%rax	/* get pcb's ifps */
+ 	cmpq	$0,%rax			/* Is there a context */
+ 	je	1f			/* Branch if not */
