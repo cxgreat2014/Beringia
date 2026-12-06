@@ -1,5 +1,5 @@
 # 144Hz 读回路径：测量、低成本杠杆与 Z1/B7 异步管线（下一步完整计划）
-
+**状态：** active（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用三次受控测量（基线、read-whole A/B、flush trace）确定读回的哈希与次数成本，然后按证据依次落地四个可试方向——fused/upload 默认、持久 staging 读回、daemon 读回异步化、B7 guest 事务门——并在数据支持时实现 Z1（host 写 guest 页 + PRESENT ACK），每一步都有明确的 go/no-go。
@@ -44,7 +44,7 @@
 - Consumes: `os_log_error`（已用于 `XCM PERF`）、`getenv` 回退。
 - Produces: `XCM_FLUSH_TRACE_DEFAULT` 定义时 `xcmFlushTraceOn()` 恒真；行格式 `XCM FLUSH cb=0x<hex> sid=0x<hex> bytes=<n>`（全 `%{public}`）；`summary()` 键不变。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试** — `47ae306`
 
 ```python
 def test_summary_parses_a_log_show_line(self):
@@ -62,18 +62,18 @@ def test_summary_parses_a_log_show_line(self):
 Run: `python3 -I tests/tools/test_flush_trace.py`
 Expected: FAIL（正则改为 `cb=(?:0x)?([0-9a-fA-F]+)` 并确认 RED 原因）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现** — `47ae306`
 
 `xcmFlushTraceOn` 增加 `#if defined(XCM_FLUSH_TRACE_DEFAULT) static bool on = true; #else getenv(...) #endif`；`_flushIOSurfacesOnce` 的 `fprintf` 换成
 `os_log_error(OS_LOG_DEFAULT, "XCM FLUSH cb=0x%{public}llx sid=0x%{public}x bytes=%{public}zu", (unsigned long long)(uintptr_t)(__bridge void *)self, [tex iosurfaceID], [tex iosurfaceAllocSize]);`
 `build-bundle.sh`：`[ -z "${BERINGIA_XCM_FLUSH_TRACE_DEFAULT:-}" ] || perf_flags+=(-DXCM_FLUSH_TRACE_DEFAULT=1)`。
 
-- [ ] **Step 4: 跑测试并编译**
+- [x] **Step 4: 跑测试并编译** — `47ae306`
 
 Run: `python3 -I tests/tools/test_flush_trace.py && . scripts/lib/env.sh && BERINGIA_XCM_PERF_DEFAULT=1 BERINGIA_XCM_FLUSH_TRACE_DEFAULT=1 gpu/cpu-metal/scripts/build-bundle.sh`
 Expected: OK；`==> built ...`
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `47ae306`
 
 ```bash
 git add gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm gpu/cpu-metal/scripts/build-bundle.sh tools/debug/flush_trace.py tests/tools/test_flush_trace.py
@@ -90,7 +90,7 @@ git commit -m "feat(plugin): compile-time flush trace through os_log"
 **Interfaces:**
 - Produces: `summary.txt` 新增 `read_whole=0|1`、`bundle_dir=`；`compare()` 返回 `off_read_whole`/`on_read_whole`。
 
-- [ ] **Step 1: 写失败测试**（沿用现有 `make_evidence`，写 `summary.txt` 两行）
+- [x] **Step 1: 写失败测试**（沿用现有 `make_evidence`，写 `summary.txt` 两行） — `fbe52df`
 
 ```python
 def test_compare_reads_the_switch_state(self):
@@ -104,7 +104,7 @@ def test_compare_reads_the_switch_state(self):
         self.assertEqual(r["on_read_whole"], 1)
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `fbe52df`
 
 Run: `python3 -I tests/tools/test_readback_ab.py`
 Expected: FAIL `KeyError: 'off_read_whole'`
@@ -120,7 +120,7 @@ Expected: FAIL `KeyError: 'off_read_whole'`
 Run: `python3 -I tests/tools/test_readback_ab.py && bash -n /home/solar/beringia-work/p1/run-p1.sh`
 Expected: OK；无输出
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `fbe52df`
 
 ```bash
 git add tools/debug/readback_ab.py tests/tools/test_readback_ab.py
@@ -236,19 +236,19 @@ git commit -m "perf(metal2vulkan): reuse completed readback staging buffers"
 - Consumes: `server.c` 的 `serve()` 单线程循环、`start_wait`/`wait_thread` 模式（`:135-145, :355`）、`OP_GET_BYTES_CHANGED`/`OP_xm2v_texture_get_bytes`（`:245-263`）。
 - Produces: 两个 get_bytes 处理器在独立线程执行并按 `h.req` 应答；主循环在读回期间继续服务其它 op。
 
-- [ ] **Step 1: 写测试**：`gpu/remote/test/readback_offload.c`——同一连接先发 get_bytes（大 surface），立刻发一个轻量 op（如 `texture_gpu_resource_id`），断言轻量 op 的答案先于 get_bytes 的答案到达；无补丁时测试 FAIL
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 1: 写测试**：`gpu/remote/test/readback_offload.c`——同一连接先发 get_bytes（大 surface），立刻发一个轻量 op（如 `texture_gpu_resource_id`），断言轻量 op 的答案先于 get_bytes 的答案到达；无补丁时测试 FAIL — `a4bfb7b`
+- [x] **Step 2: 跑测试确认失败** — `a4bfb7b`
 
 Run: `gpu/remote/scripts/build.sh && $BERINGIA_WORK/gpu/remote/test/readback_offload`
 Expected: FAIL（轻量 op 被读回阻塞）
 
-- [ ] **Step 3: 写补丁并应用**（把两个 case 的处理器改为 `start_readback` 线程；答案顺序不做假设，客户端按 req 匹配）
-- [ ] **Step 4: 跑测试确认通过 + 现有 ring 测试**
+- [x] **Step 3: 写补丁并应用**（把两个 case 的处理器改为 `start_readback` 线程；答案顺序不做假设，客户端按 req 匹配） — `a4bfb7b`
+- [x] **Step 4: 跑测试确认通过 + 现有 ring 测试** — `a4bfb7b`
 
 Run: `gpu/remote/scripts/build.sh && $BERINGIA_WORK/gpu/remote/test/readback_offload && bash gpu/dxg/test/ring/run.sh`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `a4bfb7b`
 
 ```bash
 git add gpu/dxg/patches/xnulinux/0005-xnu-m2v-remote-offload-getbytes.patch gpu/remote/test/readback_offload.c
@@ -259,7 +259,7 @@ git commit -m "perf(m2v): offload texture readbacks from the ring server loop"
 
 **Files:**
 - Read: `kexts/BeringiaFramebuffer/BeringiaAccelerator.cpp`（display pipe 的 `submitTransaction`、present 路径、VBL/完成判定）、`gpu/remote/display.h`（PRESENT/PRESENTED 与 pending 语义）、`gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm`（`syncToIOSurface` 的 display surface 标记）
-- Create: `docs/research/2026-12-07-b7-guest-gate-design.md`
+- Create: `docs/research/2026-12-06-b7-guest-gate-design.md`
 
 **Interfaces:**
 - Consumes: T5/T6 已验证的 daemon pending 路径（held → answer/deadline）。
@@ -270,7 +270,7 @@ git commit -m "perf(m2v): offload texture readbacks from the ring server loop"
 - [ ] **Step 3: 提交**
 
 ```bash
-git add docs/research/2026-12-07-b7-guest-gate-design.md
+git add docs/research/2026-12-06-b7-guest-gate-design.md
 git commit -m "docs: guest transaction gate design for B7"
 ```
 

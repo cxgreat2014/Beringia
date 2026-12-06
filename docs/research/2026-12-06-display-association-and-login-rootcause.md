@@ -1,6 +1,6 @@
 # 显示关联（+0x14c / FindDisplayPipeForService）与登录慢：根因调查（Phase 1）
 
-> **2026-12-07 更正**：§1 的 H1/H2 已被双 subagent 审计推翻/降级——offline 行是虚拟显示 0 的构建行为（在 `CGXOnlineEnabledHardwareDisplayDevices()` 计数之前），早期 open 无法锁存 connect 的 online byte（每次 connect 都是 `IOFramebufferServerOpen` 新建的零记录），关机时 `FindDisplayPipeForService` 的 miss 发生在哈希表拆除之后；同一验证 boot 里 WindowServer 提交了 type-4 事务且 ring 呈现 38/38 shown。以 `2026-12-07-display-association-boot.md` 与 `2026-12-07-problem-audit.md` 的更正为准。§2 的登录结论另注：同一 run 的“停顿+CPU”判据未满足（113855 有停顿无样本、114103 有样本无停顿）。
+> **2026-12-07 更正**：§1 的 H1/H2 已被双 subagent 审计推翻/降级——offline 行是虚拟显示 0 的构建行为（在 `CGXOnlineEnabledHardwareDisplayDevices()` 计数之前），早期 open 无法锁存 connect 的 online byte（每次 connect 都是 `IOFramebufferServerOpen` 新建的零记录），关机时 `FindDisplayPipeForService` 的 miss 发生在哈希表拆除之后；同一验证 boot 里 WindowServer 提交了 type-4 事务且 ring 呈现 38/38 shown。以 `2026-12-06-display-association-boot.md` 与 `2026-12-06-problem-audit.md` 的更正为准。§2 的登录结论另注：同一 run 的“停顿+CPU”判据未满足（113855 有停顿无样本、114103 有样本无停顿）。
 
 2026-12-06。系统化调试的取证阶段：只列源码事实、日志证据、根因假设与下一步最小验证；未改任何代码、未启动 boot。
 

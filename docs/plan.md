@@ -87,7 +87,7 @@ evidence is in [current-issues.md](current-issues.md).
 The 2026-12-03 rewrite's "Now" listed the two-instance boot fix (recorded done in row 7), the display pipe's
 transactions (T13; presents now flow, row 1, and what is left at boot is the black screen) and a merge of three trees
 onto `4364d17` (replaced by the consolidation). Its long T13 reasoning is in the rescue branch above; the 2026-12-07
-audit withdrew parts of it ([research/2026-12-07-problem-audit.md](research/2026-12-07-problem-audit.md)).
+audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026-12-06-problem-audit.md)).
 
 **Next: two tracks in parallel** (they touch disjoint files; the run queue serializes their boots).
 - **A. Display and smoothness** (`kexts/BeringiaFramebuffer`, `gpu/`, `host/gpu.c`): the readback cost, then the

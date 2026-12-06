@@ -1,0 +1,96 @@
+# 计划台账
+
+2026-12-07 建立（整理计划 Task 8）。每份计划一行。
+
+**状态**只用四个词：
+
+- `active`：没有做完，仍是这个问题的现行计划；
+- `done`：各 Task 都有提交；
+- `superseded`：由另一份计划接手；
+- `abandoned`：明确放弃。
+
+**对勾的规则**：
+
+- 对每个 Task，先用 `git log --oneline -- <它创建或修改的文件>` 找到提交，再读提交说明和 diff stat。只有提交做了 Task 写的事，才勾上它的步骤，并在行尾附 commit。
+- 写代码、跑它的测试、提交，这几类步骤随提交一起勾。
+- 产物在仓库外的步骤（run、证据目录、仓库外的 `run-p1.sh`），只在已提交的文档里有记录时才勾。
+- 拿不准的不勾，原因写在下面“未勾的步骤”里。
+- commit 一律写 work-144hz 上的 sha，即 2026-12-07 rebase 之后的 sha。rebase 前后的对照见 `docs/research/2026-12-06-branch-reconciliation.md` §3。
+- 文件名日期：2026-12-07 把 6 份研究文件、4 份计划和 1 份 spec 从 `2026-12-07-*` 改名为 `2026-12-06-*`，依据是各自首次提交的本地日期，都是 2026-12-06 +0900。2026-12-07-system-image-root-fix.md（`b8d7442`）和 2026-12-07-t22-container-port.md（`e0178d6`）的首次提交都在 2026-12-07 +0900，名字不改。
+
+## 台账
+
+| 计划 | 状态 | 证据 | spec / 研究文档 |
+|---|---|---|---|
+| [2026-12-05-build-artifact-hygiene.md](2026-12-05-build-artifact-hygiene.md) | done | T1 `2df8e88`、T2 `27d268a`、T3 `cee937f`、T4 `a55a4ec`、T5 `98000a6`、T6 `7855a76`、T7 `3739ab0`、T8 `f5ea4f2`、T9 `e2781fa`（实施记录在 spec 的 §7）。整理计划 Task 9 会复核 bundle 的 manifest 缺口，见“待办” | spec `docs/research/2026-12-05-build-artifact-hygiene.md` |
+| [2026-12-05-route-c-v1.md](2026-12-05-route-c-v1.md) | active | A1 `62041c3`、A2 `900d83c`、A3 `19eaa9e`、A4 `b7fe849`、B1 `5c083be`、B2 `7b9a3cb`、B3 `60c2375`、C1 `a4bc3f6`、C0 `15d198f`、C2 `561a2f4`、C3 `3487bb6`（仅 Step 1、2、5）、C4 `7b1b590`。没做完的是 C3 的真实 gate：`docs/research/2026-12-05-route-c-update.md:3` 记“every real gate is PENDING” | `docs/research/2026-12-05-route-c-capture-plan.md`、`docs/research/2026-12-05-route-c-coverage-audit.md`；记录 `docs/research/2026-12-05-route-c-update.md`、`docs/research/2026-12-05-route-c-v1-acceptance.md` |
+| [2026-12-06-144hz-readback-zerocopy.md](2026-12-06-144hz-readback-zerocopy.md) | done | T1 `712fc86`、T2 `a76b038`、T3 `067ad79`、T4 `3e2f5f4`（不含 Step 5）、T5 `9e993bd`。T4 的 Step 5（E4 探针实验）由 [2026-12-06-vail-recheck.md](2026-12-06-vail-recheck.md) 接手；E1–E3 的测量 run 列在 [2026-12-06-readback-cost-runs.md](2026-12-06-readback-cost-runs.md) 的 Task 4–6 | spec `docs/research/2026-12-06-p1-present-root-cause.md`；产出 `docs/research/2026-12-06-b4-capability-probe.md`、`docs/research/2026-12-06-zero-copy-protocol.md` |
+| [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) | active | 没有任何 Task 的提交：`gpu/remote/` 下没有 present_dump，`tests/tools/` 下没有 test_probe_daemon。接手 boot-ui 三份计划和 display-association-verification 的未完成部分 | 无单独 spec（依据写在计划里）；研究文档尚未写 |
+| [2026-12-06-hosted-cpu-wedge-watch.md](2026-12-06-hosted-cpu-wedge-watch.md) | active | T1 `2a84896`、T2 `26f2a32`。T3、T4 没有提交：`tests/host/` 下没有 wedge-check.sh，`loader/hostcalls.c` 的最后一次提交是 12-02 的 `4364d17` | 无单独 spec；研究文档尚未写 |
+| [2026-12-06-p1-gpu-rate-attribution.md](2026-12-06-p1-gpu-rate-attribution.md) | done | T1 `8623474`、T2 `962718d`、T3 `cf97ef7`、T4 `98254ca`、T5 `30af103`（run 20261206-013301，checker 判 PENDING，acceptance 的 P1 行按计划未改） | spec `docs/research/2026-12-05-route-c-v1-acceptance.md`、`docs/research/2026-12-05-build-artifact-hygiene.md`；记录 `docs/research/2026-12-06-p1-gpu-attribution.md` |
+| [2026-12-06-p1-present-root-cause.md](2026-12-06-p1-present-root-cause.md) | done | T1 `97bf67f`、T2 `b0ad812`（Step 5 的记录见 `7618432`）、T3 `0dffaa9`、T4 `7618432`（run 20261206-025613）、T5 只做了 Step 1：跳过的理由记在 `7618432` 的 §7 | spec `docs/research/2026-12-05-route-c-v1-acceptance.md`、`docs/research/2026-12-06-p1-gpu-attribution.md`；记录 `docs/research/2026-12-06-p1-present-root-cause.md` |
+| [2026-12-06-project-consolidation.html](2026-12-06-project-consolidation.html) | active | T1 `3e707b7`、`65f8728`；T2 是 33 个 `rescue/*` ref；T3 `71856a5`、`95cff0f`、`2e66ceb`；T4 `a6765f8`、`75de028`；T5 `b840ad5`、`36fd347`；T6 `818d940`、`234807a`；T7 `3fd22fd`、`1636f64`。T8 就是本次提交；T9、T10 没有提交 | ADR `docs/adr/0012-trees-branches-and-run-locations.md`；`docs/research/2026-12-06-branch-reconciliation.md`、`docs/baseline.md` |
+| [2026-12-06-readback-cost-runs.md](2026-12-06-readback-cost-runs.md) | active | T1 `47ae306`（不含 Step 2）、T2 `fbe52df`（不含 Step 3、4）、T9 `a4bfb7b`。T3–T8、T10–T13 没有提交，也没有已提交的记录：T13 的记录文档没写，metal2vulkan 的补丁只到 0004 | spec `docs/research/2026-12-06-p1-present-root-cause.md`、`docs/research/2026-12-06-b4-capability-probe.md`、`docs/research/2026-12-06-zero-copy-protocol.md` |
+| [2026-12-06-vail-recheck.md](2026-12-06-vail-recheck.md) | active | T1 `8db6175`、T2 `e698d7f`（修正 `b8273ff`）。T3、T4 没做：`docs/current-issues.md:27` 记“No capture is recorded yet” | 待复核的说法在 `docs/research/2026-12-06-b4-capability-probe.md`；研究文档尚未写 |
+| [2026-12-06-boot-ui-iop.md](2026-12-06-boot-ui-iop.md) | superseded | 由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手。已做的部分：T1 `2f68d33`，T1 Step 4 的记录见 `d4f0704`；T2–T3 `d4f0704`，走的是 FAIL 分支，run 20261206-062759 | spec `docs/research/2026-12-06-boot-presentation-decision.md`、`docs/superpowers/specs/2026-12-06-boot-ui-pipe-continuity-design.md`；记录 `docs/research/2026-12-06-boot-ui-iop.md` |
+| [2026-12-06-boot-ui-pipe-continuity.md](2026-12-06-boot-ui-pipe-continuity.md) | superseded | 由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手。已做的部分：T1 `5ba5e4c`；T2 由 `6fc995d` 换了做法，见下；T3 `87a8a3a`；T4 `3ca2a4c`、`f849f04`；T5 `f849f04`，走的是 FAIL 分支。因果读法后来由 `e0d81bb` 更正 | spec `docs/superpowers/specs/2026-12-06-boot-ui-pipe-continuity-design.md`；记录 `docs/research/2026-12-06-boot-presentation-trace.md`、`docs/research/2026-12-06-boot-presentation-decision.md` |
+| [2026-12-06-boot-ui-window-state.md](2026-12-06-boot-ui-window-state.md) | superseded | 由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手，见该计划第 18 行。已做的部分：T1、T2 的脚本和工具 `53a67cd`。T3 的判定文档没写，T4 没做 | spec `docs/research/2026-12-06-problem-audit.md`、`docs/research/2026-12-06-display-association-boot.md` |
+| [2026-12-06-display-association-verification.md](2026-12-06-display-association-verification.md) | superseded | 由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手。已做的部分：T1 `3ac610b`；T2 `4d0d4c0`，run 20261206-113855 和 20261206-114103；T3 `4d0d4c0`、`7b005c9`。H1 的结论后来由 `e0d81bb` 撤回 | spec `docs/research/2026-12-06-display-association-and-login-rootcause.md`；记录 `docs/research/2026-12-06-display-association-boot.md`；更正 `docs/research/2026-12-06-problem-audit.md` |
+| [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) | active | 还没有 Task 的提交：`tools/disk/` 下没有 build-container.sh，`tests/tools/` 下没有 test_one_golden.py。它的 Task 4 要等整理计划 Task 9 把 P1 入口纳入 git。文件名日期正确：首次提交 `b8d7442` 是 2026-12-07 +0900 | 无单独 spec；依据是 rescue 版的 ADR 0011（待核对），work-144hz 上现有的是 `docs/adr/0011-apfs-container-image.md`；研究文档尚未写 |
+| [2026-12-07-t22-container-port.md](2026-12-07-t22-container-port.md) | superseded | 由 [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) 接手（`b8d7442`，它在本计划的计划头标了 superseded）。本计划没有执行过：没有任何 Task 的提交，`tools/disk/` 下没有 build-container.sh 和 container-mount.sh。来源是 `rescue/image-20261206/wip`（`e099dba`）。文件名日期正确：首次提交 `e0178d6` 是 2026-12-07 +0900 | 无单独 spec；依据是 rescue 版的 ADR 0011（待核对） |
+
+## 未勾的步骤
+
+没有列出的计划，各 Task 要么全部勾上，要么一步都没有提交。
+
+- **2026-12-05-route-c-v1**：C3 的 Step 3、4 没勾。真实 run（T-P2、T-P3、30 分钟 soak）没有做，P1/P2/P3/soak 的 gate 仍是 PENDING（`docs/research/2026-12-05-route-c-update.md:73`）。
+- **2026-12-06-144hz-readback-zerocopy**：T4 的 Step 5 没勾。`854bfb3` 写下的 `vail_supported=0` 没有原始输出（`docs/superpowers/plans/2026-12-06-vail-recheck.md:31-35`），这一步由 vail-recheck 接手。
+- **2026-12-06-p1-present-root-cause**：T5 的 Step 2–4 没勾。Step 1 的跳过条件成立（`docs/research/2026-12-06-p1-present-root-cause.md` §7），计划写明此时停止。
+- **2026-12-06-readback-cost-runs**：
+  - T1 的 Step 2 没勾。`tools/debug/flush_trace.py` 没改，它原有的 `cb=(\S+)` 已能解析 log show 的行，所以新测试不会先失败。
+  - T2 的 Step 3、4 没勾。这两步有一半是仓库外 `run-p1.sh` 的 `read_whole=`/`bundle_dir=`，没有任何已提交的文档记录过。
+  - T3–T8、T10–T13 是 run、补丁和设计文档，都没有提交或记录。
+- **2026-12-06-boot-ui-iop**：
+  - T1 的 Step 5（核对默认 patch 仍展开为 `1 0`）没有记录，没勾。
+  - T3 的 Step 1 是 PASS 分支，没有发生，没勾。
+- **2026-12-06-boot-ui-pipe-continuity**：
+  - T2 一步都没勾。计划要在 gpud 的 `display_publish()` 里加 trace，再写对应的解析器和测试。实际 `gpu/remote/gpud.c` 没有改；`6fc995d` 改成解析 gpud 已有的 FRAME 行，测试也不是计划里的那三个。研究文档写明“不新增 gpud 代码”（`docs/research/2026-12-06-boot-presentation-trace.md:8`）。
+  - T3 的 Step 3（`run-p1.sh` 传 trace 变量）随 T2 一起没做，没勾。
+  - T5 的 Step 1 是 PASS 分支，没有发生，没勾。
+- **2026-12-06-boot-ui-window-state**：
+  - T1 的 Step 3、4（仓库外的 patch 链）没勾。
+  - T2 的 Step 2、3（动作接线和计划里的那次短 boot）没勾。这几步都没有已提交的记录。run 20261206-144859 的 window-diag 日志是之后另一次 run 的，动作时刻也和本计划不同（`docs/superpowers/plans/2026-12-06-boot-black-screen.md:37`）。
+- **2026-12-06-display-association-verification**：
+  - T1 的 Step 5（核对默认路径逐字节未变）没有记录，没勾。
+  - T3 的 Step 2 是“H1 不成立”分支，当时没有走到，没勾。H1 后来被撤回，替代的测量写在 `docs/research/2026-12-06-display-association-boot.md` §3。
+- **2026-12-06-project-consolidation**：
+  - T3 的 Step 2、3 改的是 git 外的文件（未跟踪的 CLAUDE.md 和记忆）。这两步已勾，但依据是直接读文件，不是 git：
+    - CLAUDE.md 引用 ADR 0012；Step 2 的验证 grep 只剩描述归档的四行（14、15、37、88）。
+    - 记忆 wsl-run-tree.md 写的是 gpu-main + work-144hz；push-and-network-path.md 指向 `r0/scripts/network/`。
+  - T5 的 Step 5（基准）同样在 git 外：整理证据目录里有 check-evidence-baseline.txt。
+  - T9、T10 没有提交。证据目录里有 deleted-trees.txt，删除是否按 Task 10 的步骤完成未核实。
+
+## 待办（还没有计划的已知问题）
+
+问题本身和它的证据都在 `docs/current-issues.md`，这里只登记“还没有计划”这件事。
+
+### bundle 的 manifest 缺口
+
+由整理计划 Task 9 Step 3 登记：记录实测结果和 hygiene 计划状态的更正。
+
+### 其他
+
+下列各项在 current-issues 的“对应计划”一栏都是“None”或写明没有计划。mds 崩溃循环原来也在此列，现在由 2026-12-07-system-image-root-fix.md 处理，所以不再列出。
+
+- 登录慢：Dock 在第一条日志后 41–60 s 才出现。黑屏一行写明“the login stall has no plan”（`docs/current-issues.md:26`）。
+- 网络：macOS 运行时 WSL 自己的新连接停滞；有些站点从 WSL 访问超时。
+- 托管 CPU 在 halt 之后没有回来（没有复现）。
+- 崩溃与退出循环（distnoted）。
+- 环 run 结束时 WSL 挂起（出现过一次）。
+- linux-apfs-rw 读某些压缩文件时 oops。
+- 欢迎屏的文字；没有 Metal 时的 Language Chooser。
+- 分享菜单里 Notes、Freeform、Reminders 的图标。
+- TextEdit 冻结（出现过一次）。
+- 托管 CPU 对应的 Linux CPU 上 pending 的 softirq（P6）。
+- 还没试过的：从 macOS ssh 出去、屏幕共享、不经代理用 Safari 打开网页。
+- Safari 在 P1 run 里显示 ? 图标：根治见 2026-12-07-system-image-root-fix.md（不再给入口加 safari-app 补丁）

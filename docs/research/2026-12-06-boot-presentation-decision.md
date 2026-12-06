@@ -1,6 +1,6 @@
 # 启动 UI 连续性：A 路线第一阶段决策（2026-12-07）
 
-对应计划 `docs/superpowers/plans/2026-12-07-boot-ui-pipe-continuity.md` 的 Task 5（FAIL 分支）。用户选择方案 A（让启动阶段的合成目标就是 pipe 提交面、真机同款）。
+对应计划 `docs/superpowers/plans/2026-12-06-boot-ui-pipe-continuity.md` 的 Task 5（FAIL 分支）。用户选择方案 A（让启动阶段的合成目标就是 pipe 提交面、真机同款）。
 
 ## 本计划交付了什么
 
@@ -27,4 +27,4 @@
 
 ## 更正（2026-12-07 双审计）
 
-本文的“换面发生在 WindowServer/CoreDisplay 显示设置内部”只是时序观察，未证明因果；启动 UI 的面（sid 2）只出现一次，不能直接读作“被新面替换且未重合成”。DisplaySurfacePool 的保留/析构/轮换未测量；pipe 的 send-vs-copy 是驱动自身策略，fb 冻结是正常行为。后续以 `2026-12-07-display-association-boot.md` 与 `2026-12-07-problem-audit.md` 的更正为准。
+本文的“换面发生在 WindowServer/CoreDisplay 显示设置内部”只是时序观察，未证明因果；启动 UI 的面（sid 2）只出现一次，不能直接读作“被新面替换且未重合成”。DisplaySurfacePool 的保留/析构/轮换未测量；pipe 的 send-vs-copy 是驱动自身策略，fb 冻结是正常行为。后续以 `2026-12-06-display-association-boot.md` 与 `2026-12-06-problem-audit.md` 的更正为准。

@@ -1,5 +1,5 @@
 # 144 Hz 读回成本与零拷贝实验计划
-
+**状态：** done（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用可复核的测量把 guest 显示路径的每帧读回成本拆开（固定开销、哈希开销、每帧次数），并给出零拷贝/直写路线的可行性判定；每一步都以“跑一次、看数字、做决定”结束，不预先承诺 144。
@@ -64,7 +64,7 @@
 - Consumes: `budget_record(&budget, ns, &lock)` 与 `budget_report(&budget, "name", ...)`（`gpu/remote/gputrace.c` 内已有模式）。
 - Produces: gpud 日志新增一行 `BUDGET readback n=<n> mean=<ms> ...`；`parse_gpud(text)["readback_ms"]` 返回最后一次的 mean（float 或 None）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试** — `712fc86`
 
 ```python
 GPUD_READBACK = ("[1] BUDGET display_process n=7 mean=0.935 ms p50<=0.750 ms\n"
@@ -75,21 +75,21 @@ def test_gpud_parses_readback_budget(self):
     self.assertAlmostEqual(g["readback_ms"], 8.734)
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `712fc86`
 
 Run: `python3 -I tests/tools/test_rates.py`
 Expected: FAIL `KeyError: 'readback_ms'`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现** — `712fc86`
 
 在 `gputrace.c` 的 `gpud_texture_get_bytes` 里：进入前 `uint64_t t0 = now_ns();`，调用后 `budget_record(&readback_budget, now_ns() - t0, &readback_lock);`，并在现有的周期上报处加 `budget_report(&readback_budget, "readback", ...)`。在 `parse_gpud` 里用正则 `BUDGET readback n=\d+ mean=([\d.]+) ms` 取最后一次。
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过** — `712fc86`
 
 Run: `python3 -I tests/tools/test_rates.py`
 Expected: `OK`
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `712fc86`
 
 ```bash
 git add gpu/remote/gputrace.c tools/debug/rates.py tests/tools/test_rates.py
@@ -108,7 +108,7 @@ git commit -m "feat(gpud): budget the plain texture readback path"
 - Consumes: 两组证据目录（`--off DIR --on DIR`），各含 `probe1.log`/`probe2.log`、`xcm-perf.log`、`gpud.log`、`summary.txt`。
 - Produces: `compare(off_dir, on_dir) -> dict`，键为 `off_rate`、`on_rate`、`off_get_bytes_ms`、`on_get_bytes_ms`、`off_readback_ms`、`on_readback_ms`；CLI 打印一行对比。派生规则：probe 速率取 `phaseB` 的 SUMMARY；get_bytes 取 `xcm-perf.log` 中 WindowServer 的 `BUDGET`/`XCM PERF` 行均值（若为 XCM 行则按 n 加权）。
 
-- [ ] **Step 1: 写失败测试**（合成两份最小证据，off 的 get_bytes 10.0 ms、on 的 8.0 ms、速率 9.0 与 10.5）
+- [x] **Step 1: 写失败测试**（合成两份最小证据，off 的 get_bytes 10.0 ms、on 的 8.0 ms、速率 9.0 与 10.5） — `a76b038`
 
 ```python
 def test_compare_reports_both_sides(self):
@@ -122,19 +122,19 @@ def test_compare_reports_both_sides(self):
         self.assertAlmostEqual(r["on_get_bytes_ms"], 8.0)
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `a76b038`
 
 Run: `python3 -I tests/tools/test_readback_ab.py`
 Expected: FAIL `ModuleNotFoundError: No module named 'readback_ab'`
 
-- [ ] **Step 3: 实现**（复用 `tools/debug/rates.py` 的 `parse_probe`/`parse_gpud`；XCM 行解析用 `XCM PERF get_bytes n=(\d+) mean=([\d.]+)`）
+- [x] **Step 3: 实现**（复用 `tools/debug/rates.py` 的 `parse_probe`/`parse_gpud`；XCM 行解析用 `XCM PERF get_bytes n=(\d+) mean=([\d.]+)`） — `a76b038`
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过** — `a76b038`
 
 Run: `python3 -I tests/tools/test_readback_ab.py`
 Expected: `OK`
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `a76b038`
 
 ```bash
 git add tools/debug/readback_ab.py tests/tools/test_readback_ab.py
@@ -154,7 +154,7 @@ git commit -m "feat(tools): compare read-whole A/B evidence"
 - Consumes: 环境变量 `XNU_CPU_METAL_FLUSH_TRACE=1`（未设时零开销：一个 `getenv` 结果缓存）。
 - Produces: 每行 `XCM FLUSH cb=<hex> sid=0x<sid> bytes=<n>`；`flush_trace.summary(path) -> {"flushes": int, "bytes": int, "by_sid": {sid: count}, "per_cb": {cb: count}}`。
 
-- [ ] **Step 1: 写失败测试**（合成 3 行：同一 sid 两个 cb、另一个 sid 一个 cb）
+- [x] **Step 1: 写失败测试**（合成 3 行：同一 sid 两个 cb、另一个 sid 一个 cb） — `067ad79`
 
 ```python
 def test_summary_groups_by_sid_and_cb(self):
@@ -169,19 +169,19 @@ def test_summary_groups_by_sid_and_cb(self):
         self.assertEqual(s["per_cb"][0x2], 1)
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `067ad79`
 
 Run: `python3 -I tests/tools/test_flush_trace.py`
 Expected: FAIL `ModuleNotFoundError`
 
-- [ ] **Step 3: 实现**（流式读取，`XCM_FLUSH_RE`；在插件里仅在 trace 开启时 `fprintf(stderr, ...)`，带 `fflush` 每行）
+- [x] **Step 3: 实现**（流式读取，`XCM_FLUSH_RE`；在插件里仅在 trace 开启时 `fprintf(stderr, ...)`，带 `fflush` 每行） — `067ad79`
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过** — `067ad79`
 
 Run: `python3 -I tests/tools/test_flush_trace.py`
 Expected: `OK`
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `067ad79`
 
 ```bash
 git add gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm tools/debug/flush_trace.py tests/tools/test_flush_trace.py
@@ -201,7 +201,7 @@ git commit -m "feat(plugin): optional per-command-buffer IOSurface flush trace"
 - Consumes: 保存下来的 dmesg/console 文本（`--log FILE`）。
 - Produces: `extract(text) -> int | None`，识别 `vail_supported=([01])`；CLI 打印 `VAIL_SUPPORTED=0|1|unknown`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试** — `3e2f5f4`
 
 ```python
 def test_extract(self):
@@ -209,14 +209,14 @@ def test_extract(self):
     self.assertEqual(extract("whatever\n"), None)
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `3e2f5f4`
 
 Run: `python3 -I tests/tools/test_vail_probe.py`
 Expected: FAIL `ModuleNotFoundError`
 
-- [ ] **Step 3: 实现**（一行正则）
+- [x] **Step 3: 实现**（一行正则） — `3e2f5f4`
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过** — `3e2f5f4`
 
 Run: `python3 -I tests/tools/test_vail_probe.py`
 Expected: `OK`
@@ -227,7 +227,7 @@ Expected: `OK`
 2. 若可用：kprobe `dxgvmb_send_get_internal_adapter_info` 的返回路径，读 `result` 内存；把输出存进 `docs/research/2026-12-06-b4-capability-probe.md`。
 3. 若不可用：**停止**，在文档记录“需要一次 WSL 内核重建（改 `drivers/hv/dxgkrnl/dxgvmbus.c` 打印 `result.is_vail_supported`），但需修改 `.wslconfig` 的 `kernel=`，按约定等用户批准”，不要自行改 `.wslconfig`。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交** — `3e2f5f4`
 
 ```bash
 git add tools/debug/vail_probe.py tests/tools/test_vail_probe.py docs/research/2026-12-06-b4-capability-probe.md
@@ -247,21 +247,21 @@ git commit -m "docs: B4 VAIL capability probe protocol and extractor"
 - Consumes: 一个 run 的证据目录（`probes`、`gpud.log`、`viewer.log`、`fbshot`/`link-fps` 输出、`console.log`）。
 - Produces: `check(evidence_dir) -> (verdict, reasons)`；规则：`unknown==0`、`dropped==0`、`seq_gaps==0`、`pending_shown>0`（证明 ACK 路径被走到）、viewer fps ≥ 基线、无 `noise`/`stale` 标记。CLI 退出 0/2。
 
-- [ ] **Step 1: 写失败测试**（用合成证据：一条全 0 的 ring 行 + 一行 `pending_shown=5` → PASS；把 `unknown` 改成 1 → PENDING）
+- [x] **Step 1: 写失败测试**（用合成证据：一条全 0 的 ring 行 + 一行 `pending_shown=5` → PASS；把 `unknown` 改成 1 → PENDING） — `9e993bd`
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `9e993bd`
 
 Run: `python3 -I tests/tools/test_display_write_check.py`
 Expected: FAIL `ModuleNotFoundError`
 
-- [ ] **Step 3: 实现检查器**
+- [x] **Step 3: 实现检查器** — `9e993bd`
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过** — `9e993bd`
 
 Run: `python3 -I tests/tools/test_display_write_check.py`
 Expected: `OK`
 
-- [ ] **Step 5: 写协议文档**（必须包含）
+- [x] **Step 5: 写协议文档**（必须包含） — `9e993bd`
 
 1. 触发条件：E1–E3 显示固定开销或哈希开销 ≥2 ms，且每帧 flush 可合并。
 2. 数据流：guest 渲染 → kext PRESENT（带 `pagelist_pa/pages`，`display.h`）→ daemon 异步 `get_bytes` + 写 guest 页 → PRESENTED（ACK）→ guest 双 surface 交替，未 ACK 的 surface 不复用。
@@ -269,7 +269,7 @@ Expected: `OK`
 4. 明确不做：不把 `BERINGIA_DISPLAY_GUEST` 的旧“读 guest 页”路径重新打开（正确性已失败，`high-refresh.md:906-924`）。
 5. 判定：checker PASS 且 fps ≥ 当前基线 ×1.5，才进入产品路径；否则记录并回到 E1–E3。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交** — `9e993bd`
 
 ```bash
 git add docs/research/2026-12-06-zero-copy-protocol.md tests/gpu/display_write_check.py tests/tools/test_display_write_check.py

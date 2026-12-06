@@ -1,5 +1,5 @@
 # 启动 UI 的 pipe 呈现连续性实现计划
-
+**状态：** superseded，由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 一次开机中，启动进度 UI 在 viewer 上连续可见（无超过 5 秒的空白），直到桌面出现——呈现面与 WindowServer 的合成目标一致（真机语义）。
@@ -8,7 +8,7 @@
 
 **Tech Stack:** macOS 26 guest（25A353）、runq/experiment.sh、beringia_xnu kext + beringia-gpud（C）、Python 3 工具、Windows PowerShell 逐秒抓 viewer 窗口。
 
-**Spec:** `docs/superpowers/specs/2026-12-07-boot-ui-pipe-continuity-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-06-boot-ui-pipe-continuity-design.md`
 
 ## Global Constraints
 
@@ -41,7 +41,7 @@
 - Consumes: 一次 boot 的 capture 目录（`$BERINGIA_WIN_DIR/boot-visual/<ts>`），含 `cap-<epoch-ms>.bmp`（.NET 输出的 32bpp BMP，自底向上）与 `captures.log`（每行 `epoch-ms<TAB>fps<TAB>title`）。
 - Produces: `python3 -I tests/gpu/boot_ui_check.py DIR [--gap-max S] [--json OUT]`；退出码 0=通过、1=不通过、2=输入错误；stdout 打印分类转移时间线与 verdict。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试** — `5ba5e4c`
 
 `tests/tools/test_boot_ui_check.py`：内含 `write_bmp(path, w, h, rows)`（32bpp BMP、自底向上、行按 4 字节对齐），构造以下用例（tmpdir）：
 - `test_pass_boot_then_desktop`：3 帧 boot（灰底）+ 10 帧 desktop（顶部亮条）→ RC 0。
@@ -52,25 +52,25 @@
 - `test_no_boot_frame`：只有 desktop → RC 2。
 每帧 epoch ms 以 1 s 递增；文件名 `cap-<ms>.bmp`。用例用 `subprocess.run([sys.executable, "-I", CHECKER, tmpdir])`。
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `5ba5e4c`
 
 Run: `python3 -I tests/tools/test_boot_ui_check.py`
 Expected: FAIL（checker 模块不存在 / 全部用例失败）。
 
-- [ ] **Step 3: 实现 checker**
+- [x] **Step 3: 实现 checker** — `5ba5e4c`
 
 `tests/gpu/boot_ui_check.py`：
 - `read_bmp(path)`：BMP 40 字节 V3 头（字段偏移同现有分析脚本：width=+18，height=+22，bpp=+28，compression=+30），32/24bpp、自底向上。
 - 每帧：mean luma；`bootgray` = 通道差 ≤8 且 luma 185..235 的占比；`content` = max(r,g,b) > 180 的像素占比；`blank` = mean < 8 或（mean < 80 且 content < 0.02）；底部条填充 `fill`（行区间 [0.82h,0.97h]，暗于轨道背景 ≥25 的最长 run，≥4 px 记为有 bar）；`boot` = bootgray ≥ 0.40 或（mean < 80 且 fill > 0）；`desktop` = 非 boot、非 blank、`content` ≥ 0.03；其余 `other`。（2026-12-07 在真实 capture 上标定：桌面帧 content 0.245–0.274、暗根窗口 0.001、纯黑 0.000；P1 run 的桌面是暗色模式，浅色菜单栏不存在，所以“桌面”用 content 而不是顶栏亮度。）
 - 规则：`t_boot` = 第一帧 boot；`t_desk` = 其后第一帧 desktop；无 `t_boot` → RC 2；无 `t_desk` → RC 1（"no desktop frame in the capture"）；在 `[t_boot, t_desk)` 内找连续 blank 段，段时长 > `gap-max`（默认 5.0 s）→ RC 1 并打印该段起止与相对秒数；否则 RC 0。始终打印分类转移行（`T+%.1fs class ...`）与关键时间点。
 
-- [ ] **Step 4: 跑测试并通过，然后在真实 capture 上标定**
+- [x] **Step 4: 跑测试并通过，然后在真实 capture 上标定** — `5ba5e4c`
 
 Run: `python3 -I tests/tools/test_boot_ui_check.py` → PASS。
 Run: `python3 -I tests/gpu/boot_ui_check.py /mnt/c/Users/solar/xnu-work/boot-visual/20261206-052328`
 Expected: RC 1，报告一段约 80 s 的 blank（boot 画面 T+0、黑屏 T+14→桌面 T+94，2026-12-07 实测）。若真实帧的分类不符，在 checker 内调整阈值并复跑；**不允许**把 gap-max 调大来通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `5ba5e4c`
 
 ```bash
 git add tests/gpu/boot_ui_check.py tests/tools/test_boot_ui_check.py
@@ -133,17 +133,17 @@ git commit -m "feat(gpud): trace each presented surface for the boot handoff"
 - Create: `tools/debug/boot-visual.ps1`
 - Create: `scripts/run/boot-visual.sh`
 - Modify（仓库外）: `/home/solar/beringia-work/p1/run-p1.sh`
-- Create: `docs/research/2026-12-07-boot-presentation-trace.md`
+- Create: `docs/research/2026-12-06-boot-presentation-trace.md`
 
 **Interfaces:**
 - Consumes: Task 1 checker、Task 2 trace/parser、一个 run 脚本（如 `/home/solar/beringia-work/p1/tcc-observe-run.sh`，gate off）。
 - Produces: 一个 capture 目录（`cap-*.bmp` + `fb/*.png`）；evidence 目录里的 `gpud-present.trace`；证据文档回答四个问题（见 Step 6）。
 
-- [ ] **Step 1: 写 `tools/debug/boot-visual.ps1`**
+- [x] **Step 1: 写 `tools/debug/boot-visual.ps1`** — `87a8a3a`
 
 参数 `-OutDir -Seconds -IntervalMs -TitlePrefix`；EnumWindows 找标题以 `Beringia ` 开头的窗口；`ShowWindow(SW_RESTORE)` + `SetWindowPos(HWND_TOPMOST)`；每 interval 抓 client area（`GetClientRect`+`ClientToScreen`+`CopyFromScreen`），缩放到宽 640 存 BMP `cap-<epoch-ms>.bmp`，并写 `captures.log`（`ms<TAB>fps<TAB>title`，fps 取自标题 ` - (\d+) fps`）。
 
-- [ ] **Step 2: 写 `scripts/run/boot-visual.sh`**
+- [x] **Step 2: 写 `scripts/run/boot-visual.sh`** — `87a8a3a`
 
 用法 `scripts/run/boot-visual.sh RUNNER [SECONDS]`（默认 330）：`out=$BERINGIA_WIN_DIR/boot-visual/$(date +%Y%m%d-%H%M%S)`；后台启动
 `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>/tools/debug/boot-visual.ps1 -OutDir "C:\...\<ts>" -Seconds <S>`
@@ -153,30 +153,30 @@ git commit -m "feat(gpud): trace each presented surface for the boot handoff"
 
 在 gpud 启动的 env 列表里加 `BERINGIA_GPUD_PRESENT_TRACE="$ev/gpud-present.trace"`（`env XM2V_STATS=1 ... "$gpud"` 那一行；trace 直接落在 evidence 目录）。
 
-- [ ] **Step 4: 跑测量 boot**
+- [x] **Step 4: 跑测量 boot** — `87a8a3a`
 
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/tcc-observe-run.sh 330`
 Expected: run rc=0；capture 目录有约 320 个 `cap-*.bmp` 与约 250 个 `fb/*.png`；evidence 目录有 `gpud-present.trace`。
 
-- [ ] **Step 5: 分析**
+- [x] **Step 5: 分析** — `87a8a3a`
 
 Run: `python3 -I tools/debug/present_trace.py <ev>/gpud-present.trace` → sid 时间线。
 Run: `python3 -I tests/gpu/boot_ui_check.py <out>` → gap 与分类时间线。
 在 run 的 `trace.txt` 里找同刻的 `BeringiaDisplayPipe`/`AGXDISC` 行，在 decoded 日志里找 `MirrorDisplays`/`colorsync`/`AmbientDisplayAgent`（guest 14–17 s）对齐。
 
-- [ ] **Step 6: 写证据文档**
+- [x] **Step 6: 写证据文档** — `87a8a3a`
 
-`docs/research/2026-12-07-boot-presentation-trace.md` 回答：
+`docs/research/2026-12-06-boot-presentation-trace.md` 回答：
 1. ring 打开后第一帧 PRESENT 的 sid 与时刻；
 2. sid 在何时从哪块换到哪块（`present_trace.py` 的换面事件）；
 3. 该时刻与 capture 黑屏起点的关系（相对秒数）；
 4. 同一时刻 guest 侧的显示事件（引 trace.txt/decoded 日志的行），以及新表面是否空白（viewer 帧证据）。
 文档中引用的每一条都带 run id/文件名/行号。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交** — `87a8a3a`
 
 ```bash
-git add tools/debug/boot-visual.ps1 scripts/run/boot-visual.sh docs/research/2026-12-07-boot-presentation-trace.md
+git add tools/debug/boot-visual.ps1 scripts/run/boot-visual.sh docs/research/2026-12-06-boot-presentation-trace.md
 git commit -m "feat(boot): capture and trace the boot UI handoff to the display ring"
 ```
 
@@ -191,40 +191,40 @@ git commit -m "feat(boot): capture and trace the boot UI handoff to the display 
 - Produces: `display-stable.py MOUNTPOINT`——(a) 写与 `tools/disk/core-display-prefs.py` 相同的显示偏好（实现时先读它，沿用其键值）；(b) 合并 launchd 禁用表：`<mnt>/private/var/db/com.apple.xpc.launchd/disabled.501.plist`（binary plist dict）里 `com.apple.preference.displays.MirrorDisplays` = true，读旧表合并、幂等；打印每条变更。
 - Consumes: Task 3 harness。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试** — `3ca2a4c`
 
 `tests/tools/test_display_stable.py`：tmpdir 造 `<mnt>/private/var/db/com.apple.xpc.launchd/disabled.501.plist`（含一条无关项）与显示偏好文件；运行工具后断言：无关项保留、MirrorDisplays=true、偏好键写入；再跑一次不变（幂等）；运行方式 `subprocess.run([sys.executable, "-I", TOOL, mnt])`。
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败** — `3ca2a4c`
 
 Run: `python3 -I tests/tools/test_display_stable.py`
 Expected: FAIL（模块不存在）。
 
-- [ ] **Step 3: 实现工具**
+- [x] **Step 3: 实现工具** — `3ca2a4c`
 
 `tools/disk/display-stable.py`（plistlib；`sys.exit` 的用法与 `tools/disk/*.py` 一致）。
 
-- [ ] **Step 4: 测试通过**
+- [x] **Step 4: 测试通过** — `3ca2a4c`
 
 Run: `python3 -I tests/tools/test_display_stable.py` → PASS。
 
-- [ ] **Step 5: 给 run-p1.sh 加开关（仓库外）**
+- [x] **Step 5: 给 run-p1.sh 加开关（仓库外）** — `f849f04`
 
 `P1_DISPLAY=${P1_DISPLAY:-default}`；在 patch 链里，stable 时在 `remote-login.py` 之前加 `python3 -I tools/disk/display-stable.py "$m"`；summary 写 `display=$P1_DISPLAY`。
 创建 `/home/solar/beringia-work/p1/run-p1-display-stable.sh`：`export P1_DISPLAY=stable` 后 exec run-p1.sh。
 
-- [ ] **Step 6: 跑 A/B 的 stable 侧**
+- [x] **Step 6: 跑 A/B 的 stable 侧** — `f849f04`
 
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-p1-display-stable.sh 330`
 Expected: run rc=0；capture + fb 序列 + trace 齐全。
 Run: `python3 -I tests/gpu/boot_ui_check.py <out>` → 记录 PASS/FAIL。
 核对桌面模式：run 的 `guest-diag.log`（`system_profiler SPDisplaysDataType`）显示 1280x800，且桌面帧几何 1280x800。
 
-- [ ] **Step 7: 记录 A/B 并提交**
+- [x] **Step 7: 记录 A/B 并提交** — `f849f04`
 
-把两次时间线（baseline=Task 3、stable=本任务）与 checker verdict 追加进 `docs/research/2026-12-07-boot-presentation-trace.md`（或独立小节）。提交：
+把两次时间线（baseline=Task 3、stable=本任务）与 checker verdict 追加进 `docs/research/2026-12-06-boot-presentation-trace.md`（或独立小节）。提交：
 ```bash
-git add tools/disk/display-stable.py tests/tools/test_display_stable.py docs/research/2026-12-07-boot-presentation-trace.md
+git add tools/disk/display-stable.py tests/tools/test_display_stable.py docs/research/2026-12-06-boot-presentation-trace.md
 git commit -m "feat(disk): a stable display configuration for the boot A/B"
 ```
 
@@ -232,7 +232,7 @@ git commit -m "feat(disk): a stable display configuration for the boot A/B"
 
 **Files:**
 - Modify: `docs/current-issues.md`（boot 行）
-- Create: `docs/research/2026-12-07-boot-presentation-decision.md`
+- Create: `docs/research/2026-12-06-boot-presentation-decision.md`
 - Modify（仓库外）: `/home/solar/beringia-work/p1/run-p1.sh`（仅 PASS 分支：默认 patch 链加 display-stable）
 
 **Interfaces:**
@@ -244,15 +244,15 @@ git commit -m "feat(disk): a stable display configuration for the boot A/B"
 在 run-p1.sh 默认 patch 链里加 `display-stable.py`；连续跑两次 `scripts/run/boot-visual.sh`（不带 P1_DISPLAY 覆盖）；两次 `boot_ui_check` 都须 PASS；每次核对桌面模式。
 Expected: 2/2 PASS。
 
-- [ ] **Step 2（FAIL 分支）: 记录证据**
+- [x] **Step 2（FAIL 分支）: 记录证据** — `f849f04`
 
-写 `docs/research/2026-12-07-boot-presentation-decision.md`：trace 的换面事实（时刻/旧新 sid）、同刻 guest 事件、checker 的 gap、为何抑制重配置未恢复启动 UI；next 指向 WindowServer 对重配置的重绘/表面延续（后续 plan）。
+写 `docs/research/2026-12-06-boot-presentation-decision.md`：trace 的换面事实（时刻/旧新 sid）、同刻 guest 事件、checker 的 gap、为何抑制重配置未恢复启动 UI；next 指向 WindowServer 对重配置的重绘/表面延续（后续 plan）。
 
-- [ ] **Step 3: 更新 current-issues 并提交**
+- [x] **Step 3: 更新 current-issues 并提交** — `f849f04`
 
 boot 行补：修复状态（PASS：display-stable 默认 + 两次验收；FAIL：证据与下一目标）。提交：
 ```bash
-git add docs/current-issues.md docs/research/2026-12-07-boot-presentation-decision.md
+git add docs/current-issues.md docs/research/2026-12-06-boot-presentation-decision.md
 git commit -m "docs: the boot UI continuity decision"
 ```
 

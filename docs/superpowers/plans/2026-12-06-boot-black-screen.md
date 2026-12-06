@@ -1,5 +1,5 @@
 # 启动黑屏（guest 16–50 s）取证：整帧 present dump 与登录前窗口快照 Implementation Plan
-
+**状态：** active（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 回答两个问题，每个都要有整帧图和窗口列表作证据：
@@ -15,7 +15,7 @@
 
 **Tech Stack:** C（gpud、gnu11）、clang-21 macOS SDK（`tools/macos/build.sh`）、Python 3 和 unittest、runq、`scripts/run/boot-visual.sh`、`tests/gpu/boot_ui_check.py`。
 
-**Spec:** 没有单独的 spec。依据是下面的“依据”一节，即 2026-12-06 对代码和 run `20261206-144859` 原始文件的核实结果。本计划接替 `2026-12-07-boot-ui-window-state.md` 中尚未完成的部分；它的研究文档至今没写。
+**Spec:** 没有单独的 spec。依据是下面的“依据”一节，即 2026-12-06 对代码和 run `20261206-144859` 原始文件的核实结果。本计划接替 `2026-12-06-boot-ui-window-state.md` 中尚未完成的部分；它的研究文档至今没写。
 
 ## 依据（已核实）
 

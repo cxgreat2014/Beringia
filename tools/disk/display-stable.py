@@ -12,7 +12,7 @@ disabled.501.plist) with the display jobs the boot UI continuity work disables:
   - com.apple.displaypolicyd                       the display policy daemon (runs guest 5.8-16.0 s)
 
 The question the A/B answers: does the WindowServer's switch to a new display surface at guest ~16.5 s
-still happen with these jobs out of the way (docs/research/2026-12-07-boot-presentation-trace.md)?
+still happen with these jobs out of the way (docs/research/2026-12-06-boot-presentation-trace.md)?
 "default" is a no-op, so run-p1.sh can call the tool unconditionally. Other override entries are kept;
 a second run changes nothing.
 """

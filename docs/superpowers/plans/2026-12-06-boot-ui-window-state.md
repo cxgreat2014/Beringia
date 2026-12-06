@@ -1,5 +1,5 @@
 # 启动 UI 消失原因的判定：guest 侧窗口/显示状态测量 Implementation Plan
-
+**状态：** superseded，由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用 guest 自己的状态（活动显示集、CGWindow 窗口列表、InstallerProgress 进程状态、CoreDisplay 日志、pipe 的 sid 轨迹）在换面时刻前后判定：启动 UI 的消失是**会话切换（正常）**、**WindowServer/池层面问题**，还是**显示集错误**——不再用推断替代证据。
@@ -8,7 +8,7 @@
 
 **Tech Stack:** clang-21 macOS SDK 工具链（`tools/macos/build.sh`）、`tools/disk/copy-into.py`、`tools/disk/probe-daemon.py --aqua`、短 boot（`P1_BOOT_SECONDS=40`）、SSH 诊断动作、viewer dump + `--boot-window 30`。
 
-**Spec:** `docs/research/2026-12-07-problem-audit.md`（§1、§13）与 `docs/research/2026-12-07-display-association-boot.md`（§3）——H1 已撤回，本计划取代“connect 提前/去掉早期 open”的 A/B。
+**Spec:** `docs/research/2026-12-06-problem-audit.md`（§1、§13）与 `docs/research/2026-12-06-display-association-boot.md`（§3）——H1 已撤回，本计划取代“connect 提前/去掉早期 open”的 A/B。
 
 ## Global Constraints
 
@@ -39,7 +39,7 @@
 - Consumes: `tools/macos/build.sh windowlist` → `$BERINGIA_BUILD/tools/macos/windowlist`（ad-hoc 签名）；`tools/disk/copy-into.py SRC DEST MOUNT`；`tools/disk/probe-daemon.py --aqua LABEL PROGRAM [args] MOUNT`。
 - Produces: `/usr/local/bin/beringia-windowlist`（run 镜像内）；launch agent `org.beringia.windowlist`（gui/501），日志 `/var/tmp/org.beringia.windowlist.log`；run-p1.sh 在 `boot_seconds>0` 时额外安装该 agent。
 
-- [ ] **Step 1: 写 `tools/macos/windowlist.c`**
+- [x] **Step 1: 写 `tools/macos/windowlist.c`** — `53a67cd`
 
 程序行为（CoreGraphics/CoreFoundation，ARC 不需要）：
 1. `CGGetActiveDisplayList(kCGDisplayListOptionAll, ...)`：逐个打印 display id、`CGDisplayIsOnline`、`CGDisplayIsAsleep`、`CGDisplayIsActive`、`CGDisplayIsBuiltIn`、bounds（`CGDisplayBounds`）。
@@ -47,7 +47,7 @@
 3. `CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID)`：逐窗口打印 window number、owner pid、owner name、layer、bounds、alpha、isOnscreen；`--verbose` 时对整个字典 `CFShow`（这样任何 display-id 类字段也被保留，不承诺特定键存在）。
 4. 每个段首打印 `date` 与 `getpid()`，方便与 sid/日志对齐。
 
-- [ ] **Step 2: 构建与静态检查**
+- [x] **Step 2: 构建与静态检查** — `53a67cd`
 
 Run: `tools/macos/build.sh windowlist`
 Expected: `$BERINGIA_BUILD/tools/macos/windowlist` 生成，编译无 `-Werror` 报错。
@@ -68,7 +68,7 @@ python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-w
 Run: `cd /home/solar/beringia-work/p1 && sed "s/^export BERINGIA_GATE=p1-gpu$/export BERINGIA_GATE=/" run-p1.sh > tcc-observe-run.sh.new && chmod 755 tcc-observe-run.sh.new && sudo -n install -m 0755 tcc-observe-run.sh.new tcc-observe-run.sh && rm tcc-observe-run.sh.new && bash -n run-p1.sh && bash -n tcc-observe-run.sh && grep -n "windowlist" run-p1.sh tcc-observe-run.sh`
 Expected: 两文件 patch 链都有 copy-into 与 probe-daemon 两行。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交** — `53a67cd`
 
 ```bash
 git add tools/macos/windowlist.c
@@ -86,7 +86,7 @@ git commit -m "feat(macos): a window/display state probe for the boot UI questio
 - Consumes: gui/501 agent `org.beringia.windowlist`；`launchctl kickstart -k gui/501/org.beringia.windowlist`。
 - Produces: `$ev/window-diag-<epoch>.log`（显示列表 + 窗口列表）、`$ev/ps-installer.log`、CoreDisplay 全量段；与 gpud FRAME sid 轨迹同轮。
 
-- [ ] **Step 1: 写 `tools/debug/boot-window-diag.sh`**
+- [x] **Step 1: 写 `tools/debug/boot-window-diag.sh`** — `53a67cd`
 
 复用 `boot-display-diag.sh` 的租约轮询、askpass、boottime/stale 检查与 `timeout`：
 - 取 `date +%s.%N` 作为快照名；
@@ -106,7 +106,7 @@ Run: `bash -n tools/debug/boot-window-diag.sh` 与 usage（无参 rc 2）。
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-boot-30.sh 90`（后台）
 Expected: evidence 里有 `window-diag-*.log`（两段显示/窗口状态）、`ps-installer-*.log`、`coredisplay-*.log`、gpud.log 与 viewer dump。
 
-- [ ] **Step 4: 提交诊断脚本**
+- [x] **Step 4: 提交诊断脚本** — `53a67cd`
 
 ```bash
 git add tools/debug/boot-window-diag.sh
@@ -116,7 +116,7 @@ git commit -m "feat(debug): the window/display snapshot action for the boot UI q
 ### Task 3: 判定与记录
 
 **Files:**
-- Create: `docs/research/2026-12-07-boot-ui-window-state.md`
+- Create: `docs/research/2026-12-06-boot-ui-window-state.md`
 
 - [ ] **Step 1: 显示集判定**
 
@@ -133,9 +133,9 @@ Expected: 三选一结论并附原始行：
 
 - [ ] **Step 3: 写判定文档并提交**
 
-`docs/research/2026-12-07-boot-ui-window-state.md`：快照原始行、sid 轨迹对照、结论与边界（SSH 起点、tail 覆盖、CGWindowList 的 session 归属）。
+`docs/research/2026-12-06-boot-ui-window-state.md`：快照原始行、sid 轨迹对照、结论与边界（SSH 起点、tail 覆盖、CGWindowList 的 session 归属）。
 ```bash
-git add docs/research/2026-12-07-boot-ui-window-state.md
+git add docs/research/2026-12-06-boot-ui-window-state.md
 git commit -m "docs: the boot UI window/display state verdict"
 ```
 
@@ -157,4 +157,4 @@ Expected: 得到 sid 2 的生命周期结论；若不可行，退回 kext 的 pe
 
 - [ ] **Step 3: 提交与记录**
 
-按结果提交探针与 `docs/research/2026-12-07-boot-ui-surface-lifecycle.md`；不可行时只提交文档（含不可行的日志证据）。
+按结果提交探针与 `docs/research/2026-12-06-boot-ui-surface-lifecycle.md`；不可行时只提交文档（含不可行的日志证据）。

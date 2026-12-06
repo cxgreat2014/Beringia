@@ -1,5 +1,5 @@
 # P1 guest present-path root-cause investigation Implementation Plan
-
+**状态：** done（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用 guest Metal bundle 自带的 `XCM PERF` 直方图、kext/gpud 时序和 WindowServer 采样，把 guest 呈现只有 ~6–8/s 的根因定位到具体阶段（2v 完成等待、display 读回/上传、WindowServer CPU 或帧调度），并修好 phase B 的 tccd 重启；产出一份带数字的根因结论与下一修复范围，acceptance 只在 checker 真实 PASS 时改变。
@@ -41,7 +41,7 @@
   - `parse_frames(text: str) -> dict`：`{"frames": list[dict], "guest_interval_ms": {"p50": float|None, "p95": float|None, "max": float|None}, "host_latency_ms": {...}}`；FRAME 行含 `ring, seq, guest_ns, recv_ns, done_ns`，guest 间隔取相邻 `guest_ns` 差，host 延迟取 `done_ns - recv_ns`。
   - `summary(path: pathlib.Path) -> dict`；CLI `python3 -I tools/debug/present_trace.py FILE [--json]`，逐行流式读取任意大文件，退出 0。
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — `97bf67f`
 
 ```python
 # tests/tools/test_present_trace.py
@@ -81,26 +81,26 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `97bf67f`
 
 Run: `python3 -I tests/tools/test_present_trace.py`
 Expected: FAIL with `ModuleNotFoundError: No module named 'tools.debug.present_trace'`
 
-- [ ] **Step 3: Implement `tools/debug/present_trace.py`**
+- [x] **Step 3: Implement `tools/debug/present_trace.py`** — `97bf67f`
 
 Stream lines with `for line in f`; regexes exactly as the fixtures: kext `BeringiaDisplayPipe: (\d+) ms: (\d+) presents \(([\d.]+)/s\), (\d+) copied, (\d+) sent, (\d+) surface changes; (\d+) in all; display ring open: (\d+) sent, (\d+) not sent \(full\), (\d+) answers: (\d+) shown, (\d+) unknown surfaces, (\d+) dropped`; FRAME `\[(\d+)\] FRAME ring=(\d+) seq=(\d+) sid=\d+ seed=\S+ guest_ns=(\d+) recv_ns=(\d+) done_ns=(\d+)`. `median_rate` uses `statistics.median`; empty -> None. CLI prints `kext presents: median X.X/s max Y.Y/s (N windows); frames: guest interval p50 … ms, host latency p50 … ms`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes** — `97bf67f`
 
 Run: `python3 -I tests/tools/test_present_trace.py`
 Expected: `Ran 3 tests ... OK`
 
-- [ ] **Step 5: Run it on the last run's console (streaming, no copy)**
+- [x] **Step 5: Run it on the last run's console (streaming, no copy)** — `97bf67f`
 
 Run: `python3 -I tools/debug/present_trace.py /mnt/c/Users/solar/xnu-work/runs/20261206-013301/console.log`
 Expected: median/max present rates near the kext's own values (roughly 2–11/s), `host latency p50` around 1 ms; no traceback.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit** — `97bf67f`
 
 ```bash
 git add tools/debug/present_trace.py tests/tools/test_present_trace.py
@@ -122,7 +122,7 @@ git commit -m "tools: trace the guest pipe's present rate and ring latency"
   - `set_env(plist_path: pathlib.Path, values: dict[str, str]) -> bool`：并入顶层 `EnvironmentVariables`，值相同则返回 False（幂等）；按原格式写回（文件头是 `bplist00` 时用 `plistlib.FMT_BINARY`，否则 `FMT_XML`）。
   - CLI：`windowserver-env.py KEY=VALUE... MOUNTPOINT`，打印修改的 plist 与键值。
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — `b0ad812`
 
 ```python
 # tests/tools/test_windowserver_env.py
@@ -164,21 +164,21 @@ class WindowServerEnvTest(unittest.TestCase):
             we.find_windowserver_plist(empty)
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `b0ad812`
 
 Run: `python3 -I tests/tools/test_windowserver_env.py`
 Expected: FAIL because `tools/disk/windowserver-env.py` does not exist.
 
-- [ ] **Step 3: Implement `tools/disk/windowserver-env.py`**
+- [x] **Step 3: Implement `tools/disk/windowserver-env.py`** — `b0ad812`
 
 As the interfaces block; `set_env` compares the merged dict before writing; write through a temporary file in the same directory and `os.replace` so a failed write never leaves a truncated plist. Print `windowserver-env: <path>: KEY=VALUE` for each changed key.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes** — `b0ad812`
 
 Run: `python3 -I tests/tools/test_windowserver_env.py`
 Expected: `Ran 3 tests ... OK`
 
-- [ ] **Step 5: Wire the image patch and the harvest into `run-p1.sh`**
+- [x] **Step 5: Wire the image patch and the harvest into `run-p1.sh`** — `7618432`
 
 In the `patch()` function (after `sandbox-allow-jit.py`):
 ```bash
@@ -190,7 +190,7 @@ ssh_run 'log show --last 20m --predicate "eventMessage CONTAINS \"XCM PERF\"" 2>
 ```
 Expected after a run: `xcm-perf.log` contains `XCM PERF wait_async ...` lines; if it is empty, the run's report records that the perf path was not exercised.
 
-- [ ] **Step 6: Commit the repo files**
+- [x] **Step 6: Commit the repo files** — `b0ad812`
 
 ```bash
 git add tools/disk/windowserver-env.py tests/tools/test_windowserver_env.py
@@ -210,7 +210,7 @@ git commit -m "tools: enable the Metal bundle's perf histograms for WindowServer
 - Produces: `_tccd_restart_reason(evidence)` 优先读 `summary.txt` 的 `tccd_restarted=`：`=1` 通过；`=0` -> `phase B: tccd restart failed (marker)`；无 marker 时沿用 `tccd-restart.log` 启发式（missing / Could not find service / Could not kickstart / No such process）。
 - `run-p1.sh` phase B：`pgrep -x tccd` 取 before；`sudo pkill -x tccd`；2 s 后取 after；两者不同且非空才写 `tccd_restarted=1`，否则 `=0`；before/after 写入 `$ev/tccd-restart.log`。
 
-- [ ] **Step 1: Write the failing tests (marker rule)**
+- [x] **Step 1: Write the failing tests (marker rule)** — `0dffaa9`
 
 ```python
 def test_marker_one_overrides_a_failed_log(self):
@@ -230,25 +230,25 @@ def test_marker_zero_is_pending(self):
         self.assertTrue(any("tccd restart failed (marker)" in r for r in reasons))
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `0dffaa9`
 
 Run: `python3 -I tests/tools/test_p1_check.py`
 Expected: the two new tests FAIL (marker ignored; the `1` case falls back to the failed log -> PENDING, the `0` case passes).
 
-- [ ] **Step 3: Implement the marker rule**
+- [x] **Step 3: Implement the marker rule** — `0dffaa9`
 
 Parse `tccd_restarted=(\d)` from `summary.txt` in `_tccd_restart_reason`; if present, `1` -> None, `0` -> the marker reason; only when absent use the existing `tccd-restart.log` logic. Keep the reason strings from the interface block.
 
-- [ ] **Step 4: Update `run-p1.sh` and the acceptance procedure**
+- [x] **Step 4: Update `run-p1.sh` and the acceptance procedure** — `0dffaa9`、`7618432`
 
 Replace the phase-B kickstart block with the process restart and marker; record `before=<pid> after=<pid>` in `$ev/tccd-restart.log`. In the acceptance P1 procedure, state that the restart is by process (`pkill -x tccd`, launchd relaunches it) and that the checker requires `tccd_restarted=1`. Gate rows stay PENDING.
 
-- [ ] **Step 5: Run the tests and the docs checker**
+- [x] **Step 5: Run the tests and the docs checker** — `0dffaa9`
 
 Run: `python3 -I tests/tools/test_p1_check.py && python3 -I tests/gpu/route-c-docs-check.py`
 Expected: `Ran 10 tests ... OK`（原 8 + 2）；docs checker PASS。
 
-- [ ] **Step 6: Commit the repo files**
+- [x] **Step 6: Commit the repo files** — `0dffaa9`
 
 ```bash
 git add tests/gpu/p1_check.py tests/tools/test_p1_check.py docs/research/2026-12-05-route-c-v1-acceptance.md
@@ -262,22 +262,22 @@ git commit -m "tests: take the tccd restart from the run marker"
 **Files:**
 - Create: `docs/research/2026-12-06-p1-present-root-cause.md`
 
-- [ ] **Step 1: Preconditions and build**
+- [x] **Step 1: Preconditions and build** — `7618432`
 
 Run: quiet host check (`load1 < 1.0`, no modules/stray), `. scripts/lib/env.sh`, `scripts/build/artifacts.sh --gate p1-gpu`, `python3 -I tools/build/check_artifacts.py --gate p1-gpu` -> `OK 4 artifacts`. The artifact build must include the Task 2 `run-p1.sh` patch (no bundle rebuild needed; the perf is opt-in by env).
 
-- [ ] **Step 2: Add `top`/`sample` to the phase-B harvest (if not already added by Task 2)**
+- [x] **Step 2: Add `top`/`sample` to the phase-B harvest (if not already added by Task 2)** — `7618432`
 
 ```bash
 ssh_run 'hostname; sysctl -n hw.ncpu; top -l 2 -s 1 -o cpu | head -40' > "$ev/guest-top.log" 2>&1
 ssh_run 'echo beringia | sudo -S sample WindowServer 3 1 -file /var/tmp/ws.sample >/dev/null 2>&1; cat /var/tmp/ws.sample' > "$ev/windowserver-sample.txt" 2>&1
 ```
 
-- [ ] **Step 3: Run the gate**
+- [x] **Step 3: Run the gate** — `7618432`
 
 Run `/home/solar/beringia-work/p1/run-p1.sh` in the background and wait for completion (~15–25 min). Confirm `xcm-perf.log` contains `XCM PERF` lines and `tccd-restart.log`/summary carry the marker.
 
-- [ ] **Step 4: Parse and fill the stage table**
+- [x] **Step 4: Parse and fill the stage table** — `7618432`
 
 Run with the newest evidence dir:
 ```bash
@@ -300,7 +300,7 @@ python3 -I tests/gpu/p1_check.py --evidence /home/solar/beringia-work/p1/evidenc
 
 Then one root-cause paragraph: name the stage with the dominant share of the 1/6–8 fps period (≈125–165 ms/frame) and state what it rules out. Example criteria: `wait_async` mean ≈ the frame period and WindowServer low CPU -> the guest waits on the host GPU completion; `display_fused`/`display_upload`/`get_bytes` dominate -> the bundle's display path is the cost; WindowServer CPU near 100% with small waits -> guest CPU-bound; none of them near the period -> frame pacing (WindowServer deliberately not compositing), and the open question moves to its scheduler.
 
-- [ ] **Step 5: Commit the root-cause record**
+- [x] **Step 5: Commit the root-cause record** — `7618432`
 
 ```bash
 git add docs/research/2026-12-06-p1-present-root-cause.md
@@ -314,7 +314,7 @@ git commit -m "docs: locate the guest present bottleneck"
 **Files:**
 - Modify: `docs/research/2026-12-06-p1-present-root-cause.md`（追加一节）
 
-- [ ] **Step 1: Decide whether the task applies**
+- [x] **Step 1: Decide whether the task applies** — `7618432`
 
 Run it only when Task 4's `top` shows WindowServer (or its CA/2v threads) at or near the 4-vCPU capacity and the XCM waits are small; otherwise record `corroboration skipped: <reason>` in the root-cause doc and stop.
 

@@ -1,6 +1,6 @@
 # 启动 UI 的 pipe 呈现连续性（真机同款）设计
 
-2026-12-07。给计划 `docs/superpowers/plans/2026-12-07-boot-ui-pipe-continuity.md` 提供依据；沿用户选定的方案 A。
+2026-12-07。给计划 `docs/superpowers/plans/2026-12-06-boot-ui-pipe-continuity.md` 提供依据；沿用户选定的方案 A。
 
 ## 意图与为什么
 
@@ -34,7 +34,7 @@
 
 1. **先立验收 oracle**：`tests/gpu/boot_ui_check.py` 读一次 boot 的 viewer 逐秒序列（cap-<epoch-ms>.bmp），断言从第一帧启动画面到第一帧桌面之间没有超过 5 s 的空白段。现有 capture（`20261206-052328`）必须 FAIL（约 85 s 空白）。
 2. **把"呈现面"变成可测事实**：gpud 在 `display_publish()` 里按 `BERINGIA_GPUD_PRESENT_TRACE=<path>` 记录每个送到 viewer 的帧（CLOCK_MONOTONIC、surface_id、seed、seq、几何）。工具 `tools/debug/present_trace.py` 汇总面切换。
-3. **定位换面事件**：一次带 trace 的 boot，把呈现面的 surface_id 切换时刻与 capture 的黑屏起点、guest 的显示配置事件（`MirrorDisplays` 等）对齐，写进 `docs/research/2026-12-07-boot-presentation-trace.md`。
+3. **定位换面事件**：一次带 trace 的 boot，把呈现面的 surface_id 切换时刻与 capture 的黑屏起点、guest 的显示配置事件（`MirrorDisplays` 等）对齐，写进 `docs/research/2026-12-06-boot-presentation-trace.md`。
 4. **第一杠杆：消除登录时的显示重配置**：镜像工具 `tools/disk/display-stable.py` 固定显示偏好、禁用 `com.apple.preference.displays.MirrorDisplays`（必要时加 trace 指到的其它显示 agent），`P1_DISPLAY=stable` A/B。验收用 boot_ui_check，并核对桌面模式没有被破坏。
 5. **分支决策**：A/B 通过→把 display-stable 设为默认并验收两次 boot；不通过→记录 trace 证据与下一步目标（WindowServer 对重配置的重绘/表面延续），开后续 plan，不在本设计内假装完成。
 

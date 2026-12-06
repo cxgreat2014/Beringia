@@ -1,5 +1,5 @@
 # 显示关联与登录慢的验证 boot Implementation Plan
-
+**状态：** superseded，由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用一次 40 秒的短 boot 同时验证两件事：H1（display 的 online byte 在 IODisplay 出现前的早期 open 就被锁存为 0）是否成立，以及登录慢在 25–31 s 停顿窗口是“CPU 饱和”还是“组间等待”。
@@ -8,7 +8,7 @@
 
 **Tech Stack:** runq/experiment.sh（`--do SECONDS:COMMAND` 动作）、run-p1.sh 短 boot（`P1_BOOT_SECONDS=40`）、guest ssh（密码）、guest `log show` / `ioreg`、Python 流式分析、viewer dump + `--boot-window 30`。
 
-**Spec:** `docs/research/2026-12-07-display-association-and-login-rootcause.md`（§1.4 判据、§2.3 判别测量）
+**Spec:** `docs/research/2026-12-06-display-association-and-login-rootcause.md`（§1.4 判据、§2.3 判别测量）
 
 ## Global Constraints
 
@@ -41,7 +41,7 @@
 - Consumes: `experiment.sh --do "SEC:CMD"`（t0+SEC 在 repo 根执行 CMD）；`/run/beringia/dnsmasq.leases` 的租约行（第 3 列 IP）；`BERINGIA_GUEST_PASSWORD`（默认 `beringia`）。
 - Produces: `$ev/login-sample.log`（格式：`--` 分隔的样本块，每块首行 `T <epoch>.<ns>`，随后 `vm.loadavg` 与 `ps -A -o pid,stat,wchan=,pcpu,comm` 按 pcpu 降序前 12 行）；`$ev/display-diag.log`（boottime、ioreg 的 IOAccel/IODisplay 行、CoreDisplay 日志尾）；run-p1.sh 的 `actions` 数组（`boot_seconds>0` 时追加两条 `--do`）。
 
-- [ ] **Step 1: 写 `tools/debug/login-sample.sh`**
+- [x] **Step 1: 写 `tools/debug/login-sample.sh`** — `3ac610b`
 
 内容要点（精确行为）：
 - `usage: login-sample.sh EVIDENCE_DIR [SECONDS]`（默认 25），参数缺失 rc 2。
@@ -52,7 +52,7 @@
   `i=0; while [ $i -lt SECONDS ]; do date +%s.%N; sysctl -n vm.loadavg; ps -A -o pid,stat,wchan=,pcpu,comm | sort -k4 -nr | head -12; echo --; sleep 1; i=$((i+1)); done`
 - 输出追加到 `$ev/login-sample.log`，并写一行 `sampling from IP for SECONDS s`。
 
-- [ ] **Step 2: 写 `tools/debug/boot-display-diag.sh`**
+- [x] **Step 2: 写 `tools/debug/boot-display-diag.sh`** — `3ac610b`
 
 内容要点：
 - `usage: boot-display-diag.sh EVIDENCE_DIR`；同样轮询租约+端口（≤20 s），同样 askpass；日志写 `$ev/display-diag.log`。
@@ -64,14 +64,14 @@
   - `echo beringia | sudo -S log show --last 90s --info --debug --predicate 'eventMessage CONTAINS "WILL_SPAWN" OR eventMessage CONTAINS "SPAWNED"' | tail -400`（同一 boot 的 launchd spawn 时间线，验证 25–31 s 停顿在本轮复现）。
 - 整段 ssh 用 `timeout 25` 包裹，保证动作限时结束。
 
-- [ ] **Step 3: 语法与用法检查**
+- [x] **Step 3: 语法与用法检查** — `3ac610b`
 
 Run: `bash -n tools/debug/login-sample.sh && bash -n tools/debug/boot-display-diag.sh`
 Expected: rc 0。
 Run: `tools/debug/login-sample.sh; echo rc=$?` 与 `tools/debug/boot-display-diag.sh; echo rc=$?`
 Expected: 打印 usage，rc 2。
 
-- [ ] **Step 4: 接线 run-p1.sh（仓库外）**
+- [x] **Step 4: 接线 run-p1.sh（仓库外）** — `4d0d4c0`
 
 把 experiment.sh 的调用改成动作数组：
 ```bash
@@ -91,7 +91,7 @@ Expected: rc 0。
 Run: `grep -n "login-sample\|boot-display-diag\|actions=" run-p1.sh tcc-observe-run.sh`
 Expected: 两处都只有 `boot_seconds -gt 0` 条件下的两条 `--do`；默认（boot_seconds=0）的 experiment.sh 调用与现在逐字节一致（`--do "3:tools/net/beringia-net.sh up"`）。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交** — `3ac610b`
 
 ```bash
 git add tools/debug/login-sample.sh tools/debug/boot-display-diag.sh
@@ -102,44 +102,44 @@ git commit -m "feat(debug): in-guest login sampler and display-association diag 
 
 **Files:**
 - Consumes: `tools/debug/login-sample.sh`、`tools/debug/boot-display-diag.sh`、`/home/solar/beringia-work/p1/run-boot-30.sh`（P1_BOOT_SECONDS=40）、`tests/gpu/boot_ui_check.py --boot-window 30`。
-- Produces: 一次短 boot 的 evidence（`login-sample.log`、`display-diag.log`、viewer dump、窗口抓屏）与 `docs/research/2026-12-07-display-association-boot.md` 的判定。
+- Produces: 一次短 boot 的 evidence（`login-sample.log`、`display-diag.log`、viewer dump、窗口抓屏）与 `docs/research/2026-12-06-display-association-boot.md` 的判定。
 
-- [ ] **Step 1: 跑验证 boot**
+- [x] **Step 1: 跑验证 boot** — `4d0d4c0`
 
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-boot-30.sh 90`（后台执行）
 Expected: run rc=0；`run.log` 有 `short-boot: 40 s up`；evidence 目录出现 `login-sample.log` 与非空 `display-diag.log`；`$out/viewer` 有 `cap-*.bmp`。
 
-- [ ] **Step 2: 采集完整性检查**
+- [x] **Step 2: 采集完整性检查** — `4d0d4c0`
 
 Run: `wc -l <ev>/login-sample.log; grep -c '^--$' <ev>/login-sample.log; head -3 <ev>/display-diag.log; python3 -I tests/gpu/boot_ui_check.py <out>/viewer --boot-window 30`
 Expected: ≥20 个样本块（或日志明确 `no ssh`/`stale guest`）；display-diag 有 boottime 行与 ioreg/log 段；oracle 判 FAIL 于 +18 s 左右（当前已知状态，仅作上下文）。若 SSH 未就绪，记录 inconclusive 并进入 Task 3 的“重试或放宽”分支。
 
-- [ ] **Step 3: 登录停顿的判定**
+- [x] **Step 3: 登录停顿的判定** — `4d0d4c0`
 
 用 Python 解析 `login-sample.log`：对每个样本取时间戳、loadavg、pcpu 前 12 行；汇总 T+24..31 s 窗口的（a）loadavg 均值、（b）前 3 个进程的 pcpu 与 wchan、（c）逐秒 pcpu 总和。再用 `display-diag.log` 里的 WILL_SPAWN/SPAWNED 行核对本轮停顿窗口是否与 023527 一致。
 Expected: 明确回答“停顿窗口是 CPU 饱和（前 3 进程 pcpu 合计 ≥ ~3 或 loadavg ≥ 8 且有可运行任务）还是空闲等待（pcpu 低、进程集中在固定 wchan）”，并记录本轮 spawn 停顿区间；写进 Task 2 的文档。
 
-- [ ] **Step 4: 显示关联的判定**
+- [x] **Step 4: 显示关联的判定** — `4d0d4c0`
 
 grep `display-diag.log`：`AddCGXDisplayDeviceToDeviceList`、`setup_virtual_framebuffers`、`offline`、`Unable to find display pipe`；核对 ioreg 的 IODisplay/IOAccel 行。
 Expected: H1 判定条件 = boot 窗口内仍出现 display 0 被标 offline / setup_virtual_framebuffers 强制离线（成立）或没有（不成立，转 H2）；同时记录 boottime 与采样时刻。
 
-- [ ] **Step 5: 写判定文档并提交**
+- [x] **Step 5: 写判定文档并提交** — `4d0d4c0`
 
-新建 `docs/research/2026-12-07-display-association-boot.md`：run id、两项判据的原始行摘录（guest 日志文本）、结论（H1 成立/不成立；登录机制 1/2）、边界（SSH 起点、采样扰动、谓词覆盖面）。
+新建 `docs/research/2026-12-06-display-association-boot.md`：run id、两项判据的原始行摘录（guest 日志文本）、结论（H1 成立/不成立；登录机制 1/2）、边界（SSH 起点、采样扰动、谓词覆盖面）。
 ```bash
-git add docs/research/2026-12-07-display-association-boot.md
+git add docs/research/2026-12-06-display-association-boot.md
 git commit -m "docs: the display-association and login boot verification"
 ```
 
 ### Task 3: 决策与下一步
 
 **Files:**
-- Modify: `docs/research/2026-12-07-display-association-boot.md`（结论段）
+- Modify: `docs/research/2026-12-06-display-association-boot.md`（结论段）
 - Modify: `docs/current-issues.md`（boot 行 / T13 行的 Next）
 - Modify（仓库外）: 无（本任务不改 run-p1.sh）
 
-- [ ] **Step 1: H1 成立时记录修复实验**
+- [x] **Step 1: H1 成立时记录修复实验** — `4d0d4c0`
 
 在判定文档与 current-issues 记：下一步 A/B = “让 IODisplayConnect 在 2 s 早期 open 之前存在，或去掉那次早期 open”，用同一短 boot + `--boot-window 30` 判定（预期 +14/+18 s 不再丢启动 UI 面）。不在本计划实施。
 
@@ -147,13 +147,13 @@ git commit -m "docs: the display-association and login boot verification"
 
 记：转向 DisplayPipe 注册（pipe 的 provider/registry ID 为 0、FindDisplayPipeForService 在 fb regID 下找不到 pipe），下一步读 `IOPAttachment` 构造的调用方与 CoreDisplay 的 pipe 枚举。
 
-- [ ] **Step 3: 登录机制落账**
+- [x] **Step 3: 登录机制落账** — `4d0d4c0`、`7b005c9`
 
 按 Task 2 Step 3 的结论，在 current-issues 的慢启动行写明机制（CPU 饱和 / 组间等待）与下一个测量或优化方向。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交** — `4d0d4c0`
 
 ```bash
-git add docs/research/2026-12-07-display-association-boot.md docs/current-issues.md
+git add docs/research/2026-12-06-display-association-boot.md docs/current-issues.md
 git commit -m "docs: the verification verdict and the next display/login target"
 ```
