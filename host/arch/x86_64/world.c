@@ -332,7 +332,7 @@ void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u
 /*
  * Whether the foreign IDT the CPU had at its last host call (its sidt), or at its entry, is the host's boot IDT: the
  * foreign kernel has not loaded its own, as far as the host has seen. Any context; x_idtr holds sidt's 10 bytes (the
- * limit, then the base), rewritten only at a host call.
+ * limit, then the base), written at the CPU's entry (bh_world_run) and at every host call, nowhere else.
  */
 bool bh_world_on_boot_idt(const struct bh_world *w)
 {

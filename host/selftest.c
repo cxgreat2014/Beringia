@@ -15,6 +15,9 @@
  *                    none may be sent
  * selftest_boot_idt=1  that wedge instead on CPU 0 right at its entry, still on the host's boot IDT, as an early-boot
  *                    XNU would be: the watch must report it and send it no diagnostic NMI (one would end its run)
+ * selftest_restart=1 the wedged CPU's diagnostic NMIs go to Linux unclaimed, as from a forwarder that does not know
+ *                    them: bh_cpu_nmi must take them there and the watch report them. Then every CPU is stopped and
+ *                    started again for a few seconds, and no such NMI line may be printed again
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -71,6 +74,10 @@ MODULE_PARM_DESC(selftest_wedge, "seconds one self-test CPU spins once with inte
 static unsigned int selftest_boot_idt;
 module_param(selftest_boot_idt, uint, 0444);
 MODULE_PARM_DESC(selftest_boot_idt, "self-test: CPU 0 spins the selftest_wedge seconds at its entry, still on the host's boot IDT: no diagnostic NMI may reach it");
+static unsigned int selftest_restart;
+module_param(selftest_restart, uint, 0444);
+MODULE_PARM_DESC(selftest_restart, "self-test: diagnostic NMIs go to Linux unclaimed; then every CPU starts again and no NMI line may repeat");
+#define ST_RESTART_SECS 3
 static ktime_t st_end;
 static int st_failed;
 
@@ -94,8 +101,9 @@ static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned lo
 		/* the stop's recall NMI first (host.h): it ends the run */
 		if (a1 == 2 && bh_cpu_claim_recall_nmi(cpu))
 			return BH_ABORT;
-		/* the run-time watch's diagnostic NMI (cpu.c, wedge_nmis): the host's, not Linux's; it must find the wedge */
-		if (a1 == 2 && bh_cpu_claim_diag_nmi(cpu)) {
+		/* the run-time watch's diagnostic NMI (cpu.c, wedge_nmis): the host's, not Linux's; it must find the wedge.
+		 * selftest_restart hands it to Linux instead, where bh_cpu_nmi must take it. */
+		if (a1 == 2 && !selftest_restart && bh_cpu_claim_diag_nmi(cpu)) {
 			atomic_long_inc(&st_diag);
 			if (a2 >= (unsigned long)bh_st_wedge_loop && a2 < (unsigned long)bh_st_wedge_end)
 				atomic_long_inc(&st_diag_in);
@@ -134,9 +142,9 @@ static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned lo
 int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 {
 	unsigned long pml4[ST_MAX] = { 0 };
-	int i, v, started = 0, err = 0;
+	int i, v, phase, started = 0, err = 0;
 	long irqs, yields, sleeps, diffs0, diffs, diag, inside;
-	unsigned int reports0, reports, held0, held;
+	unsigned int reports0, reports, held0, held, lines0, lines1 = 0, lines;
 	u64 pat0, pat;
 
 	if (ncpus < 1 || ncpus > ST_MAX || ncpus >= num_online_cpus())
@@ -159,7 +167,6 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	for (v = 0; v < 256; v++)
 		atomic_long_set(&st_vec_count[v], 0);
 	st_failed = 0;
-	st_end = ktime_add_ms(ktime_get(), seconds * 1000ULL);
 	bh_logf("selftest: %u CPU(s), %u s, %u spins per host call", ncpus, seconds, spin);
 	/* the first CPU back from a yield takes it (bh_st_main), or CPU 0 at its entry (bh_st_boot); tsc_khz cycles = 1 ms */
 	bh_st_wedge_cycles = selftest_boot_idt ? 0 : selftest_wedge * 1000ULL * tsc_khz;
@@ -168,34 +175,47 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	bh_st_idtr.address = (unsigned long)st_idt;
 	reports0 = bh_watch_reports();
 	held0 = bh_watch_boot_idt_skips();
+	lines0 = bh_cpu_nmi_reports();
 
-	for (i = 0; i < ncpus; i++) {
-		struct bh_world_start st;
-		bool boot = selftest_boot_idt && i == 0;	/* enters on the host's boot IDT (NULL), as XNU does */
+	/* selftest_restart: a second phase, every CPU started again (the wedge was taken in the first) */
+	for (phase = 0; phase < (selftest_restart ? 2 : 1) && !err; phase++) {
+		unsigned int secs = phase ? ST_RESTART_SECS : seconds;
 
-		/* a CR3 of its own: a copy of Linux's top-level table (so the module stays mapped) */
-		pml4[i] = get_zeroed_page(GFP_KERNEL);
-		if (!pml4[i]) {
-			err = -ENOMEM;
-			break;
+		if (phase) {
+			lines1 = bh_cpu_nmi_reports();
+			bh_logf("selftest: every CPU starts again for %u s", secs);
 		}
-		memcpy((void *)pml4[i], __va(__read_cr3() & CR3_ADDR_MASK), PAGE_SIZE);
-		bh_world_set_entry_idt(&bh_worlds[i], boot ? NULL : st_idt, sizeof(st_idt) - 1,
-				       (u64)(st_ist[i] + sizeof(st_ist[i])));
-		st.cr3 = __pa(pml4[i]);
-		st.rip = (u64)(boot ? bh_st_boot : bh_st_main);
-		st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
-		st.rdi = spin ?: 1;
-		st.rsi = selftest_tamper ? 1 : 0;
-		/* Linux CPUs selftest_cpu.. (1..n by default): CPU 0 keeps running the rest of the system */
-		err = bh_cpu_start(i, selftest_cpu + i, &st, st_hostcall);
-		if (err)
-			break;
-		started++;
+		st_end = ktime_add_ms(ktime_get(), secs * 1000ULL);
+		for (i = 0; i < ncpus; i++) {
+			struct bh_world_start st;
+			bool boot = selftest_boot_idt && i == 0;	/* enters on the host's boot IDT (NULL), as XNU does */
+
+			/* a CR3 of its own: a copy of Linux's top-level table (so the module stays mapped) */
+			if (!pml4[i])
+				pml4[i] = get_zeroed_page(GFP_KERNEL);
+			if (!pml4[i]) {
+				err = -ENOMEM;
+				break;
+			}
+			memcpy((void *)pml4[i], __va(__read_cr3() & CR3_ADDR_MASK), PAGE_SIZE);
+			bh_world_set_entry_idt(&bh_worlds[i], boot ? NULL : st_idt, sizeof(st_idt) - 1,
+					       (u64)(st_ist[i] + sizeof(st_ist[i])));
+			st.cr3 = __pa(pml4[i]);
+			st.rip = (u64)(boot ? bh_st_boot : bh_st_main);
+			st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
+			st.rdi = spin ?: 1;
+			st.rsi = selftest_tamper ? 1 : 0;
+			/* Linux CPUs selftest_cpu.. (1..n by default): CPU 0 keeps running the rest of the system */
+			err = bh_cpu_start(i, selftest_cpu + i, &st, st_hostcall);
+			if (err)
+				break;
+			if (!phase)
+				started++;
+		}
+		if (!err)
+			msleep(secs * 1000 + 200);
+		bh_cpu_stop_all();
 	}
-	if (!err)
-		msleep(seconds * 1000 + 200);
-	bh_cpu_stop_all();
 	for (i = 0; i < ncpus; i++)
 		if (pml4[i])
 			free_page(pml4[i]);
@@ -211,7 +231,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	diag = atomic_long_read(&st_diag);
 	inside = atomic_long_read(&st_diag_in);
 	bh_logf("selftest: diagnostic NMIs %ld, inside the wedge loop %ld", diag, inside);
-	if (selftest_wedge && !selftest_boot_idt && !diag) { bh_logf("selftest: no diagnostic NMI reached the wedged CPU"); st_failed = 1; }
+	if (selftest_wedge && !selftest_boot_idt && !selftest_restart && !diag) { bh_logf("selftest: no diagnostic NMI reached the wedged CPU"); st_failed = 1; }
 	if (diag != inside) { bh_logf("selftest: a diagnostic NMI landed outside the wedge loop"); st_failed = 1; }
 	if (!selftest_wedge && diag) { bh_logf("selftest: a diagnostic NMI was sent to a CPU that never wedged"); st_failed = 1; }
 	held = bh_watch_boot_idt_skips() - held0;
@@ -221,6 +241,16 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		st_failed = 1;
 	}
 	if (!selftest_boot_idt && held) { bh_logf("selftest: a diagnostic NMI was held back off the boot IDT"); st_failed = 1; }
+	lines = bh_cpu_nmi_reports();
+	if (selftest_restart) {
+		bh_logf("selftest: NMIs that found Linux: reported %u before the restart, %u after", lines1 - lines0,
+			lines - lines1);
+		if (selftest_wedge && lines1 == lines0) {
+			bh_logf("selftest: no diagnostic NMI was reported in Linux");
+			st_failed = 1;
+		}
+		if (lines != lines1) { bh_logf("selftest: an NMI line was printed again after the restart"); st_failed = 1; }
+	}
 	for (i = 0; i < started; i++)
 		if (bh_cpu_claim_diag_nmi(i)) { bh_logf("selftest: cpu %d: a diagnostic NMI was left pending", i); st_failed = 1; }
 
