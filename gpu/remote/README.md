@@ -39,6 +39,7 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 | `gpudev.c`, `gpudev.h` | The daemon's view of `/dev/beringia-gpu`, and the loopback stand-in for it (`loop:PATH`) |
 | `gpud.c` | `beringia-gpud`: the supervisor and the per-ring processes around `server.c`'s `serve()` |
 | `gputrace.c`, `gputrace.h` | Debugging aids in each serving process: the library dump, the trace, the snapshots (below) |
+| `present_dump.c`, `present_dump.h` | A debugging aid in the supervisor: the presented images as BMPs on the guest's clock (below); `../../tests/gpu/present-dump.sh` tests it alone |
 | `scripts/trace-summary.py`, `scripts/snap2png.py` | A trace's summary; PNGs of a snapshot's textures |
 | `loopclient.c` | `libxnu_m2v_ring.so`: `client.c` on the guest's side of a loopback ring, or TCP without `XM2V_RING` |
 | `test/ringtest.c` | The ring alone, no GPU |
@@ -55,8 +56,8 @@ The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/berin
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
 prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50),
-and for debugging (`gputrace.c`; the files hold the guest's libraries and pixels, Apple's among them, and stay on the
-machine):
+and for debugging (`gputrace.c`, and `present_dump.c` in the supervisor; the files hold the guest's libraries and
+pixels, Apple's among them, and stay on the machine):
 - `BERINGIA_GPUD_DUMP_LIBS=DIR`: each library a guest hands a serving process is written to DIR once, as
   `LENGTH-HASH.metallib`, and logged as `[pid] library LENGTH-HASH`, so that a failing lookup or compile can be
   repeated on Linux.
@@ -65,6 +66,17 @@ machine):
   `scripts/trace-summary.py` sums it up.
 - `BERINGIA_GPUD_SNAP=SECONDS,COUNT` with the trace: the textures of COUNT command buffers from SECONDS on, read back
   once each completes, into `DIR/snapN-PID/`; `scripts/snap2png.py` makes PNGs.
+- `BERINGIA_GPUD_PRESENT_DUMP=DIR`: the registered image each PRESENT shows (the one `display_lookup_image` finds, also
+  for a held PRESENT published later), before it goes to the viewer, as
+  `DIR/present-gMS-sidSID-seedSEED-WxH.bmp` (`present-g%08llu-sid%u-seed%08x-%ux%u.bmp`; 32-bpp BGRA, rows bottom-up,
+  the layout of `tools/viewer/viewer-dump.c`), logged as `present-dump: g=MS sid=SID seed=SEED file=PATH`. MS is the
+  PRESENT's `guest_ns` in ms: the guest's `mach_absolute_time()`, zero at XNU's `rtclock_early_init` early in boot, the
+  clock of the `FRAME` lines' `guest_ns` (`present_dump.c` traces it; `kern.boottime` is later than that zero by the
+  uptime when the calendar was set). `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS` (default `0-120000`, the end
+  not included), `BERINGIA_GPUD_PRESENT_DUMP_EVERY_MS` (default 250: the least guest time after the last write) and
+  `BERINGIA_GPUD_PRESENT_DUMP_MAX` (default 240 files; a 1280x800 frame is 4 MB, so about 1 GB) bound it. The write is
+  synchronous: each written frame delays that PRESENT's answer by a few milliseconds, at most once every EVERY_MS;
+  unset, the path does nothing but test a NULL. Frames from the framebuffer copy (a lookup miss) are not written.
 - `BERINGIA_GPUD_ICD`: another driver's manifest in place of the command line's (lavapipe's, to tell dzn's part in a
   rendering from the path's; T12 used it that way, `docs/adr/0008-remote-metal-device.md`).
 `build.sh` takes `BERINGIA_M2V_BRIDGE`, another build's directory of `libxnu_m2v.so` (a bridge against a metal2vulkan
