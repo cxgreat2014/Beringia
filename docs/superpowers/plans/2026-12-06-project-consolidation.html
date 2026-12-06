@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beringia 项目整理 Implementation Plan</title>
+<style>
+  :root { --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --bg:#ffffff; --soft:#f6f8fa; --accent:#0969da; --warn:#9a6700; --bad:#cf222e; --ok:#1a7f37; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6edf3; --muted:#9198a1; --line:#3d444d; --bg:#0d1117; --soft:#151b23; --accent:#4493f8; --warn:#d29922; --bad:#f85149; --ok:#3fb950; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system, "Segoe UI", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 88ch; }
+  code { font: 13px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; background: var(--soft); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); }
+  .note { border-left: 4px solid var(--accent); background: var(--soft); padding: 8px 12px; margin: 12px 0; }
+  .warn { border-left-color: var(--warn); }
+  .meta { color: var(--muted); font-size: 14px; }
+  .tag { display:inline-block; font-size:12px; padding:0 6px; border-radius:10px; border:1px solid var(--line); color:var(--muted); margin-left:6px; }
+  .tag.gate { border-color: var(--warn); color: var(--warn); }
+  .tag.ro { border-color: var(--ok); color: var(--ok); }
+  .task { border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px 12px; margin: 16px 0; }
+  .task h3 { margin-top: 12px; }
+  ul.steps { list-style: none; padding-left: 0; }
+  ul.steps li { margin: 6px 0; padding-left: 26px; position: relative; }
+  ul.steps input { position: absolute; left: 0; top: 4px; }
+  nav ol { columns: 2; font-size: 14px; }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Beringia 项目整理 Implementation Plan</h1>
+<p class="meta">2026-12-06 · 计划文件 <code>docs/superpowers/plans/2026-12-06-project-consolidation.html</code> · 同批的另外三份计划：<code>2026-12-06-hosted-cpu-wedge-watch.md</code>、<code>2026-12-06-boot-black-screen.md</code>、<code>2026-12-06-vail-recheck.md</code></p>
+
+<div class="note"><b>For agentic workers:</b> REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.</div>
+
+<p><b>Goal:</b> 目标是让下面五个问题各自只有一个答案，而且每个答案都能查到证据（现存的 run、commit、file:line）：</p>
+<ul>
+  <li>哪棵树、哪个分支是当前代码；</li>
+  <li>基线是什么；</li>
+  <li>目标是什么；</li>
+  <li>哪些已经实现；</li>
+  <li>文档说的是不是这些。</li>
+</ul>
+<p>整理过程不丢失任何独有内容。</p>
+
+<p><b>Architecture:</b> 按“先保全、再决定、后清理”的顺序推进：</p>
+<ol>
+  <li>用可测试的清点工具，找出每棵树里的独有内容，打包备份，再导回规范仓库的 <code>rescue/*</code> 分支；</li>
+  <li>树、分支、构建根、run 位置的取舍属于用户决策（D1–D7），先拿到你的选择，再写成 ADR，并据此改写 CLAUDE.md；</li>
+  <li>对账分支；</li>
+  <li>建立一个现存的新基线 run；</li>
+  <li>用一个“证据链接检查器”把 README、ROADMAP、plan、current-issues、计划台账对齐到现存证据上；</li>
+  <li>最后才归档和删除旧树、旧 run。每一步删除都是一个单独的确认点。</li>
+</ol>
+
+<p><b>Tech Stack:</b> git（bundle、worktree、cherry、patch-id）、bash、Python 3 标准库和 unittest（本机没有 pytest）、runq（<code>r0/runq.sh</code>）、<code>tests/e2e/chrome-desktop.sh</code>。</p>
+
+<p><b>Spec:</b> 没有单独的 spec。本计划依据下面的“现状清单”，即 2026-12-06 只读调查的结果（调查脚本：会话 scratchpad 下的 <code>s1.sh</code>–<code>s12.sh</code>），以及 CLAUDE.md。Task 1 会用工具重新生成可复查的清单，下表只是启动用的快照。</p>
+
+<nav><b>目录</b><ol>
+  <li><a href="#inventory">现状清单（快照）</a></li>
+  <li><a href="#decisions">需要你做的决定 D1–D7</a></li>
+  <li><a href="#constraints">Global Constraints</a></li>
+  <li><a href="#focus">Review Focus</a></li>
+  <li><a href="#t1">Task 1 清点工具与备份</a></li>
+  <li><a href="#t2">Task 2 救回独有内容</a></li>
+  <li><a href="#t3">Task 3 ADR 与 CLAUDE.md</a></li>
+  <li><a href="#t4">Task 4 分支对账</a></li>
+  <li><a href="#t5">Task 5 证据链接检查器</a></li>
+  <li><a href="#t6">Task 6 基线</a></li>
+  <li><a href="#t7">Task 7 状态文档对齐</a></li>
+  <li><a href="#t8">Task 8 计划台账</a></li>
+  <li><a href="#t9">Task 9 构建与入口卫生</a></li>
+  <li><a href="#t10">Task 10 归档与删除</a></li>
+</ol></nav>
+
+<h2 id="inventory">现状清单（2026-12-06 快照）</h2>
+
+<h3>源码树</h3>
+<table>
+<tr><th>路径</th><th>分支</th><th>HEAD</th><th>未提交 / 未跟踪</th><th>说明</th></tr>
+<tr><td><code>/home/solar/wt/gpu12</code></td><td>work-gpu12</td><td>eccdf1a 12-04</td><td>35 / 22</td><td><b>持有共享的 .git</b>；CLAUDE.md 称它是唯一的源码树</td></tr>
+<tr><td><code>/home/solar/wt/gpu-main</code></td><td><b>work-144hz</b></td><td>9da9d96 12-06</td><td>1 / 3</td><td>gpu12 的 worktree；最新 run 的 <code>beringia_rev=9da9d96-dirty</code>，runq 的 <code>cwd</code> 也指向这里，是实际的活动树</td></tr>
+<tr><td><code>/home/solar/wt/main-integrate</code></td><td>main</td><td>c8882aa 12-04</td><td>0 / 0</td><td>gpu12 的 worktree</td></tr>
+<tr><td><code>/home/solar/wt/{apps,console,cpu,fb,fs,gpu-linux,gpu-xnu,halt,image,input,multi,perf,remote,stress,tboot}</code></td><td>work-*</td><td>11-30..12-02</td><td>0–66（apps 66、multi 49）</td><td>15 个独立克隆，各带一份 <code>local.env</code></td></tr>
+<tr><td><code>/home/solar/Beringia</code></td><td>main</td><td>4364d17 12-02</td><td>0 / 0</td><td>旧的 run 树，已冻结</td></tr>
+<tr><td><code>/home/solar/beringia-tidy2</code>、<code>beringia-tidy</code>、<code>beringia-r0</code></td><td>m8 / tidy / main</td><td>11-30..12-02</td><td>0 / 0–4</td><td>旧的提交整理树</td></tr>
+<tr><td>Windows <code>C:\…\Beringia</code></td><td>main</td><td>4364d17 12-02</td><td>4 / 2</td><td>CLAUDE.md 称其为只读归档，但其中有<b>别处没有的内容</b>：plan.md 重写（“State (2026-12-03)”）、<code>tests/stress/</code></td></tr>
+<tr><td>Windows <code>r0/wt/gpu12</code></td><td>work-gpu12</td><td>4f3417f 12-02</td><td>66 行 status</td><td>CLAUDE.md 待办里要删的“第二份编辑树”</td></tr>
+</table>
+
+<h3>分支</h3>
+<ul>
+  <li><b>work-144hz 与 main</b>：领先 main 150 个提交（12-05 有 85 个，12-06 有 65 个），落后 1 个（main 的 c8882aa “gpu: stabilize remote display readback”）。work-144hz <b>没有 upstream，从未推送</b>。</li>
+  <li><b>work-gpu12</b>：和 main/work-144hz 最后的共同提交是 9f02b87（<b>11-26</b>）；之后它有 102 个独有提交，main 上只有一个移植提交 e6861d8。</li>
+  <li><b>origin/main</b>（6da5c09）：不是 main 的祖先，带 64 个独有提交。</li>
+  <li><b>只存在于远端的分支</b>：draft5、draft5t1、draft6、draft6t1、cage-main、wip/cpu-metal-binary-archives。</li>
+</ul>
+
+<h3>文档与状态</h3>
+<table>
+<tr><th>项</th><th>现状</th><th>冲突</th></tr>
+<tr><td>README / ROADMAP / plan.md</td><td>最后一次提交在 12-01/12-02</td><td>没有一份提到 144 Hz、Route C 或启动 UI 的工作（背后是 150 个提交）；ROADMAP 还把 <code>/dev/dxg</code> ring 列为“下一步”，但它 12-02 就提交了；CI 标 ⬜，而 <code>.github/workflows</code> 与 f4a7365 已经存在</td></tr>
+<tr><td><code>docs/current-issues.md</code></td><td>标题写着 “Where things stand (2026-12-01)”，共 747 行</td><td>“Next steps” 第 1 项是 Dock 和壁纸，但同一文件已把它们标为修复；<code>:434-747</code> 附加了 12-04..06 的中文日志</td></tr>
+<tr><td>计划 <code>docs/superpowers/plans</code></td><td>11 份，<b>没有一个复选框打过勾</b></td><td>实际做到哪一步只能从 git log 推断；有些已经被取代</td></tr>
+<tr><td>research</td><td>26 份</td><td>6 份文件名是 <code>2026-12-07-*</code>，却是 12-06 提交的；“H1 confirmed”（f02672f）与 “H1 withdrawn”（18f1d3c）是同一天</td></tr>
+<tr><td><code>docs/zh-CN/README.md</code></td><td>12-01</td><td>落后于英文 README 在 12-02 的两次改动</td></tr>
+<tr><td>CLAUDE.md（未跟踪）</td><td>只在 Windows 检出和 gpu12 里有</td><td>它写的唯一树、构建根、run 位置、入口 <code>t13-job.sh</code>、run 保留规则，都和现状不符</td></tr>
+</table>
+
+<h3>基线与卫生</h3>
+<ul>
+  <li><b>版本</b>：macOS 25A353；xnu-12377.1.9（run 中为 <code>-69-g8f8a99e</code>，源码在 <code>/home/solar/w/xnu-recover</code>）；宿主内核 6.18.58.1，源码 <code>/home/solar/w/src/wsl-kernel</code>（由 <code>local.env</code> 的 <code>LINUX_KDIR</code> 指定）。三者互相一致，但没有任何文档把它们钉死。</li>
+  <li><b>里程碑 run</b>：<code>20261204-051045</code> 已不存在，而且唯一提到它的地方说它“只有光标”。README、ROADMAP 引用的 run 都早于现存最老的 run（共 94 个，范围 20261204-070157..20261206-145440）。</li>
+  <li><b>五个构建根</b>：
+    <ul>
+      <li>CLAUDE.md 写的 <code>build/</code>；</li>
+      <li><code>local.env:28</code> 的 <code>wt/gpu-main/build</code>；</li>
+      <li><code>t13-job.sh:7</code> 的 <code>wt/gpu12</code>；</li>
+      <li>约 13 个 <code>build144-*</code>；</li>
+      <li>源码树内 116 个被 ignore 的构建产物。</li>
+    </ul>
+  </li>
+  <li><b>bundle 没有 manifest</b>：最新 run 用的 bundle 没有 <code>manifest.json</code>，而 hygiene spec 说“已实现”，它的计划是 0/46。</li>
+  <li><b>入口不在 git 里</b>：实际的 run 入口 <code>/home/solar/beringia-work/p1/run-p1.sh</code> 不在 git 中，却被 <code>docs/development/testing.md</code> 和 4 份计划引用。</li>
+</ul>
+
+<h2 id="decisions">需要你做的决定（执行到对应 Task 时才生效）</h2>
+<table>
+<tr><th>#</th><th>问题</th><th>推荐</th><th>备选</th><th>卡住的 Task</th></tr>
+<tr><td>D1</td><td>日常编辑与运行用哪棵树、哪个分支</td><td><code>/home/solar/wt/gpu-main</code> + <code>work-144hz</code>；<code>main</code> 作为集成分支（<code>main-integrate</code> worktree）；gpu12 目录保留，因为它持有 .git；<code>work-gpu12</code> 冻结并打 tag <code>archive/work-gpu12-20261204</code></td><td>换成一个新的干净 worktree，再把 gpu12 改成 bare 仓库</td><td>3、4、10</td></tr>
+<tr><td>D2</td><td>work-gpu12 的 102 个独有提交</td><td>先出 <code>git cherry</code> 和 patch-id 对照表：已在 main 等价的忽略，其余逐条判定是否移植；不整体合并</td><td>整体 merge 进 main</td><td>4</td></tr>
+<tr><td>D3</td><td>work-144hz 的同步与推送</td><td>先 rebase 到 main，吸收 c8882aa；推一个备份分支 <code>backup/work-144hz</code> 到 github（这一步对外，必须由你明确同意）；三份问题计划做完之前不合进 main</td><td>只在本地保留</td><td>4</td></tr>
+<tr><td>D4</td><td>15 个独立克隆，以及 Beringia、tidy、tidy2、r0、Windows <code>r0/wt/gpu12</code> 这些旧树</td><td>Task 1 证明“没有未保全的独有内容”后，打成 bundle 放进 <code>D:\beringia-archive\trees-20261206\</code>，然后删除目录</td><td>只归档不删</td><td>10</td></tr>
+<tr><td>D5</td><td>Windows 检出的角色</td><td>救回独有内容后作为只读归档，跟 CLAUDE.md 一致。它是 Claude Code 会话的工作目录，所以 CLAUDE.md 继续放在这里，内容按 ADR 改写</td><td>切换到 main 并定期同步</td><td>2、3</td></tr>
+<tr><td>D6</td><td>run 的保留和位置</td><td>被文档引用的 run 列入保护清单；其余迁到 <code>D:\beringia-archive\runs\</code>；新基线建立后，保留规则改为“最近 10 个 + 保护清单”；run 继续放在 <code>/mnt/c</code>，迁到 ext4 单独立项</td><td>按 CLAUDE.md 现有规则只留 3 个</td><td>6、10</td></tr>
+<tr><td>D7</td><td>状态文档的分工</td><td>README 写对外概述；ROADMAP 写里程碑和目标（加上 144 Hz 及其实测现状）；<code>current-issues.md</code> 只放未决问题，每条带证据；<code>plans/INDEX.md</code> 做计划台账；12-04..06 的中文日志移到 <code>docs/research/2026-12-04-06-worklog.md</code>；Windows 上的 plan.md 重写合并进 plan.md</td><td>新建一份 <code>docs/status.md</code> 作为唯一状态源</td><td>7、8</td></tr>
+</table>
+
+<h2 id="constraints">Global Constraints</h2>
+<ul>
+  <li><b>先备份</b>：Task 1 的备份通过校验（<code>git bundle verify</code> 全部成功）之前，不删除、不移动、不重写任何树、分支、run 或文件。</li>
+  <li><b>删除逐项确认</b>：每一步删除或移动都要你逐项确认（D4、D6）。删除前，清点工具对该对象报告“未保全独有内容 = 0”。</li>
+  <li><b>不推送</b>：没有你明确同意，不 push，包括备份分支。已推送的分支不改写历史。</li>
+  <li><b>本地提交</b>：以 solar 用户执行 git，提交信息用 <code>type(scope): …</code> 风格。</li>
+  <li><b>gpu12 目录不能删</b>：它持有 gpu-main 和 main-integrate 的 .git，删掉或移动它会让两个 worktree 失效。要改只能用 <code>git worktree move</code>，或者按 D1 的备选先把它转成 bare 仓库。</li>
+  <li><b>有引用的入口不动</b>：<code>r0/runq.sh</code>、<code>r0/sync-wt.sh</code>、<code>r0/scratchpad/gpu12-agent/</code>、<code>ghidra-dump/</code> 保持原位（CLAUDE.md 规则 2），除非同一个 Task 改掉所有引用，并且由 Task 5 的检查器确认零悬空。</li>
+  <li><b>大目录不做全树扫描</b>：不对 <code>/mnt/c</code> 或 <code>/home/solar/beringia-work</code> 做全树 grep 或 du。</li>
+  <li><b>文档措辞</b>：文档里的状态陈述必须引用现存证据（run id、commit、file:line），否则写明“未核实”。先前 AI 写下的结论不得在不核实的情况下搬进新文档。</li>
+  <li><b>仓库禁入</b>：不把 Apple 二进制或反编译伪代码放进仓库；构建产物和 run 输出也不进 git。</li>
+</ul>
+
+<h2 id="focus">Review Focus</h2>
+<ol>
+  <li><b>归档一棵树时漏掉它的独有内容</b>，包括未提交改动、未跟踪但没被 ignore 的文件、stash、不在规范仓库里的提交。由 Task 1 的 <code>test_tree_inventory.py</code> 覆盖：这四类各有一个夹具，断言都能列出。</li>
+  <li><b>删掉或移动 gpu12 导致 worktree 失效</b>。由 Task 10 覆盖：删除前后都跑 <code>git worktree list</code>，并断言 gpu-main 和 main-integrate 的 <code>git status</code> 正常。</li>
+  <li><b>改路径或改名后，脚本、文档、计划里留下悬空引用</b>。由 Task 5 的 <code>check-evidence.py</code> 覆盖：它检查路径引用，Task 9 和 Task 10 结束时都要求零悬空。</li>
+  <li><b>按保留规则清 run 时删掉了新文档引用的证据</b>。由 Task 10 覆盖：保护清单由检查器从文档中自动生成，删除脚本对清单里的 run 拒绝执行（有测试）。</li>
+  <li><b>状态文档再次落后于代码</b>。由 Task 5 覆盖：检查器加一条规则，计划台账里每份“进行中”的计划都必须存在，引用的 run 和 commit 都必须存在。这条规则在 Task 7 和 Task 8 结束时运行。</li>
+</ol>
+
+<div class="task" id="t1">
+<h3>Task 1：树清点工具与全量备份 <span class="tag ro">只读 + 备份</span></h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>tools/repo/tree_inventory.py</code></li>
+  <li>Create: <code>tests/tools/test_tree_inventory.py</code></li>
+</ul>
+<p><b>Interfaces:</b></p>
+<ul>
+  <li><b>Produces</b>：<code>inventory(tree: Path, canonical: Path) -&gt; list[dict]</code>，每项包含：
+    <ul>
+      <li><code>kind</code>：<code>uncommitted</code>、<code>untracked</code>、<code>stash</code>、<code>commit</code> 之一；</li>
+      <li><code>ref</code>：路径、stash 名或 sha；</li>
+      <li><code>detail</code>。</li>
+    </ul>
+  </li>
+  <li><b>CLI</b>：<code>python3 -I tools/repo/tree_inventory.py --canonical /home/solar/wt/gpu12 TREE...</code>，每项输出一行 TSV，末尾为 <code>TOTAL &lt;tree&gt; &lt;n&gt;</code>。</li>
+  <li><b>判定方法</b>：commit 是否独有，看它的 sha 在规范仓库里是否存在（<code>git cat-file -e</code>），对 <code>rev-list --all</code> 逐个判断。</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：先写测试 <code>test_tree_inventory.py</code></b>（unittest）。
+    <ul>
+      <li>在临时目录里建一个 canonical 仓库，再克隆一份；在克隆中各造一项：一个新提交、一处未提交修改、一个未跟踪文件、一个 stash。</li>
+      <li><code>test_finds_each_kind</code>：断言四种 kind 各出现一次。</li>
+      <li><code>test_clean_clone_is_zero</code>：干净克隆的结果为空。</li>
+      <li><code>test_ignored_files_are_not_unique</code>：<code>.gitignore</code> 里的构建产物不计入。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_tree_inventory.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
+  <li><input type="checkbox"> <b>Step 3：实现 <code>tree_inventory.py</code></b>。只用标准库，git 通过 <code>subprocess</code> 调用，并带 <code>-c safe.directory=*</code>。</li>
+  <li><input type="checkbox"> <b>Step 4：运行并确认通过</b>：同一条命令，预期 3 个测试全部 OK。</li>
+  <li><input type="checkbox"> <b>Step 5：盘点全部树</b>，范围是现状清单里的每一棵，外加 Windows 检出（<code>/mnt/c/Users/solar/Desktop/ws/Beringia</code>，以及它下面的 <code>r0/wt/gpu12</code>）。输出存到 <code>/home/solar/beringia-work/evidence/consolidation-20261206/inventory.tsv</code>。</li>
+  <li><input type="checkbox"> <b>Step 6：备份</b>。
+    <ul>
+      <li>每棵树执行 <code>git bundle create &lt;name&gt;.bundle --all</code>；</li>
+      <li>未提交的内容另存：<code>git diff HEAD &gt; &lt;name&gt;.patch</code>，未跟踪且非 ignore 的文件打成 <code>tar</code>；</li>
+      <li>全部放到 <code>/mnt/d/beringia-backup-20261206/</code>（先确认 <code>/mnt/d</code> 存在，空间足够）；</li>
+      <li>对每个 bundle 执行 <code>git bundle verify</code>，预期全部输出 “is okay”，结果写入 <code>backup.txt</code>。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 7：Commit</b>：<code>git add tools/repo/tree_inventory.py tests/tools/test_tree_inventory.py &amp;&amp; git commit -m "feat(tools): a tree inventory that lists content found in no canonical ref"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t2">
+<h3>Task 2：救回独有内容 <span class="tag gate">依赖 D5</span></h3>
+<p><b>Interfaces:</b></p>
+<ul>
+  <li>Consumes：Task 1 的 <code>inventory.tsv</code> 和 CLI。</li>
+  <li>Produces：规范仓库里的 <code>rescue/&lt;tree&gt;-20261206</code> 分支，以及证据目录里的 <code>rescue.tsv</code>（列为：清点项 → 落到的 ref）。</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：导入独有提交</b>：对每棵有 <code>commit</code> 项的树，执行 <code>git -C /home/solar/wt/gpu12 fetch &lt;tree&gt; '+refs/heads/*:refs/heads/rescue/&lt;tree&gt;-20261206/*'</code>。</li>
+  <li><input type="checkbox"> <b>Step 2：保存未提交内容</b>：对每棵有 <code>uncommitted</code>、<code>untracked</code> 或 <code>stash</code> 项的树，在它自己 HEAD 的临时 worktree 上应用 patch，解开 tar，再提交到 <code>rescue/&lt;tree&gt;-20261206/wip</code>，提交信息写明来源路径。Windows 检出的 plan.md 重写和 <code>tests/stress/</code> 也走这一步。</li>
+  <li><input type="checkbox"> <b>Step 3：复核</b>：重新运行 Task 1 的清点，规范仓库这时已包含 rescue 分支。预期：除了 Windows 检出里 <code>darwin-c++</code> 那个假的修改（drvfs 把符号链接读成了空文件）之外，每棵树的 <code>TOTAL</code> 都是 0。剩下的每一项都要在 <code>rescue.tsv</code> 里注明原因。</li>
+</ul>
+</div>
+
+<div class="task" id="t3">
+<h3>Task 3：ADR 0012 与 CLAUDE.md、记忆的改写 <span class="tag gate">依赖 D1、D5、D6、D7</span></h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>docs/adr/0012-trees-branches-and-run-locations.md</code></li>
+  <li>Modify: Windows 检出的 <code>CLAUDE.md</code>（未跟踪，在原地修改）</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：写 ADR 0012</b>，格式沿用 <code>docs/adr/0011-*</code>。逐条写下 D1、D5、D6、D7 的选择和理由，并给出现行的构建根：<code>$BERINGIA_WORK/wt/&lt;worktree&gt;/build</code>，由 <code>local.env</code> 指定。</li>
+  <li><input type="checkbox"> <b>Step 2：按 ADR 改写 CLAUDE.md</b>，要改的有：唯一树和分支、构建根、run 位置和保留规则、实际入口（runq 加 <code>scripts/run/p1/run-p1.sh</code>，见 Task 9）、提交规则（本地提交，不推送）。验证：<code>grep -nE "wt/gpu12|work-gpu12|t13-job" CLAUDE.md</code> 只剩下描述归档的那几行。</li>
+  <li><input type="checkbox"> <b>Step 3：更新 Claude 的记忆</b>：改写 <code>wsl-run-tree.md</code>（它说的 Beringia → tidy2 → push.sh 流程已经过时），把 <code>push-and-network-path.md</code> 里的脚本路径改到 <code>r0/scripts/network/</code>，并同步更新 MEMORY.md 里的索引行。</li>
+  <li><input type="checkbox"> <b>Step 4：Commit</b>（只提交 ADR）：<code>git commit -m "docs(adr): 0012, which trees and branches are current and where builds and runs live"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t4">
+<h3>Task 4：分支对账 <span class="tag gate">依赖 D2、D3</span></h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>docs/research/2026-12-06-branch-reconciliation.md</code></li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：出对照表</b>：
+    <ul>
+      <li><code>git cherry -v main work-gpu12</code></li>
+      <li><code>git cherry -v main origin/main</code></li>
+      <li><code>git cherry -v main work-144hz</code></li>
+    </ul>
+    <code>-</code> 表示 main 上已有等价提交，<code>+</code> 表示独有。写进研究文档，每个 <code>+</code> 提交标注“移植 / 不要 / 已被替代（写明替代它的 sha）”。
+  </li>
+  <li><input type="checkbox"> <b>Step 2：按 D3 吸收 c8882aa</b>：<code>git rebase main work-144hz</code>，或者 merge，看 D3 怎么选。之后跑回归，预期全部通过：
+    <ul>
+      <li><code>scripts/run/selftest.sh 10 2 50</code></li>
+      <li><code>python3 -m unittest discover -s tests/tools -p 'test_*.py'</code></li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 3：按 D2 移植</b>，逐个 cherry-pick 标为“移植”的提交，每个之后都重跑 Step 2 的回归。</li>
+  <li><input type="checkbox"> <b>Step 4：打 tag</b>：<code>git tag archive/work-gpu12-20261204 work-gpu12</code>。推送备份分支只在 D3 得到你明确同意之后进行。</li>
+  <li><input type="checkbox"> <b>Step 5：Commit</b>（只提交研究文档）：<code>git commit -m "docs: branch reconciliation of work-gpu12, origin/main and work-144hz against main"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t5">
+<h3>Task 5：证据链接检查器</h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>tools/docs/check_evidence.py</code></li>
+  <li>Create: <code>tests/tools/test_check_evidence.py</code></li>
+</ul>
+<p><b>Interfaces:</b></p>
+<ul>
+  <li><b>Produces</b>：<code>scan(paths, runs_dirs, repo) -&gt; list[dict]</code>，每项包含：
+    <ul>
+      <li><code>file</code>、<code>line</code>；</li>
+      <li><code>kind</code>：<code>run</code>、<code>commit</code>、<code>path</code>、<code>plan</code> 之一；</li>
+      <li><code>ref</code>；</li>
+      <li><code>ok</code>：bool。</li>
+    </ul>
+  </li>
+  <li><b>各类引用的识别与判定</b>：
+    <ul>
+      <li>run：<code>\b20\d{6}-\d{6}\b</code>，在 <code>runs_dirs</code> 中任意一个存在即可，也可以列在 <code>docs/runs-archived.txt</code> 里；</li>
+      <li>commit：反引号里 7–40 位的十六进制串，<code>git cat-file -e</code> 能找到即可；</li>
+      <li>path：反引号里以 <code>tools/</code>、<code>scripts/</code>、<code>docs/</code>、<code>host/</code>、<code>loader/</code>、<code>gpu/</code>、<code>kexts/</code>、<code>tests/</code>、<code>xnu/</code> 开头的路径，在仓库里存在即可；</li>
+      <li>plan：<code>plans/INDEX.md</code> 里列出的计划文件存在即可。</li>
+    </ul>
+  </li>
+  <li><b>CLI</b>：<code>python3 -I tools/docs/check_evidence.py [--runs DIR]... FILE...</code>，每个悬空引用打印一行，末尾打印 <code>DANGLING &lt;n&gt;</code>；n 为 0 时退出码 0。</li>
+  <li><b>保护清单</b>：<code>--protect-list</code> 输出所有被引用且存在的 run id，供 Task 10 使用。</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：先写测试</b>，夹具是临时 git 仓库、假的 runs 目录和若干 markdown：
+    <ul>
+      <li><code>test_existing_run_ok</code></li>
+      <li><code>test_missing_run_dangling</code></li>
+      <li><code>test_archived_run_ok</code></li>
+      <li><code>test_commit_ok_and_missing</code></li>
+      <li><code>test_path_missing_dangling</code></li>
+      <li><code>test_protect_list_only_existing</code></li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_check_evidence.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
+  <li><input type="checkbox"> <b>Step 3：实现</b>，只用标准库。</li>
+  <li><input type="checkbox"> <b>Step 4：运行并确认通过</b>，6 个测试全部 OK。</li>
+  <li><input type="checkbox"> <b>Step 5：对现有文档跑一遍，作为基准</b>：<code>python3 -I tools/docs/check_evidence.py --runs /mnt/c/Users/solar/xnu-work/runs README.md ROADMAP.md docs/*.md docs/research/*.md docs/superpowers/plans/*.md</code>。把 <code>DANGLING</code> 的数目和清单存到证据目录，供 Task 7 逐项处理。</li>
+  <li><input type="checkbox"> <b>Step 6：Commit</b>：<code>git commit -m "feat(tools): an evidence-link checker for run ids, commits and paths cited in docs"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t6">
+<h3>Task 6：钉死版本，并建立一个现存的新基线 run <span class="tag gate">依赖 D6</span></h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>docs/baseline.md</code></li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：写版本表</b>，每个值都要附上得到它的命令输出：
+    <ul>
+      <li>macOS build（<code>assets</code> 目录名，及 run 内 <code>sw_vers</code>）；</li>
+      <li>XNU tag 与 rev（来自 run 的 <code>meta.txt</code>）；</li>
+      <li>宿主内核（<code>uname -r</code>，<code>LINUX_KDIR</code> 的 tag 和 HEAD）；</li>
+      <li>clang 与 Mesa 版本；</li>
+      <li><code>.wslconfig</code> 的内核路径与 bzImage 的 sha256。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 2：跑基线</b>：从规范树（D1）经 runq 跑一次标准桌面 run，并跑 <code>tests/e2e/chrome-desktop.sh</code>。预期 <code>&lt;run&gt;/e2e/result.txt</code> 全部 PASS；如果有失败，原样记下，不要为了“基线”去修。</li>
+  <li><input type="checkbox"> <b>Step 3：登记</b>：把 run id 写进 <code>docs/baseline.md</code>，标为当前里程碑，并在文中说明 <code>20261204-051045</code> 已经不存在。</li>
+  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs: the pinned baseline (versions and a run that exists)"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t7">
+<h3>Task 7：状态文档对齐 <span class="tag gate">依赖 D7</span></h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Modify: <code>README.md</code>、<code>ROADMAP.md</code>、<code>docs/plan.md</code>、<code>docs/current-issues.md</code>、<code>docs/zh-CN/README.md</code></li>
+  <li>Create: <code>docs/research/2026-12-04-06-worklog.md</code></li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：拆出工作日志</b>：把 <code>current-issues.md:434-747</code> 原样移到 <code>2026-12-04-06-worklog.md</code>，文件头注明“工作日志，结论未经复核”。</li>
+  <li><input type="checkbox"> <b>Step 2：重写 current-issues 的未决问题表</b>。
+    <ul>
+      <li>每行写成“问题 · 已核实的事实（证据） · 未核实的说法 · 对应计划”的格式。</li>
+      <li>至少包括：托管 CPU 卡死、启动黑屏、VAIL/Z0、144 Hz 读回成本（P1 原始帧率 6.8/12.6 fps，取自 <code>evidence-20261206-025613/summary.txt</code>）、mds 和网络问题。</li>
+      <li>删掉已修复的条目，以及过时的 “Next steps”。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 3：plan.md</b>：合并 <code>rescue/windows-*</code> 分支上的 “State (2026-12-03)” 重写，再把阶段状态更新到 git 的事实：ring 已在 12-02 提交，CI 已存在（f4a7365）。</li>
+  <li><input type="checkbox"> <b>Step 4：ROADMAP 和 README</b>：更新 “Now” 和 Status 的日期与内容，加入 144 Hz 目标和实测现状；<code>zh-CN/README.md</code> 跟着同步。</li>
+  <li><input type="checkbox"> <b>Step 5：验证</b>：对这 6 份文档运行 <code>check_evidence.py</code>，预期 <code>DANGLING 0</code>。已归档的 run 要列进 <code>docs/runs-archived.txt</code>，并写明归档位置。</li>
+  <li><input type="checkbox"> <b>Step 6：Commit</b>：<code>git commit -m "docs: status docs aligned with git and existing evidence; the 12-04..06 log moved out of current-issues"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t8">
+<h3>Task 8：计划台账</h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>docs/superpowers/plans/INDEX.md</code></li>
+  <li>Modify: 各计划文件的复选框，以及文件头的状态行</li>
+  <li><code>git mv</code>：6 份 <code>docs/research/2026-12-07-*</code></li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：建台账 INDEX.md</b>。每份计划一行，列为：
+    <ul>
+      <li>状态：<code>active</code>、<code>done</code>、<code>superseded</code>、<code>abandoned</code> 之一；</li>
+      <li>证据：完成它的 commit，或取代它的计划；</li>
+      <li>对应的 spec 或研究文档。</li>
+    </ul>
+    已知的取代关系有两条：<code>boot-ui-*</code> 三份和 <code>display-association-verification</code> 由 <code>2026-12-06-boot-black-screen.md</code> 接手；<code>144hz-readback-zerocopy</code> 的 Task 4（E4）由 <code>2026-12-06-vail-recheck.md</code> 接手。
+  </li>
+  <li><input type="checkbox"> <b>Step 2：对勾</b>：对每份计划的每个 Task，用 <code>git log --oneline -- &lt;它创建或修改的文件&gt;</code> 判断是否做过。做过的勾上，并在行尾附上 commit；拿不准的不勾。</li>
+  <li><input type="checkbox"> <b>Step 3：日期错位的研究文件</b>：6 个 <code>2026-12-07-*</code> 研究文件按首次提交日期 <code>git mv</code> 为 <code>2026-12-06-*</code>，同时改掉仓库里所有对它们的引用。验证：<code>grep -rn "2026-12-07-" docs tools scripts tests</code> 只剩下对真正 12-07 事物的引用（预期为 0），并且 <code>check_evidence.py</code> 预期 <code>DANGLING 0</code>。</li>
+  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs(plan): a plan ledger with evidence; plans ticked from git; misdated research files renamed"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t9">
+<h3>Task 9：构建根与 run 入口卫生</h3>
+<p><b>Files:</b></p>
+<ul>
+  <li>Create: <code>scripts/run/p1/run-p1.sh</code>（从 <code>/home/solar/beringia-work/p1/run-p1.sh</code> 纳入 git）</li>
+  <li>Modify: 引用它的 <code>docs/development/testing.md</code> 和 4 份计划</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：入口纳入 git</b>：把 <code>run-p1.sh</code> 复制进仓库。写死的路径改为读 <code>scripts/lib/env.sh</code> 里的变量，旧位置留一行 <code>exec</code> 转发，这样 runq 里排着的 job 不会断。验证：<code>bash -n scripts/run/p1/run-p1.sh</code>，并且 <code>check_evidence.py</code> 对引用它的文档报告零悬空。</li>
+  <li><input type="checkbox"> <b>Step 2：构建根</b>：
+    <ul>
+      <li>列出 <code>beringia-work/build144-*</code> 等目录，并用 <code>grep -l</code> 查它们是否出现在 <code>local.env</code>、runq 的 job 和 <code>scripts/</code> 里；</li>
+      <li>没有被引用的，列入 Task 10 的删除清单；</li>
+      <li>CLAUDE.md 里关于构建根的描述，在 Task 3 已经按 ADR 改正。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 3：bundle manifest 缺口</b>：
+    <ul>
+      <li>跑 <code>python3 tests/tools/test_check_artifacts.py -v</code>，并对 <code>beringia-work/gpu/dzn/remote-client-perf/XnuCpuMetal.bundle</code> 运行仓库里的 artifact 检查工具（以该测试导入的模块为准）；</li>
+      <li>原样记录结果，并把 hygiene 计划在 INDEX 里的状态改成与事实一致；</li>
+      <li>补齐 manifest 不在本计划范围内，在 INDEX 里登记为待办即可。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "chore(run): run-p1.sh under version control; build roots and the manifest gap recorded"</code></li>
+</ul>
+</div>
+
+<div class="task" id="t10">
+<h3>Task 10：归档与删除 <span class="tag gate">依赖 D4、D6，且每项单独确认</span></h3>
+<p><b>Interfaces:</b></p>
+<ul>
+  <li>Consumes：Task 1 的清点工具；Task 5 的 <code>--protect-list</code>；Task 9 的删除清单。</li>
+</ul>
+<ul class="steps">
+  <li><input type="checkbox"> <b>Step 1：删除前清点</b>：对每个待删目录重跑 <code>tree_inventory.py</code>，预期 <code>TOTAL 0</code>，或者剩余项都在 <code>rescue.tsv</code> 里有着落。不满足的，不删。</li>
+  <li><input type="checkbox"> <b>Step 2：逐项确认并删除</b>：把带清点结果的清单交给你逐项确认，然后把确认过的目录移到 <code>D:\beringia-archive\trees-20261206\</code>（不是直接 <code>rm</code>）。worktree 一律用 <code>git worktree remove</code>，绝不移动 gpu12。前后各跑一次 <code>git worktree list</code>，另跑 <code>git -C /home/solar/wt/gpu-main status</code> 和 <code>git -C /home/solar/wt/main-integrate status</code>，预期都正常。</li>
+  <li><input type="checkbox"> <b>Step 3：run 归档</b>：
+    <ul>
+      <li>保护清单 = <code>check_evidence.py --protect-list</code> 的输出，加上 Task 6 的基线 run；</li>
+      <li>其余 run 移到 <code>D:\beringia-archive\runs\</code>，移走的 id 追加到 <code>docs/runs-archived.txt</code>；</li>
+      <li>完成后对全部文档再跑一次检查器，预期 <code>DANGLING 0</code>。</li>
+    </ul>
+  </li>
+  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs: the archived runs and trees, and where they went"</code></li>
+</ul>
+</div>
+
+<h2>执行顺序</h2>
+<pre><code>Task 1 (清点+备份) → Task 2 (救回) → [你决定 D1–D7] → Task 3 (ADR/CLAUDE.md)
+                                                   ├→ Task 4 (分支对账)
+Task 5 (检查器, 可与 1–4 并行) ────────────────────┼→ Task 6 (基线) → Task 7 (状态文档) → Task 8 (台账)
+                                                   └→ Task 9 (入口/构建根)
+全部完成后 → Task 10 (归档与删除, 逐项确认)</code></pre>
+
+</main>
+</body>
+</html>
