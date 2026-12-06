@@ -6,7 +6,7 @@
 #
 #   gpu/dxg/scripts/ring-run.sh [--expect-open | --expect-unsupported]
 #
-# - Boots the desktop configuration as remote-run.sh does (the image with the OS cryptex, 4 CPUs, Metal for
+# - Boots the desktop configuration as remote-run.sh does (the golden image, 4 CPUs, Metal for
 #   applications) with the remote-capable CPU Metal bundle, gpuring and metaltest from build-remote-client.sh
 #   ($BERINGIA_REMOTE_CLIENT_OUT, default $BERINGIA_WORK/gpu/dzn/remote-client), and this tree's kernel (BERINGIA_KERNEL).
 # - The daemon runs gpuring (plain, in a sandbox that admits only AGXDeviceUserClient, in one that admits none), then
@@ -33,7 +33,7 @@ for f in "$rc/XnuCpuMetal.bundle/Contents/Frameworks/libxnu_m2v_local.dylib" "$r
 done
 [ ! -d /sys/module/beringia_xnu ] || die "a run is active"
 
-export BERINGIA_GOLDEN=${BERINGIA_REMOTE_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
+log "golden: $BERINGIA_GOLDEN"
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
 export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 

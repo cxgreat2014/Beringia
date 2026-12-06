@@ -17,7 +17,7 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 | gate | artifacts (`--gate`) | boot variant | golden |
 |---|---|---|---|
 | `p1` | `macos`, `gpud` | the default bring-up | recorded in the run |
-| `p1-gpu` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.cryptex.img` |
+| `p1-gpu` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.container.img` (`scripts/lib/env.sh`) |
 | `p2` | `macos`, `gpud`, `winview` | the acceptance P2 variant | recorded in the run |
 | `p3` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance P3 variant | recorded in the run |
 | `soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |

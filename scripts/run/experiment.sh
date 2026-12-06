@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 	*) die "unknown option $1 (see the header of $0)" ;;
 	esac
 done
-: "${BERINGIA_GOLDEN:?set BERINGIA_GOLDEN (local.env)}"
+: "${BERINGIA_GOLDEN:?BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)}"
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the evidence goes there}"
 # One experiment per instance at a time, from the disk copy on: boot.sh's lock covers only the module load, so two
 # experiments started close together both made (and patched) a 30 GB copy before the second was refused (2026-11-28).

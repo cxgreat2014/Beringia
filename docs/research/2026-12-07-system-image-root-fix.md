@@ -595,3 +595,114 @@ container: xid 301, block size 4096, 4 volume(s)
 | `rootfix-t3-rw-673222` | 0 | 0 |
 
 构建作业结束时，dmesg 里没有 apfs 的行（作业末尾 `dmesg | grep -i apfs | tail -30` 的输出为空）。
+
+## 5. Task 4：golden 只在一处定义，所有入口都读它
+
+**范围**：只改代码和几处直接描述 golden 来源的文档，不启动 macOS，不动启动参数、`beringia_hide_preboot` 和每次 run 的 image patch（那些归 Task 5）。本任务与 Task 5 在同一个临时分支上，两者一起合入（RF11）。
+
+### 5.1 定义
+
+- `scripts/lib/env.sh:48-52` 定义默认值 `: "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.container.img}"`，即 Task 3 构建的容器（4.4）。`scripts/lib/env.sh:57` 把它加进 export。
+- **local.env 仍可覆盖。** env.sh 先读 local.env（`scripts/lib/env.sh:10`），再给默认值。
+- **用 `=` 而不是 `:=`。**
+  - 未设置时取默认值；设为空（`BERINGIA_GOLDEN=`）表示不要 golden。
+  - 这样 `scripts/run/boot.sh:117` 原有的“没有 `BERINGIA_DISK` 也没有 golden 就不拷盘”的启动方式还能用。
+  - `scripts/run/experiment.sh:48` 和 `scripts/run/disk-copy.sh:39` 对空值照旧拒绝，只是提示改为指向 env.sh。
+- **export 的理由。** 入口在日志里打印的值，就是它启动的 experiment.sh、boot.sh 实际用的值。测试检查了子进程看到的是同一个值。
+
+### 5.2 各入口：之前 → 之后
+
+“之前”的行号是 `de7d8d9` 上的，“之后”的行号是本任务提交上的。
+
+| 入口 | 之前 | 之后 |
+|---|---|---|
+| `scripts/run/chrome-demo.sh` | `:67` `BERINGIA_GOLDEN=${BERINGIA_CHROME_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}`；`:18` 文件头说明这个变量；`:137` 日志只打印文件名 | 删掉这一行。`:18` 改为说明 golden 由 env.sh 选定。`:136` 打印完整路径。`:43` 的注释不再列 `BERINGIA_GOLDEN`，因为本入口不再 export 它 |
+| `gpu/dxg/scripts/remote-run.sh` | `:63` `${BERINGIA_REMOTE_GOLDEN:-…/system.cryptex.img}`；`:8`、`:21` 文件头 | 删掉这一行。`:8` 改为“the golden image”，`:21` 删掉这个变量。`:137` 打印完整路径 |
+| `gpu/dxg/scripts/ring-run.sh` | `:36` 同上；`:9` 文件头 | `:36` 改为 `log "golden: $BERINGIA_GOLDEN"`；`:9` 改为“the golden image” |
+| `gpu/dxg/scripts/ws-metal-trial.sh` | `:58` 同上 | `:58` 改为 `log "golden: $BERINGIA_GOLDEN"` |
+| `scripts/run/p1/run-p1.sh` | `:63` 写死 `$BERINGIA_ASSETS/system.cryptex.img`；`:60-62` 关于 `system.golden.img` 的注释 | 删掉这四行，保留 `say "golden: $BERINGIA_GOLDEN"`（现 `:62`） |
+| `tests/gpu/joint.sh`（brief 没列，守卫命中） | `:199` `${BERINGIA_JOINT_GOLDEN:-…/system.cryptex.img}`，用于 part b；part a 经 ring-run.sh | `:199` 改为 `log "part b boots a copy of $BERINGIA_GOLDEN"`，两部分用同一个 golden |
+| `tests/gates/preflight.py`（brief 没列，守卫命中） | `:42` p1-gpu 门禁要求 golden 名为 `system.cryptex.img`；`:10` 文档串 | `:44` 改为 `system.container.img`。不改的话，P1 入口在容器上会被自己的门禁拒绝。文档串写明：local.env 指向别的镜像时，门禁不通过 |
+
+**文档和注释，跟着改。** 这几处只描述 golden 从哪里来：
+
+- `scripts/run/boot.sh:24-25`、`scripts/run/disk-copy.sh:9`，以及 `docs/debugging.md` 里 `BERINGIA_GOLDEN` 那一行和 `chattr` 那一行；
+- `docs/development/testing.md` 的 p1-gpu 一行；
+- `docs/usage.md` 里 chrome-demo 的那一条。
+
+usage.md 的镜像一节、ADR 0011、`docs/baseline.md` 仍写着 `system.cryptex.img`，归 Task 8。
+
+**rescue 的 chrome-demo h4 不移植。** 它数卷数，容器就不加 `beringia_hide_preboot=1`（见第 1 节）。golden 只有容器一种，按卷数分支就没有要区分的情况；去掉 hide 归 Task 5。
+
+### 5.3 P1 注释里的理由（未核实；不保留）
+
+- 被删的注释说两件事，都没有 run id：
+  - `system.cryptex.img` 的用户空间与 remote-client bundle 相配；
+  - `system.golden.img` 让 WindowServer 在 `MetalTiledBacking::PrepareForUse` 抛异常（`consecutiveCrashCount=15`）。
+- `docs/research/2026-12-05-build-artifact-hygiene.md:7-14` 对同样的症状给出另一个原因：每次 run 拷入的是旧的 `XnuCpuMetal.bundle`（12-01 构建），缺 12-04 加的 `newTiledTextureWithDescriptor:offset:bytesPerRow:`。那也是先前 agent 的记录。
+- 两种说法都未核实。
+- 而且本任务之后，入口不再能自己选镜像；`system.golden.img` 只剩 gpu-main 的 local.env 还指向它（见 5.5）。所以那条注释不留，也不改写成一行说明。
+- P1 的 GPU 路径在容器上能否工作，由 Task 7 Step 3 验证（计划 Review Focus 2）。
+
+### 5.4 测试
+
+`tests/tools/test_one_golden.py`，三个测试：
+
+- **`test_env_default_is_container`。**
+  - 把 `scripts/lib` 复制到一个没有 local.env 的临时根，以 `env -i HOME=… BERINGIA_ROOT=<临时根> bash -c '. …/env.sh; …'` 运行。
+  - 检查：值以 `/system.container.img` 结尾；等于 `$BERINGIA_ASSETS/system.container.img`；子进程看到同一个值。
+- **`test_local_env_and_the_caller_override_the_default`**（brief 之外加的）。
+  - 检查：local.env 的 `:=` 覆盖默认值；调用者给的值覆盖默认值；设为空时保持为空。
+  - 它在实现之前也能通过，守护的是 5.1 的 `=` 写法：若改成 `:=`，空值一项会失败。
+- **`test_no_entry_picks_its_own_golden`。**
+  - 执行 `git grep -n -I -E <正则> -- scripts/*.sh scripts/*.py gpu/*.sh gpu/*.py tests/*.sh tests/*.py ':(exclude)scripts/lib/env.sh'`。git pathspec 里的 `*` 可以跨目录。
+  - 预期没有输出（rc=1）。
+
+**正则**：计划给的是 `(CHROME|REMOTE)_GOLDEN|GOLDEN[:=-]+[$]BERINGIA_ASSETS|system[.](cryptex|golden)[.]img`，这里另加了一项 `BERINGIA_[A-Z0-9]+_GOLDEN`。
+
+- 加它是为了守住任何“入口自己的 golden 变量”，例如 `BERINGIA_JOINT_GOLDEN`。
+- 它不匹配 `BERINGIA_GOLDEN` 本身，所以只会更严，不会放宽。
+
+**范围的判定**：
+
+- 改完之后，范围内命中 0 行。
+- 除了 `scripts/lib/env.sh`，不需要按路径排除任何文件。`tests/disk/container.sh` 自己做临时镜像，不含这些名字。
+- `tools/` 不在范围内（计划原样）。下面这几处都不是在选 golden：
+
+  | 位置 | 是什么 | 去向 |
+  |---|---|---|
+  | `tools/disk/build-container.sh:7` | 用法说明，`system.cryptex.img` 是构建输入（SOURCE） | 不动 |
+  | `tools/disk/framework-links.py:9` | 描述源镜像的文档串 | Task 5 改写文件头 |
+  | `tools/disk/overrides.sh:28` | 回退到 `$BERINGIA_GOLDEN`，只读取 | Task 5 退役它（RF8） |
+
+**RED**：在 `de7d8d9` 上只加测试文件，`python3 tests/tools/test_one_golden.py -v`：
+
+```
+test_env_default_is_container ... FAIL          (AssertionError: False is not true : BERINGIA_GOLDEN='')
+test_local_env_and_the_caller_override_the_default ... ok
+test_no_entry_picks_its_own_golden ... FAIL     (13 行：remote-run.sh:21,63  ring-run.sh:36  ws-metal-trial.sh:58
+                                                 chrome-demo.sh:18,67  run-p1.sh:60,61,63  preflight.py:10,42  joint.sh:199)
+Ran 3 tests ... FAILED (failures=2)
+```
+
+**GREEN**（改完之后，同一条命令）：`Ran 3 tests … OK`。`python3 -m unittest discover -s tests/tools -p 'test_*.py'`：`Ran 118 tests … OK`。
+
+**其他检查**：
+
+- 改过的 10 个 shell 文件都通过 `bash -n`。
+- `shellcheck -S warning` 的结果与 `de7d8d9` 相同：逐文件比较去掉行号的输出，差异为 0。
+
+**rebase 之后**：分支 rebase 到 work-144hz 的 `3443838`，重跑同两条命令：`Ran 3 tests … OK`，全套 `Ran 132 tests … OK`。全套多出的 14 个测试来自基底上的新提交，本任务没有改动它们。
+
+**证据链接**：`tools/docs/check_evidence.py` 检查本文：DANGLING 0。`docs/usage.md`（11）和 `docs/debugging.md`（1）的 DANGLING 数与 `3443838` 上的相同，都不在本任务改的行里。
+
+**输出原文**：`/home/solar/beringia-work/evidence/image-root-fix/` 下的 `t4-red.txt`、`t4-green.txt`、`t4-suite.txt`，以及 rebase 之后的 `t4-green-rebased.txt`、`t4-suite-rebased.txt`。
+
+### 5.5 local.env（不进 git，本任务不改）
+
+gpu-main 的 `local.env:20` 是 `: "${BERINGIA_GOLDEN:=/home/solar/beringia-work/assets/25A353/system.golden.img}"`，上面 `:18-19` 是它的注释。没有设置 `BERINGIA_CHROME_GOLDEN`、`BERINGIA_REMOTE_GOLDEN`、`BERINGIA_JOINT_GOLDEN`。
+
+- 以前各入口用自己的默认值盖过这一行，所以它们启动的是 `system.cryptex.img`。
+- 本任务之后，入口不再设置 golden，local.env 这一行就会生效，启动 `system.golden.img`。p1-gpu 的门禁会拒绝它，其他入口不会。
+- 所以合入时必须同时删掉 `local.env:18-20`。按 RF11，由控制者在合入 Task 4、5 时做。
+- 同一文件 `:22` 的 `BERINGIA_BOOT_ARGS` 里也有 `beringia_hide_preboot=1`。不自己设置启动参数的运行（直接调用 experiment.sh 或 boot.sh）会用到它，归 Task 5 和控制者。
