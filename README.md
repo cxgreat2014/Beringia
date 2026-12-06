@@ -18,8 +18,9 @@ disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 > On the GPU path WindowServer renders through a remote Metal device on the host's GPU (an RTX 3060 Ti through Mesa's
 > dozen): in P1 run `20261206-025613` the display ring showed all 2099 frames it was sent, but a capture of one window
 > averaged 6.8 and 12.6 frames a second, where the goal is 144 at 1920x1080 ([ROADMAP.md](ROADMAP.md#goal-144-hz)).
-> Safari, Terminal and TextEdit windows and `ssh` into macOS were shown in runs before 2026-12-04 that no longer exist
-> (ROADMAP's History). It is still bring-up: a hand-built system image, AMFI relaxed, and open problems with plans: a
+> Safari, Terminal and TextEdit windows and `ssh` into macOS rest on runs from before 2026-12-04 whose directories are
+> gone (only their macOS unified logs are archived), and the baseline skips those checks for want of an ssh key
+> ([docs/plan.md](docs/plan.md#goal-parity-with-xnulinux), the Applications and Network rows). It is still bring-up: a hand-built system image, AMFI relaxed, and open problems with plans: a
 > hosted CPU that wedges during a run, a black screen during the boot, whether the host can share GPU objects
 > ([docs/current-issues.md](docs/current-issues.md)). Milestones: [ROADMAP.md](ROADMAP.md); the plan:
 > [docs/plan.md](docs/plan.md).
