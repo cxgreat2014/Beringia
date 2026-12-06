@@ -385,49 +385,49 @@
 </div>
 
 <div class="task" id="t9">
-<h3>Task 9：构建根与 run 入口卫生</h3>
+<h3>Task 9：构建根与 run 入口卫生 <span class="tag ro">done: e15447f, 3dbfc96</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>scripts/run/p1/run-p1.sh</code>（从 <code>/home/solar/beringia-work/p1/run-p1.sh</code> 纳入 git）</li>
   <li>Modify: 引用它的 <code>docs/development/testing.md</code> 和 4 份计划</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：入口纳入 git</b>：把 <code>run-p1.sh</code> 复制进仓库。写死的路径改为读 <code>scripts/lib/env.sh</code> 里的变量，旧位置留一行 <code>exec</code> 转发，这样 runq 里排着的 job 不会断。验证：<code>bash -n scripts/run/p1/run-p1.sh</code>，并且 <code>check_evidence.py</code> 对引用它的文档报告零悬空。</li>
-  <li><input type="checkbox"> <b>Step 2：构建根</b>：
+  <li><input type="checkbox" checked> <b>Step 1：入口纳入 git</b>：把 <code>run-p1.sh</code> 复制进仓库。写死的路径改为读 <code>scripts/lib/env.sh</code> 里的变量，旧位置留一行 <code>exec</code> 转发，这样 runq 里排着的 job 不会断。验证：<code>bash -n scripts/run/p1/run-p1.sh</code>，并且 <code>check_evidence.py</code> 对引用它的文档报告零悬空。</li>
+  <li><input type="checkbox" checked> <b>Step 2：构建根</b>：
     <ul>
       <li>列出 <code>beringia-work/build144-*</code> 等目录，并用 <code>grep -l</code> 查它们是否出现在 <code>local.env</code>、runq 的 job 和 <code>scripts/</code> 里；</li>
       <li>没有被引用的，列入 Task 10 的删除清单；</li>
       <li>CLAUDE.md 里关于构建根的描述，在 Task 3 已经按 ADR 改正。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 3：bundle manifest 缺口</b>：
+  <li><input type="checkbox" checked> <b>Step 3：bundle manifest 缺口</b>：
     <ul>
       <li>跑 <code>python3 tests/tools/test_check_artifacts.py -v</code>，并对 <code>beringia-work/gpu/dzn/remote-client-perf/XnuCpuMetal.bundle</code> 运行仓库里的 artifact 检查工具（以该测试导入的模块为准）；</li>
       <li>原样记录结果，并把 hygiene 计划在 INDEX 里的状态改成与事实一致；</li>
       <li>补齐 manifest 不在本计划范围内，在 INDEX 里登记为待办即可。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "chore(run): run-p1.sh under version control; build roots and the manifest gap recorded"</code></li>
+  <li><input type="checkbox" checked> <b>Step 4：Commit</b>：<code>git commit -m "chore(run): run-p1.sh under version control; build roots and the manifest gap recorded"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t10">
-<h3>Task 10：归档与删除 <span class="tag gate">依赖 D4、D6，且每项单独确认</span></h3>
+<h3>Task 10：归档与删除 <span class="tag gate">依赖 D4、D6，且每项单独确认</span> <span class="tag ro">done: de2d694</span></h3>
 <p><b>Interfaces:</b></p>
 <ul>
   <li>Consumes：Task 1 的清点工具；Task 5 的 <code>--protect-list</code>；Task 9 的删除清单。</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：删除前清点</b>：对每个待删目录重跑 <code>tree_inventory.py</code>，预期 <code>TOTAL 0</code>，或者剩余项都在 <code>rescue.tsv</code> 里有着落。不满足的，不删。</li>
-  <li><input type="checkbox"> <b>Step 2：逐项确认并删除</b>：把带清点结果的清单交给你逐项确认，然后把确认过的目录移到 <code>D:\beringia-archive\trees-20261206\</code>（不是直接 <code>rm</code>）。worktree 一律用 <code>git worktree remove</code>，绝不移动 gpu12。前后各跑一次 <code>git worktree list</code>，另跑 <code>git -C /home/solar/wt/gpu-main status</code> 和 <code>git -C /home/solar/wt/main-integrate status</code>，预期都正常。</li>
-  <li><input type="checkbox"> <b>Step 3：run 归档</b>：
+  <li><input type="checkbox" checked> <b>Step 1：删除前清点</b>：对每个待删目录重跑 <code>tree_inventory.py</code>，预期 <code>TOTAL 0</code>，或者剩余项都在 <code>rescue.tsv</code> 里有着落。不满足的，不删。</li>
+  <li><input type="checkbox" checked> <b>Step 2：逐项确认并删除</b>：把带清点结果的清单交给你逐项确认，然后把确认过的目录移到 <code>D:\beringia-archive\trees-20261206\</code>（不是直接 <code>rm</code>）。<i>执行时按用户 2026-12-07 的原话“能删的就删”改为直接删除，各树的 bundle 即归档，见 <code>docs/research/2026-12-07-cleanup-record.md</code> §1。</i>worktree 一律用 <code>git worktree remove</code>，绝不移动 gpu12。前后各跑一次 <code>git worktree list</code>，另跑 <code>git -C /home/solar/wt/gpu-main status</code> 和 <code>git -C /home/solar/wt/main-integrate status</code>，预期都正常。</li>
+  <li><input type="checkbox" checked> <b>Step 3：run 归档</b>：
     <ul>
       <li>保护清单 = <code>check_evidence.py --protect-list</code> 的输出，加上 Task 6 的基线 run；</li>
       <li>其余 run 移到 <code>D:\beringia-archive\runs\</code>，移走的 id 追加到 <code>docs/runs-archived.txt</code>；</li>
       <li>完成后对全部文档再跑一次检查器，预期 <code>DANGLING 0</code>。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs: the archived runs and trees, and where they went"</code></li>
+  <li><input type="checkbox" checked> <b>Step 4：Commit</b>：<code>git commit -m "docs: the archived runs and trees, and where they went"</code></li>
 </ul>
 </div>
 
