@@ -144,7 +144,7 @@ T22 部分的去向：
 **N1：Task 2 的文件清单缺了三个文件。** `tools/disk/icon-caches.sh`、`tools/disk/hosted-settings.py`、`scripts/run/chrome-demo.sh` 不在清单里，但它们都有挂载调用方性质的 T22 块：icon-caches h1 的注释和 h2/h3/h4、hosted-settings h1/h2 的 EROFS、chrome-demo h6 的第二次 hosted-settings。
 
 - work-144hz 的 `icon-caches.sh harvest` 仍然直接 `mount -t apfs -o ro,loop`，不带 `vol=`（`tools/disk/icon-caches.sh:60`）。对容器，这只会挂上卷 0，即 System 卷；而 `/Library` 是 firmlink，`Library/Caches/com.apple.iconservices.store` 在 Data 卷上。所以 harvest 会在 `tools/disk/icon-caches.sh:62` 报 "no … in the copy" 退出。wip 的 h2/h3 改为经 container-mount.sh 挂载，修的就是这一点。
-- `install` 的检查（`tools/disk/icon-caches.sh:86`）是 `[ -d "$mnt/System/Library" ]`。在容器的 Data 卷根上它很可能能通过，理由同 N4（未核实）。所以 wip 的 h4 是防御性的，不是修复。
+- `install` 的检查（`tools/disk/icon-caches.sh:86`）是 `[ -d "$mnt/System/Library" ]`。在容器的 Data 卷根上它很可能能通过，理由同 N4（Task 3 已核实，见 4.4）。所以 wip 的 h4 是防御性的，不是修复。
 - 图标缓存在 work-144hz 上默认关闭（`scripts/run/chrome-demo.sh:111`，`BERINGIA_ICON_CACHES` 默认 0），所以平时无害；开启后，harvest 在容器上是坏的。
 
 是否并入 Task 2，由控制者决定。
@@ -432,15 +432,21 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 - 脚本（t3-step2-test.sh 至 t3-step6-rw.sh）、Step 1 的日志 t3-step1-apfsprogs.log，以及各作业日志的副本，都在 `/home/solar/beringia-work/evidence/image-root-fix/`。作业日志按作业号命名。
 - 与第 3 节一样，下文只写作业名和末尾的 pid。
 
-| 作业 | 开始（2026-12-07） | rc | 内容 |
-|---|---|---|---|
-| Step 1（不经队列） | 03:41:48 | 0 | 构建 apfsprogs，见 4.1 |
-| `rootfix-t3-test-641412` | 03:43:16 | 0 | Step 2，见 4.2 |
-| `rootfix-t3-refuse-643657` | 03:43:34 | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
-| `rootfix-t3-rename-645950` | 03:43:59 | 0 | Step 4，见 4.3 |
-| `rootfix-t3-build-648080` | 03:44:16 | 0 | Step 5 构建，用时 428 s，见 4.4 |
-| `rootfix-t3-inspect-669613` | 03:51:39 | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
-| `rootfix-t3-rw-673222` | 03:52:21 | 0 | Step 6，见 4.5 |
+| 作业 | 运行（2026-12-07） | 树 | rc | 内容 |
+|---|---|---|---|---|
+| Step 1（不经队列） | 03:41:48 起 | `f8d29da` | 0 | 构建 apfsprogs，见 4.1 |
+| `rootfix-t3-test-641412` | 03:43:21–03:43:23 | `f8d29da` | 0 | Step 2，见 4.2 |
+| `rootfix-t3-refuse-643657` | 03:43:37–03:43:39 | `b8b8fdd` | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
+| `rootfix-t3-rename-645950` | 03:44:04–03:44:06 | 不用树里的工具 | 0 | Step 4，见 4.3。只有 `chattr`、`mv` |
+| `rootfix-t3-build-648080` | 03:44:19–03:51:28 | `b8b8fdd` | 0 | Step 5 构建，`build-container.sh` 本身用时 428 s，见 4.4 |
+| `rootfix-t3-inspect-669613` | 03:51:40–03:52:10 | `b8b8fdd` | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
+| `rootfix-t3-rw-673222` | 03:52:23–03:54:47 | `b8b8fdd` | 0 | Step 6，见 4.5 |
+
+- **时间。** 作业的起止取自 runq 作业文件里的 `started=` 和 `ended=`。Step 1 的时间取自它日志的第一行。第一版这一栏写的是提交时间，也就是作业号里的时间，修复第 1 轮已改正。
+- **树。** 各作业运行的树，是日志第二行记下的 gpu-main HEAD；Step 1 的记在它日志的第一行。
+  - 期间 work-144hz 由别的 agent 前进了两个提交：`e9ed74a`、`b8b8fdd`。
+  - 这两个提交只改了 host/、loader/、docs/debugging.md、tests/host/。
+  - 所以 `tools/disk/` 和 `scripts/lib/` 在这两棵树上相同。
 
 ### 4.1 Step 1：apfsprogs
 
@@ -484,7 +490,26 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 
 - 命令：`tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img`。`BERINGIA_APP_CRYPTEX` 取自 local.env：`.../installer/ota-25A353-full/app-patch/reference/090-87766-656.dmg`。
 - 各阶段的起点：System 03:44:20，Data 03:48:18，Preboot 03:49:17；末行是 `==> built /home/solar/beringia-work/assets/25A353/system.container.img`。
-- 构建期间没有加载 macOS 模块（作业开始时检查；队列里也没有 run 作业）。所以 `drop_cache_if_idle`（`tools/disk/build-container.sh:112-123`）每次都执行了：日志里有 7 行 `drop caches: done`，0 行 `skipped`。
+- **macOS 模块和缓存清理。**（第一版写“构建期间没有加载 macOS 模块”，这不对，修复第 1 轮改正如下。）
+  - **作业开始时。** 03:44:19，没有加载 macOS 模块。
+  - **缓存清理。** `drop_cache_if_idle`（`tools/disk/build-container.sh:112-123`）打印了 7 行 `drop caches: done`，都在 03:44:20 到 03:48:18 之间；`skipped` 0 行。
+  - **构建期间的模块加载。** 构建作业运行于 03:44:19–03:51:28。其间，wedge 计划的 selftest run 作业（slot whole）先后执行，加载 beringia_host。时间取自各作业文件，加载记录取自各作业日志里的 `beringia_host 1 loading` 和 `insmod rc=`：
+
+    | 作业 | 运行 | insmod |
+    |---|---|---|
+    | `wedge-w5-bootidt-655616` | 03:50:22–03:50:39 | rc=0 |
+    | `wedge-w5-control-655572` | 03:50:45–03:50:57 | rc=0 |
+    | `wedge-w5-green-655550` | 03:51:01–03:51:18 | rc=0 |
+    | `wedge-w5-nonmis-655638` | 03:51:23–03:51:25 | rc=1，“Invalid parameters”，模块开始加载但没有留下 |
+    | `wedge-w5-restart-655594` | 03:51:29–03:51:48 | rc=0；在构建结束之后，与检查作业（03:51:40–03:52:10）重叠 |
+
+  - **镜像为什么不受影响。**
+    - 模块最早在 03:50:22 加载，晚于拷贝结束（`== done copying: 03:49:17`，`tools/disk/build-container.sh:198`）。清缓存的后台循环在拷贝结束时已由 unshare 那段的 EXIT trap 停掉（`tools/disk/build-container.sh:81`）。所以有模块加载时，这个检查已经不再运行，`skipped` 是 0 并不说明模块没有加载过。
+    - 清缓存防的是：经 linux-apfs-rw 拷贝时内存分配失败，挂载变成只读（`tools/disk/build-container.sh:105-109`）。03:49:17 之后再没有经 linux-apfs-rw 的写入。
+    - 之后的标志修正，由 `tools/disk/apfs-inode-flags.py:116` 和 `tools/disk/apfs-xattr-flags.py:37` 以 `r+b` 直接写镜像文件（`tools/disk/build-container.sh:200-215`）。apfsck 和 apfs-volumes.py 只读。
+    - 镜像的最后一次写入在 03:50:05（文件 mtime），早于模块第一次加载。
+    - 结果经过检查：apfsck 没有发现问题，每个卷的 files、dirs、next_obj_id 都与 12-03 的容器相同（见下）。
+    - 检查作业只读挂载，不清缓存。它与 restart 作业重叠，不影响读到的内容。
 - `framework-links: 25 framework(s), 60 link(s)`；firmlinks 18 条，`com.apple.fs.firmlink flags 0x4 set on 18 of 18 records`。
 - apfsck 没有报告问题：`tools/disk/build-container.sh:218` 只在有发现时打印 warning，日志里没有这一行。
 
@@ -496,6 +521,7 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 | 大小 | 42949672960 字节（40 GiB，稀疏），实际占用 32G |
 | mtime | 2026-12-07 03:50:05 |
 | sha256 | `cf8657a992dad96ecb54959a66e1e2cf8d122553ffdb53982194648c1dffe1b2` |
+| sha256 文件 | `/home/solar/beringia-work/evidence/image-root-fix/system.container.img.sha256`。内容是检查作业日志里 `sha256:` 那一行的原样（没有重新计算），格式与 `sha256sum` 的输出相同，可以直接用 `sha256sum -c` 核对 |
 
 `tools/disk/apfs-volumes.py` 的输出（作业 `rootfix-t3-inspect-669613`；构建日志里的一样）：
 
