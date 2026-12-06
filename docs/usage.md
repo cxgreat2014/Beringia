@@ -118,10 +118,11 @@ sudo tools/input/inject.py scroll down 5            # and the wheel (up, down, l
 sudo tools/debug/fbshot.py out.png                  # one screenshot
 ```
 
-The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `hosted-settings.py`
-turns macOS's "natural" direction off for the account (System Settings, Mouse, can turn it back on). macOS gets a wheel
-in whole notches; a touchpad's fractions of a notch add up in the kext, but there is no pixel-precise scrolling, no
-momentum and no gestures.
+The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `gui-user.py` turns
+macOS's "natural" direction off in the account's own preferences when it makes the account
+(`tools/disk/gui-user.py:117-121`; System Settings, Mouse, can turn it back on). macOS gets a wheel in whole notches; a
+touchpad's fractions of a notch add up in the kext, but there is no pixel-precise scrolling, no momentum and no
+gestures.
 
 #### The native viewer
 
