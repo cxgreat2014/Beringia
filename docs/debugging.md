@@ -149,6 +149,7 @@ the recall never act on a CPU at once.
 | `beringia_host.ko wedge_secs=3` | (default; writable) seconds in a row in the foreign world without a host call before a running CPU is reported; 0: no watch. |
 | `beringia_host.ko wedge_nmis=0` | (default; writable) diagnostic NMIs sent to a reported CPU, one a second while it stays wedged, to learn where XNU is; 0: none. Off by default (below). |
 | `beringia_xnu.ko debug_wedge=N` | (debug; writable, default -1) from its next forwarded interrupt on (after Linux's handler has had it), hosted CPU N spins in the foreign world with interrupts off, as `debug_halt_spin` does, but while the run goes on. Once per load. |
+| `beringia_host.ko debug_early_nmis=K` | (debug; writable, default 0) fault injection into the foreign kernel's early NMI path: each CPU gets K NMIs from its first host call seen off the host's boot IDT on (an XNU AP's first console line, CPU 0's first in `i386_init`), each only after 1 ms in the foreign world without a host call (`host/cpu.c`: the recall's guard alone lets an NMI into the host-call trampoline of a busy CPU), claimed as diagnostic NMIs (D lines). |
 
 The lines (`beringia: ` first):
 

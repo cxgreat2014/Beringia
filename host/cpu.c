@@ -232,6 +232,8 @@ static bool bh_cpu_prepare(int cpu, int linux_cpu)
 
 /* The watch (wedge_secs). */
 static struct timer_list bh_watch_timer;
+static struct timer_list bh_early_timer;	/* debug_early_nmis (below): starts its sampling on Linux CPU 0 */
+static struct hrtimer bh_early_hrtimer;		/* debug_early_nmis: the sampling, pinned to Linux CPU 0 */
 static DEFINE_SPINLOCK(bh_watch_lock);	/* arming the timer: bh_cpu_start, the tick's own re-arm and the stop */
 static bool watch_blocked;		/* a stop is under way, or the module is leaving: the timer is not armed */
 static atomic_t watch_reports;		/* A lines since the module was loaded */
@@ -426,8 +428,130 @@ static void bh_watch_block(bool block)
 	spin_lock_irqsave(&bh_watch_lock, flags);
 	watch_blocked = block;
 	spin_unlock_irqrestore(&bh_watch_lock, flags);
-	if (block)
+	if (block) {
 		timer_delete_sync(&bh_watch_timer);
+		timer_delete_sync(&bh_early_timer);
+		hrtimer_cancel(&bh_early_hrtimer);
+	}
+}
+
+/*
+ * Debug: fault injection into the foreign kernel's NMI path early in a CPU's life, where a kernel that is not ready
+ * for one loses the CPU or the VM (docs/debugging.md, "The run-time wedge watch"). debug_early_nmis=K sends each
+ * running CPU K NMIs from its first host call seen off the host's boot IDT on: for XNU an application processor's
+ * first console line in i386_init_slave, and CPU 0's first in i386_init, both long before the CPU first runs a user
+ * thread. Each counts as a diagnostic NMI, so the foreign kernel's module claims it and logs where the CPU was (the
+ * loader's D line); the next one waits until it is claimed, and one unclaimed 2 ms on is given up.
+ *
+ * The recall's guard (bh_cpu_send_nmi) is not enough here: it trusts a host-call count that has not moved for seconds,
+ * and the trampoline counts a call before it saves the foreign world's state (world_asm.S), so a busy CPU passes the
+ * check in the middle of a call, and the NMI then nests a host call in the one being saved. So a CPU is sampled every
+ * BH_EARLY_PERIOD_NS from Linux CPU 0 and sent one only after BH_EARLY_QUIET samples in a row in the foreign world with
+ * the same count (1 ms, far longer than a trampoline pass), then under the guard. Still debug only: a vCPU the
+ * hypervisor deschedules inside the trampoline for longer, or a host call that starts while the NMI is on its way,
+ * can be hit. Writable while the run goes (it starts at the write, or at the next CPU start); once per start of a
+ * CPU; never during a stop.
+ */
+#define BH_EARLY_PERIOD_NS	250000
+#define BH_EARLY_QUIET		4
+#define BH_EARLY_CLAIM		8	/* samples (2 ms) an NMI may stay unclaimed */
+static unsigned int debug_early_nmis;
+static bool early_ready;			/* both set up (bh_cpu_init): a write at insmod comes before */
+static struct bh_early {
+	bool armed;			/* a host call off the boot IDT was seen */
+	unsigned int sent;		/* NMIs sent since the CPU's start */
+	unsigned int waiting;		/* samples the last one has been pending (0: none pending) */
+	unsigned int quiet;		/* samples in a row in the foreign world with the count below */
+	u64 calls;
+} early[BH_MAX_CPUS];
+
+/* From any CPU: start the sampling on Linux CPU 0 (bh_early_kick runs there and starts the pinned hrtimer). */
+static void bh_early_arm(void)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&bh_watch_lock, flags);
+	if (READ_ONCE(early_ready) && READ_ONCE(debug_early_nmis) && !watch_blocked && !timer_pending(&bh_early_timer)) {
+		bh_early_timer.expires = jiffies + 1;
+		add_timer_on(&bh_early_timer, 0);
+	}
+	spin_unlock_irqrestore(&bh_watch_lock, flags);
+}
+
+static void bh_early_kick(struct timer_list *unused)
+{
+	if (!READ_ONCE(watch_blocked) && !hrtimer_active(&bh_early_hrtimer))
+		hrtimer_start(&bh_early_hrtimer, ns_to_ktime(BH_EARLY_PERIOD_NS), HRTIMER_MODE_REL_PINNED_HARD);
+}
+
+static int bh_early_set(const char *val, const struct kernel_param *kp)
+{
+	int r = param_set_uint(val, kp);
+
+	if (!r)
+		bh_early_arm();
+	return r;
+}
+
+static const struct kernel_param_ops bh_early_ops = {
+	.set = bh_early_set,
+	.get = param_get_uint,
+};
+module_param_cb(debug_early_nmis, &bh_early_ops, &debug_early_nmis, 0644);
+MODULE_PARM_DESC(debug_early_nmis, "debug: NMIs sent to each foreign CPU from its first host call off the host's boot IDT on, each after 1 ms without a host call (0: none)");
+
+/* Hard interrupt context on Linux CPU 0: takes no lock (the watch's tick holds bh_watch_lock without disabling them). */
+static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
+{
+	unsigned int k = READ_ONCE(debug_early_nmis);
+	bool more = false;
+	int i;
+
+	for (i = 0; i < BH_MAX_CPUS && k; i++) {
+		struct bh_early *e = &early[i];
+		struct bh_world *w = &bh_worlds[i];
+		u64 calls;
+
+		if (!READ_ONCE(cpus[i].running) || READ_ONCE(cpus[i].stop) || (e->sent >= k && !e->waiting))
+			continue;
+		more = true;
+		if (e->waiting) {
+			if (atomic_read(&cpus[i].diag_pending) <= 0) {
+				e->waiting = 0;
+			} else if (++e->waiting > BH_EARLY_CLAIM) {
+				e->waiting = 0;
+				if (atomic_xchg(&cpus[i].diag_pending, 0) > 0)
+					bh_logf("cpu %d: debug: early NMI %u was never claimed (debug_early_nmis)", i, e->sent);
+			}
+			continue;
+		}
+		calls = READ_ONCE(w->calls);
+		if (!e->armed) {
+			if (!calls || bh_world_on_boot_idt(w))
+				continue;
+			e->armed = true;
+			bh_logf("cpu %d: debug: early NMIs from host call %llu, the first seen off the host's boot IDT (debug_early_nmis)",
+				i, calls);
+		}
+		if (!READ_ONCE(w->in_foreign) || calls != e->calls) {
+			e->calls = calls;
+			e->quiet = 0;
+			continue;
+		}
+		if (++e->quiet < BH_EARLY_QUIET || !nmi_registered)
+			continue;
+		e->quiet = 0;
+		if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
+			e->sent++;
+			e->waiting = 1;
+			bh_logf("cpu %d: debug: early NMI %u of %u sent to Linux CPU %d after host call %llu (debug_early_nmis)", i,
+				e->sent, k, cpus[i].linux_cpu, calls);
+		}
+	}
+	if (!more || READ_ONCE(watch_blocked))
+		return HRTIMER_NORESTART;
+	hrtimer_forward_now(t, ns_to_ktime(BH_EARLY_PERIOD_NS));
+	return HRTIMER_RESTART;
 }
 
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn)
@@ -458,10 +582,13 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	atomic_set(&c->nmi_pending, 0);
 	c->wake_ns = ktime_get_ns();
 	c->prepared = 0;
+	memset(&early[cpu], 0, sizeof(early[cpu]));	/* debug_early_nmis: this start's */
+	smp_wmb();					/* before the tick can see it running */
 	WRITE_ONCE(c->running, 1);
 	wake_up_process(c->thread);
 	bh_logf("cpu %d: start on Linux CPU %d (thread was %s)", cpu, linux_cpu, prepared ? "prepared" : "just created");
 	bh_watch_arm();
+	bh_early_arm();
 	return 0;
 }
 EXPORT_SYMBOL(bh_cpu_start);
@@ -888,6 +1015,9 @@ int bh_cpu_init(void)
 		cpus[i].linux_cpu = -1;		/* bh_cpu_nmi: no CPU of Linux's until bh_cpu_start */
 	}
 	timer_setup(&bh_watch_timer, bh_watch_tick, TIMER_PINNED);
+	timer_setup(&bh_early_timer, bh_early_kick, TIMER_PINNED);
+	hrtimer_setup(&bh_early_hrtimer, bh_early_fire, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED_HARD);
+	WRITE_ONCE(early_ready, true);
 	/* Without it an NMI that finds the CPU in Linux is unknown to Linux, which may panic on one: no recall then. */
 	/* named per instance: unregistering removes the first handler of that name, which must be this module's own */
 	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, BH_NAME);
