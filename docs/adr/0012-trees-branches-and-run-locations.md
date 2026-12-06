@@ -70,7 +70,7 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
 - `ROADMAP.md`: milestones and goals, with 144 Hz and its measured state added.
 - `docs/current-issues.md`: open problems only, each with evidence (run id, commit, file:line); an entry with no
   evidence says "not verified".
-- `docs/superpowers/plans/INDEX.md`: the ledger of plans (planned, not yet created).
+- `docs/superpowers/plans/INDEX.md`: the ledger of plans (created 2026-12-07 by the consolidation plan's Task 8).
 - The Chinese worklog of 12-04..06 moves to `docs/research/2026-12-04-06-worklog.md`.
 - The Windows `plan.md` rewrite is merged into `docs/plan.md`.
 - Not chosen: one new `docs/status.md` as the single source of status. Status of different kinds (goal, open issue,

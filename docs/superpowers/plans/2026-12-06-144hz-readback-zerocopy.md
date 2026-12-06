@@ -221,7 +221,7 @@ Expected: FAIL `ModuleNotFoundError`
 Run: `python3 -I tests/tools/test_vail_probe.py`
 Expected: `OK`
 
-- [ ] **Step 5: 探针实验（不重建内核优先）**
+- [ ] **Step 5: 探针实验（不重建内核优先）** — 未勾：由 [2026-12-06-vail-recheck.md](2026-12-06-vail-recheck.md) 接手
 
 1. 先查可用的动态路径：`python3 -c` 读 `/proc/config.gz`（或 `/boot/config-$(uname -r)`）确认 `CONFIG_BPF`/`CONFIG_DEBUG_INFO_BTF`；`command -v bpftrace`。
 2. 若可用：kprobe `dxgvmb_send_get_internal_adapter_info` 的返回路径，读 `result` 内存；把输出存进 `docs/research/2026-12-06-b4-capability-probe.md`。
