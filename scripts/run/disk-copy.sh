@@ -6,8 +6,8 @@
 #   scripts/run/disk-copy.sh --attach RUN_ID   prints the path of RUN_ID's disk, made again from its files if needed
 #                                              (a snapshot is gone after a restart of the WSL VM; its files are not)
 #
-# BERINGIA_GOLDEN (local.env) is the golden image; keep it immutable (sudo chattr +i) so nothing can write it. The disk
-# is one of (BERINGIA_DISK_MODE):
+# BERINGIA_GOLDEN (scripts/lib/env.sh) is the golden image; keep it immutable (sudo chattr +i) so nothing can write it.
+# The disk is one of (BERINGIA_DISK_MODE):
 #
 #   snapshot  (the default, as root) a device-mapper snapshot of the golden image, made in under a second
 #             (docs/adr/0009-two-instances.md): the golden image on a read-only loop device that every run shares, and
@@ -36,7 +36,7 @@ set -euo pipefail
 attach=0
 if [ "${1:-}" = --attach ]; then attach=1; shift; fi
 run_id=${1:?usage: disk-copy.sh [--attach] RUN_ID}
-: "${BERINGIA_GOLDEN:?set BERINGIA_GOLDEN to the golden system image (local.env)}"
+: "${BERINGIA_GOLDEN:?BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)}"
 [ "$attach" = 1 ] || [ -f "$BERINGIA_GOLDEN" ] || die "no golden image at $BERINGIA_GOLDEN"
 golden=$(realpath -m "$BERINGIA_GOLDEN")
 runs=$BERINGIA_WORK/runs

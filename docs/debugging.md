@@ -25,7 +25,7 @@ running after the script returns. Settings (in `local.env` or the environment; s
 | `BERINGIA_KERNEL` | kernel/prelinked-kernel image to install and boot (default: the XNU build output). |
 | `BERINGIA_RAMDISK` | optional HFS+/APFS image loaded as memdev `pmd0`, with `rd=md0` appended. |
 | `BERINGIA_DISK` | optional raw host file exposed through BeringiaDisk as block unit 0. For the recovery container, add `rd=disk0` to `BERINGIA_BOOT_ARGS`. |
-| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `scripts/run/disk-copy.sh` (see "Experiments" below). |
+| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `scripts/run/disk-copy.sh` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.container.img`, set in `scripts/lib/env.sh` for every entry point; local.env may name another image; empty: no copy. |
 | `BERINGIA_RUN_ID`, `BERINGIA_NOTE` | the run's id (default: the date and time) and a note for `meta.txt`; `experiment.sh` sets both. |
 | `BERINGIA_OSK_FILE` | the DSMOS key from your own Mac, for BeringiaSMC ([setup/macos-assets.md](setup/macos-assets.md)); `meta.txt` records only whether one was supplied. |
 | `BERINGIA_FB` | the boot framebuffer, `WIDTHxHEIGHT` at 32 bpp (default: the loader's, 1280x800; empty: none). See "The screen" below. |
@@ -301,7 +301,7 @@ macOS writes to its system disk, so a run changes the image (logs, caches, first
 start from different conditions. Keep one **golden image** that is never booted, and boot a copy of it each time:
 
 ```sh
-sudo chattr +i "$BERINGIA_GOLDEN"           # once (local.env); not even root writes to it by accident
+sudo chattr +i "$BERINGIA_GOLDEN"           # once; not even root writes to it by accident
 # per run (boot.sh does this itself when BERINGIA_GOLDEN is set and BERINGIA_DISK is not):
 sudo scripts/run/disk-copy.sh RUN_ID        # a snapshot, /dev/mapper/beringia-RUN_ID (BERINGIA_DISK_MODE=copy: a
                                             # sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img); prints the path

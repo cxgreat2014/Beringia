@@ -57,10 +57,6 @@ boot_only=${P1_BOOT_ONLY:-0}
 boot_seconds=${P1_BOOT_SECONDS:-0}
 coredisplay=${P1_COREDISPLAY:-default}
 bundle_dir=${P1_BUNDLE_DIR:-$perf_rc}
-# ws-metal-trial.sh runs the pipe/Metal variants on system.cryptex.img, whose userspace matches the
-# remote-client bundle; system.golden.img made WindowServer throw in MetalTiledBacking::PrepareForUse
-# (consecutiveCrashCount=15, loginwindow stuck). Use the trial's golden for this variant.
-export BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.cryptex.img
 export BERINGIA_GATE=${P1_GATE-p1-gpu}
 export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
 say "golden: $BERINGIA_GOLDEN"

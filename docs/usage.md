@@ -183,11 +183,12 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
 - `fetch-chrome.sh` needs 7-Zip 24.01 or later: the DMG's blocks are XZ (ULMO), and Ubuntu 24.04's 7zip is 23.01. It
   fetches the official 7-Zip 25.01 build (checked against a pinned SHA-256) when there is no new enough one. It checks
   the framework's `Versions/Current` symlink and the x86_64 slice.
-- `chrome-demo.sh` boots `system.cryptex.img` on 4 CPUs with the desktop boot arguments and the CPU Metal bundle
-  (`BERINGIA_NCPUS`: up to 8 for a whole-machine run, Linux CPUs 1-8; 6 and 8 were slower than 4 in T17,
-  [current-issues.md](current-issues.md#performance)). It installs Chrome to `/Applications`, puts the test page in
-  `/Users/Shared`, and opens Chrome after the login through an Aqua LaunchAgent (`tools/macos/open-app.sh`, whose log
-  and Chrome's own stderr are in `/var/tmp/`). It brings up the network and leaves the run going (`--keep-running`).
+- `chrome-demo.sh` boots the golden image (`BERINGIA_GOLDEN`, `scripts/lib/env.sh`) on 4 CPUs with the desktop boot
+  arguments and the CPU Metal bundle (`BERINGIA_NCPUS`: up to 8 for a whole-machine run, Linux CPUs 1-8; 6 and 8
+  were slower than 4 in T17, [current-issues.md](current-issues.md#performance)). It installs Chrome to
+  `/Applications`, puts the test page in `/Users/Shared`, and opens Chrome after the login through an Aqua LaunchAgent
+  (`tools/macos/open-app.sh`, whose log and Chrome's own stderr are in `/var/tmp/`). It brings up the network and
+  leaves the run going (`--keep-running`).
 - Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
   (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
   stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.

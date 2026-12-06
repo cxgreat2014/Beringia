@@ -15,7 +15,7 @@
 # After: the viewer on WSLg, tools/input/viewer.py (as root, with WSLg's DISPLAY/WAYLAND_DISPLAY); to end the run,
 # scripts/run/stop.sh, then tools/net/beringia-net.sh down.
 #
-# BERINGIA_CHROME_GOLDEN   the image (default: $BERINGIA_ASSETS/system.cryptex.img, the one with the OS cryptex merged)
+# BERINGIA_GOLDEN          the image the run boots a copy of (scripts/lib/env.sh chooses it, for every entry point)
 # BERINGIA_NCPUS           hosted CPUs (default 4)
 # BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
 # BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
@@ -40,7 +40,7 @@
 # BERINGIA_APP_CRYPTEX     the App cryptex image, for Safari (tools/disk/app-cryptex.sh; for 25A353 x86_64
 #                          090-87766-656.dmg); unset: no Safari. Usually set in local.env.
 #
-# experiment.sh reads local.env again: it must set BERINGIA_GOLDEN, BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
+# experiment.sh reads local.env again: it must set BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
 # ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
@@ -64,7 +64,6 @@ fsmount=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}/beringia-mount
 # experiment.sh runs the image patch from the repository root: a relative path must not depend on the caller's directory
 [ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath -s "$BERINGIA_SSH_KEY")   # -s: the .pub sits next to the name given
 
-export BERINGIA_GOLDEN=${BERINGIA_CHROME_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
 export BERINGIA_BOOT_ARGS=${BERINGIA_CHROME_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 # No first-run dialogs, no keychain, software rendering and compositing, no updater or background traffic, a
@@ -134,7 +133,7 @@ fi
 patch+=" && python3 -I tools/disk/remote-login.py${BERINGIA_SSH_KEY:+ --key $(q "$BERINGIA_SSH_KEY.pub")}"
 [ "${BERINGIA_SSH_PASSWORDS:-0}" = 0 ] || patch+=" --allow-passwords"
 
-log "Chrome on $(basename "$BERINGIA_GOLDEN"), $BERINGIA_NCPUS CPUs, $url"
+log "Chrome on $BERINGIA_GOLDEN, $BERINGIA_NCPUS CPUs, $url"
 "$(dirname "$0")/experiment.sh" --note "Chrome: $url ($flags)" --shots "${BERINGIA_CHROME_SHOTS:-120,240,360,480}" \
 	--grep 'Google Chrome|Chrome Helper|crash' --do "3:tools/net/beringia-net.sh up" "${fs_do[@]}" --image-patch "$patch" \
 	--keep-running "$@"

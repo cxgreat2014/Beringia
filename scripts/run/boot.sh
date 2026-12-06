@@ -21,7 +21,8 @@
 #   BERINGIA_OSK_FILE=PATH         the DSMOS key from your own Mac, for BeringiaSMC (docs/setup/macos-assets.md)
 #   BERINGIA_FB=WIDTHxHEIGHT       the boot framebuffer (default: the loader's, 1280x800; empty for none), shown by
 #                                  tools/debug/fbshot.py through /dev/beringia-fb
-#   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image (scripts/run/disk-copy.sh)
+#   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image (scripts/run/disk-copy.sh);
+#                                  default scripts/lib/env.sh's; empty: no copy
 #   BERINGIA_RUN_ID=ID             use this run id (scripts/run/experiment.sh sets it); default: the date and time
 #                                  (with -iN for instance N >= 1)
 #   BERINGIA_INSTANCE=0|1          one of two instances that share the machine (docs/adr/0009-two-instances.md): its own

@@ -5,7 +5,7 @@
 #
 #   gpu/dxg/scripts/remote-run.sh [--keep-running] [ARG... [-- ARG...]...]
 #
-# - Boots the desktop configuration as chrome-demo.sh does (the image with the OS cryptex, 4 CPUs, Metal for
+# - Boots the desktop configuration as chrome-demo.sh does (the golden image, 4 CPUs, Metal for
 #   applications), with the remote-capable CPU Metal bundle (build-remote-client.sh) in /Library/GPUBundles.
 # - Runs xm2v-server on dzn on 192.168.77.1:17001 as the tree's owner (remote-server.sh) from before the boot to the end;
 #   with BERINGIA_INSTANCE=N, on instance N's link, 192.168.(77+N).1:(17001+N) (docs/adr/0009-two-instances.md).
@@ -18,7 +18,7 @@
 #   --keep-running (the server then keeps serving; its process group is printed).
 # - In the run directory: remote/server.log (time-stamped), remote/metal-remote.log (as received), remote/summary.txt,
 #   remote/experiment.log, and files/var_tmp_metal-remote.log (the daemon's own copy, read from the image after the stop).
-# BERINGIA_REMOTE_GOLDEN (default $BERINGIA_ASSETS/system.cryptex.img), BERINGIA_NCPUS (4), BERINGIA_REMOTE_BOOT_ARGS
+# BERINGIA_NCPUS (4), BERINGIA_REMOTE_BOOT_ARGS
 # (the desktop's, beringia_metal=1 amfi_get_out_of_my_way=1 included: the bundle's libraries are ad-hoc signed),
 # BERINGIA_REMOTE_SETTLE (seconds after the boot before the first turn, default 90: the login's own Metal work is over),
 # BERINGIA_REMOTE_PORT (17001 + N; the listener takes the next one), BERINGIA_REMOTE_SHOTS (screenshots, default 240:
@@ -60,7 +60,6 @@ done
 [ -f "$BERINGIA_WORK/gpu/dzn/dzn_icd.json" ] || die "no dzn (gpu/dxg/scripts/build-dzn.sh)"
 [ ! -d "/sys/module/$BERINGIA_XNU_MOD" ] || die "a run of instance $bi is active"
 
-export BERINGIA_GOLDEN=${BERINGIA_REMOTE_GOLDEN:-$BERINGIA_ASSETS/system.cryptex.img}
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
 export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 
@@ -135,7 +134,7 @@ opts=(--note "ADR 0008 stage 0: metaltest on the CPU and on the remote device ($
 	--do "3:tools/net/beringia-net.sh up" --do "4:gpu/dxg/scripts/remote-run.sh --wait $(q "$tmp/metal-remote.log") $timeout"
 	--image-patch "$patch")
 [ "$keep" = 0 ] || opts+=(--keep-running)
-log "logs in $tmp until the run directory exists; $BERINGIA_NCPUS CPUs, $(basename "$BERINGIA_GOLDEN")"
+log "logs in $tmp until the run directory exists; $BERINGIA_NCPUS CPUs, $BERINGIA_GOLDEN"
 status=0
 "$root/scripts/run/experiment.sh" "${opts[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
 [ "$keep" = 1 ] || "$root/tools/net/beringia-net.sh" down || true

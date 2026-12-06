@@ -45,10 +45,16 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 : "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
 : "${BERINGIA_IIG:=$BERINGIA_DROIDVM/k27/iig}"                  # pre-generated iig outputs (Apple's iig is not public)
 
+# The golden image, chosen here and nowhere else: every run boots a copy of it (scripts/run/disk-copy.sh), and the entry
+# points (scripts/run, gpu/dxg/scripts, tests) only read it. It is the APFS container tools/disk/build-container.sh
+# makes: System and Data volumes in one group, Preboot with the cryptexes, VM. local.env or the caller may name another
+# image; set and empty (BERINGIA_GOLDEN=) means none, so that boot.sh boots no copy.
+: "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.container.img}"
+
 # The Linux kernel tree the host modules build against (needs Module.symvers).
 : "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"
 
-export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD
+export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD BERINGIA_GOLDEN
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }

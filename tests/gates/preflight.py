@@ -7,9 +7,11 @@
         --boot-args "..." --golden PATH
 
 Checks the gate's artifacts with tools/build/check_artifacts.py, then the boot
-variant (p1-gpu must carry the four GPU tokens and system.cryptex.img), then the
-host: another instance's modules loaded or a previous run's beringia-gpud or
-beringia-viewer still alive refuse the boot, and a load1 above MAX_LOAD1 warns
+variant (p1-gpu must carry the four GPU tokens and boot system.container.img,
+the golden image scripts/lib/env.sh names: a local.env that names another one
+does not pass), then the host: another instance's modules loaded or a previous
+run's beringia-gpud or beringia-viewer still alive refuse the boot, and a load1
+above MAX_LOAD1 warns
 (fatal when BERINGIA_GATE_STRICT_HOST=1) because the run's fps would not be
 trustworthy. On success it writes RUN/preflight.json and RUN/preflight.env,
 which experiment.sh appends to meta.txt after boot.sh has written it. The run
@@ -39,7 +41,7 @@ GATE_CONFIG = {
     "p1-gpu": {
         "boot_tokens": ("beringia_pci=1", "beringia_accel=1",
                         "beringia_metal=2", "beringia_present=2"),
-        "golden_name": "system.cryptex.img",
+        "golden_name": "system.container.img",
     },
     "p2": {"boot_tokens": (), "golden_name": None},
     "p3": {"boot_tokens": (), "golden_name": None},
