@@ -15,7 +15,8 @@ main-integrate 是它的 worktree），git 2.43。完整命令输出（cherry �
   不是快进（§6）。
 - work-144hz 已 rebase 到 main，吸收 `c8882aa`：旧尖端 `bf95cfc` → 新尖端 `2e66ceb`（本文档的提交在它之上），
   157 个提交。2 处冲突都在第一个提交 `dca5d8f`，已解决（§3.1）。rebase 前后**逐提交的树完全相同**（157/157）：
-  `dca5d8f` 本来就带着 `c8882aa` 的全部改动，所以这次吸收只改历史，不改任何文件（§3.2）。
+  `dca5d8f` 本来就带着 `c8882aa` 的全部改动（`docs/research/2026-12-04-high-refresh.md` 末段 3 行由 `dca5d8f` 的
+  改写取代，见 §3.1），所以这次吸收只改历史，不改任何文件（§3.2）。
 - 回归：单元测试 rebase 前后都是 91 个 OK；selftest（runq job `20261207-011306-t4-selftest-378325`）rc=0、PASSED、
   0 条内核警告。
 - 新的本地 tag（未推送）：`archive/work-gpu12-20261204` → `eccdf1a`；`archive/work-144hz-pre-rebase-20261207` →
@@ -219,7 +220,7 @@ rebase 只停了一次，在 1/157 `dca5d8f`，两个文件冲突（冲突现场
 | `gpu/dxg/scripts/ws-metal-trial.sh` | `dca5d8f` | `c8882aa` 与 `dca5d8f` 加了同样的两行（`BERINGIA_TRIAL_READ_WHOLE` 的 A/B，`org.beringia.readwhole` 探针），git 合成一份；冲突块里 main 一侧为空，`dca5d8f` 一侧是 `BERINGIA_TRIAL_PROXY` 的 netprobe 块（`if [ -n "$proxy" ] … fi`） | 两行 READ_WHOLE 保留一次（两边逐字相同），其后接 proxy 块。结果与 `dca5d8f:gpu/dxg/scripts/ws-metal-trial.sh` 逐字节相同；`c8882aa` 加的行全部在结果里 |
 | `docs/research/2026-12-04-high-refresh.md` | `dca5d8f` | 两边都在原文件末尾（`55d1406` 版的第 152 行）之后追加。`c8882aa` 追加的内容 `dca5d8f` 里也有（自动合并），只有最后一段的末三行不同：main 写 “This run is intentionally left live for the user. …”，`dca5d8f` 写 “This run was initially left live for the user, then stopped and harvested for the network investigation below. …”，其后是 `dca5d8f` 新增的 “P0: guest Chrome has no network” 等各节 | 用 `dca5d8f` 的措辞：同一段的同样陈述（run `20261204-181141` 消除了交替花屏、不声称新的 FPS），加上后来的事实（该 run 后来被停下并收集）；保留它新增的各节。结果与 `dca5d8f:docs/research/2026-12-04-high-refresh.md` 逐字节相同；`c8882aa` 加的行里只有这三行不在结果中 |
 
-其余 156 个提交没有冲突。`git range-diff main archive/work-144hz-pre-rebase-20261207 work-144hz`
+其余 156 个提交没有冲突。`git range-diff main archive/work-144hz-pre-rebase-20261207 2e66ceb`
 （`EV/range-diff-pre-vs-post-rebase.txt`）：156 个 `=`，1 个 `!`（`1: dca5d8f ! 1: d80fe60`）。`d80fe60` 的补丁正好是
 `dca5d8f` 去掉 `c8882aa` 已带来的部分：不再改 6 个文件（`gpu/dxg/src/xr_ring.c`、`gpu/dxg/test/ring/fake_iokit.h`、
 `gpu/dxg/test/ring/ring_test.c`、`kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h`、
@@ -246,7 +247,8 @@ $ git diff --stat dca5d8f d80fe60
 （无输出）
 ```
 
-这个 diff 是空的，没有可解释的文件：`dca5d8f`（基于 `55d1406`）已经包含 `c8882aa` 的全部改动，`55d1406 + dca5d8f`
+这个 diff 是空的，没有可解释的文件：`dca5d8f`（基于 `55d1406`）已经包含 `c8882aa` 的全部改动
+（`docs/research/2026-12-04-high-refresh.md` 末段 3 行由 `dca5d8f` 的改写取代，见 §3.1），`55d1406 + dca5d8f`
 与 `c8882aa + d80fe60` 是同一棵树；两处冲突的解决结果就是 `dca5d8f` 的文件版本，也不增加内容。逐对比较 157 个
 原提交与新提交的树，157 对全部相同。变的只是历史：`c8882aa` 现在是 work-144hz 的祖先（merge-base = `c8882aa`，
 `git rev-list --count work-144hz..main` = 0，`git cherry -v work-144hz main` 无输出）。所以 gpu-main 的
