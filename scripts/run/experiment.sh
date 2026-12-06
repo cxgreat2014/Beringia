@@ -10,7 +10,9 @@
 #     --shots T1,T2,...    seconds after the modules are loaded at which to take a screenshot (default 60,120,180)
 #     --dump P1,P2,...     after the last screenshot, dump the threads of these processes (process-name substrings)
 #     --image-patch CMD    before booting, run the shell command line CMD with the run's copy mounted read-write and its
-#                          mount point appended as the last argument, from the repository root; for example
+#                          mount point appended as the last argument, from the repository root (for a container,
+#                          its Data volume, and BERINGIA_SYSTEM_ROOT the golden image's System volume, read-only:
+#                          tools/disk/container-mount.sh); for example
 #                          --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 #     --grep REGEX         put unified-log messages (or processes) matching REGEX into the summary; repeatable
 #     --settle SECS        wait this long after the last screenshot before stopping, so logd persists more (default 30)
@@ -77,12 +79,15 @@ copy=$("$root/scripts/run/disk-copy.sh" "$run_id")
 if [ -n "$patch" ]; then
 	apfs_loaded
 	log "patching the run's disk: $patch"
-	# a snapshot is a block device of its own; a copy is a file, mounted through a loop device
-	unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); o=readwrite; [ -b "$1" ] || o=$o,loop
-		mount -t apfs -o "$o" "$1" "$m"
-		trap "sync; umount \"$m\"; rmdir \"$m\"" EXIT
+	# a snapshot is a block device of its own, a copy a file, mounted as tools/disk/container-mount.sh does it; for a
+	# container (docs/adr/0011-apfs-container-image.md) that is its Data volume alone, and the System volume is read
+	# from the golden image (another device: linux-apfs-rw must not write a container that has another mount)
+	unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$3/tools/disk/container-mount.sh
+		"$cm" -o readwrite "$1" "$m"
+		trap "set +e; \"$cm\" -u \"$m\"; if mountpoint -q \"$g\"; then \"$cm\" -u \"$g\"; fi; rmdir \"$m\" \"$g\"" EXIT
+		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
-		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" || die "the image patch failed"
+		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" "$BERINGIA_GOLDEN" || die "the image patch failed"
 fi
 # Copying the 30 GB image fills Linux's page cache, which WSL's VM keeps from Windows until it is freed; on a 32 GB
 # host that has run Windows out of memory (2026-11-29). Drop the clean cache before booting and after the run.

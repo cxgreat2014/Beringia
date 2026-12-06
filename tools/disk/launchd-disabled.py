@@ -11,9 +11,10 @@
 # LABEL -> true (disabled) or false (enabled even though the job's plist says Disabled, as Remote Login's ssh.plist
 # does); --enable writes false, --undo removes the entry.
 #
-# ROOT is the volume's mount point (last, so that scripts/run/experiment.sh --image-patch can append it). Prints the
-# labels disabled and enabled afterwards. Keeps the file's format (binary or XML). Standard library only; run it with
-# python3 -I. Other tools import update() (tools/disk/remote-login.py, hosted-settings.py).
+# ROOT is the volume's mount point (last, so that scripts/run/experiment.sh --image-patch can append it; for a
+# container, its Data volume's, as tools/disk/container-mount.sh mounts it read-write). Prints the labels disabled and
+# enabled afterwards. Keeps the file's format (binary or XML). Standard library only; run it with python3 -I. Other
+# tools import update() (tools/disk/remote-login.py, hosted-settings.py).
 import os
 import plistlib
 import sys
@@ -26,7 +27,9 @@ def path_for(root, uid=None):
 
 def update(root, labels, value, uid=None):
     """Set each label's override to value (True: disabled, False: enabled, None: no override). Returns the dict."""
-    if not os.path.isdir(os.path.join(root, "System", "Library")):
+    # a single-volume image's root, or a container's Data volume (where private/var/db is)
+    if not os.path.isdir(os.path.join(root, "System", "Library")) and \
+       not os.path.isdir(os.path.join(root, "private", "var", "db")):
         raise SystemExit("error: %s is not the root of a macOS system volume" % root)
     path = path_for(root, uid)
     d, fmt = {}, plistlib.FMT_XML

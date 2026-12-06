@@ -24,6 +24,10 @@
 # booted with the caches installed (it only adds to them) or one that ran long enough for iconservicesagent to finish.
 # install leaves the image alone, and says so, when nothing has been harvested yet.
 #
+# A harvest mounts the disk through tools/disk/container-mount.sh, so a container image works too: the store and the
+# account directories are on its Data volume (where /Library and /private are), and that volume is what install gets as
+# the image patch's mount point.
+#
 # Status (2026-12-02): installing them does not stop the rebuild. With 1727 harvested store files installed and the
 # account directory whole, iconservicesagent still used 1.6 CPUs on average (run 20261202-000410), and afterwards the
 # store held 1162 files of that run's own: it threw the installed ones away. Most likely the store is only valid with
@@ -56,8 +60,8 @@ harvest() {
 	mkdir -p "$tmp"
 	# read-only in a private mount namespace (a plain loop mount from WSL leaks into its other namespaces); only
 	# directory walks and the caches' own files are read, never the system's (compressed) files
-	unshare -m --propagation private bash -c 'set -euo pipefail; img=$1 tmp=$2 store=$3
-		m=$(mktemp -d); mount -t apfs -o ro,loop "$img" "$m"; trap "cd /; umount \"$m\"; rmdir \"$m\"" EXIT
+	unshare -m --propagation private bash -c 'set -euo pipefail; img=$1 tmp=$2 store=$3 cm=$4
+		m=$(mktemp -d); "$cm" -o ro "$img" "$m"; trap "cd /; \"$cm\" -u \"$m\"; rmdir \"$m\"" EXIT
 		cd "$m"
 		[ -d "$store" ] || { echo "error: no $store in the copy" >&2; exit 1; }
 		set -- "$store"
@@ -69,7 +73,8 @@ harvest() {
 			set -- "$@" --recursion "$c/com.apple.iconservices"
 			[ ! -d "$c/com.apple.iconservicesagent" ] || set -- "$@" "$c/com.apple.iconservicesagent"
 		done
-		tar --numeric-owner -cf - "$@" | tar -C "$tmp" --numeric-owner -xpf -' _ "$img" "$tmp" "$store"
+		tar --numeric-owner -cf - "$@" | tar -C "$tmp" --numeric-owner -xpf -' _ "$img" "$tmp" "$store" \
+		"$here/container-mount.sh"
 	rm -rf "$caches"
 	mv "$tmp" "$caches"
 	{
@@ -83,7 +88,8 @@ harvest() {
 
 install_caches() {
 	local mnt=$1
-	[ -d "$mnt/System/Library" ] || die "$mnt does not look like a mounted system volume"
+	# a single-volume image, or a container's Data volume (where /private is)
+	[ -d "$mnt/System/Library" ] || [ -d "$mnt/private" ] || die "$mnt does not look like a mounted system volume"
 	if [ ! -d "$caches/$store" ]; then
 		log "icon caches: none in $caches (harvest a finished run first); nothing installed"
 		return 0

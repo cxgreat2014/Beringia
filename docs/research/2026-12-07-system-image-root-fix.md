@@ -256,3 +256,164 @@ Task 2 应加一个清理 trap。
   - 默认级别只有 info 和 style（SC1091、SC2012、SC2015、SC2181），没有 warning。
 - **以非 root 运行**：脚本都拒绝执行，三个 `.py` 打印用法。
 - **补丁**：用 `git apply --check` 检查，能应用到本机镜像 deps/apfsprogs-v0.2.1 的上游提交 3721463（在一份临时共享克隆里检查）。
+
+## 3. Task 2：挂载镜像的地方都经 container-mount.sh
+
+**范围**：计划 Task 2 的 6 个文件；控制者裁定 RF1 加上 icon-caches.sh、hosted-settings.py、chrome-demo.sh h6，RF2 加上 harvest h2/h3，RF3 要求根治新账户的滚动方向，N8 要求给 container-mount.sh 加清理 trap。
+
+**作业**：都是 runq 的 bg 作业，经 `sudo -n` 以 root 执行，测试脚本在 `/home/solar/beringia-work/evidence/image-root-fix/`（t2-mount.sh、t2-n8.sh、t2-rf3.sh、t2-inspect.sh）。日志是 `/home/solar/beringia-work/runq/logs/` 下“作业号.log”，副本放在同一个 evidence 目录。作业号以开始时间开头，下文只写名字和末尾的 pid，免得证据检查把它当成 run id。
+
+| 作业 | 开始（2026-12-07） | rc | 内容 |
+|---|---|---|---|
+| `rootfix-t2-id-558104` | 02:57:27 | 0 | 只验证 bg 作业里 `sudo -n` 可用（`uid=0`） |
+| `rootfix-t2-mount-572086` | 03:07:16 | 0 | Step 2，见 3.4 |
+| `rootfix-t2-n8-574394` | 03:07:35 | 0 | N8，见 3.3 |
+| `rootfix-t2-rf3-584865` | 03:21:16 | 0 | RF3 和 RF5，见 3.2、3.5 |
+
+**冲突**：这些文件里，4f3417f 之后 work-144hz 只改过 `scripts/run/experiment.sh`（GATE 预检、`BERINGIA_RUNS_DIR`、console 偏移）和 `tools/disk/hosted-settings.py`（siriactionsd、`BERINGIA_DISABLE_ICONSERVICES`、模式 100644），都不在 wip 块的范围内，所以没有文本冲突。下表的“处理”一栏是合并时的取舍，按“work-144hz 现有行为 + 经 container-mount 挂载”的原则做出。
+
+### 3.1 各块的去向
+
+| 文件 | 块 | 处理 |
+|---|---|---|
+| scripts/run/experiment.sh | h1 | 移入。改了一处：读写检查用 work-144hz 原来的 `" $m apfs rw"`，没有用 wip 的 `" $m(/System/Volumes/Data)? apfs rw"`。原因是 `-o readwrite` 把 Data 卷挂在挂载点本身（`tools/disk/container-mount.sh:72-77`），wip 多出的那个分支永远匹配不到。原 trap 里的全局 `sync` 按 wip 去掉了，umount 会写回本卷。文件头 `--image-patch` 的说明补了容器的情况和 `BERINGIA_SYSTEM_ROOT` |
+| tests/e2e/chrome-desktop.sh | h1 | 原样移入 |
+| tools/debug/harvest.sh | h1 | 原样移入，文件头补了一句 |
+| 同上 | h2、h3（RF2） | 原样移入：用户目录下的 `.ips` 也拷出；`--clear` 时一并删除 |
+| tools/debug/run-files.sh | h1 | 原样移入，文件头补了一句 |
+| tools/disk/gui-user.py | h1 | 原样移入（`tools/disk/gui-user.py:22-24`）。另有 RF3 的改动，见 3.2 |
+| tools/disk/launchd-disabled.py | h1 | 原样移入，文件头补了一句 |
+| tools/disk/icon-caches.sh | h1 中 container-mount 那段 | 周围的状态说明留在 rescue，所以改写成独立的一段（`tools/disk/icon-caches.sh:27-29`） |
+| 同上 | h2 中 container-mount 部分 | 移入：`cm=$4`，挂载和 trap 经 container-mount。`realpath` 留在 rescue |
+| 同上 | h3 中传路径部分 | 移入 `"$here/container-mount.sh"` 这个参数。LaunchServices 库留在 rescue |
+| 同上 | h4 | 检查原样移入。注释改为“where /private is”：wip 写的是“its root has Library and private, not System”，但作业 `rootfix-t2-mount-572086` 显示 12-03 容器的 Data 卷根下有 `System/Library` |
+| tools/disk/hosted-settings.py | h1 的 `import errno`、h2 的 EROFS 部分 | 不移入，被 RF3 取代。按 3.2 的做法，hosted-settings 不再写用户模板，EROFS 分支保护的那一步已经删掉。而且在读写挂载 Data 卷时这个分支本来就走不到：挂载点下没有 `System/Library/User Template`（同一作业） |
+| scripts/run/chrome-demo.sh | h6 的“容器时在 gui-user 之后再跑一次 hosted-settings” | 不移入，被 RF3 取代：这是只加在一个入口的修补。chrome-demo.sh 本任务没有改动 |
+
+另外三处改动不来自 wip：
+
+- **`tools/disk/container-mount.sh`**：N8 的清理 trap，见 3.3。
+- **`tools/disk/hosted-settings.py:64-66`**：根目录检查与 `launchd-disabled.py` 一致，也接受有 `private/var/db` 的根（容器的 Data 卷）。hosted-settings 会以同一个根调用 `launchd-disabled.update()`，两处检查不该不一样。12-03 容器的 Data 卷根下有 `System/Library`，所以这一项和 wip 的 launchd-disabled h1、icon-caches h4 一样是防御性的。
+- **措辞随 RF3 移动**：`tools/disk/README.md` 的 gui-user、hosted-settings 两行，`tools/input/inject.py:27`，`tests/e2e/chrome-desktop.sh:234`。
+
+### 3.2 RF3：经典滚动方向改由 gui-user.py 随账户写入
+
+**根源。**
+
+- work-144hz 上，`hosted-settings.py` 的 `classic_scrolling` 把 `com.apple.swipescrolldirection = false` 写进 `<挂载点>/System/Library/User Template/*/Library/Preferences/.GlobalPreferences.plist`，以及已有的 home。gui-user.py 建 home 时复制模板（`tools/disk/gui-user.py:75-79`）。
+- 容器读写挂载时只挂 Data 卷（`tools/disk/container-mount.sh:72-77`），模板在 System 卷上，经 `BERINGIA_SYSTEM_ROOT` 只读提供（`scripts/run/experiment.sh:88`）。所以 hosted-settings 在挂载点下找不到模板。
+- 各入口都先跑 hosted-settings，再跑 gui-user，那时账户还不存在：
+  - `scripts/run/chrome-demo.sh:78` 和 `:112`
+  - `gpu/dxg/scripts/remote-run.sh:129`、`:133`
+  - `gpu/dxg/scripts/ring-run.sh:45`、`:47`
+  - `gpu/dxg/scripts/ws-metal-trial.sh:68`、`:97`
+  - `tests/gpu/joint.sh:207`
+  - P1 入口 `/home/solar/beringia-work/p1/run-p1.sh:101-102`（还没进 git）
+
+**考虑过的做法。**
+
+1. **构建时写进 System 卷的模板。** 没有采用：
+   - 这项偏好是 Beringia 为托管机器定的，不是操作系统本身的东西；System 卷在 macOS 上是密封的。
+   - 单卷镜像仍要每次 run 去写模板。
+   - build-container.sh 是 Task 1/3 的文件。
+2. **调整顺序。** 没有采用：顺序写在上面 7 个入口里，没有一处共用的代码同时调用这两个工具（experiment.sh 只执行一条不透明的 patch 命令串）。改顺序就得逐个改入口，这正是 RF3 不允许的。
+3. **由 gui-user.py 写进新账户自己的偏好。** 采用：
+   - gui-user.py 在复制完模板之后，本来就读写同一个文件，即 home 的 `.GlobalPreferences.plist`（`WebKit2GPUProcessForDOMRendering`）。现在在同一处多写一个键（`tools/disk/gui-user.py:112-121`）。
+   - 这样做与镜像结构无关，与 hosted-settings 和 gui-user 的先后也无关。home 已经存在时同样生效（`tools/disk/gui-user.py:75` 只在没有 home 时复制模板，`:117-121` 总会执行）。
+   - English.lproj 自带 `.GlobalPreferences.plist`、会盖掉 Non_localized 的问题（hosted-settings 原注释，run 20261201-103204）在这里不存在，因为写在两次复制之后。
+
+**删掉的旧做法。** `classic_scrolling` 整个函数及其文档串一条从 hosted-settings.py 里删掉了，输出文字里的“classic scroll direction”也去掉了。依据如下：
+
+- 两个 golden 的 `/Users` 下只有 `.localized` 和 `Shared`，没有已有的 home；模板里也都没有这个键（作业 `rootfix-t2-mount-572086`）。所以这个函数唯一起作用的对象就是 gui-user 的账户。
+- 在容器上它什么也不做，却仍然打印“classic scroll direction”（下面 red 一例的输出）。
+
+**离线测试**：作业 `rootfix-t2-rf3-584865`。
+
+- 方法：从树里的 `scripts/run/experiment.sh` 原样截取 image-patch 那一段。在 dm 快照上执行，快照的做法与 `scripts/run/disk-copy.sh` 相同（P，32 扇区 chunk）。patch 按入口的顺序：先 hosted-settings.py，再 gui-user.py，最后用一个检查脚本读新账户的 plist。
+
+| 例子 | 工具 | 新 home 的 `.GlobalPreferences.plist` | 其他 |
+|---|---|---|---|
+| red-container | wip 的 gui-user.py、launchd-disabled.py，work-144hz 的 hosted-settings.py（即没有 RF3 的移植） | `swipescrolldirection: None`，`WebKit2GPUProcessForDOMRendering: True` | 复现了回归。hosted-settings 仍打印“classic scroll direction” |
+| green-container | 本任务的树 | `swipescrolldirection: False`，`WebKit2GPUProcessForDOMRendering: True`，501:20，0600 | `BERINGIA_SYSTEM_ROOT` 已设置；读写的 apfs 挂载只有 1 个，`vol=1`；golden 的模板没有变 |
+| green-single | 本任务的树，`system.cryptex.img` 的快照 | `swipescrolldirection: False`，`WebKit2GPUProcessForDOMRendering: True`，501:20，0600 | `BERINGIA_SYSTEM_ROOT` 未设置（单卷有 `usr/share/firmlinks`）；读写挂载 1 个 |
+
+三例的 sysctl.conf、disabled.501.plist（ContextStoreAgent、tipsd、siriactionsd）、`.AppleSetupDone`、kcpassword 都已写入 Data 卷。
+
+### 3.3 N8：container-mount.sh 的清理 trap
+
+**改动。**
+
+- `tools/disk/container-mount.sh:51-59` 加了 `undo`，作为 EXIT trap。
+- 以非 0 退出时（`set -e` 或 `die`），它先 `umount -R` 本次挂上的东西（`mounted` 在第一次挂载成功后置位，`:62`、`:74`、`:79`），再 `lazy` 分离 loop 设备。
+- 超时（`t` 设置 `wedged`，`:19-25`）时什么也不碰，原有的规矩是超时之后不再做任何 APFS 操作。
+- Task 1 版本里两处“挂载失败就 `lazy; exit 1`”（原 `:47`、`:58`）和一处“先 umount 再 die”（原 `:64`），现在都交给 trap 处理。
+
+**测试**：作业 `rootfix-t2-n8-574394`。
+
+- 方法：只读挂载 12-03 的容器。PATH 前面放一个假的 `mount`，选项里含 `FAIL_ON` 的那次挂载让它失败，其余照常转给真的 mount。container-mount 的每次挂载都经 `timeout`，`timeout` 会按 PATH 查找 mount，所以能拦到。
+- 每例前后比较 `losetup -j <镜像>` 的结果。
+
+| 例子 | 结果 |
+|---|---|
+| red，在 `vol=1` 处失败（HEAD 即 Task 1 的版本） | rc=32；命名空间里留下 1 个挂载；**漏掉 `/dev/loop2`** |
+| red，在 `vol=2` 处失败 | rc=32；留下 2 个挂载；**漏掉 `/dev/loop2`** |
+| green，在 `vol=1` 处失败 | rc=32；挂载 0 个；没有遗留的 loop 设备 |
+| green，在 `vol=2` 处失败 | rc=32；挂载 0 个；没有遗留的 loop 设备 |
+| green，不注入失败 | rc=0，21 个挂载（3 个卷加 18 个 firmlink bind）；`-u` 的 rc=0；没有遗留的 loop 设备 |
+
+red 两例漏掉的 loop 设备由测试脚本自行分离。作业前后 `losetup -a` 都只有 loop0、loop1，即基线 run 的两个设备。
+
+### 3.4 Step 2：两种镜像的只读挂载
+
+作业 `rootfix-t2-mount-572086`，用的是本任务的 container-mount.sh。
+
+- **单卷 `system.cryptex.img`**：rc=0，`/proc/mounts` 里是 `ro,relatime`，`System/Library` 存在；`-u` 之后挂载点下 0 个挂载。
+- **12-03 的 `system.container.img`**（chattr +i）：
+  - rc=0，`System/Library` 存在。
+  - `System/Volumes/Data` 是挂载点，选项为 `ro,relatime,vol=1`。
+  - `System/Volumes/Preboot` 为 `vol=2`，里面有 `Cryptexes/App/System/Applications/Safari.app`。
+  - 共 20 个挂载在挂载点之下；`-u` 之后 0 个。
+- 作业前后 loop 设备没有变化。
+
+同一作业顺带记下的事实（只针对 12-03 的容器；Task 3 新建的镜像要另行核对）：
+
+- **N4 已核实。** Data 卷根下有 `System/Library`，内含 Assets、AssetsV2、Caches、CoreServices、PreinstalledAssets、PreinstalledAssetsV2、Speech。所以 work-144hz 原来对 `System/Library` 的检查在 Data 卷根上也能通过。12-03 容器的 `disabled.plist` 里 `com.apple.cloudd: True`。
+- **N3 已核实。** Data 卷根下没有 `System/Library/User Template`，也没有 `usr/share/firmlinks`。后者正是 experiment.sh 判断“这是 Data 卷，要另挂 golden”的依据（`scripts/run/experiment.sh:88`）；单卷镜像有这个文件。
+- **bring-up overrides 已在两个镜像里。** `BTAudioHALPlugin.driver` 已移到 `HAL.beringia-disabled`，`com.apple.bluetoothd: True`。容器是从单卷镜像构建的，所以继承了这两项（见 3.6）。
+
+### 3.5 RF5：dm 快照上的只读 Preboot 挂载
+
+作业 `rootfix-t2-rf3-584865` 的第一例：
+
+- 对 12-03 容器的一个 dm 快照（`/dev/mapper/rootfix-t2-c1`，做法同 disk-copy.sh）执行 `container-mount.sh -o ro`。
+- 结果 rc=0，`System/Volumes/Preboot` 以 `ro,relatime,vol=2` 挂上，内容为 `Cryptexes` 和 `com.apple.security.cryptexd`；卸载后 0 个挂载。
+
+所以单个快照上没有复现 N5 说的“wrong fs type”。两实例的情形（两个快照共用 golden 的只读 loop）没有测，仍归 Task 7 Step 4。
+
+### 3.6 还直接挂载镜像的地方
+
+`git grep -n -E 'mount -t apfs|,loop'` 的结果，本任务都没有改动：
+
+- **`tools/disk/overrides.sh:39`**：以 `readwrite,loop` 不带 `vol=` 挂载 IMAGE（默认 `$BERINGIA_DISK`，再默认 `$BERINGIA_GOLDEN`）。
+  - 对容器，这会以读写方式挂上 System 卷：`disabled.plist` 会写到 System 卷上被 firmlink 遮住的 `/private` 目录里，HAL 插件也是在 System 卷上移动。
+  - container-mount 的读写模式只挂 Data 卷，没法代替它。
+  - 按 3.4，容器已经从源镜像继承了这两项 override。
+  - 交给控制者裁定：让它拒绝容器（指向 build-container.sh），或者改由构建负责。
+- **`tools/disk/app-cryptex.sh:27`**：挂的是 App cryptex 镜像，不是系统镜像。Task 5 删除。
+- **`tools/disk/build-container.sh`、`tests/disk/container.sh`**：构建和测试容器本身，按卷单独挂载是有意的。
+
+### 3.7 dmesg
+
+| 作业 | `dmesg \| grep -cE 'BUG\|Oops'` 之前 | 之后 |
+|---|---|---|
+| `rootfix-t2-id-558104`（只验证 runq 里能用 sudo） | 0 | — |
+| `rootfix-t2-mount-572086` | 0 | 0 |
+| `rootfix-t2-n8-574394` | 0 | 0 |
+| `rootfix-t2-rf3-584865` | 0 | 0 |
+
+rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 12 行和 `clones can only replace freshly created files` 1 行。
+
+- 它们出现在 `dm-1:0`，即单卷快照的读写挂载上，不是 BUG 或 Oops。
+- 那时模板和新 home 在同一个文件系统里，gui-user.py 的 `cp -a`（`tools/disk/gui-user.py:79`）很可能先尝试 clone，失败后退回普通复制。这一点未核实。
+- 容器那两例的模板在另一个设备上，没有这类行。
+- 新 home 的内容正常（见 3.2 的表）。

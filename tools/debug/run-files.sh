@@ -6,7 +6,8 @@
 #
 # The disk (scripts/run/disk-copy.sh --attach RUN_ID: the run's snapshot, put together again after a WSL restart, or
 # its copy $BERINGIA_WORK/runs/RUN_ID/system.img) is mounted read-only in a private mount namespace (a plain loop mount
-# from WSL leaks into other namespaces and keeps the image busy). /var and /tmp are looked up under private/.
+# from WSL leaks into other namespaces and keeps the image busy), through tools/disk/container-mount.sh: a container's
+# System volume with its Data volume over the firmlinks, as macOS sees it. /var and /tmp are looked up under private/.
 # Files land in $BERINGIA_WIN_DIR/runs/RUN_ID/files/ with their path flattened (/var/tmp/x.log -> var_tmp_x.log).
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
@@ -24,8 +25,8 @@ grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insm
 	grep -q '^apfs ' /proc/modules
 mkdir -p "$out"
 unshare -m --propagation private bash -c 'set -e; img=$1 out=$2; shift 2
-	m=$(mktemp -d); o=ro; [ -b "$img" ] || o=ro,loop
-	mount -t apfs -o "$o" "$img" "$m"; trap "umount \"$m\"; rmdir \"$m\"" EXIT
+	m=$(mktemp -d); cm=$BERINGIA_ROOT/tools/disk/container-mount.sh
+	"$cm" -o ro "$img" "$m"; trap "\"$cm\" -u \"$m\"; rmdir \"$m\"" EXIT
 	for p in "$@"; do
 		src=$m$p
 		case $p in /var/*|/tmp/*|/etc/*) [ -e "$src" ] || src=$m/private$p ;; esac

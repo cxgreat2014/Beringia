@@ -24,7 +24,7 @@ Usage:
     inject.py click right down      hold the right button
     inject.py click right up        release it
     inject.py scroll down 5         turn the wheel 5 notches towards you (the page moves down
-                                    with macOS's "natural" scrolling off, as hosted-settings.py sets it)
+                                    with macOS's "natural" scrolling off, as gui-user.py sets it)
     inject.py scroll up 0.5         half a notch away from you (fractions add up in the kext)
     inject.py scroll left 2         tilt the wheel left (also: right)
     inject.py raw 1 0x04 0 0 0 1    raw record: type code x y buttons down
