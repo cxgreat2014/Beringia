@@ -330,6 +330,18 @@ void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u
 }
 
 /*
+ * Whether the foreign IDT the CPU had at its last host call (its sidt), or at its entry, is the host's boot IDT: the
+ * foreign kernel has not loaded its own, as far as the host has seen. Any context; x_idtr holds sidt's 10 bytes (the
+ * limit, then the base), rewritten only at a host call.
+ */
+bool bh_world_on_boot_idt(const struct bh_world *w)
+{
+	u64 base = (READ_ONCE(w->x_idtr[0]) >> 16) | (READ_ONCE(w->x_idtr[1]) << 48);
+
+	return base == (u64)bh_boot_idt;
+}
+
+/*
  * After the run ended on this CPU, interrupts still off. An interrupt the foreign kernel took stays in service in the
  * local APIC until Linux's handler, run by its forwarding host call, sends the EOI (ADR 0003). If the run ended before
  * that, two things are lost: the EOI, so the CPU takes no interrupt of that priority class or below again (for an IPI

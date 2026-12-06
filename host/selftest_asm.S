@@ -6,6 +6,7 @@
  *  - bh_st_main: interrupts on, spin, execute ud2 (handled by its own IDT: the #UD handler skips it), optionally
  *    change IA32_PAT behind the host's back (as XNU's pat_init would), make a host call, repeat. Never returns: the
  *    host ends the run from a host call. With selftest_wedge, one CPU once spins with interrupts off after a host call.
+ *  - bh_st_boot (selftest_boot_idt): CPU 0's entry instead, on the host's boot IDT: that wedge first, then its own IDT.
  *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will); bh_st_nmi:
  *    NMIs, forwarded the same way. a2 is the interrupted rip (the run-time watch's diagnostic NMIs must find the wedge).
  *
@@ -82,6 +83,33 @@ SYM_INNER_LABEL(bh_st_wedge_end, SYM_L_GLOBAL)
 	jmp	1b				/* 1: does sti */
 SYM_CODE_END(bh_st_main)
 
+/*
+ * selftest_boot_idt: CPU 0 enters here, as XNU does: on the host's boot IDT, interrupts off. It spins for
+ * bh_st_boot_cycles with no host call (an early-boot wedge), then loads the test kernel's IDT (bh_st_idtr) and goes on
+ * as bh_st_main (rdi, rsi kept). The watch must report it and send it no diagnostic NMI: on the boot IDT an NMI is an
+ * exception (BH_HC_TRAP) that ends the run.
+ */
+SYM_CODE_START(bh_st_boot)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	xorl	%eax, %eax
+	xchgq	%rax, bh_st_boot_cycles(%rip)	/* taken: the self-test sees that it ran */
+	movq	%rax, %r8
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	movq	%rax, %r9
+1:	pause
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	subq	%r9, %rax
+	cmpq	%r8, %rax
+	jb	1b
+	lidt	bh_st_idtr(%rip)
+	jmp	bh_st_main
+SYM_CODE_END(bh_st_boot)
+
 /* #UD: skip the 2-byte ud2 */
 SYM_CODE_START(bh_st_ud)
 	UNWIND_HINT_UNDEFINED
@@ -147,3 +175,4 @@ SYM_CODE_END(bh_st_irq)
 SYM_DATA(bh_st_loops, .quad 0)
 SYM_DATA(bh_st_uds, .quad 0)
 SYM_DATA(bh_st_wedge_cycles, .quad 0)
+SYM_DATA(bh_st_boot_cycles, .quad 0)
