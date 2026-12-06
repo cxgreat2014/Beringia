@@ -3,7 +3,8 @@
 2026-12-06。对应计划 `docs/superpowers/plans/2026-12-07-display-association-verification.md`（Task 2）；判据来自 `docs/research/2026-12-07-display-association-and-login-rootcause.md` §1.4/§2.3。两轮短 boot（`run-boot-30.sh`，P1_BOOT_SECONDS=40，viewer dump + 窗口抓屏）：
 
 - run `20261206-113855`：display diag 完整（749 行）；login sampler 因 boottime 解析 bug（贪婪匹配到 `usec`）误判 stale guest 而未采样。
-- run `20261206-114103`：login sampler 25 个样本完整；display diag 的 4 条 `log show` 在 load 22 下超过 25 s timeout 被截断（已把 timeout 提到 45 s，commit `c9e75d0`）。
+- run `20261206-114103`：login sampler 25 个样本完整；display diag 的 3 条 `log show` 在 load 22 下超过 25 s timeout 被截断（已把 timeout 提到 45 s，commit `c9e75d0`；该修复尚无验证 boot）。诊断动作会把“40 s 短 boot”拉长（114103 的 viewer 存活 79.7 s）。
+- 两轮的 viewer dump 上 `--boot-window 30` 均失败：113855 在 +19.9 s、114103 在 +14.7 s 的首个黑帧（与换面时刻一致）。
 
 ## 一、H1（online byte 在 IODisplay 出现前被锁存为 0）：成立（观测级）
 
@@ -16,9 +17,9 @@ run `20261206-113855` 的 `display-diag.log`：
 - 同一 boot 的 ioreg（uptime 35 s）显示显示栈是完整的：
   `BeringiaAppleParavirtFramebuffer`（`IOAccelTypes/IOAccelIndex/IOAccelRevision` 全在）下挂着
   `display0 <class IODisplayConnect>`，有 `IODisplayEDID`（Beringia 面板）与 `IODisplayParameters`。
-- 接线：`063602` 的 trace 里，我们自己 ~2 s 的早期 open `probe open by kernel: IODisplay absent`，而 WindowServer 的 open `probe open by WindowServer: IODisplay present`——即 online byte（`IOFBConnect+0x9c bit0 = IODisplayForFramebuffer != 0`，CoreDisplay 构造 Framebuffer 时只算一次）的取值时刻早于 IODisplay 的出现。
+- 接线（同 boot `20261206-113855` 的 trace，行 4250/6525）：我们自己 ~2 s 的早期 open `probe open by kernel: IODisplay absent`，而 WindowServer 的 open `probe open by WindowServer: IODisplay present`——online byte（`IOFBConnect+0x9c bit0 = IODisplayForFramebuffer != 0`，CoreDisplay 构造 Framebuffer 时只算一次）在早期 open 时锁存。
 
-结论：**显示被 CoreDisplay 以虚拟/离线路径注册（offline 决定性发生），而发生时刻系统尚无 IODisplay**，与 H1 的机制一致。H2（DisplayPipe 在 fb regID 下未登记，pipe regID 0/无 provider）仍是独立的第二道闸，本轮未直接验证；iop A/B 的无效与 `+0x14c=0` 一致。
+结论：**早期 open 在任何 IODisplay 存在前锁存了 online 状态；WSInitialize 在 uptime 15.8 s 仍把显示注册为 offline**——与 H1 的机制一致。H2（DisplayPipe 在 fb regID 下未登记，pipe regID 0/无 provider）仍是独立的第二道闸，本轮未直接验证；iop A/B 的无效与 `+0x14c=0` 一致。
 
 ## 二、登录停顿：pcpu 未饱和、U 状态等待存在，负载构成未拆分
 
