@@ -83,8 +83,10 @@ if [ -n "$patch" ]; then
 	# container (docs/adr/0011-apfs-container-image.md) that is its Data volume alone, and the System volume is read
 	# from the golden image (another device: linux-apfs-rw must not write a container that has another mount)
 	unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$3/tools/disk/container-mount.sh
+		# before the first mount, so that a failed one leaves no directories; only what is mounted is unmounted
+		trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" -u \"\$d\"; fi; done
+			rmdir \"$m\" \"$g\"" EXIT
 		"$cm" -o readwrite "$1" "$m"
-		trap "set +e; \"$cm\" -u \"$m\"; if mountpoint -q \"$g\"; then \"$cm\" -u \"$g\"; fi; rmdir \"$m\" \"$g\"" EXIT
 		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" "$BERINGIA_GOLDEN" || die "the image patch failed"

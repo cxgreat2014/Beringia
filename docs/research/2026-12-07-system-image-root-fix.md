@@ -269,6 +269,7 @@ Task 2 应加一个清理 trap。
 | `rootfix-t2-mount-572086` | 03:07:16 | 0 | Step 2，见 3.4 |
 | `rootfix-t2-n8-574394` | 03:07:35 | 0 | N8，见 3.3 |
 | `rootfix-t2-rf3-584865` | 03:21:16 | 0 | RF3 和 RF5，见 3.2、3.5 |
+| `rootfix-t2-fix1-615802` | 03:36:18 | 0 | 修复第 1 轮：experiment.sh 的清理 trap，见 3.1 |
 
 **冲突**：这些文件里，4f3417f 之后 work-144hz 只改过 `scripts/run/experiment.sh`（GATE 预检、`BERINGIA_RUNS_DIR`、console 偏移）和 `tools/disk/hosted-settings.py`（siriactionsd、`BERINGIA_DISABLE_ICONSERVICES`、模式 100644），都不在 wip 块的范围内，所以没有文本冲突。下表的“处理”一栏是合并时的取舍，按“work-144hz 现有行为 + 经 container-mount 挂载”的原则做出。
 
@@ -276,7 +277,7 @@ Task 2 应加一个清理 trap。
 
 | 文件 | 块 | 处理 |
 |---|---|---|
-| scripts/run/experiment.sh | h1 | 移入。改了一处：读写检查用 work-144hz 原来的 `" $m apfs rw"`，没有用 wip 的 `" $m(/System/Volumes/Data)? apfs rw"`。原因是 `-o readwrite` 把 Data 卷挂在挂载点本身（`tools/disk/container-mount.sh:72-77`），wip 多出的那个分支永远匹配不到。原 trap 里的全局 `sync` 按 wip 去掉了，umount 会写回本卷。文件头 `--image-patch` 的说明补了容器的情况和 `BERINGIA_SYSTEM_ROOT` |
+| scripts/run/experiment.sh | h1 | 移入。改了一处：读写检查用 work-144hz 原来的 `" $m apfs rw"`，没有用 wip 的 `" $m(/System/Volumes/Data)? apfs rw"`。原因是 `-o readwrite` 把 Data 卷挂在挂载点本身（`tools/disk/container-mount.sh:72-77`），wip 多出的那个分支永远匹配不到。原 trap 里的全局 `sync` 按 wip 去掉了，umount 会写回本卷。文件头 `--image-patch` 的说明补了容器的情况和 `BERINGIA_SYSTEM_ROOT`。修复第 1 轮：清理 trap 移到第一次挂载之前，只卸载确实是挂载点的目录（`container-mount.sh -u` 对非挂载点会打印 “not mounted” 并返回 1）。这样挂载失败时不再留下两个 mktemp 目录：作业 `rootfix-t2-fix1-615802` 里 HEAD 的版本留下 2 个，新版本 0 个 |
 | tests/e2e/chrome-desktop.sh | h1 | 原样移入 |
 | tools/debug/harvest.sh | h1 | 原样移入，文件头补了一句 |
 | 同上 | h2、h3（RF2） | 原样移入：用户目录下的 `.ips` 也拷出；`--clear` 时一并删除 |
@@ -308,7 +309,7 @@ Task 2 应加一个清理 trap。
   - `gpu/dxg/scripts/ring-run.sh:45`、`:47`
   - `gpu/dxg/scripts/ws-metal-trial.sh:68`、`:97`
   - `tests/gpu/joint.sh:207`
-  - P1 入口 `/home/solar/beringia-work/p1/run-p1.sh:101-102`（还没进 git）
+  - P1 入口 `scripts/run/p1/run-p1.sh:112-113`（work-144hz `3dbfc96` 起在 git 里；之前是 `/home/solar/beringia-work/p1/run-p1.sh:101-102`）
 
 **考虑过的做法。**
 
@@ -410,6 +411,7 @@ red 两例漏掉的 loop 设备由测试脚本自行分离。作业前后 `loset
 | `rootfix-t2-mount-572086` | 0 | 0 |
 | `rootfix-t2-n8-574394` | 0 | 0 |
 | `rootfix-t2-rf3-584865` | 0 | 0 |
+| `rootfix-t2-fix1-615802` | 0 | 0 |
 
 rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 12 行和 `clones can only replace freshly created files` 1 行。
 
