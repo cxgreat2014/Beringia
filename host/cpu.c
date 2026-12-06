@@ -94,13 +94,19 @@ static bool nmi_registered;
  * host call; the handler claims it (bh_cpu_claim_diag_nmi), notes where the kernel was, and lets it go on. That host
  * call is the NMI's, not the kernel's, so it does not end the stretch. One that nobody claimed by the next tick is
  * given up (L): a later NMI is Linux's own (a backtrace request), never taken for it.
+ *
+ * Off by default (0): a hosted XNU CPU's NMI path is not valid until it first switches to a user thread. Its NMI entry
+ * loads CR3 from cpu_shadowtask_cr3, still 0 until then, and an application processor's current thread is a fake id
+ * until load_context, while its first host calls come earlier (docs/debugging.md, "The run-time wedge watch"). An NMI
+ * there, this watch's, the recall's or Linux's own, most likely resets the VM. Until XNU's hosted patches make that
+ * path valid on every CPU from its first host call, the NMIs are for a run known to be past that point.
  */
 static unsigned int wedge_secs = 3;
 module_param(wedge_secs, uint, 0644);
 MODULE_PARM_DESC(wedge_secs, "seconds a running foreign CPU may stay in the foreign world without a host call before the watch reports it (0: no watch)");
-static unsigned int wedge_nmis = 3;
+static unsigned int wedge_nmis;
 module_param(wedge_nmis, uint, 0644);
-MODULE_PARM_DESC(wedge_nmis, "diagnostic NMIs the watch sends, one a second, to a CPU it reports, to learn where the foreign kernel is (0: none)");
+MODULE_PARM_DESC(wedge_nmis, "diagnostic NMIs the watch sends, one a second, to a CPU it reports, to learn where the foreign kernel is (default 0: none; an XNU CPU's NMI path is valid only after its first user thread)");
 
 /*
  * The placement boot.sh already gives the loader (linux_cpu=, ncpus=), repeated here so every AP's thread can be
@@ -262,6 +268,11 @@ unsigned int bh_watch_reports(void)
 unsigned int bh_watch_boot_idt_skips(void)
 {
 	return atomic_read(&watch_boot_idt_skips);
+}
+
+unsigned int bh_watch_nmis(void)
+{
+	return READ_ONCE(wedge_nmis);
 }
 
 /* Forget what the watch saw: a CPU's next stretch is counted from its host-call count, and NMI count, now. */

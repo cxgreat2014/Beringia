@@ -11,6 +11,10 @@
 # Only kernel lines from the check's own marker on count. Run as root, on instance 0's run while it goes on; the
 # check does not stop the run, and the CPU stays wedged until scripts/run/stop.sh recalls it (BERINGIA_SHUTDOWN=0:
 # XNU cannot shut down orderly with a CPU gone). debug_wedge acts once per load of beringia_xnu.ko.
+# Diagnostic NMIs are off by default (beringia_host.ko wedge_nmis=0): the check turns them on (WEDGE_CHECK_NMIS, 3)
+# for its wait and puts the old value back. Only on a run whose every XNU CPU has already run a user thread: before
+# that an XNU CPU's NMI path is not valid, and an NMI most likely resets the VM (docs/debugging.md, "The run-time
+# wedge watch"); a CPU seen at user in a "xnu: forwarded N irqs (...; cpu C was at user ...)" line has.
 #   tests/host/wedge-check.sh CPU
 # WEDGE_CHECK_SECS (default 8): how long to wait after the knob is set. Exit 0: every check passed; 1: one failed;
 # 2: usage or setup error.
@@ -21,20 +25,27 @@ cpu=${1:-}
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 param=/sys/module/beringia_xnu/parameters/debug_wedge
 [ -w "$param" ] || { echo "no $param: no run, or a loader without debug_wedge" >&2; exit 2; }
+nmis=/sys/module/beringia_host/parameters/wedge_nmis
+[ -w "$nmis" ] || { echo "no $nmis: a host module without the watch's diagnostic NMIs" >&2; exit 2; }
 secs=${WEDGE_CHECK_SECS:-8}
+want=${WEDGE_CHECK_NMIS:-3}
+[[ $want =~ ^[1-9][0-9]*$ ]] || { echo "WEDGE_CHECK_NMIS must be 1 or more" >&2; exit 2; }
 
 log=$(mktemp) || exit 2
 follow=
-trap '[ -z "$follow" ] || kill "$follow" 2>/dev/null; rm -f "$log"' EXIT
+old_nmis=$(cat "$nmis")
+trap '[ -z "$follow" ] || kill "$follow" 2>/dev/null; echo "$old_nmis" > "$nmis"; rm -f "$log"' EXIT
 marker="wedge-check $$ $(date +%s) debug_wedge $cpu"
 # Every new kernel line from here on: a busy run's console can wrap the ring buffer within the wait.
 dmesg -W > "$log" 2>/dev/null &
 follow=$!
 sleep 0.5
 echo "$marker" > /dev/kmsg
+echo "$want" > "$nmis"
 echo "$cpu" > "$param"
 sleep "$secs"
 echo -1 > "$param"
+echo "$old_nmis" > "$nmis"
 kill "$follow" 2>/dev/null
 wait "$follow" 2>/dev/null
 follow=
