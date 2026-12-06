@@ -43,7 +43,7 @@ ssh_run() {
 
 bt=$(ssh_run 'sysctl -n kern.boottime' 2>/dev/null)
 say "guest $ip boottime: ${bt:-unknown}"
-up=$(printf '%s' "${bt:-}" | sed -n 's/.*sec = \([0-9]*\).*/\1/p')
+up=$(printf '%s' "${bt:-}" | sed -n 's/.*{ sec = \([0-9]*\),.*/\1/p')
 if [ -n "$up" ]; then
   age=$(( $(date +%s) - up ))
   say "guest uptime ${age} s"
