@@ -1,5 +1,7 @@
 # T22 容器镜像移植：4 卷 APFS 容器从 rescue 分支回到 work-144hz，并在当前栈上重新验证 Implementation Plan
 
+> **状态：superseded**（2026-12-07）。这份计划没有执行过，已由 [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) 取代：后者不止移植和验证，而是把容器设为唯一的 golden，并删掉每次 run 的修补。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 T22 的 4 卷 APFS 容器镜像工作从 `rescue/image-20261206/wip` 移植到 work-144hz，用修正版 mkapfs 补丁在当前栈上重新构建，并用 e2e 重新验证。T22 曾经做到的是：一个容器、一个卷组（System 加 Data）、Preboot 和 VM，Safari 直接建在镜像里，挂载卷时 mds 不再崩溃。
