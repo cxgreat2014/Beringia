@@ -5,7 +5,7 @@
  *
  *  - bh_st_main: interrupts on, spin, execute ud2 (handled by its own IDT: the #UD handler skips it), optionally
  *    change IA32_PAT behind the host's back (as XNU's pat_init would), make a host call, repeat. Never returns: the
- *    host ends the run from a host call.
+ *    host ends the run from a host call. With selftest_wedge, one CPU once spins with interrupts off after a host call.
  *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will).
  *
  * Executed in the foreign world: SYM_CODE, plain ret, excluded from objtool (see world.S).
@@ -52,7 +52,31 @@ SYM_CODE_START(bh_st_main)
 	xorl	%esi, %esi
 	xorl	%edx, %edx
 	call	bh_hostcall_trampoline
-	jmp	1b
+	/*
+	 * selftest_wedge: one CPU, once, spins for bh_st_wedge_cycles with interrupts off and no host call, as a foreign
+	 * kernel wedged with interrupts off would (the run-time watch must report it). rbx, r12-r14 are taken above: the
+	 * length is kept in rbp, the start in r15 (the trampoline and bh_st_irq preserve both).
+	 */
+	xorl	%eax, %eax
+	xchgq	%rax, bh_st_wedge_cycles(%rip)	/* claim it: one CPU, once */
+	testq	%rax, %rax
+	jz	1b
+	movq	%rax, %rbp
+	cli
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	movq	%rax, %r15
+SYM_INNER_LABEL(bh_st_wedge_loop, SYM_L_GLOBAL)
+	pause
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	subq	%r15, %rax
+	cmpq	%rbp, %rax
+	jb	bh_st_wedge_loop
+SYM_INNER_LABEL(bh_st_wedge_end, SYM_L_GLOBAL)
+	jmp	1b				/* 1: does sti */
 SYM_CODE_END(bh_st_main)
 
 /* #UD: skip the 2-byte ud2 */
@@ -111,3 +135,4 @@ SYM_CODE_END(bh_st_irq)
 	.align	8
 SYM_DATA(bh_st_loops, .quad 0)
 SYM_DATA(bh_st_uds, .quad 0)
+SYM_DATA(bh_st_wedge_cycles, .quad 0)

@@ -9,6 +9,8 @@
  *                    notice and restore it. Without tamper, any state difference is a failure.
  * selftest_cpu=N     the first Linux CPU (default 1), to keep off another instance's CPUs
  *                    (docs/adr/0009-two-instances.md)
+ * selftest_wedge=N   one CPU, once, spins N seconds in the foreign world with interrupts off and no host call: the
+ *                    run-time watch (cpu.c, wedge_secs) must report it, and must report nothing without it
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -30,6 +32,7 @@ void bh_st_main(void);
 void bh_st_ud(void);
 void bh_st_vectors(void);
 extern u64 bh_st_loops, bh_st_uds;
+extern u64 bh_st_wedge_cycles;		/* the wedge's length in TSC cycles; the CPU that runs it takes it (0) */
 
 struct bh_gate16 {
 	u16 off0, sel;
@@ -51,6 +54,9 @@ MODULE_PARM_DESC(selftest_tamper, "self-test: the foreign kernel changes IA32_PA
 static unsigned int selftest_cpu = 1;
 module_param(selftest_cpu, uint, 0444);
 MODULE_PARM_DESC(selftest_cpu, "self-test: the first Linux CPU it runs on (default 1)");
+static unsigned int selftest_wedge;
+module_param(selftest_wedge, uint, 0444);
+MODULE_PARM_DESC(selftest_wedge, "seconds one self-test CPU spins once with interrupts off and no host call (0: none); must exceed beringia_host wedge_secs + 1");
 static ktime_t st_end;
 static int st_failed;
 
@@ -104,6 +110,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	unsigned long pml4[ST_MAX] = { 0 };
 	int i, v, started = 0, err = 0;
 	long irqs, yields, sleeps, diffs0, diffs;
+	unsigned int reports0, reports;
 	u64 pat0, pat;
 
 	if (ncpus < 1 || ncpus > ST_MAX || ncpus >= num_online_cpus())
@@ -125,6 +132,9 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	st_failed = 0;
 	st_end = ktime_add_ms(ktime_get(), seconds * 1000ULL);
 	bh_logf("selftest: %u CPU(s), %u s, %u spins per host call", ncpus, seconds, spin);
+	/* the first CPU back from a yield takes it (bh_st_main); tsc_khz cycles = 1 ms */
+	bh_st_wedge_cycles = selftest_wedge * 1000ULL * tsc_khz;
+	reports0 = bh_watch_reports();
 
 	for (i = 0; i < ncpus; i++) {
 		struct bh_world_start st;
@@ -154,6 +164,12 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	for (i = 0; i < ncpus; i++)
 		if (pml4[i])
 			free_page(pml4[i]);
+
+	reports = bh_watch_reports() - reports0;
+	bh_logf("selftest: wedge %u s, watch reports %u", selftest_wedge, reports);
+	if (selftest_wedge && READ_ONCE(bh_st_wedge_cycles)) { bh_logf("selftest: the wedge never ran"); st_failed = 1; }
+	if (selftest_wedge && !reports) { bh_logf("selftest: the watch did not report the wedge"); st_failed = 1; }
+	if (!selftest_wedge && reports) { bh_logf("selftest: the watch reported a CPU that never wedged"); st_failed = 1; }
 
 	irqs = atomic_long_read(&st_irqs);
 	yields = atomic_long_read(&st_yields);

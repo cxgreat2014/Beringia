@@ -9,6 +9,8 @@
 #include <linux/sched.h>
 #include <linux/sched/task.h>
 #include <linux/hrtimer.h>
+#include <linux/timer.h>
+#include <linux/spinlock.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/smp.h>
@@ -34,6 +36,7 @@ struct bh_cpu {
 	int stop;
 	int kicked;
 	int polling;			/* in bh_idle's poll: a kick needs no interrupt (bh_kick) */
+	int idling;			/* in bh_idle, polling or asleep: the watch does not count it as held in a host call */
 	u64 poll_cycles;		/* bh_idle's adaptive poll window, TSC cycles (idle_poll_us) */
 	struct hrtimer timer;
 	void (*fire)(int cpu);
@@ -68,6 +71,20 @@ MODULE_PARM_DESC(recall_secs, "seconds a stopping foreign CPU may make no host c
 #define BH_RECALL_NMIS		3
 #define BH_RECALL_INTERVAL	2	/* seconds without a host call between them */
 static bool nmi_registered;
+
+/*
+ * The run-time watch. A CPU that wedges in the foreign world while it runs, with interrupts off, is seen by nothing
+ * else: the recall only looks once a stop has begun, and the RCU stall that follows says no more than that its Linux
+ * CPU took no tick. So once a second every running CPU is judged as the recall judges a stopping one: in the foreign
+ * world, with a host-call count that has not moved. After wedge_secs such seconds in a row it is reported (A), with
+ * what every other running CPU did in the same second (M), and again when it makes host calls again (R). A CPU that
+ * stays in Linux in one host call that long, and is not idle in bh_idle, is logged once (B). It only logs.
+ * The timer is pinned to Linux CPU 0: the foreign CPUs run on Linux CPUs 1 and up, and a timer on one of them would
+ * stop with it. A stop (bh_cpu_stop_all) stops the watch first, so that it and the recall never look at a CPU at once.
+ */
+static unsigned int wedge_secs = 3;
+module_param(wedge_secs, uint, 0644);
+MODULE_PARM_DESC(wedge_secs, "seconds a running foreign CPU may stay in the foreign world without a host call before the watch reports it (0: no watch)");
 
 /*
  * The placement boot.sh already gives the loader (linux_cpu=, ncpus=), repeated here so every AP's thread can be
@@ -192,6 +209,124 @@ static bool bh_cpu_prepare(int cpu, int linux_cpu)
 	return true;
 }
 
+/* The watch (wedge_secs). */
+static struct timer_list bh_watch_timer;
+static DEFINE_SPINLOCK(bh_watch_lock);	/* arming the timer: bh_cpu_start, the tick's own re-arm and the stop */
+static bool watch_blocked;		/* a stop is under way, or the module is leaving: the timer is not armed */
+static atomic_t watch_reports;		/* A lines since the module was loaded */
+
+/* Its view of each CPU from tick to tick: only the tick uses it, and the stop while the timer is stopped. */
+static struct bh_watch_view {
+	u64 calls;			/* host-call count at the last tick */
+	unsigned int quiet, held;	/* ticks in a row without a host call: in the foreign world; in Linux, not idle */
+	bool reported, held_reported;	/* this stretch was logged: A (counted; R when it ends), B */
+	unsigned int seen;		/* NMIs bh_cpu_nmi reported (the watch sends none yet) */
+} wviews[BH_MAX_CPUS];
+
+/* One tick's look at every CPU, all taken before any is judged: the lines of one tick describe the same moment. */
+static struct bh_watch_snap {
+	u64 calls, delta;
+	bool on, foreign;
+} wsnap[BH_MAX_CPUS];
+
+unsigned int bh_watch_reports(void)
+{
+	return atomic_read(&watch_reports);
+}
+
+/* Forget what the watch saw: a CPU's next stretch is counted from its host-call count now. */
+static void bh_watch_forget(int i, u64 calls)
+{
+	memset(&wviews[i], 0, sizeof(wviews[i]));
+	wviews[i].calls = calls;
+}
+
+/* Linux CPU 0's timer, once a second while any CPU runs. */
+static void bh_watch_tick(struct timer_list *unused)
+{
+	unsigned int limit = READ_ONCE(wedge_secs);
+	bool any = false;
+	int i, j;
+
+	for (i = 0; i < BH_MAX_CPUS; i++) {
+		struct bh_watch_snap *s = &wsnap[i];
+		int running = READ_ONCE(cpus[i].running);
+
+		any |= running;
+		s->on = limit && running && !READ_ONCE(cpus[i].stop);
+		s->calls = READ_ONCE(bh_worlds[i].calls);
+		s->foreign = READ_ONCE(bh_worlds[i].in_foreign);
+		s->delta = s->calls - wviews[i].calls;
+		if (!s->on)
+			bh_watch_forget(i, s->calls);
+	}
+	for (i = 0; i < BH_MAX_CPUS; i++) {
+		struct bh_watch_snap *s = &wsnap[i];
+		struct bh_watch_view *v = &wviews[i];
+
+		if (!s->on)
+			continue;
+		if (!s->delta && s->foreign) {
+			v->quiet++;
+			if (!v->reported && v->quiet >= limit) {
+				v->reported = true;
+				atomic_inc(&watch_reports);
+				bh_logf("cpu %d: in the foreign world and no host call for %u s while running (Linux CPU %d)",
+					i, v->quiet, READ_ONCE(cpus[i].linux_cpu));
+				for (j = 0; j < BH_MAX_CPUS; j++)
+					if (j != i && wsnap[j].on)
+						bh_logf("cpu %d:   meanwhile %s, %llu host call(s) in the last second", j,
+							wsnap[j].foreign ? "in the foreign world" : "in Linux, in a host call",
+							wsnap[j].delta);
+			}
+		} else if (!s->delta && !READ_ONCE(cpus[i].idling)) {
+			v->held++;
+			if (!v->held_reported && v->held >= limit) {
+				v->held_reported = true;
+				bh_logf("cpu %d: in Linux in one host call (nr %llu) for %u s while running", i,
+					READ_ONCE(bh_worlds[i].nr), v->held);
+			}
+		} else {
+			if (v->reported)
+				bh_logf("cpu %d: host calls again after %u s in the foreign world without one", i, v->quiet);
+			v->quiet = 0;
+			v->held = 0;
+			v->reported = false;
+			v->held_reported = false;
+		}
+		v->calls = s->calls;
+	}
+	spin_lock(&bh_watch_lock);
+	if (any && !watch_blocked)
+		mod_timer(&bh_watch_timer, jiffies + HZ);
+	spin_unlock(&bh_watch_lock);
+}
+
+/* After a start: run the watch if it is not running (it stops by itself once no CPU runs). */
+static void bh_watch_arm(void)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&bh_watch_lock, flags);
+	if (READ_ONCE(wedge_secs) && !watch_blocked && !timer_pending(&bh_watch_timer)) {
+		bh_watch_timer.expires = jiffies + HZ;
+		add_timer_on(&bh_watch_timer, 0);
+	}
+	spin_unlock_irqrestore(&bh_watch_lock, flags);
+}
+
+/* Stop the watch and keep it stopped (a stop, the module's exit), or let starts run it again. */
+static void bh_watch_block(bool block)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&bh_watch_lock, flags);
+	watch_blocked = block;
+	spin_unlock_irqrestore(&bh_watch_lock, flags);
+	if (block)
+		timer_delete_sync(&bh_watch_timer);
+}
+
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn)
 {
 	struct bh_cpu *c;
@@ -224,6 +359,7 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	WRITE_ONCE(c->running, 1);
 	wake_up_process(c->thread);
 	bh_logf("cpu %d: start on Linux CPU %d (thread was %s)", cpu, linux_cpu, prepared ? "prepared" : "just created");
+	bh_watch_arm();
 	return 0;
 }
 EXPORT_SYMBOL(bh_cpu_start);
@@ -380,6 +516,8 @@ void bh_cpu_stop_all(void)
 	unsigned int waits = 0;
 	int i, n = 0;
 
+	/* the watch first: it and the recall never act on a CPU at the same time */
+	bh_watch_block(true);
 	memset(views, 0, sizeof(views));
 	for (i = 0; i < BH_MAX_CPUS; i++)
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
@@ -431,6 +569,10 @@ void bh_cpu_stop_all(void)
 	end = jiffies + HZ;
 	for (i = 0; i < BH_MAX_CPUS; i++)
 		bh_cpu_drain_kick(i, end);
+	/* a later run is watched afresh: nothing it saw before the stop (a reported CPU) carries over */
+	for (i = 0; i < BH_MAX_CPUS; i++)
+		bh_watch_forget(i, READ_ONCE(bh_worlds[i].calls));
+	bh_watch_block(false);
 }
 EXPORT_SYMBOL(bh_cpu_stop_all);
 
@@ -527,6 +669,7 @@ void bh_idle(int cpu, bh_u64 tsc_deadline, const volatile unsigned int *wake)
 	struct bh_cpu *c = &cpus[cpu];
 	u64 max = (u64)READ_ONCE(idle_poll_us) * tsc_khz / 1000, slept;
 
+	WRITE_ONCE(c->idling, 1);
 	preempt_enable();
 	local_irq_enable();
 	c->poll_cycles = min(c->poll_cycles, max);
@@ -570,6 +713,7 @@ out:
 	WRITE_ONCE(c->kicked, 0);
 	local_irq_disable();
 	preempt_disable();
+	WRITE_ONCE(c->idling, 0);
 }
 EXPORT_SYMBOL(bh_idle);
 
@@ -608,6 +752,7 @@ int bh_cpu_init(void)
 		INIT_CSD(&cpus[i].kick_csd, bh_kick_ipi, &cpus[i]);
 		cpus[i].linux_cpu = -1;		/* bh_cpu_nmi: no CPU of Linux's until bh_cpu_start */
 	}
+	timer_setup(&bh_watch_timer, bh_watch_tick, TIMER_PINNED);
 	/* Without it an NMI that finds the CPU in Linux is unknown to Linux, which may panic on one: no recall then. */
 	/* named per instance: unregistering removes the first handler of that name, which must be this module's own */
 	nmi_registered = !register_nmi_handler(NMI_LOCAL, bh_cpu_nmi, 0, BH_NAME);
@@ -632,6 +777,7 @@ void bh_cpu_exit(void)
 {
 	int i;
 
+	bh_watch_block(true);
 	if (nmi_registered)
 		unregister_nmi_handler(NMI_LOCAL, BH_NAME);
 	nmi_registered = false;
