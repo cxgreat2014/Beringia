@@ -4,9 +4,11 @@
 #
 #   bash scripts/run/p1/run-p1.sh       no arguments; the switches are the P1_* variables below
 #
-# It works in the tree it is in (the repository root is three directories up) and takes the work, build,
-# asset and run directories from scripts/lib/env.sh and local.env. The evidence goes to
-# $BERINGIA_WORK/p1/evidence-<time>/ (docs/development/testing.md).
+# It works in the tree it is in (the repository root is three directories up). That tree needs:
+#   - its own local.env: scripts/lib/env.sh takes BERINGIA_BUILD, BERINGIA_WIN_DIR and BERINGIA_RUNS_DIR from it
+#     (without one the build root falls back to $BERINGIA_WORK/build and BERINGIA_RUNS_DIR is empty);
+#   - a built tools/viewer/beringia-viewer (make -C tools/viewer, docs/usage.md): the boot is never headless.
+# The evidence goes to $BERINGIA_WORK/p1/evidence-<time>/ (docs/development/testing.md).
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
 # beringia_present=2, with the XnuCpuMetal bundle, the CoreDisplay prefs, the framework links and
@@ -47,6 +49,8 @@ perf_rc=$BERINGIA_WORK/gpu/dzn/remote-client-perf
 #   P1_BOOT_ONLY=1      boot to the desktop and stop; no probe phases (boot UI runs)
 #   P1_BOOT_SECONDS=N   short verification: one shot at N s and stop at once, no orderly shutdown
 #   P1_COREDISPLAY=default|iop  iop turns on the DisplaySurfacePool prefs (useIOP + displaySurfaceUsesIOSurface)
+#   P1_GATE=NAME        the preflight gate (unset: p1-gpu); P1_GATE= (set and empty) boots with no gate, as the
+#                       boot UI runs do
 read_whole=${P1_READ_WHOLE:-0}
 display=${P1_DISPLAY:-default}
 boot_only=${P1_BOOT_ONLY:-0}
@@ -57,7 +61,7 @@ bundle_dir=${P1_BUNDLE_DIR:-$perf_rc}
 # remote-client bundle; system.golden.img made WindowServer throw in MetalTiledBacking::PrepareForUse
 # (consecutiveCrashCount=15, loginwindow stuck). Use the trial's golden for this variant.
 export BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.cryptex.img
-export BERINGIA_GATE=p1-gpu
+export BERINGIA_GATE=${P1_GATE-p1-gpu}
 export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
 say "golden: $BERINGIA_GOLDEN"
 say "boot args: $BERINGIA_BOOT_ARGS"
