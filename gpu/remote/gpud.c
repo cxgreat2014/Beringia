@@ -56,7 +56,8 @@
  * For debugging (gputrace.c): BERINGIA_GPUD_DUMP_LIBS (the guest's libraries), BERINGIA_GPUD_TRACE (each serving
  * process's textures, passes, draws, blits and commits) and BERINGIA_GPUD_SNAP (the textures a few command buffers use,
  * read back); BERINGIA_GPUD_ICD, another Vulkan driver's manifest in place of the command line's (lavapipe's, to tell
- * dzn's part in a rendering from the rest of the path).
+ * dzn's part in a rendering from the rest of the path). In the supervisor (present_dump.c): BERINGIA_GPUD_PRESENT_DUMP,
+ * the registered images PRESENTs show, as BMPs named by the guest's clock, in a window of it and at a bounded rate.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -88,6 +89,7 @@
 #include "viewer_link2.h"
 #include "gpudev.h"
 #include "gputrace.h"
+#include "present_dump.h"
 #include "viewer_link.h"
 
 /* display_publish() hands PRESENT.flags straight to the viewer link, which reads its own BGR_LINK_F_* values
@@ -294,6 +296,7 @@ unsigned int bgr_gpud_ring_id(void)
 
 static int link_instance;		// this instance's number, for the viewer link's paths
 static struct bgr_link_server *disp_link;	// the presented frames' handoff to beringia-viewer
+static struct present_dump *pdump;		// BERINGIA_GPUD_PRESENT_DUMP (present_dump.c); NULL, the default: off
 
 static uint64_t now_ms(void)
 {
@@ -1389,6 +1392,19 @@ static bool display_publish(struct display_ring *d, const struct bgr_display_pre
 }
 
 /*
+ * BERINGIA_GPUD_PRESENT_DUMP: the registered image a PRESENT found, as a BMP named by the PRESENT's guest_ns, sid and
+ * seed, before it goes to the viewer (present_dump.c decides the window, the rate and the cap). Unset, pdump is NULL
+ * and this is one test. The geometry is the image's (display_lookup_image and display_image_relation take it from the
+ * registration and have checked it is 'BGRA' and the PRESENT's).
+ */
+static void display_dump(const struct bgr_display_present *p, const struct display_image *img)
+{
+	if (pdump)
+		(void)present_dump_maybe(pdump, p->guest_ns, p->surface_id, p->seed, img->pixels, img->width, img->height,
+					 img->stride);
+}
+
+/*
  * Experimental single-readback path, disabled by default. A display transaction/fence covers the GPU writer, but
  * not the plugin's later asynchronous syncToIOSurface. Publishing this mapping without a CPU-flush acknowledgement
  * exposed zero, stale and partially written scanout pages (2026-12-04 visual A/B and per-page comparison).
@@ -1483,6 +1499,7 @@ static bool display_pending_resolve(struct display_ring *d, bool commit)
 	d->seq = d->pending_seq;
 	rel = display_image_relation(&d->pending_p, &img, &visible);
 	if (rel == DIMG_EXACT && visible) {
+		display_dump(&d->pending_p, &img);
 		if (display_publish(d, &d->pending_p, &img)) {
 			d->shown++;
 			d->pending_shown++;
@@ -1545,6 +1562,7 @@ static bool display_present_one(struct display_ring *d)
 		}
 	}
 	if (display_lookup_image(d, &p, &img)) {
+		display_dump(&p, &img);
 		// the GPU image goes into the viewer's pool, and only then does the answer say SHOWN
 		if (display_publish(d, &p, &img)) {
 			d->shown++;
@@ -2384,6 +2402,7 @@ static int supervise(const char *spec)
 				(unsigned int)geteuid());
 		}
 	}
+	pdump = present_dump_from_env();	// NULL unless BERINGIA_GPUD_PRESENT_DUMP is set
 	disp_stats_at = now_ms() + DISPLAY_STATS_MS;
 	for (;;) {
 		struct beringia_gpu_rec rec;
