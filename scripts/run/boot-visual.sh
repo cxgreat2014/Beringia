@@ -6,7 +6,7 @@
 # and boot-visual.ps1 as executed). The boot UI continuity oracle reads the frames:
 # tests/gpu/boot_ui_check.py DIR.
 #
-#   scripts/run/boot-visual.sh RUNNER [SECONDS]     e.g. ... /home/solar/beringia-work/p1/run-p1.sh 330
+#   scripts/run/boot-visual.sh RUNNER [SECONDS]     e.g. ... scripts/run/p1/run-p1.sh 330
 #
 # RUNNER runs as root from this shell; it must start the viewer (run-p1.sh does). The capture keeps the
 # viewer window topmost for its duration (the frames must show the viewer, whatever else is in front).

@@ -51,7 +51,9 @@ binaries the stages used.
 
 ## After a real P1 run
 
-`run-p1.sh` leaves one evidence directory per run under `$BERINGIA_WORK/p1/evidence-*`.
+A real P1 run is `scripts/run/p1/run-p1.sh`, run as root with no arguments (the `P1_*`
+variables in its header pick the variant). It leaves one evidence directory per run under
+`$BERINGIA_WORK/p1/evidence-*`.
 Judge the newest one with the rates parser and the P1 checker:
 
 ```bash
