@@ -175,7 +175,7 @@ h2/h3 在判据之外，但和 harvest h1 在同一个文件里。是否让 Task
 
 由 Task 2 / Task 5 决定。
 
-**N4：Data 卷的根很可能带有 `System/Library`，所以 work-144hz 的检查很可能能通过（未核实）。**
+**N4：Data 卷的根带有 `System/Library`，所以 work-144hz 的检查能通过（已核实，见 4.4；下面是 Task 1 时的推断）。**
 
 （第一版写的是“work-144hz 会拒绝 Data 卷的根，cloudd 不会被停用”，那个说法很可能是错的，按下面更正。）
 
@@ -187,7 +187,10 @@ h2/h3 在判据之外，但和 harvest h1 在同一个文件里。是否让 Task
 - **各处检查因此很可能通过。**
   - `tools/disk/build-container.sh:186` 以 Data 卷的根调用 `launchd-disabled.py com.apple.cloudd`。work-144hz 的检查是 `isdir(root/System/Library)`（`tools/disk/launchd-disabled.py:29`），很可能通过，cloudd 能被停用。wip 的 launchd-disabled h1 只是多接受一种根，是防御性的。
   - 同理，`tools/disk/hosted-settings.py:124` 调用的同一个检查，以及 icon-caches 的 install 检查（`tools/disk/icon-caches.sh:86`），在 Data 卷根上也很可能通过。
-- **为什么仍是未核实。** 目标路径来自源镜像的 firmlinks 文件，本任务不碰镜像。Task 3 Step 5 检查构建日志里没有 `could not disable com.apple.cloudd`（`tools/disk/build-container.sh:187` 失败时打印的那一行），才算核实。
+- **核实（Task 3）。** Task 1 不碰镜像，目标路径又来自源镜像的 firmlinks 文件，所以当时定为：要等 Task 3 Step 5 的构建日志里没有 `could not disable com.apple.cloudd`（`tools/disk/build-container.sh:187` 失败时打印的那一行），才算核实。结果如下：
+  - 新容器的构建日志里，这一行出现 0 次，并且有 `disabled.plist: disabled ['com.apple.bluetoothd', 'com.apple.cloudd', 'com.apple.mdmclient.daemon.runatboot'], enabled []`（作业 `rootfix-t3-build-648080`）。
+  - 新镜像的 Data 卷根下有 `System/Library`（作业 `rootfix-t3-inspect-669613`）。
+  - 详见 4.4。
 - **Task 3 与 Task 2 的顺序。** 按上面的推断，Task 3 不必等 Task 2 移入 launchd-disabled.py 的块。如果 Task 3 的日志里出现这条 warning，推断就不成立，要先做 Task 2 再重建。
 
 **N5：Preboot 的 `ro,vol=2` 挂载失败，未核实。**
@@ -419,3 +422,150 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 - 那时模板和新 home 在同一个文件系统里，gui-user.py 的 `cp -a`（`tools/disk/gui-user.py:79`）很可能先尝试 clone，失败后退回普通复制。这一点未核实。
 - 容器那两例的模板在另一个设备上，没有这类行。
 - 新 home 的内容正常（见 3.2 的表）。
+
+## 4. Task 3：构建并检查新的 golden 容器
+
+**作业**：
+
+- Step 1 不经队列，以 solar 在 `/home/solar/wt/gpu-main` 直接执行。
+- 其余都是 runq 的 bg 作业。bg 作业以提交者的身份运行（作业文件里 `user=solar`），所以脚本开头经 `sudo -n` 转为 root，与 Task 2 相同。
+- 脚本（t3-step2-test.sh 至 t3-step6-rw.sh）、Step 1 的日志 t3-step1-apfsprogs.log，以及各作业日志的副本，都在 `/home/solar/beringia-work/evidence/image-root-fix/`。作业日志按作业号命名。
+- 与第 3 节一样，下文只写作业名和末尾的 pid。
+
+| 作业 | 开始（2026-12-07） | rc | 内容 |
+|---|---|---|---|
+| Step 1（不经队列） | 03:41:48 | 0 | 构建 apfsprogs，见 4.1 |
+| `rootfix-t3-test-641412` | 03:43:16 | 0 | Step 2，见 4.2 |
+| `rootfix-t3-refuse-643657` | 03:43:34 | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
+| `rootfix-t3-rename-645950` | 03:43:59 | 0 | Step 4，见 4.3 |
+| `rootfix-t3-build-648080` | 03:44:16 | 0 | Step 5 构建，用时 428 s，见 4.4 |
+| `rootfix-t3-inspect-669613` | 03:51:39 | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
+| `rootfix-t3-rw-673222` | 03:52:21 | 0 | Step 6，见 4.5 |
+
+### 4.1 Step 1：apfsprogs
+
+- **命令。** 执行的是 `tools/disk/build-apfsprogs.sh`，没有覆盖 `APFSPROGS_GIT`（N9）。输出两行：`applied 0001-mkapfs-several-volumes-with-roles-and-a-volume-group.patch`，`mkapfs and apfsck in /home/solar/beringia-work/deps/apfsprogs (3721463 + 1 patch(es))`。
+- **源码。** 打过补丁的源码前后一致：
+  - 构建前后，`git diff` 的 sha256 都是 409dbbbff314c2b801d173a4e1aef5fc65285944ba7762ccba15ba6611bc976f；
+  - diffstat 都是 6 个文件，+200/−74。
+  - 所以 12-03 那次构建用的，就是现在这份补丁打出的源码。
+- **二进制。** `mkapfs` 和 `apfsck` 重新构建了，mtime 为 12-07 03:41。sha256 与 12-03 的旧二进制逐字节相同：
+  - mkapfs 34ba3cc9dce5dfa2eb9c2a5c89d3894b9f5512d62cdacb7533fc1b6f9b546817
+  - apfsck 2a8bceb10c9e095de9790269605a248cd65782ff1932b0d3be4bbcbcdc470668
+- **验收。** `mkapfs -h 2>&1 | grep -c -- '-V'` 为 2，预期 ≥ 1。
+
+### 4.2 Step 2：`tests/disk/container.sh`
+
+作业 `rootfix-t3-test-641412`：
+
+- 17 项 PASS，最后一行 `failed 0`。
+- layout 一行是 `System and Data in group cf40fa95-50a9-422d-b2c7-1229f50d639f; Preboot, VM; system inodes from 0x0FFFFFFF00000010`。
+- `write-vol0` 的 inode 是 1152921500311879697，即 0x0FFFFFFF00000011；其余三个卷是 17。
+- 作业开始时，没有加载 macOS 模块。
+
+### 4.3 Step 3、Step 4：拒绝覆盖，旧镜像改名
+
+**Step 3**（作业 `rootfix-t3-refuse-643657`）：
+
+- 输出 `error: /home/solar/beringia-work/assets/25A353/system.container.img exists (remove it first: chattr -i, rm)`，`build-container.sh rc=1`。
+- 这个检查在 `tools/disk/build-container.sh:44`，在任何写入之前。
+- 12-03 镜像的 inode（2863815）、大小和 mtime（2026-12-03 18:00:46）前后不变。
+- 没有留下 `system.container.img.tmp`。
+
+**Step 4**（作业 `rootfix-t3-rename-645950`）：
+
+- 改名前检查过：`losetup -j` 显示没有 loop 设备挂着这个文件，目标名也还不存在。
+- 依次执行 `chattr -i`、`mv -n`、`chattr +i`，rc=0。
+- `system.container-20261203.img` 的 inode 仍是 2863815，mtime 不变，lsattr 为 `----i---------e-------`。
+
+### 4.4 Step 5：新镜像
+
+**构建**（作业 `rootfix-t3-build-648080`）：
+
+- 命令：`tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img`。`BERINGIA_APP_CRYPTEX` 取自 local.env：`.../installer/ota-25A353-full/app-patch/reference/090-87766-656.dmg`。
+- 各阶段的起点：System 03:44:20，Data 03:48:18，Preboot 03:49:17；末行是 `==> built /home/solar/beringia-work/assets/25A353/system.container.img`。
+- 构建期间没有加载 macOS 模块（作业开始时检查；队列里也没有 run 作业）。所以 `drop_cache_if_idle`（`tools/disk/build-container.sh:112-123`）每次都执行了：日志里有 7 行 `drop caches: done`，0 行 `skipped`。
+- `framework-links: 25 framework(s), 60 link(s)`；firmlinks 18 条，`com.apple.fs.firmlink flags 0x4 set on 18 of 18 records`。
+- apfsck 没有报告问题：`tools/disk/build-container.sh:218` 只在有发现时打印 warning，日志里没有这一行。
+
+**镜像。**
+
+| 项 | 值 |
+|---|---|
+| 路径 | `/home/solar/beringia-work/assets/25A353/system.container.img`，lsattr `----i---------e-------` |
+| 大小 | 42949672960 字节（40 GiB，稀疏），实际占用 32G |
+| mtime | 2026-12-07 03:50:05 |
+| sha256 | `cf8657a992dad96ecb54959a66e1e2cf8d122553ffdb53982194648c1dffe1b2` |
+
+`tools/disk/apfs-volumes.py` 的输出（作业 `rootfix-t3-inspect-669613`；构建日志里的一样）：
+
+```
+container: xid 301, block size 4096, 4 volume(s)
+  0 'BeringiaSystem'         role system   group e8211baf-75bf-4f0a-967e-fc5fc65ee268 next_obj_id 0xfffffff00074669 files 294180 dirs 166924
+  1 'BeringiaSystem - Data'  role data     group e8211baf-75bf-4f0a-967e-fc5fc65ee268 next_obj_id 0x5464 files 14548 dirs 6516
+  2 'Preboot'                role preboot  no group next_obj_id 0xc98 files 2635 dirs 573
+  3 'VM'                     role vm       no group next_obj_id 0x10 files 0 dirs 0
+```
+
+- 4 个卷；System 和 Data 在同一卷组。
+- 与 12-03 的容器（作业 `rootfix-t2-mount-572086` 里的同一输出）相比：每个卷的 files、dirs、next_obj_id 都相同；不同的只有卷组 UUID，以及 xid（301 对 304）。12-03 那份多出的 3 个事务从哪来，未核实。
+
+**只读挂载**（作业 `rootfix-t3-inspect-669613`，经 `tools/disk/container-mount.sh -o ro`）：
+
+- rc=0。卷 0 挂在挂载点，`System/Volumes/Data` 为 `ro,relatime,vol=1`，`System/Volumes/Preboot` 为 `ro,relatime,vol=2`。
+- 挂载点下共 20 个挂载，没有一个是 rw。
+- `-u` 之后剩 0 个挂载，作业前后 loop 设备不变。
+
+**N4：核实。**
+
+- 构建日志里，Data 一趟打印的是 `disabled.plist: disabled ['com.apple.bluetoothd', 'com.apple.cloudd', 'com.apple.mdmclient.daemon.runatboot'], enabled []`。
+- `could not disable com.apple.cloudd`（`tools/disk/build-container.sh:186-187`）出现 0 次。
+- 构建用的是 Task 2 之后的 `tools/disk/launchd-disabled.py:31-33`，它也接受有 `private/var/db` 的根。work-144hz 原先只查 `System/Library`，这个检查同样能通过，因为新镜像的 Data 卷根下有 `System/Library`（见下面 N3 一段）。
+- 只读挂载里，Data 卷的 `private/var/db/com.apple.xpc.launchd/disabled.plist` 为 root:root 0644，内容是 `{'com.apple.bluetoothd': True, 'com.apple.cloudd': True, 'com.apple.mdmclient.daemon.runatboot': True}`。经 `/private` 这个 firmlink 读到的也是这份。
+
+**N3：在新镜像上复核，结果与 12-03 的容器（3.4）相同。**
+
+- Data 卷根下有：AppleInternal、Applications、Library、System、Users、Volumes、cores、opt、private、usr。
+- Data 卷根下的 `System/Library` 里是 firmlink 的目标：Assets、AssetsV2、Caches、CoreServices、PreinstalledAssets、PreinstalledAssetsV2、Speech。
+- Data 卷根下没有 `System/Library/User Template`，也没有 `usr/share/firmlinks`。
+- 用户模板在 System 卷上，有 42 项；System 卷的 `usr/share/firmlinks` 有 18 条。
+- `/Users` 下只有 `.localized` 和 `Shared`。
+
+**RF7：`tools/disk/overrides.sh` 的两项 bring-up 改动都在新镜像里。**
+
+| 项 | 有没有 | 证据（作业 `rootfix-t3-inspect-669613`） |
+|---|---|---|
+| bluetoothd 在 `/private/var/db/com.apple.xpc.launchd/disabled.plist` 中为停用 | 有 | `com.apple.bluetoothd: True` |
+| `BTAudioHALPlugin.driver` 从 `System/Library/Audio/Plug-Ins/HAL` 移到 `HAL.beringia-disabled` | 有 | `HAL.beringia-disabled` 里有 `BTAudioHALPlugin.driver`；`HAL` 里没有它，有其余 11 个插件 |
+
+- 这两项来自源镜像：`system.cryptex.img` 本来就有这两项（作业 `rootfix-t2-mount-572086`），rsync 把它们带进了容器。
+- build-container.sh 自己不做这两项：`git grep -i -E 'bluetooth|BTAudio'` 在 `tools/disk/build-container.sh` 里没有结果。
+- 换一个没有手工执行过 overrides.sh 的源镜像来构建，结果就会缺这两项。是否改由构建来做，由 Task 5 决定。
+
+**Safari 和 cryptex。**
+
+- Preboot 卷里有 `Cryptexes` 和 `com.apple.security.cryptexd`，App cryptex 里有 `Safari.app`。
+- System 卷上有 `/System/Applications/Safari.app`，`/Applications/Safari.app` 指向 `../System/Applications/Safari.app`。
+
+**备注。** `tools/disk/build-container.sh:30-31` 说 SOURCE_IMAGE 也是 chattr +i。但本节所有作业里，`system.cryptex.img` 的 lsattr 都是 `--------------e-------`，没有 i。
+
+### 4.5 Step 6：读写挂载只挂 Data 卷
+
+作业 `rootfix-t3-rw-673222`：
+
+- **拷贝。** 用 `cp --sparse=always` 把新镜像拷到 `/var/tmp` 下的一个临时目录，用时 126 s。拷贝实际占用 30G，没有 i 属性。
+- **挂载。** 在私有挂载命名空间里执行 `tools/disk/container-mount.sh -o readwrite`，rc=0。
+- **/proc/self/mounts。** 里面只有一行 apfs：`/dev/loop3 <挂载点> apfs rw,relatime,vol=1 0 0`。读写的 apfs 挂载 1 个，是 `vol=1`，符合 `tools/disk/container-mount.sh:72-77`。
+- **内容。** 挂载点下是 Data 卷的根，与 4.4 列出的相同。
+- **清理。** `-u` 的 rc=0，之后剩 0 个挂载；loop 设备不变；拷贝和临时目录已删除。
+
+### 4.6 dmesg
+
+| 作业 | `dmesg \| grep -cE 'BUG\|Oops'` 之前 | 之后 |
+|---|---|---|
+| `rootfix-t3-test-641412` | 0 | 0 |
+| `rootfix-t3-build-648080` | 0 | 0 |
+| `rootfix-t3-inspect-669613` | 0 | 0 |
+| `rootfix-t3-rw-673222` | 0 | 0 |
+
+构建作业结束时，dmesg 里没有 apfs 的行（作业末尾 `dmesg | grep -i apfs | tail -30` 的输出为空）。
