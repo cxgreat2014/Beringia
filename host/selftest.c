@@ -10,7 +10,9 @@
  * selftest_cpu=N     the first Linux CPU (default 1), to keep off another instance's CPUs
  *                    (docs/adr/0009-two-instances.md)
  * selftest_wedge=N   one CPU, once, spins N seconds in the foreign world with interrupts off and no host call: the
- *                    run-time watch (cpu.c, wedge_secs) must report it, and must report nothing without it
+ *                    run-time watch (cpu.c, wedge_secs) must report it, and must report nothing without it. Every
+ *                    diagnostic NMI the watch sends (wedge_nmis) must find that CPU in the wedge, and without a wedge
+ *                    none may be sent
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -31,8 +33,10 @@
 void bh_st_main(void);
 void bh_st_ud(void);
 void bh_st_vectors(void);
+void bh_st_nmi(void);
 extern u64 bh_st_loops, bh_st_uds;
 extern u64 bh_st_wedge_cycles;		/* the wedge's length in TSC cycles; the CPU that runs it takes it (0) */
+extern const char bh_st_wedge_loop[], bh_st_wedge_end[];	/* the wedge's spin: where a diagnostic NMI must land */
 
 struct bh_gate16 {
 	u16 off0, sel;
@@ -45,6 +49,7 @@ static struct bh_gate16 st_idt[256] __aligned(4096);
 static u8 st_stack[ST_MAX][16384] __aligned(4096);
 static u8 st_ist[ST_MAX][8192] __aligned(4096);
 static atomic_long_t st_irqs, st_yields, st_sleeps, st_vec_count[256];
+static atomic_long_t st_diag, st_diag_in;	/* diagnostic NMIs taken; of them, in the wedge loop */
 static unsigned int selftest_sleep;
 module_param(selftest_sleep, uint, 0444);
 MODULE_PARM_DESC(selftest_sleep, "self-test: every Nth host call sleeps ~1 ms in bh_idle (0: never)");
@@ -76,7 +81,16 @@ static void st_gate(int v, void *fn, u8 ist)
 static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	switch (nr) {
-	case 16:	/* forwarded interrupt */
+	case 16:	/* forwarded interrupt; a2: the rip it interrupted */
+		/* the run-time watch's diagnostic NMI (cpu.c, wedge_nmis): the host's, not Linux's; it must find the wedge */
+		if (a1 == 2 && bh_cpu_claim_diag_nmi(cpu)) {
+			atomic_long_inc(&st_diag);
+			if (a2 >= (unsigned long)bh_st_wedge_loop && a2 < (unsigned long)bh_st_wedge_end)
+				atomic_long_inc(&st_diag_in);
+			else
+				bh_logf("selftest cpu %d: diagnostic NMI outside the wedge loop at %#lx", cpu, a2);
+			return 0;
+		}
 		atomic_long_inc(&st_irqs);
 		atomic_long_inc(&st_vec_count[a1 & 0xff]);
 		bh_reinject_irq(a1);
@@ -109,7 +123,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 {
 	unsigned long pml4[ST_MAX] = { 0 };
 	int i, v, started = 0, err = 0;
-	long irqs, yields, sleeps, diffs0, diffs;
+	long irqs, yields, sleeps, diffs0, diffs, diag, inside;
 	unsigned int reports0, reports;
 	u64 pat0, pat;
 
@@ -118,6 +132,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	for (v = 0; v < 32; v++)
 		st_gate(v, (u8 *)bh_boot_vectors + 16 * v, 0);
 	st_gate(6, bh_st_ud, 0);
+	st_gate(2, bh_st_nmi, 0);
 	for (v = 32; v < 256; v++)
 		st_gate(v, (u8 *)bh_st_vectors + 16 * (v - 32), 1);
 	bh_st_loops = 0;
@@ -125,6 +140,8 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	atomic_long_set(&st_irqs, 0);
 	atomic_long_set(&st_yields, 0);
 	atomic_long_set(&st_sleeps, 0);
+	atomic_long_set(&st_diag, 0);
+	atomic_long_set(&st_diag_in, 0);
 	diffs0 = bh_world_state_diffs();
 	rdmsrq(MSR_IA32_CR_PAT, pat0);
 	for (v = 0; v < 256; v++)
@@ -170,6 +187,14 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	if (selftest_wedge && READ_ONCE(bh_st_wedge_cycles)) { bh_logf("selftest: the wedge never ran"); st_failed = 1; }
 	if (selftest_wedge && !reports) { bh_logf("selftest: the watch did not report the wedge"); st_failed = 1; }
 	if (!selftest_wedge && reports) { bh_logf("selftest: the watch reported a CPU that never wedged"); st_failed = 1; }
+	diag = atomic_long_read(&st_diag);
+	inside = atomic_long_read(&st_diag_in);
+	bh_logf("selftest: diagnostic NMIs %ld, inside the wedge loop %ld", diag, inside);
+	if (selftest_wedge && !diag) { bh_logf("selftest: no diagnostic NMI reached the wedged CPU"); st_failed = 1; }
+	if (diag != inside) { bh_logf("selftest: a diagnostic NMI landed outside the wedge loop"); st_failed = 1; }
+	if (!selftest_wedge && diag) { bh_logf("selftest: a diagnostic NMI was sent to a CPU that never wedged"); st_failed = 1; }
+	for (i = 0; i < started; i++)
+		if (bh_cpu_claim_diag_nmi(i)) { bh_logf("selftest: cpu %d: a diagnostic NMI was left pending", i); st_failed = 1; }
 
 	irqs = atomic_long_read(&st_irqs);
 	yields = atomic_long_read(&st_yields);

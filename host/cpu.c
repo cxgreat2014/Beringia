@@ -44,8 +44,10 @@ struct bh_cpu {
 	call_single_data_t kick_csd;	/* bh_kick's interrupt for a CPU that is running, not idle */
 	atomic_t kick_inflight;		/* kick_csd is queued: it takes one sender at a time */
 	atomic_t nmi_pending;		/* recall NMIs sent to it that nobody has claimed yet */
-	unsigned int nmi_seen;		/* how many of them found it in Linux (bh_cpu_nmi), and where: */
+	unsigned int nmi_seen;		/* how many of them (or diagnostic ones) found it in Linux (bh_cpu_nmi), and where: */
 	unsigned long nmi_ip, nmi_flags;
+	atomic_t diag_pending;		/* the watch's diagnostic NMI sent to it, not claimed yet (0 or 1; expires a tick on) */
+	atomic_t diag_forwarded;	/* diagnostic NMIs its handler claimed: each came in a host call that was only that */
 };
 
 static struct bh_cpu cpus[BH_MAX_CPUS];
@@ -78,13 +80,22 @@ static bool nmi_registered;
  * CPU took no tick. So once a second every running CPU is judged as the recall judges a stopping one: in the foreign
  * world, with a host-call count that has not moved. After wedge_secs such seconds in a row it is reported (A), with
  * what every other running CPU did in the same second (M), and again when it makes host calls again (R). A CPU that
- * stays in Linux in one host call that long, and is not idle in bh_idle, is logged once (B). It only logs.
+ * stays in Linux in one host call that long, and is not idle in bh_idle, is logged once (B).
  * The timer is pinned to Linux CPU 0: the foreign CPUs run on Linux CPUs 1 and up, and a timer on one of them would
  * stop with it. A stop (bh_cpu_stop_all) stops the watch first, so that it and the recall never look at a CPU at once.
+ *
+ * To learn where a reported CPU is, the watch also sends it up to wedge_nmis diagnostic NMIs, one a tick while it stays
+ * wedged (N), under exactly the recall's guard (bh_cpu_send_nmi). The foreign kernel's NMI handler forwards each as a
+ * host call; the handler claims it (bh_cpu_claim_diag_nmi), notes where the kernel was, and lets it go on. That host
+ * call is the NMI's, not the kernel's, so it does not end the stretch. One that nobody claimed by the next tick is
+ * given up (L): a later NMI is Linux's own (a backtrace request), never taken for it.
  */
 static unsigned int wedge_secs = 3;
 module_param(wedge_secs, uint, 0644);
 MODULE_PARM_DESC(wedge_secs, "seconds a running foreign CPU may stay in the foreign world without a host call before the watch reports it (0: no watch)");
+static unsigned int wedge_nmis = 3;
+module_param(wedge_nmis, uint, 0644);
+MODULE_PARM_DESC(wedge_nmis, "diagnostic NMIs the watch sends, one a second, to a CPU it reports, to learn where the foreign kernel is (0: none)");
 
 /*
  * The placement boot.sh already gives the loader (linux_cpu=, ncpus=), repeated here so every AP's thread can be
@@ -218,16 +229,24 @@ static atomic_t watch_reports;		/* A lines since the module was loaded */
 /* Its view of each CPU from tick to tick: only the tick uses it, and the stop while the timer is stopped. */
 static struct bh_watch_view {
 	u64 calls;			/* host-call count at the last tick */
+	unsigned int forwarded;		/* diag_forwarded at the last tick */
 	unsigned int quiet, held;	/* ticks in a row without a host call: in the foreign world; in Linux, not idle */
 	bool reported, held_reported;	/* this stretch was logged: A (counted; R when it ends), B */
-	unsigned int seen;		/* NMIs bh_cpu_nmi reported (the watch sends none yet) */
+	unsigned int nmis;		/* diagnostic NMIs sent in this stretch (wedge_nmis) */
+	bool diag_sent;			/* one was sent at the last tick: claimed by now, or given up (L) */
+	unsigned int seen;		/* NMIs bh_cpu_nmi reported */
 } wviews[BH_MAX_CPUS];
 
 /* One tick's look at every CPU, all taken before any is judged: the lines of one tick describe the same moment. */
 static struct bh_watch_snap {
 	u64 calls, delta;
+	unsigned int forwarded;
 	bool on, foreign;
+	bool moved;			/* host calls of the foreign kernel's own: more than its forwarded diagnostic NMIs */
 } wsnap[BH_MAX_CPUS];
+
+static bool bh_cpu_send_nmi(int i, u64 calls, atomic_t *pending);
+static void bh_cpu_report_nmi(int i, unsigned int *seen);
 
 unsigned int bh_watch_reports(void)
 {
@@ -239,6 +258,36 @@ static void bh_watch_forget(int i, u64 calls)
 {
 	memset(&wviews[i], 0, sizeof(wviews[i]));
 	wviews[i].calls = calls;
+	wviews[i].forwarded = atomic_read(&cpus[i].diag_forwarded);
+}
+
+/*
+ * The diagnostic NMI sent at the last tick is claimed by now (it takes microseconds), or it never will be: give it up,
+ * so that it cannot take an NMI of Linux's own for it later. Pending only ever between a send and the next tick.
+ */
+static void bh_watch_expire(int i, struct bh_watch_view *v)
+{
+	if (!v->diag_sent)
+		return;
+	v->diag_sent = false;
+	if (atomic_xchg(&cpus[i].diag_pending, 0) > 0)
+		bh_logf("cpu %d: its diagnostic NMI was never claimed", i);
+}
+
+/* A CPU wedged for wedge_secs or more: one diagnostic NMI this tick, while fewer than wedge_nmis went this stretch. */
+static void bh_watch_send_diag(int i, struct bh_watch_view *v, u64 calls)
+{
+	unsigned int max = READ_ONCE(wedge_nmis);
+
+	if (!nmi_registered || v->nmis >= max)
+		return;
+	if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
+		v->nmis++;
+		v->diag_sent = true;
+		bh_logf("cpu %d: sent a diagnostic NMI to Linux CPU %d (%u of %u)", i, cpus[i].linux_cpu, v->nmis, max);
+	} else {
+		bh_logf("cpu %d: moved just before its diagnostic NMI: not sent", i);
+	}
 }
 
 /* Linux CPU 0's timer, once a second while any CPU runs. */
@@ -250,23 +299,33 @@ static void bh_watch_tick(struct timer_list *unused)
 
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		struct bh_watch_snap *s = &wsnap[i];
-		int running = READ_ONCE(cpus[i].running);
 
-		any |= running;
-		s->on = limit && running && !READ_ONCE(cpus[i].stop);
+		s->on = limit && READ_ONCE(cpus[i].running) && !READ_ONCE(cpus[i].stop);
 		s->calls = READ_ONCE(bh_worlds[i].calls);
+		s->forwarded = atomic_read(&cpus[i].diag_forwarded);
 		s->foreign = READ_ONCE(bh_worlds[i].in_foreign);
 		s->delta = s->calls - wviews[i].calls;
-		if (!s->on)
-			bh_watch_forget(i, s->calls);
+		s->moved = s->delta > (u64)(s->forwarded - wviews[i].forwarded);
 	}
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		struct bh_watch_snap *s = &wsnap[i];
 		struct bh_watch_view *v = &wviews[i];
 
-		if (!s->on)
+		bh_watch_expire(i, v);
+		if (!s->on) {
+			/* no longer watched (it stopped running): what its last NMI found, and every A its end */
+			if (v->nmis)
+				bh_cpu_report_nmi(i, &v->seen);
+			if (v->reported && s->moved)
+				bh_logf("cpu %d: host calls again after %u s in the foreign world without one", i, v->quiet);
+			else if (v->reported)
+				bh_logf("cpu %d: no longer watched after %u s in the foreign world without a host call", i,
+					v->quiet);
+			bh_watch_forget(i, s->calls);
 			continue;
-		if (!s->delta && s->foreign) {
+		}
+		bh_cpu_report_nmi(i, &v->seen);
+		if (!s->moved && s->foreign) {
 			v->quiet++;
 			if (!v->reported && v->quiet >= limit) {
 				v->reported = true;
@@ -279,7 +338,9 @@ static void bh_watch_tick(struct timer_list *unused)
 							wsnap[j].foreign ? "in the foreign world" : "in Linux, in a host call",
 							wsnap[j].delta);
 			}
-		} else if (!s->delta && !READ_ONCE(cpus[i].idling)) {
+			if (v->quiet >= limit)
+				bh_watch_send_diag(i, v, s->calls);
+		} else if (!s->moved && !READ_ONCE(cpus[i].idling)) {
 			v->held++;
 			if (!v->held_reported && v->held >= limit) {
 				v->held_reported = true;
@@ -293,10 +354,15 @@ static void bh_watch_tick(struct timer_list *unused)
 			v->held = 0;
 			v->reported = false;
 			v->held_reported = false;
+			v->nmis = 0;	/* a new stretch gets its own NMIs; diag_pending is 0: expired above */
 		}
 		v->calls = s->calls;
+		v->forwarded = s->forwarded;
 	}
+	/* whether to go on, decided under the lock: a bh_cpu_start that found the timer pending relies on this tick */
 	spin_lock(&bh_watch_lock);
+	for (i = 0; i < BH_MAX_CPUS && !any; i++)
+		any = READ_ONCE(cpus[i].running);
 	if (any && !watch_blocked)
 		mod_timer(&bh_watch_timer, jiffies + HZ);
 	spin_unlock(&bh_watch_lock);
@@ -376,11 +442,21 @@ int bh_cpu_claim_recall_nmi(int cpu)
 }
 EXPORT_SYMBOL(bh_cpu_claim_recall_nmi);
 
+/* From the CPU's own host-call handler: the host call that brought the NMI is the NMI's, which the watch discounts. */
+int bh_cpu_claim_diag_nmi(int cpu)
+{
+	if (cpu < 0 || cpu >= BH_MAX_CPUS || atomic_dec_if_positive(&cpus[cpu].diag_pending) < 0)
+		return 0;
+	atomic_inc(&cpus[cpu].diag_forwarded);
+	return 1;
+}
+EXPORT_SYMBOL(bh_cpu_claim_diag_nmi);
+
 /*
- * NMI context, on any CPU, for every NMI Linux takes: claim one that bh_cpu_recall sent to a CPU that turned out to be
- * in Linux after all (it left the foreign world just then), and keep where it was for the log. Only as many as were
- * sent, so Linux's own NMIs (a backtrace request) still reach their handlers. Nothing here may take a lock or log:
- * the NMI may have interrupted either.
+ * NMI context, on any CPU, for every NMI Linux takes: claim one that bh_cpu_recall or the watch sent to a CPU that
+ * turned out to be in Linux after all (it left the foreign world just then), and keep where it was for the log. Only
+ * as many as were sent, so Linux's own NMIs (a backtrace request) still reach their handlers. Nothing here may take a
+ * lock or log: the NMI may have interrupted either.
  */
 static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
 {
@@ -389,7 +465,9 @@ static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		struct bh_cpu *c = &cpus[i];
 
-		if (READ_ONCE(c->linux_cpu) != me || atomic_dec_if_positive(&c->nmi_pending) < 0)
+		if (READ_ONCE(c->linux_cpu) != me)
+			continue;
+		if (atomic_dec_if_positive(&c->nmi_pending) < 0 && atomic_dec_if_positive(&c->diag_pending) < 0)
 			continue;
 		c->nmi_ip = regs->ip;
 		c->nmi_flags = regs->flags;
@@ -401,19 +479,20 @@ static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
 }
 
 /*
- * Send the recall NMI, if the CPU is still where the samples saw it: in the foreign world with the same host-call
- * count. Checked again right before the NMI, with nothing of this CPU's in between (interrupts off): logging or
- * anything else in between can take long enough for the CPU to start a host call, and an NMI that lands in its world
- * switch can kill it (world_asm.S). Returns whether it was sent.
+ * Send an NMI (the recall's, or the watch's diagnostic one: pending is the count its claim takes), if the CPU is still
+ * where the samples saw it: in the foreign world with the same host-call count. Checked again right before the NMI,
+ * with nothing of this CPU's in between (interrupts off): logging or anything else in between can take long enough
+ * for the CPU to start a host call, and an NMI that lands in its world switch can kill it (world_asm.S). Returns
+ * whether it was sent.
  */
-static bool bh_cpu_recall(int i, u64 calls)
+static bool bh_cpu_send_nmi(int i, u64 calls, atomic_t *pending)
 {
 	struct bh_cpu *c = &cpus[i];
 	struct bh_world *w = &bh_worlds[i];
 	unsigned long flags;
 	bool sent = false;
 
-	atomic_inc(&c->nmi_pending);
+	atomic_inc(pending);
 	smp_mb__after_atomic();		/* the count before the NMI (its handler on that CPU reads it) and the check */
 	local_irq_save(flags);
 	if (READ_ONCE(w->calls) == calls && READ_ONCE(w->in_foreign)) {
@@ -422,8 +501,13 @@ static bool bh_cpu_recall(int i, u64 calls)
 	}
 	local_irq_restore(flags);
 	if (!sent)
-		atomic_dec_if_positive(&c->nmi_pending);	/* never below 0: a Linux NMI may have been claimed meanwhile */
+		atomic_dec_if_positive(pending);	/* never below 0: a Linux NMI may have been claimed meanwhile */
 	return sent;
+}
+
+static bool bh_cpu_recall(int i, u64 calls)
+{
+	return bh_cpu_send_nmi(i, calls, &cpus[i].nmi_pending);
 }
 
 /* What bh_cpu_nmi saw since the last call (*seen: how many NMIs were reported already). */
@@ -507,6 +591,7 @@ static void bh_cpu_back(int i, unsigned long t0)
 		bh_logf("cpu %d: back after %u NMI(s), %u ms after the stop", i, v->nmis, jiffies_to_msecs(jiffies - t0));
 	}
 	atomic_set(&cpus[i].nmi_pending, 0);	/* an NMI still on its way is unknown to Linux, which only logs it */
+	atomic_set(&cpus[i].diag_pending, 0);	/* the same for the watch's last one; its view is forgotten at the end */
 }
 
 void bh_cpu_stop_all(void)
@@ -519,8 +604,10 @@ void bh_cpu_stop_all(void)
 	/* the watch first: it and the recall never act on a CPU at the same time */
 	bh_watch_block(true);
 	memset(views, 0, sizeof(views));
-	for (i = 0; i < BH_MAX_CPUS; i++)
+	for (i = 0; i < BH_MAX_CPUS; i++) {
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
+		views[i].seen = wviews[i].seen;	/* NMIs the watch already reported (its diagnostic ones) */
+	}
 	/* A thread prepared but never started is parked in kthread_create (not running): wake it with stop set, so it
 	 * leaves at its entry and its done completes; bh_cpu_ask_stop below only sees running CPUs. */
 	for (i = 0; i < BH_MAX_CPUS; i++) {
