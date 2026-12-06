@@ -18,6 +18,11 @@
  * w3 (byte 12: bit 2 is_vail_supported, 5 va_backed_vm, 6 async_msg_enabled,
  * 3 hw_sch_enabled). vail_probe.py re-derives the bits from w3 and rejects a line where
  * they disagree, a failed call (ret < 0) and a reply too short to hold w3.
+ *
+ * "armed" comes from BEGIN, which bpftrace runs before the probes attach: a caller must not
+ * take it as "attached" (tools/debug/vail-capture.sh also waits for the probes in
+ * /sys/kernel/debug/kprobes/list). The per-thread arm lives from the adapter-info request's
+ * entry to its return, so a sync message outside that request is never read.
  */
 
 BEGIN { printf("vail_probe: armed\n"); }
@@ -48,6 +53,13 @@ kretprobe:dxgvmb_send_sync_msg /@armed[tid] == 1/ {
 	delete(@buf[tid]);
 	delete(@size[tid]);
 	@done = 1;
+}
+
+/* disarm when the adapter-info request returns, also if it returned without a reply */
+kretprobe:dxgvmb_send_get_internal_adapter_info {
+	delete(@armed[tid]);
+	delete(@buf[tid]);
+	delete(@size[tid]);
 }
 
 END {
