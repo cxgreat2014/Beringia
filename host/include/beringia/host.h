@@ -35,6 +35,7 @@
 #define bh_cpu_stop_all         BH_RENAME(_cpu_stop_all)
 #define bh_stop_requested       BH_RENAME(_stop_requested)
 #define bh_cpu_claim_recall_nmi BH_RENAME(_cpu_claim_recall_nmi)
+#define bh_cpu_claim_diag_nmi   BH_RENAME(_cpu_claim_diag_nmi)
 #define bh_reinject_irq         BH_RENAME(_reinject_irq)
 #define bh_yield                BH_RENAME(_yield)
 #define bh_idle                 BH_RENAME(_idle)
@@ -143,6 +144,11 @@ int bh_stop_requested(int cpu);
 /* Nonzero, and taken, if bh_cpu_stop_all sent this CPU a recall NMI that nobody has claimed yet: a forwarded NMI is
  * then the host's, not Linux's. */
 int bh_cpu_claim_recall_nmi(int cpu);
+/* Nonzero, and taken, if beringia_host.ko's run-time watch sent this CPU a diagnostic NMI (wedge_nmis: it found the CPU
+ * in the foreign world, making no host call, for wedge_secs) that nobody has claimed yet. The handler should note
+ * where the NMI found the foreign kernel and go on (0), not end the run: a forwarded NMI is then the host's, not
+ * Linux's. One that is not claimed within a second is given up (the watch logs it) and an NMI after that is Linux's. */
+int bh_cpu_claim_diag_nmi(int cpu);
 
 /*
  * From a handler: re-deliver a hardware interrupt vector to Linux (runs Linux's handler, which sends the EOI). A vector

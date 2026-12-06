@@ -6,7 +6,8 @@
  *  - bh_st_main: interrupts on, spin, execute ud2 (handled by its own IDT: the #UD handler skips it), optionally
  *    change IA32_PAT behind the host's back (as XNU's pat_init would), make a host call, repeat. Never returns: the
  *    host ends the run from a host call. With selftest_wedge, one CPU once spins with interrupts off after a host call.
- *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will).
+ *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will); bh_st_nmi:
+ *    NMIs, forwarded the same way. a2 is the interrupted rip (the run-time watch's diagnostic NMIs must find the wedge).
  *
  * Executed in the foreign world: SYM_CODE, plain ret, excluded from objtool (see world.S).
  */
@@ -68,6 +69,7 @@ SYM_CODE_START(bh_st_main)
 	orq	%rdx, %rax
 	movq	%rax, %r15
 SYM_INNER_LABEL(bh_st_wedge_loop, SYM_L_GLOBAL)
+	ANNOTATE_NOENDBR			/* the labels' addresses are compared with a2 (selftest.c), never jumped to */
 	pause
 	rdtsc
 	shlq	$32, %rdx
@@ -76,6 +78,7 @@ SYM_INNER_LABEL(bh_st_wedge_loop, SYM_L_GLOBAL)
 	cmpq	%rbp, %rax
 	jb	bh_st_wedge_loop
 SYM_INNER_LABEL(bh_st_wedge_end, SYM_L_GLOBAL)
+	ANNOTATE_NOENDBR
 	jmp	1b				/* 1: does sti */
 SYM_CODE_END(bh_st_main)
 
@@ -102,6 +105,14 @@ SYM_CODE_START(bh_st_vectors)
 	.endr
 SYM_CODE_END(bh_st_vectors)
 
+/* NMI (vector 2), on the stack it interrupted: no IST, which would overwrite bh_st_irq's frame on IST1 if it came there */
+SYM_CODE_START(bh_st_nmi)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	pushq	$2
+	jmp	bh_st_irq
+SYM_CODE_END(bh_st_nmi)
+
 SYM_CODE_START_LOCAL(bh_st_irq)
 	UNWIND_HINT_UNDEFINED
 	ANNOTATE_NOENDBR
@@ -116,7 +127,7 @@ SYM_CODE_START_LOCAL(bh_st_irq)
 	pushq	%r11
 	movq	72(%rsp), %rsi			/* the vector */
 	movl	$HC_FORWARD_IRQ, %edi
-	xorl	%edx, %edx
+	movq	80(%rsp), %rdx			/* the interrupted rip (the iret frame) */
 	call	bh_hostcall_trampoline
 	popq	%r11
 	popq	%r10
