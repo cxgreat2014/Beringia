@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""System settings the hosted macOS needs, written into a mounted system image (run as root).
+"""System settings the hosted macOS needs, written into a mounted system image (run as root; for a container, its Data
+volume, as tools/disk/container-mount.sh mounts it read-write: everything below is on it).
 
     hosted-settings.py MOUNTPOINT
 
@@ -28,10 +29,8 @@ Beringia's own:
   (com.apple.WorkflowKit.BackgroundShortcutRunner.sb), which in the hosted system spins at 98-99% of one CPU with no
   automations to run. In run 20261204-084704's guest top (macos-top.sh) it was the largest CPU user during the boot
   window, ahead of WindowServer (5-21%), with the guest at 0% idle; Shortcuts automation has nothing to do here.
-- The scroll wheel's classic direction (com.apple.swipescrolldirection false, macOS's "natural scrolling" off) in the
-  user templates' global preferences, which gui-user.py copies into the new home, and in homes that exist already:
-  the wheel comes from a PC's mouse or touchpad through the viewer (BeringiaInput), and turned towards the user it
-  should move the page down as it does on Windows and Linux.
+
+The scroll wheel's classic direction is the account's own preference: tools/disk/gui-user.py sets it with the account.
 """
 import importlib.util
 import os
@@ -58,39 +57,13 @@ def launchd_disabled():
     return mod
 
 
-def classic_scrolling(root):
-    """com.apple.swipescrolldirection false in the user templates' and the existing homes' global preferences."""
-    # gui-user.py copies Non_localized, then English.lproj over it, and English.lproj brings its own
-    # Library/Preferences/.GlobalPreferences.plist (run 20261201-103204: the key set in Non_localized alone was gone)
-    template = os.path.join(root, "System/Library/User Template")
-    targets = []
-    for sub in sorted(os.listdir(template)) if os.path.isdir(template) else []:
-        path = os.path.join(template, sub, "Library/Preferences/.GlobalPreferences.plist")
-        if os.path.exists(path) or sub == "Non_localized":
-            targets.append((path, 0, 0))
-    users = os.path.join(root, "Users")
-    for name in sorted(os.listdir(users)) if os.path.isdir(users) else []:
-        home = os.path.join(users, name)
-        if name != "Shared" and os.path.isdir(os.path.join(home, "Library")):
-            st = os.stat(home)
-            targets.append((os.path.join(home, "Library/Preferences/.GlobalPreferences.plist"), st.st_uid, st.st_gid))
-    for path, uid, gid in targets:
-        if not os.path.isdir(os.path.dirname(os.path.dirname(path))):
-            continue
-        prefs, mode = {}, 0o600
-        if os.path.exists(path):
-            prefs, mode = plistlib.load(open(path, "rb")), os.stat(path).st_mode & 0o777
-        prefs["com.apple.swipescrolldirection"] = False
-        dump(path, prefs, mode)
-        os.chown(path, uid, gid)
-        os.chown(os.path.dirname(path), uid, gid)
-
-
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: hosted-settings.py MOUNTPOINT")
     root = sys.argv[1]
-    if not os.path.isdir(os.path.join(root, "System/Library")):
+    # a single-volume image's root, or a container's Data volume (where private/var/db is), as launchd-disabled.py takes
+    if not os.path.isdir(os.path.join(root, "System/Library")) and \
+       not os.path.isdir(os.path.join(root, "private/var/db")):
         sys.exit("%s does not look like a mounted system volume" % root)
 
     path = os.path.join(root, "private/etc/sysctl.conf")
@@ -122,9 +95,8 @@ def main():
     if os.environ.get("BERINGIA_DISABLE_ICONSERVICES") == "1":
         spin_agents.append("com.apple.iconservicesagent")
     launchd_disabled().update(root, spin_agents, True, uid=GUI_UID)
-    classic_scrolling(root)
     print("hosted-settings: sysctl.conf (memorystatus high-water off), keyboard type ANSI, no sleep, no screen saver, "
-          "%s off for uid %d, classic scroll direction" % (" and ".join(a.split(".")[-1] for a in spin_agents), GUI_UID))
+          "%s off for uid %d" % (" and ".join(a.split(".")[-1] for a in spin_agents), GUI_UID))
 
 
 if __name__ == "__main__":

@@ -4,20 +4,24 @@
 
     gui-user.py [NAME PASSWORD UID] MOUNTPOINT
 
-From xnulinux's tools/hosted/gui-user.py (github.com/AFK-surf/xnulinux at dc8b093, GPL-2.0-only), changed only in how it
-is called: the mount point comes last (experiment.sh --image-patch appends it) and is both the user-data root and where
-the user template is, as Beringia's image is one volume. Nothing comes from the host: one local administrator (default
+From xnulinux's tools/hosted/gui-user.py (github.com/AFK-surf/xnulinux at dc8b093, GPL-2.0-only), changed in how it is
+called: the mount point comes last (experiment.sh --image-patch appends it) and is the user-data root. The user template
+and SystemVersion.plist are the System volume's: under the mount point on a single-volume image, under
+BERINGIA_SYSTEM_ROOT (the golden image's System volume, read-only) when the mount point is a container's Data volume
+(scripts/run/experiment.sh, tools/disk/container-mount.sh). Nothing comes from the host: one local administrator (default
 beringia / beringia, uid 501, a test account like xnulinux's xnu / xnulinux; pass NAME PASSWORD UID for another) with the
 password as opendirectoryd keeps it (SALTED-SHA512-PBKDF2), member of admin and staff, a home from the system's own
-template, automatic login (loginwindow's autoLoginUser plus /etc/kcpassword), and Setup Assistant marked done for the
-system and the user.
+template, automatic login (loginwindow's autoLoginUser plus /etc/kcpassword), Setup Assistant marked done for the
+system and the user, and the user's own preferences for a hosted machine (WebKit's GPU process, the wheel's direction).
 """
 import hashlib, os, plistlib, subprocess, sys, uuid
 
 if len(sys.argv) not in (2, 5):
     sys.exit("usage: gui-user.py [NAME PASSWORD UID] MOUNTPOINT")
 root = sys.argv[-1]
-template = os.path.join(root, 'System/Library/User Template')
+# BERINGIA_SYSTEM_ROOT: a read-only view of the System volume, when ROOT is a container's Data volume
+# (scripts/run/experiment.sh, tools/disk/container-mount.sh)
+template = os.path.join(os.environ.get('BERINGIA_SYSTEM_ROOT') or root, 'System/Library/User Template')
 name = sys.argv[1] if len(sys.argv) == 5 else 'beringia'
 pw = sys.argv[2] if len(sys.argv) == 5 else 'beringia'
 uid = int(sys.argv[3]) if len(sys.argv) == 5 else 501
@@ -105,10 +109,16 @@ dump(lwp, ulw, 0o600)
 open(home + '/.skipbuddy', 'w').close()
 # WebKit draws pages in its GPU process (as on a Mac with Apple silicon) rather than in the web content process: it
 # would not for the CPU Metal device, and the web content sandbox does not let that process make IOSurfaces.
+# The wheel's classic direction (com.apple.swipescrolldirection false, macOS's "natural scrolling" off): the wheel comes
+# from a PC's mouse or touchpad through the viewer (BeringiaInput), and turned towards the user it should move the page
+# down as it does on Windows and Linux. It is the account's own setting, so it is made with the account, in the home's
+# global preferences after the template's copies (English.lproj brings its own .GlobalPreferences.plist, run
+# 20261201-103204): not in the user template, which is a container's read-only System volume.
 gp = home + '/Library/Preferences/.GlobalPreferences.plist'
 g = plistlib.load(open(gp, 'rb')) if os.path.exists(gp) else {}
 g['WebKit2GPUProcessForDOMRendering'] = True
+g['com.apple.swipescrolldirection'] = False
 dump(gp, g, 0o600)
 subprocess.run(['chown', '-R', '%d:20' % uid, home], check=True)
 os.chmod(home, 0o755)
-print('gui-user: %s (%d), admin, automatic login, home from the template' % (name, uid))
+print('gui-user: %s (%d), admin, automatic login, home from the template, classic scroll direction' % (name, uid))

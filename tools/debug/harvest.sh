@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Copy macOS's own logs out of a system image after a run: launchd's log, system.log, crash reports (.ips) and the
-# unified log (tracev3 + uuidtext), and decode the unified log to JSON lines if a decoder is available.
+# Copy macOS's own logs out of a system image after a run: launchd's log, system.log, crash reports (.ips, the system's
+# and each user's) and the unified log (tracev3 + uuidtext), and decode the unified log to JSON lines if a decoder is
+# available.
 #
 #   sudo tools/debug/harvest.sh [--clear] [IMAGE] [OUTDIR]
 #
@@ -14,7 +15,9 @@
 # in a private mount namespace, so the mount does not leak into other namespaces (WSL services hold copies of shared
 # mounts, which keeps the loop device and the module busy). Refuses to run while a loaded loader (beringia_xnu, or
 # another instance's beringia_xnuN) has the image open: XNU writes it. A run's snapshot (scripts/run/disk-copy.sh) is a
-# block device and is mounted as it is; a copy is a file, mounted through a loop device.
+# block device and is mounted as it is; a copy is a file, mounted through a loop device. Both go through
+# tools/disk/container-mount.sh: a container is read as macOS sees it (its System volume with the Data volume over the
+# firmlinks), and --clear writes its Data volume alone, where all of these logs are.
 #
 # Unified log decoding uses Mandiant's macos-UnifiedLogs (Apache-2.0) "unifiedlog_iterator" from $BERINGIA_UNIFIEDLOG
 # (path to the binary). It runs on a Linux scratch copy (much faster than on /mnt/c) and leaves unifiedlog.jsonl.gz
@@ -81,14 +84,14 @@ log "copying logs from $img"
 unshare -m --propagation private bash -s "$img" "$scratch" "$clear" <<'EOF'
 set -euo pipefail
 img=$1 dst=$2 clear=$3
-mnt=$(mktemp -d) loop=,loop
-[ ! -b "$img" ] || loop=
+mnt=$(mktemp -d) cm=$BERINGIA_ROOT/tools/disk/container-mount.sh
+# a file or a snapshot device; a container with its Data volume over the firmlinks, as macOS sees it
 if [ "$clear" = 1 ]; then
-	mount -t apfs -o "readwrite$loop" "$img" "$mnt"
+	"$cm" -o readwrite "$img" "$mnt"
 else
-	mount -t apfs -o "ro$loop" "$img" "$mnt"
+	"$cm" -o ro "$img" "$mnt"
 fi
-trap 'sync; umount "$mnt"; rmdir "$mnt"' EXIT
+trap 'sync; "$cm" -u "$mnt"; rmdir "$mnt"' EXIT
 copy() {	# source relative to the volume root, destination
 	if [ -e "$mnt/$1" ]; then
 		mkdir -p "$2"
@@ -102,6 +105,12 @@ for f in system.log install.log; do
 	fi
 done
 copy Library/Logs/DiagnosticReports "$dst/DiagnosticReports"
+# the user's own crash reports (Finder's and Safari's go to ~/Library/Logs/DiagnosticReports, not /Library's)
+for d in "$mnt"/Users/*/Library/Logs/DiagnosticReports; do
+	[ -d "$d" ] || continue
+	mkdir -p "$dst/DiagnosticReports"
+	for f in "$d"/*.ips; do [ -e "$f" ] && cp -a "$f" "$dst/DiagnosticReports/"; done
+done
 # the unified log reader wants uuidtext and diagnostics merged into one log-archive directory
 copy private/var/db/uuidtext "$dst/logarchive"
 copy private/var/db/diagnostics "$dst/logarchive"
@@ -117,6 +126,7 @@ if [ "$clear" = 1 ]; then
 	clear_dir "$mnt/private/var/db/diagnostics" -type f \( -name '*.tracev3' -o -name '*.timesync' \) -delete
 	clear_dir "$mnt/private/var/log/com.apple.xpc.launchd" -type f -name 'launchd.log*' -delete
 	clear_dir "$mnt/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -name '*.ips' -delete
+	clear_dir "$mnt/Users" -path '*/Library/Logs/DiagnosticReports/*.ips' -delete
 	echo "cleared the image's unified log, launchd log and crash reports"
 fi
 EOF

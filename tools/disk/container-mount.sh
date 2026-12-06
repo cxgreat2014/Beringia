@@ -16,11 +16,13 @@ set -euo pipefail
 die() { echo "container-mount: $*" >&2; exit 1; }
 # Every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good (2026-12-02), and nothing after
 # that should touch APFS until WSL has restarted.
+wedged=
 t() {
 	timeout 300 "$@" && return 0
 	local rc=$?
-	[ "$rc" != 124 ] || die "$1 timed out: linux-apfs-rw may be wedged; WSL needs a restart (no more APFS work before)"
-	return "$rc"
+	[ "$rc" = 124 ] || return "$rc"
+	wedged=1
+	die "$1 timed out: linux-apfs-rw may be wedged; WSL needs a restart (no more APFS work before)"
 }
 [ "$(id -u)" = 0 ] || die "run as root"
 if [ "${1:-}" = -u ]; then
@@ -43,8 +45,21 @@ ro=
 [ -b "$img" ] || dev=$(losetup $ro -f --show "$img")
 # detaching a loop device that is in use only marks it to go with its last mount, as mount -o loop does
 lazy() { [ "$dev" = "$img" ] || losetup -d "$dev"; }
+# A failure from here on (set -e, die) is undone: what this call mounted at and below MOUNTPOINT is unmounted, and the
+# loop device goes as on success. Without this a failure after the first mount left the loop device attached, and
+# nothing else detaches it. Not after a timeout (t): then nothing may touch APFS until WSL has restarted.
+mounted=
+undo() {
+	local rc=$?
+	[ "$rc" != 0 ] && [ -z "$wedged" ] || return 0
+	set +e
+	[ -z "$mounted" ] || timeout 300 umount -R "$m"
+	lazy
+}
+trap undo EXIT
 if [ "$nvol" = 1 ]; then
-	t mount -t apfs -o "$opt" "$dev" "$m" || { lazy; exit 1; }
+	t mount -t apfs -o "$opt" "$dev" "$m"
+	mounted=1
 	lazy
 	exit 0
 fi
@@ -55,13 +70,15 @@ fi
 # would on one volume; what it reads from the System volume it takes from BERINGIA_SYSTEM_ROOT (scripts/run/
 # experiment.sh mounts the golden image's System volume read-only there: another device, another container).
 if [ "$opt" = readwrite ]; then
-	t mount -t apfs -o readwrite,vol=1 "$dev" "$m" || { lazy; exit 1; }
+	t mount -t apfs -o readwrite,vol=1 "$dev" "$m"
+	mounted=1
 	lazy
 	exit 0
 fi
 t mount -t apfs -o ro "$dev" "$m"
+mounted=1
 data=$m/System/Volumes/Data
-[ -d "$data" ] || { t umount "$m"; die "$img: no /System/Volumes/Data in volume 0 (not from build-container.sh?)"; }
+[ -d "$data" ] || die "$img: no /System/Volumes/Data in volume 0 (not from build-container.sh?)"
 t mount -t apfs -o ro,vol=1 "$dev" "$data"
 [ ! -d "$m/System/Volumes/Preboot" ] || t mount -t apfs -o ro,vol=2 "$dev" "$m/System/Volumes/Preboot"
 while IFS=$'\t' read -r path target; do

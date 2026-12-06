@@ -231,7 +231,7 @@ inj key escape; inj key escape; sleep 1
 
 # The wheel: a page of numbered, coloured rows, typed as a data: URL (no '#' or '%': the omnibox would take them as a
 # fragment or an escape; no space inside the unquoted style values), turned 5 notches towards the user and 8 back. The rows move up under the pointer, then the
-# page is back at its top: the classic direction hosted-settings.py sets. A page that does not move, or moves the
+# page is back at its top: the classic direction gui-user.py sets. A page that does not move, or moves the
 # other way (it cannot scroll above its top), fails.
 page="data:text/html,<body style=margin:0><script>for(i=0;i<400;i++)document.write('<div style=height:64px;font-size:48px;background:rgb('+((i*53)&255)+','+((i*97)&255)+',160)>'+i+'</div>')</script>"
 inj key cmd down; inj key l; inj key cmd up; sleep 1
@@ -364,10 +364,10 @@ set -u
 img=$1 out=$2 m=$(mktemp -d) o=ro
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; } ||
 	grep -q '^apfs ' /proc/modules	# another instance's test may have loaded it at the same moment
-[ -b "$img" ] || o=ro,loop	# a snapshot (scripts/run/disk-copy.sh) is a block device; a copy is a file
-mount -t apfs -o "$o" "$img" "$m" || exit 1
+# a snapshot or a copy; a container with its Data volume over the firmlinks (tools/disk/container-mount.sh)
+"$BERINGIA_ROOT/tools/disk/container-mount.sh" -o "$o" "$img" "$m" || exit 1
 for f in "$m"/private/var/tmp/open-app.* "$m"/private/var/tmp/org.beringia.*.log; do [ -f "$f" ] && cp "$f" "$out/"; done
-umount "$m"
+"$BERINGIA_ROOT/tools/disk/container-mount.sh" -u "$m"
 IN
 	host=$(printf '%s\n' "$url" | sed -E 's#^[a-z]+://([^/]+).*#\1#')
 	if grep -q "NotifyBeforeURLRequest: https\?://$host" "$out"/open-app.Google_Chrome.err 2>/dev/null; then
