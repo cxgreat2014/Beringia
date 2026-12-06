@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Move old runs out of the runs directory by the retention rule (ADR 0012 D6), never a protected one.
+
+The rule keeps, and every other run directory is moved to --dest:
+  newest     the --keep newest runs (by run id, which is the run's start time; default 10)
+  protected  every run that a doc of the repository cites and that is in the runs dir: the output of
+             check_evidence.py --protect-list over all the docs, i.e. every *.md and *.html file in the
+             repository's working tree (tracked, or untracked and not ignored)
+  extra      the ids given with --protect (e.g. the baseline run)
+  in use     a run whose directory holds a file named armed (armed.* does not count), or that a runq job in
+             running/ or pending/ names in its cwd= or cmd=
+
+Without --apply it prints the plan and changes nothing. With --apply it moves the runs one at a time, oldest
+first: copy to <dest>/.<id>.archive-tmp (each file's sha256 taken as it is read), compare the copy with the
+source (the same paths, types, file sizes and link targets, and the source unchanged meanwhile), hash every
+copied file again and compare, rename the copy to <dest>/<id>, then delete the source. Each moved id gets the
+line "<id> <dest>/<id>（移动于 <date>[，<note>]）" in docs/runs-archived.txt (the list check_evidence.py
+reads): a line already there for the id is replaced, never repeated. The first failure stops the moves; the
+runs moved before it stay recorded.
+
+With run ids as arguments only those are moved, and only if the rule would move them: an id the rule keeps
+is refused (exit 1) and nothing is changed.
+
+Exit status: 0 done (or the plan printed), 1 refused, 2 usage or I/O error before any change, 3 a move failed
+or the next run did not fit in --dest (the runs moved before it are recorded).
+"""
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_evidence  # noqa: E402
+
+DOC_SUFFIXES = ("*.md", "*.html")
+DEFAULT_RUNQ = os.environ.get("RUNQ_DIR", "/home/solar/beringia-work/runq")  # as r0/runq.sh
+RESERVE = 1 << 30  # bytes left free in --dest after each copy
+CHUNK = 8 << 20
+
+
+class Refused(Exception):
+    pass
+
+
+class UsageError(Exception):
+    pass
+
+
+class MoveError(Exception):
+    def __init__(self, msg, moved=False):
+        super().__init__(msg)
+        self.moved = moved  # the verified copy is in place: the run counts as moved
+
+
+def doc_files(repo):
+    """Every *.md and *.html file in the repository's working tree, tracked or untracked and not ignored."""
+    r = subprocess.run(check_evidence.GIT + ["-C", repo, "ls-files", "-z", "--cached", "--others",
+                                             "--exclude-standard", "--", *DOC_SUFFIXES],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git ls-files failed in {repo}: {r.stderr.strip()}")
+    names = sorted(set(n for n in r.stdout.split("\0") if n))
+    return [p for p in (os.path.join(repo, n) for n in names) if os.path.isfile(p)]
+
+
+def protect_list(repo, runs_dir):
+    """(ids, number of docs): the runs that the docs cite and that are in the runs dir (check_evidence.py)."""
+    files = doc_files(repo)
+    results = check_evidence.scan(files, [runs_dir], repo)
+    return check_evidence.protected_runs(results, [runs_dir]), len(files)
+
+
+def list_runs(runs_dir):
+    """(run ids, other names) of the entries of the runs dir; a run is a directory named by a run id."""
+    runs, others = [], []
+    for name in sorted(os.listdir(runs_dir)):
+        path = os.path.join(runs_dir, name)
+        if check_evidence.RUN_RE.fullmatch(name) and os.path.isdir(path) and not os.path.islink(path):
+            runs.append(name)
+        else:
+            others.append(name)
+    return runs, others
+
+
+def _jobs(runq_dir):
+    """(job id, cwd, cmd) of every job in runq's running/ and pending/."""
+    running = os.path.join(runq_dir, "running")
+    if not os.path.isdir(running):
+        raise UsageError(f"no runq queue at {runq_dir} (no running/); give --runq DIR")
+    jobs = []
+    for state in ("running", "pending"):
+        d = os.path.join(runq_dir, state)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name.startswith(".") or name.endswith(".tmp"):
+                continue
+            fields = {}
+            try:
+                with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        k, sep, v = line.rstrip("\n").partition("=")
+                        if sep and k not in fields:
+                            fields[k] = v
+            except FileNotFoundError:  # it just moved on (pending -> running -> done)
+                continue
+            jobs.append((name, fields.get("cwd", ""), fields.get("cmd", "")))
+    return jobs
+
+
+def in_use(runs_dir, run_id, jobs):
+    """Why the run is in use, or None."""
+    if os.path.lexists(os.path.join(runs_dir, run_id, "armed")):
+        return "in use (armed)"
+    for name, cwd, cmd in jobs:
+        if run_id in cwd or run_id in cmd:
+            return f"in use (runq job {name})"
+    return None
+
+
+def plan(runs, keep, protected, extra, runs_dir, jobs):
+    """{run id: list of reasons to keep it}; an empty list means move."""
+    newest = set(runs[-keep:]) if keep else set()
+    reasons = {}
+    for rid in runs:
+        why = []
+        if rid in newest:
+            why.append("newest")
+        if rid in protected:
+            why.append("protected")
+        if rid in extra:
+            why.append("extra")
+        use = in_use(runs_dir, rid, jobs)
+        if use:
+            why.append(use)
+        reasons[rid] = why
+    return reasons
+
+
+def _entries(top):
+    """(relative path, kind, path) of everything under top, a directory before what it holds."""
+    stack = [""]
+    while stack:
+        rel = stack.pop()
+        with os.scandir(os.path.join(top, rel) if rel else top) as it:
+            items = sorted(it, key=lambda e: e.name)
+        for e in items:
+            r = os.path.join(rel, e.name) if rel else e.name
+            if e.is_symlink():
+                yield r, "l", e.path
+            elif e.is_dir(follow_symlinks=False):
+                yield r, "d", e.path
+                stack.append(r)
+            elif e.is_file(follow_symlinks=False):
+                yield r, "f", e.path
+            else:
+                raise MoveError(f"{e.path}: not a file, directory or symlink")
+
+
+def manifest(top):
+    """{relative path: ("d",) | ("l", target) | ("f", size)} of everything under top."""
+    m = {}
+    for rel, kind, path in _entries(top):
+        if kind == "d":
+            m[rel] = ("d",)
+        elif kind == "l":
+            m[rel] = ("l", os.readlink(path))
+        else:
+            m[rel] = ("f", os.lstat(path).st_size)
+    return m
+
+
+def _totals(m):
+    sizes = [v[1] for v in m.values() if v[0] == "f"]
+    return len(sizes), sum(sizes)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(CHUNK)
+            if not b:
+                return h.hexdigest()
+            h.update(b)
+
+
+def _copy_file(src, dst):
+    """Copy one file (data and times); return the sha256 of the data read from src."""
+    h = hashlib.sha256()
+    with open(src, "rb") as fi, open(dst, "xb") as fo:
+        while True:
+            b = fi.read(CHUNK)
+            if not b:
+                break
+            h.update(b)
+            fo.write(b)
+    shutil.copystat(src, dst)
+    return h.hexdigest()
+
+
+def _copy_tree(src, dst):
+    """Copy src to the new directory dst; return {relative path: sha256} of the files."""
+    os.mkdir(dst)
+    digests, dirs = {}, []
+    for rel, kind, path in _entries(src):
+        out = os.path.join(dst, rel)
+        if kind == "d":
+            os.mkdir(out)
+            dirs.append((path, out))
+        elif kind == "l":
+            os.symlink(os.readlink(path), out)
+        else:
+            digests[rel] = _copy_file(path, out)
+    for s, d in reversed(dirs):
+        shutil.copystat(s, d)
+    shutil.copystat(src, dst)
+    return digests
+
+
+def _free_bytes(path):
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    return shutil.disk_usage(path).free
+
+
+def move_run(runs_dir, dest, run_id):
+    """Copy, verify and delete one run; return (files, bytes). Raises MoveError."""
+    src = os.path.join(runs_dir, run_id)
+    final = os.path.join(dest, run_id)
+    tmp = os.path.join(dest, f".{run_id}.archive-tmp")
+    if os.path.lexists(final):
+        raise MoveError(f"{final} exists already")
+    if os.path.lexists(tmp):
+        print(f"removing the unfinished copy {tmp} of an earlier attempt")
+        shutil.rmtree(tmp)
+    before = manifest(src)
+    files, size = _totals(before)
+    free = _free_bytes(dest)
+    if free < size + RESERVE:
+        raise MoveError(f"not enough space in {dest} for {run_id}: {size} bytes needed, {free} free "
+                        f"(keeping {RESERVE} free)")
+    try:
+        digests = _copy_tree(src, tmp)
+        if manifest(tmp) != before:
+            raise MoveError(f"the copy of {run_id} differs from the source (paths, types, sizes or links)")
+        if manifest(src) != before:
+            raise MoveError(f"{run_id} changed during the copy")
+        for rel, digest in digests.items():
+            if _sha256(os.path.join(tmp, rel)) != digest:
+                raise MoveError(f"{run_id}/{rel}: the copy's sha256 differs from the source's")
+        os.rename(tmp, final)
+    except BaseException as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if isinstance(e, OSError):
+            raise MoveError(f"copying {run_id}: {e}") from e
+        raise
+    try:
+        shutil.rmtree(src)
+    except OSError as e:
+        raise MoveError(f"{run_id} is copied and verified at {final}, but deleting {src} failed: {e}",
+                        moved=True) from e
+    return files, size
+
+
+def record(list_path, run_id, line):
+    """Put line into the archive list as the one line of run_id: replace the first, drop the others."""
+    try:
+        with open(list_path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        lines = [""]
+    if lines[-1] != "":
+        lines.append("")
+    out, done = [], False
+    for ln in lines[:-1]:
+        s = ln.strip()
+        m = None if s.startswith("#") else check_evidence.ARCHIVED_ENTRY_RE.match(s)
+        if m and m.group(1) == run_id:
+            if not done:
+                out.append(line)
+                done = True
+            continue
+        out.append(ln)
+    if not done:
+        out.append(line)
+    tmp = list_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    if os.path.exists(list_path):
+        shutil.copymode(list_path, tmp)
+    os.replace(tmp, list_path)
+
+
+def _head(repo):
+    r = subprocess.run(check_evidence.GIT + ["-C", repo, "rev-parse", "--short", "HEAD"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or "?"
+
+
+def run(args):
+    runs_dir = os.path.abspath(args.runs)
+    dest = os.path.abspath(args.dest)
+    if not os.path.isdir(runs_dir):
+        raise UsageError(f"runs dir not found: {runs_dir}")
+    if args.keep < 0:
+        raise UsageError("--keep must be 0 or more")
+    real_runs, real_dest = os.path.realpath(runs_dir), os.path.realpath(dest)
+    if os.path.commonpath([real_runs, real_dest]) in (real_runs, real_dest):
+        raise UsageError("--dest and --runs must not hold each other")
+    repo = check_evidence.repo_root(args.repo or os.getcwd())
+    list_path = os.path.join(repo, check_evidence.ARCHIVED_LIST)
+    jobs = _jobs(args.runq)
+    runs, others = list_runs(runs_dir)
+    protected, ndocs = protect_list(repo, runs_dir)
+    extra = set(args.protect)
+    reasons = plan(runs, args.keep, set(protected), extra, runs_dir, jobs)
+    if args.ids:
+        unknown = [i for i in args.ids if i not in reasons]
+        if unknown:
+            raise UsageError(f"not a run in {runs_dir}: {' '.join(unknown)}")
+        kept = [f"{i} ({', '.join(reasons[i])})" for i in args.ids if reasons[i]]
+        if kept:
+            raise Refused("refusing to move runs that the rule keeps: " + "; ".join(kept))
+        todo = sorted(set(args.ids))
+    else:
+        todo = [rid for rid in runs if not reasons[rid]]
+    for rid in todo:
+        if os.path.lexists(os.path.join(dest, rid)):
+            raise UsageError(f"{os.path.join(dest, rid)} exists already; resolve it by hand")
+    sizes = {rid: _totals(manifest(os.path.join(runs_dir, rid))) for rid in todo}
+
+    date = time.strftime("%Y-%m-%d")
+    print(f"archive_runs: {'moving' if args.apply else 'dry run (nothing is changed; --apply moves)'}")
+    print(f"runs: {runs_dir} ({len(runs)} runs)")
+    print(f"dest: {dest} ({_free_bytes(dest)} bytes free)")
+    print(f"docs: {ndocs} files in {repo} at {_head(repo)}")
+    print(f"protect list: {len(protected)} ids: {' '.join(protected)}")
+    print(f"extra protected: {' '.join(sorted(extra)) or '-'}")
+    print(f"newest kept: {args.keep}")
+    print(f"runq: {args.runq} ({len(jobs)} jobs running or pending: {' '.join(j[0] for j in jobs) or '-'})")
+    print()
+    for rid in runs:
+        if rid in sizes:
+            print(f"move {rid}  {sizes[rid][0]} files, {sizes[rid][1]} bytes")
+        else:
+            print(f"keep {rid}  {', '.join(reasons[rid]) or 'not named'}")
+    for name in others:
+        print(f"skip {name}  not a run directory")
+    total = sum(s[1] for s in sizes.values())
+    print(f"total: {len(runs)} runs; keep {len(runs) - len(todo)}, move {len(todo)} ({total} bytes)")
+    if not args.apply:
+        return 0
+
+    os.makedirs(dest, exist_ok=True)
+    note = f"，{args.note}" if args.note else ""
+    moved, moved_bytes = 0, 0
+    for rid in todo:
+        use = in_use(runs_dir, rid, _jobs(args.runq))
+        if use:
+            print(f"skipped {rid}: {use} now")
+            continue
+        try:
+            files, size = move_run(runs_dir, dest, rid)
+        except MoveError as e:
+            if e.moved:
+                record(list_path, rid, f"{rid} {os.path.join(dest, rid)}（移动于 {date}{note}）")
+                moved += 1
+            print(f"moved {moved} runs, {moved_bytes} bytes before the failure; recorded in {list_path}")
+            print(f"error: {e}", file=sys.stderr)
+            return 3
+        record(list_path, rid, f"{rid} {os.path.join(dest, rid)}（移动于 {date}{note}）")
+        moved += 1
+        moved_bytes += size
+        print(f"moved {rid} -> {os.path.join(dest, rid)}: {files} files, {size} bytes, sha256 verified")
+        sys.stdout.flush()
+    print(f"moved {moved} runs, {moved_bytes} bytes; recorded in {list_path}")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--runs", required=True, metavar="DIR", help="the runs directory (<DIR>/<run-id>)")
+    ap.add_argument("--dest", required=True, metavar="DIR", help="where the moved runs go (<DIR>/<run-id>)")
+    ap.add_argument("--keep", type=int, default=10, metavar="N", help="keep the N newest runs (default 10)")
+    ap.add_argument("--protect", action="append", default=[], metavar="ID",
+                    help="keep this run as well (e.g. the baseline); may be given more than once")
+    ap.add_argument("--runq", default=DEFAULT_RUNQ, metavar="DIR",
+                    help=f"the runq queue whose running/ and pending/ jobs are checked (default {DEFAULT_RUNQ})")
+    ap.add_argument("--repo", metavar="DIR", help="the repository whose docs are read (default: the one holding the cwd)")
+    ap.add_argument("--note", default="", help="added to each archive-list line after the date (e.g. 'Task 10')")
+    ap.add_argument("--apply", action="store_true", help="move the runs (default: print the plan only)")
+    ap.add_argument("ids", nargs="*", metavar="ID", help="move only these runs (each must be one the rule moves)")
+    args = ap.parse_intermixed_args(argv)
+    try:
+        return run(args)
+    except Refused as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except (UsageError, MoveError, OSError, RuntimeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
