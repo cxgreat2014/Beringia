@@ -1,4 +1,4 @@
-# Run ids cited in the docs whose directory is not in the runs directory, and what is left of each.
+# Run ids whose directory is not in the runs directory, and where each went or what is left of it.
 # One "<run-id> <where>" per line; tools/docs/check_evidence.py accepts a run id listed here.
 # Looked up on 2026-12-07 with `ls -d <dir>/<id>*` per id (never a recursive scan) in /mnt/c/Users/solar/xnu-work/runs,
 # /home/solar/beringia-work/runs, /mnt/d/beringia-archive, /mnt/d/beringia-archive/macos-logs and r0/archive (Windows
@@ -12,6 +12,11 @@
 # For most ids of both kinds /home/solar/beringia-work/runs/<id> (and <id>-i1 for a second instance) exists but is an
 # empty directory (0 entries on 2026-12-07), which is not a copy.
 # Three ids are not runs (two run-queue job ids and an evidence directory); their line says where they point.
+# Since 2026-12-07 the list also holds the runs moved by the retention rule of ADR 0012 D6 (the newest 10 runs, the
+# runs the docs cite and the baseline stay): "<id> /mnt/d/beringia-archive/runs/<id>（移动于 <date>，<note>）". The whole
+# run directory is there; tools/docs/archive_runs.py copied it, compared the copy file by file (sizes, sha256) and only
+# then deleted the source, and wrote the line. These lines follow the looked-up ids, in the order the runs were moved.
+# The first 40 (note "Task 10") are the consolidation plan's Task 10: docs/research/2026-12-07-cleanup-record.md.
 20261128-234915 /mnt/d/beringia-archive/macos-logs/20261128-234915/unifiedlog.jsonl.gz（仅 macOS 统一日志；run 目录已不存在）
 20261129-000123 /mnt/d/beringia-archive/macos-logs/20261129-000123/unifiedlog.jsonl.gz（仅 macOS 统一日志；run 目录已不存在）
 20261129-000838 已不存在（未找到副本，检查于 2026-12-07）
@@ -63,3 +68,43 @@
 20261203-180149 已不存在（未找到副本，检查于 2026-12-07）
 20261204-051045 已不存在（未找到副本，检查于 2026-12-07）
 20261207-012913 /home/solar/beringia-work/evidence/vail-20261207-012913（VAIL 探针的证据目录，不是 run 目录）
+20261204-070539 /mnt/d/beringia-archive/runs/20261204-070539（移动于 2026-12-07，Task 10）
+20261204-070844 /mnt/d/beringia-archive/runs/20261204-070844（移动于 2026-12-07，Task 10）
+20261204-072558 /mnt/d/beringia-archive/runs/20261204-072558（移动于 2026-12-07，Task 10）
+20261204-072910 /mnt/d/beringia-archive/runs/20261204-072910（移动于 2026-12-07，Task 10）
+20261204-075100 /mnt/d/beringia-archive/runs/20261204-075100（移动于 2026-12-07，Task 10）
+20261204-080927 /mnt/d/beringia-archive/runs/20261204-080927（移动于 2026-12-07，Task 10）
+20261204-083719 /mnt/d/beringia-archive/runs/20261204-083719（移动于 2026-12-07，Task 10）
+20261204-090107 /mnt/d/beringia-archive/runs/20261204-090107（移动于 2026-12-07，Task 10）
+20261204-095112 /mnt/d/beringia-archive/runs/20261204-095112（移动于 2026-12-07，Task 10）
+20261204-095947 /mnt/d/beringia-archive/runs/20261204-095947（移动于 2026-12-07，Task 10）
+20261204-100317 /mnt/d/beringia-archive/runs/20261204-100317（移动于 2026-12-07，Task 10）
+20261204-100900 /mnt/d/beringia-archive/runs/20261204-100900（移动于 2026-12-07，Task 10）
+20261204-101804 /mnt/d/beringia-archive/runs/20261204-101804（移动于 2026-12-07，Task 10）
+20261204-102543 /mnt/d/beringia-archive/runs/20261204-102543（移动于 2026-12-07，Task 10）
+20261204-103258 /mnt/d/beringia-archive/runs/20261204-103258（移动于 2026-12-07，Task 10）
+20261204-123024 /mnt/d/beringia-archive/runs/20261204-123024（移动于 2026-12-07，Task 10）
+20261204-155853 /mnt/d/beringia-archive/runs/20261204-155853（移动于 2026-12-07，Task 10）
+20261205-025105 /mnt/d/beringia-archive/runs/20261205-025105（移动于 2026-12-07，Task 10）
+20261205-025508 /mnt/d/beringia-archive/runs/20261205-025508（移动于 2026-12-07，Task 10）
+20261205-030822 /mnt/d/beringia-archive/runs/20261205-030822（移动于 2026-12-07，Task 10）
+20261205-033135 /mnt/d/beringia-archive/runs/20261205-033135（移动于 2026-12-07，Task 10）
+20261205-065247 /mnt/d/beringia-archive/runs/20261205-065247（移动于 2026-12-07，Task 10）
+20261205-144226 /mnt/d/beringia-archive/runs/20261205-144226（移动于 2026-12-07，Task 10）
+20261205-145719 /mnt/d/beringia-archive/runs/20261205-145719（移动于 2026-12-07，Task 10）
+20261205-150358 /mnt/d/beringia-archive/runs/20261205-150358（移动于 2026-12-07，Task 10）
+20261205-150951 /mnt/d/beringia-archive/runs/20261205-150951（移动于 2026-12-07，Task 10）
+20261205-151539 /mnt/d/beringia-archive/runs/20261205-151539（移动于 2026-12-07，Task 10）
+20261205-152133 /mnt/d/beringia-archive/runs/20261205-152133（移动于 2026-12-07，Task 10）
+20261205-153746 /mnt/d/beringia-archive/runs/20261205-153746（移动于 2026-12-07，Task 10）
+20261205-155032 /mnt/d/beringia-archive/runs/20261205-155032（移动于 2026-12-07，Task 10）
+20261205-155325 /mnt/d/beringia-archive/runs/20261205-155325（移动于 2026-12-07，Task 10）
+20261206-035242 /mnt/d/beringia-archive/runs/20261206-035242（移动于 2026-12-07，Task 10）
+20261206-040056 /mnt/d/beringia-archive/runs/20261206-040056（移动于 2026-12-07，Task 10）
+20261206-040922 /mnt/d/beringia-archive/runs/20261206-040922（移动于 2026-12-07，Task 10）
+20261206-041731 /mnt/d/beringia-archive/runs/20261206-041731（移动于 2026-12-07，Task 10）
+20261206-042539 /mnt/d/beringia-archive/runs/20261206-042539（移动于 2026-12-07，Task 10）
+20261206-045116 /mnt/d/beringia-archive/runs/20261206-045116（移动于 2026-12-07，Task 10）
+20261206-050135 /mnt/d/beringia-archive/runs/20261206-050135（移动于 2026-12-07，Task 10）
+20261206-050346 /mnt/d/beringia-archive/runs/20261206-050346（移动于 2026-12-07，Task 10）
+20261206-051024 /mnt/d/beringia-archive/runs/20261206-051024（移动于 2026-12-07，Task 10）

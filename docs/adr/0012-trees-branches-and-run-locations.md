@@ -31,7 +31,9 @@ Before anything was decided, every tree's unique content was rescued into `refs/
 - Related, executed later and recorded here in one line each: **D2** work-gpu12's unique commits are ported one by
   one from a `git cherry`/patch-id table, with no wholesale merge; **D3** `work-144hz` is rebased onto `main` to
   absorb `c8882aa`, a push of `backup/work-144hz` needs the user's explicit OK, and nothing is merged into `main`
-  until the three problem plans (wedge, black screen, VAIL) are done.
+  until the three problem plans (wedge, black screen, VAIL) are done; **D4** the 20 old trees are deleted on
+  2026-12-07, each once its re-inventory is 0 and its bundle is verified (which tree, which backup:
+  `docs/research/2026-12-07-cleanup-record.md` §1).
 
 ### The build root
 
@@ -54,10 +56,12 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
 
 - Runs stay on `/mnt/c/Users/solar/xnu-work/runs/<id>/` (`local.env:31` `BERINGIA_RUNS_DIR`). Moving them to ext4 is
   a separate item.
-- Runs that a document cites go on a **protection list**; the others move to `D:\beringia-archive\runs\` (the
-  directory `D:\beringia-archive` exists on 2026-12-07; `runs\` does not yet, so the move has not started).
-- Once the new baseline run exists, the retention rule becomes **the newest 10 runs plus the protection list**.
-  Until then no run is deleted.
+- Runs that a document cites go on a **protection list**; the others move to `D:\beringia-archive\runs\`.
+- The new baseline run exists (`docs/baseline.md`), so the retention rule is **the newest 10 runs plus the
+  protection list plus the baseline**. Runs are moved, not deleted, by `tools/docs/archive_runs.py`: it computes
+  the protection list from the docs itself, refuses to move a protected run, and lists each moved id in
+  `docs/runs-archived.txt`. The first move was on 2026-12-07 (what moved and how:
+  `docs/research/2026-12-07-cleanup-record.md` §2).
 - Not chosen: the old rule "keep 3 runs plus a milestone". Its milestone no longer exists, and 3 runs are too few
   to compare a regression against.
 - `p1` runs: `bash scripts/run/p1/run-p1.sh`, in git since the consolidation plan's Task 9 (2026-12-07). Before
@@ -74,7 +78,7 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
 - `docs/superpowers/plans/INDEX.md`: the ledger of plans (created 2026-12-07 by the consolidation plan's Task 8).
 - The Chinese worklog of 12-04..06 moves to `docs/research/2026-12-04-06-worklog.md`.
 - The Windows `plan.md` rewrite is merged into `docs/plan.md`.
-- Not chosen: one new `docs/status.md` as the single source of status. Status of different kinds (goal, open issue,
+- Not chosen: one new docs/status.md as the single source of status. Status of different kinds (goal, open issue,
   plan) changes at different rates and needs different evidence; one file would mix them.
 
 ## Consequences

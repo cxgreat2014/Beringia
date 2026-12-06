@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Tests for tools/docs/archive_runs.py: a git repo with docs, a runs dir, a runq dir and an archive dir, all in temp dirs."""
+import hashlib
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+TOOL = Path(__file__).resolve().parents[2] / "tools" / "docs" / "archive_runs.py"
+sys.path.insert(0, str(TOOL.parent))
+import archive_runs  # noqa: E402
+
+RUNS = [f"20261201-00000{i}" for i in range(1, 9)]  # oldest first
+R1, R2, R3, R4, R5, R6, R7, R8 = RUNS
+HEADER = "# Run ids cited in the docs whose directory is not in the runs directory.\n"
+OLD_LINE = "20261129-000838 已不存在（未找到副本，检查于 2026-12-07）\n"
+PLAN_RE = re.compile(r"^(keep|move) +(\S+) +(.*)$", re.M)
+
+
+def git(cwd, *args):
+    return subprocess.run(
+        ["git", "-c", "safe.directory=*", "-c", "user.name=t", "-c", "user.email=t@t",
+         "-c", "commit.gpgsign=false", "-C", str(cwd), *args],
+        check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ArchiveRunsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.repo = self.root / "repo"
+        (self.repo / "docs").mkdir(parents=True)
+        (self.repo / "docs" / "notes.md").write_text("notes, no run here\n")
+        self.archived = self.repo / "docs" / "runs-archived.txt"
+        self.archived.write_text(HEADER + OLD_LINE, encoding="utf-8")
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "base")
+        self.runs = self.root / "runs"
+        for i, rid in enumerate(RUNS):
+            d = self.runs / rid
+            (d / "sub" / "deeper").mkdir(parents=True)
+            (d / "console.log").write_bytes(f"console of {rid}\n".encode() * (i + 1))
+            (d / "sub" / "deeper" / "data.bin").write_bytes(bytes(range(256)) * (i + 3))
+            (d / "sub" / "empty").mkdir()
+            (d / "armed.stopped").write_text("stopped\n")
+            os.symlink("console.log", d / "latest.log")
+        (self.runs / "notes-not-a-run").mkdir()
+        self.dest = self.root / "archive" / "runs"
+        self.runq = self.root / "runq"
+        (self.runq / "running").mkdir(parents=True)
+        (self.runq / "pending").mkdir()
+        self.today = time.strftime("%Y-%m-%d")
+
+    # --- helpers ---
+
+    def doc(self, text, name="docs/doc.md", commit=True):
+        p = self.repo / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        if commit:
+            git(self.repo, "add", name)
+            git(self.repo, "commit", "-q", "-m", name)
+        return p
+
+    def job(self, name, cwd="/home/solar/wt/gpu-main", cmd="true", state="running"):
+        (self.runq / state / name).write_text(f"prio=5\nname=x\ncwd={cwd}\nslot=whole\ncmd={cmd}\n")
+
+    def cli(self, *args, keep=2):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["--runs", str(self.runs), "--dest", str(self.dest), "--runq", str(self.runq),
+                "--repo", str(self.repo), "--keep", str(keep), *args]
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = archive_runs.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def plan(self, out):
+        return {rid: (action, why) for action, rid, why in PLAN_RE.findall(out)}
+
+    def moves(self, out):
+        return sorted(rid for rid, (action, _) in self.plan(out).items() if action == "move")
+
+    def snapshot(self):
+        """Every path under the temp root: type, and content hash or link target."""
+        snap = {}
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            for n in dirnames + filenames:
+                p = os.path.join(dirpath, n)
+                rel = os.path.relpath(p, self.root)
+                if os.path.islink(p):
+                    snap[rel] = ("l", os.readlink(p))
+                elif os.path.isdir(p):
+                    snap[rel] = ("d",)
+                else:
+                    with open(p, "rb") as f:
+                        snap[rel] = ("f", hashlib.sha256(f.read()).hexdigest())
+        return snap
+
+    def tree(self, top):
+        snap = {}
+        for dirpath, dirnames, filenames in os.walk(top):
+            for n in dirnames + filenames:
+                p = os.path.join(dirpath, n)
+                rel = os.path.relpath(p, top)
+                if os.path.islink(p):
+                    snap[rel] = ("l", os.readlink(p))
+                elif os.path.isdir(p):
+                    snap[rel] = ("d",)
+                else:
+                    snap[rel] = ("f", Path(p).read_bytes())
+        return snap
+
+    def line(self, rid, note="Task 10"):
+        return f"{rid} {self.dest}/{rid}（移动于 {self.today}，{note}）"
+
+    # --- the plan ---
+
+    def test_keeps_newest_n(self):
+        rc, out, err = self.cli()
+        self.assertEqual(rc, 0, err)
+        plan = self.plan(out)
+        self.assertEqual(sorted(plan), RUNS, "every run, and nothing else, is in the plan")
+        self.assertEqual(self.moves(out), RUNS[:6])
+        for rid in (R7, R8):
+            self.assertEqual(plan[rid][0], "keep")
+            self.assertIn("newest", plan[rid][1])
+        self.assertIn("notes-not-a-run", out, "a directory that is no run is named and left alone")
+        rc, out, _ = self.cli(keep=5)
+        self.assertEqual(self.moves(out), RUNS[:3])
+
+    def test_keeps_protected_and_baseline(self):
+        self.doc(f"evidence: run {R1}\n")
+        self.doc(f"<p>see {R2}</p>\n", name="docs/superpowers/plans/x.html")
+        self.doc(f"untracked but in the tree: {R3}\n", name="docs/research/new.md", commit=False)
+        self.doc(f"`{R4}` in a tool readme\n", name="tools/x/README.md")
+        self.doc(f"# a code comment citing {R5}\n", name="tools/x/y.py")  # not a doc
+        rc, out, err = self.cli("--protect", R6)
+        self.assertEqual(rc, 0, err)
+        plan = self.plan(out)
+        for rid in (R1, R2, R3, R4):
+            self.assertEqual(plan[rid], ("keep", "protected"), rid)
+        self.assertEqual(plan[R6], ("keep", "extra"))
+        self.assertEqual(self.moves(out), [R5])
+        self.assertIn(f"protect list: 4 ids: {R1} {R2} {R3} {R4}", out)
+
+    def test_refuses_explicit_protected_id(self):
+        self.doc(f"evidence: run {R1}\n")
+        (self.runs / R3 / "armed").write_text("live\n")
+        before = self.snapshot()
+        for args, rid in [((R2, R1), R1), ((R1,), R1), ((R8,), R8), ((R2, R3), R3), (("--protect", R2, R2), R2)]:
+            for apply in ((), ("--apply",)):
+                with self.subTest(args=args, apply=apply):
+                    rc, out, err = self.cli(*apply, *args, "--note", "Task 10")
+                    self.assertEqual(rc, 1, out + err)
+                    self.assertIn("refusing", err)
+                    self.assertIn(rid, err)
+                    self.assertEqual(self.snapshot(), before)
+        # an explicit id that the rule does not keep is moved, and nothing else
+        rc, out, err = self.cli("--apply", "--note", "Task 10", R2)
+        self.assertEqual(rc, 0, err)
+        self.assertFalse((self.runs / R2).exists())
+        self.assertTrue((self.dest / R2 / "console.log").is_file())
+        self.assertEqual([p.name for p in self.dest.iterdir()], [R2])
+        # an id that is no run in the runs dir is a usage error
+        rc, out, err = self.cli("20261201-999999")
+        self.assertEqual(rc, 2, out + err)
+
+    def test_skips_runs_in_use(self):
+        (self.runs / R1 / "armed").write_text("live\n")  # armed.* alone (every run has armed.stopped) is no use
+        self.job("20261207-010101-p1-1", cmd=f"bash tools/x.sh /mnt/c/runs/{R2}/console.log")
+        self.job("20261207-010102-ana-2", cwd=str(self.runs / R3))
+        self.job("20261207-010103-later-3", cmd=f"python3 a.py {R4}", state="pending")
+        self.job("20261207-010104-other-4", cmd="bash run-p1.sh")
+        rc, out, err = self.cli()
+        self.assertEqual(rc, 0, err)
+        plan = self.plan(out)
+        self.assertEqual(plan[R1], ("keep", "in use (armed)"))
+        self.assertEqual(plan[R2], ("keep", "in use (runq job 20261207-010101-p1-1)"))
+        self.assertEqual(plan[R3], ("keep", "in use (runq job 20261207-010102-ana-2)"))
+        self.assertEqual(plan[R4], ("keep", "in use (runq job 20261207-010103-later-3)"))
+        self.assertEqual(self.moves(out), [R5, R6])
+        rc, out, err = self.cli("--apply")
+        self.assertEqual(rc, 0, err)
+        for rid in (R1, R2, R3, R4, R7, R8):
+            self.assertTrue((self.runs / rid).is_dir(), rid)
+
+    def test_dry_run_changes_nothing(self):
+        before = self.snapshot()
+        rc, out, err = self.cli("--note", "Task 10")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dry run", out)
+        self.assertEqual(len(self.moves(out)), 6)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(self.dest.exists())
+
+    # --- the move ---
+
+    def test_apply_moves_verified_and_records(self):
+        # R1 is listed already (e.g. archived once by hand): its line is rewritten, not repeated
+        self.archived.write_text(HEADER + OLD_LINE + f"{R1} D:\\old-place\n" + f"{R1} again\n", encoding="utf-8")
+        trees = {rid: self.tree(self.runs / rid) for rid in RUNS}
+        rc, out, err = self.cli("--apply", "--note", "Task 10")
+        self.assertEqual(rc, 0, err)
+        moved = RUNS[:6]
+        for rid in moved:
+            self.assertFalse((self.runs / rid).exists(), rid)
+            self.assertEqual(self.tree(self.dest / rid), trees[rid], rid)
+            self.assertIn(f"moved {rid}", out)
+        self.assertTrue(os.path.islink(self.dest / R1 / "latest.log"))
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), moved, "no temporary copy is left")
+        for rid in (R7, R8):
+            self.assertEqual(self.tree(self.runs / rid), trees[rid])
+        expected = HEADER + OLD_LINE + "".join(self.line(rid) + "\n" for rid in moved)
+        self.assertEqual(self.archived.read_text(encoding="utf-8"), expected)
+        total = sum(len(c[1]) for rid in moved for c in trees[rid].values() if c[0] == "f")
+        self.assertIn(f"moved 6 runs, {total} bytes", out)
+        # the checker reads the list: every moved id is archived, so a doc citing one is not dangling
+        import check_evidence
+        self.assertTrue(set(moved) <= check_evidence.load_archived(str(self.repo)))
+        # a second run finds nothing to move and repeats no line
+        rc, out, err = self.cli("--apply", "--note", "Task 10")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.moves(out), [])
+        self.assertEqual(self.archived.read_text(encoding="utf-8"), expected)
+        # an id moved again (back in the runs dir, then out) keeps one line
+        os.rename(self.dest / R1, self.runs / R1)
+        rc, out, err = self.cli("--apply", "--note", "Task 11", R1)
+        self.assertEqual(rc, 0, err)
+        text = self.archived.read_text(encoding="utf-8")
+        self.assertEqual(text.count(f"\n{R1} "), 1)
+        self.assertIn(self.line(R1, "Task 11"), text)
+
+    def failed_copy_stops_and_keeps_source(self, corrupt):
+        """R2's copy is corrupted (corrupt(path of the copied data.bin)) after its data.bin is written."""
+        real_copy = archive_runs._copy_file
+
+        def bad_copy(src, dst):
+            digest = real_copy(src, dst)
+            if f"{os.sep}{R2}{os.sep}" in src and src.endswith("data.bin"):
+                corrupt(dst)
+            return digest
+
+        tree2 = self.tree(self.runs / R2)
+        with mock.patch.object(archive_runs, "_copy_file", bad_copy):
+            rc, out, err = self.cli("--apply", "--note", "Task 10")
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn(R2, err)
+        # R1 went before the failure and is recorded; R2 and later stay where they were
+        self.assertFalse((self.runs / R1).exists())
+        self.assertEqual(self.tree(self.runs / R2), tree2)
+        for rid in RUNS[2:]:
+            self.assertTrue((self.runs / rid).is_dir(), rid)
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [R1], "the failed copy is removed")
+        self.assertEqual(self.archived.read_text(encoding="utf-8"), HEADER + OLD_LINE + self.line(R1) + "\n")
+
+    def test_truncated_copy_stops(self):
+        def truncate(path):
+            with open(path, "r+b") as f:
+                f.truncate(10)
+        self.failed_copy_stops_and_keeps_source(truncate)
+
+    def test_same_size_corruption_stops(self):  # only the sha256 sees it
+        def flip(path):
+            with open(path, "r+b") as f:
+                f.seek(5)
+                b = f.read(1)
+                f.seek(5)
+                f.write(bytes([b[0] ^ 0xFF]))
+        self.failed_copy_stops_and_keeps_source(flip)
+
+    def test_missing_entry_stops(self):  # only the comparison of the trees sees it
+        def drop_link(path):  # <tmp>/sub/deeper/data.bin -> <tmp>/latest.log
+            os.unlink(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(path))), "latest.log"))
+        self.failed_copy_stops_and_keeps_source(drop_link)
+
+    def test_stops_when_the_dest_lacks_space(self):
+        before = self.snapshot()
+        with mock.patch.object(archive_runs, "_free_bytes", return_value=10):
+            rc, out, err = self.cli("--apply")
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn("space", err)
+        after = self.snapshot()
+        after.pop(os.path.relpath(self.dest, self.root), None)
+        after.pop(os.path.relpath(self.dest.parent, self.root), None)
+        self.assertEqual(after, before)
+
+    def test_cli(self):
+        self.doc(f"{R1}\n")
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "--runs", str(self.runs), "--dest", str(self.dest),
+                            "--runq", str(self.runq), "--keep", "2"], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.moves(r.stdout), RUNS[1:6])
+        r = subprocess.run([sys.executable, "-I", str(TOOL), "--runs", str(self.runs), "--dest", str(self.dest),
+                            "--runq", str(self.root / "no-runq")], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, "a runq dir without running/ is an error, not an idle queue")
+
+
+if __name__ == "__main__":
+    unittest.main()
