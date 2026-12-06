@@ -44,7 +44,9 @@ struct bh_cpu {
 	call_single_data_t kick_csd;	/* bh_kick's interrupt for a CPU that is running, not idle */
 	atomic_t kick_inflight;		/* kick_csd is queued: it takes one sender at a time */
 	atomic_t nmi_pending;		/* recall NMIs sent to it that nobody has claimed yet */
-	unsigned int nmi_seen;		/* how many of them (or diagnostic ones) found it in Linux (bh_cpu_nmi), and where: */
+	/* how many of them (or diagnostic ones) found it in Linux (bh_cpu_nmi), and where. It only grows, for the module's
+	 * life: each reader keeps the count it has reported (bh_cpu_report_nmi), so a restart never repeats an old one. */
+	unsigned int nmi_seen;
 	unsigned long nmi_ip, nmi_flags;
 	atomic_t diag_pending;		/* the watch's diagnostic NMI sent to it, not claimed yet (0 or 1; expires a tick on) */
 	atomic_t diag_forwarded;	/* diagnostic NMIs its handler claimed: each came in a host call that was only that */
@@ -216,7 +218,6 @@ static bool bh_cpu_prepare(int cpu, int linux_cpu)
 	c->prepared = 1;
 	c->wake_ns = 0;
 	atomic_set(&c->nmi_pending, 0);
-	c->nmi_seen = 0;
 	init_completion(&c->done);
 	WRITE_ONCE(c->thread, t);
 	bh_logf("cpu %d: prepared on Linux CPU %d in %llu us", cpu, linux_cpu, (ktime_get_ns() - t0) / 1000);
@@ -444,7 +445,6 @@ int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hos
 	c->stop = 0;
 	c->kicked = 0;
 	atomic_set(&c->nmi_pending, 0);
-	c->nmi_seen = 0;
 	c->wake_ns = ktime_get_ns();
 	c->prepared = 0;
 	WRITE_ONCE(c->running, 1);
@@ -535,6 +535,13 @@ static bool bh_cpu_recall(int i, u64 calls)
 	return bh_cpu_send_nmi(i, calls, &cpus[i].nmi_pending);
 }
 
+static atomic_t nmi_reports;	/* lines bh_cpu_report_nmi printed (bh_cpu_nmi_reports, for the self-test) */
+
+unsigned int bh_cpu_nmi_reports(void)
+{
+	return atomic_read(&nmi_reports);
+}
+
 /* What bh_cpu_nmi saw since the last call (*seen: how many NMIs were reported already). */
 static void bh_cpu_report_nmi(int i, unsigned int *seen)
 {
@@ -545,6 +552,7 @@ static void bh_cpu_report_nmi(int i, unsigned int *seen)
 		return;
 	*seen = n;
 	smp_rmb();
+	atomic_inc(&nmi_reports);
 	bh_logf("cpu %d: an NMI found Linux CPU %d in Linux, at %pS with interrupts %s", i, c->linux_cpu,
 		(void *)c->nmi_ip, (c->nmi_flags & X86_EFLAGS_IF) ? "on" : "off");
 }
@@ -631,8 +639,7 @@ void bh_cpu_stop_all(void)
 	memset(views, 0, sizeof(views));
 	for (i = 0; i < BH_MAX_CPUS; i++) {
 		views[i].calls = READ_ONCE(bh_worlds[i].calls);
-		/* only NMIs from now on: the watch reported its own; a CPU that starts later counts from 0 (bh_cpu_start) */
-		views[i].seen = READ_ONCE(cpus[i].running) ? READ_ONCE(cpus[i].nmi_seen) : 0;
+		views[i].seen = READ_ONCE(cpus[i].nmi_seen);	/* only NMIs from now on: the watch reported its own */
 	}
 	/* A thread prepared but never started is parked in kthread_create (not running): wake it with stop set, so it
 	 * leaves at its entry and its done completes; bh_cpu_ask_stop below only sees running CPUs. */

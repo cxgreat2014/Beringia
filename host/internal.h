@@ -31,6 +31,8 @@ void bh_cpu_exit(void);
 unsigned int bh_watch_reports(void);
 /* and how often it held back a diagnostic NMI because the CPU was still on the host's boot IDT (once per stretch) */
 unsigned int bh_watch_boot_idt_skips(void);
+/* how many "an NMI found Linux CPU ..." lines (bh_cpu_report_nmi) the watch and the stop have printed */
+unsigned int bh_cpu_nmi_reports(void);
 
 
 /* input.c: /dev/beringia-input */
