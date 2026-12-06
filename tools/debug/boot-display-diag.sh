@@ -30,25 +30,27 @@ cat > "$ev/askpass-diag.sh" <<'EOF'
 printf '%s\n' "${BERINGIA_GUEST_PASSWORD:-beringia}"
 EOF
 chmod 700 "$ev/askpass-diag.sh"
-export BERINGIA_GUEST_PASSWORD=beringia
+export BERINGIA_GUEST_PASSWORD=${BERINGIA_GUEST_PASSWORD:-beringia}
 export SSH_ASKPASS="$ev/askpass-diag.sh" SSH_ASKPASS_REQUIRE=force DISPLAY=:0
 say "ssh $ip"
 
-ssh_run() {
-  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+ssh_run() {  # $1 = timeout seconds, $2 = command
+  timeout "$1" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o PreferredAuthentications=password -o PubkeyAuthentication=no -o ConnectTimeout=5 \
-    "beringia@$ip" "$1"
+    "beringia@$ip" "$2"
 }
-bt=$(ssh_run 'sysctl -n kern.boottime' 2>/dev/null)
+bt=$(ssh_run 30 'sysctl -n kern.boottime' 2>/dev/null)
 say "guest boottime: ${bt:-unknown}"
 up=$(printf '%s' "${bt:-}" | sed -n 's/.*{ sec = \([0-9]*\),.*/\1/p')
-if [ -n "$up" ]; then
-  age=$(( $(date +%s) - up ))
-  say "guest uptime ${age} s"
-  if [ "$age" -gt 180 ]; then
-    say "stale guest (uptime ${age} s); not diagnosing"
-    exit 0
-  fi
+if [ -z "$up" ]; then
+  say "no boottime; skipping (cannot verify the guest)"
+  exit 0
+fi
+age=$(( $(date +%s) - up ))
+say "guest uptime ${age} s"
+if [ "$age" -gt 180 ]; then
+  say "stale guest (uptime ${age} s); not diagnosing"
+  exit 0
 fi
 
 timeout 45 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
