@@ -24,3 +24,7 @@
 
 - 不以 viewer 侧兜底（方案 B）冒充修复；本计划的验收只认 boot_ui_check 在真实 boot 上的 PASS。
 - 不把这次 A/B 的 null 结果解读为“显示面无法连续”；它只是没有观察到 agent 触发这一层的证据（stable 变体的 launchd override 生效性未验证，排除暂定；如需证实，下一次 stable boot 记录 `launchctl print-disabled system|gui/501`）。
+
+## 更正（2026-12-07 双审计）
+
+本文的“换面发生在 WindowServer/CoreDisplay 显示设置内部”只是时序观察，未证明因果；启动 UI 的面（sid 2）只出现一次，不能直接读作“被新面替换且未重合成”。DisplaySurfacePool 的保留/析构/轮换未测量；pipe 的 send-vs-copy 是驱动自身策略，fb 冻结是正常行为。后续以 `2026-12-07-display-association-boot.md` 与 `2026-12-07-problem-audit.md` 的更正为准。
