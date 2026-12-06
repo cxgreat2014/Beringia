@@ -1,6 +1,6 @@
 # iop（DisplaySurfacePool）A/B：启动 UI 的换面没有被消除
 
-2026-12-06。对应计划 `docs/superpowers/plans/2026-12-07-boot-ui-iop.md` 的 Task 2（run `20261206-062759`）；回答"打开 CoreDisplay 的 pool 路径能否让启动 UI 连续呈现到桌面"。
+2026-12-06。对应计划 `docs/superpowers/plans/2026-12-06-boot-ui-iop.md` 的 Task 2（run `20261206-062759`）；回答"打开 CoreDisplay 的 pool 路径能否让启动 UI 连续呈现到桌面"。
 
 ## 变体与注入证据
 

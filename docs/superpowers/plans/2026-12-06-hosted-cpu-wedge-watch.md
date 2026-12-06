@@ -1,5 +1,5 @@
 # 托管 CPU 卡死取证：运行期 wedge watch 与诊断 NMI Implementation Plan
-
+**状态：** active（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 托管 CPU 在运行中关中断卡住时，要赶在 fail-fast 的 RCU panic（20 s）之前，在 console 里留下三样东西：是哪个 CPU、它处于什么状态、外部内核停在哪个 RIP（采样多次）。有了这些，才能判定 run `20261206-145440` 那类卡死的真实位置。
@@ -97,7 +97,7 @@
   - asm 符号：`bh_st_wedge_cycles`（u64 数据，即自旋长度，单位 TSC 周期）、`bh_st_wedge_loop`、`bh_st_wedge_end`（代码标签）。
   - 日志行 A、M、B、R。
 
-- [ ] **Step 1: 先写测试端**
+- [x] **Step 1: 先写测试端** — `2a84896`
   - 在 `host/selftest.c` 里加参数 `selftest_wedge`（uint，0444，单位秒，默认 0），说明写 `"seconds one self-test CPU spins once with interrupts off and no host call (0: none); must exceed beringia_host wedge_secs + 1"`。
   - 启动 CPU 之前：设 `bh_st_wedge_cycles = selftest_wedge * tsc_khz * 1000ULL`，并记下 `reports0 = bh_watch_reports()`。
   - `bh_cpu_stop_all()` 之后加下面的断言：
@@ -137,12 +137,12 @@ SYM_INNER_LABEL(bh_st_wedge_end, SYM_L_GLOBAL)
 
   - 在 `host/cpu.c` 里先放一个桩：`unsigned int bh_watch_reports(void) { return 0; }`。
 
-- [ ] **Step 2: 运行，确认失败**
+- [x] **Step 2: 运行，确认失败** — `2a84896`
   - 以 solar 构建 host（命令见 Global Constraints）。
   - 以 root 运行：`BERINGIA_NO_BUILD=1 BERINGIA_SELFTEST_ARGS='selftest_wedge=8' scripts/run/selftest.sh 14 2 50`
   - 预期：输出里有 `selftest: the watch did not report the wedge`、`selftest: FAILED`，`insmod rc` 不为 0。
 
-- [ ] **Step 3: 在 `host/cpu.c` 实现 watch**
+- [x] **Step 3: 在 `host/cpu.c` 实现 watch** — `2a84896`
   - **参数**：`wedge_secs`，`MODULE_PARM_DESC` 写 `"seconds a running foreign CPU may stay in the foreign world without a host call before the watch reports it (0: no watch)"`。
   - **每 CPU 的视图**：`static struct bh_watch_view { u64 calls; unsigned int quiet, held; bool reported, held_reported; unsigned int seen; } wviews[BH_MAX_CPUS];`
   - **报告计数**：用 `atomic_t` 计 A 行数，由 `bh_watch_reports()` 返回。
@@ -164,13 +164,13 @@ SYM_INNER_LABEL(bh_st_wedge_end, SYM_L_GLOBAL)
   - **排除空闲 CPU**：用 `bh_idle` 期间可读的状态来判断。先查 `bh_idle` 里有没有现成的标志，比如 `polling`；如果没有，就新增 `c->idling`，在进出 `bh_idle` 时置位和清除。
   - **`nr` 的来源**：先在 `world_asm.S` 里确认 trampoline 确实在每次 host call 时写入 `BHW_NR`。
 
-- [ ] **Step 4: 运行，确认通过**
+- [x] **Step 4: 运行，确认通过** — `2a84896`
   - 重新构建后运行：`BERINGIA_NO_BUILD=1 BERINGIA_SELFTEST_ARGS='selftest_wedge=8' scripts/run/selftest.sh 14 2 50`
     - 预期：有 `selftest: wedge 8 s, watch reports 1`；有一行 A（`for 3 s while running`）和一行 M；有一行 R（`host calls again after`，秒数在 6 到 8 之间）；有 `selftest: PASSED`；最后是 `insmod rc=0, kernel warnings: 0`。
   - 无卡死的对照：`BERINGIA_NO_BUILD=1 scripts/run/selftest.sh 10 2 50`
     - 预期：`selftest: wedge 0 s, watch reports 0`、`selftest: PASSED`，且 `dmesg | grep -c "while running"` 为 0。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `2a84896`
 
 ```bash
 git add host/cpu.c host/internal.h host/selftest.c host/selftest_asm.S
@@ -196,7 +196,7 @@ git commit -m "feat(host): a run-time watch that reports a hosted CPU stuck in t
   - 模块参数 `wedge_nmis`（uint，0644，默认 3）。
   - 日志行 N、N′、L。
 
-- [ ] **Step 1: 先写测试端**
+- [x] **Step 1: 先写测试端** — `26f2a32`
   - **NMI 门**：在 `host/selftest_asm.S` 加 `bh_st_nmi`（`pushq $2; jmp bh_st_irq`）。`bh_st_irq` 原来的 `xorl %edx, %edx` 改成 `movq 80(%rsp), %rdx`，即 iret 帧里被打断的 RIP，作为 a2 传出。`bh_selftest` 里加 `st_gate(2, bh_st_nmi, 0)`。NMI 不走 IST，以免压坏正在 IST1 上运行的 irq 帧。
   - **`st_hostcall` 的 `case 16`**：开头判断 `if (a1 == 2 && bh_cpu_claim_diag_nmi(cpu))`。成立时：`st_diag` 加 1；如果 `a2` 落在 `[bh_st_wedge_loop, bh_st_wedge_end)` 里，`st_diag_in` 加 1，否则打 `selftest cpu %d: diagnostic NMI outside the wedge loop at %#lx`；最后 `return 0`，不再注入给 Linux。
   - **结束时的断言**：
@@ -212,28 +212,28 @@ for (i = 0; i < started; i++)
 
   - 在 `host/cpu.c` 里先放桩：`int bh_cpu_claim_diag_nmi(int cpu) { return 0; }`，并导出、加入重命名列表。
 
-- [ ] **Step 2: 运行，确认失败**
+- [x] **Step 2: 运行，确认失败** — `26f2a32`
   - 命令：`BERINGIA_NO_BUILD=1 BERINGIA_SELFTEST_ARGS='selftest_wedge=8' scripts/run/selftest.sh 14 2 50`
   - 预期：有 `selftest: no diagnostic NMI reached the wedged CPU`、`selftest: FAILED`。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现** — `26f2a32`
   - **公共 helper**：把 `bh_cpu_recall(i, calls)` 的主体抽成 `static bool bh_cpu_send_nmi(int i, u64 calls, atomic_t *pending)`。守卫一字不改；召回传 `&c->nmi_pending`，watch 传 `&c->diag_pending`（新增的每 CPU `atomic_t`）。
   - **watch 发送诊断 NMI**：先在 `struct bh_watch_view` 里加两个字段：`unsigned int nmis`（本轮已发数）和 `bool diag_sent`（上个 tick 发过）。在 `quiet >= wedge_secs` 期间，每个 tick 最多发一个，总数不超过 `wedge_nmis`。发出去了打 N，没发出去打 N′。如果 `diag_sent` 为真而 `diag_pending > 0`，就 `atomic_set(..., 0)` 并打 L。
   - **`bh_cpu_nmi`**：`nmi_pending` 认领失败之后，再试着认领 `diag_pending`，记录方式相同（`nmi_ip`、`nmi_flags`、`nmi_seen`）。watch 每个 tick 都调用 `bh_cpu_report_nmi(i, &wv->seen)`。
   - **清零时机**：CPU 恢复时（打 R 的分支），以及 `bh_cpu_back` 里，都把 `diag_pending` 和本轮的 NMI 计数清零。
   - **参数说明**：`wedge_nmis` 的 `MODULE_PARM_DESC` 写 `"diagnostic NMIs the watch sends, one a second, to a CPU it reports, to learn where the foreign kernel is (0: none)"`。
 
-- [ ] **Step 4: 运行，确认通过**
+- [x] **Step 4: 运行，确认通过** — `26f2a32`
   - 卡死组：`BERINGIA_NO_BUILD=1 BERINGIA_SELFTEST_ARGS='selftest_wedge=8' scripts/run/selftest.sh 14 2 50`
     - 预期：`selftest: diagnostic NMIs 3, inside the wedge loop 3`（下限 1，且两个数必须相等）；有 3 行 N；没有 L 行；有 `selftest: PASSED`；有 `kernel warnings: 0`；`dmesg | grep -c Uhhuh` 为 0。
   - 对照组：`BERINGIA_NO_BUILD=1 scripts/run/selftest.sh 10 2 50`
     - 预期：`selftest: diagnostic NMIs 0, inside the wedge loop 0`、`selftest: PASSED`。
 
-- [ ] **Step 5: 两个实例**
+- [x] **Step 5: 两个实例** — `26f2a32`
   - `nm host/beringia_host1.ko | grep -c bh1_cpu_claim_diag_nmi` 应 ≥ 1。
   - `modinfo host/beringia_host1.ko | grep -E 'wedge_secs|wedge_nmis'` 应有两行。
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit** — `26f2a32`
 
 ```bash
 git add host/cpu.c host/include/beringia/host.h host/selftest.c host/selftest_asm.S

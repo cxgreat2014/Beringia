@@ -39,7 +39,7 @@
 <main>
 
 <h1>Beringia 项目整理 Implementation Plan</h1>
-<p class="meta">2026-12-06 · 计划文件 <code>docs/superpowers/plans/2026-12-06-project-consolidation.html</code> · 同批的另外三份计划：<code>2026-12-06-hosted-cpu-wedge-watch.md</code>、<code>2026-12-06-boot-black-screen.md</code>、<code>2026-12-06-vail-recheck.md</code></p>
+<p class="meta">2026-12-06 · 计划文件 <code>docs/superpowers/plans/2026-12-06-project-consolidation.html</code> · 同批的另外三份计划：<code>2026-12-06-hosted-cpu-wedge-watch.md</code>、<code>2026-12-06-boot-black-screen.md</code>、<code>2026-12-06-vail-recheck.md</code> · 状态：<b>active</b>（台账：<code>docs/superpowers/plans/INDEX.md</code>）</p>
 
 <div class="note"><b>For agentic workers:</b> REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.</div>
 
@@ -170,7 +170,7 @@
 </ol>
 
 <div class="task" id="t1">
-<h3>Task 1：树清点工具与全量备份 <span class="tag ro">只读 + 备份</span> <span class="tag ro">done: f67b2f0, 1631636</span></h3>
+<h3>Task 1：树清点工具与全量备份 <span class="tag ro">只读 + 备份</span> <span class="tag ro">done: 3e707b7, 65f8728（rebase 前 f67b2f0, 1631636）</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>tools/repo/tree_inventory.py</code></li>
@@ -228,28 +228,28 @@
 </div>
 
 <div class="task" id="t3">
-<h3>Task 3：ADR 0012 与 CLAUDE.md、记忆的改写 <span class="tag gate">依赖 D1、D5、D6、D7</span></h3>
+<h3>Task 3：ADR 0012 与 CLAUDE.md、记忆的改写 <span class="tag gate">依赖 D1、D5、D6、D7</span> <span class="tag ro">done: 71856a5, 95cff0f, 2e66ceb（rebase 前 e566502, 4ecf778, bf95cfc）</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>docs/adr/0012-trees-branches-and-run-locations.md</code></li>
   <li>Modify: Windows 检出的 <code>CLAUDE.md</code>（未跟踪，在原地修改）</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：写 ADR 0012</b>，格式沿用 <code>docs/adr/0011-*</code>。逐条写下 D1、D5、D6、D7 的选择和理由，并给出现行的构建根：<code>$BERINGIA_WORK/wt/&lt;worktree&gt;/build</code>，由 <code>local.env</code> 指定。</li>
-  <li><input type="checkbox"> <b>Step 2：按 ADR 改写 CLAUDE.md</b>，要改的有：唯一树和分支、构建根、run 位置和保留规则、实际入口（runq 加 <code>scripts/run/p1/run-p1.sh</code>，见 Task 9）、提交规则（本地提交，不推送）。验证：<code>grep -nE "wt/gpu12|work-gpu12|t13-job" CLAUDE.md</code> 只剩下描述归档的那几行。</li>
-  <li><input type="checkbox"> <b>Step 3：更新 Claude 的记忆</b>：改写 <code>wsl-run-tree.md</code>（它说的 Beringia → tidy2 → push.sh 流程已经过时），把 <code>push-and-network-path.md</code> 里的脚本路径改到 <code>r0/scripts/network/</code>，并同步更新 MEMORY.md 里的索引行。</li>
-  <li><input type="checkbox"> <b>Step 4：Commit</b>（只提交 ADR）：<code>git commit -m "docs(adr): 0012, which trees and branches are current and where builds and runs live"</code></li>
+  <li><input type="checkbox" checked> <b>Step 1：写 ADR 0012</b>，格式沿用 <code>docs/adr/0011-*</code>。逐条写下 D1、D5、D6、D7 的选择和理由，并给出现行的构建根：<code>$BERINGIA_WORK/wt/&lt;worktree&gt;/build</code>，由 <code>local.env</code> 指定。</li>
+  <li><input type="checkbox" checked> <b>Step 2：按 ADR 改写 CLAUDE.md</b>，要改的有：唯一树和分支、构建根、run 位置和保留规则、实际入口（runq 加 <code>scripts/run/p1/run-p1.sh</code>，见 Task 9）、提交规则（本地提交，不推送）。验证：<code>grep -nE "wt/gpu12|work-gpu12|t13-job" CLAUDE.md</code> 只剩下描述归档的那几行。</li>
+  <li><input type="checkbox" checked> <b>Step 3：更新 Claude 的记忆</b>：改写 <code>wsl-run-tree.md</code>（它说的 Beringia → tidy2 → push.sh 流程已经过时），把 <code>push-and-network-path.md</code> 里的脚本路径改到 <code>r0/scripts/network/</code>，并同步更新 MEMORY.md 里的索引行。</li>
+  <li><input type="checkbox" checked> <b>Step 4：Commit</b>（只提交 ADR）：<code>git commit -m "docs(adr): 0012, which trees and branches are current and where builds and runs live"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t4">
-<h3>Task 4：分支对账 <span class="tag gate">依赖 D2、D3</span></h3>
+<h3>Task 4：分支对账 <span class="tag gate">依赖 D2、D3</span> <span class="tag ro">done: a6765f8, 75de028</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>docs/research/2026-12-06-branch-reconciliation.md</code></li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：出对照表</b>：
+  <li><input type="checkbox" checked> <b>Step 1：出对照表</b>：
     <ul>
       <li><code>git cherry -v main work-gpu12</code></li>
       <li><code>git cherry -v main origin/main</code></li>
@@ -257,20 +257,20 @@
     </ul>
     <code>-</code> 表示 main 上已有等价提交，<code>+</code> 表示独有。写进研究文档，每个 <code>+</code> 提交标注“移植 / 不要 / 已被替代（写明替代它的 sha）”。
   </li>
-  <li><input type="checkbox"> <b>Step 2：按 D3 吸收 c8882aa</b>：<code>git rebase main work-144hz</code>，或者 merge，看 D3 怎么选。之后跑回归，预期全部通过：
+  <li><input type="checkbox" checked> <b>Step 2：按 D3 吸收 c8882aa</b>：<code>git rebase main work-144hz</code>，或者 merge，看 D3 怎么选。之后跑回归，预期全部通过：
     <ul>
       <li><code>scripts/run/selftest.sh 10 2 50</code></li>
       <li><code>python3 -m unittest discover -s tests/tools -p 'test_*.py'</code></li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 3：按 D2 移植</b>，逐个 cherry-pick 标为“移植”的提交，每个之后都重跑 Step 2 的回归。</li>
-  <li><input type="checkbox"> <b>Step 4：打 tag</b>：<code>git tag archive/work-gpu12-20261204 work-gpu12</code>。推送备份分支只在 D3 得到你明确同意之后进行。</li>
-  <li><input type="checkbox"> <b>Step 5：Commit</b>（只提交研究文档）：<code>git commit -m "docs: branch reconciliation of work-gpu12, origin/main and work-144hz against main"</code></li>
+  <li><input type="checkbox" checked> <b>Step 3：按 D2 移植</b>，逐个 cherry-pick 标为“移植”的提交，每个之后都重跑 Step 2 的回归。</li>
+  <li><input type="checkbox" checked> <b>Step 4：打 tag</b>：<code>git tag archive/work-gpu12-20261204 work-gpu12</code>。推送备份分支只在 D3 得到你明确同意之后进行。</li>
+  <li><input type="checkbox" checked> <b>Step 5：Commit</b>（只提交研究文档）：<code>git commit -m "docs: branch reconciliation of work-gpu12, origin/main and work-144hz against main"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t5">
-<h3>Task 5：证据链接检查器</h3>
+<h3>Task 5：证据链接检查器 <span class="tag ro">done: b840ad5, 36fd347</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>tools/docs/check_evidence.py</code></li>
@@ -298,7 +298,7 @@
   <li><b>保护清单</b>：<code>--protect-list</code> 输出所有被引用且存在的 run id，供 Task 10 使用。</li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：先写测试</b>，夹具是临时 git 仓库、假的 runs 目录和若干 markdown：
+  <li><input type="checkbox" checked> <b>Step 1：先写测试</b>，夹具是临时 git 仓库、假的 runs 目录和若干 markdown：
     <ul>
       <li><code>test_existing_run_ok</code></li>
       <li><code>test_missing_run_dangling</code></li>
@@ -308,22 +308,22 @@
       <li><code>test_protect_list_only_existing</code></li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_check_evidence.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
-  <li><input type="checkbox"> <b>Step 3：实现</b>，只用标准库。</li>
-  <li><input type="checkbox"> <b>Step 4：运行并确认通过</b>，6 个测试全部 OK。</li>
-  <li><input type="checkbox"> <b>Step 5：对现有文档跑一遍，作为基准</b>：<code>python3 -I tools/docs/check_evidence.py --runs /mnt/c/Users/solar/xnu-work/runs README.md ROADMAP.md docs/*.md docs/research/*.md docs/superpowers/plans/*.md</code>。把 <code>DANGLING</code> 的数目和清单存到证据目录，供 Task 7 逐项处理。</li>
-  <li><input type="checkbox"> <b>Step 6：Commit</b>：<code>git commit -m "feat(tools): an evidence-link checker for run ids, commits and paths cited in docs"</code></li>
+  <li><input type="checkbox" checked> <b>Step 2：运行并确认失败</b>：<code>python3 tests/tools/test_check_evidence.py -v</code>，预期 <code>ModuleNotFoundError</code>。</li>
+  <li><input type="checkbox" checked> <b>Step 3：实现</b>，只用标准库。</li>
+  <li><input type="checkbox" checked> <b>Step 4：运行并确认通过</b>，6 个测试全部 OK。</li>
+  <li><input type="checkbox" checked> <b>Step 5：对现有文档跑一遍，作为基准</b>：<code>python3 -I tools/docs/check_evidence.py --runs /mnt/c/Users/solar/xnu-work/runs README.md ROADMAP.md docs/*.md docs/research/*.md docs/superpowers/plans/*.md</code>。把 <code>DANGLING</code> 的数目和清单存到证据目录，供 Task 7 逐项处理。</li>
+  <li><input type="checkbox" checked> <b>Step 6：Commit</b>：<code>git commit -m "feat(tools): an evidence-link checker for run ids, commits and paths cited in docs"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t6">
-<h3>Task 6：钉死版本，并建立一个现存的新基线 run <span class="tag gate">依赖 D6</span></h3>
+<h3>Task 6：钉死版本，并建立一个现存的新基线 run <span class="tag gate">依赖 D6</span> <span class="tag ro">done: 818d940, 234807a</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Create: <code>docs/baseline.md</code></li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：写版本表</b>，每个值都要附上得到它的命令输出：
+  <li><input type="checkbox" checked> <b>Step 1：写版本表</b>，每个值都要附上得到它的命令输出：
     <ul>
       <li>macOS build（<code>assets</code> 目录名，及 run 内 <code>sw_vers</code>）；</li>
       <li>XNU tag 与 rev（来自 run 的 <code>meta.txt</code>）；</li>
@@ -332,32 +332,32 @@
       <li><code>.wslconfig</code> 的内核路径与 bzImage 的 sha256。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 2：跑基线</b>：从规范树（D1）经 runq 跑一次标准桌面 run，并跑 <code>tests/e2e/chrome-desktop.sh</code>。预期 <code>&lt;run&gt;/e2e/result.txt</code> 全部 PASS；如果有失败，原样记下，不要为了“基线”去修。</li>
-  <li><input type="checkbox"> <b>Step 3：登记</b>：把 run id 写进 <code>docs/baseline.md</code>，标为当前里程碑，并在文中说明 <code>20261204-051045</code> 已经不存在。</li>
-  <li><input type="checkbox"> <b>Step 4：Commit</b>：<code>git commit -m "docs: the pinned baseline (versions and a run that exists)"</code></li>
+  <li><input type="checkbox" checked> <b>Step 2：跑基线</b>：从规范树（D1）经 runq 跑一次标准桌面 run，并跑 <code>tests/e2e/chrome-desktop.sh</code>。预期 <code>&lt;run&gt;/e2e/result.txt</code> 全部 PASS；如果有失败，原样记下，不要为了“基线”去修。</li>
+  <li><input type="checkbox" checked> <b>Step 3：登记</b>：把 run id 写进 <code>docs/baseline.md</code>，标为当前里程碑，并在文中说明 <code>20261204-051045</code> 已经不存在。</li>
+  <li><input type="checkbox" checked> <b>Step 4：Commit</b>：<code>git commit -m "docs: the pinned baseline (versions and a run that exists)"</code></li>
 </ul>
 </div>
 
 <div class="task" id="t7">
-<h3>Task 7：状态文档对齐 <span class="tag gate">依赖 D7</span></h3>
+<h3>Task 7：状态文档对齐 <span class="tag gate">依赖 D7</span> <span class="tag ro">done: 3fd22fd, 1636f64</span></h3>
 <p><b>Files:</b></p>
 <ul>
   <li>Modify: <code>README.md</code>、<code>ROADMAP.md</code>、<code>docs/plan.md</code>、<code>docs/current-issues.md</code>、<code>docs/zh-CN/README.md</code></li>
   <li>Create: <code>docs/research/2026-12-04-06-worklog.md</code></li>
 </ul>
 <ul class="steps">
-  <li><input type="checkbox"> <b>Step 1：拆出工作日志</b>：把 <code>current-issues.md:434-747</code> 原样移到 <code>2026-12-04-06-worklog.md</code>，文件头注明“工作日志，结论未经复核”。</li>
-  <li><input type="checkbox"> <b>Step 2：重写 current-issues 的未决问题表</b>。
+  <li><input type="checkbox" checked> <b>Step 1：拆出工作日志</b>：把 <code>current-issues.md:434-747</code> 原样移到 <code>2026-12-04-06-worklog.md</code>，文件头注明“工作日志，结论未经复核”。</li>
+  <li><input type="checkbox" checked> <b>Step 2：重写 current-issues 的未决问题表</b>。
     <ul>
       <li>每行写成“问题 · 已核实的事实（证据） · 未核实的说法 · 对应计划”的格式。</li>
       <li>至少包括：托管 CPU 卡死、启动黑屏、VAIL/Z0、144 Hz 读回成本（P1 原始帧率 6.8/12.6 fps，取自 <code>evidence-20261206-025613/summary.txt</code>）、mds 和网络问题。</li>
       <li>删掉已修复的条目，以及过时的 “Next steps”。</li>
     </ul>
   </li>
-  <li><input type="checkbox"> <b>Step 3：plan.md</b>：合并 <code>rescue/windows-*</code> 分支上的 “State (2026-12-03)” 重写，再把阶段状态更新到 git 的事实：ring 已在 12-02 提交，CI 已存在（f4a7365）。</li>
-  <li><input type="checkbox"> <b>Step 4：ROADMAP 和 README</b>：更新 “Now” 和 Status 的日期与内容，加入 144 Hz 目标和实测现状；<code>zh-CN/README.md</code> 跟着同步。</li>
-  <li><input type="checkbox"> <b>Step 5：验证</b>：对这 6 份文档运行 <code>check_evidence.py</code>，预期 <code>DANGLING 0</code>。已归档的 run 要列进 <code>docs/runs-archived.txt</code>，并写明归档位置。</li>
-  <li><input type="checkbox"> <b>Step 6：Commit</b>：<code>git commit -m "docs: status docs aligned with git and existing evidence; the 12-04..06 log moved out of current-issues"</code></li>
+  <li><input type="checkbox" checked> <b>Step 3：plan.md</b>：合并 <code>rescue/windows-*</code> 分支上的 “State (2026-12-03)” 重写，再把阶段状态更新到 git 的事实：ring 已在 12-02 提交，CI 已存在（f4a7365）。</li>
+  <li><input type="checkbox" checked> <b>Step 4：ROADMAP 和 README</b>：更新 “Now” 和 Status 的日期与内容，加入 144 Hz 目标和实测现状；<code>zh-CN/README.md</code> 跟着同步。</li>
+  <li><input type="checkbox" checked> <b>Step 5：验证</b>：对这 6 份文档运行 <code>check_evidence.py</code>，预期 <code>DANGLING 0</code>。已归档的 run 要列进 <code>docs/runs-archived.txt</code>，并写明归档位置。</li>
+  <li><input type="checkbox" checked> <b>Step 6：Commit</b>：<code>git commit -m "docs: status docs aligned with git and existing evidence; the 12-04..06 log moved out of current-issues"</code></li>
 </ul>
 </div>
 

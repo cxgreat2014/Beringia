@@ -1,5 +1,5 @@
 # 系统镜像根治：一个按 macOS 方式组织的镜像，取代每次 run 的修补 Implementation Plan
-
+**状态：** active（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让每一个启动入口都启动同一个系统镜像：一个 APFS 容器，内含卷组（System 卷加 Data 卷）、带 App cryptex 的 Preboot 卷，以及 VM 卷，由一条命令构建出来。随后删掉每次 run 对操作系统的修补（framework links、拷入 Safari、隐藏 Preboot）、XNU 补丁 0039/0049、测试里的 `KNOWN mds-crash-loop` 例外，以及各入口自带的 golden 默认值。最后让文档讲清楚这个镜像，删掉过时的绕路说明。

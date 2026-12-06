@@ -1,6 +1,6 @@
 # 显示关联与登录停顿的验证 boot：判定
 
-2026-12-06。对应计划 `docs/superpowers/plans/2026-12-07-display-association-verification.md`（Task 2）；判据来自 `docs/research/2026-12-07-display-association-and-login-rootcause.md` §1.4/§2.3。两轮短 boot（`run-boot-30.sh`，P1_BOOT_SECONDS=40，viewer dump + 窗口抓屏）：
+2026-12-06。对应计划 `docs/superpowers/plans/2026-12-06-display-association-verification.md`（Task 2）；判据来自 `docs/research/2026-12-06-display-association-and-login-rootcause.md` §1.4/§2.3。两轮短 boot（`run-boot-30.sh`，P1_BOOT_SECONDS=40，viewer dump + 窗口抓屏）：
 
 - run `20261206-113855`：display diag 完整（749 行）；login sampler 因 boottime 解析 bug（贪婪匹配到 `usec`）误判 stale guest 而未采样。
 - run `20261206-114103`：login sampler 25 个样本完整；display diag 的 3 条 `log show` 在 load 22 下超过 25 s timeout 被截断（已把 timeout 提到 45 s，commit `c9e75d0`；该修复尚无验证 boot）。诊断动作会把“40 s 短 boot”拉长（114103 的 viewer 存活 79.7 s）。

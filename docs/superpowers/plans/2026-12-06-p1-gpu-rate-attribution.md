@@ -1,5 +1,5 @@
 # P1 GPU 捕获速率归因与收口 Implementation Plan
-
+**状态：** done（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 P1 GPU gate 从"失败不可解释"变成"可测量、可归因、可重复"：给 capture-probe 的冷启动加可测试的重试，给每次 run 补上 guest present rate / viewer rate / probe rate 的统一解析与验收判定，并在受控 host 上跑一次 gate，由检查器输出决定 P1 是 PASS 还是 PENDING。
@@ -44,7 +44,7 @@
   - `rates(evidence_dir: pathlib.Path) -> dict`：`{"probe_a": ..., "probe_b": ..., "gpud": ..., "viewer": ..., "derived": {"probe_a_rate": float|None, "probe_b_rate": float|None, "seed_changes_per_s": float|None}}`。
   - 命令行：`python3 -I tools/debug/rates.py EVIDENCE_DIR [--json]`，缺文件时字段为 `None`，退出 0。
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — `8623474`
 
 ```python
 # tests/tools/test_rates.py
@@ -112,21 +112,21 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `8623474`
 
 Run: `python3 -I tests/tools/test_rates.py`
 Expected: FAIL with `ModuleNotFoundError: No module named 'tools.debug.rates'`
 
-- [ ] **Step 3: Implement `tools/debug/rates.py`**
+- [x] **Step 3: Implement `tools/debug/rates.py`** — `8623474`
 
 Regexes exactly as the fixtures: probe header `seconds=(\d+) fps=(\d+)`, SUMMARY in that key order, per-interval `t=[\d.]+s fps=([\d.]+)`, start errors `capture-probe: (shareable content .*|startCapture .*)`; gpud `ring 1 \(display\): (\d+) sent` and `BUDGET display_process n=\d+ mean=([\d.]+) ms`; viewer `(\d+) frames in ([\d.]+) s: ([\d.]+) fps`. `rates()` reads `probe1.log`, `probe2.log`, `gpud.log`, `viewer.log` if present; missing files → `None` for that key. Derived `probe_X_rate = (frames - idle) / (frames / avg_fps)` when both exist.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes** — `8623474`
 
 Run: `python3 -I tests/tools/test_rates.py`
 Expected: `Ran 4 tests ... OK`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `8623474`
 
 ```bash
 git add tools/debug/rates.py tests/tools/test_rates.py
@@ -145,7 +145,7 @@ git commit -m "tools: parse the rates a P1 run records"
 - Consumes: `parse_probe` from Task 1 (`tools.debug.rates`).
 - Produces: `check_evidence(evidence_dir: pathlib.Path) -> tuple[str, list[str]]`，返回 `("PASS", [])` 或 `("PENDING", reasons)`；`main(["--evidence", DIR, "--json"])` 以 0/2 退出。
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — `962718d`
 
 ```python
 # tests/tools/test_p1_check.py
@@ -218,12 +218,12 @@ class P1CheckTest(unittest.TestCase):
             self.assertTrue(any("probe1.log" in r for r in reasons))
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `962718d`
 
 Run: `python3 -I tests/tools/test_p1_check.py`
 Expected: FAIL with `ModuleNotFoundError: No module named 'p1_check'`
 
-- [ ] **Step 3: Implement `tests/gpu/p1_check.py`**
+- [x] **Step 3: Implement `tests/gpu/p1_check.py`** — `962718d`
 
 `check_evidence` rules, each a PENDING reason named with its phase:
 - `probe1.log`/`probe2.log` readable and non-empty (`phase A: probe1.log missing` otherwise).
@@ -236,12 +236,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'p1_check'`
 - `redwindow_events` in `summary.txt` contains all of `resized`, `shown`, `closed` (or `redwindow.log` has the four event words), else `phase B: window events missing`.
 The CLI prints `PASS`/`PENDING` and one reason per line; `--json` prints `{"verdict": ..., "reasons": [...]}`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes** — `962718d`
 
 Run: `python3 -I tests/tools/test_p1_check.py`
 Expected: `Ran 4 tests ... OK`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `962718d`
 
 ```bash
 git add tests/gpu/p1_check.py tests/tools/test_p1_check.py
@@ -262,7 +262,7 @@ git commit -m "tests: encode the P1 acceptance rules as a checker"
   - `host_info() -> dict`：`{"load1": float, "modules": list[str], "processes": list[[pid, name]]}`，读 `/proc/loadavg`、`/proc/modules`、`/proc/*/comm`。
   - `preflight(..., host: dict | None = None)`：`host=None` 时调用 `host_info()`；测试注入字典。`preflight.env` 增加 `host_load1=<%.2f>`；`preflight.json` 增加 `host` 键。
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test** — `cf97ef7`
 
 ```python
 def test_stray_gpud_and_loaded_module_refuse(self):
@@ -291,21 +291,21 @@ def test_high_load_warns_and_records_load1(self):
 
 Also add a `strict` case: `BERINGIA_GATE_STRICT_HOST=1` + load 7.5 → rc 2; the test sets the env with `unittest.mock.patch.dict(os.environ, ...)` or `run_preflight(host=..., strict=True)`; keep `strict` read inside `preflight` from the environment, and the test patches it.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `cf97ef7`
 
 Run: `python3 -I tests/tools/test_preflight.py`
 Expected: FAIL with `TypeError: preflight() got an unexpected keyword argument 'host'`
 
-- [ ] **Step 3: Implement the host check**
+- [x] **Step 3: Implement the host check** — `cf97ef7`
 
 `MAX_LOAD1 = 4.0`. Errors: module name startswith `beringia_host`/`beringia_xnu` → `host: <name> is loaded`; process name in `{"beringia-gpud", "beringia-viewer"}` → `host: <name> is running (pid <pid>)`. Warning: `host: load1 %.1f above %.1f; the fps measurement may be invalid`; when `strict` (`BERINGIA_GATE_STRICT_HOST=1`) it is appended to errors instead. Add the warnings printing after the errors-only check (so a warning alone does not fail). Record `host` in JSON and `host_load1` in env.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes** — `cf97ef7`
 
 Run: `python3 -I tests/tools/test_preflight.py`
 Expected: `Ran 6 tests ... OK`（原 3 个 + 新 3 个）
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `cf97ef7`
 
 ```bash
 git add tests/gates/preflight.py tests/tools/test_preflight.py
@@ -334,7 +334,7 @@ git commit -m "gates: refuse a boot over another instance and record host load"
   ```
 - Probe options: `--start-timeout S`（默认 45，1..300，越界用默认）、`--start-attempts N`（默认 2，1..5，越界用默认）。最终失败行必须是 `capture-probe: startCapture failed: timed out after N attempts`（匹配 run-p1.sh 现有的终态 grep）。
 
-- [ ] **Step 1: Write the failing C test and its runner**
+- [x] **Step 1: Write the failing C test and its runner** — `98254ca`
 
 `tests/tools/capture_start_test.c`：三个用例，失败时 `return 1` 并打印期望/实际。
 1. attempts=3，序列 TIMEOUT、OK → 返回 OK，调用 2 次，report 序列 `1 timeout`、`2 ok`。
@@ -355,12 +355,12 @@ self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 self.assertIn("ok 1 timeout", p.stdout)
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails** — `98254ca`
 
 Run: `python3 -I tests/tools/test_capture_start.py`
 Expected: FAIL because `tools/macos/capture-start.c` does not exist (cc exits nonzero)
 
-- [ ] **Step 3: Implement the helper and wire the probe**
+- [x] **Step 3: Implement the helper and wire the probe** — `98254ca`
 
 `capture-start.c`：attempts < 1 时取 1；循环调用 attempt，每次调用 report；`result != CAPTURE_START_TIMEOUT` 即返回（OK 与 ERROR 都停），超时才进入下一轮；返回最后一次结果。
 
@@ -373,12 +373,12 @@ Expected: FAIL because `tools/macos/capture-start.c` does not exist (cc exits no
 
 `tools/macos/build.sh`：默认名单跳过 `capture-start`（与 `sck-window` 同处判断）；`capture-probe` 的 `extra_src` 增加 `$here/capture-start.c`。
 
-- [ ] **Step 4: Verify the helper test and the cross-build pass**
+- [x] **Step 4: Verify the helper test and the cross-build pass** — `98254ca`
 
 Run: `python3 -I tests/tools/test_capture_start.py && . scripts/lib/env.sh && bash tools/macos/build.sh capture-probe`
 Expected: unittest OK；`built .../tools/macos/capture-probe`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — `98254ca`
 
 ```bash
 git add tools/macos/capture-start.h tools/macos/capture-start.c tools/macos/capture-probe.m \
@@ -398,7 +398,7 @@ git commit -m "macos: retry a cold startCapture on the probe"
 **Interfaces:**
 - Consumes: Task 1 `rates()`/CLI、Task 2 `check_evidence`/CLI、Task 3 preflight、Task 4 probe 的新默认值。
 
-- [ ] **Step 1: Preconditions — quiet host and fresh artifacts**
+- [x] **Step 1: Preconditions — quiet host and fresh artifacts** — `30af103`
 
 Run:
 ```bash
@@ -410,12 +410,12 @@ python3 -I tools/build/check_artifacts.py --gate p1-gpu
 ```
 Expected: no stray process; load1 < 1.0 (wait until builds/tests settled); checker `OK 4 artifacts`.
 
-- [ ] **Step 2: Run the gate**
+- [x] **Step 2: Run the gate** — `30af103`
 
 Run: `/home/solar/beringia-work/p1/run-p1.sh`
 Expected: boot succeeds, live viewer stays up, phase A log contains `start attempt 1/2` (and `2/2` only if the first timed out), phase B runs after the tccd kickstart.
 
-- [ ] **Step 3: Parse and judge the evidence**
+- [x] **Step 3: Parse and judge the evidence** — `30af103`
 
 Run:
 ```bash
@@ -425,15 +425,15 @@ python3 -I tests/gpu/p1_check.py --evidence "$ev"
 ```
 Expected: rates prints probe A/B rates, seed_changes/s, guest presents, viewer fps, gpud `display_process_ms`; the checker prints `PASS` (exit 0) or `PENDING` with reasons (exit 2).
 
-- [ ] **Step 4: Write the attribution record**
+- [x] **Step 4: Write the attribution record** — `30af103`
 
 `docs/research/2026-12-06-p1-gpu-attribution.md` must contain one table with: run id, commit, host load1, probe A/B attempt counts, probe rate, seed_changes/s, guest presents, viewer fps, gpud display_process ms, checker verdict. Then one paragraph: if PENDING, which rate is the lowest and what it rules in/out (capture vs guest present vs viewer vs host); if PASS, the acceptance row changes.
 
-- [ ] **Step 5: Update the acceptance row only on PASS**
+- [x] **Step 5: Update the acceptance row only on PASS** — `30af103`
 
 If the checker exits 0: change the P1 row in `docs/research/2026-12-05-route-c-v1-acceptance.md` to `PASS` with the run id and commit, and add the retry note to the P1 procedure. If exit 2: leave PENDING; the attribution doc records the reasons. Either way update `docs/development/testing.md` with the two commands and run the docs checker.
 
-- [ ] **Step 6: Run the full local checks and commit**
+- [x] **Step 6: Run the full local checks and commit** — `30af103`
 
 ```bash
 python3 -I tests/tools/test_rates.py && python3 -I tests/tools/test_p1_check.py && \
