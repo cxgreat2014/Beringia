@@ -459,10 +459,10 @@ int ldr_boot_build(const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	/*
-	 * SIP off while bringing up; x86 XNU honours csrActiveConfig only with kBootArgsFlagCSRActiveConfig set (XNU's
-	 * bsd/kern/kern_csr.c:296-297). 0x6f is what `csrutil disable` sets (CSR_DISABLE_FLAGS, bsd/sys/csr.h:74)
-	 * without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the system behave as an Apple-internal build
-	 * (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...).
+	 * SIP off while bringing up; x86 XNU honours csrActiveConfig only with kBootArgsFlagCSRActiveConfig set
+	 * (bsd/kern/kern_csr.c:296-297; the XNU file:line here are xnu-12377.1.9's). 0x6f is what `csrutil disable`
+	 * sets (CSR_DISABLE_FLAGS, bsd/sys/csr.h:74) without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the
+	 * system behave as an Apple-internal build (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...).
 	 * CSR_ALLOW_UNRESTRICTED_FS (0x2) stays while the system image has no SIP flags: without it the shared region
 	 * maps a dyld shared cache file only if it has SF_RESTRICTED (bsd/vm/vm_unix.c:1436-1469), and
 	 * tools/disk/build-container.sh sets that flag on five firmlinked directories and nothing else. With 0x6d (run

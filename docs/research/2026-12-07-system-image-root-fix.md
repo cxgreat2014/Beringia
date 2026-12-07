@@ -1102,7 +1102,7 @@ dmesg：`linux-log-clean` PASS。
 
 ## 7. Task 6：`CSR_ALLOW_UNRESTRICTED_FS` 能不能去掉
 
-问题：loader 设 `csrActiveConfig = 0x6f`（`loader/boot.c:462-469`），其中的 `CSR_ALLOW_UNRESTRICTED_FS`（0x2）是不是容器镜像上也必需。按计划先读源码、写下预测，再查镜像上的标志，最后用 0x6d 跑一次 e2e，按判读表下结论。
+问题：loader 设 `csrActiveConfig = 0x6f`（`loader/boot.c:475`；本任务之前在 `:469`），其中的 `CSR_ALLOW_UNRESTRICTED_FS`（0x2）是不是容器镜像上也必需。按计划先读源码、写下预测，再查镜像上的标志，最后用 0x6d 跑一次 e2e，按判读表下结论。
 
 ### 7.1 源码：SIP 在哪里要求 `SF_RESTRICTED`
 
@@ -1117,11 +1117,11 @@ XNU 源码均指 `/home/solar/w/xnu-recover`（分支 beringia-hosted，提交 6
 
 **shared region 映射 dyld shared cache 时的检查**（`bsd/vm/vm_unix.c:1152` `shared_region_map_and_slide_setup`，对每个 cache 文件依次做）：
 
-1. 属主必须是 uid 0（`:1403-1427`）。之前那段 trust cache 的捷径只在 `__arm64__` 上编译，x86 没有。
+1. 属主必须是 uid 0（`:1403-1429`）。之前那段 trust cache 的捷径只在 `__arm64__` 上编译，x86 没有。
 2. `:1436-1469`：`csr_check(CSR_ALLOW_UNRESTRICTED_FS) != 0`，也就是 SIP 的文件系统保护开着时，取文件的 `va_flags`；`:1453` 不含 `SF_RESTRICTED`（0x00080000，`bsd/sys/stat.h:502`）就返回 `EPERM`，并打印 `shared_region: … map(…:'<文件名>'), vnode is not SIP-protected.`（`:1461`）。
-3. `:1504-1540`：文件必须在 `scdir_path` 列出的目录里。x86_64 上 `scdir_enforce = 1`（`:518-519`），目录是 `/System/Library/dyld/`、`/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`、`/System/Cryptexes/OS/System/Library/dyld`（`:524-529`）。这一项与 SIP 无关。
+3. `:1504-1542`：文件必须在 `scdir_path` 列出的目录里。x86_64 上 `scdir_enforce = 1`（`:518-519`），目录是 `/System/Library/dyld/`、`/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`、`/System/Cryptexes/OS/System/Library/dyld`（`:524-529`）。这一项与 SIP 无关。
 
-这些拒绝经 `SHARED_REGION_TRACE_ERROR` 走 `printf`（`osfmk/vm/vm_shared_region.h:67-77`）。默认级别就是 ERROR（`osfmk/vm/vm_shared_region.c:177`），所以拒绝会出现在 run 的 `console.log` 里。
+这些拒绝经 `SHARED_REGION_TRACE_ERROR` 走 `printf`（`osfmk/vm/vm_shared_region.h:67-78`）。默认级别就是 ERROR（`osfmk/vm/vm_shared_region.c:177`），所以拒绝会出现在 run 的 `console.log` 里。
 
 **XNU 里其他看这一位的地方**（0x6d 时也一起变）：
 
@@ -1185,7 +1185,11 @@ XNU 源码均指 `/home/solar/w/xnu-recover`（分支 beringia-hosted，提交 6
 
 ### 7.4 Step 2：实验
 
-**做法。** 两次 run 只差 loader 里的这一个常数：
+**做法。** 在 pid 1 第一次映射 shared cache 之前能起作用的条件，两次 run 都相同：golden、KC 的字节、host 模块、SSH key 和共享；loader 只差一条指令（见下面的核对）。不同的有两处，都只可能在那之后起作用：
+
+- macOS 侧的工具（cgprobe、beringia-chand 等）来自两个构建根，没有逐字节比对；
+- `meta.txt` 的 `xnu_src` 与 `xnu_rev`：基线是 `/home/solar/w/xnu-recover`、`xnu-12377.1.9-71-g6785437`；实验的 local.env 把 XNU 源码目录指到本树构建根旁一个不存在的目录（防止误跑 prepare.sh），所以记为 `unknown`。KC 的字节相同。
+
 
 | | 基线 | 实验 |
 |---|---|---|
@@ -1246,7 +1250,7 @@ FAIL xnu-running                state halted
 PASS vmbus-off-hosted-cpus      moved: none recorded
 FAIL macos-dhcp-lease           no lease given during this run in /run/beringia/dnsmasq.leases
 FAIL ssh-into-macos             no address for macOS
-FAIL beringia-exec              uname rc 255 (beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait SECS waits longer)); stdin rc 255 'beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait
+FAIL beringia-exec              uname rc 255 (beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait SECS waits longer)); stdin rc 255 'beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait SECS waits longer)'; 'exit 3' gave 255
 SKIP ssh-password-refused       needs BERINGIA_SSH_KEY and an address
 SKIP windows-share              needs BERINGIA_SSH_KEY and an address
 FAIL desktop-drawn              6 colours
@@ -1267,8 +1271,6 @@ FAIL chrome-requested-url       no request for www.baidu.com in Chrome's log (/m
 PASS no-crash-loops             no process with 3 or more crash reports
 passed 5, failed 11 (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/result.txt)
 ```
-
-（`beringia-exec` 一行在 result.txt 里就是这样截断的。）
 
 **原因在 `console.log` 里**（run `20261207-124923`，第 4247-4261 行，节选）：
 
