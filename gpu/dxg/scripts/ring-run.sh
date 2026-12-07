@@ -62,7 +62,7 @@ cp "$tmp/experiment.log" "$run_dir/ring/"
 log=$run_dir/files/var_tmp_org.beringia.metalring.log
 {
 	echo "run $run_id: gpuring ${expect:-(either answer)}"
-	# trace.txt is this run's host log (console.log holds every run since WSL started)
+	# trace.txt is this run's whole host log (console.log, the run's part of the VM console, stops at 64 MB)
 	grep -a -E 'Beringia loader, ABI|device events|device event [0-9]|shutdown requested|halt \(|BeringiaMetalAccelerator|AGXDeviceUserClient' \
 		"$run_dir/trace.txt" 2> /dev/null | sed 's/\r$//' | head -30 || true
 	grep -a -E '^metal-ring: .*(==|finished|BeringiaDeviceEvents)|^gpuring: |MTLCreateSystemDefaultDevice|metaltest: summary|libxnu_m2v|xm2v ring|^(real|user|sys) ' \
