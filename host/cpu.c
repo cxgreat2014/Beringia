@@ -60,14 +60,14 @@ static struct bh_cpu cpus[BH_MAX_CPUS];
  * The NMI enters the foreign kernel's NMI handler, whose hosted path forwards it like any other vector (a host call);
  * the module's handler claims it (bh_cpu_claim_recall_nmi) and ends the run on that CPU, which returns to Linux.
  *
- * Only such a CPU: an NMI that arrives during a world switch can kill the CPU or reset the VM (world_asm.S), and a CPU
- * that still makes host calls does not need one, because every host call after the stop ends its run. Its host-call
- * count (BHW_CALLS) is taken in the foreign world before any switch, so a count that has not moved for a whole second,
- * with the CPU in the foreign world, means it is not switching. A CPU stuck in Linux gets none either: there is
- * nothing for the NMI to do, and it could arrive just as the CPU switches back. 0: never send one, and wait for the
- * thread as long as it takes (as before). The run-time watch's diagnostic NMIs (wedge_nmis, below) are sent under the
- * same guard (bh_cpu_send_nmi), after the same test, except that the watch does not count as movement a host call
- * that only forwarded one of its own NMIs; and never to a CPU still on the host's boot IDT.
+ * Only such a CPU: one that still makes host calls does not need one, because every host call after the stop ends its
+ * run, and a CPU stuck in Linux has nothing for the NMI to do. Its host-call count (BHW_CALLS) is taken in the foreign
+ * world before any switch, so a count that has not moved for a whole second, with the CPU in the foreign world, means
+ * it makes none. (An NMI that lands in a host call anyway is held there and handed to Linux, world_asm.S, where
+ * bh_cpu_nmi claims it.) 0: never send one, and wait for the thread as long as it takes (as before). The run-time
+ * watch's diagnostic NMIs (wedge_nmis, below) are sent after the same test (bh_cpu_send_nmi), except that the watch
+ * does not count as movement a host call that only forwarded one of its own NMIs; and never to a CPU still on the
+ * host's boot IDT.
  */
 static unsigned int recall_secs = 5;
 module_param(recall_secs, uint, 0644);
@@ -437,21 +437,15 @@ static void bh_watch_block(bool block)
  * thread. Each counts as a diagnostic NMI, so the foreign kernel's module claims it and logs where the CPU was (the
  * loader's D line); the next one waits until it is claimed, and one unclaimed 2 ms on is given up.
  *
- * The recall's guard (bh_cpu_send_nmi) is not enough here: it trusts a host-call count that has not moved for seconds,
- * and the trampoline counts a call before it saves the foreign world's state (world_asm.S), so a busy CPU passes the
- * check in the middle of a call, and the NMI then nests a host call in the one being saved. So a CPU is sampled every
- * BH_EARLY_PERIOD_NS from Linux CPU 0 and sent one only after BH_EARLY_QUIET samples in a row in the foreign world with
- * the same count (1 ms, far longer than a trampoline pass), then under the guard. Still debug only: a vCPU the
- * hypervisor deschedules inside the trampoline for longer, or a host call that starts while the NMI is on its way,
- * can be hit. Writable while the run goes (it starts at the write, or at the next CPU start); once per start of a
- * CPU; never during a stop. To aim at a later stretch of one CPU's life: debug_early_nmis_cpu=N leaves the others alone,
- * and debug_early_nmis_from=C arms a CPU only once its host-call count has reached C (for XNU's CPU 0, whose early host
- * calls are console lines in a fixed order, a count is a place in its boot). A stretch with a host call every few
- * hundred microseconds has no 1 ms gap: debug_early_nmis_quiet=Q asks for Q samples instead of BH_EARLY_QUIET, at a
- * higher risk of the above. Write these before debug_early_nmis.
+ * A CPU is sampled every BH_EARLY_PERIOD_NS from Linux CPU 0 and sent one at a sample that finds it in the foreign
+ * world, then after the recall's test (bh_cpu_send_nmi). One that lands in a host call after all is held there and
+ * handed to Linux (world_asm.S), where bh_cpu_nmi claims it. Writable while the run goes (it starts at the write, or at
+ * the next CPU start); once per start of a CPU; never during a stop. To aim at a later stretch of one CPU's life:
+ * debug_early_nmis_cpu=N leaves the others alone, and debug_early_nmis_from=C arms a CPU only once its host-call count
+ * has reached C (for XNU's CPU 0, whose early host calls are console lines in a fixed order, a count is a place in its
+ * boot). Write these before debug_early_nmis.
  */
 #define BH_EARLY_PERIOD_NS	250000
-#define BH_EARLY_QUIET		4
 #define BH_EARLY_CLAIM		8	/* samples (2 ms) an NMI may stay unclaimed */
 static unsigned int debug_early_nmis;
 static bool early_ready;			/* both set up (bh_cpu_init): a write at insmod comes before */
@@ -459,8 +453,6 @@ static struct bh_early {
 	bool armed;			/* a host call off the boot IDT was seen */
 	unsigned int sent;		/* NMIs sent since the CPU's start */
 	unsigned int waiting;		/* samples the last one has been pending (0: none pending) */
-	unsigned int quiet;		/* samples in a row in the foreign world with the count below */
-	u64 calls;
 } early[BH_MAX_CPUS];
 
 /* From any CPU: start the sampling on Linux CPU 0 (bh_early_kick runs there and starts the pinned hrtimer). */
@@ -496,16 +488,13 @@ static const struct kernel_param_ops bh_early_ops = {
 	.get = param_get_uint,
 };
 module_param_cb(debug_early_nmis, &bh_early_ops, &debug_early_nmis, 0644);
-MODULE_PARM_DESC(debug_early_nmis, "debug: NMIs sent to each foreign CPU from its first host call off the host's boot IDT on, each after 1 ms without a host call (0: none)");
+MODULE_PARM_DESC(debug_early_nmis, "debug: NMIs sent to each foreign CPU from its first host call off the host's boot IDT on, each once the last is claimed (0: none)");
 static int debug_early_nmis_cpu = -1;
 module_param(debug_early_nmis_cpu, int, 0644);
 MODULE_PARM_DESC(debug_early_nmis_cpu, "debug: debug_early_nmis only for this foreign CPU (-1: every one)");
 static unsigned int debug_early_nmis_from;
 module_param(debug_early_nmis_from, uint, 0644);
 MODULE_PARM_DESC(debug_early_nmis_from, "debug: debug_early_nmis arms a CPU only once its host-call count has reached this (0: at its first host call off the host's boot IDT)");
-static unsigned int debug_early_nmis_quiet = BH_EARLY_QUIET;
-module_param(debug_early_nmis_quiet, uint, 0644);
-MODULE_PARM_DESC(debug_early_nmis_quiet, "debug: 250 us samples in a row without a host call before each early NMI (default 4: 1 ms; 0 counts as 1)");
 
 /* Hard interrupt context on Linux CPU 0: takes no lock (the watch's tick holds bh_watch_lock without disabling them). */
 static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
@@ -542,14 +531,8 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 			bh_logf("cpu %d: debug: early NMIs from host call %llu, the first seen off the host's boot IDT (debug_early_nmis)",
 				i, calls);
 		}
-		if (!READ_ONCE(w->in_foreign) || calls != e->calls) {
-			e->calls = calls;
-			e->quiet = 0;
+		if (!READ_ONCE(w->in_foreign) || !nmi_registered)
 			continue;
-		}
-		if (++e->quiet < max(READ_ONCE(debug_early_nmis_quiet), 1U) || !nmi_registered)
-			continue;
-		e->quiet = 0;
 		if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
 			e->sent++;
 			e->waiting = 1;
@@ -665,9 +648,8 @@ static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
 /*
  * Send an NMI (the recall's, or the watch's diagnostic one: pending is the count its claim takes), if the CPU is still
  * where the samples saw it: in the foreign world with the same host-call count. Checked again right before the NMI,
- * with nothing of this CPU's in between (interrupts off): logging or anything else in between can take long enough
- * for the CPU to start a host call, and an NMI that lands in its world switch can kill it (world_asm.S). Returns
- * whether it was sent.
+ * with nothing of this CPU's in between (interrupts off): a CPU that has made a host call since is no longer wedged,
+ * and one that is making one would only have the NMI held for Linux (world_asm.S). Returns whether it was sent.
  */
 static bool bh_cpu_send_nmi(int i, u64 calls, atomic_t *pending)
 {

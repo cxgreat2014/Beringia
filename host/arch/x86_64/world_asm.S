@@ -5,18 +5,32 @@
  * The Linux world and the foreign world each have their own CR3, GDT/TR, IDT, CS/SS and data selectors, FS/GS bases,
  * syscall MSRs, TSC_AUX, XCR0, CR0 and XSAVE state. Switching order is chosen so that at every instruction the stack
  * and the code in use are mapped in the active page tables (the per-CPU transition stack and this code live in module
- * memory, which both worlds map), and the IDT is a transition IDT (world.c) whose gates are valid in the active GDT,
- * except for one or two instructions around each descriptor-table load. An NMI is not safe anywhere in to_linux or
- * to_foreign, though: in those windows its gate's CS is not a 64-bit code segment of the loaded GDT (#GP, #DF, a triple
- * fault that resets the VM), and between the GDT load and the far return that reloads CS, bh_tidt_nmi's iretq reloads
- * the interrupted CS and SS from the other world's GDT (#GP, and the CPU is lost in bh_tidt_other). Linux's own NMIs
- * (a backtrace request) take that risk; the host's own NMIs (bh_cpu_stop_all's recall, the run-time watch's diagnostic
- * ones) are only sent to a CPU that is in the foreign world and whose host-call count (BHW_CALLS, counted before any
- * switch) has not moved for seconds, re-checked with interrupts off right before the NMI (cpu.c, bh_cpu_send_nmi); the
- * watch does not count as movement a host call that only forwarded one of its own diagnostic NMIs.
+ * memory, which both worlds map).
  *
- * r15 holds the struct bh_world pointer throughout. In the foreign world TSC_AUX = BHW_TSC_AUX_MAGIC | index, which
- * the host-call trampoline reads with rdpid to find its world without touching memory first.
+ * NMIs (docs/debugging.md, "NMIs in a host call"). A host call (bh_round_trip) has two commit points. Before the first,
+ * its lidt of a transition IDT, it has written nothing to its world but the call count and the IDT register, which any
+ * host call on this CPU stores with the same value; after the second, its lidt of the foreign IDT on the way back, it
+ * uses only its registers and the foreign stack. There an NMI may enter the foreign kernel's NMI handler and be
+ * forwarded by a host call of its own: a whole host call, nested in nothing of this one's. Between the two commit
+ * points every NMI goes through a transition IDT (world.c), whose handler (bh_tidt_nmi_in, _back) only counts it in the
+ * world (BHW_NMI_HELD) and returns. Once Linux's IDT is back the host call hands what it holds to Linux, a self-NMI each
+ * (bh_world_dispatch); what it holds after Linux's IDT is gone makes the trampoline go back to Linux for it right after
+ * the second commit point (BH_HC_NMI). So an NMI that lands anywhere in a host call, nested or not, is delayed by a few
+ * microseconds at most: Linux's own (a backtrace request, perf) reach Linux's handlers, the host's (the recall, the
+ * watch's, debug_hc_nmi's) its claim (cpu.c, bh_cpu_nmi), and the host call's state is never touched.
+ *
+ * For the handler to be entered and to return at every instruction in between, the gate's code segment and the
+ * interrupted CS and SS must be valid in the GDT that is loaded, and the IDT, the GDT, the handler and the stack must be
+ * mapped. So the switch goes through a transition GDT (bh_tgdt, module memory, mapped in both worlds) in which both
+ * kernel code selectors, the foreign 0x08 (BHW_F_CS) and Linux's 0x10 (BHW_L_KCS), are 64-bit code, with SS null: CR3
+ * changes only while it is loaded, CS is reloaded on it, and a world's own GDT is loaded only with that world's CS and
+ * with a transition IDT whose gates use that CS (bh_tidt_foreign_*: 0x08, bh_tidt_linux_*: 0x10). The transition IDTs
+ * come in pairs, one for each way (_in: towards Linux, _back: towards the foreign world), so the handler knows which
+ * way the host call was going.
+ *
+ * r15 holds the struct bh_world pointer from before the first commit point to after the second (bh_tidt_nmi_* use it).
+ * In the foreign world TSC_AUX = BHW_TSC_AUX_MAGIC | index, which the host-call trampoline reads with rdpid to find its
+ * world without touching memory first.
  *
  * Code that runs in the foreign world must not reach Linux's call-depth tracking or return thunks (they update
  * %gs-relative counters, and %gs is the foreign kernel's there): it uses SYM_CODE and plain ret, and this object is
@@ -40,6 +54,7 @@
 #define MSR_SE_ESP          0x175
 #define MSR_SE_EIP          0x176
 #define CR0_WP              (1 << 16)
+#define EFLAGS_FIXED        0x2         /* bit 1; IF, DF, AC (and TF, NT) clear */
 #define BH_HC_TRAP          0xfff0      /* host call made by the boot IDT: a1 = vector, a2 = rip */
 
 .macro RDMSR_TO msr, off
@@ -96,15 +111,18 @@
 	.text
 
 /*
- * Switch from the foreign world (state already saved) to the Linux world. In: r15 = world. Out: Linux's CR3,
- * descriptor tables, selectors, MSRs, XCR0, CR0; rsp on the transition stack.
+ * Switch from the foreign world (state already saved, the transition IDT bh_tidt_foreign_in loaded) to the Linux
+ * world. In: r15 = world. Out: Linux's CR3, descriptor tables, selectors, MSRs, XCR0, CR0 and IDT; rsp on the
+ * transition stack.
  */
 SYM_CODE_START_LOCAL(to_linux)
 	UNWIND_HINT_UNDEFINED
 	ANNOTATE_NOENDBR
 	popq	%r14				/* return address: the stack is about to change */
 	movq	BHW_TSTACK_TOP(%r15), %rsp
-	lidt	bh_tidt_foreign_desc(%rip)
+	xorl	%eax, %eax
+	movw	%ax, %ss			/* null: valid with every GDT below (BHW_X_SS keeps the foreign one) */
+	lgdt	bh_tgdt_desc(%rip)		/* CS and the gates' selector, 0x08, are 64-bit code there too */
 	/*
 	 * Linux's CR4 first, unconditionally: to_foreign cleared UMIP in it, and nothing in Linux may run without it.
 	 * Still on the foreign CR3, whose PCID field is 0 (XNU runs without PCIDs), so this write is valid even if the
@@ -116,6 +134,9 @@ SYM_CODE_START_LOCAL(to_linux)
 	movq	%rax, %cr4
 	movq	BHW_L_CR3(%r15), %rax
 	movq	%rax, %cr3
+	DEBUG_NMI 4
+	LOAD_CS	BHW_L_KCS			/* 0x10: 64-bit code in the transition GDT and in Linux's */
+	lidt	bh_tidt_linux_in_desc(%rip)	/* gates with 0x10, before Linux's GDT, where 0x08 is 32-bit code */
 	/* GDT and TR: through Linux's writable GDT alias (the loaded one is a read-only fixmap) */
 	subq	$16, %rsp
 	movw	BHW_L_GDTR(%r15), %ax
@@ -123,7 +144,6 @@ SYM_CODE_START_LOCAL(to_linux)
 	movq	BHW_L_GDT_RW(%r15), %rax
 	movq	%rax, 2(%rsp)
 	lgdt	(%rsp)
-	lidt	bh_tidt_linux_desc(%rip)
 	addq	$16, %rsp
 	movq	BHW_L_GDT_RW(%r15), %rsi
 	movq	BHW_L_TR(%r15), %rdi
@@ -131,7 +151,6 @@ SYM_CODE_START_LOCAL(to_linux)
 	movq	BHW_L_TR(%r15), %rax
 	ltr	%ax
 	lgdt	BHW_L_GDTR(%r15)
-	LOAD_CS	BHW_L_KCS
 	movq	BHW_L_SS(%r15), %rax
 	movw	%ax, %ss
 	movq	BHW_L_SEL(%r15), %rax
@@ -160,133 +179,22 @@ SYM_CODE_START_LOCAL(to_linux)
 	xsetbv
 	movq	BHW_L_CR0(%r15), %rax
 	movq	%rax, %cr0
-	lidt	BHW_L_IDTR(%r15)
+	lidt	BHW_L_IDTR(%r15)		/* Linux's own: its NMI handler from here */
 	movq	$0, BHW_IN_FOREIGN(%r15)
 	ANNOTATE_RETPOLINE_SAFE
 	jmp	*%r14
 SYM_CODE_END(to_linux)
 
 /*
- * Switch from the Linux world to the foreign world. In: r15 = world, with the x_* fields to load. Out: the foreign
- * world's state loaded (FPU included); rsp on the transition stack.
+ * One host call, from the foreign world and back: rdi = nr, rsi = a1, rdx = a2, r15 = world, on the foreign stack.
+ * Returns the handler's result in rax, the foreign IDT loaded again, or leaves the foreign world for good (.Labort).
+ * Changes rax, rcx, rdx, rsi, rdi, r8-r11, r14, rbp and the flags.
  */
-SYM_CODE_START_LOCAL(to_foreign)
+SYM_CODE_START_LOCAL(bh_round_trip)
 	UNWIND_HINT_UNDEFINED
 	ANNOTATE_NOENDBR
-	popq	%r14
-	movq	BHW_TSTACK_TOP(%r15), %rsp
-	lidt	bh_tidt_linux_desc(%rip)
-	/*
-	 * CR4.UMIP must be clear in the foreign world on every entry: macOS reads the IDT in user mode
-	 * (libsystem's __os_cpu_number, via sidt/sgdt), which #GPs when Linux left UMIP set. Linux's CR4 is
-	 * saved here and to_linux puts it back on every exit, independent of the state safety net.
-	 */
-	movq	%cr4, %rax
-	movq	%rax, BHW_L_CR4(%r15)
-	andq	$~0x800, %rax
-	movq	%rax, %cr4
-	movq	BHW_X_CR3(%r15), %rax
-	movq	%rax, %cr3
-	lgdt	BHW_X_GDTR(%r15)
-	lidt	bh_tidt_foreign_desc(%rip)
-	movq	BHW_X_GDTR+2(%r15), %rsi
-	movq	BHW_X_TR(%r15), %rdi
-	TSS_AVAILABLE %rsi, %rdi
-	movq	BHW_X_TR(%r15), %rax
-	ltr	%ax
-	/* CS: the selector the foreign world ran with (0x08) */
-	pushq	BHW_X_CS(%r15)
-	leaq	1f(%rip), %rax
-	pushq	%rax
-	lretq
-1:	movq	BHW_X_SS(%r15), %rax
-	movw	%ax, %ss
-	movq	BHW_X_SEL(%r15), %rax
-	movw	%ax, %ds
-	shrq	$16, %rax
-	movw	%ax, %es
-	shrq	$16, %rax
-	movw	%ax, %fs
-	shrq	$16, %rax
-	movw	%ax, %gs
-	WRMSR_FROM MSR_FS_BASE, BHW_X_FS
-	WRMSR_FROM MSR_GS_BASE, BHW_X_GS
-	WRMSR_FROM MSR_KGS_BASE, BHW_X_KGS
-	WRMSR_FROM MSR_LSTAR, BHW_X_LSTAR
-	WRMSR_FROM MSR_STAR, BHW_X_STAR
-	WRMSR_FROM MSR_CSTAR, BHW_X_CSTAR
-	WRMSR_FROM MSR_SFMASK, BHW_X_SFMASK
-	WRMSR_FROM MSR_SE_CS, BHW_X_SE_CS
-	WRMSR_FROM MSR_SE_ESP, BHW_X_SE_ESP
-	WRMSR_FROM MSR_SE_EIP, BHW_X_SE_EIP
-	WRMSR_FROM MSR_TSC_AUX, BHW_X_TSC_AUX
-	movq	BHW_X_XCR0(%r15), %rax
-	movq	%rax, %rdx
-	shrq	$32, %rdx
-	xorl	%ecx, %ecx
-	xsetbv
-	clts					/* xrstor must not fault on TS; CR0 is set right after */
-	movl	$-1, %eax
-	movl	$-1, %edx
-	xrstor64 BHW_XSAVE(%r15)
-	movq	BHW_X_CR0(%r15), %rax
-	movq	%rax, %cr0
-	lidt	BHW_X_IDTR(%r15)
-	movq	$1, BHW_IN_FOREIGN(%r15)
-	ANNOTATE_RETPOLINE_SAFE
-	jmp	*%r14
-SYM_CODE_END(to_foreign)
-
-/*
- * long bh_world_enter(struct bh_world *w): first entry into the foreign world, at w->start_rip with start_rsp, rdi,
- * rsi, interrupts off. Called with interrupts off, preemption off and the FPU claimed (kernel_fpu_begin). Returns the
- * handler's BH_ABORT result when the run on this CPU ends.
- */
-SYM_FUNC_START(bh_world_enter)
-	pushq	%rbp
-	movq	%rsp, %rbp
-	pushq	%rbx
-	pushq	%r12
-	pushq	%r13
-	pushq	%r14
-	pushq	%r15
-	movq	%rdi, %r15
-	movq	%rsp, BHW_ABORT_RSP(%r15)
-	movq	%rsp, BHW_L_RSP(%r15)
-	call	to_foreign
-	movq	BHW_START_RSP(%r15), %rsp
-	movq	BHW_START_RDI(%r15), %rdi
-	movq	BHW_START_RSI(%r15), %rsi
-	movq	BHW_START_RIP(%r15), %rax
-	xorl	%ebp, %ebp
-	pushq	$0				/* no return address: the entry point never returns */
-	cld
-	ANNOTATE_RETPOLINE_SAFE
-	jmp	*%rax
-SYM_FUNC_END(bh_world_enter)
-STACK_FRAME_NON_STANDARD bh_world_enter
-
-/*
- * The host-call entry, called from foreign code: rdi = nr, rsi = a1, rdx = a2; returns the handler's result in rax.
- * Preserves rbx, rbp, r12-r15 and the interrupt flag.
- */
-SYM_CODE_START(bh_hostcall_trampoline)
-	UNWIND_HINT_UNDEFINED
-	ENDBR
-	pushfq
-	cli
-	pushq	%rbp
-	pushq	%rbx
-	pushq	%r12
-	pushq	%r13
-	pushq	%r14
-	pushq	%r15
-	rdpid	%rax
-	andl	$0xffff, %eax
-	shlq	$14, %rax			/* sizeof(struct bh_world) == 16 KiB */
-	leaq	bh_worlds(%rip), %r15
-	addq	%rax, %r15
-	incq	BHW_CALLS(%r15)			/* before any switch: bh_cpu_stop_all's sign that this CPU is not wedged */
+	sidt	BHW_X_IDTR(%r15)
+	lidt	bh_tidt_foreign_in_desc(%rip)	/* the first commit point: NMIs are held from here */
 	movq	%rdi, BHW_NR(%r15)
 	movq	%rsi, BHW_A1(%r15)
 	movq	%rdx, BHW_A2(%r15)
@@ -296,7 +204,6 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	movq	%cr3, %rax
 	movq	%rax, BHW_X_CR3(%r15)
 	sgdt	BHW_X_GDTR(%r15)
-	sidt	BHW_X_IDTR(%r15)
 	xorl	%eax, %eax
 	str	%ax
 	movq	%rax, BHW_X_TR(%r15)
@@ -351,6 +258,162 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	DEBUG_NMI 2
 	movq	BHW_X_RSP(%r15), %rsp
 	movq	BHW_RESULT(%r15), %rax
+	lidt	BHW_X_IDTR(%r15)		/* the second commit point: NMIs go to the foreign kernel from here */
+	ANNOTATE_UNRET_SAFE
+	ret
+.Labort:
+	/* leave the foreign world for good: return from bh_world_enter with the abort result (Linux's IDT is loaded) */
+	movq	BHW_ABORT_RSP(%r15), %rsp
+	popq	%r15
+	popq	%r14
+	popq	%r13
+	popq	%r12
+	popq	%rbx
+	popq	%rbp
+	ANNOTATE_UNRET_SAFE
+	ret
+SYM_CODE_END(bh_round_trip)
+
+/*
+ * Switch from the Linux world to the foreign world. In: r15 = world, with the x_* fields to load. Out: the foreign
+ * world's state loaded (FPU included) but its IDT, which the caller loads (the second commit point); until then the
+ * transition IDT bh_tidt_foreign_back holds NMIs. rsp on the transition stack.
+ */
+SYM_CODE_START_LOCAL(to_foreign)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	popq	%r14
+	movq	BHW_TSTACK_TOP(%r15), %rsp
+	lidt	bh_tidt_linux_back_desc(%rip)	/* NMIs are held from here */
+	xorl	%eax, %eax
+	movw	%ax, %ss			/* null: valid with every GDT below */
+	lgdt	bh_tgdt_desc(%rip)		/* CS and the gates' selector, 0x10, are 64-bit code there too */
+	/*
+	 * CR4.UMIP must be clear in the foreign world on every entry: macOS reads the IDT in user mode
+	 * (libsystem's __os_cpu_number, via sidt/sgdt), which #GPs when Linux left UMIP set. Linux's CR4 is
+	 * saved here and to_linux puts it back on every exit, independent of the state safety net.
+	 */
+	movq	%cr4, %rax
+	movq	%rax, BHW_L_CR4(%r15)
+	andq	$~0x800, %rax
+	movq	%rax, %cr4
+	movq	BHW_X_CR3(%r15), %rax
+	movq	%rax, %cr3
+	DEBUG_NMI 8
+	/* CS: the selector the foreign world ran with (BHW_F_CS, 0x08), still on the transition GDT */
+	pushq	BHW_X_CS(%r15)
+	leaq	1f(%rip), %rax
+	pushq	%rax
+	lretq
+1:	lidt	bh_tidt_foreign_back_desc(%rip)	/* gates with 0x08, before the foreign GDT, where 0x10 is data */
+	lgdt	BHW_X_GDTR(%r15)
+	movq	BHW_X_GDTR+2(%r15), %rsi
+	movq	BHW_X_TR(%r15), %rdi
+	TSS_AVAILABLE %rsi, %rdi
+	movq	BHW_X_TR(%r15), %rax
+	ltr	%ax
+	movq	BHW_X_SS(%r15), %rax
+	movw	%ax, %ss
+	movq	BHW_X_SEL(%r15), %rax
+	movw	%ax, %ds
+	shrq	$16, %rax
+	movw	%ax, %es
+	shrq	$16, %rax
+	movw	%ax, %fs
+	shrq	$16, %rax
+	movw	%ax, %gs
+	WRMSR_FROM MSR_FS_BASE, BHW_X_FS
+	WRMSR_FROM MSR_GS_BASE, BHW_X_GS
+	WRMSR_FROM MSR_KGS_BASE, BHW_X_KGS
+	WRMSR_FROM MSR_LSTAR, BHW_X_LSTAR
+	WRMSR_FROM MSR_STAR, BHW_X_STAR
+	WRMSR_FROM MSR_CSTAR, BHW_X_CSTAR
+	WRMSR_FROM MSR_SFMASK, BHW_X_SFMASK
+	WRMSR_FROM MSR_SE_CS, BHW_X_SE_CS
+	WRMSR_FROM MSR_SE_ESP, BHW_X_SE_ESP
+	WRMSR_FROM MSR_SE_EIP, BHW_X_SE_EIP
+	WRMSR_FROM MSR_TSC_AUX, BHW_X_TSC_AUX
+	movq	BHW_X_XCR0(%r15), %rax
+	movq	%rax, %rdx
+	shrq	$32, %rdx
+	xorl	%ecx, %ecx
+	xsetbv
+	clts					/* xrstor must not fault on TS; CR0 is set right after */
+	movl	$-1, %eax
+	movl	$-1, %edx
+	xrstor64 BHW_XSAVE(%r15)
+	movq	BHW_X_CR0(%r15), %rax
+	movq	%rax, %cr0
+	movq	$1, BHW_IN_FOREIGN(%r15)
+	ANNOTATE_RETPOLINE_SAFE
+	jmp	*%r14
+SYM_CODE_END(to_foreign)
+
+/*
+ * long bh_world_enter(struct bh_world *w): first entry into the foreign world, at w->start_rip with start_rsp, rdi,
+ * rsi, interrupts off. Called with interrupts off, preemption off and the FPU claimed (kernel_fpu_begin). Returns the
+ * handler's BH_ABORT result when the run on this CPU ends.
+ */
+SYM_FUNC_START(bh_world_enter)
+	pushq	%rbp
+	movq	%rsp, %rbp
+	pushq	%rbx
+	pushq	%r12
+	pushq	%r13
+	pushq	%r14
+	pushq	%r15
+	movq	%rdi, %r15
+	movq	%rsp, BHW_ABORT_RSP(%r15)
+	movq	%rsp, BHW_L_RSP(%r15)
+	call	to_foreign
+	movq	BHW_START_RSP(%r15), %rsp
+	lidt	BHW_X_IDTR(%r15)		/* the foreign kernel's first IDT: NMIs go to it from here */
+	/* NMIs held during the switch: back to Linux for them first, from the foreign kernel's first stack */
+1:	cmpq	$0, BHW_NMI_HELD(%r15)
+	je	2f
+	movl	$BH_HC_NMI, %edi
+	xorl	%esi, %esi
+	xorl	%edx, %edx
+	call	bh_round_trip
+	jmp	1b
+2:	movq	BHW_START_RDI(%r15), %rdi
+	movq	BHW_START_RSI(%r15), %rsi
+	movq	BHW_START_RIP(%r15), %rax
+	xorl	%ebp, %ebp
+	pushq	$0				/* no return address: the entry point never returns */
+	cld
+	ANNOTATE_RETPOLINE_SAFE
+	jmp	*%rax
+SYM_FUNC_END(bh_world_enter)
+STACK_FRAME_NON_STANDARD bh_world_enter
+
+/*
+ * The host-call entry, called from foreign code: rdi = nr, rsi = a1, rdx = a2; returns the handler's result in rax.
+ * Preserves rbx, rbp, r12-r15 and the flags. The call runs with interrupts off and DF and AC clear, whatever the
+ * caller had (a foreign NMI handler may come from code with AC set): Linux's code must not run with them.
+ */
+SYM_CODE_START(bh_hostcall_trampoline)
+	UNWIND_HINT_UNDEFINED
+	ENDBR
+	pushfq
+	pushq	$EFLAGS_FIXED
+	popfq
+	pushq	%rbp
+	pushq	%rbx
+	pushq	%r12
+	pushq	%r13
+	pushq	%r14
+	pushq	%r15
+	rdpid	%rax
+	andl	$0xffff, %eax
+	shlq	$14, %rax			/* sizeof(struct bh_world) == 16 KiB */
+	leaq	bh_worlds(%rip), %r15
+	addq	%rax, %r15
+	incq	BHW_CALLS(%r15)			/* before any switch: bh_cpu_stop_all's sign that this CPU is not wedged */
+	call	bh_round_trip
+.Lreturn:
+	cmpq	$0, BHW_NMI_HELD(%r15)
+	jne	.Lheld
 	cmpq	$BH_SPIN_VALUE, %rax
 	je	.Lspin
 	cmpq	$BH_SPIN_IRQ_VALUE, %rax
@@ -366,24 +429,24 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	popfq
 	ANNOTATE_UNRET_SAFE
 	ret
-.Labort:
-	/* leave the foreign world for good: return from bh_world_enter with the abort result */
-	movq	BHW_ABORT_RSP(%r15), %rsp
-	popq	%r15
-	popq	%r14
-	popq	%r13
-	popq	%r12
-	popq	%rbx
-	popq	%rbp
-	ANNOTATE_UNRET_SAFE
-	ret
+.Lheld:
+	/* NMIs held on the way back: to Linux once more for them, in a host call of the host's own (BH_HC_NMI) */
+	pushq	%rax				/* the call's result; twice, so that the stack stays 16-byte aligned */
+	pushq	%rax
+	movl	$BH_HC_NMI, %edi
+	xorl	%esi, %esi
+	xorl	%edx, %edx
+	call	bh_round_trip
+	popq	%rax
+	popq	%rax
+	jmp	.Lreturn
 	/*
 	 * Debug (BH_DEBUG_SPIN, _IRQ, _CALLS): stay in the foreign world, on the caller's stack and with all of its state,
 	 * but never return to it. With interrupts off this is a CPU wedged in the foreign kernel: only an NMI gets in,
 	 * through the foreign kernel's NMI handler, whose host call is how bh_cpu_stop_all recalls it. With interrupts on,
 	 * the next interrupt enters the foreign kernel's handler. _CALLS keeps calling the host (BH_SPIN_CALL_NR) with
-	 * interrupts off, as a foreign kernel spinning on console output would: such a CPU must never be sent an NMI, which
-	 * would most likely arrive in the middle of a world switch. Each way the CPU leaves through .Labort of a host call.
+	 * interrupts off, as a foreign kernel spinning on console output would: such a CPU is never recalled with an NMI
+	 * (it leaves at its first host call after the stop). Each way the CPU leaves through .Labort of a host call.
 	 */
 .Lspin_irq:
 	sti
@@ -448,7 +511,7 @@ SYM_CODE_START(bh_int_table)
 	vec = 0
 	.rept	256
 	.byte	0xf3, 0x0f, 0x1e, 0xfa		/* endbr64 */
-	.byte	0xcd, vec			/* int $vec */
+	.byte	0xcd, vec			/* int $vector */
 	ANNOTATE_UNRET_SAFE
 	.byte	0xc3, 0x90			/* ret; nop */
 	vec = vec + 1
@@ -456,13 +519,33 @@ SYM_CODE_START(bh_int_table)
 SYM_CODE_END(bh_int_table)
 
 /*
- * Transition IDT handlers: an NMI during a switch returns at once (iretq), which is only safe where the interrupted CS
- * and SS are valid in the loaded GDT (see the top of this file); anything else is a bug and spins with interrupts off
- * (the soft-lockup detector reports it).
+ * Transition IDT handlers (see the top of this file). An NMI is held: counted in the world, by the way the host call
+ * was going, with where it landed, for bh_world_dispatch to hand to Linux. No register but the flags is used across
+ * the iretq, which restores them. Anything else is a bug and spins with interrupts off (the soft-lockup detector
+ * reports it).
  */
-SYM_CODE_START(bh_tidt_nmi)
+SYM_CODE_START(bh_tidt_nmi_in)
 	UNWIND_HINT_UNDEFINED
 	ANNOTATE_NOENDBR
+	incq	BHW_NMI_IN(%r15)
+	jmp	bh_tidt_nmi
+SYM_CODE_END(bh_tidt_nmi_in)
+
+SYM_CODE_START(bh_tidt_nmi_back)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	incq	BHW_NMI_BACK(%r15)
+	jmp	bh_tidt_nmi
+SYM_CODE_END(bh_tidt_nmi_back)
+
+SYM_CODE_START_LOCAL(bh_tidt_nmi)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	pushq	%rax
+	movq	8(%rsp), %rax			/* the rip it interrupted */
+	movq	%rax, BHW_NMI_RIP(%r15)
+	popq	%rax
+	incq	BHW_NMI_HELD(%r15)
 	iretq
 SYM_CODE_END(bh_tidt_nmi)
 
