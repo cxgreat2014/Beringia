@@ -59,7 +59,9 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
 
 - Runs stay on `/mnt/c/Users/solar/xnu-work/runs/<id>/` (`local.env:31` `BERINGIA_RUNS_DIR`). Moving them to ext4 is
   a separate item.
-- Runs that a document cites go on a **protection list**; the others move to `D:\beringia-archive\runs\`.
+- Runs that a document cites go on a **protection list**; the others move to `E:\beringia-archive\runs\`
+  (`/mnt/e/beringia-archive/runs/`; the archive was `D:\beringia-archive\` until 2026-12-07, when it moved to E:
+  with the rest of the old data on D:, `docs/research/2026-12-07-cleanup-record.md` §6).
 - The new baseline run exists (`docs/baseline.md`), so the retention rule is **the newest 10 runs plus the
   protection list plus the baseline**. Runs are moved, not deleted, by `tools/docs/archive_runs.py`: it computes
   the protection list from the docs itself, refuses to move a protected run, and lists each moved id in
