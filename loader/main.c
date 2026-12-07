@@ -358,6 +358,7 @@ static void __exit ldr_exit(void)
 	bh_fs_hangup();         /* the same for beringia-fsd on /dev/beringia-fs */
 	bh_device_events_detach();      /* nothing may write into XNU's memory once its CPUs are gone */
 	bh_cpu_stop_all();
+	ldr_nmi_flush();		/* the last of the NMI lines not printed, with their count */
 	bh_gpu_reset();		/* the rings' pages are XNU's: the daemon lets go of them, and no more device events */
 	bh_fb_unpublish();
 	close_disk();

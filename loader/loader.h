@@ -42,6 +42,8 @@ int ldr_macho_load(const u8 *f, u64 n);
 int ldr_boot_build(const char *cmdline);
 /* hostcalls.c */
 long ldr_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2);
+/* at the stop: the NMI lines still counted (ldr_nmi_line), and a fresh count for the next run */
+void ldr_nmi_flush(void);
 /* cpustats.c: host calls by kind and idle time per hosted CPU, logged every stats_secs seconds */
 void ldr_stats_call(int cpu, unsigned long nr, unsigned long a1);
 void ldr_stats_idle(int cpu, u64 tsc_cycles);
