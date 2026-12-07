@@ -3,19 +3,37 @@
 # Save the hosted XNU's framebuffer (/dev/beringia-fb, beringia_xnu.ko fb=WxH) as a PNG. Standard library only.
 #
 #   sudo tools/debug/fbshot.py [OUT.png]          default: fb-YYYYmmdd-HHMMSS.png in the current directory
-#   sudo tools/debug/fbshot.py --every 5 DIR      one screenshot every 5 seconds into DIR, until interrupted
+#   sudo tools/debug/fbshot.py --every 5 [DIR]    a series in DIR (default .): a screenshot every 5 seconds, until
+#                                                 interrupted (fb-YYYYmmdd-HHMMSS.png; scripts/run/boot-visual.sh's fb/)
+#   sudo tools/debug/fbshot.py --series DIR NAME  one screenshot added to DIR's series as NAME
+#                                                 (scripts/run/experiment.sh's fb-<T>s.png)
 #   --instance N                                 instance N's framebuffer (/dev/beringia-fbN; docs/adr/0009-two-instances.md)
 #                                                default $BERINGIA_INSTANCE, else instance 0's /dev/beringia-fb
 #
-# The device is root-only (it shows whatever macOS displays). Pixels are XRGB8888 (bytes B, G, R, X).
+# The device is root-only (it shows whatever macOS displays). Pixels are XRGB8888 (bytes B, G, R, X). The PNG is
+# lossless (tools/debug/shots.py): 8-bit RGBA, the X byte kept as alpha, no row padding. A series also keeps
+# DIR/frames.tsv (clock epoch_ms): a screenshot with the pixels and size of the series' last line is that line alone,
+# "=prev", and no file, also when each screenshot is its own process. A name that exists is not written over: that
+# screenshot is not recorded (an error).
 import argparse
+import importlib.util
 import os
-import struct
+import signal
 import sys
 import time
-import zlib
 
 DEV = GEOMETRY = None
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                     name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+shots = _load("shots")
 
 
 def use_instance(n=None):
@@ -52,54 +70,71 @@ def grab():
     return w, h, stride, raw
 
 
-def png(w, h, stride, raw):
-    rows = bytearray()
-    for y in range(h):
-        line = raw[y * stride:y * stride + w * 4]
-        rgb = bytearray(w * 3)
-        rgb[0::3] = line[2::4]
-        rgb[1::3] = line[1::4]
-        rgb[2::3] = line[0::4]
-        rows += b"\0" + rgb
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
-
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
-
-
-def save(path):
+def picture():
+    """(width, height, rgba) of the framebuffer now."""
     w, h, stride, raw = grab()
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(png(w, h, stride, raw))
-    os.replace(tmp, path)
-    return w, h
+    return w, h, shots.rgba_from_bgra(raw, w, h, stride)
+
+
+def stamp(t):
+    return time.strftime("fb-%Y%m%d-%H%M%S.png", time.localtime(t))
+
+
+def add(series, name, t):
+    """One screenshot into the series at Unix time t; prints and returns the file column (name or =prev).
+    FileExistsError when name exists."""
+    w, h, rgba = picture()
+    column = series.add(round(t * 1000), name, w, h, rgba)
+    print(os.path.join(series.dir, name) if column == name else "%s %s" % (name, column), "%dx%d" % (w, h),
+          flush=True)
+    return column
+
+
+def exists(e):
+    return "%s exists: not written over (an earlier screenshot's file)" % e.filename
 
 
 def main():
     p = argparse.ArgumentParser(description="Save the hosted XNU framebuffer as PNG")
-    p.add_argument("out", nargs="?", help="PNG file, or a directory with --every")
-    p.add_argument("--every", type=float, metavar="SECONDS", help="keep taking screenshots at this interval")
+    p.add_argument("out", nargs="*", help="PNG file; DIR with --every; DIR NAME with --series")
+    p.add_argument("--every", type=float, metavar="SECONDS", help="keep adding screenshots to the series in DIR")
+    p.add_argument("--series", action="store_true", help="add one screenshot to the series in DIR as NAME")
     p.add_argument("--instance", metavar="N", help="instance N's framebuffer (default $BERINGIA_INSTANCE, else 0)")
     a = p.parse_args()
     if a.instance is not None:
         use_instance(a.instance)
-    stamp = lambda: time.strftime("fb-%Y%m%d-%H%M%S.png")
-    if a.every:
-        d = a.out or "."
+    if a.series or a.every:
+        if (a.series and a.every) or (len(a.out) != 2 if a.series else len(a.out) > 1):
+            p.error("--series DIR NAME, or --every SECONDS [DIR]")
+        d = a.out[0] if a.out else "."
         os.makedirs(d, exist_ok=True)
         try:
+            series = shots.Frames(d, "epoch_ms", resume=True)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        if a.series:
+            try:
+                add(series, a.out[1], time.time())
+            except FileExistsError as e:
+                raise SystemExit(exists(e))
+            return
+        # timeout(1) ends the series with SIGTERM: as an interrupt, so a screenshot cut short leaves nothing behind
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
             while True:
-                path = os.path.join(d, stamp())
-                w, h = save(path)
-                print(path, "%dx%d" % (w, h), flush=True)
+                t = time.time()
+                try:
+                    add(series, stamp(t), t)
+                except FileExistsError as e:
+                    print(exists(e) + "; skipped", file=sys.stderr, flush=True)
                 time.sleep(a.every)
         except KeyboardInterrupt:
             return
-    path = a.out or stamp()
-    w, h = save(path)
+    if len(a.out) > 1:
+        p.error("one PNG file")
+    path = a.out[0] if a.out else stamp(time.time())
+    w, h, rgba = picture()
+    shots.png_write(path, w, h, rgba)
     print(path, "%dx%d" % (w, h))
 
 

@@ -470,11 +470,13 @@ sudo scripts/run/experiment.sh --note "what this run tests" --shots 60,120,180 \
 sudo scripts/run/experiment.sh --image-patch ./my-change.sh ...   # runs "./my-change.sh MOUNTPOINT" on the copy
 ```
 
-Everything lands in the run directory: `fb-<T>s.png`, `dump-<P>.txt` (and `dump-<P>-sym.txt`, named from the dyld
-shared cache), `macos-logs/`, and `summary.txt` / `summary.json` from `tools/debug/run-summary.py`: the share of lit
-pixels and the colour count of each screenshot, kernel panics and Linux warnings, watchdog incidents, crash reports by
-process, launchd's exits by service, the unified log's top writers and the messages matching `--grep`. A panic ends
-the screenshot loop early. `--keep-running` leaves XNU up for interactive work.
+Everything lands in the run directory: the screenshots, `fb-<T>s.png` and a `frames.tsv` line each (a shot with the
+pixels of the one before is its line alone, `=prev`: [tools/debug/shots.py](../tools/debug/shots.py)), `dump-<P>.txt`
+(and `dump-<P>-sym.txt`, named from the dyld shared cache), `macos-logs/`, and `summary.txt` / `summary.json` from
+`tools/debug/run-summary.py`: the share of lit pixels and the colour count of each screenshot, kernel panics and Linux
+warnings, watchdog incidents, crash reports by process, launchd's exits by service, the unified log's top writers and
+the messages matching `--grep`. A panic ends the screenshot loop early. `--keep-running` leaves XNU up for interactive
+work.
 
 ## The end-to-end test
 
@@ -628,8 +630,13 @@ display offline). Linux reads the same memory through `/dev/beringia-fb` (root o
 
 ```sh
 sudo tools/debug/fbshot.py shot.png                   # one PNG
-sudo tools/debug/fbshot.py --every 5 shots/           # one every 5 s until interrupted
+sudo tools/debug/fbshot.py --every 5 shots/           # a series: one every 5 s until interrupted
+sudo tools/debug/fbshot.py --series shots/ NAME.png   # one more in a series
 ```
+
+The PNGs are lossless (8-bit RGBA, the framebuffer's X byte kept as alpha). A series keeps `frames.tsv`, a line per
+screenshot, and a screenshot with the pixels of the series' last one is its line alone (`=prev`), not a file; a name
+that exists is not written over ([tools/debug/shots.py](../tools/debug/shots.py) has the format and reads it).
 
 Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0061, maps it write-back too
 wherever a mapping asks for the default or copy-back cache mode; its write-combining and uncached mappings are UC-

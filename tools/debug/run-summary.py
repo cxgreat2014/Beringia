@@ -4,7 +4,8 @@
 #
 #   tools/debug/run-summary.py RUN_DIR [--grep REGEX ...]
 #
-# Collects: the run's meta.txt; each screenshot (fb-*.png from tools/debug/fbshot.py) with the share of pixels that are
+# Collects: the run's meta.txt; each screenshot (fb-<T>s.png and frames.tsv from tools/debug/fbshot.py --series, a
+# repeated shot a "=prev" line; an older run's fb-*.png alone) with the share of pixels that are
 # not near-black and the number of distinct colours (so "did anything appear on screen" needs no eyes); kernel panics
 # and Linux warnings in the saved dmesg files and watchdog incidents; macOS crash reports; launchd's exits by service;
 # the unified log's size, top writers and the messages matching --grep. Standard library only; run it with python3 -I.
@@ -12,46 +13,63 @@ import argparse
 import collections
 import glob
 import gzip
+import importlib.util
 import json
 import os
 import re
-import struct
-import zlib
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                     name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+shots = _load("shots")
 
 
 def png_stats(path):
-    """(non-black share, distinct colours) of an 8-bit RGB PNG with filter 0 rows (what fbshot.py writes)."""
-    data = open(path, "rb").read()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
+    """(non-black share, distinct colours) of a screenshot (tools/debug/shots.py's PNG, or an older run's RGB PNG); its
+    alpha, the framebuffer's X byte, does not count. None when it cannot be read."""
+    try:
+        w, h, rgba = shots.png_read(path)
+    except (OSError, ValueError):
         return None
-    pos, idat = 8, b""
-    w = h = 0
-    while pos < len(data):
-        ln, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + ln]
-        if kind == b"IHDR":
-            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
-            if depth != 8 or ctype != 2:
-                return None
-        elif kind == b"IDAT":
-            idat += body
-        pos += 12 + ln
-    raw = zlib.decompress(idat)
-    stride = 1 + 3 * w
     lit = total = 0
     colours = set()
     for y in range(0, h, 4):                    # every 4th row and column is plenty for a summary
-        row = raw[y * stride:(y + 1) * stride]
-        if not row or row[0] != 0:
-            return None
         for x in range(0, w, 4):
-            r, g, b = row[1 + 3 * x:4 + 3 * x]
+            o = (y * w + x) * 4
+            r, g, b = rgba[o:o + 3]
             total += 1
             if r + g + b > 48:
                 lit += 1
             if len(colours) < 5000:
                 colours.add((r, g, b))
     return {"lit": round(lit / total, 4) if total else 0, "colours": len(colours)}
+
+
+def screenshots(d):
+    """[{file, lit, colours}] for the run's screenshots in time order: frames.tsv's lines (a =prev line's picture
+    named), or an older run's fb-*.png by the number in their names."""
+    out, stats = [], {}
+    if os.path.exists(os.path.join(d, shots.TSV)):
+        try:
+            rows = shots.read_frames(d)[1]
+        except (OSError, ValueError) as e:
+            return [{"file": shots.TSV, "unreadable": str(e)}]
+        for r in rows:
+            if r.file not in stats:
+                stats[r.file] = png_stats(os.path.join(d, r.file))
+            name = dict(file=shots.PREV, picture=r.file) if r.repeat else dict(file=r.file)
+            out.append(dict(name, **(stats[r.file] or {"unreadable": True})))
+        return out
+    for f in sorted(glob.glob(os.path.join(d, "fb-*.png")), key=lambda f: int(re.sub(r"\D", "", os.path.basename(f)) or 0)):
+        st = png_stats(f)
+        out.append(dict({"file": os.path.basename(f)}, **(st or {"unreadable": True})))
+    return out
 
 
 def main():
@@ -70,11 +88,8 @@ def main():
     s["meta"] = {k: meta[k] for k in ("run_id", "instance", "date", "boot_args", "disk", "golden", "fb", "note", "image_patch")
                  if k in meta}
 
-    shots = []
-    for f in sorted(glob.glob(os.path.join(d, "fb-*.png")), key=lambda f: int(re.sub(r"\D", "", os.path.basename(f)) or 0)):
-        st = png_stats(f)
-        shots.append(dict({"file": os.path.basename(f)}, **(st or {"unreadable": True})))
-    s["screenshots"] = shots
+    screens = screenshots(d)
+    s["screenshots"] = screens
 
     kern = collections.Counter()
     panic_lines = []
@@ -137,8 +152,8 @@ def main():
     with open(os.path.join(d, "summary.json"), "w") as f:
         json.dump(s, f, indent=1)
     out = ["run %s  %s" % (s["meta"].get("run_id", "?"), s["meta"].get("note", ""))]
-    out.append("screenshots: " + ", ".join("%s lit=%s colours=%s" % (x["file"], x.get("lit"), x.get("colours"))
-                                           for x in shots))
+    out.append("screenshots: " + ", ".join("%s%s lit=%s colours=%s" % (
+        x["file"], " (%s)" % x["picture"] if "picture" in x else "", x.get("lit"), x.get("colours")) for x in screens))
     out.append("kernel: %s%s" % (dict(kern) or "clean", "; PANIC" if panic_lines else ""))
     out += ["  " + l for l in panic_lines]
     if s["watchdog_incidents"]:

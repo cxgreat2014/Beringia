@@ -3,10 +3,11 @@
 # One boot's viewer capture: once a second, the live viewer window's client area (tools/debug/boot-visual.ps1,
 # via Windows PowerShell) and /dev/beringia-fb (tools/debug/fbshot.py, every second), while a run script
 # boots the guest. Output: $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window),
-# viewer/cap-*.png and viewer/frames.tsv (the viewer's own dump, BERINGIA_VIEWER_DUMP), captures.log, fb/, run.log,
-# and boot-visual.ps1 and shots.cs as executed. The PNGs are lossless; a frame with the pixels of the one before is
-# only its frames.tsv line, "=prev" (tools/debug/shots.py has the format). The boot UI continuity oracle reads the
-# frames: tests/gpu/boot_ui_check.py DIR.
+# viewer/cap-*.png and viewer/frames.tsv (the viewer's own dump, BERINGIA_VIEWER_DUMP), captures.log,
+# fb/fb-*.png and fb/frames.tsv (the framebuffer), run.log, and boot-visual.ps1 and shots.cs as executed. The PNGs
+# are lossless; a frame with the pixels of the one before is only its frames.tsv line, "=prev"
+# (tools/debug/shots.py has the format). The boot UI continuity oracle reads the frames:
+# tests/gpu/boot_ui_check.py DIR (or DIR/viewer).
 #
 #   scripts/run/boot-visual.sh RUNNER [SECONDS]     e.g. ... scripts/run/p1/run-p1.sh 330
 #
@@ -49,7 +50,7 @@ echo "run rc=$rc; out=$out"
 frames() {	# frames DIR: frames.tsv's lines less the header, and the PNGs
 	local n=0
 	[ -f "$1/frames.tsv" ] && n=$(($(wc -l < "$1/frames.tsv") - 1))
-	echo "$n ($(ls "$1"/cap-*.png 2>/dev/null | wc -l) files)"
+	echo "$n ($(ls "$1"/*.png 2>/dev/null | wc -l) files)"
 }
-echo "frames: window $(frames "$out"), viewer dump $(frames "$out/viewer"), $(ls "$out/fb"/*.png 2>/dev/null | wc -l) fb"
+echo "frames: window $(frames "$out"), viewer dump $(frames "$out/viewer"), fb $(frames "$out/fb")"
 exit "$rc"

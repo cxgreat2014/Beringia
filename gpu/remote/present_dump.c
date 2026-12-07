@@ -176,7 +176,9 @@ int present_dump_maybe(struct present_dump *d, uint64_t guest_ns, uint32_t sid, 
 	r = shots_frame(d->shots, g, name, pixels, width, height, bytes_per_row);
 	if (r < 0) {
 		if (d->errors++ < LOG_ERRORS)
-			fprintf(stderr, "present-dump: %s/%s: %s\n", d->dir, name, strerror(-r));
+			fprintf(stderr, "present-dump: %s/%s: %s\n", d->dir, name,
+				r == -EEXIST ? "exists, not written over (DIR holds an earlier boot's dump: give each boot "
+					       "its own)" : strerror(-r));
 		return -1;
 	}
 	if (r == SHOTS_REPEAT) {

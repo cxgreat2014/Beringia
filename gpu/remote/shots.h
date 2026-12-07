@@ -38,7 +38,8 @@ void shots_close(struct shots *s);
 /*
  * The frame at time (the clock's ms): when its size and pixels are the last frame's that s recorded, a "=prev" line
  * alone (SHOTS_REPEAT); otherwise DIR/name written as a PNG (whole, through name.tmp and a rename), then its line
- * (SHOTS_FILE). name is a bare file name. A negative errno when the frame could not be recorded: no line, no file.
+ * (SHOTS_FILE). name is a bare file name. A negative errno when the frame could not be recorded: no line, no file;
+ * -EEXIST when DIR/name exists, which is never written over (an earlier line may name it).
  */
 enum { SHOTS_FILE = 1, SHOTS_REPEAT = 2 };
 int shots_frame(struct shots *s, unsigned long long time, const char *name, const void *bgra, uint32_t width,

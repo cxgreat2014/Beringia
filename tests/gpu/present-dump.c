@@ -11,7 +11,8 @@
  * a PNG. The PNG is decoded here (zlib's inflate and the five PNG filters, nothing of shots.c) and must give back the
  * source's pixels: rows top-down, B, G, R, A reordered to R, G, B, A with the fourth byte unchanged (0 included), and
  * nothing of a row's padding. The SHA-256 is checked on the standard's vectors, then frames.tsv's column against it
- * over the decoded bytes. The code under test is gpu/remote/present_dump.c and shots.c unchanged, the daemon's files.
+ * over the decoded bytes. A DIR dumped into again (the next boot) keeps every file an earlier line names. The code under
+ * test is gpu/remote/present_dump.c and shots.c unchanged, the daemon's files.
  */
 #include <dirent.h>
 #include <stdint.h>
@@ -508,6 +509,60 @@ static int repeated_frame_is_a_line(void)
 	return 0;
 }
 
+/*
+ * The next boot's daemon dumping into the same DIR starts g again, so its names can be the earlier boot's. A frame whose
+ * file exists is refused: the earlier PNG, which an earlier line names with its hash, stays as it was, and the refused
+ * frame leaves no line and no temporary file. Frames under new names are recorded after it.
+ */
+static int reused_dir_keeps_earlier_files(void)
+{
+	char dir[512], path[768], want[1024], got[1024], ha[65], hb[65];
+	uint32_t a[4 * 2], b[4 * 2], w, hh;
+	unsigned char *rgba;
+	uint8_t sha[32];
+	struct present_dump *d1, *d2;
+	const char *err;
+	int r;
+
+	env_clear();
+	env_dir("reused_dir_keeps_earlier_files", dir, sizeof(dir));
+	for (unsigned int i = 0; i < 8; i++) {
+		a[i] = 0xff000000u | i;
+		b[i] = 0xff000000u | (i + 50);
+	}
+	d1 = present_dump_from_env();
+	CHECK(d1, "no dump with BERINGIA_GPUD_PRESENT_DUMP set");
+	r = present_dump_maybe(d1, 20000 * MS, 3, 1, a, 4, 2, 16);
+	CHECK(r == 1, "the first boot's frame returned %d, want 1", r);
+	d2 = present_dump_from_env();				/* the next boot's daemon, the same DIR */
+	CHECK(d2, "no second dump into %s", dir);
+	r = present_dump_maybe(d2, 20000 * MS, 3, 1, b, 4, 2, 16);
+	CHECK(r == -1, "a frame under the first boot's file name returned %d, want -1 (refused)", r);
+	r = present_dump_maybe(d2, 20500 * MS, 3, 2, b, 4, 2, 16);
+	CHECK(r == 1, "the next frame, a new name, returned %d, want 1", r);
+	snprintf(path, sizeof(path), "%s/present-g00020000-sid3-seed00000001-4x2.png", dir);
+	err = png_read(path, &w, &hh, &rgba);
+	CHECK(!err, "%s: %s", path, err);
+	for (unsigned int i = 0; i < 8; i++)
+		CHECK(pixel_is(rgba + 4 * i, a[i]), "%s pixel %u is not the first boot's: written over", path, i);
+	shots_sha256(rgba, 32, sha);
+	free(rgba);
+	hex(sha, ha);
+	snprintf(path, sizeof(path), "%s/present-g00020500-sid3-seed00000002-4x2.png", dir);
+	err = png_read(path, &w, &hh, &rgba);
+	CHECK(!err, "%s: %s", path, err);
+	shots_sha256(rgba, 32, sha);
+	free(rgba);
+	hex(sha, hb);
+	snprintf(want, sizeof(want), HEADER
+		 "20000\tpresent-g00020000-sid3-seed00000001-4x2.png\t%s\t4\t2\n"
+		 "20500\tpresent-g00020500-sid3-seed00000002-4x2.png\t%s\t4\t2\n", ha, hb);
+	CHECK(tsv_is(dir, want, got, sizeof(got)), "frames.tsv is\n%s\nwant\n%s", got, want);
+	CHECK(files_in(dir, "") == 3, "%d files in %s, want 2 PNGs and frames.tsv (no temporary left behind)",
+	      files_in(dir, ""), dir);
+	return 0;
+}
+
 static int frames_tsv_unwritable_is_off(void)
 {
 	char dir[512], tsv[768];
@@ -534,6 +589,7 @@ int main(int argc, char **argv)
 		{ "cap_reached", cap_reached },
 		{ "padded_rows", padded_rows },
 		{ "repeated_frame_is_a_line", repeated_frame_is_a_line },
+		{ "reused_dir_keeps_earlier_files", reused_dir_keeps_earlier_files },
 		{ "frames_tsv_unwritable_is_off", frames_tsv_unwritable_is_off },
 	};
 	int passed = 0, failed = 0;
