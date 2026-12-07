@@ -28,7 +28,7 @@ CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令
 | M0 | Linux 上可复现地编译 XNU | ✅ 原版 tag + 构建补丁，编出 `kernel.development` |
 | M1 | 宿主基础：预留内存、完整世界切换、中断转发（不依赖 XNU 的自测） | ✅ 6 CPU × 30 s：1087 万次世界往返、2.4 万次中断转发，零内核告警 |
 | M2 | XNU 早期启动到 `kernel_bootstrap_thread`，控制台/panic 输出到宿主 | ✅ |
-| M3 | 时钟、idle、抢占让渡、多 CPU | ✅ 1、2、4 个宿主 CPU 均能启动到桌面，4 核时桌面出现快 2.7 倍；4 核 10 分钟压力运行无 RCU stall / soft lockup（run `20261130-101342`‡）。NMI 会转发：XNU 运行时到来的 NMI 按向量 2 交给 Linux 的处理程序，停机时宿主用来召回 CPU 的 NMI 除外（`loader/hostcalls.c:92-100`，交还在 `loader/hostcalls.c:119`；`0ee4198`）。未决（见 current-issues）：运行中卡死的 CPU（`2a84896` 起有 watch 报告，还没有诊断 NMI）；线程 dump 不支持多于一个 CPU |
+| M3 | 时钟、idle、抢占让渡、多 CPU | ✅ 1、2、4 个宿主 CPU 均能启动到桌面，4 核时桌面出现快 2.7 倍；4 核 10 分钟压力运行无 RCU stall / soft lockup（run `20261130-101342`‡）。NMI 会转发：XNU 运行时到来的 NMI 按向量 2 交给 Linux 的处理程序，停机时宿主用来召回 CPU 的 NMI 除外（`loader/hostcalls.c:92-100`，交还在 `loader/hostcalls.c:119`；`0ee4198`）。未决（见 current-issues）：运行中卡死的 CPU（`85a5d31` 起有 watch 报告，还没有诊断 NMI）；线程 dump 不支持多于一个 CPU |
 | M4 | 平台与内核集合（KC） | 🔨 platform expert 链接进内核，`scripts/kc/build-full.sh` 构建含 55 个 kext 的 legacy prelinked kernel；IOKit 远远越过 “waiting for root device”，一直到桌面；`BeringiaCPU` 对象也由内核里的 platform expert 创建。未完成：真正的 `MH_FILESET` 启动 KC，目前不需要 |
 | M5 | 第一个 macOS 26 用户态 | 🔨 完整系统（不是恢复 ramdisk）从 BeringiaDisk 启动，launchd（PID 1）运行约 200 个进程；shell 脚本能作为 launchd 任务运行，但没有交互式控制台 shell，推迟到 M6 |
 | M6 | 完整系统卷、多用户启动、网络、ssh | 🔨 网络已通（DHCP、DNS、HTTPS，run `20261129-185216`‡）；本地用户自动登录；系统镜像仍为手工制作、缺大部分 OS cryptex；能用密钥 ssh 进 macOS（run `20261201-103204`‡） |

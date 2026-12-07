@@ -33,7 +33,7 @@ From the run's `meta.txt`:
 run_id=20261207-012709
 date=2026-12-07T01:27:16+09:00
 host_kernel=6.18.58.1-microsoft-standard-WSL2
-beringia_rev=36fd347-dirty
+beringia_rev=1d39069-dirty
 xnu_src=/home/solar/w/xnu-recover
 xnu_rev=xnu-12377.1.9-69-g8f8a99e
 kernel_sha256=8b70fbc7652e8d508ad385817641653ef242bd8cb4116ddeb847b0ecaf8d566a
@@ -44,13 +44,13 @@ ncpus=4
 note=Chrome: https://www.baidu.com (...)
 ```
 
-- **The commit of the build** was `a6765f8` on `work-144hz`. The build script printed `date -Is` and
+- **The commit of the build** was `ac927e0` on `work-144hz`. The build script printed `date -Is` and
   `git rev-parse HEAD` as its first lines. From `/home/solar/beringia-work/logs/t6-baseline-build.log`:
-  `== start 2026-12-07T01:26:15+09:00` and `build_rev=a6765f895344fe2aaf6abbb6055a64d54f13c28e branch=work-144hz`.
+  `== start 2026-12-07T01:26:15+09:00` and `build_rev=ac927e09ced4634123928bd7efab2f33a1ca078e branch=work-144hz`.
 - **The commit of the run** differs, because other work landed on `work-144hz` while the job ran:
-  - The boot (`meta.txt`) recorded `beringia_rev=36fd347-dirty`.
-  - The e2e test, which started 8 minutes later, recorded `tree 8db6175`.
-  - `git diff --stat a6765f8 8db6175` touches only `tools/docs/check_evidence.py`, `tests/tools/test_check_evidence.py`,
+  - The boot (`meta.txt`) recorded `beringia_rev=1d39069-dirty`.
+  - The e2e test, which started 8 minutes later, recorded `tree 5c02e52`.
+  - `git diff --stat ac927e0 5c02e52` touches only `tools/docs/check_evidence.py`, `tests/tools/test_check_evidence.py`,
     `tools/debug/vail_probe.py`, `tools/debug/vail-probe.bt`, `tests/tools/test_vail_probe.py` and
     `docs/research/2026-12-06-branch-reconciliation.md`. None of them is built or booted.
   - `-dirty` comes from an uncommitted change to `tools/debug/boot-window-diag.sh`. That file is not built or booted
@@ -83,7 +83,7 @@ note=Chrome: https://www.baidu.com (...)
 `<run>/e2e/result.txt`, exactly as written:
 
 ```
-e2e run 20261207-012709, https://www.baidu.com, 2026-12-07T01:35:17+09:00, tree 8db6175
+e2e run 20261207-012709, https://www.baidu.com, 2026-12-07T01:35:17+09:00, tree 5c02e52
 PASS xnu-running                state running
 PASS vmbus-off-hosted-cpus      moved: 18:1->0 19:2->5 20:3->6 21:4->7 10:2->8 11:3->9 12:4->10 9:1->11
 PASS macos-dhcp-lease           192.168.77.42
@@ -332,7 +332,7 @@ is 3 GiB, 0x100000000 is 4 GiB).
 
 ## How the baseline was built and run
 
-The build was done as `solar`, in `/home/solar/wt/gpu-main` (branch `work-144hz`, ADR 0012), at `a6765f8`. It follows
+The build was done as `solar`, in `/home/solar/wt/gpu-main` (branch `work-144hz`, ADR 0012), at `ac927e0`. It follows
 the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" header of `scripts/run/chrome-demo.sh` name:
 
 ```sh

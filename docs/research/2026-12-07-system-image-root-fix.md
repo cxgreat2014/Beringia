@@ -125,7 +125,7 @@ T22 部分的去向：
 
 ### 1.2 wip 的块在 work-144hz 上能否直接应用
 
-方法：`git diff 4f3417f rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `b8d7442` 上执行。
+方法：`git diff 4f3417f rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `594d3f2` 上执行。
 
 | 文件 | 结果 |
 |---|---|
@@ -312,7 +312,7 @@ Task 2 应加一个清理 trap。
   - `gpu/dxg/scripts/ring-run.sh:45`、`:47`
   - `gpu/dxg/scripts/ws-metal-trial.sh:68`、`:97`
   - `tests/gpu/joint.sh:207`
-  - P1 入口 `scripts/run/p1/run-p1.sh:112-113`（work-144hz `3dbfc96` 起在 git 里；之前是 `/home/solar/beringia-work/p1/run-p1.sh:101-102`）
+  - P1 入口 `scripts/run/p1/run-p1.sh:112-113`（work-144hz `23bc757` 起在 git 里；之前是 `/home/solar/beringia-work/p1/run-p1.sh:101-102`）
 
 **考虑过的做法。**
 
@@ -434,17 +434,17 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 
 | 作业 | 运行（2026-12-07） | 树 | rc | 内容 |
 |---|---|---|---|---|
-| Step 1（不经队列） | 03:41:48 起 | `f8d29da` | 0 | 构建 apfsprogs，见 4.1 |
-| `rootfix-t3-test-641412` | 03:43:21–03:43:23 | `f8d29da` | 0 | Step 2，见 4.2 |
-| `rootfix-t3-refuse-643657` | 03:43:37–03:43:39 | `b8b8fdd` | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
+| Step 1（不经队列） | 03:41:48 起 | `998524d` | 0 | 构建 apfsprogs，见 4.1 |
+| `rootfix-t3-test-641412` | 03:43:21–03:43:23 | `998524d` | 0 | Step 2，见 4.2 |
+| `rootfix-t3-refuse-643657` | 03:43:37–03:43:39 | `16ecefb` | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
 | `rootfix-t3-rename-645950` | 03:44:04–03:44:06 | 不用树里的工具 | 0 | Step 4，见 4.3。只有 `chattr`、`mv` |
-| `rootfix-t3-build-648080` | 03:44:19–03:51:28 | `b8b8fdd` | 0 | Step 5 构建，`build-container.sh` 本身用时 428 s，见 4.4 |
-| `rootfix-t3-inspect-669613` | 03:51:40–03:52:10 | `b8b8fdd` | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
-| `rootfix-t3-rw-673222` | 03:52:23–03:54:47 | `b8b8fdd` | 0 | Step 6，见 4.5 |
+| `rootfix-t3-build-648080` | 03:44:19–03:51:28 | `16ecefb` | 0 | Step 5 构建，`build-container.sh` 本身用时 428 s，见 4.4 |
+| `rootfix-t3-inspect-669613` | 03:51:40–03:52:10 | `16ecefb` | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
+| `rootfix-t3-rw-673222` | 03:52:23–03:54:47 | `16ecefb` | 0 | Step 6，见 4.5 |
 
 - **时间。** 作业的起止取自 runq 作业文件里的 `started=` 和 `ended=`。Step 1 的时间取自它日志的第一行。第一版这一栏写的是提交时间，也就是作业号里的时间，修复第 1 轮已改正。
 - **树。** 各作业运行的树，是日志第二行记下的 gpu-main HEAD；Step 1 的记在它日志的第一行。
-  - 期间 work-144hz 由别的 agent 前进了两个提交：`e9ed74a`、`b8b8fdd`。
+  - 期间 work-144hz 由别的 agent 前进了两个提交：`6851ccb`、`16ecefb`。
   - 这两个提交只改了 host/、loader/、docs/debugging.md、tests/host/。
   - 所以 `tools/disk/` 和 `scripts/lib/` 在这两棵树上相同。
 

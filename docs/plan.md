@@ -76,7 +76,7 @@ evidence is in [current-issues.md](current-issues.md).
    `20261206-145440` and the fail-fast reset the VM with no record of where it stood),
    [the boot black screen](superpowers/plans/2026-12-06-boot-black-screen.md) (guest about 16-50 s, run
    `20261206-144859`) and [the VAIL re-check](superpowers/plans/2026-12-06-vail-recheck.md) (the probe is in the tree
-   since `8db6175`; no capture yet).
+   since `5c02e52`; no capture yet).
 2. The per-frame readback cost: [the 144 Hz readback and zero-copy plan](superpowers/plans/2026-12-06-144hz-readback-zerocopy.md)
    and [its cost runs](superpowers/plans/2026-12-06-readback-cost-runs.md). One synchronous readback in the guest
    already takes longer than a 144 Hz frame (11.75 ms against 6.944 ms in run `20261206-025613`'s `xcm-perf.log`).
