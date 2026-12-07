@@ -11,9 +11,9 @@
 # The evidence goes to $BERINGIA_WORK/p1/evidence-<time>/ (docs/development/testing.md).
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
-# beringia_present=2, with the XnuCpuMetal bundle, the CoreDisplay prefs, the framework links and
-# WindowServer's JIT sandbox exception in the per-run image, and beringia-gpud serving the display
-# ring to the live viewer.
+# beringia_present=2, with the XnuCpuMetal bundle, the CoreDisplay prefs and WindowServer's JIT
+# sandbox exception in the per-run image, and beringia-gpud serving the display ring to the live
+# viewer.
 #
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
@@ -58,7 +58,7 @@ boot_seconds=${P1_BOOT_SECONDS:-0}
 coredisplay=${P1_COREDISPLAY:-default}
 bundle_dir=${P1_BUNDLE_DIR:-$perf_rc}
 export BERINGIA_GATE=${P1_GATE-p1-gpu}
-export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
+export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
 say "golden: $BERINGIA_GOLDEN"
 say "boot args: $BERINGIA_BOOT_ARGS"
 for f in "$gpud" "$dzn/dzn_icd.json" "$bundle_dir/XnuCpuMetal.bundle"; do
@@ -105,7 +105,6 @@ python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-w
 { [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
 python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0) && \
 python3 -I tools/disk/display-stable.py \"\$m\" $display && \
-python3 -I tools/disk/framework-links.py \"\$m\" && \
 python3 -I tools/disk/sandbox-allow-jit.py com.apple.WindowServer \"\$m\" && \
 python3 -I tools/disk/windowserver-env.py XNU_CPU_METAL_PERF=1 \"\$m\" && \
 python3 -I tools/disk/hosted-settings.py \"\$m\" && \

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""One golden image: scripts/lib/env.sh defines BERINGIA_GOLDEN, and no entry point chooses its own.
+"""One golden image: scripts/lib/env.sh defines BERINGIA_GOLDEN, no entry point chooses its own, and none repairs the
+operating system on its run's copy (the image carries what macOS needs).
 
     python3 tests/tools/test_one_golden.py -v
 """
@@ -24,6 +25,11 @@ OWN_GOLDEN = (r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]
 # single-volume one (its input, named in usage text and comments), which is not choosing a golden.
 SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]
 DEFINED_IN = "scripts/lib/env.sh"
+# A run that repairs the operating system: XNU's Preboot hide (the boot argument of the removed hosted patch 0039) or
+# a per-run step that makes the framework links or copies Safari's App cryptex in. tools/disk/build-container.sh puts
+# all of it into the image (its framework-links.py call is a build step, outside SCOPE). Comments count: they would
+# describe a repair that no longer happens.
+OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari-app[.]sh"
 # This file: its patterns would match themselves.
 THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
 
@@ -83,6 +89,15 @@ class OneGoldenTest(unittest.TestCase):
         if r.stdout:
             self.fail(f"these lines choose a golden image of their own; read BERINGIA_GOLDEN ({DEFINED_IN}) "
                       f"instead:\n{r.stdout}")
+
+    def test_no_entry_repairs_the_os(self):
+        r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(REPO), "grep", "-n", "-I", "-E", OS_REPAIR,
+                            "--", *SCOPE, f":(exclude){THIS}"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
+        if r.stdout:
+            self.fail("these lines repair the operating system on a run's copy (or say so); the image carries it "
+                      f"(tools/disk/build-container.sh):\n{r.stdout}")
 
 
 if __name__ == "__main__":

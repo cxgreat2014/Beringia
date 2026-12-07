@@ -57,7 +57,7 @@ done
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
 log "golden: $BERINGIA_GOLDEN"
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
-desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
+desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
 flags="--user-data-dir=/tmp/beringia-chrome --no-first-run --no-default-browser-check --use-mock-keychain --disable-gpu --disable-gpu-compositing --disable-updater-scheduler --disable-component-update --disable-background-networking --disable-features=MachPortRendezvousValidatePeerRequirements --enable-logging=stderr --v=1"
 proxy=${BERINGIA_TRIAL_PROXY:-}
 # Chrome resolves and connects through SOCKS5. This is a per-run guest setting, not a Windows proxy/firewall change.
@@ -71,14 +71,10 @@ patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 patch+=" && python3 -I tools/disk/core-display-prefs.py \"\$MNT\" ${BERINGIA_TRIAL_GPUWRANGLER:-1} ${BERINGIA_TRIAL_IOPRESENTMENT:-0}"
 # T13 diagnostic (image copy only): force CGX's online byte in CoreDisplay; see the tool's header.
 patch+=" && python3 -I tools/disk/core-display-online-patch.py \"\$MNT\" ${BERINGIA_COREDISPLAY_ONLINE_PATCH:-0}"
-patch+=" && python3 -I tools/disk/framework-links.py \"\$MNT\""
 # WindowServer's sandbox denies dynamic code generation, so llvmpipe cannot JIT and the Metal plugin fails its device
 # open with OutOfMemory(Host); CoreDisplay needs that device to create a display with a pipe. Test images only.
 patch+=" && python3 -I tools/disk/sandbox-allow-jit.py com.apple.WindowServer \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
-# Safari is not on the system volume (macOS 13+): it ships in the App cryptex and the Dock's default tile points into
-# it, so without this step the tile is a question mark and Safari cannot start. chrome-demo.sh does the same step.
-[ -z "${BERINGIA_APP_CRYPTEX:-}" ] || patch+=" && bash tools/disk/safari-app.sh \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
@@ -324,16 +320,6 @@ for v in "$@"; do
 			echo "present-path: $ppath"
 		fi
 		tail -2 "$run_dir/trial/gpu-stats.txt" 2> /dev/null || true
-		# The Dock's Safari tile points into the App cryptex; without the image step it is a question mark. A run
-		# that has BERINGIA_APP_CRYPTEX must show the step's line in the image patch output.
-		if [ -n "${BERINGIA_APP_CRYPTEX:-}" ]; then
-			if grep -q "safari-app: Safari installed" "$run_dir/trial/experiment.log" 2> /dev/null; then
-				echo "safari: installed from the App cryptex"
-			else
-				echo "FAILLINE: safari: the App cryptex step did not install Safari"
-				failed=1
-			fi
-		fi
 		grep -E '^(kernel|screenshots|crash reports)' "$run_dir/summary.txt" 2> /dev/null || true
 		ls "$run_dir/perf" 2> /dev/null | head -30 || true
 	} > "$run_dir/trial/summary.txt"

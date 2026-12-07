@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Give versioned frameworks that lost their symlinks the links a framework has (a mounted system image, as root).
+"""Give versioned frameworks that lost their symlinks the links a framework has (a build step of the system image).
 
     framework-links.py [--dry-run] MOUNTPOINT
 
@@ -17,8 +17,10 @@ these frameworks (Safari was not tried without the links).
 For every framework in /System/Library/Frameworks and PrivateFrameworks (and nested in their Versions/A/Frameworks)
 that has Versions/A but no Versions/Current, this adds Versions/Current -> A and, for each entry of Versions/A except
 _CodeSignature, a top-level NAME -> Versions/Current/NAME where nothing of that name exists. The framework's binary is
-in the dyld shared cache, not in Versions/A, so it gets no link. Existing entries are never changed. Meant for
-experiment.sh --image-patch.
+in the dyld shared cache, not in Versions/A, so it gets no link. Existing entries are never changed.
+
+tools/disk/build-container.sh runs it once, as root, on the new System volume, so every golden image has the links; no
+run repairs its copy. --dry-run lists what it would make, e.g. on a read-only mount of an image.
 """
 import os
 import sys

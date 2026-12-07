@@ -23,8 +23,8 @@ sudo tests/e2e/chrome-desktop.sh --attach --keep-running   # only the checks tha
 sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/chrome-desktop.sh   # with the ssh check
 ```
 
-It writes `<run dir>/e2e/result.txt`, one `PASS`, `FAIL`, `SKIP` or `KNOWN` (a known problem, counted on its own) line per check, and keeps the frames it
-compared. The exit status is 0 only if no check failed. It takes about ten minutes with the boot.
+It writes `<run dir>/e2e/result.txt`, one `PASS`, `FAIL` or `SKIP` line per check, and keeps the frames it compared.
+The exit status is 0 only if no check failed. It takes about ten minutes with the boot.
 
 | Check | What passes |
 |---|---|
@@ -39,14 +39,14 @@ compared. The exit status is 0 only if no check failed. It takes about ten minut
 | `chrome-takes-typing` | after URL is loaded again, text typed into the address bar opens its suggestions |
 | `chrome-file-menu`, `chrome-share-submenu` | Chrome's File menu and its Share submenu open; the submenu needs iconservicesagent, whose crashes once hung Chrome |
 | `chrome-scrolls` | a long page (a `data:` URL typed into the address bar) moves under the pointer when the wheel turns 5 notches towards the user (more than 30% of the region changes), and is back at its top after 8 notches the other way (under 5% differs; more notches than went down, since the page cannot scroll above its top): the wheel works, in the classic direction |
-| `safari-loads-page` | Safari (the App cryptex) opens a page the test serves from Linux on `beringia0` (no internet needed): its script reports Safari's user agent back, and the middle of the screen turns to the page's colour (more than 50% of it changes). Needs ssh |
+| `safari-loads-page` | Safari, which the image carries (`tools/disk/build-container.sh`), opens a page the test serves from Linux on `beringia0` (no internet needed): its script reports Safari's user agent back, and the middle of the screen turns to the page's colour (more than 50% of it changes). An image without `/Applications/Safari.app` fails. Needs ssh |
 | `apps-open` | Notes, Calculator, TextEdit and System Settings, opened over ssh with `open -a`, each have a process and an on-screen window in WindowServer's list (`tools/macos/cgprobe` through `sudo`). Needs ssh |
 | `clean-halt`, `modules-unloaded`, `linux-log-clean` | `stop.sh` halted XNU (launchd's path or the kernel's); both modules unloaded (otherwise the rest is skipped); no BUG, Oops, WARNING or stall in Linux's log after the shutdown |
 | `desktop-services-stable` | iconservicesagent, WindowServer, the Dock and Finder neither crashed nor were throttled by launchd (unified log, through `tools/debug/harvest.sh` and `tests/e2e/logcheck.py`) |
 | `no-bluetooth-spin` | launchd logged fewer than 1000 failed lookups of `com.apple.server.bluetooth.general.xpc` in the whole run (`logcheck.py --lookups`); ContextStoreAgent and tipsd made about 1.3 million each before `hosted-settings.py` disabled them |
 | `chrome-requested-url` | Chrome's own log has a request for URL's host |
 | `crash-reports` | (information) the crash reports macOS wrote, by process |
-| `no-crash-loops` | no process wrote three or more crash reports (remotemanagementd wrote about 15 a run before `tools/disk/framework-links.py`). mds crash-loops whenever a volume is mounted after the boot, because the single-volume image has no Data volume (T22): with a Windows folder mounted in the run (share-mount.sh's log) that is its own line, `KNOWN mds-crash-loop`, neither a pass nor a failure; without one it fails |
+| `no-crash-loops` | no process wrote three or more crash reports, mds among them: on the single-volume image, which had no Data volume, mds crash-looped whenever a volume was mounted after the boot; the container image has the Data volume |
 
 The input checks assume the window `chrome-demo.sh` opens and Chrome's menu layout. Positions are pixels from the top
 left, where macOS puts its menu bar and the window at any screen size (1280x800 and 1920x1080 tested); the test turns

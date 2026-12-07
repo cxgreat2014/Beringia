@@ -28,12 +28,16 @@ itself mounted read-write with linux-apfs-rw.
 Decoding the IM4P needs an LZFSE decoder (Apple's open-source lzfse, BSD-3-Clause); extracting `mtree.txt` from the
 archive is a few lines over the AA01 format. Both belong in the image builder that is still to be written (P3).
 
-## launchd-disabled.py: bring-up changes to the image
+## launchd-disabled.py, framework-links.py: changes the image is built with
 
 The changes a machine without Bluetooth hardware needs (bluetoothd disabled, `BTAudioHALPlugin.driver` out of
 coreaudiod's HAL plug-ins) are build steps of `tools/disk/build-container.sh` (its `bringup_system` and
 `bringup_data` say what and why), so every golden image it builds carries them; nothing changes the golden image
-afterwards.
+afterwards. So is `framework-links.py [--dry-run] MNT`: `Versions/Current` and the top-level links (`Resources`,
+`XPCServices`, `Frameworks`, ...) for versioned frameworks that have none. The OS cryptex's 25 (WebKit,
+JavaScriptCore, Safari's) came into `system.cryptex.img` without symlinks, so CFBundle found none of their resources;
+remotemanagementd crashed on that about 15 times a run. The same build puts Safari in: the App cryptex
+(`BERINGIA_APP_CRYPTEX`) on the Preboot volume and `Safari.app` on the System volume.
 
 `tools/disk/launchd-disabled.py [--undo | --enable] [--user UID] LABEL... ROOT` disables launchd jobs through launchd's
 own override file (`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a mounted volume, without touching the
@@ -51,9 +55,9 @@ sudo scripts/run/experiment.sh --note "without Installer Progress" \
 
 These change a mounted image (as root) and all take the mount point last, so each fits `--image-patch`; chain several
 with `&&`, giving `"$MNT"` to all but the last (see [../../docs/usage.md](../../docs/usage.md#running-the-desktop)).
-They are meant for a run's copy, not for the golden image. Until the image builder exists (P3 in
-[../../docs/plan.md](../../docs/plan.md)), the desktop configuration applies the first three on every run, and
-`scripts/run/chrome-demo.sh` also `framework-links.py`, `app-cryptex.sh`, `windows-share.py` and `remote-login.py`.
+They are meant for a run's copy, not for the golden image, and add what a test or a tool needs: the operating system
+comes complete from `build-container.sh` (above). The desktop configuration applies the first three on every run, and
+`scripts/run/chrome-demo.sh` also `windows-share.py` and `remote-login.py`.
 
 | Tool | What |
 |---|---|
@@ -64,8 +68,6 @@ They are meant for a run's copy, not for the golden image. Until the image build
 | `fs-mount.py [--user NAME] PROGRAM DRIVE... MNT` | BeringiaFS's mount helper (`tools/fs/build.sh`'s `beringia-mount`) as the LaunchDaemon `org.beringia.fs`: each DRIVE at `/Volumes/DRIVE` for NAME (default `beringia`), unmounted at the shutdown; log `/var/tmp/org.beringia.fs.log` ([../fs/README.md](../fs/README.md)) |
 | `chan-daemon.py [--user NAME] PROGRAM MNT` | The console channel's daemon (`tools/beringia/build.sh`'s `beringia-chand`) as the LaunchDaemon `org.beringia.chand`, kept running by launchd; sessions that name no user run as NAME (default `beringia`); log `/var/tmp/org.beringia.chand.log` ([../beringia/README.md](../beringia/README.md)) |
 | `windows-share.py [--user NAME] CLIENT_CONF MNT` | The Windows folders `tools/net/beringia-share.sh` shares, mounted at boot at `/Volumes/SHARE` for NAME by the LaunchDaemon `org.beringia.windows-share` (`tools/net/share-mount.sh`), with this run's credentials root-only in the image (mds crash-loops while it is mounted, [../../docs/current-issues.md](../../docs/current-issues.md)). After `gui-user.py` ([../../docs/usage.md](../../docs/usage.md#windows-folders-in-macos)) |
-| `app-cryptex.sh CRYPTEX_IMAGE MNT` | Safari: the App cryptex's tree (for 25A353 `090-87766-656.dmg`, a raw APFS image) copied to `/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points and `cryptexd` would graft it ([../../docs/usage.md](../../docs/usage.md#safari-and-other-applications)) |
-| `framework-links.py [--dry-run] MNT` | `Versions/Current` and the top-level links (`Resources`, `XPCServices`, `Frameworks`, ...) for versioned frameworks that have none: the OS cryptex's 25 (WebKit, JavaScriptCore, Safari's) came into `system.cryptex.img` without symlinks, so CFBundle found none of their resources; remotemanagementd crashed on that about 15 times a run |
 | `copy-into.py SRC DEST MNT` | Copies a file or a tree into the image owned by root:wheel, e.g. the CPU Metal plugin to `/Library/GPUBundles/XnuCpuMetal.bundle` |
 | `probe-daemon.py [--agent \| --aqua] [--keepalive] LABEL PROGRAM [ARG...] MNT` | Installs a program (a `tools/macos/` probe) as a LaunchDaemon, or as a LaunchAgent in the login window's and the user's session (`--agent`) or the user's only (`--aqua`); `--keepalive` adds `KeepAlive`/`ThrottleInterval` for a long-running product agent; output in `/var/tmp/LABEL.log`, read after the run with `tools/debug/run-files.sh` |
 | `tcc-grant.py [--user] SERVICE CLIENT_PATH MNT` | Grants a TCC service (e.g. screen capture) to a probe by path in the system TCC database; `--user` writes the same row into the GUI user's database (created from the system one), where tccd reads an Aqua agent's user-context request. After `gui-user.py` |

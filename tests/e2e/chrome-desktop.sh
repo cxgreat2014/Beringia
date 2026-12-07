@@ -67,10 +67,10 @@ mkdir -p "$out"
 : > "$out/result.txt"
 rm -f "$out"/*.raw "$out"/*.geom "$out"/*.png	# frames of an earlier test of this run: never compare those
 started=$(date -d "$(sed -n 's/^date=//p' "$rd/meta.txt")" +%s 2>/dev/null || echo 0)
-fails=0 passes=0 known=0
-res() {	# res CHECK PASS|FAIL|SKIP|KNOWN DETAIL (KNOWN: a known problem, neither a pass nor a failure)
+fails=0 passes=0
+res() {	# res CHECK PASS|FAIL|SKIP DETAIL
 	printf '%-4s %-26s %s\n' "$2" "$1" "$3" | tee -a "$out/result.txt"
-	case $2 in FAIL) fails=$((fails + 1)) ;; PASS) passes=$((passes + 1)) ;; KNOWN) known=$((known + 1)) ;; esac
+	case $2 in FAIL) fails=$((fails + 1)) ;; PASS) passes=$((passes + 1)) ;; esac
 }
 echo "e2e run $run_id, $url, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null)" | tee -a "$out/result.txt"
 
@@ -252,14 +252,15 @@ b=$(fb changed "$out/scroll-top" "$out/scroll-back" $(box 40 200 900 400))
 if gt "$d" 0.3 && gt 0.05 "$b"; then res chrome-scrolls PASS "$d of the page changed scrolling down, $b differs back at the top"
 else res chrome-scrolls FAIL "$d of the page changed scrolling down, $b differs back at the top"; fi
 
-# Safari (the App cryptex, tools/disk/app-cryptex.sh, and the OS cryptex's frameworks with their links,
-# tools/disk/framework-links.py) loads a page served from Linux on the instance's link, so the host's internet path
-# does not matter: its script reports Safari's user agent back to the server (WebKit's networking and web content
-# processes work and run JavaScript), and the page's red fills the middle of the screen (Safari draws it).
+# Safari, which the image carries (tools/disk/build-container.sh: the App cryptex on the Preboot volume, Safari.app on
+# the System volume, the OS cryptex's frameworks with their links), loads a page served from Linux on the instance's
+# link, so the host's internet path does not matter: its script reports Safari's user agent back to the server
+# (WebKit's networking and web content processes work and run JavaScript), and the page's red fills the middle of the
+# screen (Safari draws it). An image without Safari fails.
 if ! can_ssh; then
 	res safari-loads-page SKIP "needs BERINGIA_SSH_KEY and an address"
 elif ! mac test -d /Applications/Safari.app/Contents; then
-	res safari-loads-page SKIP "no Safari in the image (BERINGIA_APP_CRYPTEX)"
+	res safari-loads-page FAIL "no /Applications/Safari.app in the image (tools/disk/build-container.sh puts it there)"
 else
 	web=$(mktemp -d)
 	lip=$(ip -4 -o addr show dev "$BERINGIA_NETDEV" | awk '{ split($4, a, "/"); print a[1]; exit }')
@@ -306,7 +307,7 @@ fi
 
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
-	echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
+	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
 	exit $((fails > 0))
 fi
 
@@ -318,7 +319,7 @@ else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
 if beringia_active; then
 	# XNU may still be writing its disk image, and a CPU left behind can make umount and network changes hang.
 	res modules-unloaded FAIL "$(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }')still loaded: the rest skipped"
-	echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
+	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
 	exit 1
 fi
 res modules-unloaded PASS "$BERINGIA_XNU_MOD and $BERINGIA_HOST_MOD"
@@ -379,31 +380,17 @@ else
 	res chrome-requested-url SKIP "no disk image recorded in meta.txt"
 fi
 
-# No crash loop: no process left three or more crash reports. remotemanagementd left about 15 a run (an abort on a nil
-# URL from SafariFoundation, whose links the OS cryptex merge lost) until tools/disk/framework-links.py. mds crashes
-# each time a volume is mounted after the boot and each time launchd restarts it, because the single-volume image has
-# no Data volume (docs/usage.md#windows-folders-in-macos; T22 in docs/plan.md): with a Windows folder mounted in this
-# run (share-mount.sh's log, copied out above) and its assertion in the unified log, that is reported on its own line as
-# KNOWN, neither a pass nor a failure; otherwise it fails like any other loop.
+# No crash loop: no process left three or more crash reports, mds among them (on the single-volume image, which had no
+# Data volume, it crash-looped whenever a volume was mounted after the boot; the container image has the Data volume).
 if [ -d "$rd/macos-logs/DiagnosticReports" ]; then
 	counts=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' |
 		sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '$1 >= 3 { print $2, $1 }')
-	mds=$(awk '$1 == "mds" { print $2 }' <<< "$counts")
-	# Known only as that failure: a Windows folder mounted and mds's assertion on the boot data disk in the unified log
-	# (the crash reports do not carry it); any other mds loop fails. zgrep -c, not -q: -q stops reading early, and
-	# where SIGPIPE is ignored (a systemd unit's default) gzip then fails with "Broken pipe" and the match is lost.
-	n608=0
-	[ -z "$mds" ] || n608=$(timeout 300 zgrep -c 'MDSDiskStorePolicy.m:608' "$rd/macos-logs/unifiedlog.jsonl.gz" 2>/dev/null)
-	if [ -n "$mds" ] && grep -q ' mounted //' "$out/org.beringia.windows-share.log" 2>/dev/null && [ "${n608:-0}" -gt 0 ]; then
-		res mds-crash-loop KNOWN "(no Data volume, T22): mds x$mds with a Windows folder mounted, its MDSDiskStorePolicy.m:608 assertion"
-		counts=$(awk '$1 != "mds"' <<< "$counts")
-	fi
 	loops=$(awk 'NF { printf "%s x%s, ", $1, $2 }' <<< "$counts")
-	if [ -z "$loops" ]; then res no-crash-loops PASS "no process with 3 or more crash reports${mds:+ but mds (above)}"
+	if [ -z "$loops" ]; then res no-crash-loops PASS "no process with 3 or more crash reports"
 	else res no-crash-loops FAIL "${loops%, }"; fi
 else
 	res no-crash-loops SKIP "no DiagnosticReports harvested (see e2e/harvest.txt)"
 fi
 
-echo "passed $passes, failed $fails, known $known ($out/result.txt)" | tee -a "$out/result.txt"
+echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
 exit $((fails > 0))

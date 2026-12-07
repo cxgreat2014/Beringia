@@ -37,8 +37,6 @@
 #                          input, network (192.168.77.0/24, 192.168.78.0/24), disk and share of the memory and CPUs
 # BERINGIA_SHARES          Windows folders for macOS (tools/net/beringia-share.sh; default the Windows Desktop, mounted
 #                          at /Volumes/Desktop; "none" for none). Needs smbd (docs/setup/wsl2.md).
-# BERINGIA_APP_CRYPTEX     the App cryptex image, for Safari (tools/disk/app-cryptex.sh; for 25A353 x86_64
-#                          090-87766-656.dmg); unset: no Safari. Usually set in local.env.
 #
 # experiment.sh reads local.env again: it must set BERINGIA_NCPUS and BERINGIA_BOOT_ARGS with
 # ": "${VAR:=...}"" (as the shipped example does), or its values replace the ones exported here.
@@ -65,7 +63,7 @@ fsmount=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}/beringia-mount
 [ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath -s "$BERINGIA_SSH_KEY")   # -s: the .pub sits next to the name given
 
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
-export BERINGIA_BOOT_ARGS=${BERINGIA_CHROME_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
+export BERINGIA_BOOT_ARGS=${BERINGIA_CHROME_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 # No first-run dialogs, no keychain, software rendering and compositing, no updater or background traffic, a
 # throwaway profile, and Chrome's own log on stderr (open-app.sh keeps it in /var/tmp). If helpers fail to start,
 # add --no-sandbox.
@@ -75,16 +73,6 @@ flags=${BERINGIA_CHROME_FLAGS:-"--user-data-dir=/tmp/beringia-chrome --no-first-
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
-# the OS cryptex's frameworks (WebKit, Safari's) came into the image without their symlinks: remotemanagementd's crash
-# loop and Safari need them
-patch+=" && python3 -I tools/disk/framework-links.py \"\$MNT\""
-if [ -z "${BERINGIA_APP_CRYPTEX:-}" ]; then
-	log "no BERINGIA_APP_CRYPTEX (the App cryptex image, docs/usage.md#safari-and-other-applications): no Safari"
-elif [ -f "$BERINGIA_APP_CRYPTEX" ]; then
-	patch+=" && bash tools/disk/app-cryptex.sh $(q "$BERINGIA_APP_CRYPTEX") \"\$MNT\""
-else
-	die "no App cryptex $BERINGIA_APP_CRYPTEX (BERINGIA_APP_CRYPTEX)"
-fi
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
