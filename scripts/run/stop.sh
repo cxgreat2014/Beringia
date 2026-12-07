@@ -9,7 +9,7 @@
 # Once rmmod has asked a hosted CPU to stop, its next host call ends its run; one that stays in XNU without a host
 # call for recall_secs (beringia_host.ko, default 5) is sent NMIs, which bring it back unless XNU is past its own NMI
 # handler's help (docs/debugging.md, "Stopping a run"). If that fails, rmmod waits for its CPU thread forever;
-# recover with wsl --shutdown --force.
+# recover by restarting WSL from Windows: scripts/run/wsl-restart.ps1 -Force (docs/debugging.md).
 set -uo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
@@ -86,7 +86,7 @@ done
 if loaded; then
 	# Keep the run armed: XNU (or the host module) is still in the kernel, and the watchdog must keep watching it.
 	die "the modules of instance $bi are still loaded ($(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }'))" \
-		"- the run stays armed; if rmmod keeps failing, wsl --shutdown --force"
+		"- the run stays armed; if rmmod keeps failing, restart WSL from Windows (scripts/run/wsl-restart.ps1 -Force)"
 fi
 
 # The host settings boot.sh changed (fail-fast panics, RCU stall timeout, console log level).

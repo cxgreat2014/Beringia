@@ -487,9 +487,11 @@ check is a line in `<run dir>/e2e/result.txt`. See [tests/README.md](../tests/RE
 
 - **The host-side console log** (`.wslconfig`: `debugConsoleLogFile`, see [setup/wsl2.md](setup/wsl2.md)). Written by
   Windows from the guest's `hvc0` console, so it keeps everything up to the last instruction of a wedged or panicking
-  guest, including the RCU-stall and soft-lockup backtraces. It is appended across VM restarts, so it holds the VM's
-  whole history (gigabytes after a few days). **This is the primary crash record.** While a run is armed the watchdog
-  copies the run's part of it into the run directory (see [The watchdog](#the-watchdog)).
+  guest, including the RCU-stall and soft-lockup backtraces. WSL appends to it at every VM start and never truncates
+  it, so it holds every boot since its last rotation (gigabytes after a few days; see
+  [Restarting WSL and the console log](#restarting-wsl-and-the-console-log)). **This is the primary crash record.**
+  While a run is armed the watchdog copies the run's part of it into the run directory (see
+  [The watchdog](#the-watchdog)).
 - **The run directory** `$BERINGIA_WIN_DIR/runs/<YYYYmmdd-HHMMSS>/`: `meta.txt` (revisions of both trees, kernel
   SHA-256, boot-args, host command line), `trace.txt` (the host module's trace file), `dmesg.txt` / `dmesg-stop.txt`,
   `console.log` (the run's part of the console log, its first 64 MB), `console-tail.log` (a run past 64 MB that ended in
@@ -671,18 +673,46 @@ costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
 
 ## Recovering a wedged WSL VM
 
-If WSL stops responding (an XNU or world-switch bug can wedge the guest):
+If WSL stops responding (an XNU or world-switch bug can wedge the guest), restart it from Windows with the one restart
+path (next section), forced:
 
-```sh
-wsl.exe --shutdown --force     # plain --shutdown can block forever on a stuck instance
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File $env:USERPROFILE\xnu-work\beringia-wsl-restart.ps1 -Force -Reason wedged
 ```
 
-There is also `scripts/run/wsl-recover.sh`. During an armed run the watchdog does this for you, after saving the
-evidence (below). Afterwards, read the run directory (the console log first), then boot again.
+`-Force` is `wsl --shutdown --force` (plain `--shutdown` can block forever on a stuck instance); from Git Bash,
+`scripts/run/wsl-recover.sh` runs the same. During an armed run the watchdog shuts the VM down for you, after saving the
+evidence (below), and runq-service restarts it. Afterwards, read the run directory (the console log first), then boot
+again.
 
 Do not try to free a stuck `rmmod` by taking a Linux CPU offline (`/sys/devices/system/cpu/cpuN/online`): with that
 CPU's timer dead (a lost timer interrupt, run `20261201-111713`), the offline itself hung and WSL stopped answering
 until the watchdog ended the VM.
+
+## Restarting WSL and the console log
+
+The host-side console log (`.wslconfig` `debugConsoleLogFile`, here `%USERPROFILE%\xnu-work\logs\wsl-console.log`) is
+one file. WSL opens it at every VM start with `OPEN_ALWAYS` and `FILE_APPEND_DATA`, shared for reading and writing but
+not for deletion, and never truncates or rewrites it (microsoft/WSL `src/windows/service/exe/WslCoreVm.cpp`,
+`WslCoreVm::Initialize`; on this machine a `DELETE` open of the live log is a sharing violation and a `FILE_WRITE_DATA`
+open is not). So it is not started again when the VM starts or crashes: from 2026-11-26 to 2026-12-07 it grew to 2.9 GB
+over 120 Linux boots. It can only be renamed while the VM is down, so it is rotated at our own restarts, all of which go
+through `scripts/run/wsl-restart.ps1` (Windows PowerShell; `scripts/run/install-watchdog.ps1` installs it as
+`%USERPROFILE%\xnu-work\beringia-wsl-restart.ps1`, which runs while WSL is down):
+
+1. `wsl --shutdown` (`--shutdown --force` after 90 s, or at once with `-Force`), then the VM's `vmmemWSL` process gone;
+2. up to 60 s for the watchdog to save and disarm armed runs (it copies their part of the log when their VM goes);
+3. the log renamed to `wsl-console-<yyyyMMdd-HHmmss>.log` next to it. Not when it is still in use or a run is still
+   armed: then a warning, no rotation, and the restart goes on;
+4. only the newest rotated log stays on C:; older ones are copied to `E:\beringia-archive\console-logs\`, checked by
+   size and SHA-256, and only then deleted (kept on C:, with a warning, when `E:\beringia-archive` is missing or a
+   copy differs);
+5. `wsl -d Ubuntu-24.04 -- true`, and a check that WSL made a new `wsl-console.log` and writes to it (exit 3 if not).
+
+Its log is `%USERPROFILE%\xnu-work\wsl-restart.log`; exit status 0 (warnings in the log), 1 the VM did not go down, 2 it
+did not start, 3 no new console log. runq-service's automatic restart after a wedge (`r0/runq`) runs it too. A VM that
+resets by itself (a panic, `panic=-1`) or is started by any `wsl.exe` does not rotate the log: it grows until the next
+restart through the script. `tests/run/wsl-restart.ps1` tests it with a fake `wsl.exe`.
 
 ## The watchdog
 

@@ -269,7 +269,8 @@ kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-
 - A world-switch bug, by contrast, can take Linux down; the world-switch code is small, written in assembly with
   explicit invariants, and covered by a self-test (`host/` selftest mode) that runs it against a tiny test payload
   before any XNU code is executed.
-- WSL2 recovery: `wsl --shutdown --force` (see [setup/wsl2.md](setup/wsl2.md)).
+- WSL2 recovery: `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`, the console log rotated, WSL
+  started again; see [debugging.md](debugging.md#restarting-wsl-and-the-console-log)).
 
 ## 10. Two instances
 

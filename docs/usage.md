@@ -38,6 +38,8 @@ refuses a stale one (source `scripts/lib/env.sh` first; see `docs/development/te
 builders below are for development.
 
 Set up `.wslconfig` (memory reservation and a custom kernel) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
+From then on restart WSL only with `scripts/run/wsl-restart.ps1`, which `scripts/run/install-watchdog.ps1` installs as
+`%USERPROFILE%\xnu-work\beringia-wsl-restart.ps1` (see [the console log](#the-console-log) below).
 Everything Beringia downloads or builds lives under `~/beringia-work` (override with `BERINGIA_WORK`). Machine-local
 paths and settings go in `local.env` (git-ignored): the carve-outs, the kernel, the boot arguments, the golden image.
 
@@ -90,6 +92,17 @@ gets a copy as before. After a restart of the WSL VM, `scripts/run/disk-copy.sh 
 snapshot again from its files (`tools/debug/run-files.sh` does this by itself). The last `BERINGIA_KEEP_COPIES`
 (default 2) disks of each instance are kept, and so is any disk a loaded run uses; no disk is made with less than
 `BERINGIA_DISK_FREE_GIB` (16) GiB free, since a full file system invalidates a snapshot mid-run.
+
+### The console log
+
+WSL writes the VM's kernel console (`.wslconfig` `debugConsoleLogFile`) to one file,
+`%USERPROFILE%\xnu-work\logs\wsl-console.log`. It is not reopened or overwritten when the VM starts, crashes or resets:
+WSL appends to it at every VM start (120 boots, 2.9 GB from 2026-11-26 to 2026-12-07). `scripts/run/wsl-restart.ps1`,
+the one way to restart WSL on purpose, rotates it between the shutdown and the start: the old file becomes
+`logs\wsl-console-<yyyyMMdd-HHmmss>.log`, the newest such file stays in `logs\`, the older ones go to
+`E:\beringia-archive\console-logs\` (copied and checked before they leave C:). A VM that resets by itself does not
+rotate it. A run directory gets only the run's part of it (`console.log`, at most 64 MB, from the watchdog).
+[debugging.md](debugging.md#restarting-wsl-and-the-console-log) has the details.
 
 ### Running the desktop
 
