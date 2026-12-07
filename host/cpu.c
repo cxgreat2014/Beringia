@@ -553,8 +553,15 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 		if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
 			e->sent++;
 			e->waiting = 1;
-			bh_logf("cpu %d: debug: early NMI %u of %u sent to Linux CPU %d after host call %llu (debug_early_nmis)", i,
-				e->sent, k, cpus[i].linux_cpu, calls);
+			/*
+			 * Hard interrupt context: a line for every NMI made this CPU the console's printer for everyone's
+			 * lines, interrupts off, with thousands of NMIs (2026-12-07, Linux CPU 0 in hvc_console_print from
+			 * here until the soft-lockup panic). The first three and the last are enough; the loader's D line
+			 * says where each one landed.
+			 */
+			if (e->sent <= 3 || e->sent == k)
+				bh_logf("cpu %d: debug: early NMI %u of %u sent to Linux CPU %d after host call %llu (debug_early_nmis)",
+					i, e->sent, k, cpus[i].linux_cpu, calls);
 		}
 	}
 	if (!more || READ_ONCE(watch_blocked))
