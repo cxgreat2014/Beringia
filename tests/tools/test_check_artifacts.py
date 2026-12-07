@@ -13,6 +13,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from tools.build.artifacts import Artifact, GATES
 from tools.build.check_artifacts import check
 
+# beringia-gpud's directory follows the test's BERINGIA_WORK, never a shell's real one (tools/build/artifacts.py)
+os.environ.pop("BERINGIA_GPUD_OUT", None)
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
 

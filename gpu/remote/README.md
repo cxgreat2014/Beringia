@@ -21,8 +21,8 @@ the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's
 
     gpu/dxg/scripts/build-dzn.sh                 # dzn, once
     gpu/dxg/scripts/test-m2v-remote.sh           # the bridge for Linux and t2.metallib, once
-    gpu/remote/scripts/build.sh                  # -> $BERINGIA_WORK/gpu/remote/
-    gpu/remote/scripts/test-loopback.sh [dzn|lvp ...]   # -> $BERINGIA_WORK/gpu/remote/results/summary.txt
+    gpu/remote/scripts/build.sh                  # -> $BERINGIA_GPUD_OUT/ (scripts/lib/env.sh: $BERINGIA_WORK/gpu/remote/)
+    gpu/remote/scripts/test-loopback.sh [dzn|lvp ...]   # -> $BERINGIA_GPUD_OUT/results/summary.txt
     make -C tests/gpu/kmod KDIR=$LINUX_KDIR      # the test module (tests/gpu/run.sh builds it too)
     sudo tests/gpu/run.sh                        # as root, alone on the machine (the run queue)
 
