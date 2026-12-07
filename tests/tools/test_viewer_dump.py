@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Tests for tools/viewer/viewer-dump.c: the viewer's frame dump.
 
-The viewer writes each dumped committed frame as cap-<epoch_ms>.png (gpu/remote/shots.c: 8-bit RGBA, the wl_shm
-buffer's B, G, R, X reordered, the X byte kept) and a line in the directory's frames.tsv; a frame with the pixels of
-the one before is the line alone ("=prev"), not a file. The PNGs are decoded with tools/debug/shots.py, the hashes
-checked with hashlib: both independent of the C under test.
+The viewer writes each dumped frame (a commit, or the shown picture a look found unchanged) as cap-<epoch_ms>.png
+(gpu/remote/shots.c: 8-bit RGBA, the wl_shm buffer's B, G, R, X reordered, the X byte kept) and a line in the
+directory's frames.tsv; a frame with the pixels of the one before is the line alone ("=prev"), not a file. The PNGs are
+decoded with tools/debug/shots.py, the hashes checked with hashlib: both independent of the C under test.
 """
 import hashlib
 import importlib.util
