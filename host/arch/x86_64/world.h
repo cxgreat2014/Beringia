@@ -71,6 +71,8 @@
 #define BHW_CALLS           496     /* host calls entered, counted in the foreign world before any switch */
 #define BHW_BOOT_GDT        512     /* 16 descriptors: the initial foreign GDT (XNU layout) */
 #define BHW_BOOT_TSS        640     /* 128 bytes: its TSS */
+#define BHW_DBG_DONE        768     /* debug_hc_nmi (world.c): software NMIs injected, by point (4 counters) */
+#define BHW_DBG_PENDING     800     /* debug_hc_nmi: injected and not claimed yet (bh_world_claim_dbg_nmi) */
 #define BHW_XSAVE           4096    /* 8 KiB, 64-byte aligned: the foreign FPU/XSAVE state */
 #define BHW_TSTACK          12288   /* 4 KiB transition stack */
 #define BHW_SIZE            16384
@@ -111,7 +113,9 @@ struct bh_world {
 	u64 pad1;
 	u64 boot_gdt[16];
 	u8 boot_tss[128];
-	u8 pad0[BHW_XSAVE - 768];
+	u64 dbg_done[4];
+	atomic64_t dbg_pending;
+	u8 pad0[BHW_XSAVE - 808];
 	u8 xsave[8192] __aligned(64);
 	u8 tstack[4096];
 } __aligned(4096);
@@ -128,6 +132,8 @@ static_assert(offsetof(struct bh_world, x_cr4) == BHW_X_CR4);
 static_assert(offsetof(struct bh_world, calls) == BHW_CALLS);
 static_assert(offsetof(struct bh_world, boot_gdt) == BHW_BOOT_GDT);
 static_assert(offsetof(struct bh_world, boot_tss) == BHW_BOOT_TSS);
+static_assert(offsetof(struct bh_world, dbg_done) == BHW_DBG_DONE);
+static_assert(offsetof(struct bh_world, dbg_pending) == BHW_DBG_PENDING);
 static_assert(offsetof(struct bh_world, xsave) == BHW_XSAVE);
 static_assert(offsetof(struct bh_world, tstack) == BHW_TSTACK);
 static_assert(sizeof(struct bh_world) == BHW_SIZE);
@@ -154,6 +160,8 @@ void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u
 bool bh_world_on_boot_idt(const struct bh_world *w);
 /* Number of unswitched Linux CPU state changes the safety net found (and repaired) after foreign-world exits. */
 long bh_world_state_diffs(void);
+/* debug_hc_nmi: take one of the software NMIs injected into this CPU's host calls, not claimed yet (any context) */
+bool bh_world_claim_dbg_nmi(int index);
 #endif
 
 #endif /* BERINGIA_WORLD_H */

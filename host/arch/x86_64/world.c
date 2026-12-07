@@ -54,6 +54,34 @@ static unsigned int statecheck_every = 1;
 module_param(statecheck_every, uint, 0644);
 MODULE_PARM_DESC(statecheck_every, "the state safety net on every Nth foreign-world exit only (default 1: every one)");
 
+/*
+ * Debug: fault injection into the host-call path itself (docs/debugging.md, "NMIs in a host call"). debug_hc_nmi=N arms
+ * N software NMIs (int $2): each goes to the next host call that matches debug_hc_nmi_cpu, _nr and _a1 (-1: any), at a
+ * point of debug_hc_nmi_at's mask: 1 on the way in, right after the call's number, arguments and stack pointer are
+ * stored, before the switch to Linux; 2 on the way back, right after the switch back, before they are read. Each counts
+ * as a diagnostic NMI of the host's, so whoever ends up with it claims it (bh_cpu_claim_diag_nmi, bh_cpu_nmi) and it is
+ * never taken for Linux's own. Write N and the filters first: debug_hc_nmi_at arms it.
+ */
+long bh_dbg_nmi_left;
+unsigned int bh_dbg_nmi_at;
+int bh_dbg_nmi_cpu = -1;
+long bh_dbg_nmi_nr = -1, bh_dbg_nmi_a1 = -1;
+module_param_named(debug_hc_nmi, bh_dbg_nmi_left, long, 0644);
+MODULE_PARM_DESC(debug_hc_nmi, "debug: software NMIs to inject into host calls (debug_hc_nmi_at arms them)");
+module_param_named(debug_hc_nmi_at, bh_dbg_nmi_at, uint, 0644);
+MODULE_PARM_DESC(debug_hc_nmi_at, "debug: where in a host call: 1 on the way in, 2 on the way back (a mask; 0: off)");
+module_param_named(debug_hc_nmi_cpu, bh_dbg_nmi_cpu, int, 0644);
+MODULE_PARM_DESC(debug_hc_nmi_cpu, "debug: debug_hc_nmi only on this foreign CPU (-1: any)");
+module_param_named(debug_hc_nmi_nr, bh_dbg_nmi_nr, long, 0644);
+MODULE_PARM_DESC(debug_hc_nmi_nr, "debug: debug_hc_nmi only in host calls with this number (-1: any)");
+module_param_named(debug_hc_nmi_a1, bh_dbg_nmi_a1, long, 0644);
+MODULE_PARM_DESC(debug_hc_nmi_a1, "debug: debug_hc_nmi only in host calls with this first argument (-1: any)");
+
+bool bh_world_claim_dbg_nmi(int index)
+{
+	return index >= 0 && index < BH_MAX_CPUS && atomic64_dec_if_positive(&bh_worlds[index].dbg_pending) >= 0;
+}
+
 enum {
 	HW_CR4, HW_CR8, HW_DR7, HW_PAT, HW_EFER, HW_APIC_BASE, HW_DEBUGCTL, HW_MTRR_DEF, HW_MISC_ENABLE,
 	HW_PERF_GLOBAL, HW_PERF_FIXED, HW_N
@@ -423,6 +451,8 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	hw_snap[index].reported = 0;
 	hw_snap[index].count = 0;
 	hw_snap[index].armed = false;
+	memset(w->dbg_done, 0, sizeof(w->dbg_done));
+	atomic64_set(&w->dbg_pending, 0);
 
 	local_irq_disable();
 	preempt_disable();
@@ -440,6 +470,10 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	r = bh_world_enter(w);
 	/* back for good: bh_world_dispatch has already given the FPU back */
 	bh_world_redeliver(index);
+	atomic64_set(&w->dbg_pending, 0);	/* an injected NMI nobody claimed must not take a later one of Linux's */
+	if (w->dbg_done[0] || w->dbg_done[1])
+		bh_logf("cpu %d: debug_hc_nmi: %llu software NMI(s) on the way in, %llu on the way back", index,
+			w->dbg_done[0], w->dbg_done[1]);
 	preempt_enable();
 	local_irq_enable();
 	bh_entry[index].idt = NULL;	/* the next run on this world starts from the boot IDT again */

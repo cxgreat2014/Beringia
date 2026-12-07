@@ -151,6 +151,7 @@ int bh_cpu_claim_recall_nmi(int cpu);
  * A handler that forwards NMIs must try bh_cpu_claim_recall_nmi first, then this: during a stop the watch is stopped
  * and cannot give up its last one, and a recall NMI taken for it would not end the run. */
 int bh_cpu_claim_diag_nmi(int cpu);
+/* (It also takes the software NMIs that beringia_host.ko's debug knob debug_hc_nmi injects into host calls.) */
 
 /*
  * From a handler: re-deliver a hardware interrupt vector to Linux (runs Linux's handler, which sends the EOI). A vector

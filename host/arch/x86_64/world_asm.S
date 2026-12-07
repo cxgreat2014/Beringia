@@ -70,6 +70,20 @@
 	movq	%rcx, %cr0
 .endm
 
+/*
+ * debug_hc_nmi (world.c): a software NMI (int $2) at point \pt of a host call, when one is armed for it. Changes no
+ * register but the flags, and uses the current stack.
+ */
+.macro DEBUG_NMI pt
+	testl	$\pt, bh_dbg_nmi_at(%rip)
+	jz	.Ldbg_nmi_\@
+	pushq	%rax
+	movl	$\pt, %eax
+	call	bh_dbg_nmi
+	popq	%rax
+.Ldbg_nmi_\@:
+.endm
+
 /* Reload CS with \sel through a far return. */
 .macro LOAD_CS sel
 	pushq	$\sel
@@ -277,6 +291,7 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	movq	%rsi, BHW_A1(%r15)
 	movq	%rdx, BHW_A2(%r15)
 	movq	%rsp, BHW_X_RSP(%r15)
+	DEBUG_NMI 1
 	/* the foreign world's state */
 	movq	%cr3, %rax
 	movq	%rax, BHW_X_CR3(%r15)
@@ -333,6 +348,7 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	je	.Labort
 	movq	%rax, BHW_RESULT(%r15)
 	call	to_foreign
+	DEBUG_NMI 2
 	movq	BHW_X_RSP(%r15), %rsp
 	movq	BHW_RESULT(%r15), %rax
 	cmpq	$BH_SPIN_VALUE, %rax
@@ -385,6 +401,44 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	call	bh_hostcall_trampoline
 	jmp	3b
 SYM_CODE_END(bh_hostcall_trampoline)
+
+/*
+ * debug_hc_nmi's injection, from DEBUG_NMI: %eax = the point (a bit of bh_dbg_nmi_at, which is set). r15 = world.
+ * Changes no register but the flags.
+ */
+SYM_CODE_START_LOCAL(bh_dbg_nmi)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	pushq	%rcx
+	movl	bh_dbg_nmi_cpu(%rip), %ecx
+	testl	%ecx, %ecx
+	js	1f
+	cmpq	BHW_INDEX(%r15), %rcx
+	jne	9f
+1:	movq	bh_dbg_nmi_nr(%rip), %rcx
+	cmpq	$-1, %rcx
+	je	2f
+	cmpq	BHW_NR(%r15), %rcx
+	jne	9f
+2:	movq	bh_dbg_nmi_a1(%rip), %rcx
+	cmpq	$-1, %rcx
+	je	3f
+	cmpq	BHW_A1(%r15), %rcx
+	jne	9f
+3:	movq	$-1, %rcx
+	lock xaddq %rcx, bh_dbg_nmi_left(%rip)
+	testq	%rcx, %rcx
+	jg	4f
+	lock incq bh_dbg_nmi_left(%rip)		/* none was left: put it back */
+	jmp	9f
+4:	bsfl	%eax, %ecx
+	incq	BHW_DBG_DONE(%r15, %rcx, 8)
+	lock incq BHW_DBG_PENDING(%r15)		/* before the NMI: its claim takes it */
+	int	$2
+9:	popq	%rcx
+	ANNOTATE_UNRET_SAFE
+	ret
+SYM_CODE_END(bh_dbg_nmi)
 
 /*
  * Re-delivery of hardware interrupts to Linux: bh_int_table + 8 * vector is { endbr64; int $vector; ret; nop }.
