@@ -41,6 +41,14 @@ Set up `.wslconfig` (memory reservation and a custom kernel) per [setup/wsl2.md]
 Everything Beringia downloads or builds lives under `~/beringia-work` (override with `BERINGIA_WORK`). Machine-local
 paths and settings go in `local.env` (git-ignored): the carve-outs, the kernel, the boot arguments, the golden image.
 
+Then limit the distribution's own logs: `sudo scripts/host/wsl-logs.sh` (`--check` reports and changes nothing). The
+modules print millions of kernel lines a day while XNU runs, and Ubuntu keeps each one three times, in the journal and
+in rsyslog's `/var/log/syslog` and `/var/log/kern.log`, the last two with no size limit: they reached 7.8 GB in one
+week, and a full drive stops every run. Afterwards the kernel's lines are kept once, in the journal, which keeps at
+most 6 GiB (about three days of the busiest week measured; `journalctl -k`, or `journalctl -k -b -1` for the VM's
+previous boot), and rsyslog's files rotate at 50 MB. The measurements and the arithmetic are in
+[setup/wsl2.md](setup/wsl2.md#the-distributions-logs).
+
 The CPU Metal plugin is optional (needed for Metal; the desktop runs without it). It needs clang-21, ld64.lld-21, the
 macOS SDK, Rust's `x86_64-apple-darwin` target and `glslangValidator` (`glslang-tools`), and builds LLVM, so it takes a while and about 8 GB of memory at
 `-j4`:

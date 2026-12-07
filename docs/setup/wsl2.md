@@ -94,6 +94,45 @@ it sparse (`wsl --manage DISTRO --set-sparse true`, with the distribution stoppe
 to Windows after `fstrim`. A full drive makes every file access in the distribution fail (`Input/output error`,
 `Bus error`), and WSL then cannot start it again until there is space.
 
+## The distribution's logs
+
+Beringia's modules write a lot into the kernel log: XNU's console (`beringia: xnu0: ...`) and the loader's counters
+(`xnu: forwarded N irqs`, `xnu: set_timer N`, `xnu: idle N`, in `loader/hostcalls.c`). Counted on 2026-12-07 in
+`/var/log/kern.log*`: 4.2 million kernel lines a day on average in the busiest week (2026-11-29 to 12-05, 0.55 GB of
+text a day), 7.9 million on its worst day (12-01), 1.1 million a day on 12-06 and 12-07. Ubuntu keeps each kernel line
+three times: in the journal, and in rsyslog's `/var/log/syslog` and `/var/log/kern.log`, which logrotate turns weekly
+with no size limit (3.9 GB each for that week). Nothing in Beringia reads those files: a run keeps the kernel's ring
+buffer (`dmesg.txt`, `dmesg-stop.txt`), the host's trace file and its part of the console log in its run directory.
+
+`sudo scripts/host/wsl-logs.sh` (idempotent; `--check` only reports) keeps the kernel's lines in the journal alone and
+limits every copy:
+
+| File | What |
+|---|---|
+| `/etc/systemd/journald.conf.d/beringia.conf` | `SystemMaxUse=6G`, `SystemMaxFileSize=128M`, `SystemMaxFiles=500`, `RuntimeMaxUse=64M` |
+| `/etc/rsyslog.d/10-beringia-kmsg.conf` | rsyslog drops what its `imklog` reads (`if $inputname == "imklog" then stop`): no kernel line reaches `syslog` or `kern.log` |
+| `/etc/logrotate.d/rsyslog` | `maxsize 50M` added after `weekly`; the original is kept in `/var/backups/beringia-wsl-logs/` |
+| `/etc/systemd/system/logrotate.timer.d/beringia.conf` | logrotate every hour instead of every day, so `maxsize` holds within an hour's writes |
+
+The limits come from the same counts. A kernel line takes about 470 bytes in the journal (its archived files: 2.27 GB
+for 4.84 million entries), so the busiest week's 4.2 million lines a day make 2.0 GB a day, and 6 GiB holds about three
+such days (1.7 of the worst day, twelve at the rate of 12-06). journald's defaults held less: at most 4 GiB on this
+1 TB disk, and at most 100 files, which bound first (the journal stood at 100 files and 2.2 GB on 2026-12-07, since its
+files close at about 40 MB). Without the kernel's lines, `syslog` got 12 MB in the busiest week (1.9 MB in its busiest
+hour), so 50 MB rotates only a flood; with `rotate 4`, each of rsyslog's files keeps about 50 MB, one unpacked rotation
+and three packed ones at most.
+
+The journal misses fewer kernel lines than `kern.log` did. Over five windows of 2026-12-06 and 12-07 (a minute to an
+hour each, 710,000 kernel lines) the two held the same lines, except in XNU's boot burst (its `startup_debug=1` lines),
+where the kernel's log buffer (256 KiB here) overruns and both readers miss lines: there the journal had 371 lines that
+`kern.log` lacked, and `kern.log` 13 that the journal lacked. journald logs `/dev/kmsg buffer overrun, some messages
+lost` when it happens.
+
+Installing restarts journald, rsyslog and logrotate's timer. The timer is persistent, so logrotate runs at once: a
+`syslog` or `kern.log` above 50 MB is rotated then and, as always with `rotate 4`, the oldest rotation is deleted (copy
+the old rotations away first if you want them). An rsyslog upgrade that brings a new `/etc/logrotate.d/rsyslog` drops
+the limit; `scripts/host/wsl-logs.sh --check` shows it, and running the script again puts it back.
+
 ## Packages for the Windows folders
 
 The Windows folders in macOS ([../usage.md](../usage.md#windows-folders-in-macos)) need Samba in the distribution.
