@@ -96,10 +96,13 @@ say "gpud waiter pid=$gpud_waiter"
 
 # ---- image patch --------------------------------------------------------------------------------
 mac=$BERINGIA_BUILD/tools/macos
+# One && chain, the short boot's window list and the last step grouped into it: experiment.sh stops the run when the
+# command fails, so no step may sit behind an || or before a command whose success would stand for it
+# (tests/tools/test_p1_image_patch.py).
 patch="patch() { m=\$1; \
 python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
 python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
-[ "$boot_seconds" -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\" && \
+{ [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
 python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0) && \
 python3 -I tools/disk/display-stable.py \"\$m\" $display && \
 python3 -I tools/disk/framework-links.py \"\$m\" && \
@@ -112,7 +115,7 @@ python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 \"$repo/too
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \
 python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
 python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
-python3 -I tools/disk/remote-login.py \"\$m\"; \
+python3 -I tools/disk/remote-login.py \"\$m\" && \
 if [ \"$read_whole\" = 1 ]; then touch \"\$m/private/var/tmp/xm2v-read-whole\"; else rm -f \"\$m/private/var/tmp/xm2v-read-whole\"; fi; }; patch"
 
 say "booting (experiment.sh --keep-running)"
