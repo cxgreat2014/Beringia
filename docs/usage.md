@@ -386,6 +386,28 @@ there is no other way in, so do not route that network from elsewhere. Any image
 `remote-login.py [--key PUBKEY] [--allow-passwords] [--user NAME] MNT`, after `gui-user.py`. In run `20261201-130437`
 the key logged in and the password, really offered, was refused (`Permission denied (publickey)`).
 
+Over ssh, `open -a APP`, `lsappinfo front` and `osascript -e 'quit app "APP"'` work in the logged-in user's desktop.
+An Apple event that needs the user's consent does not: `osascript -e 'tell application "Finder" to ...'` puts a
+dialog on the screen ("sshd-keygen-wrapper wants access to control Finder") that keeps the focus until it is answered,
+and the command waits for it. (Both from the notes of the stress test's first version, 2026-12-01; not verified since.)
+
+### The 30-minute stress test
+
+`tests/stress/desktop-30min.sh` boots the Chrome demo, or takes the run that is going (`--attach`), and drives the
+desktop over ssh for 30 minutes (`--minutes N`): in every round a Chrome tab, Terminal, TextEdit, Calculator and two
+more applications opened and quit, Finder windows, a Spotlight search, part of the disk listed and read, CPU and
+memory churn, and a load sample, while Linux watches XNU's state, its log, ssh, the screen and the watchdog. Then it
+stops the run and checks the halt, Linux's log, macOS's crash reports and the desktop services. It needs a key for
+ssh:
+
+```sh
+sudo BERINGIA_FB=1920x1080 BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/stress/desktop-30min.sh
+```
+
+The results are in `<run dir>/stress/result.txt`; what a round does, the checks and the settings
+(`BERINGIA_STRESS_APPS`, `BERINGIA_STRESS_MORE`, `BERINGIA_STRESS_ALLOW`) are in
+[tests/README.md](../tests/README.md#stress-30-minutes-on-the-desktop). No run has completed it yet.
+
 ### Windows folders in macOS
 
 Folders on the Windows side show in macOS as network volumes at `/Volumes/NAME`. Linux shares them with Samba over
