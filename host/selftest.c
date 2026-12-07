@@ -21,6 +21,9 @@
  * selftest_nmi=N     N software NMIs into the CPUs' host calls (beringia_host.ko debug_hc_nmi), at all four points of
  *                    a host call's switch: every one must be held there, handed to Linux and claimed, and the foreign
  *                    kernel must go on as before (world_asm.S, "NMIs")
+ * selftest_tr=1      each CPU first loads a second GDT whose TSS descriptor is available, makes a host call, and only
+ *                    then loads that TSS (selftest_asm.S, bh_st_tr_test): the host call must leave the descriptor
+ *                    available and the TR on the TSS it held
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -40,6 +43,7 @@
 #define ST_MAX 8
 
 void bh_st_main(void);
+void bh_st_tr_probe(void);
 void bh_st_ud(void);
 void bh_st_vectors(void);
 void bh_st_nmi(void);
@@ -58,6 +62,20 @@ struct bh_gate16 {
 } __packed;
 
 static struct bh_gate16 st_idt[256] __aligned(4096);
+
+/* selftest_tr: one per CPU, indexed by the world's index (selftest_asm.S, bh_st_tr_test) */
+struct bh_st_tr {
+	struct desc_ptr gdtr;		/* 0: the second GDT */
+	u8 pad[6];
+	u64 probe;			/* 16: the RSP bh_st_tr_probe got */
+	u64 before, after;		/* 24, 32: the probe after the host call, and after the test's own ltr */
+	u64 done;			/* 40 */
+	u64 gdt[16];			/* 48: 0x08 64-bit code, 0x10 data, 0x40 the TSS below, available */
+	u8 tss[128];			/* 176 */
+} __aligned(64);
+static_assert(offsetof(struct bh_st_tr, probe) == 16 && offsetof(struct bh_st_tr, done) == 40);
+static_assert(sizeof(struct bh_st_tr) == 320);
+struct bh_st_tr bh_st_tr[ST_MAX];
 static u8 st_stack[ST_MAX][16384] __aligned(4096);
 static u8 st_ist[ST_MAX][8192] __aligned(4096);
 static atomic_long_t st_irqs, st_yields, st_sleeps, st_vec_count[256];
@@ -83,13 +101,53 @@ MODULE_PARM_DESC(selftest_restart, "self-test: diagnostic NMIs go to Linux uncla
 static unsigned int selftest_nmi;
 module_param(selftest_nmi, uint, 0444);
 MODULE_PARM_DESC(selftest_nmi, "self-test: software NMIs injected into the host calls at every point of their switch (debug_hc_nmi); each must be held and claimed");
+static unsigned int selftest_tr;
+module_param(selftest_tr, uint, 0444);
+MODULE_PARM_DESC(selftest_tr, "self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was");
 #define ST_RESTART_SECS 3
+#define ST_TR_VECTOR	0x80	/* selftest_asm.S: an IST1 gate no device vector of Linux's uses (IA32_SYSCALL_VECTOR) */
 #define ST_NMI_POINTS	15	/* debug_hc_nmi_at: all four */
+static ktime_t st_end;
+static int st_failed;
 
 /* What the host calls of the CPUs that ran held and were injected, added up (world.h): read after each stop. */
 static struct {
 	u64 in, back, handovers, trips, point[4], unclaimed;
 } st_nmi;
+
+/* selftest_tr: CPU i's second GDT and its TSS, whose IST1 is the lower half of st_ist[i] (the boot TSS has the top) */
+static void st_tr_setup(int i)
+{
+	struct bh_st_tr *t = &bh_st_tr[i];
+	u64 tss = (u64)t->tss;
+
+	memset(t, 0, sizeof(*t));
+	t->gdt[1] = 0x00af9b000000ffffULL;		/* 0x08: 64-bit code */
+	t->gdt[2] = 0x00cf93000000ffffULL;		/* 0x10: data */
+	t->gdt[8] = 103 | ((tss & 0xffffff) << 16) | (0x89ULL << 40) | (((tss >> 24) & 0xff) << 56);	/* 0x40 */
+	t->gdt[9] = tss >> 32;
+	*(u64 *)(t->tss + 36) = (u64)(st_ist[i] + sizeof(st_ist[i]) / 2);	/* IST1 */
+	*(u16 *)(t->tss + 102) = 104;
+	t->gdtr.size = sizeof(t->gdt) - 1;
+	t->gdtr.address = (unsigned long)t->gdt;
+}
+
+/* The probe's RSP is 40 bytes below the IST1 top of the TSS in TR (the frame of an interrupt gate). */
+static void st_tr_check(int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct bh_st_tr *t = &bh_st_tr[i];
+		u64 boot = (u64)(st_ist[i] + sizeof(st_ist[i])) - 40, own = (u64)(st_ist[i] + sizeof(st_ist[i]) / 2) - 40;
+
+		bh_logf("selftest: cpu %d: TR test %s: after the host call the probe was on the %s TSS's IST1, after the ltr on the %s's",
+			i, t->done ? "done" : "NOT done", t->before == boot ? "boot" : t->before == own ? "second" : "UNKNOWN",
+			t->after == boot ? "boot" : t->after == own ? "second" : "UNKNOWN");
+		if (!t->done || t->before != boot || t->after != own)
+			st_failed = 1;
+	}
+}
 
 static void st_nmi_add(int n)
 {
@@ -107,8 +165,6 @@ static void st_nmi_add(int n)
 			st_nmi.point[k] += w->dbg_done[k];
 	}
 }
-static ktime_t st_end;
-static int st_failed;
 
 static void st_gate(int v, void *fn, u8 ist)
 {
@@ -189,6 +245,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	st_gate(2, bh_st_nmi, 0);
 	for (v = 32; v < 256; v++)
 		st_gate(v, (u8 *)bh_st_vectors + 16 * (v - 32), 1);
+	st_gate(ST_TR_VECTOR, bh_st_tr_probe, 1);
 	bh_st_loops = 0;
 	bh_st_uds = 0;
 	atomic_long_set(&st_irqs, 0);
@@ -241,13 +298,15 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 				break;
 			}
 			memcpy((void *)pml4[i], __va(__read_cr3() & CR3_ADDR_MASK), PAGE_SIZE);
+			if (selftest_tr)
+				st_tr_setup(i);
 			bh_world_set_entry_idt(&bh_worlds[i], boot ? NULL : st_idt, sizeof(st_idt) - 1,
 					       (u64)(st_ist[i] + sizeof(st_ist[i])));
 			st.cr3 = __pa(pml4[i]);
 			st.rip = (u64)(boot ? bh_st_boot : bh_st_main);
 			st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
 			st.rdi = spin ?: 1;
-			st.rsi = selftest_tamper ? 1 : 0;
+			st.rsi = (selftest_tamper ? 1 : 0) | (selftest_tr ? 2 : 0);
 			/* Linux CPUs selftest_cpu.. (1..n by default): CPU 0 keeps running the rest of the system */
 			err = bh_cpu_start(i, selftest_cpu + i, &st, st_hostcall);
 			if (err)
@@ -259,6 +318,8 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 			msleep(secs * 1000 + 200);
 		bh_cpu_stop_all();
 		st_nmi_add(phase ? ncpus : started);
+		if (selftest_tr)
+			st_tr_check(phase ? ncpus : started);
 	}
 	WRITE_ONCE(bh_dbg_nmi_at, 0);
 	WRITE_ONCE(bh_dbg_nmi_left, 0);

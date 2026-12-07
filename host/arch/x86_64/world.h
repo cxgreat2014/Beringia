@@ -77,6 +77,11 @@
 #define BHW_NMI_RIP         816     /* where the last one landed */
 #define BHW_NMI_IN          824     /* held on the way to Linux, since the CPU's start */
 #define BHW_NMI_BACK        832     /* held on the way back */
+#define BHW_X_TSSD          864     /* 16 bytes: the TSS descriptor of the foreign TR, as last seen (world.S) */
+#define BHW_X_TR_HERE       880     /* 0: the loaded foreign GDT's descriptor at BHW_X_TR is not the TR's (world.S) */
+#define BHW_TR_GDTR         888     /* lgdt operand of tr_gdt (limit, base) */
+#define BHW_TR_GDT          904     /* 16 descriptors: 0x08 64-bit code, and BHW_X_TSSD put back into TR (to_foreign) */
+#define BHW_TR_GDT_SIZE     128
 #define BHW_BOOT_NMI_STACK  2048    /* 2 KiB, up to BHW_XSAVE: the boot TSS's IST2 (and IST1) */
 #define BHW_XSAVE           4096    /* 8 KiB, 64-byte aligned: the foreign FPU/XSAVE state */
 #define BHW_TSTACK          12288   /* 4 KiB transition stack */
@@ -125,7 +130,11 @@ struct bh_world {
 	u64 nmi_handovers;		/* self-NMIs bh_world_dispatch sent for held ones */
 	u64 nmi_trips;			/* BH_HC_NMI round trips */
 	u64 dbg_unclaimed;		/* debug_hc_nmi's that nobody claimed by the CPU's end */
-	u8 pad0[BHW_BOOT_NMI_STACK - 864];
+	u64 x_tssd[2];
+	u64 x_tr_here;
+	u64 tr_gdtr[2];
+	u64 tr_gdt[BHW_TR_GDT_SIZE / 8];
+	u8 pad0[BHW_BOOT_NMI_STACK - BHW_TR_GDT - BHW_TR_GDT_SIZE];
 	u8 boot_nmi_stack[BHW_XSAVE - BHW_BOOT_NMI_STACK];
 	u8 xsave[8192] __aligned(64);
 	u8 tstack[4096];
@@ -149,6 +158,10 @@ static_assert(offsetof(struct bh_world, nmi_held) == BHW_NMI_HELD);
 static_assert(offsetof(struct bh_world, nmi_rip) == BHW_NMI_RIP);
 static_assert(offsetof(struct bh_world, nmi_in) == BHW_NMI_IN);
 static_assert(offsetof(struct bh_world, nmi_back) == BHW_NMI_BACK);
+static_assert(offsetof(struct bh_world, x_tssd) == BHW_X_TSSD);
+static_assert(offsetof(struct bh_world, x_tr_here) == BHW_X_TR_HERE);
+static_assert(offsetof(struct bh_world, tr_gdtr) == BHW_TR_GDTR);
+static_assert(offsetof(struct bh_world, tr_gdt) == BHW_TR_GDT);
 static_assert(offsetof(struct bh_world, boot_nmi_stack) == BHW_BOOT_NMI_STACK);
 static_assert(offsetof(struct bh_world, xsave) == BHW_XSAVE);
 static_assert(offsetof(struct bh_world, tstack) == BHW_TSTACK);

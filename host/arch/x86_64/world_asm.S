@@ -207,7 +207,36 @@ SYM_CODE_START_LOCAL(bh_round_trip)
 	xorl	%eax, %eax
 	str	%ax
 	movq	%rax, BHW_X_TR(%r15)
-	movl	%cs, %eax
+	/*
+	 * Which TSS the TR holds. Normally the loaded GDT's descriptor at the TR's selector, which the load marked busy: copy
+	 * it, and to_foreign loads TR from that GDT again. When that descriptor is an available TSS instead, the foreign
+	 * kernel has loaded another GDT and not yet the TR that goes with it (XNU's cpu_desc_load, between its lgdt and its
+	 * ltr, osfmk/i386/mp_desc.c:517-523, where an NMI's forward comes here): the TR still holds the TSS copied last,
+	 * and to_foreign puts that one back from tr_gdt, leaving the foreign descriptor available for the kernel's own ltr.
+	 */
+	movq	$1, BHW_X_TR_HERE(%r15)
+	andl	$0xfff8, %eax
+	leal	15(%rax), %edx
+	movzwl	BHW_X_GDTR(%r15), %ecx
+	cmpl	%ecx, %edx			/* within the GDT's limit */
+	ja	2f
+	cmpl	$(BHW_TR_GDT_SIZE - 16), %eax	/* and where tr_gdt can hold it */
+	ja	2f
+	addq	BHW_X_GDTR+2(%r15), %rax
+	movq	(%rax), %rdx
+	movq	%rdx, %rcx
+	shrq	$40, %rcx
+	andl	$0x1f, %ecx			/* S and type */
+	cmpl	$0x0b, %ecx			/* a busy 64-bit TSS: the TR's */
+	je	1f
+	cmpl	$0x09, %ecx			/* an available one: not the TR's */
+	jne	2f
+	movq	$0, BHW_X_TR_HERE(%r15)
+	jmp	2f
+1:	movq	%rdx, BHW_X_TSSD(%r15)
+	movq	8(%rax), %rdx
+	movq	%rdx, BHW_X_TSSD+8(%r15)
+2:	movl	%cs, %eax
 	movq	%rax, BHW_X_CS(%r15)
 	movl	%ss, %eax
 	movq	%rax, BHW_X_SS(%r15)
@@ -306,13 +335,28 @@ SYM_CODE_START_LOCAL(to_foreign)
 	pushq	%rax
 	lretq
 1:	lidt	bh_tidt_foreign_back_desc(%rip)	/* gates with 0x08, before the foreign GDT, where 0x10 is data */
-	lgdt	BHW_X_GDTR(%r15)
+	/* TR as it was at the host call (bh_round_trip) */
+	cmpq	$0, BHW_X_TR_HERE(%r15)
+	jne	2f
+	movq	BHW_X_TR(%r15), %rdi		/* not the loaded GDT's: the TSS copied last, from tr_gdt */
+	andl	$0xfff8, %edi
+	movq	BHW_X_TSSD(%r15), %rax
+	btrq	$41, %rax			/* available, for ltr */
+	movq	%rax, BHW_TR_GDT(%r15, %rdi)
+	movq	BHW_X_TSSD+8(%r15), %rax
+	movq	%rax, BHW_TR_GDT+8(%r15, %rdi)
+	lgdt	BHW_TR_GDTR(%r15)		/* 0x08 is 64-bit code there too */
+	movq	BHW_X_TR(%r15), %rax
+	ltr	%ax
+	lgdt	BHW_X_GDTR(%r15)		/* its own descriptor stays as it was: available */
+	jmp	3f
+2:	lgdt	BHW_X_GDTR(%r15)
 	movq	BHW_X_GDTR+2(%r15), %rsi
 	movq	BHW_X_TR(%r15), %rdi
 	TSS_AVAILABLE %rsi, %rdi
 	movq	BHW_X_TR(%r15), %rax
 	ltr	%ax
-	movq	BHW_X_SS(%r15), %rax
+3:	movq	BHW_X_SS(%r15), %rax
 	movw	%ax, %ss
 	movq	BHW_X_SEL(%r15), %rax
 	movw	%ax, %ds

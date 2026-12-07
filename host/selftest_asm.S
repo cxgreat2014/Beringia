@@ -9,15 +9,24 @@
  *  - bh_st_boot (selftest_boot_idt): CPU 0's entry instead, on the host's boot IDT: that wedge first, then its own IDT.
  *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will); bh_st_nmi:
  *    NMIs, forwarded the same way. a2 is the interrupted rip (the run-time watch's diagnostic NMIs must find the wedge).
+ *  - bh_st_tr_test (selftest_tr): a host call between a GDT load and the TR load that goes with it.
  *
  * Executed in the foreign world: SYM_CODE, plain ret, excluded from objtool (see world.S).
  */
 #include <linux/linkage.h>
 #include <linux/objtool.h>
 #include <asm/unwind_hints.h>
+#include <asm/nospec-branch.h>
 
 #define HC_FORWARD_IRQ  16
 #define HC_YIELD        21
+/* struct bh_st_tr (selftest.c) */
+#define ST_TR_PROBE     16
+#define ST_TR_BEFORE    24
+#define ST_TR_AFTER     32
+#define ST_TR_DONE      40
+#define ST_TR_SIZE      320
+#define ST_TR_VECTOR    0x80
 
 	.text
 
@@ -26,6 +35,10 @@ SYM_CODE_START(bh_st_main)
 	ANNOTATE_NOENDBR
 	movq	%rdi, %rbx			/* spin count between host calls */
 	movq	%rsi, %r12			/* flags: bit 0 = tamper with IA32_PAT (the host must notice and restore it) */
+	testq	$2, %r12			/* bit 1 = selftest_tr, once at the start */
+	jz	5f
+	call	bh_st_tr_test
+5:
 	/*
 	 * The tampered value is fixed (Linux's PAT with bit 0 of PA6 flipped: UC- <-> WB, WC <-> UC, always a valid
 	 * type). Flipping it on every loop instead would put the original value back every other time and let a broken
@@ -109,6 +122,48 @@ SYM_CODE_START(bh_st_boot)
 	lidt	bh_st_idtr(%rip)
 	jmp	bh_st_main
 SYM_CODE_END(bh_st_boot)
+
+/*
+ * selftest_tr: a host call between a GDT load and the TR load that goes with it, as XNU's NMI path makes one when an NMI
+ * comes between cpu_desc_load's lgdt and ltr (osfmk/i386/mp_desc.c:517-523). The second GDT (struct bh_st_tr) has a TSS
+ * of its own at 0x40, available, whose IST1 is 4 KiB below the boot TSS's. The host call must leave that descriptor
+ * available and the TR on the TSS it held, the boot TSS: else the ltr below faults (#GP on a busy TSS; on this IDT an
+ * exception ends the run, BH_HC_TRAP), or the probe sees the other TSS. int $ST_TR_VECTOR (an IST1 gate) is the probe:
+ * bh_st_tr_probe keeps the RSP it got. Interrupts off. r13 = this CPU's struct bh_st_tr; changes rax, rcx, rdx, rsi, rdi,
+ * r8-r11, r13 (bh_st_main sets r13 after).
+ */
+SYM_CODE_START_LOCAL(bh_st_tr_test)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	rdpid	%rax
+	andl	$0xffff, %eax			/* the world's index: this CPU's slot */
+	imulq	$ST_TR_SIZE, %rax
+	leaq	bh_st_tr(%rip), %r13
+	addq	%rax, %r13
+	lgdt	(%r13)				/* the second GDT; TR still holds the boot TSS */
+	movl	$HC_YIELD, %edi
+	xorl	%esi, %esi
+	xorl	%edx, %edx
+	call	bh_hostcall_trampoline
+	int	$ST_TR_VECTOR
+	movq	ST_TR_PROBE(%r13), %rax
+	movq	%rax, ST_TR_BEFORE(%r13)
+	movl	$0x40, %eax
+	ltr	%ax				/* the second GDT's TSS: #GP if the host left it busy */
+	int	$ST_TR_VECTOR
+	movq	ST_TR_PROBE(%r13), %rax
+	movq	%rax, ST_TR_AFTER(%r13)
+	movq	$1, ST_TR_DONE(%r13)
+	ANNOTATE_UNRET_SAFE
+	ret
+SYM_CODE_END(bh_st_tr_test)
+
+SYM_CODE_START(bh_st_tr_probe)
+	UNWIND_HINT_UNDEFINED
+	ANNOTATE_NOENDBR
+	movq	%rsp, ST_TR_PROBE(%r13)
+	iretq
+SYM_CODE_END(bh_st_tr_probe)
 
 /* #UD: skip the 2-byte ud2 */
 SYM_CODE_START(bh_st_ud)
