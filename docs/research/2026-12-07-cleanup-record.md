@@ -75,7 +75,8 @@ python3 -I tools/docs/archive_runs.py ... --apply       # 同样的参数；日�
   commit），没有一条来自这次移动。输出在证据目录的 task10-check-evidence-all-docs.txt 和 task10-check-evidence-all-docs-before.txt。
   本记录落地前在 work-144hz `dca499d` 上重跑，是 DANGLING 295：少掉的 4 条是 wedge 计划引用的 tests/host/wedge-check.sh，
   之后的提交建了它；其余逐行相同（证据目录 task10-check-evidence-all-docs-fix1.txt）。
-- 以后按规则清理，用同样的命令（`--note` 写当次的来由），但要注意两点：
+- 以后按规则清理，用同样的命令（`--note` 写当次的来由；`--dest` 自 2026-12-07 起是 `/mnt/e/beringia-archive/runs`，见第 6 节），
+  但要注意两点：
   - 保护清单来自运行它的那棵树的文档（当前目录所在的仓库，或 `--repo` 指定的），所以要在 `/home/solar/wt/gpu-main`
     （work-144hz）里运行，或在检出 work-144hz 最新提交的树里运行。在旧提交或别的分支上运行，那里没有的文档引用就保护不到。
     新的文档引用会自动进入保护清单。
@@ -145,3 +146,98 @@ Task 9 已把它列为泛指（build-roots.txt 第 42–44 行），不是引用
   这次挪走 run 之后，空间确实回来了（第一个 run 挪完，3.36 GiB 变成 8.88 GiB）；§2 里“移走后 C: 不涨”的原因仍未核实。
 - **没处理的**：最近 10 个 run 和基线留在 C:。`r0\archive` 约 0.02 GiB、`r0\plan-archive` 约 0 GiB，太小，没挪。
   完整报告在 Windows 检出的 r0\diskwatch\relief-20261207-1052.md。
+
+## 6. D: 盘清理
+
+2026-12-07 10:31–16:20（+0900）。用户原话：“D盘过时数据、日志数据、冗余备份清理一下”；“不常用的有价值的数据可以存到E盘去，
+无价值的冗余备份直接删除”。清点 D: 之后拟了逐项清单，用户确认后执行。清单之外的目录（`D:\ws\host-notes\`，Windows
+计划任务 assistwatch 在用；`D:\Cage`、`D:\WSL`；与 Beringia 无关的目录）没有动。
+
+E: 是一块 USB 移动硬盘（Seagate Portable 4 TB，exFAT），归档在 `E:\beringia-archive\`（WSL `/mnt/e/beringia-archive/`），
+盘没接上时这些数据不可用。
+
+### 找到的旧 run
+
+清点 D: 时找到了第 2 节之前那次查找（`docs/runs-archived.txt` 文件头）没有覆盖的三处 run：`D:\xnu-work\runs`（343 个，
+2026-11-26..12-04）、`D:\xnu-work-archive`（2 个）、`D:\ws\evidence\runs`（3 个）。`docs/runs-archived.txt` 里标 †
+（未找到副本）的 20 个 id 有 19 个、标 ‡（只剩统一日志）的 28 个 id 全部，在这里有完整的 run 目录；只有 `20261204-051045`
+仍然没有找到。这 47 行改成了 E: 上的位置，README、ROADMAP、`docs/plan.md`、`docs/current-issues.md`、
+`docs/zh-CN/README.md` 去掉了它们的 †/‡ 标记，图例改为指向 E: 上的归档。依赖这些 run 的结论没有因此重新核实。
+
+### 移到 `E:\beringia-archive\`
+
+做法：Windows 侧 robocopy（`/E /COPY:DAT /DCOPY:T /R:1 /W:1 /MT:4`）复制。每个来源复制完，两边各列一遍全部条目的
+“相对路径|字节数”（目录记 D），排序后逐条比较，完全一致才删源；run 按目录逐个比较，比完一致就删这一个，不一致的不删。复制前
+查过：这些目录里没有名为 `armed` 的文件，runq 没有正在跑或排队的作业，四处 run 的 388 个 id 互不重复；E: 上另有第 5 节从 C:
+移来的 53 个 run，与这 388 个 id 也不重叠。11:28–12:30 应控制者要求暂停过复制（C: 告急，第 5 节要用 E: 的带宽），重跑时 robocopy
+跳过已复制的文件；核对都在复制全部结束之后做。日志和每项的
+比较结果在 Windows 检出的 `r0/scratchpad/sdd/2026-12-06-project-consolidation/dclean/`（不在 git 里）。
+
+| 来源 | 目标（`E:\beringia-archive\` 下） | 比较结果 | 字节 |
+|---|---|---|---|
+| `D:\xnu-work\runs\`（343 个 run，2026-11-26..12-04） | `runs\` | 343 个一致并删源（最后一个由控制者完成，见下） | 177844114655 |
+| `D:\beringia-archive\runs\`（第 2 节 Task 10 移来的 40 个） | `runs\` | 40 个一致并删源 | 49281471113 |
+| `D:\xnu-work-archive\` 的 2 个 run | `runs\` | 一致并删源 | 6040702780 |
+| `D:\ws\evidence\runs\` 的 3 个 run | `runs\` | 一致并删源 | 433452138 |
+| `D:\beringia-archive\macos-logs\`（按 run 存的 macOS 统一日志） | `macos-logs\` | 一致并删源 | 2636976785 |
+| `D:\beringia-archive\macos25A353-intel\`（Apple 资产） | `macos25A353-intel\` | 一致并删源 | 6490203801 |
+| `D:\macos25A353\full-payload\`（51 个文件，见下） | `macos25A353-payload\` | 一致并删源 | 7808850260 |
+| `D:\beringia-backup-20261206\local-env\`（19 份 local.env）、`wt-leftovers\small-files.tar.gz` | `backup-20261206-keep\` | 一致并删源（small-files.tar.gz 的 sha256 与原 SHA256SUMS 相同） | 5140696 |
+| `D:\beringia-25A353-disk\compact-vdisk.txt`（diskpart 脚本） | `notes\` | 一致并删源 | 118 |
+| **合计** | | | **250540912346（233.3 GiB）** |
+
+### 删除
+
+删前核对：两个备份目录的 25 个 git bundle（`D:\beringia-backup-20261204` 3 个，`D:\beringia-backup-20261206` 22 个）共
+260 个 head 行，`git bundle list-heads` 列出的每个 sha 都在 `git -C /home/solar/wt/gpu12 rev-list --all` 里。
+`wt-leftovers\apfsprogs.bundle` 是 apfsprogs 仓库的（下面两个提交号属于 apfsprogs，不在本仓库）：它的 tag v0.2.1（acabdd5）在本地镜像
+`/home/solar/beringia-work/deps/apfsprogs-v0.2.1` 里，HEAD 58fdf52 是有缺陷的旧补丁版本，修正版在
+`tools/disk/apfsprogs/0001-mkapfs-several-volumes-with-roles-and-a-volume-group.patch`。
+
+gpu12 的 `origin` 远端指向 `beringia-tidy2.bundle`，有 7 个提交只能经由 `origin/*` 到达。删 bundle 之前，为每个
+`origin/<name>` 建了 `refs/heads/rescue/gpu12-origin-20261207/<name>`（9 个：cage-main、draft5、draft5t1、draft6、
+draft6t1、main、tidy、wip/cpu-metal-binary-archives、work-gpu12；`origin/HEAD` 是指向 `origin/tidy` 的符号引用，没有单建），
+然后 `git remote remove origin`（`branch.tidy` 的上游设置随之去掉）。`git rev-list --all` 前后都是 665 个提交，那 7 个都还可达。
+
+| 删除的 | 文件数 | 字节 |
+|---|---|---|
+| `D:\beringia-backup-20261204\`（3 个 bundle、main-untracked.tgz、main-worktree.patch） | 5 | 3971359 |
+| `D:\beringia-backup-20261206\` 的 `*.bundle` | 22 | 24172940 |
+| 同上 `*.patch`（各树的未提交改动） | 21 | 2013765 |
+| 同上 `*.tar`（各树的未跟踪文件） | 18 | 2324480 |
+| 同上 `backup.txt` | 1 | 10806 |
+| `wt-leftovers\` 的 apfsprogs.bundle、apfsprogs-58fdf52-mkapfs-volumes.patch、两个 xnu-abi-sync-variant-*.patch、SHA256SUMS | 5 | 269660 |
+| **合计** | **72** | **32763010** |
+
+`D:\beringia-backup-20261206\` 里留下的 `local-env\`（19 份 `local.env`）和 `wt-leftovers\small-files.tar.gz` 是唯一副本，移到了
+`E:\beringia-archive\backup-20261206-keep\`（上表），之后目录整个删除。第 1 节里“备份在 `D:\beringia-backup-20261206\`”
+的 bundle 因此已不存在：各树的独有内容在 gpu12 `.git` 的 `rescue/*` 分支里。
+
+`D:\macos25A353\full-payload\`（51 个文件）只有在 WSL 资产里有逐文件相同的副本时才删。
+`/home/solar/beringia-work/assets/25A353/installer/` 的 `ota-25A353-full/` 和其他子目录里都没有 payload 文件，按
+payload.000、.003、.050 的字节数在整个 `/home/solar/beringia-work/assets` 里也找不到，所以没有删，按清单的退路移到了 `E:\beringia-archive\macos25A353-payload\`（上表）。
+
+### 空间
+
+| 盘 | 之前空闲 | 之后空闲 |
+|---|---|---|
+| D: | 8066314240（7.5 GiB） | 258524057600（240.8 GiB；控制者删完 20261201-233146 后 241.0 GiB） |
+| E: | 3487740067840（3.17 TiB） | 2831666380800（2.58 TiB） |
+
+E: 的“之后”还包含第 5 节同一天从 C: 移来的 53 个 run（48807878218 字节）。exFAT 按簇分配，E: 上实际占用比上表的字节数多。
+
+### 以后
+
+- 按 ADR 0012 D6 移 run，`--dest` 用 `/mnt/e/beringia-archive/runs`（ADR 已改）。E: 没接上时不要跑：工具会自己建
+  `--dest`（`tools/docs/archive_runs.py:408` 的 `os.makedirs`），不会发现它不在 E: 上；先确认
+  `/mnt/e/beringia-archive/runs` 存在。
+- 从 D: 移来的 run 里，`docs/runs-archived.txt` 只逐行列了上面的 47 个和第 2 节的 40 个；其余的在
+  `/mnt/e/beringia-archive/runs/<id>/`，研究和计划文档引用它们时检查器仍按不存在报出（全部文档 DANGLING 287，与清理前逐行相同；其中 run 引用涉及 135 个 id，
+  97 个就在这些 run 里）。
+- `20261201-233146`：本任务删它时，删源进程删掉 10 个文件后中止（E: 副本在删除开始前已与完整的源逐条比对一致），
+  第二遍核对因 D: 上只剩真子集而报不一致，按规则没有再删。控制者随后把 D: 上剩下的 963 个文件逐个与 E: 比对（相对路径、大小、
+  SHA-256；其中 `e2e\log.` 以点结尾，要用 `\\?\` 路径访问，两边都是 365 字节、SHA-256 相同），全部一致后删除这个目录，
+  并删掉变空的 `D:\xnu-work\runs`、`D:\xnu-work`（日志：Windows 检出的
+  `r0/scratchpad/sdd/2026-12-06-project-consolidation/dclean/finish-233146.txt`）。所以 343 个 run 都已移到 E: 并从 D: 删除。
+- 按清单留在原处的：`D:\ws\evidence\` 里其余的空目录和标记文件；`D:\macos25A353\` 在 payload 移走后是空目录，不在清单的空目录名单里，没删。
+- `20261204-051045`（ADR 0012 里的旧里程碑 run）在 D: 上也没有找到，`docs/runs-archived.txt` 里仍是“已不存在”。
