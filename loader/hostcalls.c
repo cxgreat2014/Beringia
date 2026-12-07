@@ -94,11 +94,13 @@ static long ldr_after_halt(int cpu, unsigned long nr)
 /*
  * The per-NMI lines (D: a diagnostic NMI claimed, with where XNU was; F: one of Linux's own forwarded) are counted per
  * CPU and kind. In each second of a CPU's NMIs of a kind the first LDR_NMI_LINES are printed and the rest counted; the
- * next one after that second, or the stop (ldr_nmi_flush), prints the last of them with how many there were. An NMI
- * storm (debug_early_nmis, a backtrace request repeated while a CPU is stuck) then costs a few lines a second instead
- * of one an NMI: a line each, printed with interrupts off, made a Linux CPU print the console until a soft lockup
- * (runs 20261207-122456, -122552, and 43,521 F lines in run 20261207-123157). Only the CPU's own thread touches its
- * counts (ldr_forward), and the stop's flush runs after every CPU has ended.
+ * next one after that second, or the stop (ldr_nmi_flush), prints a summary of them: how many, and where the last was
+ * and how long ago. The summary is worded apart from the lines, so that it is not read as an NMI of its own moment
+ * (tests/host/wedge-check.sh checks the D lines after its marker). An NMI storm (debug_early_nmis, a backtrace request
+ * repeated while a CPU is stuck) then costs a few lines a second instead of one an NMI: a line each, printed with
+ * interrupts off, made a Linux CPU print the console until a soft lockup (runs 20261207-122456, -122552, and 43,521 F
+ * lines in run 20261207-123157). Only the CPU's own thread touches its counts (ldr_forward), and the stop's flush runs
+ * after every CPU has ended.
  */
 #define LDR_NMI_LINES 3
 enum { LDR_NMI_DIAG, LDR_NMI_LINUX, LDR_NMI_KINDS };
@@ -107,36 +109,27 @@ static struct ldr_nmi_log {
 	unsigned int shown;	/* lines printed in it */
 	unsigned long hidden;	/* NMIs not printed in it */
 	unsigned long last;	/* where the last of them was (bit 0: user mode) */
+	u64 last_tsc;		/* and when */
 } ldr_nmi_log[BERINGIA_MAX_CPUS][LDR_NMI_KINDS];
 
-static void ldr_nmi_print(int cpu, int kind, unsigned long where, unsigned long more)
-{
-	const char *mode = (where & 1) ? "user" : "kernel";
-	char tail[48] = "";
-
-	if (more)
-		snprintf(tail, sizeof(tail), "the last of %lu more in a second", more);
-	if (kind == LDR_NMI_DIAG)
-		bh_logf("xnu: cpu %d: diagnostic NMI: it was at %s %#lx%s%s%s", cpu, mode, where & ~1UL, more ? " (" : "",
-			tail, more ? ")" : "");
-	else
-		bh_logf("xnu: cpu %d: Linux's NMI, forwarded (it was at %s %#lx%s%s)", cpu, mode, where & ~1UL,
-			more ? "; " : "", tail);
-}
-
-/* The last NMI of a second whose line was not printed, with the count. */
+/* The summary of a second's NMIs whose lines were not printed. */
 static void ldr_nmi_flush_one(int cpu, int kind)
 {
 	struct ldr_nmi_log *l = &ldr_nmi_log[cpu][kind];
+	u64 ms = (rdtsc() - l->last_tsc) / max_t(u64, bh_tsc_hz() / 1000, 1);
 
-	if (l->hidden)
-		ldr_nmi_print(cpu, kind, l->last, l->hidden);
+	if (!l->hidden)
+		return;
+	bh_logf("xnu: cpu %d: %lu more %s in one second were not printed; the last, %llu ms ago, was at %s %#lx", cpu,
+		l->hidden, kind == LDR_NMI_DIAG ? "diagnostic NMIs" : "NMIs of Linux's forwarded", ms,
+		(l->last & 1) ? "user" : "kernel", l->last & ~1UL);
 	l->hidden = 0;
 }
 
 /* One NMI's line, or its count. */
 static void ldr_nmi_line(int cpu, int kind, unsigned long where)
 {
+	const char *mode = (where & 1) ? "user" : "kernel";
 	struct ldr_nmi_log *l;
 	u64 now = rdtsc();
 
@@ -148,13 +141,17 @@ static void ldr_nmi_line(int cpu, int kind, unsigned long where)
 		l->since = now;
 		l->shown = 0;
 	}
-	if (l->shown < LDR_NMI_LINES) {
-		l->shown++;
-		ldr_nmi_print(cpu, kind, where, 0);
+	if (l->shown >= LDR_NMI_LINES) {
+		l->hidden++;
+		l->last = where;
+		l->last_tsc = now;
 		return;
 	}
-	l->hidden++;
-	l->last = where;
+	l->shown++;
+	if (kind == LDR_NMI_DIAG)
+		bh_logf("xnu: cpu %d: diagnostic NMI: it was at %s %#lx", cpu, mode, where & ~1UL);
+	else
+		bh_logf("xnu: cpu %d: Linux's NMI, forwarded (it was at %s %#lx)", cpu, mode, where & ~1UL);
 }
 
 /* At the stop, every CPU ended: what is still counted, and a fresh start for the next run. */
