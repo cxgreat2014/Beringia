@@ -51,6 +51,25 @@ sudo scripts/run/experiment.sh --note "without Installer Progress" \
   --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 ```
 
+## rootless.py: SIP's file protection
+
+`build-container.sh` gives the System volume the protection System Integrity Protection expects of it, as the
+volume's own `/System/Library/Sandbox/rootless.conf` describes it: `SF_RESTRICTED` on every inode the configuration
+protects, and the `com.apple.rootless` attribute (the entry's storage class, often empty) on each entry it names. On
+25A353 this rule gives the flags Apple's own files carry: all but one of the system payload's 213 939 entries, and all
+of the OS and App cryptex images' ([../../docs/research/2026-12-07-system-image-root-fix.md](../../docs/research/2026-12-07-system-image-root-fix.md),
+section 9). The loader leaves SIP's file system protection on (`csrActiveConfig` 0x6d), and then XNU maps a dyld
+shared cache file only if it has the flag.
+
+```sh
+sudo python3 -I tools/disk/rootless.py xattrs rootless.conf MNT          # through linux-apfs-rw, mounted read-write
+sudo python3 -I tools/disk/rootless.py flags rootless.conf IMAGE 0       # the unmounted image
+python3 -I tools/disk/rootless.py check rootless.conf IMAGE 0 /System/Library/dyld/dyld_shared_cache_x86_64h
+```
+
+`check` only reads (the golden image, `chattr +i`, as it is) and exits 1 when any inode's flag or any attribute is not
+what the configuration says; the build runs it on the image it made.
+
 ## Per-run changes for the desktop and for probes
 
 These change a mounted image (as root) and all take the mount point last, so each fits `--image-patch`; chain several

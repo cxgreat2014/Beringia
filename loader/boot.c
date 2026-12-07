@@ -459,20 +459,19 @@ int ldr_boot_build(const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	/*
-	 * SIP off while bringing up; x86 XNU honours csrActiveConfig only with kBootArgsFlagCSRActiveConfig set
-	 * (bsd/kern/kern_csr.c:296-297; the XNU file:line here are xnu-12377.1.9's). 0x6f is what `csrutil disable`
-	 * sets (CSR_DISABLE_FLAGS, bsd/sys/csr.h:74) without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the
-	 * system behave as an Apple-internal build (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...).
-	 * CSR_ALLOW_UNRESTRICTED_FS (0x2) stays while the system image has no SIP flags: without it the shared region
-	 * maps a dyld shared cache file only if it has SF_RESTRICTED (bsd/vm/vm_unix.c:1436-1469), and
-	 * tools/disk/build-container.sh sets that flag on five firmlinked directories and nothing else. With 0x6d (run
-	 * 20261207-124923) launchd's cache was refused ("vnode is not SIP-protected"), launchd exited ("Library not
-	 * loaded: /usr/lib/libobjc.A.dylib") and XNU panicked; 0x6f on the same image passed the e2e (run
-	 * 20261207-123444). Setting the flags when the image is built is an open problem (docs/current-issues.md); the
-	 * record is section 7 of docs/research/2026-12-07-system-image-root-fix.md.
+	 * SIP as `csrutil disable` leaves it, but for two bits; x86 XNU honours csrActiveConfig only with
+	 * kBootArgsFlagCSRActiveConfig set (bsd/kern/kern_csr.c:296-297; the XNU file:line here are xnu-12377.1.9's).
+	 * 0x6d is CSR_DISABLE_FLAGS (bsd/sys/csr.h:74, 0x7f) without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make
+	 * the system behave as an Apple-internal build (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...),
+	 * and without CSR_ALLOW_UNRESTRICTED_FS (0x2): SIP's file system protection is on, as on a Mac. Then the shared
+	 * region maps a dyld shared cache file only if it has SF_RESTRICTED (bsd/vm/vm_unix.c:1436-1469), and a pageable
+	 * or auxiliary kernel collection likewise (libkern/c++/OSKext.cpp:13558-13579). The image carries that flag on
+	 * every inode macOS's own rootless.conf protects (tools/disk/build-container.sh, tools/disk/rootless.py); before
+	 * it did, 0x6d stopped launchd (run 20261207-124923) and this was 0x6f. The record is in sections 7 and 9 of
+	 * docs/research/2026-12-07-system-image-root-fix.md.
 	 */
 	ba->flags |= kBootArgsFlagCSRActiveConfig;
-	ba->csrActiveConfig = 0x6f;
+	ba->csrActiveConfig = 0x6d;
 	ba->KC_hdrs_vaddr = 0;		/* a bare kernel, not a kernel collection */
 
 	err = build_page_tables(ldr.pml4_pa);

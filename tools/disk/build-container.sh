@@ -29,6 +29,10 @@
 #   a volume group: execve fails with ENOENT while stat finds it (/usr/bin/grep, /usr/bin/id, run 20261202-092630),
 #   although the same links, written the same way, work in the single-volume image.
 # - Every directory gets INODE_NO_RSRC_FORK (tools/disk/apfs-inode-flags.py --dirs), as Apple's fsck_apfs wants.
+# - SIP's file protection, as the System volume's own /System/Library/Sandbox/rootless.conf gives it
+#   (tools/disk/rootless.py): the com.apple.rootless attributes, and SF_RESTRICTED on every inode it protects. While
+#   SIP's file system protection is on, as the loader leaves it, XNU maps a dyld shared cache file only with that flag
+#   (run 20261207-124923, docs/research/2026-12-07-system-image-root-fix.md sections 7 and 9).
 #
 # Then apfsck and tools/disk/apfs-volumes.py check the result, and OUTPUT_IMAGE is made immutable (chattr +i), as the
 # golden image is. SOURCE_IMAGE is only read, through a read-only loop device and a read-only mount; this script does
@@ -55,11 +59,11 @@ log "the container: $out ($size)"
 truncate -s "$size" "$out.tmp"
 "$mkapfs" -V BeringiaSystem:system:group -V "BeringiaSystem - Data:data:group" -V Preboot:preboot -V VM:vm "$out.tmp"
 
-inos=$(mktemp)
-trap 'rm -f "$inos"' EXIT
-unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" <<'EOF'
+inos=$(mktemp) rl=$(mktemp)
+trap 'rm -f "$inos" "$rl"' EXIT
+unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" "$rl" <<'EOF'
 set -euo pipefail
-src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5
+src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5 rl=$6
 src=$(mktemp -d) t=$(mktemp -d) app=$(mktemp -d) fl=$(mktemp) ex=$(mktemp)
 # Every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good (2026-12-02); then stop, and do no
 # more APFS work until WSL has restarted.
@@ -177,6 +181,10 @@ if [ -d "$app/System/Applications/Safari.app" ]; then
 fi
 python3 -I "$root/tools/disk/framework-links.py" "$t" | tail -1
 bringup_system "$t"
+# SIP's file protection as the volume's own rootless.conf gives it (tools/disk/rootless.py): its com.apple.rootless
+# attributes now, through the mount, and SF_RESTRICTED on each inode it protects once the container is unmounted.
+cp "$t/System/Library/Sandbox/rootless.conf" "$rl"
+python3 -I "$root/tools/disk/rootless.py" xattrs "$rl" "$t"
 lim umount "$t"
 
 echo "== Data: $(date +%T)"
@@ -240,6 +248,10 @@ for bsdfl in 0x00900000 0x00880000 0x00808000 0x00908000; do
 	python3 -I "$root/tools/disk/apfs-xattr-flags.py" "$out.tmp" 0 com.apple.fs.firmlink 0x4
 	# INODE_NO_RSRC_FORK on every directory: Apple's fsck_apfs calls a volume corrupt for each one without it
 	for v in 0 1 2 3; do python3 -I "$root/tools/disk/apfs-inode-flags.py" --dirs "$out.tmp" "$v" 0x8000; done
+log "SIP: SF_RESTRICTED where the System volume's rootless.conf protects"
+python3 -I "$root/tools/disk/rootless.py" flags "$rl" "$out.tmp" 0
+python3 -I "$root/tools/disk/rootless.py" check "$rl" "$out.tmp" 0 /System/Library/dyld/dyld_shared_cache_x86_64h ||
+	die "the System volume is not as its rootless.conf says (above)"
 log "apfsck"
 # a finding is reported, not fatal: the image is not anyone's golden image until a run has booted it
 "$apfsck" "$out.tmp" || log "warning: apfsck found problems in $out.tmp (above)"
