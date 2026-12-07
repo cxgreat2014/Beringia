@@ -41,15 +41,22 @@ archive list could not be written (each run moved before it is recorded, or else
 """
 import argparse
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_evidence  # noqa: E402
+
+_cas_spec = importlib.util.spec_from_file_location(
+    "logarchive_cas", Path(__file__).resolve().parents[1] / "archive" / "logarchive_cas.py")
+logarchive_cas = importlib.util.module_from_spec(_cas_spec)
+_cas_spec.loader.exec_module(logarchive_cas)
 
 DOC_SUFFIXES = ("*.md", "*.html")
 BASELINE_DOC = "docs/baseline.md"
@@ -296,6 +303,8 @@ def _free_bytes(path):
 
 def move_run(runs_dir, dest, run_id):
     """Copy, verify and delete one run; return (files, bytes). Raises MoveError."""
+    if Path(dest).name != "runs":
+        raise MoveError(f"--dest must be a runs directory, not {dest}")
     src = os.path.join(runs_dir, run_id)
     final = os.path.join(dest, run_id)
     tmp = os.path.join(dest, f".{run_id}.archive-tmp")
@@ -306,10 +315,20 @@ def move_run(runs_dir, dest, run_id):
         shutil.rmtree(tmp)
     before = manifest(src)
     files, size = _totals(before)
+    src_store = logarchive_cas.store_for_runs_root(Path(runs_dir))
+    dst_store = logarchive_cas.store_for_runs_root(Path(dest))
+    try:
+        mirror_bytes = logarchive_cas.refs_missing_bytes(Path(runs_dir) / run_id, src_store, dst_store)
+    except (OSError, ValueError) as e:
+        raise MoveError(f"{run_id}: refs cannot be mirrored: {e}") from e
     free = _free_bytes(dest)
-    if free < size + RESERVE:
-        raise MoveError(f"not enough space in {dest} for {run_id}: {size} bytes needed, {free} free "
-                        f"(keeping {RESERVE} free)")
+    if free < size + mirror_bytes + RESERVE:
+        raise MoveError(f"not enough space in {dest} for {run_id}: {size + mirror_bytes} bytes needed, "
+                        f"{free} free (keeping {RESERVE} free)")
+    try:
+        logarchive_cas.mirror_refs(Path(runs_dir) / run_id, src_store, dst_store)
+    except (OSError, ValueError) as e:
+        raise MoveError(f"{run_id}: refs cannot be mirrored: {e}") from e
     try:
         digests = _copy_tree(src, tmp)
         if manifest(tmp) != before:

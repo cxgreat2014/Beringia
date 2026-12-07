@@ -487,6 +487,50 @@ class ArchiveRunsTest(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         self.assertTrue((self.dest / R1 / "console.log").is_file())
 
+    def add_refs(self, run_id, data):
+        logarchive = self.runs / run_id / "macos-logs" / "logarchive"
+        logarchive.mkdir(parents=True, exist_ok=True)
+        sha = hashlib.sha256(data).hexdigest()
+        store = self.root / "shared" / "uuidtext"
+        store.mkdir(parents=True, exist_ok=True)
+        (store / sha).write_bytes(data)
+        (logarchive / "refs.tsv").write_text("path\tsha256\ndsc/a\t%s\n" % sha)
+        return sha
+
+    def test_move_run_mirrors_refs_to_dest_store(self):
+        sha = self.add_refs(R1, b"dsc")
+        self.dest.mkdir(parents=True)
+        archive_runs.move_run(str(self.runs), str(self.dest), R1)
+        self.assertEqual((self.dest.parent / "shared" / "uuidtext" / sha).read_bytes(), b"dsc")
+        self.assertFalse((self.runs / R1).exists())
+
+    def test_move_run_refuses_when_ref_missing(self):
+        logarchive = self.runs / R1 / "macos-logs" / "logarchive"
+        logarchive.mkdir(parents=True)
+        (logarchive / "refs.tsv").write_text("path\tsha256\ndsc/a\t%s\n" % hashlib.sha256(b"missing").hexdigest())
+        self.dest.mkdir(parents=True)
+        with self.assertRaises(archive_runs.MoveError):
+            archive_runs.move_run(str(self.runs), str(self.dest), R1)
+        self.assertTrue((self.runs / R1).exists())
+        self.assertFalse((self.dest / R1).exists())
+
+    def test_move_run_without_refs_is_unchanged(self):
+        self.dest.mkdir(parents=True)
+        archive_runs.move_run(str(self.runs), str(self.dest), R1)
+        self.assertTrue((self.dest / R1 / "console.log").is_file())
+        self.assertFalse((self.dest.parent / "shared").exists())
+
+    def test_move_run_counts_mirrored_bytes(self):
+        data = b"x" * 1024
+        self.add_refs(R1, data)
+        self.dest.mkdir(parents=True)
+        _files, size = archive_runs._totals(archive_runs.manifest(self.runs / R1))
+        with mock.patch.object(archive_runs, "_free_bytes", return_value=size + len(data) + archive_runs.RESERVE - 1):
+            with self.assertRaises(archive_runs.MoveError):
+                archive_runs.move_run(str(self.runs), str(self.dest), R1)
+        self.assertTrue((self.runs / R1).exists())
+        self.assertFalse((self.dest / R1).exists())
+
     def test_cli(self):
         self.doc(f"{R1}\n")
         r = subprocess.run([sys.executable, "-I", str(TOOL), "--runs", str(self.runs), "--dest", str(self.dest),
