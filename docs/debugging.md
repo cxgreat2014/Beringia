@@ -212,7 +212,8 @@ hosted tree, `xnu-12377.1.9` with the patches before hosted 0066; the line numbe
 So an NMI (the watch's, the stop's recall, Linux's own backtrace request) could reset the VM before a CPU's first user
 thread, and wedge or crash a CPU at any time later. Hosted patches 0066-0068 make the path valid from the moment a
 CPU loads XNU's IDT (the instructions between that `lidt` and XNU's `ltr` run on the host's boot TSS, which has an NMI
-stack since `aa5c42a`: [NMIs in a host call](#nmis-in-a-host-call)):
+stack, and a host call made there leaves the TR and XNU's TSS descriptor as it found them: [NMIs in a host
+call](#nmis-in-a-host-call)):
 
 - A hosted NMI takes a path of its own in `idt64_nmi` (0068). It stays on the CPU's NMI stack (IST2, 2 KB,
   doublemapped). Below the frame the CPU pushed there it saves the registers, GS and CR3, takes the kernel's GS and
@@ -331,12 +332,15 @@ points:
   XNU in a whole host call of its own, nested in nothing of this one's.
 - Between them every NMI goes through a transition IDT whose handler (`bh_tidt_nmi_in`, `bh_tidt_nmi_back`) only counts
   it in the world (`BHW_NMI_HELD`, where it landed, which way the call was going) and returns. Once Linux's IDT is back,
-  `bh_world_dispatch` sends a self-NMI for each one held (`bh_world_hand_over`, `host/arch/x86_64/world.c`): Linux's own
-  reach Linux's handlers, the host's reach `bh_cpu_nmi`'s claim. What is held after Linux's IDT is gone makes the
+  `bh_world_dispatch` sends a self-NMI for each one held (`bh_world_hand_over`, `host/arch/x86_64/world.c`, at most 16
+  a host call): Linux's own reach Linux's handlers, the host's reach `bh_cpu_nmi`'s claim, one host NMI per NMI. What is held after Linux's IDT is gone makes the
   trampoline go to Linux once more, right after the second commit point, in a host call of the host's own
   (`BH_HC_NMI`, 0xfff2, never passed to the loader). In a host call that forwards an XNU NMI, NMIs stay blocked until
-  an `iretq` on the Linux side; a self-NMI sent meanwhile waits for that, and the CPU merges what it cannot take yet,
-  as with any NMI that comes while one is pending.
+  the next `iretq`: on the Linux side for one of Linux's own (its reinjection), else `L_hosted_nmi`'s own, after which
+  the self-NMI comes in XNU and is forwarded again. The CPU merges what it cannot take yet, as with any NMI that comes
+  while one is pending; Linux's handlers lose nothing by that, but a merged host NMI (recall, diagnostic,
+  `debug_hc_nmi`) leaves its count pending, to be given up or taken for a later NMI of Linux's. That needs two NMIs
+  held in one host call, or more than 16.
 - The switch runs on a transition GDT (`bh_tgdt`, module memory, mapped in both worlds) in which both kernel code
   selectors, 0x08 and 0x10, are 64-bit code, with SS null. CR3 changes only while it is loaded, CS is reloaded on it,
   and each world's GDT is loaded only with that world's CS and a transition IDT whose gates use that CS. So the handler
@@ -349,6 +353,17 @@ points:
 - The host's boot TSS has an NMI stack of its own (IST2, and IST1 when the caller gives none: `bh_world_boot_tables`),
   so an NMI between XNU's `lidt` and `ltr` (`osfmk/i386/mp_desc.c:519`, `:523`), while the boot TSS is still loaded,
   takes XNU's hosted path there. Before, its IST2 was 0 (a fault, then a double fault).
+- A host call leaves the TR as it found it. `to_foreign` used to load TR from the foreign GDT's descriptor at the TR's
+  selector, marking it busy; in that window the GDT is XNU's (loaded at `mp_desc.c:517`, its `KERNEL_TSS` 0x40
+  descriptor made available at `:496`, `osfmk/i386/seg.h:282`) while the TR still holds the boot TSS, so the forward's
+  host call left XNU's TSS loaded and busy, and XNU's own `ltr` (`set_tr`, `:523`, `osfmk/i386/proc_reg.h:370-373`)
+  took a #GP. Now `bh_round_trip` keeps a copy of the TR's TSS descriptor whenever the loaded GDT shows it (a busy TSS at
+  the TR's selector); when it finds an available one there instead (a GDT loaded, its TR not yet), `to_foreign` puts
+  the copy back into TR through a GDT of the world's own (`tr_gdt`) and leaves the foreign descriptor available. The
+  copy is the TR's own unless a foreign kernel loads a TR and then another GDT with no host call in between; XNU's only
+  `ltr` is that one, after its `lgdt` (`:517-523`). CPU 0's second `cpu_desc_load`, after `cpu_data_realloc`, has the
+  same window with the master TSS in TR, and the same answer. `selftest_tr` checks it (below); XNU's window itself is
+  two instructions that no knob can aim at.
 
 The CPU's end logs `cpu N: H NMI(s) held in its host calls' switches (I on the way in, B on the way back; the last at
 SYMBOL), handed to Linux with S self-NMI(s), R round trip(s) for them`. `debug_hc_nmi` puts software NMIs (`int $2`)
@@ -359,7 +374,7 @@ real one does but does not block NMIs. `selftest_nmi=N` checks the four points w
 
 - Before (host `cf7ed91`, `red3d.sh` in `/home/solar/beringia-work/evidence/wedge-t3d/`). Run `20261207-162150`: one
   software NMI at point 1 of XNU CPU 1's next host call. Its D line is at `bh_dbg_nmi+0x70`; then 302 `Linux's NMI,
-  forwarded` lines at that address in 0.26 s, each followed by Linux's `NMI: PCI system error (SERR) ... Dazed and
+  forwarded` lines at that address in 0.32 s, each followed by Linux's `NMI: PCI system error (SERR) ... Dazed and
   confused`: the outer call ran as the nested call's `FORWARD_IRQ` 2, again and again (run `20261207-123157`'s
   pattern). The stop ended it, each round being a host call. Run `20261207-163213`: one at point 2. CPU 1 made no host
   call any more (the watch's A line 3.2 s later), its three diagnostic NMIs found it at `bh_dbg_nmi+0x72`, and the
@@ -371,7 +386,8 @@ real one does but does not block NMIs. `selftest_nmi=N` checks the four points w
   calls that forward an XNU NMI, while `debug_early_nmis=300` sent real NMIs into XNU on every CPU), every one held and
   claimed (`0 not claimed`). Real NMIs landed in the switches too: the runs held 1,159 and 971 in all, 459 and 271 more
   than they injected, the last of them at `to_linux+0x17f`, `to_linux+0x1bc`, `to_linux+0x28`, `to_linux+0x194`,
-  `bh_round_trip+0x117` and others. `debug_early_nmis`' 1,200 were
+  `bh_round_trip+0x117` and others. (Run `20261207-163818` and the first self-tests ran the uncommitted tree that became
+  `aa5c42a` and `098876c`; run `20261207-164605` ran `197c56e`.) `debug_early_nmis`' 1,200 were
   all claimed, `wedge-check.sh 1` passed, and the stop's recall brought CPU 1 back; no `Uhhuh`, F line, soft lockup or
   stall. The self-tests `selftest_nmi=2000` (2 CPUs) and `selftest_nmi=4000` (4 CPUs, with a wedge and sleeps) held
   and claimed every one (the run queue's logs of jobs `wedge-3d-nmi-st` and `wedge-3d-nmi4-st`, 2026-12-07 16:35 and
@@ -381,8 +397,9 @@ real one does but does not block NMIs. `selftest_nmi=N` checks the four points w
   them held in host calls' switches (all on the way in), 13,700-13,900 kernel lines in about 104 s (3c's attempt had
   23,772 D lines alone in its first 40 s and reset the VM), no soft lockup or stall, an orderly halt. In the second
   run six of the knob's NMIs came more than 2 ms after they were sent, were given up, and then reached XNU or Linux
-  unclaimed: five F lines and six of Linux's `NMI: PCI system error (SERR) ... Dazed and confused` (debug only; its
-  table row above).
+  unclaimed: five F lines and six of Linux's `NMI: PCI system error (SERR)` lines, five of them with `Dazed and
+  confused` (debug only; its table row above). On this host every NMI Linux does not claim prints that SERR line (port
+  0x61 reads 0xff) and never reaches `Uhhuh`, so a test for unknown NMIs must count both.
 
 What is left:
 
@@ -393,9 +410,14 @@ What is left:
   registers can point (`osfmk/i386/pcb.c:243-283` allows user addresses only), and takes no #GP; a #DF is fatal by
   itself. A debugger's breakpoint in that code (XNU's, or one Linux leaves in DR7, which the host does not switch, on
   memory both worlds map) or a recoverable #MC could. Not changed.
-- An NMI while a CPU is still on the host's boot IDT (XNU CPU 0 before `cpu_desc_load`) is an exception there
-  (`BH_HC_TRAP`) and ends that CPU's run; the watch sends none there, Linux's own can still come. Not in a host call;
-  not changed.
+- An NMI while a CPU is still on the host's boot IDT (every XNU CPU from its entry until its `cpu_desc_load`) is an
+  exception there (`BH_HC_TRAP`) and ends that CPU's run; the watch sends none there, Linux's own can still come. Not
+  in a host call; not changed.
+- `selftest_tr=1` (since the fix of the TR): each test CPU loads a second GDT whose TSS descriptor is available, makes a
+  host call, probes which TSS the TR holds (an IST1 gate's stack), then loads that TSS itself. Before the fix both
+  CPUs took a #GP at their `ltr` and the probe found the second TSS already in TR; after it, the boot TSS until the
+  test's own `ltr`, then the second (the run queue's logs of jobs `wedge-3d-f1-tr-red-st` and `wedge-3d-f1-tr-st`,
+  2026-12-07 18:37 and 18:38, in `/home/solar/beringia-work/runq/logs/`).
 
 `LINUX_KDIR` is the WSL2 kernel tree you built (`scripts/host/wsl-kernel.sh`). Paths are in `local.env` (git-ignored;
 absolute paths so they also work under sudo/root).
@@ -624,6 +646,7 @@ costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
 | `beringia_host.ko wedge_secs=3 wedge_nmis=3`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs; `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](#the-run-time-wedge-watch)). |
 | `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
+| `beringia_host.ko selftest_tr=1` | self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `beringia_host.ko selftest_nmi=N` | self-test: N software NMIs into the test kernel's host calls, at all four points of `debug_hc_nmi`; each must be held, handed to Linux and claimed ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `beringia_host.ko debug_hc_nmi=N debug_hc_nmi_at=M`, `debug_hc_nmi_cpu=C debug_hc_nmi_nr=X debug_hc_nmi_a1=Y` | (debug; writable; defaults 0, 0, -1, -1, -1) N software NMIs (`int $2`) into host calls of hosted CPU C with number X and first argument Y (-1: any), at the points of mask M: 1 on the way in, 2 on the way back, 4 and 8 inside the two switches. Each is claimed as the host's (D line, or `an NMI found Linux CPU` once held). Write M last: it arms them ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `beringia_xnu.ko dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
