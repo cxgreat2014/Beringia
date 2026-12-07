@@ -1338,6 +1338,8 @@ static void display_unmap(unsigned int id)
 
 	if (!d->open)
 		return;
+	if (d->revoked)	// on_ring_sigbus put anonymous pages there; whichever comes first, its CLOSE or the loop
+		fprintf(stderr, "beringia-gpud: ring %u: display ring revoked before its close was read\n", id);
 	munmap(d->base, d->ring_size);
 	d->base = 0;
 	d->open = 0;
@@ -2068,6 +2070,8 @@ void capture_close(unsigned int ring)
 	c = &cap[ring];
 	if (capture_reg)
 		capture_ring_unmap(capture_reg, ring);  // its surfaces are not published again
+	if (c->revoked)
+		fprintf(stderr, "beringia-gpud: ring %u: capture ring revoked before its close was read\n", ring);
 	munmap(c->base, c->ring_size);
 	free(c->chunk);
 	if (c->bad)
@@ -2484,14 +2488,10 @@ static int supervise(const char *spec)
 		reap();
 		// Rings the host took back before their CLOSE came (on_ring_sigbus): no longer served; the CLOSE confirms
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
-			if (disp[id].open && disp[id].revoked) {
-				fprintf(stderr, "beringia-gpud: ring %u: display ring revoked before its close was read\n", id);
+			if (disp[id].open && disp[id].revoked)
 				display_unmap(id);
-			}
-			if (cap[id].open && cap[id].revoked) {
-				fprintf(stderr, "beringia-gpud: ring %u: capture ring revoked before its close was read\n", id);
+			if (cap[id].open && cap[id].revoked)
 				capture_close(id);
-			}
 		}
 
 		// Registrations that arrived since the last poll: a PRESENT that names one is not a miss
