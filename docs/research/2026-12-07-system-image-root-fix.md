@@ -641,7 +641,7 @@ usage.md 的镜像一节、ADR 0011、`docs/baseline.md` 仍写着 `system.crypt
   - `system.golden.img` 让 WindowServer 在 `MetalTiledBacking::PrepareForUse` 抛异常（`consecutiveCrashCount=15`）。
 - `docs/research/2026-12-05-build-artifact-hygiene.md:7-14` 对同样的症状给出另一个原因：每次 run 拷入的是旧的 `XnuCpuMetal.bundle`（12-01 构建），缺 12-04 加的 `newTiledTextureWithDescriptor:offset:bytesPerRow:`。那也是先前 agent 的记录。
 - 两种说法都未核实。
-- 而且本任务之后，入口不再能自己选镜像；`system.golden.img` 只剩 gpu-main 的 local.env 还指向它（见 5.5）。所以那条注释不留，也不改写成一行说明。
+- 而且本任务之后，入口不再能自己选镜像；`system.golden.img` 只剩几个工作树的 local.env 还指向它，不止 gpu-main 一个（见 5.5）。所以那条注释不留，也不改写成一行说明。
 - P1 的 GPU 路径在容器上能否工作，由 Task 7 Step 3 验证（计划 Review Focus 2）。
 
 ### 5.4 测试
@@ -680,7 +680,7 @@ usage.md 的镜像一节、ADR 0011、`docs/baseline.md` 仍写着 `system.crypt
 ```
 test_env_default_is_container ... FAIL          (AssertionError: False is not true : BERINGIA_GOLDEN='')
 test_local_env_and_the_caller_override_the_default ... ok
-test_no_entry_picks_its_own_golden ... FAIL     (13 行：remote-run.sh:21,63  ring-run.sh:36  ws-metal-trial.sh:58
+test_no_entry_picks_its_own_golden ... FAIL     (12 行：remote-run.sh:21,63  ring-run.sh:36  ws-metal-trial.sh:58
                                                  chrome-demo.sh:18,67  run-p1.sh:60,61,63  preflight.py:10,42  joint.sh:199)
 Ran 3 tests ... FAILED (failures=2)
 ```
@@ -694,6 +694,9 @@ Ran 3 tests ... FAILED (failures=2)
 
 **rebase 之后**：分支 rebase 到 work-144hz 的 `3443838`，重跑同两条命令：`Ran 3 tests … OK`，全套 `Ran 132 tests … OK`。全套多出的 14 个测试来自基底上的新提交，本任务没有改动它们。
 
+- 这两次重跑是在 `03f42ef` 上做的（两个输出文件的首行都写着 `tree 03f42ef`）。之后提交又 amend 了一次，成为 `44c37a0`。amend 只改了本文（+5/−1），代码和测试与 `03f42ef` 相同，所以这份 GREEN 也适用于 `44c37a0`。
+- Task 5 把分支 rebase 到 work-144hz 的 `34b328c`，这个提交随之成为 `95fa865`。
+
 **证据链接**：`tools/docs/check_evidence.py` 检查本文：DANGLING 0。`docs/usage.md`（11）和 `docs/debugging.md`（1）的 DANGLING 数与 `3443838` 上的相同，都不在本任务改的行里。
 
 **输出原文**：`/home/solar/beringia-work/evidence/image-root-fix/` 下的 `t4-red.txt`、`t4-green.txt`、`t4-suite.txt`，以及 rebase 之后的 `t4-green-rebased.txt`、`t4-suite-rebased.txt`。
@@ -701,6 +704,14 @@ Ran 3 tests ... FAILED (failures=2)
 ### 5.5 local.env（不进 git，本任务不改）
 
 gpu-main 的 `local.env:20` 是 `: "${BERINGIA_GOLDEN:=/home/solar/beringia-work/assets/25A353/system.golden.img}"`，上面 `:18-19` 是它的注释。没有设置 `BERINGIA_CHROME_GOLDEN`、`BERINGIA_REMOTE_GOLDEN`、`BERINGIA_JOINT_GOLDEN`。
+
+指向 `system.golden.img` 的不只 gpu-main 的 local.env。（第一版写成“只有 gpu-main 一个”，这不对。Task 4 的审查指出了另外两个，修复写在 Task 5。）
+
+| 工作树的 local.env | 那一行 | 现状（Task 5 时查看，2026-12-07） |
+|---|---|---|
+| `/home/solar/wt/gpu-main/local.env` | `:20` | 仍在 |
+| `/home/solar/wt/gpu12/local.env` | `:20`，同一行；`:22` 的启动参数也有 `beringia_hide_preboot=1` | 仍在。gpu12 是冻结的树，只作记录，不改 |
+| `/home/solar/wt/tmp-bs1/local.env` | `:20`（据 Task 4 审查） | 这个目录已不存在，无法复核，未核实 |
 
 - 以前各入口用自己的默认值盖过这一行，所以它们启动的是 `system.cryptex.img`。
 - 本任务之后，入口不再设置 golden，local.env 这一行就会生效，启动 `system.golden.img`。p1-gpu 的门禁会拒绝它，其他入口不会。
