@@ -155,8 +155,13 @@ def migrate_bmp_dir(directory, apply, manifest=None):
         key = (sha, width, height)
         if key in by_sha:
             file = by_sha[key]
-            if not _png_ok(directory / file, sha, width, height):
-                summary.failures.append("%s: the shared PNG differs" % path)
+            png = directory / file
+            if png.exists():
+                if not _png_ok(png, sha, width, height):
+                    summary.failures.append("%s: the shared PNG differs" % path)
+                    continue
+            elif apply:
+                summary.failures.append("%s: the shared PNG is missing" % path)
                 continue
         else:
             file = path.stem + ".png"
