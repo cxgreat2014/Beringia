@@ -13,7 +13,7 @@ main-integrate 是它的 worktree），git 2.43。完整命令输出（cherry �
   加了这一行。没有提交标为“移植”，所以 Step 3 没有 cherry-pick。
 - origin/main 对 main 是 0 个 `+`，64 个 `-`。但 main 不包含 origin/main（merge-base `9f02b87`），向 origin 推 main
   不是快进（§6）。
-- work-144hz 已 rebase 到 main，吸收 `c8882aa`：旧尖端 `bf95cfc` → 新尖端 `2e66ceb`（本文档的提交在它之上），
+- work-144hz 已 rebase 到 main，吸收 `c8882aa`：旧尖端 `bf95cfc` → 新尖端 `dc5aa45`（本文档的提交在它之上），
   157 个提交。2 处冲突都在第一个提交 `dca5d8f`，已解决（§3.1）。rebase 前后**逐提交的树完全相同**（157/157）：
   `dca5d8f` 本来就带着 `c8882aa` 的全部改动（`docs/research/2026-12-04-high-refresh.md` 末段 3 行由 `dca5d8f` 的
   改写取代，见 §3.1），所以这次吸收只改历史，不改任何文件（§3.2）。
@@ -202,7 +202,7 @@ work-144hz 上加了 `e566502`、`4ecf778`、`bf95cfc`（`git rev-list --count 5
 1. `git tag archive/work-144hz-pre-rebase-20261207 work-144hz`（`bf95cfc`）。
 2. `git -C /home/solar/wt/gpu12 worktree add -b tmp/rebase-144hz /home/solar/wt/tmp-rebase-144hz work-144hz`，复制
    gpu-main 的 `local.env` 进去，在那里 `git rebase main`；回归也在那里跑（§3.3）。
-3. 在 `/home/solar/wt/gpu-main`：`git rev-parse HEAD` 仍等于 tag（`bf95cfc`），于是 `git reset --keep 2e66ceb`。
+3. 在 `/home/solar/wt/gpu-main`：`git rev-parse HEAD` 仍等于 tag（`bf95cfc`），于是 `git reset --keep dc5aa45`。
    之前之后 `git status --short` 都只有那三项别人的改动（`M tools/debug/boot-window-diag.sh`、`?? tools/perf/link-fps`、
    `?? tools/perf/vk-probe`），`tools/debug/boot-window-diag.sh` 的 md5 前后相同。
 4. `git worktree remove /home/solar/wt/tmp-rebase-144hz`，`git branch -D tmp/rebase-144hz`。
@@ -220,7 +220,7 @@ rebase 只停了一次，在 1/157 `dca5d8f`，两个文件冲突（冲突现场
 | `gpu/dxg/scripts/ws-metal-trial.sh` | `dca5d8f` | `c8882aa` 与 `dca5d8f` 加了同样的两行（`BERINGIA_TRIAL_READ_WHOLE` 的 A/B，`org.beringia.readwhole` 探针），git 合成一份；冲突块里 main 一侧为空，`dca5d8f` 一侧是 `BERINGIA_TRIAL_PROXY` 的 netprobe 块（`if [ -n "$proxy" ] … fi`） | 两行 READ_WHOLE 保留一次（两边逐字相同），其后接 proxy 块。结果与 `dca5d8f:gpu/dxg/scripts/ws-metal-trial.sh` 逐字节相同；`c8882aa` 加的行全部在结果里 |
 | `docs/research/2026-12-04-high-refresh.md` | `dca5d8f` | 两边都在原文件末尾（`55d1406` 版的第 152 行）之后追加。`c8882aa` 追加的内容 `dca5d8f` 里也有（自动合并），只有最后一段的末三行不同：main 写 “This run is intentionally left live for the user. …”，`dca5d8f` 写 “This run was initially left live for the user, then stopped and harvested for the network investigation below. …”，其后是 `dca5d8f` 新增的 “P0: guest Chrome has no network” 等各节 | 用 `dca5d8f` 的措辞：同一段的同样陈述（run `20261204-181141` 消除了交替花屏、不声称新的 FPS），加上后来的事实（该 run 后来被停下并收集）；保留它新增的各节。结果与 `dca5d8f:docs/research/2026-12-04-high-refresh.md` 逐字节相同；`c8882aa` 加的行里只有这三行不在结果中 |
 
-其余 156 个提交没有冲突。`git range-diff main archive/work-144hz-pre-rebase-20261207 2e66ceb`
+其余 156 个提交没有冲突。`git range-diff main archive/work-144hz-pre-rebase-20261207 dc5aa45`
 （`EV/range-diff-pre-vs-post-rebase.txt`）：156 个 `=`，1 个 `!`（`1: dca5d8f ! 1: d80fe60`）。`d80fe60` 的补丁正好是
 `dca5d8f` 去掉 `c8882aa` 已带来的部分：不再改 6 个文件（`gpu/dxg/src/xr_ring.c`、`gpu/dxg/test/ring/fake_iokit.h`、
 `gpu/dxg/test/ring/ring_test.c`、`kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h`、
@@ -238,9 +238,9 @@ rebase 只停了一次，在 1/157 `dca5d8f`，两个文件冲突（冲突现场
 ### 3.2 终态验证
 
 ```
-$ git diff --stat archive/work-144hz-pre-rebase-20261207 2e66ceb
+$ git diff --stat archive/work-144hz-pre-rebase-20261207 dc5aa45
 （无输出）
-$ git rev-parse archive/work-144hz-pre-rebase-20261207^{tree} 2e66ceb^{tree}
+$ git rev-parse archive/work-144hz-pre-rebase-20261207^{tree} dc5aa45^{tree}
 c1790cb12382446f05e91c9157fb3757f16d1705
 c1790cb12382446f05e91c9157fb3757f16d1705
 $ git diff --stat dca5d8f d80fe60
@@ -254,7 +254,7 @@ $ git diff --stat dca5d8f d80fe60
 `git rev-list --count work-144hz..main` = 0，`git cherry -v work-144hz main` 无输出）。所以 gpu-main 的
 `git reset --keep` 没有改写任何文件。
 
-新旧 sha 对照：`EV/rebase-sha-map.txt`（每行“旧 新”；第一行 `dca5d8f d80fe60`，最后一行 `bf95cfc 2e66ceb`）。157 个
+新旧 sha 对照：`EV/rebase-sha-map.txt`（每行“旧 新”；第一行 `dca5d8f d80fe60`，最后一行 `bf95cfc dc5aa45`）。157 个
 提交的作者、作者时间、主题都不变（两段 `git log --format='%an %ae %ad %s'` 的 diff 无输出）；提交者时间变为
 2026-12-07 01:11:34 +0900。
 
@@ -263,9 +263,9 @@ $ git diff --stat dca5d8f d80fe60
 | 测试 | 树 | 结果 | 日志 |
 |---|---|---|---|
 | `python3 -m unittest discover -s tests/tools -p 'test_*.py'`（worktree 根目录） | `bf95cfc`（rebase 前） | rc=0，Ran 91 tests，OK | `EV/unittest-pre-rebase-bf95cfc.log` |
-| 同上 | `2e66ceb` | rc=0，Ran 91 tests，OK | `EV/unittest-post-rebase-2e66ceb.log` |
-| `make -s -C host KDIR="$LINUX_KDIR"`（solar，先 source `scripts/lib/env.sh`） | `2e66ceb` | rc=0；输出含 objtool 警告（`unreachable instruction`、`relocation to !ENDBR`） | `EV/host-build-2e66ceb.log` |
-| `runq.sh submit --name t4-selftest --cwd /home/solar/wt/tmp-rebase-144hz -- env BERINGIA_NO_BUILD=1 scripts/run/selftest.sh 10 2 50` | `2e66ceb` | job `20261207-011306-t4-selftest-378325`：rc=0，`selftest: PASSED`，`insmod rc=0, kernel warnings: 0`，2 个 CPU 10 s 共 925063 次循环，安全网捕获 0 | `/home/solar/beringia-work/runq/logs/20261207-011306-t4-selftest-378325.log`（副本 `EV/selftest-2e66ceb-runq.log`） |
+| 同上 | `dc5aa45` | rc=0，Ran 91 tests，OK | `EV/unittest-post-rebase-dc5aa45.log` |
+| `make -s -C host KDIR="$LINUX_KDIR"`（solar，先 source `scripts/lib/env.sh`） | `dc5aa45` | rc=0；输出含 objtool 警告（`unreachable instruction`、`relocation to !ENDBR`） | `EV/host-build-dc5aa45.log` |
+| `runq.sh submit --name t4-selftest --cwd /home/solar/wt/tmp-rebase-144hz -- env BERINGIA_NO_BUILD=1 scripts/run/selftest.sh 10 2 50` | `dc5aa45` | job `20261207-011306-t4-selftest-378325`：rc=0，`selftest: PASSED`，`insmod rc=0, kernel warnings: 0`，2 个 CPU 10 s 共 925063 次循环，安全网捕获 0 | `/home/solar/beringia-work/runq/logs/20261207-011306-t4-selftest-378325.log`（副本 `EV/selftest-dc5aa45-runq.log`） |
 
 selftest 在新尖端通过，没有在 `bf95cfc` 上重跑（两者的树相同）。
 
@@ -294,7 +294,7 @@ $ git tag archive/work-gpu12-20261204 work-gpu12              # eccdf1a
   经用户同意推 `backup/work-144hz` 是新建分支，不需要强推；三份问题计划完成后合进 main，只要 main 未动就可以快进。
 - **仍在旧历史上的本地分支**：`git for-each-ref --contains dca5d8f refs/heads` 列出 `rescue/gpu-main-20261206/wip`
   （rescue 分支，不动）和临时分支。要把这样的分支接到新历史上，用 `EV/rebase-sha-map.txt` 找到新 sha，
-  `git rebase --onto <新 sha> <旧 sha> <分支>`（例如 `--onto 2e66ceb bf95cfc`）；每对新旧提交的树相同，重放面对的是
+  `git rebase --onto <新 sha> <旧 sha> <分支>`（例如 `--onto dc5aa45 bf95cfc`）；每对新旧提交的树相同，重放面对的是
   同样的内容。
 
 ## 7. 证据文件（`EV/` = `/home/solar/beringia-work/evidence/consolidation-20261206/task4/`）
@@ -308,5 +308,5 @@ $ git tag archive/work-gpu12-20261204 work-gpu12              # eccdf1a
   `c8882aa-high-refresh.diff`、`high-refresh-main-vs-dca5d8f.diff`、`range-diff-pre-vs-post-rebase.txt`、
   `rebase-sha-map.txt`、`rebased-commits.txt`、`diff-stat-pre-vs-post.txt`（空）
 - gpu-main：`gpu-main-status-before-reset.txt`、`gpu-main-status-after-reset.txt`、`foreign-md5-before.txt`
-- 回归：`unittest-pre-rebase-bf95cfc.log`、`unittest-post-rebase-2e66ceb.log`、`host-build-2e66ceb.log`、
-  `selftest-2e66ceb-runq.log`
+- 回归：`unittest-pre-rebase-bf95cfc.log`、`unittest-post-rebase-dc5aa45.log`、`host-build-dc5aa45.log`、
+  `selftest-dc5aa45-runq.log`

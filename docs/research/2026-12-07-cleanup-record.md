@@ -51,7 +51,7 @@ run“按规则直接移”，构建目录“未引用的直接删除”。下�
 - 每移走一个，就在 `docs/runs-archived.txt` 写一行 `<id> /mnt/d/beringia-archive/runs/<id>（移动于 <日期>，<备注>）`；
   同一个 id 已有的行被替换，不会重复。
 
-2026-12-07 的执行（在 work-144hz `f8d29da` 的工作树里）：
+2026-12-07 的执行（在 work-144hz `998524d` 的工作树里）：
 
 ```
 python3 -I tools/docs/archive_runs.py --runs /mnt/c/Users/solar/xnu-work/runs --dest /mnt/d/beringia-archive/runs \
@@ -70,10 +70,10 @@ python3 -I tools/docs/archive_runs.py ... --apply       # 同样的参数；日�
   释放出来，原因未核实。可能是系统还原的卷影副本保留了被删文件的块，要用管理员权限的 `vssadmin list shadowstorage` 查。
 - 仓库里没有任何文件（文档或代码）提到这 40 个 id，`docs/runs-archived.txt` 除外（`git grep`，移动之后）。
 - 检查器对全部文档（工作树里所有 `*.md`、`*.html`，加上 `docs/runs-archived.txt`）报 DANGLING 299。对 Task 10 改动之前的树
-  （`f8d29da`，它的 runs-archived.txt 里还没有这 40 个 id）、同一组文档、同一个 runs 目录是 300，两边逐行相同，只差本次在
+  （`998524d`，它的 runs-archived.txt 里还没有这 40 个 id）、同一组文档、同一个 runs 目录是 300，两边逐行相同，只差本次在
   ADR 0012 里改掉的 docs/status.md 一条。所以这 299 条都是此前就有的（不存在的旧 run、改名或尚未产出的路径、别的仓库的
   commit），没有一条来自这次移动。输出在证据目录的 task10-check-evidence-all-docs.txt 和 task10-check-evidence-all-docs-before.txt。
-  本记录落地前在 work-144hz `de7d8d9` 上重跑，是 DANGLING 295：少掉的 4 条是 wedge 计划引用的 tests/host/wedge-check.sh，
+  本记录落地前在 work-144hz `dca499d` 上重跑，是 DANGLING 295：少掉的 4 条是 wedge 计划引用的 tests/host/wedge-check.sh，
   之后的提交建了它；其余逐行相同（证据目录 task10-check-evidence-all-docs-fix1.txt）。
 - 以后按规则清理，用同样的命令（`--note` 写当次的来由），但要注意两点：
   - 保护清单来自运行它的那棵树的文档（当前目录所在的仓库，或 `--repo` 指定的），所以要在 `/home/solar/wt/gpu-main`

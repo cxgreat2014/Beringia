@@ -78,13 +78,13 @@
   - **CLI**：`python3 -I tools/debug/vail_probe.py --log FILE`。打印 `VAIL_SUPPORTED=0|1|unknown`、`VAIL_STATUS=<status>`、`VAIL_W3=0x%08x|none`。退出码：`captured` 为 0，`mismatch` 为 2，其他为 1。
   - **保留 `extract(text)`**，供旧调用方使用。
 
-- [x] **Step 1: 用 BTF 核对偏移** — `8db6175`
+- [x] **Step 1: 用 BTF 核对偏移** — `5c02e52`
   - 运行（root）：`pahole -F btf -C dxgkvmb_command_getinternaladapterinfo_return /sys/kernel/btf/vmlinux`。
   - 如果 BTF 里没有这个类型，就改用 `pahole -C dxgkvmb_command_getinternaladapterinfo_return /home/solar/w/src/wsl-kernel/vmlinux`，并先确认 `sha256sum /mnt/c/Users/solar/wsl-x86/bzImage /home/solar/w/src/wsl-kernel/arch/x86/boot/bzImage` 两个值相同。
   - 预期：`is_vail_supported` 所在行的偏移注释是字节 12、位 2，即 `/* 12: 2 4 */` 这种形式；`va_backed_vm` 是 12:5，`async_msg_enabled` 是 12:6，`hw_sch_enabled` 是 12:3。
   - 把输出存成证据目录下的 `pahole.txt`。只要和这里不一致，就停下来报告，不要继续。
 
-- [x] **Step 2: 先写测试**。在 `tests/tools/test_vail_probe.py` 中新增下面这些测试，现有的 `test_extract` 保留： — `8db6175`
+- [x] **Step 2: 先写测试**。在 `tests/tools/test_vail_probe.py` 中新增下面这些测试，现有的 `test_extract` 保留： — `5c02e52`
 
 ```python
 CAP = "vail_probe: ret=0 size=%d w0=00000c03 w1=00000000 w2=00000000 w3=%s vail_supported=%d va_backed=%d async_msg=%d hw_sch=%d\n"
@@ -114,11 +114,11 @@ def test_cli_exit_codes(self):              # via main(["--log", tmpfile]): 0 / 
 
   - 上面 `w0=00000c03` 只是测试夹具里的任意值，不是证据。
 
-- [x] **Step 3: 运行，确认失败** — `8db6175`
+- [x] **Step 3: 运行，确认失败** — `5c02e52`
   - 命令：`cd /home/solar/wt/gpu-main && python3 tests/tools/test_vail_probe.py -v`
   - 预期：报 `ImportError`，因为还没有 `decode`。
 
-- [x] **Step 4: 在 `tools/debug/vail_probe.py` 实现 `decode(text) -> dict`，并更新 `main`** — `8db6175`
+- [x] **Step 4: 在 `tools/debug/vail_probe.py` 实现 `decode(text) -> dict`，并更新 `main`** — `5c02e52`
   - 判定顺序：
     1. 找最后一条捕获行；
     2. `ret < 0` → `failed`；
@@ -128,7 +128,7 @@ def test_cli_exit_codes(self):              # via main(["--log", tmpfile]): 0 / 
     6. 什么都没有 → `not-captured`。
   - 只用标准库。
 
-- [x] **Step 5: 写 `tools/debug/vail-probe.bt`** — `8db6175`
+- [x] **Step 5: 写 `tools/debug/vail-probe.bt`** — `5c02e52`
   - 以 b4 文档 `:44-58` 的程序为底，改动三处：
     - BEGIN 打印 `vail_probe: armed`；
     - kprobe 在 `dxgvmb_send_sync_msg` 上（armed 时）同时保存 arg3 和 arg4，arg4 是 `result_size`；
@@ -136,9 +136,9 @@ def test_cli_exit_codes(self):              # via main(["--log", tmpfile]): 0 / 
   - END 打印 `vail_probe: done=%d`（`@done`）。
   - 静态检查：`bpftrace -d /dev/null tools/debug/vail-probe.bt >/dev/null` 不报语法错误。如果这个版本不支持 `-d`，就改用 `bpftrace --dry-run`。
 
-- [x] **Step 6: 运行，确认通过**：`python3 tests/tools/test_vail_probe.py -v`，预期全部 OK。 — `8db6175`
+- [x] **Step 6: 运行，确认通过**：`python3 tests/tools/test_vail_probe.py -v`，预期全部 OK。 — `5c02e52`
 
-- [x] **Step 7: Commit** — `8db6175`
+- [x] **Step 7: Commit** — `5c02e52`
 
 ```bash
 git add tools/debug/vail-probe.bt tools/debug/vail_probe.py tests/tools/test_vail_probe.py
@@ -156,7 +156,7 @@ git commit -m "feat(debug): a saved, re-runnable VAIL capability probe whose dec
   - 实际执行时，默认输出目录是 `/home/solar/beringia-work/evidence/vail-<ts>/`，里面有 `probe.log`、`dmesg.txt`、`steps.txt`、`post.txt`。
   - 退出码沿用 `vail_probe.py`；前置检查不通过时退出 3。
 
-- [x] **Step 1: 写 `--dry-run`** — `e698d7f`
+- [x] **Step 1: 写 `--dry-run`** — `18ff7e0`
   - **前置检查**：
     - runq 的 `running/` 为空；
     - `pgrep -x beringia-gpud` 为空；
@@ -169,12 +169,12 @@ git commit -m "feat(debug): a saved, re-runnable VAIL capability probe whose dec
     - 两者都必须恰好一个，否则拒绝执行。
   - **dry-run 输出**：按 b4 文档的顺序打印四行 `would write <id> > <path>`：unbind PCI、unbind VMBus、bind PCI、bind VMBus。打印完退出 0。
 
-- [x] **Step 2: 验证 dry-run** — `e698d7f`
+- [x] **Step 2: 验证 dry-run** — `18ff7e0`
   - 运行 `tools/debug/vail-capture.sh --dry-run`。
   - 预期：恰好四行 `would write`，顺序是 PCI unbind → VMBus unbind → PCI bind → VMBus bind，PCI 地址与 `ls /sys/bus/pci/drivers/dxgkrnl/` 一致。
   - 再开一个持有 `/dev/dxg` 的进程，比如 `exec 9</dev/dxg; sleep 60 &`，重跑一次，预期输出 `refused` 并退出 3。
 
-- [x] **Step 3: 实现实际执行** — `e698d7f`
+- [x] **Step 3: 实现实际执行** — `18ff7e0`
   1. 往 `/dev/kmsg` 写一个标记；
   2. 后台启动 `bpftrace tools/debug/vail-probe.bt > probe.log`，等它打出 `vail_probe: armed`，最多等 30 s；
   3. 按顺序写那四个 sysfs 文件，每步之间 `sleep 2`，每步写入 `steps.txt`，带时间戳；
@@ -185,7 +185,7 @@ git commit -m "feat(debug): a saved, re-runnable VAIL capability probe whose dec
   8. 最后跑 `python3 -I tools/debug/vail_probe.py --log probe.log`，以它的退出码退出。
   - 事后检查失败时，打印 `vail-capture: the GPU did not come back`，同时打印按什么顺序手工恢复，并以 4 退出。
 
-- [x] **Step 4: Commit** — `e698d7f`
+- [x] **Step 4: Commit** — `18ff7e0`
 
 ```bash
 git add tools/debug/vail-capture.sh
