@@ -68,7 +68,7 @@ case $part in a|b|ab) ;; *) die "--part a or b" ;; esac
 root=$BERINGIA_ROOT
 owner=$(stat -c %U "$root")
 rc=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
-out_gpud=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}   # gpu/remote/scripts/build.sh's output
+out_gpud=$BERINGIA_GPUD_OUT   # gpu/remote/scripts/build.sh's output
 dzn=$BERINGIA_WORK/gpu/dzn
 vk=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}
 settle=${BERINGIA_JOINT_SETTLE:-150}    # seconds of macOS uptime before the measurements: the login's own work is over

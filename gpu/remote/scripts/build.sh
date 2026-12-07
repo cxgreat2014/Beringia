@@ -4,7 +4,7 @@
 # checkout used by the TCP and macOS builds (gpu/dxg/scripts/xnulinux.sh applies patches/xnulinux once), and the
 # bridge that gpu/dxg/scripts/test-m2v-remote.sh builds for Linux. Nothing of xnulinux is committed here.
 #
-# Output in $BERINGIA_WORK/gpu/remote (or $BERINGIA_GPUD_OUT):
+# Output in $BERINGIA_GPUD_OUT (scripts/lib/env.sh: $BERINGIA_WORK/gpu/remote):
 #   beringia-gpud          the daemon (gpud.c): /dev/beringia-gpu, loop:PATH or TCP
 #   libxnu_m2v_ring.so     client.c on the loopback ring, or TCP without XM2V_RING (loopclient.c)
 #   bench-ring, t2-ring, t3-ring    test/bench.c and xnulinux's t2.c and t3.c against that library
@@ -26,7 +26,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../.." && pwd)
 bridge=$BERINGIA_WORK/gpu/dzn/m2v-bridge/target/release
-out=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}
+out=$BERINGIA_GPUD_OUT
 remote=$xnulinux/gpu/xnu-m2v-remote
 [ -f "$bridge/libxnu_m2v.so" ] ||
 	die "no $bridge/libxnu_m2v.so: gpu/dxg/scripts/test-m2v-remote.sh builds the bridge for Linux"
