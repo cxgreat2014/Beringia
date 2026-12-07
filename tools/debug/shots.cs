@@ -2,8 +2,9 @@
 // shots.cs: the Windows capture's screenshots (tools/debug/boot-visual.ps1) as lossless PNGs and the directory's
 // frames.tsv, by the rules of gpu/remote/shots.c (the format in full: tools/debug/shots.py). The PNG is 8-bit RGBA, not
 // interlaced, filter 0 on every row; a pixel's B, G, R, A bytes are reordered to R, G, B, A and otherwise kept, alpha
-// included. A frame with the pixels and size of the one before is a "=prev" line in frames.tsv and no file. frames.tsv
-// is ASCII with LF line ends and no byte-order mark. Windows PowerShell 5.1 compiles it:
+// included. A frame with the pixels and size of the one before is a "=prev" line in frames.tsv and no file. A file is
+// never written over: a frame whose name exists is refused (an IOException), as is a write that fails, with nothing
+// left of it. frames.tsv is ASCII with LF line ends and no byte-order mark. Windows PowerShell 5.1 compiles it:
 //   Add-Type -Path shots.cs -ReferencedAssemblies System.Drawing
 using System;
 using System.Drawing;
@@ -56,7 +57,8 @@ public class Shots {
     }
 
     // B, G, R, A bytes, rows top-down stride apart. The frame at time (the clock's ms): a PNG and its line, or the line
-    // alone when its pixels and size are the last recorded frame's. Returns the file column: name or =prev.
+    // alone when its pixels and size are the last recorded frame's. Returns the file column: name or =prev. An
+    // IOException when name exists (an earlier line may name it) or the frame cannot be written: no line, no file.
     public string Frame(long time, string name, byte[] bgra, int width, int height, int stride) {
         if (string.IsNullOrEmpty(name) || name == Prev || name.IndexOfAny(new char[] { '/', '\\', '\t', '\n', '\r' }) >= 0)
             throw new ArgumentException("bad file name " + name);
@@ -65,8 +67,12 @@ public class Shots {
         bool repeat = lastSha != null && sha == lastSha && width == lastW && height == lastH;
         string column = repeat ? Prev : name;
         string path = Path.Combine(dir, name);
-        if (!repeat)
+        if (!repeat) {
+            if (File.Exists(path) || Directory.Exists(path))
+                throw new IOException(path + " exists: a frame's file is never written over (an earlier line may " +
+                                      "name it)");
             WritePng(path, rgba, width, height);
+        }
         try {
             Append(string.Format(CultureInfo.InvariantCulture, "{0}\t{1}\t{2}\t{3}\t{4}\n", time, column, sha, width,
                                  height));
@@ -106,13 +112,17 @@ public class Shots {
         }
     }
 
-    // The whole file, or none: path.tmp, then renamed over path.
+    // The whole file, or none: path.tmp, then renamed to path, which must not exist. Nothing is left of a write that
+    // fails, the temporary file included.
     public static void WritePng(string path, byte[] rgba, int width, int height) {
         string tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, Png(rgba, width, height));
-        if (File.Exists(path))
-            File.Delete(path);
-        File.Move(tmp, path);
+        try {
+            File.WriteAllBytes(tmp, Png(rgba, width, height));
+            File.Move(tmp, path);
+        } catch {
+            try { File.Delete(tmp); } catch { }
+            throw;
+        }
     }
 
     public static byte[] Png(byte[] rgba, int width, int height) {

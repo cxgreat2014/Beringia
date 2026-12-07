@@ -381,13 +381,19 @@ int shots_frame(struct shots *s, unsigned long long time, const char *name, cons
 	repeat = s->have_last && s->last_w == width && s->last_h == height && !memcmp(s->last, sha, sizeof(sha));
 	n = snprintf(line, sizeof(line), "%llu\t%s\t%s\t%u\t%u\n", time, repeat ? SHOTS_PREV : name, hex, width, height);
 	if (!repeat) {
+		struct stat st;
+
 		path = malloc(dlen + 1 + nlen + 1);
 		if (!path)
 			return -ENOMEM;
 		memcpy(path, s->dir, dlen);
 		path[dlen] = '/';
 		memcpy(path + dlen + 1, name, nlen + 1);
-		e = shots_png_write(path, bgra, width, height, bytes_per_row);
+		/* never over a file an earlier line may name (a DIR reused: g starts again at the next boot) */
+		if (!lstat(path, &st))
+			e = EEXIST;
+		else
+			e = errno == ENOENT ? shots_png_write(path, bgra, width, height, bytes_per_row) : errno;
 		if (e) {
 			free(path);
 			return -e;

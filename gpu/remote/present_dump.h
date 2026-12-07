@@ -30,7 +30,7 @@ struct present_dump *present_dump_from_env(void);       /* NULL unless BERINGIA_
  * d may be NULL (off): 0.
  */
 /* 1: a file written; 2: a repeated frame, its line only; 0: skipped (outside the window, too soon, cap reached, not
- * BGRA8); -1: I/O error */
+ * BGRA8); -1: not recorded, an I/O error or a file of that name in DIR (an earlier boot's: never written over) */
 int present_dump_maybe(struct present_dump *d, uint64_t guest_ns, uint32_t sid, uint32_t seed,
                        const void *pixels, uint32_t width, uint32_t height, uint32_t bytes_per_row);
 

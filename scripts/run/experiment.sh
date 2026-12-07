@@ -7,7 +7,9 @@
 #
 #   scripts/run/experiment.sh [options]
 #     --note TEXT          what the experiment tests (meta.txt, summary)
-#     --shots T1,T2,...    seconds after the modules are loaded at which to take a screenshot (default 60,120,180)
+#     --shots T1,T2,...    seconds after the modules are loaded at which to take a screenshot (default 60,120,180):
+#                          fb-<T>s.png and a line in frames.tsv; a shot with the pixels of the one before is the line
+#                          alone, "=prev" (tools/debug/fbshot.py --series, the format of tools/debug/shots.py)
 #     --dump P1,P2,...     after the last screenshot, dump the threads of these processes (process-name substrings)
 #     --image-patch CMD    before booting, run the shell command line CMD with the run's copy mounted read-write and its
 #                          mount point appended as the last argument, from the repository root (for a container,
@@ -124,7 +126,8 @@ while IFS=$'\t' read -r t _ what; do
 		sleep 1
 	done
 	if [ "$what" = shot ]; then
-		python3 -I "$root/tools/debug/fbshot.py" "$run_dir/fb-${t}s.png" > /dev/null || log "screenshot at ${t}s failed"
+		python3 -I "$root/tools/debug/fbshot.py" --series "$run_dir" "fb-${t}s.png" > /dev/null ||
+			log "screenshot at ${t}s failed"
 	else
 		# A failing action must not end this script (set -e) with XNU still running, and an action must not read
 		# the timeline from stdin.

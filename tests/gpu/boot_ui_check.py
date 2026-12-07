@@ -4,8 +4,11 @@
 
     python3 -I tests/gpu/boot_ui_check.py DIR [--gap-max S] [--boot-window S] [--json OUT]
 
-DIR is a boot-visual capture directory (scripts/run/boot-visual.sh): cap-<epoch-ms>.bmp frames of the
-viewer window's client area, one per second (or another interval), plus captures.log.
+DIR is a capture directory of scripts/run/boot-visual.sh: the viewer window's client area, one frame per second (or
+another interval), as lossless PNGs and frames.tsv (tools/debug/shots.py: a frame with the pixels of the one before is
+its line alone, "=prev"; a line may name any earlier PNG), plus captures.log. The viewer's own dump (DIR/viewer) and
+beringia-gpud's present dump are in the same format and read the same way. A directory from before the PNGs
+(cap-<epoch-ms>.bmp) is read as it is, and so are the BMPs a migration has not converted yet (shots.series).
 
 The checker classifies every frame and fails when the viewer shows blank content (the black screen with
 at most a cursor) for longer than --gap-max seconds between the first boot-progress frame and the first
@@ -14,17 +17,26 @@ frame may appear from the first boot frame through S seconds, the capture must r
 desktop is expected (the run stops before the login session). The boot UI counts as visible when the
 frame is the light-grey Apple screen or the dark progress screen with a progress bar; the desktop counts
 as visible from the moment the frame carries real content (at least 3% of pixels with a channel above
-180: the menu bar/windows/an alert) and is not one flat light grey.
+180: the menu bar/windows/an alert) and is not one flat light grey. Only R, G and B count, not alpha.
 
 Exit codes: 0 pass, 1 fail, 2 input error.
 """
 import argparse
-import glob
+import importlib.util
 import json
 import os
-import re
-import struct
 import sys
+
+
+def _load(name):
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(here, "..", "..", "tools", "debug", name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+shots = _load("shots")
 
 BOOTGRAY_MIN = 0.40          # the light Apple-logo screen is nearly all of one grey
 BLANK_MEAN = 8.0             # pure black
@@ -36,38 +48,18 @@ GAP_MAX_S = 5.0
 SAMPLE_STEP = 3
 
 
-def read_bmp(path):
-    d = open(path, "rb").read()
-    if d[:2] != b"BM":
-        raise ValueError("not a BMP: %s" % path)
-    off = struct.unpack_from("<I", d, 10)[0]
-    hdr = struct.unpack_from("<IiiHHIIiiII", d, 14)
-    w, h, bpp, comp = hdr[1], hdr[2], hdr[4], hdr[5]
-    if comp != 0 or bpp not in (24, 32):
-        raise ValueError("unsupported BMP %s: %dx%d bpp=%d comp=%d" % (path, w, h, bpp, comp))
-    row = ((w * bpp + 31) // 32) * 4
-    topdown = h < 0
-    h = abs(h)
-    px = []
-    for y in range(h):
-        sy = y if topdown else h - 1 - y
-        base = off + sy * row
-        px.append(d[base:base + w * (bpp // 8)])
-    return w, h, bpp // 8, px
-
-
 def luma(b, g, r):
     return (r * 299 + g * 587 + b * 114) // 1000
 
 
-def frame_metrics(w, h, bpp, px):
+def frame_metrics(w, h, px):
+    """px: R, G, B, A bytes, rows top-down (shots.image_read)."""
     total = luma_sum = gray = content = 0
     step = max(1, SAMPLE_STEP)
     for y in range(0, h, step):
-        line = px[y]
         for x in range(0, w, step):
-            o = x * bpp
-            b, g, r = line[o], line[o + 1], line[o + 2]
+            o = (y * w + x) * 4
+            r, g, b = px[o], px[o + 1], px[o + 2]
             l = luma(b, g, r)
             total += 1
             luma_sum += l
@@ -79,13 +71,13 @@ def frame_metrics(w, h, bpp, px):
     return mean, gray / max(total, 1), content / max(total, 1)
 
 
-def bar_fill(w, h, bpp, px):
+def bar_fill(w, h, px):
     """The longest dark run in the boot screen's progress-bar band, in pixels."""
     y0, y1 = int(h * 0.82), min(h, int(h * 0.97))
     best = 0
     for y in range(y0, y1, 2):
-        line = px[y]
-        lum = [luma(line[x * bpp], line[x * bpp + 1], line[x * bpp + 2]) for x in range(w)]
+        line = px[y * w * 4:(y + 1) * w * 4]
+        lum = [luma(b, g, r) for r, g, b in zip(line[0::4], line[1::4], line[2::4])]
         mid = lum[len(lum) // 2 - 20:len(lum) // 2 + 20]
         bg = max(mid) if mid else 0
         run = 0
@@ -99,9 +91,9 @@ def bar_fill(w, h, bpp, px):
     return best
 
 
-def classify(w, h, bpp, px):
-    mean, gray, content = frame_metrics(w, h, bpp, px)
-    fill = bar_fill(w, h, bpp, px)
+def classify(w, h, px):
+    mean, gray, content = frame_metrics(w, h, px)
+    fill = bar_fill(w, h, px)
     if gray >= BOOTGRAY_MIN:
         cls = "boot"
     elif mean < BLANK_MEAN:
@@ -119,13 +111,8 @@ def classify(w, h, bpp, px):
 
 
 def load_frames(d):
-    frames = []
-    for f in glob.glob(os.path.join(d, "cap-*.bmp")):
-        m = re.search(r"cap-(\d+)\.bmp$", f)
-        if m:
-            frames.append((int(m.group(1)), f))
-    frames.sort()
-    return frames
+    """[(ms, path)] of every frame in time order, a repeated one with the path of the file holding its picture."""
+    return [(f.time, os.path.join(d, f.file)) for f in shots.series(d)[1]]
 
 
 def median_step(seq):
@@ -145,18 +132,24 @@ def main():
                          "(the short verification runs; no desktop expected)")
     ap.add_argument("--json", metavar="OUT")
     a = ap.parse_args()
-    frames = load_frames(a.dir)
-    if not frames:
-        print("boot-ui-check: no cap-*.bmp frames in %s" % a.dir, file=sys.stderr)
+    try:
+        frames = load_frames(a.dir)
+    except (OSError, ValueError) as e:
+        print("boot-ui-check: %s: %s" % (a.dir, e), file=sys.stderr)
         return 2
-    seq = []
+    if not frames:
+        print("boot-ui-check: no frames in %s (frames.tsv, or cap-*.bmp from before the PNGs)" % a.dir,
+              file=sys.stderr)
+        return 2
+    seq, seen = [], {}
     for ms, f in frames:
-        try:
-            w, h, bpp, px = read_bmp(f)
-            cls, st = classify(w, h, bpp, px)
-        except (OSError, ValueError) as e:
-            print("boot-ui-check: %s: %s" % (f, e), file=sys.stderr)
-            return 2
+        if f not in seen:           # a picture several frames show is classified once
+            try:
+                seen[f] = classify(*shots.image_read(f))
+            except (OSError, ValueError) as e:
+                print("boot-ui-check: %s: %s" % (f, e), file=sys.stderr)
+                return 2
+        cls, st = seen[f]
         seq.append((ms, cls, st))
     first_boot = next((x for x in seq if x[1] == "boot"), None)
     if first_boot is None:

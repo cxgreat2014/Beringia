@@ -82,7 +82,9 @@ pixels, Apple's among them, and stay on the machine):
   frame is 6-160 KB as PNG) bound it. Recording is synchronous: each recorded frame delays that PRESENT's answer by its
   SHA-256 (13-17 ms at 1280x800) and, when it is new, its PNG (14-33 ms; measured 2026-12-07 on boot and desktop
   frames), at most once every EVERY_MS; unset, the path does nothing but test a NULL. Frames from the framebuffer copy
-  (a lookup miss) are not written.
+  (a lookup miss) are not written. A DIR used before is appended to, but no file in it is written over: the next boot
+  starts `g` again, and a frame whose name is an earlier boot's is not recorded (`present-dump: PATH: exists, not
+  written over`), so give each boot its own DIR.
 - `BERINGIA_GPUD_ICD`: another driver's manifest in place of the command line's (lavapipe's, to tell dzn's part in a
   rendering from the path's; T12 used it that way, `docs/adr/0008-remote-metal-device.md`).
 `build.sh` takes `BERINGIA_M2V_BRIDGE`, another build's directory of `libxnu_m2v.so` (a bridge against a metal2vulkan

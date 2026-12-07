@@ -6,8 +6,8 @@
 # rows: each PNG is 8-bit RGBA, not interlaced, and GDI+ decodes it to the source's pixels, alpha included; a frame
 # with the pixels and size of the one before is a frames.tsv line ("=prev") and no file; frames.tsv is the header
 # "epoch_ms<TAB>file<TAB>sha256<TAB>width<TAB>height" and a line per frame, LF line ends and no byte-order mark, the
-# sha256 that of the R, G, B, A bytes, rows top-down (computed here from the pixels set, not by shots.cs). Exit status
-# 1 if a check fails.
+# sha256 that of the R, G, B, A bytes, rows top-down (computed here from the pixels set, not by shots.cs); a name that
+# exists is not written over, and a write that fails leaves no temporary file. Exit status 1 if a check fails.
 param(
     [string]$Shots = (Join-Path $PSScriptRoot '..\..\tools\debug\shots.cs'),
     [switch]$Keep
@@ -130,6 +130,24 @@ try {
     $lines = ([System.IO.File]::ReadAllText((Join-Path $d2 'frames.tsv'))).TrimEnd("`n").Split("`n")
     Check "reopened: its first frame is a file (got $q3), one header" ($q3 -eq 'cap-9.png' -and $lines.Count -eq 4 -and
                                                                        $lines[0] -ceq "epoch_ms`tfile`tsha256`twidth`theight")
+    # A name that exists (a directory written into before) is never written over: the frame is refused and leaves no
+    # line, so the line that names the file still holds its picture's hash
+    $before = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $d2 'cap-7.png')))
+    $refused = $false
+    try { [void]$s3.Frame(10, 'cap-7.png', $b) } catch { $refused = $true }
+    $after = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $d2 'cap-7.png')))
+    $lines = ([System.IO.File]::ReadAllText((Join-Path $d2 'frames.tsv'))).TrimEnd("`n").Split("`n")
+    Check "a frame under an existing name is refused, the file and frames.tsv unchanged (refused $refused)" (
+        $refused -and $before -ceq $after -and $lines.Count -eq 4)
+    # A PNG that cannot be put in place leaves no temporary file behind
+    $d3 = Join-Path $tmp 'tmp'
+    New-Item -ItemType Directory -Path $d3 | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $d3 'x.png') | Out-Null
+    $failed = $false
+    try { [Beringia.Shots]::WritePng((Join-Path $d3 'x.png'), (New-Object byte[] 16), 2, 2) } catch { $failed = $true }
+    $names = @(Get-ChildItem -LiteralPath $d3 | ForEach-Object { $_.Name })
+    Check "a failed PNG write leaves no temporary (failed $failed, files: $($names -join ' '))" (
+        $failed -and ($names -join ' ') -eq 'x.png')
     $a.Dispose(); $b.Dispose()
 } catch {
     Write-Host "FAIL exception: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
