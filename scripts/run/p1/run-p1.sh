@@ -12,7 +12,9 @@
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
 # beringia_present=2, with the XnuCpuMetal bundle and the CoreDisplay prefs in the per-run image, and
-# beringia-gpud serving the display ring to the live viewer.
+# beringia-gpud serving the display ring to the live viewer. WindowServer takes the remote device (its ring): no
+# shader compiler runs in it, so its sandbox stays as macOS ships it, JIT denied (run 20261207-155131: WindowServer's
+# ring open, no device-open failure, 2414 frames shown).
 #
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
