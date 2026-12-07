@@ -16,11 +16,13 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 
 # An entry point that chooses its own golden image: a golden variable of its own (the plan's two names, or any
 # BERINGIA_<ENTRY>_GOLDEN), a golden default under $BERINGIA_ASSETS, one of the single-volume images by name, or any
-# assignment to BERINGIA_GOLDEN itself (export NAME=, NAME= at the start of a line, ${NAME=}, ${NAME:=}), whatever
-# image it names. Reading the variable, as in ${BERINGIA_GOLDEN:-}, does not match: the default must follow directly.
+# assignment to BERINGIA_GOLDEN itself, wherever it is on the line (NAME=, export NAME=, env NAME=, a ; or && before
+# it, ${NAME=}, ${NAME:=}), whatever image it names, unless a # comes first: a header that documents the variable
+# (BERINGIA_GOLDEN=PATH) assigns nothing. Reading the variable, as in ${BERINGIA_GOLDEN:-} or "$BERINGIA_GOLDEN", does
+# not match: the default must follow directly.
 OWN_GOLDEN = (r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]BERINGIA_ASSETS"
               r"|system[.](cryptex|golden)[.]img"
-              r"|export BERINGIA_GOLDEN=|^[[:space:]]*BERINGIA_GOLDEN=|[{]BERINGIA_GOLDEN:?=")
+              r"|^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?=")
 # The code the entry points and tests are made of. tools/ is not in it: tools/disk builds the golden image from the
 # single-volume one (its input, named in usage text and comments), which is not choosing a golden.
 SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]
@@ -30,6 +32,10 @@ DEFINED_IN = "scripts/lib/env.sh"
 # all of it into the image (its framework-links.py call is a build step, outside SCOPE). Comments count: they would
 # describe a repair that no longer happens.
 OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari-app[.]sh"
+# ... and XNU's side of the hide (hosted 0039, beringia_preboot_hidden(), and 0049's exemption from it) must not come
+# back into the patch series, e.g. through scripts/xnu/export.sh from a source tree that still has those commits.
+XNU_HIDE = r"beringia_hide_preboot|preboot_hidden"
+XNU_SCOPE = ["xnu/series", "xnu/patches"]
 # This file: its patterns would match themselves.
 THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
 
@@ -74,9 +80,13 @@ class OneGoldenTest(unittest.TestCase):
     def test_the_pattern_tells_a_choice_from_a_read(self):
         chooses = ['export BERINGIA_GOLDEN=/x/other.img', '\tBERINGIA_GOLDEN="$img" boot.sh',
                    ': "${BERINGIA_GOLDEN:=/x/other.img}"', ': "${BERINGIA_GOLDEN=$BERINGIA_WORK/other.img}"',
-                   'golden=${BERINGIA_JOINT_GOLDEN:-x}', 'cp "$BERINGIA_ASSETS/system.cryptex.img" .']
+                   'golden=${BERINGIA_JOINT_GOLDEN:-x}', 'cp "$BERINGIA_ASSETS/system.cryptex.img" .',
+                   'env BERINGIA_RUN_ID=x BERINGIA_GOLDEN=/x/other.img scripts/run/boot.sh',
+                   'cd "$root" && BERINGIA_GOLDEN=/x/other.img scripts/run/experiment.sh', 'x=1;BERINGIA_GOLDEN=/x']
         reads = ['log "golden: $BERINGIA_GOLDEN"', ': "${BERINGIA_GOLDEN:?no golden}"',
-                 'g=${BERINGIA_GOLDEN:-}', 'env BERINGIA_DISK="$copy" scripts/run/boot.sh']
+                 'g=${BERINGIA_GOLDEN:-}', 'env BERINGIA_DISK="$copy" scripts/run/boot.sh',
+                 'echo "golden=$BERINGIA_GOLDEN"', '[ "$BERINGIA_GOLDEN" = "$g" ]',
+                 '#   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image']
         for line, want in [(c, True) for c in chooses] + [(r, False) for r in reads]:
             r = subprocess.run(["grep", "-q", "-E", OWN_GOLDEN], input=line + "\n", text=True, timeout=10)
             self.assertEqual(r.returncode == 0, want, f"{line!r}: matched={r.returncode == 0}")
@@ -98,6 +108,15 @@ class OneGoldenTest(unittest.TestCase):
         if r.stdout:
             self.fail("these lines repair the operating system on a run's copy (or say so); the image carries it "
                       f"(tools/disk/build-container.sh):\n{r.stdout}")
+
+    def test_the_preboot_hide_stays_out_of_xnu(self):
+        r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(REPO), "grep", "-n", "-I", "-E", XNU_HIDE,
+                            "--", *XNU_SCOPE],
+                           capture_output=True, text=True, timeout=60)
+        self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
+        if r.stdout:
+            self.fail("XNU's Preboot hide (hosted 0039/0049) is back in the patch series; the golden image has a real "
+                      f"Preboot volume:\n{r.stdout}")
 
 
 if __name__ == "__main__":
