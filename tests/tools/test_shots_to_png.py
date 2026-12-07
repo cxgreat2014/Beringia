@@ -104,6 +104,13 @@ class ShotsToPngTest(unittest.TestCase):
         self.assertEqual(summary.distinct, 1)
         self.assertGreater(summary.png_estimate_bytes, 0)
 
+    def test_dry_run_duplicate_does_not_require_a_planned_png(self):
+        write_bmp(self.dir / "cap-1000.bmp", self.a)
+        write_bmp(self.dir / "cap-1001.bmp", self.a)
+        summary = self.t.migrate_bmp_dir(self.dir, False)
+        self.assertEqual(summary.failures, [])
+        self.assertEqual(summary.distinct, 1)
+
     def test_adjacent_duplicate_is_prev(self):
         write_bmp(self.dir / "cap-1000.bmp", self.a)
         write_bmp(self.dir / "cap-1001.bmp", self.a)
