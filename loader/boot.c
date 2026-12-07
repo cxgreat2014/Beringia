@@ -459,11 +459,17 @@ int ldr_boot_build(const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	/*
-	 * SIP off while bringing up, and x86 XNU only honours csrActiveConfig with the flag set. 0x6f is every
-	 * CSR_ALLOW_* bit except CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the system behave as an Apple-internal
-	 * build (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...). The one that is required today is
-	 * CSR_ALLOW_UNRESTRICTED_FS (0x2): without it the dyld shared cache, which lacks the SIP-protected flag on our
-	 * Linux-built volume, is refused by the shared region.
+	 * SIP off while bringing up; x86 XNU honours csrActiveConfig only with kBootArgsFlagCSRActiveConfig set (XNU's
+	 * bsd/kern/kern_csr.c:296-297). 0x6f is what `csrutil disable` sets (CSR_DISABLE_FLAGS, bsd/sys/csr.h:74)
+	 * without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the system behave as an Apple-internal build
+	 * (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...).
+	 * CSR_ALLOW_UNRESTRICTED_FS (0x2) stays while the system image has no SIP flags: without it the shared region
+	 * maps a dyld shared cache file only if it has SF_RESTRICTED (bsd/vm/vm_unix.c:1436-1469), and
+	 * tools/disk/build-container.sh sets that flag on five firmlinked directories and nothing else. With 0x6d (run
+	 * 20261207-124923) launchd's cache was refused ("vnode is not SIP-protected"), launchd exited ("Library not
+	 * loaded: /usr/lib/libobjc.A.dylib") and XNU panicked; 0x6f on the same image passed the e2e (run
+	 * 20261207-123444). Setting the flags when the image is built is an open problem (docs/current-issues.md); the
+	 * record is section 7 of docs/research/2026-12-07-system-image-root-fix.md.
 	 */
 	ba->flags |= kBootArgsFlagCSRActiveConfig;
 	ba->csrActiveConfig = 0x6f;

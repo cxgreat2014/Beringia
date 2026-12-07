@@ -1099,3 +1099,217 @@ dmesg：`linux-log-clean` PASS。
    - 取值（`env["BERINGIA_GOLDEN"]`、`.get("BERINGIA_GOLDEN")`）和比较不算。
    - 第 1 轮的正则对 3 条新样例都没有命中（`t5-f2-own-golden-red.txt`）。样例表加了这 3 条，以及 3 条取值和比较。
    - `tests/tools/test_golden_check.py` 故意交给 disk-copy.sh 一个假的 golden，看它被拒绝，所以按文件名排除。
+
+## 7. Task 6：`CSR_ALLOW_UNRESTRICTED_FS` 能不能去掉
+
+问题：loader 设 `csrActiveConfig = 0x6f`（`loader/boot.c:462-469`），其中的 `CSR_ALLOW_UNRESTRICTED_FS`（0x2）是不是容器镜像上也必需。按计划先读源码、写下预测，再查镜像上的标志，最后用 0x6d 跑一次 e2e，按判读表下结论。
+
+### 7.1 源码：SIP 在哪里要求 `SF_RESTRICTED`
+
+XNU 源码均指 `/home/solar/w/xnu-recover`（分支 beringia-hosted，提交 6785437）。作业的日志在 `/home/solar/beringia-work/runq/logs/`，文件名是作业的提交时间加名字。
+
+**x86 上 SIP 配置从哪里来。**
+
+- loader 在 boot_args 里置 `kBootArgsFlagCSRActiveConfig`（`pexpert/pexpert/i386/boot.h:142`），并写 `csrActiveConfig`（`:192`）。
+- `bsd/kern/kern_csr.c:296-297`：有这个标志时，配置就是 `csrActiveConfig & CSR_VALID_FLAGS`。
+- `bsd/kern/kern_csr.c:328`：`csr_check(mask)` 在 `(config & mask) != mask` 时返回 `EPERM`。
+- `CSR_ALLOW_UNRESTRICTED_FS` 是 `1 << 1`（`bsd/sys/csr.h:43`）。0x6d 与 0x6f 只差这一位，所以 0x6d 下 `csr_check(CSR_ALLOW_UNRESTRICTED_FS)` 由 0 变成 `EPERM`，其余各位不变。
+
+**shared region 映射 dyld shared cache 时的检查**（`bsd/vm/vm_unix.c:1152` `shared_region_map_and_slide_setup`，对每个 cache 文件依次做）：
+
+1. 属主必须是 uid 0（`:1403-1427`）。之前那段 trust cache 的捷径只在 `__arm64__` 上编译，x86 没有。
+2. `:1436-1469`：`csr_check(CSR_ALLOW_UNRESTRICTED_FS) != 0`，也就是 SIP 的文件系统保护开着时，取文件的 `va_flags`；`:1453` 不含 `SF_RESTRICTED`（0x00080000，`bsd/sys/stat.h:502`）就返回 `EPERM`，并打印 `shared_region: … map(…:'<文件名>'), vnode is not SIP-protected.`（`:1461`）。
+3. `:1504-1540`：文件必须在 `scdir_path` 列出的目录里。x86_64 上 `scdir_enforce = 1`（`:518-519`），目录是 `/System/Library/dyld/`、`/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`、`/System/Cryptexes/OS/System/Library/dyld`（`:524-529`）。这一项与 SIP 无关。
+
+这些拒绝经 `SHARED_REGION_TRACE_ERROR` 走 `printf`（`osfmk/vm/vm_shared_region.h:67-77`）。默认级别就是 ERROR（`osfmk/vm/vm_shared_region.c:177`），所以拒绝会出现在 run 的 `console.log` 里。
+
+**XNU 里其他看这一位的地方**（0x6d 时也一起变）：
+
+| 位置 | 0x6d 时的变化 |
+|---|---|
+| `libkern/c++/OSKext.cpp:13558-13579`（`loadKCFileSet`，调用处 `:13271` Pageable KC、`:13376` Aux KC） | 映射的 KC 文件必须有 `SF_RESTRICTED`，否则 `Path to KC '…' is not SIP-protected` |
+| `osfmk/kern/ipc_tt.c:3893-3897` `SIP_is_enabled()`，用在 `:3915` | 对启用 `IPC_POLICY_ENHANCED_V1` 的任务，拒绝暴露受保护端口、又不是 identity-protected behavior 的 exception port |
+| `osfmk/ipc/mach_port.c:2517-2521` | 只多一次 guard exception 遥测 |
+| `bsd/vm/vm_unix.c:555-563` | `vm.enforce_shared_cache_dir` 不能再改 |
+| `iokit/Kernel/IOPlatformExpert.cpp:141-143` | 启动参数 `dart=0` 不再生效（x86 用不到） |
+
+**XNU 之外。** Sandbox.kext（rootless）、AMFI 和 dyld 也会读 SIP 配置，但 ghidra-dump 的 30 个组件（`/home/solar/beringia-work/analysis/ghidra-dump/`）里没有它们。所以 dyld 拿到 `EPERM` 之后怎么做、Sandbox 在 0x6d 下多保护哪些路径，未核实。
+
+**旧记录。** `docs/research/m5-userspace-bringup.md:151` 记过 2026-11-27 的一次：`csrActiveConfig` 没有生效（等于全部 SIP 都开），launchd 出现 `vnode is not SIP-protected`，随后 `Library not loaded: /usr/lib/libobjc.A.dylib`。那次的原始日志没有找；它只是先前的说法，未核实。
+
+### 7.2 预测（实验前写下）
+
+- 镜像上：`tools/disk/build-container.sh` 只给 System 卷上 `/usr/share/firmlinks` 的 18 个目录设 BSD 标志（`:159-170` 选值，`:228-235` 写入）。其中 5 个带 `SF_RESTRICTED`（`0x00880000`，`:165`）。其余文件都是经 linux-apfs-rw 拷进去的，而它只映射 immutable、append、nodump 三个标志（`tools/disk/apfs-inode-flags.py` 的说明）。所以预测 dyld shared cache 的各个文件都没有 `SF_RESTRICTED`。
+- 0x6d 的启动：launchd 第一次映射 shared cache 时，在 `vm_unix.c:1453` 被拒，`console.log` 里出现 `vnode is not SIP-protected`；launchd 没有 cache 就加载不了系统库而退出，XNU panic，桌面不出现。对应判读表第 2 行。
+- dyld 拿到 `EPERM` 之后不退回私有映射、而是失败：这一点读不到源码，是推断，依据只有 7.1 的旧记录。
+
+### 7.3 Step 1：镜像上的标志
+
+**rescue 版 ADR 0011 怎么说**（`git show rescue/image-20261206/wip:docs/adr/0011-apfs-container-image.md`）：
+
+- 第 26 行把 0x6f 列为单卷镜像的 stopgap：卷上没有 sealed System 那样的 SIP 标志，shared region 因此拒绝 dyld cache。
+- 第 188-190 行：容器上仍保留 0x6f，因为文件还是在 Linux 上写的，没有 SIP 标志；在 OTA 设标志的地方设 `SF_RESTRICTED` 是以后的事。
+- 第 298 行（阶段 3）：“`CSR_ALLOW_UNRESTRICTED_FS` if the SIP flags can be set”。
+
+这些都是先前的说法，下面逐项核对。
+
+**`build-container.sh` 在哪里设 BSD 标志。** 只有两处，都只针对 System 卷（vol 0）上 `/usr/share/firmlinks` 列出的 18 个目录：
+
+- `tools/disk/build-container.sh:159-170` 按路径选值；
+- `:228-235` 交给 `tools/disk/apfs-inode-flags.py` 写进卸载后的镜像。
+
+其中 5 个目录（`:163-165`）的值是 `0x00880000`，含 `SF_RESTRICTED`。镜像里别的文件都没有设过 BSD 标志。
+
+**读法。**
+
+- `tools/disk/apfs-inode-flags.py` 没有读取模式（`:108-139` 只写），所以写了一个临时脚本 `read-flags.py`。它放在 r0 的 SDD 工作区，不进仓库。
+- 它借用 apfs-inode-flags.py 的 `find_inode`，以 `rb` 打开镜像，读出 `j_inode_val_t` 的 `bsd_flags`（偏移 68）、属主（72/76）和 mode（80）。
+- inode 号来自 `container-mount.sh -o ro` 下的 `stat`，卷号来自 `findmnt` 的 `vol=`。
+- 对照组：另外 bind 一次 vol 0 的根（不带子挂载），读两个 firmlink 目录本身。
+
+作业 `rootfix-t6-prep2-8486`（`--slot whole`；它补跑作业 `rootfix-t6-prep-9396` 没跑完的部分，见 7.4）：
+
+- golden：`/home/solar/beringia-work/assets/25A353/system.container.img`，`chattr +i`，sha256 `cf8657a992dad96ecb54959a66e1e2cf8d122553ffdb53982194648c1dffe1b2`，与 Task 3 记录的相同。
+- dyld shared cache 在 System 卷的 `/System/Library/dyld/`，共 9 个文件，在 `scdir_path` 的第一个目录里。
+- Preboot 卷的 `Cryptexes/` 下只有 `App`，没有 `OS`。`/System/Cryptexes/OS` 是指向 `../../System/Volumes/Preboot/Cryptexes/OS` 的符号链接，目标不存在。OS cryptex 在源镜像里已经并进 System 卷。
+
+| 卷 | inode | 路径 | bsd_flags | SF_RESTRICTED | 属主 |
+|---|---|---|---|---|---|
+| 0 | 0xfffffff00068fd5 | `/System/Library/dyld/dyld_shared_cache_x86_64h` | 0x00000000 | 无 | 0:0 |
+| 0 | 0xfffffff00068fd6–…fdb | 同目录 `.01`–`.06`（6 个） | 均为 0x00000000 | 无 | 0:0 |
+| 0 | 0xfffffff00068fdc、…fdd | 同目录 `.atlas`、`.map` | 0x00000000 | 无 | 0:0 |
+| 0 | 0xfffffff000059f5 | `/System/Library/Assets`（对照） | 0x00880000（SF_RESTRICTED\|SF_FIRMLINK） | 有 | 0:0 |
+| 0 | 0xfffffff00000019 | `/Applications`（对照） | 0x00900000（SF_NOUNLINK\|SF_FIRMLINK） | 无 | 0:80 |
+
+两个对照与 `build-container.sh:165`、`:168` 写入的值一致，说明读法是对的。dyld cache 的文件属主是 0，过得了 `vm_unix.c:1403-1427`，但都没有 `SF_RESTRICTED`。与 7.2 的预测相同。
+
+### 7.4 Step 2：实验
+
+**做法。** 两次 run 只差 loader 里的这一个常数：
+
+| | 基线 | 实验 |
+|---|---|---|
+| 作业 | `rootfix-t6-base-5428` | `rootfix-t6-exp-5450` |
+| 树 | gpu-main（`8a41724`，有别人未提交的 `host/cpu.c`） | `/home/solar/wt/tmp-rootfix6`（`8a41724`，只改了 `loader/boot.c:469`） |
+| `csrActiveConfig` | 0x6f | 0x6d |
+| loader 模块 | gpu-main 树里构建好的 beringia_xnu.ko（sha256 `a3daebc1…`） | 本树构建（`f6993a57…`） |
+| host 模块 | `3eb091ab…` | 同一文件，从 gpu-main 复制（连同 `Module.symvers`），逐字节相同 |
+| KC | `kernel_sha256=5f4c72fc…`，即合入时的 KC（main 的 XNU）。gpu-main 自己的 KC 那时已被 wedge 计划重建（`be08f6f9…`，带它未提交的补丁），所以两次都用 `BERINGIA_KERNEL` 指向固定在 `/home/solar/beringia-work/wt/tmp-rootfix6/build/kc/` 的一份拷贝 | 同左 |
+| golden、SSH key、共享 | 新容器；`/home/solar/beringia-work/keys/e2e_ed25519`；默认的 Windows Desktop | 同左 |
+
+**loader 的核对**（作业 `rootfix-t6-prep-9396` 的日志）：
+
+- 本树先按 main 原样（0x6f）构建，`objdump -d` 与 gpu-main 树里的 beringia_xnu.ko 对比：0 行不同。
+- 再改成 0x6d 构建，与 0x6f 的构建只差一条指令：`movl $0x6f,0x498(%rbx)` → `movl $0x6d,0x498(%rbx)`。
+- 这个作业在这之后因为 `diff` 的退出码 1 碰上 `set -e` 停了（rc=1）。剩下的步骤（工具构建、7.3 的读取）由作业 `prep2-8486` 补跑，它没有再碰 loader。
+
+两次 run 都用 `--slot whole`，命令是 `env BERINGIA_NO_BUILD=1 tests/e2e/chrome-desktop.sh`。作业开始时 C: 分别剩 67 GiB、49 GiB。
+
+**基线**：run `20261207-123444`，`e2e/result.txt` 原文：
+
+```
+e2e run 20261207-123444, https://www.baidu.com, 2026-12-07T12:42:52+09:00, tree 014c4a7
+PASS xnu-running                state running
+PASS vmbus-off-hosted-cpus      moved: 18:1->0 19:2->5 20:3->6 21:4->7 10:2->8 11:3->9 12:4->10 9:1->11
+PASS macos-dhcp-lease           192.168.77.42
+PASS ssh-into-macos             Darwin 25.0.0, macOS 26.0 (25A353)
+PASS beringia-exec              Darwin 25.0.0; stdin and exit status 3 through the channel
+PASS ssh-password-refused       beringia@192.168.77.42: Permission denied (publickey).
+PASS windows-share              /Volumes/Desktop = /mnt/c/Users/solar/Desktop both ways; read 33.6 MB/s write 31.0 MB/s
+PASS desktop-drawn              13723 colours
+PASS dock-icons                 4535 colours in the Dock's strip
+PASS chrome-takes-typing        0.262 of the area under the address bar changed
+PASS chrome-file-menu           1.000 of the menu's area changed
+PASS chrome-share-submenu       1.000 of the submenu's area changed
+PASS chrome-scrolls             1.000 of the page changed scrolling down, 0.000 differs back at the top
+PASS safari-loads-page          0.999 of the middle changed; its script ran: Safari/605.1.15
+PASS apps-open                  windows: Notes, Calculator, TextEdit, System Settings
+PASS clean-halt                 XNU shut down and halted (launchd's path)
+PASS modules-unloaded           beringia_xnu and beringia_host
+PASS linux-log-clean            dmesg after the shutdown
+PASS desktop-services-stable    crashes/throttled: iconservicesagent 0/0, windowserver 0/0, com.apple.dock 0/0, com.apple.finder 0/0
+PASS no-bluetooth-spin          315 failed lookups of com.apple.server.bluetooth.general.xpc (WindowServer 314, corespeechd 1)
+SKIP crash-reports              none
+PASS chrome-requested-url       www.baidu.com in Chrome's log
+PASS no-crash-loops             no process with 3 or more crash reports
+passed 22, failed 0 (/mnt/c/Users/solar/xnu-work/runs/20261207-123444/e2e/result.txt)
+```
+
+- 第一行的 `tree 014c4a7` 是 e2e 开始那一刻 gpu-main 的 HEAD（wedge 计划在 run 进行中提交了 `014c4a7`）。启动时的树以 `meta.txt` 为准：`beringia_rev=8a41724-dirty`。所用模块的 sha256 见上表，在作业开始时记下。
+- 这是第一次带 SSH key、挂着共享跑容器 golden。它的统一日志里 `MDSDiskStorePolicy.m:608` 出现 0 次（`zgrep -c`，`macos-logs/unifiedlog.jsonl.gz`）。这一点供 Task 7 参考，不替代 Task 7 的检查。
+
+**实验**：run `20261207-124923`，`e2e/result.txt` 原文：
+
+```
+e2e run 20261207-124923, https://www.baidu.com, 2026-12-07T12:49:33+09:00, tree 8a41724
+FAIL xnu-running                state halted
+PASS vmbus-off-hosted-cpus      moved: none recorded
+FAIL macos-dhcp-lease           no lease given during this run in /run/beringia/dnsmasq.leases
+FAIL ssh-into-macos             no address for macOS
+FAIL beringia-exec              uname rc 255 (beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait SECS waits longer)); stdin rc 255 'beringia: macOS's end of the channel did not answer in 60 s (is the run up and beringia-chand running? --wait
+SKIP ssh-password-refused       needs BERINGIA_SSH_KEY and an address
+SKIP windows-share              needs BERINGIA_SSH_KEY and an address
+FAIL desktop-drawn              6 colours
+FAIL dock-icons                 1 colours in the Dock's strip
+FAIL chrome-takes-typing        0.000 of the area under the address bar changed
+FAIL chrome-file-menu           0.000 of the menu's area changed
+FAIL chrome-share-submenu       0.000 of the submenu's area changed: is Chrome hung?
+FAIL chrome-scrolls             0.000 of the page changed scrolling down, 0.000 differs back at the top
+SKIP safari-loads-page          needs BERINGIA_SSH_KEY and an address
+SKIP apps-open                  needs BERINGIA_SSH_KEY and an address
+PASS clean-halt                 XNU shut down and halted (launchd's path)
+PASS modules-unloaded           beringia_xnu and beringia_host
+PASS linux-log-clean            dmesg after the shutdown
+SKIP desktop-services-stable    no decoded unified log (BERINGIA_UNIFIEDLOG; see /mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/harvest.txt)
+SKIP no-bluetooth-spin          no decoded unified log
+SKIP crash-reports              none
+FAIL chrome-requested-url       no request for www.baidu.com in Chrome's log (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/chrome-log.txt)
+PASS no-crash-loops             no process with 3 or more crash reports
+passed 5, failed 11 (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/result.txt)
+```
+
+（`beringia-exec` 一行在 result.txt 里就是这样截断的。）
+
+**原因在 `console.log` 里**（run `20261207-124923`，第 4247-4261 行，节选）：
+
+```
+[  932.146220] beringia: xnu1: shared_region: 0xdea1fdb747703e69 [1(launchd)] map(0xdea1fdbc14635159:'dyld_shared_cache_x86_64h'), vnode is not SIP-protected.
+[  932.147910] beringia: xnu1: dyld cache '(null)' not loaded: syscall to map cache into shared region failed
+[  932.150795] beringia: xnu1: Library not loaded: /usr/lib/libobjc.A.dylib
+[  932.151266] beringia: xnu1:   Referenced from: <2091F16A-B56F-38E8-BB5E-EE83CAE8435C> /sbin/launchd
+[  932.151893] beringia: xnu1:   Reason: tried: '/usr/lib/libobjc.A.dylib' (no such file, no dyld cache)
+[  932.152588] beringia: xnu1: pid 1 exited -- exit reason namespace 6 subcode 0x1, description Library not loaded: /usr/lib/libobjc.A.dylib
+[  932.154819] beringia: xnu1: BERINGIA panic: initproc failed to start -- exit reason namespace 6 subcode 0x1 description: Library not loaded: /usr/lib/libobjc.A.dylib
+[  932.157188] beringia: xnu1: panic(cpu 1 caller 0xffffff802095aff3):  initproc failed to start -- exit reason namespace 6 subcode 0x1 description: Library not loaded: /usr/lib/libobjc.A.dylib
+```
+
+- 被拒的是 shared cache 的主文件，消息就是 `vm_unix.c:1461` 那一行。
+- dyld 没有退回私有映射：`dyld cache '(null)' not loaded`。launchd 随后找不到 libobjc，退出，XNU panic。
+- 同一位置上，基线的 `console.log` 只有 `check_np` 和 libignition 打开 `/System/Library/dyld` 的行，没有 `not SIP-protected`。
+- 不是磁盘或 IO 的问题：作业开始时 C: 剩 49 GiB，diskwatch 在 12:53:59 记 C: 53.4G。两份 dmesg（`dmesg.txt`、`dmesg-stop.txt`）里 I/O error、ENOSPC 一类的行为 0，`linux-log-clean` 是 PASS。12:43 之后 C: 掉到 2 GiB 的事发生在这次 run 结束（12:53）之后。
+- 统一日志没有解出来（`harvest.txt`：`unifiedlog_iterator failed`）。launchd 在写出任何日志之前就退出了，结论不依赖它。
+
+### 7.5 Step 3：判读
+
+| 观测 | 判读表的哪一行 | 判读 |
+|---|---|---|
+| 0x6d：无法启动；console 里有 shared region 的拒绝 `vnode is not SIP-protected`（run `20261207-124923`）。0x6f 在同一镜像、同一 key、同一 KC 上 22 PASS（run `20261207-123444`） | 第 2 行 | 镜像缺少 SIP 标志 |
+
+与 7.2 的预测一致。
+
+### 7.6 处理
+
+按第 2 行：
+
+- 保留 0x6f。`loader/boot.c` 的注释改为写明原因与证据：上面的源码位置、两个 run id，以及本节。
+- 旧注释说 0x6f 是“除 `CSR_ALLOW_APPLE_INTERNAL` 外的每个 `CSR_ALLOW_*` 位”，这不对：bit 7-12 都不在里面。0x6f 是 `csrutil disable` 设的 `CSR_DISABLE_FLAGS`（`bsd/sys/csr.h:74`，0x7f）去掉 0x10。注释一并改正。
+- `docs/current-issues.md` 加一行未决问题：“构建时设置 SIP 标志”。
+- `docs/plan.md` 的 stopgap 表里，`CSR_ALLOW_UNRESTRICTED_FS` 的替代办法原写“a real APFS container (P3)”，改为“镜像带上 SIP 标志”，并注明光有容器不够。
+
+**后续计划（未立项）要回答的事：**
+
+1. 哪些文件需要 `SF_RESTRICTED`。这次只证实了 dyld shared cache 的主文件会被拒。`.01`–`.06` 也没有这个标志，按 `vm_unix.c` 的逐文件检查同样会被拒，但没有实际观测到。
+2. OTA 在哪里记录每个文件的标志。ADR 0011 提到 `firmlinks_payload` 带 FLG，整个 payload 是否也有，未核实。
+3. 0x2 去掉之后，launchd 之后的各步会不会遇到别的 SIP 检查：Sandbox 的 rootless、AMFI，以及 Pageable/Aux KC（`OSKext.cpp:13558-13579`）。都未核实。
+   - 基线 run 里，Pageable KC 在 SIP 检查之前就失败了：`console.log:6241-6242`，`Could not get memory control object for file /System/Library/KernelCollections/SystemKernelExtensions.kc.development`，返回 -603947003。
+4. 设标志用 `tools/disk/apfs-inode-flags.py` 的第一种写法就够（按 inode 逐个 OR），build-container.sh 已经这样给 firmlink 目录设过。
