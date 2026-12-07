@@ -24,7 +24,7 @@ quickest way to a booting userspace, and it still costs:
 | Stopgap | Why it is needed with one volume |
 |---|---|
 | `CSR_ALLOW_UNRESTRICTED_FS` (loader, `csrActiveConfig` 0x6f) | nothing on the volume has the SIP flags a sealed System has; the shared region refuses the dyld cache without it |
-| patch 0039 `beringia_hide_preboot=1`, patch 0049 | `/System/Volumes/Preboot` is a plain directory; CarbonCore and cryptexd treat a directory there that is not a Preboot volume as fatal |
+| the Preboot hide, `beringia_hide_preboot=1` (two hosted patches, formerly numbered 0039 and 0049; removed in the root-fix plan's Task 5) | `/System/Volumes/Preboot` is a plain directory; CarbonCore and cryptexd treat a directory there that is not a Preboot volume as fatal |
 | `framework-links.py`, `app-cryptex.sh` per run | the cryptexes are not grafted from Preboot; their content was merged by hand, the App cryptex not at all |
 | mds crash loop with any later mount | mds cannot make its record of "the boot data disk" ("Couldn't create MDSDisk for boot data disk", then an assertion in `MDSDiskStorePolicy.m:608`) whenever a volume appears: 10 times in 11 minutes with a Windows folder mounted (run `20261202-022914`). Spotlight's `ExternalVolumesIgnore` and a `nobrowse` mount do not help |
 | no `/System/Volumes/Data`, no firmlinks | anything that asks for the Data volume of the boot volume group finds none |
@@ -79,7 +79,7 @@ The container is still one raw APFS container on BeringiaDisk's `disk0`. The loa
 4. **Check** with `apfsck` and `tools/disk/mtree.py check` per volume; record each volume's file count and the image's
    hash in the build log.
 5. **Boot changes**: the boot volume's UUID from the loader, `CSR_ALLOW_UNAUTHENTICATED_ROOT`, and then try without
-   patches 0039/0049 and without `CSR_ALLOW_UNRESTRICTED_FS`.
+   the Preboot-hide patches (formerly hosted 0039/0049) and without `CSR_ALLOW_UNRESTRICTED_FS`.
 
 ### Phases
 
@@ -87,8 +87,8 @@ The container is still one raw APFS container on BeringiaDisk's `disk0`. The loa
 |---|---|---|
 | 0 | This ADR; the multi-volume writer (step 1) | `apfsck` passes on a 4-volume container; linux-apfs-rw mounts each volume and reports its role; macOS's `diskutil apfs list` in a run sees the group |
 | 1 | The build script (steps 2-4) | a golden image from the OTA in one command; the same files as today's image, split as on a Mac |
-| 2 | Booting it (step 5, with patches 0039/0049 and the stopgaps still in) | the desktop, Chrome, Safari; `/System/Volumes/Data` mounted; mds without the crash loop with a Windows folder mounted |
-| 3 | Taking the stopgaps out | 0039/0049, `framework-links.py`, `app-cryptex.sh`, per-run settings that belong in the image, `CSR_ALLOW_UNRESTRICTED_FS` if the SIP flags can be set |
+| 2 | Booting it (step 5, with the Preboot-hide patches, formerly hosted 0039/0049, and the stopgaps still in) | the desktop, Chrome, Safari; `/System/Volumes/Data` mounted; mds without the crash loop with a Windows folder mounted |
+| 3 | Taking the stopgaps out | the Preboot-hide patches (formerly hosted 0039/0049), `framework-links.py`, `app-cryptex.sh`, per-run settings that belong in the image, `CSR_ALLOW_UNRESTRICTED_FS` if the SIP flags can be set |
 
 ## Consequences
 
