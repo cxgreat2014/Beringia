@@ -92,6 +92,84 @@ static long ldr_after_halt(int cpu, unsigned long nr)
 }
 
 /*
+ * The per-NMI lines (D: a diagnostic NMI claimed, with where XNU was; F: one of Linux's own forwarded) are counted per
+ * CPU and kind. In each second of a CPU's NMIs of a kind the first LDR_NMI_LINES are printed and the rest counted; the
+ * next one after that second, or the stop (ldr_nmi_flush), prints the last of them with how many there were. An NMI
+ * storm (debug_early_nmis, a backtrace request repeated while a CPU is stuck) then costs a few lines a second instead
+ * of one an NMI: a line each, printed with interrupts off, made a Linux CPU print the console until a soft lockup
+ * (runs 20261207-122456, -122552, and 43,521 F lines in run 20261207-123157). Only the CPU's own thread touches its
+ * counts (ldr_forward), and the stop's flush runs after every CPU has ended.
+ */
+#define LDR_NMI_LINES 3
+enum { LDR_NMI_DIAG, LDR_NMI_LINUX, LDR_NMI_KINDS };
+static struct ldr_nmi_log {
+	u64 since;		/* TSC of the first NMI of this second (0: none yet) */
+	unsigned int shown;	/* lines printed in it */
+	unsigned long hidden;	/* NMIs not printed in it */
+	unsigned long last;	/* where the last of them was (bit 0: user mode) */
+} ldr_nmi_log[BERINGIA_MAX_CPUS][LDR_NMI_KINDS];
+
+static void ldr_nmi_print(int cpu, int kind, unsigned long where, unsigned long more)
+{
+	const char *mode = (where & 1) ? "user" : "kernel";
+	char tail[48] = "";
+
+	if (more)
+		snprintf(tail, sizeof(tail), "the last of %lu more in a second", more);
+	if (kind == LDR_NMI_DIAG)
+		bh_logf("xnu: cpu %d: diagnostic NMI: it was at %s %#lx%s%s%s", cpu, mode, where & ~1UL, more ? " (" : "",
+			tail, more ? ")" : "");
+	else
+		bh_logf("xnu: cpu %d: Linux's NMI, forwarded (it was at %s %#lx%s%s)", cpu, mode, where & ~1UL,
+			more ? "; " : "", tail);
+}
+
+/* The last NMI of a second whose line was not printed, with the count. */
+static void ldr_nmi_flush_one(int cpu, int kind)
+{
+	struct ldr_nmi_log *l = &ldr_nmi_log[cpu][kind];
+
+	if (l->hidden)
+		ldr_nmi_print(cpu, kind, l->last, l->hidden);
+	l->hidden = 0;
+}
+
+/* One NMI's line, or its count. */
+static void ldr_nmi_line(int cpu, int kind, unsigned long where)
+{
+	struct ldr_nmi_log *l;
+	u64 now = rdtsc();
+
+	if (cpu < 0 || cpu >= BERINGIA_MAX_CPUS)
+		return;
+	l = &ldr_nmi_log[cpu][kind];
+	if (!l->since || now - l->since >= bh_tsc_hz()) {
+		ldr_nmi_flush_one(cpu, kind);
+		l->since = now;
+		l->shown = 0;
+	}
+	if (l->shown < LDR_NMI_LINES) {
+		l->shown++;
+		ldr_nmi_print(cpu, kind, where, 0);
+		return;
+	}
+	l->hidden++;
+	l->last = where;
+}
+
+/* At the stop, every CPU ended: what is still counted, and a fresh start for the next run. */
+void ldr_nmi_flush(void)
+{
+	int cpu, kind;
+
+	for (cpu = 0; cpu < BERINGIA_MAX_CPUS; cpu++)
+		for (kind = 0; kind < LDR_NMI_KINDS; kind++) {
+			ldr_nmi_flush_one(cpu, kind);
+			ldr_nmi_log[cpu][kind].since = 0;
+		}
+}
+
+/*
  * BERINGIA_CALL_FORWARD_IRQ. The vector is in service in this CPU's local APIC until Linux's handler sends its EOI, so
  * it goes to Linux even when the host call then ends the run (ADR 0003). Before, a CPU's first host call after XNU's
  * halt returned BH_ABORT at once: when that call forwarded an IPI vector, its Linux CPU never took another interrupt
@@ -99,8 +177,8 @@ static long ldr_after_halt(int cpu, unsigned long nr)
  * and the RCU stall that followed reset the VM). Vector 2 is an NMI, and two kinds are beringia_host.ko's, not Linux's:
  * the one it sends to recall a CPU that did not stop (bh_cpu_claim_recall_nmi) ends the run on this CPU; a diagnostic
  * one from its run-time watch (bh_cpu_claim_diag_nmi) only says where XNU was, and XNU goes on. The recall's is claimed
- * first (host.h). Any other NMI is Linux's (a backtrace request): logged every time, with where XNU was, then handed
- * to Linux.
+ * first (host.h). Any other NMI is Linux's (a backtrace request): logged with where XNU was (ldr_nmi_line), then
+ * handed to Linux.
  */
 static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 {
@@ -112,11 +190,11 @@ static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 		return BH_ABORT;
 	}
 	if (vec == LDR_NMI_VECTOR && bh_cpu_claim_diag_nmi(cpu)) {
-		bh_logf("xnu: cpu %d: diagnostic NMI: it was at %s %#lx", cpu, mode, where & ~1UL);
+		ldr_nmi_line(cpu, LDR_NMI_DIAG, where);
 		return bh_stop_requested(cpu) ? BH_ABORT : 0;
 	}
 	if (vec == LDR_NMI_VECTOR)
-		bh_logf("xnu: cpu %d: Linux's NMI, forwarded (it was at %s %#lx)", cpu, mode, where & ~1UL);
+		ldr_nmi_line(cpu, LDR_NMI_LINUX, where);
 	if (halted && cpu == READ_ONCE(debug_halt_drop) && !xchg(&halt_dropped, 1)) {
 		bh_logf("xnu: debug: cpu %d drops vector %lu without forwarding it (debug_halt_drop)", cpu, vec);
 		return BH_ABORT;

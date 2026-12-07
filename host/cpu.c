@@ -453,7 +453,10 @@ static struct bh_early {
 	bool armed;			/* a host call off the boot IDT was seen */
 	unsigned int sent;		/* NMIs sent since the CPU's start */
 	unsigned int waiting;		/* samples the last one has been pending (0: none pending) */
+	unsigned int unclaimed;		/* given up: the first BH_EARLY_LINES are logged, then counted */
+	unsigned int summed;		/* sent when the last summary was logged */
 } early[BH_MAX_CPUS];
+#define BH_EARLY_LINES		3	/* lines of each kind per CPU: hard-interrupt context, see bh_early_fire */
 
 /* From any CPU: start the sampling on Linux CPU 0 (bh_early_kick runs there and starts the pinned hrtimer). */
 static void bh_early_arm(void)
@@ -508,8 +511,17 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 		struct bh_world *w = &bh_worlds[i];
 		u64 calls;
 
-		if (!READ_ONCE(cpus[i].running) || READ_ONCE(cpus[i].stop) || (e->sent >= k && !e->waiting))
+		if (!READ_ONCE(cpus[i].running) || READ_ONCE(cpus[i].stop))
 			continue;
+		if (e->sent >= k && !e->waiting) {
+			/* done: one summary of the CPU's NMIs (the lines above stop after BH_EARLY_LINES) */
+			if (e->sent != e->summed) {
+				e->summed = e->sent;
+				bh_logf("cpu %d: debug: %u early NMIs sent, %u never claimed (debug_early_nmis)", i, e->sent,
+					e->unclaimed);
+			}
+			continue;
+		}
 		if (READ_ONCE(debug_early_nmis_cpu) >= 0 && READ_ONCE(debug_early_nmis_cpu) != i)
 			continue;
 		more = true;
@@ -518,7 +530,7 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 				e->waiting = 0;
 			} else if (++e->waiting > BH_EARLY_CLAIM) {
 				e->waiting = 0;
-				if (atomic_xchg(&cpus[i].diag_pending, 0) > 0)
+				if (atomic_xchg(&cpus[i].diag_pending, 0) > 0 && ++e->unclaimed <= BH_EARLY_LINES)
 					bh_logf("cpu %d: debug: early NMI %u was never claimed (debug_early_nmis)", i, e->sent);
 			}
 			continue;
@@ -539,10 +551,10 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 			/*
 			 * Hard interrupt context: a line for every NMI made this CPU the console's printer for everyone's
 			 * lines, interrupts off, with thousands of NMIs (2026-12-07, Linux CPU 0 in hvc_console_print from
-			 * here until the soft-lockup panic). The first three and the last are enough; the loader's D line
-			 * says where each one landed.
+			 * here until the soft-lockup panic). The first three and the last are enough, with the summary
+			 * above; the loader's D lines say where some of them landed.
 			 */
-			if (e->sent <= 3 || e->sent == k)
+			if (e->sent <= BH_EARLY_LINES || e->sent == k)
 				bh_logf("cpu %d: debug: early NMI %u of %u sent to Linux CPU %d after host call %llu (debug_early_nmis)",
 					i, e->sent, k, cpus[i].linux_cpu, calls);
 		}
