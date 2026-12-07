@@ -3,10 +3,12 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\run\watchdog-console.ps1 [-Keep]
 # Dot-sources scripts/run/wsl-watchdog.ps1 with a scratch -StateDir, a fake console log kept open for writing (as WSL
 # keeps the real one), a fake VM (Get-VmIds) and no wsl.exe (Invoke-Wsl), and drives its polls (Invoke-Poll): a run's
-# console.log is the log from the poll before it was armed, appended per poll and never rewritten, and stops at the cap
-# with a note; two armed runs keep their own offsets; an incident copy is the run's part, its last cap bytes if larger;
-# a log that WSL starts again is followed from its byte 0; a run armed before the watchdog started gets a note and the
-# log's last cap bytes on an incident. Exit status 1 if a check fails.
+# console.log is the log from the last poll before it was armed, appended per poll and never rewritten, and stops at
+# the cap with a note; two armed runs keep their own offsets; an incident copy is the run's part, its last cap bytes if
+# larger, and keeps where a hang began; a log that WSL starts again (shorter, or replaced by a longer one) is followed
+# from its byte 0; a log that cannot be opened for a while or shrinks during a copy, and a write that fails half-way,
+# lose and repeat nothing; a restarted watchdog goes on from the saved offsets, and a run armed before it started gets
+# console-before.log; a capped run that ends in order gets console-tail.log. Exit status 1 if a check fails.
 param(
     [string]$Watchdog = (Join-Path $PSScriptRoot '..\..\scripts\run\wsl-watchdog.ps1'),
     [switch]$Keep
@@ -105,13 +107,63 @@ function Arm([string]$Slot, [string]$Id, [string]$Instance, [int]$ExpiresIn = 36
 }
 function Mirror([string]$Rd) { return , [System.IO.File]::ReadAllBytes((Join-Path $Rd 'console.log')) }
 function Incident([string]$Rd) {
-    $c = @(Get-ChildItem -LiteralPath $Rd -Filter 'console-*.log')
+    $c = @(Get-ChildItem -LiteralPath $Rd -Filter 'console-*.log' |
+           Where-Object { $_.Name -match '^console-\d{8}-\d{6}\.log$' })
     $i = @(Get-ChildItem -LiteralPath $Rd -Filter 'incident-*.txt')
     if ($c.Count -ne 1 -or $i.Count -ne 1) { return $null }
     return @{ Console = [System.IO.File]::ReadAllBytes($c[0].FullName)
               Summary = (Get-Content -LiteralPath $i[0].FullName) }
 }
 function WdLog { if (Test-Path -LiteralPath $wdlog) { return (Get-Content -LiteralPath $wdlog) -join "`n" } return '' }
+function Unarm([string]$Slot) { Remove-Item -LiteralPath (Join-Path $tmp "$Slot\armed") -Force }
+function StateFile([string]$Slot) { return (Join-Path $tmp "$Slot\watchdog.state") }
+function WatchOf([string]$Id) { return @($watched.Values | Where-Object { $_.RunId -eq $Id })[0] }
+function Restart-Watchdog { $watched.Clear(); $poll.ConsoleLength = $null; $poll.Strikes = 0; $poll.StrikeFrom = -1 }
+# A handle that denies reading the log to others, as a scanner or a backup can for a while.
+function Block-Log { $script:blocker = [System.IO.File]::Open($log, 'Open', 'Read', 'Write') }
+function Unblock-Log { $script:blocker.Close() }
+
+# Console copies are opened through Open-Copy: shrink the log as a copy starts, or make the next write fail half-way.
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public class BeringiaFailAfterStream : Stream {
+    private readonly FileStream inner;
+    private long left;
+    public BeringiaFailAfterStream(FileStream inner, long limit) { this.inner = inner; this.left = limit; }
+    public override bool CanRead { get { return false; } }
+    public override bool CanSeek { get { return false; } }
+    public override bool CanWrite { get { return true; } }
+    public override long Length { get { return inner.Length; } }
+    public override long Position { get { return inner.Position; } set { throw new NotSupportedException(); } }
+    public override void Flush() { inner.Flush(); }
+    public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+    public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+    public override void SetLength(long value) { throw new NotSupportedException(); }
+    public override void Write(byte[] buffer, int offset, int count) {
+        if (count > left) {
+            inner.Write(buffer, offset, (int)left);
+            inner.Flush();
+            left = 0;
+            throw new IOException("There is not enough space on the disk.");
+        }
+        inner.Write(buffer, offset, count);
+        left -= count;
+    }
+    protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+}
+'@
+$script:shrinkTo = -1
+$script:failAfter = -1
+function Open-Copy([string]$Dst, [System.IO.FileMode]$Mode) {
+    if ($script:shrinkTo -ge 0) { $script:writer.SetLength($script:shrinkTo); $script:shrinkTo = -1 }
+    $f = [System.IO.File]::Open($Dst, $Mode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+    if ($script:failAfter -ge 0) {
+        $f = New-Object BeringiaFailAfterStream $f, ([int64]$script:failAfter)
+        $script:failAfter = -1
+    }
+    return $f
+}
 
 try {
     Check 'dot-sourced: the functions, no loop' ((Get-Command Invoke-Poll -ErrorAction SilentlyContinue) -and
@@ -235,12 +287,14 @@ try {
     # 9. A run armed before the watchdog started: a note, then the log from then on; an incident: the last 1 MB.
     Grow 'pre3' 1200000
     $e = Arm 'run' 'E' '0'
-    $watched.Clear(); $poll.ConsoleLength = $null; $poll.VmId = ''
+    Restart-Watchdog
     Invoke-Poll
     $p17 = Len
     $m = Mirror $e
     Check 'E: only a note' ((Text $m) -match '^beringia-watchdog: the watchdog started while this run was armed' -and
         $m.Length -lt 1024)
+    Check 'E: console-before.log = the log''s last 1 MB then' (
+        Same ([System.IO.File]::ReadAllBytes((Join-Path $e 'console-before.log'))) (Read-Log ($p17 - $cap) $p17))
     $noteLen = $m.Length
     Grow 'E' 7000
     Invoke-Poll
@@ -259,7 +313,180 @@ try {
     Grow 'G' 3000
     Invoke-Poll
     Check 'G: expired, its part copied and disarmed' ((Same (Mirror $g) (Read-Log $p20 (Len))) -and
-        (Test-Path -LiteralPath (Join-Path $g 'armed.expired')) -and $watched.Count -eq 0)
+        (Test-Path -LiteralPath (Join-Path $g 'armed.expired')) -and $watched.Count -eq 0 -and
+        -not (Test-Path -LiteralPath (StateFile 'run')))
+
+    # 11. The log cannot be opened on an idle poll: the last length read stays, and is the next run's start.
+    Invoke-Poll
+    $good = Len
+    Grow 'S1Agap' 2000
+    Block-Log
+    Invoke-Poll
+    Unblock-Log
+    Check 'S1a: an unreadable poll keeps the last length' ($poll.ConsoleLength -eq $good)
+    $r = Arm 'run' 'S1A' '0'
+    Grow 'S1ARUN' 20000
+    Invoke-Poll
+    Check 'S1a: the run starts at the last length read' ((WatchOf 'S1A').Start -eq $good -and
+        (Same (Mirror $r) (Read-Log $good (Len))))
+    Unarm 'run'
+    Invoke-Poll
+    Check 'S1a: an orderly end forgets the saved offsets' (-not (Test-Path -LiteralPath (StateFile 'run')))
+
+    # 12. The log cannot be opened on the poll that first sees a run: its start is still the last length read, never 0.
+    Invoke-Poll
+    $good = Len
+    $r = Arm 'run' 'S1B' '0'
+    Grow 'S1BRUN' 20000
+    Block-Log
+    Invoke-Poll
+    Unblock-Log
+    Check 'S1b: the start is the last length read' ((WatchOf 'S1B').Start -eq $good)
+    Invoke-Poll
+    Check 'S1b: console.log = the log from there, at the next poll' (Same (Mirror $r) (Read-Log $good (Len)))
+    Unarm 'run'
+    Invoke-Poll
+
+    # 13. WSL replaces the log by one already longer than what was copied: known by its last 4 KB, not its size.
+    Restart-Log
+    Grow 'pre2' 2000
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'S2' '0'
+    Grow 'S2OLD' 3000
+    Invoke-Poll
+    $old = Read-Log $p (Len)
+    Restart-Log
+    Grow 'S2NEWHEAD' 6000
+    Grow 'S2NEWTAIL' 3000
+    Check 'S2: the new log is longer than what was copied' ((Len) -gt (WatchOf 'S2').Copied)
+    Invoke-Poll
+    $m = Mirror $r
+    $tail = Part $m $old.Length ($m.Length - $old.Length)
+    $nl = (Text $tail).IndexOf("`n")
+    Check 'S2: the old part, a note, then the new log from byte 0' ((Same (Part $m 0 $old.Length) $old) -and
+        (Text $tail).StartsWith('beringia-watchdog: ') -and (Text $tail).Contains('started again') -and
+        (Same (Part $tail ($nl + 1) ($tail.Length - $nl - 1)) (Read-Log 0 (Len))))
+    $script:vm = '104'
+    Invoke-Poll
+    $inc = Incident $r
+    Check 'S2: incident copy = the new log from byte 0' ($inc -and (Same $inc.Console (Read-Log 0 (Len))) -and
+        ($inc.Summary -contains "console_log_part=0-$(Len) of $log"))
+
+    # 14. The watchdog restarts after the VM was reset during a run: the saved offsets and VM make it an incident with
+    # the crash's lines.
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'S4' '0'
+    Grow 'S4RUN' 20000
+    Invoke-Poll
+    $st = if (Test-Path -LiteralPath (StateFile 'run')) { Get-Content -LiteralPath (StateFile 'run') } else { @() }
+    Check 'S4: the offsets and the VM are saved next to the marker' (($st -contains 'run_id=S4') -and
+        ($st -contains "start=$p") -and ($st -contains 'vm_id=104'))
+    Grow 'S4CRASHTAIL' 3000
+    $script:vm = '105'
+    Grow 'S4NEWVM' 2000
+    Restart-Watchdog
+    Invoke-Poll
+    $inc = Incident $r
+    Check 'S4: a vm-exited incident with the crash''s lines' ($inc -and (Same $inc.Console (Read-Log $p (Len))) -and
+        (Text $inc.Console).Contains('S4CRASHTAIL line 0000000') -and
+        (Test-Path -LiteralPath (Join-Path $r 'armed.vm-exited')) -and $watched.Count -eq 0 -and
+        -not (Test-Path -LiteralPath (StateFile 'run')))
+    Check 'watchdog log: watched again from the saved offsets' ((WdLog) -match 'run S4 \(instance 0\): watched again')
+
+    # 15. The log shrinks while a copy goes: what was copied counts, nothing twice, nothing lost.
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'SH' '0'
+    Grow 'SH1' 30000
+    Invoke-Poll
+    $l1 = Len
+    Grow 'SH2' 30000
+    $script:shrinkTo = $l1 + 10000
+    Invoke-Poll
+    Check 'shrink: only the bytes still there are copied' ((WatchOf 'SH').Copied -eq $l1 + 10000 -and
+        (Same (Mirror $r) (Read-Log $p ($l1 + 10000))))
+    Grow 'SH3' 5000
+    Invoke-Poll
+    Check 'shrink: the next poll goes on from there' (Same (Mirror $r) (Read-Log $p (Len)))
+    $before = (Mirror $r).Length
+    Grow 'SH4' 30000
+    $script:shrinkTo = 0
+    Invoke-Poll
+    Check 'shrink to nothing: nothing copied' ((Mirror $r).Length -eq $before)
+    Grow 'SHNEW' 4000
+    Invoke-Poll
+    $m = Mirror $r
+    $tail = Part $m $before ($m.Length - $before)
+    $nl = (Text $tail).IndexOf("`n")
+    Check 'shrink to nothing: then a note and the new log from byte 0' ((Text $tail).Contains('started again') -and
+        (Same (Part $tail ($nl + 1) ($tail.Length - $nl - 1)) (Read-Log 0 (Len))))
+    Unarm 'run'
+    Invoke-Poll
+
+    # 16. A write fails half-way (a full disk): the bytes that reached console.log count, none is copied twice.
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'PW' '0'
+    Grow 'PW1' 20000
+    Invoke-Poll
+    $before = (Mirror $r).Length
+    $copied = (WatchOf 'PW').Copied
+    Grow 'PW2' 300000
+    $script:failAfter = 100000
+    Invoke-Poll
+    Check 'partial write: the 100000 bytes written count' ((Mirror $r).Length -eq $before + 100000 -and
+        (WatchOf 'PW').Copied -eq $copied + 100000)
+    Invoke-Poll
+    Check 'partial write: the next poll copies the rest once' (Same (Mirror $r) (Read-Log $p (Len)))
+    Unarm 'run'
+    Invoke-Poll
+
+    # 17. A hang that goes on printing past the cap: the copy keeps where it began, and its end.
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'HS' '0'
+    Grow 'HSRUN' 1100000
+    $onset = Len
+    Invoke-Poll
+    Grow 'HSONSET' 2000
+    $script:probeFails = $true
+    Grow 'HSSPAM1' 500000
+    Invoke-Poll
+    Grow 'HSSPAM2' 500000
+    Invoke-Poll
+    Grow 'HSSPAM3' 500000
+    Invoke-Poll
+    $script:probeFails = $false
+    $end = Len
+    $inc = Incident $r
+    $half = $cap / 2
+    $h0 = [Math]::Max($p, $onset - $cap / 4)
+    $c = if ($inc) { $inc.Console } else { [byte[]]@() }
+    Check 'hang past the cap: half a cap from a quarter before the last answer, a note, the end' ($inc -and
+        $c.Length -lt $cap + 1024 -and (Same (Part $c 0 $half) (Read-Log $h0 ($h0 + $half))) -and
+        (Same (Part $c ($c.Length - $half) $half) (Read-Log ($end - $half) $end)) -and
+        (Text $c).Contains('HSONSET line 0000000') -and (Text $c).Contains('are left out here') -and
+        ($inc.Summary -contains "console_log_bytes=$h0-$($h0 + $half),$($end - $half)-$end of $log"))
+
+    # 18. A run past the cap that ends in order: console-tail.log has the end console.log lacks.
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'OE' '0'
+    Grow 'OERUN' 1100000
+    Invoke-Poll
+    $copied = (WatchOf 'OE').Copied
+    Grow 'OEEND' 3000
+    Invoke-Poll
+    Unarm 'run'
+    Invoke-Poll
+    $end = Len
+    $tl = Join-Path $r 'console-tail.log'
+    Check 'orderly end past the cap: console-tail.log' ((Test-Path -LiteralPath $tl) -and
+        (Same ([System.IO.File]::ReadAllBytes($tl)) (Read-Log ([Math]::Max($copied, $end - $cap)) $end)) -and
+        ([System.IO.File]::ReadAllText($tl)).Contains('OEEND line 0000000') -and
+        -not (Test-Path -LiteralPath (StateFile 'run')))
 
     Check 'no error in the watchdog log' (-not ((WdLog) -match '(?m)^\S+ \S+  error:'))
     Check 'no wsl.exe call but the probes' (-not ($script:wslCalls | Where-Object { $_ -notmatch '^-d Fake -e true$' }))
