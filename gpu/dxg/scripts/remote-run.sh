@@ -33,7 +33,7 @@ marker='metal-remote: [0-9:]* finished'
 if [ "${1:-}" = --wait ]; then
 	for ((i = 0; i < $3; i += 5)); do
 		grep -q "$marker" "$2" 2> /dev/null && { echo "the daemon finished after $i s"; exit 0; }
-		dmesg | grep -c "XNU PANIC" > /dev/null && { echo "XNU panicked"; exit 1; }   # -c: no SIGPIPE
+		beringia_panicked && { echo "XNU panicked"; exit 1; }
 		sleep 5
 	done
 	echo "the daemon did not finish in $3 s"
