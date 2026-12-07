@@ -73,6 +73,11 @@
 #define BHW_BOOT_TSS        640     /* 128 bytes: its TSS */
 #define BHW_DBG_DONE        768     /* debug_hc_nmi (world.c): software NMIs injected, by point (4 counters) */
 #define BHW_DBG_PENDING     800     /* debug_hc_nmi: injected and not claimed yet (bh_world_claim_dbg_nmi) */
+#define BHW_NMI_HELD        808     /* NMIs the transition IDTs held (world.S), not yet handed to Linux */
+#define BHW_NMI_RIP         816     /* where the last one landed */
+#define BHW_NMI_IN          824     /* held on the way to Linux, since the CPU's start */
+#define BHW_NMI_BACK        832     /* held on the way back */
+#define BHW_BOOT_NMI_STACK  2048    /* 2 KiB, up to BHW_XSAVE: the boot TSS's IST2 (and IST1) */
 #define BHW_XSAVE           4096    /* 8 KiB, 64-byte aligned: the foreign FPU/XSAVE state */
 #define BHW_TSTACK          12288   /* 4 KiB transition stack */
 #define BHW_SIZE            16384
@@ -93,6 +98,7 @@
 #define BH_SPIN_IRQ_VALUE   (-4098)  /* BH_DEBUG_SPIN_IRQ */
 #define BH_SPIN_CALLS_VALUE (-4099)  /* BH_DEBUG_SPIN_CALLS */
 #define BH_SPIN_CALL_NR     0xfff1   /* BH_DEBUG_SPIN_CALL_NR */
+#define BH_HC_NMI           0xfff2   /* the trampoline's own host call, for NMIs held on the way back (never the handler's) */
 
 #ifndef __ASSEMBLER__
 #include <linux/types.h>
@@ -115,7 +121,12 @@ struct bh_world {
 	u8 boot_tss[128];
 	u64 dbg_done[4];
 	atomic64_t dbg_pending;
-	u8 pad0[BHW_XSAVE - 808];
+	u64 nmi_held, nmi_rip, nmi_in, nmi_back;
+	u64 nmi_handovers;		/* self-NMIs bh_world_dispatch sent for held ones */
+	u64 nmi_trips;			/* BH_HC_NMI round trips */
+	u64 dbg_unclaimed;		/* debug_hc_nmi's that nobody claimed by the CPU's end */
+	u8 pad0[BHW_BOOT_NMI_STACK - 864];
+	u8 boot_nmi_stack[BHW_XSAVE - BHW_BOOT_NMI_STACK];
 	u8 xsave[8192] __aligned(64);
 	u8 tstack[4096];
 } __aligned(4096);
@@ -134,6 +145,11 @@ static_assert(offsetof(struct bh_world, boot_gdt) == BHW_BOOT_GDT);
 static_assert(offsetof(struct bh_world, boot_tss) == BHW_BOOT_TSS);
 static_assert(offsetof(struct bh_world, dbg_done) == BHW_DBG_DONE);
 static_assert(offsetof(struct bh_world, dbg_pending) == BHW_DBG_PENDING);
+static_assert(offsetof(struct bh_world, nmi_held) == BHW_NMI_HELD);
+static_assert(offsetof(struct bh_world, nmi_rip) == BHW_NMI_RIP);
+static_assert(offsetof(struct bh_world, nmi_in) == BHW_NMI_IN);
+static_assert(offsetof(struct bh_world, nmi_back) == BHW_NMI_BACK);
+static_assert(offsetof(struct bh_world, boot_nmi_stack) == BHW_BOOT_NMI_STACK);
 static_assert(offsetof(struct bh_world, xsave) == BHW_XSAVE);
 static_assert(offsetof(struct bh_world, tstack) == BHW_TSTACK);
 static_assert(sizeof(struct bh_world) == BHW_SIZE);
@@ -145,7 +161,8 @@ long bh_world_enter(struct bh_world *w);        /* first entry; returns only whe
 void bh_hostcall_trampoline(void);              /* the foreign side's host-call entry */
 void bh_int_table(void);                        /* 256 x { int $n; ret } stubs, 4 bytes each */
 void bh_boot_vectors(void);                     /* 256 x 16-byte stubs: the initial foreign IDT's handlers */
-void bh_tidt_nmi(void);
+void bh_tidt_nmi_in(void);
+void bh_tidt_nmi_back(void);
 void bh_tidt_other(void);
 
 /* world.c */
@@ -154,7 +171,8 @@ long bh_world_dispatch(struct bh_world *w);            /* a host call, in the Li
 int bh_world_init(void);                               /* IDTs; checks the CPU */
 /* Run foreign CPU index from st until the run ends; called on the CPU thread. */
 long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi, long (*fn)(int, unsigned long, unsigned long, unsigned long));
-/* Install a foreign IDT for the first entry (default: the boot IDT); IST1 stack top for the boot TSS. */
+/* Install a foreign IDT for the first entry (default: the boot IDT); IST1 stack top for the boot TSS (0: 64 bytes
+ * below its IST2, the world's own NMI stack). */
 void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u64 ist1);
 /* Whether the CPU was still on the host's boot IDT at its last host call (or entry): no foreign IDT of its own yet. */
 bool bh_world_on_boot_idt(const struct bh_world *w);
@@ -162,6 +180,11 @@ bool bh_world_on_boot_idt(const struct bh_world *w);
 long bh_world_state_diffs(void);
 /* debug_hc_nmi: take one of the software NMIs injected into this CPU's host calls, not claimed yet (any context) */
 bool bh_world_claim_dbg_nmi(int index);
+/* debug_hc_nmi's parameters (world.c), read by world.S; the self-test sets them too */
+extern long bh_dbg_nmi_left;
+extern unsigned int bh_dbg_nmi_at;
+extern int bh_dbg_nmi_cpu;
+extern long bh_dbg_nmi_nr, bh_dbg_nmi_a1;
 #endif
 
 #endif /* BERINGIA_WORLD_H */

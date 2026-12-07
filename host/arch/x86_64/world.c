@@ -57,10 +57,12 @@ MODULE_PARM_DESC(statecheck_every, "the state safety net on every Nth foreign-wo
 /*
  * Debug: fault injection into the host-call path itself (docs/debugging.md, "NMIs in a host call"). debug_hc_nmi=N arms
  * N software NMIs (int $2): each goes to the next host call that matches debug_hc_nmi_cpu, _nr and _a1 (-1: any), at a
- * point of debug_hc_nmi_at's mask: 1 on the way in, right after the call's number, arguments and stack pointer are
- * stored, before the switch to Linux; 2 on the way back, right after the switch back, before they are read. Each counts
- * as a diagnostic NMI of the host's, so whoever ends up with it claims it (bh_cpu_claim_diag_nmi, bh_cpu_nmi) and it is
- * never taken for Linux's own. Write N and the filters first: debug_hc_nmi_at arms it.
+ * point of debug_hc_nmi_at's mask (world.S, DEBUG_NMI): 1 on the way in, right after the call's number, arguments and
+ * stack pointer are stored; 2 on the way back, right after the switch back, before they are read; 4 in the switch to
+ * Linux, on Linux's CR3 with the foreign CS; 8 in the switch back, on the foreign CR3 with Linux's CS. A software NMI
+ * goes through the IDT as a real one does, but does not block NMIs. Each counts as a diagnostic NMI of the host's, so
+ * whoever ends up with it claims it (bh_cpu_claim_diag_nmi, bh_cpu_nmi) and it is never taken for Linux's own. Write
+ * N and the filters first: debug_hc_nmi_at arms it.
  */
 long bh_dbg_nmi_left;
 unsigned int bh_dbg_nmi_at;
@@ -69,7 +71,7 @@ long bh_dbg_nmi_nr = -1, bh_dbg_nmi_a1 = -1;
 module_param_named(debug_hc_nmi, bh_dbg_nmi_left, long, 0644);
 MODULE_PARM_DESC(debug_hc_nmi, "debug: software NMIs to inject into host calls (debug_hc_nmi_at arms them)");
 module_param_named(debug_hc_nmi_at, bh_dbg_nmi_at, uint, 0644);
-MODULE_PARM_DESC(debug_hc_nmi_at, "debug: where in a host call: 1 on the way in, 2 on the way back (a mask; 0: off)");
+MODULE_PARM_DESC(debug_hc_nmi_at, "debug: where in a host call (a mask): 1 on the way in, 2 on the way back, 4 and 8 in the two switches; 0: off");
 module_param_named(debug_hc_nmi_cpu, bh_dbg_nmi_cpu, int, 0644);
 MODULE_PARM_DESC(debug_hc_nmi_cpu, "debug: debug_hc_nmi only on this foreign CPU (-1: any)");
 module_param_named(debug_hc_nmi_nr, bh_dbg_nmi_nr, long, 0644);
@@ -206,10 +208,19 @@ struct bh_gate {
 } __packed;
 
 static struct bh_gate bh_boot_idt[256] __aligned(4096);
-static struct bh_gate bh_tidt_foreign[256] __aligned(4096);
-static struct bh_gate bh_tidt_linux[256] __aligned(4096);
-/* lidt operands, used by world.S */
-struct desc_ptr bh_tidt_foreign_desc, bh_tidt_linux_desc;
+/*
+ * The transition IDTs and GDT of a host call's switch (world.S): every gate's code segment is the loaded world's own
+ * (bh_tidt_foreign_*: 0x08, bh_tidt_linux_*: 0x10), and both are 64-bit code in the transition GDT, which the switch
+ * loads before it changes CR3. A pair for each way: _in towards Linux, _back towards the foreign world.
+ */
+static struct bh_gate bh_tidt_foreign_in[256] __aligned(4096);
+static struct bh_gate bh_tidt_linux_in[256] __aligned(4096);
+static struct bh_gate bh_tidt_linux_back[256] __aligned(4096);
+static struct bh_gate bh_tidt_foreign_back[256] __aligned(4096);
+static u64 bh_tgdt[3] __aligned(16);
+/* lidt and lgdt operands, used by world.S */
+struct desc_ptr bh_tidt_foreign_in_desc, bh_tidt_linux_in_desc, bh_tidt_linux_back_desc, bh_tidt_foreign_back_desc;
+struct desc_ptr bh_tgdt_desc;
 
 static void set_gate(struct bh_gate *g, void *fn, u16 sel, u8 ist)
 {
@@ -248,13 +259,21 @@ int bh_world_init(void)
 	}
 	for (v = 0; v < 256; v++) {
 		set_gate(&bh_boot_idt[v], (u8 *)bh_boot_vectors + 16 * v, BHW_F_CS, 0);
-		set_gate(&bh_tidt_foreign[v], v == 2 ? (void *)bh_tidt_nmi : (void *)bh_tidt_other, BHW_F_CS, 0);
-		set_gate(&bh_tidt_linux[v], v == 2 ? (void *)bh_tidt_nmi : (void *)bh_tidt_other, BHW_L_KCS, 0);
+		set_gate(&bh_tidt_foreign_in[v], v == 2 ? (void *)bh_tidt_nmi_in : (void *)bh_tidt_other, BHW_F_CS, 0);
+		set_gate(&bh_tidt_linux_in[v], v == 2 ? (void *)bh_tidt_nmi_in : (void *)bh_tidt_other, BHW_L_KCS, 0);
+		set_gate(&bh_tidt_linux_back[v], v == 2 ? (void *)bh_tidt_nmi_back : (void *)bh_tidt_other, BHW_L_KCS, 0);
+		set_gate(&bh_tidt_foreign_back[v], v == 2 ? (void *)bh_tidt_nmi_back : (void *)bh_tidt_other, BHW_F_CS, 0);
 	}
-	bh_tidt_foreign_desc.size = sizeof(bh_tidt_foreign) - 1;
-	bh_tidt_foreign_desc.address = (unsigned long)bh_tidt_foreign;
-	bh_tidt_linux_desc.size = sizeof(bh_tidt_linux) - 1;
-	bh_tidt_linux_desc.address = (unsigned long)bh_tidt_linux;
+#define BH_IDT_DESC(t)	do { t##_desc.size = sizeof(t) - 1; t##_desc.address = (unsigned long)t; } while (0)
+	BH_IDT_DESC(bh_tidt_foreign_in);
+	BH_IDT_DESC(bh_tidt_linux_in);
+	BH_IDT_DESC(bh_tidt_linux_back);
+	BH_IDT_DESC(bh_tidt_foreign_back);
+#undef BH_IDT_DESC
+	bh_tgdt[1] = 0x00af9b000000ffffULL;	/* BHW_F_CS 0x08: 64-bit code, DPL 0, accessed */
+	bh_tgdt[2] = 0x00af9b000000ffffULL;	/* BHW_L_KCS 0x10: the same */
+	bh_tgdt_desc.size = sizeof(bh_tgdt) - 1;
+	bh_tgdt_desc.address = (unsigned long)bh_tgdt;
 	hw_probe();
 	return 0;
 }
@@ -317,10 +336,14 @@ void bh_world_capture_linux(struct bh_world *w)
 	}
 }
 
-/* The initial foreign GDT (XNU's selector layout) and TSS of world w. */
+/*
+ * The initial foreign GDT (XNU's selector layout) and TSS of world w. The TSS's IST2, and its IST1 unless the caller
+ * gives one, is a stack of the world's own: the foreign kernel loads its IDT before its TSS (XNU's cpu_desc_load,
+ * osfmk/i386/mp_desc.c:519-523), and an NMI or a fault that comes in between switches to the IST of this TSS.
+ */
 static void bh_world_boot_tables(struct bh_world *w, u64 ist1)
 {
-	u64 tss = (u64)w->boot_tss;
+	u64 tss = (u64)w->boot_tss, ist2 = (u64)w->boot_nmi_stack + sizeof(w->boot_nmi_stack);
 	u32 limit = 103;
 	struct desc_ptr gdtr;
 
@@ -332,7 +355,8 @@ static void bh_world_boot_tables(struct bh_world *w, u64 ist1)
 	w->boot_gdt[8] = (limit & 0xffff) | ((tss & 0xffffff) << 16) | (0x89ULL << 40) | (((u64)(limit >> 16) & 0xf) << 48) |
 			 (((tss >> 24) & 0xff) << 56);
 	w->boot_gdt[9] = tss >> 32;
-	*(u64 *)(w->boot_tss + 36) = ist1;		/* IST1 */
+	*(u64 *)(w->boot_tss + 36) = ist1 ?: ist2 - 64;	/* IST1; XNU's own is 64 bytes below IST2 (mp_desc.c:422) */
+	*(u64 *)(w->boot_tss + 44) = ist2;		/* IST2: the NMI's */
 	*(u16 *)(w->boot_tss + 102) = 104;		/* no I/O bitmap */
 	gdtr.size = sizeof(w->boot_gdt) - 1;
 	gdtr.address = (unsigned long)w->boot_gdt;
@@ -453,6 +477,12 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	hw_snap[index].armed = false;
 	memset(w->dbg_done, 0, sizeof(w->dbg_done));
 	atomic64_set(&w->dbg_pending, 0);
+	w->nmi_held = 0;
+	w->nmi_in = 0;
+	w->nmi_back = 0;
+	w->nmi_handovers = 0;
+	w->nmi_trips = 0;
+	w->dbg_unclaimed = 0;
 
 	local_irq_disable();
 	preempt_disable();
@@ -470,10 +500,15 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	r = bh_world_enter(w);
 	/* back for good: bh_world_dispatch has already given the FPU back */
 	bh_world_redeliver(index);
-	atomic64_set(&w->dbg_pending, 0);	/* an injected NMI nobody claimed must not take a later one of Linux's */
-	if (w->dbg_done[0] || w->dbg_done[1])
-		bh_logf("cpu %d: debug_hc_nmi: %llu software NMI(s) on the way in, %llu on the way back", index,
-			w->dbg_done[0], w->dbg_done[1]);
+	/* an injected NMI nobody claimed must not take a later one of Linux's */
+	w->dbg_unclaimed = max_t(s64, atomic64_xchg(&w->dbg_pending, 0), 0);
+	if (w->nmi_in || w->nmi_back)
+		bh_logf("cpu %d: %llu NMI(s) held in its host calls' switches (%llu on the way in, %llu on the way back; the last at %pS), handed to Linux with %llu self-NMI(s), %llu round trip(s) for them",
+			index, w->nmi_in + w->nmi_back, w->nmi_in, w->nmi_back, (void *)w->nmi_rip, w->nmi_handovers,
+			w->nmi_trips);
+	if (w->dbg_done[0] || w->dbg_done[1] || w->dbg_done[2] || w->dbg_done[3] || w->dbg_unclaimed)
+		bh_logf("cpu %d: debug_hc_nmi: %llu software NMI(s) at 1, %llu at 2, %llu at 4, %llu at 8; %llu not claimed",
+			index, w->dbg_done[0], w->dbg_done[1], w->dbg_done[2], w->dbg_done[3], w->dbg_unclaimed);
 	preempt_enable();
 	local_irq_enable();
 	bh_entry[index].idt = NULL;	/* the next run on this world starts from the boot IDT again */
@@ -481,20 +516,50 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	return r;
 }
 
+/*
+ * NMIs the transition IDTs held in this CPU's host-call switches (world.S), now that Linux's IDT and state are back:
+ * one self-NMI each, to Linux's handlers. Each is Linux's own (a backtrace request, perf) or the host's (the recall, a
+ * diagnostic NMI, debug_hc_nmi's), which bh_cpu_nmi claims. Sent one at a time: with NMIs unblocked (the handler that
+ * held them returned with iretq) each is taken before the next is sent; in a host call that forwards a foreign NMI
+ * they stay blocked, and the CPU merges what it cannot take yet, as it does with NMIs that come while one is pending.
+ */
+#define BH_HAND_OVER_MAX	16	/* more could only be an NMI storm; the CPU would have merged them too */
+
+static void bh_world_hand_over(struct bh_world *w)
+{
+	u64 n = READ_ONCE(w->nmi_held);	/* no transition IDT is loaded: nothing adds to it now */
+
+	if (!n)
+		return;
+	WRITE_ONCE(w->nmi_held, 0);
+	for (n = min_t(u64, n, BH_HAND_OVER_MAX); n; n--) {
+		w->nmi_handovers++;
+		apic->send_IPI(smp_processor_id(), NMI_VECTOR);
+	}
+}
+
 /* A host call, in the Linux world on the CPU thread's stack, interrupts off. */
 long bh_world_dispatch(struct bh_world *w)
 {
 	long (*fn)(int, unsigned long, unsigned long, unsigned long) = (void *)w->fn;
+	bool ok = true;
 	long r;
 
 	kernel_fpu_end();
 	/* before anything in Linux can run on a state the foreign kernel changed (interrupts are still off) */
 	if (statecheck && hw_snap[w->index].armed) {
 		hw_snap[w->index].armed = false;
-		if (!hw_check(w))
-			return BH_ABORT_VALUE;
+		ok = hw_check(w);
 	}
-	r = fn((int)w->index, w->nr, w->a1, w->a2);
+	bh_world_hand_over(w);
+	if (!ok)
+		return BH_ABORT_VALUE;
+	if (w->nr == BH_HC_NMI) {	/* the trampoline's own: the NMIs it held on the way back went above */
+		w->nmi_trips++;
+		r = bh_stop_requested((int)w->index) ? BH_ABORT_VALUE : 0;
+	} else {
+		r = fn((int)w->index, w->nr, w->a1, w->a2);
+	}
 	local_irq_disable();
 	if (r == BH_ABORT_VALUE)
 		return r;

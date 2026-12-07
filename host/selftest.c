@@ -18,6 +18,9 @@
  * selftest_restart=1 the wedged CPU's diagnostic NMIs go to Linux unclaimed, as from a forwarder that does not know
  *                    them: bh_cpu_nmi must take them there and the watch report them. Then every CPU is stopped and
  *                    started again for a few seconds, and no such NMI line may be printed again
+ * selftest_nmi=N     N software NMIs into the CPUs' host calls (beringia_host.ko debug_hc_nmi), at all four points of
+ *                    a host call's switch: every one must be held there, handed to Linux and claimed, and the foreign
+ *                    kernel must go on as before (world_asm.S, "NMIs")
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -77,7 +80,33 @@ MODULE_PARM_DESC(selftest_boot_idt, "self-test: CPU 0 spins the selftest_wedge s
 static unsigned int selftest_restart;
 module_param(selftest_restart, uint, 0444);
 MODULE_PARM_DESC(selftest_restart, "self-test: diagnostic NMIs go to Linux unclaimed; then every CPU starts again and no NMI line may repeat");
+static unsigned int selftest_nmi;
+module_param(selftest_nmi, uint, 0444);
+MODULE_PARM_DESC(selftest_nmi, "self-test: software NMIs injected into the host calls at every point of their switch (debug_hc_nmi); each must be held and claimed");
 #define ST_RESTART_SECS 3
+#define ST_NMI_POINTS	15	/* debug_hc_nmi_at: all four */
+
+/* What the host calls of the CPUs that ran held and were injected, added up (world.h): read after each stop. */
+static struct {
+	u64 in, back, handovers, trips, point[4], unclaimed;
+} st_nmi;
+
+static void st_nmi_add(int n)
+{
+	int i, k;
+
+	for (i = 0; i < n; i++) {
+		struct bh_world *w = &bh_worlds[i];
+
+		st_nmi.in += w->nmi_in;
+		st_nmi.back += w->nmi_back;
+		st_nmi.handovers += w->nmi_handovers;
+		st_nmi.trips += w->nmi_trips;
+		st_nmi.unclaimed += w->dbg_unclaimed;
+		for (k = 0; k < 4; k++)
+			st_nmi.point[k] += w->dbg_done[k];
+	}
+}
 static ktime_t st_end;
 static int st_failed;
 
@@ -181,6 +210,14 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	reports0 = bh_watch_reports();
 	held0 = bh_watch_boot_idt_skips();
 	lines0 = bh_cpu_nmi_reports();
+	memset(&st_nmi, 0, sizeof(st_nmi));
+	if (selftest_nmi) {
+		bh_dbg_nmi_cpu = -1;
+		bh_dbg_nmi_nr = -1;
+		bh_dbg_nmi_a1 = -1;
+		WRITE_ONCE(bh_dbg_nmi_left, selftest_nmi);
+		WRITE_ONCE(bh_dbg_nmi_at, ST_NMI_POINTS);
+	}
 
 	/* selftest_restart: a second phase, every CPU started again (the wedge was taken in the first) */
 	for (phase = 0; phase < (selftest_restart ? 2 : 1) && !err; phase++) {
@@ -221,7 +258,10 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		if (!err)
 			msleep(secs * 1000 + 200);
 		bh_cpu_stop_all();
+		st_nmi_add(phase ? ncpus : started);
 	}
+	WRITE_ONCE(bh_dbg_nmi_at, 0);
+	WRITE_ONCE(bh_dbg_nmi_left, 0);
 	for (i = 0; i < ncpus; i++)
 		if (pml4[i])
 			free_page(pml4[i]);
@@ -260,6 +300,22 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	for (i = 0; i < started; i++)
 		if (bh_cpu_claim_diag_nmi(i)) { bh_logf("selftest: cpu %d: a diagnostic NMI was left pending", i); st_failed = 1; }
 
+	if (selftest_nmi || st_nmi.in + st_nmi.back) {
+		u64 done = st_nmi.point[0] + st_nmi.point[1] + st_nmi.point[2] + st_nmi.point[3];
+		int k;
+
+		bh_logf("selftest: NMIs held in host calls %llu (on the way in %llu, back %llu), self-NMIs %llu, round trips %llu",
+			st_nmi.in + st_nmi.back, st_nmi.in, st_nmi.back, st_nmi.handovers, st_nmi.trips);
+		bh_logf("selftest: debug_hc_nmi injected %llu of %u (at 1: %llu, 2: %llu, 4: %llu, 8: %llu), not claimed %llu",
+			done, selftest_nmi, st_nmi.point[0], st_nmi.point[1], st_nmi.point[2], st_nmi.point[3],
+			st_nmi.unclaimed);
+		if (done != selftest_nmi) { bh_logf("selftest: not every software NMI went in"); st_failed = 1; }
+		for (k = 0; k < 4 && selftest_nmi >= 4; k++)
+			if (!st_nmi.point[k]) { bh_logf("selftest: no software NMI at point %d", 1 << k); st_failed = 1; }
+		if (st_nmi.in + st_nmi.back < done) { bh_logf("selftest: a software NMI was not held"); st_failed = 1; }
+		if (st_nmi.handovers < st_nmi.in + st_nmi.back) { bh_logf("selftest: a held NMI was not handed to Linux"); st_failed = 1; }
+		if (st_nmi.unclaimed) { bh_logf("selftest: a software NMI was not claimed"); st_failed = 1; }
+	}
 	irqs = atomic_long_read(&st_irqs);
 	yields = atomic_long_read(&st_yields);
 	sleeps = atomic_long_read(&st_sleeps);
