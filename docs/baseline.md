@@ -12,6 +12,8 @@ marked "not verified (未核实)". To compare a later change against this baseli
 **Run `20261207-012709` is the current milestone.** Its directory is `/mnt/c/Users/solar/xnu-work/runs/20261207-012709/`.
 Because this document cites it, it belongs on the protection list of
 [ADR 0012](adr/0012-trees-branches-and-run-locations.md) (D6).
+`tools/docs/archive_runs.py` reads the run id from the bold line above and always keeps that run, also with
+`--include-cited`; if the line is missing or reworded, the tool refuses to run. Keep its wording when the milestone changes.
 
 The old milestone run no longer exists:
 
