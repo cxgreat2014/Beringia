@@ -4,26 +4,39 @@
 # Regions are fractions of the screen (x y w h, 0..1), so the checks do not depend on the resolution. The framebuffer is
 # instance $BERINGIA_INSTANCE's (/dev/beringia-fbN for N >= 1; docs/adr/0009-two-instances.md), as in fbshot.py.
 #
-#   fbcheck.py grab OUT              OUT.raw (XRGB8888, with OUT.geom) and OUT.png
-#   fbcheck.py colours OUT [X Y W H] distinct colours in the region (every second pixel), printed as a number
-#   fbcheck.py changed A B X Y W H   fraction of pixels in the region that differ between A.raw and B.raw
+#   fbcheck.py grab OUT              OUT.png, lossless (tools/debug/shots.py: the X bytes kept as alpha, no row padding)
+#   fbcheck.py colours OUT [X Y W H] distinct colours in OUT.png's region (every second pixel), printed as a number
+#   fbcheck.py changed A B X Y W H   fraction of pixels in the region whose colour differs between A.png and B.png
 #
-# Standard library only (PNG writing comes from tools/debug/fbshot.py). Run it as root with python3 -I.
+# Standard library only (the grab from tools/debug/fbshot.py, the PNG from tools/debug/shots.py). Run it as root with
+# python3 -I.
 import importlib.util
 import os
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("fbshot", os.path.join(here, "..", "..", "tools", "debug", "fbshot.py"))
-fbshot = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fbshot)
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(here, "..", "..", "tools", "debug", name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+fbshot = _load("fbshot")
+shots = _load("shots")
+
+
+def grab(base):
+    """The framebuffer as base.png; its (width, height)."""
+    w, h, stride, raw = fbshot.grab()
+    shots.png_write(base + ".png", w, h, shots.rgba_from_bgra(raw, w, h, stride))
+    return w, h
 
 
 def load(base):
-    with open(base + ".geom") as f:
-        w, h, stride = (int(v) for v in f.read().split())
-    with open(base + ".raw", "rb") as f:
-        return w, h, stride, f.read()
+    return shots.png_read(base + ".png")
 
 
 def region(w, h, args):
@@ -35,41 +48,43 @@ def region(w, h, args):
     return x0, y0, x1, y1
 
 
-def pixels(w, h, stride, raw, box, step):
+def pixels(w, rgba, box, step):
+    """R, G, B of the box's pixels, every step-th of every step-th row (the alpha, the framebuffer's X, left out)."""
     x0, y0, x1, y1 = box
     for y in range(y0, y1, step):
-        row = raw[y * stride + x0 * 4:y * stride + x1 * 4]
+        row = rgba[(y * w + x0) * 4:(y * w + x1) * 4]
         for i in range(0, len(row), 4 * step):
             yield row[i:i + 3]
 
 
+def colours(base, args):
+    w, h, rgba = load(base)
+    return len(set(pixels(w, rgba, region(w, h, args), 2)))
+
+
+def changed(a, b, args):
+    wa, ha, pa = load(a)
+    wb, hb, pb = load(b)
+    if (wa, ha) != (wb, hb):
+        raise SystemExit("the frames differ in size: %dx%d and %dx%d" % (wa, ha, wb, hb))
+    box = region(wa, ha, args)
+    n = diff = 0
+    for ca, cb in zip(pixels(wa, pa, box, 1), pixels(wb, pb, box, 1)):
+        n += 1
+        diff += ca != cb
+    return diff / n if n else 0.0
+
+
 def main():
     if len(sys.argv) < 3:
-        raise SystemExit(__doc__ if __doc__ else "usage: see the header")
+        raise SystemExit("usage: fbcheck.py grab OUT | colours OUT [X Y W H] | changed A B X Y W H")
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "grab":
-        w, h, stride, raw = fbshot.grab()
-        with open(args[0] + ".raw", "wb") as f:
-            f.write(raw)
-        with open(args[0] + ".geom", "w") as f:
-            f.write("%d %d %d\n" % (w, h, stride))
-        with open(args[0] + ".png", "wb") as f:
-            f.write(fbshot.png(w, h, stride, raw))
-        print("%dx%d" % (w, h))
+        print("%dx%d" % grab(args[0]))
     elif cmd == "colours":
-        w, h, stride, raw = load(args[0])
-        print(len(set(pixels(w, h, stride, raw, region(w, h, args[1:5]), 2))))
+        print(colours(args[0], args[1:5]))
     elif cmd == "changed":
-        wa, ha, sa, a = load(args[0])
-        wb, hb, sb, b = load(args[1])
-        if (wa, ha) != (wb, hb):
-            raise SystemExit("the frames differ in size: %dx%d and %dx%d" % (wa, ha, wb, hb))
-        box = region(wa, ha, args[2:6])
-        n = diff = 0
-        for pa, pb in zip(pixels(wa, ha, sa, a, box, 1), pixels(wb, hb, sb, b, box, 1)):
-            n += 1
-            diff += pa != pb
-        print("%.3f" % (diff / n if n else 0.0))
+        print("%.3f" % changed(args[0], args[1], args[2:6]))
     else:
         raise SystemExit("unknown command %s" % cmd)
 

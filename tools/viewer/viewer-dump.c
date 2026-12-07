@@ -1,68 +1,58 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * viewer-dump.c: one committed viewer frame as a BMP for the boot UI oracle (tests/gpu/boot_ui_check.py).
- * The bytes are written as they sit in the wl_shm buffer (B, G, R, X), rows bottom-up, in the same
- * 32-bpp V3 layout the Windows-side capture produces, so the oracle reads both with one parser.
+ * viewer-dump.c: the viewer's committed frames as lossless PNGs, cap-<epoch_ms>.png, and the directory's frames.tsv
+ * (clock epoch_ms), in which a frame with the pixels of the one before is a line and not a file
+ * (gpu/remote/shots.h; the format in full: tools/debug/shots.py). The Windows-side capture writes the same
+ * (tools/debug/shots.cs), so one reader serves both.
  */
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "shots.h"
 #include "viewer-dump.h"
 
-static void le16(unsigned char *p, unsigned int v)
-{
-	p[0] = (unsigned char)v;
-	p[1] = (unsigned char)(v >> 8);
-}
+struct viewer_dump {
+	struct shots *shots;
+	char dir[];
+};
 
-static void le32(unsigned char *p, unsigned long v)
+struct viewer_dump *viewer_dump_open(const char *dir)
 {
-	p[0] = (unsigned char)v;
-	p[1] = (unsigned char)(v >> 8);
-	p[2] = (unsigned char)(v >> 16);
-	p[3] = (unsigned char)(v >> 24);
-}
+	size_t len = strlen(dir);
+	struct viewer_dump *d = malloc(sizeof(*d) + len + 1);
+	int e;
 
-int viewer_dump_frame(const char *dir, unsigned int w, unsigned int h,
-                      const uint8_t *bgra, unsigned long long epoch_ms,
-                      char *path, size_t path_len)
-{
-	unsigned char hdr[54];
-	unsigned long row = (unsigned long)w * 4;
-	unsigned long size = row * h;
-	unsigned int y;
-	FILE *f;
-	int n, e;
-
-	n = snprintf(path, path_len, "%s/cap-%llu.bmp", dir, epoch_ms);
-	if (n < 0 || (size_t)n >= path_len)
-		return ENAMETOOLONG;
-	f = fopen(path, "wb");
-	if (!f)
-		return errno;
-	memset(hdr, 0, sizeof hdr);
-	hdr[0] = 'B';
-	hdr[1] = 'M';
-	le32(hdr + 2, 54 + size);	/* file size */
-	le32(hdr + 10, 54);		/* pixel data offset */
-	le32(hdr + 14, 40);		/* BITMAPINFOHEADER */
-	le32(hdr + 18, w);
-	le32(hdr + 22, h);
-	le16(hdr + 26, 1);		/* planes */
-	le16(hdr + 28, 32);		/* bpp */
-	le32(hdr + 34, size);		/* image size, uncompressed */
-	if (fwrite(hdr, 1, sizeof hdr, f) != sizeof hdr) {
+	if (!d) {
+		errno = ENOMEM;
+		return NULL;
+	}
+	d->shots = shots_open(dir, "epoch_ms");
+	if (!d->shots) {
 		e = errno;
-		fclose(f);
-		return e ? e : EIO;
+		free(d);
+		errno = e;
+		return NULL;
 	}
-	for (y = h; y-- > 0;) {		/* bottom-up */
-		if (fwrite(bgra + (size_t)y * row, 1, row, f) != row) {
-			e = errno;
-			fclose(f);
-			return e ? e : EIO;
-		}
-	}
-	return fclose(f) ? errno : 0;
+	memcpy(d->dir, dir, len + 1);
+	return d;
+}
+
+void viewer_dump_close(struct viewer_dump *d)
+{
+	if (!d)
+		return;
+	shots_close(d->shots);
+	free(d);
+}
+
+int viewer_dump_frame(struct viewer_dump *d, unsigned int w, unsigned int h, const uint8_t *bgra,
+                      unsigned long long epoch_ms, char *path, size_t path_len)
+{
+	char name[32];	/* "cap-%llu.png": 28 bytes at most */
+
+	snprintf(name, sizeof name, "cap-%llu.png", epoch_ms);
+	snprintf(path, path_len, "%s/%s", d->dir, name);
+	return shots_frame(d->shots, epoch_ms, name, bgra, w, h, (uint32_t)w * 4);
 }

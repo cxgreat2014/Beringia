@@ -637,11 +637,13 @@ under Linux's PAT (`host/fb.c` explains why that mix is safe; `beringia_fbwb=0` 
 mappings). The read side flushes the cache lines it reads, so a screenshot shows what is in memory either way.
 
 What beringia-gpud handed the viewer, by the guest's clock: `BERINGIA_GPUD_PRESENT_DUMP=DIR` in its environment writes
-the registered image each PRESENT shows as `DIR/present-gMS-sidSID-seedSEED-WxH.bmp`, MS being the guest's
+the registered image each PRESENT shows as `DIR/present-gMS-sidSID-seedSEED-WxH.png` (lossless) with a line in
+`DIR/frames.tsv`, an image that repeats the one before being the line alone (`=prev`; the format:
+[tools/debug/shots.py](../tools/debug/shots.py)), MS being the guest's
 `mach_absolute_time()` in ms (not a `kern.boottime` offset), within `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS`
 (default `0-120000`), at most one every `BERINGIA_GPUD_PRESENT_DUMP_EVERY_MS` (250) and `BERINGIA_GPUD_PRESENT_DUMP_MAX`
-(240, about 1 GB at 1280x800) in all. Each write is synchronous and delays that PRESENT by a few milliseconds; unset, it
-costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
+(240 files) in all. Each frame is recorded synchronously and delays that PRESENT by some tens of milliseconds (hashing
+and, for a new image, the PNG); unset, it costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
 
 ## Useful module parameters
 

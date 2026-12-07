@@ -57,7 +57,8 @@
  * process's textures, passes, draws, blits and commits) and BERINGIA_GPUD_SNAP (the textures a few command buffers use,
  * read back); BERINGIA_GPUD_ICD, another Vulkan driver's manifest in place of the command line's (lavapipe's, to tell
  * dzn's part in a rendering from the rest of the path). In the supervisor (present_dump.c): BERINGIA_GPUD_PRESENT_DUMP,
- * the registered images PRESENTs show, as BMPs named by the guest's clock, in a window of it and at a bounded rate.
+ * the registered images PRESENTs show, as lossless PNGs named by the guest's clock with a frames.tsv line each (a
+ * repeated image is the line alone), in a window of it and at a bounded rate.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -1396,8 +1397,9 @@ static bool display_publish(struct display_ring *d, const struct bgr_display_pre
 }
 
 /*
- * BERINGIA_GPUD_PRESENT_DUMP: the registered image a PRESENT found, as a BMP named by the PRESENT's guest_ns, sid and
- * seed, before it goes to the viewer (present_dump.c decides the window, the rate and the cap). Unset, pdump is NULL
+ * BERINGIA_GPUD_PRESENT_DUMP: the registered image a PRESENT found, as a PNG named by the PRESENT's guest_ns, sid and
+ * seed (or a frames.tsv line alone when it repeats the last one recorded), before it goes to the viewer (present_dump.c
+ * decides the window, the rate and the cap). Unset, pdump is NULL
  * and this is one test. The geometry is the image's (display_lookup_image and display_image_relation take it from the
  * registration and have checked it is 'BGRA' and the PRESENT's).
  */
