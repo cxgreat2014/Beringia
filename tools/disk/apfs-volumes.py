@@ -3,6 +3,11 @@
 """List the volumes of an APFS container image or device: name, role, volume group, features (read-only).
 
     apfs-volumes.py [--json] IMAGE
+    apfs-volumes.py --require ROLE[,ROLE...] IMAGE
+
+--require prints nothing and exits 0 when the container has a volume of each ROLE (role names as listed: system,
+data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: scripts/run/disk-copy.sh
+and boot.sh refuse a disk without a Preboot volume this way.
 
 Reads the container superblock of the newest valid checkpoint, the container's object map, and each volume's
 superblock, and checks their Fletcher-64 checksums, without mounting anything: for the golden image (chattr +i), a
@@ -114,15 +119,31 @@ class Container:
         return out
 
 
+def missing_roles(vols, roles):
+    """The ROLES (role names) that no volume of VOLS, as volumes() lists them, has."""
+    have = {v['role_name'] for v in vols}
+    return [r for r in roles if r not in have]
+
+
 def main(argv):
     as_json = bool(argv) and argv[0] == '--json'
     if as_json:
         argv = argv[1:]
+    require = None
+    if len(argv) == 3 and argv[0] == '--require':
+        require, argv = argv[1].split(','), argv[2:]
     if len(argv) != 1:
-        sys.exit('usage: apfs-volumes.py [--json] IMAGE')
+        sys.exit('usage: apfs-volumes.py [--json] IMAGE | --require ROLE[,ROLE...] IMAGE')
     with open(argv[0], 'rb') as f:
         c = Container(f)
         vols = c.volumes()
+    if require is not None:
+        missing = missing_roles(vols, require)
+        if missing:
+            sys.exit('%s: no %s volume (its volumes: %s)' % (
+                argv[0], ', '.join(missing),
+                ', '.join('%r %s' % (v['name'], v['role_name']) for v in vols) or 'none'))
+        return
     if as_json:
         print(json.dumps({'xid': c.xid, 'block_size': c.bs, 'volumes': vols}, indent=1))
         return
