@@ -742,6 +742,11 @@ gpu-main 的 `local.env:20` 是 `: "${BERINGIA_GOLDEN:=/home/solar/beringia-work
 | `3abb021` | — | 修复第 1 轮：没有 Preboot 卷的盘被拒绝（6.10 第 1 项） |
 | `09b24e3` | — | 修复第 1 轮：两处守卫（6.10 第 4、5 项） |
 | `105d58e` | — | 修复第 1 轮：重新导出的 series（6.10 第 8 项） |
+| `91ee345` | — | 修复第 1 轮：补丁号的引用跟着改（6.10 第 8 项）；修复第 2 轮改了提交标题（原 04581fd） |
+| `5938186` | — | 修复第 1 轮：mds 的说法和本节 6.10；修复第 2 轮改了提交标题（原 e9976a4） |
+| `7947e5b` | — | 修复第 2 轮：撤掉 boot.sh 的检查（6.11） |
+| `fdb23da` | — | 修复第 2 轮：守卫也认 Python 的写法（6.11） |
+| `7165f82` | — | 修复第 2 轮：ADR 0011、plan.md 的补丁号，current-issues 的 mds 一行（6.11） |
 
 `r0/scratchpad/sdd/2026-12-06-project-consolidation/shamap.txt` 给的是改写前到改写后的对应，那时还没有 rebase 到 main，例如 95fa865 → ce69b9c。rebase 到 main 又换了一次 id，树不变。
 
@@ -978,7 +983,7 @@ dmesg：`linux-log-clean` PASS。
 - **检查本身**：`tools/disk/apfs-volumes.py` 新加 `--require ROLE[,ROLE...]`（`missing_roles()`）。只读容器超级块、对象映射和各卷的超级块，不挂载。
 - **在哪里检查**：
   - `scripts/run/disk-copy.sh` 在做任何一份盘之前检查 golden（`--attach` 除外）。experiment.sh 和 boot.sh 从 golden 做盘都经过它，所以这两条路都在第一步就被拒绝。
-  - `scripts/run/boot.sh` 检查它要启动的那份盘，不管盘是哪里来的：experiment.sh 做的快照、自己从 golden 做的，还是调用者直接给的 `BERINGIA_DISK`。
+  - 第一版还让 `scripts/run/boot.sh` 检查它要启动的每一份盘，包括调用者直接给的 `BERINGIA_DISK`。修复第 2 轮撤掉了这一处（6.11）：它挡住了文档里写的恢复 ramdisk 启动，而且“这样的盘启动不了”本身未核实。
 - **拒绝时的输出**：
   - 先是 apfs-volumes.py 的一行：`<image>: no preboot volume (its volumes: 'BeringiaSystem' none)`；
   - 再是 disk-copy.sh 的：`error: <golden> is no golden image: it has no Preboot volume (build the container with tools/disk/build-container.sh)`。
@@ -989,6 +994,13 @@ dmesg：`linux-log-clean` PASS。
   - 在临时根上运行 disk-copy.sh：被拒绝，不打印盘的路径，不建 `runs` 目录。
   - RED（只加测试，`t5-f1-golden-red.txt`）：5 个全失败。GREEN（`t5-f1-green.txt`）：5 个 OK。
 - **真实镜像**（只读超级块，`t5-f1-real-images.txt`）：`system.cryptex.img` 得到 rc=1，`no preboot volume (its volumes: 'BeringiaSystem' none)`；`system.container.img` 得到 rc=0。
+- **在机器上**：作业 `rootfix-t5-f1-smoke-106175`，`--slot whole`，以 root 运行，脚本 `t5/smoke2-job.sh`。
+  - 先用 `system.cryptex.img` 调用 disk-copy.sh：上面两行消息都出现，rc=1，没有建 run 目录，也没有建 dm 设备。
+  - 再在容器上跑 e2e，run `20261207-113130`：`passed 17, failed 0`，6 个 SKIP 与之前相同（没有 ssh key）。这次经过了新的 disk-copy.sh 检查，以及当时还在的 boot.sh 检查。
+  - **run 的 `meta.txt` 记的是 `beringia_rev=378e8a9-dirty`。**
+    - 378e8a9 后来 rebase 成为 `09b24e3`，两者在 `scripts tools tests` 下没有差别（`git diff 378e8a9 09b24e3 -- scripts tools tests` 为空）。
+    - 当时未提交的是 5 个文件：本文、`docs/usage.md`、`tests/README.md`、`tools/disk/README.md`、`tests/e2e/chrome-desktop.sh`，后来在修复第 1 轮的最后一个提交里提交。
+    - 其中唯一可执行的 `chrome-desktop.sh`，只改了 `no-crash-loops` 上面的注释（4 行）。所以 run 执行的代码就是 378e8a9 的代码。
 - 单卷镜像配新内核到底会不会 panic，没有拿 run 去试。按规则，不靠 run 试错。
 
 **2、3. mds 的说法改为有出处，或写明未核实。** 涉及四处：
@@ -1060,3 +1072,30 @@ dmesg：`linux-log-clean` PASS。
 
 - shellcheck：`disk-copy.sh`、`boot.sh`、`chrome-desktop.sh` 去掉行号之后与 HEAD 相同，`scripts/ci/shellcheck.sh` 的 rc 为 0；
 - 本文 DANGLING 0；`tests/README.md`、`tools/disk/README.md` 与 main 上的数目相同；`docs/usage.md` 见 6.9。
+
+### 6.11 修复第 2 轮
+
+复审确认第 1 轮的 8 项都已改好，RF12 的做法也成立：patch-id、两个引用、重新构建，以及 `reset --keep` 是安全的。本轮的改动：
+
+1. **撤掉 `scripts/run/boot.sh` 对 `BERINGIA_DISK` 的检查（`7947e5b`）。**
+   - 它拒绝任何没有 Preboot 卷的盘，不只是 golden。这样会挡住文档里写的恢复 ramdisk 启动：`docs/debugging.md` 和 `kexts/BeringiaDisk/README.md` 都写了 `BERINGIA_DISK=…/x86_64SURamDisk.dmg`。
+   - 它的注释把“这样的盘启动不了”当作事实，其实未核实。
+   - 检查只留在 golden 变成 run 盘的地方：`scripts/run/disk-copy.sh:46-50`。experiment.sh 和 boot.sh 从 golden 做盘都经过它。
+   - apfs-volumes.py 和 `test_golden_check.py` 的说明跟着改。boot.sh 的文件头本来就没有写这项检查。
+   - 现在 boot.sh 与 main 的差别，只剩 Task 4 改的 `BERINGIA_GOLDEN` 说明。
+2. **提交标题按 `type(scope):` 改写。** 分支没有推送过，在 rebase 里改，正文不动：
+   - 04581fd 改为 `docs(xnu): hosted patch numbers follow the re-exported series in docs and comments`，现为 `91ee345`；
+   - e9976a4 改为 `docs(tests,research): mds with a share mounted cited from the 2026-12-03 container run; research §6 fix round 1`，现为 `5938186`。
+3. **冒烟 run 的树带未提交的改动。** 已写进 6.10 第 1 项：run `20261207-113130` 的 `beringia_rev=378e8a9-dirty`，未提交的部分不涉及可执行代码。
+4. **ADR 0011 和 plan.md 里的 “patch 0039/0049”（`7165f82`）。** 重新编号之后，0039 是 core-dump 那个补丁，0049 是启动从 CPU 那个补丁。
+   - `docs/adr/0011-apfs-container-image.md` 的 stopgap 表、构建步骤 5、阶段 2 和 3，以及 `docs/plan.md` 的 stopgap 一行，改称“Preboot-hide 补丁（原 hosted 0039/0049，root-fix Task 5 删除）”。
+   - ADR 0011 里其余的旧说法（每次 run 的 framework-links、app-cryptex）仍留给 Task 8。
+5. **`docs/current-issues.md` 的 mds 一行（`7165f82`）。**
+   - 改写为：单卷镜像上的证据照留；`KNOWN mds-crash-loop` 已从 e2e 删掉；`tools/disk/build-container.sh` 已在仓库里。
+   - 引用 2026-12-03 容器的作业日志（image-t22-validate7c-290105）：挂着共享时 `mds crash reports: 0`、`MDSDiskStorePolicy.m:608 assertions: 0`，mds 一直是 pid 95。
+   - 现在的 golden 挂着共享时怎样，未核实，归 Task 7。
+6. **`OWN_GOLDEN` 也认 Python 的写法（`fdb23da`）。**
+   - 新加两项：dict 里的 `"BERINGIA_GOLDEN":`（例如交给 subprocess 的 env），以及元素赋值 `["BERINGIA_GOLDEN"] =`（不含 `==`）。
+   - 取值（`env["BERINGIA_GOLDEN"]`、`.get("BERINGIA_GOLDEN")`）和比较不算。
+   - 第 1 轮的正则对 3 条新样例都没有命中（`t5-f2-own-golden-red.txt`）。样例表加了这 3 条，以及 3 条取值和比较。
+   - `tests/tools/test_golden_check.py` 故意交给 disk-copy.sh 一个假的 golden，看它被拒绝，所以按文件名排除。
