@@ -96,9 +96,9 @@ host calls, left at its first one after the stop and was sent no NMI.)
 
 What the recall cannot do:
 
-- It only reaches a CPU that makes no host calls. An NMI that arrives during a world switch can kill the CPU or reset
-  the VM (`world_asm.S`), so a CPU whose host-call count still moves, or that is in Linux, is never sent one; such a
-  CPU leaves at its next host call anyway.
+- It only reaches a CPU that makes no host calls. A CPU whose host-call count still moves, or that is in Linux, is
+  never sent one: it leaves at its next host call anyway. (An NMI that lands in a host call after all is held there
+  and handed to Linux: [NMIs in a host call](#nmis-in-a-host-call).)
 - It does nothing for a CPU that XNU's NMI handler cannot get past: XNU already in its NMI handler (NMIs blocked), a
   CPU lost in the world switch's `bh_tidt_other`, a corrupt XNU stack or per-CPU area. The stop then waits as before.
 - An NMI that finds the CPU in Linux after all (it just left the foreign world) is claimed by the host's NMI handler
@@ -146,7 +146,7 @@ the recall never act on a CPU at once.
 | `beringia_host.ko wedge_secs=3` | (default; writable) seconds in a row in the foreign world without a host call before a running CPU is reported; 0: no watch. |
 | `beringia_host.ko wedge_nmis=3` | (default; writable) diagnostic NMIs sent to a reported CPU, one a second while it stays wedged, to learn where XNU is; 0: none. |
 | `beringia_xnu.ko debug_wedge=N` | (debug; writable, default -1) from its next forwarded interrupt on (after Linux's handler has had it), hosted CPU N spins in the foreign world with interrupts off, as `debug_halt_spin` does, but while the run goes on. Once per load. |
-| `beringia_host.ko debug_early_nmis=K`, `debug_early_nmis_cpu=N`, `debug_early_nmis_from=C`, `debug_early_nmis_quiet=Q` | (debug; writable; defaults 0, -1, 0, 4) fault injection into the foreign kernel's early NMI path. Each CPU (or only CPU N) gets K NMIs, claimed as diagnostic NMIs (D lines), from its first host call seen off the host's boot IDT on (an XNU AP's first console line, CPU 0's first in `i386_init`), or from host call C on. Write N, C and Q before K. Each NMI goes only after Q samples 250 µs apart (by default 1 ms) in the foreign world without a host call (`host/cpu.c`: the recall's guard alone lets an NMI into the host-call trampoline of a busy CPU). That only makes a landing in the trampoline unlikely: a host call that starts while the NMI is on its way, or a vCPU the hypervisor deschedules there for over Q×250 µs, still gets one, and either can wedge WSL, as the knob's first version did and run `20261207-123157` did with NMIs raised at run time on busy CPUs. It logs its first three NMIs and its last on each CPU: a line for each, from its hard-interrupt timer, made Linux CPU 0 print the whole console until a soft lockup (runs `20261207-122456`, `20261207-122552`). The D lines say where each one landed. Its 2 ms expiry and the watch's one-tick expiry share the CPU's pending-diagnostic count, so each can drop the other's claim (debug only). |
+| `beringia_host.ko debug_early_nmis=K`, `debug_early_nmis_cpu=N`, `debug_early_nmis_from=C` | (debug; writable; defaults 0, -1, 0) fault injection into the foreign kernel's early NMI path. Each CPU (or only CPU N) gets K NMIs, claimed as diagnostic NMIs (D lines), from its first host call seen off the host's boot IDT on (an XNU AP's first console line, CPU 0's first in `i386_init`), or from host call C on. Write N and C before K. Each NMI goes at a 250 µs sample that finds the CPU in the foreign world, once the one before it was claimed; one that lands in a host call is held there and claimed in Linux ([NMIs in a host call](#nmis-in-a-host-call)). It logs its first three NMIs and its last on each CPU, its first three never claimed, and a summary when the CPU's K are done: a line for each, from its hard-interrupt timer, made Linux CPU 0 print the whole console until a soft lockup (runs `20261207-122456`, `20261207-122552`). Its 2 ms expiry and the watch's one-tick expiry share the CPU's pending-diagnostic count, so each can drop the other's claim, and an NMI that arrives more than 2 ms after it was sent is then taken for Linux's own (run `20261207-173048`: six; debug only). |
 
 The lines (`beringia: ` first):
 
@@ -162,17 +162,19 @@ The lines (`beringia: ` first):
 | `cpu N: its diagnostic NMI was never claimed` (L) | the one sent at the last tick was claimed by no one: given up, so a later NMI of Linux's own is never taken for it. |
 | `cpu N: still on the host's boot IDT: no diagnostic NMI` | held back, once a stretch (below). |
 | `cpu N: an NMI found Linux CPU L in Linux, at SYMBOL with interrupts on\|off` | a diagnostic (or recall) NMI arrived just after N left the foreign world; the host's NMI handler took it. |
-| `xnu: cpu N: diagnostic NMI: it was at kernel\|user ADDR` (D) | the loader claimed one (`bh_cpu_claim_diag_nmi`): where XNU was; XNU goes on. An `0xffffff80…` address is XNU's (`tools/debug/symbolize.py KERNEL --slide 0x20000000`), an `0xffffffffc…` one the host's (`/proc/kallsyms`). |
-| `xnu: cpu N: Linux's NMI, forwarded (it was at kernel\|user ADDR)` (F) | an NMI that is neither the recall's nor a diagnostic one: Linux's own (a backtrace request after an RCU stall or a soft lockup), every time, then handed to Linux. |
+| `xnu: cpu N: diagnostic NMI: it was at kernel\|user ADDR` (D) | the loader claimed one (`bh_cpu_claim_diag_nmi`): where XNU was; XNU goes on. An `0xffffff80…` address is XNU's (`tools/debug/symbolize.py KERNEL --slide 0x20000000`), an `0xffffffffc…` one the host's (`/proc/kallsyms`). At most three a second per CPU (below). |
+| `xnu: cpu N: Linux's NMI, forwarded (it was at kernel\|user ADDR)` (F) | an NMI that is neither the recall's nor a diagnostic one: Linux's own (a backtrace request after an RCU stall or a soft lockup), then handed to Linux. At most three a second per CPU. |
+| `xnu: cpu N: M more diagnostic NMIs\|NMIs of Linux's forwarded in one second were not printed; the last, T ms ago, was at kernel\|user ADDR` | the rest of a second's D or F lines, printed at the next one after that second or at the stop: an NMI storm costs a few lines a second, not one an NMI, which, printed with interrupts off, made a Linux CPU print the console until a soft lockup (runs `20261207-122456`, `20261207-122552`, `20261207-123157`). |
+| `cpu N: H NMI(s) held in its host calls' switches (...)` | at the CPU's end: NMIs that landed in a host call's switch and were handed to Linux ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `xnu: debug: cpu N spins in the foreign world with interrupts off while running (debug_wedge)` (W) | the knob took. |
 
-The diagnostic NMIs go out under exactly the recall's guard (`bh_cpu_send_nmi`): the CPU must still be in the foreign
-world with the same host-call count, re-checked with interrupts off right before the NMI, because an NMI in a world
-switch can kill the CPU or reset the VM (`world_asm.S`). A CPU that makes host calls with interrupts off (XNU printing,
+The diagnostic NMIs go out after exactly the recall's test (`bh_cpu_send_nmi`): the CPU must still be in the foreign
+world with the same host-call count, re-checked with interrupts off right before the NMI, so that the NMI finds the
+wedge and not a CPU that has just moved on. A CPU that makes host calls with interrupts off (XNU printing,
 `debug_halt_calls`) is never sent one. The count test has one difference: XNU forwards each NMI as a host call, so a
 CPU counts as moved only when its count grew by more than the diagnostic NMIs its loader claimed. Linux's own NMIs
-(fail-fast's backtrace request) have none of this guard and can land anywhere, a world switch included; F lines say
-where they found XNU.
+(fail-fast's backtrace request) have none of this test and can land anywhere: in XNU, where F lines say where they
+found it, and in a host call, where they are held and handed to Linux ([NMIs in a host call](#nmis-in-a-host-call)).
 
 What the diagnostic NMIs must not reach, and what holds them back:
 
@@ -202,14 +204,15 @@ hosted tree, `xnu-12377.1.9` with the patches before hosted 0066; the line numbe
   number, `mp_desc.c:660`) on an AP until `load_context` (`osfmk/kern/startup.c:1017`). `init_thread`, which CPU 0
   runs until `load_context`, never has a task: only created threads get one (`osfmk/kern/thread.c:357`, from
   `:1376`), and `init_thread` is filled from the template (`:389`).
-- CPU 0's IST2, the NMI stack, is `low_eintstack` (`mp_desc.c:411`), the top of the stack CPU 0 runs on until its
+- CPU 0's IST2, the NMI stack, is `low_eintstack` (`mp_desc.c:410`), the top of the stack CPU 0 runs on until its
   first thread.
 - On `master_boot_idt64` vector 2 is `vstart_trap_handler`'s `hlt` (`locore.s:500-502`), and CPU 0 already prints
   there.
 
 So an NMI (the watch's, the stop's recall, Linux's own backtrace request) could reset the VM before a CPU's first user
 thread, and wedge or crash a CPU at any time later. Hosted patches 0066-0068 make the path valid from the moment a
-CPU loads XNU's IDT:
+CPU loads XNU's IDT (the instructions between that `lidt` and XNU's `ltr` run on the host's boot TSS, which has an NMI
+stack since `aa5c42a`: [NMIs in a host call](#nmis-in-a-host-call)):
 
 - A hosted NMI takes a path of its own in `idt64_nmi` (0068). It stays on the CPU's NMI stack (IST2, 2 KB,
   doublemapped). Below the frame the CPU pushed there it saves the registers, GS and CR3, takes the kernel's GS and
@@ -220,7 +223,8 @@ CPU loads XNU's IDT:
   `osfmk/i386/mp.c:1070`).
 - The forward's host call can let NMIs in again (any `iretq` on the Linux side ends the NMI blocking). The CPU then
   pushes another NMI's frame at the top of the same stack, which the first no longer uses, and that NMI saves its
-  state below the first one's RSP. It is dropped if less than 0x300 bytes are left below.
+  state below the first one's RSP. It is dropped if less than 0x300 bytes are left below. What the host does with an
+  NMI that lands in the forward's host call itself: [NMIs in a host call](#nmis-in-a-host-call).
 - From `cpu_desc_init` on, CPU 0's IST2 is the fault stack `cpu_data_realloc` gives it later, not `low_eintstack`
   (0067).
 - `cpu_desc_load` sets the shadow task CR3 to the kernel's, which the new path loads (0066).
@@ -239,7 +243,8 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   claimed, the desktop came up, and the run shut down orderly. CPU 0 was armed at host call 17, its first off the
   host's boot IDT: its prints in `vstart` now come on that IDT.
 - Run `20261207-111959` (0067) aimed at CPU 0 between `cpu_data_realloc` and its first thread: `debug_early_nmis=3
-  debug_early_nmis_cpu=0 debug_early_nmis_from=1199 debug_early_nmis_quiet=2`. Host call 1199 is CPU 0's
+  debug_early_nmis_cpu=0 debug_early_nmis_from=1199 debug_early_nmis_quiet=2` (the last one is gone since
+  `aa5c42a`). Host call 1199 is CPU 0's
   `Reallocated master cpu data` line, the end of `cpu_data_realloc`. All three NMIs landed in `bzero`, after that line
   and before `kernel_bootstrap: load_context - done`, on the old boot stack with `CPU_KERNEL_STACK` 0 and a thread
   without a task. All were claimed, the desktop came up, and the run shut down orderly. With 0067's first version
@@ -250,14 +255,18 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   exit trampolines. One was in `ks_64bit_return` on the exception stack, between the switch to it and the `iretq`
   (`+0x4e`, after the first push); two in the dispatch from user mode after its CR3 switch, also on the exception
   stack; two at `idt64_page_fault`'s first instruction; two in the syscall entry before its switch to the exception
-  stack. The CPUs went on, and none of the 2,994 left an XNU panic. (A D line's address has bit 0 cleared: that bit
-  carries the user-mode flag.)
-- The same run then reset the VM, for a reason outside XNU. At 388.459 a diagnostic NMI landed in the host-call
-  trampoline (its D line at `0xffffffffc04115c6`, the host module) while XNU's IDT was still loaded. Its forward is a
-  host call nested in the one the trampoline was setting up, which then ran with the nested call's arguments: 43,524
-  `Linux's NMI, forwarded` lines at that address followed, then a soft lockup and the fail-fast panic. That is the
-  knob's residual risk (its table row above). Linux's own NMIs (a stall's backtrace request) would take the same path:
-  the trampoline is not safe against an NMI before its IDT switch. Not fixed here.
+  stack. The CPUs went on, and none of the 2,994 left an XNU panic line. (A D line's address has bit 0 cleared: that
+  bit carries the user-mode flag.)
+- The same run then reset the VM, through the host. At 388.459 a diagnostic NMI landed in the host-call trampoline
+  (its D line at `0xffffffffc04115c6`, the host module) while XNU's IDT was still loaded. Its forward is a host call
+  nested in the one the trampoline was setting up, which then ran with the nested call's arguments: 43,521
+  `Linux's NMI, forwarded` lines at that address followed (43,524 F lines in all), then a soft lockup and the fail-fast
+  panic. The other three F lines are Linux's own, the soft lockup's backtrace request at 437.476, forwarded by XNU CPUs
+  2, 3 and 1 from `mp_kdp_wait+0x72`, `mp_kdp_wait+0x72` and `mp_kdp_enter+0x3b4` (`console.log:147601`, `:147603`,
+  `:147606`). XNU had printed `Interrupt watchdog, cpu: 0 interrupt: 0xed` from `console.log:13253` (388.481) on, the
+  watch's diagnostic NMIs found CPU 1 in `mp_kdp_enter+0x2b0` (`:117412`), and XNU printed nothing more: it was
+  entering its debugger rendezvous, waiting for CPU 0, which was stuck in that host-call loop. The host-call path is
+  NMI-safe since `aa5c42a` ([NMIs in a host call](#nmis-in-a-host-call)).
 - Run `20261207-124823` (0068, a boot without P1, `debug_early_nmis=1 debug_early_nmis_cpu=0`). CPU 0's NMI landed
   in `vm_page_bootstrap` (`+0xb93`), between `cpu_desc_load` and `cpu_data_realloc`: on the IST2 0067 gives CPU 0, its
   fault stack, not the top of its boot stack. It was claimed. Then `wedge-check.sh 1` passed (three D lines in
@@ -289,10 +298,104 @@ beringia: cpu 1: back after 1 NMI(s), 5124 ms after the stop
 (run `20261207-033735`, a P1 boot, `wedge-check.sh 1` 31 s after `start cpu 3`; the address is the spin in
 `bh_hostcall_trampoline`. The other CPUs went on, idle in Linux, and were never reported.)
 
-Verified only by reading the code so far: N′, L, B, F (no self-test goes through the loader's `ldr_forward`, and no
-run has had a Linux NMI reach XNU since F exists), the `no longer watched` line, and a diagnostic NMI that found Linux
-at the watch's last tick before a stop (the stop reports it); the self-test (`selftest_wedge`, `selftest_boot_idt`,
-`selftest_restart`, each with `wedge_nmis=3`) and the run above cover the rest.
+F was seen in run `20261207-123157`: three of Linux's own backtrace NMIs, forwarded by XNU CPUs 2, 3 and 1 (above).
+B was seen in run `20261207-162831` ([current-issues.md](current-issues.md), the wedge row). Verified only by reading
+the code so far: N′, L, the `no longer watched` line, and a diagnostic NMI that found Linux at the watch's last tick
+before a stop (the stop reports it); the self-test (`selftest_wedge`, `selftest_boot_idt`, `selftest_restart`, each
+with `wedge_nmis=3`) and the run above cover the rest.
+
+### NMIs in a host call
+
+A hosted CPU takes NMIs at any time: the host's (the stop's recall, the watch's diagnostic NMIs, `debug_early_nmis`) and
+Linux's own (a backtrace request after a stall or a soft lockup, perf). In XNU they enter XNU's hosted NMI path
+(hosted 0068, above), which forwards each in a host call (`FORWARD_IRQ` 2). Until 2026-12-07 the host-call path itself
+was not safe against them (`host/arch/x86_64/world_asm.S` at `cc16bbb`):
+
+- From the trampoline's entry until `to_linux` loaded a transition IDT (`:259-322`, `:93`), XNU's IDT was live while the
+  call was half stored in the CPU's `struct bh_world`. An NMI there was forwarded in a host call nested in this one,
+  which overwrote its number, arguments and stack pointer (`BHW_NR`, `_A1`, `_A2`, `_X_RSP`, `:276-279`). The same on
+  the way back, from `to_foreign`'s load of XNU's IDT (`:220`) to the reads of `BHW_X_RSP` and `BHW_RESULT`
+  (`:336-337`). There the stack was the transition stack, so in a host call that was itself an NMI's forward, a second
+  NMI saved its state at the top of XNU's NMI stack, over the first one's frame copy.
+- Inside the switch the transition IDT's handler returned at once, dropping the NMI. Around each descriptor-table load
+  the gate's code segment, or the interrupted one, was not 64-bit code in the loaded GDT (XNU's 0x08 is 32-bit code
+  in Linux's GDT, Linux's 0x10 is data in XNU's), and between a CR3 load and the next GDT load the loaded GDT was not
+  mapped: a #GP, a #DF or a triple fault.
+
+Run `20261207-123157` hit the first window (above). Since `aa5c42a` a host call (`bh_round_trip`) has two commit
+points:
+
+- Before the first, its `lidt` of a transition IDT, it has stored nothing in its world but the call count and the IDT
+  register (`sidt`, which any host call on this CPU stores with the same value). After the second, its `lidt` of the
+  foreign IDT on the way back, it uses only its registers and the foreign stack. An NMI outside them is forwarded by
+  XNU in a whole host call of its own, nested in nothing of this one's.
+- Between them every NMI goes through a transition IDT whose handler (`bh_tidt_nmi_in`, `bh_tidt_nmi_back`) only counts
+  it in the world (`BHW_NMI_HELD`, where it landed, which way the call was going) and returns. Once Linux's IDT is back,
+  `bh_world_dispatch` sends a self-NMI for each one held (`bh_world_hand_over`, `host/arch/x86_64/world.c`): Linux's own
+  reach Linux's handlers, the host's reach `bh_cpu_nmi`'s claim. What is held after Linux's IDT is gone makes the
+  trampoline go to Linux once more, right after the second commit point, in a host call of the host's own
+  (`BH_HC_NMI`, 0xfff2, never passed to the loader). In a host call that forwards an XNU NMI, NMIs stay blocked until
+  an `iretq` on the Linux side; a self-NMI sent meanwhile waits for that, and the CPU merges what it cannot take yet,
+  as with any NMI that comes while one is pending.
+- The switch runs on a transition GDT (`bh_tgdt`, module memory, mapped in both worlds) in which both kernel code
+  selectors, 0x08 and 0x10, are 64-bit code, with SS null. CR3 changes only while it is loaded, CS is reloaded on it,
+  and each world's GDT is loaded only with that world's CS and a transition IDT whose gates use that CS. So the handler
+  can be entered, and can return, at every instruction in between.
+- XNU's IDT is now live in a host call only while XNU's stack is loaded, so a second NMI in an NMI's forward finds its
+  interrupted RSP on XNU's NMI stack and saves below it (0068's rule).
+- The trampoline runs the call with DF and AC clear: an NMI from code with AC set (user code, or XNU in `copyio`)
+  used to keep it through the forward, so Linux ran the host call with SMAP off (XNU's own few instructions on the
+  way, `beringia_nmi` and `beringia_call`, touch no user memory).
+- The host's boot TSS has an NMI stack of its own (IST2, and IST1 when the caller gives none: `bh_world_boot_tables`),
+  so an NMI between XNU's `lidt` and `ltr` (`osfmk/i386/mp_desc.c:519`, `:523`), while the boot TSS is still loaded,
+  takes XNU's hosted path there. Before, its IST2 was 0 (a fault, then a double fault).
+
+The CPU's end logs `cpu N: H NMI(s) held in its host calls' switches (I on the way in, B on the way back; the last at
+SYMBOL), handed to Linux with S self-NMI(s), R round trip(s) for them`. `debug_hc_nmi` puts software NMIs (`int $2`)
+at four points of a host call ([Useful module parameters](#useful-module-parameters)): 1 after the call's number,
+arguments and stack pointer are stored, 2 after the switch back before they are read, 4 in the switch to Linux on
+Linux's CR3 with XNU's CS, 8 in the switch back on XNU's CR3 with Linux's CS. A software NMI goes through the IDT as a
+real one does but does not block NMIs. `selftest_nmi=N` checks the four points without XNU.
+
+- Before (host `cf7ed91`, `red3d.sh` in `/home/solar/beringia-work/evidence/wedge-t3d/`). Run `20261207-162150`: one
+  software NMI at point 1 of XNU CPU 1's next host call. Its D line is at `bh_dbg_nmi+0x70`; then 302 `Linux's NMI,
+  forwarded` lines at that address in 0.26 s, each followed by Linux's `NMI: PCI system error (SERR) ... Dazed and
+  confused`: the outer call ran as the nested call's `FORWARD_IRQ` 2, again and again (run `20261207-123157`'s
+  pattern). The stop ended it, each round being a host call. Run `20261207-163213`: one at point 2. CPU 1 made no host
+  call any more (the watch's A line 3.2 s later), its three diagnostic NMIs found it at `bh_dbg_nmi+0x72`, and the
+  stop's recall brought it back. (The injection's own call frame is on the transition stack
+  there, which the nested call reused, so the loop goes through the helper's `ret`; with a real NMI the outer call
+  would take the nested call's `BHW_X_RSP` instead: a loop either way.)
+- After (`aa5c42a`, `098876c`, `197c56e`; `green3d.sh`, same directory). Runs `20261207-163818` and `20261207-164605`:
+  700 software NMIs each at the four points (200 into CPU 1's host calls, 400 into every CPU's, then 100 only into host
+  calls that forward an XNU NMI, while `debug_early_nmis=300` sent real NMIs into XNU on every CPU), every one held and
+  claimed (`0 not claimed`). Real NMIs landed in the switches too: the runs held 1,159 and 971 in all, 459 and 271 more
+  than they injected, the last of them at `to_linux+0x17f`, `to_linux+0x1bc`, `to_linux+0x28`, `to_linux+0x194`,
+  `bh_round_trip+0x117` and others. `debug_early_nmis`' 1,200 were
+  all claimed, `wedge-check.sh 1` passed, and the stop's recall brought CPU 1 back; no `Uhhuh`, F line, soft lockup or
+  stall. The self-tests `selftest_nmi=2000` (2 CPUs) and `selftest_nmi=4000` (4 CPUs, with a wedge and sleeps) held
+  and claimed every one (the run queue's logs of jobs `wedge-3d-nmi-st` and `wedge-3d-nmi4-st`, 2026-12-07 16:35 and
+  16:36, in `/home/solar/beringia-work/runq/logs/`).
+- 3c's first configuration again, `debug_early_nmis=20000` on every CPU from insmod (runs `20261207-163942` and
+  `20261207-173048`, `v13d.sh` in `/home/solar/beringia-work/evidence/wedge-t3d/`): 80,000 NMIs each, 8,400-8,800 of
+  them held in host calls' switches (all on the way in), 13,700-13,900 kernel lines in about 104 s (3c's attempt had
+  23,772 D lines alone in its first 40 s and reset the VM), no soft lockup or stall, an orderly halt. In the second
+  run six of the knob's NMIs came more than 2 ms after they were sent, were given up, and then reached XNU or Linux
+  unclaimed: five F lines and six of Linux's `NMI: PCI system error (SERR) ... Dazed and confused` (debug only; its
+  table row above).
+
+What is left:
+
+- XNU's IST1 is 64 bytes below IST2 on the same 2 KB stack (`osfmk/i386/mp_desc.c:412`, `:422`, `:470`), and #DB, #DF,
+  #NP, #SS, #GP and #MC use it (`osfmk/x86_64/idt_table.h:30-47`). A hosted NMI stays on IST2 while it runs XNU code
+  (`L_hosted_nmi`, `beringia_nmi`, the trampoline outside its commit points), so one of those there would overwrite its
+  frame copy. None comes in a run: that code loads no segment (#NP, #SS), touches no user memory, where XNU's own debug
+  registers can point (`osfmk/i386/pcb.c:243-283` allows user addresses only), and takes no #GP; a #DF is fatal by
+  itself. A debugger's breakpoint in that code (XNU's, or one Linux leaves in DR7, which the host does not switch, on
+  memory both worlds map) or a recoverable #MC could. Not changed.
+- An NMI while a CPU is still on the host's boot IDT (XNU CPU 0 before `cpu_desc_load`) is an exception there
+  (`BH_HC_TRAP`) and ends that CPU's run; the watch sends none there, Linux's own can still come. Not in a host call;
+  not changed.
 
 `LINUX_KDIR` is the WSL2 kernel tree you built (`scripts/host/wsl-kernel.sh`). Paths are in `local.env` (git-ignored;
 absolute paths so they also work under sudo/root).
@@ -521,6 +624,8 @@ costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
 | `beringia_host.ko wedge_secs=3 wedge_nmis=3`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs; `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](#the-run-time-wedge-watch)). |
 | `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
+| `beringia_host.ko selftest_nmi=N` | self-test: N software NMIs into the test kernel's host calls, at all four points of `debug_hc_nmi`; each must be held, handed to Linux and claimed ([NMIs in a host call](#nmis-in-a-host-call)). |
+| `beringia_host.ko debug_hc_nmi=N debug_hc_nmi_at=M`, `debug_hc_nmi_cpu=C debug_hc_nmi_nr=X debug_hc_nmi_a1=Y` | (debug; writable; defaults 0, 0, -1, -1, -1) N software NMIs (`int $2`) into host calls of hosted CPU C with number X and first argument Y (-1: any), at the points of mask M: 1 on the way in, 2 on the way back, 4 and 8 inside the two switches. Each is claimed as the host's (D line, or `an NMI found Linux CPU` once held). Write M last: it arms them ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `beringia_xnu.ko dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
 | `beringia_xnu.ko fb=WxH` | the boot framebuffer (default 1280x800, `""` none), `/dev/beringia-fb`. |
 | `beringia_host.ko carve=BASE:SIZE[,BASE:SIZE...]` | physical RAM for XNU (reserved with `memmap=`). |
