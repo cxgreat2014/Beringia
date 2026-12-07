@@ -1315,3 +1315,290 @@ passed 5, failed 11 (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/result
 3. 0x2 去掉之后，launchd 之后的各步会不会遇到别的 SIP 检查：Sandbox 的 rootless、AMFI，以及 Pageable/Aux KC（`OSKext.cpp:13558-13579`）。都未核实。
    - 基线 run 里，Pageable KC 在 SIP 检查之前就失败了：`console.log:6241-6242`，`Could not get memory control object for file /System/Library/KernelCollections/SystemKernelExtensions.kc.development`，返回 -603947003。
 4. 设标志用 `tools/disk/apfs-inode-flags.py` 的第一种写法就够（按 inode 逐个 OR），build-container.sh 已经这样给 firmlink 目录设过。
+
+## 8. Task 7：所有入口在新镜像上的验证
+
+### 8.1 做法
+
+- **树**：worktree `/home/solar/wt/tmp-rootfix7`，分支 `tmp/rootfix-t7`，从 main `2afd7ac`（含托管 CPU 卡死计划 Task 3d 的 host call NMI 改动）起。验证用的提交是 `c5239f3`，即 main 加上本任务的三个修复（8.2、8.7）。
+- **隔离**：gpu-main 的构建根里有 Task 3d 的实验内核，所以本任务全部从这个 worktree 自己构建，构建根是 `/home/solar/beringia-work/wt/tmp-rootfix7/build`。local.env 从 gpu-main 复制，改了三行：`BERINGIA_BUILD` 和 `BERINGIA_KERNEL` 指向本构建根；`BERINGIA_XNU_SRC` 指向本构建根旁自己的 XNU 克隆。原因是 `prepare.sh` 会在源码目录里重置 `beringia` 分支（`scripts/xnu/prepare.sh:31`），不能碰共享的 `/home/solar/w/xnu-recover`。共享的 golden 没有改。
+- **构建 A**（作业 `rootfix-t7-build-a-82551`，`2afd7ac`，rc=0）：
+  - `prepare.sh`：71 个补丁，克隆来源是 `XNU_GIT=/home/solar/w/xnu-recover`；
+  - XNU：`kernel.development.unstripped` 的 sha256 是 `e5c84721…`；
+  - KC（`build-full.sh`）：`dcec1456…`；
+  - 两个实例的 host 模块与 loader：`beringia_host.ko` `cab33b7f…`，`beringia_xnu.ko` `79014560…`；
+  - macOS 侧工具、beringia-chand、viewer、fbperf。
+  - XNU 里 `beringia_hide_preboot` 字符串数为 0。
+- **构建 B**（作业 `rootfix-t7-build-b2-162398`，`c5239f3`，rc=0；按裁定 RF-6b-2 重建共享 GPU 产物）：
+  - 先建 P1 默认用的 `remote-client-perf`，做法照 `docs/superpowers/plans/2026-12-06-readback-cost-runs.md:141`；
+  - 再跑 `scripts/build/artifacts.sh --gate p1-gpu`，按依赖顺序建 macos、cpu-bundle、remote-client、m2v-bridge、gpud，各自写 manifest；
+  - `check_artifacts.py --gate p1-gpu`：`OK 4 artifacts`。
+  - 第一次尝试（作业 `rootfix-t7-build-b-158542`）在 m2v-bridge 停下：`cargo: command not found`。runuser 起的环境里没有 rustup 的 PATH；作业补上 `$HOME/.cargo/bin` 后重跑。
+- 所有 run 都用 `--slot whole`，cwd 是本 worktree，golden 是 env.sh 的默认值 `system.container.img`，KC 是 `dcec1456…`（每个 run 的 `meta.txt` 都记了 `golden=` 和 `kernel_sha256=`）。
+
+### 8.2 判读之前先修的测试缺陷：panic 也算 clean-halt
+
+**问题。** run `20261207-124923` 在启动时 panic 了（`initproc failed to start … Library not loaded: /usr/lib/libobjc.A.dylib`），它的 `e2e/result.txt` 却是 `PASS clean-halt  XNU shut down and halted (launchd's path)`。原因有两层：
+
+- panic 也会把 loader 的状态置为 `halted`（`loader/hostcalls.c:520-523`，`BERINGIA_CALL_PANIC`）。stop.sh 请求关机后马上看到 `halted`，就打印“shut down and halted (launchd's path)”（`2afd7ac` 的 `scripts/run/stop.sh:55-65`）。
+- `tests/e2e/chrome-desktop.sh:317`、`tests/gpu/joint.sh:405` 只看 stop.sh 的这一行。
+
+**修复**（`f58bcd9`）：
+
+- `scripts/lib/env.sh` 加 `beringia_panicked [LOG]`。它在本实例前缀下、本 run 的开始标记之后找 loader 的 `XNU PANIC` 行；开始标记由 boot.sh 写入。LOG 可以是 dmesg，也可以是保存下来的 console 副本，CR 行尾也认。
+- stop.sh 只有在“请求之后停下、并且没有 panic”时才说 “shut down and halted”。panic 报 “XNU panicked”；请求之前就已停下的报 “had halted before the shutdown request”。
+- 两处 clean-halt 检查先问 `beringia_panicked`。chrome-desktop.sh 在 stop.sh 之后立刻保存内核日志（`e2e/dmesg-after-stop.txt`），用它来判断。experiment.sh 与 remote-run.sh 的 `--wait` 原来各写一份 grep，现在都改用这个函数。
+- 测试 `tests/tools/test_halt_report.py`，10 个用例全部通过：
+  - 函数本身：用构造的日志行，覆盖本 run 的 panic、上一个 run 的 panic、另一个实例的 panic、CR 行尾、没有开始标记；
+  - 守卫：每个 clean-halt 检查和 stop.sh 都调用了这个函数。
+
+**用真实 run 的文件复核**（`t7/halt-test.sh`，改前与改后的判读用同一组文件）：
+
+| run | 改前 | 改后 |
+|---|---|---|
+| `20261207-124923`（启动时 panic） | `PASS clean-halt XNU shut down and halted (launchd's path)` | `FAIL clean-halt XNU panicked: [  932.157188] beringia: xnu1: panic(cpu 1 caller 0xffffff802095aff3):  initproc failed to start -- exit reason namespace 6 subcode 0x1 description: Library not loaded: /usr/lib/libobjc.A.dylib` |
+| `20261207-123444`（Task 6 基线） | PASS | PASS |
+| `20261207-012709`（基线） | PASS | PASS |
+
+这三个 run 的 `dmesg-after-stop.txt`（约 260 KiB，即内核日志环形缓冲区的大小）里都没有开始标记，标记只在 `console.log` 里。没有标记时，函数检查整个缓冲区。标记已被挤出，说明更早的 run 的行也已被挤出，所以检查整个缓冲区不会误算到别的 run。
+
+### 8.3 Step 2：完整 e2e
+
+作业 `rootfix-t7-e2e-167146`，run `20261207-203058`，命令 `env BERINGIA_NO_BUILD=1 tests/e2e/chrome-desktop.sh`。带 SSH key `/home/solar/beringia-work/keys/e2e_ed25519`，并挂上默认的 Windows 共享（`/Volumes/Desktop`）。rc=0。
+
+`e2e/result.txt` 原文：
+
+```
+e2e run 20261207-203058, https://www.baidu.com, 2026-12-07T20:39:03+09:00, tree c5239f3
+PASS xnu-running                state running
+PASS vmbus-off-hosted-cpus      moved: none recorded
+PASS macos-dhcp-lease           192.168.77.42
+PASS ssh-into-macos             Darwin 25.0.0, macOS 26.0 (25A353)
+PASS beringia-exec              Darwin 25.0.0; stdin and exit status 3 through the channel
+PASS ssh-password-refused       beringia@192.168.77.42: Permission denied (publickey).
+PASS windows-share              /Volumes/Desktop = /mnt/c/Users/solar/Desktop both ways; read 33.0 MB/s write 22.3 MB/s
+PASS desktop-drawn              13685 colours
+PASS dock-icons                 4537 colours in the Dock's strip
+PASS chrome-takes-typing        0.262 of the area under the address bar changed
+PASS chrome-file-menu           1.000 of the menu's area changed
+PASS chrome-share-submenu       0.999 of the submenu's area changed
+PASS chrome-scrolls             1.000 of the page changed scrolling down, 0.000 differs back at the top
+PASS safari-loads-page          0.999 of the middle changed; its script ran: Safari/605.1.15
+PASS apps-open                  windows: Notes, Calculator, TextEdit, System Settings
+PASS clean-halt                 XNU shut down and halted (launchd's path)
+PASS modules-unloaded           beringia_xnu and beringia_host
+PASS linux-log-clean            dmesg after the shutdown
+PASS desktop-services-stable    crashes/throttled: iconservicesagent 0/0, windowserver 0/0, com.apple.dock 0/0, com.apple.finder 0/0
+PASS no-bluetooth-spin          325 failed lookups of com.apple.server.bluetooth.general.xpc (WindowServer 324, corespeechd 1)
+SKIP crash-reports              none
+PASS chrome-requested-url       www.baidu.com in Chrome's log
+PASS no-crash-loops             no process with 3 or more crash reports
+passed 22, failed 0 (/mnt/c/Users/solar/xnu-work/runs/20261207-203058/e2e/result.txt)
+```
+
+- `KNOWN` 行：0。
+- 统一日志：`MDSDiskStorePolicy.m:608` 出现 0 次（`zgrep -c`），`Couldn't create MDSDisk` 0 次。mds 从启动到关机一直是 pid 95，统一日志里 launchd 没有记 mds 退出；没有 mds 的崩溃报告。
+- `meta.txt`：`golden=/home/solar/beringia-work/assets/25A353/system.container.img`，`kernel_sha256=dcec1456…`，`beringia_rev=c5239f3`。
+- 本 run 的 console.log 里没有 panic（`beringia_panicked`）。
+- DiagnosticReports 里有 `shutdown_stall_….shutdownStall`、`STExtractionService.privileged_….diag` 和 `Analytics-Census`。基线 `012709` 和容器上的 run `123444`、`105547`、`121012` 也都有 shutdownStall，所以它不是本次新出现的。
+
+### 8.4 Step 3：P1
+
+作业 `rootfix-t7-p1-167168`，run `20261207-204257`（P1 证据 `/home/solar/beringia-work/p1/evidence-20261207-204257`，包装证据 `/home/solar/beringia-work/evidence/image-root-fix/t7-p1-20261207-204257`）。命令是 `bash scripts/run/p1/run-p1.sh`，用默认参数，门控为默认的 `p1-gpu`，没有设 `P1_GATE=`。另加了 `BERINGIA_VIEWER_DUMP`，每 30 s 存一帧。
+
+- **门控**：`meta.txt` 记 `gate=p1-gpu`、`commit=c5239f34…`、`git_dirty=0`，`artifacts=` 列了 macos、cpu-bundle、remote-client、m2v-bridge、gpud 的 manifest 哈希。run-p1.sh 退出码为 0。
+- **桌面**：viewer dump 有 11 帧。第 11 帧（20:48:41，P1 的探针阶段结束之后）是完整的桌面：墙纸、Finder 菜单栏、小组件，以及 Dock。第 6 帧（20:46:10，探针阶段中）有菜单栏、redwindow，没有墙纸和 Dock，与 Task 6b 的帧相同。framebuffer 截图停在开机画面（裁定 RF-6b-3）。
+- **present**（裁定 RF-6b-3 的三项）：
+  - gpud：`FRAME … sent=3056 answers=3056 shown=3056`，结束时 `ring 1 (display): 3060 sent, 3060 answers, 3060 shown, 0 unknown, 0 dropped`；
+  - viewer：`3336 frames in 335.3 s: 9.9 fps`；
+  - capture-probe：A 阶段 `frames=574 … avg_fps=9.4`，B 阶段 `frames=684 … avg_fps=11.4`；两次都是 `TCC preflight=1`；`tccd_restarted=1`。
+- **Safari**（ssh，密码登录，与 run-p1.sh 的 ssh_run 相同）：`safari: test -x ok`。`/Applications/Safari.app -> ../System/Applications/Safari.app`。
+- **Dock**：Dock 在运行（pid 424）。它的 persistent-apps 里 Safari 的路径是 `/System/Cryptexes/App/System/Applications/Safari.app`，`/System/Cryptexes/App -> ../../System/Volumes/Preboot/Cryptexes/App`。第 11 帧里 Dock 的 Safari 是指南针图标，不是“?”。
+- WindowServer 只有 pid 138 一个进程，已运行 3 分钟，没有重启；它开了 ring（`AGXDISC: 138 WindowServer ring #1 ring 0 open`）；崩溃报告只有 Analytics-Census 和 shutdownStall。
+- gpud 正常退出：`ring 1 closed`，`stopped (0 serving processes, 0 supervisor-served rings ended)`，没有新的崩溃转储（见 8.7）。
+- `MDSDiskStorePolicy.m:608`：0；没有 panic。
+
+与 Task 6b 的 E1（run `20261207-155131`，`P1_GATE=`，b1f854a 的产物）和旧 golden 上最后一次 P1（run `20261207-110949`）对比：
+
+| | 旧 golden `110949` | 6b E1 `155131` | 本次 `204257` |
+|---|---|---|---|
+| capture-probe A | 536 帧，8.9 fps | 447 帧，7.4 fps | 574 帧，9.4 fps |
+| capture-probe B | 474 帧，7.8 fps | 659 帧，11.0 fps | 684 帧，11.4 fps |
+| viewer | 5.5 fps | 8.5 fps | 9.9 fps |
+| gpud shown | 2369 | 2414 | 3060 |
+| 门控 | P1_GATE= | P1_GATE= | p1-gpu |
+
+### 8.5 Step 4：两实例
+
+作业 `rootfix-t7-two-167190`，runs `20261207-210240` 与 `20261207-210240-i1`，命令 `env BERINGIA_NO_BUILD=1 tests/e2e/two-instances.sh`，同样带 key 和默认共享。rc=1。
+
+**两个实例都从新容器启动**：两份 `meta.txt` 都记 `golden=/home/solar/beringia-work/assets/25A353/system.container.img`、`kernel_sha256=dcec1456…`、`image_patch=`；console.log 里都没有 panic；`MDSDiskStorePolicy.m:608` 各 0 次；没有 `.ips`。**但测试没有通过**，按 Step 5 原样记录，作为阻塞交给控制者。
+
+`two/result.txt` 原文：
+
+```
+two instances, https://www.baidu.com, 2026-12-07T21:02:39+09:00
+PASS boot-0                   chrome-demo.sh (instance 0)
+PASS boot-1                   chrome-demo.sh (instance 1)
+runs 20261207-210240 and 20261207-210240-i1
+SKIP linux-memory             Linux with both running: 16975 MiB, 16150 MiB available
+PASS running-0                beringia_host and beringia_xnu, running
+PASS devices-0                /dev/beringia-fb /dev/beringia-input beringia0
+PASS memory-0                 20000000-2fffffff 40000000-8fffffff 400000000-47fffffff as beringia
+FAIL cpus-0                   0 of 4 CPU threads seen, all on their own Linux CPU
+PASS running-1                beringia_host1 and beringia_xnu1, running
+PASS devices-1                /dev/beringia-fb1 /dev/beringia-input1 beringia1
+PASS memory-1                 30000000-3fffffff 480000000-4ffffffff 90000000-dfffffff as beringia1
+FAIL cpus-1                   0 of 4 CPU threads seen, all on their own Linux CPU
+PASS memory-disjoint          no claim of one inside the other's
+PASS cpus-disjoint            Linux CPUs 1-4 and 5-8
+PASS vmbus-off-both           no channel on CPUs 1-4 5-8
+PASS lease-0                  192.168.77.42 in /run/beringia/dnsmasq.leases
+PASS desktop-0                5010 colours in /dev/beringia-fb
+PASS ssh-0                    Darwin 25.0.0, hw.memsize 3.50 GiB, 4 CPUs
+       instance 0: Load Avg: 16.58, 45.09, 39.49 
+       instance 0: PhysMem: 3445M used (948M wired, 1641M compressor), 52M unused.
+       instance 0: vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+       instance 0: System-wide memory free percentage: 26%
+PASS lease-1                  192.168.78.42 in /run/beringia1/dnsmasq.leases
+PASS desktop-1                5012 colours in /dev/beringia-fb1
+PASS ssh-1                    Darwin 25.0.0, hw.memsize 3.50 GiB, 4 CPUs
+       instance 1: Load Avg: 48.53, 47.41, 37.69 
+       instance 1: PhysMem: 3487M used (948M wired, 1658M compressor), 22M unused.
+       instance 1: vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+       instance 1: System-wide memory free percentage: 26%
+FAIL e2e-0                    passed 18, failed 4 (/mnt/c/Users/solar/xnu-work/runs/20261207-210240/e2e/result.txt); failed: chrome-file-menu chrome-share-submenu chrome-scrolls safari-loads-page 
+FAIL e2e-1                    passed 19, failed 3 (/mnt/c/Users/solar/xnu-work/runs/20261207-210240-i1/e2e/result.txt); failed: chrome-file-menu chrome-share-submenu safari-loads-page 
+PASS modules-unloaded         no Beringia module
+PASS nothing-left             no network device, dnsmasq, NAT table or claim; forwarding and settings back
+passed 19, failed 4
+-- two/result.txt
+two instances, https://www.baidu.com, 2026-12-07T21:02:39+09:00
+PASS boot-0                   chrome-demo.sh (instance 0)
+PASS boot-1                   chrome-demo.sh (instance 1)
+```
+
+各实例 `e2e/result.txt` 里失败的行：
+
+```
+20261207-210240:
+FAIL chrome-file-menu           0.036 of the menu's area changed
+FAIL chrome-share-submenu       0.085 of the submenu's area changed: is Chrome hung?
+FAIL chrome-scrolls             0.109 of the page changed scrolling down, 0.223 differs back at the top
+FAIL safari-loads-page          0.062 of the middle changed; script: no report (e2e/safari*.txt, safari-http.log)
+20261207-210240-i1:
+FAIL chrome-file-menu           0.003 of the menu's area changed
+FAIL chrome-share-submenu       0.000 of the submenu's area changed: is Chrome hung?
+FAIL safari-loads-page          0.999 of the middle changed; script: no report (e2e/safari*.txt, safari-http.log)
+```
+
+其余检查在两个实例上都 PASS：ssh、仅密钥、共享（读 16.7/17.2 MB/s，写 22.4/18.1 MB/s）、apps-open、clean-halt（新判读）、desktop-services-stable、no-crash-loops。
+
+**判读**：
+
+- `cpus-0`、`cpus-1`：测试缺陷，与镜像无关。`two-instances.sh` 用 sed 匹配 `^cpu N: thread on Linux CPU L$`（`tests/e2e/two-instances.sh:87`）。但从 `249c19d`（2026-12-04）起，`host/cpu.c:137` 在这行后面多打一段 `(N us after the wake)`，所以一行也匹配不上。两个 run 的 trace.txt 里各有 4 行，例如 `cpu 0: thread on Linux CPU 1 (30 us after the wake)`、`cpu 0: thread on Linux CPU 5 (14 us after the wake)`，数目和位置都对。这一项没有改。
+- e2e 的输入检查和 Safari：两个实例同时登录时负载很重。ssh 检查时 load average 为 45–48，可用内存 52 MB / 22 MB，compressor 各 1.6 GB。旧 golden 上没带 key 的两实例 run，Chrome 的 share-submenu 与 scrolls 也常失败：
+  - `20261202-024130`：实例 0 失败这两项；
+  - `20261203-123215`：实例 1 失败这两项；
+  - `20261203-131923`：实例 0 失败这两项；
+  - `20261203-130745`：全部通过。
+  
+  本次另外失败的 chrome-file-menu 和 safari-loads-page，在旧 golden 上没有带 key 的两实例记录可比（Safari 的检查要 ssh）。这两项失败的原因未核实，不能排除与容器有关。比如容器上 mds 不再崩溃，Spotlight 会真的去索引，会多占负载，但这只是猜测，没有核对。
+- 下一步建议：先修好 `cpus-N` 的匹配，再重跑两实例两三次，看 file-menu 和 Safari 是不是稳定失败。
+
+### 8.6 remote-run、ring-run（计划 Review Focus 1）
+
+两个入口都是单独跑一次，命令前加了 `env BERINGIA_NO_BUILD=1`，用各自的默认参数。
+
+**remote-run**：作业 `rootfix-t7-remote-167212`，run `20261207-204930`。
+- 启动正常：`meta.txt` 记了 `image_patch=`，experiment.sh 退出码 0，`kernel: clean`，没有 `.ips`。`fb-240s.png` 是 Finder 桌面（菜单栏、小组件）。
+- metaltest 共 6 轮：
+  - CPU 设备 3 轮（llvmpipe）都是 0 failed；
+  - 远程设备 3 轮（经 TCP 的 xm2v-server，`Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Ti)`）都失败：`compute status 4 mismatches 1024`，`getBytes … centre bgra 0 0 0 0 -> FAIL`（3、3、2 failed）。
+- 这与镜像无关：同一次启动里 CPU 设备通过，远程设备能拿到，失败出在主机一侧的数据。原因未核实。线索是 xm2v-server 是 2026-12-05 06:46 构建的，它不在产物注册表里，门控不会重建它；而 bridge 和客户端是在 `c5239f3` 重建的，此后 `a4bfb7b`、`216ebb3`、`d80fe60` 都改过 xnulinux 补丁。上一次有记录的通过是 runs `20261201-102728`、`20261201-104554`（`docs/zh-CN/README.md:85`）。下一步：用 `gpu/dxg/scripts/test-m2v-remote.sh` 重建服务器，再跑一次 remote-run。
+
+**ring-run**：作业 `rootfix-t7-ring-167234`，run `20261207-205416`。
+- 启动正常：记了 `image_patch=`，退出码 0，`kernel: clean`，没有 `.ips`。`fb-300s.png` 是 Finder 桌面，Dock 里的 Safari 是正常图标。
+- ABI 5，device events 已开启；`BeringiaDeviceEvents` 从 0 变为 3；metaltest 在 CPU 设备上、以及在 `XM2V_REMOTE=ring` 下（回退到 CPU 设备）都是 0 failed。
+- gpuring：在无沙盒和只放行 AGXDeviceUserClient 的沙盒里，都报 `FAIL OPEN failed otherwise (0xe00002d9)`。这是因为主机上没有 beringia-gpud：loader 已经有调用 39-41，没有 daemon 时 OPEN 既不成功也不是 unsupported，文件头写的 `--either` 管不到这种情况。全部拒绝的沙盒里是 PASS。带 gpud 的跑法是 `tests/gpu/joint.sh` 的 part a，这次没有跑。
+
+### 8.7 trial：默认的 gpud，以及拆除时的 SIGBUS
+
+**默认 gpud 的根治**（`10cfab2`）：
+- trial 的默认 gpud 原来是 `$BERINGIA_WORK/build/gpu/remote/beringia-gpud`，即旧默认构建根里 2026-12-02 的二进制，不是 `gpu/remote/scripts/build.sh` 和 gpud 产物生成的那个。
+- 现在 `scripts/lib/env.sh` 定义 `BERINGIA_GPUD_OUT`，默认 `$BERINGIA_WORK/gpu/remote`，与原来的值相同。构建脚本、P1、trial、loopback 和 kmod 测试、joint.sh、Route C 链都从这里取。原来各写了一遍：`run-p1.sh:38`、`tests/gpu/run.sh:27`、`route-c-e2e.py:62-75` 等。
+- `BERINGIA_GPUD` 仍然可以给 trial 指定别的二进制。
+
+**SIGBUS 的原因**（核心转储，`C:\Users\solar\AppData\Local\Temp\wsl-crashes`，gdb，`t7/gdb1.sh`）：
+- 文件夹里有 10 个 beringia-gpud 的 signal 7 转储，最早的是 2026-12-06 14:43。读了 4 个：pid 207619 是 6b 的 trial；pid 9091、175934、219367 是 P1 run `110949`、`155131`、`160300`。
+- 4 个转储完全一样：`supervise()` 在 `gpud.c:2598` → `bgr_sleep_end`（`ring.h:339`，对显示 ring 状态字做 `lock and`），`si_code=2`。`si_addr` 落在 `/dev/beringia-gpu` 偏移 0x1000000 的映射里，即 ring 1（显示 ring，stride 16 MiB）。
+- 机理：loader 卸载时，`bh_gpu_reset`（`host/gpu.c:614-650`）给每个 ring 排一条 CLOSE，然后立刻收回全部映射，这是 `gpu/remote/README.md` 写明的约定；收回后再碰这页，就由 `gpu_fault` 返回 SIGBUS。supervisor 被这些记录唤醒，先对显示 ring 做 `bgr_sleep_end`，之后才读 CLOSE。
+- viewer 的 SIGBUS 是它自己处理掉的：framebuffer 撤销后打印 “the framebuffer went away (SIGBUS on its mapping)”（`tools/viewer/viewer.c:445`；`host/fb.c:249`）。这是正常行为，不用修。
+
+**修复**（`c5239f3`）：supervisor 接管 SIGBUS。如果出错地址落在它自己服务的显示 ring 或 capture ring 里：
+- 在原地映射匿名页，让这次访问完成；
+- 把这个 ring 标为 revoked；
+- 循环不再 drain 它、也不再等它，在确认 CLOSE 之前先 unmap。
+
+其他地址上的 SIGBUS 仍按默认处理，serving 子进程也保持默认。
+
+**验证**：
+
+- **确定性的复现与回归测试**（`8cc2ccf`、`90c1607`）：`tests/gpu/run.sh` 新加第 3b 段，经测试模块与真实的 `host/gpu.c` 运行。步骤：
+  1. gpud 服务一个显示 ring（`capture-open-test 1`，即 `BERINGIA_GPU_OPEN_DISPLAY`）；
+  2. 把 supervisor 停在 poll 里（SIGSTOP），杀掉客户端；
+  3. 等 1 s 后 ring 被强制收回；
+  4. SIGCONT，supervisor 醒来时 ring 的页已经不在。
+  
+  作业 `rootfix-t7-gputest3-450235` 跑了两遍。gpud 二进制都编在本树构建根里，没有用也没有改共享的 gpud 产物：
+  - 修复后（`90c1607` 的 gpud.c）：`PASS the supervisor took the revoked ring and confirmed its close: beringia-gpud: ring 0: display ring revoked before its close was read beringia-gpud: ring 0 closed`；
+  - 修复前（`10cfab2` 的 gpud.c）：`FAIL the supervisor after the revocation (exit 135)`，即 128+7，SIGBUS。
+- 第一次跑（作业 `rootfix-t7-gputest2-441511`）时 supervisor 也活了下来，但没打印 revoked 那一行：循环先读设备记录，CLOSE 先把 ring unmap 掉了，revoked 的检查就没轮到。`90c1607` 改成在 `display_unmap` 和 `capture_close` 里打印，不管 CLOSE 和这次检查谁先到。
+- 两遍里第 2b 段（capture-open）都失败：`FAIL capture-open: flags 4: capture-open-test: flags 0x4: Invalid argument`。两遍里修复前后的 gpud 都是这个结果，所以与本修复无关。测试为什么判它 FAIL、从什么时候开始失败，都未核实。其余各段两遍都 PASS，包括 `test-loopback.sh --kmod dzn` 和 linux-log-clean。
+- 旁证：21:19 之后共享的 gpud 换成了 main `de25d97` 的构建，不带修复。21:25、21:31、21:37 又各出现一个这个二进制的 signal 7 转储。那段时间队列里跑的是别的计划的 run，具体是哪一个，未核实。本测试修复前那一遍留下的两个转储已删除。
+
+trial 本身：作业 `rootfix-t7-trial-167256`，run `20261207-210001`，`ws-metal-trial.sh pipe+present2`（`BERINGIA_TRIAL_SHOTS=60,120 BERINGIA_TRIAL_SETTLE=3 BERINGIA_TRIAL_DO=`）。
+- 没有设 `BERINGIA_GPUD`，用的是默认路径上的 gpud 产物。
+- 结果：`Metal compositor activated.`，17 个 ring，`presents=589 submit=589`，0 dropped，`present-path: daemon`，`kernel: clean`，没有 `.ips`。
+- gpud 正常退出：`stopped (0 serving processes, 0 supervisor-served rings ended)`，没有新的转储。
+- 这次和 P1 的 gpud 日志里都没有 “revoked before its close was read”。但这说明不了 handler 有没有触发：`c5239f3` 只在循环的检查先于 CLOSE 时才打印这一行，下面第一次 kmod 测试就是这样漏打的（`90c1607` 已修）。这两次能证明的只是 gpud 正常退出、没有留下转储。修复本身的证明是下面的 kmod 测试。
+
+### 8.8 Dock
+
+Task 6b 的 viewer 帧里没有 Dock。对比：
+
+| run | 时间点 | Dock |
+|---|---|---|
+| 基线 `20261207-012709`（单卷，e2e） | fb-240s | 没有 Dock，背景是深灰色 |
+| 基线 `20261207-012709` | fb-480s | 有，Safari 是指南针 |
+| 本次 e2e `20261207-203058` | fb-240s / fb-480s | 同上：240 s 时没有，480 s 时有，Safari 是指南针 |
+| 本次 P1 `20261207-204257` | 第 6 帧 / 第 11 帧 | 探针阶段中没有；结束后有，Safari 是指南针 |
+| ring-run `20261207-205416` | fb-300s | 有，Safari 是指南针 |
+
+旧 golden 上的 P1（`110949`、`20261206-023527`）与容器上的 P1（`155131`、`160300`、`204257`），capture-probe 列出的窗口里都有同样的 Dock 窗口：`layer=20 onscreen=1 1280x800`，标题 “Dock”；另有两个 Wallpaper 窗口。
+
+结论：Dock 和墙纸本来就要过几分钟才画出来，基线也是这样。6b 的帧都在这之前，所以不是回归。原因未核实。
+
+### 8.9 与基线 `20261207-012709` 逐项对比（e2e）
+
+| 项 | 基线（单卷，无 key，无共享） | 本次（容器，key，共享） |
+|---|---|---|
+| 结果 | passed 17, failed 0, known 0（6 项 SKIP） | passed 22, failed 0（只有信息性的 crash-reports 是 SKIP） |
+| 原 SKIP、现在跑了的 | ssh-into-macos、ssh-password-refused、windows-share、safari-loads-page、apps-open | 全部 PASS |
+| desktop-drawn / dock-icons | 13836 / 4535 | 13685 / 4537 |
+| no-bluetooth-spin | 173（WindowServer 172） | 325（WindowServer 324）；容器上带 key 和共享的 `123444` 是 315，不带的 `105547` 是 171 |
+| MDSDiskStorePolicy.m:608 | 0（没有共享） | 0（有共享） |
+| clean-halt 等 3 项 | PASS | PASS（新判读） |
+| DiagnosticReports | shutdownStall、.diag、Analytics | 同样 |
+
+### 8.10 留下的问题
+
+- **阻塞**：两实例没有通过（8.5）。`cpus-N` 是测试的匹配过时；e2e 的 file-menu 与 Safari 失败原因未核实。
+- remote-run 的远程设备 3 轮失败，原因未核实（8.6）。
+- ring-run 单独跑时，`--either` 管不到“没有 daemon”这种情况（8.6）。
+- **共享 GPU 产物与按 commit 精确匹配的门控耦合在一起**（给 Task 8）。p1-gpu 门控检查的产物有 macos、cpu-bundle、remote-client、gpud，外加 gpud 依赖的 m2v-bridge。其中只有 macos 在各树自己的构建根里，其余都放在共享的 `$BERINGIA_WORK/gpu`（`tools/build/artifacts.py:37-133` 的 manifest_dir 和 GATES）。门控要求 manifest 的 commit 等于当前 HEAD（`tools/build/manifest.py` 的 `check_manifest`）。所以同一时间只能有一棵树通过门控，别的树一重建，就把它挤掉。本任务的经过如下：
+  - 20:29：按 RF-6b-2，从 `c5239f3` 重建了这些产物；
+  - 20:42–20:49：P1 用它们跑；
+  - 21:17–21:18：托管 CPU 卡死计划的作业 `wedge-t4-p1-1-174050`、`-p1-2-174072` 停在 `build failed (rc 2): stopping (no P1_GATE= bypass)`，与本任务的重建有没有关系未核实；
+  - 21:19：这些产物被从 main `de25d97` 重建（共享目录里 gpud 的 `manifest.json`：`$BERINGIA_WORK/gpu/remote/manifest.json`），本任务的 gpud 修复因此不在共享 gpud 里，8.7 的 kmod 测试改用本树构建根里自己编译的 gpud。
+  - 控制者 21:4x 的排序裁定（先等启动黑屏计划 Task 3 的 P1 跑完，再重建共享产物、跑 P1）到达时，本任务的重建和 P1 已经做完了。
