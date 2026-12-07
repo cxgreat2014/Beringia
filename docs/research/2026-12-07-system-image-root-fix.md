@@ -1653,3 +1653,62 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
 - `bash tests/run/console-check.sh` 10 项检查 0 失败；
 - 改过的 shell 脚本 `bash -n` 全部通过；
 - kmod 套件（作业 `rootfix-t7f1-gputest-544136`）：修复后的 gpud 在第 3b 段 PASS（`display ring revoked before its close was read`，`ring 0 closed`）；修复前的 gpud 在第 3b 段 FAIL，exit 135；第 2b 段两个 gpud 都 FAIL，即 `docs/current-issues.md` 里记的那一项；其余各段都 PASS。修复前那一遍留下的转储已删除。
+
+### 8.12 修复第 2 轮：两实例下 Safari 为什么失败（裁定 RF-7-3）
+
+**结论：资源不足，不是功能故障，也不是镜像回归。** 每个 3.5 GiB 的客机都处在内存压力的 critical 状态，页面和脚本报告都来得晚。检查在 40 s 时取结果，随后就停掉本地 HTTP 服务器，晚到的报告因此没有地方可去。检查和它的等待时间都没有改。
+
+**每次失败的时间线**：来自各 run 统一日志里 Safari 和 WebKit 的行（`macos-logs/unifiedlog.jsonl.gz`），以及检查自己的文件。时间相对检查的 `before-safari` 帧，这一帧在 `open -a Safari` 之前约 1 s。原始行按“时间 进程 内容”抄录。
+- WebContent 就绪：`WebProcessProxy::didFinishLaunching`。
+- 请求页面：`WebPageProxy::loadRequest`。
+- 页面到达服务器：`safari-http.log` 的 `GET /e2e.html`。这份日志在 40 s 点之后、停服务器之前拷出。
+- 页面完成：`didFinishLoadForFrame`。
+- 脚本报告：网络进程里第二个非主资源的 `NetworkResourceLoader::startWithServiceWorker`，即脚本里 `fetch('/js-ran…')` 那一次请求；服务器那时已经停了。
+
+| run | WebContent 就绪 | 请求页面 | 页面到达服务器 | 页面完成 | 脚本报告 | 判读 |
+|---|---|---|---|---|---|---|
+| 对照：单实例 `20261207-203058`（PASS） | +4.7 s | +4.5 s | +7 s | +10.7 s | +12 s 到达（`GET /js-ran`） | 正常 |
+| `20261207-210240` | +22.8 s | +34.7 s | 没有：+48.5 s 时 `didFailProvisionalLoadForFrame: … code=-1004`（`NSURLErrorCannotConnectToHost`，SDK 的 `NSURLError.h:109`），服务器在约 +43 s 已停 | — | 没有 | 太晚 |
+| `20261207-210240-i1` | +27.1 s | +25.0 s | +44 s（21:14:56） | +69.9 s | 没有（服务器已停） | 太晚 |
+| `20261207-215908` | +19.3 s | +18.1 s | +29 s（22:11:00） | +49.5 s | +70.3 s 发出请求（服务器已停） | 太晚，约 30 s |
+| `20261207-215908-i1` | +38.4 s | +66.5 s | 300 s 内没有开始加载 | — | — | 太晚，300 s 内没开始 |
+| `20261207-221459` | +36.0 s | +65.0 s | 300 s 内没有开始加载 | — | — | 太晚，300 s 内没开始 |
+| `20261207-221459-i1` | +21.7 s | +36.3 s | +49 s（22:27:33） | +69.6 s | +108.0 s 发出请求（服务器已停） | 太晚，约 68 s |
+
+- 六次失败都有 `Safari Page (pid: N) did become unresponsive`，时间在 +24 s 到 +74 s 之间。例如 run `20261207-215908` 在 +24.2 s：`WebPageProxy::processDidBecomeUnresponsive`。
+- 窗口内没有找到 sandbox 拒绝、TCC 或共享相关的失败，Safari 和 WebKit 进程也没有崩溃报告（`.ips`）。唯一的网络错误是上面的 -1004，出现在服务器停掉之后。
+- run `20261207-215908` 的 WebContent 在 +166 s，也就是检查结束很久以后，被报告为 `WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash`，没有 `.ips`。它的原因未核实。
+- 统计脚本：`t7f2/webkit_load.py`、`t7f2/safari_timeline.py`（Cage 的 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/`）。
+
+**内存压力的证据**：
+- **jetsam。** launchd 记录了大批 `exited with exit reason (namespace: 1 code: 0x9) - JETSAM_REASON_MEMORY_IDLE_EXIT` 退出（`JETSAM_REASON_MEMORY_IDLE_EXIT` 定义在 `bsd/sys/kern_memorystatus.h:281`，XNU `/home/solar/w/xnu-recover`；是哪条路径触发的这些 kill，未核实）。
+  - 两实例的 6 个 run，每个都有 197–200 次，其中 Safari 检查的窗口里有 6–100 次。
+  - 单实例 run `20261207-203058`、`20261207-123444`、`20261207-105547` 都是 0 次。
+  - 旧 golden 上的两实例 run `20261203-131923` 有 130 次，所以两实例下的内存压力不是新镜像带来的。
+- **物理内存**（console.log 的 `Physical memory`）：单实例 7164 MB，两实例各 3580 MB。
+- **诊断 run 的实测**（下一段）：两个客机的 `kern.memorystatus_vm_pressure_level` 都是 4，即 `NOTE_MEMORYSTATUS_PRESSURE_CRITICAL`（`bsd/sys/event_private.h:303`；sysctl 在 `bsd/kern/kern_memorystatus_notify.c:1885-1905` 经 `convert_internal_pressure_level_to_dispatch_level` 转换）。compressor 1.6–1.8 GB，空闲 45–105 MB，CPU 81–84% 花在 sys 上，load average 51–229（4 个 CPU）。
+- 作为对比，单实例 P1 run `20261207-204257` 的 `guest-top.log` 是 `PhysMem: 6849M used (1060M wired, 32K compressor), 299M unused`。
+- 主机不缺资源：两实例同时运行时 Linux 有 16 GiB 可用，load average 约 10。
+
+**诊断 run**：作业 `rootfix-t7f2-safari-diag-561745`，runs `20261207-224253` 与 `-i1`，树 `088fbaa`。
+- 唯一的变量是时间。tests/e2e 两个脚本的副本放在 `/home/solar/beringia-work/evidence/image-root-fix/t7-safari-diag/`，没有提交，与仓库的差异见同目录的 `*.diff`。副本里的 Safari 检查最多等 300 s 等报告，服务器活 420 s。判读仍按 40 s 时的帧和 HTTP 日志，所以两个实例照旧 FAIL。
+- 另外在打开 Safari 之前和等待结束之后，各用一次 ssh 读客机的内存；主机的 load 和内存每 5 s 记一次。这两次 ssh 算一点额外负载。
+- 结果，时间相对 `open -a Safari` 返回：
+  - 实例 0：页面在 +41.8 s 请求，报告在 +41.8 s 到达，只比 40 s 晚一点；
+  - 实例 1：页面在 +60.3 s 请求，报告在 +78.4 s 到达（`safari-diag.txt`；`safari-http-late.log`：`GET /e2e.html` 22:55:27，`GET /js-ran?ua=…AppleWebKit/605…` 22:55:46）。
+- 报告都到了，Safari 在两实例下能用，只是慢。
+
+| 实例 | 时间点 | load avg（1/5/15） | PhysMem | compressor | 空闲 | 压力等级 | CPU |
+|---|---|---|---|---|---|---|---|
+| 0 | 打开 Safari 前 | 63.0 / 53.4 / 41.8 | 3474M | 1638M | 77M | 4（critical） | 81.7% sys，12.6% idle |
+| 0 | 等待结束后 | 86.7 / 63.2 / 46.4 | 3454M | 1800M | 105M | 4 | 83.2% sys，0.8% idle |
+| 1 | 打开 Safari 前 | 51.2 / 54.9 / 43.7 | 3510M | 1739M | 48M | 4 | 83.7% sys，0.2% idle |
+| 1 | 等待结束后 | 229.4 / 104.0 / 63.1 | 3518M | 1672M | 48M | 4 | 81.3% sys，0.0% idle |
+
+- `hw.memsize` 两个都是 3753902080；swap 0。主机（WSL VM）在等待期间 load 9.9–10.3，16975 MiB 里可用约 16200 MiB。
+- 诊断 run 的 `two/result.txt`：passed 21, failed 2，只有两个 `e2e-N` 因 Safari 失败；`cpus-N` PASS；file-menu、share-submenu、scrolls 两个实例都 PASS。
+
+**处理**：
+- 按裁定 RF-7-3 的第 3 种情况，记入 `docs/current-issues.md` 作为未决问题，附上述证据和每个实例的内存数字。
+- Task 7 带这个附注通过：两实例下 Safari 检查的失败，是 3.5 GiB 客机内存不足造成的延迟，不是镜像回归。
+- 没有改检查，也没有改它的等待时间。
