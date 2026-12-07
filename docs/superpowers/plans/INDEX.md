@@ -41,6 +41,7 @@
 | [2026-12-07-t22-container-port.md](2026-12-07-t22-container-port.md) | superseded | 由 [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) 接手（`594d3f2`，它在本计划的计划头标了 superseded）。本计划没有执行过，没有以它的名义的提交；它的 Task 1（移植工具）由 root-fix 的 Task 1 完成：`075f13e`、`c9c9f6d`（`tools/disk/build-container.sh`、`tools/disk/container-mount.sh` 等）。来源是 `rescue/image-20261206/wip`（`2b2a81d`）。文件名日期正确：首次提交 `dc63416` 是 2026-12-07 +0900 | 无单独 spec；依据是 rescue 版的 ADR 0011（待核对） |
 | [2026-12-07-artifact-dedupe.md](2026-12-07-artifact-dedupe.md) | active | 2026-12-07 用户决定（截图生产端+存量改无损 PNG 且相同帧只存一份；logarchive uuidtext/dsc 按内容共享；范围含 C:、WSL、E:）。尚无 Task 提交。 | 实测见 r0 整理台账；spec 即用户决定 |
 | [2026-12-08-clean-desktop-entry.md](2026-12-08-clean-desktop-entry.md) | active | 2026-12-07 用户决定（干净的默认桌面入口 desktop.sh，GPU 路径、无测试探针；viewer 帧率叠加默认关，--fps 打开；桌面小组件保留 macOS 默认）。尚无 Task 提交。 | spec 即用户决定；调查见计划正文 |
+| [2026-12-08-boot-speed.md](2026-12-08-boot-speed.md) | active | 2026-12-08 用户要求（开机慢：测量、读逆向源码定位、根治）。尚无 Task 提交。已核实：CPU 未禁用（ncpus=4）；内核阶段快，慢在用户态（桌面 96 s，run 20261207-213750）；首要假设是多核扩展性与主机调用开销（world switch 约 20 us）。 | spec 即用户原话；控制者初查写在计划正文 |
 
 ## 未勾的步骤
 
