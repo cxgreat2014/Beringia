@@ -69,3 +69,4 @@ hosted/0064-a-lazy-tsc-deadline-timer-on-by-default-beringia.patch
 hosted/0065-sync-the-shared-abi-header-gpu-open-flags-guest-.patch
 hosted/0066-an-nmi-is-safe-on-every-cpu-from-its-first-instr.patch
 hosted/0067-cpu-0-s-nmi-stack-is-valid-before-its-first-thre.patch
+hosted/0068-an-nmi-returns-on-its-own-frame.patch
