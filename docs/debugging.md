@@ -357,13 +357,16 @@ points:
   selector, marking it busy; in that window the GDT is XNU's (loaded at `mp_desc.c:517`, its `KERNEL_TSS` 0x40
   descriptor made available at `:496`, `osfmk/i386/seg.h:282`) while the TR still holds the boot TSS, so the forward's
   host call left XNU's TSS loaded and busy, and XNU's own `ltr` (`set_tr`, `:523`, `osfmk/i386/proc_reg.h:370-373`)
-  took a #GP. Now `bh_round_trip` keeps a copy of the TR's TSS descriptor whenever the loaded GDT shows it (a busy TSS at
-  the TR's selector); when it finds an available one there instead (a GDT loaded, its TR not yet), `to_foreign` puts
-  the copy back into TR through a GDT of the world's own (`tr_gdt`) and leaves the foreign descriptor available. The
-  copy is the TR's own unless a foreign kernel loads a TR and then another GDT with no host call in between; XNU's only
-  `ltr` is that one, after its `lgdt` (`:517-523`). CPU 0's second `cpu_desc_load`, after `cpu_data_realloc`, has the
-  same window with the master TSS in TR, and the same answer. `selftest_tr` checks it (below); XNU's window itself is
-  two instructions that no knob can aim at.
+  would take a #GP (read from the source: no run hits that window; the self-test's copy of it did, below). Now
+  `bh_round_trip` keeps a copy of the TR's TSS descriptor whenever the loaded GDT shows it (a busy TSS at the TR's
+  selector); when it finds an available one there instead (a GDT loaded, its TR not yet), `to_foreign` puts the copy
+  back into TR through a GDT of the world's own (`tr_gdt`) and leaves the foreign descriptor available. The copy is the
+  TR's own unless a foreign kernel loads a TR and then another GDT with no host call in between. XNU's `ltr`s
+  (`mp_desc.c:523`, and `osfmk/x86_64/start.s:505` on wake) each follow their own `lgdt` (`mp_desc.c:517`,
+  `start.s:476`). Every CPU, CPU 0 included, loads its descriptors once, on the host's boot tables: `cpu_desc_load` is
+  called only at `osfmk/i386/i386_init.c:855` (CPU 0, in `vstart`) and `:874` (APs), and `cpu_data_realloc`
+  (`mp_desc.c:791-832`) loads no GDT or TR. `selftest_tr` checks it (below); XNU's window itself is two instructions
+  that no knob can aim at.
 
 The CPU's end logs `cpu N: H NMI(s) held in its host calls' switches (I on the way in, B on the way back; the last at
 SYMBOL), handed to Linux with S self-NMI(s), R round trip(s) for them`. `debug_hc_nmi` puts software NMIs (`int $2`)
