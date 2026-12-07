@@ -5,10 +5,12 @@
 # keeps the real one), a fake VM (Get-VmIds) and no wsl.exe (Invoke-Wsl), and drives its polls (Invoke-Poll): a run's
 # console.log is the log from the last poll before it was armed, appended per poll and never rewritten, and stops at
 # the cap with a note; two armed runs keep their own offsets; an incident copy is the run's part, its last cap bytes if
-# larger, and keeps where a hang began; a log that WSL starts again (shorter, or replaced by a longer one) is followed
-# from its byte 0; a log that cannot be opened for a while or shrinks during a copy, and a write that fails half-way,
-# lose and repeat nothing; a restarted watchdog goes on from the saved offsets, and a run armed before it started gets
-# console-before.log; a capped run that ends in order gets console-tail.log. Exit status 1 if a check fails.
+# larger, and keeps where a hang began; a log that is rotated (renamed away by scripts/run/wsl-restart.ps1, and a new
+# one made, even one already longer than what was copied) is followed from its byte 0; a log that cannot be opened for
+# a while or shrinks during a copy, and a write that fails half-way, lose and repeat nothing; a restarted watchdog goes
+# on from the saved offsets, and a run armed before it started gets console-before.log; a capped run that ends in order
+# gets console-tail.log; a run armed on a log already full of other runs gets none of their bytes in any copy, and no
+# copy passes the cap. Exit status 1 if a check fails.
 param(
     [string]$Watchdog = (Join-Path $PSScriptRoot '..\..\scripts\run\wsl-watchdog.ps1'),
     [switch]$Keep
@@ -57,9 +59,14 @@ function Grow([string]$Tag, [int]$Bytes) {
     $script:writer.Write($b, 0, $b.Length)
     $script:writer.Flush()
 }
-function Restart-Log {
+# A rotation, as scripts/run/wsl-restart.ps1 and WSL do it: the log renamed away while the VM is down, and a new one
+# made at the next start.
+$script:rotations = 0
+function Rotate-Log {
     $script:writer.Close()
-    $script:writer = [System.IO.File]::Open($log, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write,
+    $script:rotations++
+    Move-Item -LiteralPath $log -Destination (Join-Path $tmp ('wsl-console-rotated-{0}.log' -f $script:rotations))
+    $script:writer = [System.IO.File]::Open($log, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write,
                                             [System.IO.FileShare]'ReadWrite, Delete')
 }
 function Len { return [int64]$script:writer.Length }
@@ -261,23 +268,23 @@ try {
     Check 'hang: three strikes, no shutdown in a dry run' ((WdLog) -match 'strike 3/3' -and
         (WdLog) -match 'INCIDENT hang; DRY RUN' -and -not ($script:wslCalls -match 'shutdown'))
 
-    # 8. WSL starts the log again: the copy goes on from the new log's byte 0, after a note.
+    # 8. The log is rotated: the copy goes on from the new log's byte 0, after a note.
     Invoke-Poll
     $p13 = Len
     $d = Arm 'run' 'D' '0'
     Grow 'D' 20000
     Invoke-Poll
     $old = Read-Log $p13 (Len)
-    Restart-Log
+    Rotate-Log
     Grow 'new' 8000
     Invoke-Poll
     $m = Mirror $d
     $tail = Part $m $old.Length ($m.Length - $old.Length)
     $nl = (Text $tail).IndexOf("`n")
     Check 'D: the old part, a note, then the new log from byte 0' ((Same (Part $m 0 $old.Length) $old) -and
-        (Text $tail).StartsWith('beringia-watchdog: ') -and (Text $tail).Contains('started again') -and
+        (Text $tail).StartsWith('beringia-watchdog: ') -and (Text $tail).Contains('is a new file') -and
         (Same (Part $tail ($nl + 1) ($tail.Length - $nl - 1)) (Read-Log 0 (Len))))
-    Check 'watchdog log: the restart' ((WdLog) -match 'the console log started again')
+    Check 'watchdog log: the new log' ((WdLog) -match 'the console log is a new file')
     Grow 'new2' 500
     $script:vm = '102'
     Invoke-Poll
@@ -347,8 +354,8 @@ try {
     Unarm 'run'
     Invoke-Poll
 
-    # 13. WSL replaces the log by one already longer than what was copied: known by its last 4 KB, not its size.
-    Restart-Log
+    # 13. The log is rotated and the new one is already longer than what was copied: known by its last 4 KB, not its size.
+    Rotate-Log
     Grow 'pre2' 2000
     Invoke-Poll
     $p = Len
@@ -356,7 +363,7 @@ try {
     Grow 'S2OLD' 3000
     Invoke-Poll
     $old = Read-Log $p (Len)
-    Restart-Log
+    Rotate-Log
     Grow 'S2NEWHEAD' 6000
     Grow 'S2NEWTAIL' 3000
     Check 'S2: the new log is longer than what was copied' ((Len) -gt (WatchOf 'S2').Copied)
@@ -365,7 +372,7 @@ try {
     $tail = Part $m $old.Length ($m.Length - $old.Length)
     $nl = (Text $tail).IndexOf("`n")
     Check 'S2: the old part, a note, then the new log from byte 0' ((Same (Part $m 0 $old.Length) $old) -and
-        (Text $tail).StartsWith('beringia-watchdog: ') -and (Text $tail).Contains('started again') -and
+        (Text $tail).StartsWith('beringia-watchdog: ') -and (Text $tail).Contains('is a new file') -and
         (Same (Part $tail ($nl + 1) ($tail.Length - $nl - 1)) (Read-Log 0 (Len))))
     $script:vm = '104'
     Invoke-Poll
@@ -420,7 +427,7 @@ try {
     $m = Mirror $r
     $tail = Part $m $before ($m.Length - $before)
     $nl = (Text $tail).IndexOf("`n")
-    Check 'shrink to nothing: then a note and the new log from byte 0' ((Text $tail).Contains('started again') -and
+    Check 'shrink to nothing: then a note and the new log from byte 0' ((Text $tail).Contains('is a new file') -and
         (Same (Part $tail ($nl + 1) ($tail.Length - $nl - 1)) (Read-Log 0 (Len))))
     Unarm 'run'
     Invoke-Poll
@@ -487,6 +494,43 @@ try {
         (Same ([System.IO.File]::ReadAllBytes($tl)) (Read-Log ([Math]::Max($copied, $end - $cap)) $end)) -and
         ([System.IO.File]::ReadAllText($tl)).Contains('OEEND line 0000000') -and
         -not (Test-Path -LiteralPath (StateFile 'run')))
+
+    # 19. The invariant: a run armed on a log that already holds a lot (other runs, their begin markers) gets none of
+    # it in any copy (console.log, an incident's, console-tail.log), and no copy passes the cap. Its part begins at the
+    # last poll before the arm: at most a poll before it.
+    Invoke-Poll
+    Grow 'beringia: run 20261126-100000 begins; OLDRUN' 1500000
+    Grow 'beringia: run 20261201-100000 begins; OLDRUN' 1500000
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'INV' '0'
+    Grow 'INVRUN' 1300000
+    Invoke-Poll
+    Grow 'INVEND' 3000
+    Invoke-Poll
+    Unarm 'run'
+    Invoke-Poll
+    $m = Mirror $r
+    $tl = [System.IO.File]::ReadAllBytes((Join-Path $r 'console-tail.log'))
+    Check 'invariant: console.log has no byte from before its part, and stops at the cap' (
+        -not (Text $m).Contains('OLDRUN') -and $m.Length -le $cap + 1024 -and
+        (Same (Part $m 0 $cap) (Read-Log $p ($p + $cap))))
+    Check 'invariant: console-tail.log has no byte from before the part, and is at most the cap' (
+        -not (Text $tl).Contains('OLDRUN') -and $tl.Length -le $cap -and (Text $tl).Contains('INVEND line 0000000'))
+    Invoke-Poll
+    Grow 'beringia: run 20261202-100000 begins; OLDRUN' 1500000
+    Invoke-Poll
+    $p = Len
+    $r = Arm 'run' 'INV2' '0'
+    Grow 'INV2RUN' 300000
+    Invoke-Poll
+    Grow 'INV2PANIC' 100
+    $script:vm = '106'
+    Invoke-Poll
+    $inc = Incident $r
+    Check 'invariant: an incident copy has only the run''s part' ($inc -and -not (Text $inc.Console).Contains('OLDRUN') -and
+        (Same $inc.Console (Read-Log $p (Len))) -and $inc.Console.Length -le $cap -and
+        -not (Text (Mirror $r)).Contains('OLDRUN'))
 
     Check 'no error in the watchdog log' (-not ((WdLog) -match '(?m)^\S+ \S+  error:'))
     Check 'no wsl.exe call but the probes' (-not ($script:wslCalls | Where-Object { $_ -notmatch '^-d Fake -e true$' }))

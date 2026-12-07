@@ -12,9 +12,10 @@
 #     run of its own. scripts/run/stop.sh removes it; an armed run also expires on its own (BERINGIA_WATCH_MINUTES), and
 #     then the watchdog runs its stop_script (an orderly unload, with BERINGIA_INSTANCE set to the run's instance) before
 #     disarming, because once the probes stop WSL idles the VM out and would kill a still-running XNU. While nothing is
-#     armed the watchdog never runs wsl.exe, so it neither keeps the VM alive nor starts it again after a crash (which
-#     would overwrite the console log of the crash); it only reads the console log's length every poll, which is where
-#     the next run's part of it begins.
+#     armed the watchdog never runs wsl.exe, so it neither keeps the VM alive nor starts it again after a crash (WSL
+#     appends to the console log at every start, so a start loses nothing, but restarting WSL is
+#     scripts/run/wsl-restart.ps1's job); it only reads the console log's length every poll, which is where the next
+#     run's part of it begins.
 #   * While a run is armed, every PollSeconds it
 #       - copies the run's part of the host-side kernel console log (.wslconfig: wsl2.debugConsoleLogFile) into its
 #         run directory as console.log (see "Console copies" below),
@@ -28,11 +29,13 @@
 #     the watchdog log tail and a summary, then each run is disarmed (armed -> armed.<reason>), so the watchdog never
 #     acts twice on the same run; a hung VM is shut down once.
 #
-# Console copies: the console log is the whole VM's since WSL first wrote it, gigabytes after a few days (2.8 GB on
-# 2026-12-07), so a run directory gets only the run's part: from the log's length at the last poll that read it before
-# the run was first seen, so before boot.sh armed it (a poll that cannot open the log keeps the length it had). Each
-# armed run has its own offsets, saved next to its marker (runN\watchdog.state): a restarted watchdog goes on where it
-# was, and a run whose VM changed meanwhile is an incident. In the run directory:
+# Console copies: the console log is one file that WSL opens at every VM start with OPEN_ALWAYS and FILE_APPEND_DATA
+# and never truncates or rewrites; only scripts/run/wsl-restart.ps1 rotates it, between a shutdown and a start. So it
+# holds every boot since its last rotation (2.9 GB, 120 boots from 2026-11-26 to 12-07), and a run directory gets
+# only the run's part: from the log's length at the last poll that read it before the run was first seen, so before
+# boot.sh armed it (a poll that cannot open the log keeps the length it had). Each armed run has its own offsets, saved
+# next to its marker (runN\watchdog.state): a restarted watchdog goes on where it was, and a run whose VM changed
+# meanwhile is an incident. In the run directory:
 #   console.log         the run's part, appended per poll and never rewritten, up to ConsoleCapMB, then a note line;
 #   console-<time>.log  an incident's copy: the run's part, its last ConsoleCapMB if larger; for a hang that went on
 #                       printing past that, half the cap from a quarter cap before the last answered poll, a note line,
@@ -40,8 +43,8 @@
 #   console-tail.log    a run that passed the cap and ended in order: the last ConsoleCapMB that console.log lacks;
 #   console-before.log  a run armed before the watchdog started, with no saved offsets: the log's last ConsoleCapMB
 #                       when the watchdog took it over (console.log begins there, with a note line).
-# The log is known by its last 4 KB copied: when they are gone or differ, WSL started it again, and the copy goes on
-# from the new log's byte 0 after a note line.
+# The log is known by its last 4 KB copied: when they are gone or differ, the log is a new file (wsl-restart.ps1 rotated
+# it and WSL made a new one at the next start), and the copy goes on from the new log's byte 0 after a note line.
 #
 # Logging: state changes and incidents only, to $LogFile.
 # Testing: -DryRun (never shuts WSL down), -Once (a single poll), -ProbeCommand 'sleep 60' (simulate a hang);
@@ -350,7 +353,7 @@ function Set-Fingerprint($w) {
     if ($h) { $w.FpFrom = $from; $w.FpTo = [int64]$w.Copied; $w.FpHash = $h }
 }
 
-# Whether the console log is still the one the run's offsets are in: $true; $false if WSL started it again (it is
+# Whether the console log is still the one the run's offsets are in: $true; $false if it is a new file (rotated: it is
 # shorter, or those 4 KB differ); $null if it cannot be read now.
 function Test-ConsoleSame($w) {
     if ($w.FpTo -le 0) { return $true }
@@ -359,8 +362,8 @@ function Test-ConsoleSame($w) {
     return ($h -eq $w.FpHash)
 }
 
-# Where the run's part of the console log begins in the log as it is now (Len): its start, or 0 if the log was started
-# again or the start is not known (a copy is then the log's last ConsoleCapMB).
+# Where the run's part of the console log begins in the log as it is now (Len): its start, or 0 if the log is a new
+# file or the start is not known (a copy is then the log's last ConsoleCapMB).
 function Get-PartStart($w, [int64]$Len) {
     if (-not $w -or -not $w.StartKnown -or $w.Start -gt $Len) { return [int64]0 }
     if ((Test-ConsoleSame $w) -eq $false) { return [int64]0 }
@@ -422,9 +425,10 @@ function Update-Mirror($arm) {
         $same = Test-ConsoleSame $w
         if ($null -eq $same) { return }
         if (-not $same) {
-            Add-ConsoleNote $mirror ("$ConsoleLog started again (it has $len bytes and is not the log the first " +
-                                     "$($w.Copied) bytes were copied from): this copy goes on from its byte 0")
-            Log ("run $($w.Name): the console log started again ($len bytes, not the log $($w.Copied) bytes were " +
+            Add-ConsoleNote $mirror ("$ConsoleLog is a new file (it has $len bytes and is not the log the first " +
+                                     "$($w.Copied) bytes were copied from; it was rotated): this copy goes on " +
+                                     "from its byte 0")
+            Log ("run $($w.Name): the console log is a new file ($len bytes, not the log $($w.Copied) bytes were " +
                  "copied from); copying it from byte 0")
             $w.Start = [int64]0; $w.StartKnown = $true; $w.Copied = [int64]0
             Set-Fingerprint $w
@@ -531,7 +535,7 @@ function Invoke-Poll {
             $start = [int64]-1                                          # not known: no length read before
             if ($null -ne $consoleBefore) {
                 $start = [Math]::Max([int64]$consoleBefore, [int64]0)   # -1: there was no log, so all of it is new
-                # gone, or shorter now: WSL started it again
+                # gone, or shorter now: a new file (rotated)
                 if ($consoleNow -eq -1 -or ($consoleNow -ge 0 -and $start -gt $consoleNow)) { $start = [int64]0 }
             }
             $watched[$arm['arm_file']] = New-Watch $arm $start

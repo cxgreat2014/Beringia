@@ -14,7 +14,8 @@
   module, `tests/chan/kmod`).
 - `run/`: the run scripts without a VM (`tests/run/watchdog-console.ps1`, in Windows PowerShell: the watchdog's console
   copies on a fake console log, with a fake VM and no `wsl.exe`; `tests/run/wsl-restart.ps1`: the WSL restart and its
-  console log rotation, with a fake `wsl.exe`).
+  console log rotation, with a fake `wsl.exe`; `bash tests/run/console-check.sh`: a run's console copies hold only its
+  own bytes).
 - `results/`: recorded results of milestone checks.
 
 ## End-to-end: the desktop and Google Chrome
