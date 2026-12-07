@@ -165,7 +165,7 @@ long bh_gpu_open(bh_u64 ring_pa, unsigned int ring_size, unsigned int flags, bh_
 	 * The OPEN record before the slot is committed: a ring whose open the daemon is never told about would be mapped
 	 * at the guest, never served and never closed, and the daemon would wait for the CLOSE of a ring it never saw.
 	 * The record queue is the only announcement, so a full queue fails this open, while no ring is registered
-	 * (single-daemon.md F1).
+	 * (docs/research/2026-12-04-single-daemon.md, section 2.2, the put_record row).
 	 */
 	if (!put_record(BERINGIA_GPU_REC_OPEN, i, ring_size, flags)) {
 		spin_unlock_irqrestore(&gpu_lock, irq);
