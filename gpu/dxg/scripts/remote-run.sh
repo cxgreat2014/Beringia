@@ -61,7 +61,7 @@ done
 [ ! -d "/sys/module/$BERINGIA_XNU_MOD" ] || die "a run of instance $bi is active"
 
 export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
-export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
+export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 
 # The logs are written here during the run (its directory is made by boot.sh, inside experiment.sh) and copied after
 tmp=$rc/runs/$(date +%Y%m%d-%H%M%S)
