@@ -6,12 +6,13 @@
  * Maps /dev/beringia-fb read-only (or reads it with pread(2) where it cannot be mapped), finds the 32x32 tiles that
  * changed since the frame before, copies only those into one of two wl_shm buffers and damages only them. The
  * compositor's frame callbacks pace the frames (60 Hz on WSLg); while nothing changes the framebuffer is looked at 60
- * times a second. The frame rate is drawn on the screen every second at the top left, below the menu bar ("FPS N";
- * WSLg offers no server-side decorations, so a title would not be seen). The pointer (absolute position, buttons, the
- * wheel) and the keys (evdev codes as HID usages, by key position) go to /dev/beringia-input as the records of
- * tools/input/inject.py. The Super/Windows key is Command, Alt is Option.
+ * times a second and (without --fps) nothing is committed. The window shows the guest's picture and nothing else; the
+ * frame rate is in the title. With --fps it is also drawn on the picture every second, at the top left below the menu
+ * bar ("FPS N"; WSLg offers no server-side decorations, so the title is not seen). The pointer (absolute position,
+ * buttons, the wheel) and the keys (evdev codes as HID usages, by key position) go to /dev/beringia-input as the
+ * records of tools/input/inject.py. The Super/Windows key is Command, Alt is Option.
  *
- *   sudo -E tools/viewer/beringia-viewer [--view-only]
+ *   sudo -E tools/viewer/beringia-viewer [--view-only] [--fps]
  *   tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only   (see fbgen.c)
  *   sudo tools/viewer/beringia-viewer --bench 600      no window: time 600 grab, compare and copy cycles
  *
@@ -19,9 +20,12 @@
  * sysfs, /sys/class/misc/NAME/geometry for /dev/NAME), --instance N (instance N's framebuffer and input,
  * /dev/beringia-fbN and /dev/beringia-inputN for N >= 1, docs/adr/0009-two-instances.md; default $BERINGIA_INSTANCE,
  * else 0; the title then says "Beringia N"), --view-only (send no input), --bench N, --title TEXT (the start of the window title, default "Beringia"),
- * --seconds N (close after N seconds and print the frame rate), --no-flush (see flush_lines), --read (pread even
- * when the framebuffer can be mapped, as with an older beringia_host.ko), --trace-input (print the pointer's entering
- * and each scroll record with the wl_pointer axis events it came from). $BERINGIA_INPUT_DEV names another input device, as for inject.py.
+ * --fps (draw the frame rate on the picture; each second's new figure is then a commit of its own, so a still screen
+ * makes a frame a second), --seconds N (close after N seconds and print the frame rate), --no-flush (see
+ * flush_lines), --read (pread even when the framebuffer can be mapped, as with an older beringia_host.ko),
+ * --trace-input (print the pointer's entering and each scroll record with the wl_pointer axis events it came from).
+ * $BERINGIA_INPUT_DEV names another input device, as for inject.py. $BERINGIA_VIEWER_DUMP and
+ * $BERINGIA_VIEWER_DUMP_MS: the frame dump (dump_init).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -62,7 +66,7 @@ static struct {
 	const char *fb, *title, *instance;
 	unsigned int w, h;	/* --size */
 	unsigned int bench, seconds;
-	bool view_only, no_flush, read, trace_input, instance_given, no_link;
+	bool view_only, no_flush, read, trace_input, instance_given, no_link, fps;
 	const char *link;	/* --link PATH: the daemon's socket; NULL: the per-instance default */
 } opt;
 
@@ -649,8 +653,9 @@ static struct {
 	unsigned int rates[64], nrates;	/* frames in each second of --seconds */
 } win = { .last = NBUF - 1 };
 
-/* The frame rate, drawn on the screen at the bottom left: WSLg offers no server-side decorations, so the title WSLg
- * never shows is not enough to see it. A 5x7 font, tripled; the box is redrawn on the buffer being committed. */
+/* --fps: the frame rate, drawn on the picture at the top left: WSLg offers no server-side decorations, so the title
+ * WSLg never shows is not enough to see it. A 5x7 font, tripled; the box is redrawn on the buffer being committed.
+ * Without --fps nothing is drawn: the buffers hold the framebuffer's pixels alone. */
 static const char ov_chars[] = "0123456789.FPS-% ";
 static const uint8_t ov_font[][7] = {
 	{ 0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e },	/* 0 */
@@ -672,7 +677,7 @@ static const uint8_t ov_font[][7] = {
 	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },	/* space */
 };
 static double ov_fps = -1.0;	/* the frame rate of the last whole second; < 0: not yet */
-static bool ov_dirty = true;	/* the rate changed: commit even if the screen did not */
+static bool ov_dirty;		/* --fps: the rate changed, commit even if the screen did not */
 static int ov_x, ov_y, ov_w, ov_h;	/* the box on the surface, 0x0 when not drawn */
 
 static void ov_box(uint8_t *px, int x, int y, int w, int h, uint32_t colour)
@@ -691,7 +696,7 @@ static void ov_box(uint8_t *px, int x, int y, int w, int h, uint32_t colour)
 	}
 }
 
-/* Draws "fps N" below the menu bar at the top left of the buffer being committed. The bottom edge is where the Dock
+/* Draws "FPS N" below the menu bar at the top left of the buffer being committed. The bottom edge is where the Dock
  * is and where a window on a scaled display loses its last rows, so the rate goes where it is always seen. The box is
  * sized for the longest text ("FPS 000"): a shorter text then cannot leave an earlier, longer one visible beside it,
  * because the box repaints the whole area it may ever use. */
@@ -751,8 +756,14 @@ static void buffer_release(void *data, struct wl_buffer *buffer)
 static const struct wl_buffer_listener buffer_listener = { .release = buffer_release };
 
 /*
- * ---- the frame dump: a committed buffer every BERINGIA_VIEWER_DUMP_MS as a PNG in BERINGIA_VIEWER_DUMP, with a line in
- * its frames.tsv (viewer-dump.c), for the boot UI oracle ----
+ * ---- the frame dump: the window's picture every BERINGIA_VIEWER_DUMP_MS (default 1000) as a PNG in
+ * BERINGIA_VIEWER_DUMP, with a line in its frames.tsv (viewer-dump.c), for the boot UI oracle
+ * (tests/gpu/boot_ui_check.py) ----
+ *
+ * A commit is dumped when the interval has passed since the last dump. When the interval passes with no commit, the
+ * buffer the window shows is dumped instead (a "=prev" line while it is unchanged): a screen that stands still is
+ * sampled at the interval too, so a black screen's length is measured from its own frames, whether or not anything
+ * (--fps) commits during it.
  */
 
 static struct {
@@ -825,7 +836,8 @@ static void present(void)
 	t = now();
 	fill(b);
 	win.fill_s += now() - t;
-	draw_overlay(b);
+	if (opt.fps)
+		draw_overlay(b);
 	wl_surface_attach(win.surface, win.buffer[b], 0, 0);
 	for (ty = 0; ty < fr.rows; ty++)
 		for (tx = 0; tx < fr.cols;) {
@@ -1174,13 +1186,13 @@ static void set_title(double fps)
 	xdg_toplevel_set_title(win.toplevel, title);
 }
 
-/* Once a second: the frame rate in the title, and the end of --seconds. */
+/* Once a second: the frame rate in the title (and with --fps on the picture), and the end of --seconds. */
 static void every_second(double t)
 {
 	double fps = win.interval_frames / (t - win.interval_start);
 
 	ov_fps = fps;
-	ov_dirty = true;
+	ov_dirty = opt.fps;
 	set_title(fps);
 	if (opt.seconds && win.nrates < sizeof(win.rates) / sizeof(win.rates[0]))
 		win.rates[win.nrates++] = fps + 0.5;
@@ -1253,7 +1265,7 @@ static int run(void)
 	win.started = win.interval_start = now();
 	next_frame();
 	while (win.running && !stop) {
-		bool was_waiting, look;
+		bool was_waiting, look, tick = false;
 
 		while (wl_display_prepare_read(win.display))
 			wl_display_dispatch_pending(win.display);
@@ -1291,7 +1303,7 @@ static int run(void)
 
 			if (read(timer, &ticks, sizeof(ticks)) < 0)
 				ticks = 0;
-			look = true;
+			look = tick = true;
 			t = now();
 			if (t - win.interval_start >= 1)
 				every_second(t);
@@ -1300,6 +1312,9 @@ static int run(void)
 			look = true;	/* a frame or a BYE waits: look at the link now */
 		if (look && win.running && !win.waiting && !win.pending)
 			next_frame();
+		/* the dump's interval runs on while nothing is committed: the picture the window shows */
+		if (tick && win.frames)
+			dump_present(fr.pixels[win.last]);
 	}
 	t = now() - win.started;
 	release_all();
@@ -1376,7 +1391,8 @@ static int bench(unsigned int n)
 static void usage(void)
 {
 	fprintf(stderr, "usage: beringia-viewer [--instance N] [--fb PATH] [--size WxH] [--view-only] [--title TEXT] "
-			"[--seconds N] [--no-flush] [--read] [--trace-input] [--link PATH] [--no-link] [--bench N]\n");
+			"[--fps] [--seconds N] [--no-flush] [--read] [--trace-input] [--link PATH] [--no-link] "
+			"[--bench N]\n");
 	exit(2);
 }
 
@@ -1389,6 +1405,7 @@ int main(int argc, char **argv)
 		{ "bench", required_argument, NULL, 'b' },
 		{ "view-only", no_argument, NULL, 'v' },
 		{ "title", required_argument, NULL, 't' },
+		{ "fps", no_argument, NULL, 'F' },
 		{ "seconds", required_argument, NULL, 'S' },
 		{ "no-flush", no_argument, NULL, 'n' },
 		{ "read", no_argument, NULL, 'r' },
@@ -1426,6 +1443,9 @@ int main(int argc, char **argv)
 			break;
 		case 't':
 			opt.title = optarg;
+			break;
+		case 'F':
+			opt.fps = true;
 			break;
 		case 'S':
 			opt.seconds = strtoul(optarg, NULL, 0);

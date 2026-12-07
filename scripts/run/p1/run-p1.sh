@@ -19,7 +19,7 @@
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
 #      a system-TCC path grant for ScreenCapture, the GUI account (gui-user.py) and sshd (remote-login.py);
-#      keep the normal live viewer (beringia-viewer --view-only) up for the whole run.
+#      keep the live viewer (beringia-viewer --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)
 #      and relaunch the probe agent: second start after the tccd restart, plus window geometry/hide/close handling.
@@ -68,10 +68,13 @@ for f in "$gpud" "$dzn/dzn_icd.json" "$bundle_dir/XnuCpuMetal.bundle"; do
 done
 
 # ---- live viewer: the boot must never be headless ------------------------------------------------
+# --fps: the frame-rate badge, and with it a commit every second while the screen stands still. viewer.log's rate
+# counts those commits; tools/debug/rates.py reports it and tests/gpu/display_write_check.py gates it against the
+# 7.4 fps baseline measured with them (docs/research/2026-12-06-zero-copy-protocol.md), so P1 keeps the badge.
 ( for _ in $(seq 300); do [ -c /dev/beringia-fb ] && break; sleep 1; done
   [ -c /dev/beringia-fb ] || { echo "viewer: no /dev/beringia-fb appeared" >&2; exit 0; }
   exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-    "$repo/tools/viewer/beringia-viewer" --instance 0 --view-only
+    "$repo/tools/viewer/beringia-viewer" --instance 0 --view-only --fps
 ) >"$ev/viewer.log" 2>&1 &
 viewer=$!
 say "viewer pid=$viewer"
