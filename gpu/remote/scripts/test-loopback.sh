@@ -35,7 +35,7 @@
 #   -9 fail the client (bench's empty commit+wait loop, which ends at the first failed wait); the time from the kill to
 #   the client's exit.
 # Needs build.sh's output, gpu/dxg/scripts/build-dzn.sh's dzn and test-m2v-remote.sh's t2.metallib. BENCH_N (10000),
-# BENCH_IDLE (10 s). Output: $BERINGIA_WORK/gpu/remote/results/ (or results-kmod/; summary.txt).
+# BENCH_IDLE (10 s). Output: $BERINGIA_GPUD_OUT/results/ (or results-kmod/; summary.txt).
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 kmod=0
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 dzn=$BERINGIA_WORK/gpu/dzn
-out=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}
+out=$BERINGIA_GPUD_OUT
 results=$out/results
 [ "$kmod" = 0 ] || results=$out/results-kmod
 metallib=$dzn/xnulinux/gpu/xnu-m2v-remote/t2.metallib

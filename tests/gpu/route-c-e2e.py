@@ -59,9 +59,9 @@ WINDOWS = os.name == "nt"
 # name, kind, timeout (seconds), command (shell string for linux stages; built for the windows stage)
 STAGES = [
     ("capture-ring", "linux", 300,
-     '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/capture-ring-test"'),
+     '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/capture-ring-test"'),
     ("capture-surface", "linux", 300,
-     '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/capture-surface-test"'),
+     '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/capture-surface-test"'),
     ("capture-chain", "linux", 300, "bash tests/gpu/route-c-chain.sh"),
     ("viewer-link2", "linux", 300, "bash tests/gpu/viewer-link2.sh"),
     ("vail-relay2", "linux", 600,
@@ -72,7 +72,7 @@ STAGES = [
 # The self-test's one stage points at a binary that does not exist; it must FAIL visibly and exit 1.
 SELF_TEST_STAGES = [
     ("capture-ring", "linux", 120,
-     '. scripts/lib/env.sh && exec "$BERINGIA_WORK/gpu/remote/route-c-e2e-self-test-missing"'),
+     '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/route-c-e2e-self-test-missing"'),
 ]
 
 

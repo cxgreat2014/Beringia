@@ -36,7 +36,7 @@
 #   and it composites in software, as on the desktop (run 20261207-160012). There is no CPU-device variant with the
 #   display's accelerator: CoreDisplay asserts when that accelerator's Metal device fails (run 20261203-231227,
 #   beringia_accel=1 and no ring: 16 WindowServer SIGABRTs in CoreDisplay_CreateDisplayForCGXDisplayDevice).
-# - With beringia_metal=2, beringia-gpud ($BERINGIA_GPUD, default $BERINGIA_WORK/build/gpu/remote/beringia-gpud) serves
+# - With beringia_metal=2, beringia-gpud ($BERINGIA_GPUD, default the gpud artifact: $BERINGIA_GPUD_OUT/beringia-gpud) serves
 #   the instance from the moment the loader is in, as the tree's owner, on the Linux CPUs the hosted ones do not use,
 #   with XM2V_STATS=1 (each serving process prints its ring's counters every 10 s). /sys/class/misc/beringia-gpu/stats
 #   is sampled every 5 s.
@@ -51,7 +51,7 @@ set -euo pipefail
 [ -z "${BERINGIA_INSTANCE:-}" ] || die "instance 0 with the whole machine only (unset BERINGIA_INSTANCE)"
 root=$BERINGIA_ROOT
 rc=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
-gpud=${BERINGIA_GPUD:-$BERINGIA_WORK/build/gpu/remote/beringia-gpud}
+gpud=${BERINGIA_GPUD:-$BERINGIA_GPUD_OUT/beringia-gpud}
 dzn=$BERINGIA_WORK/gpu/dzn
 app=$BERINGIA_WORK/apps/Google\ Chrome.app
 owner=$(stat -c %U "$root")

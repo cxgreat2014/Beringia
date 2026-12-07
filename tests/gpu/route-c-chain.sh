@@ -19,7 +19,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 root=$(cd "$(dirname "$0")/../.." && pwd)
-out=${BERINGIA_GPUD_OUT:-$BERINGIA_WORK/gpu/remote}
+out=$BERINGIA_GPUD_OUT
 gpud=$out/beringia-gpud
 test_bin=$out/capture-chain-test
 [ -x "$gpud" ] || die "no $gpud: run gpu/remote/scripts/build.sh first"

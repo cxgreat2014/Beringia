@@ -35,7 +35,7 @@ say "evidence=$ev"
 
 # ---- pipe+present2 GPU variant (docs/research/2026-12-05-route-c-v1-acceptance.md) ---------------
 owner=$(stat -c %U "$repo")
-gpud=$BERINGIA_WORK/gpu/remote/beringia-gpud
+gpud=$BERINGIA_GPUD_OUT/beringia-gpud	# the gpud artifact (scripts/lib/env.sh)
 dzn=$BERINGIA_WORK/gpu/dzn
 rc=$BERINGIA_WORK/gpu/dzn/remote-client
 # Instrumented variant: XCM PERF is compiled in (BERINGIA_XCM_PERF_DEFAULT=1). The WindowServer job's

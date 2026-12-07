@@ -24,7 +24,7 @@ set -uo pipefail
 [ "$(id -u)" = 0 ] || die "run as root"
 root=$BERINGIA_ROOT
 owner=$(stat -c %U "$root")
-out=$BERINGIA_WORK/gpu/remote
+out=$BERINGIA_GPUD_OUT
 dzn=$BERINGIA_WORK/gpu/dzn
 icd=$dzn/dzn_icd.json
 vk=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}

@@ -44,6 +44,8 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 : "${BERINGIA_ASSETS:=$BERINGIA_WORK/assets/$MACOS_BUILD}"      # your own macOS 26 assets (never committed)
 : "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
 : "${BERINGIA_IIG:=$BERINGIA_DROIDVM/k27/iig}"                  # pre-generated iig outputs (Apple's iig is not public)
+: "${BERINGIA_GPUD_OUT:=$BERINGIA_WORK/gpu/remote}"             # beringia-gpud and its tests (gpu/remote/scripts/build.sh,
+                                                                # the gpud artifact of tools/build/artifacts.py)
 
 # The golden image, chosen here and nowhere else: every run boots a copy of it (scripts/run/disk-copy.sh), and the entry
 # points (scripts/run, gpu/dxg/scripts, tests) only read it. It is the APFS container tools/disk/build-container.sh
