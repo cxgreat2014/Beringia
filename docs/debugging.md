@@ -276,7 +276,8 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
 
 `tests/host/wedge-check.sh N` (root) sets `debug_wedge=N` and `wedge_nmis` (`WEDGE_CHECK_NMIS`, 3) for
 `wedge_secs` + 5 s (the old values are put back, also when it is interrupted), and checks the W, A and D lines (each D inside `bh_hostcall_trampoline`, where the spin is), that
-there is no L line and no `Uhhuh`. It leaves the CPU wedged, its Linux CPU taking no tick: boot such a run with
+there is no L line and no NMI Linux did not know: its `Uhhuh`, `NMI: PCI system error (SERR)` or `NMI: IOCK error`
+line (on this host the SERR one, below). It leaves the CPU wedged, its Linux CPU taking no tick: boot such a run with
 `BERINGIA_STALL_SECS=60`, or stop it right after the check (in the run below the wedge lasted 13.9 s, against the
 20 s fail-fast stall timeout). End it with `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` (XNU cannot shut down orderly
 with a CPU gone), whose recall brings the CPU back:

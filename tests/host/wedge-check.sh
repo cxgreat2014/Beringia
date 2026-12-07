@@ -7,7 +7,14 @@
 #   (c) at least one D line for it (a diagnostic NMI claimed), each at an address whose nearest symbol at or below it
 #       in /proc/kallsyms is bh_hostcall_trampoline [beringia_host] (the spin is its .Lspin, world_asm.S);
 #   (d) no L line (a diagnostic NMI nobody claimed);
-#   (e) no "Uhhuh" (an NMI Linux did not know).
+#   (e) no NMI that Linux did not know. Linux prints one of three lines for an NMI that none of its NMI_LOCAL
+#       handlers claimed (default_do_nmi, arch/x86/kernel/nmi.c:355-479 in the WSL2 kernel 6.18.58.1): when port 0x61
+#       shows a reason (read at nmi.c:421, tested at :423-427; NMI_REASON_SERR 0x80, NMI_REASON_IOCHK 0x40,
+#       arch/x86/include/asm/mach_traps.h:11-15), "NMI: PCI system error (SERR)" (pci_serr_error, nmi.c:270) or
+#       "NMI: IOCK error" (io_check_error, :294); else
+#       "Uhhuh. NMI received for unknown reason" (unknown_nmi_error, :342). On this Hyper-V host port 0x61 reads 0xff
+#       ("NMI: PCI system error (SERR) for reason ff", run 20261207-162150), so its unknown NMIs print the SERR line
+#       and never "Uhhuh": all three count.
 # Only kernel lines from the check's own marker on count. Run as root, on instance 0's run while it goes on.
 #   tests/host/wedge-check.sh CPU
 # The check does not stop the run: the CPU stays wedged, with its Linux CPU taking no tick, until scripts/run/stop.sh
@@ -114,10 +121,11 @@ fi
 
 n=$(count ": its diagnostic NMI was never claimed")
 result "$([ "$n" = 0 ]; echo $?)" d "L lines (any CPU): $n"
-n=$(count "Uhhuh")
-result "$([ "$n" = 0 ]; echo $?)" e "Uhhuh lines: $n"
+unknown='Uhhuh\. NMI received for unknown reason|NMI: PCI system error \(SERR\)|NMI: IOCK error'
+n=$(grep -cE -- "$unknown" <<< "$lines")
+result "$([ "$n" = 0 ]; echo $?)" e "unknown NMI lines (Uhhuh, SERR, IOCK): $n"
 
 echo "--- the watch's and the loader's lines since the marker:"
-grep -E "(cpu [0-9]+: (in the foreign world and no host call|  meanwhile|in Linux in one host call|host calls again after|no longer watched|sent a diagnostic NMI|moved just before its diagnostic NMI|its diagnostic NMI was never claimed|still on the host's boot IDT|an NMI found Linux CPU))|xnu: cpu [0-9]+: (diagnostic NMI|Linux's NMI)|debug_wedge|Uhhuh" <<< "$lines" | head -60
+grep -E "(cpu [0-9]+: (in the foreign world and no host call|  meanwhile|in Linux in one host call|host calls again after|no longer watched|sent a diagnostic NMI|moved just before its diagnostic NMI|its diagnostic NMI was never claimed|still on the host's boot IDT|an NMI found Linux CPU))|xnu: cpu [0-9]+: (diagnostic NMI|Linux's NMI)|debug_wedge|$unknown" <<< "$lines" | head -60
 [ "$fail" = 0 ] && echo "wedge-check: PASSED" || echo "wedge-check: FAILED"
 exit "$fail"
