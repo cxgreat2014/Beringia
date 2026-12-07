@@ -199,7 +199,8 @@ was killed; the run directory's `incident-*.txt` and console log tell which.
 
 Not in the default lists: Dictionary and Notes (the notes from when the test was written: Dictionary crashed when it
 was quit, on the single-volume image, and Notes' first-run sheet refuses the quit; not verified). Safari was missing
-from the single-volume image; the container image carries it, but this test has not run there yet. On the
+from the single-volume image; the container image's build installs it (`a0e6b6e`), but this test has not checked it
+(not verified). On the
 single-volume image remotemanagementd crashed in every run within minutes of the boot (the same notes; not verified),
 and the first version of this test allowed it by default; on the container image that is not checked, so nothing is
 allowed by default (`BERINGIA_STRESS_ALLOW=remotemanagementd` allows it for a comparison).

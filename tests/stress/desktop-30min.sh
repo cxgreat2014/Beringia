@@ -51,9 +51,9 @@ root=$BERINGIA_ROOT
 [ -f "$BERINGIA_SSH_KEY" ] || die "no $BERINGIA_SSH_KEY"
 sample=${BERINGIA_STRESS_SAMPLE:-10}
 IFS=, read -r -a apps <<< "${BERINGIA_STRESS_APPS-Terminal,TextEdit,Calculator}"
-# Not in the list: Dictionary crashed when it was quit (run 20261201-124047), Notes' first-run sheet refuses the quit.
-# Safari was missing from the single-volume image those runs used; the container image carries it, but this test has
-# not run on it yet.
+# Not in the list (notes from when this test was written, on the single-volume image; not verified since): Dictionary
+# crashed when it was quit, Notes' first-run sheet refuses the quit. Safari was missing from the single-volume image;
+# the container image's build installs it (a0e6b6e), which this test has not checked: not verified here.
 IFS=, read -r -a more <<< "${BERINGIA_STRESS_MORE-Preview,System Settings,Activity Monitor,Stickies,Chess,Font Book,Calendar,Reminders,Contacts,Console,Grapher,Script Editor,Freeform,Clock,Weather}"
 allow=${BERINGIA_STRESS_ALLOW:-}	# empty: no process is allowed
 # The disk, a part per round in turn, and a Spotlight query per round in turn.
@@ -111,7 +111,7 @@ boot_id=$(cat /proc/sys/kernel/random/boot_id)
 echo "stress run $run_id, $minutes min, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null), VM boot $boot_id" |
 	tee -a "$out/result.txt"
 
-st=$(cat /sys/module/beringia_xnu/parameters/state 2>/dev/null || echo "not loaded")
+st=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo "not loaded")
 if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; finish; fi
 
 # ---- ssh into macOS: the newest DHCP lease given during this run (12 h leases, beringia-net.sh)
@@ -162,8 +162,28 @@ busy_between() {	# A B: each hosted CPU's busy share between two cpus_now readin
 			v = d > 0 ? 100 * (q[2] - p[2]) / d : 0; s += v; printf "%s%.0f", (i > 1 ? "," : ""), v }
 		printf " %.0f\n", n ? s / n : 0 }'
 }
+screen_sample() {	# DIR T: one minute-apart framebuffer sample into $fbres: first, same, changed:FRACTION or no-grab
+	# fbcheck.py's grab writes DIR/now.png alone, lossless (tools/debug/shots.py), so the same pixels make the same bytes;
+	# a PNG that differs only in the framebuffer's unused fourth byte is "same" too (fbcheck.py changed compares R, G, B).
+	# DIR/prev.png is kept for the next sample, and a copy every five minutes (DIR/tNNNN.png; $lpng is the last one's T).
+	local f=$1 t=$2 d
+	if ! fb grab "$f/now" > /dev/null 2>&1; then
+		fbres=no-grab
+		return
+	fi
+	if [ ! -f "$f/prev.png" ]; then fbres=first
+	elif cmp -s "$f/prev.png" "$f/now.png"; then fbres=same
+	else
+		d=$(fb changed "$f/prev" "$f/now" 0 0 1 1 2>/dev/null) || d=
+		if [ -z "$d" ]; then fbres=no-grab	# not comparable (another size): neither a change nor the same screen
+		elif gt "$d" 0; then fbres=changed:$d
+		else fbres=same; fi
+	fi
+	if [ $((t - lpng)) -ge 300 ]; then cp -f "$f/now.png" "$f/t$(printf %04d "$t").png"; lpng=$t; fi
+	mv -f "$f/now.png" "$f/prev.png"
+}
 monitor() {	# T0
-	local c0 c1 b line t lssh=-100 lfb=-100 lpng=-1000 s0 f=$out/frames bad
+	local c0 c1 b line t lssh=-100 lfb=-100 lpng=-1000 s0 f=$out/frames bad fbres
 	c0=$(cpus_now)
 	while :; do
 		sleep "$sample"
@@ -172,8 +192,9 @@ monitor() {	# T0
 		b=$(busy_between "$c0" "$c1")
 		c0=$c1
 		bad=$(dmesg | grep -c -E "$badre")
-		line="t=$t state=$(cat /sys/module/beringia_xnu/parameters/state 2>/dev/null || echo unloaded)"
-		line+=" busy=${b% *} busy-mean=${b##* } linux-bad=$bad panic=$(dmesg | grep -c 'XNU PANIC')"
+		line="t=$t state=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo unloaded)"
+		# this instance's panic since its run began (beringia_panicked), not another instance's or an earlier run's
+		line+=" busy=${b% *} busy-mean=${b##* } linux-bad=$bad panic=$(beringia_panicked && echo 1 || echo 0)"
 		[ "$bad" = 0 ] || [ -s "$out/dmesg-bad.txt" ] || dmesg | grep -E "$badre" > "$out/dmesg-bad.txt"
 		if [ $((t - lssh)) -ge 30 ]; then
 			lssh=$t s0=$(date +%s.%N)
@@ -182,17 +203,8 @@ monitor() {	# T0
 		fi
 		if [ $((t - lfb)) -ge 60 ]; then
 			lfb=$t
-			if fb grab "$f/now" > /dev/null 2>&1; then
-				if [ ! -f "$f/prev.raw" ]; then line+=" fb=first"
-				elif cmp -s "$f/prev.raw" "$f/now.raw"; then line+=" fb=same"
-				else line+=" fb=changed:$(fb changed "$f/prev" "$f/now" 0 0 1 1)"; fi
-				mv -f "$f/now.raw" "$f/prev.raw"
-				mv -f "$f/now.geom" "$f/prev.geom"
-				if [ $((t - lpng)) -ge 300 ]; then mv -f "$f/now.png" "$f/t$(printf %04d "$t").png"; lpng=$t
-				else rm -f "$f/now.png"; fi
-			else
-				line+=" fb=no-grab"
-			fi
+			screen_sample "$f" "$t"
+			line+=" fb=$fbres"
 		fi
 		if grep -q "^run_id=$run_id\$" "$arm" 2>/dev/null; then line+=" armed=yes"; else line+=" armed=no"; fi
 		line+=" incidents=$(find "$rd" -maxdepth 1 -name 'incident-*' | wc -l)"
@@ -300,7 +312,7 @@ pids1=$(mac 60 pids "${watch[@]}" | summary)
 if [ "$pids1" = "$pids0" ]; then res services-kept-running PASS "$pids1"
 else res services-kept-running FAIL "at the start $pids0; at the end ${pids1:-no answer}"; fi
 fb grab "$out/frames/end" > /dev/null 2>&1
-rm -f "$out"/frames/*.raw "$out"/frames/*.geom
+rm -f "$out/frames/prev.png"	# the monitor's last sample; the five-minute copies stay
 while read -r name status detail; do res "$name" "$status" "$detail"; done < <(python3 -I "$root/tests/stress/summary.py" checks "$out")
 res last-front SKIP "$(front) frontmost at the end"
 
