@@ -118,7 +118,8 @@ JIT (replaced by xnulinux's MAP_JIT patch). In git: the scroll wheel (`f37218f`)
 `beringia exec` (`fb4bd95`), BeringiaFS (`c561afe`); `ssh` in rests on run `20261201-103204`.
 
 The desktop's end-to-end test is `tests/e2e/chrome-desktop.sh`, two instances at once `tests/e2e/two-instances.sh`,
-and the 30-minute desktop stress test `tests/stress/desktop-30min.sh` (not run to the end yet).
+the 30-minute desktop stress test `tests/stress/desktop-30min.sh` (not run to the end yet), and the developer tools
+(row 3's Command Line Tools, git and Homebrew) `tests/e2e/developer-tools.sh` (not run yet).
 
 ## Principles
 
