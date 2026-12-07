@@ -6,6 +6,7 @@
   then a test module with `host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
   xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; gpu/remote/README.md).
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
+- `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
 - `fs/`: BeringiaFS without macOS (`tests/fs/fstest.py`: `beringia-fsd` against a new folder through the protocol,
   escapes and races included; `tests/fs/run.sh`, as root: the same through `host/fs.c` in a test module,
   `tests/fs/kmod`).
@@ -136,3 +137,69 @@ share mounted `nobrowse` for that run): 20 of 21 checks passed, `windows-share` 
 back, `safari-loads-page`, `apps-open` and `ssh-password-refused` among them. `no-crash-loops` failed on mds (7 crash
 reports; it crashes on every mounted volume in the single-volume image, `nobrowse` or not, see
 [docs/usage.md](../docs/usage.md#windows-folders-in-macos)).
+
+## Stress: 30 minutes on the desktop
+
+```sh
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/stress/desktop-30min.sh            # boots, drives, stops
+sudo BERINGIA_SSH_KEY=... tests/stress/desktop-30min.sh --attach [--minutes N] [--keep-running]   # the run that is going
+```
+
+Beringia's version of xnulinux's 30-minute stress run ([docs/plan.md](../docs/plan.md), Stability). No run has completed
+it yet: it was written on the single-volume image of 2026-12-01 and has not run on the container image, so its checks
+and limits are not validated. The acceptance run is self-booting and whole-slot: runq holds a run's slot while it goes,
+so an `--attach` job would wait (attach is for a run booted outside the queue). It boots the Chrome demo
+(`scripts/run/chrome-demo.sh`, with the watchdog armed for the test's length plus an hour), waits for the login and for
+ssh, then drives macOS in rounds until the time is up (`--minutes`, default 30). The rounds run over ssh
+(`tests/stress/mac.sh`, copied into the account), with the keyboard (`tools/input/inject.py`) only where the UI needs
+it. A round:
+
+- a new Chrome tab (`open -a "Google Chrome" URL`), closed again with Command-W while Chrome is frontmost;
+- each application in `BERINGIA_STRESS_APPS` (default Terminal, TextEdit, Calculator), then the next two of
+  `BERINGIA_STRESS_MORE` in turn (default Preview, System Settings, Activity Monitor, Stickies, Chess, Font Book,
+  Calendar, Reminders, Contacts, Console, Grapher, Script Editor, Freeform, Clock, Weather): `open -a`, until it is
+  frontmost (`lsappinfo front`), then `osascript -e 'quit app ...'` until its process has gone;
+- three Finder windows (`open DIR`), closed together with Command-Option-W while Finder is frontmost;
+- a query typed into Spotlight's panel (Command-Space; the panel's area of the screen must change), and `mdfind`;
+- one part of the disk listed (`find -xdev`, a different part each round) and 2000 of its files read;
+- CPU and memory churn: 64 MiB of random data through `gzip`, 1 GiB touched by `perl`, an app zipped and unzipped
+  with `ditto`;
+- a load sample (`top`, `vm_stat`, the swap) and, from Linux, the hosted CPUs' busy share during the round.
+
+A crash or consent dialog (UserNotificationCenter) that holds the focus at the start of a round fails that round's
+`front-check` step and is sent Escape. Apple events that need consent are never sent: the notes from when the test was
+written say that from ssh they put a dialog on the screen ("sshd-keygen-wrapper wants access to control Finder") that
+keeps the focus until someone answers it, and that `quit` needs no consent (not verified).
+
+Meanwhile Linux samples, every `BERINGIA_STRESS_SAMPLE` (10) seconds, XNU's state, the hosted CPUs' busy share
+(`/proc/stat`) and Linux's log; every 30 s it opens a new ssh connection; every 60 s it compares the framebuffer with
+the minute before (`tests/e2e/fbcheck.py`; a screenshot is kept every five minutes); and it checks that the watchdog
+still has the run armed and has recorded no incident.
+
+It writes `<run dir>/stress/`: `result.txt` (one `PASS`, `FAIL` or `SKIP` line per check, then the timing tables),
+`steps.tsv` (round, step, status, seconds and the step's own summary), `rounds/NNN.log` (every step's output),
+`monitor.log`, `frames/` and, after the shutdown, `services.txt` and `dmesg-after-stop.txt`. The exit status is 0 only
+if no check failed. A `result.txt` without its last line (`passed N, failed M`) did not finish: the VM reset or the test
+was killed; the run directory's `incident-*.txt` and console log tell which.
+
+| Check | What passes |
+|---|---|
+| `xnu-running`, `ssh-into-macos`, `desktop-up` | at the start: XNU running, ssh answering (up to `BERINGIA_STRESS_LOGIN_WAIT`, 900 s), WindowServer, the Dock, Finder and Chrome running |
+| `services-kept-running` | the same WindowServer, Dock, Finder and Chrome processes (pids) at the end as at the start |
+| `steps-ok` | no step ran into its timeout (a hang), and at most 5% of the steps failed (`steps.tsv` names them) |
+| `xnu-stayed-up` | every sample saw XNU's state `running`, and no `XNU PANIC` in Linux's log |
+| `ssh-kept-answering` | a new ssh connection never failed twice in a row |
+| `screen-kept-changing` | the framebuffer never stayed the same for three minute-apart samples in a row |
+| `linux-log-quiet` | no BUG, Oops, WARNING or stall in Linux's log at any sample (the first lines in `dmesg-bad.txt`) |
+| `vm-never-reset` | the watchdog's marker named the run at every sample, and the watchdog recorded no incident |
+| `clean-halt`, `modules-unloaded`, `linux-log-clean` | as in the end-to-end test |
+| `desktop-services-stable` | iconservicesagent, WindowServer, the Dock, Finder and Chrome neither crashed nor were throttled by launchd (`tests/e2e/logcheck.py`) |
+| `crash-reports` | no crash report (`.ips`) written during the run, the system's or a user's (both copied by `tools/debug/harvest.sh`), except from a process that `BERINGIA_STRESS_ALLOW` names (an extended regular expression; default none) |
+| `launchd-exits`, `launchd-throttled`, `last-front` | (information) services launchd saw exit on a signal or throttled; the frontmost application at the end |
+
+Not in the default lists: Dictionary and Notes (the notes from when the test was written: Dictionary crashed when it
+was quit, on the single-volume image, and Notes' first-run sheet refuses the quit; not verified). Safari was missing
+from the single-volume image; the container image carries it, but this test has not run there yet. On the
+single-volume image remotemanagementd crashed in every run within minutes of the boot (the same notes; not verified),
+and the first version of this test allowed it by default; on the container image that is not checked, so nothing is
+allowed by default (`BERINGIA_STRESS_ALLOW=remotemanagementd` allows it for a comparison).

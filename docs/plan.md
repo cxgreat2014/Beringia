@@ -24,7 +24,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome: the baseline run passes `chrome-requested-url` (`www.baidu.com`), typing, menus and scrolling. Safari, Notes, Calculator, TextEdit and System Settings rest on runs from before 2026-12-04, archived and not re-checked (runs `20261201-130437`, `20261201-233146`); the 2026-12-03 rewrite reported Safari and Chrome loading pages on the T22 container image with e2e 21/21 (run `20261203-180149`), not re-checked; Xcode, CLT, Homebrew and pkg/DMG installs not started |
 | System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | 🔨 on this branch the image is hand-built and patched per run (`--image-patch`). T22's four-volume APFS container ([ADR 0011](adr/0011-apfs-container-image.md)) is only in the rescue commit `2b2a81d`; the 2026-12-03 rewrite reported it built (42.9 GB, `apfsck` clean) and booting 21/21 (run `20261203-180149`), not re-checked |
 | CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; a 10-minute 4-CPU soak was clean (run `20261130-101342`); the baseline runs on 4. Open: a hosted CPU wedged during run `20261206-145440` ([current-issues.md](current-issues.md)) |
-| Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ a stress script was written (tests/stress/desktop-30min.sh) but is only in the rescue commit `963deb4`, not on this branch; never run |
+| Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ the stress script is `tests/stress/desktop-30min.sh` ([tests/README.md](../tests/README.md#stress-30-minutes-on-the-desktop)); no run has completed it yet |
 | Service | a `beringia` CLI; a systemd service that restarts after a panic and keeps each run's logs | ⬜ (`scripts/run/experiment.sh` for development) |
 | CI and tests | modules and tools built in CI, SPDX checked; tests with expected results | 🔨 `.github/workflows/build.yml` since `f4a7365` (2026-12-02), whether it has run green is not verified; the unit tests in `tests/tools/` and the e2e test `tests/e2e/chrome-desktop.sh` are in the tree |
 | Hardware GPU | the host's GPU through a DRM bridge (on WSL: `/dev/dxg`) | 🔨 the remote Metal device on Mesa's dozen over `/dev/dxg`: stage 1's ring committed on 2026-12-02 (`be0bbd8`, `1346fdf`); WindowServer uses it in the GPU runs (row Metal) |
@@ -67,7 +67,7 @@ evidence is in [current-issues.md](current-issues.md).
 | 5 | Windows folders and Finder | Finder browses `/Volumes`; no mds loop | 🔨 BeringiaFS, Windows folders without the network, is in git (`c561afe`, 2026-12-02); its speeds (85-92 MB/s in, 44-48 MB/s out) are from the 2026-12-03 rewrite, not re-checked; Finder not verified |
 | 6 | Remote: `ssh` out, Screen Sharing | `ssh` from macOS; Windows connects | 🔨 `ssh` in worked (run `20261201-103204`); out and Screen Sharing not tried |
 | 7 | Two instances at once (throughput for every test) | five boots, 4/4 CPUs each, no failed CPU start | ✅ for the boots and the CPUs: the job's log (`/home/solar/beringia-work/runq/logs/20261203-123212-tboot-fix-5boots-76667.log`, runs `20261203-123215` to `20261203-131923`) has `boot-0` and `boot-1` PASS 5 of 5, `cpus-0` and `cpus-1` 10 of 10, `cpus-disjoint` 5 of 5, and no `Failed to start CPU`. The full test passed only in boot 4 (run `20261203-130745`, `passed 21, failed 0`): boots 1, 2, 3 and 5 ended rc=1 on Chrome checks (`chrome-share-submenu` and others), and boot 1 also had `FAIL nothing-left ip_forward` |
-| 8 | A service and a CLI, a 30-minute stress run, CI | the service restarts after a panic; 30 minutes with no panic or crash report; CI green | 🔨 CI since `f4a7365`, green not verified; `tools/beringia` (console, `beringia exec`); the stress script is not on this branch; no service |
+| 8 | A service and a CLI, a 30-minute stress run, CI | the service restarts after a panic; 30 minutes with no panic or crash report; CI green | 🔨 CI since `f4a7365`, green not verified; `tools/beringia` (console, `beringia exec`); the stress script (`tests/stress/desktop-30min.sh`) has not completed a run yet; no service |
 
 **Now.**
 1. The three open problems with plans, each run to its evidence:
@@ -100,8 +100,8 @@ audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026
 **Later, as slots free.**
 - **C. Sound**: a HAL plugin over WSLg's PulseAudio; new files, independent of A and B.
 - Remote: `ssh` out of macOS, Screen Sharing from Windows.
-- The 30-minute stress run after A and B settle (its script is in the rescue commit `963deb4`, not on this branch); a
-  stress run before them would be redone.
+- The 30-minute stress run (`tests/stress/desktop-30min.sh`) after A and B settle; a stress run before them would be
+  redone.
 - CI in the background (it needs no machine): a green `build.yml`, then a self-hosted WSL end-to-end runner.
 - The `beringia` CLI and the systemd service once the capabilities are stable.
 - Then stage 4 (buffers in the XNU pages the daemon maps), binfmt_misc, and the linux-apfs-rw oops upstream report.
@@ -117,9 +117,8 @@ IPIs without the host, a paravirtual ticket lock, T18); the icon caches (folded 
 JIT (replaced by xnulinux's MAP_JIT patch). In git: the scroll wheel (`f37218f`), the console channel and
 `beringia exec` (`fb4bd95`), BeringiaFS (`c561afe`); `ssh` in rests on run `20261201-103204`.
 
-The desktop's end-to-end test is `tests/e2e/chrome-desktop.sh`, two instances at once `tests/e2e/two-instances.sh`.
-The 30-minute desktop stress script is not on this branch (tests/stress/desktop-30min.sh exists only in the rescue
-commit `963deb4`).
+The desktop's end-to-end test is `tests/e2e/chrome-desktop.sh`, two instances at once `tests/e2e/two-instances.sh`,
+and the 30-minute desktop stress test `tests/stress/desktop-30min.sh` (not run to the end yet).
 
 ## Principles
 
