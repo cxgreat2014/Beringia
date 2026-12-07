@@ -41,7 +41,9 @@ debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
 - `nmi_watchdog=0`: no perf NMIs while XNU runs.
 - `debugConsole=true`: a Windows console window with the guest's kernel log, which survives a guest crash.
 - `debugConsoleLogFile=...`: the same console, written to a file by Windows (WSL 2.x/3.x; the directory must exist).
-  It is the record that survives a wedged or reset guest, and it is appended across VM restarts.
+  It is the record that survives a wedged or reset guest. WSL appends to it at every VM start and never truncates it;
+  `scripts/run/wsl-restart.ps1` rotates it when it restarts WSL
+  ([../debugging.md](../debugging.md#restarting-wsl-and-the-console-log)).
 
 ### Optional: only the kernel's range reserved, the rest from CMA (ADR 0007, not validated yet)
 
@@ -154,5 +156,7 @@ Without `smbd`, `scripts/run/chrome-demo.sh` says so and runs without the shares
   backtraces in the host-side console log and a VM reset instead of a silent hang.
 - `scripts/run/wsl-watchdog.ps1` (installed with `scripts/run/install-watchdog.ps1`) watches armed runs, keeps their
   evidence and force-stops a hung VM; see [../debugging.md](../debugging.md).
-- If the VM stops responding: `wsl --shutdown --force` (plain `--shutdown` waits for the instance and can block
-  forever). `scripts/run/wsl-recover.sh` does this from inside a working shell.
+- If the VM stops responding: restart it with `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`: plain
+  `--shutdown` waits for the instance and can block forever), as installed by `install-watchdog.ps1`:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\xnu-work\beringia-wsl-restart.ps1 -Force`.
+  `scripts/run/wsl-recover.sh` runs it from Git Bash.

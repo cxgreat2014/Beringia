@@ -303,7 +303,7 @@ recovery() {
   4. if both are bound and dzn still sees no device (the adapter stayed stopped), the ordered rebind once more:
      echo $pci > $pci_drv/unbind; sleep 2; echo $vmb > $vmbus_drv/unbind; sleep 2
      echo $pci > $pci_drv/bind; sleep 2; echo $vmb > $vmbus_drv/bind
-  5. last resort, from Windows: wsl.exe --shutdown, then start ${distro:-this distro} again (restarts the WSL VM)
+  5. last resort, from Windows: restart the WSL VM with scripts/run/wsl-restart.ps1 (docs/debugging.md)
 EOF
 }
 
