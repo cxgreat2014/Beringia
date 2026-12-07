@@ -1,16 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
 param(
   [string]$OutDir = "C:\Users\solar\xnu-work\boot-visual",
   [int]$Seconds = 320,
   [int]$IntervalMs = 1000,
   [string]$TitlePrefix = "Beringia "
 )
-# Captures the live viewer's client area once per interval into $OutDir as cap-<epoch-ms>.bmp, plus
-# captures.log (epoch-ms, fps from the window title, title). The viewer window is found by its title
-# prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If the
-# window is covered, the frames show what covers it — the viewer's own frame dump (BERINGIA_VIEWER_DUMP,
+# Captures the live viewer's client area once per interval into $OutDir as cap-<epoch-ms>.png (lossless,
+# 640 pixels wide) with a line in $OutDir\frames.tsv (clock epoch_ms), plus captures.log (epoch-ms, fps
+# from the window title, title). A capture with the pixels of the one before is its frames.tsv line alone
+# ("=prev"), not a file (shots.cs, the format of tools/debug/shots.py). The viewer window is found by its
+# title prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If
+# the window is covered, the frames show what covers it — the viewer's own frame dump (BERINGIA_VIEWER_DUMP,
 # exported by scripts/run/boot-visual.sh) is the occlusion-free source. Run through
-# scripts/run/boot-visual.sh, which copies this file next to the frames for Windows to execute.
+# scripts/run/boot-visual.sh, which copies this file and shots.cs next to the frames for Windows to execute.
 Add-Type -AssemblyName System.Drawing
+Add-Type -Path (Join-Path $PSScriptRoot 'shots.cs') -ReferencedAssemblies System.Drawing
 Add-Type @"
 using System;
 using System.Text;
@@ -41,6 +45,7 @@ public class WinCap {
 }
 "@
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$shots = New-Object Beringia.Shots($OutDir, 'epoch_ms')
 $deadline = (Get-Date).AddSeconds(120)
 $hwnd = [IntPtr]::Zero
 while ((Get-Date) -lt $deadline -and $hwnd -eq [IntPtr]::Zero) {
@@ -79,8 +84,7 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
   $g2.DrawImage($bmp, 0, 0, $dw, $dh)
   $g2.Dispose(); $bmp.Dispose()
   $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  $path = Join-Path $OutDir ("cap-{0}.bmp" -f $ms)
-  $small.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+  [void]$shots.Frame($ms, ("cap-{0}.png" -f $ms), $small)
   $small.Dispose()
   "$ms`t$fps`t$title" | Add-Content -Path $log
   $i++

@@ -65,7 +65,7 @@ run_id=$(sed -n 's/^run_id=//p' "$arm")
 out=$rd/e2e
 mkdir -p "$out"
 : > "$out/result.txt"
-rm -f "$out"/*.raw "$out"/*.geom "$out"/*.png	# frames of an earlier test of this run: never compare those
+rm -f "$out"/*.png	# frames of an earlier test of this run: never compare those
 started=$(date -d "$(sed -n 's/^date=//p' "$rd/meta.txt")" +%s 2>/dev/null || echo 0)
 fails=0 passes=0
 res() {	# res CHECK PASS|FAIL|SKIP DETAIL

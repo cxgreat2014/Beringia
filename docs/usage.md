@@ -162,7 +162,7 @@ and horizontal). `--trace-input` prints the pointer entering the window and each
 it came from.
 
 ```sh
-make -C tools/viewer                 # needs pkg-config, libwayland-dev, wayland-protocols
+make -C tools/viewer                 # needs pkg-config, libwayland-dev, wayland-protocols, zlib1g-dev
 sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir tools/viewer/beringia-viewer
 sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, compare and copy cycles
 ```

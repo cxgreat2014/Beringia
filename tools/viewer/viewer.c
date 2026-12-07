@@ -750,10 +750,13 @@ static void buffer_release(void *data, struct wl_buffer *buffer)
 
 static const struct wl_buffer_listener buffer_listener = { .release = buffer_release };
 
-/* ---- the frame dump: each committed buffer as a BMP for the boot UI oracle ---- */
+/*
+ * ---- the frame dump: a committed buffer every BERINGIA_VIEWER_DUMP_MS as a PNG in BERINGIA_VIEWER_DUMP, with a line in
+ * its frames.tsv (viewer-dump.c), for the boot UI oracle ----
+ */
 
 static struct {
-	const char *dir;
+	struct viewer_dump *d;
 	unsigned int interval_ms;
 	unsigned long long last_ms;
 } vdump;
@@ -768,38 +771,40 @@ static unsigned long long dump_now_ms(void)
 
 static void dump_init(void)
 {
-	const char *ms;
+	const char *dir = getenv("BERINGIA_VIEWER_DUMP"), *ms;
 
-	vdump.dir = getenv("BERINGIA_VIEWER_DUMP");
-	if (!vdump.dir || !*vdump.dir) {
-		vdump.dir = NULL;
+	if (!dir || !*dir)
 		return;
-	}
 	vdump.interval_ms = 1000;
 	ms = getenv("BERINGIA_VIEWER_DUMP_MS");
 	if (ms && atoi(ms) > 0)
 		vdump.interval_ms = (unsigned int)atoi(ms);
-	if (mkdir(vdump.dir, 0777) && errno != EEXIST) {
-		fprintf(stderr, "beringia-viewer: dump dir %s: %s\n", vdump.dir, strerror(errno));
-		vdump.dir = NULL;
+	if (mkdir(dir, 0777) && errno != EEXIST) {
+		fprintf(stderr, "beringia-viewer: dump dir %s: %s\n", dir, strerror(errno));
 		return;
 	}
-	fprintf(stderr, "beringia-viewer: dumping frames to %s every %u ms\n",
-		vdump.dir, vdump.interval_ms);
+	vdump.d = viewer_dump_open(dir);
+	if (!vdump.d) {
+		fprintf(stderr, "beringia-viewer: dump dir %s: frames.tsv: %s\n", dir, strerror(errno));
+		return;
+	}
+	fprintf(stderr, "beringia-viewer: dumping frames to %s every %u ms\n", dir, vdump.interval_ms);
 }
 
 static void dump_present(const uint8_t *px)
 {
 	unsigned long long now_ms = dump_now_ms();
 	char path[4096];
+	int r;
 
-	if (!vdump.dir)
+	if (!vdump.d)
 		return;
 	if (vdump.last_ms && now_ms - vdump.last_ms < vdump.interval_ms)
 		return;
 	vdump.last_ms = now_ms;
-	if (viewer_dump_frame(vdump.dir, src.w, src.h, px, now_ms, path, sizeof path))
-		fprintf(stderr, "beringia-viewer: frame dump failed: %s\n", path);
+	r = viewer_dump_frame(vdump.d, src.w, src.h, px, now_ms, path, sizeof path);
+	if (r < 0)
+		fprintf(stderr, "beringia-viewer: frame dump failed: %s: %s\n", path, strerror(-r));
 }
 
 /* Commits the changes in a free buffer, damaging the changed tiles only; or waits for a buffer to be released. */

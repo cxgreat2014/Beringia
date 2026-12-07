@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # One boot's viewer capture: once a second, the live viewer window's client area (tools/debug/boot-visual.ps1,
 # via Windows PowerShell) and /dev/beringia-fb (tools/debug/fbshot.py, every second), while a run script
-# boots the guest. Output: $BERINGIA_WIN_DIR/boot-visual/<timestamp>/ (cap-*.bmp, captures.log, fb/, run.log,
-# and boot-visual.ps1 as executed). The boot UI continuity oracle reads the frames:
-# tests/gpu/boot_ui_check.py DIR.
+# boots the guest. Output: $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window),
+# viewer/cap-*.png and viewer/frames.tsv (the viewer's own dump, BERINGIA_VIEWER_DUMP), captures.log, fb/, run.log,
+# and boot-visual.ps1 and shots.cs as executed. The PNGs are lossless; a frame with the pixels of the one before is
+# only its frames.tsv line, "=prev" (tools/debug/shots.py has the format). The boot UI continuity oracle reads the
+# frames: tests/gpu/boot_ui_check.py DIR.
 #
 #   scripts/run/boot-visual.sh RUNNER [SECONDS]     e.g. ... scripts/run/p1/run-p1.sh 330
 #
@@ -23,7 +25,7 @@ export BERINGIA_VIEWER_DUMP="$out/viewer"
 # 4 frames a second pin the display-surface handoff; override with BERINGIA_VIEWER_DUMP_MS.
 export BERINGIA_VIEWER_DUMP_MS="${BERINGIA_VIEWER_DUMP_MS:-250}"
 win_out=$(wslpath -w "$out")
-cp "$root/tools/debug/boot-visual.ps1" "$out/boot-visual.ps1"
+cp "$root/tools/debug/boot-visual.ps1" "$root/tools/debug/shots.cs" "$out/"
 win_ps1=$(wslpath -w "$out/boot-visual.ps1")
 ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
 
@@ -44,5 +46,10 @@ rc=$?
 wait "$cappid"
 kill "$fbpid" 2>/dev/null
 echo "run rc=$rc; out=$out"
-echo "frames: $(ls "$out"/cap-*.bmp 2>/dev/null | wc -l) viewer, $(ls "$out/fb"/*.png 2>/dev/null | wc -l) fb"
+frames() {	# frames DIR: frames.tsv's lines less the header, and the PNGs
+	local n=0
+	[ -f "$1/frames.tsv" ] && n=$(($(wc -l < "$1/frames.tsv") - 1))
+	echo "$n ($(ls "$1"/cap-*.png 2>/dev/null | wc -l) files)"
+}
+echo "frames: window $(frames "$out"), viewer dump $(frames "$out/viewer"), $(ls "$out/fb"/*.png 2>/dev/null | wc -l) fb"
 exit "$rc"

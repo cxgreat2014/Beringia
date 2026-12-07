@@ -51,8 +51,8 @@ else
 fi
 log "beringia-gpud"
 gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" "$here/viewer_link.c" \
-	"$here/viewer_link2.c" "$here/capture_ring.c" "$here/capture_surface.c" "$here/present_dump.c" \
-	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/beringia-gpud"
+	"$here/viewer_link2.c" "$here/capture_ring.c" "$here/capture_surface.c" "$here/present_dump.c" "$here/shots.c" \
+	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lz -o "$out/beringia-gpud"
 log "libxnu_m2v_ring.so"
 gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
 log "tests"
