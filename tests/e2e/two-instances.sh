@@ -83,9 +83,11 @@ for i in 0 1; do
 	else res "memory-$i" FAIL "want $(echo "$want" | tr '\n' ' '); /proc/iomem: $(echo "${have[i]}" | tr '\n' ' ')"; fi
 
 	# every hosted CPU's thread on its own Linux CPU of the instance's range: the host logs where each thread really
-	# runs (the threads themselves are not visible from inside a WSL distribution's PID namespace)
+	# runs (the threads themselves are not visible from inside a WSL distribution's PID namespace). The line is
+	# "cpu K: thread on Linux CPU L", with whatever host/cpu.c adds after L (since 249c19d " (N us after the wake)";
+	# an end-of-line match found none of them, runs 20261207-210240 and -i1)
 	first[i]=$(inst "$i" BERINGIA_RUN_LINUX_CPU) count[i]=$(cat "/sys/module/$xnu/parameters/ncpus" 2>/dev/null || echo 0)
-	place[i]=$(sed -n 's/^cpu \([0-9]*\): thread on Linux CPU \([0-9]*\)$/\1 \2/p' "${rd[i]:-/nonexistent}/trace.txt" 2>/dev/null)
+	place[i]=$(sed -n 's/^cpu \([0-9][0-9]*\): thread on Linux CPU \([0-9][0-9]*\).*/\1 \2/p' "${rd[i]:-/nonexistent}/trace.txt" 2>/dev/null)
 	bad='' n=0
 	while read -r k l; do
 		[ -n "$k" ] || continue
