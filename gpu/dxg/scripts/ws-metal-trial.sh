@@ -63,17 +63,15 @@ proxy=${BERINGIA_TRIAL_PROXY:-}
 # Chrome resolves and connects through SOCKS5. This is a per-run guest setting, not a Windows proxy/firewall change.
 [ -z "$proxy" ] || [ "$proxy" = 0 ] || flags+=" --proxy-server=$proxy"
 
+# ---- image patch: the golden container's Data volume alone is mounted (scripts/run/experiment.sh), so every step
+# writes there: test instrumentation, preferences, the account; nothing here changes the operating system on the System
+# volume (tests/tools/test_image_patch_data_only.py).
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 # E7 (online-decision): BERINGIA_TRIAL_GPUWRANGLER=0 writes com.apple.CoreDisplay useGPUWrangler=false, so
 # CGXMappedDisplayStart takes the IOFramebuffer producer instead of GPUWrangler's GPU objects.
 patch+=" && python3 -I tools/disk/core-display-prefs.py \"\$MNT\" ${BERINGIA_TRIAL_GPUWRANGLER:-1} ${BERINGIA_TRIAL_IOPRESENTMENT:-0}"
-# T13 diagnostic (image copy only): force CGX's online byte in CoreDisplay; see the tool's header.
-patch+=" && python3 -I tools/disk/core-display-online-patch.py \"\$MNT\" ${BERINGIA_COREDISPLAY_ONLINE_PATCH:-0}"
-# WindowServer's sandbox denies dynamic code generation, so llvmpipe cannot JIT and the Metal plugin fails its device
-# open with OutOfMemory(Host); CoreDisplay needs that device to create a display with a pipe. Test images only.
-patch+=" && python3 -I tools/disk/sandbox-allow-jit.py com.apple.WindowServer \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words

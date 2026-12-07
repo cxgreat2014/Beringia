@@ -11,9 +11,8 @@
 # The evidence goes to $BERINGIA_WORK/p1/evidence-<time>/ (docs/development/testing.md).
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
-# beringia_present=2, with the XnuCpuMetal bundle, the CoreDisplay prefs and WindowServer's JIT
-# sandbox exception in the per-run image, and beringia-gpud serving the display ring to the live
-# viewer.
+# beringia_present=2, with the XnuCpuMetal bundle and the CoreDisplay prefs in the per-run image, and
+# beringia-gpud serving the display ring to the live viewer.
 #
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
@@ -39,7 +38,8 @@ dzn=$BERINGIA_WORK/gpu/dzn
 rc=$BERINGIA_WORK/gpu/dzn/remote-client
 # Instrumented variant: XCM PERF is compiled in (BERINGIA_XCM_PERF_DEFAULT=1). The WindowServer job's
 # EnvironmentVariables did not reach the process (2026-12-06: the run disk's plist carries the key, the
-# decoded unified log has zero XCM PERF lines), so the runtime opt-in is not usable for this job.
+# decoded unified log has zero XCM PERF lines; the 15 P1 runs that set it, 2026-12-06 to 12-07, logged "not in
+# WindowServer env" over ssh), so the runtime opt-in is not usable for this job and the image patch does not set it.
 perf_rc=$BERINGIA_WORK/gpu/dzn/remote-client-perf
 # Run-level switches (docs/superpowers/plans/2026-12-06-readback-cost-runs.md):
 #   P1_READ_WHOLE=0|1   put /var/tmp/xm2v-read-whole in the run image (whole-surface readback vs changed pages)
@@ -98,15 +98,15 @@ say "gpud waiter pid=$gpud_waiter"
 mac=$BERINGIA_BUILD/tools/macos
 # One && chain, the short boot's window list and the last step grouped into it: experiment.sh stops the run when the
 # command fails, so no step may sit behind an || or before a command whose success would stand for it
-# (tests/tools/test_p1_image_patch.py).
+# (tests/tools/test_p1_image_patch.py). The mount is the golden container's Data volume alone (experiment.sh,
+# tools/disk/container-mount.sh), so every step writes the Data volume: test instrumentation, preferences, TCC, the
+# account; nothing here changes the operating system on the System volume (tests/tools/test_image_patch_data_only.py).
 patch="patch() { m=\$1; \
 python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
 python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
 { [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
 python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0) && \
 python3 -I tools/disk/display-stable.py \"\$m\" $display && \
-python3 -I tools/disk/sandbox-allow-jit.py com.apple.WindowServer \"\$m\" && \
-python3 -I tools/disk/windowserver-env.py XNU_CPU_METAL_PERF=1 \"\$m\" && \
 python3 -I tools/disk/hosted-settings.py \"\$m\" && \
 python3 -I tools/disk/gui-user.py \"\$m\" && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
@@ -237,7 +237,6 @@ for _ in $(seq 60); do
 done
 ssh_run "tail -c +$((off + 1)) $plog 2>/dev/null" >"$ev/probe2.log" 2>&1
 ssh_run 'cat /var/tmp/org.beringia.redwindow2.log 2>/dev/null; echo ---; tail -n 10 /var/tmp/org.beringia.redwindow.log 2>/dev/null' >"$ev/redwindow.log" 2>&1
-ssh_run 'ps eww -p "$(pgrep -x WindowServer)" 2>/dev/null | grep -o "XNU_CPU_METAL_PERF=[^ ]*" || echo "XNU_CPU_METAL_PERF not in WindowServer env"' >"$ev/windowserver-env.log" 2>&1
 ssh_run 'echo beringia | sudo -S log show --last 20m --info --debug --predicate "eventMessage CONTAINS \"XCM PERF\"" 2>/dev/null | tail -n 300' >"$ev/xcm-perf.log" 2>&1
 if [ "${P1_FLUSH_TRACE:-0}" = 1 ]; then
   ssh_run 'echo beringia | sudo -S log show --last 30m --predicate "eventMessage CONTAINS \"XCM FLUSH\"" 2>/dev/null | tail -n 5000' >"$ev/xcm-flush.log" 2>&1
