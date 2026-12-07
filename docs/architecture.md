@@ -77,7 +77,9 @@ native trap and syscall code unchanged, and it is a few microseconds.
    not return; the thread *is* that XNU CPU from then on.
 2. **Host call** — XNU calls `beringia_hook(call, arg)`. The trampoline saves XNU's state, loads Linux's, switches to
    the CPU thread's own Linux stack, runs the call with interrupts and preemption off (a service that waits, such as
-   the idle wait, turns them on while it sleeps), and switches back.
+   the idle wait, turns them on while it sleeps), and switches back. The switch runs on the host's own transition GDT
+   and IDTs, where an NMI at any instruction is held and handed to Linux afterwards ([debugging.md](debugging.md),
+   "NMIs in a host call").
 3. **Forwarded interrupt** — a hardware interrupt that arrives in the XNU world enters XNU's IDT;
    XNU's (patched) `interrupt()` immediately makes a host call that switches to the Linux world and re-delivers the
    vector there with `int $vector`, so Linux's own handler runs and sends the EOI. Back in the XNU world, XNU delivers
@@ -151,9 +153,9 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
   the console channel. The loader attaches the word and the pending bit to the host's `bh_device_event`
   (`host/event.c`) at XNU's first host call, when `kernel_abi` is at least 5. BeringiaInput and BeringiaNet still poll.
 - **NMI / #MC** are meant to be forwarded to Linux (XNU's own NMI-based facilities, panic NMIs, are then
-  unavailable). An NMI in the foreign world enters XNU's NMI handler, whose hosted `interrupt()` path forwards it as
-  vector 2 like any other vector; the host uses that to recall a CPU that does not stop (section 6). A #MC still
-  enters XNU's own handler.
+  unavailable). An NMI in the foreign world enters XNU's NMI handler, whose hosted path (hosted 0068) forwards it as
+  vector 2 like any other vector; the host uses that to recall a CPU that does not stop (section 6). One that lands in
+  a host call's switch is held there and handed to Linux. A #MC still enters XNU's own handler.
 - **Every forwarded vector reaches Linux**, also when the host call then ends the run: until Linux's handler sends
   the EOI, the vector stays in service and that Linux CPU takes no interrupt of its priority class or below, and
   what the handler would have done is not done (the timer's handler programs the next timer interrupt). When a CPU
@@ -199,8 +201,8 @@ records the CPU counts registration built up (libmalloc sizes its per-CPU magazi
   after that ends the CPU's run. One that stays in the foreign world without a host call for `recall_secs` (default
   5 s; its host-call count is taken in the foreign world before any switch) is sent an NMI, up to three. XNU
   forwards it (above), and the loader, claiming the host's NMI (`bh_cpu_claim_recall_nmi`), ends the run on that CPU.
-  No NMI goes to a CPU that still makes host calls or is in Linux: one that lands in a world switch can kill the CPU
-  or reset the VM. If that fails too, the stop waits as before.
+  No NMI goes to a CPU that still makes host calls or is in Linux: it leaves at its next host call anyway. If that
+  fails too, the stop waits as before.
 - **Not done.** A CPU stuck with interrupts off while the run goes on cannot be sampled (the NMI is only sent at the
   stop); the thread dump refuses to run with more than one CPU (see [current-issues.md](current-issues.md)).
 
