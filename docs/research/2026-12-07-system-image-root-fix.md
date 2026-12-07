@@ -1602,3 +1602,54 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
   - 21:17–21:18：托管 CPU 卡死计划的作业 `wedge-t4-p1-1-174050`、`-p1-2-174072` 停在 `build failed (rc 2): stopping (no P1_GATE= bypass)`，与本任务的重建有没有关系未核实；
   - 21:19：这些产物被从 main `de25d97` 重建（共享目录里 gpud 的 `manifest.json`：`$BERINGIA_WORK/gpu/remote/manifest.json`），本任务的 gpud 修复因此不在共享 gpud 里，8.7 的 kmod 测试改用本树构建根里自己编译的 gpud。
   - 控制者 21:4x 的排序裁定（先等启动黑屏计划 Task 3 的 P1 跑完，再重建共享产物、跑 P1）到达时，本任务的重建和 P1 已经做完了。
+
+### 8.11 修复第 1 轮（控制者裁定之后）
+
+**提交与 rebase。** 分支 rebase 到 main `61e8828`，`experiment.sh`、`stop.sh`、`tests/README.md` 都自动合并，没有冲突。rebase 时顺带改写了 `c5239f3` 的提交说明：原来写 “every P1 and T12 trial run”，现在写“读了十个转储里的四个”。本节以前引用的 sha 都是 rebase 之前的，对应关系：
+
+| 之前 | 之后 |
+|---|---|
+| `f58bcd9` | `c38beee` |
+| `10cfab2` | `062c2fd` |
+| `c5239f3`（各入口 run 的 `beringia_rev`） | `1e78f91` |
+| `8cc2ccf` | `5b150a9` |
+| `90c1607` | `1c88778` |
+| `3eca73d` | `8d591b4` |
+| `7aa6f7b` | `f3a4de9` |
+
+**`cpus-N` 的匹配**（`f3a4de9`）：
+- 改成只匹配稳定的部分 `cpu K: thread on Linux CPU L`，后面跟什么都行。
+- 用 run `20261207-210240` 和 `-i1` 的 trace.txt 复核：旧写法各找到 0/4，新写法各找到 4/4（`0 1;1 2;2 3;3 4`、`0 5;1 6;2 7;3 8`）。两位数的 CPU 号和 CR 行尾也都认。
+
+**两实例重跑两次**（作业 `rootfix-t7f1-two1-470109`、`rootfix-t7f1-two2-470131`，树 `7aa6f7b`）。表中 load average 和空闲内存取自 `two/result.txt` 里 ssh 检查时的 `top`：
+
+| run | file-menu | share-submenu | scrolls | safari | load avg（1/5/15 min） | 空闲内存，compressor | 该实例 e2e |
+|---|---|---|---|---|---|---|---|
+| `20261207-210240` | FAIL 0.036 | FAIL 0.085 | FAIL 0.109 | FAIL 0.062，无报告 | 16.6 / 45.1 / 39.5 | 52 MB，1641 MB | 18/4 |
+| `20261207-210240-i1` | FAIL 0.003 | FAIL 0.000 | PASS | FAIL 0.999，无报告 | 48.5 / 47.4 / 37.7 | 22 MB，1658 MB | 19/3 |
+| `20261207-215908` | PASS 1.000 | PASS | PASS | FAIL 0.999，无报告 | 39.4 / 70.8 / 57.5 | 92 MB，1322 MB | 21/1 |
+| `20261207-215908-i1` | PASS 1.000 | FAIL | FAIL | FAIL 0.000，无报告 | 12.6 / 37.3 / 31.4 | 54 MB，1465 MB | 19/3 |
+| `20261207-221459` | PASS 0.229 | FAIL | FAIL | FAIL 0.000，无报告 | 13.6 / 47.3 / 42.3 | 37 MB，1605 MB | 19/3 |
+| `20261207-221459-i1` | PASS 1.000 | FAIL | FAIL | FAIL 0.501，无报告 | 11.7 / 34.0 / 28.3 | 51 MB，1493 MB | 19/3 |
+
+- `two/result.txt` 的结果：两次重跑分别是 passed 20, failed 3 和 passed 21, failed 2。`cpus-0`、`cpus-1` 两次都 PASS；第一次的 `nothing-left` 报 `ip_forward`，旧 golden 的 run `20261203-123215` 也出现过。六个 run 都没有 panic，`MDSDiskStorePolicy.m:608` 都是 0，都没有 `.ips`。
+- **阻塞：Safari 在每次两实例 run 里都失败**（6 个实例次，6 次失败）。
+  - Safari 的三个进程每次都在（`safari.txt`）；
+  - 页面被请求了 3 次（`safari-http.log` 里有 `GET /e2e.html`），这 3 次也都画出来了（中间区域变化 0.999、0.999、0.501）；
+  - 页面脚本的报告一次都没有在检查的 40 s 之内到达。
+  - 同一镜像上的单实例 e2e（run `20261207-203058`）这一项是 PASS。旧 golden 上没有带 key 的两实例记录，这一项没有可比的。
+  - 原因未核实。看到的现象是重负载下慢（同一时刻 load average 12–70，空闲内存 22–92 MB），但没有证据证明就是慢。没有改检查。
+- file-menu：只在 `20261207-210240` 失败（两个实例都失败），重跑的 4 个实例次都通过，不算每次都失败。
+- share-submenu 和 scrolls：4 个实例次里 3 次失败。旧 golden 上没带 key 的两实例 run，4 次里有 3 次在某个实例上失败（`20261202-024130`、`20261203-123215`、`20261203-131923`；`20261203-130745` 全部通过），和这次相当。
+
+**控制者裁定 RF-7-1**：
+- remote-run 的远程设备失败和 kmod 第 2b 段，已记入 `docs/current-issues.md`（`0b752b6`），不算 Task 7 的阻塞。
+- ring-run 单独跑、没有 gpud 时返回 `0xe00002d9`，是预期的。
+
+**控制者裁定 RF-7-2**：共享 GPU 产物与门控的耦合，留给 Task 8。
+
+**rebase 之后重跑单元测试**（树 `0b752b6`）：
+- `tests/tools` 29 个文件全部通过，其中 `test_halt_report.py` 10 个用例 OK；
+- `bash tests/run/console-check.sh` 10 项检查 0 失败；
+- 改过的 shell 脚本 `bash -n` 全部通过；
+- kmod 套件（作业 `rootfix-t7f1-gputest-544136`）：修复后的 gpud 在第 3b 段 PASS（`display ring revoked before its close was read`，`ring 0 closed`）；修复前的 gpud 在第 3b 段 FAIL，exit 135；第 2b 段两个 gpud 都 FAIL，即 `docs/current-issues.md` 里记的那一项；其余各段都 PASS。修复前那一遍留下的转储已删除。
