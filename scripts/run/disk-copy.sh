@@ -7,6 +7,10 @@
 #                                              (a snapshot is gone after a restart of the WSL VM; its files are not)
 #
 # BERINGIA_GOLDEN (scripts/lib/env.sh) is the golden image; keep it immutable (sudo chattr +i) so nothing can write it.
+# It must be the APFS container tools/disk/build-container.sh builds: an image without a Preboot volume (the old
+# single-volume one) is refused before any disk is made. XNU no longer hides a plain Preboot directory (the hosted
+# patches 0039/0049 are gone), and by 0049's header such a boot panics in init_featureflags (unverified: the run it
+# cites is gone).
 # The disk is one of (BERINGIA_DISK_MODE):
 #
 #   snapshot  (the default, as root) a device-mapper snapshot of the golden image, made in under a second
@@ -39,6 +43,11 @@ run_id=${1:?usage: disk-copy.sh [--attach] RUN_ID}
 : "${BERINGIA_GOLDEN:?BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)}"
 [ "$attach" = 1 ] || [ -f "$BERINGIA_GOLDEN" ] || die "no golden image at $BERINGIA_GOLDEN"
 golden=$(realpath -m "$BERINGIA_GOLDEN")
+if [ "$attach" = 0 ]; then
+	python3 -I "$BERINGIA_ROOT/tools/disk/apfs-volumes.py" --require preboot "$golden" ||
+		die "$BERINGIA_GOLDEN is no golden image: it has no Preboot volume" \
+			"(build the container with tools/disk/build-container.sh)"
+fi
 runs=$BERINGIA_WORK/runs
 dir=$runs/$run_id
 chunk=32	# sectors of 512 bytes: 16 KiB copied from the image the first time a run writes into it
