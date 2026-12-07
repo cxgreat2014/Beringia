@@ -719,6 +719,17 @@ part (see [The watchdog](#the-watchdog)), and `scripts/run/console-check.sh`, ru
 run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a watchdog copy over its 64 MB cap, or
 another run's begin marker of the same instance before the run's own in `console.log`).
 
+Runs from before `b13d9a9` held whole copies of the log, 2-3 GB each. On 2026-12-07 the 11 such copies in C:'s runs
+directory were cut down (30,036,819,286 bytes freed). A copy is cut only if it is byte for byte a prefix of the log
+(the SHA-256 of the whole file against that of the log's prefix of the same length); it then keeps only the bytes that
+no smaller copy has, so that each byte is kept once, in the copy of the first run that had it. Its first line,
+`beringia-dedupe: ...`, says which bytes of the log the file holds (with their SHA-256 and the whole copy's), in which
+run's copy the bytes before them are, and where the log went; a copy of the same size as an earlier one keeps only that
+line. A line number in such a file is the old one less the lines before its first byte, plus one. Every cut copy is in
+`E:\beringia-archive\console-logs\run-console-dedupe-20261207.tsv`. The copies in `E:\beringia-archive\runs` are
+still whole; they and the log itself (rotated by `wsl-restart.ps1` at 17:52 that day; `wsl-restart.log` names the file)
+hold the bytes before the first cut copy.
+
 ## The watchdog
 
 `scripts/run/wsl-watchdog.ps1` (Windows PowerShell, a scheduled task) protects **armed runs** only:
