@@ -621,10 +621,14 @@ int bh_cpu_claim_recall_nmi(int cpu)
 }
 EXPORT_SYMBOL(bh_cpu_claim_recall_nmi);
 
-/* From the CPU's own host-call handler: the host call that brought the NMI is the NMI's, which the watch discounts. */
+/*
+ * From the CPU's own host-call handler: the host call that brought the NMI is the NMI's, which the watch discounts. A
+ * software NMI that debug_hc_nmi (world.c) injected into a host call is claimed here too.
+ */
 int bh_cpu_claim_diag_nmi(int cpu)
 {
-	if (cpu < 0 || cpu >= BH_MAX_CPUS || atomic_dec_if_positive(&cpus[cpu].diag_pending) < 0)
+	if (cpu < 0 || cpu >= BH_MAX_CPUS ||
+	    (atomic_dec_if_positive(&cpus[cpu].diag_pending) < 0 && !bh_world_claim_dbg_nmi(cpu)))
 		return 0;
 	atomic_inc(&cpus[cpu].diag_forwarded);
 	return 1;
@@ -646,7 +650,8 @@ static int bh_cpu_nmi(unsigned int type, struct pt_regs *regs)
 
 		if (READ_ONCE(c->linux_cpu) != me)
 			continue;
-		if (atomic_dec_if_positive(&c->nmi_pending) < 0 && atomic_dec_if_positive(&c->diag_pending) < 0)
+		if (atomic_dec_if_positive(&c->nmi_pending) < 0 && atomic_dec_if_positive(&c->diag_pending) < 0 &&
+		    !bh_world_claim_dbg_nmi(i))
 			continue;
 		c->nmi_ip = regs->ip;
 		c->nmi_flags = regs->flags;
