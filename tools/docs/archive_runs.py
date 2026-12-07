@@ -30,6 +30,11 @@ second step).
 With run ids as arguments only those are moved, and only if the rule would move them: an id the rule keeps
 is refused (exit 1) and nothing is changed.
 
+--dest is made if it is missing, but never its parent, the archive root: a missing root is a drive not plugged in
+or a typo, and nothing is planned or changed (exit 2). A --dest under /mnt/<x>/ must also be on that drive:
+/mnt/<x> must be a mount point. Without its drive /mnt/e is a plain, empty directory of WSL's own disk, and runs
+"archived" there would stay in the distribution's virtual disk on C:.
+
 Exit status: 0 done (or the plan printed), 1 refused, 2 usage or I/O error before any change, 3 a failure once
 moving has begun: a move failed, the next run did not fit in --dest, the runq queue could not be read, or the
 archive list could not be written (each run moved before it is recorded, or else named on stderr with its line).
@@ -51,6 +56,7 @@ BASELINE_DOC = "docs/baseline.md"
 BASELINE_RE = re.compile(r"\*\*Run `(20\d{6}-\d{6})` is the current milestone\.\*\*", re.ASCII)
 DEFAULT_RUNQ = os.environ.get("RUNQ_DIR", "/home/solar/beringia-work/runq")  # as r0/runq.sh
 RESERVE = 1 << 30  # bytes left free in --dest after each copy
+MOUNT_ROOT = "/mnt"  # WSL mounts Windows drive X: at /mnt/x
 CHUNK = 8 << 20
 
 
@@ -267,6 +273,21 @@ def _copy_tree(src, dst):
     return digests
 
 
+def check_dest(dest):
+    """Raises UsageError unless the archive root (--dest's parent) exists and, for a --dest under MOUNT_ROOT/<x>/,
+    MOUNT_ROOT/<x> is a mount point (its drive is there)."""
+    root = os.path.dirname(dest)
+    if not os.path.isdir(root):
+        raise UsageError(f"the archive root {root} does not exist (is its drive plugged in?); nothing is made there: "
+                         f"make it by hand if it is meant to be new")
+    rel = os.path.relpath(os.path.realpath(dest), os.path.realpath(MOUNT_ROOT))
+    if rel != "." and not rel.startswith(".." + os.sep) and rel != "..":
+        drive = os.path.join(MOUNT_ROOT, rel.split(os.sep)[0])
+        if not os.path.ismount(drive):
+            raise UsageError(f"{drive} is not a mount point: its drive is not there, and {dest} would be a directory "
+                             f"of WSL's own disk; plug the drive in (wsl: sudo mount -t drvfs X: {drive})")
+
+
 def _free_bytes(path):
     while not os.path.exists(path):
         path = os.path.dirname(path)
@@ -357,6 +378,7 @@ def run(args):
     real_runs, real_dest = os.path.realpath(runs_dir), os.path.realpath(dest)
     if os.path.commonpath([real_runs, real_dest]) in (real_runs, real_dest):
         raise UsageError("--dest and --runs must not hold each other")
+    check_dest(dest)
     repo = check_evidence.repo_root(args.repo or os.getcwd())
     list_path = os.path.join(repo, check_evidence.ARCHIVED_LIST)
     baseline = baseline_run(repo)
@@ -405,7 +427,8 @@ def run(args):
     if not args.apply:
         return 0
 
-    os.makedirs(dest, exist_ok=True)
+    if not os.path.isdir(dest):
+        os.mkdir(dest)  # only --dest: its parent, the archive root, exists (check_dest)
     note = f"，{args.note}" if args.note else ""
     moved, moved_bytes = 0, 0
 
