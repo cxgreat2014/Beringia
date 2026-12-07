@@ -7,8 +7,8 @@
 **Goal:** 把 T22 的 4 卷 APFS 容器镜像工作从 `rescue/image-20261206/wip` 移植到 work-144hz，用修正版 mkapfs 补丁在当前栈上重新构建，并用 e2e 重新验证。T22 曾经做到的是：一个容器、一个卷组（System 加 Data）、Preboot 和 VM，Safari 直接建在镜像里，挂载卷时 mds 不再崩溃。
 
 **Architecture:**
-- **只移 T22 本身。** rescue 的 wip 提交（`e099dba`）是 `/home/solar/wt/image` 在 `4f3417f` 上的全部未提交改动。其中 T22 的部分（容器构建、挂载、检查，以及消费容器的脚本）逐块移植；同一个提交里混着的非 T22 改动不移，例如 viewer 的 FPS 显示、Chrome omnibox 设置、图标缓存开关。
-- **基底与冲突面。** `4f3417f` 和 work-144hz 在 patch-id 上等价（`git cherry work-144hz 4f3417f`：0 个 `+`、100 个 `-`），所以不缺前置提交。冲突只出在 10 个已在 work-144hz 上改过的文件。
+- **只移 T22 本身。** rescue 的 wip 提交（`2b2a81d`）是 `/home/solar/wt/image` 在 `69ded26` 上的全部未提交改动。其中 T22 的部分（容器构建、挂载、检查，以及消费容器的脚本）逐块移植；同一个提交里混着的非 T22 改动不移，例如 viewer 的 FPS 显示、Chrome omnibox 设置、图标缓存开关。
+- **基底与冲突面。** `69ded26` 和 work-144hz 在 patch-id 上等价（`git cherry work-144hz 69ded26`：0 个 `+`、100 个 `-`），所以不缺前置提交。冲突只出在 10 个已在 work-144hz 上改过的文件。
 - **镜像是构建产物，不进 git。** 新镜像建成 `assets/25A353/system.container-20261207.img`，不覆盖 12-03 那份带 immutable 标志的镜像。是否把它设为默认 golden，由用户决定，不在本计划范围内。
 
 **Tech Stack:** bash、Python 3 标准库、apfsprogs v0.2.1（`3721463`）加 `tools/disk/apfsprogs/*.patch`、linux-apfs-rw、runq（`r0/runq.sh`）、`tests/disk/container.sh`、`tests/e2e/chrome-desktop.sh`。
@@ -18,18 +18,18 @@
 ## 依据（2026-12-07 已核实）
 
 1. **来源。**
-   - `rescue/image-20261206/wip` = `e099dba`，父提交是 `4f3417f`，改了 26 个文件。
-   - `git cherry work-144hz 4f3417f`：0 个独有提交，100 个等价提交。
+   - `rescue/image-20261206/wip` = `2b2a81d`，父提交是 `69ded26`，改了 26 个文件。
+   - `git cherry work-144hz 69ded26`：0 个独有提交，100 个等价提交。
 2. **12-03 的验证结果**，来自原始作业日志 `/home/solar/beringia-work/runq/logs/20261203-174937-image-t22-validate7c-290105.log`；run 目录 `20261203-180149` 已经不存在：
    - `tests/disk/container.sh`：17 项 PASS，`failed 0`。其中 layout 一项写着 “system inodes from 0x0FFFFFFF00000010”。
    - 构建出的容器有 4 个卷：System 和 Data 在同一卷组，另有 Preboot 和 VM。
-   - e2e（run `20261203-180149`，树 `4f3417f`）：`passed 21, failed 0, known 0`。包括 desktop-drawn、chrome-*、`safari-loads-page`（`Safari/605.1.15`）、`apps-open`、`windows-share` 和 clean-halt。
+   - e2e（run `20261203-180149`，树 `69ded26`）：`passed 21, failed 0, known 0`。包括 desktop-drawn、chrome-*、`safari-loads-page`（`Safari/605.1.15`）、`apps-open`、`windows-share` 和 clean-halt。
    - 挂着 Windows 共享时：`mds crash reports: 0`，`MDSDiskStorePolicy.m:608 assertions: 0`。
 3. **补丁有两个版本。**
    - wip 树里的 `tools/disk/apfsprogs/0001-mkapfs-several-volumes-with-roles-and-a-volume-group.patch` 让卷组 System 卷的 inode 从 `0x0FFFFFFF00000010` 起步。
    - `D:\beringia-backup-20261206\wt-leftovers\` 里的旧克隆提交 `58fdf52` 用的是 `APFS_UNIFIED_ID_SPACE_MARK`，会让 Finder 的 firmlink 解析失败。
    - 只用 wip 树里的那一版。
-4. **冲突面**：把 work-144hz 和 `4f3417f` 对比：
+4. **冲突面**：把 work-144hz 和 `69ded26` 对比：
    - **wip 新增、work-144hz 上没有的**：
      - `tools/disk/apfsprogs/0001-*.patch`
      - `tools/disk/build-apfsprogs.sh`、`build-container.sh`、`container-mount.sh`
@@ -95,7 +95,7 @@
   - `tests/disk/container.sh`（需 root，PASS 或 FAIL 逐行输出，末行 `failed N`）。
 
 - [ ] **Step 1：块分类。**
-  - 对 wip 的 26 个文件，逐个看 `git diff 4f3417f rescue/image-20261206/wip -- <file>` 的每个改动块，判定是不是 T22。
+  - 对 wip 的 26 个文件，逐个看 `git diff 69ded26 rescue/image-20261206/wip -- <file>` 的每个改动块，判定是不是 T22。
   - T22 的判据：块里涉及 container、`container-mount.sh`、`BERINGIA_SYSTEM_ROOT`、APFSPROGS、卷组或 Data 卷、firmlink、`system.container.img`，或者 mds 那一行。
   - 结果写进 `docs/research/2026-12-07-t22-port.md` 的表格，列为：文件 · 块（hunk 头）· T22 是/否 · 去向（本计划哪个 Task / 留在 rescue）。
   - `tests/e2e/developer-tools.sh` 也要判定：读它的文件头，看它是否依赖容器。
