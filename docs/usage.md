@@ -290,7 +290,7 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   (BeringiaFramebuffer; by default only with the display pipe: `beringia_pci=1` and `beringia_accel` not 0), `0` none, `2` its handlers called
   on every tick; `beringia_vblgrid=0` its grid from the first VBL armed (the first version) instead of from absolute
   time 0, and `beringia_vblphase=US` the grid moved by US microseconds; `beringia_fbcache=1` tells CoreDisplay the
-  VRAM may be cached, so it maps it copy-back; `beringia_fbwb=0` (XNU, hosted patch 0063) keeps stock XNU's uncached
+  VRAM may be cached, so it maps it copy-back; `beringia_fbwb=0` (XNU, hosted patch 0061) keeps stock XNU's uncached
   mappings of the framebuffer (by default a copy-back mapping of it is write-back); `beringia_fbbench=1` the VRAM's
   bandwidth through each mapping type, and XNU's own RAM's, once, in the run's `trace.txt`
   (`BeringiaFramebuffer: bench: ...`; XNU logs `BERINGIA: boot framebuffer pages ... mapped write-back`).
@@ -305,11 +305,11 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   copy (1.9 GB in about 10 s); `BERINGIA_ICON_CACHES=1` makes `chrome-demo.sh` do that. It does not help yet:
   iconservicesagent throws the installed store away and builds its own, and the tool's first version broke a run's
   login ([current-issues.md](current-issues.md#performance)).
-- What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0065) makes XNU time every host call's round
+- What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0063) makes XNU time every host call's round
   trip and print a line per kind every 30 s; `beringia_xnu.ko stats_timing=1` (writable: `echo 1 >
   /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py
   RUN_DIR [FIRST [LAST]]` puts the two side by side, and the difference is the world switch. Both off by default.
-  The lazy timer (hosted patch 0066, on by default; `beringia_lazytimer=0` turns it off) leaves out the timer
+  The lazy timer (hosted patch 0064, on by default; `beringia_lazytimer=0` turns it off) leaves out the timer
   programming that the host's armed timer already covers. `beringia_host.ko statecheck_every=N` (writable) runs the
   state safety net on every Nth host call only.
 - Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
@@ -388,13 +388,15 @@ sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS'
   as Finder would, retrying every 5 s until the server answers, and unmounts at the shutdown. Its log is
   `/var/tmp/org.beringia.windows-share.log`. It mounts with `-o soft` (`BERINGIA_SHARE_MOUNT`): calls fail rather than
   hang if the Linux side goes away first. The account's Finder is set to show connected servers on the desktop.
-- Spotlight does not cope with them yet: in Beringia's single-volume image mds cannot make its record of the boot data
-  disk when another volume appears ("Couldn't create MDSDisk for boot data disk"), fails an assertion
-  (`MDSDiskStorePolicy.m:608`), and does so again each time launchd restarts it, with longer pauses each time: 10 times
-  in 11 minutes in run `20261202-022914`, so Spotlight is down while a share is mounted. Neither Spotlight's
-  `ExternalVolumesIgnore` (run `20261202-001845`, which mds logged it had read) nor a `nobrowse` mount
-  (`BERINGIA_SHARE_MOUNT=soft,nobrowse`, run `20261202-022914`) keeps mds away from it. The fix is a real Data volume
-  (P3 in [plan.md](plan.md)); until then `BERINGIA_SHARES=none` keeps Spotlight up.
+- Spotlight and the single-volume image: there mds could not make its record of the boot data disk when another volume
+  appeared ("Couldn't create MDSDisk for boot data disk"), failed an assertion (`MDSDiskStorePolicy.m:608`), and did
+  so again each time launchd restarted it, with longer pauses each time: 10 times in 11 minutes in run
+  `20261202-022914`. Neither Spotlight's `ExternalVolumesIgnore` (run `20261202-001845`, which mds logged it had read)
+  nor a `nobrowse` mount (`BERINGIA_SHARE_MOUNT=soft,nobrowse`, run `20261202-022914`) kept mds away from it. The
+  golden image is now the APFS container, whose boot volume group has its Data volume: on the 2026-12-03 container mds
+  stayed up with a share mounted (run `20261203-180149`, job image-t22-validate7c-290105 in the run queue's logs:
+  `mds crash reports: 0`, `MDSDiskStorePolicy.m:608 assertions: 0`). On the current golden, with a share mounted,
+  that is unverified until the root-fix plan's Task 7.
 - macOS needs the SMB client kext: `smbfs.kext` (with `triggers.kext` and `Compression.kext`) is in the prelinked
   kernel (`scripts/kc/full-system.kexts`), and `kexts/BeringiaSMB`, a codeless kext, starts it at boot through an IOKit
   personality. `mount_smbfs` would load it through kernelmanagerd, which cannot load anything from Beringia's prelinked

@@ -398,12 +398,12 @@ red 两例漏掉的 loop 设备由测试脚本自行分离。作业前后 `loset
 
 `git grep -n -E 'mount -t apfs|,loop'` 的结果，本任务都没有改动：
 
-- **`95fa865:tools/disk/overrides.sh:39`**（Task 5 删除了这个文件）：以 `readwrite,loop` 不带 `vol=` 挂载 IMAGE（默认 `$BERINGIA_DISK`，再默认 `$BERINGIA_GOLDEN`）。
+- **`6d2c38b:tools/disk/overrides.sh:39`**（Task 5 删除了这个文件）：以 `readwrite,loop` 不带 `vol=` 挂载 IMAGE（默认 `$BERINGIA_DISK`，再默认 `$BERINGIA_GOLDEN`）。
   - 对容器，这会以读写方式挂上 System 卷：`disabled.plist` 会写到 System 卷上被 firmlink 遮住的 `/private` 目录里，HAL 插件也是在 System 卷上移动。
   - container-mount 的读写模式只挂 Data 卷，没法代替它。
   - 按 3.4，容器已经从源镜像继承了这两项 override。
   - 交给控制者裁定：让它拒绝容器（指向 build-container.sh），或者改由构建负责。
-- **`95fa865:tools/disk/app-cryptex.sh:27`**：挂的是 App cryptex 镜像，不是系统镜像。Task 5 删除。
+- **`6d2c38b:tools/disk/app-cryptex.sh:27`**：挂的是 App cryptex 镜像，不是系统镜像。Task 5 删除。
 - **`tools/disk/build-container.sh`、`tests/disk/container.sh`**：构建和测试容器本身，按卷单独挂载是有意的。
 
 ### 3.7 dmesg
@@ -557,7 +557,7 @@ container: xid 301, block size 4096, 4 volume(s)
 - 用户模板在 System 卷上，有 42 项；System 卷的 `usr/share/firmlinks` 有 18 条。
 - `/Users` 下只有 `.localized` 和 `Shared`。
 
-**RF7：`95fa865:tools/disk/overrides.sh`（Task 5 删除）的两项 bring-up 改动都在新镜像里。**
+**RF7：`6d2c38b:tools/disk/overrides.sh`（Task 5 删除）的两项 bring-up 改动都在新镜像里。**
 
 | 项 | 有没有 | 证据（作业 `rootfix-t3-inspect-669613`） |
 |---|---|---|
@@ -673,7 +673,7 @@ usage.md 的镜像一节、ADR 0011、`docs/baseline.md` 仍写着 `system.crypt
   |---|---|---|
   | `tools/disk/build-container.sh:7` | 用法说明，`system.cryptex.img` 是构建输入（SOURCE） | 不动 |
   | `tools/disk/framework-links.py:9` | 描述源镜像的文档串 | Task 5 改写文件头 |
-  | `95fa865:tools/disk/overrides.sh:28` | 回退到 `$BERINGIA_GOLDEN`，只读取 | Task 5 退役它（RF8） |
+  | `6d2c38b:tools/disk/overrides.sh:28` | 回退到 `$BERINGIA_GOLDEN`，只读取 | Task 5 退役它（RF8） |
 
 **RED**：在 `de7d8d9` 上只加测试文件，`python3 tests/tools/test_one_golden.py -v`：
 
@@ -694,8 +694,9 @@ Ran 3 tests ... FAILED (failures=2)
 
 **rebase 之后**：分支 rebase 到 work-144hz 的 `3443838`，重跑同两条命令：`Ran 3 tests … OK`，全套 `Ran 132 tests … OK`。全套多出的 14 个测试来自基底上的新提交，本任务没有改动它们。
 
-- 这两次重跑是在 `03f42ef` 上做的（两个输出文件的首行都写着 `tree 03f42ef`）。之后提交又 amend 了一次，成为 `44c37a0`。amend 只改了本文（+5/−1），代码和测试与 `03f42ef` 相同，所以这份 GREEN 也适用于 `44c37a0`。
-- Task 5 把分支 rebase 到 work-144hz 的 `34b328c`，这个提交随之成为 `95fa865`。
+- 这两次重跑是在 03f42ef 上做的（两个输出文件的首行都写着 `tree 03f42ef`）。之后提交又 amend 了一次，成为 44c37a0。amend 只改了本文（+5/−1），代码和测试与 03f42ef 相同，所以这份 GREEN 也适用于 44c37a0。
+  - 这两个是历史改写（2026-12-07 去掉提交信息里的署名行）之前的 id。改写时它们已不在任何分支上，shamap 里没有，所以这里不加代码格式。
+- Task 5 把分支 rebase 到 work-144hz 的 `f2329da`（改写前是 34b328c），这个提交随之成为 ce69b9c（改写前是 95fa865）。Task 5 修复第 1 轮又 rebase 到 main（最后是 `2d9a546`），现为 `d578b8f`。
 
 **证据链接**：`tools/docs/check_evidence.py` 检查本文：DANGLING 0。`docs/usage.md`（11）和 `docs/debugging.md`（1）的 DANGLING 数与 `3443838` 上的相同，都不在本任务改的行里。
 
@@ -722,14 +723,27 @@ gpu-main 的 `local.env:20` 是 `: "${BERINGIA_GOLDEN:=/home/solar/beringia-work
 
 **范围**：计划 Task 5，加上台账里转给本任务的几项：RF8（bring-up overrides 改为构建步骤，`overrides.sh` 退役）、RF9、RF10（build-container.sh 的注释），整理计划 Task 9 审查转来的 P1 image patch 命令链，以及 Task 4 审查的文档和测试修正。
 
-**树**：与 Task 4 同一分支 `tmp/rootfix-t45`（RF11），worktree `/home/solar/wt/tmp-rootfix45`。先 rebase 到 work-144hz 的 `34b328c`，Task 4 的提交随之成为 `95fa865`。本任务的提交：
+**树**：与 Task 4 同一分支 `tmp/rootfix-t45`（RF11），worktree `/home/solar/wt/tmp-rootfix45`。
 
-| 提交 | 内容 |
-|---|---|
-| `9f710c7` | Task 4 审查的几项（6.7） |
-| `5ed439e` | P1 image patch 的命令链（6.5） |
-| `b252103` | bring-up overrides 成为构建步骤，`overrides.sh` 删除（6.4） |
-| `2f174e1` | 入口、删除的文件、XNU series、e2e（6.1–6.3），提交信息用 brief 给的那一句 |
+- 第一次 rebase 到 work-144hz 的 34b328c（改写后为 `f2329da`）。
+- 之后历史改写，去掉了提交信息里的署名行。树没有变，id 都变了。
+- 修复第 1 轮再 rebase 到 main，最后一次是 `2d9a546`（wedge 计划的 XNU 补丁合入之后）。
+
+本节一律写最后的 id。证据文件（`t5-*.txt`）的首行、作业日志和 run 的 `meta.txt` 里，记的是当时的 id，对照如下：
+
+| 提交（现在） | 改写前 | 内容 |
+|---|---|---|
+| `d578b8f` | 95fa865 | Task 4（第 5 节） |
+| `a6df39c` | 9f710c7 | Task 4 审查的几项（6.7） |
+| `fd251c7` | 5ed439e | P1 image patch 的命令链（6.5） |
+| `6c4cd68` | b252103 | bring-up overrides 成为构建步骤，`overrides.sh` 删除（6.4） |
+| `a0e6b6e` | 2f174e1 | 入口、删除的文件、XNU series、e2e（6.1–6.3），提交信息用 brief 给的那一句 |
+| `654be2f` | afa5558 | 本节的初版 |
+| `3abb021` | — | 修复第 1 轮：没有 Preboot 卷的盘被拒绝（6.10 第 1 项） |
+| `09b24e3` | — | 修复第 1 轮：两处守卫（6.10 第 4、5 项） |
+| `105d58e` | — | 修复第 1 轮：重新导出的 series（6.10 第 8 项） |
+
+`r0/scratchpad/sdd/2026-12-06-project-consolidation/shamap.txt` 给的是改写前到改写后的对应，那时还没有 rebase 到 main，例如 95fa865 → ce69b9c。rebase 到 main 又换了一次 id，树不变。
 
 **构建隔离**：worktree 有自己的 local.env（git 忽略，不入库），由 gpu-main 的 local.env 改出：
 
@@ -743,7 +757,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 
 ### 6.1 各入口：之前 → 之后
 
-“之前”的行号是 `95fa865` 上的（run-p1.sh 的 `:105` 是 `5ed439e` 上的），“之后”指 `2f174e1`。
+“之前”的行号是 `d578b8f` 上的（run-p1.sh 的 `:105` 是 `fd251c7` 上的），“之后”指 `a0e6b6e`。
 
 | 入口 | 之前 | 之后 |
 |---|---|---|
@@ -759,7 +773,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 
 ### 6.2 删掉和保留的文件
 
-- **删除** `tools/disk/` 下的 `safari-app.sh`、`app-cryptex.sh`（删前的内容见 `95fa865:tools/disk/safari-app.sh` 等）。删前确认过没有构建脚本调用它们：`git grep` 只在入口、e2e 注释、README 里出现。build-container.sh 自己挂 App cryptex，再 `cp -R` 到 Preboot 的 `Cryptexes/App`（`tools/disk/build-container.sh:220-221`）。
+- **删除** `tools/disk/` 下的 `safari-app.sh`、`app-cryptex.sh`（删前的内容见 main 上的 `6d2c38b:tools/disk/safari-app.sh` 等）。删前确认过没有构建脚本调用它们：`git grep` 只在入口、e2e 注释、README 里出现。build-container.sh 自己挂 App cryptex，再 `cp -R` 到 Preboot 的 `Cryptexes/App`（`tools/disk/build-container.sh:220-221`）。
 - **保留** `tools/disk/framework-links.py`，它是 build-container.sh 的构建步骤（`tools/disk/build-container.sh:178`）。文件头改为“构建时运行一次”，删掉了 “Meant for experiment.sh --image-patch”。
 - `tools/disk/README.md` 和 `tools/README.md` 里指向被删文件的条目已改：app-cryptex 一行删掉，framework-links 移到“构建时的改动”一节。其余文档里的旧说法留给 Task 8，见 6.9。
 
@@ -771,7 +785,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 - 测试文件自身被排除。正则原文里有 `beringia_hide_preboot`，不排除就会匹配到自己。
 - build-container.sh 在 `tools/` 下，不在范围内，它调用 framework-links.py 是合法的。
 
-**RED**（`9f710c7` 加上这个测试，`/home/solar/beringia-work/evidence/image-root-fix/t5-red.txt`）：`test_no_entry_repairs_the_os ... FAIL`，16 行：
+**RED**（`a6df39c` 加上这个测试，`/home/solar/beringia-work/evidence/image-root-fix/t5-red.txt`）：`test_no_entry_repairs_the_os ... FAIL`，16 行：
 
 ```
 gpu/dxg/scripts/remote-run.sh:64  ring-run.sh:38  ws-metal-trial.sh:60,74,81
@@ -807,7 +821,13 @@ tests/e2e/chrome-desktop.sh:255,256,383  tests/gpu/joint.sh:201
 
 RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no bringup_system or bringup_data”。GREEN（`t5-bringup-green.txt`）：4 个都 OK。
 
-**没有做的。** 没有用新脚本重建镜像：现在的 golden 已经带着这两项（4.4），重建要 7 分钟，还要先 `chattr -i` 再删掉现有的 golden，这不在本任务的授权范围内。从一个干净的源镜像构建、并在镜像里检查这两项，留给下一次构建镜像时做（Task 8 或之后），未核实。
+**没有做的。** 本任务没有用新脚本重建镜像，所以新的构建步骤在真实镜像上的效果，未核实。
+
+- 第一版在这里写的理由不对：要先 `chattr -i` 再删掉现有的 golden。实际上 build-container.sh 接受任何一个还不存在的 OUTPUT 路径（`tools/disk/build-container.sh:44-49` 只拒绝已存在的），完全可以构建到别的路径，不碰现有的 golden。
+- 没有做，只是因为本任务的验收不需要它：现在的 golden 已经从源镜像带着这两项（4.4）。代价是一次约 7 分钟的 `--slot whole` 构建，外加约 32 GiB 的空间。
+- **下一次构建镜像时必须核对两件事**：
+  - 构建日志里，System 一趟有 `HAL plug-ins disabled: BTAudioHALPlugin.driver` 这一行；
+  - Data 一趟 `bringup_data` 打印的 `disabled.plist: disabled [...]` 里有 `com.apple.bluetoothd`（Task 3 的源镜像上，这一行是 `['com.apple.bluetoothd', 'com.apple.cloudd', 'com.apple.mdmclient.daemon.runatboot']`），镜像里 Data 卷的 `private/var/db/com.apple.xpc.launchd/disabled.plist` 中 `com.apple.bluetoothd` 为 True。
 
 **RF9。** `tools/disk/build-container.sh:34-35` 原来说 “SOURCE_IMAGE … (it is chattr +i too)”，改为：只经只读 loop 设备、只读挂载读取，本脚本不改它的属性。`system.cryptex.img` 实际上没有 +i（4.4 的备注），由 Task 8 设置。
 
@@ -820,7 +840,7 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 - `a && b && [ … ] || c && d …` 按 `((a && b && [ … ]) || c) && d …` 结合。a 失败时，短启动才需要的 windowlist 探针 c 照样会跑，然后继续往下。
 - 函数的最后一条命令是 `; if [ read_whole ] … fi`，它的退出码就是函数的退出码。因此链上任何一步失败，函数都返回 0。
 
-改法（`5ed439e`，`scripts/run/p1/run-p1.sh:99-118`）：
+改法（`fd251c7`，`scripts/run/p1/run-p1.sh:99-118`）：
 
 - 整条用 `&&` 连起来；
 - windowlist 那一步放进 `{ [ N -le 0 ] || …; }`；
@@ -835,8 +855,12 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 
 ### 6.6 XNU：去掉 0039、0049
 
-- `xnu/series` 删掉这两行，两个补丁文件也删掉。剩下 69 个补丁，编号不连续，留着 0039、0049 两个空号。
+- `xnu/series` 删掉这两行，两个补丁文件也删掉，剩下 69 个补丁。当时编号不连续，0039、0049 两个号空着。修复第 1 轮按 RF12 从去掉这两个提交的 XNU 源码重新导出之后，编号连续了（见 6.10）。本节和前几节写的补丁号，都是重新导出之前的编号。
 - **构建**：作业 `rootfix-t5-xnu-kc2-381278`，`--slot whole`。作业本身以 root 运行，构建步骤经 `runuser -u solar` 执行；脚本是本 SDD 目录下的 `t5/build-job.sh`。
+- **构建用的树**：`d578b8f`（作业日志第一行记的是改写前的 95fa865）加上当时未提交的改动。
+  - 未提交的改动里，影响构建的只有 `xnu/`：series 删了两行，两个补丁文件删了。这与 `a0e6b6e` 的 `xnu/` 相同：`git diff d578b8f a0e6b6e -- xnu` 正好是这三处。
+  - 其余未提交的文件，是测试、本文和 `test_preflight.py`（作业日志里的 `git status`）。
+  - 构建读到的其他目录，`d578b8f` 到 `a0e6b6e` 之间都没有改动：`scripts/xnu`、`scripts/kc`、`kexts`、`host`、`loader`、`tools/macos`、`tools/beringia`（`git diff --stat d578b8f a0e6b6e -- <这些目录>` 为空）。
 - 作业的内容：`XNU_GIT=/home/solar/w/xnu-recover scripts/xnu/prepare.sh`（WSL 连不上 github，从本机的 XNU 树克隆）、`scripts/xnu/build.sh`、`scripts/kc/build-full.sh`、host 和 loader 模块、`tools/macos/build.sh`、`tools/beringia/build.sh`。
 - 第一次提交的作业 `rootfix-t5-xnu-kc-375675` 打补丁成功，但脚本把日志写进一个还不存在的目录，rc=1。
 - **结果**：rc=0，10:48:13 到 10:51:38。
@@ -853,14 +877,14 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 - **源码差异**：新源码与 xnu-recover 的提交 81eb555（series 最后一个补丁 0068 对应的提交；xnu-recover 的提交号不在本仓库里，所以不加代码格式）相比，只差 `bsd/vfs/vfs_syscalls.c` 的 45 行删除，正好是 0039 和 0049 的内容（在 xnu-src 里执行 `git diff --stat 81eb555 beringia`）。
 - xnu-recover 的 `beringia-hosted` 现在已到 37b0d51（wedge 计划，还没导出到 series），见 6.9。
 
-### 6.7 Task 4 审查的几项（`9f710c7`）
+### 6.7 Task 4 审查的几项（`a6df39c`）
 
 - `test_one_golden.py`：OWN_GOLDEN 加了赋值的写法：`export BERINGIA_GOLDEN=`、行首的 `BERINGIA_GOLDEN=`、`${BERINGIA_GOLDEN=`、`${BERINGIA_GOLDEN:=`。不管赋的是哪个镜像，都算入口自己选 golden。
   - 测试文件自身被排除。
   - 新加 `test_the_pattern_tells_a_choice_from_a_read`：用 6 行“在选”和 4 行“只读”的样例核对这个正则。
   - 加上之后，范围内命中 0 行。
 - `test_preflight.py`：p1-gpu 的 golden 名检查加了两个用例。名为 `system.container.img` 时 rc=0；名为 `other.img` 时 rc=2，报 `golden is other.img, expected system.container.img`，不建 run 目录。用例名没有写 `system.cryptex.img`，否则会被上面的 golden 守卫命中。
-- 本文 5.3、5.5：`system.golden.img` 不只 gpu-main 的 local.env 指向它；“13 行”改为 12；rebase 之后的 GREEN 是在 `03f42ef` 上跑的。
+- 本文 5.3、5.5：`system.golden.img` 不只 gpu-main 的 local.env 指向它；“13 行”改为 12；rebase 之后的 GREEN 是在 03f42ef 上跑的（见 5.4 末尾）。
 
 ### 6.8 冒烟启动
 
@@ -877,7 +901,7 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 | golden | `/home/solar/beringia-work/assets/25A353/system.container.img` |
 | 内核 | `kernel_sha256=9cc14e6f…`，即 6.6 里新建的 KC；`xnu_rev=xnu-12377.1.9-69-g8341e51` |
 | 启动参数 | 不含 `beringia_hide_preboot` |
-| 树 | `beringia_rev=2f174e1` |
+| 树 | `beringia_rev=2f174e1`，即现在的 `a0e6b6e` |
 | image patch | 依次是 copy-into、hosted-settings、copy-into ×2、probe-daemon ×2、chan-daemon、gui-user、remote-login；没有 framework-links、app-cryptex、safari-app |
 
 `e2e/result.txt` 原文：
@@ -932,9 +956,107 @@ dmesg：`linux-log-clean` PASS。
   - export.sh 按 `XNU_COMMIT..HEAD` 逐个导出，并按位置给补丁编号（`scripts/xnu/export.sh:19-36`）。所以下一次从 xnu-recover 导出，0039、0049 会回到 series 里。
   - 从去掉这两个提交的树导出，0040–0068 又会整体改号成 0039–0066，而文档里引用的补丁号都会失效。
   - 两件事都需要控制者和 wedge 计划商定：在 xnu-recover 里去掉这两个提交（它上面还有没导出的 37b0d51），以及 export.sh 是否保留现有编号。本任务没有碰 xnu-recover。
+  - 控制者的裁定（RF12）：等 wedge 计划 Task 3b 修复轮的 XNU 补丁合入 main 之后，由本任务去掉这两个提交，重新导出。
+  - 修复第 1 轮已经导出，series 编号连续（6.10 第 8 项）。xnu-recover 只加了重排好的分支 `rf12/beringia-hosted-without-0039-0049`，它的 `beringia-hosted` 要在合入时由控制者移过去。在那之前，从 xnu-recover 导出仍会带回这两个补丁，`test_the_preboot_hide_stays_out_of_xnu` 会因此失败。
 - **Task 8 的文档**：以下各处仍写着每次 run 的修补、hide、0039/0049 或已删的脚本，研究目录除外：
   - `docs/adr/0011-apfs-container-image.md`，第 18-19、27-28、77、82、90-91 行
   - `docs/baseline.md:41`
   - `docs/current-issues.md`，第 29、48、354 行
   - `docs/plan.md:146`
-  - `docs/usage.md`，第 91、421、426 行
+  - `docs/usage.md`，第 91、423、428 行（修复第 1 轮之后的行号）
+  - 其中 `docs/usage.md` 第 423 行指向已删的 `app-cryptex.sh`，是本分支上 usage.md 唯一多出来的 DANGLING。另外几处多出来的，是 `tools/viewer/` 下的 beringia-viewer、fbgen 和 `tools/perf/` 下的 fbperf：它们是构建产物，本 worktree 没有构建它们
+
+### 6.10 修复第 1 轮
+
+审查重跑了测试，核对了证据，结论成立。以下几项按审查意见改动。修复期间分支 rebase 到 main 两次（`005891b`，然后 `2d9a546`），最后的 id 见本节开头的对照表。
+
+**1. 没有 Preboot 卷的镜像被拒绝（Important）。**
+
+- **问题**：0039/0049 去掉之后，单卷镜像的 `/System/Volumes/Preboot` 只是一个目录，XNU 不再把它藏起来。
+  - 按 0049 的补丁头，这样的启动会在 `init_featureflags` panic。补丁头见 `6d2c38b:xnu/patches/hosted/0049-let-cryptexd-stat-the-hidden-preboot-directory.patch`；它引的 run 已不存在，未核实。
+  - 而 local.env 仍然可以指向单卷镜像，任何地方都不会拒绝。
+- **检查本身**：`tools/disk/apfs-volumes.py` 新加 `--require ROLE[,ROLE...]`（`missing_roles()`）。只读容器超级块、对象映射和各卷的超级块，不挂载。
+- **在哪里检查**：
+  - `scripts/run/disk-copy.sh` 在做任何一份盘之前检查 golden（`--attach` 除外）。experiment.sh 和 boot.sh 从 golden 做盘都经过它，所以这两条路都在第一步就被拒绝。
+  - `scripts/run/boot.sh` 检查它要启动的那份盘，不管盘是哪里来的：experiment.sh 做的快照、自己从 golden 做的，还是调用者直接给的 `BERINGIA_DISK`。
+- **拒绝时的输出**：
+  - 先是 apfs-volumes.py 的一行：`<image>: no preboot volume (its volumes: 'BeringiaSystem' none)`；
+  - 再是 disk-copy.sh 的：`error: <golden> is no golden image: it has no Preboot volume (build the container with tools/disk/build-container.sh)`。
+- **测试** `tests/tools/test_golden_check.py`，5 个：
+  - 用假的卷列表测 `missing_roles()`；
+  - 用假的 `Container` 走 `main()`：容器通过，单卷被拒绝，消息原样核对；
+  - 不是 APFS 的文件：rc=1，`not an APFS container`；
+  - 在临时根上运行 disk-copy.sh：被拒绝，不打印盘的路径，不建 `runs` 目录。
+  - RED（只加测试，`t5-f1-golden-red.txt`）：5 个全失败。GREEN（`t5-f1-green.txt`）：5 个 OK。
+- **真实镜像**（只读超级块，`t5-f1-real-images.txt`）：`system.cryptex.img` 得到 rc=1，`no preboot volume (its volumes: 'BeringiaSystem' none)`；`system.container.img` 得到 rc=0。
+- 单卷镜像配新内核到底会不会 panic，没有拿 run 去试。按规则，不靠 run 试错。
+
+**2、3. mds 的说法改为有出处，或写明未核实。** 涉及四处：
+
+- `tools/disk/README.md` 里 windows-share.py 那一行；
+- `docs/usage.md` 的 Spotlight 一条；
+- `tests/README.md` 的 `no-crash-loops` 一行；
+- `tests/e2e/chrome-desktop.sh` 的注释。
+
+现在都写成：
+
+- 单卷镜像上 mds 会崩溃循环（usage.md 原有的 run 记录照留）；
+- 2026-12-03 的容器上，挂着共享时没有。证据是 run `20261203-180149`，即作业 image-t22-validate7c-290105 的日志：`mds crash reports: 0`、`MDSDiskStorePolicy.m:608 assertions: 0`，日志从 368 s 到 861 s 的 9 次采样里，mds 一直是 pid 95，同时 `smbfs 1`；
+- 现在的 golden 挂着共享时怎样，未核实，归 Task 7。本任务的冒烟启动没有挂共享（6.8）。
+
+**4. 防止 0039/0049 回到 series。** 新测试 `test_the_preboot_hide_stays_out_of_xnu`：`git grep -E 'beringia_hide_preboot|preboot_hidden' -- xnu/series xnu/patches`，预期没有命中。
+
+- RED：同一条 grep 在 main 的 `6d2c38b` 上命中两个补丁文件里的 7 行（`t5-f1-xnu-guard-red.txt`）。
+- GREEN：本分支 0 行。
+- 这条守卫也挡住从还带着这两个提交的 xnu-recover 导出（6.9）。
+
+**5. `OWN_GOLDEN` 漏掉行中间的赋值。** 赋值那一项改为 `^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?=`。
+
+- 行中任何位置的赋值都算：`env … BERINGIA_GOLDEN=`、`&& BERINGIA_GOLDEN=`、`;BERINGIA_GOLDEN=`、`export`、`${…=}`、`${…:=}`。
+- 只有 `#` 之后的不算。第一版写的是 `(^|[^A-Za-z0-9_$])`，它命中了 `scripts/run/boot.sh:24` 文件头的 `BERINGIA_GOLDEN=PATH`，那是变量说明，不是赋值。
+- 旧正则对 3 条行中赋值的样例都没有命中（`t5-f1-own-golden-red.txt`）。样例表加了这 3 条和那行文件头。
+
+**6.** 6.4 “没有做的”一段改了理由，并写明下一次构建镜像时必须核对的两件事。
+
+**7.** 6.6 补了构建用的树（`d578b8f` 加上与 `a0e6b6e` 的 `xnu/` 相同的未提交改动）。
+
+**8. RF12：从去掉 0039/0049 的 XNU 源码重新导出 series，再构建一次。**
+
+- **时机**：wedge 计划 Task 3b 修复轮的 XNU 补丁合入 main（`2d9a546`）之后才做。xnu-recover 当时状态干净，HEAD 是 9cbb8d1。它的 72 个提交与 main 的 series 按 patch-id 逐个相同（`t5-f1-rf12.txt` 之前的检查）。
+- **在哪里改**：没有在 xnu-recover 的检出上 rebase，而是在它的一个临时克隆上做（`/home/solar/beringia-work/wt/tmp-rootfix45/xnu-rf12`），理由如下：
+  - gpu-main 的 XNU 构建直接用 xnu-recover 的工作树；
+  - 在 Tasks 4+5 合入之前，gpu-main 的 local.env 仍然启动单卷的 `system.golden.img`；
+  - 这时 xnu-recover 去掉 hide，gpu-main 下一次重建的内核启动单卷镜像，就会走 0049 补丁头说的那条 panic 路径（未核实，但不该拿别的计划的 run 去碰）。
+- **具体步骤**：
+  - 克隆里用 `git rebase -i xnu-12377.1.9`，由 `GIT_SEQUENCE_EDITOR` 删掉 7d7be54（hide）、2d30532（cryptexd）两行，不交互。之后有 70 个提交。
+  - 与 xnu-recover 的 `beringia-hosted` 相比，树只差 `bsd/vfs/vfs_syscalls.c` 的 45 行。
+- **xnu-recover 里只加了两个引用**，它的 HEAD、检出和工作树都没动：
+  - `rf12/beringia-hosted-without-0039-0049` → fb25efd，即重排后的历史；
+  - `backup/pre-rf12-20261207` → 9cbb8d1，即原来的 tip。
+  - 合入时由控制者在 xnu-recover 的 `beringia-hosted` 上执行 `git reset --keep rf12/beringia-hosted-without-0039-0049`。前提是 `beringia-hosted` 那时仍是 9cbb8d1；否则先把多出来的提交 cherry-pick 上去。
+- **导出**：`BERINGIA_XNU_SRC=<克隆> scripts/xnu/export.sh`。为了能这样覆盖，本 worktree 的 local.env 里这一行改成了 `:=` 写法，git 忽略这个文件，不入库。导出了 3 个 build、67 个 hosted，共 70 个补丁（`t5-f1-rf12.txt`）。
+- **核对**：
+  - 70 个 patch-id 按顺序等于 main 的 series 去掉 0039/0049 之后的 70 个；
+  - 每个文件的内容与 main 上对应的文件逐字节相同；
+  - 只有 29 个文件改了编号：0040–0048 → 0039–0047，0050–0069 → 0048–0067。0001–0038 和 3 个 build 补丁不变；
+  - git 把这 29 个记为 rename，内容 0 改动；
+  - `scripts/xnu/prepare.sh --check` 70 个都是 `ok`。
+- **重新构建**：作业 `rootfix-t5-f1-xnu-kc-124600`，`--slot whole`，脚本 `t5/build2-job.sh`，树 `105d58e`。
+  - 本 worktree 的 xnu-src 由 prepare.sh 打上新 series 之后，与克隆的 HEAD 相比树完全相同（`git diff --stat` 为空）；
+  - 与第一次 Task 5 构建的源码（8341e51）相比，只差 wedge 计划新合入的那个补丁（`osfmk/i386/mp_desc.c`、`osfmk/x86_64/idt64.s`）。所以新内核的 sha256 与 6.6 的不同，原因就是这个补丁，不是重新编号。
+  - 结果：rc=0，11:44:27 到 11:48:01。KC 有 61 个 kext。字符串 `beringia_hide_preboot` 在内核里出现 0 次。
+  - kernel.development.unstripped 的 sha256 是 `527a68525fc307a3a3bc576e38ecf7fe164a6edc13b4ee9973037ec4dde59517`，prelinkedkernel 是 `aed79161a897a5212adb88c1561387aa3d3c85e76aa56c2130312bdccf755a30`。
+  - 这个 KC 还没有启动过。6.8 和修复第 1 轮的冒烟启动，用的都是 6.6 的 KC `9cc14e6f…`。
+- **补丁号的引用跟着改**：
+  - 重新编号后，文档和代码注释里引用的 0040–0069 指向别的补丁，`docs/debugging.md`、`docs/current-issues.md`、`gpu/dxg/README.md` 里的补丁文件路径也会悬空。
+  - 下列文件里的引用都逐个核对过（都是 hosted 补丁号，且与补丁内容相符），再按 0040–0048 → 减 1、0050–0069 → 减 2 改写，共 62 处：`ROADMAP.md`、`docs/current-issues.md`、`docs/debugging.md`、`docs/usage.md`、`gpu/dxg/README.md`、`host/fb.c`、`kexts/BeringiaFramebuffer/BeringiaFramebuffer.cpp`、`kexts/BeringiaFramebuffer/README.md`、`loader/cpustats.c`、`loader/hostcalls.c`、`tools/perf/chrome-set.sh`、`tools/perf/hcstats.py`。
+  - 例外是 `docs/adr/0008-remote-metal-device.md` 的 “patch 0061”（写回帧缓冲）。它原本就过时了：按旧编号，写回帧缓冲是 0063。重新编号后它恰好成了 0061，所以不改。
+  - `docs/research/`、`docs/audit/`、计划文件里的补丁号是历史记录，不改。补丁文件自身的说明文字（来自 XNU 提交）也不改。
+  - 0039/0049 在 `docs/adr/0011-apfs-container-image.md` 里的提法，留给 Task 8。
+
+**全套测试**（`t5-f1-suite.txt`）：`Ran 149 tests … OK`。比修复前多 6 个：test_golden_check 5 个，XNU 守卫 1 个。
+
+**其他检查**：
+
+- shellcheck：`disk-copy.sh`、`boot.sh`、`chrome-desktop.sh` 去掉行号之后与 HEAD 相同，`scripts/ci/shellcheck.sh` 的 rc 为 0；
+- 本文 DANGLING 0；`tests/README.md`、`tools/disk/README.md` 与 main 上的数目相同；`docs/usage.md` 见 6.9。

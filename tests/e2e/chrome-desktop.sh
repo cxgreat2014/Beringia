@@ -380,8 +380,10 @@ else
 	res chrome-requested-url SKIP "no disk image recorded in meta.txt"
 fi
 
-# No crash loop: no process left three or more crash reports, mds among them (on the single-volume image, which had no
-# Data volume, it crash-looped whenever a volume was mounted after the boot; the container image has the Data volume).
+# No crash loop: no process left three or more crash reports, mds among them. On the single-volume image, which had no
+# Data volume, mds crash-looped whenever a volume was mounted after the boot; on the 2026-12-03 container it did not,
+# with a share mounted (run 20261203-180149: 0 mds crash reports). The current golden with a share: unverified
+# until the root-fix plan's Task 7.
 if [ -d "$rd/macos-logs/DiagnosticReports" ]; then
 	counts=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' |
 		sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '$1 >= 3 { print $2, $1 }')

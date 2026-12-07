@@ -46,7 +46,7 @@ The exit status is 0 only if no check failed. It takes about ten minutes with th
 | `no-bluetooth-spin` | launchd logged fewer than 1000 failed lookups of `com.apple.server.bluetooth.general.xpc` in the whole run (`logcheck.py --lookups`); ContextStoreAgent and tipsd made about 1.3 million each before `hosted-settings.py` disabled them |
 | `chrome-requested-url` | Chrome's own log has a request for URL's host |
 | `crash-reports` | (information) the crash reports macOS wrote, by process |
-| `no-crash-loops` | no process wrote three or more crash reports, mds among them: on the single-volume image, which had no Data volume, mds crash-looped whenever a volume was mounted after the boot; the container image has the Data volume |
+| `no-crash-loops` | no process wrote three or more crash reports, mds among them: on the single-volume image, which had no Data volume, mds crash-looped whenever a volume was mounted after the boot. On the 2026-12-03 container it did not, with a share mounted (run `20261203-180149`: 0 mds crash reports); on the current golden with a share mounted, unverified until the root-fix plan's Task 7 |
 
 The input checks assume the window `chrome-demo.sh` opens and Chrome's menu layout. Positions are pixels from the top
 left, where macOS puts its menu bar and the window at any screen size (1280x800 and 1920x1080 tested); the test turns
