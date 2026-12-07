@@ -241,3 +241,21 @@ E: 的“之后”还包含第 5 节同一天从 C: 移来的 53 个 run（48807
   `r0/scratchpad/sdd/2026-12-06-project-consolidation/dclean/finish-233146.txt`）。所以 343 个 run 都已移到 E: 并从 D: 删除。
 - 按清单留在原处的：`D:\ws\evidence\` 里其余的空目录和标记文件；`D:\macos25A353\` 在 payload 移走后是空目录，不在清单的空目录名单里，没删。
 - `20261204-051045`（ADR 0012 里的旧里程碑 run）在 D: 上也没有找到，`docs/runs-archived.txt` 里仍是“已不存在”。
+
+## artifact-dedupe 的存量迁移（2026-12-08）
+
+证据目录：`/home/solar/beringia-work/evidence/artifact-dedupe-20261208/`（`summary.txt`）。
+
+| 位置 | 迁移前 | 迁移后 / 删除 |
+|---|---|---|
+| C: `xnu-work/boot-visual` | 2,883 BMP、5,942,603,756 字节；1,630 个不同画面 | 2,882 张转为 PNG（64,142,469 字节），删除 5,940,379,628 字节；1 张 `20261206-145440/viewer/cap-1796536485375.bmp` 数据不足，保留并记录 |
+| C: run 目录旧 raw | 207 个、847,872,000 字节 | 全部删除；9 个 PNG 按 raw 重写为 RGBA |
+| WSL `beringia-work/evidence` | 592 BMP、2,056,223,968 字节；395 个不同画面 | 全部转为 PNG（30,141,729 字节），BMP 全部删除；0 个 raw |
+| E: 归档 raw | 733 个、4,421,427,200 字节 | 全部删除；12 个 PNG 按 raw 重写为 RGBA；0 个失败 |
+| C: 30 个 run 的 `logarchive` | 23,580 个文件、7,015,366,772 字节 | 共享存储 1,390 个文件、约 719 MiB；每 run 只留 `refs.tsv`；000931 的 refs 893 条数据行，解码归一化 SHA-256 `a9995b47…`（622,456 行） |
+| 13 个 `boot-visual` 目录 | C: 上约 5.6 GiB | 复制到 `E:\beringia-archive\boot-visual`（381 MiB），`diff -r` 为 0 后删除 C: 源 |
+| E: 169 个 run 的 `logarchive` | 169 份相同 dsc 共 25.97 GiB | 未完成：WSL dry-run 在 P1 同时运行时遇到 ENOMEM；native Windows dry-run 被系统因低内存停止（`[killed]`，无输出）；两次都未改任何文件。等待用户批准且内存恢复后继续 |
+
+**范围决定**：截图去重按目录（`frames.tsv` 的 `file` 列只支持本目录）；语义命名的 e2e raw 不去重不改名，只核对后删 raw；`gputrace` 的 `cC-tT-WxH-fF-ROLE.raw` 是 GPU texture 快照，不是截图，且 `snap2png.py` 丢 alpha，排除在本计划外。
+
+**执行记录**：C 的 `logarchive` 第一次 apply 在 E raw 同时运行时遇到一次瞬时 OSError ENOMEM（无文件丢失、无 `.tmp`），随后续做成功。WSL evidence 的目录由 root 的 harvest 创建，迁移以 root 执行。E 的 `logarchive` dry-run 先是在 P1 同时运行时 ENOMEM；改用 native Windows Python 后，被系统在会话空闲时因低内存停止（输出只有 `[killed]`），没有改动 E: 文件。
