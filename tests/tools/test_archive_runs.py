@@ -57,6 +57,7 @@ class ArchiveRunsTest(unittest.TestCase):
             os.symlink("console.log", d / "latest.log")
         (self.runs / "notes-not-a-run").mkdir()
         self.dest = self.root / "archive" / "runs"
+        self.dest.parent.mkdir()  # the archive root: it must exist (the tool makes only --dest itself)
         self.runq = self.root / "runq"
         (self.runq / "running").mkdir(parents=True)
         (self.runq / "pending").mkdir()
@@ -445,8 +446,46 @@ class ArchiveRunsTest(unittest.TestCase):
         self.assertIn("space", err)
         after = self.snapshot()
         after.pop(os.path.relpath(self.dest, self.root), None)
-        after.pop(os.path.relpath(self.dest.parent, self.root), None)
         self.assertEqual(after, before)
+
+    # --- where the runs go ---
+
+    def test_refuses_a_dest_whose_archive_root_is_missing(self):
+        # E: not plugged in, or a typo: the tool must not make the archive root itself
+        self.dest = self.root / "no-such-archive" / "runs"
+        before = self.snapshot()
+        for args in ((), ("--apply",)):
+            rc, out, err = self.cli(*args)
+            self.assertEqual(rc, 2, out + err)
+            self.assertIn("does not exist", err)
+            self.assertIn(str(self.root / "no-such-archive"), err)
+            self.assertNotIn("move ", out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_refuses_a_dest_on_a_drive_that_is_not_mounted(self):
+        # /mnt/e without E: is a plain directory of WSL's own disk: "archiving" there would fill the vhdx
+        mnt = self.root / "mnt"
+        self.dest = mnt / "e" / "beringia-archive" / "runs"
+        self.dest.parent.mkdir(parents=True)
+        before = self.snapshot()
+        with mock.patch.object(archive_runs, "MOUNT_ROOT", str(mnt)):
+            for args in ((), ("--apply",)):
+                rc, out, err = self.cli(*args)
+                self.assertEqual(rc, 2, out + err)
+                self.assertIn(f"{mnt / 'e'} is not a mount point", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_dest_on_a_mounted_drive_is_used(self):
+        mnt = self.root / "mnt"
+        self.dest = mnt / "e" / "beringia-archive" / "runs"
+        self.dest.parent.mkdir(parents=True)
+        real_ismount = os.path.ismount
+        with mock.patch.object(archive_runs, "MOUNT_ROOT", str(mnt)), \
+                mock.patch.object(archive_runs.os.path, "ismount",
+                                  side_effect=lambda p: os.path.realpath(p) == os.path.realpath(mnt / "e") or real_ismount(p)):
+            rc, out, err = self.cli("--apply", R1)
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue((self.dest / R1 / "console.log").is_file())
 
     def test_cli(self):
         self.doc(f"{R1}\n")
