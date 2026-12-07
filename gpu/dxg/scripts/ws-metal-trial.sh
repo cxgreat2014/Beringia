@@ -31,6 +31,10 @@
 #   viewer part skipped). beringia0 gets DHCP/DNS/NAT at 3 s, as in chrome-demo.sh; BERINGIA_TRIAL_NET=0 opts out.
 #   BERINGIA_TRIAL_PROXY=socks5://192.168.77.1:1080 sends Chrome through a SOCKS listener on the Linux end and installs
 #   netprobe.sh to compare direct and proxied HTTPS. Empty (the default) leaves Chrome on the direct NAT path.
+# - WindowServer's sandbox stays as macOS ships it, JIT denied: with beringia_metal=2 (res, gpu, pipe) WindowServer takes
+#   the remote device and composites with Metal (run 20261207-155735: its ring open, "Metal compositor activated"); with
+#   beringia_metal=1 (cpu, pipe-cpu) its CPU device fails to open (OutOfMemory(Host): llvmpipe cannot JIT there) and it
+#   composites in software, as on the desktop (run 20261207-160012).
 # - With beringia_metal=2, beringia-gpud ($BERINGIA_GPUD, default $BERINGIA_WORK/build/gpu/remote/beringia-gpud) serves
 #   the instance from the moment the loader is in, as the tree's owner, on the Linux CPUs the hosted ones do not use,
 #   with XM2V_STATS=1 (each serving process prints its ring's counters every 10 s). /sys/class/misc/beringia-gpu/stats

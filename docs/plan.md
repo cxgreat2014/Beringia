@@ -144,7 +144,6 @@ What the bring-up does now and what replaces it; each is recorded where it is se
 |---|---|
 | `amfi_get_out_of_my_way=1` and `CSR_ALLOW_UNRESTRICTED_FS` | a trust cache of our own for Beringia's binaries; an image built with the SIP flags (`SF_RESTRICTED`) macOS's files carry: the APFS container alone is not enough (run `20261207-124923`; [current-issues.md](current-issues.md)) |
 | `beringia_hide_preboot=1` (the Preboot-hide patch, formerly hosted 0039; removed in the root-fix plan's Task 5) | a real Preboot volume (P3 step 2) |
-| WindowServer's sandbox opened for JIT (`tools/disk/sandbox-allow-jit.py`), test images only | a hardware Vulkan driver (P8), or none if WindowServer stays off Metal |
 | A hand-built single-volume image, patched per run (`--image-patch`) | `tools/disk/` builds the image, settings and account included (P3) |
 | Experiments driven by `scripts/run/experiment.sh` | the `beringia` CLI and service (P7) |
 

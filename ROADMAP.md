@@ -114,9 +114,10 @@ guest already takes longer than a frame. Plans: [the readback cost and zero copy
   NAT. macOS gets 192.168.77.42, pings the host and 1.1.1.1, resolves names and fetches https://kernel.org/ (run
   `20261129-185216`‡).
 - 2026-11-29: **Metal, on the CPU (WindowServer excepted).** WindowServer loads the plugin once it is signed, but its
-  sandbox denies run-time code generation, so llvmpipe cannot JIT there; `tools/disk/sandbox-allow-jit.py` lifts that,
-  and WindowServer then translates its pipelines, but on one CPU the login did not finish in 200 s (run
-  `20261129-190732`‡). The desktop configuration leaves WindowServer without Metal for now.
+  sandbox denies run-time code generation, so llvmpipe cannot JIT there; a per-run patch of the sandbox profile
+  (`sandbox-allow-jit.py`, removed 2026-12-07) lifts that, and WindowServer then translates its pipelines, but on one
+  CPU the login did not finish in 200 s (run `20261129-190732`‡). The desktop configuration leaves WindowServer
+  without Metal for now.
 - 2026-11-29: **Metal, on the CPU.** xnulinux's CPU Metal plugin (metal2vulkan → Vulkan → Mesa lavapipe) is built for
   x86_64 macOS entirely on Linux (`gpu/cpu-metal`) and named by `BeringiaMetalAccelerator` (`beringia_metal=1`). In
   run `20261129-171848`‡ `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute
@@ -198,8 +199,10 @@ Tracked as issues once the repository is public; listed here so they are not for
 - **Code signing.** The desktop runs with `amfi_get_out_of_my_way=1` (platform processes load the ad-hoc-signed CPU
   Metal plugin only with library validation off, as on xnulinux) and `CSR_ALLOW_UNRESTRICTED_FS`. Keeping AMFI on
   would need our own trust cache for Beringia's binaries.
-- **Sandbox and JIT.** WindowServer's sandbox denies run-time code generation, which the CPU Metal device needs;
-  `tools/disk/sandbox-allow-jit.py` lifts it on test images only. A hardware Vulkan driver (no JIT) would not need it.
+- **Sandbox and JIT.** WindowServer's sandbox denies run-time code generation, which the CPU Metal device needs, and
+  stays as macOS ships it: WindowServer gets Metal from the remote device (`beringia_metal=2`, ADR 0008), which
+  compiles no shaders in the process (P1 run `20261207-155131`: WindowServer's ring open, no device-open failure);
+  with the CPU device (`beringia_metal=1`) it composites in software.
 - **Kernel collection on Linux.** The legacy prelinked kernel works (`tools/kc`); an x86_64 `MH_FILESET` boot KC
   without `kmutil` is not needed so far.
 

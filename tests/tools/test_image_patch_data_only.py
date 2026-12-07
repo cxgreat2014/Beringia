@@ -38,9 +38,10 @@ DATA_TOOLS = {
     "remote-login.py": "launchd's overrides, private/etc/ssh, private/var/db/dslocal, the account's home "
                        "(remote-login.py:30,83-129)",
 }
-# The image tools that write the System volume. None of them can run on a run's copy of the container (the System
-# volume is not mounted there), and none may come back into an entry. The framework links' tool, also one, is guarded
-# by tests/tools/test_one_golden.py (a build step of tools/disk/build-container.sh).
+# The image tools that wrote the System volume from these image patches (WindowServer's sandbox profile and launchd
+# job, the dyld shared cache), removed with them: none can run on a run's copy of the container. The names stay here
+# so that none comes back into an entry. The framework links' tool, a build step of tools/disk/build-container.sh, is
+# guarded by tests/tools/test_one_golden.py.
 SYSTEM_TOOLS = r"sandbox-allow-jit[.]py|windowserver-env[.]py|core-display-online-patch[.]py"
 FAKE_PYTHON = """#!/bin/sh
 printf '%s\\t' "$@" >> "$PATCH_TEST_LOG"
