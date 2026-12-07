@@ -65,6 +65,10 @@ untracked `CLAUDE.md` stays there and is rewritten to follow this ADR. `r0/` (th
   the protection list from the docs itself, refuses to move a protected run, and lists each moved id in
   `docs/runs-archived.txt`. The first move was on 2026-12-07 (what moved and how:
   `docs/research/2026-12-07-cleanup-record.md` §2).
+- Under disk pressure (C: or D: below 50 GiB; the disk-relief brief, r0\diskwatch\agent-brief.md in the Windows
+  checkout) the cited runs may move as well, never the newest 10 or the baseline: `archive_runs.py --include-cited`.
+  Their citations stay valid, because every moved id gets its line in `docs/runs-archived.txt`, which
+  `tools/docs/check_evidence.py` reads.
 - Not chosen: the old rule "keep 3 runs plus a milestone". Its milestone no longer exists, and 3 runs are too few
   to compare a regression against.
 - `p1` runs: `bash scripts/run/p1/run-p1.sh`, in git since the consolidation plan's Task 9 (2026-12-07). Before
