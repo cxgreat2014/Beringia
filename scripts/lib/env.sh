@@ -193,6 +193,16 @@ beringia_check_others() {
 	done <<< "$l"
 	return 0
 }
+# beringia_panicked [LOG]: whether this instance's run logged an XNU panic: the loader's "XNU PANIC" line
+# (loader/hostcalls.c, BERINGIA_CALL_PANIC) under this instance's prefix, after the last "run ID begins" marker boot.sh
+# wrote (all of LOG when it has none). LOG is a saved kernel log or a console copy (dmesg-stop.txt, console.log; CR line
+# ends too); without it, the kernel log now. A panic halts XNU as its own halt does (the loader's state is "halted"
+# either way), so a halted run is not a clean one until this says no.
+beringia_panicked() {
+	awk -v p="$BERINGIA_LOG_PREFIX " '
+		index($0, p) { if (index($0, p "run ") && $0 ~ / begins\r?$/) n = 0; else if (index($0, p "XNU PANIC")) n++ }
+		END { exit !n }' < <(if [ $# -gt 0 ]; then cat -- "$1"; else dmesg; fi 2> /dev/null)
+}
 # The module name of instance N's host or loader: beringia_mod host|xnu N.
 beringia_mod() { if [ "$2" = 0 ]; then echo "beringia_$1"; else echo "beringia_$1$2"; fi; }
 

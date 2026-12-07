@@ -113,9 +113,6 @@ if [ -n "${BERINGIA_GATE:-}" ]; then
 fi
 log "running; run directory $run_dir"
 
-# this instance's lines only: another instance's panic is that run's (not grep -q: an early exit is SIGPIPE under
-# pipefail)
-panicked() { dmesg | grep -F "$BERINGIA_LOG_PREFIX" | grep -c "XNU PANIC" > /dev/null; }
 # One timeline: screenshots and --do actions, in time order (an action and a shot at the same second: the action first).
 IFS=, read -r -a times <<< "$shots"
 timeline=$( { for t in "${times[@]}"; do printf '%s\t1\tshot\n' "$t"; done
@@ -123,7 +120,7 @@ timeline=$( { for t in "${times[@]}"; do printf '%s\t1\tshot\n' "$t"; done
 while IFS=$'\t' read -r t _ what; do
 	[ -n "$t" ] || continue
 	while [ $(( $(date +%s) - t0 )) -lt "$t" ]; do
-		panicked && break 2
+		beringia_panicked && break 2
 		sleep 1
 	done
 	if [ "$what" = shot ]; then
@@ -137,11 +134,11 @@ while IFS=$'\t' read -r t _ what; do
 		[ "$rc" = 0 ] || log "action at ${t}s exited $rc (actions.log)"
 	fi
 done <<< "$timeline"
-if panicked; then
+if beringia_panicked; then
 	log "XNU panicked"
 fi
 
-if [ -n "$dumps" ] && ! panicked; then
+if [ -n "$dumps" ] && ! beringia_panicked; then
 	dmesg > "$run_dir/dmesg-before-dumps.txt"
 	IFS=, read -r -a procs <<< "$dumps"
 	for p in "${procs[@]}"; do
@@ -163,7 +160,7 @@ if [ "$keep" = 1 ]; then
 	log "left running (--keep-running): end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh, then tools/debug/harvest.sh"
 	exit 0
 fi
-panicked || sleep "$settle"
+beringia_panicked || sleep "$settle"
 "$root/scripts/run/stop.sh" > /dev/null
 # The host-side console log (.wslconfig wsl2.debugConsoleLogFile) holds every VM start since it was last rotated. Keep
 # this run's part, read from the live file: the watchdog's copy of the part in the run directory (console.log) lags by

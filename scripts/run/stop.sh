@@ -52,13 +52,28 @@ wait1=${BERINGIA_SHUTDOWN_WAIT:-60}
 wait2=${BERINGIA_ESTOP_WAIT:-30}
 [ "$wait1" -le 120 ] || wait1=120
 [ "$wait2" -le 60 ] || wait2=60
+# "Shut down and halted" is said only of a halt that followed the request without a panic: a panic also leaves the
+# loader's state "halted", and a run that had halted before the request did not shut down on it (run 20261207-124923
+# panicked at boot and was reported halted by launchd's path).
 if loaded && [ "${BERINGIA_SHUTDOWN:-1}" != 0 ] && [ -w "/sys/module/$xnu/parameters/shutdown" ]; then
-	echo 1 > "/sys/module/$xnu/parameters/shutdown" ||
-		echo "could not ask XNU to shut down (ABI mismatch?); unloading as it is" >&2
-	if wait_halted "$wait1"; then
-		echo "XNU shut down and halted (launchd's path)"
-	elif echo escalate > "/sys/module/$xnu/parameters/shutdown" && wait_halted "$wait2"; then
-		echo "XNU shut down and halted (the kernel's path)"
+	path=
+	if halted; then
+		path=before
+	else
+		echo 1 > "/sys/module/$xnu/parameters/shutdown" ||
+			echo "could not ask XNU to shut down (ABI mismatch?); unloading as it is" >&2
+		if wait_halted "$wait1"; then
+			path="launchd's path"
+		elif echo escalate > "/sys/module/$xnu/parameters/shutdown" && wait_halted "$wait2"; then
+			path="the kernel's path"
+		fi
+	fi
+	if beringia_panicked; then
+		echo "XNU panicked: no orderly shutdown (XNU PANIC in this run's kernel log)"
+	elif [ "$path" = before ]; then
+		echo "XNU had halted before the shutdown request: the run ended itself"
+	elif [ -n "$path" ]; then
+		echo "XNU shut down and halted ($path)"
 	else
 		echo "XNU did not halt in time: unloading it as it is" >&2
 	fi

@@ -17,7 +17,7 @@
 # page scrolling down with the wheel and back up. Over ssh as well: the test account's password refused (keys only);
 # the Windows folders (tools/net/beringia-share.sh) read and written both ways; Safari loading a page served on the
 # link (beringiaN); Notes, Calculator, TextEdit and System Settings opening their windows.
-# After the shutdown: a clean halt and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
+# After the shutdown: a clean halt (shut down on request, no XNU panic in the run) and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
 # of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); no process
 # spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed; no process with three
 # or more of them.
@@ -314,8 +314,15 @@ fi
 # ---- after the shutdown
 timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
-if grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
-else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
+# The whole run's log (boot.sh cleared it at the start unless another instance ran: then it has that run's lines too,
+# and Linux's warnings are the machine's either way), taken after the halt and the unload (stop.sh's rmmod).
+dmesg > "$out/dmesg-after-stop.txt"
+# A run whose XNU panicked did not halt cleanly, whatever stop.sh printed: a panic leaves the loader "halted" too, and
+# stop.sh once reported such a run halted by launchd's path (run 20261207-124923, a panic at boot).
+if beringia_panicked "$out/dmesg-after-stop.txt"; then
+	res clean-halt FAIL "XNU panicked: $(grep -a -F "$BERINGIA_LOG_PREFIX" "$out/dmesg-after-stop.txt" | grep -a -m1 'panic(cpu' | cut -c1-200)"
+elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
+else res clean-halt FAIL "$(grep -m1 '^XNU' "$out/stop.txt" || tail -1 "$out/stop.txt")"; fi
 if beringia_active; then
 	# XNU may still be writing its disk image, and a CPU left behind can make umount and network changes hang.
 	res modules-unloaded FAIL "$(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }')still loaded: the rest skipped"
@@ -324,9 +331,6 @@ if beringia_active; then
 fi
 res modules-unloaded PASS "$BERINGIA_XNU_MOD and $BERINGIA_HOST_MOD"
 
-# The whole run's log (boot.sh cleared it at the start unless another instance ran: then it has that run's lines too,
-# and Linux's warnings are the machine's either way), taken after the halt and the unload.
-dmesg > "$out/dmesg-after-stop.txt"
 n=$(grep -c -E 'BUG:|Oops:|WARNING:|rcu: INFO|soft lockup|hung_task|general protection' "$out/dmesg-after-stop.txt")
 if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
 else res linux-log-clean FAIL "$n lines in e2e/dmesg-after-stop.txt"; fi

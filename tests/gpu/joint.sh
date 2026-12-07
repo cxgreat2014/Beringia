@@ -402,8 +402,10 @@ if [ "$keep" = 1 ]; then
 	exit $((fails != 0))
 fi
 timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1
-if grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
-else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
+# a panic leaves the loader "halted" too: a run whose XNU panicked did not halt cleanly (run 20261207-124923)
+if beringia_panicked; then res clean-halt FAIL "XNU panicked: $(klog_since "$log0" | grep -a -m1 'panic(cpu' | cut -c1-200)"
+elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
+else res clean-halt FAIL "$(grep -m1 '^XNU' "$out/stop.txt" || tail -1 "$out/stop.txt")"; fi
 sleep 1
 if beringia_active; then
 	res modules-unloaded FAIL "$(beringia_loaded | awk -v i="$bi" '$1 == i { printf "%s ", $2 }')still loaded"
