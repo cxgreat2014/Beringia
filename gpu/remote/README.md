@@ -160,8 +160,8 @@ is [`gpu_dev.h`](../../host/include/beringia/gpu_dev.h). What it adds to T1 as f
 - `bh_gpu_reset()`, for the end of a run, revokes every ring at once and sends the daemon a `CLOSE` for each. The
   supervisor's own rings (display, capture) can so be gone before it reads their `CLOSE`: a touch of one is SIGBUS,
   which the supervisor takes by putting anonymous pages where the ring was; it stops serving it and confirms the
-  `CLOSE` as usual (`gpud.c`, `on_ring_sigbus`). Until 2026-12-07 that SIGBUS ended the daemon at the end of every
-  P1 and T12 trial run.
+  `CLOSE` as usual (`gpud.c`, `on_ring_sigbus`). Until 2026-12-07 that SIGBUS ended the daemon at the end of P1 and
+  T12 trial runs (root-fix Task 7: four of WSL's core dumps read, all in the display ring's `bgr_sleep_end`).
 - `/sys/class/misc/beringia-gpu/stats`: `daemon N open N closing-or-dead N events N dropped N forced N kicks N rung N`
   (whether a daemon has the device; rings open, and closing or dead; device events raised, and counted before the
   attach; rings revoked by force; the guest's doorbells, `BERINGIA_CALL_GPU_KICK`; the daemon's, `IOC_KICK`).

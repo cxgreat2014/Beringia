@@ -12,7 +12,8 @@
 #    gpu/remote/scripts/test-loopback.sh --kmod dzn: ringtest, t2, t3, the bench and kill -9 of a client, of its
 #    serving process and of the daemon, all through host/gpu.c's records, mappings, eventfds and device events.
 # 3. Still through the test module: a ring opened while no daemon runs fails with ENODEV; a close the daemon does not
-#    confirm (its supervisor stopped) is revoked and CLOSED after 1 s, and the late confirmation is taken.
+#    confirm (its supervisor stopped) is revoked and CLOSED after 1 s, and the late confirmation is taken. The same for
+#    a display ring, which the supervisor serves itself: it survives touching the revoked ring and confirms the close.
 # 4. Linux's log has no BUG, Oops, WARNING or sleeping-in-atomic line since the start, and the test module unloads.
 # Every section starts with none of the test's devices open: a process left over from the one before is a failure of
 # that one, and is ended. Whatever way the script ends, it ends every process that holds one of its devices and
@@ -202,6 +203,60 @@ else
 		fi
 	else
 		fail "the client for the revocation: $(tail -2 "$logs/revoke-client.log" | tr '\n' ' ' | cut -c1-200)"
+		kill -9 "$client" 2> /dev/null
+		wait "$client" 2> /dev/null
+	fi
+	kill -CONT "$gpud" 2> /dev/null
+fi
+kill "$gpud" 2> /dev/null
+wait "$gpud" 2> /dev/null
+echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
+
+# The display ring is the supervisor's own (no serving process): revoked before the supervisor reads its CLOSE, as
+# bh_gpu_reset does to every ring when the loader unloads, its next touch of the ring is SIGBUS. Without the
+# supervisor's handler (gpud.c, on_ring_sigbus) that ended the daemon at the end of P1 and T12 trial runs (core dumps:
+# bgr_sleep_end after the poll). Here the revocation is the 1-s forced one of section 3, with the supervisor stopped in
+# its poll; on SIGCONT it wakes to the CLOSE and touches the ring first.
+echo "== 3b. a display ring revoked before the supervisor reads its CLOSE"
+clean_start "section 3b"
+"${as_owner[@]}" "$out/beringia-gpud" -d /dev/beringia-gpu9 "$vk" "$icd" "$dzn/cache/m2v" > "$logs/revoke-display-gpud.log" 2>&1 &
+gpud=$!
+if ! wait_for 10 'rings of' "$logs/revoke-display-gpud.log"; then
+	fail "the daemon for the display ring did not start: $(tail -2 "$logs/revoke-display-gpud.log" | tr '\n' ' ')"
+else
+	# BERINGIA_GPU_OPEN_DISPLAY (abi.h) is 1; the ring stays open 30 s unless the client is killed first
+	"${as_owner[@]}" env "${ring_env[@]}" "$out/capture-open-test" 1 30000 > "$logs/revoke-display-client.log" 2>&1 &
+	client=$!
+	if wait_for 10 'display ring served here' "$logs/revoke-display-gpud.log"; then
+		id=$(grep -o 'ring [0-9]* ([0-9]* bytes): display ring served here' "$logs/revoke-display-gpud.log" | tail -1 |
+			awk '{ print $2 }')
+		sleep 1	# the supervisor back in its poll, waiting on the ring
+		mark=$(klog_mark)
+		kill -STOP "$gpud"
+		kill -9 "$client"
+		wait "$client" 2> /dev/null
+		sleep 2
+		if klog_since "$mark" | grep -q "ring $id CLOSED [0-9]* ms after"; then
+			pass "the display ring was revoked with the supervisor stopped: $(klog_since "$mark" |
+				grep -o "ring $id CLOSED [0-9]* ms after its close")"
+		else
+			fail "the display ring was not revoked: $(klog_since "$mark" | tr '\n' ' ' | cut -c1-300)"
+		fi
+		kill -CONT "$gpud"
+		if wait_for 5 "ring $id closed" "$logs/revoke-display-gpud.log" && kill -0 "$gpud" 2> /dev/null &&
+			grep -q "ring $id: display ring revoked before its close was read" "$logs/revoke-display-gpud.log"; then
+			pass "the supervisor took the revoked ring and confirmed its close: $(grep "ring $id: display ring revoked\|ring $id closed" \
+				"$logs/revoke-display-gpud.log" | tr '\n' ' ')"
+		else
+			sleep 1
+			wait_status=running
+			kill -0 "$gpud" 2> /dev/null || { wait "$gpud"; wait_status="exit $?"; }
+			fail "the supervisor after the revocation ($wait_status): $(tail -3 "$logs/revoke-display-gpud.log" | tr '\n' ' ' |
+				cut -c1-300)"
+		fi
+	else
+		fail "the display ring: $(tail -2 "$logs/revoke-display-client.log" "$logs/revoke-display-gpud.log" | tr '\n' ' ' |
+			cut -c1-300)"
 		kill -9 "$client" 2> /dev/null
 		wait "$client" 2> /dev/null
 	fi

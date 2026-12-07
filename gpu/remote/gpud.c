@@ -2265,9 +2265,9 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 /*
  * A ring the supervisor serves itself (display, capture) can be taken back before its CLOSE is read: bh_gpu_reset
  * revokes every ring at once when the loader unloads (host/gpu.c, README.md), and a close the daemon has not confirmed
- * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (host/gpu.c, gpu_fault), and it killed the
- * daemon at the end of every P1 and T12 trial run: bgr_sleep_end on the display ring, right after the poll that the
- * CLOSE records woke (the core dumps of 2026-12-06 and -07 in WSL's crash folder). The handler puts anonymous pages
+ * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (host/gpu.c, gpu_fault), and it ended the
+ * daemon at the end of P1 and T12 trial runs: bgr_sleep_end on the display ring, right after the poll that the CLOSE
+ * records woke (four core dumps of 2026-12-07 read, of the ten in WSL's crash folder). The handler puts anonymous pages
  * where the ring was mapped, so that the access completes on memory nobody shares, and marks the ring revoked; the loop
  * then neither drains nor waits on it, and unmaps it once it has read the CLOSE that came with the revocation. A fault
  * outside these rings is not the host's revocation: the default action, as before.
