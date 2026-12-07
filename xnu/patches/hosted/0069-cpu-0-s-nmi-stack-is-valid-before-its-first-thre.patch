@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 7 Dec 2026 10:53:27 +0900
+Subject: [PATCH] hosted: CPU 0's NMI stack is valid before its first thread
+
+Two gaps left by "an NMI is safe on every CPU from its first instruction on XNU's IDT", both on the way to the stack
+an NMI's state is saved on:
+
+- CPU 0's TSS had IST2 (the NMI stack) at low_eintstack, the top of the very stack CPU 0 runs on until its first
+  thread, so an NMI's frame overwrote i386_init's. A hosted CPU 0 gets the fault stack cpu_data_realloc gives it
+  later (scfstks[0]) from cpu_desc_init on.
+- idt64_nmi fell back to CPU_KERNEL_STACK, 0 until Load_context, when the interrupted stack was neither the kernel nor
+  the interrupt stack. That is CPU 0 after cpu_data_realloc has moved CPU_INT_STACK_TOP and before its first thread,
+  or an AP on mp_slave_stack before x86_init_wrapper. The frame then went to the top of the address space. It now
+  stays on the interrupted stack. Only that state, where XNU could not take an NMI at all, changes, so this is not
+  conditional on a hosted kernel (the doublemapped entry cannot test beringia_hook cheaply).
+
+A run with debug_early_nmis aimed at CPU 0 between cpu_data_realloc and its first thread found a third gap. There
+CPU 0 runs init_thread, whose task is still NULL until task_init, and it is off its new interrupt stack. So the NMI
+takes hndl_allintrs' normal path, and TASK_VTIMER_CHECK read NULL+0x34 (panic, hndl_allintrs+0x7b). A NULL task now
+skips that check as a missing thread does.
+
+cpu_desc_load also sets the shadow task CR3 and the exception stack every time, not only when they are 0.
+---
+ osfmk/i386/mp_desc.c | 19 +++++++++++++------
+ osfmk/x86_64/idt64.s | 16 +++++++++++++++-
+ 2 files changed, 28 insertions(+), 7 deletions(-)
+
+diff --git a/osfmk/i386/mp_desc.c b/osfmk/i386/mp_desc.c
+index 8ea5396..975fdff 100644
+--- a/osfmk/i386/mp_desc.c
++++ b/osfmk/i386/mp_desc.c
+@@ -410,6 +410,17 @@ cpu_desc_init(cpu_data_t *cdp)
+ 		 */
+ 		master_ktss64.ist2 = (uintptr_t) low_eintstack;
+ 		master_ktss64.ist1 = (uintptr_t) low_eintstack - sizeof(x86_64_intr_stack_frame_t);
++		/*
++		 * BERINGIA: low_eintstack is also the top of the stack CPU 0 runs on until its first thread (vstart hands
++		 * it to x86_init_wrapper), so an NMI, which a hosted CPU takes from the start, would push its frame over
++		 * i386_init's. Use the fault stack cpu_data_realloc gives CPU 0 later, from now on.
++		 */
++		if (beringia_hosted()) {
++			uintptr_t fstk_top = (uintptr_t) &scfstks[0].fstk[0] + FSTK_SZ;
++
++			master_ktss64.ist2 = fstk_top;
++			master_ktss64.ist1 = fstk_top - sizeof(x86_64_intr_stack_frame_t);
++		}
+ 	} else if (cdi->cdi_ktssu == NULL) {    /* Skipping re-init on wake */
+ 		cpu_desc_table64_t      *cdt = (cpu_desc_table64_t *) cdp->cpu_desc_tablep;
+ 
+@@ -501,12 +512,8 @@ cpu_desc_load(cpu_data_t *cdp)
+ 	if (beringia_hosted()) {
+ 		cpu_data_t *shadow = (cpu_data_t *)cdp->cd_shadow;
+ 
+-		if (shadow->cpu_shadowtask_cr3 == 0) {
+-			shadow->cpu_shadowtask_cr3 = get_cr3_raw();
+-		}
+-		if (cdp->cd_estack == 0) {
+-			cdp->cd_estack = shadow->cd_estack = cdi->cdi_sstku;
+-		}
++		shadow->cpu_shadowtask_cr3 = get_cr3_raw();
++		cdp->cd_estack = shadow->cd_estack = cdi->cdi_sstku;
+ 	}
+ 
+ 	postcode(CPU_DESC_LOAD_GDT);
+diff --git a/osfmk/x86_64/idt64.s b/osfmk/x86_64/idt64.s
+index 1387299..46bf892 100644
+--- a/osfmk/x86_64/idt64.s
++++ b/osfmk/x86_64/idt64.s
+@@ -495,7 +495,15 @@ Entry(idt64_nmi)
+ 	cmp	%rcx, %rax
+ 	jb	3f			/* yes */
+ 5:
+-	mov    %gs:CPU_KERNEL_STACK, %rcx
++	/*
++	 * BERINGIA: CPU_KERNEL_STACK is 0 until the CPU's first thread (Load_context). Before that a CPU can be on a stack
++	 * that is neither: CPU 0 on its boot interrupt stack once cpu_data_realloc has moved CPU_INT_STACK_TOP, an AP on
++	 * mp_slave_stack before x86_init_wrapper. A hosted CPU takes NMIs there: stay on the interrupted stack.
++	 */
++	mov	%gs:CPU_KERNEL_STACK, %rax
++	test	%rax, %rax
++	jz	3f
++	mov	%rax, %rcx
+ 3:
+ 	/* 16-byte-align kernel/interrupt stack for state push */
+ 	and	$0xFFFFFFFFFFFFFFF0, %rcx
+@@ -1680,6 +1688,12 @@ UNWIND_DIRECTIVES
+ 	cmpq	$(4096), %rcx		/* BERINGIA: no thread yet (L_set_act): no task */
+ 	jb	L_allintrs_no_task
+ 	mov	TH_TASK(%rcx), %rbx
++	/*
++	 * BERINGIA: and a thread without a task: CPU 0's init_thread until task_init, which kernel_bootstrap runs after
++	 * machine_init. In between CPU 0 is off its (reallocated) interrupt stack, so a hosted NMI comes this way.
++	 */
++	testq	%rbx, %rbx
++	jz	L_allintrs_no_task
+ 	TASK_VTIMER_CHECK(%rbx, %rcx)
+ L_allintrs_no_task:
+ 
