@@ -203,3 +203,15 @@ from the single-volume image; the container image carries it, but this test has 
 single-volume image remotemanagementd crashed in every run within minutes of the boot (the same notes; not verified),
 and the first version of this test allowed it by default; on the container image that is not checked, so nothing is
 allowed by default (`BERINGIA_STRESS_ALLOW=remotemanagementd` allows it for a comparison).
+
+## End-to-end: the developer tools
+
+```sh
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/developer-tools.sh [--install]
+```
+
+The check for [docs/plan.md](../docs/plan.md)'s row 3 (Command Line Tools, Homebrew): in the run that is going (the
+armed one, booted with the key), over ssh, it checks `xcode-select -p`, clang, git, Homebrew and `brew install jq`, and
+`xcodebuild` when Xcode is there (SKIP otherwise). With `--install` it first tries to install the Command Line Tools
+(`softwareupdate`) and Homebrew (its install script) when they are missing. It does not stop the run. Results:
+`<run dir>/devtools/result.txt` (and the commands' output in `checks.txt`). Not run yet.
