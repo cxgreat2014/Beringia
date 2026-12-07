@@ -3,11 +3,15 @@
  * beringia-windowlist: a read-only snapshot of the GUI session's display set and window list.
  *
  * Used for the boot UI question (does InstallerProgress still have a window when the presented
- * surface goes black, and which display set is online). It must run inside the GUI session — as a
- * gui/501 launch agent (tools/disk/probe-daemon.py --aqua org.beringia.windowlist), not from a root
- * ssh session, which is a different login context and sees a different window server.
+ * surface goes black, and which display set is online). It must run inside a GUI session as a
+ * launch agent, not from a root ssh session, which is a different login context and sees a
+ * different window server. tools/disk/probe-daemon.py installs it as one of two agents:
+ *   --session LoginWindow --interval 2 org.beringia.windowlist-lw: in the login window's session,
+ *     before a login (as root), a snapshot every 2 s into /var/tmp/org.beringia.windowlist-lw.log;
+ *   --aqua org.beringia.windowlist: in the user's session (gui/501) after the login, a snapshot at
+ *     load and at each launchctl kickstart into /var/tmp/org.beringia.windowlist.log.
  *
- * Output (stdout, which the agent redirects to /var/tmp/org.beringia.windowlist.log):
+ * Output (stdout, which the agent redirects to its log):
  *   == windowlist <epoch> pid=N
  *   == displays
  *   display 0x... online=1 asleep=0 active=1 builtin=1 1280x800
@@ -15,6 +19,8 @@
  *   == windows
  *   win 42 owner=143(WindowServer) layer=0 alpha=1.00 onscreen=1 bounds=1280x800@0,0
  *   (with --verbose: the full CFShow of each window dictionary)
+ * onscreen is 1 or 0: CGWindow.h makes kCGWindowIsOnscreen an optional key, absent when the window
+ * is not ordered on screen.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -42,7 +48,7 @@ static void print_window(CFDictionaryRef d)
 	CFBooleanRef on;
 	char name[256] = "?";
 	double alpha = 0.0;
-	int onscreen = -1;
+	int onscreen = 0;
 
 	num(d, kCGWindowNumber, &id);
 	num(d, kCGWindowOwnerPID, &pid);
@@ -56,7 +62,7 @@ static void print_window(CFDictionaryRef d)
 	a = d ? CFDictionaryGetValue(d, kCGWindowAlpha) : NULL;
 	if (a)
 		CFNumberGetValue(a, kCFNumberDoubleType, &alpha);
-	on = d ? CFDictionaryGetValue(d, CFSTR("CGWindowIsOnscreen")) : NULL;
+	on = d ? CFDictionaryGetValue(d, kCGWindowIsOnscreen) : NULL;
 	if (on)
 		onscreen = CFBooleanGetValue(on);
 	printf("  win %ld owner=%ld(%s) layer=%ld alpha=%.2f onscreen=%d bounds=%.0fx%.0f@%.0f,%.0f\n",

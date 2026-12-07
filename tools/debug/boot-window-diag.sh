@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # One snapshot of the GUI session's display set and window list for the boot UI question.
 # Runs as an experiment.sh --do action from the repository root:  boot-window-diag.sh EVIDENCE_DIR
-# Kickstarts the gui/501 agent org.beringia.windowlist (installed by run-p1.sh's patch chain) and
-# harvests /var/tmp/org.beringia.windowlist.log, the InstallerProgress/WindowServer process state,
-# and a CoreDisplay log section. GUI state must come from the gui/501 session, not a root ssh session.
+# Kickstarts the gui/501 agent org.beringia.windowlist (installed by run-p1.sh's patch chain; gui/501
+# exists only after a login) and harvests /var/tmp/org.beringia.windowlist.log; copies the snapshots the
+# login window's agent org.beringia.windowlist-lw (probe-daemon.py --session LoginWindow --interval 2)
+# has taken every 2 s so far; saves the full process list, InstallerProgress's log lines and a
+# CoreDisplay log section. GUI state must come from an agent in a GUI session, not a root ssh session.
 set -uo pipefail
 [ $# -ge 1 ] || { echo "usage: boot-window-diag.sh EVIDENCE_DIR" >&2; exit 2; }
 ev=$1
@@ -59,6 +61,7 @@ say "kickstart org.beringia.windowlist"
 ssh_run 20 'echo beringia | sudo -S launchctl kickstart -k gui/501/org.beringia.windowlist' >> "$log" 2>&1
 ssh_run 20 'ps -A -o pid,stat,comm' > "$ev/ps-full-$ts.log" 2>&1
 ssh_run 20 'cat /var/tmp/org.beringia.windowlist.log' >> "$log" 2>&1
+ssh_run 20 'cat /var/tmp/org.beringia.windowlist-lw.log' > "$ev/windowlist-lw-$ts.log" 2>&1
 ssh_run 20 'echo beringia | sudo -S log show --last 90s --info --debug --predicate "eventMessage CONTAINS \"InstallerProgress\"" | tail -100' > "$ev/installer-log-$ts.log" 2>&1
 ssh_run 20 'echo beringia | sudo -S log show --last 90s --info --debug --predicate "subsystem == \"com.apple.CoreDisplay\"" | tail -400' > "$ev/coredisplay-$ts.log" 2>&1
 say "done"
