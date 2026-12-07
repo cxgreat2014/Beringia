@@ -700,19 +700,30 @@ over 120 Linux boots. It can only be renamed while the VM is down, so it is rota
 through `scripts/run/wsl-restart.ps1` (Windows PowerShell; `scripts/run/install-watchdog.ps1` installs it as
 `%USERPROFILE%\xnu-work\beringia-wsl-restart.ps1`, which runs while WSL is down):
 
-1. `wsl --shutdown` (`--shutdown --force` after 90 s, or at once with `-Force`), then the VM's `vmmemWSL` process gone;
+1. `wsl --shutdown` (`--shutdown --force` after 90 s, or when the VM is still up half a minute later, or at once with
+   `-Force`), then the VM's `vmmemWSL` process gone (exit 1 if it stays);
 2. up to 60 s for the watchdog to save and disarm armed runs (it copies their part of the log when their VM goes);
 3. the log renamed to `wsl-console-<yyyyMMdd-HHmmss>.log` next to it. Not when it is still in use or a run is still
    armed: then a warning, no rotation, and the restart goes on;
-4. only the newest rotated log stays on C:; older ones are copied to `E:\beringia-archive\console-logs\`, checked by
-   size and SHA-256, and only then deleted (kept on C:, with a warning, when `E:\beringia-archive` is missing or a
-   copy differs);
-5. `wsl -d Ubuntu-24.04 -- true`, and a check that WSL made a new `wsl-console.log` and writes to it (exit 3 if not).
+4. `wsl -d Ubuntu-24.04 -- true` (exit 2 if it fails), and a check that WSL made a new `wsl-console.log` and writes to
+   it (exit 3 if not);
+5. only then, with WSL up and only after a restart that worked, the archive: only the newest rotated log stays on C:,
+   older ones go to `E:\beringia-archive\console-logs\`. A copy is written through (`FileOptions.WriteThrough`, then
+   flushed to the disk) and checked by its size and by a SHA-256 read past the Windows cache (`FILE_FLAG_NO_BUFFERING`:
+   E: is a USB disk with write caching, and a read-back from the cache would not show that the bytes reached it); only
+   then is the C: file deleted. It stays on C:, with a warning, when `E:\beringia-archive` is missing, a copy differs,
+   or 600 s pass (`-ArchiveSeconds`); nothing is copied with `-NoArchive` or while
+   `%USERPROFILE%\xnu-work\console-archive.hold` exists (its first line, the reason, is logged): create that file to
+   keep the restarts off E:. `-ArchiveOnly` is this step alone.
 
 Its log is `%USERPROFILE%\xnu-work\wsl-restart.log`; exit status 0 (warnings in the log), 1 the VM did not go down, 2 it
-did not start, 3 no new console log. runq-service's automatic restart after a wedge (`r0/runq`) runs it too. A VM that
-resets by itself (a panic, `panic=-1`) or is started by any `wsl.exe` does not rotate the log: it grows until the next
-restart through the script. `tests/run/wsl-restart.ps1` tests it with a fake `wsl.exe`.
+did not start, 3 no new console log; an unknown parameter is an error. runq-service (`r0/runq`) runs it, with
+`-NoArchive`, for its automatic restart after a wedge and, with `-IfDown` (nothing while the VM runs, no shutdown when it
+is down), whenever it finds the distribution down and starts it again: after a crash, or after the watchdog's
+`wsl --shutdown --force` on a hang. Then it starts the archive apart (`-ArchiveOnly`), without waiting for it, so that
+WSL never waits on E:. A VM that resets by itself (a panic, `panic=-1`) and is started again at once by some `wsl.exe`,
+before runq-service sees it down, is not rotated there: it goes on appending to the same file, and the next rotation
+takes those bytes with the rest. `tests/run/wsl-restart.ps1` tests the script with a fake `wsl.exe`.
 
 A run's copies of the log hold only its own bytes: since `b13d9a9` (2026-12-07) the watchdog copies only the run's
 part (see [The watchdog](#the-watchdog)), and `scripts/run/console-check.sh`, run by `experiment.sh` at the end of a
