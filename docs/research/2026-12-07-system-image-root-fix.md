@@ -1743,3 +1743,371 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
 - 记入 `docs/current-issues.md`，作为未决问题，附上述证据和每个实例的内存数字。那两个“300 s 内没有开始加载”的 run 和“与镜像的关系”都标为未核实，并写明哪种对照能裁定。
 - 没有改检查，也没有改它的等待时间。
 - 留给 Task 8：在 tests/README 里写一句，`safari-loads-page` 的像素那一半不靠页面也能满足，真正决定 PASS 的是脚本报告。
+
+## 9. Task 9：golden 带上 SIP 的文件保护；加载器能不能改用 0x6d
+
+问题：第 7 节证实，镜像没有 SIP 标志，所以加载器保留了 `CSR_ALLOW_UNRESTRICTED_FS`（0x6f）。用户 2026-12-07 决定把后续并入本计划。目标是让 golden 在构建时就带上真实 macOS 上的 SIP 保护，加载器改用 0x6d，不加每次 run 的修补，也不在 XNU 里加例外。按要求先读源码和资产，由证据定方案，再实现和验证。
+
+XNU 源码指 `/home/solar/w/xnu-recover`（`xnu-12377.1.9-71-g6785437`）。
+
+提交号：本节的 run 是在 rebase 之前做的，`meta.txt` 记的是当时的提交号。rebase 到 main `40d6b01` 之后，`7f33e6e`（镜像步骤加 0x6d）变为 `0303ca3`，`22566c9`（加载器改回 0x6f）变为 `15e943a`，内容不变。分析脚本只放在 r0 的工作区 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/t9/`，不进仓库。它们的输出放在 `/home/solar/beringia-work/wt/tmp-rootfix9/analysis/`，镜像的证据放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/`。
+
+### 9.1 XNU：什么样的 vnode 算 “SIP-protected”
+
+- **shared region 的检查**，`bsd/vm/vm_unix.c` 里对每个 cache 文件依次做：
+  - `:1342-1401`：trust cache 的捷径，只在 `XNU_TARGET_OS_OSX && __arm64__` 下编译，x86 没有。
+  - `:1403-1429`：属主必须是 uid 0。
+  - `:1435-1469`（`CONFIG_CSR`）：`csr_check(CSR_ALLOW_UNRESTRICTED_FS) != 0` 时，用 `vnode_getattr` 取 `va_flags`，`:1453` 只看 `va.va_flags & SF_RESTRICTED`。不看扩展属性，也不看卷是否 sealed、卷的 role。
+  - `:1470-1502`：没有 `CONFIG_CSR` 的设备才检查卷，x86 macOS 不走这里。
+  - `:1504-1542`：目录检查，与 SIP 无关（7.1）。
+- **KC 的检查**，`libkern/c++/OSKext.cpp:13558-13579`：写法相同，只看 `SF_RESTRICTED`。
+  - 只用于 Pageable KC 和 Aux KC。
+  - 镜像里没有 Aux KC：源树 `final-root/Library/KernelCollections/` 是空的。
+- **XNU 里用到 `CSR_ALLOW_UNRESTRICTED_FS` 的全部位置**（`grep -rn CSR_ALLOW_UNRESTRICTED_FS`）：
+  - `osfmk/ipc/mach_port.c:2519`
+  - `osfmk/kern/ipc_tt.c:3896`
+  - `libkern/c++/OSKext.cpp:13561`
+  - `bsd/vm/vm_unix.c:558`、`:1436`
+  - `iokit/Kernel/IOPlatformExpert.cpp:142`
+
+  其中只有 `vm_unix.c:1436` 和 `OSKext.cpp:13561` 两处看文件，看的都是 `SF_RESTRICTED`。
+- **`CSR_ALLOW_UNAUTHENTICATED_ROOT`（0x800）**：XNU 里没有任何地方检查它。
+  - 只在 `bsd/kern/kern_csr.c:222-227` 出现：设备树的 `lp-sip1` 为真时把它置上。这段在 `CONFIG_CSR_FROM_DT`（`:36-339`）里，x86 不编译。
+  - 0x6f 和 0x6d 都不含这一位。ADR 0011 原来写“加载器加了这一位”，这不对，本任务一并改正（Task 6 审查的 m5）。
+- **ghidra-dump 里调用 `csr_check` 的 kext**（各组件 `index.txt` 里的 `_csr_check`）：
+  - `IOGPUFamily` 的 `IOGPU::start`（`IOGPU__start.c:78`）
+  - `IOAcceleratorFamily2` 的 `IOGraphicsAccelerator2::start`（`IOGraphicsAccelerator2__start.c:158`）
+
+  两处都只查 0x10（`CSR_ALLOW_APPLE_INTERNAL`），与 0x2 无关。Metal、SkyLight、QuartzCore、TCC 的反编译里，没有 `csr_check`、`rootless` 或 `GPUBundles` 的引用。
+
+### 9.2 APFS 怎样把这一位报给 VFS
+
+- **apfs.kext 不在 ghidra-dump 里**（30 个组件中没有）。它的 getattr 怎样拼出 `va_flags`，是直接用 inode 的 `bsd_flags`，还是会为 sealed 卷或 System role 另加标志，**未核实**。
+  - 下一步：用 Ghidra 打开 KDK 里的 `apfs.kext`，读它的 vnop_getattr。
+- **Apple 自己的 APFS 镜像把这一位存在 inode 里。** 用只读脚本 `a02-walk.py` 读 catalog：
+  - **OS cryptex 镜像**：`build/full-system-rebuild/system-cryptex-metadata.dmg`，是由 OTA 的 RIDIFF 模板还原出来的，见 `analysis/p3-cryptex/notes.md`。
+    - `/System/Library/dyld/dyld_shared_cache_x86_64h`，以及 `.01`、`.02`、`.04`–`.06`、`.atlas`、`.map`，`bsd_flags` 都是 `0x00080020`，即 `SF_RESTRICTED|UF_COMPRESSED`。
+    - `.03` 读不到：还原的模板里有 9 个 catalog 节点不在对象映射中，它的记录在其中。notes.md 也记录了 linux-apfs 读它时报 EIO。
+  - **App cryptex 镜像**：`installer/ota-25A353-full/app-patch/reference/090-87766-656.dmg`，是 Apple 的原始 dmg。Safari 的文件是 `0x00080000` 或 `0x00080020`。
+  - 读这两个 sealed 卷时，catalog 索引节点里的子节点 oid 要加上根节点的 oid（linux-apfs-rw 0.3.22 `btree.c:43-51`）。
+- **linux-apfs-rw 不会丢这一位。** 读 inode 时保留全部 `bsd_flags`（`inode.c:819`），写回时原样写出（`:1577`），只改它映射到 Linux 的 immutable、append、nodump 三位（`:2376-2412`）。之后再以读写方式挂载 System 卷，标志也还在。
+- **结论**：按 Apple 镜像的做法，把 `SF_RESTRICTED` 写进 inode。如果 apfs.kext 把 inode 的 `bsd_flags` 原样报给 VFS，0x6d 下 shared region 就会接受这些文件。9.7 的 run 直接检验这一点。
+
+### 9.3 真实 macOS 上哪些文件带这一位（25A353 的资产）
+
+| 来源 | 记录了什么 | 结果 |
+|---|---|---|
+| OTA mtree `090-87660-607.dmg.aea.x86.mtree`（`analysis/mtree-25A353/x/mtree.txt`） | 路径、类型、inode | 没有 `flags=` 关键字（`grep -c` 为 0），不能用作依据 |
+| 系统 payload 的 Apple Archive `build/full-system-rebuild/full-system-25A353.aar`（由 `scripts/assets/decode-pbzx.py` 从 payload 分块解出，`docs/setup/macos-assets.md:13-18`），以及它的逐项扫描 `.scan.jsonl` | 213 939 项都有 `FLG` | 见下表。`XAT` 中有 752 个 `com.apple.rootless` 和 1 个 `com.apple.fs.altlink` |
+| OTA 的 `firmlinks_payload`（YAA） | 18 项的 `FLG` 和 `XAT` | 与 `build-container.sh:162-169` 的取值一致；4 个 Assets 目录还带 `com.apple.rootless` = `MobileAsset` |
+| OS cryptex 镜像（9.2） | 7 651 个名字的 inode `bsd_flags` | 除 `/` 和 `/System/Library/Extensions`（这两个是 `0x00100000`，即 `SF_NOUNLINK`）外，都带 `SF_RESTRICTED` |
+| App cryptex 镜像（9.2） | 3 205 个名字 | 不带 `SF_RESTRICTED` 的：`/`、`/Library` 及其下、`/usr/share/man` 及其下、`SafariForWebKitDevelopment` |
+| 镜像自己的 `/System/Library/Sandbox/rootless.conf`（106 行，sha256 `28fbeb65…`） | SIP 保护哪些路径、豁免哪些路径、每处的存储类 | 规则见 9.4 |
+
+**payload 的 FLG 分布**（`a01-aarflags.py`）：
+
+| 值 | 个数 |
+|---|---|
+| `0x80000` | 134 767 |
+| `0x80020` | 76 846 |
+| `0x20` | 2 016 |
+| `0x0` | 301 |
+| `0x88000`（`/bin`、`/etc`、`/sbin`、`/tmp`、`/usr`、`/var` 等） | 8 |
+| `0x100000`（根目录） | 1 |
+
+- 不带 `SF_RESTRICTED` 的共 2 317 项，其中 1 537 项在 `System/Library/Templates/Data` 下，780 项在 `usr/share/man` 下。
+- `usr/share/man` 下的 780 项全都不带。`Templates/Data` 下有带的，也有不带的。
+
+**rootless.conf 的规则和 Apple 的数据对得上**（`a08-rootless.py`、`a09-xpred.py`）。规则按 9.4 的写法，对每个路径取最具体的条目：
+
+| 对照 | 条目数 | 与规则不符 |
+|---|---|---|
+| payload 的 `SF_RESTRICTED` | 213 939 | 1：`/System/Library/Templates/Data/usr`。Apple 给了 `0x88000`，配置却豁免整个 `Templates/Data` |
+| OS cryptex 镜像 | 7 651 | 0 |
+| App cryptex 镜像 | 3 205 | 0。`rootless.py check` 读这个镜像：`differences: none`，连 2 个 `com.apple.rootless` 也一致 |
+| payload 的 `com.apple.rootless`（放在哪些 inode 上、值是什么） | 752 | 1：同一个 `Templates/Data/usr` |
+
+- 规则预测的 751 个属性，位置和类名与 payload 逐个相同。值为空的 719 个；有类名的包括 `apfs_boot_mount` 7 个、`KernelExtensionManagement` 6 个、`MobileStorageMounter` 4 个、`MobileAsset` 4 个、`early_boot_mount` 2 个等。
+- Apple 镜像里这个属性的记录是 flags 2（`DATA_EMBEDDED`），空值的长度为 0（`a10-cxattr.py`）。
+
+**旧 golden**（`cf8657a9…`，`rootless.py check`，输出在 `analysis/check-golden-cf8657a9.txt`）：
+
+- System 卷有 476 763 个 inode，其中 461 429 个按规则受保护。
+- 只有 5 个带 `SF_RESTRICTED`，就是 `build-container.sh` 设过的 5 个 firmlink 目录；其余 461 424 个都没有。
+- 应有的 746 个 `com.apple.rootless` 一个也没有。
+
+**逐项用 Apple 的数据覆盖不了这个镜像**（`a04-cmp.py`、`a05-none.py`）：
+
+- 旧 golden 的 System 卷有 476 762 个名字。
+  - 只在 payload 里的有 213 855 个；
+  - 在 OS cryptex 里的有 4 564 个，其中 69 个 payload 里也有；
+  - 来自 App cryptex（Safari）的有 2 168 个；
+  - 另有 30 379 个目录只是上述路径的上级目录；
+  - 剩下 225 796 个（文件 128 390 个）在哪份 Apple 数据里都没有，例如 `System/Library/PrivateFrameworks` 下的 62 444 个。
+- 这些文件当初是怎么进入 `system.cryptex.img` 的，未核实（M5 时手工构建）。
+- 所以按 payload 逐项照抄 FLG，有一半以上的文件没有依据可查。rootless.conf 的规则则对每个路径都有答案，并且在 Apple 有数据的 224 795 项上与之相符（只差上面那一项）。
+
+### 9.4 方案
+
+**选定：构建时按 System 卷自带的 rootless.conf 设置 SIP 的文件保护**（`tools/disk/rootless.py`，由 `build-container.sh` 调用）。
+
+- **规则。**
+  - 每行是 `类<TAB>路径`。类为 `*` 表示豁免；为空表示保护；其他类名表示保护，并允许该存储类的持有者写入。
+  - 一个条目覆盖该路径及其下的全部内容，最具体的条目优先；`路径/*` 只覆盖路径下的内容，不含路径本身。
+  - 没有任何条目覆盖的路径，不受保护。
+- **写入。**
+  - 每个受保护的 inode：`SF_RESTRICTED`。
+  - 每个保护条目所指的 inode（`路径/*` 则是路径下的每一项）：`com.apple.rootless` 属性，值为类名。
+- **为什么是它。**
+  - 它是镜像自带的 Apple 配置，不需要新的构建输入。
+  - 每个路径都有答案（9.3）。
+  - 在 Apple 有数据的地方，它与 Apple 的标志和属性一致（9.3）。
+  - XNU 的两处检查只看这一位（9.1）。
+- **没有选的做法。**
+  - 只给 dyld cache 设标志：与真实系统不一致，下一处检查（例如 KC）还会缺。
+  - 按 payload 的 FLG 逐项照抄：覆盖不到一半（9.3），还要把 9.4 GB 的归档当作构建输入。
+  - 在 XNU 里加例外，或每次 run 修补：违反本计划的全局约束。
+- **范围。**
+  - 只做 System 卷。XNU 的两处检查看的文件都在 System 卷上。
+  - Data 卷上 rootless.conf 也保护了一些位置，例如 `/Library/Apple`、`/Library/GPUBundles`、`/private/var/db/SystemPolicyConfiguration`。在 Mac 上，这些位置在安装时由 `Templates/Data` 带着标志拷过去；这里还没有设，见 9.9。
+  - 不改与 SIP 无关的位：`/bin` 等的 `UF_HIDDEN`、根目录的 `SF_NOUNLINK`。也不设 `UF_COMPRESSED`：镜像里的文件是解压后的。
+- **加载器**：
+  - 0x6f 改为 0x6d（`7f33e6e`），即 `CSR_DISABLE_FLAGS`（0x7f）去掉 0x10 和 0x2；其余几位保持 `csrutil disable` 的设置，与原来相同。
+  - 结果：系统能启动，但用户空间有失败（9.7、9.8）。提交里又改回 0x6f（9.10）。
+
+### 9.5 实现与测试
+
+分支 `tmp/rootfix-t9`，worktree `/home/solar/wt/tmp-rootfix9`，构建根 `/home/solar/beringia-work/wt/tmp-rootfix9/build`。提交 `7f33e6e`：
+
+- **`tools/disk/rootless.py`**，三种用法：
+  - `xattrs CONF ROOT`：在已挂载的卷上，经 linux-apfs-rw 的 `osx.` 前缀写 `com.apple.rootless`。
+  - `flags CONF IMAGE VOLUME`：在卸载后的镜像上，遍历 catalog，给受保护的 inode OR 上 `SF_RESTRICTED`，并重算改过的节点的校验和。写法与 `apfs-inode-flags.py` 相同。
+  - `check CONF IMAGE VOLUME [PATH...]`：只读。每个 inode 的这一位、每个 `com.apple.rootless`，都要与配置一致，有一处不一致就 rc=1；同时打印所列路径的标志。
+- **`tools/disk/build-container.sh`**：
+  - System 卷拷完、卸载之前，取卷上自己的 rootless.conf，写属性；
+  - 卸载之后，写标志，再检查，检查不过就 `die`；
+  - 文件头加一条说明。
+- **`loader/boot.c`**：`csrActiveConfig` 由 0x6f 改为 0x6d，注释按新事实重写。
+- **`tools/disk/README.md`**：新增一节 `rootless.py`。
+- **`tests/tools/test_rootless.py`**，11 项：
+  - 规则（用自拟的 rootless.conf，不用 Apple 的文件）；
+  - 属性的位置（在临时目录树上）；
+  - 在 mkapfs 建的容器上运行 `flags` 和 `check`，之后 apfsck 通过；`flags` 跑第二遍不改任何字节；
+  - build-container.sh 在 System 卷那一遍里调用这些步骤，并且 check 不过就失败；
+  - 加载器的值不含 0x2 和 0x10。这一项在 `22566c9` 里随加载器改回 0x6f 删去，剩下 10 项。
+
+**先失败后通过：**
+
+- 只放入测试时：`Ran 11 tests … FAILED (failures=4, errors=7)`。errors 是因为工具不存在；failures 是构建脚本的 3 项和加载器的 1 项。
+- 实现之后：`Ran 11 tests … OK`；`python3 -m unittest discover -s tests/tools`：`Ran 179 tests … OK`。
+
+**linux-apfs-rw 写这个属性**（作业 `rootfix-t9-build-a-505995`，用临时 mkapfs 容器，不是 run）：
+
+- 在目录、文件和符号链接上各写一个，其中一个带类名 `apfs_boot_mount`，其余为空值，全部成功。
+- 读回的记录是 flags 2，长度 0 或 15，与 Apple 镜像里的记录形状相同；apfsck 通过。
+- 空值能写成功，是因为内核把长度为 0 的值当作空属性，而不是删除（WSL 内核 `fs/xattr.c:198-199`）。
+
+### 9.6 新 golden
+
+作业 `rootfix-t9-golden-613193`（`--slot whole`，root，树 `7f33e6e`，干净）：
+
+- **命令**：`tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img /home/solar/beringia-work/wt/tmp-rootfix9/golden/system.container.img`，用时 241 s。
+  - 构建输入与 Task 3 相同：同一个 `system.cryptex.img`，`BERINGIA_APP_CRYPTEX` 也相同。
+  - 共享的 golden 没有动。
+- **构建日志**：
+  - `com.apple.rootless set on 746 entries (28 with a storage class)`
+  - `volume 0: SF_RESTRICTED set on 461424 of the 461429 protected inodes (476763 inodes)`
+  - `volume 0: 476763 inodes, 461429 protected, 746 com.apple.rootless attributes; differences: none`
+  - apfsck 没有报告问题。
+- **新 golden**：sha256 `486dac20a1fec078d9be76733faa13b79b713e09609d9b7a2dae8aef1e4e00e7`，`chattr +i`。
+- **与共享 golden 对比**：4 个卷的 files、dirs、next_obj_id 都相同。不同的只有卷组 UUID，以及 xid（285 对 301）。
+- **离线复查**（同一作业）：
+  - 以只读方式挂载新镜像，取回 rootless.conf；它的 sha256 `28fbeb65…` 与 `final-root` 里的那份相同。
+  - 再跑一次 `rootless.py check`：`differences: none`，rc=0。
+  - 所列路径的结果（`evidence/image-root-fix/t9/check-new-golden.txt`）：
+
+| 路径 | bsd_flags | com.apple.rootless |
+|---|---|---|
+| `/System/Library/dyld/dyld_shared_cache_x86_64h`，以及 `.01`–`.06`、`.atlas`、`.map`（9 个） | 均为 `0x00080000` | — |
+| `/System/Library/KernelCollections/SystemKernelExtensions.kc` | `0x00080000` | — |
+| `/System`、`/etc` | `0x00080000` | `''` |
+| `/System/Library/Extensions`（配置豁免）/ `.../IOGraphicsFamily.kext` | `0` / `0x00080000` | — / `''` |
+| `/System/Volumes/Data` / `/System/Volumes/Preboot` | `0x00080000` | `apfs_boot_mount` / `early_boot_mount` |
+| `/System/Library/Assets`（firmlink） | `0x00880000` | `MobileAsset` |
+| `/System/Library/Caches`（firmlink，豁免）、`/usr/share/man`（豁免） | `0x00900000`、`0` | — |
+| `/System/Applications/Safari.app` / `.../SafariForWebKitDevelopment`（豁免） | `0x00080000` / `0` | — |
+
+- **旧 golden 的同一检查**（9.3）：rc=1，461 424 个 inode 缺这一位，746 个属性缺失。这就是 golden 这一层的“先失败后通过”。
+
+### 9.7 run：0x6d 与 0x6f，同一个新 golden
+
+所有作业都用 `--slot whole`，用本树的构建：KC `8f625294…`、host 模块 `160077a4…`；`BERINGIA_GOLDEN` 指向新 golden，`meta.txt` 的 `golden=` 记的就是它。
+
+**e2e**：命令是 `env BERINGIA_NO_BUILD=1 tests/e2e/chrome-desktop.sh`，树是 `7f33e6e`，SSH key 和共享与 Task 6、7 相同。
+
+| | 0x6d | 0x6f（对照） |
+|---|---|---|
+| 作业 / run | `rootfix-t9-e2e-6d-615353` / `20261207-235719` | `rootfix-t9-e2e-6f-615408` / `20261208-000931` |
+| loader | 本树构建，`movl $0x6d,0x498(...)`，sha256 `4e02774a…` | 同一棵树，`boot.c` 临时改成 0x6f 构建一次后立即还原，`movl $0x6f`，`c5864165…`；run 之后重新构建回 0x6d（`e109458a…`） |
+| console 中的 `not SIP-protected` | 0 | 0 |
+| console 中的 `panic(cpu` | 0 | 0 |
+| 结果 | `passed 15, failed 6` | `passed 22, failed 0` |
+
+**0x6d**，`e2e/result.txt` 原文（`ssh-password-refused` 一行末尾的 `\r` 未保留，两份都是；这一份 `crash-reports` 一行末尾的空格也未保留）：
+
+```
+e2e run 20261207-235719, https://www.baidu.com, 2026-12-08T00:05:28+09:00, tree 7f33e6e
+PASS xnu-running                state running
+PASS vmbus-off-hosted-cpus      moved: none recorded
+PASS macos-dhcp-lease           192.168.77.42
+PASS ssh-into-macos             Darwin 25.0.0, macOS 26.0 (25A353)
+PASS beringia-exec              Darwin 25.0.0; stdin and exit status 3 through the channel
+PASS ssh-password-refused       beringia@192.168.77.42: Permission denied (publickey).
+PASS windows-share              /Volumes/Desktop = /mnt/c/Users/solar/Desktop both ways; read 33.9 MB/s write 34.9 MB/s
+FAIL desktop-drawn              1038 colours
+FAIL dock-icons                 42 colours in the Dock's strip
+FAIL chrome-takes-typing        0.000 of the area under the address bar changed
+PASS chrome-file-menu           1.000 of the menu's area changed
+PASS chrome-share-submenu       1.000 of the submenu's area changed
+FAIL chrome-scrolls             0.000 of the page changed scrolling down, 0.000 differs back at the top
+PASS safari-loads-page          0.602 of the middle changed; its script ran: Safari/605.1.15
+PASS apps-open                  windows: Notes, Calculator, TextEdit, System Settings
+PASS clean-halt                 XNU shut down and halted (launchd's path)
+PASS modules-unloaded           beringia_xnu and beringia_host
+PASS linux-log-clean            dmesg after the shutdown
+FAIL desktop-services-stable    crashes/throttled: iconservicesagent 0/0, windowserver 0/0, com.apple.dock 0/0, com.apple.finder 1/0
+SKIP no-bluetooth-spin          no failed lookup of com.apple.server.bluetooth.general.xpc counted (has launchd's message changed?)
+SKIP crash-reports              ExcUserFault_system_installd x1, Google x25,
+PASS chrome-requested-url       www.baidu.com in Chrome's log
+FAIL no-crash-loops             Google x25
+passed 15, failed 6 (/mnt/c/Users/solar/xnu-work/runs/20261207-235719/e2e/result.txt)
+```
+
+**0x6f**，`e2e/result.txt` 原文：
+
+```
+e2e run 20261208-000931, https://www.baidu.com, 2026-12-08T00:17:39+09:00, tree 7f33e6e
+PASS xnu-running                state running
+PASS vmbus-off-hosted-cpus      moved: none recorded
+PASS macos-dhcp-lease           192.168.77.42
+PASS ssh-into-macos             Darwin 25.0.0, macOS 26.0 (25A353)
+PASS beringia-exec              Darwin 25.0.0; stdin and exit status 3 through the channel
+PASS ssh-password-refused       beringia@192.168.77.42: Permission denied (publickey).
+PASS windows-share              /Volumes/Desktop = /mnt/c/Users/solar/Desktop both ways; read 35.2 MB/s write 35.6 MB/s
+PASS desktop-drawn              13695 colours
+PASS dock-icons                 4537 colours in the Dock's strip
+PASS chrome-takes-typing        0.262 of the area under the address bar changed
+PASS chrome-file-menu           1.000 of the menu's area changed
+PASS chrome-share-submenu       1.000 of the submenu's area changed
+PASS chrome-scrolls             1.000 of the page changed scrolling down, 0.000 differs back at the top
+PASS safari-loads-page          0.999 of the middle changed; its script ran: Safari/605.1.15
+PASS apps-open                  windows: Notes, Calculator, TextEdit, System Settings
+PASS clean-halt                 XNU shut down and halted (launchd's path)
+PASS modules-unloaded           beringia_xnu and beringia_host
+PASS linux-log-clean            dmesg after the shutdown
+PASS desktop-services-stable    crashes/throttled: iconservicesagent 0/0, windowserver 0/0, com.apple.dock 0/0, com.apple.finder 0/0
+PASS no-bluetooth-spin          311 failed lookups of com.apple.server.bluetooth.general.xpc (WindowServer 310, corespeechd 1)
+SKIP crash-reports              none
+PASS chrome-requested-url       www.baidu.com in Chrome's log
+PASS no-crash-loops             no process with 3 or more crash reports
+passed 22, failed 0 (/mnt/c/Users/solar/xnu-work/runs/20261208-000931/e2e/result.txt)
+```
+
+- **镜像这一层：**
+  - 0x6d 下 launchd 映射 shared cache 成功，系统启动；ssh、beringia-exec、共享、Safari、四个应用都 PASS。
+  - Pageable KC 在两个 run 里都停在 SIP 检查之前：`Could not get memory control object for file /System/Library/KernelCollections/SystemKernelExtensions.kc.development`，与 7.6 记录的相同。
+  - 结论：XNU 的检查认可了 inode 里的 `SF_RESTRICTED`，9.2 的推断成立。
+- **对照：** 0x6f 下，同一个新 golden 是 22/0，与旧 golden 上的结果相同：Task 6 的 run `20261207-123444`，Task 7 的 run `20261207-203058`。镜像的改动本身没有破坏任何东西。
+
+**P1**：入口 `scripts/run/p1/run-p1.sh`，默认参数，门控为 `p1-gpu`。启动参数含 `beringia_accel=1 beringia_metal=2 beringia_present=2`。每次 run 之前，都先在当时的 HEAD 重建共享的 GPU 产物，`check_artifacts.py` 输出 `OK 4 artifacts`。在 run 进行中，经 ssh 检查 Safari 和 Dock。
+
+| | 0x6d | 0x6f（对照） |
+|---|---|---|
+| 作业 / run | `rootfix-t9-p1-6d-b-810639` / `20261208-012807`（`gate=p1-gpu commit=7f33e6e…`） | `rootfix-t9-p1-6f-868536` / `20261208-021740`（`commit=22566c9…`） |
+| `run-p1.sh` 的退出码 | 0 | 0 |
+| WindowServer | 崩溃 17 次（`WindowServer-2026-12-07-082913.000.ips` 起），ssh 检查时没有 WindowServer 和 Dock 进程 | pid 138，已运行 3 分钟；Dock pid 411；崩溃报告 0 |
+| 画面 | viewer 的最后一帧仍是启动画面（1278 帧，1.0 fps，0.0% 的 tile 有变化） | 桌面、Dock、探针窗口都在（8.8 fps）；gpud `sent=2655 shown=2655 dropped=0` |
+| 统一日志里 `XnuCpuMetal` 的行数 | 0 | 197 |
+| Safari `test -x` | ok | ok |
+| `not SIP-protected` 行数 / panic | 0 / 0 | 0 / 0 |
+| 来宾里的 `ls -lO` | `/System`、`dyld_shared_cache_x86_64h` 显示 `restricted`（macOS 自己读到了这个标志），`/usr/share/man` 显示 `-` | 同左 |
+| `csrutil status` | `unknown (Custom Configuration)` | `disabled` |
+
+- **0x6d 下 WindowServer 的崩溃**：17 份报告都是 `EXC_CRASH`/`SIGABRT`。触发崩溃的线程依次是 `__assert_rtn` < `CoreDisplay_CreateDisplayForCGXDisplayDevice + 3359` < `UpdateCGXDisplayDevice` < `AddCGXDisplayDeviceToDeviceList` < `CGXDisplayDriverInitialize` < `WS::Displays::CoreDisplayManager::initialize()` < `WSInitialize`。
+  - 这个函数为显示器创建 Metal 设备：ghidra-dump 的 `CoreDisplay/_CoreDisplay_CreateDisplayForCGXDisplayDevice.c:173` 调用 `CoreDisplay::CreateMetalDevice(unsigned int)`。
+  - 断言的具体条件，反编译里看不到：`__assert_rtn` 那一支被 Ghidra 略去，**未核实**。
+  - 同一个 run 里没有任何一条插件自己的 `XnuCpuMetal` 日志，0x6f 下有 197 条。所以最可能的解释是：WindowServer 拿不到 remote 版 CPU Metal bundle 提供的 Metal 设备，在建显示器时断言失败。这与 9.8 第 2 条的 e2e 情况相同。
+- **e2e 的 0x6d run**（`20261207-235719`）没有 WindowServer 的崩溃报告：e2e 的 WindowServer 走软件合成（`beringia_metal=1`，JIT 被拒）。那次的崩溃报告是 Chrome helper 25 份、`system_installd` 1 份（9.8）。
+- **结论：0x6d 与 0x6f 不等价。** 镜像这一层，两者都通过：shared cache 能映射，KC 的检查在两者下也一样。但 0x6d 下，e2e 有 6 项失败，P1 没有桌面。
+
+### 9.8 0x6d 下用户空间的失败（统一日志和崩溃报告）
+
+**比较方法：** 统一日志取自两个 run 的 `macos-logs/unifiedlog.jsonl.gz`。`a12-diff.py` 和 `a13-proc.py` 按进程和 `format_string` 分组，只列出在 0x6d 的 run 里出现、而在 0x6f 的 run 里没有的条目。
+
+1. **Chrome 的 helper 在启动时被 dyld 拒绝。**
+   - 25 份崩溃报告全部相同：`Google Chrome Helper (Aperitif Renderer)`，`"termination": {"namespace":"DYLD","indicator":"Library missing"}`。
+   - 原因写的是 `Library not loaded: @executable_path/../../../../Libraries/libaperitif.dylib … Reason: , (security policy does not allow @ path expansion)`。
+   - 它的 `codeSigningFlags` 是 570506001（0x22013b11），其中有 `CS_RESTRICT`、`CS_REQUIRE_LV`、`CS_RUNTIME`；`codeSigningTeamID` 为空。
+   - Chrome 渲染不出页面，所以 chrome-takes-typing、chrome-scrolls、no-crash-loops 失败。0x6f 下同一个二进制正常。
+   - dyld 允不允许展开 @ 路径，是 AMFI 告诉它的（dyld 的 `ProcessConfig::Security`）。AMFI 按什么条件决定，AMFI、dyld 都不在 ghidra-dump 里，**未核实**。
+2. **没有 Metal 设备，所以 Dock 没有画出来。**
+   - iconservicesagent 打出 `No Metal renderer available.` 和 `No accelerated OpenGL renderer available.`（14:58:20），然后是 411 条 `Failed to serialize finalized icon for named: … TextureIOError Code=6` 和 37 条同类错误。
+   - 整个 run 没有一条 `XnuCpuMetal` 的日志。0x6f 下有 4 条：WindowServer、WebKit.GPU、Chrome 都留下了插件自己的行。
+   - 也就是说，0x6d 下没有任何进程加载 `/Library/GPUBundles/XnuCpuMetal.bundle`。这个 bundle 是每次 run 由 `copy-into.py` 拷进 Data 卷的。
+   - desktop-drawn 和 dock-icons 失败（`e2e/desktop.png`：没有 Dock，Chrome 的页面是空白），很可能就是这个原因，但没有单独证实。
+   - P1（0x6d，run `20261208-012807`）的 WindowServer 要用 remote 版的同一个 bundle 拿 Metal 设备。这次没有任何 `XnuCpuMetal` 行，WindowServer 在 CoreDisplay 里 abort 了 17 次，没有桌面（9.7）。
+   - 没有这一位时，是哪项检查拒绝了这个 bundle，**未核实**。可能是 Metal 自己的检查，可能是 AMFI 的库验证（dyld 的 @ 路径策略在同一个 run 里也变了，见第 3 条），也可能是因为 `/Library/GPUBundles` 没有受到保护（rootless.conf 有一行 `KernelExtensionManagement	/Library/GPUBundles`）。9.1 里 ghidra-dump 中的 Metal 没有相关字符串。`gpu/cpu-metal/README.md:10` 说插件靠 `CSR_ALLOW_UNRESTRICTED_FS` 才被信任，这两个 run 与它相符，只是相关，不能说明原因。
+3. **XProtect 拒绝它的规则文件。**
+   - XprotectService 打出 `Rule path is not System Integrity Protected: /Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.yara`，然后是 `No usable yara rules available, failing`。屏幕上出现 “"XProtect" is damaged and can't be opened.” 的提示（`e2e/desktop.png`）。
+   - `/Library/Apple` 是 rootless.conf 保护的 Data 卷位置（一行 `\t/Library/Apple`）。在 Mac 上，它由 `Templates/Data/Library/Apple` 带着 `SF_RESTRICTED` 和 `com.apple.rootless` 建立（9.3：payload 里这一项是 `0x80000`，属性值为空）。本镜像的 Data 卷上没有这些标志（9.4 的范围）。
+4. **mobileassetd 写不进 `/System/Library/AssetsV2`。**
+   - 日志有 `The attempt to create data vault failed, path: /System/Library/AssetsV2/com_apple_MobileAsset_DuetExpertCenterAsset , mode: 755, errno: 1`，还有 27 次删除失败、26 次移动失败（`NSCocoaErrorDomain Code=513`）。
+   - 0x6f 下它打的是 4110 次 `[ROOTLESS_REPO_FIXUP]: Repairing: (/System/Library/AssetsV2)`。
+   - `/System/Library/AssetsV2` 是 firmlink，它在 Data 卷上的目标在 Mac 上带存储类 `MobileAsset`（payload 的 `Templates/Data/System/Library/AssetsV2`）。这里同样没有。
+   - e2e 的检查项里没有一项直接取决于它。
+5. **XNU 里不看文件的那几处检查**（9.1）：0x2 关闭后，XNU 开始执行异常端口的身份保护（`osfmk/kern/ipc_tt.c:3909-3920`），也会多一份遥测（`osfmk/ipc/mach_port.c:2517-2522`）。这两个 run 的 26 + 17 份崩溃报告里没有 `EXC_GUARD`，所以没有迹象表明它们参与了失败，但也没有逐项排除。
+6. **其他：**
+   - Finder 被记了 1 次 crash（desktop-services-stable），但没有对应的 `.ips` 文件。
+   - `no-bluetooth-spin` 为 SKIP：launchd 那条消息一次都没有出现。
+   - 两者的原因都未查。
+
+**判读：**
+
+- 镜像这一层，即 System 卷上的标志，已经做好：launchd 和 XNU 的检查都通过。
+- 0x6d 不能用，是因为另外三件事：
+  - Data 卷上受 SIP 保护的位置没有标志：XProtect、mobileassetd 受影响，也可能是 GPU bundle 的原因；
+  - 每次 run 拷进 Data 卷的 CPU Metal bundle 不被采用；
+  - 测试用的 Chrome 的 helper 被 dyld 的安全策略拒绝。
+- 第一件可以在构建时按同一份 rootless.conf 解决。后两件涉及每次 run 安装的第三方组件，要先读 AMFI 和 Metal 的代码，才知道正确的做法是什么。这时直接改代码再跑 run 去试，就是猜测参数，违反项目规则。
+- 按要求，结果原样记录，交控制者裁定。
+
+### 9.9 文档里的其他说法
+
+- **ADR 0011 里的 `CSR_ALLOW_UNAUTHENTICATED_ROOT`**（Task 6 审查的 m5）：
+  - 原文写“加载器加了这一位”（`:56`），步骤 5 也列了它（`:81`）。0x6f、0x6d 都不含这一位，XNU 也不检查它（9.1）。
+  - apfs.kext 会不会检查它，未核实。
+  - 已改：写明没有设这一位，未封印的卷照样启动。`:47` 的背景说明和 `:106` 的风险一并改。`:26` 的 stopgap 行补了 System 卷标志的现状。
+- **`gpu/cpu-metal/README.md:10`**：原文说 macOS 靠 `CSR_ALLOW_UNRESTRICTED_FS` 信任 `/Library/GPUBundles/XnuCpuMetal.bundle`。
+  - 9.8 第 2 条的两个 run 与这句话相符：0x6d 下没有任何进程加载这个插件，0x6f 下加载了。
+  - 但 Metal 具体检查什么，未核实。
+  - 已改：写明这里只有在 `CSR_ALLOW_UNRESTRICTED_FS` 时插件才被加载，并引用两个 run；拒绝它的是哪项检查（Metal、AMFI 的库验证，或未受保护的 `/Library/GPUBundles`），未核实（审查的 m1）。
+- **`docs/plan.md`**：P3 行和 stopgap 表改为：System 卷的标志已经由构建写入，`CSR_ALLOW_UNRESTRICTED_FS` 仍然保留，原因见 current-issues。
+- **`docs/current-issues.md`**：原来的未决行（“镜像没有 SIP 标志”）改写为现在的未决问题：0x6d 下用户空间的失败，附 9.7、9.8 的证据。
+- `ROADMAP.md` 的 Code signing 一段，以及 `CSR_ALLOW_UNRESTRICTED_FS` 仍在使用，都仍然成立，没有改。
+- 研究文档第 7 节和 `docs/audit/` 是历史记录，没有改。
+
+### 9.10 处理与后续
+
+- **提交（分支 `tmp/rootfix-t9`）：**
+  - `7f33e6e` 是实验用的那一版：镜像构建步骤加上加载器的 0x6d。
+  - 之后的提交把加载器改回 0x6f，删去测试中针对加载器的那一项，注释和文档按 9.7、9.8 改写。
+  - 所以分支的最新提交可以单独合入：镜像的改动在 0x6f 下是 22/0。
+  - 再用 0x6d 时，只需重新应用 `7f33e6e` 里 `loader/boot.c` 那一处，以及那一项测试。
+- **合入时：** 共享 golden 要用合入后的 `build-container.sh` 重建，或换上本任务的 golden。加载器仍是 0x6f，新旧 golden 都能启动。
+- **用户的决定（2026-12-08）：暂缓，保持 0x6f，暂不立项。** 控制者向用户说明了以下几点：0x6f 是 `csrutil disable` 去掉 `CSR_ALLOW_APPLE_INTERNAL`；0x6d 只是重新打开文件系统保护；它暴露出三处与真机的不同（9.8）。用户的答复是：“暂缓，保持 0x6f”。`docs/current-issues.md` 的那一行仍然开着。
+- **将来重新拿起时，要做的事，按顺序：**
+  1. **Data 卷上受保护的位置。** 构建时按同一份 rootless.conf 设置，路径经 `/usr/share/firmlinks` 换算到 Data 卷。验证可以离线做：与 payload 里 `Templates/Data` 下的 FLG 和 XAT 比对。
+  2. **AMFI 的 dyld 策略。** 用 Ghidra 读 KDK 中的 AppleMobileFileIntegrity.kext，加上开源的 dyld（`ProcessConfig::Security`），弄清何时拒绝 @ 路径展开。还要弄清这里的 Chrome 为什么没有 team ID。
+  3. **Metal 对 `/Library/GPUBundles` 的检查。** 弄清 Metal 加载 GPU bundle 时检查什么：是要求该位置受 SIP 保护，还是要求存储类，或者别的条件。之后再决定 CPU Metal bundle 应该怎么安装。
+  4. 以上都查清之后，再用 0x6d 跑 e2e 和 P1。
+- **apfs.kext 的 getattr**：仍未核实（9.2）。9.7 的 run 已经表明，inode 里有这一位，XNU 的检查就会通过。

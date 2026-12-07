@@ -222,3 +222,37 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 - [ ] **Step 3：证据链接。** `python3 -I tools/docs/check_evidence.py --runs /mnt/c/Users/solar/xnu-work/runs` 检查所有改过的文档，预期 `DANGLING 0`。
 - [ ] **Step 4：删除旧镜像。** 查过无引用之后，依次 `chattr -i`、`rm` 上面列出的三个文件。在研究文档里记下删了哪些、各多大。
 - [ ] **Step 5：Commit**：`git commit -m "docs: the system image explained; stopgaps and their notes removed; new baseline on the container"`
+
+### Task 9: golden 带上 SIP 的文件保护，加载器去掉 `CSR_ALLOW_UNRESTRICTED_FS`
+
+用户 2026-12-07 决定把 Task 6 的后续并入本计划，执行顺序是 Task 7 → Task 9 → Task 8。依据和全部记录在研究文档第 9 节。
+
+**方案：** 构建时按 System 卷自带的 `/System/Library/Sandbox/rootless.conf` 设置 SIP 的文件保护，和真实 macOS 上的文件一致。
+- 规则：每行是 `类<TAB>路径`。类为 `*` 表示豁免，为空表示保护，其他类名表示保护、并允许该存储类的持有者写入。一个条目覆盖该路径及其下的全部内容，最具体的条目优先；`路径/*` 只覆盖路径下的内容，不含路径本身。
+- 写入：被保护的 inode 设 `SF_RESTRICTED`。每个保护条目所指的 inode 设 `com.apple.rootless` 属性，值为类名（可以为空）；`路径/*` 则是路径下的每一项。
+- 依据（研究文档 9.1–9.3）：
+  - SIP 的文件系统保护打开时，XNU 只看 `SF_RESTRICTED`（`bsd/vm/vm_unix.c:1436-1469`，`libkern/c++/OSKext.cpp:13558-13579`）。
+  - 在 25A353 上，这条规则给出的标志和 Apple 自己的文件一致：系统 payload 213 939 项的 FLG 只差 1 项（`System/Library/Templates/Data/usr`）；OS cryptex 镜像 7 651 项、App cryptex 镜像 3 205 项全部一致；payload 的 752 个 `com.apple.rootless` 只差同一项。
+- 没有选的做法：
+  - 只给 dyld cache 设标志：和真实系统不一致，下一处检查还会缺。
+  - 按 Apple payload 的 FLG 逐项设：payload 只覆盖 System 卷 476 762 个名字里的 213 855 个，OS cryptex 并进来的文件和其他来源的文件它都没有。
+  - 在 XNU 里加例外，或每次 run 修补：违反全局约束。
+
+**Files:**
+- Create：`tools/disk/rootless.py`（`xattrs`、`flags`、`check` 三种用法）、`tests/tools/test_rootless.py`。
+- Modify：
+  - `tools/disk/build-container.sh`：System 卷拷完、卸载之前写属性；卸载之后写标志，再检查，检查不过就失败。
+  - `loader/boot.c`：试过 0x6d（`0303ca3`，rebase 前是 `7f33e6e`），结果见 Step 4；保留 0x6f，注释按新事实重写。
+  - `tools/disk/README.md`。
+  - 文档：`docs/current-issues.md`、`docs/plan.md`、ADR 0011、`gpu/cpu-metal/README.md`、研究文档第 9 节。
+
+- [x] **Step 1：查源码和资产**，写下依据（研究文档 9.1–9.4）。
+- [x] **Step 2：先写测试**，确认失败，再实现，确认通过（9.5）。
+- [x] **Step 3：在隔离路径构建新 golden**（只覆盖 `BERINGIA_GOLDEN`，不动共享的 golden），离线检查 dyld cache 等文件已带上标志（9.6）。
+- [x] **Step 4：验证**：0x6d 下 e2e、P1 各跑一次；对照：同一个 golden 在 0x6f 下跑一次 e2e（9.7）。
+  - 结果：0x6d 下系统能启动，dyld cache 也不再被拒，但用户空间失败，e2e 为 15/6（run `20261207-235719`）。0x6f 对照为 22/0（run `20261208-000931`）。
+  - 失败的原因有三（9.8）：Data 卷上受保护的位置没有标志、CPU Metal bundle 不被采用、Chrome 的 helper 被 dyld 的安全策略拒绝。
+  - 按全局约束，没有加绕路：加载器改回 0x6f，交控制者裁定（9.10）。
+- [x] **Step 5：改文档并提交。**
+- **合入时由控制者处理**：用合入后的 `build-container.sh` 重建共享 golden，或换上本任务构建的 golden（`/home/solar/beringia-work/wt/tmp-rootfix9/golden/system.container.img`，sha256 `486dac20…`）。加载器仍是 0x6f，新旧 golden 都能启动。
+- **后续**：用户 2026-12-08 决定“暂缓，保持 0x6f”，不立项；`docs/current-issues.md` 的那一行仍然开着。将来重新拿起时要做的事见研究文档 9.10：Data 卷、AMFI 的 dyld 策略、Metal 对 GPU bundle 的检查，然后再试 0x6d。
