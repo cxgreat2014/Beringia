@@ -619,6 +619,23 @@ after harvesting with `--clear`.
 `stop.sh` ends a run with a real shutdown (patch 0047) and logd flushes on the way, but its newest entries still live
 in memory until then; `experiment.sh` waits `--settle` seconds (default 30) before stopping for that reason.
 
+### Migrated log archives (`refs.tsv`)
+
+`harvest.sh` now stores the archive's files by SHA-256 under `<runs>/../shared/uuidtext/` and leaves
+`logarchive/refs.tsv` in the run (`path<TAB>sha256` per line; `dsc/` and the uuidtext directories). To decode such a
+run, assemble a symlink tree first:
+
+```sh
+python3 -I tools/archive/logarchive_cas.py assemble RUN/macos-logs/logarchive /tmp/decoded \
+  --store "$(dirname "$BERINGIA_RUNS_DIR")/shared/uuidtext"
+sudo env BERINGIA_UNIFIEDLOG=/path/to/unifiedlog_iterator \
+  "$BERINGIA_UNIFIEDLOG" -m log-archive -i /tmp/decoded -o /tmp/unifiedlog.jsonl
+```
+
+A missing hash is an error, never a silent skip. The decoder writes the assembled directory's absolute path into each
+entry's `evidence` field, so compare two decodes only after normalizing that prefix (or decode both from the same
+path).
+
 ## The screen
 
 The loader gives XNU a boot framebuffer (`fb=WxH`, default 1280x800, XRGB8888) at the top of the low carve-out, outside
@@ -637,6 +654,19 @@ sudo tools/debug/fbshot.py --series shots/ NAME.png   # one more in a series
 The PNGs are lossless (8-bit RGBA, the framebuffer's X byte kept as alpha). A series keeps `frames.tsv`, a line per
 screenshot, and a screenshot with the pixels of the series' last one is its line alone (`=prev`), not a file; a name
 that exists is not written over ([tools/debug/shots.py](../tools/debug/shots.py) has the format and reads it).
+
+Old screenshot series are migrated in place; nothing is deleted until the PNG has been read back and compared with
+the BMP/raw:
+
+```sh
+python3 -I tools/archive/shots_to_png.py bmp DIR [--apply] [--manifest FILE]
+python3 -I tools/archive/shots_to_png.py raw DIR [--apply] [--stop-after-io-errors 2]
+python3 -I tools/archive/shots_to_png.py verify-bmp-manifest DIR MANIFEST
+```
+
+`bmp` writes one lossless PNG per distinct picture and a `frames.tsv`; a later duplicate names the first file (or is
+`=prev`). `raw` deletes a raw only when its same-name PNG holds the same RGBA (writing one first when it does not).
+On E: the tool runs one file at a time; two consecutive I/O errors stop the batch.
 
 Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0061, maps it write-back too
 wherever a mapping asks for the default or copy-back cache mode; its write-combining and uncached mappings are UC-
