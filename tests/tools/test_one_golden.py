@@ -19,10 +19,14 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 # assignment to BERINGIA_GOLDEN itself, wherever it is on the line (NAME=, export NAME=, env NAME=, a ; or && before
 # it, ${NAME=}, ${NAME:=}), whatever image it names, unless a # comes first: a header that documents the variable
 # (BERINGIA_GOLDEN=PATH) assigns nothing. Reading the variable, as in ${BERINGIA_GOLDEN:-} or "$BERINGIA_GOLDEN", does
-# not match: the default must follow directly.
+# not match: the default must follow directly. In Python, a dict entry ("BERINGIA_GOLDEN": ...) and an item assignment
+# (env["BERINGIA_GOLDEN"] = ...) choose one too; a lookup (env["BERINGIA_GOLDEN"], .get("BERINGIA_GOLDEN")) or a
+# comparison (== ...) does not.
 OWN_GOLDEN = (r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]BERINGIA_ASSETS"
               r"|system[.](cryptex|golden)[.]img"
-              r"|^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?=")
+              r"|^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?="
+              "|[\"']BERINGIA_GOLDEN[\"'][[:space:]]*:"
+              "|[[][\"']BERINGIA_GOLDEN[\"']][[:space:]]*=([^=]|$)")
 # The code the entry points and tests are made of. tools/ is not in it: tools/disk builds the golden image from the
 # single-volume one (its input, named in usage text and comments), which is not choosing a golden.
 SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]
@@ -39,6 +43,8 @@ XNU_HIDE = r"beringia_hide_preboot|preboot_hidden"
 XNU_SCOPE = ["xnu/series", "xnu/patches"]
 # This file: its patterns would match themselves.
 THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
+# Unit tests that give a script a fake golden image on purpose, to see it refused.
+FAKE_GOLDEN = ["tests/tools/test_golden_check.py"]
 
 
 def source_env(script, local_env=None, golden=None):
@@ -83,18 +89,22 @@ class OneGoldenTest(unittest.TestCase):
                    ': "${BERINGIA_GOLDEN:=/x/other.img}"', ': "${BERINGIA_GOLDEN=$BERINGIA_WORK/other.img}"',
                    'golden=${BERINGIA_JOINT_GOLDEN:-x}', 'cp "$BERINGIA_ASSETS/system.cryptex.img" .',
                    'env BERINGIA_RUN_ID=x BERINGIA_GOLDEN=/x/other.img scripts/run/boot.sh',
-                   'cd "$root" && BERINGIA_GOLDEN=/x/other.img scripts/run/experiment.sh', 'x=1;BERINGIA_GOLDEN=/x']
+                   'cd "$root" && BERINGIA_GOLDEN=/x/other.img scripts/run/experiment.sh', 'x=1;BERINGIA_GOLDEN=/x',
+                   'env = {"PATH": p, "BERINGIA_GOLDEN": str(img)}', "os.environ['BERINGIA_GOLDEN'] = img",
+                   'env["BERINGIA_GOLDEN"]=img']
         reads = ['log "golden: $BERINGIA_GOLDEN"', ': "${BERINGIA_GOLDEN:?no golden}"',
                  'g=${BERINGIA_GOLDEN:-}', 'env BERINGIA_DISK="$copy" scripts/run/boot.sh',
                  'echo "golden=$BERINGIA_GOLDEN"', '[ "$BERINGIA_GOLDEN" = "$g" ]',
-                 '#   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image']
+                 '#   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image',
+                 'g = os.environ["BERINGIA_GOLDEN"]', 'g = env.get("BERINGIA_GOLDEN", "")',
+                 'if env["BERINGIA_GOLDEN"] == img:']
         for line, want in [(c, True) for c in chooses] + [(r, False) for r in reads]:
             r = subprocess.run(["grep", "-q", "-E", OWN_GOLDEN], input=line + "\n", text=True, timeout=10)
             self.assertEqual(r.returncode == 0, want, f"{line!r}: matched={r.returncode == 0}")
 
     def test_no_entry_picks_its_own_golden(self):
         r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(REPO), "grep", "-n", "-I", "-E", OWN_GOLDEN,
-                            "--", *SCOPE, f":(exclude){DEFINED_IN}", f":(exclude){THIS}"],
+                            "--", *SCOPE, *(f":(exclude){f}" for f in [DEFINED_IN, THIS, *FAKE_GOLDEN])],
                            capture_output=True, text=True, timeout=60)
         self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
         if r.stdout:
