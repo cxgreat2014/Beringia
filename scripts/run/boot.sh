@@ -213,8 +213,8 @@ for ((i = 0; i < BERINGIA_INSTANCES; i++)); do
 	[ ! -e "$l" ] || flock -n "$l" true || clear_log=0
 done
 [ "$clear_log" = 0 ] || dmesg -C
-# A marker in the kernel log: the host-side console log the watchdog mirrors into runs/<id>/console.log holds the
-# whole VM's history, and experiment.sh cuts this run's part out of it from here (console-run.log).
+# A marker in the kernel log: the host-side console log holds the whole VM's history (the watchdog copies only this
+# run's part into runs/<id>/console.log), and experiment.sh cuts this run's part out of it from here (console-run.log).
 echo "$BERINGIA_LOG_PREFIX run $run_id begins" > /dev/kmsg
 [ -z "${BERINGIA_TRACE:-}" ] || : > "$BERINGIA_TRACE"
 

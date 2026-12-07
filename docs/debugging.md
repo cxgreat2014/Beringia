@@ -341,12 +341,14 @@ check is a line in `<run dir>/e2e/result.txt`. See [tests/README.md](../tests/RE
 
 - **The host-side console log** (`.wslconfig`: `debugConsoleLogFile`, see [setup/wsl2.md](setup/wsl2.md)). Written by
   Windows from the guest's `hvc0` console, so it keeps everything up to the last instruction of a wedged or panicking
-  guest, including the RCU-stall and soft-lockup backtraces. It is appended across VM restarts. **This is the primary
-  crash record.** The watchdog copies it into the run directory while a run is armed.
+  guest, including the RCU-stall and soft-lockup backtraces. It is appended across VM restarts, so it holds the VM's
+  whole history (gigabytes after a few days). **This is the primary crash record.** While a run is armed the watchdog
+  copies the run's part of it into the run directory (see [The watchdog](#the-watchdog)).
 - **The run directory** `$BERINGIA_WIN_DIR/runs/<YYYYmmdd-HHMMSS>/`: `meta.txt` (revisions of both trees, kernel
   SHA-256, boot-args, host command line), `trace.txt` (the host module's trace file), `dmesg.txt` / `dmesg-stop.txt`,
-  `console.log` (mirror) and, after an incident, `incident-*.txt`, `console-*.log`, `watchdog-*.log`. A run directory is
-  never reused, so the next run cannot overwrite the evidence of the previous one.
+  `console.log` (the run's part of the console log, its first 64 MB) and, after an incident, `incident-*.txt`,
+  `console-*.log` (the run's part, its last 64 MB), `watchdog-*.log`. A run directory is never reused, so the next run
+  cannot overwrite the evidence of the previous one.
 - **`dmesg`**: every XNU console line and panic, prefixed `beringia:`. Lost with the VM.
 - **The module trace file** (`beringia_host.ko trace=`, by default the run directory's `trace.txt`): flushed by an
   unbound workqueue through drvfs. It needs a working Linux to run that workqueue, so on a whole-VM hang its last
@@ -545,7 +547,8 @@ until the watchdog ended the VM.
   mounted read-write. `stop.sh` finds an expired run's directory through `$BERINGIA_WIN_DIR/run/last`.
 - While nothing is armed it does nothing at all: it never runs `wsl.exe`, so it neither keeps the VM alive nor starts
   it again after a crash.
-- While a run is armed it polls every 10 s: it mirrors the host-side console log into the run directory, checks that
+- While a run is armed it polls every 10 s: it copies the run's part of the host-side console log into the run
+  directory (below), checks that
   the WSL VM is alive (the `vmmemWSL` process, with the same id as when the run started) and that the distro answers
   `wsl -e true` within 20 s. It checks the VM rather than `wsl --list --running` on purpose: WSL stops an idle
   distro after a few seconds while the VM, and XNU in its kernel, keep running.
@@ -559,6 +562,22 @@ until the watchdog ended the VM.
   incident in both run directories.
 - Evidence: `incident-*.txt`, `console-*.log` and `watchdog-*.log` in the run directory. The watchdog's own log is
   `%USERPROFILE%\xnu-work\beringia-watchdog.log` (state changes and incidents only).
+- **Console copies.** The console log covers the VM's whole lifetime (2.8 GB on 2026-12-07), and until 2026-12-07
+  every armed run got all of it, twice after an incident. A run directory now gets only the run's part: the bytes
+  from the log's length at the poll before the run was first seen (at most one poll before `boot.sh` armed it), each
+  run with its own offsets. `console.log` grows by what the log gained since the last poll, appended and never
+  rewritten, and stops with a `beringia-watchdog:` note line at 64 MB (`-ConsoleCapMB`). An incident's
+  `console-<time>.log` is the run's part when it happens, its last 64 MB if larger (the panic or stall is at the end),
+  and `incident-*.txt` gives the byte range (`console_log_bytes`). 64 MB: a run's part measured 0.2 to 8.7 MB in 21 of
+  23 consecutive runs from 2026-12-05 to 12-07 (the growth of the log from one run's copy to the next; 58 and 146 MB
+  for the two with the most output between them), and `experiment.sh`'s `console-run.log` was 2.1 to 7.3 MB, about
+  1 MB a minute: 64 MB holds such a run's whole part even over the default 60-minute armed period, and for an
+  incident far more than the panic, the RCU-stall or soft-lockup backtraces and the lines that led to them. The rest
+  of a larger part stays in the host-side log (the note gives the byte to read it from). If the log becomes shorter
+  than what was copied, WSL started it again: the copy goes on from its byte 0 after a note. A run armed before the
+  watchdog started (it was installed or restarted meanwhile) has no known start: its `console.log` begins with a note
+  at the log's length then, and an incident copy is the log's last 64 MB. `tests/run/watchdog-console.ps1` checks all
+  of this on a fake log.
 
 ```powershell
 # install or update (stops the old instance, copies the script to %USERPROFILE%\xnu-work, starts it at logon):

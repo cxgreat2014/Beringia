@@ -164,11 +164,11 @@ if [ "$keep" = 1 ]; then
 fi
 panicked || sleep "$settle"
 "$root/scripts/run/stop.sh" > /dev/null
-# The host-side console log (.wslconfig wsl2.debugConsoleLogFile; the watchdog mirrors it into the run directory as
-# console.log every few seconds) is the whole VM's console since it booted. Keep this run's part, read from the live
-# file so the mirror's last interval is not lost.
+# The host-side console log (.wslconfig wsl2.debugConsoleLogFile) is the whole VM's console since it booted. Keep this
+# run's part, read from the live file: the watchdog's copy of the part in the run directory (console.log) lags by a
+# poll and stops at 64 MB. Without the live file, that copy, from its start (console_start is the live file's offset).
 console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
-[ -f "$console" ] || console=$run_dir/console.log
+[ -f "$console" ] || { console=$run_dir/console.log; console_start=0; }
 if [ -f "$console" ]; then
 	# this run's part only: the log is the whole WSL session's and reaches gigabytes
 	[ "${console_start:-0}" -gt 0 ] 2>/dev/null || console_start=0
