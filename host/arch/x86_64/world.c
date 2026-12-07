@@ -338,8 +338,11 @@ void bh_world_capture_linux(struct bh_world *w)
 
 /*
  * The initial foreign GDT (XNU's selector layout) and TSS of world w. The TSS's IST2, and its IST1 unless the caller
- * gives one, is a stack of the world's own: the foreign kernel loads its IDT before its TSS (XNU's cpu_desc_load,
- * osfmk/i386/mp_desc.c:519-523), and an NMI or a fault that comes in between switches to the IST of this TSS.
+ * gives one, is a stack of the world's own: the foreign kernel loads its GDT and IDT before its TSS (XNU's
+ * cpu_desc_load, osfmk/i386/mp_desc.c:517-523), and an NMI or a fault that comes in between switches to the IST of this
+ * TSS. A host call made there (XNU's hosted NMI path forwards that NMI) puts this TSS back into TR on its way back and
+ * leaves the descriptor of the GDT just loaded available, so the kernel's own ltr that follows works (world.S,
+ * bh_round_trip and to_foreign). Also the TR the world starts with (bh_world_run).
  */
 static void bh_world_boot_tables(struct bh_world *w, u64 ist1)
 {
@@ -447,7 +450,7 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 		  long (*fn)(int, unsigned long, unsigned long, unsigned long))
 {
 	struct bh_world *w = &bh_worlds[index];
-	struct desc_ptr idtr;
+	struct desc_ptr idtr, trg;
 	long r;
 
 	memset(w, 0, offsetof(struct bh_world, boot_gdt));
@@ -477,6 +480,15 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	hw_snap[index].armed = false;
 	memset(w->dbg_done, 0, sizeof(w->dbg_done));
 	atomic64_set(&w->dbg_pending, 0);
+	/* the TSS the TR holds, as world.S keeps it: the boot TSS, which the first entry loads */
+	memcpy(w->x_tssd, &w->boot_gdt[BHW_F_TSS >> 3], sizeof(w->x_tssd));
+	w->x_tr_here = 1;
+	memset(w->tr_gdt, 0, sizeof(w->tr_gdt));
+	w->tr_gdt[BHW_F_CS >> 3] = 0x00af9b000000ffffULL;	/* 0x08: 64-bit code, the CS to_foreign has there */
+	trg.size = sizeof(w->tr_gdt) - 1;
+	trg.address = (unsigned long)w->tr_gdt;
+	memset(w->tr_gdtr, 0, sizeof(w->tr_gdtr));
+	memcpy(w->tr_gdtr, &trg, sizeof(trg));
 	w->nmi_held = 0;
 	w->nmi_in = 0;
 	w->nmi_back = 0;
