@@ -21,7 +21,7 @@
 # latency trial timed out, say) is reported and the set goes on, so Chrome is left where the set leaves it.
 #
 # BERINGIA_PERF_NO_FLUSH=1: fbperf and the viewer read the framebuffer without flushing its cache lines first. Use it
-# when XNU maps the framebuffer write-back for WindowServer (hosted patch 0063 with beringia_fbcache=1): the two views
+# when XNU maps the framebuffer write-back for WindowServer (hosted patch 0061 with beringia_fbcache=1): the two views
 # are then coherent without the flush, and flushing the whole screen 240 times a second evicts the lines WindowServer
 # is working on, which slows what is being measured. With XNU's uncached mappings keep the flush (host/fb.c).
 set -euo pipefail

@@ -14,7 +14,7 @@
  * beringia_host.ko idle_poll_us it includes the polling, which Linux counts as busy); "irq" counts
  * the Linux interrupts that arrived while the CPU was in XNU and were forwarded; "timer" the TSC-deadline programming
  * (BERINGIA_CALL_SET_TIMER; "later": at or after the deadline still armed, which XNU's lazy timer, hosted patch
- * 0066, does not send), "ipi" the kicks it sent other hosted CPUs. Each costs a world switch out and back.
+ * 0064, does not send), "ipi" the kicks it sent other hosted CPUs. Each costs a world switch out and back.
  *
  * Every counter is written only by its own CPU's thread (a hosted CPU runs on one thread), and read without a lock by
  * whichever CPU logs: a line can be off by one call. Times are TSC cycles (the loader may not use Linux's GPL-only

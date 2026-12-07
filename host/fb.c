@@ -10,7 +10,7 @@
  * Memory types. Linux maps every carve-out write-back (memremap, mem.c), this memory included, and a user mapping is
  * write-back too: PAT gives it the type of the module's own view, and x86 refuses a second, different type for memory
  * the kernel has mapped. The foreign kernel runs with Linux's PAT (the world switch leaves IA32_PAT alone, XNU's own
- * PAT setup is patched out, and the state safety net checks it) and maps its RAM write-back; since hosted patch 0063
+ * PAT setup is patched out, and the state safety net checks it) and maps its RAM write-back; since hosted patch 0061
  * it maps the framebuffer write-back as well, wherever a mapping asks for the default or copy-back cache mode
  * (CoreDisplay's with beringia_fbcache=1), so those pages have one memory type on both sides, as x86 wants. XNU's
  * write-combining and uncached mappings of it (IOFramebuffer's own, the boot console's, CoreDisplay's without the

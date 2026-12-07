@@ -19,7 +19,7 @@
  * information says the memory may be cached (kFramebufferSupportsCopybackCache), and CoreDisplay maps it copy-back
  * instead of write-combining, which under Linux's PAT is uncached (UC-, every store a bus transaction). Stock XNU maps
  * every page outside its managed RAM uncached whatever the mapping asks for, and the loader puts the framebuffer
- * outside it; hosted patch 0063 (beringia_fbwb, on by default) gives the framebuffer's pages write-back, so the flag
+ * outside it; hosted patch 0061 (beringia_fbwb, on by default) gives the framebuffer's pages write-back, so the flag
  * makes WindowServer's stores cached. It is off by default: with WindowServer CPU-bound, macOS made as many frames
  * with it as without (docs/current-issues.md, Performance). beringia_fbbench=1 measures the memory's bandwidth
  * through each mapping type once at start, and that of XNU's own RAM for comparison.
@@ -535,7 +535,7 @@ BeringiaFramebuffer::start(IOService *provider)
 			nanoseconds_to_absolutetime((UInt64)v * 1000ULL, &fVBLBase);
 			fVBLBase %= fVBLPeriod;
 		}
-		/* off by default: it makes WindowServer's stores cached only with hosted patch 0063 (beringia_fbwb), and
+		/* off by default: it makes WindowServer's stores cached only with hosted patch 0061 (beringia_fbwb), and
 		 * with both macOS made no more frames than without, its compositing being CPU-bound (current-issues.md) */
 		fCopyback = PE_parse_boot_argn("beringia_fbcache", &v, sizeof(v)) && v != 0;
 		/* before IOFramebuffer maps the memory (its mappings are write-combining), once */
@@ -1038,7 +1038,7 @@ BeringiaFramebuffer::benchmark(IODeviceMemory *vram, UInt32 stride, UInt32 heigh
 	/*
 	 * The same loop on RAM XNU manages, for comparison: stock XNU's pmap maps a page outside its managed RAM uncached
 	 * whatever the mapping asks for (pmap_get_cache_attributes), and the loader puts the framebuffer outside it, so
-	 * without hosted patch 0063 (beringia_fbwb=0) the three numbers above come out alike. The framebuffer's reads come
+	 * without hosted patch 0061 (beringia_fbwb=0) the three numbers above come out alike. The framebuffer's reads come
 	 * first, from cold memory; these re-read what was just written, from the cache.
 	 */
 	{
@@ -1338,7 +1338,7 @@ BeringiaFramebuffer::getPixelInformation(IODisplayModeID mode, IOIndex depth, IO
 	 * bit 17, and kIOMapAnywhere (default cache) otherwise.  Under Linux's PAT the default mapping of this
 	 * outside-RAM memory arrives uncached, so every WindowServer store is a bus transaction
 	 * (docs/current-issues.md); the memory is RAM, and Linux's view of it is write-back too, as XNU's is with
-	 * hosted patch 0063 (see fCopyback). */
+	 * hosted patch 0061 (see fCopyback). */
 	if (fCopyback) {
 		pixelInfo->flags |= kFramebufferSupportsCopybackCache;
 	}

@@ -151,7 +151,7 @@ guest already takes longer than a frame. Plans: [the readback cost and zero copy
 - 2026-11-27 (audit): the full 25A353 system boots from a 40 GiB APFS image on BeringiaDisk past launchd's early
   boot; kernelmanagerd checks in and ~130 Apple daemons run without a kernel panic. That took the CSR flag, the
   platform UUID from `/efi/platform/system-id`, BeringiaSMC for DSMOS, and removing a registry nub without a property
-  table (patch 0045), plus IOUserSerial for a dext that kept the registry busy. WindowServer now launches and exits
+  table (patch 0044), plus IOUserSerial for a dext that kept the registry busy. WindowServer now launches and exits
   at once (`exit(1)`): there is no framebuffer or input yet, and the image still lacks most of the OS cryptex. The
   audit of the M4/M5 work and its fixes: [docs/audit/2026-11-27-m5-session-audit.md](docs/audit/2026-11-27-m5-session-audit.md).
 - 2026-11-27: BeringiaDisk mounts the APFS recovery image as `disk0`. Clearing CR4.UMIP on foreign entry fixes

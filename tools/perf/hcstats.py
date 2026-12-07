@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """
-hcstats.py: what a host call costs, from a run's trace.txt: XNU's round trips (hosted patch 0065, boot-arg
+hcstats.py: what a host call costs, from a run's trace.txt: XNU's round trips (hosted patch 0063, boot-arg
 beringia_hcstats=1: "BERINGIA hc N KIND: ...") against the loader's handling of the same calls (beringia_xnu.ko
 stats_timing=1: "xnu: handling, all CPUs, ..."), per kind, over every interval of the run or a range of them.
 
