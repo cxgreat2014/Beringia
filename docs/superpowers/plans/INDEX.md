@@ -40,6 +40,7 @@
 | [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) | active | T1 `075f13e`（`tools/disk/build-container.sh`、`tools/disk/container-mount.sh`、`tools/disk/build-apfsprogs.sh`、mkapfs 补丁、三个 apfs-*.py、`tests/disk/container.sh`、env.sh 的三行、研究文档的分类表），分类表的更正 `c9c9f6d`。T2 起没有提交：`tests/tools/` 下没有 test_one_golden.py。它的 Task 4 要用的 P1 入口已由整理计划 Task 9 纳入 git（`scripts/run/p1/run-p1.sh`）。文件名日期正确：首次提交 `594d3f2` 是 2026-12-07 +0900 | 无单独 spec；依据是 rescue 版的 ADR 0011（待核对），work-144hz 上现有的是 `docs/adr/0011-apfs-container-image.md`；研究文档 `docs/research/2026-12-07-system-image-root-fix.md`（Task 1 起） |
 | [2026-12-07-t22-container-port.md](2026-12-07-t22-container-port.md) | superseded | 由 [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) 接手（`594d3f2`，它在本计划的计划头标了 superseded）。本计划没有执行过，没有以它的名义的提交；它的 Task 1（移植工具）由 root-fix 的 Task 1 完成：`075f13e`、`c9c9f6d`（`tools/disk/build-container.sh`、`tools/disk/container-mount.sh` 等）。来源是 `rescue/image-20261206/wip`（`2b2a81d`）。文件名日期正确：首次提交 `dc63416` 是 2026-12-07 +0900 | 无单独 spec；依据是 rescue 版的 ADR 0011（待核对） |
 | [2026-12-07-artifact-dedupe.md](2026-12-07-artifact-dedupe.md) | active | 2026-12-07 用户决定（截图生产端+存量改无损 PNG 且相同帧只存一份；logarchive uuidtext/dsc 按内容共享；范围含 C:、WSL、E:）。尚无 Task 提交。 | 实测见 r0 整理台账；spec 即用户决定 |
+| [2026-12-08-clean-desktop-entry.md](2026-12-08-clean-desktop-entry.md) | active | 2026-12-07 用户决定（干净的默认桌面入口 desktop.sh，GPU 路径、无测试探针；viewer 帧率叠加默认关，--fps 打开；桌面小组件保留 macOS 默认）。尚无 Task 提交。 | spec 即用户决定；调查见计划正文 |
 
 ## 未勾的步骤
 
