@@ -21,7 +21,9 @@ Before anything was decided, every tree's unique content was rescued into `refs/
 
 ### D1 — The tree and the branches
 
-- **Daily editing and runs**: `/home/solar/wt/gpu-main`, branch `work-144hz`.
+- **Daily editing and runs**: `/home/solar/wt/gpu-main`, branch `main` since 2026-12-07 (the user moved development
+  off `work-144hz`: every landing goes to `main`, which is fast-forward-pushed to GitHub; `work-144hz` is retired
+  and `/home/solar/wt/main-integrate` is a detached HEAD). Until then it was `work-144hz`.
 - **`main`** is the integration branch, checked out in the `/home/solar/wt/main-integrate` worktree.
 - **`/home/solar/wt/gpu12` stays where it is**: it holds the `.git` of gpu-main and main-integrate, so moving or
   deleting it breaks both. Its branch `work-gpu12` is **frozen** and gets the tag `archive/work-gpu12-20261204`
@@ -31,6 +33,7 @@ Before anything was decided, every tree's unique content was rescued into `refs/
 - Related, executed later and recorded here in one line each: **D2** work-gpu12's unique commits are ported one by
   one from a `git cherry`/patch-id table, with no wholesale merge; **D3** `work-144hz` is rebased onto `main` to
   absorb `c8882aa`, a push of `backup/work-144hz` needs the user's explicit OK, and nothing is merged into `main`
+  (superseded 2026-12-07: `main` was fast-forwarded to `work-144hz` and is now the daily branch)
   until the three problem plans (wedge, black screen, VAIL) are done; **D4** the 20 old trees are deleted on
   2026-12-07, each once its re-inventory is 0 and its bundle is verified (which tree, which backup:
   `docs/research/2026-12-07-cleanup-record.md` §1).
