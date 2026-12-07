@@ -25,7 +25,8 @@ default spawns a job at most once every 10 s (launchd.plist(5)), which would str
 --agent installs the program in both sessions, so two instances run at once, writing one log. For a probe or agent
 that must own a window or a capture surface (the Route C gates), use --aqua: one instance, in the user's session.
 The same program in two sessions needs two labels (the label names the plist and the log), e.g. --aqua
-org.beringia.windowlist and --session LoginWindow --interval 2 org.beringia.windowlist-lw.
+org.beringia.windowlist and --session LoginWindow --interval 2 org.beringia.windowlist-lw. An install under a label
+the image already has for another session or as the other kind of job is refused; the same install again is not.
 """
 import os
 import plistlib
@@ -44,6 +45,8 @@ def parse_args(argv):
     o = {"sessions": None, "keepalive": False, "interval": None}
     while argv and argv[0] in ("--agent", "--aqua", "--session", "--keepalive", "--interval"):
         flag, argv = argv[0], argv[1:]
+        if flag in ("--agent", "--aqua", "--session") and o["sessions"] is not None:
+            sys.exit("one of --agent, --aqua and --session, once")
         if flag == "--agent":
             # --agent: the loginwindow and the user's (Aqua) sessions; --aqua: the user's (Aqua) only
             o["sessions"] = ["LoginWindow", "Aqua"]
@@ -96,6 +99,25 @@ def make_plist(o):
     return plist
 
 
+def job_kind(sessions):
+    """A job as this tool installs it: a daemon (sessions None) or an agent for LimitLoadToSessionType sessions."""
+    if sessions is None:
+        return "a daemon"
+    return "an agent for %s" % ("+".join(sessions) or "no session type")
+
+
+def installed_kinds(mount, label):
+    """job_kind() of each launchd plist the image at mount already has under label."""
+    kinds = []
+    for folder, agent in (("LaunchAgents", True), ("LaunchDaemons", False)):
+        path = os.path.join(mount, "Library", folder, label + ".plist")
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                sessions = plistlib.load(f).get("LimitLoadToSessionType", []) if agent else None
+            kinds.append(job_kind([sessions] if isinstance(sessions, str) else sessions))
+    return kinds
+
+
 def install(o):
     """Copy the program into the image at o["mount"] and write its launchd plist there; returns the plist's path."""
     mount = o["mount"]
@@ -104,6 +126,14 @@ def install(o):
     if not os.path.isdir(os.path.join(mount, "System/Library")):
         sys.exit("%s does not look like a mounted system volume" % mount)
     agent = o["sessions"] is not None
+    # The label names the plist and the log: a job of another kind or session under a label already installed would
+    # replace that job's plist (or sit beside it as the other kind) and write into its log. Refuse before writing.
+    kind = job_kind(o["sessions"])
+    for old in installed_kinds(mount, o["label"]):
+        if old != kind:
+            sys.exit("%s is already %s in this image; %s needs a label of its own (the label names the plist and "
+                     "the log)%s" % (o["label"], old, kind,
+                                     ", e.g. %s-lw" % o["label"] if o["sessions"] == ["LoginWindow"] else ""))
 
     libexec = os.path.join(mount, LIBEXEC)
     os.makedirs(libexec, exist_ok=True)
