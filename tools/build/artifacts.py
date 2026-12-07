@@ -4,9 +4,11 @@
 what, into which manifest directory, and which artifacts each real gate
 needs.
 
-Every path is a template over {repo}, {work} (BERINGIA_WORK) and {build}
-(BERINGIA_BUILD); the winview builder additionally uses {manifest_dir}, which
-resolves to the artifact's own manifest directory. Outputs are relative to
+Every path is a template over {repo}, {work} (BERINGIA_WORK), {build}
+(BERINGIA_BUILD) and {gpud_out} (BERINGIA_GPUD_OUT, beringia-gpud's directory,
+which scripts/lib/env.sh defines for the builder, P1 and the trial); the
+winview builder additionally uses {manifest_dir}, which resolves to the
+artifact's own manifest directory. Outputs are relative to
 that directory; sources are relative to the repository.
 
     python3 -I tools/build/artifacts.py --list
@@ -90,7 +92,7 @@ ARTIFACTS = {
         ),
         sources=("gpu/remote", "gpu/remote/scripts/build.sh", "xnu/include", "host/include",
                  "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include"),
-        manifest_dir="{work}/gpu/remote",
+        manifest_dir="{gpud_out}",
         deps=("m2v-bridge",),
     ),
     "macos": Artifact(
@@ -137,10 +139,20 @@ GATES = {
 }
 
 
+def gpud_out(work: Path) -> Path:
+    """beringia-gpud's directory: BERINGIA_GPUD_OUT, which scripts/lib/env.sh sets
+    and exports and gpu/remote/scripts/build.sh writes into, so that the gate
+    certifies the binary P1 and the trial run. Without it (a caller that did not
+    source env.sh, such as the unit tests) env.sh's default under BERINGIA_WORK."""
+    value = os.environ.get("BERINGIA_GPUD_OUT")
+    return Path(value) if value else Path(work) / "gpu" / "remote"
+
+
 def resolve(template: str, repo: Path, work: Path, build: Path,
             manifest_dir: Path | None = None) -> Path:
     """Expand a registry template into a path."""
-    values = {"repo": str(repo), "work": str(work), "build": str(build)}
+    values = {"repo": str(repo), "work": str(work), "build": str(build),
+              "gpud_out": str(gpud_out(work))}
     if manifest_dir is not None:
         values["manifest_dir"] = str(manifest_dir)
     return Path(template.format(**values))

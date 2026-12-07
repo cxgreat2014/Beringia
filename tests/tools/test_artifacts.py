@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """The artifact registry: names, outputs, sources, dependencies and gate sets."""
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
 
 from tools.build.artifacts import ARTIFACTS, GATES, order
 from tools.build.e2e_provenance import artifact_for
@@ -48,6 +53,53 @@ class ArtifactsTest(unittest.TestCase):
 
     def test_e2e_winview_sources_include_the_relays(self):
         self.assertIn("gpu/remote", artifact_for(pathlib.Path("/tmp/e2e")).sources)
+
+
+def gpud_dirs(gpud_out=None):
+    """beringia-gpud's directory as each user resolves it, after scripts/lib/env.sh (a copy, without this machine's
+    local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: P1 (run-p1.sh's gpud= line), the T12 trial (its
+    default), the builder (BERINGIA_GPUD_OUT itself, gpu/remote/scripts/build.sh's out=) and the gate (the registry's
+    gpud manifest directory, resolved by a Python process started from that shell, as preflight.py and
+    check_artifacts.py are)."""
+    p1 = next(l for l in (REPO / "scripts/run/p1/run-p1.sh").read_text().splitlines() if l.startswith("gpud="))
+    trial = next(l for l in (REPO / "gpu/dxg/scripts/ws-metal-trial.sh").read_text().splitlines()
+                 if l.startswith("gpud="))
+    gate = ("import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+            "from tools.build.artifacts import ARTIFACTS, resolve; "
+            "print(resolve(ARTIFACTS['gpud'].manifest_dir, Path(sys.argv[1]), Path(os.environ['BERINGIA_WORK']), "
+            "Path(os.environ['BERINGIA_BUILD'])))")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+        script = "\n".join([
+            '. "$BERINGIA_ROOT/scripts/lib/env.sh"',
+            p1, 'echo "p1=${gpud%/beringia-gpud}"',
+            trial, 'echo "trial=${gpud%/beringia-gpud}"',
+            'echo "builder=$BERINGIA_GPUD_OUT"',
+            'echo "gate=$(python3 -I -c "$GATE" "$REPO")"'])
+        env = ["env", "-i", f"HOME={tmp}", f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
+               f"BERINGIA_ROOT={root}", "BERINGIA_WORK=/w", "BERINGIA_BUILD=/w/build", f"GATE={gate}",
+               f"REPO={REPO}"]
+        if gpud_out is not None:
+            env.append(f"BERINGIA_GPUD_OUT={gpud_out}")
+        r = subprocess.run([*env, shutil.which("bash") or "/bin/bash", "-c", script],
+                           capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise AssertionError(f"bash rc={r.returncode}: {r.stderr}")
+    return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+
+class GpudDirectoryTest(unittest.TestCase):
+    """One directory for beringia-gpud: the p1-gpu gate must certify the binary P1 and the trial run, wherever
+    BERINGIA_GPUD_OUT puts it (scripts/lib/env.sh defines it; the registry reads it as {gpud_out})."""
+
+    def test_default(self):
+        dirs = gpud_dirs()
+        self.assertEqual(set(dirs.values()), {"/w/gpu/remote"}, dirs)
+
+    def test_overridden(self):
+        dirs = gpud_dirs("/elsewhere/gpud")
+        self.assertEqual(set(dirs.values()), {"/elsewhere/gpud"}, dirs)
 
 
 if __name__ == "__main__":

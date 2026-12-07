@@ -19,6 +19,9 @@ from preflight import preflight
 from tools.build.artifacts import ARTIFACTS, GATES, order
 from tools.build.manifest import manifest_dir_of, write_manifest
 
+# beringia-gpud's directory follows the test's BERINGIA_WORK, never a shell's real one (tools/build/artifacts.py)
+os.environ.pop("BERINGIA_GPUD_OUT", None)
+
 
 class PreflightTest(unittest.TestCase):
     def setUp(self):
