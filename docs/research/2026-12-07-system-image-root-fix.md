@@ -5,11 +5,11 @@
 
 ## 1. rescue 分支 wip 的改动块分类（Task 1 Step 1）
 
-**来源**：`rescue/image-20261206/wip`（`e099dba`，父提交 `4f3417f`）。`git cherry work-144hz 4f3417f` 没有 `+`。
+**来源**：`rescue/image-20261206/wip`（`2b2a81d`，父提交 `69ded26`）。`git cherry work-144hz 69ded26` 没有 `+`。
 
-**范围**：`git diff 4f3417f rescue/image-20261206/wip`，共 26 个文件、60 个块，另有 3 个文件改了模式。
+**范围**：`git diff 69ded26 rescue/image-20261206/wip`，共 26 个文件、60 个块，另有 3 个文件改了模式。
 
-**编号**：hN 按 diff 里的顺序编号，括号里是 `4f3417f` 一侧的起始行（`@@ -L`）。
+**编号**：hN 按 diff 里的顺序编号，括号里是 `69ded26` 一侧的起始行（`@@ -L`）。
 
 **判据**（计划 Task 1 Step 1）：块里涉及以下任一项即算 T22：
 
@@ -29,7 +29,7 @@
 | Task 8 | 文档 |
 | 留在 rescue | 附一句理由 |
 
-4f3417f 之后 work-144hz 也改过其中 10 个文件。对这些文件，这里判的是 wip 的块，不是 work-144hz 自己的改动。
+69ded26 之后 work-144hz 也改过其中 10 个文件。对这些文件，这里判的是 wip 的块，不是 work-144hz 自己的改动。
 
 | 文件 | hunk | T22 | 去向 |
 |---|---|---|---|
@@ -125,7 +125,7 @@ T22 部分的去向：
 
 ### 1.2 wip 的块在 work-144hz 上能否直接应用
 
-方法：`git diff 4f3417f rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `594d3f2` 上执行。
+方法：`git diff 69ded26 rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `594d3f2` 上执行。
 
 | 文件 | 结果 |
 |---|---|
@@ -137,7 +137,7 @@ T22 部分的去向：
 | tools/disk/README.md | h1 可应用（fuzz 2），h2 失败 |
 | tools/disk/hosted-settings.py | h1、h2 可应用（偏移 4），h3 失败 |
 | tools/viewer/viewer.c | 判为已应用（reversed），work-144hz 已有 |
-| ADR 0011、harvest.sh、run-files.sh、chrome-desktop.sh、gui-user.py、icon-caches.sh、launchd-disabled.py | 4f3417f 之后 work-144hz 没改过，全部可应用 |
+| ADR 0011、harvest.sh、run-files.sh、chrome-desktop.sh、gui-user.py、icon-caches.sh、launchd-disabled.py | 69ded26 之后 work-144hz 没改过，全部可应用 |
 
 ### 1.3 需要后续任务注意、或由控制者裁定的点
 
@@ -274,7 +274,7 @@ Task 2 应加一个清理 trap。
 | `rootfix-t2-rf3-584865` | 03:21:16 | 0 | RF3 和 RF5，见 3.2、3.5 |
 | `rootfix-t2-fix1-615802` | 03:36:18 | 0 | 修复第 1 轮：experiment.sh 的清理 trap，见 3.1 |
 
-**冲突**：这些文件里，4f3417f 之后 work-144hz 只改过 `scripts/run/experiment.sh`（GATE 预检、`BERINGIA_RUNS_DIR`、console 偏移）和 `tools/disk/hosted-settings.py`（siriactionsd、`BERINGIA_DISABLE_ICONSERVICES`、模式 100644），都不在 wip 块的范围内，所以没有文本冲突。下表的“处理”一栏是合并时的取舍，按“work-144hz 现有行为 + 经 container-mount 挂载”的原则做出。
+**冲突**：这些文件里，69ded26 之后 work-144hz 只改过 `scripts/run/experiment.sh`（GATE 预检、`BERINGIA_RUNS_DIR`、console 偏移）和 `tools/disk/hosted-settings.py`（siriactionsd、`BERINGIA_DISABLE_ICONSERVICES`、模式 100644），都不在 wip 块的范围内，所以没有文本冲突。下表的“处理”一栏是合并时的取舍，按“work-144hz 现有行为 + 经 container-mount 挂载”的原则做出。
 
 ### 3.1 各块的去向
 

@@ -29,7 +29,7 @@
 - e2e `passed 21, failed 0`，包括 Safari、应用、共享；
 - 用容器启动时，`chrome-demo.sh` 已经不传 `beringia_hide_preboot`，也不跑 `framework-links.py` 和 `app-cryptex.sh`。
 
-T22 的代码在 `rescue/image-20261206/wip`（`e099dba`）里。它的基底 `4f3417f` 和 work-144hz 在 patch-id 上等价（0 个 `+`、100 个 `-`）。补丁取 wip 树里的 `tools/disk/apfsprogs/0001-*.patch`，它让 inode 从 `0x0FFFFFFF00000010` 起步；不要用 D: 上的 `58fdf52`。
+T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `69ded26` 和 work-144hz 在 patch-id 上等价（0 个 `+`、100 个 `-`）。补丁取 wip 树里的 `tools/disk/apfsprogs/0001-*.patch`，它让 inode 从 `0x0FFFFFFF00000010` 起步；不要用 D: 上的 `58fdf52`。
 
 ## Global Constraints
 

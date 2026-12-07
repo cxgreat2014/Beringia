@@ -23,9 +23,9 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | Desktop | automatic login, Dock and Finder, the desktop in a screenshot; five cold boots in a row | 🔨 the desktop and the Dock's icons are drawn (baseline run `20261207-012709`: `desktop-drawn`, `dock-icons`); Dock and Finder run in the user session of P1 run `20261206-025613` (its `guest-top.log`); five cold boots not yet |
 | Network | DHCP, DNS, HTTPS from macOS; `ssh` both ways; Screen Sharing | 🔨 a DHCP lease and HTTPS to four sites directly (run `20261204-191706`, `trial/netprobe.log`); `ssh` into macOS with a key (run `20261201-103204`‡; the baseline skips it for want of a key); `ssh` out and Screen Sharing not tried |
 | Applications | Safari and Chrome load a page (screenshot compare) | 🔨 Chrome: the baseline run passes `chrome-requested-url` (`www.baidu.com`), typing, menus and scrolling. Safari, Notes, Calculator, TextEdit and System Settings rest on runs that no longer exist (runs `20261201-130437`‡, `20261201-233146`‡); the 2026-12-03 rewrite reported Safari and Chrome loading pages on the T22 container image with e2e 21/21 (run `20261203-180149`†), not re-checked; Xcode, CLT, Homebrew and pkg/DMG installs not started |
-| System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | 🔨 on this branch the image is hand-built and patched per run (`--image-patch`). T22's four-volume APFS container ([ADR 0011](adr/0011-apfs-container-image.md)) is only in the rescue commit `e099dba`; the 2026-12-03 rewrite reported it built (42.9 GB, `apfsck` clean) and booting 21/21 (run `20261203-180149`†), not re-checked |
+| System image | built by one script from the user's inputs; whole OS cryptex; no crash loops | 🔨 on this branch the image is hand-built and patched per run (`--image-patch`). T22's four-volume APFS container ([ADR 0011](adr/0011-apfs-container-image.md)) is only in the rescue commit `2b2a81d`; the 2026-12-03 rewrite reported it built (42.9 GB, `apfsck` clean) and booting 21/21 (run `20261203-180149`†), not re-checked |
 | CPUs | 2-4 hosted CPUs; 10 min without RCU stall or soft lockup | ✅ 2 and 4 CPUs boot to the desktop; a 10-minute 4-CPU soak was clean (run `20261130-101342`‡); the baseline runs on 4. Open: a hosted CPU wedged during run `20261206-145440` ([current-issues.md](current-issues.md)) |
-| Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ a stress script was written (tests/stress/desktop-30min.sh) but is only in the rescue commit `50cf15c`, not on this branch; never run |
+| Stability | a 30-minute stress run (Safari, Notes, Calculator, TextEdit, System Settings, Spotlight, a disk walk) with no panic and no crash report | ⬜ a stress script was written (tests/stress/desktop-30min.sh) but is only in the rescue commit `963deb4`, not on this branch; never run |
 | Service | a `beringia` CLI; a systemd service that restarts after a panic and keeps each run's logs | ⬜ (`scripts/run/experiment.sh` for development) |
 | CI and tests | modules and tools built in CI, SPDX checked; tests with expected results | 🔨 `.github/workflows/build.yml` since `f4a7365` (2026-12-02), whether it has run green is not verified; the unit tests in `tests/tools/` and the e2e test `tests/e2e/chrome-desktop.sh` are in the tree |
 | Hardware GPU | the host's GPU through a DRM bridge (on WSL: `/dev/dxg`) | 🔨 the remote Metal device on Mesa's dozen over `/dev/dxg`: stage 1's ring committed on 2026-12-02 (`be0bbd8`, `1346fdf`); WindowServer uses it in the GPU runs (row Metal) |
@@ -37,7 +37,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | P0 | Experiment discipline: one run at a time, per-run logs, review before push | ✅ |
 | P1 | Display: the VRAM-mapped path that WindowServer composites into (`beringia_pci=1 beringia_accel=0`), and a CPU Metal device (`gpu/cpu-metal`, `beringia_metal=1`) | ✅ (WindowServer on Metal came through the remote device instead, P8) |
 | P2 | Input: `BeringiaInput`, `/dev/beringia-input`, `tools/input/inject.py`, `tools/input/viewer.py`; the scroll wheel | ✅ |
-| P3 | System image: `tools/disk/` builds it from the OTA; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) so the Preboot hide and `CSR_ALLOW_UNRESTRICTED_FS` can go | 🔨 T22's APFS container is in the rescue commit `e099dba`, not on this branch; here the image is still hand-built and patched per run |
+| P3 | System image: `tools/disk/` builds it from the OTA; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) so the Preboot hide and `CSR_ALLOW_UNRESTRICTED_FS` can go | 🔨 T22's APFS container is in the rescue commit `2b2a81d`, not on this branch; here the image is still hand-built and patched per run |
 | P4 | Desktop: the test account and automatic login (`tools/disk/gui-user.py`), hosted settings; the Dock and the wallpaper; Setup Assistant out of the way | 🔨 |
 | P5 | Network: `BeringiaNet`, `beringia0`, DHCP/DNS/NAT; `ssh` both ways; Screen Sharing from Windows; `beringia-net.sh` started by the boot | 🔨 |
 | P6 | Several CPUs (IPIs, per-CPU worlds, locking in the thread dump), NMI/#MC forwarding, the 30-minute stress run, every crash loop fixed or disabled with a reason | 🔨 several CPUs run (`8c2b82d`, 2026-11-30); a CPU stuck at the stop is recalled with an NMI (`0ee4198`); NMIs that sample a running CPU, #MC and the stress run not yet |
@@ -62,7 +62,7 @@ evidence is in [current-issues.md](current-issues.md).
 | # | Capability a user feels | Check | State (2026-12-07) |
 |---|---|---|---|
 | 1 | A smooth desktop: 144 Hz, drag and scroll, input | presents > 0; at least 55 capture frames a second for 60 s on the way (`tests/gpu/route-c-e2e.py:409`); then 144 new frames a second at 1920x1080 ([../ROADMAP.md](../ROADMAP.md#goal-144-hz)); input to pixels < 50 ms | 🔨 presents flow: P1 run `20261206-025613` showed 2099 of 2099 frames; its capture averaged 6.8 and 12.6 frames a second (`/home/solar/beringia-work/p1/evidence-20261206-025613/summary.txt:5`, `:10`) |
-| 2 | Spotlight and desktop services do not crash | no mds crash loop with a Windows folder mounted; Spotlight up | 🔨 the baseline run `20261207-012709` passes `desktop-services-stable` and `no-crash-loops`, but with no Windows folder mounted. With one, the last recorded try (job `20261202-024912-apps-674187`) had 6 mds crash reports and the `MDSDiskStorePolicy.m:608` assertion, and the e2e test still treats that as known (`tests/e2e/chrome-desktop.sh:397-398`). The 2026-12-03 rewrite reported the container image fixing it (run `20261203-180149`†), not re-checked; the container is only in the rescue commit `e099dba` |
+| 2 | Spotlight and desktop services do not crash | no mds crash loop with a Windows folder mounted; Spotlight up | 🔨 the baseline run `20261207-012709` passes `desktop-services-stable` and `no-crash-loops`, but with no Windows folder mounted. With one, the last recorded try (job `20261202-024912-apps-674187`) had 6 mds crash reports and the `MDSDiskStorePolicy.m:608` assertion, and the e2e test still treats that as known (`tests/e2e/chrome-desktop.sh:397-398`). The 2026-12-03 rewrite reported the container image fixing it (run `20261203-180149`†), not re-checked; the container is only in the rescue commit `2b2a81d` |
 | 3 | Install and run real apps: Xcode, CLT, Homebrew, pkg, DMG | `xcodebuild`; `brew install`; a pkg and a DMG install | ⬜ depends on 2 |
 | 4 | Sound | WSLg's PulseAudio plays | ⬜ |
 | 5 | Windows folders and Finder | Finder browses `/Volumes`; no mds loop | 🔨 BeringiaFS, Windows folders without the network, is in git (`c561afe`, 2026-12-02); its speeds (85-92 MB/s in, 44-48 MB/s out) are from the 2026-12-03 rewrite, not re-checked; Finder not verified |
@@ -94,14 +94,14 @@ audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026
   direct write into the guest's pages with an acknowledged present (Z1), then Chrome's GPU rasterization. One chain;
   do not measure Chrome's GPU path before the readback is settled.
 - **B. Image and applications** (`tools/disk`, `scripts/run`, the image build): T22's APFS container (System, Data,
-  Preboot, VM), brought onto this branch from the rescue commit `e099dba`, and a prewarmed golden image (T6), then
+  Preboot, VM), brought onto this branch from the rescue commit `2b2a81d`, and a prewarmed golden image (T6), then
   mds, Spotlight and Finder, then Xcode, CLT, Homebrew, pkg and DMG. One image build serves all of it; do not install
   Xcode on a throwaway image.
 
 **Later, as slots free.**
 - **C. Sound**: a HAL plugin over WSLg's PulseAudio; new files, independent of A and B.
 - Remote: `ssh` out of macOS, Screen Sharing from Windows.
-- The 30-minute stress run after A and B settle (its script is in the rescue commit `50cf15c`, not on this branch); a
+- The 30-minute stress run after A and B settle (its script is in the rescue commit `963deb4`, not on this branch); a
   stress run before them would be redone.
 - CI in the background (it needs no machine): a green `build.yml`, then a self-hosted WSL end-to-end runner.
 - The `beringia` CLI and the systemd service once the capabilities are stable.
@@ -120,7 +120,7 @@ JIT (replaced by xnulinux's MAP_JIT patch). In git: the scroll wheel (`f37218f`)
 
 The desktop's end-to-end test is `tests/e2e/chrome-desktop.sh`, two instances at once `tests/e2e/two-instances.sh`.
 The 30-minute desktop stress script is not on this branch (tests/stress/desktop-30min.sh exists only in the rescue
-commit `50cf15c`).
+commit `963deb4`).
 
 ## Principles
 

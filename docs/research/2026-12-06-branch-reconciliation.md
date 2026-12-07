@@ -8,27 +8,27 @@ main-integrate 是它的 worktree），git 2.43。完整命令输出（cherry �
 
 ## 结论
 
-- work-gpu12 唯一的 `+` 提交 `eccdf1a` 标为 **已被替代（249c19d）**。`249c19d` 是同一提交在 main 上的重放：作者、
+- work-gpu12 唯一的 `+` 提交 `19181a3` 标为 **已被替代（249c19d）**。`249c19d` 是同一提交在 main 上的重放：作者、
   作者时间、提交信息逐字相同，两份补丁的增删行只差一行 `#include <fcntl.h>`，而 main 在 `249c19d` 之前已由 `dc10f4d`
   加了这一行。没有提交标为“移植”，所以 Step 3 没有 cherry-pick。
 - origin/main 对 main 是 0 个 `+`，64 个 `-`。但 main 不包含 origin/main（merge-base `9f02b87`），向 origin 推 main
   不是快进（§6）。
-- work-144hz 已 rebase 到 main，吸收 `c8882aa`：旧尖端 `bf95cfc` → 新尖端 `dc5aa45`（本文档的提交在它之上），
+- work-144hz 已 rebase 到 main，吸收 `c8882aa`：旧尖端 `279c29f` → 新尖端 `dc5aa45`（本文档的提交在它之上），
   157 个提交。2 处冲突都在第一个提交 `dca5d8f`，已解决（§3.1）。rebase 前后**逐提交的树完全相同**（157/157）：
   `dca5d8f` 本来就带着 `c8882aa` 的全部改动（`docs/research/2026-12-04-high-refresh.md` 末段 3 行由 `dca5d8f` 的
   改写取代，见 §3.1），所以这次吸收只改历史，不改任何文件（§3.2）。
 - 回归：单元测试 rebase 前后都是 91 个 OK；selftest（runq job `20261207-011306-t4-selftest-378325`）rc=0、PASSED、
   0 条内核警告。
-- 新的本地 tag（未推送）：`archive/work-gpu12-20261204` → `eccdf1a`；`archive/work-144hz-pre-rebase-20261207` →
-  `bf95cfc`（保留 rebase 前每个被引用的旧 sha）。
+- 新的本地 tag（未推送）：`archive/work-gpu12-20261204` → `19181a3`；`archive/work-144hz-pre-rebase-20261207` →
+  `279c29f`（保留 rebase 前每个被引用的旧 sha）。
 
 ## 1. 起点（2026-12-07，rebase 之前）
 
 | ref | sha | 说明 |
 |---|---|---|
 | `main` | `c8882aa` | 集成分支，checkout 在 `/home/solar/wt/main-integrate` |
-| `work-144hz` | `bf95cfc` | 日常分支，checkout 在 `/home/solar/wt/gpu-main` |
-| `work-gpu12` | `eccdf1a` | 已冻结，checkout 在 `/home/solar/wt/gpu12` |
+| `work-144hz` | `279c29f` | 日常分支，checkout 在 `/home/solar/wt/gpu-main` |
+| `work-gpu12` | `19181a3` | 已冻结，checkout 在 `/home/solar/wt/gpu12` |
 | `origin/main` | `6da5c09` | origin = `/home/solar/beringia-tidy2`，本机的非裸仓库（`rev-parse --is-bare-repository` 为 false），它的 `main` 现在也是 `6da5c09` |
 | `github/main` | `c8882aa` | 本地的 remote-tracking ref；本任务没有联系 github（无 fetch、无 push） |
 
@@ -38,7 +38,7 @@ merge-base：`main`×`work-144hz` = `55d1406`；`main`×`work-gpu12` = `9f02b87`
 
 ```
 $ git cherry -v main work-gpu12      # 1 个 +，101 个 -
-+ eccdf1ae812527687c44b5fa193057da9949424f gpu: remote readback works, desktop reaches the fb; AP threads pre-created
++ 19181a393bd8e25f38923eadf86e8325dc51fec7 gpu: remote readback works, desktop reaches the fb; AP threads pre-created
 $ git cherry -v main origin/main     # 0 个 +，64 个 -
 $ git cherry -v main work-144hz      # 157 个 +，0 个 -
 $ git cherry -v work-144hz main      # 反方向：main 上 work-144hz 没有的
@@ -48,23 +48,23 @@ $ git cherry -v work-144hz main      # 反方向：main 上 work-144hz 没有的
 完整列表：`EV/cherry-main-work-gpu12.txt`、`EV/cherry-main-origin-main.txt`、`EV/cherry-main-work-144hz.txt`、
 `EV/cherry-work-144hz-main.txt`。
 
-### 2.1 work-gpu12 的 `+`：`eccdf1a` — 已被替代（249c19d）
+### 2.1 work-gpu12 的 `+`：`19181a3` — 已被替代（249c19d）
 
-- `249c19d` 与 `eccdf1a` 的提交信息逐字相同（两者 `git log -1 --format=%B` 的 `diff` 无输出）；作者都是同一人，作者时间
-  都是 2026-12-04 07:05:09 +0900；提交时间 `eccdf1a` 07:05:09，`249c19d` 07:12:35。
-- 父提交：`eccdf1a^` = `9b95ed7`；`249c19d^` = `8e66172`，正是 `9b95ed7` 在 main 上的 patch-id 等价提交（§2.4 第 101 行）。
-- `git range-diff eccdf1a^! 249c19d^!`（`EV/range-diff-eccdf1a-249c19d.txt`）里两份补丁唯一的增删行差别是
-  `gpu/remote/gpud.c` 的 `+#include <fcntl.h>`：`eccdf1a` 加它，`249c19d` 不需要加，因为 `249c19d^:gpu/remote/gpud.c`
+- `249c19d` 与 `19181a3` 的提交信息逐字相同（两者 `git log -1 --format=%B` 的 `diff` 无输出）；作者都是同一人，作者时间
+  都是 2026-12-04 07:05:09 +0900；提交时间 `19181a3` 07:05:09，`249c19d` 07:12:35。
+- 父提交：`19181a3^` = `d84cfb0`；`249c19d^` = `8e66172`，正是 `d84cfb0` 在 main 上的 patch-id 等价提交（§2.4 第 101 行）。
+- `git range-diff 19181a3^! 249c19d^!`（`EV/range-diff-19181a3-249c19d.txt`）里两份补丁唯一的增删行差别是
+  `gpu/remote/gpud.c` 的 `+#include <fcntl.h>`：`19181a3` 加它，`249c19d` 不需要加，因为 `249c19d^:gpu/remote/gpud.c`
   第 38 行已有，是 `dc10f4d`（gpu/remote: debugging aids in beringia-gpud）加的
   （`git log -S'#include <fcntl.h>' 9f02b87..249c19d -- gpu/remote/gpud.c` 只列出 `dc10f4d`）。range-diff 其余各行只是
   上下文行不同（gpud.c 的文件头注释与 include、`host/cpu.c` 的 `struct bh_cpu`、`scripts/run/boot.sh`）。两个提交的
   `--stat` 只差 gpud.c 一行（935 对 934）。
 - `249c19d` 是 main 的祖先，因而也是 rebase 前后 work-144hz 的祖先（`git merge-base --is-ancestor` 均成立）：
-  work-144hz 早已有这份改动。`git log 8e66172..main -- <eccdf1a 的 13 个文件>` 在 `249c19d` 之后还列出 17 个提交
+  work-144hz 早已有这份改动。`git log 8e66172..main -- <19181a3 的 13 个文件>` 在 `249c19d` 之后还列出 17 个提交
   （`6bbef44` … `c8882aa`），它们是在 `249c19d` 之上的继续修改，不是另一份替代。
 - `git cherry` 显示 `+` 的原因：patch-id 计入补丁的每一行，多出的 include 行和变了的上下文使两者的 patch-id 不同。
 
-移植 `eccdf1a` 只会重复一份已有的改动，所以不移植。
+移植 `19181a3` 只会重复一份已有的改动，所以不移植。
 
 ### 2.2 origin/main：0 个 `+`
 
@@ -77,8 +77,8 @@ main 不包含 `origin/main`：`git merge-base --is-ancestor origin/main main` �
 ### 2.3 work-144hz：157 个 `+`，作为一组由 D3 的 rebase 带过去
 
 按 R24 不逐条标注：157 个 `+` 都是 work-144hz 自己的工作，第一个 `dca5d8f`（display: fuse readback and validate VAIL
-144 path，2026-12-05 06:23 +0900），最后一个 `bf95cfc`（docs(adr): index 0012）。计划撰写时是 154 个；之后 Task 3 在
-work-144hz 上加了 `e566502`、`4ecf778`、`bf95cfc`（`git rev-list --count 55d1406..a6320c1` = 154）。0 个 `-`。
+144 path，2026-12-05 06:23 +0900），最后一个 `279c29f`（docs(adr): index 0012）。计划撰写时是 154 个；之后 Task 3 在
+work-144hz 上加了 `7798f9b`、`78e2909`、`279c29f`（`git rev-list --count 55d1406..83b2046` = 154）。0 个 `-`。
 
 ### 2.4 patch-id 对照表（work-gpu12 → main）
 
@@ -155,54 +155,54 @@ work-144hz 上加了 `e566502`、`4ecf778`、`bf95cfc`（`git rev-list --count 5
  62 - bdc9c22 0a1bc6d o docs: record the icon-generation and TextEdit-freeze bugs and their likely cryptex root ca
  63 - f0f26e0 8c2b82d o SMP: run XNU on N hosted CPUs (ncpus=, BERINGIA_NCPUS)
  64 - 6da5c09 e19801b o docs: SMP, the cryptex merge's effect on icons and wallpaper, and the memory carve-out
- 65 - 2d22ea6 2ac1bbe . scripts/host: build the WSL kernel tree exactly as the running kernel
- 66 - dd29a56 ed19045 . scripts/toolchain: fetch the reference sources, and require gawk
- 67 - cf18a8a ff3a658 . scripts/run: runs that cannot collide, lose their evidence, or fill the disk
- 68 - b4ab9dc c873705 . host, loader: XNU's RAM can come from Linux per run (ram=, experimental)
- 69 - f1f94f7 a70032d . scripts/run: move Hyper-V's VMBus channels off the CPUs XNU will run on
- 70 - cf75f09 06d911e . Google Chrome in the hosted macOS: fetch, install and open it
- 71 - 09b2493 d018f9f . ci: shellcheck every shell script, including the POSIX ones that run in macOS
- 72 - 0290233 8b16197 . docs: Google Chrome, a gap analysis, a fresh build host, the network on several CPUs, Wind
- 73 - 6e52eb8 7c0bf07 . scripts/host: let only what the toolchain reports about itself differ in the kernel config
- 74 - 430fa92 216e7ff . gpu/cpu-metal: xnulinux's Mesa patches, for the Dock's icons and applications that hang
- 75 - 1b0ef84 7264aa7 . scripts/run: take the fail-fast settings off once XNU has halted; retry unloading the host
- 76 - 8d9eed1 34ae13b . host, tools/viewer: a read-only mmap of /dev/beringia-fb and a native Wayland viewer
- 77 - 5a76668 2839935 . tests/e2e: an end-to-end test of the desktop and Google Chrome
- 78 - d5e8dd3 a50aadc . docs: the icons and hangs fixed, the halt that reset the VM, the host's internet path, the
- 79 - 7da828a 3d700f3 . gpu/dxg: Mesa's dozen on WSL2's /dev/dxg, and metal2vulkan's tests on it
- 80 - 06f2af1 c1a2e97 . docs/adr: 0008, a remote Metal device on dzn through a shared ring
- 81 - 40e152c 83f8efc . docs: stage 0 of GPU acceleration in the plan, ROADMAP and READMEs
- 82 - 69c182f f37218f . host, kexts/BeringiaInput, tools: the scroll wheel
- 83 - d73ba3f bfc2f4e . tools/disk, scripts/run: ssh into macOS; the agents that spun on Bluetooth disabled; class
- 84 - da33c81 c399552 . tests/e2e: the wheel, ssh and the Bluetooth lookups
- 85 - a3c00cf 2207946 . gpu/dxg, tools/macos: Metal from inside macOS on the host's GPU (ADR 0008 stage 0, the mac
- 86 - 897b0c5 5746d74 . docs: remote Metal from macOS, the wheel, ssh and the Bluetooth fix
- 87 - 391e1cd 0ee4198 . host, loader: a halt that hands every interrupt back to Linux; a stuck CPU recalled with a
- 88 - adb3add d71e781 . kexts/BeringiaFramebuffer, tools/perf: measuring the display; a 60 Hz VBL
- 89 - 4dac2cc 6d37905 . tests/e2e: no check of Linux's own internet access; the wheel lands back on the page's top
- 90 - 7392d19 65be992 . docs: the halt fix, the display's numbers, the next steps
- 91 - 55eb2e4 54e6013 . host, loader: one pair of modules per hosted instance
- 92 - c3c58d0 d84718f . scripts, tools: a run per instance, a snapshot disk per run
- 93 - a1eb57b de2d18c . tests/e2e: two instances at once
- 94 - 00c1c64 86ddff5 . docs: ADR 0009, two hosted instances
- 95 - 30e3a98 51d9a9b . xnu/include, docs: the stage 1 interface of the remote Metal device and the console channe
- 96 - 135a77f fb4bd95 . host, kexts, tools/beringia: the console channel, beringia exec and console
- 97 - 337ba0b be0bbd8 . xnu, host, kexts, gpu/dxg: device events (ABI 5) and the remote Metal device's macOS side
- 98 - d099762 1346fdf . host, gpu/remote: /dev/beringia-gpu, calls 39-41 and beringia-gpud
- 99 - 181c88a 8ce1932 . tools/net, tools/disk, kexts/BeringiaSMB, tests/e2e: Windows folders, Safari, keys-only ss
-100 - 4f3417f 94553fb . xnu, kexts/BeringiaFramebuffer, tools: a write-back framebuffer, the VBL grid, icon caches
-101 - 9b95ed7 8e66172 . docs: op-table mismatch blocks remote readback; AP threads prepared at load
-102 + eccdf1a ------- . gpu: remote readback works, desktop reaches the fb; AP threads pre-created
+ 65 - 712893e 2ac1bbe . scripts/host: build the WSL kernel tree exactly as the running kernel
+ 66 - abdfb5b ed19045 . scripts/toolchain: fetch the reference sources, and require gawk
+ 67 - 2da8d20 ff3a658 . scripts/run: runs that cannot collide, lose their evidence, or fill the disk
+ 68 - 3bbc357 c873705 . host, loader: XNU's RAM can come from Linux per run (ram=, experimental)
+ 69 - eb29cf5 a70032d . scripts/run: move Hyper-V's VMBus channels off the CPUs XNU will run on
+ 70 - ea47a4e 06d911e . Google Chrome in the hosted macOS: fetch, install and open it
+ 71 - a2aea9e d018f9f . ci: shellcheck every shell script, including the POSIX ones that run in macOS
+ 72 - 5d0f958 8b16197 . docs: Google Chrome, a gap analysis, a fresh build host, the network on several CPUs, Wind
+ 73 - be6a0af 7c0bf07 . scripts/host: let only what the toolchain reports about itself differ in the kernel config
+ 74 - 8067079 216e7ff . gpu/cpu-metal: xnulinux's Mesa patches, for the Dock's icons and applications that hang
+ 75 - e247196 7264aa7 . scripts/run: take the fail-fast settings off once XNU has halted; retry unloading the host
+ 76 - a26b3b1 34ae13b . host, tools/viewer: a read-only mmap of /dev/beringia-fb and a native Wayland viewer
+ 77 - 7157e5c 2839935 . tests/e2e: an end-to-end test of the desktop and Google Chrome
+ 78 - fd4d8bc a50aadc . docs: the icons and hangs fixed, the halt that reset the VM, the host's internet path, the
+ 79 - b7f6e26 3d700f3 . gpu/dxg: Mesa's dozen on WSL2's /dev/dxg, and metal2vulkan's tests on it
+ 80 - 5830f34 c1a2e97 . docs/adr: 0008, a remote Metal device on dzn through a shared ring
+ 81 - 86ec09f 83f8efc . docs: stage 0 of GPU acceleration in the plan, ROADMAP and READMEs
+ 82 - cafe8b9 f37218f . host, kexts/BeringiaInput, tools: the scroll wheel
+ 83 - 47ad2a7 bfc2f4e . tools/disk, scripts/run: ssh into macOS; the agents that spun on Bluetooth disabled; class
+ 84 - 60520d4 c399552 . tests/e2e: the wheel, ssh and the Bluetooth lookups
+ 85 - 47ebe90 2207946 . gpu/dxg, tools/macos: Metal from inside macOS on the host's GPU (ADR 0008 stage 0, the mac
+ 86 - 70eb2c6 5746d74 . docs: remote Metal from macOS, the wheel, ssh and the Bluetooth fix
+ 87 - ccbb224 0ee4198 . host, loader: a halt that hands every interrupt back to Linux; a stuck CPU recalled with a
+ 88 - 477e2db d71e781 . kexts/BeringiaFramebuffer, tools/perf: measuring the display; a 60 Hz VBL
+ 89 - cfc78d5 6d37905 . tests/e2e: no check of Linux's own internet access; the wheel lands back on the page's top
+ 90 - 1194417 65be992 . docs: the halt fix, the display's numbers, the next steps
+ 91 - 9db7824 54e6013 . host, loader: one pair of modules per hosted instance
+ 92 - b56f7a5 d84718f . scripts, tools: a run per instance, a snapshot disk per run
+ 93 - eef2f59 de2d18c . tests/e2e: two instances at once
+ 94 - 9b46203 86ddff5 . docs: ADR 0009, two hosted instances
+ 95 - bfb2f9b 51d9a9b . xnu/include, docs: the stage 1 interface of the remote Metal device and the console channe
+ 96 - 0cd587c fb4bd95 . host, kexts, tools/beringia: the console channel, beringia exec and console
+ 97 - 5d30e40 be0bbd8 . xnu, host, kexts, gpu/dxg: device events (ABI 5) and the remote Metal device's macOS side
+ 98 - 197d24b 1346fdf . host, gpu/remote: /dev/beringia-gpu, calls 39-41 and beringia-gpud
+ 99 - 3f4ec38 8ce1932 . tools/net, tools/disk, kexts/BeringiaSMB, tests/e2e: Windows folders, Safari, keys-only ss
+100 - 69ded26 94553fb . xnu, kexts/BeringiaFramebuffer, tools: a write-back framebuffer, the VBL grid, icon caches
+101 - d84cfb0 8e66172 . docs: op-table mismatch blocks remote readback; AP threads prepared at load
+102 + 19181a3 ------- . gpu: remote readback works, desktop reaches the fb; AP threads pre-created
 ```
 
 </details>
 
 ## 3. Step 2：work-144hz rebase 到 main（D3，按 R18 进行）
 
-1. `git tag archive/work-144hz-pre-rebase-20261207 work-144hz`（`bf95cfc`）。
+1. `git tag archive/work-144hz-pre-rebase-20261207 work-144hz`（`279c29f`）。
 2. `git -C /home/solar/wt/gpu12 worktree add -b tmp/rebase-144hz /home/solar/wt/tmp-rebase-144hz work-144hz`，复制
    gpu-main 的 `local.env` 进去，在那里 `git rebase main`；回归也在那里跑（§3.3）。
-3. 在 `/home/solar/wt/gpu-main`：`git rev-parse HEAD` 仍等于 tag（`bf95cfc`），于是 `git reset --keep dc5aa45`。
+3. 在 `/home/solar/wt/gpu-main`：`git rev-parse HEAD` 仍等于 tag（`279c29f`），于是 `git reset --keep dc5aa45`。
    之前之后 `git status --short` 都只有那三项别人的改动（`M tools/debug/boot-window-diag.sh`、`?? tools/perf/link-fps`、
    `?? tools/perf/vk-probe`），`tools/debug/boot-window-diag.sh` 的 md5 前后相同。
 4. `git worktree remove /home/solar/wt/tmp-rebase-144hz`，`git branch -D tmp/rebase-144hz`。
@@ -254,7 +254,7 @@ $ git diff --stat dca5d8f d80fe60
 `git rev-list --count work-144hz..main` = 0，`git cherry -v work-144hz main` 无输出）。所以 gpu-main 的
 `git reset --keep` 没有改写任何文件。
 
-新旧 sha 对照：`EV/rebase-sha-map.txt`（每行“旧 新”；第一行 `dca5d8f d80fe60`，最后一行 `bf95cfc dc5aa45`）。157 个
+新旧 sha 对照：`EV/rebase-sha-map.txt`（每行“旧 新”；第一行 `dca5d8f d80fe60`，最后一行 `279c29f dc5aa45`）。157 个
 提交的作者、作者时间、主题都不变（两段 `git log --format='%an %ae %ad %s'` 的 diff 无输出）；提交者时间变为
 2026-12-07 01:11:34 +0900。
 
@@ -262,12 +262,12 @@ $ git diff --stat dca5d8f d80fe60
 
 | 测试 | 树 | 结果 | 日志 |
 |---|---|---|---|
-| `python3 -m unittest discover -s tests/tools -p 'test_*.py'`（worktree 根目录） | `bf95cfc`（rebase 前） | rc=0，Ran 91 tests，OK | `EV/unittest-pre-rebase-bf95cfc.log` |
+| `python3 -m unittest discover -s tests/tools -p 'test_*.py'`（worktree 根目录） | `279c29f`（rebase 前） | rc=0，Ran 91 tests，OK | `EV/unittest-pre-rebase-279c29f.log` |
 | 同上 | `dc5aa45` | rc=0，Ran 91 tests，OK | `EV/unittest-post-rebase-dc5aa45.log` |
 | `make -s -C host KDIR="$LINUX_KDIR"`（solar，先 source `scripts/lib/env.sh`） | `dc5aa45` | rc=0；输出含 objtool 警告（`unreachable instruction`、`relocation to !ENDBR`） | `EV/host-build-dc5aa45.log` |
 | `runq.sh submit --name t4-selftest --cwd /home/solar/wt/tmp-rebase-144hz -- env BERINGIA_NO_BUILD=1 scripts/run/selftest.sh 10 2 50` | `dc5aa45` | job `20261207-011306-t4-selftest-378325`：rc=0，`selftest: PASSED`，`insmod rc=0, kernel warnings: 0`，2 个 CPU 10 s 共 925063 次循环，安全网捕获 0 | `/home/solar/beringia-work/runq/logs/20261207-011306-t4-selftest-378325.log`（副本 `EV/selftest-dc5aa45-runq.log`） |
 
-selftest 在新尖端通过，没有在 `bf95cfc` 上重跑（两者的树相同）。
+selftest 在新尖端通过，没有在 `279c29f` 上重跑（两者的树相同）。
 
 ## 4. Step 3：按 D2 移植
 
@@ -276,8 +276,8 @@ selftest 在新尖端通过，没有在 `bf95cfc` 上重跑（两者的树相同
 ## 5. Step 4：tag
 
 ```
-$ git tag archive/work-144hz-pre-rebase-20261207 work-144hz   # bf95cfc，R18，rebase 之前
-$ git tag archive/work-gpu12-20261204 work-gpu12              # eccdf1a
+$ git tag archive/work-144hz-pre-rebase-20261207 work-144hz   # 279c29f，R18，rebase 之前
+$ git tag archive/work-gpu12-20261204 work-gpu12              # 19181a3
 ```
 
 两个都是本地轻量 tag，未推送。`backup/work-144hz` 没有推送：按 D3，这一步需要用户明确同意。
@@ -286,15 +286,15 @@ $ git tag archive/work-gpu12-20261204 work-gpu12              # eccdf1a
 
 - **origin（`/home/solar/beringia-tidy2`）**：main 不是 `origin/main` 的后代（merge-base `9f02b87`；`origin/main..main`
   136，`main..origin/main` 64）。`git push origin main` 会因非快进被拒；强推会用 main 上的等价提交（§2.4 第 1–64 行的
-  main 列）替换 origin 的 64 个提交，内容不丢，sha 全变。`origin/work-gpu12` = `eccdf1a`。
+  main 列）替换 origin 的 64 个提交，内容不丢，sha 全变。`origin/work-gpu12` = `19181a3`。
 - **github**：本地的 `github/main` = `c8882aa` = main，它的 reflog 最后一条是 2026-12-04 18:47:03 +0900 的
   “update by push”。按本地记录，main 等于 `github/main`（也就是它的后代，推 main 没有可发送的提交）；github 此后是否
-  移动未核实。`github/work-gpu12` = `eccdf1a`：work-gpu12 已推送，因此只冻结加 tag，不改写。
+  移动未核实。`github/work-gpu12` = `19181a3`：work-gpu12 已推送，因此只冻结加 tag，不改写。
 - **work-144hz**：没有任何远端有它的提交。rebase 后它是 `c8882aa`（= main = 本地记录的 `github/main`）的后代：将来
   经用户同意推 `backup/work-144hz` 是新建分支，不需要强推；三份问题计划完成后合进 main，只要 main 未动就可以快进。
 - **仍在旧历史上的本地分支**：`git for-each-ref --contains dca5d8f refs/heads` 列出 `rescue/gpu-main-20261206/wip`
   （rescue 分支，不动）和临时分支。要把这样的分支接到新历史上，用 `EV/rebase-sha-map.txt` 找到新 sha，
-  `git rebase --onto <新 sha> <旧 sha> <分支>`（例如 `--onto dc5aa45 bf95cfc`）；每对新旧提交的树相同，重放面对的是
+  `git rebase --onto <新 sha> <旧 sha> <分支>`（例如 `--onto dc5aa45 279c29f`）；每对新旧提交的树相同，重放面对的是
   同样的内容。
 
 ## 7. 证据文件（`EV/` = `/home/solar/beringia-work/evidence/consolidation-20261206/task4/`）
@@ -303,10 +303,10 @@ $ git tag archive/work-gpu12-20261204 work-gpu12              # eccdf1a
   `cherry-work-144hz-main.txt`
 - patch-id：`pid-wgpu12.txt`、`pid-origin.txt`、`pid-main-side-vs-wgpu12.txt`、`pid-main-side-vs-origin.txt`、
   `map-work-gpu12-to-main.txt`、`map-origin-main-to-main.txt`
-- eccdf1a：`eccdf1a.diff`、`range-diff-eccdf1a-249c19d.txt`
+- 19181a3：`19181a3.diff`、`range-diff-19181a3-249c19d.txt`
 - rebase：`rebase-step1.log`、`rebase-step2.log`、`rebase-conflict-dca5d8f.diff`、`dca5d8f-high-refresh.diff`、
   `c8882aa-high-refresh.diff`、`high-refresh-main-vs-dca5d8f.diff`、`range-diff-pre-vs-post-rebase.txt`、
   `rebase-sha-map.txt`、`rebased-commits.txt`、`diff-stat-pre-vs-post.txt`（空）
 - gpu-main：`gpu-main-status-before-reset.txt`、`gpu-main-status-after-reset.txt`、`foreign-md5-before.txt`
-- 回归：`unittest-pre-rebase-bf95cfc.log`、`unittest-post-rebase-dc5aa45.log`、`host-build-dc5aa45.log`、
+- 回归：`unittest-pre-rebase-279c29f.log`、`unittest-post-rebase-dc5aa45.log`、`host-build-dc5aa45.log`、
   `selftest-dc5aa45-runq.log`
