@@ -97,7 +97,7 @@ Expected: `Ran 3 tests ... OK`
 
 - [ ] **Step 5: Run it on the last run's console (streaming, no copy)**
 
-Run: `python3 -I tools/debug/present_trace.py /mnt/c/Users/solar/xnu-work/runs/20261206-013301/console.log`
+Run: `python3 -I tools/debug/present_trace.py /mnt/e/beringia-archive/runs/20261206-013301/console.log`
 Expected: median/max present rates near the kext's own values (roughly 2–11/s), `host latency p50` around 1 ms; no traceback.
 
 - [x] **Step 6: Commit** — `97bf67f`

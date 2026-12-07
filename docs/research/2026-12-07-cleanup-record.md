@@ -118,3 +118,30 @@ Task 9 已把它列为泛指（build-roots.txt 第 42–44 行），不是引用
 
 - `/home/solar/beringia-work/runs`（ADR 0012 的风险一节）：不是 run 的位置，本任务没有动它。
 - run 迁到 ext4 是另一项工作（ADR 0012 D6）。
+
+## 5. 磁盘缓解 2026-12-07
+
+计划任务 `BeringiaDiskWatch`（Windows 检出的 r0\diskwatch\diskwatch.py）在 10:52 报 C: 剩 41.2 GiB、D: 剩 22.1 GiB，都低于 50 GiB。
+用户事先授权：低于 50 GiB 时把项目数据挪到 E:，只挪不删，不用再确认，挪完更新文档里的路径。本节只记 C:，D: 由另一个任务处理。
+
+- **挪了什么**：`/mnt/c/Users/solar/xnu-work/runs/` 里 53 个 run，共 48807878218 字节（45.46 GiB），挪到 `E:\beringia-archive\runs\`
+  （WSL 路径 `/mnt/e/beringia-archive/runs/`）。时间是 11:30–12:24，从大的挪起。按 §2 的规则一个也挪不了：不在最近 10 个和基线里的
+  run 全都被文档引用。所以 `tools/docs/archive_runs.py` 加了 `--include-cited`：被引用的 run 也挪，但最近 10 个、基线、`--protect`
+  指定的和正在用的不挪。文档还是按 id 引用这些 run，检查器通过 `docs/runs-archived.txt` 里的行找到它们（备注“磁盘缓解 C:”）。
+  每个 run 的复制、核对（文件清单、大小、逐文件 sha256）和删源都和 §2 一样，由工具完成。命令（在本任务的 worktree 里，每次一个 id）：
+
+  ```
+  python3 -I tools/docs/archive_runs.py --runs /mnt/c/Users/solar/xnu-work/runs --dest /mnt/e/beringia-archive/runs \
+    --protect 20261207-012709 --include-cited --note '磁盘缓解 C:' --apply <id>
+  ```
+
+- **文档里写了完整路径的**只有一处：`docs/superpowers/plans/2026-12-06-p1-present-root-cause.md` 第 100 行的 console.log 路径，已改成 E: 上的路径。
+- **空间**（Windows 侧 DriveInfo 的 AvailableFreeSpace）：开始前（11:28）3.80 GiB，12:21 挪完 52 个后是 36.3–41.1 GiB，12:26 是 66.30 GiB。最后这段上涨里约 9.7 GiB 来自同一时刻 WSL 重启：vhdx 的实际分配从 478.76 GiB
+  降到 469.06 GiB。还有 1 个可挪的 run 没挪成：一个 wedge 作业让 WSL 反复重启，复制两次都被打断，源目录没动，临时副本也已清掉。
+  更早一次尝试（11:05–11:21）没挪成：另一个复制任务把 E: 写满（只有 1.3–4 MB/s）。那个任务暂停之后，速度约 35 MB/s。
+  占用最多的是 WSL 虚拟盘 ext4.vhdx：文件 487.74 GiB，实际分配约 478 GiB。在 WSL 里删文件不会让它缩小，要关掉 WSL 再压缩，这由用户决定。
+  12-07 这段时间 C: 剩余空间掉得快，原因有两个。一是每个新 run 都带一份 2.6 GiB 的整机控制台日志：watchdog 把 wsl-console.log 整个复制进 run 目录，
+  出事故时再复制一份。二是内存提交逼近上限，自动管理的页面文件随之变大，剩余空间几秒内能来回摆动约 16 GiB。
+  这次挪走 run 之后，空间确实回来了（第一个 run 挪完，3.36 GiB 变成 8.88 GiB）；§2 里“移走后 C: 不涨”的原因仍未核实。
+- **没处理的**：最近 10 个 run 和基线留在 C:。`r0\archive` 约 0.02 GiB、`r0\plan-archive` 约 0 GiB，太小，没挪。
+  完整报告在 Windows 检出的 r0\diskwatch\relief-20261207-1052.md。

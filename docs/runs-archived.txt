@@ -17,6 +17,9 @@
 # run directory is there; tools/docs/archive_runs.py copied it, compared the copy file by file (sizes, sha256) and only
 # then deleted the source, and wrote the line. These lines follow the looked-up ids, in the order the runs were moved.
 # The first 40 (note "Task 10") are the consolidation plan's Task 10: docs/research/2026-12-07-cleanup-record.md.
+# The lines with the note "磁盘缓解 C:" (2026-12-07) were moved to /mnt/e/beringia-archive/runs/ under disk pressure
+# (C: below 50 GiB), with archive_runs.py --include-cited: runs that the docs cite moved too (never the newest 10 or
+# the baseline), and the docs still cite them by id, which this list resolves: docs/research/2026-12-07-cleanup-record.md §5.
 20261128-234915 /mnt/d/beringia-archive/macos-logs/20261128-234915/unifiedlog.jsonl.gz（仅 macOS 统一日志；run 目录已不存在）
 20261129-000123 /mnt/d/beringia-archive/macos-logs/20261129-000123/unifiedlog.jsonl.gz（仅 macOS 统一日志；run 目录已不存在）
 20261129-000838 已不存在（未找到副本，检查于 2026-12-07）
@@ -108,3 +111,56 @@
 20261206-050135 /mnt/d/beringia-archive/runs/20261206-050135（移动于 2026-12-07，Task 10）
 20261206-050346 /mnt/d/beringia-archive/runs/20261206-050346（移动于 2026-12-07，Task 10）
 20261206-051024 /mnt/d/beringia-archive/runs/20261206-051024（移动于 2026-12-07，Task 10）
+20261206-144128 /mnt/e/beringia-archive/runs/20261206-144128（移动于 2026-12-07，磁盘缓解 C:）
+20261206-143633 /mnt/e/beringia-archive/runs/20261206-143633（移动于 2026-12-07，磁盘缓解 C:）
+20261206-114103 /mnt/e/beringia-archive/runs/20261206-114103（移动于 2026-12-07，磁盘缓解 C:）
+20261206-113855 /mnt/e/beringia-archive/runs/20261206-113855（移动于 2026-12-07，磁盘缓解 C:）
+20261206-062759 /mnt/e/beringia-archive/runs/20261206-062759（移动于 2026-12-07，磁盘缓解 C:）
+20261206-063602 /mnt/e/beringia-archive/runs/20261206-063602（移动于 2026-12-07，磁盘缓解 C:）
+20261206-055002 /mnt/e/beringia-archive/runs/20261206-055002（移动于 2026-12-07，磁盘缓解 C:）
+20261206-052329 /mnt/e/beringia-archive/runs/20261206-052329（移动于 2026-12-07，磁盘缓解 C:）
+20261206-025613 /mnt/e/beringia-archive/runs/20261206-025613（移动于 2026-12-07，磁盘缓解 C:）
+20261206-024820 /mnt/e/beringia-archive/runs/20261206-024820（移动于 2026-12-07，磁盘缓解 C:）
+20261206-023527 /mnt/e/beringia-archive/runs/20261206-023527（移动于 2026-12-07，磁盘缓解 C:）
+20261206-013301 /mnt/e/beringia-archive/runs/20261206-013301（移动于 2026-12-07，磁盘缓解 C:）
+20261205-161618 /mnt/e/beringia-archive/runs/20261205-161618（移动于 2026-12-07，磁盘缓解 C:）
+20261205-160132 /mnt/e/beringia-archive/runs/20261205-160132（移动于 2026-12-07，磁盘缓解 C:）
+20261205-065334 /mnt/e/beringia-archive/runs/20261205-065334（移动于 2026-12-07，磁盘缓解 C:）
+20261204-181141 /mnt/e/beringia-archive/runs/20261204-181141（移动于 2026-12-07，磁盘缓解 C:）
+20261205-063418 /mnt/e/beringia-archive/runs/20261205-063418（移动于 2026-12-07，磁盘缓解 C:）
+20261205-070339 /mnt/e/beringia-archive/runs/20261205-070339（移动于 2026-12-07，磁盘缓解 C:）
+20261205-062559 /mnt/e/beringia-archive/runs/20261205-062559（移动于 2026-12-07，磁盘缓解 C:）
+20261205-071117 /mnt/e/beringia-archive/runs/20261205-071117（移动于 2026-12-07，磁盘缓解 C:）
+20261205-072116 /mnt/e/beringia-archive/runs/20261205-072116（移动于 2026-12-07，磁盘缓解 C:）
+20261204-214144 /mnt/e/beringia-archive/runs/20261204-214144（移动于 2026-12-07，磁盘缓解 C:）
+20261205-035330 /mnt/e/beringia-archive/runs/20261205-035330（移动于 2026-12-07，磁盘缓解 C:）
+20261205-033955 /mnt/e/beringia-archive/runs/20261205-033955（移动于 2026-12-07，磁盘缓解 C:）
+20261204-174020 /mnt/e/beringia-archive/runs/20261204-174020（移动于 2026-12-07，磁盘缓解 C:）
+20261204-191706 /mnt/e/beringia-archive/runs/20261204-191706（移动于 2026-12-07，磁盘缓解 C:）
+20261204-170424 /mnt/e/beringia-archive/runs/20261204-170424（移动于 2026-12-07，磁盘缓解 C:）
+20261205-031300 /mnt/e/beringia-archive/runs/20261205-031300（移动于 2026-12-07，磁盘缓解 C:）
+20261204-152126 /mnt/e/beringia-archive/runs/20261204-152126（移动于 2026-12-07，磁盘缓解 C:）
+20261204-164529 /mnt/e/beringia-archive/runs/20261204-164529（移动于 2026-12-07，磁盘缓解 C:）
+20261204-173329 /mnt/e/beringia-archive/runs/20261204-173329（移动于 2026-12-07，磁盘缓解 C:）
+20261204-172748 /mnt/e/beringia-archive/runs/20261204-172748（移动于 2026-12-07，磁盘缓解 C:）
+20261204-170030 /mnt/e/beringia-archive/runs/20261204-170030（移动于 2026-12-07，磁盘缓解 C:）
+20261204-161930 /mnt/e/beringia-archive/runs/20261204-161930（移动于 2026-12-07，磁盘缓解 C:）
+20261204-163006 /mnt/e/beringia-archive/runs/20261204-163006（移动于 2026-12-07，磁盘缓解 C:）
+20261204-161518 /mnt/e/beringia-archive/runs/20261204-161518（移动于 2026-12-07，磁盘缓解 C:）
+20261204-153512 /mnt/e/beringia-archive/runs/20261204-153512（移动于 2026-12-07，磁盘缓解 C:）
+20261204-175404 /mnt/e/beringia-archive/runs/20261204-175404（移动于 2026-12-07，磁盘缓解 C:）
+20261204-154342 /mnt/e/beringia-archive/runs/20261204-154342（移动于 2026-12-07，磁盘缓解 C:）
+20261204-155153 /mnt/e/beringia-archive/runs/20261204-155153（移动于 2026-12-07，磁盘缓解 C:）
+20261204-180248 /mnt/e/beringia-archive/runs/20261204-180248（移动于 2026-12-07，磁盘缓解 C:）
+20261204-213120 /mnt/e/beringia-archive/runs/20261204-213120（移动于 2026-12-07，磁盘缓解 C:）
+20261204-093324 /mnt/e/beringia-archive/runs/20261204-093324（移动于 2026-12-07，磁盘缓解 C:）
+20261204-151037 /mnt/e/beringia-archive/runs/20261204-151037（移动于 2026-12-07，磁盘缓解 C:）
+20261204-075810 /mnt/e/beringia-archive/runs/20261204-075810（移动于 2026-12-07，磁盘缓解 C:）
+20261204-121704 /mnt/e/beringia-archive/runs/20261204-121704（移动于 2026-12-07，磁盘缓解 C:）
+20261204-085450 /mnt/e/beringia-archive/runs/20261204-085450（移动于 2026-12-07，磁盘缓解 C:）
+20261204-084704 /mnt/e/beringia-archive/runs/20261204-084704（移动于 2026-12-07，磁盘缓解 C:）
+20261204-101316 /mnt/e/beringia-archive/runs/20261204-101316（移动于 2026-12-07，磁盘缓解 C:）
+20261204-102139 /mnt/e/beringia-archive/runs/20261204-102139（移动于 2026-12-07，磁盘缓解 C:）
+20261204-070157 /mnt/e/beringia-archive/runs/20261204-070157（移动于 2026-12-07，磁盘缓解 C:）
+20261204-145631 /mnt/e/beringia-archive/runs/20261204-145631（移动于 2026-12-07，磁盘缓解 C:）
+20261206-145440 /mnt/e/beringia-archive/runs/20261206-145440（移动于 2026-12-07，磁盘缓解 C:）
