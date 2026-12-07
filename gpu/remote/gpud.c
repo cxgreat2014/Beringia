@@ -407,6 +407,7 @@ static void serve_ring(unsigned int id, unsigned int ring_size)
 	gpud_io = &io;
 	gputrace_begin((int)id);
 	signal(SIGTERM, on_term);
+	signal(SIGBUS, SIG_DFL);	// the supervisor's handler is for its own rings (on_ring_sigbus)
 	if (stats) {
 		pthread_t t;
 
@@ -557,6 +558,7 @@ enum { DISP_HDR, DISP_PAY, DISP_PAD, DISP_HELD };
 struct display_ring {
 	int display;                    // an OPEN with BERINGIA_GPU_OPEN_DISPLAY named this id
 	int open;                       // mapped here and served by the supervisor
+	volatile sig_atomic_t revoked;  // the host took the mapping back before its CLOSE was read (on_ring_sigbus)
 	unsigned int id;
 	void *base;
 	uint64_t ring_size;
@@ -1625,7 +1627,7 @@ static int display_drain(struct display_ring *d)
 {
 	int did = 0;
 
-	if (d->phase == DISP_HELD)
+	if (d->phase == DISP_HELD || d->revoked)
 		return 0;
 	for (;;) {
 		uint64_t avail = bgr_avail(&d->r), take;
@@ -1760,6 +1762,7 @@ enum { CAP_HDR, CAP_DESC, CAP_CHUNK, CAP_SMALL, CAP_SKIP };
 
 struct capture_ring {
 	int open;
+	volatile sig_atomic_t revoked;  // as the display ring's (on_ring_sigbus)
 	unsigned int id;
 	void *base;
 	uint64_t ring_size;
@@ -1871,6 +1874,8 @@ static int capture_drain(struct capture_ring *c)
 {
 	int did = 0;
 
+	if (c->revoked)
+		return 0;
 	for (;;) {
 		size_t k;
 
@@ -2257,6 +2262,46 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 	}
 }
 
+/*
+ * A ring the supervisor serves itself (display, capture) can be taken back before its CLOSE is read: bh_gpu_reset
+ * revokes every ring at once when the loader unloads (host/gpu.c, README.md), and a close the daemon has not confirmed
+ * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (host/gpu.c, gpu_fault), and it killed the
+ * daemon at the end of every P1 and T12 trial run: bgr_sleep_end on the display ring, right after the poll that the
+ * CLOSE records woke (the core dumps of 2026-12-06 and -07 in WSL's crash folder). The handler puts anonymous pages
+ * where the ring was mapped, so that the access completes on memory nobody shares, and marks the ring revoked; the loop
+ * then neither drains nor waits on it, and unmaps it once it has read the CLOSE that came with the revocation. A fault
+ * outside these rings is not the host's revocation: the default action, as before.
+ */
+static void on_ring_sigbus(int sig, siginfo_t *si, void *ctx)
+{
+	uintptr_t a = (uintptr_t)si->si_addr;
+
+	(void)ctx;
+	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+		void *base = 0;
+		uint64_t size = 0;
+		volatile sig_atomic_t *mark = 0;
+
+		if (disp[id].open && a - (uintptr_t)disp[id].base < disp[id].ring_size) {
+			base = disp[id].base;
+			size = disp[id].ring_size;
+			mark = &disp[id].revoked;
+		} else if (cap[id].open && a - (uintptr_t)cap[id].base < cap[id].ring_size) {
+			base = cap[id].base;
+			size = cap[id].ring_size;
+			mark = &cap[id].revoked;
+		}
+		if (!base)
+			continue;
+		// mmap is a plain system call here (not on POSIX's async-signal-safe list, but it takes no lock of libc's)
+		if (mmap(base, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+			break;
+		*mark = 1;
+		return;
+	}
+	signal(sig, SIG_DFL);	// the access faults again and the process ends with SIGBUS
+}
+
 // SIGTERM or SIGINT: the serving processes end first and are reaped, so that once this process is gone nothing of the
 // daemon holds the device (it may be opened by one process at a time) and a new daemon can start at once
 static int shutdown_rings(void)
@@ -2364,6 +2409,14 @@ static int supervise(const char *spec)
 	sigprocmask(SIG_BLOCK, &chld, 0);
 	sfd = signalfd(-1, &chld, SFD_CLOEXEC | SFD_NONBLOCK);
 	signal(SIGPIPE, SIG_IGN);
+	{
+		struct sigaction sa = { 0 };
+
+		sa.sa_sigaction = on_ring_sigbus;
+		sa.sa_flags = SA_SIGINFO;
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGBUS, &sa, 0);
+	}
 	fprintf(stderr, "beringia-gpud: rings of %s, %s, spin %llu us\n", spec, icd,
 		(unsigned long long)bgr_io_spin_ns() / 1000);
 	// The presented frames' handoff to the native viewer: one socket per instance. Off with
@@ -2429,6 +2482,17 @@ static int supervise(const char *spec)
 			if (si.ssi_signo != SIGCHLD)
 				return shutdown_rings();
 		reap();
+		// Rings the host took back before their CLOSE came (on_ring_sigbus): no longer served; the CLOSE confirms
+		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
+			if (disp[id].open && disp[id].revoked) {
+				fprintf(stderr, "beringia-gpud: ring %u: display ring revoked before its close was read\n", id);
+				display_unmap(id);
+			}
+			if (cap[id].open && cap[id].revoked) {
+				fprintf(stderr, "beringia-gpud: ring %u: capture ring revoked before its close was read\n", id);
+				capture_close(id);
+			}
+		}
 
 		// Registrations that arrived since the last poll: a PRESENT that names one is not a miss
 		bool got_reg = false;
@@ -2575,14 +2639,14 @@ static int supervise(const char *spec)
 		// Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
 		// doorbell (ring.h); waking clears it. Data that is already there means not sleeping yet.
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
-			if (disp[id].open) {
+			if (disp[id].open && !disp[id].revoked) {
 				bgr_sleep_begin(&disp[id].r, BGR_WAIT_DATA);
 				if (bgr_peek_data(&disp[id].r))
 					pending = 1;
 			}
 		if (pending) {
 			for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
-				if (disp[id].open)
+				if (disp[id].open && !disp[id].revoked)
 					bgr_sleep_end(&disp[id].r, BGR_WAIT_DATA);
 			continue;	// read it before sleeping
 		}
@@ -2613,7 +2677,7 @@ static int supervise(const char *spec)
 		nfds += link_n;
 		poll(pf, nfds, timeout);
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
-			if (disp[id].open)
+			if (disp[id].open && !disp[id].revoked)
 				bgr_sleep_end(&disp[id].r, BGR_WAIT_DATA);
 		for (int i = 2; i < link_base; i++)
 			if (pf[i].revents && pfkind[i - 2] == 1) {	// registrations first: a PRESENT of the same loop can name one
