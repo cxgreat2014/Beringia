@@ -28,11 +28,12 @@ itself mounted read-write with linux-apfs-rw.
 Decoding the IM4P needs an LZFSE decoder (Apple's open-source lzfse, BSD-3-Clause); extracting `mtree.txt` from the
 archive is a few lines over the AA01 format. Both belong in the image builder that is still to be written (P3).
 
-## overrides.sh, launchd-disabled.py: bring-up changes to the image
+## launchd-disabled.py: bring-up changes to the image
 
-`sudo tools/disk/overrides.sh [--undo] [IMAGE]` makes the changes a machine without Bluetooth hardware needs (its
-header says what and why); it is idempotent and `--undo` reverts it. The golden image is `chattr +i`: lift that for
-the change and put it back after.
+The changes a machine without Bluetooth hardware needs (bluetoothd disabled, `BTAudioHALPlugin.driver` out of
+coreaudiod's HAL plug-ins) are build steps of `tools/disk/build-container.sh` (its `bringup_system` and
+`bringup_data` say what and why), so every golden image it builds carries them; nothing changes the golden image
+afterwards.
 
 `tools/disk/launchd-disabled.py [--undo | --enable] [--user UID] LABEL... ROOT` disables launchd jobs through launchd's
 own override file (`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a mounted volume, without touching the

@@ -23,8 +23,8 @@ Beringia's own:
 
 - ContextStoreAgent and tipsd off for uid 501 (gui-user.py's account), in launchd's per-user overrides
   (/private/var/db/com.apple.xpc.launchd/disabled.501.plist, tools/disk/launchd-disabled.py --user): with bluetoothd
-  disabled (no controller, tools/disk/overrides.sh) both retry com.apple.server.bluetooth.general.xpc without pause,
-  about 1.3 million failed lookups each over run 20261201-054038, every one logged by launchd.
+  disabled (no controller, tools/disk/build-container.sh) both retry com.apple.server.bluetooth.general.xpc without
+  pause, about 1.3 million failed lookups each over run 20261201-054038, every one logged by launchd.
 - siriactionsd off for uid 501 at login: it starts WorkflowKit's BackgroundShortcutRunner
   (com.apple.WorkflowKit.BackgroundShortcutRunner.sb), which in the hosted system spins at 98-99% of one CPU with no
   automations to run. In run 20261204-084704's guest top (macos-top.sh) it was the largest CPU user during the boot

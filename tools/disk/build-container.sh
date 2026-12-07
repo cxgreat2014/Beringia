@@ -20,6 +20,9 @@
 #   the System volume, and /Applications/Safari.app points at it there: LaunchServices does not register a bundle
 #   reachable only through Preboot (run 20261203-134432: `open -a` found no application at all).
 # - The framework links the OS cryptex merge lost (tools/disk/framework-links.py) are made once, here.
+# - The bring-up overrides a machine without Bluetooth hardware needs (bringup_system, bringup_data below):
+#   BTAudioHALPlugin.driver out of the System volume's HAL plug-ins, bluetoothd disabled on the Data volume. A source
+#   that has them already is copied as it is.
 # - VM: empty.
 # - No hard links: every name is a file of its own (about 1 GiB more on the System volume, 9 724 files with 33 615
 #   names in 25A353). macOS 26 cannot execute a file with several links that linux-apfs-rw wrote on a System volume in
@@ -28,9 +31,11 @@
 # - Every directory gets INODE_NO_RSRC_FORK (tools/disk/apfs-inode-flags.py --dirs), as Apple's fsck_apfs wants.
 #
 # Then apfsck and tools/disk/apfs-volumes.py check the result, and OUTPUT_IMAGE is made immutable (chattr +i), as the
-# golden image is. SOURCE_IMAGE is only read (it is chattr +i too). Copies through linux-apfs-rw without extended
-# attributes: those of a compressed file are its compressed data, and the copy is already decompressed. Takes a while:
-# about 30 GB are read and written through linux-apfs-rw; a job of its own (r0's run queue) keeps it apart from runs.
+# golden image is. SOURCE_IMAGE is only read, through a read-only loop device and a read-only mount; this script does
+# not change its attributes. Copies through linux-apfs-rw without extended attributes: those of a compressed file are
+# its compressed data, and the copy is already decompressed. Takes a while: about 30 GB are read and written through
+# linux-apfs-rw. Queue it as a job that holds the whole machine, so that no run boots while it copies (r0's run queue:
+# runq.sh submit --slot whole -- ...; its bg class runs beside runs and does not keep them away).
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -102,13 +107,33 @@ echo '/System/Volumes/*' >> "$ex"
 # in the single-volume image)
 cp_tree() { rsync -a --inplace --numeric-ids "$@"; }
 
+# The bring-up overrides, build steps since the image is built here (each idempotent: a source image that has them is
+# left as it is; tests/tools/test_build_container.py runs both on a scratch tree).
+# - bringup_system ROOT: BTAudioHALPlugin.driver out of /System/Library/Audio/Plug-Ins/HAL, into HAL.beringia-disabled
+#   next to it. It is coreaudiod's client of bluetoothd's com.apple.BTAudioHALPlugin.xpc and, with bluetoothd
+#   disabled, retries the lookup without pause, about 7000 log entries a second.
+# - bringup_data ROOT: bluetoothd disabled in launchd's overrides (/private/var/db/com.apple.xpc.launchd/disabled.plist,
+#   on the Data volume). There is no Bluetooth controller, so bluetoothd waits forever for an IOBluetoothHCIController
+#   and never answers its clients; Language Chooser (first boot) blocks in -[IOBluetoothHostController
+#   defaultController] until it does.
+bringup_system() {
+	local hal=$1/System/Library/Audio/Plug-Ins/HAL off=$1/System/Library/Audio/Plug-Ins/HAL.beringia-disabled
+	if [ -d "$hal/BTAudioHALPlugin.driver" ]; then
+		mkdir -p "$off"
+		rm -rf "$off/BTAudioHALPlugin.driver"
+		mv "$hal/BTAudioHALPlugin.driver" "$off/"
+	fi
+	echo "HAL plug-ins disabled: $(ls "$off" 2> /dev/null | tr '\n' ' ')"
+}
+bringup_data() { python3 -I "$root/tools/disk/launchd-disabled.py" com.apple.bluetoothd "$1"; }
+
 # The copy makes the APFS module split its metadata btree; that asks for order-0 __GFP_MOVABLE|__GFP_COMP
 # pages through bdev_getblk, and with the source and destination images filling the page cache the allocation
 # failed in apfs_create_node, aborted the transaction and turned the mount read-only (jobs
 # 20261203-174417-image-t22-validate7-276150 and 20261203-174720-image-t22-validate7b-281543).  Keep free
 # memory above the watermarks for the copy: sync and drop the page cache before it and every 20 s while it runs.
-# Never while a macOS guest is loaded: a whole-slot build has none and boots only after this script, but a run
-# from another instance must keep its page cache.
+# Never while a macOS guest is loaded: queued with --slot whole (above) the build has the machine to itself, but a
+# run started outside the queue must keep its page cache.
 drop_cache_if_idle() {
 	if grep -qE '^beringia_(host|xnu)[0-9]* ' /proc/modules; then
 		echo "drop caches: skipped, a macOS module is loaded ($(date +%T))"
@@ -151,6 +176,7 @@ if [ -d "$app/System/Applications/Safari.app" ]; then
 	saf=1
 fi
 python3 -I "$root/tools/disk/framework-links.py" "$t" | tail -1
+bringup_system "$t"
 lim umount "$t"
 
 echo "== Data: $(date +%T)"
@@ -185,6 +211,7 @@ rm -rf "$t"/Users/*/Library/Logs/DiagnosticReports
 # 20261203-134432); Beringia has no iCloud, so the daemon is disabled in this image.
 python3 -I "$root/tools/disk/launchd-disabled.py" com.apple.cloudd "$t" ||
 	echo "warning: could not disable com.apple.cloudd"
+bringup_data "$t"
 lim umount "$t"
 
 echo "== Preboot: $(date +%T)"
