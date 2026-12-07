@@ -200,6 +200,8 @@ def mirror_refs(run_dir, src_store, dst_store):
     src_store = Path(src_store)
     dst_store = Path(dst_store)
     refs = read_refs(run_dir / "macos-logs" / "logarchive")
+    if not refs:
+        return 0
     dst_store.mkdir(parents=True, exist_ok=True)
     copied = 0
     for rel, sha in sorted(refs.items()):
@@ -227,7 +229,8 @@ def refs_missing_bytes(run_dir, src_store, dst_store):
     src_store = Path(src_store)
     dst_store = Path(dst_store)
     refs = read_refs(run_dir / "macos-logs" / "logarchive")
-    dst_store.mkdir(parents=True, exist_ok=True)
+    if not refs:
+        return 0
     missing = 0
     for rel, sha in sorted(refs.items()):
         dst = dst_store / sha
