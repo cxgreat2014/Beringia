@@ -1,6 +1,6 @@
 # 开机黑屏与登录慢的根因：每次开机都是首次登录（2026-12-08）
 
-状态：根因已由一对冷/热开机实验确认（一对；重复实验列在计划 [../superpowers/plans/2026-12-08-warm-golden.md](../superpowers/plans/2026-12-08-warm-golden.md) 的 Task 1）。
+状态：根因已由两对冷/热开机实验确认（第 6 节是第二对和计划 Task 1 的其余结果；计划 [../superpowers/plans/2026-12-08-warm-golden.md](../superpowers/plans/2026-12-08-warm-golden.md) 的 Task 1）。
 接续 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md)：那份记录确定了黑来自 guest 提交的画面，没能判定窗口在不在；本记录从 macOS 自己的日志回答“这段时间系统在做什么”。
 原始证据：run `20261208-021740` 的 `macos-logs/unifiedlog.jsonl.gz`（进程字段 `process`，时间字段 `timestamp`）；实验的两个 run 见第 4 节。没有原始行支撑的说法记“未核实”，推断标“推断”。
 
@@ -104,3 +104,54 @@ runq 作业 `boot-cold-warm`（2026-12-08 02:59 提交）；证据在 `/home/sol
    - 时间跳变的影响；
    - Task 9 的 rootless 标志在 Data 卷上的情况；
    - `gui-user.py` 现在写了哪些东西。
+
+## 6. 热 golden 计划 Task 1 的结果（2026-12-08 03:28–03:44）
+
+作业名 `warm-t1`；证据在 `/home/solar/beringia-work/evidence/` 下以 `warm-t1-` 开头的目录。三次开机用同一块盘：
+- 冷：run `20261208-032948`，430 s；
+- 热：run `20261208-033749`；
+- 第三次：run `20261208-034053`，在 Linux 往这块盘写入之后。三次的统一日志都在这个 run 的 `macos-logs` 里，按 boot_uuid 区分。
+
+| 事件（t，launchd hello 之后的秒数） | 冷 | 热 | 第三次（Linux 写入之后） |
+|---|---|---|---|
+| UserAccountUpdater | 29.20→56.64，27.4 s；DockUpdater 20.99 s | 没有 | 没有 |
+| 会话开始 `SASetSessionState` | 28.30 | 19.70 | 18.19 |
+| launchd 派生 Dock | 57.11 | 20.62 | 18.97 |
+| gui 域 `exiting ondemand mode` | 66.44 | 24.86 | 22.84 |
+| 插件日志 `XnuCpuMetal` 的行数 | 196 | 70 | 45 |
+| trustd `Malformed anchor records` | 11,466 | 2,182 | 1,808 |
+
+- **第二对与第一对一致。** 第一对里热启动 41.31 s 才退出 on-demand，那次主机上正在解码日志；这次是 24.86 s。
+- **预热之后由 Linux 写这块盘。** 用的是 P1 补丁的步骤：`copy-into.py` 重写 `/Library/GPUBundles/XnuCpuMetal.bundle`，`probe-daemon.py --aqua` 加一个 `org.beringia.windowlist`。
+  - 返回 0。
+  - 第三次开机正常：bundle 被加载（45 行），新探针运行（18 行），有序关机成功。
+  - 只做了一次。
+- **`apfsck`（apfsprogs）在写入前后都只输出一行** `Keybag entry: is too big.`，返回 1。
+  - 它检查不了 macOS 启动过的容器。
+  - 这个 keybag 是 macOS 在哪一步写的，未核实。
+  - 封存后的检查不能靠它。
+- **机器身份是常量**：`loader/boot.c:146-149` 的 `system_id` 是固定的 16 字节，注释写着以后应当每次安装各不相同。所以预热时和各个 run 里的 IOPlatformUUID 相同，两个实例也相同。
+  - 设计备注：如果以后改成每次安装不同，预热也要按安装来做。
+- **首次开机多久收尾。** 冷启动里托管 CPU 的 idle 占比（loader 每 30 s 的统计行，CPU 0–3 的范围）：
+
+| 窗口 | idle |
+|---|---|
+| 0–30 s | 24–33% |
+| 30–60 s | 11–17% |
+| 60–210 s，共五个窗口 | 0.0–0.3% |
+| 210–240 s | 21–26% |
+| 240–270 s | 30–43% |
+| 270–300 s | 43–50% |
+| 300–330 s | 33–42% |
+| 330–360 s | 49–55% |
+| 360–390 s | 41–46% |
+
+  - 到 430 s 还没有安静下来。安静时应当是 91–98%（`docs/current-issues.md:230-236`）。
+  - 热启动在 120–150 s 时是 46–56%：第一次只开了 430 s，没做完的工作延续到了第二次。
+  - 所以预热要等到 idle 连续高于阈值才封存，时长在预热时实测；现有记录里 iconservicesagent 要忙 8–9 分钟。
+- **屏幕。** gpud 的 FRAME 行（g，秒）：
+  - 冷：33.3→60.8 之间只有 3 帧，62.0–67.1 密集；
+  - 热：29.7–35.0 密集；
+  - 第三次：22.0–32.2 密集。
+  - viewer 的逐帧 dump 在证据目录的 `viewer-cold`、`viewer-warm`、`viewer-third` 里，本节没有逐帧判读。
+- 冷启动开始时主机 load 是 8.05，原因没有查。
