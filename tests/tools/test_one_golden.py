@@ -14,14 +14,18 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
 # An entry point that chooses its own golden image: a golden variable of its own (the plan's two names, or any
-# BERINGIA_<ENTRY>_GOLDEN), a golden default under $BERINGIA_ASSETS, or one of the single-volume images by name.
-# Reading the variable, as in ${BERINGIA_GOLDEN:-}, does not match: the default must follow directly.
+# BERINGIA_<ENTRY>_GOLDEN), a golden default under $BERINGIA_ASSETS, one of the single-volume images by name, or any
+# assignment to BERINGIA_GOLDEN itself (export NAME=, NAME= at the start of a line, ${NAME=}, ${NAME:=}), whatever
+# image it names. Reading the variable, as in ${BERINGIA_GOLDEN:-}, does not match: the default must follow directly.
 OWN_GOLDEN = (r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]BERINGIA_ASSETS"
-              r"|system[.](cryptex|golden)[.]img")
+              r"|system[.](cryptex|golden)[.]img"
+              r"|export BERINGIA_GOLDEN=|^[[:space:]]*BERINGIA_GOLDEN=|[{]BERINGIA_GOLDEN:?=")
 # The code the entry points and tests are made of. tools/ is not in it: tools/disk builds the golden image from the
 # single-volume one (its input, named in usage text and comments), which is not choosing a golden.
 SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]
 DEFINED_IN = "scripts/lib/env.sh"
+# This file: its patterns would match themselves.
+THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
 
 
 def source_env(script, local_env=None, golden=None):
@@ -61,9 +65,19 @@ class OneGoldenTest(unittest.TestCase):
         # set and empty: no golden image (boot.sh then boots no copy; experiment.sh refuses), not the default
         self.assertEqual(source_env('echo "[$BERINGIA_GOLDEN]"', golden=""), ["[]"])
 
+    def test_the_pattern_tells_a_choice_from_a_read(self):
+        chooses = ['export BERINGIA_GOLDEN=/x/other.img', '\tBERINGIA_GOLDEN="$img" boot.sh',
+                   ': "${BERINGIA_GOLDEN:=/x/other.img}"', ': "${BERINGIA_GOLDEN=$BERINGIA_WORK/other.img}"',
+                   'golden=${BERINGIA_JOINT_GOLDEN:-x}', 'cp "$BERINGIA_ASSETS/system.cryptex.img" .']
+        reads = ['log "golden: $BERINGIA_GOLDEN"', ': "${BERINGIA_GOLDEN:?no golden}"',
+                 'g=${BERINGIA_GOLDEN:-}', 'env BERINGIA_DISK="$copy" scripts/run/boot.sh']
+        for line, want in [(c, True) for c in chooses] + [(r, False) for r in reads]:
+            r = subprocess.run(["grep", "-q", "-E", OWN_GOLDEN], input=line + "\n", text=True, timeout=10)
+            self.assertEqual(r.returncode == 0, want, f"{line!r}: matched={r.returncode == 0}")
+
     def test_no_entry_picks_its_own_golden(self):
         r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(REPO), "grep", "-n", "-I", "-E", OWN_GOLDEN,
-                            "--", *SCOPE, f":(exclude){DEFINED_IN}"],
+                            "--", *SCOPE, f":(exclude){DEFINED_IN}", f":(exclude){THIS}"],
                            capture_output=True, text=True, timeout=60)
         self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
         if r.stdout:

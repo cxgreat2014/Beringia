@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gates"))
 
 from preflight import preflight
-from tools.build.artifacts import ARTIFACTS
+from tools.build.artifacts import ARTIFACTS, GATES, order
 from tools.build.manifest import manifest_dir_of, write_manifest
 
 
@@ -82,6 +82,38 @@ class PreflightTest(unittest.TestCase):
                                         boot_args="-v debug=0x8 beringia_pci=1")
         self.assertEqual(rc, 2)
         self.assertIn("beringia_metal=2", stderr)
+
+    def p1_gpu(self, golden_name):
+        """p1-gpu with fresh artifacts and its four boot tokens, booting a golden image named GOLDEN_NAME."""
+        names = order(GATES["p1-gpu"], ARTIFACTS)     # with their dependencies (m2v-bridge)
+        for source in sorted({s for name in names for s in ARTIFACTS[name].sources}):
+            path = self.repo / source
+            if path.suffix:     # a script or a lock file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            else:               # a directory, with a file for git to track
+                path.mkdir(parents=True, exist_ok=True)
+                (path / "placeholder").touch()
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "p1-gpu sources")
+        for name in names:
+            self.write_artifact(name)
+        golden = pathlib.Path(self.tmp.name) / golden_name
+        golden.write_bytes(b"image\n")
+        return self.run_preflight(gate="p1-gpu", golden=str(golden),
+                                  boot_args="-v beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2")
+
+    def test_p1_gpu_boots_the_container_golden(self):
+        rc, stderr = self.p1_gpu("system.container.img")
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("golden_sha256=", (self.run / "preflight.env").read_text())
+
+    def test_p1_gpu_refuses_another_golden(self):
+        # any other name, e.g. a local.env that still names the single-volume image
+        rc, stderr = self.p1_gpu("other.img")
+        self.assertEqual(rc, 2)
+        self.assertIn("golden is other.img, expected system.container.img", stderr)
+        self.assertFalse(self.run.exists())
 
     def test_preflight_env_records_manifest_hash(self):
         self.write_artifact("macos")
