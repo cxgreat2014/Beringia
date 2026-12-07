@@ -444,7 +444,11 @@ static void bh_watch_block(bool block)
  * the same count (1 ms, far longer than a trampoline pass), then under the guard. Still debug only: a vCPU the
  * hypervisor deschedules inside the trampoline for longer, or a host call that starts while the NMI is on its way,
  * can be hit. Writable while the run goes (it starts at the write, or at the next CPU start); once per start of a
- * CPU; never during a stop.
+ * CPU; never during a stop. To aim at a later stretch of one CPU's life: debug_early_nmis_cpu=N leaves the others alone,
+ * and debug_early_nmis_from=C arms a CPU only once its host-call count has reached C (for XNU's CPU 0, whose early host
+ * calls are console lines in a fixed order, a count is a place in its boot). A stretch with a host call every few
+ * hundred microseconds has no 1 ms gap: debug_early_nmis_quiet=Q asks for Q samples instead of BH_EARLY_QUIET, at a
+ * higher risk of the above. Write these before debug_early_nmis.
  */
 #define BH_EARLY_PERIOD_NS	250000
 #define BH_EARLY_QUIET		4
@@ -493,6 +497,15 @@ static const struct kernel_param_ops bh_early_ops = {
 };
 module_param_cb(debug_early_nmis, &bh_early_ops, &debug_early_nmis, 0644);
 MODULE_PARM_DESC(debug_early_nmis, "debug: NMIs sent to each foreign CPU from its first host call off the host's boot IDT on, each after 1 ms without a host call (0: none)");
+static int debug_early_nmis_cpu = -1;
+module_param(debug_early_nmis_cpu, int, 0644);
+MODULE_PARM_DESC(debug_early_nmis_cpu, "debug: debug_early_nmis only for this foreign CPU (-1: every one)");
+static unsigned int debug_early_nmis_from;
+module_param(debug_early_nmis_from, uint, 0644);
+MODULE_PARM_DESC(debug_early_nmis_from, "debug: debug_early_nmis arms a CPU only once its host-call count has reached this (0: at its first host call off the host's boot IDT)");
+static unsigned int debug_early_nmis_quiet = BH_EARLY_QUIET;
+module_param(debug_early_nmis_quiet, uint, 0644);
+MODULE_PARM_DESC(debug_early_nmis_quiet, "debug: 250 us samples in a row without a host call before each early NMI (default 4: 1 ms; 0 counts as 1)");
 
 /* Hard interrupt context on Linux CPU 0: takes no lock (the watch's tick holds bh_watch_lock without disabling them). */
 static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
@@ -508,6 +521,8 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 
 		if (!READ_ONCE(cpus[i].running) || READ_ONCE(cpus[i].stop) || (e->sent >= k && !e->waiting))
 			continue;
+		if (READ_ONCE(debug_early_nmis_cpu) >= 0 && READ_ONCE(debug_early_nmis_cpu) != i)
+			continue;
 		more = true;
 		if (e->waiting) {
 			if (atomic_read(&cpus[i].diag_pending) <= 0) {
@@ -521,7 +536,7 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 		}
 		calls = READ_ONCE(w->calls);
 		if (!e->armed) {
-			if (!calls || bh_world_on_boot_idt(w))
+			if (!calls || calls < READ_ONCE(debug_early_nmis_from) || bh_world_on_boot_idt(w))
 				continue;
 			e->armed = true;
 			bh_logf("cpu %d: debug: early NMIs from host call %llu, the first seen off the host's boot IDT (debug_early_nmis)",
@@ -532,7 +547,7 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 			e->quiet = 0;
 			continue;
 		}
-		if (++e->quiet < BH_EARLY_QUIET || !nmi_registered)
+		if (++e->quiet < max(READ_ONCE(debug_early_nmis_quiet), 1U) || !nmi_registered)
 			continue;
 		e->quiet = 0;
 		if (bh_cpu_send_nmi(i, calls, &cpus[i].diag_pending)) {
