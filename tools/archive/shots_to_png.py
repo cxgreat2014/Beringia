@@ -229,6 +229,110 @@ def migrate_bmp_tree(root, apply, manifest_path=None):
     return total
 
 
+@dataclass
+class RawSummary:
+    files: int = 0
+    raw_bytes: int = 0
+    png_bytes: int = 0
+    rewritten: int = 0
+    deleted_bytes: int = 0
+    io_errors: int = 0
+    failures: list[str] = field(default_factory=list)
+
+
+def _logical_rgba(raw, width, height, stride):
+    return shots.rgba_from_bgra(raw, width, height, stride)
+
+
+def _rgb_equal(a, b):
+    return a[0::4] == b[0::4] and a[1::4] == b[1::4] and a[2::4] == b[2::4]
+
+
+def migrate_raw_dir(directory, apply, stop_after_io_errors=None):
+    """Check legacy raw screenshots against their PNGs and delete the raw only when lossless."""
+    directory = Path(directory)
+    summary = RawSummary()
+    consecutive = 0
+    counted = set()
+    for path in sorted(directory.glob("*.raw")):
+        geom = path.with_suffix(".geom")
+        if not geom.exists():
+            continue
+        summary.files += 1
+        size = path.stat().st_size
+        summary.raw_bytes += size
+        try:
+            width, height, stride = (int(x) for x in geom.read_text().split())
+            data = path.read_bytes()
+            if len(data) != stride * height:
+                raise ValueError("raw is %d bytes, geometry wants %d" % (len(data), stride * height))
+            rgba = _logical_rgba(data, width, height, stride)
+        except (OSError, ValueError) as e:
+            summary.failures.append("%s: %s" % (path, e))
+            continue
+        png = path.with_suffix(".png")
+        rewritten = False
+        try:
+            if png.exists():
+                pw, ph, current = shots.image_read(png)
+                if (pw, ph) != (width, height):
+                    raise ValueError("%s is %dx%d, raw is %dx%d" % (png, pw, ph, width, height))
+                if current == rgba:
+                    pass
+                elif _rgb_equal(current, rgba):
+                    if apply:
+                        shots.png_write(str(png), width, height, rgba)
+                    rewritten = True
+                    summary.rewritten += 1
+                else:
+                    raise ValueError("%s has different RGB pixels" % png)
+            else:
+                if apply:
+                    shots.png_write(str(png), width, height, rgba)
+                rewritten = True
+                summary.rewritten += 1
+            if rewritten and apply:
+                if not _png_ok(png, shots.pixel_sha256(rgba), width, height):
+                    raise ValueError("%s did not keep the raw's pixels" % png)
+            if png.exists() and png not in counted:
+                counted.add(png)
+                summary.png_bytes += png.stat().st_size
+            if apply:
+                os.unlink(path)
+                summary.deleted_bytes += size
+            consecutive = 0
+        except OSError as e:
+            summary.io_errors += 1
+            consecutive += 1
+            summary.failures.append("%s: %s" % (path, e))
+            if stop_after_io_errors is not None and consecutive >= stop_after_io_errors:
+                break
+        except ValueError as e:
+            summary.failures.append("%s: %s" % (path, e))
+    return summary
+
+
+def migrate_raw_tree(root, apply, stop_after_io_errors=None):
+    """Migrate every directory under root that holds *.raw; aggregate the summaries."""
+    root = Path(root)
+    total = RawSummary()
+    stopped = False
+    for dirpath, _dirnames, filenames in os.walk(root):
+        if stopped or not any(name.lower().endswith(".raw") for name in filenames):
+            continue
+        summary = migrate_raw_dir(Path(dirpath), apply, stop_after_io_errors)
+        total.files += summary.files
+        total.raw_bytes += summary.raw_bytes
+        total.png_bytes += summary.png_bytes
+        total.rewritten += summary.rewritten
+        total.deleted_bytes += summary.deleted_bytes
+        total.io_errors += summary.io_errors
+        total.failures.extend(summary.failures)
+        if stop_after_io_errors is not None and summary.io_errors >= stop_after_io_errors:
+            stopped = True
+    return total
+
+
 def verify_bmp_manifest(root, manifest_path):
     """Failures for a manifest whose PNGs no longer hold the recorded pixels."""
     root = Path(root)
@@ -266,7 +370,22 @@ def main(argv=None):
     verify = sub.add_parser("verify-bmp-manifest", help="check a migration manifest against the PNGs")
     verify.add_argument("root")
     verify.add_argument("manifest")
+    raw = sub.add_parser("raw", help="check legacy raw screenshots and delete the raw only when lossless")
+    raw.add_argument("dirs", nargs="+")
+    raw.add_argument("--apply", action="store_true")
+    raw.add_argument("--stop-after-io-errors", type=int, metavar="N")
     args = ap.parse_args(argv)
+    if args.command == "raw":
+        failed = 0
+        for root in args.dirs:
+            summary = migrate_raw_tree(root, args.apply, args.stop_after_io_errors)
+            print("%s: files=%d raw_bytes=%d png_bytes=%d rewritten=%d deleted=%d io_errors=%d failures=%d"
+                  % (root, summary.files, summary.raw_bytes, summary.png_bytes, summary.rewritten,
+                     summary.deleted_bytes, summary.io_errors, len(summary.failures)))
+            for failure in summary.failures:
+                print("  FAIL %s" % failure, file=sys.stderr)
+            failed += len(summary.failures)
+        return 1 if failed else 0
     if args.command == "bmp":
         failed = 0
         for root in args.dirs:
