@@ -5,6 +5,7 @@ import importlib.util
 import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -39,6 +40,31 @@ def write_bmp(path, rows, top_down=False):
 
 def rgba(rows):
     return b"".join(bytes((r, g, b, a)) for row in rows for r, g, b, a in row)
+
+
+def write_raw(path, rows):
+    h, w = len(rows), len(rows[0])
+    stride = w * 4
+    body = bytearray()
+    for row in rows:
+        for r, g, b, a in row:
+            body += bytes((b, g, r, a))
+    path.with_suffix(".geom").write_text(f"{w} {h} {stride}\n")
+    path.write_bytes(bytes(body))
+
+
+def write_rgb_png(path, rows):
+    """An 8-bit RGB PNG (colour type 2), as old fbshot.py wrote."""
+    h, w = len(rows), len(rows[0])
+    raw = b"".join(b"\0" + bytes(c for px in row for c in px) for row in rows)
+
+    def chunk(tag, data):
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
 def frame_lines(path):
@@ -171,6 +197,91 @@ class ShotsToPngTest(unittest.TestCase):
         self.assertEqual(self.t.verify_bmp_manifest(self.dir, manifest), [])
         shots.png_write(str(self.dir / "cap-1000.png"), 2, 2, rgba(self.b))
         self.assertEqual(len(self.t.verify_bmp_manifest(self.dir, manifest)), 1)
+
+
+    def test_raw_matching_rgba_png_deletes_raw(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        shots.png_write(str(self.dir / "desktop.png"), 2, 2, rgba(self.a))
+        summary = self.t.migrate_raw_dir(self.dir, True)
+        self.assertEqual(summary.files, 1)
+        self.assertFalse((self.dir / "desktop.raw").exists())
+        self.assertEqual(shots.png_read(self.dir / "desktop.png")[2], rgba(self.a))
+
+    def test_raw_opaque_rewrites_png_with_wrong_alpha(self):
+        rows = [[(1, 2, 3, 255), (4, 5, 6, 255)], [(7, 8, 9, 255), (10, 11, 12, 255)]]
+        bad = [[(1, 2, 3, 7), (4, 5, 6, 7)], [(7, 8, 9, 7), (10, 11, 12, 7)]]
+        write_raw(self.dir / "desktop.raw", rows)
+        shots.png_write(str(self.dir / "desktop.png"), 2, 2, rgba(bad))
+        self.t.migrate_raw_dir(self.dir, True)
+        self.assertFalse((self.dir / "desktop.raw").exists())
+        self.assertEqual(shots.png_read(self.dir / "desktop.png")[2], rgba(rows))
+
+    def test_raw_alpha_not_255_rewrites_rgba_png(self):
+        rows = [[(1, 2, 3, 7), (4, 5, 6, 7)], [(7, 8, 9, 7), (10, 11, 12, 7)]]
+        opaque = [[(1, 2, 3, 255), (4, 5, 6, 255)], [(7, 8, 9, 255), (10, 11, 12, 255)]]
+        write_raw(self.dir / "desktop.raw", rows)
+        shots.png_write(str(self.dir / "desktop.png"), 2, 2, rgba(opaque))
+        self.t.migrate_raw_dir(self.dir, True)
+        self.assertFalse((self.dir / "desktop.raw").exists())
+        self.assertEqual(shots.png_read(self.dir / "desktop.png")[2], rgba(rows))
+
+    def test_raw_without_png_writes_png(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        self.t.migrate_raw_dir(self.dir, True)
+        self.assertFalse((self.dir / "desktop.raw").exists())
+        self.assertEqual(shots.png_read(self.dir / "desktop.png")[2], rgba(self.a))
+
+    def test_raw_png_rgb_mismatch_keeps_raw(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        shots.png_write(str(self.dir / "desktop.png"), 2, 2, rgba(self.b))
+        summary = self.t.migrate_raw_dir(self.dir, True)
+        self.assertEqual(len(summary.failures), 1)
+        self.assertTrue((self.dir / "desktop.raw").exists())
+
+    def test_bad_geom_keeps_raw(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        (self.dir / "desktop.geom").write_text("2 2 4\n")
+        summary = self.t.migrate_raw_dir(self.dir, True)
+        self.assertEqual(len(summary.failures), 1)
+        self.assertTrue((self.dir / "desktop.raw").exists())
+        (self.dir / "texture.raw").write_bytes(b"no geom")
+        summary = self.t.migrate_raw_dir(self.dir, True)
+        self.assertEqual(len(summary.failures), 1)
+        self.assertTrue((self.dir / "texture.raw").exists())
+
+    def test_raw_dry_run_writes_nothing(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        shots.png_write(str(self.dir / "desktop.png"), 2, 2, rgba(self.a))
+        summary = self.t.migrate_raw_dir(self.dir, False)
+        self.assertTrue((self.dir / "desktop.raw").exists())
+        self.assertGreater(summary.png_bytes, 0)
+
+    def test_stop_after_two_io_errors(self):
+        from unittest import mock
+        for i in range(3):
+            write_raw(self.dir / f"shot{i}.raw", self.a)
+            shots.png_write(str(self.dir / f"shot{i}.png"), 2, 2, rgba(self.a))
+        with mock.patch("os.unlink", side_effect=OSError("io")):
+            summary = self.t.migrate_raw_dir(self.dir, True, stop_after_io_errors=2)
+        self.assertEqual(summary.files, 2)
+        self.assertEqual(len(summary.failures), 2)
+        self.assertTrue((self.dir / "shot2.raw").exists())
+
+    def test_tree_walks_nested_raw(self):
+        d = self.dir / "runs" / "id" / "e2e"
+        d.mkdir(parents=True)
+        write_raw(d / "desktop.raw", self.a)
+        summary = self.t.migrate_raw_tree(self.dir, True)
+        self.assertEqual(summary.files, 1)
+        self.assertTrue((d / "desktop.png").exists())
+        self.assertFalse((d / "desktop.raw").exists())
+
+    def test_rgb_png_branch_is_exercised(self):
+        write_raw(self.dir / "desktop.raw", self.a)
+        write_rgb_png(self.dir / "desktop.png", [[(r, g, b) for r, g, b, _a in row] for row in self.a])
+        self.t.migrate_raw_dir(self.dir, True)
+        self.assertFalse((self.dir / "desktop.raw").exists())
+        self.assertEqual(shots.png_read(self.dir / "desktop.png")[2], rgba(self.a))
 
 
 if __name__ == "__main__":
