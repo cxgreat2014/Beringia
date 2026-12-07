@@ -57,7 +57,8 @@ fi
 
 say "kickstart org.beringia.windowlist"
 ssh_run 20 'echo beringia | sudo -S launchctl kickstart -k gui/501/org.beringia.windowlist' >> "$log" 2>&1
-ssh_run 20 'ps -A -o pid,stat,comm | grep -iE "InstallerProgress|loginwindow|WindowServer"' > "$ev/ps-installer-$ts.log" 2>&1
+ssh_run 20 'ps -A -o pid,stat,comm' > "$ev/ps-full-$ts.log" 2>&1
 ssh_run 20 'cat /var/tmp/org.beringia.windowlist.log' >> "$log" 2>&1
+ssh_run 20 'echo beringia | sudo -S log show --last 90s --info --debug --predicate "eventMessage CONTAINS \"InstallerProgress\"" | tail -100' > "$ev/installer-log-$ts.log" 2>&1
 ssh_run 20 'echo beringia | sudo -S log show --last 90s --info --debug --predicate "subsystem == \"com.apple.CoreDisplay\"" | tail -400' > "$ev/coredisplay-$ts.log" 2>&1
 say "done"
