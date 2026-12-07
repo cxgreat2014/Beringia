@@ -11,7 +11,6 @@
 #             GPUWrangler pairs it with the framebuffer
 #   pipe      beringia_accel=1 beringia_metal=2 (T13): one accelerator, the display's, with the display pipe, the Metal
 #             plugin and the rings; CoreDisplay presents through the pipe (BeringiaDisplayPipe logs presents per 10 s)
-#   pipe-cpu  beringia_accel=1 beringia_metal=1: the same accelerator with the CPU device
 #   +fbcache  appended to any of them (res+fbcache): beringia_fbcache=1, the write-back framebuffer
 #   +reconnect beringia_fbreconnect=1: after the userspace mode set, destroy/recreate the IODisplayConnect nubs so
 #             WindowServer re-runs display setup once the display pipe exists (T13, off by default)
@@ -33,8 +32,10 @@
 #   netprobe.sh to compare direct and proxied HTTPS. Empty (the default) leaves Chrome on the direct NAT path.
 # - WindowServer's sandbox stays as macOS ships it, JIT denied: with beringia_metal=2 (res, gpu, pipe) WindowServer takes
 #   the remote device and composites with Metal (run 20261207-155735: its ring open, "Metal compositor activated"); with
-#   beringia_metal=1 (cpu, pipe-cpu) its CPU device fails to open (OutOfMemory(Host): llvmpipe cannot JIT there) and it
-#   composites in software, as on the desktop (run 20261207-160012).
+#   beringia_metal=1 (cpu, beringia_accel=0) its CPU device fails to open (OutOfMemory(Host): llvmpipe cannot JIT there)
+#   and it composites in software, as on the desktop (run 20261207-160012). There is no CPU-device variant with the
+#   display's accelerator: CoreDisplay asserts when that accelerator's Metal device fails (run 20261203-231227,
+#   beringia_accel=1 and no ring: 16 WindowServer SIGABRTs in CoreDisplay_CreateDisplayForCGXDisplayDevice).
 # - With beringia_metal=2, beringia-gpud ($BERINGIA_GPUD, default $BERINGIA_WORK/build/gpu/remote/beringia-gpud) serves
 #   the instance from the moment the loader is in, as the tree's owner, on the Linux CPUs the hosted ones do not use,
 #   with XM2V_STATS=1 (each serving process prints its ring's counters every 10 s). /sys/class/misc/beringia-gpu/stats
@@ -46,7 +47,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
-[ $# -gt 0 ] || die "usage: $0 VARIANT... (cpu, res, gpu, pipe, pipe-cpu, each with +fbcache, +reconnect, +pipereg, +t4probe, +t4steal, +connects, +fbprobe, +noap, +probe, +fbassoc, +fbattr, +fbmsg, +present)"
+[ $# -gt 0 ] || die "usage: $0 VARIANT... (cpu, res, gpu, pipe, each with +fbcache, +reconnect, +pipereg, +t4probe, +t4steal, +connects, +fbprobe, +noap, +probe, +fbassoc, +fbattr, +fbmsg, +present)"
 [ -z "${BERINGIA_INSTANCE:-}" ] || die "instance 0 with the whole machine only (unset BERINGIA_INSTANCE)"
 root=$BERINGIA_ROOT
 rc=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
@@ -210,8 +211,7 @@ for v in "$@"; do
 	res) args+=" beringia_metal=2" ;;
 	gpu) args+=" beringia_metal=2 beringia_metal_gpu=1" ;;
 	pipe) args=${args/beringia_accel=0/beringia_accel=1}; args+=" beringia_metal=2" ;;
-	pipe-cpu) args=${args/beringia_accel=0/beringia_accel=1}; args+=" beringia_metal=1" ;;
-	*) die "variant $v: want cpu, res, gpu, pipe or pipe-cpu" ;;
+	*) die "variant $v: want cpu, res, gpu or pipe" ;;
 	esac
 	export BERINGIA_BOOT_ARGS="$args"
 	tmp=$(mktemp -d)
@@ -304,7 +304,7 @@ for v in "$@"; do
 			2> /dev/null | tail -12 || true
 		echo "display: presents=$d_presents submit=$d_submit validate=$d_validate perform=$d_perform"
 		case $v in
-		pipe|pipe-cpu)
+		pipe)
 			# the pipe is the variant that does present through the accelerator: no presents at all is a failure, not a quiet pass
 			if [ "$d_presents" = 0 ]; then
 				echo "FAILLINE: display: no presents"
