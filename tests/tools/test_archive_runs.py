@@ -21,6 +21,7 @@ RUNS = [f"20261201-00000{i}" for i in range(1, 9)]  # oldest first
 R1, R2, R3, R4, R5, R6, R7, R8 = RUNS
 HEADER = "# Run ids cited in the docs whose directory is not in the runs directory.\n"
 OLD_LINE = "20261129-000838 已不存在（未找到副本，检查于 2026-12-07）\n"
+BASE = "20261130-000001"  # the baseline of setUp's docs/baseline.md: not in the runs dir, so it changes no plan
 PLAN_RE = re.compile(r"^(keep|move) +(\S+) +(.*)$", re.M)
 
 
@@ -39,6 +40,7 @@ class ArchiveRunsTest(unittest.TestCase):
         self.repo = self.root / "repo"
         (self.repo / "docs").mkdir(parents=True)
         (self.repo / "docs" / "notes.md").write_text("notes, no run here\n")
+        self.baseline_doc(BASE, commit=False)
         self.archived = self.repo / "docs" / "runs-archived.txt"
         self.archived.write_text(HEADER + OLD_LINE, encoding="utf-8")
         git(self.repo, "init", "-q", "-b", "main")
@@ -70,6 +72,10 @@ class ArchiveRunsTest(unittest.TestCase):
             git(self.repo, "add", name)
             git(self.repo, "commit", "-q", "-m", name)
         return p
+
+    def baseline_doc(self, rid, commit=True):
+        return self.doc(f"# The pinned baseline\n\n**Run `{rid}` is the current milestone.** Its directory is ...\n",
+                        name="docs/baseline.md", commit=commit)
 
     def job(self, name, cwd="/home/solar/wt/gpu-main", cmd="true", state="running"):
         (self.runq / state / name).write_text(f"prio=5\nname=x\ncwd={cwd}\nslot=whole\ncmd={cmd}\n")
@@ -210,6 +216,57 @@ class ArchiveRunsTest(unittest.TestCase):
         results = check_evidence.scan([str(doc)], [str(self.runs)], str(self.repo))
         self.assertTrue(results and all(r["ok"] for r in results), results)
         self.assertEqual(check_evidence.protected_runs(results, [str(self.runs)]), [R3, R4, R8])
+
+    def test_baseline_is_always_kept(self):
+        # the baseline R2 is cited (docs/baseline.md names it) and outside the newest 2; R1 is cited as well
+        self.baseline_doc(R2)
+        self.doc(f"evidence: run {R1}\n")
+        rc, out, err = self.cli()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"baseline: {R2} (docs/baseline.md; always kept)", out)
+        self.assertEqual(self.plan(out)[R2], ("keep", "baseline, protected"))
+        self.assertEqual(self.moves(out), RUNS[2:6])
+        rc, out, err = self.cli("--include-cited")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.plan(out)[R2], ("keep", "baseline"))
+        self.assertEqual(self.moves(out), [R1] + RUNS[2:6])
+        # naming it is refused, with or without --include-cited, and changes nothing
+        before = self.snapshot()
+        for extra in ((), ("--include-cited",)):
+            with self.subTest(extra=extra):
+                rc, out, err = self.cli(*extra, "--apply", R2)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"{R2} (baseline", err)
+                self.assertEqual(self.snapshot(), before)
+        # moving all that the rule moves leaves it where it is, and unrecorded
+        rc, out, err = self.cli("--include-cited", "--apply", "--note", "disk relief")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((self.runs / R2).is_dir())
+        self.assertFalse((self.dest / R2).exists())
+        self.assertFalse((self.runs / R1).exists())
+        self.assertNotIn(f"\n{R2} ", self.archived.read_text(encoding="utf-8"))
+
+    def test_no_baseline_fails_closed(self):
+        path = self.repo / "docs" / "baseline.md"
+        cases = [("no milestone line", f"# The pinned baseline\n\nRun {R2} is cited, but not as the milestone.\n"),
+                 ("two milestones",
+                  f"**Run `{R1}` is the current milestone.**\n**Run `{R2}` is the current milestone.**\n"),
+                 ("no file", None)]
+        for what, text in cases:
+            with self.subTest(what):
+                if text is None:
+                    path.unlink()
+                else:
+                    path.write_text(text, encoding="utf-8")
+                before = self.snapshot()
+                for extra in ((), ("--apply",), ("--include-cited", "--apply"), ("--apply", R1)):
+                    rc, out, err = self.cli(*extra)
+                    self.assertEqual(rc, 2, out + err)
+                    self.assertIn("docs/baseline.md", err)
+                    self.assertIn("baseline", err.split("docs/baseline.md", 1)[1])
+                    self.assertEqual(out, "", "nothing is planned")
+                    self.assertEqual(self.snapshot(), before)
+                    self.assertFalse(self.dest.exists())
 
     def test_skips_runs_in_use(self):
         (self.runs / R1 / "armed").write_text("live\n")  # armed.* alone (every run has armed.stopped) is no use

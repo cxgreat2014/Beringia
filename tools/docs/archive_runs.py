@@ -2,11 +2,14 @@
 """Move old runs out of the runs directory by the retention rule (ADR 0012 D6), never a protected one.
 
 The rule keeps, and every other run directory is moved to --dest:
+  baseline   the run docs/baseline.md of the repository names as the current milestone, in the line
+             "**Run `<id>` is the current milestone.**"; always kept, with or without --include-cited. If the
+             file is missing, or names no such run id or more than one, nothing is planned or changed (exit 2)
   newest     the --keep newest runs (by run id, which is the run's start time; default 10)
   protected  every run that a doc of the repository cites and that is in the runs dir: the output of
              check_evidence.py --protect-list over all the docs, i.e. every *.md and *.html file in the
              repository's working tree (tracked, or untracked and not ignored); not with --include-cited
-  extra      the ids given with --protect (e.g. the baseline run)
+  extra      the ids given with --protect
   in use     a run whose directory holds a file named armed (armed.* does not count), that a runq job in
              running/ or pending/ names in its cwd= or cmd=, or whose id is at or after the start of a running
              job (started=, else submitted=, else the job file's mtime), as that job may have made it
@@ -20,8 +23,9 @@ reads): a line already there for the id is replaced, never repeated. The first f
 runs moved before it stay recorded.
 
 With --include-cited a run that the docs cite is no longer kept for that reason alone: it moves unless it is
-one of the newest, an extra or in use. Its citations stay valid, because check_evidence.py accepts an id that
-docs/runs-archived.txt lists, and every move writes that line (ADR 0012 D6; the disk-relief brief's second step).
+the baseline, one of the newest, an extra or in use. Its citations stay valid, because check_evidence.py accepts
+an id that docs/runs-archived.txt lists, and every move writes that line (ADR 0012 D6; the disk-relief brief's
+second step).
 
 With run ids as arguments only those are moved, and only if the rule would move them: an id the rule keeps
 is refused (exit 1) and nothing is changed.
@@ -33,6 +37,7 @@ archive list could not be written (each run moved before it is recorded, or else
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +47,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_evidence  # noqa: E402
 
 DOC_SUFFIXES = ("*.md", "*.html")
+BASELINE_DOC = "docs/baseline.md"
+BASELINE_RE = re.compile(r"\*\*Run `(20\d{6}-\d{6})` is the current milestone\.\*\*", re.ASCII)
 DEFAULT_RUNQ = os.environ.get("RUNQ_DIR", "/home/solar/beringia-work/runq")  # as r0/runq.sh
 RESERVE = 1 << 30  # bytes left free in --dest after each copy
 CHUNK = 8 << 20
@@ -70,6 +77,22 @@ def doc_files(repo):
         raise RuntimeError(f"git ls-files failed in {repo}: {r.stderr.strip()}")
     names = sorted(set(n for n in r.stdout.split("\0") if n))
     return [p for p in (os.path.join(repo, n) for n in names) if os.path.isfile(p)]
+
+
+def baseline_run(repo):
+    """The run id docs/baseline.md names as the current milestone. Raises UsageError unless it names exactly one:
+    the baseline is always kept, so without it nothing may be planned (fail closed)."""
+    path = os.path.join(repo, BASELINE_DOC)
+    try:
+        with open(path, encoding="utf-8") as f:
+            ids = sorted(set(BASELINE_RE.findall(f.read())))
+    except FileNotFoundError:
+        raise UsageError(f"{path} not found: the baseline run is always kept, so nothing is planned without it")
+    if len(ids) != 1:
+        raise UsageError(f"{path} names {'no' if not ids else 'more than one'} baseline run ({' '.join(ids) or '-'}) "
+                         f"in a line \"**Run `<id>` is the current milestone.**\"; the baseline is always kept, "
+                         f"so nothing is planned without exactly one")
+    return ids[0]
 
 
 def protect_list(repo, runs_dir):
@@ -141,13 +164,15 @@ def in_use(runs_dir, run_id, jobs):
     return None
 
 
-def plan(runs, keep, protected, extra, runs_dir, jobs, include_cited=False):
-    """{run id: list of reasons to keep it}; an empty list means move. With include_cited, being in protected
-    (cited by the docs) is no reason to keep a run."""
+def plan(runs, keep, baseline, protected, extra, runs_dir, jobs, include_cited=False):
+    """{run id: list of reasons to keep it}; an empty list means move. The baseline is always kept. With
+    include_cited, being in protected (cited by the docs) is no reason to keep a run."""
     newest = set(runs[-keep:]) if keep else set()
     reasons = {}
     for rid in runs:
         why = []
+        if rid == baseline:
+            why.append("baseline")
         if rid in newest:
             why.append("newest")
         if rid in protected and not include_cited:
@@ -334,11 +359,12 @@ def run(args):
         raise UsageError("--dest and --runs must not hold each other")
     repo = check_evidence.repo_root(args.repo or os.getcwd())
     list_path = os.path.join(repo, check_evidence.ARCHIVED_LIST)
+    baseline = baseline_run(repo)
     jobs = _jobs(args.runq)
     runs, others = list_runs(runs_dir)
     protected, ndocs = protect_list(repo, runs_dir)
     extra = set(args.protect)
-    reasons = plan(runs, args.keep, set(protected), extra, runs_dir, jobs, args.include_cited)
+    reasons = plan(runs, args.keep, baseline, set(protected), extra, runs_dir, jobs, args.include_cited)
     if args.ids:
         unknown = [i for i in args.ids if i not in reasons]
         if unknown:
@@ -361,6 +387,7 @@ def run(args):
     print(f"docs: {ndocs} files in {repo} at {_head(repo)}")
     print(f"protect list: {len(protected)} ids: {' '.join(protected)}"
           + (" (--include-cited: they move too, unless kept for another reason)" if args.include_cited else ""))
+    print(f"baseline: {baseline} ({BASELINE_DOC}; always kept)")
     print(f"extra protected: {' '.join(sorted(extra)) or '-'}")
     print(f"newest kept: {args.keep}")
     print(f"runq: {args.runq} ({len(jobs)} jobs running or pending: {' '.join(j[0] for j in jobs) or '-'})")
@@ -431,10 +458,10 @@ def main(argv=None):
     ap.add_argument("--dest", required=True, metavar="DIR", help="where the moved runs go (<DIR>/<run-id>)")
     ap.add_argument("--keep", type=int, default=10, metavar="N", help="keep the N newest runs (default 10)")
     ap.add_argument("--protect", action="append", default=[], metavar="ID",
-                    help="keep this run as well (e.g. the baseline); may be given more than once")
+                    help="keep this run as well; may be given more than once (the baseline is always kept)")
     ap.add_argument("--include-cited", action="store_true",
-                    help="move the runs the docs cite as well (not the newest, the extras or one in use); "
-                         "the archive list keeps their citations valid")
+                    help="move the runs the docs cite as well (not the baseline, the newest, the extras or one "
+                         "in use); the archive list keeps their citations valid")
     ap.add_argument("--runq", default=DEFAULT_RUNQ, metavar="DIR",
                     help=f"the runq queue whose running/ and pending/ jobs are checked (default {DEFAULT_RUNQ})")
     ap.add_argument("--repo", metavar="DIR", help="the repository whose docs are read (default: the one holding the cwd)")
