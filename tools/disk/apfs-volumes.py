@@ -7,7 +7,7 @@
 
 --require prints nothing and exits 0 when the container has a volume of each ROLE (role names as listed: system,
 data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: scripts/run/disk-copy.sh
-and boot.sh refuse a disk without a Preboot volume this way.
+refuses a golden image without a Preboot volume this way.
 
 Reads the container superblock of the newest valid checkpoint, the container's object map, and each volume's
 superblock, and checks their Fletcher-64 checksums, without mounting anything: for the golden image (chattr +i), a

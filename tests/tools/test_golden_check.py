@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""A golden image or run disk without a Preboot volume is refused before anything boots it.
+"""A golden image without a Preboot volume is refused before any disk is made from it.
 
     python3 tests/tools/test_golden_check.py -v
 
 tools/disk/apfs-volumes.py --require preboot decides it from the container's volume list; scripts/run/disk-copy.sh
-(the golden image, for experiment.sh and boot.sh) and boot.sh (the disk it boots) call it. Here the decision runs on
-fake volume listings, and disk-copy.sh on an image that is no APFS container at all.
+calls it on the golden image, for experiment.sh and for boot.sh's copy of it (a disk given to boot.sh directly, such as
+a recovery ramdisk image, is not checked). Here the decision runs on fake volume listings, and disk-copy.sh on an image
+that is no APFS container at all.
 """
 import importlib.util
 import os

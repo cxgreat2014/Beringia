@@ -120,9 +120,6 @@ if [ -z "${BERINGIA_DISK:-}" ] && [ -n "${BERINGIA_GOLDEN:-}" ]; then
 fi
 if [ -n "${BERINGIA_DISK:-}" ]; then
 	[ -f "$BERINGIA_DISK" ] || [ -b "$BERINGIA_DISK" ] || die "no disk image at $BERINGIA_DISK"
-	# the disk XNU boots, however it was made: one without a Preboot volume does not boot (scripts/run/disk-copy.sh)
-	python3 -I "$BERINGIA_ROOT/tools/disk/apfs-volumes.py" --require preboot "$BERINGIA_DISK" ||
-		die "$BERINGIA_DISK has no Preboot volume: boot a copy of the container tools/disk/build-container.sh builds"
 	disk_param="disk=$BERINGIA_DISK"
 fi
 osk_param=
