@@ -12,6 +12,8 @@
 - `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the
   multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `host/chan.c` in a test
   module, `tests/chan/kmod`).
+- `run/`: the run scripts without a VM (`tests/run/watchdog-console.ps1`, in Windows PowerShell: the watchdog's console
+  copies on a fake console log, with a fake VM and no `wsl.exe`).
 - `results/`: recorded results of milestone checks.
 
 ## End-to-end: the desktop and Google Chrome
