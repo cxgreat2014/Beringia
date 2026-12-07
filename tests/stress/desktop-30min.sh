@@ -313,14 +313,18 @@ fi
 # ---- after the shutdown (as tests/e2e/chrome-desktop.sh)
 timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
-if grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
-else res clean-halt FAIL "$(tail -1 "$out/stop.txt")"; fi
+dmesg > "$out/dmesg-after-stop.txt"
+# A run whose XNU panicked did not halt cleanly, whatever stop.sh printed: a panic leaves the loader "halted" too
+# (as tests/e2e/chrome-desktop.sh checks it).
+if beringia_panicked "$out/dmesg-after-stop.txt"; then
+	res clean-halt FAIL "XNU panicked: $(grep -a -F "$BERINGIA_LOG_PREFIX" "$out/dmesg-after-stop.txt" | grep -a -m1 'panic(cpu' | cut -c1-200)"
+elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
+else res clean-halt FAIL "$(grep -m1 '^XNU' "$out/stop.txt" || tail -1 "$out/stop.txt")"; fi
 if grep -q -E "^($BERINGIA_XNU_MOD|$BERINGIA_HOST_MOD) " /proc/modules; then
 	res modules-unloaded FAIL "$(grep -o -E "^(($BERINGIA_XNU_MOD|$BERINGIA_HOST_MOD) )" /proc/modules | tr '\n' ' ')still loaded: the rest skipped"
 	finish
 fi
 res modules-unloaded PASS "beringia_xnu and beringia_host"
-dmesg > "$out/dmesg-after-stop.txt"
 n=$(grep -c -E "$badre" "$out/dmesg-after-stop.txt")
 if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
 else res linux-log-clean FAIL "$n lines in stress/dmesg-after-stop.txt"; fi
