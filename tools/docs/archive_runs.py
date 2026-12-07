@@ -5,7 +5,7 @@ The rule keeps, and every other run directory is moved to --dest:
   newest     the --keep newest runs (by run id, which is the run's start time; default 10)
   protected  every run that a doc of the repository cites and that is in the runs dir: the output of
              check_evidence.py --protect-list over all the docs, i.e. every *.md and *.html file in the
-             repository's working tree (tracked, or untracked and not ignored)
+             repository's working tree (tracked, or untracked and not ignored); not with --include-cited
   extra      the ids given with --protect (e.g. the baseline run)
   in use     a run whose directory holds a file named armed (armed.* does not count), that a runq job in
              running/ or pending/ names in its cwd= or cmd=, or whose id is at or after the start of a running
@@ -18,6 +18,10 @@ copied file again and compare, rename the copy to <dest>/<id>, then delete the s
 line "<id> <dest>/<id>（移动于 <date>[，<note>]）" in docs/runs-archived.txt (the list check_evidence.py
 reads): a line already there for the id is replaced, never repeated. The first failure stops the moves; the
 runs moved before it stay recorded.
+
+With --include-cited a run that the docs cite is no longer kept for that reason alone: it moves unless it is
+one of the newest, an extra or in use. Its citations stay valid, because check_evidence.py accepts an id that
+docs/runs-archived.txt lists, and every move writes that line (ADR 0012 D6; the disk-relief brief's second step).
 
 With run ids as arguments only those are moved, and only if the rule would move them: an id the rule keeps
 is refused (exit 1) and nothing is changed.
@@ -137,15 +141,16 @@ def in_use(runs_dir, run_id, jobs):
     return None
 
 
-def plan(runs, keep, protected, extra, runs_dir, jobs):
-    """{run id: list of reasons to keep it}; an empty list means move."""
+def plan(runs, keep, protected, extra, runs_dir, jobs, include_cited=False):
+    """{run id: list of reasons to keep it}; an empty list means move. With include_cited, being in protected
+    (cited by the docs) is no reason to keep a run."""
     newest = set(runs[-keep:]) if keep else set()
     reasons = {}
     for rid in runs:
         why = []
         if rid in newest:
             why.append("newest")
-        if rid in protected:
+        if rid in protected and not include_cited:
             why.append("protected")
         if rid in extra:
             why.append("extra")
@@ -333,7 +338,7 @@ def run(args):
     runs, others = list_runs(runs_dir)
     protected, ndocs = protect_list(repo, runs_dir)
     extra = set(args.protect)
-    reasons = plan(runs, args.keep, set(protected), extra, runs_dir, jobs)
+    reasons = plan(runs, args.keep, set(protected), extra, runs_dir, jobs, args.include_cited)
     if args.ids:
         unknown = [i for i in args.ids if i not in reasons]
         if unknown:
@@ -354,14 +359,16 @@ def run(args):
     print(f"runs: {runs_dir} ({len(runs)} runs)")
     print(f"dest: {dest} ({_free_bytes(dest)} bytes free)")
     print(f"docs: {ndocs} files in {repo} at {_head(repo)}")
-    print(f"protect list: {len(protected)} ids: {' '.join(protected)}")
+    print(f"protect list: {len(protected)} ids: {' '.join(protected)}"
+          + (" (--include-cited: they move too, unless kept for another reason)" if args.include_cited else ""))
     print(f"extra protected: {' '.join(sorted(extra)) or '-'}")
     print(f"newest kept: {args.keep}")
     print(f"runq: {args.runq} ({len(jobs)} jobs running or pending: {' '.join(j[0] for j in jobs) or '-'})")
     print()
     for rid in runs:
         if rid in sizes:
-            print(f"move {rid}  {sizes[rid][0]} files, {sizes[rid][1]} bytes")
+            cited = ", cited" if rid in protected else ""
+            print(f"move {rid}  {sizes[rid][0]} files, {sizes[rid][1]} bytes{cited}")
         else:
             print(f"keep {rid}  {', '.join(reasons[rid]) or 'not named'}")
     for name in others:
@@ -425,6 +432,9 @@ def main(argv=None):
     ap.add_argument("--keep", type=int, default=10, metavar="N", help="keep the N newest runs (default 10)")
     ap.add_argument("--protect", action="append", default=[], metavar="ID",
                     help="keep this run as well (e.g. the baseline); may be given more than once")
+    ap.add_argument("--include-cited", action="store_true",
+                    help="move the runs the docs cite as well (not the newest, the extras or one in use); "
+                         "the archive list keeps their citations valid")
     ap.add_argument("--runq", default=DEFAULT_RUNQ, metavar="DIR",
                     help=f"the runq queue whose running/ and pending/ jobs are checked (default {DEFAULT_RUNQ})")
     ap.add_argument("--repo", metavar="DIR", help="the repository whose docs are read (default: the one holding the cwd)")
