@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * viewer-dump.c: the viewer's committed frames as lossless PNGs, cap-<epoch_ms>.png, and the directory's frames.tsv
- * (clock epoch_ms), in which a frame with the pixels of the one before is a line and not a file
- * (gpu/remote/shots.h; the format in full: tools/debug/shots.py). The Windows-side capture writes the same
- * (tools/debug/shots.cs), so one reader serves both.
+ * viewer-dump.c: the viewer's dumped frames (a commit, or the shown picture a look found unchanged; viewer.c's frame
+ * dump) as lossless PNGs, cap-<epoch_ms>.png, and the directory's frames.tsv (clock epoch_ms), in which a frame with
+ * the pixels of the one before is a line and not a file (gpu/remote/shots.h; the format in full: tools/debug/shots.py).
+ * The Windows-side capture writes the same (tools/debug/shots.cs), so one reader serves both.
  */
 #include <errno.h>
 #include <stdio.h>

@@ -761,9 +761,11 @@ static const struct wl_buffer_listener buffer_listener = { .release = buffer_rel
  * (tests/gpu/boot_ui_check.py) ----
  *
  * A commit is dumped when the interval has passed since the last dump. When the interval passes with no commit, the
- * buffer the window shows is dumped instead (a "=prev" line while it is unchanged): a screen that stands still is
- * sampled at the interval too, so a black screen's length is measured from its own frames, whether or not anything
- * (--fps) commits during it.
+ * buffer the window shows is dumped after a look that found nothing to commit (a "=prev" line while it is unchanged):
+ * a screen that stands still is sampled at the interval too, so a black screen's length is measured from its own
+ * frames, whether or not anything (--fps) commits during it. Only after a look: a window the compositor gives no
+ * frame callbacks (minimized, or the compositor stalled) is not looked at (alive()), and its last picture may no
+ * longer be what macOS shows, so it gets no rows, a gap, rather than rows with fresh times for a stale picture.
  */
 
 static struct {
@@ -1312,8 +1314,9 @@ static int run(void)
 			look = true;	/* a frame or a BYE waits: look at the link now */
 		if (look && win.running && !win.waiting && !win.pending)
 			next_frame();
-		/* the dump's interval runs on while nothing is committed: the picture the window shows */
-		if (tick && win.frames)
+		/* the dump's interval runs on while nothing is committed: the picture the window shows, which this
+		 * tick's look has just found unchanged (no look while a frame callback is outstanding: no row) */
+		if (tick && win.frames && !win.waiting && !win.pending)
 			dump_present(fr.pixels[win.last]);
 	}
 	t = now() - win.started;

@@ -7,12 +7,13 @@
 tools/viewer/beringia-viewer draws "FPS N" at the top left of the guest's picture only when --fps asks for it; by
 default the window holds the framebuffer exactly. Its frame dump (BERINGIA_VIEWER_DUMP) records the window's picture
 every BERINGIA_VIEWER_DUMP_MS whether or not a frame was committed, so a screen that stands still is still sampled
-(tests/gpu/boot_ui_check.py measures black runs from the dump's times).
+(tests/gpu/boot_ui_check.py measures black runs from the dump's times); and only while the viewer looks at the screen,
+so a window the compositor gives no frame callbacks (minimized, or the compositor stalled) gets no rows.
 
-The viewer and fbgen are built from this tree into a temporary directory, the framebuffer is a plain file that
-fbgen --mode still writes, and the compositor is weston --backend=headless on a private socket. The dumped PNGs are
-read with tools/debug/shots.py. Needs cc, pkg-config, wayland-scanner, libwayland-dev, wayland-protocols, zlib1g-dev
-and weston; the tests are skipped without weston.
+The viewer and fbgen are built by tools/viewer/Makefile in a temporary copy of their sources, the framebuffer is a plain
+file that fbgen writes (--mode still; --mode box for the stall), and the compositor is weston --backend=headless on a
+private socket. The dumped PNGs are read with tools/debug/shots.py. Needs cc, pkg-config, wayland-scanner,
+libwayland-dev, wayland-protocols, zlib1g-dev and weston; the tests are skipped without weston, make or pkg-config.
 """
 import importlib.util
 import os
@@ -31,6 +32,7 @@ REMOTE = REPO / "gpu/remote"
 W, H = 320, 240
 SECONDS = 3
 DUMP_MS = 250
+STALL_S = 2.5
 # The badge, as tools/viewer/viewer.c's draw_overlay lays it out: a box at (8, 34), sized for "FPS 000" (5 pixels of
 # padding, 7 cells of 6x7 font pixels at 3 screen pixels each, less the last cell's gap), colour 0x202020; the text
 # white, a 5x7 glyph per cell.
@@ -75,22 +77,14 @@ def run(cmd, **kw):
     return r.stdout
 
 
-def pkg(*args):
-    return run(["pkg-config"] + list(args)).split()
-
-
 def build(out):
-    """beringia-viewer and fbgen from this tree into out, as tools/viewer/Makefile builds them."""
-    protocols = pkg("--variable=pkgdatadir", "wayland-protocols")[0]
-    scanner = (pkg("--variable=wayland_scanner", "wayland-scanner") or ["wayland-scanner"])[0]
-    xml = os.path.join(protocols, "stable", "xdg-shell", "xdg-shell.xml")
-    run([scanner, "client-header", xml, out / "xdg-shell-client.h"])
-    run([scanner, "private-code", xml, out / "xdg-shell.c"])
-    flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
-    run(["cc"] + flags + ["-I", out, "-I", REMOTE] + pkg("--cflags", "wayland-client", "zlib") +
-        ["-o", out / "beringia-viewer", VIEWER / "viewer.c", VIEWER / "viewer-dump.c", out / "xdg-shell.c",
-         REMOTE / "viewer_link.c", REMOTE / "shots.c"] + pkg("--libs", "wayland-client", "zlib"))
-    run(["cc"] + flags + ["-o", out / "fbgen", VIEWER / "fbgen.c"])
+    """beringia-viewer and fbgen built by tools/viewer/Makefile itself, in a copy of the sources it uses (tools/viewer
+    and gpu/remote) under out, so the tree's own build is left alone. Returns the directory with the two programs."""
+    skip = shutil.ignore_patterns("beringia-viewer", "fbgen", "xdg-shell.c", "xdg-shell-client.h", "*.o")
+    shutil.copytree(VIEWER, out / "tools/viewer", ignore=skip)
+    shutil.copytree(REMOTE, out / "gpu/remote", ignore=shutil.ignore_patterns("*.o", "build", "test"))
+    run(["make", "-s", "-C", out / "tools/viewer"])
+    return out / "tools/viewer"
 
 
 def badge_text(rgba):
@@ -128,16 +122,17 @@ def differing(rgba, fb, box):
     return inside, outside
 
 
-@unittest.skipUnless(shutil.which("weston"), "no weston (apt install weston) for a headless compositor")
+@unittest.skipUnless(shutil.which("weston") and shutil.which("make") and shutil.which("pkg-config"),
+                     "no weston (apt install weston) for a headless compositor, or no make or pkg-config")
 class ViewerOverlay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = pathlib.Path(tempfile.mkdtemp(prefix="viewer-overlay-"))
         cls.weston = None
         try:
-            build(cls.tmp)
+            cls.bin = build(cls.tmp / "src")
             cls.fb = cls.tmp / "fb"
-            run([cls.tmp / "fbgen", "--size", "%dx%d" % (W, H), "--mode", "still", "--seconds", "1", cls.fb])
+            run([cls.bin / "fbgen", "--size", "%dx%d" % (W, H), "--mode", "still", "--seconds", "1", cls.fb])
             with open(cls.fb, "rb") as f:
                 cls.fb_rgba = shots.rgba_from_bgra(f.read(), W, H, W * 4)
             cls.runtime = cls.tmp / "runtime"
@@ -179,7 +174,7 @@ class ViewerOverlay(unittest.TestCase):
                    BERINGIA_VIEWER_DUMP=str(dump), BERINGIA_VIEWER_DUMP_MS=str(DUMP_MS))
         for v in ("BERINGIA_INSTANCE", "BERINGIA_INPUT_DEV", "DISPLAY"):
             env.pop(v, None)
-        r = subprocess.run([cls.tmp / "beringia-viewer", "--fb", cls.fb, "--size", "%dx%d" % (W, H), "--view-only",
+        r = subprocess.run([cls.bin / "beringia-viewer", "--fb", cls.fb, "--size", "%dx%d" % (W, H), "--view-only",
                             "--no-link", "--seconds", str(SECONDS)] + list(args),
                            env=env, capture_output=True, text=True, timeout=SECONDS + 20)
         rows = shots.read_frames(dump)[1] if (dump / "frames.tsv").exists() else []
@@ -233,6 +228,42 @@ class ViewerOverlay(unittest.TestCase):
             self.assertGreaterEqual(len(times), SECONDS * 1000 // DUMP_MS // 2, "%s: %s" % (label, times))
             self.assertLessEqual(max(gaps), 2 * DUMP_MS, "%s: gaps %s" % (label, gaps))
         self.assertTrue(all(r.repeat for r in self.plain["rows"][1:]), self.plain["rows"])
+
+    def test_the_dump_stops_while_the_compositor_sends_no_frame_callbacks(self):
+        # A window the compositor gives no frame callbacks (minimized, or the compositor stalled) is not looked at: the
+        # viewer cannot know what macOS shows, so the dump must not go on writing rows with fresh times for the last
+        # picture. Weston is stopped for STALL_S while fbgen keeps the framebuffer moving.
+        fb = self.tmp / "fb-box"
+        gen = subprocess.Popen([self.bin / "fbgen", "--size", "%dx%d" % (W, H), "--mode", "box",
+                                "--seconds", "12", fb], stdout=subprocess.DEVNULL)
+        self.addCleanup(gen.wait, 10)
+        self.addCleanup(gen.terminate)
+        while not fb.exists() or fb.stat().st_size < W * H * 4:
+            time.sleep(0.05)
+        dump = self.tmp / "stall"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime), WAYLAND_DISPLAY=self.socket,
+                   BERINGIA_VIEWER_DUMP=str(dump), BERINGIA_VIEWER_DUMP_MS=str(DUMP_MS))
+        for v in ("BERINGIA_INSTANCE", "BERINGIA_INPUT_DEV", "DISPLAY"):
+            env.pop(v, None)
+        viewer = subprocess.Popen([self.bin / "beringia-viewer", "--fb", fb, "--size", "%dx%d" % (W, H),
+                                   "--view-only", "--no-link", "--seconds", "7"], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            time.sleep(2)
+            stopped = int(time.time() * 1000)
+            os.kill(self.weston.pid, signal.SIGSTOP)
+            time.sleep(STALL_S)
+        finally:
+            resumed = int(time.time() * 1000)
+            os.kill(self.weston.pid, signal.SIGCONT)
+        out = viewer.communicate(timeout=30)[0]
+        self.assertEqual(viewer.returncode, 0, out)
+        times = [r.time for r in shots.read_frames(dump)[1]]
+        # a frame whose callback came just before the stop may still be committed and dumped at its start
+        inside = [t for t in times if stopped + 300 < t < resumed]
+        self.assertEqual(inside, [], "rows while weston was stopped (%d..%d): %s" % (stopped, resumed, times))
+        self.assertTrue([t for t in times if t < stopped], times)
+        self.assertTrue([t for t in times if t > resumed], times)
 
 
 if __name__ == "__main__":
