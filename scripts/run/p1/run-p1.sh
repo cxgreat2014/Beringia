@@ -68,6 +68,10 @@ for f in "$gpud" "$dzn/dzn_icd.json" "$bundle_dir/XnuCpuMetal.bundle"; do
 done
 
 # ---- live viewer: the boot must never be headless ------------------------------------------------
+# It starts in the background once the boot has published the framebuffer: check before the boot that it can start
+# (built, not older than its sources, takes --fps), or refuse the run (scripts/lib/viewer.sh).
+. scripts/lib/viewer.sh
+why=$(viewer_check "$repo") || { say "viewer: $why"; exit 1; }
 # --fps: the frame-rate badge, and with it a commit every second while the screen stands still. viewer.log's rate
 # counts those commits; tools/debug/rates.py reports it and tests/gpu/display_write_check.py gates it against the
 # 7.4 fps baseline measured with them (docs/research/2026-12-06-zero-copy-protocol.md), so P1 keeps the badge.
