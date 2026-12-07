@@ -714,6 +714,11 @@ did not start, 3 no new console log. runq-service's automatic restart after a we
 resets by itself (a panic, `panic=-1`) or is started by any `wsl.exe` does not rotate the log: it grows until the next
 restart through the script. `tests/run/wsl-restart.ps1` tests it with a fake `wsl.exe`.
 
+A run's copies of the log hold only its own bytes: since `b13d9a9` (2026-12-07) the watchdog copies only the run's
+part (see [The watchdog](#the-watchdog)), and `scripts/run/console-check.sh`, run by `experiment.sh` at the end of a
+run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a watchdog copy over its 64 MB cap, or
+another run's begin marker of the same instance before the run's own in `console.log`).
+
 ## The watchdog
 
 `scripts/run/wsl-watchdog.ps1` (Windows PowerShell, a scheduled task) protects **armed runs** only:
@@ -759,8 +764,9 @@ restart through the script. `tests/run/wsl-restart.ps1` tests it with a fake `ws
   - `console-before.log`: a run armed before the watchdog started, with no saved offsets: the log's last 64 MB when the
     watchdog took it over (`console.log` begins there, with a note line).
 
-  The log is known by the last 4 KB copied: when they are gone or differ, WSL started it again, and the copy goes on
-  from the new log's byte 0 after a note line. A copy counts only the bytes that reached the file (a log that shrinks,
+  The log is known by the last 4 KB copied: when they are gone or differ, the log is a new file (`wsl-restart.ps1`
+  rotated it and WSL made a new one at the next start), and the copy goes on from the new log's byte 0 after a note
+  line. A copy counts only the bytes that reached the file (a log that shrinks,
   a full disk), so nothing is copied twice. 64 MB: a run's part measured 0.2 to 8.7 MB in 21 of 23 consecutive runs
   from 2026-12-05 to 12-07 (the growth of the log from one run's copy to the next; 58 and 146 MB for the two with the
   most output between them), and `experiment.sh`'s `console-run.log` was 2.1 to 7.3 MB, about 1 MB a minute: 64 MB

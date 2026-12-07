@@ -101,7 +101,8 @@ WSL appends to it at every VM start (120 boots, 2.9 GB from 2026-11-26 to 2026-1
 the one way to restart WSL on purpose, rotates it between the shutdown and the start: the old file becomes
 `logs\wsl-console-<yyyyMMdd-HHmmss>.log`, the newest such file stays in `logs\`, the older ones go to
 `E:\beringia-archive\console-logs\` (copied and checked before they leave C:). A VM that resets by itself does not
-rotate it. A run directory gets only the run's part of it (`console.log`, at most 64 MB, from the watchdog).
+rotate it. A run directory gets only the run's part of it (`console.log`, at most 64 MB, from the watchdog), and
+`experiment.sh` checks that at the end of the run (`console_check=` in `meta.txt`).
 [debugging.md](debugging.md#restarting-wsl-and-the-console-log) has the details.
 
 ### Running the desktop

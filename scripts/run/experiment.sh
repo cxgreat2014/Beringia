@@ -96,8 +96,9 @@ fi
 drop_caches() { sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true; }
 drop_caches
 
-# The console log is the whole WSL session's; remember where this run starts, so the extraction below reads
-# only this run's part (the log reaches gigabytes; scanning it from the beginning held the queue for minutes).
+# The host-side console log is one file that WSL appends to at every VM start and never truncates (2.9 GB of 120 boots
+# by 2026-12-07; scripts/run/wsl-restart.ps1 rotates it when it restarts WSL): remember where this run starts, so the
+# extraction below reads only this run's part (scanning the log from the beginning held the queue for minutes).
 console_path=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
 console_start=0
 [ -f "$console_path" ] && console_start=$(stat -c %s "$console_path" 2>/dev/null || echo 0)
@@ -164,13 +165,13 @@ if [ "$keep" = 1 ]; then
 fi
 panicked || sleep "$settle"
 "$root/scripts/run/stop.sh" > /dev/null
-# The host-side console log (.wslconfig wsl2.debugConsoleLogFile) is the whole VM's console since it booted. Keep this
-# run's part, read from the live file: the watchdog's copy of the part in the run directory (console.log) lags by a
-# poll and stops at 64 MB. Without the live file, that copy, from its start (console_start is the live file's offset).
+# The host-side console log (.wslconfig wsl2.debugConsoleLogFile) holds every VM start since it was last rotated. Keep
+# this run's part, read from the live file: the watchdog's copy of the part in the run directory (console.log) lags by
+# a poll and stops at 64 MB. Without the live file, that copy, from its start (console_start is the live file's offset).
 console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
 [ -f "$console" ] || { console=$run_dir/console.log; console_start=0; }
 if [ -f "$console" ]; then
-	# this run's part only: the log is the whole WSL session's and reaches gigabytes
+	# this run's part only: the log holds many boots and reaches gigabytes
 	[ "${console_start:-0}" -gt 0 ] 2>/dev/null || console_start=0
 	tail -c +$((console_start + 1)) "$console" | LC_ALL=C awk -v m="$BERINGIA_LOG_PREFIX run $run_id begins" 'index($0, m) { on = 1 } on' > "$run_dir/console-run.log" ||
 		log "warning: reading $console failed"
@@ -178,5 +179,10 @@ if [ -f "$console" ]; then
 fi
 apfs_loaded || log "no apfs module: the harvest will fail"
 "$root/tools/debug/harvest.sh" "$copy" "$run_dir/macos-logs" > /dev/null 2>&1 || log "harvest failed"
+# The run's console copies hold only its own bytes (the watchdog's last copy came within a poll of stop.sh, before the
+# harvest ended): a line in meta.txt either way, and a warning when they do not.
+check=$("$root/scripts/run/console-check.sh" "$run_dir" "$run_id" "$BERINGIA_LOG_PREFIX") ||
+	log "warning: ${check#console_check=} (scripts/run/console-check.sh)"
+echo "$check" >> "$run_dir/meta.txt"
 python3 -I "$root/tools/debug/run-summary.py" "$run_dir" "${greps[@]}"
 drop_caches
