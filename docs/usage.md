@@ -170,13 +170,18 @@ sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, co
 - `--view-only`: send no input. Without `/dev/beringia-input` it is view-only anyway.
 - `--fb PATH`, `--size WxH`: another source. A plain file has no geometry attribute, so it needs `--size`.
 - `--bench N`, `--seconds N` (close after N seconds and print the frame rate), `--title TEXT` (start of the title).
+- `--fps`: draw the frame rate on the picture, "FPS N" at the top left below the menu bar, new each second. Without it
+  the window shows macOS's picture and nothing else. Redrawing the figure takes a frame each second even while the
+  screen stands still, and the rate the viewer prints counts those frames: P1 (`scripts/run/p1/run-p1.sh`) and the
+  T12 trial (`gpu/dxg/scripts/ws-metal-trial.sh`) pass `--fps`, because their recorded rates were measured with it.
 - `--read`: pread instead of mapping the device. It falls back to this by itself when `beringia_host.ko` is older
   than the mapping.
 - `--no-flush`: do not flush the mapped lines from the cache before comparing (see `host/fb.c`).
 
 The title shows the frame rate. On WSLg the window has no title bar, because WSLg's compositor offers Wayland
-clients no server-side decorations. Close it from its taskbar button, with Ctrl-C, or with `--seconds`. It closes by
-itself when the framebuffer is unpublished, even while minimized, so `stop.sh` can unload the modules.
+clients no server-side decorations; `--fps` puts the rate on the picture instead. Close it from its taskbar button,
+with Ctrl-C, or with `--seconds`. It closes by itself when the framebuffer is unpublished, even while minimized, so
+`stop.sh` can unload the modules.
 
 To try it without Beringia, `tools/viewer/fbgen` writes a test pattern into a file at 60 Hz. `--mode full` changes
 every pixel in every frame, `--mode box` moves a 64x64 square, and `--mode still` draws one frame:

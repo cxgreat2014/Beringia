@@ -166,7 +166,9 @@ trap stop_gpud EXIT
 # A live window onto the trial, so the screen can be watched while it runs (BERINGIA_TRIAL_VIEW=0 turns it off).
 # View-only by default: it never injects input into a trial. A demo kept for use (BERINGIA_TRIAL_KEEP plus
 # BERINGIA_TRIAL_VIEW_INPUT) runs it with input instead. It waits for the framebuffer the boot publishes, then
-# attaches; with the link fixed it takes beringia-gpud's frames, else the framebuffer.
+# attaches; with the link fixed it takes beringia-gpud's frames, else the framebuffer. --fps: the frame-rate badge, and
+# with it a commit every second while the screen stands still, which the rate the viewer prints at its end counts; the
+# trials' recorded viewer rates were measured so (docs/research/2026-12-05-t1-144-timing-run.md).
 viewer_pid=
 start_viewer() {
 	local vo=--view-only
@@ -176,7 +178,7 @@ start_viewer() {
 	( for _ in $(seq 180); do [ -c /dev/beringia-fb ] && break; sleep 1; done
 	  [ -c /dev/beringia-fb ] || exit 0
 	  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-	      "$root/tools/viewer/beringia-viewer" --instance 0 $vo ) &
+	      "$root/tools/viewer/beringia-viewer" --instance 0 $vo --fps ) &
 	viewer_pid=$!
 }
 stop_viewer() {
