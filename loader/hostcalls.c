@@ -368,7 +368,7 @@ static void ldr_timer_fire(int cpu)
 
 	/*
 	 * Nothing is armed any more: the TSC-deadline MSR also reads 0 once its timer fired, and XNU's lazy timer (hosted
-	 * patch 0066, beringia_lazytimer) sends a deadline only when it is earlier than the armed one or none is armed.
+	 * patch 0064, beringia_lazytimer) sends a deadline only when it is earlier than the armed one or none is armed.
 	 * Cleared before the pending bit, so an XNU that sees the bit sees nothing armed.
 	 */
 	WRITE_ONCE(ldr.shared->cpu[cpu].timer_deadline, 0);

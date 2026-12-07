@@ -41,7 +41,7 @@ What it adds over IONDRVSupport's `IOBootNDRV`, and why:
   so `getPixelInformation` may set `kFramebufferSupportsCopybackCache`, and CoreDisplay then maps it with
   `kIOMapCopybackCache` (it tests that flag before its `IOConnectMapMemory(kIOFBVRAMMemory)`); without it, it maps the
   VRAM write-combining, which under Linux's PAT is UC-. Stock XNU's pmap maps every page outside its managed RAM
-  uncached whatever the mapping asks for, and the framebuffer is outside it; hosted XNU patch 0063 gives the
+  uncached whatever the mapping asks for, and the framebuffer is outside it; hosted XNU patch 0061 gives the
   framebuffer's pages write-back (`beringia_fbwb=0` brings back the stock behaviour), so a copy-back mapping is now
   cached. `beringia_fbbench=1` logs the VRAM's bandwidth through copy-back, write-combining and uncached mappings, and
   XNU's own RAM's for comparison, once at start (`BeringiaFramebuffer: bench: ...`, in the run's `trace.txt`): with

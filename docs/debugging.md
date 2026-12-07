@@ -55,7 +55,7 @@ a loaded run, or when its own distribution took it. This works across distributi
 `BERINGIA_WIN_DIR`.
 
 `stop.sh` ends a run the way a power key would, not by pulling the plug: it writes `1` to the module parameter
-`shutdown`, the kernel sends launchd SIGTERM (patch 0048), launchd shuts the system down — logd flushes its buffer,
+`shutdown`, the kernel sends launchd SIGTERM (patch 0047), launchd shuts the system down — logd flushes its buffer,
 the volumes are unmounted — and calls `reboot(2)`, which reaches `halt_all_cpus`; the module's `state` parameter then
 reads `halted`. If that does not happen in `BERINGIA_SHUTDOWN_WAIT` seconds (default 60), `stop.sh` writes
 `escalate`, and the kernel runs the BSD shutdown itself (`reboot_kernel`, `BERINGIA_ESTOP_WAIT`, default 30), before
@@ -180,10 +180,10 @@ What the diagnostic NMIs must not reach, and what holds them back:
   first host call). There an NMI is an exception (`BH_HC_TRAP`) that ends the CPU's run, so the watch sends none and
   logs `still on the host's boot IDT: no diagnostic NMI`.
 
-XNU's NMI path itself must be valid wherever an NMI can land, and before hosted patch 0068
-(`xnu/patches/hosted/0068-an-nmi-is-safe-on-every-cpu-from-its-first-instr.patch`) it was not until a CPU's first
-switch to a user thread. This is read from XNU's source (the hosted tree, `xnu-12377.1.9` with patches up to 0067;
-the line numbers are before 0068):
+XNU's NMI path itself must be valid wherever an NMI can land, and before hosted patch 0066
+(`xnu/patches/hosted/0066-an-nmi-is-safe-on-every-cpu-from-its-first-instr.patch`) it was not until a CPU's first
+switch to a user thread. This is read from XNU's source (the hosted tree, `xnu-12377.1.9` with patches up to 0065;
+the line numbers are before 0066):
 
 - The NMI entry loads CR3 from the CPU's `cpu_shadowtask_cr3` (`osfmk/x86_64/idt64.s:472-476`), which starts at 0
   (`osfmk/i386/mp_desc.c:176`) and is written only at the first switch to a user map (`osfmk/i386/pmap.h:656`,
@@ -198,10 +198,10 @@ the line numbers are before 0068):
 
 An AP's first host call (`i386_init.c:1090`) and CPU 0's first prints come before all of that, and they end the host's
 boot-IDT hold-back. So an NMI there, the watch's, the stop's recall or Linux's own backtrace request after an RCU
-stall, most likely reset the VM. Patches 0068 and 0069 make the path valid from the moment a CPU loads XNU's IDT:
+stall, most likely reset the VM. Patches 0066 and 0067 make the path valid from the moment a CPU loads XNU's IDT:
 
-- `cpu_desc_load` sets the shadow task CR3 to the kernel's and the exception stack to its later value (0068).
-- The NMI's stack (0069; these line numbers are with 0068):
+- `cpu_desc_load` sets the shadow task CR3 to the kernel's and the exception stack to its later value (0066).
+- The NMI's stack (0067; these line numbers are with 0066):
   - CPU 0's TSS had IST2, the NMI stack, at `low_eintstack`, the top of the stack CPU 0 runs on until its first thread
     (`mp_desc.c:411`). An NMI's frame went over `i386_init`'s. CPU 0 now uses the fault stack `cpu_data_realloc`
     gives it later.
@@ -209,24 +209,24 @@ stall, most likely reset the VM. Patches 0068 and 0069 make the path valid from 
     `CPU_KERNEL_STACK` (`idt64.s:481-498`), 0 until `Load_context`, and faulted. That happens to CPU 0 from
     `cpu_data_realloc` (`machine_init`), which moves its interrupt stack while CPU 0 stays on the boot one, until its
     first thread, and to an AP on `mp_slave_stack` before `x86_init_wrapper`. It now stays on the interrupted stack.
-- A thread pointer below a page counts as no thread (0068), in `L_set_act`, `hndl_allintrs` and `return_to_iret`.
-  With 0068 alone only `L_set_act`'s guard was reached: a CPU on its interrupt stack takes `int_from_intstack`
-  (`idt64.s:1655-1660`, with 0069), which reads no thread, and the stack fallback above faulted before
-  `hndl_allintrs`. With 0069 an AP's NMI on `mp_slave_stack` gets to `hndl_allintrs` with its fake id (read from the
+- A thread pointer below a page counts as no thread (0066), in `L_set_act`, `hndl_allintrs` and `return_to_iret`.
+  With 0066 alone only `L_set_act`'s guard was reached: a CPU on its interrupt stack takes `int_from_intstack`
+  (`idt64.s:1655-1660`, with 0067), which reads no thread, and the stack fallback above faulted before
+  `hndl_allintrs`. With 0067 an AP's NMI on `mp_slave_stack` gets to `hndl_allintrs` with its fake id (read from the
   source, not run). The guard in `return_to_iret` sits behind the hosted NMI's own skip there, so no hosted NMI reaches
   it; it is kept, being harmless.
-- A thread without a task counts as no task in `hndl_allintrs` (0069). Between `cpu_data_realloc` and its first thread
+- A thread without a task counts as no task in `hndl_allintrs` (0067). Between `cpu_data_realloc` and its first thread
   CPU 0 runs `init_thread`, whose task is NULL until `task_init` (`startup.c:620`, after `machine_init` at `:589`),
-  off its new interrupt stack. Run `20261207-110516` (0069 without this) panicked there: `hndl_allintrs+0x7b`, CR2 0x34.
-- A hosted CPU keeps the host's boot IDT until `cpu_desc_load` (0068).
-- A hosted NMI only forwards (0068). The pending timer and IPI work it used to do would run inside the NMI, on a CPU
+  off its new interrupt stack. Run `20261207-110516` (0067 without this) panicked there: `hndl_allintrs+0x7b`, CR2 0x34.
+- A hosted CPU keeps the host's boot IDT until `cpu_desc_load` (0066).
+- A hosted NMI only forwards (0066). The pending timer and IPI work it used to do would run inside the NMI, on a CPU
   that may hold, with interrupts off, the locks that work takes (`osfmk/kern/timer_call.c:74-75`,
   `osfmk/i386/mp.c:1070`). It also leaves CR0.TS as the interrupted code had it. That was written for early boot, but
-  with 0068 alone no early NMI got to `hndl_allintrs`' normal path; with 0069 the AP's and CPU 0's cases above do. It
+  with 0066 alone no early NMI got to `hndl_allintrs`' normal path; with 0067 the AP's and CPU 0's cases above do. It
   applies to every hosted NMI that takes that path, and is benign: the NMI does no FPU work and switches no thread, so
   the interrupted code's own TS is still right.
 
-`beringia_host.ko debug_early_nmis=K` checks this on a real run. In run `20261207-044506` (0068, a normal P1 run with
+`beringia_host.ko debug_early_nmis=K` checks this on a real run. In run `20261207-044506` (0066, a normal P1 run with
 `debug_early_nmis=3`):
 - Provably before any user task existed:
   - CPU 0's three NMIs, in `vm_page_bootstrap` during `kernel_bootstrap`, 2.3 s before the APs started;
@@ -237,10 +237,10 @@ stall, most likely reset the VM. Patches 0068 and 0069 make the path valid from 
   shown to be before a user task. The other five D lines were at user addresses.
 - All twelve were claimed (D lines). The desktop came up, and the run shut down orderly.
 - CPU 0 was armed at host call 17, its first off the host's boot IDT: its prints in `vstart` now come on that IDT.
-- None of them reached the stack fallback 0069 fixes. CPU 0's landed between `cpu_desc_load` and `cpu_data_realloc`,
-  on the old IST2, over the top of CPU 0's boot stack (0069's first stack case), and the boot went on.
+- None of them reached the stack fallback 0067 fixes. CPU 0's landed between `cpu_desc_load` and `cpu_data_realloc`,
+  on the old IST2, over the top of CPU 0's boot stack (0067's first stack case), and the boot went on.
 
-Run `20261207-111959` (0069, a normal P1 run) aimed at CPU 0's second stack case: `debug_early_nmis=3
+Run `20261207-111959` (0067, a normal P1 run) aimed at CPU 0's second stack case: `debug_early_nmis=3
 debug_early_nmis_cpu=0 debug_early_nmis_from=1199 debug_early_nmis_quiet=2`. Host call 1199 is CPU 0's `Reallocated
 master cpu data` line, the end of `cpu_data_realloc`. All three NMIs landed in `bzero`, after that line and before
 `kernel_bootstrap: task_init` and `load_context - done`. So each was on the old boot stack, with `CPU_KERNEL_STACK` 0
@@ -463,7 +463,7 @@ it yourself: `cargo build --release` in `examples/unifiedlog_iterator` of a chec
 copy of the golden image holds one boot; on an image booted again, filter by the newest `boot_uuid`, or empty the logs
 after harvesting with `--clear`.
 
-`stop.sh` ends a run with a real shutdown (patch 0048) and logd flushes on the way, but its newest entries still live
+`stop.sh` ends a run with a real shutdown (patch 0047) and logd flushes on the way, but its newest entries still live
 in memory until then; `experiment.sh` waits `--settle` seconds (default 30) before stopping for that reason.
 
 ## The screen
@@ -480,7 +480,7 @@ sudo tools/debug/fbshot.py shot.png                   # one PNG
 sudo tools/debug/fbshot.py --every 5 shots/           # one every 5 s until interrupted
 ```
 
-Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0063, maps it write-back too
+Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0061, maps it write-back too
 wherever a mapping asks for the default or copy-back cache mode; its write-combining and uncached mappings are UC-
 under Linux's PAT (`host/fb.c` explains why that mix is safe; `beringia_fbwb=0` brings back stock XNU's uncached
 mappings). The read side flushes the cache lines it reads, so a screenshot shows what is in memory either way.
@@ -514,7 +514,7 @@ costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
 | `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `boot.sh` passes `BERINGIA_NCPUS`. |
 | `beringia_host.ko statecheck_every=1` | (default; writable) the state safety net's snapshot and check on every Nth host call only: in a Hyper-V guest its MSR and DR7 reads exit to the hypervisor, and a change the foreign kernel makes is then found at most N - 1 exits later (`host/arch/x86_64/world.c`). |
 | `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
-| `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0065: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `tools/perf/hcstats.py RUN_DIR` gives each kind's world-switch cost. |
+| `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0063: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `tools/perf/hcstats.py RUN_DIR` gives each kind's world-switch cost. |
 | `beringia_xnu.ko stats_secs=30` | (default; writable) every 30 s one line per hosted CPU: the share of the time it gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle 92.4% (412/s), timer ...`; `loader/cpustats.c`); 0: none. |
 
 ## Recovering a wedged WSL VM

@@ -8,9 +8,9 @@
 #
 # BERINGIA_GOLDEN (scripts/lib/env.sh) is the golden image; keep it immutable (sudo chattr +i) so nothing can write it.
 # It must be the APFS container tools/disk/build-container.sh builds: an image without a Preboot volume (the old
-# single-volume one) is refused before any disk is made. XNU no longer hides a plain Preboot directory (the hosted
-# patches 0039/0049 are gone), and by 0049's header such a boot panics in init_featureflags (unverified: the run it
-# cites is gone).
+# single-volume one) is refused before any disk is made. XNU no longer hides a plain Preboot directory (the two hosted
+# patches that did, 0039 and 0049 before the series was re-exported without them, are gone), and by 0049's header
+# such a boot panics in init_featureflags (unverified: the run it cites is gone).
 # The disk is one of (BERINGIA_DISK_MODE):
 #
 #   snapshot  (the default, as root) a device-mapper snapshot of the golden image, made in under a second

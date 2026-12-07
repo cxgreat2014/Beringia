@@ -342,8 +342,8 @@ The macOS side is three pieces, plus the loader's half of ABI 5 (`loader/README.
 side (`/dev/beringia-gpu`, calls 39-41 in the loader, `beringia-gpud` and its loopback test on Linux) is in
 [gpu/remote](../remote/README.md).
 
-- **Device events (ABI 5)**, the hosted XNU patch `xnu/patches/hosted/0062-device-events-for-hosted-kexts-abi-5.patch`
-  (with `0061`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the
+- **Device events (ABI 5)**, the hosted XNU patch `xnu/patches/hosted/0060-device-events-for-hosted-kexts-abi-5.patch`
+  (with `0059`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the
   `device_events` word at the end of `beringia_shared`, the exchange and dispatch in `interrupt()`, and
   `beringia_device_event_register`, which kexts reach through `callPlatformFunction` (they cannot import non-KPI
   kernel symbols).

@@ -27,13 +27,14 @@ OWN_GOLDEN = (r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]
 # single-volume one (its input, named in usage text and comments), which is not choosing a golden.
 SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]
 DEFINED_IN = "scripts/lib/env.sh"
-# A run that repairs the operating system: XNU's Preboot hide (the boot argument of the removed hosted patch 0039) or
+# A run that repairs the operating system: XNU's Preboot hide (the boot argument of a removed hosted patch) or
 # a per-run step that makes the framework links or copies Safari's App cryptex in. tools/disk/build-container.sh puts
 # all of it into the image (its framework-links.py call is a build step, outside SCOPE). Comments count: they would
 # describe a repair that no longer happens.
 OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari-app[.]sh"
-# ... and XNU's side of the hide (hosted 0039, beringia_preboot_hidden(), and 0049's exemption from it) must not come
-# back into the patch series, e.g. through scripts/xnu/export.sh from a source tree that still has those commits.
+# ... and XNU's side of the hide (beringia_preboot_hidden() and cryptexd's exemption from it, hosted 0039 and 0049
+# until the series was re-exported without them) must not come back into the patch series, e.g. through
+# scripts/xnu/export.sh from a source tree that still has those commits.
 XNU_HIDE = r"beringia_hide_preboot|preboot_hidden"
 XNU_SCOPE = ["xnu/series", "xnu/patches"]
 # This file: its patterns would match themselves.
@@ -115,8 +116,8 @@ class OneGoldenTest(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
         if r.stdout:
-            self.fail("XNU's Preboot hide (hosted 0039/0049) is back in the patch series; the golden image has a real "
-                      f"Preboot volume:\n{r.stdout}")
+            self.fail("XNU's Preboot hide (the old hosted 0039/0049) is back in the patch series; the golden image "
+                      f"has a real Preboot volume:\n{r.stdout}")
 
 
 if __name__ == "__main__":
