@@ -58,8 +58,9 @@ volume's own `/System/Library/Sandbox/rootless.conf` describes it: `SF_RESTRICTE
 protects, and the `com.apple.rootless` attribute (the entry's storage class, often empty) on each entry it names. On
 25A353 this rule gives the flags Apple's own files carry: all but one of the system payload's 213 939 entries, and all
 of the OS and App cryptex images' ([../../docs/research/2026-12-07-system-image-root-fix.md](../../docs/research/2026-12-07-system-image-root-fix.md),
-section 9). The loader leaves SIP's file system protection on (`csrActiveConfig` 0x6d), and then XNU maps a dyld
-shared cache file only if it has the flag.
+section 9). With SIP's file system protection on, XNU maps a dyld shared cache file only if it has the flag. The
+loader still turns that protection off (`CSR_ALLOW_UNRESTRICTED_FS`): without it the system boots on this image,
+but user space fails ([../../docs/current-issues.md](../../docs/current-issues.md)).
 
 ```sh
 sudo python3 -I tools/disk/rootless.py xattrs rootless.conf MNT          # through linux-apfs-rw, mounted read-write

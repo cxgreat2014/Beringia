@@ -30,9 +30,10 @@
 #   although the same links, written the same way, work in the single-volume image.
 # - Every directory gets INODE_NO_RSRC_FORK (tools/disk/apfs-inode-flags.py --dirs), as Apple's fsck_apfs wants.
 # - SIP's file protection, as the System volume's own /System/Library/Sandbox/rootless.conf gives it
-#   (tools/disk/rootless.py): the com.apple.rootless attributes, and SF_RESTRICTED on every inode it protects. While
-#   SIP's file system protection is on, as the loader leaves it, XNU maps a dyld shared cache file only with that flag
-#   (run 20261207-124923, docs/research/2026-12-07-system-image-root-fix.md sections 7 and 9).
+#   (tools/disk/rootless.py): the com.apple.rootless attributes, and SF_RESTRICTED on every inode it protects. With
+#   SIP's file system protection on, XNU maps a dyld shared cache file only with that flag (run 20261207-124923). The
+#   loader still turns that protection off (docs/current-issues.md); the record is in sections 7 and 9 of
+#   docs/research/2026-12-07-system-image-root-fix.md.
 #
 # Then apfsck and tools/disk/apfs-volumes.py check the result, and OUTPUT_IMAGE is made immutable (chattr +i), as the
 # golden image is. SOURCE_IMAGE is only read, through a read-only loop device and a read-only mount; this script does

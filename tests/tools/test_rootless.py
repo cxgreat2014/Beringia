@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""SIP's file protection in the system image: tools/disk/rootless.py, the build's use of it, and the loader.
+"""SIP's file protection in the system image: tools/disk/rootless.py and the build's use of it.
 
     python3 tests/tools/test_rootless.py -v
 
@@ -8,8 +8,7 @@
 - The attributes it names, on a scratch tree.
 - flags and check on a container that tools/disk/build-apfsprogs.sh's mkapfs makes (skipped without that build):
   SF_RESTRICTED is written into the catalog and the container stays valid.
-- tools/disk/build-container.sh applies the System volume's own rootless.conf, and loader/boot.c leaves SIP's file
-  system protection on (no CSR_ALLOW_UNRESTRICTED_FS), which needs that.
+- tools/disk/build-container.sh applies the System volume's own rootless.conf.
 """
 import contextlib
 import importlib.util
@@ -24,7 +23,6 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 TOOL = REPO / "tools/disk/rootless.py"
 BUILD = REPO / "tools/disk/build-container.sh"
-BOOT = REPO / "loader/boot.c"
 WORK = pathlib.Path(os.environ.get("BERINGIA_WORK", pathlib.Path.home() / "beringia-work"))
 APFSPROGS = pathlib.Path(os.environ.get("BERINGIA_APFSPROGS", WORK / "deps/apfsprogs"))
 
@@ -166,14 +164,6 @@ class BuildTest(unittest.TestCase):
         self.assertLess(flags.start(), check.start())
         self.assertLess(check.start(), self.after.index('mv "$out.tmp" "$out"'))
 
-
-class LoaderTest(unittest.TestCase):
-    def test_sips_file_system_protection_stays_on(self):
-        m = re.findall(r"ba->csrActiveConfig = (0x[0-9a-f]+);", BOOT.read_text())
-        self.assertEqual(len(m), 1, m)
-        config = int(m[0], 16)
-        self.assertEqual(config & 0x2, 0, "CSR_ALLOW_UNRESTRICTED_FS is set")
-        self.assertEqual(config & 0x10, 0, "CSR_ALLOW_APPLE_INTERNAL is set")
 
 
 if __name__ == "__main__":
