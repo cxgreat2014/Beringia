@@ -173,6 +173,44 @@ class ArchiveRunsTest(unittest.TestCase):
         rc, out, err = self.cli("20261201-999999")
         self.assertEqual(rc, 2, out + err)
 
+    def test_include_cited_moves_cited_runs_and_keeps_their_citations_valid(self):
+        import check_evidence
+        doc = self.doc(f"evidence: runs {R1} {R2} {R3} {R4} {R8}\n")
+        (self.runs / R4 / "armed").write_text("live\n")
+        # without the option the cited runs stay, and naming one is refused
+        rc, out, err = self.cli()
+        self.assertEqual((rc, self.moves(out)), (0, [R5, R6]), err)
+        rc, out, err = self.cli("--apply", R1)
+        self.assertEqual(rc, 1, out + err)
+        # with it they move, except the newest, an extra and one in use
+        rc, out, err = self.cli("--include-cited", "--protect", R3)
+        self.assertEqual(rc, 0, err)
+        plan = self.plan(out)
+        self.assertEqual(self.moves(out), [R1, R2, R5, R6])
+        self.assertTrue(plan[R1][1].endswith("bytes, cited"), plan[R1])
+        self.assertFalse(plan[R5][1].endswith("cited"), plan[R5])
+        self.assertEqual(plan[R3], ("keep", "extra"))
+        self.assertEqual(plan[R4], ("keep", "in use (armed)"))
+        self.assertEqual(plan[R8], ("keep", "newest"))
+        self.assertIn("--include-cited", out)
+        # naming a kept run is still refused, with or without --apply
+        before = self.snapshot()
+        for ids in ((R1, R3), (R4,), (R8,)):
+            rc, out, err = self.cli("--include-cited", "--protect", R3, "--apply", *ids)
+            self.assertEqual(rc, 1, out + err)
+            self.assertEqual(self.snapshot(), before)
+        # moving them: verified, recorded, and the doc that cites them has no dangling run
+        rc, out, err = self.cli("--include-cited", "--protect", R3, "--apply", "--note", "disk relief", R1, R2)
+        self.assertEqual(rc, 0, err)
+        for rid in (R1, R2):
+            self.assertFalse((self.runs / rid).exists(), rid)
+            self.assertTrue((self.dest / rid / "console.log").is_file(), rid)
+        self.assertEqual(self.archived.read_text(encoding="utf-8"),
+                         HEADER + OLD_LINE + self.line(R1, "disk relief") + "\n" + self.line(R2, "disk relief") + "\n")
+        results = check_evidence.scan([str(doc)], [str(self.runs)], str(self.repo))
+        self.assertTrue(results and all(r["ok"] for r in results), results)
+        self.assertEqual(check_evidence.protected_runs(results, [str(self.runs)]), [R3, R4, R8])
+
     def test_skips_runs_in_use(self):
         (self.runs / R1 / "armed").write_text("live\n")  # armed.* alone (every run has armed.stopped) is no use
         self.job("20261207-010101-p1-1", cmd=f"bash tools/x.sh /mnt/c/runs/{R2}/console.log")
