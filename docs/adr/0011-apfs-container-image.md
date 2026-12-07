@@ -23,7 +23,7 @@ quickest way to a booting userspace, and it still costs:
 
 | Stopgap | Why it is needed with one volume |
 |---|---|
-| `CSR_ALLOW_UNRESTRICTED_FS` (loader, `csrActiveConfig` 0x6f) | nothing on the volume has the SIP flags a sealed System has; the shared region refuses the dyld cache without it |
+| `CSR_ALLOW_UNRESTRICTED_FS` (loader, `csrActiveConfig` 0x6f) | nothing on the volume has the SIP flags a sealed System has; the shared region refuses the dyld cache without it. The container's System volume has them since the root-fix plan's Task 9 (`tools/disk/rootless.py`); 0x2 stays for user space ([current-issues.md](../current-issues.md)) |
 | the Preboot hide, `beringia_hide_preboot=1` (two hosted patches, formerly numbered 0039 and 0049; removed in the root-fix plan's Task 5) | `/System/Volumes/Preboot` is a plain directory; CarbonCore and cryptexd treat a directory there that is not a Preboot volume as fatal |
 | `framework-links.py`, `app-cryptex.sh` per run | the cryptexes are not grafted from Preboot; their content was merged by hand, the App cryptex not at all |
 | mds crash loop with any later mount | mds cannot make its record of "the boot data disk" ("Couldn't create MDSDisk for boot data disk", then an assertion in `MDSDiskStorePolicy.m:608`) whenever a volume appears: 10 times in 11 minutes with a Windows folder mounted (run `20261202-022914`). Spotlight's `ExternalVolumesIgnore` and a `nobrowse` mount do not help |
@@ -43,9 +43,9 @@ key, which this project never reads: what it wants is inferred from its log and 
   `<group UUID>/` with the boot files, and `Cryptexes/OS` and `Cryptexes/App`, which `/System/Cryptexes/{OS,App}` link
   to and cryptexd grafts.
 - A **VM** volume (role VM, 0x8) for swap at `/System/Volumes/VM`; a Recovery volume is optional for booting.
-- A **sealed System**: the System volume booted from a signed snapshot whose root hash the boot chain checks. With
-  `CSR_ALLOW_UNAUTHENTICATED_ROOT` (0x800) macOS can boot an unsealed, live System volume, as `csrutil
-  authenticated-root disable` does on a Mac.
+- A **sealed System**: the System volume booted from a signed snapshot whose root hash the boot chain checks. On a
+  Mac, `csrutil authenticated-root disable` (`CSR_ALLOW_UNAUTHENTICATED_ROOT`, 0x800) lets macOS boot an unsealed,
+  live System volume.
 
 ## Decision (proposed)
 
@@ -53,7 +53,9 @@ Build the image as such a container, from the user's OTA, with a script in `tool
 repository: the script reads `BERINGIA_ASSETS` and writes `$BERINGIA_WORK`), and boot its System volume unsealed:
 
 - **System** (role System, group G): the OTA's system tree minus the firmlinked paths, with the firmlink attributes;
-  read-only once built. Not sealed: the loader adds `CSR_ALLOW_UNAUTHENTICATED_ROOT` to `csrActiveConfig`.
+  read-only once built. Not sealed, and booted without `CSR_ALLOW_UNAUTHENTICATED_ROOT`: `csrActiveConfig` (0x6f)
+  does not have it, and XNU 12377.1.9 checks it nowhere (it only sets it from the device tree on Apple silicon,
+  `bsd/kern/kern_csr.c:222-227`); the unsealed volume boots (P1 run `20261208-021740`).
 - **Data** (role Data, group G): the firmlinked paths' content (`/private`, `/Users`, `/Library`, `/Applications`, ...),
   read-write. Runs write only here; each run's snapshot disk (ADR 0009) still keeps the golden image untouched.
 - **Preboot** (role Preboot): `G/` with what macOS looks for there, and the two cryptexes as plain trees in
@@ -78,8 +80,9 @@ The container is still one raw APFS container on BeringiaDisk's `disk0`. The loa
    symlinks, which the RIDIFF payload's APFS template holds).
 4. **Check** with `apfsck` and `tools/disk/mtree.py check` per volume; record each volume's file count and the image's
    hash in the build log.
-5. **Boot changes**: the boot volume's UUID from the loader, `CSR_ALLOW_UNAUTHENTICATED_ROOT`, and then try without
-   the Preboot-hide patches (formerly hosted 0039/0049) and without `CSR_ALLOW_UNRESTRICTED_FS`.
+5. **Boot changes**: the boot volume's UUID from the loader, and then try without the Preboot-hide patches (formerly
+   hosted 0039/0049; removed in the root-fix plan's Task 5) and without `CSR_ALLOW_UNRESTRICTED_FS` (tried in its
+   Task 9: the system boots, user space does not work yet).
 
 ### Phases
 
@@ -103,7 +106,9 @@ The container is still one raw APFS container on BeringiaDisk's `disk0`. The loa
   volume, mounts the Data volume and resolves firmlinks (apfs_boot_util, the volume group's integrity checks) is not
   documented. Phase 2 may need hosted patches or loader properties found by trial.
 - **An unsealed System**: macOS 26 may refuse a live System volume in more places than the boot (software update,
-  some daemons); `CSR_ALLOW_UNAUTHENTICATED_ROOT` is the documented switch, but untested here.
+  some daemons); `CSR_ALLOW_UNAUTHENTICATED_ROOT` is the documented switch. It is not set here: XNU 12377.1.9 does
+  not check it (above), whether apfs.kext does is unverified (it is not in the ghidra-dump), and the unsealed volume
+  boots.
 - **Grafted cryptexes**: if cryptexd insists on grafting signed cryptex images (personalized for the machine), plain
   trees in Preboot may not be enough; then the merge stays, but into Preboot rather than System.
 - **linux-apfs-rw's writes** at this scale (hard links, extended attributes, several volumes in one container) and its

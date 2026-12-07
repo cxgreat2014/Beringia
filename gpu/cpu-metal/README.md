@@ -6,9 +6,11 @@ Metal API → `XnuCpuMetalDevice` (an `IOGPUMetalDevice` subclass) → metal2vul
 Vulkan) → the Khronos Vulkan loader → Mesa lavapipe (llvmpipe, LLVM's JIT). The plugin and its bridge are xnulinux's
 `gpu/xnu-cpu-metal` (github.com/AFK-surf/xnulinux, at `dc8b093`), rebuilt for x86_64; the kernel side is
 `BeringiaMetalAccelerator` in `kexts/BeringiaFramebuffer` (boot argument `beringia_metal=1`), an `IOAccelerator` that
-names the plugin. Metal loads `/Library/GPUBundles/XnuCpuMetal.bundle`, which macOS trusts with
-`CSR_ALLOW_UNRESTRICTED_FS`; platform processes (WindowServer, Setup Assistant) load an ad-hoc-signed plugin only with
-`amfi_get_out_of_my_way=1`, as on xnulinux.
+names the plugin. Here the plugin is loaded only with `CSR_ALLOW_UNRESTRICTED_FS` (`csrActiveConfig` 0x6f): at 0x6d
+no process logged a line of it (runs `20261207-235719`, `20261208-012807`), at 0x6f it did (P1 run
+`20261208-021740`); which check refuses it without that bit (Metal's own, AMFI's library validation, or the
+unprotected `/Library/GPUBundles`) is not verified. Platform processes (WindowServer, Setup Assistant) load an
+ad-hoc-signed plugin only with `amfi_get_out_of_my_way=1`, as on xnulinux.
 
 Run `20261129-171848` (`beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1`):
 `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute kernel compiled at run time

@@ -36,7 +36,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 | P0 | Experiment discipline: one run at a time, per-run logs, review before push | ✅ |
 | P1 | Display: the VRAM-mapped path that WindowServer composites into (`beringia_pci=1 beringia_accel=0`), and a CPU Metal device (`gpu/cpu-metal`, `beringia_metal=1`) | ✅ (WindowServer on Metal came through the remote device instead, P8) |
 | P2 | Input: `BeringiaInput`, `/dev/beringia-input`, `tools/input/inject.py`, `tools/input/viewer.py`; the scroll wheel | ✅ |
-| P3 | System image: `tools/disk/` builds it from the OTA; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) so the Preboot hide can go; `CSR_ALLOW_UNRESTRICTED_FS` goes only once the image also carries the SIP flags (`SF_RESTRICTED`) macOS's files have (run `20261207-124923`; [current-issues.md](current-issues.md)) | 🔨 T22's APFS container is in the rescue commit `2b2a81d`, not on this branch; here the image is still hand-built and patched per run |
+| P3 | System image: `tools/disk/` builds it from the OTA; the whole OS cryptex; later a real APFS container (System, Data, Preboot, VM) so the Preboot hide can go; the System volume carries the SIP flags its own `rootless.conf` gives (`tools/disk/rootless.py`); `CSR_ALLOW_UNRESTRICTED_FS` stays: with 0x6d user space differs from a Mac in three places, on hold since 2026-12-08 (run `20261207-235719`; [current-issues.md](current-issues.md)) | 🔨 T22's APFS container is in the rescue commit `2b2a81d`, not on this branch; here the image is still hand-built and patched per run |
 | P4 | Desktop: the test account and automatic login (`tools/disk/gui-user.py`), hosted settings; the Dock and the wallpaper; Setup Assistant out of the way | 🔨 |
 | P5 | Network: `BeringiaNet`, `beringia0`, DHCP/DNS/NAT; `ssh` both ways; Screen Sharing from Windows; `beringia-net.sh` started by the boot | 🔨 |
 | P6 | Several CPUs (IPIs, per-CPU worlds, locking in the thread dump), NMI/#MC forwarding, the 30-minute stress run, every crash loop fixed or disabled with a reason | 🔨 several CPUs run (`8c2b82d`, 2026-11-30); a CPU stuck at the stop is recalled with an NMI (`0ee4198`); NMIs that sample a running CPU, #MC and the stress run not yet |
@@ -141,7 +141,7 @@ What the bring-up does now and what replaces it; each is recorded where it is se
 
 | Now | Replace with |
 |---|---|
-| `amfi_get_out_of_my_way=1` and `CSR_ALLOW_UNRESTRICTED_FS` | a trust cache of our own for Beringia's binaries; an image built with the SIP flags (`SF_RESTRICTED`) macOS's files carry: the APFS container alone is not enough (run `20261207-124923`; [current-issues.md](current-issues.md)) |
+| `amfi_get_out_of_my_way=1` and `CSR_ALLOW_UNRESTRICTED_FS` | a trust cache of our own for Beringia's binaries; for `CSR_ALLOW_UNRESTRICTED_FS`, the SIP flags macOS's files carry (the System volume's: done, `tools/disk/rootless.py`) and what user space needs with SIP on: the Data volume's protected locations, the CPU Metal bundle, Chrome's helpers (run `20261207-235719`; [current-issues.md](current-issues.md)); on hold (the user, 2026-12-08) |
 | `beringia_hide_preboot=1` (the Preboot-hide patch, formerly hosted 0039; removed in the root-fix plan's Task 5) | a real Preboot volume (P3 step 2) |
 | A hand-built single-volume image, patched per run (`--image-patch`) | `tools/disk/` builds the image, settings and account included (P3) |
 | Experiments driven by `scripts/run/experiment.sh` | the `beringia` CLI and service (P7) |
