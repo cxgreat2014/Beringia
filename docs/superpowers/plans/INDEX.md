@@ -44,7 +44,7 @@
 | [2026-12-08-clean-desktop-entry.md](2026-12-08-clean-desktop-entry.md) | active | 2026-12-07 用户决定（干净的默认桌面入口 desktop.sh，GPU 路径、无测试探针；viewer 帧率叠加默认关，--fps 打开；桌面小组件保留 macOS 默认）。尚无 Task 提交。 | spec 即用户决定；调查见计划正文 |
 | [2026-12-08-boot-speed.md](2026-12-08-boot-speed.md) | active | 2026-12-08 用户要求（开机慢：测量、读逆向源码定位、根治）。尚无 Task 提交。已核实：CPU 未禁用（ncpus=4）；内核阶段快，慢在用户态（桌面 96 s，run 20261207-213750）；首要假设是多核扩展性与主机调用开销（world switch 约 20 us）。 | spec 即用户原话；控制者初查写在计划正文 |
 | [2026-12-08-warm-golden.md](2026-12-08-warm-golden.md) | active | 2026-12-08 控制者调查后立项（用户要求先查根因再计划）。尚无 Task 提交。根因与实验：冷 run 20261208-025945 的 UserAccountUpdater 跑 29.6 s，热 run 20261208-030415（同一块盘第二次开机）不运行，会话到 Dock 31.5 s → 1.5 s。 | 研究记录 [../../research/2026-12-08-first-login-black-screen.md](../../research/2026-12-08-first-login-black-screen.md) |
-| [2026-12-08-cpu-wedge-cross-world-deadlock.md](2026-12-08-cpu-wedge-cross-world-deadlock.md) | active | 2026-12-08 控制者调查后立项。尚无 Task 提交。依据：run 20261207-162831 的 trace.txt 写入顺序（14073.78 s 的两行在 62 s 后、NMI 行之后才写入）；`host/main.c:101-102` 的同步 flush_work。Linux 一侧哪一环未核实（Task 1）。 | 研究记录 [../../research/2026-12-08-cpu-wedge-cross-world-deadlock.md](../../research/2026-12-08-cpu-wedge-cross-world-deadlock.md) |
+| [2026-12-08-cpu-wedge-cross-world-deadlock.md](2026-12-08-cpu-wedge-cross-world-deadlock.md) | active | T1 `ba12bbb`（自测 selftest_logblock；6 轮里最长一行 511–2977 ms）、T2 `9e41f49`（bh_log 不在调用者路径上写文件；同样 6 轮 0–1 ms，7 个旧自测通过）。T3–T5 未做（其它会睡眠的主机调用、隔离被占用的 Linux CPU、真实开机验证）。依据：run 20261207-162831 的 trace.txt 写入顺序（14073.78 s 的两行在 62 s 后、NMI 行之后才写入）；`host/main.c:101-102` 的同步 flush_work。Linux 一侧哪一环未核实（Task 1）。 | 研究记录 [../../research/2026-12-08-cpu-wedge-cross-world-deadlock.md](../../research/2026-12-08-cpu-wedge-cross-world-deadlock.md) |
 
 ## 未勾的步骤
 
