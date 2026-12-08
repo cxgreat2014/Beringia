@@ -88,7 +88,7 @@ sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true
 run_id=$(date +%Y%m%d-%H%M%S)
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 say "the warm-up boot is run $run_id; host load $(cut -d' ' -f1-3 /proc/loadavg)"
-display_side_start "$ev" warm
+display_side_start "$ev" warm --view-only
 env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$tmp" BERINGIA_NO_BUILD=1 BERINGIA_BOOT_ARGS="$BERINGIA_DESKTOP_BOOT_ARGS" \
 	BERINGIA_NOTE="warm-golden: the first boot and first login of $cold" \
 	"$root/scripts/run/boot.sh" 1 > "$ev/boot.log" 2>&1 ||

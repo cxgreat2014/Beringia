@@ -118,6 +118,23 @@ decoder. [debugging.md](debugging.md#migrated-log-archives-refstsv) has the comm
 
 ### Running the desktop
 
+```sh
+sudo scripts/run/desktop.sh            # boots to the desktop and opens the viewer; close its window (or Ctrl-C) to end
+sudo scripts/run/desktop.sh --stop     # the same end, from another terminal
+```
+
+`desktop.sh` is the entry for using the hosted macOS. It boots a snapshot of the golden image on the GPU display path
+(the remote Metal device, presents through `beringia-gpud`) with the network up, and shows it in the viewer, which
+takes the keyboard and the pointer (the Windows key is Command, Alt is Option). The only thing it writes into the
+snapshot is this tree's CPU Metal bundle: no probe, no test window, no permission grant, no sshd, and the viewer draws
+no frame-rate badge (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
+account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
+macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
+directory. `scripts/run/p1/run-p1.sh` is the acceptance test of the same path, with its probes on the screen and the
+badge; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
+
+The rest of this section is the software display path and its parts, as `experiment.sh` runs them.
+
 The configuration that boots to the desktop (2026-11-29). The boot arguments (in `local.env` as `BERINGIA_BOOT_ARGS`):
 
 ```

@@ -4,7 +4,8 @@
 # show it: beringia-gpud serves the display ring and a live viewer shows the frames (the boot must never be headless).
 #
 #   display_prereq                 0 when gpud, the dzn ICD and the viewer are there to start; else prints why, returns 1
-#   display_side_start DIR TAG [VIEWER-OPTION...]
+#   display_side_start DIR TAG [VIEWER-OPTION...]    (--view-only for a run nobody is to touch; never --fps here:
+#                                  the frame-rate badge is an acceptance test's, scripts/run/p1/run-p1.sh)
 #                                  in the background: the viewer (as soon as /dev/beringia-fb is there) and gpud (as soon
 #                                  as the loader's /dev/beringia-gpu is there), logs DIR/viewer-TAG.log and
 #                                  DIR/gpud-TAG.log. Call it before scripts/run/boot.sh loads the modules.
@@ -36,7 +37,7 @@ display_side_start() {
 	( for _ in $(seq 300); do [ -c /dev/beringia-fb ] && break; sleep 1; done
 	  [ -c /dev/beringia-fb ] || { echo "viewer: no /dev/beringia-fb appeared" >&2; exit 0; }
 	  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-		"$BERINGIA_ROOT/tools/viewer/beringia-viewer" --instance "$inst" --view-only "$@"
+		"$BERINGIA_ROOT/tools/viewer/beringia-viewer" --instance "$inst" "$@"
 	) > "$dir/viewer-$tag.log" 2>&1 &
 	display_viewer_pid=$!
 	( for _ in $(seq 1200); do
