@@ -104,6 +104,27 @@ class LogarchiveCasTest(unittest.TestCase):
         self.assertEqual((out / "dsc/a").read_bytes(), b"a")
         self.assertEqual((out / "00/b").read_bytes(), b"b")
 
+    def test_store_exclude_prefix_leaves_dsc(self):
+        logarchive = make_logarchive(self.dir, {"dsc/a": b"a", "00/b": b"b"})
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, exclude_prefix="dsc/")
+        self.assertEqual(summary.files, 1)
+        self.assertEqual(self.t.read_refs(logarchive), {"00/b": sha(b"b")})
+        self.assertTrue((logarchive / "dsc/a").exists())
+        self.assertFalse((logarchive / "00/b").exists())
+        out = self.dir / "out"
+        self.t.assemble(logarchive, out, store)
+        self.assertEqual((out / "dsc/a").read_bytes(), b"a")
+        self.assertEqual((out / "00/b").read_bytes(), b"b")
+
+    def test_store_skip_ref_verify(self):
+        logarchive = make_logarchive(self.dir, {})
+        (logarchive / "refs.tsv").write_text("path\tsha256\ndsc/a\t%s\n" % sha(b"missing"))
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, False, verify_refs=False)
+        self.assertEqual(summary.files, 0)
+        self.assertEqual(self.t.read_refs(logarchive), {"dsc/a": sha(b"missing")})
+
     def test_assemble_uses_given_store(self):
         logarchive = make_logarchive(self.dir, {"00/real": b"real"})
         store = self.dir / "store"

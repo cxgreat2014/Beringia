@@ -89,25 +89,29 @@ def _write_refs(logarchive, refs):
     os.replace(tmp, path)
 
 
-def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_prefix=None):
+def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_prefix=None,
+                     exclude_prefix=None, verify_refs=True):
     """Put files under logarchive into store and leave refs; delete only after the store hash is checked.
 
-    only_prefix limits the files moved to the store (for example "dsc/"): the others stay in the run and
-    assemble links them in place. Existing refs are still verified.
+    only_prefix/exclude_prefix limit the files moved to the store; the others stay in the run and assemble links
+    them in place. verify_refs=False is for a later phase that trusts refs verified by an earlier phase.
     """
     logarchive = Path(logarchive)
     store = Path(store)
     summary = CasSummary()
     refs = read_refs(logarchive)
-    for rel, sha in refs.items():
-        path = store / sha
-        if not path.exists():
-            raise FileNotFoundError("%s: %s is missing from the store" % (logarchive, rel))
-        if sha256_file(path) != sha:
-            raise ValueError("%s: the store copy of %s is corrupt" % (logarchive, rel))
+    if verify_refs:
+        for rel, sha in refs.items():
+            path = store / sha
+            if not path.exists():
+                raise FileNotFoundError("%s: %s is missing from the store" % (logarchive, rel))
+            if sha256_file(path) != sha:
+                raise ValueError("%s: the store copy of %s is corrupt" % (logarchive, rel))
     for path in sorted(p for p in logarchive.rglob("*") if p.is_file() and p != logarchive / REFS):
         rel = _safe_rel(path.relative_to(logarchive).as_posix())
         if only_prefix is not None and not rel.startswith(only_prefix):
+            continue
+        if exclude_prefix is not None and rel.startswith(exclude_prefix):
             continue
         size = path.stat().st_size
         sha = sha256_file(path)
@@ -260,6 +264,9 @@ def main(argv=None):
     store.add_argument("--apply", action="store_true")
     store.add_argument("--stop-after-io-errors", type=int, metavar="N")
     store.add_argument("--only-prefix", metavar="PREFIX", help="move only paths starting with PREFIX")
+    store.add_argument("--exclude-prefix", metavar="PREFIX", help="leave paths starting with PREFIX in the run")
+    store.add_argument("--skip-ref-verify", action="store_true",
+                       help="do not re-hash refs written by an earlier phase")
     assemble_p = sub.add_parser("assemble")
     assemble_p.add_argument("logarchive")
     assemble_p.add_argument("out")
@@ -279,7 +286,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.command == "store":
         summary = store_logarchive(args.logarchive, args.store, args.apply, args.stop_after_io_errors,
-                                   args.only_prefix)
+                                   args.only_prefix, args.exclude_prefix, not args.skip_ref_verify)
         print("files=%d total=%d stored_new=%d deleted=%d io_errors=%d failures=%d"
               % (summary.files, summary.total_bytes, summary.stored_new_bytes, summary.deleted_bytes,
                  summary.io_errors, len(summary.failures)))
