@@ -15,6 +15,8 @@
  * devices and log prefix carry the number (internal.h, host.h).
  */
 #include <linux/module.h>
+#include <linux/kthread.h>
+#include <linux/cpumask.h>
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/file.h>
@@ -49,69 +51,112 @@ module_param(selftest_spin, uint, 0444);
 MODULE_PARM_DESC(selftest_spin, "pause iterations between the self-test's host calls");
 
 static struct file *trace_file;
-static DEFINE_MUTEX(trace_lock);
 
 /*
- * Lines logged from atomic context (host calls run with interrupts off) go through a ring that a work item writes to
- * the trace file, synchronously per line, so that the last lines before a crash of the VM reach the Windows side.
+ * The trace file's lines go through a ring to a thread of their own, whatever the caller's context: bh_log never
+ * writes the file itself. It did when the caller could sleep, and the callers that can are host calls (the loader's
+ * CPU_START turns interrupts and preemption on around bh_cpu_start) and a hosted CPU's thread before it enters the
+ * foreign world. The file is on the Windows side (9p), where a write is two round trips to the host: half a second in
+ * the self-test, and in run 20261207-162831 for good, because another hosted CPU was waiting for the caller in XNU's
+ * rendezvous with interrupts off (docs/research/2026-12-08-cpu-wedge-cross-world-deadlock.md). The thread keeps off
+ * the Linux CPUs that hosted CPUs run on (trace_keep_off_hosted), writes each line as it comes, so that the last
+ * lines before a crash of the VM still reach the Windows side, and says how many lines a full ring lost.
  */
 #define TRACE_RING 256
 static char trace_ring[TRACE_RING][240];
 static unsigned int trace_head, trace_tail;
+static unsigned long trace_lost;		/* lines a full ring refused since the thread last looked */
 static DEFINE_SPINLOCK(trace_ring_lock);
+static struct task_struct *trace_task;
 
 static void trace_write(const char *s)
 {
-	loff_t pos;
+	loff_t pos = i_size_read(file_inode(trace_file));
 
-	mutex_lock(&trace_lock);
-	pos = i_size_read(file_inode(trace_file));
 	kernel_write(trace_file, s, strlen(s), &pos);
 	kernel_write(trace_file, "\n", 1, &pos);
-	mutex_unlock(&trace_lock);
 }
 
-static void trace_flush(struct work_struct *w)
+/* Run where no hosted CPU does: such a Linux CPU is in the foreign world, and what waits on its run queue waits. */
+static void trace_keep_off_hosted(struct cpumask *mask)
+{
+	bh_cpu_hosted(mask);
+	cpumask_andnot(mask, cpu_online_mask, mask);
+	if (!cpumask_empty(mask) && !cpumask_equal(mask, current->cpus_ptr))
+		set_cpus_allowed_ptr(current, mask);
+}
+
+static int trace_thread(void *unused)
 {
 	char line[240];
-	unsigned long flags;
+	unsigned long flags, lost;
+	cpumask_var_t mask;
+	bool have_mask = zalloc_cpumask_var(&mask, GFP_KERNEL), got;
 
 	for (;;) {
+		set_current_state(TASK_INTERRUPTIBLE);
 		spin_lock_irqsave(&trace_ring_lock, flags);
-		if (trace_tail == trace_head) {
-			spin_unlock_irqrestore(&trace_ring_lock, flags);
-			return;
+		got = trace_tail != trace_head;
+		lost = trace_lost;
+		trace_lost = 0;
+		if (got) {
+			memcpy(line, trace_ring[trace_tail % TRACE_RING], sizeof(line));
+			trace_tail++;
 		}
-		memcpy(line, trace_ring[trace_tail % TRACE_RING], sizeof(line));
-		trace_tail++;
 		spin_unlock_irqrestore(&trace_ring_lock, flags);
-		trace_write(line);
+		if (!got && !lost) {
+			if (kthread_should_stop())	/* only once the ring is empty: the stop drains it */
+				break;
+			schedule();
+			continue;
+		}
+		__set_current_state(TASK_RUNNING);
+		if (have_mask)
+			trace_keep_off_hosted(mask);
+		if (got)
+			trace_write(line);
+		if (lost) {
+			snprintf(line, sizeof(line), "trace: %lu line(s) lost here: the ring was full", lost);
+			trace_write(line);
+		}
 	}
+	__set_current_state(TASK_RUNNING);
+	if (have_mask)
+		free_cpumask_var(mask);
+	return 0;
 }
-static DECLARE_WORK(trace_work, trace_flush);
 
-/* One line to the kernel log, and to the trace file when there is one. */
+/* The end of the trace file: the thread writes what the ring still holds, then the file is closed. */
+static void trace_stop(void)
+{
+	struct task_struct *t = trace_task;
+
+	if (t) {
+		kthread_stop(t);
+		trace_task = NULL;	/* after the stop: a line logged meanwhile is still written */
+	}
+	if (trace_file)
+		filp_close(trace_file, NULL);
+	trace_file = NULL;
+}
+
+/* One line to the kernel log, and to the trace file when there is one. Never sleeps, from any context but an NMI. */
 void bh_log(const char *s)
 {
 	unsigned long flags;
 
 	pr_info(BH_NAME ": %s\n", s);
-	if (!trace_file)
+	if (!trace_task)
 		return;
-	if (!in_interrupt() && !irqs_disabled() && preemptible()) {
-		flush_work(&trace_work);
-		trace_write(s);
-		return;
-	}
 	spin_lock_irqsave(&trace_ring_lock, flags);
 	if (trace_head - trace_tail < TRACE_RING) {
 		strscpy(trace_ring[trace_head % TRACE_RING], s, sizeof(trace_ring[0]));
 		trace_head++;
+	} else {
+		trace_lost++;
 	}
 	spin_unlock_irqrestore(&trace_ring_lock, flags);
-	/* Unbound: the CPU that made the host call is busy in the foreign kernel (or wedged in a panic), so the flush
-	 * must be able to run on any other CPU. */
-	queue_work(system_unbound_wq, &trace_work);
+	wake_up_process(trace_task);
 }
 EXPORT_SYMBOL(bh_log);
 
@@ -222,6 +267,14 @@ static int __init bh_init(void)
 		trace_file = filp_open(trace, O_WRONLY | O_CREAT | O_APPEND | O_LARGEFILE, 0644);
 		if (IS_ERR(trace_file))
 			trace_file = NULL;
+		if (trace_file) {
+			trace_task = kthread_run(trace_thread, NULL, BH_NAME "-trace");
+			if (IS_ERR(trace_task)) {
+				trace_task = NULL;
+				filp_close(trace_file, NULL);
+				trace_file = NULL;
+			}
+		}
 	}
 	bh_logf("beringia_host %d loading, instance %d (tsc %llu Hz)", BH_VERSION, BERINGIA_INSTANCE, bh_tsc_hz());
 	err = bh_world_init();
@@ -267,8 +320,7 @@ out_mem:
 out_cpu:
 	bh_cpu_exit();
 out:
-	if (trace_file)
-		filp_close(trace_file, NULL);
+	trace_stop();
 	return err;
 }
 
@@ -284,9 +336,7 @@ static void __exit bh_exit(void)
 	bh_input_exit();
 	bh_mem_exit();
 	bh_log("beringia_host unloaded");
-	flush_work(&trace_work);
-	if (trace_file)
-		filp_close(trace_file, NULL);
+	trace_stop();
 }
 
 module_init(bh_init);
