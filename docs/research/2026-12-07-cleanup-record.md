@@ -254,9 +254,9 @@ E: 的“之后”还包含第 5 节同一天从 C: 移来的 53 个 run（48807
 | E: 归档 raw | 733 个、4,421,427,200 字节 | 全部删除；12 个 PNG 按 raw 重写为 RGBA；0 个失败 |
 | C: 30 个 run 的 `logarchive` | 23,580 个文件、7,015,366,772 字节 | 共享存储 1,390 个文件、约 719 MiB；每 run 只留 `refs.tsv`；000931 的 refs 893 条数据行，解码归一化 SHA-256 `a9995b47…`（622,456 行） |
 | 13 个 `boot-visual` 目录 | C: 上约 5.6 GiB | 复制到 `E:\beringia-archive\boot-visual`（381 MiB），`diff -r` 为 0 后删除 C: 源 |
-| E: 169 个 run 的 `logarchive` | 169 份相同 dsc 共 25.97 GiB；uuidtext 约 10.8 GiB | dsc 169/169 已共享：每 run 的 dsc 删除，E: store 保留一份 157.4 MiB；uuidtext 只在前 6 个完整迁移的 run 中共享，其余 163 个 run 保留原文件（约 10.8 GiB，待后续按小文件批次迁移）。E: store 目前 584 MiB |
+| E: 169 个 run 的 `logarchive` | 169 份相同 dsc 共 25.97 GiB；uuidtext 约 10.8 GiB | dsc 169/169 已共享：每 run 的 dsc 删除，E: store 保留一份 157.4 MiB；uuidtext 已共享 13/170 个 run（前 6 个完整迁移 + 后续 7 个），其余 157 个 run 保留原文件（约 10 GiB，待后续小文件批次）。E: store 目前 734 MiB |
 | Task 8 真实移动 | run `20261207-121012` 50 个文件、59,212,529 字节 | `mirror_refs` 复制 23,568,941 字节；run 移到 E: 后 assemble 885 个文件、解码 607,774 行，归一化 SHA-256 `e67c94fc…` 与原始一致；`docs/runs-archived.txt` 已记录 |
 
 **范围决定**：截图去重按目录（`frames.tsv` 的 `file` 列只支持本目录）；语义命名的 e2e raw 不去重不改名，只核对后删 raw；`gputrace` 的 `cC-tT-WxH-fF-ROLE.raw` 是 GPU texture 快照，不是截图，且 `snap2png.py` 丢 alpha，排除在本计划外。
 
-**执行记录**：C 的 `logarchive` 第一次 apply 在 E raw 同时运行时遇到一次瞬时 OSError ENOMEM（无文件丢失、无 `.tmp`），随后续做成功。WSL evidence 的目录由 root 的 harvest 创建，迁移以 root 执行。E 的 `logarchive` 改用“一次一个 run、一个 Python 进程”的分块迁移，并在块间 drop caches；dsc 已全部共享，uuidtext 的小文件吞吐是剩余瓶颈，只完成了前 6 个 run。
+**执行记录**：C 的 `logarchive` 第一次 apply 在 E raw 同时运行时遇到一次瞬时 OSError ENOMEM（无文件丢失、无 `.tmp`），随后续做成功。WSL evidence 的目录由 root 的 harvest 创建，迁移以 root 执行。E 的 `logarchive` 改用“一次一个 run、一个 Python 进程”的分块迁移，并在块间 drop caches；dsc 已全部共享。uuidtext 的小文件阶段只完成 13 个 run（约 5 分钟/run，E: 小文件吞吐是瓶颈），Windows 空闲内存降到约 1 GB 后停止；每 run 都是独立进程，未完成的中断 run 保留原文件，无数据丢失，剩余 157 个 run 待后续批次。
