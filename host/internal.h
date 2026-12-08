@@ -26,6 +26,8 @@ void bh_mem_exit(void);
 
 /* cpu.c */
 int bh_cpu_init(void);
+struct cpumask;
+void bh_cpu_hosted(struct cpumask *mask);	/* the Linux CPUs hosted CPUs run on now */
 void bh_cpu_exit(void);
 /* the run-time watch (wedge_secs): how many CPUs it has reported wedged in the foreign world since the module loaded */
 unsigned int bh_watch_reports(void);

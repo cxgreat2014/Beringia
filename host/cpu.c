@@ -565,6 +565,17 @@ static enum hrtimer_restart bh_early_fire(struct hrtimer *t)
 	return HRTIMER_RESTART;
 }
 
+/* The Linux CPUs that hosted CPUs run on now: Linux work that must not wait keeps off them (main.c, the trace thread). */
+void bh_cpu_hosted(struct cpumask *mask)
+{
+	int i;
+
+	cpumask_clear(mask);
+	for (i = 0; i < BH_MAX_CPUS; i++)
+		if (READ_ONCE(cpus[i].running))
+			cpumask_set_cpu(READ_ONCE(cpus[i].linux_cpu), mask);
+}
+
 int bh_cpu_start(int cpu, int linux_cpu, const struct bh_world_start *st, bh_hostcall_fn fn)
 {
 	struct bh_cpu *c;
