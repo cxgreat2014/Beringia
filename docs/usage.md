@@ -127,19 +127,35 @@ beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get
 
 `beringia_pci=1 beringia_accel=0` gives WindowServer the framebuffer it composites into; `beringia_metal=1` names the
 CPU Metal plugin for applications (it needs `amfi_get_out_of_my_way=1`, which turns off library validation; leave both
-out to run without Metal). The image needs the plugin, the hosted settings and the test account; with
-`experiment.sh` they go onto the run's copy, and the network comes up three seconds after the modules load:
+out to run without Metal). The account and the hosted settings are the golden image's: it is a warm image
+(`tools/disk/warm-golden.sh`, [adr/0013-warm-golden.md](adr/0013-warm-golden.md)), made once from the container
+`tools/disk/build-container.sh` builds by booting it, logging its account in and sealing it when the first boot's work
+is done, so that no run is a first boot and a first login. A run writes only this tree's plugin onto its copy, and the
+network comes up three seconds after the modules load:
 
 ```sh
 sudo scripts/run/experiment.sh --note "desktop" --shots 120,180,240 \
-  --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle "$MNT" && python3 -I tools/disk/hosted-settings.py "$MNT" && python3 -I tools/disk/gui-user.py' \
+  --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle' \
   --do "3:tools/net/beringia-net.sh up"
 sudo tools/net/beringia-net.sh down     # after the run
 ```
 
 `--image-patch` appends the mount point to the command line, so its **last** command gets no `"$MNT"`; the others
 take it from the `MNT` variable the script sets. The account is `beringia`, password `beringia` (a test account, as
-xnulinux's is; `gui-user.py NAME PASSWORD UID` makes another). With one CPU the login takes a few minutes.
+xnulinux's is; it is made when the golden image is: `gui-user.py NAME PASSWORD UID` in `warm-golden.sh` makes another).
+No entry makes the account or writes the hosted settings into a run's copy
+(`tests/tools/test_entries_boot_the_golden_account.py`). With one CPU the login takes a few minutes.
+
+To make the golden image (a job that holds the whole machine; about 15 minutes, most of it waiting for the first boot
+to settle):
+
+```sh
+sudo tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img   # the cold container
+sudo tools/disk/warm-golden.sh $BERINGIA_ASSETS/system.container.img $BERINGIA_ASSETS/system.warm.img          # the golden image
+```
+
+`warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
+warm-up run and what it saw); `scripts/run/disk-copy.sh` makes no run disk from an image without one.
 
 To watch and use it, run the viewer on WSLg while the run is up (`--keep-running` keeps XNU running after the last
 screenshot):
