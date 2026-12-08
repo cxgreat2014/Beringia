@@ -1,6 +1,6 @@
 # 托管 CPU 卡死的根因：跨世界的死锁环（2026-12-08）
 
-状态：环的结构由 run `20261207-162831` 的 trace 文件写入顺序确认；Linux 一侧具体卡在哪一环未核实，由计划 [../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md](../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md) 的 Task 1 复现并确定。
+状态：环的结构由 run `20261207-162831` 的 trace 文件写入顺序确认；2026-12-09 在自测里复现了同一条路径上的延迟并修掉了它（最后一节）；9p 回复变慢的原因仍未核实。计划 [../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md](../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md) 的 Task 1 复现并确定。
 接续 [2026-12-06-hosted-cpu-wedge.md](2026-12-06-hosted-cpu-wedge.md)：那份记录把三个 CPU 各自的状态判读到“因果未判定”为止。
 
 数据点：run 20261207-162831（`/mnt/c/Users/solar/xnu-work/runs/20261207-162831/`；host 和 loader 的代码等于 cf7ed91）。
@@ -63,3 +63,43 @@
   - 逐项读 6.18 的源码确认哪些接口可用，例如 cpuset 的 isolated partition、`/sys/devices/virtual/workqueue/cpumask`。
   - 这一条和“核越多越慢”有没有关系，要量：落在托管 CPU 上的 Linux 工作被拖延了多久。
 - **T4**：清点所有会在主机调用里睡眠的路径：block I/O（`block_io_lock` 加 bio）、CPU_START、`debug_halt_block`、yield 和 idle。逐个确认，当别的托管 CPU 关着中断等调用者的时候，它们会不会成环。
+
+## 复现与第一项修复（2026-12-09，计划 Task 1、Task 2）
+
+**复现**：新增自测模式 `selftest_logblock=N`（`host/selftest.c`）。
+- 每第 N 次 yield，像 loader 的 CPU_START 那样打开中断和抢占，调一次 `bh_logf`，并计时。
+- 配合 `selftest_wedge=10`：另一个 CPU 在外部世界关着中断自旋 10 s。
+- trace 文件放在 run 用的文件系统上：`/mnt/c`，9p。
+- 在 `d127aaa` 上跑 6 轮，每轮 24 s、4 个 CPU（作业名 `wedge-logblock`）。
+
+| 轮 | 最长一行 | 100 ms 以上 / 1 s 以上 |
+|---|---|---|
+| 1、2、4、6 | 511–633 ms | 每轮都有 100 ms 以上的；没有 1 s 以上的 |
+| 3 | 1292 ms | 1 s 以上 4 行 |
+| 5 | 2977 ms | 1 s 以上 7 行，全部落在卡住的那 10 s 里（内核日志 55740.9–55747.1，卡住约在 55737–55746.5） |
+
+- 没有复现 run `20261207-162831` 那种整段阻塞（62 s）；复现的是同一条路径上的延迟。
+- **Linux 一侧是哪一环**。第 5 轮卡住期间的 sysrq-w（证据目录的 `dmesg-5.txt`）：
+  - `beringia/2`（一个托管 CPU 的线程，在主机调用里）处于 D 状态，栈是 `trace_write` → `kernel_write` → `v9fs_file_write_iter` → `v9fs_xattr_handler_get` → `v9fs_fid_xattr_get` → `p9_client_xattrwalk` → `p9_client_rpc`：在等 9p 的回复；
+  - `beringia/1`、`beringia/3` 处于 D 状态，栈是 `trace_write` → `mutex_lock`：在等它持有的 `trace_lock`；
+  - 同一时刻别的 9p 用户也停在 `p9_client_rpc`：往 E: 复制的 `cp`、做 getattr 的 `bash`。
+- hv_sock 的 VMBus 通道全在 CPU 0（`/sys/bus/vmbus/devices/*/channels/*/cpu`），所以原因不是通道落在被占用的 CPU 上。
+- 一个 CPU 关着中断时，9p 的回复为什么变慢，**未核实**。候选是该 CPU 承担的 jiffies 更新职责，以及 RCU 宽限期。
+- 测量时磁盘缓解作业正在往 E: 复制，这是同一条 9p 上的另一路流量。
+
+**修复**（`host/main.c`，`9e41f49`）：`bh_log` 不再在调用者的路径上写 trace 文件。
+- 所有的行都进 ring，由一个专用线程写出。
+- 这个线程让开托管 CPU 所在的 Linux CPU（`bh_cpu_hosted`，`host/cpu.c`）。
+- 模块停止时排空 ring。
+- ring 满了丢掉的行数会写进 trace；原来是静默丢弃。
+
+同样的 6 轮（作业名 `wedge-logblock-fixed`）：
+- 最长一行 0–1 ms，0 轮失败；
+- trace 文件里的行数与内核日志一致：第 1 轮 183/183，最后一行 `beringia_host unloaded` 也写出了；
+- 原有的 7 个自测全部 PASSED，每个的 trace 行数都等于内核日志行数（作业名 `wedge-regress`）：plain、sleep+tamper、wedge、restart、boot_idt、nmi=4000、tr。
+
+**还没做的**（计划 Task 3–5）：
+- 其它会睡眠的主机调用的清点：block I/O、`bh_cpu_start` 里的 `wait_for_completion`、`debug_halt_block`；
+- 托管期间把被占用的 Linux CPU 从 Linux 的延迟工作里隔离出来；
+- 一次真实开机上的验证；
+- 上面那个 9p 变慢的原因。
