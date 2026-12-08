@@ -125,6 +125,60 @@ class LogarchiveCasTest(unittest.TestCase):
         self.assertEqual(summary.files, 0)
         self.assertEqual(self.t.read_refs(logarchive), {"dsc/a": sha(b"missing")})
 
+    def test_known_map_skips_content(self):
+        logarchive = make_logarchive(self.dir, {"00/a": b"other!"})
+        known = b"known!"
+        known_sha = sha(known)
+        src = self.dir / "src"
+        write(src / known_sha, known)
+        known_map = self.dir / "known.tsv"
+        known_map.write_text("%s\t%s\t%d\n" % ("00/a", known_sha, len(known)))
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, known_map=known_map, known_source=src,
+                                          exclude_prefix="dsc/", verify_refs=False)
+        self.assertEqual(summary.files, 1)
+        self.assertEqual(summary.known_files, 1)
+        self.assertEqual(self.t.read_refs(logarchive), {"00/a": known_sha})
+        self.assertFalse((logarchive / "00/a").exists())
+        self.assertEqual((store / known_sha).read_bytes(), known)
+
+    def test_known_map_new_file_is_hashed(self):
+        logarchive = make_logarchive(self.dir, {"00/b": b"new"})
+        known_map = self.dir / "known.tsv"
+        known_map.write_text("")
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, known_map=known_map,
+                                          exclude_prefix="dsc/", verify_refs=False)
+        self.assertEqual(summary.files, 1)
+        self.assertEqual(summary.known_files, 0)
+        self.assertEqual(self.t.read_refs(logarchive), {"00/b": sha(b"new")})
+        self.assertEqual((store / sha(b"new")).read_bytes(), b"new")
+
+    def test_known_map_missing_source_hashes_the_file(self):
+        logarchive = make_logarchive(self.dir, {"00/a": b"x"})
+        known_map = self.dir / "known.tsv"
+        known_map.write_text("00/a\t%s\t1\n" % sha(b"y"))
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, known_map=known_map,
+                                          exclude_prefix="dsc/", verify_refs=False)
+        self.assertEqual(summary.known_files, 0)
+        self.assertEqual(self.t.read_refs(logarchive), {"00/a": sha(b"x")})
+        self.assertEqual((store / sha(b"x")).read_bytes(), b"x")
+
+    def test_delete_trees_removes_covered_directories(self):
+        logarchive = make_logarchive(self.dir, {"00/a": b"a", "00/c": b"c", "dsc/d": b"d"})
+        known_map = self.dir / "known.tsv"
+        known_map.write_text("")
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, known_map=known_map,
+                                          exclude_prefix="dsc/", verify_refs=False, delete_trees=True)
+        self.assertEqual(summary.files, 2)
+        self.assertEqual(summary.trees_removed, 1)
+        self.assertFalse((logarchive / "00").exists())
+        self.assertTrue((logarchive / "dsc/d").exists())
+        self.assertEqual(self.t.read_refs(logarchive), {"00/a": sha(b"a"), "00/c": sha(b"c")})
+        self.assertEqual(summary.deleted_bytes, 2)
+
     def test_assemble_uses_given_store(self):
         logarchive = make_logarchive(self.dir, {"00/real": b"real"})
         store = self.dir / "store"
