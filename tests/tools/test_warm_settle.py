@@ -95,6 +95,12 @@ class Cli(unittest.TestCase):
     def test_no_lines(self):
         self.assertEqual(self.run_tool(["nothing here"]).returncode, 1)
 
+    def test_a_missing_file_is_a_message_not_a_traceback(self):
+        r = subprocess.run([sys.executable, "-I", TOOL, "/nonexistent/trace.txt"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("/nonexistent/trace.txt", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

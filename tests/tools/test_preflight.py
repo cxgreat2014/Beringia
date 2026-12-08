@@ -106,8 +106,8 @@ class PreflightTest(unittest.TestCase):
         return self.run_preflight(gate="p1-gpu", golden=str(golden),
                                   boot_args="-v beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2")
 
-    def test_p1_gpu_boots_the_container_golden(self):
-        rc, stderr = self.p1_gpu("system.container.img")
+    def test_p1_gpu_boots_the_warm_golden(self):
+        rc, stderr = self.p1_gpu("system.warm.img")
         self.assertEqual(rc, 0, stderr)
         self.assertIn("golden_sha256=", (self.run / "preflight.env").read_text())
 
@@ -115,7 +115,7 @@ class PreflightTest(unittest.TestCase):
         # any other name, e.g. a local.env that still names the single-volume image
         rc, stderr = self.p1_gpu("other.img")
         self.assertEqual(rc, 2)
-        self.assertIn("golden is other.img, expected system.container.img", stderr)
+        self.assertIn("golden is other.img, expected system.warm.img", stderr)
         self.assertFalse(self.run.exists())
 
     def test_preflight_env_records_manifest_hash(self):

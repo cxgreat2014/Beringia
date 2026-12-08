@@ -78,6 +78,10 @@ class WarmCheck(unittest.TestCase):
                     "private/var/log/com.apple.xpc.launchd/launchd.log",
                     "private/var/log/com.apple.xpc.launchd/launchd.log.1",
                     "Library/Logs/DiagnosticReports/WindowServer-2026-12-07-082913.ips",
+                    # not only crash reports: the first warm-up left these two (run 20261209-074641's harvest)
+                    "Library/Logs/DiagnosticReports/Analytics-Census-2026-12-08-143426.core_analytics",
+                    "Library/Logs/DiagnosticReports/STExtractionService.privileged_2026-12-08-143959_Mac.diag",
+                    "Library/Logs/DiagnosticReports/Retired/old.ips",
                     "Users/beringia/Library/Logs/DiagnosticReports/Finder-2026-12-07-082913.ips"):
             with self.subTest(rel=rel):
                 p = put(self.root, rel)

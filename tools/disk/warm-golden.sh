@@ -22,7 +22,7 @@
 #     CPU at WARM_MIN_IDLE percent or more; default 2 and 85), at least WARM_MIN_SECS (300) and at most WARM_MAX_SECS
 #     (2400): past that nothing is sealed;
 #  4. shuts macOS down orderly (scripts/run/stop.sh must say so), keeps that boot's logs beside the evidence and clears
-#     them from the image (tools/debug/harvest.sh --clear): a run's logs are its own;
+#     them from the image (tools/debug/harvest.sh --clear, and every other diagnostic report): a run's logs are its own;
 #  5. checks the image (tools/disk/warm-check.py: the account, automatic login, the login keychain, no logs) and the
 #     container's volumes (tools/disk/apfs-volumes.py; apfsck cannot read a container macOS has booted: "Keybag entry:
 #     is too big.");
@@ -118,6 +118,15 @@ grep -q "XNU shut down and halted" "$ev/stop.log" || fail "macOS did not shut do
 
 say "this boot's logs: kept in $run_dir/macos-logs, cleared from the image"
 "$root/tools/debug/harvest.sh" --clear "$tmp" "$run_dir/macos-logs" > "$ev/harvest.log" 2>&1 || fail "harvest --clear (harvest.log)"
+# harvest --clear removes the crash reports (*.ips); the warm-up boot leaves other reports there too (an analytics
+# census, a .diag), and they would turn up in every run's harvest as if they were the run's own
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
+	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
+	"$cm" -o readwrite "$2" "$m"
+	for d in "$m"/Library/Logs/DiagnosticReports "$m"/Users/*/Library/Logs/DiagnosticReports; do
+		[ -d "$d" ] || continue
+		find "$d" -mindepth 1 -type f -print -delete
+	done' _ "$root" "$tmp" > "$ev/reports-cleared.txt" 2>&1 || fail "clearing the diagnostic reports (reports-cleared.txt)"
 unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
 	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
 	"$cm" -o ro "$2" "$m"
