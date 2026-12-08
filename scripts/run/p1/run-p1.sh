@@ -18,7 +18,8 @@
 #
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
-#      a system-TCC path grant for ScreenCapture, the GUI account (gui-user.py) and sshd (remote-login.py);
+#      a system-TCC path grant for ScreenCapture and sshd (remote-login.py); the account and the hosted settings
+#      are the golden image's (tools/disk/warm-golden.sh), and the two display tools run only as overrides;
 #      keep the live viewer (beringia-viewer --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)
@@ -114,10 +115,8 @@ patch="patch() { m=\$1; \
 python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
 python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
 { [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
-python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0) && \
-python3 -I tools/disk/display-stable.py \"\$m\" $display && \
-python3 -I tools/disk/hosted-settings.py \"\$m\" && \
-python3 -I tools/disk/gui-user.py \"\$m\" && \
+{ [ \"$coredisplay\" != iop ] || python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 1; } && \
+{ [ \"$display\" = default ] || python3 -I tools/disk/display-stable.py \"\$m\" $display; } && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 \"\$m\" && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \

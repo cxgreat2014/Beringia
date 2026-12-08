@@ -45,7 +45,7 @@ class P1ImagePatchTest(unittest.TestCase):
         (bin_dir / "python3").write_text(FAKE_PYTHON)
         (bin_dir / "python3").chmod(0o755)
 
-    def run_patch(self, fail=None, boot_seconds=0, read_whole=0):
+    def run_patch(self, fail=None, boot_seconds=0, read_whole=0, coredisplay="default", display="default"):
         """Build the command with these switches and run it on a fresh mount point; returns (rc, steps, mnt)."""
         tmp = self.tmp.name
         bin_dir, mnt, log = f"{tmp}/bin", f"{tmp}/mnt", f"{tmp}/steps.log"
@@ -57,7 +57,7 @@ class P1ImagePatchTest(unittest.TestCase):
             ["bash", "-c", f'set -u\n{patch_lines()}\nprintf %s "$patch"'],
             env={"PATH": os.environ["PATH"], "BERINGIA_BUILD": f"{tmp}/build", "repo": str(REPO),
                  "bundle_dir": f"{tmp}/bundle", "boot_seconds": str(boot_seconds), "read_whole": str(read_whole),
-                 "coredisplay": "default", "display": "default"},
+                 "coredisplay": coredisplay, "display": display},
             capture_output=True, text=True, timeout=30)
         self.assertEqual(build.returncode, 0, build.stderr)
         # as scripts/run/experiment.sh runs it: the mount point appended, from the repository root
@@ -71,10 +71,25 @@ class P1ImagePatchTest(unittest.TestCase):
     def test_all_steps_run(self):
         rc, steps, mnt = self.run_patch()
         self.assertEqual(rc, 0)
-        self.assertGreater(len(steps), 10)
+        # the bundle, the window list tool, three probes, two TCC grants, sshd
+        self.assertEqual(len(steps), 8, steps)
+        # the account, the hosted settings and the display preferences are the golden image's
+        # (tools/disk/warm-golden.sh): no default step writes them into a run's disk
+        for tool in ("gui-user.py", "hosted-settings.py", "core-display-prefs.py", "display-stable.py"):
+            self.assertFalse(any(tool in s for s in steps), (tool, steps))
         self.assertFalse(any("org.beringia.windowlist" in s for s in steps), steps)
         self.assertTrue(steps[-1].startswith("-I tools/disk/remote-login.py"), steps[-1])
         self.assertFalse((mnt / "private/var/tmp/xm2v-read-whole").exists())
+
+    def test_display_overrides(self):
+        """P1_COREDISPLAY=iop and P1_DISPLAY=stable are a run's own change on top of the golden image's settings."""
+        rc, steps, _ = self.run_patch(coredisplay="iop", display="stable")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(steps), 10, steps)
+        self.assertTrue(any(s.startswith("-I tools/disk/core-display-prefs.py") and s.rstrip().endswith("1 1") for s in steps), steps)
+        self.assertTrue(any(s.startswith("-I tools/disk/display-stable.py") and s.rstrip().endswith("stable") for s in steps), steps)
+        for tool in ("gui-user.py", "hosted-settings.py"):
+            self.assertFalse(any(tool in s for s in steps), (tool, steps))
 
     def test_switches(self):
         rc, steps, mnt = self.run_patch(boot_seconds=30, read_whole=1)
