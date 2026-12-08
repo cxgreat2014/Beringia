@@ -33,6 +33,9 @@ class CasSummary:
     stored_new_bytes: int = 0
     deleted_bytes: int = 0
     io_errors: int = 0
+    known_files: int = 0
+    copied_known: int = 0
+    trees_removed: int = 0
     failures: list[str] = field(default_factory=list)
 
 
@@ -89,16 +92,40 @@ def _write_refs(logarchive, refs):
     os.replace(tmp, path)
 
 
+def _load_known_map(path):
+    """{rel: (sha256, size)} from lines rel<TAB>sha<TAB>size; conflicts are the caller's to exclude."""
+    known = {}
+    for line in Path(path).read_text().splitlines():
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise ValueError("%s: %r" % (path, line))
+        rel = _safe_rel(fields[0])
+        if not SHA_RE.fullmatch(fields[1]):
+            raise ValueError("%s: bad sha256 %r" % (path, fields[1]))
+        size = int(fields[2])
+        if size < 0:
+            raise ValueError("%s: bad size %r" % (path, fields[2]))
+        known[rel] = (fields[1], size)
+    return known
+
+
 def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_prefix=None,
-                     exclude_prefix=None, verify_refs=True):
+                     exclude_prefix=None, verify_refs=True, known_map=None, known_source=None,
+                     delete_trees=False):
     """Put files under logarchive into store and leave refs; delete only after the store hash is checked.
 
     only_prefix/exclude_prefix limit the files moved to the store; the others stay in the run and assemble links
     them in place. verify_refs=False is for a later phase that trusts refs verified by an earlier phase.
+    known_map skips hashing a file whose path+size already has a verified hash; known_source supplies a known
+    hash missing from the target store. delete_trees removes a whole first-level directory when every file in it
+    has a ref.
     """
     logarchive = Path(logarchive)
     store = Path(store)
     summary = CasSummary()
+    known = _load_known_map(known_map) if known_map is not None and not isinstance(known_map, dict) else (known_map or {})
     refs = read_refs(logarchive)
     if verify_refs:
         for rel, sha in refs.items():
@@ -114,9 +141,30 @@ def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_p
         if exclude_prefix is not None and rel.startswith(exclude_prefix):
             continue
         size = path.stat().st_size
-        sha = sha256_file(path)
         summary.files += 1
         summary.total_bytes += size
+        hit = known.get(rel)
+        if hit is not None and hit[1] == size:
+            sha = hit[0]
+            target = store / sha
+            if not target.exists() and known_source is not None:
+                source = Path(known_source) / sha
+                if source.exists():
+                    store.mkdir(parents=True, exist_ok=True)
+                    tmp = store / (sha + ".tmp")
+                    shutil.copyfile(source, tmp)
+                    if sha256_file(tmp) != sha:
+                        tmp.unlink()
+                        summary.failures.append("%s: the known copy did not verify" % source)
+                        continue
+                    os.replace(tmp, target)
+                    summary.stored_new_bytes += size
+                    summary.copied_known += 1
+            if target.exists():
+                refs[rel] = sha
+                summary.known_files += 1
+                continue
+        sha = sha256_file(path)
         target = store / sha
         if target.exists():
             if sha256_file(target) != sha:
@@ -136,21 +184,74 @@ def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_p
     if apply:
         _write_refs(logarchive, refs)
         consecutive = 0
-        for rel, sha in sorted(refs.items()):
-            path = logarchive / rel
-            if not path.exists():
-                continue
-            try:
-                size = path.stat().st_size
-                os.unlink(path)
-                summary.deleted_bytes += size
-                consecutive = 0
-            except OSError as e:
-                summary.io_errors += 1
-                consecutive += 1
-                summary.failures.append("%s: %s" % (path, e))
-                if stop_after_io_errors is not None and consecutive >= stop_after_io_errors:
-                    break
+        if delete_trees:
+            removed = set()
+            for child in sorted(p for p in logarchive.iterdir() if p.is_dir()):
+                covered = True
+                total = 0
+                for dirpath, _dirnames, filenames in os.walk(child):
+                    for name in filenames:
+                        path = Path(dirpath) / name
+                        rel = _safe_rel(path.relative_to(logarchive).as_posix())
+                        if rel not in refs:
+                            covered = False
+                            break
+                        try:
+                            total += path.stat().st_size
+                        except OSError:
+                            covered = False
+                            break
+                    if not covered:
+                        break
+                if not covered:
+                    continue
+                try:
+                    shutil.rmtree(child)
+                    summary.deleted_bytes += total
+                    summary.trees_removed += 1
+                    for rel in refs:
+                        if rel.startswith(child.name + "/"):
+                            removed.add(rel)
+                    consecutive = 0
+                except OSError as e:
+                    summary.io_errors += 1
+                    consecutive += 1
+                    summary.failures.append("%s: %s" % (child, e))
+                    if stop_after_io_errors is not None and consecutive >= stop_after_io_errors:
+                        break
+            for rel, _sha in sorted(refs.items()):
+                if rel in removed:
+                    continue
+                path = logarchive / rel
+                if not path.exists():
+                    continue
+                try:
+                    size = path.stat().st_size
+                    os.unlink(path)
+                    summary.deleted_bytes += size
+                    consecutive = 0
+                except OSError as e:
+                    summary.io_errors += 1
+                    consecutive += 1
+                    summary.failures.append("%s: %s" % (path, e))
+                    if stop_after_io_errors is not None and consecutive >= stop_after_io_errors:
+                        break
+        else:
+            for rel, _sha in sorted(refs.items()):
+                path = logarchive / rel
+                if not path.exists():
+                    continue
+                try:
+                    size = path.stat().st_size
+                    os.unlink(path)
+                    summary.deleted_bytes += size
+                    consecutive = 0
+                except OSError as e:
+                    summary.io_errors += 1
+                    consecutive += 1
+                    summary.failures.append("%s: %s" % (path, e))
+                    if stop_after_io_errors is not None and consecutive >= stop_after_io_errors:
+                        break
     return summary
 
 
@@ -267,6 +368,10 @@ def main(argv=None):
     store.add_argument("--exclude-prefix", metavar="PREFIX", help="leave paths starting with PREFIX in the run")
     store.add_argument("--skip-ref-verify", action="store_true",
                        help="do not re-hash refs written by an earlier phase")
+    store.add_argument("--known-map", metavar="FILE", help="rel<TAB>sha256<TAB>size for known files")
+    store.add_argument("--known-source", metavar="DIR", help="store to copy a known hash from")
+    store.add_argument("--delete-trees", action="store_true",
+                       help="remove a first-level directory when every file in it has a ref")
     assemble_p = sub.add_parser("assemble")
     assemble_p.add_argument("logarchive")
     assemble_p.add_argument("out")
@@ -286,7 +391,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.command == "store":
         summary = store_logarchive(args.logarchive, args.store, args.apply, args.stop_after_io_errors,
-                                   args.only_prefix, args.exclude_prefix, not args.skip_ref_verify)
+                                   args.only_prefix, args.exclude_prefix, not args.skip_ref_verify,
+                                   args.known_map, args.known_source, args.delete_trees)
         print("files=%d total=%d stored_new=%d deleted=%d io_errors=%d failures=%d"
               % (summary.files, summary.total_bytes, summary.stored_new_bytes, summary.deleted_bytes,
                  summary.io_errors, len(summary.failures)))
