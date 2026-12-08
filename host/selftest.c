@@ -24,6 +24,13 @@
  * selftest_tr=1      each CPU first loads a second GDT whose TSS descriptor is available, makes a host call, and only
  *                    then loads that TSS (selftest_asm.S, bh_st_tr_test): the host call must leave the descriptor
  *                    available and the TR on the TSS it held
+ * selftest_logblock=N  every Nth yield logs a line as the loader's CPU_START does around bh_cpu_start: with
+ *                    preemption and interrupts on, where bh_log once wrote the trace file itself. No such line may
+ *                    take 100 ms: with selftest_wedge another CPU is in the foreign world with interrupts off
+ *                    meanwhile, as a CPU that waits for the caller in XNU's rendezvous is, and a log line that
+ *                    waits for anything of that CPU's Linux CPU is the deadlock of run 20261207-162831
+ *                    (docs/research/2026-12-08-cpu-wedge-cross-world-deadlock.md). Give the module a trace file
+ *                    (trace=) on the file system the runs use
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -105,6 +112,10 @@ static unsigned int selftest_tr;
 module_param(selftest_tr, uint, 0444);
 MODULE_PARM_DESC(selftest_tr, "self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was");
 #define ST_RESTART_SECS 3
+static unsigned int selftest_logblock;
+module_param(selftest_logblock, uint, 0444);
+MODULE_PARM_DESC(selftest_logblock, "self-test: every Nth yield logs a line from a sleepable host call, as CPU_START does; none may take 100 ms (0: never)");
+
 #define ST_TR_VECTOR	0x80	/* selftest_asm.S: an IST1 gate no device vector of Linux's uses (IA32_SYSCALL_VECTOR) */
 #define ST_NMI_POINTS	15	/* debug_hc_nmi_at: all four */
 static ktime_t st_end;
@@ -179,6 +190,34 @@ static void st_gate(int v, void *fn, u8 ist)
 	st_idt[v].zero = 0;
 }
 
+/* selftest_logblock: the log lines made from a sleepable host call, the longest, and those of ST_LOG_LIMIT_NS or more.
+ * Logging a line costs microseconds; a file write on the caller's path cost 0.5 s and more (the trace file is on 9p). */
+#define ST_LOG_LIMIT_NS	(100 * NSEC_PER_MSEC)
+static atomic_long_t st_logs, st_logs_slow;
+static atomic64_t st_log_max_ns;
+
+static void st_log_sleepable(int cpu)
+{
+	long k = atomic_long_inc_return(&st_logs);
+	u64 t0 = ktime_get_ns(), d, max;
+
+	/* as the loader does around bh_cpu_start (loader/hostcalls.c, BERINGIA_CALL_CPU_START): ordinary kernel-thread
+	 * context for the call, the world switch's invariant (interrupts and preemption off) back before it returns */
+	preempt_enable();
+	local_irq_enable();
+	bh_logf("selftest cpu %d: line %ld from a sleepable host call", cpu, k);
+	local_irq_disable();
+	preempt_disable();
+	d = ktime_get_ns() - t0;
+	max = atomic64_read(&st_log_max_ns);
+	while (d > max && !atomic64_try_cmpxchg(&st_log_max_ns, &max, d))
+		;
+	if (d >= ST_LOG_LIMIT_NS) {
+		atomic_long_inc(&st_logs_slow);
+		bh_logf("selftest cpu %d: line %ld took %llu ms to log", cpu, k, d / NSEC_PER_MSEC);
+	}
+}
+
 static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	switch (nr) {
@@ -205,6 +244,8 @@ static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned lo
 
 		if (bh_stop_requested(cpu) || ktime_after(ktime_get(), st_end))
 			return BH_ABORT;
+		if (selftest_logblock && n % selftest_logblock == 0)
+			st_log_sleepable(cpu);
 		if (selftest_sleep && n % selftest_sleep == 0) {
 			atomic_long_inc(&st_sleeps);
 			bh_idle(cpu, rdtsc() + tsc_khz, NULL);
@@ -376,6 +417,16 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		if (st_nmi.in + st_nmi.back < done) { bh_logf("selftest: a software NMI was not held"); st_failed = 1; }
 		if (st_nmi.handovers < st_nmi.in + st_nmi.back) { bh_logf("selftest: a held NMI was not handed to Linux"); st_failed = 1; }
 		if (st_nmi.unclaimed) { bh_logf("selftest: a software NMI was not claimed"); st_failed = 1; }
+	}
+	if (selftest_logblock) {
+		bh_logf("selftest: %ld lines logged from sleepable host calls, the longest %llu ms, %ld of 100 ms or more",
+			atomic_long_read(&st_logs), (u64)atomic64_read(&st_log_max_ns) / NSEC_PER_MSEC,
+			atomic_long_read(&st_logs_slow));
+		if (!atomic_long_read(&st_logs)) { bh_logf("selftest: no line was logged from a sleepable host call"); st_failed = 1; }
+		if (atomic_long_read(&st_logs_slow)) {
+			bh_logf("selftest: a log line waited in a host call");
+			st_failed = 1;
+		}
 	}
 	irqs = atomic_long_read(&st_irqs);
 	yields = atomic_long_read(&st_yields);
