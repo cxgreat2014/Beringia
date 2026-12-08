@@ -6,6 +6,7 @@
 #
 #   logcheck.py [--lookups MACH-SERVICE] UNIFIEDLOG.jsonl.gz [SERVICE-SUBSTRING...]
 #
+# A service launchd itself ends during the system's shutdown is not a crash and is not counted.
 # Prints "crashes LABEL N" and "throttled LABEL N" lines, most first, then "watched SUBSTRING crashes N throttled N"
 # for each SERVICE-SUBSTRING given (matched without regard to case). Exit status 1 if any watched service crashed or
 # was throttled, or never appears in launchd's log at all (a name that matches nothing would otherwise pass).
@@ -54,7 +55,10 @@ def main():
             if not str(e.get("process", "")).endswith("launchd"):
                 continue
             msg, lab = str(e.get("message", "")), label(e.get("subsystem"))
-            if msg.startswith("exited due to SIG"):
+            # launchd ends what still runs when the system shuts down ("exited due to SIGKILL | sent by launchd[1]
+            # during system shutdown"): hundreds of services in a log that reaches the shutdown (408 in run
+            # 20261209-080428), none of them a crash
+            if msg.startswith("exited due to SIG") and "during system shutdown" not in msg:
                 crashes[lab] += 1
             elif "Pushing respawn out" in msg:
                 throttled[lab] += 1
