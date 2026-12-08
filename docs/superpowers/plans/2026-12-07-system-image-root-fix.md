@@ -209,7 +209,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
   - `docs/current-issues.md`：删掉 mds 一行和 Safari 一行，写明证据；Task 6 的结论按判读表处理。
   - `tools/disk/README.md`、`tools/README.md`、`tests/README.md`。
   - `docs/superpowers/plans/INDEX.md`：本计划 done；`2026-12-07-t22-container-port.md` 标为 superseded。
-- Delete（镜像资产，不在 git 里）：`$BERINGIA_ASSETS/system.golden.img`、`$BERINGIA_ASSETS/system.container.img.pre-202612031559`、`$BERINGIA_ASSETS/system.container.img.pre-202612031744`。删之前用 `grep -rn` 查一遍 `scripts gpu tests tools`，加上 gpu-main 的 `local.env`、`/home/solar/beringia-work/p1/*.sh`、`r0/*.sh`，确认都没有引用。
+- Delete（镜像资产，不在 git 里）：`$BERINGIA_ASSETS/system.golden.img`、`$BERINGIA_ASSETS/system.container.img.pre-202612031559`、`$BERINGIA_ASSETS/system.container.img.pre-202612031744`。删之前用 `grep -rn` 查一遍 `scripts gpu tests tools`，加上 gpu-main 的 `local.env`、`/home/solar/beringia-work/p1/*.sh`、`r0/*.sh`，确认都没有引用。 （2026-12-09 更新：两个 `.pre-*` 镜像已在磁盘缓解中核对后挪到 `E:\beringia-archive\images\`，哈希在该目录的 `SHA256SUMS`，不再在 `$BERINGIA_ASSETS` 下；`system.golden.img` 仍在原处。）
 
 - [ ] **Step 1：过时说法守卫。** 在 `tests/tools/test_one_golden.py` 加 `test_docs_have_no_stopgaps`：
   - 正则为 `beringia_hide_preboot|app-cryptex|safari-app|KNOWN mds|system[.]golden[.]img`，范围是 `README.md ROADMAP.md docs/*.md docs/zh-CN tools/*/README.md tests/README.md`，排除 `docs/research/` 和 `docs/superpowers/`。
