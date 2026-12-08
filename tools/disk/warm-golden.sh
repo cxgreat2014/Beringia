@@ -53,7 +53,10 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$cold" || die "
 why=$(display_prereq) || die "$why"
 bundle=${WARM_BUNDLE_DIR:-$BERINGIA_WORK/gpu/dzn/remote-client}/XnuCpuMetal.bundle
 [ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate p1-gpu)"
-python3 -I "$root/tools/build/check_artifacts.py" --gate p1-gpu > /dev/null || die "the p1-gpu artifacts are stale (scripts/build/artifacts.sh --gate p1-gpu, as the owner of the tree)"
+# as the owner of the tree: the checker asks git for the commit, and git refuses a repository of another user
+owner=$(stat -c %U "$root")
+runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate p1-gpu > /dev/null ||
+	die "the p1-gpu artifacts are stale (as $owner: scripts/build/artifacts.sh --gate p1-gpu)"
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 
 ev=$BERINGIA_WORK/evidence/warm-golden-$(date +%Y%m%d-%H%M%S)
@@ -127,7 +130,7 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$tmp" > "$ev/vo
 	echo "made=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	echo "cold_image=$cold"
 	echo "cold_sha256=$cold_sha"
-	echo "commit=$(sudo -u "$(stat -c %U "$root")" git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+	echo "commit=$(runuser -u "$owner" -- git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
 	echo "warm_run=$run_id"
 	echo "warm_seconds=$secs"
 	echo "settle=min_idle $min_idle, windows $windows: $(grep -c '^window' "$ev/settle.txt") windows seen"
