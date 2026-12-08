@@ -204,7 +204,6 @@ patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library
 for p in metaltest gpuring; do
 	patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/$p") $bin/$p \"\$MNT\""
 done
-patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\" && python3 -I tools/disk/gui-user.py \"\$MNT\""
 patch+=" && python3 -I tools/disk/remote-login.py --key $(q "$BERINGIA_SSH_KEY.pub")"   # experiment.sh adds the mount point
 "$root/scripts/run/experiment.sh" --note "T4: ADR 0008 stage 1 end to end (ring, AGXDeviceUserClient, beringia-gpud)" \
 	--shots 90 --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running || die "experiment.sh failed"

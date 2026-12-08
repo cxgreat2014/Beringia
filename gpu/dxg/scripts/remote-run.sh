@@ -125,11 +125,10 @@ collector_pid=$!
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/metaltest") /usr/local/libexec/beringia/metaltest \"\$MNT\""
-patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.metalremote tools/macos/metal-remote.sh"
 patch+=" $server $collector $settle"
 for a in "$@"; do patch+=" $(q "$a")"; done
-patch+=" \"\$MNT\" && python3 -I tools/disk/gui-user.py"
+# the last command: experiment.sh appends the mount point (the account and the settings are the golden image's)
 opts=(--note "ADR 0008 stage 0: metaltest on the CPU and on the remote device ($server, dzn): $*" --shots "$shots" --settle 15
 	--do "3:tools/net/beringia-net.sh up" --do "4:gpu/dxg/scripts/remote-run.sh --wait $(q "$tmp/metal-remote.log") $timeout"
 	--image-patch "$patch")

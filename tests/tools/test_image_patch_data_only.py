@@ -69,7 +69,7 @@ def p1_command(tmp):
 
 def trial_command(tmp):
     """ws-metal-trial.sh's image patch with every switch that adds a step (the read-whole probe, the proxy probe)."""
-    code = section(TRIAL, r"^q\(\) \{", r"^patch\+=.*tools/disk/gui-user[.]py")
+    code = section(TRIAL, r"^q\(\) \{", r"^patch\+=\" && true\"")
     env = {"PATH": os.environ["PATH"], "rc": f"{tmp}/remote-client", "app": f"{tmp}/apps/Google Chrome.app",
            "flags": "--no-first-run --disable-gpu", "proxy": "socks5://192.168.77.1:1080", "probeproxy": "",
            "BERINGIA_TRIAL_READ_WHOLE": "1", "BERINGIA_TRIAL_GPUWRANGLER": "0", "BERINGIA_TRIAL_IOPRESENTMENT": "1",
@@ -129,7 +129,8 @@ class ImagePatchDataOnlyTest(unittest.TestCase):
 
     def test_trial(self):
         steps = self.check(trial_command(self.tmp.name))
-        self.assertTrue(steps[-1][1].endswith("gui-user.py"), steps[-1])
+        # the account is the golden image's: the patch ends in a no-op that takes the mount point experiment.sh appends
+        self.assertFalse(any(a[1].endswith(("gui-user.py", "hosted-settings.py")) for a in steps), steps)
 
     def test_no_entry_names_a_system_volume_tool(self):
         scope = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]

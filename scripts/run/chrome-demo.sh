@@ -20,7 +20,7 @@
 # BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
 # BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
 # BERINGIA_CHROME_SHOTS    screenshot times, in seconds after the modules load (default 120,240,360,480)
-# BERINGIA_CHROME_EXTRA_PATCH  more image-patch commands, run before the account is made; each takes the mount point
+# BERINGIA_CHROME_EXTRA_PATCH  more image-patch commands (the account is the golden image's); each takes the mount point
 #                          from "$MNT" (e.g. a probe: python3 -I tools/disk/probe-daemon.py LABEL PROGRAM "$MNT")
 # BERINGIA_ICON_CACHES=1   experimental, off by default: install the icon caches harvested from an earlier run
 #                          (tools/disk/icon-caches.sh). iconservicesagent throws them away and builds its own, and a
@@ -72,7 +72,6 @@ flags=${BERINGIA_CHROME_FLAGS:-"--user-data-dir=/tmp/beringia-chrome --no-first-
 # The image patch is one shell command line; experiment.sh appends the mount point to its last command and sets MNT.
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
-patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
@@ -96,7 +95,6 @@ if [ -n "${BERINGIA_FS_DRIVES:-}" ]; then
 fi
 [ -z "${BERINGIA_CHROME_EXTRA_PATCH:-}" ] || patch+=" && $BERINGIA_CHROME_EXTRA_PATCH"
 [ "${BERINGIA_ICON_CACHES:-0}" = 0 ] || patch+=" && tools/disk/icon-caches.sh install \"\$MNT\""
-patch+=" && python3 -I tools/disk/gui-user.py \"\$MNT\""
 # Windows folders: this run's account and password now, smbd once the network is up (beringia-net.sh up starts it);
 # after gui-user.py, whose account mounts them
 share=$BERINGIA_STATE/share/client.conf

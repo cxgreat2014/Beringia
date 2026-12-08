@@ -76,10 +76,9 @@ proxy=${BERINGIA_TRIAL_PROXY:-}
 # volume (tests/tools/test_image_patch_data_only.py).
 q() { printf '%q' "$1"; }
 patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
-patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 # E7 (online-decision): BERINGIA_TRIAL_GPUWRANGLER=0 writes com.apple.CoreDisplay useGPUWrangler=false, so
 # CGXMappedDisplayStart takes the IOFramebuffer producer instead of GPUWrangler's GPU objects.
-patch+=" && python3 -I tools/disk/core-display-prefs.py \"\$MNT\" ${BERINGIA_TRIAL_GPUWRANGLER:-1} ${BERINGIA_TRIAL_IOPRESENTMENT:-0}"
+[ "${BERINGIA_TRIAL_GPUWRANGLER:-1}${BERINGIA_TRIAL_IOPRESENTMENT:-0}" = 10 ] || patch+=" && python3 -I tools/disk/core-display-prefs.py \"\$MNT\" ${BERINGIA_TRIAL_GPUWRANGLER:-1} ${BERINGIA_TRIAL_IOPRESENTMENT:-0}"
 patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
@@ -96,7 +95,7 @@ if [ -n "$proxy" ] && [ "$proxy" != 0 ]; then
 	[ "${probeproxy#socks5://}" = "$probeproxy" ] || probeproxy=socks5h://${probeproxy#socks5://}
 	patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.netprobe tools/macos/netprobe.sh 20 $(q "$probeproxy") \"\$MNT\""
 fi
-patch+=" && python3 -I tools/disk/gui-user.py"	# experiment.sh appends the mount point to the last command
+patch+=" && true"	# experiment.sh appends the mount point to the last command; the account is the golden image's
 
 # WindowServer's own unified-log lines about compositing, Metal, CoreDisplay and the GPU
 wslog() {

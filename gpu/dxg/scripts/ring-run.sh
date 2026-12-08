@@ -42,9 +42,8 @@ patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library
 for p in metaltest gpuring; do
 	patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/$p") /usr/local/libexec/beringia/$p \"\$MNT\""
 done
-patch+=" && python3 -I tools/disk/hosted-settings.py \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.metalring tools/macos/metal-ring.sh $settle $(q "${expect:---either}")"
-patch+=" \"\$MNT\" && python3 -I tools/disk/gui-user.py"
+# the last command: experiment.sh appends the mount point (the account and the settings are the golden image's)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 status=0
