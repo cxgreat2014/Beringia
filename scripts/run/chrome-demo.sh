@@ -76,7 +76,7 @@ patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Go
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
-patch+=" $(q "Google Chrome") $flags $(q "$url") \"\$MNT\""
+patch+=" $(q "/Applications/Google Chrome.app") $flags $(q "$url") \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
 patch+=" --interval 60 \"\$MNT\""
 if [ -x "$chand" ]; then

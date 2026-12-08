@@ -83,7 +83,7 @@ patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Go
 patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
-patch+=" $(q "Google Chrome") $flags file:///Users/Shared/beringia.html \"\$MNT\""
+patch+=" $(q "/Applications/Google Chrome.app") $flags file:///Users/Shared/beringia.html \"\$MNT\""
 # macos-top.sh's DELAY COUNT INTERVAL: the default starts after the soak's first minute; a short soak or a CPU
 # measurement wants it earlier (BERINGIA_TRIAL_TOP="60 20 2").
 patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
