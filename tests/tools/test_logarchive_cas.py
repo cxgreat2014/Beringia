@@ -91,6 +91,19 @@ class LogarchiveCasTest(unittest.TestCase):
         self.assertTrue((store / sha(b"a")).exists())
         self.assertTrue((store / sha(b"b")).exists())
 
+    def test_store_only_prefix_leaves_other_files(self):
+        logarchive = make_logarchive(self.dir, {"dsc/a": b"a", "00/b": b"b"})
+        store = self.dir / "store"
+        summary = self.t.store_logarchive(logarchive, store, True, only_prefix="dsc/")
+        self.assertEqual(summary.files, 1)
+        self.assertEqual(self.t.read_refs(logarchive), {"dsc/a": sha(b"a")})
+        self.assertFalse((logarchive / "dsc/a").exists())
+        self.assertTrue((logarchive / "00/b").exists())
+        out = self.dir / "out"
+        self.t.assemble(logarchive, out, store)
+        self.assertEqual((out / "dsc/a").read_bytes(), b"a")
+        self.assertEqual((out / "00/b").read_bytes(), b"b")
+
     def test_assemble_uses_given_store(self):
         logarchive = make_logarchive(self.dir, {"00/real": b"real"})
         store = self.dir / "store"
