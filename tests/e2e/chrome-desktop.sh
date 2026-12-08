@@ -354,9 +354,18 @@ if [ -s "$ul" ]; then
 	if [ "${n:-0}" = 0 ]; then res no-bluetooth-spin SKIP "no failed lookup of $bt counted (has launchd's message changed?)"
 	elif [ "$n" -lt 1000 ]; then res no-bluetooth-spin PASS "$n failed lookups of $bt${top:+ (${top%, })}"
 	else res no-bluetooth-spin FAIL "$n failed lookups of $bt${top:+ (${top%, })}"; fi
+	# The run boots the warm golden image: its login must not be a first login (UserAccountUpdater for a new user, Dock
+	# half a minute after the session: docs/research/2026-12-08-first-login-black-screen.md), and its log is its own.
+	timeout 600 python3 -I "$root/tools/debug/login_check.py" "$ul" > "$out/login.txt" 2>&1
+	rc=$?
+	w=$(awk '{ $1 = $1 } 1' "$out/login.txt" | paste -sd';' | sed 's/;/; /g')
+	if [ "$rc" = 0 ]; then res not-a-first-login PASS "$w"
+	elif [ "$rc" = 1 ]; then res not-a-first-login FAIL "$w"
+	else res not-a-first-login SKIP "$w"; fi
 else
 	res desktop-services-stable SKIP "no decoded unified log (BERINGIA_UNIFIEDLOG; see $out/harvest.txt)"
 	res no-bluetooth-spin SKIP "no decoded unified log"
+	res not-a-first-login SKIP "no decoded unified log"
 fi
 reports=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -printf '%f\n' 2>/dev/null |
 	sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(\.[0-9]+)?\.ips$//' | sort | uniq -c | awk '{ printf "%s x%s, ", $2, $1 }')
