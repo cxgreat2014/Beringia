@@ -89,8 +89,12 @@ def _write_refs(logarchive, refs):
     os.replace(tmp, path)
 
 
-def store_logarchive(logarchive, store, apply, stop_after_io_errors=None):
-    """Put every file under logarchive into store and leave refs; delete only after the store hash is checked."""
+def store_logarchive(logarchive, store, apply, stop_after_io_errors=None, only_prefix=None):
+    """Put files under logarchive into store and leave refs; delete only after the store hash is checked.
+
+    only_prefix limits the files moved to the store (for example "dsc/"): the others stay in the run and
+    assemble links them in place. Existing refs are still verified.
+    """
     logarchive = Path(logarchive)
     store = Path(store)
     summary = CasSummary()
@@ -103,6 +107,8 @@ def store_logarchive(logarchive, store, apply, stop_after_io_errors=None):
             raise ValueError("%s: the store copy of %s is corrupt" % (logarchive, rel))
     for path in sorted(p for p in logarchive.rglob("*") if p.is_file() and p != logarchive / REFS):
         rel = _safe_rel(path.relative_to(logarchive).as_posix())
+        if only_prefix is not None and not rel.startswith(only_prefix):
+            continue
         size = path.stat().st_size
         sha = sha256_file(path)
         summary.files += 1
@@ -253,6 +259,7 @@ def main(argv=None):
     store.add_argument("--store", required=True)
     store.add_argument("--apply", action="store_true")
     store.add_argument("--stop-after-io-errors", type=int, metavar="N")
+    store.add_argument("--only-prefix", metavar="PREFIX", help="move only paths starting with PREFIX")
     assemble_p = sub.add_parser("assemble")
     assemble_p.add_argument("logarchive")
     assemble_p.add_argument("out")
@@ -271,7 +278,8 @@ def main(argv=None):
     missing.add_argument("--dst-store", required=True)
     args = ap.parse_args(argv)
     if args.command == "store":
-        summary = store_logarchive(args.logarchive, args.store, args.apply, args.stop_after_io_errors)
+        summary = store_logarchive(args.logarchive, args.store, args.apply, args.stop_after_io_errors,
+                                   args.only_prefix)
         print("files=%d total=%d stored_new=%d deleted=%d io_errors=%d failures=%d"
               % (summary.files, summary.total_bytes, summary.stored_new_bytes, summary.deleted_bytes,
                  summary.io_errors, len(summary.failures)))
