@@ -92,7 +92,8 @@ gpu/cpu-metal/scripts/fetch-sources.sh # then build-m2v, build-llvm, build-lavap
 ```
 
 The host modules are built by `scripts/run/boot.sh` against the running kernel. Host setup for WSL2 (custom kernel,
-reserved memory): [docs/setup/wsl2.md](docs/setup/wsl2.md). Running the desktop: [docs/usage.md](docs/usage.md).
+reserved memory): [docs/setup/wsl2.md](docs/setup/wsl2.md). Running the desktop: `sudo scripts/run/desktop.sh`
+([docs/usage.md](docs/usage.md)); the tests that boot it are `scripts/run/p1/run-p1.sh` and `tests/e2e/chrome-desktop.sh`.
 
 ## What this repository never contains
 

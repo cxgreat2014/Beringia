@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# P1 capture-probe real-machine run (runq job; runs as root), pipe+present2 GPU variant.
+# P1 capture-probe real-machine run (runq job; runs as root), pipe+present2 GPU variant: the acceptance test of the GPU
+# display path. It puts its probes on the screen (a red and green test window, a screen-capture permission prompt) and
+# has the viewer draw its frame-rate badge. To use the desktop, without any of that: scripts/run/desktop.sh.
 #
 #   bash scripts/run/p1/run-p1.sh       no arguments; the switches are the P1_* variables below
 #
