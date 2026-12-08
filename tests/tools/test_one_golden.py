@@ -68,11 +68,11 @@ def source_env(script, local_env=None, golden=None):
 
 
 class OneGoldenTest(unittest.TestCase):
-    def test_env_default_is_container(self):
+    def test_env_default_is_the_warm_golden(self):
         golden, assets, child = source_env(
             'echo "$BERINGIA_GOLDEN"; echo "$BERINGIA_ASSETS"; bash -c \'echo "$BERINGIA_GOLDEN"\'')
-        self.assertTrue(golden.endswith("/system.container.img"), f"BERINGIA_GOLDEN={golden!r}")
-        self.assertEqual(golden, f"{assets}/system.container.img")
+        self.assertTrue(golden.endswith("/system.warm.img"), f"BERINGIA_GOLDEN={golden!r}")
+        self.assertEqual(golden, f"{assets}/system.warm.img")
         # exported: the processes an entry point starts (experiment.sh, boot.sh) boot the image it logged
         self.assertEqual(child, golden)
 

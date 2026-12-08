@@ -9,7 +9,7 @@ stats_secs), from a run's trace.txt or the kernel log:
 
 A window is one line of every hosted CPU that reported in it (the lines of one interval follow each other; a CPU's
 second line starts the next window). Settled: the last N windows (default 2) each have every CPU at or above PCT idle
-(default 85). Exit 0 when settled, 1 when not (or with fewer than N windows); prints every window's lowest and highest
+(default 85). Exit 0 when settled, 1 when not (or with fewer than N windows), 2 when FILE cannot be read; prints every window's lowest and highest
 idle share, so that a build that gives up can say what it saw. tools/disk/warm-golden.sh waits on this before it seals
 the golden image: the first boot's work must not be left for every run to finish (docs/research/
 2026-12-08-first-login-black-screen.md, section 6: 0% idle from 60 to 210 s, 41-46% at 390 s)."""
@@ -57,7 +57,11 @@ def main():
     a = p.parse_args()
     if a.windows < 1:
         p.error("--windows must be at least 1")
-    f = open(a.file, errors="replace") if a.file else sys.stdin
+    try:
+        f = open(a.file, errors="replace") if a.file else sys.stdin
+    except OSError as e:
+        print("warm_settle: %s" % e, file=sys.stderr)
+        return 2
     wins = windows(f)
     for i, w in enumerate(wins):
         print("window %d: %d CPUs, idle %.1f-%.1f%%" % (i + 1, len(w), min(w.values()), max(w.values())))

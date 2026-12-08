@@ -7,7 +7,7 @@
         --boot-args "..." --golden PATH
 
 Checks the gate's artifacts with tools/build/check_artifacts.py, then the boot
-variant (p1-gpu must carry the four GPU tokens and boot system.container.img,
+variant (p1-gpu must carry the four GPU tokens and boot system.warm.img,
 the golden image scripts/lib/env.sh names: a local.env that names another one
 does not pass), then the host: another instance's modules loaded or a previous
 run's beringia-gpud or beringia-viewer still alive refuse the boot, and a load1
@@ -41,7 +41,7 @@ GATE_CONFIG = {
     "p1-gpu": {
         "boot_tokens": ("beringia_pci=1", "beringia_accel=1",
                         "beringia_metal=2", "beringia_present=2"),
-        "golden_name": "system.container.img",
+        "golden_name": "system.warm.img",
     },
     "p2": {"boot_tokens": (), "golden_name": None},
     "p3": {"boot_tokens": (), "golden_name": None},

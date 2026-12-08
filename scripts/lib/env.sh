@@ -48,10 +48,12 @@ BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
                                                                 # exported: the gpud artifact's {gpud_out}, tools/build/artifacts.py)
 
 # The golden image, chosen here and nowhere else: every run boots a copy of it (scripts/run/disk-copy.sh), and the entry
-# points (scripts/run, gpu/dxg/scripts, tests) only read it. It is the APFS container tools/disk/build-container.sh
-# makes: System and Data volumes in one group, Preboot with the cryptexes, VM. local.env or the caller may name another
-# image; set and empty (BERINGIA_GOLDEN=) means none, so that boot.sh boots no copy.
-: "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.container.img}"
+# points (scripts/run, gpu/dxg/scripts, tests) only read it. It is the warm image tools/disk/warm-golden.sh seals: the
+# APFS container tools/disk/build-container.sh makes (System and Data volumes in one group, Preboot with the cryptexes,
+# VM), with the account and the hosted settings, booted and logged in to once, so that no run is a first boot
+# (docs/adr/0013-warm-golden.md). Its provenance file is beside it. local.env or the caller may name another image;
+# set and empty (BERINGIA_GOLDEN=) means none, so that boot.sh boots no copy.
+: "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.warm.img}"
 
 # The Linux kernel tree the host modules build against (needs Module.symvers).
 : "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"

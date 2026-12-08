@@ -13,8 +13,8 @@ image, and refuses to seal one that fails. What it looks for, and why (docs/rese
   autologin     loginwindow's autoLoginUser and /etc/kcpassword
   logged-in     the user's login keychain: loginwindow creates it at the first login ("Creating login keychain"), so
                 an image without it has never been logged in to and every run would pay the first login again
-  logs-cleared  no unified log, launchd log or crash report of the warm-up boot (tools/debug/harvest.sh --clear): a
-                run's logs are its own
+  logs-cleared  no unified log, launchd log or diagnostic report of the warm-up boot (tools/debug/harvest.sh --clear,
+                and warm-golden.sh for the reports that are not crash reports): a run's logs are its own
 
 Prints one line per check; exit 1 when any fails."""
 import argparse
@@ -65,9 +65,9 @@ def check_logged_in(root, user):
 def check_logs_cleared(root):
     left = []
     for pat in ("private/var/db/diagnostics/**/*.tracev3", "private/var/db/diagnostics/**/*.timesync",
-                "private/var/log/com.apple.xpc.launchd/launchd.log*", "Library/Logs/DiagnosticReports/*.ips",
-                "Users/*/Library/Logs/DiagnosticReports/*.ips"):
-        left += glob.glob(os.path.join(root, pat), recursive=True)
+                "private/var/log/com.apple.xpc.launchd/launchd.log*", "Library/Logs/DiagnosticReports/**/*",
+                "Users/*/Library/Logs/DiagnosticReports/**/*"):
+        left += [f for f in glob.glob(os.path.join(root, pat), recursive=True) if os.path.isfile(f)]
     if left:
         return "%d log file(s) of an earlier boot, e.g. %s" % (len(left), os.path.relpath(left[0], root))
     return None

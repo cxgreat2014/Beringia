@@ -7,7 +7,8 @@
 #                                              (a snapshot is gone after a restart of the WSL VM; its files are not)
 #
 # BERINGIA_GOLDEN (scripts/lib/env.sh) is the golden image; keep it immutable (sudo chattr +i) so nothing can write it.
-# It must be the APFS container tools/disk/build-container.sh builds: an image without a Preboot volume (the old
+# It must be a warm image (tools/disk/warm-golden.sh, its .provenance file beside it) of the APFS container
+# tools/disk/build-container.sh builds: an image without a Preboot volume (the old
 # single-volume one) is refused before any disk is made. XNU no longer hides a plain Preboot directory (the two hosted
 # patches that did, 0039 and 0049 before the series was re-exported without them, are gone), and by 0049's header
 # such a boot panics in init_featureflags (unverified: the run it cites is gone).
@@ -44,6 +45,12 @@ run_id=${1:?usage: disk-copy.sh [--attach] RUN_ID}
 [ "$attach" = 1 ] || [ -f "$BERINGIA_GOLDEN" ] || die "no golden image at $BERINGIA_GOLDEN"
 golden=$(realpath -m "$BERINGIA_GOLDEN")
 if [ "$attach" = 0 ]; then
+	# A golden image is a warm one: tools/disk/warm-golden.sh writes the provenance file beside the image it seals. A
+	# container straight from build-container.sh has none, and a run of it would be a first boot and a first login
+	# (docs/research/2026-12-08-first-login-black-screen.md), with no account for the entries to log in to.
+	[ -f "$golden.provenance" ] ||
+		die "$BERINGIA_GOLDEN is not a warm golden image: no $golden.provenance" \
+			"(make it with tools/disk/warm-golden.sh)"
 	python3 -I "$BERINGIA_ROOT/tools/disk/apfs-volumes.py" --require preboot "$golden" ||
 		die "$BERINGIA_GOLDEN is no golden image: it has no Preboot volume" \
 			"(build the container with tools/disk/build-container.sh)"
