@@ -37,6 +37,17 @@
  *                    foreign world with interrupts off meanwhile, and file I/O that needs that Linux CPU (its
  *                    interrupt, a work item bound to it) would wait the whole wedge. selftest_io_file is an existing
  *                    file of 16 MiB or more on the file system the runs' disks are on
+ * selftest_msr=1     each CPU's test kernel writes a value of its own to IA32_CSTAR (as XNU's cpu_syscall_init writes
+ *                    the syscall MSRs, osfmk/i386/mp_desc.c:536-556) and reads it and its TSC_AUX back after every
+ *                    host call: both must still be its own, whatever Linux did on that CPU meanwhile
+ * selftest_trip_ns=N the shortest round trip of a yield, timed by the test kernel, may not exceed N ns (0: only
+ *                    reported). On a hypervisor a round trip that executes an instruction the hypervisor intercepts
+ *                    costs a microsecond or more per instruction (tools/perf/hvcost.sh has the prices)
+ *
+ * Always: the syscall MSRs, TSC_AUX and IA32_PAT of every Linux CPU the test ran on are the same after it as before.
+ * scripts/run/selftest.sh's BERINGIA_SELFTEST_USER=1 adds a user process on each of those CPUs that makes system
+ * calls and reads its CPU number (the vDSO's, from TSC_AUX) all through the run: the summary's count of returns to
+ * user mode that put Linux's MSRs back must then be above 0.
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -44,6 +55,7 @@
 #include <linux/mm.h>
 #include <linux/delay.h>
 #include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/atomic.h>
 #include <linux/mutex.h>
 #include <asm/tlbflush.h>
@@ -63,6 +75,8 @@ void bh_st_vectors(void);
 void bh_st_nmi(void);
 void bh_st_boot(void);
 extern u64 bh_st_loops, bh_st_uds;
+extern u64 bh_st_msr_bad;		/* selftest_msr: times the test kernel found IA32_CSTAR or TSC_AUX not its own */
+extern u64 bh_st_trips, bh_st_trip_sum, bh_st_trip_min;	/* a yield's round trips, timed in the test kernel (TSC) */
 extern u64 bh_st_wedge_cycles;		/* the wedge's length in TSC cycles; the CPU that runs it takes it (0) */
 extern u64 bh_st_boot_cycles;		/* the same for selftest_boot_idt's wedge (bh_st_boot) */
 extern const char bh_st_wedge_loop[], bh_st_wedge_end[];	/* the wedge's spin: where a diagnostic NMI must land */
@@ -133,6 +147,44 @@ MODULE_PARM_DESC(selftest_io_file, "self-test: the file selftest_io writes: an e
 #define ST_NMI_POINTS	15	/* debug_hc_nmi_at: all four */
 static ktime_t st_end;
 static int st_failed;
+static unsigned int selftest_msr;
+module_param(selftest_msr, uint, 0444);
+MODULE_PARM_DESC(selftest_msr, "self-test: the test kernel writes IA32_CSTAR and checks it and TSC_AUX after every host call");
+static unsigned int selftest_trip_ns;
+module_param(selftest_trip_ns, uint, 0444);
+MODULE_PARM_DESC(selftest_trip_ns, "self-test: the shortest round trip of a yield may not exceed this many ns (0: only reported)");
+
+/* The MSRs a hosted CPU's Linux CPU must have as before once the run is over. */
+static const struct {
+	const char *name;
+	u32 msr;
+} st_msrs[] = {
+	{ "LSTAR", MSR_LSTAR }, { "STAR", MSR_STAR }, { "CSTAR", MSR_CSTAR }, { "SYSCALL_MASK", MSR_SYSCALL_MASK },
+	{ "SYSENTER_CS", MSR_IA32_SYSENTER_CS }, { "SYSENTER_ESP", MSR_IA32_SYSENTER_ESP },
+	{ "SYSENTER_EIP", MSR_IA32_SYSENTER_EIP }, { "TSC_AUX", MSR_TSC_AUX }, { "IA32_PAT", MSR_IA32_CR_PAT },
+};
+static u64 st_msr_before[ST_MAX][ARRAY_SIZE(st_msrs)];
+
+/* after: compare with what st_msrs_read(n, false) kept, and report */
+static void st_msrs_read(int n, bool after)
+{
+	int i, k;
+	u64 v;
+
+	for (i = 0; i < n; i++) {
+		for (k = 0; k < ARRAY_SIZE(st_msrs); k++) {
+			if (rdmsrq_safe_on_cpu(selftest_cpu + i, st_msrs[k].msr, &v))
+				v = ~0ULL;
+			if (!after) {
+				st_msr_before[i][k] = v;
+			} else if (v != st_msr_before[i][k]) {
+				bh_logf("selftest: Linux CPU %u: %s is %#llx after the run, was %#llx", selftest_cpu + i,
+					st_msrs[k].name, v, st_msr_before[i][k]);
+				st_failed = 1;
+			}
+		}
+	}
+}
 
 /* What the host calls of the CPUs that ran held and were injected, added up (world.h): read after each stop. */
 static struct {
@@ -325,9 +377,9 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	unsigned long pml4[ST_MAX] = { 0 };
 	int i, v, phase, started = 0, err = 0;
 	bool restarted = false;		/* selftest_restart's second phase began: its checks have something to check */
-	long irqs, yields, sleeps, diffs0, diffs, diag, inside;
+	long irqs, yields, sleeps, diffs0, diffs, diag, inside, urets0;
 	unsigned int reports0, reports, held0, held, lines0, lines1 = 0, lines;
-	u64 pat0, pat;
+	u64 trips, trip_min, trip_mean;
 
 	if (ncpus < 1 || ncpus > ST_MAX || ncpus >= num_online_cpus())
 		return -EINVAL;
@@ -350,10 +402,15 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 	atomic_long_set(&st_diag, 0);
 	atomic_long_set(&st_diag_in, 0);
 	diffs0 = bh_world_state_diffs();
-	rdmsrq(MSR_IA32_CR_PAT, pat0);
+	urets0 = bh_world_user_returns();
+	bh_st_msr_bad = 0;
+	bh_st_trips = 0;
+	bh_st_trip_sum = 0;
+	bh_st_trip_min = ~0ULL;
 	for (v = 0; v < 256; v++)
 		atomic_long_set(&st_vec_count[v], 0);
 	st_failed = 0;
+	st_msrs_read(ncpus, false);
 	bh_logf("selftest: %u CPU(s), %u s, %u spins per host call", ncpus, seconds, spin);
 	if (selftest_io) {
 		bh_u64 size = 0;
@@ -418,7 +475,7 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 			st.rip = (u64)(boot ? bh_st_boot : bh_st_main);
 			st.rsp = (u64)(st_stack[i] + sizeof(st_stack[i]));
 			st.rdi = spin ?: 1;
-			st.rsi = (selftest_tamper ? 1 : 0) | (selftest_tr ? 2 : 0);
+			st.rsi = (selftest_tamper ? 1 : 0) | (selftest_tr ? 2 : 0) | (selftest_msr ? 4 : 0);
 			/* Linux CPUs selftest_cpu.. (1..n by default): CPU 0 keeps running the rest of the system */
 			err = bh_cpu_start(i, selftest_cpu + i, &st, st_hostcall);
 			if (err)
@@ -520,11 +577,21 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		bh_st_loops, bh_st_uds, yields, sleeps, irqs);
 	bh_logf("selftest: Linux state changes caught by the safety net: %ld (tamper %s)", diffs,
 		selftest_tamper ? "on" : "off");
-	for (i = 0; i < started; i++) {
-		if (rdmsrq_safe_on_cpu(i + 1, MSR_IA32_CR_PAT, &pat) || pat != pat0) {
-			bh_logf("selftest: cpu %d: IA32_PAT is %#llx after the run, was %#llx", i + 1, pat, pat0);
+	st_msrs_read(started, true);
+	trips = READ_ONCE(bh_st_trips);
+	trip_min = trips ? div64_u64(READ_ONCE(bh_st_trip_min) * 1000000ULL, tsc_khz) : 0;
+	trip_mean = trips ? div64_u64(div64_u64(READ_ONCE(bh_st_trip_sum), trips) * 1000000ULL, tsc_khz) : 0;
+	bh_logf("selftest: a yield's round trip, timed in the test kernel: %llu of them, the shortest %llu ns, %llu ns on average (sleeps and interrupts included)",
+		trips, trip_min, trip_mean);
+	if (selftest_trip_ns && (!trips || trip_min > selftest_trip_ns)) {
+		bh_logf("selftest: the shortest round trip is over %u ns", selftest_trip_ns);
+		st_failed = 1;
+	}
+	bh_logf("selftest: returns to user mode on the CPUs that put Linux's MSRs back: %ld", bh_world_user_returns() - urets0);
+	if (selftest_msr) {
+		bh_logf("selftest: the test kernel found IA32_CSTAR or TSC_AUX not its own %llu time(s)", READ_ONCE(bh_st_msr_bad));
+		if (READ_ONCE(bh_st_msr_bad))
 			st_failed = 1;
-		}
 	}
 	if (selftest_tamper ? diffs == 0 : diffs != 0) {
 		bh_logf("selftest: the safety net %s", selftest_tamper ? "missed the tampering" : "found unexpected changes");
