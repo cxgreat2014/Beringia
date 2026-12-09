@@ -679,12 +679,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                     uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface);
                     uint32_t h = (uint32_t)IOSurfaceGetHeight(_iosurface);
                     size_t surfaceBpr = IOSurfaceGetBytesPerRow(_iosurface);
-#if defined(XCM_DISPLAY_FUSED_DEFAULT)
-                    const bool allowFused = true;
-#else
-                    const bool allowFused = false;
-#endif
-                    if (allowFused && _iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width &&
+                    if (_iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width &&
                         h == _height && w && h && surfaceBpr == bpr && bpr <= UINT32_MAX) {
                         /* One request uploads these locked bytes to the remote texture and installs the same bytes
                          * as the display image, acknowledged before it returns. An old daemon or any failure uses
@@ -730,12 +725,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                 uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface);
                 uint32_t h = (uint32_t)IOSurfaceGetHeight(_iosurface);
                 size_t surfaceBpr = IOSurfaceGetBytesPerRow(_iosurface);
-#if defined(XCM_DISPLAY_FUSED_DEFAULT)
-                const bool allowFused = true;
-#else
-                const bool allowFused = false;
-#endif
-                if (allowFused && _iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width && h == _height &&
+                if (_iosurfacePlane == 0 && sid && pf == 0x42475241u && w == _width && h == _height &&
                     w && h && surfaceBpr == bpr && bpr <= UINT32_MAX) {
                     /* The lock seed names the same frame the kext reads at PRESENT. Registration is acknowledged
                      * before the RPC returns; an old daemon or any registration/readback failure uses legacy below. */
