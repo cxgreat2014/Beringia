@@ -234,6 +234,7 @@ enum XcmPerfKind : size_t {
     XCM_PERF_WAIT_ASYNC,
     XCM_PERF_WAIT_EXPLICIT,
     XCM_PERF_WRITER_WAIT,
+    XCM_PERF_WRITER_SAME,       /* a count: the reads that had no need to wait (xcmSettleIOSurfaceWriter) */
     XCM_PERF_GET_BYTES,
     XCM_PERF_DISPLAY_FUSED,
     XCM_PERF_DISPLAY_UPLOAD,
@@ -253,7 +254,7 @@ static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
 static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
-    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces",
+    "wait_async", "wait_explicit", "writer_wait", "writer_same", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces",
     "hop_send", "hop_answer", "hop_body", "hop_wake"
 };
 static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
@@ -496,6 +497,26 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 
 /* ======================== Texture (with IOSurface bidirectional sync) ======================== */
 
+/* What a texture over an IOSurface shares with its views. One remote texture holds the pixels for all of them, so
+ * there is one record of which of the surface's contents (its seed) that remote texture holds, and one lock for the
+ * copies between the two. A view that kept its own copy of the seed found it stale after every frame rendered through
+ * the texture, and uploaded the surface's memory into the remote texture that had just produced it. */
+@interface XcmSurfaceSync : NSObject {
+@public
+    uint32_t seed;
+    BOOL syncedIn;
+}
+@end
+@implementation XcmSurfaceSync
+@end
+
+/* A command buffer that renders into textures over IOSurfaces copies them into the surfaces' memory once, when it
+ * has completed. */
+@protocol XcmIOSurfaceWriting
+- (BOOL)xcmCommitted;
+- (BOOL)xcmIOSurfaceFlushDone;
+@end
+
 @interface XcmTexture : XcmObject {
 @public
     Xm2vTexture *_handle;
@@ -508,8 +529,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     MTLPurgeableState _purgeable;
     IOSurfaceRef _iosurface;
     NSUInteger _iosurfacePlane;
-    uint32_t _iosurfaceSeed;
-    BOOL _iosurfaceSyncedIn;
+    XcmSurfaceSync *_sync;      // with _iosurface: shared with this texture's views
     BOOL _iosurfaceIsYCbCrBacking;
     XcmBuffer *_buffer;
     NSUInteger _bufferOffset;
@@ -550,39 +570,66 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     if (_iosurface) { CFRelease(_iosurface); _iosurface = nullptr; }
 }
 static std::mutex gIOSurfaceWriterLock;
-static std::unordered_map<uint32_t, __weak id> gIOSurfaceLastWriter;
+struct XcmSurfaceWriter {
+    __weak id cmdBuf;               // the last command buffer that rendered into a texture over the surface
+    __weak XcmSurfaceSync *sync;    // that texture's remote texture, as its sync state names it
+};
+static std::unordered_map<uint32_t, XcmSurfaceWriter> gIOSurfaceLastWriter;
 
-static void xcmRecordIOSurfaceWriter(IOSurfaceRef surf, id cmdBuf) {
+static void xcmRecordIOSurfaceWriter(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {
     if (!surf || !cmdBuf) return;
     uint32_t sid = IOSurfaceGetID(surf);
     if (!sid) return;
     std::lock_guard<std::mutex> lk(gIOSurfaceWriterLock);
     if (gIOSurfaceLastWriter.size() > 256) {
         for (auto it = gIOSurfaceLastWriter.begin(); it != gIOSurfaceLastWriter.end(); ) {
-            id w = it->second;
+            id w = it->second.cmdBuf;
             if (!w) it = gIOSurfaceLastWriter.erase(it);
             else ++it;
         }
     }
-    gIOSurfaceLastWriter[sid] = cmdBuf;
+    XcmSurfaceWriter &w = gIOSurfaceLastWriter[sid];
+    w.cmdBuf = cmdBuf;
+    w.sync = sync;
 }
 
-static void xcmFlushIOSurfaceWriter(IOSurfaceRef surf) {
-    if (!surf) return;
+/*
+ * Before a texture over an IOSurface is read (sampled, loaded as an attachment, copied from): the surface's last writer
+ * in this process is a command buffer that rendered into a texture over it, and that copies the result into the
+ * surface's memory when it has completed.
+ *
+ * - It has made its copy, or was never committed: nothing to wait for. The caller compares the surface's seed with
+ *   what its remote texture holds, and uploads if another writer (a CPU drawer, another process) changed the surface.
+ * - It rendered into the remote texture this reader uses (the texture itself or a view of it) and has not copied yet:
+ *   the remote texture is ahead of the surface's memory, and the daemon runs the commands in the order they were
+ *   committed, as a GPU would. Nothing to wait for and nothing to upload: returns true. Waiting here held
+ *   WindowServer's main thread for the writer's completion and its whole-surface readback, several times a frame.
+ * - It rendered into another remote texture over the same surface: the surface's memory is the only link between
+ *   the two, so wait until the writer has copied.
+ */
+static bool xcmSettleIOSurfaceWriter(IOSurfaceRef surf, XcmSurfaceSync *reader) {
+    if (!surf) return false;
     uint32_t sid = IOSurfaceGetID(surf);
-    if (!sid) return;
+    if (!sid) return false;
     id writer = nil;
+    XcmSurfaceSync *writerSync = nil;
     {
         std::lock_guard<std::mutex> lk(gIOSurfaceWriterLock);
         auto it = gIOSurfaceLastWriter.find(sid);
-        if (it != gIOSurfaceLastWriter.end()) writer = it->second;
+        if (it != gIOSurfaceLastWriter.end()) { writer = it->second.cmdBuf; writerSync = it->second.sync; }
     }
-    if (writer && [writer respondsToSelector:@selector(waitUntilCompleted)] &&
-        [(id<MTLCommandBuffer>)writer status] >= MTLCommandBufferStatusCommitted) {
-        uint64_t perf = xcmPerfStart();
-        [(id<MTLCommandBuffer>)writer waitUntilCompleted];
-        xcmPerfRecord(XCM_PERF_WRITER_WAIT, xcmPerfElapsed(perf));
+    if (!writer || ![writer conformsToProtocol:@protocol(XcmIOSurfaceWriting)] ||
+        [(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone] ||
+        ![(id<XcmIOSurfaceWriting>)writer xcmCommitted])
+        return false;
+    if (reader && writerSync == reader) {
+        xcmPerfRecord(XCM_PERF_WRITER_SAME, 0);
+        return true;
     }
+    uint64_t perf = xcmPerfStart();
+    [(id<MTLCommandBuffer>)writer waitUntilCompleted];
+    xcmPerfRecord(XCM_PERF_WRITER_WAIT, xcmPerfElapsed(perf));
+    return false;
 }
 
 static NSUInteger xcmPixelFormatBpp(MTLPixelFormat fmt) {
@@ -656,12 +703,12 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
 }
 
 - (void)syncFromIOSurfaceIfNeeded {
-    if (!_iosurface || !_handle) return;
-    xcmFlushIOSurfaceWriter(_iosurface);
-    @synchronized(self) {
+    if (!_iosurface || !_handle || !_sync) return;
+    if (xcmSettleIOSurfaceWriter(_iosurface, _sync)) return;
+    @synchronized(_sync) {
         if (!_iosurface || !_handle) return;
         uint32_t seed = IOSurfaceGetSeed(_iosurface);
-        if (_iosurfaceSyncedIn && seed == _iosurfaceSeed) return;
+        if (_sync->syncedIn && seed == _sync->seed) return;
         if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess) {
             bool uploaded = false;
             if (_iosurfaceIsYCbCrBacking && _buffer && _buffer->_handle) {
@@ -703,17 +750,18 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, nullptr);
             /* After the unlock: the kext reads getLockSeed() at PRESENT time, and locking bumps the seed
              * (field: present == registered + 1), which display_lookup_image reads as a stale image. */
-            _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
-            _iosurfaceSyncedIn = YES;
+            _sync->seed = IOSurfaceGetSeed(_iosurface);
+            _sync->syncedIn = YES;
             /* The upload already registered the same locked bytes under the entry seed; a newer PRESENT seed is
              * accepted by display_lookup_image, and registering again would read the texture back. */
             if (!uploaded)
-                [self registerDisplayImage:_iosurfaceSeed];   // the remote texture now holds the IOSurface's bytes
+                [self registerDisplayImage:_sync->seed];   // the remote texture now holds the IOSurface's bytes
         }
     }
 }
 - (void)syncToIOSurface {
-    @synchronized(self) {
+    if (!_sync) return;
+    @synchronized(_sync) {
         if (!_iosurface || !_handle) return;
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
@@ -784,9 +832,9 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                 }
             }
             IOSurfaceUnlock(_iosurface, 0, nullptr);
-            _iosurfaceSeed = IOSurfaceGetSeed(_iosurface);
-            _iosurfaceSyncedIn = YES;
-            if (ok && !fused) [self registerDisplayImage:_iosurfaceSeed];
+            _sync->seed = IOSurfaceGetSeed(_iosurface);
+            _sync->syncedIn = YES;
+            if (ok && !fused) [self registerDisplayImage:_sync->seed];
         }
     }
 }
@@ -911,8 +959,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
         CFRetain(_iosurface);
         view->_iosurface = _iosurface;
         view->_iosurfacePlane = _iosurfacePlane;
-        view->_iosurfaceSeed = _iosurfaceSeed;
-        view->_iosurfaceSyncedIn = _iosurfaceSyncedIn;
+        view->_sync = _sync;        // one remote texture, one record of what it holds
     }
     if (view && _buffer && levelRange.location == 0 && sliceRange.location == 0) {
         view->_buffer = _buffer;
@@ -1764,7 +1811,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 
 /* ======================== Forward declaration for CommandBuffer ======================== */
 
-@interface XcmCommandBuffer : XcmObject {
+@interface XcmCommandBuffer : XcmObject <XcmIOSurfaceWriting> {
 @public
     Xm2vCommandBuffer *_handle;
     id _device;
@@ -1778,6 +1825,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     BOOL _committed;
     BOOL _handlersFired;
     BOOL _iosurfaceFlushed;
+    std::atomic<bool> _iosurfaceFlushDone;   // the copies into the surfaces' memory are made (xcmSettleIOSurfaceWriter)
     BOOL _retainedReleased;
     NSUInteger _protectionOptions;
 }
@@ -2424,7 +2472,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
             added = YES;
         }
     }
-    if (added) xcmRecordIOSurfaceWriter(tex->_iosurface, self);
+    if (added) xcmRecordIOSurfaceWriter(tex->_iosurface, self, tex->_sync);
 }
 - (id<MTLDevice>)device { return _device; }
 - (id<MTLCommandQueue>)commandQueue { return _queue; }
@@ -2475,9 +2523,13 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
             [tex syncToIOSurface];
         }
         [_dirtyIOSurfaceTextures removeAllObjects];
+        _iosurfaceFlushDone.store(true);
     }
     xcmPerfRecord(XCM_PERF_FLUSH_IOSURFACES, xcmPerfElapsed(perf));
 }
+/* Read without the lock: the copies are made under it, and a reader must not wait for them here. */
+- (BOOL)xcmCommitted { return _committed; }
+- (BOOL)xcmIOSurfaceFlushDone { return _iosurfaceFlushDone.load(); }
 - (void)_fireHandlersOnce {
     NSArray<MTLCommandBufferHandler> *sched = nil;
     NSArray<MTLCommandBufferHandler> *comp = nil;
@@ -3088,8 +3140,9 @@ static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, I
                         tex->_buffer = backingBuf;
                         tex->_iosurface = surface;
                         tex->_iosurfacePlane = plane;
-                        tex->_iosurfaceSeed = seed;
-                        tex->_iosurfaceSyncedIn = YES;
+                        tex->_sync = [XcmSurfaceSync new];
+                        tex->_sync->seed = seed;
+                        tex->_sync->syncedIn = YES;
                         tex->_iosurfaceIsYCbCrBacking = YES;
                     }
                     return tex;
@@ -3131,6 +3184,7 @@ static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, I
         CFRetain(surface);
         tex->_iosurface = surface;
         tex->_iosurfacePlane = plane;
+        tex->_sync = [XcmSurfaceSync new];
         [tex syncFromIOSurfaceIfNeeded];
     }
     return tex;
