@@ -1,0 +1,189 @@
+From: Beringia contributors
+Subject: [PATCH] dzn: keep the internal upload buffers across command buffers
+SPDX-License-Identifier: MIT
+
+Against Mesa 26.3.1, src/microsoft/vulkan (MIT); applied by gpu/dxg/scripts/build-dzn.sh.
+
+A command buffer that needs internal data on the GPU (the bindless entries of dynamic buffers at a draw or a
+dispatch, the data of vkCmdUpdateBuffer, a rewritten index buffer) takes it from a 4 MiB upload buffer of its own,
+created at the first such command and released when the command buffer is reset or destroyed, where the code says
+"TODO: Return resources to the pool". Creating and destroying a committed resource is several calls into the
+kernel-mode driver each way (on WSL2 each one a round trip to the host: CreateAllocation, ReserveGpuVirtualAddress,
+MapGpuVirtualAddress, MakeResident, Lock2, a wait for the paging fence; then Unlock2, DestroyAllocation2,
+FreeGpuVirtualAddress). An application that records every pass into a command buffer of its own pays that for every
+pass.
+
+The upload buffers of the default size now go back to the device when a command buffer is reset or destroyed, and
+the next command buffer that needs one takes it from there. A command buffer is reset or destroyed only when it is
+not pending, so the GPU has run every command that read the buffer. At most 32 are kept (128 MiB); the rest, and
+the buffers of the other bucket, are released as before.
+
+---
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c	2026-11-19 00:56:09.000000000 +0900
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c	2026-12-09 10:38:11.894407367 +0900
+@@ -381,6 +381,38 @@ dzn_cmd_buffer_restore_layout(struct dzn
+    }
+ }
+ 
++/* A command buffer's internal buffers go when it is reset or destroyed: the GPU
++ * has run every command that used them by then. The upload buffers of the default
++ * size go to the device, for the next command buffer that needs one (at most
++ * DZN_UPLOAD_BUFS_KEPT are kept); the others are released.
++ */
++static void
++dzn_cmd_buffer_drop_internal_bufs(struct dzn_cmd_buffer *cmdbuf)
++{
++   struct dzn_device *device = container_of(cmdbuf->vk.base.device, struct dzn_device, vk);
++
++   for (uint32_t bucket = 0; bucket < DZN_INTERNAL_BUF_BUCKET_COUNT; ++bucket) {
++      list_for_each_entry_safe(struct dzn_internal_resource, res, &cmdbuf->internal_bufs[bucket], link) {
++         list_del(&res->link);
++         if (bucket == DZN_INTERNAL_BUF_UPLOAD && res->size == DZN_UPLOAD_BUF_SIZE) {
++            mtx_lock(&device->upload_bufs.lock);
++            bool kept = device->upload_bufs.count < DZN_UPLOAD_BUFS_KEPT;
++            if (kept) {
++               list_add(&res->link, &device->upload_bufs.free);
++               device->upload_bufs.count++;
++            }
++            mtx_unlock(&device->upload_bufs.lock);
++            if (kept)
++               continue;
++         }
++         ID3D12Resource_Release(res->res);
++         vk_free(&device->vk.alloc, res);
++      }
++   }
++   cmdbuf->cur_upload_buf = NULL;
++   cmdbuf->cur_upload_buf_offset = 0;
++}
++
+ static void
+ dzn_cmd_buffer_destroy(struct vk_command_buffer *cbuf)
+ {
+@@ -401,13 +433,7 @@ dzn_cmd_buffer_destroy(struct vk_command
+    if (cmdbuf->cmdalloc)
+       ID3D12CommandAllocator_Release(cmdbuf->cmdalloc);
+ 
+-   for (uint32_t bucket = 0; bucket < DZN_INTERNAL_BUF_BUCKET_COUNT; ++bucket) {
+-      list_for_each_entry_safe(struct dzn_internal_resource, res, &cmdbuf->internal_bufs[bucket], link) {
+-         list_del(&res->link);
+-         ID3D12Resource_Release(res->res);
+-         vk_free(&cbuf->pool->alloc, res);
+-      }
+-   }
++   dzn_cmd_buffer_drop_internal_bufs(cmdbuf);
+ 
+    dzn_descriptor_heap_pool_finish(&cmdbuf->cbv_srv_uav_pool);
+    dzn_descriptor_heap_pool_finish(&cmdbuf->sampler_pool);
+@@ -464,15 +490,7 @@ dzn_cmd_buffer_reset(struct vk_command_b
+    cmdbuf->state.multiview.num_views = 1;
+    cmdbuf->state.multiview.view_mask = 1;
+ 
+-   /* TODO: Return resources to the pool */
+-   for (uint32_t bucket = 0; bucket < DZN_INTERNAL_BUF_BUCKET_COUNT; ++bucket) {
+-      list_for_each_entry_safe(struct dzn_internal_resource, res, &cmdbuf->internal_bufs[bucket], link) {
+-         list_del(&res->link);
+-         ID3D12Resource_Release(res->res);
+-         vk_free(&cmdbuf->vk.pool->alloc, res);
+-      }
+-   }
+-   cmdbuf->cur_upload_buf = NULL;
++   dzn_cmd_buffer_drop_internal_bufs(cmdbuf);
+ 
+    util_dynarray_clear(&cmdbuf->events.signal);
+    util_dynarray_clear(&cmdbuf->queries.reset);
+@@ -1788,11 +1806,33 @@ dzn_cmd_buffer_alloc_internal_buf(struct
+    uint32_t alloc_size = size;
+    if (bucket == DZN_INTERNAL_BUF_UPLOAD)
+       /* Walk through a 4MB upload buffer */
+-      alloc_size = ALIGN_POT(size, 4 * 1024 * 1024);
++      alloc_size = ALIGN_POT(size, DZN_UPLOAD_BUF_SIZE);
+    else
+       /* Align size on 64k (the default alignment) */
+       alloc_size = ALIGN_POT(size, 64 * 1024);
+ 
++   /* An upload buffer another command buffer gave back, if there is one */
++   if (bucket == DZN_INTERNAL_BUF_UPLOAD && alloc_size == DZN_UPLOAD_BUF_SIZE) {
++      struct dzn_internal_resource *kept = NULL;
++
++      mtx_lock(&device->upload_bufs.lock);
++      if (!list_is_empty(&device->upload_bufs.free)) {
++         kept = list_first_entry(&device->upload_bufs.free, struct dzn_internal_resource, link);
++         list_del(&kept->link);
++         device->upload_bufs.count--;
++      }
++      mtx_unlock(&device->upload_bufs.lock);
++      if (kept) {
++         list_addtail(&kept->link, &cmdbuf->internal_bufs[bucket]);
++         cmdbuf->cur_upload_buf = kept;
++         cmdbuf->cur_upload_buf_offset = size;
++         *out = kept->res;
++         if (offset)
++            *offset = 0;
++         return VK_SUCCESS;
++      }
++   }
++
+    D3D12_HEAP_PROPERTIES hprops = dzn_ID3D12Device4_GetCustomHeapProperties(device->dev, 0, heap_type);
+    D3D12_RESOURCE_DESC rdesc = {
+       .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+@@ -1817,8 +1857,9 @@ dzn_cmd_buffer_alloc_internal_buf(struct
+       return vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    }
+ 
++   /* From the device's allocator: an upload buffer outlives its command pool */
+    struct dzn_internal_resource *entry =
+-      vk_alloc(&cmdbuf->vk.pool->alloc, sizeof(*entry), 8,
++      vk_alloc(&device->vk.alloc, sizeof(*entry), 8,
+                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    if (!entry) {
+       ID3D12Resource_Release(res);
+--- a/src/microsoft/vulkan/dzn_device.c	2026-11-19 00:56:09.000000000 +0900
++++ b/src/microsoft/vulkan/dzn_device.c	2026-12-09 10:38:11.892907795 +0900
+@@ -2252,6 +2252,13 @@ dzn_device_destroy(struct dzn_device *de
+    dzn_device_query_finish(device);
+    dzn_meta_finish(device);
+ 
++   list_for_each_entry_safe(struct dzn_internal_resource, res, &device->upload_bufs.free, link) {
++      list_del(&res->link);
++      ID3D12Resource_Release(res->res);
++      vk_free(&device->vk.alloc, res);
++   }
++   mtx_destroy(&device->upload_bufs.lock);
++
+    dzn_foreach_pool_type(type) {
+       dzn_descriptor_heap_finish(&device->device_heaps[type].heap);
+       util_dynarray_fini(&device->device_heaps[type].slot_freelist);
+@@ -2358,6 +2365,9 @@ dzn_device_create(struct dzn_physical_de
+    device->vk.command_dispatch_table = &device->cmd_dispatch;
+    device->vk.check_status = dzn_device_check_status;
+ 
++   mtx_init(&device->upload_bufs.lock, mtx_plain);
++   list_inithead(&device->upload_bufs.free);
++
+    device->dev = pdev->dev;
+ 
+    ID3D12Device1_AddRef(device->dev);
+--- a/src/microsoft/vulkan/dzn_private.h	2026-11-19 00:56:09.000000000 +0900
++++ b/src/microsoft/vulkan/dzn_private.h	2026-12-09 10:38:11.892266520 +0900
+@@ -310,6 +310,20 @@ struct dzn_device {
+    bool bindless;
+    bool support_static_samplers;
+    struct dzn_device_descriptor_heap device_heaps[NUM_POOL_TYPES];
++
++   /* The upload buffers that command buffers took for their internal data and gave
++    * back when they were reset or destroyed, for the next command buffer to take.
++    * Creating a committed resource takes several calls into the kernel-mode driver,
++    * and an application that records each pass into a command buffer of its own
++    * would otherwise create and destroy one per pass.
++    */
++#define DZN_UPLOAD_BUF_SIZE (4 * 1024 * 1024)
++#define DZN_UPLOAD_BUFS_KEPT 32
++   struct {
++      mtx_t lock;
++      struct list_head free; /* struct dzn_internal_resource */
++      uint32_t count;
++   } upload_bufs;
+ };
+ 
+ void dzn_meta_finish(struct dzn_device *device);

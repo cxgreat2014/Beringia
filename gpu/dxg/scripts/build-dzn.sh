@@ -5,7 +5,7 @@
 # the Mesa 26.3.1 tarball gpu/cpu-metal/scripts/fetch-sources.sh pins (fetched here if it is missing, checked against
 # the same sha256), extracted again here (lavapipe's tree in
 # $BERINGIA_WORK/gpu/src/mesa carries the CPU Metal patches and is not written to), with gpu/dxg/patches/mesa/*.patch
-# applied (none yet); DirectX-Headers is pinned by tag and commit and placed as Mesa's subproject, so meson downloads
+# applied; DirectX-Headers is pinned by tag and commit and placed as Mesa's subproject, so meson downloads
 # nothing. Meson >= 1.5 and Mesa's Python modules come from the venv build-lavapipe.sh uses
 # ($BERINGIA_WORK/gpu/build/pyvenv), made here if it is missing.
 # Output under $BERINGIA_WORK/gpu/dzn: install/lib/libvulkan_dzn.so, dzn_icd.json (for VK_DRIVER_FILES),
