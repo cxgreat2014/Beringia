@@ -17,4 +17,9 @@ void gpud_budget_readback(uint64_t ns);
 // share of what the guest sees as waitUntilCompleted.
 void gpud_budget_wait(uint64_t ns);
 
+// gpud.c's budgets for the two bridge calls the serving loop makes in line that can be long: a command buffer's
+// commit and a texture upload (xm2v_texture_replace_region).
+void gpud_budget_commit(uint64_t ns);
+void gpud_budget_upload(uint64_t ns);
+
 #endif

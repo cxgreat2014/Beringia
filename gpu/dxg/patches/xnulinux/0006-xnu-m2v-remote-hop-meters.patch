@@ -1,0 +1,84 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: the hops of a waited request, for a meter
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d with patches 0001-0005 applied, gpu/xnu-m2v-remote
+(GPL-2.0-or-later); applied by gpu/dxg/scripts/xnulinux.sh.
+
+A caller that waits for an answer (a command buffer's completion, a readback) sees one duration. It is four hops:
+xr_wait's flush of the request, the time until the reader thread has the answer's header (the transport out, the
+server, the transport back), the answer's body, and the hand-over from the reader thread to the waiter. With
+xm2v_remote_hop set (the CPU Metal plugin's XCM PERF histograms set it), xr_wait reports each in ns, so that a slow
+wait can be put on one of them. Unset, the default, it costs one load per wait and per answer.
+
+---
+--- a/gpu/xnu-m2v-remote/client.c	2026-12-09 09:46:03.832961355 +0900
++++ b/gpu/xnu-m2v-remote/client.c	2026-12-09 09:46:03.845076250 +0900
+@@ -19,6 +19,7 @@
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+ #include <sys/uio.h>
++#include <time.h>
+ #include <unistd.h>
+ #ifdef XR_SWITCH	// built into the library that is either (switch.c): these are the remote ones, under other names
+ #include "gen_rename.h"
+@@ -71,8 +72,13 @@
+ static uint64_t xr_next_req = 1, xr_cur_req;
+ static pthread_cond_t xr_pending = PTHREAD_COND_INITIALIZER;
+ unsigned long xm2v_remote_answers, xm2v_remote_bytes_out, xm2v_remote_bytes_in, xm2v_remote_buffer_bytes, xm2v_remote_hashed;
++// The hops of a waited request, in ns, for whoever sets this (the CPU Metal plugin's XCM PERF histograms): kind 0 the
++// request's send (xr_wait's flush, with the transport's wait for room), 1 from there until the reader thread has the
++// answer's header, 2 the answer's body (a long one streams through the ring), 3 from then until the waiter runs again.
++void (*xm2v_remote_hop)(int kind, uint64_t ns);
++static uint64_t xr_hop_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+ 
+-struct waiter { uint64_t req; uint8_t *data; uint64_t len; bool done; pthread_cond_t cv; struct waiter *next; uint64_t status_of, status_serial; };	// status_of: nobody waits, the answer is the status of the command buffer with that id and serial
++struct waiter { uint64_t req; uint8_t *data; uint64_t len; bool done; pthread_cond_t cv; struct waiter *next; uint64_t status_of, status_serial; uint64_t hop_head, hop_done; };	// status_of: nobody waits, the answer is the status of the command buffer with that id and serial
+ static pthread_mutex_t rp_mu = PTHREAD_MUTEX_INITIALIZER;
+ static struct waiter *rp_waiters;
+ static int xr_nwait;	// answers being waited for
+@@ -176,7 +182,10 @@
+ }
+ // Sends what is written, lets go of the stream and waits for the answer. The answer is the caller's to free.
+ static uint8_t *xr_wait(uint64_t req, uint64_t *len) {
++    void (*hop)(int, uint64_t) = xm2v_remote_hop;
++    uint64_t t_in = hop ? xr_hop_now() : 0;
+     xr_flush(); xr_unlock();
++    uint64_t t_sent = hop ? xr_hop_now() : 0;
+     pthread_mutex_lock(&rp_mu);
+     struct waiter **pw = &rp_waiters, *w;
+     while ((w = *pw) && w->req != req) pw = &w->next;
+@@ -184,6 +193,13 @@
+     for (pw = &rp_waiters; *pw != w; pw = &(*pw)->next) ;
+     *pw = w->next; xr_nwait--;
+     pthread_mutex_unlock(&rp_mu);
++    if (hop && w->hop_done) {
++        uint64_t t_run = xr_hop_now();
++        hop(0, t_sent - t_in);
++        hop(1, w->hop_head > t_sent ? w->hop_head - t_sent : 1);
++        hop(2, w->hop_done - w->hop_head);
++        hop(3, t_run - w->hop_done);
++    }
+     uint8_t *d = w->data; if (len) *len = d ? w->len : 0;
+     pthread_cond_destroy(&w->cv); free(w);
+     xm2v_remote_answers++;
+@@ -223,8 +239,10 @@
+     for (;;) {
+         struct xr_ans a;
+         if (!xr_read(&a, sizeof a)) break;
++        uint64_t t_head = xm2v_remote_hop ? xr_hop_now() : 0;
+         uint8_t *d = malloc(a.len + 8);
+         if (!xr_read(d, a.len)) break;
++        uint64_t t_done = t_head ? xr_hop_now() : 0;
+         pthread_mutex_lock(&rp_mu);
+         if (a.req == XR_CALLBACK) {
+             uint64_t token, value; memcpy(&token, d, 8); memcpy(&value, d + 8, 8); free(d);
+@@ -240,7 +258,7 @@
+                 xr_took_status_id(id, serial, d, a.len); free(d);
+                 continue;
+             }
+-            if (w) { w->data = d; w->len = a.len; w->done = true; pthread_cond_signal(&w->cv); } else free(d);
++            if (w) { w->hop_head = t_head; w->hop_done = t_done; w->data = d; w->len = a.len; w->done = true; pthread_cond_signal(&w->cv); } else free(d);
+         }
+         pthread_mutex_unlock(&rp_mu);
+     }
