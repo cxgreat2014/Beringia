@@ -30,3 +30,14 @@ and `tools/disk/gui-user.py` and parts of `tools/disk/hosted-settings.py` (GPL-2
 
 No Apple binaries are part of Beringia. macOS, its kernel collections, kexts, trust caches, SDKs and Kernel Debug Kits
 are Apple's; users supply their own. macOS is a trademark of Apple Inc. Beringia is not affiliated with Apple.
+
+## Pictures
+
+- `docs/images/readme/bering-strait-little-diomede.jpg` is
+  [Little Diomede Island 2018 Drone Photo](https://commons.wikimedia.org/wiki/File:Little_Diomede_Island_2018_Drone_Photo.jpg)
+  by Walter Holt Rose, from Wikimedia Commons, licensed
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0). Changes: scaled to 1920 pixels wide and cropped to
+  1920x864. The changed picture is under the same license.
+- `docs/images/readme/desktop-*.png` are unedited screenshots of the hosted macOS made by Beringia's end-to-end test
+  (run `20261209-082008`). The software shown in them is its owners' (macOS and its applications: Apple Inc.); the
+  screenshots are here to show what the project does.
