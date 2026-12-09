@@ -53,7 +53,11 @@ static int nranges;
 static typeof(alloc_contig_pages_noprof) *p_alloc_contig;
 static typeof(cma_alloc) *p_cma_alloc;
 static typeof(cma_release) *p_cma_release;
+#ifdef CONFIG_DMA_CMA
 static typeof(dma_contiguous_default_area) *p_cma_area;
+#else
+static struct cma **p_cma_area;	/* a kernel built without CMA (Microsoft's WSL2 kernel) has no default area: stays NULL */
+#endif
 
 static int resolve(void)
 {
@@ -234,6 +238,7 @@ static int take_ram(u64 total)
 		return -ENOENT;
 	}
 	bh_logf("ram=: %llu MiB, %s", left >> 20, cma_area() ? "from the CMA area first" :
+		!IS_ENABLED(CONFIG_DMA_CMA) ? "alloc_contig_pages only (this kernel is built without CMA)" :
 		!p_cma_area ? "alloc_contig_pages only (dma_contiguous_default_area is not in kallsyms: CONFIG_KALLSYMS_ALL?)" :
 		"alloc_contig_pages only (no CMA area: cma= on the command line)");
 	while (left) {
