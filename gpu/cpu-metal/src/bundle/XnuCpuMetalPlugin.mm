@@ -623,7 +623,7 @@ static bool xcmSettleIOSurfaceWriter(IOSurfaceRef surf, XcmSurfaceSync *reader) 
         ![(id<XcmIOSurfaceWriting>)writer xcmCommitted])
         return false;
     if (reader && writerSync == reader) {
-        xcmPerfRecord(XCM_PERF_WRITER_SAME, 0);
+        xcmPerfRecord(XCM_PERF_WRITER_SAME, 1);     // a count: xcmPerfRecord takes no zero
         return true;
     }
     uint64_t perf = xcmPerfStart();
