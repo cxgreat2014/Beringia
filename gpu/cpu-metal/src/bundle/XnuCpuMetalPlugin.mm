@@ -235,6 +235,8 @@ enum XcmPerfKind : size_t {
     XCM_PERF_WAIT_EXPLICIT,
     XCM_PERF_WRITER_WAIT,
     XCM_PERF_WRITER_SAME,       /* a count: the reads that had no need to wait (xcmSettleIOSurfaceWriter) */
+    XCM_PERF_SURFACE_SHARED,    /* counts: a texture over an IOSurface that shares the surface's remote texture, */
+    XCM_PERF_SURFACE_NEW,       /* and one that got a remote texture of its own (xcmDev_newTextureIOSurface) */
     XCM_PERF_GET_BYTES,
     XCM_PERF_DISPLAY_FUSED,
     XCM_PERF_DISPLAY_UPLOAD,
@@ -254,7 +256,7 @@ static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
 static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
-    "wait_async", "wait_explicit", "writer_wait", "writer_same", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces",
+    "wait_async", "wait_explicit", "writer_wait", "writer_same", "surface_shared", "surface_new", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces",
     "hop_send", "hop_answer", "hop_body", "hop_wake"
 };
 static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
@@ -530,6 +532,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     IOSurfaceRef _iosurface;
     NSUInteger _iosurfacePlane;
     XcmSurfaceSync *_sync;      // with _iosurface: shared with this texture's views
+    XcmTexture *_surfaceRoot;   // a texture that shares another's remote texture keeps that one alive (xcmSurfaceRoots)
     BOOL _iosurfaceIsYCbCrBacking;
     XcmBuffer *_buffer;
     NSUInteger _bufferOffset;
@@ -3085,6 +3088,72 @@ static id xcmDev_newTiledTextureWithDescriptor(id self, SEL, MTLTextureDescripto
     if (!desc) return nil;
     return xcmDev_newTexture(self, nullptr, desc);
 }
+/*
+ * One remote texture per (IOSurface, plane) in a process.
+ *
+ * Metal gives every newTextureWithDescriptor:iosurface:plane: over one surface the same pixels: the surface is the
+ * storage. Here the storage is a texture in the daemon, and the surface's memory is a copy of it that a command
+ * buffer's completion brings up to date. So two textures over one surface must be two names of one remote texture;
+ * with a remote texture each, the second one waited for the first one's writer to copy into the surface and then
+ * uploaded the whole surface, every time it was made: WindowServer makes one for a window capture's source and one
+ * for its destination each time it captures.
+ *
+ * The table holds, per surface and plane, the texture that owns the remote texture (weakly: a texture holds its
+ * surface, so the surface's id cannot be given to another surface while the entry is alive). A later request gets a
+ * view of it when the remote texture can serve it: the same shape, no usage the remote texture was made without, and
+ * the same pixel format or one the owner allows views in. Otherwise it gets a remote texture of its own as before,
+ * and takes the entry over if it can serve everything the old owner could.
+ */
+static std::mutex gSurfaceRootLock;
+static std::unordered_map<uint64_t, __weak id> gSurfaceRoots;
+
+static inline uint64_t xcmSurfaceRootKey(IOSurfaceRef surface, NSUInteger plane) {
+    return ((uint64_t)IOSurfaceGetID(surface) << 8) | (uint64_t)(plane & 0xff);
+}
+
+static XcmTexture *xcmNewSharedSurfaceTexture(IOSurfaceRef surface, NSUInteger plane, MTLTextureDescriptor *desc)
+    NS_RETURNS_RETAINED;
+static XcmTexture *xcmNewSharedSurfaceTexture(IOSurfaceRef surface, NSUInteger plane, MTLTextureDescriptor *desc) {
+    if (!IOSurfaceGetID(surface)) return nil;
+    XcmTexture *root = nil;
+    {
+        std::lock_guard<std::mutex> lk(gSurfaceRootLock);
+        auto it = gSurfaceRoots.find(xcmSurfaceRootKey(surface, plane));
+        if (it != gSurfaceRoots.end()) root = (XcmTexture *)it->second;
+    }
+    if (!root || !root->_handle || !root->_sync || !root->_iosurface) return nil;
+    if (root->_textureType != desc.textureType || root->_width != desc.width || root->_height != desc.height ||
+        root->_depth != desc.depth || root->_mipLevels != desc.mipmapLevelCount ||
+        root->_sampleCount != desc.sampleCount || root->_arrayLength != desc.arrayLength)
+        return nil;
+    if (desc.usage != root->_usage && (root->_usage == MTLTextureUsageUnknown || (desc.usage & ~root->_usage)))
+        return nil;
+    if (desc.pixelFormat != root->_pixelFormat && !(root->_usage & MTLTextureUsagePixelFormatView)) return nil;
+    XcmTexture *view = (XcmTexture *)[root newTextureViewWithPixelFormat:desc.pixelFormat
+                                                             textureType:desc.textureType
+                                                                  levels:NSMakeRange(0, root->_mipLevels)
+                                                                  slices:NSMakeRange(0, root->_arrayLength)];
+    if (!view || !view->_sync) return nil;
+    view->_usage = desc.usage;
+    view->_surfaceRoot = root;
+    return view;
+}
+
+static void xcmRecordSurfaceRoot(IOSurfaceRef surface, NSUInteger plane, XcmTexture *tex) {
+    if (!IOSurfaceGetID(surface)) return;
+    std::lock_guard<std::mutex> lk(gSurfaceRootLock);
+    if (gSurfaceRoots.size() > 256) {
+        for (auto it = gSurfaceRoots.begin(); it != gSurfaceRoots.end(); ) {
+            id t = it->second;
+            if (!t) it = gSurfaceRoots.erase(it);
+            else ++it;
+        }
+    }
+    __weak id &slot = gSurfaceRoots[xcmSurfaceRootKey(surface, plane)];
+    XcmTexture *old = (XcmTexture *)slot;
+    if (!old || tex->_usage == MTLTextureUsageUnknown || !(old->_usage & ~tex->_usage)) slot = tex;
+}
+
 static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, IOSurfaceRef surface, NSUInteger plane) {
     if (xcmTraceOn()) fprintf(stderr, "XCM enter newTextureIOSurface desc=%p surf=%p plane=%lu\n", (__bridge void *)desc, surface, (unsigned long)plane);
     if (!gXm2vDevice || !desc) return nil;
@@ -3165,6 +3234,14 @@ static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, I
     // Force Shared storage internally so replaceRegion/getBytes sync with IOSurface directly.
     MTLTextureDescriptor *copy = [desc copy];
     copy.storageMode = MTLStorageModeShared;
+    if (surface) {
+        XcmTexture *shared = xcmNewSharedSurfaceTexture(surface, plane, copy);
+        if (shared) {
+            xcmPerfRecord(XCM_PERF_SURFACE_SHARED, 1);
+            [shared syncFromIOSurfaceIfNeeded];     // the surface may have changed under the remote texture
+            return shared;
+        }
+    }
     XcmTexture *tex = xcmDev_newTexture(self, nullptr, copy);
     if (!tex) {
         static int sIosFailLogs = 0;
@@ -3185,6 +3262,8 @@ static id xcmDev_newTextureIOSurface(id self, SEL, MTLTextureDescriptor *desc, I
         tex->_iosurface = surface;
         tex->_iosurfacePlane = plane;
         tex->_sync = [XcmSurfaceSync new];
+        xcmPerfRecord(XCM_PERF_SURFACE_NEW, 1);
+        xcmRecordSurfaceRoot(surface, plane, tex);
         [tex syncFromIOSurfaceIfNeeded];
     }
     return tex;
