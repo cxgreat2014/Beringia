@@ -376,6 +376,12 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   copy (1.9 GB in about 10 s); `BERINGIA_ICON_CACHES=1` makes `chrome-demo.sh` do that. It does not help yet:
   iconservicesagent throws the installed store away and builds its own, and the tool's first version broke a run's
   login ([current-issues.md](current-issues.md#performance)).
+- Where a boot's time goes: `tools/perf/boot-timeline.py RUN_DIR` puts the run's console, its harvested unified log
+  (`macos-logs/`), the loader's statistics and, with `--frames` and `--gpud-log`, the screenshots and the presents on
+  one clock, the guest's `mach_absolute_time`: when the kernel, launchd, WindowServer, loginwindow (each login state),
+  the Dock and the Finder came, when loginwindow reached `LoginComplete` (the desktop usable), how busy the hosted CPUs
+  were in each stretch and who wrote the log there. `--json`, and `--table A.json B.json ...` for several runs side
+  by side. A phase no source shows is printed as missing, never as 0.
 - What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0063) makes XNU time every host call's round
   trip and print a line per kind every 30 s; `beringia_xnu.ko stats_timing=1` (writable: `echo 1 >
   /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py
