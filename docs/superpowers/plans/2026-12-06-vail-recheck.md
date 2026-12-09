@@ -201,11 +201,12 @@ git commit -m "feat(debug): capture the internal-adapter-info reply by an ordere
 - Consumes：Task 2 的脚本；`tools/winview/build-vail.sh` 构建出的 `vail-share`（输出目录以脚本里的 `$out` 为准）。
 
 - [ ] **Step 1: 抓能力位**
+  - 2026-12-09 没做成：脚本的前置检查不通过（WSLg 的 Xwayland 开着 `/dev/dxg`）。由 [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md) 的 Task 12 接手。
   - 确认 runq 空闲后，以 root 运行 `tools/debug/vail-capture.sh`。
   - 预期：退出码 0，输出 `VAIL_STATUS=captured`，并给出 `VAIL_SUPPORTED` 和 `VAIL_W3`。
   - 如果 WSL VM 在过程中重启，在 `steps.txt` 的最后一步旁注明，并在报告里写出来。之后最多重试一次，因为 b4 文档说有序重绑一次就成功了。
 
-- [ ] **Step 2: ShareWithHost 复测**
+- [x] **Step 2: ShareWithHost 复测** — `2358ee4`
   - 构建：`tools/winview/build-vail.sh`。
   - 往 `/dev/kmsg` 写一个标记，然后运行 `vail-share`，把它的 stdout 和 stderr 存成证据目录下的 `share.txt`。
   - 取标记之后的 dmesg 中含 `share object with host` 的行，存成 `share-dmesg.txt`。
@@ -220,7 +221,7 @@ git commit -m "feat(debug): capture the internal-adapter-info reply by an ordere
 - Modify: `docs/research/2026-12-06-b4-capability-probe.md`：在文件开头加一段复核说明，并删掉或标注 `:86-90` 的无证据数值
 - Modify: `docs/superpowers/plans/2026-12-06-144hz-readback-zerocopy.md:38`：更新 Z0 那一行的状态，并引用新文档
 
-- [ ] **Step 1: 按判读表下结论**。判读表是事先写好的；表里没有的组合一律记为“未判定”。
+- [x] **Step 1: 按判读表下结论**。判读表是事先写好的；表里没有的组合一律记为“未判定”。 — `2358ee4`（第 4 行：未捕获）
 
 | BTF 偏移 | 捕获的 w3 bit 2 | ShareWithHost | 判读 | Z0 |
 |---|---|---|---|---|
@@ -230,14 +231,14 @@ git commit -m "feat(debug): capture the internal-adapter-info reply by an ordere
 | 12:2 | 未捕获 | 任意 | 能力位仍然未知 | 只按 ShareWithHost 的结果陈述，Z0 记“未知” |
 | 不是 12:2 | — | — | 解码常量错了 | 回到 Task 1 |
 
-- [ ] **Step 2: 写 `docs/research/2026-12-06-vail-recheck.md`**
+- [x] **Step 2: 写 `docs/research/2026-12-06-vail-recheck.md`** — `2358ee4`
   - 内容：`pahole.txt`、`probe.log`、`share-dmesg.txt` 中原样引用的行，证据目录路径，命中判读表的哪一行，以及下一步。
   - 没有原始行支撑的内容一律不写。
 
-- [ ] **Step 3: 修正 b4 文档和 144hz 计划第 38 行**
+- [x] **Step 3: 修正 b4 文档和 144hz 计划第 38 行** — `2358ee4`
   - 只改状态，并引用新文档，不重写别的内容。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit** — `2358ee4`
 
 ```bash
 git add docs/research/2026-12-06-vail-recheck.md docs/research/2026-12-06-b4-capability-probe.md docs/superpowers/plans/2026-12-06-144hz-readback-zerocopy.md
