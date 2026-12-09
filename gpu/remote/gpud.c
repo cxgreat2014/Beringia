@@ -145,6 +145,7 @@ static int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *)
 #define xm2v_command_buffer_new gpud_command_buffer_new
 #define xm2v_command_buffer_release gpud_command_buffer_release
 #define xm2v_command_buffer_commit gpud_command_buffer_commit
+#define xm2v_command_buffer_wait_until_completed gpud_command_buffer_wait_until_completed
 #define xm2v_render_encoder_new gpud_render_encoder_new
 #define xm2v_render_encoder_set_pipeline gpud_render_encoder_set_pipeline
 #define xm2v_render_encoder_set_vertex_texture gpud_render_encoder_set_vertex_texture
@@ -324,7 +325,7 @@ struct budget_metric {
 static struct budget_metric registration_total, registration_readback;
 static struct budget_metric fused_total, fused_readback;
 static struct budget_metric upload_total, upload_copy;
-static struct budget_metric readback;
+static struct budget_metric readback, wait_completed;
 static uint64_t fused_ack_ok, fused_ack_fail;
 static uint64_t upload_ack_ok, upload_ack_fail;
 static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -361,6 +362,8 @@ static void *ring_stats(void *unused)
 		budget_report(&upload_copy, "upload_copy", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		budget_report(&readback, "readback", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&wait_completed, "wait_completed", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		fprintf(stderr, "[%d] UPLOAD ack_ok=%llu ack_fail=%llu\n", getpid(),
 			(unsigned long long)upload_ack_ok, (unsigned long long)upload_ack_fail);
@@ -476,6 +479,12 @@ static void budget_record(struct budget_metric *m, uint64_t ns, pthread_mutex_t 
 void gpud_budget_readback(uint64_t ns)
 {
 	budget_record(&readback, ns, &registration_lock);
+}
+
+/* The bridge's wait for a command buffer, timed in its gputrace wrapper (gputrace.c). */
+void gpud_budget_wait(uint64_t ns)
+{
+	budget_record(&wait_completed, ns, &registration_lock);
 }
 
 static void budget_percentile(const struct budget_metric *m, unsigned int pct, char out[24])

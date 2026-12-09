@@ -13,4 +13,8 @@ void gputrace_flush(void);
 // gpud.c's budget for the plain xm2v_texture_get_bytes call (the display readback path).
 void gpud_budget_readback(uint64_t ns);
 
+// gpud.c's budget for the bridge's wait for a command buffer (server.c's wait, on a thread of its own): the GPU's
+// share of what the guest sees as waitUntilCompleted.
+void gpud_budget_wait(uint64_t ns);
+
 #endif

@@ -615,6 +615,17 @@ void gpud_command_buffer_release(Xm2vCommandBuffer *cb)
 	xm2v_command_buffer_release(cb);
 }
 
+/* server.c's wait for a command buffer that is not done yet (gpud.c answers the done ones without a wait): the
+ * bridge call, timed for the wait_completed budget. No trace line: the commit has one. */
+bool gpud_command_buffer_wait_until_completed(Xm2vCommandBuffer *cb, uint64_t timeout_ms)
+{
+	uint64_t t0 = trace_now_ns();
+	bool ok = xm2v_command_buffer_wait_until_completed(cb, timeout_ms);
+
+	gpud_budget_wait(trace_now_ns() - t0);
+	return ok;
+}
+
 bool gpud_command_buffer_commit(Xm2vCommandBuffer *cb)
 {
 	bool ok = xm2v_command_buffer_commit(cb);
