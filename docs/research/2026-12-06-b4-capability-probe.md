@@ -1,8 +1,13 @@
 # B4 capability probe: is_vail_supported = 0 (2026-12-06)
 
+> **Re-check, 2026-12-09.** No raw reply was kept with the value below, and it could not be read again: the capture
+> script refuses while WSLg holds `/dev/dxg`. What is checked is that the host refuses `ShareWithHost` with
+> `0xc0000001`; whether the capability bit is the reason is not known. Read "closed on this machine" and the adapter
+> values below as unverified. The record: [2026-12-06-vail-recheck.md](2026-12-06-vail-recheck.md).
+
 Status: **READ. The host reports `is_vail_supported = 0`.** VAIL object sharing
 (`ShareWithHost`) is not supported by this host, so B4 / true zero-copy (Z0) is **closed
-on this machine**; the `c0000001` refusals of a 16 MiB heap and a shared fence were a host
+on this machine**; the `0xc0000001` refusals of a 16 MiB heap and a shared fence were a host
 capability limit, not a flag or object-type mistake. `va_backed_vm = 1`,
 `async_msg_enabled = 1`, `hw_sch_enabled = 1` were read in the same answer.
 
@@ -83,7 +88,8 @@ Every item that can be checked is already satisfied, yet the host still reports
 | `GpuVirtualizationFlags` | absent under `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers` (no `WDDMVersion` value either) | a dev override, not a normal switch; absent |
 | IOMMU isolation | this is WSL's Mirror assignment, not a GPU-P partition | not applicable |
 
-The full adapter info read in the same probe explains the gap: `types = 0x000c03` is
+*(2026-12-09: the values in this paragraph come from the same probe output, of which no raw copy was kept:
+unverified.)* The full adapter info read in the same probe explains the gap: `types = 0x000c03` is
 `post_device | post_device_certain | child_id_support_dwm_clone(2)` with **no
 `virtual_render_device` bit**, the description is the physical **NVIDIA GeForce RTX 3060 Ti**,
 and `va_backed_vm = 1, async_msg_enabled = 1, hw_sch_enabled = 1` — the host knows the GPU

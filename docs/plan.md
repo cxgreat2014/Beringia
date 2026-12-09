@@ -74,11 +74,12 @@ evidence is in [current-issues.md](current-issues.md).
    [the hosted-CPU wedge watch](superpowers/plans/2026-12-06-hosted-cpu-wedge-watch.md) (a CPU wedged in run
    `20261206-145440` and the fail-fast reset the VM with no record of where it stood),
    [the boot black screen](superpowers/plans/2026-12-06-boot-black-screen.md) (guest about 16-50 s, run
-   `20261206-144859`) and [the VAIL re-check](superpowers/plans/2026-12-06-vail-recheck.md) (the probe is in the tree
-   since `5c02e52`; no capture yet).
-2. The per-frame readback cost: [the 144 Hz readback and zero-copy plan](superpowers/plans/2026-12-06-144hz-readback-zerocopy.md)
-   and [its cost runs](superpowers/plans/2026-12-06-readback-cost-runs.md). One synchronous readback in the guest
-   already takes longer than a 144 Hz frame (11.75 ms against 6.944 ms in run `20261206-025613`'s `xcm-perf.log`).
+   `20261206-144859`) and [the VAIL re-check](research/2026-12-06-vail-recheck.md) (2026-12-09: the host still
+   refuses `ShareWithHost` with `0xc0000001`; the capability bit could not be captured while WSLg holds `/dev/dxg`).
+2. The display's frame rate: [the display frame rate plan](superpowers/plans/2026-12-09-display-frame-rate.md).
+   Three causes were fixed on 2026-12-09 (26.8 and 36.8 frames a second in P1 run `20261209-115515`, from 13.4 and
+   14.8); the limit now is WindowServer's main thread waiting for the host
+   ([research/2026-12-09-display-frame-rate.md](research/2026-12-09-display-frame-rate.md)).
 3. The consolidation: one tree and branch, runs and their protection list, these status documents
    ([ADR 0012](adr/0012-trees-branches-and-run-locations.md),
    [the branch reconciliation](research/2026-12-06-branch-reconciliation.md)).
@@ -89,9 +90,9 @@ onto `4364d17` (replaced by the consolidation). Its long T13 reasoning is in the
 audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026-12-06-problem-audit.md)).
 
 **Next: two tracks in parallel** (they touch disjoint files; the run queue serializes their boots).
-- **A. Display and smoothness** (`kexts/BeringiaFramebuffer`, `gpu/`, `host/gpu.c`): the readback cost, then the
-  direct write into the guest's pages with an acknowledged present (Z1), then Chrome's GPU rasterization. One chain;
-  do not measure Chrome's GPU path before the readback is settled.
+- **A. Display and smoothness** (`kexts/BeringiaFramebuffer`, `gpu/`, `host/gpu.c`): the display frame rate plan (the
+  waits on WindowServer's main thread, the readbacks nobody reads, the buffer hashing), then Chrome's GPU
+  rasterization. One chain; do not measure Chrome's GPU path before the display path is settled.
 - **B. Image and applications** (`tools/disk`, `scripts/run`, the image build): T22's APFS container (System, Data,
   Preboot, VM), brought onto this branch from the rescue commit `2b2a81d`, and a prewarmed golden image (T6), then
   mds, Spotlight and Finder, then Xcode, CLT, Homebrew, pkg and DMG. One image build serves all of it; do not install

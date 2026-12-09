@@ -16,8 +16,10 @@ disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
 > failed: the desktop and the Dock's icons are drawn, macOS gets an address by DHCP, `beringia exec` runs a command in
 > it, Chrome asks for `www.baidu.com`, takes typing, opens its menus and scrolls the page, and the run halts cleanly.
 > On the GPU path WindowServer renders through a remote Metal device on the host's GPU (an RTX 3060 Ti through Mesa's
-> dozen): in P1 run `20261206-025613` the display ring showed all 2099 frames it was sent, but a capture of one window
-> averaged 6.8 and 12.6 frames a second, where the goal is 144 at 1920x1080 ([ROADMAP.md](ROADMAP.md#goal-144-hz)).
+> dozen): in P1 run `20261209-115515` the display ring showed all 8,682 frames it was sent, and a capture of one window
+> averaged 26.8 and 36.8 frames a second at 1280x800 (6.8 and 12.6 on 2026-12-06;
+> [what was fixed](docs/research/2026-12-09-display-frame-rate.md)), where the goal is 144 at 1920x1080
+> ([ROADMAP.md](ROADMAP.md#goal-144-hz)).
 > Safari, Terminal and TextEdit windows and `ssh` into macOS rest on runs from before 2026-12-04, archived on E: and
 > not re-checked since, and the baseline skips those checks for want of an ssh key
 > ([docs/plan.md](docs/plan.md#goal-parity-with-xnulinux), the Applications and Network rows). It is still bring-up: a hand-built system image, AMFI relaxed, and open problems with plans: a

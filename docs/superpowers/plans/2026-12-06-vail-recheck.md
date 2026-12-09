@@ -1,5 +1,5 @@
 # VAIL 能力复核：is_vail_supported 与 ShareWithHost 的原始证据 Implementation Plan
-**状态：** active（证据见 [INDEX.md](INDEX.md)）
+**状态：** superseded，由 [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用可以复跑的工具，加上保存下来的原始输出，重新判定本机 host 是否支持 VAIL 对象共享。判定依据有两条：一是 `is_vail_supported` 能力位，二是 `LX_DXSHAREOBJECTWITHHOST` 的实际返回。据此确定 144hz 计划里 Z0 的状态。
@@ -224,7 +224,7 @@ git commit -m "feat(debug): capture the internal-adapter-info reply by an ordere
 
 | BTF 偏移 | 捕获的 w3 bit 2 | ShareWithHost | 判读 | Z0 |
 |---|---|---|---|---|
-| 12:2 | 0 | 失败 `c0000001` | host 不提供 VAIL 对象共享（已核实） | 本机关闭 |
+| 12:2 | 0 | 失败 `0xc0000001` | host 不提供 VAIL 对象共享（已核实） | 本机关闭 |
 | 12:2 | 1 | 失败 | 能力位在，但请求被拒：对象类型或参数有问题 | 重开，另写计划，先查 `vail_share.cpp` 里对象的创建参数 |
 | 12:2 | 1 | 成功（句柄非零） | 可用 | 重开，另写实现计划 |
 | 12:2 | 未捕获 | 任意 | 能力位仍然未知 | 只按 ShareWithHost 的结果陈述，Z0 记“未知” |

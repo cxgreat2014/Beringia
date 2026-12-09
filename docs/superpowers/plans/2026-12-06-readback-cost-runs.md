@@ -1,5 +1,5 @@
 # 144Hz 读回路径：测量、低成本杠杆与 Z1/B7 异步管线（下一步完整计划）
-**状态：** active（证据见 [INDEX.md](INDEX.md)）
+**状态：** superseded，由 [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用三次受控测量（基线、read-whole A/B、flush trace）确定读回的哈希与次数成本，然后按证据依次落地四个可试方向——fused/upload 默认、持久 staging 读回、daemon 读回异步化、B7 guest 事务门——并在数据支持时实现 Z1（host 写 guest 页 + PRESENT ACK），每一步都有明确的 go/no-go。

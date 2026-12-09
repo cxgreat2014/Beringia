@@ -35,9 +35,9 @@
 
 | 档 | 含义 | 已验证的事实 | 当前判定 |
 |---|---|---|---|
-| **Z0 真零拷贝** | guest 渲染的 GPU 纹理直接给 host 显示端（B4 / VAIL `ShareWithHost`） | host 对 heap 和 fence 都回 `c0000001`；guest 收到 `is_vail_supported` 能力位但 dxgkrnl 丢弃（`dxgvmbus.c:1289-1326`） | **未知，待 E4 一位探针**；若为 0 则本机永久关闭 |
+| **Z0 真零拷贝** | guest 渲染的 GPU 纹理直接给 host 显示端（B4 / VAIL `ShareWithHost`） | host 对 heap 和 fence 都回 `0xc0000001`；guest 收到 `is_vail_supported` 能力位但 dxgkrnl 丢弃（`dxgvmbus.c:1289-1326`） | **未知**：2026-12-09 复测，`ShareWithHost` 仍回 `0xc0000001`，能力位没能抓到（[研究记录](../../research/2026-12-06-vail-recheck.md)） |
 | **Z1 host→guest 直写 + PRESENT ACK** | daemon 把帧写进 guest IOSurface 页表（PRESENT 已带 `pagelist_pa/pages`），PRESENT 应答即“页已写好”的 ACK；guest 双 surface 交替 | 页表映射与 `BERINGIA_GPU_GUEST_MAP_BASE` 已有原型；上次直写失败是因为没有完成 ACK（`high-refresh.md:906-924`） | **可行，需 B7 guest 事务门配套**；E5 先做协议与 gate，不先写产品代码 |
-| **Z2 现状** | guest `syncToIOSurface` 读回 + ring 回传 | 每帧 5–9 次、每次 daemon 8.3–9.0 ms；单次已超 6.944 ms 预算 | 144 不可达；E1–E3 决定能省多少 |
+| **Z2 现状** | guest `syncToIOSurface` 读回 + ring 回传 | 每帧 5–9 次、每次 daemon 8.3–9.0 ms；单次已超 6.944 ms 预算 | 这一行的数字已过时：2026-12-09 找到并修掉了三个原因，见 [研究记录](../../research/2026-12-09-display-frame-rate.md) |
 
 关键算术：144 Hz = 6.944 ms/帧；一次同步读回 ≥8 ms。**即使每帧只剩 1 次读回也不够**；144 只能来自“重叠”（Z1/Z2 + 异步）或“消除 guest 侧读回”（Z1）。Z0 若可用则是唯一真正无拷贝的路线，但它被 host 的能力位卡住，先花最小成本探明。
 

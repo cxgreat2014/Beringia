@@ -20,7 +20,7 @@ D: on 2026-12-07; what rests on them (screenshots, e2e results, console) is as r
 
 ## Now (2026-12-07)
 
-Work happens on the branch `work-144hz` ([ADR 0012](docs/adr/0012-trees-branches-and-run-locations.md)). The pinned
+Work happens on `main` ([ADR 0012](docs/adr/0012-trees-branches-and-run-locations.md)). The pinned
 baseline is run `20261207-012709` ([docs/baseline.md](docs/baseline.md)): on 4 hosted CPUs, with WindowServer
 compositing into the framebuffer, it passes 17 end-to-end checks and fails none (the desktop and the Dock's icons
 drawn, a DHCP lease, `beringia exec`, Google Chrome taking typing, opening its menus and scrolling, a clean halt).
@@ -44,14 +44,16 @@ making a new frame every 6.944 ms and each one presented
 
 | Part | Measured | Evidence |
 |---|---|---|
-| macOS's frames: P1's capture of one window, WindowServer on the remote Metal device | 6.8 frames a second (phase A) and 12.6 (phase B); Route C's gate asks at least 55 | run `20261206-025613`: `summary.txt:5` and `:10` in `/home/solar/beringia-work/p1/evidence-20261206-025613/`; `tests/gpu/route-c-e2e.py:409` |
-| One readback in the guest (`get_bytes`) | 11.75 ms on average over 13,621 calls, against 6.944 ms for a whole frame | the same run's `xcm-perf.log` |
+| macOS's frames: P1's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `/home/solar/beringia-work/p1/evidence-<id>/`; `tests/gpu/route-c-e2e.py:409`; run `20261206-025613` |
+| What a frame waits for in the guest | Of 1,909 samples of WindowServer's main thread: 742 in CoreDisplay's two waits a frame (the host finishing the frame, the scanout's readback), 464 in the window capture P1 itself runs, 188 hashing buffers at commit | run `20261209-115515`: `windowserver-sample.txt`; [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md), section 6 |
 | The first true-GPU baseline, 1280x800 | 4.949 display updates a second over 454 s; the daemon's readback 7.291 ms on average | run `20261204-214144`: `trial/frame-budget.md` |
 | The Windows side alone: the VAIL relay and a D3D11 presenter, synthetic frames, no guest | 17,263 new frames uploaded in 120 s (143.86 a second), 143.98 presents a second | `/home/solar/beringia-work/build144-b4/vail/present-20261205-003/present.log` |
 
-So the Windows side carries 144 frames a second, macOS makes 6.8-12.6 of them, and one synchronous readback in the
-guest already takes longer than a frame. Plans: [the readback cost and zero copy](docs/superpowers/plans/2026-12-06-144hz-readback-zerocopy.md),
-[the VAIL re-check](docs/superpowers/plans/2026-12-06-vail-recheck.md).
+So the Windows side carries 144 frames a second and macOS makes 27-38 of them at 1280x800. Three causes were fixed on
+2026-12-09 (dzn's upload buffers, the display readback inside the daemon's serving loop, several remote textures for
+one IOSurface); what is left is the guest waiting for the host twice a frame, and pixels and buffers copied between
+the two sides. The plan: [display frame rate](docs/superpowers/plans/2026-12-09-display-frame-rate.md). Whether the
+host can share GPU objects is still not known: [the VAIL re-check](docs/research/2026-12-06-vail-recheck.md).
 
 ## History
 

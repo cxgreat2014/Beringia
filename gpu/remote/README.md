@@ -23,12 +23,14 @@ the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's
     gpu/dxg/scripts/test-m2v-remote.sh           # the bridge for Linux and t2.metallib, once
     gpu/remote/scripts/build.sh                  # -> $BERINGIA_GPUD_OUT/ (scripts/lib/env.sh: $BERINGIA_WORK/gpu/remote/)
     gpu/remote/scripts/test-loopback.sh [dzn|lvp ...]   # -> $BERINGIA_GPUD_OUT/results/summary.txt
+    gpu/remote/scripts/test-alloc-churn.sh       # dzn: the D3D12 allocations of the bench's steady state (at most 60)
     make -C tests/gpu/kmod KDIR=$LINUX_KDIR      # the test module (tests/gpu/run.sh builds it too)
     sudo tests/gpu/run.sh                        # as root, alone on the machine (the run queue)
 
 `build.sh` fetches xnulinux at the commit [`xnulinux.sh`](../dxg/scripts/xnulinux.sh) pins (`4a9ff2d`, GPL-2.0-or-later)
-and compiles its `server.c` and `client.c` unchanged from that checkout: nothing of xnulinux is copied here and no
-patch is carried. `gpud.c` includes `server.c` with `recv`, `send`, `main` and `pthread_create` defined to its own
+and compiles its `server.c` and `client.c` from that checkout with the patches of
+[`../dxg/patches/xnulinux/`](../dxg/patches/xnulinux/) applied (the ring transport, the fused display operations, the
+readbacks on threads of their own, the meters): nothing of xnulinux is copied here. `gpud.c` includes `server.c` with `recv`, `send`, `main` and `pthread_create` defined to its own
 functions, and `loopclient.c` includes `client.c` with `recv`, `send` and `connect` defined likewise. Outside a ring
 those functions are the socket calls. It builds in a few seconds, with no warnings under xnulinux's flags.
 
@@ -303,6 +305,27 @@ A scan of metal2vulkan's representation of every Metal pixel format on both devi
 blending, storage) finds, with the patch, these gaps on dzn that lavapipe does not have: `A1BGR5Unorm` (no
 `R5G5B5A1`), `BGRA4Unorm` (no `VK_EXT_4444_formats`) and linear filtering of the stencil-bearing depth formats.
 `BGRA8Unorm`, `RGBA16Float`, `BGR10A2Unorm` and the extended-range formats render and blend as on lavapipe.
+
+## Measuring the display path
+
+What a frame costs is measured at four places; [the 2026-12-09 record](../../docs/research/2026-12-09-display-frame-rate.md)
+shows them in use.
+
+- **In the guest**, the Metal plugin's `XCM PERF` lines in the unified log, one per kind every 15 s (a bundle built
+  with `BERINGIA_XCM_PERF_DEFAULT=1`, or `XNU_CPU_METAL_PERF` in the process's environment): `wait_async` and
+  `wait_explicit` (a command buffer's completion, awaited by the plugin or by the caller), `writer_wait` and
+  `writer_same` (a read of an IOSurface texture that had to wait for the surface's writer, or had not),
+  `surface_shared` and `surface_new` (a texture over an IOSurface that shares the surface's remote texture, or got
+  its own), `display_fused` and `display_upload` (a surface read back or uploaded), `flush_iosurfaces`, the four
+  `hop_*` of a waited request, and a `buffers` line (buffers by storage mode, `didModifyRange:`, megabytes hashed
+  and sent at commit).
+- **In a serving process**, with `XM2V_STATS`: every 10 s the counters, the budgets (`loop_busy`, `fused_total`,
+  `fused_readback`, `wait_completed`, ...), the loop's time by operation, and the ring's line, where `for room`
+  counts the sleeps of a writer that found the ring full.
+- **In the supervisor**, the `FRAME` line of each present (`shown`, `unknown`, `dropped`) and the `FUSED` and
+  `UPLOAD` acknowledgements (`ack_fail` must stay 0).
+- **Two tests without a guest**: `display-readback-offload` in `test-loopback.sh` (a light request during a
+  4096x4096 display readback answers within 5 ms) and `test-alloc-churn.sh`.
 
 ## Not done here
 
