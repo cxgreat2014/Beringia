@@ -70,12 +70,15 @@
 - [ ] 提交。
 
 ### Task 3：清点并处理其它会睡眠的主机调用
-- [ ] 逐个读：block I/O、`CPU_START`、`debug_halt_block`、idle、yield，以及 `bh_cpu_start` 里的 `wait_for_completion`（`host/cpu.c:580`）。
+- [x] 逐个读：block I/O、`CPU_START`、`debug_halt_block`、idle、yield，以及 `bh_cpu_start` 里的 `wait_for_completion`（`host/cpu.c:580`）。
   - 写明它们在 Linux 里等什么，那件事会不会落在托管 CPU 上；
   - 写明 XNU 在调用它们的时候，会不会有别的 CPU 关着中断等调用者（读 XNU 的调用点：`mp.c` 的 rendezvous、TLB shootdown、`hw_lck_ticket`）。
-- [ ] 能成环的，按 Task 2 的原则改，或者列出为什么不会成环。每一项都要有测试，或者源码依据。提交。
+- [x] 能成环的，按 Task 2 的原则改，或者列出为什么不会成环。每一项都要有测试，或者源码依据。提交。
 
 ### Task 4：托管期间隔离被占用的 Linux CPU
+
+**2026-12-09：没有实现。** isolated partition 在发行版的 cgroup 命名空间里建不出来；主机空闲时的测量没有发现要挡在外面的东西；剩下的办法会动别的项目的进程，要先经用户同意。依据在研究记录的“隔离被占用的 Linux CPU”一节。下面各步保持未勾。
+
 - [ ] 读 6.18 的源码，确定哪些接口能在运行期把一组 CPU 从 Linux 的延迟工作里拿走，以及各自的限制：
   - unbound workqueue 的 cpumask（`/sys/devices/virtual/workqueue/cpumask`）；
   - cpuset 的 isolated partition；
@@ -89,9 +92,9 @@
 - [ ] 顺带测量：隔离前后，4、6、8 个 CPU 的 Chrome 交互集（`tools/perf/chrome-set.sh`）各跑一次，数字进研究记录。提交。
 
 ### Task 5：验证与文档
-- [ ] 100 次 CPU 启动的循环（自测或 `boot.sh` 的短启动）零阻塞；一次 P1 和一次 e2e 正常。
-- [ ] 文档：
+- [x] 100 次 CPU 启动的循环（自测或 `boot.sh` 的短启动）零阻塞；一次 P1 和一次 e2e 正常。
+- [x] 文档：
   - `docs/current-issues.md` 的 “A hosted CPU wedges” 行按证据更新，关闭的写明依据；
   - `docs/debugging.md` 里监视行的读法；
   - `docs/superpowers/plans/INDEX.md`。
-- [ ] 检查器结果 DANGLING 0，提交。
+- [x] 检查器结果 DANGLING 0，提交。

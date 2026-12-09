@@ -98,8 +98,68 @@
 - trace 文件里的行数与内核日志一致：第 1 轮 183/183，最后一行 `beringia_host unloaded` 也写出了；
 - 原有的 7 个自测全部 PASSED，每个的 trace 行数都等于内核日志行数（作业名 `wedge-regress`）：plain、sleep+tamper、wedge、restart、boot_idt、nmi=4000、tr。
 
-**还没做的**（计划 Task 3–5）：
-- 其它会睡眠的主机调用的清点：block I/O、`bh_cpu_start` 里的 `wait_for_completion`、`debug_halt_block`；
-- 托管期间把被占用的 Linux CPU 从 Linux 的延迟工作里隔离出来；
-- 一次真实开机上的验证；
-- 上面那个 9p 变慢的原因。
+## 其它会睡眠的主机调用（2026-12-09，计划 Task 3）
+
+**成环的条件**。托管 CPU 在主机调用里睡在 Linux 中时，不回应 XNU 的 IPI。需要它回应的另一个 XNU CPU 在外部世界里自旋：
+- `mp_rendezvous_action` 等所有 CPU 进入（`osfmk/i386/mp.c:897-903`；关着中断时只轮询 TLB flush），发起者等 `mp_rv_complete`（`osfmk/i386/mp.c:984-986`，超时 panic）；
+- `pmap_flush_tlbs` 等每个 CR3 活跃的 CPU 应答（`osfmk/x86_64/pmap.c:3059`、`osfmk/x86_64/pmap.c:3091-3107`）。
+
+自旋的 CPU 关着中断时，它所在的 Linux CPU 对 Linux 不可用。睡着的调用者等的那件事如果要用到这个 Linux CPU，环就闭合。run `20261207-162831` 是这个形状。
+
+| 主机调用 | 睡在哪里 | 在 Linux 里等什么 | 结论与依据 |
+|---|---|---|---|
+| 块 I/O：flush、读写 | `loader/hostcalls.c:390-392`、`loader/hostcalls.c:421-437`。`block_io_enter`（`loader/hostcalls.c:229-234`）打开抢占和中断，拿互斥锁 `block_io_lock` | `bh_file_sync` → `vfs_fsync`（`host/main.c:233-235`）；`bh_file_rw` → `kernel_read`、`kernel_write`（`host/main.c:225-229`）：页缓存、文件系统、块层 | 实测不成环，见下表。互斥锁的持有者是另一个睡在同一段 I/O 里的托管 CPU，不是自旋者 |
+| `CPU_START` | `loader/hostcalls.c:580-582` 打开抢占和中断后调 `bh_cpu_start`（`host/cpu.c:579`） | 新 CPU 的线程在它自己的 Linux CPU 上跑起来；这个 Linux CPU 此时还没有进外部世界 | 它周围的日志行是 Task 1 找到的那一环，`9e41f49` 已修。修复后的启动次数见“验证”一节 |
+| `IDLE` | `loader/hostcalls.c:539-550` → `bh_idle`，`schedule_hrtimeout_range`（`host/cpu.c:981`、`host/cpu.c:984`） | 定时器、kick | 设计如此。XNU 先把这个 CPU 标成空闲（`osfmk/i386/pmCPU.c:131` 的 `MARK_CPU_IDLE`，定义在 `osfmk/i386/pmap.h:858-862`），TLB flush 不等它（`osfmk/x86_64/pmap.c:3059`） |
+| `YIELD` | `loader/hostcalls.c:587-589` → `bh_yield`，`cond_resched`（`host/cpu.c:867-874`） | 一次调度 | 设计如此 |
+| `debug_halt_block` | `loader/hostcalls.c:75-79`，`msleep(15000)` | 定时器 | 调试开关，默认关 |
+
+**块 I/O 的自测**（`selftest_io=N selftest_io_file=PATH`，`host/selftest.c`，`ba08a47`）：
+- 每第 N 次 yield，像 `block_io_enter` 那样打开抢占和中断、拿一把互斥锁，写 64 KiB，每第 8 次再 `fsync`，并计时；有一次失败或者达到 1 s，自测就失败。
+- 配合 `selftest_wedge=10`：另一个 CPU 在外部世界关着中断自旋 10 s。
+- 4 个 CPU，每轮 24 s，目标轮流是 ext4 上的一个文件和这种文件上的 loop 设备（作业名 `wedge-io`）。
+
+| 轮 | 目标 | I/O 次数 | 最长一次 | 1 s 以上 / 失败 |
+|---|---|---|---|---|
+| 1 | ext4 上的文件 | 1992 | 6 ms | 0 / 0 |
+| 2 | loop 设备 | 1983 | 27 ms | 0 / 0 |
+| 3 | ext4 上的文件 | 1961 | 13 ms | 0 / 0 |
+| 4 | loop 设备 | 1979 | 8 ms | 0 / 0 |
+
+- 第 3 轮进行中，另一个脚本误调了一次 `scripts/run/stop.sh`（模块还在加载中）。这一轮照常通过，但不计入结论。
+- 没有覆盖：磁盘镜像放在 9p（`/mnt/c`）上。Task 1 的延迟就出在 9p 上；run 用的镜像在 ext4 上（`$BERINGIA_WORK/assets`）。
+
+## 隔离被占用的 Linux CPU：没有实现（计划 Task 4）
+
+- 内核的 cpuset isolated partition 在这里建不出来。发行版在 cgroup 命名空间里（`/proc/self/cgroup` 是 `0::/non-systemd`）：可见的根的 `cpuset.cpus.exclusive` 不可写（“Operation not permitted”），子分区读回 `isolated invalid (Invalid cpu list in cpuset.cpus.exclusive)`。
+- 剩下的办法是改发行版顶层 cgroup 的 `cpuset.cpus` 和内核线程的亲和。这会动到别的项目的进程，要先经用户同意。
+- 测量（run `20261209-090848`，`scripts/run/desktop.sh` 150 s，主机上没有别的负载；作业名 `hosted-steal`）。观察 218 s，托管的 Linux CPU 1–4 上：
+
+| 量（每个 CPU，`/proc/stat` 的差值） | 数值 |
+|---|---|
+| user + nice | 0.00–0.12 s |
+| system | 69–83 s |
+| idle | 115–133 s |
+| iowait | 4.1–6.8 s |
+| irq + softirq | 0.3–1.7 s |
+
+- 同一段时间 CPU 0 的 irq + softirq 是 27.8 s：hv_sock 的通道都在它上面。
+- 可运行的用户线程在这四个 CPU 上出现 9 次，其中 8 次是采样器自己的 `ps`。
+- 内核线程在发行版的 PID 命名空间里看不到，`/proc/schedstat` 不存在，所以没有 run-queue 等待时间这个量。
+- 结论：主机空闲时，这四个 CPU 上没有要挡在外面的东西。主机有负载（别的项目在构建）时，**未核实**。
+
+## 验证（计划 Task 5）
+
+- `9e41f49` 之后的真实开机 9 次（run `20261209-073412`, `20261209-074641`, `20261209-075829`, `20261209-080428`, `20261209-082008`, `20261209-083259`, `20261209-084744`, `20261209-085426`, `20261209-090848`），共启动 27 个从 CPU。其中有一次 P1（`20261209-075829`）和两次 e2e（`20261209-080428`、`20261209-082008`）。
+  - 运行期间监视没有报告过卡住：9 个 `trace.txt` 里都没有 `while running` 的报告行。
+  - 有两次（`20261209-073412`、`20261209-080428`）在 XNU halt 之后，各有一个 CPU 留在 XNU 里，由停止时的召回带回（5 s 后发 1 个 NMI，`back after 1 NMI(s)`）。这是停止路径上的召回（`docs/debugging.md` 的 “Stopping a run”），不是运行期间的卡住。
+- 100 次 CPU 启动（作业名 `wedge-starts`，`ba08a47`）：34 轮自测，每轮 4 s、4 个 CPU，全部 PASSED。
+  - 从 CPU 启动 102 次；
+  - 从唤醒到线程在自己的 Linux CPU 上运行：中位数 16 us，最长 473 us；
+  - 监视的报告 0 条。
+- 自测里的启动不经过 loader 的 `CPU_START`（它直接调 `bh_cpu_start`）；经过 loader 的是上面那 27 次。
+
+**仍然不知道的**：
+- run `20261206-145440` 是不是同一个环：**未核实**；
+- 一个 CPU 关着中断时，9p 的回复为什么变慢：**未核实**；
+- 那 62 s 的整段阻塞没有复现，自测里最长是 3 s。
