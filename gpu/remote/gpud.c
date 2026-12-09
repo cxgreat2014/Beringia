@@ -922,9 +922,9 @@ int bgr_gpud_image_register(const struct display_image_reg *reg, int fd)
 	return n == (ssize_t)sizeof(*reg) ? 0 : -1;
 }
 
-/* A fused registration is complete only after the supervisor has installed and mapped its image. The channel is
- * one-outstanding-per-serving-process (server.c's request loop), and a sequence rejects late ACKs after a timeout. */
-int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd)
+/* A fused registration is complete only after the supervisor has installed and mapped its image. A sequence rejects
+ * late ACKs after a timeout. */
+static int image_register_sync_one(struct display_image_reg *reg, int fd)
 {
 	static uint64_t sequence;
 	const char *e = getenv("BERINGIA_DISPLAY_ACK_TIMEOUT_MS");
@@ -962,6 +962,19 @@ int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd)
 			continue;
 		return ack.status ? ack.status : 0;
 	}
+}
+
+/* The channel carries one registration at a time, from its message to its ACK. The display readbacks run on threads
+ * of their own and the upload in the serving loop (server.c), so they take turns here. */
+int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd)
+{
+	static pthread_mutex_t turn = PTHREAD_MUTEX_INITIALIZER;
+	int r;
+
+	pthread_mutex_lock(&turn);
+	r = image_register_sync_one(reg, fd);
+	pthread_mutex_unlock(&turn);
+	return r;
 }
 
 /*
@@ -1080,7 +1093,8 @@ bool xm2v_texture_display_register(Xm2vTexture *tex, uint32_t surface_id, uint64
 }
 
 /* server.c's fused hook: allocate and populate one memfd, install that exact image, then let server.c build the guest
- * response from the same mapping. No display_register_impl call and no second texture readback occurs here. */
+ * response from the same mapping. No display_register_impl call and no second texture readback occurs here. server.c
+ * calls it on the display readback's own thread, several at a time for different textures. */
 static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed,
 	uint32_t width, uint32_t height, uint32_t pixel_format, uint32_t bytes_per_row,
 	uint8_t **out, void **owner)
@@ -1092,19 +1106,19 @@ static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t
 
 	if (!tex || !surface_id || !width || !height || pixel_format != 0x42475241u ||
 	    (uint64_t)bytes_per_row < (uint64_t)width * 4 || len > DISPLAY_IMAGE_MAX) {
-		fused_ack_fail++;
+		__atomic_add_fetch(&fused_ack_fail, 1, __ATOMIC_RELAXED);
 		return false;
 	}
 	fd = memfd_create("beringia-display-fused", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, (off_t)len)) {
 		if (fd >= 0) close(fd);
-		fused_ack_fail++;
+		__atomic_add_fetch(&fused_ack_fail, 1, __ATOMIC_RELAXED);
 		return false;
 	}
 	map = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (map == MAP_FAILED) {
 		close(fd);
-		fused_ack_fail++;
+		__atomic_add_fetch(&fused_ack_fail, 1, __ATOMIC_RELAXED);
 		return false;
 	}
 	readback_at = now_ns();
@@ -1113,7 +1127,7 @@ static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t
 	if (!ok) {
 		munmap(map, (size_t)len);
 		close(fd);
-		fused_ack_fail++;
+		__atomic_add_fetch(&fused_ack_fail, 1, __ATOMIC_RELAXED);
 		budget_record(&fused_total, now_ns() - started, &registration_lock);
 		return false;
 	}
@@ -1134,11 +1148,11 @@ static bool gpud_display_acquire(Xm2vTexture *tex, uint32_t surface_id, uint64_t
 			fprintf(stderr, "[%d] fused display registration sid=%u seq=%llu failed: %s\n", getpid(),
 				surface_id, (unsigned long long)reg.reserved, strerror(-ack));
 		munmap(map, (size_t)len);
-		fused_ack_fail++;
+		__atomic_add_fetch(&fused_ack_fail, 1, __ATOMIC_RELAXED);
 		budget_record(&fused_total, now_ns() - started, &registration_lock);
 		return false;
 	}
-	fused_ack_ok++;
+	__atomic_add_fetch(&fused_ack_ok, 1, __ATOMIC_RELAXED);
 	budget_record(&fused_total, now_ns() - started, &registration_lock);
 	*out = map;
 	*owner = map;

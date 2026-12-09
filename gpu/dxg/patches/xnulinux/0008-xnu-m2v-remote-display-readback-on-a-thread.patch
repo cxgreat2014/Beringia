@@ -1,0 +1,119 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: the display readback on a thread of its own
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d with patches 0001-0007 applied, gpu/xnu-m2v-remote
+(GPL-2.0-or-later); applied by gpu/dxg/scripts/xnulinux.sh.
+
+OP_xm2v_texture_display_readback in its modes 0 and 1 is a readback: a copy on the GPU, a wait for it, and the
+texture's bytes unpacked into the display image, from which the answer is made. It was made in the serving loop,
+where every later message of the connection waits behind it (2.5 ms each for a 1280x800 surface, about six of them
+per presented frame of WindowServer). It now runs on a thread of its own, as get_bytes does since 0005: the job
+carries the arguments and the client's fingerprints out of the loop's message buffer, the image is registered
+before the answer is sent as before, and the client matches the answer by req. One texture's display readbacks
+still come one at a time, because the client waits for each answer. The texture handle is not refcounted, the same
+lifetime the wait and get_bytes threads have. Mode 2 (an upload) writes the texture and stays in the loop, in the
+stream's order.
+
+---
+--- a/gpu/xnu-m2v-remote/server.c	2026-12-09 11:16:57.718265558 +0900
++++ b/gpu/xnu-m2v-remote/server.c	2026-12-09 11:16:57.727554456 +0900
+@@ -246,6 +246,56 @@
+ }
+ #endif
+ 
++// The display readback's modes 0 and 1 are readbacks: a copy on the GPU, a wait, the bytes unpacked into the display
++// image and the answer made from them. Like a get_bytes they run on a thread of their own, so the loop serves the
++// messages after them meanwhile; the job carries the arguments and the client's fingerprints out of the loop's message
++// buffer. The image is registered before the answer is sent, as it was in the loop, and one texture's readbacks come
++// one at a time (the client waits for each answer). Mode 2 writes the texture and stays in the loop, in the stream's
++// order.
++struct display_job { uint64_t req, a[17], np; Xm2vTexture *tex; uint8_t *have; struct xr_lay L; };
++static void answer_display(struct display_job *j) {
++    const uint64_t *a = j->a; struct xr_lay L = j->L; uint64_t ok, np = j->np;
++    uint8_t *px = 0, *packed, *scratch = 0, *out = 0; void *owner = 0;
++    ok = XR_DISPLAY_ACQUIRE(j->tex, a[13], a[14], a[6], a[7], a[15], a[1], &px, &owner);
++    if (!ok) { sv_fail(OP_xm2v_texture_display_readback); sv_answer(j->req, &ok, 8); return; }
++    packed = px;
++    if (!xr_lay_dense(&L)) {
++        scratch = malloc(L.packed + 8);
++        if (!scratch) ok = 0;
++        else { xr_lay_pack(&L, scratch, px); packed = scratch; }
++    }
++    if (!ok) { XR_DISPLAY_RELEASE(owner, px, L.mem); sv_answer(j->req, &ok, 8); return; }
++    if (a[16] == 0) {
++        answer2(j->req, &ok, 8, packed, L.packed);
++    } else {
++        out = malloc(L.packed + np * 24 + 64);
++        if (!out) ok = 0;
++        uint64_t on = 0, run = ~0ull; const uint64_t *have = (const uint64_t *)j->have;
++        for (uint64_t i = 0; ok && i <= np; i++) {
++            uint64_t l = i < np ? (L.packed - i * XR_PAGE < XR_PAGE ? L.packed - i * XR_PAGE : XR_PAGE) : 0;
++            if (i < np && xr_hash(packed + i * XR_PAGE, l) != have[i]) { if (run == ~0ull) run = i; continue; }
++            if (run == ~0ull) continue;
++            uint64_t rec[2] = { run * XR_PAGE, (i < np ? i * XR_PAGE : L.packed) - run * XR_PAGE };
++            memcpy(out + on, rec, 16); memcpy(out + on + 16, packed + rec[0], rec[1]);
++            memset(out + on + 16 + rec[1], 0, -rec[1] & 7); on += 16 + ((rec[1] + 7) & ~7ull); run = ~0ull;
++        }
++        st_changed += on; st_whole += L.packed;
++        answer2(j->req, &ok, 8, ok ? out : 0, ok ? on : 0); free(out);
++    }
++    free(scratch); XR_DISPLAY_RELEASE(owner, px, L.mem);
++}
++static void *display_thread(void *p) {
++    struct display_job *j = p;
++    answer_display(j);
++    free(j->have); free(j);
++    return 0;
++}
++static void start_display(struct display_job *j) {
++    pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 256 << 10); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
++    if (pthread_create(&t, &a, display_thread, j)) display_thread(j);
++    pthread_attr_destroy(&a);
++}
++
+ static void serve(void) {
+     size_t cap = 1 << 20; uint8_t *msg = aligned_alloc(64, cap);
+     if (stats) { pthread_t t; pthread_create(&t, 0, stats_thread, 0); }
+@@ -352,34 +402,13 @@
+                 if (!ok) sv_fail(h.op);
+                 sv_answer(h.req, &ok, 8); break;
+             }
+-            uint8_t *px = 0, *packed, *scratch = 0, *out = 0; void *owner = 0;
+-            ok = XR_DISPLAY_ACQUIRE(t, a[13], a[14], a[6], a[7], a[15], a[1], &px, &owner);
+-            if (!ok) { sv_fail(h.op); sv_answer(h.req, &ok, 8); break; }
+-            packed = px;
+-            if (!xr_lay_dense(&L)) {
+-                scratch = malloc(L.packed + 8);
+-                if (!scratch) ok = 0;
+-                else { xr_lay_pack(&L, scratch, px); packed = scratch; }
+-            }
+-            if (!ok) { XR_DISPLAY_RELEASE(owner, px, L.mem); sv_answer(h.req, &ok, 8); break; }
+-            if (a[16] == 0) {
+-                answer2(h.req, &ok, 8, packed, L.packed);
+-            } else {
+-                out = malloc(L.packed + np * 24 + 64);
+-                if (!out) ok = 0;
+-                uint64_t on = 0, run = ~0ull; const uint64_t *have = (const uint64_t *)m;
+-                for (uint64_t i = 0; ok && i <= np; i++) {
+-                    uint64_t l = i < np ? (L.packed - i * XR_PAGE < XR_PAGE ? L.packed - i * XR_PAGE : XR_PAGE) : 0;
+-                    if (i < np && xr_hash(packed + i * XR_PAGE, l) != have[i]) { if (run == ~0ull) run = i; continue; }
+-                    if (run == ~0ull) continue;
+-                    uint64_t rec[2] = { run * XR_PAGE, (i < np ? i * XR_PAGE : L.packed) - run * XR_PAGE };
+-                    memcpy(out + on, rec, 16); memcpy(out + on + 16, packed + rec[0], rec[1]);
+-                    memset(out + on + 16 + rec[1], 0, -rec[1] & 7); on += 16 + ((rec[1] + 7) & ~7ull); run = ~0ull;
+-                }
+-                st_changed += on; st_whole += L.packed;
+-                answer2(h.req, &ok, 8, ok ? out : 0, ok ? on : 0); free(out);
+-            }
+-            free(scratch); XR_DISPLAY_RELEASE(owner, px, L.mem); break; }
++            // modes 0 and 1 read the texture back: on a thread of their own, like a get_bytes
++            struct display_job *j = calloc(1, sizeof *j); uint8_t *have = tail ? malloc(tail) : 0;
++            if (!j || (tail && !have)) { free(j); free(have); sv_answer(h.req, &ok, 8); break; }
++            j->req = h.req; j->tex = t; j->np = np; j->L = L; memcpy(j->a, a, sizeof j->a);
++            if (tail) memcpy(have, m, tail);
++            j->have = have;
++            start_display(j); break; }
+ 
+         case OP_xm2v_library_new_with_data: {
+             uint64_t nid = sv_u64(&m); void *d = sv_obj(sv_u64(&m));

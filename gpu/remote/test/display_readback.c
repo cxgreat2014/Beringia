@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* Fused display readback ABI and pixel tests, against either the local bridge or the loopback ring. */
+/* Fused display readback ABI and pixel tests, against either the local bridge or the loopback ring.
+ * DISPLAY_READBACK_OFFLOAD=1 (the ring only): a display readback in flight must not hold the serving loop. */
+#include <pthread.h>
+#include <sched.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "xnu_m2v.h"
 #include "gen_ops.h"
 
@@ -111,6 +116,75 @@ static void ack_fault_case(const char *mode)
     printf("PASS: registration ACK fault mode %s\n", mode);
 }
 
+/*
+ * A display readback is a readback: a copy on the GPU, a wait and 64 MB unpacked here. One loop serves the
+ * connection, and WindowServer's other threads send their calls on it meanwhile, so the loop must hand the readback
+ * to a thread as it does a get_bytes (test/readback_offload.c). One 4096x4096 display readback runs on a thread; this
+ * thread makes light calls (xm2v_device_name) on the same connection until it is back. Each must return promptly.
+ */
+enum { BIG_W = 4096, BIG_H = 4096, LIGHT_MAX_US = 5000 };
+struct inflight { Xm2vTexture *t; uint8_t *out; volatile int started, done; bool ok; };
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static void *inflight_thread(void *p)
+{
+    struct inflight *f = p;
+    f->started = 1;
+    f->ok = xm2v_texture_display_readback(f->t, f->out, 7, 402, BIG_W, BIG_H, 0x42475241u, BIG_W * 4);
+    f->done = 1;
+    return 0;
+}
+
+static void offload_case(void)
+{
+    size_t bpr = BIG_W * 4, len = bpr * BIG_H;
+    uint8_t *want = malloc(len), *out = malloc(len);
+    char name[256];
+    CK(want && out);
+    for (size_t i = 0; i < len; i++) want[i] = (uint8_t)((i * 2654435761u) >> 13);
+    Xm2vTexture *t = texture(BIG_W, BIG_H);
+    replace(t, want, bpr, BIG_W, BIG_H);
+    memset(out, 0, len);
+    fused(t, out, 7, 401, BIG_W, BIG_H, bpr);   /* out now holds the texture's bytes: the next answer is small */
+    check_rows("offload warm-up", out, want, bpr, BIG_W, BIG_H);
+    struct inflight f = { .t = t, .out = out };
+    pthread_t th;
+    CK(!pthread_create(&th, 0, inflight_thread, &f));
+    while (!f.started) sched_yield();
+    double began = now_s(), worst = 0;
+    int calls = 0;
+    while (!f.done) {                             /* every call sent before the readback's answer came */
+        double t0 = now_s();
+        CK(xm2v_device_name(dev, name, sizeof name));
+        double took = now_s() - t0;
+        if (took > worst) worst = took;
+        calls++;
+        struct timespec gap = { 0, 500 * 1000 };
+        nanosleep(&gap, 0);
+    }
+    double window = now_s() - began;
+    pthread_join(th, 0);
+    CK(f.ok);
+    check_rows("offload readback", out, want, bpr, BIG_W, BIG_H);
+    printf("display readback offload: readback %.1f ms, %d light calls in it, worst %.3f ms\n", window * 1e3, calls,
+           worst * 1e3);
+    if (calls < 3) { fprintf(stderr, "FAIL: only %d light calls were answered while the readback ran\n", calls); exit(1); }
+    if (worst * 1e6 > LIGHT_MAX_US) {
+        fprintf(stderr, "FAIL: a light call waited %.1f ms for the display readback: the serving loop runs it in line\n",
+                worst * 1e3);
+        exit(1);
+    }
+    xm2v_texture_release(t);
+    free(want); free(out);
+    puts("PASS: a display readback in flight holds no light call");
+}
+
 static void check_guards(const char *what, const uint8_t *p, size_t bpr, uint32_t w, uint32_t h, size_t bytes)
 {
     for (uint32_t y = 0; y < h; y++)
@@ -131,6 +205,11 @@ int main(int argc, char **argv)
     const char *ack_mode = getenv("DISPLAY_READBACK_ACK_MODE");
     if (ack_mode) {
         ack_fault_case(ack_mode);
+        xm2v_device_release(dev);
+        return 0;
+    }
+    if (getenv("DISPLAY_READBACK_OFFLOAD")) {
+        offload_case();
         xm2v_device_release(dev);
         return 0;
     }
