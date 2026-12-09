@@ -1,98 +1,177 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# Beringia 中文说明
+<p align="center">
+  <img src="../images/readme/bering-strait-little-diomede.jpg" alt="白令海峡中的小代奥米德岛" width="100%">
+</p>
 
-**目标**：把 macOS 内核 XNU（x86_64，`xnu-12377.1.9`，对应 macOS 26.0 / 25A353）做成 Linux 内核模块，在 WSL2 的 x86_64
-CPU 上原生运行 macOS 26 用户态。中间没有虚拟机，也没有指令模拟。验证用的是 x86_64 macOS 26.0（25A353）系统盘。
+<h1 align="center">Beringia</h1>
 
-项目**公开开发**（build in public）。进度见 [ROADMAP.md](../../ROADMAP.md)，设计见 [architecture.md](../architecture.md)，
-计划见 [plan.md](../plan.md)。不在 runs 目录里的 run，去向列在 [runs-archived.txt](../runs-archived.txt)；
-这类 run 大多整个目录归档在 `/mnt/e/beringia-archive/runs/<id>/`。其中 2026-12-04 之前的 run 是 2026-12-07 在 D: 盘上
-找到的，依赖它们的内容（截图、端到端结果、控制台）都是当时的记录，未重新核实。
+<p align="center">
+  <b>macOS 和 Linux，同时跑在同一组 CPU 上。</b><br>
+  苹果开源的 XNU 内核以两个内核模块的形式跑在 Linux <i>里面</i>，macOS 程序直接在你的 x86_64 处理器上执行：
+  macOS 这一侧没有虚拟机，也没有指令模拟。
+</p>
 
-## 方案要点
+<p align="center">
+  <a href="#长什么样">截图</a> ·
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#现在能做什么">现在能做什么</a> ·
+  <a href="#原理">原理</a> ·
+  <a href="#文档">文档</a> ·
+  <a href="../../README.md">English</a>
+</p>
 
-| 问题 | 做法 | 为什么（ADR） |
+---
+
+白令陆桥（Beringia）曾经在今天的白令海峡处连接两块大陆。在这个项目里，两块大陆是两个内核：Linux 和 XNU；
+桥是一次 **world switch**：一小段汇编把一个 CPU 从一个内核交给另一个内核再交回来，往返约 1.4 微秒。
+
+## 长什么样
+
+<p align="center">
+  <img src="../images/readme/desktop-apps.png" alt="托管的 macOS 桌面：系统设置、文本编辑、计算器和 Dock" width="49%">
+  <img src="../images/readme/desktop-safari.png" alt="托管的 macOS 里的 Safari，打开 Linux 一侧提供的页面" width="49%">
+</p>
+<p align="center"><sub>
+  Windows PC 的 WSL2 里托管的 macOS 26，1280x800：系统设置、文本编辑和计算器（左）；Safari 经半虚拟化网卡打开
+  Linux 一侧的页面（右）。run <code>20261209-082008</code> 的原始截图，未经修饰。
+</sub></p>
+
+## 适合我吗？
+
+Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 macOS 26 启动到桌面并运行真实的应用，但还不是一键安装的产品。
+动手之前先对一下这张表：
+
+| 你需要 | 原因 |
+|---|---|
+| 一台装了 WSL2 的 x86_64 Windows PC（开发环境：Ubuntu 24.04、Intel CPU、32 GiB 内存） | 目前唯一支持的主机。Apple Silicon / arm64 是 [xnulinux](https://github.com/AFK-surf/xnulinux) 的范围。 |
+| 可以改动自己的 WSL 配置 | 要换上自己编译的 WSL2 内核，并在 WSL 启动时给 macOS 留出 7 GiB 内存（[setup/wsl2.md](../setup/wsl2.md)）。 |
+| **你自己的** macOS 26.0（25A353，Intel 版）文件和 Kernel Debug Kit | 仓库里没有任何苹果的软件，需要你自己提供（[setup/macos-assets.md](../setup/macos-assets.md)）。 |
+| 你自己那台 Intel Mac 的 DSMOS 密钥 | macOS 用它解密受保护的系统程序；它属于苹果，所以永远不会出现在仓库里。 |
+| WSL2 能通过 D3D12 用到的显卡（可选） | 用于 GPU 显示路径（开发用的是 RTX 3060 Ti）。没有的话 macOS 用软件绘制。 |
+| 对命令行有耐心 | 要编译几样东西（XNU、LLVM、Mesa），系统镜像还要手工操作。 |
+
+都没问题的话：欢迎。哪一步文档没讲清楚，请告诉我们（[CONTRIBUTING.md](../../CONTRIBUTING.md)）。
+
+## 快速上手
+
+所有命令都在 WSL 里执行，源码要克隆到 Linux 文件系统（`~/…`，不要放在 `/mnt/c`）。每一步后面的链接是完整说明。
+
+**1. 获取源码**
+
+```sh
+git clone https://github.com/cxgreat2014/Beringia.git && cd Beringia
+```
+
+**2. 准备主机**（[setup/wsl2.md](../setup/wsl2.md)）
+
+```sh
+scripts/host/wsl-kernel.sh     # 编译 WSL2 内核，模块必须和它匹配
+scripts/host/wslconfig.sh      # 打印要写进 .wslconfig 的内存预留行
+```
+
+把内核路径和打印出的那一行写进 `%USERPROFILE%\.wslconfig`，然后重启 WSL。
+
+**3. 放好你的 macOS 文件和密钥**（[setup/macos-assets.md](../setup/macos-assets.md)）
+
+macOS 26.0（25A353）的文件放到 `~/beringia-work/assets/25A353`；64 个字符的 DSMOS 密钥放进一个文件，在 `local.env` 里用
+`BERINGIA_OSK_FILE` 指向它。
+
+**4. 构建**（[usage.md](../usage.md#build-once)）
+
+```sh
+scripts/toolchain/setup.sh                 # Linux 上的 Darwin 交叉工具链
+scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # 用苹果公开的源码编译 XNU
+scripts/kc/build-full.sh                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
+scripts/build/artifacts.sh --gate p1-gpu   # 桌面需要的全部产物，按依赖顺序构建
+```
+
+**5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，约 15 分钟）
+
+```sh
+sudo tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img
+sudo tools/disk/warm-golden.sh     $BERINGIA_ASSETS/system.container.img $BERINGIA_ASSETS/system.warm.img
+```
+
+这是目前最粗糙的一步：镜像由脚本用你的 macOS 文件拼出来，这些脚本还默认操作的人是开发者。
+
+**6. 运行**
+
+```sh
+sudo scripts/run/selftest.sh    # 10 秒：只测 world switch，不需要 macOS。先跑这个。
+sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显示它屏幕的窗口
+```
+
+登录账号 `beringia`，密码 `beringia`（镜像自带的测试账号）。窗口里 Windows 键是 Command，Alt 是 Option。关掉窗口，或者执行
+`sudo scripts/run/desktop.sh --stop`，macOS 会正常关机。每次运行用的都是镜像的写时复制快照，你做的任何改动都不会进镜像。
+
+遇到问题：[debugging.md](../debugging.md) 按现象排查，[current-issues.md](../current-issues.md) 列着已知的问题。
+
+## 现在能做什么
+
+2026-12-09 的状态。每一行都写了出处（run 或文档）；没人核实过的会写明。
+
+| | 状态 | 证据 |
 |---|---|---|
-| XNU 的内存 | 用启动参数 `memmap=` 预留出 Linux 不使用的**真实物理内存**交给 XNU；内核按原生 KASLR 方式整体滑动（低 4 GB 区） | [0001](../adr/0001-real-physical-memory.md)：页表必须能直接交给 MMU |
-| CPU 状态 | XNU 运行时使用**自己的** CR3、GDT、IDT、TSS、GS、syscall MSR、XSAVE 状态；回到 Linux 时整套切回 | [0002](../adr/0002-full-world-switch.md)：段选择子冲突，XNU 原生机器层不用改 |
-| 宿主中断 | 硬件中断进入 XNU 的 IDT 后立即切回 Linux，用 `int $vector` 交给 Linux 原处理程序（由它 EOI）；XNU 的时钟和 IPI 由宿主投递 | [0003](../adr/0003-interrupt-forwarding.md) |
-| 地址空间 | PML4[511] 在 PDPT 粒度上共享（XNU 用 0–509，Linux 用 510/511）；physmap、双映射放在 Linux 不用的槽；跨 ABI 只传物理地址 | [0004](../adr/0004-address-space-sharing.md) |
-| 平台与设备 | 自写 `BeringiaPlatform` 及磁盘、SMC、显示、输入、网络 kext，不用 AppleACPIPlatform；Apple 的通用 kext 取自用户自己的 25A353 KDK | [0005](../adr/0005-own-platform-kexts.md) |
-| 版本 | 只用 `xnu-12377.1.9` 配 25A353 资产 | [0006](../adr/0006-target-macos-26-25A353.md) |
+| 启动到桌面 | 4 个托管 CPU 上的 macOS 26；内核启动后约 29 秒桌面可用（预热过的镜像） | run `20261209-122627`，[开机记录](../research/2026-12-09-boot-speed.md) |
+| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari、系统设置、文本编辑、计算器能打开并绘制 | Chrome：基线 run `20261207-012709`（17 项端到端检查，无失败，[baseline.md](../baseline.md)）；其余：上面的截图，run `20261209-082008` |
+| 网络 | macOS 通过半虚拟化以太网用 DHCP 拿到地址；`beringia exec` 可以在里面执行命令 | 基线 run `20261207-012709` |
+| 显示 | 通过远端 Metal 设备在主机显卡上渲染：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧 | run `20261209-115515`，[显示记录](../research/2026-12-09-display-frame-rate.md) |
+| CPU | 可配置 1 到 64 个托管 CPU；1、2、4 个 CPU 的开机有测量。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |
+| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘 | [ADR 0009](../adr/0009-two-instances.md) |
+| 关机 | 一次运行能按顺序结束并干净卸载 | 基线 run `20261207-012709` |
 
-## 里程碑
+已知的毛病连同证据和计划都在 [current-issues.md](../current-issues.md)：显示帧率、登录偏慢、点击 Launchpad 窗口内容它会退出（已报告，尚未复现）、
+放宽的代码签名检查（AMFI 关闭、SIP 部分关闭）、系统镜像仍靠手工制作。接下来要做什么：[ROADMAP.md](../../ROADMAP.md)。
 
-| | 内容 | 状态 |
-|---|---|---|
-| M0 | Linux 上可复现地编译 XNU | ✅ 原版 tag + 构建补丁，编出 `kernel.development` |
-| M1 | 宿主基础：预留内存、完整世界切换、中断转发（不依赖 XNU 的自测） | ✅ 6 CPU × 30 s：1087 万次世界往返、2.4 万次中断转发，零内核告警 |
-| M2 | XNU 早期启动到 `kernel_bootstrap_thread`，控制台/panic 输出到宿主 | ✅ |
-| M3 | 时钟、idle、抢占让渡、多 CPU | ✅ 1、2、4 个宿主 CPU 均能启动到桌面，4 核时桌面出现快 2.7 倍；4 核 10 分钟压力运行无 RCU stall / soft lockup（run `20261130-101342`）。NMI 会转发：XNU 运行时到来的 NMI 按向量 2 交给 Linux 的处理程序，停机时宿主用来召回 CPU 的 NMI 除外（`loader/hostcalls.c:92-100`，交还在 `loader/hostcalls.c:119`；`0ee4198`）。未决（见 current-issues）：运行中卡死的 CPU（`85a5d31` 起有 watch 报告，还没有诊断 NMI）；线程 dump 不支持多于一个 CPU |
-| M4 | 平台与内核集合（KC） | 🔨 platform expert 链接进内核，`scripts/kc/build-full.sh` 构建含 55 个 kext 的 legacy prelinked kernel；IOKit 远远越过 “waiting for root device”，一直到桌面；`BeringiaCPU` 对象也由内核里的 platform expert 创建。未完成：真正的 `MH_FILESET` 启动 KC，目前不需要 |
-| M5 | 第一个 macOS 26 用户态 | 🔨 完整系统（不是恢复 ramdisk）从 BeringiaDisk 启动，launchd（PID 1）运行约 200 个进程；shell 脚本能作为 launchd 任务运行，但没有交互式控制台 shell，推迟到 M6 |
-| M6 | 完整系统卷、多用户启动、网络、ssh | 🔨 网络已通（DHCP、DNS、HTTPS，run `20261129-185216`）；本地用户自动登录；系统镜像仍为手工制作、缺大部分 OS cryptex；能用密钥 ssh 进 macOS（run `20261201-103204`） |
-| M7 | 显示与输入，WindowServer | ✅ 桌面：Finder 菜单栏、Spotlight、控制中心、时钟（run `20261129-201117`）；键鼠从 Linux 输入；应用可用 CPU 上的 Metal；基线 run `20261207-012709` 画出了桌面和 Dock 图标（其 `e2e/result.txt` 的 `desktop-drawn`、`dock-icons`） |
-| M8 | 产品化：CLI、systemd 服务、CI、测试 | 🔨 CI 自 2026-12-02 起就有（`.github/workflows/build.yml`，`f4a7365`），是否跑通过未核实；`tools/beringia` 提供控制台和 `beringia exec`（`fb4bd95`）；还没有服务 |
+## 原理
 
-## 当前状态（2026-12-07）
+```
+ macOS 进程（launchd、WindowServer、Finder ……）          Linux 进程（systemd、sshd、dnsmasq、viewer ……）
+ ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
+ XNU，x86_64，托管机器层 + Beringia 的 kext           │
+   ↕ beringia ABI（xnu/include/beringia/abi.h）：host call、转发的中断
+ beringia_xnu.ko   （APSL-2.0）  装载 XNU、搭建它的启动环境、分发 host call
+   ↕ 主机接口（host/include/beringia/host.h）
+ beringia_host.ko  （GPL-2.0）   内存、world switch、中断转发、定时器、CPU、文件、设备
+ Linux 内核（x86_64；第一个目标：WSL2）
+```
 
-日常开发在 `work-144hz` 分支上（[ADR 0012](../adr/0012-trees-branches-and-run-locations.md)）。固定基线是 run
-`20261207-012709`（[baseline.md](../baseline.md)）：4 个宿主 CPU，WindowServer 合成到 framebuffer，应用用 CPU 上的
-Metal；端到端检查 17 项通过、0 项失败：桌面和 Dock 图标画了出来，macOS 经 DHCP 拿到地址，`beringia exec` 能在 macOS
-里执行命令，Chrome 请求 `www.baidu.com`、接收键盘输入、打开菜单、滚动页面，最后干净停机。
+- **一个 CPU 同一时刻只在一个世界里。** 一个托管的 XNU CPU 就是一个绑定了 CPU 的 Linux 内核线程。进入 XNU 时装上 XNU 的页表、
+  描述符表、GS 基址和 FPU 状态；回到 Linux 时恢复 Linux 的。XNU 原生的 x86_64 陷阱、系统调用和上下文切换代码不用改。
+  切换路径上不执行任何会被 hypervisor 截获的指令，所以在 WSL2 自己的虚拟机里也很便宜：系统调用相关的 MSR 像 KVM 对待 guest 那样惰性切换。
+- **真实的物理内存。** XNU 拿到的是 Linux 从不使用的内存（启动时用 `memmap=` 预留），用自己的 pmap 管理，它建的页表由硬件直接遍历。
+- **中断仍归 Linux。** XNU 运行时到来的硬件中断进入 XNU 的 IDT，随即交还给 Linux 的处理程序；XNU 自己的定时器和 IPI 由主机投递。
+- **设备是半虚拟化的 kext**：磁盘（`BeringiaDisk`，Linux 一侧的一个文件）、显示（`BeringiaFramebuffer`，Linux 读它的 `/dev/beringia-fb`）、
+  键盘和指针（`BeringiaInput`）、以太网（`BeringiaNet`，对端是 Linux 的网络设备 `beringia0`）、给 DSMOS 用的 SMC（`BeringiaSMC`）。
+- **两条 Metal 路径。** 应用拿到的是跑在 CPU 上的 Metal 设备（`gpu/cpu-metal`：Metal → metal2vulkan → Vulkan → Mesa lavapipe）。
+  WindowServer 可以改走主机显卡：远端 Metal 设备（`gpu/remote`，`beringia-gpud`：D3D12 上的 Mesa dozen；[ADR 0008](../adr/0008-remote-metal-device.md)）。
+- **可以同时跑两个。** 模块按实例各构建一份，两个托管的 macOS 可以并排运行；每次运行的磁盘都是 golden 镜像的写时复制快照。
 
-GPU 路径上，WindowServer 经远程 Metal 设备在主机显卡上渲染（Mesa 的 dozen，RTX 3060 Ti）：第 1 阶段的环形队列在
-2026-12-02 提交（`be0bbd8`、`1346fdf`）；P1 run `20261206-025613` 里，显示环收到的 2099 帧全部显示了。CI 自 2026-12-02
-起就有（`f4a7365`），是否跑通过未核实。
+完整说明：[architecture.md](../architecture.md)（英文）。
 
-**144 Hz 的目标与实测**。显示器是 144 Hz，目标是让 1920×1080 的 macOS 桌面以这个频率显示在 Windows 上：macOS 每
-6.944 ms 产出一帧新画面，每帧都显示出来。实测（详见 [ROADMAP.md](../../ROADMAP.md#goal-144-hz)）：
-- P1 对一个窗口的捕获平均 6.8 帧/秒（phase A）和 12.6 帧/秒（phase B）（run `20261206-025613`，
-  `/home/solar/beringia-work/p1/evidence-20261206-025613/summary.txt:5`、`:10`）；Route C 的验收要求至少 55 帧/秒
-  （`tests/gpu/route-c-e2e.py:409`）。
-- guest 里一次同步读回（`get_bytes`）平均 11.75 ms（同一 run 的 `xcm-perf.log`，共 13,621 次），已经超过一帧的 6.944 ms。
-- 只测 Windows 一侧（VAIL relay 加 D3D11 presenter，合成帧，没有 guest）：120 秒上传 17,263 帧新画面，即每秒 143.86 帧。
+## 文档
 
-仍是 bring-up 阶段：手工系统镜像，AMFI 放宽（`amfi_get_out_of_my_way=1`）。有计划的未决问题：运行中托管 CPU 卡死、
-启动时黑屏、主机能否共享 GPU 对象（VAIL）；每个问题的证据见 [current-issues.md](../current-issues.md)。Safari、
-Terminal、TextEdit 的窗口和用密钥 `ssh` 进 macOS，依据的是 2026-12-04 之前的 run：这些 run 已归档到 E:，之后没有
-重新核实；基线 run 因为没有 ssh 密钥跳过了这些检查（见 [plan.md](../plan.md#goal-parity-with-xnulinux) 的
-Applications 和 Network 两行）。
+| 想做什么 | 看哪里 |
+|---|---|
+| 准备主机 | [setup/wsl2.md](../setup/wsl2.md)、[setup/macos-assets.md](../setup/macos-assets.md) |
+| 构建、运行、修改 | [usage.md](../usage.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) |
+| 理解设计 | [architecture.md](../architecture.md)、[adr/](../adr/) 里的各项决定 |
+| 查某个现象的原因 | [debugging.md](../debugging.md)、[current-issues.md](../current-issues.md) |
+| 看计划 | [ROADMAP.md](../../ROADMAP.md)、[plan.md](../plan.md) |
+| 看测量记录 | [research/](../research/) |
 
-接下来的顺序（详见 [plan.md](../plan.md)）：先做完三个问题计划，在此之前不往 `main` 合并 → 每帧读回的成本（通向
-144 Hz）→ APFS 容器镜像（目前只在 rescue 分支上）以及 Spotlight、安装应用 → 声音、从 macOS `ssh` 出去、屏幕共享 →
-30 分钟压力测试、服务与 CLI。运行桌面的方法见 [usage.md](../usage.md#running-the-desktop)；2026-12-04 至 05 的工作日志见
-[research/2026-12-04-06-worklog.md](../research/2026-12-04-06-worklog.md)。
+除本页外，文档目前是英文的（部分研究记录是中文）。
 
-### 2026-12-01 时的状态（历史记录）
+## 仓库里永远不会有的东西
 
-托管的 macOS 26 已能启动到桌面：测试账号 `beringia`（密码 `beringia`，与 xnulinux 的做法一致）自动登录；键盘和指针由
-Linux 注入（`tools/input/viewer.py` 在 WSLg 上提供实时窗口）；`en0` 通过 Linux 的 `beringia0` 上网；应用程序能拿到一个
-在 CPU 上运行的 Metal 设备（`gpu/cpu-metal`，移植自 xnulinux：Metal → metal2vulkan → Vulkan → Mesa lavapipe，整条链在
-Linux 上交叉编译）。
+没有任何苹果的二进制：没有内核、kext、kernel collection、trust cache、SDK、KDK、系统盘，也没有 DSMOS 密钥。脚本在构建时从你自己的来源获取或读取它们。
+macOS 是 Apple Inc. 的商标；Beringia 与苹果公司没有关联。许可证见 [LICENSE](../../LICENSE) 和 [NOTICE.md](../../NOTICE.md)。
 
-**Google 官方的 macOS 版 Chrome 已经能运行并打开网页**：Chrome 158 在 4 个 CPU 上打开离线测试页，页面脚本持续运行，用户代理为
-`Chrome/158 (Macintosh; Intel Mac OS X)`，能接收键盘输入，并通过 WSLg 查看器实时显示在 Windows 桌面上（约 13 帧/秒，运行 `20261201-050757`）；
-也能从互联网加载真实网页（百度首页，图片和字体完整，运行 `20261201-054038`）。
-方法见 [usage.md](../usage.md#running-google-chrome)。
+## 致谢
 
-多核下 Linux 网卡停止收包的问题已修复（`boot.sh` 启动前把 VMBus 通道移出 XNU 占用的 CPU）。运行中途 WSL 访问外网的新连接会断几分钟：证据指向 Windows 主机侧通往互联网的路径（这台机器上经过代理的 TUN 网卡），而不是虚拟机的网卡；只在 macOS 运行时出现，触发原因还没测出来；经反向 SOCKS 代理，macOS 里的 Chrome 能打开 YouTube（运行 `20261201-064340`）。Dock 图标与应用卡死已由 Mesa 补丁修复（运行 `20261201-061639`）。
-
-GPU 加速（[ADR 0008](../adr/0008-remote-metal-device.md)）的第 0 阶段已完成 Linux 一侧（`gpu/dxg`）：Mesa 的 dozen
-（D3D12 上的 Vulkan，经 WSL2 的 `/dev/dxg` 用上主机显卡）能从固定版本的 Mesa 构建；metal2vulkan 的 3308 个 GPU 设备测试中
-2838 个通过（其中 35 个只在单独运行时通过）；xnulinux 的远程渲染器测试 `t2`、`t3` 全部通过，`t2` 每帧 0.76 ms（lavapipe 为 3.5 ms）。
-macOS 一侧也已打通：macOS 里不带沙箱的 `metaltest` 设置 `XM2V_REMOTE` 后，经 TCP 把 Metal 调用交给 Linux 上 dozen 的
-`xm2v-server`，拿到 RTX 3060 Ti 并通过全部检查（运行 `20261201-102728`、`20261201-104554`，`gpu/dxg/scripts/remote-run.sh`）；
-其他进程仍用 CPU 设备。WindowServer 要用 GPU，还要先做共享内存环形队列（第 1 阶段）。
-
-鼠标滚轮能滚动 Chrome 页面，能用密钥 `ssh` 进 macOS，两个在缺失的蓝牙服务上空转的后台进程已为用户禁用（运行 `20261201-105147`，端到端 17 项通过 16 项，失败的是主机外网问题）。
-
-仍是 bring-up 阶段：手工系统镜像、AMFI 放宽（`amfi_get_out_of_my_way=1`）。停机时 CPU 回不来的问题：机制已修好（转发的中断一律先交给 Linux；停机后每次 host call 都结束这个 CPU 的运行；5 秒没有 host call 的 CPU 用 NMI 召回），但最初那次自然出现的故障没能复现。
-与 xnulinux、Darling 的差距分析见 [research/2026-12-01-gap-analysis.md](../research/2026-12-01-gap-analysis.md)。
-
-
-## 与 xnulinux 的关系
-
-[xnulinux](https://github.com/AFK-surf/xnulinux) 是参照项目（arm64）。Beringia 是独立的 x86_64 项目：沿用它
-"GPL 宿主模块 + APSL XNU 侧模块"的整体架构，但 x86_64 的机制（世界切换、中断转发、地址空间）是重新设计的。
-之前在 xnulinux 分支里做过的 x86 尝试已经审计，结论见 [audit](../audit/2026-11-prior-x86-attempt.md)。
+- [xnulinux](https://github.com/AFK-surf/xnulinux)：最早用这种方式（XNU 作为 Linux 模块，arm64）运行 macOS 用户态的项目。Beringia 沿用了它
+  “GPL 主机模块 + APSL XNU 侧模块”的划分，若干部分改编自它，相应文件都写明了出处并保留原许可证。
+- [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM)、[metal2vulkan](https://github.com/steelbrain/metal2vulkan)、[Mesa](https://mesa3d.org)、
+  Khronos 的 Vulkan loader，以及苹果开源的 [XNU](https://github.com/apple-oss-distributions/xnu)。
+- 页首图片：[白令海峡中央的小代奥米德岛](https://commons.wikimedia.org/wiki/File:Little_Diomede_Island_2018_Drone_Photo.jpg)，作者 Walter Holt Rose，
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0)，经裁剪和缩小。约四公里外就是俄罗斯的大代奥米德岛：两块大陆，一道海峡。

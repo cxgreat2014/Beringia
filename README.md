@@ -1,37 +1,143 @@
-# Beringia
+<p align="center">
+  <img src="docs/images/readme/bering-strait-little-diomede.jpg" alt="Little Diomede Island in the Bering Strait" width="100%">
+</p>
 
-**Run macOS (x86_64) userspace natively on x86_64 Linux by hosting the XNU kernel inside Linux.**
+<h1 align="center">Beringia</h1>
 
-Beringia builds XNU, the open-source kernel of macOS, from Apple's published sources and runs it as a pair of
-loadable Linux kernel modules. The hosted XNU owns its CPU state while it runs — its own page tables, descriptor
-tables and system-call entry — so macOS processes execute directly on the same x86_64 CPUs as Linux processes, with
-no hypervisor and no emulation in between. Linux lends XNU memory, time, interrupts and devices.
+<p align="center">
+  <b>macOS and Linux on the same CPUs, at the same time.</b><br>
+  Apple's open-source XNU kernel runs <i>inside</i> Linux as a pair of kernel modules, so macOS programs execute
+  directly on your x86_64 processor: no hypervisor for macOS, no emulation.
+</p>
 
-The first target is **WSL2 on an x86_64 Windows PC**, validated with a **macOS 26.0 (build 25A353) x86_64 system
-disk**: the last macOS release for Intel Macs, whose kernel is `xnu-12377.1.9`.
+<p align="center">
+  <a href="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml"><img src="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/host-WSL2%20on%20x86__64%20Windows-0078D6" alt="Host: WSL2 on x86_64 Windows">
+  <img src="https://img.shields.io/badge/guest-macOS%2026.0%20(25A353)-555555" alt="Guest: macOS 26.0 (25A353)">
+  <img src="https://img.shields.io/badge/stage-bring--up-orange" alt="Stage: bring-up">
+  <img src="https://img.shields.io/badge/license-GPL--2.0%20%2F%20APSL--2.0-blue" alt="License: GPL-2.0 and APSL-2.0">
+</p>
 
-> Status (2026-12-07): **the hosted macOS 26 boots to the desktop on 4 hosted CPUs and runs Google Chrome; the screen
-> is not smooth yet.** The pinned baseline run `20261207-012709` ([docs/baseline.md](docs/baseline.md); WindowServer
-> composites into the framebuffer, applications get a Metal device on the CPU) passes 17 end-to-end checks with none
-> failed: the desktop and the Dock's icons are drawn, macOS gets an address by DHCP, `beringia exec` runs a command in
-> it, Chrome asks for `www.baidu.com`, takes typing, opens its menus and scrolls the page, and the run halts cleanly.
-> On the GPU path WindowServer renders through a remote Metal device on the host's GPU (an RTX 3060 Ti through Mesa's
-> dozen): in P1 run `20261209-115515` the display ring showed all 8,682 frames it was sent, and a capture of one window
-> averaged 26.8 and 36.8 frames a second at 1280x800 (6.8 and 12.6 on 2026-12-06;
-> [what was fixed](docs/research/2026-12-09-display-frame-rate.md)), where the goal is 144 at 1920x1080
-> ([ROADMAP.md](ROADMAP.md#goal-144-hz)).
-> Safari, Terminal and TextEdit windows and `ssh` into macOS rest on runs from before 2026-12-04, archived on E: and
-> not re-checked since, and the baseline skips those checks for want of an ssh key
-> ([docs/plan.md](docs/plan.md#goal-parity-with-xnulinux), the Applications and Network rows). It is still bring-up: a hand-built system image, AMFI relaxed, and open problems with plans: a
-> hosted CPU that wedges during a run, a black screen during the boot, whether the host can share GPU objects
-> ([docs/current-issues.md](docs/current-issues.md)). Milestones: [ROADMAP.md](ROADMAP.md); the plan:
-> [docs/plan.md](docs/plan.md).
-> 中文说明见 [docs/zh-CN/README.md](docs/zh-CN/README.md)。
+<p align="center">
+  <a href="#what-it-looks-like">Screenshots</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-works-today">What works</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="docs/zh-CN/README.md">中文</a>
+</p>
 
-The name: Beringia was the land bridge between two continents. Here the continents are two kernels, and the bridge is
-a world switch.
+---
 
-## How it works (short version)
+Beringia was the land bridge that once joined two continents across what is now the Bering Strait. Here the two
+continents are two kernels, Linux and XNU, and the bridge is a **world switch**: a short stretch of assembly that hands a
+CPU from one kernel to the other and back in about 1.4 microseconds.
+
+## What it looks like
+
+<p align="center">
+  <img src="docs/images/readme/desktop-apps.png" alt="The hosted macOS desktop: System Settings, TextEdit, Calculator and the Dock" width="49%">
+  <img src="docs/images/readme/desktop-safari.png" alt="Safari in the hosted macOS, showing a page served by the Linux side" width="49%">
+</p>
+<p align="center"><sub>
+  macOS 26 hosted in WSL2 on a Windows PC, 1280x800: System Settings, TextEdit and Calculator (left); Safari loading a
+  page from the Linux side over the paravirtual network (right). Unedited screenshots of run <code>20261209-082008</code>.
+</sub></p>
+
+## Is this for me?
+
+Beringia is **research software in bring-up**. It boots a real macOS 26 to its desktop and runs real applications, but
+it is not a product you install with one click yet. Before you start, check the list:
+
+| You need | Why |
+|---|---|
+| An x86_64 Windows PC with WSL2 (developed on Ubuntu 24.04, an Intel CPU, 32 GiB of RAM) | The first and only host so far. Apple Silicon and arm64 are the business of [xnulinux](https://github.com/AFK-surf/xnulinux). |
+| Permission to change your WSL setup | A custom WSL2 kernel and 7 GiB of RAM set aside for macOS at WSL's boot ([docs/setup/wsl2.md](docs/setup/wsl2.md)). |
+| **Your own** macOS 26.0 (25A353, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
+| The DSMOS key of your own Intel Mac | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. |
+| A GPU that WSL2 exposes through D3D12 (optional) | For the GPU display path (developed with an RTX 3060 Ti). Without it macOS draws in software. |
+| Patience with the command line | Several builds (XNU, LLVM, Mesa) and a hand-driven system image. |
+
+If that is fine: welcome, and please tell us where the guide failed you ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Quick start
+
+All commands run inside WSL, in a clone on the Linux file system (`~/…`, not `/mnt/c`). Each step links to the page
+that explains it in full.
+
+**1. Get the source**
+
+```sh
+git clone https://github.com/cxgreat2014/Beringia.git && cd Beringia
+```
+
+**2. Prepare the host** ([docs/setup/wsl2.md](docs/setup/wsl2.md))
+
+```sh
+scripts/host/wsl-kernel.sh     # builds the WSL2 kernel that the modules must match
+scripts/host/wslconfig.sh      # prints the memory reservation line for your .wslconfig
+```
+
+Put the kernel and the printed line into `%USERPROFILE%\.wslconfig`, then restart WSL.
+
+**3. Bring your macOS files and your key** ([docs/setup/macos-assets.md](docs/setup/macos-assets.md))
+
+Place the macOS 26.0 (25A353) files under `~/beringia-work/assets/25A353`, and the 64-character DSMOS key in a file
+that `local.env` names as `BERINGIA_OSK_FILE`.
+
+**4. Build** ([docs/usage.md](docs/usage.md#build-once))
+
+```sh
+scripts/toolchain/setup.sh                 # the Darwin cross toolchain, on Linux
+scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # XNU from Apple's published sources
+scripts/kc/build-full.sh                   # Beringia's drivers + Apple's (from your KDK) -> the prelinked kernel
+scripts/build/artifacts.sh --gate p1-gpu   # everything the desktop needs, in dependency order
+```
+
+**5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)
+
+```sh
+sudo tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img
+sudo tools/disk/warm-golden.sh     $BERINGIA_ASSETS/system.container.img $BERINGIA_ASSETS/system.warm.img
+```
+
+This is the roughest step today: the image is assembled from your macOS files by scripts that still expect a
+developer at the keyboard.
+
+**6. Run it**
+
+```sh
+sudo scripts/run/selftest.sh    # 10 seconds: the world switch alone, without macOS. Run this first.
+sudo scripts/run/desktop.sh     # boots macOS to the desktop and opens a window with its screen
+```
+
+Log in as `beringia`, password `beringia` (the image's test account). In the window the Windows key is Command and Alt
+is Option. Close the window, or run `sudo scripts/run/desktop.sh --stop`, and macOS shuts down in order. Every run
+starts from a copy-on-write snapshot, so nothing you do changes the image.
+
+Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the symptoms, and
+[docs/current-issues.md](docs/current-issues.md) lists what is known to be broken.
+
+## What works today
+
+Status of 2026-12-09. Every line names the run or the page that shows it; what nobody has checked is said so.
+
+| | State | Evidence |
+|---|---|---|
+| Boot to the desktop | macOS 26 on 4 hosted CPUs; the desktop is usable about 29 s after the kernel starts (warm image) | run `20261209-122627`, [the boot record](docs/research/2026-12-09-boot-speed.md) |
+| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari, System Settings, TextEdit and Calculator open and draw | Chrome: baseline run `20261207-012709` (17 end-to-end checks, none failed, [docs/baseline.md](docs/baseline.md)); the others: the screenshots above, run `20261209-082008` |
+| Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `beringia exec` runs a command in it | baseline run `20261207-012709` |
+| Display | Rendered on the host's GPU through a remote Metal device: 27-38 frames a second at 1280x800. **Not smooth yet**; the goal is 144 at 1920x1080 | run `20261209-115515`, [the display record](docs/research/2026-12-09-display-frame-rate.md) |
+| CPUs | 1 to 64 hosted CPUs can be configured; boots with 1, 2 and 4 are measured. A host call's round trip takes 1.4 us in the self-test (it was 20 us) | [the boot record](docs/research/2026-12-09-boot-speed.md) |
+| Two macOS at once | Two instances side by side, each with its own CPUs, memory, display, network and disk | [ADR 0009](docs/adr/0009-two-instances.md) |
+| Shutdown | A run ends in order and unloads cleanly | baseline run `20261207-012709` |
+
+Known rough edges, with their evidence and plans, are in [docs/current-issues.md](docs/current-issues.md): the display
+frame rate, a slow login, Launchpad closing on a click (reported, not yet reproduced), relaxed code-signing
+checks (AMFI off, parts of SIP off), a system image that is still built by hand. Where it is going:
+[ROADMAP.md](ROADMAP.md).
+
+## How it works
 
 ```
  macOS processes (launchd, WindowServer, Finder, ...)   Linux processes (systemd, sshd, dnsmasq, a viewer, ...)
@@ -44,24 +150,36 @@ a world switch.
  Linux kernel (x86_64; first target: WSL2)
 ```
 
-- **One world per CPU at a time.** A hosted XNU CPU is a pinned Linux kernel thread. Entering XNU loads XNU's CR3,
-  GDT, IDT, TSS, GS bases, syscall MSRs, PAT and FPU state; returning to Linux restores Linux's. XNU's native x86_64
-  trap, syscall and context-switch code runs unmodified.
+- **One world per CPU at a time.** A hosted XNU CPU is a pinned Linux kernel thread. Entering XNU loads XNU's page
+  tables, descriptor tables, GS bases and FPU state; returning to Linux restores Linux's. XNU's native x86_64 trap,
+  system-call and context-switch code runs unmodified. The switch executes nothing a hypervisor intercepts, so it
+  stays cheap inside WSL2's own virtual machine: the system-call MSRs are swapped lazily, the way KVM swaps a guest's.
 - **Real physical memory.** XNU gets RAM that Linux never uses (reserved at boot with `memmap=`) and manages it with
   its own pmap, so the page tables it builds are walked by the hardware.
 - **Interrupts stay Linux's.** A hardware interrupt that arrives while XNU runs enters XNU's IDT and is handed straight
   back to Linux's handler; XNU's own timer and IPIs are delivered by the host.
-- **Devices are paravirtual kexts** talking to the host: a disk (a file on the Linux side, `BeringiaDisk`), a display
-  (a framebuffer Linux reads as `/dev/beringia-fb`, `BeringiaFramebuffer`), a keyboard and pointer fed from
-  `/dev/beringia-input` (`BeringiaInput`), an Ethernet link that is the Linux network device `beringia0`
-  (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
-- **Two at once.** The modules are built once per instance, so two hosted macOS instances can run side by side, each
-  with half of the reserved memory and its own CPUs, display, input, network and disk
-  ([ADR 0009](docs/adr/0009-two-instances.md)); each run's disk is a copy-on-write snapshot of the golden image.
-- **Metal on the CPU.** `BeringiaMetalAccelerator` names a Metal plugin (`gpu/cpu-metal`, xnulinux's CPU Metal device:
-  Metal → metal2vulkan → Vulkan → Mesa lavapipe), built for x86_64 macOS entirely on Linux.
+- **Devices are paravirtual kexts** talking to the host: a disk (`BeringiaDisk`, a file on the Linux side), a display
+  (`BeringiaFramebuffer`, which Linux reads as `/dev/beringia-fb`), a keyboard and pointer (`BeringiaInput`), an
+  Ethernet link that is the Linux network device `beringia0` (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
+- **Metal, twice.** Applications get a Metal device that runs on the CPU (`gpu/cpu-metal`: Metal → metal2vulkan →
+  Vulkan → Mesa lavapipe). WindowServer can instead render on the host's GPU through a remote Metal device
+  (`gpu/remote`, `beringia-gpud`: Mesa's dozen on D3D12; [ADR 0008](docs/adr/0008-remote-metal-device.md)).
+- **Two at once.** The modules are built once per instance, so two hosted macOS can run side by side; each run's disk
+  is a copy-on-write snapshot of the golden image.
 
-Details: [docs/architecture.md](docs/architecture.md). How to build and run it: [docs/usage.md](docs/usage.md).
+The full story: [docs/architecture.md](docs/architecture.md).
+
+## Documentation
+
+| If you want to | Read |
+|---|---|
+| Set up the host | [docs/setup/wsl2.md](docs/setup/wsl2.md), [docs/setup/macos-assets.md](docs/setup/macos-assets.md) |
+| Build, run and change it | [docs/usage.md](docs/usage.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Understand the design | [docs/architecture.md](docs/architecture.md), the decisions in [docs/adr/](docs/adr/) |
+| Find out why something fails | [docs/debugging.md](docs/debugging.md), [docs/current-issues.md](docs/current-issues.md) |
+| See what is planned | [ROADMAP.md](ROADMAP.md), [docs/plan.md](docs/plan.md) |
+| Read the measurements | [docs/research/](docs/research/) |
+| 阅读中文说明 | [docs/zh-CN/README.md](docs/zh-CN/README.md) |
 
 ## Repository layout
 
@@ -72,37 +190,22 @@ Details: [docs/architecture.md](docs/architecture.md). How to build and run it: 
 | `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`xnu/series`) and the shared ABI header |
 | `kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([kexts/README.md](kexts/README.md)) |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
-| `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it, toward a remote Metal device ([ADR 0008](docs/adr/0008-remote-metal-device.md)) |
-| `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring ([ADR 0008](docs/adr/0008-remote-metal-device.md) stage 1) |
+| `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
+| `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
-| `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, input, network and macOS-side probe tools |
+| `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |
-| `docs/` | GPL-2.0-only | Design, plan, ADRs, setup guides, research notes, audits |
+| `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
 
 Interface headers shared across the license line (`host/include/beringia/host.h`, `xnu/include/beringia/abi.h`) are
-MIT. Every file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
-
-## Building
-
-```sh
-scripts/toolchain/setup.sh             # Darwin cross toolchain on Linux (cctools/ld64, MIG, SDK, KDK headers)
-scripts/xnu/prepare.sh                 # fetch xnu-12377.1.9, apply xnu/series
-scripts/xnu/fakeroot.sh                # header-only SDK root + libfirehose_kernel
-scripts/xnu/build.sh                   # kernel.development for x86_64
-scripts/kc/build-full.sh               # Beringia's kexts + Apple's kexts from your KDK -> the prelinked kernel
-gpu/cpu-metal/scripts/fetch-sources.sh # then build-m2v, build-llvm, build-lavapipe, build-vkloader, build-bundle
-```
-
-The host modules are built by `scripts/run/boot.sh` against the running kernel. Host setup for WSL2 (custom kernel,
-reserved memory): [docs/setup/wsl2.md](docs/setup/wsl2.md). Running the desktop: `sudo scripts/run/desktop.sh`
-([docs/usage.md](docs/usage.md)); the tests that boot it are `scripts/run/p1/run-p1.sh` and `tests/e2e/chrome-desktop.sh`.
+MIT. Every source file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ## What this repository never contains
 
-No Apple binaries: no kernels, kexts, kernel collections, trust caches, SDKs, KDKs or system disks. Scripts fetch or
-read them from your own sources at build time; see [docs/setup/macos-assets.md](docs/setup/macos-assets.md). Upstream
-sources the CPU Metal plugin builds against (metal2vulkan, Mesa, LLVM, the Vulkan loader) are fetched at pinned
-revisions and never committed.
+No Apple binaries: no kernels, kexts, kernel collections, trust caches, SDKs, KDKs or system disks, and no DSMOS key.
+Scripts fetch or read them from your own sources at build time. Upstream sources the Metal path builds against
+(metal2vulkan, Mesa, LLVM, the Vulkan loader) are fetched at pinned revisions and never committed. macOS is a
+trademark of Apple Inc.; Beringia is not affiliated with Apple.
 
 ## Acknowledgements
 
@@ -113,3 +216,6 @@ revisions and never committed.
 - [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) — the Linux-hosted Darwin toolchain and XNU build support.
 - [metal2vulkan](https://github.com/steelbrain/metal2vulkan), [Mesa](https://mesa3d.org) and the Khronos Vulkan loader.
 - Apple's open-source [XNU](https://github.com/apple-oss-distributions/xnu).
+- The picture at the top: [Little Diomede Island, in the middle of the Bering Strait](https://commons.wikimedia.org/wiki/File:Little_Diomede_Island_2018_Drone_Photo.jpg),
+  by Walter Holt Rose, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0), cropped and scaled down. Big
+  Diomede, in Russia, is about four kilometres away: two continents, one strait.
