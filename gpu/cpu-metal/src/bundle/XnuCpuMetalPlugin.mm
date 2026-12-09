@@ -287,6 +287,29 @@ static inline uint64_t xcmPerfElapsed(uint64_t start) {
     return start ? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start : 0;
 }
 
+/* What the process does with buffers, for the cost of finding their changes: at commit the remote transport hashes
+ * every page of every buffer the command buffer uses (client.c, xr_sync_buffer), on the committing thread. How many
+ * buffers were made in each storage mode, what -didModifyRange: named, and the transport's own totals, all since the
+ * process began; one line with each snapshot. */
+static std::atomic<uint64_t> gXcmBufNew[4], gXcmBufNewBytes[4], gXcmBufModified, gXcmBufModifiedBytes;
+static void xcmPerfLogBuffers(void) {
+    static unsigned long *hashed, *sent;
+    static std::atomic<bool> looked{false};
+    if (!looked.exchange(true)) {
+        hashed = (unsigned long *)dlsym(RTLD_DEFAULT, "xm2v_remote_hashed");
+        sent = (unsigned long *)dlsym(RTLD_DEFAULT, "xm2v_remote_buffer_bytes");
+    }
+    auto mb = [](uint64_t b) { return (unsigned long long)(b >> 20); };
+    os_log_error(OS_LOG_DEFAULT,
+                 "XCM PERF buffers shared=%llu/%lluMB managed=%llu/%lluMB private=%llu/%lluMB did_modify=%llu/%lluMB "
+                 "hashed=%lluMB sent=%lluMB",
+                 (unsigned long long)gXcmBufNew[0].load(), mb(gXcmBufNewBytes[0].load()),
+                 (unsigned long long)gXcmBufNew[1].load(), mb(gXcmBufNewBytes[1].load()),
+                 (unsigned long long)gXcmBufNew[2].load(), mb(gXcmBufNewBytes[2].load()),
+                 (unsigned long long)gXcmBufModified.load(), mb(gXcmBufModifiedBytes.load()),
+                 mb(hashed ? *hashed : 0), mb(sent ? *sent : 0));
+}
+
 static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
     if (!ns) return;
     XcmPerfMetric &m = gXcmPerf[gXcmPerfActive.load(std::memory_order_relaxed)][kind];
@@ -352,6 +375,7 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
                     (unsigned long long)bins[12], (unsigned long long)bins[13],
                     (unsigned long long)bins[14], (unsigned long long)bins[15]);
     }
+    xcmPerfLogBuffers();
 }
 
 /* libxnu_m2v's remote transport reports the hops of every waited request (client.c, xm2v_remote_hop: the send, the
@@ -435,6 +459,8 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
         _options = opts;
         _length = xm2v_buffer_length(h);
         _purgeable = MTLPurgeableStateNonVolatile;
+        NSUInteger mode = (opts & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift;
+        if (mode < 4) { gXcmBufNew[mode].fetch_add(1); gXcmBufNewBytes[mode].fetch_add(_length); }
     }
     return self;
 }
@@ -482,6 +508,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 - (NSUInteger)length { return (NSUInteger)_length; }
 - (uint64_t)gpuAddress { return _handle ? xm2v_buffer_gpu_address(_handle) : 0; }
 - (void)didModifyRange:(NSRange)range {
+    gXcmBufModified.fetch_add(1); gXcmBufModifiedBytes.fetch_add(range.length);
     [self syncFromFallbackHostMemory];
     if (_handle) xm2v_buffer_did_modify_range(_handle, range.location, range.length);
 }
