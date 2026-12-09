@@ -7,9 +7,9 @@
 
 | 调研 | 状态 | 一句话结论 |
 |---|---|---|
-| I1 不换内核 | 离线部分完成；重建验证在队列里；真机验证待用户同意改 `.wslconfig` | 我们的内核和微软原版只差 CMA 一项配置；模块对着原版配置构建就应当能装进原版内核 |
+| I1 不换内核 | 离线部分完成；重建验证在队列里；真机验证用户已同意（只此一项可临时改 `.wslconfig`） | 我们的内核和微软原版只差 CMA 一项配置；模块对着原版配置构建就应当能装进原版内核 |
 | I2 KDK 能否省掉 | 完成 | 不能靠 OTA 里的散装 kext 省掉：它们没有可执行文件 |
-| I3 减少对 WSL 的改动 | 读代码部分完成；开机验证未做 | 三个内核参数里，这台机器上只有 `ibt=off` 真起作用；另两个只在特定硬件上需要 |
+| I3 减少对 WSL 的改动 | 读代码部分完成；去掉开关的真机实验用户决定不做 | 三个内核参数里，这台机器上只有 `ibt=off` 真起作用；另两个只在特定硬件上需要 |
 | I4 首次安装的账 | 未开始 | |
 | I5 支持范围 | 未开始（要外部测试者） | |
 | I6 能分发什么 | 完成（对条款的阅读，不是法律意见） | KDK 的任何部分都不能再分发；现在编出的 XNU 内核用了 14 个 KDK 头文件，也不宜分发 |
@@ -20,7 +20,7 @@
 
 1. 微软随 WSL 3.0.5.0 安装的内核是 `C:\Program Files\WSL\tools\kernel`：bzImage，版本 `6.18.58.1-microsoft-standard-WSL2`，
    SHA-256 `4845ac8718804c91f3b5cbb9c09c856732612af4e1729faf402f727b0f3285b6`。开发机现在运行的自编内核是同一个版本（`uname -r`）。
-2. 用内核树的 `scripts/extract-vmlinux` 和 `scripts/extract-ikconfig` 从这个映像里取出它自带的配置（2,723 行 `CONFIG_`），
+2. 用内核源码树 scripts 目录里的 `extract-vmlinux` 和 `extract-ikconfig` 从这个映像里取出它自带的配置（2,723 行 `CONFIG_`），
    与运行中内核的 `/proc/config.gz` 比较：实质差别只有 6 行，全是 CMA（`CMA`、`CMA_ALIGNMENT`、`CMA_AREAS`、`CMA_SIZE_MBYTES`、
    `CMA_SIZE_SEL_MBYTES`、`DMA_CMA`，自编内核有，原版没有）；另有 12 行是工具链自报的版本（gcc 13.3.0 对 13.2.0 等）。
 3. `scripts/host/wsl-kernel.sh:18` 写的“原配置外加 `KALLSYMS_ALL`”对这个版本已经不成其为差别：原版自己就是 `CONFIG_KALLSYMS_ALL=y`。
@@ -45,7 +45,7 @@
 **对发行的含义**（成立的话）：发行包不带内核，安装程序不碰 `kernel=`。CI 为每个受支持的 WSL 内核版本做一次完整的内核构建
 （为了得到 `Module.symvers`），再构建模块。Windows 更新换了 WSL 内核版本，模块就要换对应的一份；`beringia doctor` 要能发现这一点。
 
-重做：`scripts/extract-vmlinux "/mnt/c/Program Files/WSL/tools/kernel" > stock-vmlinux`，`scripts/extract-ikconfig stock-vmlinux`，
+重做（在内核源码树的 scripts 目录下）：`extract-vmlinux "/mnt/c/Program Files/WSL/tools/kernel" > stock-vmlinux`，`extract-ikconfig stock-vmlinux`，
 `crc-compare.py stock-vmlinux --symvers $LINUX_KDIR/Module.symvers host/beringia_host.ko`。
 
 ## I2 KDK 能不能从向导里消失
@@ -118,21 +118,21 @@ KDK 的同一目录下有 871 个可执行文件。
    这是让“预编译 XNU”变得可行的唯一干净路径，值得查。
 
 **所以 D2 的结论是维持推荐做法**：发行包只放我们自己的代码和开源第三方；XNU 内核和 kernel collection 在用户机器上生成。
+用户 2026-12-09 据此决定：不分发，也不再为预编译寻找其他路径（上面第 3 条里的“值得查”不做）。
 
 **另外两点，超出了“能分发什么”，但会影响对外发布，需要律师看：**
 
 - KDK 许可 2A 的用途限于测试苹果的软件和开发在同一平台上运行的应用。用户在自己机器上拿 KDK 的 kext 链接出一个在 Linux 里运行的
   kernel collection，是否在这个用途之内，我无法判断。
 - macOS 本身的许可协议在 OTA 里（`/Library/Documentation/License.lpdf`，PDF），这次没有读到原文（开发机上没有 PDF 抽取工具）。
-  它对在什么硬件上安装和运行 macOS 的限制，直接关系到项目能对客户承诺什么，对外发布前必须读。
+  它对在什么硬件上安装和运行 macOS 的限制，直接关系到项目能对客户承诺什么，对外发布前必须读。用户 2026-12-09 决定这两点直接交给律师，本记录不再处理。
 
 重做：KDK 安装包是 xar 格式，头部之后是 zlib 压缩的目录（XML），按其中的偏移取出 `License.rtf`；
 头文件来源用 `grep -rhoE '<KDK 路径>/[^ \\]+' <XNU 构建目录> --include=*.d | sort -u`。
 
-## 待用户同意的真机实验
+## 真机实验（用户 2026-12-09 的决定）
 
-都要临时改 `.wslconfig` 并重启 WSL（先备份，做完还原），队列空了才做：
+只做一项：原版内核（去掉 `.wslconfig` 的 `kernel=`）加按原版配置构建的模块，跑 `selftest` 和一次开机（I1）。
+先备份 `.wslconfig`，做完还原；队列空了、重建验证通过之后才做。
 
-1. 原版内核（去掉 `kernel=`）加按原版配置构建的模块：`selftest` 和一次开机（I1）。
-2. 去掉 `nopti` 和 `nmi_watchdog=0`：`selftest` 和一次开机（I3，预期无差别）。
-3. 去掉 `ibt=off`：先看虚拟机里有没有 IBT；有的话预期失败，用来确认上面对 CR4.CET 的推断（I3）。
+去掉 `nopti`、`nmi_watchdog=0` 和去掉 `ibt=off` 的两项实验不做。I3 的结论因此只有读代码和系统状态的证据，没有真机验证。
