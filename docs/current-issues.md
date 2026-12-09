@@ -294,8 +294,11 @@ call was 225 us, of a forwarded interrupt 300 us.)
   leave a Hyper-V guest, 17.65 us of it: the syscall MSRs and TSC_AUX read and written both ways, the safety net's MSR
   reads, `xsetbv`, the CR0.WP and CR4.UMIP writes. CR3 and XSAVE, suspected here before, are under 0.2 us together.
   The switch executes none of those now; the self-test's round trip fell from 20,086 ns to 1,347-1,403 ns
-  ([research/2026-12-09-boot-speed.md](research/2026-12-09-boot-speed.md)). What that does to a boot: the runs are
-  made, their results not read yet (未核实; the record's section 8).
+  ([research/2026-12-09-boot-speed.md](research/2026-12-09-boot-speed.md)). What that did to a boot, two boots each at 1, 2, 4, 6
+  and 8 CPUs before and after: a forwarded interrupt's round trip fell from 32.7-32.8 us to 12.4-13.2 (mean) and from 18.8
+  to 2.9-3.5 (median) at 4 CPUs, but **the time to the desktop did not change measurably** (4 CPUs: 28.85 and 28.45 s
+  before, 26.59 and 30.82 after; 1 CPU: 59.09 and 63.49, then 62.04 and 60.50; two boots of one configuration differ by
+  up to 6.5 s). Why a CPU-bound boot on 1 CPU gained nothing is 未核实 (the record's section 8).
 - **What the forwarded interrupts are** (busy intervals, all 4 CPUs, a second): 3,600-8,700 kicks (vector 0xfb, the
   call-function IPI `bh_kick` sends a running CPU when XNU sends it an IPI), 1,300-2,900 timers (0xed, Hyper-V's
   synthetic timer: Linux's own 250 Hz tick and the host timers that carry XNU's deadlines), 400-1,200 device
@@ -338,7 +341,8 @@ call was 225 us, of a forwarded interrupt 300 us.)
 - **The reductions, by expected gain** (a busy hosted CPU makes about 10,000 host calls a second at about 25 us
   each, a quarter of its time):
   1. **A cheaper world switch** (done 2026-12-09, `f31fd9c`): a round trip that executes nothing the hypervisor
-     intercepts, about 1.4 us instead of 20 in the self-test (above). Its effect on a boot: not read yet.
+     intercepts, about 1.4 us instead of 20 in the self-test (above). Its effect on a boot: none that two boots a
+     configuration can show (above).
   2. **The lazy timer** (done, on by default): 55-61% fewer timer calls, 1,700-3,300 fewer round trips a second on a
      busy CPU, about 5-9% of it; the microbenchmarks that wake another CPU halved.
   3. **IPIs without the host** (not done): an XNU IPI to a running CPU costs two round trips (the sender's IPI call
