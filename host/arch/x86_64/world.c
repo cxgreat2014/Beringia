@@ -17,6 +17,8 @@
 #include <asm/debugreg.h>
 #include <asm/apic.h>
 #include <asm/irq_vectors.h>
+#include <asm/tsc.h>
+#include <linux/user-return-notifier.h>
 #include <linux/atomic.h>
 #include <linux/bitops.h>
 #include <linux/moduleparam.h>
@@ -27,32 +29,34 @@ struct bh_world bh_worlds[BH_MAX_CPUS];
 
 /*
  * The state safety net. Some CPU state of the Linux world is not switched, because the foreign kernel is not supposed
- * to change it: CR4, CR8 (the task priority), DR7 and a few machine-wide MSRs. It is captured right before every entry
- * into the foreign world and compared right after every return, so a difference is the foreign kernel's doing. It is
- * reported once per register and CPU and restored, except IA32_APIC_BASE: a local APIC that was disabled or switched
- * out of x2APIC mode has lost its configuration, the CPU no longer receives interrupts, and the run has to end.
+ * to change it: CR4, CR8 (the task priority), DR7 and a few machine-wide MSRs. Linux's values are compared with what
+ * a foreign-world exit finds, so a difference is the foreign kernel's doing. It is reported once per register and CPU
+ * and restored, except IA32_APIC_BASE: a local APIC that was disabled or switched out of x2APIC mode has lost its
+ * configuration, the CPU no longer receives interrupts, and the run has to end.
  *
- * CR4 is special: the switch itself clears UMIP for the foreign world, so to_linux restores Linux's CR4 on every exit
- * whether or not the safety net is on, and the net compares the foreign world's CR4 with what it was entered with.
+ * What is compared when follows from what reading costs. CR4, CR8 and DR7 cost nanoseconds: they are read before
+ * every entry and compared after every exit. The MSRs leave a guest for its hypervisor, about 0.3 us each on Hyper-V
+ * (tools/perf/hvcost.sh), so they are read at most once in statecheck_us microseconds on a CPU:
+ *  - those Linux never writes once it runs (IA32_PAT, EFER, IA32_APIC_BASE, IA32_MTRR_DEF_TYPE, IA32_MISC_ENABLE):
+ *    Linux's values are read when the CPU starts, and an exit's are compared with those. A change the foreign kernel
+ *    makes is found at the first such check after it, wherever it was made, and at the CPU's end at the latest;
+ *  - those Linux writes itself while it runs (IA32_DEBUGCTL for a task's branch tracing, the two PMU controls for
+ *    perf's counters): a value from the CPU's start would blame the foreign kernel for Linux's own changes, so on a
+ *    round trip that checks the MSRs they are read before the entry and compared after that exit. A change made in a
+ *    round trip that does not check them is not seen.
  *
- * Load-time only: turning it on in the middle of a run would compare against snapshots that were never taken.
+ * CR4 is special: the foreign world runs with Linux's CR4 less UMIP, the switch itself puts Linux's CR4 back when an
+ * exit finds anything else (world.S, to_linux), and the net reports that.
+ *
+ * Load-time only: turning it on in the middle of a run would compare against values that were never read.
  */
 static unsigned int statecheck = 1;
 module_param(statecheck, uint, 0444);
-MODULE_PARM_DESC(statecheck, "compare (and restore) Linux's unswitched CPU state after every foreign-world exit");
+MODULE_PARM_DESC(statecheck, "compare (and restore) Linux's unswitched CPU state after foreign-world exits");
 
-/*
- * statecheck_every=N (writable, default 1): the snapshot and the check on every Nth round trip only. Reading these
- * registers is not free in a VM: DR7 and MSRs such as IA32_APIC_BASE, MTRR_DEF_TYPE, MISC_ENABLE, DEBUGCTL and the
- * PMU controls trap to the hypervisor, and the snapshot before an entry and the check after the exit read all of them
- * on every host call (T15: with N = 64 a host call's round trip took about 5.5 us less, 22 instead of 27.7 on average).
- * With N > 1 a change the foreign kernel makes is still found and put back, at most N - 1 exits later; in between,
- * Linux runs with it, and one made in the last unchecked round trips of a run stays (selftest_tamper needs N = 1). A
- * snapshot is taken only for an entry whose exit will be checked, so changing N during a run is safe. 0 counts as 1.
- */
-static unsigned int statecheck_every = 1;
-module_param(statecheck_every, uint, 0644);
-MODULE_PARM_DESC(statecheck_every, "the state safety net on every Nth foreign-world exit only (default 1: every one)");
+static unsigned int statecheck_us = 1000;
+module_param(statecheck_us, uint, 0644);
+MODULE_PARM_DESC(statecheck_us, "the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU (default 1000; 0: at every foreign-world exit)");
 
 /*
  * Debug: fault injection into the host-call path itself (docs/debugging.md, "NMIs in a host call"). debug_hc_nmi=N arms
@@ -85,34 +89,36 @@ bool bh_world_claim_dbg_nmi(int index)
 }
 
 enum {
-	HW_CR4, HW_CR8, HW_DR7, HW_PAT, HW_EFER, HW_APIC_BASE, HW_DEBUGCTL, HW_MTRR_DEF, HW_MISC_ENABLE,
-	HW_PERF_GLOBAL, HW_PERF_FIXED, HW_N
+	HW_CR8, HW_DR7, HW_PAT, HW_EFER, HW_APIC_BASE, HW_MTRR_DEF, HW_MISC_ENABLE, HW_DEBUGCTL, HW_PERF_GLOBAL,
+	HW_PERF_FIXED, HW_N,
+	HW_CR4 = HW_N		/* its bit in "reported": CR4 is not in the table (to_linux restores it) */
 };
 
 static const struct {
 	const char *name;
-	u32 msr;
+	u32 msr;		/* 0: a register that costs nothing to read */
 	bool fatal;
+	bool linux_writes;	/* Linux changes it while it runs: compared within one round trip only */
 } hw_regs[HW_N] = {
-	[HW_CR4]         = { "CR4" },
 	[HW_CR8]         = { "CR8" },
 	[HW_DR7]         = { "DR7" },
 	[HW_PAT]         = { "IA32_PAT", MSR_IA32_CR_PAT },
 	[HW_EFER]        = { "EFER", MSR_EFER },
 	[HW_APIC_BASE]   = { "IA32_APIC_BASE", MSR_IA32_APICBASE, true },
-	[HW_DEBUGCTL]    = { "IA32_DEBUGCTL", MSR_IA32_DEBUGCTLMSR },
 	[HW_MTRR_DEF]    = { "IA32_MTRR_DEF_TYPE", MSR_MTRRdefType },
 	[HW_MISC_ENABLE] = { "IA32_MISC_ENABLE", MSR_IA32_MISC_ENABLE },
-	[HW_PERF_GLOBAL] = { "IA32_PERF_GLOBAL_CTRL", MSR_CORE_PERF_GLOBAL_CTRL },
-	[HW_PERF_FIXED]  = { "IA32_FIXED_CTR_CTRL", MSR_CORE_PERF_FIXED_CTR_CTRL },
+	[HW_DEBUGCTL]    = { "IA32_DEBUGCTL", MSR_IA32_DEBUGCTLMSR, false, true },
+	[HW_PERF_GLOBAL] = { "IA32_PERF_GLOBAL_CTRL", MSR_CORE_PERF_GLOBAL_CTRL, false, true },
+	[HW_PERF_FIXED]  = { "IA32_FIXED_CTR_CTRL", MSR_CORE_PERF_FIXED_CTR_CTRL, false, true },
 };
 
 static unsigned int hw_present;		/* bit i: hw_regs[i] can be read on this machine (MSRs probed at load) */
 static struct {
-	u64 v[HW_N];
+	u64 v[HW_N];		/* Linux's values, each read when the comment above says */
+	u64 next;		/* the TSC from which an exit reads the MSRs again */
 	unsigned int reported;
-	unsigned int count;	/* round trips since the last snapshot (statecheck_every) */
-	bool armed;		/* a snapshot was taken for this entry: check the exit */
+	bool armed;		/* v was read for this entry: check the exit */
+	bool msrs;		/* and this round trip is one that reads the MSRs */
 } hw_snap[BH_MAX_CPUS];
 static atomic_long_t hw_diffs;
 
@@ -121,31 +127,32 @@ static void hw_probe(void)
 	u64 x;
 	int i;
 
-	hw_present = BIT(HW_CR4) | BIT(HW_CR8) | BIT(HW_DR7);
+	hw_present = BIT(HW_CR8) | BIT(HW_DR7);
 	for (i = 0; i < HW_N; i++)
 		if (hw_regs[i].msr && !rdmsrq_safe(hw_regs[i].msr, &x))
 			hw_present |= BIT(i);
 }
 
-static void hw_read(u64 *v)
+static u64 hw_read(int i)
 {
-	int i;
+	u64 v;
 
-	v[HW_CR4] = __read_cr4();
-	asm volatile("mov %%cr8, %0" : "=r"(v[HW_CR8]));
-	v[HW_DR7] = native_get_debugreg(7);
-	for (i = 0; i < HW_N; i++)
-		if (hw_regs[i].msr && (hw_present & BIT(i)))
-			rdmsrq(hw_regs[i].msr, v[i]);
+	switch (i) {
+	case HW_CR8:
+		asm volatile("mov %%cr8, %0" : "=r"(v));
+		return v;
+	case HW_DR7:
+		return native_get_debugreg(7);
+	default:
+		rdmsrq(hw_regs[i].msr, v);
+		return v;
+	}
 }
 
 /* Returns 0, or the wrmsr fault if an MSR could not be put back. */
 static int hw_write(int i, u64 v)
 {
 	switch (i) {
-	case HW_CR4:
-		asm volatile("mov %0, %%cr4" : : "r"(v) : "memory");
-		return 0;
 	case HW_CR8:
 		asm volatile("mov %0, %%cr8" : : "r"(v) : "memory");
 		return 0;
@@ -157,46 +164,191 @@ static int hw_write(int i, u64 v)
 	}
 }
 
-/* After a foreign-world exit, interrupts off. Returns false if the run cannot continue on this CPU. */
-static bool hw_check(struct bh_world *w)
+/* Before an entry, interrupts off. first: the CPU's start, where every value is read. */
+static void hw_snapshot(struct bh_world *w, bool first)
 {
-	u64 now[HW_N], *was = hw_snap[w->index].v;
+	typeof(hw_snap[0]) *s = &hw_snap[w->index];
+	int i;
+
+	s->msrs = first || !READ_ONCE(statecheck_us) || rdtsc() >= s->next;
+	for (i = 0; i < HW_N; i++) {
+		if (!(hw_present & BIT(i)))
+			continue;
+		if (!hw_regs[i].msr || first || (s->msrs && hw_regs[i].linux_writes))
+			s->v[i] = hw_read(i);
+	}
+	s->armed = true;
+}
+
+/*
+ * After a foreign-world exit, interrupts off; last: at the CPU's end, the MSRs Linux never writes once more. Returns
+ * false if the run cannot continue on this CPU.
+ */
+static bool hw_check(struct bh_world *w, bool last)
+{
+	typeof(hw_snap[0]) *s = &hw_snap[w->index];
 	bool ok = true;
 	int i;
 
-	/* CR4: to_linux has already put Linux's value back; check what the foreign kernel did to its own copy */
-	if (w->x_cr4 != (was[HW_CR4] & ~X86_CR4_UMIP)) {
+	/* CR4: to_linux has already put Linux's back if the foreign kernel's was not Linux's less UMIP */
+	if (!last && w->x_cr4 != (w->l_cr4 & ~(u64)X86_CR4_UMIP)) {
 		atomic_long_inc(&hw_diffs);
-		if (!(hw_snap[w->index].reported & BIT(HW_N))) {
-			hw_snap[w->index].reported |= BIT(HW_N);
+		if (!(s->reported & BIT(HW_CR4))) {
+			s->reported |= BIT(HW_CR4);
 			bh_logf("cpu %llu: the foreign kernel changed CR4 in its world: %#llx -> %#llx (Linux's restored)",
-				w->index, was[HW_CR4] & ~X86_CR4_UMIP, w->x_cr4);
+				w->index, w->l_cr4 & ~(u64)X86_CR4_UMIP, w->x_cr4);
 		}
 	}
-	hw_read(now);
 	for (i = 0; i < HW_N; i++) {
+		u64 now;
 		int err = 0;
 
-		if (!(hw_present & BIT(i)) || now[i] == was[i])
+		if (!(hw_present & BIT(i)))
+			continue;
+		if (last ? (!hw_regs[i].msr || hw_regs[i].linux_writes) : (hw_regs[i].msr && !s->msrs))
+			continue;
+		now = hw_read(i);
+		if (now == s->v[i])
 			continue;
 		atomic_long_inc(&hw_diffs);
 		if (!hw_regs[i].fatal)
-			err = hw_write(i, was[i]);
-		if (!(hw_snap[w->index].reported & BIT(i))) {
-			hw_snap[w->index].reported |= BIT(i);
+			err = hw_write(i, s->v[i]);
+		if (!(s->reported & BIT(i))) {
+			s->reported |= BIT(i);
 			bh_logf("cpu %llu: the foreign kernel changed %s: %#llx -> %#llx (%s)", w->index, hw_regs[i].name,
-				was[i], now[i], hw_regs[i].fatal ? "cannot be repaired, ending the run" :
+				s->v[i], now, hw_regs[i].fatal ? "cannot be repaired, ending the run" :
 				err ? "restore FAILED, ending the run" : "restored");
 		}
 		if (hw_regs[i].fatal || err)
 			ok = false;
 	}
+	if (s->msrs)
+		s->next = rdtsc() + (u64)READ_ONCE(statecheck_us) * tsc_khz / 1000;
 	return ok;
 }
 
 long bh_world_state_diffs(void)
 {
 	return atomic_long_read(&hw_diffs);
+}
+
+/*
+ * The lazy MSRs: the syscall MSRs and TSC_AUX. Each world has its own (XNU writes its entry points when a CPU starts,
+ * cpu_syscall_init, osfmk/i386/mp_desc.c:536-556; TSC_AUX in the foreign world is the host's, BHW_TSC_AUX_MAGIC |
+ * index), and reading or writing any of them leaves a guest for its hypervisor: sixteen reads and sixteen writes a
+ * round trip, about 10 us on Hyper-V, when the switch did them.
+ *
+ * Linux needs its own in one place only, user mode: the system call entries are taken from user mode, and TSC_AUX is
+ * read there by the vDSO (in the kernel Linux takes the CPU number from a segment limit instead, for the same reason:
+ * KVM leaves a guest's TSC_AUX loaded, arch/x86/entry/calling.h, GET_PERCPU_BASE). So the foreign world's values stay
+ * loaded while a hosted CPU's thread is in Linux for a host call, and a user return notifier, as KVM uses for the
+ * same MSRs (kernel/user-return-notifier.c), puts Linux's back before anything returns to user mode on that Linux
+ * CPU: a task that ran there while the thread slept in a host call. It also sets CR4.UMIP again, which the switch
+ * leaves clear for the same reason (world.S, to_linux). The thread loads the foreign world's again before its next
+ * entry. On a CPU where nothing else runs, neither ever happens.
+ *
+ * Linux's values are constants of a running CPU (syscall_init, cpu_init): read once, when the hosted CPU starts.
+ * The foreign world's are read when Linux takes its own back, the only time they are about to be lost.
+ * Kernel code that reads one of these MSRs on such a CPU meanwhile sees the foreign world's value.
+ *
+ * All of this takes one Linux CPU per hosted CPU, with nothing else on it that keeps MSRs of its own loaded in the
+ * kernel (another instance's hosted CPU, a KVM guest's thread): what is loaded when the foreign world's values go in
+ * must be Linux's. TSC_AUX tells (Linux's is the CPU's number, known from the start), it is read each time, and a
+ * hosted CPU that finds another's there ends its run instead of entering the foreign world on a mix of the two.
+ */
+static const u32 bh_lazy_msr[BHW_LAZY_N] = {
+	MSR_LSTAR, MSR_STAR, MSR_CSTAR, MSR_SYSCALL_MASK, MSR_IA32_SYSENTER_CS, MSR_IA32_SYSENTER_ESP,
+	MSR_IA32_SYSENTER_EIP, [BHW_LAZY_TSC_AUX] = MSR_TSC_AUX,
+};
+
+static struct bh_lazy {
+	struct user_return_notifier urn;
+	struct bh_world *w;
+	bool foreign;		/* the foreign world's values are loaded, and urn is registered on this CPU */
+} bh_lazy[BH_MAX_CPUS];
+static atomic_long_t bh_lazy_returns;
+
+/* Linux's values and CR4.UMIP back, on the hosted CPU's Linux CPU, in any task. Idempotent. */
+static void bh_lazy_to_linux(struct bh_lazy *lz)
+{
+	struct bh_world *w = lz->w;
+	unsigned long flags;
+	int i;
+
+	local_irq_save(flags);
+	if (lz->foreign) {
+		for (i = 0; i < BHW_LAZY_N; i++) {
+			rdmsrq(bh_lazy_msr[i], w->x_lazy[i]);
+			if (w->x_lazy[i] != w->l_lazy[i])
+				wrmsrq(bh_lazy_msr[i], w->l_lazy[i]);
+		}
+		if (w->umip_lazy) {
+			asm volatile("mov %0, %%cr4" : : "r"(__read_cr4() | X86_CR4_UMIP) : "memory");
+			w->umip_lazy = 0;
+		}
+		lz->foreign = false;
+		user_return_notifier_unregister(&lz->urn);
+	}
+	local_irq_restore(flags);
+}
+
+static void bh_lazy_on_user_return(struct user_return_notifier *urn)
+{
+	atomic_long_inc(&bh_lazy_returns);
+	bh_lazy_to_linux(container_of(urn, struct bh_lazy, urn));
+}
+
+/*
+ * On the CPU's thread before an entry, interrupts off: the foreign world's values, unless they are still loaded.
+ * False: this Linux CPU holds somebody else's, and the run must end.
+ */
+static bool bh_lazy_to_foreign(struct bh_lazy *lz)
+{
+	struct bh_world *w = lz->w;
+	u64 aux;
+	int i;
+
+	if (lz->foreign)
+		return true;
+	rdmsrq(MSR_TSC_AUX, aux);
+	if (aux != w->l_lazy[BHW_LAZY_TSC_AUX]) {
+		bh_logf("cpu %llu: TSC_AUX on its Linux CPU is %#llx, not Linux's %#llx: something else keeps its MSRs loaded there (another hosted CPU?). A hosted CPU needs a Linux CPU of its own; ending the run",
+			w->index, aux, w->l_lazy[BHW_LAZY_TSC_AUX]);
+		return false;
+	}
+	for (i = 0; i < BHW_LAZY_N; i++)
+		if (w->x_lazy[i] != w->l_lazy[i])
+			wrmsrq(bh_lazy_msr[i], w->x_lazy[i]);
+	lz->foreign = true;
+	user_return_notifier_register(&lz->urn);
+	return true;
+}
+
+/* The CPU's start, interrupts off: until the foreign kernel writes its own, it runs with Linux's, but for TSC_AUX. */
+static bool bh_lazy_start(struct bh_world *w)
+{
+	struct bh_lazy *lz = &bh_lazy[w->index];
+	int i;
+
+	for (i = 0; i < BHW_LAZY_N; i++) {
+		rdmsrq(bh_lazy_msr[i], w->l_lazy[i]);
+		w->x_lazy[i] = w->l_lazy[i];
+	}
+	w->x_lazy[BHW_LAZY_TSC_AUX] = BHW_TSC_AUX_MAGIC | w->index;
+	lz->w = w;
+	lz->urn.on_user_return = bh_lazy_on_user_return;
+	lz->foreign = false;
+	if ((w->l_lazy[BHW_LAZY_TSC_AUX] & ~0xffffULL) == BHW_TSC_AUX_MAGIC) {
+		bh_logf("cpu %llu: TSC_AUX on its Linux CPU is %#llx, a hosted CPU's: another one runs there. A hosted CPU needs a Linux CPU of its own; not started",
+			w->index, w->l_lazy[BHW_LAZY_TSC_AUX]);
+		return false;
+	}
+	return bh_lazy_to_foreign(lz);
+}
+
+long bh_world_user_returns(void)
+{
+	return atomic_long_read(&bh_lazy_returns);
 }
 
 /* 16-byte IDT gate */
@@ -292,8 +444,11 @@ static inline u16 read_sel(int which)
 	return s;
 }
 
-/* Linux's state on this CPU, as it is now: loaded again when the foreign world next hands the CPU back. */
-void bh_world_capture_linux(struct bh_world *w)
+/*
+ * Linux's state on this CPU, as it is now: loaded again when the foreign world next hands the CPU back. first: the
+ * CPU's start. Nothing here leaves a guest for its hypervisor, but the safety net's MSRs when their time has come.
+ */
+static void bh_world_capture_linux(struct bh_world *w, bool first)
 {
 	struct desc_ptr gdt, idt;
 	u16 tr;
@@ -313,27 +468,12 @@ void bh_world_capture_linux(struct bh_world *w)
 	rdmsrq(MSR_GS_BASE, w->l_gs);
 	rdmsrq(MSR_KERNEL_GS_BASE, w->l_kgs);
 	rdmsrq(MSR_FS_BASE, w->l_fs);
-	rdmsrq(MSR_LSTAR, w->l_lstar);
-	rdmsrq(MSR_STAR, w->l_star);
-	rdmsrq(MSR_CSTAR, w->l_cstar);
-	rdmsrq(MSR_SYSCALL_MASK, w->l_sfmask);
-	rdmsrq(MSR_TSC_AUX, w->l_tsc_aux);
-	rdmsrq(MSR_IA32_SYSENTER_CS, w->l_se_cs);
-	rdmsrq(MSR_IA32_SYSENTER_ESP, w->l_se_esp);
-	rdmsrq(MSR_IA32_SYSENTER_EIP, w->l_se_eip);
 	w->l_xcr0 = xgetbv0();
 	w->l_cr0 = read_cr0();
 	w->l_sel = read_sel(0) | ((u64)read_sel(1) << 16) | ((u64)read_sel(2) << 32) | ((u64)read_sel(3) << 48);
 	w->l_ss = read_sel(4);
-	if (statecheck) {
-		unsigned int every = max(READ_ONCE(statecheck_every), 1U);
-
-		if (++hw_snap[w->index].count >= every) {
-			hw_snap[w->index].count = 0;
-			hw_read(hw_snap[w->index].v);
-			hw_snap[w->index].armed = true;
-		}
-	}
+	if (statecheck)
+		hw_snapshot(w, first);
 }
 
 /*
@@ -474,9 +614,7 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	w->x_cs = BHW_F_CS;
 	w->x_ss = BHW_F_SS;
 	w->x_sel = 0;
-	w->x_tsc_aux = BHW_TSC_AUX_MAGIC | index;
 	hw_snap[index].reported = 0;
-	hw_snap[index].count = 0;
 	hw_snap[index].armed = false;
 	memset(w->dbg_done, 0, sizeof(w->dbg_done));
 	atomic64_set(&w->dbg_pending, 0);
@@ -498,11 +636,13 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 
 	local_irq_disable();
 	preempt_disable();
+	/* what the foreign kernel has not set up yet: Linux's values */
+	if (!bh_lazy_start(w)) {
+		r = -EBUSY;
+		goto out;
+	}
 	kernel_fpu_begin();
-	bh_world_capture_linux(w);
-	/* what the foreign kernel has not set up yet: Linux's values, except where they would lead into Linux */
-	w->x_star = w->l_star;
-	w->x_sfmask = w->l_sfmask;
+	bh_world_capture_linux(w, true);
 	w->x_xcr0 = w->l_xcr0;
 	/*
 	 * CR0: the foreign kernel uses SSE in kernel mode, so TS and EM must be clear or its first SSE instruction
@@ -510,7 +650,10 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	 */
 	w->x_cr0 = w->l_cr0 & ~(u64)(X86_CR0_TS | X86_CR0_EM);
 	r = bh_world_enter(w);
-	/* back for good: bh_world_dispatch has already given the FPU back */
+	/* back for good: bh_world_dispatch has already given the FPU back. Linux's MSRs and CR4.UMIP now, not lazily. */
+	bh_lazy_to_linux(&bh_lazy[index]);
+	if (statecheck)
+		hw_check(w, true);
 	bh_world_redeliver(index);
 	/* an injected NMI nobody claimed must not take a later one of Linux's */
 	w->dbg_unclaimed = max_t(s64, atomic64_xchg(&w->dbg_pending, 0), 0);
@@ -521,6 +664,7 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	if (w->dbg_done[0] || w->dbg_done[1] || w->dbg_done[2] || w->dbg_done[3] || w->dbg_unclaimed)
 		bh_logf("cpu %d: debug_hc_nmi: %llu software NMI(s) at 1, %llu at 2, %llu at 4, %llu at 8; %llu not claimed",
 			index, w->dbg_done[0], w->dbg_done[1], w->dbg_done[2], w->dbg_done[3], w->dbg_unclaimed);
+out:
 	preempt_enable();
 	local_irq_enable();
 	bh_entry[index].idt = NULL;	/* the next run on this world starts from the boot IDT again */
@@ -561,7 +705,7 @@ long bh_world_dispatch(struct bh_world *w)
 	/* before anything in Linux can run on a state the foreign kernel changed (interrupts are still off) */
 	if (statecheck && hw_snap[w->index].armed) {
 		hw_snap[w->index].armed = false;
-		ok = hw_check(w);
+		ok = hw_check(w, false);
 	}
 	bh_world_hand_over(w);
 	if (!ok)
@@ -575,8 +719,10 @@ long bh_world_dispatch(struct bh_world *w)
 	local_irq_disable();
 	if (r == BH_ABORT_VALUE)
 		return r;
+	if (!bh_lazy_to_foreign(&bh_lazy[w->index]))
+		return BH_ABORT_VALUE;
 	kernel_fpu_begin();
-	bh_world_capture_linux(w);
+	bh_world_capture_linux(w, false);
 	return r;
 }
 

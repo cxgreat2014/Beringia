@@ -20,14 +20,7 @@
 #define BHW_L_GS            72
 #define BHW_L_KGS           80
 #define BHW_L_FS            88
-#define BHW_L_LSTAR         96
-#define BHW_L_STAR          104
-#define BHW_L_CSTAR         112
-#define BHW_L_SFMASK        120
-#define BHW_L_TSC_AUX       128
-#define BHW_L_SE_CS         136
-#define BHW_L_SE_ESP        144
-#define BHW_L_SE_EIP        152
+/* 96..159: l_lazy, the MSRs the switch does not touch (world.c, "The lazy MSRs") */
 #define BHW_L_XCR0          160
 #define BHW_L_CR0           168
 #define BHW_L_SEL           176     /* ds | es << 16 | fs << 32 | gs << 48 */
@@ -41,14 +34,7 @@
 #define BHW_X_GS            256
 #define BHW_X_KGS           264
 #define BHW_X_FS            272
-#define BHW_X_LSTAR         280
-#define BHW_X_STAR          288
-#define BHW_X_CSTAR         296
-#define BHW_X_SFMASK        304
-#define BHW_X_TSC_AUX       312
-#define BHW_X_SE_CS         320
-#define BHW_X_SE_ESP        328
-#define BHW_X_SE_EIP        336
+/* 280..343: x_lazy */
 #define BHW_X_XCR0          344
 #define BHW_X_CR0           352
 #define BHW_X_SEL           360
@@ -66,9 +52,10 @@
 #define BHW_START_RSP       456
 #define BHW_START_RDI       464
 #define BHW_START_RSI       472
-#define BHW_L_CR4           480     /* Linux's CR4 at the last entry; to_linux puts it back unconditionally */
+#define BHW_L_CR4           480     /* Linux's CR4 at the last entry, with UMIP if Linux runs with it */
 #define BHW_X_CR4           488     /* the foreign world's CR4 at the last exit (for the safety net) */
 #define BHW_CALLS           496     /* host calls entered, counted in the foreign world before any switch */
+#define BHW_UMIP_LAZY       504     /* 1: the switch cleared CR4.UMIP and Linux has not got it back yet (world.S) */
 #define BHW_BOOT_GDT        512     /* 16 descriptors: the initial foreign GDT (XNU layout) */
 #define BHW_BOOT_TSS        640     /* 128 bytes: its TSS */
 #define BHW_DBG_DONE        768     /* debug_hc_nmi (world.c): software NMIs injected, by point (4 counters) */
@@ -78,7 +65,8 @@
 #define BHW_NMI_IN          824     /* held on the way to Linux, since the CPU's start */
 #define BHW_NMI_BACK        832     /* held on the way back */
 #define BHW_X_TSSD          864     /* 16 bytes: the TSS descriptor of the foreign TR, as last seen (world.S) */
-#define BHW_X_TR_HERE       880     /* 0: the loaded foreign GDT's descriptor at BHW_X_TR is not the TR's (world.S) */
+#define BHW_X_TR_HERE       880     /* the loaded foreign GDT's descriptor at BHW_X_TR: 0 not the TR's, 2 the TR's and
+                                     * copied to BHW_X_TSSD, 1 the TR's and not copied (world.S, bh_round_trip) */
 #define BHW_TR_GDTR         888     /* lgdt operand of tr_gdt (limit, base) */
 #define BHW_TR_GDT          904     /* 16 descriptors: 0x08 64-bit code, and BHW_X_TSSD put back into TR (to_foreign) */
 #define BHW_TR_GDT_SIZE     128
@@ -87,7 +75,7 @@
 #define BHW_TSTACK          12288   /* 4 KiB transition stack */
 #define BHW_SIZE            16384
 
-/* TSC_AUX in the foreign world: magic | cpu index, read back with rdpid by the trampolines. */
+/* TSC_AUX in the foreign world: magic | cpu index, read back with rdpid by the trampolines. One of the lazy MSRs. */
 #define BHW_TSC_AUX_MAGIC   0xbe000000
 #define BHW_TSC_AUX_MASK    0xffff0000
 
@@ -105,6 +93,8 @@
 #define BH_SPIN_CALL_NR     0xfff1   /* BH_DEBUG_SPIN_CALL_NR */
 #define BH_HC_NMI           0xfff2   /* the trampoline's own host call, for NMIs held on the way back (never the handler's) */
 
+#define BHW_LAZY_N          8       /* the lazy MSRs (world.c) */
+#define BHW_LAZY_TSC_AUX    7       /* TSC_AUX's place among them */
 #ifndef __ASSEMBLER__
 #include <linux/types.h>
 #include <linux/stddef.h>
@@ -113,15 +103,17 @@
 struct bh_world {
 	u64 self, index;
 	u64 l_rsp, l_cr3, l_gdtr[2], l_idtr[2], l_tr, l_gs, l_kgs, l_fs;
-	u64 l_lstar, l_star, l_cstar, l_sfmask, l_tsc_aux, l_se_cs, l_se_esp, l_se_eip, l_xcr0, l_cr0, l_sel, l_ss;
+	u64 l_lazy[BHW_LAZY_N];		/* Linux's values of the lazy MSRs (world.c), read when the CPU starts */
+	u64 l_xcr0, l_cr0, l_sel, l_ss;
 	u64 l_gdt_rw;
 	u64 x_rsp, x_cr3, x_gdtr[2], x_idtr[2], x_tr, x_gs, x_kgs, x_fs;
-	u64 x_lstar, x_star, x_cstar, x_sfmask, x_tsc_aux, x_se_cs, x_se_esp, x_se_eip, x_xcr0, x_cr0, x_sel, x_ss, x_cs;
+	u64 x_lazy[BHW_LAZY_N];		/* the foreign world's, as read when Linux last took its own back */
+	u64 x_xcr0, x_cr0, x_sel, x_ss, x_cs;
 	u64 fn, abort_rsp, tstack_top, result, in_foreign, nr, a1, a2;
 	u64 start_rip, start_rsp, start_rdi, start_rsi;
 	u64 l_cr4, x_cr4;
 	u64 calls;
-	u64 pad1;
+	u64 umip_lazy;
 	u64 boot_gdt[16];
 	u8 boot_tss[128];
 	u64 dbg_done[4];
@@ -150,6 +142,10 @@ static_assert(offsetof(struct bh_world, start_rsi) == BHW_START_RSI);
 static_assert(offsetof(struct bh_world, l_cr4) == BHW_L_CR4);
 static_assert(offsetof(struct bh_world, x_cr4) == BHW_X_CR4);
 static_assert(offsetof(struct bh_world, calls) == BHW_CALLS);
+static_assert(offsetof(struct bh_world, umip_lazy) == BHW_UMIP_LAZY);
+static_assert(offsetof(struct bh_world, l_xcr0) == BHW_L_XCR0);
+static_assert(offsetof(struct bh_world, x_xcr0) == BHW_X_XCR0);
+static_assert(offsetof(struct bh_world, x_tr_here) == BHW_X_TR_HERE);
 static_assert(offsetof(struct bh_world, boot_gdt) == BHW_BOOT_GDT);
 static_assert(offsetof(struct bh_world, boot_tss) == BHW_BOOT_TSS);
 static_assert(offsetof(struct bh_world, dbg_done) == BHW_DBG_DONE);
@@ -179,7 +175,6 @@ void bh_tidt_nmi_back(void);
 void bh_tidt_other(void);
 
 /* world.c */
-void bh_world_capture_linux(struct bh_world *w);       /* before each Linux -> foreign switch */
 long bh_world_dispatch(struct bh_world *w);            /* a host call, in the Linux world */
 int bh_world_init(void);                               /* IDTs; checks the CPU */
 /* Run foreign CPU index from st until the run ends; called on the CPU thread. */
@@ -191,6 +186,8 @@ void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u
 bool bh_world_on_boot_idt(const struct bh_world *w);
 /* Number of unswitched Linux CPU state changes the safety net found (and repaired) after foreign-world exits. */
 long bh_world_state_diffs(void);
+/* Times a return to user mode on a hosted CPU's Linux CPU put Linux's lazy MSRs back (all CPUs, since the load). */
+long bh_world_user_returns(void);
 /* debug_hc_nmi: take one of the software NMIs injected into this CPU's host calls, not claimed yet (any context) */
 bool bh_world_claim_dbg_nmi(int index);
 /* debug_hc_nmi's parameters (world.c), read by world.S; the self-test sets them too */

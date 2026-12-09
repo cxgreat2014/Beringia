@@ -10,6 +10,9 @@
  *  - bh_st_vectors: external interrupts, forwarded to the host with a host call (as XNU's interrupt() will); bh_st_nmi:
  *    NMIs, forwarded the same way. a2 is the interrupted rip (the run-time watch's diagnostic NMIs must find the wedge).
  *  - bh_st_tr_test (selftest_tr): a host call between a GDT load and the TR load that goes with it.
+ *  - selftest_msr: IA32_CSTAR := 0xffffffff_be00_00ii (ii the world's index, from its TSC_AUX) once, as a hosted kernel
+ *    writes its syscall MSRs when a CPU starts; after every host call it and TSC_AUX must read as that.
+ *  - Every yield is timed with the TSC (bh_st_trips, bh_st_trip_sum, bh_st_trip_min).
  *
  * Executed in the foreign world: SYM_CODE, plain ret, excluded from objtool (see world.S).
  */
@@ -39,6 +42,13 @@ SYM_CODE_START(bh_st_main)
 	jz	5f
 	call	bh_st_tr_test
 5:
+	testq	$4, %r12			/* bit 2 = selftest_msr */
+	jz	6f
+	rdpid	%rax				/* this world's TSC_AUX: 0xbe00_00ii */
+	movl	$-1, %edx
+	movl	$0xc0000083, %ecx		/* IA32_CSTAR := 0xffffffff_be00_00ii */
+	wrmsr
+6:
 	/*
 	 * The tampered value is fixed (Linux's PAT with bit 0 of PA6 flipped: UC- <-> WB, WC <-> UC, always a valid
 	 * type). Flipping it on every loop instead would put the original value back every other time and let a broken
@@ -63,10 +73,45 @@ SYM_CODE_START(bh_st_main)
 	movl	%r14d, %edx
 	wrmsr
 3:
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	pushq	%rax				/* twice: the stack stays aligned as it was */
+	pushq	%rax
 	movl	$HC_YIELD, %edi
 	xorl	%esi, %esi
 	xorl	%edx, %edx
 	call	bh_hostcall_trampoline
+	rdtsc
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	popq	%rcx
+	popq	%rcx
+	subq	%rcx, %rax
+	movq	%rax, %rsi			/* this round trip, in TSC cycles */
+	lock addq %rsi, bh_st_trip_sum(%rip)
+	lock incq bh_st_trips(%rip)
+	movq	bh_st_trip_min(%rip), %rax
+7:	cmpq	%rax, %rsi
+	jae	8f
+	lock cmpxchgq %rsi, bh_st_trip_min(%rip)
+	jne	7b				/* rax: the value another CPU put there */
+8:
+	testq	$4, %r12			/* selftest_msr: TSC_AUX and IA32_CSTAR are still this kernel's own */
+	jz	4f
+	rdpid	%rax
+	movl	%eax, %esi
+	andl	$0xffff0000, %eax
+	cmpl	$0xbe000000, %eax
+	jne	9f
+	movl	$0xc0000083, %ecx
+	rdmsr
+	cmpl	%esi, %eax
+	jne	9f
+	cmpl	$-1, %edx
+	je	4f
+9:	lock incq bh_st_msr_bad(%rip)
+4:
 	/*
 	 * selftest_wedge: one CPU, once, spins for bh_st_wedge_cycles with interrupts off and no host call, as a foreign
 	 * kernel wedged with interrupts off would (the run-time watch must report it). rbx, r12-r14 are taken above: the
@@ -229,5 +274,9 @@ SYM_CODE_END(bh_st_irq)
 	.align	8
 SYM_DATA(bh_st_loops, .quad 0)
 SYM_DATA(bh_st_uds, .quad 0)
+SYM_DATA(bh_st_msr_bad, .quad 0)
+SYM_DATA(bh_st_trips, .quad 0)
+SYM_DATA(bh_st_trip_sum, .quad 0)
+SYM_DATA(bh_st_trip_min, .quad -1)
 SYM_DATA(bh_st_wedge_cycles, .quad 0)
 SYM_DATA(bh_st_boot_cycles, .quad 0)

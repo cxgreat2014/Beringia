@@ -7,6 +7,16 @@
  * and the code in use are mapped in the active page tables (the per-CPU transition stack and this code live in module
  * memory, which both worlds map).
  *
+ * What a round trip may execute. Under a hypervisor some privileged instructions leave the guest, at 0.3 to 0.4 us
+ * each where a plain one costs nanoseconds (tools/perf/hvcost.sh measures them on the machine at hand), and a kernel
+ * that makes thousands of host calls a second on every CPU pays for each. On Hyper-V those are: reading or writing the
+ * syscall MSRs and TSC_AUX, xsetbv, and a CR0 or CR4 write that changes WP or UMIP. So the switch itself executes none
+ * of them. The syscall MSRs and TSC_AUX are not switched here at all: the foreign world's stay loaded until this CPU
+ * next returns to user mode in Linux, the only place Linux needs its own (world.c, "The lazy MSRs"). XCR0 is written
+ * only when the two worlds' differ. The TSS descriptor's busy bit is cleared in a writable copy of the descriptor, not
+ * in a read-only GDT with CR0.WP off. CR4.UMIP, clear in the foreign world, goes back with the lazy MSRs. What is
+ * left costs nanoseconds: CR3, the descriptor tables, the selectors, the FS and GS bases, the XSAVE state.
+ *
  * NMIs (docs/debugging.md, "NMIs in a host call"). A host call (bh_round_trip) has two commit points. Before the first,
  * its lidt of a transition IDT, it has written nothing to its world but the call count and the IDT register, which any
  * host call on this CPU stores with the same value; after the second, its lidt of the foreign IDT on the way back, it
@@ -45,15 +55,8 @@
 #define MSR_FS_BASE         0xc0000100
 #define MSR_GS_BASE         0xc0000101
 #define MSR_KGS_BASE        0xc0000102
-#define MSR_STAR            0xc0000081
-#define MSR_LSTAR           0xc0000082
-#define MSR_CSTAR           0xc0000083
-#define MSR_SFMASK          0xc0000084
-#define MSR_TSC_AUX         0xc0000103
-#define MSR_SE_CS           0x174
-#define MSR_SE_ESP          0x175
-#define MSR_SE_EIP          0x176
 #define CR0_WP              (1 << 16)
+#define CR4_UMIP            0x800
 #define EFLAGS_FIXED        0x2         /* bit 1; IF, DF, AC (and TF, NT) clear */
 #define BH_HC_TRAP          0xfff0      /* host call made by the boot IDT: a1 = vector, a2 = rip */
 
@@ -124,14 +127,23 @@ SYM_CODE_START_LOCAL(to_linux)
 	movw	%ax, %ss			/* null: valid with every GDT below (BHW_X_SS keeps the foreign one) */
 	lgdt	bh_tgdt_desc(%rip)		/* CS and the gates' selector, 0x08, are 64-bit code there too */
 	/*
-	 * Linux's CR4 first, unconditionally: to_foreign cleared UMIP in it, and nothing in Linux may run without it.
-	 * Still on the foreign CR3, whose PCID field is 0 (XNU runs without PCIDs), so this write is valid even if the
-	 * foreign kernel had cleared CR4.PCIDE. The foreign value is kept for the safety net (hw_check).
+	 * CR4. The foreign world runs with Linux's CR4 less UMIP (to_foreign). When that is what CR4 holds, it stays:
+	 * UMIP restricts user mode alone, the write that sets it leaves a guest for its hypervisor, and Linux gets the bit
+	 * back before this CPU next returns to user mode (world.c, bh_lazy_to_linux). Anything else is the foreign kernel's
+	 * doing, and Linux's whole CR4 goes back now, before anything of Linux runs. Still on the foreign CR3, whose PCID
+	 * field is 0 (XNU runs without PCIDs), so that write is valid even if the foreign kernel had cleared CR4.PCIDE.
+	 * The foreign value is kept for the safety net (hw_check).
 	 */
 	movq	%cr4, %rax
 	movq	%rax, BHW_X_CR4(%r15)
-	movq	BHW_L_CR4(%r15), %rax
-	movq	%rax, %cr4
+	movq	BHW_L_CR4(%r15), %rdx
+	movq	%rdx, %rcx
+	andq	$~CR4_UMIP, %rcx
+	cmpq	%rcx, %rax
+	je	7f
+	movq	%rdx, %cr4
+	movq	$0, BHW_UMIP_LAZY(%r15)
+7:
 	movq	BHW_L_CR3(%r15), %rax
 	movq	%rax, %cr3
 	DEBUG_NMI 4
@@ -147,7 +159,8 @@ SYM_CODE_START_LOCAL(to_linux)
 	addq	$16, %rsp
 	movq	BHW_L_GDT_RW(%r15), %rsi
 	movq	BHW_L_TR(%r15), %rdi
-	TSS_AVAILABLE %rsi, %rdi
+	andl	$0xfff8, %edi
+	andb	$0xfd, 5(%rsi, %rdi)		/* the TSS descriptor available again: the alias is writable as it is */
 	movq	BHW_L_TR(%r15), %rax
 	ltr	%ax
 	lgdt	BHW_L_GDTR(%r15)
@@ -164,20 +177,17 @@ SYM_CODE_START_LOCAL(to_linux)
 	WRMSR_FROM MSR_FS_BASE, BHW_L_FS
 	WRMSR_FROM MSR_GS_BASE, BHW_L_GS
 	WRMSR_FROM MSR_KGS_BASE, BHW_L_KGS
-	WRMSR_FROM MSR_LSTAR, BHW_L_LSTAR
-	WRMSR_FROM MSR_STAR, BHW_L_STAR
-	WRMSR_FROM MSR_CSTAR, BHW_L_CSTAR
-	WRMSR_FROM MSR_SFMASK, BHW_L_SFMASK
-	WRMSR_FROM MSR_SE_CS, BHW_L_SE_CS
-	WRMSR_FROM MSR_SE_ESP, BHW_L_SE_ESP
-	WRMSR_FROM MSR_SE_EIP, BHW_L_SE_EIP
-	WRMSR_FROM MSR_TSC_AUX, BHW_L_TSC_AUX
-	movq	BHW_L_XCR0(%r15), %rax
-	movq	%rax, %rdx
-	shrq	$32, %rdx
 	xorl	%ecx, %ecx
+	xgetbv					/* XCR0 as the foreign world has it: written only if Linux's differs */
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	movq	BHW_L_XCR0(%r15), %rdx
+	cmpq	%rdx, %rax
+	je	8f
+	movq	%rdx, %rax
+	shrq	$32, %rdx
 	xsetbv
-	movq	BHW_L_CR0(%r15), %rax
+8:	movq	BHW_L_CR0(%r15), %rax
 	movq	%rax, %cr0
 	lidt	BHW_L_IDTR(%r15)		/* Linux's own: its NMI handler from here */
 	movq	$0, BHW_IN_FOREIGN(%r15)
@@ -209,10 +219,12 @@ SYM_CODE_START_LOCAL(bh_round_trip)
 	movq	%rax, BHW_X_TR(%r15)
 	/*
 	 * Which TSS the TR holds. Normally the loaded GDT's descriptor at the TR's selector, which the load marked busy: copy
-	 * it, and to_foreign loads TR from that GDT again. When that descriptor is an available TSS instead, the foreign
-	 * kernel has loaded another GDT and not yet the TR that goes with it (XNU's cpu_desc_load, between its lgdt and its
-	 * ltr, osfmk/i386/mp_desc.c:517-523, where an NMI's forward comes here): the TR still holds the TSS copied last,
-	 * and to_foreign puts that one back from tr_gdt, leaving the foreign descriptor available for the kernel's own ltr.
+	 * it (BHW_X_TR_HERE 2). When that descriptor is an available TSS instead, the foreign kernel has loaded another GDT
+	 * and not yet the TR that goes with it (XNU's cpu_desc_load, between its lgdt and its ltr,
+	 * osfmk/i386/mp_desc.c:517-523, where an NMI's forward comes here): the TR still holds the TSS copied last (0). In
+	 * both cases to_foreign loads the TR from the copy, in tr_gdt, and the foreign GDT's descriptor stays as it is:
+	 * busy, or available for the kernel's own ltr. A selector tr_gdt cannot hold, or one beyond the GDT's limit, is
+	 * left to the foreign GDT (1).
 	 */
 	movq	$1, BHW_X_TR_HERE(%r15)
 	andl	$0xfff8, %eax
@@ -236,6 +248,7 @@ SYM_CODE_START_LOCAL(bh_round_trip)
 1:	movq	%rdx, BHW_X_TSSD(%r15)
 	movq	8(%rax), %rdx
 	movq	%rdx, BHW_X_TSSD+8(%r15)
+	movq	$2, BHW_X_TR_HERE(%r15)
 2:	movl	%cs, %eax
 	movq	%rax, BHW_X_CS(%r15)
 	movl	%ss, %eax
@@ -251,14 +264,6 @@ SYM_CODE_START_LOCAL(bh_round_trip)
 	RDMSR_TO MSR_FS_BASE, BHW_X_FS
 	RDMSR_TO MSR_GS_BASE, BHW_X_GS
 	RDMSR_TO MSR_KGS_BASE, BHW_X_KGS
-	RDMSR_TO MSR_LSTAR, BHW_X_LSTAR
-	RDMSR_TO MSR_STAR, BHW_X_STAR
-	RDMSR_TO MSR_CSTAR, BHW_X_CSTAR
-	RDMSR_TO MSR_SFMASK, BHW_X_SFMASK
-	RDMSR_TO MSR_SE_CS, BHW_X_SE_CS
-	RDMSR_TO MSR_SE_ESP, BHW_X_SE_ESP
-	RDMSR_TO MSR_SE_EIP, BHW_X_SE_EIP
-	RDMSR_TO MSR_TSC_AUX, BHW_X_TSC_AUX
 	xorl	%ecx, %ecx
 	xgetbv
 	shlq	$32, %rdx
@@ -319,13 +324,24 @@ SYM_CODE_START_LOCAL(to_foreign)
 	lgdt	bh_tgdt_desc(%rip)		/* CS and the gates' selector, 0x10, are 64-bit code there too */
 	/*
 	 * CR4.UMIP must be clear in the foreign world on every entry: macOS reads the IDT in user mode
-	 * (libsystem's __os_cpu_number, via sidt/sgdt), which #GPs when Linux left UMIP set. Linux's CR4 is
-	 * saved here and to_linux puts it back on every exit, independent of the state safety net.
+	 * (libsystem's __os_cpu_number, via sidt/sgdt), which #GPs when Linux left UMIP set. It is cleared here when it is
+	 * set: at the CPU's first entry, and after Linux took it back (a return to user mode, or a CR4 write of Linux's
+	 * own, which writes its whole shadow). Otherwise CR4 is left alone (to_linux). BHW_L_CR4 is Linux's CR4 as Linux
+	 * wants it, UMIP included while BHW_UMIP_LAZY says the bit is owed.
 	 */
 	movq	%cr4, %rax
+	testq	$CR4_UMIP, %rax
+	jz	4f
 	movq	%rax, BHW_L_CR4(%r15)
-	andq	$~0x800, %rax
+	andq	$~CR4_UMIP, %rax
 	movq	%rax, %cr4
+	movq	$1, BHW_UMIP_LAZY(%r15)
+	jmp	6f
+4:	cmpq	$0, BHW_UMIP_LAZY(%r15)
+	je	5f
+	orq	$CR4_UMIP, %rax
+5:	movq	%rax, BHW_L_CR4(%r15)
+6:
 	movq	BHW_X_CR3(%r15), %rax
 	movq	%rax, %cr3
 	DEBUG_NMI 8
@@ -335,10 +351,10 @@ SYM_CODE_START_LOCAL(to_foreign)
 	pushq	%rax
 	lretq
 1:	lidt	bh_tidt_foreign_back_desc(%rip)	/* gates with 0x08, before the foreign GDT, where 0x10 is data */
-	/* TR as it was at the host call (bh_round_trip) */
-	cmpq	$0, BHW_X_TR_HERE(%r15)
-	jne	2f
-	movq	BHW_X_TR(%r15), %rdi		/* not the loaded GDT's: the TSS copied last, from tr_gdt */
+	/* TR as it was at the host call (bh_round_trip): from the copy of its descriptor, in tr_gdt */
+	cmpq	$1, BHW_X_TR_HERE(%r15)
+	je	2f
+	movq	BHW_X_TR(%r15), %rdi
 	andl	$0xfff8, %edi
 	movq	BHW_X_TSSD(%r15), %rax
 	btrq	$41, %rax			/* available, for ltr */
@@ -348,9 +364,9 @@ SYM_CODE_START_LOCAL(to_foreign)
 	lgdt	BHW_TR_GDTR(%r15)		/* 0x08 is 64-bit code there too */
 	movq	BHW_X_TR(%r15), %rax
 	ltr	%ax
-	lgdt	BHW_X_GDTR(%r15)		/* its own descriptor stays as it was: available */
+	lgdt	BHW_X_GDTR(%r15)		/* its own descriptor stays as it was: busy, or available */
 	jmp	3f
-2:	lgdt	BHW_X_GDTR(%r15)
+2:	lgdt	BHW_X_GDTR(%r15)		/* no copy: the busy bit off in the foreign GDT itself, read-only or not */
 	movq	BHW_X_GDTR+2(%r15), %rsi
 	movq	BHW_X_TR(%r15), %rdi
 	TSS_AVAILABLE %rsi, %rdi
@@ -369,20 +385,17 @@ SYM_CODE_START_LOCAL(to_foreign)
 	WRMSR_FROM MSR_FS_BASE, BHW_X_FS
 	WRMSR_FROM MSR_GS_BASE, BHW_X_GS
 	WRMSR_FROM MSR_KGS_BASE, BHW_X_KGS
-	WRMSR_FROM MSR_LSTAR, BHW_X_LSTAR
-	WRMSR_FROM MSR_STAR, BHW_X_STAR
-	WRMSR_FROM MSR_CSTAR, BHW_X_CSTAR
-	WRMSR_FROM MSR_SFMASK, BHW_X_SFMASK
-	WRMSR_FROM MSR_SE_CS, BHW_X_SE_CS
-	WRMSR_FROM MSR_SE_ESP, BHW_X_SE_ESP
-	WRMSR_FROM MSR_SE_EIP, BHW_X_SE_EIP
-	WRMSR_FROM MSR_TSC_AUX, BHW_X_TSC_AUX
-	movq	BHW_X_XCR0(%r15), %rax
-	movq	%rax, %rdx
-	shrq	$32, %rdx
 	xorl	%ecx, %ecx
+	xgetbv					/* XCR0 as Linux has it: written only if the foreign world's differs */
+	shlq	$32, %rdx
+	orq	%rdx, %rax
+	movq	BHW_X_XCR0(%r15), %rdx
+	cmpq	%rdx, %rax
+	je	7f
+	movq	%rdx, %rax
+	shrq	$32, %rdx
 	xsetbv
-	clts					/* xrstor must not fault on TS; CR0 is set right after */
+7:	clts					/* xrstor must not fault on TS; CR0 is set right after */
 	movl	$-1, %eax
 	movl	$-1, %edx
 	xrstor64 BHW_XSAVE(%r15)
