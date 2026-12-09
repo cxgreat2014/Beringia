@@ -1,0 +1,53 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: the serving loop's time by op
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d with patches 0001-0006 applied, gpu/xnu-m2v-remote
+(GPL-2.0-or-later); applied by gpu/dxg/scripts/xnulinux.sh.
+
+One loop serves a connection: every call the client sends is made in turn, and a request waits for the calls before
+it. With XM2V_STATS the loop now times each call, and the report every 10 s gains a line: the loop's time in all, and
+the ten ops it spent the most on (us, and how many calls). A wait or a readback is handed to a thread, so it counts
+only its hand-over.
+
+---
+--- a/gpu/xnu-m2v-remote/server.c	2026-12-09 10:07:05.627178016 +0900
++++ b/gpu/xnu-m2v-remote/server.c	2026-12-09 10:07:05.637443614 +0900
+@@ -37,6 +37,10 @@
+ static pthread_mutex_t wr_mu = PTHREAD_MUTEX_INITIALIZER;	// answers
+ static pthread_mutex_t buf_mu = PTHREAD_MUTEX_INITIALIZER;	// buffers' contents and fingerprints
+ static unsigned long st_msgs, st_bytes, st_answers, st_op[OP_COUNT], st_fail, st_changed, st_whole;
++// With XM2V_STATS, the serving loop's time by op: what the one loop spent making each kind of call (ns and calls,
++// since the last report). A call the loop hands to a thread (a wait, a readback) counts only its hand-over.
++static unsigned long st_op_ns[OP_COUNT], st_op_calls[OP_COUNT];
++static uint64_t st_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+ static bool stats;
+ 
+ static uint8_t rbuf[1 << 20]; static size_t rpos, rlen;
+@@ -202,6 +206,10 @@
+         for (int k = 0; k < 12; k++) { int best = 0; for (int i = 1; i < OP_COUNT; i++) if (st_op[i] > st_op[best]) best = i; if (!st_op[best]) break; fprintf(stderr, " %s %lu", op_names[best], st_op[best]); st_op[best] = 0; }
+         if (st_whole) fprintf(stderr, "; read back %lu of %lu KB", st_changed >> 10, st_whole >> 10);
+         fprintf(stderr, "\n"); st_msgs = st_bytes = st_answers = st_changed = st_whole = 0;
++        unsigned long all = 0; for (int i = 0; i < OP_COUNT; i++) all += st_op_ns[i];
++        char line[2048]; size_t at = (size_t)snprintf(line, sizeof line, "[%d] loop time %lu ms:", getpid(), all / 1000000);
++        for (int k = 0; k < 10 && at < sizeof line - 160; k++) { int best = 0; for (int i = 1; i < OP_COUNT; i++) if (st_op_ns[i] > st_op_ns[best]) best = i; if (!st_op_ns[best]) break; at += (size_t)snprintf(line + at, sizeof line - at, " %s %lu us in %lu", op_names[best], st_op_ns[best] / 1000, st_op_calls[best]); st_op_ns[best] = 0; }
++        fprintf(stderr, "%s\n", line); memset(st_op_ns, 0, sizeof st_op_ns); memset(st_op_calls, 0, sizeof st_op_calls);
+     }
+     return 0;
+ }
+@@ -249,6 +257,7 @@
+         uint8_t *m = msg, *end = msg + h.len;
+         sv_end = end; sv_bad = false;
+         st_msgs++; if (h.op < OP_COUNT) st_op[h.op]++;
++        uint64_t op_t0 = stats ? st_now() : 0;
+         switch (h.op) {
+         case OP_xm2v_device_open: {
+             uint64_t nid = sv_u64(&m), ver = sv_u64(&m);
+@@ -507,6 +516,7 @@
+             fprintf(stderr, "[%d] message %u is not a call\n", getpid(), h.op);
+             if (h.req) sv_answer_u64(h.req, 0);
+         }
++        if (op_t0 && h.op < OP_COUNT) { st_op_ns[h.op] += st_now() - op_t0; st_op_calls[h.op]++; }
+     }
+ }
+ 
