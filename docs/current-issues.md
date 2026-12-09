@@ -41,6 +41,7 @@ the plan in [plan.md](plan.md), the architecture in [architecture.md](architectu
 | **tests/gpu/run.sh section 2b: capture-open's refusal of an unknown flag fails the check** | The run queue's logs of jobs `rootfix-t7-gputest2-441511` and `rootfix-t7-gputest3-450235` (`/home/solar/beringia-work/runq/logs/`; root-fix Task 7, the test module with the real `host/gpu.c`): with a beringia-gpud with and one without the SIGBUS handler alike, `PASS capture-open: flags CAPTURE accepted ...` and `FAIL capture-open: flags 4: capture-open-test: flags 0x4: Invalid argument`; every other section passes. The check wants `open refused` in the client's output (`gpu/remote/scripts/test-loopback.sh:182-183`); `host/gpu.c:128-129` answers an unknown flag with -EINVAL and the stand-in passes `bh_gpu_open`'s result on (`tests/gpu/kmod/gputest.c:203-208`) | Whether the client takes that -EINVAL as a transport error instead of a refusal, and since when the section fails (the capture ring came in `900d83c`): not checked | None (ruling RF-7-1) |
 | **Two instances at once: each 3.5 GiB guest is at critical memory pressure, and the e2e's Safari check fails** | In the two-instance test on the container golden (root-fix Task 7), `safari-loads-page` failed in all six instance runs: runs `20261207-210240`, `20261207-215908`, `20261207-221459` and their `-i1` (research `2026-12-07-system-image-root-fix.md` §8.12 has the per-run timeline from WebKit's own lines). Four were late: the page and the script's report came after the check had stopped its server at about 40 s. In run `20261207-210240` the load began only at +48.5 s and failed with `code=-1004` (cannot connect) because the server was gone; the other three reached the server at +29 s, +44 s and +49 s and requested the report at +70 s, +108 s or not before the server stopped. Single instance, run `20261207-203058`: page request +4.5 s, report +12 s. Two, `20261207-215908-i1` and `20261207-221459`, never started loading within 300 s: `loadRequest` at +66.5 s and +65.0 s, `Page (pid: N) did become unresponsive` at +73.9 s and +73.4 s, then no load, commit or recovery line. A diagnostic run with only the check's wait made longer (runs `20261207-224253` and `-i1`, copies of the tests in `/home/solar/beringia-work/evidence/image-root-fix/t7-safari-diag/`, not in git) got both reports, at +41.8 s and +78.4 s. What tells one instance from two is memory. Each guest has 3580 MB (one instance has 7164 MB; console `Physical memory`). Each guest was at `kern.memorystatus_vm_pressure_level: 4` (`NOTE_MEMORYSTATUS_PRESSURE_CRITICAL`, `bsd/sys/event_private.h:303`) in all four samples of the diagnostic run (`e2e/safari-diag-guest-{before,after}.txt`). Those samples show 1638-1800M in the compressor and 48-105M unused; the same run's ssh check (`two/result.txt`) shows 1717M/45M and 1630M/66M. A single-instance P1 run had 32K in the compressor and 299M unused (`/home/solar/beringia-work/p1/evidence-20261207-204257/guest-top.log`). launchd logged 197-200 exits with `JETSAM_REASON_MEMORY_IDLE_EXIT` (`bsd/sys/kern_memorystatus.h:281`) in each of the six runs, and none in the single-instance runs `20261207-203058`, `20261207-123444` and `20261207-105547`. Load and sys time do not tell one instance from two: the guests' load averages of 51-229 and 81-84% sys compare with 134.9 and 44-45% sys in the same single-instance P1 file. The host had about 16 GiB available and a load of about 10 | Whether the two runs that never started loading were late or hung: not checked. Whether the container image adds to the pressure: not checked. The old single-volume golden's two-instance run `20261203-131923` had 130 such exits (one run, no Safari check, on E:), so two instances were already short there; the container runs have about 50% more, and Spotlight now indexes since mds no longer crashes. Not measured. Settling it needs either the same two-instance test with the key on the tree before the root fix (old golden, old kernel), or each guest's memory by process on both images. What in the guests takes the memory, and how much each instance would need: not measured | None. Ruling RF-7-3 put this outside Task 7's blockers. Next: measure each guest's memory by process during the test, then decide between a larger share per instance (`BERINGIA_RAM_N`, docs/adr/0009-two-instances.md) and a lighter two-instance test |
 | **Not tried yet** | None | `ssh` out of macOS; Screen Sharing; Safari on an internet page without the proxy | None |
+| **Clicking inside the Launchpad window makes Launchpad quit** | None yet. Reported by the user on 2026-12-09 from the desktop: with Launchpad open, a click on the window's content closes it at once. No run id, log or screenshot was kept. | 未核实, all of it: whether the click arrives as one on the background (Launchpad closes on a background click by design; a pointer position or hit test that is off in its window would do that) or the process crashes (no crash report looked for); whether it depends on the display path (GPU or framebuffer). | none yet: to reproduce in a run with the unified log and a screen recording first (application problems, after the boot speed and display work) |
 
 Removed from the table on 2026-12-07 because git or a run shows them fixed (or no longer the path in use):
 
@@ -286,13 +287,15 @@ as before, and `-103536`, the lazy timer):
 (Medians are bucket floors: 18.8 us is the bucket from 65,536 to 81,920 TSC cycles, 18.8-23.4 us; the p99 of a timer
 call was 225 us, of a forwarded interrupt 300 us.)
 
-- **A world switch out and back costs about 20 us**, 20-50 times the host's handling of most calls. While macOS was
-  busy a hosted CPU made about 10,000 such calls a second (interval 10: 1.26 million timer, IPI and interrupt calls in
-  30 s on 4 CPUs), so the switches took about a quarter of its time. The likeliest cause (inferred, measured next):
-  each round trip reads and writes about 60 MSRs and DR7 (the switch's own 44 MSR accesses, and the state safety net's
-  snapshot before the entry and check after the exit, 2 x 9 more), and in a Hyper-V guest many of them (IA32_APIC_BASE,
-  MTRR_DEF_TYPE, MISC_ENABLE, DEBUGCTL, the PMU controls, DR7) exit to the hypervisor. The self-test's 60,000 host calls
-  a second per CPU (16.5 us a loop, `tests/results/m1-selftest.log`) agree.
+- **A world switch out and back cost about 20 us** then, 20-50 times the host's handling of most calls. While macOS
+  was busy a hosted CPU made about 10,000 such calls a second (interval 10: 1.26 million timer, IPI and interrupt calls
+  in 30 s on 4 CPUs), so the switches took about a quarter of its time. **Cause found and fixed 2026-12-09**
+  (`f31fd9c`): priced one instruction at a time (`tools/perf/hvcost.sh`), a round trip executed 56 instructions that
+  leave a Hyper-V guest, 17.65 us of it: the syscall MSRs and TSC_AUX read and written both ways, the safety net's MSR
+  reads, `xsetbv`, the CR0.WP and CR4.UMIP writes. CR3 and XSAVE, suspected here before, are under 0.2 us together.
+  The switch executes none of those now; the self-test's round trip fell from 20,086 ns to 1,347-1,403 ns
+  ([research/2026-12-09-boot-speed.md](research/2026-12-09-boot-speed.md)). What that does to a boot: the runs are
+  made, their results not read yet (未核实; the record's section 8).
 - **What the forwarded interrupts are** (busy intervals, all 4 CPUs, a second): 3,600-8,700 kicks (vector 0xfb, the
   call-function IPI `bh_kick` sends a running CPU when XNU sends it an IPI), 1,300-2,900 timers (0xed, Hyper-V's
   synthetic timer: Linux's own 250 Hz tick and the host timers that carry XNU's deadlines), 400-1,200 device
@@ -324,21 +327,18 @@ call was 225 us, of a forwarded interrupt 300 us.)
   calls, a pipe round trip 62 us, a thread round trip 44 us, fork 0.84 ms). The Chrome set did not settle it either way:
   each run had one outlier (scroll 9.4 a second with the old timer, drag 8.3 with the lazy one) against otherwise
   equal numbers (drag 23.3 and scroll 31.6, Page Down 122 and 48 ms).
-- **The state safety net's share of a switch** (`statecheck_every`, runs `20261202-151816` with the net on every
+- **The state safety net's share of a switch** (runs `20261202-151816` with the net on every
   round trip and `-153032` on every 64th, both with the lazy timer): the round trip's median fell from the 18.8 us
   bucket to the 16.4 us one, its mean from 27.7 to 22.3 us for timer calls, 31.2 to 25.7 for interrupts and 26.4 to
   21.0 for IPIs: the net's snapshot and check (2 x 8 MSRs and DR7) cost about 5.5 us of each round trip. A pipe round
   trip in macOS took 48 us instead of 62, a thread round trip 41 instead of 44. The remaining 17-18 us is the switch
-  itself. `statecheck_every` stays 1 by default: with a larger N a change the foreign kernel makes in the N - 1
-  unchecked round trips before a run ends is never put back (the self-test's `selftest_tamper` relies on the check
-  after every exit); runs that want the speed can set it (it is writable).
+  itself. The parameter of these runs, `statecheck_every`, is gone (2026-12-09): the net reads its MSRs at most once
+  a millisecond now (`statecheck_us`) and compares them with their values at the CPU's start, so a change is found at
+  the next check wherever it was made; sampling every Nth round trip could miss a one-time change for good.
 - **The reductions, by expected gain** (a busy hosted CPU makes about 10,000 host calls a second at about 25 us
   each, a quarter of its time):
-  1. **A cheaper world switch** (all kinds): the net on every Nth exit saves 5.5 us of 25 (above). The rest of the
-     17-18 us is about 44 MSR accesses, two CR3 loads (XNU runs without PCIDs, so each flushes the TLB),
-     XSAVE/XRSTOR and the FPU hand-over; `bh_world_capture_linux` alone re-reads 11 of Linux's MSRs on every round
-     trip although they do not change while the thread runs. Estimated: if half of what is left goes, about 8-10% of
-     a busy CPU. Not measured apart yet.
+  1. **A cheaper world switch** (done 2026-12-09, `f31fd9c`): a round trip that executes nothing the hypervisor
+     intercepts, about 1.4 us instead of 20 in the self-test (above). Its effect on a boot: not read yet.
   2. **The lazy timer** (done, on by default): 55-61% fewer timer calls, 1,700-3,300 fewer round trips a second on a
      busy CPU, about 5-9% of it; the microbenchmarks that wake another CPU halved.
   3. **IPIs without the host** (not done): an XNU IPI to a running CPU costs two round trips (the sender's IPI call
@@ -370,18 +370,21 @@ call was 225 us, of a forwarded interrupt 300 us.)
 
 ### Safety nets now in place
 
-- **State safety net** (`beringia_host.ko statecheck=1`, default, load-time only): after every exit from the foreign
+- **State safety net** (`beringia_host.ko statecheck=1`, default, load-time only): after exits from the foreign
   world, CR8, DR7, IA32_PAT, EFER, IA32_APIC_BASE, DEBUGCTL, MTRR_DEF_TYPE, MISC_ENABLE and the PMU controls are
-  compared with their values at entry; differences are logged once and restored. A changed IA32_APIC_BASE, or an MSR
-  that cannot be written back, ends the run. CR4 is restored by the switch itself on every exit (it clears UMIP for
-  the foreign world); the net reports if the foreign kernel changed its own copy.
+  compared with Linux's values; differences are logged once and restored. CR8 and DR7 are compared at every exit; the
+  MSRs, whose reads leave a Hyper-V guest, at most once in `statecheck_us` (1 ms) on a CPU and when its run ends. A
+  changed IA32_APIC_BASE, or an MSR that cannot be written back, ends the run. CR4: the foreign world runs with
+  Linux's less UMIP, the switch itself puts Linux's back at any exit that finds another value, and the net reports it.
 - **The stop brings every CPU back** (`bh_cpu_stop_all`): a forwarded interrupt is handed to Linux even when the run
   is over; the host hands any vector still in service to Linux's handler when a CPU leaves the foreign world (and logs it);
   every host call after the stop ends the CPU's run; a CPU that stays in XNU without a host call for `recall_secs`
   (default 5 s) is recalled with NMIs ([debugging.md](debugging.md#stopping-a-run)).
 - **Restricted physmap**: only the carve-outs are mapped; an access to unrelated host RAM faults instead of silently
   corrupting it.
-- **Self-test** covers sleeping inside a host call (`selftest_sleep`) and the safety net (`selftest_tamper`).
+- **Self-test** covers sleeping inside a host call (`selftest_sleep`), the safety net (`selftest_tamper`), the lazily
+  switched syscall MSRs in both worlds (`selftest_msr`, `BERINGIA_SELFTEST_USER=1`) and the round trip's cost
+  (`selftest_trip_ns`).
 - **Thread dump** (`echo 1 > /sys/module/beringia_xnu/parameters/dump`), `tools/debug/symbolize.py`, and fatal
   userspace exception logging (hosted patch 0036); since patch 0046 also user stacks (`dump=NAME`, named with
   `tools/debug/dyldsym.py`) and user-memory peeks. macOS's own logs: `tools/debug/harvest.sh`.

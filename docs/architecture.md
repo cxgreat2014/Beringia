@@ -61,15 +61,32 @@ At any instant a CPU runs in exactly one **world**:
 | IDTR | Linux IDT | XNU IDT (`idt64.s`, via the double map) |
 | CS / SS | `__KERNEL_CS` (0x10) / `__KERNEL_DS` | `KERNEL64_CS` (0x08) / `KERNEL64_SS` |
 | GS_BASE / KERNEL_GS_BASE / FS_BASE | Linux per-CPU / user | XNU `cpu_data` / user TSD |
-| LSTAR / STAR / SFMASK / CSTAR | Linux syscall entry | XNU's (`hi64_syscall`) |
-| IA32_PAT, TSC_AUX | Linux's | Linux's PAT (XNU does not reprogram it), XNU's TSC_AUX |
+| LSTAR / STAR / SFMASK / CSTAR, the SYSENTER MSRs | Linux's syscall entry whenever the CPU is in user mode (switched lazily, below) | XNU's (`hi64_syscall`) |
+| TSC_AUX | Linux's CPU number, as the syscall MSRs | the host's: a magic and the hosted CPU's index, read with `rdpid` by the host-call trampoline |
+| IA32_PAT | Linux's | Linux's (XNU does not reprogram it) |
 | XCR0, FPU/XSAVE state | Linux's | XNU's (saved/restored with XSAVE) |
-| CR0 / CR4 | Linux's | CR0: XNU's (switched). CR4: Linux's; XNU must not change it, and the state safety net checks |
+| CR0 / CR4 | Linux's | CR0: XNU's (switched). CR4: Linux's less UMIP (macOS reads the IDT in user mode); XNU must not change it, and the switch puts Linux's back if it did |
 | S_CET / PL0_SSP | Linux's | 0 (XNU has no CET support) |
 
 The selector clash alone (XNU's `KERNEL64_CS` 0x08 is a 32-bit code segment in Linux's GDT; XNU's `USER64_CS` 0x2b is
 Linux's `__USER_DS`) rules out running XNU on Linux's descriptor tables. A full switch is the price of running XNU's
-native trap and syscall code unchanged, and it is a few microseconds.
+native trap and syscall code unchanged.
+
+**What a round trip costs.** About 1.4 us out and back (the self-test's yield, in a Hyper-V guest), because it executes
+no instruction a hypervisor intercepts: each of those costs 0.3 us or more, and a busy hosted CPU makes thousands of
+host calls a second ([the measurement](research/2026-12-09-boot-speed.md); `tools/perf/hvcost.sh` prints the price
+list of the machine at hand). Three rules follow, all in `host/arch/x86_64/world_asm.S` and `world.c`:
+
+- The syscall MSRs and TSC_AUX are **switched lazily**, as KVM switches a guest's. Linux needs its own only in user
+  mode. XNU's stay loaded while a hosted CPU's thread is in Linux for a host call, and a user return notifier puts
+  Linux's back before anything returns to user mode on that Linux CPU (a task that ran there while the thread slept);
+  the thread loads XNU's again before its next entry. On a CPU where nothing else runs, neither happens. A hosted CPU
+  therefore needs a Linux CPU of its own: a second one on the same Linux CPU is refused.
+- XCR0 is written only when the two worlds' differ; the TR is loaded from a writable copy of its descriptor instead of
+  clearing the busy bit in a read-only GDT with CR0.WP off; CR4.UMIP, which must be clear for macOS, is cleared once
+  and returns with the lazy MSRs.
+- The state safety net (section 5) compares at every exit only what costs nothing to read, and its MSRs at most once a
+  millisecond.
 
 **Transitions** happen in exactly three places, all in `host/` assembly:
 
@@ -162,8 +179,9 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
   leaves the foreign world for good, the host hands anything still in service to Linux's handler and logs it.
 - **State XNU must leave alone.** CR4, CR8, DR7, IA32_PAT, EFER, IA32_APIC_BASE, DEBUGCTL, MTRRs, MISC_ENABLE and
   the PMU are not switched. XNU's code paths that program them (LAPIC init, PAT/MTRR, MCA, CPU errata workarounds,
-  monotonic) are disabled when hosted, and the host checks after every foreign-world exit that they are
-  unchanged (`statecheck`): differences are restored and logged; a changed IA32_APIC_BASE ends the run, because
+  monotonic) are disabled when hosted, and the host checks after foreign-world exits that they are
+  unchanged (`statecheck`: CR4, CR8 and DR7 at every exit, the MSRs at most once in `statecheck_us`, 1 ms, and when
+  the CPU's run ends): differences are restored and logged; a changed IA32_APIC_BASE ends the run, because
   a local APIC that was disabled has lost its configuration and the CPU no longer takes interrupts.
 
 ## 6. CPUs

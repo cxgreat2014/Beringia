@@ -20,12 +20,20 @@ Alternatives:
 
 (b). Every transition between the worlds switches CR3, GDTR/TR, IDTR, CS/SS, the FS/GS bases, the syscall MSRs,
 TSC_AUX, S_CET, XCR0 and the XSAVE state. Transitions happen only at entry, host calls and forwarded interrupts.
+(Since 2026-12-09 the syscall MSRs and TSC_AUX are switched lazily and XCR0 only when it differs: Consequences.)
 
 ## Consequences
 
 - XNU's machine layer runs essentially unmodified, including user space (`sysret`/`iretq` with its own selectors).
-- A transition costs a few microseconds (descriptor-table loads, MSR writes, XSAVE). Transitions are bounded by
-  interrupts, idle and I/O, not by XNU's normal work.
+- A transition has to be cheap: transitions are bounded by interrupts, idle and I/O, and a busy hosted CPU still makes
+  thousands of host calls a second. Under a hypervisor that rules out every instruction the hypervisor intercepts.
+  Measured 2026-12-09 in a Hyper-V guest: with the syscall MSRs, TSC_AUX and XCR0 switched on every transition and
+  the safety net's MSRs read around each, a round trip took 18.8 us, all of it such instructions; without them it
+  takes about 1.4 us ([research/2026-12-09-boot-speed.md](../research/2026-12-09-boot-speed.md)). So those MSRs are
+  switched as KVM switches a guest's: the foreign world's stay loaded in Linux's kernel mode, and Linux's return
+  before the CPU next enters user mode (`host/arch/x86_64/world.c`, "The lazy MSRs"). The price is that a hosted CPU
+  needs a Linux CPU of its own.
 - The world-switch code is critical to both security and stability, and gets a standalone self-test (M1).
 - Reloading TR needs the TSS busy bit cleared in the target GDT. Linux's GDT is read-only (fixmap), so it is written
-  through its per-CPU writable alias.
+  through its per-CPU writable alias. XNU's GDT may be read-only too: its TR is loaded from a copy of the descriptor
+  the host keeps, and XNU's own stays as it was.

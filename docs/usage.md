@@ -387,8 +387,14 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py
   RUN_DIR [FIRST [LAST]]` puts the two side by side, and the difference is the world switch. Both off by default.
   The lazy timer (hosted patch 0064, on by default; `beringia_lazytimer=0` turns it off) leaves out the timer
-  programming that the host's armed timer already covers. `beringia_host.ko statecheck_every=N` (writable) runs the
-  state safety net on every Nth host call only.
+  programming that the host's armed timer already covers.
+- What the switch itself may cost: `sudo tools/perf/hvcost.sh [CPU]` loads a small module that times, on this machine,
+  each privileged instruction a world switch deals in (MSR reads and writes, control registers, descriptor tables,
+  XCR0, XSAVE) and prints the price list. Under a hypervisor the ones that cost as much as `cpuid` leave the guest;
+  the switch executes none of those on a round trip (`host/arch/x86_64/world_asm.S`, "What a round trip may
+  execute"), and `BERINGIA_SELFTEST_ARGS='selftest_trip_ns=4000' scripts/run/selftest.sh` fails if a round trip takes
+  longer. `beringia_host.ko statecheck_us=N` (writable) sets how often the state safety net reads the MSRs it guards
+  (default 1000; 0: at every exit).
 - Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
   pipe round trip, fork, posix_spawn, mmap, page faults, a thread round trip) on Linux, on a CPU that runs no hosted
   CPU, or in macOS over the console channel, into the run's `perf/hcbench.txt`. For macOS, build it
