@@ -31,6 +31,12 @@
  *                    waits for anything of that CPU's Linux CPU is the deadlock of run 20261207-162831
  *                    (docs/research/2026-12-08-cpu-wedge-cross-world-deadlock.md). Give the module a trace file
  *                    (trace=) on the file system the runs use
+ * selftest_io=N      every Nth yield writes 64 KiB to selftest_io_file as the loader's block I/O does (its
+ *                    block_io_enter: preemption and interrupts on, one lock, bh_file_rw), every 8th time followed by
+ *                    bh_file_sync, as XNU's flush is. None may take 1 s: with selftest_wedge another CPU is in the
+ *                    foreign world with interrupts off meanwhile, and file I/O that needs that Linux CPU (its
+ *                    interrupt, a work item bound to it) would wait the whole wedge. selftest_io_file is an existing
+ *                    file of 16 MiB or more on the file system the runs' disks are on
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -39,6 +45,7 @@
 #include <linux/delay.h>
 #include <linux/ktime.h>
 #include <linux/atomic.h>
+#include <linux/mutex.h>
 #include <asm/tlbflush.h>
 #include <asm/msr.h>
 #include <asm/tsc.h>
@@ -115,6 +122,12 @@ MODULE_PARM_DESC(selftest_tr, "self-test: a host call between a GDT load and its
 static unsigned int selftest_logblock;
 module_param(selftest_logblock, uint, 0444);
 MODULE_PARM_DESC(selftest_logblock, "self-test: every Nth yield logs a line from a sleepable host call, as CPU_START does; none may take 100 ms (0: never)");
+static unsigned int selftest_io;
+module_param(selftest_io, uint, 0444);
+MODULE_PARM_DESC(selftest_io, "self-test: every Nth yield writes to selftest_io_file from a sleepable host call, as the loader's block I/O does, every 8th with a sync; none may take 1 s (0: never)");
+static char *selftest_io_file;
+module_param(selftest_io_file, charp, 0444);
+MODULE_PARM_DESC(selftest_io_file, "self-test: the file selftest_io writes: an existing one of 16 MiB or more, on the file system the runs' disks are on");
 
 #define ST_TR_VECTOR	0x80	/* selftest_asm.S: an IST1 gate no device vector of Linux's uses (IA32_SYSCALL_VECTOR) */
 #define ST_NMI_POINTS	15	/* debug_hc_nmi_at: all four */
@@ -218,6 +231,46 @@ static void st_log_sleepable(int cpu)
 	}
 }
 
+/* selftest_io: the file I/O made from a sleepable host call, the longest, and those of ST_IO_LIMIT_NS or more. A write
+ * to the page cache costs microseconds and a sync a few milliseconds; one that waits for a wedged CPU waits seconds. */
+#define ST_IO_LIMIT_NS	NSEC_PER_SEC
+#define ST_IO_BYTES	65536
+#define ST_IO_SLOTS	256	/* the file's first 16 MiB, over and over */
+static void *st_io_f;
+static DEFINE_MUTEX(st_io_lock);
+static u8 st_io_buf[ST_IO_BYTES];
+static atomic_long_t st_ios, st_ios_slow, st_io_errors;
+static atomic64_t st_io_max_ns;
+
+static void st_io_sleepable(int cpu)
+{
+	long k = atomic_long_inc_return(&st_ios), n;
+	u64 t0 = ktime_get_ns(), d, max;
+
+	/* as the loader's block_io_enter and block_io_leave around bh_file_rw and bh_file_sync (loader/hostcalls.c) */
+	preempt_enable();
+	local_irq_enable();
+	mutex_lock(&st_io_lock);
+	n = bh_file_rw(st_io_f, 1, st_io_buf, ST_IO_BYTES, (u64)(k % ST_IO_SLOTS) * ST_IO_BYTES);
+	if (n == ST_IO_BYTES && k % 8 == 0 && bh_file_sync(st_io_f))
+		n = -EIO;
+	mutex_unlock(&st_io_lock);
+	local_irq_disable();
+	preempt_disable();
+	d = ktime_get_ns() - t0;
+	max = atomic64_read(&st_io_max_ns);
+	while (d > max && !atomic64_try_cmpxchg(&st_io_max_ns, &max, d))
+		;
+	if (n != ST_IO_BYTES) {
+		atomic_long_inc(&st_io_errors);
+		bh_logf("selftest cpu %d: file I/O %ld failed (%ld)", cpu, k, n);
+	}
+	if (d >= ST_IO_LIMIT_NS) {
+		atomic_long_inc(&st_ios_slow);
+		bh_logf("selftest cpu %d: file I/O %ld took %llu ms", cpu, k, d / NSEC_PER_MSEC);
+	}
+}
+
 static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	switch (nr) {
@@ -246,6 +299,8 @@ static long st_hostcall(int cpu, unsigned long nr, unsigned long a1, unsigned lo
 			return BH_ABORT;
 		if (selftest_logblock && n % selftest_logblock == 0)
 			st_log_sleepable(cpu);
+		if (st_io_f && n % selftest_io == 0)
+			st_io_sleepable(cpu);
 		if (selftest_sleep && n % selftest_sleep == 0) {
 			atomic_long_inc(&st_sleeps);
 			bh_idle(cpu, rdtsc() + tsc_khz, NULL);
@@ -300,6 +355,22 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		atomic_long_set(&st_vec_count[v], 0);
 	st_failed = 0;
 	bh_logf("selftest: %u CPU(s), %u s, %u spins per host call", ncpus, seconds, spin);
+	if (selftest_io) {
+		bh_u64 size = 0;
+
+		st_io_f = selftest_io_file ? bh_file_open(selftest_io_file, 1, &size) : NULL;
+		if (st_io_f && size < (bh_u64)ST_IO_SLOTS * ST_IO_BYTES) {
+			bh_file_close(st_io_f);
+			st_io_f = NULL;
+		}
+		if (!st_io_f) {
+			bh_logf("selftest: selftest_io needs selftest_io_file, an existing file of %u MiB or more",
+				ST_IO_SLOTS * ST_IO_BYTES >> 20);
+			bh_logf("selftest: FAILED (err %d)", -ENOENT);
+			return -ENOENT;
+		}
+		memset(st_io_buf, 0x5a, sizeof(st_io_buf));
+	}
 	/* the first CPU back from a yield takes it (bh_st_main), or CPU 0 at its entry (bh_st_boot); tsc_khz cycles = 1 ms */
 	bh_st_wedge_cycles = selftest_boot_idt ? 0 : selftest_wedge * 1000ULL * tsc_khz;
 	bh_st_boot_cycles = selftest_boot_idt ? selftest_wedge * 1000ULL * tsc_khz : 0;
@@ -425,6 +496,19 @@ int bh_selftest(unsigned int seconds, unsigned int ncpus, unsigned int spin)
 		if (!atomic_long_read(&st_logs)) { bh_logf("selftest: no line was logged from a sleepable host call"); st_failed = 1; }
 		if (atomic_long_read(&st_logs_slow)) {
 			bh_logf("selftest: a log line waited in a host call");
+			st_failed = 1;
+		}
+	}
+	if (selftest_io) {
+		bh_file_close(st_io_f);
+		st_io_f = NULL;
+		bh_logf("selftest: %ld file I/Os from sleepable host calls, the longest %llu ms, %ld of 1 s or more, %ld failed",
+			atomic_long_read(&st_ios), (u64)atomic64_read(&st_io_max_ns) / NSEC_PER_MSEC,
+			atomic_long_read(&st_ios_slow), atomic_long_read(&st_io_errors));
+		if (!atomic_long_read(&st_ios)) { bh_logf("selftest: no file I/O was made from a sleepable host call"); st_failed = 1; }
+		if (atomic_long_read(&st_io_errors)) { bh_logf("selftest: file I/O failed"); st_failed = 1; }
+		if (atomic_long_read(&st_ios_slow)) {
+			bh_logf("selftest: file I/O waited in a host call");
 			st_failed = 1;
 		}
 	}
