@@ -122,6 +122,8 @@ static void sleep_for(struct bgr_io *io, unsigned int what)
 	pthread_mutex_lock(&io->bell_mu);
 	bgr_sleep_begin(&io->r, what);
 	__atomic_fetch_add(&io->sleeps, 1, __ATOMIC_RELAXED);
+	if (what == BGR_WAIT_SPACE)	// a writer that filled the ring: the other side has not taken what is there
+		__atomic_fetch_add(&io->room_sleeps, 1, __ATOMIC_RELAXED);
 	while (usable(io) && !ready(io, what)) {
 		if (io->bell_owner) {
 			pthread_cond_wait(&io->bell_cv, &io->bell_mu);
@@ -207,7 +209,8 @@ ssize_t bgr_io_write(struct bgr_io *io, const void *p, size_t n)
 
 int bgr_io_stats(struct bgr_io *io, char *buf, size_t size)
 {
-	return snprintf(buf, size, "ring %s: %lu bytes in, %lu out, %lu doorbells rung, %lu sleeps, %lu wake-ups (%lu with "
-			"nothing to do), spin %llu us", io->guest ? "guest" : "host", io->bytes_in, io->bytes_out, io->kicks,
-			io->sleeps, io->wakeups, io->idle_wakeups, (unsigned long long)io->spin_ns / 1000);
+	return snprintf(buf, size, "ring %s: %lu bytes in, %lu out, %lu doorbells rung, %lu sleeps (%lu for room), %lu wake-ups "
+			"(%lu with nothing to do), spin %llu us", io->guest ? "guest" : "host", io->bytes_in, io->bytes_out,
+			io->kicks, io->sleeps, io->room_sleeps, io->wakeups, io->idle_wakeups,
+			(unsigned long long)io->spin_ns / 1000);
 }
