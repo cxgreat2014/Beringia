@@ -240,6 +240,7 @@ for icd in "${icds[@]}"; do
 	if [ ! -e /var/tmp/xm2v-read-whole ]; then : > /var/tmp/xm2v-read-whole; whole_created=1; fi
 	check "$icd-display-readback-whole" env "${ring_env[@]}" "$out/display-readback-ring" - -
 	[ "$whole_created" = 0 ] || rm -f /var/tmp/xm2v-read-whole
+	check "$icd-display-readback-offload" env "${ring_env[@]}" DISPLAY_READBACK_OFFLOAD=1 "$out/display-readback-ring" - -
 	check "$icd-t2-ring" env "${ring_env[@]}" "$out/t2-ring" - - "$metallib"
 	check "$icd-bgr10-ring" env "${ring_env[@]}" "$out/bgr10-ring" - - "$metallib"
 	stop_gpud
