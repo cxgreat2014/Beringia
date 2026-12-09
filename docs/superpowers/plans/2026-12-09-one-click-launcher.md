@@ -29,7 +29,7 @@ README 的快速上手是六步，全部在终端里：克隆源码；自己编�
 | XNU 与 kernel collection | 用苹果公开的源码编译 XNU；把 Beringia 的 kext 和苹果的 kext 链接成预链接内核 | `scripts/kc/build-full.sh:3` | 要先装交叉工具链；产物含苹果的 kext，不能分发，只能在用户机器上链接 |
 | 系统镜像 | `build-container.sh` 拼出 APFS 容器，`warm-golden.sh` 启动并登录一次 | `docs/usage.md:170`、`docs/adr/0013-warm-golden.md` | 两条要 root 的命令，没有进度，失败后要懂内部才能重来 |
 | 参数 | 环境变量和 `local.env`（`scripts/lib/env.sh`） | `scripts/lib/env.sh:12` | 没有面向用户的配置文件，更没有界面 |
-| 启动与显示 | `sudo scripts/run/desktop.sh`；窗口是一个 Wayland 程序，经 WSLg 出现在 Windows 桌面上 | `scripts/run/desktop.sh:9`、`tools/viewer/xdg-shell.c` | 这一步本身已经是一条命令，只缺一个按钮 |
+| 启动与显示 | `sudo scripts/run/desktop.sh`；窗口是一个 Wayland 程序，经 WSLg 出现在 Windows 桌面上 | `scripts/run/desktop.sh:9`、`tools/viewer/viewer.c` | 这一步本身已经是一条命令，只缺一个按钮 |
 | 发行 | 仓库只有构建和检查两个 CI 工作流，没有发行工作流，也没有任何预编译包 | `.github/workflows/build.yml`、`.github/workflows/ci.yml` | 没有可下载的东西 |
 
 ## 边界：“一键”能做到哪里
