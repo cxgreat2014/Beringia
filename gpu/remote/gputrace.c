@@ -558,8 +558,10 @@ void gpud_texture_release(Xm2vTexture *t)
 bool gpud_texture_replace_region(const Xm2vTexture *t, uint64_t x, uint64_t y, uint64_t z, uint64_t w, uint64_t h,
 				 uint64_t d, uint64_t mip, uint64_t slice, const void *bytes, uint64_t bpr, uint64_t bpi)
 {
+	uint64_t t0 = trace_now_ns();
 	bool ok = xm2v_texture_replace_region(t, x, y, z, w, h, d, mip, slice, bytes, bpr, bpi);
 
+	gpud_budget_upload(trace_now_ns() - t0);
 	pthread_mutex_lock(&mu);
 	emit("replace t%lu %llu,%llu %llux%llu mip%llu slice%llu%s", num(t, K_TEX), (unsigned long long)x,
 	     (unsigned long long)y, (unsigned long long)w, (unsigned long long)h, (unsigned long long)mip,
@@ -628,7 +630,10 @@ bool gpud_command_buffer_wait_until_completed(Xm2vCommandBuffer *cb, uint64_t ti
 
 bool gpud_command_buffer_commit(Xm2vCommandBuffer *cb)
 {
+	uint64_t t0 = trace_now_ns();
 	bool ok = xm2v_command_buffer_commit(cb);
+
+	gpud_budget_commit(trace_now_ns() - t0);
 
 	pthread_mutex_lock(&mu);
 	struct obj *o = find(cb, K_CB);

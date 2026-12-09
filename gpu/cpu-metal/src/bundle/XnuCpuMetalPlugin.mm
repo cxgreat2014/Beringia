@@ -238,6 +238,10 @@ enum XcmPerfKind : size_t {
     XCM_PERF_DISPLAY_FUSED,
     XCM_PERF_DISPLAY_UPLOAD,
     XCM_PERF_FLUSH_IOSURFACES,
+    XCM_PERF_HOP_SEND,          /* the four hops of a waited remote request, in client.c's order (xcmPerfHop) */
+    XCM_PERF_HOP_ANSWER,
+    XCM_PERF_HOP_BODY,
+    XCM_PERF_HOP_WAKE,
     XCM_PERF_KINDS
 };
 static constexpr size_t XCM_PERF_BINS = 16;
@@ -249,7 +253,8 @@ static XcmPerfMetric gXcmPerf[2][XCM_PERF_KINDS];
 static std::atomic<uint32_t> gXcmPerfActive{0};
 static std::atomic<uint64_t> gXcmPerfLastLogNs{0};
 static const char *const gXcmPerfNames[XCM_PERF_KINDS] = {
-    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces"
+    "wait_async", "wait_explicit", "writer_wait", "get_bytes", "display_fused", "display_upload", "flush_iosurfaces",
+    "hop_send", "hop_answer", "hop_body", "hop_wake"
 };
 static const uint64_t gXcmPerfEdges[XCM_PERF_BINS] = {
     10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000,
@@ -344,6 +349,19 @@ static void xcmPerfRecord(XcmPerfKind kind, uint64_t ns) {
                     (unsigned long long)bins[12], (unsigned long long)bins[13],
                     (unsigned long long)bins[14], (unsigned long long)bins[15]);
     }
+}
+
+/* libxnu_m2v's remote transport reports the hops of every waited request (client.c, xm2v_remote_hop: the send, the
+ * answer's header, its body, the hand-over to the waiter) into the same histograms. The slot is looked up by name:
+ * the bridge in the process has none. */
+static void xcmPerfHop(int kind, uint64_t ns) {
+    if (kind >= 0 && kind <= XCM_PERF_HOP_WAKE - XCM_PERF_HOP_SEND)
+        xcmPerfRecord((XcmPerfKind)(XCM_PERF_HOP_SEND + kind), ns);
+}
+__attribute__((constructor)) static void xcmPerfHookHops(void) {
+    if (!xcmPerfOn()) return;
+    void *slot = dlsym(RTLD_DEFAULT, "xm2v_remote_hop");
+    if (slot) *(void (**)(int, uint64_t))slot = xcmPerfHop;
 }
 
 static void xcmMaybeLogNoCopyStats(void) {

@@ -124,6 +124,8 @@ static void sleep_for(struct bgr_io *io, unsigned int what)
 	__atomic_fetch_add(&io->sleeps, 1, __ATOMIC_RELAXED);
 	if (what == BGR_WAIT_SPACE)	// a writer that filled the ring: the other side has not taken what is there
 		__atomic_fetch_add(&io->room_sleeps, 1, __ATOMIC_RELAXED);
+	else
+		__atomic_fetch_add(&io->data_sleeps, 1, __ATOMIC_RELAXED);
 	while (usable(io) && !ready(io, what)) {
 		if (io->bell_owner) {
 			pthread_cond_wait(&io->bell_cv, &io->bell_mu);

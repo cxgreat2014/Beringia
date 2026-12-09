@@ -99,22 +99,53 @@ _Static_assert(BGR_DISPLAY_IN_FB == BGR_LINK_F_IN_FB, "PRESENT flags are the vie
 
 static struct bgr_io *gpud_io;	// the ring this process serves; NULL: TCP
 
+static void gpud_budget_ring_write(uint64_t ns);	// below, with the other budgets
+static void gpud_budget_loop_busy(uint64_t ns);
+
+static uint64_t send_now_ns(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+/* server.c's read of the next message. A read that had to sleep for data ends a busy period of the serving loop: the
+ * time from the wake-up before to this read, in which the loop made every call the guest had sent (the loop_busy
+ * budget; a guest that waits for an answer waits for the busy period its request is in). Only the loop reads. */
 static ssize_t gpud_recv(int s, void *p, size_t n, int flags)
 {
+	static uint64_t busy_since;
+
 	if (!gpud_io)
 		return recv(s, p, n, flags);
+	unsigned long slept = __atomic_load_n(&gpud_io->data_sleeps, __ATOMIC_RELAXED);
+	uint64_t t0 = send_now_ns();
 	ssize_t k = bgr_io_read(gpud_io, p, n);	// 0 once the ring is closed or dead: server.c then exits
 
+	if (__atomic_load_n(&gpud_io->data_sleeps, __ATOMIC_RELAXED) != slept) {
+		if (busy_since)
+			gpud_budget_loop_busy(t0 - busy_since);
+		busy_since = send_now_ns();
+	} else if (!busy_since) {
+		busy_since = t0;
+	}
 	if (!k)
 		errno = ECONNRESET;
 	return k;
 }
 
+/* server.c's send of an answer's bytes: into the ring, and when the ring is full, the wait for the guest to take
+ * what is there (the ring_write budget: a long answer streams through the ring). */
 static ssize_t gpud_send(int s, const void *p, size_t n, int flags)
 {
 	if (!gpud_io)
 		return send(s, p, n, flags);
-	return bgr_io_write(gpud_io, p, n);
+	uint64_t t0 = send_now_ns();
+	ssize_t k = bgr_io_write(gpud_io, p, n);
+
+	gpud_budget_ring_write(send_now_ns() - t0);
+	return k;
 }
 
 // server.c runs each wait (a command buffer's, a shared event's) on a thread it creates for it, so that what the wait
@@ -325,7 +356,7 @@ struct budget_metric {
 static struct budget_metric registration_total, registration_readback;
 static struct budget_metric fused_total, fused_readback;
 static struct budget_metric upload_total, upload_copy;
-static struct budget_metric readback, wait_completed;
+static struct budget_metric readback, wait_completed, ring_write, loop_busy, commit_call, upload_call;
 static uint64_t fused_ack_ok, fused_ack_fail;
 static uint64_t upload_ack_ok, upload_ack_fail;
 static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -364,6 +395,14 @@ static void *ring_stats(void *unused)
 		budget_report(&readback, "readback", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		budget_report(&wait_completed, "wait_completed", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&ring_write, "ring_write", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&loop_busy, "loop_busy", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&commit_call, "commit", b, sizeof(b), &registration_lock);
+		fprintf(stderr, "[%d] %s\n", getpid(), b);
+		budget_report(&upload_call, "upload", b, sizeof(b), &registration_lock);
 		fprintf(stderr, "[%d] %s\n", getpid(), b);
 		fprintf(stderr, "[%d] UPLOAD ack_ok=%llu ack_fail=%llu\n", getpid(),
 			(unsigned long long)upload_ack_ok, (unsigned long long)upload_ack_fail);
@@ -485,6 +524,27 @@ void gpud_budget_readback(uint64_t ns)
 void gpud_budget_wait(uint64_t ns)
 {
 	budget_record(&wait_completed, ns, &registration_lock);
+}
+
+static void gpud_budget_ring_write(uint64_t ns)
+{
+	budget_record(&ring_write, ns, &registration_lock);
+}
+
+static void gpud_budget_loop_busy(uint64_t ns)
+{
+	budget_record(&loop_busy, ns, &registration_lock);
+}
+
+/* The serving loop's two long calls in line, timed in their gputrace wrappers (gputrace.c). */
+void gpud_budget_commit(uint64_t ns)
+{
+	budget_record(&commit_call, ns, &registration_lock);
+}
+
+void gpud_budget_upload(uint64_t ns)
+{
+	budget_record(&upload_call, ns, &registration_lock);
 }
 
 static void budget_percentile(const struct budget_metric *m, unsigned int pct, char out[24])

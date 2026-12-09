@@ -27,7 +27,7 @@ struct bgr_io {
 	pthread_cond_t bell_cv;
 	int bell_owner;
 	/* counters (relaxed; for statistics) */
-	unsigned long kicks, sleeps, room_sleeps, wakeups, idle_wakeups, bytes_in, bytes_out;
+	unsigned long kicks, sleeps, room_sleeps, data_sleeps, wakeups, idle_wakeups, bytes_in, bytes_out;
 };
 
 /* The spin time from BERINGIA_GPU_SPIN_US (default 50 us). */
