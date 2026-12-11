@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Make the golden image a warm one: boot the container tools/disk/build-container.sh built once, log its user in, let
-# the first boot's and the first login's work finish, shut it down and seal the result (as root; a job that holds the
-# whole machine: r0's runq.sh submit --slot whole -- ...).
+# Make the golden image a warm one: boot the container tools/disk/build-container.sh built, log its user in, let the
+# first boot's and the first login's work finish, shut it down, and boot it again until a boot finds no first-time
+# work left; then seal the result (as root; a job that holds the whole machine: r0's runq.sh submit --slot whole --
+# ...).
 #
 #   tools/disk/warm-golden.sh COLD_IMAGE OUTPUT_IMAGE
 #
@@ -11,6 +12,11 @@
 # behind LaunchServices seeding its database: about 27 s of black screen after the login, and hosted CPUs with no idle
 # time for minutes. The same disk booted a second time starts Dock 1 s after the session. So the first boot is made
 # here, once, and every run's snapshot starts from its result.
+# One boot is not enough (docs/research/2026-12-12-boot-record.md, section 9): what the first boot fetches or builds
+# in the background can leave first-time work for the boot after it. The aerial wallpaper's full-length video arrives
+# during the first boot; from the next boot on the wallpaper is that file, and its first frame is cached only once a
+# boot has decoded it. A Mac pays that on its second boot; a golden image sealed after one boot makes every run pay
+# it (the Dock's desktop-ready came 40 s after the login, and loginwindow's two waits for it ran into their timeouts).
 #
 # What it does:
 #  1. copies COLD_IMAGE (only read) to OUTPUT_IMAGE.tmp, a sparse file;
@@ -19,19 +25,22 @@
 #     Metal bundle of this tree, which the boot below needs (a run installs its own tree's over it);
 #  3. boots it on the GPU display path with a live viewer (scripts/lib/display.sh), the network up as the entries have
 #     it, and waits until the hosted CPUs are idle (tools/disk/warm_settle.py: WARM_WINDOWS windows in a row with every
-#     CPU at WARM_MIN_IDLE percent or more; default 2 and 85), at least WARM_MIN_SECS (300) and at most WARM_MAX_SECS
-#     (2400): past that nothing is sealed;
-#  4. shuts macOS down orderly (scripts/run/stop.sh must say so), keeps that boot's logs beside the evidence and clears
-#     them from the image (tools/debug/harvest.sh --clear, and every other diagnostic report): a run's logs are its own;
-#  5. checks the image (tools/disk/warm-check.py: the account, automatic login, the login keychain, no logs) and the
+#     CPU at WARM_MIN_IDLE percent or more; default 2 and 85), at least WARM_MIN_SECS (300; WARM_NEXT_MIN_SECS, 120,
+#     for the boots after the first) and at most WARM_MAX_SECS (2400): past that nothing is sealed;
+#  4. shuts macOS down orderly (scripts/run/stop.sh must say so), keeps that boot's logs in its run directory and
+#     clears them from the image (tools/debug/harvest.sh --clear): a run's logs are its own;
+#  5. reads that boot's unified log for first-time work (tools/disk/warm-converged.py) and goes back to 3 while there
+#     is some, WARM_MAX_BOOTS (3) boots at most: an image that has not converged by then is not sealed. Then every
+#     other diagnostic report is cleared;
+#  6. checks the image (tools/disk/warm-check.py: the account, automatic login, the login keychain, no logs) and the
 #     container's volumes (tools/disk/apfs-volumes.py; apfsck cannot read a container macOS has booted: "Keybag entry:
 #     is too big.");
-#  6. writes OUTPUT_IMAGE.provenance (the cold image's sha256, this tree's commit, the warm-up run, how long it took,
+#  7. writes OUTPUT_IMAGE.provenance (the cold image's sha256, this tree's commit, the warm-up runs, how long they took,
 #     the idle windows it saw), moves the image into place and makes it immutable (chattr +i).
 #
 # The machine identity is a constant of the loader (loader/boot.c, system-id), so the warm-up boot and every run are
 # the same machine to macOS; if it becomes per installation, the warm-up has to be made per installation too.
-# Evidence: $BERINGIA_WORK/evidence/warm-golden-<time>/ and the run directory of the warm-up boot.
+# Evidence: $BERINGIA_WORK/evidence/warm-golden-<time>/ and the run directories of the warm-up boots.
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -39,10 +48,11 @@ set -euo pipefail
 cold=$(realpath "$1") out=$(realpath -m "$2")
 root=$BERINGIA_ROOT
 min_idle=${WARM_MIN_IDLE:-85} windows=${WARM_WINDOWS:-2} min_secs=${WARM_MIN_SECS:-300} max_secs=${WARM_MAX_SECS:-2400}
+next_min_secs=${WARM_NEXT_MIN_SECS:-120} max_boots=${WARM_MAX_BOOTS:-3}
 user=${WARM_USER:-beringia}
 [ -f "$cold" ] || die "no $cold"
 [ ! -e "$out" ] && [ ! -e "$out.tmp" ] || die "$out or $out.tmp exists (remove it first: chattr -i, rm)"
-: "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the run directory of the warm-up boot goes there}"
+: "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the run directories of the warm-up boots go there}"
 beringia_active && die "a run is active: end it with scripts/run/stop.sh"
 for m in "host/$BERINGIA_HOST_MOD.ko" "loader/$BERINGIA_XNU_MOD.ko"; do
 	[ -f "$root/$m" ] || die "no $m: build the modules first"
@@ -85,39 +95,53 @@ unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) 
 	{ tail -5 "$ev/patch.log" >&2; fail "writing the account and settings (patch.log)"; }
 sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true
 
-run_id=$(date +%Y%m%d-%H%M%S)
-run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
-say "the warm-up boot is run $run_id; host load $(cut -d' ' -f1-3 /proc/loadavg)"
-display_side_start "$ev" warm --view-only
-env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$tmp" BERINGIA_NO_BUILD=1 BERINGIA_BOOT_ARGS="$BERINGIA_DESKTOP_BOOT_ARGS" \
-	BERINGIA_NOTE="warm-golden: the first boot and first login of $cold" \
-	"$root/scripts/run/boot.sh" 1 > "$ev/boot.log" 2>&1 ||
-	{ display_side_stop; "$root/scripts/run/stop.sh" > /dev/null 2>&1 || true; fail "the boot (boot.log)"; }
-t0=$(date +%s)
-sleep 3; "$root/tools/net/beringia-net.sh" up > "$ev/net-up.log" 2>&1 || say "warning: the network did not come up (net-up.log)"
-
-settled=0
+runs=() secs_all=()
+n=0
 while :; do
-	sleep 15
-	secs=$(( $(date +%s) - t0 ))
-	beringia_panicked && { say "XNU panicked"; break; }
-	[ -d "/sys/module/$BERINGIA_XNU_MOD" ] || { say "the run ended by itself"; break; }
-	if [ "$secs" -ge "$min_secs" ] &&
-		python3 -I "$root/tools/disk/warm_settle.py" --min-idle "$min_idle" --windows "$windows" "$run_dir/trace.txt" > "$ev/settle.txt" 2>&1; then
-		settled=1; break
-	fi
-	[ "$secs" -lt "$max_secs" ] || break
-done
-python3 -I "$root/tools/disk/warm_settle.py" --min-idle "$min_idle" --windows "$windows" "$run_dir/trace.txt" > "$ev/settle.txt" 2>&1 || true
-say "after $secs s: $(tail -1 "$ev/settle.txt")"
-"$root/tools/net/beringia-net.sh" down > "$ev/net-down.log" 2>&1 || true
-"$root/scripts/run/stop.sh" 2>&1 | tee "$ev/stop.log" | sed 's/^/  stop: /' | tee -a "$ev/warm.log"
-display_side_stop
-grep -q "XNU shut down and halted" "$ev/stop.log" || fail "macOS did not shut down orderly (stop.log)"
-[ "$settled" = 1 ] || fail "the hosted CPUs did not settle within $max_secs s (settle.txt)"
+	n=$((n + 1))
+	run_id=$(date +%Y%m%d-%H%M%S)
+	run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
+	runs+=("$run_id")
+	need=$min_secs; [ "$n" = 1 ] || need=$next_min_secs
+	say "warm-up boot $n is run $run_id; host load $(cut -d' ' -f1-3 /proc/loadavg)"
+	display_side_start "$ev" "warm$n" --view-only
+	env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$tmp" BERINGIA_NO_BUILD=1 BERINGIA_BOOT_ARGS="$BERINGIA_DESKTOP_BOOT_ARGS" \
+		BERINGIA_NOTE="warm-golden: boot $n of $cold" \
+		"$root/scripts/run/boot.sh" 1 > "$ev/boot-$n.log" 2>&1 ||
+		{ display_side_stop; "$root/scripts/run/stop.sh" > /dev/null 2>&1 || true; fail "boot $n (boot-$n.log)"; }
+	t0=$(date +%s)
+	sleep 3; "$root/tools/net/beringia-net.sh" up > "$ev/net-up-$n.log" 2>&1 || say "warning: the network did not come up (net-up-$n.log)"
 
-say "this boot's logs: kept in $run_dir/macos-logs, cleared from the image"
-"$root/tools/debug/harvest.sh" --clear "$tmp" "$run_dir/macos-logs" > "$ev/harvest.log" 2>&1 || fail "harvest --clear (harvest.log)"
+	settled=0
+	while :; do
+		sleep 15
+		secs=$(( $(date +%s) - t0 ))
+		beringia_panicked && { say "XNU panicked"; break; }
+		[ -d "/sys/module/$BERINGIA_XNU_MOD" ] || { say "the run ended by itself"; break; }
+		if [ "$secs" -ge "$need" ] &&
+			python3 -I "$root/tools/disk/warm_settle.py" --min-idle "$min_idle" --windows "$windows" "$run_dir/trace.txt" > "$ev/settle-$n.txt" 2>&1; then
+			settled=1; break
+		fi
+		[ "$secs" -lt "$max_secs" ] || break
+	done
+	python3 -I "$root/tools/disk/warm_settle.py" --min-idle "$min_idle" --windows "$windows" "$run_dir/trace.txt" > "$ev/settle-$n.txt" 2>&1 || true
+	secs_all+=("$secs")
+	say "boot $n after $secs s: $(tail -1 "$ev/settle-$n.txt")"
+	"$root/tools/net/beringia-net.sh" down > "$ev/net-down-$n.log" 2>&1 || true
+	"$root/scripts/run/stop.sh" 2>&1 | tee "$ev/stop-$n.log" | sed 's/^/  stop: /' | tee -a "$ev/warm.log"
+	display_side_stop
+	grep -q "XNU shut down and halted" "$ev/stop-$n.log" || fail "macOS did not shut down orderly (stop-$n.log)"
+	[ "$settled" = 1 ] || fail "the hosted CPUs did not settle within $max_secs s (settle-$n.txt)"
+
+	say "boot $n's logs: kept in $run_dir/macos-logs, cleared from the image"
+	"$root/tools/debug/harvest.sh" --clear "$tmp" "$run_dir/macos-logs" > "$ev/harvest-$n.log" 2>&1 || fail "harvest --clear (harvest-$n.log)"
+	rc=0
+	python3 -I "$root/tools/disk/warm-converged.py" "$run_dir/macos-logs/unifiedlog.jsonl.gz" > "$ev/converged-$n.txt" 2>&1 || rc=$?
+	sed "s/^/  boot $n: /" "$ev/converged-$n.txt" | tee -a "$ev/warm.log"
+	[ "$rc" = 0 ] && break
+	[ "$rc" = 1 ] || fail "boot $n's unified log could not be judged (converged-$n.txt; harvest-$n.log)"
+	[ "$n" -lt "$max_boots" ] || fail "boot $n still did first-time work (converged-$n.txt); WARM_MAX_BOOTS is $max_boots"
+done
 # harvest --clear removes the crash reports (*.ips); the warm-up boot leaves other reports there too (an analytics
 # census, a .diag), and they would turn up in every run's harvest as if they were the run's own
 unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
@@ -140,14 +164,14 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$tmp" > "$ev/vo
 	echo "cold_image=$cold"
 	echo "cold_sha256=$cold_sha"
 	echo "commit=$(runuser -u "$owner" -- git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
-	echo "warm_run=$run_id"
-	echo "warm_seconds=$secs"
-	echo "settle=min_idle $min_idle, windows $windows: $(grep -c '^window' "$ev/settle.txt") windows seen"
+	echo "warm_runs=${runs[*]}"
+	echo "warm_seconds=${secs_all[*]}"
+	echo "settle=min_idle $min_idle, windows $windows: $(grep -c '^window' "$ev/settle-$n.txt") windows seen in the last boot"
 	echo "user=$user"
 	echo "bundle=$bundle"
 	echo "boot_args=$BERINGIA_DESKTOP_BOOT_ARGS"
 	echo "evidence=$ev"
-	sed 's/^/idle: /' "$ev/settle.txt"
+	sed 's/^/idle: /' "$ev/settle-$n.txt"
 } > "$out.provenance"
 mv "$tmp" "$out"
 chattr +i "$out" 2> /dev/null || say "warning: chattr +i failed on $out"

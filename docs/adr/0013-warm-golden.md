@@ -27,9 +27,11 @@ golden 是**预热过的镜像**，由 `tools/disk/warm-golden.sh COLD_IMAGE OUT
    - 判据：每个托管 CPU 的 idle 连续两个统计窗口不低于 85%（`tools/disk/warm_settle.py`）。
    - 最少 300 s，最多 2400 s；超时就不封存。
 4. 有序关机。
-5. 把这一次的统一日志、launchd 日志和所有诊断报告留在预热 run 的目录里，并从镜像里清掉。
-6. 检查（`tools/disk/warm-check.py`）：账户、自动登录、login keychain 都在，日志已经清空。
-7. 在镜像旁边写 provenance 文件：冷镜像的 sha256、仓库提交、预热 run、时长、看到的 idle 窗口。然后 `chattr +i`。
+5. 把这一次的统一日志、launchd 日志留在预热 run 的目录里，并从镜像里清掉。
+6. 读这次开机的统一日志（`tools/disk/warm-converged.py`）：还有只在头一回才做的事，就回到第 3 步再开一次（第二次起最少 120 s），最多 3 次；到那时还没收敛就不封存。然后清掉其余诊断报告。
+   - 2026-12-12 增补，原因见 `docs/research/2026-12-12-boot-record.md` 第 9 节：第一次开机在后台取回动态壁纸的完整视频，之后的开机用的是这个文件，它的第一帧要等某次开机解码过才进缓存。只开一次就封存，每个 run 都要付这一次（登录后 Dock 的“桌面就绪”迟到约 40 s，loginwindow 的两个等待都等到超时）。
+7. 检查（`tools/disk/warm-check.py`）：账户、自动登录、login keychain 都在，日志已经清空。
+8. 在镜像旁边写 provenance 文件：冷镜像的 sha256、仓库提交、各次预热 run、时长、最后一次看到的 idle 窗口。然后 `chattr +i`。
 
 配套的规则：
 

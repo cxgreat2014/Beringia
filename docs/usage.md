@@ -173,8 +173,9 @@ beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get
 CPU Metal plugin for applications (it needs `amfi_get_out_of_my_way=1`, which turns off library validation; leave both
 out to run without Metal). The account and the hosted settings are the golden image's: it is a warm image
 (`tools/disk/warm-golden.sh`, [adr/0013-warm-golden.md](adr/0013-warm-golden.md)), made once from the container
-`tools/disk/build-container.sh` builds by booting it, logging its account in and sealing it when the first boot's work
-is done, so that no run is a first boot and a first login. A run writes only this tree's plugin onto its copy, and the
+`tools/disk/build-container.sh` builds by booting it, logging its account in, and booting it again until a boot's log
+shows no first-time work (`tools/disk/warm-converged.py`), so that no run is a first boot, a first login, or the boot
+after one. A run writes only this tree's plugin onto its copy, and the
 network comes up three seconds after the modules load:
 
 ```sh
@@ -199,7 +200,7 @@ sudo tools/disk/warm-golden.sh $BERINGIA_ASSETS/system.container.img $BERINGIA_A
 ```
 
 `warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
-warm-up run and what it saw); `scripts/run/disk-copy.sh` makes no run disk from an image without one.
+warm-up runs and what the last one saw); `scripts/run/disk-copy.sh` makes no run disk from an image without one.
 
 To watch and use it, run the viewer on WSLg while the run is up (`--keep-running` keeps XNU running after the last
 screenshot):

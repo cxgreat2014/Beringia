@@ -94,7 +94,7 @@ class DiskCopyTest(unittest.TestCase):
                 shutil.copy2(REPO / f, root / f)
             golden = pathlib.Path(tmp, "single-volume.img")       # any image that is not the container
             golden.write_bytes(bytes(1 << 16))
-            pathlib.Path(str(golden) + ".provenance").write_text("warm_run=20261209-073412\n")
+            pathlib.Path(str(golden) + ".provenance").write_text("warm_runs=20261209-073412 20261209-074512\n")
             work = pathlib.Path(tmp, "work")
             env = {"PATH": os.environ["PATH"], "HOME": tmp, "BERINGIA_ROOT": str(root),
                    "BERINGIA_WORK": str(work), "BERINGIA_GOLDEN": str(golden)}
