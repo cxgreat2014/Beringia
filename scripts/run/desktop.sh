@@ -59,10 +59,20 @@ finish() {	# the one way out: the network, an orderly shutdown, gpud and the vie
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-export BERINGIA_GATE=p1-gpu BERINGIA_BOOT_ARGS=$BERINGIA_DESKTOP_BOOT_ARGS
+_desktop_boot_args=$BERINGIA_DESKTOP_BOOT_ARGS
+if [ "${BERINGIA_DISPLAY_PATH:-gpu}" = software ]; then
+	_desktop_boot_args=${_desktop_boot_args//beringia_metal=2/beringia_metal=0}
+	_desktop_boot_args=${_desktop_boot_args//beringia_present=2/beringia_present=0}
+fi
+if [ "${BERINGIA_BOOT_VERBOSE:-1}" = 0 ]; then
+	_desktop_boot_args=$(printf '%s' "$_desktop_boot_args" | sed -E 's/(^| )(-v|debug=0x8|serial=3|startup_debug=1)( |$)/ /g; s/^ +| +$//g; s/  +/ /g')
+fi
+export BERINGIA_GATE=p1-gpu BERINGIA_BOOT_ARGS=$_desktop_boot_args
+_desktop_do=()
+[ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"
 display_side_start "$log_dir" desktop
-"$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots 60 --do "3:tools/net/beringia-net.sh up" \
+"$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots 60 "${_desktop_do[@]}" \
 	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle" \
 	> "$log_dir/experiment.log" 2>&1 || { tail -5 "$log_dir/experiment.log" >&2; die "the boot failed ($log_dir/experiment.log)"; }
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
