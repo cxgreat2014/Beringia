@@ -60,9 +60,9 @@
 
 | 项 | 原生 | 今天 | 去掉它需要什么 |
 |---|---|---|---|
-| 共享缓存与扩展映像 | OS cryptex 是 Preboot 上的一个映像，开机时嫁接到 `/System/Cryptexes/OS`；共享缓存在它里面 | 映像内容合并进系统卷（缓存在 `/System/Library/dyld`，库在 `/usr/lib`）；App cryptex 是 Preboot 上的普通目录，Safari 另拷一份进 `/System/Applications` | launchd 开机时说 “Unable to get boot-object-path. Giving up”（run `20261212-054224` 的 `launchd.log` 第 13 行）：它经 `kern.bootobjectspath` 找映像，这个值取自设备树 `/chosen` 的 `boot-objects-path`（XNU `iokit/bsddev/IOKitBSDInit.cpp:515-542`、`bsd/kern/kern_sysctl.c:3094-3116`），我们的设备树没有这一项。嫁接走 `graftdmg`（`bsd/vfs/vfs_syscalls.c:722`），要苹果的清单通过验证。**能否走通未核实**，见 Task 4 的 S3 |
+| 共享缓存与扩展映像 | OS cryptex 是 Preboot 上的一个映像，开机时由 dyld 里的 libignition 嫁接到 `/System/Cryptexes/OS`；共享缓存在它里面 | 映像内容合并进系统卷（缓存在 `/System/Library/dyld`，库在 `/usr/lib`）；App cryptex 是 Preboot 上的普通目录，Safari 另拷一份进 `/System/Applications` | 根源是 `kexts/BeringiaDisk/BeringiaDisk.cpp:185-201` 把磁盘报成“虚拟接口”：apfs.kext 因此认为根在磁盘映像上，libignition 走没有嫁接阶段的启动规格。原生路径要：磁盘不报成虚拟、设备树给 `boot-uuid`、苹果原样的映像与签名文件放在 `Preboot/<启动 UUID>/cryptex1/current/`；内核嫁接时用 AppleImage4 验证清单和封印，苹果原样的 OS 映像目前还原不出来。全过程和三个选项见 `docs/research/2026-12-12-image-builder-phase0.md` 的 S3 |
 | 系统卷封印 | 只读快照，带哈希封印，开机验证 | 普通可写卷，不封印；loader 关掉 SIP 的文件系统保护 | linux-apfs-rw 写不出封印（未核实是否有别的办法）；多半要留作偏差并写明 |
-| 硬链接 | 有（`links.txt`） | 系统卷上没有（未核实原因） | S1 |
+| 硬链接 | 有（清单的 inode 号给出分组，9 476 组） | 系统卷上没有（脚本说 macOS 执行不了这样的文件） | 实验 S1（run `20261212-083028`）没有复现那个失败：按清单写硬链接 |
 | Data 卷 | 安装器从 `/System/Library/Templates/Data` 生成 | 从手工树里拷，再清掉开机状态 | S2 |
 | 框架符号链接 | 原样 | `framework-links.py` 补合并丢掉的链接 | 不合并就不需要 |
 | 蓝牙音频插件、bluetoothd、cloudd 等 | 都在 | 停用或挪走 | 逐条实验 |
@@ -157,12 +157,12 @@
 
 记录写进 research 目录下新建的 `2026-12-12-image-builder-phase0.md`。每个实验先在 `r0/experiments.tsv` 里查重。
 
-- [ ] **S1 硬链接。** linux-apfs-rw 上建硬链接，macOS 里 `fsck_apfs -n` 与 `stat` 看到的是否正确。读 `links.txt` 的格式并写明。
-- [ ] **S2 Data 卷从模板生成。** 用系统卷里的 `/System/Library/Templates/Data` 生成 Data 卷（加 firmlink），不带手工树里的任何东西，看能开到哪一步；缺什么逐条记。
-- [ ] **S3 原生的扩展映像。** （a）写出 `RIDIFF10` 的格式并把 `cryptex-system-x86_64` 还原成映像，与现有合并结果里的文件逐个比对；（b）读 launchd 与 `libignition` 找映像的全过程（launchd 不在现有逆向语料里，需要先反编译）；（c）映像与苹果的清单放到 Preboot 的原生位置，设备树加 `boot-objects-path`，系统卷不再带合并的内容，看 launchd 是否嫁接成功、dyld 是否用上缓存。失败时记下卡在哪一步的原话。
-- [ ] **S4 封印。** 读 XNU 与 APFS 的相关路径，写明不封印时系统在哪些地方走了不同的分支、今天靠哪些开关绕过；判断在现有写入工具下能否做到，给出结论与依据。
-- [ ] **S5 Preboot 的原生内容。** 原生 Preboot 上有哪些文件、开机时谁读（设备树、`boot.efi` 不参与我们的启动，但 launchd 与内核会读其中一些）。
-- [ ] **S6 卷的角色与卷组。** `mkapfs` 能否写出 System/Data/Preboot/Recovery/VM 的角色和卷组；不能的写明今天怎么处理。
+- [x] **S1 硬链接。** linux-apfs-rw 上建硬链接，macOS 里 `fsck_apfs -n` 与 `stat` 看到的是否正确。结果（2026-12-12，run `20261212-083028`）：五组都正常，能执行，`fsck_apfs` 通过；旧脚本里的 ENOENT 没有复现。链接分组取清单的 inode 号，`links.txt` 不在已取的文件里，也不需要。
+- [ ] **S2 Data 卷从模板生成。** 用系统卷里的 `/System/Library/Templates/Data` 生成 Data 卷（加 firmlink），不带手工树里的任何东西，看能开到哪一步；缺什么逐条记。（2026-12-12：只读了模板的构成和 launchd 的模板迁移启动模式，实验未做。）
+- [ ] **S3 原生的扩展映像。** （a）写出 `RIDIFF10` 的格式并把 `cryptex-system-x86_64` 还原成映像，与现有合并结果里的文件逐个比对；（b）读 launchd 与 `libignition` 找映像的全过程（launchd 不在现有逆向语料里，需要先反编译）；（c）映像与苹果的清单放到 Preboot 的原生位置，磁盘不报成虚拟，设备树加 `boot-uuid`，系统卷不再带合并的内容，看 libignition 是否嫁接成功、dyld 是否用上缓存。失败时记下卡在哪一步的原话。（2026-12-12：（b）做完，嫁接是 dyld 里的 libignition 做的，不是 launchd，起因和逐阶段的要求已写进记录；（a）（c）未做，（c）的前两步可以单独先做。）
+- [x] **S4 封印。** 读 XNU 与 APFS 的相关路径，写明不封印时系统在哪些地方走了不同的分支、今天靠哪些开关绕过；判断在现有写入工具下能否做到，给出结论与依据。结果（2026-12-12）：写不出，留作偏差；XNU 在 x86_64 上不要求，apfs.kext 对没有封印的卷从活动卷挂根。
+- [ ] **S5 Preboot 的原生内容。** 原生 Preboot 上有哪些文件、开机时谁读（设备树、`boot.efi` 不参与我们的启动，但 launchd 与内核会读其中一些）。（2026-12-12：扩展映像一组文件和 launchd 读的标记文件已查清；其余文件的完整清单未做。）
+- [x] **S6 卷的角色与卷组。** `mkapfs` 能否写出 System/Data/Preboot/Recovery/VM 的角色和卷组；不能的写明今天怎么处理。结果（2026-12-12）：都能写；`Update` 卷 macOS 自己建。
 
 ### 第 0 阶段的出口
 
