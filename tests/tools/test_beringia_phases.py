@@ -20,6 +20,12 @@ class Phases(unittest.TestCase):
         self.modules = self.dir / "modules"
         self.modules.write_text(BOTH)
         self.guest = self.dir / "guest.sh"
+        self.set_stats("beringia-chan", "open 0 hung_up 0 resets_guest 0 dropped 0 guest_calls 1")
+
+    def set_stats(self, dev, line):
+        d = self.dir / "sys" / "class" / "misc" / dev
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "stats").write_text(line + "\n")
 
     def run_phases(self, guest, timeout="20", instance=None):
         self.guest.write_text("#!/bin/sh\n" + guest)
@@ -85,10 +91,20 @@ class Phases(unittest.TestCase):
         self.assertEqual((rc, got), (2, [("modules", "done"), ("kernel", "failed")]))
         self.assertIn("XNU halted", out)
 
-    def test_another_instance_has_its_own_modules(self):
-        rc, got, _ = self.run_phases("echo kernel\n", timeout="1", instance="1")
+    def test_the_kernel_is_seen_from_the_channels_driver_not_asked_of_macos(self):
+        for line in ("open 0 hung_up 0 resets_guest 0 dropped 0 guest_calls 0", "open 0 hung_up 0 dropped 0", ""):
+            self.set_stats("beringia-chan", line)
+            rc, got, _ = self.run_phases('touch "$D/asked"; echo windowserver; echo login; echo desktop\n', timeout="1")
+            self.assertEqual((rc, got), (1, [("modules", "done"), ("kernel", "failed")]), line)
+            self.assertFalse((self.dir / "asked").exists(), "macOS was asked before its kernel was seen")
+
+    def test_another_instance_has_its_own_modules_and_channel(self):
+        rc, got, _ = self.run_phases("echo windowserver\n", timeout="1", instance="1")
         self.assertEqual((rc, got), (1, [("modules", "failed")]))
         self.modules.write_text("beringia_host1 1 0 - Live 0x0\nberingia_xnu1 1 0 - Live 0x0\n")
+        rc, got, _ = self.run_phases("echo windowserver\n", timeout="1", instance="1")
+        self.assertEqual((rc, got), (1, [("modules", "done"), ("kernel", "failed")]))
+        self.set_stats("beringia-chan1", "open 0 guest_calls 3")
         rc, got, _ = self.run_phases("echo kernel; echo windowserver; echo login; echo desktop\n", instance="1")
         self.assertEqual(rc, 0)
 
