@@ -68,9 +68,9 @@ README 的快速上手是六步，全部在终端里：克隆源码；自己编�
 
 ## 第 0 阶段：调研（结果决定后面的范围，先做）
 
-进展与证据：[docs/research/2026-12-09-launcher-phase0.md](../../research/2026-12-09-launcher-phase0.md)（2026-12-09：I2、I6 完成，I1、I3 的离线部分完成，真机实验待用户同意改 `.wslconfig`；I4、I5 未开始）。
+进展与证据：[docs/research/2026-12-09-launcher-phase0.md](../../research/2026-12-09-launcher-phase0.md)（2026-12-12：I1、I2、I6 完成，I1 的真机实验通过，run `20261212-031326`；I3 只有离线部分；I4、I5 未开始）。
 
-- [ ] **I1 能不能不换内核。** 读 `host/` 里对 `KALLSYMS_ALL` 的依赖和所有靠符号查找得到的内核符号，列出清单；试验：对着微软 tag 和原配置编出的模块，能否在微软发布的原版内核上加载（`Module.symvers`、vermagic）。产出：结论写入新的 ADR 0014，带 file:line 和试验的 run 证据。
+- [x] **I1 能不能不换内核。** 读 `host/` 里对 `KALLSYMS_ALL` 的依赖和所有靠符号查找得到的内核符号，列出清单；试验：对着微软 tag 和原配置编出的模块，能否在微软发布的原版内核上加载（`Module.symvers`、vermagic）。产出：结论写入新的 ADR 0014，带 file:line 和试验的 run 证据。
 - [ ] **I2 KDK 能不能从向导里消失。** 把 `scripts/kc/full-system.kexts` 列出的每个 kext 与 OTA 包里的同名 kext 对比（是否存在、是否同一构建）。若 OTA 里都有，kernel collection 就不再需要 KDK，用户少一处手工步骤；头文件的需要另行确认。
 - [ ] **I3 把对整个 WSL 的改动减到最少。** （a）用一次真实开机验证 ADR 0007（`docs/adr/0007-ram-from-cma.md`，状态是“已实现，未经开机验证”）：成立的话高端 4 GiB 不必永久预留。（b）逐个确认 `nopti`、`ibt=off`、`nmi_watchdog=0` 是否仍然必需：读 `host/arch/x86_64/` 的代码给出依据，能去掉的去掉，去不掉的写明原因。
 - [ ] **I4 第一次安装的账。** 在一台干净的机器（或干净的发行版）上按现有文档走一遍，记录每一步的耗时、下载量、磁盘占用，写进 `docs/research/`。向导里的进度条和“还需要多少空间”都要用这些数字。

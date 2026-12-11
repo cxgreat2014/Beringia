@@ -140,3 +140,21 @@ KDK 的同一目录下有 871 个可执行文件。
 先备份 `.wslconfig`，做完还原；队列空了、重建验证通过之后才做。
 
 去掉 `nopti`、`nmi_watchdog=0` 和去掉 `ibt=off` 的两项实验不做。I3 的结论因此只有读代码和系统状态的证据，没有真机验证。
+
+### 结果（2026-12-12）
+
+WSL 跑在微软发布的内核上（`/proc/version`：`6.18.58.1-microsoft-standard-WSL2 (root@6869314ecc53)`；`.wslconfig` 的 `kernel=`
+一行注释掉，内核命令行不变，仍带 `memmap=`、`nopti`、`ibt=off`、`nmi_watchdog=0`）。
+
+- 对着按原版配置编出的树构建的 `beringia_host.ko`、`beringia_xnu.ko` 能加载，`scripts/run/selftest.sh` 返回 0（`selftest: PASSED`）；
+  `beringia_host.ko` 的 179 个导入符号与运行内核的 CRC 无一不符；Linux 内核无警告。
+- 第一次开机没有到 macOS：`scripts/run/experiment.sh:68` 加载的 linux-apfs-rw 模块 `apfs.ko`（0.3.22，对着带 CMA 的树构建）
+  被内核拒绝（`insmod` 报 Invalid parameters）。所以要按内核各建一份的模块是三样：`host/`、`loader/` 和 `apfs.ko`。
+- `apfs.ko` 对着同一棵树另建一份（189 个导入符号，CRC 无一不符）之后，run `20261212-031326`（`scripts/run/desktop.sh`，4 核）
+  到了桌面：WindowServer 6.31 s，自动登录完成 16.62 s，桌面可用 23.88 s，返回 0，Linux 内核无警告。
+- 未核实：只有这一次开机；`ram=`（ADR 0007）在没有 CMA 的内核上的路径这次是否用到；去掉那几个内核开关之后如何（I3，实验未批准）。
+
+结论：I1 成立，不需要换用户的内核；发行包按微软的内核版本提供上述三样模块。
+
+记录：`.wslconfig` 在 2026-12-09 16:01 改动后会话中断，WSL 到 2026-12-12 一直在原版内核上，实验做完才按备份还原。
+
