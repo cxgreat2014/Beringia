@@ -125,13 +125,40 @@ sudo scripts/run/desktop.sh --stop     # the same end, from another terminal
 
 `desktop.sh` is the entry for using the hosted macOS. It boots a snapshot of the golden image on the GPU display path
 (the remote Metal device, presents through `beringia-gpud`) with the network up, and shows it in the viewer, which
-takes the keyboard and the pointer (the Windows key is Command, Alt is Option). The only thing it writes into the
-snapshot is this tree's CPU Metal bundle: no probe, no test window, no permission grant, no sshd, and the viewer draws
-no frame-rate badge (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
+takes the keyboard and the pointer (the Windows key is Command, Alt is Option). It writes two things into the
+snapshot, both parts of Beringia that macOS runs: this tree's CPU Metal bundle, and `beringia-chand`, macOS's end of
+the console channel ([below](#a-shell-and-commands-without-the-network)), so `tools/beringia/beringia exec` and
+`console` work on this run. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd, and
+the viewer draws no frame-rate badge (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
 macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
 directory. `scripts/run/p1/run-p1.sh` is the acceptance test of the same path, with its probes on the screen and the
 badge; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
+
+`desktop.sh` says "macOS is up" when macOS shows it, not after a fixed time. `tools/beringia/phases.py` watches the
+boot and writes each phase to the run's `phases.log` when it is reached:
+
+| Phase | What shows it | Seen from |
+|---|---|---|
+| `modules` | both kernel modules of the instance are loaded | Linux (`/proc/modules`) |
+| `kernel` | XNU has started Beringia's kexts: the console channel's driver made its first host call | Linux (`/sys/class/misc/beringia-chan/stats`, `guest_calls`) |
+| `windowserver` | a WindowServer process exists | macOS, over the console channel |
+| `login` | `/dev/console` belongs to a user account | macOS, over the console channel |
+| `desktop` | the Dock and Finder are running | macOS, over the console channel |
+
+launchd starts the channel's daemon 12 to 17 s into the boot, after its own services, so `windowserver` is reported
+then, a few seconds after WindowServer started; `login` and `desktop` are reported as they happen. In run
+`20261212-043157` the watcher said kernel at 2.8 s, windowserver at 12.0 s, login at 16.9 s and desktop at 19.9 s after
+the modules; the same run's logs (`tools/perf/boot-timeline.py`) have WindowServer's first line at 6.4 s, the login
+at 18.7 s (loginwindow's `CreateAndSwitch`; the console was the user's about 2 s before it), the Dock at 19.3 s, Finder at 19.4 s and loginwindow's `LoginComplete` at 23.4 s. A boot
+that has not reached the desktop after `DESKTOP_BOOT_TIMEOUT` seconds (default 600) is ended, with the phase it
+stopped before.
+
+`tools/beringia/beringia start [--json]` runs the same entry and prints the phases as events, one a line
+(`{"phase": "login", "state": "done", "t": 55.6}`, `t` in seconds since the command started; the `desktop` event has
+the run's id; a boot that stops ends with `"state": "failed"`, the phase it did not reach, an `error` and a `help`
+link into [debugging.md](debugging.md)). `beringia status [--json]` says `stopped`, `starting` or `running` and the
+run's id; `beringia stop` ends the run as `desktop.sh --stop` does. A second `start` while one runs is refused.
 
 The rest of this section is the software display path and its parts, as `experiment.sh` runs them.
 
@@ -548,12 +575,12 @@ applications (`apps-open`).
 
 `tools/beringia/beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
 the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
-([tools/beringia/README.md](../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `chrome-demo.sh`
-installs whenever `tools/beringia/build.sh` has built it.
+([tools/beringia/README.md](../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `desktop.sh` installs
+in its run's snapshot, and `chrome-demo.sh` whenever `tools/beringia/build.sh` has built it.
 
 ```sh
 tools/beringia/build.sh                                  # once: beringia-chand for the image
-sudo scripts/run/chrome-demo.sh                          # or any run whose image has it (tools/disk/chan-daemon.py)
+sudo scripts/run/desktop.sh                              # or chrome-demo.sh, or any run whose image has it (tools/disk/chan-daemon.py)
 tools/beringia/beringia exec uname -a                    # stdout and stderr here, the exit status as its own
 echo hi | tools/beringia/beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
 tools/beringia/beringia exec -u root -C / -e LC_ALL=C ls -la

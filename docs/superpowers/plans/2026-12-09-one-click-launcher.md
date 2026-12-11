@@ -68,7 +68,7 @@ README 的快速上手是六步，全部在终端里：克隆源码；自己编�
 
 ## 第 0 阶段：调研（结果决定后面的范围，先做）
 
-进展与证据：[docs/research/2026-12-09-launcher-phase0.md](../../research/2026-12-09-launcher-phase0.md)（2026-12-12：I1、I2、I6 完成，I1 的真机实验通过，run `20261212-031326`；I3 只有离线部分；I4、I5 未开始）。
+进展与证据：[docs/research/2026-12-09-launcher-phase0.md](../../research/2026-12-09-launcher-phase0.md)（2026-12-12：I1、I2、I6 完成，I1 的真机实验通过，run `20261212-031326`；I3 只有离线部分；I4、I5 未开始）。Task 3 在真机上通过（见该任务）。
 
 - [x] **I1 能不能不换内核。** 读 `host/` 里对 `KALLSYMS_ALL` 的依赖和所有靠符号查找得到的内核符号，列出清单；试验：对着微软 tag 和原配置编出的模块，能否在微软发布的原版内核上加载（`Module.symvers`、vermagic）。产出：结论写入新的 ADR 0014，带 file:line 和试验的 run 证据。
 - [ ] **I2 KDK 能不能从向导里消失。** 把 `scripts/kc/full-system.kexts` 列出的每个 kext 与 OTA 包里的同名 kext 对比（是否存在、是否同一构建）。若 OTA 里都有，kernel collection 就不再需要 KDK，用户少一处手工步骤；头文件的需要另行确认。
@@ -111,8 +111,15 @@ README 的快速上手是六步，全部在终端里：克隆源码；自己编�
 
 **Interfaces:** `beringia start [--json]`、`beringia stop`、`beringia status --json`。`start --json` 每行输出一个事件 `{"phase", "state", "t"}`，`phase` 依次为 `modules`、`kernel`、`windowserver`、`login`、`desktop`（取自现有开机时间线的里程碑）；失败时最后一行带 `"error"` 和指向 `docs/debugging.md` 对应小节的 `"help"`。`status` 返回 `stopped`、`starting`、`running`、`stopping` 之一和 run id。
 
-- [ ] 测试（不需要 macOS）：事件格式、重复 `start` 被拒绝、`stop` 在没有运行时返回成功。
-- [ ] 实现；用一次真实开机验证事件顺序，run id 记入本计划。
+- [x] 测试（不需要 macOS）：事件格式、重复 `start` 被拒绝、`stop` 在没有运行时返回成功。`tests/tools/test_beringia_run.py`、`tests/tools/test_beringia_phases.py`。
+- [x] 实现；用一次真实开机验证事件顺序，run id 记入本计划。run `20261212-041733`（`start --json` 的五个事件按序、启动中与运行时的 `status`、第二次 `start` 被拒、`stop`）；阶段时间对照日志时间线的 run `20261212-043157`。
+
+2026-12-12 的改动（合入时的初版在开机结束后一次打印五个阶段，不是进度）：
+
+- 阶段由 `tools/beringia/phases.py` 在到达时报告：`modules`、`kernel` 从 Linux 一侧看（`/proc/modules`；`host/chan.c` 统计 macOS 一端的 host call，通道驱动启动时会探测一次），`windowserver`、`login`、`desktop` 经控制台通道问 macOS。没有信号的阶段不报告；开机没到桌面，`start` 以没到达的那个阶段结束。
+- 用户决定（2026-12-12）：客户入口把通道守护进程 `beringia-chand` 装进运行快照。此前只有测试入口装它，客户入口上通道的 macOS 一端没人应答，`beringia exec`、`console` 也不能用。
+- 真机上查出并修掉的三处：`runuser`、`wsl -u` 的会话没有 `XDG_RUNTIME_DIR`，通道复用器的 socket 没处放（`boot.sh` 现在为工作树属主建目录）；守护进程在 launchd 的默认资源限制下，登录后一分钟内一轮查询要等 30 秒（改为交互型任务）；“登录”的判据把空结果也当成已登录（改为用户账号的 uid）。
+- `phase` 仍是五个，`state` 只有 `done` 和 `failed`（初版的 `running` 事件取消：下一个阶段在进行中，由调用方自己推出）。`windowserver` 要等 launchd 启动守护进程（开机 12–17 秒）才报得出，比实际晚几秒。
 
 ## 第 2 阶段：能下载的东西
 
