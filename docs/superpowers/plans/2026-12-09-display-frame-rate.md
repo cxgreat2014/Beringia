@@ -135,11 +135,11 @@ fused 的读回和上传成为唯一路径之后，旧路径只剩“fused 失�
 - [ ] **Step 1: `perf record -g` 服务线程 20 s**（P1 进行到 150 s、窗口动画在跑的时候），按符号列出 `render_encoder_end` 和 `draw_indexed` 的时间去向，写进研究记录。
 - [ ] **Step 2: 按去向立修复步骤**（在 metal2vulkan 还是 dzn，各自写成补丁）。
 
-### Task 12: VAIL 能力位 — 结果已记录，抓取待用户决定
+### Task 12: VAIL 能力位 — 已抓到：0
 
 - [x] ShareWithHost 复测并留下原始行：`docs/research/2026-12-06-vail-recheck.md`（证据目录 `/home/solar/beringia-work/evidence/vail-20261209-121522/`） — `2358ee4`
 - [x] 修正 `docs/research/2026-12-06-b4-capability-probe.md` 和 `2026-12-06-144hz-readback-zerocopy.md` 里没有原始证据的陈述 — `2358ee4`
-- [ ] 抓能力位：要先关掉 WSLg（改 `.wslconfig`），需要用户同意。同意后以 root 运行 `tools/debug/vail-capture.sh`，把结果补进上面的研究记录。
+- [x] 抓能力位：用户 2026-12-12 同意临时关掉 WSLg；以 root 运行 `tools/debug/vail-capture.sh`，主机答复 `vail_supported=0`（证据目录 `/home/solar/beringia-work/evidence/vail-20261212-032715/`），结果已补进上面的研究记录；`.wslconfig` 已还原 — `f435a3a`
 
 ### Task 13: 验收
 

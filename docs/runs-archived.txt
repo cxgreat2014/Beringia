@@ -320,5 +320,6 @@
 20261207-121012 /mnt/e/beringia-archive/runs/20261207-121012（移动于 2026-12-08）
 20261202-134105 /mnt/e/beringia-archive/runs/20261202-134105（在 E: 归档；uuidtext 中断后已修复）
 20261209-121522 /home/solar/beringia-work/evidence/vail-20261209-121522（VAIL 复核的证据目录，不是 run 目录）
+20261212-032715 /home/solar/beringia-work/evidence/vail-20261212-032715（VAIL 能力位抓取的证据目录，不是 run 目录）
 20261209-114028 /home/solar/beringia-work/evidence/display-20261209-114028-run-prof2（显示路径 strace 采样的证据目录，不是 run 目录）
 20261209-114707 /home/solar/beringia-work/evidence/display-20261209-114707-run-gdb2（显示路径 gdb 采样的证据目录，不是 run 目录）
