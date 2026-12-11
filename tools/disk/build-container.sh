@@ -3,7 +3,7 @@
 # Build the system image as an APFS container laid out as macOS's (docs/adr/0011-apfs-container-image.md, phase 1),
 # from the single-volume golden image (as root).
 #
-#   tools/disk/build-container.sh [--size SIZE] SOURCE_IMAGE OUTPUT_IMAGE      e.g.
+#   tools/disk/build-container.sh [--size SIZE] [--data-from-template] SOURCE_IMAGE OUTPUT_IMAGE      e.g.
 #   tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img
 #
 # - The container (tools/disk/build-apfsprogs.sh's mkapfs -V): BeringiaSystem (role System) and "BeringiaSystem -
@@ -15,6 +15,9 @@
 #   copy: apfs.kext's firmlink list (FSIOC_FIRMLINK_CTL, which Finder's GetFirmlinks and LaunchServices' FileIDTree
 #   use) fails with plain SF_FIRMLINK (run 20261203-144732). Not sealed.
 # - Data: the content of the firmlinked paths at their targets (Applications, Library, Users, private, usr/local, ...).
+#   With --data-from-template: the System volume's own template of a Data volume instead (/System/Library/Templates/Data),
+#   and nothing of SOURCE_IMAGE's firmlinked paths; the firmlink targets the template lacks are empty directories. This
+#   is the experiment S2 of docs/research/2026-12-12-image-builder-phase0.md: what macOS still misses on such a volume.
 # - Preboot: SOURCE_IMAGE's /System/Volumes/Preboot directory, and the App cryptex (BERINGIA_APP_CRYPTEX) as a tree in
 #   Cryptexes/App, where /System/Cryptexes/App points. The cryptex's System/Applications/Safari.app is also copied into
 #   the System volume, and /Applications/Safari.app points at it there: LaunchServices does not register a bundle
@@ -50,8 +53,15 @@ set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
 size=40G
-if [ "${1:-}" = --size ]; then size=$2; shift 2; fi
-[ $# = 2 ] || die "usage: $0 [--size SIZE] SOURCE_IMAGE OUTPUT_IMAGE"
+data_from=source
+while :; do
+	case ${1:-} in
+	--size) size=$2; shift 2 ;;
+	--data-from-template) data_from=template; shift ;;
+	*) break ;;
+	esac
+done
+[ $# = 2 ] || die "usage: $0 [--size SIZE] [--data-from-template] SOURCE_IMAGE OUTPUT_IMAGE"
 src_img=$1 out=$2
 mkapfs=$BERINGIA_APFSPROGS/mkapfs/mkapfs apfsck=$BERINGIA_APFSPROGS/apfsck/apfsck
 [ -x "$mkapfs" ] && [ -x "$apfsck" ] || die "no $mkapfs (tools/disk/build-apfsprogs.sh)"
@@ -67,9 +77,9 @@ truncate -s "$size" "$out.tmp"
 
 inos=$(mktemp) rl=$(mktemp)
 trap 'rm -f "$inos" "$rl"' EXIT
-unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" "$rl" <<'EOF'
+unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" "$rl" "$data_from" <<'EOF'
 set -euo pipefail
-src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5 rl=$6
+src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5 rl=$6 data_from=$7
 src=$(mktemp -d) t=$(mktemp -d) app=$(mktemp -d) fl=$(mktemp) ex=$(mktemp)
 # Every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good (2026-12-02); then stop, and do no
 # more APFS work until WSL has restarted.
@@ -203,10 +213,19 @@ lim umount "$t"
 
 echo "== Data: $(date +%T)"
 vol 1
+if [ "$data_from" = template ]; then
+	[ -d "$src/System/Library/Templates/Data" ] || { echo "build-container: the source has no /System/Library/Templates/Data" >&2; exit 1; }
+	echo "== Data: from the template, $(find "$src/System/Library/Templates/Data" | wc -l) entries"
+	cp_tree "$src/System/Library/Templates/Data/" "$t/"
+	while IFS=$'\t' read -r path target; do
+		[ -e "$t/$target" ] || [ -L "$t/$target" ] || { echo "firmlink target not in the template: $target"; mkdir -p "$t/$target"; }
+	done < "$fl"
+else
 while IFS=$'\t' read -r path target; do
 	mkdir -p "$t/$target"
 	[ ! -d "$src$path" ] || cp_tree "$src$path/" "$t/$target/"
 done < "$fl"
+fi
 # The source's boot state, which belongs to its volume UUIDs and its last boot; the container's volumes are new.
 # With the source's LaunchServices database `open -a` finds no application at all ("Unable to find application
 # named ...") and Finder crashes in libxpc; iconservicesagent gets a store built against another volume; and the
@@ -221,6 +240,7 @@ rm -rf "$t/Library/Caches/com.apple.iconservices.store" "$t/Library/Logs/Diagnos
 	"$t/private/var/db/diagnostics"
 mkdir -p "$t/Library/Logs/DiagnosticReports" "$t/private/var/db/diagnostics"
 # Safari is now in /System/Applications (above): point the Desktop link there instead of into the Preboot cryptex.
+ls -la "$t/Applications/" | sed -n 1,8p
 if [ "$saf" = 1 ]; then
 	rm -f "$t/Applications/Safari.app"
 	ln -s ../System/Applications/Safari.app "$t/Applications/Safari.app"
