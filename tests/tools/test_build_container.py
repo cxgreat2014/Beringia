@@ -101,5 +101,23 @@ class BringupTest(unittest.TestCase):
         self.assertLess(at['bringup_data "$t"'], at["vol 2"])
 
 
+class CacheShadowsTest(unittest.TestCase):
+    """Nothing on the System volume where a dylib of the shared cache is (tools/disk/cache-shadows.py)."""
+
+    def test_the_sources_shadows_are_excluded_before_the_copy_and_the_volume_is_checked_after_it(self):
+        text = SCRIPT.read_text()
+        listed = text.index('shadows=$(python3 -I "$root/tools/disk/cache-shadows.py" "$src") || [ $? = 1 ]')
+        excluded = text.index("printf '%s\\n' \"$shadows\" >> \"$ex\"")
+        copied = text.index('cp_tree --exclude-from="$ex" "$src/" "$t/"')
+        overrides = text.index('\nbringup_system "$t"\n')
+        checked = text.index('python3 -I "$root/tools/disk/cache-shadows.py" "$t" ||')
+        unmounted = text.index('lim umount "$t"')
+        self.assertLess(listed, excluded)
+        self.assertLess(excluded, copied)
+        self.assertLess(copied, overrides)
+        self.assertLess(overrides, checked)
+        self.assertLess(checked, unmounted)
+
+
 if __name__ == "__main__":
     unittest.main()
