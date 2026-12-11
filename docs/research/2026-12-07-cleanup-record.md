@@ -260,3 +260,30 @@ E: 的“之后”还包含第 5 节同一天从 C: 移来的 53 个 run（48807
 **范围决定**：截图去重按目录（`frames.tsv` 的 `file` 列只支持本目录）；语义命名的 e2e raw 不去重不改名，只核对后删 raw；`gputrace` 的 `cC-tT-WxH-fF-ROLE.raw` 是 GPU texture 快照，不是截图，且 `snap2png.py` 丢 alpha，排除在本计划外。
 
 **执行记录**：C 的 `logarchive` 第一次 apply 在 E raw 同时运行时遇到一次瞬时 OSError ENOMEM（无文件丢失、无 `.tmp`），随后续做成功。WSL evidence 的目录由 root 的 harvest 创建，迁移以 root 执行。E 的 `logarchive` 改用“一次一个 run、一个 Python 进程”的分块迁移，并在块间 drop caches；dsc 已全部共享。uuidtext 阶段用 known-map 快速路径（1,039 个已知路径，36 个冲突剔除，116,334 个文件命中，其中 115,751 个已在 E: store、583 个从 C: store 复制，只有 3,824 个新文件 / 2.37 GiB 需要读取；抽样 20/20 哈希一致），之后用前台 8-run 分块补齐剩余 run；最终 170/170。中断的 run `20261202-134105` 在 refs 写完后被修复（438 个文件，assemble 927，解码 753,820 行）；所有 run 的 assemble/解码抽样通过，无数据丢失。
+
+## 7. 2026-12-12：旧镜像、已合并的分支（用户逐项决定）
+
+**系统镜像**（`$BERINGIA_ASSETS`，即 `/home/solar/beringia-work/assets/25A353/`；不在 git 里）：
+
+- 根治计划 Task 9 构建的容器（带 SIP 标志）从临时目录 `/home/solar/beringia-work/wt/tmp-rootfix9/golden/` 移到
+  `$BERINGIA_ASSETS/system.container.img`，成为正式的冷镜像。移动前核对 SHA-256：
+  `486dac20a1fec078d9be76733faa13b79b713e09609d9b7a2dae8aef1e4e00e7`，与 warm 镜像的 provenance 里的 `cold_sha256` 相同。
+  provenance 的 `cold_image=` 一行仍是预热当时的旧路径，这是当时的记录，没有改。
+- 删除（用户决定不留存档）：原来的 `system.container.img`（2026-12-07，Task 9 之前构建，没有 SIP 标志）、
+  `system.golden.img`（2026-11-28）、`system.container-20261203.img`。WSL 磁盘可用空间 438 GiB → 531 GiB。
+- 留下的：`system.cryptex.img`（构建输入）、`system.container.img`（冷镜像）、`system.warm.img` 和它的 provenance。
+
+**分支与工作树**：下列分支都已是 main 的祖先（`git merge-base --is-ancestor`），用 `git branch -d` 删除；括号里是删除时的提交。
+
+`feat/launcher`（`ac5b391`）、`tmp/boot-t1`（`edd1b94`）、`tmp/boot-timeline`（`8b2410f`）、`tmp/buffer-meter`（`e230825`）、
+`tmp/display-docs`（`32ac597`）、`tmp/display-hops`（`bdea498`）、`tmp/display-meters`（`8fa20ab`）、`tmp/display-ops`（`251c232`）、
+`tmp/display-thread`（`bdf1ed9`）、`tmp/dzn-upload-bufs`（`ad41d27`）、`tmp/surface-root`（`42715da`）、`tmp/surface-sync`（`0e52004`）、
+`tmp/warm-golden`（`b6447cb`）、`tmp/wedge-docs`（`e2b6c81`）、`tmp/wedge-t3`（`ba08a47`）。
+
+工作树 `/home/solar/wt/` 下的 `launcher`、`tmp-boot1`、`tmp-warm`、`tmp-wedge3` 一并移除（`tmp-boot1` 里两个未跟踪文件与 main 的同名文件逐字节相同）。
+`tmp/conslog-e` 的一个提交核对后合入 main：它写的数字对着 `E:\beringia-archive\console-logs\run-console-dedupe-20261207.tsv`
+和磁盘上的文件核对过（119 份副本，大小与 SHA-256 全部相符；C: 11 份、E: 108 份；保留的字节从 0 接到 2,815,461,811）。
+
+还在的：`main`、工作分支 `tmp/world-switch`（工作树 `tmp-display`）、`rescue/image-20261206/wip`（待审查）。
+各工作树在 `/home/solar/beringia-work/wt/` 下的构建目录没有动。
+
