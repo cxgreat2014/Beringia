@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Resumable preparation pipeline (`beringia setup --json [--only STEP]`).
+
+Each line emitted in --json mode is:
+    {"step": str, "state": "running"|"done"|"skipped"|"failed", "progress": 0..1, "message": str}
+
+Per Decision D2, XNU and the kernel collection are built/linked locally on the user's machine.
+Each completed step writes a stamp file containing the input hash and output hash; re-running
+skips steps whose inputs and outputs are unchanged.
+"""
+import hashlib
+import json
+import os
+import pathlib
+import plistlib
+import re
+import subprocess
+import sys
+from typing import Callable, Optional
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import config as bconfig  # noqa: E402
+
+REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
+REQUIRED_MACOS_BUILD = "25A353"
+CRLF = bytes([13, 10])
+
+STEPS = (
+    "assets.fetch",
+    "kdk.import",
+    "key.check",
+    "xnu.build",
+    "kc.link",
+    "image.build",
+    "image.warm",
+)
+
+
+class SetupStepError(RuntimeError):
+    """Raised when a setup step fails."""
+
+
+def _default_state_dir() -> pathlib.Path:
+    override = os.environ.get("BERINGIA_SETUP_STATE_DIR")
+    if override:
+        return pathlib.Path(override)
+    work = os.environ.get("BERINGIA_WORK") or str(pathlib.Path.home() / "beringia-work")
+    return pathlib.Path(work) / "setup-stamps"
+
+
+def _hash_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _hash_path(p: Optional[pathlib.Path]) -> str:
+    if p is None or not p.exists():
+        return "missing"
+    if p.is_file():
+        st = p.stat()
+        # For large disk images (> 32 MiB) hash size+mtime+head/tail; for small files hash full content.
+        if st.st_size <= 32 * 1024 * 1024:
+            return _hash_bytes(p.read_bytes())
+        h = hashlib.sha256()
+        h.update(f"{st.st_size}:{st.st_mtime_ns}".encode())
+        with p.open("rb") as f:
+            h.update(f.read(65536))
+            f.seek(max(0, st.st_size - 65536))
+            h.update(f.read(65536))
+        return h.hexdigest()
+    # Directory: hash sorted immediate entry names + sizes
+    h = hashlib.sha256()
+    for child in sorted(p.iterdir(), key=lambda x: x.name):
+        try:
+            st = child.stat()
+            h.update(f"{child.name}:{st.st_size}:{st.st_mtime_ns}".encode())
+        except OSError:
+            h.update(child.name.encode())
+    return h.hexdigest()
+
+
+def _resolve_paths(cfg: dict) -> dict:
+    work = pathlib.Path(os.environ.get("BERINGIA_WORK") or (pathlib.Path.home() / "beringia-work"))
+    assets = pathlib.Path(cfg["paths"]["assets"] or os.environ.get("BERINGIA_ASSETS") or (work / "assets" / REQUIRED_MACOS_BUILD))
+    kdk = pathlib.Path(cfg["paths"]["kdk"] or os.environ.get("BERINGIA_KDK") or (work / "kdk" / REQUIRED_MACOS_BUILD))
+    osk_str = cfg["paths"]["osk_file"] or os.environ.get("BERINGIA_OSK_FILE", "")
+    osk = pathlib.Path(osk_str) if osk_str else None
+    build = pathlib.Path(os.environ.get("BERINGIA_BUILD") or (work / "build"))
+    return {"work": work, "assets": assets, "kdk": kdk, "osk": osk, "build": build}
+
+
+def compute_input_hash(step: str, cfg: dict) -> str:
+    p = _resolve_paths(cfg)
+    h = hashlib.sha256()
+    h.update(step.encode())
+    if step == "assets.fetch":
+        h.update(_hash_path(REPO_ROOT / "scripts" / "assets" / "sources.json").encode())
+        h.update(str(p["assets"]).encode())
+    elif step == "kdk.import":
+        h.update(str(p["kdk"]).encode())
+        h.update(_hash_path(p["kdk"] / "Info.plist").encode())
+        h.update(_hash_path(p["kdk"] / "System" / "Library" / "Extensions").encode())
+    elif step == "key.check":
+        h.update(str(p["osk"] or "").encode())
+        h.update(_hash_path(p["osk"]).encode())
+    elif step == "xnu.build":
+        h.update(_hash_path(p["kdk"]).encode())
+        h.update(_hash_path(REPO_ROOT / "xnu" / "series").encode())
+    elif step == "kc.link":
+        h.update(_hash_path(p["kdk"] / "System" / "Library" / "Extensions").encode())
+        h.update(_hash_path(REPO_ROOT / "scripts" / "kc" / "full-system.kexts").encode())
+    elif step == "image.build":
+        h.update(_hash_path(p["assets"] / "final-root").encode())
+        h.update(_hash_path(p["assets"] / "system.cryptex.img").encode())
+    elif step == "image.warm":
+        h.update(_hash_path(p["assets"] / "system.container.img").encode())
+        h.update(_hash_path(p["osk"]).encode())
+    return h.hexdigest()
+
+
+def _detect_kdk_build(kdk_dir: pathlib.Path) -> str:
+    for cand in [kdk_dir / "Info.plist", kdk_dir / "System" / "Library" / "CoreServices" / "SystemVersion.plist"]:
+        if cand.is_file():
+            try:
+                data = plistlib.loads(cand.read_bytes())
+                for k in ("CFBundleVersion", "ProductBuildVersion", "BuildVersion"):
+                    if k in data and isinstance(data[k], str):
+                        return data[k]
+            except Exception:
+                pass
+    m = re.search(r"25A353", str(kdk_dir))
+    return m.group(0) if m else ""
+
+
+def _run_subprocess(cmd: list, env: dict, step: str, emit: Callable) -> None:
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, bufsize=1)
+    last_line = ""
+    assert proc.stdout is not None
+    for raw in proc.stdout:
+        line = raw.rstrip()
+        if not line:
+            continue
+        last_line = line
+        m = re.search(r"BERINGIA_PROGRESS\s+([0-9.]+)\s*(.*)", line)
+        if m:
+            try:
+                prog = max(0.0, min(1.0, float(m.group(1))))
+                emit({"step": step, "state": "running", "progress": prog, "message": m.group(2) or line})
+            except ValueError:
+                pass
+    rc = proc.wait()
+    if rc != 0:
+        raise SetupStepError(last_line or f"command exited with status {rc}: {' '.join(cmd)}")
+
+
+def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathlib.Path]:
+    p = _resolve_paths(cfg)
+    env = dict(os.environ)
+    env["BERINGIA_ASSETS"] = str(p["assets"])
+    env["BERINGIA_KDK"] = str(p["kdk"])
+    if p["osk"]:
+        env["BERINGIA_OSK_FILE"] = str(p["osk"])
+
+    if step == "assets.fetch":
+        p["assets"].mkdir(parents=True, exist_ok=True)
+        out_dir = p["assets"] / "ota-payload"
+        _run_subprocess(
+            [sys.executable, str(REPO_ROOT / "scripts" / "assets" / "ota.py"), "payload", "25A353-full", "--out", str(out_dir), "--progress"],
+            env, step, emit,
+        )
+        return out_dir
+
+    if step == "kdk.import":
+        ext = p["kdk"] / "System" / "Library" / "Extensions"
+        if not ext.is_dir():
+            raise SetupStepError(f"KDK extensions directory not found at {ext}; extract Apple KDK {REQUIRED_MACOS_BUILD} first")
+        build = _detect_kdk_build(p["kdk"])
+        if build and build != REQUIRED_MACOS_BUILD:
+            raise SetupStepError(f"KDK build mismatch: found {build}, expected {REQUIRED_MACOS_BUILD}")
+        return ext
+
+    if step == "key.check":
+        if p["osk"] is None or not p["osk"].is_file():
+            raise SetupStepError("DSMOS key file not configured or missing (set paths.osk_file)")
+        raw = p["osk"].read_bytes().rstrip(CRLF)
+        if len(raw) != 64 or not all(0x20 <= b <= 0x7E for b in raw):
+            raise SetupStepError(f"DSMOS key invalid: expected 64 printable ASCII characters, got {len(raw)} bytes")
+        return p["osk"]
+
+    if step == "xnu.build":
+        for sc in ("prepare.sh", "fakeroot.sh", "build.sh"):
+            _run_subprocess(["bash", str(REPO_ROOT / "scripts" / "xnu" / sc)], env, step, emit)
+        return p["build"] / "xnu"
+
+    if step == "kc.link":
+        _run_subprocess(["bash", str(REPO_ROOT / "scripts" / "kc" / "build-full.sh")], env, step, emit)
+        return p["build"] / "kc"
+
+    if step == "image.build":
+        src = p["assets"] / "system.cryptex.img"
+        dst = p["assets"] / "system.container.img"
+        _run_subprocess(["bash", str(REPO_ROOT / "tools" / "disk" / "build-container.sh"), str(src), str(dst)], env, step, emit)
+        return dst
+
+    if step == "image.warm":
+        src = p["assets"] / "system.container.img"
+        dst = p["assets"] / "system.warm.img"
+        _run_subprocess(["bash", str(REPO_ROOT / "tools" / "disk" / "warm-golden.sh"), str(src), str(dst)], env, step, emit)
+        return dst
+
+    raise SetupStepError(f"unknown setup step: {step}")
+
+
+def _stamp_path(state_dir: pathlib.Path, step: str) -> pathlib.Path:
+    return state_dir / f"{step}.stamp.json"
+
+
+def _is_step_up_to_date(state_dir: pathlib.Path, step: str, input_hash: str) -> bool:
+    sp = _stamp_path(state_dir, step)
+    if not sp.is_file():
+        return False
+    try:
+        stamp = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if stamp.get("input_hash") != input_hash:
+        return False
+    out_path_str = stamp.get("output_path", "")
+    if out_path_str:
+        out_p = pathlib.Path(out_path_str)
+        if not out_p.exists():
+            return False
+        if _hash_path(out_p) != stamp.get("output_hash"):
+            return False
+    return True
+
+
+def _write_stamp(state_dir: pathlib.Path, step: str, input_hash: str, output_path: Optional[pathlib.Path]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "step": step,
+        "input_hash": input_hash,
+        "output_path": str(output_path) if output_path else "",
+        "output_hash": _hash_path(output_path) if output_path else "",
+    }
+    _stamp_path(state_dir, step).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def run_setup(
+    cfg: dict,
+    only: Optional[str] = None,
+    state_dir: Optional[pathlib.Path] = None,
+    executor: Optional[Callable] = None,
+    emit_fn: Optional[Callable] = None,
+) -> int:
+    sdir = state_dir or _default_state_dir()
+    exec_fn = executor or default_execute_step
+    emit = emit_fn or (lambda ev: print(json.dumps(ev, ensure_ascii=False), flush=True))
+
+    if only is not None:
+        if only not in STEPS:
+            emit({"step": only, "state": "failed", "progress": 0.0, "message": f"unknown step {only!r}; valid: {', '.join(STEPS)}"})
+            return 2
+        selected = [only]
+    else:
+        selected = list(STEPS)
+
+    for step in selected:
+        in_hash = compute_input_hash(step, cfg)
+        if _is_step_up_to_date(sdir, step, in_hash):
+            emit({"step": step, "state": "skipped", "progress": 1.0, "message": "inputs and output unchanged"})
+            continue
+
+        emit({"step": step, "state": "running", "progress": 0.0, "message": f"starting {step}"})
+        try:
+            out_path = exec_fn(step, cfg, emit)
+        except SetupStepError as e:
+            emit({"step": step, "state": "failed", "progress": 0.0, "message": str(e)})
+            return 1
+        except Exception as e:
+            emit({"step": step, "state": "failed", "progress": 0.0, "message": f"unexpected error: {e}"})
+            return 1
+
+        _write_stamp(sdir, step, in_hash, out_path)
+        emit({"step": step, "state": "done", "progress": 1.0, "message": f"{step} complete"})
+
+    return 0
+
+
+def cmd_setup(args) -> int:
+    cfg = bconfig.load_config(getattr(args, "config_path", None))
+    as_json = getattr(args, "json", False)
+
+    def _emit(ev: dict):
+        if as_json:
+            print(json.dumps(ev, ensure_ascii=False), flush=True)
+        else:
+            pct = int(round(ev["progress"] * 100))
+            print(f"[{ev['state'].upper():7s}] {ev['step']} ({pct:3d}%): {ev['message']}", flush=True)
+
+    return run_setup(cfg, only=getattr(args, "only", None), emit_fn=_emit)

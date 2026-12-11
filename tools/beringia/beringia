@@ -829,6 +829,10 @@ def main():
     sp_p.add_argument("--json", action="store_true", help="output JSON")
     ss_p = sub.add_parser("status", help="report current instance state and run id")
     ss_p.add_argument("--json", action="store_true", help="output JSON")
+    su_p = sub.add_parser("setup", help="run resumable macOS preparation steps")
+    su_p.add_argument("--json", action="store_true", help="emit JSON lines for each step event")
+    su_p.add_argument("--only", default=None, help="run only a single named step")
+    su_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
     args = p.parse_args()
     if args.cmd in ("start", "stop", "status"):
         _dir = os.path.dirname(os.path.realpath(__file__))
@@ -838,6 +842,12 @@ def main():
         if args.instance is None:
             args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
         return {"start": _brunner.cmd_start, "stop": _brunner.cmd_stop, "status": _brunner.cmd_status}[args.cmd](args)
+    if args.cmd == "setup":
+        _dir = os.path.dirname(os.path.realpath(__file__))
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
+        import setup as _bsetup
+        return _bsetup.cmd_setup(args)
     if args.cmd == "doctor":
         _dir = os.path.dirname(os.path.realpath(__file__))
         if _dir not in sys.path:
