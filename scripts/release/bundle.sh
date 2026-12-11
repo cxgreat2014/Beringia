@@ -40,7 +40,7 @@ scan_forbidden() {
 	while IFS= read -r -d '' f; do
 		local base=${f##*/}
 		case $base in
-		Apple*.kext|*.kc|*.pkg|*.dmg|*.ipsw|*.osk|*.key|kernel.development|kernel.release|system.warm.img|system.container.img|system.cryptex.img|system.golden.img|dyld_shared_cache*|KernelDebugKit*|Dont\ Steal\ Mac\ OS\ X*)
+		Apple*.kext|*.kc|*.pkg|*.dmg|*.ipsw|*.osk|*.key|kernel.development|kernel.release|system.*.img|dyld_shared_cache*|KernelDebugKit*|Dont\ Steal\ Mac\ OS\ X*)
 			echo "COMPLIANCE ERROR: forbidden Apple/secret artifact in staging: $f" >&2
 			bad=1 ;;
 		esac
