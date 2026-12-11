@@ -135,6 +135,11 @@ class CheckEvidenceTest(unittest.TestCase):
         r = self.cli("--runs", str(self.runs), "--protect-list", "docs/doc.md")
         self.assertEqual((r.returncode, r.stdout), (0, f"{RUN_A}\n{RUN_B}\n"), r.stderr)
 
+    def test_name_ending_in_a_time_stamp_is_not_a_run(self):
+        p = self.doc(f"evidence `/work/evidence/warm-golden-{RUN_MISSING}/` and job-{RUN_MISSING}\n"
+                     f"a run in a path all the same: `runs/{RUN_A}/console.log`, and {RUN_B}-i1\n")
+        self.assertEqual(self.refs(self.scan(p), "run"), [(RUN_A, True), (RUN_B, True)])
+
     def test_archived_list_rejects_malformed_lines(self):
         self.archive(f"{RUN_ARCHIVED}\n")
         p = self.doc(f"{RUN_ARCHIVED}\n")

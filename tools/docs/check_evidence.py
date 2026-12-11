@@ -3,7 +3,9 @@
 
 Kinds of reference, and when each is ok:
   run     20YYMMDD-HHMMSS anywhere in the text, with no digit right before or after it
-          (so shot_20261204-051045.png counts); ok if <DIR>/<id> exists for one of the
+          (so shot_20261204-051045.png counts) and no hyphen right before it (a name
+          that ends in a time stamp, as the evidence directory
+          warm-golden-20261212-071417 does, is not a run id); ok if <DIR>/<id> exists for one of the
           --runs dirs, or if the id is listed in docs/runs-archived.txt of the repository
           (one "<run-id> <where it went>" per line; # comments and blank lines allowed)
   commit  a code span that is wholly 7-40 lower-case hex digits; ok if it names a commit
@@ -33,7 +35,7 @@ from urllib.parse import unquote
 
 GIT = ["git", "-c", "safe.directory=*"]
 
-RUN_RE = re.compile(r"(?<![0-9])20\d{6}-\d{6}(?![0-9])", re.ASCII)
+RUN_RE = re.compile(r"(?<![0-9-])20\d{6}-\d{6}(?![0-9])", re.ASCII)
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 PATH_PREFIXES = ("tools/", "scripts/", "docs/", "host/", "loader/", "gpu/", "kexts/", "tests/", "xnu/")
