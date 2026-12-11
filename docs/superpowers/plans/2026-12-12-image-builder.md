@@ -102,32 +102,35 @@
 **Interfaces:**
 - Produces: 可执行文件 `beringia`；`beringia --version` 打印 `beringia <版本> (<git 短哈希>)`；未知子命令退出码 2 并把用法写到 stderr。子命令组 `image`（本计划）预留，`beringia image` 无参数时列出它的子命令。
 
-- [ ] 写失败的测试：`version_names_the_program`（stdout 以 `beringia ` 开头，退出码 0）、`unknown_command_is_usage_error`（退出码 2，stderr 含 `usage`）
-- [ ] 运行 `cargo test -p beringia`，确认失败
-- [ ] 实现；参数解析用 `clap`（derive）
-- [ ] `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`，确认通过
-- [ ] 提交 `feat(app): the Rust workspace and the beringia command's skeleton`
+- [x] 写失败的测试：`version_names_the_program`（stdout 以 `beringia ` 开头，退出码 0）、`unknown_command_is_usage_error`（退出码 2，stderr 含 `usage`）
+- [x] 运行 `cargo test -p beringia`，确认失败
+- [x] 实现；参数解析用 `clap`（derive）
+- [x] `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`，确认通过
+- [x] 提交 `feat(app): the Rust workspace and the beringia command's skeleton`
+
+完成：`3639bf2`。输出目录由 `app/build.sh` 定在 `$BERINGIA_BUILD/app`；行宽 120（`app/rustfmt.toml`）。
 
 ### Task 2: 读苹果的文件清单
 
 **Files:**
-- Create: `app/beringia-formats/src/{der.rs,im4p.rs,pbze.rs,aar.rs,mtree.rs}`
-- Modify: `app/beringia/src/main.rs`（`image manifest`）
-- Test: 各模块内的单元测试；`app/beringia-formats/tests/mtree_chain.rs`
+- Create: `app/beringia-formats/src/{error.rs,der.rs,im4p.rs,pbze.rs,aar.rs,mtree.rs}`、`app/beringia-formats/examples/aar-list.rs`、`app/beringia-image/src/manifest.rs`、`app/beringia-testdata/`（测试数据的生成库：DER、IM4P、pbze、Apple Archive，各 crate 的测试共用）
+- Modify: `app/beringia/src/main.rs`（`image manifest list`）
+- Test: 各模块内的单元测试；`app/beringia-formats/tests/mtree_chain.rs`；`app/beringia/tests/cli.rs`
 
-**Interfaces:**
-- Produces:
-  - `im4p::parse(bytes: &[u8]) -> Result<Im4p<'_>, FormatError>`，`Im4p { kind: [u8; 4], description: &str, payload: &[u8] }`
-  - `pbze::Reader<R: Read>: Read`（`pbze` 头，其后是 LZFSE 块；解不出的块类型返回 `FormatError::Unsupported`，带偏移）
-  - `aar::Reader<R: Read>`，`next_entry() -> Result<Option<Entry>, FormatError>`，`Entry { kind: EntryKind, path: Vec<u8>, uid, gid, mode, flags, size, xattrs: Vec<(Vec<u8>, Vec<u8>)>, link_target: Option<Vec<u8>> }`，条目数据经 `Entry::data(&mut self) -> impl Read` 流式读取
-  - `mtree::parse_line(line: &[u8]) -> Result<Option<Record>, FormatError>`，`Record { path: Vec<u8>, kind: Kind, mode: Option<u32>, uid: Option<u32>, gid: Option<u32>, flags: Option<u32>, size: Option<u64>, nlink: Option<u32>, inode: Option<u64>, link: Option<Vec<u8>>, digest: Option<Vec<u8>> }`（路径按 vis(3) 还原为字节）
-  - 命令 `beringia image manifest list MTREE.im4p`：每条一行 `类型<TAB>inode<TAB>路径`，与 `tools/disk/mtree.py list` 对同一输入的输出相同
+**Interfaces（实现时按真文件修订，2026-12-12）:**
+- `im4p::parse(bytes: &[u8]) -> Result<Im4p<'_>, FormatError>`，`Im4p { kind: [u8; 4], description: &str, payload: &[u8] }`
+- `pbze::Reader<R: Read>: Read`。格式读自真文件：`pbze`、块大小（8 字节大端），每块是解开后的长度、存放的长度（各 8 字节大端）和数据；别的压缩返回 `FormatError::Unsupported`，带偏移。存放长度等于解开长度的块按未压缩处理（沿用 `pbzx` 的约定；25A353 的清单里没有这样的块，**未在真文件上核实**）
+- `aar::Reader<R: Read>`：`next_entry() -> Result<Option<Entry>, FormatError>`，`Entry { kind, path, uid, gid, mode, flags, size, xattrs: Vec<Xattr>, link_target }`；内容经 `Reader::data()`（借用）或 `Reader::into_data()`（带走读取器）流式读取。不认识的字段按形状字母跳过；绝对路径、带 `..` 或 NUL 的路径拒绝；扩展属性排在内容之后的条目返回 `Unsupported`（不悄悄丢掉）
+- `mtree::Parser`（有状态：苹果的清单是嵌套式的，有 `/set`、`..` 和续行，单行无法独立解析）与 `mtree::records(impl BufRead) -> impl Iterator<Item = Result<Record, FormatError>>`；`Record { path, kind: Option<Kind>, inode, sibling_id, nxattr, xattrs_digest }`。25A353 的清单里只有这些关键字（外加个别条目的时间）：**没有属主、权限、大小、标志、链接目标**；这些要从更新包的归档条目里取（第 1 阶段）
+- `beringia_image::manifest::records(file: &[u8]) -> Result<Records<'_>, FormatError>`：IM4P（类型 `xmtr`）→ pbze → 归档里的 `mtree.txt` → 记录
+- 命令 `beringia image manifest list FILE`：每条一行 `类型 inode 路径`（空格分隔），与 `tools/disk/mtree.py list` 对同一份清单的输出逐字节相同
 
-- [ ] 写失败的测试（数据由测试生成）：DER 长度的短式与长式；IM4P 的类型与载荷边界；截断的 IM4P 报错而不越界；`pbze` 往返（测试里用压缩库生成 LZFSE 块）；Apple Archive 的目录、普通文件、符号链接、带扩展属性的条目各一；mtree 行里的 `\040`、`\\`、`\M-^X` 转义；路径以 `/` 或 `..` 开头的归档条目被拒绝
-- [ ] 运行并确认失败
-- [ ] 实现。LZFSE 用现成的纯 Rust 库（选定后在 `app/README.md` 写明版本与许可）；DER、IM4P、Apple Archive、mtree 自己写（都很小）
-- [ ] 在真文件上核对（不进 git）：`beringia image manifest list $BERINGIA_ASSETS/installer/ota-25A353-full/metadata/090-87660-607.dmg.aea.x86.mtree | sha256sum` 与 Python 版对同一份解出的 `mtree.txt` 的输出一致；把条数、各类型条数写进第 0 阶段的记录
-- [ ] 提交 `feat(app/formats): Apple's system-volume manifest: IM4P, pbze, Apple Archive, mtree`
+- [x] 测试（数据由测试生成，38 个）：DER 长度的短式与长式、每个截断点；IM4P 的类型与载荷边界、每个截断点；`pbze` 往返（LZFSE 由测试生成）、不可压缩的块、别的压缩、撒谎的头、每个截断点；Apple Archive 的目录、文件、符号链接、扩展属性、不认识的字段、离开根的路径、每个截断点；mtree 的嵌套、默认值、续行、`\040`、`\\`、`\M-C`、`\M^X`、`\^A` 转义与非法行；命令行的输出与出错时的退出码
+- [x] 实现。LZFSE 用 `lzfse_rust` 0.2.1（纯 Rust，MIT OR Apache-2.0，见 `app/README.md`）；DER、IM4P、Apple Archive、mtree 自己写
+- [x] 在真文件上核对（不进 git）：`beringia image manifest list` 读 `$BERINGIA_ASSETS/installer/ota-25A353-full/metadata/090-87660-607.dmg.aea.x86.mtree`（68 MB），0.51 s、76 MiB，输出 470 202 行（目录 165 486、文件 289 083、符号链接 15 633），sha256 `57f395de5152d93d93d8be3f1b15fa9642708fe2307e2656b1f13999836b4376`，与 Python 版对先前解出的 `mtree.txt` 的输出相同。`aar-list` 读同一更新包的 `patch-metadata/firmlinks_payload`（`YAA1`）：17 个目录，每个带 `com.apple.fs.firmlink`，值的长度等于目标路径加结尾的 0，标志 `0x900000` 等；扩展属性的布局由此核实
+- [x] 提交 `feat(app/formats): Apple's system-volume manifest: IM4P, pbze, Apple Archive, mtree`
+
+说明：测试与实现是一起写的，没有单独留下“先失败”的一步。
 
 ### Task 3: 用清单核对一棵树：现有镜像的偏差全表
 
@@ -138,6 +141,7 @@
 
 **Interfaces:**
 - Consumes: Task 2 的 `mtree::Record` 流
+- 范围修订（2026-12-12，Task 2 的发现）：苹果的清单只给出路径、类型、inode（硬链接分组）、扩展属性个数与摘要；所以这一步能核对的是**缺什么、多什么、类型、硬链接、扩展属性个数**。属主、权限、标志、大小、内容摘要要对着更新包的归档条目和 `digest.db` 核对，放到第 1 阶段取得这些输入之后；下面 `What` 里的 `Mode`、`Owner`、`Flags`、`Size`、`Digest` 到那时才有数据来源。
 - Produces: `audit::compare(records: impl Iterator<Item = Record>, root: &Path, opts: &Options) -> Report`；`Report { missing: Vec<Finding>, extra: Vec<Finding>, differing: Vec<Finding> }`，`Finding { path, what: What, expected: String, found: String }`，`What` 取 `Type | Mode | Owner | Flags | Size | LinkTarget | LinkCount | Digest`；`Options { digests: bool, ignore: Vec<Glob> }`。命令 `beringia image audit --manifest M.im4p ROOT [--json OUT] [--digests]`，无差异退出 0，有差异退出 1。
 
 - [ ] 写失败的测试：临时目录里造一棵小树和对应的清单；分别删一个文件、加一个文件、改一个权限、把链接指向别处、把一个硬链接拆成两个文件，每种各断言一条 `Finding`；`ignore` 命中的路径不报
