@@ -41,10 +41,16 @@ import sys
 import time
 
 PHASES = ("modules", "kernel", "windowserver", "login", "desktop")
-# What macOS runs (/bin/sh): each phase is waited for only after the one before it.
-GUEST = """until /usr/bin/pgrep -x WindowServer > /dev/null; do sleep 0.2; done; echo windowserver
-until u=$(/usr/bin/stat -f %u /dev/console) && [ "$u" -ge 501 ] 2> /dev/null; do sleep 0.2; done; echo login
-until /usr/bin/pgrep -x Dock > /dev/null && /usr/bin/pgrep -x Finder > /dev/null; do sleep 0.2; done; echo desktop
+# What macOS runs (/bin/zsh -f): each phase is waited for only after the one before it. The waiting itself starts no
+# process: a launch costs this macOS some 30 ms of CPU (docs/research/2026-12-12-boot-record.md), and a loop of pgrep,
+# stat and sleep five times a second took a fifth of a CPU through the login. zsh's own stat and zselect do the
+# looking and the sleeping (the external ones only if a module is missing); pgrep runs every 0.3 s, and only where no
+# builtin can look: for WindowServer, which is there by the time the channel answers, and from the login to the desktop.
+GUEST = """zmodload zsh/stat zsh/zselect 2> /dev/null
+nap() { zselect -t $1 2> /dev/null; (( $? == 1 )) || /bin/sleep 0.$1 }
+until /usr/bin/pgrep -x WindowServer > /dev/null; do nap 30; done; print windowserver
+until { zstat -A u +uid /dev/console 2> /dev/null || u=($(/usr/bin/stat -f %u /dev/console)) } && (( ${u[1]:-0} >= 501 )); do nap 20; done; print login
+until r=$(/usr/bin/pgrep -lx 'Dock|Finder') && [[ $r == *Dock* && $r == *Finder* ]]; do nap 30; done; print desktop
 """
 HERE = os.path.dirname(os.path.realpath(__file__))
 
@@ -86,7 +92,7 @@ def guest_command(instance):
     if fake:
         return shlex.split(fake)
     return [sys.executable, "-I", os.path.join(HERE, "beringia"), "-i", str(instance), "--wait", "5",
-            "exec", "-n", "--", "/bin/sh", "-c", GUEST]
+            "exec", "-n", "--", "/bin/zsh", "-f", "-c", GUEST]
 
 
 class Guest:
