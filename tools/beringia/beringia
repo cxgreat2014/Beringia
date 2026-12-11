@@ -833,6 +833,10 @@ def main():
     su_p.add_argument("--json", action="store_true", help="emit JSON lines for each step event")
     su_p.add_argument("--only", default=None, help="run only a single named step")
     su_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
+    rp_p = sub.add_parser("report", help="collect sanitized diagnostic archive")
+    rp_p.add_argument("--out", default=None, help="output .tar.gz path")
+    rp_p.add_argument("--json", action="store_true", help="output JSON")
+    rp_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
     args = p.parse_args()
     if args.cmd in ("start", "stop", "status"):
         _dir = os.path.dirname(os.path.realpath(__file__))
@@ -842,6 +846,12 @@ def main():
         if args.instance is None:
             args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
         return {"start": _brunner.cmd_start, "stop": _brunner.cmd_stop, "status": _brunner.cmd_status}[args.cmd](args)
+    if args.cmd == "report":
+        _dir = os.path.dirname(os.path.realpath(__file__))
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
+        import report as _breport
+        return _breport.cmd_report(args)
     if args.cmd == "setup":
         _dir = os.path.dirname(os.path.realpath(__file__))
         if _dir not in sys.path:
