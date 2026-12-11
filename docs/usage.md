@@ -410,6 +410,15 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   the Dock and the Finder came, when loginwindow reached `LoginComplete` (the desktop usable), how busy the hosted CPUs
   were in each stretch and who wrote the log there. `--json`, and `--table A.json B.json ...` for several runs side
   by side. A phase no source shows is printed as missing, never as 0.
+- Who uses the CPUs during a boot: `sudo tools/perf/boot-record.sh [ktrace|stacks|light] [OUT_DIR]` boots the customer
+  entry once and leaves a record in OUT_DIR, `summary.txt` first. `light` disturbs least (macOS's `top`, `vm_stat` and
+  `iostat` once a second over the console channel, the loader's idle share per CPU every 5 s, Linux's `top`); `stacks`
+  adds a `spindump` of the whole system and `fs_usage`; `ktrace` boots with XNU's kernel trace and kperf's sampler in
+  the boot-args (scheduling, execs, disk requests and a stack per CPU every millisecond from the kernel's start), and
+  `tools/perf/ktsum.py` (second by second: who had the CPUs, execs, disk) and `tools/perf/spinsum.py` (processes, kernel
+  functions, the way into the kernel, user binaries) read the result. The trace costs CPU time itself: compare
+  milestones between `light` records only, and between series, not single boots (the same image's boots differ by
+  about 5 s). Method and a first reading: [research/2026-12-12-boot-record.md](research/2026-12-12-boot-record.md).
 - What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0063) makes XNU time every host call's round
   trip and print a line per kind every 30 s; `beringia_xnu.ko stats_timing=1` (writable: `echo 1 >
   /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py

@@ -112,6 +112,9 @@
 - [ ] 写进研究文档，提交。需要用户拍板的方案，例如关掉某个服务、改客户入口的调试项，列出来交控制者 ask。
 
 ### Task 4 及以后：逐项修复
+
+进度（2026-12-12）：第一项已修并量过，见 `docs/research/2026-12-12-boot-record.md` 第 4–6 节和 5.1 节（系统卷上多出的 `libSystem.B.dylib`；构建期检查 `tools/disk/cache-shadows.py`，测试 `tests/tools/test_cache_shadows.py`、`tests/tools/test_build_container.py`；黄金镜像预热到不动点，`tools/disk/warm-converged.py`，测试 `tests/tools/test_warm_converged.py`）。其余各项按记录第 8 节的顺序，都还没有修。
+
 - [ ] Task 3 的每个方案各成一个 Task：先写测试（构建期检查或单元测试），再实现。
 - [ ] 用 Task 2 的同一方法做前后对比。研究文档记数字。
 - [ ] `docs/current-issues.md` 相应行更新或关闭。

@@ -25,8 +25,9 @@ plists, `CodeResources`, `version.plist`, framework resources), and nothing else
 missing name with link(2) from a name of the same inode that is present; ROOT can be an ext4 staging tree or the image
 itself mounted read-write with linux-apfs-rw.
 
-Decoding the IM4P needs an LZFSE decoder (Apple's open-source lzfse, BSD-3-Clause); extracting `mtree.txt` from the
-archive is a few lines over the AA01 format. Both belong in the image builder that is still to be written (P3).
+The `beringia` command reads the manifest as the update carries it, with no step in between
+(`beringia image manifest list FILE.mtree`, [app/README.md](../../app/README.md)); its list is the same as
+`mtree.py list` prints for the `mtree.txt` taken out of it. `mtree.py check` still wants the text.
 
 ## launchd-disabled.py, framework-links.py: changes the image is built with
 
@@ -50,6 +51,25 @@ the mount point last it fits `scripts/run/experiment.sh --image-patch`, which tr
 sudo scripts/run/experiment.sh --note "without Installer Progress" \
   --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 ```
+
+## cache-shadows.py, warm-converged.py: what the image builders refuse
+
+Two checks the builders run by themselves; both came out of the boot record of 2026-12-12
+(`docs/research/2026-12-12-boot-record.md`).
+
+`cache-shadows.py [--cache FILE] [--all] ROOT` lists the files of a system tree that stand where a dylib of the dyld
+shared cache is. macOS's libraries are in the cache, not on the disk, and the cache holds a prebuilt loader for every
+program of the system; a file at a cached dylib's path overrides the cached one, and dyld then drops the prebuilt
+loader of every program that depends on it. One stray `/usr/lib/libSystem.B.dylib` (a leftover of the bring-up) cost
+every process start about 17 ms of CPU time. The four files Apple ships on the disk beside the cache (`/usr/lib/dyld`
+and three of `/usr/lib/system`) are listed with `--all` only. Exit 0 with none, 1 with some, 2 without a cache.
+`build-container.sh` leaves such files out of the System volume and checks the volume again before it unmounts it.
+
+`warm-converged.py UNIFIEDLOG` reads a boot's decoded unified log (`tools/debug/harvest.sh`) for work that only a
+first boot does: the login keychain being made, the aerial wallpaper's full-length video being fetched, the
+wallpaper's first frame missing from its image cache. Every run is a snapshot of the golden image, so first-time work
+the golden image still holds is paid by every run. `warm-golden.sh` boots the image again until this finds none
+(exit 0; 1 with some; 2 when the log holds no login), three boots at most, and seals nothing that has not converged.
 
 ## rootless.py: SIP's file protection
 
