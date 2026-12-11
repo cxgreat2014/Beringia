@@ -1,0 +1,29 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+# ADR 0014: Distribution Boundaries and Stock WSL2 Kernel Compatibility
+
+Status: Accepted (2026-12-09, Decisions D1–D5; Phase 0 I1/I2/I6).
+
+## Context
+
+New users previously had to compile a custom WSL2 kernel, cross-toolchain, LLVM/Mesa, XNU, and kernel collection
+manually. Phase 0 research (`docs/research/2026-12-09-launcher-phase0.md`) established:
+
+- **I1 (Stock WSL2 kernel):** Microsoft's stock WSL2 kernel (`6.18.58.1-microsoft-standard-WSL2`) differs from our
+  custom kernel only by `CONFIG_CMA`. Modules built against the stock tag + extracted config match 12,117/12,117
+  symbol CRCs and vermagic (`5643557`), and `host/mem.c` builds cleanly without CMA (`c4ce98f`).
+- **I2 (KDK required):** macOS OTA packages ship kext bundles without executables; KDK remains user-supplied.
+- **I6 (Redistribution / D2):** Apple's KDK license forbids redistributing any portion of the KDK, and our current
+  XNU build includes 14 KDK private headers.
+
+## Decision
+
+1. **No Apple material in release bundles (D2):** Prebuilt runtime archives contain only Beringia's own code and
+   redistributable open-source components (modules, `beringia-gpud`, Mesa, viewer, tools, CPU Metal bundle, cross-toolchain).
+   XNU and the kernel collection are always built/linked locally on the user's machine from user-supplied materials.
+2. **Per-kernel runtime bundles (D3):** Runtime archives are keyed by Microsoft WSL2 kernel release
+   (`beringia-runtime-<ver>-wsl<kver>.tar.zst`) so users do not replace their WSL2 kernel. When Windows Update
+   upgrades the WSL2 kernel, `beringia doctor` detects the vermagic mismatch and prompts for the matching bundle.
+3. **Dedicated WSL distro (D4):** Installed into a dedicated `Beringia` WSL distribution via `wsl --import`,
+   leaving the user's existing Linux distributions untouched.
+4. **Windows GUI launcher (D1/D5):** Single-file self-contained C#/.NET 8 WinForms `Beringia.exe`, code-signed
+   before public release.
