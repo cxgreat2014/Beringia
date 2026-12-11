@@ -148,8 +148,9 @@
 
 - [x] 测试（`app/beringia-image/tests/audit.rs` 10 个，`app/beringia/tests/cli.rs` 1 个）：临时目录里造一棵小树和对应的清单；分别删文件、删目录、加文件、加目录、加非 UTF-8 名字的文件、换类型、把硬链接拆开、把两个文件并成硬链接、加扩展属性，每种各断言对应的 `Finding`；`ignore` 命中的路径两个方向都不报；清单中途出错与根不存在各返回对应的错误；JSON 的形状；命令的退出码 0/1/2 与摘要
 - [x] 实现（只读；对 ROOT 不做任何修改；不跨出 ROOT 所在的文件系统）
-- [ ] 排队在真镜像上运行：把黄金镜像的 System 卷只读挂载（`tools/disk/container-mount.sh -o ro`），`beringia image audit` 的 JSON 存到 `$BERINGIA_WORK/evidence/`；再对 `final-root` 跑一次
-- [ ] 写 research 目录下的 `2026-12-12-image-audit.md`：把差异归类（多出的、缺的、不同的），每类对到产生它的脚本行或写“来源未核实”，给出去留判断；这就是用户要的“构建脚本审核”的结果
+- [x] 排队在真镜像上运行：把黄金镜像的 System 卷只读挂载（`tools/disk/container-mount.sh -o ro`），`beringia image audit` 的 JSON 存到 `$BERINGIA_WORK/evidence/`；再对 `final-root` 跑一次
+- [x] 写 research 目录下的 `2026-12-12-image-audit.md`：把差异归类（多出的、缺的、不同的），每类对到产生它的脚本行或写“来源未核实”，给出去留判断；这就是用户要的“构建脚本审核”的结果
+  - 完成（2026-12-12）：任务 `image-audit-527417`，证据 `/home/solar/beringia-work/evidence/image-audit-202612120738/`；记录 [../../research/2026-12-12-image-audit.md](../../research/2026-12-12-image-audit.md)。系统卷 470 202 项里缺 60、多 136、类型不同 36、硬链接不同 9 476 组、扩展属性个数不同 151 595；`final-root` 不是今天镜像的来源（少 23 427 个文件）。
 - [x] 提交 `feat(app/image): audit a tree against Apple's manifest`（文档随真镜像的结果另行提交）
 
 ### Task 4: 可行性实验（每个一条实验台账、一段记录；先读源码再跑）
