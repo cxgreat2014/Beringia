@@ -52,6 +52,9 @@ def main(argv):
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 5,
+        # without it launchd gives a daemon its default limits on CPU and I/O, and under load (the minute after a
+        # login) a command asked for over the channel waits tens of seconds for its turn
+        "ProcessType": "Interactive",
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }
