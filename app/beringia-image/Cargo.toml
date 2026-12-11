@@ -8,6 +8,12 @@ publish.workspace = true
 
 [dependencies]
 beringia-formats = { path = "../beringia-formats" }
+serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+xattr.workspace = true
 
 [dev-dependencies]
+xattr.workspace = true
 beringia-testdata = { path = "../beringia-testdata" }
+serde_json.workspace = true
