@@ -9,6 +9,23 @@
 BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 [ -f "$BERINGIA_ROOT/local.env" ] && . "$BERINGIA_ROOT/local.env"
 
+# User-facing configuration (~/.config/beringia/config.toml, docs/config.md).
+# Only fills variables not already set by the caller or local.env.
+_beringia_cfg=${BERINGIA_CONFIG:-}
+if [ -z "$_beringia_cfg" ]; then
+	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+		_beringia_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+	else
+		_beringia_home=$HOME
+	fi
+	_beringia_cfg="$_beringia_home/.config/beringia/config.toml"
+fi
+if [ -f "$_beringia_cfg" ] && command -v python3 >/dev/null 2>&1; then
+	_beringia_cfg_env=$(BERINGIA_CONFIG="$_beringia_cfg" python3 -I "$BERINGIA_ROOT/tools/beringia/beringia" config env 2>/dev/null) || true
+	[ -n "$_beringia_cfg_env" ] && eval "$_beringia_cfg_env"
+fi
+unset _beringia_cfg _beringia_home _beringia_cfg_env
+
 : "${BERINGIA_WORK:=$HOME/beringia-work}"
 : "${BERINGIA_JOBS:=$(nproc)}"
 

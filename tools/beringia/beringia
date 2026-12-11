@@ -807,7 +807,26 @@ def main():
     m = sub.add_parser("mux", help="hold the channel and multiplex it (started on demand)")
     m.add_argument("--idle", type=float, default=None, help="exit after this many seconds without a client")
     m.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    cfg_p = sub.add_parser("config", help="read or update ~/.config/beringia/config.toml")
+    cfg_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
+    cfg_sub = cfg_p.add_subparsers(dest="config_cmd", required=True)
+    cfg_show = cfg_sub.add_parser("show", help="print full configuration")
+    cfg_show.add_argument("--json", action="store_true", help="output JSON")
+    cfg_get = cfg_sub.add_parser("get", help="print one key")
+    cfg_get.add_argument("key", help="dotted key name")
+    cfg_get.add_argument("--json", action="store_true", help="output JSON")
+    cfg_set = cfg_sub.add_parser("set", help="set one key")
+    cfg_set.add_argument("key", help="dotted key name")
+    cfg_set.add_argument("value", help="new value")
+    cfg_set.add_argument("--json", action="store_true", help="output JSON")
+    cfg_sub.add_parser("env", help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.cmd == "config":
+        _dir = os.path.dirname(os.path.realpath(__file__))
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
+        import config as _bconfig
+        return _bconfig.cmd_config(args)
     if args.instance is None:
         try:
             args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
