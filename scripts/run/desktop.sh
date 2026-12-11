@@ -8,15 +8,19 @@
 #
 # What it boots: a snapshot of the golden image (scripts/lib/env.sh; a warm image, docs/adr/0013-warm-golden.md: the
 # account exists and has logged in before), on the GPU display path (scripts/lib/display.sh: the remote Metal device,
-# presents through beringia-gpud), with the network up. The only thing written into the snapshot is this tree's CPU
-# Metal bundle. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
+# presents through beringia-gpud), with the network up. Two things are written into the snapshot, both parts of
+# Beringia that macOS runs: this tree's CPU Metal bundle, and beringia-chand, macOS's end of the console channel
+# (tools/disk/chan-daemon.py: a root LaunchDaemon that runs what this machine's `beringia exec` and `beringia console`
+# ask for, reachable only through the channel's device here, which is the tree owner's; the boot's phases are asked
+# through it). Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
 # (tests/tools/test_desktop_entry.py), and the viewer draws nothing of its own on the picture (its frame-rate badge is
 # --fps, which this entry does not pass). The viewer takes the keyboard and the pointer: the Windows key is Command,
 # Alt is Option. The account is beringia, password beringia.
 #
 # The acceptance test of this path is scripts/run/p1/run-p1.sh (it adds its probes); the application test is
 # tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules and the
-# viewer (make -C host, -C loader, -C tools/viewer) and the GPU artifacts (scripts/build/artifacts.sh --gate p1-gpu).
+# viewer (make -C host, -C loader, -C tools/viewer), the GPU artifacts (scripts/build/artifacts.sh --gate p1-gpu) and the
+# channel's daemon (tools/beringia/build.sh).
 # DESKTOP_SECONDS=N ends the run by itself N seconds after the desktop is reached (for a check of this entry; no window
 # need be closed).
 #
@@ -47,6 +51,8 @@ runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate 
 	die "the GPU artifacts are stale (as $owner: scripts/build/artifacts.sh --gate p1-gpu)"
 bundle=$BERINGIA_WORK/gpu/dzn/remote-client/XnuCpuMetal.bundle
 [ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate p1-gpu)"
+chand=$BERINGIA_BUILD/tools/beringia/beringia-chand
+[ -x "$chand" ] || die "no $chand (as $owner: tools/beringia/build.sh)"
 
 log_dir=$BERINGIA_WORK/desktop/$(date +%Y%m%d-%H%M%S)
 mkdir -p "$log_dir" "$BERINGIA_STATE"
@@ -93,7 +99,7 @@ phases_pid=$!
 # No screenshot on a timer (--shots ""): experiment.sh returns once macOS runs and the network is up, and this entry
 # takes one when the desktop is reached.
 "$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots "" "${_desktop_do[@]}" \
-	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle" \
+	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\" && python3 -I tools/disk/chan-daemon.py \"$chand\"" \
 	> "$log_dir/experiment.log" 2>&1 || { tail -5 "$log_dir/experiment.log" >&2; die "the boot failed ($log_dir/experiment.log)"; }
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id

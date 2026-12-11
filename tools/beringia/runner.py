@@ -272,6 +272,8 @@ def cmd_start(args) -> int:
 
     rc = proc.wait()
     _write_status(sdir, "stopped", "")
+    if rc == 130:        # the entry was asked to end (`beringia stop`, Ctrl-C): it ended as asked
+        return 0
     if rc != 0:
         # the phase the boot stopped before: the one the watcher named, else the first one it did not show
         phase = failed_phase or next((ph for ph in PHASES if ph not in reached), PHASES[-1])

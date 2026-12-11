@@ -15,8 +15,9 @@ One line a phase, printed when the phase is reached, in this order (SECONDS: sin
     desktop       the Dock and Finder are running
 
 Nothing is inferred: a phase that no signal shows is not printed. The three phases of macOS are asked through the
-console channel (tools/beringia/beringia exec), one command that waits for each in turn; when the channel does not
-answer yet, or breaks, the command is started again. The checks do not depend on the boot arguments (a quiet boot
+console channel (tools/beringia/beringia exec; macOS's end is beringia-chand, which scripts/run/desktop.sh installs in
+the run's snapshot), one command that waits for each in turn; when the channel does not answer yet, or breaks, the
+command is started again. The checks do not depend on the boot arguments (a quiet boot
 prints nothing to wait for) or on the display path.
 
 Ends with 0 when the desktop is reached. Otherwise the last line names the phase that was not reached,
