@@ -9,16 +9,21 @@ One line a phase, printed when the phase is reached, in this order (SECONDS: sin
     BERINGIA_PHASE <phase> done <SECONDS>
 
     modules       both kernel modules of the instance are loaded (/proc/modules)
-    kernel        macOS's end of the console channel ran a command: XNU is up and launchd has started its daemons
+    kernel        XNU has started Beringia's kexts: the console channel's driver made its first host call
+                  (kexts/BeringiaChannel probes the host when it starts; host/chan.c counts the calls in
+                  /sys/class/misc/beringia-chanN/stats, guest_calls), about 3 s into the boot
     windowserver  a WindowServer process exists
-    login         /dev/console belongs to a user (loginwindow gives it to the user who logs in)
+    login         /dev/console belongs to a user account (uid 501 or more: loginwindow gives it to whoever logs in)
     desktop       the Dock and Finder are running
 
-Nothing is inferred: a phase that no signal shows is not printed. The three phases of macOS are asked through the
-console channel (tools/beringia/beringia exec; macOS's end is beringia-chand, which scripts/run/desktop.sh installs in
-the run's snapshot), one command that waits for each in turn; when the channel does not answer yet, or breaks, the
-command is started again. The checks do not depend on the boot arguments (a quiet boot
-prints nothing to wait for) or on the display path.
+Nothing is inferred: a phase that no signal shows is not printed. The modules and the kernel are seen from this side.
+The three phases after them are asked of macOS through the console channel (tools/beringia/beringia exec; macOS's
+end is beringia-chand, which scripts/run/desktop.sh installs in the run's snapshot), one command that waits for each in
+turn; when the channel does not answer yet, or breaks, the command is started again. launchd starts the daemon some
+12 to 17 s into the boot, after its own services, so windowserver is reported then, later than WindowServer started
+(tools/perf/boot-timeline.py gives its time from the logs after the run); a login or a desktop after that moment is
+reported when it happens. None of the checks depends on the boot arguments (a quiet boot prints nothing to wait for)
+or on the display path.
 
 Ends with 0 when the desktop is reached. Otherwise the last line names the phase that was not reached,
 
@@ -37,9 +42,8 @@ import time
 
 PHASES = ("modules", "kernel", "windowserver", "login", "desktop")
 # What macOS runs (/bin/sh): each phase is waited for only after the one before it.
-GUEST = """echo kernel
-until /usr/bin/pgrep -x WindowServer > /dev/null; do sleep 0.2; done; echo windowserver
-until [ "$(/usr/bin/stat -f %Su /dev/console)" != root ]; do sleep 0.2; done; echo login
+GUEST = """until /usr/bin/pgrep -x WindowServer > /dev/null; do sleep 0.2; done; echo windowserver
+until u=$(/usr/bin/stat -f %u /dev/console) && [ "$u" -ge 501 ] 2> /dev/null; do sleep 0.2; done; echo login
 until /usr/bin/pgrep -x Dock > /dev/null && /usr/bin/pgrep -x Finder > /dev/null; do sleep 0.2; done; echo desktop
 """
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -63,6 +67,17 @@ def halted(sfx):
             return f.read().strip() == "halted"
     except OSError:
         return False
+
+
+def guest_calls(sfx):
+    """How many host calls macOS's end of the console channel has made (host/chan.c's stats); 0 when it says none."""
+    path = os.path.join(os.environ.get("BERINGIA_SYSFS", "/sys"), "class/misc", "beringia-chan" + sfx, "stats")
+    try:
+        with open(path, encoding="utf-8") as f:
+            words = f.read().split()
+        return int(words[words.index("guest_calls") + 1])
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
 def guest_command(instance):
@@ -138,6 +153,13 @@ def watch(instance, timeout, out=sys.stdout):
             if halted(sfx):
                 say("failed", "XNU halted (a panic, or macOS shut down)")
                 return 2
+            if done == 1:
+                if guest_calls(sfx) > 0:
+                    say("done")
+                    done = 2
+                else:
+                    time.sleep(0.2)
+                continue
             for token in guest.tokens(0.5):
                 if done < len(PHASES) and token == PHASES[done]:    # phases already reached are printed again
                     say("done")                                      # when the command is started again

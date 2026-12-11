@@ -57,6 +57,7 @@ struct bh_chan {
 	bool hung_up;                   /* the run ended */
 	unsigned int gen;               /* counts resets: a read that copied out across one does not consume */
 	u64 bytes_to_guest, bytes_to_linux, resets_linux, resets_guest, dropped;
+	u64 guest_calls;                /* host calls of the foreign kernel's end: its driver is there (the first is its probe) */
 	wait_queue_head_t wq;           /* Linux's readers and writers */
 	struct mutex io;                /* one Linux read or write at a time: the bounce page */
 	u8 *bounce;
@@ -116,6 +117,7 @@ long bh_chan_write(const void *buf, unsigned long len)
 	if (len > CHAN_CALL_MAX)
 		return -EINVAL;
 	spin_lock_irqsave(&c->lock, flags);
+	c->guest_calls++;
 	if (!buf && !len) {
 		chan_clear(c);
 		c->guest_reset = false;         /* a pending reset from Linux is part of this one */
@@ -163,6 +165,7 @@ long bh_chan_read(void *buf, unsigned long size)
 	if (size > CHAN_CALL_MAX || (!buf && size))
 		return -EINVAL;
 	spin_lock_irqsave(&c->lock, flags);
+	c->guest_calls++;
 	if (c->guest_reset) {
 		c->guest_reset = false;
 		ret = -ECONNRESET;
@@ -405,7 +408,7 @@ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, cha
 	struct bh_chan *c = &chan0;
 	unsigned long flags;
 	unsigned int qg, ql;
-	u64 tg, tl, rl, rg, dr;
+	u64 tg, tl, rl, rg, dr, gc;
 	bool open, hup;
 
 	spin_lock_irqsave(&c->lock, flags);
@@ -416,12 +419,13 @@ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, cha
 	rl = c->resets_linux;
 	rg = c->resets_guest;
 	dr = c->dropped;
+	gc = c->guest_calls;
 	open = c->open;
 	hup = c->hung_up;
 	spin_unlock_irqrestore(&c->lock, flags);
 	return sysfs_emit(buf, "open %d hung_up %d queued_to_guest %u queued_to_linux %u bytes_to_guest %llu "
-			  "bytes_to_linux %llu resets_linux %llu resets_guest %llu dropped %llu\n", open, hup, qg, ql,
-			  tg, tl, rl, rg, dr);
+			  "bytes_to_linux %llu resets_linux %llu resets_guest %llu dropped %llu guest_calls %llu\n",
+			  open, hup, qg, ql, tg, tl, rl, rg, dr, gc);
 }
 static DEVICE_ATTR_RO(stats);
 
