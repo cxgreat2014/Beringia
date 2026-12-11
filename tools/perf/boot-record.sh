@@ -23,7 +23,8 @@
 # run's directory. summary.txt there is what this prints. The record costs time itself: compare the phases it prints
 # with a run without it before reading a number as the boot's own.
 #
-#   BOOT_RECORD_SECONDS      how long the run goes on after the desktop (default 60; ktrace 170, for spindump's reading)
+#   BOOT_RECORD_SECONDS      how long the run goes on after the desktop (default 60; ktrace and stacks 170, for
+#                            spindump's reading and writing)
 #   BOOT_RECORD_TRACE_ARGS   the boot-args of the ktrace mode (default: trace=8000000
 #                            trace_typefilter=C0x25,S0x0140,C0x1f,S0x0401,S0x0302 kperf=0xf@1000000)
 #   BOOT_RECORD_MARKS        ktsum's --marks, NAME=SECONDS,... on the guest's clock (default: launchd, WindowServer,
@@ -44,6 +45,8 @@ owner=$(stat -c %U "$root")
 mkdir -p "$out"
 args=$BERINGIA_DESKTOP_BOOT_ARGS
 secs=${BOOT_RECORD_SECONDS:-60}
+# spindump writes its report after the sampling, slowly while the guest is busy: the run has to outlast it
+[ "$mode" = stacks ] && secs=${BOOT_RECORD_SECONDS:-170}
 if [ "$mode" = ktrace ]; then
 	args="$args ${BOOT_RECORD_TRACE_ARGS:-trace=8000000 trace_typefilter=C0x25,S0x0140,C0x1f,S0x0401,S0x0302 kperf=0xf@1000000}"
 	secs=${BOOT_RECORD_SECONDS:-170}
@@ -173,6 +176,9 @@ print(",".join("%s=%.2f" % (n, ev[k]["g"]) for k, n in names if ev.get(k, {}).ge
 		if [ -f "$kernel" ]; then python3 -I "$root/tools/perf/spinsum.py" "$out/$f" --kernel "$kernel" 2>&1 | tee "$out/spinsum.txt"
 		else python3 -I "$root/tools/perf/spinsum.py" "$out/$f" 2>&1 | tee "$out/spinsum.txt"; fi
 	done
+	if grep -qs 'Interrupted' "$out"/spindump*.out; then
+		echo "spindump was interrupted before its report was whole (the run ended first): raise BOOT_RECORD_SECONDS"
+	fi
 } > "$out/summary.txt" 2>&1
 chown -R "$owner" "$out"
 cat "$out/summary.txt"
