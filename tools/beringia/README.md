@@ -13,9 +13,16 @@ Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 | `chand.c` | `beringia-chand`, macOS's end: holds macOS's `/dev/beringia-chan` and runs the sessions; also builds on Linux for the tests |
 | `proto.h` | The protocol's numbers, for `chand.c` (`beringia` has the same) |
 | `build.sh` | Builds `beringia-chand` for the image (`$BERINGIA_BUILD/tools/beringia/beringia-chand`), or with `--linux` for this machine |
+| `phases.py` | Watches a boot and says each phase when it is reached (`scripts/run/desktop.sh` runs it; [docs/usage.md](../../docs/usage.md#running-the-desktop)) |
+| `runner.py` | `beringia start`, `stop` and `status`: the desktop entry with its phases as events |
+| `config.py`, `doctor.py`, `kcrc.py`, `setup.py`, `report.py` | The launcher's other commands: the configuration file, the checks of the machine (with the kernel's symbol versions), the preparation steps, the diagnostic archive ([docs/config.md](../../docs/config.md)) |
 
-`tools/disk/chan-daemon.py` installs the daemon in an image as the LaunchDaemon `org.beringia.chand`;
-`scripts/run/chrome-demo.sh` does that whenever the daemon is built. Usage: [docs/usage.md](../../docs/usage.md#a-shell-and-commands-without-the-network).
+`tools/disk/chan-daemon.py` installs the daemon in an image as the LaunchDaemon `org.beringia.chand` (an interactive
+job: with launchd's default limits for a daemon, a command waited tens of seconds for its turn in the minute after a
+login, run `20261212-042052`). `scripts/run/desktop.sh` does that for its run's snapshot, and
+`scripts/run/chrome-demo.sh` whenever the daemon is built. `scripts/run/boot.sh` gives Linux's device to the tree's
+owner and makes that user's directory for the multiplexer's socket in the instance's state directory, for sessions
+without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-and-commands-without-the-network).
 
 ## The shape, and why
 
