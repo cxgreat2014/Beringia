@@ -9,7 +9,7 @@
 # bpftrace, python3, vulkaninfo and dmesg present; dzn (VK_DRIVER_FILES=$BERINGIA_WORK/gpu/dzn/dzn_icd.json, as in
 # gpu/dxg/scripts/build-dzn.sh) enumerates a device now; the run queue's running/ is empty; no beringia-gpud; no
 # beringia module loaded; no process has /dev/dxg open, neither in this distro (/proc) nor, when WSLg is up
-# (/mnt/wslg), in its system distro (wsl.exe -d DISTRO --system; refused when it cannot be looked into).
+# (/mnt/wslg is a mount), in its system distro (wsl.exe -d DISTRO --system; refused when it cannot be looked into).
 # The devices are read at run time: the one PCI function bound to dxgkrnl, and the one VMBus device bound to it whose
 # class is the per-adapter vGPU channel (HV_GPUP_DXGK_VGPU_GUID, include/linux/hyperv.h; dxg_vmbus_id_table in
 # drivers/hv/dxgkrnl/dxgmodule.c). The global dxgkrnl channel (HV_GPUP_DXGK_GLOBAL_GUID), the other VMBus device
@@ -157,6 +157,10 @@ wsl_exe() {
 	[ -x /mnt/c/Windows/System32/wsl.exe ] && echo /mnt/c/Windows/System32/wsl.exe
 }
 
+# wslg_up: WSLg runs for this distro. /mnt/wslg is a mount then; with guiApplications=false in .wslconfig it is a
+# plain directory and there is no system distro to look into (wsl.exe --system: WSL_E_GUI_APPLICATIONS_DISABLED).
+wslg_up() { mountpoint -q /mnt/wslg; }
+
 # wslg_holders: "/proc/PID/fd/N(COMM)" for each /dev/dxg descriptor open in this distro's WSLg system distro (another
 # PID namespace, not in /proc here); empty: none; returns 1 with the reason when it cannot look. wsl.exe runs from /
 # (a Linux cwd makes it print "Failed to translate"), with stdin from /dev/null (it reads stdin) and --exec (no shell
@@ -194,7 +198,7 @@ idle_checks() {
 	[ "$n" = 0 ] || refuse "$n beringia module(s) loaded: $(lsmod | awk '/^beringia/ { printf "%s ", $1 }')"
 	p=$(dxg_holders)
 	[ -z "$p" ] || refuse "/dev/dxg is open in $p"
-	if [ -d /mnt/wslg ]; then
+	if wslg_up; then
 		p=$(wslg_holders) || refuse "cannot check the WSLg system distro for /dev/dxg holders: $p"
 		[ -z "$p" ] || refuse "/dev/dxg is open in the WSLg system distro: $p"
 	fi
@@ -396,7 +400,7 @@ discover
 ids=("$pci" "$vmb" "$pci" "$vmb")
 paths=("$pci_drv/unbind" "$vmbus_drv/unbind" "$pci_drv/bind" "$vmbus_drv/bind")
 scope="this distro"
-[ ! -d /mnt/wslg ] || scope="this distro and the WSLg system distro of $distro"
+! wslg_up || scope="this distro and the WSLg system distro of $distro"
 passed="dzn sees $gpu_name; run queue idle; no beringia-gpud; no beringia module; /dev/dxg not open ($scope)"
 
 if [ $dry = 1 ]; then
