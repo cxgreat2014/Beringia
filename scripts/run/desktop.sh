@@ -17,7 +17,15 @@
 # The acceptance test of this path is scripts/run/p1/run-p1.sh (it adds its probes); the application test is
 # tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules and the
 # viewer (make -C host, -C loader, -C tools/viewer) and the GPU artifacts (scripts/build/artifacts.sh --gate p1-gpu).
-# DESKTOP_SECONDS=N ends the run by itself after N seconds (for a check of this entry; no window need be closed).
+# DESKTOP_SECONDS=N ends the run by itself N seconds after the desktop is reached (for a check of this entry; no window
+# need be closed).
+#
+# "macOS is up" is said when macOS shows it: tools/beringia/phases.py watches the boot (the modules loaded, then what
+# macOS's end of the console channel answers: a command runs, WindowServer exists, a user owns the console, the Dock
+# and Finder run) and writes each phase to the run's phases.log as it is reached. A boot that has not reached the
+# desktop after DESKTOP_BOOT_TIMEOUT seconds (default 600) is ended as failed, with the phase it stopped before.
+# BERINGIA_EMIT_PHASES=1 (tools/beringia/runner.py, `beringia start`) also prints the phase lines and the run's id
+# ("BERINGIA_RUN <id>") on stdout.
 # Evidence of the run, as of any: $BERINGIA_WIN_DIR/runs/<id>/, with the macOS logs harvested at the end.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
@@ -48,6 +56,7 @@ finish() {	# the one way out: the network, an orderly shutdown, gpud and the vie
 	[ "$ended" = 0 ] || return 0
 	ended=1
 	trap '' INT TERM
+	[ -z "${phases_pid:-}" ] || kill "$phases_pid" 2> /dev/null || true
 	log "ending the desktop run"
 	"$root/tools/net/beringia-net.sh" down > "$log_dir/net-down.log" 2>&1 || true
 	if beringia_active; then "$root/scripts/run/stop.sh" 2>&1 | tee "$log_dir/stop.log" | sed 's/^/  /'; fi
@@ -70,29 +79,43 @@ fi
 export BERINGIA_GATE=p1-gpu BERINGIA_BOOT_ARGS=$_desktop_boot_args
 _desktop_do=()
 [ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
-_emit_phase() { [ "${BERINGIA_EMIT_PHASES:-0}" = 1 ] && echo "BERINGIA_PHASE $1 $2" || true; }
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"
-_emit_phase modules running
 display_side_start "$log_dir" desktop
-"$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots 60 "${_desktop_do[@]}" \
+# The watcher of the boot's phases: as the tree's owner, whose the console channel's device is (scripts/run/boot.sh).
+if [ "${BERINGIA_EMIT_PHASES:-0}" = 1 ]; then
+	runuser -u "$owner" -- python3 -I "$root/tools/beringia/phases.py" --timeout "${DESKTOP_BOOT_TIMEOUT:-600}" \
+		> >(tee "$log_dir/phases.log") 2>&1 &
+else
+	runuser -u "$owner" -- python3 -I "$root/tools/beringia/phases.py" --timeout "${DESKTOP_BOOT_TIMEOUT:-600}" \
+		> "$log_dir/phases.log" 2>&1 &
+fi
+phases_pid=$!
+# No screenshot on a timer (--shots ""): experiment.sh returns once macOS runs and the network is up, and this entry
+# takes one when the desktop is reached.
+"$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots "" "${_desktop_do[@]}" \
 	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle" \
 	> "$log_dir/experiment.log" 2>&1 || { tail -5 "$log_dir/experiment.log" >&2; die "the boot failed ($log_dir/experiment.log)"; }
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
-_emit_phase modules done
-_emit_phase kernel done
-_emit_phase windowserver done
-_emit_phase login done
-_emit_phase desktop done
-log "macOS is up (run $run_id). Close the viewer's window, press Ctrl-C here or run $0 --stop to end it."
+[ "${BERINGIA_EMIT_PHASES:-0}" != 1 ] || echo "BERINGIA_RUN $run_id"
+log "macOS is booting (run $run_id)"
 
-t0=$(date +%s)
+up=0
 while :; do
+	if [ "$up" = 0 ] && ! kill -0 "$phases_pid" 2> /dev/null; then
+		wait "$phases_pid" ||
+			die "macOS did not reach the desktop: $(tail -1 "$log_dir/phases.log" | cut -d' ' -f2-) ($log_dir/phases.log)"
+		up=1 t0=$(date +%s)
+		cp "$log_dir/phases.log" "$run_dir/phases.log" 2> /dev/null || true
+		python3 -I "$root/tools/debug/fbshot.py" --series "$run_dir" fb-desktop.png > /dev/null ||
+			log "the screenshot of the desktop failed"
+		log "macOS is up (run $run_id). Close the viewer's window, press Ctrl-C here or run $0 --stop to end it."
+	fi
 	kill -0 "$display_viewer_pid" 2> /dev/null || { log "the viewer's window was closed"; break; }
 	beringia_active || { log "the run ended by itself"; break; }
 	beringia_panicked && { log "XNU panicked"; break; }
-	if [ -n "${DESKTOP_SECONDS:-}" ] && [ $(( $(date +%s) - t0 )) -ge "$DESKTOP_SECONDS" ]; then
+	if [ "$up" = 1 ] && [ -n "${DESKTOP_SECONDS:-}" ] && [ $(( $(date +%s) - t0 )) -ge "$DESKTOP_SECONDS" ]; then
 		log "DESKTOP_SECONDS=$DESKTOP_SECONDS reached"; break
 	fi
-	sleep 2
+	sleep 1
 done

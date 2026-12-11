@@ -22,8 +22,10 @@ HELP_BY_PHASE = {
     "login": "docs/debugging.md#macoss-own-logs",
     "desktop": "docs/debugging.md#the-screen",
 }
-RUN_ID_RE = re.compile(r"macOS is up \(run ([0-9]{8}-[0-9]{6}[^ ):]*)\)")
-PHASE_RE = re.compile(r"^BERINGIA_PHASE\s+(\S+)\s+(\S+)(?:\s+(.*))?$")
+# What scripts/run/desktop.sh prints with BERINGIA_EMIT_PHASES=1: the run's id, and the lines of tools/beringia/phases.py
+# ("BERINGIA_PHASE <phase> done <seconds>", or "... failed <seconds> <why>": a phase is printed when it is reached).
+RUN_RE = re.compile(r"^BERINGIA_RUN\s+(\S+)$")
+PHASE_RE = re.compile(r"^BERINGIA_PHASE\s+(\S+)\s+(done|failed)(?:\s+\S+)?(?:\s+(.*))?$")
 
 
 def _state_dir(instance: int = 0) -> pathlib.Path:
@@ -235,66 +237,52 @@ def cmd_start(args) -> int:
         env=env,
     )
 
-    emitted_phases = set()
-    last_phase = "modules"
+    reached = []          # the phases the boot has shown, in order
     run_id = ""
-    last_error_line = ""
+    failed_phase = phase_error = last_error_line = ""
 
     assert proc.stdout is not None
     for raw in proc.stdout:
         line = raw.rstrip()
         if not line:
             continue
-        m_run = RUN_ID_RE.search(line)
+        m_run = RUN_RE.match(line)
         if m_run:
             run_id = m_run.group(1)
-            _write_status(sdir, "running", run_id)
+            _write_status(sdir, "starting", run_id)
+            continue
         m_ph = PHASE_RE.match(line)
         if m_ph:
-            ph, pstate = m_ph.group(1), m_ph.group(2)
-            if ph in PHASES:
-                last_phase = ph
-                emitted_phases.add(ph)
-                ev = {
-                    "phase": ph,
-                    "state": pstate,
-                    "t": round(time.monotonic() - t0, 3),
-                }
-                if ph == "desktop" and run_id:
+            ph, pstate, why = m_ph.group(1), m_ph.group(2), m_ph.group(3) or ""
+            if ph not in PHASES:
+                continue
+            if pstate == "failed":
+                failed_phase, phase_error = ph, why
+                continue
+            reached.append(ph)
+            ev = {"phase": ph, "state": "done", "t": round(time.monotonic() - t0, 3)}
+            if ph == "desktop":
+                if run_id:
                     ev["run_id"] = run_id
-                _emit(ev, as_json)
-                if ph == "desktop" and pstate == "done":
-                    _write_status(sdir, "running", run_id)
+                _write_status(sdir, "running", run_id)
+            _emit(ev, as_json)
             continue
         if "error:" in line.lower() or "failed" in line.lower() or "panic" in line.lower():
             last_error_line = line
 
     rc = proc.wait()
+    _write_status(sdir, "stopped", "")
     if rc != 0:
-        _write_status(sdir, "stopped", "")
+        # the phase the boot stopped before: the one the watcher named, else the first one it did not show
+        phase = failed_phase or next((ph for ph in PHASES if ph not in reached), PHASES[-1])
         _emit(
             {
-                "phase": last_phase,
+                "phase": phase,
                 "state": "failed",
                 "t": round(time.monotonic() - t0, 3),
-                "error": last_error_line or f"desktop entry exited with code {rc}",
-                "help": HELP_BY_PHASE.get(last_phase, "docs/debugging.md#booting"),
+                "error": phase_error or last_error_line or f"desktop entry exited with code {rc}",
+                "help": HELP_BY_PHASE[phase],
             },
             as_json,
         )
-        return rc
-
-    # Fill any remaining phases if the underlying script succeeded without emitting phase markers
-    for ph in PHASES:
-        if ph not in emitted_phases:
-            ev = {
-                "phase": ph,
-                "state": "done",
-                "t": round(time.monotonic() - t0, 3),
-            }
-            if ph == "desktop" and run_id:
-                ev["run_id"] = run_id
-            _emit(ev, as_json)
-
-    _write_status(sdir, "stopped", "")
-    return 0
+    return rc
