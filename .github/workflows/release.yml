@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Release Beringia
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label"
+        required: false
+        default: "0.0.0-dev"
+      wsl_kernel:
+        description: "Target Microsoft WSL2 kernel release"
+        required: false
+        default: "6.18.58.1-microsoft-standard-WSL2"
+
+permissions:
+  contents: write
+
+jobs:
+  runtime-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y zstd python3
+      - name: Stage Beringia runtime (open-source components only)
+        env:
+          VER: ${{ inputs.version || github.ref_name }}
+          KVER: ${{ inputs.wsl_kernel || '6.18.58.1-microsoft-standard-WSL2' }}
+        run: |
+          mkdir -p /tmp/beringia-stage/opt/beringia/tools/beringia
+          cp -r tools/beringia/* /tmp/beringia-stage/opt/beringia/tools/beringia/
+          mkdir -p /tmp/beringia-stage/opt/beringia/scripts/lib
+          cp scripts/lib/env.sh scripts/lib/display.sh /tmp/beringia-stage/opt/beringia/scripts/lib/
+          scripts/release/bundle.sh \
+            --version "$VER" \
+            --kernel "$KVER" \
+            --staging /tmp/beringia-stage \
+            --out dist/runtime
+      - name: Smoke-test CLI inside staged runtime
+        run: |
+          python3 /tmp/beringia-stage/opt/beringia/tools/beringia/beringia config show --json
+          python3 /tmp/beringia-stage/opt/beringia/tools/beringia/beringia doctor --json || true
+      - name: Upload runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: beringia-runtime
+          path: dist/runtime/
+
+  launcher-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Test HostSetup & Launcher
+        if: hashFiles('tools/launcher/HostSetup/*.csproj') != ''
+        run: dotnet test tools/launcher/Beringia.Launcher.sln --configuration Release
+      - name: Publish single-file Beringia.exe
+        if: hashFiles('tools/launcher/Beringia.Launcher/*.csproj') != ''
+        run: |
+          dotnet publish tools/launcher/Beringia.Launcher/Beringia.Launcher.csproj \
+            -c Release -r win-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o dist/launcher
+      - name: Upload Windows launcher
+        if: hashFiles('dist/launcher/Beringia.exe') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: beringia-launcher-win-x64
+          path: dist/launcher/
