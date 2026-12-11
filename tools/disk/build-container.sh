@@ -20,6 +20,11 @@
 #   the System volume, and /Applications/Safari.app points at it there: LaunchServices does not register a bundle
 #   reachable only through Preboot (run 20261203-134432: `open -a` found no application at all).
 # - The framework links the OS cryptex merge lost (tools/disk/framework-links.py) are made once, here.
+# - No file where a dylib of the dyld shared cache is (tools/disk/cache-shadows.py): what SOURCE_IMAGE has of those is
+#   not copied, and a System volume that ends up with one is refused. To dyld such a file replaces the cache's dylib,
+#   and every program that uses it loses its prebuilt loader. The bring-up's tree has one, /usr/lib/libSystem.B.dylib,
+#   extracted from the cache before the tree had a cache: with it every launch built its loaders anew, a fifth of a
+#   boot's CPU time (docs/research/2026-12-12-boot-record.md).
 # - The bring-up overrides a machine without Bluetooth hardware needs (bringup_system, bringup_data below):
 #   BTAudioHALPlugin.driver out of the System volume's HAL plug-ins, bluetoothd disabled on the Data volume. A source
 #   that has them already is copied as it is.
@@ -106,6 +111,12 @@ grep -P '^/[^\t]+\t[^\t]+$' "$src/usr/share/firmlinks" > "$fl" || true
 echo "firmlinks: $(wc -l < "$fl")"
 while IFS=$'\t' read -r path _; do printf '%s/*\n' "$path"; done < "$fl" > "$ex"
 echo '/System/Volumes/*' >> "$ex"
+# and what stands where a dylib of the source's shared cache is (exit status 1: there are some; 2: no cache to read)
+shadows=$(python3 -I "$root/tools/disk/cache-shadows.py" "$src") || [ $? = 1 ]
+if [ -n "$shadows" ]; then
+	echo "not copied, the shared cache has them: $(tr '\n' ' ' <<< "$shadows")"
+	printf '%s\n' "$shadows" >> "$ex"
+fi
 
 # rsync without -H (above), and --inplace: no temporary file renamed into place. linux-apfs-rw renames by a link and
 # an unlink, which leaves the file a hard link's sibling records with one name (258 693 files in the first build, 2 510
@@ -182,6 +193,8 @@ if [ -d "$app/System/Applications/Safari.app" ]; then
 fi
 python3 -I "$root/tools/disk/framework-links.py" "$t" | tail -1
 bringup_system "$t"
+python3 -I "$root/tools/disk/cache-shadows.py" "$t" ||
+	{ echo "build-container: files of the System volume stand where the shared cache's dylibs are (above)" >&2; exit 1; }
 # SIP's file protection as the volume's own rootless.conf gives it (tools/disk/rootless.py): its com.apple.rootless
 # attributes now, through the mount, and SF_RESTRICTED on each inode it protects once the container is unmounted.
 cp "$t/System/Library/Sandbox/rootless.conf" "$rl"
