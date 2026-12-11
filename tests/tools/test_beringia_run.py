@@ -175,6 +175,21 @@ exit 1
         events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
         self.assertEqual([(e["phase"], e["state"]) for e in events], [("modules", "failed")])
 
+    def test_a_run_ended_on_request_is_not_a_failure(self):
+        (self.root / "proc_modules").write_text("", encoding="utf-8")
+        self._write_fake_desktop("""
+echo "BERINGIA_PHASE modules done 30.0"
+echo "==> ending the desktop run"
+exit 130
+""")
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "start", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout)
+        events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
+        self.assertEqual([(e["phase"], e["state"]) for e in events], [("modules", "done")])
+
     def test_status_reports_running_with_run_id(self):
         (self.root / "proc_modules").write_text("beringia_host 1000 0 - Live 0x0" + chr(10), encoding="utf-8")
         (self.state_dir / "desktop.pid").write_text(str(os.getpid()) + chr(10), encoding="utf-8")

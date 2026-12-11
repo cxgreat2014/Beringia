@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""scripts/run/desktop.sh, the entry for using the hosted macOS: nothing of the tests goes into its run.
+"""scripts/run/desktop.sh, the entry for using the hosted macOS: nothing of the tests goes into its run. What does go
+into the snapshot is Beringia's own: the CPU Metal bundle and the console channel's daemon (the user's decision,
+2026-12-12: `beringia exec` and `console` are for whoever uses the desktop, and the boot's phases are asked through it).
 
     python3 tests/tools/test_desktop_entry.py -v
 
@@ -18,7 +20,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 ENTRY = REPO / "scripts/run/desktop.sh"
 TEST_ONLY = ("probe-daemon.py", "tcc-grant.py", "remote-login.py", "gui-user.py", "hosted-settings.py",
-             "core-display-prefs.py", "display-stable.py", "windows-share.py", "chan-daemon.py", "fs-mount.py",
+             "core-display-prefs.py", "display-stable.py", "windows-share.py", "fs-mount.py",
              "redwindow", "capture-probe", "windowlist", "xm2v-read-whole", "org.beringia.")
 
 
@@ -35,7 +37,7 @@ class DesktopEntry(unittest.TestCase):
         for word in TEST_ONLY:
             self.assertNotIn(word, text, f"{word} belongs to the tests, not to the desktop entry")
 
-    def test_the_image_patch_is_the_bundle_and_nothing_else(self):
+    def test_the_image_patch_is_the_bundle_and_the_channel_daemon(self):
         m = re.search(r'--image-patch "((?:[^"\\]|\\.)*)"', code())
         self.assertTrue(m, "no --image-patch")
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,13 +46,14 @@ class DesktopEntry(unittest.TestCase):
             (bin_dir / "python3").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "' + str(log) + '"\n')
             (bin_dir / "python3").chmod(0o755)
             # as scripts/run/experiment.sh runs it: the mount point appended to the last command
-            patch = subprocess.run(["bash", "-c", 'bundle=/b/XnuCpuMetal.bundle; printf %s "' + m.group(1) + '"'],
+            patch = subprocess.run(["bash", "-c", 'bundle=/b/XnuCpuMetal.bundle; chand=/c/beringia-chand; printf %s "' + m.group(1) + '"'],
                                    capture_output=True, text=True).stdout
             r = subprocess.run(["bash", "-c", patch + ' "$MNT"'], env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "MNT": "/mnt/x"},
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             steps = log.read_text().splitlines()
-        self.assertEqual(steps, ["-I tools/disk/copy-into.py /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x"])
+        self.assertEqual(steps, ["-I tools/disk/copy-into.py /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
+                                 "-I tools/disk/chan-daemon.py /c/beringia-chand /mnt/x"])
 
     def test_the_viewer_shows_macos_alone_and_takes_input(self):
         text = code()
