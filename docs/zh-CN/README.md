@@ -28,12 +28,12 @@
 ## 长什么样
 
 <p align="center">
-  <img src="../images/readme/desktop-apps.png" alt="托管的 macOS 桌面：系统设置、文本编辑、计算器和 Dock" width="49%">
-  <img src="../images/readme/desktop-safari.png" alt="托管的 macOS 里的 Safari，打开 Linux 一侧提供的页面" width="49%">
+  <img src="../images/readme/desktop.png" alt="托管的 macOS 登录后的桌面：菜单栏、小组件和 Dock" width="49%">
+  <img src="../images/readme/lock-screen.png" alt="托管的 macOS 的锁屏界面，等待输入账号 beringia 的密码" width="49%">
 </p>
 <p align="center"><sub>
-  Windows PC 的 WSL2 里托管的 macOS 26，1280x800：系统设置、文本编辑和计算器（左）；Safari 经半虚拟化网卡打开
-  Linux 一侧的页面（右）。run <code>20261209-082008</code> 的原始截图，未经修饰。
+  Windows PC 的 WSL2 里托管的 macOS 26，1280x800，由 PC 的显卡绘制：登录后的桌面（左）和锁屏界面（右）。
+  run <code>20261209-155152</code> 里显示服务送出的原始帧，未经修饰。
 </sub></p>
 
 ## 适合我吗？
@@ -113,7 +113,7 @@ sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显
 | | 状态 | 证据 |
 |---|---|---|
 | 启动到桌面 | 4 个托管 CPU 上的 macOS 26；内核启动后约 29 秒桌面可用（预热过的镜像） | run `20261209-122627`，[开机记录](../research/2026-12-09-boot-speed.md) |
-| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari、系统设置、文本编辑、计算器能打开并绘制 | Chrome：基线 run `20261207-012709`（17 项端到端检查，无失败，[baseline.md](../baseline.md)）；其余：上面的截图，run `20261209-082008` |
+| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari、系统设置、文本编辑、计算器能打开并绘制 | Chrome：基线 run `20261207-012709`（17 项端到端检查，无失败，[baseline.md](../baseline.md)）；其余：端到端 run `20261209-082008` |
 | 网络 | macOS 通过半虚拟化以太网用 DHCP 拿到地址；`beringia exec` 可以在里面执行命令 | 基线 run `20261207-012709` |
 | 显示 | 通过远端 Metal 设备在主机显卡上渲染：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧 | run `20261209-115515`，[显示记录](../research/2026-12-09-display-frame-rate.md) |
 | CPU | 可配置 1 到 64 个托管 CPU；1、2、4 个 CPU 的开机有测量。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |

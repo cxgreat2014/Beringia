@@ -38,6 +38,6 @@ are Apple's; users supply their own. macOS is a trademark of Apple Inc. Beringia
   by Walter Holt Rose, from Wikimedia Commons, licensed
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0). Changes: scaled to 1920 pixels wide and cropped to
   1920x864. The changed picture is under the same license.
-- `docs/images/readme/desktop-*.png` are unedited screenshots of the hosted macOS made by Beringia's end-to-end test
-  (run `20261209-082008`). The software shown in them is its owners' (macOS and its applications: Apple Inc.); the
+- `docs/images/readme/desktop.png` and `docs/images/readme/lock-screen.png` are unedited frames of the hosted macOS as
+  Beringia's display server presented them (run `20261209-155152`). The software shown in them is its owners' (macOS and its applications: Apple Inc.); the
   screenshots are here to show what the project does.

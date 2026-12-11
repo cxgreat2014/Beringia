@@ -36,12 +36,12 @@ CPU from one kernel to the other and back in about 1.4 microseconds.
 ## What it looks like
 
 <p align="center">
-  <img src="docs/images/readme/desktop-apps.png" alt="The hosted macOS desktop: System Settings, TextEdit, Calculator and the Dock" width="49%">
-  <img src="docs/images/readme/desktop-safari.png" alt="Safari in the hosted macOS, showing a page served by the Linux side" width="49%">
+  <img src="docs/images/readme/desktop.png" alt="The hosted macOS desktop after login: menu bar, widgets and the Dock" width="49%">
+  <img src="docs/images/readme/lock-screen.png" alt="The hosted macOS lock screen, asking for the password of the account beringia" width="49%">
 </p>
 <p align="center"><sub>
-  macOS 26 hosted in WSL2 on a Windows PC, 1280x800: System Settings, TextEdit and Calculator (left); Safari loading a
-  page from the Linux side over the paravirtual network (right). Unedited screenshots of run <code>20261209-082008</code>.
+  macOS 26 hosted in WSL2 on a Windows PC, 1280x800, drawn on the PC's GPU: the desktop after login (left) and the
+  lock screen (right). Frames as the display server presented them in run <code>20261209-155152</code>, unedited.
 </sub></p>
 
 ## Is this for me?
@@ -125,7 +125,7 @@ Status of 2026-12-09. Every line names the run or the page that shows it; what n
 | | State | Evidence |
 |---|---|---|
 | Boot to the desktop | macOS 26 on 4 hosted CPUs; the desktop is usable about 29 s after the kernel starts (warm image) | run `20261209-122627`, [the boot record](docs/research/2026-12-09-boot-speed.md) |
-| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari, System Settings, TextEdit and Calculator open and draw | Chrome: baseline run `20261207-012709` (17 end-to-end checks, none failed, [docs/baseline.md](docs/baseline.md)); the others: the screenshots above, run `20261209-082008` |
+| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari, System Settings, TextEdit and Calculator open and draw | Chrome: baseline run `20261207-012709` (17 end-to-end checks, none failed, [docs/baseline.md](docs/baseline.md)); the others: the end-to-end run `20261209-082008` |
 | Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `beringia exec` runs a command in it | baseline run `20261207-012709` |
 | Display | Rendered on the host's GPU through a remote Metal device: 27-38 frames a second at 1280x800. **Not smooth yet**; the goal is 144 at 1920x1080 | run `20261209-115515`, [the display record](docs/research/2026-12-09-display-frame-rate.md) |
 | CPUs | 1 to 64 hosted CPUs can be configured; boots with 1, 2 and 4 are measured. A host call's round trip takes 1.4 us in the self-test (it was 20 us) | [the boot record](docs/research/2026-12-09-boot-speed.md) |
