@@ -121,9 +121,21 @@ static u64 build_dt(u8 *base, u64 room)
 		u8 seed[64];
 
 		bh_random(seed, sizeof(seed));	/* what the booter hands the kernel for its early entropy */
-		dt_node(&b, 2, 1);
+		dt_node(&b, ldr.boot_uuid[0] ? 4 : 2, 1);
 		dt_str(&b, "name", "chosen");
 		dt_prop(&b, "random-seed", seed, sizeof(seed));
+		if (ldr.boot_uuid[0]) {
+			/*
+			 * The volume group to boot, as the EFI booter names it on an Intel Mac: both properties, the same value
+			 * (XNU bsd/kern/kern_sysctl.c, sysctl_bootobjectspath: "populated by efiboot and they are alias"). With
+			 * boot-uuid XNU takes the root device from the resource boot-uuid-media (IOFindBSDRoot,
+			 * iokit/bsddev/IOKitBSDInit.cpp) and not from rd=; AppleFileSystemDriver publishes it: with
+			 * apfs-preboot-uuid, the System volume of that group. kern.bootuuid, kern.apfsprebootuuid and
+			 * kern.bootobjectspath come from these too; libignition and launchd look on Preboot under that name.
+			 */
+			dt_str(&b, "boot-uuid", ldr.boot_uuid);
+			dt_str(&b, "apfs-preboot-uuid", ldr.boot_uuid);
+		}
 		{
 			u32 dtmap[2];
 

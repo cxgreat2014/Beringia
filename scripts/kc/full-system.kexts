@@ -19,6 +19,10 @@
 #                                      GPUWranglerOpenWithTimeout before WindowServer brings up any display
 #   IOSurface                          IOSurfaceRoot: Metal's device enumeration (from CoreDisplay) waits for it in
 #                                      ioSurfaceConnectInternal
+#   AppleFileSystemDriver              publishes the root volume when the loader names it by UUID in /chosen
+#                                      (boot_uuid=): the System volume of that APFS volume group becomes the resource
+#                                      boot-uuid-media, which IOFindBSDRoot waits for. It matches on the resource
+#                                      boot-uuid and does nothing in a boot by rd=
 #   lifs                               LiveFS, FSKit's kernel side: without its user client fskitd exits ("sending
 #                                      mach port to kernel"), and diskarbitrationd -> storagekitd -> loginwindow's
 #                                      desktop picture wait for it
@@ -54,6 +58,7 @@ AppleEFIRuntime.kext
 AppleEFIRuntime.kext/Contents/PlugIns/AppleEFINVRAM.kext
 AppleEffaceableStorage.kext
 apfs.kext
+AppleFileSystemDriver.kext
 AppleFSCompressionTypeZlib.kext
 AppleFSCompressionTypeDataless.kext
 IOSerialFamily.kext

@@ -21,6 +21,9 @@
 #   BERINGIA_OSK_FILE=PATH         the DSMOS key from your own Mac, for BeringiaSMC (docs/setup/macos-assets.md)
 #   BERINGIA_FB=WIDTHxHEIGHT       the boot framebuffer (default: the loader's, 1280x800; empty for none), shown by
 #                                  tools/debug/fbshot.py through /dev/beringia-fb
+#   BERINGIA_BOOT_UUID=UUID        the APFS volume group UUID of the system on the disk: the loader names it in
+#                                  /chosen (boot-uuid, apfs-preboot-uuid) as the booter of a Mac does, and XNU takes
+#                                  the root volume by it instead of rd=. Unset: not named
 #   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image (scripts/run/disk-copy.sh);
 #                                  default scripts/lib/env.sh's; empty: no copy
 #   BERINGIA_RUN_ID=ID             use this run id (scripts/run/experiment.sh sets it); default: the date and time
@@ -129,6 +132,8 @@ if [ -n "${BERINGIA_OSK_FILE:-}" ]; then
 fi
 fb_param=
 [ -z "${BERINGIA_FB+set}" ] || fb_param="fb=$BERINGIA_FB"
+uuid_param=
+[ -z "${BERINGIA_BOOT_UUID:-}" ] || uuid_param="boot_uuid=$BERINGIA_BOOT_UUID"
 
 # The per-run directory on the Windows side: never reused, so one run's evidence is not overwritten by the next.
 run_dir=
@@ -152,6 +157,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "boot_args=${BERINGIA_BOOT_ARGS:-<loader default>}"
 		echo "ramdisk=${BERINGIA_RAMDISK:-<none>}"
 		echo "disk=${BERINGIA_DISK:-<none>}"
+		echo "boot_uuid=${BERINGIA_BOOT_UUID:-<none>}"
 		echo "golden=${BERINGIA_GOLDEN:-<none>}"
 		[ -z "${BERINGIA_NOTE:-}" ] || echo "note=$BERINGIA_NOTE"
 		echo "dsmos_key=$([ -n "$osk_param" ] && echo supplied || echo none)"
@@ -314,7 +320,7 @@ owner_uid=$(stat -c %u "$BERINGIA_ROOT")
 [ "$owner_uid" = 0 ] || install -d -m 0700 -o "$owner_uid" -g "$(stat -c %g "$BERINGIA_ROOT")" "$BERINGIA_STATE/mux-$owner_uid"
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
 insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
-	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
+	${fb_param:+"$fb_param"} ${uuid_param:+"$uuid_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
 loaded_xnu=1
 trap - EXIT
 flock -u 9	# the loaded modules now mark the run as active; stop.sh may take the lock

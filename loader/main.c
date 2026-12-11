@@ -21,6 +21,7 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/cpumask.h>
+#include <linux/ctype.h>
 #include "loader.h"
 
 static char *kernel = "/lib/firmware/beringia/kernel";
@@ -42,6 +43,9 @@ MODULE_PARM_DESC(ncpus, "how many hosted XNU CPUs to run (1..64); XNU's boot arg
 static char *osk = "";
 module_param(osk, charp, 0);
 MODULE_PARM_DESC(osk, "a file with the 64-character DSMOS key (OSK0 then OSK1) from your own Mac, for BeringiaSMC");
+static char *boot_uuid = "";
+module_param(boot_uuid, charp, 0444);
+MODULE_PARM_DESC(boot_uuid, "the APFS volume group UUID of the system on disk=, as the booter names it in /chosen (\"\": not named)");
 static char *fb = "1280x800";
 module_param(fb, charp, 0444);
 MODULE_PARM_DESC(fb, "the boot framebuffer, WIDTHxHEIGHT at 32 bpp (/dev/beringia-fb); \"\" or 0 for none");
@@ -265,6 +269,31 @@ static int read_osk(void)
 	return 0;
 }
 
+/* 8-4-4-4-12 hexadecimal digits. Stored in upper case: libignition uses the string as a directory name on Preboot. */
+static int parse_boot_uuid(void)
+{
+	int i;
+
+	if (!boot_uuid[0])
+		return 0;
+	for (i = 0; i < 36; i++) {
+		char c = boot_uuid[i];
+		bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+
+		if (dash ? c != '-' : !isxdigit(c))
+			break;
+		ldr.boot_uuid[i] = toupper(c);
+	}
+	if (i != 36 || boot_uuid[36]) {
+		ldr.boot_uuid[0] = 0;
+		bh_logf("xnu: boot_uuid=%s: want a UUID, 8-4-4-4-12 hexadecimal digits", boot_uuid);
+		return -EINVAL;
+	}
+	ldr.boot_uuid[36] = 0;
+	bh_logf("xnu: /chosen names the boot volume group %s", ldr.boot_uuid);
+	return 0;
+}
+
 static int parse_fb(void)
 {
 	unsigned int w, h;
@@ -321,6 +350,9 @@ static int __init ldr_init(void)
 		return err;
 	ldr.ramdisk_path = ramdisk[0] ? ramdisk : NULL;
 	err = parse_fb();
+	if (err)
+		return err;
+	err = parse_boot_uuid();
 	if (err)
 		return err;
 	err = read_osk();
