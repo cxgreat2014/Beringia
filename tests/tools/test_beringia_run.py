@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Tests for `beringia start [--json]`, `beringia stop`, and `beringia status --json`."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+BERINGIA_CLI = REPO / "tools" / "beringia" / "beringia"
+sys.path.insert(0, str(REPO / "tools" / "beringia"))
+
+import runner as brunner  # noqa: E402
+
+
+class TestBeringiaRun(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.state_dir = self.root / "state"
+        self.state_dir.mkdir()
+        self.fake_desktop = self.root / "fake-desktop.sh"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _write_fake_desktop(self, body: str):
+        self.fake_desktop.write_text("#!/usr/bin/env bash" + chr(10) + body + chr(10), encoding="utf-8")
+        self.fake_desktop.chmod(0o755)
+
+    def _env(self):
+        return dict(
+            os.environ,
+            BERINGIA_STATE_DIR=str(self.state_dir),
+            BERINGIA_DESKTOP_SCRIPT=str(self.fake_desktop),
+            BERINGIA_PROC_MODULES=str(self.root / "proc_modules"),
+        )
+
+    def test_status_stopped_when_idle(self):
+        (self.root / "proc_modules").write_text("ext4 1000 0 - Live 0x0" + chr(10), encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "status", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["state"], "stopped")
+        self.assertEqual(data["run_id"], "")
+
+    def test_stop_succeeds_when_already_stopped(self):
+        (self.root / "proc_modules").write_text("", encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "stop", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["state"], "stopped")
+
+    def test_start_emits_ordered_phase_events_and_records_status(self):
+        (self.root / "proc_modules").write_text("", encoding="utf-8")
+        self._write_fake_desktop("""
+set -e
+if [ "${1:-}" = "--stop" ]; then
+  rm -f "$BERINGIA_STATE_DIR/desktop.pid"
+  exit 0
+fi
+echo "BERINGIA_PHASE modules done"
+echo "BERINGIA_PHASE kernel done"
+echo "BERINGIA_PHASE windowserver done"
+echo "BERINGIA_PHASE login done"
+echo "==> macOS is up (run 20261211-120000). Close the viewer"
+echo "BERINGIA_PHASE desktop done"
+""")
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "start", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, f"stderr={r.stderr} stdout={r.stdout}")
+        events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
+        phases = [e["phase"] for e in events]
+        self.assertEqual(phases, ["modules", "kernel", "windowserver", "login", "desktop"])
+        for e in events:
+            self.assertIn(e["state"], ("running", "done"))
+            self.assertIsInstance(e["t"], (int, float))
+            self.assertGreaterEqual(e["t"], 0.0)
+        self.assertEqual(events[-1]["state"], "done")
+        self.assertEqual(events[-1].get("run_id"), "20261211-120000")
+
+    def test_duplicate_start_rejected_when_already_running(self):
+        (self.root / "proc_modules").write_text("beringia_host 1000 0 - Live 0x0" + chr(10), encoding="utf-8")
+        (self.state_dir / "desktop.pid").write_text(str(os.getpid()) + chr(10), encoding="utf-8")
+        (self.state_dir / "status.json").write_text(json.dumps({"state": "running", "run_id": "20261211-111111"}), encoding="utf-8")
+
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "start", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
+        self.assertTrue(events, "expected JSON error event")
+        last = events[-1]
+        self.assertEqual(last["state"], "failed")
+        self.assertIn("error", last)
+        self.assertIn("docs/debugging.md#", last["help"])
+
+    def test_start_failure_emits_error_and_help_link(self):
+        (self.root / "proc_modules").write_text("", encoding="utf-8")
+        self._write_fake_desktop("""
+echo "error: the GPU artifacts are stale" >&2
+exit 1
+""")
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "start", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
+        self.assertTrue(events)
+        last = events[-1]
+        self.assertEqual(last["state"], "failed")
+        self.assertIn("stale", last["error"])
+        self.assertIn("docs/debugging.md#", last["help"])
+
+    def test_status_reports_running_with_run_id(self):
+        (self.root / "proc_modules").write_text("beringia_host 1000 0 - Live 0x0" + chr(10), encoding="utf-8")
+        (self.state_dir / "desktop.pid").write_text(str(os.getpid()) + chr(10), encoding="utf-8")
+        (self.state_dir / "status.json").write_text(json.dumps({"state": "running", "run_id": "20261211-123456"}), encoding="utf-8")
+
+        r = subprocess.run(
+            [sys.executable, str(BERINGIA_CLI), "status", "--json"],
+            env=self._env(), capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["state"], "running")
+        self.assertEqual(data["run_id"], "20261211-123456")
+
+
+if __name__ == "__main__":
+    unittest.main()

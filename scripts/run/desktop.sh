@@ -70,13 +70,20 @@ fi
 export BERINGIA_GATE=p1-gpu BERINGIA_BOOT_ARGS=$_desktop_boot_args
 _desktop_do=()
 [ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
+_emit_phase() { [ "${BERINGIA_EMIT_PHASES:-0}" = 1 ] && echo "BERINGIA_PHASE $1 $2" || true; }
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"
+_emit_phase modules running
 display_side_start "$log_dir" desktop
 "$root/scripts/run/experiment.sh" --note "desktop" --keep-running --shots 60 "${_desktop_do[@]}" \
 	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle" \
 	> "$log_dir/experiment.log" 2>&1 || { tail -5 "$log_dir/experiment.log" >&2; die "the boot failed ($log_dir/experiment.log)"; }
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
+_emit_phase modules done
+_emit_phase kernel done
+_emit_phase windowserver done
+_emit_phase login done
+_emit_phase desktop done
 log "macOS is up (run $run_id). Close the viewer's window, press Ctrl-C here or run $0 --stop to end it."
 
 t0=$(date +%s)
