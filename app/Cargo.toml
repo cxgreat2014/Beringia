@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The beringia command and its libraries (README.md).
+[workspace]
+resolver = "2"
+members = ["beringia-formats", "beringia-image", "beringia"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4.6", features = ["derive"] }
+
+[profile.release]
+strip = true
