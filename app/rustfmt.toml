@@ -1,2 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # the tree's line length (as the C and the shell here)
 max_width = 120
