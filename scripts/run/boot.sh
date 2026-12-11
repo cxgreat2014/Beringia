@@ -307,6 +307,11 @@ loaded_host=1
 for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV"; do
 	[ ! -c "$cdev" ] || chown "$(stat -c %u "$BERINGIA_ROOT")" "$cdev"
 done
+# That user's `beringia` keeps its multiplexer's socket in $XDG_RUNTIME_DIR, else in a directory of the user's in this
+# instance's state directory (tools/beringia/beringia, mux_paths), which only root can make: without it a session that
+# has no XDG_RUNTIME_DIR (runuser, `wsl -u USER`, a service) has no place for the socket and cannot use the channel.
+owner_uid=$(stat -c %u "$BERINGIA_ROOT")
+[ "$owner_uid" = 0 ] || install -d -m 0700 -o "$owner_uid" -g "$(stat -c %g "$BERINGIA_ROOT")" "$BERINGIA_STATE/mux-$owner_uid"
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
 insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
