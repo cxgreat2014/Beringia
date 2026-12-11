@@ -192,6 +192,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
 | `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring |
+| `app/` | GPL-2.0-only | The `beringia` command in Rust; the system-image builder is its first part ([app/README.md](app/README.md)) |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |

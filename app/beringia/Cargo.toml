@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[package]
+name = "beringia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+clap.workspace = true
