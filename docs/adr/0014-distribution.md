@@ -2,6 +2,9 @@
 # ADR 0014: Distribution Boundaries and Stock WSL2 Kernel Compatibility
 
 Status: Accepted (2026-12-09, Decisions D1–D5; Phase 0 I1/I2/I6).
+Amended 2026-12-12: the user chose Rust for the Windows launcher too (one code base with the image builder and the
+management command; `docs/superpowers/plans/2026-12-12-image-builder.md`). Item 4's C#/.NET 8 no longer holds; an ADR
+of its own follows with that plan's phase 4.
 
 ## Context
 
