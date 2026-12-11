@@ -4,10 +4,13 @@
 #
 # Everything Beringia downloads or builds lives under BERINGIA_WORK (default ~/beringia-work), never in the
 # repository. Any path below can be overridden from the environment or from a local file, $BERINGIA_ROOT/local.env
-# (git-ignored), e.g. to reuse a toolchain that is already built elsewhere.
+# (git-ignored), e.g. to reuse a toolchain that is already built elsewhere. BERINGIA_LOCAL_ENV names another such file;
+# set and empty, none is read (the tests: their result must not depend on the machine's own settings).
 
 BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
-[ -f "$BERINGIA_ROOT/local.env" ] && . "$BERINGIA_ROOT/local.env"
+_beringia_local=${BERINGIA_LOCAL_ENV-$BERINGIA_ROOT/local.env}
+[ -n "$_beringia_local" ] && [ -f "$_beringia_local" ] && . "$_beringia_local"
+unset _beringia_local
 
 # User-facing configuration (~/.config/beringia/config.toml, docs/config.md).
 # Only fills variables not already set by the caller or local.env.

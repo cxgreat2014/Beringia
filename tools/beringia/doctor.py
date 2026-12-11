@@ -16,6 +16,7 @@ import plistlib
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from typing import Callable, Optional, Tuple
@@ -25,6 +26,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import config as bconfig  # noqa: E402
+import kcrc  # noqa: E402
 
 REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
 REQUIRED_MACOS_BUILD = "25A353"
@@ -38,8 +40,12 @@ class DoctorProbes:
     uname_release: Optional[str] = None
     proc_cmdline: Optional[str] = None
     proc_iomem: Optional[str] = None
+    proc_mounts: Optional[str] = None
     module_path: Optional[str] = None
     module_vermagic: Optional[str] = None
+    module_versions: Optional[dict] = None      # symbol -> CRC the module asks for (with module_vermagic)
+    kernel_crcs_fn: Optional[Callable[[], Tuple[Optional[dict], str]]] = None   # (running kernel's CRCs, where from)
+    env: Optional[dict] = None                  # the settings as scripts/lib/env.sh resolves them
     dxg_path: str = "/dev/dxg"
     wayland_socket: str = "/mnt/wslg/runtime-dir/wayland-0"
     free_bytes: Optional[int] = None
@@ -66,48 +72,126 @@ def _check_wsl2(probes: DoctorProbes) -> dict:
     return _item("wsl2", "fail", f"Not running on WSL2 ({ver.strip()[:80] or 'unreadable /proc/version'})", "host.setup_wsl2")
 
 
-def _find_host_module(probes: DoctorProbes) -> Optional[pathlib.Path]:
+# The settings a run would use, from the place the run takes them from: scripts/lib/env.sh (the caller's environment,
+# local.env, then the configuration file). A check that looked anywhere else would judge paths no run reads.
+ENV_VARS = ("BERINGIA_WORK", "BERINGIA_ASSETS", "BERINGIA_KDK", "BERINGIA_KDK_EXTENSIONS", "BERINGIA_OSK_FILE",
+            "BERINGIA_GOLDEN", "BERINGIA_APFS_KO", "LINUX_KDIR")
+
+
+def effective_env(config_path=None) -> Optional[dict]:
+    script = '. "$1/scripts/lib/env.sh" > /dev/null 2>&1 || exit 3; shift; for v; do printf "%s=%s\\0" "$v" "${!v-}"; done'
+    env = dict(os.environ)
+    if config_path:
+        env["BERINGIA_CONFIG"] = str(config_path)
+    try:
+        r = subprocess.run(["bash", "-c", script, "bash", str(REPO_ROOT), *ENV_VARS], capture_output=True, env=env, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = {}
+    for field in r.stdout.split(bytes(1)):
+        k, sep, v = field.decode("utf-8", "replace").partition("=")
+        if sep:
+            out[k] = v
+    return out if set(ENV_VARS) <= set(out) else None
+
+
+def _fallback_env(cfg: dict) -> dict:
+    """Without scripts/lib/env.sh: the configuration file, the environment, env.sh's defaults."""
+    paths = cfg.get("paths", {})
+    work = os.environ.get("BERINGIA_WORK") or str(pathlib.Path.home() / "beringia-work")
+    assets = paths.get("assets") or os.environ.get("BERINGIA_ASSETS") or f"{work}/assets/{REQUIRED_MACOS_BUILD}"
+    kdk = paths.get("kdk") or os.environ.get("BERINGIA_KDK") or f"{work}/kdk/{REQUIRED_MACOS_BUILD}"
+    return {
+        "BERINGIA_WORK": work,
+        "BERINGIA_ASSETS": assets,
+        "BERINGIA_KDK": kdk,
+        "BERINGIA_KDK_EXTENSIONS": os.environ.get("BERINGIA_KDK_EXTENSIONS") or f"{kdk}/System/Library/Extensions",
+        "BERINGIA_OSK_FILE": paths.get("osk_file") or os.environ.get("BERINGIA_OSK_FILE", ""),
+        "BERINGIA_GOLDEN": os.environ.get("BERINGIA_GOLDEN", f"{assets}/system.warm.img"),
+        "BERINGIA_APFS_KO": os.environ.get("BERINGIA_APFS_KO", ""),
+        "LINUX_KDIR": os.environ.get("LINUX_KDIR", ""),
+    }
+
+
+def _find_modules(probes: DoctorProbes, env: dict) -> list:
+    """The modules a run loads, the host module first: the tree's own builds, else an installed runtime's; and
+    linux-apfs-rw's, when the settings name one (scripts/run/experiment.sh loads it)."""
     if probes.module_path is not None:
         p = pathlib.Path(probes.module_path)
-        return p if p.is_file() else None
-    for cand in [
-        REPO_ROOT / "host" / "beringia_host.ko",
-        pathlib.Path("/opt/beringia/modules/beringia_host.ko"),
-    ]:
-        if cand.is_file():
-            return cand
-    return None
+        return [p] if p.is_file() else []
+    out = []
+    for name, sub in (("beringia_host.ko", "host"), ("beringia_xnu.ko", "loader")):
+        for cand in (REPO_ROOT / sub / name, pathlib.Path("/opt/beringia/modules") / name):
+            if cand.is_file():
+                out.append(cand)
+                break
+        else:
+            if name == "beringia_host.ko":
+                return []
+    apfs = env.get("BERINGIA_APFS_KO") or ""
+    if apfs and pathlib.Path(apfs).is_file():
+        out.append(pathlib.Path(apfs))
+    return out
 
 
-def _get_mod_vermagic(mod_path: pathlib.Path, probes: DoctorProbes) -> str:
+def _module_facts(mod: pathlib.Path, probes: DoctorProbes):
+    """(vermagic, {symbol: CRC}) of a module; ("", {}) when it cannot be read as one."""
     if probes.module_vermagic is not None:
-        return probes.module_vermagic
+        return probes.module_vermagic, dict(probes.module_versions or {})
     try:
-        r = subprocess.run(["modinfo", "-F", "vermagic", str(mod_path)], capture_output=True, text=True, timeout=5)
-        if r.returncode == 0:
-            return r.stdout.strip()
-    except OSError:
-        pass
-    return ""
+        return kcrc.module_info(mod.read_bytes())
+    except (OSError, ValueError, struct.error):
+        return "", {}
 
 
-def _check_kernel_modules(probes: DoctorProbes) -> dict:
+def _running_kernel_crcs(probes: DoctorProbes):
+    if probes.kernel_crcs_fn is not None:
+        return probes.kernel_crcs_fn()
+    ver = probes.proc_version if probes.proc_version is not None else _read_text("/proc/version")
+    mounts = probes.proc_mounts if probes.proc_mounts is not None else _read_text("/proc/mounts")
+    return kcrc.running_kernel_crcs(ver, mounts)
+
+
+def _check_kernel_modules(probes: DoctorProbes, env: dict) -> dict:
+    """Would the modules load? The release in vermagic must be the running kernel's, and every kernel symbol a module
+    imports must have the CRC the module was built with: a module built against another configuration of the same
+    release passes the first test and fails to load (docs/research/2026-12-09-launcher-phase0.md, I1)."""
     rel = probes.uname_release or platform.release()
-    mod = _find_host_module(probes)
-    if mod is None:
+    mods = _find_modules(probes, env)
+    if not mods:
         return _item("kernel_modules", "fail", "beringia_host.ko not found", "runtime.update_modules")
-    vermagic = _get_mod_vermagic(mod, probes)
-    if not vermagic:
-        return _item("kernel_modules", "fail", f"could not read vermagic from {mod}", "runtime.update_modules")
-    mod_rel = vermagic.split()[0]
-    if mod_rel != rel:
-        return _item(
-            "kernel_modules",
-            "fail",
-            f"kernel mismatch: running {rel}, module built for {mod_rel}",
-            "runtime.update_modules",
-        )
-    return _item("kernel_modules", "ok", f"beringia_host.ko matches {rel}")
+    facts = []
+    for mod in mods:
+        vermagic, versions = _module_facts(mod, probes)
+        if not vermagic:
+            return _item("kernel_modules", "fail", f"could not read vermagic from {mod}", "runtime.update_modules")
+        mod_rel = vermagic.split()[0]
+        if mod_rel != rel:
+            return _item("kernel_modules", "fail",
+                         f"kernel mismatch: running {rel}, {mod.name} built for {mod_rel}", "runtime.update_modules")
+        facts.append((mod, versions))
+    names = ", ".join(m.name for m, _ in facts)
+    crcs, where = _running_kernel_crcs(probes)
+    if crcs is None:
+        return _item("kernel_modules", "warn",
+                     f"{names}: built for {rel}; symbol versions not compared ({where}): a module built against "
+                     "another configuration of this release would not load")
+    checked = 0
+    for mod, versions in facts:
+        known = {s: c for s, c in versions.items() if s in crcs}       # the rest come from other modules
+        if not known:
+            return _item("kernel_modules", "warn",
+                         f"{mod.name}: built for {rel}, but it carries no symbol versions to compare")
+        bad = sorted(s for s, c in known.items() if crcs[s] != c)
+        if bad:
+            return _item("kernel_modules", "fail",
+                         f"{mod.name}: {len(bad)} of the {len(known)} kernel symbols it imports have another version in "
+                         f"the running kernel ({', '.join(bad[:3])}{', ...' if len(bad) > 3 else ''}): it was built "
+                         f"against another configuration of {rel} and would not load", "runtime.update_modules")
+        checked += len(known)
+    return _item("kernel_modules", "ok", f"{names}: release and all {checked} imported symbol versions match the running kernel")
 
 
 def _check_memory_reservation(cfg: dict, probes: DoctorProbes) -> dict:
@@ -150,11 +234,11 @@ def _check_wslg(probes: DoctorProbes) -> dict:
     return _item("wslg", "fail", f"WSLg Wayland socket not found at {probes.wayland_socket}", "host.enable_wslg")
 
 
-def _check_disk_space(cfg: dict, probes: DoctorProbes) -> dict:
+def _check_disk_space(env: dict, probes: DoctorProbes) -> dict:
     if probes.free_bytes is not None:
         free_b = probes.free_bytes
     else:
-        target = cfg.get("paths", {}).get("assets") or str(pathlib.Path.home())
+        target = env.get("BERINGIA_ASSETS") or str(pathlib.Path.home())
         while target and not os.path.exists(target):
             parent = os.path.dirname(target)
             if parent == target:
@@ -167,30 +251,14 @@ def _check_disk_space(cfg: dict, probes: DoctorProbes) -> dict:
     return _item("disk_space", "fail", f"only {free_gib:.1f} GiB free ({MIN_FREE_GIB} GiB required)", "host.free_disk_space")
 
 
-def _resolve_assets_dir(cfg: dict) -> pathlib.Path:
-    p = cfg.get("paths", {}).get("assets") or os.environ.get("BERINGIA_ASSETS")
-    if p:
-        return pathlib.Path(p)
-    work = os.environ.get("BERINGIA_WORK") or str(pathlib.Path.home() / "beringia-work")
-    return pathlib.Path(work) / "assets" / REQUIRED_MACOS_BUILD
-
-
-def _check_macos_assets(cfg: dict) -> dict:
-    assets_dir = _resolve_assets_dir(cfg)
+def _check_macos_assets(env: dict) -> dict:
+    assets_dir = pathlib.Path(env["BERINGIA_ASSETS"])
     if not assets_dir.is_dir():
         return _item("macos_assets", "fail", f"assets directory not found: {assets_dir}", "setup.assets.fetch")
     markers = [assets_dir / "final-root", assets_dir / "system.warm.img", assets_dir / "system.container.img"]
     if any(m.exists() for m in markers):
         return _item("macos_assets", "ok", f"macOS {REQUIRED_MACOS_BUILD} assets present at {assets_dir}")
     return _item("macos_assets", "fail", f"assets directory {assets_dir} is empty/incomplete", "setup.assets.fetch")
-
-
-def _resolve_kdk_dir(cfg: dict) -> pathlib.Path:
-    p = cfg.get("paths", {}).get("kdk") or os.environ.get("BERINGIA_KDK")
-    if p:
-        return pathlib.Path(p)
-    work = os.environ.get("BERINGIA_WORK") or str(pathlib.Path.home() / "beringia-work")
-    return pathlib.Path(work) / "kdk" / REQUIRED_MACOS_BUILD
 
 
 def _detect_kdk_build(kdk_dir: pathlib.Path) -> str:
@@ -203,23 +271,23 @@ def _detect_kdk_build(kdk_dir: pathlib.Path) -> str:
                         return data[key]
             except Exception:
                 pass
-    m = re.search(r"25A353", str(kdk_dir))
+    m = re.search(REQUIRED_MACOS_BUILD, str(kdk_dir))
     return m.group(0) if m else ""
 
 
-def _check_kdk(cfg: dict) -> dict:
-    kdk_dir = _resolve_kdk_dir(cfg)
-    ext_dir = kdk_dir / "System" / "Library" / "Extensions"
+def _check_kdk(env: dict) -> dict:
+    kdk_dir = pathlib.Path(env["BERINGIA_KDK"])
+    ext_dir = pathlib.Path(env["BERINGIA_KDK_EXTENSIONS"])     # the KDK's kexts, which may live apart from its headers
     if not ext_dir.is_dir():
         return _item("kdk", "fail", f"KDK extensions not found at {ext_dir}", "setup.kdk.import")
     build = _detect_kdk_build(kdk_dir)
     if build and build != REQUIRED_MACOS_BUILD:
         return _item("kdk", "fail", f"KDK build is {build}, expected {REQUIRED_MACOS_BUILD}", "setup.kdk.import")
-    return _item("kdk", "ok", f"KDK {build or REQUIRED_MACOS_BUILD} present at {kdk_dir}")
+    return _item("kdk", "ok", f"KDK {build or REQUIRED_MACOS_BUILD} present at {kdk_dir} (kexts: {ext_dir})")
 
 
-def _check_osk_key(cfg: dict) -> dict:
-    osk_path_str = cfg.get("paths", {}).get("osk_file") or os.environ.get("BERINGIA_OSK_FILE", "")
+def _check_osk_key(env: dict) -> dict:
+    osk_path_str = env.get("BERINGIA_OSK_FILE") or ""
     if not osk_path_str:
         return _item("osk_key", "fail", "DSMOS key path not configured (paths.osk_file)", "setup.key.check")
     osk_path = pathlib.Path(osk_path_str)
@@ -242,10 +310,11 @@ def _default_warm_check(img_path: pathlib.Path) -> Tuple[bool, str]:
     return False, f"missing provenance file beside {img_path} (run tools/disk/warm-golden.sh)"
 
 
-def _check_golden_image(cfg: dict, probes: DoctorProbes) -> dict:
-    assets_dir = _resolve_assets_dir(cfg)
-    golden_env = os.environ.get("BERINGIA_GOLDEN")
-    img_path = pathlib.Path(golden_env) if golden_env else (assets_dir / "system.warm.img")
+def _check_golden_image(env: dict, probes: DoctorProbes) -> dict:
+    golden = env.get("BERINGIA_GOLDEN") or ""
+    if not golden:
+        return _item("golden_image", "fail", "no golden image is configured (BERINGIA_GOLDEN is empty)", "setup.image.warm")
+    img_path = pathlib.Path(golden)
     if not img_path.is_file():
         return _item("golden_image", "fail", f"warm golden image not found at {img_path}", "setup.image.warm")
     checker = probes.warm_check_fn or _default_warm_check
@@ -255,28 +324,29 @@ def _check_golden_image(cfg: dict, probes: DoctorProbes) -> dict:
     return _item("golden_image", "fail", detail, "setup.image.warm")
 
 
-def run_doctor(cfg: Optional[dict] = None, probes: Optional[DoctorProbes] = None) -> list:
+def run_doctor(cfg: Optional[dict] = None, probes: Optional[DoctorProbes] = None, config_path=None) -> list:
     if cfg is None:
-        cfg = bconfig.load_config()
+        cfg = bconfig.load_config(config_path)
     if probes is None:
         probes = DoctorProbes()
+    env = probes.env if probes.env is not None else (effective_env(config_path) or _fallback_env(cfg))
     return [
         _check_wsl2(probes),
-        _check_kernel_modules(probes),
+        _check_kernel_modules(probes, env),
         _check_memory_reservation(cfg, probes),
         _check_gpu_dxg(cfg, probes),
         _check_wslg(probes),
-        _check_disk_space(cfg, probes),
-        _check_macos_assets(cfg),
-        _check_kdk(cfg),
-        _check_osk_key(cfg),
-        _check_golden_image(cfg, probes),
+        _check_disk_space(env, probes),
+        _check_macos_assets(env),
+        _check_kdk(env),
+        _check_osk_key(env),
+        _check_golden_image(env, probes),
     ]
 
 
 def cmd_doctor(args) -> int:
-    cfg = bconfig.load_config(getattr(args, "config_path", None))
-    items = run_doctor(cfg)
+    config_path = getattr(args, "config_path", None)
+    items = run_doctor(bconfig.load_config(config_path), config_path=config_path)
     if getattr(args, "json", False):
         print(json.dumps(items, indent=2, ensure_ascii=False))
     else:

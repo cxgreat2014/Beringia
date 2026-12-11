@@ -171,12 +171,13 @@ class TestConfigModule(unittest.TestCase):
         bconfig.set_value("paths.osk_file", "/tmp/custom-osk", self.cfg_path)
 
         script = (
-            f"BERINGIA_CONFIG={self.cfg_path!s} . {REPO}/scripts/lib/env.sh; "
+            f"BERINGIA_LOCAL_ENV= BERINGIA_CONFIG={self.cfg_path!s} . {REPO}/scripts/lib/env.sh; "
             'echo "$BERINGIA_NCPUS|$BERINGIA_FB|$BERINGIA_DISPLAY_PATH|'
             '$BERINGIA_NETWORK_ENABLED|$BERINGIA_BOOT_VERBOSE|'
             '$BERINGIA_ASSETS|$BERINGIA_KDK|$BERINGIA_OSK_FILE"'
         )
-        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        clean = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/")}
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=clean)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             r.stdout.strip(),
@@ -185,10 +186,10 @@ class TestConfigModule(unittest.TestCase):
 
         # Caller-set env var takes precedence over config.toml
         script2 = (
-            f"BERINGIA_NCPUS=2; BERINGIA_CONFIG={self.cfg_path!s}; . {REPO}/scripts/lib/env.sh; "
+            f"BERINGIA_NCPUS=2; BERINGIA_LOCAL_ENV=; BERINGIA_CONFIG={self.cfg_path!s}; . {REPO}/scripts/lib/env.sh; "
             'echo "$BERINGIA_NCPUS"'
         )
-        r2 = subprocess.run(["bash", "-c", script2], capture_output=True, text=True)
+        r2 = subprocess.run(["bash", "-c", script2], capture_output=True, text=True, env=clean)
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertEqual(r2.stdout.strip(), "2")
 

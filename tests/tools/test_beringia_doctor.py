@@ -78,6 +78,18 @@ def make_healthy_env(root: pathlib.Path):
         proc_iomem="20000000-dfffffff : Reserved" + chr(10) + "400000000-4ffffffff : Reserved" + chr(10),
         module_path=str(host_ko),
         module_vermagic="6.18.58.1-microsoft-standard-WSL2 SMP preempt mod_unload modversions",
+        module_versions={"module_layout": 0x1111, "printk": 0x2222, "bh_from_another_module": 0x3333},
+        kernel_crcs_fn=lambda: ({"module_layout": 0x1111, "printk": 0x2222, "kfree": 0x4444}, "probe"),
+        env={
+            "BERINGIA_WORK": str(root),
+            "BERINGIA_ASSETS": str(assets),
+            "BERINGIA_KDK": str(kdk),
+            "BERINGIA_KDK_EXTENSIONS": str(ext),
+            "BERINGIA_OSK_FILE": str(osk),
+            "BERINGIA_GOLDEN": str(golden),
+            "BERINGIA_APFS_KO": "",
+            "LINUX_KDIR": "",
+        },
         dxg_path=str(dxg),
         wayland_socket=str(wayland),
         free_bytes=120 * (1024 ** 3),
@@ -151,7 +163,7 @@ class TestDoctorChecks(unittest.TestCase):
 
         # 7. macos_assets missing fail
         cfg, probes, _ = make_healthy_env(self.root / "c7")
-        cfg["paths"]["assets"] = str(self.root / "no-assets")
+        probes.env["BERINGIA_ASSETS"] = str(self.root / "no-assets")
         res = {i["id"]: i for i in bdoctor.run_doctor(cfg, probes)}
         self.assertEqual(res["macos_assets"]["state"], "fail")
         self.assertTrue(res["macos_assets"]["fix"])
@@ -181,10 +193,54 @@ class TestDoctorChecks(unittest.TestCase):
         self.assertEqual(res["golden_image"]["state"], "fail")
         self.assertTrue(res["golden_image"]["fix"])
 
+    def test_kernel_modules_compares_symbol_versions_not_only_the_release(self):
+        # the same release, another configuration: one imported symbol has another CRC in the running kernel
+        cfg, probes, _ = make_healthy_env(self.root / "k1")
+        probes.kernel_crcs_fn = lambda: ({"module_layout": 0x9999, "printk": 0x2222}, "probe")
+        item = {i["id"]: i for i in bdoctor.run_doctor(cfg, probes)}["kernel_modules"]
+        self.assertEqual(item["state"], "fail")
+        self.assertIn("1 of the 2", item["detail"])
+        self.assertIn("module_layout", item["detail"])
+        self.assertEqual(item["fix"], "runtime.update_modules")
+
+        # the running kernel's image cannot be found: not a pass, not a failure, and it says what was not compared
+        cfg, probes, _ = make_healthy_env(self.root / "k2")
+        probes.kernel_crcs_fn = lambda: (None, "no image of the running kernel among /nowhere")
+        item = {i["id"]: i for i in bdoctor.run_doctor(cfg, probes)}["kernel_modules"]
+        self.assertEqual(item["state"], "warn")
+        self.assertIn("not compared", item["detail"])
+
+        # a symbol the kernel does not export comes from another module: it is no mismatch
+        cfg, probes, _ = make_healthy_env(self.root / "k3")
+        item = {i["id"]: i for i in bdoctor.run_doctor(cfg, probes)}["kernel_modules"]
+        self.assertEqual(item["state"], "ok")
+        self.assertIn("all 2 imported", item["detail"])
+
+    def test_paths_come_from_env_sh_and_local_env_wins_over_the_configuration_file(self):
+        local = self.root / "local.env"
+        local.write_text("BERINGIA_KDK=/from/local/kdk" + chr(10) + "BERINGIA_KDK_EXTENSIONS=/from/local/kexts" + chr(10), encoding="utf-8")
+        cfg_path = self.root / "cfg.toml"
+        cfg_path.write_text("[paths]" + chr(10) + 'kdk = "/from/config/kdk"' + chr(10) + 'assets = "/from/config/assets"' + chr(10), encoding="utf-8")
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.startswith("BERINGIA_") or k == "LINUX_KDIR":
+                    del os.environ[k]
+            os.environ["BERINGIA_LOCAL_ENV"] = str(local)
+            env = bdoctor.effective_env(cfg_path)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        self.assertIsNotNone(env)
+        self.assertEqual(env["BERINGIA_KDK"], "/from/local/kdk")
+        self.assertEqual(env["BERINGIA_KDK_EXTENSIONS"], "/from/local/kexts")
+        self.assertEqual(env["BERINGIA_ASSETS"], "/from/config/assets")
+        self.assertEqual(env["BERINGIA_GOLDEN"], "/from/config/assets/system.warm.img")
+
     def test_cli_json_returns_array_and_exit_code_1_on_fail(self):
         cfg_path = self.root / "cfg.toml"
         cfg_path.write_text('cpus = 4' + chr(10) + '[paths]' + chr(10) + 'assets = "/nonexistent/assets"' + chr(10) + 'kdk = "/nonexistent/kdk"' + chr(10) + 'osk_file = "/nonexistent/osk"' + chr(10), encoding="utf-8")
-        env = dict(os.environ, BERINGIA_CONFIG=str(cfg_path))
+        env = dict(os.environ, BERINGIA_CONFIG=str(cfg_path), BERINGIA_LOCAL_ENV="")
         r = subprocess.run(
             [sys.executable, str(BERINGIA_CLI), "doctor", "--json"],
             env=env, capture_output=True, text=True,

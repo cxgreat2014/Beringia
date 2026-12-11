@@ -44,7 +44,9 @@ XNU_SCOPE = ["xnu/series", "xnu/patches"]
 # This file: its patterns would match themselves.
 THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
 # Unit tests that give a script a fake golden image on purpose, to see it refused.
-FAKE_GOLDEN = ["tests/tools/test_golden_check.py"]
+FAKE_GOLDEN = ["tests/tools/test_golden_check.py",
+               "tests/tools/test_beringia_doctor.py",   # a made-up image, for the doctor's checks
+]
 
 
 def source_env(script, local_env=None, golden=None):
