@@ -103,3 +103,78 @@ fn a_file_that_is_not_a_manifest_is_an_error_that_names_it() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn audit_exits_with_0_1_or_2_and_says_what_it_found() {
+    let text = b". type=dir inode=2\n/set type=file\nusr type=dir inode=3\nbin type=dir inode=4\nls inode=5\n..\n..\n\
+        etc type=link inode=6\n..\n";
+    let manifest = scratch("audit.mtree", &beringia_testdata::manifest(text));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("audit-root");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::fs::write(root.join("usr/bin/ls"), "").unwrap();
+    std::os::unix::fs::symlink("private/etc", root.join("etc")).unwrap();
+    let audit = |more: &[&str]| {
+        let mut args = vec!["image", "audit", "--manifest", manifest.to_str().unwrap()];
+        args.extend_from_slice(more);
+        let out = beringia(&args);
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let here = root.to_str().unwrap();
+
+    let (code, stdout, stderr) = audit(&[here]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "manifest entries: 5; here: 5\nmissing: 0\nextra: 0\ndiffering: 0\n"
+        ),
+        "{stderr}"
+    );
+
+    std::fs::remove_file(root.join("usr/bin/ls")).unwrap();
+    std::fs::create_dir(root.join("usr/local")).unwrap();
+    std::fs::write(root.join("usr/local/stray"), "").unwrap();
+    let json = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("audit.json");
+    let (code, stdout, stderr) = audit(&["--json", json.to_str().unwrap(), here]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(1),
+            "manifest entries: 5; here: 4\nmissing: 1 (file 1)\nextra: 1 (dir 1)\ndiffering: 0\n\
+             missing, by top directories:\n        1  usr/bin/ls\nextra, by top directories:\n        1  usr/local\n"
+        ),
+        "{stderr}"
+    );
+    let findings = std::fs::read_to_string(&json).unwrap();
+    assert!(
+        findings.contains("\"path\": \"usr/bin/ls\"") && findings.contains("\"found\": \"dir with 1 below\""),
+        "{findings}"
+    );
+
+    let (code, stdout, _) = audit(&["--ignore", "/usr/", here]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "manifest entries: 2; here: 2\nmissing: 0\nextra: 0\ndiffering: 0\n"
+        )
+    );
+
+    // what could not be done is neither "the same" nor "different"
+    let nowhere = root.join("no-such-directory");
+    let (code, stdout, stderr) = audit(&[nowhere.to_str().unwrap()]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""));
+    assert!(
+        stderr.starts_with("beringia: ") && stderr.contains("no-such-directory"),
+        "{stderr}"
+    );
+    let garbage = scratch("audit-garbage.mtree", b"not a manifest");
+    let out = beringia(&["image", "audit", "--manifest", garbage.to_str().unwrap(), here]);
+    assert_eq!(out.status.code(), Some(2));
+}

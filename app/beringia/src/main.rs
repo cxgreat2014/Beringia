@@ -37,6 +37,25 @@ enum ImageCommand {
         #[command(subcommand)]
         command: ManifestCommand,
     },
+    /// Compare a tree with Apple's manifest: exit 0 when they agree, 1 when they differ, 2 when it could not be done
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Audit {
+        /// The manifest as a full update carries it (*.dmg.aea.x86.mtree)
+        #[arg(long, value_name = "FILE")]
+        manifest: PathBuf,
+        /// Write every finding here, as JSON
+        #[arg(long, value_name = "FILE")]
+        json: Option<PathBuf>,
+        /// Count extended attributes too
+        #[arg(long)]
+        xattrs: bool,
+        /// Leave this path out with all below it (from the root, without a leading slash); may be given again
+        #[arg(long, value_name = "PATH")]
+        ignore: Vec<String>,
+        /// The tree: a mounted system volume, or a staged root
+        root: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -52,25 +71,62 @@ fn main() -> ExitCode {
     let done = match Cli::parse().command {
         Command::Image { command } => match command {
             ImageCommand::Manifest { command } => match command {
-                ManifestCommand::List { file } => manifest_list(&file),
+                ManifestCommand::List { file } => manifest_list(&file).map_err(|message| (1, message)),
             },
+            #[cfg(unix)]
+            ImageCommand::Audit {
+                manifest,
+                json,
+                xattrs,
+                ignore,
+                root,
+            } => audit(&manifest, json.as_deref(), xattrs, &ignore, &root).map_err(|message| (2, message)),
         },
     };
     match done {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
+        Ok(code) => code,
+        Err((code, message)) => {
             eprintln!("beringia: {message}");
-            ExitCode::FAILURE
+            ExitCode::from(code)
+        }
+    }
+}
+
+/// Writes to standard output until the reader has what it wanted (`| head`): that is not an error.
+struct Out(BufWriter<io::StdoutLock<'static>>, bool);
+
+impl Out {
+    fn new() -> Self {
+        Out(BufWriter::new(io::stdout().lock()), false)
+    }
+
+    fn line(&mut self, line: &[u8]) -> Result<(), String> {
+        if !self.1 {
+            match self.0.write_all(line).and_then(|()| self.0.write_all(b"\n")) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => self.1 = true,
+                Err(e) => return Err(format!("writing to standard output: {e}")),
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        match self.0.flush() {
+            Err(e) if !self.1 && e.kind() != io::ErrorKind::BrokenPipe => {
+                Err(format!("writing to standard output: {e}"))
+            }
+            _ => Ok(()),
         }
     }
 }
 
 /// What `tools/disk/mtree.py list` prints for the same manifest: `type inode path`, `?` and `-` for what an entry
 /// does not say, `.` for the root.
-fn manifest_list(file: &Path) -> Result<(), String> {
+fn manifest_list(file: &Path) -> Result<ExitCode, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let records = manifest::records(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut out = BufWriter::new(io::stdout().lock());
+    let mut out = Out::new();
     let mut line = Vec::new();
     for record in records {
         let record = record.map_err(|e| format!("{}: {e}", file.display()))?;
@@ -85,16 +141,121 @@ fn manifest_list(file: &Path) -> Result<(), String> {
         );
         line.push(b' ');
         line.extend_from_slice(if record.path.is_empty() { b"." } else { &record.path });
-        line.push(b'\n');
-        match out.write_all(&line) {
-            Ok(()) => {}
-            // the reader has what it wanted (`| head`)
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
-            Err(e) => return Err(format!("writing the list: {e}")),
+        out.line(&line)?;
+        if out.1 {
+            break;
         }
     }
-    match out.flush() {
-        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(format!("writing the list: {e}")),
-        _ => Ok(()),
+    out.finish()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(unix)]
+fn audit(
+    manifest_file: &Path,
+    json: Option<&Path>,
+    xattrs: bool,
+    ignore: &[String],
+    root: &Path,
+) -> Result<ExitCode, String> {
+    use beringia_image::audit::{compare, Finding, Options, What};
+    use std::collections::BTreeMap;
+
+    let bytes = std::fs::read(manifest_file).map_err(|e| format!("{}: {e}", manifest_file.display()))?;
+    let records = manifest::records(&bytes).map_err(|e| format!("{}: {e}", manifest_file.display()))?;
+    let options = Options {
+        xattrs,
+        ignore: ignore
+            .iter()
+            .map(|path| path.trim_matches('/').as_bytes().to_vec())
+            .collect(),
+    };
+    let report = compare(records, root, &options).map_err(|e| e.to_string())?;
+    if let Some(json) = json {
+        let file = std::fs::File::create(json).map_err(|e| format!("{}: {e}", json.display()))?;
+        let mut file = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut file, &report)
+            .map_err(io::Error::from)
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.flush())
+            .map_err(|e| format!("{}: {e}", json.display()))?;
     }
+
+    let count = |findings: &[Finding], of: &dyn Fn(&Finding) -> String| {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for finding in findings {
+            *counts.entry(of(finding)).or_default() += 1;
+        }
+        counts
+    };
+    let listed = |counts: &BTreeMap<String, usize>| {
+        let parts: Vec<String> = counts.iter().map(|(name, n)| format!("{name} {n}")).collect();
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", parts.join(", "))
+        }
+    };
+    let what = |finding: &Finding| {
+        match finding.what {
+            What::Missing => "missing",
+            What::Extra => "extra",
+            What::Type => "type",
+            What::Links => "links",
+            What::Xattrs => "xattrs",
+            What::Unreadable => "unreadable",
+        }
+        .to_string()
+    };
+    // the first three directories of a path say where a group of findings is
+    let top = |finding: &Finding| {
+        let path = String::from_utf8_lossy(&finding.path);
+        path.split('/').take(3).collect::<Vec<_>>().join("/")
+    };
+    let mut out = Out::new();
+    out.line(format!("manifest entries: {}; here: {}", report.entries, report.present).as_bytes())?;
+    let kinds = count(&report.missing, &|finding| finding.expected.clone());
+    out.line(format!("missing: {}{}", report.missing.len(), listed(&kinds)).as_bytes())?;
+    let kinds = count(&report.extra, &|finding| {
+        finding
+            .found
+            .split(' ')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(',')
+            .to_string()
+    });
+    out.line(format!("extra: {}{}", report.extra.len(), listed(&kinds)).as_bytes())?;
+    out.line(
+        format!(
+            "differing: {}{}",
+            report.differing.len(),
+            listed(&count(&report.differing, &what))
+        )
+        .as_bytes(),
+    )?;
+    for (title, findings) in [
+        ("missing", &report.missing),
+        ("extra", &report.extra),
+        ("differing", &report.differing),
+    ] {
+        if findings.is_empty() {
+            continue;
+        }
+        out.line(format!("{title}, by top directories:").as_bytes())?;
+        let mut tops: Vec<(String, usize)> = count(findings, &top).into_iter().collect();
+        tops.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (dir, n) in tops.iter().take(25) {
+            out.line(format!("  {n:7}  {}", if dir.is_empty() { "." } else { dir }).as_bytes())?;
+        }
+        if tops.len() > 25 {
+            out.line(format!("  and {} more", tops.len() - 25).as_bytes())?;
+        }
+    }
+    out.finish()?;
+    Ok(if report.is_clean() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }

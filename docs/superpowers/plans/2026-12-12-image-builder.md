@@ -144,12 +144,13 @@
 - 范围修订（2026-12-12，Task 2 的发现）：苹果的清单只给出路径、类型、inode（硬链接分组）、扩展属性个数与摘要；所以这一步能核对的是**缺什么、多什么、类型、硬链接、扩展属性个数**。属主、权限、标志、大小、内容摘要要对着更新包的归档条目和 `digest.db` 核对，放到第 1 阶段取得这些输入之后；下面 `What` 里的 `Mode`、`Owner`、`Flags`、`Size`、`Digest` 到那时才有数据来源。
 - Produces: `audit::compare(records: impl Iterator<Item = Record>, root: &Path, opts: &Options) -> Report`；`Report { missing: Vec<Finding>, extra: Vec<Finding>, differing: Vec<Finding> }`，`Finding { path, what: What, expected: String, found: String }`，`What` 取 `Type | Mode | Owner | Flags | Size | LinkTarget | LinkCount | Digest`；`Options { digests: bool, ignore: Vec<Glob> }`。命令 `beringia image audit --manifest M.im4p ROOT [--json OUT] [--digests]`，无差异退出 0，有差异退出 1。
 
-- [ ] 写失败的测试：临时目录里造一棵小树和对应的清单；分别删一个文件、加一个文件、改一个权限、把链接指向别处、把一个硬链接拆成两个文件，每种各断言一条 `Finding`；`ignore` 命中的路径不报
-- [ ] 运行并确认失败
-- [ ] 实现（只读；对 ROOT 不做任何修改）
+- 实际接口（2026-12-12）：`audit::compare(records, root: &Path, options: &Options) -> Result<Report, AuditError>`；`Report { entries, present, missing, extra, differing }`；`What` 取 `missing | extra | type | links | xattrs | unreadable`；`Options { xattrs: bool, ignore: Vec<Vec<u8>> }`（`ignore` 是路径前缀，不是通配符）。命令 `beringia image audit --manifest FILE [--json OUT] [--xattrs] [--ignore PATH]... ROOT`：一致退出 0，有差异 1，做不成 2（`diff` 的约定）。只在 Unix 上编译。
+
+- [x] 测试（`app/beringia-image/tests/audit.rs` 10 个，`app/beringia/tests/cli.rs` 1 个）：临时目录里造一棵小树和对应的清单；分别删文件、删目录、加文件、加目录、加非 UTF-8 名字的文件、换类型、把硬链接拆开、把两个文件并成硬链接、加扩展属性，每种各断言对应的 `Finding`；`ignore` 命中的路径两个方向都不报；清单中途出错与根不存在各返回对应的错误；JSON 的形状；命令的退出码 0/1/2 与摘要
+- [x] 实现（只读；对 ROOT 不做任何修改；不跨出 ROOT 所在的文件系统）
 - [ ] 排队在真镜像上运行：把黄金镜像的 System 卷只读挂载（`tools/disk/container-mount.sh -o ro`），`beringia image audit` 的 JSON 存到 `$BERINGIA_WORK/evidence/`；再对 `final-root` 跑一次
 - [ ] 写 research 目录下的 `2026-12-12-image-audit.md`：把差异归类（多出的、缺的、不同的），每类对到产生它的脚本行或写“来源未核实”，给出去留判断；这就是用户要的“构建脚本审核”的结果
-- [ ] 提交 `feat(app/image): audit a tree against Apple's manifest` 与文档
+- [x] 提交 `feat(app/image): audit a tree against Apple's manifest`（文档随真镜像的结果另行提交）
 
 ### Task 4: 可行性实验（每个一条实验台账、一段记录；先读源码再跑）
 

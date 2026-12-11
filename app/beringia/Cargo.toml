@@ -10,6 +10,7 @@ build = "build.rs"
 [dependencies]
 beringia-image = { path = "../beringia-image" }
 clap.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 beringia-testdata = { path = "../beringia-testdata" }
