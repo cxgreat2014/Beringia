@@ -26,8 +26,8 @@
 #   BOOT_RECORD_SECONDS      how long the run goes on after the desktop (default 60; ktrace 170, for spindump's reading)
 #   BOOT_RECORD_TRACE_ARGS   the boot-args of the ktrace mode (default: trace=8000000
 #                            trace_typefilter=C0x25,S0x0140,C0x1f,S0x0401,S0x0302 kperf=0xf@1000000)
-#   BOOT_RECORD_MARKS        ktsum's --marks, NAME=SECONDS,... on the guest's clock, e.g. the phases boot-timeline.py
-#                            prints (default: none)
+#   BOOT_RECORD_MARKS        ktsum's --marks, NAME=SECONDS,... on the guest's clock (default: launchd, WindowServer,
+#                            the login, the Dock and LoginComplete as boot-timeline.py found them)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -143,12 +143,17 @@ python3 -I "$root/tools/perf/boot-timeline.py" --json "$rd" > "$out/timeline.jso
 grep -E 'xnu: (cpu [0-9]+:|handling)|kernel tracing started' "$rd/console.log" > "$out/loader-stats.txt" 2> /dev/null || true
 kernel=$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 m=$(cat "$out/modules-epoch")
+marks=${BOOT_RECORD_MARKS-$(python3 -I -c '
+import json, sys
+ev = json.load(open(sys.argv[1]))["events"]
+names = (("launchd", "launchd"), ("windowserver", "WindowServer"), ("autologin", "login"), ("dock", "Dock"), ("desktop", "LoginComplete"))
+print(",".join("%s=%.2f" % (n, ev[k]["g"]) for k, n in names if ev.get(k, {}).get("g") is not None))' "$out/timeline.json" 2> /dev/null)}
 {
 	echo "boot record ($mode): run $run, $out"
 	echo "== the phases desktop.sh saw, seconds since the modules"
 	grep -E 'BERINGIA_PHASE|macOS is up' "$out/desktop.log" | awk -v m="$m" '{ printf "%7.2f %s\n", $1 - m, substr($0, index($0, " ") + 1) }' | cut -c1-100
 	echo "== the same boot from its logs (tools/perf/boot-timeline.py; the guest's clock)"
-	sed -n '1,/^$/p' "$out/timeline.txt" | head -24
+	sed -n -e 1p -e '/^阶段/,/^$/p' "$out/timeline.txt"
 	echo "== the loader: idle share of each hosted CPU, 5 s windows"
 	sed -n 's/.*xnu: cpu \([0-9]*\): [0-9.]* s, idle \([0-9.]*\)%.*/\1 \2/p' "$out/loader-stats.txt" |
 		awk '{ a[$1] = a[$1] " " $2 } END { for (c in a) print "cpu " c ":" a[c] }' | sort
@@ -160,7 +165,7 @@ m=$(cat "$out/modules-epoch")
 	fi
 	if [ -s "$out/boot.ktrace" ]; then
 		echo "== the trace (tools/perf/ktsum.py)"
-		python3 -I "$root/tools/perf/ktsum.py" "$out/boot.ktrace" ${BOOT_RECORD_MARKS:+--marks "$BOOT_RECORD_MARKS"} 2>&1 | tee "$out/ktsum.txt"
+		python3 -I "$root/tools/perf/ktsum.py" "$out/boot.ktrace" ${marks:+--marks "$marks"} 2>&1 | tee "$out/ktsum.txt"
 	fi
 	for f in spindump-ktrace.txt spindump.txt; do
 		[ -s "$out/$f" ] || continue

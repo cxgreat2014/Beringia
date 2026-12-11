@@ -28,7 +28,8 @@ syms, addrs = [], []
 if a.kernel:
     for line in subprocess.run([a.nm, "--defined-only", a.kernel], capture_output=True, text=True, check=True).stdout.splitlines():
         p = line.split()
-        if len(p) >= 3 and p[1].lower() == "t":
+        # t: text; s: the other sections, where the assembly routines are (bzero, bcopy, memmove)
+        if len(p) >= 3 and p[1].lower() in "ts":
             syms.append((int(p[0], 16), p[2]))
     syms.sort()
     addrs = [s[0] for s in syms]
