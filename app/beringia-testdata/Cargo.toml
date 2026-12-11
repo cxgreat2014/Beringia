@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[package]
+name = "beringia-testdata"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lzfse_rust.workspace = true

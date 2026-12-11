@@ -7,3 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+beringia-formats = { path = "../beringia-formats" }
+
+[dev-dependencies]
+beringia-testdata = { path = "../beringia-testdata" }

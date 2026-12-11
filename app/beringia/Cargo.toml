@@ -8,4 +8,8 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+beringia-image = { path = "../beringia-image" }
 clap.workspace = true
+
+[dev-dependencies]
+beringia-testdata = { path = "../beringia-testdata" }
