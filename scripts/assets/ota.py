@@ -138,6 +138,7 @@ def main():
     ap.add_argument('--out', default='.')
     ap.add_argument('--grep')
     ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--progress', action='store_true', help='emit BERINGIA_PROGRESS lines')
     a = ap.parse_args()
     url = source_url(a.source)
     remote, z = open_zip(url)
@@ -161,8 +162,14 @@ def main():
         # each worker needs its own remote handle for header reads
         futs = [ex.submit(lambda i: fetch(url, RemoteFile(url), i, Path(a.out) / i.filename.rsplit('/', 1)[-1]), i)
                 for i in chunks]
+        done_count = 0
+        total_chunks = len(chunks)
         for f in concurrent.futures.as_completed(futs):
-            print(f.result(), flush=True)
+            res = f.result()
+            done_count += 1
+            print(res, flush=True)
+            if a.progress and total_chunks:
+                print(f'BERINGIA_PROGRESS {done_count / total_chunks:.4f} {done_count}/{total_chunks} {res}', flush=True)
     print('all payload chunks verified')
 
 
