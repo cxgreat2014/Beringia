@@ -48,6 +48,7 @@
 | [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md) | active | T1 `ad41d27`；T2 `09f55a3`、`bdf1ed9`；T3 `c85dae8`、`0e52004`；T4 `42715da`、`e230825`；T12 的前两步 `2358ee4`。P1 的窗口捕获：run 20261209-101249 是 13.4 / 14.8 帧/秒，run 20261209-115515 是 26.8 / 36.8，每一帧都显示（FRAME 行 unknown=0）。T5–T11、T13 没做；T12 的抓取要先关 WSLg，等用户决定 | 研究记录 [../../research/2026-12-09-display-frame-rate.md](../../research/2026-12-09-display-frame-rate.md) |
 | [2026-12-09-one-click-launcher.md](2026-12-09-one-click-launcher.md) | active | 2026-12-09 用户要求（新用户下载一个程序、用图形界面配置和使用）。D1–D6 用户已决定（D2：不分发用 KDK 构建的东西）。第 0 阶段：I1（含真机实验，run `20261212-031326`）、I2、I6 完成，I3 只有离线证据，I4、I5 未开始。Task 1、2、3、4、6、8 有初版代码（`ac5b391`，2026-12-12 按用户决定原样合入 main）；Task 3 重做并在真机上通过（阶段在到达时报告，run `20261212-041733`、`20261212-043157`；客户入口装通道守护进程是用户 2026-12-12 的决定），Task 4、6、8 没有在真机上运行过，已知缺陷见 [current-issues.md](../../current-issues.md)；Task 5、7 未动工 |
 | [2026-12-12-seamless-windows.md](2026-12-12-seamless-windows.md) | active | 2026-12-12 用户要求（macOS 的每个窗口是一个 Windows 窗口，像 WSLg）。只有计划，未动工；第 0 阶段是调研与 Route C 真机 gate 的现状，之后把五项设计问用户。接手 [2026-12-05-route-c-v1.md](2026-12-05-route-c-v1.md) 没做完的真机 gate | 沿用 Route C 的 `docs/research/2026-12-05-route-c-v1-acceptance.md` |
+| [2026-12-12-image-builder.md](2026-12-12-image-builder.md) | active | 2026-12-12 用户要求（镜像的源头系统树可重现；用 Rust 写，同一套代码以后承载管理命令和 Windows 启动器；直接按原生布局做，偏差逐条加回）。只有计划，未动工；第 0 阶段是清单读取、现有镜像对苹果清单的偏差全表（即构建脚本审核）和六项可行性实验。 |
 
 ## 未勾的步骤
 
