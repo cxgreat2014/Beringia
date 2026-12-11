@@ -823,7 +823,21 @@ def main():
     doc_p = sub.add_parser("doctor", help="check WSL2 host, kernel modules, GPU, and macOS materials")
     doc_p.add_argument("--json", action="store_true", help="output JSON array")
     doc_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
+    st_p = sub.add_parser("start", help="boot hosted macOS desktop and stream phase events")
+    st_p.add_argument("--json", action="store_true", help="emit JSON lines for each boot phase")
+    sp_p = sub.add_parser("stop", help="orderly stop of the hosted macOS desktop")
+    sp_p.add_argument("--json", action="store_true", help="output JSON")
+    ss_p = sub.add_parser("status", help="report current instance state and run id")
+    ss_p.add_argument("--json", action="store_true", help="output JSON")
     args = p.parse_args()
+    if args.cmd in ("start", "stop", "status"):
+        _dir = os.path.dirname(os.path.realpath(__file__))
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
+        import runner as _brunner
+        if args.instance is None:
+            args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
+        return {"start": _brunner.cmd_start, "stop": _brunner.cmd_stop, "status": _brunner.cmd_status}[args.cmd](args)
     if args.cmd == "doctor":
         _dir = os.path.dirname(os.path.realpath(__file__))
         if _dir not in sys.path:
