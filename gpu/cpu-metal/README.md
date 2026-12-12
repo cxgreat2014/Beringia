@@ -7,7 +7,7 @@ Vulkan) → the Khronos Vulkan loader → Mesa lavapipe (llvmpipe, LLVM's JIT). 
 `gpu/xnu-cpu-metal` (github.com/AFK-surf/xnulinux, at `dc8b093`), rebuilt for x86_64; the kernel side is
 `BeringiaMetalAccelerator` in `kexts/BeringiaFramebuffer` (boot argument `beringia_metal=1`), an `IOAccelerator` that
 names the plugin. Here the plugin is loaded only with `CSR_ALLOW_UNRESTRICTED_FS` (`csrActiveConfig` 0x6f): at 0x6d
-no process logged a line of it (runs `20261207-235719`, `20261208-012807`), at 0x6f it did (P1 run
+no process logged a line of it (runs `20261207-235719`, `20261208-012807`), at 0x6f it did (display acceptance run
 `20261208-021740`); which check refuses it without that bit (Metal's own, AMFI's library validation, or the
 unprotected `/Library/GPUBundles`) is not verified. Platform processes (WindowServer, Setup Assistant) load an
 ad-hoc-signed plugin only with `amfi_get_out_of_my_way=1`, as on xnulinux.

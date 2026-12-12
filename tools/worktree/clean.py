@@ -11,7 +11,7 @@ Experiment directories directly under the work root whose names start with a
 known prefix and whose mtime is older than --older-than days are moved to
 archive/<date>/; nothing is deleted. Protected names (golden assets, deps,
 toolchains, worktrees, the shared GPU outputs, the current build root, runq,
-the P1 evidence and the secrets) are never touched, and a symlink is refused
+the display acceptance evidence and the secrets) are never touched, and a symlink is refused
 even if it is named like an experiment. Run directories are reported as
 delete candidates (newest --keep are retained); only --apply --delete-runs
 removes them.
@@ -49,6 +49,7 @@ PROTECTED = frozenset({
     "build",
     "runq",
     "p1",
+    "acceptance",
 })
 
 RUN_RE = re.compile(r"^\d{8}-\d{6}")

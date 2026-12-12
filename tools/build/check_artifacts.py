@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Check that the artifacts a gate will consume are fresh.
 
-    python3 -I tools/build/check_artifacts.py --gate p1-gpu
+    python3 -I tools/build/check_artifacts.py --gate display-acceptance
     python3 -I tools/build/check_artifacts.py --need gpud,winview
     python3 -I tools/build/check_artifacts.py --all
 

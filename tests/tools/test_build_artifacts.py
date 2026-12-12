@@ -90,7 +90,7 @@ class BuildArtifactsTest(unittest.TestCase):
         self.assertFalse((self.repo / "out/manifest.json").exists())
 
     def test_dry_run_prints_gate_order(self):
-        completed = self.run_entry("--gate", "p1-gpu", "--dry-run", cwd=REPO)
+        completed = self.run_entry("--gate", "display-acceptance", "--dry-run", cwd=REPO)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertLess(completed.stdout.index("cpu-bundle"),
                         completed.stdout.index("remote-client"))
@@ -107,7 +107,7 @@ class BuildArtifactsTest(unittest.TestCase):
         env.pop("BERINGIA_WORK", None)
         env.pop("BERINGIA_BUILD", None)
         completed = subprocess.run(
-            ["bash", str(REPO / "scripts/build/artifacts.sh"), "--gate", "p1-gpu", "--dry-run"],
+            ["bash", str(REPO / "scripts/build/artifacts.sh"), "--gate", "display-acceptance", "--dry-run"],
             cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertLess(completed.stdout.index("cpu-bundle"),

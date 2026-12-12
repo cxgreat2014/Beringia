@@ -6,13 +6,13 @@ needs.
 
 Every path is a template over {repo}, {work} (BERINGIA_WORK), {build}
 (BERINGIA_BUILD) and {gpud_out} (BERINGIA_GPUD_OUT, beringia-gpud's directory,
-which scripts/lib/env.sh defines for the builder, P1 and the trial); the
+which scripts/lib/env.sh defines for the builder, the display acceptance test and the trial); the
 winview builder additionally uses {manifest_dir}, which resolves to the
 artifact's own manifest directory. Outputs are relative to
 that directory; sources are relative to the repository.
 
     python3 -I tools/build/artifacts.py --list
-    python3 -I tools/build/artifacts.py --gate p1-gpu
+    python3 -I tools/build/artifacts.py --gate display-acceptance
     python3 -I tools/build/artifacts.py --order remote-client
 """
 from __future__ import annotations
@@ -131,18 +131,18 @@ ARTIFACTS = {
 }
 
 GATES = {
-    "p1": ("macos", "gpud"),
-    "p1-gpu": ("macos", "cpu-bundle", "remote-client", "gpud"),
-    "p2": ("macos", "gpud", "winview"),
-    "p3": ("macos", "gpud", "remote-client", "winview"),
-    "soak": ("macos", "gpud", "remote-client", "winview"),
+    "capture-probe": ("macos", "gpud"),
+    "display-acceptance": ("macos", "cpu-bundle", "remote-client", "gpud"),
+    "capture-agent": ("macos", "gpud", "winview"),
+    "capture-presenter": ("macos", "gpud", "remote-client", "winview"),
+    "capture-soak": ("macos", "gpud", "remote-client", "winview"),
 }
 
 
 def gpud_out(work: Path) -> Path:
     """beringia-gpud's directory: BERINGIA_GPUD_OUT, which scripts/lib/env.sh sets
     and exports and gpu/remote/scripts/build.sh writes into, so that the gate
-    certifies the binary P1 and the trial run. Without it (a caller that did not
+    certifies the binary the display acceptance test and the trial run. Without it (a caller that did not
     source env.sh, such as the unit tests) env.sh's default under BERINGIA_WORK."""
     value = os.environ.get("BERINGIA_GPUD_OUT")
     return Path(value) if value else Path(work) / "gpu" / "remote"

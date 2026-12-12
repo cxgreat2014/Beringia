@@ -91,7 +91,7 @@ that `local.env` names as `BERINGIA_OSK_FILE`.
 scripts/toolchain/setup.sh                 # the Darwin cross toolchain, on Linux
 scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # XNU from Apple's published sources
 scripts/kc/build-full.sh                   # Beringia's drivers + Apple's (from your KDK) -> the prelinked kernel
-scripts/build/artifacts.sh --gate p1-gpu   # everything the desktop needs, in dependency order
+scripts/build/artifacts.sh --gate display-acceptance   # everything the desktop needs, in dependency order
 ```
 
 **5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)

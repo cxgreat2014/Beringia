@@ -5,7 +5,7 @@
 The tool merges launchd's disable overrides (/private/var/db/com.apple.xpc.launchd/disabled.plist and
 disabled.501.plist) with the display jobs the boot handoff work disables
 (com.apple.preference.displays.MirrorDisplays and com.apple.displaypolicyd). "default" is a no-op so
-run-p1.sh can always call it.
+display-acceptance.sh can always call it.
 """
 import os
 import plistlib

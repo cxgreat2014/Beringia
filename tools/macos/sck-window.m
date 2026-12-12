@@ -105,7 +105,7 @@ int sck_stream_setup(SCWindow *window, int fps, size_t width_override, size_t he
 	 * process has a WindowServer connection. A plain command-line tool has none until a CGS call makes one;
 	 * SCK's shareable-content XPC does not. One window-list call initializes it (SLWindowListCopyWindowInfo ->
 	 * SLSMainConnection). Without this, capture-probe aborted right after selecting its window on the
-	 * 2026-12-05 P1 run. */
+	 * 2026-12-05 display acceptance run. */
 	CFArrayRef cgs_init = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
 	if (cgs_init)
 		CFRelease(cgs_init);

@@ -132,7 +132,7 @@ the console channel ([below](#a-shell-and-commands-without-the-network)), so `to
 the viewer draws no frame-rate badge (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
 macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
-directory. `scripts/run/p1/run-p1.sh` is the acceptance test of the same path, with its probes on the screen and the
+directory. `tests/acceptance/display-acceptance.sh` is the acceptance test of the same path, with its probes on the screen and the
 badge; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
 
 `desktop.sh` says "macOS is up" when macOS shows it, not after a fixed time. `tools/beringia/phases.py` watches the
@@ -241,7 +241,7 @@ sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, co
 - `--bench N`, `--seconds N` (close after N seconds and print the frame rate), `--title TEXT` (start of the title).
 - `--fps`: draw the frame rate on the picture, "FPS N" at the top left below the menu bar, new each second. Without it
   the window shows macOS's picture and nothing else. Redrawing the figure takes a frame each second even while the
-  screen stands still, and the rate the viewer prints counts those frames: P1 (`scripts/run/p1/run-p1.sh`) and the
+  screen stands still, and the rate the viewer prints counts those frames: the display acceptance test (`tests/acceptance/display-acceptance.sh`) and the
   T12 trial (`gpu/dxg/scripts/ws-metal-trial.sh`) pass `--fps`, because their recorded rates were measured with it.
 - `--read`: pread instead of mapping the device. It falls back to this by itself when `beringia_host.ko` is older
   than the mapping.

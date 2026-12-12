@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Compare two P1 evidence directories for the read-whole readback A/B.
+"""Compare two display acceptance evidence directories for the read-whole readback A/B.
 
     python3 -I tools/debug/readback_ab.py --off DIR --on DIR
 

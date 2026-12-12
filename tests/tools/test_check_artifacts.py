@@ -44,8 +44,8 @@ class CheckTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def test_gate_p1_gpu_requires_bundle_and_gpud(self):
-        errors = check(GATES["p1-gpu"], self.repo, self.work, self.build)
+    def test_gate_display_acceptance_requires_bundle_and_gpud(self):
+        errors = check(GATES["display-acceptance"], self.repo, self.work, self.build)
         self.assertTrue(any(artifact == "remote-client" for artifact, _ in errors))
 
     def test_output_inside_repo_is_an_error(self):

@@ -479,7 +479,7 @@ int ldr_boot_build(const char *cmdline)
 	 * gives (tools/disk/rootless.py), so without 0x2 the shared region maps the dyld cache (bsd/vm/vm_unix.c:1436-1469)
 	 * and the system boots; but then dyld refuses Chrome's helpers their @executable_path library, no process gets
 	 * the CPU Metal device, and XProtect refuses its rule file on the Data volume (0x6d: run 20261207-235719, e2e
-	 * 15/6; 0x6f on the same image: P1 run 20261208-021740 with the desktop). The user put 0x6d on hold on
+	 * 15/6; 0x6f on the same image: display acceptance run 20261208-021740 with the desktop). The user put 0x6d on hold on
 	 * 2026-12-08 (docs/current-issues.md); the record is in sections 7 and 9 of
 	 * docs/research/2026-12-07-system-image-root-fix.md.
 	 */

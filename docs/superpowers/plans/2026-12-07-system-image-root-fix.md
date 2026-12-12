@@ -17,11 +17,11 @@
 
 | 现象 | 根源 | 证据 |
 |---|---|---|
-| Safari 在 Dock 上显示“?”，打不开 | Safari 在 App cryptex 里，单卷镜像没有 Preboot 卷，每个入口要自己拷入 Safari，P1 入口没拷 | 现存 95 个 run 的 `meta.txt`：34 个 P1 run 全部没有 `safari-app`/`app-cryptex`；`tools/disk/safari-app.sh:7-12` |
+| Safari 在 Dock 上显示“?”，打不开 | Safari 在 App cryptex 里，单卷镜像没有 Preboot 卷，每个入口要自己拷入 Safari，显示路径验收测试入口没拷 | 现存 95 个 run 的 `meta.txt`：34 个 display acceptance run 全部没有 `safari-app`/`app-cryptex`；`tools/disk/safari-app.sh:7-12` |
 | 挂载任何卷时 mds 崩溃循环（e2e 里记为 `KNOWN mds-crash-loop`） | 启动卷组里没有 Data 卷 | 12-03 的容器 run：`mds crash reports: 0`（作业日志 `runq/logs/20261203-174937-image-t22-validate7c-290105.log`）；`tests/e2e/chrome-desktop.sh:398` |
-| XNU 补丁 0039/0049 和启动参数 `beringia_hide_preboot=1` | 单卷镜像里的 `/System/Volumes/Preboot` 只是个普通目录 | `xnu/series:43,53`；`scripts/run/chrome-demo.sh:69`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`、P1 入口里的启动参数 |
-| 每次 run 都要跑 `framework-links.py` | OS cryptex 合并进单卷时丢了符号链接 | `scripts/run/chrome-demo.sh:81`、`gpu/dxg/scripts/ws-metal-trial.sh:74`、P1 入口 `run-p1.sh:98` |
-| 5 个入口各自写死 golden | 没有统一的默认值 | `chrome-demo.sh:67`、`remote-run.sh:63`、`ring-run.sh:36`、`ws-metal-trial.sh:58`、P1 入口 `:52`，默认都是 `system.cryptex.img` |
+| XNU 补丁 0039/0049 和启动参数 `beringia_hide_preboot=1` | 单卷镜像里的 `/System/Volumes/Preboot` 只是个普通目录 | `xnu/series:43,53`；`scripts/run/chrome-demo.sh:69`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`、显示路径验收测试入口里的启动参数 |
+| 每次 run 都要跑 `framework-links.py` | OS cryptex 合并进单卷时丢了符号链接 | `scripts/run/chrome-demo.sh:81`、`gpu/dxg/scripts/ws-metal-trial.sh:74`、显示路径验收测试入口 `display-acceptance.sh:98` |
+| 5 个入口各自写死 golden | 没有统一的默认值 | `chrome-demo.sh:67`、`remote-run.sh:63`、`ring-run.sh:36`、`ws-metal-trial.sh:58`、显示路径验收测试入口 `:52`，默认都是 `system.cryptex.img` |
 | `csrActiveConfig = 0x6f`，含 `CSR_ALLOW_UNRESTRICTED_FS` | 在 Linux 上写入的文件没有 SIP 标志，dyld shared cache 因此被拒 | `loader/boot.c:462-469` |
 
 容器方案的既有证据，来自上面那份 12-03 作业日志：
@@ -41,12 +41,12 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 - **根治，不加新补丁**：不得再新增任何每次 run 修补操作系统的步骤。某一步做不到根治时，停下来写清证据，交给控制者裁定。
 - **文档措辞**：状态陈述必须引用现存证据（run id、commit、file:line），否则写“未核实”。research 目录下的旧文档是历史记录，不改写。
 - **禁止事项**：不改 `.wslconfig`，不重编 WSL 内核。WSL 重启不需要事先请示，但事后要报告。
-- **依赖**：整理计划的 Task 9 把 P1 入口纳入 git（`scripts/run/p1/run-p1.sh`）之后，本计划才能执行 Task 4。
+- **依赖**：整理计划的 Task 9 把显示路径验收测试入口纳入 git（`tests/acceptance/display-acceptance.sh`）之后，本计划才能执行 Task 4。
 
 ## Review Focus
 
-1. **每个入口都启动容器。** 包括 chrome-demo、P1、trial、remote-run、ring-run、两实例测试，并且没有一个入口还在修补操作系统。由 Task 4 的 grep 守卫和 Task 7 的 P1 run 覆盖。
-2. **P1 的 GPU 路径在容器上照常工作。** P1 入口的注释记录过：`system.golden.img` 曾让 WindowServer 在 `MetalTiledBacking` 处抛异常。容器上必须看到桌面和 present。由 Task 7 Step 3 覆盖。
+1. **每个入口都启动容器。** 包括 chrome-demo、显示路径验收测试、trial、remote-run、ring-run、两实例测试，并且没有一个入口还在修补操作系统。由 Task 4 的 grep 守卫和 Task 7 的 display acceptance run 覆盖。
+2. **显示路径验收测试 的 GPU 路径在容器上照常工作。** 显示路径验收测试 入口的注释记录过：`system.golden.img` 曾让 WindowServer 在 `MetalTiledBacking` 处抛异常。容器上必须看到桌面和 present。由 Task 7 Step 3 覆盖。
 3. **两实例共用一个 golden。** 两个实例各自的磁盘副本，都要是同一个容器的快照或拷贝。由 Task 7 Step 4 覆盖。
 4. **去掉 0039/0049 之后 XNU 仍能启动容器。** cryptexd 不再需要例外。由 Task 5 和 Task 7 的启动覆盖。
 5. **文档里不再出现过时说法。** 指 hide_preboot、每次 run 拷 Safari、`KNOWN mds-crash-loop`、`system.cryptex.img` 作为 golden。research 目录的历史记录除外。由 Task 8 的 grep 守卫覆盖。
@@ -122,7 +122,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 - Modify，删掉各自的 golden 默认值：
   - `scripts/run/chrome-demo.sh`（`BERINGIA_CHROME_GOLDEN`）；
   - `gpu/dxg/scripts/remote-run.sh`、`gpu/dxg/scripts/ring-run.sh`、`gpu/dxg/scripts/ws-metal-trial.sh`（`BERINGIA_REMOTE_GOLDEN`）；
-  - `scripts/run/p1/run-p1.sh`（写死的 `system.cryptex.img`，以及关于 `system.golden.img` 的注释）。
+  - `tests/acceptance/display-acceptance.sh`（写死的 `system.cryptex.img`，以及关于 `system.golden.img` 的注释）。
 - Modify：gpu-main 的 `local.env`，如果里面设了 `BERINGIA_GOLDEN` 就删掉那一行。local.env 不进 git，在报告里写明。
 - Create：`tests/tools/test_one_golden.py`（unittest）。
 
@@ -137,7 +137,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 ### Task 5: 删掉每次 run 的操作系统修补，以及 XNU 补丁 0039/0049
 
 **Files:**
-- Modify：`scripts/run/chrome-demo.sh`、`scripts/run/p1/run-p1.sh`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`。从启动参数里删掉 `beringia_hide_preboot=1`，从 image patch 里删掉 `framework-links.py`、`app-cryptex.sh`、`safari-app.sh`。
+- Modify：`scripts/run/chrome-demo.sh`、`tests/acceptance/display-acceptance.sh`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`。从启动参数里删掉 `beringia_hide_preboot=1`，从 image patch 里删掉 `framework-links.py`、`app-cryptex.sh`、`safari-app.sh`。
 - Delete：
   - `tools/disk/safari-app.sh`；
   - `tools/disk/app-cryptex.sh`（`build-container.sh` 自己拷 cryptex。删前先确认没有构建脚本调用它；如果有，保留它，并把文件头改成“构建步骤”）。
@@ -190,7 +190,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
   - 没有 `KNOWN` 行；
   - 统一日志里 `MDSDiskStorePolicy.m:608` 的计数为 0；
   - meta.txt 的 `golden=` 是新容器。
-- [ ] **Step 3：P1 入口。** 用 runq 提交 `bash scripts/run/p1/run-p1.sh`，用它的默认参数。预期：
+- [ ] **Step 3：显示路径验收测试入口。** 用 runq 提交 `bash tests/acceptance/display-acceptance.sh`，用它的默认参数。预期：
   - 桌面出现（run 的截图或 viewer dump）；
   - present 正常（`present.log` 有帧率）；
   - 通过 SSH 执行 `test -x /Applications/Safari.app/Contents/MacOS/Safari` 成功；
@@ -249,7 +249,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 - [x] **Step 1：查源码和资产**，写下依据（研究文档 9.1–9.4）。
 - [x] **Step 2：先写测试**，确认失败，再实现，确认通过（9.5）。
 - [x] **Step 3：在隔离路径构建新 golden**（只覆盖 `BERINGIA_GOLDEN`，不动共享的 golden），离线检查 dyld cache 等文件已带上标志（9.6）。
-- [x] **Step 4：验证**：0x6d 下 e2e、P1 各跑一次；对照：同一个 golden 在 0x6f 下跑一次 e2e（9.7）。
+- [x] **Step 4：验证**：0x6d 下 e2e、显示路径验收测试各跑一次；对照：同一个 golden 在 0x6f 下跑一次 e2e（9.7）。
   - 结果：0x6d 下系统能启动，dyld cache 也不再被拒，但用户空间失败，e2e 为 15/6（run `20261207-235719`）。0x6f 对照为 22/0（run `20261208-000931`）。
   - 失败的原因有三（9.8）：Data 卷上受保护的位置没有标志、CPU Metal bundle 不被采用、Chrome 的 helper 被 dyld 的安全策略拒绝。
   - 按全局约束，没有加绕路：加载器改回 0x6f，交控制者裁定（9.10）。

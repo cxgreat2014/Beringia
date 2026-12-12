@@ -620,7 +620,7 @@ static void relay_handle_input(struct relay *r, const struct input_event_wire *e
 	/* V1 input is global HID routing: the control record carries a surface_id, but this relay
 	 * writes only the 32-byte event to --input-device and the guest's focused window receives it.
 	 * Per-surface targeting (guest-side window activation) is not implemented; the README and the
-	 * acceptance note say so, and P3 records the observation. */
+	 * acceptance note say so, and capture-presenter records the observation. */
 	if (!relay_input_valid(ev)) {
 		r->input_invalid++;
 	} else {

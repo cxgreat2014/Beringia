@@ -19,6 +19,8 @@
 - commit 一律写 work-144hz 上的 sha，即 2026-12-07 rebase 之后的 sha。rebase 前后的对照见 `docs/research/2026-12-06-branch-reconciliation.md` §3。
 - 文件名日期：2026-12-07 把 6 份研究文件、4 份计划和 1 份 spec 从 `2026-12-07-*` 改名为 `2026-12-06-*`，依据是各自首次提交的本地日期，都是 2026-12-06 +0900。改名文件正文里的日期（如“2026-12-07。”“2026-12-07 更正”）照原样保留。2026-12-07-system-image-root-fix.md（`594d3f2`）和 2026-12-07-t22-container-port.md（`dc63416`）的首次提交都在 2026-12-07 +0900，名字不改。
 
+**名称**（2026-12-12）：显示路径验收测试（`tests/acceptance/display-acceptance.sh`，gate `display-acceptance`）原名 P1（`run-p1.sh`、gate `p1-gpu`、`P1_*` 变量），2026-12-12 改名；Route C 的四道真机 gate 原名 P1、P2、P3、soak，现在是 `capture-probe`、`capture-agent`、`capture-presenter`、`capture-soak`。done、superseded 的计划和研究记录保留原来的叫法，active 的计划已改（`2026-12-05-route-c-v1.md` 除外，它剩下的 gate 由 `2026-12-12-seamless-windows.md` 接手）。
+
 ## 台账
 
 | 计划 | 状态 | 证据 | spec / 研究文档 |

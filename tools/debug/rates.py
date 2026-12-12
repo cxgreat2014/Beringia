@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-# Parse one P1 run's evidence directory into a rates dict.
+# Parse one display acceptance run's evidence directory into a rates dict.
 #
 #   python3 -I tools/debug/rates.py EVIDENCE_DIR [--json]
 #
@@ -192,7 +192,7 @@ def _probe_line(label, probe, rate):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Print the rates a P1 run's evidence records.")
+    parser = argparse.ArgumentParser(description="Print the rates a display acceptance run's evidence records.")
     parser.add_argument("evidence_dir", type=pathlib.Path, help="run evidence directory")
     parser.add_argument("--json", action="store_true", help="print the whole dict as JSON")
     args = parser.parse_args(argv)

@@ -4,9 +4,9 @@
 # runs the registry-driven builder:
 #
 #   scripts/build/artifacts.sh --list
-#   scripts/build/artifacts.sh --gate p1-gpu
+#   scripts/build/artifacts.sh --gate display-acceptance
 #   scripts/build/artifacts.sh gpud winview
-#   scripts/build/artifacts.sh --gate p1-gpu --dry-run
+#   scripts/build/artifacts.sh --gate display-acceptance --dry-run
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 . "$root/scripts/lib/env.sh"

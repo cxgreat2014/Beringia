@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""The P1 entry's image patch fails when any of its steps fails, and runs no step after it.
+"""The display acceptance entry's image patch fails when any of its steps fails, and runs no step after it.
 
-    python3 tests/tools/test_p1_image_patch.py -v
+    python3 tests/tools/test_display_acceptance_image_patch.py -v
 
 experiment.sh stops a run whose --image-patch command fails ("the image patch failed"); a step whose failure the
 command line hides (behind an || or before a last command that succeeds) boots a half-patched copy. This takes the
-lines of scripts/run/p1/run-p1.sh that build the command (from its "image patch" section to the boot), runs them with
+lines of tests/acceptance/display-acceptance.sh that build the command (from its "image patch" section to the boot), runs them with
 the entry's switches, and runs the command as experiment.sh does, with a stand-in python3 that logs each step and
 fails the one named.
 """
@@ -17,25 +17,25 @@ import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-ENTRY = REPO / "scripts/run/p1/run-p1.sh"
+ENTRY = REPO / "tests/acceptance/display-acceptance.sh"
 FAKE_PYTHON = """#!/bin/sh
-echo "$*" >> "$P1_TEST_LOG"
-if [ -n "${P1_TEST_FAIL:-}" ]; then
-	case "$*" in *"$P1_TEST_FAIL"*) exit 1 ;; esac
+echo "$*" >> "$ACCEPT_TEST_LOG"
+if [ -n "${ACCEPT_TEST_FAIL:-}" ]; then
+	case "$*" in *"$ACCEPT_TEST_FAIL"*) exit 1 ;; esac
 fi
 exit 0
 """
 
 
 def patch_lines():
-    """The lines of run-p1.sh that build $patch: from '# ---- image patch' up to the boot ('say "booting')."""
+    """The lines of display-acceptance.sh that build $patch: from '# ---- image patch' up to the boot ('say "booting')."""
     lines = ENTRY.read_text().splitlines()
     start = next(i for i, l in enumerate(lines) if l.startswith("# ---- image patch"))
     end = next(i for i, l in enumerate(lines) if i > start and l.startswith('say "booting'))
     return "\n".join(lines[start:end])
 
 
-class P1ImagePatchTest(unittest.TestCase):
+class DisplayAcceptanceImagePatchTest(unittest.TestCase):
     def setUp(self):
         # one directory for all of a test's runs, so that a step's arguments are the same in each
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,9 +61,9 @@ class P1ImagePatchTest(unittest.TestCase):
             capture_output=True, text=True, timeout=30)
         self.assertEqual(build.returncode, 0, build.stderr)
         # as scripts/run/experiment.sh runs it: the mount point appended, from the repository root
-        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "P1_TEST_LOG": log, "MNT": mnt}
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "ACCEPT_TEST_LOG": log, "MNT": mnt}
         if fail:
-            env["P1_TEST_FAIL"] = fail
+            env["ACCEPT_TEST_FAIL"] = fail
         r = subprocess.run(["bash", "-c", build.stdout + ' "$MNT"'], cwd=REPO, env=env,
                            capture_output=True, text=True, timeout=30)
         return r.returncode, pathlib.Path(log).read_text().splitlines(), pathlib.Path(mnt)
@@ -82,7 +82,7 @@ class P1ImagePatchTest(unittest.TestCase):
         self.assertFalse((mnt / "private/var/tmp/xm2v-read-whole").exists())
 
     def test_display_overrides(self):
-        """P1_COREDISPLAY=iop and P1_DISPLAY=stable are a run's own change on top of the golden image's settings."""
+        """ACCEPT_COREDISPLAY=iop and ACCEPT_DISPLAY=stable are a run's own change on top of the golden image's settings."""
         rc, steps, _ = self.run_patch(coredisplay="iop", display="stable")
         self.assertEqual(rc, 0)
         self.assertEqual(len(steps), 10, steps)

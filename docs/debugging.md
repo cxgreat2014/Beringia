@@ -236,7 +236,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
 
 `beringia_host.ko debug_early_nmis=K` checks this on real runs:
 
-- Run `20261207-044506` (0066 only; a normal P1 run with `debug_early_nmis=3`). Provably before any user task
+- Run `20261207-044506` (0066 only; a normal display acceptance run with `debug_early_nmis=3`). Provably before any user task
   existed: CPU 0's three NMIs, in `vm_page_bootstrap` during `kernel_bootstrap`, 2.3 s before the APs started, and
   CPU 2's first, in `ast_pending` at 636.587, before the root volume was mounted (`BSD root: disk0` at 636.597). On
   the old kernel each of these four would have loaded CR3 = 0. CPU 2's other two (`bzero`, `bcopy`) and CPU 1's first
@@ -250,7 +250,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   and before `kernel_bootstrap: load_context - done`, on the old boot stack with `CPU_KERNEL_STACK` 0 and a thread
   without a task. All were claimed, the desktop came up, and the run shut down orderly. With 0067's first version
   (no task check) run `20261207-110516` panicked there: `hndl_allintrs+0x7b`, CR2 0x34.
-- Run `20261207-123157` (0068, a boot without P1). Three NMIs aimed as in run `20261207-111959`: two landed between
+- Run `20261207-123157` (0068, a boot without the display acceptance test). Three NMIs aimed as in run `20261207-111959`: two landed between
   `Reallocated master cpu data` and `load_context - done`. From 60 s after the APs started, `debug_early_nmis` was
   raised by 20 every 0.5 s on every CPU: 2,991 more D lines, 162 at user addresses and 7 in the doublemapped entry and
   exit trampolines. One was in `ks_64bit_return` on the exception stack, between the switch to it and the `iretq`
@@ -268,7 +268,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   watch's diagnostic NMIs found CPU 1 in `mp_kdp_enter+0x2b0` (`:117412`), and XNU printed nothing more: it was
   entering its debugger rendezvous, waiting for CPU 0, which was stuck in that host-call loop. The host-call path is
   NMI-safe since `aa5c42a` ([NMIs in a host call](#nmis-in-a-host-call)).
-- Run `20261207-124823` (0068, a boot without P1, `debug_early_nmis=1 debug_early_nmis_cpu=0`). CPU 0's NMI landed
+- Run `20261207-124823` (0068, a boot without the display acceptance test, `debug_early_nmis=1 debug_early_nmis_cpu=0`). CPU 0's NMI landed
   in `vm_page_bootstrap` (`+0xb93`), between `cpu_desc_load` and `cpu_data_realloc`: on the IST2 0067 gives CPU 0, its
   fault stack, not the top of its boot stack. It was claimed. Then `wedge-check.sh 1` passed (three D lines in
   `bh_hostcall_trampoline`, no L, no `Uhhuh`), and `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` brought CPU 1 back after
@@ -297,7 +297,7 @@ beringia: cpu 1: left the foreign world (-4096)
 beringia: cpu 1: back after 1 NMI(s), 5124 ms after the stop
 ```
 
-(run `20261207-033735`, a P1 boot, `wedge-check.sh 1` 31 s after `start cpu 3`; the address is the spin in
+(run `20261207-033735`, a display acceptance boot, `wedge-check.sh 1` 31 s after `start cpu 3`; the address is the spin in
 `bh_hostcall_trampoline`. The other CPUs went on, idle in Linux, and were never reported.)
 
 F was seen in run `20261207-123157`: three of Linux's own backtrace NMIs, forwarded by XNU CPUs 2, 3 and 1 (above).

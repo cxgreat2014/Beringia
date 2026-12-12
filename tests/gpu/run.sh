@@ -214,7 +214,7 @@ echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
 
 # The display ring is the supervisor's own (no serving process): revoked before the supervisor reads its CLOSE, as
 # bh_gpu_reset does to every ring when the loader unloads, its next touch of the ring is SIGBUS. Without the
-# supervisor's handler (gpud.c, on_ring_sigbus) that ended the daemon at the end of P1 and T12 trial runs (core dumps:
+# supervisor's handler (gpud.c, on_ring_sigbus) that ended the daemon at the end of display acceptance and T12 trial runs (core dumps:
 # bgr_sleep_end after the poll). Here the revocation is the 1-s forced one of section 3, with the supervisor stopped in
 # its poll; on SIGCONT it wakes to the CLOSE and touches the ring first.
 echo "== 3b. a display ring revoked before the supervisor reads its CLOSE"

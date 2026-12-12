@@ -15,7 +15,7 @@ import re
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-DIRS = ("scripts", "gpu/dxg/scripts", "tests/gpu", "tests/e2e", "tests/stress", "tests/run")
+DIRS = ("scripts", "gpu/dxg/scripts", "tests/acceptance", "tests/gpu", "tests/e2e", "tests/stress", "tests/run")
 BUILD_TIME = {"tools/disk/warm-golden.sh"}	# where the account and the settings are written, once
 NEVER = ("tools/disk/gui-user.py", "tools/disk/hosted-settings.py")
 OVERRIDE = ("tools/disk/core-display-prefs.py", "tools/disk/display-stable.py")
@@ -62,7 +62,8 @@ class Entries(unittest.TestCase):
 
     def test_the_scan_sees_the_entries(self):
         names = {str(p.relative_to(REPO)) for p in scripts()}
-        for must in ("scripts/run/p1/run-p1.sh", "scripts/run/chrome-demo.sh", "gpu/dxg/scripts/ws-metal-trial.sh",
+        for must in ("tests/acceptance/display-acceptance.sh", "scripts/run/chrome-demo.sh",
+                     "gpu/dxg/scripts/ws-metal-trial.sh",
                      "gpu/dxg/scripts/remote-run.sh", "gpu/dxg/scripts/ring-run.sh", "tests/gpu/joint.sh",
                      "tests/e2e/chrome-desktop.sh"):
             self.assertIn(must, names)

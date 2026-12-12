@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# P1 capture-probe real-machine run (runq job; runs as root), pipe+present2 GPU variant: the acceptance test of the GPU
-# display path. It puts its probes on the screen (a red and green test window, a screen-capture permission prompt) and
-# has the viewer draw its frame-rate badge. To use the desktop, without any of that: scripts/run/desktop.sh.
+# The display acceptance test: a real-machine run (a runq job; runs as root) of the capture probe on the pipe+present2
+# GPU variant, the display path a customer uses. It puts its probes on the screen (a red and green test window, a
+# screen-capture permission prompt) and has the viewer draw its frame-rate badge. To use the desktop, without any of
+# that: scripts/run/desktop.sh.
 #
-#   bash scripts/run/p1/run-p1.sh       no arguments; the switches are the P1_* variables below
+#   bash tests/acceptance/display-acceptance.sh       no arguments; the switches are the ACCEPT_* variables below
 #
-# It works in the tree it is in (the repository root is three directories up). That tree needs:
+# It works in the tree it is in (the repository root is two directories up). That tree needs:
 #   - its own local.env: scripts/lib/env.sh takes BERINGIA_BUILD, BERINGIA_WIN_DIR and BERINGIA_RUNS_DIR from it
 #     (without one the build root falls back to $BERINGIA_WORK/build and BERINGIA_RUNS_DIR is empty);
 #   - a built tools/viewer/beringia-viewer (make -C tools/viewer, docs/usage.md): the boot is never headless.
-# The evidence goes to $BERINGIA_WORK/p1/evidence-<time>/ (docs/development/testing.md).
+# The evidence goes to $BERINGIA_WORK/acceptance/display-<time>/ (docs/development/testing.md).
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
 # beringia_present=2, with the XnuCpuMetal bundle and the CoreDisplay prefs in the per-run image, and
@@ -26,12 +27,12 @@
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)
 #      and relaunch the probe agent: second start after the tccd restart, plus window geometry/hide/close handling.
-#   Then stop the run, harvest the guest logs, and print a summary. P1_KEEP_RUN=1 leaves it running instead.
+#   Then stop the run, harvest the guest logs, and print a summary. ACCEPT_KEEP_RUN=1 leaves it running instead.
 set -uo pipefail
-repo=$(cd "$(dirname "$0")/../../.." && pwd) || exit 1
+repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
 cd "$repo" || exit 1
 . scripts/lib/env.sh
-ev=$BERINGIA_WORK/p1/evidence-$(date +%Y%m%d-%H%M%S)
+ev=$BERINGIA_WORK/acceptance/display-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$ev" || exit 1
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$ev/run.log"; }
 say "evidence=$ev"
@@ -43,26 +44,26 @@ dzn=$BERINGIA_WORK/gpu/dzn
 rc=$BERINGIA_WORK/gpu/dzn/remote-client
 # Instrumented variant: XCM PERF is compiled in (BERINGIA_XCM_PERF_DEFAULT=1). The WindowServer job's
 # EnvironmentVariables did not reach the process (2026-12-06: the run disk's plist carries the key, the
-# decoded unified log has zero XCM PERF lines; the 15 P1 runs that set it, 2026-12-06 to 12-07, logged "not in
+# decoded unified log has zero XCM PERF lines; the 15 display acceptance runs that set it, 2026-12-06 to 12-07, logged "not in
 # WindowServer env" over ssh), so the runtime opt-in is not usable for this job and the image patch does not set it.
 perf_rc=$BERINGIA_WORK/gpu/dzn/remote-client-perf
 # Run-level switches (docs/superpowers/plans/2026-12-06-readback-cost-runs.md):
-#   P1_READ_WHOLE=0|1   put /var/tmp/xm2v-read-whole in the run image (whole-surface readback vs changed pages)
-#   P1_BUNDLE_DIR=DIR   use this remote-client variant (perf / flush / fused)
-#   P1_FLUSH_TRACE=1    harvest the compile-time XCM FLUSH trace through log show
-#   P1_DISPLAY=default|stable   stable disables the login-time display configuration jobs (boot UI A/B)
-#   P1_BOOT_ONLY=1      boot to the desktop and stop; no probe phases (boot UI runs)
-#   P1_BOOT_SECONDS=N   short verification: one shot at N s and stop at once, no orderly shutdown
-#   P1_COREDISPLAY=default|iop  iop turns on the DisplaySurfacePool prefs (useIOP + displaySurfaceUsesIOSurface)
-#   P1_GATE=NAME        the preflight gate (unset: p1-gpu); P1_GATE= (set and empty) boots with no gate, as the
+#   ACCEPT_READ_WHOLE=0|1   put /var/tmp/xm2v-read-whole in the run image (whole-surface readback vs changed pages)
+#   ACCEPT_BUNDLE_DIR=DIR   use this remote-client variant (perf / flush / fused)
+#   ACCEPT_FLUSH_TRACE=1    harvest the compile-time XCM FLUSH trace through log show
+#   ACCEPT_DISPLAY=default|stable   stable disables the login-time display configuration jobs (boot UI A/B)
+#   ACCEPT_BOOT_ONLY=1      boot to the desktop and stop; no probe phases (boot UI runs)
+#   ACCEPT_BOOT_SECONDS=N   short verification: one shot at N s and stop at once, no orderly shutdown
+#   ACCEPT_COREDISPLAY=default|iop  iop turns on the DisplaySurfacePool prefs (useIOP + displaySurfaceUsesIOSurface)
+#   ACCEPT_GATE=NAME        the preflight gate (unset: display-acceptance); ACCEPT_GATE= (set and empty) boots with no gate, as the
 #                       boot UI runs do
-read_whole=${P1_READ_WHOLE:-0}
-display=${P1_DISPLAY:-default}
-boot_only=${P1_BOOT_ONLY:-0}
-boot_seconds=${P1_BOOT_SECONDS:-0}
-coredisplay=${P1_COREDISPLAY:-default}
-bundle_dir=${P1_BUNDLE_DIR:-$perf_rc}
-export BERINGIA_GATE=${P1_GATE-p1-gpu}
+read_whole=${ACCEPT_READ_WHOLE:-0}
+display=${ACCEPT_DISPLAY:-default}
+boot_only=${ACCEPT_BOOT_ONLY:-0}
+boot_seconds=${ACCEPT_BOOT_SECONDS:-0}
+coredisplay=${ACCEPT_COREDISPLAY:-default}
+bundle_dir=${ACCEPT_BUNDLE_DIR:-$perf_rc}
+export BERINGIA_GATE=${ACCEPT_GATE-display-acceptance}
 export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
 say "golden: $BERINGIA_GOLDEN"
 say "boot args: $BERINGIA_BOOT_ARGS"
@@ -77,7 +78,7 @@ done
 why=$(viewer_check "$repo") || { say "viewer: $why"; exit 1; }
 # --fps: the frame-rate badge, and with it a commit every second while the screen stands still. viewer.log's rate
 # counts those commits; tools/debug/rates.py reports it and tests/gpu/display_write_check.py gates it against the
-# 7.4 fps baseline measured with them (docs/research/2026-12-06-zero-copy-protocol.md), so P1 keeps the badge.
+# 7.4 fps baseline measured with them (docs/research/2026-12-06-zero-copy-protocol.md), so the display acceptance test keeps the badge.
 ( for _ in $(seq 300); do [ -c /dev/beringia-fb ] && break; sleep 1; done
   [ -c /dev/beringia-fb ] || { echo "viewer: no /dev/beringia-fb appeared" >&2; exit 0; }
   exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
@@ -110,7 +111,7 @@ say "gpud waiter pid=$gpud_waiter"
 mac=$BERINGIA_BUILD/tools/macos
 # One && chain, the short boot's window list and the last step grouped into it: experiment.sh stops the run when the
 # command fails, so no step may sit behind an || or before a command whose success would stand for it
-# (tests/tools/test_p1_image_patch.py). The mount is the golden container's Data volume alone (experiment.sh,
+# (tests/tools/test_display_acceptance_image_patch.py). The mount is the golden container's Data volume alone (experiment.sh,
 # tools/disk/container-mount.sh), so every step writes the Data volume: test instrumentation, preferences, TCC, the
 # account; nothing here changes the operating system on the System volume (tests/tools/test_image_patch_data_only.py).
 patch="patch() { m=\$1; \
@@ -141,12 +142,12 @@ if [ "$boot_seconds" -gt 0 ]; then
   actions+=(--do "34:tools/debug/boot-window-diag.sh $ev")
   actions+=(--do "36:tools/debug/boot-display-diag.sh $ev")
 fi
-scripts/run/experiment.sh --note "P1 capture-probe" --keep-running --shots "$shots" \
+scripts/run/experiment.sh --note "display acceptance" --keep-running --shots "$shots" \
   "${actions[@]}" --image-patch "$patch" 2>&1 | tee -a "$ev/experiment.log"
 rc=${PIPESTATUS[0]}
 say "experiment exit=$rc"
 if [ "$rc" -ne 0 ]; then
-  say "P1 abort: the run did not boot"
+  say "display acceptance abort: the run did not boot"
   kill "$gpud_waiter" 2>/dev/null; pkill -f "$gpud" 2>/dev/null
   kill "$viewer" 2>/dev/null; wait "$viewer" 2>/dev/null; exit "$rc"
 fi
@@ -248,7 +249,7 @@ done
 ssh_run "tail -c +$((off + 1)) $plog 2>/dev/null" >"$ev/probe2.log" 2>&1
 ssh_run 'cat /var/tmp/org.beringia.redwindow2.log 2>/dev/null; echo ---; tail -n 10 /var/tmp/org.beringia.redwindow.log 2>/dev/null' >"$ev/redwindow.log" 2>&1
 ssh_run 'echo beringia | sudo -S log show --last 20m --info --debug --predicate "eventMessage CONTAINS \"XCM PERF\"" 2>/dev/null | tail -n 300' >"$ev/xcm-perf.log" 2>&1
-if [ "${P1_FLUSH_TRACE:-0}" = 1 ]; then
+if [ "${ACCEPT_FLUSH_TRACE:-0}" = 1 ]; then
   ssh_run 'echo beringia | sudo -S log show --last 30m --predicate "eventMessage CONTAINS \"XCM FLUSH\"" 2>/dev/null | tail -n 5000' >"$ev/xcm-flush.log" 2>&1
   say "flush trace: $(grep -c 'XCM FLUSH' "$ev/xcm-flush.log" 2>/dev/null) lines"
 fi
@@ -275,7 +276,7 @@ say "run 2 log: $(grep -c . "$ev/probe2.log") lines; $(grep -m1 'TCC preflight' 
   echo "tccd_restarted=$tccd_restarted"
 } | tee "$ev/summary.txt"
 
-if [ "${P1_KEEP_RUN:-0}" = 1 ]; then
+if [ "${ACCEPT_KEEP_RUN:-0}" = 1 ]; then
   say "kept running: stop with scripts/run/stop.sh; viewer pid $viewer"
   wait "$viewer"
   exit 0
@@ -294,4 +295,4 @@ if tools/debug/run-files.sh "$runid" /var/tmp/org.beringia.capture-probe.log \
 else
   say "run-files failed (see run-files.log); the ssh copies above are the evidence"
 fi
-say "P1 job done"
+say "display acceptance job done"

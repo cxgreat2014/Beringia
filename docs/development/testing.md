@@ -6,7 +6,7 @@
 |---|---|---|
 | L0 local | `python3 -I tests/gpu/route-c-e2e.py --out DIR` from Windows | the stage suites and their protocols; no guest and no boot |
 | L1 guest smoke | `scripts/run/experiment.sh` with a gate | the loader and boot path reach the desktop |
-| L2 P2/P3 | the acceptance runbooks | capture over viewer-link v2 and the Windows presenter |
+| L2 capture-agent/capture-presenter | the acceptance runbooks | capture over viewer-link v2 and the Windows presenter |
 | L3 soak | the acceptance soak procedure | the same paths hold for a long run without restarts |
 
 The local runner refuses `--out` inside the repository. The presenter stage
@@ -16,11 +16,11 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 
 | gate | artifacts (`--gate`) | boot variant | golden |
 |---|---|---|---|
-| `p1` | `macos`, `gpud` | the default bring-up | recorded in the run |
-| `p1-gpu` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.container.img` (`scripts/lib/env.sh`) |
-| `p2` | `macos`, `gpud`, `winview` | the acceptance P2 variant | recorded in the run |
-| `p3` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance P3 variant | recorded in the run |
-| `soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |
+| `capture-probe` | `macos`, `gpud` | the default bring-up | recorded in the run |
+| `display-acceptance` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.container.img` (`scripts/lib/env.sh`) |
+| `capture-agent` | `macos`, `gpud`, `winview` | the acceptance capture-agent variant | recorded in the run |
+| `capture-presenter` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance capture-presenter variant | recorded in the run |
+| `capture-soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |
 
 Gate artifacts are checked before the disk copy. `gpud` depends on `m2v-bridge` (the
 metal2vulkan bridge it loads), so every gate that includes `gpud` also checks the bridge's
@@ -31,9 +31,9 @@ from a run whose `meta.txt` carries the preflight provenance.
 
 ```bash
 . scripts/lib/env.sh
-export BERINGIA_GATE=p1-gpu
-scripts/build/artifacts.sh --gate p1-gpu
-python3 -I tools/build/check_artifacts.py --gate p1-gpu
+export BERINGIA_GATE=display-acceptance
+scripts/build/artifacts.sh --gate display-acceptance
+python3 -I tools/build/check_artifacts.py --gate display-acceptance
 # then the runbook's experiment.sh command
 ```
 
@@ -49,35 +49,45 @@ manifest hash, the golden sha256 and the boot args.
 unchecked. The summary records the commit, dirty flag and the sha256 of the
 binaries the stages used.
 
-## After a real P1 run
+## The display acceptance test
 
-A real P1 run is `scripts/run/p1/run-p1.sh`, run as root with no arguments (the `P1_*`
+The acceptance test of the display path a customer uses (WindowServer on the remote Metal device, the display
+ring, the viewer): it boots the desktop, runs the capture probe on a test window in two phases and records the
+frame rates, the presents and the permission checks.
+
+Until 2026-12-12 this test was called "P1": its entry was run-p1.sh under scripts/run, its gate p1-gpu, its
+switches P1_*, its checker p1_check.py under tests/gpu, and the gates of the capture route were p1, p2, p3 and
+soak (now `capture-probe`, `capture-agent`, `capture-presenter`, `capture-soak`). Research records and finished
+plans from before keep the old names; evidence from before stays in `$BERINGIA_WORK/p1/evidence-<time>/`.
+
+
+A real display acceptance run is `tests/acceptance/display-acceptance.sh`, run as root with no arguments (the `ACCEPT_*`
 variables in its header pick the variant). It leaves one evidence directory per run under
-`$BERINGIA_WORK/p1/evidence-*`.
+`$BERINGIA_WORK/acceptance/display-*`.
 
-The gate is `p1-gpu` unless `P1_GATE` says otherwise; `P1_GATE=` (set and empty) boots with
+The gate is `display-acceptance` unless `ACCEPT_GATE` says otherwise; `ACCEPT_GATE=` (set and empty) boots with
 no gate, which is how the boot UI runs go. That replaces the gate-off copy of the entry
 (`tcc-observe-run.sh`) that older plans regenerate with `sed`, e.g.
 `docs/superpowers/plans/2026-12-06-boot-ui-window-state.md:68` and
 `docs/superpowers/plans/2026-12-06-display-association-verification.md:89`: that recipe is
 obsolete.
-Judge the newest one with the rates parser and the P1 checker:
+Judge the newest one with the rates parser and the display acceptance checker:
 
 ```bash
-ev=$(ls -dt "$BERINGIA_WORK"/p1/evidence-* | head -1)
+ev=$(ls -dt "$BERINGIA_WORK"/acceptance/display-* | head -1)
 python3 -I tools/debug/rates.py "$ev"
-python3 -I tests/gpu/p1_check.py --evidence "$ev"
+python3 -I tests/acceptance/display_check.py --evidence "$ev"
 ```
 
 `rates.py` prints the probe A/B rates, seed changes per second, guest presents
 per second and the basis it was measured over, viewer fps and gpud
 `display_process`; a missing file leaves its fields `missing` and the command
-still exits 0. `p1_check.py` prints `PASS` (exit 0) or `PENDING` with one reason
+still exits 0. `display_check.py` prints `PASS` (exit 0) or `PENDING` with one reason
 per line (exit 2), and reports a missing or truncated log as a reason instead of
 raising. Its verdict includes the tccd-restart and window-hide rules, not only
 the rate: `tccd-restart.log` must be present and record a successful kickstart,
 and `redwindow.log` (when present) must show the `hidden` event. Only a `PASS`
-may change the P1 gate row in
+may change the capture-probe gate row in
 `docs/research/2026-12-05-route-c-v1-acceptance.md`.
 
 ## When an artifact is stale

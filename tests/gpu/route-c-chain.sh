@@ -11,7 +11,7 @@
 # - FRAME reaches the relay with the surface's geometry and pixels;
 # - the relay's ACK reaches capture_surface.c (more than two frames in sequence, at most two in flight);
 # - a capture UNMAP, an epoch change and a ring close each reach the relay as UNMAP;
-# - 60 measured 1920x1080 BGRA frames run at >= 55 frames/s end to end (the P3 floor; the old 10 ms poll was ~50/s).
+# - 60 measured 1920x1080 BGRA frames run at >= 55 frames/s end to end (the capture-presenter floor; the old 10 ms poll was ~50/s).
 #
 # gpud runs with BERINGIA_CAPTURE_CHECK=1, so its log carries each published frame's FNV-1a checksum; the test's
 # frame-1 sum must appear there, proving the bytes the producer sent are the bytes the registry published.
@@ -50,7 +50,7 @@ cleanup() {
 trap cleanup EXIT
 
 # The v1 display link is off: this test has no display ring. The v2 socket is a temporary path, not /mnt/wslg.
-# BERINGIA_CAPTURE_SINK is cleared explicitly: a shell that exported it for P2 would otherwise select the A3 sink
+# BERINGIA_CAPTURE_SINK is cleared explicitly: a shell that exported it for capture-agent would otherwise select the A3 sink
 # and the daemon would never create the v2 socket this test needs.
 env BERINGIA_VIEWER_LINK=0 BERINGIA_VIEWER_LINK2=1 BERINGIA_CAPTURE_SINK=0 BERINGIA_CAPTURE_CHECK=1 \
 	BERINGIA_VIEWER_LINK2_SOCK="$link2" \

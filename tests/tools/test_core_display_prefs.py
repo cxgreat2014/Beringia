@@ -4,7 +4,7 @@
 
 The tool writes com.apple.CoreDisplay preferences into a mounted macOS image (the system domain,
 /Library/Preferences, which WindowServer reads as root). "1 1" turns on the DisplaySurfacePool path
-(useIOP + the per-GPU switches + displaySurfaceUsesIOSurface); "1 0" is the default P1 configuration
+(useIOP + the per-GPU switches + displaySurfaceUsesIOSurface); "1 0" is the default display acceptance configuration
 and must write nothing; "0 0" turns useGPUWrangler off.
 """
 import os

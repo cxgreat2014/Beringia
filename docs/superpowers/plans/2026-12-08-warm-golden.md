@@ -48,7 +48,7 @@
   - 打开 viewer 的帧 dump（`BERINGIA_VIEWER_DUMP`、`BERINGIA_VIEWER_DUMP_MS=250`），留下屏幕证据；
   - 三对的数字进研究记录。
 - [ ] **预热之后再写盘**：
-  - 在热的那块盘上，用 P1 现在的补丁步骤（`copy-into.py` 拷 bundle、`probe-daemon.py` 写一个探针），经 `tools/disk/container-mount.sh` 写入；
+  - 在热的那块盘上，用显示路径验收测试现在的补丁步骤（`copy-into.py` 拷 bundle、`probe-daemon.py` 写一个探针），经 `tools/disk/container-mount.sh` 写入；
   - 然后 `apfsck`，再开第三次机，确认 bundle 被加载（插件日志 `XnuCpuMetal` 行数大于 0）、探针启动。
   - 失败就原样记录。这一条决定 Task 2 里 bundle 怎么送进 guest。
 - [ ] **机器身份**：
@@ -83,12 +83,12 @@
 
 ### Task 3：各入口去掉每个 run 的账户和设置补丁
 **Files:**
-- `scripts/run/p1/run-p1.sh`、`tests/e2e/chrome-desktop.sh`、`scripts/run/chrome-demo.sh`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`、`tests/gpu/joint.sh`、`docs/usage.md`；
-- 守卫测试 `tests/tools/test_image_patch_data_only.py`、`test_p1_image_patch.py`。
+- `tests/acceptance/display-acceptance.sh`、`tests/e2e/chrome-desktop.sh`、`scripts/run/chrome-demo.sh`、`gpu/dxg/scripts/{remote-run,ring-run,ws-metal-trial}.sh`、`tests/gpu/joint.sh`、`docs/usage.md`；
+- 守卫测试 `tests/tools/test_image_patch_data_only.py`、`test_display_acceptance_image_patch.py`。
 
-- [ ] 守卫测试先改，先看它失败：每个 run 的补丁里不再有 `gui-user.py`、`hosted-settings.py`、`core-display-prefs.py`、`display-stable.py` 的默认值。A/B 开关（`P1_DISPLAY=stable`、`P1_COREDISPLAY=iop`）仍然可以在 run 里覆盖，并写明这是覆盖。
+- [ ] 守卫测试先改，先看它失败：每个 run 的补丁里不再有 `gui-user.py`、`hosted-settings.py`、`core-display-prefs.py`、`display-stable.py` 的默认值。A/B 开关（`ACCEPT_DISPLAY=stable`、`ACCEPT_COREDISPLAY=iop`）仍然可以在 run 里覆盖，并写明这是覆盖。
 - [ ] 各入口改完，逐个跑通：
-  - P1；
+  - 显示路径验收测试；
   - e2e（22/0）；
   - 两实例 e2e，按现在已知的失败项对照。
 - [ ] 提交。
@@ -97,7 +97,7 @@
 - [ ] **门控**：
   - 一个检查读 run 的统一日志，判定“不是首次登录”：没有 UserAccountUpdater 的 `was newUser: true`，会话开始到 Dock 派生不超过 5 s；
   - 时间线取法沿用开机速度计划 Task 1 的工具；
-  - 接进 e2e 和 P1 的收尾检查。
+  - 接进 e2e 和显示路径验收测试的收尾检查。
   - 测试：用冷、热两个 run 的日志片段，各判一次。
 - [ ] **替换共享 golden**：
   - 这一步连同根治计划 Task 9 的 SIP 标志一起生效；

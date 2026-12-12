@@ -2,7 +2,7 @@
 /*
  * The startCapture retry state machine capture-probe uses, kept as plain C so it can be tested on Linux.
  *
- * A cold ScreenCaptureKit start can time out once (a 10 s wait failed in phase A of the 2026-12-05 P1 run while
+ * A cold ScreenCaptureKit start can time out once (a 10 s wait failed in phase A of the 2026-12-05 display acceptance run while
  * phase B started fine), so a TIMEOUT is retried; an OK or an ERROR stops at once. The caller owns the attempt's
  * stream and cleans up a timed-out one itself.
  */

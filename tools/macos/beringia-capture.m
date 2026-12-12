@@ -18,7 +18,7 @@
  * sent is dropped and counted; -EPIPE/-ETIMEDOUT leaves the ring mid-message, so the sender closes it and opens a
  * new one (the protocol requires the caller to close such a ring), and the agent continues.
  *
- * --synthetic writes a patterned frame without ScreenCaptureKit: the same ring, meta and chunking, so a P2 run can
+ * --synthetic writes a patterned frame without ScreenCaptureKit: the same ring, meta and chunking, so a capture-agent run can
  * tell "ring/agent" from "SCK/TCC" when something fails.
  *
  * --delay SECONDS sleeps before enumerating the shareable windows, so a RunAtLoad agent installed beside its test
@@ -765,7 +765,7 @@ static StreamSlot *start_stream(SCWindow *window, int fps, struct sender *sender
 	output = [[CaptureStream alloc] init];
 	output.sender = sender;
 	output.window_id = (uint32_t)window.windowID;
-	/* V1 assumes pointPixelScale == 1 (1920x1080 VM): the origin stays in points, unscaled. P2 records the
+	/* V1 assumes pointPixelScale == 1 (1920x1080 VM): the origin stays in points, unscaled. capture-agent records the
 	 * actual scale; if it is not 1, C2's mapping scales the origin by point_width/width instead. */
 	output.window_x = (int32_t)llround(window.frame.origin.x);
 	output.window_y = (int32_t)llround(window.frame.origin.y);

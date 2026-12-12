@@ -17,9 +17,9 @@
 # --fps, which this entry does not pass). The viewer takes the keyboard and the pointer: the Windows key is Command,
 # Alt is Option. The account is beringia, password beringia.
 #
-# The acceptance test of this path is scripts/run/p1/run-p1.sh (it adds its probes); the application test is
+# The acceptance test of this path is tests/acceptance/display-acceptance.sh (it adds its probes); the application test is
 # tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules and the
-# viewer (make -C host, -C loader, -C tools/viewer), the GPU artifacts (scripts/build/artifacts.sh --gate p1-gpu) and the
+# viewer (make -C host, -C loader, -C tools/viewer), the GPU artifacts (scripts/build/artifacts.sh --gate display-acceptance) and the
 # channel's daemon (tools/beringia/build.sh).
 # DESKTOP_SECONDS=N ends the run by itself N seconds after the desktop is reached (for a check of this entry; no window
 # need be closed).
@@ -47,10 +47,10 @@ fi
 beringia_active && die "a run is going: end it first (scripts/run/desktop.sh --stop, or scripts/run/stop.sh)"
 why=$(display_prereq) || die "$why"
 owner=$(stat -c %U "$root")
-runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate p1-gpu > /dev/null ||
-	die "the GPU artifacts are stale (as $owner: scripts/build/artifacts.sh --gate p1-gpu)"
+runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate display-acceptance > /dev/null ||
+	die "the GPU artifacts are stale (as $owner: scripts/build/artifacts.sh --gate display-acceptance)"
 bundle=$BERINGIA_WORK/gpu/dzn/remote-client/XnuCpuMetal.bundle
-[ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate p1-gpu)"
+[ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate display-acceptance)"
 chand=$BERINGIA_BUILD/tools/beringia/beringia-chand
 [ -x "$chand" ] || die "no $chand (as $owner: tools/beringia/build.sh)"
 
@@ -82,7 +82,7 @@ fi
 if [ "${BERINGIA_BOOT_VERBOSE:-1}" = 0 ]; then
 	_desktop_boot_args=$(printf '%s' "$_desktop_boot_args" | sed -E 's/(^| )(-v|debug=0x8|serial=3|startup_debug=1)( |$)/ /g; s/^ +| +$//g; s/  +/ /g')
 fi
-export BERINGIA_GATE=p1-gpu BERINGIA_BOOT_ARGS=$_desktop_boot_args
+export BERINGIA_GATE=display-acceptance BERINGIA_BOOT_ARGS=$_desktop_boot_args
 _desktop_do=()
 [ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"

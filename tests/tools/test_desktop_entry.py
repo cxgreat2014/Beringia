@@ -6,7 +6,7 @@ into the snapshot is Beringia's own: the CPU Metal bundle and the console channe
 
     python3 tests/tools/test_desktop_entry.py -v
 
-The P1 entry shows its probes on the screen (a red and green test window, a screen-capture permission prompt) and the
+The display acceptance entry shows its probes on the screen (a red and green test window, a screen-capture permission prompt) and the
 viewer's frame-rate badge; that is right for an acceptance test and wrong for someone who wants the desktop
 (2026-12-07). This entry boots the same display path with none of it. Checked on the script's text, and on the image
 patch as experiment.sh would run it, with a stand-in python3 that logs each step."""
@@ -66,7 +66,7 @@ class DesktopEntry(unittest.TestCase):
 
     def test_it_is_gated_like_the_acceptance_test(self):
         text = code()
-        self.assertIn("BERINGIA_GATE=p1-gpu", text)
+        self.assertIn("BERINGIA_GATE=display-acceptance", text)
         self.assertIn("check_artifacts.py", text)
         self.assertIn("display_prereq", text)
 
@@ -82,8 +82,9 @@ class DesktopEntry(unittest.TestCase):
         usage = (REPO / "docs/usage.md").read_text()
         self.assertIn("scripts/run/desktop.sh", usage)
         self.assertIn("scripts/run/desktop.sh", (REPO / "README.md").read_text())
-        p1 = (REPO / "scripts/run/p1/run-p1.sh").read_text()
-        self.assertIn("scripts/run/desktop.sh", p1.split("set -", 1)[0], "the P1 entry's header says where the desktop entry is")
+        entry = (REPO / "tests/acceptance/display-acceptance.sh").read_text()
+        self.assertIn("scripts/run/desktop.sh", entry.split("set -", 1)[0],
+                      "the display acceptance entry's header says where the desktop entry is")
 
 
 if __name__ == "__main__":

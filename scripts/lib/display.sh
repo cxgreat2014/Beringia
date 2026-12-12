@@ -5,14 +5,14 @@
 #
 #   display_prereq                 0 when gpud, the dzn ICD and the viewer are there to start; else prints why, returns 1
 #   display_side_start DIR TAG [VIEWER-OPTION...]    (--view-only for a run nobody is to touch; never --fps here:
-#                                  the frame-rate badge is an acceptance test's, scripts/run/p1/run-p1.sh)
+#                                  the frame-rate badge is an acceptance test's, tests/acceptance/display-acceptance.sh)
 #                                  in the background: the viewer (as soon as /dev/beringia-fb is there) and gpud (as soon
 #                                  as the loader's /dev/beringia-gpu is there), logs DIR/viewer-TAG.log and
 #                                  DIR/gpud-TAG.log. Call it before scripts/run/boot.sh loads the modules.
 #   display_side_stop              ends both (after scripts/run/stop.sh)
 #
 # BERINGIA_DESKTOP_BOOT_ARGS is the boot-args of the GPU display path (the remote Metal device first, presents through
-# the display ring), the ones scripts/run/p1/run-p1.sh has run with since 2026-12-05.
+# the display ring), the ones tests/acceptance/display-acceptance.sh has run with since 2026-12-05.
 : "${BERINGIA_DESKTOP_BOOT_ARGS:=-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2}"
 display_gpud=$BERINGIA_GPUD_OUT/beringia-gpud
 display_dzn=$BERINGIA_WORK/gpu/dzn
@@ -22,7 +22,7 @@ display_gpud_pid=''
 display_prereq() {
 	local f why
 	for f in "$display_gpud" "$display_dzn/dzn_icd.json"; do
-		[ -e "$f" ] || { echo "missing GPU prerequisite: $f (scripts/build/artifacts.sh --gate p1-gpu)"; return 1; }
+		[ -e "$f" ] || { echo "missing GPU prerequisite: $f (scripts/build/artifacts.sh --gate display-acceptance)"; return 1; }
 	done
 	# shellcheck source=scripts/lib/viewer.sh
 	. "$BERINGIA_ROOT/scripts/lib/viewer.sh"
