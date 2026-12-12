@@ -103,6 +103,17 @@
   - 这次用的是交互调试会话：开一次机，经控制台通道反复试（用户 2026-12-13 提议），没有再一次一次开机。（用户 2026-12-13 在第 5、6 项之后选定，排在第 7 项前）：逆向 WindowServer 压平窗口的机制
   （SkyLight 的 `persist_context_should_smart_flatten`、`add_flattening_info_for_window`、`create_source_layer_for_flatten`、
   `UnFlattenWindow`），找能让所有窗口都先画到一张画布的办法，再开机核对计算器、Finder 这类窗口。
+- [x] **6b. 无边界方案的小验证**（用户 2026-12-13 提出：macOS 桌面放在极窄边框的 Windows 窗口里，窗口拖出边界就成为 Windows
+  上的独立窗口，拖回来又回到桌面；用户要先验证再定）。交互调试会话，run `20261213-054453`：
+  - 第二块显示器：`tools/macos/vdisplay` 用 CoreGraphics 的 `CGVirtualDisplay` 建了一块 1920x1080 的虚拟显示器，
+    放在主显示器右边 (1280, 0)。不用改显示驱动，以普通用户的 LaunchAgent 运行，不需要授权。WindowServer 也给它建了菜单栏。
+  - 用 `tools/macos/ax-agent`（辅助功能）把 TextEdit 移到 (1500, 200)、测试窗口移到 (2100, 500)。WindowServer 把这块屏合成到
+    两张 1920x1080 的画布上（交替使用），这两张画布在我们的远程 Metal 设备上；测试窗口画在屏内 x = 820，即全局 2100，
+    位置一致。
+  - WindowServer 主线程 3 秒采样里的空闲：动画窗口在第二块屏 83%；移回主屏 62%；去掉第二块屏 57%。窗口在第二块屏
+    不增加负担，与“总是压平”的 14% 空闲完全不同。
+  - 没验证的：用鼠标把窗口拖过两块屏的边界（绝对坐标指针要覆盖两块屏拼起来的坐标空间）；把第二块屏的画面送到
+    Windows（gpud 导出它的画布）；第二块屏上的菜单栏和 Dock 怎么处理。
 - [ ] **7. 独立窗口第 1 阶段细化计划**，写完交用户过目再动工：
   - GPU 层取帧，由 gpud 直接输出窗口画面；
   - 每个窗口一个 Windows 窗口，带标题和图标；
