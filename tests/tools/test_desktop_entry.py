@@ -37,7 +37,7 @@ class DesktopEntry(unittest.TestCase):
         for word in TEST_ONLY:
             self.assertNotIn(word, text, f"{word} belongs to the tests, not to the desktop entry")
 
-    def test_the_image_patch_is_the_bundle_and_the_channel_daemon(self):
+    def test_the_image_patch_is_the_bundle_the_sound_card_and_the_channel_daemon(self):
         m = re.search(r'--image-patch "((?:[^"\\]|\\.)*)"', code())
         self.assertTrue(m, "no --image-patch")
         with tempfile.TemporaryDirectory() as tmp:
@@ -46,13 +46,14 @@ class DesktopEntry(unittest.TestCase):
             (bin_dir / "python3").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "' + str(log) + '"\n')
             (bin_dir / "python3").chmod(0o755)
             # as scripts/run/experiment.sh runs it: the mount point appended to the last command
-            patch = subprocess.run(["bash", "-c", 'bundle=/b/XnuCpuMetal.bundle; chand=/c/beringia-chand; printf %s "' + m.group(1) + '"'],
+            patch = subprocess.run(["bash", "-c", 'bundle=/b/XnuCpuMetal.bundle; sound=/s/BeringiaAudio.driver; chand=/c/beringia-chand; printf %s "' + m.group(1) + '"'],
                                    capture_output=True, text=True).stdout
             r = subprocess.run(["bash", "-c", patch + ' "$MNT"'], env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "MNT": "/mnt/x"},
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             steps = log.read_text().splitlines()
         self.assertEqual(steps, ["-I tools/disk/copy-into.py /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
+                                 "-I tools/disk/copy-into.py /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
                                  "-I tools/disk/chan-daemon.py /c/beringia-chand /mnt/x"])
 
     def test_the_viewer_shows_macos_alone_and_takes_input(self):

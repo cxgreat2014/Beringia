@@ -305,6 +305,57 @@ else
 	else res apps-open FAIL "no window or process: ${bad%, } (e2e/apps-windows.txt)"; fi
 fi
 
+# Sound (docs/superpowers/plans/2026-12-12-sound.md): a 3 s 1 000 Hz tone that afplay plays in macOS comes out of
+# /dev/beringia-audio, and "Beringia Audio" is macOS's default output device. The tone is caught here with
+# tools/audio/beringia-audiod --null --tee (no PulseAudio needed). When another reader holds the device (a desktop run's
+# player, with --attach), only the device's byte count is compared.
+if [ ! -c "$BERINGIA_AUDIO_DEV" ]; then
+	res sound-plays SKIP "no $BERINGIA_AUDIO_DEV (a host module without sound)"
+elif ! grep -q 'BeringiaAudio\.driver' "$rd/meta.txt"; then
+	res sound-plays SKIP "no BeringiaAudio.driver in the image (tools/audio/hal/build.sh)"
+elif [ ! -c "$BERINGIA_CHAN_DEV" ]; then
+	res sound-plays SKIP "no $BERINGIA_CHAN_DEV: no way to play in macOS"
+else
+	stats=/sys/class/misc/$(basename "$BERINGIA_AUDIO_DEV")/stats
+	taken() { awk '$1 == "bytes" || $1 == "dropped" { n += $2 } END { print n + 0 }' "$stats"; }
+	python3 -I -c 'import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+w.writeframes(b"".join(struct.pack("<hh", s, s) for s in (int(16000 * math.sin(2 * math.pi * 1000 * i / 48000)) for i in range(3 * 48000))))' "$out/tone.wav"
+	bch exec -u beringia -- sh -c 'cat > /tmp/beringia-tone.wav' < "$out/tone.wav" > /dev/null 2>&1
+	bch exec -n system_profiler SPAudioDataType > "$out/audio-devices.txt" 2>&1
+	default=$(awk '/^ +Beringia Audio:$/ { b = 1; next } b && /^ +[^ ].*:$/ && !/Default/ && !/:  / { } b && /Default Output Device: Yes/ { print "yes"; exit } b && /^ {8}[^ ]/ { b = 0 }' "$out/audio-devices.txt")
+	tee_pid=
+	if [ -x "$root/tools/audio/beringia-audiod" ]; then
+		"$root/tools/audio/beringia-audiod" --device "$BERINGIA_AUDIO_DEV" --null --tee "$out/sound.raw" 2> "$out/audiod.log" &
+		tee_pid=$!
+		sleep 1
+		kill -0 "$tee_pid" 2> /dev/null || tee_pid=
+	fi
+	t0=$(taken)
+	bch exec -u beringia -n -- afplay /tmp/beringia-tone.wav > "$out/afplay.txt" 2>&1
+	sleep 2
+	t1=$(taken)
+	if [ -n "$tee_pid" ]; then
+		kill "$tee_pid" 2> /dev/null; wait "$tee_pid" 2> /dev/null
+		got=$(python3 -I -c 'import array, sys
+a = array.array("f"); a.frombytes(open(sys.argv[1], "rb").read()[: (len(open(sys.argv[1], "rb").read()) // 8) * 8])
+left = a[0::2]; loud = [i for i, x in enumerate(left) if abs(x) > 0.05]
+if not loud: print("0 0"); sys.exit()
+seg = left[loud[0]:loud[-1] + 1]; up = sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i])
+print("%.2f %.0f" % (len(seg) / 48000, up / (len(seg) / 48000)))' "$out/sound.raw")
+		read -r secs hz <<< "$got"
+		if [ "$default" = yes ] && gt "$secs" 2.5 && gt "$hz" 980 && gt 1020 "$hz"; then
+			res sound-plays PASS "$secs s at $hz Hz from /dev/beringia-audio; Beringia Audio is the default output"
+		else
+			res sound-plays FAIL "caught $secs s at $hz Hz; default output: ${default:-no} (e2e/sound.raw, audio-devices.txt, afplay.txt)"
+		fi
+	elif [ "$default" = yes ] && [ $((t1 - t0)) -ge 960000 ]; then
+		res sound-plays PASS "$((t1 - t0)) bytes through the device (another reader holds it); Beringia Audio is the default output"
+	else
+		res sound-plays FAIL "$((t1 - t0)) bytes through the device; default output: ${default:-no} (e2e/audio-devices.txt, afplay.txt)"
+	fi
+fi
+
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
 	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"

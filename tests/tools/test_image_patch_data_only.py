@@ -59,7 +59,8 @@ def section(path, start, end):
 
 def acceptance_command(tmp):
     """display-acceptance.sh's image patch with every switch that adds a step (the short boot's window list, the read-whole file,
-    the iop CoreDisplay prefs and the stable display)."""
+    the iop CoreDisplay prefs, the stable display and a built sound card)."""
+    os.makedirs(f"{tmp}/build/tools/audio/BeringiaAudio.driver", exist_ok=True)
     code = section(ACCEPTANCE, r"^# ---- image patch", r"; patch\"$")
     env = {"PATH": os.environ["PATH"], "BERINGIA_BUILD": f"{tmp}/build", "repo": str(REPO),
            "bundle_dir": f"{tmp}/bundle", "boot_seconds": "30", "read_whole": "1", "coredisplay": "iop",

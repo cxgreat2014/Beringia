@@ -117,6 +117,7 @@ mac=$BERINGIA_BUILD/tools/macos
 patch="patch() { m=\$1; \
 python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
 python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
+{ [ ! -d \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" ] || python3 -I tools/disk/copy-into.py \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$m\"; } && \
 { [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
 { [ \"$coredisplay\" != iop ] || python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 1; } && \
 { [ \"$display\" = default ] || python3 -I tools/disk/display-stable.py \"\$m\" $display; } && \
