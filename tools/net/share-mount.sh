@@ -18,7 +18,7 @@
 # single-volume image mds crashes each time a volume is mounted after the boot and each time launchd restarts it
 # ("Couldn't create MDSDisk for boot data disk", then an assertion in MDSDiskStorePolicy.m:608): 10 times in 11 minutes
 # in run 20261202-022914. Neither Spotlight's ExternalVolumesIgnore (run 20261202-001845) nor nobrowse (run
-# 20261202-022914) keeps it away; the fix is a real Data volume (docs/plan.md, P3).
+# 20261202-022914) keeps it away; the fix is a real Data volume (docs/plan.md, the system image phase).
 conf=/private/var/db/beringia/windows-share.conf
 account=$1
 host=$(/usr/bin/sed -n 's/^host=//p' "$conf")
