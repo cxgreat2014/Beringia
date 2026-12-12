@@ -18,7 +18,7 @@
 #   --keep-running (the server then keeps serving; its process group is printed).
 # - In the run directory: remote/server.log (time-stamped), remote/metal-remote.log (as received), remote/summary.txt,
 #   remote/experiment.log, and files/var_tmp_metal-remote.log (the daemon's own copy, read from the image after the stop).
-# BERINGIA_NCPUS (4), BERINGIA_REMOTE_BOOT_ARGS
+# BERINGIA_NCPUS (the default of scripts/lib/env.sh: 8), BERINGIA_REMOTE_BOOT_ARGS
 # (the desktop's, beringia_metal=1 amfi_get_out_of_my_way=1 included: the bundle's libraries are ad-hoc signed),
 # BERINGIA_REMOTE_SETTLE (seconds after the boot before the first turn, default 90: the login's own Metal work is over),
 # BERINGIA_REMOTE_PORT (17001 + N; the listener takes the next one), BERINGIA_REMOTE_SHOTS (screenshots, default 240:
@@ -60,7 +60,7 @@ done
 [ -f "$BERINGIA_WORK/gpu/dzn/dzn_icd.json" ] || die "no dzn (gpu/dxg/scripts/build-dzn.sh)"
 [ ! -d "/sys/module/$BERINGIA_XNU_MOD" ] || die "a run of instance $bi is active"
 
-export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
+export BERINGIA_NCPUS
 export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 
 # The logs are written here during the run (its directory is made by boot.sh, inside experiment.sh) and copied after

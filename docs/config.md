@@ -20,7 +20,7 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 
 | Key | Type | Valid values | Default | Environment variable | Notes |
 |---|---|---|---|---|---|
-| `cpus` | int | `1`–`64` | `4` | `BERINGIA_NCPUS` | Hosted CPU count (`scripts/run/boot.sh:57`, `loader/main.c` `ncpus=`) |
+| `cpus` | int | `1`–`64` | `8`, or half of the machine's CPUs where that is fewer | `BERINGIA_NCPUS` | The machine's hosted CPUs, Linux CPUs 1 and up (`scripts/lib/env.sh`, `scripts/run/boot.sh`, `loader/main.c` `ncpus=`). One run has all of them; two instances at once have half each ([ADR 0009](adr/0009-two-instances.md)) |
 | `memory.low_gib` | int | `1`–`3` | `3` | `BERINGIA_MEM_LOW_GIB` | Low carve-out below 4 GiB (GiB; requires WSL restart to change `.wslconfig` `memmap=`) |
 | `memory.high_gib` | int | `0`–`128` | `4` | `BERINGIA_MEM_HIGH_GIB` | High carve-out above 4 GiB (GiB; requires WSL restart to change `.wslconfig` `memmap=`) |
 | `display.path` | string | `gpu`, `software` | `gpu` | `BERINGIA_DISPLAY_PATH` | `gpu` uses `beringia_metal=2 beringia_present=2`; `software` switches both to `0` in `scripts/run/desktop.sh` |

@@ -22,9 +22,16 @@ class ConfigError(ValueError):
     """Raised when a configuration key or value is invalid (CLI exit code 2)."""
 
 
+def default_cpus():
+    """The hosted CPUs of a machine that says nothing: eight, or half of Linux's where that is fewer (the hosted CPUs
+    are Linux CPUs 1.., and Linux keeps the rest). scripts/lib/env.sh has the same rule for a run without a
+    configuration file; tests/tools/test_hosted_cpus.py holds the two together."""
+    return max(1, min(8, (os.cpu_count() or 1) // 2))
+
+
 def default_config():
     return {
-        "cpus": 4,
+        "cpus": default_cpus(),
         "instance": 0,
         "memory": {
             "low_gib": 3,

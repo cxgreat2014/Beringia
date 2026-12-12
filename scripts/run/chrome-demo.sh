@@ -16,7 +16,7 @@
 # scripts/run/stop.sh, then tools/net/beringia-net.sh down.
 #
 # BERINGIA_GOLDEN          the image the run boots a copy of (scripts/lib/env.sh chooses it, for every entry point)
-# BERINGIA_NCPUS           hosted CPUs (default 4)
+# BERINGIA_NCPUS           hosted CPUs (the default of scripts/lib/env.sh: 8)
 # BERINGIA_CHROME_FLAGS    Chrome's flags (default: no first-run dialogs, a mock keychain, no GPU)
 # BERINGIA_CHROME_BOOT_ARGS  XNU's boot arguments (default: the desktop configuration with Metal for applications)
 # BERINGIA_CHROME_SHOTS    screenshot times, in seconds after the modules load (default 120,240,360,480)
@@ -62,7 +62,7 @@ fsmount=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}/beringia-mount
 # experiment.sh runs the image patch from the repository root: a relative path must not depend on the caller's directory
 [ -z "${BERINGIA_SSH_KEY:-}" ] || BERINGIA_SSH_KEY=$(realpath -s "$BERINGIA_SSH_KEY")   # -s: the .pub sits next to the name given
 
-export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
+export BERINGIA_NCPUS
 export BERINGIA_BOOT_ARGS=${BERINGIA_CHROME_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 # No first-run dialogs, no keychain, software rendering and compositing, no updater or background traffic, a
 # throwaway profile, and Chrome's own log on stderr (open-app.sh keeps it in /var/tmp). If helpers fail to start,

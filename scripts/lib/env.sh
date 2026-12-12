@@ -29,6 +29,14 @@ if [ -f "$_beringia_cfg" ] && command -v python3 >/dev/null 2>&1; then
 fi
 unset _beringia_cfg _beringia_home _beringia_cfg_env
 
+# The machine's hosted CPUs, for a caller, a local.env and a configuration that say nothing: eight, or half of Linux's
+# CPUs where that is fewer (the rule of tools/beringia/config.py, default_cpus). The one default: no script has its own.
+_beringia_n=$(($(nproc --all) / 2))
+[ "$_beringia_n" -le 8 ] || _beringia_n=8
+[ "$_beringia_n" -ge 1 ] || _beringia_n=1
+: "${BERINGIA_NCPUS:=$_beringia_n}"
+unset _beringia_n
+
 : "${BERINGIA_WORK:=$HOME/beringia-work}"
 : "${BERINGIA_JOBS:=$(nproc)}"
 
@@ -87,8 +95,9 @@ log() { echo "==> $*"; }
 # BERINGIA_INSTANCE unset: one run with all of the machine, as before (instance 0's names, BERINGIA_CARVE, BERINGIA_RAM,
 # Linux CPUs from BERINGIA_LINUX_CPU). Set to 0 or 1: that instance, with its share of the machine, so that the other
 # one can run at the same time: BERINGIA_CARVE_N (default: beringia_share N), BERINGIA_RAM_N (default none), Linux CPUs
-# from BERINGIA_LINUX_CPU_N (default 1 + 4N). The names below follow from the number; the user's own settings are left
-# as they are, and what this run uses is in BERINGIA_RUN_CARVE, BERINGIA_RUN_RAM and BERINGIA_RUN_LINUX_CPU.
+# from BERINGIA_LINUX_CPU_N and as many as BERINGIA_NCPUS_N (default: beringia_instance_cpus N, an equal part of
+# BERINGIA_NCPUS). The names below follow from the number; the user's own settings are left as they are, and what this
+# run uses is in BERINGIA_RUN_CARVE, BERINGIA_RUN_RAM, BERINGIA_RUN_LINUX_CPU and BERINGIA_RUN_NCPUS.
 BERINGIA_INSTANCES=2		# instances the machine is shared between (beringia_share halves the reservations)
 # bi: this run's instance number, 0 when BERINGIA_INSTANCE is unset
 case ${BERINGIA_INSTANCE-} in
@@ -152,7 +161,17 @@ beringia_half() {
 	echo "$((n / 2))M"
 }
 
+# beringia_instance_cpus N: instance N's Linux CPUs as FIRST:COUNT. BERINGIA_NCPUS is the machine's hosted CPUs, as
+# BERINGIA_CARVE is its memory: each instance has an equal part of them, one part after the other from Linux CPU 1
+# (BERINGIA_NCPUS_N and BERINGIA_LINUX_CPU_N say otherwise).
+beringia_instance_cpus() {
+	local part=$((BERINGIA_NCPUS / BERINGIA_INSTANCES)) f=BERINGIA_LINUX_CPU_$1 c=BERINGIA_NCPUS_$1
+	[ "$part" -ge 1 ] || part=1
+	echo "${!f:-$((1 + part * $1))}:${!c:-$part}"
+}
+
 BERINGIA_RUN_CARVE=${BERINGIA_CARVE:-} BERINGIA_RUN_RAM=${BERINGIA_RAM:-} BERINGIA_RUN_LINUX_CPU=${BERINGIA_LINUX_CPU:-1}
+BERINGIA_RUN_NCPUS=$BERINGIA_NCPUS
 if [ -n "${BERINGIA_INSTANCE-}" ]; then
 	v=BERINGIA_CARVE_$bi; BERINGIA_RUN_CARVE=${!v:-}
 	# not fatal here: only boot.sh needs it (stop.sh, the network and the tools must work whatever the memory is)
@@ -160,7 +179,7 @@ if [ -n "${BERINGIA_INSTANCE-}" ]; then
 	# BERINGIA_RAM is shared out like the reservation: half each, unless BERINGIA_RAM_N says otherwise
 	v=BERINGIA_RAM_$bi; BERINGIA_RUN_RAM=${!v:-}
 	[ -n "$BERINGIA_RUN_RAM" ] || [ -z "${BERINGIA_RAM:-}" ] || BERINGIA_RUN_RAM=$(beringia_half "$BERINGIA_RAM") || true
-	v=BERINGIA_LINUX_CPU_$bi; BERINGIA_RUN_LINUX_CPU=${!v:-$((1 + 4 * bi))}
+	v=$(beringia_instance_cpus "$bi"); BERINGIA_RUN_LINUX_CPU=${v%:*} BERINGIA_RUN_NCPUS=${v#*:}
 	unset v
 fi
 

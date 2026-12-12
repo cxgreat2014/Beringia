@@ -122,12 +122,17 @@ Each instance gets half of each reservation, with the kernel ranges first:
 
 ### CPUs
 
-Instance 0 runs on Linux CPUs 1-4 and instance 1 on 5-8 (`BERINGIA_LINUX_CPU_N`, `BERINGIA_NCPUS`).
+`BERINGIA_NCPUS` is the machine's hosted CPUs, as `BERINGIA_CARVE` is its memory: 8 by default since 2026-12-12 (half
+of Linux's CPUs where that is fewer; `scripts/lib/env.sh`, `tools/beringia/config.py`). A whole-machine run (no
+`BERINGIA_INSTANCE`) has all of them, Linux CPUs 1-8: that leaves Linux 12 here (CPU 0 and 9-19, for the VMBus
+channels, `beringia-gpud` and the viewer). Each instance has an equal part of them, one part after the other
+(`beringia_instance_cpus`): instance 0 runs on Linux CPUs 1-4 and instance 1 on 5-8, as before; `BERINGIA_NCPUS_N`
+and `BERINGIA_LINUX_CPU_N` say otherwise. A whole-machine run overlaps instance 1's CPUs, so `boot.sh` refuses it while
+instance 1 runs.
 
-How many (T17, 2026-12-02): 4 per instance, the default (`BERINGIA_NCPUS`, `chrome-demo.sh`). A whole-machine run (no
-`BERINGIA_INSTANCE`) may take up to 8, Linux CPUs 1-8: that leaves Linux 12 (CPU 0 and 9-19, for the VMBus channels,
-fbperf and the viewer), and it overlaps instance 1's CPUs, so `boot.sh` refuses it while instance 1 runs. Its default
-stays 4 too: with 6 and 8 hosted CPUs Chrome was no faster than with 4 (docs/current-issues.md, Performance).
+Eight is the user's decision (2026-12-12), not a measured gain: eight hosted CPUs boot and draw no faster than four
+(T17 on 2026-12-02 for Chrome; the boots and the display acceptance test of 2026-12-12). What holds them back is an
+open problem with its own row in docs/current-issues.md.
 
 - `boot.sh` moves the VMBus channels off the CPUs of both instances, and of any instance that runs.
 - It refuses a CPU range that overlaps one a running instance uses. It reads that from the instance loader's module
