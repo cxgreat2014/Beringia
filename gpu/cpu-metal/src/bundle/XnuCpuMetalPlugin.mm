@@ -630,6 +630,24 @@ static void xcmTraceLabel(id object, NSString *label) {
     if (!window && (!sid || others++ >= 200)) return;
     os_log_error(OS_LOG_DEFAULT, "XCM WLABEL %{public}s %p iosurface=0x%{public}x %{public}lux%{public}lu fmt=%{public}lu label=%{public}@",
                  object_getClassName(object), (__bridge void *)object, sid, w, h, fmt, label);
+    /* What else names the surface of a window (CoreAnimation renders each window into one, "com.apple.coreanimation
+     * .surface", runs 20261213-023832 and 20261213-024436): its attached values, once per surface, the first 64 */
+    static std::mutex seenLock;
+    static std::unordered_set<uint32_t> seen;
+    if (sid && [label hasPrefix:@"com.apple.coreanimation"]) {
+        XcmTexture *t = (XcmTexture *)object;
+        {
+            std::lock_guard<std::mutex> lk(seenLock);
+            if (seen.size() >= 64 || !seen.insert(sid).second) return;
+        }
+        CFDictionaryRef values = IOSurfaceCopyAllValues(t->_iosurface);
+        NSString *d = values ? [(__bridge NSDictionary *)values description] : @"(none)";
+        if (values) CFRelease(values);
+        d = [[d componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+        if (d.length > 900) d = [d substringToIndex:900];
+        os_log_error(OS_LOG_DEFAULT, "XCM WSURF iosurface=0x%{public}x %{public}lux%{public}lu alloc=%{public}zu values=%{public}@",
+                     sid, w, h, IOSurfaceGetAllocSize(t->_iosurface), d);
+    }
 }
 
 static std::mutex gIOSurfaceWriterLock;
