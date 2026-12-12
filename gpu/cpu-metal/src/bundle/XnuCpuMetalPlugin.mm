@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Beringia: from xnulinux (github.com/AFK-surf/xnulinux) gpu/xnu-cpu-metal at dc8b093, built for x86_64 macOS 26;
-// the one change is marked "Beringia:".
+// the changes are marked "Beringia:".
 #include <objc/message.h>
 // XnuCpuMetal.bundle — Pure-CPU Metal plugin for xnulinux (macOS 27).
 // Principal class: XnuCpuMetalDevice (subclass of IOGPUMetalDevice).
@@ -4453,9 +4453,16 @@ extern "C" id xnu_cpu_metal_open_device(const char *loader, const char *icd_json
         }
     };
 
-    if (!customDriver && !useVenus) configureLavapipeEnv();
+    // Beringia: with the remote device (the switch's libxnu_m2v.dylib, beringia_metal=2) every call goes to
+    // beringia-gpud and the local Vulkan driver is never used: loading lavapipe anyway (79 MB, RTLD_NOW) cost every
+    // Metal process about 0.5 s of CPU at its start (boot-speed plan, Task 5.8). The CPU bundle's own libxnu_m2v has
+    // no xm2v_switch_remote: it loads the driver as before.
+    auto switchRemote = (int (*)(void))dlsym(RTLD_DEFAULT, "xm2v_switch_remote");
+    bool remote = !customDriver && switchRemote && switchRemote();
 
-    void *directPfn = directDylib.empty() ? nullptr : xcmLoadDirectDriver(directDylib);
+    if (!customDriver && !useVenus && !remote) configureLavapipeEnv();
+
+    void *directPfn = (directDylib.empty() || remote) ? nullptr : xcmLoadDirectDriver(directDylib);
     id dev = nil;
     if (directPfn || !icdJson.empty()) {
         dev = xnu_cpu_metal_open_device_direct(loader.c_str(), directPfn, icdJson.c_str(), cacheDir, port);

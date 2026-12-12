@@ -1,0 +1,22 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: tell the plugin which way the switch goes
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0008; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+switch.c exports xm2v_switch_remote(): 1 when this process's calls go to the remote device. The plugin
+(gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm) asks it before it loads the local Vulkan driver, and with the remote
+device loads none: Mesa lavapipe (79 MB, RTLD_NOW) cost every Metal process about 0.5 s of CPU at its start, unused
+(runs 20261212-160146 and 20261212-160607: 3.4 s and 5.7 s over a boot's processes).
+
+--- a/gpu/xnu-m2v-remote/switch.c
++++ b/gpu/xnu-m2v-remote/switch.c
+@@ -81,3 +81,7 @@
+     pthread_once(&once, xs_decide);
+     return xs_mode;
+ }
++// Beringia: whether this process's calls go to the remote device, so that the plugin can leave the local Vulkan driver
++// unloaded when nothing would use it (Mesa lavapipe: 79 MB loaded with RTLD_NOW, about 0.5 s of CPU in every Metal
++// process at its start; Beringia's boot-speed plan, Task 5.8).
++__attribute__((visibility("default"))) int xm2v_switch_remote(void) { return xs_remote() == 1; }
