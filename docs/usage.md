@@ -263,6 +263,20 @@ tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --vi
 `viewer.py` (Tk through XWayland) stays as the fallback, for where the native viewer cannot be built or there is no
 Wayland display.
 
+
+### Sound
+
+The sound macOS plays comes out of Windows' default output device through WSLg's PulseAudio: `tools/audio/beringia-audiod`
+reads it from `/dev/beringia-audio` and the entries that show the desktop start it beside the viewer
+(`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the tree's owner:
+
+```sh
+make -C tools/audio                  # needs pkg-config, libpulse-dev
+```
+
+Without it, or without `/mnt/wslg/PulseServer`, the desktop starts without sound. macOS's end (its sound card
+plug-in and driver) is not built yet: [the sound plan](superpowers/plans/2026-12-12-sound.md).
+
 ### Running Google Chrome
 
 Google's own Chrome for macOS (the universal DMG; it has an x86_64 slice and supports macOS 13 and later) runs in the

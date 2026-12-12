@@ -8,16 +8,21 @@
 #                                  the frame-rate badge is an acceptance test's, tests/acceptance/display-acceptance.sh)
 #                                  in the background: the viewer (as soon as /dev/beringia-fb is there) and gpud (as soon
 #                                  as the loader's /dev/beringia-gpu is there), logs DIR/viewer-TAG.log and
-#                                  DIR/gpud-TAG.log. Call it before scripts/run/boot.sh loads the modules.
-#   display_side_stop              ends both (after scripts/run/stop.sh)
+#                                  DIR/gpud-TAG.log; and the sound (tools/audio/beringia-audiod, as soon as
+#                                  /dev/beringia-audio is there; not when it is not built or WSLg has no PulseAudio:
+#                                  the boot goes on without sound), log DIR/audiod-TAG.log. Call it before
+#                                  scripts/run/boot.sh loads the modules.
+#   display_side_stop              ends them (after scripts/run/stop.sh)
 #
 # BERINGIA_DESKTOP_BOOT_ARGS is the boot-args of the GPU display path (the remote Metal device first, presents through
 # the display ring), the ones tests/acceptance/display-acceptance.sh has run with since 2026-12-05.
 : "${BERINGIA_DESKTOP_BOOT_ARGS:=-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2}"
 display_gpud=$BERINGIA_GPUD_OUT/beringia-gpud
 display_dzn=$BERINGIA_WORK/gpu/dzn
+display_audiod=$BERINGIA_ROOT/tools/audio/beringia-audiod
 display_viewer_pid=''
 display_gpud_pid=''
+display_audiod_pid=''
 
 display_prereq() {
 	local f why
@@ -56,11 +61,30 @@ display_side_start() {
 		"$display_gpud" -i "$inst" /usr/lib/x86_64-linux-gnu/libvulkan.so.1 "$display_dzn/dzn_icd.json" "$display_dzn/cache/m2v"
 	) >> "$dir/gpud-$tag.log" 2>&1 &
 	display_gpud_pid=$!
+	# the sound: the tree owner's player on WSLg's PulseAudio, on the Linux CPUs no hosted CPU runs on
+	( if [ ! -x "$display_audiod" ]; then echo "audiod: not built, no sound (make -C tools/audio)"; exit 0; fi
+	  if [ ! -S /mnt/wslg/PulseServer ]; then echo "audiod: WSLg has no PulseAudio (/mnt/wslg/PulseServer), no sound"; exit 0; fi
+	  for _ in $(seq 1200); do
+		[ -c "$BERINGIA_AUDIO_DEV" ] && [ -d "/sys/module/$xnu" ] &&
+			[ "$(stat -c %U "$BERINGIA_AUDIO_DEV" 2>/dev/null)" = "$owner" ] && break
+		sleep 0.5
+	  done
+	  [ -d "/sys/module/$xnu" ] || { echo "audiod: no run to play"; exit 0; }
+	  first=$(cat "/sys/module/$xnu/parameters/linux_cpu")
+	  count=$(cat "/sys/module/$xnu/parameters/ncpus")
+	  others=$(seq 0 $(($(nproc) - 1)) | awk -v a="$first" -v b="$((first + count - 1))" '$1 < a || $1 > b' | paste -sd,)
+	  exec taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
+		env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" PULSE_SERVER=unix:/mnt/wslg/PulseServer \
+		"$display_audiod" --instance "$inst"
+	) >> "$dir/audiod-$tag.log" 2>&1 &
+	display_audiod_pid=$!
 }
 
 display_side_stop() {
 	[ -z "$display_gpud_pid" ] || kill "$display_gpud_pid" 2>/dev/null || true
 	pkill -f "^$display_gpud -i ${BERINGIA_INSTANCE:-0} " 2>/dev/null || true
 	[ -z "$display_viewer_pid" ] || { kill "$display_viewer_pid" 2>/dev/null || true; wait "$display_viewer_pid" 2>/dev/null || true; }
-	display_gpud_pid='' display_viewer_pid=''
+	[ -z "$display_audiod_pid" ] || kill "$display_audiod_pid" 2>/dev/null || true
+	pkill -f "^$display_audiod --instance ${BERINGIA_INSTANCE:-0}$" 2>/dev/null || true
+	display_gpud_pid='' display_viewer_pid='' display_audiod_pid=''
 }
