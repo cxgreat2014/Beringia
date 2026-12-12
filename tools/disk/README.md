@@ -26,7 +26,7 @@ missing name with link(2) from a name of the same inode that is present; ROOT ca
 itself mounted read-write with linux-apfs-rw.
 
 The `beringia` command reads the manifest as the update carries it, with no step in between
-(`beringia image manifest list FILE.mtree`, [app/README.md](../../app/README.md)); its list is the same as
+(`beringia image manifest list FILE.mtree`, [crates/README.md](../../crates/README.md)); its list is the same as
 `mtree.py list` prints for the `mtree.txt` taken out of it. `mtree.py check` still wants the text.
 
 ## launchd-disabled.py, framework-links.py: changes the image is built with

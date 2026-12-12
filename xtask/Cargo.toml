@@ -1,13 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# The repository's build and developer tasks (docs/adr/0015-rust-first-layout.md): cargo xtask <task>.
 [package]
-name = "beringia-formats"
+name = "xtask"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-
-[dependencies]
-lzfse_rust.workspace = true
-
-[dev-dependencies]
-beringia-testdata = { path = "../beringia-testdata" }

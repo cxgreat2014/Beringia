@@ -40,13 +40,12 @@ jobs:
           if [ -f host/Makefile ]; then make -C host KDIR="/lib/modules/$(uname -r)/build"; fi
           if [ -f loader/Makefile ]; then make -C loader KDIR="/lib/modules/$(uname -r)/build"; fi
 
-  app:
+  rust:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - name: the beringia command (app/README.md)
-        working-directory: app
+      - name: the Rust workspace (crates/README.md)
         run: |
           cargo fmt --check
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked

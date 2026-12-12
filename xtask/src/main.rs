@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `cargo xtask <task>`: the repository's build and developer tasks (docs/adr/0015-rust-first-layout.md).
+//!
+//! - `build [ARGS]...`: `cargo build --locked ARGS` with the build root's target directory,
+//!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart).
+use std::env;
+use std::path::PathBuf;
+use std::process::{exit, Command};
+
+const USAGE: &str = "usage: cargo xtask build [cargo build arguments]";
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("build") => exit(build(&args[1..])),
+        Some("-h" | "--help") => println!("{USAGE}"),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2);
+        }
+    }
+}
+
+/// The repository's root: xtask's own directory's parent.
+fn root() -> PathBuf {
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    here.parent().map(PathBuf::from).unwrap_or(here)
+}
+
+fn build(rest: &[String]) -> i32 {
+    let Some(build) = env::var_os("BERINGIA_BUILD").filter(|b| !b.is_empty()) else {
+        eprintln!("xtask: BERINGIA_BUILD is not set (. scripts/lib/env.sh first)");
+        return 2;
+    };
+    let target = PathBuf::from(build).join("target");
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(cargo)
+        .arg("build")
+        .arg("--locked")
+        .args(rest)
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(root())
+        .status();
+    match status {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("xtask: cargo: {e}");
+            1
+        }
+    }
+}

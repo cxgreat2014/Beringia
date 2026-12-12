@@ -2,7 +2,7 @@
 # tools/audio: the sound macOS plays, on the Windows machine's speakers
 
 `beringia-audiod` reads the sound the hosted macOS plays from `/dev/beringia-audio` (instance N: `/dev/beringia-audioN`;
-`host/audio.c`) and hands it to `beringia-sound.exe`, a player on Windows (`app/beringia-sound`, WASAPI on Windows'
+`host/audio.c`) and hands it to `beringia-sound.exe`, a player on Windows (`crates/sound`, WASAPI on Windows'
 default output device), over an AF_VSOCK socket. It can play on WSLg's PulseAudio instead, but WSLg's sound path
 crackles: the same file crackled through it and played clean through Windows itself (2026-12-13). The whole path is
 in [the sound plan](../../docs/superpowers/plans/2026-12-12-sound.md).

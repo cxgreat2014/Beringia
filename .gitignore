@@ -33,3 +33,6 @@ modules.order
 # instance N >= 1 of the modules (docs/adr/0009-two-instances.md)
 /host/i[1-9]/
 /loader/i[1-9]/
+
+# cargo's default output (cargo xtask build uses $BERINGIA_BUILD/target)
+/target/

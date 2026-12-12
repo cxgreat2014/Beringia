@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * beringia-audiod: plays the sound macOS plays (/dev/beringia-audio, host/audio.c) on the Windows machine's speakers
- * (docs/superpowers/plans/2026-12-12-sound.md): to the Windows player (app/beringia-sound, beringia-sound.exe, WASAPI)
+ * (docs/superpowers/plans/2026-12-12-sound.md): to the Windows player (crates/sound, beringia-sound.exe, WASAPI)
  * over a socket, or on WSLg's PulseAudio.
  *
  *   beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]

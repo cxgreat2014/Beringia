@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# The beringia command and its libraries (README.md).
+# The repository's Rust workspace (docs/adr/0015-rust-first-layout.md): crates/, xtask/.
 [workspace]
 resolver = "2"
-members = ["beringia-formats", "beringia-image", "beringia", "beringia-testdata", "beringia-sound"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

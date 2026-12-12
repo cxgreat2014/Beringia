@@ -1,17 +1,23 @@
-# app/: the `beringia` command, in Rust
+# crates/: Beringia's Rust crates
+
+The repository is one Cargo workspace ([ADR 0015](../docs/adr/0015-rust-first-layout.md)): the crates here, and
+`xtask/` for the build and developer tasks (`cargo xtask build`). What is still in other languages is being moved in
+the order of [the migration plan](../docs/superpowers/plans/2026-12-13-rust-migration.md).
+
+## The `beringia` command
 
 One program for everything a user does with macOS on WSL2: build the system image from Apple's own update files,
 start and stop macOS, manage it. The Windows launcher is built from the same code. It is being written in this
 order ([the plan](../docs/superpowers/plans/2026-12-12-image-builder.md)); what is not here yet is still done by
 the scripts under `scripts/` and `tools/`.
 
-| Crate | What it is |
-|---|---|
-| `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
-| `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
-| `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
-| `beringia-sound` | `beringia-sound.exe`, the Windows player of the sound macOS plays: it takes the frames `tools/audio/beringia-audiod` sends over an AF_HYPERV socket and plays them with WASAPI (`tools/audio/README.md`). Its stream reader and jitter buffer build and test on Linux; the rest is Windows only. |
-| `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
+| Directory | Crate | What it is |
+|---|---|---|
+| `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
+| `image/` | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
+| `testdata/` | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
+| `sound/` | `beringia-sound` | `beringia-sound.exe`, the Windows player of the sound macOS plays: it takes the frames `tools/audio/beringia-audiod` sends over an AF_HYPERV socket and plays them with WASAPI (`tools/audio/README.md`). Its stream reader and jitter buffer build and test on Linux; the rest is Windows only. |
+| `cli/` | `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
 
 ## Commands
 
@@ -37,10 +43,10 @@ It prints the counts and where the findings are; `--json` has every finding. Exi
 ## Build and test
 
 ```
-app/build.sh                      # $BERINGIA_BUILD/app/release/beringia
-cd app && cargo test              # the tests; cargo's own target/ here is ignored by git
-cargo run --example aar-list < ARCHIVE      # a developer's look at an Apple Archive through the reader
-cargo fmt --check && cargo clippy --all-targets -- -D warnings      # what CI holds the code to
+cargo xtask build --release       # $BERINGIA_BUILD/target/release/beringia (after . scripts/lib/env.sh)
+cargo test --workspace            # the tests; cargo's own target/ at the root is ignored by git
+cargo run -p beringia-formats --example aar-list < ARCHIVE      # a developer's look at an Apple Archive
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings      # what CI holds the code to
 ```
 
 Test data is made by the tests: no file of Apple's, and no piece of one, is in this tree.

@@ -213,11 +213,12 @@ class TheRunStartsIt(unittest.TestCase):
 
     def test_the_windows_player_is_built_into_the_build_root(self):
         text = read("tools/audio/build-windows.sh")
+        self.assertIn("cargo xtask build", text)
         self.assertIn("-p beringia-sound", text)
         self.assertIn("--target x86_64-pc-windows-gnu", text)
-        self.assertIn('install -m 0755 "$BERINGIA_BUILD/app-target/x86_64-pc-windows-gnu/release/beringia-sound.exe" '
+        self.assertIn('install -m 0755 "$BERINGIA_BUILD/target/x86_64-pc-windows-gnu/release/beringia-sound.exe" '
                       '"$out/beringia-sound.exe"', text)
-        self.assertIn('"beringia-sound"', read("app/Cargo.toml"))
+        self.assertIn('"beringia-sound"', read("crates/sound/Cargo.toml"))
 
     def test_the_format_comes_from_the_abi(self):
         src = read("tools/audio/beringia-audiod.c")
