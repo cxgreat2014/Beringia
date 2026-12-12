@@ -10,6 +10,7 @@ the scripts under `scripts/` and `tools/`.
 | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
 | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
 | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
+| `beringia-sound` | `beringia-sound.exe`, the Windows player of the sound macOS plays: it takes the frames `tools/audio/beringia-audiod` sends over an AF_HYPERV socket and plays them with WASAPI (`tools/audio/README.md`). Its stream reader and jitter buffer build and test on Linux; the rest is Windows only. |
 | `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
 
 ## Commands

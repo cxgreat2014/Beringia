@@ -265,15 +265,18 @@ Wayland display.
 
 ### Sound
 
-The sound macOS plays comes out of Windows' default output device through WSLg's PulseAudio: `tools/audio/beringia-audiod`
-reads it from `/dev/beringia-audio` and the entries that show the desktop start it beside the viewer
-(`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the tree's owner:
+The sound macOS plays comes out of Windows' default output device: `tools/audio/beringia-audiod` reads it from
+`/dev/beringia-audio` and hands it to `beringia-sound.exe`, a player on Windows (WASAPI); the entries that show the
+desktop start both beside the viewer (`scripts/lib/display.sh`, logs `audiod-<tag>.log`, `sound-<tag>.log`). Build them
+once as the tree's owner:
 
 ```sh
 make -C tools/audio                  # needs pkg-config, libpulse-dev
+rustup target add x86_64-pc-windows-gnu && tools/audio/build-windows.sh    # needs gcc-mingw-w64-x86-64
 ```
 
-Without it, or without `/mnt/wslg/PulseServer`, the desktop starts without sound. macOS's end is the sound card
+Without the Windows player the sound goes through WSLg's PulseAudio, which crackles; without either, the desktop
+starts without sound. macOS's end is the sound card
 `BeringiaAudio.driver` (build it with `tools/audio/hal/build.sh`; the desktop entry refuses to start without it) and
 the kext `BeringiaAudio` in the prelinked kernel (`scripts/kc/build-full.sh`). In macOS the output device is
 "Beringia Audio"; the volume and mute in macOS act on it. No microphone yet. The whole path:

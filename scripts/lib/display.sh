@@ -9,8 +9,11 @@
 #                                  in the background: the viewer (as soon as /dev/beringia-fb is there) and gpud (as soon
 #                                  as the loader's /dev/beringia-gpu is there), logs DIR/viewer-TAG.log and
 #                                  DIR/gpud-TAG.log; and the sound (tools/audio/beringia-audiod, as soon as
-#                                  /dev/beringia-audio is there; not when it is not built or WSLg has no PulseAudio:
-#                                  the boot goes on without sound), log DIR/audiod-TAG.log. Call it before
+#                                  /dev/beringia-audio is there), log DIR/audiod-TAG.log: to the Windows player
+#                                  (beringia-sound.exe, tools/audio/build-windows.sh; log DIR/sound-TAG.log) when it
+#                                  is built and WSL can start Windows programs, else on WSLg's PulseAudio, which
+#                                  crackles (its RDP sink: docs/superpowers/plans/2026-12-12-sound.md); with neither,
+#                                  or audiod not built, the boot goes on without sound. Call it before
 #                                  scripts/run/boot.sh loads the modules.
 #   display_side_stop              ends them (after scripts/run/stop.sh)
 #
@@ -20,6 +23,7 @@
 display_gpud=$BERINGIA_GPUD_OUT/beringia-gpud
 display_dzn=$BERINGIA_WORK/gpu/dzn
 display_audiod=$BERINGIA_ROOT/tools/audio/beringia-audiod
+display_sound_exe=$BERINGIA_BUILD/tools/audio/beringia-sound.exe
 display_viewer_pid=''
 display_gpud_pid=''
 display_audiod_pid=''
@@ -61,9 +65,20 @@ display_side_start() {
 		"$display_gpud" -i "$inst" /usr/lib/x86_64-linux-gnu/libvulkan.so.1 "$display_dzn/dzn_icd.json" "$display_dzn/cache/m2v"
 	) >> "$dir/gpud-$tag.log" 2>&1 &
 	display_gpud_pid=$!
-	# the sound: the tree owner's player on WSLg's PulseAudio, on the Linux CPUs no hosted CPU runs on
+	# the sound: the tree owner's player, on the Linux CPUs no hosted CPU runs on, to the Windows player (an AF_VSOCK
+	# port of the instance's, 47851 + N) or on WSLg's PulseAudio
 	( if [ ! -x "$display_audiod" ]; then echo "audiod: not built, no sound (make -C tools/audio)"; exit 0; fi
-	  if [ ! -S /mnt/wslg/PulseServer ]; then echo "audiod: WSLg has no PulseAudio (/mnt/wslg/PulseServer), no sound"; exit 0; fi
+	  win=''
+	  if [ -f "$display_sound_exe" ] && [ -d "${BERINGIA_WIN_DIR:-}" ] && command -v wslinfo > /dev/null &&
+		  grep -qs '^enabled' /proc/sys/fs/binfmt_misc/WSLInterop*; then
+		win=$BERINGIA_WIN_DIR/beringia-sound.exe
+		# a Windows program runs from a Windows disk; a copy still running (it ends 10 s after its run) is the same file
+		cmp -s "$display_sound_exe" "$win" || cp "$display_sound_exe" "$win" ||
+			{ echo "audiod: cannot copy the Windows player to $win; WSLg's PulseAudio instead"; win=''; }
+	  else
+		echo "audiod: no Windows player ($display_sound_exe: tools/audio/build-windows.sh); WSLg's PulseAudio, which crackles"
+	  fi
+	  if [ -z "$win" ] && [ ! -S /mnt/wslg/PulseServer ]; then echo "audiod: WSLg has no PulseAudio (/mnt/wslg/PulseServer), no sound"; exit 0; fi
 	  for _ in $(seq 1200); do
 		[ -c "$BERINGIA_AUDIO_DEV" ] && [ -d "/sys/module/$xnu" ] &&
 			[ "$(stat -c %U "$BERINGIA_AUDIO_DEV" 2>/dev/null)" = "$owner" ] && break
@@ -73,9 +88,19 @@ display_side_start() {
 	  first=$(cat "/sys/module/$xnu/parameters/linux_cpu")
 	  count=$(cat "/sys/module/$xnu/parameters/ncpus")
 	  others=$(seq 0 $(($(nproc) - 1)) | awk -v a="$first" -v b="$((first + count - 1))" '$1 < a || $1 > b' | paste -sd,)
-	  exec taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
-		env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" PULSE_SERVER=unix:/mnt/wslg/PulseServer \
-		"$display_audiod" --instance "$inst"
+	  run_audiod() {
+		taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
+			env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" PULSE_SERVER=unix:/mnt/wslg/PulseServer \
+			"$display_audiod" --instance "$inst" "$@"
+	  }
+	  [ -n "$win" ] || { run_audiod; exit; }
+	  port=$((47851 + inst))
+	  run_audiod --listen-vsock "$port" &
+	  audiod=$!
+	  # it connects, and again after a break, until audiod has been gone 10 s
+	  "$win" --vm "$(wslinfo --vm-id -n)" --port "$port" < /dev/null > "$dir/sound-$tag.log" 2>&1 &
+	  trap 'kill $audiod 2> /dev/null' TERM
+	  wait $audiod
 	) >> "$dir/audiod-$tag.log" 2>&1 &
 	display_audiod_pid=$!
 }
@@ -85,6 +110,6 @@ display_side_stop() {
 	pkill -f "^$display_gpud -i ${BERINGIA_INSTANCE:-0} " 2>/dev/null || true
 	[ -z "$display_viewer_pid" ] || { kill "$display_viewer_pid" 2>/dev/null || true; wait "$display_viewer_pid" 2>/dev/null || true; }
 	[ -z "$display_audiod_pid" ] || kill "$display_audiod_pid" 2>/dev/null || true
-	pkill -f "^$display_audiod --instance ${BERINGIA_INSTANCE:-0}$" 2>/dev/null || true
+	pkill -f "^$display_audiod --instance ${BERINGIA_INSTANCE:-0}( |$)" 2>/dev/null || true
 	display_gpud_pid='' display_viewer_pid='' display_audiod_pid=''
 }

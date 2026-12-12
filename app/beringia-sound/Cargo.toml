@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[package]
+name = "beringia-sound"
+description = "The Windows player of the sound macOS plays (beringia-sound.exe): WASAPI, fed by beringia-audiod over an AF_HYPERV socket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "beringia-sound"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+] }
