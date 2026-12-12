@@ -104,6 +104,18 @@ class ThePlugIn(unittest.TestCase):
         self.assertIn("g.connection", do_io)
         self.assertIn("g.connection = IO_OBJECT_NULL;", body(self.src, "static void driver_close("))
 
+    def test_the_properties_coreaudio_asks_of_a_device_are_there(self):
+        # Apple's AudioServerPlugIn.h / AudioHardwareBase.h: the plug-in's box and clock lists, the device's channel
+        # layout; run 20261212-181927: CoreAudio refused the device after a property it asked for was missing
+        for sel in ("kAudioPlugInPropertyBoxList", "kAudioPlugInPropertyClockDeviceList", "kAudioPlugInPropertyTranslateUIDToBox",
+                    "kAudioDevicePropertyPreferredChannelLayout", "kAudioObjectPropertyCustomPropertyInfoList",
+                    "kAudioDevicePropertyClockAlgorithm", "kAudioDevicePropertyConfigurationApplication"):
+            self.assertIn(sel, self.src)
+
+    def test_a_missing_property_is_logged_in_public(self):
+        self.assertIn('unknown("GetPropertyDataSize", obj, a);', self.src)
+        self.assertIn("%{public}s: object %u has no property", self.src)
+
     def test_the_format_is_the_abis(self):
         self.assertIn('#include "beringia/abi.h"', self.src)
         self.assertIn("BERINGIA_AUDIO_RATE", self.src)
