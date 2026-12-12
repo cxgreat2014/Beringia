@@ -58,7 +58,8 @@ frame rates, the presents and the permission checks.
 Until 2026-12-12 this test was called "P1": its entry was run-p1.sh under scripts/run, its gate p1-gpu, its
 switches P1_*, its checker p1_check.py under tests/gpu, and the gates of the capture route were p1, p2, p3 and
 soak (now `capture-probe`, `capture-agent`, `capture-presenter`, `capture-soak`). Research records and finished
-plans from before keep the old names; evidence from before stays in `$BERINGIA_WORK/p1/evidence-<time>/`.
+plans from before keep the old names (`docs/paths-moved.txt` says where each file went); evidence from before stays
+in `$BERINGIA_WORK/p1/evidence-<time>/`.
 
 
 A real display acceptance run is `tests/acceptance/display-acceptance.sh`, run as root with no arguments (the `ACCEPT_*`

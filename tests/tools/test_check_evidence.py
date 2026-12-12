@@ -52,6 +52,9 @@ class CheckEvidenceTest(unittest.TestCase):
     def archive(self, text):
         (self.repo / "docs" / "runs-archived.txt").write_text(text)
 
+    def moved(self, text):
+        (self.repo / "docs" / "paths-moved.txt").write_text(text)
+
     def scan(self, *paths, runs=None):
         runs_dirs = [str(self.runs)] if runs is None else runs
         return scan([str(p) for p in paths], runs_dirs, str(self.repo))
@@ -94,6 +97,23 @@ class CheckEvidenceTest(unittest.TestCase):
         self.assertEqual(self.refs(self.scan(p), "path"),
                          [("tools/a.py", True), ("tools/missing.py", False), ("docs/", True),
                           ("docs/gone/", False), ("tools/a.py/", False)])
+
+    def test_moved_path_ok(self):
+        """A document from before a move still cites the old path: the list says where the file went."""
+        self.moved("# old new\n\ntools/old.py tools/a.py\n")
+        r = self.scan(self.doc("`tools/old.py:12` and `tools/gone.py` and `tools/a.py`\n"))
+        self.assertEqual(self.refs(r, "path"),
+                         [("tools/old.py:12", True), ("tools/gone.py", False), ("tools/a.py", True)])
+
+    def test_moved_path_must_lead_to_a_file(self):
+        self.moved("tools/old.py tools/nowhere.py\n")
+        r = self.scan(self.doc("`tools/old.py`\n"))
+        self.assertEqual(self.refs(r, "path"), [("tools/old.py", False)])
+
+    def test_moved_list_rejects_malformed_lines(self):
+        self.moved("tools/old.py\n")
+        with self.assertRaises(ValueError):
+            self.scan(self.doc("nothing\n"))
 
     def test_protect_list_only_existing(self):
         # RUN_B is both archived and still in the runs dir: it exists, so it is protected

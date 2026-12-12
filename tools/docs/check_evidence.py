@@ -13,7 +13,10 @@ Kinds of reference, and when each is ok:
   path    a code span that starts with tools/ scripts/ docs/ host/ loader/ gpu/ kexts/
           tests/ or xnu/: its first word, less a :N or :N-M line suffix, must exist under
           the repository root (a trailing / asks for a directory); words holding any of
-          * ? < > { } $ are globs or placeholders and are not checked
+          * ? < > { } $ are globs or placeholders and are not checked. A file that was moved:
+          docs/paths-moved.txt of the repository lists "<old path> <new path>" per line
+          (# comments and blank lines allowed), and a reference to an old path is ok if
+          its new path exists
   plan    in docs/superpowers/plans/INDEX.md alone: every .md or .html file under
           docs/superpowers/plans/ that it links to or names in a code span must exist;
           links and code spans without a repository prefix (bare file names) are read
@@ -48,6 +51,7 @@ URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 ARCHIVED_ENTRY_RE = re.compile(r"(20\d{6}-\d{6})\s+\S", re.ASCII)
 
 ARCHIVED_LIST = "docs/runs-archived.txt"
+MOVED_LIST = "docs/paths-moved.txt"
 PLANS_DIR = "docs/superpowers/plans"
 PLAN_INDEX = PLANS_DIR + "/INDEX.md"
 PLAN_SUFFIXES = (".md", ".html")
@@ -108,8 +112,29 @@ def _path_word(code):
     return word
 
 
-def _path_ok(repo, word):
+def load_moved(repo):
+    """Old path -> new path, from docs/paths-moved.txt of the repository (empty if the file is absent)."""
+    path = os.path.join(repo, MOVED_LIST)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return {}
+    moved = {}
+    for n, line in enumerate(lines, 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split()
+        if len(parts) != 2:
+            raise ValueError(f"{path}:{n}: expected '<old path> <new path>', got {s!r}")
+        moved[parts[0]] = parts[1]
+    return moved
+
+
+def _path_ok(repo, word, moved):
     target = LINE_SUFFIX_RE.sub("", word)
+    target = moved.get(target, target)
     full = os.path.join(repo, target)
     return os.path.isdir(full) if target.endswith("/") else os.path.exists(full)
 
@@ -154,6 +179,7 @@ def scan(paths, runs_dirs, repo):
     repo = os.path.abspath(str(repo))
     runs_dirs = _checked_runs_dirs(runs_dirs)
     archived = load_archived(repo)
+    moved = load_moved(repo)
     index = _plan_index(repo)
     run_ok = {}
     results = []
@@ -187,7 +213,7 @@ def scan(paths, runs_dirs, repo):
                     continue
                 word = _path_word(code)
                 if word:
-                    found.append((m.start(2), "path", word, _path_ok(repo, word)))
+                    found.append((m.start(2), "path", word, _path_ok(repo, word, moved)))
             found.sort(key=lambda f: f[0])
             results += [{"file": path, "line": lineno, "kind": k, "ref": ref, "ok": ok}
                         for _, k, ref, ok in found]

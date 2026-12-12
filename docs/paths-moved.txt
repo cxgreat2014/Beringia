@@ -1,0 +1,9 @@
+# Files that were moved, for the documents written before the move: "<old path> <new path>" per line.
+# tools/docs/check_evidence.py takes a reference to an old path as one to the new path. Research records and finished
+# plans keep the path they were written with; a line number after it is the old file's.
+#
+# 2026-12-12: the display acceptance test got its name (it was called "P1"; docs/development/testing.md).
+scripts/run/p1/run-p1.sh tests/acceptance/display-acceptance.sh
+tests/gpu/p1_check.py tests/acceptance/display_check.py
+tests/tools/test_p1_check.py tests/tools/test_display_check.py
+tests/tools/test_p1_image_patch.py tests/tools/test_display_acceptance_image_patch.py
