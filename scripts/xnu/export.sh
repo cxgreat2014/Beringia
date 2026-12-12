@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Regenerate xnu/patches from the commits on top of the pinned tag in $BERINGIA_XNU_SRC.
+# Regenerate patches/xnu from the commits on top of the pinned tag in $BERINGIA_XNU_SRC.
 # Each commit is one patch (unnumbered subjects, so adding a commit does not rewrite every file); a commit subject "build: ..." goes to patches/build/, everything else to patches/hosted/.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 
 cd "$BERINGIA_XNU_SRC"
 [ -z "$(git status --porcelain)" ] || die "uncommitted changes in $BERINGIA_XNU_SRC"
-# prepare.sh copies xnu/include/beringia/*.h over the tree's EXTERNAL_HEADERS/beringia/: the committed copies must
+# prepare.sh copies native/include/beringia/*.h over the tree's EXTERNAL_HEADERS/beringia/: the committed copies must
 # match, or a fresh prepare leaves modified files behind and this script refuses to run on that tree.
-for h in "$BERINGIA_ROOT"/xnu/include/beringia/*.h; do
+for h in "$BERINGIA_ROOT"/native/include/beringia/*.h; do
 	cmp -s "$h" "EXTERNAL_HEADERS/beringia/$(basename "$h")" ||
-		die "EXTERNAL_HEADERS/beringia/$(basename "$h") differs from xnu/include/beringia/$(basename "$h"): commit the shared header in $BERINGIA_XNU_SRC first"
+		die "EXTERNAL_HEADERS/beringia/$(basename "$h") differs from native/include/beringia/$(basename "$h"): commit the shared header in $BERINGIA_XNU_SRC first"
 done
-out=$BERINGIA_ROOT/xnu/patches
+out=$BERINGIA_ROOT/patches/xnu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git format-patch -q -N --no-signature --zero-commit -o "$tmp" "$XNU_COMMIT..HEAD"
 rm -f "$out"/build/*.patch "$out"/hosted/*.patch
 mkdir -p "$out/build" "$out/hosted"
-series=$BERINGIA_ROOT/xnu/series
+series=$BERINGIA_ROOT/patches/xnu/series
 echo "# Applied in order onto apple-oss-distributions/xnu tag $XNU_TAG (scripts/xnu/prepare.sh)." > "$series"
 nb=0 nh=0
 for p in "$tmp"/*.patch; do

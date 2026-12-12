@@ -37,16 +37,16 @@ class PreflightTest(unittest.TestCase):
         (self.repo / "tools/macos/build.sh").write_text("#!/bin/sh\n")
         (self.repo / "gpu/remote/scripts").mkdir(parents=True)
         (self.repo / "gpu/remote/scripts/build.sh").write_text("#!/bin/sh\n")
-        for relative in ("xnu/include", "kexts/BeringiaFramebuffer", "host/include",
+        for relative in ("native/include", "native/macos/kexts/BeringiaFramebuffer", "native/linux/host/include",
                          "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include",
                          "gpu/cpu-metal/src/m2v-bridge",
-                         "gpu/cpu-metal/patches/metal2vulkan"):
+                         "patches/metal2vulkan"):
             (self.repo / relative).mkdir(parents=True, exist_ok=True)
         for relative in ("gpu/dxg/scripts/build-m2v-bridge.sh", "gpu/dxg/scripts/test-m2v.sh",
                          "gpu/dxg/scripts/test-m2v-remote.sh",
                          "gpu/dxg/m2v-bridge.Cargo.lock", "gpu/dxg/metal2vulkan.Cargo.lock",
                          "scripts/lib/env.sh", "gpu/dxg/scripts/xnulinux.sh",
-                         "gpu/dxg/patches/xnulinux/0001-placeholder.patch"):
+                         "patches/xnulinux/0001-placeholder.patch"):
             path = self.repo / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("placeholder\n")

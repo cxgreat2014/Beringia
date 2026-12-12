@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia_gputest.ko: host/gpu.c on its own, with a stand-in for the guest's end, so that beringia-gpud can be tested
+ * beringia_gputest.ko: native/linux/host/gpu.c on its own, with a stand-in for the guest's end, so that beringia-gpud can be tested
  * through the real /dev/beringia-gpu code without macOS (tests/gpu/run.sh).
  *
- * Kbuild builds it as instance 9 (docs/adr/0009-two-instances.md): host/gpu.c's device is /dev/beringia-gpu9 and its
+ * Kbuild builds it as instance 9 (docs/adr/0009-two-instances.md): native/linux/host/gpu.c's device is /dev/beringia-gpu9 and its
  * exports are bh9_*, so it loads beside the host modules of instances 0 and 1.
  *
  * /dev/beringia-gpu9-guest (gputest.h) plays the kext's user client and the loader together:
@@ -32,7 +32,7 @@
 #include "ring.h"
 #include "gputest.h"
 
-int bh_gpu_init(void);          /* host/internal.h's, for host/gpu.c's own module */
+int bh_gpu_init(void);          /* native/linux/host/internal.h's, for native/linux/host/gpu.c's own module */
 void bh_gpu_exit(void);
 
 struct gring {
@@ -339,4 +339,4 @@ static void __exit g_exit(void)
 module_init(g_init);
 module_exit(g_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Beringia: host/gpu.c with a stand-in for the guest's end (tests/gpu)");
+MODULE_DESCRIPTION("Beringia: native/linux/host/gpu.c with a stand-in for the guest's end (tests/gpu)");

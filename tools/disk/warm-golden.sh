@@ -38,7 +38,7 @@
 #  7. writes OUTPUT_IMAGE.provenance (the cold image's sha256, this tree's commit, the warm-up runs, how long they took,
 #     the idle windows it saw), moves the image into place and makes it immutable (chattr +i).
 #
-# The machine identity is a constant of the loader (loader/boot.c, system-id), so the warm-up boot and every run are
+# The machine identity is a constant of the loader (native/linux/loader/boot.c, system-id), so the warm-up boot and every run are
 # the same machine to macOS; if it becomes per installation, the warm-up has to be made per installation too.
 # Evidence: $BERINGIA_WORK/evidence/warm-golden-<time>/ and the run directories of the warm-up boots.
 set -euo pipefail
@@ -54,7 +54,7 @@ user=${WARM_USER:-beringia}
 [ ! -e "$out" ] && [ ! -e "$out.tmp" ] || die "$out or $out.tmp exists (remove it first: chattr -i, rm)"
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the run directories of the warm-up boots go there}"
 beringia_active && die "a run is active: end it with scripts/run/stop.sh"
-for m in "host/$BERINGIA_HOST_MOD.ko" "loader/$BERINGIA_XNU_MOD.ko"; do
+for m in "native/linux/host/$BERINGIA_HOST_MOD.ko" "native/linux/loader/$BERINGIA_XNU_MOD.ko"; do
 	[ -f "$root/$m" ] || die "no $m: build the modules first"
 done
 python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$cold" || die "$cold is no container image (no Preboot volume)"

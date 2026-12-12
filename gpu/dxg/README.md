@@ -87,7 +87,7 @@ Scripts (run from the repository, outputs in `$BERINGIA_WORK/gpu/dzn/results`):
     gpu/dxg/scripts/test-m2v.sh conformance    # the conformance replay, each case in its own process: dzn, lavapipe
     gpu/dxg/scripts/test-m2v-remote.sh         # xnulinux's xnu-m2v-remote server and its t2/t3 tests, dzn and lavapipe
 
-The tree is metal2vulkan `d9236a8` (v0.2.0) with `gpu/cpu-metal/patches/metal2vulkan` applied, built with its pinned
+The tree is metal2vulkan `d9236a8` (v0.2.0) with `patches/metal2vulkan` applied, built with its pinned
 `nightly-2026-11-03` (rustc 1.101.0-nightly 1c3a65069), cargo-nextest 0.9.152, and the crates in
 `gpu/dxg/metal2vulkan.Cargo.lock` (66 packages; the tree keeps no lock file). Two things about this host: the
 workspace's `scripts/rustc-wrapper` is a `#!/bin/sh` script, and Ubuntu's dash drops `CARGO_BIN_EXE_scratch-holder`
@@ -337,17 +337,17 @@ average (0.28 to 2.05). The second run's warm round, and its round with 4 MB buf
 
 ADR 0008's stage 1 moves the byte stream from TCP into a ring of wired XNU memory that `beringia-gpud` maps on Linux
 ([the interface](../../docs/adr/0008-remote-metal-device.md#stage-1-interface-decided-2026-12-01-before-the-implementation-amended-the-same-day)).
-The macOS side is three pieces, plus the loader's half of ABI 5 (`loader/README.md`: the attachment of
-`device_events` to `host/event.c`'s `bh_device_event`, and a `device_event` parameter for tests). The rest of the host
+The macOS side is three pieces, plus the loader's half of ABI 5 (`native/linux/loader/README.md`: the attachment of
+`device_events` to `native/linux/host/event.c`'s `bh_device_event`, and a `device_event` parameter for tests). The rest of the host
 side (`/dev/beringia-gpu`, calls 39-41 in the loader, `beringia-gpud` and its loopback test on Linux) is in
 [gpu/remote](../remote/README.md).
 
-- **Device events (ABI 5)**, the hosted XNU patch `xnu/patches/hosted/0060-device-events-for-hosted-kexts-abi-5.patch`
+- **Device events (ABI 5)**, the hosted XNU patch `patches/xnu/hosted/0060-device-events-for-hosted-kexts-abi-5.patch`
   (with `0059`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the
   `device_events` word at the end of `beringia_shared`, the exchange and dispatch in `interrupt()`, and
   `beringia_device_event_register`, which kexts reach through `callPlatformFunction` (they cannot import non-KPI
   kernel symbols).
-- **`AGXDeviceUserClient`** on `BeringiaMetalAccelerator` ([kexts/BeringiaFramebuffer](../../kexts/BeringiaFramebuffer/README.md#the-metal-device-and-the-remote-devices-user-client-beringiametalaccelerator-beringia_metal1-or-2)):
+- **`AGXDeviceUserClient`** on `BeringiaMetalAccelerator` ([native/macos/kexts/BeringiaFramebuffer](../../native/macos/kexts/BeringiaFramebuffer/README.md#the-metal-device-and-the-remote-devices-user-client-beringiametalaccelerator-beringia_metal1-or-2)):
   the ring, calls 39-41, sleeping waiters woken by device event bit 0, and the close that frees the pages only once
   the host says CLOSED.
 - **The client library's ring transport**: `src/xr_ring.c` (spinning, sleeping in the kernel, the doorbell) on

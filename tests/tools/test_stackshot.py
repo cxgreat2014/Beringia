@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A stackshot's waiting CPUs yield to the host (xnu/patches/hosted/0072): every hosted CPU spinning with interrupts
+"""A stackshot's waiting CPUs yield to the host (patches/xnu/hosted/0072): every hosted CPU spinning with interrupts
 off froze a CPU in a disk host call, whose completion is a Linux interrupt, and the Linux watchdog panicked WSL
 (2026-12-12 20:21 and 20:25: all CPUs in stackshot_aux_cpu_entry and mp_kdp_enter, one in host call 34)."""
 import os
@@ -16,10 +16,10 @@ def read(rel):
 
 class TheKernel(unittest.TestCase):
     def setUp(self):
-        self.patch = read("xnu/patches/" + PATCH)
+        self.patch = read("patches/xnu/" + PATCH)
 
     def test_the_patch_is_in_the_series(self):
-        series = [l.strip() for l in read("xnu/series").splitlines() if l.strip() and not l.startswith("#")]
+        series = [l.strip() for l in read("patches/xnu/series").splitlines() if l.strip() and not l.startswith("#")]
         self.assertIn(PATCH, series)
 
     def test_one_helper_yields_every_1024_turns(self):

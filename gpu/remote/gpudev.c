@@ -182,7 +182,7 @@ static void loop_conn(struct gpudev *d, unsigned int id, uint32_t events)
 			memcpy(fds, CMSG_DATA(ch), (nfd > 2 ? 2 : nfd) * sizeof(int));
 		}
 	if (n == sizeof(m) && m.type == GPULOOP_OPEN && l->state == L_PENDING && nfd == 2) {
-		/* the host's rule (host/gpu.c): a flag it does not know is -EINVAL, and the known ones go to the record */
+		/* the host's rule (native/linux/host/gpu.c): a flag it does not know is -EINVAL, and the known ones go to the record */
 		int err = m.flags & ~(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE) ? -EINVAL :
 		    check_ring(fds[0], m.ring_size);
 

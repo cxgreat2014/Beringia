@@ -40,7 +40,7 @@ OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari
 # until the series was re-exported without them) must not come back into the patch series, e.g. through
 # scripts/xnu/export.sh from a source tree that still has those commits.
 XNU_HIDE = r"beringia_hide_preboot|preboot_hidden"
-XNU_SCOPE = ["xnu/series", "xnu/patches"]
+XNU_SCOPE = ["patches/xnu/series", "patches/xnu"]
 # This file: its patterns would match themselves.
 THIS = str(pathlib.Path(__file__).resolve().relative_to(REPO))
 # Unit tests that give a script a fake golden image on purpose, to see it refused.

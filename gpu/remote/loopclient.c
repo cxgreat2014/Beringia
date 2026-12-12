@@ -9,7 +9,7 @@
  * - XM2V_RING=PATH: the loopback device's socket. client.c still wants XM2V_REMOTE=host:port to get as far as its
  *   connect(), which is this file's; the address is not used.
  * - XM2V_RING=dev:PATH instead: the guest's end of the test module's stand-in (tests/gpu/kmod/gputest.h), where the
- *   ring is in kernel pages that host/gpu.c registered as a host call does, the doorbell toward the daemon is
+ *   ring is in kernel pages that native/linux/host/gpu.c registered as a host call does, the doorbell toward the daemon is
  *   bh_gpu_kick, and the doorbell back is a device event.
  * - XM2V_RING_DATA: data_size in bytes (default 1 MiB; T1: a power of two, 64 KiB to 4 MiB).
  * - Without XM2V_RING it is client.c over TCP (XM2V_REMOTE), as xnulinux's libxnu_m2v_remote.so.

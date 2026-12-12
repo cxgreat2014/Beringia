@@ -11,7 +11,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PLUGIN = os.path.join(ROOT, "gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm")
+PLUGIN = os.path.join(ROOT, "native/macos/metal-plugin/XnuCpuMetalPlugin.mm")
 
 # Each way a client can ask the device for a compute or render pipeline state: what the protocol declares, and the
 # descriptor-and-error form of the compute one, which the base class also answers.

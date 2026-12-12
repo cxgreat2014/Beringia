@@ -1,11 +1,11 @@
 # tests/ (GPL-2.0-only)
 
-- `host/`: the world-switch self-test of `beringia_host.ko` (M1) and the memory and FPU checks it runs
+- `native/linux/host/`: the world-switch self-test of `beringia_host.ko` (M1) and the memory and FPU checks it runs
   (`tests/host/run.sh`); `user_return_check.py`, the user process `scripts/run/selftest.sh` keeps on each of the
   self-test's Linux CPUs with `BERINGIA_SELFTEST_USER=1` (Linux's syscall MSRs and TSC_AUX must be back at every
   return to user mode).
-- `gpu/`: `/dev/beringia-gpu` (`host/gpu.c`) without macOS: the host modules of both instances with their devices,
-  then a test module with `host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
+- `gpu/`: `/dev/beringia-gpu` (`native/linux/host/gpu.c`) without macOS: the host modules of both instances with their devices,
+  then a test module with `native/linux/host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
   xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; gpu/remote/README.md).
 - `acceptance/`: the display acceptance test (`tests/acceptance/display-acceptance.sh`, as root through the run queue:
   the desktop on the GPU display path with the capture probe on a test window) and the checker of its evidence
@@ -13,10 +13,10 @@
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
 - `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
 - `fs/`: BeringiaFS without macOS (`tests/fs/fstest.py`: `beringia-fsd` against a new folder through the protocol,
-  escapes and races included; `tests/fs/run.sh`, as root: the same through `host/fs.c` in a test module,
+  escapes and races included; `tests/fs/run.sh`, as root: the same through `native/linux/host/fs.c` in a test module,
   `tests/fs/kmod`).
 - `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the
-  multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `host/chan.c` in a test
+  multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `native/linux/host/chan.c` in a test
   module, `tests/chan/kmod`).
 - `run/`: the run scripts without a VM (`tests/run/watchdog-console.ps1`, in Windows PowerShell: the watchdog's console
   copies on a fake console log, with a fake VM and no `wsl.exe`; `tests/run/wsl-restart.ps1`: the WSL restart and its
@@ -111,7 +111,7 @@ Chrome through its own input device and ends its own run. Results: `<run dir>/tw
 | `modules-unloaded`, `nothing-left` | no Beringia module left; no `beringia0`/`beringia1`, dnsmasq of theirs, NAT table or memory claim; IPv4 forwarding and the host settings as before |
 | `linux-memory` | (information) Linux's memory while both run |
 
-First result (runs `20261201-221042` and `20261201-221042-i1`, 1280x800, with the patched `host/cpu.c` and `stop.sh`
+First result (runs `20261201-221042` and `20261201-221042-i1`, 1280x800, with the patched `native/linux/host/cpu.c` and `stop.sh`
 of this series in the run tree): both booted to Chrome on Baidu, each on its own 3.5 GiB, CPUs, devices and network
 (`192.168.77.42` and `192.168.78.42`), and both were driven and stopped at the same time: 17 of 21 checks passed, the
 `modules-unloaded` and `nothing-left` checks included. Instance 1's own `chrome-desktop.sh` passed 16 of 17 checks,
@@ -134,7 +134,7 @@ colours (runs `20261201-232004` and `20261201-232004-i1`, 12 minutes for the who
 The checks for ssh with keys only, the Windows folders, Safari, the applications and crash loops were first run on
 their own (the blocks of this script, without the Chrome checks), on 4 CPUs at 1920x1080. Run `20261201-211554`:
 `ssh-password-refused`, `safari-loads-page`, `apps-open` and `no-crash-loops` passed; `windows-share` failed (smbfs
-linked into the kernel but not started; `kexts/BeringiaSMB` since). Run `20261201-233146`: `windows-share` passed too
+linked into the kernel but not started; `native/macos/kexts/BeringiaSMB` since). Run `20261201-233146`: `windows-share` passed too
 (read 37.9 MB/s, write 34.8 MB/s), and `no-crash-loops` failed on mds, which crashed 8 times once the share was
 mounted; run `20261202-001845` the same with Spotlight's `ExternalVolumesIgnore` (6 times).
 

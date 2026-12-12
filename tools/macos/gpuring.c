@@ -3,7 +3,7 @@
 //
 //   gpuring [--expect-open | --expect-unsupported | --expect-denied | --forge-close]
 //
-// Opens AGXDeviceUserClient on the IOAccelerator with BeringiaRingDevice (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h) and checks
+// Opens AGXDeviceUserClient on the IOAccelerator with BeringiaRingDevice (native/macos/kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h) and checks
 // what a process can do with it: another connect type gets no client; before OPEN, KICK, WAIT and the mapping are
 // refused; OPEN either opens a ring (then the mapping, the header, a WAIT that times out, KICK, and a second OPEN that is
 // refused) or answers kIOReturnUnsupported, as against a loader without calls 39-41; a bad selector is refused; closing
@@ -30,7 +30,7 @@
 #include "BeringiaGPUUserClient.h"
 
 /* The IOAccelerator serving the remote device's rings: the one with BeringiaRingDevice (BeringiaAccelerator on the display
- * with Metal on it, else BeringiaMetalAccelerator; kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h). */
+ * with Metal on it, else BeringiaMetalAccelerator; native/macos/kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h). */
 static io_service_t ring_device(void)
 {
 	CFMutableDictionaryRef match = IOServiceMatching("IOAccelerator");

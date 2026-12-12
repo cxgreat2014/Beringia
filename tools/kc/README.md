@@ -17,9 +17,9 @@ sudo BERINGIA_NO_BUILD=1 BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel scri
 contain Apple-silicon-only dependencies. A bundle path relative to `$BERINGIA_KDK_EXTENSIONS` (including a PlugIns
 path) is also accepted.
 
-To add a kext built in this repository, build it first (for example `kexts/BeringiaDisk/build.sh`), then append its
+To add a kext built in this repository, build it first (for example `native/macos/kexts/BeringiaDisk/build.sh`), then append its
 bundle path relative to `$BERINGIA_KDK_EXTENSIONS` to the closure list. A complete example is in
-[../../kexts/BeringiaDisk/README.md](../../kexts/BeringiaDisk/README.md) and
+[../../native/macos/kexts/BeringiaDisk/README.md](../../native/macos/kexts/BeringiaDisk/README.md) and
 [../../docs/research/m5-userspace-bringup.md](../../docs/research/m5-userspace-bringup.md).
 
 | File | License | What |

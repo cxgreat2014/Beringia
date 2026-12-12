@@ -6,7 +6,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PATCH = "gpu/dxg/patches/xnulinux/0009-xnu-m2v-remote-tell-the-plugin-which-way.patch"
+PATCH = "patches/xnulinux/0009-xnu-m2v-remote-tell-the-plugin-which-way.patch"
 
 
 def read(rel):
@@ -23,7 +23,7 @@ class TheSwitch(unittest.TestCase):
 
 class ThePlugin(unittest.TestCase):
     def test_it_asks_before_it_loads_the_local_driver(self):
-        src = read("gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm")
+        src = read("native/macos/metal-plugin/XnuCpuMetalPlugin.mm")
         ask = src.index('dlsym(RTLD_DEFAULT, "xm2v_switch_remote")')
         load = src.index("void *directPfn = (directDylib.empty() || remote) ? nullptr : xcmLoadDirectDriver(directDylib);")
         self.assertLess(ask, load)

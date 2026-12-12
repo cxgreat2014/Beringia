@@ -26,7 +26,7 @@
 
 #define MAX_DRIVES 26
 
-struct bfs_mount_args {                 /* kexts/BeringiaFS */
+struct bfs_mount_args {                 /* native/macos/kexts/BeringiaFS */
 	uint32_t version;
 	char drive[32];
 	uint32_t uid;

@@ -9,10 +9,10 @@ sandboxed process (which may not open sockets) can use it. This directory is the
 - the ring itself (`ring.h`), shared by both sides;
 - a loopback test that needs no host module and no macOS: the ring in a memfd shared by the daemon and xnulinux's
   `client.c` built for Linux;
-- the same test through the host module's code: `tests/gpu`, where a test module builds `host/gpu.c` with a stand-in
+- the same test through the host module's code: `tests/gpu`, where a test module builds `native/linux/host/gpu.c` with a stand-in
   for the guest's end.
 
-The host module's half is `host/gpu.c` ([below](#devberingia-gpu-hostgpuc)): `/dev/beringia-gpu` for each instance and
+The host module's half is `native/linux/host/gpu.c` ([below](#devberingia-gpu-hostgpuc)): `/dev/beringia-gpu` for each instance and
 the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's user client, the XNU device events,
 `client.c`'s ring transport on macOS) is not here. Everything below was measured on 2026-12-01 and 02 in WSL
 (Ubuntu-24.04, 20 CPUs) on the RTX 3060 Ti; where a hosted macOS run used 4 of the CPUs meanwhile, it says so.
@@ -29,7 +29,7 @@ the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's
 
 `build.sh` fetches xnulinux at the commit [`xnulinux.sh`](../dxg/scripts/xnulinux.sh) pins (`4a9ff2d`, GPL-2.0-or-later)
 and compiles its `server.c` and `client.c` from that checkout with the patches of
-[`../dxg/patches/xnulinux/`](../dxg/patches/xnulinux/) applied (the ring transport, the fused display operations, the
+[`../../patches/xnulinux/`](../../patches/xnulinux/) applied (the ring transport, the fused display operations, the
 readbacks on threads of their own, the meters): nothing of xnulinux is copied here. `gpud.c` includes `server.c` with `recv`, `send`, `main` and `pthread_create` defined to its own
 functions, and `loopclient.c` includes `client.c` with `recv`, `send` and `connect` defined likewise. Outside a ring
 those functions are the socket calls. It builds in a few seconds, with no warnings under xnulinux's flags.
@@ -49,8 +49,8 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 | `test/bench.c` | The stage 1 measurements, through any `libxnu_m2v` |
 | `test/bgr10.c` | `BGR10A2Unorm` as a render target ([below](#bgr10a2unorm-on-dzn)), through any `libxnu_m2v` |
 | `scripts/test-loopback.sh` | The loopback test, on the daemon's loopback device or (`--kmod`) through the test module |
-| `../../host/gpu.c`, `../../host/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
-| `../../tests/gpu/kmod/`, `../../tests/gpu/run.sh` | The test module (`host/gpu.c` as instance 9 and a stand-in for the guest's end) and its test |
+| `../../native/linux/host/gpu.c`, `../../native/linux/host/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
+| `../../tests/gpu/kmod/`, `../../tests/gpu/run.sh` | The test module (`native/linux/host/gpu.c` as instance 9 and a stand-in for the guest's end) and its test |
 
     beringia-gpud [-i N] [-d DEVICE] LOADER ICD_JSON [CACHE_DIR]   # the rings of a hosted macOS
     beringia-gpud [ADDRESS:]PORT LOADER ICD_JSON [CACHE_DIR]        # TCP, as xm2v-server
@@ -141,7 +141,7 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
 - The first warm process of a daemon serves WindowServer (macOS opens its ring before any application's). It keeps the
   journal of the D3D12 pipeline states it makes, `CACHE.d3d12-pipelines` beside the cache directory (the third
   argument), and makes the states of the journal again on a thread right after its device opens, before its ring
-  comes (dzn's `DZN_PSO_JOURNAL` and `DZN_PSO_PREWARM`, `gpu/dxg/patches/mesa/0002`): the D3D12 driver compiles every
+  comes (dzn's `DZN_PSO_JOURNAL` and `DZN_PSO_PREWARM`, `patches/mesa-dzn/0002`): the D3D12 driver compiles every
   state again in every process and cannot hand one out, and those compiles were 1.75-2.0 s of WindowServer's first
   frames at boot. Its log has `dzn: prewarmed N pipeline states`. The other warm processes keep no journal and make
   nothing ahead.
@@ -152,7 +152,7 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
   already, and the guest is rung. The confirmation then waits for the guest's `CLOSE`.
 - `SIGTERM` or `SIGINT` to the supervisor ends and reaps its serving processes first, so that once it is gone nothing
   of the daemon holds the device and the next daemon may open it. Killed with `-9`, its serving processes die after
-  it (`PR_SET_PDEATHSIG`). The device's release (`host/gpu.c`), once every process and mapping is gone, marks the rest
+  it (`PR_SET_PDEATHSIG`). The device's release (`native/linux/host/gpu.c`), once every process and mapping is gone, marks the rest
   `DEAD`.
 - Waits: `server.c` runs every wait on a thread it creates for it, so that what the wait needs can still arrive.
   `gpud.c`'s `pthread_create` answers the wait of a command buffer that is done already at once, and gives the others
@@ -160,14 +160,14 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
 - It warns if run as root. It needs `/dev/dxg` and the device (0600; `boot.sh` gives it to the tree's owner), nothing
   else. Keeping it off XNU's CPUs is the launcher's job (`taskset`).
 
-## /dev/beringia-gpu (host/gpu.c)
+## /dev/beringia-gpu (native/linux/host/gpu.c)
 
-Part of each instance's host module ([ADR 0009](../../docs/adr/0009-two-instances.md)): `gpu.o` is in `host/Kbuild`'s
+Part of each instance's host module ([ADR 0009](../../docs/adr/0009-two-instances.md)): `gpu.o` is in `native/linux/host/Kbuild`'s
 list, so `beringia_host.ko` has `/dev/beringia-gpu` and `beringia_host1.ko` `/dev/beringia-gpu1`, and the exports are
 in `host.h`'s rename list (`bh1_gpu_*`, `bh1_device_event*` for instance 1). The loader dispatches calls 39-41 to its
 own host, and resets the rings when it unloads. `boot.sh` gives the device to the tree's owner, and `stop.sh` ends a
 daemon that still holds it before it unloads the host module (which its open file holds). The user-space interface
-is [`gpu_dev.h`](../../host/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
+is [`gpu_dev.h`](../../native/linux/host/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
 
 - `mmap` offsets are `id * 16 MiB`: the largest ring (data_size 4 MiB) is 8 MiB + 4 KiB, and rings must not share
   offsets, or revoking one would take the next one's first page too.
@@ -247,18 +247,18 @@ passed, on dzn and lavapipe. On dzn, an empty commit+wait took 105.5 µs median 
 and the 4 MB read-back 4.6 ms. Over the whole bench the serving process woke 7853 times, 264 of them with nothing
 to do.
 
-### Through host/gpu.c (tests/gpu)
+### Through native/linux/host/gpu.c (tests/gpu)
 
 `tests/gpu/run.sh` (as root, through the run queue, so with the machine to itself): the host modules of both
 instances, then `test-loopback.sh --kmod dzn` and the checks only the module has, through `beringia_gputest.ko`. That
-is `host/gpu.c` built as instance 9, with a stand-in for the guest's end. The stand-in makes each ring in pages from
+is `native/linux/host/gpu.c` built as instance 9, with a stand-in for the guest's end. The stand-in makes each ring in pages from
 the page allocator, writes the header as the kext does, and makes the host calls with interrupts off.
 `beringia-gpud` and the clients run as the tree's owner.
 
 - The host modules of instances 0 and 1 load side by side (no loader, so no XNU runs) with `/dev/beringia-gpu` and
   `/dev/beringia-gpu1`, and instance 1's exports are `bh1_gpu_*` and `bh1_device_*`. `beringia-gpud -i 1` opens
   instance 1's device, a second daemon gets `EBUSY`, and both modules unload once it is stopped.
-- Through `host/gpu.c`, t2 and t3 pass, and so do the bench and the three `kill -9` cases. A client fails 88 ms after
+- Through `native/linux/host/gpu.c`, t2 and t3 pass, and so do the bench and the three `kill -9` cases. A client fails 88 ms after
   its serving process is killed, and 76-89 ms after the daemon is.
 - A ring opened while no daemon runs fails with `ENODEV` (`renderer ...: No such device`). With the supervisor
   stopped, a client's close is revoked by force: Linux's log has `ring 0 revoked after 1 s without the daemon's
@@ -291,7 +291,7 @@ CoreDisplay's GPU pass renders into `MTLPixelFormatBGR10A2Unorm` (blue in bits 0
 30-31): Vulkan's `A2R10G10B10_UNORM_PACK32`. Direct3D 12 has no such format and dzn reports no feature of it at all
 (`A2B10G10R10_UNORM_PACK32`, red in bits 0-9, has every one), so WindowServer's GPU pass pipeline was refused in the
 first trial of stage 2 (`newRenderPSO failed (... fmt0=94)`, run `20261202-091312`).
-[`patches/metal2vulkan/0004`](../cpu-metal/patches/metal2vulkan/) emulates it: the image is `A2B10G10R10` holding
+[`patches/metal2vulkan/0004`](../../patches/metal2vulkan/) emulates it: the image is `A2B10G10R10` holding
 Metal's bytes exactly (red in the image's blue field), as the sampled twin's image already did, so copies, `getBytes`
 and `replaceRegion` are unchanged and sampling keeps the twin's swizzle; a fragment output to such an attachment, a
 colour input from it, its clear colour, its write mask and the blend constant are exchanged. A device that renders
@@ -350,7 +350,7 @@ shows them in use.
 - ADR 0008's latency target from macOS. The joint test with the kext and `client.c`'s macOS ring transport (T4) is
   `tests/gpu/joint.sh`. In batch 8's merged run its part a passed (run `20261202-144744`), and part b passed every check
   but that one (run `20261202-145412`): an empty commit+wait from a sandboxed macOS process took a median of 345.7 µs
-  (p99 2947.5 µs) over 10,000, against the target of 100 µs. Through `host/gpu.c` with the stand-in guest it is 40-48 µs
+  (p99 2947.5 µs) over 10,000, against the target of 100 µs. Through `native/linux/host/gpu.c` with the stand-in guest it is 40-48 µs
   (above), so the rest is in the macOS side or the hosted CPUs (inferred).
 - `server.c`'s decoder is xnulinux's, "not hardened against a hostile client". The ring's counters are checked; the
   messages are not fuzzed.

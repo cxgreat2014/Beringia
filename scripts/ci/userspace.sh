@@ -29,7 +29,7 @@ run() {   # run NAME LOG COMMAND...: PASS when the command succeeds, FAIL with t
 
 # ---- gpu/remote
 cc=${CC:-cc} cxx=${CXX:-c++}
-inc=(-Igpu/remote -Ixnu/include -Ihost/include -Itests/gpu/kmod)
+inc=(-Igpu/remote -Inative/include -Inative/linux/host/include -Itests/gpu/kmod)
 run ringtest-build "$out/ringtest-build.log" "$cc" -O2 -g -Wall -Wextra -Werror -pthread "${inc[@]}" \
 	gpu/remote/test/ringtest.c gpu/remote/ringio.c -o "$out/ringtest"
 run ringtest-asan-build "$out/ringtest-asan-build.log" "$cc" -O1 -g -Wall -Wextra -Werror -pthread "${san[@]}" "${inc[@]}" \

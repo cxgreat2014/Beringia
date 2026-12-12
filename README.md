@@ -143,9 +143,9 @@ checks (AMFI off, parts of SIP off), a system image that is still built by hand.
  macOS processes (launchd, WindowServer, Finder, ...)   Linux processes (systemd, sshd, dnsmasq, a viewer, ...)
  ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
  XNU, x86_64, hosted machine layer + Beringia kexts  │
-   ↕ beringia ABI (xnu/include/beringia/abi.h): host calls, forwarded interrupts
+   ↕ beringia ABI (native/include/beringia/abi.h): host calls, forwarded interrupts
  beringia_xnu.ko   (APSL-2.0)  loads XNU, builds its boot environment, dispatches host calls
-   ↕ host interface (host/include/beringia/host.h)
+   ↕ host interface (native/linux/host/include/beringia/host.h)
  beringia_host.ko  (GPL-2.0)   memory, world switch, interrupt forwarding, timers, CPUs, files, devices
  Linux kernel (x86_64; first target: WSL2)
 ```
@@ -185,10 +185,10 @@ The full story: [docs/architecture.md](docs/architecture.md).
 
 | Path | License | What |
 |---|---|---|
-| `host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
-| `loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
-| `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`xnu/series`) and the shared ABI header |
-| `kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([kexts/README.md](kexts/README.md)) |
+| `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
+| `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
+| `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`patches/xnu/series`) and the shared ABI header |
+| `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
 | `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring |
@@ -198,7 +198,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `tests/` | GPL-2.0-only | Tests and recorded results |
 | `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
 
-Interface headers shared across the license line (`host/include/beringia/host.h`, `xnu/include/beringia/abi.h`) are
+Interface headers shared across the license line (`native/linux/host/include/beringia/host.h`, `native/include/beringia/abi.h`) are
 MIT. Every source file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ## What this repository never contains

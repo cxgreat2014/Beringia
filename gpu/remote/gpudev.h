@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * beringia-gpud's side of /dev/beringia-gpu (host/gpu.c, host/include/beringia/gpu_dev.h), and a stand-in for it on a
+ * beringia-gpud's side of /dev/beringia-gpu (native/linux/host/gpu.c, native/linux/host/include/beringia/gpu_dev.h), and a stand-in for it on a
  * unix socket that needs no host module (spec "loop:PATH"; loopclient.c is the client's half). The daemon sees the same
  * thing either way:
  *
  * - records: OPEN {id, ring_size, flags} when the guest registered a ring (flags: struct beringia_gpu_open's,
- *   BERINGIA_GPU_OPEN_DISPLAY for the display pipe's ring, host/include/beringia/gpu_dev.h), CLOSE {id} when it
+ *   BERINGIA_GPU_OPEN_DISPLAY for the display pipe's ring, native/linux/host/include/beringia/gpu_dev.h), CLOSE {id} when it
  *   closes it (or its process died); gpudev_fd() is readable while one waits;
  * - gpudev_map(): the ring's pages, shared with the guest;
  * - gpudev_bell(): an eventfd that the guest's doorbell for that ring makes readable;
@@ -14,7 +14,7 @@
  *
  * With the loopback device the daemon also plays the host's part: it marks a closed ring CLOSED, and its own death
  * reaches the client as a hang-up of the socket (the host marks every ring DEAD). Its OPEN record carries the open's
- * flags (struct beringia_gpu_open's, as host/gpu.c's does), and an unknown flag is refused with -EINVAL, as the host
+ * flags (struct beringia_gpu_open's, as native/linux/host/gpu.c's does), and an unknown flag is refused with -EINVAL, as the host
  * refuses it.
  */
 #ifndef BERINGIA_GPUDEV_H

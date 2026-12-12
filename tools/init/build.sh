@@ -37,7 +37,7 @@ for name in launchd hello; do
 		die "$name is not an MH_EXECUTE Mach-O"
 	if grep -Eq 'LC_LOAD_DYLINKER|LC_LOAD(_WEAK)?_DYLIB' \
 		"$out/$name.private-headers.txt"; then
-		die "$name unexpectedly has a dynamic loader/library load command"
+		die "$name unexpectedly has a dynamic loader or library load command"
 	fi
 	printf 'verified static Mach-O (MH_EXECUTE, no dylinker): %s\n' "$out/$name"
 done

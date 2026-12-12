@@ -27,18 +27,18 @@ than 26.x x86_64.
             ┌──────────────── XNU world ─────────────────┐
             │ macOS userspace (ring 3, XNU's user pmaps)  │
             │ XNU kernel (ring 0): native x86_64 layer +  │
-            │   xnu/patches/hosted (BERINGIA machine glue)│
-            │ kexts/: Disk, SMC, Framebuffer, Input, Net  │
+            │   patches/xnu/hosted (BERINGIA machine glue)│
+            │ native/macos/kexts/: Disk, SMC, Framebuffer, Input, Net  │
             └───────────────┬─────────────────────────────┘
                             │ beringia ABI: host calls, forwarded interrupts
             ┌───────────────┴─────────────────────────────┐
-            │ beringia_xnu.ko (loader/, APSL-2.0)         │
+            │ beringia_xnu.ko (native/linux/loader/, APSL-2.0)         │
             │   Mach-O / KC loading, relocation, boot     │
             │   args, device tree, host-call dispatch     │
             └───────────────┬─────────────────────────────┘
-                            │ host interface (host/include/beringia/host.h)
+                            │ host interface (native/linux/host/include/beringia/host.h)
             ┌───────────────┴─────────────────────────────┐
-            │ beringia_host.ko (host/, GPL-2.0-only)      │
+            │ beringia_host.ko (native/linux/host/, GPL-2.0-only)      │
             │   carve-out RAM, world switch, interrupt    │
             │   forwarding, CPU threads, timers, files    │
             └───────────────┬─────────────────────────────┘
@@ -75,7 +75,7 @@ native trap and syscall code unchanged.
 **What a round trip costs.** About 1.4 us out and back (the self-test's yield, in a Hyper-V guest), because it executes
 no instruction a hypervisor intercepts: each of those costs 0.3 us or more, and a busy hosted CPU makes thousands of
 host calls a second ([the measurement](research/2026-12-09-boot-speed.md); `tools/perf/hvcost.sh` prints the price
-list of the machine at hand). Three rules follow, all in `host/arch/x86_64/world_asm.S` and `world.c`:
+list of the machine at hand). Three rules follow, all in `native/linux/host/arch/x86_64/world_asm.S` and `world.c`:
 
 - The syscall MSRs and TSC_AUX are **switched lazily**, as KVM switches a guest's. Linux needs its own only in user
   mode. XNU's stay loaded while a hosted CPU's thread is in Linux for a host call, and a user return notifier puts
@@ -88,7 +88,7 @@ list of the machine at hand). Three rules follow, all in `host/arch/x86_64/world
 - The state safety net (section 5) compares at every exit only what costs nothing to read, and its MSRs at most once a
   millisecond.
 
-**Transitions** happen in exactly three places, all in `host/` assembly:
+**Transitions** happen in exactly three places, all in `native/linux/host/` assembly:
 
 1. **Entry** — a hosted CPU's kernel thread enters XNU (`vstart` for the boot CPU, the AP entry for others) and does
    not return; the thread *is* that XNU CPU from then on.
@@ -168,7 +168,7 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
   bit (`beringia_device_event_register`, which kexts reach through the platform expert's `callPlatformFunction`).
   Handlers run in interrupt context and only wake a thread. Bit 0 is the remote Metal device's rings (ADR 0008), bit 1
   the console channel. The loader attaches the word and the pending bit to the host's `bh_device_event`
-  (`host/event.c`) at XNU's first host call, when `kernel_abi` is at least 5. BeringiaInput and BeringiaNet still poll.
+  (`native/linux/host/event.c`) at XNU's first host call, when `kernel_abi` is at least 5. BeringiaInput and BeringiaNet still poll.
 - **NMI / #MC** are meant to be forwarded to Linux (XNU's own NMI-based facilities, panic NMIs, are then
   unavailable). An NMI in the foreign world enters XNU's NMI handler, whose hosted path (hosted 0068) forwards it as
   vector 2 like any other vector; the host uses that to recall a CPU that does not stop (section 6). One that lands in
@@ -227,7 +227,7 @@ records the CPU counts registration built up (libmalloc sizes its per-CPU magazi
 ## 7. Platform and devices
 
 x86 XNU normally gets its platform expert, interrupt controller and timers from `AppleACPIPlatform`. Beringia
-replaces that whole layer with its own code (the platform expert in `xnu/patches/hosted/`, the device drivers in `kexts/`):
+replaces that whole layer with its own code (the platform expert in `patches/xnu/hosted/`, the device drivers in `native/macos/kexts/`):
 
 - `BeringiaPlatform` — an `IOPlatformExpert` for the hosted machine (no ACPI, no SMC), linked into the kernel by the
   hosted patches. It registers and starts the CPUs (section 6), and publishes the RTC and NVRAM services and the
@@ -259,17 +259,17 @@ replaces that whole layer with its own code (the platform expert in `xnu/patches
   (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
   (dnsmasq) and NAT.
 - `BeringiaFS` — the file system `beringiafs`: Windows folders as `/Volumes/NAME`. Every vnode operation is a FUSE
-  request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `host/fs.c` gives Linux's `tools/fs/beringia-fsd`
+  request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `native/linux/host/fs.c` gives Linux's `tools/fs/beringia-fsd`
   as a byte stream; the server carries it out on drvfs, confined to the folder (ADR 0010).
 - `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
-  `/dev/beringia-chan` (`host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
+  `/dev/beringia-chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
   `beringia-chand` holds it and runs what `tools/beringia/beringia exec` and `console` ask for, without the network.
 - `BeringiaAudio` — the sound card's driver end. The card itself is a plug-in in user space,
   `/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver` (`tools/audio/hal`, an AudioServerPlugIn), which coreaudiod loads
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.
   It hands the mixed sound to the kext's user client a page at a time, and the kext passes it to Linux with
   `BERINGIA_CALL_AUDIO_WRITE`; the host never makes macOS wait for it (a reader that is behind loses the piece).
-  Linux's `/dev/beringia-audio` (`host/audio.c`) gives it to `tools/audio/beringia-audiod`, which sends it over an
+  Linux's `/dev/beringia-audio` (`native/linux/host/audio.c`) gives it to `tools/audio/beringia-audiod`, which sends it over an
   AF_VSOCK socket to `beringia-sound.exe` on Windows (`crates/sound`, WASAPI), so to the Windows machine's
   speakers; WSLg's PulseAudio, whose RDP path crackles, is only the fallback. No microphone yet.
 
@@ -293,7 +293,7 @@ kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-
 - A panic or failed assertion in XNU is a host call that ends the run cleanly.
 - An exception XNU cannot handle ends in XNU's own panic path (it owns its IDT), not in a Linux oops.
 - A world-switch bug, by contrast, can take Linux down; the world-switch code is small, written in assembly with
-  explicit invariants, and covered by a self-test (`host/` selftest mode) that runs it against a tiny test payload
+  explicit invariants, and covered by a self-test (`native/linux/host/` selftest mode) that runs it against a tiny test payload
   before any XNU code is executed.
 - WSL2 recovery: `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`, the console log rotated, WSL
   started again; see [debugging.md](debugging.md#restarting-wsl-and-the-console-log)).

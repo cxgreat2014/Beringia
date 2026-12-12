@@ -5,7 +5,7 @@
     python3 tests/tools/test_boot_group.py -v
 
 tools/disk/apfs-volumes.py --boot-group prints the volume group of the container's one system volume: what the booter
-of a Mac puts in /chosen as boot-uuid (loader/boot.c). A disk that has none makes it fail with the reason, and boot.sh
+of a Mac puts in /chosen as boot-uuid (native/linux/loader/boot.c). A disk that has none makes it fail with the reason, and boot.sh
 then leaves the root device to rd=. The decision runs here on fake volume listings.
 """
 import contextlib

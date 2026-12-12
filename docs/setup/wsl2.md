@@ -14,7 +14,7 @@ scripts/host/wsl-kernel.sh          # clones microsoft/WSL2-Linux-Kernel at linu
 
 It keeps the configuration exactly as the running kernel has it (BTF included, so it needs `pahole`: Debian/Ubuntu
 `dwarves`) and stops if it would differ: the running kernel refuses modules whose symbol versions or `struct module`
-layout are another configuration's. The modules (`host/`, `loader/`) and linux-apfs-rw's `apfs.ko` are built against
+layout are another configuration's. The modules (`native/linux/host/`, `native/linux/loader/`) and linux-apfs-rw's `apfs.ko` are built against
 that tree (`LINUX_KDIR` in `local.env`); the snapshot target `dm-snapshot.ko` is among the modules WSL ships. The
 build is not booted: `.wslconfig` has no `kernel=` line, and a Windows update that brings another WSL kernel means
 building the tree and the modules again.
@@ -43,7 +43,7 @@ debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
   `scripts/host/wslconfig.sh` prints a suitable line for the current VM, and the `BERINGIA_CARVE` for `local.env`
   (here `0x20000000:0xc0000000,0x200000000:0x140000000`).
 - `memory=`: what the VM has in all, the reservation included. Linux needs little while macOS runs: the run reads and
-  writes its disk past Linux's page cache (`scripts/run/disk-copy.sh`, `host/main.c`), so Linux does not keep a second
+  writes its disk past Linux's page cache (`scripts/run/disk-copy.sh`, `native/linux/host/main.c`), so Linux does not keep a second
   copy of what macOS caches itself.
 - `nopti`: no separate user page tables in Linux, so Linux's entry code never rewrites CR3 under XNU.
   (Security trade-off on CPUs vulnerable to Meltdown; acceptable for a development VM.)
@@ -111,7 +111,7 @@ to Windows after `fstrim`. A full drive makes every file access in the distribut
 ## The distribution's logs
 
 Beringia's modules write a lot into the kernel log: XNU's console (`beringia: xnu0: ...`) and the loader's counters
-(`xnu: forwarded N irqs`, `xnu: set_timer N`, `xnu: idle N`, in `loader/hostcalls.c`). Counted on 2026-12-07 in
+(`xnu: forwarded N irqs`, `xnu: set_timer N`, `xnu: idle N`, in `native/linux/loader/hostcalls.c`). Counted on 2026-12-07 in
 `/var/log/kern.log*`: 4.2 million kernel lines a day on average in the busiest week (2026-11-29 to 12-05, 0.55 GB of
 text a day), 7.9 million on its worst day (12-01), 1.1 million a day on 12-06 and 12-07. Ubuntu keeps each kernel line
 three times: in the journal, and in rsyslog's `/var/log/syslog` and `/var/log/kern.log`, which logrotate turns weekly

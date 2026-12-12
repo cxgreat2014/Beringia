@@ -23,7 +23,7 @@
  *
  * How a frame is counted: the framebuffer is mapped read-only, as tools/viewer maps it, and looked at --hz times a
  * second on an absolute timer (240 by default, four looks per 60 Hz frame). Each look flushes the region's cache lines
- * (macOS writes them through an uncached mapping, ours is write-back: host/fb.c) and compares the region with the look
+ * (macOS writes them through an uncached mapping, ours is write-back: native/linux/host/fb.c) and compares the region with the look
  * before, a row of 32x32 tiles at a time. Three counts come out of it, none exact, because macOS gives no frame
  * boundaries and its stores into the uncached framebuffer take milliseconds (6-13 ms for a 2.5 MB frame):
  *   frames     looks that saw a change. A frame still being written when it is looked at shows in two or more looks,
@@ -124,7 +124,7 @@ static void sleep_ms(double ms)
 	sleep_until(now_ns() + (uint64_t)(ms * 1e6));
 }
 
-/* ---- input: the 32-byte records of tools/input/inject.py (struct bh_input_event, host/include/beringia/host.h) */
+/* ---- input: the 32-byte records of tools/input/inject.py (struct bh_input_event, native/linux/host/include/beringia/host.h) */
 
 static int input_fd = -1;
 static bool button_held;

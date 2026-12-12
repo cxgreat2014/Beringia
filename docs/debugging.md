@@ -7,8 +7,8 @@ How to boot the hosted XNU, read its console and panics, symbolize a backtrace, 
 
 ```sh
 # build the modules as your normal user (NOT root: mixing root/user builds corrupts the objects):
-make -C host    KDIR=$LINUX_KDIR
-make -C loader  KDIR=$LINUX_KDIR
+make -C native/linux/host    KDIR=$LINUX_KDIR
+make -C native/linux/loader  KDIR=$LINUX_KDIR
 # boot as root (wsl -u root), watch the console for N seconds (default 10):
 BERINGIA_NO_BUILD=1 bash scripts/run/boot.sh [N]
 # end the run: save dmesg, unload, disarm the watchdog
@@ -311,7 +311,7 @@ with `wedge_nmis=3`) and the run above cover the rest.
 A hosted CPU takes NMIs at any time: the host's (the stop's recall, the watch's diagnostic NMIs, `debug_early_nmis`) and
 Linux's own (a backtrace request after a stall or a soft lockup, perf). In XNU they enter XNU's hosted NMI path
 (hosted 0068, above), which forwards each in a host call (`FORWARD_IRQ` 2). Until 2026-12-07 the host-call path itself
-was not safe against them (`host/arch/x86_64/world_asm.S` at `cc16bbb`):
+was not safe against them (`native/linux/host/arch/x86_64/world_asm.S` at `cc16bbb`):
 
 - From the trampoline's entry until `to_linux` loaded a transition IDT (`:259-322`, `:93`), XNU's IDT was live while the
   call was half stored in the CPU's `struct bh_world`. An NMI there was forwarded in a host call nested in this one,
@@ -333,7 +333,7 @@ points:
   XNU in a whole host call of its own, nested in nothing of this one's.
 - Between them every NMI goes through a transition IDT whose handler (`bh_tidt_nmi_in`, `bh_tidt_nmi_back`) only counts
   it in the world (`BHW_NMI_HELD`, where it landed, which way the call was going) and returns. Once Linux's IDT is back,
-  `bh_world_dispatch` sends a self-NMI for each one held (`bh_world_hand_over`, `host/arch/x86_64/world.c`, at most 16
+  `bh_world_dispatch` sends a self-NMI for each one held (`bh_world_hand_over`, `native/linux/host/arch/x86_64/world.c`, at most 16
   a host call): Linux's own reach Linux's handlers, the host's reach `bh_cpu_nmi`'s claim, one host NMI per NMI. What is held after Linux's IDT is gone makes the
   trampoline go to Linux once more, right after the second commit point, in a host call of the host's own
   (`BH_HC_NMI`, 0xfff2, never passed to the loader). In a host call that forwards an XNU NMI, NMIs stay blocked until
@@ -640,7 +640,7 @@ path).
 
 The loader gives XNU a boot framebuffer (`fb=WxH`, default 1280x800, XRGB8888) at the top of the low carve-out, outside
 XNU's RAM, and a device-tree node `/display` whose `reg` covers it. `BeringiaFramebuffer`
-([../kexts/BeringiaFramebuffer](../kexts/BeringiaFramebuffer)) matches that node and describes one 60 Hz mode and an
+([../native/macos/kexts/BeringiaFramebuffer](../native/macos/kexts/BeringiaFramebuffer)) matches that node and describes one 60 Hz mode and an
 EDID, so CoreDisplay accepts it (IONDRVSupport's `IONDRVFramebuffer` matches the node too, but CoreDisplay keeps its
 display offline). Linux reads the same memory through `/dev/beringia-fb` (root only; the geometry is in
 `/sys/class/misc/beringia-fb/geometry`):
@@ -670,7 +670,7 @@ On E: the tool runs one file at a time; two consecutive I/O errors stop the batc
 
 Linux maps the framebuffer write-back. XNU runs with Linux's PAT and, since hosted patch 0061, maps it write-back too
 wherever a mapping asks for the default or copy-back cache mode; its write-combining and uncached mappings are UC-
-under Linux's PAT (`host/fb.c` explains why that mix is safe; `beringia_fbwb=0` brings back stock XNU's uncached
+under Linux's PAT (`native/linux/host/fb.c` explains why that mix is safe; `beringia_fbwb=0` brings back stock XNU's uncached
 mappings). The read side flushes the cache lines it reads, so a screenshot shows what is in memory either way.
 
 What beringia-gpud handed the viewer, by the guest's clock: `BERINGIA_GPUD_PRESENT_DUMP=DIR` in its environment writes
@@ -707,10 +707,10 @@ and, for a new image, the PNG); unset, it costs nothing ([gpu/remote/README.md](
 | `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1` (`cpus=N` would cap XNU below `ncpus`). |
 | `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1); hosted CPU *i* runs on Linux CPU N + *i*. |
 | `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `boot.sh` passes `BERINGIA_NCPUS`. |
-| `beringia_host.ko statecheck_us=1000` | (default; writable) the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU, and once more when the CPU's run ends; 0 reads them at every foreign-world exit. Under a hypervisor each read leaves the guest (about 0.3 us on Hyper-V, `tools/perf/hvcost.sh`). An MSR Linux never writes once it runs is compared with its value at the CPU's start, so a change is found at the next check wherever it was made; IA32_DEBUGCTL and the PMU controls, which Linux writes itself, are compared within the round trips that check (`host/arch/x86_64/world.c`). |
-| `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
+| `beringia_host.ko statecheck_us=1000` | (default; writable) the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU, and once more when the CPU's run ends; 0 reads them at every foreign-world exit. Under a hypervisor each read leaves the guest (about 0.3 us on Hyper-V, `tools/perf/hvcost.sh`). An MSR Linux never writes once it runs is compared with its value at the CPU's start, so a change is found at the next check wherever it was made; IA32_DEBUGCTL and the PMU controls, which Linux writes itself, are compared within the round trips that check (`native/linux/host/arch/x86_64/world.c`). |
+| `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`native/linux/host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
 | `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0063: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `tools/perf/hcstats.py RUN_DIR` gives each kind's world-switch cost. |
-| `beringia_xnu.ko stats_secs=30` | (default; writable) every 30 s one line per hosted CPU: the share of the time it gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle 92.4% (412/s), timer ...`; `loader/cpustats.c`); 0: none. |
+| `beringia_xnu.ko stats_secs=30` | (default; writable) every 30 s one line per hosted CPU: the share of the time it gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle 92.4% (412/s), timer ...`; `native/linux/loader/cpustats.c`); 0: none. |
 
 ## Recovering a wedged WSL VM
 

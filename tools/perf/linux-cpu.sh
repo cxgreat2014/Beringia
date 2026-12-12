@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Linux's own view of its CPUs during a run: each CPU's busy share over SECONDS from /proc/stat (user, system, irq and
 # softirq against the total), the hosted CPUs marked, and the share the loader's per-CPU lines give back to Linux in
-# BERINGIA_CALL_IDLE over the same time (loader/cpustats.c). A hosted CPU's thread counts as busy for all the time it
+# BERINGIA_CALL_IDLE over the same time (native/linux/loader/cpustats.c). A hosted CPU's thread counts as busy for all the time it
 # is in XNU, so this tells an idle macOS that sleeps from one that keeps its CPUs. Into the armed run's perf/ (as
 # tools/perf/fbperf.sh does), or BERINGIA_PERF_OUT; also on stdout. Run as root, or as an experiment action:
 #

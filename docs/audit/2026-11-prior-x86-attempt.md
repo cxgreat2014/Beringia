@@ -15,7 +15,7 @@ the rest was not continued, so the same paths are not taken again.
 
 | Item | Where it is in Beringia |
 |---|---|
-| The Linux build of x86_64 XNU (DroidVM build support, LLVM compatibility, two stand-in private headers) | `xnu/patches/build/` (verified on a pristine tag) |
+| The Linux build of x86_64 XNU (DroidVM build support, LLVM compatibility, two stand-in private headers) | `patches/xnu/build/` (verified on a pristine tag) |
 | Stack alignment: Linux runs on 8-byte-aligned stacks, XNU code uses aligned SSE stores (16 bytes) | world-switch entry aligns the stack |
 | `panic_on_oops=0` and synchronous trace files on the Windows side for crash forensics | `docs/setup/wsl2.md` |
 | `wsl --shutdown --force` when the VM wedges | `scripts/run/wsl-recover.sh` |

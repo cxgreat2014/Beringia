@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""macOS's sound driver, kexts/BeringiaAudio (docs/superpowers/plans/2026-12-12-sound.md, Task 3): what can be checked
+"""macOS's sound driver, native/macos/kexts/BeringiaAudio (docs/superpowers/plans/2026-12-12-sound.md, Task 3): what can be checked
 without building it for macOS."""
 import os
 import plistlib
@@ -7,7 +7,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KEXT = os.path.join(ROOT, "kexts/BeringiaAudio")
+KEXT = os.path.join(ROOT, "native/macos/kexts/BeringiaAudio")
 
 
 def read(rel):
@@ -22,7 +22,7 @@ def body(text, head):
 
 class TheDriver(unittest.TestCase):
     def setUp(self):
-        self.src = read("kexts/BeringiaAudio/BeringiaAudio.cpp")
+        self.src = read("native/macos/kexts/BeringiaAudio/BeringiaAudio.cpp")
         with open(os.path.join(KEXT, "Info.plist"), "rb") as f:
             self.plist = plistlib.load(f)
 
@@ -30,7 +30,7 @@ class TheDriver(unittest.TestCase):
         line = re.search(r"^beringia_kexts=\((.*)\)$", read("scripts/kc/build-full.sh"), re.M).group(1).split()
         self.assertIn("BeringiaAudio", line)
         self.assertTrue(os.access(os.path.join(KEXT, "build.sh"), os.X_OK))
-        self.assertIn("[BeringiaAudio](BeringiaAudio/README.md)", read("kexts/README.md"))
+        self.assertIn("[BeringiaAudio](BeringiaAudio/README.md)", read("native/macos/kexts/README.md"))
 
     def test_the_personality_names_the_classes_of_the_source(self):
         p = self.plist["IOKitPersonalities"]["BeringiaAudio"]

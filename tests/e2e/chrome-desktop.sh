@@ -358,7 +358,7 @@ fi
 
 # The Apps window (Spotlight's) takes wheel notches. On macOS 26 AppKit asks for a CA_CLIENT work interval when a live
 # scroll begins and aborts the process when the kernel refuses it; the shipping kernel asks no privilege for that type,
-# and the hosted XNU does as it does (xnu/patches/hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch).
+# and the hosted XNU does as it does (patches/xnu/hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch).
 if ! can_ssh; then
 	res launchpad-scrolls SKIP "needs BERINGIA_SSH_KEY and an address"
 else
@@ -379,7 +379,7 @@ fi
 
 # A stackshot (spindump) while macOS reads its disk. The CPUs of a stackshot wait for each other with interrupts off;
 # a CPU in a disk host call waits for a Linux interrupt that the Linux CPUs under the waiting ones cannot take. Before
-# xnu/patches/hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch the waiting CPUs never yielded: every
+# patches/xnu/hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch the waiting CPUs never yielded: every
 # hosted CPU spun, and the Linux watchdog panicked WSL (RCU stall; 2026-12-12 20:21 and 20:25).
 if ! can_ssh; then
 	res stackshot-survives SKIP "needs BERINGIA_SSH_KEY and an address"

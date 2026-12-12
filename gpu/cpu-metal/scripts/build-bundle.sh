@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Assemble XnuCpuMetal.bundle for x86_64 macOS on Linux: the CPU Metal plugin (src/bundle, from xnulinux's
+# Assemble XnuCpuMetal.bundle for x86_64 macOS on Linux: the CPU Metal plugin (native/macos/metal-plugin, from xnulinux's
 # gpu/xnu-cpu-metal, GPL-2.0-or-later; its shim BSD-2-Clause-Patent) with its libraries in Contents/Frameworks:
 # libxnu_m2v (build-m2v.sh), the Vulkan loader (build-vkloader.sh) and lavapipe (build-lavapipe.sh).
 # Adapted from xnulinux's scripts/build-bundle-universal.sh (x86_64 only, no Venus driver).
@@ -27,7 +27,7 @@ done
 rm -rf "$bundle" "$tmp"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources/vulkan/icd.d" \
 	"$tmp/stubs/IOGPU.framework"
-cp "$here/src/bundle/Info.plist" "$bundle/Contents/Info.plist"
+cp "$BERINGIA_ROOT/native/macos/metal-plugin/Info.plist" "$bundle/Contents/Info.plist"
 
 # 1. the libraries, as built: @rpath install names set and ad-hoc signed at link time. Rewriting an install name here
 # would invalidate the signature, and WindowServer (library validation) refuses unsigned code, so check, do not fix.
@@ -61,8 +61,8 @@ exports:
 EOF
 "$here/scripts/darwin-c++" -bundle -O2 -std=c++20 -fobjc-arc -x objective-c++ \
 	-Wno-deprecated-declarations "${perf_flags[@]}" \
-	-I"$dist/m2v/include" -I"$here/src/bundle" \
-	"$here/src/bundle/XnuCpuMetalPlugin.mm" \
+	-I"$dist/m2v/include" -I"$BERINGIA_ROOT/native/macos/metal-plugin" \
+	"$BERINGIA_ROOT/native/macos/metal-plugin/XnuCpuMetalPlugin.mm" \
 	-L"$bundle/Contents/Frameworks" -lxnu_m2v \
 	-Wl,-rpath,@loader_path/../Frameworks -Wl,-adhoc_codesign \
 	-F"$tmp/stubs" -framework IOGPU \

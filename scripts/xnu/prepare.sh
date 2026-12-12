@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Fetch XNU at the pinned tag and apply xnu/series on a fresh branch.
-#   scripts/xnu/prepare.sh           clone (if needed), reset to the tag, apply every patch in xnu/series
+# Fetch XNU at the pinned tag and apply patches/xnu/series on a fresh branch.
+#   scripts/xnu/prepare.sh           clone (if needed), reset to the tag, apply every patch in patches/xnu/series
 #   scripts/xnu/prepare.sh --check   only verify that the series applies cleanly
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
@@ -21,8 +21,8 @@ if [ "${1:-}" = --check ]; then
 	git worktree add -q --detach "$tmp" "$XNU_COMMIT"
 	trap 'git worktree remove --force "$tmp"' EXIT
 	# Apply for real (not --check): a file created by an earlier patch must exist for a later one that modifies it.
-	grep -v '^#' "$BERINGIA_ROOT/xnu/series" | while read -r p; do
-		[ -n "$p" ] && git -C "$tmp" apply "$BERINGIA_ROOT/xnu/patches/$p" && echo "ok  $p"
+	grep -v '^#' "$BERINGIA_ROOT/patches/xnu/series" | while read -r p; do
+		[ -n "$p" ] && git -C "$tmp" apply "$BERINGIA_ROOT/patches/xnu/$p" && echo "ok  $p"
 	done
 	exit 0
 fi
@@ -31,13 +31,13 @@ if [ -n "$(git status --porcelain)" ]; then
 	die "$src has local changes; commit or discard them first (patches are regenerated from this tree with scripts/xnu/export.sh)"
 fi
 git checkout -q -B beringia "$XNU_COMMIT"
-grep -v '^#' "$BERINGIA_ROOT/xnu/series" | while read -r p; do
+grep -v '^#' "$BERINGIA_ROOT/patches/xnu/series" | while read -r p; do
 	[ -n "$p" ] || continue
-	git am -q --keep-cr "$BERINGIA_ROOT/xnu/patches/$p" ||
+	git am -q --keep-cr "$BERINGIA_ROOT/patches/xnu/$p" ||
 		die "patch $p does not apply"
 	echo "applied $p"
 done
 # The ABI header shared with the loader module.
 mkdir -p EXTERNAL_HEADERS/beringia
-cp "$BERINGIA_ROOT"/xnu/include/beringia/*.h EXTERNAL_HEADERS/beringia/
+cp "$BERINGIA_ROOT"/native/include/beringia/*.h EXTERNAL_HEADERS/beringia/
 log "XNU source ready at $src (branch beringia)"

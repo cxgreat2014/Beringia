@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia_fstest.ko: host/fs.c on its own, with a stand-in for the foreign kernel's end of BeringiaFS's ring, so the
+ * beringia_fstest.ko: native/linux/host/fs.c on its own, with a stand-in for the foreign kernel's end of BeringiaFS's ring, so the
  * server and its device can be tested on Linux without macOS (tests/fs/run.sh).
  *
- * /dev/beringia-fs-test is host/fs.c's device (the server's end, as in a run). /dev/beringia-fs-guest plays the kext's
+ * /dev/beringia-fs-test is native/linux/host/fs.c's device (the server's end, as in a run). /dev/beringia-fs-guest plays the kext's
  * side of the ring: opening it makes a ring (ADR 0008's layout, 1 MiB each way) and registers it with bh_fs_open, as
  * BERINGIA_CALL_FS_OPEN would; write(2) puts request bytes into the guest-to-host area and kicks the host when it
  * sleeps; read(2) takes reply bytes from the host-to-guest area, polling every jiffy while there are none (the kext
@@ -32,7 +32,7 @@ static u8 *g_tx, *g_rx;
 static unsigned int g_id;
 static bool g_open;
 
-/* host/fs.c logs through the host module's bh_logf; here, the kernel log */
+/* native/linux/host/fs.c logs through the host module's bh_logf; here, the kernel log */
 void bh_logf(const char *fmt, ...)
 {
 	va_list ap;
@@ -228,4 +228,4 @@ static void __exit fstest_exit(void)
 module_init(fstest_init);
 module_exit(fstest_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("host/fs.c with a stand-in for the foreign kernel's end of BeringiaFS's ring, for tests/fs");
+MODULE_DESCRIPTION("native/linux/host/fs.c with a stand-in for the foreign kernel's end of BeringiaFS's ring, for tests/fs");

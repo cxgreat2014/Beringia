@@ -185,7 +185,7 @@ f6217f891ac0bb64f3d375211650a4c1ff8ca1ea
 $ git -C /home/solar/w/xnu-recover describe --tags --long; git -C /home/solar/w/xnu-recover rev-parse HEAD
 xnu-12377.1.9-69-g8f8a99e
 8f8a99e49981d8e174ae3832438f477d5b791dc5
-$ git -C /home/solar/w/xnu-recover rev-list --count xnu-12377.1.9..HEAD; grep -v '^#' xnu/series | grep -c .
+$ git -C /home/solar/w/xnu-recover rev-list --count xnu-12377.1.9..HEAD; grep -v '^#' patches/xnu/series | grep -c .
 69
 69
 ```
@@ -205,10 +205,10 @@ $ find /home/solar/w/xnu-recover -path /home/solar/w/xnu-recover/.git -prune -o 
 ```
 
 One difference with this repository was recorded and not fixed. Compared with the source's
-`EXTERNAL_HEADERS/beringia/abi.h`, this repository's `xnu/include/beringia/abi.h` has 12 added lines and 1 changed line:
+`EXTERNAL_HEADERS/beringia/abi.h`, this repository's `native/include/beringia/abi.h` has 12 added lines and 1 changed line:
 
 ```
-$ diff /home/solar/w/xnu-recover/EXTERNAL_HEADERS/beringia/abi.h xnu/include/beringia/abi.h | grep -E '^[0-9]'
+$ diff /home/solar/w/xnu-recover/EXTERNAL_HEADERS/beringia/abi.h native/include/beringia/abi.h | grep -E '^[0-9]'
 220a221,232
 224c236
 ```
@@ -236,7 +236,7 @@ $ git -C $LINUX_KDIR status --short | wc -l
 0
 $ cat $LINUX_KDIR/include/config/kernel.release
 6.18.58.1-microsoft-standard-WSL2
-$ modinfo -F vermagic host/beringia_host.ko        # after the build below
+$ modinfo -F vermagic native/linux/host/beringia_host.ko        # after the build below
 6.18.58.1-microsoft-standard-WSL2 SMP preempt mod_unload modversions
 $ cat /proc/version
 Linux version 6.18.58.1-microsoft-standard-WSL2 (solar@DESKTOP-P4O9GTV) (gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #2 SMP PREEMPT_DYNAMIC Tue Nov 24 07:31:08 CST 2026
@@ -339,7 +339,7 @@ the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" heade
 
 ```sh
 . scripts/lib/env.sh
-make -s -C host KDIR="$LINUX_KDIR" && make -s -C loader KDIR="$LINUX_KDIR"
+make -s -C native/linux/host KDIR="$LINUX_KDIR" && make -s -C native/linux/loader KDIR="$LINUX_KDIR"
 scripts/kc/build-full.sh     # Beringia's kexts and Apple's onto the XNU kernel: "KC: 62 kexts", build/kc/prelinkedkernel
 tools/macos/build.sh         # cgprobe and the other macOS-side probes
 tools/beringia/build.sh      # beringia-chand, for the console-channel check (beringia-exec)
@@ -358,8 +358,8 @@ $ grep -v objtool <log> | grep -i warning | sort | uniq -c
 The script ran `sha256sum` on its outputs (from the log):
 
 ```
-cf5119c387d80d2c0f3f7d795bc782dea4fbc364c605612e9d66f74a0b3dbd48  host/beringia_host.ko
-9271fae959af73bdda02090564a3314306d9e94b4c22f3ad6f9ce40d917b1c8d  loader/beringia_xnu.ko
+cf5119c387d80d2c0f3f7d795bc782dea4fbc364c605612e9d66f74a0b3dbd48  native/linux/host/beringia_host.ko
+9271fae959af73bdda02090564a3314306d9e94b4c22f3ad6f9ce40d917b1c8d  native/linux/loader/beringia_xnu.ko
 8b70fbc7652e8d508ad385817641653ef242bd8cb4116ddeb847b0ecaf8d566a  /home/solar/beringia-work/wt/gpu-main/build/kc/prelinkedkernel
 309f03e66499aa41ff871367337f089d4c26c4a6316c4d999af8a1fec56397b4  /home/solar/beringia-work/wt/gpu-main/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 ```

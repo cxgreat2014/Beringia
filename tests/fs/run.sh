@@ -4,7 +4,7 @@
 #
 #   tests/fs/run.sh [DRVFS_SCRATCH]
 #
-# Loads beringia_fstest.ko (host/fs.c as /dev/beringia-fs-test, and a stand-in for the kext's ring as
+# Loads beringia_fstest.ko (native/linux/host/fs.c as /dev/beringia-fs-test, and a stand-in for the kext's ring as
 # /dev/beringia-fs-guest; tests/fs/kmod), gives both devices to the tree's owner, and runs tests/fs/fstest.py as that
 # user: once on an ext4 folder, once on DRVFS_SCRATCH (a new folder on a Windows drive, e.g. under
 # /mnt/c/Users/NAME/Desktop; it must not exist: the test makes it and removes it). Then it checks that the server,

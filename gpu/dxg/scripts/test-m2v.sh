@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Run metal2vulkan's own tests on dzn (build-dzn.sh) on Linux, and the same on Ubuntu's lavapipe for comparison.
 # The tree is a copy of $BERINGIA_WORK/gpu/src/metal2vulkan (fetch-sources.sh's pin, with
-# gpu/cpu-metal/patches/metal2vulkan applied) in $BERINGIA_WORK/gpu/dzn/metal2vulkan: the tree the CPU Metal build
+# patches/metal2vulkan applied) in $BERINGIA_WORK/gpu/dzn/metal2vulkan: the tree the CPU Metal build
 # uses is only read. Rust is rustup's, with RUSTUP_HOME and CARGO_HOME under $BERINGIA_WORK/gpu/dzn/rust: the dated
 # nightly the tree's rust-toolchain.toml names (its .cargo/config.toml takes -Z flags) and cargo-nextest. The tree
 # keeps no Cargo.lock; gpu/dxg/metal2vulkan.Cargo.lock is the one these runs resolved.

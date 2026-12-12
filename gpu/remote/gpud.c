@@ -3,7 +3,7 @@
  * beringia-gpud: xnulinux's xm2v-server (gpu/xnu-m2v-remote/server.c at the commit gpu/dxg/scripts/xnulinux.sh pins,
  * GPL-2.0-or-later, compiled in unchanged) on the stage 1 rings of ADR 0008 instead of TCP.
  *
- *   beringia-gpud [-i N] [-d DEVICE] LOADER ICD_JSON [CACHE_DIR]   the rings of a hosted macOS (host/gpu.c)
+ *   beringia-gpud [-i N] [-d DEVICE] LOADER ICD_JSON [CACHE_DIR]   the rings of a hosted macOS (native/linux/host/gpu.c)
  *   beringia-gpud [ADDRESS:]PORT LOADER ICD_JSON [CACHE_DIR]        TCP, exactly as xm2v-server (tests, stage 0)
  *
  * The rings are those of instance N's /dev/beringia-gpu (instance 0) or /dev/beringia-gpuN (docs/adr/0009-two-
@@ -31,7 +31,7 @@
  * never waits for an answer). A PRESENT names an IOSurface id and the ring of the task that presented; the supervisor
  * looks that pair up in the daemon's image table (display_lookup_image), which a ring's serving process fills over a
  * socketpair channel (bgr_gpud_image_register; server.c's IOSurface registration op, image-lookup.md). The plugin calls
- * xm2v_texture_display_register after each IOSurface sync (gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm); the serving
+ * xm2v_texture_display_register after each IOSurface sync (native/macos/metal-plugin/XnuCpuMetalPlugin.mm); the serving
  * process reads the texture into a memfd and registers it (Cut 1 below). A surface with no registered image (a
  * CPU-drawn one) is UNKNOWN, and display.h shows the pipe's framebuffer copy; SHOWN means the viewer actually took the
  * frame. When the answer ring has no room the answer is dropped and counted: the guest is never blocked. Its counters
@@ -1274,7 +1274,7 @@ static bool display_lookup_image(struct display_ring *d, const struct bgr_displa
 
 	/* display.h: BGR_DISPLAY_RING_NONE (0xffffffff) means the kext found no device ring for the presenting task.
 	 * Do not look that up: the image table is keyed by a real ring id. (Ring ids are the host's slots,
-	 * host/gpu.c:150, 0..BERINGIA_GPU_MAX_RINGS-1.) */
+	 * native/linux/host/gpu.c:150, 0..BERINGIA_GPU_MAX_RINGS-1.) */
 	if (ring == BGR_DISPLAY_RING_NONE || ring >= BERINGIA_GPU_MAX_RINGS) {
 		display_lookup_log(p, "ring none or out of range", NULL);
 		return false;
@@ -1349,7 +1349,7 @@ static struct {
 } fbsrc = { .fd = -1 };
 
 /*
- * The framebuffer the pipe writes is a write-back mapping on this side (host/fb.c): a mapped reader must flush the
+ * The framebuffer the pipe writes is a write-back mapping on this side (native/linux/host/fb.c): a mapped reader must flush the
  * lines it is about to read, as read() does, or the publish can copy a stale line. clflush/clflushopt are allowed in
  * user space; only the mapped framebuffer needs it (the GPU image is this daemon's own memory).
  */
@@ -1369,7 +1369,7 @@ static void fb_flush_lines(const void *p, size_t len)
 
 static bool display_fb_image(const struct bgr_display_present *p, struct display_image *img)
 {
-	/* Instance N's device is /dev/beringia-fbN with no suffix for 0 (host/fb.c: BH_DEV_NAME("beringia-fb"),
+	/* Instance N's device is /dev/beringia-fbN with no suffix for 0 (native/linux/host/fb.c: BH_DEV_NAME("beringia-fb"),
 	 * docs/adr/0009-two-instances.md:170, scripts/lib/env.sh:66,69-70); "beringia-fb0" names nothing. */
 	char path[64], geom[96], fmt[16], sfx[12] = "";
 	FILE *f;
@@ -1838,7 +1838,7 @@ static void display_open(unsigned int id, unsigned int ring_size)
 }
 
 /*
- * The capture ring's server: host/gpu.c has checked the ring and its OPEN record announced it, so the supervisor maps
+ * The capture ring's server: native/linux/host/gpu.c has checked the ring and its OPEN record announced it, so the supervisor maps
  * it, assembles its FRAME chunks with capture_surface.c, and never forks a Metal serving process for it.
  *
  * A capture message is capture.h's 24-byte header (its payload length at offset 8, which ring.h frames by), then:
@@ -2212,7 +2212,7 @@ static void serving_child_cleanup(int sfd)
 
 /* The first ring a daemon serves is WindowServer's (macOS opens it before any application's): its warm process keeps
  * the journal of the D3D12 pipeline states it makes and, before its ring comes, makes again those the journal holds
- * from the boots before (DZN_PSO_JOURNAL and DZN_PSO_PREWARM, gpu/dxg/patches/mesa/0002). The driver compiles a state
+ * from the boots before (DZN_PSO_JOURNAL and DZN_PSO_PREWARM, patches/mesa-dzn/0002). The driver compiles a state
  * again in every process and keeps nothing between processes, and those compiles were 1.75-2.0 s of WindowServer's
  * first frames at boot; made while it boots, a state its client asks for is there. Only that process: the journal
  * stays WindowServer's own, and the other warm processes do not each compile every application's pipelines.
@@ -2528,8 +2528,8 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 
 /*
  * A ring the supervisor serves itself (display, capture) can be taken back before its CLOSE is read: bh_gpu_reset
- * revokes every ring at once when the loader unloads (host/gpu.c, README.md), and a close the daemon has not confirmed
- * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (host/gpu.c, gpu_fault), and it ended the
+ * revokes every ring at once when the loader unloads (native/linux/host/gpu.c, README.md), and a close the daemon has not confirmed
+ * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (native/linux/host/gpu.c, gpu_fault), and it ended the
  * daemon at the end of display acceptance and T12 trial runs: bgr_sleep_end on the display ring, right after the poll that the CLOSE
  * records woke (four core dumps of 2026-12-07 read, of the ten in WSL's crash folder). The handler puts anonymous pages
  * where the ring was mapped, so that the access completes on memory nobody shares, and marks the ring revoked; the loop
@@ -3012,7 +3012,7 @@ int main(int argc, char **argv)
 		if (n < 0 || n > 9)
 			return fprintf(stderr, "beringia-gpud: instance %s: want 0 to 9\n", inst), 2;
 		/* The host module names instance N's device BH_DEV_NAME("beringia-gpu"): /dev/beringia-gpu for instance 0,
-		 * /dev/beringia-gpuN from 1 on (host/include/beringia/gpu_dev.h:4-5, docs/adr/0009-two-instances.md:170,
+		 * /dev/beringia-gpuN from 1 on (native/linux/host/include/beringia/gpu_dev.h:4-5, docs/adr/0009-two-instances.md:170,
 		 * scripts/lib/env.sh:66,72). Appending "0" would open a device no module creates. */
 		if (n)
 			snprintf(path, sizeof(path), "%s%ld", BERINGIA_GPU_DEVICE, n);

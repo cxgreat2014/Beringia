@@ -10,7 +10,7 @@ One line a phase, printed when the phase is reached, in this order (SECONDS: sin
 
     modules       both kernel modules of the instance are loaded (/proc/modules)
     kernel        XNU has started Beringia's kexts: the console channel's driver made its first host call
-                  (kexts/BeringiaChannel probes the host when it starts; host/chan.c counts the calls in
+                  (native/macos/kexts/BeringiaChannel probes the host when it starts; native/linux/host/chan.c counts the calls in
                   /sys/class/misc/beringia-chanN/stats, guest_calls), about 3 s into the boot
     windowserver  a WindowServer process exists
     login         /dev/console belongs to a user account (uid 501 or more: loginwindow gives it to whoever logs in)
@@ -66,7 +66,7 @@ def loaded_modules(sfx):
 
 
 def halted(sfx):
-    """Whether the loader says XNU halted (loader/main.c, the state parameter: a panic, or macOS shut down)."""
+    """Whether the loader says XNU halted (native/linux/loader/main.c, the state parameter: a panic, or macOS shut down)."""
     path = os.path.join(os.environ.get("BERINGIA_SYSFS", "/sys"), "module", "beringia_xnu" + sfx, "parameters/state")
     try:
         with open(path, encoding="utf-8") as f:
@@ -76,7 +76,7 @@ def halted(sfx):
 
 
 def guest_calls(sfx):
-    """How many host calls macOS's end of the console channel has made (host/chan.c's stats); 0 when it says none."""
+    """How many host calls macOS's end of the console channel has made (native/linux/host/chan.c's stats); 0 when it says none."""
     path = os.path.join(os.environ.get("BERINGIA_SYSFS", "/sys"), "class/misc", "beringia-chan" + sfx, "stats")
     try:
         with open(path, encoding="utf-8") as f:

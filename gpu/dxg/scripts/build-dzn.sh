@@ -4,7 +4,7 @@
 # (the D3D12 and DXCore libraries in /usr/lib/wsl/lib, which WSL provides). Ubuntu's Mesa ships no dzn. The source is
 # the Mesa 26.3.1 tarball gpu/cpu-metal/scripts/fetch-sources.sh pins (fetched here if it is missing, checked against
 # the same sha256), extracted again here (lavapipe's tree in
-# $BERINGIA_WORK/gpu/src/mesa carries the CPU Metal patches and is not written to), with gpu/dxg/patches/mesa/*.patch
+# $BERINGIA_WORK/gpu/src/mesa carries the CPU Metal patches and is not written to), with patches/mesa-dzn/*.patch
 # applied; DirectX-Headers is pinned by tag and commit and placed as Mesa's subproject, so meson downloads
 # nothing. Meson >= 1.5 and Mesa's Python modules come from the venv build-lavapipe.sh uses
 # ($BERINGIA_WORK/gpu/build/pyvenv), made here if it is missing.
@@ -31,9 +31,9 @@ if [ ! -f "$tarball" ]; then
 fi
 echo "$tarball_sha256  $tarball" | sha256sum -c --quiet - || die "$tarball does not match its pinned sha256"
 
-apply_patches() {   # apply_patches DIR PATCH_SUBDIR (idempotent, as fetch-sources.sh)
-	local dir=$1 pdir=$here/patches/$2 p
-	[ -d "$pdir" ] || return 0
+apply_patches() {   # apply_patches DIR PATCHES (idempotent, as fetch-sources.sh): PATCHES is a directory under patches/
+	local dir=$1 pdir=$BERINGIA_ROOT/patches/$2 p
+	[ -d "$pdir" ] || die "no $pdir"
 	for p in "$pdir"/*.patch; do
 		[ -e "$p" ] || continue
 		if patch -d "$dir" -p1 --dry-run -R -s -f < "$p" > /dev/null 2>&1; then
@@ -51,7 +51,7 @@ if [ ! -d "$src" ]; then   # extract into a temporary directory, move into place
 		{ rm -rf "$src.tmp"; die "extracting $tarball failed"; }
 fi
 echo "mesa 26.3.1 in $src"
-apply_patches "$src" mesa
+apply_patches "$src" mesa-dzn
 
 # DirectX-Headers where the wrap file puts it (directory = DirectX-Headers-1.0), at the pinned commit
 dxh=$src/subprojects/DirectX-Headers-1.0

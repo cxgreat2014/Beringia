@@ -140,7 +140,7 @@ static bool have_clflushopt;
 
 /*
  * The foreign kernel writes the framebuffer through an uncached or write-combining mapping; ours is write-back, as the
- * kernel's own view is (host/fb.c). read() flushes the lines before it copies them, so that it returns what is in
+ * kernel's own view is (native/linux/host/fb.c). read() flushes the lines before it copies them, so that it returns what is in
  * memory, and so does a mapped frame: clflushopt (clflush on older CPUs) is allowed in user space. --no-flush skips it.
  */
 static void flush_lines(const void *p, size_t len)
@@ -543,7 +543,7 @@ _Static_assert(sizeof(struct input_record) == 32, "struct bh_input_event is 32 b
 #define INPUT_SCROLL	3	/* x, y: 120 per notch, y > 0 away from the user (up), x > 0 right */
 #define INPUT_KEEP	0xffffffffu
 #define WHEEL_NOTCH	120
-#define SCROLL_MAX	(1 << 20)	/* host/input.c refuses a larger delta with EINVAL, which turns the wheel off */
+#define SCROLL_MAX	(1 << 20)	/* native/linux/host/input.c refuses a larger delta with EINVAL, which turns the wheel off */
 
 /* evdev key codes (what wl_keyboard sends) to Keyboard page usages, the part BeringiaInput's report descriptor has */
 static const uint8_t hid_usage[KEY_COMPOSE + 1] = {

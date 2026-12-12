@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# The Linux end of the hosted macOS's Ethernet link (beringia0, host/net.c; en0 in macOS, kexts/BeringiaNet).
+# The Linux end of the hosted macOS's Ethernet link (beringia0, native/linux/host/net.c; en0 in macOS, native/macos/kexts/BeringiaNet).
 #
 #   tools/net/beringia-net.sh up | down | status          (run as root, while beringia_host.ko is loaded)
 #

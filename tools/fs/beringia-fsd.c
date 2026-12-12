@@ -2,7 +2,7 @@
 /*
  * beringia-fsd: the Linux end of BeringiaFS (docs/adr/0010-host-filesystem.md). It serves Windows drives (drvfs
  * mounts such as /mnt/c), or folders on them, to the hosted macOS: requests come from the kext's ring through
- * /dev/beringia-fs (host/fs.c) as a byte stream of FUSE messages (xnu/include/beringia/bfs.h), and each is carried
+ * /dev/beringia-fs (native/linux/host/fs.c) as a byte stream of FUSE messages (native/include/beringia/bfs.h), and each is carried
  * out on the drive with this process's credentials, those of the drive's owner, never root's.
  *
  *   beringia-fsd [-v] [-j THREADS] [-u USER] [-d NAME=PATH[:ro]]... [-l SOCKET | DEVICE]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia-audiod: plays the sound macOS plays (/dev/beringia-audio, host/audio.c) on the Windows machine's speakers
+ * beringia-audiod: plays the sound macOS plays (/dev/beringia-audio, native/linux/host/audio.c) on the Windows machine's speakers
  * (docs/superpowers/plans/2026-12-12-sound.md): to the Windows player (crates/sound, beringia-sound.exe, WASAPI)
  * over a socket, or on WSLg's PulseAudio.
  *
@@ -14,7 +14,7 @@
  * A connection starts with struct audio_hello ("BRAU", version 1, rate, channels, bytes a frame), then the frames as
  * they come. The socket is never waited on: what it does not take waits here, held to 3 x MS like PulseAudio's.
  *
- * The format is fixed (xnu/include/beringia/abi.h: 48 000 Hz, two 32-bit little-endian floats a frame). PulseAudio is
+ * The format is fixed (native/include/beringia/abi.h: 48 000 Hz, two 32-bit little-endian floats a frame). PulseAudio is
  * found as libpulse finds it (PULSE_SERVER; WSLg sets unix:/mnt/wslg/PulseServer). --null plays nothing (tests);
  * --tee writes every byte it plays, or would play, to FILE.
  *

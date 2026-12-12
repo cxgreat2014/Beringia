@@ -1,17 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * The display ring of ADR 0008 stage 3 (DRAFT, "Stage 3: the present path"): the kernel's own ring, which the display
- * pipe (kexts/BeringiaFramebuffer, BeringiaDisplayPipe::submitTransaction) uses to tell beringia-gpud which IOSurface
+ * pipe (native/macos/kexts/BeringiaFramebuffer, BeringiaDisplayPipe::submitTransaction) uses to tell beringia-gpud which IOSurface
  * each display transaction shows. Shared by the kext, the host and the daemon, like ring.h, whose framing it uses:
  * guest-to-host messages have proto.h's 24-byte struct xr_hdr and host-to-guest ones its 16-byte struct xr_ans, each
  * with the payload length as the u64 at offset 8, and every message starts 8-byte aligned (ring.h pads a payload whose
  * length is not a multiple of 8 and skips that padding on the way back in).
  *
  * - The kext opens it once, with BERINGIA_GPU_OPEN_DISPLAY in struct beringia_gpu_open's flags. The flag lives in
- *   xnu/include/beringia/abi.h, beside the struct that owns the field (gpu-linux's review, t13-host.md #1), and this
+ *   native/include/beringia/abi.h, beside the struct that owns the field (gpu-linux's review, t13-host.md #1), and this
  *   header includes that one: there is one definition. A host that does not know the flag answers -EINVAL, and the
  *   pipe copies the pixels into the framebuffer as before. The host passes the flag to the daemon in the OPEN record
- *   (host/gpu.c's struct beringia_gpu_rec.flags), and the daemon serves that ring itself instead of forking a Metal
+ *   (native/linux/host/gpu.c's struct beringia_gpu_rec.flags), and the daemon serves that ring itself instead of forking a Metal
  *   serving process for it.
  * - PRESENT: the plane-0 IOSurface of a transaction that went live. The daemon finds the GPU image it keeps for that
  *   IOSurface id and copies it into the viewer's buffer. It answers every PRESENT with PRESENTED, in order.
@@ -37,7 +37,7 @@
 #define BGR_DISPLAY_PRESENT         0x50525344u
 
 /* PRESENT.ring's "no device ring known": beringiaGPURingOfTask found none for the presenting task. 0 is a valid ring
- * id (host/gpu.c allocates ids from 0), so 0 cannot encode "none". */
+ * id (native/linux/host/gpu.c allocates ids from 0), so 0 cannot encode "none". */
 #define BGR_DISPLAY_RING_NONE       0xffffffffu
 
 /* PRESENT's flags */

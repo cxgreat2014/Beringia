@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 beringia_kexts=(BeringiaDisk BeringiaSMC BeringiaFramebuffer BeringiaInput BeringiaNet BeringiaChannel BeringiaSMB BeringiaFS BeringiaAudio)
 if [ "${1:-}" != --no-kexts ]; then
 	for k in "${beringia_kexts[@]}"; do
-		"$BERINGIA_ROOT/kexts/$k/build.sh" > /dev/null || die "building $k failed"
+		"$BERINGIA_ROOT/native/macos/kexts/$k/build.sh" > /dev/null || die "building $k failed"
 	done
 fi
 mapfile -t kexts < <(grep -v '^#' "$here/full-system.kexts" | grep -v '^$')

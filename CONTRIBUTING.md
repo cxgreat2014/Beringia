@@ -6,10 +6,10 @@ Beringia is developed in the open; issues and pull requests are welcome.
 
 - **No Apple binaries** in the repository or in pull requests (kernels, kexts, KCs, trust caches, SDK/KDK content,
   disk images, screenshots with private data are fine to discuss but not to commit as assets).
-- **Respect the license line.** `host/` (GPL-2.0-only) may use Linux internals and must not include XNU code.
-  `loader/`, `kexts/` and `xnu/` (APSL-2.0) must not include Linux code or headers beyond `host/include/beringia/host.h`.
+- **Respect the license line.** `native/linux/host/` (GPL-2.0-only) may use Linux internals and must not include XNU code.
+  `native/linux/loader/`, `native/macos/kexts/` and `xnu/` (APSL-2.0) must not include Linux code or headers beyond `native/linux/host/include/beringia/host.h`.
 - **Every file has an `SPDX-License-Identifier`** (`scripts/check-spdx.sh` runs in CI).
-- **XNU changes are patches** in `xnu/patches/`, one topic per patch, generated with `git format-patch` from a tree
+- **XNU changes are patches** in `patches/xnu/`, one topic per patch, generated with `git format-patch` from a tree
   prepared by `scripts/xnu/prepare.sh` (`scripts/xnu/export.sh` regenerates them). Hosted changes are guarded by
   `beringia_hosted()` so that the patched tree still builds and behaves as a stock kernel when not hosted.
 - **Evidence for claims.** A milestone or a fix is "done" when its effect is observed (log excerpt, test output) and
@@ -18,7 +18,7 @@ Beringia is developed in the open; issues and pull requests are welcome.
 
 ## CI
 
-`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `xnu/series` applies, and that the
+`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `patches/xnu/series` applies, and that the
 modules build against the runner's own kernel. `.github/workflows/build.yml` runs one script of `scripts/ci/` per
 job, and each runs the same way on a developer's machine:
 
@@ -33,7 +33,7 @@ first line.
 
 ## Style
 
-- C: Linux kernel style in `host/`; XNU style (tabs, XNU's brace style) in `xnu/patches` and `loader/`.
+- C: Linux kernel style in `native/linux/host/`; XNU style (tabs, XNU's brace style) in `patches/xnu` and `native/linux/loader/`.
 - Shell: `bash`, `set -euo pipefail`, source `scripts/lib/env.sh`, no hard-coded user paths.
 - Python: standard library only where possible, run with `python3 -I`.
 

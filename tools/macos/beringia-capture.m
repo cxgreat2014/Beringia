@@ -35,7 +35,7 @@
  * Exit 0 means at least one frame was delivered to the ring; 2 usage, 3 TCC/shareable content, 4 no window,
  * 5 no stream could start, 6 no frame was sent, 8 the capture ring did not open.
  *
- * The user client's selectors are repeated here rather than included from kexts/BeringiaFramebuffer/
+ * The user client's selectors are repeated here rather than included from native/macos/kexts/BeringiaFramebuffer/
  * BeringiaGPUUserClient.h: that header is the kext side's, and a process does not include it (tools/macos/gpuring.c
  * shows the same sequence: IOServiceOpen, OPEN_FLAGS, IOConnectMapMemory64, then the ring in user space).
  */
@@ -67,13 +67,13 @@
 
 /* The IOAccelerator that serves the remote device's rings carries this property: BeringiaAccelerator on the display
  * when Metal is on the display (beringia_metal with beringia_present, the customer's boot), else BeringiaMetalAccelerator
- * on IOResources (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h, BERINGIA_RING_DEVICE_KEY). The Metal client finds
+ * on IOResources (native/macos/kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h, BERINGIA_RING_DEVICE_KEY). The Metal client finds
  * it the same way (gpu/dxg/src/xr_ring.c). Matching the class BeringiaMetalAccelerator found nothing on the customer's
  * boot (run 20261213-023832: "no BeringiaMetalAccelerator"). */
 #define CAPTURE_RING_DEVICE_KEY     "BeringiaRingDevice"
 #define CAPTURE_CONNECT_TYPE        0x4247524eu         /* 'BGRN', BERINGIA_GPU_CONNECT_TYPE */
 #define CAPTURE_MEMORY_RING         0                   /* BERINGIA_GPU_MEMORY_RING */
-#define CAPTURE_OPEN_FLAGS_CAPTURE  2u                  /* BERINGIA_GPU_OPEN_CAPTURE (xnu/include/beringia/abi.h) */
+#define CAPTURE_OPEN_FLAGS_CAPTURE  2u                  /* BERINGIA_GPU_OPEN_CAPTURE (native/include/beringia/abi.h) */
 
 enum capture_method {
 	CAPTURE_METHOD_OPEN = 0,

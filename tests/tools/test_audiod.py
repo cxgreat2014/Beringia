@@ -47,7 +47,7 @@ class ThePlayer(unittest.TestCase):
         cls.exe = os.path.join(cls.tmp.name, "beringia-audiod")
         flags = subprocess.run(["pkg-config", "--cflags", "--libs", "libpulse-simple"], check=True, capture_output=True,
                                text=True).stdout.split()
-        subprocess.run(["cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "xnu/include"),
+        subprocess.run(["cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "native/include"),
                         "-o", cls.exe, os.path.join(ROOT, "tools/audio/beringia-audiod.c"), *flags], check=True)
 
     @classmethod

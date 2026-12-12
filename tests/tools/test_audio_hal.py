@@ -87,7 +87,7 @@ class ThePlugIn(unittest.TestCase):
         self.assertEqual(p["CFBundleExecutable"], "BeringiaAudio")
 
     def test_the_user_client_and_its_methods_are_the_kexts(self):
-        kext = read("kexts/BeringiaAudio/BeringiaAudio.cpp")
+        kext = read("native/macos/kexts/BeringiaAudio/BeringiaAudio.cpp")
         self.assertIn('IOServiceMatching("BeringiaAudio")', self.src)
         self.assertIn("{ &BeringiaAudioUserClient::methodWrite,", kext)
         self.assertRegex(self.src, r"#define METHOD_WRITE\s+0\b")

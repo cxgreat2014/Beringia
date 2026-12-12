@@ -129,9 +129,9 @@ sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显
  macOS 进程（launchd、WindowServer、Finder ……）          Linux 进程（systemd、sshd、dnsmasq、viewer ……）
  ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
  XNU，x86_64，托管机器层 + Beringia 的 kext           │
-   ↕ beringia ABI（xnu/include/beringia/abi.h）：host call、转发的中断
+   ↕ beringia ABI（native/include/beringia/abi.h）：host call、转发的中断
  beringia_xnu.ko   （APSL-2.0）  装载 XNU、搭建它的启动环境、分发 host call
-   ↕ 主机接口（host/include/beringia/host.h）
+   ↕ 主机接口（native/linux/host/include/beringia/host.h）
  beringia_host.ko  （GPL-2.0）   内存、world switch、中断转发、定时器、CPU、文件、设备
  Linux 内核（x86_64；第一个目标：WSL2）
 ```

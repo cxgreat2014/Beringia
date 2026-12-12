@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia_chantest.ko: host/chan.c on its own, with a stand-in for the foreign kernel's end, so the console channel
+ * beringia_chantest.ko: native/linux/host/chan.c on its own, with a stand-in for the foreign kernel's end, so the console channel
  * can be tested on Linux without macOS (tests/chan/run.sh).
  *
- * /dev/beringia-chan-test is host/chan.c's device: Linux's end, as in a run. /dev/beringia-chan-guest plays
- * kexts/BeringiaChannel: a kernel thread polls as the kext does (1 ms after traffic, 10 ms idle; here at least a jiffy)
- * and moves bytes between host/chan.c's host calls, made with interrupts off as in the host-call context, and two
+ * /dev/beringia-chan-test is native/linux/host/chan.c's device: Linux's end, as in a run. /dev/beringia-chan-guest plays
+ * native/macos/kexts/BeringiaChannel: a kernel thread polls as the kext does (1 ms after traffic, 10 ms idle; here at least a jiffy)
+ * and moves bytes between native/linux/host/chan.c's host calls, made with interrupts off as in the host-call context, and two
  * rings that the device's read, write and poll serve; opening and closing it reset the stream as the kext's do.
  * beringia-chand runs on it as on macOS's /dev/beringia-chan.
  */
@@ -399,4 +399,4 @@ static void __exit chantest_exit(void)
 module_init(chantest_init);
 module_exit(chantest_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("host/chan.c with a stand-in for the foreign kernel's end, for tests/chan");
+MODULE_DESCRIPTION("native/linux/host/chan.c with a stand-in for the foreign kernel's end, for tests/chan");

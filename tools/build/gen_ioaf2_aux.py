@@ -13,7 +13,7 @@ taken from Apple's concrete subclasses in AppleParavirtGPU.kext (the reference
 subclass), so callers pass the right arguments.
 
 Read-only against the KDK binaries. Paths come from the environment (scripts/lib/env.sh: BERINGIA_KDK_EXTENSIONS,
-BERINGIA_TOOLCHAIN); the output goes to kexts/BeringiaFramebuffer/. Run from the repository root:
+BERINGIA_TOOLCHAIN); the output goes to native/macos/kexts/BeringiaFramebuffer/. Run from the repository root:
     (. scripts/lib/env.sh && export BERINGIA_KDK_EXTENSIONS BERINGIA_TOOLCHAIN && tools/build/gen_ioaf2_aux.py)
 """
 import re

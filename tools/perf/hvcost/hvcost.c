@@ -2,7 +2,7 @@
 /*
  * hvcost: what the privileged instructions of a world switch cost on this machine, one at a time.
  *
- * A world switch (host/arch/x86_64/world_asm.S, world.c) deals in control registers, descriptor tables, MSRs, XCR0
+ * A world switch (native/linux/host/arch/x86_64/world_asm.S, world.c) deals in control registers, descriptor tables, MSRs, XCR0
  * and the FPU state. On bare metal each such instruction costs tens of cycles. Under a hypervisor some of them leave
  * the guest (a VM exit) and cost a thousand times that, and which ones do is the hypervisor's choice, not documented
  * and not the same on every host. The switch is written to execute none of those on a round trip (world_asm.S, "What

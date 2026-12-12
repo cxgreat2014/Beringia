@@ -16,11 +16,11 @@ def read(rel):
 
 class TheKernel(unittest.TestCase):
     def test_the_patch_is_in_the_series(self):
-        series = [l.strip() for l in read("xnu/series").splitlines() if l.strip() and not l.startswith("#")]
+        series = [l.strip() for l in read("patches/xnu/series").splitlines() if l.strip() and not l.startswith("#")]
         self.assertIn(PATCH, series)
 
     def test_ca_client_skips_the_privilege_and_unrestricted_is_checked_as_the_shipping_kernel_does(self):
-        p = read("xnu/patches/" + PATCH)
+        p = read("patches/xnu/" + PATCH)
         self.assertIn("+\t\t\t} else if (wi_type != WORK_INTERVAL_TYPE_CA_CLIENT &&", p)
         self.assertIn("+\t\t\tif (wi_flags & WORK_INTERVAL_FLAG_UNRESTRICTED) {", p)
         self.assertIn("+\t\t\t\tif (!(wi_flags & WORK_INTERVAL_FLAG_GROUP)) {", p)

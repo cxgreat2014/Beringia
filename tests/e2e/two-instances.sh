@@ -78,13 +78,13 @@ for i in 0 1; do
 	# the claims in /proc/iomem, named after the instance (beringia, beringia1), are exactly the share scripts/lib/env.sh
 	# gives it
 	want=$(beringia_ranges "$(inst "$i" BERINGIA_RUN_CARVE)" | while read -r a b; do printf '%x-%x\n' "$a" $((b - 1)); done | sort)
-	have[i]=$(awk -v m="${host/_host/}" '$NF == m { print $1 }' /proc/iomem | sort)
-	if [ -n "$want" ] && [ "$want" = "${have[i]}" ]; then res "memory-$i" PASS "$(echo "${have[i]}" | tr '\n' ' ')as ${host/_host/}"
+	have[i]=$(awk -v m="${native/linux/host/_host/}" '$NF == m { print $1 }' /proc/iomem | sort)
+	if [ -n "$want" ] && [ "$want" = "${have[i]}" ]; then res "memory-$i" PASS "$(echo "${have[i]}" | tr '\n' ' ')as ${native/linux/host/_host/}"
 	else res "memory-$i" FAIL "want $(echo "$want" | tr '\n' ' '); /proc/iomem: $(echo "${have[i]}" | tr '\n' ' ')"; fi
 
 	# every hosted CPU's thread on its own Linux CPU of the instance's range: the host logs where each thread really
 	# runs (the threads themselves are not visible from inside a WSL distribution's PID namespace). The line is
-	# "cpu K: thread on Linux CPU L", with whatever host/cpu.c adds after L (since 249c19d " (N us after the wake)";
+	# "cpu K: thread on Linux CPU L", with whatever native/linux/host/cpu.c adds after L (since 249c19d " (N us after the wake)";
 	# an end-of-line match found none of them, runs 20261207-210240 and -i1)
 	first[i]=$(inst "$i" BERINGIA_RUN_LINUX_CPU) count[i]=$(cat "/sys/module/$xnu/parameters/ncpus" 2>/dev/null || echo 0)
 	place[i]=$(sed -n 's/^cpu \([0-9][0-9]*\): thread on Linux CPU \([0-9][0-9]*\).*/\1 \2/p' "${rd[i]:-/nonexistent}/trace.txt" 2>/dev/null)

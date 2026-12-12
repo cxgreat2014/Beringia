@@ -10,7 +10,7 @@ Kinds of reference, and when each is ok:
           (one "<run-id> <where it went>" per line; # comments and blank lines allowed)
   commit  a code span that is wholly 7-40 lower-case hex digits; ok if it names a commit
           of the repository
-  path    a code span that starts with tools/ scripts/ docs/ host/ loader/ gpu/ kexts/
+  path    a code span that starts with tools/ scripts/ docs/ native/linux/host/ native/linux/loader/ gpu/ native/macos/kexts/
           tests/ or xnu/: its first word, less a :N or :N-M line suffix, must exist under
           the repository root (a trailing / asks for a directory); words holding any of
           * ? < > { } $ are globs or placeholders and are not checked. A file that was moved:
@@ -41,7 +41,7 @@ GIT = ["git", "-c", "safe.directory=*"]
 RUN_RE = re.compile(r"(?<![0-9-])20\d{6}-\d{6}(?![0-9])", re.ASCII)
 COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-PATH_PREFIXES = ("tools/", "scripts/", "docs/", "host/", "loader/", "gpu/", "kexts/", "tests/", "xnu/")
+PATH_PREFIXES = ("tools/", "scripts/", "docs/", "native/linux/host/", "native/linux/loader/", "gpu/", "native/macos/kexts/", "tests/", "xnu/")
 PATH_WORD_RE = re.compile(r"[^\s;|&]+")
 PLACEHOLDER_CHARS = frozenset("*?<>{}$")
 LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")

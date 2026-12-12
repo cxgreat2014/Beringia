@@ -9,8 +9,8 @@ root=$(cd "$here/../../../.." && pwd)
 cc=${CC:-cc}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-flags=(-O2 -g -Wall -Wextra -Werror -pthread -DXR_RING_FAKE -I"$here" -I"$root/gpu/dxg/src" -I"$root/xnu/include"
-	-I"$root/kexts/BeringiaFramebuffer" -I"$root/gpu/remote")
+flags=(-O2 -g -Wall -Wextra -Werror -pthread -DXR_RING_FAKE -I"$here" -I"$root/gpu/dxg/src" -I"$root/native/include"
+	-I"$root/native/macos/kexts/BeringiaFramebuffer" -I"$root/gpu/remote")
 srcs=("$here/ring_test.c" "$root/gpu/dxg/src/xr_ring.c")
 "$cc" "${flags[@]}" "${srcs[@]}" -o "$out/ring_test"
 "$cc" "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=undefined "${srcs[@]}" -o "$out/ring_test_asan"

@@ -9,7 +9,7 @@
 # Optional:
 #   BERINGIA_RAM=4G                more RAM for XNU, taken from Linux when the modules load and given back when they
 #                                  unload: the CMA area (cma= on the Linux command line), else alloc_contig_pages
-#                                  (beringia_host.ko ram=, host/mem.c; docs/setup/wsl2.md)
+#                                  (beringia_host.ko ram=, native/linux/host/mem.c; docs/setup/wsl2.md)
 #   BERINGIA_BOOT_ARGS='-v debug=0x8 ...'  XNU boot-args (default: the loader's built-in set)
 #   BERINGIA_WIN_DIR=/mnt/c/Users/<you>/xnu-work
 #                                  per-run directory runs/<id>/ (meta, trace, dmesg; survives a VM crash) and the
@@ -99,8 +99,8 @@ if [ "${BERINGIA_NO_BUILD:-0}" != 1 ]; then
 	# Build as the owner of the tree, never as root: root-owned objects break the next build as the normal user.
 	owner=$(stat -c %U "$BERINGIA_ROOT")
 	as_owner() { if [ "$owner" != root ]; then runuser -u "$owner" -- "$@"; else "$@"; fi; }
-	as_owner make -s -C "$BERINGIA_ROOT/host" KDIR="$LINUX_KDIR"
-	as_owner make -s -C "$BERINGIA_ROOT/loader" KDIR="$LINUX_KDIR"
+	as_owner make -s -C "$BERINGIA_ROOT/native/linux/host" KDIR="$LINUX_KDIR"
+	as_owner make -s -C "$BERINGIA_ROOT/native/linux/loader" KDIR="$LINUX_KDIR"
 fi
 img=${BERINGIA_KERNEL:-$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped}
 [ -f "$img" ] || die "no $img (scripts/xnu/build.sh)"
@@ -132,7 +132,7 @@ fi
 fb_param=
 [ -z "${BERINGIA_FB+set}" ] || fb_param="fb=$BERINGIA_FB"
 # The booter of a Mac names the system's APFS volume group in /chosen, and XNU takes the root volume by it
-# (loader/boot.c; docs/research/2026-12-12-image-builder-phase0.md, S3). Ours reads it from the disk itself. A disk
+# (native/linux/loader/boot.c; docs/research/2026-12-12-image-builder-phase0.md, S3). Ours reads it from the disk itself. A disk
 # without one system volume in a volume group has none, and neither has a boot from a ramdisk: XNU then takes the root
 # device from rd= in the boot arguments.
 uuid_param=
@@ -317,13 +317,13 @@ for dev in beringia-gpu beringia-fb beringia-input beringia-chan beringia-fs ber
 done
 
 # linux_cpu=/ncpus=: the same placement the loader gets below, so beringia_host can create every AP thread at load
-# instead of inside the guest's CPU_START (whose 10 s poll a busy host can miss: host/cpu.c, bh_cpu_prepare).
-insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" linux_cpu="$first" ncpus="$count" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
+# instead of inside the guest's CPU_START (whose 10 s poll a busy host can miss: native/linux/host/cpu.c, bh_cpu_prepare).
+insmod "$BERINGIA_ROOT/native/linux/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" linux_cpu="$first" ncpus="$count" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
 prep_mark "host module (insmod)"
-# The devices of the console channel (host/chan.c), the remote Metal rings (host/gpu.c) and BeringiaFS's server end
-# (host/fs.c) and the sound (host/audio.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud
+# The devices of the console channel (native/linux/host/chan.c), the remote Metal rings (native/linux/host/gpu.c) and BeringiaFS's server end
+# (native/linux/host/fs.c) and the sound (native/linux/host/audio.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud
 # (gpu/remote), beringia-fsd (tools/fs, which opens its device again after a broken stream) and beringia-audiod
 # (tools/audio) run as that user, without sudo.
 for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV" "$BERINGIA_AUDIO_DEV"; do
@@ -335,7 +335,7 @@ done
 owner_uid=$(stat -c %u "$BERINGIA_ROOT")
 [ "$owner_uid" = 0 ] || install -d -m 0700 -o "$owner_uid" -g "$(stat -c %g "$BERINGIA_ROOT")" "$BERINGIA_STATE/mux-$owner_uid"
 # Module parameters are split at spaces unless the value is in double quotes, which must reach the kernel literally.
-insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
+insmod "$BERINGIA_ROOT/native/linux/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${uuid_param:+"$uuid_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
 loaded_xnu=1
 prep_mark "loader module (insmod): XNU starts"

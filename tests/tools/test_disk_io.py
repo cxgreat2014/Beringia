@@ -72,7 +72,7 @@ class TheWalkOverSegments(unittest.TestCase):
             with open(src, "w") as f:
                 f.write(HARNESS)
             exe = os.path.join(d, "walk")
-            subprocess.run(["cc", "-Wall", "-Werror", "-O1", "-I", os.path.join(ROOT, "host"), "-o", exe, src], check=True)
+            subprocess.run(["cc", "-Wall", "-Werror", "-O1", "-I", os.path.join(ROOT, "native", "linux", "host"), "-o", exe, src], check=True)
             out = subprocess.run([exe], check=True, capture_output=True, text=True).stdout.splitlines()
         self.assertEqual(out, [
             "gather 8: 0 1 2 3 4 5 6 7",
@@ -84,17 +84,17 @@ class TheWalkOverSegments(unittest.TestCase):
 
 class TheDiskGoesPastThePageCache(unittest.TestCase):
     def test_the_host_opens_the_disk_with_o_direct(self):
-        opened = body(read("host/main.c"), "void *bh_disk_open(")
+        opened = body(read("native/linux/host/main.c"), "void *bh_disk_open(")
         self.assertIn("O_DIRECT", opened)
 
     def test_the_loader_uses_the_disk_calls_for_the_guest_disk(self):
-        for rel in ("loader/hostcalls.c", "loader/main.c"):
+        for rel in ("native/linux/loader/hostcalls.c", "native/linux/loader/main.c"):
             text = read(rel)
             for line in text.splitlines():
                 if "disk_file" in line and "bh_file_" in line:
                     self.fail(f"{rel}: the guest's disk through the page cache: {line.strip()}")
-        self.assertIn("bh_disk_rw(ldr.disk_file", read("loader/hostcalls.c"))
-        self.assertIn("bh_disk_open(disk", read("loader/main.c"))
+        self.assertIn("bh_disk_rw(ldr.disk_file", read("native/linux/loader/hostcalls.c"))
+        self.assertIn("bh_disk_open(disk", read("native/linux/loader/main.c"))
 
     def test_both_loop_devices_of_a_snapshot_are_set_to_direct_io(self):
         text = read("scripts/run/disk-copy.sh")

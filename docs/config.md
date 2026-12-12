@@ -20,12 +20,12 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 
 | Key | Type | Valid values | Default | Environment variable | Notes |
 |---|---|---|---|---|---|
-| `cpus` | int | `1`–`64` | `8`, or half of the machine's CPUs where that is fewer | `BERINGIA_NCPUS` | The machine's hosted CPUs, Linux CPUs 1 and up (`scripts/lib/env.sh`, `scripts/run/boot.sh`, `loader/main.c` `ncpus=`). One run has all of them; two instances at once have half each ([ADR 0009](adr/0009-two-instances.md)) |
+| `cpus` | int | `1`–`64` | `8`, or half of the machine's CPUs where that is fewer | `BERINGIA_NCPUS` | The machine's hosted CPUs, Linux CPUs 1 and up (`scripts/lib/env.sh`, `scripts/run/boot.sh`, `native/linux/loader/main.c` `ncpus=`). One run has all of them; two instances at once have half each ([ADR 0009](adr/0009-two-instances.md)) |
 | `memory.low_gib` | int | `1`–`3` | `3` | `BERINGIA_MEM_LOW_GIB` | Low carve-out below 4 GiB (GiB; requires WSL restart to change `.wslconfig` `memmap=`) |
 | `memory.high_gib` | int | `0`–`128` | `4` | `BERINGIA_MEM_HIGH_GIB` | High carve-out above 4 GiB (GiB; requires WSL restart to change `.wslconfig` `memmap=`) |
 | `display.path` | string | `gpu`, `software` | `gpu` | `BERINGIA_DISPLAY_PATH` | `gpu` uses `beringia_metal=2 beringia_present=2`; `software` switches both to `0` in `scripts/run/desktop.sh` |
-| `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`scripts/run/boot.sh:131`, `loader/main.c:276` `fb=WIDTHxHEIGHT`) |
-| `display.height` | int | `480`–`4096` | `800` | `BERINGIA_FB` (`WxH`) | Boot framebuffer height (`loader/main.c:276`) |
+| `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`scripts/run/boot.sh:131`, `native/linux/loader/main.c:276` `fb=WIDTHxHEIGHT`) |
+| `display.height` | int | `480`–`4096` | `800` | `BERINGIA_FB` (`WxH`) | Boot framebuffer height (`native/linux/loader/main.c:276`) |
 | `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `scripts/run/desktop.sh` brings up `tools/net/beringia-net.sh` |
 | `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Optional Windows folder to share with macOS |
 | `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `scripts/run/desktop.sh` |

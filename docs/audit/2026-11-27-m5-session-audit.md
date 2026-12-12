@@ -61,7 +61,7 @@ boot. This records what was wrong, what was fixed, and what is still open, so th
 | 0036 (user exception log) unguarded, printed up to four lines per exception (one per delivery level), leaked a kernel pointer | **Fixed**: hosted only, once per exception at triage, pid/name/tid |
 | 0031 (address hash without corecrypto) and 0039 (hide Preboot) applied without `beringia_hosted()`; 0039 re-parsed boot-args on every `statfs64` | **Fixed** |
 | 0042 walks the thread list without a lock (interrupt context) | **Fixed** for now: refuses with more than one CPU |
-| `EXTERNAL_HEADERS/beringia/abi.h` in the tree had fallen behind `xnu/include/beringia/abi.h`, so a fresh prepare left a modified file and export refused to run | **Fixed**: synced (patch 0043); `export.sh` now checks |
+| `EXTERNAL_HEADERS/beringia/abi.h` in the tree had fallen behind `native/include/beringia/abi.h`, so a fresh prepare left a modified file and export refused to run | **Fixed**: synced (patch 0043); `export.sh` now checks |
 | A registry entry without a property table (0017/0038 were per-accessor workarounds) | **Fixed**: 0044 reports such entries, 0045 removes the cause; boot `20261127-153054` reports none |
 | `IODTNVRAM::copyProperty(const char *)` crashed on a NULL name (reached once the bogus nub was gone) | **Fixed** in 0032 |
 | 0039 hides Preboot only from `statfs64` (`stat`, `getattrlist`, `fstatfs` still see the root device) | **Open**: the proper fix is a real Preboot volume |

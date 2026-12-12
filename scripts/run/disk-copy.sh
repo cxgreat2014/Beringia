@@ -97,7 +97,7 @@ golden_loops_gc() {
 }
 
 # Direct I/O on loop device $1: what a run reads and writes goes to the file past Linux's page cache, as the loader's
-# own reads and writes of the snapshot do (host/main.c, bh_disk_open). macOS caches what it reads; a copy of the same
+# own reads and writes of the snapshot do (native/linux/host/main.c, bh_disk_open). macOS caches what it reads; a copy of the same
 # blocks in Linux only takes the host's memory. Where the file system cannot, the run goes on and this says so.
 loop_direct() {
 	losetup --direct-io=on "$1" 2>/dev/null || true

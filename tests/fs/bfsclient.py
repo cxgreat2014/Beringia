@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""A BeringiaFS client for tests: the kext's side of the protocol (xnu/include/beringia/bfs.h) in Python.
+"""A BeringiaFS client for tests: the kext's side of the protocol (native/include/beringia/bfs.h) in Python.
 
 Requests go out on a byte stream (a Unix socket to beringia-fsd -l, or tests/fs/kmod's /dev/beringia-fs-guest); a
 reader thread matches replies to waiting callers by unique, so several threads can call at once.

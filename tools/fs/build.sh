@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}
 [ ! -L "$out" ] || die "$out is a link (into a shared build?): set BERINGIA_FSD_OUT"
 mkdir -p "$out"
-"${CC:-cc}" -O2 -g -Wall -Wextra -Werror -pthread -I"$BERINGIA_ROOT/xnu/include" -o "$out/beringia-fsd-linux" \
+"${CC:-cc}" -O2 -g -Wall -Wextra -Werror -pthread -I"$BERINGIA_ROOT/native/include" -o "$out/beringia-fsd-linux" \
 	"$here/beringia-fsd.c"
 log "built $out/beringia-fsd-linux"
 [ "${1:-}" != --linux ] || exit 0

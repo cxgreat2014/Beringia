@@ -3,11 +3,11 @@
 """BeringiaFS's Linux side without macOS: beringia-fsd against a scratch folder, through the protocol the kext speaks.
 
     tests/fs/fstest.py --daemon PATH --root DIR [--big MiB] [--files N]                     # over a Unix socket
-    tests/fs/fstest.py --daemon PATH --root DIR --device HOST_DEV GUEST_DEV ...             # through host/fs.c
+    tests/fs/fstest.py --daemon PATH --root DIR --device HOST_DEV GUEST_DEV ...             # through native/linux/host/fs.c
 
 DIR is made by the test (it must not exist, or be empty) and is the only place it writes: DIR/rw is drive T, DIR/ro
 drive R (read-only), DIR/outside.txt and DIR/outside/ are what the escape checks try to reach. Over a socket the
-daemon serves -l SOCKET; with --device it holds HOST_DEV (host/fs.c's device in tests/fs/kmod) and the client speaks
+daemon serves -l SOCKET; with --device it holds HOST_DEV (native/linux/host/fs.c's device in tests/fs/kmod) and the client speaks
 through GUEST_DEV (the stand-in for the kext's ring). One PASS or FAIL line per check; the exit status is the number of
 failures. DIR is removed at the end unless --keep.
 """

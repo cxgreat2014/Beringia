@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Has a booted macOS settled? Reads the loader's per-CPU lines (loader/cpustats.c, one per hosted CPU every
+"""Has a booted macOS settled? Reads the loader's per-CPU lines (native/linux/loader/cpustats.c, one per hosted CPU every
 stats_secs), from a run's trace.txt or the kernel log:
 
     xnu: cpu 2: 30.0 s, idle 92.4% (412/s), timer 1150/s, ipi 38/s, irq 152/s, yield 0/s, other 9/s

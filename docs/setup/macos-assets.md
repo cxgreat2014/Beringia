@@ -25,7 +25,7 @@ full OTA.
 
 Apple's `Dont Steal Mac OS X.kext` (DSMOS) decrypts protected system binaries with a key it reads from the SMC: the
 64-character text that the SMC of every Intel Mac returns for the keys `OSK0` (first 32 characters) and `OSK1` (last
-32). Beringia has no SMC; `kexts/BeringiaSMC` answers DSMOS instead, **with a key you supply**. The key is Apple's,
+32). Beringia has no SMC; `native/macos/kexts/BeringiaSMC` answers DSMOS instead, **with a key you supply**. The key is Apple's,
 so it is not in this repository, in any build output, or in any log: read it from your own Mac's SMC (any SMC key
 reader that can read `OSK0` and `OSK1`; QEMU's `applesmc` device asks for the same value).
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Build Microsoft's WSL2 kernel source at the running version with the running configuration: the tree Beringia's
-# modules (host/, loader/) and linux-apfs-rw are built against, so that their symbol versions are the running
+# modules (native/linux/host/, native/linux/loader/) and linux-apfs-rw are built against, so that their symbol versions are the running
 # kernel's. WSL keeps running the kernel it ships: nothing here is booted. (WSL's own headers,
 # /usr/src/linux-headers-<release>, have no Module.symvers, so a build of the whole tree it is.)
 #   scripts/host/wsl-kernel.sh            -> $LINUX_KDIR_SRC (default $BERINGIA_WORK/src/wsl-kernel)

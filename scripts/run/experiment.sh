@@ -56,8 +56,8 @@ exec 8>"$BERINGIA_STATE/experiment.lock"
 flock -n 8 || die "another experiment.sh is running ($BERINGIA_STATE/experiment.lock)"
 beringia_active && die "a run of instance $bi is still active: end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh"
 # boot.sh runs with BERINGIA_NO_BUILD=1 below: the modules must be built (as the tree's owner) before the disk copy.
-for m in "host/$BERINGIA_HOST_MOD.ko" "loader/$BERINGIA_XNU_MOD.ko"; do
-	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m: build the modules first (make -C host KDIR=\$LINUX_KDIR; the same for loader)"
+for m in "native/linux/host/$BERINGIA_HOST_MOD.ko" "native/linux/loader/$BERINGIA_XNU_MOD.ko"; do
+	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m: build the modules first (make -C native/linux/host KDIR=\$LINUX_KDIR; the same for loader)"
 done
 root=$BERINGIA_ROOT
 cache=${BERINGIA_DYLD_CACHE:-$BERINGIA_ASSETS/final-root/System/Library/dyld/dyld_shared_cache_x86_64h}

@@ -17,14 +17,14 @@ from tools.build.e2e_provenance import artifact_for
 
 
 CROSS_INPUTS = {
-    "remote-client": ("gpu/dxg/src", "tools/macos", "xnu/include",
-                      "kexts/BeringiaFramebuffer"),
-    "macos": ("gpu/remote", "xnu/include", "kexts/BeringiaFramebuffer"),
+    "remote-client": ("gpu/dxg/src", "tools/macos", "native/include",
+                      "native/macos/kexts/BeringiaFramebuffer"),
+    "macos": ("gpu/remote", "native/include", "native/macos/kexts/BeringiaFramebuffer"),
     "winview": ("gpu/remote",),
-    "gpud": ("xnu/include", "host/include", "tests/gpu/kmod",
+    "gpud": ("native/include", "native/linux/host/include", "tests/gpu/kmod",
              "gpu/cpu-metal/src/m2v-bridge/include"),
     "m2v-bridge": ("gpu/cpu-metal/src/m2v-bridge",
-                   "gpu/cpu-metal/patches/metal2vulkan"),
+                   "patches/metal2vulkan"),
 }
 
 

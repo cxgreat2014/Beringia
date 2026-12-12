@@ -3,11 +3,11 @@
 """The console channel without macOS: beringia-chand built for Linux, the real CLI and multiplexer.
 
     tests/chan/loopback.py [--daemon PATH] [--keep DIR]                     # over a Unix socket (any user)
-    tests/chan/loopback.py --daemon PATH --device HOST_DEV GUEST_DEV        # through host/chan.c (tests/chan/run.sh)
+    tests/chan/loopback.py --daemon PATH --device HOST_DEV GUEST_DEV        # through native/linux/host/chan.c (tests/chan/run.sh)
 
 Without --daemon it builds tools/beringia/chand.c with cc. Over a socket the daemon serves `-l SOCKET` and the CLI uses
 --chan unix:SOCKET; with --device the daemon holds GUEST_DEV (beringia_chantest.ko's stand-in for the kext) and the
-CLI HOST_DEV (host/chan.c's device), so the stream crosses the real host code, resets included.
+CLI HOST_DEV (native/linux/host/chan.c's device), so the stream crosses the real host code, resets included.
 
 One PASS or FAIL line per check; the exit status is the number of failures. Every command has a time limit.
 """

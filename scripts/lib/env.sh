@@ -67,7 +67,7 @@ unset _beringia_n
 : "${BERINGIA_AUDK:=$BERINGIA_WORK/deps/audk}"
 : "${BERINGIA_APFSPROGS:=$BERINGIA_WORK/deps/apfsprogs}"           # tools/disk/build-apfsprogs.sh
 : "${BERINGIA_FAKEROOT:=$BERINGIA_WORK/fakeroot}"               # the header-only SDK root XNU compiles against
-: "${BERINGIA_XNU_SRC:=$BERINGIA_WORK/src/xnu}"                 # pristine tag + xnu/series applied
+: "${BERINGIA_XNU_SRC:=$BERINGIA_WORK/src/xnu}"                 # pristine tag + patches/xnu/series applied
 : "${BERINGIA_BUILD:=$BERINGIA_WORK/build}"
 : "${BERINGIA_ASSETS:=$BERINGIA_WORK/assets/$MACOS_BUILD}"      # your own macOS 26 assets (never committed)
 : "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
@@ -238,7 +238,7 @@ beringia_check_others() {
 	return 0
 }
 # beringia_panicked [LOG]: whether this instance's run logged an XNU panic: the loader's "XNU PANIC" line
-# (loader/hostcalls.c, BERINGIA_CALL_PANIC) under this instance's prefix, after the last "run ID begins" marker boot.sh
+# (native/linux/loader/hostcalls.c, BERINGIA_CALL_PANIC) under this instance's prefix, after the last "run ID begins" marker boot.sh
 # wrote (all of LOG when it has none). LOG is a saved kernel log or a console copy (dmesg-stop.txt, console.log; CR line
 # ends too); without it, the kernel log now. A panic halts XNU as its own halt does (the loader's state is "halted"
 # either way), so a halted run is not a clean one until this says no.

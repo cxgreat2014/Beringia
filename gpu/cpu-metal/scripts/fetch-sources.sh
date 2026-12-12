@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Fetch the upstream sources of the CPU Metal plugin at pinned revisions into $BERINGIA_WORK/gpu/src (never committed),
-# then apply gpu/cpu-metal/patches/<project>/*.patch idempotently. The pins follow xnulinux's gpu/xnu-cpu-metal
+# then apply patches/<project>/*.patch (patches/mesa-lavapipe for mesa) idempotently. The pins follow xnulinux's gpu/xnu-cpu-metal
 # (adapted from its scripts/fetch-sources.sh, GPL-2.0-or-later); AdrenoMetal's arm64e PAC trampolines are not needed
 # on x86_64.
 set -euo pipefail
@@ -26,9 +26,9 @@ git_at() {   # git_at DIR URL REV
 	fi
 	echo "$1 at $3"
 }
-apply_patches() {   # apply_patches DIR PATCH_SUBDIR
-	local dir=$1 pdir=$here/patches/$2 p
-	[ -d "$pdir" ] || return 0
+apply_patches() {   # apply_patches DIR PATCHES: PATCHES is a directory under patches/ (docs/adr/0015-rust-first-layout.md)
+	local dir=$1 pdir=$BERINGIA_ROOT/patches/$2 p
+	[ -d "$pdir" ] || die "no $pdir"
 	for p in "$pdir"/*.patch; do
 		[ -e "$p" ] || continue
 		if patch -d "$dir" -p1 --dry-run -R -s -f < "$p" > /dev/null 2>&1; then
@@ -75,6 +75,5 @@ tarball=$BERINGIA_WORK/gpu/build/mesa-26.3.1.tar.xz
 	untar "$tarball" mesa
 }
 apply_patches metal2vulkan  metal2vulkan
-apply_patches Vulkan-Loader Vulkan-Loader
-apply_patches mesa          mesa
+apply_patches mesa          mesa-lavapipe
 echo "sources ready in $src"

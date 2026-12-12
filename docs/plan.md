@@ -106,7 +106,7 @@ onto `4364d17` (replaced by the consolidation). Its long T13 reasoning is in the
 audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026-12-06-problem-audit.md)).
 
 **The two tracks behind that order** (they touch disjoint files; the run queue serializes their boots).
-- **A. Display and smoothness** (`kexts/BeringiaFramebuffer`, `gpu/`, `host/gpu.c`): the display frame rate plan (the
+- **A. Display and smoothness** (`native/macos/kexts/BeringiaFramebuffer`, `gpu/`, `native/linux/host/gpu.c`): the display frame rate plan (the
   waits on WindowServer's main thread, the readbacks nobody reads, the buffer hashing), then Chrome's GPU
   rasterization. One chain; do not measure Chrome's GPU path before the display path is settled.
 - **B. Image and applications** (`tools/disk`, `scripts/run`, the image build): the container and the warm golden

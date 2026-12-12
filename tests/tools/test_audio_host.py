@@ -67,7 +67,7 @@ class TheRing(unittest.TestCase):
             with open(src, "w") as f:
                 f.write(HARNESS)
             exe = os.path.join(d, "ring")
-            subprocess.run(["cc", "-Wall", "-Werror", "-O1", "-I", os.path.join(ROOT, "host"), "-o", exe, src], check=True)
+            subprocess.run(["cc", "-Wall", "-Werror", "-O1", "-I", os.path.join(ROOT, "native", "linux", "host"), "-o", exe, src], check=True)
             out = subprocess.run([exe], check=True, capture_output=True, text=True).stdout.splitlines()
         self.assertEqual(out, [
             "ring 262144 frame 8",
@@ -83,16 +83,16 @@ class TheRing(unittest.TestCase):
 
 class TheHostCall(unittest.TestCase):
     def test_the_abi_has_the_call_and_one_format(self):
-        abi = read("xnu/include/beringia/abi.h")
+        abi = read("native/include/beringia/abi.h")
         self.assertRegex(abi, r"BERINGIA_CALL_AUDIO_WRITE\s*=\s*48,")
         self.assertEqual(len(re.findall(r"=\s*48,", abi)), 1)
         for name, value in (("RATE", "48000"), ("CHANNELS", "2"), ("FRAME_BYTES", "8")):
             self.assertRegex(abi, r"#define BERINGIA_AUDIO_%s\s+%s\b" % (name, value))
         # the ring's frame is the ABI's
-        self.assertRegex(read("host/audioring.h"), r"#define BH_AUDIO_FRAME\s+8\b")
+        self.assertRegex(read("native/linux/host/audioring.h"), r"#define BH_AUDIO_FRAME\s+8\b")
 
     def test_the_loader_passes_whole_frames_within_one_page(self):
-        text = read("loader/hostcalls.c")
+        text = read("native/linux/loader/hostcalls.c")
         self.assertIn("case BERINGIA_CALL_AUDIO_WRITE:", text)
         call = body(text, "static long ldr_audio(")
         self.assertIn("bh_audio_write(NULL, 0)", call)                 # (0, 0): the stream restarts
@@ -100,33 +100,33 @@ class TheHostCall(unittest.TestCase):
         self.assertIn("(a1 & 4095) + a2 > 4096", call)
 
     def test_the_host_call_never_sleeps(self):
-        write = body(read("host/audio.c"), "long bh_audio_write(")
+        write = body(read("native/linux/host/audio.c"), "long bh_audio_write(")
         for sleeper in ("mutex_lock", "msleep", "wait_event", "kernel_write", "schedule(", "kmalloc", "copy_to_user"):
             self.assertNotIn(sleeper, write)
         self.assertIn("bh_audio_put(", write)
         self.assertIn("spin_lock_irqsave", write)
 
     def test_with_nobody_reading_the_bytes_are_taken_and_counted_as_dropped(self):
-        write = body(read("host/audio.c"), "long bh_audio_write(")
+        write = body(read("native/linux/host/audio.c"), "long bh_audio_write(")
         self.assertRegex(write, r"if \(!a->open\) \{\s*a->ring\.dropped \+= len;\s*ret = len;")
 
 
 class TheDevice(unittest.TestCase):
     def test_the_module_has_the_device_for_each_instance(self):
-        self.assertRegex(read("host/Kbuild"), r"bh-c := .*\baudio\b")
-        self.assertIn('BH_DEV_NAME("beringia-audio")', read("host/audio.c"))
-        main = read("host/main.c")
+        self.assertRegex(read("native/linux/host/Kbuild"), r"bh-c := .*\baudio\b")
+        self.assertIn('BH_DEV_NAME("beringia-audio")', read("native/linux/host/audio.c"))
+        main = read("native/linux/host/main.c")
         self.assertIn("bh_audio_init()", main)
         self.assertIn("bh_audio_exit()", main)
 
     def test_a_new_reader_starts_with_new_sound(self):
-        opened = body(read("host/audio.c"), "static int audio_open(")
+        opened = body(read("native/linux/host/audio.c"), "static int audio_open(")
         self.assertIn("-EBUSY", opened)
         self.assertIn("bh_audio_reset(&a->ring)", opened)
 
     def test_the_run_gives_the_device_to_the_trees_owner_and_ends_its_reader(self):
         self.assertRegex(read("scripts/run/boot.sh"), r"for dev in [^;]*\bberingia-audio\b")
-        self.assertIn("bh_audio_hangup();", read("loader/main.c"))
+        self.assertIn("bh_audio_hangup();", read("native/linux/loader/main.c"))
 
 
 if __name__ == "__main__":

@@ -11,12 +11,12 @@
 #   repository is developed on), depth 1;
 # - its own Microsoft/config-wsl (CI has no running WSL kernel's /proc/config.gz), plus scripts/ci/wsl-kernel.config:
 #   KALLSYMS_ALL, as wsl-kernel.sh adds, and the options the development machine's kernel has beyond config-wsl (CMA:
-#   host/mem.c's ram= path compiles in only with it);
+#   native/linux/host/mem.c's ram= path compiles in only with it);
 # - debug information off: it adds -g and BTF to the kernel and nothing to what the modules compile against;
 # - vmlinux built once, for its symbols (vmlinux.symvers as Module.symvers: modpost then fails on a symbol the kernel
 #   does not export), then the objects and sources dropped, so that what is left is a tree for out-of-tree builds only
 #   (CI caches it).
-# A warning other than objtool's fails the build (the world switch is not objtool-validated on purpose: host/Kbuild).
+# A warning other than objtool's fails the build (the world switch is not objtool-validated on purpose: native/linux/host/Kbuild).
 # It cleans each module directory first, so that every file is compiled with W=1: run it on a copy, not on a run tree.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
@@ -88,8 +88,8 @@ build() {   # build NAME DIR [MAKE-ARGS...]: make with W=1; any warning but objt
 	fi
 	rm -f "$logf"
 }
-build host "$root/host"
-build loader "$root/loader"
+build host "$root/native/linux/host"
+build loader "$root/native/linux/loader"
 for k in "$root"/tests/*/kmod; do
 	[ -d "$k" ] || continue
 	build "${k#"$root"/}" "$k"

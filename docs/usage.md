@@ -7,10 +7,10 @@ A practical guide to the repository: what each part does, how to build and run i
 
 | Path | Module | Role |
 |---|---|---|
-| `host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`), the remote Metal devices' rings `/dev/beringia-gpu` (`gpu.c`), BeringiaFS's server end `/dev/beringia-fs` (`fs.c`), and the device events that wake a hosted kext (`event.c`). |
-| `loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
-| `xnu/` | patches + ABI | `xnu/patches/build/` (build on Linux) and `xnu/patches/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `xnu/include/beringia/abi.h`, the shared ABI. |
-| `kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../kexts/README.md](../kexts/README.md)). |
+| `native/linux/host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`), the remote Metal devices' rings `/dev/beringia-gpu` (`gpu.c`), BeringiaFS's server end `/dev/beringia-fs` (`fs.c`), and the device events that wake a hosted kext (`event.c`). |
+| `native/linux/loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
+| `xnu/` | patches + ABI | `patches/xnu/build/` (build on Linux) and `patches/xnu/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `native/include/beringia/abi.h`, the shared ABI. |
+| `native/macos/kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../native/macos/kexts/README.md](../native/macos/kexts/README.md)). |
 | `gpu/cpu-metal/` | (GPL-2.0-or-later) | The CPU Metal plugin (from xnulinux) and the scripts that cross-build it and its dependencies for x86_64 macOS on Linux. |
 | `gpu/dxg/` | (GPL-2.0-or-later) | Mesa's dozen (Vulkan on the host's GPU through `/dev/dxg`), metal2vulkan's tests on it, and xnulinux's remote renderer: its server on Linux and its client in the CPU Metal bundle ([ADR 0008](adr/0008-remote-metal-device.md) stage 0). |
 | `scripts/` | (GPL-2.0) | Toolchain, XNU build, prelinked kernel, WSL2 kernel and memory reservation, boot, stop, experiments, self-test, watchdog. |
@@ -18,15 +18,15 @@ A practical guide to the repository: what each part does, how to build and run i
 | `docs/` | (GPL-2.0) | Architecture, plan, ADRs, setup, current issues, debugging, this guide. |
 | `tests/` | (GPL-2.0) | Host isolation tests and recorded self-test results. |
 
-The two modules meet **only** at `host/include/beringia/host.h` (MIT), a small C interface of plain integer types and
-opaque handles. XNU-side code talks to the host through `xnu/include/beringia/abi.h` (MIT), the `beringia_call` ABI.
+The two modules meet **only** at `native/linux/host/include/beringia/host.h` (MIT), a small C interface of plain integer types and
+opaque handles. XNU-side code talks to the host through `native/include/beringia/abi.h` (MIT), the `beringia_call` ABI.
 
 ## Build once
 
 ```sh
 scripts/toolchain/setup.sh      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
 scripts/host/wsl-kernel.sh      # build the running WSL2 kernel's source (the modules need its symbol versions)
-scripts/xnu/prepare.sh          # fetch xnu-12377.1.9 and apply xnu/series
+scripts/xnu/prepare.sh          # fetch xnu-12377.1.9 and apply patches/xnu/series
 scripts/xnu/fakeroot.sh         # header-only SDK root + libfirehose_kernel
 scripts/xnu/build.sh            # build the x86_64 kernel
 scripts/kc/build-full.sh        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
@@ -245,7 +245,7 @@ sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, co
   T12 trial (`gpu/dxg/scripts/ws-metal-trial.sh`) pass `--fps`, because their recorded rates were measured with it.
 - `--read`: pread instead of mapping the device. It falls back to this by itself when `beringia_host.ko` is older
   than the mapping.
-- `--no-flush`: do not flush the mapped lines from the cache before comparing (see `host/fb.c`).
+- `--no-flush`: do not flush the mapped lines from the cache before comparing (see `native/linux/host/fb.c`).
 
 The title shows the frame rate. On WSLg the window has no title bar, because WSLg's compositor offers Wayland
 clients no server-side decorations; `--fps` puts the rate on the picture instead. Close it from its taskbar button,
@@ -291,7 +291,7 @@ repository.
 
 ```sh
 scripts/apps/fetch-chrome.sh                       # as your user: $BERINGIA_WORK/apps/Google Chrome.app
-make -C host KDIR=$LINUX_KDIR && make -C loader KDIR=$LINUX_KDIR   # as your user, just before the run
+make -C native/linux/host KDIR=$LINUX_KDIR && make -C native/linux/loader KDIR=$LINUX_KDIR   # as your user, just before the run
 sudo scripts/run/chrome-demo.sh [URL]              # default: the offline test page tools/macos/beringia.html
 sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
      python3 -I tools/input/viewer.py              # the macOS screen in a window on the Windows desktop
@@ -448,7 +448,7 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
 - What the switch itself may cost: `sudo tools/perf/hvcost.sh [CPU]` loads a small module that times, on this machine,
   each privileged instruction a world switch deals in (MSR reads and writes, control registers, descriptor tables,
   XCR0, XSAVE) and prints the price list. Under a hypervisor the ones that cost as much as `cpuid` leave the guest;
-  the switch executes none of those on a round trip (`host/arch/x86_64/world_asm.S`, "What a round trip may
+  the switch executes none of those on a round trip (`native/linux/host/arch/x86_64/world_asm.S`, "What a round trip may
   execute"), and `BERINGIA_SELFTEST_ARGS='selftest_trip_ns=4000' scripts/run/selftest.sh` fails if a round trip takes
   longer. `beringia_host.ko statecheck_us=N` (writable) sets how often the state safety net reads the MSRs it guards
   (default 1000; 0: at every exit).
@@ -560,7 +560,7 @@ sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS'
   `mds crash reports: 0`, `MDSDiskStorePolicy.m:608 assertions: 0`). On the current golden, with a share mounted,
   that is unverified until the root-fix plan's Task 7.
 - macOS needs the SMB client kext: `smbfs.kext` (with `triggers.kext` and `Compression.kext`) is in the prelinked
-  kernel (`scripts/kc/full-system.kexts`), and `kexts/BeringiaSMB`, a codeless kext, starts it at boot through an IOKit
+  kernel (`scripts/kc/full-system.kexts`), and `native/macos/kexts/BeringiaSMB`, a codeless kext, starts it at boot through an IOKit
   personality. `mount_smbfs` would load it through kernelmanagerd, which cannot load anything from Beringia's prelinked
   kernel: without smbfs (run `20261201-130437`), and with smbfs linked in but not started (run `20261201-211554`),
   every mount failed with "failed to intitialize the smb library: Device not configured". The SMB library asks for
@@ -631,7 +631,7 @@ channel up (the loader's unload), so the multiplexer lets go of the device and `
 
 Tested in macOS in run `20261202-002732` (exec with stdin, stdout, stderr and exit statuses, `-u root`, a console
 on a pty, 32 MiB of output at 67 MB/s), and on Linux without macOS with `tests/chan/loopback.py` over a Unix socket or
-through `host/chan.c` (`tests/chan/run.sh`).
+through `native/linux/host/chan.c` (`tests/chan/run.sh`).
 
 ### Windows folders as macOS volumes without the network (BeringiaFS)
 
@@ -692,7 +692,7 @@ XNU changes are **patches**, one topic per patch, generated from a git tree, nev
 ```sh
 # $BERINGIA_XNU_SRC is a checkout of xnu-12377.1.9 with the series applied (scripts/xnu/prepare.sh).
 #   edit, then commit per topic ("hosted: ..." or "build: ...")
-scripts/xnu/export.sh            # regenerate xnu/patches/ and xnu/series from those commits
+scripts/xnu/export.sh            # regenerate patches/xnu/ and patches/xnu/series from those commits
 scripts/xnu/prepare.sh --check   # verify the series applies to a pristine tag
 scripts/xnu/build.sh             # rebuild the kernel
 scripts/kc/build-full.sh         # and the prelinked kernel that contains it
@@ -702,22 +702,22 @@ Hosted changes are guarded by `beringia_hosted()` so a non-hosted build still be
 
 ## Changing the host or loader
 
-`host/` (GPL) may use Linux internals but must not include XNU code. `loader/` (APSL) must not use Linux headers or
+`native/linux/host/` (GPL) may use Linux internals but must not include XNU code. `native/linux/loader/` (APSL) must not use Linux headers or
 functions beyond the module ABI and `host.h`. Every source file carries an `SPDX-License-Identifier`
 (`scripts/check-spdx.sh` checks it).
 
-- `host/arch/x86_64/world_asm.S`, `world.c`, `world.h` — the world switch. Read these first if touching CPU state;
+- `native/linux/host/arch/x86_64/world_asm.S`, `world.c`, `world.h` — the world switch. Read these first if touching CPU state;
   offsets are fixed by hand and checked with `_Static_assert`.
-- `host/mem.c` — carve-out claim and physical-address access for host services.
-- `host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`), the stop
+- `native/linux/host/mem.c` — carve-out claim and physical-address access for host services.
+- `native/linux/host/cpu.c` — CPU threads, idle waits (`bh_idle`), kicks, one-shot timers (`bh_timer_set`), the stop
   (`bh_cpu_stop_all`, which recalls a CPU that does not come back with an NMI).
-- `host/fb.c`, `host/input.c`, `host/net.c`, `host/chan.c`, `host/gpu.c`, `host/fs.c` — `/dev/beringia-fb`,
+- `native/linux/host/fb.c`, `native/linux/host/input.c`, `native/linux/host/net.c`, `native/linux/host/chan.c`, `native/linux/host/gpu.c`, `native/linux/host/fs.c` — `/dev/beringia-fb`,
   `/dev/beringia-input`, `beringia0`, `/dev/beringia-chan`, `/dev/beringia-gpu`, `/dev/beringia-fs`.
-- `host/event.c` — device events (ABI 5): `bh_device_event`, the host's way to wake a hosted kext.
-- `host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
-- `loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
-- `loader/boot.c` — boot_args, EFI memory map, the flattened device tree, boot page tables.
-- `loader/hostcalls.c` — the `enum beringia_call` dispatch.
+- `native/linux/host/event.c` — device events (ABI 5): `bh_device_event`, the host's way to wake a hosted kext.
+- `native/linux/host/selftest.c`, `selftest_asm.S` — the payload `selftest=1` runs instead of XNU.
+- `native/linux/loader/macho.c` — Mach-O parse, segment placement, local relocations, header slide.
+- `native/linux/loader/boot.c` — boot_args, EFI memory map, the flattened device tree, boot page tables.
+- `native/linux/loader/hostcalls.c` — the `enum beringia_call` dispatch.
 
 ## The host-call ABI in one page
 
@@ -733,12 +733,12 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
-| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; `host/gpu.c` serves them for `beringia-gpud`, [gpu/remote](../gpu/remote/README.md), and answers `-ENODEV` while no daemon runs) |
+| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; `native/linux/host/gpu.c` serves them for `beringia-gpud`, [gpu/remote](../gpu/remote/README.md), and answers `-ENODEV` while no daemon runs) |
 | 42-43 | `CHAN_WRITE`, `CHAN_READ`: the console channel (kext-only; `CHAN_WRITE(0, 0)` is a reset) |
-| 44-46 | `FS_OPEN`, `FS_KICK`, `FS_CLOSE`: BeringiaFS's ring ([ADR 0010](adr/0010-host-filesystem.md); made only by `BeringiaFS`; `host/fs.c` gives it to `beringia-fsd`) |
+| 44-46 | `FS_OPEN`, `FS_KICK`, `FS_CLOSE`: BeringiaFS's ring ([ADR 0010](adr/0010-host-filesystem.md); made only by `BeringiaFS`; `native/linux/host/fs.c` gives it to `beringia-fsd`) |
 
 Numbers, arguments and the shared structures (`beringia_shared`, per-CPU pending words, the block, input and network
-records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 5: `device_events` and
+records) are in `native/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION`, now 5: `device_events` and
 `BERINGIA_PENDING_DEVICE`, the host's way to wake a hosted kext) changes when the kernel's side changes.
 
 ## What to read next
@@ -752,7 +752,7 @@ records) are in `xnu/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERSION
 ## Ground rules for contributions
 
 - No Apple binaries in the repository (kernels, kexts, KCs, trust caches, SDKs, disk images).
-- Respect the license line (`host/` GPL, `loader/`/`xnu/` APSL, `kexts/` APSL except `BeringiaNet` BSD-2-Clause-Patent, `tools/kc` BSD-3-Clause, interface headers MIT); code adapted from
+- Respect the license line (`native/linux/host/` GPL, `native/linux/loader/`/`xnu/` APSL, `native/macos/kexts/` APSL except `BeringiaNet` BSD-2-Clause-Patent, `tools/kc` BSD-3-Clause, interface headers MIT); code adapted from
   xnulinux keeps its license and says where it came from.
 - A step is done when its check is observed and recorded (a run directory, a log line, a test).
 - Decisions with real alternatives get an ADR in `docs/adr/`.

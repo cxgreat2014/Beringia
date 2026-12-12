@@ -4,7 +4,7 @@
 #
 #   tests/chan/run.sh
 #
-# Loads beringia_chantest.ko (host/chan.c under the name beringia-chan-test, and a stand-in for kexts/BeringiaChannel
+# Loads beringia_chantest.ko (native/linux/host/chan.c under the name beringia-chan-test, and a stand-in for native/macos/kexts/BeringiaChannel
 # as /dev/beringia-chan-guest; tests/chan/kmod), runs tests/chan/loopback.py with beringia-chand on the guest device
 # and the CLI on the host device, prints the device's counters, checks Linux's log, and unloads the module.
 # Before, as the tree's owner: make -C tests/chan/kmod KDIR=$LINUX_KDIR, and tools/beringia/build.sh --linux.

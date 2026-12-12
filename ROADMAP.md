@@ -8,10 +8,10 @@ D: on 2026-12-07; what rests on them (screenshots, e2e results, console) is as r
 
 | | Milestone | Exit criterion | Status |
 |---|---|---|---|
-| M0 | Reproducible XNU build on Linux | `scripts/xnu/build.sh` produces `kernel.development` (x86_64, `xnu-12377.1.9`) from a pristine tag + `xnu/series` | ✅ |
+| M0 | Reproducible XNU build on Linux | `scripts/xnu/build.sh` produces `kernel.development` (x86_64, `xnu-12377.1.9`) from a pristine tag + `patches/xnu/series` | ✅ |
 | M1 | Host foundation | Carve-outs claimed; world-switch self-test: enter a test world (own CR3/GDT/IDT/TSS), take and forward a Linux timer interrupt, return, 10⁶ round trips without a Linux warning | ✅ |
 | M2 | XNU early boot | `vstart` → `i386_init` → `kernel_bootstrap_thread`; XNU's console and panics reach the host log | ✅ |
-| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`. NMIs are forwarded: one that arrives while XNU runs goes to Linux's handler as vector 2 unless it is the host's own recall NMI at the stop (`loader/hostcalls.c:92-100`, the hand-over at `loader/hostcalls.c:119`; `0ee4198`). Open, tracked in current-issues: a CPU that wedges while a run goes (since `85a5d31` a watch reports it, with no diagnostic NMI yet), and the thread dump refuses more than one CPU) |
+| M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`. NMIs are forwarded: one that arrives while XNU runs goes to Linux's handler as vector 2 unless it is the host's own recall NMI at the stop (`native/linux/loader/hostcalls.c:92-100`, the hand-over at `native/linux/loader/hostcalls.c:119`; `0ee4198`). Open, tracked in current-issues: a CPU that wedges while a run goes (since `85a5d31` a watch reports it, with no diagnostic NMI yet), and the thread dump refuses more than one CPU) |
 | M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel of 55 kexts is built by `scripts/kc/build-full.sh`; IOKit runs far past "waiting for root device", to the desktop. `BeringiaCPU` objects are made by the platform expert, also in the kernel. Open: a true `MH_FILESET` boot KC — not needed so far) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system (not the recovery ramdisk) boots from BeringiaDisk and launchd (PID 1) runs ~200 processes; shell scripts run as launchd jobs, but no interactive console shell — deferred to M6) |
 | M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` into macOS with a key, run `20261201-103204`) |
@@ -77,7 +77,7 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   drawing `t2`'s frames 4.6 times faster than on lavapipe. Nothing runs in macOS yet.
 - 2026-12-01: **the Dock's icons, and applications that no longer hang.** iconservicesagent crashed in lavapipe each
   time it drew an icon, launchd delayed its restarts by up to ten minutes, and Chrome, asking it synchronously for the
-  Share menu's icons, hung that long. xnulinux's two Mesa patches (`gpu/cpu-metal/patches/mesa/`) fix it: in run
+  Share menu's icons, hung that long. xnulinux's two Mesa patches (`patches/mesa-lavapipe/`) fix it: in run
   `20261201-061639` the Dock shows its icons, Chrome's menus open at once, and iconservicesagent did not crash
   (17 crashes in a row before). The same run is the first of the end-to-end test `tests/e2e/chrome-desktop.sh`; it
   found a hosted CPU that did not come back after the halt, which reset the VM, and new connections from WSL to the
@@ -110,8 +110,8 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   machine needs. The user logs in, Finder's menu bar, Spotlight, Control Center and the clock are drawn, and Dock,
   Finder, SystemUIServer, ControlCenter and WallpaperAgent run (runs `20261129-185759`, `20261129-201117`). Keyboard
   Setup Assistant stays away once BeringiaInput reports its identity through IOHIDDevice's getters.
-- 2026-11-29: **the network.** `kexts/BeringiaNet` (adapted from xnulinux's XnuEthernet) is `en0`; frames go through
-  host calls 37/38 to the Linux device `beringia0` (`host/net.c`), where `tools/net/beringia-net.sh` runs DHCP, DNS and
+- 2026-11-29: **the network.** `native/macos/kexts/BeringiaNet` (adapted from xnulinux's XnuEthernet) is `en0`; frames go through
+  host calls 37/38 to the Linux device `beringia0` (`native/linux/host/net.c`), where `tools/net/beringia-net.sh` runs DHCP, DNS and
   NAT. macOS gets 192.168.77.42, pings the host and 1.1.1.1, resolves names and fetches https://kernel.org/ (run
   `20261129-185216`).
 - 2026-11-29: **Metal, on the CPU (WindowServer excepted).** WindowServer loads the plugin once it is signed, but its
@@ -125,8 +125,8 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   kernel compiled at run time give correct results, and the first-boot welcome screen draws (white, with its
   "Continue" button cycling through languages); without Metal it stayed black.
 
-- 2026-11-29: **keyboard and pointer.** `kexts/BeringiaInput` is a synthetic HID keyboard + absolute pointer; Linux
-  writes records to `/dev/beringia-input` (`host/input.c`, `tools/input/inject.py`) and the kext takes them with host
+- 2026-11-29: **keyboard and pointer.** `native/macos/kexts/BeringiaInput` is a synthetic HID keyboard + absolute pointer; Linux
+  writes records to `/dev/beringia-input` (`native/linux/host/input.c`, `tools/input/inject.py`) and the kext takes them with host
   call 36. The cursor follows injected moves (run `20261129-132938`), and a probe app with a text field receives a
   click and the typed text "Beringia 26" with the menu bar drawn (run `20261129-133424`, `tools/macos/inputprobe.m`).
   `experiment.sh --do SECS:COMMAND` drives input during a run.
@@ -160,7 +160,7 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   launchd's `sidt` #GP, and patch 0038 fixes property-table-less registry nubs; launchd now starts ramrod and
   syslogd and shuts down only because the target System volume is absent. The current runtime gap, evidence and
   reproduction steps are in [docs/research/m5-userspace-bringup.md](docs/research/m5-userspace-bringup.md).
-- M0 is done: a clean `xnu-12377.1.9` plus three build patches (`xnu/patches/build/`) links a 23.6 MB
+- M0 is done: a clean `xnu-12377.1.9` plus three build patches (`patches/xnu/build/`) links a 23.6 MB
   `kernel.development` on WSL2.
 - M1 is done: `beringia_host.ko`'s self-test runs a minimal foreign kernel (own CR3, GDT, IDT with IST, TSS,
   selectors, MSRs, XSAVE state) on 6 CPUs for 30 s: 10.9 M world round trips, 10.9 M exceptions taken by the foreign

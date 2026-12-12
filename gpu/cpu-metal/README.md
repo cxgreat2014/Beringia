@@ -5,7 +5,7 @@
 Metal API → `XnuCpuMetalDevice` (an `IOGPUMetalDevice` subclass) → metal2vulkan (AIR → SPIR-V, the Metal runtime on
 Vulkan) → the Khronos Vulkan loader → Mesa lavapipe (llvmpipe, LLVM's JIT). The plugin and its bridge are xnulinux's
 `gpu/xnu-cpu-metal` (github.com/AFK-surf/xnulinux, at `dc8b093`), rebuilt for x86_64; the kernel side is
-`BeringiaMetalAccelerator` in `kexts/BeringiaFramebuffer` (boot argument `beringia_metal=1`), an `IOAccelerator` that
+`BeringiaMetalAccelerator` in `native/macos/kexts/BeringiaFramebuffer` (boot argument `beringia_metal=1`), an `IOAccelerator` that
 names the plugin. Here the plugin is loaded only with `CSR_ALLOW_UNRESTRICTED_FS` (`csrActiveConfig` 0x6f): at 0x6d
 no process logged a line of it (runs `20261207-235719`, `20261208-012807`), at 0x6f it did (display acceptance run
 `20261208-021740`); which check refuses it without that bit (Metal's own, AMFI's library validation, or the

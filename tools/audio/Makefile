@@ -4,11 +4,11 @@
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror
-CPPFLAGS += -I../../xnu/include
+CPPFLAGS += -I../../native/include
 
 all: beringia-audiod
 
-beringia-audiod: beringia-audiod.c ../../xnu/include/beringia/abi.h
+beringia-audiod: beringia-audiod.c ../../native/include/beringia/abi.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags libpulse-simple) -o $@ beringia-audiod.c $(LDFLAGS) \
 		$(shell $(PKG_CONFIG) --libs libpulse-simple)
 

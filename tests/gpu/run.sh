@@ -7,10 +7,10 @@
 # 1. The host modules of both instances (no loader, so no XNU runs) load side by side, each on its share of the
 #    reservation and with its device: /dev/beringia-gpu, /dev/beringia-gpu1. beringia-gpud -i 1, as the tree's owner,
 #    opens instance 1's; a second daemon on it is refused. Both modules unload.
-# 2. beringia_gputest.ko (tests/gpu/kmod: host/gpu.c as instance 9, and a stand-in for the guest's end that makes the
+# 2. beringia_gputest.ko (tests/gpu/kmod: native/linux/host/gpu.c as instance 9, and a stand-in for the guest's end that makes the
 #    host calls with interrupts off), its devices given to the tree's owner, who runs
 #    gpu/remote/scripts/test-loopback.sh --kmod dzn: ringtest, t2, t3, the bench and kill -9 of a client, of its
-#    serving process and of the daemon, all through host/gpu.c's records, mappings, eventfds and device events.
+#    serving process and of the daemon, all through native/linux/host/gpu.c's records, mappings, eventfds and device events.
 # 3. Still through the test module: a ring opened while no daemon runs fails with ENODEV; a close the daemon does not
 #    confirm (its supervisor stopped) is revoked and CLOSED after 1 s, and the late confirmation is taken. The same for
 #    a display ring, which the supervisor serves itself: it survives touching the revoked ring and confirms the close.
@@ -101,8 +101,8 @@ done
 log0=$(klog_mark)
 
 echo "== 1. the host modules of instances 0 and 1"
-if insmod "$root/host/beringia_host.ko" carve="$(beringia_share 0)" && loaded+=(beringia_host) &&
-	insmod "$root/host/beringia_host1.ko" carve="$(beringia_share 1)" && loaded+=(beringia_host1); then
+if insmod "$root/native/linux/host/beringia_host.ko" carve="$(beringia_share 0)" && loaded+=(beringia_host) &&
+	insmod "$root/native/linux/host/beringia_host1.ko" carve="$(beringia_share 1)" && loaded+=(beringia_host1); then
 	if [ -c /dev/beringia-gpu ] && [ -c /dev/beringia-gpu1 ]; then
 		pass "devices /dev/beringia-gpu and /dev/beringia-gpu1; $(grep -c ' bh1_gpu_\| bh1_device_' /proc/kallsyms) bh1_gpu_*/bh1_device_* symbols"
 	else
@@ -136,7 +136,7 @@ else
 	fail "insmod of the host modules"
 fi
 
-echo "== 2. host/gpu.c with the stand-in for the guest: test-loopback.sh --kmod dzn"
+echo "== 2. native/linux/host/gpu.c with the stand-in for the guest: test-loopback.sh --kmod dzn"
 clean_start "section 2"
 insmod "$ko" || die "insmod $ko failed"
 loaded+=(beringia_gputest)
@@ -152,7 +152,7 @@ else
 fi
 echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
 
-echo "== 2b. the capture ring's opening path (host/gpu.c's mask, gpud's capture route)"
+echo "== 2b. the capture ring's opening path (native/linux/host/gpu.c's mask, gpud's capture route)"
 clean_start "capture-open"
 "${as_owner[@]}" bash "$root/gpu/remote/scripts/test-loopback.sh" --kmod capture-open > "$logs/capture-open.log" 2>&1
 r=$?

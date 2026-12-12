@@ -39,7 +39,7 @@ fetch_xnulinux
 (cd "$remote" && python3 gen.py "$root/gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h" > /dev/null)
 
 mkdir -p "$out"
-inc=(-I"$here" -I"$root/xnu/include" -I"$root/host/include" -I"$root/tests/gpu/kmod" -I"$remote"
+inc=(-I"$here" -I"$root/native/include" -I"$root/native/linux/host/include" -I"$root/tests/gpu/kmod" -I"$remote"
 	-I"$root/gpu/cpu-metal/src/m2v-bridge/include")
 # xnulinux's own flags (its build.sh), and ours are kept warning-free under them. BERINGIA_GPUD_SANITIZE=address
 # selects an instrumented debug build for crash forensics; normal builds remain optimized.

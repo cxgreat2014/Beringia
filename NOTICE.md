@@ -4,8 +4,8 @@
 
 | Project | License | Use |
 |---|---|---|
-| [XNU](https://github.com/apple-oss-distributions/xnu) `xnu-12377.1.9` | APSL-2.0 | The hosted kernel; `xnu/patches/` modify it |
-| [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) | see upstream | Linux-hosted Darwin toolchain support, XNU Linux build support (adapted in `xnu/patches/build/0001`), pre-generated iig output |
+| [XNU](https://github.com/apple-oss-distributions/xnu) `xnu-12377.1.9` | APSL-2.0 | The hosted kernel; `patches/xnu/` modify it |
+| [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) | see upstream | Linux-hosted Darwin toolchain support, XNU Linux build support (adapted in `patches/xnu/build/0001`), pre-generated iig output |
 | [cctools-port](https://github.com/tpoechtrager/cctools-port), bootstrap_cmds (MIG) | APSL-2.0 | Mach-O linker and tools, MIG |
 | LLVM | Apache-2.0 WITH LLVM-exception | Compiler |
 | Linux (microsoft/WSL2-Linux-Kernel) | GPL-2.0 | The host kernel |
@@ -21,8 +21,8 @@
 APSL-2.0 / others per file) runs arm64 XNU as a Linux kernel module. Beringia is an independent x86_64 project that
 follows its architecture. Any file adapted from xnulinux states so in its header and keeps the original license and
 copyright notice. `gpu/cpu-metal/src/` (the CPU Metal plugin, GPL-2.0-or-later, and its shim, BSD-2-Clause-Patent, which xnulinux
-adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `gpu/cpu-metal/patches/` and parts of
-`gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`; `kexts/BeringiaNet` (BSD-2-Clause-Patent) from its Ethernet driver,
+adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `patches/mesa-lavapipe/`, `patches/metal2vulkan/` and parts of
+`gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`; `native/macos/kexts/BeringiaNet` (BSD-2-Clause-Patent) from its Ethernet driver,
 and `tools/disk/gui-user.py` and parts of `tools/disk/hosted-settings.py` (GPL-2.0-only) from its tools and disk script.
 `gpu/dxg/test/t2/*.ll` are its `gpu/xnu-m2v-remote/t2.metal` (GPL-2.0-or-later) written as AIR.
 

@@ -49,7 +49,7 @@ lib=$out/libxnu_m2v.dylib
 export BERINGIA_SDK
 "$here/../cpu-metal/scripts/darwin-cc" -O2 -Wall -dynamiclib -DXR_SWITCH -I"$src" -I"$include" \
 	"${agent_flags[@]}" \
-	-I"$here/../../xnu/include" -I"$here/../../kexts/BeringiaFramebuffer" -I"$here/../remote" \
+	-I"$here/../../native/include" -I"$here/../../native/macos/kexts/BeringiaFramebuffer" -I"$here/../remote" \
 	"$src/client.c" "$src/switch.c" "$src/xr_ring.c" -framework IOKit -framework CoreFoundation \
 	-install_name @rpath/libxnu_m2v.dylib -Wno-incompatible-pointer-types-discards-qualifiers -o "$lib"
 [ "$("$otool" -D "$lib" | tail -1)" = "@rpath/libxnu_m2v.dylib" ] || die "$lib: install name is not @rpath/libxnu_m2v.dylib"

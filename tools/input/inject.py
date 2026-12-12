@@ -5,7 +5,7 @@ inject.py: drive Beringia's synthetic keyboard, absolute pointer and wheel from 
 
 Writes fixed-size struct beringia_input_event records to /dev/beringia-input
 (the ring the hosted kernel drains through BERINGIA_CALL_INPUT_READ).  The
-layout is struct beringia_input_event in xnu/include/beringia/abi.h:
+layout is struct beringia_input_event in native/include/beringia/abi.h:
 
     u32 type, u32 code, s32 x, s32 y, u32 buttons, u32 down, u64 timestamp
 

@@ -5,7 +5,7 @@
 # LX_DXCREATEALLOCATION ioctls the process makes in that part (_IOWR(0x47, 0x06), include/uapi/misc/d3dkmthk.h of the
 # WSL2 kernel; the part is between the bench's "empty" and "dispatch" report lines). Each is a round trip to the
 # host, and the first of the eight or nine that creating and destroying a committed resource takes. Without
-# gpu/dxg/patches/mesa/0001 dzn creates a 4 MiB upload buffer in every command buffer that dispatches or draws with
+# patches/mesa-dzn/0001 dzn creates a 4 MiB upload buffer in every command buffer that dispatches or draws with
 # dynamic buffers, one allocation and more per dispatch; with it the command buffers hand the buffers on. The test
 # fails when the part creates more than ALLOC_MAX allocations (default 60: the bench's three buffers, its pipeline,
 # and the upload buffers in flight at once). Opening the device creates about 400 by itself, which is not counted.

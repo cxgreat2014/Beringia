@@ -27,7 +27,7 @@ jobs:
       - name: series applies to xnu-12377.1.9
         run: |
           git clone -q --depth 1 --branch xnu-12377.1.9 https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
-          grep -v '^#' xnu/series | while read -r p; do [ -n "$p" ] && git -C /tmp/xnu apply "$PWD/xnu/patches/$p" && echo "ok $p"; done
+          grep -v '^#' patches/xnu/series | while read -r p; do [ -n "$p" ] && git -C /tmp/xnu apply "$PWD/patches/xnu/$p" && echo "ok $p"; done
 
   modules:
     runs-on: ubuntu-24.04
@@ -37,8 +37,8 @@ jobs:
         run: sudo apt-get install -y "linux-headers-$(uname -r)"
       - name: build host modules
         run: |
-          if [ -f host/Makefile ]; then make -C host KDIR="/lib/modules/$(uname -r)/build"; fi
-          if [ -f loader/Makefile ]; then make -C loader KDIR="/lib/modules/$(uname -r)/build"; fi
+          if [ -f native/linux/host/Makefile ]; then make -C native/linux/host KDIR="/lib/modules/$(uname -r)/build"; fi
+          if [ -f native/linux/loader/Makefile ]; then make -C native/linux/loader KDIR="/lib/modules/$(uname -r)/build"; fi
 
   rust:
     runs-on: ubuntu-24.04

@@ -13,7 +13,7 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
 secs=${1:-10} ncpu=${2:-2} spin=${3:-50}
-[ "${BERINGIA_NO_BUILD:-0}" = 1 ] || make -s -C "$BERINGIA_ROOT/host" KDIR="$LINUX_KDIR"
+[ "${BERINGIA_NO_BUILD:-0}" = 1 ] || make -s -C "$BERINGIA_ROOT/native/linux/host" KDIR="$LINUX_KDIR"
 beringia_active && die "instance $bi has a run loaded: end it first, or test another instance (BERINGIA_INSTANCE)"
 # As boot.sh does: under the machine's boot lock, refuse CPUs another instance runs on (the test runs on Linux CPUs
 # BERINGIA_RUN_LINUX_CPU.., from BERINGIA_LINUX_CPU or the instance's own, not 1.. always as before).
@@ -36,7 +36,7 @@ if [ "${BERINGIA_SELFTEST_USER:-0}" = 1 ]; then
 	done
 fi
 # shellcheck disable=SC2086
-insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" selftest="$secs" selftest_cpus="$ncpu" selftest_spin="$spin" \
+insmod "$BERINGIA_ROOT/native/linux/host/$BERINGIA_HOST_MOD.ko" selftest="$secs" selftest_cpus="$ncpu" selftest_spin="$spin" \
 	selftest_cpu="$BERINGIA_RUN_LINUX_CPU" \
 	${BERINGIA_SELFTEST_ARGS:-} ${BERINGIA_TRACE:+trace=$BERINGIA_TRACE} || rc=$?
 flock -u 6	# the test ran during the insmod

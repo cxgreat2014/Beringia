@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * The stage 1 ring of ADR 0008 (struct beringia_gpu_ring_hdr in xnu/include/beringia/abi.h) as either side sees it:
+ * The stage 1 ring of ADR 0008 (struct beringia_gpu_ring_hdr in native/include/beringia/abi.h) as either side sees it:
  * the counters, the framing of xnulinux's proto.h messages in the two byte rings, and when to ring the other side.
  * Nothing here sleeps, allocates or calls the OS, so that beringia-gpud, the loopback client and a kext can share it;
  * ringio.c adds the spinning and sleeping for Linux user space.

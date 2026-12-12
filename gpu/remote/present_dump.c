@@ -6,7 +6,7 @@
  * and size are the last recorded frame's is that line alone, "=prev", and no file.
  *
  * The clock is the PRESENT's guest_ns (display.h). BeringiaDisplayPipe stamps it with
- * absolutetime_to_nanoseconds(mach_absolute_time()) (kexts/BeringiaFramebuffer/BeringiaAccelerator.cpp:732, :743).
+ * absolutetime_to_nanoseconds(mach_absolute_time()) (native/macos/kexts/BeringiaFramebuffer/BeringiaAccelerator.cpp:732, :743).
  * On x86_64 XNU mach_absolute_time() is rtc_nanotime_read() (osfmk/i386/rtclock.c:485-488), nanoseconds of the TSC
  * from the base that rtc_set_timescale sets to zero (rtc_nanotime_init(0), rtclock.c:352) when rtclock_early_init
  * runs (rtclock.c:277-281), very early in i386_init (osfmk/i386/i386_init.c:916); absolutetime_to_nanoseconds is the

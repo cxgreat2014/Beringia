@@ -308,7 +308,7 @@ pub fn main() -> i32 {
             *done.lock().unwrap() = true;
         })
     };
-    // the stream's format is beringia-audiod's (xnu/include/beringia/abi.h): 48 000 Hz, two channels
+    // the stream's format is beringia-audiod's (native/include/beringia/abi.h): 48 000 Hz, two channels
     while !*done.lock().unwrap() {
         if let Err(e) = play(&jitter, &done, 48000, 2) {
             say(&format!("the output device: {e}; trying again in 1 s"));

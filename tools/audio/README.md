@@ -2,7 +2,7 @@
 # tools/audio: the sound macOS plays, on the Windows machine's speakers
 
 `beringia-audiod` reads the sound the hosted macOS plays from `/dev/beringia-audio` (instance N: `/dev/beringia-audioN`;
-`host/audio.c`) and hands it to `beringia-sound.exe`, a player on Windows (`crates/sound`, WASAPI on Windows'
+`native/linux/host/audio.c`) and hands it to `beringia-sound.exe`, a player on Windows (`crates/sound`, WASAPI on Windows'
 default output device), over an AF_VSOCK socket. It can play on WSLg's PulseAudio instead, but WSLg's sound path
 crackles: the same file crackled through it and played clean through Windows itself (2026-12-13). The whole path is
 in [the sound plan](../../docs/superpowers/plans/2026-12-12-sound.md).
@@ -23,7 +23,7 @@ neither, or audiod not built, the boot goes on without sound.
                     [--listen-vsock PORT | --listen-unix PATH]
     beringia-sound.exe --vm VM-GUID --port PORT [--target-ms 40] [--max-ms 150] [--idle-exit 10]
 
-- The format is fixed: 48 000 Hz, two 32-bit little-endian floats a frame (`xnu/include/beringia/abi.h`).
+- The format is fixed: 48 000 Hz, two 32-bit little-endian floats a frame (`native/include/beringia/abi.h`).
 - A player's connection starts with 16 bytes (`BRAU`, version 1, channels, rate, bytes a frame), then the frames. One
   player at a time: a new connection replaces the old. audiod never waits on the socket.
 - `--latency-ms` (10–300, default 40): the buffer asked of PulseAudio. When more than three times that has piled up
@@ -40,7 +40,7 @@ neither, or audiod not built, the boot goes on without sound.
 ## hal: macOS's end
 
 `hal/` is the sound card inside macOS, `BeringiaAudio.driver`: an AudioServerPlugIn that coreaudiod's driver host
-loads once the kernel driver `kexts/BeringiaAudio` has registered its service. It publishes one output device,
+loads once the kernel driver `native/macos/kexts/BeringiaAudio` has registered its service. It publishes one output device,
 "Beringia Audio" (48 000 Hz, two 32-bit floats a frame), with a volume and a mute control, and passes the mixed
 sound to the driver's user client a page at a time while I/O runs. Its clock is the host's, at exactly 48 000
 frames a second. The arithmetic (volume curve, gain, clock) is `hal/halcore.h`, tested on Linux by

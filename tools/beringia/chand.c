@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * beringia-chand: the macOS end of the console channel (tools/beringia/README.md). It holds /dev/beringia-chan, which
- * kexts/BeringiaChannel makes, and runs what Linux's `beringia` asks for: a login shell on a pty (`beringia console`)
+ * native/macos/kexts/BeringiaChannel makes, and runs what Linux's `beringia` asks for: a login shell on a pty (`beringia console`)
  * or a command with its stdin, stdout, stderr and exit status (`beringia exec`). Sessions are multiplexed over the
  * channel's one byte stream in frames (proto.h), each with its own flow-control window, so a session whose reader is
  * slow never stalls the others.
@@ -14,7 +14,7 @@
  *
  * Resets. The channel's two ends restart independently (the Linux client, this daemon). The device reports a restart
  * of the other end as one ECONNRESET from read or write, at the exact point in the stream where the new stream starts
- * (BeringiaChannel, host/chan.c); a new connection does the same with -l. Either way every session is abandoned and the
+ * (BeringiaChannel, native/linux/host/chan.c); a new connection does the same with -l. Either way every session is abandoned and the
  * daemon greets the new stream with HELLO.
  *
  * One thread and select(): poll() on macOS goes through kqueue, which a kext's character device need not support.

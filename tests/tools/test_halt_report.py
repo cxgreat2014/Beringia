@@ -16,7 +16,7 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
-# Kernel log lines as the loader and boot.sh write them (loader/hostcalls.c console_line, scripts/run/boot.sh's marker).
+# Kernel log lines as the loader and boot.sh write them (native/linux/loader/hostcalls.c console_line, scripts/run/boot.sh's marker).
 BEGIN = "[  900.000001] {p} run 20261207-000000 begins"
 BOOTED = "[  931.748536] {p} xnu0: apfs_vfsop_mount: BeringiaSystem mounted"
 PANIC_MSG = "[  932.157188] {p} xnu1: panic(cpu 1 caller 0xffffff8000000000):  initproc failed to start"

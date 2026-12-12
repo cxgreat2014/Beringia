@@ -8,7 +8,7 @@
 # - capture-open: the capture ring's opening path only (Task A2): an OPEN with flags BERINGIA_GPU_OPEN_CAPTURE must be
 #   accepted and reach gpud's capture route, with no Metal serving process forked, while an undefined flag (4) must be
 #   refused. It runs through the same stand-ins as the rest: the loopback device, or with --kmod the test module's
-#   guest stand-in and the real host/gpu.c. No GPU, ICD or metallib is used.
+#   guest stand-in and the real native/linux/host/gpu.c. No GPU, ICD or metallib is used.
 # - capture-rings: two capture rings with one ring's FRAME chunk split across two drains. Ring A's chunk is half
 #   written, the daemon drains it, ring B's whole frame is written and drained, then A's second half is written. With
 #   one shared chunk buffer A would publish a mix of B's and A's bytes; with a buffer per ring each frame must match
@@ -17,7 +17,7 @@
 #
 # - Without --kmod, no host module either: the daemon's loopback device (a unix socket standing in for
 #   /dev/beringia-gpu), the ring in a memfd both map, the doorbells eventfds.
-# - With --kmod, through host/gpu.c itself, in the test module tests/gpu/kmod (loaded and its devices given to this
+# - With --kmod, through native/linux/host/gpu.c itself, in the test module tests/gpu/kmod (loaded and its devices given to this
 #   user by tests/gpu/run.sh): the daemon on /dev/beringia-gpu9, the client on the stand-in for the guest's end,
 #   /dev/beringia-gpu9-guest, which makes the ring in kernel pages and makes the host calls with interrupts off.
 #

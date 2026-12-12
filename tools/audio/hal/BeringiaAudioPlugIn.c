@@ -3,8 +3,8 @@
  * BeringiaAudio.driver: macOS's sound card in the hosted macOS (docs/superpowers/plans/2026-12-12-sound.md).
  *
  * An AudioServerPlugIn (CoreAudio/AudioServerPlugIn.h), which coreaudiod's driver host loads once the kernel driver
- * kexts/BeringiaAudio has registered its service (Info.plist: AudioServerPlugIn_LoadingConditions). It publishes one
- * output device, "Beringia Audio", with one stream in one format (xnu/include/beringia/abi.h: 48 000 Hz, two 32-bit
+ * native/macos/kexts/BeringiaAudio has registered its service (Info.plist: AudioServerPlugIn_LoadingConditions). It publishes one
+ * output device, "Beringia Audio", with one stream in one format (native/include/beringia/abi.h: 48 000 Hz, two 32-bit
  * floats a frame, interleaved), a volume and a mute control. CoreAudio mixes every client's sound into that format and
  * hands it over in WriteMix; the plug-in applies the volume and passes it, at most a page at a time, to the driver's
  * user client (method 0 write), which passes it to Linux. On Linux, tools/audio/beringia-audiod plays it on WSLg's

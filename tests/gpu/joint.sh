@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # T4: ADR 0008 stage 1 end to end. A hosted macOS process's Metal device on the host's GPU through the ring:
-# Metal, the CPU Metal plugin's libxnu_m2v (client.c on the ring), AGXDeviceUserClient, host calls 39-41, host/gpu.c,
+# Metal, the CPU Metal plugin's libxnu_m2v (client.c on the ring), AGXDeviceUserClient, host calls 39-41, native/linux/host/gpu.c,
 # beringia-gpud and dzn. Run as root, with the machine to itself (the run queue):
 #
 #   BERINGIA_SSH_KEY=KEY tests/gpu/joint.sh [--part a|b] [--keep-running]
@@ -84,7 +84,7 @@ for f in "$rc/XnuCpuMetal.bundle/Contents/Frameworks/libxnu_m2v_local.dylib" "$r
 	[ -e "$f" ] || die "no $f (gpu/dxg/scripts/build-remote-client.sh; A3)"
 done
 grep -a -q -- '--empty' "$rc/macos/metaltest" || die "$rc/macos/metaltest has no --empty: build it from this tree (A3)"
-grep -q 'BERINGIA_PENDING_DEVICE' "$root/xnu/include/beringia/abi.h" || die "abi.h has no ABI 5 (A1)"
+grep -q 'BERINGIA_PENDING_DEVICE' "$root/native/include/beringia/abi.h" || die "abi.h has no ABI 5 (A1)"
 kc=${BERINGIA_KERNEL:-}
 [ -z "$kc" ] || [ ! -f "$kc" ] || grep -a -q AGXDeviceUserClient "$kc" || die "no AGXDeviceUserClient in $kc (A2)"
 [ -z "$(beringia_loaded)" ] || die "a run is active: the test needs the machine to itself"

@@ -7,15 +7,15 @@ BeringiaFS shows Windows drives, or folders on them, as macOS volumes at `/Volum
 
 | Part | Where | What |
 |---|---|---|
-| `BeringiaFS.kext` | `kexts/BeringiaFS` | The file system `beringiafs` in macOS: vnode operations, each a FUSE request on a ring in XNU's RAM (calls 44-46) |
-| `/dev/beringia-fs` | `host/fs.c` | The ring as a byte stream for the server (instance 1: `/dev/beringia-fs1`) |
+| `BeringiaFS.kext` | `native/macos/kexts/BeringiaFS` | The file system `beringiafs` in macOS: vnode operations, each a FUSE request on a ring in XNU's RAM (calls 44-46) |
+| `/dev/beringia-fs` | `native/linux/host/fs.c` | The ring as a byte stream for the server (instance 1: `/dev/beringia-fs1`) |
 | `beringia-fsd` | `tools/fs/beringia-fsd.c` | The Linux server: carries out each request on the drvfs folder, as the folder's owner, never root |
 | `beringia-mount` | `tools/fs/beringia-mount.c` | macOS's mount helper: mounts the drives at boot, unmounts them at the shutdown (`tools/disk/fs-mount.py` installs it) |
 | `beringia-fs.sh` | `tools/fs/beringia-fs.sh` | Starts the server for a run (`up`, `down`, `status`) |
 | `build.sh` | `tools/fs/build.sh` | Builds the server (Linux) and the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
 
 The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by name), in
-`xnu/include/beringia/bfs.h`; the ring is ADR 0008's layout (`xnu/include/beringia/abi.h`).
+`native/include/beringia/bfs.h`; the ring is ADR 0008's layout (`native/include/beringia/abi.h`).
 
 ## How it behaves (and why)
 
@@ -55,14 +55,14 @@ with the run.
 
 ```sh
 tests/fs/fstest.py --daemon $BERINGIA_BUILD/fs/beringia-fsd-linux --root /path/new-folder          # socket
-sudo tests/fs/run.sh /mnt/c/Users/me/Desktop/new-folder                                               # host/fs.c
+sudo tests/fs/run.sh /mnt/c/Users/me/Desktop/new-folder                                               # native/linux/host/fs.c
 ```
 
 `fstest.py` makes the folder, serves it with the server, and checks through the protocol: the operations, errors, a
 read-only drive, escapes (names with `..`, `/` or absolute paths; links to files and folders outside, relative and
 absolute; a folder swapped for a link after its lookup), case, a renamed folder's children, a 64 MiB file each way with
 SHA-256, many files, eight threads racing renames, unlinks and creates, lookup counts, and a corrupt request.
-`run.sh` does the same through `host/fs.c` in a test module with a stand-in for the kext's ring (`tests/fs/kmod`).
+`run.sh` does the same through `native/linux/host/fs.c` in a test module with a stand-in for the kext's ring (`tests/fs/kmod`).
 
 Results (2026-12-02, this machine):
 
@@ -71,5 +71,5 @@ Results (2026-12-02, this machine):
 | socket, ext4 | 15 of 15; 64 MiB at 1588 MB/s write, 700 MB/s read (4 requests in flight); 2000 files: 2964 creates/s, 11012 lookups/s; 45578 racing operations in 10 s |
 | macOS, run `20261202-042207` (desktop configuration, a scratch folder on the Windows Desktop as `/Volumes/C`) | mounted at boot by `beringia-mount`; `ls`, reads, create, rename and delete (each seen on Linux), a file Windows made and then changed read anew, `/bin/echo` copied to the volume and run from it (mmap); 64 MiB Linux to macOS at 84.9 MB/s (`dd`), macOS to Linux at 44.0 MB/s (`cp`), SHA-256 equal both ways; unmounted cleanly at the shutdown. Samba's numbers on this machine: 35-38 MB/s (run `20261201-233146`) |
 | macOS again, run `20261202-081547` (job `20261202-074905-fs-phase3b-214063`) | the same checks pass; 64 MiB in at 91.5 MB/s, out at 48.3 MB/s; the volume's root and `df` show real values. Finder: after `open /Volumes/C` in the user's session Finder came to the front but showed no window and no icon (screenshot): not verified |
-| through `host/fs.c` (`tests/fs/run.sh`, same job) | 15 of 15 on ext4 and on drvfs, the server started as root serves as uid 1000, no warning in Linux's log; 64 MiB at 129-131 MB/s write, 123-288 MB/s read through the stand-in kext (it polls every jiffy, so these and its 37-42 creates/s say more about the stand-in than the host) |
+| through `native/linux/host/fs.c` (`tests/fs/run.sh`, same job) | 15 of 15 on ext4 and on drvfs, the server started as root serves as uid 1000, no warning in Linux's log; 64 MiB at 129-131 MB/s write, 123-288 MB/s read through the stand-in kext (it polls every jiffy, so these and its 37-42 creates/s say more about the stand-in than the host) |
 | socket, drvfs (a scratch folder on `C:`) | 15 of 15; 64 MiB at 381 MB/s write, 435 MB/s read; 500 files: 412 creates/s, 990 lookups/s, the listing with attributes in 0.39 s; case-insensitive; 20732 racing operations in 10 s |

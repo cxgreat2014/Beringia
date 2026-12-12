@@ -2,8 +2,8 @@
 # tools/beringia: a shell and commands in macOS without the network
 
 `beringia exec` runs a command in the hosted macOS and `beringia console` opens a login shell there, over the
-console channel: a byte stream between Linux's `/dev/beringia-chan` (`host/chan.c`) and macOS's `/dev/beringia-chan`
-(`kexts/BeringiaChannel`), carried by host calls 42 and 43 ([ADR 0008](../../docs/adr/0008-remote-metal-device.md),
+console channel: a byte stream between Linux's `/dev/beringia-chan` (`native/linux/host/chan.c`) and macOS's `/dev/beringia-chan`
+(`native/macos/kexts/BeringiaChannel`), carried by host calls 42 and 43 ([ADR 0008](../../docs/adr/0008-remote-metal-device.md),
 "Stage 1 interface"). It works while macOS's network is down or not configured. It is Beringia's counterpart of
 Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 
@@ -26,7 +26,7 @@ without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-an
 
 ## The shape, and why
 
-- **Host and kernels carry bytes; user space does the rest.** `host/chan.c` and the kext move a byte stream and
+- **Host and kernels carry bytes; user space does the rest.** `native/linux/host/chan.c` and the kext move a byte stream and
   nothing else: two bounded rings each, no parsing, no per-session state in kernel code. Sessions, users, ptys and flow
   control are in two user-space programs, where a bug costs a process and not the VM, and which the loopback test runs
   on Linux without macOS (`tests/chan/`).
@@ -35,7 +35,7 @@ without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-an
   BeringiaNet; device event bit 1 will wake its thread when gpu-xnu's event patch lands.
 - **Resets mark the start of a new stream exactly.** Either end restarts on its own (the daemon is restarted by
   launchd, a Linux client exits). Both kernels report a restart of the other end as one `ECONNRESET` from read or
-  write, after emptying both directions and refusing writes until it has been reported (abi.h, `host/chan.c`). So
+  write, after emptying both directions and refusing writes until it has been reported (abi.h, `native/linux/host/chan.c`). So
   every byte after a reset belongs to the new stream, and the framing needs no resynchronisation: a frame with a bad
   header means a bug, and the side that sees one reopens its end, which resets both.
 - **One holder of the device, a multiplexer for many commands.** The device has one opener at a time. `beringia`
@@ -53,7 +53,7 @@ without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-an
     time (the other is told who holds it).
   - It used to be an abstract socket with a fixed name, which any local user could bind while no multiplexer ran, and
     which other WSL distributions and host-network containers share (batch 7 review).
-- **Per instance** ([ADR 0009](../../docs/adr/0009-two-instances.md)): `host/chan.c` is in both host modules, so
+- **Per instance** ([ADR 0009](../../docs/adr/0009-two-instances.md)): `native/linux/host/chan.c` is in both host modules, so
   instance 1's device is `/dev/beringia-chan1`; `beringia -i 1` (or `BERINGIA_INSTANCE=1`) uses it and its own
   multiplexer. `boot.sh` gives the device to the tree's owner; the loader hangs it up when it unloads.
 - **Flow control per session.** Every session has a window each way, as an SSH channel has: the sender never has more
@@ -102,7 +102,7 @@ stream is reset.
 Without macOS, 2026-12-01: `tests/chan/loopback.py` over a Unix socket passed its 18 checks (exec, stdin, exit
 statuses, signals, cwd and environment, a pty, 5 MiB through `cat`, 32 MiB of output, sessions independent of a stalled
 one, a console on a pty, the daemon and the multiplexer restarted). `tests/chan/run.sh` (run queue job
-`20261201-220550-console-chan-541725`) passed the same checks and `exec -u nobody` through `host/chan.c` in a test
+`20261201-220550-console-chan-541725`) passed the same checks and `exec -u nobody` through `native/linux/host/chan.c` in a test
 module, whose stand-in for the kext polls every jiffy: 16 MB/s each way, with no warning in Linux's log.
 
 In macOS, run `20261202-002732` (the desktop configuration, `chrome-demo.sh`; job

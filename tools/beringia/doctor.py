@@ -122,7 +122,7 @@ def _find_modules(probes: DoctorProbes, env: dict) -> list:
         p = pathlib.Path(probes.module_path)
         return [p] if p.is_file() else []
     out = []
-    for name, sub in (("beringia_host.ko", "host"), ("beringia_xnu.ko", "loader")):
+    for name, sub in (("beringia_host.ko", "native/linux/host"), ("beringia_xnu.ko", "native/linux/loader")):
         for cand in (REPO_ROOT / sub / name, pathlib.Path("/opt/beringia/modules") / name):
             if cand.is_file():
                 out.append(cand)
