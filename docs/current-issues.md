@@ -53,6 +53,12 @@ the plan in [plan.md](plan.md), the architecture in [architecture.md](architectu
 
 Removed from the table on 2026-12-12 because a run shows them fixed:
 
+- "A live stackshot (spindump) freezes every hosted CPU and WSL panics" (found and fixed 2026-12-13; never in the table).
+  The CPUs of a stackshot wait for each other with interrupts off; a CPU in a disk host call (34) waits for a Linux
+  interrupt that the Linux CPUs under the waiting ones cannot take, so it never joined, and the Linux watchdog panicked
+  WSL on an RCU stall (consoles of 2026-12-12 20:21 and 20:25: every CPU in `stackshot_aux_cpu_entry` or
+  `mp_kdp_enter`). Hosted patch 0072 (`77a0a5b`) makes those waits yield to the host; the e2e check
+  `stackshot-survives` (two spindumps during raw disk reads) passes in run `20261213-004204`.
 - "The Launchpad (Apps) window goes away on a wheel scroll" (the user, 2026-12-09 and 2026-12-12; Spotlight aborted in
   AppKit's `PerfRegulatorStart`: `Failed to create performance regulator work interval (error 1)`, run `20261212-150620`).
   On macOS 26 AppKit asks for a `CA_CLIENT` work interval when a live scroll begins and aborts the process when it is
