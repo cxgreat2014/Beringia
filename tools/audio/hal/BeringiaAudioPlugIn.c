@@ -263,6 +263,10 @@ static bool empty_list(AudioObjectID obj, const AudioObjectPropertyAddress *a)
 		return a->mSelector == kAudioPlugInPropertyBoxList || a->mSelector == kAudioPlugInPropertyClockDeviceList;
 	if (obj == OBJ_STREAM || obj == OBJ_VOLUME || obj == OBJ_MUTE)
 		return a->mSelector == kAudioObjectPropertyOwnedObjects;
+	/* the device has no input: its input streams and owned objects are empty lists, not missing properties
+	 * (run 20261212-183507: CoreAudio asked for 'stm#' in scope 'inpt', got 'who?' and refused the device) */
+	if (obj == OBJ_DEVICE && a->mScope == kAudioObjectPropertyScopeInput)
+		return a->mSelector == kAudioDevicePropertyStreams || a->mSelector == kAudioObjectPropertyOwnedObjects;
 	return false;
 }
 
