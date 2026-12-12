@@ -25,6 +25,7 @@
 #include <mach/mach_time.h>
 #include <os/log.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -165,6 +166,8 @@ static UInt32 property_size(AudioObjectID obj, const AudioObjectPropertyAddress 
 		case kAudioObjectPropertyOwnedObjects:
 		case kAudioPlugInPropertyDeviceList:
 		case kAudioPlugInPropertyTranslateUIDToDevice:
+		case kAudioPlugInPropertyTranslateUIDToBox:
+		case kAudioPlugInPropertyTranslateUIDToClockDevice:
 			return sizeof(AudioObjectID);
 		}
 		return 0;
@@ -200,6 +203,13 @@ static UInt32 property_size(AudioObjectID obj, const AudioObjectPropertyAddress 
 			return sizeof(AudioValueRange);
 		case kAudioDevicePropertyPreferredChannelsForStereo:
 			return 2 * sizeof(UInt32);
+		case kAudioDevicePropertyPreferredChannelLayout:
+			return (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + HAL_CHANNELS * sizeof(AudioChannelDescription));
+		case kAudioDevicePropertyClockAlgorithm:
+		case kAudioDevicePropertyClockIsStable:
+			return sizeof(UInt32);
+		case kAudioDevicePropertyConfigurationApplication:
+			return sizeof(CFStringRef);
 		}
 		return 0;
 	case OBJ_STREAM:
@@ -244,11 +254,21 @@ static UInt32 property_size(AudioObjectID obj, const AudioObjectPropertyAddress 
 	return 0;
 }
 
+/* Properties every object or the plug-in has whose value is an empty list here. */
+static bool empty_list(AudioObjectID obj, const AudioObjectPropertyAddress *a)
+{
+	if (a->mSelector == kAudioObjectPropertyCustomPropertyInfoList)
+		return true;
+	if (obj == OBJ_PLUGIN)
+		return a->mSelector == kAudioPlugInPropertyBoxList || a->mSelector == kAudioPlugInPropertyClockDeviceList;
+	if (obj == OBJ_STREAM || obj == OBJ_VOLUME || obj == OBJ_MUTE)
+		return a->mSelector == kAudioObjectPropertyOwnedObjects;
+	return false;
+}
+
 static bool has_property(AudioObjectID obj, const AudioObjectPropertyAddress *a)
 {
-	if (obj == OBJ_STREAM && a->mSelector == kAudioObjectPropertyOwnedObjects)
-		return true;
-	return property_size(obj, a) != 0;
+	return empty_list(obj, a) || property_size(obj, a) != 0;
 }
 
 static UInt32 data_size(AudioObjectID obj, const AudioObjectPropertyAddress *a)
@@ -280,6 +300,8 @@ static OSStatus property_data(AudioObjectID obj, const AudioObjectPropertyAddres
 	if (obj < OBJ_PLUGIN || obj > OBJ_MUTE || !has_property(obj, a))
 		return kAudioHardwareUnknownPropertyError;
 	*out_size = 0;
+	if (empty_list(obj, a))
+		return kAudioHardwareNoError;
 	switch (a->mSelector) {
 	case kAudioObjectPropertyBaseClass:
 		PUT(AudioClassID, base[obj]);
@@ -302,6 +324,9 @@ static OSStatus property_data(AudioObjectID obj, const AudioObjectPropertyAddres
 				return kAudioHardwareNoError;
 			}
 			PUT(AudioObjectID, OBJ_DEVICE);
+		case kAudioPlugInPropertyTranslateUIDToBox:
+		case kAudioPlugInPropertyTranslateUIDToClockDevice:
+			PUT(AudioObjectID, kAudioObjectUnknown);
 		case kAudioPlugInPropertyTranslateUIDToDevice: {
 			CFStringRef uid = qual_size == sizeof(CFStringRef) && qual ? *(const CFStringRef *)qual : NULL;
 			PUT(AudioObjectID, uid && CFStringCompare(uid, CFSTR(DEVICE_UID), 0) == kCFCompareEqualTo ?
@@ -374,6 +399,26 @@ static OSStatus property_data(AudioObjectID obj, const AudioObjectPropertyAddres
 			((UInt32 *)out)[1] = 2;
 			*out_size = 2 * sizeof(UInt32);
 			return kAudioHardwareNoError;
+		case kAudioDevicePropertyPreferredChannelLayout: {
+			UInt32 n = property_size(obj, a);
+			AudioChannelLayout *l = out;
+
+			if (in_size < n)
+				return kAudioHardwareBadPropertySizeError;
+			memset(l, 0, n);
+			l->mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions;
+			l->mNumberChannelDescriptions = HAL_CHANNELS;
+			l->mChannelDescriptions[0].mChannelLabel = kAudioChannelLabel_Left;
+			l->mChannelDescriptions[1].mChannelLabel = kAudioChannelLabel_Right;
+			*out_size = n;
+			return kAudioHardwareNoError;
+		}
+		case kAudioDevicePropertyClockAlgorithm:
+			PUT(UInt32, kAudioDeviceClockAlgorithmRaw);
+		case kAudioDevicePropertyClockIsStable:
+			PUT(UInt32, 1);
+		case kAudioDevicePropertyConfigurationApplication:
+			PUT(CFStringRef, CFSTR("com.apple.audio.AudioMIDISetup"));
 		}
 		break;
 	case OBJ_STREAM:
@@ -549,14 +594,27 @@ static OSStatus hal_is_settable(AudioServerPlugInDriverRef d, AudioObjectID obj,
 	return kAudioHardwareNoError;
 }
 
+/* A property CoreAudio asked for that this plug-in does not have, in the log once each: the device is refused when a
+ * property CoreAudio needs is missing, and its own log hides which one. */
+static void unknown(const char *what, AudioObjectID obj, const AudioObjectPropertyAddress *a)
+{
+	char sel[5] = { (char)(a->mSelector >> 24), (char)(a->mSelector >> 16), (char)(a->mSelector >> 8), (char)a->mSelector, 0 };
+	char scope[5] = { (char)(a->mScope >> 24), (char)(a->mScope >> 16), (char)(a->mScope >> 8), (char)a->mScope, 0 };
+
+	os_log(logger(), "%{public}s: object %u has no property '%{public}s' (scope '%{public}s', element %u)", what,
+	    (unsigned)obj, sel, scope, (unsigned)a->mElement);
+}
+
 static OSStatus hal_get_size(AudioServerPlugInDriverRef d, AudioObjectID obj, pid_t pid,
     const AudioObjectPropertyAddress *a, UInt32 qual_size, const void *qual, UInt32 *out)
 {
 	(void)d; (void)pid; (void)qual_size; (void)qual;
 	if (obj < OBJ_PLUGIN || obj > OBJ_MUTE)
 		return kAudioHardwareBadObjectError;
-	if (!has_property(obj, a))
+	if (!has_property(obj, a)) {
+		unknown("GetPropertyDataSize", obj, a);
 		return kAudioHardwareUnknownPropertyError;
+	}
 	*out = data_size(obj, a);
 	return kAudioHardwareNoError;
 }
@@ -568,6 +626,8 @@ static OSStatus hal_get_data(AudioServerPlugInDriverRef d, AudioObjectID obj, pi
 	(void)d; (void)pid;
 	if (obj < OBJ_PLUGIN || obj > OBJ_MUTE)
 		return kAudioHardwareBadObjectError;
+	if (!has_property(obj, a))
+		unknown("GetPropertyData", obj, a);
 	return property_data(obj, a, qual_size, qual, in_size, out_size, out);
 }
 
