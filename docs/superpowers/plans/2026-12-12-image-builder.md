@@ -158,7 +158,7 @@
 记录写进 research 目录下新建的 `2026-12-12-image-builder-phase0.md`。每个实验先在 `r0/experiments.tsv` 里查重。
 
 - [x] **S1 硬链接。** linux-apfs-rw 上建硬链接，macOS 里 `fsck_apfs -n` 与 `stat` 看到的是否正确。结果（2026-12-12，run `20261212-083028`）：五组都正常，能执行，`fsck_apfs` 通过；旧脚本里的 ENOENT 没有复现。链接分组取清单的 inode 号，`links.txt` 不在已取的文件里，也不需要。
-- [ ] **S2 Data 卷从模板生成。** 用系统卷里的 `/System/Library/Templates/Data` 生成 Data 卷（加 firmlink），不带手工树里的任何东西，看能开到哪一步；缺什么逐条记。（2026-12-12：只读了模板的构成和 launchd 的模板迁移启动模式，实验未做。）
+- [x] **S2 Data 卷从模板生成。** 用系统卷里的 `/System/Library/Templates/Data` 生成 Data 卷（加 firmlink），不带手工树里的任何东西，看能开到哪一步；缺什么逐条记。结果（2026-12-12，run `20261212-092217`）：只用模板的 Data 卷照常预热收敛、开到桌面，Data 卷小 5 GB；不需要开过机的源镜像。`Data.symlink-patterns` 的原生含义未核实。
 - [ ] **S3 原生的扩展映像。** （a）写出 `RIDIFF10` 的格式并把 `cryptex-system-x86_64` 还原成映像，与现有合并结果里的文件逐个比对；（b）读 launchd 与 `libignition` 找映像的全过程（launchd 不在现有逆向语料里，需要先反编译）；（c）映像与苹果的清单放到 Preboot 的原生位置，磁盘不报成虚拟，设备树加 `boot-uuid`，系统卷不再带合并的内容，看 libignition 是否嫁接成功、dyld 是否用上缓存。失败时记下卡在哪一步的原话。（2026-12-12：（b）做完，嫁接是 dyld 里的 libignition 做的，不是 launchd，起因和逐阶段的要求已写进记录；（c）的前两步做了（run `20261212-085819`）：磁盘不报成虚拟、设备树给 `boot-uuid` 以后 libignition 走原生的 `local` 规格，Preboot 上没有映像时自己退回系统卷，开机正常。（a）和（c）放映像的那一步未做；共享缓存里导出了 `RawImagePatch`，在客体里还原映像是一条可试的路。）
 - [x] **S4 封印。** 读 XNU 与 APFS 的相关路径，写明不封印时系统在哪些地方走了不同的分支、今天靠哪些开关绕过；判断在现有写入工具下能否做到，给出结论与依据。结果（2026-12-12）：写不出，留作偏差；XNU 在 x86_64 上不要求，apfs.kext 对没有封印的卷从活动卷挂根。
 - [ ] **S5 Preboot 的原生内容。** 原生 Preboot 上有哪些文件、开机时谁读（设备树、`boot.efi` 不参与我们的启动，但 launchd 与内核会读其中一些）。（2026-12-12：扩展映像一组文件和 launchd 读的标记文件已查清；其余文件的完整清单未做。）
