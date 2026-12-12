@@ -79,7 +79,7 @@
 
 **Interfaces:**
 - Produces:
-  - `cargo xtask build [--release] [-p PKG]...`：以 `CARGO_TARGET_DIR=$BERINGIA_BUILD/target` 构建本机目标的 crate。`BERINGIA_BUILD` 暂时从环境变量取，没设就报错退出，并提示先 `. scripts/lib/env.sh`；Task 2 改为从 `beringia-core` 取。
+  - `cargo xtask build [cargo build 的参数]...`：以 `CARGO_TARGET_DIR=$BERINGIA_BUILD/target` 运行 `cargo build --locked`。`BERINGIA_BUILD` 暂时从环境变量取，没设就报错退出，并提示先 `. scripts/lib/env.sh`；Task 2 改为从 `beringia-core` 取。
   - `beringia` 程序的路径：`$BERINGIA_BUILD/target/release/beringia`。
 
 - [ ] **Step 1: 写失败的测试** `tests/tools/test_layout.py`
@@ -97,28 +97,35 @@
 
 **Files:**
 - Create: `crates/core/Cargo.toml`, `crates/core/src/lib.rs`, `crates/core/src/env.rs`
-- Modify: `xtask/src/main.rs`（从 core 取 `BERINGIA_BUILD`）、根 `Cargo.toml`
-- Test: `crates/core/tests/env_parity.rs`
+- Modify: `xtask/Cargo.toml`, `xtask/src/main.rs`（从 core 取构建根）
+- Test: `crates/core/tests/env.rs`
 
 **Interfaces:**
 - Produces:
   ```rust
-  pub struct Env { pub root: PathBuf, pub work: PathBuf, pub build: PathBuf, pub runs: PathBuf, pub vars: BTreeMap<String, String> }
+  pub struct Env { /* root, vars */ }
   impl Env {
-      pub fn load(root: &Path) -> Result<Env, EnvError>;   // 环境变量 > root/local.env > scripts/lib/env.sh 的默认值
+      pub fn load(root: &Path) -> Result<Env, EnvError>;                 // 本进程的环境
+      pub fn load_with(root: &Path, vars: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Env, EnvError>;
       pub fn get(&self, name: &str) -> Option<&str>;
+      pub fn root(&self) -> &Path;
+      pub fn path(&self, name: &'static str) -> Result<PathBuf, EnvError>;   // 设了且非空
+      pub fn build(&self) -> Result<PathBuf, EnvError>;                      // BERINGIA_BUILD
   }
   ```
-- 规则与 `scripts/lib/env.sh` 相同。这一步 core 只读、不取代 env.sh：两者并存到第 5 步，届时 env.sh 删掉。
-  - `local.env` 是 `NAME=VALUE` 行，允许 `#` 注释、引号，以及 `$VAR` 和 `${VAR}` 展开；
-  - 未设置时的默认值照抄 `scripts/lib/env.sh` 的那几行，并在注释里写明 file:line。
+- 规则（账本里的裁决，改自原计划“Rust 解析 local.env 并和 env.sh 核对一致”）：
+  - 第 5 步之前，`scripts/lib/env.sh`（连同它调用的 `config.py`）仍是配置规则的唯一定义；
+  - `Env::load` 以 `set -a` 运行它，收下它留下的环境（`env -0`）；
+  - 第 5 步把定义搬进 core，同时删掉 env.sh。
+  - 不让两份定义并存：`local.env` 本身是 shell，用了 `: "${X:=...}"` 这种写法，另写一个解析器只能模仿它。
 
-- [ ] **Step 1: 写失败的测试** `env_parity.rs`
-  - `matches_env_sh_with_a_local_env`：在临时目录放一份 `local.env`（含注释、引号、`$BERINGIA_WORK/...` 展开），对 `BERINGIA_WORK`、`BERINGIA_BUILD`、`BERINGIA_RUNS_DIR`、`BERINGIA_CARVE`、`LINUX_KDIR` 逐个比较：`Env::load` 的结果，和 `bash -c '. scripts/lib/env.sh; printf %s "$NAME"'` 的输出（`BERINGIA_ROOT` 指向临时目录）。
-  - `matches_env_sh_without_a_local_env`：没有 `local.env` 时，默认值一致。
-  - `environment_wins`：环境变量里设的值压过 `local.env`。
-- [ ] **Step 2:** 运行 `cargo test -p beringia-core`，结果应失败。
-- [ ] **Step 3:** 实现；`xtask` 改用 `Env::load`。
+- [x] **Step 1: 写失败的测试** `env.rs`：
+  - `local_env_sets_the_build_root`：`local.env` 里有注释、`$VAR` 展开和 `:=` 写法；
+  - `defaults_without_a_local_env`；
+  - `environment_wins_over_a_default_in_local_env`；
+  - `a_bad_instance_is_an_error`：`BERINGIA_INSTANCE=7` 时报 env.sh 自己的错。
+- [x] **Step 2:** `cargo test -p beringia-core`：编译失败（没有 `load_with`）。
+- [x] **Step 3:** 实现；`xtask` 改用 `Env::load`。
 - [ ] **Step 4:** `cargo test --workspace` 通过；在没有加载 env.sh 的 shell 里，`cargo xtask build --release` 也能找到构建根。
 - [ ] **Step 5:** 提交。
 

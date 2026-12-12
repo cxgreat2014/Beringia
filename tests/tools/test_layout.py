@@ -9,7 +9,7 @@ import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-RECORDS = re.compile(r"^(docs/research/|docs/superpowers/plans/|docs/adr/|tests/tools/test_layout\.py$)")
+RECORDS = re.compile(r"^(docs/research/|docs/superpowers/plans/|docs/adr/|tests/tools/test_layout\.py:)")
 
 
 def current_matches(pattern):

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# What every Beringia program shares: the configuration and the paths (docs/adr/0015-rust-first-layout.md).
+[package]
+name = "beringia-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true

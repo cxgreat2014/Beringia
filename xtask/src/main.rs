@@ -2,7 +2,9 @@
 //! `cargo xtask <task>`: the repository's build and developer tasks (docs/adr/0015-rust-first-layout.md).
 //!
 //! - `build [ARGS]...`: `cargo build --locked ARGS` with the build root's target directory,
-//!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart).
+//!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart). The build root is the
+//!   configuration's (beringia-core: the environment, local.env, the user's configuration), as every script's.
+use beringia_core::Env;
 use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
@@ -28,11 +30,14 @@ fn root() -> PathBuf {
 }
 
 fn build(rest: &[String]) -> i32 {
-    let Some(build) = env::var_os("BERINGIA_BUILD").filter(|b| !b.is_empty()) else {
-        eprintln!("xtask: BERINGIA_BUILD is not set (. scripts/lib/env.sh first)");
-        return 2;
+    let build = match Env::load(&root()).and_then(|e| e.build()) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            return 2;
+        }
     };
-    let target = PathBuf::from(build).join("target");
+    let target = build.join("target");
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
         .arg("build")

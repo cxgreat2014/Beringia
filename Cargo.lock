@@ -63,6 +63,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-core"
+version = "0.1.0"
+
+[[package]]
 name = "beringia-formats"
 version = "0.1.0"
 dependencies = [
@@ -466,6 +470,9 @@ dependencies = [
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "beringia-core",
+]
 
 [[package]]
 name = "zmij"
