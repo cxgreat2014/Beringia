@@ -16,7 +16,11 @@ manually. Phase 0 research (`docs/research/2026-12-09-launcher-phase0.md`) estab
   symbol CRCs and vermagic (`5643557`), and `host/mem.c` builds cleanly without CMA (`c4ce98f`). On Microsoft's kernel itself (2026-12-12) these modules
   load and pass the self-test, and macOS boots to the desktop (run `20261212-031326`) once linux-apfs-rw's `apfs.ko`
   is built against the same tree too: a runtime bundle carries three kinds of modules per kernel release
-  (`host/`, `loader/`, `apfs.ko`).
+  (`host/`, `loader/`, `apfs.ko`). A second experiment the same day ran the whole round there (the self-test, three
+  recorded boots, the display acceptance test, the e2e with 23 checks passed and none failed; runs `20261212-143242`,
+  `20261212-144330`, `20261212-144908`), and Microsoft's kernel ships its own modules, `dm-snapshot.ko` among them.
+  Since then the development machine runs on Microsoft's kernel too (the user's decision, 2026-12-12: no kernel of
+  our own without a need for it); `docs/research/2026-12-09-launcher-phase0.md` has both experiments.
 - **I2 (KDK required):** macOS OTA packages ship kext bundles without executables; KDK remains user-supplied.
 - **I6 (Redistribution / D2):** Apple's KDK license forbids redistributing any portion of the KDK, and our current
   XNU build includes 14 KDK private headers.

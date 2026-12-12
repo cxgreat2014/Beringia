@@ -158,3 +158,36 @@ WSL 跑在微软发布的内核上（`/proc/version`：`6.18.58.1-microsoft-stan
 
 记录：`.wslconfig` 在 2026-12-09 16:01 改动后会话中断，WSL 到 2026-12-12 一直在原版内核上，实验做完才按备份还原。
 
+### 第二次实验（2026-12-12 下午）：完整一轮，之后开发机留在原版内核上
+
+用户问为什么不直接用原版内核。会话记录里没有反对的理由：上一次做完还原，只是因为当时批准的是一次临时实验。
+所以把“只有一次开机”补成完整的一轮（队列任务 `stock-kernel-3-1578`，证据在
+`/home/solar/beringia-work/evidence/stock-kernel-202612121432`；同一个黄金镜像，4 个托管 CPU，WSL 刚重启）：
+
+| 项 | 结果 |
+|---|---|
+| 模块导入符号与运行内核的 CRC | `beringia_host.ko`、`beringia_host1.ko` 各 179 个，`beringia_xnu.ko`、`beringia_xnu1.ko` 各 74 个（44 个来自 host 模块），`apfs.ko` 189 个，`dm-snapshot.ko` 124 个：无一不符 |
+| `scripts/run/selftest.sh` | `selftest: PASSED`，内核警告 0 |
+| 三次带记录的开机：WindowServer / 自动登录完成 / 桌面可用（s） | 4.99 / 15.06 / 18.58（run `20261212-143242`）；3.30 / 13.65 / 17.17（run `20261212-143705`）；5.50 / 17.46 / 20.97（run `20261212-144017`）；panic 0 |
+| 显示路径验收测试 | 通过；两段平均 39.6 和 40.1 帧每秒，最低 28.9 和 33.8（run `20261212-144330`） |
+| e2e（`tests/e2e/chrome-desktop.sh`） | 通过 23，失败 0（run `20261212-144908`） |
+| Linux 自己的内核日志 | 整个任务期间警告 0 |
+
+对照（同一天、同一个黄金镜像、同样是 WSL 刚重启后）：自编内核上 8 个托管 CPU 的三次开机，桌面可用 21.34、21.44、19.33 s，
+验收测试平均 38.8 和 39.7 帧每秒（任务 `cpus8-again-2023`，run `20261212-141500`、`20261212-141840`、`20261212-142151`、
+`20261212-142501`）。自编内核上 4 个 CPU、WSL 刚重启后的一组没有测：没有看出原版内核更慢，也不能说它更快。
+
+这次还看到：
+
+- 微软的内核带着自己的模块（`/lib/modules/6.18.58.1-microsoft-standard-WSL2`，748 个，其中有 `dm-snapshot.ko`），
+  所以每次开机的磁盘快照不必用我们另建的那一份（`scripts/run/disk-copy.sh` 先 `modprobe`，`3f6a46b`）。
+- 它带的头文件目录（`/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2`）里只有 `include`，没有 `Module.symvers`：
+  构建 `host/`、`loader/` 和 `apfs.ko` 仍要一棵按原版配置编过的源码树（`scripts/host/wsl-kernel.sh` 在原版内核上运行得到的就是它）。
+- 没有换过的是内核命令行：`memmap=` 的预留和 `nopti ibt=off nmi_watchdog=0` 都还在。同一天下午 `.wslconfig` 曾被外部改写成
+  没有这些参数、也没有 `kernel=` 的版本，那时树里的模块是按自编内核构建的，全部被拒绝加载（`disagrees about version of symbol`）：
+  模块和内核必须是同一种配置编出来的，哪一种都行。
+
+**决定（用户，2026-12-12）：** 没有必要就不用自编内核。开发机从这次实验起留在原版内核上：`.wslconfig` 不再有 `kernel=`，
+`local.env` 的 `LINUX_KDIR` 指向按原版配置编的树，`BERINGIA_APFS_KO` 指向对着它编的 `apfs.ko`。
+自编内核只剩一个用处：ADR 0007 里没有验证过的 `cma=` 路径，要用它时再说明理由。
+
