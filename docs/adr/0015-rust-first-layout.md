@@ -1,0 +1,121 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+# 0015 — Rust first, and one layout for the whole repository
+
+Status: accepted (2026-12-13; the user: "我希望整个项目如无必要都是 rust 的，你可以好好设计一个比较好的开源项目组织结构，将各个模块打通好好重构一下")
+
+## Context
+
+**The project is written in seven languages.** Lines on `main` at `f22607f`, without vendored and generated code:
+
+| Where | What | Lines | Language |
+|---|---|---|---|
+| `host/`, `loader/` | the two Linux kernel modules | 9 634 | C |
+| `kexts/` | macOS's platform drivers (framebuffer, disk, input, network, file sharing, sound, channel, SMC) | 13 533 | C++ (IOKit) |
+| `xnu/patches`, `gpu/dxg/patches` | patches to XNU, Mesa (dzn) and xnulinux | 75 + 2 + 9 files | C |
+| `gpu/cpu-metal/src/bundle` | the Metal plugin that WindowServer and applications load | 4 851 | Objective-C++ |
+| `gpu/cpu-metal/src/m2v-bridge` | Metal to Vulkan in the daemon | 3 194 | Rust |
+| `gpu/remote` | `beringia-gpud`, the rings, capture, display, viewer-link | 14 023 | C |
+| `tools/winview` | the relay in WSLg, the Windows presenters, test programs | 10 071 | C, C++ |
+| `tools/viewer` | the WSLg viewer of the desktop | 1 773 | C |
+| `tools/audio`, `tools/fs` | `beringia-audiod`, the sound plug-in for macOS, `beringia-fsd` | 3 342 | C |
+| `tools/macos` | programs inside macOS: the channel daemon's helpers, capture, test windows, probes | 4 268 | C, Objective-C |
+| `tools/beringia`, `scripts/run`, `scripts/lib` | the command line and the run entries | 4 847 | Python, shell |
+| `tools/disk`, `tools/build`, `tools/kc`, `scripts/assets` | the image, the artifacts, the kernel collection | 5 501 | Python, shell |
+| `tools/debug`, `tools/perf`, `tools/docs`, `tools/repo`, `tools/worktree`, `tools/archive` | developer tools | 8 412 | Python, shell, C |
+| `tests/` | tests | 19 688 | Python, shell, C |
+| `app/` | `beringia`, `beringia-formats`, `beringia-image`, `beringia-sound` | 3 765 | Rust |
+
+**A thing and its parts are spread over the tree.** For example, one window frame passes through:
+- `tools/macos` (capture);
+- `gpu/remote` (ring, surface table, viewer-link);
+- `tools/winview` (relay, presenter).
+
+Each has its own build, its own copy of the wire structures (`capture.h`, `vail_pool_v2.h`, `input_bridge.cpp`), and its own test style.
+
+**The user already chose Rust for the builder, the command line and the launcher** (2026-12-12), and on 2026-12-13 for the whole project where nothing makes another language necessary.
+
+## Decision
+
+### 1. What stays in another language, and why
+
+The rule: a language other than Rust only where the platform requires it. Each item below names its reason. Anything not on this list moves to Rust.
+
+| Stays | Reason |
+|---|---|
+| `host/`, `loader/` | Linux kernel modules for Microsoft's WSL kernel, which is built without Rust support (`CONFIG_RUST`); the project runs on that kernel by default (the user, 2026-12-12). |
+| `kexts/` | IOKit drivers are C++ classes that subclass Apple's; there is no Rust path for a kext Apple's kernel collection tools accept. |
+| Patches to XNU, Mesa, xnulinux, metal2vulkan | They are patches to upstream projects, in those projects' languages. |
+
+The Metal plugin (`gpu/cpu-metal/src/bundle`) moves to Rust as well (the user, 2026-12-13). Metal.framework loads an
+Objective-C class that implements `MTLDevice` and a few dozen protocols with several hundred methods; the port declares
+those classes in Rust through `objc2`. It comes last.
+
+### 2. The layout
+
+One Cargo workspace at the root of the repository. Code is grouped by where it runs, not by language:
+
+```
+Cargo.toml                    the workspace
+crates/
+  core/            beringia-core       config, paths, instances, the run queue's client, artifacts and their manifests
+  abi/             beringia-abi        the host <-> guest ABI (generated from native/include/beringia/abi.h by bindgen: one source)
+  wire/            beringia-wire       the frame and control formats between the processes: ring, capture, viewer-link,
+                                       VAIL2 sections, input records, the displays protocol
+  cli/             beringia            the command line: setup, start, stop, desktop, status, config, doctor, report
+  image/           beringia-image      the image builder (now tools/disk, build-container.sh, warm-golden.sh)
+  formats/         beringia-formats    (as now)
+  gpud/            beringia-gpud       the remote Metal device's daemon (now gpu/remote; m2v-bridge becomes a module)
+  audiod/          beringia-audiod
+  fsd/             beringia-fsd
+  displays/        beringia-displays   layout of the two displays (the borderless windows)
+  relay/           beringia-relay      runs in WSLg's system distribution
+  windows/         beringia-windows    the Windows program: launcher window, desktop window, seamless windows, sound
+  guest/           beringia-guest      programs inside macOS (x86_64-apple-darwin): chand, the displays agent,
+                                       capture, the sound plug-in once ported, test windows and probes
+xtask/                                 build, test and developer tools (now tools/build, tools/debug, tools/perf, ...)
+native/
+  linux/host/, linux/loader/           the kernel modules
+  macos/kexts/<Name>/                  the drivers
+  include/beringia/                    the C headers of the ABI (abi.h, host.h)
+patches/xnu/, patches/mesa/, patches/xnulinux/, patches/metal2vulkan/
+tests/                                 integration and acceptance tests (Rust; they drive real runs through the queue)
+docs/
+```
+
+### 3. How the modules connect
+
+- **One definition of each wire structure.**
+  - The ABI is generated from the C header into `beringia-abi`.
+  - Every format between our own processes is defined once, in `beringia-wire`, and used by both ends.
+- **One configuration and one set of paths**, `beringia-core`. These now live in `local.env`, `scripts/lib/env.sh`, `tools/beringia/config.py` and the Rust `beringia`.
+- **Entries become subcommands of `beringia`**: `desktop.sh`, `boot.sh`, `stop.sh`, `experiment.sh`, `disk-copy.sh`. The scripts that stay are build bootstraps for the native parts (`make` for the kernel modules, the kext and plugin builds).
+- **Builds go through `cargo xtask build`**, which also builds the native parts and writes the artifacts' manifests (now `tools/build`).
+
+### 4. How the move is done
+
+- **One component at a time.**
+  - Its tests move first and become Rust tests.
+  - Then its code.
+  - When the Rust one passes the same tests and a real run, the old code, its scripts and its documentation are deleted in the same change (no two versions side by side).
+- **The customer path keeps working after every step.** The end-to-end test and the display acceptance test are the gate.
+- **Order** (the user, 2026-12-13: the whole project moves first, new features after). Each step has a plan of its own,
+  written when it starts, listed in `docs/superpowers/plans/2026-12-13-rust-migration.md`:
+  1. The skeleton: workspace at the root, `app/*` moved into `crates/`, the parts that stay into `native/` and
+     `patches/`, `beringia-core`, `beringia-abi`, `beringia-wire`.
+  2. `beringia-gpud` (with m2v-bridge).
+  3. The Windows side: `beringia-relay` and `beringia-windows` (the desktop window that replaces the WSLg viewer and
+     the C++ presenter, and the sound player).
+  4. `beringia-audiod`, `beringia-fsd`.
+  5. The entries: `scripts/run`, `scripts/lib` into `beringia`.
+  6. The image: `tools/disk`, `tools/kc`, `build-container.sh`, `warm-golden.sh` into `beringia-image`.
+  7. The programs inside macOS: `beringia-guest` (chand, capture, the sound plug-in, test windows and probes).
+  8. The Metal plugin.
+  9. `xtask` (artifacts, debug and performance tools) and the tests that are left.
+  The borderless windows (`docs/superpowers/plans/2026-12-13-borderless-windows.md`) come after step 9.
+- **Tests and developer tools move with their components** (the user, 2026-12-13); in the end the repository holds no
+  Python.
+
+## Consequences
+
+- Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.
+- The C++ presenter and the WSLg viewer are retired when `beringia-windows` shows the desktop, as the borderless plan has it.
