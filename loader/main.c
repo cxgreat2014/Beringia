@@ -390,6 +390,7 @@ static void __exit ldr_exit(void)
 {
 	bh_chan_hangup();       /* a process holding /dev/beringia-chan sees end of file and lets beringia_host go */
 	bh_fs_hangup();         /* the same for beringia-fsd on /dev/beringia-fs */
+	bh_audio_hangup();      /* and for beringia-audiod on /dev/beringia-audio */
 	bh_device_events_detach();      /* nothing may write into XNU's memory once its CPUs are gone */
 	bh_cpu_stop_all();
 	ldr_nmi_flush();		/* the last of the NMI lines not printed, with their count */

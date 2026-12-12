@@ -66,6 +66,7 @@ enum beringia_call {
 	BERINGIA_CALL_FS_KICK       = 45,   /* a1 = id: the guest produced requests or consumed replies */
 	BERINGIA_CALL_FS_CLOSE      = 46,   /* a1 = id: the host forgets the ring; never blocks */
 	/* 47: reserved for the file system (a copy straight into the request's pages) */
+	BERINGIA_CALL_AUDIO_WRITE   = 48,   /* a1 = PA, a2 = length (<= 4096, one page, whole frames): sound for Linux to play */
 };
 
 /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
@@ -74,6 +75,16 @@ enum beringia_call {
 #define BERINGIA_ENOSYS         38      /* a call this loader does not have */
 #define BERINGIA_EMSGSIZE       90
 #define BERINGIA_ECONNRESET     104
+
+/* BERINGIA_CALL_AUDIO_WRITE: the sound the guest plays (kexts/BeringiaAudio, host/audio.c), for a Linux process to
+ * play on from /dev/beringia-audio. One format: BERINGIA_AUDIO_RATE frames a second, BERINGIA_AUDIO_CHANNELS 32-bit
+ * little-endian floats a frame, interleaved. A call carries whole frames and returns the bytes taken: all of them,
+ * or 0 when Linux's reader is too far behind (they are dropped: the guest never waits and never sends them again).
+ * With nobody reading they are taken and dropped. a1 = 0, a2 = 0: the guest's stream stopped or starts again, and
+ * what Linux has not played yet is dropped; it is also the driver's probe (-ENOSYS: a loader without sound). */
+#define BERINGIA_AUDIO_RATE         48000
+#define BERINGIA_AUDIO_CHANNELS     2
+#define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
 
 /* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; kexts/BeringiaChannel, host/chan.c),
  * one byte stream each way with Linux's /dev/beringia-chan. WRITE returns the bytes taken (fewer than a2 when Linux's

@@ -113,6 +113,7 @@ BERINGIA_FB_GEOMETRY=/sys/class/misc/beringia-fb$BERINGIA_SFX/geometry
 BERINGIA_CHAN_DEV=/dev/beringia-chan$BERINGIA_SFX	# the console channel (tools/beringia)
 BERINGIA_GPU_DEV=/dev/beringia-gpu$BERINGIA_SFX	# remote Metal devices' rings, for beringia-gpud (gpu/remote)
 BERINGIA_FS_DEV=/dev/beringia-fs$BERINGIA_SFX		# BeringiaFS's server end (tools/fs)
+BERINGIA_AUDIO_DEV=/dev/beringia-audio$BERINGIA_SFX	# the sound macOS plays (tools/audio)
 BERINGIA_NETDEV=beringia$bi
 BERINGIA_LOG_PREFIX="beringia$BERINGIA_SFX:"	# beringia_host's lines in the kernel log
 BERINGIA_STATE=/run/beringia$BERINGIA_SFX		# this instance's locks and network state on the Linux side
