@@ -94,7 +94,8 @@ may change the capture-probe gate row in
 ## When an artifact is stale
 
 Run the checker first: `python3 -I tools/build/check_artifacts.py --gate NAME`.
-Every `STALE` line names the artifact whose source, dependency, commit or output
-changed. Rebuild through `scripts/build/artifacts.sh` — never rerun a gate on an
+Every `STALE` line names the artifact whose source, dependency, builder or output
+changed. The commit an artifact was built at is recorded, not compared: a commit
+that changes none of its sources (documentation) leaves it current. Rebuild through `scripts/build/artifacts.sh` — never rerun a gate on an
 artifact the checker rejected, and never rebuild a dependent without its
 dependency.

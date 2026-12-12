@@ -10,9 +10,14 @@ artifact, so the artifact and its provenance travel together.
     python3 -I tools/build/manifest.py write gpud
     python3 -I tools/build/manifest.py check gpud
 
-The check fails when a source changed or was added, when the repository moved
-to another commit, when a dependency was rebuilt, or when an output is missing
-or changed. A dirty tree is recorded, not rejected.
+The check fails when a source changed or was added, when a dependency was
+rebuilt, when the builder changed, or when an output is missing or changed:
+an artifact is stale when what it is built from changed, never because the
+repository moved. The commit and the dirty state are recorded for provenance
+and not compared, so a commit that changes none of an artifact's sources (a
+documentation change, a `git pull` of one) leaves it current. That makes the
+registry's source lists the whole truth: tests/tools/test_manifest.py holds
+every file a builder sources to them.
 """
 from __future__ import annotations
 
@@ -192,14 +197,6 @@ def check_manifest(repo: Path, work: Path, build: Path, artifact: Artifact,
         return [f"manifest: schema {data.get('schema')} is not {SCHEMA}"]
 
     errors = []
-    try:
-        git = git_info(repo)
-    except ValueError as error:
-        return [f"manifest: {error}"]
-    if data.get("git", {}).get("commit") != git["commit"]:
-        errors.append(f"commit: built at {data.get('git', {}).get('commit')}, "
-                      f"HEAD is {git['commit']}")
-
     if data.get("artifact") != artifact.name:
         errors.append(f"manifest: artifact is {data.get('artifact')}, "
                       f"expected {artifact.name}")

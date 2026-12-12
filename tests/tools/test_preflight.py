@@ -44,7 +44,9 @@ class PreflightTest(unittest.TestCase):
             (self.repo / relative).mkdir(parents=True, exist_ok=True)
         for relative in ("gpu/dxg/scripts/build-m2v-bridge.sh", "gpu/dxg/scripts/test-m2v.sh",
                          "gpu/dxg/scripts/test-m2v-remote.sh",
-                         "gpu/dxg/m2v-bridge.Cargo.lock", "gpu/dxg/metal2vulkan.Cargo.lock"):
+                         "gpu/dxg/m2v-bridge.Cargo.lock", "gpu/dxg/metal2vulkan.Cargo.lock",
+                         "scripts/lib/env.sh", "gpu/dxg/scripts/xnulinux.sh",
+                         "gpu/dxg/patches/xnulinux/0001-placeholder.patch"):
             path = self.repo / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("placeholder\n")

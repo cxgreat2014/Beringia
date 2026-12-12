@@ -64,11 +64,14 @@ class ManifestTest(unittest.TestCase):
         (self.repo / "out/x").unlink()
         self.assertTrue(any("missing output" in e for e in self.check(art)))
 
-    def test_commit_mismatch(self):
+    def test_a_commit_that_changes_no_source_leaves_it_current(self):
+        # a documentation commit, or a git pull of one: the artifact is what it was (docs/current-issues.md,
+        # "The customer entry refuses to start after a commit that changes only documentation")
         art = self.artifact()
         self.write(art)
         self.git("commit", "--allow-empty", "-m", "next")
-        self.assertTrue(any("commit:" in e for e in self.check(art)))
+
+        self.assertEqual(self.check(art), [])
 
     def test_dependency_rebuild_makes_dependent_stale(self):
         dep = Artifact("dep", ("true",), ("x",), ("src",), str(self.repo / "out/dep"))
@@ -127,3 +130,31 @@ class ManifestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheRegistry(unittest.TestCase):
+    """Staleness follows the sources alone, so every file a builder sources is one of its artifact's sources."""
+
+    def test_every_file_a_builder_sources_is_a_source(self):
+        import re
+        from tools.build.artifacts import ARTIFACTS
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        pattern = re.compile(r'^\s*(?:\.|source) "\$\(dirname "\$0"\)/([^"]+)"', re.M)
+
+        def covered(rel, sources):
+            return any(rel == s or rel.startswith(s.rstrip("/") + "/") for s in sources)
+
+        for name, art in ARTIFACTS.items():
+            scripts = [a for a in art.builder if a.endswith(".sh")]
+            seen = set()
+            while scripts:
+                script = scripts.pop()
+                if script in seen:
+                    continue
+                seen.add(script)
+                text = (repo / script).read_text(encoding="utf-8")
+                for rel in pattern.findall(text):
+                    target = (repo / script).parent.joinpath(rel).resolve().relative_to(repo).as_posix()
+                    self.assertTrue(covered(target, art.sources), f"{name}: {script} sources {target}, not a source")
+                    scripts.append(target)
+
