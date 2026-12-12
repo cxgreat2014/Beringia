@@ -377,6 +377,25 @@ else
 	fi
 fi
 
+# A stackshot (spindump) while macOS reads its disk. The CPUs of a stackshot wait for each other with interrupts off;
+# a CPU in a disk host call waits for a Linux interrupt that the Linux CPUs under the waiting ones cannot take. Before
+# xnu/patches/hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch the waiting CPUs never yielded: every
+# hosted CPU spun, and the Linux watchdog panicked WSL (RCU stall; 2026-12-12 20:21 and 20:25).
+if ! can_ssh; then
+	res stackshot-survives SKIP "needs BERINGIA_SSH_KEY and an address"
+else
+	MAC_TIMEOUT=300 mac "echo beringia | sudo -S -p '' /bin/sh -c 'dd if=/dev/rdisk0 of=/dev/null bs=1m count=4000 2> /dev/null & d=\$!
+		/usr/sbin/spindump -notarget 3 10 -file /tmp/e2e-stackshot1.txt > /dev/null 2>&1; r1=\$?
+		/usr/sbin/spindump -notarget 3 10 -file /tmp/e2e-stackshot2.txt > /dev/null 2>&1; r2=\$?
+		kill \$d 2> /dev/null; echo rc \$r1 \$r2 bytes \$(cat /tmp/e2e-stackshot1.txt /tmp/e2e-stackshot2.txt | wc -c)'" > "$out/stackshot.txt" 2>&1
+	alive=$(mac 'echo alive' 2> /dev/null)
+	if grep -q '^rc 0 0 bytes [1-9]' "$out/stackshot.txt" && [ "$alive" = alive ]; then
+		res stackshot-survives PASS "two spindumps during raw disk reads; $(grep -m1 '^rc' "$out/stackshot.txt")"
+	else
+		res stackshot-survives FAIL "$(tail -1 "$out/stackshot.txt" | cut -c1-120); macOS answers: ${alive:-no} (e2e/stackshot.txt)"
+	fi
+fi
+
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
 	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
