@@ -49,6 +49,23 @@ Statements without a run or file:line are marked unverified.
     - the plugin knows the IOSurface of every texture WindowServer makes over one (`XcmTexture::_iosurface`).
 - **S2 (`SLContentStream`, `WSCaptureStream`): not read yet.**
 
+### S3 continued: the surfaces of windows (runs `20261213-035826`, `20261213-040402`, `20261213-042057`)
+
+- **WindowServer's own drawables.**
+  - Each `redwindow` test window has an IOSurface of its own size in WindowServer: `CA Whippet Drawable`, RGBA16F.
+  - Its attached values name no window. It is made again on a resize (832x544 for an 800x500 window).
+  - In the composite pass WindowServer draws it with a matrix in vertex slot 2 whose translation is the window's
+    origin: `-0.5,-0.5` on a 1280x800 screen is (320, 200), the window list's `bounds=640x400@320,200`.
+  - The scissor rectangles of those draws are the parts of the window not covered by another window.
+- **A real application's window.**
+  - TextEdit's window (603x509 at 118,58, the window list) comes to WindowServer as an IOSurface of exactly 603x509.
+    WindowServer takes it as a texture labelled `com.apple.coreanimation.iosurface` (43 times in the run) and once as
+    `flatten-surface`. That is a surface the application renders, not a Whippet Drawable.
+  - The trace followed only `com.apple.coreanimation.surface` labels and stops after 200 others. So the draws of this
+    surface, and the surfaces of the Finder window (920x436) and Calculator (230x408), are not in the log yet.
+  - Next: follow the draws of `com.apple.coreanimation.iosurface` surfaces too, without the cap, and match their
+    place and size with the window list for each application window.
+
 ## Task 0.3: window metadata and control
 
 - `windowlist` in the user's session lists 28 windows with owner, layer, alpha, on-screen flag and bounds (first boot).
@@ -63,6 +80,12 @@ Statements without a run or file:line are marked unverified.
     ordinary application's window is unverified).
   - Started by the console channel's root daemon (`launchctl asuser`), the same binary was not trusted (first boot): the
     grant applies to a process launchd starts in the session.
+- `ax-probe` on TextEdit's window, a window with a title bar (run `20261213-042057`). Every step succeeded:
+  - raise 189.4 ms, frontmost 357.7 ms after the call;
+  - move 0.8 ms;
+  - resize 73.8 ms, to 700x460;
+  - minimize 0.6 ms, restore 4.4 ms;
+  - close 54.3 ms: the application had no window left.
 
 ## Task 0.4: the target of input
 
