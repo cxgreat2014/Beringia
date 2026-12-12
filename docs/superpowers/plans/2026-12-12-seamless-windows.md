@@ -157,6 +157,10 @@ Route C V1 的全部真机 gate（capture-probe、capture-agent、capture-presen
 - 2026-12-13 补（工作顺序第 5、6 项之后）：GPU 层只拿得到“整窗一张画布”的窗口（TextEdit 有，计算器没有），
   ScreenCaptureKit 的链路已在真机上跑通到 Windows 窗口（23 帧/秒）。用户选**继续研究让每个窗口都有整窗画布**
   （逆向 WindowServer 的压平窗口机制），成了就完全不需要“屏幕录制”权限。
+- 2026-12-13 再补：压平做得到但很贵（WindowServer 主线程空闲 86% → 14%）。用户提出**无边界**：macOS 桌面在极窄边框的
+  Windows 窗口里，窗口拖出边界就成为 Windows 独立窗口，拖回来回到桌面。小验证通过（第二块虚拟显示器，工作顺序 6b）后，
+  用户定：**无边界和纯独立窗口（不要桌面）两种都实现**，取代原来的“整屏和独立窗口二选一”。第 1 阶段的细化计划是
+  [2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)。
 
 ## 与其他计划的关系
 
