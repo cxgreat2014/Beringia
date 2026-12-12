@@ -273,8 +273,11 @@ reads it from `/dev/beringia-audio` and the entries that show the desktop start 
 make -C tools/audio                  # needs pkg-config, libpulse-dev
 ```
 
-Without it, or without `/mnt/wslg/PulseServer`, the desktop starts without sound. macOS's end (its sound card
-plug-in and driver) is not built yet: [the sound plan](superpowers/plans/2026-12-12-sound.md).
+Without it, or without `/mnt/wslg/PulseServer`, the desktop starts without sound. macOS's end is the sound card
+`BeringiaAudio.driver` (build it with `tools/audio/hal/build.sh`; the desktop entry refuses to start without it) and
+the kext `BeringiaAudio` in the prelinked kernel (`scripts/kc/build-full.sh`). In macOS the output device is
+"Beringia Audio"; the volume and mute in macOS act on it. No microphone yet. The whole path:
+[the sound plan](superpowers/plans/2026-12-12-sound.md).
 
 ### Running Google Chrome
 
