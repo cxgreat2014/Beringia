@@ -148,14 +148,34 @@
       正好是 XNU 等待的 10 s；XNU 在所有已运行的核都关着中断的 rendezvous 里等新核，`osfmk/i386/mp.c:467`、`:350-377`）。
       先在监视里补证据（新核的线程被唤醒后迟迟不运行时，记下它的 Linux CPU 在哪里），再用自测确定性复现这个环，然后根治；
       核越多，启动的次数越多，撞上的机会越大。证据与未核实的部分见 `docs/current-issues.md`。
-- [ ] 5.1 内核跟踪对比：`boot-record.sh ktrace` 在 8 核和 4 核下各一次，再加 4 核的 light 一次（和启动器探针合在一个任务里，
+- [x] 5.1 内核跟踪对比：`boot-record.sh ktrace` 在 8 核和 4 核下各一次，再加 4 核的 light 一次（和启动器探针合在一个任务里，
       队列里的任务名是 `probe-launchpad-ktrace-4v8`，2026-12-12 15:27 提交）。看 `ktsum.py` 的逐秒占用和 `spinsum.py` 的内核函数占比：
       8 核多出来的 CPU·秒落在哪些函数上（自旋等锁、等 TLB shootdown 的应答、空闲路径、缺页）。
+
+      **结果（2026-12-12；8 核 run `20261212-160146`，4 核 run `20261212-160607`，4 核 light run `20261212-161026`）：**
+      - 两次做的总工作一样：8 核 84.2 CPU·s、4 核 83.5 CPU·s（`ktsum.py` 的 “CPU time by process name”）。8 核没有多出 CPU·秒，
+        问题不在 5.1 原先设想的自旋或 TLB 应答上。
+      - 卡点是一段与核数无关的串行等待：WindowServer 起来到自动登录，8 核 10.83 s（CPU 忙 42.9%）、4 核 10.79 s（忙 76.7%）。
+        按线程看谁唤醒谁（调度器的 `MACH_MAKE_RUNNABLE` 事件，唤醒者是记录所属的线程；读法是一段临时脚本，进仓库见 5.3）：
+        loginwindow 的主线程在第 6.8 s 起有一段 4916 ms（4 核 4850 ms）不在 CPU 上，唤醒它的是 WindowServer；WindowServer 的主线程
+        同一段时间里在等别的守护进程：audiomxd 1214 ms（4 核 350 ms）、opendirectoryd 517 ms、powerd 311 ms、mds 260 ms、
+        一个 DriverKit 通道（`com.apple.DriverKit-IOUserDockCh`）415 ms、contextstored 647 ms（4 核）。它们各自在等什么，未核实。
+      - 每个初始化 Metal 的进程都在启动时花约 0.5 s CPU 装载本地的 lavapipe：`XnuCpuMetalPlugin.mm:4458`
+        `xcmLoadDirectDriver` → `dlopen(libvulkan_lvp.dylib, RTLD_NOW)`（79 MB），几乎全在 dyld 逐个解析符号
+        （spindump 里 `dyld4::Loader::resolveSymbol`、`trieWalk`）。8 核那次 7 个进程共 3.4 s，4 核那次 10 个进程共 5.7 s，
+        包括关键路径上的 WindowServer（528 ms）和 loginwindow（363 ms）。客户路径用的是远程 Metal 设备（渲染在 Linux 的
+        beringia-gpud 里），这些进程在启动时是否用得到本地 lavapipe，未核实。
+      - 内核自身时间里 26% 落在 `ml_set_interrupts_enabled`（8 核 spindump），多半是开中断那一刻才计入的样本，未核实。
 - [ ] 5.2 把加载器统计和 macOS 的时钟对齐，按“登录前、登录到桌面可用、之后 30 s”算各自的 CPU·秒；`boot-record.sh` 的 summary 加这一栏，带单元测试。
 - [ ] 5.3 对 5.1 找到的每个占用大户读 XNU 和宿主模块的源码定根因（写明 file:line），每项先写测试再修，各自前后对比。
 - [ ] 5.4 开机前的准备：分步计时（快照、挂载、复制、卸载、丢缓存）；黄金镜像已经带着同样内容的 bundle 和守护进程时不再打补丁
       （预热时把两者的哈希记进 provenance，开机时比对）。
 - [ ] 5.5 Windows 一侧：`memory=16GB` 时 `vmmemWSL` 的私有内存量到 22 GiB，超出的部分是什么（2026-12-12 15:25 的一次测量，未核实来源）。
+- [ ] 5.7 关键路径上的等待：WindowServer 启动时同步等的每个守护进程（audiomxd、opendirectoryd、powerd、mds、DriverKit 通道、
+      contextstored）各在等什么，读它们的逆向和日志定根因；一次带“阻塞线程也采样”的 spindump 开机看等待时的调用栈。
+      声音上线后 audiomxd 有了真实的输出设备，先复测这一项。
+- [ ] 5.8 本地 lavapipe 只在真的用本地设备时才装载（远程设备可用时不装），或装载时不急着解析全部符号；每个用 Metal 的进程
+      省下约 0.5 s CPU。改前先读 `XnuCpuMetalPlugin.mm` 的设备选择，确认远程模式下何时会退回本地。
 - [ ] 5.6 `docs/current-issues.md` 相应行更新；8 核相对 4 核有了可测的收益，或者写明收不到的原因和证据，才算完成。
 
 为了少开机，凡是要开机验证的改动合进同一组带记录的开机（用户 2026-12-12）。
