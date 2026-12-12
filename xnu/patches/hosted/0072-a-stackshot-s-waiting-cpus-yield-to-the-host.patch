@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Sun, 13 Dec 2026 00:38:18 +0900
+Subject: [PATCH] hosted: a stackshot's waiting CPUs yield to the host
+
+A stackshot (spindump) stops every CPU with interrupts off: the initiator spins in mp_kdp_enter until all have
+joined, the others in stackshot_aux_cpu_entry until the setup is done. A hosted CPU that was in a host call waiting
+for a Linux interrupt (a disk request's completion, host call 34) never joined: the Linux CPUs under the spinning
+ones took no interrupt, every hosted CPU spun for good, and the Linux watchdog panicked WSL on an RCU stall
+(2026-12-12 20:21 and 20:25). The waits now yield to the host every 1024 turns (beringia_spin_yield, which
+mp_kdp_wait's own yield, for CPUs parked by a panic, now uses too).
+---
+ EXTERNAL_HEADERS/beringia_hosted.h | 14 ++++++++++++++
+ osfmk/i386/mp.c                    | 15 ++++++++++-----
+ osfmk/kern/kern_stackshot.c        |  9 ++++++++-
+ 3 files changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia_hosted.h b/EXTERNAL_HEADERS/beringia_hosted.h
+index 4124d24..85ec339 100644
+--- a/EXTERNAL_HEADERS/beringia_hosted.h
++++ b/EXTERNAL_HEADERS/beringia_hosted.h
+@@ -60,6 +60,20 @@ beringia_cpu(void)
+ }
+ 
+ long beringia_call(unsigned long nr, unsigned long a1, unsigned long a2);
++
++/*
++ * A hosted CPU that waits for other CPUs with interrupts off calls this on every turn of its loop. The Linux CPU under
++ * it takes no Linux interrupt while XNU runs with interrupts off, and another hosted CPU may be in a host call that
++ * waits for one of those interrupts (a disk request's completion): neither would ever go on. Every 1024 turns the CPU
++ * makes a YIELD host call, in which Linux runs its pending work; once the run has ended any host call ends the CPU.
++ */
++static inline void
++beringia_spin_yield(unsigned int *spins)
++{
++	if (beringia_hosted() && (++*spins % 1024) == 0) {
++		(void)beringia_call(BERINGIA_CALL_YIELD, 0, 0);
++	}
++}
+ /* A hosted CPU's every NMI, from idt64_nmi: where (bit 0: user mode) is where the CPU was. */
+ void beringia_nmi(uint64_t where);
+ void beringia_console_putc(char c);
+diff --git a/osfmk/i386/mp.c b/osfmk/i386/mp.c
+index 5595622..5216181 100644
+--- a/osfmk/i386/mp.c
++++ b/osfmk/i386/mp.c
+@@ -1635,6 +1635,7 @@ mp_kdp_enter(boolean_t proceed_on_failure, bool is_stackshot)
+ 	unsigned int    ncpus = 0;
+ 	unsigned int    my_cpu;
+ 	uint64_t        tsc_timeout;
++	unsigned int    beringia_spins = 0;
+ 
+ 	DBG("mp_kdp_enter()\n");
+ 
+@@ -1719,6 +1720,12 @@ mp_kdp_enter(boolean_t proceed_on_failure, bool is_stackshot)
+ 		tsc_timeout = rdtsc64() + (LockTimeOutTSC);
+ 
+ 		while (mp_kdp_ncpus != ncpus && rdtsc64() < tsc_timeout) {
++			/*
++			 * BERINGIA: a CPU the nudge has not reached may be in a host call that waits for a Linux interrupt
++			 * on this CPU's Linux CPU (a disk request's completion): yield to the host now and then, or neither
++			 * goes on (a stackshot froze every hosted CPU, WSL consoles of 2026-12-12 20:21 and 20:25).
++			 */
++			beringia_spin_yield(&beringia_spins);
+ 			/*
+ 			 * A TLB shootdown request may be pending--this would
+ 			 * result in the requesting processor waiting in
+@@ -1754,6 +1761,7 @@ mp_kdp_enter(boolean_t proceed_on_failure, bool is_stackshot)
+ 			/* Wait again for the same timeout */
+ 			tsc_timeout = rdtsc64() + (LockTimeOutTSC);
+ 			while (mp_kdp_ncpus != ncpus && rdtsc64() < tsc_timeout) {
++				beringia_spin_yield(&beringia_spins);
+ 				handle_pending_TLB_flushes();
+ 				cpu_pause();
+ 				++wait_cycles;
+@@ -1894,12 +1902,9 @@ mp_kdp_wait(boolean_t flush, boolean_t isNMI)
+ 		/*
+ 		 * BERINGIA: a CPU parked here by another CPU's panic waits with interrupts off, and that CPU ends the run
+ 		 * on the host and never releases it: the Linux CPU under it would never run Linux again (RCU stalls, then
+-		 * a soft-lockup panic of the whole WSL VM). Call the host now and then: once the run has ended every host
+-		 * call ends the calling CPU, and until then the host gets to run its own work.
++		 * a soft-lockup panic of the whole WSL VM). It yields to the host now and then (beringia_spin_yield).
+ 		 */
+-		if (beringia_hosted() && (++beringia_spins % 1024) == 0) {
+-			(void)beringia_call(BERINGIA_CALL_YIELD, 0, 0);
+-		}
++		beringia_spin_yield(&beringia_spins);
+ 		/*
+ 		 * A TLB shootdown request may be pending--this would result
+ 		 * in the requesting processor waiting in PMAP_UPDATE_TLBS()
+diff --git a/osfmk/kern/kern_stackshot.c b/osfmk/kern/kern_stackshot.c
+index 8f9b7d6..7da1d16 100644
+--- a/osfmk/kern/kern_stackshot.c
++++ b/osfmk/kern/kern_stackshot.c
+@@ -593,7 +593,14 @@ SECURITY_READ_ONLY_LATE(static uint32_t) max_tracebuf_size = SANE_TRACEBUF_SIZE;
+ #if defined(__arm64__)
+ #define loop_wait_noguard() __builtin_arm_wfe()
+ #elif defined(__x86_64__)
+-#define loop_wait_noguard() __builtin_ia32_pause()
++/*
++ * BERINGIA: the CPUs of a stackshot wait for each other here with interrupts off; a hosted CPU yields to the host now
++ * and then (beringia_spin_yield, EXTERNAL_HEADERS/beringia_hosted.h), or a CPU in a host call that waits for a Linux
++ * interrupt under one of them never joins and every CPU spins forever.
++ */
++#include <beringia_hosted.h>
++static unsigned int beringia_stackshot_spins[MAX_CPUS];
++#define loop_wait_noguard() { __builtin_ia32_pause(); beringia_spin_yield(&beringia_stackshot_spins[cpu_number()]); }
+ #else
+ #define loop_wait_noguard()
+ #endif /* __x86_64__ */
