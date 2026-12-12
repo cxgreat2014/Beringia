@@ -18,7 +18,7 @@ spec.loader.exec_module(pd)
 
 PROGRAM = "/build/tools/macos/windowlist"
 MOUNT = "/mnt/image"
-# The window list agent as scripts/run/p1/run-p1.sh installs it (the user's session, after a login), and the
+# The window list agent as tests/acceptance/display-acceptance.sh installs it (the user's session, after a login), and the
 # one in the login window's session that snapshots before a login.
 AQUA = (["--aqua"], "org.beringia.windowlist")
 LOGINWINDOW = (["--session", "LoginWindow", "--interval", "2"], "org.beringia.windowlist-lw")

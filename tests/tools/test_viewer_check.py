@@ -4,7 +4,7 @@
 
     python3 tests/tools/test_viewer_check.py -v
 
-run-p1.sh and ws-metal-trial.sh start tools/viewer/beringia-viewer in the background once the boot has published the
+display-acceptance.sh and ws-metal-trial.sh start tools/viewer/beringia-viewer in the background once the boot has published the
 framebuffer. A missing binary, or one built before the option they pass (--fps), exits at once and the run boots
 headless. viewer_check refuses such a binary before the boot. This runs it on stand-in trees (a missing binary, one
 older than its source, one without --fps, a good one), on a copy of the real viewer built by its Makefile, and runs
@@ -19,14 +19,14 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 LIB = REPO / "scripts/lib/viewer.sh"
-P1 = REPO / "scripts/run/p1/run-p1.sh"
+ACCEPTANCE = REPO / "tests/acceptance/display-acceptance.sh"
 TRIAL = REPO / "gpu/dxg/scripts/ws-metal-trial.sh"
 MAKEFILE = "beringia-viewer: viewer.c\n\t@true\n"
 USAGE = "#!/bin/sh\necho 'usage: beringia-viewer [--view-only] %s[--seconds N]' >&2\nexit 2\n"
 
 
 def check(root):
-    # as the entries run it: run-p1.sh with set -uo pipefail, ws-metal-trial.sh with set -euo pipefail
+    # as the entries run it: display-acceptance.sh with set -uo pipefail, ws-metal-trial.sh with set -euo pipefail
     r = subprocess.run(["bash", "-c", 'set -uo pipefail; . "$1"; viewer_check "$2"', "-", LIB, root],
                        capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
@@ -111,21 +111,21 @@ class ViewerCheck(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
-    def test_p1_refuses_before_the_boot(self):
-        rc, out = self.run_entry_check(P1, self.tree(""))
+    def test_acceptance_refuses_before_the_boot(self):
+        rc, out = self.run_entry_check(ACCEPTANCE, self.tree(""))
         self.assertEqual(rc, 1, out)
         self.assertIn("viewer: ", out)
         self.assertIn("make -C ", out)
         self.assertNotIn("went on", out)
-        lines = P1.read_text().splitlines()
+        lines = ACCEPTANCE.read_text().splitlines()
         at = next(i for i, l in enumerate(lines) if "viewer_check \"$" in l)
         start = next(i for i, l in enumerate(lines) if "tools/viewer/beringia-viewer\" --instance" in l)
         boot = next(i for i, l in enumerate(lines) if l.startswith('say "booting'))
         self.assertLess(at, start)
         self.assertLess(at, boot)
 
-    def test_p1_goes_on_with_a_good_viewer(self):
-        rc, out = self.run_entry_check(P1, self.tree("[--fps] "))
+    def test_acceptance_goes_on_with_a_good_viewer(self):
+        rc, out = self.run_entry_check(ACCEPTANCE, self.tree("[--fps] "))
         self.assertEqual(rc, 0, out)
         self.assertIn("went on", out)
 

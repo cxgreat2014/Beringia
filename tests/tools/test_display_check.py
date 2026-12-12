@@ -3,8 +3,8 @@
 import pathlib, sys, tempfile, unittest
 repo = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo))
-sys.path.insert(0, str(repo / "tests/gpu"))
-from p1_check import check_evidence
+sys.path.insert(0, str(repo / "tests/acceptance"))
+from display_check import check_evidence
 
 PASS_A = """capture-probe: pid=1 user=501 exe=x seconds=60 fps=120
 capture-probe: TCC preflight=1 request=-1
@@ -46,7 +46,7 @@ def write_evidence(root, a, b, redwindow_log=REDWINDOW_LOG, tccd=""):
     if redwindow_log is not None:
         (root / "redwindow.log").write_text(redwindow_log)
 
-class P1CheckTest(unittest.TestCase):
+class DisplayCheckTest(unittest.TestCase):
     def test_both_phases_pass(self):
         with tempfile.TemporaryDirectory() as d:
             ev = pathlib.Path(d) / "ev"

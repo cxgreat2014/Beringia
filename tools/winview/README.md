@@ -364,5 +364,5 @@ object in the session namespace.
 - `--capture-compat` is for screenshots of a flip/MPO window only; it is not a display fallback
   and not a performance path.
 
-The real P1/P2/P3/soak gates are still PENDING; see
+The real capture-probe/capture-agent/capture-presenter/capture-soak gates are still PENDING; see
 `docs/research/2026-12-05-route-c-v1-acceptance.md` for the exact commands and observations.

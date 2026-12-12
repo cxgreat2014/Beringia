@@ -82,7 +82,7 @@ macOS 26.0（25A353）的文件放到 `~/beringia-work/assets/25A353`；64 个�
 scripts/toolchain/setup.sh                 # Linux 上的 Darwin 交叉工具链
 scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # 用苹果公开的源码编译 XNU
 scripts/kc/build-full.sh                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
-scripts/build/artifacts.sh --gate p1-gpu   # 桌面需要的全部产物，按依赖顺序构建
+scripts/build/artifacts.sh --gate display-acceptance   # 桌面需要的全部产物，按依赖顺序构建
 ```
 
 **5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，约 15 分钟）

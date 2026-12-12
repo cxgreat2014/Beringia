@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Sourced by the entries that start the live viewer before a boot (scripts/run/p1/run-p1.sh,
+# Sourced by the entries that start the live viewer before a boot (tests/acceptance/display-acceptance.sh,
 # gpu/dxg/scripts/ws-metal-trial.sh): the boot must never be headless.
 #
 #   viewer_check ROOT     0 when ROOT/tools/viewer/beringia-viewer can be started as the entries start it; otherwise

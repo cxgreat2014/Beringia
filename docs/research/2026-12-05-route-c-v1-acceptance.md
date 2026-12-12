@@ -7,22 +7,27 @@ was actually run on this machine and nothing more.
 
 No macOS guest was booted for this note, `runq` was not used, no VM was started, and no Apple
 binary or pseudocode is included. A local PASS is evidence for the local suite only; it is not
-evidence for P1, P2, P3 or the soak. The real gates need the run-queue machine and the user's
+evidence for capture-probe, capture-agent, capture-presenter or the soak. The real gates need the run-queue machine and the user's
 authorization, and they must be run there before V1 is called accepted.
+
+Names (2026-12-12): the four gates are `capture-probe`, `capture-agent`, `capture-presenter` and `capture-soak`.
+Until that day they were called P1, P2, P3 and Soak, and records and plans from before keep those names. The
+capture probe on the GPU display path is the display acceptance test (`tests/acceptance/display-acceptance.sh`,
+gate `display-acceptance`, until then `p1-gpu`).
 
 Branch `work-144hz`; C3's work completed at `c6b9efb`, the base for C4. C4's documentation
 commit is `0df1e0d`; it adds this note, `tests/gpu/route-c-docs-check.py` and the
 README/current-issues updates. The review pass that follows updates the same files.
 
 After the final whole-branch review, the fix wave (commit `6f1e8fd`) wired gpud's capture
-registry to the real viewer-link v2 server (previously the A3 sink was the only path, so P3's
+registry to the real viewer-link v2 server (previously the A3 sink was the only path, so capture-presenter's
 socket could not exist), added the integrated `capture-chain` stage, validated each frame's
 `total_len == stride * height` before assembly, reduced gpud's capture poll to 1 ms, added the
-agent's `--delay`/`--seconds 0` and the product `KeepAlive`, and corrected the P3
+agent's `--delay`/`--seconds 0` and the product `KeepAlive`, and corrected the capture-presenter
 distribution/object-path, product-TCC and input claims below. The 1 ms poll is what drains a
 capture ring: gpud does not announce `BGR_WAIT_DATA` for one, so the agent's doorbell kick is
 never armed and `kicks=` stays 0 (that plumbing is reserved/defensive, not an active wake-up).
-Every local stage was re-run at that commit (6/6); the real P1/P2/P3/soak gates remain PENDING.
+Every local stage was re-run at that commit (6/6); the real capture-probe/capture-agent/capture-presenter/capture-soak gates remain PENDING.
 
 ## 1. What V1 delivers
 
@@ -37,7 +42,7 @@ V1 shows guest windows on the Windows desktop beside the unchanged full-screen s
    `total_len == stride * height` at the frame's first chunk (a malformed frame is dropped whole,
    never copied), and publishes the newest complete frame over **viewer-link v2** to `vail-relay2`.
    gpud prints `viewer link v2 READY path=...` for the relay. For a capture-only test with no
-   relay (P2), `BERINGIA_CAPTURE_SINK=1` selects the old A3 sink, which acknowledges each frame at
+   relay (capture-agent), `BERINGIA_CAPTURE_SINK=1` selects the old A3 sink, which acknowledges each frame at
    once; that is a test/debug mode, not the product path, and a default run without a relay drops
    frames rather than pretending they were shown.
 3. `vail-relay2` runs in the WSLg **system distribution**, maps gpud's viewer-link v2 pool and
@@ -102,7 +107,7 @@ The runner builds `gpu/remote/scripts/build.sh`, `tests/gpu/build-agent-check.sh
 | `vail2-present` | `tools/winview/vail2_present_test.py` | native presenter, one window per surface, Present-then-ACK, lifecycle, eviction |
 
 The final whole-branch fix added `capture-chain`: before it, gpud's capture path stopped at the
-A3 sink and no code created the v2 server, so P3's socket could not exist. The chain stage starts
+A3 sink and no code created the v2 server, so capture-presenter's socket could not exist. The chain stage starts
 the real `beringia-gpud` on its loopback device, publishes 1080p frames through the real capture
 ring and registry, and has a fake relay assert SETUP, FRAME pixels, ACK, and both UNMAP paths
 (explicit UNMAP, epoch change and ring close). Its measured rate is printed; the floor is 55 frames/s.
@@ -110,7 +115,7 @@ ring and registry, and has a fake relay assert SETUP, FRAME pixels, ACK, and bot
 The v2 socket path was checked across distributions without a guest: gpud bound
 `/mnt/wslg/beringia-vail2.sock`, a `vail-relay2` started with `wsl.exe --system` (the WSLg system
 distribution) attached to it, and its `VAIL2_RELAY_DONE` line reported `setups=1`. That proves the
-path and the peer credentials; it is not P3 (no guest frames and no presenter).
+path and the peer credentials; it is not capture-presenter (no guest frames and no presenter).
 
 C3's recorded result was 5/5 at `9a36f09`; the C3 hardening at `e7ad559` and `c6b9efb` changed
 the checklists and the runner only. C4 re-ran those five stages at the C4 commit with 5/5
@@ -120,7 +125,7 @@ six stages at `6f1e8fd` with 6/6 PASS; `capture-chain` printed
 `frame 1 sum=045cd43a38f45383; 65 frames, 100.5 fps, kicks=0 over the 1080p rate case`, and
 gpud's `capture check ... frame=1 ... sum=045cd43a38f45383` matched it. `kicks=0` is the expected
 value: the 1 ms drain, not the doorbell, moves capture frames. The runner always
-reports P1/P2/P3/soak as PENDING in its summary, whatever the local stages say.
+reports capture-probe/capture-agent/capture-presenter/capture-soak as PENDING in its summary, whatever the local stages say.
 
 The stage runners can also be invoked one at a time; the plan's per-stage commands are:
 
@@ -142,7 +147,7 @@ python -I tests/gpu/route-c-docs-check.py
 It parses the fenced commands and backticked paths of this note, `tools/winview/README.md`,
 `tools/disk/README.md` and `docs/current-issues.md`, requires every repository-relative path
 to exist (a first segment one edit away from a repository root, such as `toolz` for `tools`, is
-a failure; an unrecognized prefix is warned), requires both the P1/P2/P3/Soak table and every
+a failure; an unrecognized prefix is warned), requires both the capture-probe/capture-agent/capture-presenter/capture-soak table and every
 per-task "Real gate" cell to stay PENDING, and runs `tests/gpu/route-c-e2e.py --help`, `--list`
 and `--real` plus the two Windows-side test runners with `--help`. It never boots, never calls
 runq and never runs a stage. A missing path, a gate wrongly marked PASS or a failing probe
@@ -161,16 +166,16 @@ Either option may be omitted; without both, the artifact check is skipped.
 
 ## 4. Real-run gates - ALL PENDING
 
-Nothing below has been run. P1 is the first go/no-go: if it fails, stop and evaluate C2/C3
-before building or running P2/P3.
+Nothing below has been run. capture-probe is the first go/no-go: if it fails, stop and evaluate C2/C3
+before building or running capture-agent/capture-presenter.
 
 | Gate | Status | What must be observed |
 |---|---|---|
-| P1 | PENDING | capture-probe: TCC preflight=1, one `redwindow` selected at layer 0, 60 s at >=55 frames/s, IOSurface checksum matches, resize/minimize/close handled |
-| P2 | PENDING | agent + gpud: `CAPTURE surfaces=1 dropped=0`, >=55 frames/s for 60 s, full-screen T5/T6 unchanged, path grant survives a tccd restart |
-| P3 | PENDING | two windows (the `--all --owner redwindow` pair): `CAPTURE surfaces=2`, each >=55 frames/s from the presenter's per-surface `presented=` and/or the relay's `published=`, full-screen stats `unknown=0`, capture `dropped=0`, full-screen still about 143.5/s, ACKs one-to-one, presenter RSS flat, the input observation in section 4 |
-| Soak | PENDING | the P3 setup for 1800 s: no crash/restart, RSS and slots bounded and flat, both window rates and the full-screen rate hold |
-| Product TCC (P1b/P2b) | PENDING | install with `--request`; approve the prompt; confirm `preflight=1` and a stream; relaunch and confirm the saved grant (section 4) |
+| capture-probe | PENDING | capture-probe: TCC preflight=1, one `redwindow` selected at layer 0, 60 s at >=55 frames/s, IOSurface checksum matches, resize/minimize/close handled |
+| capture-agent | PENDING | agent + gpud: `CAPTURE surfaces=1 dropped=0`, >=55 frames/s for 60 s, full-screen T5/T6 unchanged, path grant survives a tccd restart |
+| capture-presenter | PENDING | two windows (the `--all --owner redwindow` pair): `CAPTURE surfaces=2`, each >=55 frames/s from the presenter's per-surface `presented=` and/or the relay's `published=`, full-screen stats `unknown=0`, capture `dropped=0`, full-screen still about 143.5/s, ACKs one-to-one, presenter RSS flat, the input observation in section 4 |
+| capture-soak | PENDING | the capture-presenter setup for 1800 s: no crash/restart, RSS and slots bounded and flat, both window rates and the full-screen rate hold |
+| Product TCC (capture-probe and capture-agent with the product prompt) | PENDING | install with `--request`; approve the prompt; confirm `preflight=1` and a stream; relaunch and confirm the saved grant (section 4) |
 
 ### Preconditions for every gate
 
@@ -189,19 +194,19 @@ before building or running P2/P3.
   (`$BERINGIA_WORK/wt/gpu-main/build/tools/macos`, `BERINGIA_BUILD` in `local.env`); substitute
   it if the run uses another build.
 
-### P1 - capture-probe (first go/no-go)
+### capture-probe (first go/no-go)
 
 Build and check the artifacts first; the run's preflight repeats the check before boot:
 
 ```
 . scripts/lib/env.sh
-export BERINGIA_GATE=p1
-scripts/build/artifacts.sh --gate p1
-python3 -I tools/build/check_artifacts.py --gate p1
+export BERINGIA_GATE=capture-probe
+scripts/build/artifacts.sh --gate capture-probe
+python3 -I tools/build/check_artifacts.py --gate capture-probe
 ```
 
-The pipe+present2 variant uses `BERINGIA_GATE=p1-gpu` with the same two commands and
-`--gate p1-gpu`; it also requires the four GPU boot tokens and `system.cryptex.img`.
+The pipe+present2 variant uses `BERINGIA_GATE=display-acceptance` with the same two commands and
+`--gate display-acceptance`; it also requires the four GPU boot tokens and `system.cryptex.img`.
 
 The gate build above already produced `capture-probe`, `redwindow` and `beringia-capture` in
 `$BERINGIA_BUILD/tools/macos`; do not rebuild them after the manifest is written.
@@ -213,7 +218,7 @@ with `--owner redwindow --delay 30 --fps 120 --verbose`, grants ScreenCapture by
 user TCC database (`tcc-grant.py`, then `--user`), and enables sshd (`remote-login.py`):
 
 ```
-scripts/run/experiment.sh --note "P1 capture-probe" --keep-running --shots 60,120,180 \
+scripts/run/experiment.sh --note "capture-probe" --keep-running --shots 60,120,180 \
   --do "3:tools/net/beringia-net.sh up" \
   --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 120 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "tools/macos/wait-go.sh" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
@@ -221,7 +226,7 @@ scripts/run/experiment.sh --note "P1 capture-probe" --keep-running --shots 60,12
 **The GUI account and the user TCC database are per-run.** The golden image carries neither the
 account nor a user TCC database, so `gui-user.py` (uid 501, automatic login) must run in every GUI
 patch; without it no Aqua LaunchAgent starts. Without `hosted-settings.py` the first login also
-shows the Keyboard Setup Assistant (the virtual keyboard is unidentified): the 2026-12-05 P1
+shows the Keyboard Setup Assistant (the virtual keyboard is unidentified): the 2026-12-05 capture-probe
 attempt sat on that pane. An Aqua agent's ScreenCapture request is a
 user-context request, which a row in the system database does not cover, hence the second
 `tcc-grant.py --user` (it creates the user database from the system one). `remote-login.py` leaves
@@ -241,7 +246,7 @@ launched with `--level 0` or the selector finds nothing and the probe exits 4.
 `getShareableContent` exactly once. `redwindow` is installed before it as a `RunAtLoad`
 LaunchAgent and its 640x400 layer-0 window must already be on screen when the delay ends; if it
 is not, the probe exits 4 (`no matching window`). Exit 4 is an ordering/enumeration failure, not
-a TCC failure: increase `--delay` and rerun, and do not record it as a P1 go/no-go result. No
+a TCC failure: increase `--delay` and rerun, and do not record it as a capture-probe go/no-go result. No
 window id is needed because `--owner redwindow` selects the window; for an explicit id, run
 `capture-probe --list` once - it prints the enumerated `[i] id=... layer=... owner=...` lines
 and returns before `selected id=...`.
@@ -267,12 +272,12 @@ checked against the redwindow's known top-left red and middle-row green.
 **tccd restart by process (2026-12-06 run).** The 2026-12-06 controlled run's
 `launchctl kickstart -k system/com.apple.tccd` answered
 `Could not find service "com.apple.tccd" in domain for system`, so the daemon never restarted; the
-service label/domain is not assumed again. `run-p1.sh` now restarts tccd by process: `pgrep -x
+service label/domain is not assumed again. `display-acceptance.sh` now restarts tccd by process: `pgrep -x
 tccd` before, `sudo pkill -x tccd`, and `pgrep -x tccd` 2 s later; it writes `before=... after=...`
 to `tccd-restart.log` and `tccd_restarted=1` to `summary.txt` only when both pids exist and differ.
-`tests/gpu/p1_check.py` requires the marker when it is present and falls back to the
+`tests/acceptance/display_check.py` requires the marker when it is present and falls back to the
 `tccd-restart.log` heuristic for older evidence, so a rerun has to show a clean restart before the
-P1 gate row can change.
+capture-probe gate row can change.
 
 **A capture-rate test needs an animating window.** ScreenCaptureKit delivers a real frame only
 when the window's content changes: a static window gives one frame with an IOSurface and then
@@ -298,29 +303,29 @@ Required observations:
   stream.
 - PASS only if all of the above hold; otherwise this is the go/no-go failure to escalate.
 
-**Evidence and checkers.** `run-p1.sh` leaves one evidence directory per run under
-`$BERINGIA_WORK/p1/evidence-*`. Judge it with both tools:
+**Evidence and checkers.** `display-acceptance.sh` leaves one evidence directory per run under
+`$BERINGIA_WORK/acceptance/display-*`. Judge it with both tools:
 
 ```
 python3 -I tools/debug/rates.py EVIDENCE_DIR
-python3 -I tests/gpu/p1_check.py --evidence EVIDENCE_DIR
+python3 -I tests/acceptance/display_check.py --evidence EVIDENCE_DIR
 ```
 
 `rates.py` prints the probe A/B rates, seed changes per second, guest presents per second (with
-its basis), viewer fps and gpud `display_process`. `p1_check.py` prints `PENDING` with one reason
+its basis), viewer fps and gpud `display_process`. `display_check.py` prints `PENDING` with one reason
 per line (exit 2) or a passing exit 0, and now covers the tccd-restart and window-hide rules, not
-only the rate. A `PENDING` from `p1_check.py` (or a `rates.py` parse that cannot produce the three
-rates) leaves the P1 gate row PENDING.
+only the rate. A `PENDING` from `display_check.py` (or a `rates.py` parse that cannot produce the three
+rates) leaves the capture-probe gate row PENDING.
 
-### P2 - agent + beringia-gpud (one window)
+### capture-agent - agent + beringia-gpud (one window)
 
 Build and check the artifacts first:
 
 ```
 . scripts/lib/env.sh
-export BERINGIA_GATE=p2
-scripts/build/artifacts.sh --gate p2
-python3 -I tools/build/check_artifacts.py --gate p2
+export BERINGIA_GATE=capture-agent
+scripts/build/artifacts.sh --gate capture-agent
+python3 -I tools/build/check_artifacts.py --gate capture-agent
 ```
 
 Build check (executable locally, already PASS):
@@ -333,23 +338,23 @@ One image patch installs `redwindow` and the agent, then grants TCC by path. The
 `--delay 20` so its single enumeration happens after `redwindow`'s window exists:
 
 ```
-export BERINGIA_CAPTURE_SINK=1      # P2 has no relay: the A3 test sink acknowledges each frame
-scripts/run/experiment.sh --note "P2 agent one window" --keep-running \
+export BERINGIA_CAPTURE_SINK=1      # capture-agent has no relay: the A3 test sink acknowledges each frame
+scripts/run/experiment.sh --note "capture-agent agent one window" --keep-running \
   --do "3:tools/net/beringia-net.sh up" \
   --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 60 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
 
 `BERINGIA_CAPTURE_SINK=1` is inherited by the trial's `beringia-gpud` and selects the A3 sink:
-the frame reaches the registry and is acknowledged at once, exactly as A3/P2 measured before
+the frame reaches the registry and is acknowledged at once, exactly as A3/capture-agent measured before
 viewer-link v2 existed. It is a capture-only test mode. Without it gpud publishes over
 viewer-link v2 and, with no relay connected, both slots fill and later frames are counted as
-dropped (`CAPTURE dropped=`), which is the correct product default and not a P2 failure.
+dropped (`CAPTURE dropped=`), which is the correct product default and not a capture-agent failure.
 
-**Ordering.** Both are `RunAtLoad` LaunchAgents; the agent's `--delay 20` is what keeps P2 from
+**Ordering.** Both are `RunAtLoad` LaunchAgents; the agent's `--delay 20` is what keeps capture-agent from
 racing its own window. `redwindow` must be installed with `--level 0` (the selector drops
 layer != 0), or no run can succeed. Exit 4 is an ordering/enumeration failure, not a capture/TCC
 failure: increase `--delay` and rerun (or confirm the window with the agent's `--list`) instead of
-scoring P2. First isolate the transport with no window at all:
+scoring capture-agent. First isolate the transport with no window at all:
 `beringia-capture --synthetic --seconds 60 --fps 60`.
 
 Required observations:
@@ -363,15 +368,15 @@ Required observations:
   rerun, and confirm the path grant still produces `surfaces=1`; record both runs
   in `docs/research/2026-12-05-route-c-update.md`.
 
-### P3 - relay + presenter + full-screen regression (two windows)
+### capture-presenter - relay + presenter + full-screen regression (two windows)
 
 Build and check the artifacts first:
 
 ```
 . scripts/lib/env.sh
-export BERINGIA_GATE=p3
-scripts/build/artifacts.sh --gate p3
-python3 -I tools/build/check_artifacts.py --gate p3
+export BERINGIA_GATE=capture-presenter
+scripts/build/artifacts.sh --gate capture-presenter
+python3 -I tools/build/check_artifacts.py --gate capture-presenter
 ```
 
 The gate build above already produced the winview binaries; use the registered directory:
@@ -383,7 +388,7 @@ OUT="$BERINGIA_BUILD/tools/winview"
 One image patch installs two `redwindow` instances (two windows) and the agent, then grants TCC:
 
 ```
-scripts/run/experiment.sh --note "P3 two windows" --keep-running \
+scripts/run/experiment.sh --note "capture-presenter two windows" --keep-running \
   --do "3:tools/net/beringia-net.sh up" \
   --image-patch 'patch() { m=$1; python3 -I tools/disk/hosted-settings.py "$m" && python3 -I tools/disk/gui-user.py "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 60 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 --animate 60 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m" && python3 -I tools/disk/remote-login.py "$m"; }; patch'
 ```
@@ -398,7 +403,7 @@ others 60. `--delay 30` keeps the agent's one enumeration after both windows exi
 agent's `--delay 30` is the ordering guarantee; if exit 4 still recurs (enumeration before the
 windows), rerun the experiment or relaunch the agent with
 `launchctl kickstart -k gui/$(id -u)/org.beringia.capture` once the windows exist, and do not
-score P3 on an exit-4 run. `redwindow` must be installed with `--level 0` (the selector drops
+score capture-presenter on an exit-4 run. `redwindow` must be installed with `--level 0` (the selector drops
 layer != 0), or no run can succeed.
 
 gpud prints `viewer link v2 READY path=...` when it starts: that is the relay's `--link` path
@@ -445,12 +450,12 @@ Required observations:
   focused the expected window (e.g. the redwindow or a terminal brought forward). Then click a
   point of window A that is covered by window B: the click reaches B, the window on top. Record
   both, because V1 input is global HID routing (see section 5).
-- T-P2 uses one window (`surfaces=1`); T-P3 uses two windows (`surfaces=2`).
+- capture-agent uses one window (`surfaces=1`); capture-presenter uses two windows (`surfaces=2`).
 
-### Soak - 30 minutes (real gate only)
+### capture-soak - 30 minutes (real gate only)
 
 `python -I tests/gpu/route-c-e2e.py --soak 1800` prints this procedure and exits 2 locally; it
-never runs a fake soak. On the run-queue machine, keep the P3 setup (two windows, full-screen
+never runs a fake soak. On the run-queue machine, keep the capture-presenter setup (two windows, full-screen
 viewer, relay, presenter) running for 1800 s without a restart, sampling every 60 s:
 
 - presenter RSS and thread/handle counts;
@@ -464,9 +469,9 @@ full-screen stats line keeps `unknown=0` throughout, and gpud's `CAPTURE` and `V
 lines keep `dropped=` bounded/flat. Record run id, commit, commands and observations in
 `docs/research/2026-12-05-route-c-update.md` before the next boot.
 
-### Product TCC prompt (P1b/P2b) - PENDING
+### Product TCC prompt (capture-probe and capture-agent with the product prompt) - PENDING
 
-The P1/P2 runs above grant screen capture **by path** (`tools/disk/tcc-grant.py`); they never
+The capture-probe/capture-agent runs above grant screen capture **by path** (`tools/disk/tcc-grant.py`); they never
 exercise `CGRequestScreenCaptureAccess` from an Aqua LaunchAgent, which is the product path.
 This is not delivered or verified yet: it is PENDING until the following run is recorded.
 
@@ -495,11 +500,11 @@ This is not delivered or verified yet: it is PENDING until the following run is 
 | Topic | V1 behaviour |
 |---|---|
 | Window rate | 60 fps by default; every window of the frontmost application may run at 120 fps (`--all`, no `--fps`). Per-window 144 is not in V1. |
-| Display assumption | Fixed 1920x1080 guest display with `pointPixelScale == 1` (1:1 point/pixel). Input is scaled to the guest HID's absolute 0..32767 axes as `round(guest_abs * 32767 / 1920 or 1080)`. Non-1080p, Retina/non-1:1 and multi-display are not handled; P2 records the actual scale. |
+| Display assumption | Fixed 1920x1080 guest display with `pointPixelScale == 1` (1:1 point/pixel). Input is scaled to the guest HID's absolute 0..32767 axes as `round(guest_abs * 32767 / 1920 or 1080)`. Non-1080p, Retina/non-1:1 and multi-display are not handled; capture-agent records the actual scale. |
 | Full-screen | Surface 0 is reserved for the display ring. The B7 state machine and the existing full-screen presenter are untouched; window surfaces are separate (1..16) and topmost beside it. |
 | Close and eviction | `WM_CLOSE` hides the Windows window and stops presenting/ACKing that surface. V1 cannot stop the guest's SCK stream or close the guest window; the relay's 500 ms stall policy releases the unACKed slots and the guest keeps capturing. At 16 surfaces a hidden/minimized window is evicted first, otherwise the surface is rejected and counted. |
-| Modes and input | `Alt+F11` toggles window visibility (capture, Present and ACKs continue; full-screen unaffected). `Alt+drag` moves a window; without Alt the whole client area is guest input, and **Alt+Enter is forwarded to the guest**, not taken as exclusive fullscreen (every surface HWND has `MakeWindowAssociation(DXGI_MWA_NO_ALT_ENTER)`). Input is **global HID routing**: the relay writes each event to the guest's `/dev/beringia-input`, so the guest's own focused window receives keys; clicking an occluded Windows window hits whatever window is on top in the guest. V1 has no per-surface targeting or guest-side window activation; the P3 gate records this observation. Window placement is a fixed cascade in Windows, not the guest window's screen origin; the guest origin is used only to map pointer coordinates. |
-| TCC | **Product prompt path: PENDING** (P1b/P2b in section 4; not yet run). It installs an Aqua LaunchAgent with `--request`, so the first launch calls `CGRequestScreenCaptureAccess` and macOS shows the Screen Recording prompt; later launches should find `preflight=1` and rely on the saved grant. P1/P2 use path-based grants (`probe-daemon.py --aqua` plus `tools/disk/tcc-grant.py`), which do **not** exercise the prompt. `--agent` would install the program in both the LoginWindow and Aqua sessions; the gates install one Aqua session instead. If capture is not authorized, the agent exits 3 before starting a stream; no half-stream is produced. |
+| Modes and input | `Alt+F11` toggles window visibility (capture, Present and ACKs continue; full-screen unaffected). `Alt+drag` moves a window; without Alt the whole client area is guest input, and **Alt+Enter is forwarded to the guest**, not taken as exclusive fullscreen (every surface HWND has `MakeWindowAssociation(DXGI_MWA_NO_ALT_ENTER)`). Input is **global HID routing**: the relay writes each event to the guest's `/dev/beringia-input`, so the guest's own focused window receives keys; clicking an occluded Windows window hits whatever window is on top in the guest. V1 has no per-surface targeting or guest-side window activation; the capture-presenter gate records this observation. Window placement is a fixed cascade in Windows, not the guest window's screen origin; the guest origin is used only to map pointer coordinates. |
+| TCC | **Product prompt path: PENDING** (capture-probe and capture-agent with the product prompt in section 4; not yet run). It installs an Aqua LaunchAgent with `--request`, so the first launch calls `CGRequestScreenCaptureAccess` and macOS shows the Screen Recording prompt; later launches should find `preflight=1` and rely on the saved grant. capture-probe/capture-agent use path-based grants (`probe-daemon.py --aqua` plus `tools/disk/tcc-grant.py`), which do **not** exercise the prompt. `--agent` would install the program in both the LoginWindow and Aqua sessions; the gates install one Aqua session instead. If capture is not authorized, the agent exits 3 before starting a stream; no half-stream is produced. |
 | Not in V1 | C2's `SLContentStream`, C3's in-WindowServer `WSCaptureStream`, per-window 144, multi-display/DPI, menu-bar/Dock windowing, code signing, notarization and an installer (P6). |
 | Bounds | At most 16 window surfaces (VAIL v2 table), two slots per surface. The window pool, the link2 pool (256 MiB) and the VAIL section (256 MiB) are bounded; over-cap publishes/rejections are counted, never silently retried into an unbounded queue. |
 
@@ -522,7 +527,7 @@ python3 -I tools/disk/probe-daemon.py --aqua --keepalive org.beringia.capture \
 ```
 
 `--request` is what makes the first product launch prompt; this path is PENDING (section 4,
-P1b/P2b) until a run records it. To start the agent immediately after approving the prompt (or
+capture-probe and capture-agent with the product prompt) until a run records it. To start the agent immediately after approving the prompt (or
 after an exit-3 launch), run `launchctl kickstart -k gui/$(id -u)/org.beringia.capture`.
 
 `--fps` outside 1..240 and `--seconds` outside 0..3600 are silently clamped to the defaults
@@ -546,11 +551,11 @@ The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least 
 reached the ring, and exits 3 at preflight when capture is not authorized. `--request` is what
 makes the first product launch prompt; later launches rely on the saved grant. `--synthetic`
 writes patterned frames without ScreenCaptureKit and exists to separate a ring/agent failure
-from an SCK/TCC failure during P2; it is not a product mode.
+from an SCK/TCC failure during capture-agent; it is not a product mode.
 
 ### 6.2 Relay and window presenter
 
-The gate build (`scripts/build/artifacts.sh --gate p3` or `soak`) already produced the Windows
+The gate build (`scripts/build/artifacts.sh --gate capture-presenter` or `capture-soak`) already produced the Windows
 binaries; use the registered directory:
 
 ```

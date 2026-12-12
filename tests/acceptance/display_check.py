@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""P1 acceptance checker: turn one run's evidence directory into PASS or PENDING reasons.
+"""Display acceptance checker: turn one run's evidence directory into PASS or PENDING reasons.
 
-    python3 -I tests/gpu/p1_check.py --evidence DIR [--json]
+    python3 -I tests/acceptance/display_check.py --evidence DIR [--json]
 
 The run has two capture-probe phases: phase A (probe1.log) and phase B (probe2.log, after the TCC
 daemon restart and the second agent start). Both phases must satisfy every rule; phase B's
@@ -38,9 +38,9 @@ _SUMMARY_EVENTS = ("resized", "shown", "closed")
 _REDWINDOW_EVENTS = ("resized", "hidden", "shown", "closed")
 # Lines in tccd-restart.log that mean the kickstart did not restart the daemon.
 _TCCD_FAILURES = ("Could not find service", "Could not kickstart", "No such process")
-# summary.txt's authoritative restart signal: run-p1.sh writes 1 only when tccd's pid changed.
+# summary.txt's authoritative restart signal: display-acceptance.sh writes 1 only when tccd's pid changed.
 _TCCD_MARKER_RE = re.compile(r"^tccd_restarted=(\d+)[ \t]*$", re.MULTILINE)
-# tccd-restart.log's pid line: run-p1.sh writes before=<pid> after=<pid> ("none" when not running).
+# tccd-restart.log's pid line: display-acceptance.sh writes before=<pid> after=<pid> ("none" when not running).
 _TCCD_PIDS_RE = re.compile(r"^before=(\S+) after=(\S+)[ \t]*$", re.MULTILINE)
 
 
@@ -108,7 +108,7 @@ def _window_events_ok(evidence_dir):
 def _tccd_restart_reason(evidence_dir):
     """Reason string when phase B's tccd restart is missing or failed, else None.
 
-    summary.txt's tccd_restarted marker is authoritative when present: run-p1.sh
+    summary.txt's tccd_restarted marker is authoritative when present: display-acceptance.sh
     writes 1 only after tccd's pid changed across the process restart. Older
     evidence without the marker falls back to tccd-restart.log, where an empty
     file records a restart that printed nothing, i.e. it succeeded; when the log
@@ -158,7 +158,7 @@ def check_evidence(evidence_dir):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Check a P1 run's evidence against the acceptance rules.")
+        description="Check a display acceptance run's evidence against the acceptance rules.")
     parser.add_argument("--evidence", required=True, type=pathlib.Path,
                         help="run evidence directory")
     parser.add_argument("--json", action="store_true",

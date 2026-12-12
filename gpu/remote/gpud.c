@@ -48,7 +48,7 @@
  * GPU_KICK doorbell path is never armed there (the kick plumbing is kept as reserved/defensive code, not an active
  * wake-up); a presenter that stops acknowledging turns its surface STALLED after 500 ms.
  * BERINGIA_CAPTURE_SINK=1 selects the old A3 sink (record the frame, ACK at once) for a capture-only test such as
- * P2, which has no relay; it is a test/debug mode, never the product path. BERINGIA_VIEWER_LINK2=0 disables the v2
+ * capture-agent, which has no relay; it is a test/debug mode, never the product path. BERINGIA_VIEWER_LINK2=0 disables the v2
  * link.
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
@@ -1944,9 +1944,9 @@ static void capture_link_unmap(void *ctx, uint32_t surface_id, uint64_t epoch)
 }
 
 /*
- * The A3 sink, kept for capture-only tests (BERINGIA_CAPTURE_SINK=1) such as P2, which has no relay: record that the
+ * The A3 sink, kept for capture-only tests (BERINGIA_CAPTURE_SINK=1) such as capture-agent, which has no relay: record that the
  * frame reached the assembly buffer and acknowledge it immediately, so both slots do not stay busy until the 500 ms
- * stall. It must never be the default: P3's whole point is that the frames reach the relay and the presenter.
+ * stall. It must never be the default: capture-presenter's whole point is that the frames reach the relay and the presenter.
  */
 static int capture_sink_publish(void *ctx, const struct capture_frame_meta *m, const void *pixels)
 {
@@ -2355,7 +2355,7 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
  * A ring the supervisor serves itself (display, capture) can be taken back before its CLOSE is read: bh_gpu_reset
  * revokes every ring at once when the loader unloads (host/gpu.c, README.md), and a close the daemon has not confirmed
  * is revoked after 1 s. The next touch of the ring's pages is then SIGBUS (host/gpu.c, gpu_fault), and it ended the
- * daemon at the end of P1 and T12 trial runs: bgr_sleep_end on the display ring, right after the poll that the CLOSE
+ * daemon at the end of display acceptance and T12 trial runs: bgr_sleep_end on the display ring, right after the poll that the CLOSE
  * records woke (four core dumps of 2026-12-07 read, of the ten in WSL's crash folder). The handler puts anonymous pages
  * where the ring was mapped, so that the access completes on memory nobody shares, and marks the ring revoked; the loop
  * then neither drains nor waits on it, and unmaps it once it has read the CLOSE that came with the revocation. A fault

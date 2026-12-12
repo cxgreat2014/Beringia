@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Build one or more artifacts in dependency order, with provenance.
 
-    python3 -I tools/build/build_artifacts.py --gate p1-gpu
+    python3 -I tools/build/build_artifacts.py --gate display-acceptance
     python3 -I tools/build/build_artifacts.py --names gpud,winview
     python3 -I tools/build/build_artifacts.py gpud --dry-run
 

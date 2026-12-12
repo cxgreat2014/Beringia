@@ -7,7 +7,7 @@ committed; the repository holds sources and documentation only.
 |---|---|---|
 | source | a git worktree such as `/home/solar/wt/gpu-main` | tracked sources; no binaries, images, Apple binaries or pseudocode |
 | build | `$BERINGIA_BUILD` for this tree, plus the shared `$BERINGIA_WORK/gpu/{remote,dist,dzn}` | build outputs, each artifact directory with a `manifest.json` |
-| run | `$BERINGIA_RUNS_DIR/<run id>` and `$BERINGIA_WORK/p1/evidence-*` | `preflight.json`, `preflight.env`, `meta.txt`, console and stage logs |
+| run | `$BERINGIA_RUNS_DIR/<run id>` and `$BERINGIA_WORK/acceptance/display-*` | `preflight.json`, `preflight.env`, `meta.txt`, console and stage logs |
 | archive | `$BERINGIA_WORK/archive/<YYYY-MM-DD>/` | cleanup output; the tool archives, it does not delete |
 
 ## Build artifacts and manifests
@@ -34,7 +34,7 @@ in the repository.
 
 Cleanup never moves or deletes these top-level names under `$BERINGIA_WORK`:
 `secrets`, `assets`, `deps`, `toolchain`, `kdk`, `src`, `wt`, `gpu`, `build`,
-`runq` and `p1`, and it never touches the repository itself. The protection
+`runq`, `acceptance` and `p1`, and it never touches the repository itself. The protection
 check resolves symlinks, so a link named like an experiment does not bypass it.
 
 ## Cleanup
@@ -44,5 +44,5 @@ old experiment directories (`build144-*`, `build-main-*`, `c0-*`, `c1-*`,
 `c2-*`, `cleanup-*`, `e2e-*`) into `archive/<date>/`. Run directories are only
 reported as candidates; deleting them requires an explicit `--delete-runs`.
 
-The P1 evidence under `$BERINGIA_WORK/p1` and the secret store under
+The display acceptance evidence under `$BERINGIA_WORK/acceptance` (before 2026-12-12: `$BERINGIA_WORK/p1`) and the secret store under
 `$BERINGIA_WORK/secrets` are permanent.

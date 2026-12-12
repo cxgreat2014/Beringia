@@ -25,7 +25,7 @@ baseline is run `20261207-012709` ([docs/baseline.md](docs/baseline.md)): on 4 h
 compositing into the framebuffer, it passes 17 end-to-end checks and fails none (the desktop and the Dock's icons
 drawn, a DHCP lease, `beringia exec`, Google Chrome taking typing, opening its menus and scrolling, a clean halt).
 Since 2026-12-01 the remote Metal device has reached WindowServer: stage 1's ring was committed on 2026-12-02
-(`be0bbd8`, `1346fdf`), and in P1 run `20261206-025613` WindowServer renders on the host's GPU and the display ring
+(`be0bbd8`, `1346fdf`), and in display acceptance run `20261206-025613` WindowServer renders on the host's GPU and the display ring
 showed all 2099 frames it was sent. CI exists since 2026-12-02 (`f4a7365`). The work log of 2026-12-04..05 is
 [docs/research/2026-12-04-06-worklog.md](docs/research/2026-12-04-06-worklog.md).
 
@@ -44,8 +44,8 @@ making a new frame every 6.944 ms and each one presented
 
 | Part | Measured | Evidence |
 |---|---|---|
-| macOS's frames: P1's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `/home/solar/beringia-work/p1/evidence-<id>/`; `tests/gpu/route-c-e2e.py:409`; run `20261206-025613` |
-| What a frame waits for in the guest | Of 1,909 samples of WindowServer's main thread: 742 in CoreDisplay's two waits a frame (the host finishing the frame, the scanout's readback), 464 in the window capture P1 itself runs, 188 hashing buffers at commit | run `20261209-115515`: `windowserver-sample.txt`; [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md), section 6 |
+| macOS's frames: the display acceptance test's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `/home/solar/beringia-work/acceptance/display-<id>/`; `tests/gpu/route-c-e2e.py:409`; run `20261206-025613` |
+| What a frame waits for in the guest | Of 1,909 samples of WindowServer's main thread: 742 in CoreDisplay's two waits a frame (the host finishing the frame, the scanout's readback), 464 in the window capture the display acceptance test itself runs, 188 hashing buffers at commit | run `20261209-115515`: `windowserver-sample.txt`; [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md), section 6 |
 | The first true-GPU baseline, 1280x800 | 4.949 display updates a second over 454 s; the daemon's readback 7.291 ms on average | run `20261204-214144`: `trial/frame-budget.md` |
 | The Windows side alone: the VAIL relay and a D3D11 presenter, synthetic frames, no guest | 17,263 new frames uploaded in 120 s (143.86 a second), 143.98 presents a second | `/home/solar/beringia-work/build144-b4/vail/present-20261205-003/present.log` |
 
@@ -202,7 +202,7 @@ Tracked as issues once the repository is public; listed here so they are not for
   would need our own trust cache for Beringia's binaries.
 - **Sandbox and JIT.** WindowServer's sandbox denies run-time code generation, which the CPU Metal device needs, and
   stays as macOS ships it: WindowServer gets Metal from the remote device (`beringia_metal=2`, ADR 0008), which
-  compiles no shaders in the process (P1 run `20261207-155131`: WindowServer's ring open, no device-open failure);
+  compiles no shaders in the process (display acceptance run `20261207-155131`: WindowServer's ring open, no device-open failure);
   with the CPU device (`beringia_metal=1`) it composites in software.
 - **Kernel collection on Linux.** The legacy prelinked kernel works (`tools/kc`); an x86_64 `MH_FILESET` boot KC
   without `kmutil` is not needed so far.

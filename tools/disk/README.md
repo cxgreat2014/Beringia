@@ -135,7 +135,7 @@ The log is `/var/tmp/org.beringia.capture.log`; the agent exits 0 once at least 
 waits N seconds before its single window enumeration, so a `RunAtLoad` agent installed beside its window does not
 exit 4 first; `--seconds 0` runs until SIGINT/SIGTERM. `--all` captures up to 16 on-screen layer-0 windows (every
 window of the frontmost application at 120 fps, the rest at 60 unless `--fps` says otherwise), and `--synthetic`
-writes patterned frames without ScreenCaptureKit, so a failed P2 run can be narrowed to the ring/agent or to
+writes patterned frames without ScreenCaptureKit, so a failed capture-agent run can be narrowed to the ring/agent or to
 SCK/TCC. A closed window is withdrawn from the host and its stream stopped; a minimized one is withdrawn (Blank)
 and returns under a new epoch; a resized window gets an updated stream configuration so the epoch moves with its new
 geometry. Out-of-range `--fps`/`--seconds` values are silently clamped to 60, and `--delay` outside 0..600 is ignored.
@@ -148,7 +148,7 @@ prompt for the user (later launches find `preflight=1` and rely on the saved gra
 survives reboots). `--seconds 0` keeps it running until a signal, `--delay 20` waits for the
 login session's windows, and `--keepalive` restarts it after a crash (a signal); an ordinary exit
 (exit 3/8 or a deliberate stop) is not restarted.
-This path is **PENDING**: P1/P2 grant by path and have not exercised the prompt; see
+This path is **PENDING**: capture-probe/capture-agent grant by path and have not exercised the prompt; see
 `docs/research/2026-12-05-route-c-v1-acceptance.md` section 4. Omit `--fps` so `--all` keeps the
 V1 rates (the frontmost application's windows 120 fps, the rest 60):
 
@@ -182,5 +182,5 @@ Fallback: do not start the agent (or the relay/presenter) and no window surface 
 full-screen B7 path is unaffected. If an older host rejects the capture/open flag or the
 OPEN_FLAGS method, the agent exits 8 before sending a frame rather than producing a partial one.
 A relay that rejects the v2 messages or disconnects does not stop the agent: gpud drops/stalls
-frames (counted) and the agent keeps capturing. The real P1/P2/P3/soak gates are still PENDING; see
+frames (counted) and the agent keeps capturing. The real capture-probe/capture-agent/capture-presenter/capture-soak gates are still PENDING; see
 `docs/research/2026-12-05-route-c-v1-acceptance.md`.

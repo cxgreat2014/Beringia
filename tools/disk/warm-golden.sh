@@ -62,11 +62,11 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$cold" || die "
 . "$root/scripts/lib/display.sh"
 why=$(display_prereq) || die "$why"
 bundle=${WARM_BUNDLE_DIR:-$BERINGIA_WORK/gpu/dzn/remote-client}/XnuCpuMetal.bundle
-[ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate p1-gpu)"
+[ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate display-acceptance)"
 # as the owner of the tree: the checker asks git for the commit, and git refuses a repository of another user
 owner=$(stat -c %U "$root")
-runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate p1-gpu > /dev/null ||
-	die "the p1-gpu artifacts are stale (as $owner: scripts/build/artifacts.sh --gate p1-gpu)"
+runuser -u "$owner" -- python3 -I "$root/tools/build/check_artifacts.py" --gate display-acceptance > /dev/null ||
+	die "the display-acceptance artifacts are stale (as $owner: scripts/build/artifacts.sh --gate display-acceptance)"
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 
 ev=$BERINGIA_WORK/evidence/warm-golden-$(date +%Y%m%d-%H%M%S)

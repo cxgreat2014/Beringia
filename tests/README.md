@@ -7,6 +7,9 @@
 - `gpu/`: `/dev/beringia-gpu` (`host/gpu.c`) without macOS: the host modules of both instances with their devices,
   then a test module with `host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
   xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; gpu/remote/README.md).
+- `acceptance/`: the display acceptance test (`tests/acceptance/display-acceptance.sh`, as root through the run queue:
+  the desktop on the GPU display path with the capture probe on a test window) and the checker of its evidence
+  (`tests/acceptance/display_check.py`); docs/development/testing.md.
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
 - `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
 - `fs/`: BeringiaFS without macOS (`tests/fs/fstest.py`: `beringia-fsd` against a new folder through the protocol,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""The P1 entry's and the T12 trial's image patches write the Data volume only.
+"""The display acceptance entry's and the T12 trial's image patches write the Data volume only.
 
     python3 tests/tools/test_image_patch_data_only.py -v
 
@@ -20,7 +20,7 @@ import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-P1 = REPO / "scripts/run/p1/run-p1.sh"
+ACCEPTANCE = REPO / "tests/acceptance/display-acceptance.sh"
 TRIAL = REPO / "gpu/dxg/scripts/ws-metal-trial.sh"
 # The tools that write only paths the Data volume holds (the firmlinks' targets: Library, Users, private, usr/local,
 # Applications), each with where it writes.
@@ -57,10 +57,10 @@ def section(path, start, end):
     return "\n".join(lines[i:j + 1])
 
 
-def p1_command(tmp):
-    """run-p1.sh's image patch with every switch that adds a step (the short boot's window list, the read-whole file,
+def acceptance_command(tmp):
+    """display-acceptance.sh's image patch with every switch that adds a step (the short boot's window list, the read-whole file,
     the iop CoreDisplay prefs and the stable display)."""
-    code = section(P1, r"^# ---- image patch", r"; patch\"$")
+    code = section(ACCEPTANCE, r"^# ---- image patch", r"; patch\"$")
     env = {"PATH": os.environ["PATH"], "BERINGIA_BUILD": f"{tmp}/build", "repo": str(REPO),
            "bundle_dir": f"{tmp}/bundle", "boot_seconds": "30", "read_whole": "1", "coredisplay": "iop",
            "display": "stable"}
@@ -123,8 +123,8 @@ class ImagePatchDataOnlyTest(unittest.TestCase):
                                  f"copy-into.py into {dest}: the System volume is not mounted")
         return steps
 
-    def test_p1(self):
-        steps = self.check(p1_command(self.tmp.name))
+    def test_display_acceptance(self):
+        steps = self.check(acceptance_command(self.tmp.name))
         self.assertTrue(steps[-1][1].endswith("remote-login.py"), steps[-1])
 
     def test_trial(self):

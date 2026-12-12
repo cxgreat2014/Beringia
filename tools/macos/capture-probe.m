@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * capture-probe - Route C P1: one-window ScreenCaptureKit stream inside the hosted macOS.
+ * capture-probe - Route C's first gate: one-window ScreenCaptureKit stream inside the hosted macOS.
  *
  * Enumerates the shareable windows, picks one (by id, owner or title, else the largest
  * on-screen layer-0 window), starts an SCStream with BGRA output at the requested rate,

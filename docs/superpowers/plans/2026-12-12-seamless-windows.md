@@ -26,11 +26,11 @@
 | Windows 窗口 | `tools/winview/presenter_v2.cpp`、`window_manager.cpp`、`input_bridge.cpp` | 同上（`vail2-present`：每 surface 一个窗口，Present 后 ACK） |
 | 控制通路的底座 | 控制台通道：`kexts/BeringiaChannel`、`tools/beringia/chand.c`、`tools/beringia/beringia` | 2026-12-12 起客户入口 `scripts/run/desktop.sh` 把 `beringia-chand` 装进运行快照（用户的决定） |
 
-Route C V1 的全部真机 gate（P1、P2、P3、30 分钟 soak）都还是 PENDING：`docs/research/2026-12-05-route-c-update.md:3`、`docs/superpowers/plans/INDEX.md` 的“对勾的偏差”。本机的六个阶段只证明各段的协议和状态机，不证明 macOS 里的任何一步。
+Route C V1 的全部真机 gate（capture-probe、capture-agent、capture-presenter、30 分钟的 capture-soak）都还是 PENDING：`docs/research/2026-12-05-route-c-update.md:3`、`docs/superpowers/plans/INDEX.md` 的“对勾的偏差”。本机的六个阶段只证明各段的协议和状态机，不证明 macOS 里的任何一步。
 
 ## 已知的障碍
 
-1. **捕获速率不够。** P1 的窗口捕获是 26.8–37.8 帧/秒，验收线是 55（`docs/current-issues.md` 的 “Display smoothness” 一行；run `20261209-115515`、`20261209-120701`）。瓶颈在 WindowServer 的主线程，采样里窗口捕获本身占 1,909 个样本中的 464 个。这是第一道 go/no-go。
+1. **捕获速率不够。** 显示路径验收测试 的窗口捕获是 26.8–37.8 帧/秒，验收线是 55（`docs/current-issues.md` 的 “Display smoothness” 一行；run `20261209-115515`、`20261209-120701`）。瓶颈在 WindowServer 的主线程，采样里窗口捕获本身占 1,909 个样本中的 464 个。这是第一道 go/no-go。
 2. **零拷贝不可用。** 这台机器的主机回报 `is_vail_supported=0`，并拒绝 `ShareWithHost`（`docs/research/2026-12-06-vail-recheck.md`）。现有链路走共享内存里的 CPU 帧：一帧 1080p BGRA 是 8,294,400 字节，一个窗口 60 帧/秒就是每秒约 498 MB 的拷贝，要经过 macOS、gpud、relay、presenter 几次。
 3. **输入是整屏的。** V1 的输入是“全局 HID”：事件写进 `/dev/beringia-input`，由 macOS 自己当前的焦点窗口接收；在 Windows 上点一个被遮住的窗口，点到的是 macOS 里叠在上面的那个窗口（验收文档第 5 节 “Modes and input”）。
 4. **窗口管理没有同步。** V1 里 Windows 窗口的位置是固定的层叠，不是 macOS 窗口的位置；`WM_CLOSE` 只隐藏 Windows 窗口，关不掉 macOS 的窗口；缩放不传给 macOS（同上，“Close and eviction”）。
@@ -53,7 +53,7 @@ Route C V1 的全部真机 gate（P1、P2、P3、30 分钟 soak）都还是 PEND
 
 - 苹果的二进制、反编译伪代码、dump、日志、构建产物不进 git；写参数前先读逆向语料或内核源码并写明 file:line。
 - 用 KDK 构建的东西不分发（发行计划的决定 D2）；装进客户 macOS 的程序由用户机器上的 `beringia setup` 构建。
-- 整屏路径不能退步：每个阶段的验收都带整屏的现行指标（P1 gate、`tests/e2e/chrome-desktop.sh`）。
+- 整屏路径不能退步：每个阶段的验收都带整屏的现行指标（display acceptance gate、`tests/e2e/chrome-desktop.sh`）。
 - 每次真机 run 走队列（`r0/runq.sh`），证据按 run 存放；状态陈述引用 run id、提交或 file:line。
 - 客户路径上的权限只走系统弹窗；按路径预置授权只用于测试镜像。
 - 有界：surface 数、槽、队列都有上限，超限计数并丢弃，不无限排队（沿用 V1 的 16 个 surface、每 surface 两槽）。
@@ -83,7 +83,7 @@ Route C V1 的全部真机 gate（P1、P2、P3、30 分钟 soak）都还是 PEND
 
 **Files:** 同上。
 
-- [ ] S1 的代价：用 P1 的 `windowserver-sample.txt` 和一次不开捕获的对照 run，量出捕获让 WindowServer 的每帧多花多少时间。
+- [ ] S1 的代价：用显示路径验收测试的 `windowserver-sample.txt` 和一次不开捕获的对照 run，量出捕获让 WindowServer 的每帧多花多少时间。
 - [ ] S3 是否可行：读 `SkyLight`、`QuartzCore`、`CoreDisplay`、`WindowServer` 的反编译（`/home/solar/beringia-work/analysis/ghidra-dump/<Component>/index.txt` → `.c`），回答两个问题并写明 file:line：WindowServer 合成一帧时，每个窗口的内容是不是一张单独的纹理（IOSurface）；从纹理到窗口号有没有可读的对应。再用远程 Metal 设备的 trace（`dc10f4d` 加的调试手段）在一次真机 run 里核对：打开两个已知大小的窗口，看是否出现两张对应大小、随窗口内容变化的纹理。
 - [ ] S2：只读反编译，回答 `SLContentStream`、`WSCaptureStream` 是否绕过权限检查、是否少一次拷贝；不在真机上调用私有接口。
 
@@ -117,12 +117,12 @@ Route C V1 的全部真机 gate（P1、P2、P3、30 分钟 soak）都还是 PEND
 
 打开两个应用，各自的窗口出现在 Windows 桌面上，内容实时，窗口关闭后消失。没有输入，位置不同步。
 
-- [ ] 按第 0 阶段选定的帧来源，让 Route C 的 P1、P2、P3 在真机上通过（验收文档第 4 节的数值不放宽）；选定 S3 时，P1、P2 的定义要相应改写，并先经用户同意。
+- [ ] 按第 0 阶段选定的帧来源，让 Route C 的 capture-probe、capture-agent、capture-presenter 在真机上通过（验收文档第 4 节的数值不放宽）；选定 S3 时，capture-probe、capture-agent 的定义要相应改写，并先经用户同意。
 - [ ] 每个 Windows 窗口带上 macOS 窗口的标题和应用图标（任务栏、Alt-Tab）。
 - [ ] 入口：`scripts/run/desktop.sh` 之外加一种模式（配置项 `display.mode = desktop | windows`，`tools/beringia/config.py`），独立窗口模式下启动 relay 与 presenter 而不是整屏 viewer。
-- [ ] 30 分钟 soak（验收文档的 Soak）通过。
+- [ ] 30 分钟 soak（验收文档的 capture-soak）通过。
 
-验收：P1、P2、P3、Soak 的 run id 记入本文件；整屏的 P1 帧率不低于动工前。
+验收：capture-probe、capture-agent、capture-presenter、capture-soak 的 run id 记入本文件；整屏的显示路径验收测试帧率不低于动工前。
 
 ## 第 2 阶段：输入与焦点
 
@@ -148,6 +148,6 @@ Route C V1 的全部真机 gate（P1、P2、P3、30 分钟 soak）都还是 PEND
 
 ## 与其他计划的关系
 
-- [2026-12-05-route-c-v1.md](2026-12-05-route-c-v1.md)：它没做完的真机 gate（P1、P2、P3、soak、产品权限弹窗）由本计划的第 0、1 阶段接手。
+- [2026-12-05-route-c-v1.md](2026-12-05-route-c-v1.md)：它没做完的真机 gate（capture-probe、capture-agent、capture-presenter、capture-soak、产品权限弹窗）由本计划的第 0、1 阶段接手。
 - [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md)：WindowServer 主线程的瓶颈是两份计划共同的；它的 Task 5–11 的结果直接影响本计划障碍 1。
 - [2026-12-09-one-click-launcher.md](2026-12-09-one-click-launcher.md)：模式开关和权限引导落在它的图形程序里（本计划第 5 阶段）。

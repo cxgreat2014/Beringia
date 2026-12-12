@@ -13,7 +13,7 @@
  * 3. a capture UNMAP, an epoch change (resize/new stream) and a capture ring close all become viewer-link UNMAP
  *    for the right {surface_id, epoch};
  * 4. the 1080p rate case: 60 measured 1920x1080 BGRA frames (8,294,400 bytes each) through a 4 MiB ring, gpud's
- *    1 ms poll and the link, at >= 55 frames/s end to end (the P3 gate's per-window floor). A 10 ms poll can move
+ *    1 ms poll and the link, at >= 55 frames/s end to end (the capture-presenter gate's per-window floor). A 10 ms poll can move
  *    at most 4 MiB per pass (419 MB/s), below the 497 MB/s a 1080p60 stream needs, so this case fails without the
  *    1 ms poll bound (gpud does not arm the producer's GPU_KICK for capture rings).
  *

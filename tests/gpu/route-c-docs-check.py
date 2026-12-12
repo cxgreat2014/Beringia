@@ -18,7 +18,7 @@ What it checks
   backticked path whose first segment is one edit away from a repository root
   (``toolz/...`` for ``tools/...``) is a failure; an unknown first segment is
   warned about rather than silently ignored.
-* The acceptance note still marks every real gate P1, P2, P3 and Soak as
+* The acceptance note still marks every real gate capture-probe, capture-agent, capture-presenter and capture-soak as
   PENDING, and every per-task "Real gate" cell is PENDING too. A gate row or
   cell that says PASS/COMPLETE/DONE, or a missing gate/task row, is a failure.
 * The tools that can answer without a guest run their help/list modes:
@@ -58,12 +58,12 @@ DOCS = (
 )
 
 GATE_MARKERS = {
-    "P1": ("BERINGIA_GATE=p1", "BERINGIA_GATE=p1-gpu"),
-    "P2": ("BERINGIA_GATE=p2",),
-    "P3": ("BERINGIA_GATE=p3",),
+    "capture-probe": ("BERINGIA_GATE=capture-probe", "BERINGIA_GATE=display-acceptance"),
+    "capture-agent": ("BERINGIA_GATE=capture-agent",),
+    "capture-presenter": ("BERINGIA_GATE=capture-presenter",),
 }
 
-GATES = ("P1", "P2", "P3", "Soak")
+GATES = ("capture-probe", "capture-agent", "capture-presenter", "capture-soak")
 TASK_IDS = ("A1", "A2", "A3", "A4", "B1", "B2", "B3", "C0", "C1", "C2", "C3", "C4")
 TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "host", "kexts", "xnu", "docs")
 
@@ -110,11 +110,11 @@ PATH_TRIM = ".,;:)]}\"'"
 PATH_SKIP = set("{}$<>*?[]|\\")
 
 GATE_ROW_RE = re.compile(
-    r"^\|\s*\**\s*(P1|P2|P3|Soak)\b[^|]*\|\s*([^|]*?)\s*\|", re.IGNORECASE)
+    r"^\|\s*\**\s*(capture-probe|capture-agent|capture-presenter|capture-soak)\b[^|]*\|\s*([^|]*?)\s*\|", re.IGNORECASE)
 # A prose line that claims a real gate is done. Table rows are handled by the
 # gate table; this catches a stray sentence outside it.
 GATE_CLAIM_RE = re.compile(
-    r"\b(P1|P2|P3|Soak)\b.{0,80}?\b(PASS|PASSED|COMPLETE|COMPLETED|DONE|GREEN)\b",
+    r"\b(capture-probe|capture-agent|capture-presenter|capture-soak)(?: gate)?\b[^.`|]{0,80}?\b(PASS|PASSED|COMPLETE|COMPLETED|DONE|GREEN)\b",
     re.IGNORECASE)
 
 PROBES = (
@@ -123,7 +123,7 @@ PROBES = (
      ("capture-ring", "capture-surface", "capture-chain", "viewer-link2", "vail-relay2",
       "vail2-present")),
     ("route-c-e2e.py --real", ("tests/gpu/route-c-e2e.py", "--real"),
-     ("STATUS: PENDING", "P1", "P2", "P3", "Soak")),
+     ("STATUS: PENDING", "capture-probe", "capture-agent", "capture-presenter", "capture-soak")),
     ("vail_relay2_test.py --help", ("tools/winview/vail_relay2_test.py", "--help"), ()),
     ("vail2_present_test.py --help", ("tools/winview/vail2_present_test.py", "--help"), ()),
 )
@@ -146,7 +146,7 @@ class Checker(object):
 
 
 def canon_gate(name):
-    return "Soak" if name.lower() == "soak" else name.upper()
+    return name.lower()
 
 
 def edit_distance_at_most_one(left, right):
@@ -332,7 +332,7 @@ def check_gates(checker, texts):
     if text is None:
         return
 
-    # The P1/P2/P3/Soak status table.
+    # The capture-probe/capture-agent/capture-presenter/capture-soak status table.
     statuses = {}
     for line in text.splitlines():
         match = GATE_ROW_RE.match(line)
@@ -377,7 +377,7 @@ def check_gates(checker, texts):
         else:
             checker.pass_("task %s Real gate PENDING" % task)
 
-    # A sentence such as "P1 PASSED" outside the table is also a wrong claim.
+    # A sentence such as "capture-probe PASSED" outside the table is also a wrong claim.
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
         if stripped.startswith("|"):

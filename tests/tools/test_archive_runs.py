@@ -274,7 +274,7 @@ class ArchiveRunsTest(unittest.TestCase):
         self.job("20261207-010101-p1-1", cmd=f"bash tools/x.sh /mnt/c/runs/{R2}/console.log")
         self.job("20261207-010102-ana-2", cwd=str(self.runs / R3))
         self.job("20261207-010103-later-3", cmd=f"python3 a.py {R4}", state="pending")
-        self.job("20261207-010104-other-4", cmd="bash run-p1.sh")
+        self.job("20261207-010104-other-4", cmd="bash display-acceptance.sh")
         rc, out, err = self.cli()
         self.assertEqual(rc, 0, err)
         plan = self.plan(out)

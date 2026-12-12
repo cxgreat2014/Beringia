@@ -80,15 +80,15 @@ class PreflightTest(unittest.TestCase):
                            run_dir=self.run, **kwargs)
         return rc, stderr.getvalue()
 
-    def test_p1_gpu_requires_boot_tokens(self):
-        rc, stderr = self.run_preflight(gate="p1-gpu",
+    def test_display_acceptance_requires_boot_tokens(self):
+        rc, stderr = self.run_preflight(gate="display-acceptance",
                                         boot_args="-v debug=0x8 beringia_pci=1")
         self.assertEqual(rc, 2)
         self.assertIn("beringia_metal=2", stderr)
 
-    def p1_gpu(self, golden_name):
-        """p1-gpu with fresh artifacts and its four boot tokens, booting a golden image named GOLDEN_NAME."""
-        names = order(GATES["p1-gpu"], ARTIFACTS)     # with their dependencies (m2v-bridge)
+    def display_acceptance(self, golden_name):
+        """display-acceptance with fresh artifacts and its four boot tokens, booting a golden image named GOLDEN_NAME."""
+        names = order(GATES["display-acceptance"], ARTIFACTS)     # with their dependencies (m2v-bridge)
         for source in sorted({s for name in names for s in ARTIFACTS[name].sources}):
             path = self.repo / source
             if path.suffix:     # a script or a lock file
@@ -98,22 +98,22 @@ class PreflightTest(unittest.TestCase):
                 path.mkdir(parents=True, exist_ok=True)
                 (path / "placeholder").touch()
         self.git("add", "-A")
-        self.git("commit", "-q", "--allow-empty", "-m", "p1-gpu sources")
+        self.git("commit", "-q", "--allow-empty", "-m", "display-acceptance sources")
         for name in names:
             self.write_artifact(name)
         golden = pathlib.Path(self.tmp.name) / golden_name
         golden.write_bytes(b"image\n")
-        return self.run_preflight(gate="p1-gpu", golden=str(golden),
+        return self.run_preflight(gate="display-acceptance", golden=str(golden),
                                   boot_args="-v beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2")
 
-    def test_p1_gpu_boots_the_warm_golden(self):
-        rc, stderr = self.p1_gpu("system.warm.img")
+    def test_display_acceptance_boots_the_warm_golden(self):
+        rc, stderr = self.display_acceptance("system.warm.img")
         self.assertEqual(rc, 0, stderr)
         self.assertIn("golden_sha256=", (self.run / "preflight.env").read_text())
 
-    def test_p1_gpu_refuses_another_golden(self):
+    def test_display_acceptance_refuses_another_golden(self):
         # any other name, e.g. a local.env that still names the single-volume image
-        rc, stderr = self.p1_gpu("other.img")
+        rc, stderr = self.display_acceptance("other.img")
         self.assertEqual(rc, 2)
         self.assertIn("golden is other.img, expected system.warm.img", stderr)
         self.assertFalse(self.run.exists())
@@ -122,7 +122,7 @@ class PreflightTest(unittest.TestCase):
         self.write_artifact("macos")
         self.write_artifact("m2v-bridge")
         self.write_artifact("gpud")
-        rc, stderr = self.run_preflight(gate="p1", boot_args="", golden="")
+        rc, stderr = self.run_preflight(gate="capture-probe", boot_args="", golden="")
         self.assertEqual(rc, 0, stderr)
         env = (self.run / "preflight.env").read_text()
         self.assertIn("artifacts=macos:", env)
@@ -130,7 +130,7 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("commit=", env)
         data = json.loads((self.run / "preflight.json").read_text())
         self.assertEqual(set(data["artifacts"]), {"macos", "gpud", "m2v-bridge"})
-        self.assertEqual(data["gate"], "p1")
+        self.assertEqual(data["gate"], "capture-probe")
 
     def test_unknown_gate_writes_nothing(self):
         rc, stderr = self.run_preflight(gate="__bogus__")
@@ -143,7 +143,7 @@ class PreflightTest(unittest.TestCase):
         self.write_artifact("m2v-bridge")
         self.write_artifact("gpud")
         rc, stderr = self.run_preflight(
-            gate="p1", boot_args="", golden="",
+            gate="capture-probe", boot_args="", golden="",
             host={"load1": 0.5, "modules": ["beringia_xnu"],
                   "processes": [[123, "beringia-gpud"]]})
         self.assertEqual(rc, 2)
@@ -156,7 +156,7 @@ class PreflightTest(unittest.TestCase):
         self.write_artifact("m2v-bridge")
         self.write_artifact("gpud")
         rc, stderr = self.run_preflight(
-            gate="p1", boot_args="", golden="",
+            gate="capture-probe", boot_args="", golden="",
             host={"load1": 7.5, "modules": [], "processes": []})
         self.assertEqual(rc, 0, stderr)
         self.assertIn("host: load1 7.5 above 4.0", stderr)
@@ -170,7 +170,7 @@ class PreflightTest(unittest.TestCase):
         self.write_artifact("gpud")
         with mock.patch.dict(os.environ, {"BERINGIA_GATE_STRICT_HOST": "1"}):
             rc, stderr = self.run_preflight(
-                gate="p1", boot_args="", golden="",
+                gate="capture-probe", boot_args="", golden="",
                 host={"load1": 7.5, "modules": [], "processes": []})
         self.assertEqual(rc, 2)
         self.assertIn("host: load1 7.5 above 4.0", stderr)

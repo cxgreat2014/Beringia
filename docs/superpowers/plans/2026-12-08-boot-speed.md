@@ -33,7 +33,7 @@
     - ticket 锁在持有者出了 XNU 时仍在自旋。
   - 4、6、8 个 CPU 的**开机时间没有记录**，原 run（`20261202-034032`、`-035251`）还在。
 - **线索（未核实为原因）：**
-  - 默认 boot-args 带调试项 `-v debug=0x8 serial=3 startup_debug=1 keepsyms=1`。每个 P1 run 的 console 有 3.8 MB、4.4 万行，都要经主机调用输出。
+  - 默认 boot-args 带调试项 `-v debug=0x8 serial=3 startup_debug=1 keepsyms=1`。每个 display acceptance run 的 console 有 3.8 MB、4.4 万行，都要经主机调用输出。
   - 每个 run 都从全新的 golden 副本启动，所以每次开机可能都是“首次开机”：LaunchServices、图标缓存、Spotlight、trustd 等都要重建。`current-issues.md:236-237` 记录过 iconservicesagent 和 BackgroundShortcutRunner 在每次开机后忙 8–9 分钟。
   - 统一日志行数最多的是 trustd（25,638）、lsd（22,753）、corebrightnessd（22,599）、softwareupdated（11,091）。
 - 另外，run `20261208-012807`（0x6d）里 WindowServer 崩了 17 次，0x6f 的 run 里一次没有。这一条交给根治计划 Task 9，不在本计划里。
@@ -78,7 +78,7 @@
   - 桌面可用。
 
   另外统计：每个进程在开机后 N 秒内的日志量；崩溃报告；如果 run 有 loader 的 CPU 统计，加上 hosted CPU 的忙闲。
-- [ ] 跑现有 run：P1 和 e2e 各几次，0x6f；含 `20261207-213750`、`20261208-021740`、`20261208-000931`。结果写进研究文档：
+- [ ] 跑现有 run：显示路径验收测试和 e2e 各几次，0x6f；含 `20261207-213750`、`20261208-021740`、`20261208-000931`。结果写进研究文档：
   - 各阶段耗时表；
   - 最大的几段；
   - 每一段是 CPU 忙，还是在等，以及依据。

@@ -57,11 +57,11 @@ class ArtifactsTest(unittest.TestCase):
 
 def gpud_dirs(gpud_out=None):
     """beringia-gpud's directory as each user resolves it, after scripts/lib/env.sh (a copy, without this machine's
-    local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: P1 (run-p1.sh's gpud= line), the T12 trial (its
+    local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: the display acceptance test (display-acceptance.sh's gpud= line), the T12 trial (its
     default), the builder (BERINGIA_GPUD_OUT itself, gpu/remote/scripts/build.sh's out=) and the gate (the registry's
     gpud manifest directory, resolved by a Python process started from that shell, as preflight.py and
     check_artifacts.py are)."""
-    p1 = next(l for l in (REPO / "scripts/run/p1/run-p1.sh").read_text().splitlines() if l.startswith("gpud="))
+    acceptance = next(l for l in (REPO / "tests/acceptance/display-acceptance.sh").read_text().splitlines() if l.startswith("gpud="))
     trial = next(l for l in (REPO / "gpu/dxg/scripts/ws-metal-trial.sh").read_text().splitlines()
                  if l.startswith("gpud="))
     gate = ("import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
@@ -73,7 +73,7 @@ def gpud_dirs(gpud_out=None):
         shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
         script = "\n".join([
             '. "$BERINGIA_ROOT/scripts/lib/env.sh"',
-            p1, 'echo "p1=${gpud%/beringia-gpud}"',
+            acceptance, 'echo "acceptance=${gpud%/beringia-gpud}"',
             trial, 'echo "trial=${gpud%/beringia-gpud}"',
             'echo "builder=$BERINGIA_GPUD_OUT"',
             'echo "gate=$(python3 -I -c "$GATE" "$REPO")"'])
@@ -90,7 +90,7 @@ def gpud_dirs(gpud_out=None):
 
 
 class GpudDirectoryTest(unittest.TestCase):
-    """One directory for beringia-gpud: the p1-gpu gate must certify the binary P1 and the trial run, wherever
+    """One directory for beringia-gpud: the display-acceptance gate must certify the binary the display acceptance test and the trial run, wherever
     BERINGIA_GPUD_OUT puts it (scripts/lib/env.sh defines it; the registry reads it as {gpud_out})."""
 
     def test_default(self):
