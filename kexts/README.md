@@ -12,6 +12,7 @@ XNU drivers for the hosted machine. Each is built by its `build.sh` and linked i
 | [BeringiaNet](BeringiaNet/README.md) | `en0`: an `IOEthernetController` whose other end is the Linux device `beringia0` (host calls 37/38); BSD-2-Clause-Patent, adapted from xnulinux |
 | [BeringiaFS](BeringiaFS/README.md) | The file system `beringiafs`: Windows folders as `/Volumes/NAME`, served from Linux over a ring (host calls 44-46, `tools/fs/`) |
 | [BeringiaChannel](BeringiaChannel/README.md) | `/dev/beringia-chan`: the console channel, a byte stream with Linux's `/dev/beringia-chan` (host calls 42/43) for `beringia exec` and `beringia console` (`tools/beringia/`) |
+| [BeringiaAudio](BeringiaAudio/README.md) | macOS's sound card's driver end: the plug-in in user space (`tools/audio/hal`) hands it the sound through `BeringiaAudioUserClient`, host call 48 passes it to Linux's `/dev/beringia-audio` |
 | [BeringiaSMB](BeringiaSMB/README.md) | Codeless: a personality that makes IOKit start Apple's `smbfs` at boot, for the Windows folders (kernelmanagerd cannot load it from the prelinked kernel) |
 
 The platform expert, `BeringiaPlatform`, and its `BeringiaCPU` objects (one `IOCPU` per hosted CPU) are part of the

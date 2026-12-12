@@ -7,7 +7,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../lib/env.sh"
-beringia_kexts=(BeringiaDisk BeringiaSMC BeringiaFramebuffer BeringiaInput BeringiaNet BeringiaChannel BeringiaSMB BeringiaFS)
+beringia_kexts=(BeringiaDisk BeringiaSMC BeringiaFramebuffer BeringiaInput BeringiaNet BeringiaChannel BeringiaSMB BeringiaFS BeringiaAudio)
 if [ "${1:-}" != --no-kexts ]; then
 	for k in "${beringia_kexts[@]}"; do
 		"$BERINGIA_ROOT/kexts/$k/build.sh" > /dev/null || die "building $k failed"
