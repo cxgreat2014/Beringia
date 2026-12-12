@@ -160,7 +160,7 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 |---|---|---|---|
 | A 维持今天的路径 | 不改磁盘属性；构建器照今天的办法把 OS 映像的内容合并进系统卷 | 能开机，已验证 | 审计表第 5–8、10 行的偏差全部保留；内核继续把系统盘当磁盘映像 |
 | B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树、预链接内核加一个苹果的 kext | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 走原生规格，找不到映像时自己退回系统卷上的共享缓存。**已实验，能开到桌面**（下一小节） | 镜像里的偏差一条不少。要改成默认，还差：启动脚本自己从镜像读卷组 UUID、多开几次确认稳定 |
-| C 完全原生 | B，加上还原出苹果原样的 `os.dmg`、`app.dmg`，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 要还原出苹果原样的映像：或者写一个与苹果逐位一致的压缩器，或者在客体里用 macOS 自己的库还原（下文，都未试）；AppleImage4 的验证在这台机器上能否通过未核实 |
+| C 完全原生 | B，加上还原出苹果原样的 `os.dmg`、`app.dmg`，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 要还原出苹果原样的映像：或者写一个与苹果逐位一致的压缩器，或者在客体里调用 macOS 自己的 `RawImagePatch` 还原（下文；参数读到了，未试）；AppleImage4 的验证在这台机器上能否通过未核实 |
 
 B 是 C 的前两步，已经做了实验，见下一小节。
 
@@ -199,9 +199,22 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 - 没有测的：`beringia_disk_ssd=1` 对内核读盘策略的实际影响（XNU 按 `MNTK_SSD` 选预读和限速，`bsd/vfs/vfs_subr.c:4542-4546`、`bsd/vfs/vfs_cluster.c:450-474`）；只读到苹果自己的虚拟磁盘驱动 AppleVirtIOStorage 带 `Solid State` 字样。
 - 下一级台阶没有做：给 Preboot 建 `<UUID>` 目录而不放 `cryptex1`，按读到的代码 libignition 会走到 “ignition disabled”（返回 8），同样退回系统卷；放了 `cryptex1` 就必须有苹果原样的 `os.dmg`，否则它停机。
 
-### 还原 OS 映像的第二条路：用 macOS 自己的库（2026-12-12 补，未试）
+### 控制台上的 “grafting is not allowed on a software crypto DATA volume”
 
-25A353 的 x86_64 共享缓存里导出了 `_RawImagePatch`、`_RawImageGetPatchInfo`、`_RawImageDiff`（对 `runtime/System/Library/dyld/dyld_shared_cache_x86_64h` 做 `strings`）：这是苹果自己把 `RIDIFF10` 补丁还原成映像的函数。所以不必先写出与苹果逐位一致的压缩器：在已经开起来的客体里写一个小程序调用它，就该得到苹果原样的 `os.dmg`，验收标准同上（根哈希相等）。函数的参数还没有读（要先把那个库从共享缓存里取出来反编译）。这条路的代价是构建分两段：先用今天的办法做出能开机的镜像，在里面还原映像，再做原生布局的镜像。
+四次开机都有这句（每次 4 行，出自 `MobileAssetEarlyBootTask` 想把上次开机留下的“安全资产”嫁接到 Data 卷上）。读 apfs.kext 的 `apfs_is_graft_supported`：卷完全不加密、容器走软件加密（容器标志的软件加密位，或者没有硬件加密设备）、卷的角色是 Data，三样都成立就拒绝。能装 macOS 26 的 Intel Mac 都带 T2 芯片，磁盘加密在硬件里（按苹果公开的机型支持列表，未另行核对）；我们的平台没有，所以这是平台的差别，不是镜像的偏差，构建器改不了。它只管宿主文件在 Data 卷上的嫁接：扩展映像放在 Preboot 卷上（角色不是 Data，卷不加密），不受这一条限制。那个开机任务本身这次也没有东西可嫁接（“Unable to determine graft list from previous boot”）。
+
+### 还原 OS 映像的第二条路：用 macOS 自己的库（2026-12-12 补，读了，未试）
+
+苹果自己把 `RIDIFF10` 补丁还原成映像的函数就在系统里：`/usr/lib/libParallelCompression.dylib` 导出 `RawImagePatch`、`RawImageGetPatchInfo`、`RawImageDiff`（25A353 的 x86_64 共享缓存；从缓存里取出这个库的代码段反编译，在 `analysis/s3-rawimage`）。所以不必先写出与苹果逐位一致的压缩器：在已经开起来的客体里写一个小程序调用它，得到的就是苹果的代码压出来的 `os.dmg`。
+
+读到的 `RawImagePatch`：
+
+- 只有一个参数，指向一个结构：进度回调和它的上下文（两个指针，可以为空；回调返回负数就中止）、输入映像路径（为空时取输出路径，即原地打补丁）、输出映像路径、补丁文件路径、标志（32 位；第 0 位是读写不走缓存）、线程数（0 为默认，最多用 2 个）、日志详细程度。
+- 补丁头的魔数是 `RIDIFF10`，里面有若干“变体”；只有一个变体时日志称 “full replacement”，不需要输入映像。更新包里 OS 和 App 两个映像的补丁都是这种（文件头偏移 8 的变体数都是 1，2026-12-12 读文件头核对）。
+- 映像里文件的 fork 由库自己的 fork 输出流写（`aaForkOutputStreamOpen`），压缩用库里的 `PCompressLZBITMAPEncode` 等编码器，就是先前开源实现对不上的那一种。
+- 它自己校验：补丁里带摘要，还原完比对，对不上报 “digest mismatch”。所以结果对不对，函数的返回值就说明了；封印根哈希相等是第二道验收。
+
+这条路的代价：构建分两段（先用今天的办法做出能开机的镜像，在客体里还原映像，再做原生布局的镜像），客体里要放得下补丁（OS 的 1.5 GB）和输出（2.4 GB），今天的容器只剩 4 GB。在主机上直接跑这个库要一个能运行 macOS 用户态程序的环境，我们没有。
 
 另一条有利的线索：libignition 报的硬件目标是 `x86legacyap`，更新包里的签名文件名也带这个目标（`*.trustcache.x86legacyap.im4m`）。没有安全芯片的 Intel Mac 用的是这种不绑定单台机器的签名；AppleImage4 在我们这里是否接受它，仍然**未核实**。
 
