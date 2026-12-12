@@ -89,6 +89,9 @@
   - 帧率不够：两个窗口合计 23.2 帧/秒，每个约 12 帧。
 
   原来的内容：relay 加 Windows 上的 presenter，两个窗口，在真机上跑通（Route C 的 capture-presenter 那一段）。
+- [ ] **6a. 让每个窗口都有整窗画布**（用户 2026-12-13 在第 5、6 项之后选定，排在第 7 项前）：逆向 WindowServer 压平窗口的机制
+  （SkyLight 的 `persist_context_should_smart_flatten`、`add_flattening_info_for_window`、`create_source_layer_for_flatten`、
+  `UnFlattenWindow`），找能让所有窗口都先画到一张画布的办法，再开机核对计算器、Finder 这类窗口。
 - [ ] **7. 独立窗口第 1 阶段细化计划**，写完交用户过目再动工：
   - GPU 层取帧，由 gpud 直接输出窗口画面；
   - 每个窗口一个 Windows 窗口，带标题和图标；
