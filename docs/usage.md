@@ -25,7 +25,7 @@ opaque handles. XNU-side code talks to the host through `xnu/include/beringia/ab
 
 ```sh
 scripts/toolchain/setup.sh      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
-scripts/host/wsl-kernel.sh      # build the WSL2 kernel (needed for out-of-tree modules with matching vermagic)
+scripts/host/wsl-kernel.sh      # build the running WSL2 kernel's source (the modules need its symbol versions)
 scripts/xnu/prepare.sh          # fetch xnu-12377.1.9 and apply xnu/series
 scripts/xnu/fakeroot.sh         # header-only SDK root + libfirehose_kernel
 scripts/xnu/build.sh            # build the x86_64 kernel
@@ -37,7 +37,7 @@ artifacts in dependency order and writes a manifest for each, and `tools/build/c
 refuses a stale one (source `scripts/lib/env.sh` first; see `docs/development/testing.md`). The individual
 builders below are for development.
 
-Set up `.wslconfig` (memory reservation and a custom kernel) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
+Set up `.wslconfig` (the memory reservation; no kernel of your own) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
 From then on restart WSL only with `scripts/run/wsl-restart.ps1`, which `scripts/run/install-watchdog.ps1` installs as
 `%USERPROFILE%\xnu-work\beringia-wsl-restart.ps1` (see [the console log](#the-console-log) below).
 Everything Beringia downloads or builds lives under `~/beringia-work` (override with `BERINGIA_WORK`). Machine-local
