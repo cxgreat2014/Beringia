@@ -22,3 +22,13 @@ when it is not built or when WSLg has no PulseAudio (`/mnt/wslg/PulseServer`), a
 - `--null` plays nothing; `--tee FILE` writes what it plays (tests: `tests/tools/test_audiod.py`).
 - It exits 0 when the run ends (end of file on the device) or on SIGTERM, 1 when the device cannot be opened (another
   reader holds it).
+
+## hal: macOS's end
+
+`hal/` is the sound card inside macOS, `BeringiaAudio.driver`: an AudioServerPlugIn that coreaudiod's driver host
+loads once the kernel driver `kexts/BeringiaAudio` has registered its service. It publishes one output device,
+"Beringia Audio" (48 000 Hz, two 32-bit floats a frame), with a volume and a mute control, and passes the mixed
+sound to the driver's user client a page at a time while I/O runs. Its clock is the host's, at exactly 48 000
+frames a second. The arithmetic (volume curve, gain, clock) is `hal/halcore.h`, tested on Linux by
+`tests/tools/test_audio_hal.py`. Build it with `tools/audio/hal/build.sh` (the macOS SDK, as the CPU Metal plugin):
+`$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver`, installed at `/Library/Audio/Plug-Ins/HAL/`.
