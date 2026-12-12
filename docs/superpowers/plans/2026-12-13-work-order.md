@@ -59,7 +59,8 @@
   - 下一步：逐项核实；方向是 macOS 不运行时把那 8 GiB 还给 Windows。是否改划内存的方式，交用户定。
 
   原来的内容：重建任务的客户开机期间，从 Windows 侧实测 `vmmemWSL` 的私有内存和 GPU 占用，给出真实数字和超出 `memory=` 的部分是什么。
-- [ ] **4. 关机卡住**（已找到并修了一个原因，待开机验证）：
+- [x] **4. 关机卡住**：修好后客户入口停机用 7 s（run `20261213-051113`，`stop.log`：`stopped in 7 s`）。内核 panic 那一项另列在
+  `docs/current-issues.md`，放到 D 段的底层问题里查。
 
   - 关机卡顿报告（run `20261213-040812` 的，在 run `20261213-050144` 里用 `spindump -i` 解出）：卡在 `umount`，内核栈在
     `smbfs` 里；它是 Windows 共享的守护脚本（`tools/net/share-mount.sh`）在关机时卸载共享。
@@ -69,8 +70,25 @@
     根因待查。
 
   原来的内容：在 macOS 里解出每次开机都有的 `shutdown_stall` 报告（`spindump -i`），找出卡在哪个进程、等什么。
-- [ ] **5. 窗口与画布配对**：按第 1 项的结果，确认 GPU 层取帧时“哪张画布是哪个窗口”的办法对真实应用成立：画的位置、尺寸、叠放次序对上窗口列表。
-- [ ] **6. Windows 显示端**：relay 加 Windows 上的 presenter，两个窗口，在真机上跑通（Route C 的 capture-presenter 那一段）。
+- [x] **5. 窗口与画布配对**（结论：GPU 层取帧只覆盖一部分窗口）：
+
+  - TextEdit 的窗口（603x509，位于 118,58）在 WindowServer 里是一张同样大小的画布，画在屏幕的同一位置，能和窗口列表对上。
+    WindowServer 的 y 是从下往上数的：800 − 233 − 509 = 58（run `20261213-050144`）。
+  - 计算器的窗口（230x408）在 WindowServer 里没有同样大小的画布，按画布去重的跟踪确认过（run `20261213-051207`）：它由
+    WindowServer 把几层内容直接合成到屏幕上。
+  - TextEdit 那张同时有 `flatten-surface`（压平后的画布）。WindowServer 自己会把内容不动的窗口压平
+    （SkyLight 的 `persist_context_should_smart_flatten`、`UnFlattenWindow`），内容一动就取消，所以不能指望它给每个窗口一张。
+    这是看符号名得出的判断，代码没读完（`_WSWindowOrSurfaceMustFlatten` 的反编译是坏的）。
+  - 帧来源因此要用户重新定（第 7 项之前）。
+
+  原来的内容：按第 1 项的结果，确认 GPU 层取帧时“哪张画布是哪个窗口”的办法对真实应用成立：画的位置、尺寸、叠放次序对上窗口列表。
+- [x] **6. Windows 显示端**：整条链路第一次在真机上跑通（run `20261213-051207`）：
+  - macOS 里捕获两个窗口，2788 帧，没有丢；gpud `surfaces=2`，确认 2777 帧、丢 11 帧；
+  - WSLg 系统发行版里的 relay 发布 2785 帧、确认 2777 帧、丢 0；
+  - Windows 上的 presenter 给每个窗口建了一个独立的 Windows 窗口（`mode=windows`）。
+  - 帧率不够：两个窗口合计 23.2 帧/秒，每个约 12 帧。
+
+  原来的内容：relay 加 Windows 上的 presenter，两个窗口，在真机上跑通（Route C 的 capture-presenter 那一段）。
 - [ ] **7. 独立窗口第 1 阶段细化计划**，写完交用户过目再动工：
   - GPU 层取帧，由 gpud 直接输出窗口画面；
   - 每个窗口一个 Windows 窗口，带标题和图标；
