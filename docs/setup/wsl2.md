@@ -1,40 +1,50 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # WSL2 host setup
 
-Beringia's first host is WSL2 on an Intel x86_64 Windows PC. You need a custom WSL2 kernel (to build modules against
-it with matching symbol versions) and memory reserved for XNU.
+Beringia's first host is WSL2 on an Intel x86_64 Windows PC. WSL runs the kernel Microsoft ships with it; you need a
+build of that kernel's source (to build modules against, with matching symbol versions) and memory reserved for XNU.
 
 ## 1. Kernel
 
-Build the Microsoft WSL2 kernel at the running version with the running configuration:
+Build Microsoft's WSL2 kernel source at the running version with the running configuration:
 
 ```sh
-scripts/host/wsl-kernel.sh          # clones microsoft/WSL2-Linux-Kernel at linux-msft-wsl-<version>, builds bzImage
+scripts/host/wsl-kernel.sh          # clones microsoft/WSL2-Linux-Kernel at linux-msft-wsl-<version> and builds it
 ```
 
-It enables `KALLSYMS_ALL` and keeps everything else exactly as the running kernel has it (BTF included, so it needs
-`pahole`: Debian/Ubuntu `dwarves`); it stops if the configuration would differ, because the running kernel refuses
-modules built against a tree with another `struct module` layout. Copy `arch/x86/boot/bzImage` to Windows and point
-`.wslconfig` at it (below). The modules are then built against that tree (`LINUX_KDIR`).
+It keeps the configuration exactly as the running kernel has it (BTF included, so it needs `pahole`: Debian/Ubuntu
+`dwarves`) and stops if it would differ: the running kernel refuses modules whose symbol versions or `struct module`
+layout are another configuration's. The modules (`host/`, `loader/`) and linux-apfs-rw's `apfs.ko` are built against
+that tree (`LINUX_KDIR` in `local.env`); the snapshot target `dm-snapshot.ko` is among the modules WSL ships. The
+build is not booted: `.wslconfig` has no `kernel=` line, and a Windows update that brings another WSL kernel means
+building the tree and the modules again.
+
+Until 2026-12-12 Beringia ran on a kernel of its own (the same source with `CMA` added). The whole test round passes
+on Microsoft's kernel ([the record](../research/2026-12-09-launcher-phase0.md)), so there is no reason left for one;
+the one thing that needs it is the unvalidated `cma=` variant below.
 
 ## 2. `.wslconfig`
 
-`%USERPROFILE%\.wslconfig` (example for a 32 GiB PC, 20 CPUs):
+`%USERPROFILE%\.wslconfig` (example for a 32 GiB PC, 20 CPUs: 8 GiB for macOS, 8 GiB left for Linux):
 
 ```ini
 [wsl2]
-kernel=C:\\Users\\<you>\\wsl-x86\\bzImage
-memory=24GB
+memory=16GB
 processors=20
-kernelCommandLine=memmap=3G$0x20000000 memmap=4G$0x400000000 nopti ibt=off nmi_watchdog=0
+kernelCommandLine=memmap=3G$0x20000000 memmap=5G$0x200000000 nopti ibt=off nmi_watchdog=0
 debugConsole=true
 debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
 ```
 
 - `memmap=SIZE$BASE` hides physical RAM from Linux; Beringia gives it to XNU. The first range must be below 4 GiB
   and should start at 512 MiB (`0x20000000`): XNU's kernel is placed at its base. Check the guest's physical map
-  first (`sudo cat /proc/iomem`): both ranges must lie inside what was "System RAM" before.
-  `scripts/host/wslconfig.sh` prints a suitable line for the current VM.
+  first (`sudo cat /proc/iomem`): both ranges must lie inside what was "System RAM" before. With `memory=16GB` the
+  RAM above 4 GiB ends at `0x408000000`, which is why the second range starts at 8 GiB.
+  `scripts/host/wslconfig.sh` prints a suitable line for the current VM, and the `BERINGIA_CARVE` for `local.env`
+  (here `0x20000000:0xc0000000,0x200000000:0x140000000`).
+- `memory=`: what the VM has in all, the reservation included. Linux needs little while macOS runs: the run reads and
+  writes its disk past Linux's page cache (`scripts/run/disk-copy.sh`, `host/main.c`), so Linux does not keep a second
+  copy of what macOS caches itself.
 - `nopti`: no separate user page tables in Linux, so Linux's entry code never rewrites CR3 under XNU.
   (Security trade-off on CPUs vulnerable to Meltdown; acceptable for a development VM.)
 - `ibt=off`: no indirect-branch tracking in Linux's kernel; XNU's code has no ENDBR landing pads.
@@ -51,10 +61,11 @@ The high range does not have to be reserved for good. In its place, a CMA area s
 between runs, and `beringia_host.ko ram=` takes it for XNU while a run lasts:
 
 ```ini
-kernelCommandLine=memmap=3G$0x20000000 cma=4G@0x400000000-0x500000000 nopti ibt=off nmi_watchdog=0
+kernelCommandLine=memmap=3G$0x20000000 cma=5G@0x200000000-0x340000000 nopti ibt=off nmi_watchdog=0
 ```
 
-and in `local.env`: `BERINGIA_CARVE=0x20000000:0xc0000000` and `BERINGIA_RAM=4G`. `BASE-END` with `END = BASE + SIZE`
+and in `local.env`: `BERINGIA_CARVE=0x20000000:0xc0000000` and `BERINGIA_RAM=5G`. `cma=` needs a kernel built with
+`CONFIG_CMA`, which Microsoft's is not: this variant alone means building and booting a kernel of your own. `BASE-END` with `END = BASE + SIZE`
 places the area exactly, so XNU sees the same physical layout as with two reservations. Without `cma=`, `ram=` takes
 its pieces with `alloc_contig_pages()`, which works best soon after boot. `scripts/host/wslconfig.sh` prints both
 variants.
@@ -65,20 +76,21 @@ Two runs can share the reservation, with no change to `.wslconfig` ([ADR 0009](.
 [usage.md](../usage.md#two-runs-at-once)): with `BERINGIA_INSTANCE=0` or `1`, a run takes its instance's share of
 `BERINGIA_CARVE`. From the range below 4 GiB, each instance gets a kernel range of 256 MiB, instance 0's at the range's
 start and instance 1's right after it, then half of the rest; every other range is halved. With the reservation
-above, each instance has 3.5 GiB:
+above, each instance has 4 GiB (and half of the hosted CPUs, `BERINGIA_NCPUS`):
 
 | | Instance 0 | Instance 1 |
 |---|---|---|
 | kernel range | `0x20000000`, 256 MiB | `0x30000000`, 256 MiB |
 | rest below 4 GiB | `0x40000000`, 1280 MiB | `0x90000000`, 1280 MiB |
-| above 4 GiB | `0x400000000`, 2 GiB | `0x480000000`, 2 GiB |
+| above 4 GiB | `0x200000000`, 2.5 GiB | `0x2a0000000`, 2.5 GiB |
 
 A kernel range must start low enough for XNU's bootstrap page tables to reach the kernel and its boot data (they map
 the first 1000 MiB): the reservation below 4 GiB must start below about 680 MiB, as `0x20000000` does, and be at
 least 1 GiB. Otherwise set `BERINGIA_CARVE_0` and `BERINGIA_CARVE_1` in `local.env`. More RAM per run can come from
 Linux (`BERINGIA_RAM_0`, `BERINGIA_RAM_1`: `ram=` of ADR 0007); without `cma=` it comes from `alloc_contig_pages()`,
 which found no 256 MiB piece at all after the VM had been up for 1.5 hours (run `20261201-231054`), so in practice it
-needs the CMA area. In 3.5 GiB macOS logs in more slowly than with 7 (see [tests/README.md](../../tests/README.md)).
+needs the CMA area. With half the memory macOS logs in more slowly (measured with 3.5 GiB against 7,
+[tests/README.md](../../tests/README.md)).
 
 Restart WSL (`wsl --shutdown`) and check:
 

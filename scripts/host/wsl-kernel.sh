@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Build the Microsoft WSL2 kernel at the running version and configuration (plus KALLSYMS_ALL), so that Beringia's
-# modules can be built against a tree with a matching Module.symvers and the resulting bzImage can be booted.
-#   scripts/host/wsl-kernel.sh            -> $LINUX_KDIR (default $BERINGIA_WORK/src/wsl-kernel) and its bzImage
+# Build Microsoft's WSL2 kernel source at the running version with the running configuration: the tree Beringia's
+# modules (host/, loader/) and linux-apfs-rw are built against, so that their symbol versions are the running
+# kernel's. WSL keeps running the kernel it ships: nothing here is booted. (WSL's own headers,
+# /usr/src/linux-headers-<release>, have no Module.symvers, so a build of the whole tree it is.)
+#   scripts/host/wsl-kernel.sh            -> $LINUX_KDIR_SRC (default $BERINGIA_WORK/src/wsl-kernel)
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 
@@ -15,14 +17,14 @@ if [ ! -d "$kdir/.git" ]; then
 	git clone -q --depth 1 --branch "$tag" https://github.com/microsoft/WSL2-Linux-Kernel.git "$kdir"
 fi
 cd "$kdir"
-# The running configuration exactly, plus KALLSYMS_ALL (Beringia's own kernel has it already). Nothing else may change:
-# options such as DEBUG_INFO_BTF_MODULES change the layout of struct module, and the running kernel then refuses every
+# The running configuration exactly. Nothing may change: an option such as CMA changes structures and with them the
+# symbol versions (7,444 of 12,117 exported symbols, docs/research/2026-12-09-launcher-phase0.md), and options such as
+# DEBUG_INFO_BTF_MODULES change the layout of struct module; the running kernel then refuses every
 # module built here (".gnu.linkonce.this_module section size must match the kernel's built struct module size").
 # BTF needs pahole (Debian/Ubuntu: dwarves).
 zcat /proc/config.gz > .config
-scripts/config -e KALLSYMS_ALL
 make LOCALVERSION= olddefconfig > /dev/null
-cfg() { grep -E '^CONFIG_' | grep -v '^CONFIG_KALLSYMS_ALL=' | sort; }
+cfg() { grep -E '^CONFIG_' | sort; }
 changed=$(diff <(zcat /proc/config.gz | cfg) <(cfg < .config) | grep -E '^[<>]' || true)
 if [ -n "$changed" ]; then
 	# What the toolchain reports about itself (its versions, CC_HAS_*, AS_*, TOOLS_SUPPORT_*, ...) may differ with
@@ -40,6 +42,5 @@ log "building (this takes a while)"
 make -j"$BERINGIA_JOBS" LOCALVERSION= bzImage modules > "$BERINGIA_WORK/wsl-kernel-build.log" 2>&1 || die "build failed ($BERINGIA_WORK/wsl-kernel-build.log)"
 rel=$(make -s LOCALVERSION= kernelrelease)
 [ "$rel" = "$ver" ] || die "the tree's release is $rel, the running kernel's $ver: modules built against it will not load"
-log "done: $kdir/arch/x86/boot/bzImage ($rel)"
-echo "Copy it to Windows (e.g. C:\\Users\\<you>\\wsl-x86\\bzImage), point .wslconfig at it (docs/setup/wsl2.md),"
-echo "and set LINUX_KDIR=$kdir in local.env."
+log "done: $kdir ($rel)"
+echo "Set LINUX_KDIR=$kdir in local.env. WSL goes on running its own kernel (no kernel= in .wslconfig)."
