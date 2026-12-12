@@ -74,28 +74,28 @@ evidence is in [current-issues.md](current-issues.md).
 watch and the boot black screen are done ([the plan index](superpowers/plans/INDEX.md)), and the last step of the VAIL re-check went to
 the display frame rate plan (its Task 12; the host still refuses `ShareWithHost`). The consolidation is done: one tree,
 one branch.
-**The open work and its order (the user, 2026-12-12).** The first four are done one after the other, in this order (the Launchpad, sound, the eight CPUs, the windows);
-the rest follows in the order of the table, which is a proposal the user has not confirmed. The table is brought up to
-date each time one of its tasks is finished; the evidence of each problem is in [current-issues.md](current-issues.md).
+**The open work and its order (the user, 2026-12-13).** In four parts: A first (items 1-10), then B (the
+launcher, the image builder, the graft of the cryptexes), then C (sound's latency and the microphone, `ssh` out and
+Screen Sharing), then D, in this order. Each item, its steps and its state: [the work order](superpowers/plans/2026-12-13-work-order.md).
+The table is brought up to date each time one of its tasks is finished; the evidence of each problem is in
+[current-issues.md](current-issues.md). Done before this order: the Launchpad (`866e12d`), sound's output (a player on
+Windows), eight CPUs faster than four (`37064cf`, `c8afef5`), the 33 s before a start (`fea88f3`), the customer entry
+after a commit of documentation (`1edc451`), the Control Center extensions (the golden image of `fe817cb`).
 
-| Order | Task | State on 2026-12-12 | Where |
+| Order | Task | State on 2026-12-13 | Where |
 |---|---|---|---|
-| 1 | The Launchpad (Apps) window goes away on a wheel scroll or a click | Fixed on 2026-12-12 (`866e12d`, run `20261212-194352`): the published XNU asked a privilege for AppKit's CA_CLIENT work interval that macOS's shipping kernel does not; hosted patch 0071 does as the shipping kernel, and the e2e test scrolls the Apps window | [current-issues.md](current-issues.md) |
-| 2 | Sound | Done for output (runs `20261212-185010`, `20261213-000911`): a sound card plug-in in user space, the kext `BeringiaAudio` and host call 48, beringia-audiod, and since 2026-12-13 a player on Windows (WASAPI), because WSLg's sound path crackles. The customer entry starts the Windows player (run `20261213-005444`). Left: measuring the latency; a microphone (later) | [the sound plan](superpowers/plans/2026-12-12-sound.md) |
-| 3 | Eight hosted CPUs start macOS no faster than four: find what holds them back, and tune | ✅ 2026-12-13: the long waits were WindowServer waiting for beringia-gpud's device and for the NVIDIA driver compiling its pipelines; a warm serving process (`37064cf`) and WindowServer's pipelines made before it asks (`c8afef5`). Eight CPUs reach the desktop 15.0/14.9 s after `desktop.sh` starts, four 17.1/18.0 s (runs `20261213-022506`, `20261213-023006`, `20261213-022622`, `20261213-022732`). Open and parked: a CPU that does not start in 10 s (once in sixteen), the busy CPUs after the login | [the boot speed plan](superpowers/plans/2026-12-08-boot-speed.md), Task 5 |
-| 4 | Every macOS window a Windows window, as WSLg shows Linux's | A plan; its phase 0 (what exists of the capture route on the real machine, and five design questions for the user) starts after 3 | [the seamless windows plan](superpowers/plans/2026-12-12-seamless-windows.md) |
-| 5 | A start spends about 33 s on the disk before the kernel starts | ✅ 2026-12-13: 29 of the 33 s were the preflight reading the 40 GiB golden image for its digest at every start; now once per image (`fea88f3`). From `desktop.sh` to the desktop 17.4 and 17.8 s, from 46 to 52 (runs `20261213-020905`, `20261213-021034`) | the boot speed plan, Task 5.4 |
-| 6 | Windows is short of memory while macOS runs | The disk now bypasses Linux's page cache (`878618c`) and WSL has 16 GB with 8 GiB for macOS; on the Windows side the VM still takes more than `memory=` says. One measurement, not explained yet | the boot speed plan, Task 5.5 |
-| 7 | A run takes long to end: the shutdown hangs | Reported by the user on 2026-12-12; no stack of the hang yet | none yet |
-| 8 | The customer entry refuses to start after a commit that changes only documentation | Fixed on 2026-12-13: an artifact is stale only when what it is built from changed; the commit is provenance | [current-issues.md](current-issues.md) |
-| 9 | The display's frame rate | About 40 capture frames a second (run `20261212-144330`) where the capture route asks 55 and the goal is 144; the host shares no GPU objects with the guest (`vail_supported=0`). Tasks 5 to 11 and 13 of the plan are open | [the display frame rate plan](superpowers/plans/2026-12-09-display-frame-rate.md) |
-| 10 | After the login every CPU is busy for about 20 s; what a page fault costs; the paths between CPUs | The items of section 8 of the boot record, open | the boot speed plan |
-| 11 | The applications, one by one, on the current image | TextEdit's freeze, the share-menu icons, the welcome screen's lettering, mds with a volume mounted after the boot, Safari: all as recorded before 2026-12-04, not re-checked | [current-issues.md](current-issues.md) |
-| 12 | The network: WSL's own new connections stall while macOS runs | Open | [current-issues.md](current-issues.md) |
-| 13 | What a new user starts: one download, a window to configure and start | Phase 0: I3 has offline evidence only, I4 and I5 not started. Tasks 4, 6 and 8 have first code that never ran on the machine; Tasks 5 (preparing Windows) and 7 (the window, `Beringia.exe`) not started. The plan's text still names C# where the user chose Rust; the bundle the release workflow uploads has no runtime; no plan yet for a user's data that outlives a run | [the one-click launcher plan](superpowers/plans/2026-12-09-one-click-launcher.md) |
-| 14 | The system image as a Mac has it, built by one Rust program from Apple's update alone | Phase 0 lacks the graft of the cryptexes (an NVRAM experiment with a kernel of its own), S5, and the table of deviations for the user to confirm; phases 1 to 5 not started | [the image builder plan](superpowers/plans/2026-12-12-image-builder.md) |
-| 15 | Housekeeping | The push of `main`; the reports owed to the user; the deletions that wait for the user's word; the small low-level problems of [current-issues.md](current-issues.md) | |
-| 16 | Later | `ssh` out of macOS and Screen Sharing; the 30-minute stress run; CI; the developer tools' test; two instances at once | rows 3 and 6 to 8 of the table above |
+| A1 | Merged job: the e2e after the boot-speed work; real applications' windows on the GPU path; AX on TextEdit | Queued (`merged-e2e-and-seamless-real-apps-908921`) | the work order |
+| A2 | The golden image rebuilt without the audit's rows 1-4 and 10 (`b1b8905`) | Queued (`golden-rebuild-audit-rows-923318`) | [image audit](research/2026-12-12-image-audit.md) |
+| A3 | Windows is short of memory while macOS runs | Measured from Windows during A2's boots | [current-issues.md](current-issues.md) |
+| A4 | A run takes long to end: the shutdown hangs | Each run has a `shutdown_stall` report; to be read in macOS during A2's boots | |
+| A5-A8 | Every macOS window a Windows window: windows matched with their surfaces, the Windows end, the phase 1 plan, AX granted in the image | Phase 0 done ([research](research/2026-12-13-seamless-windows-phase0.md)); the user's decisions in the plan | [the seamless windows plan](superpowers/plans/2026-12-12-seamless-windows.md) |
+| A9 | The applications, one by one, on the new golden image | TextEdit, the share menu, the welcome screen, mds, Safari: as recorded before 2026-12-04 | [current-issues.md](current-issues.md) |
+| A10 | Push | GitHub main at `fae3225` | |
+| B11 | The one-click launcher in Rust; a release with a runtime | Tasks 4, 6, 8 never ran on the machine; the plan not revised for Rust | [launcher plan](superpowers/plans/2026-12-09-one-click-launcher.md) |
+| B12-B13 | The image builder's phase 0; the graft of the cryptexes | NVRAM experiment, S5, the deviation table | [image builder plan](superpowers/plans/2026-12-12-image-builder.md) |
+| C14-C15 | Sound's latency; the microphone | Output done | [sound plan](superpowers/plans/2026-12-12-sound.md) |
+| C16 | `ssh` out of macOS; Screen Sharing from Windows | Open | |
+| D17-D24 | The name table and the cryptex report owed; the deletions that wait for the user's word; the frame rate (about 40 a second, goal 144); WSL's own connections; the rest of boot speed; small low-level problems; later items | Open | the work order |
 
 On hold by the user's decisions: SIP's file system protection (`csrActiveConfig` 0x6d), the debug boot arguments of the
 customer entry, the license questions (with the user's lawyer), the code signing certificate (before a release).
