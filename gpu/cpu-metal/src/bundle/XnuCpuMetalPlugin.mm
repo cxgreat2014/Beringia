@@ -3505,8 +3505,20 @@ static void xcmDev_newLibraryWithStitchedAsync(id self, SEL, MTLStitchedLibraryD
     id<MTLLibrary> lib = xcmDev_newLibraryWithStitched(self, nullptr, d, &err);
     if (handler) handler(lib, err);
 }
+// A compute pipeline refused before the backend was asked. It is said in the log: CoreAnimation ends its process when
+// a compute pipeline of its own comes back nil ("Metal failed to build compute pipeline"), and in WindowServer that is
+// the end of the login session.
+static void xcmLogComputeRefused(const char *where, id fn) {
+    bool ours = fn && [fn isKindOfClass:[XcmFunction class]];
+    const char *name = (fn && [fn respondsToSelector:@selector(name)]) ? [[fn name] UTF8String] : nullptr;
+    os_log_error(OS_LOG_DEFAULT,
+                 "XnuCpuMetal: %{public}s refused: device=%d function=%{public}s class=%{public}s handle=%d",
+                 where, (int)(gXm2vDevice != nullptr), name ?: "?", fn ? object_getClassName(fn) : "nil",
+                 (int)(ours && ((XcmFunction *)fn)->_handle != nullptr));
+}
 static id xcmDev_newComputePSO(id self, SEL, id<MTLFunction> fn, NSError **error) {
     if (!gXm2vDevice || ![fn isKindOfClass:[XcmFunction class]] || !((XcmFunction *)fn)->_handle) {
+        xcmLogComputeRefused("newComputePSO", fn);
         if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorInternal, "Invalid function");
         return nil;
     }
@@ -3552,6 +3564,7 @@ static id xcmDev_newComputePSODesc(id self, SEL, MTLComputePipelineDescriptor *d
     (void)opts;
     if (refl) *refl = nil;
     if (!gXm2vDevice || !desc || ![desc.computeFunction isKindOfClass:[XcmFunction class]] || !((XcmFunction *)desc.computeFunction)->_handle) {
+        xcmLogComputeRefused(desc ? "newComputePSODesc" : "newComputePSODesc (no descriptor)", desc ? desc.computeFunction : nil);
         if (error) *error = xcmError(MTLLibraryErrorDomain, MTLLibraryErrorInternal, "Invalid compute pipeline descriptor");
         return nil;
     }
