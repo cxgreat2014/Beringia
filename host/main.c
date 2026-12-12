@@ -24,12 +24,14 @@
 #include <linux/timekeeping.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/spinlock.h>
 #include <asm/tsc.h>
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
 #include "internal.h"
+#include "diskio.h"
 #include "arch/x86_64/world.h"
 
 static char *carve;
@@ -242,6 +244,108 @@ void bh_file_close(void *f)
 		filp_close(f, NULL);
 }
 EXPORT_SYMBOL(bh_file_close);
+
+/*
+ * The guest's disk, past Linux's page cache (O_DIRECT). The guest keeps its own cache of what it reads, and a second
+ * copy in Linux only takes the host's memory: 7 to 14 GiB of it in one boot of macOS before this (2026-12-12). The
+ * guest's memory is not memory Linux can do I/O on (the reservation has no struct page), so a transfer goes through
+ * one buffer of the disk's own; that copy takes the place of the one the page cache made.
+ */
+#define BH_DISK_BUF	(1UL << 20)	/* a multiple of any block size */
+
+struct bh_disk {
+	struct file *f;
+	u8 *buf;
+	struct mutex lock;	/* the buffer's: one transfer at a time */
+};
+
+void *bh_disk_open(const char *path, int writable, bh_u64 *size, int *direct)
+{
+	int flags = (writable ? O_RDWR : O_RDONLY) | O_LARGEFILE;
+	struct bh_disk *d = kzalloc(sizeof(*d), GFP_KERNEL);
+	bool dio;
+
+	if (!d)
+		return NULL;
+	d->buf = vmalloc(BH_DISK_BUF);
+	if (!d->buf) {
+		kfree(d);
+		return NULL;
+	}
+	mutex_init(&d->lock);
+	d->f = filp_open(path, flags | O_DIRECT, 0);
+	dio = !IS_ERR(d->f);
+	if (!dio)	/* a file system without direct I/O: through the page cache, and the caller is told */
+		d->f = filp_open(path, flags, 0);
+	if (IS_ERR(d->f)) {
+		vfree(d->buf);
+		kfree(d);
+		return NULL;
+	}
+	/* the mapping's host: the file itself, or for a block device its bdev inode (the device node's own size is 0) */
+	if (size)
+		*size = i_size_read(d->f->f_mapping->host);
+	if (direct)
+		*direct = dio;
+	return d;
+}
+EXPORT_SYMBOL(bh_disk_open);
+
+long long bh_disk_rw(void *disk, int write, const struct bh_disk_seg *seg, unsigned int nseg, bh_u64 off)
+{
+	struct bh_disk *d = disk;
+	struct bh_disk_pos pos = { 0, 0 };
+	u64 total = 0, done = 0;
+	long long err = 0;
+	unsigned int i;
+
+	for (i = 0; i < nseg; i++)
+		total += seg[i].len;
+	mutex_lock(&d->lock);
+	while (done < total) {
+		unsigned long want = min_t(u64, total - done, BH_DISK_BUF);
+		loff_t at = off + done;
+		long n;
+
+		if (write) {
+			struct bh_disk_pos from = pos;
+
+			bh_disk_walk(seg, nseg, &from, d->buf, want, BH_DISK_GATHER);
+			n = kernel_write(d->f, d->buf, want, &at);
+		} else {
+			n = kernel_read(d->f, d->buf, want, &at);
+		}
+		if (n <= 0 || (unsigned long)n > want) {
+			err = n < 0 ? n : -EIO;
+			break;
+		}
+		bh_disk_walk(seg, nseg, &pos, d->buf, n, write ? BH_DISK_SKIP : BH_DISK_SCATTER);
+		done += n;
+	}
+	mutex_unlock(&d->lock);
+	return err ? err : (long long)done;
+}
+EXPORT_SYMBOL(bh_disk_rw);
+
+long bh_disk_sync(void *disk)
+{
+	struct bh_disk *d = disk;
+
+	return vfs_fsync(d->f, 0);
+}
+EXPORT_SYMBOL(bh_disk_sync);
+
+void bh_disk_close(void *disk)
+{
+	struct bh_disk *d = disk;
+
+	if (!d)
+		return;
+	filp_close(d->f, NULL);
+	vfree(d->buf);
+	kfree(d);
+}
+EXPORT_SYMBOL(bh_disk_close);
 
 void bh_random(void *buf, unsigned long len)
 {

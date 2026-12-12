@@ -51,6 +51,10 @@
 #define bh_file_rw              BH_RENAME(_file_rw)
 #define bh_file_sync            BH_RENAME(_file_sync)
 #define bh_file_close           BH_RENAME(_file_close)
+#define bh_disk_open            BH_RENAME(_disk_open)
+#define bh_disk_rw              BH_RENAME(_disk_rw)
+#define bh_disk_sync            BH_RENAME(_disk_sync)
+#define bh_disk_close           BH_RENAME(_disk_close)
 #define bh_random               BH_RENAME(_random)
 #define bh_wallclock            BH_RENAME(_wallclock)
 #define bh_fb_publish           BH_RENAME(_fb_publish)
@@ -181,13 +185,29 @@ void bh_log(const char *s);
 void bh_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Console output from a host call: to dmesg and, synchronously, to the trace file (survives a VM crash). */
 void bh_console(const char *s);
-/* A host file for the foreign kernel's devices (disk images): open, size, positional read/write. A block device
- * (a snapshot of a disk image, scripts/run/disk-copy.sh) works too; its size is the device's. */
+/* A host file the foreign kernel is loaded from (its image, a ramdisk, a key): open, size, positional read/write,
+ * through Linux's page cache. */
 void *bh_file_open(const char *path, int writable, bh_u64 *size);
 long bh_file_rw(void *f, int write, void *buf, unsigned long len, bh_u64 off);
 /* Everything written so far on stable storage (fsync); 0 or a negative errno. May sleep. */
 long bh_file_sync(void *f);
 void bh_file_close(void *f);
+/*
+ * The foreign kernel's disk: a disk image, or a block device (a snapshot of one, scripts/run/disk-copy.sh; the size
+ * is then the device's). Read and written past Linux's page cache where the file allows it (*direct says whether):
+ * the guest caches what it reads itself. A transfer is a list of pieces of the guest's memory, in the disk's order
+ * from byte off; with direct I/O off and the total length must be multiples of the disk's block size, the pieces
+ * need not be. bh_disk_rw returns the bytes moved or a negative errno, bh_disk_sync 0 or a negative errno once
+ * everything written is on stable storage. Both may sleep.
+ */
+struct bh_disk_seg {
+	void *buf;
+	bh_u64 len;
+};
+void *bh_disk_open(const char *path, int writable, bh_u64 *size, int *direct);
+long long bh_disk_rw(void *disk, int write, const struct bh_disk_seg *seg, unsigned int nseg, bh_u64 off);
+long bh_disk_sync(void *disk);
+void bh_disk_close(void *disk);
 /* Random bytes from the host's CSPRNG; wall clock (UTC). */
 void bh_random(void *buf, unsigned long len);
 void bh_wallclock(bh_u64 *sec, bh_u64 *nsec);
