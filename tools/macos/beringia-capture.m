@@ -65,7 +65,12 @@
 #include "ring.h"
 #import "sck-window.h"
 
-#define CAPTURE_SERVICE             "BeringiaMetalAccelerator"
+/* The IOAccelerator that serves the remote device's rings carries this property: BeringiaAccelerator on the display
+ * when Metal is on the display (beringia_metal with beringia_present, the customer's boot), else BeringiaMetalAccelerator
+ * on IOResources (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h, BERINGIA_RING_DEVICE_KEY). The Metal client finds
+ * it the same way (gpu/dxg/src/xr_ring.c). Matching the class BeringiaMetalAccelerator found nothing on the customer's
+ * boot (run 20261213-023832: "no BeringiaMetalAccelerator"). */
+#define CAPTURE_RING_DEVICE_KEY     "BeringiaRingDevice"
 #define CAPTURE_CONNECT_TYPE        0x4247524eu         /* 'BGRN', BERINGIA_GPU_CONNECT_TYPE */
 #define CAPTURE_MEMORY_RING         0                   /* BERINGIA_GPU_MEMORY_RING */
 #define CAPTURE_OPEN_FLAGS_CAPTURE  2u                  /* BERINGIA_GPU_OPEN_CAPTURE (xnu/include/beringia/abi.h) */
@@ -168,15 +173,19 @@ static int ring_open(struct agent_ring *ring, int verbose)
 	kern_return_t kr;
 
 	memset(ring, 0, sizeof(*ring));
-	service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(CAPTURE_SERVICE));
+	CFMutableDictionaryRef match = IOServiceMatching("IOAccelerator");
+	if (match)
+		CFDictionarySetValue(match, CFSTR(CAPTURE_RING_DEVICE_KEY), kCFBooleanTrue);
+	service = match ? IOServiceGetMatchingService(kIOMainPortDefault, match) : 0;
 	if (!service) {
-		fprintf(stderr, "beringia-capture: no %s (a run with the remote device loaded)\n", CAPTURE_SERVICE);
+		fprintf(stderr, "beringia-capture: no IOAccelerator with %s (a run with the remote device loaded)\n",
+			CAPTURE_RING_DEVICE_KEY);
 		return -1;
 	}
 	kr = IOServiceOpen(service, mach_task_self(), CAPTURE_CONNECT_TYPE, &conn);
 	IOObjectRelease(service);
 	if (kr != KERN_SUCCESS) {
-		fprintf(stderr, "beringia-capture: IOServiceOpen(%s): %#x\n", CAPTURE_SERVICE, kr);
+		fprintf(stderr, "beringia-capture: IOServiceOpen(the ring device): %#x\n", kr);
 		return -1;
 	}
 
