@@ -92,11 +92,21 @@ golden_loops_gc() {
 	return 0
 }
 
+# Direct I/O on loop device $1: what a run reads and writes goes to the file past Linux's page cache, as the loader's
+# own reads and writes of the snapshot do (host/main.c, bh_disk_open). macOS caches what it reads; a copy of the same
+# blocks in Linux only takes the host's memory. Where the file system cannot, the run goes on and this says so.
+loop_direct() {
+	losetup --direct-io=on "$1" 2>/dev/null || true
+	[ "$(losetup -n -O DIO "$1" 2>/dev/null | tr -d ' ')" = 1 ] ||
+		echo "disk-copy: no direct I/O on $1: Linux caches what the run reads from it" >&2
+}
+
 # The read-only loop device of the golden image, shared by every snapshot (made if there is none).
 golden_loop() {
 	local l
 	l=$(losetup -n -O NAME,RO -j "$golden" 2>/dev/null | awk '$2 == 1 { print $1; exit }')
 	[ -n "$l" ] || l=$(losetup -f --show -r "$golden")
+	loop_direct "$l"
 	printf '%s\n' "$l"
 }
 
@@ -109,6 +119,7 @@ snapshot_up() {
 		gl=$(golden_loop)
 		cl=$(losetup -n -O NAME -j "$d/disk.cow" 2>/dev/null | head -1)
 		[ -n "$cl" ] || cl=$(losetup -f --show "$d/disk.cow")
+		loop_direct "$cl"
 		# persistent (P): the exceptions are kept in the file, so the snapshot can be made again after a restart
 		# no udev sync: where udev does not answer, dmsetup would wait for it for good; mknodes makes the node
 		if ! timeout 60 dmsetup create --noudevsync "$name" --table "0 $((size / 512)) snapshot $gl $cl P $chunk"; then

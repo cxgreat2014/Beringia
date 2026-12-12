@@ -202,15 +202,16 @@ static int read_kernel(u8 **image, u64 *size)
 static int open_disk(void)
 {
 	u64 size = 0;
+	int direct = 0;
 	void *f;
 
 	if (!disk[0])
 		return 0;
-	f = bh_file_open(disk, 1, &size);
+	f = bh_disk_open(disk, 1, &size, &direct);
 	if (f) {
 		ldr.disk_read_only = 0;
 	} else {
-		f = bh_file_open(disk, 0, &size);
+		f = bh_disk_open(disk, 0, &size, &direct);
 		ldr.disk_read_only = 1;
 	}
 	if (!f) {
@@ -220,13 +221,14 @@ static int open_disk(void)
 	if (!size || (size & (BERINGIA_BLOCK_SIZE - 1))) {
 		bh_logf("xnu: disk %s size %#llx is not a nonzero multiple of %u", disk, size,
 		    BERINGIA_BLOCK_SIZE);
-		bh_file_close(f);
+		bh_disk_close(f);
 		return -EINVAL;
 	}
 	ldr.disk_file = f;
 	ldr.disk_size = size;
-	bh_logf("xnu: disk %s, %#llx bytes, %s (block unit 0)", disk, size,
-	    ldr.disk_read_only ? "read-only" : "writable");
+	bh_logf("xnu: disk %s, %#llx bytes, %s, %s (block unit 0)", disk, size,
+	    ldr.disk_read_only ? "read-only" : "writable",
+	    direct ? "direct I/O" : "no direct I/O here: Linux caches it too");
 	return 0;
 }
 
@@ -313,7 +315,7 @@ static int parse_fb(void)
 static void close_disk(void)
 {
 	if (ldr.disk_file) {
-		bh_file_close(ldr.disk_file);
+		bh_disk_close(ldr.disk_file);
 		ldr.disk_file = NULL;
 	}
 }
