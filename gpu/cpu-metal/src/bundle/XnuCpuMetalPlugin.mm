@@ -206,8 +206,13 @@ static NSData *xcmCodeGenRequest(uint32_t type, const std::vector<uint8_t> &requ
 @interface XcmObject : NSObject
 @property (nonatomic, copy) NSString *label;
 @end
+static void xcmTraceLabel(id object, NSString *label);
 @implementation XcmObject
 - (uint64_t)globalTraceObjectID { return 0; }
+- (void)setLabel:(NSString *)label {
+    _label = [label copy];
+    xcmTraceLabel(self, _label);
+}
 @end
 
 /* ======================== Buffer ======================== */
@@ -599,6 +604,34 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     if (_handle) { xm2v_texture_release(_handle); _handle = nullptr; }
     if (_iosurface) { CFRelease(_iosurface); _iosurface = nullptr; }
 }
+/* The seamless-windows plan's question S3 (docs/superpowers/plans/2026-12-12-seamless-windows.md, Task 0.2): does
+ * WindowServer name the texture it composites each window from? SkyLight's MetalBackingSetAnnotationData formats
+ * "(wid = %x, sid = %x)" with the window's number (generate_layers_for_window_surfaces, after
+ * MetalIOAccelBackingCreate) and MetalBacking::ApplyAnnotationData hands it to the backing's Metal resources. With
+ * /var/tmp/xcm-window-labels present in the image, every label set on this device's objects that names a window, and
+ * the first 200 others on textures over an IOSurface, go to the unified log: the object, its IOSurface (0: none),
+ * its size and the label. A debugging aid; nothing changes without the file. */
+static bool xcmWindowLabelTraceOn() {
+    static int on = -1;
+    if (on < 0) on = access("/var/tmp/xcm-window-labels", F_OK) == 0;
+    return on;
+}
+static void xcmTraceLabel(id object, NSString *label) {
+    static std::atomic<unsigned> others{0};
+    if (!label || !xcmWindowLabelTraceOn()) return;
+    bool window = [label rangeOfString:@"wid = "].location != NSNotFound;
+    uint32_t sid = 0;
+    unsigned long w = 0, h = 0, fmt = 0;
+    if ([object isKindOfClass:[XcmTexture class]]) {
+        XcmTexture *t = (XcmTexture *)object;
+        sid = t->_iosurface ? IOSurfaceGetID(t->_iosurface) : 0;
+        w = t->_width; h = t->_height; fmt = (unsigned long)t->_pixelFormat;
+    }
+    if (!window && (!sid || others++ >= 200)) return;
+    os_log_error(OS_LOG_DEFAULT, "XCM WLABEL %{public}s %p iosurface=0x%{public}x %{public}lux%{public}lu fmt=%{public}lu label=%{public}@",
+                 object_getClassName(object), (__bridge void *)object, sid, w, h, fmt, label);
+}
+
 static std::mutex gIOSurfaceWriterLock;
 struct XcmSurfaceWriter {
     __weak id cmdBuf;               // the last command buffer that rendered into a texture over the surface
