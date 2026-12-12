@@ -67,7 +67,7 @@
 | Data 卷：停用 `com.apple.cloudd` | 卷不支持数据保护，cloudd 开机时崩溃 12 次（脚本注释；它引用的 run 已不在，未核实） | 有现行理由的改动，列入交用户确认的偏差表。 |
 | Data 卷：停用 `com.apple.bluetoothd` | 没有蓝牙控制器，bluetoothd 永不回答，语言选择器卡住 | 同上，与第 3 节第 9 行是一件事。 |
 | Preboot 卷：源镜像的 `/System/Volumes/Preboot`，加 App 扩展映像的内容展开在 `Cryptexes/App` | `/System/Cryptexes/App` 指向这里 | 偏离原生（原生是嫁接上去的映像，不是展开的目录；嫁接点由 libignition 开机时自己建）。实验 S3、S5。 |
-| 不在镜像里、但决定镜像布局的一处：BeringiaDisk 把磁盘报成“虚拟接口”（`kexts/BeringiaDisk/BeringiaDisk.cpp:185-201`） | 让 APFS 和 libignition 走“根在磁盘映像上”的路径 | 偏离原生（真机的内部磁盘报的是实际的总线）。见 3.1 和实验 S3。 |
+| 不在镜像里、但决定镜像布局的一处：BeringiaDisk 报的磁盘类型 | 2026-12-12 之前它报“虚拟接口”，APFS 和 libignition 因此走“根在磁盘映像上”的路径 | 已对齐原生（`fd0bb48`）：不报接口类型（`kexts/BeringiaDisk/BeringiaDisk.cpp:186-200`），启动脚本给出启动卷组的 UUID，libignition 走内部磁盘的 `local` 规格（五次开机，run `20261212-122620` 至 `20261212-124054`）。镜像里合并进系统卷的内容还在，见 3.1 和实验 S3。 |
 
 ## 5. `final-root` 不是今天镜像的来源
 
