@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia-audiod: plays the sound macOS plays (/dev/beringia-audio, host/audio.c) on WSLg's PulseAudio, and so on the
- * Windows machine's speakers (docs/superpowers/plans/2026-12-12-sound.md).
+ * beringia-audiod: plays the sound macOS plays (/dev/beringia-audio, host/audio.c) on the Windows machine's speakers
+ * (docs/superpowers/plans/2026-12-12-sound.md): to the Windows player (app/beringia-sound, beringia-sound.exe, WASAPI)
+ * over a socket, or on WSLg's PulseAudio.
  *
  *   beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]
+ *                   [--listen-vsock PORT | --listen-unix PATH]
+ *
+ * --listen-vsock PORT: the Windows player connects to this AF_VSOCK port with an AF_HYPERV socket (the VM's id from
+ * wslinfo --vm-id, the service id HV_GUID_VSOCK_TEMPLATE with PORT). WSLg's PulseAudio crackles (its RDP sink: the same
+ * file crackled there and played clean through Windows itself, 2026-12-13), so the customer entry uses the player.
+ * --listen-unix PATH is the same on a Unix socket (tests). One player at a time: a new connection replaces the old one.
+ * A connection starts with struct audio_hello ("BRAU", version 1, rate, channels, bytes a frame), then the frames as
+ * they come. The socket is never waited on: what it does not take waits here, held to 3 x MS like PulseAudio's.
  *
  * The format is fixed (xnu/include/beringia/abi.h: 48 000 Hz, two 32-bit little-endian floats a frame). PulseAudio is
  * found as libpulse finds it (PULSE_SERVER; WSLg sets unix:/mnt/wslg/PulseServer). --null plays nothing (tests);
@@ -32,6 +41,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <linux/vm_sockets.h>
 #ifndef AUDIOD_NO_PULSE
 #include <pulse/error.h>
 #include <pulse/simple.h>
@@ -79,9 +91,22 @@ static unsigned int ms_bytes(unsigned int ms)
 	return (unsigned int)((unsigned long long)RATE * ms / 1000) * FRAME;
 }
 
+/* The first bytes of a player's connection (little-endian): what the frames that follow are. */
+struct audio_hello {
+	char magic[4];                  /* "BRAU" */
+	uint16_t version;               /* 1 */
+	uint16_t channels;
+	uint32_t rate;
+	uint32_t frame_bytes;
+};
+
 struct sink {
 	int null;
 	unsigned int latency_ms;
+	int listen_fd;                  /* a socket for the Windows player, or -1: PulseAudio */
+	int client_fd;
+	unsigned char carry[FRAME];     /* the rest of a frame the socket took only part of: sent before anything else */
+	size_t carry_len;
 	long long next_try;
 	unsigned long long failures;
 #ifndef AUDIOD_NO_PULSE
@@ -89,10 +114,71 @@ struct sink {
 #endif
 };
 
+static void sock_drop_client(struct sink *s, const char *why)
+{
+	if (s->client_fd < 0)
+		return;
+	say("player: %s", why);
+	close(s->client_fd);
+	s->client_fd = -1;
+	s->carry_len = 0;
+}
+
+/* Take a waiting connection (it replaces the one there was) and greet it. 1 when a player is connected. */
+static int sock_ready(struct sink *s)
+{
+	struct audio_hello h = { .magic = { 'B', 'R', 'A', 'U' }, .version = 1, .channels = BERINGIA_AUDIO_CHANNELS,
+		.rate = RATE, .frame_bytes = FRAME };
+	int fd;
+
+	while ((fd = accept4(s->listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC)) >= 0) {
+		sock_drop_client(s, "replaced by a new connection");
+		/* a fresh socket's buffer always takes 16 bytes */
+		if (send(fd, &h, sizeof(h), MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof(h)) {
+			close(fd);
+			continue;
+		}
+		s->client_fd = fd;
+		say("player: connected");
+	}
+	return s->client_fd >= 0;
+}
+
+/* Send what the socket takes now: the bytes of buf it consumed (whole frames, a split one finished from carry). */
+static ssize_t sock_play(struct sink *s, const unsigned char *buf, size_t n)
+{
+	ssize_t w;
+
+	while (s->carry_len) {
+		w = send(s->client_fd, s->carry + FRAME - s->carry_len, s->carry_len, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (w < 0)
+			goto failed;
+		s->carry_len -= (size_t)w;
+	}
+	w = send(s->client_fd, buf, n, MSG_NOSIGNAL | MSG_DONTWAIT);
+	if (w < 0)
+		goto failed;
+	if (w % FRAME) {                /* finish that frame from carry, so that the stream stays whole frames */
+		size_t start = (size_t)w - (size_t)w % FRAME;
+
+		s->carry_len = FRAME - (size_t)w % FRAME;
+		memcpy(s->carry + FRAME - s->carry_len, buf + start + FRAME - s->carry_len, s->carry_len);
+		w = (ssize_t)(start + FRAME);
+	}
+	return w;
+failed:
+	if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+		return 0;
+	sock_drop_client(s, strerror(errno));
+	return -1;
+}
+
 /* Connected (or --null): 1; not now: 0. */
 static int sink_ready(struct sink *s)
 {
 #ifdef AUDIOD_NO_PULSE
+	if (s->listen_fd >= 0)
+		return sock_ready(s);
 	return s->null;
 #else
 	pa_sample_spec spec = { .format = PA_SAMPLE_FLOAT32LE, .rate = RATE, .channels = BERINGIA_AUDIO_CHANNELS };
@@ -102,6 +188,8 @@ static int sink_ready(struct sink *s)
 	};
 	int err = 0;
 
+	if (s->listen_fd >= 0)
+		return sock_ready(s);
 	if (s->null || s->pa)
 		return 1;
 	if (now_ns() < s->next_try)
@@ -119,17 +207,19 @@ static int sink_ready(struct sink *s)
 #endif
 }
 
-/* Play n bytes; 0, or -1 after the connection broke (it is tried again later). */
-static int sink_play(struct sink *s, const void *buf, size_t n)
+/* Play n bytes: the bytes taken (PulseAudio takes them all, waiting for room), or -1 after the connection broke (it
+ * is tried again later). */
+static ssize_t sink_play(struct sink *s, const unsigned char *buf, size_t n)
 {
+	if (s->listen_fd >= 0)
+		return sock_play(s, buf, n);
 #ifdef AUDIOD_NO_PULSE
-	(void)buf; (void)n;
-	return s->null ? 0 : -1;
+	return s->null ? (ssize_t)n : -1;
 #else
 	int err = 0;
 
 	if (s->null)
-		return 0;
+		return (ssize_t)n;
 	if (pa_simple_write(s->pa, buf, n, &err) < 0) {
 		say("PulseAudio: %s; connecting again", pa_strerror(err));
 		pa_simple_free(s->pa);
@@ -137,12 +227,34 @@ static int sink_play(struct sink *s, const void *buf, size_t n)
 		s->next_try = now_ns() + RETRY_NS;
 		return -1;
 	}
-	return 0;
+	return (ssize_t)n;
+#endif
+}
+
+/* PulseAudio's latency for this stream (its buffer and the sink's), in ms; -1 if not known. */
+static long sink_latency_ms(struct sink *s)
+{
+#ifndef AUDIOD_NO_PULSE
+	int err = 0;
+	pa_usec_t us;
+
+	if (!s->pa)
+		return -1;
+	us = pa_simple_get_latency(s->pa, &err);
+	return us == (pa_usec_t)-1 ? -1 : (long)(us / 1000);
+#else
+	(void)s;
+	return -1;
 #endif
 }
 
 static void sink_close(struct sink *s)
 {
+	if (s->listen_fd >= 0) {
+		sock_drop_client(s, "the run ended");
+		close(s->listen_fd);
+		return;
+	}
 #ifndef AUDIOD_NO_PULSE
 	if (s->pa) {
 		int err;
@@ -158,16 +270,19 @@ static void sink_close(struct sink *s)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]\n");
+	fprintf(stderr, "usage: beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]\n"
+		"                       [--listen-vsock PORT | --listen-unix PATH]\n");
 	exit(2);
 }
 
 int main(int argc, char **argv)
 {
 	static unsigned char buf[BUF_BYTES];
-	struct sink sink = { .latency_ms = 40 };
-	const char *device = NULL, *tee_path = NULL;
+	struct sink sink = { .latency_ms = 40, .listen_fd = -1, .client_fd = -1 };
+	const char *device = NULL, *tee_path = NULL, *listen_unix = NULL;
+	long vsock_port = -1;
 	unsigned long long played = 0, dropped = 0, drops = 0;
+	long long next_report = 0;
 	char devbuf[64];
 	struct sigaction sa;
 	size_t len = 0, max, keep;
@@ -184,10 +299,15 @@ int main(int argc, char **argv)
 			sink.null = 1;
 		else if (!strcmp(argv[i], "--latency-ms") && i + 1 < argc)
 			sink.latency_ms = (unsigned int)atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--listen-vsock") && i + 1 < argc)
+			vsock_port = atol(argv[++i]);
+		else if (!strcmp(argv[i], "--listen-unix") && i + 1 < argc)
+			listen_unix = argv[++i];
 		else
 			usage();
 	}
-	if (instance < 0 || sink.latency_ms < 10 || sink.latency_ms > 300)
+	if (instance < 0 || sink.latency_ms < 10 || sink.latency_ms > 300 || (listen_unix && vsock_port >= 0) ||
+	    vsock_port > 0xffffffffL)
 		usage();
 	if (!device) {
 		if (instance)
@@ -217,13 +337,40 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
+	if (vsock_port >= 0) {
+		struct sockaddr_vm vm = { .svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_ANY, .svm_port = (unsigned int)vsock_port };
+
+		sink.listen_fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+		if (sink.listen_fd < 0 || bind(sink.listen_fd, (struct sockaddr *)&vm, sizeof(vm)) ||
+		    listen(sink.listen_fd, 2)) {
+			say("AF_VSOCK port %ld: %s", vsock_port, strerror(errno));
+			return 1;
+		}
+		say("waiting for the Windows player on AF_VSOCK port %ld", vsock_port);
+	} else if (listen_unix) {
+		struct sockaddr_un un = { .sun_family = AF_UNIX };
+
+		if (strlen(listen_unix) >= sizeof(un.sun_path))
+			usage();
+		strcpy(un.sun_path, listen_unix);
+		unlink(listen_unix);
+		sink.listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+		if (sink.listen_fd < 0 || bind(sink.listen_fd, (struct sockaddr *)&un, sizeof(un)) ||
+		    listen(sink.listen_fd, 2)) {
+			say("%s: %s", listen_unix, strerror(errno));
+			return 1;
+		}
+		say("waiting for the player on %s", listen_unix);
+	}
 	say("reading %s", device);
 
 	while (!stop && !eof) {
-		struct pollfd p = { .fd = fd, .events = POLLIN };
+		struct pollfd p[3] = { { .fd = fd, .events = POLLIN }, { .fd = sink.listen_fd, .events = POLLIN },
+			{ .fd = sink.client_fd, .events = (short)(len ? POLLOUT : 0) } };
+		ssize_t took;
 		int ready;
 
-		if (poll(&p, 1, 1000) < 0 && errno != EINTR) {
+		if (poll(p, sink.client_fd >= 0 ? 3 : sink.listen_fd >= 0 ? 2 : 1, 1000) < 0 && errno != EINTR) {
 			say("poll: %s", strerror(errno));
 			break;
 		}
@@ -255,7 +402,10 @@ int main(int argc, char **argv)
 			if (len == sizeof(buf))
 				break;
 		}
-		len -= len % FRAME;
+		if (sink.listen_fd >= 0)
+			sink_ready(&sink);        /* a player may connect while macOS is silent */
+		if (sink.client_fd >= 0 && (p[2].revents & (POLLHUP | POLLERR)))
+			sock_drop_client(&sink, "went away");
 		if (!len)
 			continue;
 		ready = sink_ready(&sink);       /* connected at the first sound, not while macOS is silent */
@@ -264,13 +414,23 @@ int main(int argc, char **argv)
 			len = 0;
 			continue;
 		}
-		if (tee >= 0 && write(tee, buf, len) != (ssize_t)len)
-			say("tee: %s", strerror(errno));
-		if (sink_play(&sink, buf, len) == 0)
-			played += len;
-		else
+		took = sink_play(&sink, buf, len);
+		if (took < 0) {
+			took = (ssize_t)len;
 			dropped += len;
-		len = 0;
+		} else {
+			played += (size_t)took;
+		}
+		if (tee >= 0 && took > 0 && write(tee, buf, (size_t)took) != took)
+			say("tee: %s", strerror(errno));
+		memmove(buf, buf + took, len - (size_t)took);
+		len -= (size_t)took;
+		/* every 10 s of sound: what reached PulseAudio, what was dropped, and PulseAudio's own latency */
+		if (now_ns() >= next_report) {
+			say("played %llu ms, dropped %llu ms in %llu drops; PulseAudio latency %ld ms", played / FRAME * 1000 / RATE,
+			    dropped / FRAME * 1000 / RATE, drops, sink_latency_ms(&sink));
+			next_report = now_ns() + 10000000000LL;
+		}
 	}
 	sink_close(&sink);
 	say("%s; played %llu ms, dropped %llu ms", eof ? "end of the run" : "stopped", played / FRAME * 1000 / RATE,

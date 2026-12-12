@@ -269,8 +269,9 @@ replaces that whole layer with its own code (the platform expert in `xnu/patches
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.
   It hands the mixed sound to the kext's user client a page at a time, and the kext passes it to Linux with
   `BERINGIA_CALL_AUDIO_WRITE`; the host never makes macOS wait for it (a reader that is behind loses the piece).
-  Linux's `/dev/beringia-audio` (`host/audio.c`) gives it to `tools/audio/beringia-audiod`, which plays it on WSLg's
-  PulseAudio, so on the Windows machine's speakers. No microphone yet.
+  Linux's `/dev/beringia-audio` (`host/audio.c`) gives it to `tools/audio/beringia-audiod`, which sends it over an
+  AF_VSOCK socket to `beringia-sound.exe` on Windows (`app/beringia-sound`, WASAPI), so to the Windows machine's
+  speakers; WSLg's PulseAudio, whose RDP path crackles, is only the fallback. No microphone yet.
 
 Apple's own kexts (corecrypto, AMFI, Sandbox, APFS, IOStorageFamily, IOGraphics, HID, IONetworkingFamily, ...) come
 from the user's Kernel Debug Kit for 25A353 and are linked with Beringia's kernel and kexts into a legacy prelinked

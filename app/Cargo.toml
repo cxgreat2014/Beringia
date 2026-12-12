@@ -2,7 +2,7 @@
 # The beringia command and its libraries (README.md).
 [workspace]
 resolver = "2"
-members = ["beringia-formats", "beringia-image", "beringia", "beringia-testdata"]
+members = ["beringia-formats", "beringia-image", "beringia", "beringia-testdata", "beringia-sound"]
 
 [workspace.package]
 version = "0.1.0"
