@@ -35,7 +35,9 @@
 读到的：
 
 - 清单里模板有 18 540 项（另有同级的 `Data.symlink-patterns` 一个文件）。按路径前两级分（名字在空格处截断）：`Library/Application…` 8 029、`System/Library` 4 988、`Library/Apple` 1 218、`Library/WebServer` 1 166、`Library/User…` 665、`Library/Documentation` 637、`private/var` 524、`Library/Ruby` 433、`private/etc` 257、`usr/share` 180，其余更少；`Users/Shared`、`Applications/Utilities` 各 2 项。
-- launchd 里有一个与模板有关的启动模式：开机任务 `select-boot-mode` 在 `Preboot/<启动 UUID>/var/db/.com.apple.templatemigration` 这个标记文件存在时把启动模式设成第 3 种（反编译的 launchd，函数 `FUN_10002987c`）。`/usr/libexec/bootinstalld` 的字符串里有 `System/Volumes/Data/.com.apple.templatemigration.boot-install.plist`。这像是系统更新后由 macOS 自己把模板迁移进 Data 卷的机制；谁执行、做哪些事，没有读到，**未核实**。它同样要启动 UUID（S3 的第 2 项）。
+- 原生是谁生成 Data 卷的：`/usr/libexec/mobile_obliterator`（“抹掉所有内容和设置”用的守护进程）的字符串里有一串连着的步骤：新建 Data 卷（“About to create a new data volume named …”）、运行 `/System/Installation/CDIS/templateMigrator`（参数 `--silentExit`）、“Data-Volume template migrator failed”、`/System/Library/Templates/Data/`。所以做这件事的程序叫 `templateMigrator`。它不在系统卷上（清单里没有 `System/Installation`），也不在我们取到的恢复系统里（`assets/25A353/base-system`）：**它具体做什么读不到**。
+- `Data.symlink-patterns` 是 9 行路径模式（`Library/User Pictures/**`、`Library/Application Support/Apple/Photos/Print Products/…/Contents/`、`System/Library/AssetsV2/PreinstalledAssetsV2/*/…/AssetData/` 等）。按文件名猜，是 Data 卷上这些位置不复制内容、而是做成指回模板的符号链接；**未核实**（要在一台苹果安装的系统上看，或读到 `templateMigrator`）。
+- launchd 里另有一个与模板有关的启动模式：开机任务 `select-boot-mode` 在 `Preboot/<启动 UUID>/var/db/.com.apple.templatemigration` 这个标记文件存在时把启动模式设成第 3 种（反编译的 launchd，函数 `FUN_10002987c`）；`/usr/libexec/bootinstalld` 的字符串里有 `System/Volumes/Data/.com.apple.templatemigration.boot-install.plist`。这像是系统更新后把模板的变化迁移进已有 Data 卷的机制，不是从无到有生成；谁执行没有读到，**未核实**。
 
 没有做的：实验本身。打算这样做：冷镜像的副本上把 Data 卷换成“模板的内容，加上 firmlink 目标目录”，不带源镜像里的任何东西，开机看停在哪里（预期进首次开机的设置助理，因为没有用户账户），缺什么逐条记。账户怎么原生地建，是构建器第 1 阶段的另一个问题。
 
@@ -111,7 +113,7 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 
 | 阶段 | 做什么 | 缺了会怎样 |
 |---|---|---|
-| preboot | 按角色找到 Preboot 卷并挂上；打开 `<Preboot>/<kern.bootuuid>` 这个目录 | 这个 sysctl（`bsd/kern/kern_sysctl.c:2957-2986`）的值来自设备树 `/chosen/boot-uuid`（`IOGetBootUUID`，`iokit/bsddev/IOKitBSDInit.cpp:428-452`），loader 今天没有给，sysctl 返回 `ENOENT`。这时按代码有两种走法：配置里的 UUID 指针为空，返回 90，dyld 停机（“ignition failed”）；指针指向空串，打开目录失败，返回 2，dyld 退回系统卷上的共享缓存。今天控制台上 `volume group uuid` 一行印的是空串而不是 `n/a`，推测是后一种，未实测 |
+| preboot | 按角色找到 Preboot 卷并挂上；打开 `<Preboot>/<kern.bootuuid>` 这个目录 | 这个 sysctl（`bsd/kern/kern_sysctl.c:2957-2986`）的值来自设备树 `/chosen/boot-uuid`（`IOGetBootUUID`，`iokit/bsddev/IOKitBSDInit.cpp:428-452`），loader 今天没有给，sysctl 返回 `ENOENT`。这时按代码有两种走法：配置里的 UUID 指针为空，返回 90，dyld 停机（“ignition failed”）；指针指向空串，打开目录失败，返回 2，dyld 退回系统卷上的共享缓存。今天控制台上 `volume group uuid` 一行印的是空串而不是 `n/a`，推测是后一种，没有单独测。给了 `boot-uuid` 而 Preboot 上没有这个目录时是实测过的：返回 2，dyld 退回系统卷（run `20261212-085819`，见“B 的实验”） |
 | cryptex1 sniff | 看这个目录下有没有 `cryptex1` | 没有：返回 8，dyld 记 “ignition disabled”，退回到系统卷的 `/System/Library/dyld/`（即今天的布局） |
 | graft mkdir | 把 Preboot 改成可写，建 `Cryptexes`、`Cryptexes/Incoming`、`Cryptexes/OS`、`Cryptexes/App` | 建不了就停机 |
 | graft | 依次对 os、app：在 `cryptex1/current/` 里打开下表的文件，调用 `graftdmg` 把映像嫁接到 `<Preboot>/Cryptexes/OS`（`App`） | os 的任何一步失败都停机（`cryptex_graft_failure_recovery`） |
@@ -157,10 +159,51 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 | 选项 | 做什么 | 得到什么 | 代价与风险 |
 |---|---|---|---|
 | A 维持今天的路径 | 不改磁盘属性；构建器照今天的办法把 OS 映像的内容合并进系统卷 | 能开机，已验证 | 审计表第 5–8、10 行的偏差全部保留；内核继续把系统盘当磁盘映像 |
-| B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树 | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 自己退回系统卷上的共享缓存（“ignition disabled”，是它自带的分支） | 镜像里的偏差一条不少；APFS 另外三处行为变化要实测。便宜，可以先做 |
-| C 完全原生 | B，加上还原出苹果原样的 `os.dmg`、`app.dmg`，按原生位置放进 Preboot | 审计表第 5–8、10 行的偏差消失；信任缓存、共享缓存都走原生路径 | 要一个与苹果逐位一致的压缩器（工作量未知，有明确的验收标准）；AppleImage4 的验证在这台机器上能否通过未核实 |
+| B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树、预链接内核加一个苹果的 kext | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 走原生规格，找不到映像时自己退回系统卷上的共享缓存。**已实验，能开到桌面**（下一小节） | 镜像里的偏差一条不少。要改成默认，还差：启动脚本自己从镜像读卷组 UUID、多开几次确认稳定 |
+| C 完全原生 | B，加上还原出苹果原样的 `os.dmg`、`app.dmg`，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 要还原出苹果原样的映像：或者写一个与苹果逐位一致的压缩器，或者在客体里用 macOS 自己的库还原（下文，都未试）；AppleImage4 的验证在这台机器上能否通过未核实 |
 
-B 是 C 的前两步，本身也是一次便宜的实验（S3 的 c 部分）：改两处、开一次机、看 libignition 的日志走到哪一阶段、APFS 的三处行为各自怎样。还没有做。
+B 是 C 的前两步，已经做了实验，见下一小节。
+
+### B 的实验（S3 的 c 部分的前两步）：做了，四次开机都到桌面
+
+改动（`c134841`，默认行为都不变）：
+
+- loader 的模块参数 `boot_uuid=`（`BERINGIA_BOOT_UUID`）：在设备树 `/chosen` 里写 `boot-uuid` 和 `apfs-preboot-uuid`，两个值相同。Intel Mac 的启动器就是这样给的（XNU `bsd/kern/kern_sysctl.c:3069-3071` 的注释：“bootuuid and apfsprebootuuid are populated by efiboot and they are alias”）。
+- 有 `/chosen/boot-uuid` 时 XNU 不再按 `rd=` 找根设备，而是等资源 `boot-uuid-media`（`iokit/bsddev/IOKitBSDInit.cpp:744-757`）。发布这个资源的是苹果的 `AppleFileSystemDriver.kext`（KDK 里带符号，反编译在 `analysis/s3-afsd`）：有 `apfs-preboot-uuid` 时，它找 `VolGroupUUID` 等于该值、角色是 System 的 APFS 卷（`start`、`volumeMatchesAPFSUUID`）。这个 kext 以前不在我们的预链接内核里，现在加进了 `scripts/kc/full-system.kexts`（62 个）。它匹配资源 `boot-uuid`，按 `rd=` 开机时不启动。
+- BeringiaDisk 读两个启动参数，只为这次实验：`beringia_disk_virtual=0` 不发布接口类型，`beringia_disk_ssd=1` 发布介质类型 `Solid State`。IOStorageFamily 的 `dkioctl` 就是按这两个字典回答 `DKIOCISVIRTUAL` 和 `DKIOCISSOLIDSTATE` 的（反编译在 `analysis/s3-iostorage`）。
+
+卷组 UUID 取自镜像本身：`tools/disk/apfs-volumes.py --json` 读得出（卷超级块偏移 1008 的 16 字节）；这次实验是手填的，客体里 `diskutil apfs listVolumeGroups` 的输出与之一致。
+
+任务 `image-s3c-bootuuid-717956`，证据 `/home/solar/beringia-work/evidence/image-s3c-bootuuid-202612120851/`。同一份黄金镜像开四次，每次只多一项：
+
+| | 对照 | 加 `boot_uuid` | 再加 `beringia_disk_virtual=0` | 再加 `beringia_disk_ssd=1` |
+|---|---|---|---|---|
+| run | `20261212-085214` | `20261212-085511` | `20261212-085819` | `20261212-090120` |
+| 根设备 | `BSD root: disk0`（按 `rd=`） | `rooting via boot-uuid from /chosen`，`AppleFileSystemDriver: publishing boot-uuid-media=disk1s1`，`BSD root: disk1s1` | 同左 | 同左 |
+| `kern.bootuuid`、`kern.apfsprebootuuid`、`kern.bootobjectspath` | 空 | 卷组 UUID | 同左 | 同左 |
+| launchd 的 `detect-installed-roots` | “Unable to get boot-object-path. Giving up” | 正常查完：“No cookie: /System/Volumes/Preboot/<UUID>/.roots-installed” | 同左 | 同左 |
+| libignition：`root device info` / 启动规格 | `0x1` / `disk image`，3 个阶段 | `0x1` / `disk image`，3 个阶段 | `0x0` / `local`，8 个阶段 | 同左 |
+| libignition 走到哪 | 直接从系统卷找共享缓存 | 同左 | 挂上 Preboot，然后 “failed to open preboot group directory: 2”；dyld 打印 “ignite() returned 2”，退回 `/System/Library/dyld/` | 同左 |
+| APFS 挂根 | 不找快照，从活动卷挂 | 同左 | 先找根快照（“failed to find named root snapshot: Need authenticator (81)”），找不到，从活动卷挂 | 同左 |
+| Preboot 卷 | 只读 | 只读 | 可写（libignition 挂的） | 同左 |
+| VM 卷 | 没有挂 | 没有挂 | 挂在 `/System/Volumes/VM`（内核 `mount_by_role`） | 同左 |
+| `diskutil info`：协议 / 虚拟 / 固态 | Disk Image / Yes / Info not available | 同左 | 空 / 无此行 / Info not available | 空 / 无此行 / Yes |
+| WindowServer / 登录完成 / 桌面，秒 | 6.27 / 18.39 / 23.37 | 6.25 / 18.27 / 22.41 | 6.33 / 17.62 / 21.05 | 6.26 / 15.80 / 22.45 |
+| 内核 panic | 0 | 0 | 0 | 0 |
+
+读法：
+
+- 每一步都按读到的代码发生了。磁盘不再报成虚拟以后，libignition 选的是原生的 `local` 规格；它在第二个阶段停下，是因为 Preboot 上没有以卷组 UUID 命名的目录（今天的镜像没有，见 S5）。这个错误码 dyld 不当回事，照旧从系统卷加载共享缓存，所以系统正常。
+- 顺带变回原生的三件事，都不用改镜像：launchd 能查它的标记文件了；VM 卷由系统自己挂上了（以前交换文件没有自己的卷）；`diskutil` 不再说这是磁盘映像。
+- 时间各只有一次，差别在各次之间的波动之内，只能说没有变慢。四次开机里控制中心的三个扩展都崩了（对照那次也是），与这次改动无关（`docs/current-issues.md` 的那一行）。
+- 没有测的：`beringia_disk_ssd=1` 对内核读盘策略的实际影响（XNU 按 `MNTK_SSD` 选预读和限速，`bsd/vfs/vfs_subr.c:4542-4546`、`bsd/vfs/vfs_cluster.c:450-474`）；只读到苹果自己的虚拟磁盘驱动 AppleVirtIOStorage 带 `Solid State` 字样。
+- 下一级台阶没有做：给 Preboot 建 `<UUID>` 目录而不放 `cryptex1`，按读到的代码 libignition 会走到 “ignition disabled”（返回 8），同样退回系统卷；放了 `cryptex1` 就必须有苹果原样的 `os.dmg`，否则它停机。
+
+### 还原 OS 映像的第二条路：用 macOS 自己的库（2026-12-12 补，未试）
+
+25A353 的 x86_64 共享缓存里导出了 `_RawImagePatch`、`_RawImageGetPatchInfo`、`_RawImageDiff`（对 `runtime/System/Library/dyld/dyld_shared_cache_x86_64h` 做 `strings`）：这是苹果自己把 `RIDIFF10` 补丁还原成映像的函数。所以不必先写出与苹果逐位一致的压缩器：在已经开起来的客体里写一个小程序调用它，就该得到苹果原样的 `os.dmg`，验收标准同上（根哈希相等）。函数的参数还没有读（要先把那个库从共享缓存里取出来反编译）。这条路的代价是构建分两段：先用今天的办法做出能开机的镜像，在里面还原映像，再做原生布局的镜像。
+
+另一条有利的线索：libignition 报的硬件目标是 `x86legacyap`，更新包里的签名文件名也带这个目标（`*.trustcache.x86legacyap.im4m`）。没有安全芯片的 Intel Mac 用的是这种不绑定单台机器的签名；AppleImage4 在我们这里是否接受它，仍然**未核实**。
 
 ## S5 Preboot 的原生内容（阅读部分；未做完）
 
@@ -175,7 +218,7 @@ B 是 C 的前两步，本身也是一次便宜的实验（S3 的 c 部分）：
 
 | 谁 | 读什么 | 日志原话 |
 |---|---|---|
-| launchd（开机任务 `detect-installed-roots`） | `<启动对象目录>/.roots-installed` 标记文件 | “Unable to get boot-object-path. Giving up” |
+| launchd（开机任务 `detect-installed-roots`） | `<启动对象目录>/.roots-installed` 标记文件 | “Unable to get boot-object-path. Giving up”；给了 `boot-uuid` 以后是 “No cookie: /System/Volumes/Preboot/<UUID>/.roots-installed”（run `20261212-085511`） |
 | softwareupdated、mobileassetd | `<启动 UUID>/cryptex1/current/rollback` | “Checking if rollback objects are present in preboot at path: /System/Volumes/Preboot//cryptex1/current/rollback, exists: NO”（两个斜杠之间本该是启动 UUID，取不到所以是空的），以及 “Cryptex1 RestoreVersion ((null)) … not present” |
 | storagekitd | 把 Preboot 当作一个可清理缓存的卷 | “CACHE_DELETE_ERROR = Bad volume: /System/Volumes/Preboot” |
 | AppSSODaemon | 卷的 Preboot 密钥 | “copyPrebootKeysForVolumeUUID:” |
