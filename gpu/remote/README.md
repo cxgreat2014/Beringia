@@ -59,7 +59,8 @@ The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/berin
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
 prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50),
-`BERINGIA_GPUD_WARM=0` (no warm process: a serving process is forked per ring, below),
+`BERINGIA_GPUD_WARM=0` (no warm process: a serving process is forked per ring, below), `BERINGIA_GPUD_PIPELINES=0`
+(no journal of the first ring's pipeline states, below),
 and for debugging (`gputrace.c`, and `present_dump.c` in the supervisor; the files hold the guest's libraries and
 pixels, Apple's among them, and stay on the machine):
 - `BERINGIA_GPUD_DUMP_LIBS=DIR`: each library a guest hands a serving process is written to DIR once, as
@@ -137,6 +138,13 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
   ([boot-speed plan](../../docs/superpowers/plans/2026-12-08-boot-speed.md), Task 5.9). A warm process that dies
   before its ring is forked again; after three, and with `BERINGIA_GPUD_WARM=0`, each `OPEN` forks its own process.
   Tests find a ring's serving process in the log (`ring N (...): process P`), not as the daemon's only child.
+- The first warm process of a daemon serves WindowServer (macOS opens its ring before any application's). It keeps the
+  journal of the D3D12 pipeline states it makes, `CACHE.d3d12-pipelines` beside the cache directory (the third
+  argument), and makes the states of the journal again on a thread right after its device opens, before its ring
+  comes (dzn's `DZN_PSO_JOURNAL` and `DZN_PSO_PREWARM`, `gpu/dxg/patches/mesa/0002`): the D3D12 driver compiles every
+  state again in every process and cannot hand one out, and those compiles were 1.75-2.0 s of WindowServer's first
+  frames at boot. Its log has `dzn: prewarmed N pipeline states`. The other warm processes keep no journal and make
+  nothing ahead.
 
 - A `CLOSE` ends that process: `SIGTERM`, which prints its counters, then `SIGKILL` after 500 ms. The client's
   objects die with it. Once it has been reaped, the supervisor confirms (`BERINGIA_GPU_IOC_CLOSED`).
