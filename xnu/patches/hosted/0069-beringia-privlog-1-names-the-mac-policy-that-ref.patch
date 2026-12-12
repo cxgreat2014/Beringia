@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Sat, 12 Dec 2026 19:14:16 +0900
+Subject: [PATCH] hosted: beringia_privlog=1 names the MAC policy that refuses
+ a privilege
+
+---
+ security/mac_priv.c | 55 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 55 insertions(+)
+
+diff --git a/security/mac_priv.c b/security/mac_priv.c
+index a88eb46..b59131d 100644
+--- a/security/mac_priv.c
++++ b/security/mac_priv.c
+@@ -66,6 +66,9 @@
+ #include <sys/kernel.h>
+ 
+ #include <security/mac_internal.h>
++#include <pexpert/pexpert.h>
++#include <sys/kauth.h>
++#include <sys/proc.h>
+ 
+ /*
+  * The MAC Framework interacts with kernel privilege checks in two ways: it
+@@ -81,6 +84,48 @@
+  * Restrict access to a privilege for a credential.  Return failure if any
+  * policy denies access.
+  */
++/*
++ * Beringia: with the boot-arg beringia_privlog=1, a privilege a MAC policy refuses is named on the console with the
++ * policy, the process and its uid, once for each policy and privilege (up to 64 pairs). Which policy refused is not
++ * visible otherwise: mac_priv_check returns one error for all of them, and this kernel has no sdt or fbt probes.
++ */
++static int beringia_privlog = -1;
++static struct { const char *policy; int priv; } beringia_privlog_seen[64];
++static unsigned int beringia_privlog_count;
++
++static void
++beringia_privlog_denial(kauth_cred_t cred, int priv)
++{
++	proc_t p = current_proc();
++
++	MAC_POLICY_ITERATE({
++		if (mpc->mpc_ops->mpo_priv_check != NULL) {
++		        int e = mpc->mpc_ops->mpo_priv_check(cred, priv);
++		        unsigned int k;
++
++		        if (e == 0) {
++		                continue;
++			}
++		        for (k = 0; k < beringia_privlog_count; k++) {
++		                if (beringia_privlog_seen[k].policy == mpc->mpc_name && beringia_privlog_seen[k].priv == priv) {
++		                        break;
++				}
++			}
++		        if (k < beringia_privlog_count) {
++		                continue;
++			}
++		        if (beringia_privlog_count < 64) {
++		                beringia_privlog_seen[beringia_privlog_count].policy = mpc->mpc_name;
++		                beringia_privlog_seen[beringia_privlog_count].priv = priv;
++		                beringia_privlog_count++;
++			}
++		        printf("beringia_privlog: MAC policy %s refuses privilege %d to %s[%d] (uid %d): error %d\n",
++		            mpc->mpc_name, priv, p ? proc_best_name(p) : "?", p ? proc_pid(p) : -1,
++		            kauth_cred_getuid(cred), e);
++		}
++	});
++}
++
+ int
+ mac_priv_check(kauth_cred_t cred, int priv)
+ {
+@@ -92,6 +137,16 @@ mac_priv_check(kauth_cred_t cred, int priv)
+ 
+ 	MAC_CHECK(priv_check, cred, priv);
+ 
++	if (error != 0) {
++		if (beringia_privlog < 0) {
++			int v = 0;
++
++			beringia_privlog = PE_parse_boot_argn("beringia_privlog", &v, sizeof(v)) && v ? 1 : 0;
++		}
++		if (beringia_privlog > 0) {
++			beringia_privlog_denial(cred, priv);
++		}
++	}
+ 	return error;
+ }
+ 
