@@ -112,6 +112,11 @@ class ThePlugIn(unittest.TestCase):
                     "kAudioDevicePropertyClockAlgorithm", "kAudioDevicePropertyConfigurationApplication"):
             self.assertIn(sel, self.src)
 
+    def test_the_devices_input_streams_are_an_empty_list_not_a_missing_property(self):
+        empty = body(self.src, "static bool empty_list(")
+        self.assertIn("a->mScope == kAudioObjectPropertyScopeInput", empty)
+        self.assertIn("kAudioDevicePropertyStreams", empty)
+
     def test_a_missing_property_is_logged_in_public(self):
         self.assertIn('unknown("GetPropertyDataSize", obj, a);', self.src)
         self.assertIn("%{public}s: object %u has no property", self.src)
