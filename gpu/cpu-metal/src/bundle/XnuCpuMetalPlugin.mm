@@ -611,6 +611,8 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
  * /var/tmp/xcm-window-labels present in the image, every label set on this device's objects that names a window, and
  * the first 200 others on textures over an IOSurface, go to the unified log: the object, its IOSurface (0: none),
  * its size and the label. A debugging aid; nothing changes without the file. */
+static std::mutex gWindowSurfaceLock;
+static std::unordered_set<uint32_t> gWindowSurfaces;   // IOSurfaces CoreAnimation renders a window into (label trace)
 static bool xcmWindowLabelTraceOn() {
     static int on = -1;
     if (on < 0) on = access("/var/tmp/xcm-window-labels", F_OK) == 0;
@@ -632,6 +634,10 @@ static void xcmTraceLabel(id object, NSString *label) {
                  object_getClassName(object), (__bridge void *)object, sid, w, h, fmt, label);
     /* What else names the surface of a window (CoreAnimation renders each window into one, "com.apple.coreanimation
      * .surface", runs 20261213-023832 and 20261213-024436): its attached values, once per surface, the first 64 */
+    if (sid && [label isEqualToString:@"com.apple.coreanimation.surface"] && w >= 64 && h >= 64) {
+        std::lock_guard<std::mutex> lk(gWindowSurfaceLock);
+        gWindowSurfaces.insert(sid);
+    }
     static std::mutex seenLock;
     static std::unordered_set<uint32_t> seen;
     if (sid && [label hasPrefix:@"com.apple.coreanimation"]) {
@@ -2068,6 +2074,17 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     BOOL _tHasVp, _tHasScissor;
     MTLViewport _tVp;
     MTLScissorRect _tScissor;
+    /* the window-draw trace (xcmWindowDraw, with /var/tmp/xcm-window-labels) */
+    uint32_t _wFtexSid[8];
+    NSUInteger _wVbOff[4];
+    uint8_t _wVbytes[4][96];
+    NSUInteger _wVbytesLen[4];
+    BOOL _wHasVp, _wHasScissor;
+    MTLViewport _wVp;
+    MTLScissorRect _wScissor;
+@public
+    uint32_t _wTargetSid;
+    NSUInteger _wTargetW, _wTargetH;
 }
 - (instancetype)initWithHandle:(Xm2vRenderEncoder *)h device:(id)dev commandBuffer:(XcmCommandBuffer *)cb;
 @end
@@ -2104,10 +2121,12 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 }
 - (void)setViewport:(MTLViewport)vp {
     if (xcmTraceOn()) { _tHasVp = YES; _tVp = vp; }
+    if (xcmWindowLabelTraceOn()) { _wHasVp = YES; _wVp = vp; }
     if (_handle) xm2v_render_encoder_set_viewport(_handle, vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar);
 }
 - (void)setScissorRect:(MTLScissorRect)r {
     if (xcmTraceOn()) { _tHasScissor = YES; _tScissor = r; }
+    if (xcmWindowLabelTraceOn()) { _wHasScissor = YES; _wScissor = r; }
     if (_handle) xm2v_render_encoder_set_scissor(_handle, r.x, r.y, r.width, r.height);
 }
 - (void)setCullMode:(MTLCullMode)cullMode {
@@ -2127,10 +2146,15 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         bh = ((XcmBuffer *)buffer)->_handle;
     }
     if (xcmTraceOn() && index < 32) { if (bh) _tVbufMask |= (1u << index); else _tVbufMask &= ~(1u << index); }
+    if (index < 4) { _wVbOff[index] = offset; _wVbytesLen[index] = 0; }
     xm2v_render_encoder_set_vertex_buffer(_handle, bh, offset, (uint32_t)index);
 }
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
     if (xcmTraceOn() && index < 32) _tVbufMask |= (1u << index);
+    if (index < 4 && xcmWindowLabelTraceOn() && bytes) {
+        _wVbytesLen[index] = length;
+        memcpy(_wVbytes[index], bytes, length < sizeof(_wVbytes[index]) ? length : sizeof(_wVbytes[index]));
+    }
     if (_handle) xm2v_render_encoder_set_vertex_bytes(_handle, bytes, length, (uint32_t)index);
 }
 - (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
@@ -2184,6 +2208,8 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         th = ((XcmTexture *)texture)->_handle;
     }
     if (xcmTraceOn() && index < 32) { if (th) _tFtexMask |= (1u << index); else _tFtexMask &= ~(1u << index); }
+    if (index < 8)
+        _wFtexSid[index] = th && ((XcmTexture *)texture)->_iosurface ? IOSurfaceGetID(((XcmTexture *)texture)->_iosurface) : 0;
     if (!xm2v_render_encoder_set_fragment_texture(_handle, th, (uint32_t)index))
         fprintf(stderr, "XCM setFragmentTexture(%lu) FAILED: %s\n", (unsigned long)index, xm2v_last_error());
 }
@@ -2312,6 +2338,49 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 - (void)memoryBarrierWithResources:(const id<MTLResource> *)resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
     (void)resources; (void)count; (void)after; (void)before;
 }
+/* The seamless-windows plan's S3: where on the screen WindowServer draws the IOSurface of each window. For a draw that
+ * samples one (gWindowSurfaces), the render target, viewport, scissor and the first 16 floats of vertex slots 0-3. */
+- (void)_windowDraw:(const char *)kind count:(NSUInteger)count {
+    if (!xcmWindowLabelTraceOn()) return;
+    static std::atomic<unsigned> lines{0};
+    static std::mutex perLock;
+    static std::unordered_map<uint32_t, unsigned> per;
+    for (int i = 0; i < 8; i++) {
+        uint32_t sid = _wFtexSid[i];
+        if (!sid) continue;
+        {
+            std::lock_guard<std::mutex> lk(gWindowSurfaceLock);
+            if (!gWindowSurfaces.count(sid)) continue;
+        }
+        {
+            std::lock_guard<std::mutex> lk(perLock);
+            if (per[sid]++ >= 12 || lines.load() >= 400) return;
+        }
+        lines++;
+        NSMutableString *v = [NSMutableString string];
+        for (int k = 0; k < 4; k++) {
+            const uint8_t *src = nullptr;
+            NSUInteger n = 0;
+            if (_wVbytesLen[k]) { src = _wVbytes[k]; n = MIN(_wVbytesLen[k], sizeof(_wVbytes[k])); }
+            else {
+                id b = _vbufs[@(k)];
+                if (b && [b isKindOfClass:[XcmBuffer class]] && ((XcmBuffer *)b)->_handle) {
+                    const uint8_t *base = (const uint8_t *)xm2v_buffer_contents(((XcmBuffer *)b)->_handle);
+                    NSUInteger len = [(XcmBuffer *)b length];
+                    if (base && _wVbOff[k] < len) { src = base + _wVbOff[k]; n = MIN((NSUInteger)64, len - _wVbOff[k]); }
+                }
+            }
+            if (!src || n < 4) continue;
+            [v appendFormat:@" v%d=", k];
+            for (NSUInteger j = 0; j + 4 <= n && j < 64; j += 4) { float f; memcpy(&f, src + j, 4); [v appendFormat:@"%g,", f]; }
+        }
+        os_log_error(OS_LOG_DEFAULT, "XCM WDRAW %{public}s n=%{public}lu sid=0x%{public}x slot=%{public}d target=0x%{public}x %{public}lux%{public}lu vp=%{public}.0f,%{public}.0f,%{public}.0f,%{public}.0f sc=%{public}lu,%{public}lu,%{public}lu,%{public}lu%{public}@",
+                     kind, (unsigned long)count, sid, i, _wTargetSid, (unsigned long)_wTargetW, (unsigned long)_wTargetH,
+                     _wHasVp ? _wVp.originX : -1.0, _wHasVp ? _wVp.originY : -1.0, _wHasVp ? _wVp.width : -1.0, _wHasVp ? _wVp.height : -1.0,
+                     _wHasScissor ? (unsigned long)_wScissor.x : 0ul, _wHasScissor ? (unsigned long)_wScissor.y : 0ul,
+                     _wHasScissor ? (unsigned long)_wScissor.width : 0ul, _wHasScissor ? (unsigned long)_wScissor.height : 0ul, v);
+    }
+}
 - (void)_traceDraw:(const char *)kind prim:(MTLPrimitiveType)prim start:(NSUInteger)start count:(NSUInteger)count inst:(NSUInteger)inst {
     if (!xcmTraceOn()) return;
     char fbHex[40] = "-";
@@ -2340,6 +2409,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
           baseInstance:(NSUInteger)baseInstance {
     if (_handle && _hasPipeline) {
         [self _traceDraw:"draw" prim:primitiveType start:vertexStart count:vertexCount inst:instanceCount];
+        [self _windowDraw:"draw" count:vertexCount];
         bool ok = xm2v_render_encoder_draw_primitives(_handle, (uint64_t)primitiveType, vertexStart, vertexCount, instanceCount, baseInstance);
         if (!ok) fprintf(stderr, "XCM drawPrimitives FAILED: %s\n", xm2v_last_error());
     }
@@ -2353,6 +2423,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                    baseVertex:(NSInteger)baseVertex baseInstance:(NSUInteger)baseInstance {
     if (!_handle || !_hasPipeline || !indexBuffer || ![(id)indexBuffer isKindOfClass:[XcmBuffer class]]) return;
     [self _traceDraw:"drawIdx" prim:primitiveType start:indexBufferOffset count:indexCount inst:instanceCount];
+    [self _windowDraw:"drawIdx" count:indexCount];
     [_cmdBuf retainResource:indexBuffer];
     bool ok = xm2v_render_encoder_draw_indexed_primitives(_handle, (uint64_t)primitiveType, indexCount, (uint64_t)indexType,
         ((XcmBuffer *)indexBuffer)->_handle, indexBufferOffset, instanceCount, baseVertex, baseInstance);
@@ -2796,7 +2867,18 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                 ca0 ? ca0.clearColor.red : 0.0, ca0 ? ca0.clearColor.green : 0.0,
                 ca0 ? ca0.clearColor.blue : 0.0, ca0 ? ca0.clearColor.alpha : 0.0, (__bridge void *)desc.depthAttachment.texture, (__bridge void *)desc.stencilAttachment.texture);
     }
-    return eh ? (id<MTLRenderCommandEncoder>)[[XcmRenderEncoder alloc] initWithHandle:eh device:_device commandBuffer:self] : nil;
+    if (!eh) return nil;
+    XcmRenderEncoder *enc = [[XcmRenderEncoder alloc] initWithHandle:eh device:_device commandBuffer:self];
+    if (xcmWindowLabelTraceOn()) {
+        id t0 = desc.colorAttachments[0].texture;
+        if (t0 && [t0 isKindOfClass:[XcmTexture class]]) {
+            XcmTexture *xt = (XcmTexture *)t0;
+            enc->_wTargetSid = xt->_iosurface ? IOSurfaceGetID(xt->_iosurface) : 0;
+            enc->_wTargetW = xt->_width;
+            enc->_wTargetH = xt->_height;
+        }
+    }
+    return (id<MTLRenderCommandEncoder>)enc;
 }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
     if (!_handle) return nil;
