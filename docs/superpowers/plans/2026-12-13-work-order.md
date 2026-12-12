@@ -89,7 +89,18 @@
   - 帧率不够：两个窗口合计 23.2 帧/秒，每个约 12 帧。
 
   原来的内容：relay 加 Windows 上的 presenter，两个窗口，在真机上跑通（Route C 的 capture-presenter 那一段）。
-- [ ] **6a. 让每个窗口都有整窗画布**（用户 2026-12-13 在第 5、6 项之后选定，排在第 7 项前）：逆向 WindowServer 压平窗口的机制
+- [x] **6a. 让每个窗口都有整窗画布**（结论：可行，代价是 WindowServer 主线程）：
+  - 开关：WindowServer 的调试选项 `0x80000083` 让 `WSCAWindowBacking::UpdateFlatteningIfNeeded` 对每个窗口都压平
+    （SkyLight `_WSFlatteningSetDebugOptions`，`__ZN17WSCAWindowBacking24UpdateFlatteningIfNeededEfbb` 的反编译）。
+    客户端用 `SLSSetDebugOptions` 发，服务端先查调用进程有没有授权 `com.apple.private.CoreGraphics.debugging`
+    （`debug_connection_permitted` 的反汇编，0x7ff809098c42），没有就回 1002。root 也一样被拒。
+  - `tools/macos/ws-flatten` 带上这项授权（ad-hoc 签名；客户开机参数里的 `amfi_get_out_of_my_way=1` 允许）后返回 0。
+  - 打开后，每个窗口都有一张与它一样大的压平画布，交给远程 Metal 设备：计算器 230x408、两个 Finder 窗口 920x436、
+    测试窗口 640x400，菜单栏、菜单栏图标和 Dock 也各有一张。新开的 Finder 窗口那张画在 (209, 126)，与窗口列表一致
+    （调试会话，run `20261213-053222`）。
+  - 代价：WindowServer 主线程 3 秒采样里，空闲从 86%（2010/2338）降到 14%（299/2065），`Flatten` 占 612 个样本；不停动画的
+    测试窗口每帧都重新压平，所以画布跟着内容变（由采样推断，未逐帧核对）。
+  - 这次用的是交互调试会话：开一次机，经控制台通道反复试（用户 2026-12-13 提议），没有再一次一次开机。（用户 2026-12-13 在第 5、6 项之后选定，排在第 7 项前）：逆向 WindowServer 压平窗口的机制
   （SkyLight 的 `persist_context_should_smart_flatten`、`add_flattening_info_for_window`、`create_source_layer_for_flatten`、
   `UnFlattenWindow`），找能让所有窗口都先画到一张画布的办法，再开机核对计算器、Finder 这类窗口。
 - [ ] **7. 独立窗口第 1 阶段细化计划**，写完交用户过目再动工：
