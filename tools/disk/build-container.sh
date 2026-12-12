@@ -8,8 +8,13 @@
 #
 # - The container (tools/disk/build-apfsprogs.sh's mkapfs -V): BeringiaSystem (role System) and "BeringiaSystem -
 #   Data" (role Data) in a volume group, Preboot, VM; SIZE (default 40G) sparse.
-# - System: SOURCE_IMAGE's tree without the content of the paths in its /usr/share/firmlinks (18 in 25A353). Each of
-#   those is an empty directory there with the com.apple.fs.firmlink attribute (the target, as the OTA's
+# - System: SOURCE_IMAGE's tree without the content of the paths in its /usr/share/firmlinks, and without the names a
+#   Mac's System volume does not have (/AppleInternal, /.TemporaryItems, /home, /mnt, /sw, /Firmware, /manifest.json:
+#   left by the bring-up's extraction; docs/research/2026-12-12-image-audit.md, section 3, rows 2-4). The mount points
+#   under /System/Volumes are there, empty (row 1), and hard links stay hard links (row 10; linux-apfs-rw writes them
+#   so that macOS executes every name: experiment S1, docs/research/2026-12-12-image-builder-phase0.md). The firmlinks
+#   are those of the OTA's firmlinks_payload (17 in 25A353; BERINGIA_FIRMLINKS_PAYLOAD, tools/disk/firmlinks-payload.py).
+#   Each of those is an empty directory there with the com.apple.fs.firmlink attribute (the target, as the OTA's
 #   firmlinks_payload has it) and the BSD flags that payload gives each path (SF_FIRMLINK with SF_NOUNLINK,
 #   SF_RESTRICTED, or UF_HIDDEN on /Volumes, /cores, /opt, /private) through tools/disk/apfs-inode-flags.py after the
 #   copy: apfs.kext's firmlink list (FSIOC_FIRMLINK_CTL, which Finder's GetFirmlinks and LaunchServices' FileIDTree
@@ -68,6 +73,8 @@ mkapfs=$BERINGIA_APFSPROGS/mkapfs/mkapfs apfsck=$BERINGIA_APFSPROGS/apfsck/apfsc
 [ -f "$src_img" ] || die "no $src_img"
 [ ! -e "$out" ] || die "$out exists (remove it first: chattr -i, rm)"
 [ -n "${BERINGIA_APP_CRYPTEX:-}" ] && [ -f "$BERINGIA_APP_CRYPTEX" ] || die "no App cryptex (BERINGIA_APP_CRYPTEX)"
+payload=${BERINGIA_FIRMLINKS_PAYLOAD:-$BERINGIA_ASSETS/installer/ota-$MACOS_BUILD-full/patch-metadata/firmlinks_payload}
+[ -f "$payload" ] || die "no $payload (the OTA's firmlinks_payload: which paths a Mac makes firmlinks; BERINGIA_FIRMLINKS_PAYLOAD)"
 root=$BERINGIA_ROOT
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 
@@ -77,9 +84,10 @@ truncate -s "$size" "$out.tmp"
 
 inos=$(mktemp) rl=$(mktemp)
 trap 'rm -f "$inos" "$rl"' EXIT
-unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" "$rl" "$data_from" <<'EOF'
+unshare -m --propagation private bash -s "$src_img" "$out.tmp" "$inos" "$root" "$BERINGIA_APP_CRYPTEX" "$rl" "$data_from" \
+	"$payload" <<'EOF'
 set -euo pipefail
-src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5 rl=$6 data_from=$7
+src_img=$1 img=$2 inos=$3 root=$4 cryptex=$5 rl=$6 data_from=$7 payload=$8
 src=$(mktemp -d) t=$(mktemp -d) app=$(mktemp -d) fl=$(mktemp) ex=$(mktemp)
 # Every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good (2026-12-02); then stop, and do no
 # more APFS work until WSL has restarted.
@@ -118,9 +126,16 @@ losetup -d "$adev"      # in use: it goes with its mount
 
 # The firmlinks: "PATH<TAB>TARGET", TARGET relative to the Data volume's root.
 grep -P '^/[^\t]+\t[^\t]+$' "$src/usr/share/firmlinks" > "$fl" || true
-echo "firmlinks: $(wc -l < "$fl")"
+# only those the update makes firmlinks (a Mac has no /AppleInternal directory on its System volume)
+python3 -I "$root/tools/disk/firmlinks-payload.py" "$payload" > "$fl.ota"
+awk -F'\t' 'NR == FNR { ota[$0] = 1; next } ota[$1]' "$fl.ota" "$fl" > "$fl.kept"
+mv "$fl.kept" "$fl"; rm -f "$fl.ota"
+echo "firmlinks: $(wc -l < "$fl") (the update's)"
 while IFS=$'\t' read -r path _; do printf '%s/*\n' "$path"; done < "$fl" > "$ex"
-echo '/System/Volumes/*' >> "$ex"
+# the mount points under /System/Volumes as empty directories, as a Mac has them (audit, section 3, row 1)
+echo '/System/Volumes/*/*' >> "$ex"
+# names a Mac's System volume does not have: the bring-up's extraction left them in the source tree (rows 2-4)
+printf '%s\n' /AppleInternal /.TemporaryItems /home /mnt /sw /Firmware /manifest.json >> "$ex"
 # and what stands where a dylib of the source's shared cache is (exit status 1: there are some; 2: no cache to read)
 shadows=$(python3 -I "$root/tools/disk/cache-shadows.py" "$src") || [ $? = 1 ]
 if [ -n "$shadows" ]; then
@@ -128,10 +143,11 @@ if [ -n "$shadows" ]; then
 	printf '%s\n' "$shadows" >> "$ex"
 fi
 
-# rsync without -H (above), and --inplace: no temporary file renamed into place. linux-apfs-rw renames by a link and
-# an unlink, which leaves the file a hard link's sibling records with one name (258 693 files in the first build, 2 510
-# in the single-volume image)
-cp_tree() { rsync -a --inplace --numeric-ids "$@"; }
+# Hard links kept (-H): macOS executes every name of a file linux-apfs-rw wrote with several (experiment S1, run
+# 20261212-083028); without them the System volume carried 9 476 groups of separate copies, about 1 GiB. --inplace: no
+# temporary file renamed into place; linux-apfs-rw renames by a link and an unlink, which leaves the file a hard link's
+# sibling records with one name (258 693 files in the first build, 2 510 in the single-volume image).
+cp_tree() { rsync -a -H --inplace --numeric-ids "$@"; }
 
 # The bring-up overrides, build steps since the image is built here (each idempotent: a source image that has them is
 # left as it is; tests/tools/test_build_container.py runs both on a scratch tree).
