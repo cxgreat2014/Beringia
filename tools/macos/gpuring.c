@@ -3,7 +3,7 @@
 //
 //   gpuring [--expect-open | --expect-unsupported | --expect-denied | --forge-close]
 //
-// Opens AGXDeviceUserClient on BeringiaMetalAccelerator (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h) and checks
+// Opens AGXDeviceUserClient on the IOAccelerator with BeringiaRingDevice (kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h) and checks
 // what a process can do with it: another connect type gets no client; before OPEN, KICK, WAIT and the mapping are
 // refused; OPEN either opens a ring (then the mapping, the header, a WAIT that times out, KICK, and a second OPEN that is
 // refused) or answers kIOReturnUnsupported, as against a loader without calls 39-41; a bad selector is refused; closing
@@ -16,6 +16,7 @@
 // free the pages on that: only on its host's state word. The verdict is the kernel's ("AGXDeviceUserClient: ring N: its
 // header says CLOSED and its host does not: the pages stay", later "ring N freed ... once its host said CLOSED"); here
 // only how the child ended.
+#include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #include <pthread.h>
@@ -27,6 +28,18 @@
 #include <unistd.h>
 #include "beringia/abi.h"
 #include "BeringiaGPUUserClient.h"
+
+/* The IOAccelerator serving the remote device's rings: the one with BeringiaRingDevice (BeringiaAccelerator on the display
+ * with Metal on it, else BeringiaMetalAccelerator; kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h). */
+static io_service_t ring_device(void)
+{
+	CFMutableDictionaryRef match = IOServiceMatching("IOAccelerator");
+
+	if (!match)
+		return 0;
+	CFDictionarySetValue(match, CFSTR("BeringiaRingDevice"), kCFBooleanTrue);
+	return IOServiceGetMatchingService(kIOMainPortDefault, match);
+}
 
 static int failures;
 
@@ -54,7 +67,7 @@ static void *forge_writer(void *hdr) {
 
 /* The child of --forge-close: 0 once it closed while forging, 2 if the ring did not open or map. */
 static int forge_child(void) {
-	io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("BeringiaMetalAccelerator"));
+	io_service_t sv = ring_device();
 	io_connect_t conn = 0;
 	uint64_t in = 0, out[4] = { 0 };
 	uint32_t nout = 4;
@@ -112,7 +125,7 @@ int main(int argc, char **argv) {
 
 	if (!strcmp(expect, "--forge-close"))
 		return forge();
-	io_service_t sv = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("BeringiaMetalAccelerator"));
+	io_service_t sv = ring_device();
 	io_connect_t conn = 0, other = 0;
 	kern_return_t kr;
 	uint64_t in[3] = { 0 }, out[4] = { 0 };
@@ -121,7 +134,7 @@ int main(int argc, char **argv) {
 	mach_vm_size_t size = 0;
 
 	if (!sv) {
-		printf("gpuring: FAIL no BeringiaMetalAccelerator (boot argument beringia_metal)\ngpuring: FAIL\n");
+		printf("gpuring: FAIL no IOAccelerator with BeringiaRingDevice (boot argument beringia_metal)\ngpuring: FAIL\n");
 		return 1;
 	}
 	kr = IOServiceOpen(sv, mach_task_self(), 0, &other);

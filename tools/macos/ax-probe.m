@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// ax-probe APP: what the public accessibility API can do to another application's window, for the seamless-windows
+// ax-probe [--delay SECS] [--wait SECS] APP: what the public accessibility API can do to another application's window, for the seamless-windows
 // plan (docs/superpowers/plans/2026-12-12-seamless-windows.md, Task 0.3/0.4). A test tool: never in a customer image.
 //
 // For APP's first window: raise it and time how long until it is the frontmost layer-0 window on screen (the "bring to
@@ -44,24 +44,50 @@ static void step(const char *name, AXError e, uint64_t t0)
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
+		/* --wait SECS: as a LaunchAgent started at the login, before APP has a window, look again every second for
+		 * that long (a process launchd starts in the user's session is its own responsible process, so the
+		 * Accessibility grant for this path applies; started by the console channel's root daemon it is not) */
+		int wait = 0, delay = 0;   /* --delay SECS: start that much later (after another test is done with APP) */
+		while (argc >= 4 && (strcmp(argv[1], "--wait") == 0 || strcmp(argv[1], "--delay") == 0)) {
+			*(strcmp(argv[1], "--wait") == 0 ? &wait : &delay) = atoi(argv[2]);
+			argv += 2;
+			argc -= 2;
+		}
 		if (argc != 2) {
-			fprintf(stderr, "usage: ax-probe APP\n");
+			fprintf(stderr, "usage: ax-probe [--delay SECS] [--wait SECS] APP\n");
 			return 2;
 		}
+		if (delay > 0)
+			sleep((unsigned)delay);
 		NSString *want = @(argv[1]);
-		NSRunningApplication *app = nil;
-		for (NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications)
-			if ([a.localizedName isEqualToString:want])
-				app = a;
 		printf("trusted (Accessibility) %d\n", (int)AXIsProcessTrusted());
+		NSRunningApplication *app = nil;
+		AXUIElementRef ax = NULL;
+		CFArrayRef wins = NULL;
+		AXError e = kAXErrorFailure;
+		pid_t pid = 0;
+		for (int tries = 0;; tries++) {
+			app = nil;
+			for (NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications)
+				if ([a.localizedName isEqualToString:want])
+					app = a;
+			if (app) {
+				pid = app.processIdentifier;
+				if (ax) CFRelease(ax);
+				if (wins) { CFRelease(wins); wins = NULL; }
+				ax = AXUIElementCreateApplication(pid);
+				e = AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute, (CFTypeRef *)&wins);
+				if (e == kAXErrorSuccess && wins && CFArrayGetCount(wins) > 0)
+					break;
+			}
+			if (tries >= wait)
+				break;
+			sleep(1);
+		}
 		if (!app) {
 			printf("%s is not running\n", argv[1]);
 			return 3;
 		}
-		pid_t pid = app.processIdentifier;
-		AXUIElementRef ax = AXUIElementCreateApplication(pid);
-		CFArrayRef wins = NULL;
-		AXError e = AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute, (CFTypeRef *)&wins);
 		printf("%s pid %d: windows AXError %d, %ld windows\n", argv[1], pid, (int)e, wins ? (long)CFArrayGetCount(wins) : 0L);
 		if (e != kAXErrorSuccess || !wins || CFArrayGetCount(wins) == 0)
 			return 4;
