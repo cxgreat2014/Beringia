@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# The host <-> guest ABI in Rust, generated from native/include/beringia/{abi,bfs}.h by cargo xtask abi
+# (docs/adr/0015-rust-first-layout.md): one definition, the C headers'. MIT, as the headers: an interface shared
+# across the license line (README.md, "Licenses").
+[package]
+name = "beringia-abi"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true

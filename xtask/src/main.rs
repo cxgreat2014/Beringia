@@ -4,17 +4,20 @@
 //! - `build [ARGS]...`: `cargo build --locked ARGS` with the build root's target directory,
 //!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart). The build root is the
 //!   configuration's (beringia-core: the environment, local.env, the user's configuration), as every script's.
+//! - `abi [--check]`: crates/abi/src/generated.rs from native/include/beringia's headers (xtask::abi).
 use beringia_core::Env;
 use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
-const USAGE: &str = "usage: cargo xtask build [cargo build arguments]";
+const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask abi [--check]";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("build") => exit(build(&args[1..])),
+        Some("abi") if args.len() == 1 => exit(xtask::abi::run(&root(), false)),
+        Some("abi") if args.len() == 2 && args[1] == "--check" => exit(xtask::abi::run(&root(), true)),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => {
             eprintln!("{USAGE}");

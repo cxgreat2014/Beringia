@@ -8,4 +8,5 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bindgen = { version = "0.72", default-features = false, features = ["runtime", "prettyplease"] }
 beringia-core = { path = "../crates/core" }
