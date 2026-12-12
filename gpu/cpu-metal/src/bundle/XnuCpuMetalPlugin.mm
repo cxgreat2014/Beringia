@@ -629,7 +629,16 @@ static void xcmTraceLabel(id object, NSString *label) {
         sid = t->_iosurface ? IOSurfaceGetID(t->_iosurface) : 0;
         w = t->_width; h = t->_height; fmt = (unsigned long)t->_pixelFormat;
     }
-    if (!window && (!sid || others++ >= 1500)) return;
+    if (!window && !sid) return;
+    {
+        /* once per surface and label: an application's window surface gets a new texture every frame (TextEdit's took
+         * 1404 of the 1500 lines in run 20261213-050144, and the surfaces of the other windows were never logged) */
+        static std::mutex onceLock;
+        static std::unordered_set<uint64_t> once;
+        uint64_t key = ((uint64_t)sid << 32) ^ (uint64_t)label.hash;
+        std::lock_guard<std::mutex> lk(onceLock);
+        if (!once.insert(key).second || others++ >= 3000) return;
+    }
     os_log_error(OS_LOG_DEFAULT, "XCM WLABEL %{public}s %p iosurface=0x%{public}x %{public}lux%{public}lu fmt=%{public}lu label=%{public}@",
                  object_getClassName(object), (__bridge void *)object, sid, w, h, fmt, label);
     /* What else names the surface of a window (CoreAnimation renders each window into one, "com.apple.coreanimation
