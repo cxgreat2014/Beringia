@@ -22,7 +22,7 @@
 
 | 步 | 内容 | 计划 | 状态 |
 |---|---|---|---|
-| 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 进行中 |
+| 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
 | 2 | `beringia-gpud`（含 m2v-bridge）、`beringia-wire`（第一个用户是 gpud，所以在这一步建） | 待写 | |
 | 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 待写 | |
 | 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
@@ -197,6 +197,6 @@
   - `docs/plan.md`、`docs/superpowers/plans/INDEX.md`；
   - `CLAUDE.md`（r0，未跟踪）：仓库内容一节。
 
-- [ ] **Step 1:** 改文档。
-- [ ] **Step 2:** 排一次开机：一个任务里依次跑 `tests/e2e/chrome-desktop.sh` 和显示验收测试（`ACCEPT_GATE=` 不跑门控）。端到端测试 26/26，显示验收测试的结果和上一次一致。
-- [ ] **Step 3:** 合入 gpu-main，推送 GitHub main，实验台账记一行，本表第 1 步标为完成。
+- [x] **Step 1:** 改文档。
+- [x] **Step 2:** 排一次开机：一个任务里依次跑 `tests/e2e/chrome-desktop.sh` 和显示验收测试（`ACCEPT_GATE=` 不跑门控）。端到端测试 26/26，显示验收测试的结果和上一次一致。
+- [x] **Step 3:** 合入 gpu-main，推送 GitHub main，实验台账记一行，本表第 1 步标为完成。

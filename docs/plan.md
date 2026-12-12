@@ -86,7 +86,7 @@ after a commit of documentation (`1edc451`), the Control Center extensions (the 
 
 | Order | Task | State on 2026-12-13 | Where |
 |---|---|---|---|
-| R | The whole project in Rust where nothing requires another language ([ADR 0015](adr/0015-rust-first-layout.md)): nine steps, then the borderless windows | Step 1 (the repository's layout, `beringia-core`, `beringia-abi`, `xtask`): tasks 1-4 done, the boot and the merge next | [migration plan](superpowers/plans/2026-12-13-rust-migration.md) |
+| R | The whole project in Rust where nothing requires another language ([ADR 0015](adr/0015-rust-first-layout.md)): nine steps, then the borderless windows | Step 1 done (the repository's layout, `beringia-core`, `beringia-abi`, `xtask`; `ffdca86`, e2e 26/26 in run `20261213-071506`); step 2 (`beringia-gpud`) next | [migration plan](superpowers/plans/2026-12-13-rust-migration.md) |
 | A1 | Merged job: the e2e after the boot-speed work; real applications' windows on the GPU path; AX on TextEdit | Done: e2e 26/26 on the rebuilt golden image; real windows reach WindowServer as IOSurfaces | the work order |
 | A2 | The golden image rebuilt without the audit's rows 1-4 and 10 (`b1b8905`) | Done | [image audit](research/2026-12-12-image-audit.md) |
 | A3 | Windows is short of memory while macOS runs | Open: 12 GB held while idle, likely the touched 8 GiB carve (未核实) | [current-issues.md](current-issues.md) |
