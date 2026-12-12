@@ -79,6 +79,12 @@ patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp to
 patch+=" $(q "/Applications/Google Chrome.app") $flags $(q "$url") \"\$MNT\""
 patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe $(q "$cgprobe") --delay 120 --rounds 6"
 patch+=" --interval 60 \"\$MNT\""
+sound=$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver
+if [ -d "$sound" ]; then
+	patch+=" && python3 -I tools/disk/copy-into.py $(q "$sound") /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$MNT\""
+else
+	log "no $sound (tools/audio/hal/build.sh): no sound card in this run"
+fi
 if [ -x "$chand" ]; then
 	patch+=" && python3 -I tools/disk/chan-daemon.py $(q "$chand") \"\$MNT\""
 else
