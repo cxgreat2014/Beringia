@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Sat, 12 Dec 2026 19:41:10 +0900
+Subject: [PATCH] hosted: CA_CLIENT and unrestricted work intervals need no
+ privilege, as in the shipping kernel
+
+---
+ bsd/kern/sys_work_interval.c | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/bsd/kern/sys_work_interval.c b/bsd/kern/sys_work_interval.c
+index b544bf3..a3ee1e9 100644
+--- a/bsd/kern/sys_work_interval.c
++++ b/bsd/kern/sys_work_interval.c
+@@ -68,8 +68,30 @@ work_interval_ctl(__unused proc_t p, struct work_interval_ctl_args *uap,
+ 			return error;
+ 		}
+ 
+-		if ((error = priv_check_cred(kauth_cred_get(), PRIV_WORK_INTERVAL, 0)) != 0) {
+-			return error;
++		/*
++		 * Beringia: as macOS 26.0's shipping kernel does (work_interval_ctl in the 25A353 KDK's kernel.development, the
++		 * CREATE2 case), and as WORK_INTERVAL_FLAG_UNRESTRICTED's comment in sys/work_interval.h says: a CA_CLIENT work
++		 * interval needs no privilege, nor does an UNRESTRICTED one, which must also be GROUP and of type DEFAULT,
++		 * COREAUDIO or CA_CLIENT. The published source of xnu-12377.1.9 checks PRIV_WORK_INTERVAL for every type; then
++		 * Sandbox refuses it to every process without com.apple.private.kernel.work-interval, and AppKit aborts the
++		 * process whose live scroll asks for its CA_CLIENT interval (Spotlight's Apps window, 2026-12-12).
++		 */
++		{
++			uint32_t wi_flags = create_params.wicp_create_flags;
++			uint32_t wi_type = wi_flags & WORK_INTERVAL_TYPE_MASK;
++
++			if (wi_flags & WORK_INTERVAL_FLAG_UNRESTRICTED) {
++				if (!(wi_flags & WORK_INTERVAL_FLAG_GROUP)) {
++					return EINVAL;
++				}
++				if (wi_type != WORK_INTERVAL_TYPE_DEFAULT && wi_type != WORK_INTERVAL_TYPE_COREAUDIO &&
++				    wi_type != WORK_INTERVAL_TYPE_CA_CLIENT) {
++					return EINVAL;
++				}
++			} else if (wi_type != WORK_INTERVAL_TYPE_CA_CLIENT &&
++			    (error = priv_check_cred(kauth_cred_get(), PRIV_WORK_INTERVAL, 0)) != 0) {
++				return error;
++			}
+ 		}
+ 
+ 		create_args = (struct kern_work_interval_create_args) {

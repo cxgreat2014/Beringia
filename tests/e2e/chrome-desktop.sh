@@ -356,6 +356,27 @@ print("%.2f %.0f" % (len(seg) / 48000, up / (len(seg) / 48000)))' "$out/sound.ra
 	fi
 fi
 
+# The Apps window (Spotlight's) takes wheel notches. On macOS 26 AppKit asks for a CA_CLIENT work interval when a live
+# scroll begins and aborts the process when the kernel refuses it; the shipping kernel asks no privilege for that type,
+# and the hosted XNU does as it does (xnu/patches/hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch).
+if ! can_ssh; then
+	res launchpad-scrolls SKIP "needs BERINGIA_SSH_KEY and an address"
+else
+	spot() { mac 'pgrep -x Spotlight' 2> /dev/null | head -1; }
+	ips() { mac 'ls ~/Library/Logs/DiagnosticReports 2> /dev/null | grep -c "^Spotlight"' 2> /dev/null; }
+	mac 'open -a Apps' >> "$out/launchpad.txt" 2>&1
+	sleep 8
+	p0=$(spot) n0=$(ips)
+	inj move 0.5 0.5; sleep 1; inj scroll down 2; sleep 3; inj scroll up 2; sleep 8
+	p1=$(spot) n1=$(ips)
+	echo "Spotlight $p0 -> $p1; reports $n0 -> $n1" >> "$out/launchpad.txt"
+	if [ -n "$p0" ] && [ "$p0" = "$p1" ] && [ "$n0" = "$n1" ]; then
+		res launchpad-scrolls PASS "Spotlight $p0 alive after four wheel notches in the Apps window"
+	else
+		res launchpad-scrolls FAIL "Spotlight ${p0:-none} -> ${p1:-gone}; its crash reports $n0 -> $n1 (e2e/launchpad.txt)"
+	fi
+fi
+
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
 	echo "passed $passes, failed $fails ($out/result.txt)" | tee -a "$out/result.txt"
