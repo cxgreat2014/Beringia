@@ -325,3 +325,8 @@ restore_host_settings() {
 	rm -f "$settings"
 	exec {lk}>&-
 }
+
+# prep_mark STEP: when a step of a boot's preparation ended (seconds since the epoch, then the step), appended to
+# BERINGIA_PREP_LOG when the entry set it (scripts/run/desktop.sh: its log directory's prep.log, then the run's;
+# tools/perf/prep-times.py turns the marks into each step's seconds).
+prep_mark() { [ -z "${BERINGIA_PREP_LOG:-}" ] || printf '%s %s\n' "$(date +%s.%N)" "$1" >> "$BERINGIA_PREP_LOG"; }

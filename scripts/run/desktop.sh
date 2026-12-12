@@ -47,6 +47,7 @@ if [ "${1:-}" = --stop ]; then
 	die "no desktop run of this instance is going"
 fi
 [ $# = 0 ] || die "usage: $0 [--stop]"
+prep_t0=$(date +%s.%N)
 beringia_active && die "a run is going: end it first (scripts/run/desktop.sh --stop, or scripts/run/stop.sh)"
 why=$(display_prereq) || die "$why"
 owner=$(stat -c %U "$root")
@@ -58,9 +59,13 @@ chand=$BERINGIA_BUILD/tools/beringia/beringia-chand
 [ -x "$chand" ] || die "no $chand (as $owner: tools/beringia/build.sh)"
 sound=$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver
 [ -d "$sound" ] || die "no $sound (as $owner: tools/audio/hal/build.sh)"
+prep_t1=$(date +%s.%N)
 
 log_dir=$BERINGIA_WORK/desktop/$(date +%Y%m%d-%H%M%S)
 mkdir -p "$log_dir" "$BERINGIA_STATE"
+# each step of the preparation, until the modules are loaded (prep_mark, scripts/lib/env.sh)
+export BERINGIA_PREP_LOG=$log_dir/prep.log
+printf '%s start\n%s checks and artifacts\n' "$prep_t0" "$prep_t1" > "$BERINGIA_PREP_LOG"
 echo $$ > "$state"
 ended=0
 finish() {	# the one way out: the network, an orderly shutdown, gpud and the viewer, the run's macOS logs
@@ -92,6 +97,7 @@ _desktop_do=()
 [ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"
 display_side_start "$log_dir" desktop
+prep_mark "display side started"
 # The watcher of the boot's phases: as the tree's owner, whose the console channel's device is (scripts/run/boot.sh).
 if [ "${BERINGIA_EMIT_PHASES:-0}" = 1 ]; then
 	runuser -u "$owner" -- python3 -I "$root/tools/beringia/phases.py" --timeout "${DESKTOP_BOOT_TIMEOUT:-600}" \
@@ -109,6 +115,8 @@ phases_pid=$!
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
 run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
 [ "${BERINGIA_EMIT_PHASES:-0}" != 1 ] || echo "BERINGIA_RUN $run_id"
+python3 -I "$root/tools/perf/prep-times.py" "$BERINGIA_PREP_LOG" > "$log_dir/prep-times.txt" 2>&1 || true
+cp "$BERINGIA_PREP_LOG" "$log_dir/prep-times.txt" "$run_dir/" 2> /dev/null || true
 log "macOS is booting (run $run_id)"
 
 up=0
