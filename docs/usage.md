@@ -263,7 +263,6 @@ tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --vi
 `viewer.py` (Tk through XWayland) stays as the fallback, for where the native viewer cannot be built or there is no
 Wayland display.
 
-
 ### Sound
 
 The sound macOS plays comes out of Windows' default output device through WSLg's PulseAudio: `tools/audio/beringia-audiod`
