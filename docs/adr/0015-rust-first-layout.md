@@ -115,6 +115,22 @@ docs/
 - **Tests and developer tools move with their components** (the user, 2026-12-13); in the end the repository holds no
   Python.
 
+## Where things moved (step 1, 2026-12-13)
+
+| Before | Now |
+|---|---|
+| `app/beringia`, `app/beringia-image`, `app/beringia-formats`, `app/beringia-sound`, `app/beringia-testdata` | `crates/cli`, `crates/image`, `crates/formats`, `crates/sound`, `crates/testdata` (package names unchanged) |
+| `app/Cargo.toml`, `app/Cargo.lock`, `app/build.sh` | `Cargo.toml`, `Cargo.lock` at the root; `cargo xtask build` (output `$BERINGIA_BUILD/target`, was `$BERINGIA_BUILD/app` and `app-target`) |
+| `host/`, `loader/` | `native/linux/host/`, `native/linux/loader/` |
+| `kexts/` | `native/macos/kexts/` |
+| `gpu/cpu-metal/src/bundle/` | `native/macos/metal-plugin/` |
+| `xnu/include/beringia/` | `native/include/beringia/` (and, generated from it, `crates/abi`) |
+| `xnu/patches/`, `xnu/series`, `xnu/README.md` | `patches/xnu/`, `patches/xnu/series`, `patches/xnu/README.md` |
+| `gpu/dxg/patches/mesa/`, `gpu/dxg/patches/xnulinux/` | `patches/mesa-dzn/`, `patches/xnulinux/` |
+| `gpu/cpu-metal/patches/mesa/`, `gpu/cpu-metal/patches/metal2vulkan/` | `patches/mesa-lavapipe/`, `patches/metal2vulkan/` |
+
+Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves keep the old paths.
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

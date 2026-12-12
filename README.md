@@ -185,18 +185,23 @@ The full story: [docs/architecture.md](docs/architecture.md).
 
 | Path | License | What |
 |---|---|---|
+| `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows sound player, the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
 | `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
-| `xnu/` | APSL-2.0 | Patches against `xnu-12377.1.9` (`patches/xnu/series`) and the shared ABI header |
-| `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
-| `gpu/cpu-metal/` | GPL-2.0-or-later | The CPU Metal plugin and its Linux-hosted build chain (from xnulinux) |
+| `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network, sound, file sharing, console channel) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
+| `native/macos/metal-plugin/` | GPL-2.0-or-later, BSD-2-Clause-Patent | The CPU Metal plugin WindowServer and applications load (from xnulinux) |
+| `native/include/beringia/` | MIT | The host <-> guest ABI (`abi.h`) and BeringiaFS's messages (`bfs.h`) |
+| `patches/` | each upstream's | Patches to upstream projects: XNU (`patches/xnu`, applied in the order of its `series`), Mesa for dozen (`mesa-dzn`) and for lavapipe (`mesa-lavapipe`), metal2vulkan, xnulinux |
+| `gpu/cpu-metal/` | GPL-2.0-or-later | The Metal plugin's Linux-hosted build chain (from xnulinux) and `m2v-bridge` |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
 | `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring |
-| `crates/`, `xtask/` | GPL-2.0-only | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows sound player; `cargo xtask` builds ([crates/README.md](crates/README.md)) |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |
 | `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
+
+What is not Rust yet moves in the order of [the migration plan](docs/superpowers/plans/2026-12-13-rust-migration.md);
+`native/` and `patches/` hold what the platforms require in other languages.
 
 Interface headers shared across the license line (`native/linux/host/include/beringia/host.h`, `native/include/beringia/abi.h`) are
 MIT. Every source file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

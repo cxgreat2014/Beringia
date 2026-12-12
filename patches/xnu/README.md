@@ -1,4 +1,4 @@
-# xnu/
+# patches/xnu/
 
 Changes to Apple's XNU, as patches against **`xnu-12377.1.9`** (commit `f6217f891ac0bb64f3d375211650a4c1ff8ca1ea`,
 the macOS 26.0 / 25A353 kernel), applied in the order of [`series`](series) by `scripts/xnu/prepare.sh`.

@@ -34,7 +34,7 @@ class Layout(unittest.TestCase):
         """Nothing current names a place native code and patches moved away from (the table of ADR 0015)."""
         old = (r"(^|[^A-Za-z0-9_./$-])(host|loader|kexts)/|(ROOT|root)\}?\"?/(host|loader|kexts)\b"
                r"|(^|[^A-Za-z0-9_.-])xnu/(include|patches)|(^|[^A-Za-z0-9_./-])xnu/series"
-               r"|gpu/dxg/patches|gpu/cpu-metal/patches|(^|[^A-Za-z0-9_.-])src/bundle\b")
+               r"|gpu/dxg/patches|gpu/cpu-metal/patches|(^|[^A-Za-z0-9_.-])src/bundle\b|(^|[^A-Za-z0-9_./-])xnu/README")
         self.assertEqual(current_matches(old), [])
 
     def test_native_and_patches_in_place(self):
@@ -43,6 +43,7 @@ class Layout(unittest.TestCase):
                   "patches/metal2vulkan", "patches/xnulinux"):
             self.assertTrue((ROOT / d).is_dir(), d)
         self.assertTrue((ROOT / "patches/xnu/series").is_file())
+        self.assertFalse((ROOT / "xnu").exists())   # its README is patches/xnu/README.md
 
 
 if __name__ == "__main__":

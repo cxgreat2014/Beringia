@@ -65,7 +65,7 @@ GATE_MARKERS = {
 
 GATES = ("capture-probe", "capture-agent", "capture-presenter", "capture-soak")
 TASK_IDS = ("A1", "A2", "A3", "A4", "B1", "B2", "B3", "C0", "C1", "C2", "C3", "C4")
-TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "native", "patches", "crates", "xtask", "xnu", "docs")
+TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "native", "patches", "crates", "xtask", "docs")
 
 # Paths quoted from another tree or deliberately untracked; the reason is
 # printed. Keep this list short.

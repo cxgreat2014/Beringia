@@ -82,16 +82,16 @@
   - `cargo xtask build [cargo build 的参数]...`：以 `CARGO_TARGET_DIR=$BERINGIA_BUILD/target` 运行 `cargo build --locked`。`BERINGIA_BUILD` 暂时从环境变量取，没设就报错退出，并提示先 `. scripts/lib/env.sh`；Task 2 改为从 `beringia-core` 取。
   - `beringia` 程序的路径：`$BERINGIA_BUILD/target/release/beringia`。
 
-- [ ] **Step 1: 写失败的测试** `tests/tools/test_layout.py`
+- [x] **Step 1: 写失败的测试** `tests/tools/test_layout.py`
   - `test_workspace_at_the_root`：根目录有 `Cargo.toml`，其 `[workspace] members` 含 `crates/*` 和 `xtask`；`app/` 不存在。
   - `test_scripts_find_the_new_binary`：`git grep -n 'BERINGIA_BUILD/app/\|app/build.sh'` 在现行文件里没有结果。现行文件指不在 `docs/research/`、不在有日期的计划里、也不是 ADR 0001–0014 的文件。
-- [ ] **Step 2:** 运行 `python3 -I -m unittest tests.tools.test_layout`，两个都应失败。
-- [ ] **Step 3:** 搬家、写 `xtask`、改引用。
-- [ ] **Step 4:** 检查：
+- [x] **Step 2:** 运行 `python3 -I -m unittest tests.tools.test_layout`，两个都应失败。
+- [x] **Step 3:** 搬家、写 `xtask`、改引用。
+- [x] **Step 4:** 检查：
   - `cargo fmt --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 全部通过；
   - `cargo xtask build --release` 生成 `$BERINGIA_BUILD/target/release/beringia`；
   - `python3 -I -m unittest discover -s tests/tools` 全部通过。
-- [ ] **Step 5:** 提交。
+- [x] **Step 5:** 提交。
 
 ### Task 2: `beringia-core`：配置和路径只有一份
 
@@ -126,8 +126,8 @@
   - `a_bad_instance_is_an_error`：`BERINGIA_INSTANCE=7` 时报 env.sh 自己的错。
 - [x] **Step 2:** `cargo test -p beringia-core`：编译失败（没有 `load_with`）。
 - [x] **Step 3:** 实现；`xtask` 改用 `Env::load`。
-- [ ] **Step 4:** `cargo test --workspace` 通过；在没有加载 env.sh 的 shell 里，`cargo xtask build --release` 也能找到构建根。
-- [ ] **Step 5:** 提交。
+- [x] **Step 4:** `cargo test --workspace` 通过；在没有加载 env.sh 的 shell 里，`cargo xtask build --release` 也能找到构建根。
+- [x] **Step 5:** 提交。
 
 ### Task 3: `native/` 和 `patches/`
 
@@ -155,18 +155,18 @@
   - 现行文档。
 - Test: `tests/tools/test_layout.py` 加 `test_no_old_paths`
 
-- [ ] **Step 1:** 写失败的测试 `test_no_old_paths`：现行文件（定义同 Task 1）里，正则 `(^|[^A-Za-z0-9_/])(host|loader|kexts)/|xnu/include|xnu/patches|xnu/series|gpu/dxg/patches|gpu/cpu-metal/patches|gpu/cpu-metal/src/bundle` 没有匹配。`native/`、`patches/` 内部的相对引用不算。
-- [ ] **Step 2:** 运行 `python3 -I -m unittest tests.tools.test_layout`，该项应失败。
-- [ ] **Step 3:** 写一个一次性的改写脚本（放 `%TEMP%`，用完删）：按上表替换引用，再逐个看 `git diff`，修正脚本里用相对路径拼出来的位置（如 `$here/../../xnu/include`）。
-- [ ] **Step 4:** 检查：
+- [x] **Step 1:** 写失败的测试 `test_no_old_paths`：现行文件（定义同 Task 1）里，正则 `(^|[^A-Za-z0-9_/])(host|loader|kexts)/|xnu/include|xnu/patches|xnu/series|gpu/dxg/patches|gpu/cpu-metal/patches|gpu/cpu-metal/src/bundle` 没有匹配。`native/`、`patches/` 内部的相对引用不算。
+- [x] **Step 2:** 运行 `python3 -I -m unittest tests.tools.test_layout`，该项应失败。
+- [x] **Step 3:** 写一个一次性的改写脚本（放 `%TEMP%`，用完删）：按上表替换引用，再逐个看 `git diff`，修正脚本里用相对路径拼出来的位置（如 `$here/../../xnu/include`）。
+- [x] **Step 4:** 检查：
   - 先在旧位置 `make clean`，再 `git mv`；
   - `bash scripts/ci/modules.sh` 编出两个模块（两个实例）；
   - `bash scripts/ci/macos-cross.sh` 编出全部 kext 和插件；
   - `bash gpu/remote/scripts/test-loopback.sh dzn` 通过；
   - `git -C /tmp/xnu apply` 全部 `patches/xnu` 能套上（CI 同款）；
   - `tests/tools` 全部通过。
-- [ ] **Step 5:** 改 `r0/` 里用到旧路径的作业脚本（`grep -l` 列出，逐个改）。`CLAUDE.md`（未跟踪）和 `r0/lessons.md` 里的路径一并改。
-- [ ] **Step 6:** 提交。
+- [x] **Step 5:** 改 `r0/` 里用到旧路径的作业脚本（`grep -l` 列出，逐个改）。`CLAUDE.md`（未跟踪）和 `r0/lessons.md` 里的路径一并改。
+- [x] **Step 6:** 提交。
 
 ### Task 4: `beringia-abi`：从 C 头文件生成
 
@@ -181,11 +181,11 @@
   - `cargo xtask abi --check`：不写文件，有差异就以非零退出。
   - `beringia_abi::*`：头文件里的结构体（`#[repr(C)]`，bindgen 自带大小和偏移测试）和常量。
 
-- [ ] **Step 1:** 写失败的测试 `abi_is_current`：运行 `cargo xtask abi --check`，退出码为 0。
-- [ ] **Step 2:** 运行 `cargo test -p xtask`，结果应失败（子命令不存在）。
-- [ ] **Step 3:** 实现，生成并提交 `generated.rs`。头文件里 bindgen 处理不了的内核类型（若有）用 `blocklist` 加手写的等价定义，写在 `lib.rs` 里并注明原因。
-- [ ] **Step 4:** `cargo test --workspace` 通过，包括 bindgen 生成的布局测试；CI 的 `app` 一节加 `cargo xtask abi --check`（CI 装 `libclang-dev`）。
-- [ ] **Step 5:** 提交。
+- [x] **Step 1:** 写失败的测试 `abi_is_current`：运行 `cargo xtask abi --check`，退出码为 0。
+- [x] **Step 2:** 运行 `cargo test -p xtask`，结果应失败（子命令不存在）。
+- [x] **Step 3:** 实现，生成并提交 `generated.rs`。头文件里 bindgen 处理不了的内核类型（若有）用 `blocklist` 加手写的等价定义，写在 `lib.rs` 里并注明原因。
+- [x] **Step 4:** `cargo test --workspace` 通过，包括 bindgen 生成的布局测试；CI 的 `app` 一节加 `cargo xtask abi --check`（CI 装 `libclang-dev`）。
+- [x] **Step 5:** 提交。
 
 ### Task 5: 文档、开机验证、合入
 

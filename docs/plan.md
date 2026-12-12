@@ -77,6 +77,8 @@ one branch.
 **The open work and its order (the user, 2026-12-13).** In four parts: A first (items 1-10), then B (the
 launcher, the image builder, the graft of the cryptexes), then C (sound's latency and the microphone, `ssh` out and
 Screen Sharing), then D, in this order. Each item, its steps and its state: [the work order](superpowers/plans/2026-12-13-work-order.md).
+The same day the user put one thing before all of it: the whole project in Rust first, new features after
+([ADR 0015](adr/0015-rust-first-layout.md), row R).
 The table is brought up to date each time one of its tasks is finished; the evidence of each problem is in
 [current-issues.md](current-issues.md). Done before this order: the Launchpad (`866e12d`), sound's output (a player on
 Windows), eight CPUs faster than four (`37064cf`, `c8afef5`), the 33 s before a start (`fea88f3`), the customer entry
@@ -84,13 +86,14 @@ after a commit of documentation (`1edc451`), the Control Center extensions (the 
 
 | Order | Task | State on 2026-12-13 | Where |
 |---|---|---|---|
-| A1 | Merged job: the e2e after the boot-speed work; real applications' windows on the GPU path; AX on TextEdit | Queued (`merged-e2e-and-seamless-real-apps-908921`) | the work order |
-| A2 | The golden image rebuilt without the audit's rows 1-4 and 10 (`b1b8905`) | Queued (`golden-rebuild-audit-rows-923318`) | [image audit](research/2026-12-12-image-audit.md) |
-| A3 | Windows is short of memory while macOS runs | Measured from Windows during A2's boots | [current-issues.md](current-issues.md) |
-| A4 | A run takes long to end: the shutdown hangs | Each run has a `shutdown_stall` report; to be read in macOS during A2's boots | |
-| A5-A8 | Every macOS window a Windows window: windows matched with their surfaces, the Windows end, the phase 1 plan, AX granted in the image | Phase 0 done ([research](research/2026-12-13-seamless-windows-phase0.md)); the user's decisions in the plan | [the seamless windows plan](superpowers/plans/2026-12-12-seamless-windows.md) |
+| R | The whole project in Rust where nothing requires another language ([ADR 0015](adr/0015-rust-first-layout.md)): nine steps, then the borderless windows | Step 1 (the repository's layout, `beringia-core`, `beringia-abi`, `xtask`): tasks 1-4 done, the boot and the merge next | [migration plan](superpowers/plans/2026-12-13-rust-migration.md) |
+| A1 | Merged job: the e2e after the boot-speed work; real applications' windows on the GPU path; AX on TextEdit | Done: e2e 26/26 on the rebuilt golden image; real windows reach WindowServer as IOSurfaces | the work order |
+| A2 | The golden image rebuilt without the audit's rows 1-4 and 10 (`b1b8905`) | Done | [image audit](research/2026-12-12-image-audit.md) |
+| A3 | Windows is short of memory while macOS runs | Open: 12 GB held while idle, likely the touched 8 GiB carve (未核实) | [current-issues.md](current-issues.md) |
+| A4 | A run takes long to end: the shutdown hangs | Done: the network went down before macOS stopped; now stop first (`f8ac284`), 7 s | |
+| A5-A8 | Every macOS window a Windows window | Phase 0 done ([research](research/2026-12-13-seamless-windows-phase0.md)); a second virtual display works (work order 6b); the phase 1 plan, borderless and windows-only, waits for the Rust migration ([plan](superpowers/plans/2026-12-13-borderless-windows.md)); A8 (AX granted in the image) open | the work order |
 | A9 | The applications, one by one, on the new golden image | TextEdit, the share menu, the welcome screen, mds, Safari: as recorded before 2026-12-04 | [current-issues.md](current-issues.md) |
-| A10 | Push | GitHub main at `fae3225` | |
+| A10 | Push | GitHub main at `57c2c69` | |
 | B11 | The one-click launcher in Rust; a release with a runtime | Tasks 4, 6, 8 never ran on the machine; the plan not revised for Rust | [launcher plan](superpowers/plans/2026-12-09-one-click-launcher.md) |
 | B12-B13 | The image builder's phase 0; the graft of the cryptexes | NVRAM experiment, S5, the deviation table | [image builder plan](superpowers/plans/2026-12-12-image-builder.md) |
 | C14-C15 | Sound's latency; the microphone | Output done | [sound plan](superpowers/plans/2026-12-12-sound.md) |
