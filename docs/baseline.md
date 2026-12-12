@@ -340,7 +340,7 @@ the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" heade
 ```sh
 . scripts/lib/env.sh
 make -s -C host KDIR="$LINUX_KDIR" && make -s -C loader KDIR="$LINUX_KDIR"
-scripts/kc/build-full.sh     # Beringia's kexts and Apple's onto the XNU kernel: "KC: 61 kexts", build/kc/prelinkedkernel
+scripts/kc/build-full.sh     # Beringia's kexts and Apple's onto the XNU kernel: "KC: 62 kexts", build/kc/prelinkedkernel
 tools/macos/build.sh         # cgprobe and the other macOS-side probes
 tools/beringia/build.sh      # beringia-chand, for the console-channel check (beringia-exec)
 ```
