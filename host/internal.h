@@ -51,6 +51,10 @@ void bh_net_exit(void);
 int bh_chan_init(void);
 void bh_chan_exit(void);
 
+/* audio.c: /dev/beringia-audio, the sound the foreign kernel plays */
+int bh_audio_init(void);
+void bh_audio_exit(void);
+
 /* gpu.c: /dev/beringia-gpu */
 int bh_gpu_init(void);
 void bh_gpu_exit(void);

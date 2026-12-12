@@ -65,6 +65,8 @@
 #define bh_chan_write           BH_RENAME(_chan_write)
 #define bh_chan_read            BH_RENAME(_chan_read)
 #define bh_chan_hangup          BH_RENAME(_chan_hangup)
+#define bh_audio_write          BH_RENAME(_audio_write)
+#define bh_audio_hangup         BH_RENAME(_audio_hangup)
 #define bh_gpu_open             BH_RENAME(_gpu_open)
 #define bh_gpu_kick             BH_RENAME(_gpu_kick)
 #define bh_gpu_close            BH_RENAME(_gpu_close)
@@ -262,6 +264,16 @@ long bh_net_recv(void *buf, unsigned long size);
 long bh_chan_write(const void *buf, unsigned long len);
 long bh_chan_read(void *buf, unsigned long size);
 void bh_chan_hangup(void);
+
+/* ---- sound ---- */
+
+/* /dev/beringia-audio (instance N: /dev/beringia-audioN): the sound the foreign kernel plays, for a Linux process to
+ * play on (host/audio.c; the format is abi.h's). bh_audio_write: whole frames, at most 4096 bytes; returns how many
+ * were taken, all of them or 0 (Linux's reader is behind: they are dropped and counted; with no reader they are
+ * taken and dropped); buf NULL and len 0: the stream stopped or starts again, what is queued is not played. Any
+ * context, never sleeps. bh_audio_hangup: the run ended; Linux's reads see end of file. */
+long bh_audio_write(const void *buf, unsigned long len);
+void bh_audio_hangup(void);
 
 /* ---- remote Metal devices (docs/adr/0008-remote-metal-device.md, stage 1; host/gpu.c) ---- */
 

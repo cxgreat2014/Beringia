@@ -305,7 +305,7 @@ done
 # A regular file left at a device path (an injector's "wb" open while the module was not loaded) shadows the misc
 # device devtmpfs would create: every write goes to the file and the run looks deaf (2026-12-04: /dev/beringia-input
 # was a 32-byte file, Input stall). Remove anything that is not a character device before the modules register theirs.
-for dev in beringia-gpu beringia-fb beringia-input beringia-chan beringia-fs; do
+for dev in beringia-gpu beringia-fb beringia-input beringia-chan beringia-fs beringia-audio; do
 	if [ -e "/dev/$dev$BERINGIA_SFX" ] && [ ! -c "/dev/$dev$BERINGIA_SFX" ]; then
 		echo "removing stale non-device /dev/$dev$BERINGIA_SFX"
 		rm -f "/dev/$dev$BERINGIA_SFX"
@@ -318,9 +318,10 @@ insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" l
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
 # The devices of the console channel (host/chan.c), the remote Metal rings (host/gpu.c) and BeringiaFS's server end
-# (host/fs.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud (gpu/remote) and
-# beringia-fsd (tools/fs, which opens its device again after a broken stream) run as that user, without sudo.
-for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV"; do
+# (host/fs.c) and the sound (host/audio.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud
+# (gpu/remote), beringia-fsd (tools/fs, which opens its device again after a broken stream) and beringia-audiod
+# (tools/audio) run as that user, without sudo.
+for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV" "$BERINGIA_AUDIO_DEV"; do
 	[ ! -c "$cdev" ] || chown "$(stat -c %u "$BERINGIA_ROOT")" "$cdev"
 done
 # That user's `beringia` keeps its multiplexer's socket in $XDG_RUNTIME_DIR, else in a directory of the user's in this

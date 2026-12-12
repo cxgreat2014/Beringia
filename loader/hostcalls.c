@@ -297,6 +297,22 @@ static long ldr_net(unsigned long nr, unsigned long a1, unsigned long a2)
 	return bh_net_recv(buf, a2);
 }
 
+/* BERINGIA_CALL_AUDIO_WRITE: sound for Linux to play, whole frames, at most a page and within one; (0, 0): the stream
+ * stopped or starts again (and the sound driver's probe) */
+static long ldr_audio(unsigned long a1, unsigned long a2)
+{
+	void *buf;
+
+	if (a1 == 0 && a2 == 0)
+		return bh_audio_write(NULL, 0);
+	if (!a2 || a2 > 4096 || (a1 & 4095) + a2 > 4096 || a2 % BERINGIA_AUDIO_FRAME_BYTES)
+		return -EINVAL;
+	buf = bh_phys(a1, a2);
+	if (!buf)
+		return -EFAULT;
+	return bh_audio_write(buf, a2);
+}
+
 /* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel, at most a page and within one; WRITE(0, 0) is a reset */
 static long ldr_chan(unsigned long nr, unsigned long a1, unsigned long a2)
 {
@@ -611,6 +627,8 @@ static long ldr_hostcall_body(int cpu, unsigned long nr, unsigned long a1, unsig
 	case BERINGIA_CALL_CHAN_WRITE:
 	case BERINGIA_CALL_CHAN_READ:
 		return ldr_chan(nr, a1, a2);
+	case BERINGIA_CALL_AUDIO_WRITE:
+		return ldr_audio(a1, a2);
 	case BERINGIA_CALL_FS_OPEN:
 	case BERINGIA_CALL_FS_KICK:
 	case BERINGIA_CALL_FS_CLOSE:
