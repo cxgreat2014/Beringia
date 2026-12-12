@@ -149,12 +149,14 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 | `os.dmg`、`app.dmg` | 映像 | 必须有 |
 | `os.dmg.root_hash`、`app.dmg.root_hash` | 封印的根哈希（IM4P） | 必须有 |
 | `os.dmg.trustcache`、`app.dmg.trustcache` | 信任缓存 | 必须有（除非根上有 `com.apple.root.cryptex` 扩展属性指到别处） |
-| `apticket.x86legacyap.im4m` | 苹果签名的清单；文件名由硬件目标 `x86legacyap` 拼出 | libignition 允许没有，但内核不允许（见下） |
+| `apticket.x86legacyap.im4m` | 苹果签名的清单（扩展映像的“票据”）；文件名由硬件目标 `x86legacyap` 拼出 | libignition 允许没有，但内核不允许（见下） |
 
 内核这一侧：
 
 - XNU 的 `graft_secureboot_cryptex`（`bsd/vfs/vfs_syscalls.c:624-712`）：清单或根哈希的描述符无效返回 `EINVAL`；映像所在的挂载带 `MNTK_VIRTUALDEV` 时返回 `ENODEV`（注释 “We do not allow grafts inside disk images”）；其余交给文件系统的 `FSIOC_GRAFT_FS`。
-- apfs.kext 的 `apfs_graft`：没有封印的映像拒绝（“Graft of an unsealed image … is not allowed”）；`authenticate_root_hash` → `validate_payload_and_manifest` 用 AppleImage4 按 x86 的 cryptex1 环境验证清单和根哈希，再把根哈希与映像里的封印比对（`validate_on_disk_root_hash`）。`is_root_hash_authentication_required` 把卷分成七类（Root Volume 三种、BaseSystem、RSR Graft、Strict Graft、Generic）：Strict Graft 总要认证；BaseSystem、RSR Graft、Generic 只在 `csr_check(0x10)` 通过时跳过（`CSR_ALLOW_APPLE_INTERNAL`，`bsd/sys/csr.h:46`）。开机嫁接的映像属于哪一类没有读，但 loader 给的 `csrActiveConfig` 是 `0x6f`，没有 `0x10` 这一位，所以哪一类都不会跳过。
+- apfs.kext 的 `apfs_graft`：没有封印的映像拒绝（“Graft of an unsealed image … is not allowed”）；`authenticate_root_hash` → `validate_payload_and_manifest` 用 AppleImage4 按 x86 的 cryptex1 环境验证清单和根哈希，再把根哈希与映像里的封印比对（`validate_on_disk_root_hash`）。`is_root_hash_authentication_required` 把卷分成七类（Root Volume 三种、BaseSystem、RSR Graft、Strict Graft、Generic）：Strict Graft 总要认证；BaseSystem、RSR Graft、Generic 只在 `csr_check(0x10)` 通过时跳过（`CSR_ALLOW_APPLE_INTERNAL`，`bsd/sys/csr.h:46`）。loader 给的 `csrActiveConfig` 是 `0x6f`，没有 `0x10` 这一位，所以哪一类都不会跳过。
+- 开机嫁接属于哪一类（2026-12-12 补读 dyld 的 `__cryptex_spec_os`、`__cryptex_spec_app` 两张表和 `cryptex_graft`）：两个映像的嫁接类型都是 1（`GRAFTDMG_CRYPTEX_BOOT`，`bsd/sys/mount.h:1504`），OS 的标志是 `0x25`（保留挂载、系统内容、保留嫁接），App 的是 `0x6`（另一个共享区、系统内容），根哈希的四字符码是 `cssy`、`casy`。都没有“严格认证”（`0x10`）和“认证失败就 panic”（`0x8`）两位（`bsd/sys/_types/_graftdmg_un.h:39-44`），所以在 `apfs_graft` 里算第 4 类，认证是要的，失败时返回错误而不 panic。
+- 认证的两步：`handle_fsioc_graft` 先调 `validate_payload_and_manifest`，类型 1 走 `img4_chip_select_cryptex1_boot()` 选出的环境，用 AppleImage4 验票据的签名和根哈希文件的摘要，取出根哈希；失败时它记一行 “Failed to validate image4 payload and manifest for grafting”，仍然往下调 `apfs_graft`，只是不带根哈希，`authenticate_root_hash` 就以 “could not authenticate personalized root hash” 返回 80。验过以后 `validate_on_disk_root_hash` 把根哈希与映像自己的封印逐字节比。
 
 所以嫁接只接受**苹果原样的映像**：映像里的封印要和苹果签名的根哈希对上。
 
@@ -164,10 +166,33 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 |---|---|
 | 磁盘不报成虚拟 | 改 BeringiaDisk 的一处属性。改了以后 APFS 的另外三处行为也跟着变（根快照、`handle_mount`、损坏时是否 panic），要实测。苹果自己给虚拟机用的磁盘驱动有先例：KDK 里的 `AppleVirtIOStorage.kext` 的字符串表里有 `Protocol Characteristics`、`Physical Interconnect Location`、`Internal`、`Medium Type`、`Solid State`，没有 `Physical Interconnect` 和 `Virtual Interface`（只看了字符串，没有反编译）；`nx_is_virtual` 取不到 `Physical Interconnect` 时返回假 |
 | `/chosen/boot-uuid` | loader 没有给；要加（值是系统卷所在卷组的 UUID，`mkapfs` 建卷时就有） |
-| `os.dmg.root_hash`、`os.dmg.trustcache`、清单 | 更新包里有：`090-87704-616.dmg.root_hash`、`.trustcache`、`.trustcache.x86legacyap.im4m`（已在资产目录 `installer/ota-25A353-full/x86-sidecars/`）。清单里是否同时覆盖 App 映像的对象，未核实 |
-| `os.dmg` 本身 | 更新包里只有补丁格式（`RIDIFF10`），没有现成的映像。早先的笔记（见下）说还原不出逐字节相同的映像。**这是唯一没有路的一项** |
-| `app.dmg` 及其根哈希 | 资产里有一份完整映像（`app-patch/reference/090-87766-656.dmg`），来源未核实；根哈希文件不在已取的文件里 |
+| `os.dmg.root_hash`、`os.dmg.trustcache` | 更新包里有：`090-87704-616.dmg.root_hash`、`.trustcache`（资产目录 `installer/ota-25A353-full/x86-sidecars/`），SHA-384 与票据里的 `cssy`、`trcs` 相同 |
+| 票据 `apticket.x86legacyap.im4m` | 更新包里有，见下面“票据”一小节。资产目录里原有的 `*.trustcache.x86legacyap.im4m`（3 658 字节）不是它：那是整机的票据，里面没有扩展映像的对象 |
+| `os.dmg` 本身 | 更新包里只有补丁格式（`RIDIFF10`），没有现成的映像。早先的笔记（见下）说还原不出逐字节相同的映像；第二条路是 macOS 自己的 `RawImagePatch`（下文）。验收标准：还原出的文件的 SHA-384 等于票据里的 `csos` |
+| `app.dmg` 及其根哈希 | 资产里的完整映像 `app-patch/reference/090-87766-656.dmg` 就是苹果的原样（SHA-384 等于票据里的 `caos`，2026-12-12 核对）；根哈希 `090-87766-656.dmg.root_hash` 从更新包取到了，SHA-384 等于 `casy` |
 | AppleImage4 在这台机器上能否通过验证 | 它加载了（控制台 “Darwin Image4 Extension Version 7.0.0”）；验证能否通过未核实，要有了映像才能试 |
+
+### 票据：更新包里有一张不绑定机器的（2026-12-12 补）
+
+用 `scripts/assets/ota.py list 25A353-full` 列出完整更新包的 2 655 个成员（只读它的目录，不下载整包）。`AssetData/boot/Firmware/Manifests/` 下每种用途一个目录，每个硬件目标一份签名；`x86legacyap` 的有 90 份。其中：
+
+- `Manifests/Cryptex1Boot/apticket.x86legacyap.im4m`（3 175 字节，sha256 `1947de15…`）就是 libignition 要的那个文件名。`Manifests/Boot/restore/cryptex1/` 等四个目录下还有同名的（都是 3 175 字节）；读了 `Boot/restore/cryptex1/` 那一份，属性里只有 `srvn` 一项不同，对象的摘要没有比。
+- 其余 3 658 字节的 `*.x86legacyap.im4m`（包括资产目录里早先取的那两份，它们是同一个文件）是整机的票据：对象是 `efib`、`mkrn`、`xbtc`、`xmtr`、`xrtc` 等，没有扩展映像的。
+
+`Cryptex1Boot` 那一份的内容（按 DER 逐项读出；取到的文件在 `analysis/s3-rawimage/ota-cryptex1/`）：
+
+| 项 | 值 | 对应 `BuildManifest.plist` 里 `x86legacyap` 的 |
+|---|---|---|
+| `CHIP` / `BORD` / `SDOM` | `0x8012` / `0xf0` / `1` | `ApChipID`、`ApBoardID`、`ApSecurityDomain` |
+| `fchp` / `clas` / `type` / `styp` | `0xff11` / `0xf0` / `1` / `1` | `Cryptex1,ChipID`、`ProductClass`、`Type`、`SubType` |
+| `vnum`、`pave` | `25.1.353.0.0,0` | `Cryptex1,Version`、`PreauthorizationVersion` |
+| `csos` / `caos` | OS、App 映像文件的 SHA-384（`b1db32d7…`、`31281781…`） | `Cryptex1,SystemOS`、`Cryptex1,AppOS` |
+| `cssy` / `casy` | 两个根哈希文件的 SHA-384（`c6603b12…`、`3979b112…`） | `Cryptex1,SystemVolume`、`Cryptex1,AppVolume` |
+| `trcs` / `trca` | 两个信任缓存的 SHA-384（`b3004d47…`、`99f8d565…`） | `Cryptex1,SystemTrustCache`、`Cryptex1,AppTrustCache` |
+
+里面没有机器编号（`ECID`），也没有一次性随机数：这是一张对所有这类机器都有效的票据，不需要向苹果的签名服务器申请。六个摘要与 `BuildManifest.plist` 的逐项相同；手里的根哈希文件、信任缓存、App 映像的 SHA-384 也都对得上。根哈希文件是 IM4P，载荷 208 字节，里面是 32 字节的封印哈希。
+
+所以原生布局要的文件，除了 `os.dmg`，都是苹果更新包里的原件，取下来不改就能用；`os.dmg` 要从补丁还原，票据里的 `csos` 就是它的验收标准。AppleImage4 在我们的平台上认不认这张票据（芯片号 `0x8012` 是 T2 的，我们没有那块芯片），仍要实测。
 
 ### OS 映像的还原（S3 的 a 部分；线索，本次没有重做）
 
@@ -182,8 +207,8 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 | 选项 | 做什么 | 得到什么 | 代价与风险 |
 |---|---|---|---|
 | A 维持今天的路径 | 不改磁盘属性；构建器照今天的办法把 OS 映像的内容合并进系统卷 | 能开机，已验证 | 审计表第 5–8、10 行的偏差全部保留；内核继续把系统盘当磁盘映像 |
-| B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树、预链接内核加一个苹果的 kext | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 走原生规格，找不到映像时自己退回系统卷上的共享缓存。**已实验，能开到桌面**（下一小节） | 镜像里的偏差一条不少。要改成默认，还差：启动脚本自己从镜像读卷组 UUID、多开几次确认稳定 |
-| C 完全原生 | B，加上还原出苹果原样的 `os.dmg`、`app.dmg`，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 要还原出苹果原样的映像：或者写一个与苹果逐位一致的压缩器，或者在客体里调用 macOS 自己的 `RawImagePatch` 还原（下文；参数读到了，未试）；AppleImage4 的验证在这台机器上能否通过未核实 |
+| B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树、预链接内核加一个苹果的 kext | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 走原生规格，找不到映像时自己退回系统卷上的共享缓存。**已实验，能开到桌面**（下一小节） | 镜像里的偏差一条不少。**2026-12-12 已按用户的决定改成默认**（“改成默认”小节） |
+| C 完全原生 | B，加上苹果原样的 `os.dmg`、`app.dmg`、根哈希、信任缓存和票据，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 除 `os.dmg` 外都是更新包里的原件；`os.dmg` 要还原：或者写一个与苹果逐位一致的压缩器，或者在客体里调用 macOS 自己的 `RawImagePatch`（下文）；AppleImage4 的验证在这台机器上能否通过要实测 |
 
 B 是 C 的前两步，已经做了实验，见下一小节。
 
@@ -222,6 +247,30 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 - 没有测的：`beringia_disk_ssd=1` 对内核读盘策略的实际影响（XNU 按 `MNTK_SSD` 选预读和限速，`bsd/vfs/vfs_subr.c:4542-4546`、`bsd/vfs/vfs_cluster.c:450-474`）；只读到苹果自己的虚拟磁盘驱动 AppleVirtIOStorage 带 `Solid State` 字样。
 - 下一级台阶没有做：给 Preboot 建 `<UUID>` 目录而不放 `cryptex1`，按读到的代码 libignition 会走到 “ignition disabled”（返回 8），同样退回系统卷；放了 `cryptex1` 就必须有苹果原样的 `os.dmg`，否则它停机。
 
+### 改成默认（2026-12-12，用户的决定）
+
+`fd0bb48` 做了三件事：
+
+- `scripts/run/boot.sh:137-143` 每次启动用 `tools/disk/apfs-volumes.py --boot-group` 从镜像读出启动卷组的 UUID，交给 loader 的 `boot_uuid=`。镜像没有卷组（旧的单卷镜像）时记一行日志，照旧按 `rd=` 找根。手填 UUID 的开关删了。
+- BeringiaDisk 不再发布接口类型，也不发布介质类型（`kexts/BeringiaDisk/BeringiaDisk.cpp:186-200`）；`beringia_disk_virtual`、`beringia_disk_ssd` 两个实验用的启动参数删了。
+- 测试：`tests/tools/test_boot_group.py`。
+
+落地前的验证（任务 `image-bdefault-974313`，证据 `/home/solar/beringia-work/evidence/image-bdefault-202612121225/`）：同一份黄金镜像连开五次，再跑显示路径验收测试和 e2e。
+
+| run | WindowServer / 登录完成 / 桌面可用，秒 |
+|---|---|
+| `20261212-122620` | 6.19 / 20.49 / 23.98 |
+| `20261212-122929` | 6.60 / 20.42 / 23.60 |
+| `20261212-123253` | 6.58 / 19.04 / 23.85 |
+| `20261212-123738` | 5.96 / 17.64 / 22.19 |
+| `20261212-124054` | 5.85 / 17.72 / 25.97 |
+
+- 五次都正常结束，内核 panic 0 次。控制台每次都是 `rooting via boot-uuid from /chosen`、`AppleFileSystemDriver: publishing boot-uuid-media=disk1s1`，libignition 的 `root device info : 0x0`、`stage count : 0x8`、`preboot: failed to open preboot group directory: 2`，然后 dyld 的 `ignite() returned 2`。
+- 五次的预热检查都是“这次开机的日志里没有首次开机的工作”：黄金镜像不用重做。
+- 第三次从开始到结束用了 4.6 分钟，其余四次约 3.1 分钟；时间线上的三个时刻正常，多出来的时间在哪没有查。
+- 显示路径验收测试（run `20261212-124404`）：两段都是 `TCC preflight=1`，2144 和 2219 帧全部完整、空白 0 帧，平均 35.6 和 36.9 帧/秒（最低 22.8 和 32.5）。2026-12-09 的三次是 21.6–34.3 和 30.9–37.8（run `20261209-114741`、`20261209-115515`、`20261209-120701`）。没有变化。
+- e2e（run `20261212-124954`）：22 项通过、1 项失败、1 项跳过。Chrome、Safari、四个应用、Windows 共享、关机都通过。失败的是 `no-crash-loops`（`ScreenshotControls` 崩了 3 次），这是控制中心扩展那条已知问题，改动之前的 run 里每次也是 3 到 5 份报告（`docs/current-issues.md` 的那一行），不是这次改动带来的。
+
 ### 控制台上的 “grafting is not allowed on a software crypto DATA volume”
 
 四次开机都有这句（每次 4 行，出自 `MobileAssetEarlyBootTask` 想把上次开机留下的“安全资产”嫁接到 Data 卷上）。读 apfs.kext 的 `apfs_is_graft_supported`：卷完全不加密、容器走软件加密（容器标志的软件加密位，或者没有硬件加密设备）、卷的角色是 Data，三样都成立就拒绝。能装 macOS 26 的 Intel Mac 都带 T2 芯片，磁盘加密在硬件里（按苹果公开的机型支持列表，未另行核对）；我们的平台没有，所以这是平台的差别，不是镜像的偏差，构建器改不了。它只管宿主文件在 Data 卷上的嫁接：扩展映像放在 Preboot 卷上（角色不是 Data，卷不加密），不受这一条限制。那个开机任务本身这次也没有东西可嫁接（“Unable to determine graft list from previous boot”）。
@@ -239,7 +288,6 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 
 这条路的代价：构建分两段（先用今天的办法做出能开机的镜像，在客体里还原映像，再做原生布局的镜像），客体里要放得下补丁（OS 的 1.5 GB）和输出（2.4 GB），今天的容器只剩 4 GB。在主机上直接跑这个库要一个能运行 macOS 用户态程序的环境，我们没有。
 
-另一条有利的线索：libignition 报的硬件目标是 `x86legacyap`，更新包里的签名文件名也带这个目标（`*.trustcache.x86legacyap.im4m`）。没有安全芯片的 Intel Mac 用的是这种不绑定单台机器的签名；AppleImage4 在我们这里是否接受它，仍然**未核实**。
 
 ## S5 Preboot 的原生内容（阅读部分；未做完）
 
@@ -277,8 +325,8 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 | firmlink 的标志与属性、目录的 `INODE_NO_RSRC_FORK`、`com.apple.rootless` | 值对齐原生，写入方式是事后改盘 | 值原生；写法不变。rootless 的值在第 1 阶段对着归档逐项比 |
 | Data 卷 | S2：只用模板能预热收敛、开到桌面 | 从模板生成；“清开机状态”一段不再需要。`Data.symlink-patterns` 的含义未核实，先照抄内容 |
 | 扩展属性（第 11 行，151 595 项） | 推测是透明压缩，未核实 | 第 1 阶段读归档确认后再定 |
-| 磁盘类型与启动 UUID | S3 的 B：实验过，四次开机都正常 | 待用户决定是否改成默认；改的话启动脚本自己从镜像读卷组 UUID，两个实验开关删掉 |
-| 固态标志 | 对读盘策略的影响没有测；没有证据 | 不发布，实验开关删掉 |
+| 磁盘类型与启动 UUID | S3 的 B：已是默认（`fd0bb48`）；五次开机、显示路径验收测试、e2e 都没有因它出问题 | 原生：启动脚本从镜像读卷组 UUID，磁盘不报成虚拟 |
+| 固态标志 | 对读盘策略的影响没有测；没有证据 | 不发布（实验开关已删） |
 | 扩展映像的内容（第 5–8 行：36 个框架、共享缓存、53 个二进制、Safari） | S3：原生路径要苹果原样的 `os.dmg`、`app.dmg` 和 AppleImage4 放行；映像可以用 macOS 自己的 `RawImagePatch` 还原（未试），AppleImage4 未核实 | 未定：先做这一步的实验；不成就沿用合并的做法，作为有理由的偏差 |
 | Preboot 的内容 | S5：位置清楚了，完整清单未做 | 以卷组 UUID 命名的目录由构建器建；其余跟着上一行 |
 | 封印与快照 | S4：没有工具能写；XNU 在 x86_64 上不要求 | 留作偏差 |
