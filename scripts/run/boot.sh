@@ -108,6 +108,7 @@ img=${BERINGIA_KERNEL:-$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.develop
 fw=/lib/firmware/beringia$BERINGIA_SFX
 mkdir -p "$fw"
 install -m 0644 "$img" "$fw/kernel"
+prep_mark "kernel into /lib/firmware"
 ramdisk_param=
 if [ -n "${BERINGIA_RAMDISK:-}" ]; then
 	[ -f "$BERINGIA_RAMDISK" ] || die "no ramdisk image at $BERINGIA_RAMDISK"
@@ -143,6 +144,7 @@ if [ -n "${BERINGIA_DISK:-}" ] && [ -z "$ramdisk_param" ]; then
 		log "no boot volume group (${boot_uuid##*: }): the root device is the boot arguments' rd="
 		boot_uuid=
 	fi
+	prep_mark "boot volume group (apfs-volumes.py)"
 fi
 
 # The per-run directory on the Windows side: never reused, so one run's evidence is not overwritten by the next.
@@ -175,6 +177,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "linux_cpu=$BERINGIA_RUN_LINUX_CPU"
 		echo "ncpus=$count"
 	} > "$run_dir/meta.txt"
+	prep_mark "run directory and meta.txt"
 else
 	echo "warning: BERINGIA_WIN_DIR is not set: no run directory, and the watchdog is not armed" >&2
 fi
@@ -301,6 +304,7 @@ for f in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 	fi
 done
 [ -z "$run_dir" ] || echo "vmbus_moved=${moves# }" >> "$run_dir/meta.txt"
+prep_mark "lock, host settings, watchdog, VMBus channels"
 
 # A regular file left at a device path (an injector's "wb" open while the module was not loaded) shadows the misc
 # device devtmpfs would create: every write goes to the file and the run looks deaf (2026-12-04: /dev/beringia-input
@@ -317,6 +321,7 @@ done
 insmod "$BERINGIA_ROOT/host/$BERINGIA_HOST_MOD.ko" carve="$BERINGIA_RUN_CARVE" linux_cpu="$first" ncpus="$count" ${BERINGIA_RUN_RAM:+ram="$BERINGIA_RUN_RAM"} \
 	${BERINGIA_TRACE:+trace="$BERINGIA_TRACE"}
 loaded_host=1
+prep_mark "host module (insmod)"
 # The devices of the console channel (host/chan.c), the remote Metal rings (host/gpu.c) and BeringiaFS's server end
 # (host/fs.c) and the sound (host/audio.c), all 0600, are the tree owner's too: tools/beringia/beringia, beringia-gpud
 # (gpu/remote), beringia-fsd (tools/fs, which opens its device again after a broken stream) and beringia-audiod
@@ -333,6 +338,7 @@ owner_uid=$(stat -c %u "$BERINGIA_ROOT")
 insmod "$BERINGIA_ROOT/loader/$BERINGIA_XNU_MOD.ko" kernel="$fw/kernel" linux_cpu="$first" ncpus="$count" ${ramdisk_param:+"$ramdisk_param"} ${disk_param:+"$disk_param"} ${osk_param:+"$osk_param"} \
 	${fb_param:+"$fb_param"} ${uuid_param:+"$uuid_param"} ${BERINGIA_BOOT_ARGS:+"boot_args=\"$BERINGIA_BOOT_ARGS\""}
 loaded_xnu=1
+prep_mark "loader module (insmod): XNU starts"
 trap - EXIT
 flock -u 9	# the loaded modules now mark the run as active; stop.sh may take the lock
 flock -u 6	# and another instance's boot.sh may go on: both modules are in, with their parameters

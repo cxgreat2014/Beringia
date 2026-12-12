@@ -76,8 +76,10 @@ if [ -n "${BERINGIA_GATE:-}" ]; then
 		--repo "$root" --work "$BERINGIA_WORK" --build "$BERINGIA_BUILD" \
 		--run-dir "$run_dir" --boot-args "${BERINGIA_BOOT_ARGS:-}" \
 		--golden "${BERINGIA_GOLDEN:-}" || die "the $BERINGIA_GATE preflight failed"
+	prep_mark "preflight"
 fi
 copy=$("$root/scripts/run/disk-copy.sh" "$run_id")
+prep_mark "disk (snapshot of the golden image)"
 if [ -n "$patch" ]; then
 	apfs_loaded
 	log "patching the run's disk: $patch"
@@ -92,11 +94,13 @@ if [ -n "$patch" ]; then
 		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\""' _ "$copy" "$patch" "$root" "$BERINGIA_GOLDEN" || die "the image patch failed"
+	prep_mark "image patch (mount, write, unmount)"
 fi
 # Copying the 30 GB image fills Linux's page cache, which WSL's VM keeps from Windows until it is freed; on a 32 GB
 # host that has run Windows out of memory (2026-11-29). Drop the clean cache before booting and after the run.
 drop_caches() { sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true; }
 drop_caches
+prep_mark "sync and drop caches"
 
 # The host-side console log is one file that WSL appends to at every VM start and never truncates (2.9 GB of 120 boots
 # by 2026-12-07; scripts/run/wsl-restart.ps1 rotates it when it restarts WSL): remember where this run starts, so the
