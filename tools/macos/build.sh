@@ -42,6 +42,9 @@ for n in "${names[@]}"; do
 		extra_inc=(-I"$here/../../gpu/remote")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
+	if [ "$n" = ax-probe ]; then
+		extra_link=(-framework ApplicationServices)   # AXUIElement (seamless-windows plan, Task 0.3)
+	fi
 	if [ "$n" = redwindow ]; then
 		extra_link=(-framework QuartzCore)   # --animate's layer animation
 	fi
