@@ -28,7 +28,7 @@
   - 根卷是以只读方式挂的活动卷（`/dev/disk1s1 on / (apfs, local, read-only, journaled)`），`mount -uw /` 能把它改成可写（返回 0）。原生系统的根是封印快照，改不了。这是 S4 那条偏差的直接表现。
   - Linux 这边的 `apfsck` 对这份副本和黄金镜像本身都报 “Keybag entry: is too big” 后退出（返回 1），查不了开过机的镜像；这类镜像的检查只能靠客体里的 `fsck_apfs`。
 
-## S2 Data 卷从模板生成：实验未做，只有读到的
+## S2 Data 卷从模板生成：能开到桌面，预热照常收敛
 
 问题：今天的 Data 卷是从一份开过机的源镜像里复制 firmlink 目标的内容，再清掉开机状态。原生的 Data 卷由系统卷里的模板 `/System/Library/Templates/Data` 生成。只用模板能开到哪一步。
 
@@ -39,7 +39,30 @@
 - `Data.symlink-patterns` 是 9 行路径模式（`Library/User Pictures/**`、`Library/Application Support/Apple/Photos/Print Products/…/Contents/`、`System/Library/AssetsV2/PreinstalledAssetsV2/*/…/AssetData/` 等）。按文件名猜，是 Data 卷上这些位置不复制内容、而是做成指回模板的符号链接；**未核实**（要在一台苹果安装的系统上看，或读到 `templateMigrator`）。
 - launchd 里另有一个与模板有关的启动模式：开机任务 `select-boot-mode` 在 `Preboot/<启动 UUID>/var/db/.com.apple.templatemigration` 这个标记文件存在时把启动模式设成第 3 种（反编译的 launchd，函数 `FUN_10002987c`）；`/usr/libexec/bootinstalld` 的字符串里有 `System/Volumes/Data/.com.apple.templatemigration.boot-install.plist`。这像是系统更新后把模板的变化迁移进已有 Data 卷的机制，不是从无到有生成；谁执行没有读到，**未核实**。
 
-没有做的：实验本身。打算这样做：冷镜像的副本上把 Data 卷换成“模板的内容，加上 firmlink 目标目录”，不带源镜像里的任何东西，开机看停在哪里（预期进首次开机的设置助理，因为没有用户账户），缺什么逐条记。账户怎么原生地建，是构建器第 1 阶段的另一个问题。
+做了的（任务 `image-s2-template-734598`，证据 `/home/solar/beringia-work/evidence/image-s2-template-202612120904/`）：
+
+`tools/disk/build-container.sh` 加了一个实验用的选项 `--data-from-template`（`ff41d5d`）：Data 卷只放模板的内容，firmlink 的目标目录里模板没有的就建空目录，不从源镜像带任何东西；后面清开机状态、停用两个服务、Safari 链接几步不变。用它建一个容器，走平常的预热（`tools/disk/warm-golden.sh`，账户、托管设置、GPU bundle 都由它写），再录一次开机。
+
+| | 从源镜像复制（今天的黄金镜像） | 只用模板 |
+|---|---|---|
+| Data 卷建好时 | 21 570 项，7.3 GB | 18 542 项，1.0 GB |
+| 预热 | 3 次开机收敛（368、120、134 秒；run `20261212-071518` 起） | 3 次开机收敛（400、120、121 秒；run `20261212-091030`、`20261212-091738`、`20261212-091955`） |
+| 预热后的检查（账户、自动登录、已登录、日志已清） | 通过 | 通过 |
+| 预热后 Data 卷占用 / 容器剩余 | 12 GB / 约 4 GB | 6.4 GB / 9.3 GB |
+| 录的一次开机：WindowServer / 登录完成 / 桌面，秒 | 6.27 / 18.39 / 23.37（run `20261212-085214`） | 5.52 / 15.93 / 22.92（run `20261212-092217`） |
+
+- 两种建法只差在源镜像多出来的 3 034 项，几乎都是开过机留下的状态：`private/var/db` 1 424、`private/var/dirs_cleaner` 816、`private/var/root` 282、`private/var/folders` 281，其余各几十项以内。模板里有而源镜像里没有的 6 项是空目录和两个 plist（`mnt`、`sw`、`home`、`.TemporaryItems`、`Library/LaunchDaemons` 下两个）。
+- firmlink 的 18 个目标里只有 `AppleInternal` 不在模板里，建了空目录。
+- 没有进设置助理，是因为账户仍由预热脚本写进去（审计表里的偏差，这次没有动）。
+- 开机时间各一次，只能说没有变慢。控制中心的三个扩展照旧崩溃。
+
+结论：构建器的 Data 卷可以只从模板生成，不需要一份开过机的源镜像；容器还因此多出 5 GB 空间。
+
+没有做的：
+
+- 模板里 `Data.symlink-patterns` 列的位置这次是照抄内容（客体里 `/Library/User Pictures` 是普通目录）。原生是不是符号链接，未核实。
+- 只验证到“开到桌面、预热收敛、四项检查通过”；应用、网络这些门槛测试没有在这个镜像上跑。
+- 账户怎么原生地建，是构建器第 1 阶段的另一个问题。
 
 ## S6 卷的角色与卷组：做得到
 
