@@ -21,9 +21,6 @@
 #   BERINGIA_OSK_FILE=PATH         the DSMOS key from your own Mac, for BeringiaSMC (docs/setup/macos-assets.md)
 #   BERINGIA_FB=WIDTHxHEIGHT       the boot framebuffer (default: the loader's, 1280x800; empty for none), shown by
 #                                  tools/debug/fbshot.py through /dev/beringia-fb
-#   BERINGIA_BOOT_UUID=UUID        the APFS volume group UUID of the system on the disk: the loader names it in
-#                                  /chosen (boot-uuid, apfs-preboot-uuid) as the booter of a Mac does, and XNU takes
-#                                  the root volume by it instead of rd=. Unset: not named
 #   BERINGIA_GOLDEN=PATH           with no BERINGIA_DISK: boot a fresh copy of this image (scripts/run/disk-copy.sh);
 #                                  default scripts/lib/env.sh's; empty: no copy
 #   BERINGIA_RUN_ID=ID             use this run id (scripts/run/experiment.sh sets it); default: the date and time
@@ -132,8 +129,20 @@ if [ -n "${BERINGIA_OSK_FILE:-}" ]; then
 fi
 fb_param=
 [ -z "${BERINGIA_FB+set}" ] || fb_param="fb=$BERINGIA_FB"
+# The booter of a Mac names the system's APFS volume group in /chosen, and XNU takes the root volume by it
+# (loader/boot.c; docs/research/2026-12-12-image-builder-phase0.md, S3). Ours reads it from the disk itself. A disk
+# without one system volume in a volume group has none, and neither has a boot from a ramdisk: XNU then takes the root
+# device from rd= in the boot arguments.
 uuid_param=
-[ -z "${BERINGIA_BOOT_UUID:-}" ] || uuid_param="boot_uuid=$BERINGIA_BOOT_UUID"
+boot_uuid=
+if [ -n "${BERINGIA_DISK:-}" ] && [ -z "$ramdisk_param" ]; then
+	if boot_uuid=$(python3 -I "$BERINGIA_ROOT/tools/disk/apfs-volumes.py" --boot-group "$BERINGIA_DISK" 2>&1); then
+		uuid_param="boot_uuid=$boot_uuid"
+	else
+		log "no boot volume group (${boot_uuid##*: }): the root device is the boot arguments' rd="
+		boot_uuid=
+	fi
+fi
 
 # The per-run directory on the Windows side: never reused, so one run's evidence is not overwritten by the next.
 run_dir=
@@ -157,7 +166,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "boot_args=${BERINGIA_BOOT_ARGS:-<loader default>}"
 		echo "ramdisk=${BERINGIA_RAMDISK:-<none>}"
 		echo "disk=${BERINGIA_DISK:-<none>}"
-		echo "boot_uuid=${BERINGIA_BOOT_UUID:-<none>}"
+		echo "boot_uuid=${boot_uuid:-<none>}"
 		echo "golden=${BERINGIA_GOLDEN:-<none>}"
 		[ -z "${BERINGIA_NOTE:-}" ] || echo "note=$BERINGIA_NOTE"
 		echo "dsmos_key=$([ -n "$osk_param" ] && echo supplied || echo none)"
