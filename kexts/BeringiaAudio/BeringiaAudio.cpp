@@ -26,6 +26,7 @@
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
+#include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 
 extern "C" {
@@ -249,3 +250,11 @@ IOReturn BeringiaAudioUserClient::externalMethod(uint32_t selector, IOExternalMe
 	return IOUserClient::externalMethod(selector, args, const_cast<IOExternalMethodDispatch *>(&methods[selector]),
 	    this, reference);
 }
+
+// The kext's identity for the kernel collection's linker (kcinject refuses a kext without kmod_info), as the other
+// Beringia kexts declare it.
+extern "C" {
+kern_return_t beringia_audio_start(kmod_info_t *, void *) { return KERN_SUCCESS; }
+kern_return_t beringia_audio_stop(kmod_info_t *, void *) { return KERN_SUCCESS; }
+}
+KMOD_EXPLICIT_DECL(com.beringia.audio, "1.0.0", beringia_audio_start, beringia_audio_stop)

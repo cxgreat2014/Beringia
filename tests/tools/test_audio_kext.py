@@ -55,6 +55,10 @@ class TheDriver(unittest.TestCase):
         self.assertLess(start.index("BERINGIA_CALL_AUDIO_WRITE, 0, 0"), start.index("registerService()"))
         self.assertRegex(start, r"if \(probe < 0\) \{[^}]*return false;")
 
+    def test_it_declares_its_kmod_info_for_the_kernel_collection(self):
+        self.assertIn('KMOD_EXPLICIT_DECL(com.beringia.audio, "1.0.0"', self.src)
+        self.assertEqual(self.plist["CFBundleIdentifier"], "com.beringia.audio")
+
     def test_one_client_and_a_close_resets_the_stream(self):
         self.assertIn("ok = !fClient;", body(self.src, "bool BeringiaAudio::attachClient("))
         detach = body(self.src, "void BeringiaAudio::detachClient(")
