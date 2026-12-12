@@ -17,8 +17,9 @@
 #   snapshot  (the default, as root) a device-mapper snapshot of the golden image, made in under a second
 #             (docs/adr/0009-two-instances.md): the golden image on a read-only loop device that every run shares, and
 #             the run's writes in a sparse file $BERINGIA_WORK/runs/RUN_ID/disk.cow as big as the image, over which a
-#             persistent "snapshot" target is /dev/mapper/beringia-RUN_ID. The WSL kernel has dm-snapshot as a module it
-#             does not ship: BERINGIA_DM_SNAPSHOT_KO, else the one built in LINUX_KDIR (drivers/md), else
+#             persistent "snapshot" target is /dev/mapper/beringia-RUN_ID. Both loop devices are set to direct I/O (loop_direct
+#             below). dm-snapshot is a module of the WSL kernel: the kernel's own where WSL ships its modules
+#             (modprobe), else BERINGIA_DM_SNAPSHOT_KO, else the one built in LINUX_KDIR (drivers/md), else
 #             scripts/host/dm-snapshot.sh's. Without it, or if the snapshot cannot be made, this falls back to a copy.
 #   copy      a sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img, on the Linux file system (a 40 GiB sparse image
 #             with ~30 GiB of data copies in well under a minute there; never under /mnt/c).
@@ -66,6 +67,9 @@ has_snapshot_target() { local t; t=$(dmsetup targets 2>/dev/null || true); grep 
 have_dm_snapshot() {
 	local ko
 	[ "$(id -u)" = 0 ] && command -v dmsetup > /dev/null || return 1
+	has_snapshot_target && return 0
+	# the kernel's own module where WSL ships its modules (Microsoft's kernel does: /lib/modules/<release>)
+	modprobe -q dm_snapshot 2>/dev/null || true
 	has_snapshot_target && return 0
 	for ko in "${BERINGIA_DM_SNAPSHOT_KO:-}" "$LINUX_KDIR/drivers/md/dm-snapshot.ko" \
 		"$BERINGIA_WORK/deps/dm-snapshot/dm-snapshot.ko"; do
