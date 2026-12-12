@@ -74,8 +74,13 @@ finish() {	# the one way out: the network, an orderly shutdown, gpud and the vie
 	trap '' INT TERM
 	[ -z "${phases_pid:-}" ] || kill "$phases_pid" 2> /dev/null || true
 	log "ending the desktop run"
-	"$root/tools/net/beringia-net.sh" down > "$log_dir/net-down.log" 2>&1 || true
+	# macOS shuts down first, the network after: at the shutdown the Windows shares' daemon unmounts them
+	# (tools/net/share-mount.sh), and smbfs waits on a server it can no longer reach (a shutdown stall: umount in smbfs,
+	# run 20261213-040812's report). The e2e test has always stopped in this order.
+	local t0=$SECONDS
 	if beringia_active; then "$root/scripts/run/stop.sh" 2>&1 | tee "$log_dir/stop.log" | sed 's/^/  /'; fi
+	echo "stopped in $((SECONDS - t0)) s" >> "$log_dir/stop.log"
+	"$root/tools/net/beringia-net.sh" down > "$log_dir/net-down.log" 2>&1 || true
 	display_side_stop
 	[ -z "${run_dir:-}" ] || "$root/tools/debug/harvest.sh" > "$log_dir/harvest.log" 2>&1 || true
 	rm -f "$state"

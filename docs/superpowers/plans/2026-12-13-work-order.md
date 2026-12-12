@@ -41,8 +41,34 @@
   - 去掉镜像审计第 1–4、10 行的偏差（`b1b8905`）；
   - 新镜像封存后直接删旧镜像（CLAUDE.md 第 6 条）；
   - 在新镜像上：新系统卷对照审计检查、端到端测试、两次客户开机。
-- [ ] **3. Windows 侧内存**：重建任务的客户开机期间，从 Windows 侧实测 `vmmemWSL` 的私有内存和 GPU 占用，给出真实数字和超出 `memory=` 的部分是什么。
-- [ ] **4. 关机卡住**：在 macOS 里解出每次开机都有的 `shutdown_stall` 报告（`spindump -i`），找出卡在哪个进程、等什么。
+- [ ] **3. Windows 侧内存**（测量已做，原因待查）：
+
+  测量（run `20261213-050144`，Windows 共 31.86 GB）：
+
+  | 时刻 | `vmmemWSL` 私有内存 | Windows 空闲 |
+  |---|---|---|
+  | 开机前（macOS 没在跑） | 12.02 GB | 8.01 GB |
+  | 桌面可用 | 15.83 GB | 5.56 GB |
+  | 打开 TextEdit、计算器、Finder 后 | 19.89 GB | 3.65 GB |
+  | 停机后 | 12.49 GB | |
+
+  - 虚拟机工作进程 `vmwp` 的 GPU 内存，运行时：专用至少 1.4 GB、共享至少 1.9 GB（各取前几项）；停机后回到几十 MB。
+  - 没在跑 macOS 时 WSL 也占 12 GB。Linux 自己用约 3.7 GB（`MemTotal` 8.13 GB 减 `MemFree` 4.39 GB），加上给 macOS
+    划出的 8 GiB（`memmap`）。这 8 GiB 被以前的运行碰过之后，不会还给 Windows：这是推测，未核实。
+  - 运行时私有内存超过 `memory=16GB` 约 3.9 GB，推测是 GPU 分配记在了虚拟机上，未核实。
+  - 下一步：逐项核实；方向是 macOS 不运行时把那 8 GiB 还给 Windows。是否改划内存的方式，交用户定。
+
+  原来的内容：重建任务的客户开机期间，从 Windows 侧实测 `vmmemWSL` 的私有内存和 GPU 占用，给出真实数字和超出 `memory=` 的部分是什么。
+- [ ] **4. 关机卡住**（已找到并修了一个原因，待开机验证）：
+
+  - 关机卡顿报告（run `20261213-040812` 的，在 run `20261213-050144` 里用 `spindump -i` 解出）：卡在 `umount`，内核栈在
+    `smbfs` 里；它是 Windows 共享的守护脚本（`tools/net/share-mount.sh`）在关机时卸载共享。
+  - 客户入口 `desktop.sh` 收尾时先关网络、再关 macOS，SMB 服务器已经连不上，卸载就等到超时。已改成先关机、后关网络，
+    并记录停机用了多少秒（`stop.log`）；`tests/tools/test_desktop_shutdown_order.py` 守住这个顺序。端到端测试一直是这个顺序。
+  - 另发现一次关机时的内核 panic（`heap` 进程，`is_ept_pmap` 断言，135 次运行里 1 次），记入 `docs/current-issues.md`，
+    根因待查。
+
+  原来的内容：在 macOS 里解出每次开机都有的 `shutdown_stall` 报告（`spindump -i`），找出卡在哪个进程、等什么。
 - [ ] **5. 窗口与画布配对**：按第 1 项的结果，确认 GPU 层取帧时“哪张画布是哪个窗口”的办法对真实应用成立：画的位置、尺寸、叠放次序对上窗口列表。
 - [ ] **6. Windows 显示端**：relay 加 Windows 上的 presenter，两个窗口，在真机上跑通（Route C 的 capture-presenter 那一段）。
 - [ ] **7. 独立窗口第 1 阶段细化计划**，写完交用户过目再动工：
