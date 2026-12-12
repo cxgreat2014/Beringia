@@ -257,7 +257,7 @@
   - Windows 的显示器配置变化（`WM_DISPLAYCHANGE`）时也发。
 - **输入**：
   - 桌面窗口里的指针和键盘照旧走 HID：新 presenter 经 relay 的控制连接送 `VAIL2_CTRL_INPUT`（格式同 `tools/winview/input_bridge.cpp`，在 Rust 里照写一份并用测试核对字节）。
-  - 独立窗口里的指针按 `bd_win_to_mac` 换成全局点，经 `pointer` 交给代理，由代理 `CGEventPost`。键盘照旧走 HID。
+  - 独立窗口里的指针按 `win_to_mac` 换成全局点，经 `pointer` 交给代理，由代理 `CGEventPost`。键盘照旧走 HID。
   - 点一个独立窗口时先发 `raise WID`（6 测得置前约 150 ms），再送事件。
 - **跨屏拖动**：在桌面窗口里按住标题栏拖到边界外时，presenter 用 `SetCapture` 接住指针，后续移动按全局点发 `pointer`（按键保持按下），由 macOS 自己把窗口带到显示器 2。反方向同理。
   - HID 的按下和 `CGEventPost` 的拖动混用时，WindowServer 是否认它为同一次拖动，未核实。Step 1 先在调试会话里验证。
