@@ -609,7 +609,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
  * "(wid = %x, sid = %x)" with the window's number (generate_layers_for_window_surfaces, after
  * MetalIOAccelBackingCreate) and MetalBacking::ApplyAnnotationData hands it to the backing's Metal resources. With
  * /var/tmp/xcm-window-labels present in the image, every label set on this device's objects that names a window, and
- * the first 200 others on textures over an IOSurface, go to the unified log: the object, its IOSurface (0: none),
+ * the first 1500 others on textures over an IOSurface, go to the unified log: the object, its IOSurface (0: none),
  * its size and the label. A debugging aid; nothing changes without the file. */
 static std::mutex gWindowSurfaceLock;
 static std::unordered_set<uint32_t> gWindowSurfaces;   // IOSurfaces CoreAnimation renders a window into (label trace)
@@ -629,12 +629,16 @@ static void xcmTraceLabel(id object, NSString *label) {
         sid = t->_iosurface ? IOSurfaceGetID(t->_iosurface) : 0;
         w = t->_width; h = t->_height; fmt = (unsigned long)t->_pixelFormat;
     }
-    if (!window && (!sid || others++ >= 200)) return;
+    if (!window && (!sid || others++ >= 1500)) return;
     os_log_error(OS_LOG_DEFAULT, "XCM WLABEL %{public}s %p iosurface=0x%{public}x %{public}lux%{public}lu fmt=%{public}lu label=%{public}@",
                  object_getClassName(object), (__bridge void *)object, sid, w, h, fmt, label);
     /* What else names the surface of a window (CoreAnimation renders each window into one, "com.apple.coreanimation
      * .surface", runs 20261213-023832 and 20261213-024436): its attached values, once per surface, the first 64 */
-    if (sid && [label isEqualToString:@"com.apple.coreanimation.surface"] && w >= 64 && h >= 64) {
+    /* WindowServer's own drawable of a window ("CA Whippet Drawable", com.apple.coreanimation.surface), or the surface an
+     * application renders its window into and hands WindowServer (com.apple.coreanimation.iosurface: TextEdit's
+     * 603x509 window was a 603x509 surface, run 20261213-042057) */
+    if (sid && ([label isEqualToString:@"com.apple.coreanimation.surface"] ||
+                [label isEqualToString:@"com.apple.coreanimation.iosurface"]) && w >= 64 && h >= 64) {
         std::lock_guard<std::mutex> lk(gWindowSurfaceLock);
         gWindowSurfaces.insert(sid);
     }
@@ -2354,7 +2358,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         }
         {
             std::lock_guard<std::mutex> lk(perLock);
-            if (per[sid]++ >= 12 || lines.load() >= 400) return;
+            if (per[sid]++ >= 8 || lines.load() >= 1500) return;
         }
         lines++;
         NSMutableString *v = [NSMutableString string];
