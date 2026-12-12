@@ -208,7 +208,7 @@ apfs.kext 这一侧（2026-12-12 反编译了 KDK 里带符号的那份，见 S3
 |---|---|---|---|
 | A 维持今天的路径 | 不改磁盘属性；构建器照今天的办法把 OS 映像的内容合并进系统卷 | 能开机，已验证 | 审计表第 5–8、10 行的偏差全部保留；内核继续把系统盘当磁盘映像 |
 | B 磁盘改成非虚拟，给出 `boot-uuid`，不放 `cryptex1` | 一处 kext 属性、一处 loader 设备树、预链接内核加一个苹果的 kext | 内核和各服务看到的是一块内部磁盘和一个有启动 UUID 的系统；libignition 走原生规格，找不到映像时自己退回系统卷上的共享缓存。**已实验，能开到桌面**（下一小节） | 镜像里的偏差一条不少。**2026-12-12 已按用户的决定改成默认**（“改成默认”小节） |
-| C 完全原生 | B，加上苹果原样的 `os.dmg`、`app.dmg`、根哈希、信任缓存和票据，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 除 `os.dmg` 外都是更新包里的原件；`os.dmg` 要还原：或者写一个与苹果逐位一致的压缩器，或者在客体里调用 macOS 自己的 `RawImagePatch`（下文）；AppleImage4 的验证在这台机器上能否通过要实测 |
+| C 完全原生 | B，加上苹果原样的 `os.dmg`、`app.dmg`、根哈希、信任缓存和票据，按原生位置放进 Preboot | 审计表第 5–8 行的偏差消失；信任缓存、共享缓存都走原生路径 | 除 `os.dmg` 外都是更新包里的原件；`os.dmg` 用客体里的 `RawImagePatch` 还原（做了，能还原）；AppleImage4 的验证今天不通过，缺的是 NVRAM 里的 Apple Secure Boot 变量（“还原和原生布局的实验”小节）；嫁接失败会停机 |
 
 B 是 C 的前两步，已经做了实验，见下一小节。
 
@@ -275,7 +275,7 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 
 四次开机都有这句（每次 4 行，出自 `MobileAssetEarlyBootTask` 想把上次开机留下的“安全资产”嫁接到 Data 卷上）。读 apfs.kext 的 `apfs_is_graft_supported`：卷完全不加密、容器走软件加密（容器标志的软件加密位，或者没有硬件加密设备）、卷的角色是 Data，三样都成立就拒绝。能装 macOS 26 的 Intel Mac 都带 T2 芯片，磁盘加密在硬件里（按苹果公开的机型支持列表，未另行核对）；我们的平台没有，所以这是平台的差别，不是镜像的偏差，构建器改不了。它只管宿主文件在 Data 卷上的嫁接：扩展映像放在 Preboot 卷上（角色不是 Data，卷不加密），不受这一条限制。那个开机任务本身这次也没有东西可嫁接（“Unable to determine graft list from previous boot”）。
 
-### 还原 OS 映像的第二条路：用 macOS 自己的库（2026-12-12 补，读了，未试）
+### 还原 OS 映像的第二条路：用 macOS 自己的库（2026-12-12 补；实验见下一小节）
 
 苹果自己把 `RIDIFF10` 补丁还原成映像的函数就在系统里：`/usr/lib/libParallelCompression.dylib` 导出 `RawImagePatch`、`RawImageGetPatchInfo`、`RawImageDiff`（25A353 的 x86_64 共享缓存；从缓存里取出这个库的代码段反编译，在 `analysis/s3-rawimage`）。所以不必先写出与苹果逐位一致的压缩器：在已经开起来的客体里写一个小程序调用它，得到的就是苹果的代码压出来的 `os.dmg`。
 
@@ -287,6 +287,37 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 - 它自己校验：补丁里带摘要，还原完比对，对不上报 “digest mismatch”。所以结果对不对，函数的返回值就说明了；封印根哈希相等是第二道验收。
 
 这条路的代价：构建分两段（先用今天的办法做出能开机的镜像，在客体里还原映像，再做原生布局的镜像），客体里要放得下补丁（OS 的 1.5 GB）和输出（2.4 GB），今天的容器只剩 4 GB。在主机上直接跑这个库要一个能运行 macOS 用户态程序的环境，我们没有。
+
+### 还原和原生布局的实验（2026-12-12，做了）：映像还原得出来，嫁接被 AppleImage4 拒绝，因为这个平台没有 NVRAM
+
+三个任务（`image-s3-cryptex-1027093`、`-1128380`、`-1149920`；证据在 `/home/solar/beringia-work/evidence/image-s3-cryptex-2026121213*`，脚本和日志在 `r0/scratchpad/sdd/2026-12-08-boot-speed/cx-job.sh`、`cx-job.log`，不进仓库）。
+
+**还原（run `20261212-130910`）。** 客体里一个 40 行的小程序调用 `RawImagePatch`（输入为空，输出文件不存在）：
+
+| 映像 | 结果 | 大小 | 用时 |
+|---|---|---|---|
+| `app.dmg` | 返回 0，日志 “ImagePatch: Digest match. Output reconstructed.” | 48 234 496 字节 | 5 s |
+| `os.dmg` | 同上 | 2 350 907 392 字节 | 128 s |
+
+- 还原出的文件整体的 SHA-384 不等于票据里 `caos`、`csos` 两项的摘要。`RawImagePatch` 自己的摘要只覆盖它经 fork 流读写的区段（`rawimg_get_digests`、`rawimg_digest_worker`），不是整个文件。
+- 和苹果的原件比（更新包里 App 映像有一份原件，`app-patch/reference/090-87766-656.dmg`，大小相同）：86 421 个字节不同，分布在 1 101 个 4 KiB 块里，都是还原的文件为零、原件有数据的短区段。为什么：未核实（猜测是 fork 之外的填充）。
+- 签名的根哈希在两份文件里的同一个偏移各出现一次（App 1335424；`os.dmg` 的在 30220416）。内核嫁接时比的是这个封印，不是整个文件的摘要。
+- 票据签的是根哈希文件：`cssy`、`casy` 两项的摘要等于 `090-87704-616.dmg.root_hash`、`090-87766-656.dmg.root_hash` 的 SHA-384。
+
+**原生布局的开机（run `20261212-132556`）。** 黄金镜像的一份临时副本，Preboot 里放 `<卷组 UUID>/cryptex1/current/`：还原的 `os.dmg`、苹果原件 `app.dmg`、两个根哈希、两个信任缓存、票据。
+
+- libignition 走了原生路径：“cryptex1 sniff”、“created graft point: Cryptexes/OS”、打开四个对象、“grafting: method = syscall”，然后 **“graft: os: graftdmg: 80”**。另有一行 “livefs boot; skipping app cryptex”（根卷不是从快照挂载的，App 映像这次不嫁接；它的条件还没读）。
+- 内核：`AppleImage4: odometer[CHIP_CRYPTEX1_BOOT_X86]: failed to query odometer cylinder: CPRO: 2` → `failed to prepare anti-replay: 2` → `root_hash_execution_cb: img4_firmware_execute: failed to authenticate root-hash` → `handle_fsioc_graft: Failed to validate image4 payload and manifest for grafting: 2` → `apfs_graft: Failed to authenticate root hash (volume type 4): 80`。
+- OS 映像嫁接失败以后 libignition 停机（上文“缺了会怎样”一栏说的那样），这次开机到此为止。**所以原生布局不能在嫁接能通过之前发布。**
+
+**AppleImage4 在查什么**（KDK 里带符号的 `AppleImage4.kext`，反编译在 `/home/solar/beringia-work/analysis/s3-image4/`；数据段里的表用 `machodata.py` 按符号读）：
+
+- 验证清单之前它先做防回滚检查（代码里叫 odometer），依次问三个属性：混搭防护（`AMNM`）、证书的生产状态（`CPRO`）、证书的安全模式（`CSEC`）。x86 的 cryptex1 芯片（`CHIP_CRYPTEX1_BOOT_X86`）自己没有这些值，交给平台。
+- x86 的平台实现（`darwin_cpl0_query_property_bool`、`_uint32`、`_uint64`）从 `/options`（NVRAM）读变量，名字都以 `94B73556-2197-4702-82A8-3E1337DAFBFB:` 开头：`ApProductionStatus`、`ApSecurityMode`、`EffectiveProductionStatus`、`EffectiveSecurityMode`、`ApChipID`、`ApBoardID`、`ApSecurityDomain`、`ApECID`、`CertificateEpoch`。这一组是 Apple Secure Boot 的变量，Intel Mac 上由启动器在开机时写进 NVRAM。读不到就返回 2（`ENOENT`），就是控制台上那一行。
+- 票据（`apticket.x86legacyap.im4m`）要的值：`CHIP` 0x8012、`BORD` 0xf0、`SDOM` 1、`CPRO` 1、`CEPO` 1；没有 `ECID`，不绑定机器。
+- 我们的平台没有 NVRAM：XNU 的 `IODTNVRAM` 被托管补丁做成了空壳（`xnu/patches/hosted/0016-make-iodtnvram-a-stub-no-nvram-on-the-hosted-pla.patch`），任何变量都读不到，写入返回 78（libignition 想记下嫁接失败时也是这个错误）。
+
+**下一步的实验（已排队，任务 `nvram-graft-1254909`）**：加载器像 Apple 芯片上的 iBoot 那样，在设备树 `/chosen` 里交给内核一份 NVRAM 镜像（`nvram-proxy-data`，格式见 `iokit/Kernel/IONVRAMV3Handler.cpp`），里面是上面这组变量；XNU 去掉空壳补丁，用它自己的 `IODTNVRAM`。在独立的工作树里做（`tmp/nvram`），先看普通开机，再看嫁接。
 
 
 ## S5 Preboot 的原生内容（阅读部分；未做完）
@@ -327,7 +358,7 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 | 扩展属性（第 11 行，151 595 项） | 推测是透明压缩，未核实 | 第 1 阶段读归档确认后再定 |
 | 磁盘类型与启动 UUID | S3 的 B：已是默认（`fd0bb48`）；五次开机、显示路径验收测试、e2e 都没有因它出问题 | 原生：启动脚本从镜像读卷组 UUID，磁盘不报成虚拟 |
 | 固态标志 | 对读盘策略的影响没有测；没有证据 | 不发布（实验开关已删） |
-| 扩展映像的内容（第 5–8 行：36 个框架、共享缓存、53 个二进制、Safari） | S3：原生路径要苹果原样的 `os.dmg`、`app.dmg` 和 AppleImage4 放行；映像可以用 macOS 自己的 `RawImagePatch` 还原（未试），AppleImage4 未核实 | 未定：先做这一步的实验；不成就沿用合并的做法，作为有理由的偏差 |
+| 扩展映像的内容（第 5–8 行：36 个框架、共享缓存、53 个二进制、Safari） | S3：映像用 macOS 自己的 `RawImagePatch` 还原出来了；AppleImage4 拒绝嫁接，因为平台没有 NVRAM，读不到 Apple Secure Boot 变量；嫁接失败会停机 | 未定：先做托管 NVRAM 的实验（方向是原生，用户 2026-12-12）；嫁接通过之前沿用合并的做法 |
 | Preboot 的内容 | S5：位置清楚了，完整清单未做 | 以卷组 UUID 命名的目录由构建器建；其余跟着上一行 |
 | 封印与快照 | S4：没有工具能写；XNU 在 x86_64 上不要求 | 留作偏差 |
 | 蓝牙的 HAL 插件挪开、停用 `cloudd`、停用 `bluetoothd`（第 9 行和第 4 节） | 各有 run 记录的理由，都是在旧镜像上得到的 | 第一版不带；新镜像上问题重现了再逐条加回，带 run id（用户 2026-12-12 的决定） |
