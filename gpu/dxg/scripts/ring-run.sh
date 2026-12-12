@@ -34,7 +34,7 @@ done
 [ ! -d /sys/module/beringia_xnu ] || die "a run is active"
 
 log "golden: $BERINGIA_GOLDEN"
-export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
+export BERINGIA_NCPUS
 export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 
 q() { printf '%q' "$1"; }

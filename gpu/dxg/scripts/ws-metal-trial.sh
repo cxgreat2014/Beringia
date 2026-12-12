@@ -64,7 +64,7 @@ done
 . "$root/scripts/lib/viewer.sh"
 [ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] || why=$(viewer_check "$root") || die "viewer: $why (BERINGIA_TRIAL_VIEW=0: no viewer)"
 log "golden: $BERINGIA_GOLDEN"
-export BERINGIA_NCPUS=${BERINGIA_NCPUS:-4}
+export BERINGIA_NCPUS
 desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
 flags="--user-data-dir=/tmp/beringia-chrome --no-first-run --no-default-browser-check --use-mock-keychain --disable-gpu --disable-gpu-compositing --disable-updater-scheduler --disable-component-update --disable-background-networking --disable-features=MachPortRendezvousValidatePeerRequirements --enable-logging=stderr --v=1"
 proxy=${BERINGIA_TRIAL_PROXY:-}

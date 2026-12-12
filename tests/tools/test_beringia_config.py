@@ -26,7 +26,7 @@ class TestConfigModule(unittest.TestCase):
 
     def test_missing_file_returns_defaults(self):
         cfg = bconfig.load_config(self.cfg_path)
-        self.assertEqual(cfg["cpus"], 4)
+        self.assertEqual(cfg["cpus"], bconfig.default_cpus())
         self.assertEqual(cfg["memory"]["low_gib"], 3)
         self.assertEqual(cfg["memory"]["high_gib"], 4)
         self.assertEqual(cfg["display"]["path"], "gpu")

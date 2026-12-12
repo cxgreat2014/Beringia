@@ -27,8 +27,9 @@
 #                                  (with -iN for instance N >= 1)
 #   BERINGIA_INSTANCE=0|1          one of two instances that share the machine (docs/adr/0009-two-instances.md): its own
 #                                  modules, devices, network, locks and watchdog marker, and its share of the memory
-#                                  (BERINGIA_CARVE_N, by default half of BERINGIA_CARVE) and of the CPUs (Linux CPUs
-#                                  from BERINGIA_LINUX_CPU_N, default 1 and 5). Unset: one run with all of it, as before
+#                                  (BERINGIA_CARVE_N, by default half of BERINGIA_CARVE) and of the CPUs (half of
+#                                  BERINGIA_NCPUS, from Linux CPU 1 and after instance 0's: BERINGIA_NCPUS_N and
+#                                  BERINGIA_LINUX_CPU_N say otherwise). Unset: one run with all of it
 #
 # One run per instance at a time: boot.sh and stop.sh serialize on the instance's run.lock (/run/beringia/ for instance
 # 0, /run/beringia1/ for instance 1), and boot.sh refuses to start while the modules of an earlier run of the instance
@@ -54,7 +55,7 @@ run_id=${BERINGIA_RUN_ID:-$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}
 
 # Another instance that runs must keep its memory and its CPUs: say so now rather than with a failed claim or a CPU
 # shared by two hosted kernels. Checked again under the machine's boot lock below, where it counts.
-first=$BERINGIA_RUN_LINUX_CPU count=${BERINGIA_NCPUS:-1}
+first=$BERINGIA_RUN_LINUX_CPU count=$BERINGIA_RUN_NCPUS
 beringia_check_others "$first" "$count" "$BERINGIA_RUN_CARVE"
 
 # The lock across distributions. It is on the Windows side and survives a reset of the VM, so a lock recorded under
@@ -172,7 +173,7 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 		echo "dsmos_key=$([ -n "$osk_param" ] && echo supplied || echo none)"
 		echo "fb=${BERINGIA_FB-<loader default>}"
 		echo "linux_cpu=$BERINGIA_RUN_LINUX_CPU"
-		echo "ncpus=${BERINGIA_NCPUS:-1}"
+		echo "ncpus=$count"
 	} > "$run_dir/meta.txt"
 else
 	echo "warning: BERINGIA_WIN_DIR is not set: no run directory, and the watchdog is not armed" >&2
@@ -270,11 +271,11 @@ trap load_failed EXIT
 # bound four of netvsc's channels, eth0 received nothing for the whole run (2026-12-01); moving the channels while XNU
 # ran did not revive it, and it recovered once the run ended. The likely cause: a hosted CPU runs the softirqs (NAPI)
 # that its channels' interrupts raise only between its stretches in XNU. A channel that cannot be moved is left alone.
-# Off the CPUs of every instance that runs, and with BERINGIA_INSTANCE off both instances' default CPUs (4 each), so
+# Off the CPUs of every instance that runs, and with BERINGIA_INSTANCE off both instances' CPUs, so
 # that the second run's moves do not put channels on the first run's CPUs.
 hosted=("$first:$count" "${others_cpus[@]}")
 [ -z "${BERINGIA_INSTANCE-}" ] || for ((i = 0; i < BERINGIA_INSTANCES; i++)); do
-	v=BERINGIA_LINUX_CPU_$i; hosted+=("${!v:-$((1 + 4 * i))}:4")
+	hosted+=("$(beringia_instance_cpus "$i")")
 done
 is_hosted() {
 	local h
