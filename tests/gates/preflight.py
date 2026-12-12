@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
 from tools.build.artifacts import ARTIFACTS, GATES, order
 from tools.build.check_artifacts import check
 from tools.build.manifest import git_info, manifest_dir_of, sha256_file
+from tools.build.golden_digest import digest as golden_digest
 
 GATE_CONFIG = {
     "capture-probe": {"boot_tokens": (), "golden_name": None},
@@ -157,7 +158,8 @@ def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
     for name in artifacts:
         manifest = manifest_dir_of(ARTIFACTS[name], repo, work, build) / "manifest.json"
         hashes[name] = sha256_file(manifest)
-    golden_sha = sha256_file(golden_path) if golden_path is not None else ""
+    # computed once per image (tools/build/golden_digest.py): reading the 40 GiB image was 29 s of every boot
+    golden_sha = golden_digest(golden_path) if golden_path is not None else ""
     data = {
         "gate": gate,
         "commit": git["commit"],

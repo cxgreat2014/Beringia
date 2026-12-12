@@ -175,4 +175,6 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$tmp" > "$ev/vo
 } > "$out.provenance"
 mv "$tmp" "$out"
 chattr +i "$out" 2> /dev/null || say "warning: chattr +i failed on $out"
+# its digest now, kept beside it (tools/build/golden_digest.py), so that no boot's preflight reads the whole image
+python3 -I "$root/tools/build/golden_digest.py" "$out" > /dev/null || say "warning: no digest of $out"
 say "sealed $out ($(du -h "$out" | cut -f1) used); provenance $out.provenance"
