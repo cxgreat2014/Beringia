@@ -34,8 +34,13 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ws-flatten: no SLSSetDebugOptions: %s\n", dlerror());
 		return 1;
 	}
+	/* the option goes to the server over this process's main connection, which a process that never talked to the
+	 * window server does not have yet: without it the call answers kCGErrorInvalidConnection (1002, run
+	 * 20261213-052501) */
+	int (*cid)(void) = (int (*)(void))dlsym(sl, "SLSMainConnectionID");
+	int c = cid ? cid() : 0;
 	int err = set(opt);
-	printf("ws-flatten %s: SLSSetDebugOptions(0x%08x) = %d\n", argv[1], opt, err);
+	printf("ws-flatten %s: connection %d, SLSSetDebugOptions(0x%08x) = %d\n", argv[1], c, opt, err);
 	return err ? 1 : 0;
 usage:
 	fprintf(stderr, "usage: ws-flatten on|off|reset\n");
