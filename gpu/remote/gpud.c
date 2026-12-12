@@ -53,6 +53,11 @@
  *
  * It needs no privilege: the device belongs to the run's owner, and Vulkan on dzn is /dev/dxg. XM2V_STATS: each serving
  * process prints server.c's and the ring's counters every 10 s. BERINGIA_GPU_SPIN_US: ringio.h.
+ * The warm process (warm_start): the supervisor keeps one serving process forked ahead of need, which opens the device
+ * at once and waits for its ring; an OPEN hands it the ring and the next one is forked. Opening the device (D3D12 on
+ * dzn, with the internal pipelines dzn compiles then) took every Metal process 0.9-1.0 s before its first answer,
+ * WindowServer's at boot included (docs/superpowers/plans/2026-12-08-boot-speed.md, Task 5.9). BERINGIA_GPUD_WARM=0
+ * turns it off; after three warm processes die before a ring, the supervisor forks per ring as before.
  * For debugging (gputrace.c): BERINGIA_GPUD_DUMP_LIBS (the guest's libraries), BERINGIA_GPUD_TRACE (each serving
  * process's textures, passes, draws, blits and commits) and BERINGIA_GPUD_SNAP (the textures a few command buffers use,
  * read back); BERINGIA_GPUD_ICD, another Vulkan driver's manifest in place of the command line's (lavapipe's, to tell
@@ -2167,6 +2172,132 @@ void capture_close(unsigned int ring)
 	memset(c, 0, sizeof(*c));
 }
 
+/* ---- the warm process (the header comment) ---- */
+
+static Xm2vDevice *warm_device;         // a warm process's device, until its first device_open takes it
+static struct {
+	pid_t pid;                      // the warm process, or 0
+	int ctl;                        // the supervisor's end of its socket, or -1
+	unsigned int failures;          // warm processes that died before a ring
+	bool off;
+} warm = { 0, -1, 0, false };
+
+struct warm_msg {
+	unsigned int id, ring_size, nfds;       // nfds: gpudev_ring_fds's, then the image channel's
+};
+
+Xm2vDevice *gpud_warm_take(void)
+{
+	Xm2vDevice *d = warm_device;
+
+	warm_device = 0;
+	return d;
+}
+
+// What a forked serving process drops of the supervisor's: its signalfd, display and capture rings, image channels
+static void serving_child_cleanup(int sfd)
+{
+	close(sfd);
+	for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {
+		if (disp[i].open)
+			munmap(disp[i].base, disp[i].ring_size);
+		if (cap[i].open)
+			munmap(cap[i].base, cap[i].ring_size);
+		if (kid[i].img_fd >= 0)
+			close(kid[i].img_fd);
+	}
+	bgr_link_server_child(disp_link);
+	bgr_link2_server_child(disp_link2);
+}
+
+static void warm_start(int sfd)
+{
+	int sv[2];
+	pid_t p;
+
+	if (warm.off || warm.pid)
+		return;
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
+		fprintf(stderr, "beringia-gpud: no warm process: %s\n", strerror(errno));
+		warm.off = true;
+		return;
+	}
+	p = fork();
+	if (p == 0) {
+		struct warm_msg m;
+		int fds[GPUDEV_RING_FDS + 1];
+		union {
+			char buf[CMSG_SPACE(sizeof(fds))];
+			struct cmsghdr align;
+		} cbuf;
+		struct iovec iov = { &m, sizeof(m) };
+		struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf.buf,
+				     .msg_controllen = sizeof(cbuf.buf) };
+		struct cmsghdr *cm;
+		ssize_t n;
+
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != supervisor)
+			_exit(0);
+		close(sv[0]);
+		serving_child_cleanup(sfd);
+		gpudev_spare(dev);
+		warm_device = gpud_bridge_device_open(loader, icd, cache);
+		do
+			n = recvmsg(sv[1], &mh, MSG_CMSG_CLOEXEC);
+		while (n < 0 && errno == EINTR);
+		if (n != (ssize_t)sizeof(m))
+			_exit(0);       // the supervisor ended, or let this process go
+		cm = CMSG_FIRSTHDR(&mh);
+		if (!cm || cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS || m.nfds < 2 ||
+		    m.nfds > GPUDEV_RING_FDS + 1 || cm->cmsg_len != CMSG_LEN(m.nfds * sizeof(int)))
+			_exit(1);
+		memcpy(fds, CMSG_DATA(cm), m.nfds * sizeof(int));
+		close(sv[1]);
+		gpudev_ring_adopt(dev, m.id, fds, (int)m.nfds - 1);
+		image_pub_fd = fds[m.nfds - 1];
+		serve_ring(m.id, m.ring_size);
+	}
+	close(sv[1]);
+	if (p < 0) {
+		fprintf(stderr, "beringia-gpud: no warm process: fork: %s\n", strerror(errno));
+		close(sv[0]);
+		warm.off = true;
+		return;
+	}
+	warm.pid = p;
+	warm.ctl = sv[0];
+}
+
+// Ring id to the warm process: 1 when it has it (it is then the ring's serving process), else 0
+static int warm_hand(unsigned int id, unsigned int ring_size)
+{
+	int fds[GPUDEV_RING_FDS + 1], n;
+	union {
+		char buf[CMSG_SPACE(sizeof(fds))];
+		struct cmsghdr align;
+	} cbuf;
+	struct warm_msg m = { id, ring_size, 0 };
+	struct iovec iov = { &m, sizeof(m) };
+	struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf.buf };
+	struct cmsghdr *cm;
+
+	if (!warm.pid || image_pub_fd < 0 || (n = gpudev_ring_fds(dev, id, fds)) < 0)
+		return 0;
+	fds[n++] = image_pub_fd;
+	m.nfds = (unsigned int)n;
+	mh.msg_controllen = CMSG_SPACE(n * sizeof(int));
+	memset(cbuf.buf, 0, sizeof(cbuf.buf));
+	cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(n * sizeof(int));
+	memcpy(CMSG_DATA(cm), fds, n * sizeof(int));
+	if (sendmsg(warm.ctl, &mh, MSG_NOSIGNAL) != (ssize_t)sizeof(m))
+		return 0;
+	return 1;
+}
+
 static void reap(void)
 {
 	pid_t p;
@@ -2174,6 +2305,18 @@ static void reap(void)
 
 	while ((p = waitpid(-1, &st, WNOHANG)) > 0) {
 		unsigned int id;
+
+		if (warm.pid && p == warm.pid) {        // died before a ring: forked again by the loop, three times
+			warm.pid = 0;
+			close(warm.ctl);
+			warm.ctl = -1;
+			if (++warm.failures >= 3)
+				warm.off = true;
+			fprintf(stderr, "beringia-gpud: the warm process %d ended before a ring (%s %d)%s\n", p,
+				WIFSIGNALED(st) ? "signal" : "status", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st),
+				warm.off ? "; serving processes are forked per ring from now on" : "");
+			continue;
+		}
 
 		for (id = 0; id < BERINGIA_GPU_MAX_RINGS && kid[id].pid != p; id++)
 			;
@@ -2206,6 +2349,7 @@ static void reap(void)
 static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 {
 	unsigned int id = rec->id;
+	bool warmed = false;
 	pid_t p;
 
 	if (id >= BERINGIA_GPU_MAX_RINGS)
@@ -2282,21 +2426,20 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 				fprintf(stderr, "beringia-gpud: ring %u: image channel: %s\n", id, strerror(errno));
 			}
 		}
-		p = fork();
-		if (p == 0) {
-			close(sfd);
-			// the supervisor's display and capture rings and image channels are its own: a Metal process inherits them
-			for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {
-				if (disp[i].open)
-					munmap(disp[i].base, disp[i].ring_size);
-				if (cap[i].open)
-					munmap(cap[i].base, cap[i].ring_size);
-				if (kid[i].img_fd >= 0)
-					close(kid[i].img_fd);
+		if (warm_hand(id, rec->ring_size)) {      // the warm process serves it: its device is open already
+			warmed = true;
+			p = warm.pid;
+			warm.pid = 0;
+			close(warm.ctl);
+			warm.ctl = -1;
+		} else {
+			p = fork();
+			if (p == 0) {
+				// the supervisor's display and capture rings and image channels are its own: a Metal process
+				// inherits them
+				serving_child_cleanup(sfd);
+				serve_ring(id, rec->ring_size);
 			}
-			bgr_link_server_child(disp_link);
-			bgr_link2_server_child(disp_link2);
-			serve_ring(id, rec->ring_size);
 		}
 		if (image_pub_fd >= 0) {        // only the child keeps the write end
 			close(image_pub_fd);
@@ -2313,7 +2456,9 @@ static void on_record(const struct beringia_gpu_rec *rec, int sfd)
 		}
 		kid[id].pid = p;
 		kid[id].closing = false;
-		fprintf(stderr, "beringia-gpud: ring %u (%u bytes): process %d\n", id, rec->ring_size, p);
+		fprintf(stderr, "beringia-gpud: ring %u (%u bytes): process %d%s\n", id, rec->ring_size, p,
+			warmed ? " (warm)" : "");
+		warm_start(sfd);        // the next ring's
 		break;
 	case BERINGIA_GPU_REC_CLOSE:
 		if (cap[id].open) {	// the supervisor's own: unmap first, then let the host close it
@@ -2396,6 +2541,12 @@ static void on_ring_sigbus(int sig, siginfo_t *si, void *ctx)
 static int shutdown_rings(void)
 {
 	unsigned int n = 0, d = 0;
+
+	if (warm.pid) {
+		kill(warm.pid, SIGKILL);
+		waitpid(warm.pid, 0, 0);
+		warm.pid = 0;
+	}
 
 	for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++)
 		if (kid[id].pid) {
@@ -2545,6 +2696,8 @@ static int supervise(const char *spec)
 		}
 	}
 	pdump = present_dump_from_env();	// NULL unless BERINGIA_GPUD_PRESENT_DUMP is set
+	warm.off = getenv("BERINGIA_GPUD_WARM") && !atoi(getenv("BERINGIA_GPUD_WARM"));
+	warm_start(sfd);
 	disp_stats_at = now_ms() + DISPLAY_STATS_MS;
 	for (;;) {
 		struct beringia_gpu_rec rec;
@@ -2571,6 +2724,7 @@ static int supervise(const char *spec)
 			if (si.ssi_signo != SIGCHLD)
 				return shutdown_rings();
 		reap();
+		warm_start(sfd);        // one that ended before a ring
 		// Rings the host took back before their CLOSE came (on_ring_sigbus): no longer served; the CLOSE confirms
 		for (unsigned int id = 0; id < BERINGIA_GPU_MAX_RINGS; id++) {
 			if (disp[id].open && disp[id].revoked)

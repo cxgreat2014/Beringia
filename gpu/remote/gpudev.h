@@ -39,6 +39,14 @@ int gpudev_kick(struct gpudev *d, unsigned int id);
 int gpudev_closed(struct gpudev *d, unsigned int id);
 /* In the process forked to serve ring id: let go of everything that belongs to the others and to the records. */
 void gpudev_child(struct gpudev *d, unsigned int id);
+// A serving process forked before its ring is known (beringia-gpud's warm process): gpudev_spare drops every ring's
+// descriptors (and the loopback's socket and epoll), keeping the device; gpudev_ring_fds lists what a serving
+// process needs of ring id (the device: its eventfd; the loopback: its memfd and both eventfds), at most
+// GPUDEV_RING_FDS, -1 when it lacks one; gpudev_ring_adopt takes them in the warm process, in the same order.
+#define GPUDEV_RING_FDS 3
+void gpudev_spare(struct gpudev *d);
+int gpudev_ring_fds(struct gpudev *d, unsigned int id, int *fds);
+void gpudev_ring_adopt(struct gpudev *d, unsigned int id, const int *fds, int n);
 
 /* ---- the loopback device's messages (SOCK_SEQPACKET) ---- */
 

@@ -171,11 +171,32 @@
 - [ ] 5.4 开机前的准备：分步计时（快照、挂载、复制、卸载、丢缓存）；黄金镜像已经带着同样内容的 bundle 和守护进程时不再打补丁
       （预热时把两者的哈希记进 provenance，开机时比对）。
 - [ ] 5.5 Windows 一侧：`memory=16GB` 时 `vmmemWSL` 的私有内存量到 22 GiB，超出的部分是什么（2026-12-12 15:25 的一次测量，未核实来源）。
-- [ ] 5.7 关键路径上的等待：WindowServer 启动时同步等的每个守护进程（audiomxd、opendirectoryd、powerd、mds、DriverKit 通道、
-      contextstored）各在等什么，读它们的逆向和日志定根因；一次带“阻塞线程也采样”的 spindump 开机看等待时的调用栈。
-      声音上线后 audiomxd 有了真实的输出设备，先复测这一项。
-- [ ] 5.8 本地 lavapipe 只在真的用本地设备时才装载（远程设备可用时不装），或装载时不急着解析全部符号；每个用 Metal 的进程
-      省下约 0.5 s CPU。改前先读 `XnuCpuMetalPlugin.mm` 的设备选择，确认远程模式下何时会退回本地。
+- [x] 5.7 关键路径上的等待。
+
+      **结果（2026-12-13）：** 关键路径上的长等待都归到同一处——WindowServer 的主线程在等 Linux 侧的 `beringia-gpud`。
+      - 开机后 12 s 的整机 spindump（带阻塞线程；run `20261213-010703`，8 核，`hosted/0072` 之后才安全）：WindowServer 主线程
+        81 个采样（0.81 s）在 `-[XnuCpuMetalDevice initWithAcceleratorPort:]` → `xr_xm2v_device_open_direct` 等 gpud 开设备，
+        228 个采样（2.28 s）在 CoreDisplay 的 `-[XcmCommandBuffer waitUntilCompleted]` 等 gpud 完成命令缓冲。
+      - authorizationhost 有 138 个采样（1.38 s）`blocked by turnstile waiting for WindowServer [189]`：认证里 `HomeDirMechanism`
+        那 2 s（统一日志 `13.356 → 15.435`，run `20261212-201358`）也是在等 WindowServer。loginwindow 等 WindowServer 的 4.3 s
+        （`ktwait.py`）基本就是前两项之和。
+      - gpud 的统计（`XM2V_STATS`，WindowServer 的服务进程），三次开机：`device_open` 901、996、971 ms；最长的一次
+        `render_encoder_end` 2018、1949、1755 ms（run `20261213-000911`、`20261213-005444`、`20261213-010703`）。
+      - gdb 每 0.1 s 采一次这个服务进程（run `20261213-011722`）：80 个采样里 62 个在 NVIDIA 的 D3D12 驱动 `libnvwgf2umx.so`，
+        46 个在它的着色器编译器 `libnvidia-gpucomp.so`。每个进程、每次开机，同样的管线都由驱动现编。
+      - 把编译结果留到磁盘不可行：WSL 的 NVIDIA 驱动报告支持 SINGLE_PSO、LIBRARY 和驱动自管缓存（`0x13`），但不写任何缓存文件
+        （`~/.nv/ComputeCache` 空，strace 下它不打开任何缓存文件），`ID3D12PipelineState::GetCachedBlob` 和管线库的
+        `StorePipeline/Serialize` 都让它 double free 崩溃（dzn 补丁两版，未合入，留在 `r0/scratchpad/sdd/2026-12-08-boot-speed/pso/`）。
+      - 用户 2026-12-13 选了“gpud 预热”：先 5.9，再 5.10。原先列的 audiomxd、opendirectoryd 等守护进程的等待是 WindowServer
+        在 GPU 等待前后的小段，次要。
+- [x] 5.8 远程设备可用时插件不装载本地 lavapipe（`5a24129`；xnulinux 补丁 `0009` 让开关库告诉插件走哪条路）：
+      run `20261212-201358` 里 `xcmLoadDirectDriver` 落在 0 个进程（原来 7 个进程共 3.4 s），整次开机的 CPU 忙时 80.0 s（原 84.2）；
+      关键路径没变（WindowServer → 登录 10.41 s，原 10.83）。e2e 25/25（run `20261212-200137`）。
+- [ ] 5.9 gpud 的预热进程：监督进程总留一个提前 fork、已经开好设备的服务进程，新 ring 来了直接交给它（ring 号、大小和服务进程要的
+      描述符经 `SCM_RIGHTS` 交过去），再 fork 下一个；预热进程在拿到 ring 之前死了，按原样每 ring 一 fork，连死三次就关掉。
+      `BERINGIA_GPUD_WARM=0` 关闭。预期：每个 Metal 进程的第一次应答早约 0.9 s，WindowServer 的关键路径少约 0.9 s。
+- [ ] 5.10 预热管线：记下 WindowServer 上次开机用到的管线描述（Metal 库与管线描述符，不是编译结果），预热进程在 WindowServer
+      连上之前（gpud 启动到它连上约 9 s）按记录建好；建成的状态在进程内复用。预期去掉关键路径上 1.75–2.0 s 的编译。
 - [ ] 5.6 `docs/current-issues.md` 相应行更新；8 核相对 4 核有了可测的收益，或者写明收不到的原因和证据，才算完成。
 
 为了少开机，凡是要开机验证的改动合进同一组带记录的开机（用户 2026-12-12）。

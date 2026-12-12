@@ -141,7 +141,9 @@ threads_ns() {   # one line per thread of process $1: tid, CPU ns, name
 	done
 	return 0   # a thread may exit between the glob and its schedstat read
 }
-child_of() { pgrep -P "$1" | head -1 || true; }
+# The process that serves the newest ring, from the daemon's log (LOG): not any child of the daemon, which keeps a
+# warm one forked ahead of the next ring (gpud.c, warm_start).
+serving_in() { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" | tail -1 | awk '{print $NF}'; }
 wait_exit() {   # wait_exit PID SECONDS: 0 once it is gone
 	local i
 	for ((i = 0; i < $2 * 100; i++)); do
@@ -165,12 +167,12 @@ capture_open_mode() {
 	pid=$!
 	for _ in $(seq 100); do
 		if grep -q 'capture ring open' "$log"; then routed=1; break; fi
-		if grep -q ': process [0-9]*$' "$log"; then break; fi	# a Metal serving process: not routed
+		if grep -q ': process [0-9]*\( (warm)\)\?$' "$log"; then break; fi	# a Metal serving process: not routed
 		kill -0 "$pid" 2> /dev/null || break
 		sleep 0.05
 	done
-	child=$(child_of "$gpud")
-	forked=$(grep -c ': process [0-9]*$' "$log" || true)
+	child=$(serving_in "$log")
+	forked=$(grep -c ': process [0-9]*\( (warm)\)\?$' "$log" || true)
 	wait "$pid" || rc=1
 	if [ "$routed" = 1 ] && [ -z "$child" ] && [ "$forked" = 0 ]; then
 		note "PASS capture-open: flags CAPTURE accepted, the OPEN record routed to the capture ring, no Metal process"
@@ -275,7 +277,7 @@ bench() {
 		> "$results/bench-$name.log" 2>&1 &
 	local pid=$!
 	until grep -q 'before idle\|FAILED' "$results/bench-$name.log" || ! kill -0 "$pid" 2> /dev/null; do sleep 0.2; done
-	child=$(child_of "$gpud")
+	child=$(serving_in "$results/bench-$name-gpud.log")
 	[ -n "$child" ] || die "bench $name: no serving process ($(tail -2 "$results/bench-$name.log"))"
 	sleep 1
 	threads_ns "$child" > "$results/bench-$name-threads0.txt"
@@ -319,11 +321,11 @@ start_gpud "$results/kill-gpud.log" "$file"
 env "${ring_env[@]}" "$out/bench-ring" "$loader" "$file" "$metallib" 1000000 0 > "$results/kill-client.log" 2>&1 &
 pid=$!
 sleep 4
-child=$(child_of "$gpud")
+child=$(serving_in "$results/kill-gpud.log")
 [ -n "$child" ] || die "no serving process for the client (kill-client.log: $(tail -2 "$results/kill-client.log"))"
 kill -9 "$pid"
 wait "$pid" 2> /dev/null || true
-if wait_exit "$child" 2 && [ -z "$(child_of "$gpud")" ]; then
+if wait_exit "$child" 2; then
 	note "kill -9 of a client: its serving process $child is gone" \
 		"($(grep -c 'closed$' "$results/kill-gpud.log") close confirmed)"
 else
@@ -332,7 +334,7 @@ fi
 env "${ring_env[@]}" "$out/bench-ring" "$loader" "$file" "$metallib" 1000000 0 > "$results/kill-server.log" 2>&1 &
 pid=$!
 sleep 4
-child=$(child_of "$gpud")
+child=$(serving_in "$results/kill-gpud.log")
 [ -n "$child" ] || die "no serving process for the client (kill-server.log: $(tail -2 "$results/kill-server.log"))"
 t0=$(date +%s%N)
 kill -9 "$child"

@@ -8,6 +8,12 @@
 // In a serving process, before it serves ring ring_id (-1: a TCP connection): opens its trace where
 // BERINGIA_GPUD_TRACE asks for one.
 void gputrace_begin(int ring_id);
+
+// gpud.c's warm device (beringia-gpud's warm process opened it before its ring was known), once; else NULL.
+struct Xm2vDevice;
+struct Xm2vDevice *gpud_warm_take(void);
+// The bridge's own device open, for the warm process (gpud.c's xm2v_device_open is gpud_device_open): no ring, no trace.
+struct Xm2vDevice *gpud_bridge_device_open(const char *loader, const char *icd, const char *cache);
 void gputrace_flush(void);
 
 // gpud.c's budget for the plain xm2v_texture_get_bytes call (the display readback path).
