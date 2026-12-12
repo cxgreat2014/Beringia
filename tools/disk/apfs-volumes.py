@@ -4,10 +4,15 @@
 
     apfs-volumes.py [--json] IMAGE
     apfs-volumes.py --require ROLE[,ROLE...] IMAGE
+    apfs-volumes.py --boot-group IMAGE
 
 --require prints nothing and exits 0 when the container has a volume of each ROLE (role names as listed: system,
 data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: scripts/run/disk-copy.sh
 refuses a golden image without a Preboot volume this way.
+
+--boot-group prints the UUID of the volume group of the container's one system volume and nothing else: what the
+booter of a Mac names in /chosen as boot-uuid, and scripts/run/boot.sh hands to the loader. A container with no system
+volume, with several, or with one that is in no volume group has no such UUID: exit 1 with the reason.
 
 Reads the container superblock of the newest valid checkpoint, the container's object map, and each volume's
 superblock, and checks their Fletcher-64 checksums, without mounting anything: for the golden image (chattr +i), a
@@ -125,15 +130,29 @@ def missing_roles(vols, roles):
     return [r for r in roles if r not in have]
 
 
+def boot_group(vols):
+    """(UUID, None) of the volume group a Mac's booter names for the container whose volumes are VOLS, as volumes()
+    lists them: the group of its one system volume. (None, why) when there is no such group."""
+    systems = [v for v in vols if v['role_name'] == 'system']
+    if not systems:
+        return None, 'no system volume'
+    if len(systems) > 1:
+        return None, '%d system volumes' % len(systems)
+    if not systems[0].get('group'):
+        return None, 'the system volume %r is in no volume group' % systems[0]['name']
+    return systems[0]['group'], None
+
+
 def main(argv):
     as_json = bool(argv) and argv[0] == '--json'
-    if as_json:
+    boot = bool(argv) and argv[0] == '--boot-group'
+    if as_json or boot:
         argv = argv[1:]
     require = None
     if len(argv) == 3 and argv[0] == '--require':
         require, argv = argv[1].split(','), argv[2:]
     if len(argv) != 1:
-        sys.exit('usage: apfs-volumes.py [--json] IMAGE | --require ROLE[,ROLE...] IMAGE')
+        sys.exit('usage: apfs-volumes.py [--json] IMAGE | --require ROLE[,ROLE...] IMAGE | --boot-group IMAGE')
     with open(argv[0], 'rb') as f:
         c = Container(f)
         vols = c.volumes()
@@ -143,6 +162,12 @@ def main(argv):
             sys.exit('%s: no %s volume (its volumes: %s)' % (
                 argv[0], ', '.join(missing),
                 ', '.join('%r %s' % (v['name'], v['role_name']) for v in vols) or 'none'))
+        return
+    if boot:
+        group, why = boot_group(vols)
+        if group is None:
+            sys.exit('%s: %s' % (argv[0], why))
+        print(group)
         return
     if as_json:
         print(json.dumps({'xid': c.xid, 'block_size': c.bs, 'volumes': vols}, indent=1))

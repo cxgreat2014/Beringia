@@ -8,8 +8,11 @@ passing arbitrary XNU virtual addresses to Linux.
 Apple's `IOBlockStorageDriver` attaches to the device and publishes the whole
 `IOMedia`. The driver gets a 512-byte block size, the maximum valid block from
 the host file size, media-present/fixed-media state, the read-only flag, and no
-volatile write cache. The device also advertises virtual/internal interconnect
-and Beringia vendor/product characteristics. Apple's GPT scheme can then publish
+volatile write cache. The device also says it is internal and gives Beringia
+vendor/product characteristics. It names no interconnect type: a disk that says
+"Virtual Interface" is a disk image to apfs.kext and to libignition, and macOS
+then boots by its disk-image path instead of an installed system's
+(`docs/research/2026-12-12-image-builder-phase0.md`, S3). Apple's GPT scheme can then publish
 partition media with their content types, and APFS/HFS can probe those media in
 the normal way. Use a raw whole-disk GPT image for a normal macOS system disk,
 not a compressed DMG. The file size must be a nonzero multiple of 512 bytes.

@@ -183,30 +183,20 @@ BeringiaDisk::start(IOService *provider)
 	fReadOnly = info->read_only != 0;
 
 	/*
-	 * What the disk says it is: an internal virtual disk. IOStorageFamily answers DKIOCISVIRTUAL and
-	 * DKIOCISSOLIDSTATE from these two dictionaries, and apfs.kext and libignition take a virtual disk for a disk
-	 * image: the system then boots without its cryptex grafts (docs/research/2026-12-12-image-builder-phase0.md,
-	 * S3). The two boot arguments are the switches of that record's experiment and go once it is decided:
-	 * beringia_disk_virtual=0 leaves the interconnect type out, beringia_disk_ssd=1 names the medium solid state.
+	 * What the disk says it is: the machine's internal disk. It names no interconnect type. With "Virtual
+	 * Interface" IOStorageFamily answers DKIOCISVIRTUAL, and apfs.kext and libignition take the system disk for a
+	 * disk image, which boots by another path than an installed system: no Preboot, no cryptex grafts, no VM
+	 * volume (docs/research/2026-12-12-image-builder-phase0.md, S3; runs 20261212-085511 and 20261212-085819).
+	 * It names no medium type either: what "Solid State" changes in XNU's read-ahead and throttling is not
+	 * measured here.
 	 */
-	UInt32 isVirtual = 1, isSolidState = 0;
-	PE_parse_boot_argn("beringia_disk_virtual", &isVirtual, sizeof(isVirtual));
-	PE_parse_boot_argn("beringia_disk_ssd", &isSolidState, sizeof(isSolidState));
-	OSDictionary *protocol = OSDictionary::withCapacity(2);
+	OSDictionary *protocol = OSDictionary::withCapacity(1);
 	OSDictionary *device = OSDictionary::withCapacity(2);
 	if (protocol && device) {
-		OSString *virtualType = OSString::withCString(
-		    kIOPropertyPhysicalInterconnectTypeVirtual);
 		OSString *internal = OSString::withCString(kIOPropertyInternalKey);
 		OSString *product = OSString::withCString(fProduct);
 		OSString *vendor = OSString::withCString(fVendor);
-		OSString *solidState = OSString::withCString(kIOPropertyMediumTypeSolidStateKey);
-		if (virtualType && internal && product && vendor && solidState) {
-			if (isVirtual)
-				protocol->setObject(kIOPropertyPhysicalInterconnectTypeKey,
-				    virtualType);
-			if (isSolidState)
-				device->setObject(kIOPropertyMediumTypeKey, solidState);
+		if (internal && product && vendor) {
 			protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey,
 			    internal);
 			device->setObject(kIOPropertyProductNameKey, product);
@@ -214,11 +204,9 @@ BeringiaDisk::start(IOService *provider)
 			setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
 			setProperty(kIOPropertyDeviceCharacteristicsKey, device);
 		}
-		OSSafeReleaseNULL(virtualType);
 		OSSafeReleaseNULL(internal);
 		OSSafeReleaseNULL(product);
 		OSSafeReleaseNULL(vendor);
-		OSSafeReleaseNULL(solidState);
 	}
 	OSSafeReleaseNULL(protocol);
 	OSSafeReleaseNULL(device);
