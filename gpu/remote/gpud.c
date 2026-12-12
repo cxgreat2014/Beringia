@@ -2210,13 +2210,37 @@ static void serving_child_cleanup(int sfd)
 	bgr_link2_server_child(disp_link2);
 }
 
+/* The first ring a daemon serves is WindowServer's (macOS opens it before any application's): its warm process keeps
+ * the journal of the D3D12 pipeline states it makes and, before its ring comes, makes again those the journal holds
+ * from the boots before (DZN_PSO_JOURNAL and DZN_PSO_PREWARM, gpu/dxg/patches/mesa/0002). The driver compiles a state
+ * again in every process and keeps nothing between processes, and those compiles were 1.75-2.0 s of WindowServer's
+ * first frames at boot; made while it boots, a state its client asks for is there. Only that process: the journal
+ * stays WindowServer's own, and the other warm processes do not each compile every application's pipelines.
+ * BERINGIA_GPUD_PIPELINES=0 turns it off. */
+static void warm_pipelines(void)
+{
+	static char journal[4096];
+	const char *off = getenv("BERINGIA_GPUD_PIPELINES");
+
+	unsetenv("DZN_PSO_PREWARM");
+	unsetenv("DZN_PSO_JOURNAL");
+	if (!cache || (off && !atoi(off)) ||
+	    snprintf(journal, sizeof(journal), "%s.d3d12-pipelines", cache) >= (int)sizeof(journal))
+		return;
+	setenv("DZN_PSO_JOURNAL", journal, 1);
+	setenv("DZN_PSO_PREWARM", "1", 1);
+}
+
 static void warm_start(int sfd)
 {
+	static unsigned started;
+	bool first;
 	int sv[2];
 	pid_t p;
 
 	if (warm.off || warm.pid)
 		return;
+	first = started++ == 0;
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
 		fprintf(stderr, "beringia-gpud: no warm process: %s\n", strerror(errno));
 		warm.off = true;
@@ -2242,6 +2266,12 @@ static void warm_start(int sfd)
 		close(sv[0]);
 		serving_child_cleanup(sfd);
 		gpudev_spare(dev);
+		if (first)
+			warm_pipelines();
+		else {
+			unsetenv("DZN_PSO_PREWARM");
+			unsetenv("DZN_PSO_JOURNAL");
+		}
 		warm_device = gpud_bridge_device_open(loader, icd, cache);
 		do
 			n = recvmsg(sv[1], &mh, MSG_CMSG_CLOEXEC);
