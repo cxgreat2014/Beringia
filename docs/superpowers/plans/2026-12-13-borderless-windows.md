@@ -14,11 +14,15 @@
 - **显示器 2 的画面怎么到 Windows**：WindowServer 把显示器 2 合成到远程 Metal 设备上的画布里，插件把这些画布按“显示器 2”登记给 gpud，gpud 经 viewer-link v2、relay 交给 Windows。
 - **Windows 上的 presenter**：在显示器 2 的画面里，按代理报来的窗口矩形切块，显示成各自的 Windows 窗口。presenter 还兼任桌面窗口，并直接和代理对话：报布局、发窗口操作、送输入。
 
-**Tech Stack:**
-- macOS 里：Objective-C，使用 CoreGraphics 私有的 `CGVirtualDisplay`，以及辅助功能 API。
-- C：插件、gpud、relay、布局与协议的共用代码。
-- C++/Win32/D3D11：presenter。
-- Python 3 标准库：入口、配置、测试。
+**Tech Stack:** 新写的部分一律用 Rust（用户 2026-12-13：“整个计划如无特殊情况，请尽可能以 rust 实现”），放在 `app/` 的工作区里：
+- `app/beringia-displays`：布局和行协议的库，macOS 和 Windows 两端共用，`cargo test` 在 Linux 上跑。
+- `app/beringia-displays-agent`：macOS 代理，目标 `x86_64-apple-darwin`。用 `objc2` 系列 crate 调 CoreGraphics 私有的
+  `CGVirtualDisplay` 和辅助功能 API；`--ctl` 模式是 presenter 接进来的桥。
+- `app/beringia-windows`：Windows 上的新 presenter，目标 `x86_64-pc-windows-gnu`。用 `windows` crate（Win32、D3D11），
+  读现有的 VAIL2 共享段，承担无边界和纯独立窗口两种模式。
+- 不改语言的部分（“特殊情况”）：插件是 WindowServer 加载的 Objective-C bundle，gpud 和 relay 是现有的 C 代码。在原处小改，
+  不在本计划里重写。现有的 C++ presenter（`presenter_v2.cpp`）留给 Route C 的捕获路线，不再加新功能。
+- Python 3 标准库：入口和测试的胶水。
 
 **Spec:** [独立窗口计划](2026-12-12-seamless-windows.md)。依据是其中“用户的决定”一节（2026-12-13 的五项和补充），以及：
 - 工作顺序计划 [2026-12-13-work-order.md](2026-12-13-work-order.md) 的第 5、6、6a、6b 项；
@@ -55,17 +59,17 @@
 
 | 文件 | 作用 | 新建/修改 |
 |---|---|---|
-| `tools/displays/layout.h`, `layout.c` | 布局：Windows 虚拟屏、桌面窗口、显示器 1 的大小，算出显示器 2 在 macOS 里的大小和原点，以及两边坐标的换算。纯 C，macOS 代理和 Linux 测试共用 | 新建 |
-| `tools/displays/proto.h`, `proto.c` | 代理与 presenter 之间的行协议：解析和生成。纯 C，共用 | 新建 |
-| `tests/displays/run.sh`, `layout_test.c`, `proto_test.c` | 上面两份在 Linux 上编译的测试 | 新建 |
-| `tools/macos/beringia-displays.m` | macOS 用户会话里的代理（Aqua LaunchAgent）：建立和摆放显示器 2，报窗口表，执行窗口操作和输入，写 `/var/tmp/beringia-displays` 给插件 | 新建（取代测试工具 `vdisplay.m`、`ax-agent.m` 的作用；那两个留作调试工具） |
-| `tools/macos/beringia-displays-ctl.c` | 把代理的 unix socket 接到标准输入和输出，presenter 经 `beringia exec` 运行它 | 新建 |
+| `app/beringia-displays/src/layout.rs` | 布局：由 Windows 虚拟屏、桌面窗口、显示器 1 的大小，算出显示器 2 在 macOS 里的大小和原点，以及两边坐标的换算 | 新建 |
+| `app/beringia-displays/src/proto.rs` | 代理与 presenter 之间的行协议：解析和生成 | 新建 |
+| `app/beringia-displays-agent/src/main.rs`, `vdisplay.rs`, `windows.rs`, `ax.rs`, `ctl.rs` | macOS 用户会话里的代理（Aqua LaunchAgent）：建立和摆放显示器 2，报窗口表，执行窗口操作和输入，写 `/var/tmp/beringia-displays` 给插件；`--ctl` 把代理的 unix socket 接到标准输入和输出 | 新建（取代测试工具 `vdisplay.m`、`ax-agent.m` 的作用；那两个留作调试工具） |
+| `app/beringia-displays-agent/build.sh` | 交叉编译、ad-hoc 签名，输出到 `$BERINGIA_BUILD/app/beringia-displays-agent` | 新建 |
 | `gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm` | 把显示器 2 的合成画布按“显示器 2”登记 | 修改 |
 | `gpu/dxg/src/xnu_m2v.h`, `gen.py` 生成的操作；`gpu/remote/display.h`, `display.c`, `gpud.c` | 登记带显示器编号；gpud 把显示器 1、2 的帧经 viewer-link v2 发布 | 修改 |
-| `tools/winview/presenter_v2.cpp`, `window_manager.cpp/.h`, `input_bridge.cpp` | 桌面窗口、按窗口切块、跨边界拖动、输入路由、和代理对话 | 修改 |
-| `tools/winview/displays_link.cpp/.h` | presenter 一侧：启动 `wsl.exe … beringia exec … beringia-displays-ctl`，收发行协议 | 新建 |
-| `tools/beringia/config.py`, `scripts/run/desktop.sh`, `scripts/lib/display.sh` | `display.mode`、`display.menubar`；按模式启动 presenter 或 viewer；镜像补丁装代理并预授权 | 修改 |
-| `tools/disk/tcc-mdm.py` | 按 MDM 下发权限的方式写辅助功能授权 | 新建 |
+| `tools/winview/vail_relay2.c`, `vail_pool_v2.h` | 屏幕大小的槽 | 修改 |
+| `app/beringia-windows/src/main.rs`, `section.rs`, `render.rs`, `desktop.rs`, `windows.rs`, `link.rs`, `input.rs` | Windows 上的新 presenter：读 VAIL2 段、D3D11 显示、桌面窗口、按窗口切块、跨边界拖动、输入路由、经 `wsl.exe` 和代理对话 | 新建 |
+| `app/beringia-windows/build.sh` | 交叉编译到 `$BERINGIA_BUILD/app/beringia-windows.exe` | 新建 |
+| `tools/beringia/config.py`（或 `app/beringia` 里现行的配置，以 Task 7 时仓库里实际使用的为准）、`scripts/run/desktop.sh`, `scripts/lib/display.sh` | `display.mode`、`display.menubar`；按模式启动新 presenter 或 viewer；镜像补丁装代理并预授权 | 修改 |
+| `app/beringia-image` 或 `tools/disk/tcc-mdm.py`（按 Task 7 时镜像构建器的现状：Rust 镜像构建器已承担镜像写入就放进它） | 按 MDM 下发权限的方式写辅助功能授权 | 新建 |
 | `tests/acceptance/seamless.sh` | 真机验收 | 新建 |
 
 ---
@@ -73,54 +77,52 @@
 ### Task 1: 布局计算
 
 **Files:**
-- Create: `tools/displays/layout.h`, `tools/displays/layout.c`
-- Test: `tests/displays/layout_test.c`, `tests/displays/run.sh`（`cc -O1 -Wall -Werror` 编译、运行，打印 `PASS name`；被 `tests/tools/test_displays_c.py` 调起，以便 `unittest discover` 跑到）
+- Create: `app/beringia-displays/Cargo.toml`, `app/beringia-displays/src/lib.rs`, `app/beringia-displays/src/layout.rs`
+- Modify: `app/Cargo.toml`（members 加 `beringia-displays`）
+- Test: `layout.rs` 里的 `#[cfg(test)] mod tests`；`tests/tools/test_app_cargo.py`（若已有调 `cargo test` 的测试就加进去，否则新建：在 `app/` 跑 `cargo test -p beringia-displays`，要求通过）
 
 **Interfaces:**
 - Produces:
-  ```c
-  struct bd_rect { int32_t x, y; uint32_t w, h; };
-  struct bd_inputs {
-      struct bd_rect win_virtual;   /* Windows 虚拟屏，物理像素 */
-      struct bd_rect desktop;       /* 桌面窗口的客户区，物理像素（纯独立窗口模式：w = h = 0） */
-      uint32_t dpi;                 /* 桌面窗口所在显示器的 DPI，96 = 100% */
-      uint32_t d1_w, d1_h;          /* 显示器 1 的模式，macOS 点 */
-  };
-  struct bd_arrangement {
-      uint32_t d2_w, d2_h;          /* 显示器 2 的模式，macOS 点 */
-      int32_t d2_x, d2_y;           /* 显示器 2 在 macOS 全局坐标里的原点（显示器 1 在 0,0） */
-      double scale;                 /* 每个 macOS 点等于多少个 Windows 物理像素 */
-  };
-  int bd_arrange(const struct bd_inputs *in, struct bd_arrangement *out);   /* 0，或 -1 = 输入不成立 */
-  void bd_mac_to_win(const struct bd_inputs *in, const struct bd_arrangement *a, double mx, double my, int32_t *wx, int32_t *wy);
-  void bd_win_to_mac(const struct bd_inputs *in, const struct bd_arrangement *a, int32_t wx, int32_t wy, double *mx, double *my);
+  ```rust
+  pub struct Rect { pub x: i32, pub y: i32, pub w: u32, pub h: u32 }
+  pub struct Inputs {
+      pub win_virtual: Rect,   // Windows 虚拟屏，物理像素
+      pub desktop: Rect,       // 桌面窗口的客户区，物理像素；纯独立窗口模式 w = h = 0
+      pub dpi: u32,            // 桌面窗口所在显示器的 DPI，96 = 100%
+      pub d1_w: u32, pub d1_h: u32,   // 显示器 1 的模式，macOS 点
+  }
+  pub struct Arrangement { pub d2_w: u32, pub d2_h: u32, pub d2_x: i32, pub d2_y: i32, pub scale: f64 }
+  pub fn arrange(i: &Inputs) -> Option<Arrangement>;               // None：输入不成立
+  pub fn mac_to_win(i: &Inputs, a: &Arrangement, mx: f64, my: f64) -> (i32, i32);
+  pub fn win_to_mac(i: &Inputs, a: &Arrangement, wx: i32, wy: i32) -> (f64, f64);
   ```
   规则：
   - `scale = dpi / 96`。
-  - 显示器 2 覆盖整个 Windows 虚拟屏：`d2_w = ceil(win_virtual.w / scale)`，`d2_h` 同理。
-  - Windows 上某点 W 对应的 macOS 点：`(W − desktop.xy) / scale`，即以显示器 1 的左上角为 macOS 原点。由此得 `d2_x = (win_virtual.x − desktop.x) / scale`，`d2_y` 同理。
-  - 纯独立窗口模式（`desktop.w == 0`）：显示器 2 的原点放在 (0,0)，成为主显示器，显示器 1 移到它右边以外的位置（`d1` 不在 Windows 屏内）。
+  - 锚点：有桌面窗口时取 `desktop` 的左上角，纯独立窗口模式取 `win_virtual` 的左上角。锚点就是 macOS 的 (0, 0)。
+  - Windows 点 W 对应的 macOS 点：`(W − 锚点) / scale`。
+  - 显示器 2 覆盖整个 Windows 虚拟屏：`d2_w = ceil(win_virtual.w / scale)`，`d2_h` 同理；`d2_x = round((win_virtual.x − 锚点.x) / scale)`，`d2_y` 同理。
+  - `dpi == 0`、`win_virtual` 为空、`d1_w` 或 `d1_h` 为 0 时返回 None。
 
-- [ ] **Step 1: 写失败的测试**（`layout_test.c`，每个测试是一个函数，`run.sh` 逐个调用）
-  - `test_layout_puts_d2_over_the_whole_windows_screen`：输入 `win_virtual = {0,0,2560,1440}`，`desktop = {100,100,1280,800}`，`dpi = 96`，`d1 = 1280x800`。断言 `d2_w == 2560`，`d2_h == 1440`，`d2_x == -100`，`d2_y == -100`，`scale == 1.0`。
-  - `test_layout_scales_with_windows_dpi`：同上但 `dpi = 144`。断言 `scale == 1.5`，`d2_w == 1707`，`d2_h == 960`；`bd_win_to_mac(… 100+150, 100+300 …)` 得到 (100, 200)。
-  - `test_layout_covers_negative_virtual_screen`：`win_virtual = {-1920,0,4480,1440}`，`desktop = {0,0,1280,800}`，`dpi = 96`。断言 `d2_x == -1920`，`d2_w == 4480`。
-  - `test_mac_win_round_trip`：在上面三种布局里取 50 个点，`mac→win→mac` 误差小于 1 个 macOS 点。
-  - `test_windows_mode_makes_d2_main`：`desktop.w == 0` 时 `d2_x == 0 && d2_y == 0`。
-  - `test_rejects_zero_dpi_and_empty_screen`：`dpi == 0` 或 `win_virtual.w == 0` 时返回 -1。
-- [ ] **Step 2:** 运行 `bash tests/displays/run.sh`，结果应为编译失败（没有 `layout.c`）。
-- [ ] **Step 3:** 按 Interfaces 实现 `layout.c`（只用 `<math.h>`、`<stdint.h>`）。
-- [ ] **Step 4:** 运行 `bash tests/displays/run.sh`，六个都是 `PASS`；再跑 `python3 -I -m unittest discover -s tests/tools`，全部通过。
-- [ ] **Step 5:** 提交 `tools/displays/layout.[ch]`、`tests/displays/*`、`tests/tools/test_displays_c.py`。
+- [ ] **Step 1: 写失败的测试**（`layout.rs` 的 tests 模块）
+  - `layout_puts_d2_over_the_whole_windows_screen`：`win_virtual = (0,0,2560,1440)`，`desktop = (100,100,1280,800)`，`dpi = 96`，`d1 = 1280x800`。断言 `d2 = 2560x1440`，原点 `(-100, -100)`，`scale == 1.0`。
+  - `layout_scales_with_windows_dpi`：同上但 `dpi = 144`。断言 `scale == 1.5`，`d2 = 1707x960`；`win_to_mac(250, 400) == (100.0, 200.0)`。
+  - `layout_covers_negative_virtual_screen`：`win_virtual = (-1920,0,4480,1440)`，`desktop = (0,0,1280,800)`。断言 `d2_x == -1920`，`d2_w == 4480`。
+  - `mac_win_round_trip`：在上面三种布局里各取 50 个点，`mac→win→mac` 误差小于 1 个点。
+  - `windows_mode_makes_d2_main`：`desktop` 为空时，原点是 (0, 0)。
+  - `rejects_zero_dpi_and_empty_screen`：`dpi == 0` 或 `win_virtual.w == 0` 时返回 None。
+- [ ] **Step 2:** 运行 `cargo test -p beringia-displays`（在 `app/`），结果应为编译失败或测试失败。
+- [ ] **Step 3:** 按 Interfaces 实现。
+- [ ] **Step 4:** 运行 `cargo test -p beringia-displays`，六个通过；`cargo clippy -p beringia-displays -- -D warnings`、`cargo fmt --check` 无输出；`python3 -I -m unittest discover -s tests/tools` 全部通过。
+- [ ] **Step 5:** 提交 `app/Cargo.toml`、`app/Cargo.lock`、`app/beringia-displays/*`、`tests/tools/test_app_cargo.py`。
 
 ### Task 2: 行协议与 macOS 代理 `beringia-displays`
 
 **Files:**
-- Create: `tools/displays/proto.h`, `proto.c`, `tests/displays/proto_test.c`, `tools/macos/beringia-displays.m`, `tools/macos/beringia-displays-ctl.c`
-- Modify: `tools/macos/build.sh`（`beringia-displays` 链接 ApplicationServices，并编译 `tools/displays/*.c` 进去）
+- Create: `app/beringia-displays/src/proto.rs`；`app/beringia-displays-agent/`（`Cargo.toml`、`build.sh`、`src/main.rs`、`vdisplay.rs`、`windows.rs`、`ax.rs`、`ctl.rs`）
+- Modify: `app/Cargo.toml`（members 加 `beringia-displays-agent`；它只在 `target_os = "macos"` 下编译出代理，在 Linux 上 `cargo test` 只编它的纯逻辑部分）
 
 **Interfaces:**
-- Consumes: Task 1 的 `bd_arrange`, `bd_inputs`, `bd_arrangement`。
+- Consumes: Task 1 的 `arrange`, `Inputs`, `Arrangement`。
 - Produces：行协议，每行一条消息，字段用空格分隔，标题放在行尾、以 `%XX` 转义。
   - presenter 发给代理：
     - `layout VX VY VW VH DX DY DW DH DPI`
@@ -134,11 +136,11 @@
     - `display D2W D2H D2X D2Y ID`
     - `windows SEQ N`，后跟 N 行 `w WID PID LAYER X Y W H ORDER TITLE`。只报落在显示器 2 上的、layer 0 的窗口以及菜单和弹出层（layer > 0），按从前到后的次序；坐标是显示器 2 内的点。
     - `gone`：代理退出前发。
-  - C 函数：`int bd_proto_parse(const char *line, struct bd_msg *m)`，`int bd_proto_format(const struct bd_msg *m, char *buf, size_t len)`。`struct bd_msg` 用 `type` 加一个 union，承载上面每种消息。
+  - Rust：`pub enum Msg { Layout{..}, Raise(u32), Move{wid, x, y}, Close(u32), Minimize(u32), Pointer{x, y, buttons}, Menubar(bool), Display{w, h, x, y, id}, Windows{seq, list: Vec<Win>}, Gone }`；`pub fn format(m: &Msg) -> String`（`windows` 块是多行）；`pub struct Reader` 逐行喂入，`pub fn push(&mut self, line: &str) -> Result<Option<Msg>, ProtoError>`（`windows` 块读完最后一行才返回）。
 - 代理的行为：
   - Aqua LaunchAgent，路径 `/usr/local/libexec/beringia/beringia-displays`。
   - 监听 `/var/tmp/beringia-displays.sock`，属主是用户，权限 0600。
-  - 收到 `layout` 后用 `bd_arrange` 算排布，建立或调整 `CGVirtualDisplay`：
+  - 收到 `layout` 后用 `beringia_displays::layout::arrange` 算排布，建立或调整 `CGVirtualDisplay`：
     - 模式 `d2_w x d2_h @ 60`，hiDPI 0；
     - 用 `CGConfigureDisplayOrigin` 设置原点；纯独立窗口模式下设为主显示器。
   - 把 `d2_w d2_h id` 写进 `/var/tmp/beringia-displays`，原子替换（Task 3 的插件要读）。
@@ -146,16 +148,16 @@
   - 窗口操作走辅助功能 API。`pointer` 用 `CGEventPost`，`kCGHIDEventTap`，全局坐标。
   - 关闭“每块显示器有单独的空间”（`com.apple.spaces` 的 `spans-displays = 1`）：让窗口能跨在两块屏之间，菜单栏只出现在主显示器上。这项设置要先读 SkyLight 或 Dock 的逆向，确认键名和生效方式，写明 file:line。
 
-- [ ] **Step 1: 写失败的测试** `proto_test.c`
+- [ ] **Step 1: 写失败的测试**（`proto.rs` 的 tests 模块）
   - `test_parse_layout`：解析 `layout 0 0 2560 1440 100 100 1280 800 96`，各字段相等。
   - `test_windows_block_round_trip`：生成并解析三扇窗的 `windows` 块，标题里有空格、`%` 和中文。
   - `test_rejects_garbage`：解析 `layout 1 2`、`w x`、空行时返回 -1。
-  - `test_agent_gone_closes_the_windows`：`gone` 解析成 `BD_MSG_GONE`。presenter 一侧对它的处理在 Task 5 测。
-- [ ] **Step 2:** 运行 `bash tests/displays/run.sh`，新加的测试应失败。
-- [ ] **Step 3:** 实现 `proto.c`，然后实现 `beringia-displays.m` 和 `beringia-displays-ctl.c`（ctl 在 socket 和标准输入、输出之间双向转发，任何一端关闭就退出）。
-- [ ] **Step 4:** 运行 `bash tests/displays/run.sh`，全部 `PASS`；`bash tools/macos/build.sh beringia-displays beringia-displays-ctl` 编译通过。
+  - `test_agent_gone_closes_the_windows`：`gone` 解析成 `Msg::Gone`。presenter 一侧对它的处理在 Task 5 测。
+- [ ] **Step 2:** 运行 `cargo test -p beringia-displays`，新加的测试应失败。
+- [ ] **Step 3:** 实现 `proto.rs`，然后实现代理（`--ctl` 在 socket 和标准输入、输出之间双向转发，任何一端关闭就退出）。私有类的方法名以 6b 的逆向为准（`ghidra-dump/CoreGraphics/index.txt` 的 `CGVirtualDisplay*` 一组），写在 `vdisplay.rs` 的注释里。
+- [ ] **Step 4:** `cargo test -p beringia-displays` 全部通过；`bash app/beringia-displays-agent/build.sh` 交叉编译通过并 ad-hoc 签名。
 - [ ] **Step 5:** 在交互调试会话里验证：
-  - 经 `beringia exec -u beringia -- beringia-displays-ctl` 送 `layout 0 0 1920 1080 0 0 1280 800 96`，收到 `display 1920 1080 …`；
+  - 经 `beringia exec -u beringia -- beringia-displays-agent --ctl` 送 `layout 0 0 1920 1080 0 0 1280 800 96`，收到 `display 1920 1080 …`；
   - 用 `move` 把 TextEdit 挪到显示器 2，收到包含它的 `windows` 块；
   - `windowlist` 显示两块屏；
   - 杀掉代理后，ctl 读到 `gone` 并退出。
@@ -205,45 +207,46 @@
 - [ ] **Step 4:** 运行该测试文件，全部通过。
 - [ ] **Step 5:** 提交。
 
-### Task 5: presenter 的桌面窗口与按窗口切块
+### Task 5: 新 presenter（Rust）：桌面窗口与按窗口切块
 
 **Files:**
-- Create: `tools/winview/displays_link.cpp`, `displays_link.h`
-- Modify: `tools/winview/presenter_v2.cpp`, `window_manager.cpp`, `window_manager.h`
-- Test: `tools/winview/vail2_present_test.py` 新增若干测试（Windows 一侧，`--control-tcp` 测试通道，用合成的 surface 和合成的代理行）
+- Create: `app/beringia-windows/`（`Cargo.toml`、`build.sh`、`src/main.rs`、`section.rs`、`render.rs`、`desktop.rs`、`windows.rs`、`link.rs`）
+- Modify: `app/Cargo.toml`（members 加 `beringia-windows`；只在 `target_os = "windows"` 下编出程序，纯逻辑部分在 Linux 上测）
+- Test: 各模块的 `#[cfg(test)]`（纯逻辑：切块矩形、Z 序、跨边界的分割、`gone` 的处理）；`tests/windows/present_test.py`（Windows 一侧的活测试，沿用 `tools/winview/vail2_present_test.py` 的 `--control-tcp` 做法和合成的 surface，用合成的代理行）
 
 **Interfaces:**
-- Consumes：Task 2 的行协议；Task 4 的 `0xD1`、`0xD2` 帧。
+- Consumes：Task 1 的 `mac_to_win`；Task 2 的 `Msg`、`Reader`；Task 4 的 `0xD1`、`0xD2` 帧（`section.rs` 按 `tools/winview/vail_pool_v2.h` 的布局读共享段，结构体用 `#[repr(C)]` 照抄，并用测试核对大小和偏移）。
 - Produces：
-  - `class DisplaysLink`：`bool start(const std::wstring &distro, const std::wstring &user)` 启动 `wsl.exe -d DISTRO -u USER -- python3 -I tools/beringia/beringia exec -u beringia -- /usr/local/libexec/beringia/beringia-displays-ctl`；`void send(const bd_msg &)`；回调 `on_display`、`on_windows`、`on_gone`。
-  - `--mode borderless|windows` 命令行参数。
+  - `link.rs`：`pub struct Link`，`pub fn start(distro: &str, user: &str) -> io::Result<Link>` 启动 `wsl.exe -d DISTRO -u USER -- python3 -I tools/beringia/beringia exec -u beringia -- /usr/local/libexec/beringia/beringia-displays-agent --ctl`；`pub fn send(&mut self, m: &Msg)`；`pub fn recv(&mut self) -> Option<Msg>`（非阻塞）。
+  - 命令行：`beringia-windows --mode borderless|windows --section beringia-vail2 --control-port 47839 --vm GUID [--distro NAME --user NAME]`。
+  - `windows.rs`：`pub fn cut(list: &[Win], d2: &Arrangement, desktop: Option<Rect>) -> Vec<Piece>`，每块是“哪扇窗、显示器 2 帧里的源矩形、Windows 屏上的目标矩形”，跨边界的窗口只留桌面窗口外的部分。
 
 **presenter 的行为：**
 - **桌面窗口**（`borderless`）：一个 1 像素边框的 Win32 窗口，客户区等于显示器 1 的大小乘以 DPI 比例，内容来自 `0xD1`。它的客户区位置和所在显示器的 DPI 就是 `layout` 的 `DX DY DW DH DPI`。
 - **独立窗口**：
-  - 每个 `w` 行对应一个无边框的分层窗口（`WS_EX_LAYERED`），位置 `bd_mac_to_win(显示器 2 原点 + X, Y)`；
+  - 每个 `w` 行对应一个无边框的分层窗口（`WS_EX_LAYERED`），位置 `mac_to_win(显示器 2 原点 + X, Y)`；
   - 内容是 `0xD2` 帧里 `(X, Y, W, H)` 那一块；
   - 叠放次序按 `ORDER`；
   - 标题就是 TITLE（任务栏和 Alt-Tab 都能看到）。
 - **跨边界**：一扇窗跨在桌面窗口的边上时，桌面窗口里显示它在显示器 1 上的部分，桌面窗口外显示它在显示器 2 上的切块，两边不重叠。
 
-- [ ] **Step 1: 写失败的测试**
+- [ ] **Step 1: 写失败的测试**（纯逻辑的 `cut`、Z 序、`gone` 在 `cargo test` 里；需要真窗口的在 `present_test.py` 里）
   - `test_desktop_window_shows_d1`：送 640x400 的 `0xD1`，桌面窗口的客户区像素等于它。
   - `test_each_d2_window_becomes_a_windows_window`：送 `0xD2` 和含两扇窗的 `windows` 块，出现两个顶层窗口，位置、大小和内容（采样四个点的像素）都对得上。
   - `test_window_order_follows_macos`：`ORDER` 互换后，两个 Windows 窗口的 Z 序也互换。
   - `test_window_straddling_the_edge_is_shown_on_both_sides`：一扇窗的左半在显示器 1 的右边缘内，右半在显示器 2，屏幕截图里窗口连续，边界两侧都没有缺块。
   - `test_agent_gone_closes_the_windows`：送 `gone`，独立窗口在 500 ms 内全部关闭，桌面窗口保留。
   - `test_title_reaches_the_taskbar`：`GetWindowTextW` 得到 TITLE。
-- [ ] **Step 2:** 在 Windows 上运行 `python tools/winview/vail2_present_test.py`，新增的测试应失败。
+- [ ] **Step 2:** `cargo test -p beringia-windows` 和 Windows 上的 `python tests/windows/present_test.py`，新增的测试应失败。
 - [ ] **Step 3:** 实现。
-- [ ] **Step 4:** 测试全部通过；原有的 `vail2-present` 测试照旧通过。
+- [ ] **Step 4:** 测试全部通过；`cargo clippy`、`cargo fmt --check` 干净；原有的 `vail2-present` 测试照旧通过。
 - [ ] **Step 5:** 提交。
 
 ### Task 6: 布局同步、输入与跨屏拖动
 
 **Files:**
-- Modify: `tools/winview/presenter_v2.cpp`, `input_bridge.cpp`, `tools/macos/beringia-displays.m`
-- Test: `tools/winview/vail2_present_test.py`；真机部分在交互调试会话里做
+- Modify: `app/beringia-windows/src/desktop.rs`, `input.rs`（新建），`app/beringia-displays-agent/src/ax.rs`
+- Test: `cargo test` 和 `tests/windows/present_test.py`；真机部分在交互调试会话里做
 
 **Interfaces:**
 - Consumes：Task 1 的坐标换算，Task 2 的 `layout` 和 `pointer`，Task 5 的窗口。
@@ -253,7 +256,7 @@
   - 最小化时不发：保持原排布，避免 macOS 把窗口挪走。
   - Windows 的显示器配置变化（`WM_DISPLAYCHANGE`）时也发。
 - **输入**：
-  - 桌面窗口里的指针和键盘照旧走 HID（`/dev/beringia-input`）。
+  - 桌面窗口里的指针和键盘照旧走 HID：新 presenter 经 relay 的控制连接送 `VAIL2_CTRL_INPUT`（格式同 `tools/winview/input_bridge.cpp`，在 Rust 里照写一份并用测试核对字节）。
   - 独立窗口里的指针按 `bd_win_to_mac` 换成全局点，经 `pointer` 交给代理，由代理 `CGEventPost`。键盘照旧走 HID。
   - 点一个独立窗口时先发 `raise WID`（6 测得置前约 150 ms），再送事件。
 - **跨屏拖动**：在桌面窗口里按住标题栏拖到边界外时，presenter 用 `SetCapture` 接住指针，后续移动按全局点发 `pointer`（按键保持按下），由 macOS 自己把窗口带到显示器 2。反方向同理。
@@ -262,7 +265,7 @@
 
 - [ ] **Step 1:** 在交互调试会话里核实上一条：HID 按下加 `CGEventPost` 拖动，窗口能否跨屏；`CGEventPost` 是否需要辅助功能以外的权限。结果写进本计划这一步的下面。
 - [ ] **Step 2: 写失败的测试**
-  - `test_desktop_window_moves_update_the_arrangement`：移动桌面窗口后，测试端的假代理在 200 ms 内收到新的 `layout`，数值等于 `bd_arrange` 的结果。
+  - `test_desktop_window_moves_update_the_arrangement`：移动桌面窗口后，测试端的假代理在 200 ms 内收到新的 `layout`，数值等于 `arrange` 的结果。
   - `test_minimized_desktop_window_keeps_the_arrangement`：最小化后不发 `layout`。
   - `test_click_on_a_window_raises_it_first`：点独立窗口，假代理先收到 `raise`，后收到 `pointer`。
 - [ ] **Step 3:** 实现。
@@ -272,7 +275,7 @@
 ### Task 7: 模式、配置、预授权和入口
 
 **Files:**
-- Create: `tools/disk/tcc-mdm.py`, `tests/tools/test_tcc_mdm.py`
+- Create: 预授权的写入：放进 Rust 镜像构建器（`app/beringia-image`），若它那时还不负责往镜像里写文件，就暂放 `tools/disk/tcc-mdm.py`，并在账本记一条裁决；测试 `tests/tools/test_tcc_mdm.py` 或对应的 `cargo test`
 - Modify: `tools/beringia/config.py`、`scripts/run/desktop.sh`、`scripts/lib/display.sh`、`tests/tools/test_config.py`（或现有的配置测试文件）
 
 **行为：**
@@ -311,7 +314,7 @@
 **`seamless.sh`**：一个排队任务，同一个镜像上开机三次，对应三种模式：
 - **`desktop`**：跑端到端测试，整屏路径不退步。
 - **`borderless`**：
-  - TextEdit 被代理挪到显示器 2 后，presenter 出现对应的 Windows 窗口，位置和大小与 `bd_mac_to_win` 一致；
+  - TextEdit 被代理挪到显示器 2 后，presenter 出现对应的 Windows 窗口，位置和大小与 `mac_to_win` 一致；
   - 动画测试窗口在显示器 2 上时，presenter 统计每个窗口的 `presented` 帧数，60 秒里平均不低于 60 帧/秒；
   - TextEdit 挪回显示器 1 后，独立窗口关闭；
   - WindowServer 主线程空闲不低于“只有显示器 1”时的空闲减 10 个百分点。
