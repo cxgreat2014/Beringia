@@ -339,9 +339,18 @@ static void snap_texture(Xm2vQueue *q, unsigned long cbn, const Xm2vTexture *t, 
 
 /* ---- the calls ---- */
 
+Xm2vDevice *gpud_bridge_device_open(const char *loader, const char *icd, const char *cache)
+{
+	return xm2v_device_open(loader, icd, cache);
+}
+
 Xm2vDevice *gpud_device_open(const char *loader, const char *icd, const char *cache)
 {
-	Xm2vDevice *d = xm2v_device_open(loader, icd, cache);
+	// a warm process's device: the same loader, ICD and cache, opened before the ring came (gpud.c)
+	Xm2vDevice *d = gpud_warm_take();
+
+	if (!d)
+		d = xm2v_device_open(loader, icd, cache);
 
 	pthread_mutex_lock(&mu);
 	if (on < 0)

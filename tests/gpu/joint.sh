@@ -342,25 +342,29 @@ ended_within() {   # ended_within PID SECONDS: wait for it; its time in ms in $t
 	done
 	return 1
 }
+# The process that serves the newest ring, from the daemon's log: not any child of the daemon, which keeps a warm one
+# forked ahead of the next ring (gpu/remote/gpud.c, warm_start)
+serving_in() { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" | tail -1 | awk '{print $NF}'; }
 xnu_ok() { [ "$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2> /dev/null)" = running ] &&
 	! klog_since "$log0" | grep -q 'XNU PANIC'; }
 
 if client kill-client; then
+	served=$(serving_in "$glog")
 	sleep 2
 	sshm 'pkill -9 -x metaltest'
 	wait "$cpid" 2> /dev/null
 	sleep 2
-	if [ "$(stat_of open)" = 0 ] && [ -z "$(pgrep -P "$gpud")" ] && xnu_ok; then
-		res kill-client PASS "its ring closed, no serving process left ($(grep -c ' closed$' "$glog") closes confirmed)"
+	if [ "$(stat_of open)" = 0 ] && [ -n "$served" ] && ! kill -0 "$served" 2> /dev/null && xnu_ok; then
+		res kill-client PASS "its ring closed, its serving process $served gone ($(grep -c ' closed$' "$glog") closes confirmed)"
 	else
-		res kill-client FAIL "$(stats); serving processes: $(pgrep -P "$gpud" | tr '\n' ' ') (A8)"
+		res kill-client FAIL "$(stats); its serving process ${served:-unknown} still there (A8)"
 	fi
 else
 	res kill-client FAIL "no client on the remote device: $(tail -1 "$out/kill-client.txt" | cut -c1-120)"
 fi
 
 if client kill-serving; then
-	child=$(pgrep -P "$gpud" | head -1)
+	child=$(serving_in "$glog")
 	kill -9 "$child"
 	if ended_within "$cpid" 5 && [ "$took" -lt 1000 ] && xnu_ok; then
 		res kill-serving-process PASS "the client failed $took ms later: $(grep -m1 'FAIL\|renderer is gone\|ring is dead' "$out/kill-serving.txt" | cut -c1-80)"

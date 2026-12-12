@@ -371,6 +371,53 @@ int gpudev_closed(struct gpudev *d, unsigned int id)
 	return 0;
 }
 
+void gpudev_spare(struct gpudev *d)
+{
+	for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {
+		close_fd(&d->bells[i]);
+		if (d->loop) {
+			close_fd(&d->ring[i].sock);
+			close_fd(&d->ring[i].memfd);
+			close_fd(&d->ring[i].guest_bell);
+			close_fd(&d->ring[i].host_bell);
+		}
+	}
+	if (d->loop) {
+		close_fd(&d->listen);
+		close_fd(&d->fd);
+	}
+}
+
+int gpudev_ring_fds(struct gpudev *d, unsigned int id, int *fds)
+{
+	if (id >= BERINGIA_GPU_MAX_RINGS)
+		return -1;
+	if (!d->loop) {
+		fds[0] = gpudev_bell(d, id);
+		return fds[0] < 0 ? -1 : 1;
+	}
+	fds[0] = d->ring[id].memfd;
+	fds[1] = d->ring[id].host_bell;
+	fds[2] = d->ring[id].guest_bell;
+	return fds[0] < 0 || fds[1] < 0 || fds[2] < 0 ? -1 : 3;
+}
+
+void gpudev_ring_adopt(struct gpudev *d, unsigned int id, const int *fds, int n)
+{
+	if (id >= BERINGIA_GPU_MAX_RINGS)
+		return;
+	if (!d->loop) {
+		if (n >= 1)
+			d->bells[id] = fds[0];
+		return;
+	}
+	if (n >= 3) {
+		d->ring[id].memfd = fds[0];
+		d->ring[id].host_bell = fds[1];
+		d->ring[id].guest_bell = fds[2];
+	}
+}
+
 void gpudev_child(struct gpudev *d, unsigned int id)
 {
 	for (unsigned int i = 0; i < BERINGIA_GPU_MAX_RINGS; i++) {

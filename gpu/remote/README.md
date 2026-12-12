@@ -59,6 +59,7 @@ The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/berin
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
 prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50),
+`BERINGIA_GPUD_WARM=0` (no warm process: a serving process is forked per ring, below),
 and for debugging (`gputrace.c`, and `present_dump.c` in the supervisor; the files hold the guest's libraries and
 pixels, Apple's among them, and stay on the machine):
 - `BERINGIA_GPUD_DUMP_LIBS=DIR`: each library a guest hands a serving process is written to DIR once, as
@@ -125,8 +126,17 @@ the loopback test below; `ring.h` does what the amended text says, and these are
 ## The daemon
 
 One supervisor reads the device's records. For each `OPEN` it registers an eventfd for that ring
-(`BERINGIA_GPU_IOC_EVENTFD`), then forks a process that maps the ring, opens one Vulkan device on dzn and runs
-`server.c`'s `serve()` on it, as `xm2v-server` forks one per connection.
+(`BERINGIA_GPU_IOC_EVENTFD`) and hands the ring to a serving process, which maps it, opens one Vulkan device on dzn
+and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection.
+
+- The serving process is the warm one: the supervisor keeps one forked ahead of the next ring, which opens its device
+  at once and waits. An `OPEN` sends it the ring's number and size and the descriptors it needs (the ring's eventfd,
+  or on the loopback device its memfd and both eventfds, and the image channel's end) over a socket (`SCM_RIGHTS`),
+  and the next warm process is forked; its log line ends `(warm)`. Opening the device took every Metal process
+  0.9-1.0 s before its first answer, WindowServer's at boot included
+  ([boot-speed plan](../../docs/superpowers/plans/2026-12-08-boot-speed.md), Task 5.9). A warm process that dies
+  before its ring is forked again; after three, and with `BERINGIA_GPUD_WARM=0`, each `OPEN` forks its own process.
+  Tests find a ring's serving process in the log (`ring N (...): process P`), not as the daemon's only child.
 
 - A `CLOSE` ends that process: `SIGTERM`, which prints its counters, then `SIGKILL` after 500 ms. The client's
   objects die with it. Once it has been reaped, the supervisor confirms (`BERINGIA_GPU_IOC_CLOSED`).
