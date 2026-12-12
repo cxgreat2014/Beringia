@@ -55,7 +55,7 @@ Route C V1 的全部真机 gate（capture-probe、capture-agent、capture-presen
 - 用 KDK 构建的东西不分发（发行计划的决定 D2）；装进客户 macOS 的程序由用户机器上的 `beringia setup` 构建。
 - 整屏路径不能退步：每个阶段的验收都带整屏的现行指标（display acceptance gate、`tests/e2e/chrome-desktop.sh`）。
 - 每次真机 run 走队列（`r0/runq.sh`），证据按 run 存放；状态陈述引用 run id、提交或 file:line。
-- 客户路径上的权限只走系统弹窗；按路径预置授权只用于测试镜像。
+- 权限（用户 2026-12-13）：窗口代理的“辅助功能”权限在构建镜像时按 MDM 下发权限的方式预先授予，客户选“独立窗口”模式即视为同意，不弹窗；帧来源不用“屏幕录制”权限（GPU 层取帧）。按路径预置的其他授权只用于测试镜像。
 - 有界：surface 数、槽、队列都有上限，超限计数并丢弃，不无限排队（沿用 V1 的 16 个 surface、每 surface 两槽）。
 
 ## Review Focus
@@ -144,7 +144,16 @@ Route C V1 的全部真机 gate（capture-probe、capture-agent、capture-presen
 
 ## 用户的决定
 
-（第 0 阶段结束后填写。）
+2026-12-13，第 0 阶段的结果（`docs/research/2026-12-13-seamless-windows-phase0.md`）之后：
+
+- **帧来源：先把 GPU 层取帧弄清楚**，再开始第 1 阶段；可行就直接用它，不先上 ScreenCaptureKit。下一步：逆向 SkyLight 里
+  窗口与 surface、surface 与它前缓冲（`SLSGetSurfaceList`、`SLSGetSurfaceFrontBufferID`）的对应，开机核对前缓冲号是否就是
+  WindowServer 在我们设备上建纹理用的 IOSurface 号。
+- **窗口控制：公开的辅助功能 API，权限在镜像里预先授予**（MDM 下发权限的方式，用户问过“有没有不需要授权也不逆向的方案”后选定；
+  另一个候选“用我们的虚拟鼠标点、拖标题栏”太脆弱）。
+- **菜单栏：用户可以在配置里打开或关上**；打开时是屏幕顶端一条独立窗口（默认方案，用户没有提别的位置）。
+- **两种模式：二选一，运行中可随时切换。**
+- **帧率：第一版以 60 帧/秒验收，以后到 144。**
 
 ## 与其他计划的关系
 
