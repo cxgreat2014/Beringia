@@ -102,6 +102,10 @@ class TheDiskGoesPastThePageCache(unittest.TestCase):
         self.assertIn('loop_direct "$l"', body(text, "golden_loop() {"))
         self.assertIn('loop_direct "$cl"', body(text, "snapshot_up() {"))
 
+    def test_the_snapshot_target_comes_from_the_kernels_own_modules_first(self):
+        have = body(read("scripts/run/disk-copy.sh"), "have_dm_snapshot() {")
+        self.assertLess(have.index("modprobe -q dm_snapshot"), have.index("BERINGIA_DM_SNAPSHOT_KO"))
+
 
 if __name__ == "__main__":
     unittest.main()
