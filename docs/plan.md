@@ -74,23 +74,38 @@ evidence is in [current-issues.md](current-issues.md).
 watch and the boot black screen are done ([the plan index](superpowers/plans/INDEX.md)), and the last step of the VAIL re-check went to
 the display frame rate plan (its Task 12; the host still refuses `ShareWithHost`). The consolidation is done: one tree,
 one branch.
-1. The display's frame rate: [the display frame rate plan](superpowers/plans/2026-12-09-display-frame-rate.md). 27 to
-   38 capture frames a second where Route C asks 55 and the goal is 144; the limit is WindowServer's main thread
-   waiting for the host ([research/2026-12-09-display-frame-rate.md](research/2026-12-09-display-frame-rate.md)).
-2. The system image as a Mac has it, built from Apple's update alone:
-   [the image builder plan](superpowers/plans/2026-12-12-image-builder.md) (its phase 0 decides which deviations can
-   go; the graft of the cryptexes is being tried).
-3. What a new user starts: [the one-click launcher plan](superpowers/plans/2026-12-09-one-click-launcher.md), and
-   every macOS window as a Windows window: [the seamless windows plan](superpowers/plans/2026-12-12-seamless-windows.md)
-   (a plan, not started).
-4. The boot's length: [the boot speed plan](superpowers/plans/2026-12-08-boot-speed.md).
+**The open work and its order (the user, 2026-12-12).** The first four are done one after the other, in this order (the Launchpad, sound, the eight CPUs, the windows);
+the rest follows in the order of the table, which is a proposal the user has not confirmed. The table is brought up to
+date each time one of its tasks is finished; the evidence of each problem is in [current-issues.md](current-issues.md).
+
+| Order | Task | State on 2026-12-12 | Where |
+|---|---|---|---|
+| 1 | The Launchpad (Apps) window goes away on a wheel scroll or a click | Cause narrowed: Spotlight aborts in AppKit when a scroll begins, because the kernel refuses it a work interval (EPERM). Why it refuses is what one queued boot asks; then the fix | [current-issues.md](current-issues.md) |
+| 2 | Sound | Not started, no plan yet: a HAL plug-in over WSLg's PulseAudio is the idea of 2026-12-03, not checked against the sources | row 4 of the table above |
+| 3 | Eight hosted CPUs start macOS no faster than four: find what holds them back, and tune | Eight is the default (`fe817cb`). Found so far: with eight the CPUs are not full before the login and all full for 10 s after it; and one start of the day's sixteen with eight CPUs failed because a CPU did not come up within XNU's 10 s (run `20261212-154017`). A kernel trace with eight and with four is queued | [the boot speed plan](superpowers/plans/2026-12-08-boot-speed.md), Task 5 |
+| 4 | Every macOS window a Windows window, as WSLg shows Linux's | A plan; its phase 0 (what exists of the capture route on the real machine, and five design questions for the user) starts after 3 | [the seamless windows plan](superpowers/plans/2026-12-12-seamless-windows.md) |
+| 5 | A start spends about 33 s on the disk before the kernel starts | Found on 2026-12-12; the steps are not timed yet | the boot speed plan, Task 5.4 |
+| 6 | Windows is short of memory while macOS runs | The disk now bypasses Linux's page cache (`878618c`) and WSL has 16 GB with 8 GiB for macOS; on the Windows side the VM still takes more than `memory=` says. One measurement, not explained yet | the boot speed plan, Task 5.5 |
+| 7 | A run takes long to end: the shutdown hangs | Reported by the user on 2026-12-12; no stack of the hang yet | none yet |
+| 8 | The customer entry refuses to start after a commit that changes only documentation | Cause known (an artifact is stale by the commit, not by what it is built from); not fixed | [current-issues.md](current-issues.md) |
+| 9 | The display's frame rate | About 40 capture frames a second (run `20261212-144330`) where the capture route asks 55 and the goal is 144; the host shares no GPU objects with the guest (`vail_supported=0`). Tasks 5 to 11 and 13 of the plan are open | [the display frame rate plan](superpowers/plans/2026-12-09-display-frame-rate.md) |
+| 10 | After the login every CPU is busy for about 20 s; what a page fault costs; the paths between CPUs | The items of section 8 of the boot record, open | the boot speed plan |
+| 11 | The applications, one by one, on the current image | TextEdit's freeze, the share-menu icons, the welcome screen's lettering, mds with a volume mounted after the boot, Safari: all as recorded before 2026-12-04, not re-checked | [current-issues.md](current-issues.md) |
+| 12 | The network: WSL's own new connections stall while macOS runs | Open | [current-issues.md](current-issues.md) |
+| 13 | What a new user starts: one download, a window to configure and start | Phase 0: I3 has offline evidence only, I4 and I5 not started. Tasks 4, 6 and 8 have first code that never ran on the machine; Tasks 5 (preparing Windows) and 7 (the window, `Beringia.exe`) not started. The plan's text still names C# where the user chose Rust; the bundle the release workflow uploads has no runtime; no plan yet for a user's data that outlives a run | [the one-click launcher plan](superpowers/plans/2026-12-09-one-click-launcher.md) |
+| 14 | The system image as a Mac has it, built by one Rust program from Apple's update alone | Phase 0 lacks the graft of the cryptexes (an NVRAM experiment with a kernel of its own), S5, and the table of deviations for the user to confirm; phases 1 to 5 not started | [the image builder plan](superpowers/plans/2026-12-12-image-builder.md) |
+| 15 | Housekeeping | The push of `main`; the reports owed to the user; the deletions that wait for the user's word; the small low-level problems of [current-issues.md](current-issues.md) | |
+| 16 | Later | `ssh` out of macOS and Screen Sharing; the 30-minute stress run; CI; the developer tools' test; two instances at once | rows 3 and 6 to 8 of the table above |
+
+On hold by the user's decisions: SIP's file system protection (`csrActiveConfig` 0x6d), the debug boot arguments of the
+customer entry, the license questions (with the user's lawyer), the code signing certificate (before a release).
 
 The 2026-12-03 rewrite's "Now" listed the two-instance boot fix (recorded done in row 7), the display pipe's
 transactions (T13; presents now flow, row 1, and what is left at boot is the black screen) and a merge of three trees
 onto `4364d17` (replaced by the consolidation). Its long T13 reasoning is in the rescue branch above; the 2026-12-07
 audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026-12-06-problem-audit.md)).
 
-**Next: two tracks in parallel** (they touch disjoint files; the run queue serializes their boots).
+**The two tracks behind that order** (they touch disjoint files; the run queue serializes their boots).
 - **A. Display and smoothness** (`kexts/BeringiaFramebuffer`, `gpu/`, `host/gpu.c`): the display frame rate plan (the
   waits on WindowServer's main thread, the readbacks nobody reads, the buffer hashing), then Chrome's GPU
   rasterization. One chain; do not measure Chrome's GPU path before the display path is settled.
@@ -98,8 +113,7 @@ audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026
   image are in; next the image builder, then mds, Spotlight and Finder with a volume mounted after the boot, then
   Xcode, CLT, Homebrew, pkg and DMG. One image build serves all of it; do not install Xcode on a throwaway image.
 
-**Later, as slots free.**
-- **C. Sound**: a HAL plugin over WSLg's PulseAudio; new files, independent of A and B.
+**Later, as slots free** (sound moved up: it is the second task of the table above).
 - Remote: `ssh` out of macOS, Screen Sharing from Windows.
 - The 30-minute stress run (`tests/stress/desktop-30min.sh`) after A and B settle; a stress run before them would be
   redone.
