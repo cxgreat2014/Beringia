@@ -9,6 +9,7 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/crc32.h>
 #include "loader.h"
 #include "xnu_boot.h"
 
@@ -103,6 +104,89 @@ static void dt_u32(struct dt_builder *b, const char *name, u32 v)
 	dt_prop(b, name, &v, sizeof(v));
 }
 
+/*
+ * The NVRAM the kernel starts with, handed over as iBoot does on Apple silicon: one bank in /chosen/nvram-proxy-data,
+ * in the layout of XNU's iokit/Kernel/IONVRAMV3Handler.cpp (a store header, then the variables, each with a header,
+ * its name and its value). IODTNVRAM (iokit/Kernel/IONVRAM.cpp, initImageFormat) reads it and keeps the variables in
+ * memory. No controller stores them: what macOS writes lasts until the shutdown, and every boot starts from this.
+ *
+ * It carries the Apple Secure Boot variables, which the booter of an Intel Mac publishes. AppleImage4 reads them from
+ * /options when APFS asks it to authenticate a cryptex image's root hash against Apple's ticket (the kernel's line
+ * without them: "odometer[CHIP_CRYPTEX1_BOOT_X86]: failed to query odometer cylinder: CPRO: 2", and the graft is
+ * refused). The values are those of the machine the ticket in Apple's update is issued for, an Intel Mac without a
+ * T2 chip (apticket.x86legacyap.im4m: CHIP 0x8012, BORD 0xf0, SDOM 1, CPRO 1, CEPO 1; it names no ECID).
+ */
+#define NVRAM_BANK	4096
+
+struct nv3_store {
+	u32 name, size, generation;
+	u8 state, flags, version, reserved1;
+	u32 system_size, common_size;
+};
+
+struct nv3_var {
+	u16 start_id;
+	u8 state, reserved;
+	u32 attributes, name_size, data_size;
+	u8 guid[16];
+	u32 crc;
+};
+
+static u32 nvram_var(u8 *bank, u32 off, const char *name, const void *val, u32 len)
+{
+	static const u8 secure_boot[16] = {	/* 94B73556-2197-4702-82A8-3E1337DAFBFB */
+		0x94, 0xb7, 0x35, 0x56, 0x21, 0x97, 0x47, 0x02, 0x82, 0xa8, 0x3e, 0x13, 0x37, 0xda, 0xfb, 0xfb,
+	};
+	struct nv3_var *v = (struct nv3_var *)(bank + off);
+	u32 nlen = strlen(name) + 1;
+
+	if (off + sizeof(*v) + nlen + len > NVRAM_BANK)
+		return off;
+	v->start_id = 0x55aa;			/* VARIABLE_DATA */
+	v->state = 0x7f;			/* VAR_ADDED */
+	v->name_size = nlen;
+	v->data_size = len;
+	memcpy(v->guid, secure_boot, sizeof(v->guid));
+	v->crc = crc32_le(~0U, val, len) ^ ~0U;	/* XNU's crc32(0, value, length) */
+	memcpy(v + 1, name, nlen);
+	memcpy((u8 *)(v + 1) + nlen, val, len);
+	return off + sizeof(*v) + nlen + len;
+}
+
+static void build_nvram(u8 *bank, const u8 *machine)
+{
+	struct nv3_store *h = (struct nv3_store *)bank;
+	u32 off = sizeof(*h), chip = 0x8012, board = 0xf0, domain = 1, epoch = 1;
+	u8 yes = 1;
+	u64 ecid;
+
+	BUILD_BUG_ON(sizeof(struct nv3_store) != 24 || sizeof(struct nv3_var) != 36);
+	memset(bank, 0, NVRAM_BANK);
+	h->name = 0x4e565633;			/* 'NVV3' */
+	h->size = NVRAM_BANK;
+	h->generation = 1;
+	h->version = 1;
+	h->common_size = NVRAM_BANK;		/* no system region */
+	memcpy(&ecid, machine, sizeof(ecid));	/* this machine's own number; the ticket does not name one */
+	off = nvram_var(bank, off, "ApChipID", &chip, sizeof(chip));
+	off = nvram_var(bank, off, "ApBoardID", &board, sizeof(board));
+	off = nvram_var(bank, off, "ApSecurityDomain", &domain, sizeof(domain));
+	off = nvram_var(bank, off, "ApECID", &ecid, sizeof(ecid));
+	off = nvram_var(bank, off, "CertificateEpoch", &epoch, sizeof(epoch));
+	off = nvram_var(bank, off, "ApProductionStatus", &yes, sizeof(yes));
+	off = nvram_var(bank, off, "ApSecurityMode", &yes, sizeof(yes));
+	off = nvram_var(bank, off, "EffectiveProductionStatus", &yes, sizeof(yes));
+	nvram_var(bank, off, "EffectiveSecurityMode", &yes, sizeof(yes));
+}
+
+/* The machine's identity (/efi/platform/system-id). A fixed value for bring-up; it should become per installation. */
+static const u8 system_id[16] = {
+	0xb5, 0xc4, 0x7f, 0x0e, 0x2d, 0x51, 0x4b, 0x5e,
+	0x9e, 0x7c, 0x5a, 0x7d, 0x3f, 0x90, 0xc8, 0x26,
+};
+
+static u8 nvram_bank[NVRAM_BANK];
+
 /* /, /chosen, /chosen/memory-map, /efi, /efi/platform, /options[, /display] */
 static u64 build_dt(u8 *base, u64 room)
 {
@@ -121,9 +205,17 @@ static u64 build_dt(u8 *base, u64 room)
 		u8 seed[64];
 
 		bh_random(seed, sizeof(seed));	/* what the booter hands the kernel for its early entropy */
-		dt_node(&b, ldr.boot_uuid[0] ? 4 : 2, 1);
+		build_nvram(nvram_bank, system_id);
+		dt_node(&b, ldr.boot_uuid[0] ? 9 : 7, 1);
 		dt_str(&b, "name", "chosen");
 		dt_prop(&b, "random-seed", seed, sizeof(seed));
+		/* what IODTNVRAM's format handlers want of the booter (IONVRAM.cpp, getNVRAMProperties): one bank, and no
+		 * raw controller behind it */
+		dt_u32(&b, "nvram-bank-size", NVRAM_BANK);
+		dt_u32(&b, "nvram-bank-count", 1);
+		dt_u32(&b, "nvram-current-bank", 0);
+		dt_u32(&b, "nvram-raw", 0);
+		dt_prop(&b, "nvram-proxy-data", nvram_bank, NVRAM_BANK);
 		if (ldr.boot_uuid[0]) {
 			/*
 			 * The volume group to boot, as the EFI booter names it on an Intel Mac: both properties, the same value
@@ -153,13 +245,8 @@ static u64 build_dt(u8 *base, u64 room)
 		 * The machine identity, as the EFI booter supplies it: IOPlatformExpertDevice::generatePlatformUUID() derives
 		 * IOPlatformUUID (what gethostuuid() waits for) from /efi/platform/system-id on x86. The VMware-style
 		 * /options/platform-uuid fallback does not work here: IODTNVRAM takes over /options and hides its DT
-		 * properties. A fixed value for bring-up; it should become per installation.
+		 * properties.
 		 */
-		static const u8 system_id[16] = {
-			0xb5, 0xc4, 0x7f, 0x0e, 0x2d, 0x51, 0x4b, 0x5e,
-			0x9e, 0x7c, 0x5a, 0x7d, 0x3f, 0x90, 0xc8, 0x26,
-		};
-
 		dt_node(&b, 1, 1);
 		dt_str(&b, "name", "efi");
 		{
@@ -174,7 +261,8 @@ static u64 build_dt(u8 *base, u64 room)
 		}
 	}
 	{
-		/* /options: IODTPlatformExpert::processTopLevel requires it (gIOOptionsEntry, the NVRAM node) */
+		/* /options: IODTPlatformExpert::processTopLevel makes IODTNVRAM of it (gIOOptionsEntry); its variables are
+		 * the bank in /chosen */
 		dt_node(&b, 2, 0);
 		dt_str(&b, "name", "options");
 		dt_str(&b, "boot-args", "");
