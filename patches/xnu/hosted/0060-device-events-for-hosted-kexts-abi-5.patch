@@ -93,10 +93,10 @@ index 1483202..cb437e6 100644
  
  #endif /* _BERINGIA_HOSTED_H_ */
 diff --git a/iokit/Kernel/BeringiaPlatform.cpp b/iokit/Kernel/BeringiaPlatform.cpp
-index 57d1149..68ead76 100644
+index 39e9c15..91364dd 100644
 --- a/iokit/Kernel/BeringiaPlatform.cpp
 +++ b/iokit/Kernel/BeringiaPlatform.cpp
-@@ -267,6 +267,25 @@ public:
+@@ -278,6 +278,25 @@ public:
  		(void)secs;
  	}
  

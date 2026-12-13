@@ -20,11 +20,13 @@ panicked).
 
 (cherry picked from commit d406a4abe1736adcb27a7ec8c3f65f9000825e19)
 ---
- iokit/Kernel/BeringiaPlatform.cpp | 121 +++++++++++++++++++++++++++++-
- 1 file changed, 117 insertions(+), 4 deletions(-)
+ iokit/Kernel/BeringiaPlatform.cpp | 132 +++++++++++++++++++++++++++++-
+ osfmk/i386/machine_routines.c     |  16 ++++
+ osfmk/i386/machine_routines.h     |   2 +
+ 3 files changed, 146 insertions(+), 4 deletions(-)
 
 diff --git a/iokit/Kernel/BeringiaPlatform.cpp b/iokit/Kernel/BeringiaPlatform.cpp
-index 455b5f6..57d1149 100644
+index 455b5f6..39e9c15 100644
 --- a/iokit/Kernel/BeringiaPlatform.cpp
 +++ b/iokit/Kernel/BeringiaPlatform.cpp
 @@ -38,12 +38,73 @@
@@ -101,17 +103,25 @@ index 455b5f6..57d1149 100644
  /*
   * Bring-up (boot argument beringia_busy_report=1): name what keeps the IOKit registry busy. A user-space
   * IOKitWaitQuiet() (WindowServer's, for one) waits forever and says nothing; waitQuietWithOptions() with a timeout of
-@@ -89,18 +150,70 @@ public:
+@@ -89,18 +150,81 @@ public:
  		return IODTPlatformExpert::createNub(from);
  	}
  
 +	/*
-+	 * Make a BeringiaCPU per host CPU (each under a "cpuN" nub of the platform) and bring them up in the order a Mac
-+	 * does: AppleACPICPU registers every CPU (start == FALSE), the CPU interrupt controller then announces the count
-+	 * (ml_set_max_cpus), and the CPUs are started in number order (start == TRUE; the topology is sorted once, at the
-+	 * first start). The order matters: announcing the count lets vm_commpage_init run, and the commpage records the
-+	 * CPU counts registration built up (machine_info.logical_cpu_max): announced first, it said 1, libmalloc made one
-+	 * magazine, and every process faulted on CPU 1's. Starting CPU 0 initializes the running boot CPU
++	 * Make a BeringiaCPU per host CPU (each under a "cpuN" nub of the platform): register every CPU (start == FALSE),
++	 * start CPU 0, announce the count (ml_set_max_cpus), start the others in number order.
++	 * - CPU 0's start, the first, sorts the topology (osfmk/i386/machine_routines.c ml_processor_register ->
++	 *   cpu_topology_sort), which runs processor_init for every other CPU; from xnu-12377.121.6 on, processor_init
++	 *   writes processor_count, processor_list and processor_array, which are SECURITY_READ_ONLY_LATE. It must come
++	 *   before the announcement: that releases the bootstrap thread (vm_commpage_init waits in ml_wait_max_cpus),
++	 *   which goes on to machine_lockdown (announced first, CPU 1's processor_init faulted writing processor_count
++	 *   after the lockdown, run 20261214-040153). The sort loops over machine_info.max_cpus: ml_note_max_cpus sets
++	 *   it before, without waking anyone.
++	 * - The announcement must come before the last CPU's start, which asserts it (machine_routines.c, "max cpus has
++	 *   been determined"; all started before it, run 20261214-041000): with one CPU, before CPU 0's start.
++	 * Registration comes first: the commpage records
++	 * the CPU counts it built up (machine_info.logical_cpu_max; announced before it, the count said 1, libmalloc made
++	 * one magazine, and every process faulted on CPU 1's). Starting CPU 0 initializes the running boot CPU
 +	 * (cpu_machine_init); starting another one asks the host to run it and waits until it runs (intel_startCPU). A
 +	 * failure panics rather than boot with fewer CPUs than the host gave.
 +	 */
@@ -144,8 +154,11 @@ index 455b5f6..57d1149 100644
 +			cpu[i]->setRegistered(i, processor);
 +			cpu[i]->registerService();
 +		}
-+		ml_set_max_cpus(ncpus);
++		ml_note_max_cpus(ncpus);        /* what cpu_topology_sort, at the first start, reads */
 +		for (i = 0; i < ncpus; i++) {
++			if (i == (ncpus > 1 ? 1 : 0)) {
++				ml_set_max_cpus(ncpus); /* after the sort, before the last start */
++			}
 +			kr = ml_processor_register((cpu_id_t)cpu[i], i, &processor, i == 0, TRUE);
 +			IOLog("BERINGIA: CPU %u %s (%d)\n", i, kr == KERN_SUCCESS ? "started" : "did not start", kr);
 +			cpu[i]->release();      /* the registry holds it now */
@@ -176,3 +189,43 @@ index 455b5f6..57d1149 100644
  		/*
  		 * IOKitInitializeTime waits (30 s each) for an RTC and for NVRAM. The time of day is the host's
  		 * (getUTCTimeOfDay below), so the platform is the RTC. There is no NVRAM (IODTNVRAM is a stub): announce
+diff --git a/osfmk/i386/machine_routines.c b/osfmk/i386/machine_routines.c
+index d7e433d..806ff11 100644
+--- a/osfmk/i386/machine_routines.c
++++ b/osfmk/i386/machine_routines.c
+@@ -852,6 +852,22 @@ ml_set_max_cpus(unsigned int max_cpus)
+ 	lck_mtx_unlock(&max_cpus_lock);
+ }
+ 
++/*
++ * BERINGIA: the hosted platform (iokit/Kernel/BeringiaPlatform.cpp) starts CPU 0 before it announces their count:
++ * the announcement (ml_set_max_cpus) releases the bootstrap thread towards machine_lockdown, and processor_init writes
++ * SECURITY_READ_ONLY_LATE data. cpu_topology_sort, at CPU 0's start, needs machine_info.max_cpus already: this sets
++ * it, and wakes no one.
++ */
++void
++ml_note_max_cpus(unsigned int max_cpus)
++{
++	lck_mtx_lock(&max_cpus_lock);
++	if (max_cpus_initialized != MAX_CPUS_SET && max_cpus > 0 && max_cpus <= MAX_CPUS) {
++		machine_info.max_cpus = (integer_t)MIN(max_cpus, max_ncpus);
++	}
++	lck_mtx_unlock(&max_cpus_lock);
++}
++
+ unsigned int
+ ml_wait_max_cpus(void)
+ {
+diff --git a/osfmk/i386/machine_routines.h b/osfmk/i386/machine_routines.h
+index bd60d25..f184eda 100644
+--- a/osfmk/i386/machine_routines.h
++++ b/osfmk/i386/machine_routines.h
+@@ -152,6 +152,8 @@ uint64_t ml_cpu_cache_size(unsigned int level);
+ /* Set the maximum number of CPUs */
+ void ml_set_max_cpus(
+ 	unsigned int max_cpus);
++/* BERINGIA: the count, before the CPUs start, without releasing ml_wait_max_cpus (machine_routines.c) */
++void ml_note_max_cpus(unsigned int max_cpus);
+ 
+ extern void     ml_cpu_init_completed(void);
+ extern void     ml_cpu_up(void);

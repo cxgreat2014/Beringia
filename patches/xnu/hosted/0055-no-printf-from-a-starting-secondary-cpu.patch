@@ -15,7 +15,7 @@ still says it; kprintf stays on every CPU.
  1 file changed, 7 insertions(+), 1 deletion(-)
 
 diff --git a/osfmk/x86_64/pmap_pcid.c b/osfmk/x86_64/pmap_pcid.c
-index 35099ec..44c91ab 100644
+index 35099ec..6e5d098 100644
 --- a/osfmk/x86_64/pmap_pcid.c
 +++ b/osfmk/x86_64/pmap_pcid.c
 @@ -75,7 +75,13 @@ pmap_pcid_configure(void)
@@ -27,7 +27,7 @@ index 35099ec..44c91ab 100644
 +		 * BERINGIA: printf goes through os_log, which needs a thread; a secondary CPU configures its PCIDs from
 +		 * i386_init_slave, before it has one, and hangs there (interrupts off). Say it once, from the boot CPU.
 +		 */
-+		if (!beringia_hosted() || ccpu == master_cpu) {
++		if (!beringia_hosted() || ccpu == boot_cpu_id) {
 +			printf("PMAP: PCID feature disabled, %u\n", pmap_pcid_disabled);
 +		}
  		kprintf("PMAP: PCID feature disabled %u\n", pmap_pcid_disabled);
