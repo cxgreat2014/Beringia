@@ -35,6 +35,9 @@ pub enum Action {
     TakeSnapshot,
     /// the system disk and its snapshots into this folder (only while macOS is off)
     MoveDisk(String),
+    /// the installer's downloads: start (or go on), pause
+    StartDownloads,
+    PauseDownloads,
     /// give back to Windows the space macOS freed (TRIM) in the disk's files (sparse only, macOS off)
     CompactDisk,
     /// the system disk to this many bytes (only while macOS is off and without snapshots)
@@ -71,6 +74,8 @@ impl Action {
             Action::MoveDisk(_) => "move_disk",
             Action::GrowDisk(_) => "grow_disk",
             Action::CompactDisk => "compact_disk",
+            Action::StartDownloads => "start_downloads",
+            Action::PauseDownloads => "pause_downloads",
             Action::RestoreSnapshot(_) => "restore_snapshot",
             Action::DeleteSnapshot(_) => "delete_snapshot",
             Action::SetAutoSnapshots(_) => "set_auto_snapshots",
@@ -101,6 +106,8 @@ pub struct Model {
     /// the figures of the last HISTORY samples, oldest first
     pub history: std::collections::VecDeque<Figures>,
     pub config: Option<settings::Config>,
+    /// the installer's downloads by name: (state, done, total, error)
+    pub downloads: Vec<(String, String, u64, u64, String)>,
     /// Windows' active output devices
     pub audio_outputs: Vec<String>,
     /// the configuration the running macOS started with (the first one seen while it ran)
@@ -226,6 +233,16 @@ impl Model {
             }
             Event::Config(c) => self.config = Some(c),
             Event::AudioOutputs { names } => self.audio_outputs = names,
+            Event::Download {
+                name,
+                state,
+                done,
+                total,
+                error,
+            } => match self.downloads.iter_mut().find(|d| d.0 == name) {
+                Some(d) => *d = (name, state, done, total, error),
+                None => self.downloads.push((name, state, done, total, error)),
+            },
             Event::Network { connected, via } => self.network = Some((connected, via)),
             Event::Updates(u) => self.updates = Some(u),
             Event::Queue(q) => self.queue = Some(q),
@@ -302,6 +319,7 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::StartDownloads | Action::PauseDownloads => {}
             Action::SetAutoSnapshots(on) => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);

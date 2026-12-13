@@ -231,6 +231,8 @@ pub struct WslBackend {
     rx: Receiver<Event>,
     /// called after each event reaches `rx`: the window's repaint (the events come from other threads)
     waker: Waker,
+    /// the installer's downloads: true to fetch, false to pause (downloads_loop)
+    downloads: Sender<bool>,
 }
 
 /// What wakes the window; empty until `set_waker`.
@@ -351,7 +353,18 @@ impl WslBackend {
                 since_doctor += STATUS_EVERY;
             }
         });
-        WslBackend { cmd, tx, rx, waker }
+        let (downloads, want) = channel();
+        {
+            let t = tx.clone();
+            std::thread::spawn(move || downloads_loop(want, t));
+        }
+        WslBackend {
+            cmd,
+            tx,
+            rx,
+            waker,
+            downloads,
+        }
     }
 
     /// A command whose stdout lines become events as they come.
@@ -547,6 +560,73 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(not(windows))]
     {
         let _ = (c, t);
+    }
+}
+
+/// The installer's downloads (download.rs, manifest.rs): Apple's update package, then the KDK, one at a time into the
+/// download folder; their state once a second while one runs, and when asked.
+fn downloads_loop(want: Receiver<bool>, t: Sender<Event>) {
+    use crate::download::{Fetch, State};
+    let Some(dir) = crate::manifest::download_dir() else {
+        return;
+    };
+    let mut fetches: Vec<Fetch> = [crate::manifest::macos_update(), crate::manifest::kdk()]
+        .into_iter()
+        .map(|i| Fetch::new(i, &dir))
+        .collect();
+    let mut on = false;
+    let send = |f: &mut Fetch| -> State {
+        let st = f.poll();
+        let (state, done, total, error) = match &st {
+            State::Idle => ("idle", 0, f.item.size, String::new()),
+            State::Running { done, total } => ("running", *done, *total, String::new()),
+            State::Paused { done, total } => ("paused", *done, *total, String::new()),
+            State::Done => ("done", f.item.size, f.item.size, String::new()),
+            State::Failed(e) => ("failed", 0, f.item.size, e.clone()),
+        };
+        let _ = t.send(Event::Download {
+            name: f.item.name.clone(),
+            state: state.into(),
+            done,
+            total,
+            error,
+        });
+        st
+    };
+    for f in fetches.iter_mut() {
+        send(f);
+    }
+    loop {
+        match want.recv_timeout(Duration::from_secs(1)) {
+            Ok(v) => on = v,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(_) => {}
+        }
+        if !on {
+            for f in fetches.iter_mut() {
+                f.pause();
+            }
+        }
+        // the first that is not done runs; the others wait
+        let mut started = false;
+        for f in fetches.iter_mut() {
+            let st = send(f);
+            if on && !started && !matches!(st, State::Done) {
+                started = true;
+                match st {
+                    State::Failed(_) => on = false,
+                    State::Running { .. } => {}
+                    _ => {
+                        if let Err(e) = f.start() {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("download: {e}")],
+                            });
+                            on = false;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -947,6 +1027,12 @@ impl Backend for WslBackend {
             Action::CreateDisk { path, size, sparse } => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
+            Action::StartDownloads => {
+                let _ = self.downloads.send(true);
+            }
+            Action::PauseDownloads => {
+                let _ = self.downloads.send(false);
             }
             Action::MoveDisk(_) | Action::GrowDisk(_) | Action::CompactDisk => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());

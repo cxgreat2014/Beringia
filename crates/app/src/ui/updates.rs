@@ -69,7 +69,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     cols.end(ui);
     // the switches show what was chosen; task G5 sends it to the backend
     app.model.updates = u;
-    reinstall(ui, p, s);
+    if let Some(a) = reinstall(ui, app, p, s) {
+        app.act(a);
+    }
 }
 
 /// The update (padding 20 22, gap 20): the macOS tile 64, the line "有可用更新" (12/600 accent), the version
@@ -166,7 +168,24 @@ fn gb1(b: u64) -> String {
 
 /// 重新安装 macOS: the title and its line, then a card (radius 16, padding 14, gap 12) of three steps (padding
 /// 16, radius 16, the inset ground: a 28 disc, the name 14/600, the line 12) and 继续.
-fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
+/// 重新安装 macOS: three steps; the first is the downloads (Apple's package and the KDK), whose progress shows in
+/// its card, and 继续 starts or resumes them (暂停 while they run). The action the button asks for.
+fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::model::Action> {
+    use crate::model::Action;
+    let dl = &app.model.downloads;
+    let (done, total): (u64, u64) = dl.iter().fold((0, 0), |(d, t), x| (d + x.2, t + x.3));
+    let running = dl.iter().any(|x| x.1 == "running");
+    let all_done = !dl.is_empty() && dl.iter().all(|x| x.1 == "done");
+    let failed = dl.iter().find(|x| x.1 == "failed").map(|x| x.4.clone());
+    let started = dl.iter().any(|x| x.1 != "idle");
+    let gb = |b: u64| format!("{:.1}", b as f64 / 1e9);
+    let step1_line: String = match (&failed, all_done, started) {
+        (Some(e), _, _) => format!("{}：{e}", s.download_failed),
+        (None, true, _) => format!("{} · {} {} GB", s.verified, s.downloaded, gb(total)),
+        (None, false, true) => format!("{} {} / {} GB", s.downloaded, gb(done), gb(total)),
+        _ => s.step1_hint.to_string(),
+    };
+    let label = if running { s.pause } else { s.continue_ };
     let w = ui.available_width();
     let top = ui.cursor().min;
     let t = kit::label_at(
@@ -179,7 +198,7 @@ fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
     kit::label_at(ui, Pos2::new(top.x + w - 6.0 - hsz.x, t.center().y - hsz.y / 2.0), hint);
     let card_top = t.bottom() + 6.0;
     let bg = kit::slot(ui);
-    let cont = rich(s.continue_, 13.0, Weight::Semibold, Color32::WHITE);
+    let cont = rich(label, 13.0, Weight::Semibold, Color32::WHITE);
     let cw = kit::measure(ui, cont).x + 36.0;
     let inner = Rect::from_min_max(
         Pos2::new(top.x + 14.0, card_top + 14.0),
@@ -188,7 +207,7 @@ fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
     let steps_w = inner.width() - 12.0 - (cw + 12.0);
     let sw = (steps_w - 2.0 * 12.0) / 3.0;
     let steps = [
-        (s.step1, s.step1_hint),
+        (s.step1, step1_line.as_str()),
         (s.step2, s.step2_hint),
         (s.step3, s.step3_hint),
     ];
@@ -210,10 +229,17 @@ fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
             Vec2::new(sw, h),
         );
         ui.painter().rect_filled(r, CornerRadius::same(16), p.inset2);
-        // no reinstall under way: the first step is next, the others wait
+        // the step under way is blue, a finished one green, the ones after it wait
+        let current = if all_done { 1 } else { 0 };
         let disc = Pos2::new(r.left() + 16.0 + 14.0, r.top() + 16.0 + 14.0);
-        ui.painter()
-            .circle_filled(disc, 14.0, if i == 0 { p.accent } else { p.disabled_icon });
+        let fill = if i < current {
+            p.green
+        } else if i == current {
+            p.accent
+        } else {
+            p.disabled_icon
+        };
+        ui.painter().circle_filled(disc, 14.0, fill);
         ui.painter().text(
             disc,
             egui::Align2::CENTER_CENTER,
@@ -227,12 +253,35 @@ fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
             sw - 32.0,
             rich(name, 14.0, Weight::Semibold, p.text),
         );
-        kit::label_wrapped(
+        let lr = kit::label_wrapped(
             ui,
             Pos2::new(r.left() + 16.0, n.bottom() + 8.0),
             sw - 32.0,
-            rich(line, 12.0, Weight::Regular, p.text2),
+            rich(
+                line,
+                12.0,
+                Weight::Regular,
+                if i == 0 && failed.is_some() {
+                    p.red_text
+                } else {
+                    p.text2
+                },
+            ),
         );
+        // the downloads' bar, under the first step's line
+        if i == 0 && started && total > 0 {
+            let bar = Rect::from_min_size(
+                Pos2::new(r.left() + 16.0, (lr.bottom() + 6.0).min(r.bottom() - 10.0)),
+                Vec2::new(sw - 32.0, 4.0),
+            );
+            ui.painter().rect_filled(bar, CornerRadius::same(2), p.track);
+            let f = (done as f32 / total as f32).clamp(0.0, 1.0);
+            ui.painter().rect_filled(
+                Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, 4.0)),
+                CornerRadius::same(2),
+                if all_done { p.green } else { p.accent },
+            );
+        }
     }
     let _ = icons::paint_at;
     let _ = Icon::Check;
@@ -244,18 +293,26 @@ fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
         ui.interact(cr, ui.scope_id().with("reinstall-continue"), Sense::click()),
         egui::Role::Button,
         true,
-        s.continue_,
+        label,
     );
-    let _ = resp;
     ui.painter().rect_filled(cr, CornerRadius::same(18), p.accent);
     ui.painter().text(
         cr.center(),
         egui::Align2::CENTER_CENTER,
-        s.continue_,
+        label,
         egui::FontId::new(13.0, kit::family(Weight::Semibold)),
         Color32::WHITE,
     );
     let card = Rect::from_min_max(Pos2::new(top.x, card_top), Pos2::new(top.x + w, inner.top() + h + 14.0));
     kit::fill_slot(ui, bg, card, 16.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
     ui.allocate_rect(Rect::from_min_max(top, card.max), Sense::hover());
+    // step 2 and 3 (a new disk, the system built into it) follow the downloads: questions.md Q-G5
+    if !resp.clicked() || all_done {
+        return None;
+    }
+    Some(if running {
+        Action::PauseDownloads
+    } else {
+        Action::StartDownloads
+    })
 }

@@ -247,4 +247,8 @@ pub static STRINGS: Strings = Strings {
     grow_has_snapshots: "有快照时不能扩容：先删除快照",
     grow_do: "扩容",
     new_size: "新大小",
+    resume: "继续下载",
+    downloaded: "已下载",
+    verified: "已核对",
+    download_failed: "下载失败",
 };

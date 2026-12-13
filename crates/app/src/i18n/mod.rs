@@ -256,6 +256,10 @@ pub struct Strings {
     pub grow_has_snapshots: &'static str,
     pub grow_do: &'static str,
     pub new_size: &'static str,
+    pub resume: &'static str,
+    pub downloaded: &'static str,
+    pub verified: &'static str,
+    pub download_failed: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

@@ -247,4 +247,8 @@ pub static STRINGS: Strings = Strings {
     grow_has_snapshots: "Not while there are snapshots: delete them first",
     grow_do: "Enlarge",
     new_size: "New size",
+    resume: "Resume",
+    downloaded: "Downloaded",
+    verified: "Verified",
+    download_failed: "Download failed",
 };

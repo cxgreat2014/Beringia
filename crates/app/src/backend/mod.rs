@@ -40,6 +40,15 @@ pub struct Figures {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    /// an installer download (G5): "idle", "running", "paused", "done" or "failed" (`error` then says why)
+    Download {
+        name: String,
+        state: String,
+        done: u64,
+        total: u64,
+        #[serde(default)]
+        error: String,
+    },
     /// the active output devices of Windows, by name (the configuration page's list)
     AudioOutputs {
         names: Vec<String>,

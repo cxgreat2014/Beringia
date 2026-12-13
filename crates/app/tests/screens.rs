@@ -360,6 +360,42 @@ fn grow() {
     }
 }
 
+/// G5: 重新安装's first step downloads Apple's package and the KDK; 继续 starts, 暂停 pauses, the card shows the
+/// progress and the check.
+#[test]
+fn reinstall_downloads() {
+    use beringia_app::backend::Event;
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    h.get_by_label("继续").click();
+    h.run();
+    assert_eq!(h.state().backend_actions(), vec![Action::StartDownloads]);
+    let dl = |name: &str, state: &str, done: u64, total: u64| Event::Download {
+        name: name.into(),
+        state: state.into(),
+        done,
+        total,
+        error: String::new(),
+    };
+    h.state_mut().model.apply_all(vec![
+        dl("macOS 26.5.1 (25F80)", "running", 9_000_000_000, 18_272_810_057),
+        dl("Kernel Debug Kit 26.5.1 (25F80)", "idle", 0, 1_179_405_545),
+    ]);
+    h.run();
+    has(&h, &["已下载 9.0 / 19.5 GB"]);
+    // the update card above has its own 暂停: the reinstall card's is the last
+    h.query_all_by_label("暂停").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::PauseDownloads));
+    h.state_mut().model.apply_all(vec![
+        dl("macOS 26.5.1 (25F80)", "done", 18_272_810_057, 18_272_810_057),
+        dl("Kernel Debug Kit 26.5.1 (25F80)", "done", 1_179_405_545, 1_179_405_545),
+    ]);
+    h.run();
+    has(&h, &["已核对 · 已下载 19.5 GB"]);
+}
+
 #[test]
 fn storage() {
     for light in [true, false] {
