@@ -178,3 +178,79 @@ fn audit_exits_with_0_1_or_2_and_says_what_it_found() {
     let out = beringia(&["image", "audit", "--manifest", garbage.to_str().unwrap(), here]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// `disk reclaim` on an image file of a made-up container: a dry run changes nothing; a real one zeroes the free
+/// blocks (holes) and only them, and the container still reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn reclaim_gives_back_the_free_blocks_and_only_them() {
+    use beringia_testdata::apfs::{container, BLOCK, BLOCKS, FREE, RUNS};
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reclaim.img");
+    let mut f = std::fs::File::create(&path).unwrap();
+    f.set_len(BLOCKS * BLOCK as u64).unwrap();
+    let write = |f: &mut std::fs::File, b: u64, bytes: &[u8]| {
+        f.seek(SeekFrom::Start(b * BLOCK as u64)).unwrap();
+        f.write_all(bytes).unwrap();
+    };
+    for (b, bytes) in container(FREE) {
+        write(&mut f, b, &bytes);
+    }
+    // what macOS deleted (free blocks with old data) and what it keeps (used blocks)
+    for b in [500u64, 5000, 35000] {
+        write(&mut f, b, &[0xcd; BLOCK]);
+    }
+    for b in 1000..1010u64 {
+        write(&mut f, b, &[0xab; BLOCK]);
+    }
+    drop(f);
+    let read = |b: u64| {
+        let mut f = std::fs::File::open(&path).unwrap();
+        f.seek(SeekFrom::Start(b * BLOCK as u64)).unwrap();
+        let mut v = vec![0u8; BLOCK];
+        f.read_exact(&mut v).unwrap();
+        v
+    };
+    let free_bytes = RUNS.iter().map(|r| r.1).sum::<u64>() * BLOCK as u64;
+
+    let out = beringia(&["disk", "reclaim", "--dry-run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["bytes"], free_bytes);
+    assert_eq!(j["dry_run"], true);
+    assert_eq!(read(5000), vec![0xcd; BLOCK], "a dry run writes nothing");
+
+    let out = beringia(&["disk", "reclaim", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let j: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((j["bytes"].as_u64(), j["runs"].as_u64()), (Some(free_bytes), Some(2)));
+    for b in [500u64, 5000, 35000] {
+        assert_eq!(read(b), vec![0u8; BLOCK], "free block {b} given back");
+    }
+    for b in 1000..1010u64 {
+        assert_eq!(read(b), vec![0xab; BLOCK], "used block {b} kept");
+    }
+    for (b, bytes) in container(FREE) {
+        assert_eq!(read(b), bytes, "the container's own block {b} kept");
+    }
+    // a second reclaim reads the same container
+    assert_eq!(
+        beringia(&["disk", "reclaim", "--dry-run", path.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reclaim_refuses_what_is_not_a_container() {
+    let path = scratch("not-apfs.img", &[0u8; 8192]);
+    let out = beringia(&["disk", "reclaim", "--dry-run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("NXSB"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

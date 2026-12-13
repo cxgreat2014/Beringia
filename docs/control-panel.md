@@ -29,6 +29,14 @@ shows the state and starts or stops macOS.
   `memory`); the panel shows the lines that change, keeps the old file as `.wslconfig.beringia-<time>`, and restarts
   WSL only after you agree. Other keys of `.wslconfig` are left as they are.
 - Moving, enlarging and compacting the disk, taking or restoring a snapshot, a new disk: only while macOS is off.
+
+## Compacting
+
+macOS's APFS does not pass the blocks it frees down to this disk (no TRIM reaches the VHDX), so 压缩 Compact first
+reads the container's own record of its free space and gives those blocks back to the disk (`beringia disk reclaim`,
+run as root with the VHDX attached bare to WSL), then has Windows compact the files. On the acceptance disk on
+2026-12-14 this took a snapshot's file from 4.97 GB to 1.49 GB, where compacting alone got back 134 MB. With snapshots,
+only the newest file gets back what it holds: the files below it are read-only until the snapshots are deleted.
   Enlarging is refused while snapshots exist (Windows cannot resize a VHDX that has snapshot files on top of it).
 
 ## Where things are kept
@@ -48,5 +56,3 @@ shows the state and starts or stops macOS.
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk; building it from the
   downloaded package comes with the native image builder.
 - macOS updates and Beringia's own updates are shown, not yet installed from the panel.
-- Compacting gives back only space macOS never wrote: macOS's APFS does not yet pass the blocks it frees down to
-  the disk (TRIM), so files deleted in macOS keep their room in the VHDX (r0 plan 2026-12-14-gui-v1, Q-G3c).

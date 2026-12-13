@@ -775,7 +775,16 @@ fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
                 send_snapshots(t, &m, auto);
             }
             Action::CompactDisk => {
-                // what macOS trimmed is unallocated in the files; CompactVirtualDisk gives it back to the drive
+                // macOS does not unmap what it deletes on this disk: the free space its APFS container records is
+                // given back to the disk first, then CompactVirtualDisk gives what is unallocated back to the drive
+                match crate::vhdx::info(Path::new(ch.top()))
+                    .and_then(|i| crate::disk::reclaim(c, Path::new(ch.top()), i.virtual_size))
+                {
+                    Ok(n) => log(format!("macOS's free space given back to the disk: {} MB", n >> 20)),
+                    Err(e) => log(format!(
+                        "macOS's free space not given back ({e}): compacting what is unallocated"
+                    )),
+                }
                 let before: u64 = ch
                     .files
                     .iter()

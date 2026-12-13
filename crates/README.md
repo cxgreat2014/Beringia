@@ -14,7 +14,7 @@ the scripts under `scripts/` and `tools/`.
 | Directory | Crate | What it is |
 |---|---|---|
 | `app/` | `beringia-app` | beringia.exe, the control panel of the macOS on this PC (GUI v1.0): overview, configuration, storage, install and update, the test queue in developer mode. egui; built for Windows by `cargo xtask windows`, tested on Linux too. |
-| `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
+| `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree; and an APFS container's free space (`apfs`). No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
 | `image/` | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
 | `testdata/` | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
 | `cli/` | `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
@@ -38,7 +38,15 @@ the scripts under `scripts/` and `tools/`.
 beringia image manifest list FILE      # Apple's manifest of the system volume: one line per entry, "type inode path"
 beringia image audit --manifest FILE [--json OUT] [--xattrs] [--ignore PATH]... ROOT
                                        # a tree against the manifest: what is missing, extra, different
+beringia disk reclaim [--dry-run] DEV  # (Linux, root, macOS off) give DEV the blocks its APFS container records as free
 ```
+
+`disk reclaim` reads the newest checkpoint's space manager (`beringia_formats::apfs`, every object's checksum checked,
+and the bitmaps' free blocks must add up to the space manager's count) and discards each free run, in whole units of
+the device's discard granularity, leaving the container's own layout alone; on an image file it punches holes. macOS
+does not unmap what it frees on Beringia's disk, so the control panel runs it (through `tools/beringia/disk.py`)
+before it compacts the VHDX. It prints one JSON line: `bytes`, `runs`, `skipped_runs` (runs smaller than a unit),
+`free_blocks`, `xid`. It refuses while any instance's `beringia_xnu` is loaded.
 
 FILE is the manifest as a full update carries it beside the volume's root hash (for 25A353 on Intel,
 `090-87660-607.dmg.aea.x86.mtree`): an IM4P around a `pbze` stream around an Apple Archive that holds `mtree.txt`.

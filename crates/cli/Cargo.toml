@@ -8,7 +8,9 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+beringia-formats = { path = "../formats" }
 beringia-image = { path = "../image" }
+libc.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 

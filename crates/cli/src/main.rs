@@ -7,6 +7,9 @@ use std::process::ExitCode;
 use beringia_image::manifest;
 use clap::{Parser, Subcommand};
 
+#[cfg(target_os = "linux")]
+mod reclaim;
+
 #[derive(Parser)]
 #[command(
     name = "beringia",
@@ -26,6 +29,26 @@ enum Command {
     Image {
         #[command(subcommand)]
         command: ImageCommand,
+    },
+    /// The user's system disk
+    #[cfg(target_os = "linux")]
+    #[command(arg_required_else_help = true)]
+    Disk {
+        #[command(subcommand)]
+        command: DiskCommand,
+    },
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+enum DiskCommand {
+    /// Give the disk below an APFS container the blocks the container records as free (macOS off): one JSON line
+    Reclaim {
+        /// Only count what would be given back
+        #[arg(long)]
+        dry_run: bool,
+        /// The disk (a block device, as the VHDX is attached bare) or an image file
+        device: PathBuf,
     },
 }
 
@@ -69,6 +92,26 @@ enum ManifestCommand {
 
 fn main() -> ExitCode {
     let done = match Cli::parse().command {
+        #[cfg(target_os = "linux")]
+        Command::Disk {
+            command: DiskCommand::Reclaim { dry_run, device },
+        } => reclaim::reclaim(&device, dry_run)
+            .map(|r| {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "dry_run": dry_run,
+                        "xid": r.space.xid,
+                        "block_size": r.space.block_size,
+                        "free_blocks": r.space.free_blocks(),
+                        "bytes": r.bytes,
+                        "runs": r.runs,
+                        "skipped_runs": r.skipped,
+                    })
+                );
+                ExitCode::SUCCESS
+            })
+            .map_err(|message| (1, message)),
         Command::Image { command } => match command {
             ImageCommand::Manifest { command } => match command {
                 ManifestCommand::List { file } => manifest_list(&file).map_err(|message| (1, message)),

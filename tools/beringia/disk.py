@@ -10,6 +10,10 @@ a bare APFS container (macOS boots it as rd=disk0, no partition table), and the 
     disk.py status [--json]              the configured disk: its UUID, device, whether attached
     disk.py init DEVICE --size BYTES     (root) write the golden image onto the disk beringia.exe has just attached and
                                          made (BYTES: its size, which names it), and record its UUID in the config
+    disk.py reclaim DEVICE [--dry-run]   (root, macOS off) give the disk below the blocks its APFS container records
+                                         as free: macOS does not unmap what it deletes on this disk, so beringia.exe
+                                         runs this before it compacts the VHDX. The work is the Rust command's
+                                         (`beringia disk reclaim`, crates/cli; cargo xtask build -p beringia --release)
 
 The boot of a user's disk: scripts/run/desktop.sh with BERINGIA_SYSTEM_UUID set boots the device as it is
 (BERINGIA_DISK_MODE=device in scripts/run/disk-copy.sh), and its writes stay; tests and experiments boot snapshots of
@@ -156,6 +160,26 @@ def cmd_init(a):
     return 0
 
 
+def rust_cli(build):
+    """The Rust `beringia` that `cargo xtask build -p beringia --release` writes into the build root BUILD."""
+    return os.path.join(build, "target", "release", "beringia") if build else None
+
+
+def reclaim_argv(exe, device, dry_run):
+    return [exe, "disk", "reclaim"] + (["--dry-run"] if dry_run else []) + [device]
+
+
+def cmd_reclaim(a):
+    if os.geteuid() != 0 and not a.dry_run:
+        print("disk reclaim discards blocks of a disk: run as root", file=sys.stderr)
+        return 2
+    exe = rust_cli(_env("BERINGIA_BUILD"))
+    if not exe or not os.access(exe, os.X_OK):
+        print("no %s: as the tree's owner, cargo xtask build -p beringia --release" % exe, file=sys.stderr)
+        return 2
+    return subprocess.run(reclaim_argv(exe, a.device, a.dry_run)).returncode
+
+
 def main(argv=None, config_path=None):
     ap = argparse.ArgumentParser(prog="beringia disk")
     sub = ap.add_subparsers(dest="op", required=True)
@@ -166,9 +190,12 @@ def main(argv=None, config_path=None):
     i = sub.add_parser("init")
     i.add_argument("device")
     i.add_argument("--size", type=int, required=True)
+    r = sub.add_parser("reclaim")
+    r.add_argument("device")
+    r.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     a.config_path = config_path
-    return {"find": cmd_find, "status": cmd_status, "init": cmd_init}[a.op](a)
+    return {"find": cmd_find, "status": cmd_status, "init": cmd_init, "reclaim": cmd_reclaim}[a.op](a)
 
 
 if __name__ == "__main__":

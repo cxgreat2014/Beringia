@@ -77,12 +77,24 @@ pub fn new_device(before: &str, after: &str, size: u64) -> Result<String, String
     }
 }
 
+/// The bytes `beringia disk reclaim DEVICE` gave back, from the one JSON line it prints.
+pub fn reclaimed_bytes(out: &str) -> Result<u64, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(out.trim()).map_err(|e| format!("disk reclaim said {out:?}: {e}"))?;
+    if v["dry_run"] != serde_json::Value::Bool(false) {
+        return Err(format!("disk reclaim said {out:?}: not a reclaim"));
+    }
+    v["bytes"]
+        .as_u64()
+        .ok_or_else(|| format!("disk reclaim said {out:?}: no bytes"))
+}
+
 #[cfg(windows)]
 pub use win::*;
 
 #[cfg(windows)]
 mod win {
-    use super::{new_device, Location};
+    use super::{new_device, reclaimed_bytes, Location};
     use crate::backend::wsl::WslCommand;
     use crate::vhdx::{self, Kind};
     use std::os::windows::process::CommandExt;
@@ -177,6 +189,25 @@ mod win {
         } else {
             Err(format!("wsl --mount --vhd {}: {}", path.display(), text.trim()))
         }
+    }
+
+    /// Gives the disk below the APFS container on the chain whose top file is `top` (`size` bytes) the blocks the
+    /// container records as free: attached bare for it, `beringia disk reclaim` as root, detached again. macOS does not
+    /// unmap what it deletes on this disk (the control panel's guide, docs/control-panel.md), so without this a
+    /// compaction gets back next to nothing. With snapshots only the top file gets back what it holds: the files below
+    /// it are read-only. Returns the bytes given back. macOS must be off (the command refuses while a run is going).
+    pub fn reclaim(c: &WslCommand, top: &Path, size: u64) -> Result<u64, String> {
+        let lsblk = ["lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE"];
+        let before = wsl(c, false, &lsblk)?;
+        attach(top)?;
+        let done = wsl(c, false, &lsblk)
+            .and_then(|after| new_device(&before, &after, size))
+            .and_then(|dev| wsl(c, true, &[c.cli.as_str(), "disk", "reclaim", dev.as_str()]))
+            .and_then(|out| reclaimed_bytes(&out));
+        let off = detach(top);
+        let n = done?;
+        off?;
+        Ok(n)
     }
 
     pub fn detach(path: &Path) -> Result<(), String> {

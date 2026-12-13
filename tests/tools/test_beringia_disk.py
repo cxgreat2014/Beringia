@@ -74,5 +74,18 @@ class InitTarget(unittest.TestCase):
         self.assertIsNotNone(self.check("/dev/nope", 40 * GIB))
 
 
+class Reclaim(unittest.TestCase):
+    """`beringia disk reclaim` runs the Rust command's (crates/cli: the APFS free space read there), as root."""
+
+    def test_the_rust_commands_argv(self):
+        self.assertEqual(disk.reclaim_argv("/b/target/release/beringia", "/dev/sde", False),
+                         ["/b/target/release/beringia", "disk", "reclaim", "/dev/sde"])
+        self.assertEqual(disk.reclaim_argv("/x", "/dev/sde", True), ["/x", "disk", "reclaim", "--dry-run", "/dev/sde"])
+
+    def test_where_the_rust_command_is(self):
+        self.assertEqual(disk.rust_cli("/w/build"), "/w/build/target/release/beringia")
+        self.assertIsNone(disk.rust_cli(""))
+
+
 if __name__ == "__main__":
     unittest.main()
