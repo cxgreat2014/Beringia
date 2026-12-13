@@ -25,6 +25,9 @@ use crate::FormatError;
 
 /// Extended attributes are held in memory; a blob of them past this is refused.
 const MAX_XATTRS: u64 = 64 << 20;
+/// An entry whose extended attributes come after its contents has its contents held in memory (25F80's payload has
+/// such entries); contents past this are refused.
+const MAX_BUFFERED: u64 = 64 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -62,6 +65,8 @@ pub struct Reader<R> {
     data_left: u64,
     /// blobs of the current entry that follow its contents
     after_data: u64,
+    /// the current entry's contents, when they had to be read before its extended attributes
+    held: Option<io::Cursor<Vec<u8>>>,
 }
 
 enum Value<'a> {
@@ -80,12 +85,18 @@ impl<R: Read> Reader<R> {
             offset: 0,
             data_left: 0,
             after_data: 0,
+            held: None,
         }
     }
 
     /// The next entry, past whatever of the current one's contents was not read. `None` at the archive's end.
     pub fn next_entry(&mut self) -> Result<Option<Entry>, FormatError> {
-        let rest = self.data_left + self.after_data;
+        // contents held in memory are already past in the stream
+        let rest = if self.held.take().is_some() {
+            self.after_data
+        } else {
+            self.data_left + self.after_data
+        };
         self.skip(rest, "Apple Archive entry data")?;
         (self.data_left, self.after_data) = (0, 0);
 
@@ -150,9 +161,17 @@ impl<R: Read> Reader<R> {
                 }
                 (b"DAT", Value::Blob(len)) if contents.is_none() => contents = Some(*len),
                 (b"XAT", Value::Blob(len)) => {
-                    if contents.is_some() {
-                        let detail = "extended attributes stored after the contents";
-                        return Err(FormatError::unsupported("Apple Archive entry", field_at, detail));
+                    if let Some(data) = contents.filter(|_| self.held.is_none()) {
+                        if data > MAX_BUFFERED {
+                            let detail = format!("extended attributes stored after {data} bytes of contents");
+                            return Err(FormatError::unsupported("Apple Archive entry", field_at, detail));
+                        }
+                        let mut held = vec![0u8; data as usize];
+                        read_all(&mut self.inner, &mut held, "Apple Archive entry data", self.offset)?;
+                        self.offset += data;
+                        let between = std::mem::take(&mut self.after_data);
+                        self.skip(between, "Apple Archive blob")?;
+                        self.held = Some(io::Cursor::new(held));
                     }
                     if *len > MAX_XATTRS {
                         let detail = format!("{len} bytes of extended attributes");
@@ -284,6 +303,11 @@ impl<R: Read> Read for Data<'_, R> {
         if r.data_left == 0 || buf.is_empty() {
             return Ok(0);
         }
+        if let Some(held) = r.held.as_mut() {
+            let n = held.read(buf)?;
+            r.data_left -= n as u64;
+            return Ok(n);
+        }
         let want = buf.len().min(usize::try_from(r.data_left).unwrap_or(usize::MAX));
         let n = r.inner.read(&mut buf[..want])?;
         if n == 0 {
@@ -320,6 +344,42 @@ mod tests {
             out.push((entry, data));
         }
         Ok(out)
+    }
+
+    #[test]
+    fn extended_attributes_after_the_contents() {
+        // 25F80's payload has such entries (the first at byte 19 086 018 442 of the archive)
+        let mut xat = Vec::new();
+        xat.extend((4u32 + 4 + 1 + 2).to_le_bytes());
+        xat.extend(b"name\0v2");
+        let mut a = Aar::new();
+        a.entry(&[
+            Field::Int("TYP", 1, u64::from(b'F')),
+            Field::Text("PAT", b"late".to_vec()),
+            Field::Blob("DAT", b'A', b"contents".to_vec()),
+            Field::Blob("XAT", b'A', xat),
+        ]);
+        a.file("next", b"after", &[]);
+        let entries = read_all_entries(&a.finish()).unwrap();
+        assert_eq!(entries[0].0.xattrs, vec![(b"name".to_vec(), b"v2".to_vec())]);
+        assert_eq!(entries[0].1, b"contents");
+        assert_eq!(entries[0].0.size, 8);
+        assert_eq!(entries[1].1, b"after");
+    }
+
+    #[test]
+    fn extended_attributes_after_contents_too_large_to_hold() {
+        let mut a = Aar::new();
+        a.entry(&[
+            Field::Int("TYP", 1, u64::from(b'F')),
+            Field::Text("PAT", b"big".to_vec()),
+            Field::Raw("DAT", b'C', (MAX_BUFFERED + 1).to_le_bytes().to_vec()),
+            Field::Blob("XAT", b'A', vec![0; 4]),
+        ]);
+        assert!(matches!(
+            read_all_entries(&a.finish()),
+            Err(FormatError::Unsupported { .. })
+        ));
     }
 
     #[test]
@@ -563,16 +623,15 @@ mod tests {
                 "{blob:?}"
             );
         }
-        // attributes after the contents cannot be given with the entry: said, not dropped
+        // attributes after the contents: the contents are held, the attributes come with the entry
         let mut a = Aar::new();
         a.entry(&[
             Field::Int("TYP", 1, u64::from(b'F')),
             Field::Blob("DAT", b'B', b"x".to_vec()),
             Field::Blob("XAT", b'B', b"\x07\0\0\0k\0v".to_vec()),
         ]);
-        assert!(matches!(
-            read_all_entries(&a.finish()),
-            Err(FormatError::Unsupported { .. })
-        ));
+        let entries = read_all_entries(&a.finish()).unwrap();
+        assert_eq!(entries[0].0.xattrs, [(b"k".to_vec(), b"v".to_vec())]);
+        assert_eq!(entries[0].1, b"x");
     }
 }
