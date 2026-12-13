@@ -13,7 +13,7 @@ the scripts under `scripts/` and `tools/`.
 
 | Directory | Crate | What it is |
 |---|---|---|
-| `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
+| `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates and packages: Image4 payloads (`im4p`), `pbze` and `pbzx` streams, Apple Archive (`aar`), the system volume's mtree, `xar` (a `.pkg`) and portable `cpio` (a package's payload). No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
 | `image/` | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
 | `testdata/` | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
 | `cli/` | `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
@@ -58,6 +58,7 @@ It prints the counts and where the findings are; `--json` has every finding. Exi
 cargo xtask build --release       # $BERINGIA_BUILD/target/release/beringia (after . scripts/lib/env.sh)
 cargo test --workspace            # the tests; cargo's own target/ at the root is ignored by git
 cargo run -p beringia-formats --example aar-list < ARCHIVE      # a developer's look at an Apple Archive
+cargo run -p beringia-formats --example pkg-expand -- PKG MEMBER DIR   # a package member's payload into DIR (the KDK)
 cargo xtask windows               # beringia-windows.exe, poke.exe, beringia-relay into $BERINGIA_BUILD/windows
 cargo xtask test-windows          # crates/windows' tests, on Windows through WSL's interop
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings      # what CI holds the code to
@@ -74,7 +75,9 @@ Test data is made by the tests: no file of Apple's, and no piece of one, is in t
 | `serde`, `serde_json` | 1 | MIT OR Apache-2.0 | The audit's findings as JSON |
 | `xattr` | 1 | MIT OR Apache-2.0 | Listing a path's extended attributes |
 | `libc` | 0.2 | MIT OR Apache-2.0 | beringia-gpud's system calls |
-| `flate2`, `crc32fast` | 1 | MIT OR Apache-2.0 | beringia-gpud's PNGs (the present dump) |
+| `flate2`, `crc32fast` | 1 | MIT OR Apache-2.0 | beringia-gpud's PNGs (the present dump); the zlib of `xar` |
+| `lzma-rs` | 0.3 | MIT | xz, in Rust alone: what `pbzx` chunks are compressed with |
+| `roxmltree` | 0.20 | MIT OR Apache-2.0 | Reading a `xar` archive's table of contents (XML) |
 | `sha2` | 0.10 | MIT OR Apache-2.0 | The present dump's `frames.tsv` hashes |
 | `cc` | 1 | MIT OR Apache-2.0 | Compiling xnulinux's C into beringia-gpud (build time) |
 | `bindgen` | 0.72 | BSD-3-Clause | `cargo xtask bindings`: Rust from the C headers |

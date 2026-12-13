@@ -5,10 +5,13 @@
 //! fetched from Apple and gives them back as plain Rust values. A reader never trusts a length it reads: what does
 //! not fit its input is an error with the offset, not a panic and not an allocation.
 pub mod aar;
+pub mod cpio;
 pub mod der;
 mod error;
 pub mod im4p;
 pub mod mtree;
 pub mod pbze;
+pub mod pbzx;
+pub mod xar;
 
 pub use error::FormatError;
