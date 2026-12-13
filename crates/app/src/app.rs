@@ -67,6 +67,8 @@ pub struct AppState {
     pub polled_frame: Option<u64>,
     /// the tray panel asked for the main window
     pub show_main: bool,
+    /// the reservation sheet: macOS's memory asked for (GiB) and .wslconfig as it is now
+    pub reserve: Option<(u32, String)>,
     /// started at Windows sign-in (`--autostart`): start macOS once WSL answers, if the configuration still says so
     pub start_at_sign_in: bool,
     /// the Run key was made to match the configuration (once a launch, when the configuration first comes)

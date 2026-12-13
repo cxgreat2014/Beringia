@@ -91,6 +91,33 @@ export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMM
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
+# beringia_cmdline_carve [FILE]: the ranges a kernel command line (default /proc/cmdline) reserves with
+# memmap=SIZE$BASE (a comma-separated list in one parameter too, as arch/x86/kernel/e820.c parse_memmap_opt reads it;
+# memmap's other kinds reserve nothing), as BERINGIA_CARVE's BASE:SIZE,... (tools/beringia/doctor.py memmap_reserved
+# reads them the same way).
+beringia_cmdline_carve() {
+	local t one size base n bytes out=
+	local -a parts
+	for t in $(cat "${1:-/proc/cmdline}" 2>/dev/null); do
+		[[ $t == memmap=* ]] || continue
+		IFS=, read -ra parts <<<"${t#memmap=}"
+		for one in "${parts[@]}"; do
+			[[ $one == *'$'* ]] || continue
+			size=${one%%\$*} base=${one#*\$}
+			n=${size%[KkMmGg]}
+			[[ $n =~ ^[0-9]+$ && $base =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || continue
+			case $size in
+			*[Gg]) bytes=$((n << 30)) ;; *[Mm]) bytes=$((n << 20)) ;; *[Kk]) bytes=$((n << 10)) ;; *) bytes=$n ;;
+			esac
+			out+=${out:+,}$(printf '0x%x:0x%x' "$((base))" "$bytes")
+		done
+	done
+	echo "$out"
+}
+# BERINGIA_CARVE unset (a machine without local.env, as a user's): what the kernel's command line reserves, which is
+# what beringia.exe writes into .wslconfig (kernelCommandLine) when the user gives macOS more memory.
+: "${BERINGIA_CARVE:=$(beringia_cmdline_carve)}"
+
 # ---- Instances (docs/adr/0009-two-instances.md)
 # BERINGIA_INSTANCE unset: one run with all of the machine, as before (instance 0's names, BERINGIA_CARVE, BERINGIA_RAM,
 # Linux CPUs from BERINGIA_LINUX_CPU). Set to 0 or 1: that instance, with its share of the machine, so that the other

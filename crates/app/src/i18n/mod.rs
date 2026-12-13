@@ -235,6 +235,11 @@ pub struct Strings {
     pub q_n_waiting: &'static str,
     pub dev_group: &'static str,
     pub responding_short: &'static str,
+    pub reserve_title: &'static str,
+    pub reserve_intro: &'static str,
+    pub reserve_changes: &'static str,
+    pub reserve_apply: &'static str,
+    pub reserve_off_first: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

@@ -225,4 +225,10 @@ pub static STRINGS: Strings = Strings {
     q_n_waiting: "个等待",
     dev_group: "开发者",
     responding_short: "响应正常",
+    reserve_title: "为 macOS 预留 {} GB 内存",
+    reserve_intro:
+        "现在为 macOS 预留了 {} GB。要更多，需要修改 Windows 的 WSL 设置（.wslconfig）并重启 WSL；原文件会另存一份。",
+    reserve_changes: ".wslconfig 的改动",
+    reserve_apply: "修改并重启 WSL",
+    reserve_off_first: "先关闭 macOS 再修改",
 };

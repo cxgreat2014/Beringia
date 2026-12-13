@@ -2,11 +2,14 @@
 //! 配置 (canvas: Settings): what this Mac uses of the PC and how it looks on Windows, as two columns of grouped
 //! lists. A change is written at once (`beringia config set`); those a running macOS reads at its start are counted in
 //! the head's chip until the next start.
-use egui::Ui;
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use super::form::{self, Row};
+use super::kit::{self, Weight};
 use crate::app::App;
 use crate::i18n::t;
+use crate::model::machine::Power;
+use crate::model::Action;
 use crate::theme::Palette;
 
 /// Resolutions offered (the current one is added when it is not among them).
@@ -43,14 +46,14 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             });
             let host_mem = s.host_mem.replace("{}", &c.host_memory_gb.to_string());
             l.row(s.memory, Some(&host_mem), |r: &mut Row| {
-                // 4 GB up to what is reserved for macOS now (`beringia config limits`), a GB a step; more needs
-                // .wslconfig (G4: the reservation sheet); unknown: the host's less 8 GB (Windows and Linux)
-                let max = if c.carve_gb > 0 {
-                    c.carve_gb.max(c.memory_gb)
-                } else {
-                    c.host_memory_gb.saturating_sub(8)
-                }
-                .max(5);
+                // 4 GB up to the host's less 16 (WSL's VM is 8 GB larger, for Linux; Windows keeps 8), a GB a step;
+                // beyond what is reserved now (`beringia config limits`) the reservation sheet asks first
+                let max = c
+                    .host_memory_gb
+                    .saturating_sub(16)
+                    .max(c.carve_gb)
+                    .max(c.memory_gb)
+                    .max(5);
                 let span = (max - 4) as f32;
                 let mut v = (c.memory_gb.clamp(4, max) - 4) as f32 / span;
                 if r.slider(s.memory, &mut v, max - 4 + 1, &format!("{} GB", c.memory_gb)) {
@@ -132,7 +135,142 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         });
     });
     cols.end(ui);
+    // more than is reserved: the sheet asks, and the slider stays until then
+    if copy.carve_gb > 0 && copy.memory_gb > copy.carve_gb && copy.memory_gb != before.memory_gb {
+        app.state.reserve = Some((copy.memory_gb, current_wslconfig()));
+        copy.memory_gb = before.memory_gb;
+    }
     if copy != before {
         app.configure(copy);
     }
+    if app.state.reserve.is_some() {
+        reserve_sheet(ui, app, p);
+    }
+}
+
+/// The user's .wslconfig now ("" where there is none, or off Windows).
+fn current_wslconfig() -> String {
+    #[cfg(windows)]
+    {
+        crate::wslconfig::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    String::new()
+}
+
+/// The reservation sheet: what changes in .wslconfig, and the user's yes (only while macOS is off).
+fn reserve_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
+    let s = t(app.state.lang);
+    let Some((gib, text)) = app.state.reserve.clone() else {
+        return;
+    };
+    let carve = app.model.config.as_ref().map(|c| c.carve_gb).unwrap_or(0);
+    let lines = crate::wslconfig::changed_lines(&text, &crate::wslconfig::reserve(&text, gib));
+    let off = matches!(app.model.machine.power, Power::Off { .. });
+    let screen = ui.ctx().content_rect();
+    let width = 600.0;
+    egui::Area::new(egui::Id::unique("reserve-sheet"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(screen.center())
+        .show(ui.ctx(), |ui| {
+            ui.painter().with_clip_rect(screen).rect_filled(
+                screen,
+                CornerRadius::same(26),
+                Color32::from_rgba_unmultiplied(30, 30, 40, 71),
+            );
+            let top = ui.cursor().min;
+            let bg = kit::slot(ui);
+            let inner = Rect::from_min_size(top + Vec2::new(24.0, 22.0), Vec2::new(width - 48.0, 2_000.0));
+            let title = s.reserve_title.replace("{}", &gib.to_string());
+            let bottom = kit::place(ui, inner, |ui| {
+                ui.response()
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, &title));
+                let a = kit::label_at(ui, ui.cursor().min, kit::rich(&title, 20.0, Weight::Bold, p.text));
+                let b = kit::label_wrapped(
+                    ui,
+                    Pos2::new(a.left(), a.bottom() + 4.0),
+                    inner.width(),
+                    kit::rich(
+                        s.reserve_intro.replace("{}", &carve.to_string()),
+                        12.0,
+                        Weight::Regular,
+                        p.text2,
+                    ),
+                );
+                ui.allocate_rect(
+                    Rect::from_min_max(a.min, Pos2::new(inner.right(), b.bottom() + 14.0)),
+                    Sense::hover(),
+                );
+                let h = kit::label_at(
+                    ui,
+                    ui.cursor().min,
+                    kit::rich(s.reserve_changes, 13.0, Weight::Semibold, p.text),
+                );
+                ui.allocate_rect(
+                    Rect::from_min_max(h.min, Pos2::new(inner.right(), h.bottom() + 6.0)),
+                    Sense::hover(),
+                );
+                // the changed lines: before (−) and after (+), monospace on the inset
+                let lh = 18.0;
+                let n: usize = lines
+                    .iter()
+                    .map(|(a, b)| (!a.is_empty()) as usize + (!b.is_empty()) as usize)
+                    .sum();
+                let box_ = Rect::from_min_size(ui.cursor().min, Vec2::new(inner.width(), n as f32 * lh + 16.0));
+                ui.painter().rect_filled(box_, CornerRadius::same(12), p.inset);
+                let mut y = box_.top() + 8.0;
+                for (old, new) in &lines {
+                    for (sign, l, color) in [("− ", old, p.red_text), ("+ ", new, p.green_ok)] {
+                        if l.is_empty() {
+                            continue;
+                        }
+                        let r =
+                            Rect::from_min_size(Pos2::new(box_.left() + 12.0, y), Vec2::new(box_.width() - 24.0, lh));
+                        kit::put_left(
+                            ui,
+                            r,
+                            egui::Label::new(kit::mono(format!("{sign}{l}"), 11.0, color)).truncate(),
+                        );
+                        y += lh;
+                    }
+                }
+                ui.allocate_rect(box_.expand2(Vec2::new(0.0, 8.0)), Sense::hover());
+                ui.add_space(10.0);
+                let row = Rect::from_min_size(ui.cursor().min, Vec2::new(inner.width(), 32.0));
+                if !off {
+                    let w = kit::rich(s.reserve_off_first, 12.0, Weight::Regular, p.red_text);
+                    let wh = kit::measure(ui, w.clone()).y;
+                    kit::label_at(ui, Pos2::new(row.left(), row.center().y - wh / 2.0), w);
+                }
+                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.reserve_apply, true, off);
+                if yes.clicked() && off {
+                    app.act(Action::ReserveMemory(gib));
+                    app.state.reserve = None;
+                }
+                let (no, _) = form::head_button(ui, p, yr.left() - 10.0, row.center().y, s.cancel, false, true);
+                if no.clicked() {
+                    app.state.reserve = None;
+                }
+                ui.allocate_rect(row, Sense::hover());
+                row.bottom()
+            });
+            let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            kit::fill_slot(
+                ui,
+                bg,
+                card,
+                22.0,
+                p.sheet,
+                Some(kit::shadow(30, 70, Color32::from_black_alpha(77))),
+            );
+            ui.painter().rect_stroke(
+                card,
+                CornerRadius::same(22),
+                Stroke::new(0.5, p.control_ring),
+                egui::StrokeKind::Outside,
+            );
+        });
 }

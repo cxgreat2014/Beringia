@@ -169,6 +169,54 @@ fn settings_changes_are_written() {
     has(&h, &["2 项改动在重启后生效"]);
 }
 
+/// G4: more memory than WSL reserves opens the reservation sheet with .wslconfig's changes; agreeing is only
+/// possible while macOS is off.
+#[test]
+fn memory_beyond_the_reservation() {
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Settings;
+        let mut h = harness(a);
+        {
+            let c = h.state_mut().model.config.as_mut().unwrap();
+            (c.carve_gb, c.memory_gb, c.host_memory_gb) = (8, 8, 32);
+        }
+        h.run();
+        // the slider's middle: 4 + (32 - 16 - 4) / 2 = 10 GB
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, "内存").click();
+        h.run();
+        h.run();
+        assert_eq!(
+            h.state().model.config.as_ref().unwrap().memory_gb,
+            8,
+            "not before the user agrees"
+        );
+        has(
+            &h,
+            &[
+                "为 macOS 预留 10 GB 内存",
+                ".wslconfig 的改动",
+                "+ kernelCommandLine=memmap=3G$0x20000000 memmap=7G$0x200000000",
+                "+ memory=18GB",
+            ],
+        );
+        if off {
+            h.get_by_label("修改并重启 WSL").click();
+            h.run();
+            assert_eq!(h.state().backend_actions(), vec![Action::ReserveMemory(10)]);
+            assert!(h.state().state.reserve.is_none());
+        } else {
+            has(&h, &["先关闭 macOS 再修改"]);
+            h.get_by_label("修改并重启 WSL").click();
+            h.run();
+            assert!(h.state().backend_actions().is_empty());
+            h.get_by_label("取消").click();
+            h.run();
+            assert!(h.state().state.reserve.is_none());
+        }
+    }
+}
+
 #[test]
 fn storage() {
     for light in [true, false] {

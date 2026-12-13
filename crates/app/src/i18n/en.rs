@@ -226,4 +226,9 @@ pub static STRINGS: Strings = Strings {
     q_n_waiting: "waiting",
     dev_group: "Developer",
     responding_short: "responding",
+    reserve_title: "Reserve {} GB for macOS",
+    reserve_intro: "{} GB is reserved for macOS now. More needs a change to Windows’ WSL settings (.wslconfig) and a restart of WSL; the old file is kept beside it.",
+    reserve_changes: "Changes to .wslconfig",
+    reserve_apply: "Change and restart WSL",
+    reserve_off_first: "Shut down macOS first",
 };

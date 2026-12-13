@@ -31,6 +31,8 @@ pub enum Action {
     Sleep,
     OpenDesktop,
     SetWindowMode(WindowMode),
+    /// reserve `gib` GiB for macOS in .wslconfig and restart WSL (only while macOS is off; the user agreed)
+    ReserveMemory(u32),
     /// write configuration keys (`beringia config set KEY VALUE`, in order); the model already shows them
     Configure(Vec<(String, String)>),
     /// make the system disk: a VHDX at `path` of `size` bytes, sparse or fixed (only while macOS is off)
@@ -53,6 +55,7 @@ impl Action {
             Action::SetWindowMode(_) => "set_window_mode",
             Action::CreateDisk { .. } => "create_disk",
             Action::Configure(_) => "configure",
+            Action::ReserveMemory(_) => "reserve_memory",
         }
     }
 }
@@ -278,6 +281,11 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::ReserveMemory(_) => {
+                if !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+            }
             Action::Configure(_) => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);

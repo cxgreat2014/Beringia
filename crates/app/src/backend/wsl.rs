@@ -531,6 +531,46 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     }
 }
 
+/// More memory than WSL reserves now: .wslconfig rewritten (the old file kept), WSL restarted, then the configuration
+/// asks for it (memory.low_gib/high_gib, which the new reservation now holds).
+fn reserve_memory(c: &WslCommand, gib: u32, t: &Sender<Event>) {
+    let log = |line: String| {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("wslconfig: {line}")],
+        });
+    };
+    #[cfg(windows)]
+    {
+        match crate::wslconfig::apply(gib) {
+            Ok(kept) => log(format!(
+                "{gib} GiB reserved for macOS; the old file is {}",
+                kept.display()
+            )),
+            Err(e) => return log(format!("not changed: {e}")),
+        }
+        // WSL reads .wslconfig at its start
+        let mut sd = Command::new("wsl.exe");
+        sd.arg("--shutdown");
+        if output_of(sd).is_none() {
+            log("wsl --shutdown failed: restart WSL to use the new reservation".into());
+        }
+        let low = gib.min(3);
+        for (k, v) in [("memory.low_gib", low), ("memory.high_gib", gib - low)] {
+            if c.output(&["config", "set", k, &v.to_string()]).is_none() {
+                log(format!("config set {k} {v} failed"));
+            }
+        }
+        if let Some(e) = read_config(c) {
+            let _ = t.send(e);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, gib);
+        log(".wslconfig is Windows'".into());
+    }
+}
+
 /// The new-disk sheet's Create: each step a log line, the end a Disk event (or the error).
 fn create_disk(c: &WslCommand, path: &str, size: u64, sparse: bool, t: &Sender<Event>) {
     let log = |line: String| {
@@ -633,6 +673,10 @@ impl Backend for WslBackend {
             Action::CreateDisk { path, size, sparse } => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
+            Action::ReserveMemory(gib) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || reserve_memory(&c, gib, &t));
             }
             Action::Configure(keys) => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());

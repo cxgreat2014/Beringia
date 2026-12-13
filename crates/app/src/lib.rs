@@ -15,3 +15,4 @@ pub mod theme;
 pub mod tray;
 pub mod ui;
 pub mod vhdx;
+pub mod wslconfig;
