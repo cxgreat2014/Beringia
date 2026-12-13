@@ -42,7 +42,7 @@ def make_healthy_env(root: pathlib.Path):
     kdk = root / "kdk"
     ext = kdk / "System" / "Library" / "Extensions"
     ext.mkdir(parents=True)
-    (kdk / "Info.plist").write_text("<plist><dict><key>CFBundleVersion</key><string>25A353</string></dict></plist>", encoding="utf-8")
+    (kdk / "Info.plist").write_text(f"<plist><dict><key>CFBundleVersion</key><string>{bdoctor.REQUIRED_MACOS_BUILD}</string></dict></plist>", encoding="utf-8")
 
     osk = root / "osk.key"
     secret = "A" * 64

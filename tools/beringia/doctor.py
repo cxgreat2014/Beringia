@@ -29,7 +29,7 @@ import config as bconfig  # noqa: E402
 import kcrc  # noqa: E402
 
 REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
-REQUIRED_MACOS_BUILD = "25A353"
+REQUIRED_MACOS_BUILD = bconfig.macos_build()
 MIN_FREE_GIB = 50
 CRLF = bytes([13, 10])
 

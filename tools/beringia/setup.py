@@ -26,7 +26,7 @@ if _HERE not in sys.path:
 import config as bconfig  # noqa: E402
 
 REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
-REQUIRED_MACOS_BUILD = "25A353"
+REQUIRED_MACOS_BUILD = bconfig.macos_build()
 CRLF = bytes([13, 10])
 
 STEPS = (
@@ -131,7 +131,7 @@ def _detect_kdk_build(kdk_dir: pathlib.Path) -> str:
                         return data[k]
             except Exception:
                 pass
-    m = re.search(r"25A353", str(kdk_dir))
+    m = re.search(REQUIRED_MACOS_BUILD, str(kdk_dir))
     return m.group(0) if m else ""
 
 
@@ -168,7 +168,7 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
         p["assets"].mkdir(parents=True, exist_ok=True)
         out_dir = p["assets"] / "ota-payload"
         _run_subprocess(
-            [sys.executable, str(REPO_ROOT / "scripts" / "assets" / "ota.py"), "payload", "25A353-full", "--out", str(out_dir), "--progress"],
+            [sys.executable, str(REPO_ROOT / "scripts" / "assets" / "ota.py"), "payload", f"{REQUIRED_MACOS_BUILD}-full", "--out", str(out_dir), "--progress"],
             env, step, emit,
         )
         return out_dir

@@ -8,6 +8,7 @@ Never reads or outputs the contents of paths.osk_file.
 import json
 import os
 import pathlib
+import re
 import shlex
 import sys
 import tomllib
@@ -20,6 +21,17 @@ NUL = chr(0)
 
 class ConfigError(ValueError):
     """Raised when a configuration key or value is invalid (CLI exit code 2)."""
+
+
+def macos_build():
+    """The macOS build Beringia targets: $MACOS_BUILD, else scripts/lib/env.sh's default (the one place it is pinned)."""
+    if os.environ.get("MACOS_BUILD"):
+        return os.environ["MACOS_BUILD"]
+    env_sh = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "lib" / "env.sh"
+    m = re.search(r'^: "\$\{MACOS_BUILD:=([0-9A-Z]+)\}"', env_sh.read_text(), re.M)
+    if not m:
+        raise RuntimeError(f"no MACOS_BUILD default in {env_sh}")
+    return m.group(1)
 
 
 def default_cpus():

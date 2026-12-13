@@ -38,7 +38,7 @@ class TestBeringiaSetup(unittest.TestCase):
         self.kdk = self.root / "kdk"
         (self.kdk / "System" / "Library" / "Extensions").mkdir(parents=True)
         (self.kdk / "Info.plist").write_text(
-            "<plist><dict><key>CFBundleVersion</key><string>25A353</string></dict></plist>",
+            f"<plist><dict><key>CFBundleVersion</key><string>{bsetup.REQUIRED_MACOS_BUILD}</string></dict></plist>",
             encoding="utf-8",
         )
         self.osk = self.root / "osk.key"
@@ -133,7 +133,7 @@ class TestBeringiaSetup(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertEqual(events[-1]["step"], "kdk.import")
         self.assertEqual(events[-1]["state"], "failed")
-        self.assertIn("25A353", events[-1]["message"])
+        self.assertIn(bsetup.REQUIRED_MACOS_BUILD, events[-1]["message"])
 
         # Bad OSK key
         bad_secret = "BAD_SECRET_VALUE_SHOULD_NEVER_LEAK"
