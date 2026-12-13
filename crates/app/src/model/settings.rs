@@ -29,7 +29,124 @@ pub struct Config {
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
-    /// changes that take effect at the next start
+    /// changes that take effect at the next start (a demo script's; the model counts its own, Model::pending_restart)
     #[serde(default)]
     pub pending_restart: u32,
+    /// the memory macOS can have without a change to .wslconfig (`beringia config limits`); 0: not known
+    #[serde(default)]
+    pub carve_gb: u32,
+}
+
+/// The low carve below 4 GiB that memory.low_gib takes first (docs/config.md: 1–3, default 3).
+const LOW_GIB: u32 = 3;
+
+impl Config {
+    /// The configuration from `beringia config show --json` and `beringia config limits`, with the host's memory
+    /// (Windows' total, beringia.exe reads it) — None when the text is not the configuration.
+    pub fn from_cli(show: &str, limits: Option<&str>, host_memory_gb: u32) -> Option<Config> {
+        let v: serde_json::Value = serde_json::from_str(show.trim()).ok()?;
+        let l: Option<serde_json::Value> = limits.and_then(|l| serde_json::from_str(l.trim()).ok());
+        let n = |v: &serde_json::Value| v.as_u64().map(|x| x as u32);
+        let b = |v: &serde_json::Value, d: bool| v.as_bool().unwrap_or(d);
+        let st = |v: &serde_json::Value, d: &str| v.as_str().unwrap_or(d).to_string();
+        let opt = |v: &serde_json::Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        let mem = n(&v["memory"]["low_gib"])? + n(&v["memory"]["high_gib"])?;
+        Some(Config {
+            cpus: n(&v["cpus"])?,
+            host_cpus: l.as_ref().and_then(|l| n(&l["linux_cpus"])).unwrap_or(0),
+            memory_gb: mem,
+            host_memory_gb,
+            cpu_model: None,
+            width: n(&v["display"]["width"])?,
+            height: n(&v["display"]["height"])?,
+            scale: st(&v["display"]["scale"], "default"),
+            refresh: n(&v["display"]["refresh"]).unwrap_or(60),
+            refresh_options: vec![60, 120, 144],
+            audio_out: opt(&v["sound"]["output"]),
+            audio_in: opt(&v["sound"]["input"]),
+            mic_on_demand: b(&v["sound"]["mic_on_demand"], true),
+            win_as_cmd: b(&v["input"]["win_as_cmd"], true),
+            natural_scroll: b(&v["input"]["natural_scroll"], true),
+            mouse_speed: st(&v["input"]["pointer_speed"], "medium"),
+            autostart: b(&v["startup"]["autostart"], false),
+            on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
+            pending_restart: 0,
+            carve_gb: l.as_ref().and_then(|l| n(&l["carve_gib"])).unwrap_or(0),
+        })
+    }
+
+    /// The `beringia config set` pairs that turn `self` into `new` (docs/config.md's keys).
+    pub fn changes(&self, new: &Config) -> Vec<(String, String)> {
+        let mut out: Vec<(&str, String)> = Vec::new();
+        let mut put = |changed: bool, key: &'static str, val: String| {
+            if changed {
+                out.push((key, val));
+            }
+        };
+        put(self.cpus != new.cpus, "cpus", new.cpus.to_string());
+        if self.memory_gb != new.memory_gb {
+            let low = LOW_GIB.min(new.memory_gb);
+            put(true, "memory.low_gib", low.to_string());
+            put(true, "memory.high_gib", (new.memory_gb - low).to_string());
+        }
+        put(self.width != new.width, "display.width", new.width.to_string());
+        put(self.height != new.height, "display.height", new.height.to_string());
+        put(self.scale != new.scale, "display.scale", new.scale.clone());
+        put(self.refresh != new.refresh, "display.refresh", new.refresh.to_string());
+        put(
+            self.audio_out != new.audio_out,
+            "sound.output",
+            new.audio_out.clone().unwrap_or_default(),
+        );
+        put(
+            self.audio_in != new.audio_in,
+            "sound.input",
+            new.audio_in.clone().unwrap_or_default(),
+        );
+        put(
+            self.mic_on_demand != new.mic_on_demand,
+            "sound.mic_on_demand",
+            new.mic_on_demand.to_string(),
+        );
+        put(
+            self.win_as_cmd != new.win_as_cmd,
+            "input.win_as_cmd",
+            new.win_as_cmd.to_string(),
+        );
+        put(
+            self.natural_scroll != new.natural_scroll,
+            "input.natural_scroll",
+            new.natural_scroll.to_string(),
+        );
+        put(
+            self.mouse_speed != new.mouse_speed,
+            "input.pointer_speed",
+            new.mouse_speed.clone(),
+        );
+        put(
+            self.autostart != new.autostart,
+            "startup.autostart",
+            new.autostart.to_string(),
+        );
+        put(
+            self.on_close_sleep != new.on_close_sleep,
+            "startup.on_close",
+            if new.on_close_sleep { "sleep" } else { "keep" }.into(),
+        );
+        out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+
+    /// How many of the settings a running macOS booted with differ from these: they wait for the next start.
+    pub fn restart_changes(&self, booted: &Config) -> u32 {
+        [
+            self.cpus != booted.cpus,
+            self.memory_gb != booted.memory_gb,
+            (self.width, self.height) != (booted.width, booted.height),
+            self.scale != booted.scale,
+            self.refresh != booted.refresh,
+        ]
+        .iter()
+        .filter(|x| **x)
+        .count() as u32
+    }
 }

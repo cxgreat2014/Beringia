@@ -143,6 +143,32 @@ fn settings() {
     }
 }
 
+/// G4: a change on the Configuration page is written at once; one a running macOS reads at its start is counted.
+#[test]
+fn settings_changes_are_written() {
+    let mut a = app("demo_running.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "自然滚动")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("input.natural_scroll".into(), "false".into())])]
+    );
+    assert!(
+        !h.state().model.config.as_ref().unwrap().natural_scroll,
+        "shown at once"
+    );
+    // the demo's own pending change; scrolling is not read at the start
+    has(&h, &["1 项改动在重启后生效"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "120 Hz")
+        .click();
+    h.run();
+    h.run();
+    has(&h, &["2 项改动在重启后生效"]);
+}
+
 #[test]
 fn storage() {
     for light in [true, false] {

@@ -820,6 +820,7 @@ def main():
     cfg_set.add_argument("value", help="new value")
     cfg_set.add_argument("--json", action="store_true", help="output JSON")
     cfg_sub.add_parser("env", help=argparse.SUPPRESS)
+    cfg_sub.add_parser("limits", help="memory and CPUs this machine allows, as JSON")
     doc_p = sub.add_parser("doctor", help="check WSL2 host, kernel modules, GPU, and macOS materials")
     doc_p.add_argument("--json", action="store_true", help="output JSON array")
     doc_p.add_argument("--config", dest="config_path", default=None, help="override config file path")

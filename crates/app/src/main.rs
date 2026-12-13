@@ -39,6 +39,10 @@ impl Window {
         let ctx = cc.egui_ctx.clone();
         backend.set_waker(move || ctx.request_repaint());
         let mut app = App::new(Box::new(backend));
+        // language, light or dark, the pill, developer mode: as the user left them
+        if let Some(p) = beringia_app::prefs_file::path() {
+            app.keep_prefs(p);
+        }
         // the last picture of macOS, for the off state
         app.model.preview = beringia_app::preview::last_screen_path().and_then(|p| beringia_app::preview::load_png(&p));
         app.state.backdrop = backdrop(cc);

@@ -149,6 +149,42 @@ pub fn parse_status(text: &str) -> Option<Event> {
     })
 }
 
+/// The host's memory in GB, rounded (Windows' installed total; elsewhere /proc/meminfo's), 0 when unknown.
+pub fn host_memory_gb() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut m = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: m is a MEMORYSTATUSEX with its length set, as the call requires.
+        if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
+            return (m.ullTotalPhys as f64 / (1u64 << 30) as f64).round() as u32;
+        }
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("MemTotal:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+            })
+            .map(|kb| (kb as f64 / (1u64 << 20) as f64).round() as u32)
+            .unwrap_or(0)
+    }
+}
+
+/// The configuration as beringia has it (`config show --json` and `config limits`).
+fn read_config(c: &WslCommand) -> Option<Event> {
+    let show = c.output(&["config", "show", "--json"])?;
+    let limits = c.output(&["config", "limits"]);
+    crate::model::settings::Config::from_cli(&show, limits.as_deref(), host_memory_gb()).map(Event::Config)
+}
+
 /// One line of `beringia stats --json`.
 pub fn parse_stats_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.trim()).ok().map(Event::Figures)
@@ -283,6 +319,9 @@ impl WslBackend {
                     let _ = t.send(s);
                 }
                 if up && since_doctor >= DOCTOR_EVERY {
+                    if let Some(e) = read_config(&c) {
+                        let _ = t.send(e);
+                    }
                     if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
                         let _ = t.send(Event::Doctor { checks });
                     }
@@ -587,6 +626,22 @@ impl Backend for WslBackend {
             Action::CreateDisk { path, size, sparse } => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
+            Action::Configure(keys) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    for (k, v) in &keys {
+                        if c.output(&["config", "set", k, v]).is_none() {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("beringia: config set {k} {v} failed")],
+                            });
+                        }
+                    }
+                    // what beringia keeps, read back: a refused value shows as it was
+                    if let Some(e) = read_config(&c) {
+                        let _ = t.send(e);
+                    }
+                });
             }
             // sleep, restart, the desktop window and its mode: task G2.1's remaining commands
             other => {

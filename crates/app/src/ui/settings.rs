@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! 配置 (canvas: Settings): what this Mac uses of the PC and how it looks on Windows, as two columns of grouped
-//! lists. Edits go to a draft; task G4 makes them take effect (`beringia config set`, at the next start where the
-//! change needs one).
+//! lists. A change is written at once (`beringia config set`); those a running macOS reads at its start are counted in
+//! the head's chip until the next start.
 use egui::Ui;
 
 use super::form::{self, Row};
@@ -14,30 +14,26 @@ const RESOLUTIONS: [(u32, u32); 5] = [(1280, 800), (1440, 900), (1920, 1080), (2
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
-    if app.state.config_draft.is_none() {
-        app.state.config_draft = app.model.config.clone();
-    }
-    let pending = app
-        .state
-        .config_draft
-        .as_ref()
-        .map(|c| c.pending_restart + (Some(c) != app.model.config.as_ref()) as u32)
-        .unwrap_or(0);
+    let pending = app.model.pending_restart();
     form::head(ui, p, s.config_sub, s.nav_settings, |ui, head| {
         if pending > 0 {
             form::warn_chip(ui, p, head, &s.pending_chip.replace("{}", &pending.to_string()));
         }
     });
-    let Some(c) = app.state.config_draft.as_mut() else {
+    // edits are made on a copy; what changed goes to beringia when the frame's rows are done
+    let Some(before) = app.model.config.clone() else {
         form::list(ui, p, |l| l.row(s.unknown, None, |_| {}));
         return;
     };
+    let mut copy = before.clone();
+    let c = &mut copy;
     let mut cols = form::columns(ui, 0.5);
     cols.left(ui, |ui| {
         form::section(ui, p, s.cpu_mem, Some(s.next_boot), |l| {
             let host_cpus = s.host_cpus.replace("{}", &c.host_cpus.to_string());
             l.row(s.processor, Some(&host_cpus), |r: &mut Row| {
-                let max = c.host_cpus.max(1);
+                // the hosted CPUs are Linux CPUs 1..: Linux keeps CPU 0 (docs/adr/0009)
+                let max = c.host_cpus.saturating_sub(1).max(1);
                 let shown = format!("{} {}", c.cpus, s.cores);
                 match r.stepper(&shown, (s.increase, c.cpus < max), (s.decrease, c.cpus > 1)) {
                     1 => c.cpus += 1,
@@ -47,8 +43,14 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             });
             let host_mem = s.host_mem.replace("{}", &c.host_memory_gb.to_string());
             l.row(s.memory, Some(&host_mem), |r: &mut Row| {
-                // 4 GB up to the host's less 4 GB, a GB a step
-                let max = c.host_memory_gb.saturating_sub(4).max(5);
+                // 4 GB up to what is reserved for macOS now (`beringia config limits`), a GB a step; more needs
+                // .wslconfig (G4: the reservation sheet); unknown: the host's less 8 GB (Windows and Linux)
+                let max = if c.carve_gb > 0 {
+                    c.carve_gb.max(c.memory_gb)
+                } else {
+                    c.host_memory_gb.saturating_sub(8)
+                }
+                .max(5);
                 let span = (max - 4) as f32;
                 let mut v = (c.memory_gb.clamp(4, max) - 4) as f32 / span;
                 if r.slider(s.memory, &mut v, max - 4 + 1, &format!("{} GB", c.memory_gb)) {
@@ -130,4 +132,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         });
     });
     cols.end(ui);
+    if copy != before {
+        app.configure(copy);
+    }
 }

@@ -7,7 +7,14 @@ status) cat "$d/status_running.json" ;;
 doctor) cat "$d/doctor.json" ;;
 stats) printf '%s\n' '{"cpu_user": 14.0, "cpu_system": 9.0, "cores": [], "mem_used": 5120000000, "pressure": "normal"}' '{"cpu_user": 15.0, "cpu_system": 8.0, "cores": []}' ;;
 logs) echo '{"run_id": "20261214-040000", "line": "loginwindow login complete"}' ;;
-config) [ "$2 $3" = "get dev.queue" ] && echo "$d/fake-runq-list.py" ;;
+config)
+	case "$2" in
+	get) [ "$3" = dev.queue ] && echo "$d/fake-runq-list.py" ;;
+	show) cat "$d/config-show.json" ;;
+	limits) echo '{"carve_gib": 8, "linux_cpus": 20}' ;;
+	# what was set, for the test that sent it (this script's parent is the test process)
+	set) echo "$3=$4" >> "${TMPDIR:-/tmp}/fake-beringia-set-$PPID.log" ;;
+	esac ;;
 stop) echo '{"state": "stopped", "run_id": "", "instance": 0}' ;;
 *) echo "fake-beringia: $*" >&2; exit 2 ;;
 esac

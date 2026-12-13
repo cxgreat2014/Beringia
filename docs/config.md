@@ -5,6 +5,8 @@ User-facing settings live in `~/.config/beringia/config.toml` (override path wit
 Developer build paths remain in `$BERINGIA_ROOT/local.env`. When `scripts/lib/env.sh` is sourced,
 any variable already set in the environment or `local.env` takes precedence over `config.toml`.
 
+`beringia config limits` prints, as JSON, what this machine allows the configuration page: `carve_gib`, the memory macOS can have without a change to `.wslconfig` (BERINGIA_CARVE's ranges that the kernel's command line reserves), and `linux_cpus`.
+
 ## CLI
 
 ```sh
@@ -35,4 +37,14 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
 | `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
 | `disk.ptuuid` | string | GUID | `""` | `BERINGIA_SYSTEM_PTUUID` | That disk's GPT GUID, by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
+| `display.scale` | string | `default`, `larger`, `space` | `default` | — | beringia.exe's 缩放; kept for macOS's display modes (not yet applied at boot) |
+| `display.refresh` | int | `60`, `120`, `144` | `60` | — | beringia.exe's 刷新率; kept for the desktop window's frame rate (not yet applied) |
+| `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |
+| `sound.input` | string | device name or `""` | `""` | — | Windows input device for macOS's microphone; `""`: Windows' default (not yet applied) |
+| `sound.mic_on_demand` | bool | `true`, `false` | `true` | — | Open the microphone only while macOS records |
+| `input.win_as_cmd` | bool | `true`, `false` | `true` | — | The Windows key acts as Command in the desktop window (not yet applied) |
+| `input.natural_scroll` | bool | `true`, `false` | `true` | — | Natural scrolling in the desktop window (not yet applied) |
+| `input.pointer_speed` | string | `slow`, `medium`, `fast` | `medium` | — | Pointer speed in the desktop window (not yet applied) |
+| `startup.autostart` | bool | `true`, `false` | `false` | — | Start macOS at Windows sign-in (beringia.exe registers it) |
+| `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or sleeps (sleep: not available yet) |
 | `dev.queue` | string | path or `""` | `""` | — | Developer mode: the run queue's reader (r0's `runq-list.py`) whose JSON beringia.exe's queue page shows |

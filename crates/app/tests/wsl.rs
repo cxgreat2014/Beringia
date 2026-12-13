@@ -165,3 +165,78 @@ fn the_backend_wakes_the_window_with_news() {
     }
     assert!(woken.load(Ordering::SeqCst) > 0, "no wake-up for the status");
 }
+
+/// The configuration page reads beringia's configuration (G4): `config show --json` and `config limits`.
+#[test]
+fn the_configuration_from_the_cli() {
+    use beringia_app::model::settings::Config;
+    let show =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config-show.json"))
+            .unwrap();
+    let c = Config::from_cli(&show, Some(r#"{"carve_gib": 8, "linux_cpus": 20}"#), 32).unwrap();
+    assert_eq!(
+        (c.cpus, c.host_cpus, c.memory_gb, c.host_memory_gb, c.carve_gb),
+        (8, 20, 7, 32, 8)
+    );
+    assert_eq!(
+        (c.width, c.height, c.refresh, c.scale.as_str()),
+        (1920, 1080, 60, "default")
+    );
+    assert!(c.win_as_cmd && c.natural_scroll && c.mic_on_demand && !c.autostart && !c.on_close_sleep);
+    assert_eq!(c.audio_out, None);
+    assert!(Config::from_cli("beringia: not json", None, 32).is_none());
+    // what the page changes, as `beringia config set` pairs
+    let mut n = c.clone();
+    n.memory_gb = 8;
+    n.refresh = 144;
+    n.on_close_sleep = true;
+    let keys = c.changes(&n);
+    let want: Vec<(String, String)> = [
+        ("memory.low_gib", "3"),
+        ("memory.high_gib", "5"),
+        ("display.refresh", "144"),
+        ("startup.on_close", "sleep"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(keys, want);
+    assert_eq!(n.restart_changes(&c), 2, "memory and refresh wait for the next start");
+}
+
+/// A change on the page reaches `beringia config set`, and the configuration is read back.
+#[cfg(unix)]
+#[test]
+fn the_backend_writes_the_configuration() {
+    use beringia_app::model::Model;
+    let log = std::env::temp_dir().join(format!("fake-beringia-set-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-beringia.sh");
+    let mut b = WslBackend::new(WslCommand {
+        distro: None,
+        cli: cli.to_string_lossy().into_owned(),
+    });
+    let mut m = Model::default();
+    let end = Instant::now() + Duration::from_secs(10);
+    while m.config.is_none() && Instant::now() < end {
+        m.apply_all(b.poll());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let c = m.config.clone().expect("the configuration is read at the start");
+    let mut n = c.clone();
+    n.cpus = 6;
+    n.natural_scroll = false;
+    m.configure(n.clone(), &mut b).unwrap();
+    assert_eq!(m.config.as_ref(), Some(&n), "the model shows the change at once");
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut text = String::new();
+    while Instant::now() < end {
+        text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.lines().count() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(text, "cpus=6\ninput.natural_scroll=false\n");
+    let _ = std::fs::remove_file(&log);
+}

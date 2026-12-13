@@ -1,0 +1,15 @@
+{
+  "cpus": 8,
+  "instance": 0,
+  "memory": {"low_gib": 3, "high_gib": 4},
+  "display": {"path": "gpu", "width": 1920, "height": 1080, "scale": "default", "refresh": 60},
+  "sound": {"output": "", "input": "", "mic_on_demand": true},
+  "input": {"win_as_cmd": true, "natural_scroll": true, "pointer_speed": "medium"},
+  "startup": {"autostart": false, "on_close": "keep"},
+  "network": {"enabled": true},
+  "share": {"windows_dir": ""},
+  "boot": {"verbose": false},
+  "paths": {"assets": "", "kdk": "", "osk_file": ""},
+  "disk": {"vhdx": "", "ptuuid": ""},
+  "dev": {"queue": ""}
+}

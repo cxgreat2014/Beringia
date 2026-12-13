@@ -8,6 +8,7 @@ pub mod fonts;
 pub mod i18n;
 pub mod instance;
 pub mod model;
+pub mod prefs_file;
 pub mod preview;
 pub mod theme;
 pub mod tray;

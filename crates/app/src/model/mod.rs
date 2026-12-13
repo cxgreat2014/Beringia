@@ -31,6 +31,8 @@ pub enum Action {
     Sleep,
     OpenDesktop,
     SetWindowMode(WindowMode),
+    /// write configuration keys (`beringia config set KEY VALUE`, in order); the model already shows them
+    Configure(Vec<(String, String)>),
     /// make the system disk: a VHDX at `path` of `size` bytes, sparse or fixed (only while macOS is off)
     CreateDisk {
         path: String,
@@ -50,6 +52,7 @@ impl Action {
             Action::OpenDesktop => "open_desktop",
             Action::SetWindowMode(_) => "set_window_mode",
             Action::CreateDisk { .. } => "create_disk",
+            Action::Configure(_) => "configure",
         }
     }
 }
@@ -77,6 +80,8 @@ pub struct Model {
     /// the figures of the last HISTORY samples, oldest first
     pub history: std::collections::VecDeque<Figures>,
     pub config: Option<settings::Config>,
+    /// the configuration the running macOS started with (the first one seen while it ran)
+    pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
     pub updates: Option<updates::Updates>,
     pub queue: Option<queue::Queue>,
@@ -97,6 +102,16 @@ impl Model {
     }
 
     pub fn apply(&mut self, e: Event) {
+        self.apply_one(e);
+        // what the running macOS started with: kept from the first configuration seen while it runs
+        match self.machine.power {
+            Power::Off { .. } => self.booted = None,
+            Power::Running { .. } if self.booted.is_none() => self.booted = self.config.clone(),
+            _ => {}
+        }
+    }
+
+    fn apply_one(&mut self, e: Event) {
         match e {
             Event::Wsl { up } => self.wsl_up = up,
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
@@ -213,6 +228,28 @@ impl Model {
         }
     }
 
+    /// Settings that wait for the next start: those changed since the running macOS started.
+    pub fn pending_restart(&self) -> u32 {
+        let Some(c) = self.config.as_ref() else { return 0 };
+        let own = match (&self.machine.power, &self.booted) {
+            (Power::Off { .. }, _) | (_, None) => 0,
+            (_, Some(b)) => c.restart_changes(b),
+        };
+        own + c.pending_restart
+    }
+
+    /// Change the configuration: the model shows `new` at once, the backend writes what differs.
+    pub fn configure(&mut self, new: settings::Config, backend: &mut dyn Backend) -> Result<(), Blocked> {
+        let Some(old) = self.config.as_ref() else { return Ok(()) };
+        let keys = old.changes(&new);
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.act(Action::Configure(keys), backend)?;
+        self.config = Some(new);
+        Ok(())
+    }
+
     /// Why Start cannot be sent now, if it cannot.
     pub fn start_blocked(&self) -> Option<Blocked> {
         if !self.wsl_up {
@@ -241,6 +278,11 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::Configure(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+            }
             Action::CreateDisk { .. } => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);

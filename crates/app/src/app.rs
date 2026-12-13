@@ -59,8 +59,6 @@ pub struct AppState {
     /// the new-disk sheet is open, and what it holds
     pub new_disk: bool,
     pub new_disk_form: NewDiskForm,
-    /// the configuration as edited on the Configuration page (task G4 applies it)
-    pub config_draft: Option<crate::model::settings::Config>,
     /// why the last action was refused
     pub notice: Option<String>,
     /// the bundled fonts are installed in this window's context (the first frame does it)
@@ -79,6 +77,8 @@ pub struct App {
     pub preview_tex: Option<(u64, egui::TextureHandle)>,
     /// the window's ground (kit::ground_image) for (width, height, light, backdrop)
     pub ground: Option<((usize, usize, bool, bool), egui::TextureHandle)>,
+    /// where this program's settings are kept, and what was last written there (None: not kept, as in tests)
+    pub prefs: Option<(std::path::PathBuf, crate::prefs_file::Prefs)>,
 }
 
 pub fn current_theme(ui: &Ui, state: &AppState) -> Theme {
@@ -108,6 +108,7 @@ impl App {
             backend,
             preview_tex: None,
             ground: None,
+            prefs: None,
         }
     }
 
@@ -116,6 +117,31 @@ impl App {
     }
 
     /// Send an action through the model; a refusal is shown, not lost.
+    /// Keep this program's settings in `path`: those kept there now apply, and changes are written back.
+    pub fn keep_prefs(&mut self, path: std::path::PathBuf) {
+        if let Some(p) = crate::prefs_file::load(&path) {
+            p.apply(&mut self.state);
+        }
+        self.prefs = Some((path, crate::prefs_file::Prefs::of(&self.state)));
+    }
+
+    /// Write this program's settings when they changed since the last write.
+    fn save_prefs(&mut self) {
+        let now = crate::prefs_file::Prefs::of(&self.state);
+        if let Some((path, kept)) = self.prefs.as_mut() {
+            if *kept != now && crate::prefs_file::save(path, &now).is_ok() {
+                *kept = now;
+            }
+        }
+    }
+
+    /// Change the Mac's configuration (the Configuration page): shown at once, written by beringia.
+    pub fn configure(&mut self, new: crate::model::settings::Config) {
+        if self.model.configure(new, self.backend.as_mut()).is_err() {
+            self.state.notice = Some(t(self.state.lang).wsl_down.to_string());
+        }
+    }
+
     pub fn act(&mut self, a: Action) {
         let s = t(self.state.lang);
         if let Err(b) = self.model.act(a, self.backend.as_mut()) {
@@ -167,6 +193,7 @@ impl App {
             ui.ctx().request_repaint();
             return false;
         }
+        self.save_prefs();
         true
     }
 
