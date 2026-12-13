@@ -5,10 +5,13 @@
 //!
 //! - status (`beringia status --json`) every 2 s: WSL answers or not, and the machine's state;
 //! - doctor (`beringia doctor --json`) at the start and every minute: the checks before a start;
-//! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`.
+//! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`;
+//! - while macOS runs: `beringia stats --json`, a line of figures a second.
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -134,6 +137,11 @@ pub fn parse_status(text: &str) -> Option<Event> {
     })
 }
 
+/// One line of `beringia stats --json`.
+pub fn parse_stats_line(line: &str) -> Option<Event> {
+    serde_json::from_str(line.trim()).ok().map(Event::Figures)
+}
+
 /// One check of `beringia doctor --json`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Check {
@@ -165,6 +173,7 @@ impl WslBackend {
     pub fn new(cmd: WslCommand) -> Self {
         let (tx, rx) = channel();
         let (c, t) = (cmd.clone(), tx.clone());
+        let streaming = Arc::new(AtomicBool::new(false));
         std::thread::spawn(move || {
             let mut since_doctor = DOCTOR_EVERY;
             loop {
@@ -174,6 +183,16 @@ impl WslBackend {
                     return; // the backend is gone
                 }
                 if let Some(s) = status {
+                    // while macOS runs, one stats stream (restarted when it ends)
+                    if matches!(&s, Event::Status { state, .. } if state == "running")
+                        && !streaming.swap(true, Ordering::SeqCst)
+                    {
+                        let (c2, t2, flag) = (c.clone(), t.clone(), streaming.clone());
+                        std::thread::spawn(move || {
+                            stream_lines(&c2, &["stats", "--json"], parse_stats_line, &t2);
+                            flag.store(false, Ordering::SeqCst);
+                        });
+                    }
                     let _ = t.send(s);
                 }
                 if up && since_doctor >= DOCTOR_EVERY {
@@ -213,6 +232,31 @@ impl WslBackend {
             let _ = child.wait();
         });
     }
+}
+
+/// Runs a command and sends each stdout line it parses, until the command ends.
+fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>, t: &Sender<Event>) {
+    let child = c
+        .command(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        let _ = t.send(Event::Wsl { up: false });
+        return;
+    };
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(e) = parse(&line) {
+                if t.send(e).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Backend for WslBackend {

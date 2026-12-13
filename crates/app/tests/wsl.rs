@@ -45,6 +45,24 @@ fn start_lines_become_phase_events() {
 }
 
 #[test]
+fn stats_lines_become_figures() {
+    use beringia_app::backend::wsl::parse_stats_line;
+    match parse_stats_line(
+        r#"{"cpu_user": 14.0, "cpu_system": 9.0, "cores": [], "mem_used": 5120000000, "pressure": "normal"}"#,
+    ) {
+        Some(Event::Figures(f)) => {
+            assert_eq!(
+                (f.cpu_user, f.mem_used, f.pressure.as_deref()),
+                (Some(14.0), Some(5_120_000_000), Some("normal"))
+            );
+            assert_eq!(f.mem_wired, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(parse_stats_line("{"), None);
+}
+
+#[test]
 fn status_and_doctor() {
     assert_eq!(
         parse_status(&fixture("status_running.json")),
