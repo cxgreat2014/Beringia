@@ -33,7 +33,9 @@ static DEFINE_MUTEX(block_io_lock);
  *                       the stop: it must leave at its next host call and never be sent an NMI.
  *   debug_halt_block=N  spends its next host call 15 s asleep in Linux, stop or not, as a slow block flush would: the
  *                       stop must still recall a CPU wedged in XNU meanwhile, not only the one it is waiting for.
- * Without the recall (recall_secs=0), debug_halt_spin wedges rmmod and that Linux CPU for good.
+ * With the run-time watch's diagnostic NMIs on (wedge_nmis), the first one ends debug_halt_spin's run (ldr_forward):
+ * after the halt every host call ends the run, the one an NMI brings too. Without them and without the recall
+ * (recall_secs=0), debug_halt_spin wedges rmmod and that Linux CPU for good.
  * One more acts while the run goes on, also read at every forwarded interrupt, once per load:
  *   debug_wedge=N       from its next forwarded interrupt on (once Linux has had it), spins in the foreign world with
  *                       interrupts off as debug_halt_spin does, before any halt: beringia_host.ko's run-time watch
@@ -173,8 +175,12 @@ void ldr_nmi_flush(void)
  * (run 20261201-061639: its CPU thread fell asleep in Linux and was never woken, a TLB flush to it never completed,
  * and the RCU stall that followed reset the VM). Vector 2 is an NMI, and two kinds are beringia_host.ko's, not Linux's:
  * the one it sends to recall a CPU that did not stop (bh_cpu_claim_recall_nmi) ends the run on this CPU; a diagnostic
- * one from its run-time watch (bh_cpu_claim_diag_nmi) only says where XNU was, and XNU goes on. The recall's is claimed
- * first (host.h). Any other NMI is Linux's (a backtrace request): logged with where XNU was (ldr_nmi_line), then
+ * one from its run-time watch (bh_cpu_claim_diag_nmi) says where XNU was, and XNU goes on while the run does. After
+ * XNU's halt it ends the run on this CPU too, as every host call then does: a CPU that spins with interrupts off after
+ * the halt (waiting for a spin lock that a CPU which left at a host call still held) makes no other host call, and the
+ * stop's recall comes only with rmmod, after Linux's RCU stall detector has panicked WSL (run 20261213-200519: cpu 5 in
+ * _hw_lock_lock_contended from the halt on, three diagnostic NMIs in and out, the panic 21 s after the halt;
+ * tests/host/halt-spin-check.sh). The recall's is claimed first (host.h). Any other NMI is Linux's (a backtrace request): logged with where XNU was (ldr_nmi_line), then
  * handed to Linux.
  */
 static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
@@ -188,6 +194,8 @@ static long ldr_forward(int cpu, unsigned long vec, unsigned long where)
 	}
 	if (vec == LDR_NMI_VECTOR && bh_cpu_claim_diag_nmi(cpu)) {
 		ldr_nmi_line(cpu, LDR_NMI_DIAG, where);
+		if (halted)
+			return ldr_after_halt(cpu, BERINGIA_CALL_FORWARD_IRQ);
 		return bh_stop_requested(cpu) ? BH_ABORT : 0;
 	}
 	if (vec == LDR_NMI_VECTOR)

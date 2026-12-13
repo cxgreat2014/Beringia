@@ -108,7 +108,8 @@ Four debug knobs of `beringia_xnu.ko` reproduce the failures (all `-1`, off, by 
 can be written while the run goes). From the halt on, hosted CPU N:
 
 - `debug_halt_spin=N` spins in the foreign world with interrupts off (on XNU's stack and tables, a host stub that
-  never returns to XNU), which only the recall brings back;
+  never returns to XNU), which the run-time watch's first diagnostic NMI brings back (`wedge_secs` after the halt: the
+  host call it brings ends the run, as every host call after the halt does), or else the stop's recall;
 - `debug_halt_drop=N` drops the next interrupt it forwards, as host calls did before the fix, which the host's
   re-delivery repairs;
 - `debug_halt_calls=N` keeps making host calls with interrupts off, as XNU spinning on console output would; it must
@@ -126,11 +127,16 @@ echo 3 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_calls
 sudo scripts/run/stop.sh
 ```
 
-Without the recall (`recall_secs=0`) `debug_halt_spin` wedges rmmod and that Linux CPU for good.
+Without the watch's diagnostic NMIs (`wedge_nmis=0`) and the recall (`recall_secs=0`) `debug_halt_spin` wedges rmmod
+and that Linux CPU for good.
 
 With the run-time watch on (below), a CPU that `debug_halt_spin` keeps spinning, or that `debug_halt_block` keeps
-asleep in its host call, for `wedge_secs` or more before the stop also gets the watch's lines (read from the code, not
-run): A and M, and its diagnostic NMIs, for the spin; B for the block.
+asleep in its host call, for `wedge_secs` or more before the stop also gets the watch's lines: A and M, and its
+diagnostic NMI, for the spin (which that NMI ends); B for the block. `sudo tests/host/halt-spin-check.sh N` checks the
+spin's end without a stop: it halts the running XNU with `debug_halt_spin=N` and wants CPU N out of the foreign world
+within `wedge_secs` + 5 s. Before the fix a diagnostic NMI went in and out of XNU, and a CPU spinning on a spin lock
+after a real halt (run `20261213-200519`) stayed until Linux's RCU stall detector panicked WSL, 21 s after the halt,
+before `stop.sh` came.
 
 ### The run-time wedge watch
 
