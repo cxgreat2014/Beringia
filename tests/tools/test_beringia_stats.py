@@ -19,6 +19,15 @@ VM_ROW = ("  100000   400000    20000   300000        0   230000    10000  99999
           "     500000    600000   200000   115000   12345   67890    11111       22        0        0")
 
 
+class Paths(unittest.TestCase):
+    def test_the_tools_are_where_macos_has_them(self):
+        # 26.5.1 (run 20261214-044823): /usr/sbin/iostat; /usr/bin/iostat does not exist
+        self.assertIn("/usr/sbin/iostat ", stats.GUEST)
+        self.assertNotIn("/usr/bin/iostat", stats.GUEST)
+        self.assertIn("/usr/bin/vm_stat ", stats.GUEST)
+        self.assertIn("/usr/sbin/sysctl ", stats.GUEST)
+
+
 class Parse(unittest.TestCase):
     def test_iostat_rows_by_header(self):
         s = stats.State()

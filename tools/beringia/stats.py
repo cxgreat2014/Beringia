@@ -21,7 +21,7 @@ import subprocess
 import sys
 
 GUEST = r"""
-/usr/bin/iostat -n 0 -w 1 | /usr/bin/awk '{ print "I " $0; fflush() }' &
+/usr/sbin/iostat -n 0 -w 1 | /usr/bin/awk '{ print "I " $0; fflush() }' &
 /usr/bin/vm_stat 1 | /usr/bin/awk '{ print "V " $0; fflush() }' &
 while :; do
   /usr/sbin/sysctl kern.memorystatus_vm_pressure_level vm.swapusage | /usr/bin/awk '{ print "S " $0; fflush() }'
