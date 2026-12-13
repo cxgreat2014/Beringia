@@ -127,14 +127,16 @@ def private_dir(path):
 
 
 def mux_paths(instance, chan):
-    """The multiplexer's socket and lock: in a 0700 directory of this user's, $XDG_RUNTIME_DIR/beringia (systemd's
-    /run/user/UID), else /run/beringiaN/mux-UID (the instance's state directory), whose parent only its owner can
-    change. Nobody else can bind there, and the client still checks who answers (SO_PEERCRED). One per instance and
-    channel."""
+    """The multiplexer's socket and lock: in /run/beringiaN/mux-UID (the instance's state directory, which
+    scripts/run/boot.sh makes for the tree's owner), whose parent only its owner can change. Nobody else can bind
+    there, and the client still checks who answers (SO_PEERCRED). One per instance, channel and user, wherever the
+    command runs from: a login session's XDG_RUNTIME_DIR is not used, or two multiplexers fight for the one device
+    (run 20261214-075607). BERINGIA_MUX_DIR (a 0700 directory of this user's) puts it elsewhere, for tests that
+    run without root."""
     spec = chan if chan.startswith("unix:") else os.path.realpath(chan)
     sfx = str(instance) if instance else ""
     name = "mux%s-%s" % (sfx, hashlib.sha256(spec.encode()).hexdigest()[:16])
-    xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+    xdg = os.environ.get("BERINGIA_MUX_DIR", "")
     try:
         ok = os.path.isabs(xdg) and unchangeable(xdg) and os.lstat(xdg).st_uid == os.geteuid()
     except OSError:
@@ -150,8 +152,8 @@ def mux_paths(instance, chan):
                 die("%s can be changed by others: no place for the multiplexer's socket" % base)
             d = private_dir(os.path.join(base, "mux-%d" % os.geteuid()))
         except OSError as e:
-            die("no private place for the multiplexer's socket (%s: %s): set XDG_RUNTIME_DIR to a 0700 directory of "
-                "yours" % (e.filename or base, e.strerror))
+            die("no private place for the multiplexer's socket (%s: %s): a run makes it (scripts/run/boot.sh); "
+                "tests: BERINGIA_MUX_DIR" % (e.filename or base, e.strerror))
     return os.path.join(d, name + ".sock"), os.path.join(d, name + ".lock")
 
 

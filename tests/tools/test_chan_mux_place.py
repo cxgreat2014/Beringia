@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The console channel's multiplexer needs a private directory for its socket. Without XDG_RUNTIME_DIR that is
-/run/beringiaN/mux-UID, which only root can make: scripts/run/boot.sh makes it for the tree's owner, to whom it gives
-the channel's device. Run 20261212-041041: `runuser -u OWNER -- beringia exec` had no place for the socket, and the
+"""The console channel's multiplexer needs a private directory for its socket: /run/beringiaN/mux-UID, which only
+root can make: scripts/run/boot.sh makes it for the tree's owner, to whom it gives the channel's device. Run 20261212-041041: `runuser -u OWNER -- beringia exec` had no place for the socket, and the
 desktop entry's watcher of the boot saw no phase of macOS though the desktop was up."""
 import importlib.machinery
 import importlib.util
@@ -39,11 +38,27 @@ class MuxPlace(unittest.TestCase):
                 mock.patch.object(mod, "private_dir", side_effect=lambda p: seen.append(p) or p), \
                 mock.patch.object(mod.os, "geteuid", return_value=1234):
             os.environ.pop("XDG_RUNTIME_DIR", None)
+            os.environ.pop("BERINGIA_MUX_DIR", None)
             sock, _ = mod.mux_paths(0, "unix:/x")
             sock1, _ = mod.mux_paths(1, "unix:/x")
         self.assertEqual(seen, ["/run/beringia/mux-1234", "/run/beringia1/mux-1234"])
         self.assertTrue(sock.startswith("/run/beringia/mux-1234/mux-"))
         self.assertTrue(sock1.startswith("/run/beringia1/mux-1234/mux1-"))
+
+    def test_a_login_session_does_not_get_a_multiplexer_of_its_own(self):
+        """Run 20261214-075607: beringia.exe's `beringia stats` (a `wsl -u solar` session, XDG_RUNTIME_DIR set) held the
+        channel through a multiplexer in /run/user/UID; the boot's watcher (runuser, no XDG_RUNTIME_DIR) looked in
+        /run/beringia/mux-UID, found none, and got "Device or resource busy": one user, one channel, one place."""
+        mod = cli()
+        seen = []
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1234"}, clear=False), \
+                mock.patch.object(mod, "unchangeable", return_value=True), \
+                mock.patch.object(mod, "private_dir", side_effect=lambda p: seen.append(p) or p), \
+                mock.patch.object(mod.os, "lstat", return_value=os.stat_result((0o40700, 0, 0, 0, 1234, 0, 0, 0, 0, 0))), \
+                mock.patch.object(mod.os, "geteuid", return_value=1234):
+            os.environ.pop("BERINGIA_MUX_DIR", None)
+            mod.mux_paths(0, "unix:/x")
+        self.assertEqual(seen, ["/run/beringia/mux-1234"])
 
 
 if __name__ == "__main__":

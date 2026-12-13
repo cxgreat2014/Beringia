@@ -46,7 +46,7 @@ class Env:
         self.chan = args.device[0] if args.device else "unix:" + os.path.join(self.sockdir, "sock")
         # the multiplexer's socket goes into a private runtime directory of the test's own
         self.xdg = tempfile.mkdtemp(prefix="bxdg-", dir="/tmp")
-        self.env = dict(os.environ, BERINGIA_MUX_LOG=os.path.join(work, "mux.log"), XDG_RUNTIME_DIR=self.xdg)
+        self.env = dict(os.environ, BERINGIA_MUX_LOG=os.path.join(work, "mux.log"), BERINGIA_MUX_DIR=self.xdg)
 
     def start_daemon(self):
         log = open(os.path.join(self.work, "chand.log"), "ab")
@@ -166,7 +166,7 @@ def socket_checks(e):
     xdg = tempfile.mkdtemp(prefix="bxdg-", dir="/tmp")
     os.mkdir(os.path.join(xdg, "beringia"), 0o755)
     os.chmod(os.path.join(xdg, "beringia"), 0o755)
-    env = dict(e.env, XDG_RUNTIME_DIR=xdg)
+    env = dict(e.env, BERINGIA_MUX_DIR=xdg)
     p = subprocess.run(e.cli("ping"), capture_output=True, timeout=30, env=env)
     res("shared-dir-refused", p.returncode == 255 and b"only you can enter" in p.stderr,
         "rc %s: %r" % (p.returncode, p.stderr.strip()[-120:]))
@@ -177,14 +177,14 @@ def socket_checks(e):
         print("SKIP %-24s %s" % ("other-uid-refused", "needs root (a listener of another uid)"), flush=True)
         return
     xdg = tempfile.mkdtemp(prefix="bxdg-", dir="/tmp")
-    env = dict(e.env, XDG_RUNTIME_DIR=xdg)
-    saved = os.environ.get("XDG_RUNTIME_DIR")
-    os.environ["XDG_RUNTIME_DIR"] = xdg
+    env = dict(e.env, BERINGIA_MUX_DIR=xdg)
+    saved = os.environ.get("BERINGIA_MUX_DIR")
+    os.environ["BERINGIA_MUX_DIR"] = xdg
     path, _ = cli_module().mux_paths(0, e.chan)
     if saved is None:
-        del os.environ["XDG_RUNTIME_DIR"]
+        del os.environ["BERINGIA_MUX_DIR"]
     else:
-        os.environ["XDG_RUNTIME_DIR"] = saved
+        os.environ["BERINGIA_MUX_DIR"] = saved
     rfd, wfd = os.pipe()
     pid = os.fork()
     if pid == 0:
