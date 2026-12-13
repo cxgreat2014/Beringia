@@ -4,12 +4,13 @@ Date: Thu, 26 Nov 2026 05:35:50 +0800
 Subject: [PATCH] hosted: fall back to host CSPRNG in read_random before
  prng_funcs is registered
 
+(cherry picked from commit 80dc1c437de93c1e889418feb8bbe3a5a2be4def)
 ---
  osfmk/prng/prng_random.c | 10 ++++++++++
  1 file changed, 10 insertions(+)
 
 diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
-index 9691e7a..6abb8c4 100644
+index 504b3fa..8c4ec4a 100644
 --- a/osfmk/prng/prng_random.c
 +++ b/osfmk/prng/prng_random.c
 @@ -26,6 +26,7 @@
@@ -20,7 +21,7 @@ index 9691e7a..6abb8c4 100644
  #include <kern/locks.h>
  #include <kern/cpu_number.h>
  #include <libkern/section_keywords.h>
-@@ -420,6 +421,11 @@ random_cpu_init(int cpu)
+@@ -370,6 +371,11 @@ random_cpu_init(int cpu)
  __mockable void
  read_random(void * buffer, u_int numbytes)
  {
@@ -32,7 +33,7 @@ index 9691e7a..6abb8c4 100644
  	prng_funcs.refresh(prng_ctx);
  	read_random_generate(buffer, numbytes);
  }
-@@ -449,6 +455,10 @@ read_random_generate(uint8_t *buffer, size_t numbytes)
+@@ -399,6 +405,10 @@ read_random_generate(uint8_t *buffer, size_t numbytes)
  {
  	ensure_gsbase();
  

@@ -9,6 +9,8 @@ through the same console, recurses, and leaves the CPU spinning with
 interrupts off, which stalls RCU on its Linux CPU and panics the WSL VM (run
 20261130-090157). The hosted console is a per-CPU line buffer handed to the
 host by a host call: no device latency to protect.
+
+(cherry picked from commit 21d794d900ea6c8c5f772241a8151a68936e83f7)
 ---
  osfmk/console/serial_console.c | 14 ++++++++++++++
  1 file changed, 14 insertions(+)

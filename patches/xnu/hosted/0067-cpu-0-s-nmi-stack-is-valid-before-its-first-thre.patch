@@ -21,6 +21,8 @@ takes hndl_allintrs' normal path, and TASK_VTIMER_CHECK read NULL+0x34 (panic, h
 skips that check as a missing thread does.
 
 cpu_desc_load also sets the shadow task CR3 and the exception stack every time, not only when they are 0.
+
+(cherry picked from commit fb25efd136efd1bbf9cae9484aa0f45bdff01e39)
 ---
  osfmk/i386/mp_desc.c | 19 +++++++++++++------
  osfmk/x86_64/idt64.s | 16 +++++++++++++++-

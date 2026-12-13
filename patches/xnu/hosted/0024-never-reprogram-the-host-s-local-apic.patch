@@ -13,12 +13,14 @@ the whole WSL VM wedged (RCU stall in smp_call_function_many_cond).
 
 Hosted, the LAPIC ops have a no-op init, and lapic_reinit, lapic_probe and
 lapic_shutdown never touch IA32_APIC_BASE.
+
+(cherry picked from commit f6d2081a6df6751833a0a37724750a3a12c711ea)
 ---
  osfmk/i386/lapic_native.c | 34 +++++++++++++++++++++++++++++++---
  1 file changed, 31 insertions(+), 3 deletions(-)
 
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index 082d246..dbe0416 100644
+index 30ff3b1..3da9889 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -205,6 +205,24 @@ static lapic_ops_table_t legacy_ops = {

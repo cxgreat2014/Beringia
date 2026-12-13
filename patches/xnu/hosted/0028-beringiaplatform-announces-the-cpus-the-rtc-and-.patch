@@ -12,6 +12,8 @@ resources.
 BeringiaPlatform::start announces the host's CPU count and publishes IORTC
 (the time of day is the host's wall clock, BERINGIA_CALL_WALLCLOCK) and
 IONVRAM (IODTNVRAM is a stub on the hosted platform).
+
+(cherry picked from commit fc4aa83e47e0d78dda108b55b7b33b37080d77f9)
 ---
  EXTERNAL_HEADERS/beringia_hosted.h |  2 ++
  iokit/Kernel/BeringiaPlatform.cpp  | 53 ++++++++++++++++++++++++++++++

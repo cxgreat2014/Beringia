@@ -20,6 +20,8 @@ sysenter stack top, as XNU later would; a thread pointer below a page counts as 
 boot IDT until cpu_desc_load; and an NMI only forwards, without the pending timer/IPI work, which would run inside
 the NMI on a CPU that may hold the locks that work takes with interrupts off, and without touching CR0.TS (early boot
 runs with TS clear and no thread to give an FPU context to).
+
+(cherry picked from commit e325ca3146cf197280c6ef24694112a4fd4f7efe)
 ---
  osfmk/i386/i386_init.c | 10 ++++++++++
  osfmk/i386/mp_desc.c   | 20 ++++++++++++++++++++
@@ -28,10 +30,10 @@ runs with TS clear and no thread to give an FPU context to).
  4 files changed, 67 insertions(+), 2 deletions(-)
 
 diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
-index 0874070..b599c6b 100644
+index 71a3e9c..34a40b7 100644
 --- a/osfmk/i386/i386_init.c
 +++ b/osfmk/i386/i386_init.c
-@@ -635,6 +635,16 @@ vstart_idt_init(boolean_t master)
+@@ -636,6 +636,16 @@ vstart_idt_init(boolean_t master)
  		master_boot_idt64
  	};
  
@@ -87,7 +89,7 @@ index 9d70163..8ea5396 100644
  	lgdt((uintptr_t *) &cdi->cdi_gdtu);
  	postcode(CPU_DESC_LOAD_IDT);
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index fdf9d04..a10d86e 100644
+index 26c51e2..31cce9e 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -391,6 +391,16 @@ interrupt(x86_saved_state_t *state)

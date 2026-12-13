@@ -15,13 +15,15 @@ target, which this does too.
 
 lapic_init maps every hosted CPU's APIC id (the CPU number) instead of CPU 0's
 only.
+
+(cherry picked from commit e76ca7585412e85161562ad9474616757cdd7318)
 ---
  osfmk/i386/lapic_native.c | 19 ++++++++++++++++++-
  osfmk/i386/mp_native.c    | 19 ++++++++++++++++++-
  2 files changed, 36 insertions(+), 2 deletions(-)
 
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index 4b0b747..029980f 100644
+index 36cd26d..9696206 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -400,6 +400,7 @@ lapic_init(void)

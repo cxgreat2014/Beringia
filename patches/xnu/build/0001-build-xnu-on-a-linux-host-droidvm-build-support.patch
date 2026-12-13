@@ -3,6 +3,7 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 02:22:43 +0800
 Subject: [PATCH] build: build XNU on a Linux host (DroidVM build support)
 
+(cherry picked from commit 44b5a71376d6485c26ea12df33722a29f7e3a1d5)
 ---
  Makefile                        | 16 ++++++++++++++++
  SETUP/config/Makefile           |  9 ++++++++-
@@ -20,17 +21,17 @@ Subject: [PATCH] build: build XNU on a Linux host (DroidVM build support)
  libkern/libkern/Makefile        |  2 +-
  libsa/conf/Makefile.template    |  2 +-
  makedefs/MakeInc.cmd            |  4 ++++
- makedefs/MakeInc.def            | 13 +++++++------
+ makedefs/MakeInc.def            | 11 ++++++-----
  makedefs/MakeInc.kernel         |  3 +++
  makedefs/MakeInc.top            |  2 ++
  osfmk/conf/Makefile.template    |  2 +-
  pexpert/conf/Makefile.template  |  2 +-
  san/conf/Makefile.template      |  2 +-
  security/conf/Makefile.template |  2 +-
- 23 files changed, 97 insertions(+), 23 deletions(-)
+ 23 files changed, 96 insertions(+), 22 deletions(-)
 
 diff --git a/Makefile b/Makefile
-index 24b63f8..574b3b4 100644
+index d1aaba5..5585845 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1,3 +1,7 @@
@@ -107,7 +108,7 @@ index 52dd350..09d978b 100644
 +LDFLAGS := $(filter-out -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION),$(LDFLAGS))
 +endif
 diff --git a/SETUP/config/doconf b/SETUP/config/doconf
-index 39ebe9a..9186483 100755
+index 296699b..fd8b3e0 100755
 --- a/SETUP/config/doconf
 +++ b/SETUP/config/doconf
 @@ -1,4 +1,4 @@
@@ -247,7 +248,7 @@ index 39607f1..33a1df6 100644
 +LDFLAGS := $(filter-out -isysroot $(HOST_SDKROOT) -mmacosx-version-min=$(HOST_OS_VERSION),$(LDFLAGS))
 +endif
 diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
-index 8684c5b..859d0db 100644
+index c4cbbe9..16c4182 100644
 --- a/bsd/conf/Makefile.template
 +++ b/bsd/conf/Makefile.template
 @@ -595,7 +595,7 @@ $(COBJS): .CFLAGS
@@ -290,10 +291,10 @@ index 78f8686..0cf8bc9 100644
  
  include $(MakeInc_rule)
 diff --git a/iokit/conf/Makefile.template b/iokit/conf/Makefile.template
-index 02dfec7..2284995 100644
+index 1a2bbeb..53ede01 100644
 --- a/iokit/conf/Makefile.template
 +++ b/iokit/conf/Makefile.template
-@@ -209,7 +209,7 @@ $(COBJS): .CFLAGS
+@@ -211,7 +211,7 @@ $(COBJS): .CFLAGS
  	$(_v)$(REPLACECONTENTS) $@ $(KCC) $(CFLAGS) $(INCFLAGS)
  $(CXXOBJS): .CXXFLAGS
  .CXXFLAGS: ALWAYS
@@ -342,7 +343,7 @@ index 3534454..323c3a3 100644
  .SFLAGS: ALWAYS
  	$(_v)$(REPLACECONTENTS) $@ $(S_KCC) $(SFLAGS) $(INCFLAGS)
 diff --git a/makedefs/MakeInc.cmd b/makedefs/MakeInc.cmd
-index c9575f3..be13f5f 100644
+index 1acd4fe..a7682fd 100644
 --- a/makedefs/MakeInc.cmd
 +++ b/makedefs/MakeInc.cmd
 @@ -1,3 +1,7 @@
@@ -354,10 +355,10 @@ index c9575f3..be13f5f 100644
  #
  # Copyright (C) 1999-2020 Apple Inc. All rights reserved.
 diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
-index cccb411..894e1a5 100644
+index e37762b..9e33984 100644
 --- a/makedefs/MakeInc.def
 +++ b/makedefs/MakeInc.def
-@@ -857,7 +857,8 @@ LDFLAGS_KERNEL_GEN = \
+@@ -912,7 +912,8 @@ LDFLAGS_KERNEL_GEN = \
  	-Wl,-headerpad,152
  
  # LDFLAGS_KERNEL_SDK	= -L$(SDKROOT)/usr/local/lib/kernel -lfirehose_kernel
@@ -367,7 +368,7 @@ index cccb411..894e1a5 100644
  ifneq ($(KDKROOT),)
  LDFLAGS_KERNEL_SDK     += -L$(KDKROOT)/usr/local/lib/kernel/platform
  endif
-@@ -979,8 +980,8 @@ LDFLAGS_KERNEL_PROFILEX86_64H = $(LDFLAGS_KERNEL_RELEASEX86_64H)
+@@ -1034,8 +1035,8 @@ LDFLAGS_KERNEL_PROFILEX86_64H = $(LDFLAGS_KERNEL_RELEASEX86_64H)
  LDFLAGS_KERNEL_GENARM64 = \
  	-Wl,-pie \
  	-Wl,-static \
@@ -378,21 +379,19 @@ index cccb411..894e1a5 100644
  	\
  	-Wl,-rename_section,__HIB,__text,__TEXT_EXEC,__hib_text \
  	\
-@@ -1150,9 +1151,9 @@ INCFLAGS_IMPORT	= $(patsubst %, -I$(OBJROOT)/EXPORT_HDRS/%, $(COMPONENT_IMPORT_L
+@@ -1227,8 +1228,8 @@ INCFLAGS_IMPORT	= $(patsubst %, -I$(OBJROOT)/EXPORT_HDRS/%, $(COMPONENT_IMPORT_L
  INCFLAGS_EXTERN	= -I$(SRCROOT)/EXTERNAL_HEADERS
  INCFLAGS_GEN	= -I$(SRCROOT)/$(COMPONENT) -I$(OBJROOT)/EXPORT_HDRS/$(COMPONENT)
  INCFLAGS_LOCAL	= -I.
--INCFLAGS_KERNEL = -I$(SDKROOT)/usr/local/include/kernel
--INCFLAGS_SDK	= -I$(SDKROOT)/usr/local/include/ -I$(SDKROOT)/$(KPINCDIR)/AppleFeatures
+-INCFLAGS_SDK    = -I$(SDKROOT)/usr/local/include/kernel -I$(SDKROOT)/usr/local/include/iBoot -I$(SDKROOT)/$(KPINCDIR)/AppleFeatures
 -INCFLAGS_PLATFORM = -I$(SDKROOT)/$(KPINCDIR)/platform
-+INCFLAGS_KERNEL = -I$(KERNEL_SDKROOT)/usr/local/include/kernel
 +INCFLAGS_SDK	= -I$(KERNEL_SDKROOT)/usr/local/include/kernel -I$(KERNEL_SDKROOT)/usr/local/include -I$(KERNEL_SDKROOT)/usr/local/include/iBoot -I$(KERNEL_SDKROOT)/$(KPINCDIR)/AppleFeatures
 +INCFLAGS_PLATFORM = -I$(KERNEL_SDKROOT)/$(KPINCDIR)/platform
  ifneq ($(KDKROOT),)
- INCFLAGS_SDK   += -I$(KDKROOT)/$(KPINCDIR)
+ INCFLAGS_SDK   += -I$(KDKROOT)/$(KPINCDIR) -I$(KDKROOT)/System/Library/KernelSupport
  INCFLAGS_PLATFORM += -I$(KDKROOT)/$(KINCDIR)/platform -I$(KDKROOT)/$(KPINCDIR)/platform
 diff --git a/makedefs/MakeInc.kernel b/makedefs/MakeInc.kernel
-index a544e65..50e9ed6 100644
+index d34009a..370e374 100644
 --- a/makedefs/MakeInc.kernel
 +++ b/makedefs/MakeInc.kernel
 @@ -188,6 +188,9 @@ $(TARGET)/lib$(KERNEL_FILE_NAME).a: $(addprefix $(TARGET)/,$(foreach component,$
@@ -420,10 +419,10 @@ index 964d522..bd290ea 100644
  # Assume LTO scaling by default, unless it is being explicitly passed on the command-line
  LARGE_BUILD_FOOTPRINT := $(if $(BUILD_LTO),$(BUILD_LTO),1)
 diff --git a/osfmk/conf/Makefile.template b/osfmk/conf/Makefile.template
-index 949bd1a..6361d78 100644
+index e23dabe..6db9a38 100644
 --- a/osfmk/conf/Makefile.template
 +++ b/osfmk/conf/Makefile.template
-@@ -460,7 +460,7 @@ $(COBJS): .CFLAGS
+@@ -456,7 +456,7 @@ $(COBJS): .CFLAGS
  	$(_v)$(REPLACECONTENTS) $@ $(KCC) $(CFLAGS) $(INCFLAGS)
  $(CXXOBJS): .CXXFLAGS
  .CXXFLAGS: ALWAYS

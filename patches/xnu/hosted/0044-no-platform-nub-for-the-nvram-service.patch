@@ -12,6 +12,8 @@ hosted patches 0017/0038 worked around and that softwareupdated finally
 tripped over in serializeProperties (named by the previous patch:
 IOPlatformDevice, registered from IODTPlatformExpert::createNubs). The
 NVRAM service is not a platform device: do not make a nub of it.
+
+(cherry picked from commit fe872adaa86bbc795f1a27c20952fbcd5bcc0600)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 16 ++++++++++++++++
  1 file changed, 16 insertions(+)

@@ -4,12 +4,13 @@ Date: Thu, 26 Nov 2026 04:43:24 +0800
 Subject: [PATCH] hosted: forward external interrupts to Linux, deliver pending
  timer/IPI
 
+(cherry picked from commit df4b6d47c51936abc7b11582412cea87a107fae3)
 ---
  osfmk/i386/trap.c | 27 +++++++++++++++++++++++++++
  1 file changed, 27 insertions(+)
 
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index eef1043..3ce6f23 100644
+index 80b9e57..008d731 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -348,6 +348,12 @@ uint64_t interrupt_coalesced_timers;

@@ -3,6 +3,7 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 12:35:00 +0800
 Subject: [PATCH] hosted: debug IF and IDTR at idle (debug)
 
+(cherry picked from commit 19b454bf8584b044daf161ff73f347d4f500044d)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 108 ++++++++++++++++++++++++++++++++
  osfmk/i386/pmCPU.c              |  10 +++
@@ -124,7 +125,7 @@ index 0000000..8d66842
 +
 +#endif /* BERINGIA_ABI_H */
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index 22ca977..af5069a 100644
+index 7528abf..2189ca9 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -173,6 +173,16 @@ machine_idle(void)

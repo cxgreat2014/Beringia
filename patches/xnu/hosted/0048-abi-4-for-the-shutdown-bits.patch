@@ -5,6 +5,8 @@ Subject: [PATCH] hosted: ABI 4 for the shutdown bits
 
 Patch 0048 added BERINGIA_PENDING_STOP/_ESTOP handling; a kernel built before it
 must not be sent them, so the shared header version says 4.
+
+(cherry picked from commit 1e208196406ee24ef04a36d074be66ed50990134)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)

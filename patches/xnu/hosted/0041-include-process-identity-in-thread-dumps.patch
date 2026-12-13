@@ -3,6 +3,7 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Fri, 27 Nov 2026 13:04:05 +0800
 Subject: [PATCH] hosted: include process identity in thread dumps
 
+(cherry picked from commit 4505ae2b44cd867945bcd6cb5b8089db4ca34f94)
 ---
  osfmk/x86_64/beringia.c | 15 +++++++++++++--
  1 file changed, 13 insertions(+), 2 deletions(-)

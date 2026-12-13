@@ -13,6 +13,7 @@ these numbers, so the kernel is unchanged and the ABI version stays 4;
 scripts/xnu/export.sh refuses to export while the tree's copy differs.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 02c04e079d78ed4c90772270644fd587269ca595)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 67 +++++++++++++++++++++++++++++++++
  1 file changed, 67 insertions(+)

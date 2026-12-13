@@ -9,16 +9,18 @@ OSSymbol::withCString(NULL) -> strnlen. Return NULL instead: the kext
 handles a missing property. With this, AppleImage4, AMFI, Sandbox,
 Quarantine, AppleSystemPolicy and AppleKeyStore all start, and XNU
 reaches the root-device wait with the security stack loaded.
+
+(cherry picked from commit 2d9fc8567ea441709303fb8cb58a944d9c71c958)
 ---
  iokit/Kernel/IONVRAM.cpp         | 5 +++++
  iokit/Kernel/IORegistryEntry.cpp | 6 ++++++
  2 files changed, 11 insertions(+)
 
 diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
-index b4db0d9..f090845 100644
+index a05f24c..62ad6d4 100644
 --- a/iokit/Kernel/IONVRAM.cpp
 +++ b/iokit/Kernel/IONVRAM.cpp
-@@ -1815,6 +1815,11 @@ IODTNVRAM::copyProperty(const char *aKey) const
+@@ -1901,6 +1901,11 @@ IODTNVRAM::copyProperty(const char *aKey) const
  	OSSharedPtr<const OSSymbol> keySymbol;
  	OSSharedPtr<OSObject>       theObject;
  

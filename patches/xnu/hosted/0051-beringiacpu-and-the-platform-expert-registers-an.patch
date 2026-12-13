@@ -17,6 +17,8 @@ Announced before registration, the commpage said one CPU, libmalloc made one
 magazine, and every process faulted on CPU 1's (run 20261130-092540: dozens of
 KERN_INVALID_ADDRESS crashes at region+8/+0x10, all on CPU 1, then logd's exit
 panicked).
+
+(cherry picked from commit d406a4abe1736adcb27a7ec8c3f65f9000825e19)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 121 +++++++++++++++++++++++++++++-
  1 file changed, 117 insertions(+), 4 deletions(-)

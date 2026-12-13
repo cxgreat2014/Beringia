@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 12:01:33 +0800
 Subject: [PATCH] hosted: add BeringiaPlatform, a minimal IODTPlatformExpert
  for the boot DT
 
+(cherry picked from commit 334dee298ac8d2165cfaaabea8928a88cab1076f)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 63 +++++++++++++++++++++++++++++++
  iokit/KernelConfigTables.cpp      |  7 ++++
@@ -99,7 +100,7 @@ index 559a9db..aef04cc 100644
      "     'IOClass'         = IOPanicPlatform;"
      "     'IOProviderClass' = IOPlatformExpertDevice;"
 diff --git a/iokit/conf/files b/iokit/conf/files
-index ac2aa95..27e93e5 100644
+index c72c690..129b172 100644
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
 @@ -40,6 +40,7 @@ iokit/Kernel/IOConditionLock.cpp			optional iokitcpp

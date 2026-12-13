@@ -4,12 +4,13 @@ Date: Thu, 26 Nov 2026 04:17:44 +0800
 Subject: [PATCH] hosted: report the host CPU count instead of reading ACPI
  MADT
 
+(cherry picked from commit 0d329df77eac02056a517f263f4256bd429b36d3)
 ---
  osfmk/i386/acpi.c | 6 ++++++
  1 file changed, 6 insertions(+)
 
 diff --git a/osfmk/i386/acpi.c b/osfmk/i386/acpi.c
-index 22c4ff1..9559ee1 100644
+index 8197579..86d2061 100644
 --- a/osfmk/i386/acpi.c
 +++ b/osfmk/i386/acpi.c
 @@ -26,6 +26,7 @@

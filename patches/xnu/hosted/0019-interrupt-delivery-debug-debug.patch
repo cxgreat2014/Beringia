@@ -3,12 +3,13 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 12:01:33 +0800
 Subject: [PATCH] hosted: interrupt delivery debug (debug)
 
+(cherry picked from commit da7840417206bbcb5ba60db09201fcaeae183dc9)
 ---
  osfmk/i386/trap.c | 3 ---
  1 file changed, 3 deletions(-)
 
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index 3ce6f23..da705e0 100644
+index 008d731..0018dd3 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -853,9 +853,6 @@ kernel_trap(

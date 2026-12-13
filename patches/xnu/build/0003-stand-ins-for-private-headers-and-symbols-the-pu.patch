@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 02:22:43 +0800
 Subject: [PATCH] build: stand-ins for private headers and symbols the public
  tree lacks
 
+(cherry picked from commit 6ee832a649fdd08ad7e1f43d67a2ec201c70adf9)
 ---
  EXTERNAL_HEADERS/AppleFeatures.h              |  5 +++++
  EXTERNAL_HEADERS/CoreEntitlements/V2/Kernel.h | 12 ++++++++++++
@@ -44,10 +45,10 @@ index 0000000..dd14b66
 +
 +#endif /* CoreEntitlements_V2_Kernel_h */
 diff --git a/osfmk/conf/files b/osfmk/conf/files
-index eb2fbad..5e868e3 100644
+index 75bbfc1..4661bc3 100644
 --- a/osfmk/conf/files
 +++ b/osfmk/conf/files
-@@ -400,3 +400,4 @@ osfmk/corecrypto/ccsha256_ltc_di.c	standard
+@@ -407,3 +407,4 @@ osfmk/corecrypto/ccsha512_ltc_di.c	standard
  
  osfmk/prng/prng_random.c	standard
  osfmk/prng/entropy.c   standard

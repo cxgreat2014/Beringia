@@ -4,6 +4,7 @@ Date: Sat, 12 Dec 2026 19:14:16 +0900
 Subject: [PATCH] hosted: beringia_privlog=1 names the MAC policy that refuses
  a privilege
 
+(cherry picked from commit f09cf706bd01d1049fe304265244f333d43928c7)
 ---
  security/mac_priv.c | 55 +++++++++++++++++++++++++++++++++++++++++++++
  1 file changed, 55 insertions(+)

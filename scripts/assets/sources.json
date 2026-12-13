@@ -8,5 +8,10 @@
     "comment": "macOS 26.0 (25A353) OTA for Intel Macs from 13.7.x (22H713): BootKernelExtensions.kc, trust caches, x86_64SURamDisk.dmg",
     "url": "https://updates.cdn-apple.com/2025FallFCS/patches/093-37064/1864BDE3-CE31-476D-9A53-85FC328EBEB1/com_apple_MobileAsset_MacSoftwareUpdate/c3b9b4ecf6e77192985aa7ce2cd39ea241745a49.zip",
     "sha1": "c3b9b4ecf6e77192985aa7ce2cd39ea241745a49"
+  },
+  "25F80-full": {
+    "comment": "macOS 26.5.1 (25F80) full OTA for all supported Macs (Intel included): payloadv2 is the complete system; its x86_64 kernel is xnu-12377.121.6~2",
+    "url": "https://updates.cdn-apple.com/2026SpringFCS/patches/122-88867/DF30B6AF-0174-412F-97FE-5104DD0DDCF6/com_apple_MobileAsset_MacSoftwareUpdate/fd6a595cddbdcb3ba82376aec0776b202b0ee0ef.zip",
+    "sha1": "fd6a595cddbdcb3ba82376aec0776b202b0ee0ef"
   }
 }

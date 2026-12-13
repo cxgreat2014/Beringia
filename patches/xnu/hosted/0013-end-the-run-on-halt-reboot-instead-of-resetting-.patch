@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 05:16:57 +0800
 Subject: [PATCH] hosted: end the run on halt/reboot instead of resetting the
  VM
 
+(cherry picked from commit 0307c282c2297a0ad069639c8716bbbf3003b289)
 ---
  osfmk/i386/AT386/model_dep.c | 5 +++++
  1 file changed, 5 insertions(+)

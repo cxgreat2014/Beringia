@@ -9,13 +9,15 @@ already handled and EOId its hardware interrupts while the CPU slept, so
 there is no hardware interrupt left to enter interrupt() for us. XNU LAPIC
 timer/IPI vectors are no longer forwarded to Linux: they are XNU software
 interrupts and directly request their handlers.
+
+(cherry picked from commit 0d1750665e33ecd43705ab26d970df130b029508)
 ---
  osfmk/i386/pmCPU.c | 31 +++++++++++++++----------------
  osfmk/i386/trap.c  | 22 ++++++++++++++++------
  2 files changed, 31 insertions(+), 22 deletions(-)
 
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index ef95350..f767f55 100644
+index 0cfc44b..f030249 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -173,22 +173,21 @@ machine_idle(void)
@@ -57,7 +59,7 @@ index ef95350..f767f55 100644
  		} else {
  			pal_hlt();
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index da705e0..b41cbb8 100644
+index 0018dd3..08d6803 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -377,15 +377,25 @@ interrupt(x86_saved_state_t *state)

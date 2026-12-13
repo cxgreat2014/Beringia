@@ -1,0 +1,1237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: solar <solar@localhost>
+Date: Mon, 14 Dec 2026 02:51:32 +0900
+Subject: [PATCH] hosted: sync the shared headers from native/include/beringia
+ (comments after the source move; the wire headers of step 2)
+
+---
+ EXTERNAL_HEADERS/beringia/abi.h      |  18 +-
+ EXTERNAL_HEADERS/beringia/bfs.h      |   4 +-
+ EXTERNAL_HEADERS/beringia/capture.h  | 111 +++++++++
+ EXTERNAL_HEADERS/beringia/display.h  | 132 +++++++++++
+ EXTERNAL_HEADERS/beringia/gpu_dev.h  |  64 +++++
+ EXTERNAL_HEADERS/beringia/gpu_loop.h |  28 +++
+ EXTERNAL_HEADERS/beringia/link2.h    | 253 ++++++++++++++++++++
+ EXTERNAL_HEADERS/beringia/ring.h     | 342 +++++++++++++++++++++++++++
+ EXTERNAL_HEADERS/beringia/vail2.h    | 149 ++++++++++++
+ 9 files changed, 1090 insertions(+), 11 deletions(-)
+ create mode 100644 EXTERNAL_HEADERS/beringia/capture.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/display.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/gpu_dev.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/gpu_loop.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/link2.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/ring.h
+ create mode 100644 EXTERNAL_HEADERS/beringia/vail2.h
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index d5e754e..d7a8d07 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -3,7 +3,7 @@
+  * Beringia hosted ABI: the contract between a hosted x86_64 XNU and its host (beringia_xnu.ko).
+  *
+  * Shared by both sides; includes nothing. Copied into XNU's tree as EXTERNAL_HEADERS/beringia/abi.h by
+- * scripts/xnu/prepare.sh, included by loader/ from here.
++ * scripts/xnu/prepare.sh, included by native/linux/loader/ from here.
+  *
+  * Calls. XNU calls the host through the function pointer `beringia_hook` (set by the loader before XNU runs) with the
+  * SysV convention: rdi = call number (enum beringia_call), rsi = a1, rdx = a2; rax = result. Caller-saved registers are
+@@ -76,7 +76,7 @@ enum beringia_call {
+ #define BERINGIA_EMSGSIZE       90
+ #define BERINGIA_ECONNRESET     104
+ 
+-/* BERINGIA_CALL_AUDIO_WRITE: the sound the guest plays (kexts/BeringiaAudio, host/audio.c), for a Linux process to
++/* BERINGIA_CALL_AUDIO_WRITE: the sound the guest plays (native/macos/kexts/BeringiaAudio, native/linux/host/audio.c), for a Linux process to
+  * play on from /dev/beringia-audio. One format: BERINGIA_AUDIO_RATE frames a second, BERINGIA_AUDIO_CHANNELS 32-bit
+  * little-endian floats a frame, interleaved. A call carries whole frames and returns the bytes taken: all of them,
+  * or 0 when Linux's reader is too far behind (they are dropped: the guest never waits and never sends them again).
+@@ -86,7 +86,7 @@ enum beringia_call {
+ #define BERINGIA_AUDIO_CHANNELS     2
+ #define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
+ 
+-/* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; kexts/BeringiaChannel, host/chan.c),
++/* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; native/macos/kexts/BeringiaChannel, native/linux/host/chan.c),
+  * one byte stream each way with Linux's /dev/beringia-chan. WRITE returns the bytes taken (fewer than a2 when Linux's
+  * buffer is nearly full) or -EAGAIN when it is full; with nobody holding Linux's end it takes everything and drops it.
+  * READ returns the bytes read, 0 when none wait.
+@@ -186,7 +186,7 @@ struct beringia_block_info {
+ };
+ 
+ /* BERINGIA_CALL_INPUT_READ: keyboard and pointer records the host queued (Linux user space writes them to
+- * /dev/beringia-input), oldest first. The kext (kexts/BeringiaInput) polls; the host copies at most max records into
++ * /dev/beringia-input), oldest first. The kext (native/macos/kexts/BeringiaInput) polls; the host copies at most max records into
+  * ev[], sets count and the cumulative number it dropped on overflow, and returns 0. */
+ #define BERINGIA_INPUT_MAX_BATCH    16
+ #define BERINGIA_INPUT_KEY          1       /* code = HID usage, Keyboard/Keypad page 0x07; down = 1 press, 0 release */
+@@ -217,8 +217,8 @@ struct beringia_input_req {
+ 	struct beringia_input_event ev[BERINGIA_INPUT_MAX_BATCH];
+ };
+ 
+-/* BERINGIA_CALL_NET_SEND / _NET_RECV: the hosted kernel's Ethernet link (kexts/BeringiaNet) is the Linux network device
+- * beringia0 (host/net.c). Frames are 14..BERINGIA_NET_FRAME_MAX bytes, header included, no FCS, in physically
++/* BERINGIA_CALL_NET_SEND / _NET_RECV: the hosted kernel's Ethernet link (native/macos/kexts/BeringiaNet) is the Linux network device
++ * beringia0 (native/linux/host/net.c). Frames are 14..BERINGIA_NET_FRAME_MAX bytes, header included, no FCS, in physically
+  * contiguous memory. A frame that does not fit the receive buffer is dropped (-EMSGSIZE). */
+ #define BERINGIA_NET_FRAME_MAX      1514
+ 
+@@ -229,9 +229,9 @@ struct beringia_input_req {
+  * outside the ring). The host stores BERINGIA_GPU_CLOSED there, with release order, once it is done with the pages
+  * for good: after the daemon's mapping is revoked, or when no daemon maps them. The guest frees the ring only then, or
+  * if the open failed. 0: no word (the guest can then never free the ring). */
+-/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
++/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; native/include/beringia/display.h). */
+ #define BERINGIA_GPU_OPEN_DISPLAY   1u
+-/* The ring is the capture agent's (Route C; gpu/remote/capture.h): gpud serves its messages itself, not in a Metal
++/* The ring is the capture agent's (Route C; native/include/beringia/capture.h): gpud serves its messages itself, not in a Metal
+  * serving process. A host that does not know a flag answers -EINVAL. */
+ #define BERINGIA_GPU_OPEN_CAPTURE   2u
+ 
+@@ -278,7 +278,7 @@ struct beringia_gpu_ring_hdr {
+ 	volatile unsigned int host_sleeping __attribute__((aligned(64)));
+ };
+ 
+-/* BERINGIA_CALL_FS_OPEN: BeringiaFS's ring (ADR 0010; kexts/BeringiaFS, host/fs.c, tools/fs/beringia-fsd). The ring
++/* BERINGIA_CALL_FS_OPEN: BeringiaFS's ring (ADR 0010; native/macos/kexts/BeringiaFS, native/linux/host/fs.c, tools/fs/beringia-fsd). The ring
+  * has the layout of the GPU's (struct beringia_gpu_ring_hdr, then the guest-to-host bytes at 4096 and the host-to-guest
+  * bytes at 4096 + data_size) with BERINGIA_FS_RING_MAGIC; it carries FUSE messages (beringia/bfs.h): requests guest to
+  * host, replies host to guest. It is page aligned and physically contiguous in XNU's RAM (the loader checks); the host
+diff --git a/EXTERNAL_HEADERS/beringia/bfs.h b/EXTERNAL_HEADERS/beringia/bfs.h
+index ff35925..096963d 100644
+--- a/EXTERNAL_HEADERS/beringia/bfs.h
++++ b/EXTERNAL_HEADERS/beringia/bfs.h
+@@ -1,12 +1,12 @@
+ /* SPDX-License-Identifier: MIT */
+ /*
+  * BeringiaFS's messages (docs/adr/0010-host-filesystem.md): FUSE's wire format, protocol 7.31, for the operations
+- * BeringiaFS uses, plus one Beringia operation (BFS_ATTACH). Shared by the kext (kexts/BeringiaFS) and the Linux
++ * BeringiaFS uses, plus one Beringia operation (BFS_ATTACH). Shared by the kext (native/macos/kexts/BeringiaFS) and the Linux
+  * server (tools/fs/beringia-fsd.c); includes nothing. The layouts are FUSE's (written out here, not copied), so a
+  * FUSE server could serve them.
+  *
+  * The stream. Requests go guest to host, replies host to guest, each a header and its arguments, back to back and
+- * 8-byte aligned (BFS_ALIGN), in the ring of xnu/include/beringia/abi.h (BERINGIA_CALL_FS_OPEN). A request's
++ * 8-byte aligned (BFS_ALIGN), in the ring of native/include/beringia/abi.h (BERINGIA_CALL_FS_OPEN). A request's
+  * bfs_in_header.len and a reply's bfs_out_header.len count the whole message, header included, before alignment.
+  * Replies come in any order; unique matches them to requests. FORGET and BATCH_FORGET have no reply.
+  *
+diff --git a/EXTERNAL_HEADERS/beringia/capture.h b/EXTERNAL_HEADERS/beringia/capture.h
+new file mode 100644
+index 0000000..cbc6f30
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/capture.h
+@@ -0,0 +1,111 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * The Route C capture ring's wire format (capture_ring.h has the producer and parser that use it).
++ *
++ * A guest agent (tools/macos/beringia-capture) captures windows with ScreenCaptureKit and sends each frame to
++ * beringia-gpud over a ring of its own, opened with BERINGIA_GPU_OPEN_CAPTURE. One 1080p frame is 8,294,400 bytes,
++ * more than the largest ring (data_size is at most BGR_DATA_MAX, 4 MiB), so a frame is split into chunks; each
++ * chunk is one FRAME message, and every chunk repeats the frame's meta so the host needs no state to parse one.
++ *
++ * Ring framing is ring.h's (the stage 1 ring): messages go back to back, each starts 8-byte aligned, the u64 at
++ * offset 8 of the header is the payload length that follows it, and padding to the next multiple of 8 follows a
++ * payload whose length is not a multiple of 8. Every capture message starts with struct bgr_capture_hdr, whose
++ * len is that payload length:
++ *
++ *   HELLO  struct bgr_capture_hello                                  16 bytes
++ *   FRAME  struct bgr_capture_frame, then frame.len bytes of pixels  96 + len bytes
++ *   UNMAP  struct bgr_capture_unmap                                  16 bytes
++ *
++ * A new frame's first chunk has offset 0; gpud drops an unfinished frame of the same surface when it arrives, so an
++ * incomplete frame is never published (capture_surface.c owns that state machine). The bytes are native-endian:
++ * both ends are x86_64 on the same machine.
++ *
++ * The offsets are load-bearing, not just the sizes: ring.h reads the payload length from offset 8 and the host
++ * reads struct bgr_capture_frame after a 24-byte header, so the static assertions below freeze them.
++ */
++#ifndef BERINGIA_GPU_CAPTURE_H
++#define BERINGIA_GPU_CAPTURE_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define BGR_CAPTURE_VERSION 2u                  /* this protocol's own; every message carries it */
++#define BGR_CAPTURE_CHUNK_MAX (1u << 20)        /* largest chunk the parser accepts */
++
++/* op tags; local to this protocol (nothing of Apple or xnulinux sets them) */
++#define BGR_CAPTURE_OP_HELLO 1u
++#define BGR_CAPTURE_OP_FRAME 2u
++#define BGR_CAPTURE_OP_UNMAP 3u
++
++/* The only format V1 defines: IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory. */
++#define BGR_CAPTURE_FMT_BGRA 0x42475241u
++
++/* Every capture message's first 24 bytes; len is the payload length ring.h frames the message with. seq is the
++ * FRAME chunk index within its frame (0 for the first chunk); the offset in struct bgr_capture_frame is what
++ * reassembly uses, seq only makes a duplicate or a gap visible. */
++struct bgr_capture_hdr {
++	uint32_t op;
++	uint32_t version;
++	uint64_t len;
++	uint64_t seq;
++};
++
++/* HELLO: the agent's first message. max_chunk is the largest FRAME chunk it will send. */
++struct bgr_capture_hello {
++	uint32_t version;
++	uint32_t max_chunk;
++	uint64_t reserved;                              /* 0 */
++};
++
++/* A captured window frame's properties, repeated in every chunk. frame is the surface's monotonic frame number,
++ * epoch changes on a resize or a new capture stream, display_time is the IOSurface's display time, format is the
++ * IOSurface fourcc ('BGRA' is 0x42475241), and the dirty rectangle is in pixels. window_x/window_y are the guest
++ * window's top-left corner in guest screen points (SCWindow.frame.origin); V1 assumes pointPixelScale == 1 (a
++ * 1920x1080 VM), so the presenter maps a click with them unscaled. */
++struct capture_frame_meta {
++	uint32_t surface_id;
++	uint32_t window_id;
++	int32_t window_x;
++	int32_t window_y;
++	uint64_t frame;
++	uint64_t epoch;
++	uint64_t display_time;
++	uint32_t width;
++	uint32_t height;
++	uint32_t stride;
++	uint32_t format;
++	uint32_t dirty_x;
++	uint32_t dirty_y;
++	uint32_t dirty_w;
++	uint32_t dirty_h;
++};
++
++/* FRAME: one chunk. total_len is the whole frame, offset is this chunk's place in it, len is this chunk's bytes
++ * (1 to BGR_CAPTURE_CHUNK_MAX), and flags is 0 for now. */
++struct bgr_capture_frame {
++	struct capture_frame_meta meta;
++	uint64_t total_len;
++	uint64_t offset;
++	uint32_t len;
++	uint32_t flags;
++};
++
++/* UNMAP: the window is gone (or its stream stopped); forget surface_id's frames of this epoch. */
++struct bgr_capture_unmap {
++	uint32_t surface_id;
++	uint32_t reserved;                              /* 0 */
++	uint64_t epoch;
++};
++
++_Static_assert(sizeof(struct bgr_capture_hdr) == 24, "capture header ABI");
++_Static_assert(offsetof(struct bgr_capture_hdr, len) == 8, "ring.h reads the payload length at offset 8");
++_Static_assert(sizeof(struct bgr_capture_hello) == 16, "capture hello ABI");
++_Static_assert(sizeof(struct capture_frame_meta) == 72, "capture frame meta ABI");
++_Static_assert(offsetof(struct capture_frame_meta, window_x) == 8, "capture frame window_x offset");
++_Static_assert(offsetof(struct capture_frame_meta, window_y) == 12, "capture frame window_y offset");
++_Static_assert(sizeof(struct bgr_capture_frame) == 96, "capture frame ABI");
++_Static_assert(offsetof(struct bgr_capture_frame, meta) == 0, "capture frame meta offset");
++_Static_assert(offsetof(struct bgr_capture_frame, len) == 88, "capture frame len offset");
++_Static_assert(sizeof(struct bgr_capture_unmap) == 16, "capture unmap ABI");
++
++#endif /* BERINGIA_GPU_CAPTURE_H */
+diff --git a/EXTERNAL_HEADERS/beringia/display.h b/EXTERNAL_HEADERS/beringia/display.h
+new file mode 100644
+index 0000000..5a4b338
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/display.h
+@@ -0,0 +1,132 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * The display ring of ADR 0008 stage 3 (DRAFT, "Stage 3: the present path"): the kernel's own ring, which the display
++ * pipe (native/macos/kexts/BeringiaFramebuffer, BeringiaDisplayPipe::submitTransaction) uses to tell beringia-gpud which IOSurface
++ * each display transaction shows. Shared by the kext, the host and the daemon, like ring.h, whose framing it uses:
++ * guest-to-host messages have proto.h's 24-byte struct xr_hdr and host-to-guest ones its 16-byte struct xr_ans, each
++ * with the payload length as the u64 at offset 8, and every message starts 8-byte aligned (ring.h pads a payload whose
++ * length is not a multiple of 8 and skips that padding on the way back in).
++ *
++ * - The kext opens it once, with BERINGIA_GPU_OPEN_DISPLAY in struct beringia_gpu_open's flags. The flag lives in
++ *   native/include/beringia/abi.h, beside the struct that owns the field (gpu-linux's review, t13-host.md #1), and this
++ *   header includes that one: there is one definition. A host that does not know the flag answers -EINVAL, and the
++ *   pipe copies the pixels into the framebuffer as before. The host passes the flag to the daemon in the OPEN record
++ *   (native/linux/host/gpu.c's struct beringia_gpu_rec.flags), and the daemon serves that ring itself instead of forking a Metal
++ *   serving process for it.
++ * - PRESENT: the plane-0 IOSurface of a transaction that went live. The daemon finds the GPU image it keeps for that
++ *   IOSurface id and copies it into the viewer's buffer. It answers every PRESENT with PRESENTED, in order.
++ * - The kext never waits for an answer: it reads the answers that are there when it sends the next PRESENT. Presents
++ *   stay paced by the pipe's 60 Hz VBL, as today. So the daemon never rings this ring (its guest_sleeping stays 0):
++ *   nobody may add a wait for an answer without adding that doorbell. (The guest still rings the daemon when it goes
++ *   to sleep for data: host_sleeping gets BGR_WAIT_DATA, ring.h.)
++ */
++#ifndef BERINGIA_GPU_DISPLAY_H
++#define BERINGIA_GPU_DISPLAY_H
++
++#ifdef __KERNEL__
++#include <linux/types.h>
++#else
++#include <stdint.h>
++#endif
++#include "beringia/abi.h"                       /* BERINGIA_GPU_OPEN_DISPLAY, struct beringia_gpu_open */
++
++#define BGR_DISPLAY_VERSION         1       /* this protocol's own; per message rather than per ring (t13-host.md #6) */
++/* The op tag, guest to host and in the answer. "PRSD" as a big-endian fourcc value, the convention of the 'BGRA'
++ * pixel format below. It is local to this protocol: display.h is its definition, no Apple or xnulinux source sets
++ * it. */
++#define BGR_DISPLAY_PRESENT         0x50525344u
++
++/* PRESENT.ring's "no device ring known": beringiaGPURingOfTask found none for the presenting task. 0 is a valid ring
++ * id (native/linux/host/gpu.c allocates ids from 0), so 0 cannot encode "none". */
++#define BGR_DISPLAY_RING_NONE       0xffffffffu
++
++/* PRESENT's flags */
++#define BGR_DISPLAY_IN_FB           1u          /* the kext copied this frame into the framebuffer too */
++
++/* PRESENTED's status: this protocol's own vocabulary (nothing in an Apple or xnulinux source defines it) */
++#define BGR_DISPLAY_SHOWN           0           /* the daemon had the surface's GPU image and handed it to the viewer */
++#define BGR_DISPLAY_UNKNOWN         1           /* no GPU image for that IOSurface id (a CPU-drawn surface): show the fb */
++#define BGR_DISPLAY_DROPPED         2           /* a newer PRESENT came before this one was shown */
++
++struct bgr_display_hdr {                        /* guest to host: proto.h's 24-byte xr_hdr, payload length at 8 */
++	uint32_t op;                    /* BGR_DISPLAY_PRESENT (xr_hdr.op) */
++	uint32_t version;               /* BGR_DISPLAY_VERSION; the daemon ignores a message of another version */
++	uint64_t len;                   /* payload bytes: sizeof(struct bgr_display_present) (xr_hdr.len) */
++	uint64_t seq;                   /* 1, 2, ...: one per PRESENT, answered in the same order (xr_hdr.req's slot) */
++};
++
++/*
++ * The scanout surface only. IOAF2's transaction carries a kind and an index per plane: set_transaction_args
++ * (IOAF2 0x4b808) fills a plane depending on the kind (0 a resource, 1 an IOSurface, 2 an IOAccelSurface), and
++ * getPlaneIOSurface(plane, index) (IOAF2 0x4c6d6) returns the IOSurface of a kind-1 plane. This protocol names
++ * plane 0, index 0, and only when that is an IOSurface (BeringiaAccelerator.cpp: txn->getPlaneIOSurface(0, 0)); a
++ * resource-backed plane has no IOSurface id and stays on the pipe's framebuffer copy.
++ */
++struct bgr_display_present {
++	uint32_t surface_id;            /* plane 0's IOSurface id (IOSurface::getSurfaceID, global in the guest) */
++	uint32_t ring;                  /* the device ring of the task that presents (WindowServer's): the daemon looks the
++	                                 * surface up among what that ring's serving process registered. The kext takes the
++	                                 * first ring the task has open (beringiaGPURingOfTask); with several, a surface
++	                                 * held by another of them misses and stays UNKNOWN. BGR_DISPLAY_RING_NONE: none */
++	uint32_t pipe;                  /* the display pipe's index: 0, the only pipe this accelerator makes */
++	uint32_t width, height;         /* the surface's */
++	uint32_t pixel_format;          /* its IOSurface pixel format (a fourcc, 'BGRA' = 0x42475241) */
++	uint32_t bytes_per_row;
++	uint32_t seed;                  /* the IOSurface seed the image was made from. The plugin registers the same seed
++	                                 * with the image (IOSurfaceGetSeed; xnu_m2v.h's
++	                                 * xm2v_texture_display_register). The kext still sends 0 here (it does not
++	                                 * read the seed) and the daemon then skips the comparison; the returned kext
++	                                 * patch sets p.seed = surface->getLockSeed(), the kernel accessor
++	                                 * (IOSurfaceKext 0x108b6) of the word userspace IOSurfaceGetSeed reads. A
++	                                 * nonzero seed that differs from the registered image's means the CPU drew
++	                                 * the surface since, and the daemon answers UNKNOWN rather than a stale image
++	                                 * (t13-host.md #4) */
++	uint32_t damage_x, damage_y;    /* what changed since the last PRESENT (IOAF2 getPlaneDirtyRect, 0x4f224); the
++	                                 * whole surface when not known */
++	uint32_t damage_w, damage_h;
++	uint64_t vbl;                   /* the pipe's VBL count when it went live (BeringiaDisplayPipe::fVBLCount) */
++	uint64_t guest_ns;              /* the guest's clock (mach_absolute_time in ns) when it went live */
++	uint32_t flags;                 /* BGR_DISPLAY_IN_FB */
++	uint32_t reserved;
++	/* The scanout IOSurface's physical page list: the daemon maps the pixels instead of reading the texture back a
++	 * second time (ADR 0008 stage 3, single-readback cut). IOSurface memory is UPL-backed and its first contiguous
++	 * run is one 4 KiB page (probed 2026-12-04: seg 4096 of 8294400), so a list, not one PA.
++	 * pagelist_pa names pagelist_pages u64 guest physical addresses in one physically contiguous, wired buffer the
++	 * kext keeps per surface; the daemon maps the frame through it. Zero when the kext could not build the list (it
++	 * then copies the frame into the framebuffer and sets BGR_DISPLAY_IN_FB as before). */
++	uint64_t pagelist_pa;
++	uint32_t pagelist_pages;
++	uint32_t pagelist_reserved;
++};
++
++struct bgr_display_ans {                        /* host to guest: proto.h's 16-byte xr_ans, payload length at 8 */
++	uint32_t op;                    /* BGR_DISPLAY_PRESENT (the answer is tagged with the op it answers; with status,
++	                                 * the two halves of xr_ans.req) */
++	uint32_t status;                /* BGR_DISPLAY_SHOWN, _UNKNOWN, _DROPPED */
++	uint64_t len;                   /* sizeof(struct bgr_display_presented) (xr_ans.len) */
++};
++
++struct bgr_display_presented {
++	uint64_t seq;                   /* the PRESENT's seq: answers are written in PRESENT order */
++	uint64_t host_ns;               /* CLOCK_MONOTONIC when the viewer's buffer was committed (0: not shown) */
++	uint32_t surface_id;            /* the PRESENT's surface id, echoed for correlation (the kext counts seq/host_ns) */
++	uint32_t reserved;              /* 0; with surface_id it makes the payload 24 so PRESENTED is 40 (ADR 0008) */
++};
++
++#ifdef __cplusplus
++static_assert(sizeof(struct bgr_display_hdr) == 24, "display ring: guest-to-host header");
++static_assert(__builtin_offsetof(struct bgr_display_hdr, len) == 8, "display ring: len at offset 8");
++static_assert(sizeof(struct bgr_display_present) == 88, "display ring: PRESENT");
++static_assert(sizeof(struct bgr_display_ans) == 16, "display ring: host-to-guest header");
++static_assert(__builtin_offsetof(struct bgr_display_ans, len) == 8, "display ring: len at offset 8");
++static_assert(sizeof(struct bgr_display_presented) == 24, "display ring: PRESENTED");
++#else
++_Static_assert(sizeof(struct bgr_display_hdr) == 24, "display ring: guest-to-host header");
++_Static_assert(__builtin_offsetof(struct bgr_display_hdr, len) == 8, "display ring: len at offset 8");
++_Static_assert(sizeof(struct bgr_display_present) == 88, "display ring: PRESENT");
++_Static_assert(sizeof(struct bgr_display_ans) == 16, "display ring: host-to-guest header");
++_Static_assert(__builtin_offsetof(struct bgr_display_ans, len) == 8, "display ring: len at offset 8");
++_Static_assert(sizeof(struct bgr_display_presented) == 24, "display ring: PRESENTED");
++#endif
++
++#endif /* BERINGIA_GPU_DISPLAY_H */
+diff --git a/EXTERNAL_HEADERS/beringia/gpu_dev.h b/EXTERNAL_HEADERS/beringia/gpu_dev.h
+new file mode 100644
+index 0000000..0588b15
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/gpu_dev.h
+@@ -0,0 +1,64 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * /dev/beringia-gpu (native/linux/host/gpu.c) as Linux user space sees it: the device beringia-gpud (crates/gpud) opens to serve the
++ * hosted kernel's remote Metal devices (ADR 0008, stage 1). One open file at a time. Instance N >= 1's is
++ * /dev/beringia-gpuN (docs/adr/0009-two-instances.md).
++ *
++ * - read(2) returns whole records, oldest first: OPEN when the guest registered a ring (BERINGIA_CALL_GPU_OPEN), with
++ *   the ring's size and the open's flags (BERINGIA_GPU_OPEN_DISPLAY: the display pipe's ring); CLOSE
++ *   when it closes one (BERINGIA_CALL_GPU_CLOSE, or the process that had it died), KICK when the guest rang a ring
++ *   that has no eventfd (one record per ring, however many kicks). -EAGAIN when there is none and the file is
++ *   O_NONBLOCK; otherwise it waits.
++ * - poll(2): POLLIN while a record waits.
++ * - mmap(2) at offset id * BERINGIA_GPU_RING_STRIDE, from there at most ring_size bytes, shared: that ring. The pages
++ *   are filled on fault, write-back, and taken back when the ring is revoked (SIGBUS after that).
++ * - BERINGIA_GPU_IOC_EVENTFD: from now on the guest's kicks of that ring signal this eventfd instead of making KICK
++ *   records, so the process serving the ring wakes without a hop through the one that reads the records. fd -1
++ *   takes it back.
++ * - BERINGIA_GPU_IOC_KICK: ring the guest (device event bit 0, which makes the kext look at its rings).
++ * - BERINGIA_GPU_IOC_CLOSED: the daemon dropped that ring's client and unmapped it, after a CLOSE record (or to end a
++ *   ring whose serving process died). The host takes its mappings back and marks the ring CLOSED.
++ * - When the file is released (the daemon exited or died), every ring is marked DEAD and the guest is rung.
++ */
++#ifndef BERINGIA_GPU_DEV_H
++#define BERINGIA_GPU_DEV_H
++
++#include <linux/ioctl.h>
++
++#define BERINGIA_GPU_DEVICE         "/dev/beringia-gpu"
++/* mmap offset of ring id (ADR 0008): its rings never overlap in the file's offsets, the largest (data_size 4 MiB) being
++ * 8 MiB + 4 KiB, so that revoking one takes back nothing of another */
++#define BERINGIA_GPU_RING_STRIDE    (16ull << 20)
++/* The host's ring-id range: a ring's id is its slot here, 0..BERINGIA_GPU_MAX_RINGS-1. abi.h does not carry the
++ * number (a ring id is opaque to the guest); the kext repeats it as kMaxRings and the daemon indexes by it. */
++#define BERINGIA_GPU_MAX_RINGS      64
++
++enum beringia_gpu_rec_type {
++	BERINGIA_GPU_REC_OPEN = 1,
++	BERINGIA_GPU_REC_CLOSE = 2,
++	BERINGIA_GPU_REC_KICK = 3,
++};
++
++struct beringia_gpu_rec {
++	unsigned int type;          /* enum beringia_gpu_rec_type */
++	unsigned int id;
++	unsigned int ring_size;     /* OPEN: the ring's size (4096 + 2 * data_size); otherwise 0 */
++	unsigned int flags;         /* OPEN: struct beringia_gpu_open's flags (BERINGIA_GPU_OPEN_DISPLAY, _CAPTURE) */
++};
++#ifdef __cplusplus
++static_assert(sizeof(struct beringia_gpu_rec) == 16, "read(2) returns one whole record");
++#else
++_Static_assert(sizeof(struct beringia_gpu_rec) == 16, "read(2) returns one whole record");
++#endif
++
++struct beringia_gpu_eventfd {
++	unsigned int id;
++	int fd;                     /* an eventfd, or -1 */
++};
++
++#define BERINGIA_GPU_IOC_MAGIC      0xbe
++#define BERINGIA_GPU_IOC_KICK       _IO(BERINGIA_GPU_IOC_MAGIC, 1)      /* arg: id */
++#define BERINGIA_GPU_IOC_CLOSED     _IO(BERINGIA_GPU_IOC_MAGIC, 2)      /* arg: id */
++#define BERINGIA_GPU_IOC_EVENTFD    _IOW(BERINGIA_GPU_IOC_MAGIC, 3, struct beringia_gpu_eventfd)
++
++#endif /* BERINGIA_GPU_DEV_H */
+diff --git a/EXTERNAL_HEADERS/beringia/gpu_loop.h b/EXTERNAL_HEADERS/beringia/gpu_loop.h
+new file mode 100644
+index 0000000..632b909
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/gpu_loop.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * beringia-gpud's loopback device: a stand-in for /dev/beringia-gpu (gpu_dev.h) on a unix socket that needs no host
++ * module (the daemon's device spec "loop:PATH"; crates/gpud/src/device.rs serves it, crates/gpud/src/loopdev.rs and
++ * the C test programs in crates/gpud-loopclient/tests/c are its clients). One SOCK_SEQPACKET connection per ring: the
++ * client sends OPEN with the ring's memfd and the eventfd that rings it, the device answers OPENED with the eventfd
++ * that rings the daemon; CLOSE and CLOSED end the ring. The device plays the host's part too: it marks a closed ring
++ * CLOSED, its death reaches the client as a hang-up, and it refuses an unknown open flag with -EINVAL, as the host does.
++ */
++#ifndef BERINGIA_GPU_LOOP_H
++#define BERINGIA_GPU_LOOP_H
++
++#include <stdint.h>
++
++#define GPULOOP_OPEN	1u	/* client: ring_size, flags; with the ring's memfd and the eventfd that rings the client */
++#define GPULOOP_CLOSE	2u	/* client: the client closes its ring */
++#define GPULOOP_OPENED	3u	/* device: id, status; with the eventfd that rings the daemon */
++#define GPULOOP_CLOSED	4u	/* device: the ring is closed */
++
++struct gpuloop_msg {
++	uint32_t type;		/* GPULOOP_* */
++	uint32_t id;
++	uint32_t ring_size;
++	int32_t status;
++	uint32_t flags;		/* GPULOOP_OPEN: struct beringia_gpu_open's flags; otherwise 0 */
++};
++
++#endif /* BERINGIA_GPU_LOOP_H */
+diff --git a/EXTERNAL_HEADERS/beringia/link2.h b/EXTERNAL_HEADERS/beringia/link2.h
+new file mode 100644
+index 0000000..6794843
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/link2.h
+@@ -0,0 +1,253 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * viewer link v2: the frame bus from beringia-gpud to beringia-relay, for the desktop and the captured windows.
++ *
++ * Surface 0 is the desktop: gpud's display ring (the frames WindowServer presents on display 1) is published here as
++ * surface 0. Surfaces with other ids are windows the capture agent streams (Route C), id = the window's IOSurface id,
++ * which is never 0. A frame is never overwritten before the relay ACKed it, so the relay always copies a whole one:
++ *
++ *   display ring / capture registry -> gpud's publish (crates/gpud/src/display/link2.rs)
++ *        |
++ *        v
++ *   one memfd holding a 4 KiB header with a table of up to 17 surfaces, each with two slots
++ *        |
++ *        v  SCM_RIGHTS: the memfd, once per SETUP
++ *   relay: maps it, copies a FRAME's slot, sends ACK {surface_id, frame, epoch} over the socket
++ *
++ * The ACK never carries a slot: the slot number is local to this layer's pool, and the server finds
++ * which of its two slots holds {surface_id, frame, epoch}. A slot is reused only after its frame was
++ * ACKed; a duplicate, late or mismatched ACK is counted (ignored_acks) and frees nothing. Keyboard and pointer
++ * records go the other way (INPUT): gpud writes them to the instance's input device.
++ *
++ * Transport
++ * ---------
++ * AF_UNIX/SOCK_SEQPACKET, one control message per record, native-endian (both ends are x86_64 Linux
++ * on one machine). The pixels never travel over the socket; only the memfd and doorbells do.
++ *
++ *   client -> server  HELLO { version }                       once, after connect
++ *   server -> client  SETUP { table size, map_size } + memfd  on HELLO, and again when the pool grows
++ *   server -> client  FRAME { surface_id, frame, slot, epoch } one per publish; the header is the truth
++ *   client -> server  ACK { surface_id, frame, epoch }        after the slot was copied/presented
++ *   client -> server  INPUT { surface_id } + an input event   a key, pointer or scroll record for the guest
++ *   server -> client  UNMAP { surface_id, epoch }             the surface was withdrawn
++ *   either -> other   BYE { reason }                          then close
++ *
++ * The frame pool (one memfd)
++ * --------------------------
++ *   offset 0                  struct bgr_link2_shm (the 4 KiB header)
++ *   offset BGR_LINK2_HDR      surface 0 slot 0, slot 1, surface 1 slot 0, slot 1, ...
++ *
++ * Slots are allocated page-aligned as surfaces appear and the memfd is ftruncate()d/mremap()d when it
++ * grows; every connected client then gets a fresh SETUP. The header's per-surface slot_off[] gives the
++ * offset of each slot, so the viewer never guesses a layout. slot_size is the slot's capacity (at least
++ * stride * height, page aligned).
++ *
++ * Writer (gpud): fills a FREE slot, stores the surface's latest_slot and latest_frame, then bumps the
++ * surface's publish_seq (the seqlock word) with release ordering; the reader loads publish_seq with
++ * acquire and copies latest_slot, re-loading publish_seq afterwards to detect a supersede. A published
++ * slot is only FREE again after its ACK, so the copy is stable by construction; the seqlock covers a
++ * misbehaving writer.
++ *
++ * Reader (relay): on SETUP it maps the memfd. A surface whose publish_seq moved since the last visit has
++ * a new latest slot; the relay copies it (row by row if its stride differs) and ACKs {surface_id,
++ * frame, epoch}. After SETUP the server replays a FRAME doorbell for every slot still in flight, so a
++ * relay that reconnects releases not only the latest frame of each surface but every frame the previous
++ * connection left behind; without that replay the older frame's ACK would never arrive and A3 would
++ * STALL the surface.
++ *
++ * One viewer, and ACK ownership
++ * -----------------------------
++ * The link serves exactly one presenter (the relay). A second HELLO while a client is active is
++ * refused with BYE(BYE_DENIED) and counted (stats.denied); that connection is closed. This is what
++ * makes the single shared pool safe: every ACK belongs to the one viewer that copied the slot, so an
++ * ACK can never free a frame another viewer is still copying. A disconnected viewer's frames stay in
++ * flight for the next connection to ACK, as described above.
++ *
++ * Geometry and format
++ * -------------------
++ * Each surface carries its own width/height/stride/format (the display's or the capture frame's). Only
++ * BGR_LINK2_FMT_BGRA is defined: IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory, the same bytes as
++ * wl_shm's XRGB8888. stride must be at least width * 4.
++ *
++ * Surface lifecycle
++ * -----------------
++ * - A publish with a new surface_id allocates a table entry (up to BGR_LINK2_MAX_SURFACES; one entry is kept for
++ *   the desktop, so the windows have 16).
++ * - The desktop's frames come from the display ring, which never waits: when both of surface 0's slots are still
++ *   in flight (the window is minimized or hung), the frame is dropped and counted, and the next one is published
++ *   once an ACK frees a slot.
++ * - A publish with another epoch for a known surface is a resize or a new stream: the old epoch's slots
++ *   are released and never presented (their ACKs are mismatched and ignored).
++ * - the daemon's unmap withdraws a surface: its slots are released, its table entry is cleared, its
++ *   pool region returns to the free list (a later publish of any surface reuses those bytes, so
++ *   unmap/create churn does not grow the memfd) and every viewer is told with UNMAP. A later publish of
++ *   that surface_id (a new epoch) makes it live again.
++ * - A viewer disconnect leaves in-flight frames in place: the next viewer's SETUP is followed by a
++ *   replay FRAME for each of them, and its ACKs release them (and reach A3). Upstream, A3's STALLED
++ *   deadline bounds a link that never reconnects.
++ *
++ * Who may connect
++ * ---------------
++ * The socket is 0600, and SO_PEERCRED must be uid 0 or the daemon's uid. Its path is per instance: in /mnt/wslg
++ * (beringia-vail2.sock, beringia-vail2-N.sock), where WSLg's system distribution, which runs the relay, sees it
++ * (crates/gpud/src/display/link2.rs's socket_path).
++ */
++#ifndef BERINGIA_LINK2_H
++#define BERINGIA_LINK2_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "beringia/abi.h"
++
++#define BGR_LINK2_MAGIC         0x324c4742u     /* "BGL2" */
++/* Wire version. 4 since the desktop became surface 0 (17 table entries) and INPUT was added. The surface record
++ * moves in lockstep with VAIL v2's (vail2.h): bump this and VAIL2_VERSION together, so an older peer is refused by
++ * the version check instead of misreading the table. */
++#define BGR_LINK2_VERSION       4
++
++#define BGR_LINK2_HDR           4096u           /* the resident header's page */
++#define BGR_LINK2_MAX_SURFACES  17u             /* the desktop and 16 windows */
++#define BGR_LINK2_DESKTOP       0u              /* the desktop's surface id */
++#define BGR_LINK2_SLOTS         2u              /* per surface: one shown, one being filled/copied */
++#define BGR_LINK2_MAX_CLIENTS   8
++
++/* One slot and the whole pool are bounded: a window stream is not a framebuffer-sized allocation run
++ * away, and a withdrawn surface's bytes are reusable (see unmap). */
++#define BGR_LINK2_SLOT_MAX      (64ull << 20)   /* a slot's capacity, page aligned */
++#define BGR_LINK2_POOL_MAX      (256ull << 20)  /* the whole memfd, header included */
++
++/* IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory: the same bytes as XRGB8888. */
++#define BGR_LINK2_FMT_BGRA      0x42475241u
++
++/* struct bgr_link2_shm::state */
++#define BGR_LINK2_STATE_EMPTY   0u
++#define BGR_LINK2_STATE_READY   1u
++
++/* control message types */
++#define BGR_LINK2_HELLO         1u
++#define BGR_LINK2_SETUP         2u
++#define BGR_LINK2_FRAME         3u
++#define BGR_LINK2_ACK           4u
++#define BGR_LINK2_UNMAP         5u
++#define BGR_LINK2_BYE           6u
++#define BGR_LINK2_INPUT         7u
++
++/* BYE reasons */
++#define BGR_LINK2_BYE_SERVER_EXIT 1u
++#define BGR_LINK2_BYE_VERSION     2u
++#define BGR_LINK2_BYE_DENIED      3u
++
++/*
++ * One surface's entry in the resident table. slots is BGR_LINK2_SLOTS while the surface is live and 0
++ * after UNMAP, so a reader can scan the table without another liveness field. publish_seq is the
++ * seqlock word: it moves once per publish, after latest_slot/latest_frame were stored.
++ */
++struct bgr_link2_surface {
++	uint32_t id;
++	uint32_t width;
++	uint32_t height;
++	uint32_t stride;                /* bytes per row */
++	uint32_t format;                /* BGR_LINK2_FMT_* */
++	uint32_t slots;                 /* BGR_LINK2_SLOTS when live, 0 when withdrawn */
++	uint32_t latest_slot;           /* the slot holding latest_frame */
++	uint32_t window_id;             /* capture_frame_meta::window_id of the published frame */
++	int32_t window_x;               /* guest window's top-left, screen points (capture_frame_meta::window_x) */
++	int32_t window_y;
++	uint64_t epoch;
++	uint64_t latest_frame;
++	uint64_t publish_seq;           /* +1 per publish (the seqlock word) */
++	uint64_t slot_size;             /* capacity of each slot_off[] region */
++	uint64_t slot_off[BGR_LINK2_SLOTS];
++};
++
++/* The resident header; the writer owns everything in it, readers never write. */
++struct bgr_link2_shm {
++	uint32_t magic;                 /* BGR_LINK2_MAGIC */
++	uint32_t version;               /* BGR_LINK2_VERSION */
++	uint32_t state;                 /* BGR_LINK2_STATE_* */
++	uint32_t nslots;                /* per surface, BGR_LINK2_SLOTS */
++	uint32_t nsurfaces;             /* live entries in surf[] */
++	uint32_t reserved;
++	uint64_t map_size;              /* the memfd's size, the same value SETUP carries */
++	uint64_t publishes;             /* frames published (advisory) */
++	uint64_t seq;                   /* reserved for a display seq */
++	uint64_t reserved2;
++	struct bgr_link2_surface surf[BGR_LINK2_MAX_SURFACES];
++};
++
++/* The control messages; one SOCK_SEQPACKET record each. */
++struct bgr_link2_hello {
++	uint32_t type;                  /* BGR_LINK2_HELLO */
++	uint32_t version;               /* BGR_LINK2_VERSION */
++	uint32_t flags;                 /* 0 */
++	uint32_t reserved;
++};
++
++struct bgr_link2_setup {
++	uint32_t type;                  /* BGR_LINK2_SETUP */
++	uint32_t version;               /* BGR_LINK2_VERSION */
++	uint32_t nsurfaces;             /* live entries in the header at send time */
++	uint32_t nslots;                /* per surface */
++	uint32_t hdr_size;              /* BGR_LINK2_HDR */
++	uint32_t reserved;
++	uint64_t map_size;              /* the memfd's size */
++	uint64_t frame;                 /* publishes counter at send time */
++	uint64_t seq;
++};
++
++struct bgr_link2_frame {
++	uint32_t type;                  /* BGR_LINK2_FRAME */
++	uint32_t surface_id;
++	uint32_t slot;                  /* this layer's slot holding frame (0..BGR_LINK2_SLOTS-1) */
++	uint32_t reserved;
++	uint64_t frame;
++	uint64_t epoch;
++};
++
++/* The relay took {surface_id, frame, epoch}; no slot number crosses this boundary. */
++struct bgr_link2_ack {
++	uint32_t type;                  /* BGR_LINK2_ACK */
++	uint32_t surface_id;
++	uint64_t frame;
++	uint64_t epoch;
++};
++
++struct bgr_link2_unmap {
++	uint32_t type;                  /* BGR_LINK2_UNMAP */
++	uint32_t surface_id;
++	uint64_t epoch;
++};
++
++/* A keyboard, pointer or scroll record for the guest, as the window took it (abi.h's struct beringia_input_event:
++ * type BERINGIA_INPUT_KEY, _POINTER or _SCROLL). gpud checks it and writes the event to the instance's input device;
++ * surface_id is the surface the window showed (informational). */
++struct bgr_link2_input {
++	uint32_t type;                  /* BGR_LINK2_INPUT */
++	uint32_t surface_id;
++	uint64_t reserved;              /* 0 */
++	struct beringia_input_event event;
++};
++
++struct bgr_link2_bye {
++	uint32_t type;                  /* BGR_LINK2_BYE */
++	uint32_t reason;                /* BGR_LINK2_BYE_* */
++};
++
++#ifdef __cplusplus
++#define BGR_LINK2_ASSERT(c, m) static_assert(c, m)
++#else
++#define BGR_LINK2_ASSERT(c, m) _Static_assert(c, m)
++#endif
++
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_shm) <= BGR_LINK2_HDR, "viewer link v2: header fits its page");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_surface) == 88, "viewer link v2: surface record");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_hello) == 16, "viewer link v2: HELLO");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_setup) == 48, "viewer link v2: SETUP");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_frame) == 32, "viewer link v2: FRAME");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_ack) == 24, "viewer link v2: ACK");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_unmap) == 16, "viewer link v2: UNMAP");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_bye) == 8, "viewer link v2: BYE");
++BGR_LINK2_ASSERT(sizeof(struct bgr_link2_input) == 48, "viewer link v2: INPUT");
++
++#endif /* BERINGIA_LINK2_H */
+diff --git a/EXTERNAL_HEADERS/beringia/ring.h b/EXTERNAL_HEADERS/beringia/ring.h
+new file mode 100644
+index 0000000..882ebe1
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/ring.h
+@@ -0,0 +1,342 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * The stage 1 ring of ADR 0008 (struct beringia_gpu_ring_hdr in native/include/beringia/abi.h) as either side sees it:
++ * the counters, the framing of xnulinux's proto.h messages in the two byte rings, and when to ring the other side.
++ * Nothing here sleeps, allocates or calls the OS, so that beringia-gpud, the loopback client and a kext can share it;
++ * ringio.c adds the spinning and sleeping for Linux user space.
++ *
++ * - The guest produces into the ring at 4096 (tx) and consumes from the one at 4096 + data_size (rx); the host side
++ *   (beringia-gpud) the other way round.
++ * - Messages go back to back, each starting 8-byte aligned: after a message whose payload length (the u64 at offset 8
++ *   of its header) is not a multiple of 8, the writer adds zeros up to the next multiple of 8 and the reader skips
++ *   them. Guest-to-host messages have xnulinux's 24-byte struct xr_hdr, host-to-guest ones its 16-byte struct xr_ans.
++ *   bgr_read and bgr_write do this, so the bytes they move are exactly the TCP stream of stage 0.
++ * - The counters only grow. A side keeps its own counters in private memory and only stores them to the ring; the
++ *   other side's are loaded once per pass (acquire) and checked: head - tail > data_size is a broken ring.
++ * - The *_sleeping words say why a side sleeps: BGR_WAIT_DATA, BGR_WAIT_SPACE, or both when two of its threads sleep.
++ *   A producer rings, after publishing, only when the consumer's word has BGR_WAIT_DATA; a consumer rings, after
++ *   storing its tail, only when the producer's word has BGR_WAIT_SPACE (ADR 0008's stage 1 interface, as amended: a
++ *   single "asleep" flag left a consumer unable to tell a writer waiting for room from a reader waiting for data).
++ * - Usable in Linux user space, a Linux kernel module (tests/gpu/kmod) and a kext.
++ */
++#ifndef BERINGIA_GPU_RING_H
++#define BERINGIA_GPU_RING_H
++
++#ifdef __KERNEL__
++#include <linux/string.h>
++#include <linux/types.h>
++#else
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#endif
++#include "beringia/abi.h"
++
++#define BGR_WAIT_DATA   1u      /* asleep until there are bytes in the ring this side consumes */
++#define BGR_WAIT_SPACE  2u      /* asleep until there is room in the ring this side produces */
++
++#define BGR_HDR_PAGE    4096u
++#define BGR_DATA_MIN    (64u << 10)
++#define BGR_DATA_MAX    (4u << 20)
++
++/* Where a direction's stream is within its messages. */
++struct bgr_frame {
++	uint64_t left;          /* payload bytes of the current message still to come */
++	uint32_t hdr_len;       /* 24 (struct xr_hdr) or 16 (struct xr_ans) */
++	uint32_t got;           /* header bytes seen; hdr_len while in the payload or the padding after it */
++	uint32_t pad;           /* padding after the payload, set from the header, taken once left is 0 */
++	unsigned char hdr[24];
++};
++
++struct bgr {
++	struct beringia_gpu_ring_hdr *h;
++	unsigned char *in, *out;        /* the byte ring this side consumes, the one it produces */
++	uint64_t size;                  /* data_size, a power of two */
++	volatile unsigned long long *in_head, *in_tail, *out_head, *out_tail;
++	volatile unsigned int *mine, *theirs;   /* the sleeping words */
++	uint64_t in_pos;                /* consumed: this side's in_tail, never read back from the ring */
++	uint64_t in_pub;                /* consumed and stored to the ring */
++	uint64_t out_pos;               /* written, published or not */
++	uint64_t out_pub;               /* published: this side's out_head */
++	struct bgr_frame rd, wr;
++	int broken;                     /* the other side's counter was out of range: stop using the ring */
++};
++
++/* data_size from ring_size by T1's rule (4096 + 2 * data_size, data_size a power of two, 64 KiB to 4 MiB); 0 if the
++ * size breaks it. */
++static inline uint64_t bgr_data_size(uint64_t ring_size)
++{
++	uint64_t d = ring_size > BGR_HDR_PAGE ? (ring_size - BGR_HDR_PAGE) / 2 : 0;
++
++	if (d < BGR_DATA_MIN || d > BGR_DATA_MAX || (d & (d - 1)) || BGR_HDR_PAGE + 2 * d != ring_size)
++		return 0;
++	return d;
++}
++
++/* The guest's first write to a new ring (the kext does this before BERINGIA_CALL_GPU_OPEN; the loopback client too). */
++static inline void bgr_init_header(void *base, uint64_t data_size)
++{
++	struct beringia_gpu_ring_hdr *h = (struct beringia_gpu_ring_hdr *)base;
++
++	memset(base, 0, BGR_HDR_PAGE);
++	h->magic = BERINGIA_GPU_RING_MAGIC;
++	h->version = BERINGIA_GPU_RING_VERSION;
++	h->data_size = (unsigned int)data_size;
++	__atomic_store_n(&h->state, BERINGIA_GPU_OPEN_STATE, __ATOMIC_RELEASE);
++}
++
++/* One side's view of the ring mapped at base (ring_size bytes). Reads the header once: 0, or -1 if the magic,
++ * version or sizes are not T1's. guest: 1 for the guest's side, 0 for the host's. */
++static inline int bgr_attach(struct bgr *r, void *base, uint64_t ring_size, int guest)
++{
++	struct beringia_gpu_ring_hdr *h = (struct beringia_gpu_ring_hdr *)base;
++	uint64_t d = bgr_data_size(ring_size);
++	unsigned char *tx = (unsigned char *)base + BGR_HDR_PAGE, *rx = tx + d;
++
++	memset(r, 0, sizeof(*r));
++	if (!d || __atomic_load_n(&h->magic, __ATOMIC_RELAXED) != BERINGIA_GPU_RING_MAGIC ||
++	    __atomic_load_n(&h->version, __ATOMIC_RELAXED) != BERINGIA_GPU_RING_VERSION ||
++	    __atomic_load_n(&h->data_size, __ATOMIC_RELAXED) != d)
++		return -1;
++	r->h = h;
++	r->size = d;
++	if (guest) {
++		r->in = rx, r->out = tx;
++		r->in_head = &h->rx_head, r->in_tail = &h->rx_tail, r->out_head = &h->tx_head, r->out_tail = &h->tx_tail;
++		r->mine = &h->guest_sleeping, r->theirs = &h->host_sleeping;
++		r->rd.hdr_len = 16, r->wr.hdr_len = 24;
++	} else {
++		r->in = tx, r->out = rx;
++		r->in_head = &h->tx_head, r->in_tail = &h->tx_tail, r->out_head = &h->rx_head, r->out_tail = &h->rx_tail;
++		r->mine = &h->host_sleeping, r->theirs = &h->guest_sleeping;
++		r->rd.hdr_len = 24, r->wr.hdr_len = 16;
++	}
++	/* where this side left off: its own counters, read this once */
++	r->in_pos = r->in_pub = __atomic_load_n(r->in_tail, __ATOMIC_RELAXED);
++	r->out_pos = r->out_pub = __atomic_load_n(r->out_head, __ATOMIC_RELAXED);
++	return 0;
++}
++
++static inline unsigned int bgr_state(const struct bgr *r)
++{
++	return __atomic_load_n(&r->h->state, __ATOMIC_ACQUIRE);
++}
++
++/* ---- framing ---- */
++
++enum { BGR_HEADER, BGR_PAYLOAD, BGR_PAD };
++
++/* The next stretch of a direction's stream: its kind and how long it is at most (never 0). */
++static inline uint64_t bgr_frame_next(struct bgr_frame *f, int *kind)
++{
++	if (f->got == f->hdr_len && !f->left && !f->pad)
++		f->got = 0;     /* a message ended: the next header starts */
++	if (f->got < f->hdr_len) {
++		*kind = BGR_HEADER;
++		return f->hdr_len - f->got;
++	}
++	if (f->left) {
++		*kind = BGR_PAYLOAD;
++		return f->left;
++	}
++	*kind = BGR_PAD;
++	return f->pad;
++}
++
++/* n bytes of that stretch went by; p holds them (a header's bytes are taken from p, which must be private memory:
++ * what the other side can still change is never parsed). */
++static inline void bgr_frame_took(struct bgr_frame *f, int kind, const void *p, uint64_t n)
++{
++	uint64_t len;
++
++	if (kind == BGR_HEADER) {
++		memcpy(f->hdr + f->got, p, n);
++		f->got += (uint32_t)n;
++		if (f->got == f->hdr_len) {
++			memcpy(&len, f->hdr + 8, 8);
++			f->left = len;
++			f->pad = (uint32_t)(-len & 7);
++		}
++	} else if (kind == BGR_PAYLOAD) {
++		f->left -= n;
++	} else {
++		f->pad -= (uint32_t)n;
++	}
++}
++
++/* Between two messages (nothing of one written but not all of it, its padding included). */
++static inline int bgr_frame_boundary(const struct bgr_frame *f)
++{
++	return f->got == 0 || (f->got == f->hdr_len && !f->left && !f->pad);
++}
++
++/* ---- the byte rings ---- */
++
++static inline void bgr_copy_from(const struct bgr *r, void *dst, uint64_t pos, uint64_t n)
++{
++	uint64_t off = pos & (r->size - 1), first = r->size - off < n ? r->size - off : n;
++
++	memcpy(dst, r->in + off, first);
++	memcpy((unsigned char *)dst + first, r->in, n - first);
++}
++
++static inline void bgr_copy_to(struct bgr *r, uint64_t pos, const void *src, uint64_t n)   /* src NULL: zeros */
++{
++	uint64_t off = pos & (r->size - 1), first = r->size - off < n ? r->size - off : n;
++
++	if (!src) {
++		memset(r->out + off, 0, first);
++		memset(r->out, 0, n - first);
++		return;
++	}
++	memcpy(r->out + off, src, first);
++	memcpy(r->out, (const unsigned char *)src + first, n - first);
++}
++
++/* Bytes published by the other side and not consumed here (one load of its head). A head that is not within
++ * data_size of this side's tail breaks the ring. */
++static inline uint64_t bgr_avail(struct bgr *r)
++{
++	uint64_t head = __atomic_load_n(r->in_head, __ATOMIC_ACQUIRE);
++
++	if (head - r->in_pos > r->size) {
++		r->broken = 1;
++		return 0;
++	}
++	return head - r->in_pos;
++}
++
++/* Room left in the ring this side produces (one load of the other side's tail). */
++static inline uint64_t bgr_room(struct bgr *r)
++{
++	uint64_t tail = __atomic_load_n(r->out_tail, __ATOMIC_ACQUIRE);
++
++	if (r->out_pos - tail > r->size) {
++		r->broken = 1;
++		return 0;
++	}
++	return r->size - (r->out_pos - tail);
++}
++
++/* Cheap checks for spinning: something new to read, some room to write. */
++static inline int bgr_peek_data(const struct bgr *r)
++{
++	return __atomic_load_n(r->in_head, __ATOMIC_ACQUIRE) != r->in_pos;
++}
++
++static inline int bgr_peek_room(const struct bgr *r)
++{
++	return r->out_pos - __atomic_load_n(r->out_tail, __ATOMIC_ACQUIRE) != r->size;
++}
++
++/*
++ * Copies up to n bytes of the message stream into dst (private memory), leaving out each message's padding. Returns
++ * how many (0: nothing new, or the ring broke). The tail is stored by bgr_consumed.
++ */
++static inline size_t bgr_read(struct bgr *r, void *dst, size_t n)
++{
++	uint64_t avail = bgr_avail(r), k;
++	size_t done = 0;
++	int kind;
++
++	while (avail) {
++		k = bgr_frame_next(&r->rd, &kind);
++		if (kind == BGR_PAD) {
++			k = k < avail ? k : avail;
++			bgr_frame_took(&r->rd, kind, 0, k);
++		} else {
++			if (done == n)
++				break;
++			k = k < avail ? k : avail;
++			k = k < n - done ? k : n - done;
++			bgr_copy_from(r, (unsigned char *)dst + done, r->in_pos, k);
++			bgr_frame_took(&r->rd, kind, (unsigned char *)dst + done, k);
++			done += k;
++		}
++		r->in_pos += k;
++		avail -= k;
++	}
++	return done;
++}
++
++/* Stores this side's tail after bgr_read. Nonzero: ring the other side (it may wait for room). */
++static inline int bgr_consumed(struct bgr *r)
++{
++	unsigned int w;
++
++	if (r->in_pub == r->in_pos)
++		return 0;
++	r->in_pub = r->in_pos;
++	__atomic_store_n(r->in_tail, r->in_pos, __ATOMIC_RELEASE);
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++	w = __atomic_load_n(r->theirs, __ATOMIC_RELAXED);
++	return (w & BGR_WAIT_SPACE) != 0;
++}
++
++/*
++ * Copies up to n bytes of the message stream from src (private memory) into the ring, with each message's padding.
++ * Returns how many of src's bytes it took (fewer when the ring is full). Publishes nothing: bgr_publish.
++ */
++static inline size_t bgr_write(struct bgr *r, const void *src, size_t n)
++{
++	uint64_t room = bgr_room(r), k;
++	size_t done = 0;
++	int kind;
++
++	while (room) {
++		k = bgr_frame_next(&r->wr, &kind);
++		if (kind == BGR_PAD) {
++			k = k < room ? k : room;
++			bgr_copy_to(r, r->out_pos, 0, k);
++			bgr_frame_took(&r->wr, kind, 0, k);
++		} else {
++			if (done == n)
++				break;
++			k = k < room ? k : room;
++			k = k < n - done ? k : n - done;
++			bgr_copy_to(r, r->out_pos, (const unsigned char *)src + done, k);
++			bgr_frame_took(&r->wr, kind, (const unsigned char *)src + done, k);
++			done += k;
++		}
++		r->out_pos += k;
++		room -= k;
++	}
++	return done;
++}
++
++/* The padding of a message whose payload is all written is still to come (the ring was full). */
++static inline int bgr_pad_pending(const struct bgr *r)
++{
++	return r->wr.got == r->wr.hdr_len && !r->wr.left && r->wr.pad;
++}
++
++/* Publishes what bgr_write wrote. Nonzero: ring the other side (it may wait for data). */
++static inline int bgr_publish(struct bgr *r)
++{
++	unsigned int w;
++
++	if (r->out_pub == r->out_pos)
++		return 0;
++	r->out_pub = r->out_pos;
++	__atomic_store_n(r->out_head, r->out_pos, __ATOMIC_RELEASE);
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++	w = __atomic_load_n(r->theirs, __ATOMIC_RELAXED);
++	return (w & BGR_WAIT_DATA) != 0;
++}
++
++/* ---- sleeping ---- */
++
++/* Before sleeping for `what` (BGR_WAIT_*): announce it and order that before the caller's last check of the other
++ * side's counter; after waking, take it back. */
++static inline void bgr_sleep_begin(struct bgr *r, unsigned int what)
++{
++	__atomic_fetch_or(r->mine, what, __ATOMIC_SEQ_CST);
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++}
++
++static inline void bgr_sleep_end(struct bgr *r, unsigned int what)
++{
++	__atomic_fetch_and(r->mine, ~what, __ATOMIC_RELAXED);
++}
++
++#endif /* BERINGIA_GPU_RING_H */
+diff --git a/EXTERNAL_HEADERS/beringia/vail2.h b/EXTERNAL_HEADERS/beringia/vail2.h
+new file mode 100644
+index 0000000..3e473a2
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/vail2.h
+@@ -0,0 +1,149 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * VAIL v2: one shared-memory section holding the desktop and the captured windows, 2 slots each.
++ *
++ * beringia-relay (crates/relay) writes it in WSLg's system distribution, where /mnt/shared_memory is the virtiofs
++ * DAX window Windows maps as the section WSL\<VM>\wslg\<name>; beringia-windows (crates/windows) reads it. Surface 0
++ * is the desktop (gpud's display, viewer link v2's surface 0), the others are the captured windows. The layout:
++ *
++ *   0x0000  struct vail2_global                64 B, inside a zeroed 4 KiB first page
++ *   0x0040  struct vail2_surface surface[17]   17 * 128 B, ends at 0x08c0
++ *   0x1000  slots, at the per-surface slot_off[] offsets
++ *
++ * Every slot begins on a 4 KiB boundary and is align4k(stride * height) bytes, so a surface owns two
++ * contiguous, page-aligned slots. The whole section is at most VAIL2_MAX_BYTES (256 MiB).
++ *
++ * Writer (the relay): for each FRAME it copies the pixels into one of the surface's FREE slots, then
++ * stores latest_frame, latest_slot and bumps publish_seq (the seqlock word) with release ordering. A
++ * slot is FREE only after the reader ACKed its frame; a frame whose ACK frees a slot is forwarded
++ * upstream as {surface_id, frame, epoch}. The one exception is the relay's 500 ms stall policy
++ * (--stall-ms, mirroring gpud's STALLED): a slot whose frame the reader has not ACKed for that
++ * long is released to the free list anyway and its frame is forwarded as a release, so a crashed or
++ * hung reader cannot pin the section forever. It is not presented afterwards.
++ *
++ * Reader (beringia-windows): loads publish_seq with acquire, reads latest_frame/latest_slot,
++ * copies/presents that slot, loads publish_seq again; a changed word means a publish was in flight and
++ * the read is retried. It then sends a 32-byte struct vail2_control ACK. Input travels the same
++ * channel as 64-byte struct vail2_input records (a control header plus the guest's 32-byte
++ * struct beringia_input_event, native/include/beringia/abi.h); the relay passes the event up viewer link v2
++ * (BGR_LINK2_INPUT) and gpud writes it to the instance's input device. The control channel is
++ * AF_VSOCK in production; the relay also accepts an AF_UNIX test endpoint with the same records.
++ *
++ * The bytes are native-endian: both ends are x86_64 on the same machine.
++ */
++#ifndef BERINGIA_VAIL2_H
++#define BERINGIA_VAIL2_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "beringia/abi.h"
++
++#define VAIL2_MAGIC             0x4c494156u     /* "VAIL" in little endian */
++/* Wire version. 4 since the desktop became surface 0 (the table grew to 17 entries) and the input record became
++ * abi.h's struct beringia_input_event. The surface record moves in lockstep with viewer link v2's (link2.h): bump
++ * this and BGR_LINK2_VERSION together, so an older peer is refused instead of misreading the table. */
++#define VAIL2_VERSION           4u
++#define VAIL2_MAX_SURFACES      17u             /* surface 0 (the desktop) and 16 windows */
++#define VAIL2_DESKTOP           0u              /* the desktop's surface id */
++#define VAIL2_SLOTS             2u              /* per surface: one shown, one being filled/copied */
++#define VAIL2_MAX_BYTES         (256u << 20)    /* the whole section, header page included */
++
++#define VAIL2_GLOBAL_BYTES      64u
++#define VAIL2_SURFACE_OFF       0x40u
++#define VAIL2_SURFACE_BYTES     128u
++#define VAIL2_DATA_OFF          0x1000u
++
++/* struct vail2_surface::flags */
++#define VAIL2_SURFACE_LIVE      1u
++
++/* struct vail2_control::type */
++#define VAIL2_CONTROL_TRIGGER   1u              /* reserved: "show now" for a timer-driven presenter */
++#define VAIL2_CONTROL_ACK       2u              /* the reader took {surface_id, frame, epoch} */
++#define VAIL2_CONTROL_STOP      3u              /* stop writing the section */
++#define VAIL2_CTRL_INPUT        4u              /* a 64 B input record: vail2_control + beringia_input_event */
++
++/* IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory: the same bytes as XRGB8888. */
++#define VAIL2_FMT_BGRA          0x42475241u
++
++/*
++ * The section's first 64 bytes. surfaces is the number of live surface records, stop is set when a
++ * STOP control arrived (the section is frozen), control_seq counts the control records (ACK, STOP
++ * and INPUT) processed, and publishes counts the frames copied into a slot.
++ */
++struct vail2_global {
++	uint32_t magic;                 /* VAIL2_MAGIC */
++	uint32_t version;               /* VAIL2_VERSION */
++	uint32_t surfaces;              /* live entries in surface[] */
++	uint32_t stop;                  /* VAIL2_CONTROL_STOP was received */
++	uint64_t control_seq;           /* ACK and STOP controls processed */
++	uint64_t publishes;             /* frames copied into a slot */
++	uint64_t bytes;                 /* the section's size (<= VAIL2_MAX_BYTES) */
++	uint64_t reserved[3];
++};
++
++/*
++ * One surface. publish_seq is the seqlock word: odd while the writer is copying into a slot, even when
++ * latest_frame/latest_slot name a stable slot. The reader retries when it changes. slot_size is the
++ * capacity of each slot (>= stride * height, page aligned).
++ */
++struct vail2_surface {
++	uint32_t id;                    /* the surface id: VAIL2_DESKTOP or a capture surface_id */
++	uint32_t window_id;             /* capture_frame_meta::window_id */
++	int32_t window_x;               /* guest window's top-left, screen points (capture_frame_meta::window_x) */
++	int32_t window_y;
++	uint64_t epoch;                 /* changes on a resize or a new capture stream */
++	uint32_t width;
++	uint32_t height;
++	uint32_t stride;                /* bytes per row */
++	uint32_t format;                /* VAIL2_FMT_BGRA */
++	uint64_t latest_frame;          /* the frame in latest_slot */
++	uint32_t latest_slot;           /* 0..VAIL2_SLOTS-1 */
++	uint32_t flags;                 /* VAIL2_SURFACE_LIVE while the surface is in the section */
++	uint64_t slot_off[VAIL2_SLOTS]; /* offsets from the section's base, 4 KiB aligned */
++	uint64_t slot_size;             /* capacity of each slot, page aligned */
++	uint64_t publish_seq;           /* +2 per publish; odd means a copy is in flight */
++	uint64_t reserved[5];
++};
++
++/* The reader -> relay control message; 32 bytes, one write per record. */
++struct vail2_control {
++	uint32_t type;                  /* VAIL2_CONTROL_* / VAIL2_CTRL_INPUT */
++	uint32_t surface_id;
++	uint32_t reserved;              /* 0 */
++	uint32_t reserved2;             /* 0 */
++	uint64_t frame;
++	uint64_t epoch;
++};
++
++/* The 64-byte reader -> relay record on the control channel; the event as the guest reads it (abi.h: type
++ * BERINGIA_INPUT_KEY, _POINTER or _SCROLL, pointer x/y on the HID axes 0..32767). */
++struct vail2_input {
++	struct vail2_control control;   /* type = VAIL2_CTRL_INPUT, surface_id = the surface it was aimed at */
++	struct beringia_input_event event;
++};
++
++static inline uint64_t vail2_align4k(uint64_t n)
++{
++	return (n + 4095u) & ~(uint64_t)4095u;
++}
++
++#if defined(__cplusplus)
++#define VAIL2_ASSERT(c, m) static_assert(c, m)
++#else
++#define VAIL2_ASSERT(c, m) _Static_assert(c, m)
++#endif
++
++VAIL2_ASSERT(sizeof(struct vail2_global) == VAIL2_GLOBAL_BYTES, "VAIL v2: global header");
++VAIL2_ASSERT(sizeof(struct vail2_surface) == VAIL2_SURFACE_BYTES, "VAIL v2: surface record");
++VAIL2_ASSERT(offsetof(struct vail2_surface, window_x) == 8, "VAIL v2: surface window_x offset");
++VAIL2_ASSERT(offsetof(struct vail2_surface, window_y) == 12, "VAIL v2: surface window_y offset");
++VAIL2_ASSERT(sizeof(struct vail2_control) == 32, "VAIL v2: control message");
++VAIL2_ASSERT(sizeof(struct beringia_input_event) == 32, "VAIL v2: input event");
++VAIL2_ASSERT(sizeof(struct vail2_input) == 64, "VAIL v2: input record");
++VAIL2_ASSERT(offsetof(struct vail2_input, event) == 32, "VAIL v2: input event offset");
++VAIL2_ASSERT(VAIL2_SURFACE_OFF + VAIL2_MAX_SURFACES * VAIL2_SURFACE_BYTES <= VAIL2_DATA_OFF,
++	     "VAIL v2: the surface table ends before the slot area");
++VAIL2_ASSERT(VAIL2_SURFACE_OFF >= VAIL2_GLOBAL_BYTES, "VAIL v2: the global header precedes the table");
++
++#endif /* BERINGIA_VAIL2_H */

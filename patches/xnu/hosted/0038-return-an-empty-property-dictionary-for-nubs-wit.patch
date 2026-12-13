@@ -10,6 +10,8 @@ property table, so io_service_get_matching_service (which walks every
 service for _copyPropertiesForMatching) faulted, in ramrod. Return an
 empty dictionary instead. With this and the world-switch UMIP clear, the
 recovery launchd runs the whole boot sequence and reboots deliberately.
+
+(cherry picked from commit 86ca09145bf3d75b1df931bb8b66b84346a7599a)
 ---
  iokit/Kernel/IORegistryEntry.cpp | 6 ++++++
  1 file changed, 6 insertions(+)

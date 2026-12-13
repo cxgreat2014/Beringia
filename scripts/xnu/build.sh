@@ -13,7 +13,7 @@ obj=$BERINGIA_BUILD/xnu/obj
 [ -x "$tc/binx86/target-clang" ] || die "no toolchain at $tc (scripts/toolchain/setup.sh)"
 [ -f "$BERINGIA_XNU_MK" ] || die "no $BERINGIA_XNU_MK (scripts/toolchain/setup.sh)"
 [ -d "$BERINGIA_XNU_SRC" ] || die "no XNU source (scripts/xnu/prepare.sh)"
-[ "$target" = installhdrs ] || [ -f "$BERINGIA_FAKEROOT/usr/local/lib/kernel-x86_64/libfirehose_kernel.a" ] ||
+[ "$target" = installhdrs ] || [ -f "$BERINGIA_FAKEROOT/usr/local/lib/kernel/libfirehose_kernel.a" ] ||
 	die "no fakeroot (scripts/xnu/fakeroot.sh)"
 
 # iig outputs (DriverKit interface headers): Apple's iig compiler is not public, the generated files are arch independent.
@@ -46,5 +46,4 @@ exec make -C "$BERINGIA_XNU_SRC" "$target" \
 	DEPLOYMENT_LINKER_FLAGS="-Wl,-macosx_version_min,26.0" \
 	RC_DARWIN_KERNEL_VERSION="$XNU_DARWIN_VERSION" RC_ProjectSourceVersion="$XNU_PROJECT_VERSION" \
 	BUILD_LTO=0 BOUND_CHECKS=0 BUILD_WERROR=0 MAKEJOBS=-j"$BERINGIA_JOBS" \
-	LD_KERNEL_ARCHIVES="-L$BERINGIA_FAKEROOT/usr/local/lib/kernel-x86_64 -lfirehose_kernel" \
 	OBJROOT="$obj" SYMROOT="$BERINGIA_BUILD/xnu/sym" DSTROOT="$BERINGIA_BUILD/xnu/dst"

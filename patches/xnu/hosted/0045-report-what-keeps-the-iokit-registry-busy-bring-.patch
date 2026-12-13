@@ -8,6 +8,8 @@ quiet in 60-second steps from a minute after the platform starts, so
 waitQuietWithOptions prints the busy leaves on every timeout. A user
 IOKitWaitQuiet() (WindowServer is blocked in one) waits forever without
 saying what for.
+
+(cherry picked from commit f6607379aa23992b2562ff91030cae579588e56a)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 26 ++++++++++++++++++++++++++
  1 file changed, 26 insertions(+)

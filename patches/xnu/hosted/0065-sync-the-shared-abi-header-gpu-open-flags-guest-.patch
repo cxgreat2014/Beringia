@@ -4,6 +4,7 @@ Date: Mon, 7 Dec 2026 04:23:04 +0900
 Subject: [PATCH] hosted: sync the shared abi header (GPU open flags, guest map
  base)
 
+(cherry picked from commit 452b481750fdfec102c66e74bcc43a5722538247)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 14 +++++++++++++-
  1 file changed, 13 insertions(+), 1 deletion(-)

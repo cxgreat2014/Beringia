@@ -8,15 +8,17 @@ EXC_BAD_INSTRUCTION / EXC_ARITHMETIC. This is what made the recovery
 launchd's crash legible: EXC_BAD_ACCESS with fault address 0 (a NULL
 pointer passed to a string/memory routine), rather than a bare
 "initproc failed to start".
+
+(cherry picked from commit b0ff3d954153ba9666a5364460cfb220df4299b1)
 ---
  osfmk/kern/exception.c | 26 ++++++++++++++++++++++++++
  1 file changed, 26 insertions(+)
 
 diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
-index 49c0c53..d2aacbd 100644
+index 29d7dbe..2373cbc 100644
 --- a/osfmk/kern/exception.c
 +++ b/osfmk/kern/exception.c
-@@ -100,6 +100,28 @@
+@@ -101,6 +101,28 @@
  #include <libkern/coreanalytics/coreanalytics.h>
  
  #include <sys/code_signing.h> /* for developer mode state */
@@ -45,7 +47,7 @@ index 49c0c53..d2aacbd 100644
  
  bool panic_on_exception_triage = false;
  
-@@ -744,6 +766,8 @@ exception_triage_thread(
+@@ -767,6 +789,8 @@ exception_triage_thread(
  		panic("called exception_triage when it was forbidden by the boot environment");
  	}
  
@@ -54,7 +56,7 @@ index 49c0c53..d2aacbd 100644
  	/*
  	 * Try to raise the exception at the activation level.
  	 */
-@@ -981,6 +1005,8 @@ bsd_exception(
+@@ -977,6 +1001,8 @@ bsd_exception(
  	task = current_task();
  	mutex = &task->itk_lock_data;
  

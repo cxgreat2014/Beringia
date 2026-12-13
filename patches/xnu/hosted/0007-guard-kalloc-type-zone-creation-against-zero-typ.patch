@@ -8,13 +8,15 @@ With upstream LLVM there is no Apple type summary, so every kalloc_type view
 is data-only: kalloc_type_view_copy routes them to the data heap and counts
 none for typed-zone creation. Guard the fixed/var iterators against kt_count==0
 (the macOS-DroidVM Linux bring-up uses the same degraded configuration).
+
+(cherry picked from commit 72b4ff1d14dbbc9d2ff3829ca64d2ec44425b3c7)
 ---
  osfmk/i386/trap.c   | 4 ++++
  osfmk/kern/kalloc.c | 7 +++++++
  2 files changed, 11 insertions(+)
 
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index 4a22967..eef1043 100644
+index f0f332c..80b9e57 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -60,6 +60,7 @@
@@ -36,7 +38,7 @@ index 4a22967..eef1043 100644
  		goto debugger_entry;
  
 diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
-index 5c0d35a..b77d9f0 100644
+index 74b028f..ce8414f 100644
 --- a/osfmk/kern/kalloc.c
 +++ b/osfmk/kern/kalloc.c
 @@ -64,6 +64,7 @@
@@ -47,7 +49,7 @@ index 5c0d35a..b77d9f0 100644
  #include "mach/vm_types.h"
  #include <mach/boolean.h>
  #include <mach/sdt.h>
-@@ -1905,6 +1906,9 @@ kalloc_type_view_init_fixed(void)
+@@ -1868,6 +1869,9 @@ kalloc_type_view_init_fixed(void)
  	 * all kalloc type views in kt_buffer.
  	 */
  	kt_count = kalloc_type_view_parse(KTV_FIXED);
@@ -57,7 +59,7 @@ index 5c0d35a..b77d9f0 100644
  	assert(kt_count < KALLOC_TYPE_SIZE_MASK);
  
  #if MACH_ASSERT
-@@ -2025,6 +2029,9 @@ kalloc_type_view_init_var(void)
+@@ -1988,6 +1992,9 @@ kalloc_type_view_init_var(void)
  	 * aren't rediected in kt_buffer.
  	 */
  	kt_count = kalloc_type_view_parse(KTV_VAR);

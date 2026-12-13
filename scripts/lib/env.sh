@@ -42,11 +42,11 @@ unset _beringia_n
 
 # Pinned upstreams.
 : "${XNU_GIT:=https://github.com/apple-oss-distributions/xnu.git}"
-: "${XNU_TAG:=xnu-12377.1.9}"                                  # macOS 26.0, build 25A353
-: "${XNU_COMMIT:=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea}"
-: "${XNU_PROJECT_VERSION:=12377.1.9}"
-: "${XNU_DARWIN_VERSION:=25.0.0}"
-: "${MACOS_BUILD:=25A353}"
+: "${XNU_TAG:=xnu-12377.121.6}"                                  # macOS 26.5.1, build 25F80 (its kernel: xnu-12377.121.6~2)
+: "${XNU_COMMIT:=ac9718fb1af618d5ce8678d0dc6e8a58f252216f}"
+: "${XNU_PROJECT_VERSION:=12377.121.6}"
+: "${XNU_DARWIN_VERSION:=25.5.0}"
+: "${MACOS_BUILD:=25F80}"
 : "${DROIDVM_GIT:=https://github.com/Droid-VM/macOS-DroidVM}"  # Linux-hosted Darwin toolchain (cctools, MIG, tool shims)
 : "${DROIDVM_COMMIT:=524d27b}"
 : "${LLVM_BIN:=/usr/lib/llvm-21/bin}"

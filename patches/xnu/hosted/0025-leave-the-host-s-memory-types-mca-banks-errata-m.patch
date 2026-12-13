@@ -18,17 +18,21 @@ does not switch:
 
 PCIDs are disabled in code when hosted (Linux tags its translations with
 PCIDs 1..6), instead of relying on the -pmap_pcid_disable boot-arg.
+
+On xnu-12377.121.6, monotonic_x86_64.c is gone; its PMU setup is cpc_early_init in osfmk/x86_64/cpc_x86_64.c, which
+the guard now ends early, as the -nomt_core boot-arg does there.
+(cherry picked from commit 7a92de40b4438285fced34a9478a2c018df518c8)
 ---
- osfmk/i386/acpi.c               | 5 +++++
- osfmk/i386/cpuid.c              | 6 +++++-
- osfmk/i386/machine_check.c      | 6 ++++++
- osfmk/i386/mtrr.c               | 6 ++++++
- osfmk/x86_64/monotonic_x86_64.c | 4 +++-
- osfmk/x86_64/pmap_pcid.c        | 8 ++++++++
+ osfmk/i386/acpi.c          | 5 +++++
+ osfmk/i386/cpuid.c         | 6 +++++-
+ osfmk/i386/machine_check.c | 6 ++++++
+ osfmk/i386/mtrr.c          | 6 ++++++
+ osfmk/x86_64/cpc_x86_64.c  | 4 +++-
+ osfmk/x86_64/pmap_pcid.c   | 8 ++++++++
  6 files changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/osfmk/i386/acpi.c b/osfmk/i386/acpi.c
-index 9559ee1..19e9f53 100644
+index 86d2061..fe398a0 100644
 --- a/osfmk/i386/acpi.c
 +++ b/osfmk/i386/acpi.c
 @@ -528,6 +528,11 @@ extern char real_mode_bootstrap_base[];
@@ -75,7 +79,7 @@ index 08cbc0f..5f8f489 100644
  		wrmsr64(MSR_IA32_TSX_CTRL, MSR_IA32_TSXCTRL_TSX_CPU_CLEAR | MSR_IA32_TSXCTRL_RTM_DISABLE);
  		cpuid_tsx_disabled = true;
 diff --git a/osfmk/i386/machine_check.c b/osfmk/i386/machine_check.c
-index 6a9a831..9ccc1bf 100644
+index 25d82ec..c164001 100644
 --- a/osfmk/i386/machine_check.c
 +++ b/osfmk/i386/machine_check.c
 @@ -26,6 +26,7 @@
@@ -122,21 +126,21 @@ index 4b5020f..040c9e8 100644
  	cr0 = get_cr0();
  	cr4 = get_cr4();
  
-diff --git a/osfmk/x86_64/monotonic_x86_64.c b/osfmk/x86_64/monotonic_x86_64.c
-index 6274ce9..53bba4d 100644
---- a/osfmk/x86_64/monotonic_x86_64.c
-+++ b/osfmk/x86_64/monotonic_x86_64.c
-@@ -26,6 +26,7 @@
-  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
-  */
+diff --git a/osfmk/x86_64/cpc_x86_64.c b/osfmk/x86_64/cpc_x86_64.c
+index 8a8aca2..8fda025 100644
+--- a/osfmk/x86_64/cpc_x86_64.c
++++ b/osfmk/x86_64/cpc_x86_64.c
+@@ -24,6 +24,7 @@
+ //
+ // @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  
 +#include <beringia_hosted.h>
- #include <i386/cpu_data.h>
+ #include <stdint.h>
+ #include <kern/kalloc.h>
  #include <i386/cpuid.h>
- #include <i386/lapic.h>
-@@ -365,7 +366,8 @@ mt_microstackshot_start_arch(uint64_t period)
+@@ -351,7 +352,8 @@ _cpc_lapic_pmi(x86_saved_state_t *state)
  void
- mt_early_init(void)
+ cpc_early_init(void)
  {
 -	if (PE_parse_boot_argn("-nomt_core", NULL, 0)) {
 +	/* BERINGIA: the PMU (fixed counters, GLOBAL_CTRL, the PMI vector) belongs to the host. */

@@ -9,6 +9,8 @@ physmap and double-map PML4 slots are the ones the host left free, the
 physmap reaches the top of hosted RAM, and the kernel virtual space ends
 below the host's region of slot 511. KERNEL_DBLMAP_PML4_INDEX becomes a
 variable for that.
+
+(cherry picked from commit 47fec1bf222d9208f40de86d4bc76f66c5d630d0)
 ---
  osfmk/i386/i386_init.c | 23 +++++++++++++++++++++++
  osfmk/i386/pmap.h      |  3 ++-
@@ -16,7 +18,7 @@ variable for that.
  3 files changed, 31 insertions(+), 1 deletion(-)
 
 diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
-index 5012de8..b67afef 100644
+index d66e3f8..810c19b 100644
 --- a/osfmk/i386/i386_init.c
 +++ b/osfmk/i386/i386_init.c
 @@ -66,6 +66,7 @@
@@ -27,7 +29,7 @@ index 5012de8..b67afef 100644
  #include <kern/misc_protos.h>
  #include <kern/startup.h>
  #include <kern/clock.h>
-@@ -152,6 +153,7 @@ pml4_entry_t            *IdlePML4;
+@@ -153,6 +154,7 @@ pml4_entry_t            *IdlePML4;
  
  int                     kernPhysPML4Index;
  int                     kernPhysPML4EntryCount;
@@ -35,7 +37,7 @@ index 5012de8..b67afef 100644
  
  /*
   * These are 4K mapping page table pages from KPTphys[] that we wound
-@@ -307,6 +309,10 @@ physmap_init(uint8_t phys_random_L3, uint64_t *new_physmap_base, uint64_t *new_p
+@@ -308,6 +310,10 @@ physmap_init(uint8_t phys_random_L3, uint64_t *new_physmap_base, uint64_t *new_p
  	 * XXX all enumerated device, then add more for hot-pluggable devices.
  	 */
  	highest_physaddr = kernelBootArgs->PhysicalMemorySize + 4 * GB;
@@ -46,7 +48,7 @@ index 5012de8..b67afef 100644
  
  	/*
  	 * Calculate the number of PML4 entries we'll need.  The total number of entries is
-@@ -331,6 +337,10 @@ physmap_init(uint8_t phys_random_L3, uint64_t *new_physmap_base, uint64_t *new_p
+@@ -332,6 +338,10 @@ physmap_init(uint8_t phys_random_L3, uint64_t *new_physmap_base, uint64_t *new_p
  	}
  
  	kernPhysPML4Index = KERNEL_KEXTS_INDEX - kernPhysPML4EntryCount;        /* utb: KERNEL_PHYSMAP_PML4_INDEX */
@@ -57,7 +59,7 @@ index 5012de8..b67afef 100644
  
  	/*
  	 * XXX: Make sure that the addresses returned for physmapL3 and physmapL2 plus their extents
-@@ -411,6 +421,16 @@ Idle_PTs_init(void)
+@@ -412,6 +422,16 @@ Idle_PTs_init(void)
  	fillkpt(IdlePML4 + KERNEL_PML4_INDEX,
  	    INTEL_PTE_WRITE, (uintptr_t)ID_MAP_VTOP(IdlePDPT), 0, 1);
  
@@ -74,7 +76,7 @@ index 5012de8..b67afef 100644
  	postcode(VSTART_PHYSMAP_INIT);
  
  	/*
-@@ -1149,6 +1169,9 @@ extern uint64_t idt64_hndl_table0[];
+@@ -1154,6 +1174,9 @@ extern uint64_t idt64_hndl_table0[];
  void
  doublemap_init(uint8_t randL3)
  {
@@ -85,7 +87,7 @@ index 5012de8..b67afef 100644
  	dblallocs++;
  
 diff --git a/osfmk/i386/pmap.h b/osfmk/i386/pmap.h
-index 6ef6e17..6a7ad49 100644
+index 4eb51a4..a37fe26 100644
 --- a/osfmk/i386/pmap.h
 +++ b/osfmk/i386/pmap.h
 @@ -209,7 +209,8 @@ extern int      kernPhysPML4EntryCount;
@@ -99,7 +101,7 @@ index 6ef6e17..6a7ad49 100644
  #define KERNEL_BASE                     (0ULL - (NBPML4 * KERNEL_PML4_COUNT))
  #define KERNEL_BASEMENT                 (KERNEL_BASE - NBPML4)  /* Basement uses one PML4 entry */
 diff --git a/osfmk/x86_64/pmap.c b/osfmk/x86_64/pmap.c
-index 33b1f20..b121737 100644
+index 1827a78..fe813cf 100644
 --- a/osfmk/x86_64/pmap.c
 +++ b/osfmk/x86_64/pmap.c
 @@ -88,6 +88,7 @@
@@ -110,7 +112,7 @@ index 33b1f20..b121737 100644
  #include <string.h>
  #include <mach_ldebug.h>
  
-@@ -572,6 +573,11 @@ pmap_bootstrap(
+@@ -571,6 +572,11 @@ pmap_bootstrap(
  		printf("EFI32: kernel virtual space limited to 4GB\n");
  		virtual_end = VM_MAX_KERNEL_ADDRESS_EFI32;
  	}

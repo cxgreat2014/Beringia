@@ -12,6 +12,8 @@ forever on its first hw.osenvironment sysctl, right after the ignition
 banner (thread dump: _sysctl_osenvironment on osenvironment_initialized).
 Call it in BeringiaPlatform::start. With this, launchd completes the
 ignition sequence.
+
+(cherry picked from commit e75cd88696906be77cdb2db3e66afe3248996423)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 4 ++++
  1 file changed, 4 insertions(+)

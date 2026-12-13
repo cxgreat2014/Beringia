@@ -8,6 +8,8 @@ makes interrupt() print every thread with its state, priority, wait event,
 continuation and a frame-pointer backtrace from its saved kernel state, on
 the host console. machine_idle delivers it, like the timer and IPIs, through
 the timer software interrupt. Symbolize with tools/debug/symbolize.py.
+
+(cherry picked from commit 7ce5e54d5aca903b41b86c3ddcb7a720f20d8f4e)
 ---
  EXTERNAL_HEADERS/beringia/abi.h    |  1 +
  EXTERNAL_HEADERS/beringia_hosted.h |  2 +
@@ -41,7 +43,7 @@ index d102bf0..6b12620 100644
  
  #endif /* _BERINGIA_HOSTED_H_ */
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index f767f55..3a985a8 100644
+index f030249..73bc97c 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -186,8 +186,9 @@ machine_idle(void)
@@ -57,7 +59,7 @@ index f767f55..3a985a8 100644
  		} else {
  			pal_hlt();
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index 838f5c7..a8852d8 100644
+index 9f72e9c..2f7b214 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -395,7 +395,7 @@ interrupt(x86_saved_state_t *state)

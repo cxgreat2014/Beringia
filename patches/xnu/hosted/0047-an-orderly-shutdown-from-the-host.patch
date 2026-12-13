@@ -19,6 +19,8 @@ ask for a shutdown, and the kernel path is the one a power key takes:
 
 The bits are cleared in interrupt()'s fetch-and like the others (otherwise
 idle would keep finding them set), and idle wakes for them.
+
+(cherry picked from commit e031d29de23e5dc58aa2fbdb081939f62f217e19)
 ---
  EXTERNAL_HEADERS/beringia/abi.h    |  2 +
  EXTERNAL_HEADERS/beringia_hosted.h |  6 +++
@@ -59,7 +61,7 @@ index cd6f7ce..1483202 100644
  
  #endif /* _BERINGIA_HOSTED_H_ */
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
-index c23e7fd..a84476c 100644
+index ffe7ce0..fb8ea3b 100644
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
 @@ -102,6 +102,7 @@
@@ -97,7 +99,7 @@ index 1ded7fc..903e934 100644
  	if (reboot) {
  		printf("MACH Reboot\n");
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index 3a985a8..702e45e 100644
+index 73bc97c..5e7ab16 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -187,7 +187,8 @@ machine_idle(void)
@@ -111,7 +113,7 @@ index 3a985a8..702e45e 100644
  			}
  		} else {
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index a8852d8..6050a21 100644
+index 2f7b214..b7f9c96 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -395,7 +395,8 @@ interrupt(x86_saved_state_t *state)

@@ -3,12 +3,13 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Fri, 27 Nov 2026 11:33:07 +0800
 Subject: [PATCH] hosted: add a boot argument to suppress user core dumps
 
+(cherry picked from commit d26ee64591806a82816e70cec85e9e2731b32b15)
 ---
  bsd/kern/kern_core.c | 7 +++++++
  1 file changed, 7 insertions(+)
 
 diff --git a/bsd/kern/kern_core.c b/bsd/kern/kern_core.c
-index 94c4ec8..f8f25f3 100644
+index b422eaa..3ea3d85 100644
 --- a/bsd/kern/kern_core.c
 +++ b/bsd/kern/kern_core.c
 @@ -58,6 +58,7 @@
@@ -19,7 +20,7 @@ index 94c4ec8..f8f25f3 100644
  
  #include <vm/vm_kern_xnu.h>
  #include <vm/vm_protos.h> /* last */
-@@ -120,6 +121,12 @@ is_coredump_eligible(proc_t core_proc)
+@@ -124,6 +125,12 @@ is_coredump_eligible(proc_t core_proc)
  
  	vfs_context_t ctx = vfs_context_current();
  	kauth_cred_t cred = vfs_context_ucred(ctx);

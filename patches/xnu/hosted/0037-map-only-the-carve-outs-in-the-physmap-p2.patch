@@ -10,12 +10,14 @@ at stake). physmap_init_L2 now leaves a 2 MiB block unmapped unless it is
 inside a conventional EFI memory-map range, which on a hosted boot is
 exactly the carve-outs. Verified: the recovery ramdisk still boots to
 ignition-complete with no new faults.
+
+(cherry picked from commit 3e94767ee33c6309b2f44d877f1a59683b0c5b2f)
 ---
  osfmk/i386/i386_init.c | 45 +++++++++++++++++++++++++++++++++++++-----
  1 file changed, 40 insertions(+), 5 deletions(-)
 
 diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
-index b67afef..0874070 100644
+index 810c19b..71a3e9c 100644
 --- a/osfmk/i386/i386_init.c
 +++ b/osfmk/i386/i386_init.c
 @@ -67,6 +67,7 @@
@@ -26,7 +28,7 @@ index b67afef..0874070 100644
  #include <kern/misc_protos.h>
  #include <kern/startup.h>
  #include <kern/clock.h>
-@@ -232,6 +233,36 @@ x86_64_post_sleep(uint64_t new_cr3)
+@@ -233,6 +234,36 @@ x86_64_post_sleep(uint64_t new_cr3)
  // NPHYSMAP is determined by the maximum supported RAM size plus 4GB to account
  // the PCI hole (which is less 4GB but not more).
  
@@ -63,7 +65,7 @@ index b67afef..0874070 100644
  static int
  physmap_init_L2(uint64_t *physStart, pt_entry_t **l2ptep)
  {
-@@ -245,11 +276,15 @@ physmap_init_L2(uint64_t *physStart, pt_entry_t **l2ptep)
+@@ -246,11 +277,15 @@ physmap_init_L2(uint64_t *physStart, pt_entry_t **l2ptep)
  	}
  
  	for (i = 0; i < NPDPG; i++) {

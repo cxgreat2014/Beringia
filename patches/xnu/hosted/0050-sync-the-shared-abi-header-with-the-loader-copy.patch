@@ -6,6 +6,8 @@ Subject: [PATCH] hosted: sync the shared abi header with the loader copy
 The kext-only host calls 36-38 (input, network) were added to the loader's copy
 only; scripts/xnu/export.sh refuses to export while the two differ. The ABI
 version does not change (kext-only calls).
+
+(cherry picked from commit 393cdbeca9a0b06f51464b0ac4ff9aa62fae57ca)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 37 +++++++++++++++++++++++++++++++++
  1 file changed, 37 insertions(+)

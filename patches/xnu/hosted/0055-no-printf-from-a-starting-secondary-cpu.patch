@@ -8,6 +8,8 @@ pmap_pcid_configure prints with printf when the boot arguments carry
 thread, and a secondary CPU configures its PCIDs from i386_init_slave before it
 has one: it hung there with interrupts off (run 20261130-092135). The boot CPU
 still says it; kprintf stays on every CPU.
+
+(cherry picked from commit 83bcc6e8ade3a0f281fce4c174a786603ea1cedc)
 ---
  osfmk/x86_64/pmap_pcid.c | 8 +++++++-
  1 file changed, 7 insertions(+), 1 deletion(-)

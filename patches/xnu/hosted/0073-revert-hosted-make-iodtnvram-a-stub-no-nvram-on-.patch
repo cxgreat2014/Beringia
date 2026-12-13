@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Sat, 12 Dec 2026 13:50:29 +0900
+Subject: [PATCH] Revert "hosted: make IODTNVRAM a stub (no NVRAM on the hosted
+ platform)"
+
+This reverts commit d299bab48ea10ef7680c37dab1026d587f9220dc.
+
+(cherry picked from commit 9b84c727d6d5d9975eb6bb064aadb23912bbe826)
+---
+ iokit/Kernel/IONVRAM.cpp | 7 -------
+ 1 file changed, 7 deletions(-)
+
+diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
+index 62ad6d4..2ab61e0 100644
+--- a/iokit/Kernel/IONVRAM.cpp
++++ b/iokit/Kernel/IONVRAM.cpp
+@@ -29,7 +29,6 @@
+ 
+ #define IOKIT_ENABLE_SHARED_PTR
+ 
+-#include <beringia_hosted.h>
+ #include <AssertMacros.h>
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IONVRAM.h>
+@@ -1447,12 +1446,6 @@ IODTNVRAM::start(IOService *provider)
+ 
+ 	DEBUG_ALWAYS("...\n");
+ 
+-	/* BERINGIA: there is no NVRAM on the hosted platform; keep IODTNVRAM as a stub (processTopLevel requires the
+-	 * object to exist) without initializing a format handler, which would need /chosen/nvram-* properties. */
+-	if (beringia_hosted()) {
+-		return true;
+-	}
+-
+ 	require(super::start(provider), fail);
+ 
+ 	// Check if our overridden init function was called

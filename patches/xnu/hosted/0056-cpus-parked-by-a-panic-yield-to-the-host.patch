@@ -9,12 +9,14 @@ a parked CPU would never run Linux again: RCU stalls, a soft lockup and a WSL
 kernel panic (run 20261130-092540). Parked CPUs now make a host call every 1024
 spins: once the run is over every host call ends the calling CPU, and until
 then the host runs its own work.
+
+(cherry picked from commit 5a795f59fc19f63bec0b04aa461cee0efee4ac59)
 ---
  osfmk/i386/mp.c | 12 ++++++++++++
  1 file changed, 12 insertions(+)
 
 diff --git a/osfmk/i386/mp.c b/osfmk/i386/mp.c
-index b385bfb..5595622 100644
+index f693bbf..bf24fd0 100644
 --- a/osfmk/i386/mp.c
 +++ b/osfmk/i386/mp.c
 @@ -66,6 +66,7 @@
@@ -25,7 +27,7 @@ index b385bfb..5595622 100644
  #include <i386/mp_events.h>
  #include <i386/lapic.h>
  #include <i386/cpuid.h>
-@@ -1887,7 +1888,18 @@ mp_kdp_wait(boolean_t flush, boolean_t isNMI)
+@@ -1893,7 +1894,18 @@ mp_kdp_wait(boolean_t flush, boolean_t isNMI)
  		stackshot_aux_cpu_entry();
  	}
  

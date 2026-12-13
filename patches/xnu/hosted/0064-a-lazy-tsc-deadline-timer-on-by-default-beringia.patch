@@ -14,6 +14,8 @@ timer fires, as the TSC-deadline MSR reads 0 once it has fired.
 Measured (T15): 61% fewer timer calls in a run; a pipe round trip in
 macOS 58 us instead of 127, a thread round trip 41 us instead of 128.
 Boot-arg beringia_lazytimer=0 sends every deadline, as before.
+
+(cherry picked from commit 0288ef179e8bd7c1910f84c52ae0a594a335ef1f)
 ---
  EXTERNAL_HEADERS/beringia_hosted.h |  4 +++-
  osfmk/i386/lapic_native.c          | 14 ++++++++++++++
@@ -37,7 +39,7 @@ index d9b5ac3..ad8b386 100644
  /* End the run from halt_all_cpus: reason 0 halt, 1 reboot. */
  void beringia_halt(unsigned int reason) __attribute__((noreturn));
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index 029980f..5055d42 100644
+index 9696206..8036d0b 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -856,6 +856,20 @@ lapic_set_tsc_deadline_timer(uint64_t deadline)

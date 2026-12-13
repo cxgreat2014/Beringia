@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 12:01:33 +0800
 Subject: [PATCH] hosted: getProperty returns NULL for a nub with no property
  table
 
+(cherry picked from commit 411de22a327b71e3ea38fd2f70c6469735c54721)
 ---
  iokit/Kernel/IORegistryEntry.cpp | 5 +++++
  1 file changed, 5 insertions(+)

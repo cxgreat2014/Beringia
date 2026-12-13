@@ -9,12 +9,14 @@ which AppleImage4 and AMFI register; a bare hosted kernel (no kernel
 collection yet) has neither, and the trust cache library itself lives in
 AMFI. Hosted, without them, queries find nothing and loads are refused.
 To be removed once the kernel collection provides the kexts (ROADMAP M4).
+
+(cherry picked from commit e1cfc3cdc4e15584d4ca0301e6989586ef408cd1)
 ---
  bsd/kern/kern_trustcache.c | 30 ++++++++++++++++++++++++++++++
  1 file changed, 30 insertions(+)
 
 diff --git a/bsd/kern/kern_trustcache.c b/bsd/kern/kern_trustcache.c
-index e10a7fe..fcc0f80 100644
+index 4b1e8a9..f78cff3 100644
 --- a/bsd/kern/kern_trustcache.c
 +++ b/bsd/kern/kern_trustcache.c
 @@ -20,6 +20,7 @@

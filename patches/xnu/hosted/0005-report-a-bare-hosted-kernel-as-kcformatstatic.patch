@@ -3,6 +3,7 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 03:32:15 +0800
 Subject: [PATCH] hosted: report a bare hosted kernel as KCFormatStatic
 
+(cherry picked from commit d970c2459b7c1aafe53c68cd63dc5dfd3a70b713)
 ---
  pexpert/gen/kcformat.c | 9 ++++++++-
  1 file changed, 8 insertions(+), 1 deletion(-)

@@ -7,12 +7,14 @@ Subject: [PATCH] hosted: enable memdev pmd0= boot arguments for a RAM-disk
 The loader can then place an HFS+ image in the carve-out, reserve it in
 the EFI memory map and boot it as md0 (rd=md0), which is the simplest
 first root filesystem: no disk driver needed.
+
+(cherry picked from commit c92b786201effe970d243a91127b1802d7080295)
 ---
  config/MASTER.x86_64 | 3 +++
  1 file changed, 3 insertions(+)
 
 diff --git a/config/MASTER.x86_64 b/config/MASTER.x86_64
-index ca0de16..a1da95f 100644
+index e27d6d0..b6c1e18 100644
 --- a/config/MASTER.x86_64
 +++ b/config/MASTER.x86_64
 @@ -88,6 +88,9 @@ options     CONFIG_MACF_LAZY_VNODE_LABELS   # Turn on labels, don't preallocate

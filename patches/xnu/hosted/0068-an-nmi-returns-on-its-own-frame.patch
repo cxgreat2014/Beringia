@@ -21,6 +21,8 @@ No hosted NMI goes through the dispatch any more, so the guards added for it go:
 task and CR0.TS ones, return_to_iret's, interrupt()'s early return for T_NMI, idt64_nmi's stay-on-the-interrupted-
 stack fallback, and cpu_desc_load's exception-stack seed. CPU 0's IST2 on its fault stack and the shadow task CR3
 seed stay: the new path runs on the first and loads the second.
+
+(cherry picked from commit 67854372cdd8862b520fdede2bbcb70531d26c98)
 ---
  EXTERNAL_HEADERS/beringia_hosted.h |   2 +
  osfmk/i386/i386_init.c             |   4 +
@@ -44,10 +46,10 @@ index ad8b386..4124d24 100644
  void beringia_console_write(const char *s, unsigned long len);
  void beringia_random(void *out, unsigned long len);
 diff --git a/osfmk/i386/i386_init.c b/osfmk/i386/i386_init.c
-index b599c6b..016c465 100644
+index 34a40b7..59b65d5 100644
 --- a/osfmk/i386/i386_init.c
 +++ b/osfmk/i386/i386_init.c
-@@ -1275,6 +1275,10 @@ doublemap_init(uint8_t randL3)
+@@ -1280,6 +1280,10 @@ doublemap_init(uint8_t randL3)
  	idt64_hndl_table0[1] = DBLMAP(idt64_hndl_table0[1]);    /* 64-bit exit trampoline */
  	idt64_hndl_table0[3] = DBLMAP(idt64_hndl_table0[3]);    /* 32-bit exit trampoline */
  	idt64_hndl_table0[6] = (uint64_t)(uintptr_t)&kernel_stack_mask;
@@ -97,7 +99,7 @@ index 975fdff..a384411 100644
  
  	postcode(CPU_DESC_LOAD_GDT);
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index a10d86e..fdf9d04 100644
+index 31cce9e..26c51e2 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -391,16 +391,6 @@ interrupt(x86_saved_state_t *state)

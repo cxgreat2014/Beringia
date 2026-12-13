@@ -7,13 +7,15 @@ The rtclock heartbeat and the setPop / lapic_set_tsc_deadline_timer prints
 were added to find the lost timer (it was the host LAPIC being reset, see
 "never reprogram the host's local APIC"). The host-requested thread dump
 covers what they were for.
+
+(cherry picked from commit 9093fe344daf31207a32dbd145efff0c1aa1f025)
 ---
  osfmk/i386/lapic_native.c |  5 -----
  osfmk/i386/rtclock.c      | 18 ------------------
  2 files changed, 23 deletions(-)
 
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index dbe0416..4b0b747 100644
+index 3da9889..36cd26d 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -852,11 +852,6 @@ lapic_set_timer_fast(
@@ -29,7 +31,7 @@ index dbe0416..4b0b747 100644
  	if (beringia_hosted()) {
  		beringia_call(BERINGIA_CALL_SET_TIMER, deadline, 0);
 diff --git a/osfmk/i386/rtclock.c b/osfmk/i386/rtclock.c
-index b049a53..375b78e 100644
+index 4c5892d..1cd81a9 100644
 --- a/osfmk/i386/rtclock.c
 +++ b/osfmk/i386/rtclock.c
 @@ -424,17 +424,6 @@ rtclock_intr(

@@ -20,6 +20,7 @@ callPlatformFunction("beringia_device_event_register", ...) with it; an older
 kernel answers kIOReturnUnsupported and its kexts poll.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 6c3792416a5a035f2b54bd18f9f6728bf2959021)
 ---
  EXTERNAL_HEADERS/beringia/abi.h    | 14 ++++++-
  EXTERNAL_HEADERS/beringia_hosted.h | 13 +++++++
@@ -122,7 +123,7 @@ index 57d1149..68ead76 100644
  	 * already captures the whole console (including the backtrace) synchronously to a file on the Windows side. */
  	virtual IOByteCount savePanicInfo(UInt8 *buffer, IOByteCount length) APPLE_KEXT_OVERRIDE
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index 702e45e..90510dc 100644
+index 5e7ab16..6c165bb 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -188,7 +188,7 @@ machine_idle(void)
@@ -135,7 +136,7 @@ index 702e45e..90510dc 100644
  			}
  		} else {
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index 498c55d..fdf9d04 100644
+index 17fddb3..26c51e2 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -397,7 +397,7 @@ interrupt(x86_saved_state_t *state)

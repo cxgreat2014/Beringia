@@ -10,6 +10,8 @@ core and 1 thread while CPUID described the whole host package, and
 x86_validate_topology panicked with "1 threads but 2 registered from MADT"
 (run 20261130-085807). Present one package of ncpus single-thread cores sharing
 the last-level cache, with private L1/L2.
+
+(cherry picked from commit e189faefc6f512779057757c9d6e5b846a1e6169)
 ---
  osfmk/i386/cpuid.c | 24 ++++++++++++++++++++++++
  1 file changed, 24 insertions(+)

@@ -12,6 +12,8 @@ dereference the missing table now reports the entry (class, address,
 registry id; the first report with a backtrace) and behaves as for an
 empty table; setProperty gives the entry its table, as init() would
 have. The entry itself is the bug to fix.
+
+(cherry picked from commit c700ceca510c9067a77faa053263464a604d5606)
 ---
  iokit/Kernel/IORegistryEntry.cpp | 64 +++++++++++++++++++++++++++++++-
  1 file changed, 62 insertions(+), 2 deletions(-)

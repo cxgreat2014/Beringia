@@ -7,6 +7,8 @@ cpu_machine_init (now run on every CPU, see the platform expert) and the
 secondary start path call vmx_enable, which sets CR4.VMXE and may write
 IA32_FEATURE_CONTROL: that state is the host's (WSL2 exposes VMX to Linux). The
 hosted kernel offers no hypervisor.
+
+(cherry picked from commit 7e2e13478a326fe33360f162efc57390c16b2ed2)
 ---
  osfmk/i386/vmx/vmx_cpu.c | 5 +++++
  1 file changed, 5 insertions(+)

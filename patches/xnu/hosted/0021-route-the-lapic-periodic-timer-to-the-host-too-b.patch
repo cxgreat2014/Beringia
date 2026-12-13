@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 13:07:47 +0800
 Subject: [PATCH] hosted: route the LAPIC periodic timer to the host too;
  bounded host idle wait
 
+(cherry picked from commit 3fde8642819fde1b1129c86be683f9302835bb9a)
 ---
  osfmk/i386/rtclock_native.c | 14 ++++++++++++++
  1 file changed, 14 insertions(+)

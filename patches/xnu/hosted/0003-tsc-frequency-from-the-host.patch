@@ -6,6 +6,8 @@ Subject: [PATCH] hosted: TSC frequency from the host
 CPUID leaves 0x15/0x16 and the platform MSRs are not usable in a VM; when
 hosted, tsc_init takes the frequency the host measured, as the VMM path
 does.
+
+(cherry picked from commit 8a74c86e64e8c4b73b2b5ffb5035795dcb835b58)
 ---
  osfmk/i386/tsc.c | 14 ++++++++++++++
  1 file changed, 14 insertions(+)

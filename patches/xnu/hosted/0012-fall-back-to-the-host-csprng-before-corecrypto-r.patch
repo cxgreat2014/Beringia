@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 05:13:02 +0800
 Subject: [PATCH] hosted: fall back to the host CSPRNG before corecrypto
  registers
 
+(cherry picked from commit 5942c63a76875e0175b4f3d562d03773972a2391)
 ---
  EXTERNAL_HEADERS/beringia_hosted.h |  1 +
  libkern/crypto/corecrypto_rand.c   | 27 ++++++++++++++++++++++++---

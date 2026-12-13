@@ -6,6 +6,8 @@ Subject: [PATCH] hosted: sync the shared abi header (scroll input records)
 The scroll record (BERINGIA_INPUT_SCROLL, type 3) was added to xnu/include/beringia/abi.h for the host module and
 BeringiaInput; scripts/xnu/export.sh refuses to export while the tree's copy differs. XNU itself does not read input
 records, so the kernel is unchanged and the ABI version stays 4.
+
+(cherry picked from commit b6eee44d76feb50e276000fba9dbcce9b0246a1b)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 8 +++++++-
  1 file changed, 7 insertions(+), 1 deletion(-)

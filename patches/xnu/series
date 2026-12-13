@@ -1,4 +1,4 @@
-# Applied in order onto apple-oss-distributions/xnu tag xnu-12377.1.9 (scripts/xnu/prepare.sh).
+# Applied in order onto apple-oss-distributions/xnu tag xnu-12377.121.6 (scripts/xnu/prepare.sh).
 build/0001-build-xnu-on-a-linux-host-droidvm-build-support.patch
 build/0002-upstream-llvm-has-no-builtin-xnu-type-builtins.patch
 build/0003-stand-ins-for-private-headers-and-symbols-the-pu.patch
@@ -74,3 +74,5 @@ hosted/0069-beringia-privlog-1-names-the-mac-policy-that-ref.patch
 hosted/0070-sync-the-shared-abi-header-sound-host-call-48.patch
 hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch
 hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch
+hosted/0073-revert-hosted-make-iodtnvram-a-stub-no-nvram-on-.patch
+hosted/0074-sync-the-shared-headers-from-native-include-beri.patch

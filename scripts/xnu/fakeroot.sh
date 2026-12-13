@@ -52,7 +52,7 @@ cp -a "$BERINGIA_BUILD/hdrs/xnu/dst/." "$out/"
 log "libfirehose_kernel.a (x86_64)"
 k=$out/System/Library/Frameworks/Kernel.framework/Versions/A
 cc=$tc/binx86/target-clang
-mkdir -p "$BERINGIA_BUILD/firehose" "$out/usr/local/lib/kernel-x86_64"
+mkdir -p "$BERINGIA_BUILD/firehose" "$out/usr/local/lib/kernel"
 GUNYAH_APPLE_TARGET=x86_64-apple-macos26.0 "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -ffreestanding \
 	-nostdinc -fno-stack-protector -mno-implicit-float -fblocks -O2 -std=gnu11 -DKERNEL=1 -DDISPATCH_USE_DTRACE=0 \
 	-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 -DOS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0 -Wno-packed -Wno-deprecated-declarations \
@@ -60,7 +60,7 @@ GUNYAH_APPLE_TARGET=x86_64-apple-macos26.0 "$cc" -target x86_64-apple-macos26.0 
 	-I "$out/usr/local/include/firehose" -I "$BERINGIA_XNU_SRC/EXTERNAL_HEADERS" -I "$BERINGIA_SDK/usr/include" \
 	-I "$("$cc" -print-resource-dir)/include" \
 	-c "$refs/refer-libdispatch/src/firehose/firehose_buffer.c" -o "$BERINGIA_BUILD/firehose/firehose_buffer.o"
-rm -f "$out/usr/local/lib/kernel-x86_64/libfirehose_kernel.a"
-"$tc/toolchain/bin/x86_64-apple-darwin-ar" rcs "$out/usr/local/lib/kernel-x86_64/libfirehose_kernel.a" \
+rm -f "$out/usr/local/lib/kernel/libfirehose_kernel.a"
+"$tc/toolchain/bin/x86_64-apple-darwin-ar" rcs "$out/usr/local/lib/kernel/libfirehose_kernel.a" \
 	"$BERINGIA_BUILD/firehose/firehose_buffer.o"
 log "fakeroot ready: $out"

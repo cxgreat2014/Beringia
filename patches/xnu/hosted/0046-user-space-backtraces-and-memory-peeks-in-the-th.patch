@@ -21,6 +21,8 @@ User memory is read through the task's page tables with pmap_find_pa's walk
 but without its pmap lock: the dump runs in interrupt context on the only CPU
 and the interrupted thread may hold that lock. Pages that are not resident end
 the walk; nothing faults.
+
+(cherry picked from commit 3d205cbfb03b06f2ca7e136f7c095de100a278c9)
 ---
  EXTERNAL_HEADERS/beringia/abi.h |  10 +-
  osfmk/x86_64/beringia.c         | 208 ++++++++++++++++++++++++++++++++

@@ -7,6 +7,8 @@ EXTERNAL_HEADERS/beringia/abi.h is the same MIT header as Beringia's
 xnu/include/beringia/abi.h, which prepare.sh copies over it. The tree's copy
 had fallen behind (no block-call documentation, no BERINGIA_HOSTCALL_BOOT_ARG),
 so a fresh prepare left a modified file behind and export refused to run.
+
+(cherry picked from commit e385921b250f52e0c8f02e505f1b30b986d8ff37)
 ---
  EXTERNAL_HEADERS/beringia/abi.h | 32 +++++++++++++++++++++++---------
  1 file changed, 23 insertions(+), 9 deletions(-)

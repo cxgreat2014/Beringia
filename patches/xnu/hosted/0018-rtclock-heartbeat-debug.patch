@@ -3,12 +3,13 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 12:01:33 +0800
 Subject: [PATCH] hosted: rtclock heartbeat (debug)
 
+(cherry picked from commit 35949efabe3391cbf2ed411613c3d16c996537eb)
 ---
  osfmk/i386/rtclock.c | 12 ++++++++++++
  1 file changed, 12 insertions(+)
 
 diff --git a/osfmk/i386/rtclock.c b/osfmk/i386/rtclock.c
-index ca03c7d..235db63 100644
+index 09fdf59..89a9f09 100644
 --- a/osfmk/i386/rtclock.c
 +++ b/osfmk/i386/rtclock.c
 @@ -40,6 +40,7 @@

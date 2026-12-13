@@ -4,6 +4,7 @@ Date: Thu, 26 Nov 2026 13:57:49 +0800
 Subject: [PATCH] hosted: route LAPIC periodic timer to host; bounded host
  idle; timer-delivery diagnostics
 
+(cherry picked from commit 9e86c812a1e7e63c970358d793dc666a194951a9)
 ---
  osfmk/i386/lapic_native.c | 5 +++++
  osfmk/i386/pmCPU.c        | 3 +++
@@ -11,7 +12,7 @@ Subject: [PATCH] hosted: route LAPIC periodic timer to host; bounded host
  3 files changed, 15 insertions(+)
 
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index 0e9b297..082d246 100644
+index ebc4149..30ff3b1 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -824,6 +824,11 @@ lapic_set_timer_fast(
@@ -27,7 +28,7 @@ index 0e9b297..082d246 100644
  	if (beringia_hosted()) {
  		beringia_call(BERINGIA_CALL_SET_TIMER, deadline, 0);
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index af5069a..ef95350 100644
+index 2189ca9..0cfc44b 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -187,6 +187,9 @@ machine_idle(void)
@@ -41,7 +42,7 @@ index af5069a..ef95350 100644
  			pal_hlt();
  			/* Once woken, re-disable interrupts. */
 diff --git a/osfmk/i386/rtclock.c b/osfmk/i386/rtclock.c
-index 235db63..b049a53 100644
+index 89a9f09..4c5892d 100644
 --- a/osfmk/i386/rtclock.c
 +++ b/osfmk/i386/rtclock.c
 @@ -485,6 +485,13 @@ setPop(uint64_t time)

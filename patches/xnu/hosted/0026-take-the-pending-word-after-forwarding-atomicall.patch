@@ -8,12 +8,14 @@ but the forwarded interrupt is usually the host timer whose handler sets
 PENDING_TIMER, so that timer was only seen at the next interrupt. Take the
 word after forwarding, with an atomic fetch-and-clear (other CPUs set
 PENDING_IPI concurrently).
+
+(cherry picked from commit 7090dc4d33f1a73dac5df3a828301a87d5581485)
 ---
  osfmk/i386/trap.c | 10 +++++++---
  1 file changed, 7 insertions(+), 3 deletions(-)
 
 diff --git a/osfmk/i386/trap.c b/osfmk/i386/trap.c
-index b41cbb8..838f5c7 100644
+index 08d6803..9f72e9c 100644
 --- a/osfmk/i386/trap.c
 +++ b/osfmk/i386/trap.c
 @@ -383,13 +383,19 @@ interrupt(x86_saved_state_t *state)

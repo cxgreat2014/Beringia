@@ -3,15 +3,16 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 03:37:08 +0800
 Subject: [PATCH] hosted: print the panic backtrace before halting
 
+(cherry picked from commit 0bc2c1193879c17d2d259e0f07b4c8dce89ac993)
 ---
  osfmk/kern/debug.c | 13 +++++++++++--
  1 file changed, 11 insertions(+), 2 deletions(-)
 
 diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
-index 7e96529..ed1bfc6 100644
+index 0f8c243..6643147 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
-@@ -1222,7 +1222,8 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1258,7 +1258,8 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
  
  #if defined(__x86_64__)
  	if (beringia_hosted()) {
@@ -21,7 +22,7 @@ index 7e96529..ed1bfc6 100644
  		static char beringia_panic_buf[1024];
  		const char *msg = panic_format_str ? panic_format_str : "panic";
  
-@@ -1234,7 +1235,9 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1270,7 +1271,9 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
  			va_end(ap);
  			msg = beringia_panic_buf;
  		}
@@ -32,7 +33,7 @@ index 7e96529..ed1bfc6 100644
  	}
  #endif
  
-@@ -1345,6 +1348,12 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1391,6 +1394,12 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
  void __attribute__((noinline, optnone))
  panic_spin_forever(void)
  {

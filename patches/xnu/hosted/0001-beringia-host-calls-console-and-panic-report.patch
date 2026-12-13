@@ -7,6 +7,8 @@ beringia_hook (set by the loader) marks a hosted kernel; beringia_call() is
 the host-call entry. The serial driver becomes the host console when hosted
 (kprintf and the serial console), and panic_trap_to_debugger hands the
 formatted message to the host, which ends the run.
+
+(cherry picked from commit e5ea20d95bf7f8b99e6a1fc742327a4514314d45)
 ---
  EXTERNAL_HEADERS/beringia_hosted.h |  67 ++++++++++++++++++
  osfmk/conf/files.x86_64            |   1 +
@@ -91,7 +93,7 @@ index 0000000..830adae
 +
 +#endif /* _BERINGIA_HOSTED_H_ */
 diff --git a/osfmk/conf/files.x86_64 b/osfmk/conf/files.x86_64
-index e250470..96c5aef 100644
+index c95fc52..5e20a89 100644
 --- a/osfmk/conf/files.x86_64
 +++ b/osfmk/conf/files.x86_64
 @@ -118,3 +118,4 @@ osfmk/i386/panic_notify.c	standard
@@ -100,7 +102,7 @@ index e250470..96c5aef 100644
  osfmk/x86_64/static_if.c	standard
 +osfmk/x86_64/beringia.c	standard
 diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
-index dfe70a7..7e96529 100644
+index 48f9405..0f8c243 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
 @@ -55,6 +55,9 @@
@@ -113,7 +115,7 @@ index dfe70a7..7e96529 100644
  #include <mach_kdp.h>
  #include <kdp/kdp.h>
  #include <kdp/kdp_core.h>
-@@ -1217,6 +1220,24 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1253,6 +1256,24 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
  {
  #pragma clang diagnostic pop
  

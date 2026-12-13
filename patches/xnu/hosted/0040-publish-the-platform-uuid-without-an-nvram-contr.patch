@@ -3,6 +3,7 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Fri, 27 Nov 2026 11:45:28 +0800
 Subject: [PATCH] hosted: publish the platform UUID without an NVRAM controller
 
+(cherry picked from commit 9e6da83ca9112d2ad009f7db08c78b315fdbb162)
 ---
  iokit/Kernel/BeringiaPlatform.cpp | 4 ++++
  1 file changed, 4 insertions(+)

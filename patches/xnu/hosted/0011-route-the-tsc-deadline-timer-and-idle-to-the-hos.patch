@@ -3,13 +3,14 @@ From: Weiyi Feng <fwy1998@gmail.com>
 Date: Thu, 26 Nov 2026 05:04:02 +0800
 Subject: [PATCH] hosted: route the TSC-deadline timer and idle to the host
 
+(cherry picked from commit 0bfb27ad4283ee757fcd3da070f08c735648347e)
 ---
  osfmk/i386/lapic_native.c |  8 ++++++++
  osfmk/i386/pmCPU.c        | 14 +++++++++++---
  2 files changed, 19 insertions(+), 3 deletions(-)
 
 diff --git a/osfmk/i386/lapic_native.c b/osfmk/i386/lapic_native.c
-index e98b0bd..0e9b297 100644
+index 0e8c5f4..ebc4149 100644
 --- a/osfmk/i386/lapic_native.c
 +++ b/osfmk/i386/lapic_native.c
 @@ -824,6 +824,11 @@ lapic_set_timer_fast(
@@ -35,7 +36,7 @@ index e98b0bd..0e9b297 100644
  }
  
 diff --git a/osfmk/i386/pmCPU.c b/osfmk/i386/pmCPU.c
-index 34a01c0..22ca977 100644
+index bb1900a..7528abf 100644
 --- a/osfmk/i386/pmCPU.c
 +++ b/osfmk/i386/pmCPU.c
 @@ -31,6 +31,7 @@

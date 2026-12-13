@@ -10,16 +10,18 @@ Two guards for a kernel collection that does not have every kext loaded:
 - IOTaskHasEntitlement and its variants dereference the amfi interface; without AMFI it is NULL. Return "no
   entitlement" instead of faulting (ux_handler_setup and the code-signature path call these).
 Neither changes behaviour when AMFI and IOStorageFamily are present.
+
+(cherry picked from commit facbb1f321b04bf4827bf6621d1023b635849a40)
 ---
  iokit/Kernel/IOService.cpp    |  5 +++++
  iokit/bsddev/IOKitBSDInit.cpp | 16 ++++++++++++++++
  2 files changed, 21 insertions(+)
 
 diff --git a/iokit/Kernel/IOService.cpp b/iokit/Kernel/IOService.cpp
-index 395e5ec..af12d7f 100644
+index 6824ed8..b73b220 100644
 --- a/iokit/Kernel/IOService.cpp
 +++ b/iokit/Kernel/IOService.cpp
-@@ -5422,6 +5422,11 @@ IOService::setRootMedia(IOService * root)
+@@ -5449,6 +5449,11 @@ IOService::setRootMedia(IOService * root)
  	bool unhide;
  
  	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
@@ -32,10 +34,10 @@ index 395e5ec..af12d7f 100644
  
  	while (root) {
 diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
-index a77da13..17aea37 100644
+index 2bbd161..362f7f4 100644
 --- a/iokit/bsddev/IOKitBSDInit.cpp
 +++ b/iokit/bsddev/IOKitBSDInit.cpp
-@@ -1572,6 +1572,10 @@ IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *val
+@@ -1577,6 +1577,10 @@ IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *val
  	if (proc == NULL) {
  		return false;
  	}
@@ -46,7 +48,7 @@ index a77da13..17aea37 100644
  
  	kern_return_t ret = amfi->OSEntitlements.queryEntitlementStringWithProc(
  		proc,
-@@ -1607,6 +1611,10 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
+@@ -1620,6 +1624,10 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
  	if (proc == NULL) {
  		return false;
  	}
@@ -57,7 +59,7 @@ index a77da13..17aea37 100644
  
  	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
  		proc,
-@@ -1637,6 +1645,10 @@ IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *valu
+@@ -1650,6 +1658,10 @@ IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *valu
  	if (proc == NULL) {
  		return false;
  	}
@@ -68,7 +70,7 @@ index a77da13..17aea37 100644
  
  	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
  		proc,
-@@ -1726,6 +1738,10 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
+@@ -1739,6 +1751,10 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
  	if (proc == NULL) {
  		return false;
  	}

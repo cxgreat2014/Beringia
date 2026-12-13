@@ -14,6 +14,8 @@ the framebuffer's pages from the boot arguments' video base, row bytes
 and height, and pmap_get_cache_attributes gives them write-back. A
 mapping that asks for write-combining or uncached still gets that.
 Boot-arg beringia_fbwb=0 keeps the stock behaviour.
+
+(cherry picked from commit 3d74b58634a14382be569f26922ebc404488f394)
 ---
  osfmk/i386/pmap_common.c   | 43 ++++++++++++++++++++++++++++++++++++++
  osfmk/i386/pmap_internal.h |  2 ++
@@ -89,10 +91,10 @@ index 47f2099..26bfa42 100644
  	}
  
 diff --git a/osfmk/i386/pmap_internal.h b/osfmk/i386/pmap_internal.h
-index bf94f3b..a4cce74 100644
+index b19ce7a..03f005d 100644
 --- a/osfmk/i386/pmap_internal.h
 +++ b/osfmk/i386/pmap_internal.h
-@@ -506,6 +506,8 @@ extern uint64_t pde_mapped_size;
+@@ -496,6 +496,8 @@ extern uint64_t pde_mapped_size;
  
  extern char             *pmap_phys_attributes;
  extern ppnum_t          last_managed_page;
@@ -102,10 +104,10 @@ index bf94f3b..a4cce74 100644
  /*
   * Used to record high memory allocated to kernel before
 diff --git a/osfmk/x86_64/pmap.c b/osfmk/x86_64/pmap.c
-index b121737..57ed667 100644
+index fe813cf..a472d3d 100644
 --- a/osfmk/x86_64/pmap.c
 +++ b/osfmk/x86_64/pmap.c
-@@ -896,6 +896,7 @@ pmap_init(void)
+@@ -895,6 +895,7 @@ pmap_init(void)
  			}
  		}
  	}

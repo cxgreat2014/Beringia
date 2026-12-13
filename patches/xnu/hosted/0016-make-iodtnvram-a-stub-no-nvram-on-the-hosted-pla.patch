@@ -4,12 +4,13 @@ Date: Thu, 26 Nov 2026 12:01:33 +0800
 Subject: [PATCH] hosted: make IODTNVRAM a stub (no NVRAM on the hosted
  platform)
 
+(cherry picked from commit d299bab48ea10ef7680c37dab1026d587f9220dc)
 ---
  iokit/Kernel/IONVRAM.cpp | 7 +++++++
  1 file changed, 7 insertions(+)
 
 diff --git a/iokit/Kernel/IONVRAM.cpp b/iokit/Kernel/IONVRAM.cpp
-index ea6a958..b4db0d9 100644
+index 89d9702..a05f24c 100644
 --- a/iokit/Kernel/IONVRAM.cpp
 +++ b/iokit/Kernel/IONVRAM.cpp
 @@ -29,6 +29,7 @@
@@ -20,7 +21,7 @@ index ea6a958..b4db0d9 100644
  #include <AssertMacros.h>
  #include <IOKit/IOLib.h>
  #include <IOKit/IONVRAM.h>
-@@ -1360,6 +1361,12 @@ IODTNVRAM::start(IOService *provider)
+@@ -1446,6 +1447,12 @@ IODTNVRAM::start(IOService *provider)
  
  	DEBUG_ALWAYS("...\n");
  
