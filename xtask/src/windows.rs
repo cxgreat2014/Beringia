@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `cargo xtask windows`: the programs of the Windows side, into $BERINGIA_BUILD/windows: beringia-windows.exe and
+//! `cargo xtask windows`: the programs of the Windows side, into $BERINGIA_BUILD/windows: beringia.exe (crates/app,
+//! the control panel), beringia-windows.exe and
 //! poke.exe (crates/windows, x86_64-pc-windows-gnu, MinGW-w64's linker: apt install gcc-mingw-w64-x86-64) and
 //! beringia-relay (crates/relay, x86_64-unknown-linux-musl, static: it runs in WSLg's system distribution).
 //!
@@ -71,6 +72,8 @@ fn try_build(root: &Path) -> Result<(), String> {
             LINKER,
             "-p",
             "beringia-windows",
+            "-p",
+            "beringia-app",
             "--bins",
             "--example",
             "poke",
@@ -95,8 +98,9 @@ fn try_build(root: &Path) -> Result<(), String> {
         &out.join("beringia-windows.exe"),
     )?;
     copy(&rel(WIN).join("examples/poke.exe"), &out.join("poke.exe"))?;
+    copy(&rel(WIN).join("beringia-app.exe"), &out.join("beringia.exe"))?;
     copy(&rel(MUSL).join("beringia-relay"), &out.join("beringia-relay"))?;
-    println!("==> {}: beringia-windows.exe, poke.exe, beringia-relay", out.display());
+    println!("==> {}: beringia.exe, beringia-windows.exe, poke.exe, beringia-relay", out.display());
     Ok(())
 }
 

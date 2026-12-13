@@ -13,6 +13,7 @@ the scripts under `scripts/` and `tools/`.
 
 | Directory | Crate | What it is |
 |---|---|---|
+| `app/` | `beringia-app` | beringia.exe, the control panel of the macOS on this PC (GUI v1.0): overview, configuration, storage, install and update, the test queue in developer mode. egui; built for Windows by `cargo xtask windows`, tested on Linux too. |
 | `formats/` | `beringia-formats` | Readers for the formats of Apple's software updates: Image4 payloads (`im4p`), `pbze` streams, Apple Archive (`aar`), the system volume's mtree. No Beringia in it, and it never writes. A length it reads is never trusted: what does not fit the input is an error with its offset. |
 | `image/` | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
 | `testdata/` | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
