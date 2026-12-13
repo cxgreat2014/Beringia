@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-windows.exe: macOS's desktop in a Windows window, the captured windows as windows of their own, the
+# keyboard and pointer back to macOS, and the sound macOS plays (crates/windows/README.md). Built for
+# x86_64-pc-windows-gnu by cargo xtask windows; what does not depend on Windows (the VAIL v2 section's reading, the
+# input's mapping, the sound stream) is tested on Linux too.
+[package]
+name = "beringia-windows"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "beringia-windows"
+path = "src/main.rs"
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+beringia-wire = { path = "../wire" }
+
+[target.'cfg(windows)'.dependencies]
+beringia-shots = { path = "../shots" }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

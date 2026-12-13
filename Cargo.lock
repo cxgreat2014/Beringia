@@ -147,17 +147,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "beringia-sound"
-version = "0.1.0"
-dependencies = [
- "windows",
-]
-
-[[package]]
 name = "beringia-testdata"
 version = "0.1.0"
 dependencies = [
  "lzfse_rust",
+]
+
+[[package]]
+name = "beringia-windows"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "beringia-shots",
+ "beringia-wire",
+ "windows",
 ]
 
 [[package]]

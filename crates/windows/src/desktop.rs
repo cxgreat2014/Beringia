@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The desktop window: surface 0, macOS's display, in an ordinary window with a title bar that can be moved, sized,
+//! minimized, maximized (it starts maximized). The picture is scaled to fit with its aspect kept, centred on black
+//! ([`crate::input::letterbox`]); until the first frame the window says it is waiting for macOS. Its title carries the
+//! frame rate. A minimized window shows nothing and ACKs nothing: the relay releases the frames after its stall time,
+//! gpud drops what it cannot place, and the window shows the newest frame when it comes back.
+use crate::events::{DESKTOP_CLASS, DESKTOP_DRAWN};
+use crate::fps::Meter;
+use crate::input::letterbox;
+use crate::render::{Gpu, Target};
+use crate::vail::{Snapshot, View};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetClientRect, IsIconic, SetPropW, SetWindowTextW, ShowWindow, CW_USEDEFAULT, SW_SHOWMAXIMIZED,
+    WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+};
+
+/// The window property that holds the guest's size (width << 16 | height), for examples/poke.rs.
+pub const GUEST_SIZE_PROP: PCWSTR = windows::core::w!("BeringiaGuestSize");
+/// The window property that holds the instance + 1, so that poke finds the window of its instance.
+pub const INSTANCE_PROP: PCWSTR = windows::core::w!("BeringiaInstance");
+
+pub struct Desktop {
+    pub hwnd: HWND,
+    target: Option<Target>,
+    pub guest: Option<(u32, u32)>,
+    last: Option<(u64, u64)>,
+    title: String,
+    pub meter: Meter,
+    pub rate: Option<f64>,
+}
+
+impl Desktop {
+    pub fn create(instance: HINSTANCE, title: &str, n: u32) -> Result<Desktop, String> {
+        // SAFETY: a window of the registered class, shown maximized
+        let hwnd = unsafe {
+            let h = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                DESKTOP_CLASS,
+                &HSTRING::from(title),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                1280,
+                800,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .map_err(|e| format!("CreateWindowExW: {e}"))?;
+            let _ = SetPropW(h, INSTANCE_PROP, Some(HANDLE((n as usize + 1) as *mut _)));
+            let _ = ShowWindow(h, SW_SHOWMAXIMIZED);
+            h
+        };
+        Ok(Desktop {
+            hwnd,
+            target: None,
+            guest: None,
+            last: None,
+            title: title.to_string(),
+            meter: Meter::default(),
+            rate: None,
+        })
+    }
+
+    fn client(&self) -> (u32, u32) {
+        let mut r = RECT::default();
+        // SAFETY: the window's client area
+        let _ = unsafe { GetClientRect(self.hwnd, &mut r) };
+        ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+    }
+
+    pub fn minimized(&self) -> bool {
+        // SAFETY: the window's state
+        unsafe { IsIconic(self.hwnd).as_bool() }
+    }
+
+    /// Shows surface 0's latest frame unless it is shown already or the window is minimized: true when presented
+    /// (the caller ACKs it).
+    pub fn show(&mut self, gpu: &Gpu, view: &View, s: &Snapshot, now: f64) -> Result<bool, String> {
+        if self.minimized() || self.last == Some((s.frame, s.epoch)) {
+            return Ok(false);
+        }
+        if self.guest != Some((s.width, s.height)) {
+            self.guest = Some((s.width, s.height));
+            // SAFETY: a property of this window (an integer in a handle)
+            let _ = unsafe {
+                SetPropW(
+                    self.hwnd,
+                    GUEST_SIZE_PROP,
+                    Some(HANDLE(((s.width as usize) << 16 | s.height as usize) as *mut _)),
+                )
+            };
+        }
+        let client = self.client();
+        if self.target.is_none() {
+            self.target = Some(Target::new(gpu, self.hwnd, client.0, client.1)?);
+            DESKTOP_DRAWN.set(true);
+        }
+        let t = self.target.as_mut().unwrap();
+        t.resize(gpu, client.0, client.1)?;
+        t.upload(gpu, view.pixels(s), s.width, s.height, s.stride)?;
+        if !t.draw(gpu, letterbox(client, (s.width, s.height))) {
+            return Err("the desktop window's Present failed".into());
+        }
+        self.last = Some((s.frame, s.epoch));
+        self.meter.frame(now);
+        Ok(true)
+    }
+
+    /// The window was sized: the picture drawn again at the new size.
+    pub fn resized(&mut self, gpu: &Gpu) {
+        if self.minimized() {
+            return;
+        }
+        let client = self.client();
+        if let (Some(t), Some(g)) = (self.target.as_mut(), self.guest) {
+            if t.resize(gpu, client.0, client.1).is_ok() {
+                t.draw(gpu, letterbox(client, g));
+            }
+        }
+    }
+
+    /// Once a second: the title gets the rate; Some(rate) for the log.
+    pub fn tick(&mut self, now: f64) -> Option<f64> {
+        let r = self.meter.tick(now)?;
+        self.rate = Some(r);
+        // SAFETY: the window's title
+        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(format!("{} — {r:.1} fps", self.title))) };
+        Some(r)
+    }
+}

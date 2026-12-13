@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The Windows half: the AF_HYPERV connection to beringia-audiod and the WASAPI stream.
-use beringia_sound::jitter::Jitter;
-use beringia_sound::wire::{parse_hello, Decoder, HELLO_LEN};
+//! The Windows half: the AF_HYPERV connection to beringia-audiod and the WASAPI stream, on threads of
+//! beringia-windows.exe. It connects, and connects again, until the run ends: after a connection it gives up once none
+//! has been possible for 10 s (the run is over), before the first one after 60 s.
+use super::jitter::Jitter;
+use super::wire::{parse_hello, Decoder, HELLO_LEN};
+use crate::hvsock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,101 +18,28 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-use windows::Win32::Networking::WinSock::{
-    closesocket, connect, recv, socket, WSAStartup, SEND_RECV_FLAGS, SOCKADDR, SOCKET, SOCKET_ERROR,
-    WINSOCK_SOCKET_TYPE, WSADATA,
-};
+use windows::Win32::Networking::WinSock::{closesocket, recv, SEND_RECV_FLAGS, SOCKET};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-const AF_HYPERV: u16 = 34;
-const HV_PROTOCOL_RAW: i32 = 1;
-const SOCK_STREAM: WINSOCK_SOCKET_TYPE = WINSOCK_SOCKET_TYPE(1);
-/// The service id of AF_VSOCK port N: this template with Data1 = N (WSL's src/windows/common/hvsocket.cpp).
-const HV_GUID_VSOCK_TEMPLATE: u128 = 0x00000000_facb_11e6_bd58_64006a7986d3;
-
-#[repr(C)]
-struct SockaddrHv {
-    family: u16,
-    reserved: u16,
-    vm_id: GUID,
-    service_id: GUID,
-}
-
-struct Options {
-    vm: GUID,
-    port: u32,
-    target_ms: u32,
-    max_ms: u32,
-    idle_exit: u64,
-}
-
-fn parse_guid(s: &str) -> Option<GUID> {
-    let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if hex.len() != 32 || s.trim_matches(|c| c == '{' || c == '}').len() != 36 {
-        return None;
-    }
-    u128::from_str_radix(&hex, 16).ok().map(GUID::from_u128)
-}
-
-fn options() -> Result<Options, String> {
-    let mut o = Options {
-        vm: GUID::zeroed(),
-        port: 0,
-        target_ms: 40,
-        max_ms: 150,
-        idle_exit: 10,
-    };
-    let mut vm = None;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    while i < args.len() {
-        let v = args.get(i + 1).ok_or(format!("{} needs a value", args[i]))?;
-        let num = || v.parse::<u32>().map_err(|_| format!("{}: not a number: {v}", args[i]));
-        match args[i].as_str() {
-            "--vm" => vm = Some(parse_guid(v).ok_or(format!("--vm: not a GUID: {v}"))?),
-            "--port" => o.port = num()?,
-            "--target-ms" => o.target_ms = num()?,
-            "--max-ms" => o.max_ms = num()?,
-            "--idle-exit" => o.idle_exit = num()? as u64,
-            a => return Err(format!("unknown argument {a}")),
-        }
-        i += 2;
-    }
-    o.vm = vm.ok_or("--vm VM-GUID is needed (wslinfo --vm-id)")?;
-    if o.port == 0 || !(5..=500).contains(&o.target_ms) || o.max_ms <= o.target_ms {
-        return Err("--port is needed; --target-ms 5..500 and under --max-ms".into());
-    }
-    Ok(o)
+/// What the player is given: beringia-audiod's port and how much to buffer.
+#[derive(Clone)]
+pub struct Options {
+    pub vm: GUID,
+    pub port: u32,
+    pub target_ms: u32,
+    pub max_ms: u32,
+    pub idle_exit: u64,
 }
 
 fn say(msg: &str) {
-    eprintln!("beringia-sound: {msg}");
+    eprintln!("beringia-windows: sound: {msg}");
 }
 
-/// One connection to beringia-audiod, or None.
 fn connect_audiod(o: &Options) -> Option<SOCKET> {
-    unsafe {
-        let s = socket(AF_HYPERV as i32, SOCK_STREAM, HV_PROTOCOL_RAW).ok()?;
-        let addr = SockaddrHv {
-            family: AF_HYPERV,
-            reserved: 0,
-            vm_id: o.vm,
-            service_id: GUID::from_u128(HV_GUID_VSOCK_TEMPLATE | ((o.port as u128) << 96)),
-        };
-        if connect(
-            s,
-            &addr as *const SockaddrHv as *const SOCKADDR,
-            std::mem::size_of::<SockaddrHv>() as i32,
-        ) == SOCKET_ERROR
-        {
-            let _ = closesocket(s);
-            return None;
-        }
-        // no receive timeout: macOS is silent for as long as it likes, and the run's end closes the connection
-        // (beringia-audiod exits) or resets it (the VM stopped)
-        Some(s)
-    }
+    // no receive timeout: macOS is silent for as long as it likes, and the run's end closes the connection
+    // (beringia-audiod exits) or resets it (the VM stopped)
+    hvsock::connect_port(o.vm, o.port, 2000)
 }
 
 fn recv_some(s: SOCKET, buf: &mut [u8]) -> usize {
@@ -121,10 +52,10 @@ fn recv_some(s: SOCKET, buf: &mut [u8]) -> usize {
 }
 
 /// Connects again and again; feeds the jitter buffer. Returns when the run is over.
-fn network(o: &Options, jitter: &Mutex<Option<Jitter>>) {
+fn network(o: &Options, jitter: &Mutex<Option<Jitter>>, quit: &AtomicBool) {
     let start = Instant::now();
     let mut last = None::<Instant>;
-    loop {
+    while !quit.load(Ordering::Relaxed) {
         let give_up = match last {
             Some(t) => t.elapsed() > Duration::from_secs(o.idle_exit),
             None => start.elapsed() > Duration::from_secs(60),
@@ -277,44 +208,29 @@ fn play(jitter: &Mutex<Option<Jitter>>, done: &Mutex<bool>, rate: u32, channels:
     }
 }
 
-pub fn main() -> i32 {
-    let o = match options() {
-        Ok(o) => o,
-        Err(e) => {
-            say(&e);
-            eprintln!(
-                "usage: beringia-sound.exe --vm VM-GUID --port PORT [--target-ms 40] [--max-ms 150] [--idle-exit 10]"
-            );
-            return 2;
-        }
-    };
-    unsafe {
-        let mut data = WSADATA::default();
-        if WSAStartup(0x0202, &mut data) != 0 {
-            say("WSAStartup failed");
-            return 1;
-        }
-        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
-            say("CoInitializeEx failed");
-            return 1;
-        }
+/// Plays until the run is over or `quit` is set: a thread for the network, this one for the device.
+pub fn run(o: Options, quit: Arc<AtomicBool>) {
+    // SAFETY: COM on this thread
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        say("CoInitializeEx failed: no sound");
+        return;
     }
     let jitter = Arc::new(Mutex::new(None::<Jitter>));
     let done = Arc::new(Mutex::new(false));
     let net = {
-        let (jitter, done) = (jitter.clone(), done.clone());
+        let (jitter, done, quit) = (jitter.clone(), done.clone(), quit.clone());
         thread::spawn(move || {
-            network(&o, &jitter);
+            network(&o, &jitter, &quit);
             *done.lock().unwrap() = true;
         })
     };
     // the stream's format is beringia-audiod's (native/include/beringia/abi.h): 48 000 Hz, two channels
-    while !*done.lock().unwrap() {
+    while !*done.lock().unwrap() && !quit.load(Ordering::Relaxed) {
         if let Err(e) = play(&jitter, &done, 48000, 2) {
             say(&format!("the output device: {e}; trying again in 1 s"));
             thread::sleep(Duration::from_secs(1));
         }
     }
+    *done.lock().unwrap() = true;
     let _ = net.join();
-    0
 }

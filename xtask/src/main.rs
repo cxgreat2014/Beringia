@@ -7,13 +7,15 @@
 //! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
+//! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
+//! - `test-windows`: crates/windows' tests, run on Windows through WSL's interop (xtask::windows).
 use beringia_core::Env;
 use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
-const USAGE: &str =
-    "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check] | cargo xtask gpud";
+const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check] | \
+cargo xtask gpud | cargo xtask windows | cargo xtask test-windows";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -22,8 +24,8 @@ fn main() {
         Some("bindings") if args.len() == 1 => exit(xtask::bindings::run(&root(), false)),
         Some("bindings") if args.len() == 2 && args[1] == "--check" => exit(xtask::bindings::run(&root(), true)),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
-        Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
-        Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
+        Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
+        Some("test-windows") if args.len() == 1 => exit(xtask::windows::test(&root())),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => {
             eprintln!("{USAGE}");
