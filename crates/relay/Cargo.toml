@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-relay: viewer link v2 (gpud) to the VAIL v2 section Windows maps, in WSLg's system distribution
+# (crates/relay/README.md). Built for x86_64-unknown-linux-musl by cargo xtask windows: the system distribution is
+# another distribution with its own C library, so the program is static.
+[package]
+name = "beringia-relay"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+beringia-wire = { path = "../wire" }
+libc = "0.2"
+
+[dev-dependencies]
+beringia-gpud = { path = "../gpud" }

@@ -128,6 +128,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-relay"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "beringia-gpud",
+ "beringia-wire",
+ "libc",
+]
+
+[[package]]
 name = "beringia-shots"
 version = "0.1.0"
 dependencies = [
