@@ -33,6 +33,7 @@ pub const BINDINGS: [Binding; 2] = [
             "beringia/capture.h",
             "beringia/link.h",
             "beringia/link2.h",
+            "beringia/gpu_dev.h",
         ],
         uses: Some(("beringia/abi.h", "beringia_abi")),
     },
@@ -45,15 +46,31 @@ pub struct CBinding {
     pub output: &'static str,
     pub guard: &'static str,
     pub license: &'static str,
+    pub sys_includes: &'static [&'static str],
+    /// Rust type names that C spells otherwise (a struct's tag).
+    pub renames: &'static [(&'static str, &'static str)],
 }
 
-pub const CBINDINGS: [CBinding; 1] = [CBinding {
-    name: "gpud-hooks",
-    source: "crates/gpud/src/hooks.rs",
-    output: "crates/gpud/c/hooks.h",
-    guard: "BERINGIA_GPUD_HOOKS_H",
-    license: "GPL-2.0-or-later",
-}];
+pub const CBINDINGS: [CBinding; 2] = [
+    CBinding {
+        name: "gpud-hooks",
+        source: "crates/gpud/src/hooks.rs",
+        output: "crates/gpud/c/hooks.h",
+        guard: "BERINGIA_GPUD_HOOKS_H",
+        license: "GPL-2.0-or-later",
+        sys_includes: &["pthread.h", "stddef.h", "sys/types.h"],
+        renames: &[],
+    },
+    CBinding {
+        name: "loopclient-hooks",
+        source: "crates/gpud-loopclient/src/lib.rs",
+        output: "crates/gpud-loopclient/c/hooks.h",
+        guard: "BERINGIA_LOOPCLIENT_HOOKS_H",
+        license: "GPL-2.0-or-later",
+        sys_includes: &["stddef.h", "sys/socket.h", "sys/types.h"],
+        renames: &[("sockaddr", "struct sockaddr")],
+    },
+];
 
 /// The C text of `b`'s exported functions.
 pub fn generate_c(root: &Path, b: &CBinding) -> Result<String, String> {
@@ -64,9 +81,13 @@ pub fn generate_c(root: &Path, b: &CBinding) -> Result<String, String> {
             b.license, b.source
         )),
         include_guard: Some(b.guard.to_string()),
-        sys_includes: vec!["pthread.h".into(), "stddef.h".into(), "sys/types.h".into()],
+        sys_includes: b.sys_includes.iter().map(|s| s.to_string()).collect(),
         no_includes: true,
         documentation: true,
+        export: cbindgen::ExportConfig {
+            rename: b.renames.iter().map(|(a, c)| (a.to_string(), c.to_string())).collect(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut out = Vec::new();
@@ -100,7 +121,7 @@ pub fn generate(root: &Path, b: &Binding) -> Result<String, String> {
             spdx.push(l);
         }
     }
-    let mut contents = String::from("#include <stddef.h>\n#include <stdint.h>\n");
+    let mut contents = String::from("#include <stddef.h>\n#include <stdint.h>\n#include <linux/ioctl.h>\n");
     for h in b.headers {
         contents.push_str(&format!("#include \"{h}\"\n"));
     }

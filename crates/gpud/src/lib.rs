@@ -2,7 +2,9 @@
 //! beringia-gpud (gpu/remote/README.md; crates/gpud/README.md from task 2.8).
 pub mod cli;
 #[doc(hidden)]
-pub mod cring;
+pub mod cref;
+pub mod device;
 pub mod hooks;
+pub mod loopdev;
 pub mod ring;
 pub mod ringio;

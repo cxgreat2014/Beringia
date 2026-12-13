@@ -5,7 +5,7 @@
  *
  *   capture-open-test [--expect-fail] FLAGS [HOLD_MS]
  *
- * - XM2V_RING=PATH (loopclient.c's spelling): gpudev.c's loopback device on a unix socket stands in for the host's
+ * - XM2V_RING=PATH (the loop client's spelling, crates/gpud-loopclient): gpudev.c's loopback device on a unix socket stands in for the host's
  *   half of BERINGIA_CALL_GPU_OPEN: the ring in a memfd, the header as the kext writes it, the doorbell an eventfd.
  * - XM2V_RING=dev:PATH: tests/gpu/kmod/gputest.c's guest stand-in on /dev/beringia-gpu9-guest, which registers the
  *   ring with the real native/linux/host/gpu.c (bh_gpu_open) as the loader does.

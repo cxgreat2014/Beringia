@@ -6,7 +6,8 @@
 #
 # Output in $BERINGIA_GPUD_OUT (scripts/lib/env.sh: $BERINGIA_WORK/gpu/remote):
 #   beringia-gpud          the daemon (gpud.c): /dev/beringia-gpu, loop:PATH or TCP
-#   libxnu_m2v_ring.so     client.c on the loopback ring, or TCP without XM2V_RING (loopclient.c)
+#   (the *-ring programs link crates/gpud-loopclient's libxnu_m2v_ring.a: client.c on the loopback ring, or TCP
+#    without XM2V_RING)
 #   bench-ring, t2-ring, t3-ring    test/bench.c and xnulinux's t2.c and t3.c against that library
 #   bench-local            test/bench.c against the bridge itself, in the process
 #   bgr10-ring, bgr10-local test/bgr10.c through the ring and against the bridge itself
@@ -53,8 +54,11 @@ log "beringia-gpud"
 gcc "${cflags[@]}" "${inc[@]}" "$here/gpud.c" "$here/gpudev.c" "$here/ringio.c" "$here/gputrace.c" "$here/viewer_link.c" \
 	"$here/viewer_link2.c" "$here/capture_ring.c" "$here/capture_surface.c" "$here/present_dump.c" "$here/shots.c" \
 	-L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lz -o "$out/beringia-gpud"
-log "libxnu_m2v_ring.so"
-gcc "${cflags[@]}" "${inc[@]}" -fPIC -shared "$here/loopclient.c" "$here/ringio.c" -o "$out/libxnu_m2v_ring.so"
+log "libxnu_m2v_ring.a (crates/gpud-loopclient)"
+(cd "$root" && BERINGIA_XNULINUX_REMOTE="$remote" cargo xtask build -q --release -p beringia-gpud-loopclient --features client)
+rm -f "$out/libxnu_m2v_ring.so"   # the C loop client's, before crates/gpud-loopclient
+# a Rust staticlib and the system libraries it needs (cargo rustc -- --print native-static-libs)
+ringlib=("$BERINGIA_BUILD/target/release/libxnu_m2v_ring.a" -lgcc_s -lutil -lrt -lpthread -lm -ldl)
 log "tests"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/ringtest.c" "$here/ringio.c" -o "$out/ringtest"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" "$here/test/capture_ring_test.c" "$here/capture_ring.c" \
@@ -67,15 +71,15 @@ gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/capture_chain_test.c
 	"$here/viewer_link2.c" -o "$out/capture-chain-test"
 # shellcheck disable=SC2016  # $ORIGIN is the dynamic linker's, not the shell's
 origin='-Wl,-rpath,$ORIGIN'
-gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/bench-ring"
+gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" "${ringlib[@]}" -o "$out/bench-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bench.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/bench-local"
-gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$out" -lxnu_m2v_ring "$origin" -lm -o "$out/bgr10-ring"
+gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" "${ringlib[@]}" -lm -o "$out/bgr10-ring"
 gcc "${cflags[@]}" "${inc[@]}" "$here/test/bgr10.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -lm -o "$out/bgr10-local"
-gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/display_readback.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/display-readback-ring"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/display_readback.c" "${ringlib[@]}" -o "$out/display-readback-ring"
 gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/display_readback.c" -L"$bridge" -lxnu_m2v -Wl,-rpath,"$bridge" -o "$out/display-readback-local"
-gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/readback_offload.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/readback-offload"
-gcc "${cflags[@]}" "${inc[@]}" "$remote/t2.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t2-ring"
-gcc "${cflags[@]}" "${inc[@]}" "$remote/t3.c" -L"$out" -lxnu_m2v_ring "$origin" -o "$out/t3-ring"
+gcc "${cflags[@]}" -Wextra "${inc[@]}" -pthread "$here/test/readback_offload.c" "${ringlib[@]}" -o "$out/readback-offload"
+gcc "${cflags[@]}" "${inc[@]}" "$remote/t2.c" "${ringlib[@]}" -o "$out/t2-ring"
+gcc "${cflags[@]}" "${inc[@]}" "$remote/t3.c" "${ringlib[@]}" -o "$out/t3-ring"
 # t3 ends the renderer with pkill -f xm2v-server.t3: the daemon under that name
 ln -sfn beringia-gpud "$out/xm2v-server.t3"
 log "built in $out (xnulinux $xnulinux_commit)"

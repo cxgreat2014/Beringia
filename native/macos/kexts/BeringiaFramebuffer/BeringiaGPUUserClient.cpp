@@ -66,7 +66,7 @@ enum {
 	kDataDefault = 1u << 20,        /* a policy choice within ring.h's BGR_DATA_MIN..BGR_DATA_MAX, not an ABI value */
 	kDataMin = BGR_DATA_MIN,
 	kDataMax = BGR_DATA_MAX,
-	/* The host's ring id range: BERINGIA_GPU_MAX_RINGS is 64 in native/linux/host/include/beringia/gpu_dev.h:32, and a ring's
+	/* The host's ring id range: BERINGIA_GPU_MAX_RINGS is 64 in native/include/beringia/gpu_dev.h:32, and a ring's
 	 * id is that slot. abi.h does not carry the number, so it is repeated here. 2 MiB wired each by default: 128 MiB
 	 * at most. */
 	kMaxRings = 64,

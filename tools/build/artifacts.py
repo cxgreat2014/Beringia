@@ -88,7 +88,6 @@ ARTIFACTS = {
         builder=("bash", "gpu/remote/scripts/build.sh"),
         outputs=(
             "beringia-gpud",
-            "libxnu_m2v_ring.so",
             "capture-ring-test",
             "capture-surface-test",
             "capture-chain-test",

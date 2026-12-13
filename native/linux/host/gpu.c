@@ -2,7 +2,7 @@
 /*
  * /dev/beringia-gpu: the rings of the hosted kernel's remote Metal devices (ADR 0008, stage 1), for beringia-gpud
  * (gpu/remote), and the host's half of the guest's calls BERINGIA_CALL_GPU_OPEN, _KICK and _CLOSE (bh_gpu_*, from the
- * loader). The user-space interface is include/beringia/gpu_dev.h; the ring itself is native/include/beringia/abi.h's.
+ * loader). The user-space interface is native/include/beringia/gpu_dev.h; the ring itself is native/include/beringia/abi.h's.
  * The device events it raises (bit 0) are native/linux/host/event.c's.
  *
  * Each instance's host module has its own copy (docs/adr/0009-two-instances.md): /dev/beringia-gpu for instance 0,

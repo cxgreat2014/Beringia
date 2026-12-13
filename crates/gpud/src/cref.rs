@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The guest's ring as the kext and the macOS client run it (native/include/beringia/ring.h's inline functions,
-//! through c/ring_c.c), for the tests: the Rust side ([`crate::ring`]) is checked against it, both ways
-//! (tests/ring.rs). Not used by the daemon.
+//! The C side's definitions, for the tests (c/reference.c): the guest's ring as the kext and the macOS client run it
+//! (native/include/beringia/ring.h's inline functions), against which the Rust ring ([`crate::ring`]) is checked both
+//! ways (tests/ring.rs), and the values the C compiler makes of macros bindgen cannot evaluate (the ioctl numbers,
+//! tests/ioctl.rs). Not used by the daemon.
 use std::ffi::{c_int, c_void};
 
 extern "C" {
@@ -12,6 +13,21 @@ extern "C" {
     fn bgr_c_publish(r: *mut c_void) -> c_int;
     fn bgr_c_pad_pending(r: *mut c_void) -> c_int;
     fn bgr_c_free(r: *mut c_void);
+    fn bgr_c_ioc(which: c_int) -> std::ffi::c_ulong;
+    fn bgr_c_sizeof_gputest_open() -> usize;
+}
+
+/// The C compiler's ioctl numbers: 0 BERINGIA_GPU_IOC_KICK, 1 _CLOSED, 2 _EVENTFD, 3 GPUTEST_IOC_OPEN, 4
+/// GPUTEST_IOC_KICK.
+pub fn ioc(which: i32) -> std::ffi::c_ulong {
+    // SAFETY: a pure function of its argument
+    unsafe { bgr_c_ioc(which) }
+}
+
+/// sizeof(struct gputest_open), as the C compiler lays it out.
+pub fn sizeof_gputest_open() -> usize {
+    // SAFETY: a constant
+    unsafe { bgr_c_sizeof_gputest_open() }
 }
 
 pub struct CRing(*mut c_void);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * The stand-in for the guest's end of a remote Metal device's ring (tests/gpu/kmod/gputest.c), as the loopback client
- * (gpu/remote/loopclient.c, XM2V_RING=dev:PATH) uses it. One ring per open file:
+ * (crates/gpud-loopclient, XM2V_RING=dev:PATH) uses it. One ring per open file:
  * - GPUTEST_IOC_OPEN: make a ring of data_size and register it as BERINGIA_CALL_GPU_OPEN does; id and ring_size out.
  * - mmap(2) at offset 0, ring_size bytes, shared: the ring.
  * - GPUTEST_IOC_KICK: BERINGIA_CALL_GPU_KICK; -1 with errno ENODEV once the ring is dead.

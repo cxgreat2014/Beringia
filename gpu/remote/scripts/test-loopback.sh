@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # ADR 0008 stage 1 on Linux alone: beringia-gpud, and the guest's side of the ring in xnulinux's client.c built for
-# Linux (libxnu_m2v_ring.so). No macOS.
+# Linux (crates/gpud-loopclient's libxnu_m2v_ring.a, linked into the test programs). No macOS.
 #
 #   gpu/remote/scripts/test-loopback.sh [--kmod] [capture-open|capture-rings] [ICD...]        dzn (default) and/or lvp
 #

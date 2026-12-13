@@ -27,3 +27,13 @@ fn values_the_two_sides_share() {
     // gpud hands PRESENT.flags straight to the viewer link (was gpud.c's static assertion)
     assert_eq!(BGR_LINK_F_IN_FB, BGR_DISPLAY_IN_FB);
 }
+
+#[test]
+fn the_host_modules_device() {
+    assert_eq!(BERINGIA_GPU_MAX_RINGS, 64);
+    assert_eq!(BERINGIA_GPU_RING_STRIDE, 16 << 20);
+    assert_eq!(size_of::<beringia_gpu_rec>(), 16);
+    assert_eq!(size_of::<beringia_gpu_eventfd>(), 8);
+    assert_eq!(beringia_gpu_rec_type_BERINGIA_GPU_REC_OPEN, 1);
+    assert_eq!(beringia_gpu_rec_type_BERINGIA_GPU_REC_CLOSE, 2);
+}

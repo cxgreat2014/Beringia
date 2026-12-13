@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * The stage 1 measurements (ADR 0008), through whichever libxnu_m2v it is linked with: the loopback ring
- * (libxnu_m2v_ring.so with XM2V_RING), TCP (the same library with XM2V_REMOTE only) or the bridge in this process.
+ * (crates/gpud-loopclient's libxnu_m2v_ring.a with XM2V_RING), TCP (the same library with XM2V_REMOTE only) or the bridge in this process.
  *
  *   bench LOADER ICD METALLIB [N] [IDLE_S]      N: commit+wait rounds (10000); IDLE_S: idle seconds (10)
  *

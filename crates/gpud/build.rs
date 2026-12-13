@@ -2,8 +2,8 @@
 //! With the `server` feature: xnulinux's server.c through c/server_glue.c, linked with the bridge (libxnu_m2v.so).
 //! The inputs are prepared by the builder (BERINGIA_XNULINUX_REMOTE: xnulinux's gpu/xnu-m2v-remote with
 //! patches/xnulinux applied and gen_server.inc made by its gen.py; BERINGIA_M2V_BRIDGE: the directory of
-//! libxnu_m2v.so built for Linux). Without the feature nothing of this is needed. Always: c/ring_c.c, ring.h's C for
-//! the tests (src/cring.rs).
+//! libxnu_m2v.so built for Linux). Without the feature nothing of this is needed. Always: c/reference.c, the C side's
+//! definitions for the tests (src/cref.rs).
 use std::path::{Path, PathBuf};
 
 fn need(var: &str, what: &str) -> PathBuf {
@@ -16,20 +16,24 @@ fn need(var: &str, what: &str) -> PathBuf {
 fn main() {
     println!("cargo:rerun-if-env-changed=BERINGIA_XNULINUX_REMOTE");
     println!("cargo:rerun-if-env-changed=BERINGIA_M2V_BRIDGE");
-    for f in ["c/server_glue.c", "c/hooks.h", "c/glue.h", "c/ring_c.c"] {
+    for f in ["c/server_glue.c", "c/hooks.h", "c/glue.h", "c/reference.c"] {
         println!("cargo:rerun-if-changed={f}");
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // ring.h's C, for the tests that check the Rust ring against it (src/cring.rs)
-    println!(
-        "cargo:rerun-if-changed={}",
-        root.join("native/include/beringia/ring.h").display()
-    );
+    // the C side's definitions, for the tests that check the Rust against them (src/cref.rs)
+    for h in [
+        "native/include/beringia/ring.h",
+        "native/include/beringia/gpu_dev.h",
+        "tests/gpu/kmod/gputest.h",
+    ] {
+        println!("cargo:rerun-if-changed={}", root.join(h).display());
+    }
     cc::Build::new()
-        .file("c/ring_c.c")
+        .file("c/reference.c")
         .include(root.join("native/include"))
+        .include(root.join("tests/gpu/kmod"))
         .opt_level(2)
-        .compile("bgr_ring_c");
+        .compile("bgr_reference");
     if std::env::var_os("CARGO_FEATURE_SERVER").is_none() {
         return;
     }

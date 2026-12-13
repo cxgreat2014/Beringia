@@ -2,7 +2,7 @@
 //! The stage 1 ring alone (was gpu/remote/test/ringtest.c), both sides in one process on a ring in a memfd, doorbells
 //! on eventfds: a stream of messages with answers, round trips, a broken counter; and the Rust host against the C
 //! guest (native/include/beringia/ring.h, which the kext and the macOS client run), both ways.
-use beringia_gpud::cring::CRing;
+use beringia_gpud::cref::CRing;
 use beringia_gpud::ring::{data_size, init_header, HDR_PAGE};
 use beringia_gpud::ringio::{RingIo, Side};
 use std::sync::atomic::{AtomicU64, Ordering};

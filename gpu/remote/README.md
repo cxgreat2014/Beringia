@@ -31,7 +31,7 @@ the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's
 and compiles its `server.c` and `client.c` from that checkout with the patches of
 [`../../patches/xnulinux/`](../../patches/xnulinux/) applied (the ring transport, the fused display operations, the
 readbacks on threads of their own, the meters): nothing of xnulinux is copied here. `gpud.c` includes `server.c` with `recv`, `send`, `main` and `pthread_create` defined to its own
-functions, and `loopclient.c` includes `client.c` with `recv`, `send` and `connect` defined likewise. Outside a ring
+functions, and `crates/gpud-loopclient` includes `client.c` with `recv`, `send` and `connect` defined likewise. Outside a ring
 those functions are the socket calls. It builds in a few seconds, with no warnings under xnulinux's flags.
 
 | File | What |
@@ -44,12 +44,11 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 | `present_dump.c`, `present_dump.h` | A debugging aid in the supervisor: the presented images as PNGs on the guest's clock (below); `../../tests/gpu/present-dump.sh` tests it alone |
 | `shots.c`, `shots.h` | Screenshots as lossless PNGs and a directory's `frames.tsv`, a repeated frame a line and not a file (the format: `../../tools/debug/shots.py`); the present dump's and `../../tools/viewer`'s frame dump's writer |
 | `scripts/trace-summary.py`, `scripts/snap2png.py` | A trace's summary; PNGs of a snapshot's textures |
-| `loopclient.c` | `libxnu_m2v_ring.so`: `client.c` on the guest's side of a loopback ring, or TCP without `XM2V_RING` |
 | `test/ringtest.c` | The ring alone, no GPU |
 | `test/bench.c` | The stage 1 measurements, through any `libxnu_m2v` |
 | `test/bgr10.c` | `BGR10A2Unorm` as a render target ([below](#bgr10a2unorm-on-dzn)), through any `libxnu_m2v` |
 | `scripts/test-loopback.sh` | The loopback test, on the daemon's loopback device or (`--kmod`) through the test module |
-| `../../native/linux/host/gpu.c`, `../../native/linux/host/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
+| `../../native/linux/host/gpu.c`, `../../native/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
 | `../../tests/gpu/kmod/`, `../../tests/gpu/run.sh` | The test module (`native/linux/host/gpu.c` as instance 9 and a stand-in for the guest's end) and its test |
 
     beringia-gpud [-i N] [-d DEVICE] LOADER ICD_JSON [CACHE_DIR]   # the rings of a hosted macOS
@@ -167,7 +166,7 @@ list, so `beringia_host.ko` has `/dev/beringia-gpu` and `beringia_host1.ko` `/de
 in `host.h`'s rename list (`bh1_gpu_*`, `bh1_device_event*` for instance 1). The loader dispatches calls 39-41 to its
 own host, and resets the rings when it unloads. `boot.sh` gives the device to the tree's owner, and `stop.sh` ends a
 daemon that still holds it before it unloads the host module (which its open file holds). The user-space interface
-is [`gpu_dev.h`](../../native/linux/host/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
+is [`gpu_dev.h`](../../native/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
 
 - `mmap` offsets are `id * 16 MiB`: the largest ring (data_size 4 MiB) is 8 MiB + 4 KiB, and rings must not share
   offsets, or revoking one would take the next one's first page too.

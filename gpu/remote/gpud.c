@@ -3012,7 +3012,7 @@ int main(int argc, char **argv)
 		if (n < 0 || n > 9)
 			return fprintf(stderr, "beringia-gpud: instance %s: want 0 to 9\n", inst), 2;
 		/* The host module names instance N's device BH_DEV_NAME("beringia-gpu"): /dev/beringia-gpu for instance 0,
-		 * /dev/beringia-gpuN from 1 on (native/linux/host/include/beringia/gpu_dev.h:4-5, docs/adr/0009-two-instances.md:170,
+		 * /dev/beringia-gpuN from 1 on (native/include/beringia/gpu_dev.h:4-5, docs/adr/0009-two-instances.md:170,
 		 * scripts/lib/env.sh:66,72). Appending "0" would open a device no module creates. */
 		if (n)
 			snprintf(path, sizeof(path), "%s%ld", BERINGIA_GPU_DEVICE, n);

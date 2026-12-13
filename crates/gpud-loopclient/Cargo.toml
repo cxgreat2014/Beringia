@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# libxnu_m2v_ring.a: xnulinux's client.c (GPL-2.0-or-later, patches/xnulinux, compiled in as C by the `client`
+# feature) on the guest's side of a stage 1 ring, for beringia-gpud's loopback tests on Linux; the test programs link it
+# statically (a cdylib would hide client.c's functions: rustc exports only Rust's own symbols from one).
+[package]
+name = "beringia-gpud-loopclient"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+publish.workspace = true
+
+[lib]
+name = "xnu_m2v_ring"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+client = []
+
+[dependencies]
+beringia-gpud = { path = "../gpud" }
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"

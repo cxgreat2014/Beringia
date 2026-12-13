@@ -98,6 +98,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-gpud-loopclient"
+version = "0.1.0"
+dependencies = [
+ "beringia-gpud",
+ "cc",
+ "libc",
+]
+
+[[package]]
 name = "beringia-image"
 version = "0.1.0"
 dependencies = [
