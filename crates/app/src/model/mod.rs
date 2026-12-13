@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! What the window shows, built only from the backend's events; what the user asks for, as actions. The model
+//! refuses an action that cannot be carried out now (with the reason), so the backend never sees it.
+pub mod machine;
+pub mod storage;
+
+use crate::backend::{Backend, Event, Figures, PhaseState};
+use machine::{LastRun, Machine, Phase, Power};
+pub use storage::{DiskWarning, Storage};
+
+/// Lines of the system log kept for the overview (and for a failed boot's tail).
+const LOG_KEEP: usize = 500;
+const FAILED_TAIL: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    Whole,
+    Borderless,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Start,
+    Shutdown,
+    Restart,
+    Sleep,
+    OpenDesktop,
+    SetWindowMode(WindowMode),
+}
+
+impl Action {
+    /// The name a script lists the action's frames under.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Action::Start => "start",
+            Action::Shutdown => "shutdown",
+            Action::Restart => "restart",
+            Action::Sleep => "sleep",
+            Action::OpenDesktop => "open_desktop",
+            Action::SetWindowMode(_) => "set_window_mode",
+        }
+    }
+}
+
+/// Why an action was not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    WslDown,
+    AlreadyRunning,
+    NotRunning,
+    /// the system disk is not where it should be (a USB disk unplugged, a letter changed)
+    DiskMissing(String),
+}
+
+#[derive(Debug, Default)]
+pub struct Model {
+    pub machine: Machine,
+    pub storage: Storage,
+    pub figures: Option<Figures>,
+    pub log: Vec<String>,
+    pub wsl_up: bool,
+    pub dev_mode: bool,
+}
+
+impl Model {
+    pub fn apply_all(&mut self, events: Vec<Event>) {
+        for e in events {
+            self.apply(e);
+        }
+    }
+
+    pub fn apply(&mut self, e: Event) {
+        match e {
+            Event::Wsl { up } => self.wsl_up = up,
+            Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
+                (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
+                ("running", _) => {
+                    self.machine.power = Power::Running {
+                        run_id,
+                        responding: true,
+                    }
+                }
+                ("stopping", _) => self.machine.power = Power::Stopping,
+                ("stopped", Power::Running { run_id, .. }) => {
+                    let run_id = run_id.clone();
+                    self.machine.power = Power::Off {
+                        last: Some(LastRun::Stopped { run_id }),
+                    };
+                }
+                ("stopped", Power::Stopping) => self.machine.power = Power::Off { last: None },
+                _ => {}
+            },
+            Event::Phase {
+                phase,
+                state,
+                t,
+                run_id,
+                error,
+                help,
+            } => match state {
+                PhaseState::Done => {
+                    self.machine.power = match phase.next() {
+                        Some(next) => Power::Starting { phase: next, t },
+                        None => Power::Running {
+                            run_id: run_id.unwrap_or_default(),
+                            responding: true,
+                        },
+                    }
+                }
+                PhaseState::Failed => {
+                    let from = self.log.len().saturating_sub(FAILED_TAIL);
+                    self.machine.power = Power::Off {
+                        last: Some(LastRun::Failed {
+                            phase,
+                            reason: error.unwrap_or_default(),
+                            help,
+                            log_tail: self.log[from..].to_vec(),
+                        }),
+                    };
+                }
+            },
+            Event::Log { lines } => {
+                self.log.extend(lines);
+                if self.log.len() > LOG_KEEP {
+                    let cut = self.log.len() - LOG_KEEP;
+                    self.log.drain(..cut);
+                }
+            }
+            Event::Disk {
+                path,
+                present,
+                sparse,
+                size_bytes,
+                used_bytes,
+            } => {
+                self.storage.disk = Some(storage::Disk {
+                    path,
+                    present,
+                    sparse,
+                    size_bytes,
+                    used_bytes,
+                })
+            }
+            Event::HostDisk {
+                drive,
+                free_bytes,
+                growth_last_hour,
+            } => {
+                self.storage.host = Some(storage::HostDisk {
+                    drive,
+                    free_bytes,
+                    growth_last_hour,
+                })
+            }
+            Event::Figures(f) => self.figures = Some(f),
+            Event::Version { product, build } => self.machine.version = Some((product, build)),
+        }
+    }
+
+    /// Why Start cannot be sent now, if it cannot.
+    pub fn start_blocked(&self) -> Option<Blocked> {
+        if !self.wsl_up {
+            return Some(Blocked::WslDown);
+        }
+        if !matches!(self.machine.power, Power::Off { .. }) {
+            return Some(Blocked::AlreadyRunning);
+        }
+        match &self.storage.disk {
+            Some(d) if !d.present => Some(Blocked::DiskMissing(d.path.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn act(&mut self, a: Action, backend: &mut dyn Backend) -> Result<(), Blocked> {
+        match &a {
+            Action::Start => {
+                if let Some(b) = self.start_blocked() {
+                    return Err(b);
+                }
+                self.machine.power = Power::Starting {
+                    phase: Phase::Modules,
+                    t: 0.0,
+                };
+            }
+            Action::Shutdown | Action::Restart | Action::Sleep | Action::OpenDesktop | Action::SetWindowMode(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Running { .. }) {
+                    return Err(Blocked::NotRunning);
+                }
+                if a == Action::Shutdown {
+                    self.machine.power = Power::Stopping;
+                }
+            }
+        }
+        backend.act(a);
+        Ok(())
+    }
+}

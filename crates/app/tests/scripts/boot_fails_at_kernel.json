@@ -1,0 +1,10 @@
+{
+  "frames": [[{"kind": "wsl", "up": true}]],
+  "on": {
+    "start": [
+      [{"kind": "phase", "phase": "modules", "state": "done", "t": 0.4}],
+      [{"kind": "log", "lines": ["beringia: xnu0: panic(cpu 0 caller 0xffffff8000a1b2c3): Kernel trap", "beringia: xnu0: halted"]}],
+      [{"kind": "phase", "phase": "kernel", "state": "failed", "t": 9.0, "error": "XNU halted", "help": "see the console log"}]
+    ]
+  }
+}

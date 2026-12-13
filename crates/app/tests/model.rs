@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The model against the scripted backend: what `beringia start --json` and the other commands report, and the
+//! plan's Review Focus cases (wsl_down_then_up, boot_fails_at_kernel, vhdx_missing, host_disk_low).
+use std::path::PathBuf;
+
+use beringia_app::backend::fake::FakeBackend;
+use beringia_app::backend::Backend;
+use beringia_app::model::machine::{LastRun, Phase, Power};
+use beringia_app::model::{Action, Blocked, DiskWarning, Model};
+
+fn script(name: &str) -> FakeBackend {
+    FakeBackend::from_script(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/scripts")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// Polls until the script has nothing more to give.
+fn drain(model: &mut Model, b: &mut FakeBackend) {
+    for _ in 0..32 {
+        let evs = b.poll();
+        if evs.is_empty() && b.idle() {
+            break;
+        }
+        for e in evs {
+            model.apply(e);
+        }
+    }
+}
+
+#[test]
+fn model_applies_start_events() {
+    let (mut m, mut b) = (Model::default(), script("start_ok.json"));
+    drain(&mut m, &mut b);
+    assert!(matches!(m.machine.power, Power::Off { last: None }));
+    m.act(Action::Start, &mut b).unwrap();
+    assert!(matches!(
+        m.machine.power,
+        Power::Starting {
+            phase: Phase::Modules,
+            ..
+        }
+    ));
+    m.apply(b.poll().remove(0));
+    assert!(
+        matches!(
+            m.machine.power,
+            Power::Starting {
+                phase: Phase::Kernel,
+                ..
+            }
+        ),
+        "{:?}",
+        m.machine.power
+    );
+    drain(&mut m, &mut b);
+    match &m.machine.power {
+        Power::Running { run_id, .. } => assert_eq!(run_id, "20261214-040000"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(b.acted, vec![Action::Start]);
+    // a second start while running is refused by the model, not sent
+    assert_eq!(m.act(Action::Start, &mut b), Err(Blocked::AlreadyRunning));
+    assert_eq!(b.acted.len(), 1);
+}
+
+#[test]
+fn failed_boot_returns_to_off_with_reason() {
+    let (mut m, mut b) = (Model::default(), script("boot_fails_at_kernel.json"));
+    drain(&mut m, &mut b);
+    m.act(Action::Start, &mut b).unwrap();
+    drain(&mut m, &mut b);
+    match &m.machine.power {
+        Power::Off {
+            last:
+                Some(LastRun::Failed {
+                    phase,
+                    reason,
+                    help,
+                    log_tail,
+                }),
+        } => {
+            assert_eq!(*phase, Phase::Kernel);
+            assert_eq!(reason, "XNU halted");
+            assert_eq!(help.as_deref(), Some("see the console log"));
+            assert!(log_tail.iter().any(|l| l.contains("panic(cpu 0")), "{log_tail:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // and Start works again
+    assert_eq!(m.act(Action::Start, &mut b), Ok(()));
+}
+
+#[test]
+fn boot_fails_at_kernel() {
+    // the Review Focus name of the same script: the log the overview shows keeps the failure's lines
+    let (mut m, mut b) = (Model::default(), script("boot_fails_at_kernel.json"));
+    drain(&mut m, &mut b);
+    m.act(Action::Start, &mut b).unwrap();
+    drain(&mut m, &mut b);
+    assert!(m.log.iter().any(|l| l.contains("halted")));
+    assert!(!matches!(m.machine.power, Power::Starting { .. }));
+}
+
+#[test]
+fn wsl_down_then_up() {
+    let (mut m, mut b) = (Model::default(), script("wsl_down_then_up.json"));
+    m.apply_all(b.poll());
+    assert!(m.wsl_up);
+    m.apply_all(b.poll());
+    assert!(!m.wsl_up);
+    assert_eq!(m.act(Action::Start, &mut b), Err(Blocked::WslDown));
+    m.apply_all(b.poll());
+    assert!(!m.wsl_up, "an empty frame changes nothing");
+    m.apply_all(b.poll());
+    assert!(m.wsl_up, "recovers by itself");
+    assert_eq!(m.act(Action::Start, &mut b), Ok(()));
+}
+
+#[test]
+fn vhdx_missing() {
+    let (mut m, mut b) = (Model::default(), script("vhdx_missing.json"));
+    drain(&mut m, &mut b);
+    match m.act(Action::Start, &mut b) {
+        Err(Blocked::DiskMissing(path)) => assert_eq!(path, "F:\\Beringia\\macOS.vhdx"),
+        other => panic!("{other:?}"),
+    }
+    assert!(b.acted.is_empty(), "nothing is created in its place: {:?}", b.acted);
+}
+
+#[test]
+fn host_disk_low() {
+    let (mut m, mut b) = (Model::default(), script("host_disk_low.json"));
+    m.apply_all(b.poll());
+    assert_eq!(m.storage.host_warning(), None, "60 GB free, 10 GB an hour");
+    m.apply_all(b.poll());
+    assert_eq!(
+        m.storage.host_warning(),
+        Some(DiskWarning::Low {
+            drive: "C:".into(),
+            free_bytes: 30_000_000_000
+        })
+    );
+    m.apply_all(b.poll());
+    assert_eq!(m.storage.host_warning(), Some(DiskWarning::Full { drive: "C:".into() }));
+}

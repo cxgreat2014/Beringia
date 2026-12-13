@@ -496,6 +496,7 @@ dependencies = [
  "egui_kittest",
  "raw-window-handle",
  "serde",
+ "serde_json",
  "windows",
 ]
 

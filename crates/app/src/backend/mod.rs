@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Where the model's events come from and where its actions go. The real backend (task G2) runs `beringia … --json`
+//! in WSL and the Windows modules; the scripted one (fake.rs) plays a JSON script, for the tests and the screens'
+//! development. An event has the shape of the command output it stands for (`beringia start --json`: phase lines).
+use serde::Deserialize;
+
+use crate::model::machine::Phase;
+use crate::model::Action;
+
+pub mod fake;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseState {
+    Done,
+    Failed,
+}
+
+/// Processor and memory, as the overview's cards show them; a figure the source did not give is None ("—").
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Figures {
+    pub cpu_user: Option<f32>,
+    pub cpu_system: Option<f32>,
+    #[serde(default)]
+    pub cores: Vec<f32>,
+    pub mem_used: Option<u64>,
+    pub mem_app: Option<u64>,
+    pub mem_wired: Option<u64>,
+    pub mem_compressed: Option<u64>,
+    pub mem_cached: Option<u64>,
+    pub swap_used: Option<u64>,
+    /// "normal", "warn" or "critical" (memory_pressure)
+    pub pressure: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    /// WSL answers (or not)
+    Wsl {
+        up: bool,
+    },
+    /// `beringia status --json`
+    Status {
+        state: String,
+        run_id: String,
+    },
+    /// one line of `beringia start --json`
+    Phase {
+        phase: Phase,
+        state: PhaseState,
+        t: f32,
+        #[serde(default)]
+        run_id: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        help: Option<String>,
+    },
+    /// lines of the system log
+    Log {
+        lines: Vec<String>,
+    },
+    /// the system disk (a VHDX)
+    Disk {
+        path: String,
+        present: bool,
+        sparse: bool,
+        size_bytes: u64,
+        used_bytes: u64,
+    },
+    /// the Windows drive the disk is on
+    HostDisk {
+        drive: String,
+        free_bytes: u64,
+        growth_last_hour: u64,
+    },
+    Figures(Figures),
+    /// macOS's own report (sw_vers)
+    Version {
+        product: String,
+        build: String,
+    },
+}
+
+pub trait Backend {
+    /// What happened since the last poll (in order).
+    fn poll(&mut self) -> Vec<Event>;
+    /// Carry out an action; its effects come back as events.
+    fn act(&mut self, action: Action);
+}

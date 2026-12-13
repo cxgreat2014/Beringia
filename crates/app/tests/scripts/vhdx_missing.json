@@ -1,0 +1,6 @@
+{
+  "frames": [[
+    {"kind": "wsl", "up": true},
+    {"kind": "disk", "path": "F:\\Beringia\\macOS.vhdx", "present": false, "sparse": true, "size_bytes": 274877906944, "used_bytes": 0}
+  ]]
+}

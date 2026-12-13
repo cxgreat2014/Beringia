@@ -1,0 +1,14 @@
+{
+  "frames": [
+    [{"kind": "wsl", "up": true}, {"kind": "status", "state": "stopped", "run_id": ""}]
+  ],
+  "on": {
+    "start": [
+      [{"kind": "phase", "phase": "modules", "state": "done", "t": 0.4}],
+      [{"kind": "phase", "phase": "kernel", "state": "done", "t": 3.1}],
+      [{"kind": "phase", "phase": "windowserver", "state": "done", "t": 14.0}],
+      [{"kind": "phase", "phase": "login", "state": "done", "t": 21.5}],
+      [{"kind": "phase", "phase": "desktop", "state": "done", "t": 27.6, "run_id": "20261214-040000"}]
+    ]
+  }
+}
