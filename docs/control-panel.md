@@ -48,3 +48,5 @@ shows the state and starts or stops macOS.
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk; building it from the
   downloaded package comes with the native image builder.
 - macOS updates and Beringia's own updates are shown, not yet installed from the panel.
+- Compacting gives back only space macOS never wrote: macOS's APFS does not yet pass the blocks it frees down to
+  the disk (TRIM), so files deleted in macOS keep their room in the VHDX (r0 plan 2026-12-14-gui-v1, Q-G3c).
