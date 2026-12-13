@@ -44,14 +44,14 @@ pub struct GputestOpen {
 pub const GPUTEST_IOC_OPEN: libc::c_ulong = ioc(3, 0xbf, 1, size_of::<GputestOpen>());
 pub const GPUTEST_IOC_KICK: libc::c_ulong = ioc(0, 0xbf, 2, 0);
 
-/// Sends one message with up to two descriptors (SCM_RIGHTS).
-pub fn send_msg(sock: RawFd, m: &LoopMsg, fds: &[RawFd], flags: i32) -> io::Result<usize> {
+/// Sends `buf` as one message with `fds` (SCM_RIGHTS, at most four).
+pub fn send_fds(sock: RawFd, buf: &[u8], fds: &[RawFd], flags: i32) -> io::Result<usize> {
     let mut iov = libc::iovec {
-        iov_base: m as *const LoopMsg as *mut libc::c_void,
-        iov_len: size_of::<LoopMsg>(),
+        iov_base: buf.as_ptr() as *mut libc::c_void,
+        iov_len: buf.len(),
     };
-    let mut cbuf = [0u64; 8]; // room for CMSG_SPACE(2 * sizeof(int)), aligned
-                              // SAFETY: a msghdr over iov and cbuf, both live for the call; the cmsg written fits cbuf (checked by CMSG_SPACE)
+    let mut cbuf = [0u64; 8]; // room for CMSG_SPACE(4 * sizeof(int)), aligned
+                              // SAFETY: a msghdr over iov and cbuf, both live for the call; the cmsg written fits cbuf (asserted)
     unsafe {
         let mut mh: libc::msghdr = std::mem::zeroed();
         mh.msg_iov = &mut iov;
@@ -76,21 +76,21 @@ pub fn send_msg(sock: RawFd, m: &LoopMsg, fds: &[RawFd], flags: i32) -> io::Resu
     }
 }
 
-/// Receives one message and the descriptors that came with it (at most two kept; any more are closed).
-pub fn recv_msg(sock: RawFd, m: &mut LoopMsg, flags: i32) -> io::Result<(usize, Vec<RawFd>)> {
+/// Receives one message into `buf` and the descriptors that came with it (at most `max` kept; any more are closed).
+pub fn recv_fds(sock: RawFd, buf: &mut [u8], max: usize, flags: i32) -> io::Result<(usize, Vec<RawFd>)> {
     let mut iov = libc::iovec {
-        iov_base: m as *mut LoopMsg as *mut libc::c_void,
-        iov_len: size_of::<LoopMsg>(),
+        iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+        iov_len: buf.len(),
     };
     let mut cbuf = [0u64; 8];
     let mut fds = Vec::new();
-    // SAFETY: as send_msg; the kernel fills at most msg_controllen bytes of cbuf
+    // SAFETY: as send_fds; the kernel fills at most msg_controllen bytes of cbuf
     unsafe {
         let mut mh: libc::msghdr = std::mem::zeroed();
         mh.msg_iov = &mut iov;
         mh.msg_iovlen = 1;
         mh.msg_control = cbuf.as_mut_ptr() as *mut libc::c_void;
-        mh.msg_controllen = libc::CMSG_SPACE((2 * size_of::<RawFd>()) as u32) as usize;
+        mh.msg_controllen = std::mem::size_of_val(&cbuf);
         let n = libc::recvmsg(sock, &mut mh, flags | libc::MSG_CMSG_CLOEXEC);
         if n < 0 {
             return Err(io::Error::last_os_error());
@@ -102,7 +102,7 @@ pub fn recv_msg(sock: RawFd, m: &mut LoopMsg, flags: i32) -> io::Result<(usize, 
                 let p = libc::CMSG_DATA(c) as *const RawFd;
                 for i in 0..k {
                     let fd = *p.add(i);
-                    if fds.len() < 2 {
+                    if fds.len() < max {
                         fds.push(fd);
                     } else {
                         libc::close(fd);
@@ -113,6 +113,26 @@ pub fn recv_msg(sock: RawFd, m: &mut LoopMsg, flags: i32) -> io::Result<(usize, 
         }
         Ok((n as usize, fds))
     }
+}
+
+fn bytes_of<T>(v: &T) -> &[u8] {
+    // SAFETY: a plain-data repr(C) value viewed as its bytes
+    unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) }
+}
+
+fn bytes_of_mut<T>(v: &mut T) -> &mut [u8] {
+    // SAFETY: as bytes_of; every bit pattern is a valid LoopMsg (integers)
+    unsafe { std::slice::from_raw_parts_mut(v as *mut T as *mut u8, size_of::<T>()) }
+}
+
+/// Sends one loopback message with up to two descriptors.
+pub fn send_msg(sock: RawFd, m: &LoopMsg, fds: &[RawFd], flags: i32) -> io::Result<usize> {
+    send_fds(sock, bytes_of(m), fds, flags)
+}
+
+/// Receives one loopback message and the descriptors that came with it (at most two kept).
+pub fn recv_msg(sock: RawFd, m: &mut LoopMsg, flags: i32) -> io::Result<(usize, Vec<RawFd>)> {
+    recv_fds(sock, bytes_of_mut(m), 2, flags)
 }
 
 fn last() -> io::Error {

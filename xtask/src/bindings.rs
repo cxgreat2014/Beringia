@@ -49,6 +49,9 @@ pub struct CBinding {
     pub sys_includes: &'static [&'static str],
     /// Rust type names that C spells otherwise (a struct's tag).
     pub renames: &'static [(&'static str, &'static str)],
+    /// Headers the declarations need (quoted includes), and Rust types they define, which C must not get twice.
+    pub includes: &'static [&'static str],
+    pub exclude: &'static [&'static str],
 }
 
 pub const CBINDINGS: [CBinding; 2] = [
@@ -60,6 +63,8 @@ pub const CBINDINGS: [CBinding; 2] = [
         license: "GPL-2.0-or-later",
         sys_includes: &["pthread.h", "stddef.h", "sys/types.h"],
         renames: &[],
+        includes: &["xnu_m2v.h"],
+        exclude: &["Xm2vDevice"],
     },
     CBinding {
         name: "loopclient-hooks",
@@ -69,6 +74,8 @@ pub const CBINDINGS: [CBinding; 2] = [
         license: "GPL-2.0-or-later",
         sys_includes: &["stddef.h", "sys/socket.h", "sys/types.h"],
         renames: &[("sockaddr", "struct sockaddr")],
+        includes: &[],
+        exclude: &[],
     },
 ];
 
@@ -82,10 +89,12 @@ pub fn generate_c(root: &Path, b: &CBinding) -> Result<String, String> {
         )),
         include_guard: Some(b.guard.to_string()),
         sys_includes: b.sys_includes.iter().map(|s| s.to_string()).collect(),
+        includes: b.includes.iter().map(|s| s.to_string()).collect(),
         no_includes: true,
         documentation: true,
         export: cbindgen::ExportConfig {
             rename: b.renames.iter().map(|(a, c)| (a.to_string(), c.to_string())).collect(),
+            exclude: b.exclude.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         },
         ..Default::default()

@@ -7,17 +7,28 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <sys/types.h>
+#include "xnu_m2v.h"
+
+extern bool bgr_server_is_wait(void *(*f)(void*));
+
+extern bool bgr_server_wait_done(void *arg);
+
+extern void *bgr_server_bridge_device_open(const char *loader, const char *icd, const char *cache);
 
 /**
- * server.c's `recv`.
+ * server.c's `recv`: the ring's read in a serving process (0 with ECONNRESET once the ring is closed or dead:
+ * server.c then exits), else the socket's.
  *
  * # Safety
  * As recv(2): `p` holds `n` writable bytes.
  */
-ssize_t gpud_recv(int s, void *p, size_t n, int flags);
+ssize_t gpud_recv(int s,
+                  void *p,
+                  size_t n,
+                  int flags);
 
 /**
- * server.c's `send`.
+ * server.c's `send`: the ring's write in a serving process, else the socket's.
  *
  * # Safety
  * As send(2): `p` holds `n` readable bytes.
@@ -25,11 +36,28 @@ ssize_t gpud_recv(int s, void *p, size_t n, int flags);
 ssize_t gpud_send(int s, const void *p, size_t n, int flags);
 
 /**
- * server.c's `pthread_create`.
+ * server.c's `xm2v_device_open`: a warm process's device first (the same loader, ICD and cache, opened before the
+ * ring came), else the bridge's.
+ *
+ * # Safety
+ * As xm2v_device_open: C strings or null.
+ */
+Xm2vDevice *gpud_device_open(const char *loader,
+                             const char *icd,
+                             const char *cache);
+
+/**
+ * server.c's `pthread_create`. server.c runs each wait (a command buffer's, a shared event's) on a thread it creates
+ * for it, so that what the wait needs can still arrive; creating that thread cost more than the rest of an empty
+ * commit+wait together. So a wait whose command buffer is done already is answered at once, and the others go to
+ * threads that stay; any other thread is made as asked.
  *
  * # Safety
  * As pthread_create(3).
  */
-int gpud_spawn(pthread_t *t, const pthread_attr_t *a, void *(*f)(void*), void *arg);
+int gpud_spawn(pthread_t *t,
+               const pthread_attr_t *a,
+               void *(*f)(void*),
+               void *arg);
 
 #endif  /* BERINGIA_GPUD_HOOKS_H */

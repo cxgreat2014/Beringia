@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! beringia-gpud (gpu/remote/README.md; crates/gpud/README.md from task 2.8): the command line (cli), then xnulinux's TCP server or the rings.
 use beringia_gpud::cli::{parse, Error, Mode};
+use beringia_gpud::serving::Config;
+use beringia_gpud::supervisor::supervise;
 use std::ffi::{c_char, c_int, CString};
 use std::process::exit;
 
@@ -32,9 +34,26 @@ fn main() {
     let instance = std::env::var("BERINGIA_INSTANCE").ok();
     let code = match parse(&args, instance.as_deref()) {
         Ok(Mode::Tcp) => tcp(&args),
-        Ok(Mode::Ring { .. }) => {
-            eprintln!("beringia-gpud: the rings are not served by this build yet (migration step 2, task 2.4)");
-            2
+        Ok(Mode::Ring {
+            device,
+            instance: _,
+            loader,
+            icd,
+            cache,
+        }) => {
+            // debugging: another driver
+            let icd = std::env::var("BERINGIA_GPUD_ICD")
+                .ok()
+                .filter(|i| !i.is_empty())
+                .unwrap_or(icd);
+            let c = |s: String| CString::new(s).unwrap_or_default();
+            let cfg = Config {
+                loader: c(loader),
+                icd: c(icd),
+                cache: cache.map(c),
+                stats: std::env::var_os("XM2V_STATS").is_some(),
+            };
+            supervise(&device, cfg)
         }
         Err(Error::Usage) => usage(&me),
         Err(Error::Instance(i)) => {

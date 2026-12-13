@@ -510,6 +510,37 @@ impl Device {
         }
     }
 
+    /// What rings the guest for ring `id`, for a serving process (which keeps only that ring's descriptors).
+    pub fn kicker(&self, id: u32) -> Box<dyn Fn() -> i32 + Send + Sync> {
+        let i = id as usize;
+        let (is_loop, fd) = if self.is_loop {
+            (true, self.ring.get(i).map(|l| l.guest_bell).unwrap_or(-1))
+        } else {
+            (false, self.fd)
+        };
+        Box::new(move || {
+            if fd < 0 {
+                return -1;
+            }
+            if !is_loop {
+                // SAFETY: the device's KICK ioctl
+                return if unsafe { libc::ioctl(fd, IOC_KICK, id as libc::c_ulong) } != 0 {
+                    -1
+                } else {
+                    0
+                };
+            }
+            let one = 1u64;
+            // SAFETY: an 8-byte write to the client's eventfd
+            let r = unsafe { libc::write(fd, &one as *const u64 as *const libc::c_void, 8) };
+            if r == 8 || errno() == libc::EAGAIN {
+                0
+            } else {
+                -1
+            }
+        })
+    }
+
     /// The ring's client is gone from the daemon, and its mapping too: 0, or -1. On the loopback this is also the
     /// host's part: the ring is marked CLOSED.
     pub fn closed(&mut self, id: u32) -> i32 {

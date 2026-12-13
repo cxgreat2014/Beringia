@@ -8,3 +8,7 @@ pub mod hooks;
 pub mod loopdev;
 pub mod ring;
 pub mod ringio;
+#[cfg(feature = "server")]
+pub mod serving;
+#[cfg(feature = "server")]
+pub mod supervisor;
