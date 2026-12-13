@@ -24,7 +24,7 @@
 |---|---|---|---|
 | 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
 | 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
-| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 计划待用户过目 |
+| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 完成：`2ce9270`，e2e 26/26（run `20261213-193310`），显示验收（run `20261213-203838`：桌面窗口 42.0，探针 37.3/40.1，输入经窗口到 macOS） |
 | 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
 | 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 待写 | |
@@ -646,3 +646,24 @@ unix socket；名字沿用原测试的阶段名：`setup_maps_the_pool`、`frame
    `desktop.sh` 与验收测试共用 `display_side_start`，所以不单独再开一次机；它自己的接线由 `test_desktop_entry.py` 查。
 
 **收尾：** 合入 main、推送，实验台账记一行，路线表第 3 步标为完成，ADR 0015 和本节写执行记录。
+
+### 第 3 步的执行记录（与上文计划不同的地方）
+
+- 输入检查不看 `fbcheck.py` 的指针框：present2 下帧缓冲里是旧帧（`docs/research/2026-12-04-06-worklog.md`），看不到指针。改看三处：
+  gpud 的 `inputs` 计数、主机输入环取空（`queued 0`）、macOS 输入 kext 的 `BeringiaHIDDevice: first input record`
+  （`native/macos/kexts/BeringiaInput/BeringiaInput.cpp:249`）。验收窗口保持 `--view-only`，`poke` 用注册消息 `BeringiaPoke`
+  送指针，它在 view-only 下也收，之后走真实路径（letterbox、控制连接、relay、gpud、设备）。
+- gpud 以树的所有者身份写输入设备，所以 `boot.sh` 把 `/dev/beringia-input`（0660 root）也交给所有者，与 gpu/chan/fs/audio 一样。
+- 链路没有空位的帧（窗口还没显示前两帧）回答 DROPPED 并计入显示环统计行末的 `link_full`，不再回答 UNKNOWN（UNKNOWN 的意思是
+  “没有 GPU 图像，显示帧缓冲”，`native/include/beringia/display.h:48`）。
+- relay 不再校验输入，由 gpud 在写设备前校验（`crates/gpud/src/display/link2.rs` 的 `input_valid`）；relay 的实例锁是以段文件命名的
+  抽象 unix socket，不是挂载目录里的锁文件。
+- `display.sh` 拆出 `display_window_start`（只起窗口和 relay），给自己起 gpud 的 T12 试验（`ws-metal-trial.sh`）用；WSLg
+  PulseAudio 的兜底去掉（窗口是必需的，它播放声音），audiod 的 PulseAudio 模式留给手工使用。
+- `tools/perf/chrome-set.sh` 的 drag-viewer 测量随 WSLg viewer 删除；`tools/build/e2e_provenance.py` 只留 `summary`
+  （Windows 一侧是登记的构建产物 `windows`，由 `check_artifacts` 核对）。
+- 3.4 与 3.5 合成一次提交：桌面窗口和窗口 surface 共用程序的循环、窗口过程和输入路径。
+- 开机：第一次显示验收（run `20261213-194559`）在启动第 6 个托管 CPU 时结束（XNU 10 s 内等不到它，`docs/current-issues.md`
+  的已知问题，第二次出现）；任务被 WSL 重启打断后自动重跑，重跑的 e2e 在正常关机时一个托管 CPU 卡在 XNU 的自旋锁里，Linux
+  RCU 停顿而 panic（run `20261213-200519`，同一文件的另一条）。两者都不经过这一步改的代码；显示验收单独再跑一次通过。
+
