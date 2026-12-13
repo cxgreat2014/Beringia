@@ -5,7 +5,9 @@
 #define BERINGIA_GPUD_HOOKS_H
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include "xnu_m2v.h"
 
@@ -17,7 +19,9 @@ extern void *bgr_server_bridge_device_open(const char *loader, const char *icd, 
 
 /**
  * server.c's `recv`: the ring's read in a serving process (0 with ECONNRESET once the ring is closed or dead:
- * server.c then exits), else the socket's.
+ * server.c then exits), else the socket's. A read that had to sleep for data ends a busy period of the serving loop:
+ * the time from the wake-up before to this read, in which the loop made every call the guest had sent (the loop_busy
+ * budget; a guest that waits for an answer waits for the busy period its request is in).
  *
  * # Safety
  * As recv(2): `p` holds `n` writable bytes.
@@ -28,12 +32,16 @@ ssize_t gpud_recv(int s,
                   int flags);
 
 /**
- * server.c's `send`: the ring's write in a serving process, else the socket's.
+ * server.c's `send`: the ring's write in a serving process (and, when the ring is full, the wait for the guest to take
+ * what is there: the ring_write budget), else the socket's.
  *
  * # Safety
  * As send(2): `p` holds `n` readable bytes.
  */
-ssize_t gpud_send(int s, const void *p, size_t n, int flags);
+ssize_t gpud_send(int s,
+                  const void *p,
+                  size_t n,
+                  int flags);
 
 /**
  * server.c's `xm2v_device_open`: a warm process's device first (the same loader, ICD and cache, opened before the
@@ -59,5 +67,60 @@ int gpud_spawn(pthread_t *t,
                const pthread_attr_t *a,
                void *(*f)(void*),
                void *arg);
+
+/**
+ * xnu_m2v.h's xm2v_texture_display_register: in this process it is not a bridge call but the registration of the
+ * texture's image with the supervisor (crate::display::serving::display_register).
+ *
+ * # Safety
+ * `tex` is a texture server.c holds.
+ */
+bool xm2v_texture_display_register(Xm2vTexture *tex,
+                                   uint32_t surface_id,
+                                   uint64_t seed,
+                                   uint32_t width,
+                                   uint32_t height,
+                                   uint32_t pixel_format,
+                                   uint32_t bytes_per_row);
+
+/**
+ * server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).
+ *
+ * # Safety
+ * `tex` is a texture server.c holds; `out` and `owner` are writable.
+ */
+bool gpud_display_acquire(Xm2vTexture *tex,
+                          uint32_t surface_id,
+                          uint64_t seed,
+                          uint32_t width,
+                          uint32_t height,
+                          uint32_t pixel_format,
+                          uint32_t bytes_per_row,
+                          uint8_t **out,
+                          void **owner);
+
+/**
+ * server.c's XR_DISPLAY_RELEASE.
+ *
+ * # Safety
+ * `pixels` and `len` are what gpud_display_acquire handed out.
+ */
+void gpud_display_release(void *owner, uint8_t *pixels, uint64_t len);
+
+/**
+ * server.c's XR_DISPLAY_UPLOAD: the uploaded pixels as the display image (crate::display::serving::upload).
+ *
+ * # Safety
+ * `tex` is a texture server.c holds; `packed` holds rowlen * height bytes.
+ */
+bool gpud_display_upload(Xm2vTexture *tex,
+                         const uint8_t *packed,
+                         uint64_t rowlen,
+                         uint32_t surface_id,
+                         uint64_t seed,
+                         uint32_t width,
+                         uint32_t height,
+                         uint32_t pixel_format,
+                         uint32_t bytes_per_row);
 
 #endif  /* BERINGIA_GPUD_HOOKS_H */

@@ -61,10 +61,10 @@ pub const CBINDINGS: [CBinding; 2] = [
         output: "crates/gpud/c/hooks.h",
         guard: "BERINGIA_GPUD_HOOKS_H",
         license: "GPL-2.0-or-later",
-        sys_includes: &["pthread.h", "stddef.h", "sys/types.h"],
+        sys_includes: &["pthread.h", "stdbool.h", "stddef.h", "stdint.h", "sys/types.h"],
         renames: &[],
         includes: &["xnu_m2v.h"],
-        exclude: &["Xm2vDevice"],
+        exclude: &["Xm2vDevice", "Xm2vTexture"],
     },
     CBinding {
         name: "loopclient-hooks",

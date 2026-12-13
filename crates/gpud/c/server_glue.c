@@ -2,7 +2,8 @@
 /*
  * xnulinux's server.c (gpu/xnu-m2v-remote, at the commit gpu/dxg/scripts/xnulinux.sh pins, with patches/xnulinux),
  * compiled in unchanged: the only C of beringia-gpud (the user's choice, docs/adr/0015-rust-first-layout.md). Its socket
- * reads and writes, its threads and its device_open are beringia-gpud's Rust (hooks.h, made from src/hooks.rs), and
+ * reads and writes, its threads, its device_open and its display images are beringia-gpud's Rust (hooks.h, made from
+ * src/hooks.rs; xm2v_texture_display_register, which server.c's generated ops call, is defined there too), and
  * its main is the TCP mode's entry. What follows server.c are the few things Rust needs of its statics (glue.h).
  */
 /* The system headers server.c and client.c use, before the redirections below: with _FORTIFY_SOURCE glibc defines recv
@@ -32,7 +33,13 @@
 #define pthread_create gpud_spawn
 #define xm2v_device_open gpud_device_open
 #define main bgr_server_tcp_main
+#define XR_DISPLAY_ACQUIRE gpud_display_acquire
+#define XR_DISPLAY_RELEASE gpud_display_release
+#define XR_DISPLAY_UPLOAD gpud_display_upload
 #include "server.c"
+#undef XR_DISPLAY_UPLOAD
+#undef XR_DISPLAY_RELEASE
+#undef XR_DISPLAY_ACQUIRE
 #undef main
 #undef xm2v_device_open
 #undef pthread_create

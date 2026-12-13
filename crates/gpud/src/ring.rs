@@ -230,7 +230,7 @@ impl Ring {
         unsafe { a32(addr_of_mut!((*self.hdr).state)).store(s, Ordering::Release) }
     }
 
-    fn copy_from(&self, dst: &mut [u8], pos: u64) {
+    pub fn copy_from(&self, dst: &mut [u8], pos: u64) {
         let off = (pos & (self.size - 1)) as usize;
         let first = (self.size as usize - off).min(dst.len());
         // SAFETY: off + first <= size and dst.len() - first <= size: both stay within the ring this side consumes
@@ -261,7 +261,7 @@ impl Ring {
 
     /// Bytes published by the other side and not consumed here (one load of its head). A head that is not within
     /// data_size of this side's tail breaks the ring.
-    fn avail(&self, rx: &Rx, broken: &AtomicBool) -> u64 {
+    pub fn avail(&self, rx: &Rx, broken: &AtomicBool) -> u64 {
         // SAFETY: the header is mapped
         let head = unsafe { a64(self.in_head) }.load(Ordering::Acquire);
         if head.wrapping_sub(rx.pos) > self.size {
@@ -272,7 +272,7 @@ impl Ring {
     }
 
     /// Room left in the ring this side produces (one load of the other side's tail).
-    fn room(&self, tx: &Tx, broken: &AtomicBool) -> u64 {
+    pub fn room(&self, tx: &Tx, broken: &AtomicBool) -> u64 {
         // SAFETY: the header is mapped
         let tail = unsafe { a64(self.out_tail) }.load(Ordering::Acquire);
         if tx.pos.wrapping_sub(tail) > self.size {

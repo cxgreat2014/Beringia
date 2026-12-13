@@ -7,6 +7,7 @@ use crate::device::Device;
 use crate::hooks;
 use crate::ringio::{RingIo, Side};
 use std::ffi::{c_char, c_int, CString};
+use std::os::fd::RawFd;
 
 extern "C" {
     fn bgr_server_config(loader: *const c_char, icd: *const c_char, cache: *const c_char, stats: bool);
@@ -55,8 +56,16 @@ fn take_sigterm_on_a_thread(io: &'static RingIo) {
     });
 }
 
-/// In the process forked to serve ring `id` (`ring_size` bytes): never returns.
-pub fn serve_ring(dev: &mut Device, supervisor: libc::pid_t, id: u32, ring_size: u32, cfg: &Config) -> ! {
+/// In the process forked to serve ring `id` (`ring_size` bytes), with its end of the ring's image channel (or -1):
+/// never returns.
+pub fn serve_ring(
+    dev: &mut Device,
+    supervisor: libc::pid_t,
+    id: u32,
+    ring_size: u32,
+    image_fd: RawFd,
+    cfg: &Config,
+) -> ! {
     // SAFETY: plain system calls
     unsafe {
         libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
@@ -65,6 +74,7 @@ pub fn serve_ring(dev: &mut Device, supervisor: libc::pid_t, id: u32, ring_size:
         }
     }
     dev.child(id);
+    crate::display::serving::set_channel(id, image_fd);
     let base = dev.map(id, ring_size as usize);
     let bell = dev.bell(id);
     let io = match (base, bell) {
@@ -93,6 +103,9 @@ pub fn serve_ring(dev: &mut Device, supervisor: libc::pid_t, id: u32, ring_size:
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(10));
             eprintln!("[{}] {}", pid(), io.stats());
+            for line in crate::metrics::report() {
+                eprintln!("[{}] {line}", pid());
+            }
         });
     }
     let cache = cfg.cache.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null());

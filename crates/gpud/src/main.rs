@@ -36,7 +36,7 @@ fn main() {
         Ok(Mode::Tcp) => tcp(&args),
         Ok(Mode::Ring {
             device,
-            instance: _,
+            instance,
             loader,
             icd,
             cache,
@@ -53,7 +53,7 @@ fn main() {
                 cache: cache.map(c),
                 stats: std::env::var_os("XM2V_STATS").is_some(),
             };
-            supervise(&device, cfg)
+            supervise(&device, instance, cfg)
         }
         Err(Error::Usage) => usage(&me),
         Err(Error::Instance(i)) => {

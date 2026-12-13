@@ -3,15 +3,15 @@
 //! place of its own (its socket reads and writes, its threads, its device_open); `cargo xtask bindings` writes their C
 //! declarations to crates/gpud/c/hooks.h from this file, so the two cannot drift apart.
 //!
-//! In TCP mode the reads and writes are the socket calls. The serving process of a ring reads and writes the ring
+//! The module exists in the server build alone (feature `server`): a client's library (crates/gpud-loopclient) uses
+//! this crate's rings, and these names must not reach it (xm2v_texture_display_register is the bridge client's own
+//! there). In TCP mode the reads and writes are the socket calls. The serving process of a ring reads and writes the ring
 //! instead ([`set_ring`]), and its waits go to threads that stay (the pool below).
 use crate::ringio::RingIo;
 use libc::{c_char, c_int, c_void, pthread_attr_t, pthread_t, size_t, ssize_t};
-#[cfg(feature = "server")]
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
-#[cfg(feature = "server")]
 use std::sync::{Condvar, Mutex};
 
 /// xnu_m2v.h's device (opaque here; hooks.h takes the type from xnu_m2v.h).
@@ -19,6 +19,22 @@ use std::sync::{Condvar, Mutex};
 pub struct Xm2vDevice {
     _private: [u8; 0],
 }
+
+/// xnu_m2v.h's texture (likewise).
+#[repr(C)]
+pub struct Xm2vTexture {
+    _private: [u8; 0],
+}
+
+fn now_ns() -> u64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime into t
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+/// The start of the serving loop's current busy period (only the loop reads, so one).
+static BUSY_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 static RING: OnceLock<&'static RingIo> = OnceLock::new();
 static WARM_DEVICE: AtomicPtr<Xm2vDevice> = AtomicPtr::new(std::ptr::null_mut());
@@ -38,7 +54,6 @@ pub fn set_warm_device(d: *mut Xm2vDevice) {
     WARM_DEVICE.store(d, Ordering::Release);
 }
 
-#[cfg(feature = "server")]
 extern "C" {
     fn bgr_server_is_wait(f: extern "C" fn(*mut c_void) -> *mut c_void) -> bool;
     fn bgr_server_wait_done(arg: *mut c_void) -> bool;
@@ -46,7 +61,9 @@ extern "C" {
 }
 
 /// server.c's `recv`: the ring's read in a serving process (0 with ECONNRESET once the ring is closed or dead:
-/// server.c then exits), else the socket's.
+/// server.c then exits), else the socket's. A read that had to sleep for data ends a busy period of the serving loop:
+/// the time from the wake-up before to this read, in which the loop made every call the guest had sent (the loop_busy
+/// budget; a guest that waits for an answer waits for the busy period its request is in).
 ///
 /// # Safety
 /// As recv(2): `p` holds `n` writable bytes.
@@ -55,14 +72,26 @@ pub unsafe extern "C" fn gpud_recv(s: c_int, p: *mut c_void, n: size_t, flags: c
     let Some(io) = ring() else {
         return libc::recv(s, p, n, flags);
     };
+    let slept = io.data_sleeps();
+    let t0 = now_ns();
     let k = io.read(std::slice::from_raw_parts_mut(p as *mut u8, n));
+    if io.data_sleeps() != slept {
+        let since = BUSY_SINCE.load(Ordering::Relaxed);
+        if since != 0 {
+            crate::metrics::LOOP_BUSY.record(t0 - since);
+        }
+        BUSY_SINCE.store(now_ns(), Ordering::Relaxed);
+    } else if BUSY_SINCE.load(Ordering::Relaxed) == 0 {
+        BUSY_SINCE.store(t0, Ordering::Relaxed);
+    }
     if k == 0 {
         *libc::__errno_location() = libc::ECONNRESET;
     }
     k as ssize_t
 }
 
-/// server.c's `send`: the ring's write in a serving process, else the socket's.
+/// server.c's `send`: the ring's write in a serving process (and, when the ring is full, the wait for the guest to take
+/// what is there: the ring_write budget), else the socket's.
 ///
 /// # Safety
 /// As send(2): `p` holds `n` readable bytes.
@@ -71,7 +100,10 @@ pub unsafe extern "C" fn gpud_send(s: c_int, p: *const c_void, n: size_t, flags:
     let Some(io) = ring() else {
         return libc::send(s, p, n, flags);
     };
-    match io.write(std::slice::from_raw_parts(p as *const u8, n)) {
+    let t0 = now_ns();
+    let r = io.write(std::slice::from_raw_parts(p as *const u8, n));
+    crate::metrics::RING_WRITE.record(now_ns() - t0);
+    match r {
         Ok(k) => k as ssize_t,
         Err(e) => {
             *libc::__errno_location() = e.raw_os_error().unwrap_or(libc::EPIPE);
@@ -95,40 +127,26 @@ pub unsafe extern "C" fn gpud_device_open(
     if !d.is_null() {
         return d;
     }
-    #[cfg(feature = "server")]
-    {
-        bgr_server_bridge_device_open(loader, icd, cache) as *mut Xm2vDevice
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        let _ = (loader, icd, cache);
-        std::ptr::null_mut()
-    }
+    bgr_server_bridge_device_open(loader, icd, cache) as *mut Xm2vDevice
 }
 
-#[cfg(feature = "server")]
 type ThreadFn = extern "C" fn(*mut c_void) -> *mut c_void;
 
 /// The waits that stay: queued jobs (function and argument, the argument as an address), idle and started threads.
-#[cfg(feature = "server")]
 struct Pool {
     q: VecDeque<(ThreadFn, usize)>,
     idle: usize,
     threads: usize,
 }
 
-#[cfg(feature = "server")]
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     q: VecDeque::new(),
     idle: 0,
     threads: 0,
 });
-#[cfg(feature = "server")]
 static POOL_CV: Condvar = Condvar::new();
-#[cfg(feature = "server")]
 const POOL_QUEUE: usize = 256;
 
-#[cfg(feature = "server")]
 extern "C" fn pool_worker(_: *mut c_void) -> *mut c_void {
     let mut p = POOL.lock().unwrap();
     loop {
@@ -161,36 +179,106 @@ pub unsafe extern "C" fn gpud_spawn(
     let Some(f) = f else {
         return libc::EINVAL;
     };
-    #[cfg(feature = "server")]
-    {
-        if !bgr_server_is_wait(f) {
-            return libc::pthread_create(t, a, f, arg);
-        }
-        if bgr_server_wait_done(arg) {
-            f(arg);
-            return 0;
-        }
-        let mut p = POOL.lock().unwrap();
-        if p.q.len() >= POOL_QUEUE {
-            // that many waits at once: one more thread of its own
-            drop(p);
-            return libc::pthread_create(t, a, f, arg);
-        }
-        p.q.push_back((f, arg as usize));
-        // every wait may last: one idle thread per queued wait, or a new one (with server.c's attributes)
-        if p.idle >= p.q.len() {
-            POOL_CV.notify_one();
-        } else if libc::pthread_create(t, a, pool_worker, std::ptr::null_mut()) == 0 {
-            p.threads += 1;
-        } else if p.threads == 0 {
-            // nobody would take it: server.c runs it in place, as when it cannot make a thread
-            p.q.pop_back();
-            return libc::EAGAIN;
-        }
-        0
+    if !bgr_server_is_wait(f) {
+        return libc::pthread_create(t, a, f, arg);
     }
-    #[cfg(not(feature = "server"))]
-    {
-        libc::pthread_create(t, a, f, arg)
+    if bgr_server_wait_done(arg) {
+        f(arg);
+        return 0;
     }
+    let mut p = POOL.lock().unwrap();
+    if p.q.len() >= POOL_QUEUE {
+        // that many waits at once: one more thread of its own
+        drop(p);
+        return libc::pthread_create(t, a, f, arg);
+    }
+    p.q.push_back((f, arg as usize));
+    // every wait may last: one idle thread per queued wait, or a new one (with server.c's attributes)
+    if p.idle >= p.q.len() {
+        POOL_CV.notify_one();
+    } else if libc::pthread_create(t, a, pool_worker, std::ptr::null_mut()) == 0 {
+        p.threads += 1;
+    } else if p.threads == 0 {
+        // nobody would take it: server.c runs it in place, as when it cannot make a thread
+        p.q.pop_back();
+        return libc::EAGAIN;
+    }
+    0
+}
+
+/// xnu_m2v.h's xm2v_texture_display_register: in this process it is not a bridge call but the registration of the
+/// texture's image with the supervisor (crate::display::serving::display_register).
+///
+/// # Safety
+/// `tex` is a texture server.c holds.
+#[no_mangle]
+pub unsafe extern "C" fn xm2v_texture_display_register(
+    tex: *mut Xm2vTexture,
+    surface_id: u32,
+    seed: u64,
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    bytes_per_row: u32,
+) -> bool {
+    crate::display::serving::display_register(tex, surface_id, seed, width, height, pixel_format, bytes_per_row)
+}
+
+/// server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).
+///
+/// # Safety
+/// `tex` is a texture server.c holds; `out` and `owner` are writable.
+#[no_mangle]
+pub unsafe extern "C" fn gpud_display_acquire(
+    tex: *mut Xm2vTexture,
+    surface_id: u32,
+    seed: u64,
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    bytes_per_row: u32,
+    out: *mut *mut u8,
+    owner: *mut *mut c_void,
+) -> bool {
+    *owner = std::ptr::null_mut();
+    crate::display::serving::acquire(tex, surface_id, seed, width, height, pixel_format, bytes_per_row, out)
+}
+
+/// server.c's XR_DISPLAY_RELEASE.
+///
+/// # Safety
+/// `pixels` and `len` are what gpud_display_acquire handed out.
+#[no_mangle]
+pub unsafe extern "C" fn gpud_display_release(owner: *mut c_void, pixels: *mut u8, len: u64) {
+    let _ = owner;
+    crate::display::serving::release(pixels, len);
+}
+
+/// server.c's XR_DISPLAY_UPLOAD: the uploaded pixels as the display image (crate::display::serving::upload).
+///
+/// # Safety
+/// `tex` is a texture server.c holds; `packed` holds rowlen * height bytes.
+#[no_mangle]
+pub unsafe extern "C" fn gpud_display_upload(
+    tex: *mut Xm2vTexture,
+    packed: *const u8,
+    rowlen: u64,
+    surface_id: u32,
+    seed: u64,
+    width: u32,
+    height: u32,
+    pixel_format: u32,
+    bytes_per_row: u32,
+) -> bool {
+    crate::display::serving::upload(
+        tex,
+        packed,
+        rowlen,
+        surface_id,
+        seed,
+        width,
+        height,
+        pixel_format,
+        bytes_per_row,
+    )
 }

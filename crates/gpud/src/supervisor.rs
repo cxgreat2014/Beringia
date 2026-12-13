@@ -12,9 +12,20 @@
 //! makes again the D3D12 pipeline states a journal holds from the boots before (DZN_PSO_JOURNAL, DZN_PSO_PREWARM,
 //! patches/mesa-dzn/0002): that ring is WindowServer's, and those compiles were 1.75-2.0 s of its first frames.
 //! BERINGIA_GPUD_WARM=0 turns warm processes off, BERINGIA_GPUD_PIPELINES=0 the journal.
+//!
+//! The display ring ([`crate::display`]) is the supervisor's own: it maps it, drains it in this loop and answers each
+//! PRESENT from the images the serving processes register over their rings' image channels (a SOCK_SEQPACKET
+//! socketpair made before each Metal ring's fork: the supervisor keeps one end, the serving process the other; the warm
+//! process gets its end with the ring's descriptors). The presented frames go to beringia-viewer over the viewer link
+//! (one socket per instance; BERINGIA_VIEWER_LINK=0 turns it off). A ring the host takes back before its CLOSE is read
+//! faults with SIGBUS ([`crate::revoke`]). Every 10 s while a display ring is open, its counts and budgets are logged.
 use crate::device::{Device, Rec, MAX_RINGS, RING_FDS};
+use crate::display::images::{Ack, Reg, Table};
+use crate::display::link::{self, LinkServer};
+use crate::display::{self, Ctx, DisplayRing, FbSource, GuestSurf};
 use crate::hooks;
 use crate::loopdev::{recv_fds, send_fds};
+use crate::revoke;
 use crate::ring::HDR_PAGE;
 use crate::ringio::spin_ns_from_env;
 use crate::serving::{self, Config};
@@ -39,12 +50,22 @@ extern "C" {
     ) -> *mut std::ffi::c_void;
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Kid {
     pid: libc::pid_t,
     closing: bool, // the guest closed it: the process is being ended
     kill_at: u64,  // then SIGKILL at this time (ms)
+    img_fd: RawFd, // the supervisor's end of the ring's image channel, or -1
 }
+
+const NO_KID: Kid = Kid {
+    pid: 0,
+    closing: false,
+    kill_at: 0,
+    img_fd: -1,
+};
+
+const STATS_MS: u64 = 10_000;
 
 #[derive(Default)]
 struct Warm {
@@ -72,6 +93,16 @@ pub struct Supervisor {
     sfd: RawFd,
     me: libc::pid_t,
     t0: Instant,
+    image_pub: RawFd, // the next serving process's end of its image channel, between the socketpair and the fork
+    display: [bool; MAX_RINGS], // an OPEN named this id a display ring: its CLOSE is the supervisor's to confirm
+    disp: Vec<Option<DisplayRing>>, // the display rings mapped and served here
+    images: Table,
+    link: Option<LinkServer>,
+    fb: FbSource,
+    guest: GuestSurf,
+    dcfg: display::Config,
+    instance: u32,
+    stats_at: u64,
 }
 
 fn errstr(e: i32) -> String {
@@ -125,11 +156,210 @@ impl Supervisor {
         }
     }
 
-    /// What a forked serving process drops of the supervisor's (its signalfd; the display and capture rings join this
-    /// with tasks 2.5 and 2.6).
-    fn serving_child_cleanup(&self) {
+    /// What a forked serving process drops of the supervisor's: its signalfd, display rings, image channels and viewer
+    /// link.
+    fn serving_child_cleanup(&mut self) {
         // SAFETY: the supervisor's signalfd, not the child's to keep
         unsafe { libc::close(self.sfd) };
+        for d in self.disp.iter_mut() {
+            drop(d.take()); // unmapped
+        }
+        for k in self.kids.iter() {
+            if k.img_fd >= 0 {
+                // SAFETY: the supervisor's end of another ring's image channel
+                unsafe { libc::close(k.img_fd) };
+            }
+        }
+        if let Some(l) = self.link.as_mut() {
+            l.child();
+        }
+    }
+
+    fn close_image_channel(&mut self, id: usize) {
+        if self.kids[id].img_fd >= 0 {
+            // SAFETY: the supervisor's end of the ring's image channel
+            unsafe { libc::close(self.kids[id].img_fd) };
+            self.kids[id].img_fd = -1;
+        }
+    }
+
+    /// A display ring is no longer served here (its CLOSE, the host's revocation, a broken ring, shutdown).
+    fn display_unmap(&mut self, id: u32) {
+        if self.disp[id as usize].is_none() {
+            return;
+        }
+        if revoke::forget(id) {
+            // the SIGBUS handler put anonymous pages there; whichever comes first, its CLOSE or the loop
+            eprintln!("beringia-gpud: ring {id}: display ring revoked before its close was read");
+        }
+        self.disp[id as usize] = None;
+    }
+
+    fn display_open(&mut self, id: u32, ring_size: u32) {
+        self.display_unmap(id); // the host does not reuse an id while it is mapped; do not leak it if it does
+        self.display[id as usize] = true;
+        let Some(bell) = self.dev.bell(id) else {
+            eprintln!("beringia-gpud: ring {id}: display ring: no doorbell: {}", last());
+            self.mark_dead(id, false);
+            return;
+        };
+        match DisplayRing::open(&self.dev, id, ring_size, bell) {
+            Ok(d) => {
+                let (base, size) = d.mapping();
+                revoke::watch(id, base, size);
+                self.disp[id as usize] = Some(d);
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): display ring served here");
+            }
+            Err(why) => {
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): display ring: {why}");
+                self.mark_dead(id, false);
+            }
+        }
+    }
+
+    /// `f` with display ring `id` and what the display rings share.
+    fn with_display<R>(&mut self, id: usize, f: impl FnOnce(&mut DisplayRing, &mut Ctx) -> R) -> Option<R> {
+        let Supervisor {
+            disp,
+            images,
+            link,
+            fb,
+            guest,
+            dev,
+            dcfg,
+            instance,
+            ..
+        } = self;
+        let d = disp[id].as_mut()?;
+        let mut ctx = Ctx {
+            images,
+            link: link.as_mut(),
+            fb,
+            guest,
+            dev: Some(dev),
+            instance: *instance,
+            cfg: dcfg,
+            dump: None,
+        };
+        Some(f(d, &mut ctx))
+    }
+
+    fn live_display(&self, id: usize) -> bool {
+        self.disp[id].is_some() && !revoke::revoked(id as u32)
+    }
+
+    /// Takes what the guest produced on display ring `id` (never waiting for room to answer), resolves a held PRESENT
+    /// (`got_reg`: a registration may have come), and kills a broken ring.
+    fn display_service(&mut self, id: usize, got_reg: bool) {
+        if !self.live_display(id) {
+            return;
+        }
+        self.with_display(id, |d, ctx| {
+            d.drain(ctx);
+            // A registration this loop may complete the held PRESENT; the second pass applies the deadline even when
+            // one came (the drop fault ignores only the registration pass).
+            if d.has_pending() {
+                if d.pending_resolve(ctx, got_reg) {
+                    d.drain(ctx);
+                }
+                if d.has_pending() && d.pending_resolve(ctx, false) {
+                    d.drain(ctx);
+                }
+            }
+        });
+        if self.disp[id].as_ref().is_some_and(|d| d.broken()) {
+            eprintln!(
+                "beringia-gpud: ring {id}: display ring: the other side's counter is out of range: the ring is dead"
+            );
+            self.display_unmap(id as u32);
+            self.mark_dead(id as u32, false);
+        }
+    }
+
+    fn ack_send(id: usize, fd: RawFd, ring: u32, sequence: u64, status: i32) {
+        let ack = Ack { ring, status, sequence };
+        // SAFETY: Ack's bytes
+        let buf = unsafe { std::slice::from_raw_parts(&ack as *const Ack as *const u8, std::mem::size_of::<Ack>()) };
+        if !matches!(send_fds(fd, buf, &[], libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT), Ok(n) if n == buf.len()) {
+            eprintln!(
+                "beringia-gpud: ring {id}: registration ACK seq={sequence} failed: {}",
+                last()
+            );
+        }
+    }
+
+    /// The supervisor's end of ring `id`'s image channel: registrations until the process closes it. One with a
+    /// sequence (a fused registration) is answered: 0 when its image is installed and mapped, -EIO else.
+    /// BERINGIA_DISPLAY_ACK_FAULT injects a stale ACK first, drops it, repeats it, or closes the channel (eof).
+    fn image_recv(&mut self, id: usize) {
+        let fd = self.kids[id].img_fd;
+        loop {
+            let mut reg = Reg::default();
+            // SAFETY: Reg's bytes
+            let buf =
+                unsafe { std::slice::from_raw_parts_mut(&mut reg as *mut Reg as *mut u8, std::mem::size_of::<Reg>()) };
+            let (n, fds) = match recv_fds(fd, buf, 1, libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC) {
+                Err(e) if matches!(e.raw_os_error(), Some(libc::EAGAIN) | Some(libc::EINTR)) => return,
+                Ok((n, fds)) if n > 0 => (n, fds),
+                _ => {
+                    self.images.drop_ring(id as u32); // its images cannot be shown any more
+                    self.close_image_channel(id);
+                    return;
+                }
+            };
+            let img = fds.first().copied().unwrap_or(-1);
+            if n != std::mem::size_of::<Reg>() {
+                if img >= 0 {
+                    // SAFETY: a descriptor that came with a malformed message
+                    unsafe { libc::close(img) };
+                }
+                continue;
+            }
+            let installed = if reg.ring == id as u32 {
+                self.images.put(&reg, img, display_now_ns())
+            } else {
+                if img >= 0 {
+                    // SAFETY: another ring's image: not this channel's to register
+                    unsafe { libc::close(img) };
+                }
+                false
+            };
+            if reg.reserved == 0 {
+                continue;
+            }
+            let status = if reg.ring == id as u32 && installed {
+                0
+            } else {
+                -libc::EIO
+            };
+            let fault = self.dcfg.ack_fault.as_deref();
+            if fault == Some("stale") {
+                Self::ack_send(id, fd, reg.ring, reg.reserved + 1, status);
+            }
+            if !matches!(fault, Some("drop") | Some("eof")) {
+                Self::ack_send(id, fd, reg.ring, reg.reserved, status);
+                if fault == Some("duplicate") {
+                    Self::ack_send(id, fd, reg.ring, reg.reserved, status);
+                }
+            }
+            if fault == Some("eof") {
+                // the serving process's blocking read sees its peer close
+                self.close_image_channel(id);
+                return;
+            }
+        }
+    }
+
+    fn display_stats(&self) {
+        let me = self.me;
+        for d in self.disp.iter().flatten() {
+            eprintln!("[{me}] {}", d.stats());
+            eprintln!("[{me}] {}", d.process_ns.report("display_process"));
+            eprintln!("[{me}] {}", d.publish_ns.report("viewer_publish"));
+        }
+        if let Some(l) = self.link.as_ref() {
+            eprintln!("[{me}] {}", l.stats());
+        }
     }
 
     fn warm_pipelines(&self) {
@@ -199,7 +429,7 @@ impl Supervisor {
                 std::slice::from_raw_parts_mut(&mut m as *mut WarmMsg as *mut u8, std::mem::size_of::<WarmMsg>())
             };
             let r = loop {
-                match recv_fds(sv[1], buf, RING_FDS, 0) {
+                match recv_fds(sv[1], buf, RING_FDS + 1, libc::MSG_CMSG_CLOEXEC) {
                     Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
                     r => break r,
                 }
@@ -212,14 +442,15 @@ impl Supervisor {
                 // SAFETY: as above
                 unsafe { libc::_exit(0) }
             }
-            if m.nfds == 0 || m.nfds as usize > RING_FDS || fds.len() != m.nfds as usize {
+            if m.nfds < 2 || m.nfds as usize > RING_FDS + 1 || fds.len() != m.nfds as usize {
                 // SAFETY: a message this process cannot use
                 unsafe { libc::_exit(1) }
             }
             // SAFETY: its end of the socket, no longer needed
             unsafe { libc::close(sv[1]) };
-            self.dev.ring_adopt(m.id, &fds);
-            serving::serve_ring(&mut self.dev, self.me, m.id, m.ring_size, &self.cfg);
+            let (ring, image) = fds.split_at(fds.len() - 1);
+            self.dev.ring_adopt(m.id, ring);
+            serving::serve_ring(&mut self.dev, self.me, m.id, m.ring_size, image[0], &self.cfg);
         }
         // SAFETY: the child's end, not the supervisor's to keep
         unsafe { libc::close(sv[1]) };
@@ -234,12 +465,16 @@ impl Supervisor {
         self.warm.ctl = sv[0];
     }
 
-    /// Ring `id` to the warm process: true when it has it (it is then the ring's serving process).
+    /// Ring `id` to the warm process, with the serving process's end of its image channel: true when it has it (it is
+    /// then the ring's serving process).
     fn warm_hand(&mut self, id: u32, ring_size: u32) -> bool {
-        if self.warm.pid == 0 {
+        if self.warm.pid == 0 || self.image_pub < 0 {
             return false;
         }
-        let Some(fds) = self.dev.ring_fds(id) else { return false };
+        let Some(mut fds) = self.dev.ring_fds(id) else {
+            return false;
+        };
+        fds.push(self.image_pub);
         let m = WarmMsg {
             id,
             ring_size,
@@ -289,6 +524,8 @@ impl Supervisor {
                 continue;
             };
             self.kids[id].pid = 0;
+            self.close_image_channel(id); // its images cannot be shown any more
+            self.images.drop_ring(id as u32);
             if self.kids[id].closing {
                 self.kids[id].closing = false;
                 self.confirm_close(id as u32);
@@ -310,15 +547,30 @@ impl Supervisor {
             return;
         }
         if rec.type_ == REC_OPEN {
-            if rec.flags & (BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE) != 0 {
-                let what = if rec.flags & BERINGIA_GPU_OPEN_CAPTURE != 0 {
-                    "capture"
-                } else {
-                    "display"
-                };
-                eprintln!("beringia-gpud: ring {id}: a {what} ring, not served by this build yet (migration step 2)");
-                self.mark_dead(id, rec.flags & BERINGIA_GPU_OPEN_CAPTURE != 0);
+            if rec.flags & BERINGIA_GPU_OPEN_CAPTURE != 0 {
+                eprintln!("beringia-gpud: ring {id}: a capture ring, not served by this build yet (migration step 2)");
+                self.mark_dead(id, true);
                 return;
+            }
+            if rec.flags & BERINGIA_GPU_OPEN_DISPLAY != 0 {
+                // the display pipe's ring: served here, not forked
+                if self.kids[i].pid != 0 {
+                    eprintln!(
+                        "beringia-gpud: ring {id} opened as display while process {} serves it",
+                        self.kids[i].pid
+                    );
+                    Self::kill_and_wait(self.kids[i].pid);
+                    self.kids[i].pid = 0;
+                }
+                self.close_image_channel(i); // a display ring names images; it registers none
+                self.images.drop_ring(id);
+                self.display_open(id, rec.ring_size);
+                return;
+            }
+            if self.display[i] {
+                // a Metal ring with the id a closed display ring had
+                self.display_unmap(id);
+                self.display[i] = false;
             }
             if self.kids[i].pid != 0 {
                 // the host does not reuse an id while it is mapped: an older process is still going
@@ -328,12 +580,32 @@ impl Supervisor {
                 );
                 Self::kill_and_wait(self.kids[i].pid);
                 self.kids[i].pid = 0;
+                self.close_image_channel(i); // that process's registrations are not this ring's any more
+                self.images.drop_ring(id);
             }
             if self.dev.bell(id).is_none() {
                 // made before the fork, so that the process inherits it
                 eprintln!("beringia-gpud: ring {id}: no doorbell: {}", last());
                 self.mark_dead(id, true);
                 return;
+            }
+            let mut sv = [0; 2];
+            // SAFETY: socketpair into sv
+            if unsafe {
+                libc::socketpair(
+                    libc::AF_UNIX,
+                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                    0,
+                    sv.as_mut_ptr(),
+                )
+            } == 0
+            {
+                self.close_image_channel(i);
+                self.kids[i].img_fd = sv[0]; // the supervisor's end
+                self.image_pub = sv[1]; // the serving process's
+            } else {
+                self.image_pub = -1;
+                eprintln!("beringia-gpud: ring {id}: image channel: {}", last());
             }
             let mut warmed = false;
             let p = if self.warm_hand(id, rec.ring_size) {
@@ -349,21 +621,27 @@ impl Supervisor {
                 // SAFETY: the supervisor is single-threaded when it forks
                 let p = unsafe { libc::fork() };
                 if p == 0 {
+                    // the supervisor's display rings and image channels are its own: a Metal process inherits them
+                    let image = self.image_pub;
                     self.serving_child_cleanup();
-                    serving::serve_ring(&mut self.dev, self.me, id, rec.ring_size, &self.cfg);
+                    serving::serve_ring(&mut self.dev, self.me, id, rec.ring_size, image, &self.cfg);
                 }
                 p
             };
+            if self.image_pub >= 0 {
+                // only the serving process keeps its end
+                // SAFETY: the supervisor's copy of that end
+                unsafe { libc::close(self.image_pub) };
+                self.image_pub = -1;
+            }
             if p < 0 {
                 eprintln!("beringia-gpud: ring {id}: fork: {}", last());
+                self.close_image_channel(i);
                 self.mark_dead(id, true);
                 return;
             }
-            self.kids[i] = Kid {
-                pid: p,
-                closing: false,
-                kill_at: 0,
-            };
+            self.kids[i].pid = p;
+            self.kids[i].closing = false;
             eprintln!(
                 "beringia-gpud: ring {id} ({} bytes): process {p}{}",
                 rec.ring_size,
@@ -371,7 +649,12 @@ impl Supervisor {
             );
             self.warm_start(); // the next ring's
         } else if rec.type_ == REC_CLOSE {
-            if self.kids[i].pid == 0 {
+            if self.display[i] {
+                // the supervisor's own: unmap first, then let the host close it
+                self.display_unmap(id);
+                self.display[i] = false;
+                self.confirm_close(id);
+            } else if self.kids[i].pid == 0 {
                 // its process is gone already
                 self.confirm_close(id);
             } else if !self.kids[i].closing {
@@ -398,7 +681,19 @@ impl Supervisor {
                 n += 1;
             }
         }
-        eprintln!("beringia-gpud: stopped ({n} serving processes, 0 supervisor-served rings ended)");
+        for id in 0..MAX_RINGS {
+            self.close_image_channel(id);
+            self.images.drop_ring(id as u32);
+        }
+        let mut d = 0;
+        for id in 0..MAX_RINGS {
+            if self.disp[id].is_some() {
+                self.display_unmap(id as u32); // the device's release marks the ring DEAD; this ring is never rung
+                d += 1;
+            }
+        }
+        self.link = None; // BYE to the viewers, socket unlinked, pool closed
+        eprintln!("beringia-gpud: stopped ({n} serving processes, {d} supervisor-served rings ended)");
         0
     }
 
@@ -410,6 +705,7 @@ impl Supervisor {
                     Ok(None) => break,
                     Err(e) => {
                         eprintln!("beringia-gpud: the device failed: {}", errstr(e));
+                        self.link = None; // the socket goes with the daemon
                         return 1; // the serving processes die with this one
                     }
                 }
@@ -433,8 +729,38 @@ impl Supervisor {
             }
             self.reap();
             self.warm_start(); // one that ended before a ring
+                               // rings the host took back before their CLOSE came: no longer served; the CLOSE confirms
+            for id in 0..MAX_RINGS {
+                if self.disp[id].is_some() && revoke::revoked(id as u32) {
+                    self.display_unmap(id as u32);
+                }
+            }
+            // registrations that came since the last poll: a PRESENT that names one is not a miss
+            let mut got_reg = false;
+            for id in 0..MAX_RINGS {
+                if self.kids[id].img_fd >= 0 {
+                    self.image_recv(id);
+                    got_reg = true;
+                }
+            }
+            for id in 0..MAX_RINGS {
+                self.display_service(id, got_reg);
+            }
+
             let now = self.now_ms();
+            let any_display = self.disp.iter().any(Option::is_some);
+            if now >= self.stats_at {
+                if any_display {
+                    self.display_stats();
+                }
+                self.stats_at = now + STATS_MS;
+            }
             let mut timeout: i64 = -1;
+            let mut bound = |t: i64| {
+                if timeout < 0 || t < timeout {
+                    timeout = t;
+                }
+            };
             for k in self.kids.iter_mut() {
                 if k.pid == 0 || !k.closing {
                     continue;
@@ -444,12 +770,37 @@ impl Supervisor {
                     unsafe { libc::kill(k.pid, libc::SIGKILL) };
                     k.kill_at = now + 1000;
                 }
-                let left = (k.kill_at - now) as i64;
-                if timeout < 0 || left < timeout {
-                    timeout = left;
+                bound((k.kill_at - now) as i64);
+            }
+            if any_display && self.stats_at > now {
+                bound((self.stats_at - now) as i64);
+            }
+            let pnow = display_now_ns();
+            for d in self.disp.iter().flatten() {
+                if let Some(deadline) = d.pending_deadline_ns(&self.dcfg) {
+                    bound((deadline.saturating_sub(pnow)).div_ceil(1_000_000) as i64);
                 }
             }
-            let mut pf = [
+
+            // Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
+            // doorbell (ring.h); waking clears it. Data that is there already means not sleeping yet.
+            let mut ready = false;
+            for id in 0..MAX_RINGS {
+                if self.live_display(id) && self.disp[id].as_ref().unwrap().sleep() {
+                    ready = true;
+                }
+            }
+            if ready {
+                for id in 0..MAX_RINGS {
+                    if self.live_display(id) {
+                        self.disp[id].as_ref().unwrap().wake();
+                    }
+                }
+                continue; // read it before sleeping
+            }
+
+            // what woke the loop: 0 a display ring's bell, 1 an image channel
+            let mut pf = vec![
                 libc::pollfd {
                     fd: self.dev.fd(),
                     events: libc::POLLIN,
@@ -461,14 +812,69 @@ impl Supervisor {
                     revents: 0,
                 },
             ];
+            let mut who: Vec<(u8, usize)> = Vec::new();
+            for (id, d) in self.disp.iter().enumerate() {
+                if let Some(d) = d {
+                    pf.push(libc::pollfd {
+                        fd: d.bell,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    });
+                    who.push((0, id));
+                }
+            }
+            for (id, k) in self.kids.iter().enumerate() {
+                if k.img_fd >= 0 {
+                    pf.push(libc::pollfd {
+                        fd: k.img_fd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    });
+                    who.push((1, id));
+                }
+            }
+            let link_base = pf.len();
+            if let Some(l) = self.link.as_ref() {
+                pf.extend(l.pollfds());
+            }
             // SAFETY: poll over pf
-            unsafe { libc::poll(pf.as_mut_ptr(), 2, timeout as i32) };
+            unsafe { libc::poll(pf.as_mut_ptr(), pf.len() as libc::nfds_t, timeout as i32) };
+            for id in 0..MAX_RINGS {
+                if self.live_display(id) {
+                    self.disp[id].as_ref().unwrap().wake();
+                }
+            }
+            // registrations first: a PRESENT of the same loop can name one
+            for (i, &(kind, id)) in who.iter().enumerate() {
+                if kind == 1 && pf[2 + i].revents != 0 && self.kids[id].img_fd == pf[2 + i].fd {
+                    self.image_recv(id);
+                }
+            }
+            for (i, &(kind, id)) in who.iter().enumerate() {
+                if kind != 0 || pf[2 + i].revents == 0 {
+                    continue;
+                }
+                let mut v = 0u64;
+                // SAFETY: draining the eventfd
+                while unsafe { libc::read(pf[2 + i].fd, &mut v as *mut u64 as *mut libc::c_void, 8) } == 8 {}
+                self.display_service(id, false);
+            }
+            if let Some(l) = self.link.as_mut() {
+                l.polled(&pf[link_base..]);
+            }
         }
     }
 }
 
-/// The supervisor of the rings of device `spec`: returns the exit status.
-pub fn supervise(spec: &str, cfg: Config) -> i32 {
+fn display_now_ns() -> u64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime into t
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+/// The supervisor of the rings of device `spec` of instance `instance`: returns the exit status.
+pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
     // SAFETY: plain system calls
     unsafe {
         if libc::getuid() == 0 || libc::geteuid() == 0 {
@@ -493,18 +899,41 @@ pub fn supervise(spec: &str, cfg: Config) -> i32 {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
         libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK)
     };
+    revoke::install();
     eprintln!(
         "beringia-gpud: rings of {spec}, {}, spin {} us",
         cfg.icd.to_string_lossy(),
         spin_ns_from_env() / 1000
     );
+    // the presented frames' handoff to the native viewer: one socket per instance; off with BERINGIA_VIEWER_LINK=0
+    let mut viewer = None;
+    let on = std::env::var("BERINGIA_VIEWER_LINK")
+        .map(|v| v.trim().parse::<i64>().unwrap_or(0) != 0)
+        .unwrap_or(true);
+    if on {
+        // SAFETY: geteuid
+        let uid = unsafe { libc::geteuid() };
+        match link::socket_path(instance, uid, true) {
+            Some(path) => match LinkServer::create(&path, uid) {
+                Ok(l) => {
+                    eprintln!("beringia-gpud: viewer link on {path}");
+                    viewer = Some(l);
+                }
+                Err(e) => eprintln!("beringia-gpud: viewer link off: {e}"),
+            },
+            None => eprintln!("beringia-gpud: viewer link off: no socket directory for uid {uid}"),
+        }
+    }
+    let dcfg = display::Config::from_env();
+    let mut images = Table::default();
+    images.hold_ns = dcfg.hold_ns;
     let warm_off = std::env::var("BERINGIA_GPUD_WARM")
         .map(|v| v.trim().parse::<i64>().unwrap_or(0) == 0)
         .unwrap_or(false);
     let mut s = Supervisor {
         dev,
         cfg,
-        kids: [Kid::default(); MAX_RINGS],
+        kids: [NO_KID; MAX_RINGS],
         warm: Warm {
             ctl: -1,
             off: warm_off,
@@ -514,6 +943,16 @@ pub fn supervise(spec: &str, cfg: Config) -> i32 {
         // SAFETY: getpid
         me: unsafe { libc::getpid() },
         t0: Instant::now(),
+        image_pub: -1,
+        display: [false; MAX_RINGS],
+        disp: (0..MAX_RINGS).map(|_| None).collect(),
+        images,
+        link: viewer,
+        fb: FbSource::default(),
+        guest: GuestSurf::default(),
+        dcfg,
+        instance,
+        stats_at: STATS_MS,
     };
     s.warm_start();
     s.run()

@@ -101,6 +101,11 @@ impl RingIo {
         self.spin_ns.store(ns, Ordering::Relaxed);
     }
 
+    /// How many times a reader slept for data (the serving loop's busy periods end there).
+    pub fn data_sleeps(&self) -> u64 {
+        self.n.data_sleeps.load(Ordering::Relaxed)
+    }
+
     /// The ring was found closed, dead or broken.
     pub fn gone(&self) -> bool {
         self.gone.load(Ordering::Acquire)
