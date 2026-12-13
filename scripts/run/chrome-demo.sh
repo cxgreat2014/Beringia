@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Boot the hosted macOS with Google Chrome open, and leave it running for the WSLg viewer. Run as root:
+# Boot the hosted macOS with Google Chrome open, and leave it running to be watched and used. Run as root:
 #
 #   scripts/run/chrome-demo.sh [URL] [EXPERIMENT-OPTIONS...]
 #
@@ -12,7 +12,8 @@
 # owner (experiment.sh checks). The network comes up three seconds after the modules load (tools/net/beringia-net.sh).
 # When tools/beringia/build.sh has built beringia-chand (or BERINGIA_CHAND names it), the image gets it too
 # (tools/disk/chan-daemon.py), and tools/beringia/beringia exec and console reach macOS without the network.
-# After: the viewer on WSLg, tools/input/viewer.py (as root, with WSLg's DISPLAY/WAYLAND_DISPLAY); to end the run,
+# After: tools/input/viewer.py (as root, with WSLg's DISPLAY/WAYLAND_DISPLAY: this software display path has no gpud, so
+# no desktop window; scripts/run/desktop.sh has one); to end the run,
 # scripts/run/stop.sh, then tools/net/beringia-net.sh down.
 #
 # BERINGIA_GOLDEN          the image the run boots a copy of (scripts/lib/env.sh chooses it, for every entry point)

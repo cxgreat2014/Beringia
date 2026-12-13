@@ -2,20 +2,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The display acceptance test: a real-machine run (a runq job; runs as root) of the capture probe on the pipe+present2
 # GPU variant, the display path a customer uses. It puts its probes on the screen (a red and green test window, a
-# screen-capture permission prompt) and has the viewer draw its frame-rate badge. To use the desktop, without any of
-# that: scripts/run/desktop.sh.
+# screen-capture permission prompt) and has the desktop's window log its frame rate each second. To use the desktop,
+# without any of that: scripts/run/desktop.sh.
 #
 #   bash tests/acceptance/display-acceptance.sh       no arguments; the switches are the ACCEPT_* variables below
 #
 # It works in the tree it is in (the repository root is two directories up). That tree needs:
 #   - its own local.env: scripts/lib/env.sh takes BERINGIA_BUILD, BERINGIA_WIN_DIR and BERINGIA_RUNS_DIR from it
 #     (without one the build root falls back to $BERINGIA_WORK/build and BERINGIA_RUNS_DIR is empty);
-#   - a built tools/viewer/beringia-viewer (make -C tools/viewer, docs/usage.md): the boot is never headless.
+#   - the Windows side built (cargo xtask windows: beringia-windows.exe and beringia-relay, scripts/lib/display.sh's
+#     display_prereq): the boot is never headless.
 # The evidence goes to $BERINGIA_WORK/acceptance/display-<time>/ (docs/development/testing.md).
 #
 # The boot is the acceptance note's variant: beringia_pci=1 beringia_accel=1 beringia_metal=2
 # beringia_present=2, with the XnuCpuMetal bundle and the CoreDisplay prefs in the per-run image, and
-# beringia-gpud serving the display ring to the live viewer. WindowServer takes the remote device (its ring): no
+# beringia-gpud serving the display ring to the desktop's window. WindowServer takes the remote device (its ring): no
 # shader compiler runs in it, so its sandbox stays as macOS ships it, JIT denied (run 20261207-155131: WindowServer's
 # ring open, no device-open failure, 2414 frames shown).
 #
@@ -23,10 +24,13 @@
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
 #      a system-TCC path grant for ScreenCapture and sshd (remote-login.py); the account and the hosted settings
 #      are the golden image's (tools/disk/warm-golden.sh), and the two display tools run only as overrides;
-#      keep the live viewer (beringia-viewer --view-only --fps) up for the whole run.
+#      keep the desktop's window (scripts/lib/display.sh: beringia-windows.exe --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)
 #      and relaunch the probe agent: second start after the tccd restart, plus window geometry/hide/close handling.
+#   C. the input check: poke (crates/windows/examples/poke.rs) moves the window's pointer to (200, 200) and (1500, 800)
+#      and clicks each; gpud's inputs counter rises, the host's input ring is drained by macOS (queued 0), and macOS's
+#      input kext logs its first record (console.log). ACCEPT_INPUT_CHECK=0 skips it.
 #   Then stop the run, harvest the guest logs, and print a summary. ACCEPT_KEEP_RUN=1 leaves it running instead.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
@@ -39,8 +43,6 @@ say "evidence=$ev"
 
 # ---- pipe+present2 GPU variant (docs/research/2026-12-05-route-c-v1-acceptance.md) ---------------
 owner=$(stat -c %U "$repo")
-gpud=$BERINGIA_GPUD_OUT/beringia-gpud	# the gpud artifact (scripts/lib/env.sh)
-dzn=$BERINGIA_WORK/gpu/dzn
 rc=$BERINGIA_WORK/gpu/dzn/remote-client
 # Instrumented variant: XCM PERF is compiled in (BERINGIA_XCM_PERF_DEFAULT=1). The WindowServer job's
 # EnvironmentVariables did not reach the process (2026-12-06: the run disk's plist carries the key, the
@@ -67,45 +69,19 @@ export BERINGIA_GATE=${ACCEPT_GATE-display-acceptance}
 export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
 say "golden: $BERINGIA_GOLDEN"
 say "boot args: $BERINGIA_BOOT_ARGS"
-for f in "$gpud" "$dzn/dzn_icd.json" "$bundle_dir/XnuCpuMetal.bundle"; do
-  [ -e "$f" ] || { say "missing GPU prerequisite: $f"; exit 1; }
-done
+[ -e "$bundle_dir/XnuCpuMetal.bundle" ] || { say "missing GPU prerequisite: $bundle_dir/XnuCpuMetal.bundle"; exit 1; }
 
-# ---- live viewer: the boot must never be headless ------------------------------------------------
-# It starts in the background once the boot has published the framebuffer: check before the boot that it can start
-# (built, not older than its sources, takes --fps), or refuse the run (scripts/lib/viewer.sh).
-. scripts/lib/viewer.sh
-why=$(viewer_check "$repo") || { say "viewer: $why"; exit 1; }
-# --fps: the frame-rate badge, and with it a commit every second while the screen stands still. viewer.log's rate
-# counts those commits; tools/debug/rates.py reports it and tests/gpu/display_write_check.py gates it against the
-# 7.4 fps baseline measured with them (docs/research/2026-12-06-zero-copy-protocol.md), so the display acceptance test keeps the badge.
-( for _ in $(seq 300); do [ -c /dev/beringia-fb ] && break; sleep 1; done
-  [ -c /dev/beringia-fb ] || { echo "viewer: no /dev/beringia-fb appeared" >&2; exit 0; }
-  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-    "$repo/tools/viewer/beringia-viewer" --instance 0 --view-only --fps
-) >"$ev/viewer.log" 2>&1 &
-viewer=$!
-say "viewer pid=$viewer"
-
-# beringia-gpud serves the display ring (present2) for the viewer; start it as soon as the loader's
-# device is there, as gpu/dxg/scripts/ws-metal-trial.sh does.
-(
-  for _ in $(seq 1200); do
-    [ -c /dev/beringia-gpu ] && [ -d /sys/module/beringia_xnu ] &&
-      [ "$(stat -c %U /dev/beringia-gpu 2>/dev/null)" = "$owner" ] && break
-    sleep 0.5
-  done
-  [ -d /sys/module/beringia_xnu ] || { echo "gpud: no run to serve"; exit 1; }
-  first=$(cat /sys/module/beringia_xnu/parameters/linux_cpu)
-  count=$(cat /sys/module/beringia_xnu/parameters/ncpus)
-  others=$(seq 0 $(($(nproc) - 1)) | awk -v a="$first" -v b="$((first + count - 1))" '$1 < a || $1 > b' | paste -sd,)
-  echo "$(date +%T) beringia-gpud -i 0 on Linux CPUs $others (hosted: $first-$((first + count - 1)))"
-  XM2V_STATS=1 taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
-    env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" \
-    "$gpud" -i 0 /usr/lib/x86_64-linux-gnu/libvulkan.so.1 "$dzn/dzn_icd.json" "$dzn/cache/m2v"
-) >>"$ev/gpud.log" 2>&1 &
-gpud_waiter=$!
-say "gpud waiter pid=$gpud_waiter"
+# ---- the display side: the boot must never be headless ---------------------------------------------
+# The desktop's window, gpud, the relay and the sound, as scripts/run/desktop.sh starts them (scripts/lib/display.sh),
+# the window with --view-only (nothing typed here reaches macOS; it opens behind the focused window) and --fps (its rate
+# each second in windows-acceptance.log; tools/debug/rates.py reads its last line). Checked before the boot, so that a
+# run never boots with no window.
+. scripts/lib/display.sh
+why=$(display_prereq) || { say "$why"; exit 1; }
+side_t0=$(date +%s)
+display_side_start "$ev" acceptance --view-only --fps || { say "the display side did not start"; exit 1; }
+say "window pid=$display_window_pid gpud waiter pid=$display_gpud_pid relay waiter pid=$display_relay_pid"
+stop_side() { display_side_stop; }
 
 # ---- image patch --------------------------------------------------------------------------------
 mac=$BERINGIA_BUILD/tools/macos
@@ -149,8 +125,7 @@ rc=${PIPESTATUS[0]}
 say "experiment exit=$rc"
 if [ "$rc" -ne 0 ]; then
   say "display acceptance abort: the run did not boot"
-  kill "$gpud_waiter" 2>/dev/null; pkill -f "$gpud" 2>/dev/null
-  kill "$viewer" 2>/dev/null; wait "$viewer" 2>/dev/null; exit "$rc"
+  stop_side; exit "$rc"
 fi
 rundir=$(ls -dt "${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}"/*/ 2>/dev/null | head -1)
 runid=$(basename "$rundir")
@@ -158,7 +133,7 @@ say "run id $runid (dir $rundir)"
 cp "$rundir/meta.txt" "$ev/meta.txt" 2>/dev/null || say "no meta.txt in $rundir"
 
 # Boot UI runs: the boot is the experiment; give the desktop a moment, stop, and keep the evidence
-# (the viewer/fb captures and gpud.log's FRAME trace already hold what the run is for).
+# (the window's and fb captures and gpud's FRAME trace already hold what the run is for).
 if [ "$boot_only" = 1 ] || [ "$boot_seconds" -gt 0 ]; then
   if [ "$boot_seconds" -gt 0 ]; then
     say "short-boot: ${boot_seconds} s up; stopping without an orderly shutdown"
@@ -168,8 +143,7 @@ if [ "$boot_only" = 1 ] || [ "$boot_seconds" -gt 0 ]; then
     sleep 20
     scripts/run/stop.sh > /dev/null 2>&1
   fi
-  kill "$gpud_waiter" 2>/dev/null; pkill -f "$gpud" 2>/dev/null
-  kill "$viewer" 2>/dev/null; wait "$viewer" 2>/dev/null
+  stop_side
   say "boot-only done; evidence $ev (run $runid)"
   exit 0
 fi
@@ -193,8 +167,7 @@ for _ in $(seq 180); do
 done
 if [ -z "$ip" ]; then
   say "no ssh to the guest (leases: $(tr '\n' ' ' < /run/beringia/dnsmasq.leases 2>/dev/null))"
-  kill "$gpud_waiter" 2>/dev/null; pkill -f "$gpud" 2>/dev/null
-  kill "$viewer" 2>/dev/null; wait "$viewer" 2>/dev/null; exit 1
+  stop_side; exit 1
 fi
 for _ in $(seq 20); do ssh_run 'echo ssh-ok' >/dev/null 2>&1 && break; sleep 2; done
 say "guest ssh at $ip"
@@ -257,6 +230,30 @@ fi
 say "run 2 log: $(grep -c . "$ev/probe2.log") lines; $(grep -m1 'TCC preflight' "$ev/probe2.log")"
 
 # ---- summary ------------------------------------------------------------------------------------
+# ---- phase C: the input check ------------------------------------------------------------------
+# poke posts the window's pointer as a real mouse would, at two points of macOS's display, and clicks the empty desktop
+# there: the records go up the relay to gpud, which writes them to the input device. Three readings, each further along:
+# gpud's inputs counter (its 10 s stats line), the host's input ring drained (queued 0: macOS took the records), and
+# macOS's input kext's first record in the guest console.
+input_inputs='' input_queued='' input_kext=''
+if [ "${ACCEPT_INPUT_CHECK:-1}" = 1 ]; then
+  poke=$BERINGIA_WIN_DIR/poke$BERINGIA_SFX.exe
+  cp "$BERINGIA_BUILD/windows/poke.exe" "$poke" 2>/dev/null || say "cannot copy poke to $poke"
+  glog=$ev/gpud-acceptance.log
+  before=$(grep -o ' inputs=[0-9]*' "$glog" 2>/dev/null | tail -1 | cut -d= -f2)
+  for xy in "200 200" "1500 800"; do
+    (cd "$BERINGIA_WIN_DIR" && "$poke" --instance "${BERINGIA_INSTANCE:-0}" click $xy) >>"$ev/input-check.log" 2>&1
+    sleep 1
+  done
+  sleep 11	# gpud's next stats line
+  input_inputs=$(( $(grep -o ' inputs=[0-9]*' "$glog" 2>/dev/null | tail -1 | cut -d= -f2) - ${before:-0} ))
+  input_queued=$(sed -n 's/^queued \([0-9]*\).*/\1/p' "/sys/class/misc/beringia-input$BERINGIA_SFX/stats" 2>/dev/null)
+  # the guest's kernel lines reach the Linux kernel log (and the run's console.log); this run's only
+  input_kext=$( { journalctl -k --since "@$side_t0" --no-pager 2>/dev/null; cat "$rundir"/console*.log 2>/dev/null; } |
+    grep -c 'BeringiaHIDDevice: first input record')
+  say "input check: gpud inputs +$input_inputs, host ring queued ${input_queued:-?}, kext first record lines $input_kext"
+fi
+
 {
   echo "run_id=$runid"
   echo "read_whole=$read_whole"
@@ -275,19 +272,20 @@ say "run 2 log: $(grep -c . "$ev/probe2.log") lines; $(grep -m1 'TCC preflight' 
   echo "phaseB_min_fps=$(awk '/ t=.* fps=/{match($0,/fps=[0-9.]+/); f=substr($0,RSTART+4,RLENGTH-4)+0; if(n==0||f<min)min=f; n++} END{if(n)printf "%.1f",min}' "$ev/probe2.log" 2>/dev/null)"
   echo "redwindow_events=$(grep -E 'resize|hide|show|close|done' "$ev/redwindow.log" 2>/dev/null | tr '\n' ';')"
   echo "tccd_restarted=$tccd_restarted"
+  echo "input_inputs=$input_inputs"
+  echo "input_queued=$input_queued"
+  echo "input_kext_first_record=$input_kext"
 } | tee "$ev/summary.txt"
 
 if [ "${ACCEPT_KEEP_RUN:-0}" = 1 ]; then
-  say "kept running: stop with scripts/run/stop.sh; viewer pid $viewer"
-  wait "$viewer"
+  say "kept running: stop with scripts/run/stop.sh; window pid $display_window_pid"
+  wait "$display_window_pid"
   exit 0
 fi
 say "stopping the run"
 scripts/run/stop.sh >"$ev/stop.log" 2>&1 || true
 sleep 2
-pkill -f "$gpud" 2>/dev/null || true
-kill "$gpud_waiter" 2>/dev/null || true
-kill "$viewer" 2>/dev/null; wait "$viewer" 2>/dev/null
+stop_side
 mkdir -p "$ev/run-files"
 if tools/debug/run-files.sh "$runid" /var/tmp/org.beringia.capture-probe.log \
     /var/tmp/org.beringia.redwindow.log /var/tmp/org.beringia.redwindow2.log >"$ev/run-files.log" 2>&1; then

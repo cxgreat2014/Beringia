@@ -4,9 +4,10 @@
 #
 #   python3 -I tools/debug/rates.py EVIDENCE_DIR [--json]
 #
-# Reads probe1.log (phase A), probe2.log (phase B), gpud.log and viewer.log when they are present and
-# reports the capture-probe rates, the guest present count, the viewer rate and the gpud display
-# budget. A missing file leaves its fields None and the command still exits 0. Standard library only.
+# Reads probe1.log (phase A), probe2.log (phase B), gpud's log (gpud-TAG.log, scripts/lib/display.sh; gpud.log before
+# 2026-12-13) and the desktop window's (windows-TAG.log; the WSLg viewer's viewer.log before) when they are present, and
+# reports the capture-probe rates, the guest present count, the window's rate and the gpud display budget. A missing file
+# leaves its fields None and the command still exits 0. Standard library only.
 import argparse
 import json
 import pathlib
@@ -34,8 +35,9 @@ _GPUD_RING_RE = re.compile(r"ring 1 \(display\): (\d+) sent")
 _GPUD_BUDGET_RE = re.compile(r"BUDGET display_process n=\d+ mean=([\d.]+) ms")
 # [683467] BUDGET readback n=120 mean=8.734 ms ... (pid and n are used to pick the serving process)
 _GPUD_READBACK_RE = re.compile(r"(?:\[(\d+)\] )?BUDGET readback n=(\d+) mean=([\d.]+) ms")
+# beringia-windows: 2531 frames in 66.0 s: 38.3 fps (crates/windows/src/fps.rs); the WSLg viewer's before it:
 # beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; ...
-_VIEWER_RE = re.compile(r"(\d+) frames in ([\d.]+) s: ([\d.]+) fps")
+_WINDOW_RE = re.compile(r"(\d+) frames in ([\d.]+) s: ([\d.]+) fps")
 
 
 def parse_probe(text):
@@ -78,9 +80,9 @@ def parse_gpud(text):
     }
 
 
-def parse_viewer(text):
-    """Viewer log -> its final frames / seconds / fps line, or None when it never printed one."""
-    found = _VIEWER_RE.findall(text)
+def parse_window(text):
+    """The window's log -> its final frames / seconds / fps line, or None when it never printed one."""
+    found = _WINDOW_RE.findall(text)
     if not found:
         return None
     frames, seconds, fps = found[-1]
@@ -123,17 +125,17 @@ def _seed_rate(summary):
     return summary["seed_changes"] / elapsed
 
 
-def _presents_rate(presents, viewer, probe_a, probe_b):
+def _presents_rate(presents, window, probe_a, probe_b):
     """Guest display presents per second and the basis it was measured over.
 
-    The viewer's own seconds are the most direct span; without them the measured
+    The window's own seconds are the most direct span; without them the measured
     phase-B elapsed (frames / avg_fps) is used, then phase A. No presents or no
     span leaves (None, None).
     """
     if presents is None:
         return None, None
-    if viewer is not None and viewer["seconds"] > 0:
-        return presents / viewer["seconds"], "viewer"
+    if window is not None and window["seconds"] > 0:
+        return presents / window["seconds"], "window"
     for basis, probe in (("probe_b", probe_b), ("probe_a", probe_a)):
         if probe and probe["summary"]:
             elapsed = _elapsed(probe["summary"])
@@ -142,10 +144,20 @@ def _presents_rate(presents, viewer, probe_a, probe_b):
     return None, None
 
 
-def rates(evidence_dir):
-    """Read an evidence directory into {probe_a, probe_b, gpud, viewer, derived}.
+def _log(evidence_dir, names):
+    """The first of the files `names` (globs) in the directory that can be read."""
+    for name in names:
+        for path in sorted(evidence_dir.glob(name)):
+            text = _read(path)
+            if text is not None:
+                return text
+    return None
 
-    Missing probe1.log/probe2.log/viewer.log give None; gpud stays a dict with None fields so a
+
+def rates(evidence_dir):
+    """Read an evidence directory into {probe_a, probe_b, gpud, window, derived}.
+
+    Missing probe1.log/probe2.log/window logs give None; gpud stays a dict with None fields so a
     caller can read display_presents unconditionally.
     """
     evidence_dir = pathlib.Path(evidence_dir)
@@ -156,12 +168,12 @@ def rates(evidence_dir):
 
     probe_a = probe("probe1.log")
     probe_b = probe("probe2.log")
-    gpud_text = _read(evidence_dir / "gpud.log")
-    viewer_text = _read(evidence_dir / "viewer.log")
+    gpud_text = _log(evidence_dir, ("gpud-*.log", "gpud.log"))
+    window_text = _log(evidence_dir, ("windows-*.log", "viewer.log"))
     gpud = parse_gpud(gpud_text if gpud_text is not None else "")
-    viewer = parse_viewer(viewer_text) if viewer_text is not None else None
+    window = parse_window(window_text) if window_text is not None else None
     presents_per_s, presents_basis = _presents_rate(
-        gpud["display_presents"], viewer, probe_a, probe_b)
+        gpud["display_presents"], window, probe_a, probe_b)
     # One seed-change rate for the run: the measured phase B, falling back to phase A when B did not
     # produce a SUMMARY (a phase A timeout leaves only what B recorded).
     seed_probe = probe_b if probe_b and probe_b["summary"] else probe_a
@@ -169,7 +181,7 @@ def rates(evidence_dir):
         "probe_a": probe_a,
         "probe_b": probe_b,
         "gpud": gpud,
-        "viewer": viewer,
+        "window": window,
         "derived": {
             "probe_a_rate": _probe_rate(probe_a),
             "probe_b_rate": _probe_rate(probe_b),
@@ -214,10 +226,10 @@ def main(argv=None):
         print("guest presents: %s" % ("missing" if presents is None else presents))
     print("gpud display_process: %s" % ("missing" if gpud["display_process_ms"] is None
                                         else "%.3f ms" % gpud["display_process_ms"]))
-    viewer = r["viewer"]
-    print("viewer: %s" % ("missing" if viewer is None
+    window = r["window"]
+    print("window: %s" % ("missing" if window is None
                           else "%.1f fps (%d frames in %.1f s)"
-                          % (viewer["fps"], viewer["frames"], viewer["seconds"])))
+                          % (window["fps"], window["frames"], window["seconds"])))
     return 0
 
 

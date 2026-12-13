@@ -7,7 +7,8 @@ See [ADR 0014](adr/0014-distribution.md) for distribution boundaries (Decision D
 
 1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: WSL distro rootfs importable via `wsl --import Beringia ...`.
    Contains Beringia's Linux kernel modules (matched by `Module.symvers` CRC to the target Microsoft WSL2 kernel),
-   `beringia-gpud`, Mesa dzn, `beringia-viewer`, `beringia` CLI, CPU Metal bundle, and Darwin cross-toolchain.
+   `beringia-gpud`, `beringia-relay`, Mesa dzn, `beringia` CLI, CPU Metal bundle, and Darwin cross-toolchain;
+   `beringia-windows.exe`, the desktop's window, runs on Windows beside it.
 2. `Beringia.exe`: Self-contained .NET 8 WinForms single-file launcher for Windows x64.
 3. `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt`.
 

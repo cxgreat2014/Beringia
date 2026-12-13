@@ -12,15 +12,12 @@
 #   scroll          10 s of Page Down, 8 a second, on a long page (Chrome is sent to file:///etc/services first)
 #   scroll-latency  Page Down and Page Up in turn: input to the first change of the page (30 trials)
 #   menu-latency    a click on Chrome's File menu, then Escape: input to the menu's pixels (20 trials)
-#   drag-viewer     the drag again while tools/viewer/beringia-viewer (view-only) presents on WSLg for 12 s: frames
-#                   macOS makes and frames the viewer presents (its own count, in perf/viewer-PREFIX.txt), side by
-#                   side; skipped without the viewer or WSLg (BERINGIA_PERF_VIEWER=0 skips it too)
 #
 # Positions are pixels from the top left, where macOS puts its menu bar and chrome-demo.sh's window at any screen size
 # (tests/e2e); the desktop points for the cursor are right of the window at 1920x1080. A measurement that fails (every
 # latency trial timed out, say) is reported and the set goes on, so Chrome is left where the set leaves it.
 #
-# BERINGIA_PERF_NO_FLUSH=1: fbperf and the viewer read the framebuffer without flushing its cache lines first. Use it
+# BERINGIA_PERF_NO_FLUSH=1: fbperf reads the framebuffer without flushing its cache lines first. Use it
 # when XNU maps the framebuffer write-back for WindowServer (hosted patch 0061 with beringia_fbcache=1): the two views
 # are then coherent without the flush, and flushing the whole screen 240 times a second evicts the lines WindowServer
 # is working on, which slows what is being measured. With XNU's uncached mappings keep the flush (native/linux/host/fb.c).
@@ -70,35 +67,3 @@ inj key escape
 # shellcheck disable=SC2046
 inj move $(at "$ax" "$ay")
 
-viewer=$root/tools/viewer/beringia-viewer
-arm=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$sfx/armed}
-rd=
-if [ -n "$arm" ] && [ -f "$arm" ]; then rd=$(sed -n 's/^run_dir_wsl=//p' "$arm"); fi
-out=${BERINGIA_PERF_OUT:-${rd:+$rd/perf}}
-if [ "${BERINGIA_PERF_VIEWER:-1}" = 0 ] || [ ! -x "$viewer" ] || [ ! -S /mnt/wslg/runtime-dir/wayland-0 ]; then
-	echo "chrome-set: no viewer or no WSLg: drag-viewer skipped" >&2
-elif [ -z "$out" ]; then
-	echo "chrome-set: no armed run and no BERINGIA_PERF_OUT for the viewer's count: drag-viewer skipped" >&2
-else
-	# the viewer on a Linux CPU that runs no hosted CPU (meta.txt) and is not fbperf's (the last online one); counted
-	# with getconf, which, unlike nproc, does not depend on this shell's CPU affinity
-	n=$(getconf _NPROCESSORS_ONLN) first=-1 count=0
-	if [ -n "$rd" ] && [ -f "$rd/meta.txt" ]; then
-		first=$(sed -n 's/^linux_cpu=//p' "$rd/meta.txt") count=$(sed -n 's/^ncpus=//p' "$rd/meta.txt")
-		first=${first:--1} count=${count:-0}
-	fi
-	cpu=-1
-	for ((c = n - 2; c >= 0; c--)); do
-		if [ "$c" -lt "$first" ] || [ "$c" -ge $((first + count)) ]; then cpu=$c; break; fi
-	done
-	[ "$cpu" -ge 0 ] || cpu=$((n - 1))
-	mkdir -p "$out"
-	sleep 1
-	env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
-		taskset -c "$cpu" "$viewer" --view-only "${nf[@]}" --seconds 12 --title "fbperf $p" > "$out/viewer-$p.txt" 2>&1 &
-	vpid=$!
-	sleep 1
-	perf drag 800,72 1100,250 --seconds 10 --label "$p-drag-viewer"
-	wait "$vpid" || true
-	cat "$out/viewer-$p.txt"
-fi

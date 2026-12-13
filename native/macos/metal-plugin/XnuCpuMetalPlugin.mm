@@ -952,7 +952,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
  * (bgr_gpud_image_register). This call is the generated-op path of xnu_m2v.h/gen.py: a message with the texture's id
  * and six scalars, no answer (the daemon is never rung by a display ring: display.h).
  *
- * IOSurface 'BGRA' plane 0 only: the viewer's pool is XRGB8888, the same bytes (viewer_link.h:105), and any other
+ * IOSurface 'BGRA' plane 0 only: viewer link v2's pool is BGRA (link2.h's BGR_LINK2_FMT_BGRA), and any other
  * format would need a conversion display_lookup_image does not do. The width/height must be the surface's own: a
  * texture view over the same IOSurface would otherwise register geometry the kext's PRESENT does not carry.
  * IOSurfaceGetID: IOSurface.bin 0x7ff80ec6b088; IOSurfaceGetSeed: IOSurface.bin 0x7ff80ec6b4ed (shared +0xc, the word

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import pathlib, sys, tempfile, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-from tools.debug.rates import parse_probe, parse_gpud, parse_viewer, rates
+from tools.debug.rates import parse_probe, parse_gpud, parse_window, rates
 
 PROBE_B = """capture-probe: pid=2346 user=501 exe=/usr/local/libexec/beringia/capture-probe seconds=60 fps=120
 capture-probe: TCC preflight=1 request=-1
@@ -35,6 +35,10 @@ GPUD_READBACK_MULTI = ("[100] BUDGET readback n=10 mean=9.0 ms p50<=1 ms\n"
                        "[200] BUDGET readback n=1 mean=2.0 ms p50<=1 ms\n")
 
 VIEWER = "beringia-viewer: 6492 frames in 1009.2 s: 6.4 fps; per look 0.09 ms (0.4% of the tiles changed)\n"
+# crates/windows/src/fps.rs's end line, after its per-second lines (--fps)
+WINDOW = ("beringia-windows: section WSL\\x\\wslg\\beringia-vail2, instance 0, view only\n"
+          "beringia-windows: 41.0 fps\nberingia-windows: 2531 frames in 66.0 s: 38.3 fps\n"
+          "beringia-windows: summary created=0 rebuilt=0 evicted=0 rejected=0 closed=0 acks=2531\n")
 
 class RatesTest(unittest.TestCase):
     def test_probe_summary_and_derived_rate(self):
@@ -61,10 +65,24 @@ class RatesTest(unittest.TestCase):
         g = parse_gpud(GPUD)
         self.assertEqual(g["display_presents"], 5523)
         self.assertAlmostEqual(g["display_process_ms"], 1.275)
-        v = parse_viewer(VIEWER)
+        v = parse_window(VIEWER)
         self.assertEqual(v["frames"], 6492)
         self.assertAlmostEqual(v["seconds"], 1009.2)
         self.assertAlmostEqual(v["fps"], 6.4)
+
+    def test_frame_count_line_parses(self):
+        w = parse_window(WINDOW)
+        self.assertEqual((w["frames"], w["seconds"], w["fps"]), (2531, 66.0, 38.3))
+
+    def test_the_window_log_and_gpud_tag_log_are_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "gpud-acceptance.log").write_text(GPUD)
+            (p / "windows-acceptance.log").write_text(WINDOW)
+            r = rates(p)
+            self.assertEqual(r["window"]["frames"], 2531)
+            self.assertEqual(r["derived"]["presents_basis"], "window")
+            self.assertAlmostEqual(r["derived"]["display_presents_per_s"], 5523 / 66.0, places=3)
 
     def test_gpud_parses_readback_budget(self):
         g = parse_gpud(GPUD_READBACK)
@@ -82,16 +100,16 @@ class RatesTest(unittest.TestCase):
             self.assertEqual(r["probe_b"]["summary"]["frames"], 807)
             self.assertIsNone(r["probe_a"])
             self.assertIsNone(r["gpud"]["display_presents"])
-            self.assertIsNone(r["viewer"])
+            self.assertIsNone(r["window"])
             self.assertAlmostEqual(r["derived"]["probe_b_rate"], 13.4, places=1)
 
-    def test_presents_rate_uses_viewer_seconds(self):
+    def test_presents_rate_uses_an_older_runs_viewer_seconds(self):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d)
             (p / "gpud.log").write_text(GPUD)
             (p / "viewer.log").write_text(VIEWER)
             r = rates(p)
-            self.assertEqual(r["derived"]["presents_basis"], "viewer")
+            self.assertEqual(r["derived"]["presents_basis"], "window")
             self.assertAlmostEqual(r["derived"]["display_presents_per_s"],
                                    5523 / 1009.2, places=3)
 

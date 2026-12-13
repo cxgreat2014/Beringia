@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Tests for tools/debug/shots.py: screenshots as lossless PNG, and frames.tsv.
 
-The module is the Python side of the format beringia-gpud (crates/gpud/src/shots.rs through present_dump.rs), the viewer
-(tools/viewer/viewer-dump.c) and the Windows capture (tools/debug/shots.cs) write: an 8-bit RGBA PNG whose decoded
+The module is the Python side of the format beringia-gpud (crates/shots through present_dump.rs), the desktop window
+(crates/windows/src/dump.rs) and the Windows capture (tools/debug/shots.cs) write: an 8-bit RGBA PNG whose decoded
 bytes are the source's B, G, R, A reordered and otherwise unchanged (the fourth byte too, 0 included), and a frames.tsv
 line per frame, "=prev" in place of a file when the pixels and the size are the line before's. The decoder is checked
 on every PNG filter type and on fbshot.py's RGB PNG, the encoder only through the decoder (any filter would do).

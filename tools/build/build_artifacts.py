@@ -3,7 +3,7 @@
 """Build one or more artifacts in dependency order, with provenance.
 
     python3 -I tools/build/build_artifacts.py --gate display-acceptance
-    python3 -I tools/build/build_artifacts.py --names gpud,winview
+    python3 -I tools/build/build_artifacts.py --names gpud,windows
     python3 -I tools/build/build_artifacts.py gpud --dry-run
 
 Each artifact's old manifest is removed before its builder runs; a new one is

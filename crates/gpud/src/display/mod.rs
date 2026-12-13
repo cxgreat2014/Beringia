@@ -123,6 +123,13 @@ impl Config {
     }
 }
 
+/// What viewer link v2 did with a frame.
+enum Pub {
+    Taken,
+    Full,
+    Off,
+}
+
 /// One frame for the desktop window: its pixels (B,G,R,X) (a mapping another part owns, alive for the call) and geometry.
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -208,14 +215,17 @@ pub struct DisplayRing {
     present: bool,  // the message is a well-formed PRESENT
     link_bad: bool, // viewer link v2 refused a frame other than for want of a free slot (logged once)
     pay: [u8; PRESENT_LEN],
-    // sent: PRESENTs the guest produced; answers: PRESENTEDs written; shown/unknown: their statuses (DROPPED only for
-    // a held frame); dropped: answers the full ring had no room for; bad: malformed messages or a broken ring
+    // sent: PRESENTs the guest produced; answers: PRESENTEDs written; shown/unknown: their statuses; dropped: answers
+    // the full ring had no room for; bad: malformed messages or a broken ring; link_full: frames answered DROPPED
+    // because viewer link v2 still held two of the desktop's frames (the window had not shown them yet); a held frame
+    // that does not come is DROPPED too (pending_dropped)
     sent: u64,
     answers: u64,
     shown: u64,
     unknown: u64,
     dropped: u64,
     bad: u64,
+    link_full: u64,
     last_seq: u64,
     seq_gaps: u64,
     seq_gap_events: u64,
@@ -310,6 +320,7 @@ impl DisplayRing {
             unknown: 0,
             dropped: 0,
             bad: 0,
+            link_full: 0,
             last_seq: 0,
             seq_gaps: 0,
             seq_gap_events: 0,
@@ -390,11 +401,11 @@ impl DisplayRing {
         self.answers += 1;
     }
 
-    /// Hands one frame to viewer link v2 as the desktop's surface 0; true when it took it (false while the relay has
-    /// both of surface 0's frames unacknowledged: dropped and counted there, never waited for).
-    fn publish(&mut self, f: &Frame, ctx: &mut Ctx) -> bool {
+    /// Hands one frame to viewer link v2 as the desktop's surface 0: Taken, Full while the relay has both of surface
+    /// 0's frames unacknowledged (never waited for), Off without a link or for a frame it refuses.
+    fn publish(&mut self, f: &Frame, ctx: &mut Ctx) -> Pub {
         let Some(link) = ctx.link.as_deref_mut() else {
-            return false;
+            return Pub::Off;
         };
         let t0 = now_ns();
         let r = link.publish_desktop(f.pixels(), f.width, f.height, f.stride);
@@ -407,7 +418,29 @@ impl DisplayRing {
                 std::io::Error::from_raw_os_error(-r)
             );
         }
-        r == 0
+        match r {
+            0 => Pub::Taken,
+            r if r == -libc::EAGAIN => Pub::Full,
+            _ => Pub::Off,
+        }
+    }
+
+    /// The answer of a frame with a GPU image: SHOWN when the link took it, DROPPED when it was full; false (nothing
+    /// answered) without a link.
+    fn answer_published(&mut self, p: &bgr_display_present, f: &Frame, ctx: &mut Ctx) -> Option<u32> {
+        match self.publish(f, ctx) {
+            Pub::Taken => {
+                self.shown += 1;
+                self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
+                Some(BGR_DISPLAY_SHOWN)
+            }
+            Pub::Full => {
+                self.link_full += 1;
+                self.answer(BGR_DISPLAY_DROPPED, p.surface_id);
+                Some(BGR_DISPLAY_DROPPED)
+            }
+            Pub::Off => None,
+        }
     }
 
     fn dump(p: &bgr_display_present, f: &Frame, ctx: &mut Ctx) {
@@ -570,13 +603,13 @@ impl DisplayRing {
         if rel == Rel::Exact && visible {
             let f = f.unwrap();
             Self::dump(&p, &f, ctx);
-            if self.publish(&f, ctx) {
-                self.shown += 1;
-                self.pending_shown += 1;
-                self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
-            } else {
-                self.unknown += 1;
-                self.answer(BGR_DISPLAY_UNKNOWN, p.surface_id);
+            match self.answer_published(&p, &f, ctx) {
+                Some(BGR_DISPLAY_SHOWN) => self.pending_shown += 1,
+                Some(_) => {}
+                None => {
+                    self.unknown += 1;
+                    self.answer(BGR_DISPLAY_UNKNOWN, p.surface_id);
+                }
             }
             self.pending = None;
             self.phase = Phase::Pad;
@@ -608,9 +641,7 @@ impl DisplayRing {
             unsafe { std::ptr::read_unaligned(self.pay.as_ptr() as *const bgr_display_present) };
         self.sent += 1;
         if let Some(f) = Self::guest_image(&p, ctx) {
-            if self.publish(&f, ctx) {
-                self.shown += 1;
-                self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
+            if self.answer_published(&p, &f, ctx).is_some() {
                 return true;
             }
         } else if ctx.cfg.pending && p.seed != 0 {
@@ -635,9 +666,7 @@ impl DisplayRing {
         if let Some(f) = self.lookup(&p, ctx) {
             Self::dump(&p, &f, ctx);
             // the GPU image goes into the link's pool, and only then does the answer say SHOWN
-            if self.publish(&f, ctx) {
-                self.shown += 1;
-                self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
+            if self.answer_published(&p, &f, ctx).is_some() {
                 return true;
             }
         } else {
@@ -795,10 +824,10 @@ impl DisplayRing {
         format!(
             "ring {} (display): {} sent, {} answers, {} shown, {} unknown, {} dropped, {} bad, {} seq_gaps, {} seq_gap_events, \
              {} seq_repeats, {} seq_out_of_order, seed_eq {}, seed_lt {} (max {}), seed_none {}, pending_held {}, \
-             pending_shown {}, pending_dropped {}",
+             pending_shown {}, pending_dropped {}, link_full {}",
             self.id, self.sent, self.answers, self.shown, self.unknown, self.dropped, self.bad, self.seq_gaps,
             self.seq_gap_events, self.seq_repeats, self.seq_out_of_order, self.seed_eq, self.seed_lt, self.seed_lt_max,
-            self.seed_none, self.pending_held, self.pending_shown, self.pending_dropped
+            self.seed_none, self.pending_held, self.pending_shown, self.pending_dropped, self.link_full
         )
     }
 }

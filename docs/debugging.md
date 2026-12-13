@@ -673,7 +673,7 @@ wherever a mapping asks for the default or copy-back cache mode; its write-combi
 under Linux's PAT (`native/linux/host/fb.c` explains why that mix is safe; `beringia_fbwb=0` brings back stock XNU's uncached
 mappings). The read side flushes the cache lines it reads, so a screenshot shows what is in memory either way.
 
-What beringia-gpud handed the viewer, by the guest's clock: `BERINGIA_GPUD_PRESENT_DUMP=DIR` in its environment writes
+What beringia-gpud handed the desktop's window, by the guest's clock: `BERINGIA_GPUD_PRESENT_DUMP=DIR` in its environment writes
 the registered image each PRESENT shows as `DIR/present-gMS-sidSID-seedSEED-WxH.png` (lossless) with a line in
 `DIR/frames.tsv`, an image that repeats the one before being the line alone (`=prev`; the format:
 [tools/debug/shots.py](../tools/debug/shots.py)), MS being the guest's

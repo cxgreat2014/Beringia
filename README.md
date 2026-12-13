@@ -140,7 +140,7 @@ checks (AMFI off, parts of SIP off), a system image that is still built by hand.
 ## How it works
 
 ```
- macOS processes (launchd, WindowServer, Finder, ...)   Linux processes (systemd, sshd, dnsmasq, a viewer, ...)
+ macOS processes (launchd, WindowServer, Finder, ...)   Linux processes (systemd, sshd, dnsmasq, beringia-gpud, ...)
  ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
  XNU, x86_64, hosted machine layer + Beringia kexts  │
    ↕ beringia ABI (native/include/beringia/abi.h): host calls, forwarded interrupts
@@ -164,6 +164,9 @@ checks (AMFI off, parts of SIP off), a system image that is still built by hand.
 - **Metal, twice.** Applications get a Metal device that runs on the CPU (`gpu/cpu-metal`: Metal → metal2vulkan →
   Vulkan → Mesa lavapipe). WindowServer can instead render on the host's GPU through a remote Metal device
   (`crates/gpud`, `beringia-gpud`: Mesa's dozen on D3D12; [ADR 0008](docs/adr/0008-remote-metal-device.md)).
+- **The desktop in a Windows window.** gpud hands the frames to `beringia-relay` in WSLg's system distribution, which
+  writes them into a section Windows maps; `beringia-windows.exe` shows them in an ordinary window and sends the
+  keyboard and pointer back, and plays macOS's sound ([crates/windows/README.md](crates/windows/README.md)).
 - **Two at once.** The modules are built once per instance, so two hosted macOS can run side by side; each run's disk
   is a copy-on-write snapshot of the golden image.
 
@@ -185,7 +188,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 
 | Path | License | What |
 |---|---|---|
-| `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT; `crates/gpud`, `crates/gpud-loopclient`: GPL-2.0-or-later) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows sound player, the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`), `beringia-gpud`, the remote Metal device's daemon on dzn ([crates/gpud/README.md](crates/gpud/README.md)); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
+| `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT; `crates/gpud`, `crates/gpud-loopclient`: GPL-2.0-or-later) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows window (`beringia-windows`: the desktop, the captured windows, the sound) and its relay (`beringia-relay`), the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`), `beringia-gpud`, the remote Metal device's daemon on dzn ([crates/gpud/README.md](crates/gpud/README.md)); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
 | `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
 | `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network, sound, file sharing, console channel) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
@@ -197,6 +200,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |
+| `experiments/` | each file's | Archived experiments, not built or maintained, kept for what they proved ([experiments/windows-display/README.md](experiments/windows-display/README.md)) |
 | `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
 
 What is not Rust yet moves in the order of [the migration plan](docs/superpowers/plans/2026-12-13-rust-migration.md);

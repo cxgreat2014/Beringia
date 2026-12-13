@@ -64,7 +64,7 @@ fn closing_the_desktop_window_ends_the_program() {
 fn poke_moves_the_pointer_through_the_letterbox() {
     let p = Producer::new("poke", 16 << 20);
     let e = Endpoint::new();
-    let app = App::start(&p, e.port, &[]);
+    let app = App::start(&p, e.port, &["--view-only"]); // poke reaches a window that takes nothing from the user
     p.publish(0, 0x1000, &surface(0, 1, 640, 360, (0, 0)), 1);
     wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
     let poke = std::env::current_exe().unwrap().with_file_name("poke.exe");
@@ -74,6 +74,19 @@ fn poke_moves_the_pointer_through_the_letterbox() {
         .unwrap();
     assert!(st.success());
     wait("the pointer record", 5, || !e.inputs().is_empty());
+    // a real mouse message is not taken from the user of a view-only window
+    let h = desktop_window(app.pid()).unwrap().hwnd;
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(h),
+            windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE,
+            Default::default(),
+            windows::Win32::Foundation::LPARAM(10 << 16 | 10),
+        )
+        .unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(e.inputs().len(), 1, "only poke's");
     match e.inputs()[0] {
         // guest (320, 180) of 640x360: the middle of the HID axes, within a pixel of the window's rounding
         Rec::Input {

@@ -3,7 +3,8 @@
 """Screenshots as lossless PNGs, and a directory's frames.tsv. Standard library only.
 
 The format every screenshot series of Beringia's is written in: beringia-gpud's present dump
-(crates/gpud/src/present_dump.rs through src/shots.rs), the viewer's frame dump (tools/viewer/viewer-dump.c through tools/viewer/shots.c),
+(crates/gpud/src/present_dump.rs through crates/shots), the desktop window's frame dump (crates/windows/src/dump.rs through
+crates/shots; the WSLg viewer's before 2026-12-13),
 the Windows capture (tools/debug/boot-visual.ps1 through tools/debug/shots.cs) and the framebuffer's
 (tools/debug/fbshot.py through this module). This module reads it and writes it by the same rules, for the tools that
 read the frames (tests/gpu/boot_ui_check.py, tests/e2e/fbcheck.py, tools/debug/run-summary.py) or convert older ones.

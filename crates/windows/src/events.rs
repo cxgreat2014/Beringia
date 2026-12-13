@@ -11,10 +11,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_F11, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, PostQuitMessage, HTCAPTION, HTCLIENT, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
-    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    DefWindowProcW, DestroyWindow, GetClientRect, PostQuitMessage, RegisterWindowMessageW, HTCAPTION, HTCLIENT,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +55,21 @@ pub enum Ev {
         hwnd: HWND,
         on: bool,
     },
+    /// poke's synthetic pointer (examples/poke.rs): 0 a move, 1 the left button down, 2 up; taken even when the
+    /// window takes no input from the user (--view-only), so that a test can check the input's way to macOS.
+    Poke {
+        hwnd: HWND,
+        kind: u32,
+        x: i32,
+        y: i32,
+    },
+}
+
+/// The message poke posts (RegisterWindowMessage "BeringiaPoke"): wParam the kind, lParam the client point.
+pub fn poke_message() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: a registered message's number
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("BeringiaPoke")) })
 }
 
 thread_local! {
@@ -163,6 +178,16 @@ pub extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 
 /// The desktop window: an ordinary window; closing it ends the program.
 pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == poke_message() {
+        let (x, y) = xy(lp);
+        push(Ev::Poke {
+            hwnd,
+            kind: wp.0 as u32,
+            x,
+            y,
+        });
+        return LRESULT(0);
+    }
     match msg {
         WM_SIZE => {
             push(Ev::Size { hwnd });

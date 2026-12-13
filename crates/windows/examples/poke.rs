@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! poke: synthetic input for the desktop window, for the boot's input check (tests/acceptance/display-acceptance.sh).
-//! It posts the window the messages a real mouse or keyboard would, so the path from the window to macOS is the real
-//! one: the letterbox mapping, the control connection, the relay, gpud and the input device.
+//! The pointer goes as the window's "BeringiaPoke" message, which the window takes even with --view-only (the
+//! acceptance test's window takes nothing from the user): from there the path is the real one, the letterbox mapping,
+//! the control connection, the relay, gpud and the input device. A key goes as WM_KEYDOWN/WM_KEYUP (input on only).
 //!
 //!   poke [--instance N] move X Y | click X Y | key NAME
 //!
@@ -21,11 +22,11 @@ fn main() {
 #[cfg(windows)]
 mod poke {
     use beringia_windows::desktop::{GUEST_SIZE_PROP, INSTANCE_PROP};
+    use beringia_windows::events::poke_message;
     use beringia_windows::input::letterbox;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetClientRect, GetPropW, PostMessageW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE,
+        FindWindowExW, GetClientRect, GetPropW, PostMessageW, WM_KEYDOWN, WM_KEYUP,
     };
 
     fn scan(name: &str) -> Option<u32> {
@@ -54,6 +55,13 @@ mod poke {
     }
 
     pub fn main() -> i32 {
+        // pixels as the window has them (it is Per-Monitor V2 aware); else Windows scales the client size read here
+        // SAFETY: this process's DPI awareness
+        let _ = unsafe {
+            windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+        };
         let args: Vec<String> = std::env::args().skip(1).collect();
         let (inst, rest) = match args.first().map(String::as_str) {
             Some("--instance") if args.len() > 1 => (args[1].parse::<u32>().unwrap_or(0), &args[2..]),
@@ -99,9 +107,10 @@ mod poke {
                 let cx = lx + ((x as u64 * lw as u64 + lw as u64 / 2) / guest.0 as u64) as i32;
                 let cy = ly + ((y as u64 * lh as u64 + lh as u64 / 2) / guest.1 as u64) as i32;
                 let lp = ((cy as isize & 0xffff) << 16) | (cx as isize & 0xffff);
-                let mut ok = post(hwnd, WM_MOUSEMOVE, 0, lp);
+                let m = poke_message();
+                let mut ok = post(hwnd, m, 0, lp);
                 if *cmd == "click" {
-                    ok &= post(hwnd, WM_LBUTTONDOWN, 1, lp) && post(hwnd, WM_LBUTTONUP, 0, lp);
+                    ok &= post(hwnd, m, 1, lp) && post(hwnd, m, 2, lp);
                 }
                 println!(
                     "poke: {cmd} {x} {y}: client ({cx}, {cy}) of {}x{}, guest {}x{}",

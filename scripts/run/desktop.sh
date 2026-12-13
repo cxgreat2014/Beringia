@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Boot the hosted macOS to its desktop and show it: the entry for using it, not a test (as root).
 #
-#   sudo scripts/run/desktop.sh            boot, open the viewer; runs until the viewer's window is closed (or Ctrl-C),
-#                                          then shuts macOS down and stops everything it started
+#   sudo scripts/run/desktop.sh            boot, open the desktop's window on Windows; runs until that window is closed
+#                                          (or Ctrl-C), then shuts macOS down and stops everything it started
 #   sudo scripts/run/desktop.sh --stop     end a desktop run from another terminal, the same orderly way
 #
 # What it boots: a snapshot of the golden image (scripts/lib/env.sh; a warm image, docs/adr/0013-warm-golden.md: the
@@ -15,15 +15,15 @@
 # (tools/disk/chan-daemon.py: a root LaunchDaemon that runs what this machine's `beringia exec` and `beringia console`
 # ask for, reachable only through the channel's device here, which is the tree owner's; the boot's phases are asked
 # through it). Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
-# (tests/tools/test_desktop_entry.py), and the viewer draws nothing of its own on the picture (its frame-rate badge is
-# --fps, which this entry does not pass). The viewer takes the keyboard and the pointer: the Windows key is Command,
-# Alt is Option. The account is beringia, password beringia.
+# (tests/tools/test_desktop_entry.py). The window (beringia-windows.exe, crates/windows) is an ordinary Windows window:
+# the desktop scaled to fit, its rate in the title; it takes the keyboard and the pointer (the Windows key is Command
+# while it has the focus, Alt is Option) and plays the sound. The account is beringia, password beringia.
 #
 # The acceptance test of this path is tests/acceptance/display-acceptance.sh (it adds its probes); the application test is
-# tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules and the
-# viewer (make -C host, -C loader, -C tools/viewer), the GPU artifacts (scripts/build/artifacts.sh --gate display-acceptance), the
-# channel's daemon (tools/beringia/build.sh), the sound card (tools/audio/hal/build.sh) and its player on this machine
-# (make -C tools/audio; without it the desktop has no sound).
+# tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules
+# (make -C host, -C loader), the GPU artifacts and the Windows side (scripts/build/artifacts.sh --gate display-acceptance:
+# gpud, cargo xtask windows), the channel's daemon (tools/beringia/build.sh), the sound card (tools/audio/hal/build.sh)
+# and its Linux end (make -C tools/audio; without it the desktop has no sound).
 # DESKTOP_SECONDS=N ends the run by itself N seconds after the desktop is reached (for a check of this entry; no window
 # need be closed).
 #
@@ -68,7 +68,7 @@ export BERINGIA_PREP_LOG=$log_dir/prep.log
 printf '%s start\n%s checks and artifacts\n' "$prep_t0" "$prep_t1" > "$BERINGIA_PREP_LOG"
 echo $$ > "$state"
 ended=0
-finish() {	# the one way out: the network, an orderly shutdown, gpud and the viewer, the run's macOS logs
+finish() {	# the one way out: the network, an orderly shutdown, gpud, the relay and the window, the run's macOS logs
 	[ "$ended" = 0 ] || return 0
 	ended=1
 	trap '' INT TERM
@@ -133,9 +133,9 @@ while :; do
 		cp "$log_dir/phases.log" "$run_dir/phases.log" 2> /dev/null || true
 		python3 -I "$root/tools/debug/fbshot.py" --series "$run_dir" fb-desktop.png > /dev/null ||
 			log "the screenshot of the desktop failed"
-		log "macOS is up (run $run_id). Close the viewer's window, press Ctrl-C here or run $0 --stop to end it."
+		log "macOS is up (run $run_id). Close its window, press Ctrl-C here or run $0 --stop to end it."
 	fi
-	kill -0 "$display_viewer_pid" 2> /dev/null || { log "the viewer's window was closed"; break; }
+	kill -0 "$display_window_pid" 2> /dev/null || { log "the window was closed"; break; }
 	beringia_active || { log "the run ended by itself"; break; }
 	beringia_panicked && { log "XNU panicked"; break; }
 	if [ "$up" = 1 ] && [ -n "${DESKTOP_SECONDS:-}" ] && [ $(( $(date +%s) - t0 )) -ge "$DESKTOP_SECONDS" ]; then

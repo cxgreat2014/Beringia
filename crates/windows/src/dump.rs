@@ -2,7 +2,7 @@
 //! The frame dump: with BERINGIA_WINDOWS_DUMP=DIR the desktop window's picture every BERINGIA_WINDOWS_DUMP_MS
 //! (default 1000) as DIR/cap-<epoch_ms>.png and its line in DIR/frames.tsv (clock epoch_ms; beringia-shots, the
 //! format tools/debug/shots.py reads), a picture that has not changed as a "=prev" line alone. It took over the WSLg
-//! viewer's BERINGIA_VIEWER_DUMP.
+//! viewer's dump (2026-12-13).
 use beringia_shots::Shots;
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -10,7 +10,7 @@ Checks the gate's artifacts with tools/build/check_artifacts.py, then the boot
 variant (display-acceptance must carry the four GPU tokens and boot system.warm.img,
 the golden image scripts/lib/env.sh names: a local.env that names another one
 does not pass), then the host: another instance's modules loaded or a previous
-run's beringia-gpud or beringia-viewer still alive refuse the boot, and a load1
+run's beringia-gpud still alive refuse the boot, and a load1
 above MAX_LOAD1 warns
 (fatal when BERINGIA_GATE_STRICT_HOST=1) because the run's fps would not be
 trustworthy. On success it writes RUN/preflight.json and RUN/preflight.env,
@@ -51,7 +51,8 @@ GATE_CONFIG = {
 
 MAX_LOAD1 = 4.0
 HOST_MODULE_PREFIXES = ("beringia_host", "beringia_xnu")
-HOST_PROCESS_NAMES = frozenset({"beringia-gpud", "beringia-viewer"})
+# the desktop's window (beringia-windows.exe) is a Windows program that the entries start before the boot, on purpose
+HOST_PROCESS_NAMES = frozenset({"beringia-gpud"})
 
 
 def host_problems(load1: float, modules: list[str],
@@ -59,7 +60,7 @@ def host_problems(load1: float, modules: list[str],
                   strict: bool) -> tuple[list[str], list[str]]:
     """The reasons a gate must not boot on this host, as (errors, warnings).
 
-    A loaded Beringia module or a live beringia-gpud/beringia-viewer belongs to
+    A loaded Beringia module or a live beringia-gpud belongs to
     another instance (or a previous run that did not stop), so it is fatal. A
     load1 above MAX_LOAD1 only makes this run's fps suspect: a warning, or an
     error under BERINGIA_GATE_STRICT_HOST=1.

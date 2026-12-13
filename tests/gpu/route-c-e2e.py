@@ -11,8 +11,8 @@ Default: build the Linux/Windows-stage artifacts, then run the six stage suites 
     capture-surface   crates/gpud/tests/capture_surface.rs   (two-slot registry, epoch, ACK, stall, geometry)
     capture-chain     tests/gpu/route-c-chain.sh             (capture ring -> gpud -> viewer-link v2 -> fake relay)
     viewer-link2      crates/gpud/tests/link2.rs             (viewer-link v2's daemon end against a relay, no guest)
-    vail-relay2       tools/winview/vail_relay2_test.py      (relay into a VAIL v2 section, no guest)
-    vail2-present     tools/winview/vail2_present_test.py    (native presenter on a fake producer)
+    relay             crates/relay/tests/relay.rs            (beringia-relay into a VAIL v2 section, no guest)
+    windows           cargo xtask test-windows               (beringia-windows.exe on a fake relay, on Windows)
 
 Each stage prints PASS <stage> or FAIL <stage>; the command exits 0 only when every stage passed.
 Every stage's output is kept under --out, and a failure's tail is printed, so nothing is hidden.
@@ -21,16 +21,16 @@ Every stage's output is kept under --out, and a failure's tail is printed, so no
 What this is not
 ----------------
 This machine cannot run the guest half: ScreenCaptureKit, TCC, the capture ring through the kext,
-beringia-gpud's CAPTURE counters, the real VAIL section and the visible full-screen viewer all need a
+beringia-gpud's CAPTURE counters, the real VAIL section and the visible desktop window all need a
 runq macOS boot. Those are the capture-probe/capture-agent/capture-presenter/capture-soak gates. The local run proves the stage suites and their
 protocols only; it never reports a real gate as PASS. `--real` prints the pending gate checklist with
 the exact commands and required observations and exits 0 without booting anything. `--soak` is a
 real-gate-only mode: it prints the soak procedure and exits 2 locally instead of faking a run.
 
-Run the full runner from Windows (Git Bash or PowerShell): the presenter stage is a Windows process
-and needs real HWNDs. From a WSL shell stages 1-4 run natively and stage 5 fails with that reason.
-Linux stages are invoked through `wsl.exe -d <distro> --exec bash -lc ...`; `--exec` (not a bare `--`)
-forwards the arguments after the bash script (the same workaround the other Windows-side tests use).
+Run it from WSL: every stage is a command there, the Windows stage too (cargo xtask test-windows runs the
+Windows programs through WSL's interop, with real HWNDs on the logged-in desktop). From Windows (Git Bash
+or PowerShell) the stages are invoked through `wsl.exe -d <distro> --exec bash -lc ...`; `--exec` (not a
+bare `--`) forwards the arguments after the bash script.
 
 Timeouts start the child in its own session/process group and kill that group. On Windows
 `taskkill /T` kills wsl.exe and its Windows children; a Linux process already running under WSL may
@@ -56,16 +56,15 @@ HERE = pathlib.Path(__file__).resolve()
 REPO = HERE.parent.parent.parent
 WINDOWS = os.name == "nt"
 
-# name, kind, timeout (seconds), command (shell string for linux stages; built for the windows stage)
+# name, kind, timeout (seconds), command (a shell string, run in the repository in WSL)
 STAGES = [
     ("capture-ring", "linux", 300,
      '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/capture-ring-test"'),
     ("capture-surface", "linux", 600, "cargo test -q --locked -p beringia-gpud --test capture_surface"),
     ("capture-chain", "linux", 300, "bash tests/gpu/route-c-chain.sh"),
     ("viewer-link2", "linux", 600, "cargo test -q --locked -p beringia-gpud --test link2"),
-    ("vail-relay2", "linux", 600,
-     'python3 -I tools/winview/vail_relay2_test.py --out "{out}/vail-relay2"'),
-    ("vail2-present", "windows", 900, None),
+    ("relay", "linux", 600, "cargo test -q --locked -p beringia-relay"),
+    ("windows", "linux", 1200, ". scripts/lib/env.sh && cargo xtask test-windows"),
 ]
 
 # The self-test's one stage points at a binary that does not exist; it must FAIL visibly and exit 1.
@@ -185,12 +184,10 @@ def capture_wsl(script, timeout, repo_wsl):
 
 
 def artifact_check(out_wsl, repo_wsl):
-    """--skip-build consumes these: gpud and this out's winview must be fresh."""
+    """--skip-build consumes these: gpud and the Windows side must be fresh."""
     checks = (
         ("gpud", ". scripts/lib/env.sh && python3 -I tools/build/check_artifacts.py --need gpud"),
-        ("winview",
-         ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py check "
-         + shlex.quote(out_wsl)),
+        ("windows", ". scripts/lib/env.sh && python3 -I tools/build/check_artifacts.py --need windows"),
     )
     for label, script in checks:
         result = capture_wsl(script, 120, repo_wsl)
@@ -209,10 +206,6 @@ def native_run(command, log_path, timeout, repo_path):
 
 def build_steps(out, out_wsl, repo_wsl):
     """The three build steps; each returns (label, ok, seconds, detail, log)."""
-    winview_wsl = out_wsl.rstrip("/") + "/winview"
-    winview_args = " ".join(shlex.quote(f"{winview_wsl}/{leaf}") for leaf in (
-        "winview.exe", "feed-server", "shm-server", "winfeed",
-        "vail-relay2", "vail-map2.exe", "beringia-presenter.exe"))
     steps = [
         ("build/gpud", 1800,
          ". scripts/lib/env.sh && bash gpu/dxg/scripts/build-m2v-bridge.sh && "
@@ -220,9 +213,8 @@ def build_steps(out, out_wsl, repo_wsl):
          "cargo xtask gpud && "
          "python3 -I tools/build/manifest.py write gpud"),
         ("build/agent-check", 1200, "bash tests/gpu/build-agent-check.sh"),
-        ("build/winview", 900,
-         f"bash tools/winview/build.sh {winview_args} && . scripts/lib/env.sh && "
-         f"python3 -I tools/build/e2e_provenance.py write {shlex.quote(out_wsl)}"),
+        ("build/windows", 900,
+         ". scripts/lib/env.sh && cargo xtask windows && python3 -I tools/build/manifest.py write windows"),
     ]
     results = []
     for label, timeout, command in steps:
@@ -238,17 +230,6 @@ def build_steps(out, out_wsl, repo_wsl):
                 say(tail(log))
             break
     return results
-
-
-def presenter_command(out, repo_wsl):
-    """The Windows presenter stage: run with python -I as the other Windows tests, with the same
-    --distro/--repo the runner was given (the test uses them if it has to build the binaries)."""
-    test = REPO / "tools" / "winview" / "vail2_present_test.py"
-    winview = out / "winview"
-    return [sys.executable, "-I", str(test), "--out", str(out / "vail2-present"),
-            "--mapper", str(winview / "vail-map2.exe"),
-            "--presenter", str(winview / "beringia-presenter.exe"),
-            "--distro", DISTRO, "--repo", str(repo_wsl)]
 
 
 def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=False):
@@ -288,14 +269,8 @@ def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=Fal
             results.append((name, False, 0.0, "not run: build failed", None))
             say(f"FAIL {name} (not run: build failed)")
             continue
-        if kind == "windows" and not WINDOWS:
-            results.append((name, False, 0.0, "needs Windows", None))
-            say(f"FAIL {name} (this stage needs Windows; run the runner from Git Bash or PowerShell)")
-            continue
         log = out / f"{name}.log"
-        if kind == "windows":
-            ok, seconds, detail = run_logged(presenter_command(out, repo_wsl), log, timeout)
-        elif WINDOWS:
+        if WINDOWS:
             command = linux_command.replace("{out}", out_wsl.rstrip("/"))
             ok, seconds, detail = wsl_run(command, log, timeout, repo_wsl)
         else:
@@ -313,8 +288,7 @@ def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=Fal
     total = len(stages)
     ok = passed == total and build_ok
     provenance = capture_wsl(
-        ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary "
-        + shlex.quote(out_wsl), 120, repo_wsl)
+        ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary", 120, repo_wsl)
     provenance_lines = (provenance.stdout.splitlines() if provenance.returncode == 0
                         else ["provenance: unavailable"])
     summary = [
@@ -329,7 +303,7 @@ def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=Fal
     summary += [
         "capture-probe: PENDING (real runq gate; run --real)",
         "capture-agent (agent + gpud): PENDING (real runq gate; run --real)",
-        "capture-presenter (relay + presenter): PENDING (real runq gate; run --real)",
+        "capture-presenter (relay + window surfaces): PENDING (real runq gate; run --real)",
         "capture-soak: PENDING (real runq gate; run --soak SECONDS)",
         f"result: {'PASS' if ok else 'FAIL'} ({passed}/{total} local stages)",
     ]
@@ -349,10 +323,11 @@ before building or running capture-agent/capture-presenter.
 Preconditions for every gate
 ----------------------------
 * Run on the run-queue machine, with the user's authorization. runq only; never headless.
-* Keep the trial's normal live viewer on (scripts/run/experiment.sh --keep-running, or
-  gpu/dxg/scripts/ws-metal-trial.sh, which starts the view-only beringia-viewer).
+* Keep the desktop's window on (scripts/lib/display.sh's display_side_start, as scripts/run/desktop.sh and
+  tests/acceptance/display-acceptance.sh start it: beringia-windows.exe, gpud and beringia-relay).
 * Boot variant pipe+present2: beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2.
-* Full-screen stays on the existing viewer/winview process; the window presenter runs beside it.
+* The desktop (surface 0) stays in its window; the captured windows (surfaces 1..16) open beside it, in the
+  same beringia-windows.exe, from the same relay and section.
 * Windows display settings are not changed (1920x1080 / 2560x1440 active signal stay as they are).
 * Image edits are made on the per-run disk copy by experiment.sh --image-patch, never on the golden
   image. experiment.sh runs one --image-patch shell line from the repository root and appends the
@@ -417,45 +392,38 @@ capture-probe/capture-agent grant screen capture by path and never exercise the 
 and confirm the saved grant. Not run; see the acceptance note section 4. Do not report this path
 as delivered until that run is recorded.
 
-capture-presenter - relay + presenter + full-screen regression (two windows)
+capture-presenter - relay + window surfaces + desktop regression (two windows)
 ----------------------------------------------------------------------------
-Build the Windows-side binaries through WSL:
-  bash tools/winview/build.sh "$OUT/winview.exe" "$OUT/feed-server" "$OUT/shm-server" \\
-      "$OUT/winfeed" "$OUT/vail-relay2" "$OUT/vail-map2.exe" "$OUT/beringia-presenter.exe"
+Build the Windows side (beringia-windows.exe, beringia-relay): cargo xtask windows
 One image patch installs two redwindow instances (two windows) and the agent, then grants TCC:
   scripts/run/experiment.sh --note "capture-presenter two windows" --keep-running \\
     --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 The two redwindows open at the same centre; both are on-screen layer-0 windows (--level 0), so
---all --owner redwindow captures exactly those two processes' windows (surfaces 1 and 2) without
-depending on other applications' windows being closed. Move one aside if distinct geometry is
-wanted. --delay 30 keeps the agent's one enumeration after both windows exist; if exit 4 still
-recurs, relaunch the agent once the windows exist and do not score capture-presenter on that run.
-The trial's gpud publishes over viewer-link v2 (no BERINGIA_CAPTURE_SINK) and prints
-"viewer link v2 READY path=..."; that is the relay's --link path. Run the relay in the WSLg
-SYSTEM distribution (wsl.exe --system, user wslg), not the user distribution: it mounts
-/mnt/shared_memory, shares /mnt/wslg with the user distribution, and reaches the user tree under
-/mnt/wslg/distro:
-  <vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \\
-      --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
-The relay prints VAIL2_RELAY_READY file=... path=...; path= is the Windows object
-(WSL\\<VM-GUID>\\wslg\\<name>) and is the source of truth for the presenter. On Windows, beside
-the existing full-screen process:
-  beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
-With --vm and a --section without a backslash, the presenter derives WSL\\<VM-GUID>\\wslg\\<section>
-itself; the relay's printed path= may be passed verbatim instead.
+--all --owner redwindow captures exactly those two processes' windows (surfaces with their IOSurface ids)
+without depending on other applications' windows being closed. --delay 30 keeps the agent's one
+enumeration after both windows exist; if exit 4 still recurs, relaunch the agent once the windows exist and
+do not score capture-presenter on that run.
+The display side is started as for the desktop (scripts/lib/display.sh): gpud publishes the desktop as
+surface 0 and the captured windows beside it on viewer link v2 ("viewer link v2 READY path=..."), and
+beringia-relay runs in the WSLg SYSTEM distribution (wsl.exe --system -u wslg), the one with the DAX mount
+/mnt/shared_memory that Windows maps:
+  /mnt/wslg/distro$BERINGIA_BUILD/windows/beringia-relay --instance 0 --vm <VM-GUID>
+It prints VAIL2_RELAY_READY file=... path=...; path= is the Windows object (WSL\\<VM-GUID>\\wslg\\<name>),
+which beringia-windows.exe --instance 0 --vm <VM-GUID> opens itself.
 Required observations:
-  * CAPTURE surfaces=2 (the two redwindows only); each window >=55 frames/s from the presenter's
-    per-surface "presenter: surface id=N presented=COUNT" line (and/or the relay's published=),
+  * CAPTURE surfaces=2 (the two redwindows only); each window >=55 frames/s from the window's
+    per-surface "beringia-windows: surface N shown COUNT" line at its end (and/or the relay's published=),
     not from gpud's aggregate CAPTURE counters alone. Both per-surface counts must grow.
   * unknown=0 is the FULL-SCREEN stats line (display_stats: sent=... unknown=...); the capture path
     has no unknown counter. The window path's counters are gpud's CAPTURE ... dropped=0 and the
     relay's VIEWER_LINK2 ... dropped=/acks=. Bounded drops of NEW frames are allowed only if the
     log proves no OLD frame was overwritten; an unacknowledged slot is never reused.
   * Full-screen T5/T6 counters unchanged and the full-screen rate still ~143.5/s while both windows run.
-  * No duplicate/stale/wrong-epoch ACK; presenter RSS is flat.
+  * No duplicate/stale/wrong-epoch ACK (the relay's ignored=0); beringia-windows.exe's RSS is flat.
   * Input observation: click a known point in window A, type a known string, and verify the guest
     focused the expected window; then click a point of A covered by B and confirm B receives it.
-    V1 input is global HID routing (no per-surface targeting).
+    Input is global HID routing (no per-surface targeting): the records go up viewer link v2 to gpud, which
+    writes them to the input device (gpud's VIEWER_LINK2 inputs=).
   * capture-agent uses one window (surfaces=1); capture-presenter uses two windows (surfaces=2).
 
 capture-soak - 30 minutes (real gate only; see --soak SECONDS)
@@ -467,23 +435,22 @@ observations in docs/research/2026-12-05-route-c-update.md before the next boot.
 SOAK_CHECKLIST = """\
 Route C V1 30-minute soak (REAL GATE ONLY; nothing was run)
 ===========================================================
-This mode never executes locally: a fake-producer soak would exercise the presenter test harness,
+This mode never executes locally: a fake-producer soak would exercise the window's test harness,
 not the guest, beringia-gpud or the real VAIL section, so it would not be the gate. It prints the
 procedure and exits 2.
 
-Setup: the completed capture-presenter configuration (two visible windows, full-screen viewer, relay and window
-presenter running beside it). Keep every process up for {seconds} s without a restart.
-  * presenter and agent: the capture-presenter commands with --seconds {seconds}
-  * relay: the capture-presenter vail-relay2 command, kept running
-  * full-screen: the existing viewer/winview process, untouched
+Setup: the completed capture-presenter configuration (two visible window surfaces beside the desktop's window,
+the relay running). Keep every process up for {seconds} s without a restart.
+  * agent: the capture-presenter command with --seconds {seconds}
+  * relay and beringia-windows.exe: as the display side starts them, kept running
 Sample every 60 s:
-  * presenter RSS and thread/handle counts, and each surface's "presenter: surface id=N presented=";
+  * beringia-windows.exe's RSS and thread/handle counts, and the relay's published=/acks= (VAIL2_RELAY_STATS);
   * beringia-gpud's CAPTURE lines (surfaces, dropped, partial, stalled, acks) and VIEWER_LINK2 lines;
   * the full-screen stats line's unknown= counter, and T5/T6 counters/frame rate.
 Required observations:
   * {seconds} s continuous with no crash, no restart and no process death.
-  * Presenter RSS and slot counts bounded and flat (no monotonic growth); no unACKed-slot growth.
-  * Both per-surface presented= counts (>=55 frames/s each) and the full-screen rate (~143.5/s) hold;
+  * beringia-windows.exe's RSS and slot counts bounded and flat (no monotonic growth); no unACKed-slot growth.
+  * Both surfaces' rates (>=55 frames/s each) and the desktop window's rate hold;
     the full-screen unknown= stays 0 (the capture path has no unknown counter).
 Record the run id, commit, commands and observations in docs/research/2026-12-05-route-c-update.md.
 """
@@ -528,16 +495,11 @@ def self_test(out=None, repo=None):
     printed = buffer.getvalue()
     log = out / "capture-ring.log"
     log_text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-    provenance_out = out / "provenance-self-test"
-    (provenance_out / "winview").mkdir(parents=True, exist_ok=True)
     provenance_ok = False
     try:
         repo_wsl = repo or (to_wsl_path(REPO) if WINDOWS else str(REPO))
-        out_arg = to_wsl_path(provenance_out) if WINDOWS else str(provenance_out)
-        result = capture_wsl(
-            ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py check "
-            + shlex.quote(out_arg), 60, repo_wsl)
-        provenance_ok = result.returncode == 2 and "STALE" in (result.stderr + result.stdout)
+        result = capture_wsl(". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary", 60, repo_wsl)
+        provenance_ok = result.returncode == 0 and "commit=" in result.stdout
     except (OSError, subprocess.SubprocessError, RunnerError):
         provenance_ok = False
     checks = [
@@ -546,7 +508,7 @@ def self_test(out=None, repo=None):
         ("No such file or directory" in log_text, "log shows the missing binary"),
         ("No such file or directory" in printed, "failure tail printed"),
         ("result: FAIL (0/1 local stages)" in printed, "summary reports FAIL (0/1)"),
-        (provenance_ok, "provenance check rejects a manifest-less out"),
+        (provenance_ok, "provenance summary names the commit"),
     ]
     for ok, detail in checks:
         say(f"{'PASS' if ok else 'FAIL'} self-test: {detail}")

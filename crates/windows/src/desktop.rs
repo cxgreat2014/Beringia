@@ -13,7 +13,7 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClientRect, IsIconic, SetPropW, SetWindowTextW, ShowWindow, CW_USEDEFAULT, SW_SHOWMAXIMIZED,
-    WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
 };
 
 /// The window property that holds the guest's size (width << 16 | height), for examples/poke.rs.
@@ -32,14 +32,16 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    pub fn create(instance: HINSTANCE, title: &str, n: u32) -> Result<Desktop, String> {
+    /// `activate`: take the focus when it opens (a desktop to use); a view-only window opens maximized behind the
+    /// one that has the focus, so that nothing typed elsewhere goes to it.
+    pub fn create(instance: HINSTANCE, title: &str, n: u32, activate: bool) -> Result<Desktop, String> {
         // SAFETY: a window of the registered class, shown maximized
         let hwnd = unsafe {
             let h = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 DESKTOP_CLASS,
                 &HSTRING::from(title),
-                WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW | if activate { WINDOW_STYLE(0) } else { WS_MAXIMIZE },
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1280,
@@ -51,7 +53,7 @@ impl Desktop {
             )
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
             let _ = SetPropW(h, INSTANCE_PROP, Some(HANDLE((n as usize + 1) as *mut _)));
-            let _ = ShowWindow(h, SW_SHOWMAXIMIZED);
+            let _ = ShowWindow(h, if activate { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
             h
         };
         Ok(Desktop {
@@ -128,7 +130,7 @@ impl Desktop {
         let r = self.meter.tick(now)?;
         self.rate = Some(r);
         // SAFETY: the window's title
-        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(format!("{} — {r:.1} fps", self.title))) };
+        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(format!("{} - {r:.1} fps", self.title))) };
         Some(r)
     }
 }

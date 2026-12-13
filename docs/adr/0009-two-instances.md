@@ -125,7 +125,7 @@ Each instance gets half of each reservation, with the kernel ranges first:
 `BERINGIA_NCPUS` is the machine's hosted CPUs, as `BERINGIA_CARVE` is its memory: 8 by default since 2026-12-12 (half
 of Linux's CPUs where that is fewer; `scripts/lib/env.sh`, `tools/beringia/config.py`). A whole-machine run (no
 `BERINGIA_INSTANCE`) has all of them, Linux CPUs 1-8: that leaves Linux 12 here (CPU 0 and 9-19, for the VMBus
-channels, `beringia-gpud` and the viewer). Each instance has an equal part of them, one part after the other
+channels, `beringia-gpud` and the other daemons). Each instance has an equal part of them, one part after the other
 (`beringia_instance_cpus`): instance 0 runs on Linux CPUs 1-4 and instance 1 on 5-8, as before; `BERINGIA_NCPUS_N`
 and `BERINGIA_LINUX_CPU_N` say otherwise. A whole-machine run overlaps instance 1's CPUs, so `boot.sh` refuses it while
 instance 1 runs.

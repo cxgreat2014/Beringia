@@ -3,14 +3,14 @@ param(
   [string]$OutDir = "C:\Users\solar\xnu-work\boot-visual",
   [int]$Seconds = 320,
   [int]$IntervalMs = 1000,
-  [string]$TitlePrefix = "Beringia "
+  [string]$TitlePrefix = "Beringia"
 )
-# Captures the live viewer's client area once per interval into $OutDir as cap-<epoch-ms>.png (lossless,
+# Captures the desktop's window's client area (beringia-windows.exe) once per interval into $OutDir as cap-<epoch-ms>.png (lossless,
 # 640 pixels wide) with a line in $OutDir\frames.tsv (clock epoch_ms), plus captures.log (epoch-ms, fps
 # from the window title, title). A capture with the pixels of the one before is its frames.tsv line alone
-# ("=prev"), not a file (shots.cs, the format of tools/debug/shots.py). The viewer window is found by its
+# ("=prev"), not a file (shots.cs, the format of tools/debug/shots.py). The window is found by its
 # title prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If
-# the window is covered, the frames show what covers it — the viewer's own frame dump (BERINGIA_VIEWER_DUMP,
+# the window is covered, the frames show what covers it — the window's own frame dump (BERINGIA_WINDOWS_DUMP,
 # exported by scripts/run/boot-visual.sh) is the occlusion-free source. Run through
 # scripts/run/boot-visual.sh, which copies this file and shots.cs next to the frames for Windows to execute.
 Add-Type -AssemblyName System.Drawing
@@ -52,7 +52,7 @@ while ((Get-Date) -lt $deadline -and $hwnd -eq [IntPtr]::Zero) {
   $hwnd = [WinCap]::FindByTitle($TitlePrefix)
   if ($hwnd -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 500 }
 }
-if ($hwnd -eq [IntPtr]::Zero) { Write-Output "no viewer window with prefix '$TitlePrefix'"; exit 1 }
+if ($hwnd -eq [IntPtr]::Zero) { Write-Output "no window with prefix '$TitlePrefix'"; exit 1 }
 [void][WinCap]::ShowWindow($hwnd, 9)
 [void][WinCap]::SetForegroundWindow($hwnd)
 Start-Sleep -Milliseconds 300
@@ -71,7 +71,7 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
   [void][WinCap]::GetWindowText($hwnd, $sb, 256)
   $title = $sb.ToString()
   $fps = ""
-  if ($title -match ' - (\d+) fps') { $fps = $Matches[1] }
+  if ($title -match ' - ([\d.]+) fps') { $fps = $Matches[1] }
   $bmp = New-Object System.Drawing.Bitmap($w, $h)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($pt.X, $pt.Y, 0, 0, (New-Object System.Drawing.Size($w, $h)))

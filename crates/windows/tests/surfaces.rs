@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The window surfaces (src/surfaces.rs) in beringia-windows.exe, against a stand-in for beringia-relay: the second and
-//! third phases of tools/winview/vail2_present_test.py, which tested the C++ presenter this replaces, each with a
+//! third phases of vail2_present_test.py, which tested the C++ presenter this replaced (removed in step 3), each with a
 //! test, and a relay that comes after the program. Run by cargo xtask test-windows.
 #![cfg(windows)]
 mod common;

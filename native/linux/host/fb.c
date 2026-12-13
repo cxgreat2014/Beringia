@@ -22,8 +22,8 @@
  * Before copying, read() flushes the lines it is about to read, so it returns what is in memory even when XNU wrote
  * it uncached and Linux still holds an older copy of the line. With write-back on both sides the caches keep the two
  * views coherent and the flush only costs time; it stays for the uncached case. A mapped reader that wants read()'s
- * guarantee flushes the lines itself before reading them (clflush and clflushopt work in user space; tools/viewer and
- * tools/perf do, unless told not to).
+ * guarantee flushes the lines itself before reading them (clflush and clflushopt work in user space; tools/perf does,
+ * unless told not to).
  *
  * Mappings are filled a page at a time when they are first touched, not all at mmap time, so that unpublishing can
  * take them back: every open file is on a list, unpublishing removes the pages from the mappings of each, and a

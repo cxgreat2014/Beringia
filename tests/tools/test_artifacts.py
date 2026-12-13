@@ -13,14 +13,13 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from tools.build.artifacts import ARTIFACTS, GATES, order
-from tools.build.e2e_provenance import artifact_for
 
 
 CROSS_INPUTS = {
     "remote-client": ("gpu/dxg/src", "tools/macos", "native/include",
                       "native/macos/kexts/BeringiaFramebuffer"),
     "macos": ("tools/macos", "native/include", "native/macos/kexts/BeringiaFramebuffer"),
-    "winview": ("native/include",),
+    "windows": ("crates/windows", "crates/relay", "crates/wire", "crates/shots", "native/include"),
     "gpud": ("crates/gpud", "crates/gpud-loopclient", "crates/shots", "native/include", "native/linux/host/include",
              "tools/macos/capture_ring.c", "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include"),
     "m2v-bridge": ("gpu/cpu-metal/src/m2v-bridge",
@@ -31,7 +30,7 @@ CROSS_INPUTS = {
 class ArtifactsTest(unittest.TestCase):
     def test_registry_and_order(self):
         self.assertEqual(set(ARTIFACTS),
-                         {"cpu-bundle", "remote-client", "gpud", "macos", "winview",
+                         {"cpu-bundle", "remote-client", "gpud", "macos", "windows",
                           "m2v-bridge"})
         self.assertEqual(order(["remote-client"]), ["cpu-bundle", "remote-client"])
         self.assertEqual(order(["gpud"]), ["m2v-bridge", "gpud"])
@@ -51,17 +50,21 @@ class ArtifactsTest(unittest.TestCase):
                 self.assertIn(root, ARTIFACTS[name].sources,
                               f"{name} misses the compiled input {root}")
 
-    def test_e2e_winview_sources_include_the_relays(self):
-        self.assertIn("native/include", artifact_for(pathlib.Path("/tmp/e2e")).sources)
+    def test_the_display_gates_need_the_windows_side(self):
+        for gate in ("display-acceptance", "capture-agent", "capture-presenter", "capture-soak"):
+            self.assertIn("windows", GATES[gate])
+        self.assertEqual(ARTIFACTS["windows"].builder, ("cargo", "xtask", "windows"))
 
 
 def gpud_dirs(gpud_out=None):
     """beringia-gpud's directory as each user resolves it, after scripts/lib/env.sh (a copy, without this machine's
-    local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: the display acceptance test (display-acceptance.sh's gpud= line), the T12 trial (its
+    local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: the entries that show the desktop
+    (scripts/lib/display.sh's display_gpud= line: desktop.sh and the display acceptance test), the T12 trial (its
     default), the builder (BERINGIA_GPUD_OUT itself, where `cargo xtask gpud` writes) and the gate (the registry's
     gpud manifest directory, resolved by a Python process started from that shell, as preflight.py and
     check_artifacts.py are)."""
-    acceptance = next(l for l in (REPO / "tests/acceptance/display-acceptance.sh").read_text().splitlines() if l.startswith("gpud="))
+    acceptance = next(l for l in (REPO / "scripts/lib/display.sh").read_text().splitlines()
+                      if l.startswith("display_gpud="))
     trial = next(l for l in (REPO / "gpu/dxg/scripts/ws-metal-trial.sh").read_text().splitlines()
                  if l.startswith("gpud="))
     gate = ("import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
@@ -73,7 +76,7 @@ def gpud_dirs(gpud_out=None):
         shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
         script = "\n".join([
             '. "$BERINGIA_ROOT/scripts/lib/env.sh"',
-            acceptance, 'echo "acceptance=${gpud%/beringia-gpud}"',
+            acceptance, 'echo "display=${display_gpud%/beringia-gpud}"',
             trial, 'echo "trial=${gpud%/beringia-gpud}"',
             'echo "builder=$BERINGIA_GPUD_OUT"',
             'echo "gate=$(python3 -I -c "$GATE" "$REPO")"'])

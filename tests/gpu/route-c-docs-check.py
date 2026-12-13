@@ -3,12 +3,12 @@
 """Check the Route C V1 acceptance note and READMEs against the repository.
 
     python -I tests/gpu/route-c-docs-check.py [--repo PATH]
-        [--gpud-dir DIR] [--out-dir DIR] [--skip-probes]
+        [--gpud-dir DIR] [--windows-dir DIR] [--skip-probes]
 
 What it checks
 --------------
 * Every document it names exists and is readable: the acceptance note,
-  ``tools/winview/README.md``, ``tools/disk/README.md`` and
+  ``crates/windows/README.md``, ``crates/relay/README.md``, ``tools/disk/README.md`` and
   ``docs/current-issues.md``.
 * Every repository-relative path named by those documents (in fenced command
   blocks and in backticked spans) exists. Absolute guest paths
@@ -22,13 +22,12 @@ What it checks
   PENDING, and every per-task "Real gate" cell is PENDING too. A gate row or
   cell that says PASS/COMPLETE/DONE, or a missing gate/task row, is a failure.
 * The tools that can answer without a guest run their help/list modes:
-  ``tests/gpu/route-c-e2e.py --help``, ``--list`` and ``--real``, and the two
-  Windows-side Python test runners with ``--help``. ``--real`` must still say
+  ``tests/gpu/route-c-e2e.py --help``, ``--list`` and ``--real``. ``--real`` must still say
   STATUS: PENDING. Nothing here boots macOS, calls runq, starts a VM or runs a
   stage suite.
 * With ``--gpud-dir DIR`` (``$BERINGIA_GPUD_OUT``, where ``cargo xtask gpud``
-  writes), the capture test binaries must exist; with ``--out-dir DIR`` (a C3 runner ``--out``),
-  the ``winview`` binaries must exist. Either or both may be given; without
+  writes), the capture test binaries must exist; with ``--windows-dir DIR`` (``$BERINGIA_BUILD/windows``,
+  where ``cargo xtask windows`` writes), the Windows side's must exist. Either or both may be given; without
   them that check is skipped.
 
 Exit status is 0 only when every check passes; a missing document, a missing
@@ -50,7 +49,8 @@ WINDOWS = os.name == "nt"
 
 DOCS = (
     "docs/research/2026-12-05-route-c-v1-acceptance.md",
-    "tools/winview/README.md",
+    "crates/windows/README.md",
+    "crates/relay/README.md",
     "tools/disk/README.md",
     "docs/current-issues.md",
     "docs/development/layout.md",
@@ -71,7 +71,6 @@ TOP_LEVEL = ("gpu", "tools", "tests", "scripts", "native", "patches", "crates", 
 # printed. Keep this list short.
 EXTERNAL_PATHS = {
     "tools/hosted/gui-user.py": "xnulinux's tree, quoted as provenance (not this repository)",
-    "tools/perf/link-fps": "built locally, deliberately untracked; referenced in current-issues",
     "tools/perf/vk-probe": "built locally, deliberately untracked; referenced in current-issues",
 }
 
@@ -89,15 +88,15 @@ NONREPO_PREFIXES = {
 }
 
 # The artifacts each build root receives. `cargo xtask gpud` writes into
-# $BERINGIA_GPUD_OUT; the C3 runner writes winview binaries under its --out.
+# $BERINGIA_GPUD_OUT; `cargo xtask windows` into $BERINGIA_BUILD/windows.
 GPUD_ARTIFACTS = (
     "capture-ring-test",
     "capture-chain-test",
 )
-OUT_ARTIFACTS = (
-    "winview/vail-relay2",
-    "winview/vail-map2.exe",
-    "winview/beringia-presenter.exe",
+WINDOWS_ARTIFACTS = (
+    "beringia-windows.exe",
+    "poke.exe",
+    "beringia-relay",
 )
 
 FENCE = "```"
@@ -120,12 +119,9 @@ GATE_CLAIM_RE = re.compile(
 PROBES = (
     ("route-c-e2e.py --help", ("tests/gpu/route-c-e2e.py", "--help"), ()),
     ("route-c-e2e.py --list", ("tests/gpu/route-c-e2e.py", "--list"),
-     ("capture-ring", "capture-surface", "capture-chain", "viewer-link2", "vail-relay2",
-      "vail2-present")),
+     ("capture-ring", "capture-surface", "capture-chain", "viewer-link2", "relay", "windows")),
     ("route-c-e2e.py --real", ("tests/gpu/route-c-e2e.py", "--real"),
      ("STATUS: PENDING", "capture-probe", "capture-agent", "capture-presenter", "capture-soak")),
-    ("vail_relay2_test.py --help", ("tools/winview/vail_relay2_test.py", "--help"), ()),
-    ("vail2_present_test.py --help", ("tools/winview/vail2_present_test.py", "--help"), ()),
 )
 
 
@@ -428,13 +424,13 @@ def check_artifacts(checker, root, artifacts, label):
         checker.pass_("%s (%d under %s)" % (label, len(artifacts), root))
 
 
-def check_build_roots(checker, gpud_dir, out_dir):
-    if gpud_dir is None and out_dir is None:
-        print("SKIP built artifacts (no --gpud-dir or --out-dir; nothing was "
+def check_build_roots(checker, gpud_dir, windows_dir):
+    if gpud_dir is None and windows_dir is None:
+        print("SKIP built artifacts (no --gpud-dir or --windows-dir; nothing was "
               "built for this check)", flush=True)
         return
     check_artifacts(checker, gpud_dir, GPUD_ARTIFACTS, "gpud artifacts")
-    check_artifacts(checker, out_dir, OUT_ARTIFACTS, "out artifacts")
+    check_artifacts(checker, windows_dir, WINDOWS_ARTIFACTS, "Windows side artifacts")
 
 
 def main(argv=None):
@@ -443,8 +439,8 @@ def main(argv=None):
     parser.add_argument("--repo", help="repository root to check (default: derived from this file)")
     parser.add_argument("--gpud-dir", metavar="DIR",
                         help="$BERINGIA_GPUD_OUT (cargo xtask gpud's output); its capture test binaries must exist")
-    parser.add_argument("--out-dir", metavar="DIR",
-                        help="a C3 runner --out directory; its winview binaries must exist")
+    parser.add_argument("--windows-dir", metavar="DIR",
+                        help="$BERINGIA_BUILD/windows (cargo xtask windows's output); its programs must exist")
     parser.add_argument("--skip-probes", action="store_true",
                         help="do not run the tools' help/list modes")
     args = parser.parse_args(argv)
@@ -465,7 +461,7 @@ def main(argv=None):
 
     check_build_roots(checker,
                       pathlib.Path(args.gpud_dir).resolve() if args.gpud_dir else None,
-                      pathlib.Path(args.out_dir).resolve() if args.out_dir else None)
+                      pathlib.Path(args.windows_dir).resolve() if args.windows_dir else None)
 
     failures = len(checker.failures)
     print("route-c-docs-check: %s (%d failure%s)"

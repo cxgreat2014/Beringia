@@ -2,8 +2,8 @@
 //! beringia-relay against beringia-gpud's own viewer link v2 server (Link2Server): the test is gpud (it publishes the
 //! desktop and window frames, takes the ACKs and the input) and the Windows reader (32-byte ACK/STOP records and 64-byte
 //! input records on the relay's --control socket, the same records as on AF_VSOCK), and reads the VAIL v2 section file
-//! the relay writes. The phases of tools/winview/vail_relay2_test.py, which tested the C relay this one replaces, each
-//! have a test here; the instance lock and the input's way up are new.
+//! the relay writes. The phases of the Python test of the C relay this one replaced (vail_relay2_test.py, removed in
+//! the Rust migration's step 3), each have a test here; the instance lock and the input's way up are new.
 use beringia_abi::{beringia_input_event, BERINGIA_INPUT_KEY, BERINGIA_INPUT_POINTER, BERINGIA_INPUT_SCROLL};
 use beringia_gpud::display::link2::Link2Server;
 use beringia_gpud::seqpacket::bytes;

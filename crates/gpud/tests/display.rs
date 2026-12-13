@@ -286,7 +286,10 @@ fn a_held_present_waits_for_its_image() {
     let a = r.answer();
     assert_eq!((a.0, a.1), (4, BGR_DISPLAY_DROPPED));
     let s = r.host.stats();
-    assert!(s.ends_with("pending_held 2, pending_shown 1, pending_dropped 2"), "{s}");
+    assert!(
+        s.ends_with("pending_held 2, pending_shown 1, pending_dropped 2, link_full 0"),
+        "{s}"
+    );
 }
 
 #[test]
@@ -313,4 +316,24 @@ fn the_drop_fault_ignores_the_registration_pass() {
         "the deadline pass still shows it, the image being there"
     );
     assert_eq!(r.answer().1, BGR_DISPLAY_SHOWN);
+}
+
+#[test]
+fn frames_the_window_has_no_slot_for_are_dropped_not_unknown() {
+    // viewer link v2 holds two of the desktop's frames until the relay ACKs them: with nobody ACKing, the third
+    // registered image cannot be placed, and that is a frame dropped, not a surface without a GPU image
+    let mut r = Rig::new("full", true, Config::default());
+    r.image(5, 3, 0xab);
+    for seq in 1..=3 {
+        r.present(seq, 5, 3);
+    }
+    assert!(r.drain());
+    let a: Vec<_> = (0..3).map(|_| r.answer()).collect();
+    assert_eq!(
+        a.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(),
+        vec![(1, BGR_DISPLAY_SHOWN), (2, BGR_DISPLAY_SHOWN), (3, BGR_DISPLAY_DROPPED)]
+    );
+    let s = r.host.stats();
+    assert!(s.contains(" 0 unknown,") && s.ends_with(", link_full 1"), "{s}");
+    assert_eq!(r.link.as_ref().unwrap().stats().desktop_dropped, 1);
 }

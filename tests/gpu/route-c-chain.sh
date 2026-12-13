@@ -52,7 +52,7 @@ trap cleanup EXIT
 # The v1 display link is off: this test has no display ring. The v2 socket is a temporary path, not /mnt/wslg.
 # BERINGIA_CAPTURE_SINK is cleared explicitly: a shell that exported it for capture-agent would otherwise select the A3 sink
 # and the daemon would never create the v2 socket this test needs.
-env BERINGIA_VIEWER_LINK=0 BERINGIA_VIEWER_LINK2=1 BERINGIA_CAPTURE_SINK=0 BERINGIA_CAPTURE_CHECK=1 \
+env BERINGIA_VIEWER_LINK2=1 BERINGIA_CAPTURE_SINK=0 BERINGIA_CAPTURE_CHECK=1 \
 	BERINGIA_VIEWER_LINK2_SOCK="$link2" \
 	"$gpud" -d "loop:$sock" /usr/lib/x86_64-linux-gnu/libvulkan.so.1 /dev/null > "$gpud_log" 2>&1 &
 gpud_pid=$!

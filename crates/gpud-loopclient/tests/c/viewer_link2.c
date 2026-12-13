@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * viewer_link2: the relay's end of the Route C multi-surface frame bus from beringia-gpud (tools/winview's
- * vail-relay2; the protocol, the pool layout and the lifecycle: native/include/beringia/link2.h). The daemon's end is
- * Rust (crates/gpud/src/display/link2.rs).
+ * viewer_link2: a C client of viewer link v2 (the protocol, the pool layout and the lifecycle:
+ * native/include/beringia/link2.h), for capture_chain_test.c, which plays the relay against the real daemon. The relay
+ * itself is Rust (crates/relay), and so is the daemon's end (crates/gpud/src/display/link2.rs).
  *
- * One memfd, a 4 KiB header with a table of 16 surfaces of two slots each. Publishing writes only a
+ * One memfd, a 4 KiB header with a table of 17 surfaces of two slots each (surface 0 the desktop). Publishing writes only a
  * FREE slot; an ACK {surface_id, frame, epoch} finds the slot holding that frame and frees it. The slot
  * number never crosses the socket, and an ACK that matches no in-flight slot (duplicate, late, wrong
  * epoch) is counted and ignored.

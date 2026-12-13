@@ -56,14 +56,17 @@ class DesktopEntry(unittest.TestCase):
                                  "-I tools/disk/copy-into.py /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
                                  "-I tools/disk/chan-daemon.py /c/beringia-chand /mnt/x"])
 
-    def test_the_viewer_shows_macos_alone_and_takes_input(self):
+    def test_the_window_shows_macos_and_takes_input(self):
         text = code()
         m = re.search(r"^display_side_start .*$", text, re.M)
         self.assertTrue(m)
-        self.assertNotIn("--fps", m.group(0), "the frame-rate badge is not macOS's")
-        self.assertNotIn("--view-only", m.group(0), "the desktop is for use: the viewer takes the keyboard and the pointer")
+        self.assertNotIn("--fps", m.group(0), "the rate log is a test's")
+        self.assertNotIn("--view-only", m.group(0), "the desktop is for use: the window takes the keyboard and the pointer")
         lib = (REPO / "scripts/lib/display.sh").read_text()
-        self.assertNotRegex("\n".join(l for l in lib.split("\n") if not l.lstrip().startswith("#")), r"beringia-viewer\"? .*--fps")
+        code_lines = "\n".join(l for l in lib.split("\n") if not l.lstrip().startswith("#"))
+        self.assertNotRegex(code_lines, r"beringia-windows\S*\"? .*--fps", "no option of a test's in the library")
+        # the run ends when its window is closed
+        self.assertIn('kill -0 "$display_window_pid"', text)
 
     def test_it_is_gated_like_the_acceptance_test(self):
         text = code()

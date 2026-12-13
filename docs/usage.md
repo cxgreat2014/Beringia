@@ -119,21 +119,22 @@ decoder. [debugging.md](debugging.md#migrated-log-archives-refstsv) has the comm
 ### Running the desktop
 
 ```sh
-sudo scripts/run/desktop.sh            # boots to the desktop and opens the viewer; close its window (or Ctrl-C) to end
+sudo scripts/run/desktop.sh            # boots to the desktop in a Windows window; close the window (or Ctrl-C) to end
 sudo scripts/run/desktop.sh --stop     # the same end, from another terminal
 ```
 
 `desktop.sh` is the entry for using the hosted macOS. It boots a snapshot of the golden image on the GPU display path
-(the remote Metal device, presents through `beringia-gpud`) with the network up, and shows it in the viewer, which
-takes the keyboard and the pointer (the Windows key is Command, Alt is Option). It writes two things into the
+(the remote Metal device, presents through `beringia-gpud`) with the network up, and shows it in an ordinary Windows
+window ([the desktop's window](#the-desktops-window)), which takes the keyboard and the pointer (the Windows key is
+Command, Alt is Option) and plays the sound. It writes two things into the
 snapshot, both parts of Beringia that macOS runs: this tree's CPU Metal bundle, and `beringia-chand`, macOS's end of
 the console channel ([below](#a-shell-and-commands-without-the-network)), so `tools/beringia/beringia exec` and
-`console` work on this run. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd, and
-the viewer draws no frame-rate badge (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
+`console` work on this run. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
+(`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
 macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
 directory. `tests/acceptance/display-acceptance.sh` is the acceptance test of the same path, with its probes on the screen and the
-badge; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
+window's rate logged; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
 
 `desktop.sh` says "macOS is up" when macOS shows it, not after a fixed time. `tools/beringia/phases.py` watches the
 boot and writes each phase to the run's `phases.log` when it is reached:
@@ -202,8 +203,8 @@ sudo tools/disk/warm-golden.sh $BERINGIA_ASSETS/system.container.img $BERINGIA_A
 `warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
 warm-up runs and what the last one saw); `scripts/run/disk-copy.sh` makes no run disk from an image without one.
 
-To watch and use it, run the viewer on WSLg while the run is up (`--keep-running` keeps XNU running after the last
-screenshot):
+A run of the software display path (`experiment.sh`, `chrome-demo.sh`: no gpud) is watched and used through the
+framebuffer while it is up (`--keep-running` keeps XNU running after the last screenshot):
 
 ```sh
 sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
@@ -218,65 +219,37 @@ macOS's "natural" direction off in the account's own preferences when it makes t
 touchpad's fractions of a notch add up in the kext, but there is no pixel-precise scrolling, no momentum and no
 gestures.
 
-#### The native viewer
+#### The desktop's window
 
-`tools/viewer/beringia-viewer` is a Wayland client that keeps up with the screen. It maps `/dev/beringia-fb`
-read-only and finds the 32x32 tiles that changed. It copies and damages only those, and takes its pace from the
-compositor's frame callbacks. On WSLg at 1280x800 it shows 59 fps when every pixel changes in every frame (the limit
-of WSLg's compositor for a full-window update; a bare wl_shm client gets the same) and about 60 fps (59-62) for smaller changes,
-using about a tenth of one CPU. `viewer.py` reaches about 13 fps. The keyboard and pointer go to `/dev/beringia-input`
-as with `viewer.py`: keys by position (evdev codes as HID usages), the Windows key as Command, Alt as Option, and the
-wheel (Wayland's axis events, 10 units per notch from WSLg, or `axis_value120` where the compositor sends it; vertical
-and horizontal). `--trace-input` prints the pointer entering the window and each scroll record with the axis values
-it came from.
+On the GPU display path (`desktop.sh`, the display acceptance test) the desktop is shown by `beringia-windows.exe`, a
+Windows program ([crates/windows/README.md](../crates/windows/README.md)): an ordinary window with a title bar, which
+opens maximized, says it is waiting for macOS until the first frame, then shows the desktop scaled to fit with its
+aspect kept (black bars around it), its frame rate in the title. The keys go by position (macOS applies its own
+layout); the Windows key is Command while the window has the focus (the Start menu stays shut), Alt is Option, Alt+F4
+closes the window and ends the run. Windows that the capture agent streams (Route C) open beside it, borderless.
 
-```sh
-make -C tools/viewer                 # needs pkg-config, libwayland-dev, wayland-protocols, zlib1g-dev
-sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir tools/viewer/beringia-viewer
-sudo tools/viewer/beringia-viewer --bench 600     # no window: time 600 grab, compare and copy cycles
-```
-
-- `--view-only`: send no input. Without `/dev/beringia-input` it is view-only anyway.
-- `--fb PATH`, `--size WxH`: another source. A plain file has no geometry attribute, so it needs `--size`.
-- `--bench N`, `--seconds N` (close after N seconds and print the frame rate), `--title TEXT` (start of the title).
-- `--fps`: draw the frame rate on the picture, "FPS N" at the top left below the menu bar, new each second. Without it
-  the window shows macOS's picture and nothing else. Redrawing the figure takes a frame each second even while the
-  screen stands still, and the rate the viewer prints counts those frames: the display acceptance test (`tests/acceptance/display-acceptance.sh`) and the
-  T12 trial (`gpu/dxg/scripts/ws-metal-trial.sh`) pass `--fps`, because their recorded rates were measured with it.
-- `--read`: pread instead of mapping the device. It falls back to this by itself when `beringia_host.ko` is older
-  than the mapping.
-- `--no-flush`: do not flush the mapped lines from the cache before comparing (see `native/linux/host/fb.c`).
-
-The title shows the frame rate. On WSLg the window has no title bar, because WSLg's compositor offers Wayland
-clients no server-side decorations; `--fps` puts the rate on the picture instead. Close it from its taskbar button,
-with Ctrl-C, or with `--seconds`. It closes by itself when the framebuffer is unpublished, even while minimized, so
-`stop.sh` can unload the modules.
-
-To try it without Beringia, `tools/viewer/fbgen` writes a test pattern into a file at 60 Hz. `--mode full` changes
-every pixel in every frame, `--mode box` moves a 64x64 square, and `--mode still` draws one frame:
+The frames come from `beringia-gpud` through `beringia-relay` ([crates/relay/README.md](../crates/relay/README.md)), which
+runs in WSLg's system distribution; the keyboard and pointer go back the same way to gpud, which writes them to
+`/dev/beringia-input`. `scripts/lib/display.sh` starts all of them (logs `windows-<tag>.log`, `relay-<tag>.log`,
+`gpud-<tag>.log`) after `cargo xtask windows` has built them:
 
 ```sh
-tools/viewer/fbgen --mode full &
-tools/viewer/beringia-viewer --fb /dev/shm/beringia-fb-test --size 1280x800 --view-only
+cargo xtask windows                  # beringia-windows.exe, poke.exe, beringia-relay into $BERINGIA_BUILD/windows
+                                     # needs rustup's x86_64-pc-windows-gnu and x86_64-unknown-linux-musl, gcc-mingw-w64-x86-64
+cargo xtask test-windows             # its tests, on Windows (they open windows for a few seconds each)
 ```
-
-`viewer.py` (Tk through XWayland) stays as the fallback, for where the native viewer cannot be built or there is no
-Wayland display.
 
 ### Sound
 
 The sound macOS plays comes out of Windows' default output device: `tools/audio/beringia-audiod` reads it from
-`/dev/beringia-audio` and hands it to `beringia-sound.exe`, a player on Windows (WASAPI); the entries that show the
-desktop start both beside the viewer (`scripts/lib/display.sh`, logs `audiod-<tag>.log`, `sound-<tag>.log`). Build them
-once as the tree's owner:
+`/dev/beringia-audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show the desktop
+start audiod beside the window (`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the tree's owner:
 
 ```sh
 make -C tools/audio                  # needs pkg-config, libpulse-dev
-rustup target add x86_64-pc-windows-gnu && tools/audio/build-windows.sh    # needs gcc-mingw-w64-x86-64
 ```
 
-Without the Windows player the sound goes through WSLg's PulseAudio, which crackles; without either, the desktop
-starts without sound. macOS's end is the sound card
+Without it the desktop starts without sound. macOS's end is the sound card
 `BeringiaAudio.driver` (build it with `tools/audio/hal/build.sh`; the desktop entry refuses to start without it) and
 the kext `BeringiaAudio` in the prelinked kernel (`scripts/kc/build-full.sh`). In macOS the output device is
 "Beringia Audio"; the volume and mute in macOS act on it. No microphone yet. The whole path:
@@ -311,9 +284,9 @@ sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
 - Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
   (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
   stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.
-- Drive it from the viewer, or script it: `sudo tools/input/inject.py key cmd down`, `key l`, `key cmd up`,
+- Drive it from `tools/input/viewer.py`, or script it: `sudo tools/input/inject.py key cmd down`, `key l`, `key cmd up`,
   `text https://www.baidu.com`, `key return`.
-- The viewer keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
+- `viewer.py` keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
   idle distribution and would take the viewer and the network with it.
 - Options after the URL go to `experiment.sh` as they are (`--do "250:..."`, actions while the run goes), and
   `BERINGIA_CHROME_SHOTS` replaces the screenshot times (default `120,240,360,480`).
@@ -328,7 +301,7 @@ CPUs. Scripts and tools take the instance from `BERINGIA_INSTANCE`:
 sudo BERINGIA_INSTANCE=0 scripts/run/chrome-demo.sh &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
 sudo BERINGIA_INSTANCE=1 scripts/run/chrome-demo.sh      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
 sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
-sudo tools/debug/fbshot.py --instance 1 out.png                    # viewer.py and beringia-viewer: --instance 1
+sudo tools/debug/fbshot.py --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
 sudo BERINGIA_INSTANCE=1 scripts/run/stop.sh && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
 sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)
 ```
@@ -365,7 +338,7 @@ sudo tests/e2e/two-instances.sh                                    # both at onc
 
 `tools/perf/fbperf` measures, from Linux, what the hosted macOS shows: how many new frames it puts into the
 framebuffer each second, how busy the hosted CPUs are meanwhile, and how long a key or pointer event takes to change
-the pixels it should change. It maps `/dev/beringia-fb` read-only, as the native viewer does, and looks at it 240 times
+the pixels it should change. It maps `/dev/beringia-fb` read-only and looks at it 240 times
 a second on an absolute timer; each look flushes the region's cache lines and compares it, 32x32 tile by tile, with
 the look before. Build it once (`make -C tools/perf`, as the tree's owner; no dependencies) and run it as root
 through `tools/perf/fbperf.sh`, which puts the numbers into the run directory (`<run dir>/perf/perf.txt`, one line per
@@ -401,10 +374,10 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
 - **latency**: the event is written, then the region is looked at again and again (every 0.2 ms for a small box) until a
   tile changes; trials are spaced by `--gap` plus a random part of a 60 Hz frame. A key or a click is released after
   30 ms.
-- `--fb PATH --size WxH` reads another source, for example `tools/viewer/fbgen`'s file, to check the tool itself:
-  `fbgen --mode box` reads as 60.0 updates a second, `--mode still` as 0. `--raw` also writes every changed look
+- `--fb PATH --size WxH` reads another source, a file another program writes frames into, to check the tool itself.
+  `--raw` also writes every changed look
   (`LABEL-samples.csv`). The tool runs on the last Linux CPU, away from the hosted ones (`--cpu N`; with `--hosted`
-  it also avoids that range), and `chrome-set.sh` runs the viewer on another CPU that runs no hosted CPU.
+  it also avoids that range).
 - The boot arguments that change the display's timing and memory: `beringia_vbl=1` a 60 Hz vertical blank
   (BeringiaFramebuffer; by default only with the display pipe: `beringia_pci=1` and `beringia_accel` not 0), `0` none, `2` its handlers called
   on every tick; `beringia_vblgrid=0` its grid from the first VBL armed (the first version) instead of from absolute
@@ -415,8 +388,8 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   (`BeringiaFramebuffer: bench: ...`; XNU logs `BERINGIA: boot framebuffer pages ... mapped write-back`).
 - With `beringia_fbcache=1` XNU's stores into the framebuffer are cached, and the readers' flushes get in their way:
   flushing the whole screen 240 times a second raised Chrome's Page Down latency from 49 to 139 ms. Then read
-  without them: `BERINGIA_PERF_NO_FLUSH=1` for `chrome-set.sh` (fbperf and the viewer), `--no-flush` for fbperf and
-  `tools/viewer` by hand. The two views are coherent without the flush when both are write-back.
+  without them: `BERINGIA_PERF_NO_FLUSH=1` for `chrome-set.sh`, `--no-flush` for fbperf by hand. The two views are
+  coherent without the flush when both are write-back.
 - Icon caches (experimental, off by default): every run boots a fresh copy of the golden image, so iconservicesagent
   renders every icon again on the CPU Metal device for minutes after the boot. `sudo tools/disk/icon-caches.sh
   harvest RUN_ID` keeps a finished run's caches in `$BERINGIA_WORK/icon-caches/25A353` (Apple's software's output:

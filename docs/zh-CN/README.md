@@ -126,7 +126,7 @@ sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显
 ## 原理
 
 ```
- macOS 进程（launchd、WindowServer、Finder ……）          Linux 进程（systemd、sshd、dnsmasq、viewer ……）
+ macOS 进程（launchd、WindowServer、Finder ……）          Linux 进程（systemd、sshd、dnsmasq、beringia-gpud ……）
  ─────────────────────────────────────────────────       ─────────────────────────────────────────────────────
  XNU，x86_64，托管机器层 + Beringia 的 kext           │
    ↕ beringia ABI（native/include/beringia/abi.h）：host call、转发的中断
@@ -145,6 +145,8 @@ sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显
   键盘和指针（`BeringiaInput`）、以太网（`BeringiaNet`，对端是 Linux 的网络设备 `beringia0`）、给 DSMOS 用的 SMC（`BeringiaSMC`）。
 - **两条 Metal 路径。** 应用拿到的是跑在 CPU 上的 Metal 设备（`gpu/cpu-metal`：Metal → metal2vulkan → Vulkan → Mesa lavapipe）。
   WindowServer 可以改走主机显卡：远端 Metal 设备（`crates/gpud`，`beringia-gpud`：D3D12 上的 Mesa dozen；[ADR 0008](../adr/0008-remote-metal-device.md)）。
+- **桌面在一个 Windows 窗口里。** gpud 把帧交给 WSLg 的 system distribution 里的 `beringia-relay`，它写进 Windows 能映射的共享段；
+  `beringia-windows.exe` 在一个普通窗口里显示，把键盘和指针送回去，并播放 macOS 的声音（[crates/windows/README.md](../../crates/windows/README.md)）。
 - **可以同时跑两个。** 模块按实例各构建一份，两个托管的 macOS 可以并排运行；每次运行的磁盘都是 golden 镜像的写时复制快照。
 
 完整说明：[architecture.md](../architecture.md)（英文）。

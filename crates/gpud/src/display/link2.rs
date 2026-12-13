@@ -209,7 +209,7 @@ impl Link2Server {
     pub fn create(path: &str, owner: u32) -> Result<Link2Server, String> {
         // SAFETY: a memfd of one header page, mapped shared, the header written before anyone has the fd
         let (pool_fd, base) = unsafe {
-            let fd = libc::memfd_create(c"beringia-viewer2-frame".as_ptr(), libc::MFD_CLOEXEC);
+            let fd = libc::memfd_create(c"beringia-link2-pool".as_ptr(), libc::MFD_CLOEXEC);
             if fd < 0 {
                 return Err(format!("memfd: {}", std::io::Error::last_os_error()));
             }

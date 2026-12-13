@@ -1,21 +1,27 @@
-# Native Windows 144 Hz display experiment (H1)
+# Windows display experiments (archived)
 
-`beringia-winview` is the first native Windows endpoint for the high-refresh
-branch. It deliberately starts with a local CPU-generated, changing 1080p RGBA
-frame: this separates the swapchain/display-rate question from remote Metal and
-the guest. It does not contain or use Apple code.
+The programs that answered, between 2026-12-04 and 2026-12-13, whether a native Windows window can show macOS's
+display, and how. They are kept for what they proved and how they measured it; they are **not built, not tested and
+not maintained**: no build script, artifact, gate or test of the repository uses them. The product they led to is
+`beringia-windows.exe` (crates/windows) with `beringia-relay` (crates/relay), step 3 of the Rust migration
+(docs/superpowers/plans/2026-12-13-rust-migration.md); its throughput without a boot is in crates/windows/tests/README.md.
 
-## Build
+Every file here builds as it was at commit `7d48b76` (the last before step 3), from its old place: `tools/winview/`
+(with `build.sh` and `build-vail.sh`), `tools/perf/link-fps.c` (`make -C tools/perf link-fps`),
+`crates/gpud/examples/vail-feed.rs` (`cargo build -p beringia-gpud --example vail-feed`). `link.h`, `viewer_link.c` and
+`viewer_link.h` are viewer link v1 (the WSLg viewer's frame link, removed in step 3), which `link-fps.c`, `winfeed.c`
+and `vail-feed.rs` speak. Paths in the text below are as they were then.
 
-Install `g++-mingw-w64-x86-64` in Ubuntu, then choose an output outside the
-repository:
-
-```sh
-tools/winview/build.sh /mnt/c/Users/$USER/AppData/Local/Temp/beringia-winview.exe
-```
-
-The executable is statically linked against the MinGW runtime and uses the
-Windows D3D11/DXGI/D3DCompiler DLLs already present on Windows 11.
+| Program | What it is | What it showed | Where it is recorded |
+| --- | --- | --- | --- |
+| `winview.cpp` (`beringia-winview.exe`) | a D3D11 window with a CPU-made 1080p frame, then the receiver of the feeds below | flip-model presents at 144 Hz with p95 frame intervals 7.3 ms (H1) | this file, "Measure..." and "Hyper-V socket frame feed" |
+| `feed_server.c`, `feed_protocol.h` | a fake gpud sending frames over AF_VSOCK | Hyper-V sockets carry 261 frames/s, 2.2 GB/s; localhost TCP 96 fps | this file, 2026-12-04 |
+| `shm_server.c`, `shm_protocol.h` | the same over a file-backed NTFS mapping | rejected: Windows saw the writes only after the writer exited | this file |
+| `winfeed.c` | a relay from viewer link v1 to AF_VSOCK | 57 new frames/s from a 57 fps source, 144 presents/s | this file, "Real viewer-link relay" |
+| `vail_relay.c`, `vail_pool.h`, `vail_pool_write.c`, `vail_pool_read.cpp`, `vail_pool_matrix.py`, `vail_present_test.py`, `vail_relay_test.py`, `vail-feed.rs` | VAIL v1: one 1080p two-slot pool in WSLg's DAX section, ACK-owned | the section is visible to Windows in real time; the ACK-owned slots never tear | this file, "WSLg VAIL sections..."; docs/research/2026-12-04-high-refresh.md; docs/research/2026-12-06-vail-recheck.md |
+| `vail_share.cpp`, `vail_import.cpp`, `vail_map.cpp`, `vail_map2.cpp`, `vail_open.cpp`, `vail_sections.cpp`, `vail_views.cpp` | probes of how Windows names and maps WSLg's sections | the object is `\Sessions\N\BaseNamedObjects\WSL\<VM>\wslg\<name>`, opened with NtOpenSection | docs/research/2026-12-04-high-refresh.md (the VAIL sections) |
+| `dxgi_capture.cpp` | a Desktop Duplication capture of the screen | what a flip-model window really showed (GDI captures of one are black) | docs/research/2026-12-04-high-refresh.md |
+| `link-fps.c` | viewer link v1's frame and copy rate | the guest's rates behind the WSLg viewer | docs/research/2026-12-04-06-worklog.md |
 
 ## Measure without changing the display mode
 
@@ -226,143 +232,3 @@ to the Python runner to capture the native client area through
 `PrintWindow(PW_RENDERFULLCONTENT)`; `--screenshot-delay N` selects the capture
 time in seconds. Use it with `--capture-compat`, not as a flip-path performance
 measurement. The PNG and `relay-fake.log` stay in the external output directory.
-
-## Route C v2 presenter: window lifecycle and input
-
-`beringia-presenter` (built from `presenter_v2.cpp`, `window_manager.cpp` and
-`input_bridge.cpp`) maps a VAIL v2 section and maintains one borderless, topmost
-Win32 window and one D3D11 flip swapchain per live window surface (ids >= 1;
-surface 0 is the reserved full-screen ring and gets no window). The manager:
-
-- rebuilds a surface's window and swapchain when its `epoch` or geometry changes,
-  dropping the old epoch's frame; the relay's new frame is presented and ACKed
-  with the new epoch.
-- destroys a surface's window when the surface leaves the section.
-- caps the window surfaces at 16 (the VAIL v2 table size). When a new surface
-  would exceed the cap, a closed, minimized or hidden window is evicted first;
-  otherwise the surface is rejected and counted. A rejected (or evicted) surface
-  is not presented or ACKed, so the relay's 500 ms stall policy releases its
-  unACKed slots; the guest keeps capturing.
-- hides every window in `WM_MODE_FULLSCREEN` (Alt+F11, a thread hotkey so it
-  still works once the windows are hidden; bare F11 is not grabbed, so other
-  applications keep it and the focused window's both key halves go to the
-  guest). Capture, presentation and ACKs continue while hidden. Surface 0 is
-  unaffected.
-- treats `WM_CLOSE` on a surface window as "hide this Windows window and stop
-  presenting/ACKing the surface". V1 cannot stop the guest's capture stream or
-  close the guest window; the relay's stall policy bounds the unACKed slots. ESC
-  still exits the presenter.
-
-The client area forwards input: mouse moves/buttons and the wheel become
-pointer/scroll events, and keyboard messages become HID key events. V1 input is
-global HID routing: the relay writes every event to the guest's input device, so
-the guest's own focused window receives keys, and clicking an occluded Windows
-window hits whatever is on top in the guest (no per-surface targeting). Win32
-delivers keyboard messages only to the focused window; the event's surface id is
-carried on the wire but not used for routing. Alt+drag moves the borderless
-window; without Alt the whole client area is guest input, so the guest's own
-title-bar controls remain clickable. Alt+Enter is forwarded to the guest; every
-surface HWND has `MakeWindowAssociation(DXGI_MWA_NO_ALT_ENTER)`, so it cannot
-take a surface window exclusive-fullscreen. V1 maps a client point to
-`guest_abs = surface window origin
-(window_x/window_y) + client-local point` in points and then scales it onto the
-guest HID's absolute 0..32767 axes for a fixed 1920x1080 display
-(`round(guest_abs_x * 32767 / 1920)`, `round(guest_abs_y * 32767 / 1080)`,
-clamped). The 32-byte event travels as the payload of a 64-byte
-`VAIL2_CTRL_INPUT` record on the presenter's control connection;
-`vail-relay2 --input-device PATH` (default `/dev/beringia-input`) validates it
-and writes exactly the event's 32 bytes. A non-1920x1080 guest display or a
-non-1:1 point/pixel scale (Retina) is not handled in V1; points outside the
-display clamp to its edge.
-
-Test from Windows (the fake producer hosts the `--control-tcp` endpoint and
-asserts the mapped input records, lifecycle, ACKs, eviction and rejection):
-
-```powershell
-python -I '\\wsl.localhost\Ubuntu-24.04\home\solar\wt\gpu-main\tools\winview\vail2_present_test.py' `
-  --out '\\wsl.localhost\Ubuntu-24.04\home\solar\beringia-work\c2-vail2'
-```
-
-From the user distribution, the relay test adds an input phase that writes
-events to a temp file:
-
-```sh
-python3 tools/winview/vail_relay2_test.py --out "$HOME/beringia-work/c2-vail2"
-```
-
-## Route C V1: run, install and fallback
-
-V1 is the window path beside the unchanged full-screen stream. `beringia-presenter` maps the
-VAIL v2 section read-only and gives each captured window surface (ids 1..16) one borderless,
-topmost Win32 window. Surface 0 stays with the existing full-screen presenter and the B7 state
-machine; the window path never opens, ACKs or displays it.
-
-Build every output (through WSL, outside the repository):
-
-```sh
-tools/winview/build.sh /path/outside/repo/winview.exe /path/outside/repo/feed-server \
-  /path/outside/repo/shm-server /path/outside/repo/winfeed /path/outside/repo/vail-relay2 \
-  /path/outside/repo/vail-map2.exe /path/outside/repo/beringia-presenter.exe
-```
-
-gpud prints `viewer link v2 READY path=...` when it starts; that is the relay's `--link` path.
-Run the relay in the WSLg **system distribution** (`wsl.exe --system`, user `wslg`), not the user
-distribution: the system distribution mounts `/mnt/shared_memory`, shares `/mnt/wslg` with the
-user distribution, and reaches the user tree through `/mnt/wslg/distro`:
-
-```sh
-<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
-  --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
-```
-
-The relay prints `VAIL2_RELAY_READY file=... path=...`; `path=` is the Windows section object
-(`WSL\<VM-GUID>\wslg\<name>`, opened by the presenter under the session's `BaseNamedObjects`) and
-is the source of truth. On Windows, beside the existing full-screen process (no service or
-installer in V1; the binaries are plain executables):
-
-```powershell
-.\beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm "<VM-GUID>"
-```
-
-With `--vm` and a `--section` that has no backslash, the presenter derives
-`WSL\<VM-GUID>\wslg\<section>` itself; the relay's printed `path=` may be passed verbatim instead.
-A bare `--section` without `--vm` (or without the `--control-tcp` test transport) opens the wrong
-object in the session namespace.
-
-`--seconds N` bounds a test run. `--control-tcp` is the test-only transport used by
-`tools/winview/vail2_present_test.py`; production uses the hvsocket `--vm` path.
-
-### V1 limits
-
-- 60 fps per window by default; every window of the frontmost application may run at 120 fps.
-  Per-window 144 is not in V1.
-- Fixed 1920x1080 guest display at 1:1 point/pixel. Input is scaled to the guest HID's absolute
-  0..32767 axes; non-1080p, Retina/non-1:1 and multiple displays are not handled.
-- Close or eviction stops presenting and ACKing; it does not stop the guest's capture stream.
-  The relay's 500 ms stall policy releases unACKed slots instead. At most 16 surfaces.
-- `Alt+F11` hides/shows the windows (capture, Present and ACKs continue; full-screen is
-  unaffected); `Alt+drag` moves a window; the whole client area is guest input otherwise, and
-  `Alt+Enter` goes to the guest (it cannot take a surface window exclusive-fullscreen).
-- Input is global HID routing: the guest's own focused window receives keys, and clicking an
-  occluded Windows window hits whatever is on top in the guest. V1 has no per-surface input
-  targeting or guest-side window activation. Window placement is a fixed Windows cascade, not the
-  guest window's origin; the origin is used only for pointer mapping.
-- The relay's 500 ms stall exception means an unACKed VAIL slot can be released without the
-  presenter's ACK (a crashed/hung presenter), but it is never presented afterwards.
-- Code signing, notarization and an installer are P6, not V1.
-
-### Fallback
-
-- Do not start `beringia-presenter`: window surfaces are simply not displayed; the full-screen
-  stream is unaffected.
-- Do not start the capture agent or the relay: no capture surface exists; full-screen is
-  unaffected.
-- If an older host rejects the capture/open flag or the OPEN_FLAGS method, the agent exits 8
-  before any frame; no partial window appears and full-screen stays up. A relay that rejects the
-  v2 messages or disconnects does not stop the agent: gpud drops/stalls frames (counted) and the
-  agent keeps capturing.
-- `--capture-compat` is for screenshots of a flip/MPO window only; it is not a display fallback
-  and not a performance path.
-
-The real capture-probe/capture-agent/capture-presenter/capture-soak gates are still PENDING; see
-`docs/research/2026-12-05-route-c-v1-acceptance.md` for the exact commands and observations.

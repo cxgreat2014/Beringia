@@ -13,13 +13,14 @@ RING_OK = ("[1] ring 1 (display): 2105 sent, 2105 answers, 2105 shown, 0 unknown
 # start at 0, so the ring line's cumulative value is not the first match in a real gpud.log.
 FRAME_ZERO = ("[1] FRAME ring=1 seq=1 sid=1 seed=0x1 guest_ns=1 recv_ns=2 done_ns=3 "
               "sent=1 answers=1 shown=0 unknown=0 dropped=0 bad=0 pending_held=0 pending_shown=0 pending_dropped=0\n")
-VIEWER = "beringia-viewer: 2375 frames in 322.9 s: 12.0 fps; per look 0.14 ms\n"
-BASELINE_VIEWER = "beringia-viewer: 2375 frames in 322.9 s: 7.4 fps; per look 0.14 ms\n"
+# the window's log: its per-second lines (--fps), then its last line (crates/windows/src/fps.rs)
+VIEWER = "beringia-windows: 40.0 fps\nberingia-windows: 3875 frames in 322.9 s: 12.0 fps\n"
+BASELINE_VIEWER = "beringia-windows: 40.0 fps\nberingia-windows: 2375 frames in 322.9 s: 7.4 fps\n"
 
 def write_evidence(root, ring=RING_OK, viewer=VIEWER, markers=()):
     root.mkdir(parents=True, exist_ok=True)
-    (root / "gpud.log").write_text(ring)
-    (root / "viewer.log").write_text(viewer)
+    (root / "gpud-acceptance.log").write_text(ring)
+    (root / "windows-acceptance.log").write_text(viewer)
     for name in markers:
         (root / name).write_text("recorded\n")
     return root
@@ -42,7 +43,7 @@ class DisplayWriteCheckTest(unittest.TestCase):
             ev = write_evidence(pathlib.Path(d) / "ev", viewer=BASELINE_VIEWER)
             verdict, reasons = check(ev)
             self.assertEqual(verdict, "PENDING")
-            self.assertTrue(any("viewer" in r for r in reasons))
+            self.assertTrue(any("window" in r for r in reasons))
 
     def test_unknown_surface_is_pending(self):
         with tempfile.TemporaryDirectory() as d:
@@ -61,10 +62,10 @@ class DisplayWriteCheckTest(unittest.TestCase):
     def test_slow_viewer_is_pending(self):
         with tempfile.TemporaryDirectory() as d:
             ev = write_evidence(pathlib.Path(d) / "ev",
-                                viewer="beringia-viewer: 100 frames in 20.0 s: 5.0 fps\n")
+                                viewer="beringia-windows: 100 frames in 20.0 s: 5.0 fps\n")
             verdict, reasons = check(ev)
             self.assertEqual(verdict, "PENDING")
-            self.assertTrue(any("viewer" in r for r in reasons))
+            self.assertTrue(any("window" in r for r in reasons))
 
     def test_noise_marker_is_pending(self):
         with tempfile.TemporaryDirectory() as d:

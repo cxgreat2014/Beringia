@@ -31,7 +31,10 @@ Every local stage was re-run at that commit (6/6); the real capture-probe/captur
 
 ## 1. What V1 delivers
 
-V1 shows guest windows on the Windows desktop beside the unchanged full-screen stream:
+V1 shows guest windows on the Windows desktop beside the unchanged full-screen stream. (Since the Rust migration's
+step 3, 2026-12-13: `vail-relay2` is `beringia-relay` (crates/relay) and `beringia-presenter` is `beringia-windows.exe`
+(crates/windows), which also shows the full-screen stream, surface 0, in its desktop window, in place of the WSLg
+viewer; the input goes up viewer link v2 to gpud. The text below keeps V1's names.)
 
 1. `beringia-capture` (guest) captures each on-screen layer-0 window with the public
    ScreenCaptureKit API and sends whole frames over a dedicated **capture ring** to
@@ -70,9 +73,9 @@ deliberately PENDING everywhere; see section 4.
 | A3 | gpud per-surface two-slot state machine | `6f65378`, `c1a7559`, `59b02a1` | `capture-surface-test` 11/11: assembly, partial drop, epoch, ACK, 500 ms STALLED, per-ring unmap, `total_len == stride * height` and geometry validation (bad frames dropped whole) | PENDING |
 | A4 | ScreenCaptureKit capture agent | `5c3be36`, `91b92a0` | `tests/gpu/build-agent-check.sh` PASS (cross-build, Mach-O magic, ScreenCaptureKit/IOSurface, usage strings) | PENDING |
 | B1 | viewer-link v2 multi-surface pool and ACK | `5090b10`, `7d91808` | `viewer-link2.sh` PASS (SETUP/FRAME/UNMAP, ACK, reconnect, 25 runs; its C server half is now `crates/gpud/src/display/link2.rs`, tested by `crates/gpud/tests/link2.rs`) | PENDING |
-| B2 | vail-relay v2 and ACK forwarding | `8fb5e30`, `2522165` | `tools/winview/vail_relay2_test.py` PASS (surfaces, seqlock, ACK forwarding, stall, input records) | PENDING |
-| B3 | Windows VAIL v2 mapper and fake producer | `6450c21` | `tools/winview/vail2_present_test.py` mapper phases PASS (missing/corrupt section rejected) | PENDING |
-| C1 | multi-surface native presenter | `fff78c0` | `tools/winview/vail2_present_test.py` presenter phases PASS (one HWND per surface, Present-then-ACK, no surface-0 window) | PENDING |
+| B2 | vail-relay v2 and ACK forwarding | `8fb5e30`, `2522165` | `vail_relay2_test.py` PASS (surfaces, seqlock, ACK forwarding, stall, input records; the relay is `crates/relay` since the Rust migration's step 3, tested by `crates/relay/tests/relay.rs`) | PENDING |
+| B3 | Windows VAIL v2 mapper and fake producer | `6450c21` | `vail2_present_test.py` mapper phases PASS (missing/corrupt section rejected; `crates/windows/tests/section.rs` since step 3) | PENDING |
+| C1 | multi-surface native presenter | `fff78c0` | `vail2_present_test.py` presenter phases PASS (one HWND per surface, Present-then-ACK, no surface-0 window; `crates/windows` since step 3, `crates/windows/tests/surfaces.rs`) | PENDING |
 | C0 | guest window origin across every layer | `32a714c` | four suites plus `tests/gpu/build-agent-check.sh` PASS with `BGR_CAPTURE_VERSION 2` | PENDING |
 | C2 | window lifecycle and input bridge | `f2f54b8`, `a4d23fd`, `7a14b57`, `2ce547a` | presenter lifecycle/input/eviction phases and the relay input phase PASS; Alt+F11 and bare-F11 repeat sequences covered | PENDING |
 | C3 | end-to-end runner and real-run checklists | `9a36f09`, `e7ad559`, `c6b9efb` | `tests/gpu/route-c-e2e.py`: 6/6 local stages PASS (including the new `capture-chain`); missing-binary failure path, `--list`, `--real`, `--soak` refusal PASS | PENDING |
@@ -95,7 +98,7 @@ python -I //wsl.localhost/Ubuntu-24.04/home/solar/wt/gpu-main/tests/gpu/route-c-
 ```
 
 The runner builds with `cargo xtask gpud`, `tests/gpu/build-agent-check.sh` and
-`tools/winview/build.sh`, then runs:
+`cargo xtask windows` (before the Rust migration's step 3, the C/C++ relay and presenter's `build.sh`), then runs:
 
 | Stage | Suite | Covers |
 |---|---|---|
@@ -103,8 +106,8 @@ The runner builds with `cargo xtask gpud`, `tests/gpu/build-agent-check.sh` and
 | `capture-surface` | `crates/gpud/tests/capture_surface.rs` | two-slot registry, partial frames, epoch, ACK, 500 ms STALLED, `total_len == stride * height` and geometry validation |
 | `capture-chain` | `tests/gpu/route-c-chain.sh` | capture ring -> real gpud loopback -> real viewer-link v2 -> fake relay: SETUP/FRAME/UNMAP/ACK, frame-1 checksum, 1080p >=55 fps end to end |
 | `viewer-link2` | `crates/gpud/tests/link2.rs` | viewer-link v2's daemon end: SETUP/FRAME/UNMAP, ACK, one relay, the reconnect replay |
-| `vail-relay2` | `tools/winview/vail_relay2_test.py` | relay into VAIL v2, ACK forwarding, stall, input records |
-| `vail2-present` | `tools/winview/vail2_present_test.py` | native presenter, one window per surface, Present-then-ACK, lifecycle, eviction |
+| `relay` | `crates/relay/tests/relay.rs` | relay into VAIL v2, ACK forwarding, stall, input up the link, the instance lock |
+| `windows` | `cargo xtask test-windows` (`crates/windows/tests`) | the window, one window per surface, Present-then-ACK, lifecycle, eviction, the desktop window |
 
 The final whole-branch fix added `capture-chain`: before it, gpud's capture path stopped at the
 A3 sink and no code created the v2 server, so capture-presenter's socket could not exist. The chain stage starts
@@ -134,8 +137,8 @@ cargo xtask gpud && "$BERINGIA_GPUD_OUT/capture-ring-test"
 cargo test -p beringia-gpud --test capture_surface
 bash tests/gpu/route-c-chain.sh
 cargo test -p beringia-gpud --test link2
-python -I tools/winview/vail_relay2_test.py --out "$BERINGIA_WORK/build/route-c"
-python -I tools/winview/vail2_present_test.py --out "$BERINGIA_WORK/build/route-c"
+cargo test -p beringia-relay
+cargo xtask test-windows
 ```
 
 ### 3.2 Documentation check
@@ -144,7 +147,7 @@ python -I tools/winview/vail2_present_test.py --out "$BERINGIA_WORK/build/route-
 python -I tests/gpu/route-c-docs-check.py
 ```
 
-It parses the fenced commands and backticked paths of this note, `tools/winview/README.md`,
+It parses the fenced commands and backticked paths of this note, `crates/windows/README.md`, `crates/relay/README.md`,
 `tools/disk/README.md` and `docs/current-issues.md`, requires every repository-relative path
 to exist (a first segment one edit away from a repository root, such as `toolz` for `tools`, is
 a failure; an unrecognized prefix is warned), requires both the capture-probe/capture-agent/capture-presenter/capture-soak table and every
@@ -379,10 +382,10 @@ scripts/build/artifacts.sh --gate capture-presenter
 python3 -I tools/build/check_artifacts.py --gate capture-presenter
 ```
 
-The gate build above already produced the winview binaries; use the registered directory:
+The gate build above already produced the Windows side (`cargo xtask windows`); use the registered directory:
 
 ```
-OUT="$BERINGIA_BUILD/tools/winview"
+OUT="$BERINGIA_BUILD/windows"
 ```
 
 One image patch installs two `redwindow` instances (two windows) and the agent, then grants TCC:
@@ -413,22 +416,14 @@ distribution which mounts `/mnt/shared_memory` and where `/mnt/wslg` carries the
 (`wsl.exe --system`; the user distribution's binaries are visible under `/mnt/wslg/distro`):
 
 ```
-<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
-    --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
+wsl.exe --system -u wslg -- /mnt/wslg/distro$OUT/beringia-relay --instance 0 --vm <VM-GUID>
 ```
 
 The relay prints `VAIL2_RELAY_READY file=... path=...`. `path=` is the Windows section object
-(`WSL\<VM-GUID>\wslg\<name>` under the current session's `BaseNamedObjects`), and is the source
-of truth for the presenter. On Windows, beside the existing full-screen process:
-
-```
-beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID> --seconds 240
-```
-
-With `--vm` and a `--section` that has no backslash, the presenter derives that same
-`WSL\<VM-GUID>\wslg\<section>` path itself; the relay's printed `path=` may be passed verbatim
-instead. The old `--section beringia-vail2` alone (no `--vm` object path) opens the wrong object
-in the session namespace and is only for the `--control-tcp` test transport.
+(`WSL\<VM-GUID>\wslg\<name>` under the current session's `BaseNamedObjects`), which
+`beringia-windows.exe --instance 0 --vm <VM-GUID>` opens itself: it shows the desktop (surface 0)
+in its window and the captured windows beside it. `scripts/lib/display.sh` starts both as the desktop
+entry does.
 
 Required observations:
 
@@ -556,10 +551,10 @@ from an SCK/TCC failure during capture-agent; it is not a product mode.
 ### 6.2 Relay and window presenter
 
 The gate build (`scripts/build/artifacts.sh --gate capture-presenter` or `capture-soak`) already produced the Windows
-binaries; use the registered directory:
+side (`cargo xtask windows`); use the registered directory:
 
 ```
-OUT="$BERINGIA_BUILD/tools/winview"
+OUT="$BERINGIA_BUILD/windows"
 ```
 
 In the WSLg **system distribution** (`wsl.exe --system`, user `wslg`; the user distribution's
@@ -567,28 +562,25 @@ tree is visible under `/mnt/wslg/distro`), use the viewer-link v2 path gpud prin
 `viewer link v2 READY path=...` line:
 
 ```
-<vail-relay2> --link /mnt/wslg/beringia-vail2.sock --section beringia-vail2 \
-    --mount /mnt/shared_memory --port 47839 --vm <VM-GUID>
+wsl.exe --system -u wslg -- /mnt/wslg/distro$OUT/beringia-relay --instance 0 --vm <VM-GUID>
 ```
 
-On Windows, beside the existing full-screen process (the presenter derives
-`WSL\<VM-GUID>\wslg\beringia-vail2` from `--vm`; the relay's printed `path=` may be passed
-verbatim instead):
+On Windows (it derives `WSL\<VM-GUID>\wslg\beringia-vail2` from `--instance` and `--vm`):
 
 ```
-beringia-presenter.exe --section beringia-vail2 --control-port 47839 --vm <VM-GUID>
+beringia-windows.exe --instance 0 --vm <VM-GUID>
 ```
 
-`--seconds N` bounds a test run. The presenter's `--control-tcp` is the test-only transport
-used by `tools/winview/vail2_present_test.py`; production uses the hvsocket `--vm` path.
+`--seconds N` bounds a test run. `--control-tcp` and `--section` are the test transport of
+`crates/windows/tests`; production uses the hvsocket `--vm` path.
 
 ### 6.3 Fallback switches
 
 The V1 additions are incremental; leaving them off leaves the full-screen path exactly as it
 was:
 
-- Do not start `beringia-presenter`: no window is displayed. Capture, the relay and the
-  full-screen viewer are unaffected.
+- Hide the window surfaces (Alt+F11 in `beringia-windows.exe`): no captured window is displayed.
+  Capture, the relay and the desktop window are unaffected.
 - Do not start `beringia-capture` or `vail-relay2`: no capture surface exists; the full-screen
   stream and B7 are unaffected.
 - If an older host rejects the capture/open flag or the OPEN_FLAGS method, the agent exits 8

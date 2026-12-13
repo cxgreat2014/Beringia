@@ -14,7 +14,7 @@
 #include "beringia/link2.h"
 
 
-/* ---- the relay's end (tools/winview/vail-relay2) ---- */
+/* ---- the relay's end (capture_chain_test.c; the relay itself is crates/relay) ---- */
 
 struct bgr_link2_client;
 

@@ -132,7 +132,22 @@ docs/
 
 Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves keep the old paths.
 
+## Where things moved (step 3, the Windows side, 2026-12-13)
+
+| Before | Now |
+|---|---|
+| `tools/viewer/` (the WSLg viewer: `beringia-viewer`, its frame dump, `fbgen`), `scripts/lib/viewer.sh` | deleted: the desktop is shown by `beringia-windows.exe` (`crates/windows`) |
+| `tools/winview/presenter_v2.cpp`, `window_manager.*`, `input_bridge.*` (`beringia-presenter.exe`) | `crates/windows` (`beringia-windows.exe`, which also shows the desktop) |
+| `tools/winview/vail_relay2.c` (`vail-relay2`) | `crates/relay` (`beringia-relay`, static) |
+| `tools/winview/vail_pool_v2.h` | `native/include/beringia/vail2.h` (and `crates/wire`) |
+| `crates/sound` (`beringia-sound.exe`), `tools/audio/build-windows.sh` | `crates/windows/src/sound` (a thread of `beringia-windows.exe`); `cargo xtask windows` |
+| `crates/gpud/src/shots.rs` | `crates/shots` (`beringia-shots`) |
+| viewer link v1 (`native/include/beringia/link.h`, `native/linux/link/viewer_link.*`, `crates/gpud/src/display/link.rs`) | removed: the desktop is surface 0 of viewer link v2 (`link2.h` version 4) |
+| `native/linux/link/viewer_link2.*` | `crates/gpud-loopclient/tests/c/` (beside `capture_chain_test.c`, its user) |
+| the rest of `tools/winview/` (the 144 Hz and VAIL v1 experiments), `tools/perf/link-fps.c`, `crates/gpud/examples/vail-feed.rs` | `experiments/windows-display/` (archived, not built) |
+| `tools/winview/vail_relay2_test.py`, `vail2_present_test.py` | `crates/relay/tests/relay.rs`, `crates/windows/tests/` |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.
-- The C++ presenter and the WSLg viewer are retired when `beringia-windows` shows the desktop, as the borderless plan has it.
+- The C++ presenter and the WSLg viewer were retired in step 3, when `beringia-windows` took the desktop.

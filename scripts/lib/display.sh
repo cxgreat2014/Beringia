@@ -1,21 +1,26 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Sourced (after scripts/lib/env.sh, as root) by the entries that boot the hosted macOS on the GPU display path and must
-# show it: beringia-gpud serves the display ring and a live viewer shows the frames (the boot must never be headless).
+# show it: beringia-gpud serves the display ring and a Windows window shows the frames (the boot is never headless).
 #
-#   display_prereq                 0 when gpud, the dzn ICD and the viewer are there to start; else prints why, returns 1
-#   display_side_start DIR TAG [VIEWER-OPTION...]    (--view-only for a run nobody is to touch; never --fps here:
-#                                  the frame-rate badge is an acceptance test's, tests/acceptance/display-acceptance.sh)
-#                                  in the background: the viewer (as soon as /dev/beringia-fb is there) and gpud (as soon
-#                                  as the loader's /dev/beringia-gpu is there), logs DIR/viewer-TAG.log and
-#                                  DIR/gpud-TAG.log; and the sound (tools/audio/beringia-audiod, as soon as
-#                                  /dev/beringia-audio is there), log DIR/audiod-TAG.log: to the Windows player
-#                                  (beringia-sound.exe, tools/audio/build-windows.sh; log DIR/sound-TAG.log) when it
-#                                  is built and WSL can start Windows programs, else on WSLg's PulseAudio, which
-#                                  crackles (its RDP sink: docs/superpowers/plans/2026-12-12-sound.md); with neither,
-#                                  or audiod not built, the boot goes on without sound. Call it before
-#                                  scripts/run/boot.sh loads the modules.
-#   display_side_stop              ends them (after scripts/run/stop.sh)
+#   display_prereq                 0 when gpud, the dzn ICD and the Windows side (beringia-windows.exe, beringia-relay:
+#                                  cargo xtask windows) are there and WSL can start Windows programs; else prints why,
+#                                  returns 1
+#   display_side_start DIR TAG [WINDOW-OPTION...]    (--view-only for a run nobody is to touch, --fps for a test that
+#                                  logs the window's rate each second; crates/windows/README.md)
+#                                  in the background: the window (beringia-windows.exe, copied to $BERINGIA_WIN_DIR:
+#                                  Windows programs run from a Windows disk), which waits for macOS's first frame and
+#                                  plays the sound; gpud (as soon as the loader's /dev/beringia-gpu is there), which
+#                                  publishes the frames on viewer link v2 and writes the window's input to the input
+#                                  device; beringia-relay in WSLg's system distribution (as soon as gpud's socket is
+#                                  there), which copies them into the section the window maps; and the sound's Linux
+#                                  end (tools/audio/beringia-audiod, as soon as /dev/beringia-audio is there), which the
+#                                  window connects to. Logs DIR/windows-TAG.log, DIR/gpud-TAG.log, DIR/relay-TAG.log,
+#                                  DIR/audiod-TAG.log. Call it before scripts/run/boot.sh loads the modules.
+#   display_window_start DIR TAG [WINDOW-OPTION...]  the window and the relay alone, for an entry that runs gpud
+#   display_window_pid             the window's process here (its WSL interop end): it ends when the window is closed
+#   display_side_stop              ends them (after scripts/run/stop.sh): the window is asked to close, so that it
+#                                  writes its last line (its frame count, tools/debug/rates.py)
 #
 # BERINGIA_DESKTOP_BOOT_ARGS is the boot-args of the GPU display path (the remote Metal device first, presents through
 # the display ring), the ones tests/acceptance/display-acceptance.sh has run with since 2026-12-05.
@@ -23,35 +28,64 @@
 display_gpud=$BERINGIA_GPUD_OUT/beringia-gpud
 display_dzn=$BERINGIA_WORK/gpu/dzn
 display_audiod=$BERINGIA_ROOT/tools/audio/beringia-audiod
-display_sound_exe=$BERINGIA_BUILD/tools/audio/beringia-sound.exe
-display_viewer_pid=''
+display_windows=$BERINGIA_BUILD/windows/beringia-windows.exe
+display_relay=$BERINGIA_BUILD/windows/beringia-relay
+# one copy per instance: an instance's run never replaces the program another instance's window is running
+display_windows_win=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/beringia-windows$BERINGIA_SFX.exe}
+display_window_pid=''
+display_relay_pid=''
 display_gpud_pid=''
 display_audiod_pid=''
 
 display_prereq() {
-	local f why
+	local f
 	for f in "$display_gpud" "$display_dzn/dzn_icd.json"; do
 		[ -e "$f" ] || { echo "missing GPU prerequisite: $f (scripts/build/artifacts.sh --gate display-acceptance)"; return 1; }
 	done
-	# shellcheck source=scripts/lib/viewer.sh
-	. "$BERINGIA_ROOT/scripts/lib/viewer.sh"
-	why=$(viewer_check "$BERINGIA_ROOT") || { echo "viewer: $why"; return 1; }
+	for f in "$display_windows" "$display_relay"; do
+		[ -e "$f" ] || { echo "missing: $f (as the tree's owner: cargo xtask windows)"; return 1; }
+	done
+	[ -d "${BERINGIA_WIN_DIR:-}" ] || { echo "BERINGIA_WIN_DIR (local.env) is not a directory: the window runs from there"; return 1; }
+	grep -qs '^enabled' /proc/sys/fs/binfmt_misc/WSLInterop* && command -v wslinfo > /dev/null && command -v wsl.exe > /dev/null ||
+		{ echo "WSL cannot start Windows programs here (interop, wslinfo, wsl.exe): the desktop's window is one"; return 1; }
+	[ -d /mnt/wslg ] || { echo "no /mnt/wslg: the relay runs in WSLg's system distribution"; return 1; }
 	return 0
+}
+
+# The window and the relay alone (an entry that runs gpud itself: gpu/dxg/scripts/ws-metal-trial.sh); the window's
+# options as display_side_start's. BERINGIA_WINDOWS_DUMP (a directory here) and BERINGIA_WINDOWS_DUMP_MS go to the
+# window (WSLENV: the directory as a Windows path).
+display_window_start() {
+	local dir=$1 tag=$2 inst=${BERINGIA_INSTANCE:-0} vm sock
+	shift 2
+	vm=$(wslinfo --vm-id -n)
+	# the window first: it shows that macOS is starting, then its desktop
+	cmp -s "$display_windows" "$display_windows_win" || cp "$display_windows" "$display_windows_win" ||
+		{ echo "cannot copy the window's program to $display_windows_win" >&2; return 1; }
+	( cd "$BERINGIA_WIN_DIR" || exit 1
+	  [ -z "${BERINGIA_WINDOWS_DUMP:-}" ] || export WSLENV=${WSLENV:+$WSLENV:}BERINGIA_WINDOWS_DUMP/p:BERINGIA_WINDOWS_DUMP_MS
+	  exec "$display_windows_win" --instance "$inst" --vm "$vm" "$@" < /dev/null
+	) > "$dir/windows-$tag.log" 2>&1 &
+	display_window_pid=$!
+	# the relay, in the distribution that has the DAX mount Windows maps, once a gpud listens (its socket is in
+	# /mnt/wslg, which both distributions see; crates/gpud/src/display/link2.rs). It ends when gpud does.
+	if [ "$inst" -gt 0 ]; then sock=/mnt/wslg/beringia-vail2-$inst.sock; else sock=/mnt/wslg/beringia-vail2.sock; fi
+	( for _ in $(seq 1200); do [ -S "$sock" ] && pgrep -f "beringia-gpud -i $inst " > /dev/null && break; sleep 0.5; done
+	  [ -S "$sock" ] || { echo "relay: gpud never listened on $sock"; exit 1; }
+	  echo "$(date +%T) beringia-relay --instance $inst"
+	  exec wsl.exe --system -u wslg -- "/mnt/wslg/distro$display_relay" --instance "$inst" --vm "$vm" --connect-timeout 60 < /dev/null
+	) >> "$dir/relay-$tag.log" 2>&1 &
+	display_relay_pid=$!
 }
 
 display_side_start() {
 	local dir=$1 tag=$2 owner xnu=$BERINGIA_XNU_MOD inst=${BERINGIA_INSTANCE:-0}
 	shift 2
 	owner=$(stat -c %U "$BERINGIA_ROOT")
-	( for _ in $(seq 300); do [ -c /dev/beringia-fb ] && break; sleep 1; done
-	  [ -c /dev/beringia-fb ] || { echo "viewer: no /dev/beringia-fb appeared" >&2; exit 0; }
-	  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-		"$BERINGIA_ROOT/tools/viewer/beringia-viewer" --instance "$inst" "$@"
-	) > "$dir/viewer-$tag.log" 2>&1 &
-	display_viewer_pid=$!
+	display_window_start "$dir" "$tag" "$@" || return 1
 	( for _ in $(seq 1200); do
-		[ -c /dev/beringia-gpu ] && [ -d "/sys/module/$xnu" ] &&
-			[ "$(stat -c %U /dev/beringia-gpu 2>/dev/null)" = "$owner" ] && break
+		[ -c "$BERINGIA_GPU_DEV" ] && [ -d "/sys/module/$xnu" ] &&
+			[ "$(stat -c %U "$BERINGIA_GPU_DEV" 2>/dev/null)" = "$owner" ] && break
 		sleep 0.5
 	  done
 	  [ -d "/sys/module/$xnu" ] || { echo "gpud: no run to serve"; exit 1; }
@@ -65,20 +99,9 @@ display_side_start() {
 		"$display_gpud" -i "$inst" /usr/lib/x86_64-linux-gnu/libvulkan.so.1 "$display_dzn/dzn_icd.json" "$display_dzn/cache/m2v"
 	) >> "$dir/gpud-$tag.log" 2>&1 &
 	display_gpud_pid=$!
-	# the sound: the tree owner's player, on the Linux CPUs no hosted CPU runs on, to the Windows player (an AF_VSOCK
-	# port of the instance's, 47851 + N) or on WSLg's PulseAudio
+	# the sound's Linux end: the tree owner's beringia-audiod, on the Linux CPUs no hosted CPU runs on, listening on an
+	# AF_VSOCK port of the instance's (47851 + N), which the window connects to
 	( if [ ! -x "$display_audiod" ]; then echo "audiod: not built, no sound (make -C tools/audio)"; exit 0; fi
-	  win=''
-	  if [ -f "$display_sound_exe" ] && [ -d "${BERINGIA_WIN_DIR:-}" ] && command -v wslinfo > /dev/null &&
-		  grep -qs '^enabled' /proc/sys/fs/binfmt_misc/WSLInterop*; then
-		win=$BERINGIA_WIN_DIR/beringia-sound.exe
-		# a Windows program runs from a Windows disk; a copy still running (it ends 10 s after its run) is the same file
-		cmp -s "$display_sound_exe" "$win" || cp "$display_sound_exe" "$win" ||
-			{ echo "audiod: cannot copy the Windows player to $win; WSLg's PulseAudio instead"; win=''; }
-	  else
-		echo "audiod: no Windows player ($display_sound_exe: tools/audio/build-windows.sh); WSLg's PulseAudio, which crackles"
-	  fi
-	  if [ -z "$win" ] && [ ! -S /mnt/wslg/PulseServer ]; then echo "audiod: WSLg has no PulseAudio (/mnt/wslg/PulseServer), no sound"; exit 0; fi
 	  for _ in $(seq 1200); do
 		[ -c "$BERINGIA_AUDIO_DEV" ] && [ -d "/sys/module/$xnu" ] &&
 			[ "$(stat -c %U "$BERINGIA_AUDIO_DEV" 2>/dev/null)" = "$owner" ] && break
@@ -88,28 +111,28 @@ display_side_start() {
 	  first=$(cat "/sys/module/$xnu/parameters/linux_cpu")
 	  count=$(cat "/sys/module/$xnu/parameters/ncpus")
 	  others=$(seq 0 $(($(nproc) - 1)) | awk -v a="$first" -v b="$((first + count - 1))" '$1 < a || $1 > b' | paste -sd,)
-	  run_audiod() {
-		taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
-			env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" PULSE_SERVER=unix:/mnt/wslg/PulseServer \
-			"$display_audiod" --instance "$inst" "$@"
-	  }
-	  [ -n "$win" ] || { run_audiod; exit; }
-	  port=$((47851 + inst))
-	  run_audiod --listen-vsock "$port" &
-	  audiod=$!
-	  # it connects, and again after a break, until audiod has been gone 10 s
-	  "$win" --vm "$(wslinfo --vm-id -n)" --port "$port" < /dev/null > "$dir/sound-$tag.log" 2>&1 &
-	  trap 'kill $audiod 2> /dev/null' TERM
-	  wait $audiod
+	  exec taskset -c "$others" setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups \
+		env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner" \
+		"$display_audiod" --instance "$inst" --listen-vsock "$((47851 + inst))"
 	) >> "$dir/audiod-$tag.log" 2>&1 &
 	display_audiod_pid=$!
 }
 
 display_side_stop() {
+	local inst=${BERINGIA_INSTANCE:-0} exe
 	[ -z "$display_gpud_pid" ] || kill "$display_gpud_pid" 2>/dev/null || true
-	pkill -f "^$display_gpud -i ${BERINGIA_INSTANCE:-0} " 2>/dev/null || true
-	[ -z "$display_viewer_pid" ] || { kill "$display_viewer_pid" 2>/dev/null || true; wait "$display_viewer_pid" 2>/dev/null || true; }
+	pkill -f "^$display_gpud -i $inst " 2>/dev/null || true
 	[ -z "$display_audiod_pid" ] || kill "$display_audiod_pid" 2>/dev/null || true
-	pkill -f "^$display_audiod --instance ${BERINGIA_INSTANCE:-0}( |$)" 2>/dev/null || true
-	display_gpud_pid='' display_viewer_pid='' display_audiod_pid=''
+	pkill -f "^$display_audiod --instance $inst( |$)" 2>/dev/null || true
+	# the relay ends when gpud goes (its link closes); its waiter may still be waiting
+	[ -z "$display_relay_pid" ] || kill "$display_relay_pid" 2>/dev/null || true
+	if [ -n "$display_window_pid" ] && kill -0 "$display_window_pid" 2>/dev/null; then
+		# asked to close (WM_CLOSE): it writes its last line; forced after 5 s
+		exe=$(basename "$display_windows_win")
+		taskkill.exe /IM "$exe" > /dev/null 2>&1 || true
+		for _ in $(seq 50); do kill -0 "$display_window_pid" 2>/dev/null || break; sleep 0.1; done
+		kill -0 "$display_window_pid" 2>/dev/null && { taskkill.exe /F /IM "$exe" > /dev/null 2>&1 || true; }
+		wait "$display_window_pid" 2>/dev/null || true
+	fi
+	display_gpud_pid='' display_window_pid='' display_relay_pid='' display_audiod_pid=''
 }

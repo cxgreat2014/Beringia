@@ -6,10 +6,9 @@ needs.
 
 Every path is a template over {repo}, {work} (BERINGIA_WORK), {build}
 (BERINGIA_BUILD) and {gpud_out} (BERINGIA_GPUD_OUT, beringia-gpud's directory,
-which scripts/lib/env.sh defines for the builder, the display acceptance test and the trial); the
-winview builder additionally uses {manifest_dir}, which resolves to the
-artifact's own manifest directory. Outputs are relative to
-that directory; sources are relative to the repository.
+which scripts/lib/env.sh defines for the builder, the display acceptance test and the trial); a
+builder may also use {manifest_dir}, which resolves to the artifact's own manifest directory.
+Outputs are relative to that directory; sources are relative to the repository.
 
     python3 -I tools/build/artifacts.py --list
     python3 -I tools/build/artifacts.py --gate display-acceptance
@@ -109,39 +108,24 @@ ARTIFACTS = {
                  "native/macos/kexts/BeringiaFramebuffer", "scripts/lib/env.sh"),
         manifest_dir="{build}/tools/macos",
     ),
-    "winview": Artifact(
-        name="winview",
-        builder=(
-            "bash",
-            "tools/winview/build.sh",
-            "{manifest_dir}/winview.exe",
-            "{manifest_dir}/feed-server",
-            "{manifest_dir}/shm-server",
-            "{manifest_dir}/winfeed",
-            "{manifest_dir}/vail-relay2",
-            "{manifest_dir}/vail-map2.exe",
-            "{manifest_dir}/beringia-presenter.exe",
-        ),
-        outputs=(
-            "winview.exe",
-            "feed-server",
-            "shm-server",
-            "winfeed",
-            "vail-relay2",
-            "vail-map2.exe",
-            "beringia-presenter.exe",
-        ),
-        sources=("tools/winview", "tools/winview/build.sh", "native/include"),
-        manifest_dir="{build}/tools/winview",
+    "windows": Artifact(
+        name="windows",
+        builder=("cargo", "xtask", "windows"),
+        outputs=("beringia-windows.exe", "poke.exe", "beringia-relay"),
+        # the desktop's window and the window surfaces (crates/windows), the relay (crates/relay), the formats they
+        # read (crates/wire, crates/abi from native/include), the frame dump's format (crates/shots)
+        sources=("crates/windows", "crates/relay", "crates/wire", "crates/abi", "crates/shots", "xtask", "Cargo.toml",
+                 "Cargo.lock", "native/include"),
+        manifest_dir="{build}/windows",
     ),
 }
 
 GATES = {
     "capture-probe": ("macos", "gpud"),
-    "display-acceptance": ("macos", "cpu-bundle", "remote-client", "gpud"),
-    "capture-agent": ("macos", "gpud", "winview"),
-    "capture-presenter": ("macos", "gpud", "remote-client", "winview"),
-    "capture-soak": ("macos", "gpud", "remote-client", "winview"),
+    "display-acceptance": ("macos", "cpu-bundle", "remote-client", "gpud", "windows"),
+    "capture-agent": ("macos", "gpud", "windows"),
+    "capture-presenter": ("macos", "gpud", "remote-client", "windows"),
+    "capture-soak": ("macos", "gpud", "remote-client", "windows"),
 }
 
 

@@ -27,7 +27,7 @@
 # - Each boot: the remote-capable bundle ($BERINGIA_REMOTE_CLIENT_OUT, build-remote-client.sh), Chrome on the offline
 #   page with software rendering (scripts/run/chrome-demo.sh's flags), beringia_probe=1 (the kext logs each process's
 #   ring: "AGXDISC ... ring N open"), tools/perf/macos-top.sh from 240 s, and tools/perf/chrome-set.sh at 250 s (the
-#   viewer part skipped). beringia0 gets DHCP/DNS/NAT at 3 s, as in chrome-demo.sh; BERINGIA_TRIAL_NET=0 opts out.
+#   window part skipped). beringia0 gets DHCP/DNS/NAT at 3 s, as in chrome-demo.sh; BERINGIA_TRIAL_NET=0 opts out.
 #   BERINGIA_TRIAL_PROXY=socks5://192.168.77.1:1080 sends Chrome through a SOCKS listener on the Linux end and installs
 #   netprobe.sh to compare direct and proxied HTTPS. Empty (the default) leaves Chrome on the direct NAT path.
 # - WindowServer's sandbox stays as macOS ships it, JIT denied: with beringia_metal=2 (res, gpu, pipe) WindowServer takes
@@ -60,9 +60,9 @@ for f in "$rc/XnuCpuMetal.bundle/Contents/Frameworks/libxnu_m2v_local.dylib" "$g
 	[ -e "$f" ] || die "no $f"
 done
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
-# the live viewer (start_viewer, below) starts in the background during each boot: check now that it can start
-. "$root/scripts/lib/viewer.sh"
-[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] || why=$(viewer_check "$root") || die "viewer: $why (BERINGIA_TRIAL_VIEW=0: no viewer)"
+# the live window (start_viewer, below) starts in the background during each boot: check now that it can start
+. "$root/scripts/lib/display.sh"
+[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] || why=$(display_prereq) || die "window: $why (BERINGIA_TRIAL_VIEW=0: no window)"
 log "golden: $BERINGIA_GOLDEN"
 export BERINGIA_NCPUS
 desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
@@ -165,26 +165,21 @@ stop_gpud() {
 }
 trap stop_gpud EXIT
 
-# A live window onto the trial, so the screen can be watched while it runs (BERINGIA_TRIAL_VIEW=0 turns it off).
-# View-only by default: it never injects input into a trial. A demo kept for use (BERINGIA_TRIAL_KEEP plus
-# BERINGIA_TRIAL_VIEW_INPUT) runs it with input instead. It waits for the framebuffer the boot publishes, then
-# attaches; with the link fixed it takes beringia-gpud's frames, else the framebuffer. --fps: the frame-rate badge, and
-# with it a commit every second while the screen stands still, which the rate the viewer prints at its end counts; the
-# trials' recorded viewer rates were measured so (docs/research/2026-12-05-t1-144-timing-run.md).
-viewer_pid=
+# A live window onto the trial, so the screen can be watched while it runs (BERINGIA_TRIAL_VIEW=0 turns it off): the
+# desktop's window and the relay (scripts/lib/display.sh's display_window_start) on the trial's own gpud. View-only by
+# default: it never injects input into a trial. A demo kept for use (BERINGIA_TRIAL_KEEP plus
+# BERINGIA_TRIAL_VIEW_INPUT) runs it with input instead. --fps: its rate each second in the trial's windows-trial.log.
+# (The trials recorded before 2026-12-13 measured the WSLg viewer, which counted a commit every second while the screen
+# stood still: docs/research/2026-12-05-t1-144-timing-run.md.)
 start_viewer() {
 	local vo=--view-only
 
 	[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] && return 0
 	[ -z "${BERINGIA_TRIAL_VIEW_INPUT:-}" ] || vo=
-	( for _ in $(seq 180); do [ -c /dev/beringia-fb ] && break; sleep 1; done
-	  [ -c /dev/beringia-fb ] || exit 0
-	  exec env XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir WAYLAND_DISPLAY=wayland-0 \
-	      "$root/tools/viewer/beringia-viewer" --instance 0 $vo --fps ) &
-	viewer_pid=$!
+	display_window_start "$tmp" trial $vo --fps || echo "trial: the window did not start"
 }
 stop_viewer() {
-	[ -z "$viewer_pid" ] || { kill "$viewer_pid" 2> /dev/null || true; wait "$viewer_pid" 2> /dev/null || true; viewer_pid=; }
+	display_side_stop
 }
 
 failed=0
@@ -258,7 +253,7 @@ for v in "$@"; do
 	if [ -n "${BERINGIA_TRIAL_DO+x}" ]; then
 		doarg=$BERINGIA_TRIAL_DO
 	else
-		doarg="250:env BERINGIA_PERF_VIEWER=0 $nf tools/perf/chrome-set.sh $label"
+		doarg="250:env $nf tools/perf/chrome-set.sh $label"
 	fi
 	exp=( "$root/scripts/run/experiment.sh" --note "T12 trial $label: $args" --shots "$shots" --settle "$settle"
 		--image-patch "$patch" )
@@ -274,7 +269,7 @@ for v in "$@"; do
 	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
 		# The run is kept on purpose: the daemon and the window belong to it (Metal commands from a kept
 		# guest must still be served; without beringia-gpud every present falls back to the CPU copy).
-		echo "trial: keeping beringia-gpud and the viewer with the run; stop with scripts/run/stop.sh"
+		echo "trial: keeping beringia-gpud and the window with the run; stop with scripts/run/stop.sh"
 	else
 		stop_viewer
 		stop_gpud
@@ -331,7 +326,7 @@ for v in "$@"; do
 	} > "$run_dir/trial/summary.txt"
 	cat "$run_dir/trial/summary.txt"
 	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
-		# Stay in the job so the daemon supervisor (and thus the display ring) and the viewer live as long
+		# Stay in the job so the daemon supervisor (and thus the display ring) and the window live as long
 		# as the kept run does; runq keeps the slot until scripts/run/stop.sh ends the run, which unloads
 		# the module and ends this wait.
 		echo "trial: kept run; waiting for the module to go (scripts/run/stop.sh ends it)"

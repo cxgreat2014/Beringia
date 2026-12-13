@@ -52,7 +52,7 @@ binaries the stages used.
 ## The display acceptance test
 
 The acceptance test of the display path a customer uses (WindowServer on the remote Metal device, the display
-ring, the viewer): it boots the desktop, runs the capture probe on a test window in two phases and records the
+ring, the desktop's Windows window): it boots the desktop, runs the capture probe on a test window in two phases and records the
 frame rates, the presents and the permission checks.
 
 Until 2026-12-12 this test was called "P1": its entry was run-p1.sh under scripts/run, its gate p1-gpu, its

@@ -3,7 +3,7 @@
 """Check that the artifacts a gate will consume are fresh.
 
     python3 -I tools/build/check_artifacts.py --gate display-acceptance
-    python3 -I tools/build/check_artifacts.py --need gpud,winview
+    python3 -I tools/build/check_artifacts.py --need gpud,windows
     python3 -I tools/build/check_artifacts.py --all
 
 Every artifact is checked by tools/build/manifest.py (manifest present, commit,

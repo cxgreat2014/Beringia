@@ -14,14 +14,14 @@
  * --region X,Y,W,H (what is compared; default the whole screen), --label NAME, --out DIR (append the result to
  * DIR/perf.txt and DIR/perf.jsonl), --raw (also DIR/LABEL-samples.csv: one line per sample that saw a change),
  * --min-tiles N (a frame needs N changed tiles, default 1), --cpu N (run on Linux CPU N; default the last one, away
- * from the hosted CPUs), --fb PATH and --size WxH (another source, e.g. a file tools/viewer/fbgen writes), --input
+ * from the hosted CPUs), --fb PATH and --size WxH (another source: a file another program writes frames into), --input
  * PATH (default $BERINGIA_INPUT_DEV or /dev/beringia-input), --no-flush, --timeout MS (latency, default 1000),
  * --hosted FIRST-LAST (the Linux CPUs that run the hosted CPUs: their busy share during a rate measurement, from
  * /proc/stat; a hosted CPU's thread sleeps in the host's idle wait while XNU idles, so this is XNU's own load).
  * $BERINGIA_INSTANCE=N picks instance N's devices, /dev/beringia-fbN and /dev/beringia-inputN for N >= 1
  * (docs/adr/0009-two-instances.md). A device's geometry is /sys/class/misc/NAME/geometry for /dev/NAME.
  *
- * How a frame is counted: the framebuffer is mapped read-only, as tools/viewer maps it, and looked at --hz times a
+ * How a frame is counted: the framebuffer is mapped read-only and looked at --hz times a
  * second on an absolute timer (240 by default, four looks per 60 Hz frame). Each look flushes the region's cache lines
  * (macOS writes them through an uncached mapping, ours is write-back: native/linux/host/fb.c) and compares the region with the look
  * before, a row of 32x32 tiles at a time. Three counts come out of it, none exact, because macOS gives no frame
@@ -232,7 +232,7 @@ static int key_usage(const char *name)
 	die("no key named %s (a-z, 0-9, return, escape, space, pagedown, pageup, up, down, left, right, ...)", name);
 }
 
-/* ---- the framebuffer, mapped as tools/viewer maps it */
+/* ---- the framebuffer, mapped read-only */
 
 static struct {
 	int fd;

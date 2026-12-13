@@ -156,6 +156,16 @@ impl Input {
                     out.push((s, input::pointer(Some(xy), Some(b))));
                 }
             }
+            Ev::Poke { hwnd, kind, x, y } => {
+                let b = match kind {
+                    1 => self.held.button(1, true),
+                    2 => self.held.button(1, false),
+                    _ => self.held.buttons(),
+                };
+                if let Some((s, xy)) = place(hwnd, x, y) {
+                    return vec![(s, input::pointer(Some(xy), Some(b)))]; // even with --view-only
+                }
+            }
             Ev::Wheel { hwnd, dx, dy } => {
                 if let Some(s) = surface_of(hwnd) {
                     out.push((s, input::scroll(dx, dy)));
@@ -231,7 +241,7 @@ pub fn main() -> i32 {
             return 1;
         }
     };
-    let mut desktop = match Desktop::create(instance, &title, n) {
+    let mut desktop = match Desktop::create(instance, &title, n, !o.view_only) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("beringia-windows: {e}");
