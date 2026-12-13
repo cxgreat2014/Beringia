@@ -394,6 +394,42 @@ fn reinstall_downloads() {
     ]);
     h.run();
     has(&h, &["已核对 · 已下载 19.5 GB"]);
+    // step 2: 继续 opens the new-disk sheet on 存储; the disk it makes is the install's
+    h.query_all_by_label("继续").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().state.page, Page::Storage);
+    assert!(h.state().state.new_disk && h.state().state.install.asked);
+    let path = "D:\\Beringia\\新 Mac.vhdx";
+    h.state_mut().state.new_disk = false;
+    h.state_mut().state.install.disk = Some(path.into());
+    h.state_mut().model.apply_all(vec![Event::Disk {
+        path: path.into(),
+        present: true,
+        sparse: true,
+        size_bytes: 128 << 30,
+        used_bytes: 40 << 30,
+    }]);
+    h.state_mut().state.page = Page::Updates;
+    h.run();
+    has(&h, &[path]);
+    // step 3: the first start, then (macOS off again) the snapshot
+    let n = h.state().backend_actions().len();
+    h.query_all_by_label("启动").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions()[n..], [Action::Start]);
+    h.state_mut().model.machine.power = beringia_app::model::machine::Power::Running {
+        run_id: "r".into(),
+        responding: true,
+    };
+    h.run();
+    assert!(h.state().state.install.booted);
+    h.state_mut().model.machine.power = beringia_app::model::machine::Power::Off { last: None };
+    h.run();
+    has(&h, &["已经启动过：关机后拍一个快照，作为安装后的起点。"]);
+    h.query_all_by_label("拍摄").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::TakeSnapshot));
+    has(&h, &["安装完成，快照已拍好。", "完成"]);
 }
 
 #[test]
@@ -471,8 +507,8 @@ fn updates() {
                 "安装前自动建快照",
                 "重新安装 macOS",
                 "从苹果下载安装器",
-                "新建空白磁盘",
-                "启动苹果的安装器",
+                "新建系统盘",
+                "第一次启动",
                 "继续",
             ],
         );

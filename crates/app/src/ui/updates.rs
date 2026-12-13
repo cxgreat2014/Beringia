@@ -69,9 +69,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     cols.end(ui);
     // the switches show what was chosen; task G5 sends it to the backend
     app.model.updates = u;
-    if let Some(a) = reinstall(ui, app, p, s) {
-        app.act(a);
-    }
+    reinstall(ui, app, p, s);
 }
 
 /// The update (padding 20 22, gap 20): the macOS tile 64, the line "有可用更新" (12/600 accent), the version
@@ -170,8 +168,24 @@ fn gb1(b: u64) -> String {
 /// 16, radius 16, the inset ground: a 28 disc, the name 14/600, the line 12) and 继续.
 /// 重新安装 macOS: three steps; the first is the downloads (Apple's package and the KDK), whose progress shows in
 /// its card, and 继续 starts or resumes them (暂停 while they run). The action the button asks for.
-fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::model::Action> {
+fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
+    use crate::model::machine::Power;
     use crate::model::Action;
+    // step 2 is done when the disk the sheet made for it is the system disk and there; step 3 when macOS ran from it
+    // and the snapshot after that was asked for
+    let ins = app.state.install.clone();
+    let disk_ready = ins.disk.as_ref().is_some_and(|path| {
+        app.model
+            .storage
+            .disk
+            .as_ref()
+            .is_some_and(|d| &d.path == path && d.present)
+    });
+    let power = app.model.machine.power.clone();
+    let off = matches!(power, Power::Off { .. });
+    if disk_ready && matches!(power, Power::Running { .. }) {
+        app.state.install.booted = true;
+    }
     let dl = &app.model.downloads;
     let (done, total): (u64, u64) = dl.iter().fold((0, 0), |(d, t), x| (d + x.2, t + x.3));
     let running = dl.iter().any(|x| x.1 == "running");
@@ -185,7 +199,33 @@ fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::
         (None, false, true) => format!("{} {} / {} GB", s.downloaded, gb(done), gb(total)),
         _ => s.step1_hint.to_string(),
     };
-    let label = if running { s.pause } else { s.continue_ };
+    let current = if !all_done {
+        0
+    } else if !disk_ready {
+        1
+    } else if !(ins.booted && ins.snapshot) {
+        2
+    } else {
+        3
+    };
+    // what the button says and does at each step; None: nothing to do now (macOS is running, or all is done)
+    let (label, act): (&str, Option<u8>) = match current {
+        0 if running => (s.pause, Some(0)),
+        0 | 1 => (s.continue_, Some(current as u8)),
+        2 if !ins.booted && off => (s.start, Some(2)),
+        2 if ins.booted && off => (s.take, Some(3)),
+        2 => (s.running, None),
+        _ => (s.install_done, None),
+    };
+    let step2_line = match &ins.disk {
+        Some(path) if disk_ready => path.clone(),
+        _ => s.step2_hint.to_string(),
+    };
+    let step3_line = match current {
+        3 => s.install_done_line,
+        2 if ins.booted => s.step3_after,
+        _ => s.step3_hint,
+    };
     let w = ui.available_width();
     let top = ui.cursor().min;
     let t = kit::label_at(
@@ -208,8 +248,8 @@ fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::
     let sw = (steps_w - 2.0 * 12.0) / 3.0;
     let steps = [
         (s.step1, step1_line.as_str()),
-        (s.step2, s.step2_hint),
-        (s.step3, s.step3_hint),
+        (s.step2, step2_line.as_str()),
+        (s.step3, step3_line),
     ];
     // the tallest step sets the row
     let mut h: f32 = 0.0;
@@ -230,7 +270,6 @@ fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::
         );
         ui.painter().rect_filled(r, CornerRadius::same(16), p.inset2);
         // the step under way is blue, a finished one green, the ones after it wait
-        let current = if all_done { 1 } else { 0 };
         let disc = Pos2::new(r.left() + 16.0 + 14.0, r.top() + 16.0 + 14.0);
         let fill = if i < current {
             p.green
@@ -290,29 +329,47 @@ fn reinstall(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) -> Option<crate::
         Vec2::new(cw, 36.0),
     );
     let resp = kit::named(
-        ui.interact(cr, ui.scope_id().with("reinstall-continue"), Sense::click()),
+        ui.interact(
+            cr,
+            ui.scope_id().with("reinstall-continue"),
+            if act.is_some() { Sense::click() } else { Sense::hover() },
+        ),
         egui::Role::Button,
-        true,
+        act.is_some(),
         label,
     );
-    ui.painter().rect_filled(cr, CornerRadius::same(18), p.accent);
+    ui.painter().rect_filled(
+        cr,
+        CornerRadius::same(18),
+        if act.is_some() { p.accent } else { p.fill },
+    );
     ui.painter().text(
         cr.center(),
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::new(13.0, kit::family(Weight::Semibold)),
-        Color32::WHITE,
+        if act.is_some() { Color32::WHITE } else { p.text2 },
     );
     let card = Rect::from_min_max(Pos2::new(top.x, card_top), Pos2::new(top.x + w, inner.top() + h + 14.0));
     kit::fill_slot(ui, bg, card, 16.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
     ui.allocate_rect(Rect::from_min_max(top, card.max), Sense::hover());
-    // step 2 and 3 (a new disk, the system built into it) follow the downloads: questions.md Q-G5
-    if !resp.clicked() || all_done {
-        return None;
+    if !resp.clicked() {
+        return;
     }
-    Some(if running {
-        Action::PauseDownloads
-    } else {
-        Action::StartDownloads
-    })
+    // what is written into the disk is the system Beringia's builder made (questions.md Q-G5b)
+    match act {
+        Some(0) if running => app.act(Action::PauseDownloads),
+        Some(0) => app.act(Action::StartDownloads),
+        Some(1) => {
+            app.state.install.asked = true;
+            app.state.new_disk = true;
+            app.state.page = crate::app::Page::Storage;
+        }
+        Some(2) => app.act(Action::Start),
+        Some(3) => {
+            app.state.install.snapshot = true;
+            app.act(Action::TakeSnapshot);
+        }
+        _ => {}
+    }
 }

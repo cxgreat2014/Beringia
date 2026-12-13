@@ -567,6 +567,9 @@ fn new_disk_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 let (create, cr) = form::head_button(ui, p, row.right(), row.center().y, s.create, true, ok);
                 if create.clicked() {
                     let path = format!("{}\\{}", f.dir.trim_end_matches('\\'), name);
+                    if app.state.install.asked {
+                        app.state.install.disk = Some(path.clone());
+                    }
                     app.act(Action::CreateDisk {
                         path,
                         size: app.state.new_disk_form.size_gib << 30,
@@ -577,6 +580,7 @@ fn new_disk_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 let (cancel, _) = cancel_button(ui, p, cr.left() - 10.0, row.center().y, s.cancel);
                 if cancel.clicked() {
                     app.state.new_disk = false;
+                    app.state.install.asked = false;
                 }
                 ui.allocate_rect(row, Sense::hover());
                 row.bottom()

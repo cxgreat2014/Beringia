@@ -260,6 +260,9 @@ pub struct Strings {
     pub downloaded: &'static str,
     pub verified: &'static str,
     pub download_failed: &'static str,
+    pub step3_after: &'static str,
+    pub install_done: &'static str,
+    pub install_done_line: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

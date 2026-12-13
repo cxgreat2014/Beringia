@@ -34,6 +34,17 @@ pub struct NewDiskForm {
     pub checked: Option<((String, u64, bool), Option<String>)>,
 }
 
+/// Where 重新安装 is after its downloads: the sheet was opened from it (`asked`), the disk it made (`disk`), macOS
+/// ran from that disk (`booted`), the snapshot after it was asked for (`snapshot`). Not kept across restarts of
+/// beringia.exe: the disk and its snapshots are, and they are what the steps show again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Install {
+    pub asked: bool,
+    pub disk: Option<String>,
+    pub booted: bool,
+    pub snapshot: bool,
+}
+
 impl Default for NewDiskForm {
     fn default() -> Self {
         NewDiskForm {
@@ -58,6 +69,8 @@ pub struct AppState {
     pub pill: bool,
     /// the new-disk sheet is open, and what it holds
     pub new_disk: bool,
+    /// 重新安装's steps after the downloads (G5): the disk made for it, its first start, its snapshot
+    pub install: Install,
     pub new_disk_form: NewDiskForm,
     /// why the last action was refused
     pub notice: Option<String>,

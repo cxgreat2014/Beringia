@@ -1,0 +1,50 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+# The control panel (beringia.exe)
+
+beringia.exe is the Windows program that manages the one macOS Beringia runs on this PC: starting and stopping it,
+what it is given (processor, memory, display, sound, keyboard and mouse), its system disk, installing and updating it.
+It asks `beringia` in WSL for everything about macOS and keeps Windows' side (the disk file, `.wslconfig`, downloads,
+starting at sign-in) itself. Its structure: ADR 0017; its code and tests: `crates/app/README.md`.
+
+Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia.exe`, with the desktop window
+`beringia-windows.exe` beside it) and start it on Windows. A second start shows the window that is already open. Closing
+the window while macOS runs hides it in the notification area (with macOS off, it ends the program); the icon's panel
+shows the state and starts or stops macOS.
+
+## Pages
+
+| Page | What it shows and does |
+|---|---|
+| 概览 Overview | Power (启动, 打开桌面, sleep, restart, shut down), the window mode, the last screen or the live one, processor and memory (macOS's own figures, once a second), the system log; when macOS is off, the checks before a start and what the last run ended with |
+| 配置 Configuration | Processor and memory, resolution, scaling and refresh rate, sound output and input, the microphone on demand, the Windows key as Command, natural scrolling and scroll speed, starting at sign-in, what closing the desktop window does. Changes are written at once (`beringia config`); those that need a restart are counted in the chip at the top |
+| 存储 Storage | The system disk (a VHDX): where it is, sparse or fixed, its size and how much of it is used, the drive's room; moving it, enlarging it, compacting it (giving back to Windows what macOS freed); snapshots (taken, restored, deleted; one a day when automatic snapshots are on, the newest seven kept); a new system disk |
+| 安装与更新 Install & Update | Beringia's and macOS's versions; reinstalling macOS: Apple's update package and the KDK downloaded (resumable, checked), a new system disk with macOS written into it, its first start and a snapshot after it |
+| 设置 Settings | The program's own: language (简体中文, English), light or dark (or as Windows), the status pill, developer mode |
+| 测试队列 Test queue | Developer mode only: the run queue (`r0/runq.sh`), what runs, what waits, the machine's events |
+
+## What asks first, and what waits for macOS to be off
+
+- Restoring a snapshot discards what was written since; the panel asks first.
+- More memory than WSL reserves for macOS changes `%USERPROFILE%\.wslconfig` (the `memmap` reservation and WSL's
+  `memory`); the panel shows the lines that change, keeps the old file as `.wslconfig.beringia-<time>`, and restarts
+  WSL only after you agree. Other keys of `.wslconfig` are left as they are.
+- Moving, enlarging and compacting the disk, taking or restoring a snapshot, a new disk: only while macOS is off.
+  Enlarging is refused while snapshots exist (Windows cannot resize a VHDX that has snapshot files on top of it).
+
+## Where things are kept
+
+| What | Where |
+|---|---|
+| The configuration of macOS | `~/.config/beringia/config.toml` in WSL (`docs/config.md`) |
+| The program's own settings | `%APPDATA%\Beringia\prefs.json` |
+| Starting at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Beringia` |
+| Downloads | `%LOCALAPPDATA%\Beringia\downloads` |
+| The system disk and its snapshots | where you chose (`*.vhdx`, and `*.avhdx` beside it); the snapshot list in `<disk name>.snapshots.json` beside it |
+
+## Not yet
+
+- Scaling, refresh rate, the microphone on demand and "put macOS to sleep" on close are kept but not applied yet
+  (`docs/config.md` says which).
+- Reinstalling writes the system image Beringia's builder made on this machine into the new disk; building it from the
+  downloaded package comes with the native image builder.
+- macOS updates and Beringia's own updates are shown, not yet installed from the panel.
