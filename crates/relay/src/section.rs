@@ -131,6 +131,21 @@ pub struct Stats {
     pub stopped_frames: u64,
     pub unmaps: u64,
     pub control_seq: u64,
+    /// Each frame's copy into the section, microseconds (the first million).
+    pub copy_us: Vec<u32>,
+}
+
+impl Stats {
+    /// The copies' 50th and 95th percentile and maximum, microseconds.
+    pub fn copy_percentiles(&self) -> (u32, u32, u32) {
+        if self.copy_us.is_empty() {
+            return (0, 0, 0);
+        }
+        let mut v = self.copy_us.clone();
+        v.sort_unstable();
+        let at = |p: usize| v[((v.len() - 1) * p) / 100];
+        (at(50), at(95), v[v.len() - 1])
+    }
 }
 
 pub struct Section {
@@ -509,11 +524,15 @@ impl Section {
             (*r).flags = VAIL2_SURFACE_LIVE;
             (*r).slot_off = s.slot_off;
             (*r).slot_size = s.slot_cap;
+            let t0 = now_ns();
             std::ptr::copy_nonoverlapping(
                 f.pixels.as_ptr(),
                 self.base.add(s.slot_off[slot] as usize),
                 len.min(f.pixels.len()),
             );
+            if self.stats.copy_us.len() < 1_000_000 {
+                self.stats.copy_us.push(((now_ns() - t0) / 1000) as u32);
+            }
             Self::store_u64(std::ptr::addr_of_mut!((*r).latest_frame), f.frame);
             Self::store_u32(std::ptr::addr_of_mut!((*r).latest_slot), slot as u32);
             Self::store_u64(seq_p, seq + 2);

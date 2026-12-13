@@ -116,9 +116,10 @@ fn owner(instance: u32) -> u32 {
 /// The counters, in the order and with the names vail-relay2 printed them.
 fn stats_line(tag: &str, s: &Section, c: &Counts) -> String {
     let t = &s.stats;
+    let (p50, p95, max) = t.copy_percentiles();
     format!(
         "{tag} published={} acks={} ignored={} dropped={} refused={} refused_surfaces={} released={} stalled={} \
-         stopped={} surfaces={} stop={} inputs={} input_errors={}",
+         stopped={} surfaces={} stop={} inputs={} input_errors={} copy_p50_us={p50} copy_p95_us={p95} copy_max_us={max}",
         t.published,
         t.acks,
         t.ignored,
