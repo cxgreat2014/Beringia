@@ -33,6 +33,10 @@ pub enum Action {
     SetWindowMode(WindowMode),
     /// snapshots of the system disk (snapshots.rs; only while macOS is off)
     TakeSnapshot,
+    /// the system disk and its snapshots into this folder (only while macOS is off)
+    MoveDisk(String),
+    /// the system disk to this many bytes (only while macOS is off and without snapshots)
+    GrowDisk(u64),
     RestoreSnapshot(String),
     DeleteSnapshot(String),
     SetAutoSnapshots(bool),
@@ -62,6 +66,8 @@ impl Action {
             Action::Configure(_) => "configure",
             Action::ReserveMemory(_) => "reserve_memory",
             Action::TakeSnapshot => "take_snapshot",
+            Action::MoveDisk(_) => "move_disk",
+            Action::GrowDisk(_) => "grow_disk",
             Action::RestoreSnapshot(_) => "restore_snapshot",
             Action::DeleteSnapshot(_) => "delete_snapshot",
             Action::SetAutoSnapshots(_) => "set_auto_snapshots",
@@ -304,6 +310,8 @@ impl Model {
             Action::TakeSnapshot
             | Action::RestoreSnapshot(_)
             | Action::DeleteSnapshot(_)
+            | Action::MoveDisk(_)
+            | Action::GrowDisk(_)
             | Action::ReserveMemory(_) => {
                 if !matches!(self.machine.power, Power::Off { .. }) {
                     return Err(Blocked::AlreadyRunning);

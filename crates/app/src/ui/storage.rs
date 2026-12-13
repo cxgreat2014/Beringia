@@ -34,12 +34,19 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let m = &app.model;
     let d = m.storage.disk.as_ref();
     let mut auto = m.snapshots.as_ref().map(|x| x.0).unwrap_or(false);
+    let off = matches!(m.machine.power, crate::model::machine::Power::Off { .. });
+    let mut act: Option<Action> = None;
+    let mut grow = false;
     let mut cols = form::columns(ui, 1.15 / 2.15);
     cols.left(ui, |ui| {
         form::section(ui, p, s.disk_file, None, |l| {
             let dir = d.map(|d| d.path.rsplit_once('\\').map(|x| x.0).unwrap_or(&d.path).to_string());
             l.row(s.location, Some(s.move_hint), |r: &mut Row| {
-                r.tinted(s.move_, d.is_some());
+                if r.tinted(s.move_, d.is_some() && off) {
+                    if let Some(dir) = pick_folder() {
+                        act = Some(Action::MoveDisk(dir));
+                    }
+                }
                 r.value(dir.as_deref().unwrap_or(s.unknown), 12.0, Weight::Regular, p.text2);
             });
             l.row(s.kind, Some(s.kind_hint), |r: &mut Row| {
@@ -56,7 +63,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 r.value(&v, 13.0, Weight::Semibold, p.text);
             });
             l.row(s.max_size, None, |r: &mut Row| {
-                r.tinted(s.grow, d.is_some());
+                if r.tinted(s.grow, d.is_some() && off) {
+                    grow = true;
+                }
                 let v = d.map(|d| bytes(d.size_bytes)).unwrap_or_else(|| s.unknown.into());
                 r.value(&v, 13.0, Weight::Semibold, p.text);
             });
@@ -74,8 +83,6 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             ui.label(kit::rich(text, 12.0, Weight::Semibold, p.red_text));
         }
     });
-    let off = matches!(m.machine.power, crate::model::machine::Power::Off { .. });
-    let mut act: Option<Action> = None;
     cols.right(ui, |ui| {
         form::section(ui, p, s.snapshots, Some(s.snapshot_note), |l| {
             if let Some((_, list)) = &m.snapshots {
@@ -114,6 +121,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         });
     });
     cols.end(ui);
+    if grow {
+        app.state.grow = app.model.storage.disk.as_ref().map(|d| (d.size_bytes >> 30).max(128));
+    }
     match act {
         // restoring discards what was written since: the sheet asks first
         Some(Action::RestoreSnapshot(id)) => app.state.confirm_restore = Some(id),
@@ -126,6 +136,100 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     if app.state.confirm_restore.is_some() {
         restore_sheet(ui, app, p);
     }
+    if app.state.grow.is_some() {
+        grow_sheet(ui, app, p);
+    }
+}
+
+/// 扩容: the new size (from the disk's up to 2 TB, 32 GB steps), refused while there are snapshots.
+fn grow_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
+    let s = t(app.state.lang);
+    let Some(mut gib) = app.state.grow else { return };
+    let now = app.model.storage.disk.as_ref().map(|d| d.size_bytes >> 30).unwrap_or(0);
+    let snaps = app.model.snapshots.as_ref().is_some_and(|(_, l)| !l.is_empty());
+    let screen = ui.ctx().content_rect();
+    let width = 560.0;
+    egui::Area::new(egui::Id::unique("grow-sheet"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(screen.center())
+        .show(ui.ctx(), |ui| {
+            ui.painter().with_clip_rect(screen).rect_filled(
+                screen,
+                CornerRadius::same(26),
+                Color32::from_rgba_unmultiplied(30, 30, 40, 71),
+            );
+            let top = ui.cursor().min;
+            let bg = kit::slot(ui);
+            let inner = Rect::from_min_size(top + Vec2::new(24.0, 22.0), Vec2::new(width - 48.0, 2_000.0));
+            let bottom = kit::place(ui, inner, |ui| {
+                ui.response()
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, s.grow_title));
+                let a = kit::label_at(ui, ui.cursor().min, kit::rich(s.grow_title, 20.0, Weight::Bold, p.text));
+                let b = kit::label_wrapped(
+                    ui,
+                    Pos2::new(a.left(), a.bottom() + 4.0),
+                    inner.width(),
+                    kit::rich(
+                        if snaps { s.grow_has_snapshots } else { s.grow_body },
+                        12.0,
+                        Weight::Regular,
+                        if snaps { p.red_text } else { p.text2 },
+                    ),
+                );
+                ui.allocate_rect(
+                    Rect::from_min_max(a.min, Pos2::new(inner.right(), b.bottom() + 14.0)),
+                    Sense::hover(),
+                );
+                form::list(ui, p, |l| {
+                    l.row(
+                        s.new_size,
+                        Some(&format!("{} {}", s.max_size, size_text(now))),
+                        |r: &mut Row| {
+                            // from the disk's size up to 2 TB, 32 GB steps
+                            let lo = now.max(64) as f32;
+                            let hi = 2048f32.max(lo + 32.0);
+                            let mut v = (gib as f32 - lo) / (hi - lo);
+                            if r.slider(s.new_size, &mut v, 0, &size_text(gib)) {
+                                gib = ((((lo + v * (hi - lo)) / 32.0).round() * 32.0) as u64).clamp(now, 2048);
+                            }
+                        },
+                    );
+                });
+                ui.add_space(16.0);
+                let row = Rect::from_min_size(ui.cursor().min, Vec2::new(inner.width(), 32.0));
+                let ok = !snaps && gib > now;
+                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.grow_do, true, ok);
+                if yes.clicked() && ok {
+                    app.act(Action::GrowDisk(gib << 30));
+                    app.state.grow = None;
+                    return row.bottom();
+                }
+                let (no, _) = form::head_button(ui, p, yr.left() - 10.0, row.center().y, s.cancel, false, true);
+                if no.clicked() {
+                    app.state.grow = None;
+                    return row.bottom();
+                }
+                ui.allocate_rect(row, Sense::hover());
+                app.state.grow = Some(gib);
+                row.bottom()
+            });
+            let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            kit::fill_slot(
+                ui,
+                bg,
+                card,
+                22.0,
+                p.sheet,
+                Some(kit::shadow(30, 70, Color32::from_black_alpha(77))),
+            );
+            ui.painter().rect_stroke(
+                card,
+                CornerRadius::same(22),
+                Stroke::new(0.5, p.control_ring),
+                egui::StrokeKind::Outside,
+            );
+        });
 }
 
 /// A snapshot's name: a demo's own, else by its kind.

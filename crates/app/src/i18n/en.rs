@@ -242,4 +242,9 @@ pub static STRINGS: Strings = Strings {
     restore_title: "Restore “{}”?",
     restore_body: "Everything written to the disk after it is discarded and macOS goes back to that moment. Later snapshots are deleted too.",
     snapshot_note_short: "Taken while macOS is off; it keeps only later changes",
+    grow_title: "Enlarge the system disk",
+    grow_body: "The disk file on Windows grows first; after the next start macOS extends its container itself.",
+    grow_has_snapshots: "Not while there are snapshots: delete them first",
+    grow_do: "Enlarge",
+    new_size: "New size",
 };

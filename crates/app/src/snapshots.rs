@@ -153,6 +153,19 @@ impl Chain {
         !self.snaps.iter().any(|s| s.kind == "daily" && s.id.starts_with(today))
     }
 
+    /// The same chain in the folder `dir` (after a move: the file names kept).
+    pub fn moved_to(&self, dir: &str) -> Chain {
+        let dir = dir.trim_end_matches('\\');
+        Chain {
+            files: self
+                .files
+                .iter()
+                .map(|f| format!("{dir}\\{}", f.rsplit('\\').next().unwrap_or(f)))
+                .collect(),
+            snaps: self.snaps.clone(),
+        }
+    }
+
     /// The record's text.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
@@ -290,6 +303,21 @@ mod tests {
         assert_eq!(chain_of(ch.top(), Some(&rec)), ch);
         assert_eq!(chain_of(BASE, Some(&rec)), Chain::new(BASE), "a record of another top");
         assert_eq!(chain_of(BASE, None), Chain::new(BASE));
+    }
+
+    #[test]
+    fn moved() {
+        let mut ch = Chain::new(BASE);
+        ch.take("20261214-090000", "daily");
+        let m = ch.moved_to(r"E:\macOS\");
+        assert_eq!(
+            m.files,
+            vec![
+                r"E:\macOS\我的 Mac.vhdx".to_string(),
+                r"E:\macOS\我的 Mac-20261214-090000.avhdx".into()
+            ]
+        );
+        assert_eq!(record_path(&m.files[0]), r"E:\macOS\我的 Mac.snapshots.json");
     }
 
     #[test]

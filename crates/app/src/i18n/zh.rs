@@ -242,4 +242,9 @@ pub static STRINGS: Strings = Strings {
     restore_title: "恢复到「{}」？",
     restore_body: "这之后写入磁盘的改动都会丢弃，macOS 回到当时的状态。之后的快照也会删除。",
     snapshot_note_short: "macOS 关机时拍摄，只记录之后的改动",
+    grow_title: "扩大系统盘",
+    grow_body: "Windows 上的磁盘文件先变大；下次启动后 macOS 自己扩展它的容器。",
+    grow_has_snapshots: "有快照时不能扩容：先删除快照",
+    grow_do: "扩容",
+    new_size: "新大小",
 };

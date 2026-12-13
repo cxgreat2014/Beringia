@@ -67,6 +67,8 @@ pub struct AppState {
     pub polled_frame: Option<u64>,
     /// the tray panel asked for the main window
     pub show_main: bool,
+    /// the grow sheet: open, and the size chosen (GiB)
+    pub grow: Option<u64>,
     /// the restore sheet: the snapshot asked for
     pub confirm_restore: Option<String>,
     /// the reservation sheet: macOS's memory asked for (GiB) and .wslconfig as it is now

@@ -314,6 +314,38 @@ fn snapshots() {
     }
 }
 
+/// G3.3: 扩容 asks for the new size; it is refused while there are snapshots.
+#[test]
+fn grow() {
+    for snaps in [false, true] {
+        let mut a = app("demo_off.json", true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        if !snaps {
+            h.state_mut().model.snapshots = Some((true, Vec::new()));
+        }
+        h.run();
+        h.get_by_label("扩容…").click();
+        h.run();
+        has(&h, &["扩大系统盘"]);
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, "新大小").click();
+        h.run();
+        h.get_by_label("扩容").click();
+        h.run();
+        let acts = h.state().backend_actions();
+        if snaps {
+            has(&h, &["有快照时不能扩容：先删除快照"]);
+            assert!(acts.is_empty());
+        } else {
+            let size = h.state().model.storage.disk.as_ref().unwrap().size_bytes;
+            assert!(
+                matches!(acts.as_slice(), [Action::GrowDisk(b)] if *b > size && b % (32 << 30) == 0),
+                "{acts:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn storage() {
     for light in [true, false] {

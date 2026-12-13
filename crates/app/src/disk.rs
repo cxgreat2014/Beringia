@@ -86,7 +86,7 @@ mod win {
     use crate::backend::wsl::WslCommand;
     use crate::vhdx::{self, Kind};
     use std::os::windows::process::CommandExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::{
@@ -190,6 +190,134 @@ mod win {
             .success()
             .then_some(())
             .ok_or_else(|| format!("wsl --unmount {} failed", path.display()))
+    }
+
+    /// One copy with its progress (`done`: bytes of the files before this one).
+    fn copy_with_progress(
+        from: &Path,
+        to: &Path,
+        done: u64,
+        total: u64,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), String> {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            CopyFileExW, COPYPROGRESSROUTINE_PROGRESS, COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING,
+            LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CONTINUE,
+        };
+        struct Ctx<'a> {
+            done: u64,
+            total: u64,
+            f: &'a mut dyn FnMut(u64, u64),
+        }
+        unsafe extern "system" fn cb(
+            _size: i64,
+            moved: i64,
+            _ss: i64,
+            _sm: i64,
+            _n: u32,
+            _r: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+            _a: HANDLE,
+            _b: HANDLE,
+            data: *const core::ffi::c_void,
+        ) -> COPYPROGRESSROUTINE_PROGRESS {
+            // SAFETY: `data` is the Ctx below, alive for the call
+            let c = unsafe { &mut *(data as *mut Ctx) };
+            (c.f)(c.done + moved as u64, c.total);
+            PROGRESS_CONTINUE
+        }
+        let mut ctx = Ctx {
+            done,
+            total,
+            f: progress,
+        };
+        // SAFETY: NUL-terminated paths; the callback's data is `ctx`, which outlives the call
+        unsafe {
+            CopyFileExW(
+                &HSTRING::from(from.as_os_str()),
+                &HSTRING::from(to.as_os_str()),
+                Some(cb),
+                Some(&mut ctx as *mut Ctx as *const _),
+                None,
+                COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_NO_BUFFERING,
+            )
+        }
+        .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
+    }
+
+    /// Moves `files` (the disk, its snapshots, their record) into the folder `to`: on the same volume each renamed
+    /// (all undone when one fails); else all copied first (`progress` over their total), checked by size, and only
+    /// then the old ones removed. The new paths, in order.
+    pub fn move_files(
+        files: &[PathBuf],
+        to: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<Vec<PathBuf>, String> {
+        let dest: Vec<PathBuf> = files
+            .iter()
+            .map(|f| to.join(f.file_name().unwrap_or_default()))
+            .collect();
+        if let Some(d) = dest.iter().find(|d| d.exists()) {
+            return Err(format!("{} is there already", d.display()));
+        }
+        let mut renamed = 0;
+        let mut cross = false;
+        for (f, d) in files.iter().zip(&dest) {
+            match std::fs::rename(f, d) {
+                Ok(()) => renamed += 1,
+                // ERROR_NOT_SAME_DEVICE: another volume
+                Err(e) if e.raw_os_error() == Some(17) => {
+                    cross = true;
+                    break;
+                }
+                Err(e) => {
+                    for (f, d) in files.iter().zip(&dest).take(renamed) {
+                        let _ = std::fs::rename(d, f);
+                    }
+                    return Err(format!("{}: {e}", f.display()));
+                }
+            }
+        }
+        if !cross {
+            return Ok(dest);
+        }
+        // another volume (renames there are none: the first one failed)
+        copy_then_remove(files, &dest, progress)?;
+        Ok(dest)
+    }
+
+    /// Each of `files` copied to its `dest` (`progress` over their total) and checked by size; only when all are,
+    /// the old ones removed. A failure removes the copies and leaves the old files.
+    pub fn copy_then_remove(
+        files: &[PathBuf],
+        dest: &[PathBuf],
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(), String> {
+        let sizes: Vec<u64> = files
+            .iter()
+            .map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))
+            .collect();
+        let total: u64 = sizes.iter().sum();
+        let mut done = 0;
+        for ((f, d), n) in files.iter().zip(dest).zip(&sizes) {
+            let r = copy_with_progress(f, d, done, total, progress).and_then(|()| {
+                let got = std::fs::metadata(d).map(|m| m.len()).unwrap_or(u64::MAX);
+                (got == *n)
+                    .then_some(())
+                    .ok_or_else(|| format!("{}: {got} bytes, not {n}", d.display()))
+            });
+            if let Err(e) = r {
+                for d in dest {
+                    let _ = std::fs::remove_file(d);
+                }
+                return Err(e);
+            }
+            done += n;
+        }
+        for f in files {
+            std::fs::remove_file(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+        Ok(())
     }
 
     /// The whole of making a system disk: the VHDX, attached, the golden image onto it, its path in the config.

@@ -251,6 +251,11 @@ pub struct Strings {
     pub restore_title: &'static str,
     pub restore_body: &'static str,
     pub snapshot_note_short: &'static str,
+    pub grow_title: &'static str,
+    pub grow_body: &'static str,
+    pub grow_has_snapshots: &'static str,
+    pub grow_do: &'static str,
+    pub new_size: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

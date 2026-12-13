@@ -77,6 +77,7 @@ def default_config():
             "vhdx": "",
             "ptuuid": "",
             "auto_snapshots": True,
+            "grow_pending": False,
         },
         "dev": {
             "queue": "",
@@ -158,6 +159,7 @@ SCHEMA = {
     "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
     "disk.ptuuid": lambda v, fs: _validate_ptuuid("disk.ptuuid", v, fs),
     "disk.auto_snapshots": lambda v, fs: _validate_bool("disk.auto_snapshots", v, fs),
+    "disk.grow_pending": lambda v, fs: _validate_bool("disk.grow_pending", v, fs),
     # beringia.exe's configuration page (docs/config.md: where each takes effect)
     "display.scale": lambda v, fs: _validate_choice("display.scale", v, ("default", "larger", "space"), fs),
     "display.refresh": lambda v, fs: _validate_int_choice("display.refresh", v, (60, 120, 144), fs),

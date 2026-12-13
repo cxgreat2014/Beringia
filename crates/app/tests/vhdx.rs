@@ -111,3 +111,41 @@ fn a_snapshot_chain() {
     assert_eq!(left.len(), 1, "only the user's disk is left: {left:?}");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// G3.3: the disk and its snapshots moved to another folder, renamed (one volume) or copied (another volume, here
+/// forced): the leaf still finds its parents.
+#[test]
+fn a_chain_moves() {
+    use beringia_app::snapshots::{run, Chain};
+    for copy in [false, true] {
+        let a = tmp(if copy { "move-a-copy" } else { "move-a" });
+        let b = tmp(if copy { "move-b-copy" } else { "move-b" });
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let base = a.join("我的 Mac.vhdx");
+        vhdx::create(&base, 64 * MIB, Kind::Dynamic, &mut |_, _| {}).unwrap();
+        let mut ch = Chain::new(&base.to_string_lossy());
+        run(&ch.take("20261214-090000", "daily")).unwrap();
+        run(&ch.take("20261214-100000", "manual")).unwrap();
+        let files: Vec<PathBuf> = ch.files.iter().map(PathBuf::from).collect();
+        let mut seen = 0u64;
+        if copy {
+            let dest: Vec<PathBuf> = files.iter().map(|f| b.join(f.file_name().unwrap())).collect();
+            beringia_app::disk::copy_then_remove(&files, &dest, &mut |d, _| seen = seen.max(d)).unwrap();
+            assert!(seen > 0, "progress");
+        } else {
+            beringia_app::disk::move_files(&files, &b, &mut |_, _| {}).unwrap();
+        }
+        let m = ch.moved_to(&b.to_string_lossy());
+        for f in &m.files {
+            assert_eq!(
+                vhdx::info(std::path::Path::new(f)).unwrap().virtual_size,
+                64 * MIB,
+                "{f}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(&a).unwrap().count(), 0, "nothing left behind");
+        std::fs::remove_dir_all(&a).unwrap();
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+}
