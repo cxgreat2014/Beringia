@@ -189,6 +189,8 @@ impl WslBackend {
         {
             let (c2, t2) = (cmd.clone(), tx.clone());
             std::thread::spawn(move || preview_loop(c2, t2));
+            let (c3, t3) = (cmd.clone(), tx.clone());
+            std::thread::spawn(move || disk_loop(c3, t3));
         }
         let mut following: Option<String> = None; // the run whose log is followed
         let mut last_shown = false;
@@ -325,6 +327,70 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
     }
 }
 
+/// The system disk and its drive, every 10 s: the VHDX named by the config (disk.vhdx, read again each minute), its
+/// kind and sizes, the drive's free space and how much the file grew in the last hour (the low-space warning).
+#[cfg(windows)]
+fn disk_loop(c: WslCommand, t: Sender<Event>) {
+    use std::collections::VecDeque;
+    use std::time::Instant;
+    let mut path = String::new();
+    let mut read_at: Option<Instant> = None;
+    let mut grown: VecDeque<(Instant, u64)> = VecDeque::new();
+    loop {
+        if read_at.is_none_or(|r| r.elapsed() >= Duration::from_secs(60)) {
+            if let Some(o) = c.output(&["config", "get", "disk.vhdx"]) {
+                path = o.trim().to_string();
+            }
+            read_at = Some(Instant::now());
+        }
+        if !path.is_empty() {
+            let p = std::path::Path::new(&path);
+            let ev = match crate::vhdx::info(p) {
+                Ok(i) => {
+                    let now = Instant::now();
+                    grown.push_back((now, i.physical_size));
+                    while grown
+                        .front()
+                        .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(3600))
+                    {
+                        grown.pop_front();
+                    }
+                    if let Some(dir) = p.parent() {
+                        if let Ok(l) = crate::disk::location(dir) {
+                            let first = grown.front().map(|g| g.1).unwrap_or(i.physical_size);
+                            let drive = path.chars().take(2).collect::<String>();
+                            let _ = t.send(Event::HostDisk {
+                                drive,
+                                free_bytes: l.free,
+                                growth_last_hour: i.physical_size.saturating_sub(first),
+                            });
+                        }
+                    }
+                    Event::Disk {
+                        path: path.clone(),
+                        present: true,
+                        sparse: i.kind != crate::vhdx::Kind::Fixed,
+                        size_bytes: i.virtual_size,
+                        used_bytes: i.physical_size,
+                    }
+                }
+                // a USB disk unplugged, a letter changed: the overview says so and Start is refused
+                Err(_) => Event::Disk {
+                    path: path.clone(),
+                    present: false,
+                    sparse: true,
+                    size_bytes: 0,
+                    used_bytes: 0,
+                },
+            };
+            if t.send(ev).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    }
+}
+
 /// The desktop's window: beringia-windows.exe (beside beringia.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
@@ -433,7 +499,25 @@ impl Backend for WslBackend {
 
     fn act(&mut self, action: Action) {
         match action {
-            Action::Start => self.stream(&["start", "--json"], parse_start_line),
+            Action::Start => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    // the user's system disk first, when there is one (it is gone after a restart of WSL)
+                    #[cfg(windows)]
+                    if let Some(p) = c
+                        .output(&["config", "get", "disk.vhdx"])
+                        .map(|o| o.trim().to_string())
+                        .filter(|p| !p.is_empty())
+                    {
+                        if let Err(e) = crate::disk::attach(std::path::Path::new(&p)) {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("disk: {e}")],
+                            });
+                        }
+                    }
+                    stream_lines(&c, &["start", "--json"], parse_start_line, &t)
+                });
+            }
             Action::Shutdown => self.stream(&["stop", "--json"], parse_status),
             Action::Restart => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
