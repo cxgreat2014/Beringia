@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """tools/beringia/disk.py: the user's system disk (a VHDX beringia.exe attaches with wsl --mount --vhd --bare) found by
-its partition table's GUID, and the checks before the golden image is written onto a newly attached one."""
+the UUID of the APFS container it holds (the golden image is a bare container: no partition table), and the checks before the golden image is written onto a newly attached one."""
 import json
 import pathlib
 import sys
@@ -13,21 +13,21 @@ sys.path.insert(0, str(REPO / "tools" / "beringia"))
 import disk  # noqa: E402
 
 GIB = 1 << 30
-PT = "6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f"
-# lsblk -J -b -d -o NAME,TYPE,SIZE,MODEL,PTUUID on WSL with one VHDX attached (sde) and a run's snapshot (dm-0)
+UUID = "67601f5d-ef84-430b-b2e4-2e3c1ac334e5"
+# lsblk -J -b -d -o NAME,TYPE,SIZE,MODEL,FSTYPE,UUID on WSL with one VHDX attached (sde) and a run's snapshot (dm-0)
 LSBLK = json.dumps({"blockdevices": [
-    {"name": "sda", "type": "disk", "size": 389 * (1 << 20), "model": "Virtual Disk", "ptuuid": None},
-    {"name": "sdb", "type": "disk", "size": 8 * GIB, "model": "Virtual Disk", "ptuuid": None},
-    {"name": "sdc", "type": "disk", "size": 1024 * GIB, "model": "Virtual Disk", "ptuuid": None},
-    {"name": "sde", "type": "disk", "size": 128 * GIB, "model": "Virtual Disk", "ptuuid": PT.upper()},
-    {"name": "loop0", "type": "loop", "size": 40 * GIB, "model": None, "ptuuid": PT},
-    {"name": "dm-0", "type": "dm", "size": 40 * GIB, "model": None, "ptuuid": PT},
+    {"name": "sda", "type": "disk", "size": 389 * (1 << 20), "model": "Virtual Disk", "fstype": "ext4", "uuid": "1b0c5e9e-1111-4b1d-9c1e-2a3b4c5d6e7f"},
+    {"name": "sdb", "type": "disk", "size": 8 * GIB, "model": "Virtual Disk", "fstype": "swap", "uuid": None},
+    {"name": "sdc", "type": "disk", "size": 1024 * GIB, "model": "Virtual Disk", "fstype": "ext4", "uuid": None},
+    {"name": "sde", "type": "disk", "size": 128 * GIB, "model": "Virtual Disk", "fstype": "apfs", "uuid": UUID.upper()},
+    {"name": "loop0", "type": "loop", "size": 40 * GIB, "model": None, "fstype": "apfs", "uuid": UUID},
+    {"name": "dm-0", "type": "dm", "size": 40 * GIB, "model": None, "fstype": "apfs", "uuid": UUID},
 ]})
 
 
 class Find(unittest.TestCase):
-    def test_the_attached_disk_by_its_partition_table(self):
-        self.assertEqual(disk.find(PT, disk.parse_lsblk(LSBLK)), "/dev/sde", "a disk, not the golden's loop or a snapshot")
+    def test_the_attached_disk_by_its_container(self):
+        self.assertEqual(disk.find(UUID, disk.parse_lsblk(LSBLK)), "/dev/sde", "a disk, not the golden's loop or a snapshot")
 
     def test_not_attached(self):
         self.assertIsNone(disk.find("00000000-0000-0000-0000-000000000000", disk.parse_lsblk(LSBLK)))
@@ -36,7 +36,13 @@ class Find(unittest.TestCase):
         d = disk.parse_lsblk(LSBLK)
         d.append(dict(d[3], name="sdf"))
         with self.assertRaises(disk.DiskError):
-            disk.find(PT, d)
+            disk.find(UUID, d)
+
+
+    def test_only_an_apfs_container(self):
+        d = disk.parse_lsblk(LSBLK)
+        d[0]["uuid"] = UUID   # another kind of file system with that UUID is not the system disk
+        self.assertEqual(disk.find(UUID, d), "/dev/sde")
 
 
 class InitTarget(unittest.TestCase):

@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """disk.py: `beringia disk`, the user's system disk: a VHDX on Windows (sparse or fixed, beringia.exe makes it with
 virtdisk.dll) that beringia.exe attaches to WSL with `wsl --mount --vhd PATH --bare`. WSL shows it as one more
-/dev/sdX "Virtual Disk", as its own disks are, so it is known by its GPT's GUID (the config key disk.ptuuid, exported
-as BERINGIA_SYSTEM_PTUUID), never by its name.
+/dev/sdX "Virtual Disk", as its own disks are, so it is known by what it holds, never by its name: the golden image is
+a bare APFS container (macOS boots it as rd=disk0, no partition table), and the disk is found by that container's UUID
+(the config key disk.uuid, exported as BERINGIA_SYSTEM_UUID).
 
-    disk.py find PTUUID                  the attached disk's device (exit 1: not attached)
-    disk.py status [--json]              the configured disk: its GUID, device, whether attached
+    disk.py find UUID                    the attached disk's device (exit 1: not attached)
+    disk.py status [--json]              the configured disk: its UUID, device, whether attached
     disk.py init DEVICE --size BYTES     (root) write the golden image onto the disk beringia.exe has just attached and
-                                         made (BYTES: its size, which names it), and record its GUID in the config
+                                         made (BYTES: its size, which names it), and record its UUID in the config
 
-The boot of a user's disk: scripts/run/desktop.sh with BERINGIA_SYSTEM_PTUUID set boots the device as it is
+The boot of a user's disk: scripts/run/desktop.sh with BERINGIA_SYSTEM_UUID set boots the device as it is
 (BERINGIA_DISK_MODE=device in scripts/run/disk-copy.sh), and its writes stay; tests and experiments boot snapshots of
 the golden image and never touch it.
 """
@@ -20,7 +21,7 @@ import os
 import subprocess
 import sys
 
-LSBLK = ["lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,PTUUID"]
+LSBLK = ["lsblk", "-J", "-b", "-d", "-o", "NAME,TYPE,SIZE,MODEL,FSTYPE,UUID"]
 
 
 class DiskError(Exception):
@@ -31,7 +32,8 @@ def parse_lsblk(text):
     disks = []
     for d in json.loads(text).get("blockdevices", []):
         disks.append({"name": d.get("name") or "", "type": d.get("type") or "", "size": int(d.get("size") or 0),
-                      "model": (d.get("model") or "").strip(), "ptuuid": (d.get("ptuuid") or "").lower()})
+                      "model": (d.get("model") or "").strip(), "fstype": d.get("fstype") or "",
+                      "uuid": (d.get("uuid") or "").lower()})
     return disks
 
 
@@ -39,14 +41,14 @@ def lsblk():
     return parse_lsblk(subprocess.run(LSBLK, capture_output=True, text=True, check=True).stdout)
 
 
-def find(ptuuid, disks):
-    """The device of the one whole disk with this partition table GUID; None if none. Loop devices (the golden image)
-    and device-mapper snapshots (runs) carry the same GUID and are not disks."""
-    want = ptuuid.strip().lower()
-    hits = [d for d in disks if d["type"] == "disk" and want and d["ptuuid"] == want]
+def find(uuid, disks):
+    """The device of the one whole disk holding the APFS container with this UUID; None if none. Loop devices (the
+    golden image) and device-mapper snapshots (runs) hold the same container and are not disks."""
+    want = uuid.strip().lower()
+    hits = [d for d in disks if d["type"] == "disk" and d["fstype"] == "apfs" and want and d["uuid"] == want]
     if len(hits) > 1:
-        raise DiskError("%d attached disks have the partition table %s (%s): detach the copies"
-                        % (len(hits), ptuuid, ", ".join("/dev/" + d["name"] for d in hits)))
+        raise DiskError("%d attached disks hold the container %s (%s): detach the copies"
+                        % (len(hits), uuid, ", ".join("/dev/" + d["name"] for d in hits)))
     return "/dev/" + hits[0]["name"] if hits else None
 
 
@@ -93,7 +95,7 @@ def _read(path):
 
 def cmd_find(a):
     try:
-        dev = find(a.ptuuid, lsblk())
+        dev = find(a.uuid, lsblk())
     except DiskError as e:
         print(e, file=sys.stderr)
         return 2
@@ -104,8 +106,8 @@ def cmd_find(a):
 
 
 def cmd_status(a):
-    pt = _env("BERINGIA_SYSTEM_PTUUID")
-    out = {"ptuuid": pt, "device": None, "attached": False, "error": None}
+    pt = _env("BERINGIA_SYSTEM_UUID")
+    out = {"uuid": pt, "device": None, "attached": False, "error": None}
     if pt:
         try:
             out["device"] = find(pt, lsblk())
@@ -115,7 +117,7 @@ def cmd_status(a):
     if a.json:
         print(json.dumps(out))
     else:
-        print("no system disk configured (disk.ptuuid)" if not pt else
+        print("no system disk configured (disk.uuid)" if not pt else
               "%s: %s" % (pt, out["device"] or out["error"] or "not attached"))
     return 0
 
@@ -140,16 +142,17 @@ def cmd_init(a):
         print("writing the golden image onto %s failed" % a.device, file=sys.stderr)
         return 1
     subprocess.run(["blockdev", "--rereadpt", a.device], capture_output=True)
-    pt = subprocess.run(["blkid", "-p", "-o", "value", "-s", "PTUUID", a.device], capture_output=True,
-                        text=True).stdout.strip().lower()
+    probe = subprocess.run(["blkid", "-p", "-o", "export", a.device], capture_output=True, text=True).stdout
+    found = dict(line.split("=", 1) for line in probe.splitlines() if "=" in line)
+    pt = found.get("UUID", "").lower() if found.get("TYPE") == "apfs" else ""
     if not pt:
-        print("%s has no partition table after the copy" % a.device, file=sys.stderr)
+        print("%s holds no APFS container after the copy" % a.device, file=sys.stderr)
         return 1
     here = os.path.dirname(os.path.realpath(__file__))
     sys.path.insert(0, here)
     import config as bconfig
-    bconfig.set_value("disk.ptuuid", pt, getattr(a, "config_path", None))
-    print(json.dumps({"device": a.device, "ptuuid": pt, "golden": golden}))
+    bconfig.set_value("disk.uuid", pt, getattr(a, "config_path", None))
+    print(json.dumps({"device": a.device, "uuid": pt, "golden": golden}))
     return 0
 
 
@@ -157,7 +160,7 @@ def main(argv=None, config_path=None):
     ap = argparse.ArgumentParser(prog="beringia disk")
     sub = ap.add_subparsers(dest="op", required=True)
     f = sub.add_parser("find")
-    f.add_argument("ptuuid")
+    f.add_argument("uuid")
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
     i = sub.add_parser("init")

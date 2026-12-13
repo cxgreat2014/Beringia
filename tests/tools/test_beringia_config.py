@@ -236,14 +236,14 @@ class TestSystemDisk(unittest.TestCase):
         import config as bconfig
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "c.toml"
-            bconfig.set_value("disk.ptuuid", "6F1C2A7E-0000-4B1D-9C1E-2A3B4C5D6E7F", p, from_str=True)
+            bconfig.set_value("disk.uuid", "6F1C2A7E-0000-4B1D-9C1E-2A3B4C5D6E7F", p, from_str=True)
             bconfig.set_value("disk.vhdx", "D:\\Beringia\\macOS.vhdx", p, from_str=True)
             cfg = bconfig.load_config(p)
-            self.assertEqual(cfg["disk"]["ptuuid"], "6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f")
-            self.assertIn("BERINGIA_SYSTEM_PTUUID=6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", bconfig.format_env_exports(cfg))
+            self.assertEqual(cfg["disk"]["uuid"], "6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f")
+            self.assertIn("BERINGIA_SYSTEM_UUID=6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", bconfig.format_env_exports(cfg))
             with self.assertRaises(bconfig.ConfigError):
-                bconfig.set_value("disk.ptuuid", "nope", p, from_str=True)
-        self.assertNotIn("BERINGIA_SYSTEM_PTUUID", bconfig.format_env_exports(bconfig.default_config()))
+                bconfig.set_value("disk.uuid", "nope", p, from_str=True)
+        self.assertNotIn("BERINGIA_SYSTEM_UUID", bconfig.format_env_exports(bconfig.default_config()))
 
 if __name__ == "__main__":
     unittest.main()

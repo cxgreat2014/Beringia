@@ -75,7 +75,7 @@ def default_config():
         },
         "disk": {
             "vhdx": "",
-            "ptuuid": "",
+            "uuid": "",
             "auto_snapshots": True,
             "grow_pending": False,
         },
@@ -134,7 +134,7 @@ def _validate_str(key, val, from_str=False):
     return val
 
 
-def _validate_ptuuid(key, val, from_str=False):
+def _validate_uuid(key, val, from_str=False):
     val = _validate_str(key, val, from_str)
     if val and not re.fullmatch(r"[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", val):
         raise ConfigError(f"{key}: expected a GUID, got {val!r}")
@@ -157,7 +157,7 @@ SCHEMA = {
     "paths.osk_file": lambda v, fs: _validate_str("paths.osk_file", v, fs),
     # the user's system disk (tools/beringia/disk.py): its VHDX on Windows, and its partition table's GUID in WSL
     "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
-    "disk.ptuuid": lambda v, fs: _validate_ptuuid("disk.ptuuid", v, fs),
+    "disk.uuid": lambda v, fs: _validate_uuid("disk.uuid", v, fs),
     "disk.auto_snapshots": lambda v, fs: _validate_bool("disk.auto_snapshots", v, fs),
     "disk.grow_pending": lambda v, fs: _validate_bool("disk.grow_pending", v, fs),
     # beringia.exe's configuration page (docs/config.md: where each takes effect)
@@ -304,8 +304,8 @@ def format_env_exports(cfg):
         mapping.append(("BERINGIA_KDK", cfg["paths"]["kdk"]))
     if cfg["paths"]["osk_file"]:
         mapping.append(("BERINGIA_OSK_FILE", cfg["paths"]["osk_file"]))
-    if cfg["disk"]["ptuuid"]:
-        mapping.append(("BERINGIA_SYSTEM_PTUUID", cfg["disk"]["ptuuid"]))
+    if cfg["disk"]["uuid"]:
+        mapping.append(("BERINGIA_SYSTEM_UUID", cfg["disk"]["uuid"]))
     if cfg["instance"] != 0:
         mapping.append(("BERINGIA_INSTANCE", str(cfg["instance"])))
 

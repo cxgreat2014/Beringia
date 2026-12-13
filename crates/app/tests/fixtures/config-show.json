@@ -10,6 +10,6 @@
   "share": {"windows_dir": ""},
   "boot": {"verbose": false},
   "paths": {"assets": "", "kdk": "", "osk_file": ""},
-  "disk": {"vhdx": "", "ptuuid": ""},
+  "disk": {"vhdx": "", "uuid": ""},
   "dev": {"queue": ""}
 }

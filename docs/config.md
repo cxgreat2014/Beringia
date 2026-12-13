@@ -36,7 +36,7 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `paths.kdk` | string | path or `""` | `""` | `BERINGIA_KDK` | Extracted Apple KDK directory |
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
 | `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
-| `disk.ptuuid` | string | GUID | `""` | `BERINGIA_SYSTEM_PTUUID` | That disk's GPT GUID, by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
+| `disk.uuid` | string | GUID | `""` | `BERINGIA_SYSTEM_UUID` | The UUID of the APFS container on that disk (the golden image is a bare container), by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
 | `display.scale` | string | `default`, `larger`, `space` | `default` | — | beringia.exe's 缩放; kept for macOS's display modes (not yet applied at boot) |
 | `display.refresh` | int | `60`, `120`, `144` | `60` | — | beringia.exe's 刷新率; kept for the desktop window's frame rate (not yet applied) |
 | `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |
