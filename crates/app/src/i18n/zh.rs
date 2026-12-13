@@ -231,4 +231,5 @@ pub static STRINGS: Strings = Strings {
     reserve_changes: ".wslconfig 的改动",
     reserve_apply: "修改并重启 WSL",
     reserve_off_first: "先关闭 macOS 再修改",
+    windows_default: "Windows 默认设备",
 };

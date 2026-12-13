@@ -231,4 +231,5 @@ pub static STRINGS: Strings = Strings {
     reserve_changes: "Changes to .wslconfig",
     reserve_apply: "Change and restart WSL",
     reserve_off_first: "Shut down macOS first",
+    windows_default: "Windows default",
 };

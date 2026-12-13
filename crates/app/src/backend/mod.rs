@@ -40,6 +40,10 @@ pub struct Figures {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    /// the active output devices of Windows, by name (the configuration page's list)
+    AudioOutputs {
+        names: Vec<String>,
+    },
     /// WSL answers (or not)
     Wsl {
         up: bool,

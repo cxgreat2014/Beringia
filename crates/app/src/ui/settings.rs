@@ -30,6 +30,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     };
     let mut copy = before.clone();
     let c = &mut copy;
+    let outputs = app.model.audio_outputs.clone();
     let mut cols = form::columns(ui, 0.5);
     cols.left(ui, |ui| {
         form::section(ui, p, s.cpu_mem, Some(s.next_boot), |l| {
@@ -94,11 +95,24 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     cols.right(ui, |ui| {
         form::section(ui, p, s.sound, None, |l| {
             l.row(s.output, None, |r: &mut Row| {
-                let out = vec![c.audio_out.clone().unwrap_or_else(|| s.unknown.into())];
-                r.popup(s.output, &out, 0);
+                // Windows' default, then its active devices (and the chosen one when it is not plugged in)
+                let mut out = vec![s.windows_default.to_string()];
+                out.extend(outputs.iter().cloned());
+                if let Some(d) = c.audio_out.as_ref().filter(|d| !out.contains(d)) {
+                    out.push(d.clone());
+                }
+                let sel = c
+                    .audio_out
+                    .as_ref()
+                    .and_then(|d| out.iter().position(|x| x == d))
+                    .unwrap_or(0);
+                if let Some(i) = r.popup(s.output, &out, sel) {
+                    c.audio_out = (i > 0).then(|| out[i].clone());
+                }
             });
             l.row(s.input, None, |r: &mut Row| {
-                let inp = vec![c.audio_in.clone().unwrap_or_else(|| s.unknown.into())];
+                // the microphone's path is the sound plan's (phase C): until then Windows' default
+                let inp = vec![c.audio_in.clone().unwrap_or_else(|| s.windows_default.into())];
                 r.popup(s.input, &inp, 0);
             });
             l.row(s.microphone, Some(s.mic_on_demand), |r: &mut Row| {

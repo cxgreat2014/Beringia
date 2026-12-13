@@ -83,6 +83,8 @@ pub struct Model {
     /// the figures of the last HISTORY samples, oldest first
     pub history: std::collections::VecDeque<Figures>,
     pub config: Option<settings::Config>,
+    /// Windows' active output devices
+    pub audio_outputs: Vec<String>,
     /// the configuration the running macOS started with (the first one seen while it ran)
     pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
@@ -205,6 +207,7 @@ impl Model {
                 self.figures = Some(f)
             }
             Event::Config(c) => self.config = Some(c),
+            Event::AudioOutputs { names } => self.audio_outputs = names,
             Event::Network { connected, via } => self.network = Some((connected, via)),
             Event::Updates(u) => self.updates = Some(u),
             Event::Queue(q) => self.queue = Some(q),

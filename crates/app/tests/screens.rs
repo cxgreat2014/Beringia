@@ -169,6 +169,46 @@ fn settings_changes_are_written() {
     has(&h, &["2 项改动在重启后生效"]);
 }
 
+/// A click as a mouse makes it: the press and the release in frames of their own.
+fn press_release(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
+    let c = h.get_by_role_and_label(role, label).rect().center();
+    h.event(egui::Event::PointerMoved(c));
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: c,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run();
+    }
+}
+
+/// G4: the output device is chosen from Windows' active ones (or Windows' default); the configuration page's menus
+/// open and take a choice.
+#[test]
+fn the_output_device() {
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    h.state_mut().model.audio_outputs = vec!["扬声器 (Realtek Audio)".into(), "耳机 (USB)".into()];
+    h.run();
+    press_release(&mut h, egui::accesskit::Role::ComboBox, "输出");
+    has(&h, &["Windows 默认设备", "扬声器 (Realtek Audio)"]);
+    h.get_by_label("耳机 (USB)").click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("sound.output".into(), "耳机 (USB)".into())])]
+    );
+    press_release(&mut h, egui::accesskit::Role::ComboBox, "分辨率");
+    h.get_by_label("2560 × 1440").click();
+    h.run();
+    let c = h.state().model.config.clone().unwrap();
+    assert_eq!((c.width, c.height), (2560, 1440));
+}
+
 /// G4: more memory than WSL reserves opens the reservation sheet with .wslconfig's changes; agreeing is only
 /// possible while macOS is off.
 #[test]

@@ -318,6 +318,12 @@ impl WslBackend {
                     }
                     let _ = t.send(s);
                 }
+                if since_doctor >= DOCTOR_EVERY {
+                    #[cfg(windows)]
+                    let _ = t.send(Event::AudioOutputs {
+                        names: beringia_windows::sound::win::output_devices(),
+                    });
+                }
                 if up && since_doctor >= DOCTOR_EVERY {
                     if let Some(e) = read_config(&c) {
                         let _ = t.send(e);

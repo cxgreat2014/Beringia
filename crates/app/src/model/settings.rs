@@ -151,6 +151,11 @@ impl Config {
         ]
         .iter()
         .map(|s| s.to_string())
+        .chain(
+            self.audio_out
+                .iter()
+                .flat_map(|d| ["--sound-output".to_string(), d.clone()]),
+        )
         .collect()
     }
 

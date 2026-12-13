@@ -218,9 +218,19 @@ fn the_configuration_from_the_cli() {
     d.win_as_cmd = false;
     d.natural_scroll = false;
     d.scroll_speed = "fast".into();
+    d.audio_out = Some("扬声器 (Realtek Audio)".into());
     assert_eq!(
         d.desktop_args(),
-        ["--win-key", "windows", "--scroll", "reverse", "--scroll-speed", "fast"]
+        [
+            "--win-key",
+            "windows",
+            "--scroll",
+            "reverse",
+            "--scroll-speed",
+            "fast",
+            "--sound-output",
+            "扬声器 (Realtek Audio)"
+        ]
     );
 }
 

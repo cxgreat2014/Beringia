@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
-[--title TEXT] [--no-sound] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast]
+[--title TEXT] [--no-sound] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N]";
 
 struct Options {
@@ -44,6 +44,7 @@ struct Options {
     section: Option<String>,
     window_cap: usize,
     input: input::Prefs,
+    sound_output: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -59,6 +60,7 @@ fn options() -> Result<Options, String> {
         section: None,
         window_cap: 16,
         input: input::Prefs::default(),
+        sound_output: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -75,6 +77,7 @@ fn options() -> Result<Options, String> {
             "--control-tcp" => o.control_tcp = Some(val()?),
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
+            "--sound-output" => o.sound_output = Some(val()?).filter(|v| !v.is_empty()),
             "--win-key" => {
                 o.input.win_key_command = match val()?.as_str() {
                     "command" => true,
@@ -295,6 +298,7 @@ pub fn main() -> i32 {
             target_ms: 40,
             max_ms: 150,
             idle_exit: 10,
+            device: o.sound_output.clone(),
         };
         let q = quit.clone();
         std::thread::spawn(move || sound::win::run(so, q));

@@ -201,6 +201,9 @@ impl App {
             // fonts take effect from the next frame: nothing is drawn in this one (Chinese needs Noto Sans SC)
             crate::fonts::install(ui.ctx());
             egui_extras::install_image_loaders(ui.ctx());
+            // text is never selected here: a selectable label senses clicks, and the canvas's controls draw their
+            // labels over their own clickable area (a menu's value, a button's name), which would take the click
+            ui.ctx().all_styles_mut(|s| s.interaction.selectable_labels = false);
             self.state.fonts_ready = true;
             ui.ctx().request_repaint();
             return false;

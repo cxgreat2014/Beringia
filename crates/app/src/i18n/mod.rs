@@ -240,6 +240,7 @@ pub struct Strings {
     pub reserve_changes: &'static str,
     pub reserve_apply: &'static str,
     pub reserve_off_first: &'static str,
+    pub windows_default: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {
