@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+//! The formats between Beringia's processes and the guest's drivers: the remote Metal device's ring (ring.h), the
+//! display ring (display.h), the capture ring (capture.h), and gpud's frame links to the viewer (link.h) and the
+//! relay (link2.h), all under native/include/beringia, as bindgen makes them (`cargo xtask bindings`). The headers
+//! are the definition; this crate is never edited by hand, and a test fails when it no longer matches them
+//! (xtask/tests/bindings.rs). What the headers take from the ABI is beringia-abi's.
+#![no_std]
+
+#[rustfmt::skip]
+#[allow(non_camel_case_types, non_upper_case_globals, non_snake_case, dead_code, clippy::all)]
+mod generated;
+
+pub use generated::*;

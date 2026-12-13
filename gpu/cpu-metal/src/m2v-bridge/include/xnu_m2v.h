@@ -385,7 +385,7 @@ void xm2v_fence_release(Xm2vFence *f);
  * Display registration (ADR 0008 stage 3, Cut 1), appended after the existing calls so that their op numbers and the
  * wire's named operations stay as they were. The plugin calls this for an IOSurface-backed texture after it has synced
  * the remote texture with the IOSurface; it names the texture by the IOSurface's id, seed and plane-0 geometry
- * (gpu/remote/display.h's PRESENT fields). Nothing is answered: the call is one more message on the ring, and the
+ * (native/include/beringia/display.h's PRESENT fields). Nothing is answered: the call is one more message on the ring, and the
  * serving process turns it into the daemon's image registration. In a process without a display ring (the local CPU
  * bridge, or the plain xm2v-server) it is a no-op that returns false. Returns true when the registration was made.
  *

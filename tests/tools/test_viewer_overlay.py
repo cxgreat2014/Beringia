@@ -79,10 +79,11 @@ def run(cmd, **kw):
 
 def build(out):
     """beringia-viewer and fbgen built by tools/viewer/Makefile itself, in a copy of the sources it uses (tools/viewer
-    and gpu/remote) under out, so the tree's own build is left alone. Returns the directory with the two programs."""
+    gpu/remote and native/include) under out, so the tree's own build is left alone. Returns the directory with the two programs."""
     skip = shutil.ignore_patterns("beringia-viewer", "fbgen", "xdg-shell.c", "xdg-shell-client.h", "*.o")
     shutil.copytree(VIEWER, out / "tools/viewer", ignore=skip)
     shutil.copytree(REMOTE, out / "gpu/remote", ignore=shutil.ignore_patterns("*.o", "build", "test"))
+    shutil.copytree(REPO / "native/include", out / "native/include")   # viewer_link.h's format, beringia/link.h
     run(["make", "-s", "-C", out / "tools/viewer"])
     return out / "tools/viewer"
 

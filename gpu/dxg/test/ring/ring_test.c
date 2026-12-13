@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A loopback test of gpu/dxg/src/xr_ring.c on Linux: the transport as the macOS client library uses it, against a
 // stand-in for AGXDeviceUserClient (the IOKit calls of fake_iokit.h, its WAIT as the kext does it) and a stand-in
-// daemon thread on the host's side of gpu/remote/ring.h. Messages are proto.h's framing (xr_hdr {op, pad, len, req},
+// daemon thread on the host's side of native/include/beringia/ring.h. Messages are proto.h's framing (xr_hdr {op, pad, len, req},
 // answers xr_ans {req, len}); ring.h pads them to 8 bytes in the ring. Lengths go up to three times the ring, so they
 // wrap and stream, both ways.
 //
@@ -23,7 +23,7 @@
 #include "xr_ring.h"
 #include "beringia/abi.h"
 #include "BeringiaGPUUserClient.h"
-#include "ring.h"
+#include "beringia/ring.h"
 
 struct hdr { uint32_t op, pad; uint64_t len, req; };
 struct ans { uint64_t req, len; };

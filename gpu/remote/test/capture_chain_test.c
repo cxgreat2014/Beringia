@@ -40,8 +40,8 @@
 #include <unistd.h>
 #include "beringia/abi.h"
 #include "gpudev.h"
-#include "ring.h"
-#include "capture.h"
+#include "beringia/ring.h"
+#include "beringia/capture.h"
 #include "capture_ring.h"
 #include "viewer_link2.h"
 

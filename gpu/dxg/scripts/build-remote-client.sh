@@ -6,7 +6,7 @@
 # it, unless it has XM2V_REMOTE=host:port in its environment: then every call of xnu_m2v.h is a message over TCP to
 # xm2v-server (built by test-m2v-remote.sh, run on dzn by remote-server.sh). With XM2V_REMOTE=ring, or XNU booted with
 # beringia_metal=2 (or xm2v-remote=1), the messages go through the ring of ADR 0008 stage 1 instead
-# (patches/xnulinux, src/xr_ring.c on gpu/remote/ring.h), and a host without the remote device leaves the process on
+# (patches/xnulinux, src/xr_ring.c on native/include/beringia/ring.h), and a host without the remote device leaves the process on
 # the CPU device.
 # - gen.py reads Beringia's xnu_m2v.h (gpu/cpu-metal/src/m2v-bridge), the header the bundle's bridge and the Linux
 #   server are built from, so the three agree. fetch_xnulinux applies patches/xnulinux once to the shared build

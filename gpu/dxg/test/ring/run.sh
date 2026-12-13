@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The loopback test of the ring transport (ring_test.c, on gpu/remote/ring.h) on Linux: a small ring that every long
+# The loopback test of the ring transport (ring_test.c, on native/include/beringia/ring.h) on Linux: a small ring that every long
 # message wraps and streams through, the default 1 MiB ring, the same under AddressSanitizer and UBSan, and OPEN
 # refused as an older loader (-ENOSYS) and a host without beringia-gpud (-ENODEV) refuse it.
 set -euo pipefail

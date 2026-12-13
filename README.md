@@ -190,11 +190,11 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
 | `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network, sound, file sharing, console channel) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
 | `native/macos/metal-plugin/` | GPL-2.0-or-later, BSD-2-Clause-Patent | The CPU Metal plugin WindowServer and applications load (from xnulinux) |
-| `native/include/beringia/` | MIT | The host <-> guest ABI (`abi.h`) and BeringiaFS's messages (`bfs.h`) |
+| `native/include/beringia/` | MIT (`link.h`, `link2.h`: GPL-2.0-or-later) | The formats that cross a boundary, one definition each: the host <-> guest ABI (`abi.h`), BeringiaFS's messages (`bfs.h`), the remote Metal device's ring (`ring.h`), display ring (`display.h`) and capture ring (`capture.h`), gpud's frame links to the viewer and the relay (`link.h`, `link2.h`); `crates/abi` and `crates/wire` are generated from them |
 | `patches/` | each upstream's | Patches to upstream projects: XNU (`patches/xnu`, applied in the order of its `series`), Mesa for dozen (`mesa-dzn`) and for lavapipe (`mesa-lavapipe`), metal2vulkan, xnulinux |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The Metal plugin's Linux-hosted build chain (from xnulinux) and `m2v-bridge` |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
-| `gpu/remote/` | GPL-2.0-or-later (`ring.h`: MIT) | `beringia-gpud`, the remote Metal device's daemon on dzn, and its shared-memory ring |
+| `gpu/remote/` | GPL-2.0-or-later | `beringia-gpud`, the remote Metal device's daemon on dzn (moving to Rust: step 2 of the migration plan) |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |

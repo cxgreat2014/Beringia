@@ -58,7 +58,7 @@ IOReturn beringiaGPUNewUserClient(IOService *provider, task_t owningTask, void *
     OSDictionary *properties, IOUserClient **handler);
 
 /*
- * ADR 0008 stage 3 (draft): a present for the host's display ring (gpu/remote/display.h), opened by the first call.
+ * ADR 0008 stage 3 (draft): a present for the host's display ring (native/include/beringia/display.h), opened by the first call.
  * false: not sent (no display ring: the host refused it or it ended; or no room): the caller copies the pixels.
  */
 struct bgr_display_present;

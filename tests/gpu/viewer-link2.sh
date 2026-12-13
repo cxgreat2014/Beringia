@@ -7,6 +7,6 @@ root=$(cd "$here/../.." && pwd)
 out=${TMPDIR:-/tmp}/viewer-link2-test
 cc=${CC:-cc}
 
-$cc -O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -I"$root/gpu/remote" \
+$cc -O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -I"$root/gpu/remote" -I"$root/native/include" \
 	-o "$out" "$here/viewer-link2.c" "$root/gpu/remote/viewer_link2.c"
 "$out"

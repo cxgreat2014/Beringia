@@ -19,7 +19,7 @@
  *   - T13, with beringia_metal: the accelerator is the Metal device too (MetalPluginName, the
  *     remote device's rings through newUserClient), and with beringia_present the pipe sends
  *     each live transaction's plane-0 IOSurface id to the host's display ring (ADR 0008
- *     stage 3, draft; gpu/remote/display.h). Every 10 s with presents, the pipe logs how many.
+ *     stage 3, draft; native/include/beringia/display.h). Every 10 s with presents, the pipe logs how many.
  */
 #include "BeringiaAccelerator.h"
 #include "BeringiaDisplayTiming.h"
@@ -27,7 +27,7 @@
 #include "BeringiaFramebufferFactory.h"
 #include "BeringiaMetalAccelerator.h"
 #include "BeringiaType4Probe.h"
-#include "display.h"
+#include "beringia/display.h"
 #include <kern/clock.h>
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSNumber.h>
@@ -723,7 +723,7 @@ BeringiaDisplayPipe::submitTransaction(IOAccelDisplayPipeTransaction2 *txn)
 		bgr_display_present p;
 		UInt64 ns;
 
-		/* struct bgr_display_present (gpu/remote/display.h): the whole surface is the damage when none is
+		/* struct bgr_display_present (native/include/beringia/display.h): the whole surface is the damage when none is
 		 * known (damage_x/y = 0, damage_w/h = width/height); seed is the word IOSurfaceGetSeed reads, the
 		 * same one the plugin registered with the image (getLockSeed, IOSurfaceKext 0x108b6), so
 		 * display_lookup_image can reject a stale copy; flags carries BGR_DISPLAY_IN_FB only when this

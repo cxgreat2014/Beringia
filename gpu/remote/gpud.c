@@ -88,8 +88,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "ringio.h"
-#include "display.h"
-#include "capture.h"
+#include "beringia/display.h"
+#include "beringia/capture.h"
 #include "capture_ring.h"
 #include "capture_surface.h"
 #include "viewer_link2.h"
@@ -99,7 +99,7 @@
 #include "viewer_link.h"
 
 /* display_publish() hands PRESENT.flags straight to the viewer link, which reads its own BGR_LINK_F_* values
- * (viewer_link.h:108-109): they must stay the same bit. */
+ * (beringia/link.h:106-107): they must stay the same bit. */
 _Static_assert(BGR_DISPLAY_IN_FB == BGR_LINK_F_IN_FB, "PRESENT flags are the viewer link's flags");
 
 static struct bgr_io *gpud_io;	// the ring this process serves; NULL: TCP
@@ -994,7 +994,7 @@ int bgr_gpud_image_register_sync(struct display_image_reg *reg, int fd)
  * finds it by (ring, surface id) and a PRESENT answers SHOWN. The metadata is the PRESENT's: the id and seed from
  * IOSurfaceGetID/IOSurfaceGetSeed (IOSurface.bin 0x7ff80ec6b088/0x7ff80ec6b4ed; the seed is the kernel's
  * IOSurface::getLockSeed, IOSurfaceKext 0x108b6), the plane-0 geometry and fourcc. Only 'BGRA' is registered: the
- * viewer link's pool is XRGB8888, the same bytes (viewer_link.h:105), and display_lookup_image converts nothing else.
+ * viewer link's pool is XRGB8888, the same bytes (beringia/link.h:104), and display_lookup_image converts nothing else.
  *
  * The readback happens on the serving process's ring thread, so it delays later messages of that ring while it copies;
  * Cut 1 accepts that for correctness. Returns false (server.c's generated op logs the failure) when the texture is not
@@ -1296,7 +1296,7 @@ static bool display_lookup_image(struct display_ring *d, const struct bgr_displa
 		return false;
 	}
 	/* The CPU pool is XRGB8888 bytes only: 'BGRA' (0x42475241) is B,G,R,X in memory, the same bytes as wl_shm's
-	 * XRGB8888 (viewer_link.h:105). Any other format needs a conversion this path has not got, so it is UNKNOWN. */
+	 * XRGB8888 (beringia/link.h:104). Any other format needs a conversion this path has not got, so it is UNKNOWN. */
 	if (p->pixel_format != 0x42475241u) {
 		display_lookup_log(p, "pixel format not BGRA", e);
 		return false;

@@ -6,7 +6,7 @@ over TCP. Stage 1 replaces TCP with one shared-memory ring per Metal device, wit
 sandboxed process (which may not open sockets) can use it. This directory is the Linux half:
 
 - `beringia-gpud`: `xm2v-server` on the ring, one process per device on dzn, unprivileged;
-- the ring itself (`ring.h`), shared by both sides;
+- the ring itself (`native/include/beringia/ring.h`), shared by both sides;
 - a loopback test that needs no host module and no macOS: the ring in a memfd shared by the daemon and xnulinux's
   `client.c` built for Linux;
 - the same test through the host module's code: `tests/gpu`, where a test module builds `native/linux/host/gpu.c` with a stand-in
@@ -36,7 +36,7 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 
 | File | What |
 |---|---|
-| `ring.h` (MIT) | The ring as either side sees it: counters, the framing of the messages, when to ring. No OS calls; compiles as C and C++ |
+| `native/include/beringia/ring.h` (MIT) | The ring as either side sees it: counters, the framing of the messages, when to ring. No OS calls; compiles as C and C++ |
 | `ringio.c`, `ringio.h` | Blocking reads and writes for Linux user space: spin, then sleep on an eventfd |
 | `gpudev.c`, `gpudev.h` | The daemon's view of `/dev/beringia-gpu`, and the loopback stand-in for it (`loop:PATH`) |
 | `gpud.c` | `beringia-gpud`: the supervisor and the per-ring processes around `server.c`'s `serve()` |

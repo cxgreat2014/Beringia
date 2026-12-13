@@ -229,9 +229,9 @@ struct beringia_input_req {
  * outside the ring). The host stores BERINGIA_GPU_CLOSED there, with release order, once it is done with the pages
  * for good: after the daemon's mapping is revoked, or when no daemon maps them. The guest frees the ring only then, or
  * if the open failed. 0: no word (the guest can then never free the ring). */
-/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; gpu/remote/display.h). */
+/* struct beringia_gpu_open's flags: the ring is the display pipe's own (ADR 0008 stage 3; native/include/beringia/display.h). */
 #define BERINGIA_GPU_OPEN_DISPLAY   1u
-/* The ring is the capture agent's (Route C; gpu/remote/capture.h): gpud serves its messages itself, not in a Metal
+/* The ring is the capture agent's (Route C; native/include/beringia/capture.h): gpud serves its messages itself, not in a Metal
  * serving process. A host that does not know a flag answers -EINVAL. */
 #define BERINGIA_GPU_OPEN_CAPTURE   2u
 

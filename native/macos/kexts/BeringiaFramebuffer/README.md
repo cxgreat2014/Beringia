@@ -149,7 +149,7 @@ uses is `BeringiaGPUUserClient.h` (MIT, so that the GPL client library includes 
   registers it with `BERINGIA_CALL_GPU_OPEN`. The request sits in a kernel-only page, so a process never names a
   physical address. `IOConnectMapMemory64` type 0 maps the ring into the process.
 - KICK (selector 1) makes `BERINGIA_CALL_GPU_KICK`; WAIT (selector 2) sets the bit of what it waits for in
-  `guest_sleeping` (`gpu/remote/ring.h`: data or room; counted per bit, so one thread waking does not clear it under
+  `guest_sleeping` (`native/include/beringia/ring.h`: data or room; counted per bit, so one thread waking does not clear it under
   another), looks again after a full barrier and sleeps until the watched counter moves, the ring stops being OPEN, a
   timeout or a signal. The header is `ring.h`'s too (`bgr_init_header`). Sleepers are
   woken by device event bit 0 (`BERINGIA_DEVICE_GPU`, ABI 5), registered at start through
@@ -193,7 +193,7 @@ steps aside (`beringia_metal_on_display`). The client library finds either by `B
   (`transaction_begin`, `transaction_end`, validate, perform, submit, `get_capabilities`), with the process. Run
   `20261202-172253` (`beringia_metal=2`): `get_capabilities` once from WindowServer, no `transaction_begin`.
 - `beringia_present=1` (ADR 0008 stage 3, draft): the pipe also sends each present's plane-0 IOSurface id to the
-  host's display ring (`gpu/remote/display.h`), opened once with `BERINGIA_GPU_OPEN_DISPLAY`; `=2` sends only and
+  host's display ring (`native/include/beringia/display.h`), opened once with `BERINGIA_GPU_OPEN_DISPLAY`; `=2` sends only and
   copies what it could not send. A host that does not take the flag (all of them today: `-EINVAL`) leaves the pipe
   copying, with one log line.
 

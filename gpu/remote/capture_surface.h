@@ -27,7 +27,7 @@
 #define BERINGIA_GPU_CAPTURE_SURFACE_H
 
 #include <stdint.h>
-#include "capture.h"
+#include "beringia/capture.h"
 
 /* A READY or IN_FLIGHT slot waits this long for an ACK before its surface is STALLED. At 60 fps an acknowledged
  * presenter answers every frame, so only a stalled one reaches it. */

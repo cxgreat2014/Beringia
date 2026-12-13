@@ -17,7 +17,7 @@
 #   remote-login.py --key), part b would run in part a's run and its boot would go.
 # --keep-running (part b) leaves the run and the daemon going and skips the end.
 #
-# What it assumes of the macOS side (gpu-xnu's, read from ADR 0008's stage 1 text, gpu/remote/ring.h and their tree
+# What it assumes of the macOS side (gpu-xnu's, read from ADR 0008's stage 1 text, native/include/beringia/ring.h and their tree
 # on 2026-12-02). A failed check names the assumption it rests on.
 #   A1  The kernel has ABI 5 (abi.h: BERINGIA_PENDING_DEVICE, device_events), and the loader says "device events on"
 #       in the trace once the kernel reports it.

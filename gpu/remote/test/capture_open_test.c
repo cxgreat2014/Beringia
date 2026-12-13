@@ -33,7 +33,7 @@
 #include "beringia/abi.h"
 #include "gpudev.h"
 #include "gputest.h"
-#include "ring.h"
+#include "beringia/ring.h"
 
 static void hold_ms(int ms)
 {

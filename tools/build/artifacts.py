@@ -130,7 +130,7 @@ ARTIFACTS = {
             "vail-map2.exe",
             "beringia-presenter.exe",
         ),
-        sources=("tools/winview", "tools/winview/build.sh", "gpu/remote"),
+        sources=("tools/winview", "tools/winview/build.sh", "gpu/remote", "native/include"),
         manifest_dir="{build}/tools/winview",
     ),
 }

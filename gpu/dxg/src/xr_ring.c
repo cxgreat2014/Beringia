@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The ring transport of ADR 0008 stage 1 (xr_ring.h). The process finds an IOAccelerator with BeringiaRingDevice and
 // opens AGXDeviceUserClient on it (native/macos/kexts/BeringiaFramebuffer/BeringiaGPUUserClient.h), which allocates a ring of wired XNU memory and registers it with
-// the host; beringia-gpud maps the same pages on Linux. The ring itself is gpu/remote/ring.h, the guest's side of it,
+// the host; beringia-gpud maps the same pages on Linux. The ring itself is native/include/beringia/ring.h, the guest's side of it,
 // shared with the daemon and the kext: the counters and their order, the 8-byte padding of every message (so the bytes
 // client.c writes and reads are exactly its TCP stream), and when to ring. This file adds what ring.h leaves to its
 // user: spinning, sleeping in the kernel, and the doorbell (KICK, which makes BERINGIA_CALL_GPU_KICK).
@@ -26,7 +26,7 @@
 #include <string.h>
 #include "beringia/abi.h"
 #include "BeringiaGPUUserClient.h"
-#include "ring.h"
+#include "beringia/ring.h"
 
 enum {
 	RG_SPIN_NS = 50000,     // spinning before sleeping (beringia-gpud's default too): an answer within it costs no system call

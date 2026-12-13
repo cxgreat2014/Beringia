@@ -113,6 +113,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-wire"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

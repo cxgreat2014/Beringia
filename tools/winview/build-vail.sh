@@ -20,9 +20,9 @@ g++ -std=gnu++17 -O2 -Wall -Wextra -I"$headers" -I"$headers/.." -I"$headers/../w
 	"$here/vail_sections.cpp" -o "$out/vail-sections.exe"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
 	"$here/vail_views.cpp" -lpsapi -o "$out/vail-views.exe"
-cc -std=gnu11 -O2 -Wall -Wextra -I"$here/../../gpu/remote" "$here/vail_feed.c" \
+cc -std=gnu11 -O2 -Wall -Wextra -I"$here/../../gpu/remote" -I"$here/../../native/include" "$here/vail_feed.c" \
 	"$here/../../gpu/remote/viewer_link.c" -o "$out/vail-feed"
-cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" -I"$here/../../gpu/remote" \
+cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" -I"$here/../../gpu/remote" -I"$here/../../native/include" \
 	"$here/vail_relay.c" "$here/../../gpu/remote/viewer_link.c" -o "$out/vail-relay"
 cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" "$here/vail_pool_write.c" -o "$out/vail-pool-write"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ -I"$here" \

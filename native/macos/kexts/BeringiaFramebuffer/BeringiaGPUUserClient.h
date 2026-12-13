@@ -31,12 +31,12 @@ enum beringia_gpu_method {
 	 * host_sleeping was set. kIOReturnNotAttached: the ring is dead. */
 	BERINGIA_GPU_METHOD_KICK = 1,
 	/* in: which (BERINGIA_GPU_WAIT_*), the value of that counter the caller last saw, a timeout in microseconds (0:
-	 * none). While it sleeps, guest_sleeping has the bit of what it waits for (gpu/remote/ring.h: BGR_WAIT_DATA for
+	 * none). While it sleeps, guest_sleeping has the bit of what it waits for (native/include/beringia/ring.h: BGR_WAIT_DATA for
 	 * WAIT_RX, BGR_WAIT_SPACE for WAIT_TX). Returns kIOReturnSuccess once the counter differs, kIOReturnTimeout,
 	 * kIOReturnAborted (a signal), or kIOReturnNotAttached once the ring's state is no longer OPEN. */
 	BERINGIA_GPU_METHOD_WAIT = 2,
 	/* in: data_size, flags (only BERINGIA_GPU_OPEN_CAPTURE, abi.h), as OPEN's data_size; out: id, data_size, ring
-	 * size, flags (BERINGIA_GPU_FLAG_*). The capture agent's ring (Route C, gpu/remote/capture.h) is opened this way;
+	 * size, flags (BERINGIA_GPU_FLAG_*). The capture agent's ring (Route C, native/include/beringia/capture.h) is opened this way;
 	 * a flag the host does not know, or 0 (that is OPEN), is kIOReturnBadArgument. */
 	BERINGIA_GPU_METHOD_OPEN_FLAGS = 3,
 	BERINGIA_GPU_METHOD_COUNT

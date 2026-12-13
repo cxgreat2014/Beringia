@@ -5,7 +5,7 @@
  * Enumerates the shareable windows, picks one (by id, owner or title, else the largest on-screen layer-0 window) or,
  * with --all, up to 16 of them by area (the frontmost application's windows at 120 fps, the others at --fps), starts
  * an SCStream per window with BGRA output, and sends every complete frame to beringia-gpud over the capture ring of
- * gpu/remote/capture.h: one ring of its own, opened with BERINGIA_GPU_METHOD_OPEN_FLAGS and
+ * native/include/beringia/capture.h: one ring of its own, opened with BERINGIA_GPU_METHOD_OPEN_FLAGS and
  * BERINGIA_GPU_OPEN_CAPTURE (ABI of A2), never the display ring's. bgr_capture_send (gpu/remote/capture_ring.c,
  * compiled in) splits a frame into chunks because data_size is at most 4 MiB and one 1080p frame is 8.29 MB.
  *
@@ -62,7 +62,7 @@
 #import <time.h>
 #import <unistd.h>
 #include "capture_ring.h"
-#include "ring.h"
+#include "beringia/ring.h"
 #import "sck-window.h"
 
 /* The IOAccelerator that serves the remote device's rings carries this property: BeringiaAccelerator on the display

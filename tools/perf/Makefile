@@ -3,7 +3,7 @@
 # link-fps: the viewer link's frame and copy rate (present2: the framebuffer is stale, the link is the window's pixels).
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter
-CPPFLAGS += -I../../gpu/remote
+CPPFLAGS += -I../../gpu/remote -I../../native/include
 
 all: fbperf link-fps vk-probe
 

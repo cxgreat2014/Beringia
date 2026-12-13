@@ -19,8 +19,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "capture.h"
-#include "ring.h"
+#include "beringia/capture.h"
+#include "beringia/ring.h"
 
 /* Number of chunks a total-byte frame needs with max_chunk (0 for an empty frame); -EINVAL if max_chunk is 0 or
  * larger than BGR_CAPTURE_CHUNK_MAX, or if the count does not fit an int. */

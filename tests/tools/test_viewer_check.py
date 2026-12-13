@@ -85,6 +85,7 @@ class ViewerCheck(unittest.TestCase):
         skip = shutil.ignore_patterns("beringia-viewer", "fbgen", "xdg-shell.c", "xdg-shell-client.h", "*.o")
         shutil.copytree(REPO / "tools/viewer", root / "tools/viewer", ignore=skip)
         shutil.copytree(REPO / "gpu/remote", root / "gpu/remote", ignore=shutil.ignore_patterns("*.o", "build", "test"))
+        shutil.copytree(REPO / "native/include", root / "native/include")
         rc, out = check(root)
         self.assertEqual(rc, 1, out)                       # not built yet
         r = subprocess.run(["make", "-s", "-C", root / "tools/viewer"], capture_output=True, text=True, timeout=300)

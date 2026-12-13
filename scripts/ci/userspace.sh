@@ -36,7 +36,7 @@ run ringtest-asan-build "$out/ringtest-asan-build.log" "$cc" -O1 -g -Wall -Wextr
 	gpu/remote/test/ringtest.c gpu/remote/ringio.c -o "$out/ringtest-asan"
 [ -x "$out/ringtest" ] && run ringtest "$out/ringtest.log" timeout 300 "$out/ringtest"
 [ -x "$out/ringtest-asan" ] && run ringtest-asan "$out/ringtest-asan.log" timeout 900 "$out/ringtest-asan"
-printf '#include "ring.h"\nint main(void) { struct bgr r; return (int)bgr_data_size(4096 + 2 * (1 << 20)) * 0 + (int)sizeof(r) * 0; }\n' \
+printf '#include "beringia/ring.h"\nint main(void) { struct bgr r; return (int)bgr_data_size(4096 + 2 * (1 << 20)) * 0 + (int)sizeof(r) * 0; }\n' \
 	> "$out/ring-include.c"
 run ring.h-c++ "$out/ring-cxx.log" "$cxx" -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ "${inc[@]}" "$out/ring-include.c"
 run ring.h-c11 "$out/ring-c11.log" "$cc" -std=c11 -pedantic -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" "$out/ring-include.c"

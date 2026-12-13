@@ -12,7 +12,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <sys/types.h>
-#include "ring.h"
+#include "beringia/ring.h"
 
 struct bgr_io {
 	struct bgr r;

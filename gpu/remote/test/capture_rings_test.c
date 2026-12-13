@@ -26,8 +26,8 @@
 #include <unistd.h>
 #include "beringia/abi.h"
 #include "gpudev.h"
-#include "ring.h"
-#include "capture.h"
+#include "beringia/ring.h"
+#include "beringia/capture.h"
 
 #define RING_DATA (64u << 10)
 #define CHUNK_BYTES 1024u

@@ -29,7 +29,7 @@
 #include <linux/workqueue.h>
 #include <beringia/host.h>
 #include <beringia/abi.h>
-#include "ring.h"
+#include "beringia/ring.h"
 #include "gputest.h"
 
 int bh_gpu_init(void);          /* native/linux/host/internal.h's, for native/linux/host/gpu.c's own module */

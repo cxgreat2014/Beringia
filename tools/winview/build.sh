@@ -20,9 +20,9 @@ mkdir -p "$(dirname "$out")" "$(dirname "$feed_out")" "$(dirname "$shm_out")" "$
 	-ld3d11 -ldxgi -ld3dcompiler -lws2_32 -lrpcrt4 -luser32 -lgdi32
 "$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -o "$feed_out" "$here/feed_server.c"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -o "$shm_out" "$here/shm_server.c"
-"$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -I"$here/../../gpu/remote" \
+"$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -I"$here/../../gpu/remote" -I"$here/../../native/include" \
 	-o "$relay_out" "$here/winfeed.c" "$here/../../gpu/remote/viewer_link.c"
-"$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -I"$here/../../gpu/remote" \
+"$cc" -std=gnu11 -O2 -Wall -Wextra -I"$here" -I"$here/../../gpu/remote" -I"$here/../../native/include" \
 	-o "$relay2_out" "$here/vail_relay2.c" "$here/../../gpu/remote/viewer_link2.c"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
 	-o "$map2_out" "$here/vail_map2.cpp"

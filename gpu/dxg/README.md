@@ -351,7 +351,7 @@ side (`/dev/beringia-gpu`, calls 39-41 in the loader, `beringia-gpud` and its lo
   the ring, calls 39-41, sleeping waiters woken by device event bit 0, and the close that frees the pages only once
   the host says CLOSED.
 - **The client library's ring transport**: `src/xr_ring.c` (spinning, sleeping in the kernel, the doorbell) on
-  `gpu/remote/ring.h` (gpu-linux's, shared with `beringia-gpud` and the kext: the counters, the padding, when to
+  `native/include/beringia/ring.h` (gpu-linux's, shared with `beringia-gpud` and the kext: the counters, the padding, when to
   ring), and `patches/xnulinux/0001-xnu-m2v-remote-the-beringia-ring-transport.patch`, which makes xnulinux's
   `client.c` move its bytes through it and `switch.c` choose it. `build-remote-client.sh` applies the patch to its
   copies of the sources; nothing of xnulinux is committed.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The ring transport of ADR 0008 stage 1 for xnulinux's client.c (gpu/xnu-m2v-remote, GPL-2.0-or-later): the byte
 // stream that went over TCP goes through the ring BeringiaMetalAccelerator's AGXDeviceUserClient maps into the process,
-// by gpu/remote/ring.h's rules. patches/xnulinux/ makes client.c and switch.c call these;
+// by native/include/beringia/ring.h's rules. patches/xnulinux/ makes client.c and switch.c call these;
 // build-remote-client.sh builds them into the bundle's libxnu_m2v.dylib. macOS only.
 #ifndef XR_RING_H
 #define XR_RING_H

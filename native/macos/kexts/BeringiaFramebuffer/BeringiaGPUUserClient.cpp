@@ -13,7 +13,7 @@
  * The handler runs in interrupt context: it wakes every ring that has sleepers and kicks the reaper, nothing else.
  * Sleepers sit on their ring's slot in a static table (so the handler never touches memory that can be freed); each
  * re-checks its own counter. A kernel without device events (ABI 4) leaves WAIT polling every millisecond. The ring's
- * header and its sleeping word follow gpu/remote/ring.h (shared with beringia-gpud and the client library): a sleeper
+ * header and its sleeping word follow native/include/beringia/ring.h (shared with beringia-gpud and the client library): a sleeper
  * sets the bit of what it waits for, BGR_WAIT_DATA (an answer) or BGR_WAIT_SPACE (room to write), and the daemon rings
  * only for the bit it just served.
  *
@@ -37,7 +37,7 @@
  * device, which GPUWrangler pairs with the framebuffer), whose newUserClient hands the ring's type to
  * beringiaGPUNewUserClient. Either carries BeringiaRingDevice, which the client library matches.
  *
- * The display ring (ADR 0008 stage 3, draft; gpu/remote/display.h): with beringia_present, the display pipe opens one
+ * The display ring (ADR 0008 stage 3, draft; native/include/beringia/display.h): with beringia_present, the display pipe opens one
  * ring of its own (GPU_OPEN with BERINGIA_GPU_OPEN_DISPLAY) and sends each live transaction's plane-0 IOSurface id
  * through it; a host that does not take the flag leaves the pipe copying pixels into the framebuffer.
  */
@@ -52,8 +52,8 @@
 #include <libkern/OSAtomic.h>
 #include <pexpert/pexpert.h>
 
-#include "ring.h"
-#include "display.h"
+#include "beringia/ring.h"
+#include "beringia/display.h"
 
 static_assert(sizeof(beringia_gpu_open) == 40, "ABI open request layout");
 static_assert(sizeof(beringia_gpu_ring_hdr) <= 4096, "ABI ring header fits its page");
@@ -914,7 +914,7 @@ beringiaGPUNewUserClient(IOService *provider, task_t owningTask, void *securityI
 }
 
 /*
- * The display ring (ADR 0008, stage 3, draft; gpu/remote/display.h): the kernel's own ring to beringia-gpud, opened
+ * The display ring (ADR 0008, stage 3, draft; native/include/beringia/display.h): the kernel's own ring to beringia-gpud, opened
  * by the first present that asks for it (beringia_present). The display pipe calls in from its transaction path, one
  * at a time; gDisplayLock is for the stop. Nothing here waits: a full ring drops the message and the caller copies the
  * pixels into the framebuffer as before.

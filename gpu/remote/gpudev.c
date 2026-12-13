@@ -15,7 +15,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include "gpudev.h"
-#include "ring.h"
+#include "beringia/ring.h"
 
 enum { L_FREE, L_PENDING, L_OPEN, L_CLOSING };
 #define LISTEN_TAG 0xffffffffu

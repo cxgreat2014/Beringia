@@ -6,7 +6,7 @@
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter
-CPPFLAGS += -I../../gpu/remote	# viewer_link.h: the daemon's frame handoff (ADR 0008 stage 3); shots.h: the frame dump
+CPPFLAGS += -I../../gpu/remote -I../../native/include	# viewer_link.h (its format: beringia/link.h): the daemon's frame handoff (ADR 0008 stage 3); shots.h: the frame dump
 PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 SCANNER := $(or $(shell $(PKG_CONFIG) --variable=wayland_scanner wayland-scanner),wayland-scanner)
 XDG_SHELL := $(PROTOCOLS)/stable/xdg-shell/xdg-shell.xml
