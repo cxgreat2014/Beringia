@@ -29,7 +29,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     );
     widgets::card(ui, p, |ui| {
         ui.horizontal_top(|ui| {
-            preview(ui, p, s, on);
+            preview(ui, app, s, on);
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
@@ -105,27 +105,48 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     }
 }
 
-/// The picture: the live desktop while it runs (task G2), its last frame while it is off; a gradient until then.
-fn preview(ui: &mut Ui, p: &Palette, s: &Strings, on: bool) {
+/// The picture: the live desktop while it runs, its last frame while it is off; a gradient until there is one.
+fn preview(ui: &mut Ui, app: &mut App, s: &Strings, on: bool) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(360.0, 225.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    let mesh = {
-        let mut m = egui::Mesh::default();
-        let (a, b) = (Color32::from_rgb(0x1B, 0x2A, 0x4A), Color32::from_rgb(0x7A, 0x4A, 0x6A));
-        m.colored_vertex(rect.left_top(), a);
-        m.colored_vertex(rect.right_top(), Color32::from_rgb(0x3A, 0x2F, 0x5C));
-        m.colored_vertex(rect.right_bottom(), b);
-        m.colored_vertex(rect.left_bottom(), Color32::from_rgb(0x3A, 0x2F, 0x5C));
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
-        m
-    };
-    painter.add(egui::Shape::mesh(mesh));
-    painter.rect_filled(
-        egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 12.0)),
-        0.0,
-        Color32::from_white_alpha(50),
-    );
+    if let Some(t) = &app.model.preview {
+        let gen = app.model.preview_gen;
+        if app.preview_tex.as_ref().map(|(g, _)| *g) != Some(gen) {
+            let img = egui::ColorImage::from_rgba_unmultiplied([t.width as usize, t.height as usize], &t.rgba);
+            let tex = ui
+                .ctx()
+                .load_texture("beringia-preview", img, egui::TextureOptions::LINEAR);
+            app.preview_tex = Some((gen, tex));
+        }
+    } else {
+        app.preview_tex = None;
+    }
+    if let Some((_, tex)) = &app.preview_tex {
+        // cover the frame, centered, keeping the picture's aspect
+        let [w, h] = tex.resolution().map(|v| v as f32);
+        let scale = (rect.width() / w).max(rect.height() / h);
+        let shown = Vec2::new(rect.width() / (w * scale), rect.height() / (h * scale));
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), shown);
+        painter.image(tex.id(), rect, uv, Color32::WHITE);
+    } else {
+        let mesh = {
+            let mut m = egui::Mesh::default();
+            let (a, b) = (Color32::from_rgb(0x1B, 0x2A, 0x4A), Color32::from_rgb(0x7A, 0x4A, 0x6A));
+            m.colored_vertex(rect.left_top(), a);
+            m.colored_vertex(rect.right_top(), Color32::from_rgb(0x3A, 0x2F, 0x5C));
+            m.colored_vertex(rect.right_bottom(), b);
+            m.colored_vertex(rect.left_bottom(), Color32::from_rgb(0x3A, 0x2F, 0x5C));
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(0, 2, 3);
+            m
+        };
+        painter.add(egui::Shape::mesh(mesh));
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 12.0)),
+            0.0,
+            Color32::from_white_alpha(50),
+        );
+    }
     let tag = if on { s.live } else { s.last_screen };
     let pos = rect.right_top() + Vec2::new(-10.0, 26.0);
     let galley = painter.layout_no_wrap(
@@ -139,7 +160,6 @@ fn preview(ui: &mut Ui, p: &Palette, s: &Strings, on: bool) {
     );
     painter.rect_filled(bg, CornerRadius::same(11), Color32::from_black_alpha(100));
     painter.galley(bg.min + Vec2::new(9.0, 4.0), galley, Color32::WHITE);
-    let _ = p;
 }
 
 fn controls(ui: &mut Ui, app: &mut App, p: &Palette) {

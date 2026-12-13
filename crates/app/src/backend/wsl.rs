@@ -185,6 +185,11 @@ impl WslBackend {
         let (tx, rx) = channel();
         let (c, t) = (cmd.clone(), tx.clone());
         let streaming = Arc::new(AtomicBool::new(false));
+        #[cfg(windows)]
+        {
+            let (c2, t2) = (cmd.clone(), tx.clone());
+            std::thread::spawn(move || preview_loop(c2, t2));
+        }
         let mut following: Option<String> = None; // the run whose log is followed
         let mut last_shown = false;
         std::thread::spawn(move || {
@@ -269,6 +274,57 @@ impl WslBackend {
     }
 }
 
+/// WSL's VM id (`wslinfo --vm-id`, without braces): the VAIL section and the desktop window are named after it.
+#[cfg(windows)]
+fn vm_id(c: &WslCommand) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let mut w = Command::new("wsl.exe");
+    if let Some(d) = &c.distro {
+        w.args(["-d", d]);
+    }
+    w.args(["--", "wslinfo", "--vm-id"]).creation_flags(0x0800_0000);
+    let o = w.output().ok()?;
+    let id = String::from_utf8_lossy(&o.stdout)
+        .trim()
+        .trim_matches(|ch| ch == '{' || ch == '}')
+        .to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+/// The overview's picture while macOS runs: instance 0's VAIL section (beringia-relay's, mapped read-only), its
+/// desktop scaled to 360 px twice a second. Opened again while it is missing (the relay starts with the desktop).
+#[cfg(windows)]
+fn preview_loop(c: WslCommand, t: Sender<Event>) {
+    use beringia_windows::section::{object_name, Section};
+    let mut vm = None;
+    loop {
+        if vm.is_none() {
+            vm = vm_id(&c);
+        }
+        let Some(id) = vm.as_deref() else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        match Section::open(&object_name(id, "beringia-vail2")) {
+            Ok(sec) => {
+                let mut last = None;
+                while !sec.view().stopped() {
+                    if let Some(th) = crate::preview::from_view(sec.view(), 360) {
+                        if last.as_ref() != Some(&th) {
+                            last = Some(th.clone());
+                            if t.send(Event::Preview(th)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_secs(2)),
+        }
+    }
+}
+
 /// The desktop's window: beringia-windows.exe (beside beringia.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
@@ -280,20 +336,7 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
                     .ok()
                     .and_then(|e| e.parent().map(|d| d.join("beringia-windows.exe")))
             });
-        let vm = {
-            let mut w = Command::new("wsl.exe");
-            if let Some(d) = &c.distro {
-                w.args(["-d", d]);
-            }
-            use std::os::windows::process::CommandExt;
-            w.args(["--", "wslinfo", "--vm-id"]).creation_flags(0x0800_0000);
-            w.output().ok().map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim()
-                    .trim_matches(|ch| ch == '{' || ch == '}')
-                    .to_string()
-            })
-        };
+        let vm = vm_id(c);
         match (exe, vm) {
             (Some(exe), Some(vm)) if !vm.is_empty() => {
                 if Command::new(&exe)

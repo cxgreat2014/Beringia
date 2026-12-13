@@ -51,6 +51,8 @@ pub struct App {
     pub state: AppState,
     pub model: Model,
     pub backend: Box<dyn Backend>,
+    /// the overview's picture as a texture, and the model's preview_gen it shows
+    pub preview_tex: Option<(u64, egui::TextureHandle)>,
 }
 
 pub fn current_theme(ui: &Ui, state: &AppState) -> Theme {
@@ -78,6 +80,7 @@ impl App {
             state: AppState::default(),
             model: Model::default(),
             backend,
+            preview_tex: None,
         }
     }
 
@@ -119,8 +122,15 @@ impl App {
             self.backend.poll()
         };
         if !events.is_empty() {
+            let was_running = matches!(self.model.machine.power, Power::Running { .. });
             self.model.apply_all(events);
             ui.ctx().request_repaint();
+            // macOS stopped: its last picture is kept for the off state, also across restarts of beringia.exe
+            if was_running && !matches!(self.model.machine.power, Power::Running { .. }) {
+                if let (Some(t), Some(path)) = (&self.model.preview, crate::preview::last_screen_path()) {
+                    let _ = crate::preview::save_png(t, &path);
+                }
+            }
         }
         if !self.state.fonts_ready {
             // fonts take effect from the next frame: nothing is drawn in this one (Chinese needs Noto Sans SC)

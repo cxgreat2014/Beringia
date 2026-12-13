@@ -77,6 +77,9 @@ pub struct Model {
     pub disk_usage: Option<[u64; 5]>,
     pub last_run: Option<(u64, Option<f32>, bool, String)>,
     pub doctor: Vec<crate::backend::wsl::Check>,
+    /// the desktop's latest picture (the last one while off), and how many have come (the texture follows it)
+    pub preview: Option<crate::preview::Thumb>,
+    pub preview_gen: u64,
 }
 
 impl Model {
@@ -189,6 +192,10 @@ impl Model {
                 free,
             } => self.disk_usage = Some([system, apps, docs, other, free]),
             Event::Doctor { checks } => self.doctor = checks,
+            Event::Preview(t) => {
+                self.preview = Some(t);
+                self.preview_gen += 1;
+            }
             Event::LastRun {
                 ran_s,
                 desktop_s,

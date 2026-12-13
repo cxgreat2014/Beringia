@@ -514,9 +514,12 @@ version = "0.1.0"
 name = "beringia-app"
 version = "0.1.0"
 dependencies = [
+ "beringia-windows",
+ "beringia-wire",
  "eframe",
  "egui",
  "egui_kittest",
+ "png",
  "raw-window-handle",
  "serde",
  "serde_json",

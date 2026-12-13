@@ -61,6 +61,9 @@ pub enum Event {
         #[serde(default)]
         help: Option<String>,
     },
+    /// the desktop's picture (not in the scripts: made by the WSL backend from the VAIL section)
+    #[serde(skip)]
+    Preview(crate::preview::Thumb),
     /// lines of the system log
     Log {
         lines: Vec<String>,

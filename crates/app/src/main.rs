@@ -35,6 +35,8 @@ impl Window {
             cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
         };
         let mut app = App::new(Box::new(WslBackend::new(cmd)));
+        // the last picture of macOS, for the off state
+        app.model.preview = beringia_app::preview::last_screen_path().and_then(|p| beringia_app::preview::load_png(&p));
         app.state.backdrop = backdrop(cc);
         #[cfg(windows)]
         let tray = {
