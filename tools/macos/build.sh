@@ -38,8 +38,8 @@ for n in "${names[@]}"; do
 	if [ "$n" = beringia-capture ]; then
 		# The agent is the capture ring's producer: capture_ring.c (bgr_capture_send) is compiled into it, so that the
 		# sender the tests cover on Linux is the one the guest runs. native/include/beringia/capture.h and ring.h come with it.
-		extra_src=("$here/sck-window.m" "$here/../../gpu/remote/capture_ring.c")
-		extra_inc=(-I"$here/../../gpu/remote")
+		extra_src=("$here/sck-window.m" "$here/capture_ring.c")
+		extra_inc=(-I"$here")
 		extra_link=(-framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework IOSurface)
 	fi
 	if [ "$n" = ax-probe ] || [ "$n" = ax-agent ]; then

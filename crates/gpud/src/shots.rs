@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Screenshots as lossless PNGs, and a directory's frames.tsv, in which a frame with the pixels and the size of the one
 //! before it is a line and not a file (the format in full: tools/debug/shots.py, which reads it; the viewer's C dump
-//! writes the same through gpu/remote/shots.c until the viewer's step).
+//! writes the same through tools/viewer/shots.c until the viewer's step).
 //!
 //! The PNG: 8-bit RGBA, not interlaced, filter 0 on every row (on boot and desktop frames filter 0 came out smallest of
 //! None, Sub and Up), zlib level 6, IDAT chunks of at most 64 KiB. The source is 32-bpp B, G, R, A (or X) bytes, rows

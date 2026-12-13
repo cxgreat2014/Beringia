@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-struct viewer_dump;	/* a dump directory's frames.tsv (gpu/remote/shots.h) */
+struct viewer_dump;	/* a dump directory's frames.tsv (shots.h) */
 
 /* DIR/frames.tsv, clock epoch_ms; DIR must exist. NULL with errno set when it cannot be made or opened. */
 struct viewer_dump *viewer_dump_open(const char *dir);

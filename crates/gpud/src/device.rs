@@ -93,7 +93,7 @@ fn errno() -> i32 {
 
 fn reply(sock: RawFd, kind: u32, id: u32, status: i32, fd: RawFd) {
     let m = LoopMsg {
-        kind,
+        type_: kind,
         id,
         status,
         ..Default::default()
@@ -258,7 +258,7 @@ impl Device {
             }
         };
         if n == size_of::<LoopMsg>() as isize
-            && m.kind == GPULOOP_OPEN
+            && m.type_ == GPULOOP_OPEN
             && self.ring[id].state == L::Pending
             && fds.len() == 2
         {
@@ -312,8 +312,8 @@ impl Device {
         match self.ring[id].state {
             L::Pending => self.lring_free(id),
             L::Open => {
-                let hung_up = n <= 0 || m.kind != GPULOOP_CLOSE; // nobody to tell CLOSED, and the socket goes now
-                                                                 // the record is what frees the ring in the daemon: with no room for it the close is refused, not lost
+                let hung_up = n <= 0 || m.type_ != GPULOOP_CLOSE; // nobody to tell CLOSED, and the socket goes now
+                                                                  // the record is what frees the ring in the daemon: with no room for it the close is refused, not lost
                 if self.put(REC_CLOSE, id as u32, 0, 0) != 0 {
                     self.queue_full();
                     if !hung_up {

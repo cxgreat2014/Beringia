@@ -72,7 +72,7 @@ unset _beringia_n
 : "${BERINGIA_ASSETS:=$BERINGIA_WORK/assets/$MACOS_BUILD}"      # your own macOS 26 assets (never committed)
 : "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
 : "${BERINGIA_IIG:=$BERINGIA_DROIDVM/k27/iig}"                  # pre-generated iig outputs (Apple's iig is not public)
-: "${BERINGIA_GPUD_OUT:=$BERINGIA_WORK/gpu/remote}"             # beringia-gpud and its tests (gpu/remote/scripts/build.sh;
+: "${BERINGIA_GPUD_OUT:=$BERINGIA_BUILD/gpud}"                   # beringia-gpud and its tests (cargo xtask gpud; per worktree;
                                                                 # exported: the gpud artifact's {gpud_out}, tools/build/artifacts.py)
 
 # The golden image, chosen here and nowhere else: every run boots a copy of it (scripts/run/disk-copy.sh), and the entry
@@ -111,7 +111,7 @@ BERINGIA_XNU_MOD=beringia_xnu$BERINGIA_SFX
 BERINGIA_FB_DEV=/dev/beringia-fb$BERINGIA_SFX
 BERINGIA_FB_GEOMETRY=/sys/class/misc/beringia-fb$BERINGIA_SFX/geometry
 BERINGIA_CHAN_DEV=/dev/beringia-chan$BERINGIA_SFX	# the console channel (tools/beringia)
-BERINGIA_GPU_DEV=/dev/beringia-gpu$BERINGIA_SFX	# remote Metal devices' rings, for beringia-gpud (gpu/remote)
+BERINGIA_GPU_DEV=/dev/beringia-gpu$BERINGIA_SFX	# remote Metal devices' rings, for beringia-gpud (crates/gpud)
 BERINGIA_FS_DEV=/dev/beringia-fs$BERINGIA_SFX		# BeringiaFS's server end (tools/fs)
 BERINGIA_AUDIO_DEV=/dev/beringia-audio$BERINGIA_SFX	# the sound macOS plays (tools/audio)
 BERINGIA_NETDEV=beringia$bi

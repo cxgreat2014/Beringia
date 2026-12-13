@@ -4,8 +4,8 @@
 #
 #   scripts/ci/userspace.sh [OUT]       OUT: where the binaries go (default: a temporary directory)
 #
-# - gpu/remote: the ring alone (test/ringtest.c on ring.h and ringio.c), plain and sanitized; ring.h also compiled as
-#   C++ (the kext side is C++) and as C11 with -pedantic; gpudev.c compiled.
+# - native/include/beringia/ring.h compiled as C++ (the kext side is C++) and as C11 with -pedantic (the ring itself is
+#   tested in Rust: cargo test -p beringia-gpud --test ring, CI's rust job).
 # - gpu/dxg/test/ring (the macOS client's ring transport against a stand-in kext and daemon), when the tree has it: its
 #   own run.sh, which builds a sanitized variant itself.
 # - tests/chan/loopback.py (the console channel's daemon, CLI and multiplexer over a Unix socket), when the tree has
@@ -27,20 +27,13 @@ run() {   # run NAME LOG COMMAND...: PASS when the command succeeds, FAIL with t
 	else res FAIL "$name" "$(tail -3 "$logf" | tr '\n' ' ' | cut -c1-200)"; fi
 }
 
-# ---- gpu/remote
+# ---- native/include/beringia/ring.h, as the kext (C++) and the C clients include it
 cc=${CC:-cc} cxx=${CXX:-c++}
-inc=(-Igpu/remote -Inative/include -Inative/linux/host/include -Itests/gpu/kmod)
-run ringtest-build "$out/ringtest-build.log" "$cc" -O2 -g -Wall -Wextra -Werror -pthread "${inc[@]}" \
-	gpu/remote/test/ringtest.c gpu/remote/ringio.c -o "$out/ringtest"
-run ringtest-asan-build "$out/ringtest-asan-build.log" "$cc" -O1 -g -Wall -Wextra -Werror -pthread "${san[@]}" "${inc[@]}" \
-	gpu/remote/test/ringtest.c gpu/remote/ringio.c -o "$out/ringtest-asan"
-[ -x "$out/ringtest" ] && run ringtest "$out/ringtest.log" timeout 300 "$out/ringtest"
-[ -x "$out/ringtest-asan" ] && run ringtest-asan "$out/ringtest-asan.log" timeout 900 "$out/ringtest-asan"
+inc=(-Inative/include -Inative/linux/host/include -Itests/gpu/kmod)
 printf '#include "beringia/ring.h"\nint main(void) { struct bgr r; return (int)bgr_data_size(4096 + 2 * (1 << 20)) * 0 + (int)sizeof(r) * 0; }\n' \
 	> "$out/ring-include.c"
 run ring.h-c++ "$out/ring-cxx.log" "$cxx" -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ "${inc[@]}" "$out/ring-include.c"
 run ring.h-c11 "$out/ring-c11.log" "$cc" -std=c11 -pedantic -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" "$out/ring-include.c"
-run gpudev-compile "$out/gpudev.log" "$cc" -O2 -Wall -Wextra -Werror -fsyntax-only "${inc[@]}" gpu/remote/gpudev.c
 
 # ---- gpu/dxg/test/ring (gpu-xnu's), when present
 if [ -x gpu/dxg/test/ring/run.sh ] || [ -f gpu/dxg/test/ring/run.sh ]; then

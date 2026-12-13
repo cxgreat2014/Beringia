@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * The C API of viewer_link.c. The wire format it speaks is beringia/link.h, with
- * the protocol's description; beringia-wire is generated from that header (docs/adr/0015-rust-first-layout.md).
+ * The C API of viewer_link.c, the viewer's end. The wire format it speaks is beringia/link.h, with the protocol's
+ * description; beringia-wire is generated from that header (docs/adr/0015-rust-first-layout.md), and beringia-gpud's end
+ * is crates/gpud/src/display/link.rs.
  */
 #ifndef BERINGIA_GPU_VIEWER_LINK_H
 #define BERINGIA_GPU_VIEWER_LINK_H
@@ -18,51 +19,6 @@ struct bgr_link_frame_info {
 	uint64_t frame, seq, publish_ns, vbl;
 };
 
-
-/* ---- the daemon's end (beringia-gpud) ---- */
-
-struct bgr_link_server;
-
-/*
- * Bind the socket at path. owner is the uid allowed to connect besides root (the daemon's own). On
- * failure NULL and a message in err. The socket is 0600 in a 0700 directory; see bgr_link_socket_path.
- */
-struct bgr_link_server *bgr_link_server_create(const char *path, uid_t owner, char *err, size_t errlen);
-
-/* The listen fd: POLLIN when a viewer connects. -1 once destroyed. */
-int bgr_link_server_fd(const struct bgr_link_server *s);
-
-/*
- * Add the listen fd and one fd per connected viewer to pf[0..room), the listen fd first; returns how
- * many were added. Polled with the same array and count, bgr_link_server_polled() accepts viewers,
- * reads their HELLOs and drops hung-up ones. The two calls pair: nothing may add or remove a client
- * between them (accept() happens inside polled()).
- */
-int bgr_link_server_pollfds(struct bgr_link_server *s, struct pollfd *pf, int room);
-void bgr_link_server_polled(struct bgr_link_server *s, const struct pollfd *pf, int n);
-
-/*
- * Publish one frame: copy pixels (width x height, stride bytes per row, format BGR_LINK_FMT_*) into
- * the next slot, update the header, ring the viewers. The first call (or a call with another
- * geometry) builds the pool and sends SETUP to every connected viewer. 0 on success, -EINVAL for a
- * frame that cannot be published. Never blocks: a viewer whose socket is full loses the doorbell,
- * not the frame.
- */
-int bgr_link_server_publish(struct bgr_link_server *s, const void *pixels, uint32_t width, uint32_t height,
-			    uint32_t stride, uint32_t format, uint64_t seq, uint64_t vbl, uint32_t flags);
-
-/* "N clients, M published, K doorbells dropped" for the daemon's periodic line. */
-void bgr_link_server_stats(const struct bgr_link_server *s, char *buf, size_t len);
-
-/* BYE(SERVER_EXIT) to every viewer, close them, unlink the socket, unmap and close the pool. */
-void bgr_link_server_destroy(struct bgr_link_server *s);
-
-/*
- * In a process the daemon forked (a Metal serving process): close the listen socket, every viewer and
- * the pool, and unmap it, without unlinking the socket. The link belongs to the supervisor; a child
- * must not keep its fds open (or a viewer would not see EOF when the supervisor exits).
- */
-void bgr_link_server_child(struct bgr_link_server *s);
 
 /* ---- the viewer's end (tools/viewer/beringia-viewer) ---- */
 

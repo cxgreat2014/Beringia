@@ -28,7 +28,7 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 VIEWER = REPO / "tools/viewer"
-REMOTE = REPO / "gpu/remote"
+LINK = REPO / "native/linux/link"
 W, H = 320, 240
 SECONDS = 3
 DUMP_MS = 250
@@ -79,10 +79,10 @@ def run(cmd, **kw):
 
 def build(out):
     """beringia-viewer and fbgen built by tools/viewer/Makefile itself, in a copy of the sources it uses (tools/viewer
-    gpu/remote and native/include) under out, so the tree's own build is left alone. Returns the directory with the two programs."""
+    native/linux/link and native/include) under out, so the tree's own build is left alone. Returns the directory with the two programs."""
     skip = shutil.ignore_patterns("beringia-viewer", "fbgen", "xdg-shell.c", "xdg-shell-client.h", "*.o")
     shutil.copytree(VIEWER, out / "tools/viewer", ignore=skip)
-    shutil.copytree(REMOTE, out / "gpu/remote", ignore=shutil.ignore_patterns("*.o", "build", "test"))
+    shutil.copytree(LINK, out / "native/linux/link")
     shutil.copytree(REPO / "native/include", out / "native/include")   # viewer_link.h's format, beringia/link.h
     run(["make", "-s", "-C", out / "tools/viewer"])
     return out / "tools/viewer"

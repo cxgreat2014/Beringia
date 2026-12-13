@@ -3,7 +3,7 @@
 # ADR 0008 stage 1 on Linux alone: beringia-gpud, and the guest's side of the ring in xnulinux's client.c built for
 # Linux (crates/gpud-loopclient's libxnu_m2v_ring.a, linked into the test programs). No macOS.
 #
-#   gpu/remote/scripts/test-loopback.sh [--kmod] [capture-open|capture-rings] [ICD...]        dzn (default) and/or lvp
+#   crates/gpud/scripts/test-loopback.sh [--kmod] [capture-open|capture-rings] [ICD...]        dzn (default) and/or lvp
 #
 # - capture-open: the capture ring's opening path only (Task A2): an OPEN with flags BERINGIA_GPU_OPEN_CAPTURE must be
 #   accepted and reach gpud's capture route, with no Metal serving process forked, while an undefined flag (4) must be
@@ -21,20 +21,20 @@
 #   user by tests/gpu/run.sh): the daemon on /dev/beringia-gpu9, the client on the stand-in for the guest's end,
 #   /dev/beringia-gpu9-guest, which makes the ring in kernel pages and makes the host calls with interrupts off.
 #
-# - ringtest: the ring alone (framing, wrap-around, messages longer than the ring, a broken counter; latency).
 # - t2, t3: xnulinux's tests through the ring. t3's last part kills the daemon with -9 (its supervisor; the serving
 #   process dies with it) and expects the committed command buffer to fail.
-# - bgr10: test/bgr10.c, BGR10A2Unorm as a render target (CoreDisplay's GPU pass renders into it), through the ring
+# - bgr10: crates/gpud-loopclient/tests/c/bgr10.c, BGR10A2Unorm as a render target (CoreDisplay's GPU pass renders into it), through the ring
 #   and against the bridge in the process: clears, draws, write masks, blends and the blend constant read back as
 #   Metal's bytes, and sampled.
-# - bench (dzn only): test/bench.c through the ring, without spinning, with a 4 MiB ring (T1's largest; not with
+# - bench (dzn only): crates/gpud-loopclient/tests/c/bench.c through the ring, without spinning, with a 4 MiB ring (T1's largest; not with
 #   --kmod, whose stand-in takes its pages from the page allocator), and without --kmod over TCP to the same daemon on
 #   127.0.0.1 and against the bridge in the process. During the bench's idle part the serving process's CPU time is
 #   sampled by thread (/proc/PID/task/*/schedstat).
 # - kill (dzn only): a client killed with -9 leaves no serving process; a serving process, and the daemon, killed with
 #   -9 fail the client (bench's empty commit+wait loop, which ends at the first failed wait); the time from the kill to
 #   the client's exit.
-# Needs build.sh's output, gpu/dxg/scripts/build-dzn.sh's dzn and test-m2v-remote.sh's t2.metallib. BENCH_N (10000),
+# The ring alone is a Rust test (cargo test -p beringia-gpud --test ring). Needs `cargo xtask gpud`'s output,
+# gpu/dxg/scripts/build-dzn.sh's dzn and test-m2v-remote.sh's t2.metallib. BENCH_N (10000),
 # BENCH_IDLE (10 s). Output: $BERINGIA_GPUD_OUT/results/ (or results-kmod/; summary.txt).
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
@@ -64,7 +64,7 @@ sock=$out/gpu.sock
 cache=$dzn/cache/m2v
 icds=("$@")
 [ ${#icds[@]} -gt 0 ] || icds=(dzn)
-[ -x "$out/beringia-gpud" ] || die "run gpu/remote/scripts/build.sh first"
+[ -x "$out/beringia-gpud" ] || die "run cargo xtask gpud first"
 [ -f "$metallib" ] || die "no $metallib: run gpu/dxg/scripts/test-m2v-remote.sh once"
 [ -f "$dzn/dzn_icd.json" ] || die "run gpu/dxg/scripts/build-dzn.sh first"
 export MESA_SHADER_CACHE_DIR=$dzn/cache/mesa
@@ -131,7 +131,7 @@ check() {   # check NAME COMMAND...: run, log, record the exit status, the time 
 	t0=$(date +%s%N)
 	timeout 600 "$@" > "$results/$name.log" 2>&1 || rc=$?
 	printf '%-22s exit %-3s %7d ms  %s\n' "$name" "$rc" $((($(date +%s%N) - t0) / 1000000)) \
-		"$(grep -E 'as expected|WRONG|FAILED|ringtest:|^(PASS|FAIL):' "$results/$name.log" | tail -1 | cut -c1-100)" |
+		"$(grep -E 'as expected|WRONG|FAILED|^(PASS|FAIL):' "$results/$name.log" | tail -1 | cut -c1-100)" |
 		tee -a "$summary"
 }
 threads_ns() {   # one line per thread of process $1: tid, CPU ns, name
@@ -162,7 +162,7 @@ capture_open_mode() {
 	local file=$dzn/dzn_icd.json log=$results/capture-open-gpud.log client=$results/capture-open.log
 	local bad=$results/capture-open-badflag.log rc=0 routed=0 child pid forked
 	[ -f "$file" ] || die "no ICD manifest for dzn"
-	[ -x "$out/capture-open-test" ] || die "run gpu/remote/scripts/build.sh first"
+	[ -x "$out/capture-open-test" ] || die "run cargo xtask gpud first"
 	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_SINK=1
 	env "${ring_env[@]}" "$out/capture-open-test" 2 1500 > "$client" 2>&1 &
 	pid=$!
@@ -200,7 +200,7 @@ capture_rings_mode() {
 	local file=$dzn/dzn_icd.json log=$results/capture-rings-gpud.log client=$results/capture-rings.log
 	local rc=0 a b asurf asum bsurf bsum
 	[ -f "$file" ] || die "no ICD manifest for dzn"
-	[ -x "$out/capture-rings-test" ] || die "run gpu/remote/scripts/build.sh first"
+	[ -x "$out/capture-rings-test" ] || die "run cargo xtask gpud first"
 	start_gpud "$log" "$file" BERINGIA_VIEWER_LINK=0 BERINGIA_CAPTURE_CHECK=1 BERINGIA_CAPTURE_SINK=1
 	env "${ring_env[@]}" "$out/capture-rings-test" > "$client" 2>&1 || rc=1
 	stop_gpud
@@ -232,7 +232,6 @@ if [ "$mode" = capture-rings ]; then
 	exit
 fi
 
-[ -x "$out/ringtest" ] && check ringtest "$out/ringtest"
 
 for icd in "${icds[@]}"; do
 	file=$(icd_file "$icd")

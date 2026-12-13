@@ -31,7 +31,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "beringia/abi.h"
-#include "gpudev.h"
+#include "beringia/gpu_loop.h"
 #include "gputest.h"
 #include "beringia/ring.h"
 

@@ -3,7 +3,7 @@
 """Tests for tools/viewer/viewer-dump.c: the viewer's frame dump.
 
 The viewer writes each dumped frame (a commit, or the shown picture a look found unchanged) as cap-<epoch_ms>.png
-(gpu/remote/shots.c: 8-bit RGBA, the wl_shm buffer's B, G, R, X reordered, the X byte kept) and a line in the
+(tools/viewer/shots.c: 8-bit RGBA, the wl_shm buffer's B, G, R, X reordered, the X byte kept) and a line in the
 directory's frames.tsv; a frame with the pixels of the one before is the line alone ("=prev"), not a file. The PNGs are
 decoded with tools/debug/shots.py, the hashes checked with hashlib: both independent of the C under test.
 """
@@ -15,7 +15,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SRC = [os.path.join(REPO, "tools", "viewer", "viewer-dump.c"), os.path.join(REPO, "gpu", "remote", "shots.c")]
+SRC = [os.path.join(REPO, "tools", "viewer", "viewer-dump.c"), os.path.join(REPO, "tools", "viewer", "shots.c")]
 
 MAIN = r"""
 #include <stdio.h>
@@ -86,7 +86,7 @@ def compile_harness(tmp):
         f.write(MAIN)
     exe = os.path.join(tmp, "dump-harness")
     r = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                        "-I", os.path.join(REPO, "tools", "viewer"), "-I", os.path.join(REPO, "gpu", "remote"),
+                        "-I", os.path.join(REPO, "tools", "viewer"), 
                         "-o", exe, main_c] + SRC + ["-lz"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return exe

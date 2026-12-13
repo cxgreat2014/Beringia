@@ -25,7 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "beringia/abi.h"
-#include "gpudev.h"
+#include "beringia/gpu_loop.h"
 #include "beringia/ring.h"
 #include "beringia/capture.h"
 

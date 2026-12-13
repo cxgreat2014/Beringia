@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The stage 1 ring alone (was gpu/remote/test/ringtest.c), both sides in one process on a ring in a memfd, doorbells
+//! The stage 1 ring alone (was the C ringtest.c), both sides in one process on a ring in a memfd, doorbells
 //! on eventfds: a stream of messages with answers, round trips, a broken counter; and the Rust host against the C
 //! guest (native/include/beringia/ring.h, which the kext and the macOS client run), both ways.
 use beringia_gpud::cref::CRing;

@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "beringia/abi.h"
-#include "gpudev.h"
+#include "beringia/gpu_loop.h"
 #include "beringia/ring.h"
 #include "beringia/capture.h"
 #include "capture_ring.h"
@@ -108,7 +108,7 @@ struct ring {
 	struct bgr guest;
 };
 
-/* gpudev_kick: the guest rings the daemon's eventfd; an eventfd counter that is already nonzero is fine. */
+/* the guest's kick: it rings the daemon's eventfd; an eventfd counter that is already nonzero is fine. */
 static void ring_kick(struct ring *r)
 {
 	uint64_t one = 1;

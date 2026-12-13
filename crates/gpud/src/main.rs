@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! beringia-gpud (gpu/remote/README.md; crates/gpud/README.md from task 2.8): the command line (cli), then xnulinux's TCP server or the rings.
+//! beringia-gpud (crates/gpud/README.md): the command line (cli), then xnulinux's TCP server or the rings.
 use beringia_gpud::cli::{parse, Error, Mode};
 use beringia_gpud::serving::Config;
 use beringia_gpud::supervisor::supervise;

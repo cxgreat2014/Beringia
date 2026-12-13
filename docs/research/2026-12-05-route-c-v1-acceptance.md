@@ -66,17 +66,17 @@ deliberately PENDING everywhere; see section 4.
 | Task | Delivered | Commit(s) | Local evidence (this machine) | Real gate |
 |---|---|---|---|---|
 | A1 | capture wire format and chunked ring parser | `795a40b` | `capture-ring-test`: 8.29 MB through a 64 KiB ring, checksum, `-EINVAL`/`-EPIPE`/`-ETIMEDOUT`; final sizes are meta 72 B / frame 96 B after C0 | PENDING |
-| A2 | capture open path: guest flag, host mask, gpud routing | `6226f08` | `gpu/remote/scripts/test-loopback.sh capture-open` PASS; the kmod case is written but not run here (this WSL has no matching module headers) | PENDING |
+| A2 | capture open path: guest flag, host mask, gpud routing | `6226f08` | `test-loopback.sh capture-open` PASS (the script was in gpu's remote directory then; `crates/gpud/scripts/test-loopback.sh` since the Rust migration's step 2); the kmod case is written but not run here (this WSL has no matching module headers) | PENDING |
 | A3 | gpud per-surface two-slot state machine | `6f65378`, `c1a7559`, `59b02a1` | `capture-surface-test` 11/11: assembly, partial drop, epoch, ACK, 500 ms STALLED, per-ring unmap, `total_len == stride * height` and geometry validation (bad frames dropped whole) | PENDING |
 | A4 | ScreenCaptureKit capture agent | `5c3be36`, `91b92a0` | `tests/gpu/build-agent-check.sh` PASS (cross-build, Mach-O magic, ScreenCaptureKit/IOSurface, usage strings) | PENDING |
-| B1 | viewer-link v2 multi-surface pool and ACK | `5090b10`, `7d91808` | `tests/gpu/viewer-link2.sh` PASS (SETUP/FRAME/UNMAP, ACK, reconnect, 25 runs) | PENDING |
+| B1 | viewer-link v2 multi-surface pool and ACK | `5090b10`, `7d91808` | `viewer-link2.sh` PASS (SETUP/FRAME/UNMAP, ACK, reconnect, 25 runs; its C server half is now `crates/gpud/src/display/link2.rs`, tested by `crates/gpud/tests/link2.rs`) | PENDING |
 | B2 | vail-relay v2 and ACK forwarding | `8fb5e30`, `2522165` | `tools/winview/vail_relay2_test.py` PASS (surfaces, seqlock, ACK forwarding, stall, input records) | PENDING |
 | B3 | Windows VAIL v2 mapper and fake producer | `6450c21` | `tools/winview/vail2_present_test.py` mapper phases PASS (missing/corrupt section rejected) | PENDING |
 | C1 | multi-surface native presenter | `fff78c0` | `tools/winview/vail2_present_test.py` presenter phases PASS (one HWND per surface, Present-then-ACK, no surface-0 window) | PENDING |
 | C0 | guest window origin across every layer | `32a714c` | four suites plus `tests/gpu/build-agent-check.sh` PASS with `BGR_CAPTURE_VERSION 2` | PENDING |
 | C2 | window lifecycle and input bridge | `f2f54b8`, `a4d23fd`, `7a14b57`, `2ce547a` | presenter lifecycle/input/eviction phases and the relay input phase PASS; Alt+F11 and bare-F11 repeat sequences covered | PENDING |
 | C3 | end-to-end runner and real-run checklists | `9a36f09`, `e7ad559`, `c6b9efb` | `tests/gpu/route-c-e2e.py`: 6/6 local stages PASS (including the new `capture-chain`); missing-binary failure path, `--list`, `--real`, `--soak` refusal PASS | PENDING |
-| C4 | acceptance note, docs check, install/fallback docs | `0df1e0d` (base `c6b9efb`) | `tests/gpu/route-c-docs-check.py` PASS (also with `--work-dir`/`--out-dir`); C3 runner re-run (section 3) | PENDING |
+| C4 | acceptance note, docs check, install/fallback docs | `0df1e0d` (base `c6b9efb`) | `tests/gpu/route-c-docs-check.py` PASS (also with its build-root options); C3 runner re-run (section 3) | PENDING |
 
 The task reports under `.superpowers/sdd/2026-12-05-route-c-v1/` hold the full per-task
 evidence (RED/GREEN output, review rounds and deferred minors). The deferred minors are not
@@ -94,15 +94,15 @@ python -I //wsl.localhost/Ubuntu-24.04/home/solar/wt/gpu-main/tests/gpu/route-c-
   --out //wsl.localhost/Ubuntu-24.04/home/solar/beringia-work/build/route-c/e2e
 ```
 
-The runner builds `gpu/remote/scripts/build.sh`, `tests/gpu/build-agent-check.sh` and
+The runner builds with `cargo xtask gpud`, `tests/gpu/build-agent-check.sh` and
 `tools/winview/build.sh`, then runs:
 
 | Stage | Suite | Covers |
 |---|---|---|
-| `capture-ring` | `gpu/remote/test/capture_ring_test.c` | chunk send/parse, `-EPIPE`, `-ETIMEDOUT`, the kick callback (unit-level; gpud does not arm it for capture rings), 1080p through a 64 KiB ring |
-| `capture-surface` | `gpu/remote/test/capture_surface_test.c` | two-slot registry, partial frames, epoch, ACK, 500 ms STALLED, `total_len == stride * height` and geometry validation |
+| `capture-ring` | `tools/macos/test/capture_ring_test.c` | chunk send/parse, `-EPIPE`, `-ETIMEDOUT`, the kick callback (unit-level; gpud does not arm it for capture rings), 1080p through a 64 KiB ring |
+| `capture-surface` | `crates/gpud/tests/capture_surface.rs` | two-slot registry, partial frames, epoch, ACK, 500 ms STALLED, `total_len == stride * height` and geometry validation |
 | `capture-chain` | `tests/gpu/route-c-chain.sh` | capture ring -> real gpud loopback -> real viewer-link v2 -> fake relay: SETUP/FRAME/UNMAP/ACK, frame-1 checksum, 1080p >=55 fps end to end |
-| `viewer-link2` | `tests/gpu/viewer-link2.sh` | viewer-link v2 SETUP/FRAME/UNMAP and ACK/STOP |
+| `viewer-link2` | `crates/gpud/tests/link2.rs` | viewer-link v2's daemon end: SETUP/FRAME/UNMAP, ACK, one relay, the reconnect replay |
 | `vail-relay2` | `tools/winview/vail_relay2_test.py` | relay into VAIL v2, ACK forwarding, stall, input records |
 | `vail2-present` | `tools/winview/vail2_present_test.py` | native presenter, one window per surface, Present-then-ACK, lifecycle, eviction |
 
@@ -130,10 +130,10 @@ reports capture-probe/capture-agent/capture-presenter/capture-soak as PENDING in
 The stage runners can also be invoked one at a time; the plan's per-stage commands are:
 
 ```
-bash gpu/remote/scripts/build.sh && "$BERINGIA_WORK/gpu/remote/capture-ring-test"
-bash gpu/remote/scripts/build.sh && "$BERINGIA_WORK/gpu/remote/capture-surface-test"
+cargo xtask gpud && "$BERINGIA_GPUD_OUT/capture-ring-test"
+cargo test -p beringia-gpud --test capture_surface
 bash tests/gpu/route-c-chain.sh
-bash tests/gpu/viewer-link2.sh
+cargo test -p beringia-gpud --test link2
 python -I tools/winview/vail_relay2_test.py --out "$BERINGIA_WORK/build/route-c"
 python -I tools/winview/vail2_present_test.py --out "$BERINGIA_WORK/build/route-c"
 ```
@@ -153,12 +153,12 @@ and `--real` plus the two Windows-side test runners with `--help`. It never boot
 runq and never runs a stage. A missing path, a gate wrongly marked PASS or a failing probe
 exits nonzero.
 
-The C3 runner writes two separate roots: `gpu/remote/scripts/build.sh` puts the `gpu/remote`
-test binaries under `$BERINGIA_WORK`, while `tests/gpu/route-c-e2e.py` puts the `winview`
-binaries under its `--out`. The checker takes both explicitly:
+The C3 runner writes two separate roots: `cargo xtask gpud` puts the capture test binaries in
+`$BERINGIA_GPUD_OUT`, while `tests/gpu/route-c-e2e.py` puts the `winview` binaries under its `--out`.
+The checker takes both explicitly:
 
 ```
-python -I tests/gpu/route-c-docs-check.py --work-dir "$BERINGIA_WORK" \
+python -I tests/gpu/route-c-docs-check.py --gpud-dir "$BERINGIA_GPUD_OUT" \
   --out-dir "$BERINGIA_WORK/build/route-c/e2e-c4"
 ```
 

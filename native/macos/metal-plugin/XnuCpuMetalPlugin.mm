@@ -946,7 +946,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
 }
 /*
  * ADR 0008 stage 3, Cut 1. The plugin cannot hand a Linux daemon an IOSurface or a dzn OPAQUE_FD: the IOSurface is in
- * this (macOS) process and OPAQUE_FD is not mappable by the daemon (gpu/remote/gpud.c, display_image_put). So the
+ * this (macOS) process and OPAQUE_FD is not mappable by the daemon (crates/gpud/src/display/images.rs, Table::put). So the
  * plugin only names the texture; the serving process on the Linux side (same ring) reads the texture it already holds
  * into a memfd and registers that regular file with the supervisor through the ring's image channel
  * (bgr_gpud_image_register). This call is the generated-op path of xnu_m2v.h/gen.py: a message with the texture's id

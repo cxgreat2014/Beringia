@@ -1,52 +1,62 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # beringia-gpud: the Linux side of a remote Metal device (ADR 0008, stage 1)
 
-Stage 0 ([gpu/dxg](../dxg/README.md)) sent a macOS process's Metal calls (`xnu_m2v.h`) to xnulinux's `xm2v-server`
+Stage 0 ([gpu/dxg](../../gpu/dxg/README.md)) sent a macOS process's Metal calls (`xnu_m2v.h`) to xnulinux's `xm2v-server`
 over TCP. Stage 1 replaces TCP with one shared-memory ring per Metal device, with doorbells both ways, so that a
-sandboxed process (which may not open sockets) can use it. This directory is the Linux half:
+sandboxed process (which may not open sockets) can use it. This crate is the Linux half:
 
-- `beringia-gpud`: `xm2v-server` on the ring, one process per device on dzn, unprivileged;
-- the ring itself (`native/include/beringia/ring.h`), shared by both sides;
+- `beringia-gpud`: `xm2v-server` on the ring, one process per device on dzn, unprivileged; it also serves the display
+  pipe's ring and the capture agent's ring itself, and hands their frames to the viewer and the relay;
+- the ring itself (`native/include/beringia/ring.h`), shared by both sides, and its Rust reading (`src/ring.rs`);
 - a loopback test that needs no host module and no macOS: the ring in a memfd shared by the daemon and xnulinux's
-  `client.c` built for Linux;
+  `client.c` built for Linux (`../gpud-loopclient`);
 - the same test through the host module's code: `tests/gpu`, where a test module builds `native/linux/host/gpu.c` with a stand-in
   for the guest's end.
 
-The host module's half is `native/linux/host/gpu.c` ([below](#devberingia-gpu-hostgpuc)): `/dev/beringia-gpu` for each instance and
+The host module's half is `native/linux/host/gpu.c` ([below](#devberingia-gpu-nativelinuxhostgpuc)): `/dev/beringia-gpu` for each instance and
 the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's user client, the XNU device events,
 `client.c`'s ring transport on macOS) is not here. Everything below was measured on 2026-12-01 and 02 in WSL
-(Ubuntu-24.04, 20 CPUs) on the RTX 3060 Ti; where a hosted macOS run used 4 of the CPUs meanwhile, it says so.
+(Ubuntu-24.04, 20 CPUs) on the RTX 3060 Ti, with the daemon then written in C; where a hosted macOS run used 4 of the
+CPUs meanwhile, it says so. The daemon has been Rust since the migration's step 2 (ADR 0015), measured against the C one
+by the same tests.
 
 ## Build and test
 
     gpu/dxg/scripts/build-dzn.sh                 # dzn, once
     gpu/dxg/scripts/test-m2v-remote.sh           # the bridge for Linux and t2.metallib, once
-    gpu/remote/scripts/build.sh                  # -> $BERINGIA_GPUD_OUT/ (scripts/lib/env.sh: $BERINGIA_WORK/gpu/remote/)
-    gpu/remote/scripts/test-loopback.sh [dzn|lvp ...]   # -> $BERINGIA_GPUD_OUT/results/summary.txt
-    gpu/remote/scripts/test-alloc-churn.sh       # dzn: the D3D12 allocations of the bench's steady state (at most 60)
+    cargo xtask gpud                             # -> $BERINGIA_GPUD_OUT/ (scripts/lib/env.sh: $BERINGIA_BUILD/gpud/)
+    cargo test -p beringia-gpud                  # the ring, the display and capture paths, the links, the dumps
+    crates/gpud/scripts/test-loopback.sh [dzn|lvp ...]   # -> $BERINGIA_GPUD_OUT/results/summary.txt
+    crates/gpud/scripts/test-alloc-churn.sh      # dzn: the D3D12 allocations of the bench's steady state (at most 60)
     make -C tests/gpu/kmod KDIR=$LINUX_KDIR      # the test module (tests/gpu/run.sh builds it too)
     sudo tests/gpu/run.sh                        # as root, alone on the machine (the run queue)
 
-`build.sh` fetches xnulinux at the commit [`xnulinux.sh`](../dxg/scripts/xnulinux.sh) pins (`4a9ff2d`, GPL-2.0-or-later)
-and compiles its `server.c` and `client.c` from that checkout with the patches of
-[`../../patches/xnulinux/`](../../patches/xnulinux/) applied (the ring transport, the fused display operations, the
-readbacks on threads of their own, the meters): nothing of xnulinux is copied here. `gpud.c` includes `server.c` with `recv`, `send`, `main` and `pthread_create` defined to its own
-functions, and `crates/gpud-loopclient` includes `client.c` with `recv`, `send` and `connect` defined likewise. Outside a ring
-those functions are the socket calls. It builds in a few seconds, with no warnings under xnulinux's flags.
+`cargo xtask gpud` (`xtask/src/gpud.rs`) fetches xnulinux at the commit
+[`xnulinux.sh`](../../gpu/dxg/scripts/xnulinux.sh) pins (`4a9ff2d`, GPL-2.0-or-later) and compiles its `server.c` and
+`client.c` from that checkout with the patches of [`../../patches/xnulinux/`](../../patches/xnulinux/) applied (the
+ring transport, the fused display operations, the readbacks on threads of their own, the meters): nothing of xnulinux
+is copied here, and that C is the only C of the daemon (the user's choice, ADR 0015). `c/server_glue.c` includes
+`server.c` with its socket reads and writes, its threads, its `device_open`, its display hooks and the 44 bridge calls
+the trace notes renamed to Rust (`c/hooks.h` and `c/trace.h`, made by `cargo xtask bindings` from `src/hooks.rs` and
+`src/trace.rs`); `../gpud-loopclient` includes `client.c` with `recv`, `send` and `connect` renamed likewise. Outside a
+ring those functions are the socket calls. The bridge's Rust layouts (`src/m2v.rs`) are generated from `xnu_m2v.h`.
+The test programs that drive the daemon as the guest's Metal API would are C against that API, built by the same
+command.
 
 | File | What |
 |---|---|
 | `native/include/beringia/ring.h` (MIT) | The ring as either side sees it: counters, the framing of the messages, when to ring. No OS calls; compiles as C and C++ |
-| `ringio.c`, `ringio.h` | Blocking reads and writes for Linux user space: spin, then sleep on an eventfd |
-| `gpudev.c`, `gpudev.h` | The daemon's view of `/dev/beringia-gpu`, and the loopback stand-in for it (`loop:PATH`) |
-| `gpud.c` | `beringia-gpud`: the supervisor and the per-ring processes around `server.c`'s `serve()` |
-| `gputrace.c`, `gputrace.h` | Debugging aids in each serving process: the library dump, the trace, the snapshots (below) |
-| `present_dump.c`, `present_dump.h` | A debugging aid in the supervisor: the presented images as PNGs on the guest's clock (below); `../../tests/gpu/present-dump.sh` tests it alone |
-| `shots.c`, `shots.h` | Screenshots as lossless PNGs and a directory's `frames.tsv`, a repeated frame a line and not a file (the format: `../../tools/debug/shots.py`); the present dump's and `../../tools/viewer`'s frame dump's writer |
+| `src/ring.rs`, `src/ringio.rs` | The ring in Rust; blocking reads and writes for Linux user space: spin, then sleep on an eventfd |
+| `src/device.rs`, `src/loopdev.rs` | The daemon's view of `/dev/beringia-gpu`, and the loopback stand-in for it (`loop:PATH`, `native/include/beringia/gpu_loop.h`); the guest's side of a ring for tests |
+| `src/supervisor.rs`, `src/serving.rs`, `src/hooks.rs` | The supervisor and the per-ring processes around `server.c`'s `serve()` |
+| `src/display/` | The display ring: PRESENT answers, the image table and channels, the viewer link's daemon end, the framebuffer source |
+| `src/capture/` | The capture ring: the parser and the surface registry; `src/display/link2.rs`: viewer link v2's daemon end |
+| `src/revoke.rs` | The rings the host takes back before their close (SIGBUS) |
+| `src/trace.rs`, `src/budget.rs`, `src/metrics.rs` | Debugging aids in each serving process: the library dump, the trace, the snapshots (below); the frame budgets |
+| `src/present_dump.rs`, `src/shots.rs` | A debugging aid in the supervisor: the presented images as PNGs on the guest's clock (below), and the PNG and `frames.tsv` writer (the format: `../../tools/debug/shots.py`) |
 | `scripts/trace-summary.py`, `scripts/snap2png.py` | A trace's summary; PNGs of a snapshot's textures |
-| `test/ringtest.c` | The ring alone, no GPU |
-| `test/bench.c` | The stage 1 measurements, through any `libxnu_m2v` |
-| `test/bgr10.c` | `BGR10A2Unorm` as a render target ([below](#bgr10a2unorm-on-dzn)), through any `libxnu_m2v` |
+| `tests/` | The Rust tests: the ring alone, the device, the display and capture paths, both links, the present dump, TCP |
+| `../gpud-loopclient/tests/c/bench.c`, `bgr10.c`, `display_readback.c`, `readback_offload.c`, `capture_*_test.c` | The stage 1 measurements and the C programs that drive the daemon, through any `libxnu_m2v` |
 | `scripts/test-loopback.sh` | The loopback test, on the daemon's loopback device or (`--kmod`) through the test module |
 | `../../native/linux/host/gpu.c`, `../../native/include/beringia/gpu_dev.h` | `/dev/beringia-gpu` and `bh_gpu_*` |
 | `../../tests/gpu/kmod/`, `../../tests/gpu/run.sh` | The test module (`native/linux/host/gpu.c` as instance 9 and a stand-in for the guest's end) and its test |
@@ -57,10 +67,10 @@ those functions are the socket calls. It builds in a few seconds, with no warnin
 The rings are instance N's (`-i`, else `BERINGIA_INSTANCE`, else 0): `/dev/beringia-gpu` for instance 0,
 `/dev/beringia-gpuN` for instance N ([ADR 0009](../../docs/adr/0009-two-instances.md)). `-d` names another device:
 a path, or `loop:PATH` for the loopback device on a unix socket. Environment: `XM2V_STATS` (each serving process
-prints `server.c`'s and the ring's counters every 10 s and when its ring closes), `BERINGIA_GPU_SPIN_US` (default 50),
-`BERINGIA_GPUD_WARM=0` (no warm process: a serving process is forked per ring, below), `BERINGIA_GPUD_PIPELINES=0`
-(no journal of the first ring's pipeline states, below),
-and for debugging (`gputrace.c`, and `present_dump.c` in the supervisor; the files hold the guest's libraries and
+prints `server.c`'s and the ring's counters and its frame budgets every 10 s, and the counters when its ring closes),
+`BERINGIA_GPU_SPIN_US` (default 50), `BERINGIA_GPUD_WARM=0` (no warm process: a serving process is forked per ring,
+below), `BERINGIA_GPUD_PIPELINES=0` (no journal of the first ring's pipeline states, below),
+and for debugging (`src/trace.rs`, and `src/present_dump.rs` in the supervisor; the files hold the guest's libraries and
 pixels, Apple's among them, and stay on the machine):
 - `BERINGIA_GPUD_DUMP_LIBS=DIR`: each library a guest hands a serving process is written to DIR once, as
   `LENGTH-HASH.metallib`, and logged as `[pid] library LENGTH-HASH`, so that a failing lookup or compile can be
@@ -70,15 +80,15 @@ pixels, Apple's among them, and stay on the machine):
   `scripts/trace-summary.py` sums it up.
 - `BERINGIA_GPUD_SNAP=SECONDS,COUNT` with the trace: the textures of COUNT command buffers from SECONDS on, read back
   once each completes, into `DIR/snapN-PID/`; `scripts/snap2png.py` makes PNGs.
-- `BERINGIA_GPUD_PRESENT_DUMP=DIR`: the registered image each PRESENT shows (the one `display_lookup_image` finds, also
+- `BERINGIA_GPUD_PRESENT_DUMP=DIR`: the registered image each PRESENT shows (the one the display ring's lookup finds, also
   for a held PRESENT published later), before it goes to the viewer, as
   `DIR/present-gMS-sidSID-seedSEED-WxH.png` (`present-g%08llu-sid%u-seed%08x-%ux%u.png`; 8-bit RGBA, lossless: the
-  surface's B, G, R, A bytes reordered, the A byte kept, `shots.c`) with a line in `DIR/frames.tsv` (time column
+  surface's B, G, R, A bytes reordered, the A byte kept, `src/shots.rs`) with a line in `DIR/frames.tsv` (time column
   `guest_ms`), logged as `present-dump: g=MS sid=SID seed=SEED file=PATH`. An image with the pixels and size of the
   last one recorded, whatever its surface, is its `frames.tsv` line alone (`=prev`) and logged `file==prev`; the format
   is described in `../../tools/debug/shots.py`. MS is the
   PRESENT's `guest_ns` in ms: the guest's `mach_absolute_time()`, zero at XNU's `rtclock_early_init` early in boot, the
-  clock of the `FRAME` lines' `guest_ns` (`present_dump.c` traces it; `kern.boottime` is later than that zero by the
+  clock of the `FRAME` lines' `guest_ns` (`src/present_dump.rs` traces it; `kern.boottime` is later than that zero by the
   uptime when the calendar was set). `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS` (default `0-120000`, the end
   not included), `BERINGIA_GPUD_PRESENT_DUMP_EVERY_MS` (default 250: the least guest time after the last frame recorded)
   and `BERINGIA_GPUD_PRESENT_DUMP_MAX` (default 240 files; a repeated frame's line is not one; a 1280x800 boot or desktop
@@ -90,8 +100,8 @@ pixels, Apple's among them, and stay on the machine):
   written over`), so give each boot its own DIR.
 - `BERINGIA_GPUD_ICD`: another driver's manifest in place of the command line's (lavapipe's, to tell dzn's part in a
   rendering from the path's; T12 used it that way, `docs/adr/0008-remote-metal-device.md`).
-`build.sh` takes `BERINGIA_M2V_BRIDGE`, another build's directory of `libxnu_m2v.so` (a bridge against a metal2vulkan
-tree with a patch under test), which the daemon and the `-local` tests then load.
+The daemon and the `-local` tests load the bridge `cargo xtask gpud` built them against
+(`$BERINGIA_WORK/gpu/dzn/m2v-bridge/target/release`).
 The loopback client takes `XM2V_RING=PATH` (the loopback device) or `XM2V_RING=dev:PATH` (the test module's stand-in
 for the guest), `XM2V_REMOTE=host:port` (any; `client.c` wants one) and `XM2V_RING_DATA` (data_size in bytes, default
 1 MiB).
@@ -154,7 +164,7 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
   it (`PR_SET_PDEATHSIG`). The device's release (`native/linux/host/gpu.c`), once every process and mapping is gone, marks the rest
   `DEAD`.
 - Waits: `server.c` runs every wait on a thread it creates for it, so that what the wait needs can still arrive.
-  `gpud.c`'s `pthread_create` answers the wait of a command buffer that is done already at once, and gives the others
+  gpud's `pthread_create` (`src/hooks.rs`, `gpud_spawn`) answers the wait of a command buffer that is done already at once, and gives the others
   to threads that stay (one per wait in progress).
 - It warns if run as root. It needs `/dev/dxg` and the device (0600; `boot.sh` gives it to the tree's owner), nothing
   else. Keeping it off XNU's CPUs is the launcher's job (`taskset`).
@@ -187,7 +197,7 @@ is [`gpu_dev.h`](../../native/include/beringia/gpu_dev.h). What it adds to T1 as
 - `bh_gpu_reset()`, for the end of a run, revokes every ring at once and sends the daemon a `CLOSE` for each. The
   supervisor's own rings (display, capture) can so be gone before it reads their `CLOSE`: a touch of one is SIGBUS,
   which the supervisor takes by putting anonymous pages where the ring was; it stops serving it and confirms the
-  `CLOSE` as usual (`gpud.c`, `on_ring_sigbus`). Until 2026-12-07 that SIGBUS ended the daemon at the end of display acceptance and
+  `CLOSE` as usual (`src/revoke.rs`). Until 2026-12-07 that SIGBUS ended the daemon at the end of display acceptance and
   T12 trial runs (root-fix Task 7: four of WSL's core dumps read, all in the display ring's `bgr_sleep_end`).
 - `/sys/class/misc/beringia-gpu/stats`: `daemon N open N closing-or-dead N events N dropped N forced N kicks N rung N`
   (whether a daemon has the device; rings open, and closing or dead; device events raised, and counted before the
@@ -207,7 +217,7 @@ handling of waits as it is here, every check passing in each:
 - `kill -9`: of a client, its serving process is gone and the close confirmed; of the serving process, the client's
   next wait fails 87-113 ms later (six runs); of the supervisor, 12 ms later. No daemon process is left.
 
-`test/bench.c` on dzn, the median of each measurement (the lowest and highest of the three runs):
+`../gpud-loopclient/tests/c/bench.c` on dzn, the median of each measurement (the lowest and highest of the three runs):
 
 | | ring, T1 doorbells | ring, exact doorbells | ring, 4 MiB | ring, no spinning | TCP, 127.0.0.1 | the bridge in the process |
 |---|---|---|---|---|---|---|
@@ -227,7 +237,7 @@ handling of waits as it is here, every check passing in each:
   range as the ring. The bridge alone does an empty commit+wait in 5-26 µs. The rest is a thread handing over to
   another on each side: `client.c`'s reader thread wakes the caller with a condition variable, and `server.c` waits on
   a thread of its own.
-- `server.c` created that thread for every wait. Before `gpud.c` answered a finished command buffer's wait at once and
+- `server.c` created that thread for every wait. Before gpud answered a finished command buffer's wait at once and
   kept threads for the others, the T1 bench's median was 84-158 µs (four runs).
 - A 4 MB read-back takes 4-5 ms (about 1 GB/s), against 119 ms over TCP from macOS on `beringia0` in stage 0 (which was
   `BeringiaNet`). TCP on the loopback interface is no faster, and the bridge alone takes about 1 ms. From the code,
@@ -296,7 +306,7 @@ and `replaceRegion` are unchanged and sampling keeps the twin's swizzle; a fragm
 colour input from it, its clear colour, its write mask and the blend constant are exchanged. A device that renders
 `A2R10G10B10` (lavapipe, the CPU device) keeps the direct format.
 
-`test/bgr10.c` checks it through the bridge interface; each case reads the texels back with `get_bytes` (a code may
+`../gpud-loopclient/tests/c/bgr10.c` checks it through the bridge interface; each case reads the texels back with `get_bytes` (a code may
 differ by 1 where a device rounds a half its own way). On 2026-12-02 (`bgr10-local` in the process, `bgr10-ring`
 through `beringia-gpud`'s loopback ring):
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The capture surface registry (src/capture/surface.rs; was gpu/remote/test/capture_surface_test.c) with a fake sink
+//! The capture surface registry (src/capture/surface.rs; was the C capture_surface_test.c) with a fake sink
 //! and clock: frames of 8 chunks of 1 KiB, 64x32 BGRA.
 use beringia_gpud::capture::checksum;
 use beringia_gpud::capture::surface::{Publish, Registry, Sink, Stats, STALL_NS};

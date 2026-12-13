@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # The Route C chain below ScreenCaptureKit: a capture producer -> beringia-gpud's loopback device -> the capture
-# surface registry -> viewer-link v2 -> a fake relay (gpu/remote/test/capture_chain_test.c). No guest, no GPU, no
+# surface registry -> viewer-link v2 -> a fake relay (crates/gpud-loopclient/tests/c/capture_chain_test.c). No guest, no GPU, no
 # Windows.
 #
 #   bash tests/gpu/route-c-chain.sh
@@ -22,8 +22,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$BERINGIA_GPUD_OUT
 gpud=$out/beringia-gpud
 test_bin=$out/capture-chain-test
-[ -x "$gpud" ] || die "no $gpud: run gpu/remote/scripts/build.sh first"
-[ -x "$test_bin" ] || die "no $test_bin: run gpu/remote/scripts/build.sh first"
+[ -x "$gpud" ] || die "no $gpud: run cargo xtask gpud first"
+[ -x "$test_bin" ] || die "no $test_bin: run cargo xtask gpud first"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/route-c-chain.XXXXXX")
 sock=$tmp/gpu.sock

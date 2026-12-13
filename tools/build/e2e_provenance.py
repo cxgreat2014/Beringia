@@ -44,7 +44,7 @@ def artifact_for(out: Path) -> Artifact:
         builder=("bash", "tools/winview/build.sh",
                  *(str(directory / name) for name in OUTPUTS)),
         outputs=OUTPUTS,
-        sources=("tools/winview", "tools/winview/build.sh", "gpu/remote"),
+        sources=("tools/winview", "tools/winview/build.sh", "native/linux/link"),
         manifest_dir=str(directory),
     )
 

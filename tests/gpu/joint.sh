@@ -68,7 +68,7 @@ case $part in a|b|ab) ;; *) die "--part a or b" ;; esac
 root=$BERINGIA_ROOT
 owner=$(stat -c %U "$root")
 rc=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
-out_gpud=$BERINGIA_GPUD_OUT   # gpu/remote/scripts/build.sh's output
+out_gpud=$BERINGIA_GPUD_OUT   # cargo xtask gpud's output
 dzn=$BERINGIA_WORK/gpu/dzn
 vk=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}
 settle=${BERINGIA_JOINT_SETTLE:-150}    # seconds of macOS uptime before the measurements: the login's own work is over
@@ -79,7 +79,7 @@ if [ "$part" != a ]; then
 	BERINGIA_SSH_KEY=$(realpath -s "$BERINGIA_SSH_KEY")
 fi
 [ "$part" = b ] || [ -x "$root/gpu/dxg/scripts/ring-run.sh" ] || die "no gpu/dxg/scripts/ring-run.sh (gpu-xnu's; A11)"
-[ -x "$out_gpud/beringia-gpud" ] || die "no beringia-gpud (gpu/remote/scripts/build.sh as $owner)"
+[ -x "$out_gpud/beringia-gpud" ] || die "no beringia-gpud (cargo xtask gpud as $owner)"
 for f in "$rc/XnuCpuMetal.bundle/Contents/Frameworks/libxnu_m2v_local.dylib" "$rc/macos/metaltest" "$rc/macos/gpuring"; do
 	[ -e "$f" ] || die "no $f (gpu/dxg/scripts/build-remote-client.sh; A3)"
 done
@@ -343,7 +343,7 @@ ended_within() {   # ended_within PID SECONDS: wait for it; its time in ms in $t
 	return 1
 }
 # The process that serves the newest ring, from the daemon's log: not any child of the daemon, which keeps a warm one
-# forked ahead of the next ring (gpu/remote/gpud.c, warm_start)
+# forked ahead of the next ring (crates/gpud/src/supervisor.rs, warm_start)
 serving_in() { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" | tail -1 | awk '{print $NF}'; }
 xnu_ok() { [ "$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2> /dev/null)" = running ] &&
 	! klog_since "$log0" | grep -q 'XNU PANIC'; }

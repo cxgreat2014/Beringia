@@ -26,7 +26,7 @@ job, and each runs the same way on a developer's machine:
 |---|---|---|
 | `macos-cross` | `scripts/ci/macos-cross.sh` | the CPU Metal plugin, the remote client and the macOS-side programs, cross-compiled for x86_64 macOS with the repository's scripts. It needs the macOS SDK, which is Apple's and not redistributable: CI takes it only from the `BERINGIA_MACOS_SDK_URL` secret (a private tarball), never caches or uploads it, and skips with a notice without it. Caches hold open source only (the fetched sources, LLVM built for macOS, cargo's registry) |
 | `modules-wsl` | `scripts/ci/modules.sh [KDIR]` | the host and loader modules of both instances and the test modules (`tests/*/kmod`) with `W=1` against the WSL2 kernel (`microsoft/WSL2-Linux-Kernel` at the pinned tag, `Microsoft/config-wsl` plus `scripts/ci/wsl-kernel.config`, vmlinux's symbols for modpost); any warning but objtool's fails. It cleans the module directories first: run it on a copy |
-| `userspace` | `scripts/ci/userspace.sh [OUT]` | the tests that need no hardware, under ASan and UBSan: `gpu/remote`'s ring test, `gpu/dxg/test/ring`, `tests/chan/loopback.py` over a Unix socket |
+| `userspace` | `scripts/ci/userspace.sh [OUT]` | the tests that need no hardware, under ASan and UBSan: `ring.h` as C++ and C11, `gpu/dxg/test/ring`, `tests/chan/loopback.py` over a Unix socket |
 
 `scripts/ci/shellcheck.sh` (the lint job's shellcheck) checks every shell script in the tree, bash or POSIX sh by its
 first line.

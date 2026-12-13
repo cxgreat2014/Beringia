@@ -733,7 +733,7 @@ service that waits, such as the idle wait, turns them on while it sleeps). The c
 | 21 | `YIELD` |
 | 32-35 | `WALLCLOCK`, `RANDOM`, `BLOCK_RW`, `BLOCK_INFO` |
 | 36-38 | `INPUT_READ`, `NET_SEND`, `NET_RECV` (made only by kexts; an older loader answers `-ENOSYS`) |
-| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; `native/linux/host/gpu.c` serves them for `beringia-gpud`, [gpu/remote](../gpu/remote/README.md), and answers `-ENODEV` while no daemon runs) |
+| 39-41 | `GPU_OPEN`, `GPU_KICK`, `GPU_CLOSE`: the remote Metal device's ring ([ADR 0008](adr/0008-remote-metal-device.md); made only by `BeringiaMetalAccelerator`'s user client; `native/linux/host/gpu.c` serves them for `beringia-gpud`, [crates/gpud](../crates/gpud/README.md), and answers `-ENODEV` while no daemon runs) |
 | 42-43 | `CHAN_WRITE`, `CHAN_READ`: the console channel (kext-only; `CHAN_WRITE(0, 0)` is a reset) |
 | 44-46 | `FS_OPEN`, `FS_KICK`, `FS_CLOSE`: BeringiaFS's ring ([ADR 0010](adr/0010-host-filesystem.md); made only by `BeringiaFS`; `native/linux/host/fs.c` gives it to `beringia-fsd`) |
 

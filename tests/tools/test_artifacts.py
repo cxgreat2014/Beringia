@@ -19,10 +19,10 @@ from tools.build.e2e_provenance import artifact_for
 CROSS_INPUTS = {
     "remote-client": ("gpu/dxg/src", "tools/macos", "native/include",
                       "native/macos/kexts/BeringiaFramebuffer"),
-    "macos": ("gpu/remote", "native/include", "native/macos/kexts/BeringiaFramebuffer"),
-    "winview": ("gpu/remote",),
-    "gpud": ("native/include", "native/linux/host/include", "tests/gpu/kmod",
-             "gpu/cpu-metal/src/m2v-bridge/include"),
+    "macos": ("tools/macos", "native/include", "native/macos/kexts/BeringiaFramebuffer"),
+    "winview": ("native/linux/link",),
+    "gpud": ("crates/gpud", "crates/gpud-loopclient", "native/include", "native/linux/host/include", "native/linux/link",
+             "tools/macos/capture_ring.c", "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include"),
     "m2v-bridge": ("gpu/cpu-metal/src/m2v-bridge",
                    "patches/metal2vulkan"),
 }
@@ -52,13 +52,13 @@ class ArtifactsTest(unittest.TestCase):
                               f"{name} misses the compiled input {root}")
 
     def test_e2e_winview_sources_include_the_relays(self):
-        self.assertIn("gpu/remote", artifact_for(pathlib.Path("/tmp/e2e")).sources)
+        self.assertIn("native/linux/link", artifact_for(pathlib.Path("/tmp/e2e")).sources)
 
 
 def gpud_dirs(gpud_out=None):
     """beringia-gpud's directory as each user resolves it, after scripts/lib/env.sh (a copy, without this machine's
     local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: the display acceptance test (display-acceptance.sh's gpud= line), the T12 trial (its
-    default), the builder (BERINGIA_GPUD_OUT itself, gpu/remote/scripts/build.sh's out=) and the gate (the registry's
+    default), the builder (BERINGIA_GPUD_OUT itself, where `cargo xtask gpud` writes) and the gate (the registry's
     gpud manifest directory, resolved by a Python process started from that shell, as preflight.py and
     check_artifacts.py are)."""
     acceptance = next(l for l in (REPO / "tests/acceptance/display-acceptance.sh").read_text().splitlines() if l.startswith("gpud="))
@@ -95,7 +95,7 @@ class GpudDirectoryTest(unittest.TestCase):
 
     def test_default(self):
         dirs = gpud_dirs()
-        self.assertEqual(set(dirs.values()), {"/w/gpu/remote"}, dirs)
+        self.assertEqual(set(dirs.values()), {"/w/build/gpud"}, dirs)
 
     def test_overridden(self):
         dirs = gpud_dirs("/elsewhere/gpud")

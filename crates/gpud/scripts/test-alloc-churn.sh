@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# dzn's allocations per command buffer. test/bench.c against the bridge in the process (bench-local) makes 1,020
+# dzn's allocations per command buffer. crates/gpud-loopclient/tests/c/bench.c against the bridge in the process (bench-local) makes 1,020
 # dispatches, each in a command buffer of its own, committed and waited for. Under strace, this counts the
 # LX_DXCREATEALLOCATION ioctls the process makes in that part (_IOWR(0x47, 0x06), include/uapi/misc/d3dkmthk.h of the
 # WSL2 kernel; the part is between the bench's "empty" and "dispatch" report lines). Each is a round trip to the
@@ -9,7 +9,7 @@
 # dynamic buffers, one allocation and more per dispatch; with it the command buffers hand the buffers on. The test
 # fails when the part creates more than ALLOC_MAX allocations (default 60: the bench's three buffers, its pipeline,
 # and the upload buffers in flight at once). Opening the device creates about 400 by itself, which is not counted.
-# Needs build.sh's output, gpu/dxg/scripts/build-dzn.sh's dzn, test-m2v-remote.sh's t2.metallib, and strace.
+# Needs `cargo xtask gpud`'s output, gpu/dxg/scripts/build-dzn.sh's dzn, test-m2v-remote.sh's t2.metallib, and strace.
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
 dzn=$BERINGIA_WORK/gpu/dzn
@@ -18,7 +18,7 @@ metallib=$dzn/xnulinux/gpu/xnu-m2v-remote/t2.metallib
 loader=${VULKAN_LOADER:-/usr/lib/x86_64-linux-gnu/libvulkan.so.1}
 max=${ALLOC_MAX:-60}
 command -v strace > /dev/null || die "strace is not installed"
-[ -x "$out/bench-local" ] || die "run gpu/remote/scripts/build.sh first"
+[ -x "$out/bench-local" ] || die "run cargo xtask gpud first"
 [ -f "$metallib" ] || die "no $metallib: run gpu/dxg/scripts/test-m2v-remote.sh once"
 [ -f "$dzn/dzn_icd.json" ] || die "run gpu/dxg/scripts/build-dzn.sh first"
 export MESA_SHADER_CACHE_DIR=$dzn/cache/mesa

@@ -118,7 +118,7 @@ A fake 60 Hz viewer-link daemon validated the complete relay. With a flip-model
 swapchain and maximum frame latency 1, Windows reported 144.00 presents/s and
 57.20 texture updates/s from a 57.45 fps received source. The older discard
 swapchain dropped to about 31 presents/s with the same input, so it has been
-replaced. `tests/gpu/viewer-link.sh` also passes.
+replaced. The viewer link's own test passed too (then `viewer-link.sh`; the daemon's end is `crates/gpud/tests/link.rs` now).
 
 ## WSLg VAIL sections and the ACK-owned two-slot viewer
 

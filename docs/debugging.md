@@ -680,7 +680,7 @@ the registered image each PRESENT shows as `DIR/present-gMS-sidSID-seedSEED-WxH.
 `mach_absolute_time()` in ms (not a `kern.boottime` offset), within `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS`
 (default `0-120000`), at most one every `BERINGIA_GPUD_PRESENT_DUMP_EVERY_MS` (250) and `BERINGIA_GPUD_PRESENT_DUMP_MAX`
 (240 files) in all. Each frame is recorded synchronously and delays that PRESENT by some tens of milliseconds (hashing
-and, for a new image, the PNG); unset, it costs nothing ([gpu/remote/README.md](../gpu/remote/README.md)).
+and, for a new image, the PNG); unset, it costs nothing ([crates/gpud/README.md](../crates/gpud/README.md)).
 
 ## Useful module parameters
 

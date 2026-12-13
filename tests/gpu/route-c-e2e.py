@@ -7,10 +7,10 @@
 
 Default: build the Linux/Windows-stage artifacts, then run the six stage suites in this order:
 
-    capture-ring      gpu/remote/test/capture_ring_test.c    (the capture wire format on a real ring)
-    capture-surface   gpu/remote/test/capture_surface_test.c (two-slot registry, epoch, ACK, stall, geometry)
+    capture-ring      tools/macos/test/capture_ring_test.c   (the capture wire format on a real ring)
+    capture-surface   crates/gpud/tests/capture_surface.rs   (two-slot registry, epoch, ACK, stall, geometry)
     capture-chain     tests/gpu/route-c-chain.sh             (capture ring -> gpud -> viewer-link v2 -> fake relay)
-    viewer-link2      tests/gpu/viewer-link2.sh              (viewer-link v2 round trip, no guest)
+    viewer-link2      crates/gpud/tests/link2.rs             (viewer-link v2's daemon end against a relay, no guest)
     vail-relay2       tools/winview/vail_relay2_test.py      (relay into a VAIL v2 section, no guest)
     vail2-present     tools/winview/vail2_present_test.py    (native presenter on a fake producer)
 
@@ -60,10 +60,9 @@ WINDOWS = os.name == "nt"
 STAGES = [
     ("capture-ring", "linux", 300,
      '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/capture-ring-test"'),
-    ("capture-surface", "linux", 300,
-     '. scripts/lib/env.sh && exec "$BERINGIA_GPUD_OUT/capture-surface-test"'),
+    ("capture-surface", "linux", 600, "cargo test -q --locked -p beringia-gpud --test capture_surface"),
     ("capture-chain", "linux", 300, "bash tests/gpu/route-c-chain.sh"),
-    ("viewer-link2", "linux", 300, "bash tests/gpu/viewer-link2.sh"),
+    ("viewer-link2", "linux", 600, "cargo test -q --locked -p beringia-gpud --test link2"),
     ("vail-relay2", "linux", 600,
      'python3 -I tools/winview/vail_relay2_test.py --out "{out}/vail-relay2"'),
     ("vail2-present", "windows", 900, None),
@@ -215,10 +214,10 @@ def build_steps(out, out_wsl, repo_wsl):
         "winview.exe", "feed-server", "shm-server", "winfeed",
         "vail-relay2", "vail-map2.exe", "beringia-presenter.exe"))
     steps = [
-        ("build/gpu-remote", 1800,
+        ("build/gpud", 1800,
          ". scripts/lib/env.sh && bash gpu/dxg/scripts/build-m2v-bridge.sh && "
          "python3 -I tools/build/manifest.py write m2v-bridge && "
-         "bash gpu/remote/scripts/build.sh && "
+         "cargo xtask gpud && "
          "python3 -I tools/build/manifest.py write gpud"),
         ("build/agent-check", 1200, "bash tests/gpu/build-agent-check.sh"),
         ("build/winview", 900,

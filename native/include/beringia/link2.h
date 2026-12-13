@@ -6,7 +6,7 @@
  * counter, no back-channel. Route C captures several windows at once and must not overwrite a frame the
  * presenter has not shown yet, so v2 is parallel to v1 (v1 and the display path are untouched):
  *
- *   capture registry (A3) -> gpud sink -> bgr_link2_server_publish(surface, frame)
+ *   capture registry (A3) -> gpud sink -> the daemon's publish (crates/gpud/src/display/link2.rs)
  *        |
  *        v
  *   one memfd holding a 4 KiB header with a table of up to 16 surfaces, each with two slots
@@ -73,7 +73,7 @@
  * - A publish with a new surface_id allocates a table entry (up to BGR_LINK2_MAX_SURFACES).
  * - A publish with another epoch for a known surface is a resize or a new stream: the old epoch's slots
  *   are released and never presented (their ACKs are mismatched and ignored).
- * - bgr_link2_server_unmap withdraws a surface: its slots are released, its table entry is cleared, its
+ * - the daemon's unmap withdraws a surface: its slots are released, its table entry is cleared, its
  *   pool region returns to the free list (a later publish of any surface reuses those bytes, so
  *   unmap/create churn does not grow the memfd) and every viewer is told with UNMAP. A later publish of
  *   that surface_id (a new epoch) makes it live again.

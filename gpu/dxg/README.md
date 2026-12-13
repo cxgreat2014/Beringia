@@ -340,7 +340,7 @@ ADR 0008's stage 1 moves the byte stream from TCP into a ring of wired XNU memor
 The macOS side is three pieces, plus the loader's half of ABI 5 (`native/linux/loader/README.md`: the attachment of
 `device_events` to `native/linux/host/event.c`'s `bh_device_event`, and a `device_event` parameter for tests). The rest of the host
 side (`/dev/beringia-gpu`, calls 39-41 in the loader, `beringia-gpud` and its loopback test on Linux) is in
-[gpu/remote](../remote/README.md).
+[crates/gpud](../../crates/gpud/README.md).
 
 - **Device events (ABI 5)**, the hosted XNU patch `patches/xnu/hosted/0060-device-events-for-hosted-kexts-abi-5.patch`
   (with `0059`, which syncs the tree's copy of `abi.h` with T1's and the console channel's lines): `BERINGIA_PENDING_DEVICE`, the

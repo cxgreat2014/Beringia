@@ -4,13 +4,16 @@
 //! - `build [ARGS]...`: `cargo build --locked ARGS` with the build root's target directory,
 //!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart). The build root is the
 //!   configuration's (beringia-core: the environment, local.env, the user's configuration), as every script's.
-//! - `bindings [--check]`: the crates generated from native/include/beringia's headers (xtask::bindings).
+//! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
+//! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
+//!   (xtask::gpud).
 use beringia_core::Env;
 use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
-const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check]";
+const USAGE: &str =
+    "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check] | cargo xtask gpud";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -18,6 +21,9 @@ fn main() {
         Some("build") => exit(build(&args[1..])),
         Some("bindings") if args.len() == 1 => exit(xtask::bindings::run(&root(), false)),
         Some("bindings") if args.len() == 2 && args[1] == "--check" => exit(xtask::bindings::run(&root(), true)),
+        Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
+        Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
+        Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => {
             eprintln!("{USAGE}");

@@ -236,7 +236,7 @@ int main(int argc, char **argv)
 	snprintf(addr, sizeof addr, "127.0.0.1:%s", port);
 	const char *g = gpud_path(gpud, sizeof gpud, argv[0]);
 	if (!g || !file_exists(g))
-		die("no beringia-gpud at %s (build gpu/remote/scripts/build.sh, or set READBACK_OFFLOAD_GPUD)", g ? g : "?");
+		die("no beringia-gpud at %s (cargo xtask gpud, or set READBACK_OFFLOAD_GPUD)", g ? g : "?");
 	char *slash = strrchr(gpud, '/');
 	if (slash)
 		*slash = 0;

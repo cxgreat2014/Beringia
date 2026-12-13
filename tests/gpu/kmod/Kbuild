@@ -3,4 +3,4 @@
 # (gputest.c), for tests/gpu/run.sh.
 obj-m += beringia_gputest.o
 beringia_gputest-y := gputest.o gpuhost.o eventhost.o
-ccflags-y += -DBERINGIA_INSTANCE=9 -I$(src)/../../../native/linux/host/include -I$(src)/../../../native/include -I$(src)/../../../gpu/remote
+ccflags-y += -DBERINGIA_INSTANCE=9 -I$(src)/../../../native/linux/host/include -I$(src)/../../../native/include

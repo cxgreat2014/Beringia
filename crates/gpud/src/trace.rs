@@ -14,7 +14,7 @@
 //! - BERINGIA_GPUD_SNAP=SECONDS[,COUNT] with the trace: from SECONDS after the process began, the textures that each
 //!   of the next COUNT command buffers (default 20) renders into, samples or copies are read back once it has completed
 //!   and written to DIR/snapN-PID/cC-tT-WxH-fF-ROLE.raw: the texels of level 0, slice 0, rows packed, in the
-//!   texture's pixel format F (Metal's number). gpu/remote/scripts/snap2png.py makes PNGs of them.
+//!   texture's pixel format F (Metal's number). crates/gpud/scripts/snap2png.py makes PNGs of them.
 //!
 //! The files hold the guest's content (Apple's libraries, the desktop's pixels): they stay on this machine.
 use crate::m2v::*;

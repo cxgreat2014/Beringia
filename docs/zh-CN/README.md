@@ -144,7 +144,7 @@ sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显
 - **设备是半虚拟化的 kext**：磁盘（`BeringiaDisk`，Linux 一侧的一个文件）、显示（`BeringiaFramebuffer`，Linux 读它的 `/dev/beringia-fb`）、
   键盘和指针（`BeringiaInput`）、以太网（`BeringiaNet`，对端是 Linux 的网络设备 `beringia0`）、给 DSMOS 用的 SMC（`BeringiaSMC`）。
 - **两条 Metal 路径。** 应用拿到的是跑在 CPU 上的 Metal 设备（`gpu/cpu-metal`：Metal → metal2vulkan → Vulkan → Mesa lavapipe）。
-  WindowServer 可以改走主机显卡：远端 Metal 设备（`gpu/remote`，`beringia-gpud`：D3D12 上的 Mesa dozen；[ADR 0008](../adr/0008-remote-metal-device.md)）。
+  WindowServer 可以改走主机显卡：远端 Metal 设备（`crates/gpud`，`beringia-gpud`：D3D12 上的 Mesa dozen；[ADR 0008](../adr/0008-remote-metal-device.md)）。
 - **可以同时跑两个。** 模块按实例各构建一份，两个托管的 macOS 可以并排运行；每次运行的磁盘都是 golden 镜像的写时复制快照。
 
 完整说明：[architecture.md](../architecture.md)（英文）。

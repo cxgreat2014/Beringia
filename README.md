@@ -163,7 +163,7 @@ checks (AMFI off, parts of SIP off), a system image that is still built by hand.
   Ethernet link that is the Linux network device `beringia0` (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
 - **Metal, twice.** Applications get a Metal device that runs on the CPU (`gpu/cpu-metal`: Metal → metal2vulkan →
   Vulkan → Mesa lavapipe). WindowServer can instead render on the host's GPU through a remote Metal device
-  (`gpu/remote`, `beringia-gpud`: Mesa's dozen on D3D12; [ADR 0008](docs/adr/0008-remote-metal-device.md)).
+  (`crates/gpud`, `beringia-gpud`: Mesa's dozen on D3D12; [ADR 0008](docs/adr/0008-remote-metal-device.md)).
 - **Two at once.** The modules are built once per instance, so two hosted macOS can run side by side; each run's disk
   is a copy-on-write snapshot of the golden image.
 
@@ -185,16 +185,16 @@ The full story: [docs/architecture.md](docs/architecture.md).
 
 | Path | License | What |
 |---|---|---|
-| `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows sound player, the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
+| `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT; `crates/gpud`, `crates/gpud-loopclient`: GPL-2.0-or-later) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows sound player, the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`), `beringia-gpud`, the remote Metal device's daemon on dzn ([crates/gpud/README.md](crates/gpud/README.md)); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
 | `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
 | `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network, sound, file sharing, console channel) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
 | `native/macos/metal-plugin/` | GPL-2.0-or-later, BSD-2-Clause-Patent | The CPU Metal plugin WindowServer and applications load (from xnulinux) |
-| `native/include/beringia/` | MIT (`link.h`, `link2.h`: GPL-2.0-or-later) | The formats that cross a boundary, one definition each: the host <-> guest ABI (`abi.h`), BeringiaFS's messages (`bfs.h`), the remote Metal device's ring (`ring.h`), display ring (`display.h`) and capture ring (`capture.h`), gpud's frame links to the viewer and the relay (`link.h`, `link2.h`); `crates/abi` and `crates/wire` are generated from them |
+| `native/linux/link/` | GPL-2.0-or-later | The C clients of gpud's frame links (`viewer_link.c` for the viewer's end, `viewer_link2.c` for the relay's), for the C tools until they are Rust |
+| `native/include/beringia/` | MIT (`link.h`, `link2.h`: GPL-2.0-or-later) | The formats that cross a boundary, one definition each: the host <-> guest ABI (`abi.h`), BeringiaFS's messages (`bfs.h`), the remote Metal device's ring (`ring.h`), display ring (`display.h`) and capture ring (`capture.h`), gpud's frame links to the viewer and the relay (`link.h`, `link2.h`), gpud's loopback device (`gpu_loop.h`); `crates/abi` and `crates/wire` are generated from them |
 | `patches/` | each upstream's | Patches to upstream projects: XNU (`patches/xnu`, applied in the order of its `series`), Mesa for dozen (`mesa-dzn`) and for lavapipe (`mesa-lavapipe`), metal2vulkan, xnulinux |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The Metal plugin's Linux-hosted build chain (from xnulinux) and `m2v-bridge` |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
-| `gpu/remote/` | GPL-2.0-or-later | `beringia-gpud`, the remote Metal device's daemon on dzn (moving to Rust: step 2 of the migration plan) |
 | `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |

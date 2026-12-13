@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! beringia-gpud's TCP mode (xnulinux's xm2v-server, exactly): xnulinux's t2 and bgr10 clients through it on dzn.
-//! Needs the clients gpu/remote/scripts/build.sh makes (BERINGIA_GPUD_TEST_OUT, its output directory), dzn
+//! Needs the clients `cargo xtask gpud` makes (BERINGIA_GPUD_TEST_OUT, its output directory), dzn
 //! ($BERINGIA_WORK/gpu/dzn) and t2.metallib; without BERINGIA_GPUD_TEST_OUT it says so and does nothing.
 use std::io::Read;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ fn work() -> PathBuf {
 #[test]
 fn tcp_mode_runs_t2_and_bgr10() {
     let Ok(out) = std::env::var("BERINGIA_GPUD_TEST_OUT") else {
-        eprintln!("SKIP: BERINGIA_GPUD_TEST_OUT is not set (gpu/remote/scripts/build.sh's output directory)");
+        eprintln!("SKIP: BERINGIA_GPUD_TEST_OUT is not set (`cargo xtask gpud`'s output directory)");
         return;
     };
     let out = PathBuf::from(out);

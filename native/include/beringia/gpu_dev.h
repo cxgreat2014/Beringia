@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * /dev/beringia-gpu (native/linux/host/gpu.c) as Linux user space sees it: the device beringia-gpud (gpu/remote) opens to serve the
+ * /dev/beringia-gpu (native/linux/host/gpu.c) as Linux user space sees it: the device beringia-gpud (crates/gpud) opens to serve the
  * hosted kernel's remote Metal devices (ADR 0008, stage 1). One open file at a time. Instance N >= 1's is
  * /dev/beringia-gpuN (docs/adr/0009-two-instances.md).
  *

@@ -85,17 +85,19 @@ ARTIFACTS = {
     ),
     "gpud": Artifact(
         name="gpud",
-        builder=("bash", "gpu/remote/scripts/build.sh"),
+        builder=("cargo", "xtask", "gpud"),
         outputs=(
             "beringia-gpud",
             "capture-ring-test",
-            "capture-surface-test",
             "capture-chain-test",
         ),
-        # gpu/remote's build compiles xnulinux's server with patches/xnulinux applied (xnulinux.sh)
-        sources=("gpu/remote", "gpu/remote/scripts/build.sh", "native/include", "native/linux/host/include",
-                 "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include", "gpu/dxg/scripts/xnulinux.sh",
-                 "patches/xnulinux", "scripts/lib/env.sh"),
+        # crates/gpud compiles xnulinux's server with patches/xnulinux applied (xnulinux.sh); the C programs that drive
+        # it link the loopback client (crates/gpud-loopclient) or the bridge (xtask/src/gpud.rs)
+        sources=("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core", "xtask",
+                 "Cargo.toml", "Cargo.lock", "native/include", "native/linux/host/include", "native/linux/link",
+                 "tools/macos/capture_ring.c", "tools/macos/capture_ring.h", "tools/macos/test", "tests/gpu/kmod",
+                 "gpu/cpu-metal/src/m2v-bridge/include", "gpu/dxg/scripts/xnulinux.sh", "patches/xnulinux",
+                 "scripts/lib/env.sh"),
         manifest_dir="{gpud_out}",
         deps=("m2v-bridge",),
     ),
@@ -103,7 +105,7 @@ ARTIFACTS = {
         name="macos",
         builder=("bash", "tools/macos/build.sh", "capture-probe", "redwindow", "beringia-capture"),
         outputs=("capture-probe", "redwindow", "beringia-capture"),
-        sources=("tools/macos", "tools/macos/build.sh", "gpu/remote", "native/include",
+        sources=("tools/macos", "tools/macos/build.sh", "native/include",
                  "native/macos/kexts/BeringiaFramebuffer", "scripts/lib/env.sh"),
         manifest_dir="{build}/tools/macos",
     ),
@@ -129,7 +131,7 @@ ARTIFACTS = {
             "vail-map2.exe",
             "beringia-presenter.exe",
         ),
-        sources=("tools/winview", "tools/winview/build.sh", "gpu/remote", "native/include"),
+        sources=("tools/winview", "tools/winview/build.sh", "native/linux/link", "native/include"),
         manifest_dir="{build}/tools/winview",
     ),
 }
@@ -143,20 +145,20 @@ GATES = {
 }
 
 
-def gpud_out(work: Path) -> Path:
+def gpud_out(build: Path) -> Path:
     """beringia-gpud's directory: BERINGIA_GPUD_OUT, which scripts/lib/env.sh sets
-    and exports and gpu/remote/scripts/build.sh writes into, so that the gate
+    and exports and `cargo xtask gpud` writes into, so that the gate
     certifies the binary the display acceptance test and the trial run. Without it (a caller that did not
-    source env.sh, such as the unit tests) env.sh's default under BERINGIA_WORK."""
+    source env.sh, such as the unit tests) env.sh's default under the worktree's BERINGIA_BUILD."""
     value = os.environ.get("BERINGIA_GPUD_OUT")
-    return Path(value) if value else Path(work) / "gpu" / "remote"
+    return Path(value) if value else Path(build) / "gpud"
 
 
 def resolve(template: str, repo: Path, work: Path, build: Path,
             manifest_dir: Path | None = None) -> Path:
     """Expand a registry template into a path."""
     values = {"repo": str(repo), "work": str(work), "build": str(build),
-              "gpud_out": str(gpud_out(work))}
+              "gpud_out": str(gpud_out(build))}
     if manifest_dir is not None:
         values["manifest_dir"] = str(manifest_dir)
     return Path(template.format(**values))

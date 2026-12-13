@@ -35,8 +35,12 @@ class PreflightTest(unittest.TestCase):
             directory.mkdir()
         (self.repo / "tools/macos").mkdir(parents=True)
         (self.repo / "tools/macos/build.sh").write_text("#!/bin/sh\n")
-        (self.repo / "gpu/remote/scripts").mkdir(parents=True)
-        (self.repo / "gpu/remote/scripts/build.sh").write_text("#!/bin/sh\n")
+        for relative in ("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core", "xtask",
+                         "native/linux/link", "tools/macos/test"):
+            (self.repo / relative).mkdir(parents=True, exist_ok=True)
+            (self.repo / relative / "placeholder").write_text("placeholder\n")
+        for relative in ("Cargo.toml", "Cargo.lock", "tools/macos/capture_ring.c", "tools/macos/capture_ring.h"):
+            (self.repo / relative).write_text("placeholder\n")
         for relative in ("native/include", "native/macos/kexts/BeringiaFramebuffer", "native/linux/host/include",
                          "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include",
                          "gpu/cpu-metal/src/m2v-bridge",

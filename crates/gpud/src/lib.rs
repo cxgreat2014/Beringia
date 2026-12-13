@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! beringia-gpud (gpu/remote/README.md; crates/gpud/README.md from task 2.8).
+//! beringia-gpud, the remote Metal device's daemon (crates/gpud/README.md).
 pub mod budget;
 pub mod capture;
 pub mod cli;

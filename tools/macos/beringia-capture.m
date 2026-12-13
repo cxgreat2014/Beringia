@@ -6,7 +6,7 @@
  * with --all, up to 16 of them by area (the frontmost application's windows at 120 fps, the others at --fps), starts
  * an SCStream per window with BGRA output, and sends every complete frame to beringia-gpud over the capture ring of
  * native/include/beringia/capture.h: one ring of its own, opened with BERINGIA_GPU_METHOD_OPEN_FLAGS and
- * BERINGIA_GPU_OPEN_CAPTURE (ABI of A2), never the display ring's. bgr_capture_send (gpu/remote/capture_ring.c,
+ * BERINGIA_GPU_OPEN_CAPTURE (ABI of A2), never the display ring's. bgr_capture_send (tools/macos/capture_ring.c,
  * compiled in) splits a frame into chunks because data_size is at most 4 MiB and one 1080p frame is 8.29 MB.
  *
  * The ScreenCaptureKit callback queue only copies the frame (and its metadata) into a bounded queue; one sender

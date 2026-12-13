@@ -42,7 +42,7 @@ import tempfile
 import threading
 import time
 
-# ---- gpu/remote/viewer_link2.h ----
+# ---- native/linux/link/viewer_link2.h ----
 BGR_LINK2_MAGIC = 0x324C4742
 BGR_LINK2_VERSION = 3
 BGR_LINK2_HDR = 4096
@@ -540,10 +540,10 @@ def build_relay(root, out, cc, log):
     binary = out / "vail-relay2"
     command = [
         cc, "-std=gnu11", "-O2", "-g", "-Wall", "-Wextra",
-        "-I", str(root / "gpu" / "remote"), "-I", str(root / "tools" / "winview"),
+        "-I", str(root / "native" / "linux" / "link"), "-I", str(root / "tools" / "winview"),
         "-o", str(binary),
         str(root / "tools" / "winview" / "vail_relay2.c"),
-        str(root / "gpu" / "remote" / "viewer_link2.c"),
+        str(root / "native" / "linux" / "link" / "viewer_link2.c"),
     ]
     log.write(f"build: {command!r}")
     completed = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

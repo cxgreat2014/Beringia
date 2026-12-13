@@ -9,7 +9,7 @@
 #    opens instance 1's; a second daemon on it is refused. Both modules unload.
 # 2. beringia_gputest.ko (tests/gpu/kmod: native/linux/host/gpu.c as instance 9, and a stand-in for the guest's end that makes the
 #    host calls with interrupts off), its devices given to the tree's owner, who runs
-#    gpu/remote/scripts/test-loopback.sh --kmod dzn: ringtest, t2, t3, the bench and kill -9 of a client, of its
+#    crates/gpud/scripts/test-loopback.sh --kmod dzn: t2, t3, the bench and kill -9 of a client, of its
 #    serving process and of the daemon, all through native/linux/host/gpu.c's records, mappings, eventfds and device events.
 # 3. Still through the test module: a ring opened while no daemon runs fails with ENODEV; a close the daemon does not
 #    confirm (its supervisor stopped) is revoked and CLOSED after 1 s, and the late confirmation is taken. The same for
@@ -18,7 +18,7 @@
 # Every section starts with none of the test's devices open: a process left over from the one before is a failure of
 # that one, and is ended. Whatever way the script ends, it ends every process that holds one of its devices and
 # unloads the modules it loaded. It builds the host modules, the loaders and the test module as the tree's owner
-# first. Before, as the owner: gpu/remote/scripts/build.sh (and what it needs: gpu/dxg's dzn and the bridge).
+# first. Before, as the owner: cargo xtask gpud (and what it needs: gpu/dxg's dzn and the bridge).
 # PASS/FAIL lines; exit 0 if all pass.
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
@@ -34,7 +34,7 @@ ko=$root/tests/gpu/kmod/beringia_gputest.ko
 logs=$out/results-kmod/run
 ring_env=(XM2V_RING=dev:/dev/beringia-gpu9-guest XM2V_REMOTE=127.0.0.1:1)
 devs=(/dev/beringia-gpu /dev/beringia-gpu1 /dev/beringia-gpu9 /dev/beringia-gpu9-guest)
-[ -x "$out/beringia-gpud" ] || die "no $out/beringia-gpud (gpu/remote/scripts/build.sh as $owner)"
+[ -x "$out/beringia-gpud" ] || die "no $out/beringia-gpud (cargo xtask gpud as $owner)"
 [ -z "$(beringia_loaded)" ] || die "a run is active: the test needs the machine to itself"
 grep -q '^beringia_gputest ' /proc/modules && die "beringia_gputest is loaded already"
 # As the owner, by exec: "${as_owner[@]}" PROGRAM ... & makes $! the program itself (a shell function would be a
@@ -142,7 +142,7 @@ insmod "$ko" || die "insmod $ko failed"
 loaded+=(beringia_gputest)
 for _ in $(seq 50); do [ -c /dev/beringia-gpu9 ] && [ -c /dev/beringia-gpu9-guest ] && break; sleep 0.1; done
 chown "$owner" /dev/beringia-gpu9 /dev/beringia-gpu9-guest
-"${as_owner[@]}" bash "$root/gpu/remote/scripts/test-loopback.sh" --kmod dzn > "$logs/test-loopback.log" 2>&1
+"${as_owner[@]}" bash "$root/crates/gpud/scripts/test-loopback.sh" --kmod dzn > "$logs/test-loopback.log" 2>&1
 r=$?
 grep -v 'ring guest' "$out/results-kmod/summary.txt" 2> /dev/null
 if [ "$r" = 0 ] && ! grep -q -E 'exit [1-9]|WRONG' "$out/results-kmod/summary.txt"; then
@@ -154,7 +154,7 @@ echo "  device: $(cat /sys/class/misc/beringia-gpu9/stats)"
 
 echo "== 2b. the capture ring's opening path (native/linux/host/gpu.c's mask, gpud's capture route)"
 clean_start "capture-open"
-"${as_owner[@]}" bash "$root/gpu/remote/scripts/test-loopback.sh" --kmod capture-open > "$logs/capture-open.log" 2>&1
+"${as_owner[@]}" bash "$root/crates/gpud/scripts/test-loopback.sh" --kmod capture-open > "$logs/capture-open.log" 2>&1
 r=$?
 if [ "$r" = 0 ] && grep -q '^PASS capture-open' "$out/results-kmod/summary.txt"; then
 	pass "capture-open: $(grep '^PASS capture-open' "$out/results-kmod/summary.txt" | paste -sd'; ' | cut -c1-200)"

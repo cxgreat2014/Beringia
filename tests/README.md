@@ -6,7 +6,7 @@
   return to user mode).
 - `gpu/`: `/dev/beringia-gpu` (`native/linux/host/gpu.c`) without macOS: the host modules of both instances with their devices,
   then a test module with `native/linux/host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
-  xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; gpu/remote/README.md).
+  xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; crates/gpud/README.md).
 - `acceptance/`: the display acceptance test (`tests/acceptance/display-acceptance.sh`, as root through the run queue:
   the desktop on the GPU display path with the capture probe on a test window) and the checker of its evidence
   (`tests/acceptance/display_check.py`); docs/development/testing.md.

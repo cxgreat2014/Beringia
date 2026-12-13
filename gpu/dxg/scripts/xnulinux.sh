@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # xnulinux (github.com/AFK-surf/xnulinux, GPL-2.0-or-later) at the commit gpu/dxg pins, for its gpu/xnu-m2v-remote:
 # all three consumers use the same patched checkout: test-m2v-remote.sh builds the TCP server and Linux client,
-# build-remote-client.sh copies the macOS sources, and gpu/remote builds gpud and its loopback client. Fetched
+# build-remote-client.sh copies the macOS sources, and `cargo xtask gpud` builds beringia-gpud and its loopback client. Fetched
 # (a 4 MB tree at depth 1) into $BERINGIA_WORK/gpu/dzn/xnulinux, never committed. Source after env.sh, then fetch.
 xnulinux=$BERINGIA_WORK/gpu/dzn/xnulinux
 xnulinux_commit=4a9ff2df47e2b7cc7305e366b17efa377bc348d9   # gpu/xnu-m2v-remote last changed in 0d79856

@@ -20,10 +20,11 @@ g++ -std=gnu++17 -O2 -Wall -Wextra -I"$headers" -I"$headers/.." -I"$headers/../w
 	"$here/vail_sections.cpp" -o "$out/vail-sections.exe"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
 	"$here/vail_views.cpp" -lpsapi -o "$out/vail-views.exe"
-cc -std=gnu11 -O2 -Wall -Wextra -I"$here/../../gpu/remote" -I"$here/../../native/include" "$here/vail_feed.c" \
-	"$here/../../gpu/remote/viewer_link.c" -o "$out/vail-feed"
-cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" -I"$here/../../gpu/remote" -I"$here/../../native/include" \
-	"$here/vail_relay.c" "$here/../../gpu/remote/viewer_link.c" -o "$out/vail-relay"
+# vail-feed: the viewer link's daemon end is beringia-gpud's Rust (crates/gpud/examples/vail-feed.rs)
+(cd "$here/../.." && cargo xtask build -q --release -p beringia-gpud --example vail-feed)
+(. "$here/../../scripts/lib/env.sh" && cp "$BERINGIA_BUILD/target/release/examples/vail-feed" "$out/vail-feed")
+cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" -I"$here/../../native/linux/link" -I"$here/../../native/include" \
+	"$here/vail_relay.c" "$here/../../native/linux/link/viewer_link.c" -o "$out/vail-relay"
 cc -std=gnu11 -O2 -Wall -Wextra -static -I"$here" "$here/vail_pool_write.c" -o "$out/vail-pool-write"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ -I"$here" \
 	"$here/vail_pool_read.cpp" -lrpcrt4 -lws2_32 -o "$out/vail-pool-read.exe"

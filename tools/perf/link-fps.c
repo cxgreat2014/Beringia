@@ -6,11 +6,11 @@
  *
  * With beringia_present=2 the display pipe stops copying into /dev/beringia-fb once the display ring opens, so
  * tools/perf/fbperf and fbshot read a stale framebuffer. The pixels the window shows come from beringia-gpud over the
- * viewer link (gpu/remote/viewer_link.h); this tool connects to that socket as the viewer does, copies every published
+ * viewer link (native/linux/link/viewer_link.h); this tool connects to that socket as the viewer does, copies every published
  * frame exactly as the viewer's grab() does, and reports frames/s and MB/s once a second.
  *
  * It runs as root because the socket directory belongs to the run's owner (/dev/beringia-fb's uid), and it does not
- * disturb the viewer: bgr_link_server_publish serves every connected client.
+ * disturb the viewer: the daemon's publish serves every connected client.
  *
  * The socket path is the viewer's default for the instance (bgr_link_socket_path, owner from /dev/beringia-fbN), or
  * --link PATH / $BERINGIA_VIEWER_SOCK.

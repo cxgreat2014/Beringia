@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The dump of presented images (src/present_dump.rs over src/shots.rs; was tests/gpu/present-dump.c): the window, the
+//! The dump of presented images (src/present_dump.rs over src/shots.rs; was the C present-dump.c): the window, the
 //! rate, the cap, padded rows, repeats as lines, a reused directory's earlier files kept, and the PNGs decoded back to
 //! the source's pixels (R, G, B, A of B, G, R, A, alpha kept).
 use beringia_gpud::present_dump::PresentDump;

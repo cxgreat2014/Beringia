@@ -37,6 +37,7 @@ pub const BINDINGS: [Binding; 3] = [
             "beringia/link.h",
             "beringia/link2.h",
             "beringia/gpu_dev.h",
+            "beringia/gpu_loop.h",
         ],
         uses: Some(("beringia/abi.h", "beringia_abi")),
     },

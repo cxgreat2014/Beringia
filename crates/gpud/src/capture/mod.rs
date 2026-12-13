@@ -267,7 +267,7 @@ impl Drop for CaptureRing {
 }
 
 /// BERINGIA_CAPTURE_CHECK's checksum of a published frame: FNV-1a's step from the basis 1469598103934665603, the
-/// value the capture tests and producers compute with (gpu/remote/test/capture_*_test.c, tests/gpu/route-c-chain.sh;
+/// value the capture tests and producers compute with (crates/gpud-loopclient/tests/c/capture_*_test.c, tests/gpu/route-c-chain.sh;
 /// FNV's own offset basis is 14695981039346656037, a digit longer).
 pub fn checksum(p: &[u8]) -> u64 {
     p.iter().fold(1_469_598_103_934_665_603u64, |h, &b| {

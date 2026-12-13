@@ -9,21 +9,9 @@ use std::io;
 use std::mem::size_of;
 use std::os::fd::RawFd;
 
-/// The loopback device's messages (SOCK_SEQPACKET).
-pub const GPULOOP_OPEN: u32 = 1; // client: ring_size, flags; with the ring's memfd and the eventfd that rings the client
-pub const GPULOOP_CLOSE: u32 = 2; // client: it closes its ring
-pub const GPULOOP_OPENED: u32 = 3; // device: id, status; with the eventfd that rings the daemon
-pub const GPULOOP_CLOSED: u32 = 4; // device: the ring is closed
-
-#[repr(C)]
-#[derive(Default, Clone, Copy, Debug)]
-pub struct LoopMsg {
-    pub kind: u32,
-    pub id: u32,
-    pub ring_size: u32,
-    pub status: i32,
-    pub flags: u32, // GPULOOP_OPEN: struct beringia_gpu_open's flags; otherwise 0
-}
+/// The loopback device's messages (SOCK_SEQPACKET): native/include/beringia/gpu_loop.h.
+pub use beringia_wire::{GPULOOP_CLOSE, GPULOOP_CLOSED, GPULOOP_OPEN, GPULOOP_OPENED};
+pub type LoopMsg = beringia_wire::gpuloop_msg;
 
 /// `_IOC(dir, type, nr, size)` as asm-generic/ioctl.h makes it (x86): dir 0 none, 1 write, 2 read, 3 both.
 pub(crate) const fn ioc(dir: u32, ty: u32, nr: u32, size: usize) -> libc::c_ulong {
@@ -257,7 +245,7 @@ pub fn open_loop(path: &str, data: u64, flags: u32) -> io::Result<ClientRing> {
         fds.push(bell);
         init_header(base as *mut u8, data);
         let m = LoopMsg {
-            kind: GPULOOP_OPEN,
+            type_: GPULOOP_OPEN,
             ring_size: size as u32,
             flags,
             ..Default::default()
@@ -275,7 +263,7 @@ pub fn open_loop(path: &str, data: u64, flags: u32) -> io::Result<ClientRing> {
             Err(e) => return unmap_fail(&fds, e),
         };
         fds.extend_from_slice(&got);
-        if n != size_of::<LoopMsg>() || a.kind != GPULOOP_OPENED || a.status != 0 {
+        if n != size_of::<LoopMsg>() || a.type_ != GPULOOP_OPENED || a.status != 0 {
             let e = if a.status != 0 { -a.status } else { libc::EPROTO };
             return unmap_fail(&fds, io::Error::from_raw_os_error(e));
         }

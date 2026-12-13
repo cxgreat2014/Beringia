@@ -3,7 +3,7 @@
 """Check the Route C V1 acceptance note and READMEs against the repository.
 
     python -I tests/gpu/route-c-docs-check.py [--repo PATH]
-        [--work-dir DIR] [--out-dir DIR] [--skip-probes]
+        [--gpud-dir DIR] [--out-dir DIR] [--skip-probes]
 
 What it checks
 --------------
@@ -26,8 +26,8 @@ What it checks
   Windows-side Python test runners with ``--help``. ``--real`` must still say
   STATUS: PENDING. Nothing here boots macOS, calls runq, starts a VM or runs a
   stage suite.
-* With ``--work-dir DIR`` (the ``$BERINGIA_WORK`` root), the ``gpu/remote``
-  test binaries must exist; with ``--out-dir DIR`` (a C3 runner ``--out``),
+* With ``--gpud-dir DIR`` (``$BERINGIA_GPUD_OUT``, where ``cargo xtask gpud``
+  writes), the capture test binaries must exist; with ``--out-dir DIR`` (a C3 runner ``--out``),
   the ``winview`` binaries must exist. Either or both may be given; without
   them that check is skipped.
 
@@ -88,11 +88,11 @@ NONREPO_PREFIXES = {
     "user", "powerd.bundle",
 }
 
-# The artifacts each build root receives. The gpu/remote build writes under
-# $BERINGIA_WORK; the C3 runner writes winview binaries under its --out.
-WORK_ARTIFACTS = (
-    "gpu/remote/capture-ring-test",
-    "gpu/remote/capture-surface-test",
+# The artifacts each build root receives. `cargo xtask gpud` writes into
+# $BERINGIA_GPUD_OUT; the C3 runner writes winview binaries under its --out.
+GPUD_ARTIFACTS = (
+    "capture-ring-test",
+    "capture-chain-test",
 )
 OUT_ARTIFACTS = (
     "winview/vail-relay2",
@@ -428,12 +428,12 @@ def check_artifacts(checker, root, artifacts, label):
         checker.pass_("%s (%d under %s)" % (label, len(artifacts), root))
 
 
-def check_build_roots(checker, work_dir, out_dir):
-    if work_dir is None and out_dir is None:
-        print("SKIP built artifacts (no --work-dir or --out-dir; nothing was "
+def check_build_roots(checker, gpud_dir, out_dir):
+    if gpud_dir is None and out_dir is None:
+        print("SKIP built artifacts (no --gpud-dir or --out-dir; nothing was "
               "built for this check)", flush=True)
         return
-    check_artifacts(checker, work_dir, WORK_ARTIFACTS, "work artifacts")
+    check_artifacts(checker, gpud_dir, GPUD_ARTIFACTS, "gpud artifacts")
     check_artifacts(checker, out_dir, OUT_ARTIFACTS, "out artifacts")
 
 
@@ -441,8 +441,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Check the Route C V1 acceptance note and READMEs.")
     parser.add_argument("--repo", help="repository root to check (default: derived from this file)")
-    parser.add_argument("--work-dir", metavar="DIR",
-                        help="the $BERINGIA_WORK root; its gpu/remote test binaries must exist")
+    parser.add_argument("--gpud-dir", metavar="DIR",
+                        help="$BERINGIA_GPUD_OUT (cargo xtask gpud's output); its capture test binaries must exist")
     parser.add_argument("--out-dir", metavar="DIR",
                         help="a C3 runner --out directory; its winview binaries must exist")
     parser.add_argument("--skip-probes", action="store_true",
@@ -464,7 +464,7 @@ def main(argv=None):
             run_probe(checker, label, arguments, expected)
 
     check_build_roots(checker,
-                      pathlib.Path(args.work_dir).resolve() if args.work_dir else None,
+                      pathlib.Path(args.gpud_dir).resolve() if args.gpud_dir else None,
                       pathlib.Path(args.out_dir).resolve() if args.out_dir else None)
 
     failures = len(checker.failures)

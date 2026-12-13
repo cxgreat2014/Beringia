@@ -61,7 +61,7 @@ fn main() {
         .include(&remote)
         .include(root.join("gpu/cpu-metal/src/m2v-bridge/include"))
         .flag("-pthread")
-        .flag("-Wno-discarded-qualifiers") // xnulinux's own flags (gpu/remote/scripts/build.sh)
+        .flag("-Wno-discarded-qualifiers") // xnulinux's own flags (its build.sh)
         .flag("-Wno-unused-function")
         .opt_level(2)
         .debug(true)
