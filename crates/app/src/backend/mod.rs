@@ -11,6 +11,7 @@ use crate::model::updates::Updates;
 use crate::model::Action;
 
 pub mod fake;
+pub mod wsl;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,6 +105,10 @@ pub enum Event {
         free: u64,
     },
     /// the run before this one: how long it ran, its boot to the desktop, how it ended
+    /// `beringia doctor --json`: the checks before a start
+    Doctor {
+        checks: Vec<wsl::Check>,
+    },
     LastRun {
         ran_s: u64,
         desktop_s: Option<f32>,

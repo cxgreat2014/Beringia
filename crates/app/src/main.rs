@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use beringia_app::app::App;
-use beringia_app::backend::fake::FakeBackend;
+use beringia_app::backend::wsl::{WslBackend, WslCommand};
 use beringia_app::chrome::WindowCmd;
 use beringia_app::instance::{claim, Claim};
 use beringia_app::model::machine::Power;
@@ -29,8 +29,12 @@ struct Window {
 
 impl Window {
     fn new(cc: &eframe::CreationContext<'_>, raise: Arc<AtomicBool>) -> Self {
-        // the backend of WSL and Windows comes with task G2; until then an empty scripted one
-        let mut app = App::new(Box::<FakeBackend>::default());
+        // beringia in WSL: BERINGIA_WSL_DISTRO (default: WSL's default distribution), BERINGIA_CLI (default: beringia)
+        let cmd = WslCommand {
+            distro: std::env::var("BERINGIA_WSL_DISTRO").ok().filter(|d| !d.is_empty()),
+            cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
+        };
+        let mut app = App::new(Box::new(WslBackend::new(cmd)));
         app.state.backdrop = backdrop(cc);
         #[cfg(windows)]
         let tray = {

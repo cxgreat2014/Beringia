@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The backend of the real machine: `beringia … --json` in WSL (on Windows through wsl.exe; elsewhere the command
+//! itself, which the tests and a run inside WSL use). The GUI has no logic of its own here: it runs the commands and
+//! reads their JSON (plan, Global Constraints).
+//!
+//! - status (`beringia status --json`) every 2 s: WSL answers or not, and the machine's state;
+//! - doctor (`beringia doctor --json`) at the start and every minute: the checks before a start;
+//! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`.
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::{Backend, Event, PhaseState};
+use crate::model::machine::Phase;
+use crate::model::Action;
+
+const STATUS_EVERY: Duration = Duration::from_secs(2);
+const DOCTOR_EVERY: Duration = Duration::from_secs(60);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How beringia is reached: the WSL distribution (None: WSL's default) and the command's path in it.
+#[derive(Clone, Debug)]
+pub struct WslCommand {
+    pub distro: Option<String>,
+    pub cli: String,
+}
+
+impl WslCommand {
+    pub fn command(&self, args: &[&str]) -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("wsl.exe");
+            if let Some(d) = &self.distro {
+                c.args(["-d", d]);
+            }
+            c.arg("--").arg(&self.cli).args(args);
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashes up
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = Command::new(&self.cli);
+            c.args(args);
+            c
+        }
+    }
+
+    /// The command's whole output, or None when it could not run, failed or took too long.
+    fn output(&self, args: &[&str]) -> Option<String> {
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .stdin(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut out = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut out, &mut s).ok().map(|_| s)
+        });
+        let end = std::time::Instant::now() + COMMAND_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    let text = reader.join().ok().flatten()?;
+                    return st.success().then_some(text);
+                }
+                Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = child.kill();
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct StartLine {
+    phase: String,
+    state: String,
+    t: f32,
+    #[serde(default)]
+    run_id: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    help: Option<String>,
+}
+
+/// One line of `beringia start --json`.
+pub fn parse_start_line(line: &str) -> Option<Event> {
+    let l: StartLine = serde_json::from_str(line.trim()).ok()?;
+    let phase = match l.phase.as_str() {
+        "modules" => Phase::Modules,
+        "kernel" => Phase::Kernel,
+        "windowserver" => Phase::WindowServer,
+        "login" => Phase::Login,
+        "desktop" => Phase::Desktop,
+        _ => return None,
+    };
+    let state = match l.state.as_str() {
+        "done" => PhaseState::Done,
+        "failed" => PhaseState::Failed,
+        _ => return None,
+    };
+    Some(Event::Phase {
+        phase,
+        state,
+        t: l.t,
+        run_id: l.run_id,
+        error: l.error,
+        help: l.help,
+    })
+}
+
+/// `beringia status --json`.
+pub fn parse_status(text: &str) -> Option<Event> {
+    #[derive(Deserialize)]
+    struct Status {
+        state: String,
+        #[serde(default)]
+        run_id: String,
+    }
+    let s: Status = serde_json::from_str(text.trim()).ok()?;
+    Some(Event::Status {
+        state: s.state,
+        run_id: s.run_id,
+    })
+}
+
+/// One check of `beringia doctor --json`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Check {
+    pub id: String,
+    pub state: String,
+    pub detail: String,
+    #[serde(default)]
+    pub fix: String,
+}
+
+impl Check {
+    pub fn ok(&self) -> bool {
+        self.state == "ok"
+    }
+}
+
+pub fn parse_doctor(text: &str) -> Result<Vec<Check>, String> {
+    serde_json::from_str(text.trim()).map_err(|e| e.to_string())
+}
+
+pub struct WslBackend {
+    cmd: WslCommand,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+}
+
+impl WslBackend {
+    /// Starts the status and doctor watcher.
+    pub fn new(cmd: WslCommand) -> Self {
+        let (tx, rx) = channel();
+        let (c, t) = (cmd.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let mut since_doctor = DOCTOR_EVERY;
+            loop {
+                let status = c.output(&["status", "--json"]).and_then(|o| parse_status(&o));
+                let up = status.is_some();
+                if t.send(Event::Wsl { up }).is_err() {
+                    return; // the backend is gone
+                }
+                if let Some(s) = status {
+                    let _ = t.send(s);
+                }
+                if up && since_doctor >= DOCTOR_EVERY {
+                    if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
+                        let _ = t.send(Event::Doctor { checks });
+                    }
+                    since_doctor = Duration::ZERO;
+                }
+                std::thread::sleep(STATUS_EVERY);
+                since_doctor += STATUS_EVERY;
+            }
+        });
+        WslBackend { cmd, tx, rx }
+    }
+
+    /// A command whose stdout lines become events as they come.
+    fn stream(&self, args: &'static [&'static str], parse: fn(&str) -> Option<Event>) {
+        let (c, t) = (self.cmd.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let child = c
+                .command(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else {
+                let _ = t.send(Event::Wsl { up: false });
+                return;
+            };
+            if let Some(out) = child.stdout.take() {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(e) = parse(&line) {
+                        let _ = t.send(e);
+                    }
+                }
+            }
+            let _ = child.wait();
+        });
+    }
+}
+
+impl Backend for WslBackend {
+    fn poll(&mut self) -> Vec<Event> {
+        self.rx.try_iter().collect()
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Start => self.stream(&["start", "--json"], parse_start_line),
+            Action::Shutdown => self.stream(&["stop", "--json"], parse_status),
+            // sleep, restart, the desktop window and its mode: task G2.1's remaining commands
+            other => {
+                let _ = self.tx.send(Event::Log {
+                    lines: vec![format!("beringia: {} is not available yet", other.name())],
+                });
+            }
+        }
+    }
+}

@@ -74,6 +74,7 @@ pub struct Model {
     pub snapshots: Option<(bool, Vec<Snapshot>)>,
     pub disk_usage: Option<[u64; 5]>,
     pub last_run: Option<(u64, Option<f32>, bool, String)>,
+    pub doctor: Vec<crate::backend::wsl::Check>,
 }
 
 impl Model {
@@ -185,6 +186,7 @@ impl Model {
                 other,
                 free,
             } => self.disk_usage = Some([system, apps, docs, other, free]),
+            Event::Doctor { checks } => self.doctor = checks,
             Event::LastRun {
                 ran_s,
                 desktop_s,

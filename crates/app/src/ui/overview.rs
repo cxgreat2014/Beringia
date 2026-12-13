@@ -398,6 +398,10 @@ fn off_cards(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings) {
                 .map(|d| format!("{} {}", d.path, if d.present { s.accessible } else { s.disk_missing }));
             widgets::row(ui, p, s.system_disk, disk.as_deref(), |_| {});
             widgets::row(ui, p, s.wsl, Some(if m.wsl_up { s.ready } else { s.wsl_down }), |_| {});
+            // what `beringia doctor` found wrong, as it says it
+            for c in m.doctor.iter().filter(|c| !c.ok()) {
+                widgets::row(ui, p, &c.id, Some(&c.detail), |_| {});
+            }
             if let Power::Off {
                 last: Some(LastRun::Failed {
                     phase, reason, help, ..

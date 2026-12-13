@@ -1,0 +1,5 @@
+{"phase": "modules", "state": "done", "t": 0.412}
+{"phase": "kernel", "state": "done", "t": 3.106}
+{"phase": "windowserver", "state": "done", "t": 14.02}
+{"phase": "login", "state": "done", "t": 21.5}
+{"phase": "desktop", "state": "done", "t": 27.6, "run_id": "20261214-040000"}
