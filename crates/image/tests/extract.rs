@@ -12,6 +12,7 @@ fn opts() -> Options {
     Options {
         xattr_prefix: "user.".into(),
         owners: false,
+        subtree: None,
     }
 }
 
@@ -175,4 +176,31 @@ fn tempdir() -> TempDir {
     ));
     fs::create_dir_all(&p).unwrap();
     TempDir(p)
+}
+
+#[test]
+fn only_a_subtree_rerooted() {
+    // the Data volume is written from the System volume's template of it, System/Library/Templates/Data
+    let mut a = Aar::new();
+    a.dir("");
+    a.dir("System");
+    a.dir("System/ro");
+    a.dir("System/ro/t");
+    a.file("System/ro/t/inside", b"in", &[]);
+    a.dir("System/ro/t/sub");
+    a.file("System/ro/tx", b"a sibling whose name starts the same", &[]);
+    a.file("System/outside", b"out", &[]);
+    let dir = tempdir();
+    let links =
+        extract::parse_links(b"=System/ro/t/inside\n+System/ro/t/sub/again\n=System/outside\n+System/o2\n").unwrap();
+    let o = Options {
+        subtree: Some(b"System/ro/t".to_vec()),
+        ..opts()
+    };
+    let w = extract::extract(&a.finish()[..], &links, dir.path(), &o).unwrap();
+    assert_eq!((w.dirs, w.files, w.links), (2, 1, 1));
+    assert_eq!(fs::read(dir.path().join("inside")).unwrap(), b"in");
+    assert!(dir.path().join("sub").is_dir());
+    assert_eq!(fs::read(dir.path().join("sub/again")).unwrap(), b"in");
+    assert!(!dir.path().join("System").exists() && !dir.path().join("tx").exists() && !dir.path().join("o2").exists());
 }

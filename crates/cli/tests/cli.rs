@@ -227,3 +227,39 @@ fn image_extract_writes_the_payload_and_the_flags() {
     let out = beringia(&["image", "extract", root.to_str().unwrap(), root.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
 }
+
+#[cfg(unix)]
+#[test]
+fn image_extract_takes_a_single_archive_too() {
+    // the update's firmlinks_payload: an Apple Archive of directories, written over a tree that already has them
+    use beringia_testdata::{Aar, Field};
+    let mut a = Aar::new();
+    a.entry(&[
+        Field::Int("TYP", 1, u64::from(b'D')),
+        Field::Text("PAT", b"Applications".to_vec()),
+        Field::Int("MOD", 2, 0o775),
+        Field::Int("FLG", 4, 0x900000),
+    ]);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("extract-file");
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("root");
+    std::fs::create_dir_all(root.join("Applications")).unwrap();
+    let file = dir.join("firmlinks_payload");
+    std::fs::write(&file, a.finish()).unwrap();
+    let flags = dir.join("flags.txt");
+    let out = beringia(&[
+        "image",
+        "extract",
+        "--xattr-prefix",
+        "user.",
+        "--flags",
+        flags.to_str().unwrap(),
+        file.to_str().unwrap(),
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8(out.stdout)
+        .unwrap()
+        .contains("1 directories, 0 files"));
+    assert!(std::fs::read_to_string(&flags).unwrap().ends_with(" 0x00900000\n"));
+}

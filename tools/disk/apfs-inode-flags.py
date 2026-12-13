@@ -4,6 +4,7 @@
 
     apfs-inode-flags.py IMAGE VOLUME FLAGS INODE...       e.g. apfs-inode-flags.py system.container.img 0 0x00800000 1234
     apfs-inode-flags.py --dirs IMAGE VOLUME FLAGS          e.g. apfs-inode-flags.py --dirs system.container.img 0 0x8000
+    apfs-inode-flags.py --from LIST IMAGE VOLUME           LIST: "INODE FLAGS" lines (beringia image extract --flags)
 
 The first form sets FLAGS (OR) in the bsd_flags of each inode record (j_inode_val_t, offset 68) in volume VOLUME's
 catalog; the second sets them in the internal_flags (offset 48) of every directory's inode record. Either recomputes
@@ -13,6 +14,11 @@ linux-apfs-rw maps only the immutable, append and nodump BSD flags to Linux, so 
 first form for SF_FIRMLINK (0x00800000), which the System volume's firmlinked directories carry on a Mac (the OTA's
 firmlinks_payload: FLG 0x00900000 and 0x00880000) together with the com.apple.fs.firmlink attribute that
 linux-apfs-rw does write. Inode numbers come from stat on a mount of the same volume.
+
+The --from form ORs each listed inode's own FLAGS into its bsd_flags in one pass over the catalog's leaves, each node
+written at most once: the native system volume has hundreds of thousands of inodes with BSD flags (SF_RESTRICTED and
+others, as the update's payload gives them). Every listed inode must be in the volume; if one is not, nothing is
+written.
 
 The second is for INODE_NO_RSRC_FORK (0x8000): Apple's fsck_apfs wants it on every directory ("need to set
 internal_flags 0x8000", and the volume "found to be corrupt"; run 20261202-151343). mkapfs leaves it off the root and
@@ -105,13 +111,60 @@ def dirs_internal_flags(c, f, vol, vol_tree, root, flags):
     print('volume %d: internal_flags %#x set on %d of %d directories' % (vol, flags, changed, dirs))
 
 
+def from_list(c, f, vol, vol_tree, root, want):
+    """OR WANT[ino] into the bsd_flags of each listed inode; nothing is written unless every one is found."""
+    nodes, found = [], set()
+    for addr in list(leaves(c, vol_tree, root)):
+        n = bytearray(c.block(addr))
+        if not av.valid(bytes(n)):
+            sys.exit('bad checksum in catalog node %d' % addr)
+        dirty = False
+        for koff, klen, voff, vlen in node_records(c, n):
+            oid_type = struct.unpack_from('<Q', n, koff)[0]
+            ino = oid_type & 0x0fffffffffffffff
+            if oid_type >> 60 != TYPE_INODE or ino not in want:
+                continue
+            found.add(ino)
+            old = struct.unpack_from('<I', n, voff + 68)[0]
+            if old | want[ino] != old:
+                struct.pack_into('<I', n, voff + 68, old | want[ino])
+                dirty = True
+        if dirty:
+            nodes.append((addr, n))
+    missing = sorted(set(want) - found)
+    if missing:
+        sys.exit('%d inode(s) not found in volume %d, nothing written: %s' % (len(missing), vol, missing[:20]))
+    for addr, n in nodes:
+        write_node(c, f, addr, n)
+    print('volume %d: bsd_flags set on %d of %d inodes (%d nodes written)' % (vol, len(found), len(want), len(nodes)))
+
+
 def main(argv):
+    if argv[:1] == ['--from']:
+        if len(argv) != 4:
+            sys.exit('usage: apfs-inode-flags.py --from LIST IMAGE VOLUME')
+        want = {}
+        for line in open(argv[1]):
+            if line.strip():
+                ino, fl = line.split()
+                want[int(ino, 0)] = want.get(int(ino, 0), 0) | int(fl, 0)
+        with open(argv[2], 'r+b') as f:
+            c = av.Container(f)
+            v = c.block(c.volumes()[int(argv[3])]['block'])
+            omap = c.block(struct.unpack_from('<Q', v, 128)[0])
+            vol_tree = struct.unpack_from('<Q', omap, 48)[0]
+            root = c.lookup(vol_tree, struct.unpack_from('<Q', v, 136)[0])
+            from_list(c, f, int(argv[3]), vol_tree, root, want)
+            f.flush()
+            os.fsync(f.fileno())
+        return
     dirs = argv[:1] == ['--dirs']
     if dirs:
         argv = argv[1:]
     if len(argv) < (3 if dirs else 4) or (dirs and len(argv) != 3):
         sys.exit('usage: apfs-inode-flags.py IMAGE VOLUME FLAGS INODE...\n'
-                 '       apfs-inode-flags.py --dirs IMAGE VOLUME FLAGS')
+                 '       apfs-inode-flags.py --dirs IMAGE VOLUME FLAGS\n'
+                 '       apfs-inode-flags.py --from LIST IMAGE VOLUME')
     path, vol, flags, inos = argv[0], int(argv[1]), int(argv[2], 0), [int(x, 0) for x in argv[3:]]
     with open(path, 'r+b') as f:
         c = av.Container(f)

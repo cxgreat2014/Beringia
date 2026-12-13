@@ -69,7 +69,10 @@ enum ImageCommand {
         /// Write the BSD flags here, one "INODE FLAGS" line per inode, for the step that sets them offline
         #[arg(long, value_name = "FILE")]
         flags: Option<PathBuf>,
-        /// The update's payloadv2 directory
+        /// Write only this directory of the payload, as the root (e.g. System/Library/Templates/Data)
+        #[arg(long, value_name = "PATH")]
+        subtree: Option<String>,
+        /// The update's payloadv2 directory, or one Apple Archive (its firmlinks_payload)
         payload: PathBuf,
         /// Where to write: the mounted volume's root
         root: PathBuf,
@@ -104,9 +107,14 @@ fn main() -> ExitCode {
                 xattr_prefix,
                 owners,
                 flags,
+                subtree,
                 payload,
                 root,
-            } => extract(&payload, &root, xattr_prefix, owners, flags.as_deref()).map_err(|message| (1, message)),
+            } => {
+                let subtree = subtree.map(|s| s.trim_matches('/').as_bytes().to_vec());
+                extract(&payload, &root, xattr_prefix, owners, subtree, flags.as_deref())
+                    .map_err(|message| (1, message))
+            }
         },
     };
     match done {
@@ -292,18 +300,32 @@ fn extract(
     root: &Path,
     xattr_prefix: String,
     owners: bool,
+    subtree: Option<Vec<u8>>,
     flags: Option<&Path>,
 ) -> Result<ExitCode, String> {
     use beringia_image::extract;
 
-    let links_file = payload.join("links.txt");
-    let links = match std::fs::read(&links_file) {
-        Ok(text) => extract::parse_links(&text).map_err(|e| e.to_string())?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(format!("{}: {e}", links_file.display())),
+    // a single archive (firmlinks_payload), or a payloadv2 directory with its chunks and links.txt
+    let (stream, links): (Box<dyn io::Read>, _) = if payload.is_file() {
+        let file = std::fs::File::open(payload).map_err(|e| format!("{}: {e}", payload.display()))?;
+        (Box::new(io::BufReader::new(file)), Vec::new())
+    } else {
+        let links_file = payload.join("links.txt");
+        let links = match std::fs::read(&links_file) {
+            Ok(text) => extract::parse_links(&text).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("{}: {e}", links_file.display())),
+        };
+        (
+            Box::new(extract::payload_reader(payload).map_err(|e| e.to_string())?),
+            links,
+        )
     };
-    let stream = extract::payload_reader(payload).map_err(|e| e.to_string())?;
-    let options = extract::Options { xattr_prefix, owners };
+    let options = extract::Options {
+        xattr_prefix,
+        owners,
+        subtree,
+    };
     let written = extract::extract(stream, &links, root, &options).map_err(|e| e.to_string())?;
     if let Some(flags) = flags {
         let mut text = String::new();

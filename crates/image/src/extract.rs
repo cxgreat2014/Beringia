@@ -35,6 +35,21 @@ pub struct Options {
     pub xattr_prefix: String,
     /// Set each entry's owner (needs root).
     pub owners: bool,
+    /// Write only this directory of the archive and what is below it, as the root (the Data volume from the System
+    /// volume's `System/Library/Templates/Data`). The links of links.txt follow the same rule.
+    pub subtree: Option<Vec<u8>>,
+}
+
+/// `path` as it is written under `subtree`: `None` when it is outside it.
+fn rebase(path: &[u8], subtree: Option<&[u8]>) -> Option<Vec<u8>> {
+    let Some(sub) = subtree else {
+        return Some(path.to_vec());
+    };
+    if path == sub {
+        return Some(Vec::new());
+    }
+    let rest = path.strip_prefix(sub)?;
+    rest.strip_prefix(b"/").map(<[u8]>::to_vec)
 }
 
 #[derive(Debug, Default)]
@@ -210,8 +225,12 @@ pub fn extract<R: Read>(archive: R, links: &[LinkGroup], root: &Path, opts: &Opt
     // directories get their mode and time after their contents; deepest first
     let mut dirs: BTreeMap<Vec<u8>, (u32, Option<Mtime>)> = BTreeMap::new();
     let mut flags: BTreeMap<u64, u32> = BTreeMap::new();
+    let subtree = opts.subtree.as_deref();
     while let Some(e) = r.next_entry()? {
-        let rel = e.path.clone();
+        // what is outside the subtree is not written; the reader steps over its contents
+        let Some(rel) = rebase(&e.path, subtree) else {
+            continue;
+        };
         let path = if rel.is_empty() {
             root.to_path_buf()
         } else {
@@ -275,9 +294,15 @@ pub fn extract<R: Read>(archive: R, links: &[LinkGroup], root: &Path, opts: &Opt
         }
     }
     for (first, others) in links {
-        let from = root.join(OsStr::from_bytes(first));
+        let Some(first) = rebase(first, subtree) else {
+            continue;
+        };
+        let from = root.join(OsStr::from_bytes(&first));
         for name in others {
-            let to = root.join(OsStr::from_bytes(name));
+            let Some(rebased) = rebase(name, subtree) else {
+                continue;
+            };
+            let to = root.join(OsStr::from_bytes(&rebased));
             fs::hard_link(&from, &to).map_err(|err| ExtractError::Link {
                 path: String::from_utf8_lossy(name).into_owned(),
                 err,
