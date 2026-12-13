@@ -24,7 +24,7 @@
 |---|---|---|---|
 | 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
 | 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
-| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 待写 | |
+| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 计划待用户过目 |
 | 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
 | 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 待写 | |
@@ -394,3 +394,255 @@
 - 发现并根治的旧问题：`_FORTIFY_SOURCE` 下胶水文件的 `#define recv` 会把 glibc 的内联包装改名；`test-loopback.sh` 的
   `capture-open` 在 `pipefail` 下必然中途退出；C 版的追踪文件在进程结束时丢掉缓冲的尾部。
 
+
+## 第 3 步：Windows 一侧细化计划
+
+**Goal:** macOS 的桌面改由 Windows 上的 Rust 程序 `beringia-windows.exe` 显示（一个普通的 Windows 窗口，带标题栏），取代 WSLg 里的
+viewer；帧经 Rust 的 `beringia-relay` 从 gpud 到 Windows，键盘和指针沿同一条路回到 macOS。声音播放器并入 `beringia-windows.exe`。
+`tools/winview` 里还在用的 C/C++（relay、presenter）迁成 Rust；已有结论的实验程序移进存档文件夹 `experiments/windows-display/`，不迁也不删。
+
+**用户的决定（2026-12-13）：**
+- “桌面改由 Windows 窗口显示”：WSLg viewer（`tools/viewer`）删掉，不迁。
+- “放个实验程序存档文件夹，这些不迁移也不删”：144 Hz 生成器 `winview.exe`、`feed-server`、`shm-server`、`winfeed`、VAIL v1 的
+  relay/pool 和 `vail_share/import/map/open/sections/views`、`vail_pool_matrix`、`dxgi_capture`，以及只服务于它们的文件。
+
+**现状（2026-12-13 核实）：**
+- 客户路径：`scripts/run/desktop.sh` → `scripts/lib/display.sh` 的 `display_side_start` 启动 WSLg viewer（`tools/viewer/viewer.c`，
+  Wayland 客户端，读 viewer link v1，键盘指针直接写 `/dev/beringia-input`）、gpud 和声音（`beringia-audiod` → `beringia-sound.exe`）。
+  viewer 的窗口关掉，运行就结束（`desktop.sh:138`）。
+- 显示验收测试自己启动 viewer（`tests/acceptance/display-acceptance.sh:74-85`，`--view-only --fps`），帧率从 `viewer.log` 量
+  （`tools/debug/rates.py`）。端到端测试走软件帧缓冲路径（`chrome-demo.sh` → `experiment.sh`，没有 gpud、没有 viewer），这一步不碰它。
+- 原生 Windows 一路只跑通过实验：gpud → viewer link v2 → `vail-relay2`（在 WSLg 的 system distribution 里，因为只有那里挂着
+  `/mnt/shared_memory`，`virtiofs dax`）→ VAIL v2 共享段 → `beringia-presenter.exe`；两个窗口 23.2 fps（run `20261213-051207`）。
+- **relay 写不到输入设备**：system distribution 里 `/mnt/wslg/distro/dev` 只读，只有 14 个基本设备节点，没有 `beringia-*`
+  （2026-12-13 在本机看过）。所以 `vail-relay2 --input-device` 的默认值 `/dev/beringia-input` 在那里不存在，原生一路的输入从来没有到过
+  macOS。本步从根上改：输入记录沿 viewer link v2 上行交给 gpud，由 gpud 写进本实例的输入设备。
+- 同一条输入记录现在有三份定义：主机模块的 `struct bh_input_event`（`native/linux/host/include/beringia/host.h:234`）、
+  `vail_pool_v2.h` 的 `input_event_wire`、`tools/input/inject.py` 的 `struct.Struct("<IIiiIIQ")`。
+
+**Architecture:**
+- **一条帧路径**：gpud 把显示环的帧作为 viewer link v2 的 **surface 0** 发布（现在发给 link v1 的同一处），窗口捕获的 surface 仍是
+  1..16。relay 把它们都写进同一个 VAIL v2 段；`beringia-windows` 把 surface 0 显示在桌面窗口里，其余照旧是各自的无边框窗口
+  （Route C 的窗口路径，搬自 `presenter_v2.cpp`）。viewer link v1 没有用户了，连同它的头文件和 C 客户端一起删。
+- **一条控制连接**：Windows → relay 的 AF_HYPERV 连接带 ACK、STOP 和输入；relay 把 ACK 和输入经 link v2 的 socket 上行给 gpud。
+- **一处定义**：VAIL v2 段的格式进 `native/include/beringia/vail2.h`，输入记录用 `host.h` 的 `bh_input_event`，都由
+  `cargo xtask bindings` 生成进 `beringia-wire`；Windows 和 Linux 两端都用这份 Rust 定义。
+- **crate：**
+  - `crates/relay`（`beringia-relay`）：Linux 程序，目标 `x86_64-unknown-linux-musl`，静态链接，因为它在 system distribution
+    （另一个发行版、另一份 libc）里运行。
+  - `crates/windows`（`beringia-windows`）：Windows 程序，目标 `x86_64-pc-windows-gnu`，`windows` crate（Win32、D3D11、DXGI、WASAPI）。
+    `crates/sound` 的代码并进来，成为它的 `sound` 模块，`crates/sound` 删除。
+  - `crates/shots`（`beringia-shots`）：截图和 `frames.tsv` 的格式，从 `crates/gpud/src/shots.rs` 移出，gpud 的帧转储和桌面窗口的
+    帧转储共用。
+- **构建**：`cargo xtask windows` 产出 `$BERINGIA_BUILD/windows/beringia-windows.exe` 和 `beringia-relay`；
+  `cargo xtask test-windows` 交叉编译 `beringia-windows` 的测试，复制到 `$BERINGIA_WIN_DIR` 后经 WSL 互操作在 Windows 上运行。
+
+**Tech Stack:** Rust（`windows` 0.62，与 `crates/sound` 同版本；`libc`；musl 目标），`bindgen`。
+
+### Global Constraints（第 3 步）
+
+- **入口和用法不变**：用户照旧运行 `sudo scripts/run/desktop.sh`，不多一步；关掉桌面窗口就结束运行（同 `desktop.sh:138` 对 viewer 的处理）。
+  Windows 程序照 `beringia-sound.exe` 的做法复制到 `$BERINGIA_WIN_DIR` 再启动（`display.sh` 的注释：Windows 程序要从 Windows 盘上运行）。
+- **按键**：同 `viewer.c:13-14`：Windows 键是 Command，Alt 是 Option；按键按位置（扫描码）换成 HID usage，不按字符。
+- **画面**：桌面窗口按 macOS 显示器的宽高比缩放，居中，多出的部分留黑；指针坐标经同一个变换换算到 macOS 的点。
+  进程声明 Per-Monitor V2 DPI 感知。
+- **实例**：都按实例编号 N 区分（`docs/adr/0009-two-instances.md`）：link v2 socket 不变（`crates/gpud/src/display/link2.rs` 的
+  `socket_path`），段名 `beringia-vail2`（N ≥ 1 时 `beringia-vail2-N`），控制端口 `47839 + N`，声音端口照旧 `47851 + N`。
+- **格式版本**：`BGR_LINK2_VERSION` 3 → 4，`VAIL2_VERSION` 3 → 4；surface 表从 16 项扩到 17 项（下标就是 surface id，0 是桌面），
+  两种头都要放得进各自的 4 KiB 头页（静态断言）。
+- **性能门槛**（基线：第 2 步验收 run `20261213-141835`）：桌面窗口每秒显示的新帧数不低于 39.71（viewer 41.8 的 95%）；
+  capture-probe 两段不低于 34.01 和 35.06（35.8、36.9 的 95%）。
+- **测试跟着搬**：`vail_relay2_test.py` 的每一项在 `crates/relay/tests` 里有对应；`vail2_present_test.py` 的每一项在
+  `crates/windows/tests` 里有对应；测试名写在各任务里。仓库里不新增 Python。
+- **删除和存档**：本计划列出的删除，用户确认计划即确认删除；存档文件夹里的文件用 `git mv` 移入，保留历史。
+- **许可证**：新 crate 用它们取代的 C/C++ 的许可证（GPL-2.0-only），`crates/wire` 不变。
+- **提交**：信息不带任何 Claude/Anthropic 的协作行；按文件名 `git add`；开发在 `tmp/sound`，第 3.8 的开机验证通过前不合入 main。
+
+### Review Focus（第 3 步）
+
+1. **Windows 缩放不是 100%，或窗口不是 16:9**：画面要按比例居中，指针点在黑边上要夹到画面边上，不能偏。
+   测试 `pointer_maps_through_letterbox_at_150_percent`（3.5）。
+2. **按着键或鼠标键时切走焦点**（Alt+Tab、点到别的窗口）：macOS 收不到抬起，键会一直按着。失去焦点时，所有按着的键和鼠标键都要发抬起。
+   测试 `focus_loss_releases_held_keys_and_buttons`（3.5）。
+3. **Windows 键**：窗口有焦点时它是 Command，不能弹开始菜单；窗口没焦点时不拦截。
+   测试 `windows_key_is_command_only_while_focused`（3.5）。
+4. **上一次运行留下的 relay 或段**（崩溃、强退以后再开）：新 relay 要么替换掉死掉的那个留下的段文件和 socket，要么在另一个活着的
+   relay 占着同一实例时拒绝启动并说明原因，不能两个 relay 写同一个段。
+   测试 `stale_section_of_a_dead_relay_is_replaced`、`second_relay_for_an_instance_refuses`（3.3）。
+5. **桌面窗口最小化或卡住、不再 ACK**：gpud 的显示环照常应答 PRESENT，帧按计数丢弃，不阻塞；恢复后一帧之内显示最新的帧。
+   测试 `unacked_desktop_frames_are_dropped_not_blocking`（3.2）、`restore_shows_the_newest_frame`（3.5）。
+
+### Task 3.1: 格式：VAIL v2 段、输入记录、link v2 第 4 版
+
+**Files:**
+- 移动：`tools/winview/vail_pool_v2.h` → `native/include/beringia/vail2.h`。`input_event_wire` 去掉，改用 `host.h` 的 `bh_input_event`；
+  `VAIL2_INPUT_*`、`VAIL2_INPUT_KEEP` 改为 `host.h` 里输入类型的常量（若 `host.h` 没有，就加在 `host.h`，主机模块是第一使用者）。
+- 修改：`native/include/beringia/link2.h`：第 4 版；surface 0 是桌面（显示器 1），1..16 是窗口；`BGR_LINK2_MAX_SURFACES` 17；
+  新消息 `BGR_LINK2_INPUT`（7，客户端 → 服务端）：消息头加一条 `bh_input_event`。
+- 修改：`xtask` 的 bindings 输入加 `vail2.h` 和 `host.h`，重新生成 `crates/wire`。
+- 测试 `crates/wire/tests/constants.rs`：
+  - `vail2_header_fits_its_page`：`VAIL2_SURFACE_OFF + 17 * VAIL2_SURFACE_BYTES <= VAIL2_DATA_OFF`；
+  - `link2_header_fits_its_page`；
+  - `input_record_is_32_bytes`：`size_of::<bh_input_event>() == 32`，字段偏移与 `inject.py` 的 `"<IIiiIIQ"` 一致；
+  - `xtask/tests/bindings.rs` 的 `wire_is_current` 照旧。
+
+验证：主机模块照旧编译（`make -C native/linux/host`），`cargo test -p beringia-wire`。
+
+### Task 3.2: gpud：桌面走 link v2，输入写进设备，link v1 删除
+
+**Files:**
+- 修改：`crates/gpud/src/display/`：显示环发布帧的地方（现在调 `LinkServer::publish` 的那处）改为 `Link2Server` 发布 surface 0；
+  surface 0 的两个槽没有空闲时（Windows 一侧没 ACK），这一帧丢弃并计数，不等待。
+- 修改：`crates/gpud/src/display/link2.rs`：收 `BGR_LINK2_INPUT`，按 `vail_relay2.c:555-577`（`relay_input_valid`）的规则校验，
+  写进本实例的输入设备（`/dev/beringia-input`，N ≥ 1 时 `/dev/beringia-inputN`）；设备第一次打不开时记一行原因，之后计数。
+  每 10 秒的计数行加 `inputs`、`input_invalid`、`input_errors`、`desktop_dropped`。
+- 删除：`crates/gpud/src/display/link.rs`、`tests/link.rs`、`native/include/beringia/link.h`、`native/linux/link/viewer_link.{c,h}`。
+- 移动：`native/linux/link/viewer_link2.{c,h}` → `crates/gpud-loopclient/tests/c/`（只剩 `capture_chain_test.c` 用它）；
+  `native/linux/link/` 删除。
+- 移动：`crates/gpud/src/shots.rs` → `crates/shots/src/lib.rs`（`beringia-shots`），gpud 改为依赖它。
+- 测试（先失败）`crates/gpud/tests/link2.rs`：
+  - `desktop_frames_are_surface_0`：显示环发布一帧，客户端收到 surface 0 的 FRAME，几何与显示器一致；
+  - `unacked_desktop_frames_are_dropped_not_blocking`：客户端不 ACK，连发 10 帧，发布调用都在 1 ms 内返回，`desktop_dropped == 8`；
+  - `input_record_is_written_to_the_device`：客户端发一条 `BGR_LINK2_INPUT`，临时文件（代替设备）里恰好是那 32 字节；
+  - `invalid_input_is_counted_not_written`：类型为 9 的记录不写入，`input_invalid == 1`。
+
+验证：`crates/gpud/scripts/test-loopback.sh dzn` 全部通过（同第 2 步）；`cargo xtask bindings --check`；三种 clippy 配置。
+
+### Task 3.3: `beringia-relay`
+
+**Files:** `crates/relay/{Cargo.toml,src/main.rs,src/section.rs,src/link.rs,src/control.rs}`，`crates/relay/tests/relay.rs`
+
+**Interfaces:**
+- 命令行：同 `vail-relay2`（`vail_relay2.c:931-963`）去掉 `--input-device`、`--object-root`，加 `--instance N`：
+  `beringia-relay --instance N --vm GUID [--link PATH] [--section NAME] [--section-bytes N] [--mount DIR] [--port N]
+  [--control PATH] [--connect-timeout S] [--stall-ms MS]`；`--link`、`--section`、`--port` 的默认值由实例编号推出（见全局约束）。
+- 行为：同 `vail_relay2.c` 的文件头注释：每个 surface 两个 VAIL 槽、seqlock、按 `{surface_id, frame, epoch}` 收 ACK 后释放并上行、
+  重复或过期的 ACK 不释放不上行、UNMAP、STOP、500 ms 未 ACK 的槽释放；另外把控制连接上的输入记录原样经 link v2 上行。
+- 启动时在 `--mount` 下取实例锁（`beringia-relay-N.lock`，`flock`）：拿不到就退出，说明哪个进程占着；拿到后删掉旧的段文件再建。
+- 就绪行照旧：`VAIL2_RELAY_READY file=... path=...`。
+
+**测试（先失败）**：`vail_relay2_test.py` 的每一项，对着 `beringia-gpud` 库里真的 `Link2Server`，段建在临时目录，控制走 `--control` 的
+unix socket；名字沿用原测试的阶段名：`setup_maps_the_pool`、`frame_is_copied_into_a_vail_slot`、`ack_frees_and_goes_upstream`、
+`duplicate_late_and_wrong_epoch_acks_are_dropped`、`unmap_frees_the_region`、`stop_freezes_the_section`、`stall_releases_after_500_ms`、
+`surface_that_does_not_fit_is_refused_whole`，加上：
+- `input_goes_upstream`：控制连接发一条输入，`Link2Server` 收到同样的 32 字节；
+- `stale_section_of_a_dead_relay_is_replaced`；
+- `second_relay_for_an_instance_refuses`。
+
+验证：在本机 system distribution 里实际启动一次（`wsl.exe --system -u wslg -- /mnt/wslg/distro$BERINGIA_BUILD/windows/beringia-relay ...`），
+看到就绪行。
+
+### Task 3.4: `beringia-windows`：段、控制连接、窗口 surface、声音
+
+**Files:** `crates/windows/{Cargo.toml,src/main.rs,src/section.rs,src/hvsock.rs,src/control.rs,src/render.rs,src/surfaces.rs,src/sound/}`；
+`crates/sound/src/{jitter,wire,win}.rs` 移到 `crates/windows/src/sound/`，`crates/sound` 删除；`xtask/src/windows.rs`
+
+**Interfaces:**
+- 命令行：`beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] [--title TEXT] [--no-sound]
+  [--control-tcp HOST:PORT]`。`--control-tcp` 只给测试用（同 `presenter_v2.cpp` 的说明）。
+- `section`：按会话的 `BaseNamedObjects` 打开 `WSL\<VM>\wslg\<段名>`，只读映射；按 `vail2.h` 的 seqlock 读一个 surface 的最新帧；
+  魔数、版本、大小、槽偏移不对时报错退出（同 `vail_map2.cpp` 的检查）。
+- `hvsock`：AF_HYPERV 连接（VM GUID + 由端口推出的服务 GUID），声音和控制共用，代码来自 `crates/sound/src/win.rs`。
+- `surfaces`：surface 1..16 的窗口，行为同 `presenter_v2.cpp` 和 `window_manager.cpp`（epoch 或几何变化时重建、离开段时销毁、
+  16 个上限和驱逐、Alt+F11、Alt+拖动、关窗口只隐藏并停止 ACK），输入映射同 `input_bridge.cpp`。
+- `sound`：同现在的 `beringia-sound.exe`（连 `47851 + N`，断了重连，audiod 消失 10 s 后结束），在后台线程里运行；`--no-sound` 关掉它。
+- `cargo xtask windows`、`cargo xtask test-windows`（见 Architecture）。
+
+**测试（先失败）**，`crates/windows/tests/`，经 `cargo xtask test-windows` 在 Windows 上运行：
+- `section.rs`：测试进程自己建一个页文件段（`CreateFileMapping`）当假生产者；`vail2_present_test.py` 第 1 阶段的每一项：
+  `surfaces_are_listed`，以及 `missing_section`、`bad_magic`、`bad_version`、`size_over_256_mib`、`size_over_the_mapping`、
+  `slot_out_of_bounds` 都报错；
+- `surfaces.rs`：第 2、3 阶段的每一项，经 `--control-tcp`：`one_borderless_topmost_window_per_surface`、
+  `each_frame_presented_once_and_acked_after_present`、`epoch_change_rebuilds_the_window`、`surface_leaving_destroys_its_window`、
+  `cap_evicts_hidden_then_rejects`、`alt_f11_hides_and_shows`、`input_is_mapped_onto_the_hid_axes`；
+  另加 `control_connects_after_the_relay_starts_late`（先启动程序，2 s 后才开控制端点）；
+- 声音：`crates/sound` 的现有测试（`jitter`、`wire`）随代码移过来，在 Linux 上照跑。
+
+### Task 3.5: 桌面窗口
+
+**Files:** `crates/windows/src/{desktop.rs,input.rs,keyhook.rs,dump.rs}`；`crates/windows/examples/poke.rs`
+
+**Interfaces:**
+- `desktop`：surface 0 的窗口。普通的可调大小的窗口，标题 `Beringia`（N ≥ 1 时 `Beringia N`）加每秒的帧率；起始时最大化；
+  按全局约束缩放和留黑；没有 surface 0 时显示黑色和一行“等待 macOS”。窗口关掉，进程退出（码 0）。
+- 帧率：每秒在日志打一行；进程结束时打 `beringia-windows: N frames in S s: R fps`（同 viewer 的 `beringia-viewer: ...` 行，
+  `rates.py` 改读它）。`--fps` 只决定每秒那一行，不在画面上画（Windows 窗口有标题栏，viewer 画角标是因为 WSLg 不显示标题）。
+- `input`：`pub fn map_pointer(client: (i32, i32), client_size: (u32, u32), guest: (u32, u32)) -> (u32, u32)` 返回 HID 0..32767；
+  按键扫描码 → HID usage 的表（与 `inject.py` 的 HID 码一致）；滚轮 120 单位一格；失去焦点时发出所有按着的键和鼠标键的抬起。
+  `--view-only` 时不发任何输入。
+- `keyhook`：窗口有焦点时装低级键盘钩子，Windows 键交给 macOS 当 Command；失去焦点时卸下。
+- `dump`：环境变量 `BERINGIA_WINDOWS_DUMP=DIR`、`BERINGIA_WINDOWS_DUMP_MS`：把显示过的帧按 `beringia-shots` 的格式写出（取代
+  `BERINGIA_VIEWER_DUMP`）。
+- `examples/poke.rs`：`poke --instance N move X Y | click X Y | key NAME`，用 `PostMessage` 把合成输入发给桌面窗口（3.8 的开机验证用）。
+- viewer 的 `--bench`、`--read`、`--no-flush`、`--fb`、`--size`、`--link` 不搬：它们属于读帧缓冲的 Wayland 路径，那条路径删了。
+
+**测试（先失败）**：
+- `pointer_maps_through_letterbox_at_150_percent`：窗口 2400x1500，画面 1920x1080：(0, 75) → (0, 0)，(2399, 1424) → (32767, 32767)，
+  黑边上的点夹到边上；
+- `focus_loss_releases_held_keys_and_buttons`：按下 A 和左键后失去焦点，输出依次是 A 抬起、左键抬起；
+- `windows_key_is_command_only_while_focused`；
+- `restore_shows_the_newest_frame`（经 `--control-tcp`）：最小化期间假生产者发 30 帧，恢复后下一次 Present 的是第 30 帧；
+- `frame_count_line_parses`：结束行能被 `rates.py` 的新规则读出。
+
+### Task 3.6: 不开机的吞吐量检查（门槛）
+
+**Files:** `crates/gpud/examples/link2-feed.rs`（假 gpud：用 `Link2Server` 按给定帧率发布 surface 0，1920x1080，每帧内容不同）；
+`crates/windows/tests/README` 里写明怎么跑。
+
+- 在本机：`link2-feed` 在用户 distribution，`beringia-relay` 在 system distribution，`beringia-windows.exe` 在 Windows，
+  各跑 60 s。
+- **通过条件**：源 60 fps 时，桌面窗口每秒新帧 ≥ 57（95%）；relay 每帧拷贝 p95 < 8 ms；没有被拒的 ACK。
+- 源 144 fps 时只记录，不作门槛（以后 144 Hz 的工作用）。
+- 不通过就停下，把测得的各段耗时报给用户，不进 3.7（那时整个方案要重新看）。
+- 结果记进实验台账。
+
+### Task 3.7: 切换客户路径、删除、存档、文档
+
+**Files:**
+- 修改 `scripts/lib/display.sh`：
+  - `display_prereq` 查 `beringia-windows.exe`、`beringia-relay`、WSL 互操作和 `/mnt/wslg`；
+  - `display_side_start` 启动 gpud（不变）、relay（`wsl.exe --system -u wslg`，实例锁已在 relay 里）、`beringia-windows.exe`
+    （复制到 `$BERINGIA_WIN_DIR`，传 `--instance`、`--vm "$(wslinfo --vm-id -n)"` 和调用者给的选项）和 audiod（只剩 Linux 一侧，
+    播放由 `beringia-windows.exe` 负责）；
+  - `display_side_stop` 结束它们。
+- 修改 `scripts/run/desktop.sh`：等的是 `beringia-windows.exe` 的进程。
+- 修改 `tests/acceptance/display-acceptance.sh`：不再自己启动 viewer，改用 `display_side_start DIR acceptance --view-only --fps`；
+  测完两段之后加一段输入检查（3.8）。
+- 修改：`tools/debug/rates.py`（读 `windows-*.log` 的结束行；字段 `viewer` 改名为 `window`，同时改它的使用者）、
+  `tests/tools/test_rates.py`、`tests/gates/preflight.py`（`beringia-viewer` 换成 `beringia-windows.exe`）、
+  `tests/gpu/display_write_check.py`（窗口帧率经 `rates.py`）、`tools/build/artifacts.py`（新的 `windows` 构建项；去掉 viewer、
+  winview、sound 三项；两个 gate 的输入）、`tools/build/e2e_provenance.py`、`tests/gpu/route-c-e2e.py` 和
+  `route-c-docs-check.py`（relay 和 presenter 两段改跑 `cargo test -p beringia-relay` 和 `cargo xtask test-windows`）、
+  `tests/tools/test_desktop_entry.py`、`tests/tools/test_audiod.py`。
+- 删除：`tools/viewer/`（`viewer.c`、`viewer-dump.{c,h}`、`fbgen.c`、`shots.{c,h}`、`Makefile`、`.gitignore`）、
+  `scripts/lib/viewer.sh`、`tests/tools/test_viewer_{check,overlay,dump}.py`、`tools/audio/build-windows.sh`、
+  `tools/winview/{vail_relay2.c,presenter_v2.cpp,window_manager.{cpp,h},input_bridge.{cpp,h},vail_relay2_test.py,vail2_present_test.py}`、
+  `tools/winview/`。`tests/tools/test_shots.py` 去掉对 C 的对照，只留 `shots.py` 和 `beringia-shots` 的对照。
+- 存档（`git mv` 到 `experiments/windows-display/`）：`winview.cpp`、`feed_server.c`、`feed_protocol.h`、`shm_server.c`、
+  `shm_protocol.h`、`winfeed.c`、`vail_relay.c`、`vail_pool.h`、`vail_share.cpp`、`vail_import.cpp`、`vail_map.cpp`、`vail_map2.cpp`、
+  `vail_open.cpp`、`vail_sections.cpp`、`vail_views.cpp`、`vail_pool_write.c`、`vail_pool_read.cpp`、`vail_pool_matrix.py`、
+  `vail_present_test.py`、`vail_relay_test.py`、`dxgi_capture.cpp`、`build.sh`、`build-vail.sh`、`crates/gpud/examples/vail-feed.rs`、
+  `tools/perf/link-fps.c`，以及它们要的 link v1 文件的副本（`viewer_link.{c,h}`、`link.h`，取自 3.2 删除前的提交）。
+  `experiments/windows-display/README.md`：每个程序是什么、证明了什么、记录在哪（README 原有的测量段落搬过来，带 run id 和日期）、
+  最后一次能构建的提交；写明不在任何构建和测试里、不维护。
+- 文档：`README.md` 和 `docs/zh-CN/README.md` 的目录表（`crates/relay`、`crates/windows`、`crates/shots`、`experiments/`；去掉
+  `tools/viewer`、`tools/winview`、`native/linux/link`）、`crates/README.md`、`crates/windows/README.md`（新：用法、按键、帧和输入的路径）、
+  `crates/relay/README.md`（新）、`docs/usage.md`、`docs/debugging.md`、`tools/README.md`、`tools/audio/README.md`、
+  ADR 0015 加“第 3 步搬了什么”一表、`docs/current-issues.md`（原生一路的输入问题如在其中，按 3.8 的结果更新）、
+  `scripts/run/chrome-demo.sh` 的提示（软件帧缓冲路径照旧指向 `tools/input/viewer.py`，那是第 9 步的事）。
+
+验证：Linux 一侧全部测试和三种 clippy；`cargo xtask test-windows`；`route-c-docs-check --skip-probes`；`test_layout`；
+`git grep` 查不到 `tools/viewer`、`tools/winview`、`beringia-viewer`、`viewer_link`（存档文件夹、`docs/research`、已完成的计划除外）。
+
+### Task 3.8: 开机验证与收尾
+
+**开机：** 一个任务，同一个镜像上两次开机：
+1. 端到端测试（`tests/e2e/chrome-desktop.sh`，软件帧缓冲路径，这一步没有改它，照例作为门槛）：26/26，0 panic。
+2. 显示验收测试（`ACCEPT_GATE=`）：
+   - 帧率达到全局约束的门槛（桌面窗口、capture-probe 两段）；
+   - 两段测完以后的输入检查：`poke` 把指针移到 (200, 200) 再到 (1500, 800)，各点一次空白桌面；gpud 的 `inputs` 计数增加，
+     `tests/e2e/fbcheck.py` 看到两处 64x64 的框里指针出现；
+   - 0 panic。
+   `desktop.sh` 与验收测试共用 `display_side_start`，所以不单独再开一次机；它自己的接线由 `test_desktop_entry.py` 查。
+
+**收尾：** 合入 main、推送，实验台账记一行，路线表第 3 步标为完成，ADR 0015 和本节写执行记录。
