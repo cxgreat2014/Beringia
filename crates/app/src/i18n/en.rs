@@ -131,8 +131,7 @@ pub static STRINGS: Strings = Strings {
     in_macos_used: "Used in macOS",
     of: "of",
     free: "Free",
-    new_disk_intro:
-        "Creates a blank VHDX; Apple's installer then puts macOS on it. The old disk stays until you delete it.",
+    new_disk_intro: "Creates a VHDX and writes the prepared macOS onto it. The old disk stays until you delete it.",
     choose: "Choose…",
     file_name: "File name",
     size: "Size",
@@ -191,6 +190,11 @@ pub static STRINGS: Strings = Strings {
     quit: "Quit",
     connected: "Connected",
     disconnected: "Not connected",
+    loc_fs: "A system disk cannot go on this file system (NTFS or ReFS needed):",
+    loc_compressed: "This folder is NTFS-compressed: the system disk cannot go here",
+    loc_encrypted: "This folder is EFS-encrypted: the system disk cannot go here",
+    loc_no_room: "Not enough room: needs",
+    loc_ok: "It can go here; free:",
     na_borderless: "Borderless windows are not finished yet: there is the whole window only.",
     na_sleep: "A hosted macOS cannot sleep yet: shut it down instead.",
 };

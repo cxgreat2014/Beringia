@@ -3,6 +3,7 @@
 pub mod app;
 pub mod backend;
 pub mod chrome;
+pub mod disk;
 pub mod fonts;
 pub mod i18n;
 pub mod instance;

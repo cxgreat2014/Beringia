@@ -362,6 +362,45 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     }
 }
 
+/// The new-disk sheet's Create: each step a log line, the end a Disk event (or the error).
+fn create_disk(c: &WslCommand, path: &str, size: u64, sparse: bool, t: &Sender<Event>) {
+    let log = |line: String| {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("disk: {line}")],
+        });
+    };
+    #[cfg(windows)]
+    {
+        let p = std::path::Path::new(path);
+        let mut last = 0u64;
+        let r = crate::disk::create_system_disk(c, p, size, sparse, &mut |l| log(l), &mut |done, total| {
+            let pct = (done * 100).checked_div(total).unwrap_or(0);
+            if pct >= last + 10 {
+                last = pct;
+                log(format!("allocating: {pct} %"));
+            }
+        });
+        match r {
+            Ok(()) => {
+                let used = crate::vhdx::info(p).map(|i| i.physical_size).unwrap_or(0);
+                let _ = t.send(Event::Disk {
+                    path: path.into(),
+                    present: true,
+                    sparse,
+                    size_bytes: size,
+                    used_bytes: used,
+                });
+            }
+            Err(e) => log(format!("failed: {e}")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, size, sparse);
+        log(format!("{path}: a system disk is made on Windows"));
+    }
+}
+
 /// Runs a command and sends each stdout line it parses, until the command ends.
 fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>, t: &Sender<Event>) {
     let child = c
@@ -404,6 +443,10 @@ impl Backend for WslBackend {
                 });
             }
             Action::OpenDesktop => open_desktop(&self.cmd, &self.tx),
+            Action::CreateDisk { path, size, sparse } => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
             // sleep, restart, the desktop window and its mode: task G2.1's remaining commands
             other => {
                 let _ = self.tx.send(Event::Log {

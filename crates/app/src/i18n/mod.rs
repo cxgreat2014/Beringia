@@ -199,6 +199,11 @@ pub struct Strings {
     pub quit: &'static str,
     pub connected: &'static str,
     pub disconnected: &'static str,
+    pub loc_fs: &'static str,
+    pub loc_compressed: &'static str,
+    pub loc_encrypted: &'static str,
+    pub loc_no_room: &'static str,
+    pub loc_ok: &'static str,
     pub na_borderless: &'static str,
     pub na_sleep: &'static str,
 }

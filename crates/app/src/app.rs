@@ -22,6 +22,28 @@ pub enum Page {
     Prefs,
 }
 
+/// The new-disk sheet's choices, and the last check of its folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewDiskForm {
+    /// the folder; empty: not chosen yet (the current disk's folder is offered)
+    pub dir: String,
+    pub size_gib: u64,
+    pub sparse: bool,
+    /// (folder, size, sparse) checked, and the answer: None fits, Some(why not)
+    pub checked: Option<((String, u64, bool), Option<String>)>,
+}
+
+impl Default for NewDiskForm {
+    fn default() -> Self {
+        NewDiskForm {
+            dir: String::new(),
+            size_gib: 256,
+            sparse: true,
+            checked: None,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AppState {
     pub lang: Lang,
@@ -33,8 +55,9 @@ pub struct AppState {
     pub dev_mode: bool,
     /// the status pill (off by default, user 2026-12-14)
     pub pill: bool,
-    /// the new-disk sheet is open
+    /// the new-disk sheet is open, and what it holds
     pub new_disk: bool,
+    pub new_disk_form: NewDiskForm,
     /// the configuration as edited on the Configuration page (task G4 applies it)
     pub config_draft: Option<crate::model::settings::Config>,
     /// why the last action was refused

@@ -31,6 +31,12 @@ pub enum Action {
     Sleep,
     OpenDesktop,
     SetWindowMode(WindowMode),
+    /// make the system disk: a VHDX at `path` of `size` bytes, sparse or fixed (only while macOS is off)
+    CreateDisk {
+        path: String,
+        size: u64,
+        sparse: bool,
+    },
 }
 
 impl Action {
@@ -43,6 +49,7 @@ impl Action {
             Action::Sleep => "sleep",
             Action::OpenDesktop => "open_desktop",
             Action::SetWindowMode(_) => "set_window_mode",
+            Action::CreateDisk { .. } => "create_disk",
         }
     }
 }
@@ -234,6 +241,14 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::CreateDisk { .. } => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+            }
             Action::Shutdown | Action::Restart | Action::OpenDesktop | Action::SetWindowMode(_) => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
