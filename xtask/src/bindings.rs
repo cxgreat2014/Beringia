@@ -5,7 +5,7 @@
 //! where Rust defines what C calls ([`CBINDINGS`]).
 //! The output is formatted by bindgen itself (prettyplease), not by rustfmt, so that it is the same wherever it is
 //! made; each crate keeps rustfmt off its generated module.
-use bindgen::callbacks::{IntKind, ParseCallbacks};
+use bindgen::callbacks::{DeriveInfo, IntKind, ParseCallbacks};
 use std::path::Path;
 
 /// One generated module: its headers (under `include`), its output file, and what of another binding its headers use
@@ -34,7 +34,6 @@ pub const BINDINGS: [Binding; 3] = [
             "beringia/ring.h",
             "beringia/display.h",
             "beringia/capture.h",
-            "beringia/link.h",
             "beringia/link2.h",
             "beringia/vail2.h",
             "beringia/gpu_dev.h",
@@ -152,14 +151,27 @@ pub fn generate_c(root: &Path, b: &CBinding) -> Result<String, String> {
     String::from_utf8(out).map_err(|e| format!("cbindgen ({}): {e}", b.name))
 }
 
-/// The headers have no negative constants: a macro libclang reads as negative is an unsigned 64-bit one that does not
-/// fit i64's positive range (BERINGIA_KERNEL_BASE, 0xffffff8000000000ULL), and is given its C type, u64.
-#[derive(Debug)]
-struct Unsigned64;
+/// The records that embed a type of another binding (abi.h's struct beringia_input_event): bindgen does not look into
+/// a type it is not generating, so it cannot tell that they are plain data; they are, field for field.
+const EMBEDS_ANOTHER: [&str; 2] = ["bgr_link2_input", "vail2_input"];
 
-impl ParseCallbacks for Unsigned64 {
+/// The headers have no negative constants: a macro libclang reads as negative is an unsigned 64-bit one that does not
+/// fit i64's positive range (BERINGIA_KERNEL_BASE, 0xffffff8000000000ULL), and is given its C type, u64. The records
+/// of [`EMBEDS_ANOTHER`] get the derives every other record has.
+#[derive(Debug)]
+struct Callbacks;
+
+impl ParseCallbacks for Callbacks {
     fn int_macro(&self, _name: &str, value: i64) -> Option<IntKind> {
         (value < 0).then_some(IntKind::U64)
+    }
+
+    fn add_derives(&self, info: &DeriveInfo<'_>) -> Vec<String> {
+        if EMBEDS_ANOTHER.contains(&info.name) {
+            ["Debug", "Copy", "Clone"].map(String::from).to_vec()
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -187,7 +199,7 @@ pub fn generate(root: &Path, b: &Binding) -> Result<String, String> {
         .generate_comments(false)
         .layout_tests(true)
         .formatter(bindgen::Formatter::Prettyplease)
-        .parse_callbacks(Box::new(Unsigned64));
+        .parse_callbacks(Box::new(Callbacks));
     if let Some((_, krate)) = b.uses {
         builder = builder
             .allowlist_recursively(false)

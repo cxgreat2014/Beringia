@@ -93,8 +93,8 @@ ARTIFACTS = {
         ),
         # crates/gpud compiles xnulinux's server with patches/xnulinux applied (xnulinux.sh); the C programs that drive
         # it link the loopback client (crates/gpud-loopclient) or the bridge (xtask/src/gpud.rs)
-        sources=("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core", "xtask",
-                 "Cargo.toml", "Cargo.lock", "native/include", "native/linux/host/include", "native/linux/link",
+        sources=("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core", "crates/shots",
+                 "xtask", "Cargo.toml", "Cargo.lock", "native/include", "native/linux/host/include",
                  "tools/macos/capture_ring.c", "tools/macos/capture_ring.h", "tools/macos/test", "tests/gpu/kmod",
                  "gpu/cpu-metal/src/m2v-bridge/include", "gpu/dxg/scripts/xnulinux.sh", "patches/xnulinux",
                  "scripts/lib/env.sh"),
@@ -131,7 +131,7 @@ ARTIFACTS = {
             "vail-map2.exe",
             "beringia-presenter.exe",
         ),
-        sources=("tools/winview", "tools/winview/build.sh", "native/linux/link", "native/include"),
+        sources=("tools/winview", "tools/winview/build.sh", "native/include"),
         manifest_dir="{build}/tools/winview",
     ),
 }

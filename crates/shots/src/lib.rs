@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Screenshots as lossless PNGs, and a directory's frames.tsv, in which a frame with the pixels and the size of the one
-//! before it is a line and not a file (the format in full: tools/debug/shots.py, which reads it; the viewer's C dump
-//! writes the same through tools/viewer/shots.c until the viewer's step).
+//! before it is a line and not a file (the format in full: tools/debug/shots.py, which reads it). gpud's present dump
+//! (BERINGIA_GPUD_PRESENT_DUMP) and the desktop window's (BERINGIA_WINDOWS_DUMP) both write it with this crate.
 //!
 //! The PNG: 8-bit RGBA, not interlaced, filter 0 on every row (on boot and desktop frames filter 0 came out smallest of
 //! None, Sub and Up), zlib level 6, IDAT chunks of at most 64 KiB. The source is 32-bpp B, G, R, A (or X) bytes, rows
@@ -18,13 +18,16 @@ use flate2::Compression;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const TSV: &str = "frames.tsv";
 pub const PREV: &str = "=prev";
 pub const NAME_MAX: usize = 255;
 const IDAT_MAX: usize = 65536;
+
+fn invalid() -> io::Error {
+    io::Error::from(io::ErrorKind::InvalidInput)
+}
 
 /// What [`Shots::frame`] recorded.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,7 +85,7 @@ fn chunk(out: &mut impl Write, ty: &[u8; 4], data: &[u8]) -> io::Result<()> {
 /// The frame as a PNG's bytes.
 pub fn png(bgra: &[u8], width: u32, height: u32, bpr: u32) -> io::Result<Vec<u8>> {
     if !valid(bgra, width, height, bpr) {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        return Err(invalid());
     }
     let mut z = ZlibEncoder::new(Vec::new(), Compression::new(6));
     for row in rgba_rows(bgra, width, height, bpr) {
@@ -124,13 +127,9 @@ impl Shots {
     /// `clock` is "guest_ms" or "epoch_ms". The first frame after an open is always a file.
     pub fn open(dir: &Path, clock: &str) -> io::Result<Shots> {
         if clock != "guest_ms" && clock != "epoch_ms" {
-            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+            return Err(invalid());
         }
-        let mut tsv = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o644)
-            .open(dir.join(TSV))?;
+        let mut tsv = OpenOptions::new().append(true).create(true).open(dir.join(TSV))?;
         if tsv.metadata()?.len() == 0 {
             tsv.write_all(format!("{clock}\tfile\tsha256\twidth\theight\n").as_bytes())?;
         }
@@ -142,7 +141,7 @@ impl Shots {
     }
 
     /// The frame at `time` (the clock's ms): when its size and pixels are the last recorded frame's, a "=prev" line
-    /// alone; otherwise DIR/name written as a PNG, then its line. `name` is a bare file name. Err(EEXIST) when
+    /// alone; otherwise DIR/name written as a PNG, then its line. `name` is a bare file name. Err(AlreadyExists) when
     /// DIR/name exists, which is never written over (an earlier line may name it); on any error, no line and no file.
     pub fn frame(
         &mut self,
@@ -159,7 +158,7 @@ impl Shots {
             || name == PREV
             || !valid(bgra, width, height, bpr)
         {
-            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+            return Err(invalid());
         }
         let sha = pixel_sha256(bgra, width, height, bpr);
         let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
@@ -172,29 +171,24 @@ impl Shots {
         if !repeat {
             // never over a file an earlier line may name (a directory reused: the guest's clock starts again)
             match std::fs::symlink_metadata(&path) {
-                Ok(_) => return Err(io::Error::from_raw_os_error(libc::EEXIST)),
+                Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists)),
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 Err(_) => png_write(&path, bgra, width, height, bpr)?,
             }
         }
         let end = self.tsv.seek(SeekFrom::End(0));
-        // SAFETY: one write(2) of the whole line to the O_APPEND file
-        let w = unsafe {
-            libc::write(
-                std::os::fd::AsRawFd::as_raw_fd(&self.tsv),
-                line.as_ptr() as *const libc::c_void,
-                line.len(),
-            )
-        };
-        if w != line.len() as isize {
-            let e = if w < 0 {
-                io::Error::last_os_error()
-            } else {
-                io::Error::from_raw_os_error(libc::EIO)
-            };
-            if let (true, Ok(end)) = (w > 0, end) {
-                let _ = self.tsv.set_len(end); // a torn line is cut back off
+        // one write of the whole line to the append-only file
+        let failed = match self.tsv.write(line.as_bytes()) {
+            Ok(n) if n == line.len() => None,
+            Ok(n) => {
+                if let (true, Ok(end)) = (n > 0, end) {
+                    let _ = self.tsv.set_len(end); // a torn line is cut back off
+                }
+                Some(io::Error::from(io::ErrorKind::WriteZero))
             }
+            Err(e) => Some(e),
+        };
+        if let Some(e) = failed {
             if !repeat {
                 let _ = std::fs::remove_file(&path);
             }

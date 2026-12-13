@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The images PRESENTs show, as lossless PNGs, inside a window of the guest's clock and at a bounded rate, so a run can
 //! show what the guest drew at a given moment of its boot (BERINGIA_GPUD_PRESENT_DUMP, crates/gpud/README.md). Each
-//! frame recorded is a line in DIR/frames.tsv ([`crate::shots`], clock guest_ms); one whose pixels and size are the
+//! frame recorded is a line in DIR/frames.tsv ([`beringia_shots`], clock guest_ms); one whose pixels and size are the
 //! last recorded frame's is that line alone, "=prev", and no file.
 //!
 //! The clock is the PRESENT's guest_ns (display.h). BeringiaDisplayPipe stamps it with
@@ -18,7 +18,7 @@
 //!
 //! Recording is synchronous: each frame is hashed (SHA-256 of 4 MB at 1280x800) and a new one deflated, some tens of
 //! milliseconds of that PRESENT's answer, at most once every EVERY_MS. Unset, the supervisor holds none.
-use crate::shots::{Recorded, Shots};
+use beringia_shots::{Recorded, Shots};
 use std::path::PathBuf;
 
 const DIR_MAX: usize = 4096; // BERINGIA_GPUD_PRESENT_DUMP's length at most
@@ -96,7 +96,7 @@ impl PresentDump {
         let shots = match Shots::open(dir.as_ref(), "guest_ms") {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("present-dump: off: {dir}/{}: {e}", crate::shots::TSV);
+                eprintln!("present-dump: off: {dir}/{}: {e}", beringia_shots::TSV);
                 return None;
             }
         };
@@ -160,7 +160,7 @@ impl PresentDump {
         match self.shots.frame(g, &name, pixels, width, height, bpr) {
             Err(e) => {
                 if self.errors < LOG_ERRORS {
-                    let why = if e.raw_os_error() == Some(libc::EEXIST) {
+                    let why = if e.kind() == std::io::ErrorKind::AlreadyExists {
                         "exists, not written over (DIR holds an earlier boot's dump: give each boot its own)"
                             .to_string()
                     } else {
@@ -176,7 +176,7 @@ impl PresentDump {
                 eprintln!(
                     "present-dump: g={g} sid={sid} seed={} file={}",
                     crate::display::c_hex(seed as u64),
-                    crate::shots::PREV
+                    beringia_shots::PREV
                 );
                 2
             }

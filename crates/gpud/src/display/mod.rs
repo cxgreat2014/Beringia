@@ -5,14 +5,14 @@
 //! ring's doorbell (the guest never waits for an answer). A PRESENT names an IOSurface id and the ring of the task that
 //! presented; the supervisor looks that pair up in the image table ([`images`]), which a ring's serving process fills
 //! over its image channel. A surface with no registered image (a CPU-drawn one) is UNKNOWN, and the pipe's
-//! framebuffer copy is shown ([`fb`]); SHOWN means the viewer actually took the frame ([`link`]). When the answer ring
+//! framebuffer copy is shown ([`fb`]); SHOWN means the frame went into viewer link v2 as the desktop's surface 0
+//! ([`link2`]: the relay, then the Windows window). When the answer ring
 //! has no room the answer is dropped and counted: the guest is never blocked.
 //!
 //! B7 (BERINGIA_DISPLAY_PENDING): a PRESENT whose exact image (its seed) is not registered yet is held at the ring's
 //! head, with the later messages unread so that answers stay in PRESENT order, until the image comes or a deadline.
 pub mod fb;
 pub mod images;
-pub mod link;
 pub mod link2;
 #[cfg(feature = "server")]
 pub mod serving;
@@ -23,10 +23,10 @@ use crate::ring::{Ring, Rx, Tx};
 use beringia_wire::{
     bgr_display_ans, bgr_display_hdr, bgr_display_present, bgr_display_presented, BERINGIA_GPU_MAX_RINGS,
     BGR_DISPLAY_DROPPED, BGR_DISPLAY_IN_FB, BGR_DISPLAY_PRESENT, BGR_DISPLAY_RING_NONE, BGR_DISPLAY_SHOWN,
-    BGR_DISPLAY_UNKNOWN, BGR_DISPLAY_VERSION, BGR_LINK_FMT_XRGB8888,
+    BGR_DISPLAY_UNKNOWN, BGR_DISPLAY_VERSION,
 };
 use images::{Table, BGRA};
-use link::LinkServer;
+use link2::Link2Server;
 use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -123,7 +123,7 @@ impl Config {
     }
 }
 
-/// One frame for the viewer: its pixels (a mapping another part owns, alive for the call) and geometry.
+/// One frame for the desktop window: its pixels (B,G,R,X) (a mapping another part owns, alive for the call) and geometry.
 #[derive(Clone, Copy)]
 pub struct Frame {
     ptr: *const u8,
@@ -131,7 +131,6 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub stride: u32,
-    pub format: u32,
 }
 
 impl Frame {
@@ -149,10 +148,10 @@ pub struct GuestSurf {
     logged: bool,
 }
 
-/// What the display rings share: the image table, the viewer link, the framebuffer source, the device.
+/// What the display rings share: the image table, viewer link v2, the framebuffer source, the device.
 pub struct Ctx<'a> {
     pub images: &'a Table,
-    pub link: Option<&'a mut LinkServer>,
+    pub link: Option<&'a mut Link2Server>,
     pub fb: &'a mut FbSource,
     pub guest: &'a mut GuestSurf,
     pub dev: Option<&'a Device>, // for the guest's own surface (BERINGIA_DISPLAY_GUEST); None in tests
@@ -207,7 +206,7 @@ pub struct DisplayRing {
     pgot: usize,
     pad: u64,
     present: bool,  // the message is a well-formed PRESENT
-    link_bad: bool, // the viewer link refused a frame (logged once)
+    link_bad: bool, // viewer link v2 refused a frame other than for want of a free slot (logged once)
     pay: [u8; PRESENT_LEN],
     // sent: PRESENTs the guest produced; answers: PRESENTEDs written; shown/unknown: their statuses (DROPPED only for
     // a held frame); dropped: answers the full ring had no room for; bad: malformed messages or a broken ring
@@ -261,7 +260,6 @@ fn entry_frame(e: &images::Entry) -> Option<Frame> {
         width: e.width,
         height: e.height,
         stride: e.bytes_per_row,
-        format: BGR_LINK_FMT_XRGB8888,
     })
 }
 
@@ -392,27 +390,19 @@ impl DisplayRing {
         self.answers += 1;
     }
 
-    /// Hands one frame to the viewer link; true when the viewer took it.
-    fn publish(&mut self, p: &bgr_display_present, f: &Frame, ctx: &mut Ctx) -> bool {
+    /// Hands one frame to viewer link v2 as the desktop's surface 0; true when it took it (false while the relay has
+    /// both of surface 0's frames unacknowledged: dropped and counted there, never waited for).
+    fn publish(&mut self, f: &Frame, ctx: &mut Ctx) -> bool {
         let Some(link) = ctx.link.as_deref_mut() else {
             return false;
         };
         let t0 = now_ns();
-        let r = link.publish(
-            f.pixels(),
-            f.width,
-            f.height,
-            f.stride,
-            f.format,
-            self.seq,
-            p.vbl,
-            p.flags,
-        );
+        let r = link.publish_desktop(f.pixels(), f.width, f.height, f.stride);
         self.publish_ns.record(now_ns() - t0);
-        if r < 0 && !self.link_bad {
+        if r < 0 && r != -libc::EAGAIN && !self.link_bad {
             self.link_bad = true;
             eprintln!(
-                "beringia-gpud: ring {}: viewer link: {}",
+                "beringia-gpud: ring {}: viewer link v2: {}",
                 self.id,
                 std::io::Error::from_raw_os_error(-r)
             );
@@ -563,7 +553,6 @@ impl DisplayRing {
             width: p.width,
             height: p.height,
             stride: p.bytes_per_row,
-            format: BGR_LINK_FMT_XRGB8888,
         })
     }
 
@@ -581,7 +570,7 @@ impl DisplayRing {
         if rel == Rel::Exact && visible {
             let f = f.unwrap();
             Self::dump(&p, &f, ctx);
-            if self.publish(&p, &f, ctx) {
+            if self.publish(&f, ctx) {
                 self.shown += 1;
                 self.pending_shown += 1;
                 self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
@@ -619,7 +608,7 @@ impl DisplayRing {
             unsafe { std::ptr::read_unaligned(self.pay.as_ptr() as *const bgr_display_present) };
         self.sent += 1;
         if let Some(f) = Self::guest_image(&p, ctx) {
-            if self.publish(&p, &f, ctx) {
+            if self.publish(&f, ctx) {
                 self.shown += 1;
                 self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
                 return true;
@@ -645,8 +634,8 @@ impl DisplayRing {
         }
         if let Some(f) = self.lookup(&p, ctx) {
             Self::dump(&p, &f, ctx);
-            // the GPU image goes into the viewer's pool, and only then does the answer say SHOWN
-            if self.publish(&p, &f, ctx) {
+            // the GPU image goes into the link's pool, and only then does the answer say SHOWN
+            if self.publish(&f, ctx) {
                 self.shown += 1;
                 self.answer(BGR_DISPLAY_SHOWN, p.surface_id);
                 return true;
@@ -664,9 +653,8 @@ impl DisplayRing {
                     width: ctx.fb.width,
                     height: ctx.fb.height,
                     stride: ctx.fb.stride,
-                    format: BGR_LINK_FMT_XRGB8888,
                 };
-                let _ = self.publish(&p, &f, ctx); // the framebuffer copy: still UNKNOWN
+                let _ = self.publish(&f, ctx); // the framebuffer copy: still UNKNOWN
             }
         }
         // never DROPPED here, which means a newer PRESENT displaced this one

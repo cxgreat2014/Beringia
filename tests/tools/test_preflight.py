@@ -35,8 +35,8 @@ class PreflightTest(unittest.TestCase):
             directory.mkdir()
         (self.repo / "tools/macos").mkdir(parents=True)
         (self.repo / "tools/macos/build.sh").write_text("#!/bin/sh\n")
-        for relative in ("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core", "xtask",
-                         "native/linux/link", "tools/macos/test"):
+        for relative in ("crates/gpud", "crates/gpud-loopclient", "crates/wire", "crates/abi", "crates/core",
+                         "crates/shots", "xtask", "tools/macos/test"):
             (self.repo / relative).mkdir(parents=True, exist_ok=True)
             (self.repo / relative / "placeholder").write_text("placeholder\n")
         for relative in ("Cargo.toml", "Cargo.lock", "tools/macos/capture_ring.c", "tools/macos/capture_ring.h"):

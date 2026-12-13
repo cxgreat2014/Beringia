@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The daemon's listening SOCK_SEQPACKET sockets (the viewer links, native/include/beringia/link.h and link2.h): one
+//! The daemon's listening SOCK_SEQPACKET sockets (viewer link v2, native/include/beringia/link2.h): one
 //! record per message, at most one descriptor with it, never blocking.
 use crate::loopdev::{recv_fds, send_fds};
 use std::ffi::CString;

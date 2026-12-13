@@ -3,7 +3,7 @@
 //! rate, the cap, padded rows, repeats as lines, a reused directory's earlier files kept, and the PNGs decoded back to
 //! the source's pixels (R, G, B, A of B, G, R, A, alpha kept).
 use beringia_gpud::present_dump::PresentDump;
-use beringia_gpud::shots::pixel_sha256;
+use beringia_shots::pixel_sha256;
 use flate2::read::ZlibDecoder;
 use sha2::{Digest, Sha256};
 use std::io::Read;

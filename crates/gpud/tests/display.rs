@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The display ring's server (src/display): a guest writes PRESENTs (native/include/beringia/display.h) on a ring in a
-//! memfd, the supervisor's side drains them and answers each in PRESENT order: SHOWN for a registered image the viewer
-//! link took, UNKNOWN for a surface with no image (or an image older than the PRESENT's seed says), nothing for a
+//! memfd, the supervisor's side drains them and answers each in PRESENT order: SHOWN for a registered image viewer
+//! link v2 took (as the desktop's surface 0), UNKNOWN for a surface with no image (or an image older than the PRESENT's seed says), nothing for a
 //! malformed message. With BERINGIA_DISPLAY_PENDING's hold, a PRESENT whose exact image is not there yet waits at the
 //! ring's head (the messages after it unread) until a registration brings it, a deadline drops it, or a newer image
 //! shows it is gone.
 use beringia_gpud::display::images::{Reg, Table, BGRA};
-use beringia_gpud::display::link::LinkServer;
+use beringia_gpud::display::link2::Link2Server;
 use beringia_gpud::display::{Config, Ctx, DisplayRing, FbSource, GuestSurf};
 use beringia_gpud::ring::{data_size, init_header, HDR_PAGE};
 use beringia_gpud::ringio::{RingIo, Side};
@@ -25,7 +25,7 @@ struct Rig {
     host: DisplayRing,
     guest: RingIo,
     images: Table,
-    link: Option<LinkServer>,
+    link: Option<Link2Server>,
     fb: FbSource,
     surf: GuestSurf,
     cfg: Config,
@@ -74,7 +74,8 @@ impl Rig {
         std::fs::create_dir(&dir).unwrap();
         let dir = dir.to_string_lossy().into_owned();
         // SAFETY: getuid
-        let link = link.then(|| LinkServer::create(&format!("{dir}/viewer.sock"), unsafe { libc::getuid() }).unwrap());
+        let link =
+            link.then(|| Link2Server::create(&format!("{dir}/viewer2.sock"), unsafe { libc::getuid() }).unwrap());
         Rig {
             host,
             guest,
@@ -233,8 +234,8 @@ fn each_present_is_answered_in_order() {
         "{s}"
     );
     assert!(
-        r.link.as_ref().unwrap().stats().contains("2 published"),
-        "the two SHOWN frames went to the viewer link"
+        r.link.as_ref().unwrap().stats().publishes == 2,
+        "the two SHOWN frames went to viewer link v2"
     );
 }
 

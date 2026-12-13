@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Screenshots as lossless PNGs and a directory's frames.tsv (the format: tools/debug/shots.py): what beringia-gpud's
+# present dump and beringia-windows' frame dump write.
+[package]
+name = "beringia-shots"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+publish.workspace = true
+
+[dependencies]
+flate2 = "1"
+sha2 = "0.10"
+crc32fast = "1"

@@ -98,6 +98,7 @@ name = "beringia-gpud"
 version = "0.1.0"
 dependencies = [
  "beringia-abi",
+ "beringia-shots",
  "beringia-wire",
  "cc",
  "crc32fast",
@@ -124,6 +125,15 @@ dependencies = [
  "serde",
  "serde_json",
  "xattr",
+]
+
+[[package]]
+name = "beringia-shots"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "sha2",
 ]
 
 [[package]]

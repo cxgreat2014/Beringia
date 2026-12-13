@@ -16,17 +16,18 @@
 //! The display ring ([`crate::display`]) is the supervisor's own: it maps it, drains it in this loop and answers each
 //! PRESENT from the images the serving processes register over their rings' image channels (a SOCK_SEQPACKET
 //! socketpair made before each Metal ring's fork: the supervisor keeps one end, the serving process the other; the warm
-//! process gets its end with the ring's descriptors). The presented frames go to beringia-viewer over the viewer link
-//! (one socket per instance; BERINGIA_VIEWER_LINK=0 turns it off). A ring the host takes back before its CLOSE is read
-//! faults with SIGBUS ([`crate::revoke`]). Every 10 s while a display ring is open, its counts and budgets are logged.
+//! process gets its end with the ring's descriptors). The presented frames go to viewer link v2 as the desktop's
+//! surface 0 (one socket per instance; BERINGIA_VIEWER_LINK2=0 turns it off): beringia-relay copies them on to the
+//! Windows window, whose keyboard and pointer records come back the same way and are written to the instance's input
+//! device. A ring the host takes back before its CLOSE is read faults with SIGBUS ([`crate::revoke`]). Every 10 s
+//! while a display ring is open, its counts and budgets are logged.
 //!
 //! The capture ring ([`crate::capture`]) is the supervisor's own too: its frames are assembled here and handed to
-//! viewer link v2 (the relay; BERINGIA_VIEWER_LINK2=0 turns it off), whose ACKs free the registry's slots.
+//! viewer link v2 as window surfaces, whose ACKs free the registry's slots.
 use crate::capture::surface::Registry;
 use crate::capture::{self, CaptureRing, Out};
 use crate::device::{Device, Rec, MAX_RINGS, RING_FDS};
 use crate::display::images::{Ack, Reg, Table};
-use crate::display::link::{self, LinkServer};
 use crate::display::link2::{self, Link2Server};
 use crate::display::{self, Ctx, DisplayRing, FbSource, GuestSurf};
 use crate::hooks;
@@ -94,7 +95,6 @@ pub struct Supervisor {
     display: [bool; MAX_RINGS], // an OPEN named this id a display ring: its CLOSE is the supervisor's to confirm
     disp: Vec<Option<DisplayRing>>, // the display rings mapped and served here
     images: Table,
-    link: Option<LinkServer>,
     fb: FbSource,
     guest: GuestSurf,
     dcfg: display::Config,
@@ -162,7 +162,7 @@ impl Supervisor {
     }
 
     /// What a forked serving process drops of the supervisor's: its signalfd, display rings, image channels and viewer
-    /// link.
+    /// link v2.
     fn serving_child_cleanup(&mut self) {
         // SAFETY: the supervisor's signalfd, not the child's to keep
         unsafe { libc::close(self.sfd) };
@@ -177,9 +177,6 @@ impl Supervisor {
                 // SAFETY: the supervisor's end of another ring's image channel
                 unsafe { libc::close(k.img_fd) };
             }
-        }
-        if let Some(l) = self.link.as_mut() {
-            l.child();
         }
         if let Some(l) = self.link2.as_mut() {
             l.child();
@@ -277,7 +274,8 @@ impl Supervisor {
         }
     }
 
-    /// The relay's HELLOs, ACKs (each freeing its registry slot) and hangups, without waiting.
+    /// The relay's HELLOs, ACKs (a window's freeing its registry slot, the desktop's its own), INPUTs and hangups,
+    /// without waiting.
     fn link2_poll(&mut self) {
         let Supervisor { link2, registry, .. } = self;
         if let Some(l) = link2.as_mut() {
@@ -336,7 +334,7 @@ impl Supervisor {
         let Supervisor {
             disp,
             images,
-            link,
+            link2,
             fb,
             guest,
             dev,
@@ -348,7 +346,7 @@ impl Supervisor {
         let d = disp[id].as_mut()?;
         let mut ctx = Ctx {
             images,
-            link: link.as_mut(),
+            link: link2.as_mut(),
             fb,
             guest,
             dev: Some(dev),
@@ -472,9 +470,6 @@ impl Supervisor {
             eprintln!("[{me}] {}", d.process_ns.report("display_process"));
             eprintln!("[{me}] {}", d.publish_ns.report("viewer_publish"));
         }
-        if let Some(l) = self.link.as_ref() {
-            eprintln!("[{me}] {}", l.stats());
-        }
         if let Some(r) = self.registry.as_ref() {
             let c = r.stats();
             eprintln!(
@@ -485,8 +480,20 @@ impl Supervisor {
         if let Some(l) = self.link2.as_ref() {
             let s = l.stats();
             eprintln!(
-                "[{me}] VIEWER_LINK2 clients={} surfaces={} publishes={} dropped={} acks={} ignored_acks={} denied={} pool_bytes={}",
-                s.clients, s.surfaces, s.publishes, s.dropped, s.acks, s.ignored_acks, s.denied, s.pool_bytes
+                "[{me}] VIEWER_LINK2 clients={} surfaces={} publishes={} dropped={} acks={} ignored_acks={} denied={} \
+                 pool_bytes={} desktop_dropped={} inputs={} input_invalid={} input_errors={}",
+                s.clients,
+                s.surfaces,
+                s.publishes,
+                s.dropped,
+                s.acks,
+                s.ignored_acks,
+                s.denied,
+                s.pool_bytes,
+                s.desktop_dropped,
+                s.inputs,
+                s.input_invalid,
+                s.input_errors
             );
         }
     }
@@ -851,8 +858,7 @@ impl Supervisor {
             }
         }
         self.registry = None;
-        self.link = None; // BYE to the viewers, socket unlinked, pool closed
-        self.link2 = None; // BYE to the relay, likewise
+        self.link2 = None; // BYE to the relay, socket unlinked, pool closed
         eprintln!("beringia-gpud: stopped ({n} serving processes, {d} supervisor-served rings ended)");
         0
     }
@@ -865,8 +871,7 @@ impl Supervisor {
                     Ok(None) => break,
                     Err(e) => {
                         eprintln!("beringia-gpud: the device failed: {}", errstr(e));
-                        self.link = None; // the sockets go with the daemon
-                        self.link2 = None;
+                        self.link2 = None; // the socket goes with the daemon
                         return 1; // the serving processes die with this one
                     }
                 }
@@ -907,12 +912,12 @@ impl Supervisor {
                     got_reg = true;
                 }
             }
+            // the relay's ACKs before the display and capture rings, so that an ACK frees a slot (the desktop's, or a
+            // window's in the registry) before a new frame is refused for want of one
+            self.link2_poll();
             for id in 0..MAX_RINGS {
                 self.display_service(id, got_reg);
             }
-            // the relay's ACKs before the capture rings, so that an ACK frees a registry slot before a new frame is
-            // refused for want of one
-            self.link2_poll();
             // the capture rings, drained by this loop's POLL_MS bound alone (their producer never rings); the
             // registry's tick then stalls a presenter that stopped acknowledging
             for id in 0..MAX_RINGS {
@@ -1020,8 +1025,9 @@ impl Supervisor {
                     who.push((1, id));
                 }
             }
+            // the relay: its ACKs and INPUTs wake the loop
             let link_base = pf.len();
-            if let Some(l) = self.link.as_ref() {
+            if let Some(l) = self.link2.as_ref() {
                 pf.extend(l.pollfds());
             }
             // SAFETY: poll over pf
@@ -1050,8 +1056,8 @@ impl Supervisor {
                     self.display_service(id, false);
                 }
             }
-            if let Some(l) = self.link.as_mut() {
-                l.polled(&pf[link_base..]);
+            if pf[link_base..].iter().any(|p| p.revents != 0) {
+                self.link2_poll();
             }
         }
     }
@@ -1096,26 +1102,8 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         cfg.icd.to_string_lossy(),
         spin_ns_from_env() / 1000
     );
-    // the presented frames' handoff to the native viewer: one socket per instance; off with BERINGIA_VIEWER_LINK=0
-    let mut viewer = None;
-    let on = std::env::var("BERINGIA_VIEWER_LINK")
-        .map(|v| v.trim().parse::<i64>().unwrap_or(0) != 0)
-        .unwrap_or(true);
-    if on {
-        // SAFETY: geteuid
-        let uid = unsafe { libc::geteuid() };
-        match link::socket_path(instance, uid, true) {
-            Some(path) => match LinkServer::create(&path, uid) {
-                Ok(l) => {
-                    eprintln!("beringia-gpud: viewer link on {path}");
-                    viewer = Some(l);
-                }
-                Err(e) => eprintln!("beringia-gpud: viewer link off: {e}"),
-            },
-            None => eprintln!("beringia-gpud: viewer link off: no socket directory for uid {uid}"),
-        }
-    }
-    // the capture surfaces' handoff to vail-relay2; the capture-only tests' sink has no relay to hand anything to
+    // the desktop's and the captured windows' handoff to beringia-relay, and the input's way back; the capture-only
+    // tests' sink has no relay to hand anything to
     let test_sink = std::env::var("BERINGIA_CAPTURE_SINK")
         .map(|v| v.trim().parse::<i64>().unwrap_or(0) != 0)
         .unwrap_or(false);
@@ -1130,8 +1118,10 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         let uid = unsafe { libc::geteuid() };
         match link2::socket_path(instance, uid) {
             Some(path) => match Link2Server::create(&path, uid) {
-                Ok(l) => {
-                    eprintln!("beringia-gpud: viewer link v2 READY path={path}");
+                Ok(mut l) => {
+                    let input = link2::input_device(instance);
+                    eprintln!("beringia-gpud: viewer link v2 READY path={path} input={input}");
+                    l.set_input_device(&input);
                     relay = Some(l);
                 }
                 Err(e) => eprintln!("beringia-gpud: viewer link v2 off: {e}"),
@@ -1162,7 +1152,6 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         display: [false; MAX_RINGS],
         disp: (0..MAX_RINGS).map(|_| None).collect(),
         images,
-        link: viewer,
         fb: FbSource::default(),
         guest: GuestSurf::default(),
         dcfg,

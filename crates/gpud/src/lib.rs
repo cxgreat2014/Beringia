@@ -22,7 +22,6 @@ pub mod ringio;
 pub mod seqpacket;
 #[cfg(feature = "server")]
 pub mod serving;
-pub mod shots;
 #[cfg(feature = "server")]
 pub mod supervisor;
 #[cfg(feature = "server")]

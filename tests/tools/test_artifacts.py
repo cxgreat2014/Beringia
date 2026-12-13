@@ -20,8 +20,8 @@ CROSS_INPUTS = {
     "remote-client": ("gpu/dxg/src", "tools/macos", "native/include",
                       "native/macos/kexts/BeringiaFramebuffer"),
     "macos": ("tools/macos", "native/include", "native/macos/kexts/BeringiaFramebuffer"),
-    "winview": ("native/linux/link",),
-    "gpud": ("crates/gpud", "crates/gpud-loopclient", "native/include", "native/linux/host/include", "native/linux/link",
+    "winview": ("native/include",),
+    "gpud": ("crates/gpud", "crates/gpud-loopclient", "crates/shots", "native/include", "native/linux/host/include",
              "tools/macos/capture_ring.c", "tests/gpu/kmod", "gpu/cpu-metal/src/m2v-bridge/include"),
     "m2v-bridge": ("gpu/cpu-metal/src/m2v-bridge",
                    "patches/metal2vulkan"),
@@ -52,7 +52,7 @@ class ArtifactsTest(unittest.TestCase):
                               f"{name} misses the compiled input {root}")
 
     def test_e2e_winview_sources_include_the_relays(self):
-        self.assertIn("native/linux/link", artifact_for(pathlib.Path("/tmp/e2e")).sources)
+        self.assertIn("native/include", artifact_for(pathlib.Path("/tmp/e2e")).sources)
 
 
 def gpud_dirs(gpud_out=None):

@@ -95,7 +95,7 @@ const PROGRAMS: &[Program] = &[
         sources: &[
             "@tests/capture_chain_test.c",
             "tools/macos/capture_ring.c",
-            "native/linux/link/viewer_link2.c",
+            "@tests/viewer_link2.c",
         ],
         link: Link::None,
         extra: true,
@@ -250,7 +250,6 @@ fn try_build(root: &Path) -> Result<(), String> {
     let include = [
         root.join("native/include"),
         root.join("native/linux/host/include"),
-        root.join("native/linux/link"),
         root.join("tools/macos"),
         root.join("tests/gpu/kmod"),
         remote.clone(),

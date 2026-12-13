@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # The formats between Beringia's processes and the guest's drivers, generated from native/include/beringia/{ring,
-# display,capture,link,link2,vail2}.h by cargo xtask bindings (docs/adr/0015-rust-first-layout.md): the C headers are
-# the one definition, since the drivers and the remote client are C and C++. The headers are MIT, link.h and link2.h
+# display,capture,link2,vail2,gpu_dev,gpu_loop}.h by cargo xtask bindings (docs/adr/0015-rust-first-layout.md): the C
+# headers are the one definition, since the drivers and the remote client are C and C++. The headers are MIT, link2.h
 # GPL-2.0-or-later, vail2.h GPL-2.0-only.
 [package]
 name = "beringia-wire"

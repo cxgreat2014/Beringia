@@ -3,15 +3,17 @@
 //! HELLO -> SETUP with the pool -> FRAME per publish, the pixels at the slot the header names; an ACK frees the slot
 //! (and reaches the registry's callback), a duplicate or late one is ignored; never a third frame over two in flight;
 //! one relay served, a second denied; a reconnecting relay gets every frame still in flight; UNMAP both ways; the pool
-//! growing with a fresh SETUP; BYE and the socket unlinked when the server goes. (vail-relay2's C client is exercised by
-//! tests/gpu/route-c-chain.sh and the boot's end-to-end check.)
+//! growing with a fresh SETUP; BYE and the socket unlinked when the server goes. The desktop is surface 0: its frames
+//! are dropped, never waited for, while both its slots are in flight; window surfaces never take its entry. INPUT
+//! records are checked and written to the input device. (beringia-relay is the client in crates/relay's tests.)
+use beringia_abi::{beringia_input_event, BERINGIA_INPUT_KEEP, BERINGIA_INPUT_KEY, BERINGIA_INPUT_POINTER};
 use beringia_gpud::display::link2::{Link2Server, Stats};
 use beringia_gpud::seqpacket::{bytes, read, recv, send};
 use beringia_wire::{
-    bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_setup, bgr_link2_shm, bgr_link2_unmap,
-    capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED, BGR_LINK2_BYE_SERVER_EXIT,
-    BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_MAGIC, BGR_LINK2_SETUP,
-    BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
+    bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_input, bgr_link2_setup, bgr_link2_shm,
+    bgr_link2_unmap, capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED, BGR_LINK2_BYE_SERVER_EXIT,
+    BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT, BGR_LINK2_MAGIC,
+    BGR_LINK2_MAX_SURFACES, BGR_LINK2_SETUP, BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
 };
 use std::mem::size_of;
 use std::os::fd::RawFd;
@@ -306,4 +308,220 @@ fn the_server_side_unmap_ignores_a_stale_epoch() {
     let mut m = meta(9, 1, 3, 8, 8);
     m.format = 0;
     assert_eq!(s.publish(&px, &m), -libc::EINVAL);
+}
+
+/// The next FRAME, skipping SETUPs (the pool grows as surfaces appear): the frame and the latest SETUP's size and fd.
+fn next_frame(
+    c: RawFd,
+    s: &mut Link2Server,
+    acks: &mut Vec<(u32, u64, u64)>,
+    pool: &mut Option<(RawFd, u64)>,
+) -> bgr_link2_frame {
+    loop {
+        let (m, fd) = next(c, s, acks);
+        match read::<u32>(&m) {
+            BGR_LINK2_SETUP => *pool = Some((fd.unwrap(), read::<bgr_link2_setup>(&m).map_size)),
+            BGR_LINK2_FRAME => return read(&m),
+            t => panic!("unexpected record {t}"),
+        }
+    }
+}
+
+#[test]
+fn desktop_frames_are_surface_0() {
+    let d = Dir::new("desktop");
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    let mut acks = Vec::new();
+    let c = hello(&d.sock());
+    let mut pool = None;
+    let (w, h) = (64u32, 40u32);
+    let px = pixels(4, (w * 4 * h) as usize);
+    assert_eq!(s.publish_desktop(&px, w, h, w * 4), 0);
+    let fr = next_frame(c, &mut s, &mut acks, &mut pool);
+    assert_eq!((fr.surface_id, fr.frame), (0, 1));
+    let (fd, size) = pool.unwrap();
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size as usize,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        )
+    } as *const u8;
+    let hdr: bgr_link2_shm = unsafe { std::ptr::read(base as *const bgr_link2_shm) };
+    let e = hdr.surf.iter().find(|e| e.slots != 0).expect("a live entry");
+    assert_eq!(
+        (e.id, e.width, e.height, e.stride, e.format, e.window_x, e.window_y),
+        (0, w, h, w * 4, BGR_LINK2_FMT_BGRA, 0, 0),
+        "the display's geometry"
+    );
+    let got = unsafe { std::slice::from_raw_parts(base.add(e.slot_off[fr.slot as usize] as usize), px.len()) };
+    assert_eq!(got, &px[..]);
+    // a resize is a new epoch
+    ack(c, 0, fr.frame, fr.epoch);
+    settle(&mut s, &mut acks);
+    let px2 = pixels(5, (32 * 4 * 20) as usize);
+    assert_eq!(s.publish_desktop(&px2, 32, 20, 32 * 4), 0);
+    let fr2 = next_frame(c, &mut s, &mut acks, &mut pool);
+    assert_eq!((fr2.surface_id, fr2.frame), (0, 2));
+    assert_ne!(fr2.epoch, fr.epoch, "a new geometry, a new epoch");
+}
+
+#[test]
+fn unacked_desktop_frames_are_dropped_not_blocking() {
+    let d = Dir::new("unacked");
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    let mut acks = Vec::new();
+    let c = hello(&d.sock());
+    next(c, &mut s, &mut acks); // SETUP
+    let (w, h) = (1920u32, 1080u32);
+    let px = pixels(6, (w * 4 * h) as usize);
+    for i in 0..10 {
+        let t0 = Instant::now();
+        let r = s.publish_desktop(&px, w, h, w * 4);
+        assert!(
+            t0.elapsed() < Duration::from_millis(if i == 0 { 50 } else { 5 }),
+            "publish {i} waited"
+        );
+        assert_eq!(r, if i < 2 { 0 } else { -libc::EAGAIN });
+    }
+    assert_eq!(s.stats().desktop_dropped, 8);
+    // an ACK frees a slot: the next frame is published
+    let mut pool = None;
+    let fr = next_frame(c, &mut s, &mut acks, &mut pool);
+    ack(c, 0, fr.frame, fr.epoch);
+    settle(&mut s, &mut acks);
+    assert_eq!(s.publish_desktop(&px, w, h, w * 4), 0);
+    assert_eq!(s.stats().desktop_dropped, 8);
+}
+
+#[test]
+fn window_surfaces_never_take_the_desktops_entry() {
+    let d = Dir::new("cap");
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    let px = pixels(7, 8 * 8 * 4);
+    assert_eq!(
+        s.publish(&px, &meta(0, 1, 1, 8, 8)),
+        -libc::EINVAL,
+        "id 0 is the desktop's"
+    );
+    for id in 1..BGR_LINK2_MAX_SURFACES {
+        assert_eq!(s.publish(&px, &meta(id, 1, 1, 8, 8)), 0, "window {id}");
+    }
+    assert_eq!(
+        s.publish(&px, &meta(99, 1, 1, 8, 8)),
+        -libc::ENOSPC,
+        "16 windows at most"
+    );
+    assert_eq!(s.publish_desktop(&px, 8, 8, 32), 0, "the desktop still has its entry");
+}
+
+fn input(c: RawFd, ev: beringia_input_event) {
+    let m = bgr_link2_input {
+        type_: BGR_LINK2_INPUT,
+        surface_id: 0,
+        reserved: 0,
+        event: ev,
+    };
+    assert_eq!(send(c, bytes(&m), None), 0);
+}
+
+#[test]
+fn input_record_is_written_to_the_device() {
+    let d = Dir::new("input");
+    let dev = format!("{}/input", d.0);
+    std::fs::write(&dev, b"").unwrap();
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    s.set_input_device(&dev);
+    let mut acks = Vec::new();
+    let c = hello(&d.sock());
+    next(c, &mut s, &mut acks); // SETUP
+    let ev = beringia_input_event {
+        type_: BERINGIA_INPUT_POINTER,
+        code: 0,
+        x: 1234,
+        y: 32767,
+        buttons: 1,
+        down: 0,
+        timestamp: 0x0102_0304_0506_0708,
+    };
+    input(c, ev);
+    settle(&mut s, &mut acks);
+    let got = std::fs::read(&dev).unwrap();
+    assert_eq!(got, bytes(&ev), "exactly the event's 32 bytes");
+    let st = s.stats();
+    assert_eq!((st.inputs, st.input_invalid, st.input_errors), (1, 0, 0));
+}
+
+#[test]
+fn invalid_input_is_counted_not_written() {
+    let d = Dir::new("badinput");
+    let dev = format!("{}/input", d.0);
+    std::fs::write(&dev, b"").unwrap();
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    s.set_input_device(&dev);
+    let mut acks = Vec::new();
+    let c = hello(&d.sock());
+    next(c, &mut s, &mut acks); // SETUP
+    let bad = [
+        beringia_input_event {
+            type_: 9,
+            ..Default::default()
+        },
+        // a key: a usage past the keyboard's report, a down that is not 0 or 1, a pointer field set
+        beringia_input_event {
+            type_: BERINGIA_INPUT_KEY,
+            code: 0xe8,
+            down: 1,
+            ..Default::default()
+        },
+        beringia_input_event {
+            type_: BERINGIA_INPUT_KEY,
+            code: 4,
+            down: 2,
+            ..Default::default()
+        },
+        beringia_input_event {
+            type_: BERINGIA_INPUT_KEY,
+            code: 4,
+            x: 1,
+            ..Default::default()
+        },
+        // a pointer: off the axes, a button past the third, a down
+        beringia_input_event {
+            type_: BERINGIA_INPUT_POINTER,
+            x: 32768,
+            ..Default::default()
+        },
+        beringia_input_event {
+            type_: BERINGIA_INPUT_POINTER,
+            buttons: 8,
+            ..Default::default()
+        },
+        beringia_input_event {
+            type_: BERINGIA_INPUT_POINTER,
+            down: 1,
+            ..Default::default()
+        },
+    ];
+    for ev in bad {
+        input(c, ev);
+    }
+    // the edges that are valid: keep the axis and the buttons
+    input(
+        c,
+        beringia_input_event {
+            type_: BERINGIA_INPUT_POINTER,
+            x: -1,
+            y: -1,
+            buttons: BERINGIA_INPUT_KEEP,
+            ..Default::default()
+        },
+    );
+    settle(&mut s, &mut acks);
+    assert_eq!(std::fs::read(&dev).unwrap().len(), 32, "only the valid record");
+    let st = s.stats();
+    assert_eq!((st.inputs, st.input_invalid), (1, bad.len() as u64));
 }

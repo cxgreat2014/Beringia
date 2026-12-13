@@ -15,8 +15,11 @@ server = []
 
 [dependencies]
 beringia-abi = { path = "../abi" }
+beringia-shots = { path = "../shots" }
 beringia-wire = { path = "../wire" }
 libc = "0.2"
+
+[dev-dependencies]
 crc32fast = "1"
 flate2 = "1"
 sha2 = "0.10"

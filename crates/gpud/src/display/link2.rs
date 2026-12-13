@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Viewer link v2's daemon end (native/include/beringia/link2.h: the protocol, the pool, the lifecycle): the Route C
-//! multi-surface frame bus to the relay (tools/winview's vail-relay2, whose end is still C until its step).
+//! Viewer link v2's daemon end (native/include/beringia/link2.h: the protocol, the pool, the lifecycle): the frame bus
+//! to beringia-relay for the desktop (surface 0, the display ring's frames: [`Link2Server::publish_desktop`]) and the
+//! captured windows (Route C: [`Link2Server::publish`]), and the way back for the keyboard and pointer (INPUT records,
+//! written to the instance's input device).
 //!
 //! One memfd: a 4 KiB header with a table of BGR_LINK2_MAX_SURFACES surfaces of two slots each, the slots' regions
 //! after it, the memfd growing as surfaces appear (each growth a fresh SETUP to the viewer). Publishing writes only a
@@ -9,13 +11,18 @@
 //! One viewer is served: a second HELLO is denied while the first is alive. A viewer that reconnects gets a FRAME for
 //! every frame still waiting for its ACK, so no frame stays pinned.
 use crate::seqpacket::{self, bytes, close, read, send};
-use beringia_wire::{
-    bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_setup, bgr_link2_shm, bgr_link2_surface,
-    bgr_link2_unmap, capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED, BGR_LINK2_BYE_SERVER_EXIT,
-    BGR_LINK2_BYE_VERSION, BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_MAGIC,
-    BGR_LINK2_MAX_CLIENTS, BGR_LINK2_MAX_SURFACES, BGR_LINK2_POOL_MAX, BGR_LINK2_SETUP, BGR_LINK2_SLOTS,
-    BGR_LINK2_SLOT_MAX, BGR_LINK2_STATE_READY, BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
+use beringia_abi::{
+    beringia_input_event, BERINGIA_INPUT_KEEP, BERINGIA_INPUT_KEY, BERINGIA_INPUT_POINTER, BERINGIA_INPUT_SCROLL,
 };
+use beringia_wire::{
+    bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_input, bgr_link2_setup, bgr_link2_shm,
+    bgr_link2_surface, bgr_link2_unmap, capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED,
+    BGR_LINK2_BYE_SERVER_EXIT, BGR_LINK2_BYE_VERSION, BGR_LINK2_DESKTOP, BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME,
+    BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT, BGR_LINK2_MAGIC, BGR_LINK2_MAX_CLIENTS, BGR_LINK2_MAX_SURFACES,
+    BGR_LINK2_POOL_MAX, BGR_LINK2_SETUP, BGR_LINK2_SLOTS, BGR_LINK2_SLOT_MAX, BGR_LINK2_STATE_READY, BGR_LINK2_UNMAP,
+    BGR_LINK2_VERSION,
+};
+use std::ffi::CString;
 use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -77,6 +84,10 @@ pub struct Stats {
     pub doorbells: u64,         // FRAME messages delivered (publishes and reconnect replays)
     pub dropped_doorbells: u64, // FRAME messages a full viewer socket refused
     pub pool_bytes: u64,        // the memfd's current size (<= BGR_LINK2_POOL_MAX)
+    pub desktop_dropped: u64,   // desktop frames dropped: both of surface 0's slots were in flight
+    pub inputs: u64,            // INPUT records written to the input device
+    pub input_invalid: u64,     // INPUT records refused by the check (never written)
+    pub input_errors: u64,      // INPUT records the device did not take (no device, full, short write)
 }
 
 pub struct Link2Server {
@@ -97,11 +108,67 @@ pub struct Link2Server {
     denied: u64,
     doorbells: u64,
     dropped_doorbells: u64,
+    desktop_frame: u64,            // the desktop's last published frame number
+    desktop_epoch: u64,            // bumped when the display's geometry changes
+    desktop_geom: (u32, u32, u32), // width, height, stride of that epoch
+    desktop_dropped: u64,
+    input_path: String,     // the instance's input device ([`input_device`])
+    input_fd: RawFd,        // opened at the first INPUT
+    input_open_error: bool, // the open's failure was logged (once until it works again)
+    inputs: u64,
+    input_invalid: u64,
+    input_errors: u64,
+}
+
+/// mkdir 0700 and check that it is a real directory of `owner`'s, private.
+fn private_dir(dir: &str, owner: u32) -> bool {
+    let c = CString::new(dir).unwrap_or_default();
+    // SAFETY: mkdir and lstat of a C string
+    unsafe {
+        if libc::mkdir(c.as_ptr(), 0o700) < 0 && errno() != libc::EEXIST {
+            return false;
+        }
+        let mut st: libc::stat = std::mem::zeroed();
+        libc::lstat(c.as_ptr(), &mut st) == 0
+            && st.st_mode & libc::S_IFMT == libc::S_IFDIR
+            && st.st_uid == owner
+            && st.st_mode & 0o077 == 0
+    }
+}
+
+/// The instance's input device: /dev/beringia-input (instance N >= 1: /dev/beringia-inputN; host.h).
+pub fn input_device(instance: u32) -> String {
+    if instance > 0 {
+        format!("/dev/beringia-input{instance}")
+    } else {
+        "/dev/beringia-input".to_string()
+    }
+}
+
+/// The check an INPUT's event passes before it is written (the host's own rules for /dev/beringia-input, abi.h): a
+/// key is a keyboard usage up to the modifiers (0xe7) pressed or released and nothing else; a pointer is on the HID
+/// axes 0..32767 or -1 (keep), with at most three buttons or KEEP; a scroll carries only its deltas. A malformed
+/// record must not reach the guest's HID ring.
+pub fn input_valid(ev: &beringia_input_event) -> bool {
+    match ev.type_ {
+        BERINGIA_INPUT_KEY => {
+            ev.code != 0 && ev.code <= 0xe7 && ev.down <= 1 && ev.x == 0 && ev.y == 0 && ev.buttons == 0
+        }
+        BERINGIA_INPUT_POINTER => {
+            (-1..=32767).contains(&ev.x)
+                && (-1..=32767).contains(&ev.y)
+                && ev.down == 0
+                && (ev.buttons == BERINGIA_INPUT_KEEP || ev.buttons & !7 == 0)
+        }
+        BERINGIA_INPUT_SCROLL => ev.code == 0 && ev.buttons == 0 && ev.down == 0,
+        _ => false,
+    }
 }
 
 /// Viewer link v2's socket for `instance` ($BERINGIA_VIEWER_LINK2_SOCK overrides): WSLg's system distribution runs
 /// the relay and shares /mnt/wslg, so /mnt/wslg/beringia-vail2.sock (beringia-vail2-N.sock) when it is writable;
-/// else viewer2.sock (viewer2N.sock) beside the viewer link's socket, never colliding with its viewer.sock.
+/// else viewer2.sock (viewer2N.sock) in the first private directory of `owner`'s of /run/user/UID/beringia,
+/// /run/beringia[N]/gpud-UID and /tmp/beringia-UID.
 pub fn socket_path(instance: u32, owner: u32) -> Option<String> {
     if let Ok(e) = std::env::var("BERINGIA_VIEWER_LINK2_SOCK") {
         if !e.is_empty() {
@@ -117,8 +184,18 @@ pub fn socket_path(instance: u32, owner: u32) -> Option<String> {
     if unsafe { libc::access(c"/mnt/wslg".as_ptr(), libc::W_OK) } == 0 {
         return Some(format!("/mnt/wslg/{name}"));
     }
-    let v1 = super::link::socket_path(instance, owner, true)?;
-    let dir = v1.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let run = if instance > 0 {
+        format!("/run/beringia{instance}/gpud-{owner}")
+    } else {
+        format!("/run/beringia/gpud-{owner}")
+    };
+    let dir = [
+        format!("/run/user/{owner}/beringia"),
+        run,
+        format!("/tmp/beringia-{owner}"),
+    ]
+    .into_iter()
+    .find(|d| private_dir(d, owner))?;
     Some(if instance > 0 {
         format!("{dir}/viewer2{instance}.sock")
     } else {
@@ -192,7 +269,25 @@ impl Link2Server {
             denied: 0,
             doorbells: 0,
             dropped_doorbells: 0,
+            desktop_frame: 0,
+            desktop_epoch: 0,
+            desktop_geom: (0, 0, 0),
+            desktop_dropped: 0,
+            input_path: String::new(),
+            input_fd: -1,
+            input_open_error: false,
+            inputs: 0,
+            input_invalid: 0,
+            input_errors: 0,
         })
+    }
+
+    /// Where INPUT records go ([`input_device`] in the daemon, a file in tests).
+    pub fn set_input_device(&mut self, path: &str) {
+        close(self.input_fd);
+        self.input_fd = -1;
+        self.input_open_error = false;
+        self.input_path = path.to_string();
     }
 
     fn hdr(&self) -> *mut bgr_link2_shm {
@@ -274,6 +369,11 @@ impl Link2Server {
     }
 
     fn alloc(&mut self, id: u32) -> Option<usize> {
+        // one entry stays the desktop's: the windows have the others
+        let windows = self.surf.iter().filter(|s| s.used && s.id != BGR_LINK2_DESKTOP).count();
+        if id != BGR_LINK2_DESKTOP && windows >= SURFACES - 1 {
+            return None;
+        }
         let i = self.surf.iter().position(|s| !s.used)?;
         self.surf[i] = Surface {
             used: true,
@@ -410,8 +510,43 @@ impl Link2Server {
     /// BGRA) into a FREE slot of that surface, its header entry updated, a FRAME to the viewer. Never over an
     /// unacknowledged frame: -EAGAIN when both slots are in flight, -EALREADY when this frame is (its ACK could not
     /// tell the two apart); -EINVAL for a slot over BGR_LINK2_SLOT_MAX, -ENOSPC for a pool over BGR_LINK2_POOL_MAX.
-    /// Never blocks. 0 when taken.
+    /// Never blocks. 0 when taken. A window's surface id is never 0 (an IOSurface id; 0 is the desktop's): -EINVAL.
     pub fn publish(&mut self, pixels: &[u8], m: &capture_frame_meta) -> i32 {
+        if m.surface_id == BGR_LINK2_DESKTOP {
+            return -libc::EINVAL;
+        }
+        self.publish_surface(pixels, m)
+    }
+
+    /// One frame of the display (`stride` bytes a row, `height` rows of B,G,R,X) as surface 0, the next frame number,
+    /// a new epoch when the geometry changed. Never waits: when the relay has not ACKed either of surface 0's slots
+    /// (the window is minimized or hung), the frame is dropped and counted (-EAGAIN), and a later one goes once an
+    /// ACK frees a slot. 0 when taken.
+    pub fn publish_desktop(&mut self, pixels: &[u8], width: u32, height: u32, stride: u32) -> i32 {
+        if self.desktop_geom != (width, height, stride) || self.desktop_epoch == 0 {
+            self.desktop_geom = (width, height, stride);
+            self.desktop_epoch += 1;
+        }
+        let m = capture_frame_meta {
+            surface_id: BGR_LINK2_DESKTOP,
+            frame: self.desktop_frame + 1,
+            epoch: self.desktop_epoch,
+            width,
+            height,
+            stride,
+            format: BGR_LINK2_FMT_BGRA,
+            ..Default::default()
+        };
+        let r = self.publish_surface(pixels, &m);
+        if r == 0 {
+            self.desktop_frame += 1;
+        } else if r == -libc::EAGAIN {
+            self.desktop_dropped += 1;
+        }
+        r
+    }
+
+    fn publish_surface(&mut self, pixels: &[u8], m: &capture_frame_meta) -> i32 {
         if m.width == 0 || m.height == 0 || (m.stride as u64) < m.width as u64 * 4 || m.format != BGR_LINK2_FMT_BGRA {
             return -libc::EINVAL;
         }
@@ -534,6 +669,61 @@ impl Link2Server {
             return;
         }
         self.ignored_acks += 1; // a duplicate, or a frame this pool no longer holds
+    }
+
+    /// An INPUT from the relay: checked ([`input_valid`]), then its event's 32 bytes written to the input device. The
+    /// device is opened at the first record (non-blocking: a full ring drops the record, never stops the loop); a failed
+    /// open is logged once and counted, and a failed write closes it so that the next record opens it again.
+    fn handle_input(&mut self, m: &bgr_link2_input) {
+        let ev = m.event;
+        if !input_valid(&ev) {
+            self.input_invalid += 1;
+            return;
+        }
+        if self.input_fd < 0 {
+            let c = CString::new(self.input_path.as_str()).unwrap_or_default();
+            // SAFETY: open(2) of a C string
+            self.input_fd = unsafe { libc::open(c.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC | libc::O_NONBLOCK) };
+            if self.input_fd < 0 {
+                if !self.input_open_error {
+                    eprintln!(
+                        "beringia-gpud: input device {}: {}",
+                        if self.input_path.is_empty() {
+                            "(none)"
+                        } else {
+                            &self.input_path
+                        },
+                        std::io::Error::last_os_error()
+                    );
+                    self.input_open_error = true;
+                }
+                self.input_errors += 1;
+                return;
+            }
+            self.input_open_error = false;
+        }
+        let b = bytes(&ev);
+        // SAFETY: write(2) of the event's bytes
+        let n = unsafe { libc::write(self.input_fd, b.as_ptr() as *const libc::c_void, b.len()) };
+        if n == b.len() as isize {
+            self.inputs += 1;
+            return;
+        }
+        self.input_errors += 1;
+        if n < 0 && errno() == libc::EAGAIN {
+            return; // the guest's ring is full: this record is lost, the device stays open
+        }
+        eprintln!(
+            "beringia-gpud: input device {}: write: {}",
+            self.input_path,
+            if n < 0 {
+                std::io::Error::last_os_error().to_string()
+            } else {
+                format!("{n} of {} bytes", b.len())
+            }
+        );
+        close(self.input_fd);
+        self.input_fd = -1;
     }
 
     /// Withdraws `surface_id`'s epoch: its slots freed, its table entry cleared, its region back to the free list,
@@ -699,6 +889,7 @@ impl Link2Server {
             }
             match read::<u32>(&buf) {
                 BGR_LINK2_ACK if n >= size_of::<bgr_link2_ack>() => self.handle_ack(&read(&buf), on_ack),
+                BGR_LINK2_INPUT if n >= size_of::<bgr_link2_input>() => self.handle_input(&read(&buf)),
                 BGR_LINK2_UNMAP if n >= size_of::<bgr_link2_unmap>() => {
                     let u: bgr_link2_unmap = read(&buf);
                     self.unmap(u.surface_id, u.epoch);
@@ -794,7 +985,27 @@ impl Link2Server {
             doorbells: self.doorbells,
             dropped_doorbells: self.dropped_doorbells,
             pool_bytes: self.map_size as u64,
+            desktop_dropped: self.desktop_dropped,
+            inputs: self.inputs,
+            input_invalid: self.input_invalid,
+            input_errors: self.input_errors,
         }
+    }
+
+    /// The descriptors to poll (the listening socket and each viewer's), so that an ACK or an INPUT wakes the daemon's
+    /// loop, which then calls [`Link2Server::poll`].
+    pub fn pollfds(&self) -> Vec<libc::pollfd> {
+        let mut v = vec![libc::pollfd {
+            fd: self.listen,
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        v.extend(self.clients.iter().filter(|c| c.fd >= 0).map(|c| libc::pollfd {
+            fd: c.fd,
+            events: libc::POLLIN,
+            revents: 0,
+        }));
+        v
     }
 
     /// In a forked serving process: stops holding the sockets and the pool (the socket must go when the supervisor
@@ -807,6 +1018,8 @@ impl Link2Server {
         close(self.listen);
         self.listen = -1;
         self.path.clear();
+        close(self.input_fd);
+        self.input_fd = -1;
     }
 
     fn unmap_pool(&mut self) {
@@ -841,6 +1054,7 @@ impl Drop for Link2Server {
         }
         self.unmap_pool();
         close(self.listen);
+        close(self.input_fd);
         if !self.path.is_empty() {
             seqpacket::unlink(&self.path);
         }
