@@ -91,6 +91,8 @@ dependencies = [
 name = "beringia-gpud"
 version = "0.1.0"
 dependencies = [
+ "beringia-abi",
+ "beringia-wire",
  "cc",
  "libc",
 ]
