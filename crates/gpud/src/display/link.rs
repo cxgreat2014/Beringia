@@ -4,7 +4,7 @@
 //! uid: SO_PEERCRED), says HELLO, gets SETUP with the pool's memfd, and a FRAME doorbell per publish; the pool's
 //! resident header and three slots carry the pixels (a seqlock: the slot, then the frame counter, both release
 //! stores). The viewer's end is still C (tools/viewer, until the migration's step 3).
-use crate::loopdev::{recv_fds, send_fds};
+use crate::seqpacket::{self, bytes, close, send};
 use beringia_wire::{
     bgr_link_bye, bgr_link_frame, bgr_link_hello, bgr_link_setup, bgr_link_shm, BGR_LINK_BYE, BGR_LINK_BYE_DENIED,
     BGR_LINK_BYE_SERVER_EXIT, BGR_LINK_BYE_VERSION, BGR_LINK_FMT_XRGB8888, BGR_LINK_FRAME, BGR_LINK_HDR,
@@ -16,11 +16,6 @@ use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-fn bytes<T>(v: &T) -> &[u8] {
-    // SAFETY: a repr(C) message of integers viewed as its bytes
-    unsafe { std::slice::from_raw_parts(v as *const T as *const u8, size_of::<T>()) }
-}
-
 fn errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
 }
@@ -30,16 +25,6 @@ fn now_ns() -> u64 {
     // SAFETY: clock_gettime into t
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
     t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
-}
-
-/// One control message (and, for SETUP, the pool's fd) in one SOCK_SEQPACKET record: 0 or -errno.
-fn send(fd: RawFd, msg: &[u8], pass: Option<RawFd>) -> i32 {
-    let fds: Vec<RawFd> = pass.into_iter().collect();
-    match send_fds(fd, msg, &fds, libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL) {
-        Ok(n) if n == msg.len() => 0,
-        Ok(_) => -libc::EIO,
-        Err(e) => -e.raw_os_error().unwrap_or(libc::EIO),
-    }
 }
 
 /// mkdir 0700 and check that it is a real directory of `owner`'s, private.
@@ -64,15 +49,9 @@ unsafe fn is_private_dir(c: &CString, owner: u32) -> bool {
         && st.st_mode & 0o077 == 0
 }
 
-/// The viewer link's socket for `instance` (BERINGIA_VIEWER_SOCK overrides): the first private directory of `owner`'s
-/// among /run/user/UID/beringia, /run/beringia[N]/gpud-UID and /tmp/beringia-UID (made when `for_bind`), then
-/// viewer.sock (viewerN.sock for instance N).
-pub fn socket_path(instance: u32, owner: u32, for_bind: bool) -> Option<String> {
-    if let Ok(e) = std::env::var("BERINGIA_VIEWER_SOCK") {
-        if !e.is_empty() {
-            return Some(e);
-        }
-    }
+/// The private directory of `owner`'s for instance `instance`'s viewer sockets: the first of /run/user/UID/beringia,
+/// /run/beringia[N]/gpud-UID and /tmp/beringia-UID that is one (made when `for_bind`).
+pub fn socket_dir(instance: u32, owner: u32, for_bind: bool) -> Option<String> {
     let run = if instance > 0 {
         format!("/run/beringia{instance}/gpud-{owner}")
     } else {
@@ -83,7 +62,7 @@ pub fn socket_path(instance: u32, owner: u32, for_bind: bool) -> Option<String> 
         run,
         format!("/tmp/beringia-{owner}"),
     ];
-    let dir = dirs.into_iter().find(|d| {
+    dirs.into_iter().find(|d| {
         if for_bind {
             private_dir(d, owner)
         } else {
@@ -91,55 +70,23 @@ pub fn socket_path(instance: u32, owner: u32, for_bind: bool) -> Option<String> 
             // SAFETY: a C string
             unsafe { is_private_dir(&c, owner) }
         }
-    })?;
+    })
+}
+
+/// The viewer link's socket for `instance` (BERINGIA_VIEWER_SOCK overrides): viewer.sock (viewerN.sock for instance
+/// N) in [`socket_dir`].
+pub fn socket_path(instance: u32, owner: u32, for_bind: bool) -> Option<String> {
+    if let Ok(e) = std::env::var("BERINGIA_VIEWER_SOCK") {
+        if !e.is_empty() {
+            return Some(e);
+        }
+    }
+    let dir = socket_dir(instance, owner, for_bind)?;
     Some(if instance > 0 {
         format!("{dir}/viewer{instance}.sock")
     } else {
         format!("{dir}/viewer.sock")
     })
-}
-
-fn sockaddr(path: &str) -> Option<libc::sockaddr_un> {
-    // SAFETY: a zeroed sockaddr_un
-    let mut sa: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    sa.sun_family = libc::AF_UNIX as libc::sa_family_t;
-    if path.len() >= sa.sun_path.len() {
-        return None;
-    }
-    for (i, b) in path.bytes().enumerate() {
-        sa.sun_path[i] = b as libc::c_char;
-    }
-    Some(sa)
-}
-
-/// A socket that answers at `path`: Ok(true) live, Ok(false) stale or absent.
-fn probe(path: &str) -> Result<bool, i32> {
-    let sa = sockaddr(path).ok_or(libc::ENAMETOOLONG)?;
-    // SAFETY: a socket connected and closed
-    unsafe {
-        let fd = libc::socket(
-            libc::AF_UNIX,
-            libc::SOCK_SEQPACKET | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            0,
-        );
-        if fd < 0 {
-            return Err(errno());
-        }
-        let r = libc::connect(
-            fd,
-            &sa as *const _ as *const libc::sockaddr,
-            size_of::<libc::sockaddr_un>() as u32,
-        );
-        let e = errno();
-        libc::close(fd);
-        if r == 0 {
-            Ok(true)
-        } else if e == libc::ECONNREFUSED || e == libc::ENOENT {
-            Ok(false)
-        } else {
-            Err(e)
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -173,54 +120,17 @@ impl LinkServer {
     /// Binds the socket at `path` (0600); `owner` is the uid allowed to connect besides root. A socket that is there
     /// already and answers is another daemon's (an error); a stale one is replaced.
     pub fn create(path: &str, owner: u32) -> Result<LinkServer, String> {
-        let sa = sockaddr(path).ok_or_else(|| "socket path too long".to_string())?;
-        let c = CString::new(path).map_err(|_| "socket path has a NUL".to_string())?;
-        // SAFETY: lstat, unlink, socket, bind, listen, chmod on this path and descriptor
-        unsafe {
-            let mut st: libc::stat = std::mem::zeroed();
-            if libc::lstat(c.as_ptr(), &mut st) == 0 {
-                if st.st_mode & libc::S_IFMT != libc::S_IFSOCK {
-                    return Err(format!("{path} exists and is not a socket"));
-                }
-                match probe(path) {
-                    Ok(true) => return Err(format!("{path}: another daemon serves it")),
-                    Ok(false) => {
-                        libc::unlink(c.as_ptr()); // a socket of a daemon that died without cleaning up
-                    }
-                    Err(e) => return Err(format!("{path}: {}", std::io::Error::from_raw_os_error(e))),
-                }
-            }
-            let fd = libc::socket(
-                libc::AF_UNIX,
-                libc::SOCK_SEQPACKET | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                0,
-            );
-            if fd < 0 {
-                return Err(format!("socket: {}", std::io::Error::last_os_error()));
-            }
-            if libc::bind(
-                fd,
-                &sa as *const _ as *const libc::sockaddr,
-                size_of::<libc::sockaddr_un>() as u32,
-            ) < 0
-                || libc::listen(fd, BGR_LINK_MAX_CLIENTS as i32) < 0
-            {
-                let e = std::io::Error::last_os_error();
-                libc::close(fd);
-                return Err(format!("bind {path}: {e}"));
-            }
-            libc::chmod(c.as_ptr(), 0o600);
-            Ok(LinkServer {
-                listen: fd,
-                path: path.to_string(),
-                owner,
-                clients: Vec::new(),
-                pool: None,
-                publishes: 0,
-                doorbells: 0,
-                dropped: 0,
-            })
-        }
+        let listen = seqpacket::listen(path, BGR_LINK_MAX_CLIENTS)?;
+        Ok(LinkServer {
+            listen,
+            path: path.to_string(),
+            owner,
+            clients: Vec::new(),
+            pool: None,
+            publishes: 0,
+            doorbells: 0,
+            dropped: 0,
+        })
     }
 
     fn hdr(&self) -> Option<*mut bgr_link_shm> {
@@ -228,10 +138,7 @@ impl LinkServer {
     }
 
     fn drop_client(&mut self, i: usize) {
-        if self.clients[i].fd >= 0 {
-            // SAFETY: the client's connection
-            unsafe { libc::close(self.clients[i].fd) };
-        }
+        close(self.clients[i].fd);
         self.clients[i].fd = -1;
     }
 
@@ -441,14 +348,13 @@ impl LinkServer {
         let buf = unsafe {
             std::slice::from_raw_parts_mut(&mut h as *mut bgr_link_hello as *mut u8, size_of::<bgr_link_hello>())
         };
-        let r = recv_fds(self.clients[i].fd, buf, 0, libc::MSG_DONTWAIT);
-        let n = match r {
-            Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => return,
+        let n = match seqpacket::recv(self.clients[i].fd, buf) {
+            Err(libc::EAGAIN) => return,
             Err(_) => {
                 self.drop_client(i);
                 return;
             }
-            Ok((n, _)) => n,
+            Ok(n) => n,
         };
         if n == 0 {
             self.drop_client(i);
@@ -475,39 +381,15 @@ impl LinkServer {
     }
 
     fn accept(&mut self) {
-        loop {
-            // SAFETY: accept4 on the listening socket
-            let fd = unsafe {
-                libc::accept4(
-                    self.listen,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                )
-            };
-            if fd < 0 {
-                return;
-            }
-            let mut uc = libc::ucred { pid: 0, uid: 0, gid: 0 };
-            let mut len = size_of::<libc::ucred>() as u32;
-            // SAFETY: SO_PEERCRED into uc
-            let r = unsafe {
-                libc::getsockopt(
-                    fd,
-                    libc::SOL_SOCKET,
-                    libc::SO_PEERCRED,
-                    &mut uc as *mut _ as *mut libc::c_void,
-                    &mut len,
-                )
-            };
-            if r < 0 || (uc.uid != 0 && uc.uid != self.owner) || self.clients.len() >= BGR_LINK_MAX_CLIENTS as usize {
+        while let Some((fd, uid)) = seqpacket::accept(self.listen) {
+            let allowed = matches!(uid, Some(u) if u == 0 || u == self.owner);
+            if !allowed || self.clients.len() >= BGR_LINK_MAX_CLIENTS as usize {
                 let b = bgr_link_bye {
                     type_: BGR_LINK_BYE,
                     reason: BGR_LINK_BYE_DENIED,
                 };
                 send(fd, bytes(&b), None);
-                // SAFETY: the refused connection
-                unsafe { libc::close(fd) };
+                close(fd);
                 continue;
             }
             self.clients.push(Client { fd, ready: false });
@@ -555,10 +437,7 @@ impl LinkServer {
                 libc::close(p.fd);
             }
         }
-        if self.listen >= 0 {
-            // SAFETY: the listening socket
-            unsafe { libc::close(self.listen) };
-        }
+        close(self.listen);
         self.listen = -1;
         self.path.clear();
     }
@@ -578,8 +457,7 @@ impl Drop for LinkServer {
                 };
                 send(c.fd, bytes(&b), None);
             }
-            // SAFETY: the client's connection
-            unsafe { libc::close(c.fd) };
+            close(c.fd);
         }
         if let Some(p) = self.pool.take() {
             // SAFETY: the pool's mapping and fd
@@ -588,15 +466,9 @@ impl Drop for LinkServer {
                 libc::close(p.fd);
             }
         }
-        if self.listen >= 0 {
-            // SAFETY: the listening socket
-            unsafe { libc::close(self.listen) };
-        }
+        close(self.listen);
         if !self.path.is_empty() {
-            if let Ok(c) = CString::new(self.path.as_str()) {
-                // SAFETY: unlinking this server's socket
-                unsafe { libc::unlink(c.as_ptr()) };
-            }
+            seqpacket::unlink(&self.path);
         }
     }
 }

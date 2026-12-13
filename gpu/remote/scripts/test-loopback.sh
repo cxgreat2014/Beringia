@@ -143,7 +143,8 @@ threads_ns() {   # one line per thread of process $1: tid, CPU ns, name
 }
 # The process that serves the newest ring, from the daemon's log (LOG): not any child of the daemon, which keeps a
 # warm one forked ahead of the next ring (gpud.c, warm_start).
-serving_in() { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" | tail -1 | awk '{print $NF}'; }
+# the last serving process the daemon's log names, or nothing (no match is not a failure under pipefail)
+serving_in() { { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" || true; } | tail -1 | awk '{print $NF}'; }
 wait_exit() {   # wait_exit PID SECONDS: 0 once it is gone
 	local i
 	for ((i = 0; i < $2 * 100; i++)); do

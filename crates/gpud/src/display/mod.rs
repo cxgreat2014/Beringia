@@ -13,6 +13,7 @@
 pub mod fb;
 pub mod images;
 pub mod link;
+pub mod link2;
 #[cfg(feature = "server")]
 pub mod serving;
 

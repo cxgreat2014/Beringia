@@ -19,9 +19,15 @@
 //! process gets its end with the ring's descriptors). The presented frames go to beringia-viewer over the viewer link
 //! (one socket per instance; BERINGIA_VIEWER_LINK=0 turns it off). A ring the host takes back before its CLOSE is read
 //! faults with SIGBUS ([`crate::revoke`]). Every 10 s while a display ring is open, its counts and budgets are logged.
+//!
+//! The capture ring ([`crate::capture`]) is the supervisor's own too: its frames are assembled here and handed to
+//! viewer link v2 (the relay; BERINGIA_VIEWER_LINK2=0 turns it off), whose ACKs free the registry's slots.
+use crate::capture::surface::Registry;
+use crate::capture::{self, CaptureRing, Out};
 use crate::device::{Device, Rec, MAX_RINGS, RING_FDS};
 use crate::display::images::{Ack, Reg, Table};
 use crate::display::link::{self, LinkServer};
+use crate::display::link2::{self, Link2Server};
 use crate::display::{self, Ctx, DisplayRing, FbSource, GuestSurf};
 use crate::hooks;
 use crate::loopdev::{recv_fds, send_fds};
@@ -103,6 +109,13 @@ pub struct Supervisor {
     dcfg: display::Config,
     instance: u32,
     stats_at: u64,
+    cap: Vec<Option<CaptureRing>>, // the capture rings mapped and served here
+    registry: Option<Registry>,    // made at the first capture ring
+    link2: Option<Link2Server>,
+    test_sink: bool,     // BERINGIA_CAPTURE_SINK
+    capture_check: bool, // BERINGIA_CAPTURE_CHECK
+    captured: u64,       // frames published
+    link2_warned: bool,
 }
 
 fn errstr(e: i32) -> String {
@@ -164,6 +177,9 @@ impl Supervisor {
         for d in self.disp.iter_mut() {
             drop(d.take()); // unmapped
         }
+        for c in self.cap.iter_mut() {
+            drop(c.take()); // unmapped, the registry and the relay untouched: they are the supervisor's
+        }
         for k in self.kids.iter() {
             if k.img_fd >= 0 {
                 // SAFETY: the supervisor's end of another ring's image channel
@@ -172,6 +188,112 @@ impl Supervisor {
         }
         if let Some(l) = self.link.as_mut() {
             l.child();
+        }
+        if let Some(l) = self.link2.as_mut() {
+            l.child();
+        }
+    }
+
+    /// `f` with the capture registry and its sink.
+    fn with_capture<R>(
+        &mut self,
+        f: impl FnOnce(&mut Registry, &mut Out, &mut Vec<Option<CaptureRing>>) -> R,
+    ) -> Option<R> {
+        let Supervisor {
+            registry,
+            link2,
+            test_sink,
+            capture_check,
+            captured,
+            link2_warned,
+            cap,
+            ..
+        } = self;
+        let reg = registry.as_mut()?;
+        let mut out = Out {
+            link2: link2.as_mut(),
+            test_sink: *test_sink,
+            check: *capture_check,
+            published: captured,
+            warned: link2_warned,
+        };
+        Some(f(reg, &mut out, cap))
+    }
+
+    fn capture_open(&mut self, id: u32, ring_size: u32) -> bool {
+        self.capture_close(id);
+        if self.registry.is_none() {
+            self.registry = Some(Registry::default());
+        }
+        let Some(bell) = self.dev.bell(id) else {
+            eprintln!("beringia-gpud: ring {id}: capture ring: no doorbell: {}", last());
+            return false;
+        };
+        let Some(base) = self.dev.map(id, ring_size as usize) else {
+            eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): capture ring: cannot map it");
+            return false;
+        };
+        // SAFETY: base maps ring_size bytes of the ring, the CaptureRing's from here
+        match unsafe { CaptureRing::attach(id, base, ring_size as u64, bell) } {
+            Ok(c) => {
+                revoke::watch(id, base, ring_size as u64);
+                self.cap[id as usize] = Some(c);
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): capture ring open (served by this process, no Metal process)");
+                true
+            }
+            Err(why) => {
+                // SAFETY: the mapping just made
+                unsafe { libc::munmap(base as *mut libc::c_void, ring_size as usize) };
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): capture ring: {why}");
+                false
+            }
+        }
+    }
+
+    fn capture_close(&mut self, id: u32) {
+        if self.cap[id as usize].is_none() {
+            return;
+        }
+        self.with_capture(|reg, out, _| reg.ring_closed(id, out)); // its surfaces are not published again
+        if revoke::forget(id) {
+            eprintln!("beringia-gpud: ring {id}: capture ring revoked before its close was read");
+        }
+        let c = self.cap[id as usize].take().unwrap();
+        if c.bad != 0 {
+            eprintln!(
+                "beringia-gpud: ring {id}: capture ring closed ({} malformed messages)",
+                c.bad
+            );
+        } else {
+            eprintln!("beringia-gpud: ring {id}: capture ring closed");
+        }
+    }
+
+    fn live_capture(&self, id: usize) -> bool {
+        self.cap[id].is_some() && !revoke::revoked(id as u32)
+    }
+
+    fn capture_service(&mut self, id: usize) {
+        if !self.live_capture(id) {
+            return;
+        }
+        self.with_capture(|reg, out, cap| cap[id].as_mut().unwrap().drain(reg, out));
+        if self.cap[id].as_ref().is_some_and(|c| c.broken()) {
+            eprintln!("beringia-gpud: ring {id}: capture ring: the ring is dead");
+            self.capture_close(id as u32);
+            self.mark_dead(id as u32, false);
+        }
+    }
+
+    /// The relay's HELLOs, ACKs (each freeing its registry slot) and hangups, without waiting.
+    fn link2_poll(&mut self) {
+        let Supervisor { link2, registry, .. } = self;
+        if let Some(l) = link2.as_mut() {
+            l.poll(0, &mut |sid, frame, epoch| {
+                if let Some(r) = registry.as_mut() {
+                    r.ack(sid, frame, epoch);
+                }
+            });
         }
     }
 
@@ -350,7 +472,7 @@ impl Supervisor {
         }
     }
 
-    fn display_stats(&self) {
+    fn stats(&self) {
         let me = self.me;
         for d in self.disp.iter().flatten() {
             eprintln!("[{me}] {}", d.stats());
@@ -359,6 +481,20 @@ impl Supervisor {
         }
         if let Some(l) = self.link.as_ref() {
             eprintln!("[{me}] {}", l.stats());
+        }
+        if let Some(r) = self.registry.as_ref() {
+            let c = r.stats();
+            eprintln!(
+                "[{me}] CAPTURE surfaces={} dropped={} partial={} stalled={} acks={}",
+                c.surfaces, c.dropped, c.partial, c.stalled, c.acks
+            );
+        }
+        if let Some(l) = self.link2.as_ref() {
+            let s = l.stats();
+            eprintln!(
+                "[{me}] VIEWER_LINK2 clients={} surfaces={} publishes={} dropped={} acks={} ignored_acks={} denied={} pool_bytes={}",
+                s.clients, s.surfaces, s.publishes, s.dropped, s.acks, s.ignored_acks, s.denied, s.pool_bytes
+            );
         }
     }
 
@@ -548,10 +684,29 @@ impl Supervisor {
         }
         if rec.type_ == REC_OPEN {
             if rec.flags & BERINGIA_GPU_OPEN_CAPTURE != 0 {
-                eprintln!("beringia-gpud: ring {id}: a capture ring, not served by this build yet (migration step 2)");
-                self.mark_dead(id, true);
+                // the capture agent's ring: served here, not forked
+                if self.display[i] {
+                    // the host does not reuse an id while it is mapped
+                    self.display_unmap(id);
+                    self.display[i] = false;
+                }
+                if self.kids[i].pid != 0 {
+                    eprintln!(
+                        "beringia-gpud: ring {id} opened as capture while process {} serves it",
+                        self.kids[i].pid
+                    );
+                    Self::kill_and_wait(self.kids[i].pid);
+                    self.kids[i].pid = 0;
+                    self.close_image_channel(i);
+                    self.images.drop_ring(id);
+                }
+                if !self.capture_open(id, rec.ring_size) {
+                    self.mark_dead(id, true);
+                }
                 return;
             }
+            // a Metal or display ring with a capture ring's id
+            self.capture_close(id);
             if rec.flags & BERINGIA_GPU_OPEN_DISPLAY != 0 {
                 // the display pipe's ring: served here, not forked
                 if self.kids[i].pid != 0 {
@@ -649,7 +804,11 @@ impl Supervisor {
             );
             self.warm_start(); // the next ring's
         } else if rec.type_ == REC_CLOSE {
-            if self.display[i] {
+            if self.cap[i].is_some() {
+                // the supervisor's own: unmap first, then let the host close it
+                self.capture_close(id);
+                self.confirm_close(id);
+            } else if self.display[i] {
                 // the supervisor's own: unmap first, then let the host close it
                 self.display_unmap(id);
                 self.display[i] = false;
@@ -692,7 +851,15 @@ impl Supervisor {
                 d += 1;
             }
         }
+        for id in 0..MAX_RINGS {
+            if self.cap[id].is_some() {
+                self.capture_close(id as u32);
+                d += 1;
+            }
+        }
+        self.registry = None;
         self.link = None; // BYE to the viewers, socket unlinked, pool closed
+        self.link2 = None; // BYE to the relay, likewise
         eprintln!("beringia-gpud: stopped ({n} serving processes, {d} supervisor-served rings ended)");
         0
     }
@@ -705,7 +872,8 @@ impl Supervisor {
                     Ok(None) => break,
                     Err(e) => {
                         eprintln!("beringia-gpud: the device failed: {}", errstr(e));
-                        self.link = None; // the socket goes with the daemon
+                        self.link = None; // the sockets go with the daemon
+                        self.link2 = None;
                         return 1; // the serving processes die with this one
                     }
                 }
@@ -734,6 +902,9 @@ impl Supervisor {
                 if self.disp[id].is_some() && revoke::revoked(id as u32) {
                     self.display_unmap(id as u32);
                 }
+                if self.cap[id].is_some() && revoke::revoked(id as u32) {
+                    self.capture_close(id as u32);
+                }
             }
             // registrations that came since the last poll: a PRESENT that names one is not a miss
             let mut got_reg = false;
@@ -746,13 +917,23 @@ impl Supervisor {
             for id in 0..MAX_RINGS {
                 self.display_service(id, got_reg);
             }
+            // the relay's ACKs before the capture rings, so that an ACK frees a registry slot before a new frame is
+            // refused for want of one
+            self.link2_poll();
+            // the capture rings, drained by this loop's POLL_MS bound alone (their producer never rings); the
+            // registry's tick then stalls a presenter that stopped acknowledging
+            for id in 0..MAX_RINGS {
+                self.capture_service(id);
+            }
+            if let Some(r) = self.registry.as_mut() {
+                r.tick(display_now_ns());
+            }
 
             let now = self.now_ms();
             let any_display = self.disp.iter().any(Option::is_some);
+            let any_capture = self.cap.iter().any(Option::is_some);
             if now >= self.stats_at {
-                if any_display {
-                    self.display_stats();
-                }
+                self.stats();
                 self.stats_at = now + STATS_MS;
             }
             let mut timeout: i64 = -1;
@@ -772,7 +953,7 @@ impl Supervisor {
                 }
                 bound((k.kill_at - now) as i64);
             }
-            if any_display && self.stats_at > now {
+            if (any_display || any_capture) && self.stats_at > now {
                 bound((self.stats_at - now) as i64);
             }
             let pnow = display_now_ns();
@@ -780,6 +961,9 @@ impl Supervisor {
                 if let Some(deadline) = d.pending_deadline_ns(&self.dcfg) {
                     bound((deadline.saturating_sub(pnow)).div_ceil(1_000_000) as i64);
                 }
+            }
+            if any_capture {
+                bound(capture::POLL_MS); // never longer while a capture ring is open: nothing else reads it
             }
 
             // Say that a display ring's consumer sleeps before checking again, so that the guest's producer rings its
@@ -799,7 +983,7 @@ impl Supervisor {
                 continue; // read it before sleeping
             }
 
-            // what woke the loop: 0 a display ring's bell, 1 an image channel
+            // what woke the loop: 0 a display ring's bell, 1 an image channel, 2 a capture ring's bell
             let mut pf = vec![
                 libc::pollfd {
                     fd: self.dev.fd(),
@@ -821,6 +1005,16 @@ impl Supervisor {
                         revents: 0,
                     });
                     who.push((0, id));
+                }
+            }
+            for (id, c) in self.cap.iter().enumerate() {
+                if let Some(c) = c {
+                    pf.push(libc::pollfd {
+                        fd: c.bell,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    });
+                    who.push((2, id));
                 }
             }
             for (id, k) in self.kids.iter().enumerate() {
@@ -851,13 +1045,17 @@ impl Supervisor {
                 }
             }
             for (i, &(kind, id)) in who.iter().enumerate() {
-                if kind != 0 || pf[2 + i].revents == 0 {
+                if kind == 1 || pf[2 + i].revents == 0 {
                     continue;
                 }
                 let mut v = 0u64;
                 // SAFETY: draining the eventfd
                 while unsafe { libc::read(pf[2 + i].fd, &mut v as *mut u64 as *mut libc::c_void, 8) } == 8 {}
-                self.display_service(id, false);
+                if kind == 2 {
+                    self.capture_service(id);
+                } else {
+                    self.display_service(id, false);
+                }
             }
             if let Some(l) = self.link.as_mut() {
                 l.polled(&pf[link_base..]);
@@ -924,6 +1122,30 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
             None => eprintln!("beringia-gpud: viewer link off: no socket directory for uid {uid}"),
         }
     }
+    // the capture surfaces' handoff to vail-relay2; the capture-only tests' sink has no relay to hand anything to
+    let test_sink = std::env::var("BERINGIA_CAPTURE_SINK")
+        .map(|v| v.trim().parse::<i64>().unwrap_or(0) != 0)
+        .unwrap_or(false);
+    let mut relay = None;
+    if test_sink {
+        eprintln!("beringia-gpud: viewer link v2 off: BERINGIA_CAPTURE_SINK=1");
+    } else if std::env::var("BERINGIA_VIEWER_LINK2")
+        .map(|v| v.trim().parse::<i64>().unwrap_or(0) != 0)
+        .unwrap_or(true)
+    {
+        // SAFETY: geteuid
+        let uid = unsafe { libc::geteuid() };
+        match link2::socket_path(instance, uid) {
+            Some(path) => match Link2Server::create(&path, uid) {
+                Ok(l) => {
+                    eprintln!("beringia-gpud: viewer link v2 READY path={path}");
+                    relay = Some(l);
+                }
+                Err(e) => eprintln!("beringia-gpud: viewer link v2 off: {e}"),
+            },
+            None => eprintln!("beringia-gpud: viewer link v2 off: no socket path for uid {uid}"),
+        }
+    }
     let dcfg = display::Config::from_env();
     let mut images = Table::default();
     images.hold_ns = dcfg.hold_ns;
@@ -953,6 +1175,13 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         dcfg,
         instance,
         stats_at: STATS_MS,
+        cap: (0..MAX_RINGS).map(|_| None).collect(),
+        registry: None,
+        link2: relay,
+        test_sink,
+        capture_check: std::env::var_os("BERINGIA_CAPTURE_CHECK").is_some(),
+        captured: 0,
+        link2_warned: false,
     };
     s.warm_start();
     s.run()
