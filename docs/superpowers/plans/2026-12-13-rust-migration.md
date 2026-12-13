@@ -23,7 +23,7 @@
 | 步 | 内容 | 计划 | 状态 |
 |---|---|---|---|
 | 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
-| 2 | `beringia-gpud`（含 m2v-bridge）、`beringia-wire`（第一个用户是 gpud，所以在这一步建） | 待写 | |
+| 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 计划待用户过目 |
 | 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 待写 | |
 | 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
@@ -200,3 +200,184 @@
 - [x] **Step 1:** 改文档。
 - [x] **Step 2:** 排一次开机：一个任务里依次跑 `tests/e2e/chrome-desktop.sh` 和显示验收测试（`ACCEPT_GATE=` 不跑门控）。端到端测试 26/26，显示验收测试的结果和上一次一致。
 - [x] **Step 3:** 合入 gpu-main，推送 GitHub main，实验台账记一行，本表第 1 步标为完成。
+
+---
+
+## 第 2 步：`beringia-gpud` 细化计划
+
+**Goal:** `beringia-gpud` 改用 Rust 实现（`crates/gpud`），行为与现有 C 版一致：
+- 命令行、环境变量、socket 路径、日志行格式都不变；
+- 显示路径的帧率不下降。
+
+做完后删掉 `gpu/remote` 的 C 代码和它的构建脚本。
+
+**Architecture:**
+- **上游协议代码保留为 C**（用户 2026-12-13 选择）：
+  - xnulinux 的 `server.c` 仍从上游取，用 `patches/xnulinux` 打补丁；
+  - 由 `crates/gpud/c/server_glue.c` 编译（`build.rs` 用 `cc` crate）。
+- **胶水文件**：
+  - 只保留现在 `gpud.c:160-262` 的那组宏重定向（`recv`、`send`、`pthread_create`、46 个 `xm2v_*` 调用、`XR_DISPLAY_*`），然后 `#include "server.c"`；
+  - 重定向的目标全部由 Rust 以 `extern "C"` 实现；
+  - 钩子的 C 声明放在 `crates/gpud/c/hooks.h`，Rust 一侧的声明由 `cargo xtask bindings` 从它生成，两边不会悄悄不一致。
+- **跨进程或跨 guest 边界的格式**：
+  - 环、显示、捕获、viewer-link v1/v2 这些格式，从 `gpu/remote/*.h` 移到 `native/include/beringia/` 的 C 头文件，因为 kext 和远端客户端永远是 C/C++；
+  - `beringia-wire` 由 bindgen 从这些头文件生成。规则同 `beringia-abi`：kext 或 C 协议代码用到的格式，C 头文件是唯一定义；只在 Rust 程序之间流动的格式，在 Rust 里定义。
+- **m2v-bridge 保持现状**：仍是独立 cargo 项目，因为它依赖打过补丁的 metal2vulkan 检出。gpud 照旧链接它的 `libxnu_m2v.so`。
+  - 裁决：ADR 0015 写的“含 m2v-bridge”改为第 8 步再定，那时 macOS 一侧也迁过来，两边一起处理。
+
+**Tech Stack:** Rust（`libc`、`cc`、`bindgen`），C 胶水一个文件。
+
+### Global Constraints（第 2 步）
+
+- **对外接口逐项不变**：
+  - 命令行：`beringia-gpud [-i N] [-d DEVICE] LOADER ICD_JSON [CACHE_DIR]` 和 `[ADDRESS:]PORT LOADER ICD_JSON [CACHE_DIR]`；
+  - 环境变量：`gpu/remote/README.md` 列出的全部，包括 `BERINGIA_GPUD_TRACE`、`BERINGIA_GPUD_DUMP_LIBS`、`BERINGIA_GPUD_PIPELINES`、`DZN_PSO_*` 的设置；
+  - socket 路径（`link2_socket_path`）；
+  - 每 10 秒的计数行，以及 `tools/perf` 与 `tests` 解析的所有日志行。
+- **进程模型不变**：
+  - supervisor 为每个 OPEN fork 一个服务进程，`PR_SET_PDEATHSIG`；
+  - CLOSE 时 SIGTERM，500 ms 后 SIGKILL；
+  - 自己死掉的环标 DEAD；
+  - 显示环由 supervisor 自己服务；
+  - 第一个暖进程带管线日志（`warm_pipelines`）。
+- **性能不退步**：
+  - 显示验收测试的帧率，不低于迁移前最后一次的 95%；迁移前在同一镜像上先测一次作基线；
+  - 回环 bench 的每次调用耗时不高于 C 版的 110%。
+- **测试跟着搬**：`gpu/remote/test/*.c` 的每个测试都在 Rust 里有对应，测试名写在各任务里；`gpu/remote/scripts/test-loopback.sh`、`test-alloc-churn.sh` 照旧能跑（改为调用 Rust 程序）。
+
+### Review Focus（第 2 步）
+
+1. **在多线程进程里 fork 后继续跑 Rust 代码**：子进程里只有 fork 的那个线程，锁的状态可能不一致。测试 `fork_while_stats_thread_runs`：统计线程持锁时开环，子进程照常服务。
+2. **guest 那边没了，环的映射失效**（SIGBUS）：supervisor 要把那个环标成 DEAD，不能崩。测试 `ring_sigbus_marks_dead`：在回环设备上截断映射。
+3. **钩子签名在 C 和 Rust 之间漂移**：测试 `hooks_are_current`，`cargo xtask bindings --check`。
+4. **环的读写序号的内存序**：C 用 volatile 加屏障，Rust 用 `AtomicU32` 的 Acquire/Release。测试 `ring_concurrent_producer_consumer`：两个线程各传 1e6 条消息，不丢不乱。
+5. **工具解析的日志行**：测试 `log_lines_parse`。用 Rust 版输出的样本行，跑 `tools/perf` 里各解析器的现有测试。
+
+### Task 2.1: 线上格式进 `native/include`，`beringia-wire`
+
+**Files:**
+- 移动：`gpu/remote/{ring,display,capture,viewer_link,viewer_link2}.h` 中跨进程的结构和常量，移到 `native/include/beringia/{ring,display,capture,link,link2}.h`；只属于 C 实现的函数原型留在原处，到 2.8 随 C 代码一起删。
+- 修改：所有用到它们的 C/C++（kext 的 `BeringiaFramebuffer`、`gpu/dxg` 的远端客户端、`tools/viewer`、`tools/winview`、`tools/macos`）的 `-I` 和 `#include`。
+- 新建：`crates/wire`（MIT，同头文件）。`xtask` 的 `abi` 子命令改名为 `bindings`，一次生成 abi 和 wire 两份，`--check` 同前；CI 跟着改。
+- 测试：
+  - `xtask/tests/bindings.rs`：`abi_is_current`、`wire_is_current`；
+  - `crates/wire/tests/constants.rs`：环头大小、`BGR_SURFACE_*`、`BGR_LINK_F_IN_FB == BGR_DISPLAY_IN_FB`（原 `gpud.c:103` 的静态断言）。
+
+验证：kext、远端客户端、viewer、relay 都能编译（`native/macos/kexts/*/build.sh`、`scripts/build/artifacts.sh --gate display-acceptance`、`make -C tools/viewer`、`tools/winview` 的构建）。
+
+### Task 2.2: `crates/gpud` 骨架：C 胶水和 TCP 模式
+
+**Files:** `crates/gpud/{Cargo.toml,build.rs,src/main.rs,src/hooks.rs,c/server_glue.c,c/hooks.h}`
+
+**Interfaces:**
+- `build.rs`：
+  - 从环境变量 `BERINGIA_XNULINUX`（xnulinux 检出）和 `BERINGIA_M2V_BRIDGE`（`libxnu_m2v.so` 所在目录）取路径，没设就报错并说明由谁设置；
+  - 设置者是 2.8 的构建入口，入口照旧调用 `gpu/dxg/scripts/xnulinux.sh` 准备检出。
+- 胶水导出：`int xm2v_server_main(int, char **)`，以及服务一个连接的 `serve`（xnulinux `server.c` 原有的函数，签名照抄）。
+- Rust 实现 `hooks.h` 的全部函数：
+  - `gpud_recv`、`gpud_send`、`gpud_spawn`；
+  - 46 个 `gpud_<op>` 包装，用宏生成，先只透传，2.7 再加追踪；
+  - `gpud_display_acquire`、`gpud_display_release`、`gpud_display_upload`；
+  - `bgr_gpud_image_register`、`bgr_gpud_image_register_sync`、`bgr_gpud_ring_id`；
+  - `gpud_budget_{readback,wait,commit,upload}`。
+  这一任务里，没有环时 recv/send 就是 socket 调用；显示钩子返回“不支持”，与现在 TCP 模式下一致。
+
+**测试（先失败）：**
+- `tcp_mode_runs_t2_t3`：`test-loopback.sh` 的 TCP 部分（xnulinux 的 t2、t3 走 TCP）用 Rust 程序通过；
+- `hooks_are_current`。
+
+### Task 2.3: 环的传输、设备、回环客户端
+
+**Files:** `crates/gpud/src/{ringio.rs,device.rs}`，`crates/gpud-loopclient`（cdylib，产出 `libxnu_m2v_ring.so`，取代 `loopclient.c`）
+
+**Interfaces:**
+- `ringio`：
+  - 在一块共享内存上读写消息，去掉或加上 T1 的 8 字节对齐填充（行为同 `ringio.c`）；
+  - eventfd 门铃；
+  - `pub struct RingIo` 的 `recv(&mut self, buf: &mut [u8]) -> io::Result<usize>`、`send(&mut self, buf: &[u8]) -> io::Result<usize>`。
+- `device`：
+  - 打开 `/dev/beringia-gpuN` 或 `loop:PATH`；
+  - 读记录（`beringia_gpu_rec`）；
+  - ioctl `BERINGIA_GPU_IOC_CLOSED` 等，常量取自 `beringia-abi`。
+
+**测试（先失败）：**
+- `ringtest` 的各项（原 `test/ringtest.c`），改写为 Rust 单元测试；
+- `ring_concurrent_producer_consumer`；
+- `loop_device_records`；
+- `test-loopback.sh` 的 `t2-ring`、`t3-ring`、`bench-ring`，用 Rust 的回环客户端。
+
+### Task 2.4: supervisor
+
+**Files:** `crates/gpud/src/{supervisor.rs,serving.rs,warm.rs}`
+
+**行为：** 同 `gpud.c` 的以下函数：
+- `on_record`、`serve_ring`、`mark_dead`、`reap`；
+- `warm_start`、`warm_hand`、`warm_pipelines`；
+- `on_ring_sigbus`、`shutdown_rings`、`supervise`；
+- 实例的选择：`-i`，否则 `BERINGIA_INSTANCE`，否则 0。
+
+**测试（先失败）：**
+- `close_kills_after_500ms`；
+- `dead_ring_waits_for_guest_close`；
+- `fork_while_stats_thread_runs`；
+- `ring_sigbus_marks_dead`；
+- `warm_process_takes_the_first_open`；
+- `test-loopback.sh` 的 supervisor 被 kill -9 那一项（客户端 12 ms 内看到连接重置）；
+- `test-alloc-churn.sh`；
+- `capture_open`（原 `test/capture_open_test.c`）。
+
+### Task 2.5: 显示环
+
+**Files:** `crates/gpud/src/display/{mod.rs,images.rs,present.rs,fb.rs,link1.rs}`
+
+**行为：** 同 `gpud.c:674-1880`：
+- 图像表：通过 socketpair 和 memfd 登记；
+- 同步登记和它的确认；
+- PRESENT 的处理：图像与 PRESENT 的关系、待定帧、seed 差；
+- 帧缓冲的回退；
+- PRESENTED 回答，没有空位时丢弃并计数；
+- viewer-link v1 的发布（原 `viewer_link.c`）；
+- 显示统计。
+
+**测试（先失败）：**
+- 各种关系与待定帧的单元测试（用 `display_image_relation`、`display_pending_resolve` 的现有注释列出的情形）；
+- `display-readback-ring` 和 `display-readback-local`（原 `test/display_readback.c`）；
+- `readback-offload`（原 `test/readback_offload.c`）；
+- `bgr10-ring`（原 `test/bgr10.c`）。
+
+### Task 2.6: 捕获环、surface 表、viewer-link v2
+
+**Files:** `crates/gpud/src/capture/{mod.rs,ring.rs,surface.rs}`, `crates/gpud/src/link2.rs`
+
+**测试（先失败）：**
+- `capture_ring_*`（原 `test/capture_ring_test.c`）；
+- `capture_surface_*`（原 `capture_surface_test.c`）；
+- `capture_rings_*`（原 `capture_rings_test.c`）；
+- `capture_chain_*`（原 `capture_chain_test.c`，包括 1080p 端到端速率那一项）。
+
+### Task 2.7: 诊断：追踪、预算、库转储、快照
+
+**Files:** `crates/gpud/src/{trace.rs,budget.rs,shots.rs,present_dump.rs}`
+
+**行为：** 同 `gputrace.c`、`shots.c`、`present_dump.c`，以及 `gpud.c` 的 budget 函数。环境变量和输出格式按 `gpu/remote/README.md`。
+
+**测试（先失败）：**
+- `log_lines_parse`；
+- `trace_lines_match_readme`；
+- `budget_percentiles`。
+
+### Task 2.8: 切换、删除旧代码、文档、开机验证
+
+**Files:**
+- 修改：`tools/build/artifacts.py`。`gpud` 的构建者改为 `cargo xtask build --release -p beringia-gpud -p beringia-gpud-loopclient`，由它准备 xnulinux 检出和 bridge 路径（取代 `gpu/remote/scripts/build.sh`）。
+- 修改：`gpu/remote/scripts/test-loopback.sh`、`test-alloc-churn.sh`，改用 Rust 的产物。
+- 删除：`gpu/remote/*.c`、`*.h`（已移走的格式除外）、`gpu/remote/test/*.c`、`gpu/remote/scripts/build.sh`。
+- 修改：`gpu/remote/README.md`（移到 `crates/gpud/README.md`），以及 `docs/architecture.md` 和 `tests/tools` 里引用旧文件的测试。
+
+**开机：** 一个任务，在同一个镜像上两次开机：
+- 端到端测试 26/26；
+- 显示验收测试（`ACCEPT_GATE=`），帧率不低于基线的 95%。
+
+基线在 2.1 开工前用 C 版测一次，同一任务的形式。
+
+**收尾：** 合入 main、推送，实验台账记一行，路线表第 2 步标为完成。

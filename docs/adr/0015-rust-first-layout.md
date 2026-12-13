@@ -45,6 +45,7 @@ The rule: a language other than Rust only where the platform requires it. Each i
 | `host/`, `loader/` | Linux kernel modules for Microsoft's WSL kernel, which is built without Rust support (`CONFIG_RUST`); the project runs on that kernel by default (the user, 2026-12-12). |
 | `kexts/` | IOKit drivers are C++ classes that subclass Apple's; there is no Rust path for a kext Apple's kernel collection tools accept. |
 | Patches to XNU, Mesa, xnulinux, metal2vulkan | They are patches to upstream projects, in those projects' languages. |
+| xnulinux's Metal protocol code (`server.c`, `client.c`, `gen.py`), built from its pinned checkout with `patches/xnulinux` | The user's choice (2026-12-13, step 2): it stays upstream's C and Rust calls it through FFI (one C glue file per side), so that upstream's changes can still be taken. |
 
 The Metal plugin (`gpu/cpu-metal/src/bundle`) moves to Rust as well (the user, 2026-12-13). Metal.framework loads an
 Objective-C class that implements `MTLDevice` and a few dozen protocols with several hundred methods; the port declares
