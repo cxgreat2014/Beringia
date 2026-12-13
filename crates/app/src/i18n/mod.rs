@@ -199,6 +199,8 @@ pub struct Strings {
     pub quit: &'static str,
     pub connected: &'static str,
     pub disconnected: &'static str,
+    pub na_borderless: &'static str,
+    pub na_sleep: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

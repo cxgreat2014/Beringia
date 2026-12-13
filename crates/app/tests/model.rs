@@ -146,3 +146,20 @@ fn host_disk_low() {
     m.apply_all(b.poll());
     assert_eq!(m.storage.host_warning(), Some(DiskWarning::Full { drive: "C:".into() }));
 }
+
+#[test]
+fn features_not_there_say_so() {
+    use beringia_app::model::WindowMode;
+    let (mut m, mut b) = (Model::default(), script("start_ok.json"));
+    drain(&mut m, &mut b);
+    m.act(Action::Start, &mut b).unwrap();
+    drain(&mut m, &mut b);
+    // borderless windows and sleep are not there yet: refused with the reason, never sent
+    assert!(matches!(
+        m.act(Action::SetWindowMode(WindowMode::Borderless), &mut b),
+        Err(Blocked::NotAvailable(_))
+    ));
+    assert!(matches!(m.act(Action::Sleep, &mut b), Err(Blocked::NotAvailable(_))));
+    assert_eq!(m.act(Action::SetWindowMode(WindowMode::Whole), &mut b), Ok(()));
+    assert_eq!(b.acted, vec![Action::Start, Action::SetWindowMode(WindowMode::Whole)]);
+}

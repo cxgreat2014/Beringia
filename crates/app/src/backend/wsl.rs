@@ -269,6 +269,56 @@ impl WslBackend {
     }
 }
 
+/// The desktop's window: beringia-windows.exe (beside beringia.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
+fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
+    #[cfg(windows)]
+    {
+        let exe = std::env::var_os("BERINGIA_DESKTOP_EXE")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|e| e.parent().map(|d| d.join("beringia-windows.exe")))
+            });
+        let vm = {
+            let mut w = Command::new("wsl.exe");
+            if let Some(d) = &c.distro {
+                w.args(["-d", d]);
+            }
+            use std::os::windows::process::CommandExt;
+            w.args(["--", "wslinfo", "--vm-id"]).creation_flags(0x0800_0000);
+            w.output().ok().map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .trim_matches(|ch| ch == '{' || ch == '}')
+                    .to_string()
+            })
+        };
+        match (exe, vm) {
+            (Some(exe), Some(vm)) if !vm.is_empty() => {
+                if Command::new(&exe)
+                    .args(["--instance", "0", "--vm", &vm])
+                    .spawn()
+                    .is_err()
+                {
+                    let _ = t.send(Event::Log {
+                        lines: vec![format!("beringia: cannot start {}", exe.display())],
+                    });
+                }
+            }
+            _ => {
+                let _ = t.send(Event::Log {
+                    lines: vec!["beringia: the desktop window or WSL's VM id was not found".into()],
+                });
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, t);
+    }
+}
+
 /// Runs a command and sends each stdout line it parses, until the command ends.
 fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>, t: &Sender<Event>) {
     let child = c
@@ -303,6 +353,14 @@ impl Backend for WslBackend {
         match action {
             Action::Start => self.stream(&["start", "--json"], parse_start_line),
             Action::Shutdown => self.stream(&["stop", "--json"], parse_status),
+            Action::Restart => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    stream_lines(&c, &["stop", "--json"], parse_status, &t);
+                    stream_lines(&c, &["start", "--json"], parse_start_line, &t);
+                });
+            }
+            Action::OpenDesktop => open_desktop(&self.cmd, &self.tx),
             // sleep, restart, the desktop window and its mode: task G2.1's remaining commands
             other => {
                 let _ = self.tx.send(Event::Log {

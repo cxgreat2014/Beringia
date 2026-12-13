@@ -55,6 +55,8 @@ pub enum Blocked {
     NotRunning,
     /// the system disk is not where it should be (a USB disk unplugged, a letter changed)
     DiskMissing(String),
+    /// a feature Beringia does not have yet: what is missing
+    NotAvailable(&'static str),
 }
 
 #[derive(Debug, Default)]
@@ -222,7 +224,10 @@ impl Model {
                     t: 0.0,
                 };
             }
-            Action::Shutdown | Action::Restart | Action::Sleep | Action::OpenDesktop | Action::SetWindowMode(_) => {
+            // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
+            Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
+            Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::Shutdown | Action::Restart | Action::OpenDesktop | Action::SetWindowMode(_) => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
                 }

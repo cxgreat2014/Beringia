@@ -191,4 +191,6 @@ pub static STRINGS: Strings = Strings {
     quit: "Quit",
     connected: "Connected",
     disconnected: "Not connected",
+    na_borderless: "Borderless windows are not finished yet: there is the whole window only.",
+    na_sleep: "A hosted macOS cannot sleep yet: shut it down instead.",
 };

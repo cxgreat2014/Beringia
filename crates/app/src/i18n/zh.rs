@@ -189,4 +189,6 @@ pub static STRINGS: Strings = Strings {
     quit: "退出",
     connected: "已连接",
     disconnected: "未连接",
+    na_borderless: "无边框窗口还没有完成：现在只有整窗。",
+    na_sleep: "托管的 macOS 还不能睡眠：请关机。",
 };
