@@ -260,8 +260,10 @@ impl WslBackend {
                     if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
                         let _ = t.send(Event::Doctor { checks });
                     }
-                    queue = c
-                        .output(&["config", "get", "dev.queue"])
+                    // BERINGIA_DEV_QUEUE (beringia.exe's own environment) wins over the config key
+                    queue = std::env::var("BERINGIA_DEV_QUEUE")
+                        .ok()
+                        .or_else(|| c.output(&["config", "get", "dev.queue"]))
                         .map(|o| o.trim().to_string())
                         .filter(|p| !p.is_empty());
                     since_doctor = Duration::ZERO;
