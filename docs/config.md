@@ -33,3 +33,5 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26 (25A353) assets and golden image |
 | `paths.kdk` | string | path or `""` | `""` | `BERINGIA_KDK` | Extracted Apple KDK directory |
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
+| `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
+| `disk.ptuuid` | string | GUID | `""` | `BERINGIA_SYSTEM_PTUUID` | That disk's GPT GUID, by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |

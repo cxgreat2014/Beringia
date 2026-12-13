@@ -42,6 +42,16 @@ set -euo pipefail
 attach=0
 if [ "${1:-}" = --attach ]; then attach=1; shift; fi
 run_id=${1:?usage: disk-copy.sh [--attach] RUN_ID}
+# device: the user's own system disk, a VHDX beringia.exe attached (scripts/run/desktop.sh sets this mode when the
+# config names one, BERINGIA_SYSTEM_PTUUID): booted as it is and its writes kept; nothing is made or pruned.
+if [ "${BERINGIA_DISK_MODE:-}" = device ]; then
+	: "${BERINGIA_SYSTEM_PTUUID:?device mode needs BERINGIA_SYSTEM_PTUUID (the config key disk.ptuuid)}"
+	dev=$(python3 -I "$BERINGIA_ROOT/tools/beringia/disk.py" find "$BERINGIA_SYSTEM_PTUUID") ||
+		die "the system disk (partition table $BERINGIA_SYSTEM_PTUUID) is not attached:" \
+			"beringia.exe attaches it (wsl --mount --vhd PATH --bare)"
+	echo "$dev"
+	exit 0
+fi
 : "${BERINGIA_GOLDEN:?BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)}"
 [ "$attach" = 1 ] || [ -f "$BERINGIA_GOLDEN" ] || die "no golden image at $BERINGIA_GOLDEN"
 golden=$(realpath -m "$BERINGIA_GOLDEN")

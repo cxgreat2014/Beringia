@@ -98,6 +98,8 @@ if [ "${BERINGIA_BOOT_VERBOSE:-1}" = 0 ]; then
 	_desktop_boot_args=$(printf '%s' "$_desktop_boot_args" | sed -E 's/(^| )(-v|debug=0x8|serial=3|startup_debug=1)( |$)/ /g; s/^ +| +$//g; s/  +/ /g')
 fi
 export BERINGIA_GATE=display-acceptance BERINGIA_BOOT_ARGS=$_desktop_boot_args
+# The user's own system disk, when the config names one (tools/beringia/disk.py): booted as it is, not a snapshot.
+[ -z "${BERINGIA_SYSTEM_PTUUID:-}" ] || export BERINGIA_DISK_MODE=device
 _desktop_do=()
 [ "${BERINGIA_NETWORK_ENABLED:-1}" = 0 ] || _desktop_do=(--do "3:tools/net/beringia-net.sh up")
 log "booting the desktop (golden $BERINGIA_GOLDEN); logs in $log_dir"

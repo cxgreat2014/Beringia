@@ -5,6 +5,7 @@
 Uses only the Python 3 standard library (tomllib for reading, deterministic TOML writer for saving).
 Never reads or outputs the contents of paths.osk_file.
 """
+import re
 import json
 import os
 import pathlib
@@ -56,6 +57,10 @@ def default_config():
             "kdk": "",
             "osk_file": "",
         },
+        "disk": {
+            "vhdx": "",
+            "ptuuid": "",
+        },
     }
 
 
@@ -101,6 +106,13 @@ def _validate_str(key, val, from_str=False):
     return val
 
 
+def _validate_ptuuid(key, val, from_str=False):
+    val = _validate_str(key, val, from_str)
+    if val and not re.fullmatch(r"[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", val):
+        raise ConfigError(f"{key}: expected a GUID, got {val!r}")
+    return val.lower()
+
+
 SCHEMA = {
     "cpus": lambda v, fs: _validate_int("cpus", v, 1, 64, fs),
     "instance": lambda v, fs: _validate_int("instance", v, 0, 1, fs),
@@ -115,6 +127,9 @@ SCHEMA = {
     "paths.assets": lambda v, fs: _validate_str("paths.assets", v, fs),
     "paths.kdk": lambda v, fs: _validate_str("paths.kdk", v, fs),
     "paths.osk_file": lambda v, fs: _validate_str("paths.osk_file", v, fs),
+    # the user's system disk (tools/beringia/disk.py): its VHDX on Windows, and its partition table's GUID in WSL
+    "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
+    "disk.ptuuid": lambda v, fs: _validate_ptuuid("disk.ptuuid", v, fs),
 }
 
 
@@ -246,6 +261,8 @@ def format_env_exports(cfg):
         mapping.append(("BERINGIA_KDK", cfg["paths"]["kdk"]))
     if cfg["paths"]["osk_file"]:
         mapping.append(("BERINGIA_OSK_FILE", cfg["paths"]["osk_file"]))
+    if cfg["disk"]["ptuuid"]:
+        mapping.append(("BERINGIA_SYSTEM_PTUUID", cfg["disk"]["ptuuid"]))
     if cfg["instance"] != 0:
         mapping.append(("BERINGIA_INSTANCE", str(cfg["instance"])))
 
