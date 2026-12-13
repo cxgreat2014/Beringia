@@ -14,17 +14,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 use std::sync::{Condvar, Mutex};
 
-/// xnu_m2v.h's device (opaque here; hooks.h takes the type from xnu_m2v.h).
-#[repr(C)]
-pub struct Xm2vDevice {
-    _private: [u8; 0],
-}
-
-/// xnu_m2v.h's texture (likewise).
-#[repr(C)]
-pub struct Xm2vTexture {
-    _private: [u8; 0],
-}
+pub use crate::m2v::{Xm2vDevice, Xm2vTexture};
 
 fn now_ns() -> u64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -57,7 +47,6 @@ pub fn set_warm_device(d: *mut Xm2vDevice) {
 extern "C" {
     fn bgr_server_is_wait(f: extern "C" fn(*mut c_void) -> *mut c_void) -> bool;
     fn bgr_server_wait_done(arg: *mut c_void) -> bool;
-    fn bgr_server_bridge_device_open(loader: *const c_char, icd: *const c_char, cache: *const c_char) -> *mut c_void;
 }
 
 /// server.c's `recv`: the ring's read in a serving process (0 with ECONNRESET once the ring is closed or dead:
@@ -85,6 +74,8 @@ pub unsafe extern "C" fn gpud_recv(s: c_int, p: *mut c_void, n: size_t, flags: c
         BUSY_SINCE.store(t0, Ordering::Relaxed);
     }
     if k == 0 {
+        // the ring is closed or dead: server.c ends the process with _exit, so its trace is written out now
+        crate::trace::flush();
         *libc::__errno_location() = libc::ECONNRESET;
     }
     k as ssize_t
@@ -123,11 +114,13 @@ pub unsafe extern "C" fn gpud_device_open(
     icd: *const c_char,
     cache: *const c_char,
 ) -> *mut Xm2vDevice {
-    let d = WARM_DEVICE.swap(std::ptr::null_mut(), Ordering::AcqRel);
-    if !d.is_null() {
-        return d;
+    // a warm process's device: the same loader, ICD and cache, opened before the ring came (crate::supervisor)
+    let mut d = WARM_DEVICE.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    if d.is_null() {
+        d = crate::m2v::xm2v_device_open(loader, icd, cache);
     }
-    bgr_server_bridge_device_open(loader, icd, cache) as *mut Xm2vDevice
+    crate::trace::device_opened(d, icd);
+    d
 }
 
 type ThreadFn = extern "C" fn(*mut c_void) -> *mut c_void;

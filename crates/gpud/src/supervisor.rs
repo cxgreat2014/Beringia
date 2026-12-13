@@ -42,19 +42,10 @@ use beringia_abi::{
 use beringia_wire::{
     beringia_gpu_rec_type_BERINGIA_GPU_REC_CLOSE as REC_CLOSE, beringia_gpu_rec_type_BERINGIA_GPU_REC_OPEN as REC_OPEN,
 };
-use std::ffi::c_char;
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
-
-extern "C" {
-    fn bgr_server_bridge_device_open(
-        loader: *const c_char,
-        icd: *const c_char,
-        cache: *const c_char,
-    ) -> *mut std::ffi::c_void;
-}
 
 #[derive(Clone, Copy)]
 struct Kid {
@@ -116,6 +107,7 @@ pub struct Supervisor {
     capture_check: bool, // BERINGIA_CAPTURE_CHECK
     captured: u64,       // frames published
     link2_warned: bool,
+    pdump: Option<crate::present_dump::PresentDump>, // BERINGIA_GPUD_PRESENT_DUMP
 }
 
 fn errstr(e: i32) -> String {
@@ -350,6 +342,7 @@ impl Supervisor {
             dev,
             dcfg,
             instance,
+            pdump,
             ..
         } = self;
         let d = disp[id].as_mut()?;
@@ -361,7 +354,7 @@ impl Supervisor {
             dev: Some(dev),
             instance: *instance,
             cfg: dcfg,
-            dump: None,
+            dump: pdump.as_mut(),
         };
         Some(f(d, &mut ctx))
     }
@@ -557,8 +550,8 @@ impl Supervisor {
             }
             let cache = self.cfg.cache.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
             // SAFETY: the bridge's device_open with this daemon's loader, ICD and cache
-            let d = unsafe { bgr_server_bridge_device_open(self.cfg.loader.as_ptr(), self.cfg.icd.as_ptr(), cache) };
-            hooks::set_warm_device(d as *mut hooks::Xm2vDevice);
+            let d = unsafe { crate::m2v::xm2v_device_open(self.cfg.loader.as_ptr(), self.cfg.icd.as_ptr(), cache) };
+            hooks::set_warm_device(d);
             let mut m = WarmMsg::default();
             // SAFETY: WarmMsg's bytes (three integers)
             let buf = unsafe {
@@ -1182,6 +1175,7 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         capture_check: std::env::var_os("BERINGIA_CAPTURE_CHECK").is_some(),
         captured: 0,
         link2_warned: false,
+        pdump: crate::present_dump::PresentDump::from_env(), // None unless BERINGIA_GPUD_PRESENT_DUMP is set
     };
     s.warm_start();
     s.run()

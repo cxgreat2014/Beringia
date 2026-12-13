@@ -11,9 +11,9 @@
 //! A fused readback or an upload registers synchronously ([`register_sync`]): complete only once the supervisor has
 //! installed and mapped the image (its ACK).
 use super::images::{Ack, Reg, BGRA};
-use crate::hooks::Xm2vTexture;
+use crate::m2v::{xm2v_last_error, xm2v_texture_get_bytes, xm2v_texture_gpu_resource_id, Xm2vTexture};
 use crate::metrics;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_void, CStr};
 use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -25,25 +25,6 @@ const IMAGE_MAX: u64 = 256 << 20;
 static IMAGE_PUB_FD: AtomicI32 = AtomicI32::new(-1);
 static RING_ID: AtomicU32 = AtomicU32::new(0);
 static FAIL_LOGS: AtomicU32 = AtomicU32::new(0);
-
-extern "C" {
-    fn xm2v_texture_get_bytes(
-        t: *const Xm2vTexture,
-        out: *mut c_void,
-        bpr: u64,
-        bpi: u64,
-        x: u64,
-        y: u64,
-        z: u64,
-        w: u64,
-        h: u64,
-        d: u64,
-        mip: u64,
-        slice: u64,
-    ) -> bool;
-    fn xm2v_texture_gpu_resource_id(t: *const Xm2vTexture) -> u64;
-    fn xm2v_last_error() -> *const c_char;
-}
 
 /// This serving process's ring and its end of the image channel.
 pub fn set_channel(ring: u32, fd: RawFd) {

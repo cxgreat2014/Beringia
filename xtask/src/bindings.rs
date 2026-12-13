@@ -8,25 +8,28 @@
 use bindgen::callbacks::{IntKind, ParseCallbacks};
 use std::path::Path;
 
-/// One generated crate: its headers (under native/include), its output file, and what of another binding its
-/// headers use (brought in with `use`, not generated twice).
+/// One generated module: its headers (under `include`), its output file, and what of another binding its headers use
+/// (brought in with `use`, not generated twice).
 pub struct Binding {
     pub name: &'static str,
     pub output: &'static str,
+    pub include: &'static str,
     pub headers: &'static [&'static str],
     pub uses: Option<(&'static str, &'static str)>,
 }
 
-pub const BINDINGS: [Binding; 2] = [
+pub const BINDINGS: [Binding; 3] = [
     Binding {
         name: "abi",
         output: "crates/abi/src/generated.rs",
+        include: "native/include",
         headers: &["beringia/abi.h", "beringia/bfs.h"],
         uses: None,
     },
     Binding {
         name: "wire",
         output: "crates/wire/src/generated.rs",
+        include: "native/include",
         headers: &[
             "beringia/ring.h",
             "beringia/display.h",
@@ -36,6 +39,14 @@ pub const BINDINGS: [Binding; 2] = [
             "beringia/gpu_dev.h",
         ],
         uses: Some(("beringia/abi.h", "beringia_abi")),
+    },
+    // the Metal bridge's C API, which beringia-gpud's serving process calls around server.c (its trace)
+    Binding {
+        name: "m2v",
+        output: "crates/gpud/src/m2v.rs",
+        include: "gpu/cpu-metal/src/m2v-bridge/include",
+        headers: &["xnu_m2v.h"],
+        uses: None,
     },
 ];
 
@@ -54,7 +65,7 @@ pub struct CBinding {
     pub exclude: &'static [&'static str],
 }
 
-pub const CBINDINGS: [CBinding; 2] = [
+pub const CBINDINGS: [CBinding; 3] = [
     CBinding {
         name: "gpud-hooks",
         source: "crates/gpud/src/hooks.rs",
@@ -65,6 +76,35 @@ pub const CBINDINGS: [CBinding; 2] = [
         renames: &[],
         includes: &["xnu_m2v.h"],
         exclude: &["Xm2vDevice", "Xm2vTexture"],
+    },
+    CBinding {
+        name: "gpud-trace",
+        source: "crates/gpud/src/trace.rs",
+        output: "crates/gpud/c/trace.h",
+        guard: "BERINGIA_GPUD_TRACE_H",
+        license: "GPL-2.0-or-later",
+        sys_includes: &["stdbool.h", "stddef.h", "stdint.h"],
+        renames: &[],
+        includes: &["xnu_m2v.h"],
+        exclude: &[
+            "Xm2vArgumentEncoder",
+            "Xm2vBlitEncoder",
+            "Xm2vBuffer",
+            "Xm2vCommandBuffer",
+            "Xm2vComputeEncoder",
+            "Xm2vComputePipeline",
+            "Xm2vConstant",
+            "Xm2vDevice",
+            "Xm2vFunction",
+            "Xm2vLibrary",
+            "Xm2vQueue",
+            "Xm2vRenderEncoder",
+            "Xm2vRenderPassDesc",
+            "Xm2vRenderPipeline",
+            "Xm2vRenderPipelineDesc",
+            "Xm2vTexture",
+            "Xm2vTextureDesc",
+        ],
     },
     CBinding {
         name: "loopclient-hooks",
@@ -92,6 +132,7 @@ pub fn generate_c(root: &Path, b: &CBinding) -> Result<String, String> {
         includes: b.includes.iter().map(|s| s.to_string()).collect(),
         no_includes: true,
         documentation: true,
+        usize_is_size_t: true,
         export: cbindgen::ExportConfig {
             rename: b.renames.iter().map(|(a, c)| (a.to_string(), c.to_string())).collect(),
             exclude: b.exclude.iter().map(|s| s.to_string()).collect(),
@@ -122,7 +163,7 @@ impl ParseCallbacks for Unsigned64 {
 
 /// The Rust text of `b`'s headers under `root`, with their licenses and a do-not-edit line on top.
 pub fn generate(root: &Path, b: &Binding) -> Result<String, String> {
-    let include = root.join("native/include");
+    let include = root.join(b.include);
     let mut spdx: Vec<String> = Vec::new();
     for h in b.headers {
         let l = license(&include.join(h))?;
@@ -134,15 +175,11 @@ pub fn generate(root: &Path, b: &Binding) -> Result<String, String> {
     for h in b.headers {
         contents.push_str(&format!("#include \"{h}\"\n"));
     }
-    let names: Vec<String> = b
-        .headers
-        .iter()
-        .map(|h| regex_escape(h.trim_start_matches("beringia/")))
-        .collect();
+    let names: Vec<String> = b.headers.iter().map(|h| regex_escape(h)).collect();
     let mut builder = bindgen::Builder::default()
         .header_contents("beringia-bindings.h", &contents)
         .clang_arg(format!("-I{}", include.display()))
-        .allowlist_file(format!(r".*/beringia/({})", names.join("|")))
+        .allowlist_file(format!(r".*/({})", names.join("|")))
         .use_core()
         .derive_default(true)
         .generate_comments(false)
@@ -155,7 +192,7 @@ pub fn generate(root: &Path, b: &Binding) -> Result<String, String> {
             .raw_line(format!("#[allow(unused_imports)]\nuse {krate}::*;"));
     }
     let bindings = builder.generate().map_err(|e| format!("bindgen ({}): {e}", b.name))?;
-    let sources: Vec<String> = b.headers.iter().map(|h| format!("native/include/{h}")).collect();
+    let sources: Vec<String> = b.headers.iter().map(|h| format!("{}/{h}", b.include)).collect();
     Ok(format!(
         "// SPDX-License-Identifier: {}\n// @generated by `cargo xtask bindings` from {}: do not edit.\n{}",
         spdx.join(" AND "),

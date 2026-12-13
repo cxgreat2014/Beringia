@@ -17,6 +17,9 @@ server = []
 beringia-abi = { path = "../abi" }
 beringia-wire = { path = "../wire" }
 libc = "0.2"
+crc32fast = "1"
+flate2 = "1"
+sha2 = "0.10"
 
 [build-dependencies]
 cc = "1"

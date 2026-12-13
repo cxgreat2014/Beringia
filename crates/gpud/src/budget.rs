@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn the_line_as_the_c_gpud_printed_it() {
+    fn budget_percentiles() {
         let b = Budget::new();
         for ns in [40_000, 60_000, 60_000, 3_500_000, 200_000_000] {
             b.record(ns);

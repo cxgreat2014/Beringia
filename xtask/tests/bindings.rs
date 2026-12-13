@@ -26,6 +26,11 @@ fn wire_is_current() {
 }
 
 #[test]
+fn m2v_is_current() {
+    current("m2v");
+}
+
+#[test]
 fn hooks_are_current() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for b in &CBINDINGS {

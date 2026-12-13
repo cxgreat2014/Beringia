@@ -15,8 +15,6 @@ extern bool bgr_server_is_wait(void *(*f)(void*));
 
 extern bool bgr_server_wait_done(void *arg);
 
-extern void *bgr_server_bridge_device_open(const char *loader, const char *icd, const char *cache);
-
 /**
  * server.c's `recv`: the ring's read in a serving process (0 with ECONNRESET once the ring is closed or dead:
  * server.c then exits), else the socket's. A read that had to sleep for data ends a busy period of the serving loop:

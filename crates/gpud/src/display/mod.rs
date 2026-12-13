@@ -62,6 +62,15 @@ pub(crate) fn strtol0(s: &str) -> Option<i64> {
         .map(|v| if neg { -v } else { v })
 }
 
+/// printf's %#x: 0x and the hex digits, but a bare 0 for zero (the C gpud's log lines, which tools read).
+pub fn c_hex(v: u64) -> String {
+    if v == 0 {
+        "0".into()
+    } else {
+        format!("{v:#x}")
+    }
+}
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -149,12 +158,9 @@ pub struct Ctx<'a> {
     pub dev: Option<&'a Device>, // for the guest's own surface (BERINGIA_DISPLAY_GUEST); None in tests
     pub instance: u32,
     pub cfg: &'a Config,
-    /// BERINGIA_GPUD_PRESENT_DUMP's recorder (task 2.7), given the PRESENT and the image it found.
-    pub dump: Option<&'a mut Dump<'a>>,
+    /// BERINGIA_GPUD_PRESENT_DUMP's recorder, given the PRESENT and the image it found.
+    pub dump: Option<&'a mut crate::present_dump::PresentDump>,
 }
-
-/// What records a presented image (BERINGIA_GPUD_PRESENT_DUMP).
-pub type Dump<'a> = dyn FnMut(&bgr_display_present, &Frame) + 'a;
 
 pub use fb::FbSource;
 
@@ -241,9 +247,9 @@ fn lookup_log(p: &bgr_display_present, why: &str, e: Option<&images::Entry>) {
         .map(|e| (e.width, e.height, e.pixel_format, e.bytes_per_row, e.seed))
         .unwrap_or_default();
     eprintln!(
-        "beringia-gpud: display lookup miss ring={} sid={} ({why}): present {}x{} pf={:#x} bpr={} seed={:#x}; image {}{}x{} pf={:#x} bpr={} seed={:#x}",
-        p.ring, p.surface_id, p.width, p.height, p.pixel_format, p.bytes_per_row, p.seed,
-        if e.is_some() { "" } else { "none" }, w, h, pf, bpr, seed
+        "beringia-gpud: display lookup miss ring={} sid={} ({why}): present {}x{} pf={} bpr={} seed={}; image {}{}x{} pf={} bpr={} seed={}",
+        p.ring, p.surface_id, p.width, p.height, c_hex(p.pixel_format as u64), p.bytes_per_row, c_hex(p.seed as u64),
+        if e.is_some() { "" } else { "none" }, w, h, c_hex(pf as u64), bpr, c_hex(seed)
     );
 }
 
@@ -416,7 +422,15 @@ impl DisplayRing {
 
     fn dump(p: &bgr_display_present, f: &Frame, ctx: &mut Ctx) {
         if let Some(d) = ctx.dump.as_deref_mut() {
-            d(p, f);
+            let _ = d.maybe(
+                p.guest_ns,
+                p.surface_id,
+                p.seed,
+                f.pixels(),
+                f.width,
+                f.height,
+                f.stride,
+            );
         }
     }
 
@@ -473,9 +487,9 @@ impl DisplayRing {
                 .map(|c| c.iter().map(|b| format!("{b:02x}")).collect())
                 .collect();
             eprintln!(
-                "beringia-gpud: image #{n} sid={} seed={:#x} bpr={} first B,G,R,A: {}",
+                "beringia-gpud: image #{n} sid={} seed={} bpr={} first B,G,R,A: {}",
                 p.surface_id,
-                p.seed,
+                c_hex(p.seed as u64),
                 e.bytes_per_row,
                 hex.join(" ")
             );
@@ -534,8 +548,8 @@ impl DisplayRing {
                     if !g.logged {
                         g.logged = true;
                         eprintln!(
-                            "beringia-gpud: display page list PA {:#x} is not mappable; using the framebuffer",
-                            p.pagelist_pa
+                            "beringia-gpud: display page list PA {} is not mappable; using the framebuffer",
+                            c_hex(p.pagelist_pa)
                         );
                     }
                     return None;
@@ -687,7 +701,7 @@ impl DisplayRing {
         self.process_ns.record(done - started);
         if anchor {
             eprintln!(
-                "[{}] FRAME ring={} seq={} sid={} seed={:#x} guest_ns={} recv_ns={started} done_ns={done} \
+                "[{}] FRAME ring={} seq={} sid={} seed={} guest_ns={} recv_ns={started} done_ns={done} \
                  sent={} answers={} shown={} unknown={} dropped={} bad={} \
                  seq_gaps={} seq_gap_events={} seq_repeats={} seq_out_of_order={} \
                  pending_held={} pending_shown={} pending_dropped={}",
@@ -695,7 +709,7 @@ impl DisplayRing {
                 self.id,
                 self.seq,
                 p.surface_id,
-                p.seed,
+                c_hex(p.seed as u64),
                 p.guest_ns,
                 self.sent,
                 self.answers,

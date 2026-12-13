@@ -51,6 +51,7 @@ fn take_sigterm_on_a_thread(io: &'static RingIo) {
             while libc::sigwait(&term, &mut sig) != 0 {}
         }
         eprintln!("[{}] closed: {}", pid(), io.stats());
+        crate::trace::flush();
         // SAFETY: ending the process now, as the C gpud's handler did
         unsafe { libc::_exit(0) }
     });
@@ -98,6 +99,7 @@ pub fn serve_ring(
     };
     let io: &'static RingIo = Box::leak(Box::new(io));
     hooks::set_ring(io);
+    crate::trace::begin(id as i32);
     take_sigterm_on_a_thread(io);
     if cfg.stats {
         std::thread::spawn(move || loop {
@@ -113,6 +115,7 @@ pub fn serve_ring(
     unsafe {
         bgr_server_config(cfg.loader.as_ptr(), cfg.icd.as_ptr(), cache, cfg.stats);
         bgr_server_serve(-1); // server.c; it ends the process when the ring is closed or dead
+        crate::trace::flush();
         libc::_exit(0)
     }
 }
