@@ -202,6 +202,26 @@ fn the_configuration_from_the_cli() {
     .collect();
     assert_eq!(keys, want);
     assert_eq!(n.restart_changes(&c), 2, "memory and refresh wait for the next start");
+    // the desktop window's flags
+    assert_eq!(
+        c.desktop_args(),
+        [
+            "--win-key",
+            "command",
+            "--scroll",
+            "natural",
+            "--scroll-speed",
+            "medium"
+        ]
+    );
+    let mut d = c.clone();
+    d.win_as_cmd = false;
+    d.natural_scroll = false;
+    d.scroll_speed = "fast".into();
+    assert_eq!(
+        d.desktop_args(),
+        ["--win-key", "windows", "--scroll", "reverse", "--scroll-speed", "fast"]
+    );
 }
 
 /// A change on the page reaches `beringia config set`, and the configuration is read back.

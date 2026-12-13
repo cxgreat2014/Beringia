@@ -67,6 +67,10 @@ pub struct AppState {
     pub polled_frame: Option<u64>,
     /// the tray panel asked for the main window
     pub show_main: bool,
+    /// started at Windows sign-in (`--autostart`): start macOS once WSL answers, if the configuration still says so
+    pub start_at_sign_in: bool,
+    /// the Run key was made to match the configuration (once a launch, when the configuration first comes)
+    pub autostart_synced: bool,
 }
 
 pub struct App {
@@ -137,6 +141,12 @@ impl App {
 
     /// Change the Mac's configuration (the Configuration page): shown at once, written by beringia.
     pub fn configure(&mut self, new: crate::model::settings::Config) {
+        #[cfg(windows)]
+        if self.model.config.as_ref().map(|c| c.autostart) != Some(new.autostart) {
+            if let Err(e) = crate::autostart::sync(new.autostart) {
+                self.model.log.push(format!("beringia: {e}"));
+            }
+        }
         if self.model.configure(new, self.backend.as_mut()).is_err() {
             self.state.notice = Some(t(self.state.lang).wsl_down.to_string());
         }
@@ -194,7 +204,26 @@ impl App {
             return false;
         }
         self.save_prefs();
+        self.sign_in_start();
         true
+    }
+
+    /// The sign-in launch's start, and the Run key kept to the configuration.
+    fn sign_in_start(&mut self) {
+        let Some(on) = self.model.config.as_ref().map(|c| c.autostart) else {
+            return;
+        };
+        if !self.state.autostart_synced {
+            self.state.autostart_synced = true;
+            #[cfg(windows)]
+            let _ = crate::autostart::sync(on);
+        }
+        if self.state.start_at_sign_in && self.model.wsl_up {
+            self.state.start_at_sign_in = false;
+            if on && self.model.start_blocked().is_none() {
+                self.act(Action::Start);
+            }
+        }
     }
 
     /// One frame: the backend's news, then the whole window; the title area's command, if one was given.

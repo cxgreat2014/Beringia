@@ -99,6 +99,40 @@ pub fn hid_usage(scan: u32, extended: bool) -> u32 {
     TABLE.get(scan as usize).copied().unwrap_or(0) as u32
 }
 
+/// The configuration page's keyboard and wheel settings (beringia config's input.*, passed as flags by beringia.exe).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prefs {
+    /// the Windows keys are Command (else they stay Windows' and macOS does not get them)
+    pub win_key_command: bool,
+    /// the wheel reversed (natural scrolling off: macOS keeps its own natural scrolling on)
+    pub reverse_wheel: bool,
+    /// the wheel's factor: 0.5, 1 or 2
+    pub wheel_scale: f32,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            win_key_command: true,
+            reverse_wheel: false,
+            wheel_scale: 1.0,
+        }
+    }
+}
+
+impl Prefs {
+    /// A wheel turn as macOS gets it.
+    pub fn wheel(&self, dx: i32, dy: i32) -> (i32, i32) {
+        let k = if self.reverse_wheel { -self.wheel_scale } else { self.wheel_scale };
+        ((dx as f32 * k).round() as i32, (dy as f32 * k).round() as i32)
+    }
+
+    /// Whether a key's HID usage goes to macOS: the GUI keys only while the Windows keys are Command.
+    pub fn passes(&self, usage: u32) -> bool {
+        self.win_key_command || !(usage == 0xe3 || usage == 0xe7)
+    }
+}
+
 /// Whether the low-level keyboard hook takes virtual key `vk` from Windows: the Windows keys, and only while the desktop
 /// window has the focus (then they are Command for macOS and the Start menu does not open; otherwise they are
 /// Windows').
@@ -192,6 +226,23 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_configuration_pages_input_settings() {
+        let d = Prefs::default();
+        assert_eq!(d.wheel(0, 120), (0, 120));
+        assert!(d.passes(0xe3) && d.passes(0x04));
+        let p = Prefs {
+            win_key_command: false,
+            reverse_wheel: true,
+            wheel_scale: 2.0,
+        };
+        assert_eq!(p.wheel(-120, 120), (240, -240));
+        assert!(!p.passes(0xe3) && !p.passes(0xe7), "the Windows keys stay Windows'");
+        assert!(p.passes(0xe2), "Alt is still Option");
+        let slow = Prefs { wheel_scale: 0.5, ..d };
+        assert_eq!(slow.wheel(0, -120), (0, -60));
+    }
 
     #[test]
     fn pointer_maps_through_letterbox_at_150_percent() {

@@ -13,7 +13,11 @@ fn app() -> App {
     App::new(Box::new(FakeBackend::from_script(&path).unwrap()))
 }
 
-fn frames(a: App) -> App {
+fn frames(mut a: App) -> App {
+    // a new context each time: its fonts and textures are made again
+    a.state.fonts_ready = false;
+    a.ground = None;
+    a.preview_tex = None;
     let mut h = Harness::builder().with_size(egui::vec2(1240.0, 800.0)).build_ui_state(
         |ui, a: &mut App| {
             a.frame(ui);
@@ -63,4 +67,31 @@ fn kept_between_runs() {
     let _ = frames(c);
     assert!(prefs_file::load(&file).unwrap().pill);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Started at Windows sign-in: macOS is started once WSL answers and the configuration still asks for it.
+#[test]
+fn the_sign_in_launch_starts_macos() {
+    use beringia_app::model::Action;
+    assert!(beringia_app::autostart::launched_at_sign_in(
+        ["--autostart".to_string()]
+    ));
+    assert!(!beringia_app::autostart::launched_at_sign_in(Vec::<String>::new()));
+    assert_eq!(
+        beringia_app::autostart::command_line(std::path::Path::new(r"C:\Program Files\Beringia\beringia.exe")),
+        r#""C:\Program Files\Beringia\beringia.exe" --autostart"#
+    );
+    for (autostart, want) in [(true, vec![Action::Start]), (false, vec![])] {
+        let mut a = app();
+        a.state.start_at_sign_in = true;
+        let mut a = frames(a);
+        // the demo's configuration says no; the user's says `autostart`
+        if let Some(c) = a.model.config.as_mut() {
+            c.autostart = autostart;
+        }
+        a.state.start_at_sign_in = true;
+        let a = frames(a);
+        assert_eq!(a.backend_actions(), want, "autostart {autostart}");
+        assert!(!a.state.start_at_sign_in, "once");
+    }
 }

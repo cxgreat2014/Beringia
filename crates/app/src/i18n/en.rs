@@ -99,7 +99,7 @@ pub static STRINGS: Strings = Strings {
     kbd_mouse: "Keyboard and mouse",
     win_as_cmd: "Windows key as Command",
     natural_scroll: "Natural scrolling",
-    mouse_speed: "Pointer speed",
+    scroll_speed: "Scroll speed",
     startup: "Startup",
     autostart: "Start macOS when you sign in to Windows",
     on_close: "When the desktop window closes",

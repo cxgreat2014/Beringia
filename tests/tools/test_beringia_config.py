@@ -113,7 +113,7 @@ class TestConfigModule(unittest.TestCase):
         self.assertEqual(cfg["display"]["refresh"], 60)
         self.assertIs(cfg["sound"]["mic_on_demand"], True)
         self.assertIs(cfg["input"]["win_as_cmd"], True)
-        self.assertEqual(cfg["input"]["pointer_speed"], "medium")
+        self.assertEqual(cfg["input"]["scroll_speed"], "medium")
         self.assertIs(cfg["startup"]["autostart"], False)
         self.assertEqual(cfg["startup"]["on_close"], "keep")
         for key, text, val in [
@@ -121,7 +121,7 @@ class TestConfigModule(unittest.TestCase):
             ("display.refresh", "144", 144),
             ("sound.output", "扬声器 (Realtek)", "扬声器 (Realtek)"),
             ("input.natural_scroll", "false", False),
-            ("input.pointer_speed", "fast", "fast"),
+            ("input.scroll_speed", "fast", "fast"),
             ("startup.autostart", "true", True),
             ("startup.on_close", "sleep", "sleep"),
         ]:

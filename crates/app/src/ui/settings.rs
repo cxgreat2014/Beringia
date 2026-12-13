@@ -109,13 +109,13 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             l.row(s.natural_scroll, None, |r: &mut Row| {
                 r.switch(s.natural_scroll, &mut c.natural_scroll);
             });
-            l.row(s.mouse_speed, None, |r: &mut Row| {
+            l.row(s.scroll_speed, None, |r: &mut Row| {
                 let keys = ["slow", "medium", "fast"];
                 let names = [s.speed_slow, s.speed_medium, s.speed_fast];
-                let sel = keys.iter().position(|k| *k == c.mouse_speed).unwrap_or(1);
+                let sel = keys.iter().position(|k| *k == c.scroll_speed).unwrap_or(1);
                 let mut v = sel as f32 / 2.0;
-                if r.slider(s.mouse_speed, &mut v, 3, names[sel]) {
-                    c.mouse_speed = keys[(v * 2.0).round() as usize].into();
+                if r.slider(s.scroll_speed, &mut v, 3, names[sel]) {
+                    c.scroll_speed = keys[(v * 2.0).round() as usize].into();
                 }
             });
         });

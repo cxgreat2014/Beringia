@@ -53,7 +53,7 @@ def default_config():
         "input": {
             "win_as_cmd": True,
             "natural_scroll": True,
-            "pointer_speed": "medium",
+            "scroll_speed": "medium",
         },
         "startup": {
             "autostart": False,
@@ -164,7 +164,7 @@ SCHEMA = {
     "sound.mic_on_demand": lambda v, fs: _validate_bool("sound.mic_on_demand", v, fs),
     "input.win_as_cmd": lambda v, fs: _validate_bool("input.win_as_cmd", v, fs),
     "input.natural_scroll": lambda v, fs: _validate_bool("input.natural_scroll", v, fs),
-    "input.pointer_speed": lambda v, fs: _validate_choice("input.pointer_speed", v, ("slow", "medium", "fast"), fs),
+    "input.scroll_speed": lambda v, fs: _validate_choice("input.scroll_speed", v, ("slow", "medium", "fast"), fs),
     "startup.autostart": lambda v, fs: _validate_bool("startup.autostart", v, fs),
     "startup.on_close": lambda v, fs: _validate_choice("startup.on_close", v, ("keep", "sleep"), fs),
     # developer mode: the run queue's reader (r0/runq-list.py), which beringia.exe's queue page runs

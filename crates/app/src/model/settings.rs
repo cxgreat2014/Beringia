@@ -24,8 +24,8 @@ pub struct Config {
     pub mic_on_demand: bool,
     pub win_as_cmd: bool,
     pub natural_scroll: bool,
-    /// "slow", "medium" or "fast"
-    pub mouse_speed: String,
+    /// the wheel in the desktop window: "slow", "medium" or "fast" (×0.5, ×1, ×2; questions.md Q-G4a)
+    pub scroll_speed: String,
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
@@ -67,7 +67,7 @@ impl Config {
             mic_on_demand: b(&v["sound"]["mic_on_demand"], true),
             win_as_cmd: b(&v["input"]["win_as_cmd"], true),
             natural_scroll: b(&v["input"]["natural_scroll"], true),
-            mouse_speed: st(&v["input"]["pointer_speed"], "medium"),
+            scroll_speed: st(&v["input"]["scroll_speed"], "medium"),
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
             pending_restart: 0,
@@ -119,9 +119,9 @@ impl Config {
             new.natural_scroll.to_string(),
         );
         put(
-            self.mouse_speed != new.mouse_speed,
-            "input.pointer_speed",
-            new.mouse_speed.clone(),
+            self.scroll_speed != new.scroll_speed,
+            "input.scroll_speed",
+            new.scroll_speed.clone(),
         );
         put(
             self.autostart != new.autostart,
@@ -134,6 +134,24 @@ impl Config {
             if new.on_close_sleep { "sleep" } else { "keep" }.into(),
         );
         out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+
+    /// The desktop window's flags for these settings (crates/windows/src/app.rs `options`).
+    pub fn desktop_args(&self) -> Vec<String> {
+        [
+            "--win-key",
+            if self.win_as_cmd { "command" } else { "windows" },
+            "--scroll",
+            if self.natural_scroll { "natural" } else { "reverse" },
+            "--scroll-speed",
+            match self.scroll_speed.as_str() {
+                "slow" | "fast" => self.scroll_speed.as_str(),
+                _ => "medium",
+            },
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
     }
 
     /// How many of the settings a running macOS booted with differ from these: they wait for the next start.

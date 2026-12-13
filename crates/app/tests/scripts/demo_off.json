@@ -31,7 +31,7 @@
     "mic_on_demand": true,
     "win_as_cmd": true,
     "natural_scroll": true,
-    "mouse_speed": "medium",
+    "scroll_speed": "medium",
     "autostart": false,
     "on_close_sleep": true,
     "pending_restart": 1

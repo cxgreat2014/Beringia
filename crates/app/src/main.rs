@@ -39,6 +39,7 @@ impl Window {
         let ctx = cc.egui_ctx.clone();
         backend.set_waker(move || ctx.request_repaint());
         let mut app = App::new(Box::new(backend));
+        app.state.start_at_sign_in = beringia_app::autostart::launched_at_sign_in(std::env::args().skip(1));
         // language, light or dark, the pill, developer mode: as the user left them
         if let Some(p) = beringia_app::prefs_file::path() {
             app.keep_prefs(p);
@@ -238,7 +239,9 @@ fn main() -> eframe::Result {
             .with_inner_size(m.default_size)
             .with_min_inner_size(m.min_size)
             .with_decorations(false)
-            .with_transparent(true),
+            .with_transparent(true)
+            // the sign-in launch stays in the tray
+            .with_visible(!beringia_app::autostart::launched_at_sign_in(std::env::args().skip(1))),
         ..Default::default()
     };
     eframe::run_native(

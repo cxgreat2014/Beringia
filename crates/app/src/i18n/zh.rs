@@ -99,7 +99,7 @@ pub static STRINGS: Strings = Strings {
     kbd_mouse: "键盘与鼠标",
     win_as_cmd: "Windows 键用作 Command",
     natural_scroll: "自然滚动",
-    mouse_speed: "鼠标速度",
+    scroll_speed: "滚动速度",
     startup: "启动",
     autostart: "Windows 登录后自动启动 macOS",
     on_close: "关闭桌面窗口时",

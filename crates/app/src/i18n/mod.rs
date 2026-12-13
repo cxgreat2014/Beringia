@@ -109,7 +109,7 @@ pub struct Strings {
     pub kbd_mouse: &'static str,
     pub win_as_cmd: &'static str,
     pub natural_scroll: &'static str,
-    pub mouse_speed: &'static str,
+    pub scroll_speed: &'static str,
     pub startup: &'static str,
     pub autostart: &'static str,
     pub on_close: &'static str,

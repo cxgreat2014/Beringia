@@ -499,10 +499,17 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
                     .and_then(|e| e.parent().map(|d| d.join("beringia-windows.exe")))
             });
         let vm = vm_id(c);
+        // the keyboard and wheel settings of the configuration page (G4)
+        let prefs = c
+            .output(&["config", "show", "--json"])
+            .and_then(|o| crate::model::settings::Config::from_cli(&o, None, 0))
+            .map(|cfg| cfg.desktop_args())
+            .unwrap_or_default();
         match (exe, vm) {
             (Some(exe), Some(vm)) if !vm.is_empty() => {
                 if Command::new(&exe)
                     .args(["--instance", "0", "--vm", &vm])
+                    .args(&prefs)
                     .spawn()
                     .is_err()
                 {
