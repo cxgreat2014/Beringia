@@ -9,6 +9,9 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
   22H2 and later, a solid background before that.
 - Light or dark follows Windows unless Settings pins one; colors and sizes only from `src/theme.rs`.
 - Every string in `src/i18n/{zh,en}.rs` (简体中文, English).
+- After a boot it lives in the tray: the icon's dot follows macOS, a click opens the panel (the overview, compact);
+  closing the window while macOS runs only hides it. One instance: a second launch brings the first to the front.
+  The status pill is off unless Settings turns it on.
 - Built for Windows by `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia.exe`); the library and its tests run
   on Linux as well: `cargo test -p beringia-app`.
 
@@ -30,4 +33,5 @@ Static weights: egui draws a variable font at its default instance only.
 | `egui_kittest` (tests) | 0.38 | MIT OR Apache-2.0 | Driving the screens in tests through their accessibility tree |
 | `windows` | 0.62 | MIT OR Apache-2.0 | Mica (DWM) on Windows |
 | `raw-window-handle` | 0.6 | MIT OR Apache-2.0 OR Zlib | The window's HWND |
+| `tray-icon` | 0.28 | MIT OR Apache-2.0 | The tray icon and its menu (Windows) |
 | `serde`, `serde_json` | 1 | MIT OR Apache-2.0 | The backend's JSON |

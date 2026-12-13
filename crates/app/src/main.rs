@@ -1,25 +1,79 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! beringia.exe: the window. Everything it shows is the library's (lib.rs); here only the window's creation, the
-//! system backdrop (Mica) and the window commands of the title area.
+//! system backdrop (Mica), one instance at a time, the tray icon with its panel, the status pill and the window
+//! commands of the title area.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use beringia_app::app::App;
 use beringia_app::backend::fake::FakeBackend;
 use beringia_app::chrome::WindowCmd;
+use beringia_app::instance::{claim, Claim};
+use beringia_app::model::machine::Power;
 use beringia_app::theme;
-use egui::ViewportCommand;
+use beringia_app::tray::pill;
+use egui::{ViewportBuilder, ViewportCommand, ViewportId};
 
 struct Window {
     app: App,
     maximised: bool,
+    /// a second launch asked for the window
+    raise: Arc<AtomicBool>,
+    #[cfg(windows)]
+    tray: Option<beringia_app::tray::icon::Tray>,
+    /// the tray panel is open, anchored at this point (logical pixels)
+    panel_at: Option<egui::Pos2>,
 }
 
 impl Window {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, raise: Arc<AtomicBool>) -> Self {
         // the backend of WSL and Windows comes with task G2; until then an empty scripted one
         let mut app = App::new(Box::<FakeBackend>::default());
         app.state.backdrop = backdrop(cc);
-        Window { app, maximised: false }
+        #[cfg(windows)]
+        let tray = {
+            let s = beringia_app::i18n::t(app.state.lang);
+            beringia_app::tray::icon::Tray::new("Beringia", s.tray_open, s.quit)
+        };
+        Window {
+            app,
+            maximised: false,
+            raise,
+            #[cfg(windows)]
+            tray,
+            panel_at: None,
+        }
+    }
+
+    fn show_main(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    /// Tray clicks and menu choices; the icon's dot follows macOS's state.
+    #[cfg(windows)]
+    fn tray(&mut self, ctx: &egui::Context) {
+        use beringia_app::tray::icon::TrayCmd;
+        let s = beringia_app::i18n::t(self.app.state.lang);
+        let (state, lit) = beringia_app::app::power_text(s, &self.app.model);
+        let Some(tray) = self.tray.as_mut() else { return };
+        tray.update(lit, &format!("Beringia · {state}"));
+        for cmd in tray.poll() {
+            match cmd {
+                TrayCmd::Panel { x, y } => {
+                    let ppp = ctx.pixels_per_point();
+                    self.panel_at = match self.panel_at {
+                        Some(_) => None,
+                        None => Some(egui::pos2(x as f32 / ppp - 380.0, y as f32 / ppp - 650.0)),
+                    }
+                }
+                TrayCmd::OpenWindow => self.show_main(ctx),
+                TrayCmd::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            }
+        }
     }
 }
 
@@ -64,15 +118,69 @@ fn backdrop(_: &eframe::CreationContext<'_>) -> bool {
 
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.raise.swap(false, Ordering::SeqCst) || std::mem::take(&mut self.app.state.show_main) {
+            self.panel_at = None;
+            self.show_main(&ctx);
+        }
+        #[cfg(windows)]
+        self.tray(&ctx);
+        // closing the window while macOS runs puts it in the tray (user 2026-12-14)
+        if ctx.input(|i| i.viewport().close_requested()) && !matches!(self.app.model.machine.power, Power::Off { .. }) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
         match self.app.frame(ui) {
-            Some(WindowCmd::Close) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
-            Some(WindowCmd::Minimise) => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Some(WindowCmd::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Some(WindowCmd::Minimise) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Some(WindowCmd::Zoom) => {
                 self.maximised = !self.maximised;
-                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(self.maximised));
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(self.maximised));
             }
-            Some(WindowCmd::Drag) => ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag),
+            Some(WindowCmd::Drag) => ctx.send_viewport_cmd(ViewportCommand::StartDrag),
             None => {}
+        }
+        if let Some(at) = self.panel_at {
+            let app = &mut self.app;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("beringia-tray-panel"),
+                ViewportBuilder::default()
+                    .with_title("Beringia")
+                    .with_decorations(false)
+                    .with_always_on_top()
+                    .with_taskbar(false)
+                    .with_transparent(true)
+                    .with_inner_size([380.0, 640.0])
+                    .with_position(at),
+                |ctx, _| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| app.panel_frame(ui));
+                    close = ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+                },
+            );
+            if close {
+                self.panel_at = None;
+            }
+        }
+        if pill::visible(&self.app.state) {
+            let app = &mut self.app;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("beringia-status-pill"),
+                ViewportBuilder::default()
+                    .with_title("Beringia")
+                    .with_decorations(false)
+                    .with_always_on_top()
+                    .with_taskbar(false)
+                    .with_transparent(true)
+                    .with_inner_size([220.0, 36.0]),
+                |ctx, _| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| pill::show(ui, app));
+                },
+            );
         }
     }
 
@@ -82,9 +190,23 @@ impl eframe::App for Window {
 }
 
 fn main() -> eframe::Result {
+    // one instance: a second launch brings the first to the front and ends (plan, Review Focus 5)
+    let raise = Arc::new(AtomicBool::new(false));
+    match claim("Beringia") {
+        Ok(Claim::Second) => return Ok(()),
+        Ok(Claim::First(waiter)) => {
+            let raise = raise.clone();
+            std::thread::spawn(move || loop {
+                if waiter.wait(std::time::Duration::from_secs(3600)) {
+                    raise.store(true, Ordering::SeqCst);
+                }
+            });
+        }
+        Err(_) => {} // without the claim the window still works
+    }
     let m = theme::metrics();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: ViewportBuilder::default()
             .with_title("Beringia")
             .with_inner_size(m.default_size)
             .with_min_inner_size(m.min_size)
@@ -92,5 +214,9 @@ fn main() -> eframe::Result {
             .with_transparent(true),
         ..Default::default()
     };
-    eframe::run_native("Beringia", options, Box::new(|cc| Ok(Box::new(Window::new(cc)))))
+    eframe::run_native(
+        "Beringia",
+        options,
+        Box::new(move |cc| Ok(Box::new(Window::new(cc, raise)))),
+    )
 }

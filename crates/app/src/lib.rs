@@ -5,6 +5,8 @@ pub mod backend;
 pub mod chrome;
 pub mod fonts;
 pub mod i18n;
+pub mod instance;
 pub mod model;
 pub mod theme;
+pub mod tray;
 pub mod ui;

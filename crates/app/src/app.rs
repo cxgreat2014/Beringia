@@ -43,6 +43,8 @@ pub struct AppState {
     pub fonts_ready: bool,
     /// the frame whose events were taken: a frame of several passes polls once
     pub polled_frame: Option<u64>,
+    /// the tray panel asked for the main window
+    pub show_main: bool,
 }
 
 pub struct App {
@@ -96,8 +98,17 @@ impl App {
         }
     }
 
-    /// One frame: the backend's news, then the whole window; the title area's command, if one was given.
-    pub fn frame(&mut self, ui: &mut Ui) -> Option<WindowCmd> {
+    /// The tray's panel: the same model, the compact overview.
+    pub fn panel_frame(&mut self, ui: &mut Ui) {
+        if !self.prologue(ui) {
+            return;
+        }
+        let p = current_theme(ui, &self.state).palette();
+        crate::tray::panel::show(ui, self, &p);
+    }
+
+    /// The backend's news and the fonts; false: this frame installs the fonts and draws nothing.
+    fn prologue(&mut self, ui: &mut Ui) -> bool {
         let frame_nr = ui.ctx().cumulative_frame_nr();
         let events = if self.state.polled_frame == Some(frame_nr) {
             Vec::new()
@@ -114,6 +125,14 @@ impl App {
             crate::fonts::install(ui.ctx());
             self.state.fonts_ready = true;
             ui.ctx().request_repaint();
+            return false;
+        }
+        true
+    }
+
+    /// One frame: the backend's news, then the whole window; the title area's command, if one was given.
+    pub fn frame(&mut self, ui: &mut Ui) -> Option<WindowCmd> {
+        if !self.prologue(ui) {
             return None;
         }
         self.state.dev_mode = self.state.dev_mode || self.model.dev_mode;
