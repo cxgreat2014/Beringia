@@ -56,6 +56,24 @@ enum ImageCommand {
         /// The tree: a mounted system volume, or a staged root
         root: PathBuf,
     },
+    /// Write an update's system payload (payloadv2: payload.NNN and links.txt) into a directory; exit 1 on an error
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Extract {
+        /// Put before each extended attribute's name (linux-apfs-rw: osx.)
+        #[arg(long, value_name = "PREFIX", default_value = "osx.")]
+        xattr_prefix: String,
+        /// Set owners (as root)
+        #[arg(long)]
+        owners: bool,
+        /// Write the BSD flags here, one "INODE FLAGS" line per inode, for the step that sets them offline
+        #[arg(long, value_name = "FILE")]
+        flags: Option<PathBuf>,
+        /// The update's payloadv2 directory
+        payload: PathBuf,
+        /// Where to write: the mounted volume's root
+        root: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -81,6 +99,14 @@ fn main() -> ExitCode {
                 ignore,
                 root,
             } => audit(&manifest, json.as_deref(), xattrs, &ignore, &root).map_err(|message| (2, message)),
+            #[cfg(unix)]
+            ImageCommand::Extract {
+                xattr_prefix,
+                owners,
+                flags,
+                payload,
+                root,
+            } => extract(&payload, &root, xattr_prefix, owners, flags.as_deref()).map_err(|message| (1, message)),
         },
     };
     match done {
@@ -258,4 +284,47 @@ fn audit(
     } else {
         ExitCode::from(1)
     })
+}
+
+#[cfg(unix)]
+fn extract(
+    payload: &Path,
+    root: &Path,
+    xattr_prefix: String,
+    owners: bool,
+    flags: Option<&Path>,
+) -> Result<ExitCode, String> {
+    use beringia_image::extract;
+
+    let links_file = payload.join("links.txt");
+    let links = match std::fs::read(&links_file) {
+        Ok(text) => extract::parse_links(&text).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", links_file.display())),
+    };
+    let stream = extract::payload_reader(payload).map_err(|e| e.to_string())?;
+    let options = extract::Options { xattr_prefix, owners };
+    let written = extract::extract(stream, &links, root, &options).map_err(|e| e.to_string())?;
+    if let Some(flags) = flags {
+        let mut text = String::new();
+        for (inode, value) in &written.flags {
+            text.push_str(&format!("{inode} {value:#010x}\n"));
+        }
+        std::fs::write(flags, text).map_err(|e| format!("{}: {e}", flags.display()))?;
+    }
+    let mut out = Out::new();
+    out.line(
+        format!(
+            "{} directories, {} files, {} symlinks, {} links, {} bytes; {} inodes with BSD flags",
+            written.dirs,
+            written.files,
+            written.symlinks,
+            written.links,
+            written.bytes,
+            written.flags.len()
+        )
+        .as_bytes(),
+    )?;
+    out.finish()?;
+    Ok(ExitCode::SUCCESS)
 }

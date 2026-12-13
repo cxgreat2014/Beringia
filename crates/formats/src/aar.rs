@@ -14,7 +14,8 @@
 //! | `S` `T` | a time of 8 or 12 bytes |
 //! | `A` `B` `C` | a blob: its length in 2, 4, 8 bytes; the bytes come after the header, in the fields' order |
 //!
-//! Read here: `TYP` (kind), `PAT` (path), `LNK` (a link's target), `UID`, `GID`, `MOD`, `FLG`, `SIZ`, the blobs `DAT`
+//! Read here: `TYP` (kind), `PAT` (path), `LNK` (a link's target), `UID`, `GID`, `MOD`, `FLG`, `SIZ`, `MTM` (the
+//! modification time: `S` seconds, or `T` seconds and nanoseconds), the blobs `DAT`
 //! (contents) and `XAT` (extended attributes: each 4 bytes of length that count themselves, the name, a zero byte,
 //! the value).
 use std::io::{self, Read};
@@ -46,6 +47,8 @@ pub struct Entry {
     pub gid: Option<u32>,
     pub mode: Option<u32>,
     pub flags: Option<u32>,
+    /// The modification time: seconds since 1970 and nanoseconds.
+    pub mtime: Option<(i64, u32)>,
     /// The contents' length: what [`Reader::data`] will give.
     pub size: u64,
     pub xattrs: Vec<Xattr>,
@@ -65,6 +68,7 @@ enum Value<'a> {
     Flag,
     Int(u64),
     Text(&'a [u8]),
+    Time(i64, u32),
     Blob(u64),
     Skipped,
 }
@@ -116,6 +120,7 @@ impl<R: Read> Reader<R> {
             gid: None,
             mode: None,
             flags: None,
+            mtime: None,
             size: 0,
             xattrs: Vec::new(),
             link_target: None,
@@ -138,6 +143,7 @@ impl<R: Read> Reader<R> {
                 (b"MOD", _) => entry.mode = Some(int("Apple Archive MOD field")?),
                 (b"FLG", _) => entry.flags = Some(int("Apple Archive FLG field")?),
                 (b"SIZ", Value::Int(v)) => declared = Some(*v),
+                (b"MTM", Value::Time(secs, nanos)) => entry.mtime = Some((*secs, *nanos)),
                 (b"TYP" | b"PAT" | b"LNK" | b"SIZ", _) => {
                     let detail = format!("{} of an unexpected shape", String::from_utf8_lossy(&key));
                     return Err(FormatError::invalid("Apple Archive field", field_at, detail));
@@ -160,7 +166,7 @@ impl<R: Read> Reader<R> {
                 }
                 (_, Value::Blob(len)) if contents.is_some() => self.after_data += *len,
                 (_, Value::Blob(len)) => self.skip(*len, "Apple Archive blob")?,
-                (_, Value::Flag | Value::Int(_) | Value::Text(_) | Value::Skipped) => {}
+                (_, Value::Flag | Value::Int(_) | Value::Text(_) | Value::Time(..) | Value::Skipped) => {}
             }
         }
         let Some(kind) = kind else {
@@ -230,8 +236,11 @@ fn field<'a>(fields: &'a [u8], pos: &mut usize, at: u64) -> Result<([u8; 3], Val
         b'H' => take(32).map(|_| Value::Skipped)?,
         b'I' => take(48).map(|_| Value::Skipped)?,
         b'J' => take(64).map(|_| Value::Skipped)?,
-        b'S' => take(8).map(|_| Value::Skipped)?,
-        b'T' => take(12).map(|_| Value::Skipped)?,
+        b'S' => Value::Time(int(take(8)?) as i64, 0),
+        b'T' => {
+            let t = take(12)?;
+            Value::Time(int(&t[..8]) as i64, int(&t[8..]) as u32)
+        }
         b'A' => Value::Blob(int(take(2)?)),
         b'B' => Value::Blob(int(take(4)?)),
         b'C' => Value::Blob(int(take(8)?)),
@@ -311,6 +320,31 @@ mod tests {
             out.push((entry, data));
         }
         Ok(out)
+    }
+
+    #[test]
+    fn modification_times_in_both_shapes() {
+        let mut a = Aar::new();
+        a.entry(&[
+            Field::Int("TYP", 1, u64::from(b'F')),
+            Field::Text("PAT", b"seconds".to_vec()),
+            Field::Raw("MTM", b'S', 1_779_350_222u64.to_le_bytes().to_vec()),
+        ]);
+        let mut t = 1_700_000_000u64.to_le_bytes().to_vec();
+        t.extend(123_456_789u32.to_le_bytes());
+        a.entry(&[
+            Field::Int("TYP", 1, u64::from(b'D')),
+            Field::Text("PAT", b"nanoseconds".to_vec()),
+            Field::Raw("MTM", b'T', t),
+        ]);
+        a.entry(&[
+            Field::Int("TYP", 1, u64::from(b'D')),
+            Field::Text("PAT", b"none".to_vec()),
+        ]);
+        let entries = read_all_entries(&a.finish()).unwrap();
+        assert_eq!(entries[0].0.mtime, Some((1_779_350_222, 0)));
+        assert_eq!(entries[1].0.mtime, Some((1_700_000_000, 123_456_789)));
+        assert_eq!(entries[2].0.mtime, None);
     }
 
     #[test]

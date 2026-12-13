@@ -50,7 +50,7 @@ fn defaults_without_a_local_env() {
     let e = Env::load_with(&root(), vars(&d, "", &[])).unwrap();
     assert_eq!(e.get("BERINGIA_WORK"), Some(d.join("beringia-work").to_str().unwrap()));
     assert_eq!(e.build().unwrap(), d.join("beringia-work/build"));
-    assert_eq!(e.get("XNU_TAG"), Some("xnu-12377.1.9"));
+    assert_eq!(e.get("XNU_TAG"), Some("xnu-12377.121.6"));
 }
 
 #[test]

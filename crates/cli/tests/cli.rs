@@ -178,3 +178,52 @@ fn audit_exits_with_0_1_or_2_and_says_what_it_found() {
     let out = beringia(&["image", "audit", "--manifest", garbage.to_str().unwrap(), here]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[cfg(unix)]
+#[test]
+fn image_extract_writes_the_payload_and_the_flags() {
+    use beringia_testdata::{Aar, Field};
+    use std::os::unix::fs::MetadataExt;
+    let mut a = Aar::new();
+    a.dir("");
+    a.entry(&[
+        Field::Int("TYP", 1, u64::from(b'D')),
+        Field::Text("PAT", b"System".to_vec()),
+        Field::Int("MOD", 2, 0o755),
+        Field::Int("FLG", 4, 0x80000),
+    ]);
+    a.file("System/one", b"1", &[]);
+    let archive = a.finish();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("extract-cli");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (payload, root) = (dir.join("payloadv2"), dir.join("root"));
+    std::fs::create_dir_all(&payload).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    let mut chunk = b"pbzx".to_vec();
+    chunk.extend((1u64 << 24).to_be_bytes());
+    chunk.extend((archive.len() as u64).to_be_bytes());
+    chunk.extend((archive.len() as u64).to_be_bytes());
+    chunk.extend(&archive);
+    std::fs::write(payload.join("payload.000"), chunk).unwrap();
+    std::fs::write(payload.join("links.txt"), b"=System/one\n+System/two\n").unwrap();
+    let flags = dir.join("flags.txt");
+    let out = beringia(&[
+        "image",
+        "extract",
+        "--xattr-prefix",
+        "user.",
+        "--flags",
+        flags.to_str().unwrap(),
+        payload.to_str().unwrap(),
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("2 directories, 1 files, 0 symlinks, 1 links"), "{text:?}");
+    assert_eq!(std::fs::metadata(root.join("System/two")).unwrap().nlink(), 2);
+    let ino = std::fs::metadata(root.join("System")).unwrap().ino();
+    assert_eq!(std::fs::read_to_string(&flags).unwrap(), format!("{ino} 0x00080000\n"));
+    // a payload directory without chunks
+    let out = beringia(&["image", "extract", root.to_str().unwrap(), root.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+}
