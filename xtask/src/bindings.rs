@@ -36,6 +36,7 @@ pub const BINDINGS: [Binding; 3] = [
             "beringia/capture.h",
             "beringia/link.h",
             "beringia/link2.h",
+            "beringia/vail2.h",
             "beringia/gpu_dev.h",
             "beringia/gpu_loop.h",
         ],

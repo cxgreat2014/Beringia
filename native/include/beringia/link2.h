@@ -1,22 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * viewer_link2: the Route C multi-surface frame bus from beringia-gpud to the relay.
+ * viewer link v2: the frame bus from beringia-gpud to beringia-relay, for the desktop and the captured windows.
  *
- * viewer_link (v1) hands one display-sized frame to one viewer: one memfd, three slots, a single frame
- * counter, no back-channel. Route C captures several windows at once and must not overwrite a frame the
- * presenter has not shown yet, so v2 is parallel to v1 (v1 and the display path are untouched):
+ * Surface 0 is the desktop: gpud's display ring (the frames WindowServer presents on display 1) is published here as
+ * surface 0. Surfaces with other ids are windows the capture agent streams (Route C), id = the window's IOSurface id,
+ * which is never 0. A frame is never overwritten before the relay ACKed it, so the relay always copies a whole one:
  *
- *   capture registry (A3) -> gpud sink -> the daemon's publish (crates/gpud/src/display/link2.rs)
+ *   display ring / capture registry -> gpud's publish (crates/gpud/src/display/link2.rs)
  *        |
  *        v
- *   one memfd holding a 4 KiB header with a table of up to 16 surfaces, each with two slots
+ *   one memfd holding a 4 KiB header with a table of up to 17 surfaces, each with two slots
  *        |
  *        v  SCM_RIGHTS: the memfd, once per SETUP
- *   relay: maps it, presents a FRAME's slot, sends ACK {surface_id, frame, epoch} over the socket
+ *   relay: maps it, copies a FRAME's slot, sends ACK {surface_id, frame, epoch} over the socket
  *
  * The ACK never carries a slot: the slot number is local to this layer's pool, and the server finds
  * which of its two slots holds {surface_id, frame, epoch}. A slot is reused only after its frame was
- * ACKed; a duplicate, late or mismatched ACK is counted (ignored_acks) and frees nothing.
+ * ACKed; a duplicate, late or mismatched ACK is counted (ignored_acks) and frees nothing. Keyboard and pointer
+ * records go the other way (INPUT): gpud writes them to the instance's input device.
  *
  * Transport
  * ---------
@@ -27,6 +28,7 @@
  *   server -> client  SETUP { table size, map_size } + memfd  on HELLO, and again when the pool grows
  *   server -> client  FRAME { surface_id, frame, slot, epoch } one per publish; the header is the truth
  *   client -> server  ACK { surface_id, frame, epoch }        after the slot was copied/presented
+ *   client -> server  INPUT { surface_id } + an input event   a key, pointer or scroll record for the guest
  *   server -> client  UNMAP { surface_id, epoch }             the surface was withdrawn
  *   either -> other   BYE { reason }                          then close
  *
@@ -58,19 +60,22 @@
  * The link serves exactly one presenter (the relay). A second HELLO while a client is active is
  * refused with BYE(BYE_DENIED) and counted (stats.denied); that connection is closed. This is what
  * makes the single shared pool safe: every ACK belongs to the one viewer that copied the slot, so an
- * ACK can never free a frame another viewer is still copying. (v1 accepts several viewers because it
- * has no ACK; v2 cannot.) A disconnected viewer's frames stay in flight for the next connection to
- * ACK, as described above.
+ * ACK can never free a frame another viewer is still copying. A disconnected viewer's frames stay in
+ * flight for the next connection to ACK, as described above.
  *
  * Geometry and format
  * -------------------
- * Each surface carries its own width/height/stride/format (the capture frame's meta). Only
+ * Each surface carries its own width/height/stride/format (the display's or the capture frame's). Only
  * BGR_LINK2_FMT_BGRA is defined: IOSurface 'BGRA' (0x42475241) is B,G,R,X in memory, the same bytes as
  * wl_shm's XRGB8888. stride must be at least width * 4.
  *
  * Surface lifecycle
  * -----------------
- * - A publish with a new surface_id allocates a table entry (up to BGR_LINK2_MAX_SURFACES).
+ * - A publish with a new surface_id allocates a table entry (up to BGR_LINK2_MAX_SURFACES; one entry is kept for
+ *   the desktop, so the windows have 16).
+ * - The desktop's frames come from the display ring, which never waits: when both of surface 0's slots are still
+ *   in flight (the window is minimized or hung), the frame is dropped and counted, and the next one is published
+ *   once an ACK frees a slot.
  * - A publish with another epoch for a known surface is a resize or a new stream: the old epoch's slots
  *   are released and never presented (their ACKs are mismatched and ignored).
  * - the daemon's unmap withdraws a surface: its slots are released, its table entry is cleared, its
@@ -83,8 +88,9 @@
  *
  * Who may connect
  * ---------------
- * Same rule as v1: the socket is 0600 in a private directory, and SO_PEERCRED must be uid 0 or the
- * daemon's uid. The caller chooses the path (bgr_link_socket_path() computes the per-instance one).
+ * The socket is 0600, and SO_PEERCRED must be uid 0 or the daemon's uid. Its path is per instance: in /mnt/wslg
+ * (beringia-vail2.sock, beringia-vail2-N.sock), where WSLg's system distribution, which runs the relay, sees it
+ * (crates/gpud/src/display/link2.rs's socket_path).
  */
 #ifndef BERINGIA_LINK2_H
 #define BERINGIA_LINK2_H
@@ -92,16 +98,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "beringia/abi.h"
+
 #define BGR_LINK2_MAGIC         0x324c4742u     /* "BGL2" */
-/* Wire version, independent of the module's v2 name. 3 since C0 added window_x/window_y to the
- * surface record (the record grew from 80 to 88 bytes): viewer_link2 and vail_pool_v2 ship
- * together and their surface layouts are frozen in lockstep, so a peer built before C0 must be
- * refused by the version check instead of misreading the table. Bump this, and VAIL2_VERSION,
- * together with any change to the surface record's layout. */
-#define BGR_LINK2_VERSION       3
+/* Wire version. 4 since the desktop became surface 0 (17 table entries) and INPUT was added. The surface record
+ * moves in lockstep with VAIL v2's (vail2.h): bump this and VAIL2_VERSION together, so an older peer is refused by
+ * the version check instead of misreading the table. */
+#define BGR_LINK2_VERSION       4
 
 #define BGR_LINK2_HDR           4096u           /* the resident header's page */
-#define BGR_LINK2_MAX_SURFACES  16u             /* Route C's V1 window cap */
+#define BGR_LINK2_MAX_SURFACES  17u             /* the desktop and 16 windows */
+#define BGR_LINK2_DESKTOP       0u              /* the desktop's surface id */
 #define BGR_LINK2_SLOTS         2u              /* per surface: one shown, one being filled/copied */
 #define BGR_LINK2_MAX_CLIENTS   8
 
@@ -124,6 +131,7 @@
 #define BGR_LINK2_ACK           4u
 #define BGR_LINK2_UNMAP         5u
 #define BGR_LINK2_BYE           6u
+#define BGR_LINK2_INPUT         7u
 
 /* BYE reasons */
 #define BGR_LINK2_BYE_SERVER_EXIT 1u
@@ -197,7 +205,7 @@ struct bgr_link2_frame {
 	uint64_t epoch;
 };
 
-/* The presenter took {surface_id, frame, epoch}; no slot number crosses this boundary. */
+/* The relay took {surface_id, frame, epoch}; no slot number crosses this boundary. */
 struct bgr_link2_ack {
 	uint32_t type;                  /* BGR_LINK2_ACK */
 	uint32_t surface_id;
@@ -209,6 +217,16 @@ struct bgr_link2_unmap {
 	uint32_t type;                  /* BGR_LINK2_UNMAP */
 	uint32_t surface_id;
 	uint64_t epoch;
+};
+
+/* A keyboard, pointer or scroll record for the guest, as the window took it (abi.h's struct beringia_input_event:
+ * type BERINGIA_INPUT_KEY, _POINTER or _SCROLL). gpud checks it and writes the event to the instance's input device;
+ * surface_id is the surface the window showed (informational). */
+struct bgr_link2_input {
+	uint32_t type;                  /* BGR_LINK2_INPUT */
+	uint32_t surface_id;
+	uint64_t reserved;              /* 0 */
+	struct beringia_input_event event;
 };
 
 struct bgr_link2_bye {
@@ -230,5 +248,6 @@ BGR_LINK2_ASSERT(sizeof(struct bgr_link2_frame) == 32, "viewer link v2: FRAME");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_ack) == 24, "viewer link v2: ACK");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_unmap) == 16, "viewer link v2: UNMAP");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_bye) == 8, "viewer link v2: BYE");
+BGR_LINK2_ASSERT(sizeof(struct bgr_link2_input) == 48, "viewer link v2: INPUT");
 
 #endif /* BERINGIA_LINK2_H */
