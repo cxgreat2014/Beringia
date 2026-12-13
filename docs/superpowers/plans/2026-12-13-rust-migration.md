@@ -23,7 +23,7 @@
 | 步 | 内容 | 计划 | 状态 |
 |---|---|---|---|
 | 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
-| 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 计划待用户过目 |
+| 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
 | 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 待写 | |
 | 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
@@ -381,3 +381,16 @@
 基线在 2.1 开工前用 C 版测一次，同一任务的形式。
 
 **收尾：** 合入 main、推送，实验台账记一行，路线表第 2 步标为完成。
+
+### 第 2 步的执行记录（与上文计划不同的地方）
+
+- 驱动 gpud 的 C 测试程序（`bench.c`、`bgr10.c`、`display_readback.c`、`readback_offload.c`、`capture_*_test.c`）没有删，
+  移到 `crates/gpud-loopclient/tests/c`，由 `cargo xtask gpud` 构建：它们是照 `xnu_m2v.h` 的 C API 写的 guest 替身，删掉就少了
+  守护进程的集成测试。其余测试按模块迁成 Rust（`crates/gpud/tests`）。
+- 回环设备的消息格式进了 `native/include/beringia/gpu_loop.h`（C 测试程序和 Rust 都用，一处定义）。
+- 两条帧链路的客户端一半在 `native/linux/link`，`shots.c` 在 `tools/viewer`，捕获代理的发送端在 `tools/macos`；
+  `tools/winview` 的 `vail-feed`（假守护进程）改成 `crates/gpud/examples/vail-feed.rs`，用守护进程自己的服务端。
+- `BERINGIA_GPUD_OUT` 默认改为每个 worktree 自己的 `$BERINGIA_BUILD/gpud`（原来的 `$BERINGIA_WORK/gpu/remote` 是所有 worktree 共用的）。
+- 发现并根治的旧问题：`_FORTIFY_SOURCE` 下胶水文件的 `#define recv` 会把 glibc 的内联包装改名；`test-loopback.sh` 的
+  `capture-open` 在 `pipefail` 下必然中途退出；C 版的追踪文件在进程结束时丢掉缓冲的尾部。
+
