@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# beringia-gpud, the remote Metal device's daemon on dzn (docs/adr/0008-remote-metal-device.md). xnulinux's protocol
+# server (server.c, GPL-2.0-or-later, patches/xnulinux) is compiled in as C (the user's choice, ADR 0015); everything
+# else is Rust. The `server` feature builds that C and the program, from a prepared xnulinux checkout and the bridge
+# (build.rs); without it only the Rust is built and tested.
+[package]
+name = "beringia-gpud"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+publish.workspace = true
+
+[features]
+server = []
+
+[dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[[bin]]
+name = "beringia-gpud"
+path = "src/main.rs"
+required-features = ["server"]
+
+[[test]]
+name = "tcp"
+required-features = ["server"]

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! With the `server` feature: xnulinux's server.c through c/server_glue.c, linked with the bridge (libxnu_m2v.so).
+//! The inputs are prepared by the builder (BERINGIA_XNULINUX_REMOTE: xnulinux's gpu/xnu-m2v-remote with
+//! patches/xnulinux applied and gen_server.inc made by its gen.py; BERINGIA_M2V_BRIDGE: the directory of
+//! libxnu_m2v.so built for Linux). Without the feature nothing of this is needed.
+use std::path::{Path, PathBuf};
+
+fn need(var: &str, what: &str) -> PathBuf {
+    match std::env::var_os(var) {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => panic!("beringia-gpud's server feature needs {var}: {what}"),
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=BERINGIA_XNULINUX_REMOTE");
+    println!("cargo:rerun-if-env-changed=BERINGIA_M2V_BRIDGE");
+    for f in ["c/server_glue.c", "c/hooks.h", "c/glue.h"] {
+        println!("cargo:rerun-if-changed={f}");
+    }
+    if std::env::var_os("CARGO_FEATURE_SERVER").is_none() {
+        return;
+    }
+    let remote = need(
+        "BERINGIA_XNULINUX_REMOTE",
+        "xnulinux's gpu/xnu-m2v-remote, patched, with gen_server.inc",
+    );
+    let bridge = need(
+        "BERINGIA_M2V_BRIDGE",
+        "the directory of libxnu_m2v.so (gpu/dxg/scripts/test-m2v-remote.sh)",
+    );
+    for f in ["server.c", "proto.h", "gen_server.inc"] {
+        let p = remote.join(f);
+        assert!(p.is_file(), "no {}: prepare the xnulinux checkout first", p.display());
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
+    assert!(
+        bridge.join("libxnu_m2v.so").is_file(),
+        "no libxnu_m2v.so in {}",
+        bridge.display()
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    cc::Build::new()
+        .file("c/server_glue.c")
+        .include("c")
+        .include(&remote)
+        .include(root.join("gpu/cpu-metal/src/m2v-bridge/include"))
+        .flag("-pthread")
+        .flag("-Wno-discarded-qualifiers") // xnulinux's own flags (gpu/remote/scripts/build.sh)
+        .flag("-Wno-unused-function")
+        .opt_level(2)
+        .debug(true)
+        .compile("bgr_server");
+    println!("cargo:rustc-link-search=native={}", bridge.display());
+    println!("cargo:rustc-link-lib=dylib=xnu_m2v");
+    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{}", bridge.display());
+}
