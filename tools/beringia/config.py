@@ -61,6 +61,9 @@ def default_config():
             "vhdx": "",
             "ptuuid": "",
         },
+        "dev": {
+            "queue": "",
+        },
     }
 
 
@@ -130,6 +133,8 @@ SCHEMA = {
     # the user's system disk (tools/beringia/disk.py): its VHDX on Windows, and its partition table's GUID in WSL
     "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
     "disk.ptuuid": lambda v, fs: _validate_ptuuid("disk.ptuuid", v, fs),
+    # developer mode: the run queue's reader (r0/runq-list.py), which beringia.exe's queue page runs
+    "dev.queue": lambda v, fs: _validate_str("dev.queue", v, fs),
 }
 
 

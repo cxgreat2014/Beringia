@@ -63,6 +63,17 @@ fn stats_lines_become_figures() {
 }
 
 #[test]
+fn the_run_queue_as_runq_list_prints_it() {
+    use beringia_app::backend::wsl::parse_queue;
+    let q = parse_queue(&fixture("runq-list.json")).unwrap();
+    assert!(!q.paused);
+    assert_eq!(q.running.as_ref().map(|j| j.name.as_str()), Some("k5-boot-speed-3v3"));
+    assert_eq!(q.waiting.len(), 1);
+    assert_eq!(q.events[0], ("k5-accept-25F80 rc=0 (18m11s)".into(), "05:06".into()));
+    assert!(parse_queue("{").is_none());
+}
+
+#[test]
 fn status_and_doctor() {
     assert_eq!(
         parse_status(&fixture("status_running.json")),

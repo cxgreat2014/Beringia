@@ -35,3 +35,4 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
 | `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
 | `disk.ptuuid` | string | GUID | `""` | `BERINGIA_SYSTEM_PTUUID` | That disk's GPT GUID, by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
+| `dev.queue` | string | path or `""` | `""` | — | Developer mode: the run queue's reader (r0's `runq-list.py`) whose JSON beringia.exe's queue page shows |

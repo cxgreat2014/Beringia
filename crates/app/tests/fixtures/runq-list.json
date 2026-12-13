@@ -1,0 +1,1 @@
+{"paused": false, "running": {"id": "20261214-050653-k5-boot-speed-3v3-1471230", "name": "k5-boot-speed-3v3", "sub": "whole · 2m05s", "progress": null}, "waiting": [{"id": "20261214-051000-g3-vhdx-boot-1", "name": "g3-vhdx-boot", "sub": "whole · waiting 1m10s", "progress": null}], "events": [["k5-accept-25F80 rc=0 (18m11s)", "05:06"], ["k43d-warm-25F80 rc=0 (16m53s)", "04:34"]]}

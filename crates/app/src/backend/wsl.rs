@@ -34,6 +34,11 @@ pub struct WslCommand {
 
 impl WslCommand {
     pub fn command(&self, args: &[&str]) -> Command {
+        self.program(&self.cli, args)
+    }
+
+    /// Any program in WSL (on Windows through wsl.exe; elsewhere run here).
+    pub fn program(&self, program: &str, args: &[&str]) -> Command {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -41,22 +46,28 @@ impl WslCommand {
             if let Some(d) = &self.distro {
                 c.args(["-d", d]);
             }
-            c.arg("--").arg(&self.cli).args(args);
+            c.arg("--").arg(program).args(args);
             c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashes up
             c
         }
         #[cfg(not(windows))]
         {
-            let mut c = Command::new(&self.cli);
+            let mut c = Command::new(program);
             c.args(args);
             c
         }
     }
 
-    /// The command's whole output, or None when it could not run, failed or took too long.
+    /// beringia's whole output, or None when it could not run, failed or took too long.
     fn output(&self, args: &[&str]) -> Option<String> {
-        let mut child = self
-            .command(args)
+        output_of(self.command(args))
+    }
+}
+
+/// A command's whole output, or None when it could not run, failed or took too long.
+fn output_of(mut cmd: Command) -> Option<String> {
+    {
+        let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .stdin(Stdio::null())
@@ -153,6 +164,11 @@ pub fn parse_log_line(line: &str) -> Option<Event> {
     Some(Event::Log { lines: vec![l.line] })
 }
 
+/// r0's run queue as `runq-list.py` prints it (developer mode).
+pub fn parse_queue(text: &str) -> Option<crate::model::queue::Queue> {
+    serde_json::from_str(text.trim()).ok()
+}
+
 /// One check of `beringia doctor --json`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Check {
@@ -196,6 +212,9 @@ impl WslBackend {
         let mut last_shown = false;
         std::thread::spawn(move || {
             let mut since_doctor = DOCTOR_EVERY;
+            // developer mode's run queue: the config key dev.queue names r0's runq-list.py (read with the doctor)
+            let mut queue: Option<String> = None;
+            let mut ticks = 0u32;
             loop {
                 let status = c.output(&["status", "--json"]).and_then(|o| parse_status(&o));
                 let up = status.is_some();
@@ -241,7 +260,17 @@ impl WslBackend {
                     if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
                         let _ = t.send(Event::Doctor { checks });
                     }
+                    queue = c
+                        .output(&["config", "get", "dev.queue"])
+                        .map(|o| o.trim().to_string())
+                        .filter(|p| !p.is_empty());
                     since_doctor = Duration::ZERO;
+                }
+                ticks += 1;
+                if let (true, Some(q)) = (up && ticks.is_multiple_of(2), queue.as_deref()) {
+                    if let Some(qu) = output_of(c.program("python3", &["-I", q])).and_then(|o| parse_queue(&o)) {
+                        let _ = t.send(Event::Queue(qu));
+                    }
                 }
                 std::thread::sleep(STATUS_EVERY);
                 since_doctor += STATUS_EVERY;
