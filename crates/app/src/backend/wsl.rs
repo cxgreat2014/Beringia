@@ -6,7 +6,8 @@
 //! - status (`beringia status --json`) every 2 s: WSL answers or not, and the machine's state;
 //! - doctor (`beringia doctor --json`) at the start and every minute: the checks before a start;
 //! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`;
-//! - while macOS runs: `beringia stats --json`, a line of figures a second.
+//! - while macOS runs: `beringia stats --json`, a line of figures a second, and `beringia logs --follow RUN`;
+//!   while it is off, the last run's tail (`beringia logs --last`).
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,6 +143,16 @@ pub fn parse_stats_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.trim()).ok().map(Event::Figures)
 }
 
+/// One line of `beringia logs --json`.
+pub fn parse_log_line(line: &str) -> Option<Event> {
+    #[derive(Deserialize)]
+    struct L {
+        line: String,
+    }
+    let l: L = serde_json::from_str(line.trim()).ok()?;
+    Some(Event::Log { lines: vec![l.line] })
+}
+
 /// One check of `beringia doctor --json`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Check {
@@ -174,6 +185,8 @@ impl WslBackend {
         let (tx, rx) = channel();
         let (c, t) = (cmd.clone(), tx.clone());
         let streaming = Arc::new(AtomicBool::new(false));
+        let mut following: Option<String> = None; // the run whose log is followed
+        let mut last_shown = false;
         std::thread::spawn(move || {
             let mut since_doctor = DOCTOR_EVERY;
             loop {
@@ -192,6 +205,28 @@ impl WslBackend {
                             stream_lines(&c2, &["stats", "--json"], parse_stats_line, &t2);
                             flag.store(false, Ordering::SeqCst);
                         });
+                    }
+                    match &s {
+                        // the running run's log, followed; once per run
+                        Event::Status { state, run_id } if state == "running" && !run_id.is_empty() => {
+                            if following.as_deref() != Some(run_id.as_str()) {
+                                following = Some(run_id.clone());
+                                let (c2, t2, run) = (c.clone(), t.clone(), run_id.clone());
+                                std::thread::spawn(move || {
+                                    let args = ["logs", "--follow", run.as_str(), "-n", "20", "--json"];
+                                    stream_lines(&c2, &args, parse_log_line, &t2)
+                                });
+                            }
+                        }
+                        // off: the last run's tail, once
+                        Event::Status { state, .. } if state == "stopped" && !last_shown => {
+                            last_shown = true;
+                            let (c2, t2) = (c.clone(), t.clone());
+                            std::thread::spawn(move || {
+                                stream_lines(&c2, &["logs", "--last", "-n", "20", "--json"], parse_log_line, &t2)
+                            });
+                        }
+                        _ => {}
                     }
                     let _ = t.send(s);
                 }

@@ -831,6 +831,12 @@ def main():
     ss_p.add_argument("--json", action="store_true", help="output JSON")
     sa_p = sub.add_parser("stats", help="macOS's processor and memory, a JSON line a second (stats.py)")
     sa_p.add_argument("--json", action="store_true", help="JSON lines (the only output)")
+    lg_p = sub.add_parser("logs", help="a run's console lines as JSON (logs.py)")
+    lg_w = lg_p.add_mutually_exclusive_group(required=True)
+    lg_w.add_argument("--last", action="store_true", help="the newest run's last lines")
+    lg_w.add_argument("--follow", metavar="RUN_ID", help="that run's last lines, then each new one")
+    lg_p.add_argument("-n", type=int, default=20, help="how many of the last lines (default 20)")
+    lg_p.add_argument("--json", action="store_true", help="JSON lines (the only output)")
     su_p = sub.add_parser("setup", help="run resumable macOS preparation steps")
     su_p.add_argument("--json", action="store_true", help="emit JSON lines for each step event")
     su_p.add_argument("--only", default=None, help="run only a single named step")
@@ -855,6 +861,12 @@ def main():
         import stats as _bstats
         inst = args.instance if args.instance is not None else int(os.environ.get("BERINGIA_INSTANCE") or 0)
         return _bstats.run(os.path.realpath(__file__), inst)
+    if args.cmd == "logs":
+        _dir = os.path.dirname(os.path.realpath(__file__))
+        if _dir not in sys.path:
+            sys.path.insert(0, _dir)
+        import logs as _blogs
+        return _blogs.main((["--last"] if args.last else ["--follow", args.follow]) + ["-n", str(args.n)])
     if args.cmd == "report":
         _dir = os.path.dirname(os.path.realpath(__file__))
         if _dir not in sys.path:
