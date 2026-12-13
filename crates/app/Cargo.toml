@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.38"
 egui = "0.38"
+# the canvas's icons are its SVGs
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 serde.workspace = true
 serde_json.workspace = true
 beringia-windows = { path = "../windows" }
@@ -28,3 +30,7 @@ tray-icon = "0.28"
 
 [dev-dependencies]
 egui_kittest = "0.38"
+
+# tests/shots.rs renders the screens (Windows: a GPU adapter, or WARP)
+[target.'cfg(windows)'.dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }

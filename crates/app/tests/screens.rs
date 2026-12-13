@@ -46,7 +46,7 @@ fn overview_running() {
             &[
                 "我的 Mac",
                 "正在运行",
-                "macOS 26.5.1 (25F80)",
+                "Tahoe 26.5.1 (25F80)",
                 "打开桌面",
                 "整窗",
                 "无边框",
@@ -99,7 +99,9 @@ fn overview_off() {
                 "macOS halted",
             ],
         );
-        h.get_by_label("启动").click();
+        // the canvas has two: the disc over the picture and the capsule
+        assert_eq!(h.query_all_by_label("启动").count(), 2);
+        h.query_all_by_label("启动").next().unwrap().click();
         h.run();
         assert_eq!(h.state().backend_actions(), vec![Action::Start]);
         has(&h, &["正在启动"]);

@@ -17,12 +17,14 @@ fn panel(script: &str, light: bool) -> Harness<'static, App> {
         .join(script);
     let mut a = App::new(Box::new(FakeBackend::from_script(&path).unwrap()));
     a.state.theme_pin = Some(light);
-    let mut h = Harness::builder().with_size(egui::vec2(380.0, 640.0)).build_ui_state(
-        |ui, a: &mut App| {
-            a.panel_frame(ui);
-        },
-        a,
-    );
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::from(beringia_app::tray::panel::SIZE))
+        .build_ui_state(
+            |ui, a: &mut App| {
+                a.panel_frame(ui);
+            },
+            a,
+        );
     h.run();
     h
 }
@@ -74,7 +76,9 @@ fn tray_panel_off() {
                 "系统日志 · 上次运行",
             ],
         );
-        h.get_by_label("启动").click();
+        // the disc over the picture and the capsule under it
+        assert_eq!(h.query_all_by_label("启动").count(), 2);
+        h.query_all_by_label("启动").last().unwrap().click();
         h.run();
         assert_eq!(h.state().backend_actions(), vec![Action::Start]);
     }

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The window's content: the rounded window, the sidebar and the page it selects, over the model and its backend.
-use egui::{CornerRadius, Frame, Margin, RichText, Sense, Ui, Vec2};
+use egui::{Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::backend::Backend;
 use crate::chrome::{title_area, WindowCmd};
-use crate::fonts;
 use crate::i18n::{t, Lang, Strings};
 use crate::model::machine::Power;
 use crate::model::{Action, Model};
 use crate::theme::{metrics, Palette, Theme};
 use crate::ui;
+use crate::ui::icons::{self, Icon};
+use crate::ui::kit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -76,6 +77,8 @@ pub struct App {
     pub backend: Box<dyn Backend>,
     /// the overview's picture as a texture, and the model's preview_gen it shows
     pub preview_tex: Option<(u64, egui::TextureHandle)>,
+    /// the window's ground (kit::ground_image) for (width, height, light, backdrop)
+    pub ground: Option<((usize, usize, bool, bool), egui::TextureHandle)>,
 }
 
 pub fn current_theme(ui: &Ui, state: &AppState) -> Theme {
@@ -104,6 +107,7 @@ impl App {
             model: Model::default(),
             backend,
             preview_tex: None,
+            ground: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl App {
         if !self.state.fonts_ready {
             // fonts take effect from the next frame: nothing is drawn in this one (Chinese needs Noto Sans SC)
             crate::fonts::install(ui.ctx());
+            egui_extras::install_image_loaders(ui.ctx());
             self.state.fonts_ready = true;
             ui.ctx().request_repaint();
             return false;
@@ -166,6 +171,8 @@ impl App {
     }
 
     /// One frame: the backend's news, then the whole window; the title area's command, if one was given.
+    /// The canvas's frame: the window (radius 26, padding 10, gap 10), the sidebar (224) and the main column (padding
+    /// 14 18 12), the overview laid out to fit, the other pages scrolling.
     pub fn frame(&mut self, ui: &mut Ui) -> Option<WindowCmd> {
         if !self.prologue(ui) {
             return None;
@@ -173,168 +180,233 @@ impl App {
         self.state.dev_mode = self.state.dev_mode || self.model.dev_mode;
         let p = current_theme(ui, &self.state).palette();
         let m = metrics();
-        let window_fill = if self.state.backdrop {
-            p.window
+        let window = ui.max_rect();
+        // the glass: the canvas's ground (its color fields) under the translucent window fill; over Acrylic the
+        // desktop shows through and the fields only tint it. Drawn once per size into a texture.
+        let r = if self.state.backdrop {
+            CornerRadius::same(8)
         } else {
-            p.window.to_opaque()
+            CornerRadius::same(m.window_radius as u8)
         };
-        let mut cmd = None;
-        Frame::new()
-            .fill(window_fill)
-            .corner_radius(CornerRadius::same(m.window_radius as u8))
-            .inner_margin(Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    cmd = self.sidebar(ui, &p);
-                    ui.vertical(|ui| {
-                        ui.set_min_size(ui.available_size());
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                            ui.add_space(4.0);
+        let ppp = ui.ctx().pixels_per_point();
+        let (pw, ph) = ((window.width() * ppp) as usize, (window.height() * ppp) as usize);
+        let key = (
+            pw,
+            ph,
+            p.ground == Theme { light: true }.palette().ground,
+            self.state.backdrop,
+        );
+        if self.ground.as_ref().map(|(k, _)| *k) != Some(key) && pw > 0 && ph > 0 {
+            let img = kit::ground_image(pw, ph, &p, self.state.backdrop, r.nw as f32, ppp);
+            let tex = ui
+                .ctx()
+                .load_texture("beringia-ground", img, egui::TextureOptions::LINEAR);
+            self.ground = Some((key, tex));
+        }
+        if let Some((_, tex)) = &self.ground {
+            ui.painter().image(
+                tex.id(),
+                window,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        ui.painter().rect_filled(window, r, p.window);
+        ui.painter()
+            .rect_stroke(window, r, Stroke::new(0.5, p.window_ring), egui::StrokeKind::Inside);
+        let inner = window.shrink(10.0);
+        let side = Rect::from_min_size(inner.min, Vec2::new(m.sidebar_width, inner.height()));
+        let cmd = self.sidebar(ui, &p, side);
+        let main = Rect::from_min_max(Pos2::new(side.right() + 10.0, inner.top()), inner.max);
+        let content = Rect::from_min_max(main.min + Vec2::new(18.0, 14.0), main.max - Vec2::new(18.0, 12.0));
+        if self.state.page == Page::Overview {
+            ui::overview::show(ui, self, &p, content);
+        } else {
+            // the page scrolls inside the main column; its own padding stays outside the scroll
+            let area = Rect::from_min_max(
+                Pos2::new(main.left(), content.top()),
+                Pos2::new(main.right(), content.bottom()),
+            );
+            kit::place(ui, area, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(Margin {
+                            left: 18,
+                            right: 18,
+                            top: 0,
+                            bottom: 0,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(content.width());
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 14.0);
                             match self.state.page {
-                                Page::Overview => ui::overview::show(ui, self, &p),
                                 Page::Settings => ui::settings::show(ui, self, &p),
                                 Page::Storage => ui::storage::show(ui, self, &p),
                                 Page::Updates => ui::updates::show(ui, self, &p),
                                 Page::Queue => ui::queue::show(ui, self, &p),
                                 Page::Prefs => ui::prefs::show(ui, self, &p),
+                                Page::Overview => {}
                             }
                         });
-                    });
                 });
             });
+        }
         cmd
     }
 
-    fn sidebar(&mut self, ui: &mut Ui, p: &Palette) -> Option<WindowCmd> {
-        let m = metrics();
+    /// The sidebar (canvas `nav`: radius 18, padding 14 10, rows 4 apart): the lights, the Mac and its state, the
+    /// pages, then at the bottom the macOS version with developer mode, and 设置.
+    fn sidebar(&mut self, ui: &mut Ui, p: &Palette, rect: Rect) -> Option<WindowCmd> {
         let s = t(self.state.lang);
-        let mut cmd = None;
-        Frame::new()
-            .fill(p.sidebar)
-            .corner_radius(CornerRadius::same(m.sidebar_radius as u8))
-            .inner_margin(Margin {
-                left: 10,
-                right: 10,
-                top: 14,
-                bottom: 14,
-            })
-            .show(ui, |ui| {
-                ui.set_width(m.sidebar_width - 20.0);
-                ui.set_min_height(ui.available_height());
-                ui.vertical(|ui| {
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(6.0);
-                        cmd = title_area(ui, self.state.lang);
-                    });
-                    ui.add_space(16.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                        ui.painter()
-                            .rect_filled(r, CornerRadius::same(10), egui::Color32::from_rgb(0x3A, 0x2F, 0x5C));
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(
-                                RichText::new(s.mac_name)
-                                    .size(13.0)
-                                    .color(p.text)
-                                    .family(fonts::semibold()),
-                            );
-                            let (state, on) = power_text(s, &self.model);
-                            let color = if on { p.green_text } else { p.text2 };
-                            ui.label(
-                                RichText::new(format!("{} {state}", if on { "●" } else { "○" }))
-                                    .size(11.0)
-                                    .color(color),
-                            );
-                        });
-                    });
-                    ui.add_space(14.0);
-                    let badge = self
-                        .model
-                        .updates
-                        .as_ref()
-                        .map(|u| u.macos_available.is_some() as u32 + (!u.beringia_up_to_date) as u32)
-                        .unwrap_or(0);
-                    for (page, label, count) in [
-                        (Page::Overview, s.nav_overview, 0),
-                        (Page::Settings, s.nav_settings, 0),
-                        (Page::Storage, s.nav_storage, 0),
-                        (Page::Updates, s.nav_updates, badge),
-                    ] {
-                        self.nav_item(ui, p, page, label, count);
-                    }
-                    if self.state.dev_mode {
-                        self.nav_item(ui, p, Page::Queue, s.nav_queue, 0);
-                    }
-                    let rest = (ui.available_height() - 120.0).max(8.0);
-                    ui.add_space(rest);
-                    Frame::new()
-                        .fill(p.card.gamma_multiply(0.8))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let version = self
-                                .model
-                                .machine
-                                .version
-                                .as_ref()
-                                .map(|(v, b)| format!("{v} ({b})"))
-                                .unwrap_or_else(|| s.unknown.into());
-                            for (k, v) in [
-                                ("macOS", version.as_str()),
-                                (s.dev_mode, if self.state.dev_mode { s.on } else { s.off_short }),
-                            ] {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(k).size(12.0).color(p.text2));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(RichText::new(v).size(12.0).color(p.text));
-                                    });
-                                });
-                            }
-                        });
-                    ui.add_space(4.0);
-                    self.nav_item(ui, p, Page::Prefs, s.nav_prefs, 0);
-                });
-            });
+        let r = CornerRadius::same(18);
+        ui.painter()
+            .add(kit::shadow(2, 12, Color32::from_black_alpha(15)).as_shape(rect, r));
+        ui.painter().rect_filled(rect, r, p.sidebar);
+        ui.painter()
+            .rect_stroke(rect, r, Stroke::new(0.5, p.sidebar_ring), egui::StrokeKind::Inside);
+        let x = rect.left() + 10.0;
+        let w = rect.width() - 20.0;
+        let mut y = rect.top() + 14.0;
+        // the lights: padding 2 6 16
+        let cmd = kit::place(
+            ui,
+            Rect::from_min_size(Pos2::new(x + 6.0, y + 2.0), Vec2::new(w - 12.0, 12.0)),
+            |ui| title_area(ui, self.state.lang),
+        );
+        y += 30.0 + 4.0;
+        // the Mac: padding 0 8 14; avatar 36, radius 10, the canvas's gradient
+        let avatar = Rect::from_min_size(Pos2::new(x + 8.0, y), Vec2::splat(36.0));
+        ui::overview::paint_gradient(ui, avatar, 10.0);
+        let name = kit::rich(s.mac_name, 13.0, kit::Weight::Semibold, p.text);
+        let (state, on) = power_text(s, &self.model);
+        let st = kit::rich(
+            format!("{} {state}", if on { "●" } else { "○" }),
+            11.0,
+            kit::Weight::Regular,
+            if on { p.green_ok } else { p.text2 },
+        );
+        let (nh, sh) = (kit::measure(ui, name.clone()).y, kit::measure(ui, st.clone()).y);
+        let top = avatar.center().y - (nh + sh) / 2.0;
+        kit::label_at(ui, Pos2::new(avatar.right() + 10.0, top), name);
+        kit::label_at(ui, Pos2::new(avatar.right() + 10.0, top + nh), st);
+        y += 50.0 + 4.0;
+        let badge = self
+            .model
+            .updates
+            .as_ref()
+            .map(|u| u.macos_available.is_some() as u32 + (!u.beringia_up_to_date) as u32)
+            .unwrap_or(0);
+        let pages = [
+            (Page::Overview, Icon::Home, s.nav_overview, 0),
+            (Page::Settings, Icon::Sliders, s.nav_settings, 0),
+            (Page::Storage, Icon::Disk, s.nav_storage, 0),
+            (Page::Updates, Icon::Download, s.nav_updates, badge),
+        ];
+        for (page, icon, label, count) in pages {
+            let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 34.0));
+            self.nav_item(ui, p, r, page, icon, label, count);
+            y += 34.0 + 4.0;
+        }
+        if self.state.dev_mode {
+            // 开发者: 11/600, padding 14 10 4, then the queue with its waiting count
+            let g = kit::label_at(
+                ui,
+                Pos2::new(x + 10.0, y + 14.0),
+                kit::rich(s.dev_group, 11.0, kit::Weight::Semibold, p.text2),
+            );
+            y = g.bottom() + 4.0 + 4.0;
+            let waiting = self.model.queue.as_ref().map(|q| q.waiting.len() as u32).unwrap_or(0);
+            let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 34.0));
+            self.nav_item(ui, p, r, Page::Queue, Icon::List, s.nav_queue, waiting);
+        }
+        // from the bottom: 设置, then the box
+        let prefs = Rect::from_min_size(Pos2::new(x, rect.bottom() - 14.0 - 34.0), Vec2::new(w, 34.0));
+        self.nav_item(ui, p, prefs, Page::Prefs, Icon::Gear, s.nav_prefs, 0);
+        let version = self
+            .model
+            .machine
+            .version
+            .as_ref()
+            .map(|(v, b)| format!("{v} ({b})"))
+            .unwrap_or_else(|| s.unknown.into());
+        let rows = [
+            ("macOS", version),
+            (
+                s.dev_mode,
+                if self.state.dev_mode { s.on } else { s.off_short }.to_string(),
+            ),
+        ];
+        let lh = kit::measure(ui, kit::rich("macOS", 12.0, kit::Weight::Regular, p.text2)).y;
+        let bh = 12.0 * 2.0 + lh * 2.0 + 6.0;
+        let b = Rect::from_min_size(Pos2::new(x, prefs.top() - 4.0 - bh), Vec2::new(w, bh));
+        ui.painter().rect_filled(b, CornerRadius::same(12), p.sidebar_box);
+        for (i, (k, v)) in rows.into_iter().enumerate() {
+            let ry = b.top() + 12.0 + i as f32 * (lh + 6.0);
+            kit::label_at(
+                ui,
+                Pos2::new(b.left() + 12.0, ry),
+                kit::rich(k, 12.0, kit::Weight::Regular, p.text2),
+            );
+            let vt = kit::rich(v, 12.0, kit::Weight::Regular, p.text);
+            let vw = kit::measure(ui, vt.clone()).x;
+            kit::label_at(ui, Pos2::new(b.right() - 12.0 - vw, ry), vt);
+        }
         cmd
     }
 
-    fn nav_item(&mut self, ui: &mut Ui, p: &Palette, page: Page, label: &str, count: u32) {
+    /// A sidebar row: 34 high, radius 10, padding 0 10, icon 16 then the name (13; 600 and the link color when
+    /// chosen), a count badge at the right.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_item(&mut self, ui: &mut Ui, p: &Palette, rect: Rect, page: Page, icon: Icon, label: &str, count: u32) {
         let selected = self.state.page == page;
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+        let resp = ui.interact(rect, ui.scope_id().with(("nav", label)), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
         if selected {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(10), p.accent.gamma_multiply(0.14));
+            ui.painter().rect_filled(rect, CornerRadius::same(10), p.nav_selected);
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, CornerRadius::same(10), p.fill);
         }
-        let (color, family) = if selected {
-            (p.link, fonts::semibold())
+        let (color, w) = if selected {
+            (p.link, kit::Weight::Semibold)
         } else {
-            (p.text, egui::FontFamily::Proportional)
+            (p.text, kit::Weight::Regular)
         };
+        icons::paint_at(
+            ui,
+            icon,
+            2.0,
+            Pos2::new(rect.left() + 18.0, rect.center().y),
+            16.0,
+            color,
+        );
         ui.painter().text(
-            rect.left_center() + Vec2::new(12.0, 0.0),
+            Pos2::new(rect.left() + 36.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::new(13.0, family),
+            egui::FontId::new(13.0, kit::family(w)),
             color,
         );
         if count > 0 {
-            let c = rect.right_center() - Vec2::new(18.0, 0.0);
-            ui.painter().circle_filled(c, 10.0, p.fill.gamma_multiply(1.4));
+            let text = count.to_string();
+            let tw = kit::measure(ui, kit::rich(text.clone(), 11.0, kit::Weight::Semibold, p.text2)).x;
+            let bw = (tw + 12.0).max(20.0);
+            let b = Rect::from_min_size(
+                Pos2::new(rect.right() - 10.0 - bw, rect.center().y - 10.0),
+                Vec2::new(bw, 20.0),
+            );
+            // the chosen row's badge is the accent with white figures
+            let (bg, ink) = if selected {
+                (p.accent, Color32::WHITE)
+            } else {
+                (p.badge, p.text2)
+            };
+            ui.painter().rect_filled(b, CornerRadius::same(10), bg);
             ui.painter().text(
-                c,
+                b.center(),
                 egui::Align2::CENTER_CENTER,
-                count.to_string(),
-                egui::FontId::new(11.0, fonts::semibold()),
-                p.text2,
+                text,
+                egui::FontId::new(11.0, kit::family(kit::Weight::Semibold)),
+                ink,
             );
         }
         if resp.clicked() {

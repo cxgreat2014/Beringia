@@ -73,7 +73,10 @@ impl Window {
                     let ppp = ctx.pixels_per_point();
                     self.panel_at = match self.panel_at {
                         Some(_) => None,
-                        None => Some(egui::pos2(x as f32 / ppp - 380.0, y as f32 / ppp - 650.0)),
+                        None => {
+                            let [w, h] = beringia_app::tray::panel::SIZE;
+                            Some(egui::pos2(x as f32 / ppp - w, y as f32 / ppp - h - 10.0))
+                        }
                     }
                 }
                 TrayCmd::OpenWindow => self.show_main(ctx),
@@ -89,7 +92,8 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows::Win32::UI::Controls::MARGINS;
     let Ok(handle) = cc.window_handle() else { return false };
@@ -97,7 +101,10 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
         return false;
     };
     let hwnd = HWND(w.hwnd.get() as *mut _);
-    let kind = DWMSBT_MAINWINDOW;
+    // Acrylic: what is behind the window shows through, blurred (the canvas's glass); Mica only takes the
+    // wallpaper's tint. The system rounds the window (and so its backdrop) itself.
+    let kind = DWMSBT_TRANSIENTWINDOW;
+    let corners = DWMWCP_ROUND;
     // SAFETY: hwnd is this process's live window; the attribute's value is a DWM_SYSTEMBACKDROP_TYPE.
     unsafe {
         let margins = MARGINS {
@@ -106,6 +113,12 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corners as *const _ as *const _,
+            std::mem::size_of_val(&corners) as u32,
+        );
         DwmExtendFrameIntoClientArea(hwnd, &margins).is_ok()
             && DwmSetWindowAttribute(
                 hwnd,
@@ -157,7 +170,7 @@ impl eframe::App for Window {
                     .with_always_on_top()
                     .with_taskbar(false)
                     .with_transparent(true)
-                    .with_inner_size([380.0, 640.0])
+                    .with_inner_size(beringia_app::tray::panel::SIZE)
                     .with_position(at),
                 |ctx, _| {
                     egui::CentralPanel::default()

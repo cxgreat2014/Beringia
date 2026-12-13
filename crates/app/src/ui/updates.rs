@@ -1,117 +1,261 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! 安装与更新 (canvas: Updates): macOS comes from Apple and Apple's installer installs it; Beringia runs it. Task G5
+//! 安装与更新 (canvas: Updates): macOS comes from Apple and Apple's installer installs it; Beringia runs it. The
+//! update card, Beringia's and macOS's grouped lists side by side, and the three steps of a reinstall. Task G5
 //! carries the actions out.
-use egui::Ui;
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
 
-use super::widgets::{self, bytes};
+use super::form::{self, Row};
+use super::icons::{self, Icon};
+use super::kit::{self, rich, Weight};
+use super::widgets::bytes;
 use crate::app::App;
-use crate::i18n::t;
+use crate::i18n::{t, Strings};
 use crate::theme::Palette;
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
-    widgets::text(ui, s.updates_sub, 13.0, p.text2);
-    widgets::title(ui, s.nav_updates, 26.0, p.text);
-    ui.add_space(8.0);
-    let u = app.model.updates.clone();
-    if let Some(a) = u.as_ref().and_then(|u| u.macos_available.as_ref()) {
-        widgets::card(ui, p, |ui| {
-            widgets::strong(ui, s.update_available, 12.0, p.accent);
-            widgets::title(ui, format!("macOS {} ({})", a.version, a.build), 20.0, p.text);
-            let eta = a
-                .eta_s
-                .map(|e| format!(" · {} min", e.div_ceil(60)))
-                .unwrap_or_default();
-            widgets::text(
-                ui,
-                format!("{} / {}{eta}", bytes(a.downloaded_bytes), bytes(a.total_bytes)),
-                12.0,
-                p.text2,
-            );
-            let frac = if a.total_bytes > 0 {
-                a.downloaded_bytes as f32 / a.total_bytes as f32
-            } else {
-                0.0
-            };
-            ui.add(egui::ProgressBar::new(frac).fill(p.accent).desired_height(6.0));
-            widgets::text(ui, s.update_note, 11.5, p.text2);
-            ui.horizontal(|ui| {
-                widgets::small_button(ui, p, s.pause, true);
-                widgets::text(ui, s.whats_new, 12.0, p.link);
-            });
-        });
-        ui.add_space(10.0);
+    form::head(ui, p, s.updates_sub, s.nav_updates, |_, _| {});
+    if let Some(a) = app.model.updates.as_ref().and_then(|u| u.macos_available.clone()) {
+        update_card(ui, p, s, &a);
     }
-    let mut toggles = u.clone();
-    ui.columns(2, |cols| {
-        widgets::titled_card(&mut cols[0], p, "Beringia", None, |ui| {
+    let mut u = app.model.updates.clone();
+    let macos = app
+        .model
+        .machine
+        .version
+        .as_ref()
+        .map(|(v, b)| format!("{v} ({b})"))
+        .unwrap_or_else(|| s.unknown.into());
+    let mut cols = form::columns(ui, 0.5);
+    cols.left(ui, |ui| {
+        form::section(ui, p, "Beringia", None, |l| {
             let v = u
                 .as_ref()
                 .map(|u| u.beringia_version.clone())
                 .unwrap_or_else(|| s.unknown.into());
-            widgets::row(ui, p, s.current_version, None, |ui| {
-                widgets::strong(ui, v, 13.0, p.text);
+            l.row(s.current_version, None, |r: &mut Row| {
+                r.value(&v, 13.0, Weight::Regular, p.text2);
             });
-            let st = u
-                .as_ref()
-                .map(|u| {
-                    if u.beringia_up_to_date {
-                        s.up_to_date
-                    } else {
-                        s.update_available
-                    }
-                })
-                .unwrap_or(s.unknown);
-            widgets::row(ui, p, s.status, None, |ui| {
-                widgets::strong(ui, st, 13.0, p.text);
+            let (st, color) = match u.as_ref().map(|u| u.beringia_up_to_date) {
+                Some(true) => (s.up_to_date, p.green_ok),
+                Some(false) => (s.update_available, p.accent),
+                None => (s.unknown, p.text2),
+            };
+            l.row(s.status, None, |r: &mut Row| {
+                r.value(st, 13.0, Weight::Semibold, color);
             });
-            if let Some(t) = toggles.as_mut() {
-                widgets::row(ui, p, s.auto_check, None, |ui| {
-                    widgets::switch(ui, p, s.auto_check, &mut t.auto_check);
-                });
-            }
-        });
-        widgets::titled_card(&mut cols[1], p, "macOS", None, |ui| {
-            let v = app
-                .model
-                .machine
-                .version
-                .as_ref()
-                .map(|(v, b)| format!("{v} ({b})"))
-                .unwrap_or_else(|| s.unknown.into());
-            widgets::row(ui, p, s.current_version, None, |ui| {
-                widgets::strong(ui, v, 13.0, p.text);
-            });
-            if let Some(t) = toggles.as_mut() {
-                widgets::row(ui, p, s.auto_download, None, |ui| {
-                    widgets::switch(ui, p, s.auto_download, &mut t.auto_download);
-                });
-                widgets::row(ui, p, s.snapshot_before, None, |ui| {
-                    widgets::switch(ui, p, s.snapshot_before, &mut t.snapshot_before);
+            if let Some(t) = u.as_mut() {
+                l.row(s.auto_check, None, |r: &mut Row| {
+                    r.switch(s.auto_check, &mut t.auto_check);
                 });
             }
         });
     });
-    ui.add_space(10.0);
-    widgets::titled_card(ui, p, s.reinstall, Some(s.reinstall_hint), |ui| {
-        for (n, (title, hint)) in [
-            (s.step1, s.step1_hint),
-            (s.step2, s.step2_hint),
-            (s.step3, s.step3_hint),
-        ]
-        .iter()
-        .enumerate()
-        {
-            ui.horizontal(|ui| {
-                widgets::strong(ui, format!("{}", n + 1), 13.0, p.accent);
-                ui.vertical(|ui| {
-                    widgets::strong(ui, *title, 13.0, p.text);
-                    widgets::text(ui, *hint, 11.5, p.text2);
-                });
+    cols.right(ui, |ui| {
+        form::section(ui, p, "macOS", None, |l| {
+            l.row(s.current_version, None, |r: &mut Row| {
+                r.value(&macos, 13.0, Weight::Regular, p.text2);
             });
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            widgets::capsule(ui, p, s.continue_, true, true);
+            if let Some(t) = u.as_mut() {
+                l.row(s.auto_download, None, |r: &mut Row| {
+                    r.switch(s.auto_download, &mut t.auto_download);
+                });
+                l.row(s.snapshot_before, None, |r: &mut Row| {
+                    r.switch(s.snapshot_before, &mut t.snapshot_before);
+                });
+            }
         });
     });
+    cols.end(ui);
+    // the switches show what was chosen; task G5 sends it to the backend
+    app.model.updates = u;
+    reinstall(ui, p, s);
+}
+
+/// The update (padding 20 22, gap 20): the macOS tile 64, the line "有可用更新" (12/600 accent), the version
+/// (20/700), the progress (6 high, at most 420) and its figures, the note; 暂停 and 更新内容 at the right.
+fn update_card(ui: &mut Ui, p: &Palette, s: &Strings, a: &crate::model::updates::Available) {
+    let w = ui.available_width();
+    let top = ui.cursor().min;
+    let bg = kit::slot(ui);
+    let tile = Rect::from_min_size(top + Vec2::new(22.0, 20.0), Vec2::splat(64.0));
+    // the right column first: its width bounds the middle
+    let pause = rich(s.pause, 13.0, Weight::Regular, p.text);
+    let pw = kit::measure(ui, pause).x + 32.0;
+    let x = tile.right() + 20.0;
+    let right = top.x + w - 22.0;
+    let mid_w = right - pw - 20.0 - x;
+    let mut y = top.y + 20.0;
+    let l1 = kit::label_at(
+        ui,
+        Pos2::new(x, y),
+        rich(s.update_available, 12.0, Weight::Semibold, p.accent),
+    );
+    y = l1.bottom() + 6.0;
+    let l2 = kit::label_at(
+        ui,
+        Pos2::new(x, y),
+        rich(format!("macOS {} ({})", a.version, a.build), 20.0, Weight::Bold, p.text),
+    );
+    y = l2.bottom() + 6.0;
+    let frac = if a.total_bytes > 0 {
+        a.downloaded_bytes as f32 / a.total_bytes as f32
+    } else {
+        0.0
+    };
+    let eta = a
+        .eta_s
+        .map(|e| format!(" · {} {}", e.div_ceil(60), s.minutes))
+        .unwrap_or_default();
+    let figures = rich(
+        format!("{} / {}{eta}", gb1(a.downloaded_bytes), bytes(a.total_bytes)),
+        12.0,
+        Weight::Regular,
+        p.text2,
+    );
+    let fsz = kit::measure(ui, figures.clone());
+    let bar_w = (mid_w - 12.0 - fsz.x).clamp(60.0, 420.0);
+    let bar = Rect::from_min_size(Pos2::new(x, y + fsz.y / 2.0 - 3.0), Vec2::new(bar_w, 6.0));
+    ui.painter().rect_filled(bar, CornerRadius::same(3), p.track);
+    ui.painter().with_clip_rect(bar).rect_filled(
+        Rect::from_min_size(bar.min, Vec2::new(bar_w * frac.clamp(0.0, 1.0), 6.0)),
+        CornerRadius::same(3),
+        p.accent,
+    );
+    kit::label_at(ui, Pos2::new(bar.right() + 12.0, y), figures);
+    y += fsz.y + 6.0;
+    let note = kit::label_wrapped(
+        ui,
+        Pos2::new(x, y),
+        mid_w,
+        rich(s.update_note, 12.0, Weight::Regular, p.text2),
+    );
+    let bottom = note.bottom().max(tile.bottom()) + 20.0;
+    let card = Rect::from_min_max(top, Pos2::new(top.x + w, bottom));
+    // the tile, and the right column centred on the card
+    super::overview::paint_gradient(ui, tile.translate(Vec2::new(0.0, (card.height() - 104.0) / 2.0)), 16.0);
+    let link = rich(s.whats_new, 12.0, Weight::Regular, p.accent);
+    let lsz = kit::measure(ui, link.clone());
+    let col_h = 32.0 + 8.0 + lsz.y;
+    let cy = card.center().y - col_h / 2.0 + 16.0;
+    let pr = Rect::from_min_size(Pos2::new(right - pw, cy - 16.0), Vec2::new(pw, 32.0));
+    let resp = kit::named(
+        ui.interact(pr, ui.scope_id().with("update-pause"), Sense::click()),
+        egui::Role::Button,
+        true,
+        s.pause,
+    );
+    let _ = resp;
+    ui.painter().rect_filled(pr, CornerRadius::same(16), p.fill);
+    ui.painter().text(
+        pr.center(),
+        egui::Align2::CENTER_CENTER,
+        s.pause,
+        egui::FontId::new(13.0, kit::family(Weight::Regular)),
+        p.text,
+    );
+    kit::label_at(ui, Pos2::new(pr.center().x - lsz.x / 2.0, pr.bottom() + 8.0), link);
+    kit::fill_slot(ui, bg, card, 22.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
+    ui.allocate_rect(card, Sense::hover());
+}
+
+/// 13.2 GB: one decimal, as the canvas writes the downloaded part.
+fn gb1(b: u64) -> String {
+    format!("{:.1} GB", b as f64 / 1e9)
+}
+
+/// 重新安装 macOS: the title and its line, then a card (radius 16, padding 14, gap 12) of three steps (padding
+/// 16, radius 16, the inset ground: a 28 disc, the name 14/600, the line 12) and 继续.
+fn reinstall(ui: &mut Ui, p: &Palette, s: &Strings) {
+    let w = ui.available_width();
+    let top = ui.cursor().min;
+    let t = kit::label_at(
+        ui,
+        top + Vec2::new(6.0, 0.0),
+        rich(s.reinstall, 13.0, Weight::Semibold, p.text2),
+    );
+    let hint = rich(s.reinstall_hint, 12.0, Weight::Regular, p.text2);
+    let hsz = kit::measure(ui, hint.clone());
+    kit::label_at(ui, Pos2::new(top.x + w - 6.0 - hsz.x, t.center().y - hsz.y / 2.0), hint);
+    let card_top = t.bottom() + 6.0;
+    let bg = kit::slot(ui);
+    let cont = rich(s.continue_, 13.0, Weight::Semibold, Color32::WHITE);
+    let cw = kit::measure(ui, cont).x + 36.0;
+    let inner = Rect::from_min_max(
+        Pos2::new(top.x + 14.0, card_top + 14.0),
+        Pos2::new(top.x + w - 14.0, card_top + 14.0),
+    );
+    let steps_w = inner.width() - 12.0 - (cw + 12.0);
+    let sw = (steps_w - 2.0 * 12.0) / 3.0;
+    let steps = [
+        (s.step1, s.step1_hint),
+        (s.step2, s.step2_hint),
+        (s.step3, s.step3_hint),
+    ];
+    // the tallest step sets the row
+    let mut h: f32 = 0.0;
+    for (name, line) in steps {
+        let nh = kit::galley(ui, rich(name, 14.0, Weight::Semibold, p.text), Some(sw - 32.0))
+            .size()
+            .y;
+        let lh = kit::galley(ui, rich(line, 12.0, Weight::Regular, p.text2), Some(sw - 32.0))
+            .size()
+            .y
+            * 1.2;
+        h = h.max(16.0 + 28.0 + 8.0 + nh + 8.0 + lh + 16.0);
+    }
+    for (i, (name, line)) in steps.into_iter().enumerate() {
+        let r = Rect::from_min_size(
+            Pos2::new(inner.left() + i as f32 * (sw + 12.0), inner.top()),
+            Vec2::new(sw, h),
+        );
+        ui.painter().rect_filled(r, CornerRadius::same(16), p.inset2);
+        // no reinstall under way: the first step is next, the others wait
+        let disc = Pos2::new(r.left() + 16.0 + 14.0, r.top() + 16.0 + 14.0);
+        ui.painter()
+            .circle_filled(disc, 14.0, if i == 0 { p.accent } else { p.disabled_icon });
+        ui.painter().text(
+            disc,
+            egui::Align2::CENTER_CENTER,
+            (i + 1).to_string(),
+            egui::FontId::new(13.0, kit::family(Weight::Bold)),
+            Color32::WHITE,
+        );
+        let n = kit::label_wrapped(
+            ui,
+            Pos2::new(r.left() + 16.0, r.top() + 16.0 + 28.0 + 8.0),
+            sw - 32.0,
+            rich(name, 14.0, Weight::Semibold, p.text),
+        );
+        kit::label_wrapped(
+            ui,
+            Pos2::new(r.left() + 16.0, n.bottom() + 8.0),
+            sw - 32.0,
+            rich(line, 12.0, Weight::Regular, p.text2),
+        );
+    }
+    let _ = icons::paint_at;
+    let _ = Icon::Check;
+    let cr = Rect::from_min_size(
+        Pos2::new(inner.right() - 6.0 - cw, inner.top() + h / 2.0 - 18.0),
+        Vec2::new(cw, 36.0),
+    );
+    let resp = kit::named(
+        ui.interact(cr, ui.scope_id().with("reinstall-continue"), Sense::click()),
+        egui::Role::Button,
+        true,
+        s.continue_,
+    );
+    let _ = resp;
+    ui.painter().rect_filled(cr, CornerRadius::same(18), p.accent);
+    ui.painter().text(
+        cr.center(),
+        egui::Align2::CENTER_CENTER,
+        s.continue_,
+        egui::FontId::new(13.0, kit::family(Weight::Semibold)),
+        Color32::WHITE,
+    );
+    let card = Rect::from_min_max(Pos2::new(top.x, card_top), Pos2::new(top.x + w, inner.top() + h + 14.0));
+    kit::fill_slot(ui, bg, card, 16.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
+    ui.allocate_rect(Rect::from_min_max(top, card.max), Sense::hover());
 }
