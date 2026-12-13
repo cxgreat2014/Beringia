@@ -82,7 +82,7 @@ result "$([ -n "$s" ]; echo $?)" a "spin line for cpu $cpu: ${s:-none}"
 n=$(grep -cF -- "xnu: cpu $cpu: diagnostic NMI: it was at" <<< "$lines")
 result "$([ "$n" -ge 1 ]; echo $?)" b "D lines for cpu $cpu: $n"
 l=$(grep -nF -- "cpu $cpu: left the foreign world" <<< "$lines" | cut -d: -f1 | awk -v s="${s:-0}" '$1 > s' | head -1)
-result "$([ -n "$s" ] && [ -n "$l" ]; echo $?)" c "cpu $cpu left the foreign world after its spin, before any stop: ${l:+line $l}${l:-no}"
+result "$([ -n "$s" ] && [ -n "$l" ]; echo $?)" c "cpu $cpu left the foreign world after its spin, before any stop: $([ -n "$l" ] && echo "line $l" || echo no)"
 unknown='Uhhuh\. NMI received for unknown reason|NMI: PCI system error \(SERR\)|NMI: IOCK error'
 n=$(grep -cE -- "$unknown" <<< "$lines")
 result "$([ "$n" = 0 ]; echo $?)" d "unknown NMI lines (Uhhuh, SERR, IOCK): $n"
