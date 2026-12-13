@@ -141,3 +141,27 @@ fn a_missing_command_means_wsl_is_down() {
     }
     assert_eq!(seen, Some(false));
 }
+
+/// The window sleeps until something asks for a frame: the backend must wake it when its threads have news (it
+/// showed "WSL 不可用" until the next mouse move, 2026-12-14).
+#[cfg(unix)]
+#[test]
+fn the_backend_wakes_the_window_with_news() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-beringia.sh");
+    let b = WslBackend::new(WslCommand {
+        distro: None,
+        cli: cli.to_string_lossy().into_owned(),
+    });
+    let woken = Arc::new(AtomicUsize::new(0));
+    let w = woken.clone();
+    b.set_waker(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    while woken.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(woken.load(Ordering::SeqCst) > 0, "no wake-up for the status");
+}

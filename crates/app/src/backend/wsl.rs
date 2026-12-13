@@ -193,12 +193,38 @@ pub struct WslBackend {
     cmd: WslCommand,
     tx: Sender<Event>,
     rx: Receiver<Event>,
+    /// called after each event reaches `rx`: the window's repaint (the events come from other threads)
+    waker: Waker,
 }
 
+/// What wakes the window; empty until `set_waker`.
+type Waker = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send>>>>;
+
 impl WslBackend {
+    /// Have `wake` called whenever news arrives (main.rs: the window's repaint).
+    pub fn set_waker(&self, wake: impl Fn() + Send + 'static) {
+        if let Ok(mut g) = self.waker.lock() {
+            *g = Some(Box::new(wake));
+        }
+    }
+
     /// Starts the status and doctor watcher.
     pub fn new(cmd: WslCommand) -> Self {
-        let (tx, rx) = channel();
+        // the workers send into `tx`; a forwarder passes each event on to `rx` and wakes the window
+        let (tx, inner) = channel::<Event>();
+        let (out, rx) = channel();
+        let waker: Waker = Arc::new(std::sync::Mutex::new(None));
+        let w = waker.clone();
+        std::thread::spawn(move || {
+            for e in inner {
+                if out.send(e).is_err() {
+                    return;
+                }
+                if let Some(f) = w.lock().ok().as_ref().and_then(|g| g.as_ref()) {
+                    f();
+                }
+            }
+        });
         let (c, t) = (cmd.clone(), tx.clone());
         let streaming = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
@@ -278,7 +304,7 @@ impl WslBackend {
                 since_doctor += STATUS_EVERY;
             }
         });
-        WslBackend { cmd, tx, rx }
+        WslBackend { cmd, tx, rx, waker }
     }
 
     /// A command whose stdout lines become events as they come.

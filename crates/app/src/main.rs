@@ -34,7 +34,11 @@ impl Window {
             distro: std::env::var("BERINGIA_WSL_DISTRO").ok().filter(|d| !d.is_empty()),
             cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
         };
-        let mut app = App::new(Box::new(WslBackend::new(cmd)));
+        let backend = WslBackend::new(cmd);
+        // the backend's threads wake the window when they have news
+        let ctx = cc.egui_ctx.clone();
+        backend.set_waker(move || ctx.request_repaint());
+        let mut app = App::new(Box::new(backend));
         // the last picture of macOS, for the off state
         app.model.preview = beringia_app::preview::last_screen_path().and_then(|p| beringia_app::preview::load_png(&p));
         app.state.backdrop = backdrop(cc);
