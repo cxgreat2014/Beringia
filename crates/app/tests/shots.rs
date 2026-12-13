@@ -29,11 +29,25 @@ fn save(h: &mut Harness<'_, App>, name: &str, light: bool) {
 }
 
 fn screen(script: &str, light: bool, page: Page, dev: bool) -> Harness<'static, App> {
+    screen_with(script, light, page, dev, beringia_app::i18n::Lang::Zh, 1.0)
+}
+
+/// A screen in a language and at a display scale (G6's acceptance: zh and en, 100 % and 150 %).
+fn screen_with(
+    script: &str,
+    light: bool,
+    page: Page,
+    dev: bool,
+    lang: beringia_app::i18n::Lang,
+    ppp: f32,
+) -> Harness<'static, App> {
     let mut a = app(script, light);
     a.state.page = page;
     a.state.dev_mode = dev;
+    a.state.lang = lang;
     let mut h = Harness::builder()
         .with_size(egui::vec2(1168.0, 728.0))
+        .with_pixels_per_point(ppp)
         .wgpu()
         .build_ui_state(
             // as main.rs: the whole viewport (the harness's panel has a margin, its clip with it)
@@ -49,6 +63,28 @@ fn screen(script: &str, light: bool, page: Page, dev: bool) -> Harness<'static, 
         h.run();
     }
     h
+}
+
+/// English and 150 %: every page once, light.
+#[test]
+#[ignore]
+fn shots_en_and_150() {
+    use beringia_app::i18n::Lang;
+    let pages = [
+        ("demo_running.json", Page::Overview, "Main"),
+        ("demo_off.json", Page::Overview, "OverviewOff"),
+        ("demo_running.json", Page::Settings, "Settings"),
+        ("demo_running.json", Page::Storage, "Storage"),
+        ("demo_running.json", Page::Updates, "Updates"),
+        ("demo_running.json", Page::Queue, "DevQueue"),
+        ("demo_running.json", Page::Prefs, "Prefs"),
+    ];
+    for (script, page, name) in pages {
+        let mut h = screen_with(script, true, page, true, Lang::En, 1.0);
+        save(&mut h, &format!("{name}En"), true);
+        let mut h = screen_with(script, true, page, true, Lang::Zh, 1.5);
+        save(&mut h, &format!("{name}150"), true);
+    }
 }
 
 #[test]

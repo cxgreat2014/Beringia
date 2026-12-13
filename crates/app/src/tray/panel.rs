@@ -413,6 +413,12 @@ fn checks(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, at: Pos2, w: f32) ->
     let vsz = kit::measure(ui, v.clone());
     kit::label_at(ui, Pos2::new(c.right() - vsz.x, t.center().y - vsz.y / 2.0), v);
     let mut y = t.bottom() + 4.0;
+    // the names' column: the widest name on one line, at most 45 % (English's are long)
+    let nw = rows
+        .iter()
+        .map(|(_, n, _)| kit::measure(ui, rich(n.as_str(), 12.0, Weight::Semibold, p.text)).x)
+        .fold(92.0f32, f32::max)
+        .min(c.width() * 0.45);
     for (ok, name, detail) in rows {
         let row = Rect::from_min_size(Pos2::new(c.left(), y), Vec2::new(c.width(), 26.0));
         let disc = Pos2::new(row.left() + 8.0, row.center().y);
@@ -427,13 +433,13 @@ fn checks(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, at: Pos2, w: f32) ->
         );
         let nl = rich(name, 12.0, Weight::Semibold, p.text);
         let nh = kit::measure(ui, nl.clone()).y;
-        kit::label_clipped(ui, Pos2::new(row.left() + 24.0, row.center().y - nh / 2.0), 92.0, nl);
+        kit::label_clipped(ui, Pos2::new(row.left() + 24.0, row.center().y - nh / 2.0), nw, nl);
         let dl = rich(detail, 11.0, Weight::Regular, p.text2);
         let dh = kit::measure(ui, dl.clone()).y;
         kit::label_clipped(
             ui,
-            Pos2::new(row.left() + 24.0 + 100.0, row.center().y - dh / 2.0),
-            row.width() - 124.0,
+            Pos2::new(row.left() + 24.0 + nw + 8.0, row.center().y - dh / 2.0),
+            row.width() - 32.0 - nw,
             dl,
         );
         y += 28.0;

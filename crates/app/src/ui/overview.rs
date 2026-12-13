@@ -334,6 +334,8 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
     let running = matches!(app.model.machine.power, Power::Running { .. });
     let off = matches!(app.model.machine.power, Power::Off { .. });
     let mut x = row.left();
+    // the three round buttons take the right (36 each, 10 apart); the middle keeps 12 from them
+    let middle_end = row.right() - 3.0 * 36.0 - 2.0 * 10.0 - 12.0;
     if off {
         let ok = app.model.start_blocked().is_none();
         let r = capsule(ui, p, Pos2::new(x, row.top()), s.start, Some(Icon::Play), ok, 22.0);
@@ -343,20 +345,21 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
         x = r.1.right() + 10.0;
         let l = rich(format!("{}{}", s.start_opens, s.whole), 12.0, Weight::Regular, p.text2);
         let h = kit::measure(ui, l.clone()).y;
-        kit::label_at(ui, Pos2::new(x, row.center().y - h / 2.0), l);
+        kit::label_clipped(ui, Pos2::new(x, row.center().y - h / 2.0), (middle_end - x).max(0.0), l);
     } else {
         let r = capsule(ui, p, Pos2::new(x, row.top()), s.open_desktop, None, running, 20.0);
         if r.0.clicked() {
             app.act(Action::OpenDesktop);
         }
         x = r.1.right() + 10.0;
-        if let Some(i) = segmented(
+        if let Some(i) = segmented_within(
             ui,
             p,
             Pos2::new(x, row.top() + 2.0),
             s.window_mode,
             &[s.whole, s.borderless],
             0,
+            middle_end - x,
         ) {
             app.act(Action::SetWindowMode(if i == 0 {
                 WindowMode::Whole
@@ -432,15 +435,34 @@ pub fn capsule(
 /// The segmented control: track 2 px around 30-high segments (padding 0 12, radius 8), the chosen one white with a
 /// shadow and semibold. Returns the index chosen this frame.
 pub fn segmented(ui: &mut Ui, p: &Palette, at: Pos2, group: &str, items: &[&str], selected: usize) -> Option<usize> {
-    let mut widths = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        let w = if i == selected {
-            Weight::Semibold
-        } else {
-            Weight::Regular
-        };
-        widths.push(kit::measure(ui, rich(*it, 12.0, w, p.text)).x + 24.0);
-    }
+    segmented_within(ui, p, at, group, items, selected, f32::INFINITY)
+}
+
+/// The same within `max_w`: the segments' side padding (12) narrows, down to 6, where the texts need it.
+pub fn segmented_within(
+    ui: &mut Ui,
+    p: &Palette,
+    at: Pos2,
+    group: &str,
+    items: &[&str],
+    selected: usize,
+    max_w: f32,
+) -> Option<usize> {
+    let texts: Vec<f32> = items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let w = if i == selected {
+                Weight::Semibold
+            } else {
+                Weight::Regular
+            };
+            kit::measure(ui, rich(*it, 12.0, w, p.text)).x
+        })
+        .collect();
+    let n = items.len().max(1) as f32;
+    let pad = ((max_w - 4.0 - texts.iter().sum::<f32>()) / n).clamp(12.0, 24.0);
+    let widths: Vec<f32> = texts.iter().map(|t| t + pad).collect();
     let track = Rect::from_min_size(
         at - Vec2::new(0.0, 2.0),
         Vec2::new(widths.iter().sum::<f32>() + 4.0, 34.0),
@@ -931,6 +953,12 @@ fn checks_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
     for d in m.doctor.iter().filter(|d| !d.ok()) {
         rows.push((false, d.id.clone(), d.detail.clone()));
     }
+    // the names' column: as wide as the widest name on one line (English's are long), at most 45 % of the card
+    let nw = rows
+        .iter()
+        .map(|(_, n, _)| kit::measure(ui, rich(n.as_str(), 13.0, Weight::Semibold, p.text)).x)
+        .fold(96.0f32, f32::max)
+        .min(c.width() * 0.45);
     for (ok, name, detail) in rows {
         if y + 34.0 > c.bottom() {
             break;
@@ -947,14 +975,14 @@ fn checks_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
             Color32::WHITE,
         );
         let n = rich(name, 13.0, Weight::Semibold, p.text);
-        let nh = kit::galley(ui, n.clone(), Some(96.0)).size().y;
-        kit::label_wrapped(ui, Pos2::new(r.left() + 28.0, r.center().y - nh / 2.0), 96.0, n);
+        let nh = kit::measure(ui, n.clone()).y;
+        kit::label_clipped(ui, Pos2::new(r.left() + 28.0, r.center().y - nh / 2.0), nw, n);
         let d = rich(detail, 12.0, Weight::Regular, p.text2);
         let h = kit::measure(ui, d.clone()).y;
         kit::label_clipped(
             ui,
-            Pos2::new(r.left() + 28.0 + 96.0 + 10.0, r.center().y - h / 2.0),
-            r.width() - 134.0,
+            Pos2::new(r.left() + 28.0 + nw + 10.0, r.center().y - h / 2.0),
+            r.width() - 38.0 - nw,
             d,
         );
         y += 34.0;
