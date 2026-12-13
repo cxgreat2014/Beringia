@@ -47,4 +47,5 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `input.scroll_speed` | string | `slow`, `medium`, `fast` | `medium` | — | The wheel in the desktop window: ×0.5, ×1, ×2 (the pointer is absolute: its speed is Windows') |
 | `startup.autostart` | bool | `true`, `false` | `false` | — | Start macOS at Windows sign-in (beringia.exe registers it) |
 | `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or sleeps (sleep: not available yet) |
+| `disk.auto_snapshots` | bool | `true`, `false` | `true` | — | beringia.exe takes a snapshot of the system disk at the first start of a day (and before an update) and keeps the newest seven automatic ones (`crates/app/src/snapshots.rs`) |
 | `dev.queue` | string | path or `""` | `""` | — | Developer mode: the run queue's reader (r0's `runq-list.py`) whose JSON beringia.exe's queue page shows |

@@ -11,6 +11,7 @@ pub mod instance;
 pub mod model;
 pub mod prefs_file;
 pub mod preview;
+pub mod snapshots;
 pub mod theme;
 pub mod tray;
 pub mod ui;

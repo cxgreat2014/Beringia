@@ -183,9 +183,11 @@ impl List<'_> {
     pub fn row_with(&mut self, title: &str, sub: Option<&str>, tweight: Weight, mut controls: impl FnMut(&mut Row)) {
         let p = self.p;
         // measure the controls
+        // the controls' ids: the title and its line (two snapshots of a kind share a title)
+        let key = format!("{title}\u{1}{}", sub.unwrap_or(""));
         let mut dry = Row {
             ui: self.ui,
-            key: title.to_string(),
+            key: key.clone(),
             p,
             right: self.x + self.w - 16.0,
             cy: 0.0,
@@ -216,7 +218,7 @@ impl List<'_> {
         }
         let mut row = Row {
             ui: self.ui,
-            key: title.to_string(),
+            key,
             p,
             right: self.x + self.w - 16.0,
             cy: rect.center().y,

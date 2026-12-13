@@ -31,6 +31,11 @@ pub enum Action {
     Sleep,
     OpenDesktop,
     SetWindowMode(WindowMode),
+    /// snapshots of the system disk (snapshots.rs; only while macOS is off)
+    TakeSnapshot,
+    RestoreSnapshot(String),
+    DeleteSnapshot(String),
+    SetAutoSnapshots(bool),
     /// reserve `gib` GiB for macOS in .wslconfig and restart WSL (only while macOS is off; the user agreed)
     ReserveMemory(u32),
     /// write configuration keys (`beringia config set KEY VALUE`, in order); the model already shows them
@@ -56,6 +61,10 @@ impl Action {
             Action::CreateDisk { .. } => "create_disk",
             Action::Configure(_) => "configure",
             Action::ReserveMemory(_) => "reserve_memory",
+            Action::TakeSnapshot => "take_snapshot",
+            Action::RestoreSnapshot(_) => "restore_snapshot",
+            Action::DeleteSnapshot(_) => "delete_snapshot",
+            Action::SetAutoSnapshots(_) => "set_auto_snapshots",
         }
     }
 }
@@ -284,7 +293,18 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
-            Action::ReserveMemory(_) => {
+            Action::SetAutoSnapshots(on) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if let Some(s) = self.snapshots.as_mut() {
+                    s.0 = *on;
+                }
+            }
+            Action::TakeSnapshot
+            | Action::RestoreSnapshot(_)
+            | Action::DeleteSnapshot(_)
+            | Action::ReserveMemory(_) => {
                 if !matches!(self.machine.power, Power::Off { .. }) {
                     return Err(Blocked::AlreadyRunning);
                 }

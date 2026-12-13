@@ -241,6 +241,16 @@ pub struct Strings {
     pub reserve_apply: &'static str,
     pub reserve_off_first: &'static str,
     pub windows_default: &'static str,
+    pub snap_daily: &'static str,
+    pub snap_update: &'static str,
+    pub snap_manual: &'static str,
+    pub take_snapshot: &'static str,
+    pub take: &'static str,
+    pub delete: &'static str,
+    pub off_only: &'static str,
+    pub restore_title: &'static str,
+    pub restore_body: &'static str,
+    pub snapshot_note_short: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

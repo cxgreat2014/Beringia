@@ -126,9 +126,17 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Snapshot {
+    /// a demo's name; the backend leaves it empty and the page names it by `kind`
+    #[serde(default)]
     pub name: String,
     pub when: String,
     pub size_bytes: u64,
+    /// the snapshot's id (snapshots.rs: YYYYMMDD-HHMMSS)
+    #[serde(default)]
+    pub id: String,
+    /// "manual", "daily" or "update"
+    #[serde(default)]
+    pub kind: String,
 }
 
 pub trait Backend {

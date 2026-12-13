@@ -242,18 +242,24 @@ mod win {
 
     /// Writes a differencing child's changes into its parent (the child stays, now empty of meaning: delete it).
     pub fn merge_into_parent(child: &Path) -> Result<(), String> {
-        let disk = open(child)?;
+        merge(child, 1, 2)
+    }
+
+    /// From the chain whose leaf is `leaf`: the file `source` levels up (1: the leaf) merged into the one `target`
+    /// levels up; the files between them and below are re-linked to the target (the merged file can then go).
+    pub fn merge(leaf: &Path, source: u32, target: u32) -> Result<(), String> {
+        let disk = open(leaf)?;
         let mut p = MERGE_VIRTUAL_DISK_PARAMETERS {
             Version: MERGE_VIRTUAL_DISK_VERSION_2,
             ..Default::default()
         };
-        p.Anonymous.Version2.MergeSourceDepth = 1;
-        p.Anonymous.Version2.MergeTargetDepth = 2;
+        p.Anonymous.Version2.MergeSourceDepth = source;
+        p.Anonymous.Version2.MergeTargetDepth = target;
         // SAFETY: valid parameters
         check(
             unsafe { MergeVirtualDisk(disk.0, MERGE_VIRTUAL_DISK_FLAG_NONE, &p, None) },
             "merge",
-            child,
+            leaf,
         )
     }
 }

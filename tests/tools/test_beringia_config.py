@@ -124,6 +124,7 @@ class TestConfigModule(unittest.TestCase):
             ("input.scroll_speed", "fast", "fast"),
             ("startup.autostart", "true", True),
             ("startup.on_close", "sleep", "sleep"),
+            ("disk.auto_snapshots", "false", False),
         ]:
             bconfig.set_value(key, text, self.cfg_path, from_str=True)
             self.assertEqual(bconfig.get_value(key, self.cfg_path), val)

@@ -74,26 +74,149 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             ui.label(kit::rich(text, 12.0, Weight::Semibold, p.red_text));
         }
     });
+    let off = matches!(m.machine.power, crate::model::machine::Power::Off { .. });
+    let mut act: Option<Action> = None;
     cols.right(ui, |ui| {
         form::section(ui, p, s.snapshots, Some(s.snapshot_note), |l| {
             if let Some((_, list)) = &m.snapshots {
                 for snap in list {
-                    let sub = format!("{} · {}", snap.when, s.auto_tag);
-                    l.row_with(&snap.name, Some(&sub), Weight::Semibold, |r: &mut Row| {
-                        r.tinted(s.restore, true);
+                    let name = snapshot_name(s, snap);
+                    let sub = if snap.kind == "manual" {
+                        snap.when.clone()
+                    } else {
+                        format!("{} · {}", snap.when, s.auto_tag)
+                    };
+                    l.row_with(&name, Some(&sub), Weight::Semibold, |r: &mut Row| {
+                        if r.tinted(s.restore, off) {
+                            act = Some(Action::RestoreSnapshot(snap.id.clone()));
+                        }
+                        if r.plain(s.delete, off) {
+                            act = Some(Action::DeleteSnapshot(snap.id.clone()));
+                        }
                         r.value(&bytes(snap.size_bytes), 12.0, Weight::Regular, p.text2);
                     });
                 }
             }
+            l.row(
+                s.take_snapshot,
+                Some(if off { s.snapshot_note_short } else { s.off_only }),
+                |r: &mut Row| {
+                    if r.tinted(s.take, off && d.is_some()) {
+                        act = Some(Action::TakeSnapshot);
+                    }
+                },
+            );
             l.row(s.auto_snapshots, Some(s.auto_snapshots_hint), |r: &mut Row| {
-                r.switch(s.auto_snapshots, &mut auto);
+                if r.switch(s.auto_snapshots, &mut auto) {
+                    act = Some(Action::SetAutoSnapshots(auto));
+                }
             });
         });
     });
     cols.end(ui);
+    match act {
+        // restoring discards what was written since: the sheet asks first
+        Some(Action::RestoreSnapshot(id)) => app.state.confirm_restore = Some(id),
+        Some(a) => app.act(a),
+        None => {}
+    }
     if app.state.new_disk {
         new_disk_sheet(ui, app, p);
     }
+    if app.state.confirm_restore.is_some() {
+        restore_sheet(ui, app, p);
+    }
+}
+
+/// A snapshot's name: a demo's own, else by its kind.
+fn snapshot_name(s: &Strings, snap: &crate::backend::Snapshot) -> String {
+    if !snap.name.is_empty() {
+        return snap.name.clone();
+    }
+    match snap.kind.as_str() {
+        "daily" => s.snap_daily,
+        "update" => s.snap_update,
+        _ => s.snap_manual,
+    }
+    .to_string()
+}
+
+/// 恢复: what it discards, and the user's yes.
+fn restore_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
+    let s = t(app.state.lang);
+    let Some(id) = app.state.confirm_restore.clone() else {
+        return;
+    };
+    let name = app
+        .model
+        .snapshots
+        .as_ref()
+        .and_then(|(_, l)| l.iter().find(|x| x.id == id))
+        .map(|x| format!("{} {}", snapshot_name(s, x), x.when))
+        .unwrap_or_default();
+    let title = s.restore_title.replace("{}", &name);
+    let screen = ui.ctx().content_rect();
+    let width = 520.0;
+    egui::Area::new(egui::Id::unique("restore-sheet"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(screen.center())
+        .show(ui.ctx(), |ui| {
+            ui.painter().with_clip_rect(screen).rect_filled(
+                screen,
+                CornerRadius::same(26),
+                Color32::from_rgba_unmultiplied(30, 30, 40, 71),
+            );
+            let top = ui.cursor().min;
+            let bg = kit::slot(ui);
+            let inner = Rect::from_min_size(top + Vec2::new(24.0, 22.0), Vec2::new(width - 48.0, 2_000.0));
+            let bottom = kit::place(ui, inner, |ui| {
+                ui.response()
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, &title));
+                let a = kit::label_wrapped(
+                    ui,
+                    ui.cursor().min,
+                    inner.width(),
+                    kit::rich(&title, 18.0, Weight::Bold, p.text),
+                );
+                let b = kit::label_wrapped(
+                    ui,
+                    Pos2::new(a.left(), a.bottom() + 6.0),
+                    inner.width(),
+                    kit::rich(s.restore_body, 12.0, Weight::Regular, p.text2),
+                );
+                let row = Rect::from_min_size(
+                    Pos2::new(inner.left(), b.bottom() + 18.0),
+                    Vec2::new(inner.width(), 32.0),
+                );
+                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.restore, true, true);
+                if yes.clicked() {
+                    app.act(Action::RestoreSnapshot(id.clone()));
+                    app.state.confirm_restore = None;
+                }
+                let (no, _) = form::head_button(ui, p, yr.left() - 10.0, row.center().y, s.cancel, false, true);
+                if no.clicked() {
+                    app.state.confirm_restore = None;
+                }
+                ui.allocate_rect(Rect::from_min_max(a.min, row.max), Sense::hover());
+                row.bottom()
+            });
+            let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            kit::fill_slot(
+                ui,
+                bg,
+                card,
+                22.0,
+                p.sheet,
+                Some(kit::shadow(30, 70, Color32::from_black_alpha(77))),
+            );
+            ui.painter().rect_stroke(
+                card,
+                CornerRadius::same(22),
+                Stroke::new(0.5, p.control_ring),
+                egui::StrokeKind::Outside,
+            );
+        });
 }
 
 /// The system disk (canvas section 系统盘: padding 18 22, gap 12): its icon, name and file, the kind chip and

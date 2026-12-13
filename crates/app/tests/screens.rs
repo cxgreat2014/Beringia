@@ -257,6 +257,63 @@ fn memory_beyond_the_reservation() {
     }
 }
 
+/// G3.3: snapshots are taken, deleted and restored (restoring after a yes) only while macOS is off.
+#[test]
+fn snapshots() {
+    use beringia_app::backend::Snapshot;
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        let snap = |id: &str, kind: &str| Snapshot {
+            name: String::new(),
+            when: format!("2026-12-{} 09:00", &id[6..8]),
+            size_bytes: 1 << 30,
+            id: id.into(),
+            kind: kind.into(),
+        };
+        h.state_mut().model.snapshots = Some((
+            true,
+            vec![
+                snap("20261214-090000", "daily"),
+                snap("20261213-090000", "daily"),
+                snap("20261212-090000", "manual"),
+            ],
+        ));
+        h.run();
+        has(
+            &h,
+            &["每日快照", "手动快照", "现在拍一个快照", "2026-12-14 09:00 · 自动"],
+        );
+        if !off {
+            has(&h, &["关闭 macOS 后才能操作"]);
+            h.query_all_by_label("删除").next().unwrap().click();
+            h.get_by_label("拍摄").click();
+            h.run();
+            assert!(h.state().backend_actions().is_empty(), "nothing while macOS runs");
+            continue;
+        }
+        h.get_by_label("拍摄").click();
+        h.run();
+        h.query_all_by_label("删除").nth(1).unwrap().click();
+        h.run();
+        assert_eq!(
+            h.state().backend_actions(),
+            vec![Action::TakeSnapshot, Action::DeleteSnapshot("20261213-090000".into())]
+        );
+        h.query_all_by_label("恢复").nth(2).unwrap().click();
+        h.run();
+        has(&h, &["恢复到「手动快照 2026-12-12 09:00」？"]);
+        assert_eq!(h.state().backend_actions().len(), 2, "not before the yes");
+        h.query_all_by_label("恢复").last().unwrap().click();
+        h.run();
+        assert_eq!(
+            h.state().backend_actions().last(),
+            Some(&Action::RestoreSnapshot("20261212-090000".into()))
+        );
+    }
+}
+
 #[test]
 fn storage() {
     for light in [true, false] {

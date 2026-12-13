@@ -436,12 +436,18 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
     use std::collections::VecDeque;
     use std::time::Instant;
     let mut path = String::new();
+    // the chain's files below the top (snapshots): their space counts as the disk's
+    let mut below: Vec<String> = Vec::new();
     let mut read_at: Option<Instant> = None;
     let mut grown: VecDeque<(Instant, u64)> = VecDeque::new();
     loop {
         if read_at.is_none_or(|r| r.elapsed() >= Duration::from_secs(60)) {
             if let Some(o) = c.output(&["config", "get", "disk.vhdx"]) {
                 path = o.trim().to_string();
+            }
+            if let Some((ch, auto)) = chain(&c) {
+                send_snapshots(&t, &ch, auto);
+                below = ch.files[..ch.files.len() - 1].to_vec();
             }
             read_at = Some(Instant::now());
         }
@@ -473,7 +479,12 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
                         present: true,
                         sparse: i.kind != crate::vhdx::Kind::Fixed,
                         size_bytes: i.virtual_size,
-                        used_bytes: i.physical_size,
+                        used_bytes: i.physical_size
+                            + below
+                                .iter()
+                                .filter_map(|f| crate::vhdx::info(std::path::Path::new(f)).ok())
+                                .map(|x| x.physical_size)
+                                .sum::<u64>(),
                     }
                 }
                 // a USB disk unplugged, a letter changed: the overview says so and Start is refused
@@ -534,6 +545,124 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(not(windows))]
     {
         let _ = (c, t);
+    }
+}
+
+/// The snapshot chain of the disk beringia config names (snapshots.rs), and whether automatic snapshots are on.
+#[cfg(windows)]
+fn chain(c: &WslCommand) -> Option<(crate::snapshots::Chain, bool)> {
+    use crate::snapshots::{base_of, chain_of, record_path};
+    let top = c.output(&["config", "get", "disk.vhdx"])?.trim().to_string();
+    if top.is_empty() {
+        return None;
+    }
+    let rec = std::fs::read_to_string(record_path(&base_of(&top))).ok();
+    let auto = c
+        .output(&["config", "get", "disk.auto_snapshots"])
+        .is_none_or(|o| o.trim() != "false");
+    Some((chain_of(&top, rec.as_deref()), auto))
+}
+
+/// The page's list: newest first, each with the space the changes after it take.
+#[cfg(windows)]
+fn send_snapshots(t: &Sender<Event>, ch: &crate::snapshots::Chain, auto: bool) {
+    let list = ch
+        .snaps
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, s)| super::Snapshot {
+            name: String::new(),
+            when: crate::snapshots::when(&s.id),
+            size_bytes: crate::vhdx::info(std::path::Path::new(&ch.files[i + 1]))
+                .map(|x| x.physical_size)
+                .unwrap_or(0),
+            id: s.id.clone(),
+            kind: s.kind.clone(),
+        })
+        .collect();
+    let _ = t.send(Event::Snapshots { auto, list });
+}
+
+/// Now as a snapshot id, YYYYMMDD-HHMMSS in local time.
+#[cfg(windows)]
+fn local_id() -> String {
+    // SAFETY: no arguments; returns the time by value
+    let n = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        n.wYear, n.wMonth, n.wDay, n.wHour, n.wMinute, n.wSecond
+    )
+}
+
+/// Change the chain (macOS off): the disk detached from WSL, the steps run, the record and disk.vhdx written, the
+/// page told. A failed step leaves the record as it was.
+#[cfg(windows)]
+fn change_chain(
+    c: &WslCommand,
+    t: &Sender<Event>,
+    f: impl FnOnce(&mut crate::snapshots::Chain) -> Vec<crate::snapshots::Op>,
+) -> Result<(), String> {
+    let (mut ch, auto) = chain(c).ok_or("no system disk (disk.vhdx)")?;
+    let _ = crate::disk::detach(std::path::Path::new(ch.top()));
+    let ops = f(&mut ch);
+    crate::snapshots::run(&ops)?;
+    let rec = crate::snapshots::record_path(&ch.files[0]);
+    std::fs::write(&rec, ch.to_json()).map_err(|e| format!("{rec}: {e}"))?;
+    if c.output(&["config", "set", "disk.vhdx", ch.top()]).is_none() {
+        return Err(format!("config set disk.vhdx {} failed", ch.top()));
+    }
+    send_snapshots(t, &ch, auto);
+    Ok(())
+}
+
+/// The snapshot buttons.
+fn snapshot_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
+    #[cfg(windows)]
+    {
+        let r = change_chain(c, t, |ch| match &a {
+            Action::TakeSnapshot => ch.take(&local_id(), "manual"),
+            Action::RestoreSnapshot(id) => match ch.snaps.iter().position(|s| &s.id == id) {
+                Some(i) => ch.restore(i, &local_id()),
+                None => Vec::new(),
+            },
+            Action::DeleteSnapshot(id) => match ch.snaps.iter().position(|s| &s.id == id) {
+                Some(i) => ch.delete(i),
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        });
+        if let Err(e) = r {
+            let _ = t.send(Event::Log {
+                lines: vec![format!("snapshot: {e}")],
+            });
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, a);
+        let _ = t.send(Event::Log {
+            lines: vec!["snapshot: the system disk's snapshots are Windows'".into()],
+        });
+    }
+}
+
+/// At Start, automatic snapshots on and none today: one, then the automatic ones beyond seven deleted.
+#[cfg(windows)]
+fn daily_snapshot(c: &WslCommand, t: &Sender<Event>) {
+    let Some((ch, true)) = chain(c) else { return };
+    let id = local_id();
+    if !ch.wants_daily(&id[..8]) {
+        return;
+    }
+    if let Err(e) = change_chain(c, t, |ch| {
+        let mut ops = ch.take(&id, "daily");
+        ops.extend(ch.prune(7));
+        ops
+    }) {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("snapshot: the day's was not taken: {e}")],
+        });
     }
 }
 
@@ -651,6 +780,9 @@ impl Backend for WslBackend {
             Action::Start => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || {
+                    // the day's snapshot first, when they are on (G3.3: before macOS writes anything today)
+                    #[cfg(windows)]
+                    daily_snapshot(&c, &t);
                     // the user's system disk first, when there is one (it is gone after a restart of WSL)
                     #[cfg(windows)]
                     if let Some(p) = c
@@ -679,6 +811,22 @@ impl Backend for WslBackend {
             Action::CreateDisk { path, size, sparse } => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
+            Action::TakeSnapshot | Action::RestoreSnapshot(_) | Action::DeleteSnapshot(_) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || snapshot_action(&c, &t, action));
+            }
+            Action::SetAutoSnapshots(on) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    if c.output(&["config", "set", "disk.auto_snapshots", &on.to_string()])
+                        .is_none()
+                    {
+                        let _ = t.send(Event::Log {
+                            lines: vec!["beringia: config set disk.auto_snapshots failed".into()],
+                        });
+                    }
+                });
             }
             Action::ReserveMemory(gib) => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());

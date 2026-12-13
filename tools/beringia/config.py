@@ -76,6 +76,7 @@ def default_config():
         "disk": {
             "vhdx": "",
             "ptuuid": "",
+            "auto_snapshots": True,
         },
         "dev": {
             "queue": "",
@@ -156,6 +157,7 @@ SCHEMA = {
     # the user's system disk (tools/beringia/disk.py): its VHDX on Windows, and its partition table's GUID in WSL
     "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
     "disk.ptuuid": lambda v, fs: _validate_ptuuid("disk.ptuuid", v, fs),
+    "disk.auto_snapshots": lambda v, fs: _validate_bool("disk.auto_snapshots", v, fs),
     # beringia.exe's configuration page (docs/config.md: where each takes effect)
     "display.scale": lambda v, fs: _validate_choice("display.scale", v, ("default", "larger", "space"), fs),
     "display.refresh": lambda v, fs: _validate_int_choice("display.refresh", v, (60, 120, 144), fs),

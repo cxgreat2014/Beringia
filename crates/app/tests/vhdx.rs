@@ -62,3 +62,52 @@ fn errors_name_the_file() {
     let e = vhdx::info(&p).unwrap_err();
     assert!(e.contains("missing.vhdx"), "{e}");
 }
+
+/// G3.3: a chain of snapshots on real files — taken, the middle one deleted (merged, the leaf re-linked), restored, the
+/// newest deleted; every file left opens, and the leaf is still the disk's size.
+#[test]
+fn a_snapshot_chain() {
+    use beringia_app::snapshots::{run, Chain};
+    let d = tmp("chain");
+    std::fs::create_dir_all(&d).unwrap();
+    let base = d.join("我的 Mac.vhdx");
+    vhdx::create(&base, 128 * MIB, Kind::Dynamic, &mut |_, _| {}).unwrap();
+    let mut ch = Chain::new(&base.to_string_lossy());
+    for (id, kind) in [
+        ("20261214-090000", "daily"),
+        ("20261214-100000", "manual"),
+        ("20261214-110000", "update"),
+    ] {
+        run(&ch.take(id, kind)).unwrap();
+    }
+    let opens = |ch: &Chain| {
+        for f in &ch.files {
+            let i = vhdx::info(std::path::Path::new(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+            assert_eq!(i.virtual_size, 128 * MIB);
+        }
+        assert_eq!(
+            vhdx::info(std::path::Path::new(ch.top())).unwrap().kind,
+            if ch.files.len() > 1 {
+                Kind::Differencing
+            } else {
+                Kind::Dynamic
+            }
+        );
+    };
+    opens(&ch);
+    // the middle snapshot: F2 merged into F1 from the leaf; the leaf F3 now hangs from F1
+    run(&ch.delete(1)).unwrap();
+    assert_eq!(ch.files.len(), 3);
+    opens(&ch);
+    // back to the first snapshot
+    run(&ch.restore(0, "20261214-120000")).unwrap();
+    assert_eq!(ch.files.len(), 2);
+    opens(&ch);
+    // the newest (and only) snapshot deleted: the leaf merged into F0, which macOS writes again
+    run(&ch.delete(0)).unwrap();
+    assert_eq!(ch.files, vec![base.to_string_lossy().to_string()]);
+    opens(&ch);
+    let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left.len(), 1, "only the user's disk is left: {left:?}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
