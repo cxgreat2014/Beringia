@@ -2,12 +2,17 @@
 //! What the window shows, built only from the backend's events; what the user asks for, as actions. The model
 //! refuses an action that cannot be carried out now (with the reason), so the backend never sees it.
 pub mod machine;
+pub mod queue;
+pub mod settings;
 pub mod storage;
+pub mod updates;
 
-use crate::backend::{Backend, Event, Figures, PhaseState};
+use crate::backend::{Backend, Event, Figures, PhaseState, Snapshot};
 use machine::{LastRun, Machine, Phase, Power};
 pub use storage::{DiskWarning, Storage};
 
+/// Samples the charts keep: one a second, a minute.
+pub const HISTORY: usize = 60;
 /// Lines of the system log kept for the overview (and for a failed boot's tail).
 const LOG_KEEP: usize = 500;
 const FAILED_TAIL: usize = 20;
@@ -60,6 +65,15 @@ pub struct Model {
     pub log: Vec<String>,
     pub wsl_up: bool,
     pub dev_mode: bool,
+    /// the figures of the last HISTORY samples, oldest first
+    pub history: std::collections::VecDeque<Figures>,
+    pub config: Option<settings::Config>,
+    pub network: Option<(bool, String)>,
+    pub updates: Option<updates::Updates>,
+    pub queue: Option<queue::Queue>,
+    pub snapshots: Option<(bool, Vec<Snapshot>)>,
+    pub disk_usage: Option<[u64; 5]>,
+    pub last_run: Option<(u64, Option<f32>, bool, String)>,
 }
 
 impl Model {
@@ -152,7 +166,31 @@ impl Model {
                     growth_last_hour,
                 })
             }
-            Event::Figures(f) => self.figures = Some(f),
+            Event::Figures(f) => {
+                self.history.push_back(f.clone());
+                while self.history.len() > HISTORY {
+                    self.history.pop_front();
+                }
+                self.figures = Some(f)
+            }
+            Event::Config(c) => self.config = Some(c),
+            Event::Network { connected, via } => self.network = Some((connected, via)),
+            Event::Updates(u) => self.updates = Some(u),
+            Event::Queue(q) => self.queue = Some(q),
+            Event::Snapshots { auto, list } => self.snapshots = Some((auto, list)),
+            Event::DiskUsage {
+                system,
+                apps,
+                docs,
+                other,
+                free,
+            } => self.disk_usage = Some([system, apps, docs, other, free]),
+            Event::LastRun {
+                ran_s,
+                desktop_s,
+                clean,
+                when,
+            } => self.last_run = Some((ran_s, desktop_s, clean, when)),
             Event::Version { product, build } => self.machine.version = Some((product, build)),
         }
     }

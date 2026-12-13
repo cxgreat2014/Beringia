@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Each screen of the design canvas, driven through its accessibility tree with the scripted backend, light and dark.
+use std::path::PathBuf;
+
+use beringia_app::app::{App, Page};
+use beringia_app::backend::fake::FakeBackend;
+use beringia_app::model::Action;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+
+fn app(script: &str, light: bool) -> App {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/scripts")
+        .join(script);
+    let mut a = App::new(Box::new(FakeBackend::from_script(&path).unwrap()));
+    a.state.theme_pin = Some(light);
+    a
+}
+
+fn harness(a: App) -> Harness<'static, App> {
+    let mut h = Harness::builder().with_size(egui::vec2(1240.0, 800.0)).build_ui_state(
+        |ui, a: &mut App| {
+            a.frame(ui);
+        },
+        a,
+    );
+    h.run();
+    h
+}
+
+fn has(h: &Harness<'_, App>, labels: &[&str]) {
+    for l in labels {
+        assert!(
+            h.query_all_by_label_contains(l).next().is_some(),
+            "no {l:?} on the screen"
+        );
+    }
+}
+
+#[test]
+fn overview_running() {
+    for light in [true, false] {
+        let h = harness(app("demo_running.json", light));
+        has(
+            &h,
+            &[
+                "我的 Mac",
+                "正在运行",
+                "macOS 26.5.1 (25F80)",
+                "打开桌面",
+                "整窗",
+                "无边框",
+                "睡眠",
+                "重启",
+                "关机",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "处理器",
+                "8 核",
+                "内存",
+                "8 GB",
+                "1920 × 1080",
+                "系统盘",
+                "网络",
+                "声音",
+                "系统日志",
+                "login complete",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "App 内存",
+                "联动内存",
+                "被压缩",
+                "已缓存文件",
+                "已使用的交换",
+                "每个核心",
+            ],
+        );
+    }
+}
+
+#[test]
+fn overview_off() {
+    for light in [true, false] {
+        let mut h = harness(app("demo_off.json", light));
+        has(
+            &h,
+            &[
+                "已关机",
+                "启动前检查",
+                "可以启动",
+                "系统日志 · 上次运行",
+                "正常关机",
+                "macOS halted",
+            ],
+        );
+        h.get_by_label("启动").click();
+        h.run();
+        assert_eq!(h.state().backend_actions(), vec![Action::Start]);
+        has(&h, &["正在启动"]);
+    }
+}
+
+#[test]
+fn settings() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Settings;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "配置",
+                "处理器与内存",
+                "本机共 16 个逻辑处理器",
+                "显示",
+                "分辨率",
+                "刷新率",
+                "144 Hz",
+                "声音",
+                "麦克风",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "键盘与鼠标",
+                "Windows 键用作 Command",
+                "自然滚动",
+                "鼠标速度",
+                "启动",
+                "关闭桌面窗口时",
+                "1 项改动在重启后生效",
+            ],
+        );
+    }
+}
+
+#[test]
+fn storage() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Storage;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "存储",
+                "在资源管理器中显示",
+                "新建系统盘",
+                "D:\\Beringia\\我的 Mac.vhdx",
+                "磁盘文件",
+                "移动…",
+                "稀疏",
+                "预制",
+            ],
+        );
+        has(&h, &["扩容…", "压缩", "快照", "安装更新前", "恢复", "自动快照"]);
+    }
+}
+
+#[test]
+fn new_disk_sheet() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        h.get_by_label("新建系统盘").click();
+        h.run();
+        has(
+            &h,
+            &[
+                "新建一个空白的 VHDX",
+                "选择…",
+                "文件名",
+                "大小",
+                "动态扩展 VHDX",
+                "固定大小 VHDX",
+                "取消",
+                "创建",
+            ],
+        );
+        h.get_by_label("取消").click();
+        h.run();
+        assert!(h.query_all_by_label_contains("固定大小 VHDX").next().is_none());
+    }
+}
+
+#[test]
+fn updates() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Updates;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "安装与更新",
+                "有可用更新",
+                "macOS 26.7.3 (25G342)",
+                "暂停",
+                "当前版本",
+                "已是最新",
+                "自动检查更新",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "自动下载更新",
+                "安装前自动建快照",
+                "重新安装 macOS",
+                "从苹果下载安装器",
+                "新建空白磁盘",
+                "启动苹果的安装器",
+                "继续",
+            ],
+        );
+    }
+}
+
+#[test]
+fn queue_dev_mode_only() {
+    let h = harness(app("demo_running.json", true));
+    assert!(
+        h.query_by_label("测试队列").is_none(),
+        "no queue outside developer mode"
+    );
+    let mut a = app("demo_running.json", true);
+    a.state.dev_mode = true;
+    let mut h = harness(a);
+    h.get_by_label("测试队列").click();
+    h.run();
+    has(
+        &h,
+        &[
+            "暂停队列",
+            "提交任务",
+            "正在运行",
+            "嫁接实验 3c",
+            "等待中 · 按优先级",
+            "显示验收",
+            "机器事件",
+        ],
+    );
+}
+
+#[test]
+fn wsl_down_is_shown() {
+    // the state is shown on the screen; that it recovers by itself is tests/model.rs's wsl_down_then_up
+    let h = harness(app("wsl_down.json", true));
+    assert!(!h.state().model.wsl_up);
+    has(&h, &["WSL 不可用"]);
+}

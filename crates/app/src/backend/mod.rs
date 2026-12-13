@@ -5,6 +5,9 @@
 use serde::Deserialize;
 
 use crate::model::machine::Phase;
+use crate::model::queue::Queue;
+use crate::model::settings::Config;
+use crate::model::updates::Updates;
 use crate::model::Action;
 
 pub mod fake;
@@ -81,6 +84,39 @@ pub enum Event {
         product: String,
         build: String,
     },
+    Config(Config),
+    Network {
+        connected: bool,
+        via: String,
+    },
+    Updates(Updates),
+    Queue(Queue),
+    Snapshots {
+        auto: bool,
+        list: Vec<Snapshot>,
+    },
+    /// what macOS uses its disk for, in bytes (system, applications, documents, other, free)
+    DiskUsage {
+        system: u64,
+        apps: u64,
+        docs: u64,
+        other: u64,
+        free: u64,
+    },
+    /// the run before this one: how long it ran, its boot to the desktop, how it ended
+    LastRun {
+        ran_s: u64,
+        desktop_s: Option<f32>,
+        clean: bool,
+        when: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub when: String,
+    pub size_bytes: u64,
 }
 
 pub trait Backend {
@@ -88,4 +124,8 @@ pub trait Backend {
     fn poll(&mut self) -> Vec<Event>;
     /// Carry out an action; its effects come back as events.
     fn act(&mut self, action: Action);
+    /// The actions carried out so far, where the backend keeps them (the scripted one does, for tests).
+    fn acted(&self) -> Vec<Action> {
+        Vec::new()
+    }
 }

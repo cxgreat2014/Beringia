@@ -56,4 +56,8 @@ impl Backend for FakeBackend {
         }
         self.acted.push(action);
     }
+
+    fn acted(&self) -> Vec<Action> {
+        self.acted.clone()
+    }
 }

@@ -1,0 +1,159 @@
+{
+ "frames": [
+  [
+   {
+    "kind": "wsl",
+    "up": true
+   },
+   {
+    "kind": "version",
+    "product": "26.5.1",
+    "build": "25F80"
+   },
+   {
+    "kind": "config",
+    "cpus": 8,
+    "host_cpus": 16,
+    "memory_gb": 8,
+    "host_memory_gb": 32,
+    "cpu_model": "Intel Core i7",
+    "width": 1920,
+    "height": 1080,
+    "scale": "default",
+    "refresh": 60,
+    "refresh_options": [
+     60,
+     120,
+     144
+    ],
+    "audio_out": "扬声器 (Realtek Audio)",
+    "audio_in": "麦克风阵列",
+    "mic_on_demand": true,
+    "win_as_cmd": true,
+    "natural_scroll": true,
+    "mouse_speed": "medium",
+    "autostart": false,
+    "on_close_sleep": true,
+    "pending_restart": 1
+   },
+   {
+    "kind": "disk",
+    "path": "D:\\Beringia\\我的 Mac.vhdx",
+    "present": true,
+    "sparse": true,
+    "size_bytes": 256000000000,
+    "used_bytes": 118000000000
+   },
+   {
+    "kind": "host_disk",
+    "drive": "D:",
+    "free_bytes": 412000000000,
+    "growth_last_hour": 100000000
+   },
+   {
+    "kind": "network",
+    "connected": true,
+    "via": "经 Windows 共享上网"
+   },
+   {
+    "kind": "disk_usage",
+    "system": 38000000000,
+    "apps": 31000000000,
+    "docs": 27000000000,
+    "other": 18000000000,
+    "free": 142000000000
+   },
+   {
+    "kind": "snapshots",
+    "auto": true,
+    "list": [
+     {
+      "name": "安装更新前",
+      "when": "2026-12-13 23:40",
+      "size_bytes": 1200000000
+     },
+     {
+      "name": "每日快照",
+      "when": "2026-12-13 09:00",
+      "size_bytes": 640000000
+     }
+    ]
+   },
+   {
+    "kind": "updates",
+    "beringia_version": "0.1.0",
+    "beringia_up_to_date": true,
+    "auto_check": true,
+    "macos_available": {
+     "version": "26.7.3",
+     "build": "25G342",
+     "downloaded_bytes": 13200000000,
+     "total_bytes": 18400000000,
+     "eta_s": 240
+    },
+    "auto_download": true,
+    "snapshot_before": true
+   },
+   {
+    "kind": "queue",
+    "paused": false,
+    "running": {
+     "id": "j1",
+     "name": "嫁接实验 3c",
+     "sub": "整机 · 23:54 提交",
+     "progress": "登录 · 0:14"
+    },
+    "waiting": [
+     {
+      "id": "j2",
+      "name": "显示验收",
+      "sub": "整机",
+      "progress": null
+     },
+     {
+      "id": "j3",
+      "name": "开机记录",
+      "sub": "整机",
+      "progress": null
+     }
+    ],
+    "events": [
+     [
+      "WSL 重启",
+      "23:40"
+     ]
+    ]
+   },
+   {
+    "kind": "status",
+    "state": "stopped",
+    "run_id": ""
+   },
+   {
+    "kind": "last_run",
+    "ran_s": 8040,
+    "desktop_s": 27.6,
+    "clean": true,
+    "when": "今天 23:31"
+   },
+   {
+    "kind": "log",
+    "lines": [
+     "23:31:10  beringia  macOS halted; disk closed"
+    ]
+   }
+  ]
+ ],
+ "on": {
+  "start": [
+   [
+    {
+     "kind": "phase",
+     "phase": "modules",
+     "state": "done",
+     "t": 0.4
+    }
+   ]
+  ]
+ }
+}

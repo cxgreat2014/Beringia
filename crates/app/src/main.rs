@@ -3,27 +3,23 @@
 //! system backdrop (Mica) and the window commands of the title area.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use beringia_app::app::{root, AppState};
+use beringia_app::app::App;
+use beringia_app::backend::fake::FakeBackend;
 use beringia_app::chrome::WindowCmd;
-use beringia_app::{fonts, theme};
+use beringia_app::theme;
 use egui::ViewportCommand;
 
 struct Window {
-    state: AppState,
+    app: App,
     maximised: bool,
 }
 
 impl Window {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        fonts::install(&cc.egui_ctx);
-        let state = AppState {
-            backdrop: backdrop(cc),
-            ..Default::default()
-        };
-        Window {
-            state,
-            maximised: false,
-        }
+        // the backend of WSL and Windows comes with task G2; until then an empty scripted one
+        let mut app = App::new(Box::<FakeBackend>::default());
+        app.state.backdrop = backdrop(cc);
+        Window { app, maximised: false }
     }
 }
 
@@ -68,7 +64,7 @@ fn backdrop(_: &eframe::CreationContext<'_>) -> bool {
 
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        match root(ui, &mut self.state) {
+        match self.app.frame(ui) {
             Some(WindowCmd::Close) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
             Some(WindowCmd::Minimise) => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
             Some(WindowCmd::Zoom) => {
