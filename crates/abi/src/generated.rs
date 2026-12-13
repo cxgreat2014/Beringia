@@ -27,6 +27,7 @@ pub const BERINGIA_BLOCK_MAX_SEGS: u32 = 16;
 pub const BERINGIA_BLOCK_READ: u32 = 0;
 pub const BERINGIA_BLOCK_WRITE: u32 = 1;
 pub const BERINGIA_BLOCK_FLUSH: u32 = 2;
+pub const BERINGIA_BLOCK_UNMAP: u32 = 3;
 pub const BERINGIA_INPUT_MAX_BATCH: u32 = 16;
 pub const BERINGIA_INPUT_KEY: u32 = 1;
 pub const BERINGIA_INPUT_POINTER: u32 = 2;

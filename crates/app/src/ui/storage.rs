@@ -70,7 +70,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 r.value(&v, 13.0, Weight::Semibold, p.text);
             });
             l.row(s.reclaim, Some(s.reclaim_hint), |r: &mut Row| {
-                r.tinted(s.compact, d.map(|d| d.sparse).unwrap_or(false));
+                if r.tinted(s.compact, off && d.map(|d| d.sparse).unwrap_or(false)) {
+                    act = Some(Action::CompactDisk);
+                }
             });
         });
         if let Some(w) = m.storage.host_warning() {

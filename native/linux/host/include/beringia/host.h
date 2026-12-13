@@ -54,6 +54,7 @@
 #define bh_disk_open            BH_RENAME(_disk_open)
 #define bh_disk_rw              BH_RENAME(_disk_rw)
 #define bh_disk_sync            BH_RENAME(_disk_sync)
+#define bh_disk_discard         BH_RENAME(_disk_discard)
 #define bh_disk_close           BH_RENAME(_disk_close)
 #define bh_random               BH_RENAME(_random)
 #define bh_wallclock            BH_RENAME(_wallclock)
@@ -209,6 +210,9 @@ struct bh_disk_seg {
 void *bh_disk_open(const char *path, int writable, bh_u64 *size, int *direct);
 long long bh_disk_rw(void *disk, int write, const struct bh_disk_seg *seg, unsigned int nseg, bh_u64 off);
 long bh_disk_sync(void *disk);
+/* Give bytes [off, off + len) back to what is below the disk: a discard on a block device that takes them, a hole in a
+ * file; 0 also where neither is possible (the data stays), else a negative errno. May sleep. */
+long bh_disk_discard(void *disk, bh_u64 off, bh_u64 len);
 void bh_disk_close(void *disk);
 /* Random bytes from the host's CSPRNG; wall clock (UTC). */
 void bh_random(void *buf, unsigned long len);

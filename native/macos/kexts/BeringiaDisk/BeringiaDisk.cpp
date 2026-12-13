@@ -72,6 +72,8 @@ public:
 	bool start(IOService *provider) override;
 	void free() override;
 
+	IOReturn doUnmap(IOBlockStorageDeviceExtent *extents, UInt32 count,
+	    IOStorageUnmapOptions options) override;
 	IOReturn doEjectMedia() override { return kIOReturnUnsupported; }
 	IOReturn doFormatMedia(UInt64) override { return kIOReturnUnsupported; }
 	UInt32 doGetFormatCapacities(UInt64 *capacities, UInt32 maxCount) const override
@@ -211,6 +213,20 @@ BeringiaDisk::start(IOService *provider)
 	OSSafeReleaseNULL(protocol);
 	OSSafeReleaseNULL(device);
 
+	/*
+	 * TRIM: the features of the device below the block storage driver (IOStorage.h:60-71, kIOStorageFeaturesKey;
+	 * :112-121, kIOStorageFeatureUnmap). APFS then hands freed blocks to doUnmap, and the host gives them back to the
+	 * VHDX below, which a compaction on Windows can then shrink. Not on a read-only disk.
+	 */
+	if (!fReadOnly) {
+		OSDictionary *features = OSDictionary::withCapacity(1);
+		if (features) {
+			features->setObject(kIOStorageFeatureUnmap, kOSBooleanTrue);
+			setProperty(kIOStorageFeaturesKey, features);
+		}
+		OSSafeReleaseNULL(features);
+	}
+
 	/* Publishing before IOBSD can deadlock APFS against IOResources matching.
 	 * Wait on a separate thread, as a disk below a real controller would arrive
 	 * after the BSD resource rather than synchronously inside that matching. */
@@ -337,6 +353,50 @@ BeringiaDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	IOStorage::complete(completion, status,
 	    status == kIOReturnSuccess ? total : done);
 	return kIOReturnSuccess;
+}
+
+/* IOBlockStorageDevice.h:417-430: the extents, in blocks; BERINGIA_BLOCK_MAX_SEGS of them a host call. */
+IOReturn
+BeringiaDisk::doUnmap(IOBlockStorageDeviceExtent *extents, UInt32 count,
+    IOStorageUnmapOptions)
+{
+	IOReturn status = kIOReturnSuccess;
+
+	if (fReadOnly)
+		return kIOReturnNotWritable;
+	for (UInt32 i = 0; i < count; i++) {
+		if (extents[i].blockStart > fBlocks ||
+		    extents[i].blockCount > fBlocks - extents[i].blockStart)
+			return kIOReturnBadArgument;
+	}
+	IOLockLock(fLock);
+	for (UInt32 i = 0; i < count && status == kIOReturnSuccess;) {
+		UInt32 n = 0;
+		long callResult;
+
+		memset(fRequest, 0, sizeof(*fRequest));
+		fRequest->unit = 0;
+		fRequest->write = BERINGIA_BLOCK_UNMAP;
+		fRequest->result = -5; /* -EIO */
+		for (; i < count && n < BERINGIA_BLOCK_MAX_SEGS; i++) {
+			if (!extents[i].blockCount)
+				continue;
+			fRequest->seg[n].pa = extents[i].blockStart * BERINGIA_BLOCK_SIZE;
+			fRequest->seg[n].len = extents[i].blockCount * BERINGIA_BLOCK_SIZE;
+			n++;
+		}
+		if (!n)
+			break;
+		fRequest->nseg = n;
+		callResult = hostCall(fHostCall, BERINGIA_CALL_BLOCK_RW, fRequestPA, 0);
+		if (callResult != 0 || fRequest->result != 0) {
+			IOLog("BeringiaDisk: unmap of %u extents failed (call %ld, result %lld)\n",
+			    n, callResult, fRequest->result);
+			status = kIOReturnIOError;
+		}
+	}
+	IOLockUnlock(fLock);
+	return status;
 }
 
 extern "C" {

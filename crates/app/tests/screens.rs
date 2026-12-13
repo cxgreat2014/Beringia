@@ -314,6 +314,20 @@ fn snapshots() {
     }
 }
 
+/// G3.3: 压缩 gives back what macOS trimmed, only while macOS is off.
+#[test]
+fn compact() {
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        h.get_by_label("压缩").click();
+        h.run();
+        let want = if off { vec![Action::CompactDisk] } else { vec![] };
+        assert_eq!(h.state().backend_actions(), want);
+    }
+}
+
 /// G3.3: 扩容 asks for the new size; it is refused while there are snapshots.
 #[test]
 fn grow() {

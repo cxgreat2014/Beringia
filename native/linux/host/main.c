@@ -20,6 +20,8 @@
 #include <linux/kernel.h>
 #include <linux/fs.h>
 #include <linux/file.h>
+#include <linux/blkdev.h>
+#include <linux/falloc.h>
 #include <linux/random.h>
 #include <linux/timekeeping.h>
 #include <linux/mutex.h>
@@ -334,6 +336,37 @@ long bh_disk_sync(void *disk)
 	return vfs_fsync(d->f, 0);
 }
 EXPORT_SYMBOL(bh_disk_sync);
+
+/*
+ * macOS's TRIM. A block device (the user's VHDX, attached bare): blkdev_issue_discard, which itself counts a device that
+ * turns the discard down as done (block/blk-lib.c:85-103); one that takes no discard at all, as a dm-snapshot of the
+ * golden image, is left alone (bdev_max_discard_sectors 0, include/linux/blkdev.h:1416). A file: a hole
+ * (FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE); a file system without holes keeps the data.
+ */
+long bh_disk_discard(void *disk, bh_u64 off, bh_u64 len)
+{
+	struct bh_disk *d = disk;
+	struct inode *inode = file_inode(d->f);
+	long err;
+
+	if (!len)
+		return 0;
+	if (S_ISBLK(inode->i_mode)) {
+		struct block_device *bdev = file_bdev(d->f);
+
+		if (!bdev_max_discard_sectors(bdev))
+			return 0;
+		mutex_lock(&d->lock);
+		err = blkdev_issue_discard(bdev, off >> 9, len >> 9, GFP_KERNEL);
+		mutex_unlock(&d->lock);
+		return err;
+	}
+	mutex_lock(&d->lock);
+	err = vfs_fallocate(d->f, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, off, len);
+	mutex_unlock(&d->lock);
+	return err == -EOPNOTSUPP ? 0 : err;
+}
+EXPORT_SYMBOL(bh_disk_discard);
 
 void bh_disk_close(void *disk)
 {

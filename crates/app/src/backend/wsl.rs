@@ -694,6 +694,37 @@ fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
                 log(format!("moved to {dir}"));
                 send_snapshots(t, &m, auto);
             }
+            Action::CompactDisk => {
+                // what macOS trimmed is unallocated in the files; CompactVirtualDisk gives it back to the drive
+                let before: u64 = ch
+                    .files
+                    .iter()
+                    .filter_map(|f| crate::vhdx::info(Path::new(f)).ok())
+                    .map(|i| i.physical_size)
+                    .sum();
+                for f in ch.files.iter().rev() {
+                    let mut last = 0;
+                    if let Err(e) = crate::vhdx::compact(Path::new(f), &mut |done, total| {
+                        let pct = (done * 100).checked_div(total).unwrap_or(0);
+                        if pct >= last + 25 {
+                            last = pct;
+                            log(format!("compacting {}: {pct} %", f.rsplit('\\').next().unwrap_or(f)));
+                        }
+                    }) {
+                        return log(format!("not compacted: {e}"));
+                    }
+                }
+                let after: u64 = ch
+                    .files
+                    .iter()
+                    .filter_map(|f| crate::vhdx::info(Path::new(f)).ok())
+                    .map(|i| i.physical_size)
+                    .sum();
+                log(format!(
+                    "compacted: {} MB given back",
+                    before.saturating_sub(after) >> 20
+                ));
+            }
             Action::GrowDisk(bytes) => {
                 // ResizeVirtualDisk does not take a differencing disk: the snapshots go first
                 if ch.files.len() > 1 {
@@ -917,7 +948,7 @@ impl Backend for WslBackend {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
             }
-            Action::MoveDisk(_) | Action::GrowDisk(_) => {
+            Action::MoveDisk(_) | Action::GrowDisk(_) | Action::CompactDisk => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || disk_action(&c, &t, action));
             }

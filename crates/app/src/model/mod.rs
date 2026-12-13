@@ -35,6 +35,8 @@ pub enum Action {
     TakeSnapshot,
     /// the system disk and its snapshots into this folder (only while macOS is off)
     MoveDisk(String),
+    /// give back to Windows the space macOS freed (TRIM) in the disk's files (sparse only, macOS off)
+    CompactDisk,
     /// the system disk to this many bytes (only while macOS is off and without snapshots)
     GrowDisk(u64),
     RestoreSnapshot(String),
@@ -68,6 +70,7 @@ impl Action {
             Action::TakeSnapshot => "take_snapshot",
             Action::MoveDisk(_) => "move_disk",
             Action::GrowDisk(_) => "grow_disk",
+            Action::CompactDisk => "compact_disk",
             Action::RestoreSnapshot(_) => "restore_snapshot",
             Action::DeleteSnapshot(_) => "delete_snapshot",
             Action::SetAutoSnapshots(_) => "set_auto_snapshots",
@@ -312,6 +315,7 @@ impl Model {
             | Action::DeleteSnapshot(_)
             | Action::MoveDisk(_)
             | Action::GrowDisk(_)
+            | Action::CompactDisk
             | Action::ReserveMemory(_) => {
                 if !matches!(self.machine.power, Power::Off { .. }) {
                     return Err(Blocked::AlreadyRunning);

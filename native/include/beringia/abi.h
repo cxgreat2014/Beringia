@@ -155,12 +155,17 @@ struct beringia_cpu_start {
 /* BERINGIA_CALL_BLOCK_RW: one request on host disk unit 0 (loader disk=PATH), data in physically contiguous segments.
  * The host validates every segment with bh_phys before starting an operation. For read/write, offset is the file byte
  * offset and segments are contiguous in device order. result is the total bytes moved, or a negative Linux errno.
- * Flush currently completes outstanding host-file writes but does not promise an fsync to stable storage. */
+ * Flush completes outstanding host-file writes to stable storage.
+ * Unmap (macOS's TRIM, IOBlockStorageDevice::doUnmap): the segments are disk extents, not memory: seg[i].pa is the
+ * extent's byte offset on the disk and seg[i].len its length (both multiples of BERINGIA_BLOCK_SIZE); offset is
+ * ignored. The host gives the extents back to the disk below (a discard on a block device, a hole in a file) where it
+ * can; where it cannot the data simply stays (result 0 either way, a negative errno only for a bad request). */
 #define BERINGIA_BLOCK_SIZE       512
 #define BERINGIA_BLOCK_MAX_SEGS   16
 #define BERINGIA_BLOCK_READ       0
 #define BERINGIA_BLOCK_WRITE      1
 #define BERINGIA_BLOCK_FLUSH      2
+#define BERINGIA_BLOCK_UNMAP      3
 
 struct beringia_block_seg {
 	unsigned long long pa;
@@ -169,7 +174,7 @@ struct beringia_block_seg {
 
 struct beringia_block_req {
 	unsigned int unit;
-	unsigned int write;                 /* BERINGIA_BLOCK_READ, _WRITE or _FLUSH */
+	unsigned int write;                 /* BERINGIA_BLOCK_READ, _WRITE, _FLUSH or _UNMAP */
 	unsigned long long offset;          /* bytes; ignored for flush */
 	unsigned int nseg;                  /* 0..BERINGIA_BLOCK_MAX_SEGS; must be 0 for flush */
 	unsigned int pad;
