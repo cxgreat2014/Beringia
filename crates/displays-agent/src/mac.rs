@@ -8,7 +8,7 @@
 //! Everything runs on the main thread, whose run loop also serves the virtual display's dispatch queue.
 #![allow(non_upper_case_globals, non_snake_case)]
 use crate::agent::{Action, Agent, Platform};
-use crate::logic::{match_frame, MouseEv, RawWin};
+use crate::logic::{pick_ax_window, MouseEv, RawWin};
 use crate::server;
 use beringia_displays::layout::Arrangement;
 use objc2::encode::{Encode, Encoding};
@@ -241,7 +241,7 @@ impl Mac {
         }
     }
 
-    /// The application's AX window with the CG window's frame.
+    /// The application's AX window that is the CG window: by its window number, else by its frame.
     fn ax_window(&mut self, wid: u32) -> Result<(Owned, Owned), String> {
         let w = self
             .windows()
@@ -259,9 +259,15 @@ impl Mac {
             let list = Owned(list);
             let (pos, size) = (CfStr::new("AXPosition"), CfStr::new("AXSize"));
             let mut frames = Vec::new();
+            let mut ids = Vec::new();
+            let get_window = ax_get_window();
             let n = CFArrayGetCount(list.0);
             for i in 0..n {
                 let el = CFArrayGetValueAtIndex(list.0, i);
+                ids.push(get_window.and_then(|f| {
+                    let mut id = 0u32;
+                    (f(el, &mut id) == 0).then_some(id)
+                }));
                 let (mut p, mut s) = (CGPoint::default(), CGSize::default());
                 let (mut pv, mut sv): (Ref, Ref) = (std::ptr::null(), std::ptr::null());
                 if AXUIElementCopyAttributeValue(el, pos.0, &mut pv) == 0 && !pv.is_null() {
@@ -274,12 +280,26 @@ impl Mac {
                 }
                 frames.push((p.x, p.y, s.width, s.height));
             }
-            let i = match_frame((w.x, w.y, w.w, w.h), &frames)
-                .ok_or(format!("window {wid}: no AX window with its frame"))?;
+            let i = pick_ax_window(wid, (w.x, w.y, w.w, w.h), &ids, &frames).ok_or(format!(
+                "window {wid} ({},{} {}x{}): no AX window with its number or frame (AX: {ids:?} {frames:?})",
+                w.x, w.y, w.w, w.h
+            ))?;
             let el = CFArrayGetValueAtIndex(list.0, i as isize);
             objc2_cf_retain(el);
             Ok((app, Owned(el)))
         }
+    }
+}
+
+/// HIServices' _AXUIElementGetWindow, the CG window number of an AX window: private, but the one exact link between
+/// the AX windows and WindowServer's list (the window managers use it). Looked up at run time: without it the frame
+/// decides.
+fn ax_get_window() -> Option<unsafe extern "C" fn(Ref, *mut u32) -> i32> {
+    // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name; the symbol, when there, has this signature
+    // (AXError _AXUIElementGetWindow(AXUIElementRef, CGWindowID *))
+    unsafe {
+        let p = libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr());
+        (!p.is_null()).then(|| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Ref, *mut u32) -> i32>(p))
     }
 }
 

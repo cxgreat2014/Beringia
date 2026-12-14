@@ -100,6 +100,20 @@ pub fn pointer_events(prev: u32, now: u32) -> Vec<MouseEv> {
 /// Which of the application's AX windows (position and size, points) is the CG window with these bounds: the exact
 /// one, else the nearest within two points on every edge (AX and CG round differently); None when nothing is that
 /// close. Matching by frame keeps to public API (no private CGWindowID lookup).
+/// The application's AX window that is CG window `wid`: by its window number where the AX element gives one
+/// (`ids`), else by its frame. A window's frame in the application lags WindowServer's during a drag (run
+/// 20261215-023247: Finder dragged out of the desktop window, "no AX window with its frame").
+pub fn pick_ax_window(
+    wid: u32,
+    target: (f64, f64, f64, f64),
+    ids: &[Option<u32>],
+    frames: &[(f64, f64, f64, f64)],
+) -> Option<usize> {
+    ids.iter()
+        .position(|i| *i == Some(wid))
+        .or_else(|| match_frame(target, frames))
+}
+
 pub fn match_frame(target: (f64, f64, f64, f64), candidates: &[(f64, f64, f64, f64)]) -> Option<usize> {
     let d = |c: &(f64, f64, f64, f64)| {
         [
@@ -138,6 +152,29 @@ mod tests {
             owner: owner.into(),
             title: title.into(),
         }
+    }
+
+    #[test]
+    fn the_ax_window_is_found_by_its_number_before_its_frame() {
+        let frames = [(10.0, 10.0, 300.0, 200.0), (-916.0, 217.0, 920.0, 436.0)];
+        // the second one is window 50, its frame in Finder still the one before the drag
+        let stale = (-400.0, 217.0, 920.0, 436.0);
+        assert_eq!(pick_ax_window(50, stale, &[Some(49), Some(50)], &frames), Some(1));
+        assert_eq!(
+            pick_ax_window(50, stale, &[None, None], &frames),
+            None,
+            "no number, a frame that differs"
+        );
+        assert_eq!(
+            pick_ax_window(50, (-916.5, 217.0, 920.0, 436.0), &[None, None], &frames),
+            Some(1),
+            "no number: the frame"
+        );
+        assert_eq!(
+            pick_ax_window(51, frames[0], &[Some(49), Some(50)], &frames),
+            Some(0),
+            "no such number: the frame"
+        );
     }
 
     #[test]
