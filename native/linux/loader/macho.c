@@ -25,7 +25,10 @@ struct symtab_lc { u32 cmd, cmdsize, symoff, nsyms, stroff, strsize; };
 struct dysymtab_lc { u32 cmd, cmdsize, v[18]; };
 struct nlist64 { u32 strx; u8 type, sect; u16 desc; u64 value; };
 
-static const char *const wanted[] = { "_vstart", "_low_eintstack", "_beringia_hook", "_beringia_shared" };
+/* the first four are required; _beringia_call_away is optional (a kernel without it: no beringia_hca boot-arg) */
+static const char *const wanted[] = { "_vstart", "_low_eintstack", "_beringia_hook", "_beringia_shared",
+	"_beringia_call_away" };
+#define WANTED_REQUIRED 4
 
 int ldr_macho_load(const u8 *f, u64 n)
 {
@@ -33,7 +36,7 @@ int ldr_macho_load(const u8 *f, u64 n)
 	const struct lc *l, *end;
 	const struct symtab_lc *st = NULL;
 	const struct dysymtab_lc *dy = NULL;
-	u64 reloc_base = 0, slide = ldr.slide, lo = ~0ULL, hi = 0, *syms[4];
+	u64 reloc_base = 0, slide = ldr.slide, lo = ~0ULL, hi = 0, *syms[ARRAY_SIZE(wanted)];
 	void *hdr_dst = NULL;	/* the loaded copy of __TEXT (holds the Mach-O header) */
 	u32 i;
 
@@ -146,6 +149,7 @@ int ldr_macho_load(const u8 *f, u64 n)
 	syms[1] = &ldr.sym_stack;
 	syms[2] = &ldr.sym_hook;
 	syms[3] = &ldr.sym_shared;
+	syms[4] = &ldr.sym_call_away;
 	if ((u64)st->symoff + (u64)st->nsyms * sizeof(struct nlist64) > n || (u64)st->stroff + st->strsize > n)
 		return -ENOEXEC;
 	for (i = 0; i < st->nsyms; i++) {
@@ -156,11 +160,11 @@ int ldr_macho_load(const u8 *f, u64 n)
 		if (s->strx >= st->strsize || (s->type & 0xe0))	/* no debugging symbols */
 			continue;
 		name = (const char *)f + st->stroff + s->strx;
-		for (w = 0; w < 4; w++)
+		for (w = 0; w < (int)ARRAY_SIZE(wanted); w++)
 			if (!*syms[w] && !strcmp(name, wanted[w]))
 				*syms[w] = s->value + slide;
 	}
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < WANTED_REQUIRED; i++) {
 		if (!*syms[i]) {
 			bh_logf("xnu: symbol %s missing (kernel built without patches/xnu/hosted?)", wanted[i]);
 			return -ENOENT;

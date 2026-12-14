@@ -89,6 +89,7 @@ def make_healthy_env(root: pathlib.Path):
             "BERINGIA_GOLDEN": str(golden),
             "BERINGIA_APFS_KO": "",
             "LINUX_KDIR": "",
+            "BERINGIA_CARVE": "0x20000000:0xc0000000,0x400000000:0x100000000",
         },
         dxg_path=str(dxg),
         wayland_socket=str(wayland),
@@ -96,6 +97,45 @@ def make_healthy_env(root: pathlib.Path):
         warm_check_fn=lambda img: (True, "warm image verified"),
     )
     return cfg, probes, secret
+
+
+class TestMemoryReservation(unittest.TestCase):
+    """memory_reservation judges what a run reads: every BERINGIA_CARVE range inside a memmap=SIZE$BASE range of the
+    kernel's command line (not the configuration's memory.low_gib/high_gib, which no run reads)."""
+
+    def check(self, carve, cmdline):
+        probes = bdoctor.DoctorProbes(proc_cmdline=cmdline, proc_iomem="")
+        return bdoctor._check_memory_reservation({"BERINGIA_CARVE": carve}, probes)
+
+    def test_this_machines_two_ranges(self):
+        r = self.check("0x20000000:0xc0000000,0x200000000:0x140000000",
+                       "initrd=/initrd.img memmap=3G$0x20000000 memmap=5G$0x200000000 ibt=off")
+        self.assertEqual(r["state"], "ok", r)
+        self.assertIn("8 GiB", r["detail"])
+
+    def test_sizes_in_hex_and_lists(self):
+        r = self.check("0x20000000:0xc0000000,0x200000000:0x140000000",
+                       "memmap=0xc0000000$0x20000000,5G$0x200000000")
+        self.assertEqual(r["state"], "ok", r)
+
+    def test_a_range_not_reserved(self):
+        r = self.check("0x20000000:0xc0000000,0x200000000:0x140000000", "memmap=3G$0x20000000")
+        self.assertEqual(r["state"], "fail")
+        self.assertIn("0x200000000", r["detail"])
+        self.assertTrue(r["fix"])
+
+    def test_a_range_reserved_in_part(self):
+        r = self.check("0x20000000:0xc0000000", "memmap=2G$0x20000000")
+        self.assertEqual(r["state"], "fail")
+
+    def test_other_memmap_kinds_do_not_reserve(self):
+        r = self.check("0x20000000:0xc0000000", "memmap=3G!0x20000000")
+        self.assertEqual(r["state"], "fail")
+
+    def test_no_carve(self):
+        r = self.check("", "memmap=3G$0x20000000")
+        self.assertEqual(r["state"], "fail")
+        self.assertIn("BERINGIA_CARVE", r["detail"])
 
 
 class TestDoctorChecks(unittest.TestCase):

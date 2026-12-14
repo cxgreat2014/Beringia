@@ -11,15 +11,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::GUID;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    DEVICE_STATE_ACTIVE,
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 use windows::Win32::Networking::WinSock::{closesocket, recv, SEND_RECV_FLAGS, SOCKET};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 /// What the player is given: beringia-audiod's port and how much to buffer.
@@ -30,6 +32,36 @@ pub struct Options {
     pub target_ms: u32,
     pub max_ms: u32,
     pub idle_exit: u64,
+    /// the output device by the name Windows shows (beringia config's sound.output); None or not found: the default
+    pub device: Option<String>,
+}
+
+/// The active output devices and their names, as Windows shows them.
+unsafe fn outputs(en: &IMMDeviceEnumerator) -> windows::core::Result<Vec<(String, IMMDevice)>> {
+    let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+    let mut out = Vec::new();
+    for i in 0..all.GetCount()? {
+        let d = all.Item(i)?;
+        let name = d
+            .OpenPropertyStore(STGM_READ)
+            .and_then(|s| s.GetValue(&PKEY_Device_FriendlyName))
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        out.push((name, d));
+    }
+    Ok(out)
+}
+
+/// The names of the active output devices (the configuration page's list).
+pub fn output_devices() -> Vec<String> {
+    // SAFETY: COM on this thread (already set up in another mode is fine for these calls); the enumerator's own calls
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return Vec::new();
+        };
+        outputs(&en).map(|v| v.into_iter().map(|(n, _)| n).collect()).unwrap_or_default()
+    }
 }
 
 fn say(msg: &str) {
@@ -121,11 +153,22 @@ fn network(o: &Options, jitter: &Mutex<Option<Jitter>>, quit: &AtomicBool) {
     }
 }
 
-/// Plays what the jitter buffer holds on the default output device until `done`; Err when the device went away.
-fn play(jitter: &Mutex<Option<Jitter>>, done: &Mutex<bool>, rate: u32, channels: u16) -> windows::core::Result<()> {
+/// Plays what the jitter buffer holds on the chosen output device (the default when none is chosen or it is not there)
+/// until `done`; Err when the device went away.
+fn play(
+    jitter: &Mutex<Option<Jitter>>,
+    done: &Mutex<bool>,
+    rate: u32,
+    channels: u16,
+    device: Option<&str>,
+) -> windows::core::Result<()> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let chosen = device.and_then(|n| outputs(&en).ok()?.into_iter().find(|(x, _)| x == n).map(|(_, d)| d));
+        let dev = match chosen {
+            Some(d) => d,
+            None => en.GetDefaultAudioEndpoint(eRender, eConsole)?,
+        };
         let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
         let block = 4 * channels;
         let wfx = WAVEFORMATEXTENSIBLE {
@@ -217,6 +260,7 @@ pub fn run(o: Options, quit: Arc<AtomicBool>) {
     }
     let jitter = Arc::new(Mutex::new(None::<Jitter>));
     let done = Arc::new(Mutex::new(false));
+    let device = o.device.clone();
     let net = {
         let (jitter, done, quit) = (jitter.clone(), done.clone(), quit.clone());
         thread::spawn(move || {
@@ -226,7 +270,7 @@ pub fn run(o: Options, quit: Arc<AtomicBool>) {
     };
     // the stream's format is beringia-audiod's (native/include/beringia/abi.h): 48 000 Hz, two channels
     while !*done.lock().unwrap() && !quit.load(Ordering::Relaxed) {
-        if let Err(e) = play(&jitter, &done, 48000, 2) {
+        if let Err(e) = play(&jitter, &done, 48000, 2, device.as_deref()) {
             say(&format!("the output device: {e}; trying again in 1 s"));
             thread::sleep(Duration::from_secs(1));
         }

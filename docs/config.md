@@ -5,6 +5,8 @@ User-facing settings live in `~/.config/beringia/config.toml` (override path wit
 Developer build paths remain in `$BERINGIA_ROOT/local.env`. When `scripts/lib/env.sh` is sourced,
 any variable already set in the environment or `local.env` takes precedence over `config.toml`.
 
+`beringia config limits` prints, as JSON, what this machine allows the configuration page: `carve_gib`, the memory macOS can have without a change to `.wslconfig` (BERINGIA_CARVE's ranges that the kernel's command line reserves), and `linux_cpus`.
+
 ## CLI
 
 ```sh
@@ -33,3 +35,18 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26 (25A353) assets and golden image |
 | `paths.kdk` | string | path or `""` | `""` | `BERINGIA_KDK` | Extracted Apple KDK directory |
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
+| `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
+| `disk.uuid` | string | GUID | `""` | `BERINGIA_SYSTEM_UUID` | The UUID of the APFS container on that disk (the golden image is a bare container), by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
+| `display.scale` | string | `default`, `larger`, `space` | `default` | — | beringia.exe's 缩放; kept for macOS's display modes (not yet applied at boot) |
+| `display.refresh` | int | `60`, `120`, `144` | `60` | — | beringia.exe's 刷新率; kept for the desktop window's frame rate (not yet applied) |
+| `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |
+| `sound.input` | string | device name or `""` | `""` | — | Windows input device for macOS's microphone; `""`: Windows' default (not yet applied) |
+| `sound.mic_on_demand` | bool | `true`, `false` | `true` | — | Open the microphone only while macOS records |
+| `input.win_as_cmd` | bool | `true`, `false` | `true` | — | The Windows keys are Command in the desktop window; `false`: they stay Windows' |
+| `input.natural_scroll` | bool | `true`, `false` | `true` | — | `false` reverses the wheel in the desktop window (macOS keeps natural scrolling on) |
+| `input.scroll_speed` | string | `slow`, `medium`, `fast` | `medium` | — | The wheel in the desktop window: ×0.5, ×1, ×2 (the pointer is absolute: its speed is Windows') |
+| `startup.autostart` | bool | `true`, `false` | `false` | — | Start macOS at Windows sign-in (beringia.exe registers it) |
+| `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or sleeps (sleep: not available yet) |
+| `disk.auto_snapshots` | bool | `true`, `false` | `true` | — | beringia.exe takes a snapshot of the system disk at the first start of a day (and before an update) and keeps the newest seven automatic ones (`crates/app/src/snapshots.rs`) |
+| `disk.grow_pending` | bool | `true`, `false` | `false` | — | Set when beringia.exe grew the disk file; the next run's macOS grows its APFS container (`diskutil apfs resizeContainer`) and beringia.exe clears it |
+| `dev.queue` | string | path or `""` | `""` | — | Developer mode: the run queue's reader (r0's `runq-list.py`) whose JSON beringia.exe's queue page shows |

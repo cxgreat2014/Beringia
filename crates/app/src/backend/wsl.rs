@@ -1,0 +1,1085 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The backend of the real machine: `beringia … --json` in WSL (on Windows through wsl.exe; elsewhere the command
+//! itself, which the tests and a run inside WSL use). The GUI has no logic of its own here: it runs the commands and
+//! reads their JSON (plan, Global Constraints).
+//!
+//! - status (`beringia status --json`) every 2 s: WSL answers or not, and the machine's state;
+//! - doctor (`beringia doctor --json`) at the start and every minute: the checks before a start;
+//! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`;
+//! - while macOS runs: `beringia stats --json`, a line of figures a second, and `beringia logs --follow RUN`;
+//!   while it is off, the last run's tail (`beringia logs --last`).
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::{Backend, Event, PhaseState};
+use crate::model::machine::Phase;
+use crate::model::Action;
+
+const STATUS_EVERY: Duration = Duration::from_secs(2);
+const DOCTOR_EVERY: Duration = Duration::from_secs(60);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How beringia is reached: the WSL distribution (None: WSL's default) and the command's path in it.
+#[derive(Clone, Debug)]
+pub struct WslCommand {
+    pub distro: Option<String>,
+    pub cli: String,
+}
+
+impl WslCommand {
+    pub fn command(&self, args: &[&str]) -> Command {
+        self.program(&self.cli, args)
+    }
+
+    /// Any program in WSL (on Windows through wsl.exe; elsewhere run here).
+    pub fn program(&self, program: &str, args: &[&str]) -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("wsl.exe");
+            if let Some(d) = &self.distro {
+                c.args(["-d", d]);
+            }
+            c.arg("--").arg(program).args(args);
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashes up
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = Command::new(program);
+            c.args(args);
+            c
+        }
+    }
+
+    /// beringia's whole output, or None when it could not run, failed or took too long.
+    fn output(&self, args: &[&str]) -> Option<String> {
+        output_of(self.command(args))
+    }
+}
+
+/// A command's whole output, or None when it could not run, failed or took too long.
+fn output_of(mut cmd: Command) -> Option<String> {
+    {
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .stdin(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut out = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut out, &mut s).ok().map(|_| s)
+        });
+        let end = std::time::Instant::now() + COMMAND_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    let text = reader.join().ok().flatten()?;
+                    return st.success().then_some(text);
+                }
+                Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = child.kill();
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct StartLine {
+    phase: String,
+    state: String,
+    t: f32,
+    #[serde(default)]
+    run_id: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    help: Option<String>,
+}
+
+/// One line of `beringia start --json`.
+pub fn parse_start_line(line: &str) -> Option<Event> {
+    let l: StartLine = serde_json::from_str(line.trim()).ok()?;
+    let phase = match l.phase.as_str() {
+        "modules" => Phase::Modules,
+        "kernel" => Phase::Kernel,
+        "windowserver" => Phase::WindowServer,
+        "login" => Phase::Login,
+        "desktop" => Phase::Desktop,
+        _ => return None,
+    };
+    let state = match l.state.as_str() {
+        "done" => PhaseState::Done,
+        "failed" => PhaseState::Failed,
+        _ => return None,
+    };
+    Some(Event::Phase {
+        phase,
+        state,
+        t: l.t,
+        run_id: l.run_id,
+        error: l.error,
+        help: l.help,
+    })
+}
+
+/// `beringia status --json`.
+pub fn parse_status(text: &str) -> Option<Event> {
+    #[derive(Deserialize)]
+    struct Status {
+        state: String,
+        #[serde(default)]
+        run_id: String,
+    }
+    let s: Status = serde_json::from_str(text.trim()).ok()?;
+    Some(Event::Status {
+        state: s.state,
+        run_id: s.run_id,
+    })
+}
+
+/// The host's memory in GB, rounded (Windows' installed total; elsewhere /proc/meminfo's), 0 when unknown.
+pub fn host_memory_gb() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut m = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: m is a MEMORYSTATUSEX with its length set, as the call requires.
+        if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
+            return (m.ullTotalPhys as f64 / (1u64 << 30) as f64).round() as u32;
+        }
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("MemTotal:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+            })
+            .map(|kb| (kb as f64 / (1u64 << 20) as f64).round() as u32)
+            .unwrap_or(0)
+    }
+}
+
+/// The configuration as beringia has it (`config show --json` and `config limits`).
+fn read_config(c: &WslCommand) -> Option<Event> {
+    let show = c.output(&["config", "show", "--json"])?;
+    let limits = c.output(&["config", "limits"]);
+    crate::model::settings::Config::from_cli(&show, limits.as_deref(), host_memory_gb()).map(Event::Config)
+}
+
+/// One line of `beringia stats --json`.
+pub fn parse_stats_line(line: &str) -> Option<Event> {
+    serde_json::from_str(line.trim()).ok().map(Event::Figures)
+}
+
+/// One line of `beringia logs --json`.
+pub fn parse_log_line(line: &str) -> Option<Event> {
+    #[derive(Deserialize)]
+    struct L {
+        line: String,
+    }
+    let l: L = serde_json::from_str(line.trim()).ok()?;
+    Some(Event::Log { lines: vec![l.line] })
+}
+
+/// r0's run queue as `runq-list.py` prints it (developer mode).
+pub fn parse_queue(text: &str) -> Option<crate::model::queue::Queue> {
+    serde_json::from_str(text.trim()).ok()
+}
+
+/// One check of `beringia doctor --json`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Check {
+    pub id: String,
+    pub state: String,
+    pub detail: String,
+    #[serde(default)]
+    pub fix: String,
+}
+
+impl Check {
+    pub fn ok(&self) -> bool {
+        self.state == "ok"
+    }
+}
+
+pub fn parse_doctor(text: &str) -> Result<Vec<Check>, String> {
+    serde_json::from_str(text.trim()).map_err(|e| e.to_string())
+}
+
+pub struct WslBackend {
+    cmd: WslCommand,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+    /// called after each event reaches `rx`: the window's repaint (the events come from other threads)
+    waker: Waker,
+    /// the installer's downloads: true to fetch, false to pause (downloads_loop)
+    downloads: Sender<bool>,
+}
+
+/// What wakes the window; empty until `set_waker`.
+type Waker = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send>>>>;
+
+impl WslBackend {
+    /// Have `wake` called whenever news arrives (main.rs: the window's repaint).
+    pub fn set_waker(&self, wake: impl Fn() + Send + 'static) {
+        if let Ok(mut g) = self.waker.lock() {
+            *g = Some(Box::new(wake));
+        }
+    }
+
+    /// Starts the status and doctor watcher.
+    pub fn new(cmd: WslCommand) -> Self {
+        // the workers send into `tx`; a forwarder passes each event on to `rx` and wakes the window
+        let (tx, inner) = channel::<Event>();
+        let (out, rx) = channel();
+        let waker: Waker = Arc::new(std::sync::Mutex::new(None));
+        let w = waker.clone();
+        std::thread::spawn(move || {
+            for e in inner {
+                if out.send(e).is_err() {
+                    return;
+                }
+                if let Some(f) = w.lock().ok().as_ref().and_then(|g| g.as_ref()) {
+                    f();
+                }
+            }
+        });
+        let (c, t) = (cmd.clone(), tx.clone());
+        let streaming = Arc::new(AtomicBool::new(false));
+        #[cfg(windows)]
+        {
+            let (c2, t2) = (cmd.clone(), tx.clone());
+            std::thread::spawn(move || preview_loop(c2, t2));
+            let (c3, t3) = (cmd.clone(), tx.clone());
+            std::thread::spawn(move || disk_loop(c3, t3));
+        }
+        let mut following: Option<String> = None; // the run whose log is followed
+        let mut last_shown = false;
+        std::thread::spawn(move || {
+            let mut since_doctor = DOCTOR_EVERY;
+            // developer mode's run queue: the config key dev.queue names r0's runq-list.py (read with the doctor)
+            let mut queue: Option<String> = None;
+            let mut ticks = 0u32;
+            loop {
+                let status = c.output(&["status", "--json"]).and_then(|o| parse_status(&o));
+                let up = status.is_some();
+                if t.send(Event::Wsl { up }).is_err() {
+                    return; // the backend is gone
+                }
+                if let Some(s) = status {
+                    // while macOS runs, one stats stream (restarted when it ends)
+                    if matches!(&s, Event::Status { state, .. } if state == "running")
+                        && !streaming.swap(true, Ordering::SeqCst)
+                    {
+                        let (c2, t2, flag) = (c.clone(), t.clone(), streaming.clone());
+                        std::thread::spawn(move || {
+                            stream_lines(&c2, &["stats", "--json"], parse_stats_line, &t2);
+                            flag.store(false, Ordering::SeqCst);
+                        });
+                    }
+                    match &s {
+                        // the running run's log, followed; once per run
+                        Event::Status { state, run_id } if state == "running" && !run_id.is_empty() => {
+                            if following.as_deref() != Some(run_id.as_str()) {
+                                following = Some(run_id.clone());
+                                let (c3, t3) = (c.clone(), t.clone());
+                                std::thread::spawn(move || grow_container(&c3, &t3));
+                                let (c2, t2, run) = (c.clone(), t.clone(), run_id.clone());
+                                std::thread::spawn(move || {
+                                    let args = ["logs", "--follow", run.as_str(), "-n", "20", "--json"];
+                                    stream_lines(&c2, &args, parse_log_line, &t2)
+                                });
+                            }
+                        }
+                        // off: the last run's tail, once
+                        Event::Status { state, .. } if state == "stopped" && !last_shown => {
+                            last_shown = true;
+                            let (c2, t2) = (c.clone(), t.clone());
+                            std::thread::spawn(move || {
+                                stream_lines(&c2, &["logs", "--last", "-n", "20", "--json"], parse_log_line, &t2)
+                            });
+                        }
+                        _ => {}
+                    }
+                    let _ = t.send(s);
+                }
+                if since_doctor >= DOCTOR_EVERY {
+                    #[cfg(windows)]
+                    let _ = t.send(Event::AudioOutputs {
+                        names: beringia_windows::sound::win::output_devices(),
+                    });
+                }
+                if up && since_doctor >= DOCTOR_EVERY {
+                    if let Some(e) = read_config(&c) {
+                        let _ = t.send(e);
+                    }
+                    if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
+                        let _ = t.send(Event::Doctor { checks });
+                    }
+                    // BERINGIA_DEV_QUEUE (beringia.exe's own environment) wins over the config key
+                    queue = std::env::var("BERINGIA_DEV_QUEUE")
+                        .ok()
+                        .or_else(|| c.output(&["config", "get", "dev.queue"]))
+                        .map(|o| o.trim().to_string())
+                        .filter(|p| !p.is_empty());
+                    since_doctor = Duration::ZERO;
+                }
+                ticks += 1;
+                if let (true, Some(q)) = (up && ticks.is_multiple_of(2), queue.as_deref()) {
+                    if let Some(qu) = output_of(c.program("python3", &["-I", q])).and_then(|o| parse_queue(&o)) {
+                        let _ = t.send(Event::Queue(qu));
+                    }
+                }
+                std::thread::sleep(STATUS_EVERY);
+                since_doctor += STATUS_EVERY;
+            }
+        });
+        let (downloads, want) = channel();
+        {
+            let t = tx.clone();
+            std::thread::spawn(move || downloads_loop(want, t));
+        }
+        WslBackend {
+            cmd,
+            tx,
+            rx,
+            waker,
+            downloads,
+        }
+    }
+
+    /// A command whose stdout lines become events as they come.
+    fn stream(&self, args: &'static [&'static str], parse: fn(&str) -> Option<Event>) {
+        let (c, t) = (self.cmd.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let child = c
+                .command(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else {
+                let _ = t.send(Event::Wsl { up: false });
+                return;
+            };
+            if let Some(out) = child.stdout.take() {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(e) = parse(&line) {
+                        let _ = t.send(e);
+                    }
+                }
+            }
+            let _ = child.wait();
+        });
+    }
+}
+
+/// WSL's VM id (`wslinfo --vm-id`, without braces): the VAIL section and the desktop window are named after it.
+#[cfg(windows)]
+fn vm_id(c: &WslCommand) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let mut w = Command::new("wsl.exe");
+    if let Some(d) = &c.distro {
+        w.args(["-d", d]);
+    }
+    w.args(["--", "wslinfo", "--vm-id"]).creation_flags(0x0800_0000);
+    let o = w.output().ok()?;
+    let id = String::from_utf8_lossy(&o.stdout)
+        .trim()
+        .trim_matches(|ch| ch == '{' || ch == '}')
+        .to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+/// The overview's picture while macOS runs: instance 0's VAIL section (beringia-relay's, mapped read-only), its
+/// desktop scaled to 360 px twice a second. Opened again while it is missing (the relay starts with the desktop).
+#[cfg(windows)]
+fn preview_loop(c: WslCommand, t: Sender<Event>) {
+    use beringia_windows::section::{object_name, Section};
+    let mut vm = None;
+    loop {
+        if vm.is_none() {
+            vm = vm_id(&c);
+        }
+        let Some(id) = vm.as_deref() else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        match Section::open(&object_name(id, "beringia-vail2")) {
+            Ok(sec) => {
+                let mut last = None;
+                while !sec.view().stopped() {
+                    if let Some(th) = crate::preview::from_view(sec.view(), 360) {
+                        if last.as_ref() != Some(&th) {
+                            last = Some(th.clone());
+                            if t.send(Event::Preview(th)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_secs(2)),
+        }
+    }
+}
+
+/// The system disk and its drive, every 10 s: the VHDX named by the config (disk.vhdx, read again each minute), its
+/// kind and sizes, the drive's free space and how much the file grew in the last hour (the low-space warning).
+#[cfg(windows)]
+fn disk_loop(c: WslCommand, t: Sender<Event>) {
+    use std::collections::VecDeque;
+    use std::time::Instant;
+    let mut path = String::new();
+    // the chain's files below the top (snapshots): their space counts as the disk's
+    let mut below: Vec<String> = Vec::new();
+    let mut read_at: Option<Instant> = None;
+    let mut grown: VecDeque<(Instant, u64)> = VecDeque::new();
+    loop {
+        if read_at.is_none_or(|r| r.elapsed() >= Duration::from_secs(60)) {
+            if let Some(o) = c.output(&["config", "get", "disk.vhdx"]) {
+                path = o.trim().to_string();
+            }
+            if let Some((ch, auto)) = chain(&c) {
+                send_snapshots(&t, &ch, auto);
+                below = ch.files[..ch.files.len() - 1].to_vec();
+            }
+            read_at = Some(Instant::now());
+        }
+        if !path.is_empty() {
+            let p = std::path::Path::new(&path);
+            let ev = match crate::vhdx::info(p) {
+                Ok(i) => {
+                    let now = Instant::now();
+                    grown.push_back((now, i.physical_size));
+                    while grown
+                        .front()
+                        .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(3600))
+                    {
+                        grown.pop_front();
+                    }
+                    if let Some(dir) = p.parent() {
+                        if let Ok(l) = crate::disk::location(dir) {
+                            let first = grown.front().map(|g| g.1).unwrap_or(i.physical_size);
+                            let drive = path.chars().take(2).collect::<String>();
+                            let _ = t.send(Event::HostDisk {
+                                drive,
+                                free_bytes: l.free,
+                                growth_last_hour: i.physical_size.saturating_sub(first),
+                            });
+                        }
+                    }
+                    Event::Disk {
+                        path: path.clone(),
+                        present: true,
+                        sparse: i.kind != crate::vhdx::Kind::Fixed,
+                        size_bytes: i.virtual_size,
+                        used_bytes: i.physical_size
+                            + below
+                                .iter()
+                                .filter_map(|f| crate::vhdx::info(std::path::Path::new(f)).ok())
+                                .map(|x| x.physical_size)
+                                .sum::<u64>(),
+                    }
+                }
+                // a USB disk unplugged, a letter changed: the overview says so and Start is refused
+                Err(_) => Event::Disk {
+                    path: path.clone(),
+                    present: false,
+                    sparse: true,
+                    size_bytes: 0,
+                    used_bytes: 0,
+                },
+            };
+            if t.send(ev).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    }
+}
+
+/// The desktop's window: beringia-windows.exe (beside beringia.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
+fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
+    #[cfg(windows)]
+    {
+        let exe = std::env::var_os("BERINGIA_DESKTOP_EXE")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|e| e.parent().map(|d| d.join("beringia-windows.exe")))
+            });
+        let vm = vm_id(c);
+        // the keyboard and wheel settings of the configuration page (G4)
+        let prefs = c
+            .output(&["config", "show", "--json"])
+            .and_then(|o| crate::model::settings::Config::from_cli(&o, None, 0))
+            .map(|cfg| cfg.desktop_args())
+            .unwrap_or_default();
+        match (exe, vm) {
+            (Some(exe), Some(vm)) if !vm.is_empty() => {
+                if Command::new(&exe)
+                    .args(["--instance", "0", "--vm", &vm])
+                    .args(&prefs)
+                    .spawn()
+                    .is_err()
+                {
+                    let _ = t.send(Event::Log {
+                        lines: vec![format!("beringia: cannot start {}", exe.display())],
+                    });
+                }
+            }
+            _ => {
+                let _ = t.send(Event::Log {
+                    lines: vec!["beringia: the desktop window or WSL's VM id was not found".into()],
+                });
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, t);
+    }
+}
+
+/// The installer's downloads (download.rs, manifest.rs): Apple's update package, then the KDK, one at a time into the
+/// download folder; their state once a second while one runs, and when asked.
+fn downloads_loop(want: Receiver<bool>, t: Sender<Event>) {
+    use crate::download::{Fetch, State};
+    let Some(dir) = crate::manifest::download_dir() else {
+        return;
+    };
+    let mut fetches: Vec<Fetch> = [crate::manifest::macos_update(), crate::manifest::kdk()]
+        .into_iter()
+        .map(|i| Fetch::new(i, &dir))
+        .collect();
+    let mut on = false;
+    let send = |f: &mut Fetch| -> State {
+        let st = f.poll();
+        let (state, done, total, error) = match &st {
+            State::Idle => ("idle", 0, f.item.size, String::new()),
+            State::Running { done, total } => ("running", *done, *total, String::new()),
+            State::Paused { done, total } => ("paused", *done, *total, String::new()),
+            State::Done => ("done", f.item.size, f.item.size, String::new()),
+            State::Failed(e) => ("failed", 0, f.item.size, e.clone()),
+        };
+        let _ = t.send(Event::Download {
+            name: f.item.name.clone(),
+            state: state.into(),
+            done,
+            total,
+            error,
+        });
+        st
+    };
+    for f in fetches.iter_mut() {
+        send(f);
+    }
+    loop {
+        match want.recv_timeout(Duration::from_secs(1)) {
+            Ok(v) => on = v,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(_) => {}
+        }
+        if !on {
+            for f in fetches.iter_mut() {
+                f.pause();
+            }
+        }
+        // the first that is not done runs; the others wait
+        let mut started = false;
+        for f in fetches.iter_mut() {
+            let st = send(f);
+            if on && !started && !matches!(st, State::Done) {
+                started = true;
+                match st {
+                    State::Failed(_) => on = false,
+                    State::Running { .. } => {}
+                    _ => {
+                        if let Err(e) = f.start() {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("download: {e}")],
+                            });
+                            on = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The snapshot chain of the disk beringia config names (snapshots.rs), and whether automatic snapshots are on.
+#[cfg(windows)]
+fn chain(c: &WslCommand) -> Option<(crate::snapshots::Chain, bool)> {
+    use crate::snapshots::{base_of, chain_of, record_path};
+    let top = c.output(&["config", "get", "disk.vhdx"])?.trim().to_string();
+    if top.is_empty() {
+        return None;
+    }
+    let rec = std::fs::read_to_string(record_path(&base_of(&top))).ok();
+    let auto = c
+        .output(&["config", "get", "disk.auto_snapshots"])
+        .is_none_or(|o| o.trim() != "false");
+    Some((chain_of(&top, rec.as_deref()), auto))
+}
+
+/// The page's list: newest first, each with the space the changes after it take.
+#[cfg(windows)]
+fn send_snapshots(t: &Sender<Event>, ch: &crate::snapshots::Chain, auto: bool) {
+    let list = ch
+        .snaps
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, s)| super::Snapshot {
+            name: String::new(),
+            when: crate::snapshots::when(&s.id),
+            size_bytes: crate::vhdx::info(std::path::Path::new(&ch.files[i + 1]))
+                .map(|x| x.physical_size)
+                .unwrap_or(0),
+            id: s.id.clone(),
+            kind: s.kind.clone(),
+        })
+        .collect();
+    let _ = t.send(Event::Snapshots { auto, list });
+}
+
+/// Now as a snapshot id, YYYYMMDD-HHMMSS in local time.
+#[cfg(windows)]
+fn local_id() -> String {
+    // SAFETY: no arguments; returns the time by value
+    let n = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        n.wYear, n.wMonth, n.wDay, n.wHour, n.wMinute, n.wSecond
+    )
+}
+
+/// Change the chain (macOS off): the disk detached from WSL, the steps run, the record and disk.vhdx written, the
+/// page told. A failed step leaves the record as it was.
+#[cfg(windows)]
+fn change_chain(
+    c: &WslCommand,
+    t: &Sender<Event>,
+    f: impl FnOnce(&mut crate::snapshots::Chain) -> Vec<crate::snapshots::Op>,
+) -> Result<(), String> {
+    let (mut ch, auto) = chain(c).ok_or("no system disk (disk.vhdx)")?;
+    let _ = crate::disk::detach(std::path::Path::new(ch.top()));
+    let ops = f(&mut ch);
+    crate::snapshots::run(&ops)?;
+    let rec = crate::snapshots::record_path(&ch.files[0]);
+    std::fs::write(&rec, ch.to_json()).map_err(|e| format!("{rec}: {e}"))?;
+    if c.output(&["config", "set", "disk.vhdx", ch.top()]).is_none() {
+        return Err(format!("config set disk.vhdx {} failed", ch.top()));
+    }
+    send_snapshots(t, &ch, auto);
+    Ok(())
+}
+
+/// The snapshot buttons.
+fn snapshot_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
+    #[cfg(windows)]
+    {
+        let r = change_chain(c, t, |ch| match &a {
+            Action::TakeSnapshot => ch.take(&local_id(), "manual"),
+            Action::RestoreSnapshot(id) => match ch.snaps.iter().position(|s| &s.id == id) {
+                Some(i) => ch.restore(i, &local_id()),
+                None => Vec::new(),
+            },
+            Action::DeleteSnapshot(id) => match ch.snaps.iter().position(|s| &s.id == id) {
+                Some(i) => ch.delete(i),
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        });
+        if let Err(e) = r {
+            let _ = t.send(Event::Log {
+                lines: vec![format!("snapshot: {e}")],
+            });
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, a);
+        let _ = t.send(Event::Log {
+            lines: vec!["snapshot: the system disk's snapshots are Windows'".into()],
+        });
+    }
+}
+
+/// Move the disk (with its snapshots and their record) to a folder, or grow it.
+fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
+    let log = |line: String| {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("disk: {line}")],
+        });
+    };
+    #[cfg(windows)]
+    {
+        use std::path::{Path, PathBuf};
+        let Some((ch, auto)) = chain(c) else {
+            return log("no system disk (disk.vhdx)".into());
+        };
+        let _ = crate::disk::detach(Path::new(ch.top()));
+        match a {
+            Action::MoveDisk(dir) => {
+                let rec = crate::snapshots::record_path(&ch.files[0]);
+                let mut files: Vec<PathBuf> = ch.files.iter().map(PathBuf::from).collect();
+                if Path::new(&rec).exists() {
+                    files.push(PathBuf::from(&rec));
+                }
+                let mut last = 0;
+                let r = crate::disk::move_files(&files, Path::new(&dir), &mut |done, total| {
+                    let pct = (done * 100).checked_div(total).unwrap_or(0);
+                    if pct >= last + 10 {
+                        last = pct;
+                        log(format!("moving: {pct} %"));
+                    }
+                });
+                if let Err(e) = r {
+                    return log(format!("not moved: {e}"));
+                }
+                let m = ch.moved_to(&dir);
+                let rec = crate::snapshots::record_path(&m.files[0]);
+                if m.files.len() > 1 {
+                    if let Err(e) = std::fs::write(&rec, m.to_json()) {
+                        log(format!("{rec}: {e}"));
+                    }
+                }
+                if c.output(&["config", "set", "disk.vhdx", m.top()]).is_none() {
+                    return log(format!("moved, but config set disk.vhdx {} failed", m.top()));
+                }
+                log(format!("moved to {dir}"));
+                send_snapshots(t, &m, auto);
+            }
+            Action::CompactDisk => {
+                // what macOS trimmed is unallocated in the files; CompactVirtualDisk gives it back to the drive
+                let before: u64 = ch
+                    .files
+                    .iter()
+                    .filter_map(|f| crate::vhdx::info(Path::new(f)).ok())
+                    .map(|i| i.physical_size)
+                    .sum();
+                for f in ch.files.iter().rev() {
+                    let mut last = 0;
+                    if let Err(e) = crate::vhdx::compact(Path::new(f), &mut |done, total| {
+                        let pct = (done * 100).checked_div(total).unwrap_or(0);
+                        if pct >= last + 25 {
+                            last = pct;
+                            log(format!("compacting {}: {pct} %", f.rsplit('\\').next().unwrap_or(f)));
+                        }
+                    }) {
+                        return log(format!("not compacted: {e}"));
+                    }
+                }
+                let after: u64 = ch
+                    .files
+                    .iter()
+                    .filter_map(|f| crate::vhdx::info(Path::new(f)).ok())
+                    .map(|i| i.physical_size)
+                    .sum();
+                log(format!(
+                    "compacted: {} MB given back",
+                    before.saturating_sub(after) >> 20
+                ));
+            }
+            Action::GrowDisk(bytes) => {
+                // ResizeVirtualDisk does not take a differencing disk: the snapshots go first
+                if ch.files.len() > 1 {
+                    return log("not grown: delete the snapshots first".into());
+                }
+                if let Err(e) = crate::vhdx::resize(Path::new(ch.top()), bytes) {
+                    return log(format!("not grown: {e}"));
+                }
+                // macOS grows its container after its next start (grow_container)
+                let _ = c.output(&["config", "set", "disk.grow_pending", "true"]);
+                log(format!(
+                    "grown to {} GB; macOS takes it after its next start",
+                    bytes >> 30
+                ));
+            }
+            _ => {}
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, a);
+        log("the system disk is Windows'".into());
+    }
+}
+
+/// macOS's side of growing: once a run is up after the disk grew, the APFS container takes the new space
+/// (`diskutil apfs resizeContainer <the container of /> 0`), then disk.grow_pending is cleared.
+fn grow_container(c: &WslCommand, t: &Sender<Event>) {
+    if c.output(&["config", "get", "disk.grow_pending"])
+        .map(|o| o.trim() == "true")
+        != Some(true)
+    {
+        return;
+    }
+    let script = "c=$(diskutil info -plist / | plutil -extract APFSContainerReference raw -) && \
+                  diskutil apfs resizeContainer \"$c\" 0";
+    // the channel answers some time after the run is up: a few tries
+    let mut r = None;
+    for _ in 0..10 {
+        r = c.output(&["exec", "-u", "root", "-n", "--", "/bin/sh", "-c", script]);
+        if r.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
+    let line = match r {
+        Some(out) => {
+            let _ = c.output(&["config", "set", "disk.grow_pending", "false"]);
+            format!(
+                "disk: macOS took the new space: {}",
+                out.lines().last().unwrap_or("").trim()
+            )
+        }
+        None => "disk: macOS did not take the new space yet (diskutil apfs resizeContainer failed)".into(),
+    };
+    let _ = t.send(Event::Log { lines: vec![line] });
+}
+
+/// At Start, automatic snapshots on and none today: one, then the automatic ones beyond seven deleted.
+#[cfg(windows)]
+fn daily_snapshot(c: &WslCommand, t: &Sender<Event>) {
+    let Some((ch, true)) = chain(c) else { return };
+    let id = local_id();
+    if !ch.wants_daily(&id[..8]) {
+        return;
+    }
+    if let Err(e) = change_chain(c, t, |ch| {
+        let mut ops = ch.take(&id, "daily");
+        ops.extend(ch.prune(7));
+        ops
+    }) {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("snapshot: the day's was not taken: {e}")],
+        });
+    }
+}
+
+/// More memory than WSL reserves now: .wslconfig rewritten (the old file kept), WSL restarted, then the configuration
+/// asks for it (memory.low_gib/high_gib, which the new reservation now holds).
+fn reserve_memory(c: &WslCommand, gib: u32, t: &Sender<Event>) {
+    let log = |line: String| {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("wslconfig: {line}")],
+        });
+    };
+    #[cfg(windows)]
+    {
+        match crate::wslconfig::apply(gib) {
+            Ok(kept) => log(format!(
+                "{gib} GiB reserved for macOS; the old file is {}",
+                kept.display()
+            )),
+            Err(e) => return log(format!("not changed: {e}")),
+        }
+        // WSL reads .wslconfig at its start
+        let mut sd = Command::new("wsl.exe");
+        sd.arg("--shutdown");
+        if output_of(sd).is_none() {
+            log("wsl --shutdown failed: restart WSL to use the new reservation".into());
+        }
+        let low = gib.min(3);
+        for (k, v) in [("memory.low_gib", low), ("memory.high_gib", gib - low)] {
+            if c.output(&["config", "set", k, &v.to_string()]).is_none() {
+                log(format!("config set {k} {v} failed"));
+            }
+        }
+        if let Some(e) = read_config(c) {
+            let _ = t.send(e);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, gib);
+        log(".wslconfig is Windows'".into());
+    }
+}
+
+/// The new-disk sheet's Create: each step a log line, the end a Disk event (or the error).
+fn create_disk(c: &WslCommand, path: &str, size: u64, sparse: bool, t: &Sender<Event>) {
+    let log = |line: String| {
+        let _ = t.send(Event::Log {
+            lines: vec![format!("disk: {line}")],
+        });
+    };
+    #[cfg(windows)]
+    {
+        let p = std::path::Path::new(path);
+        let mut last = 0u64;
+        let r = crate::disk::create_system_disk(c, p, size, sparse, &mut |l| log(l), &mut |done, total| {
+            let pct = (done * 100).checked_div(total).unwrap_or(0);
+            if pct >= last + 10 {
+                last = pct;
+                log(format!("allocating: {pct} %"));
+            }
+        });
+        match r {
+            Ok(()) => {
+                let used = crate::vhdx::info(p).map(|i| i.physical_size).unwrap_or(0);
+                let _ = t.send(Event::Disk {
+                    path: path.into(),
+                    present: true,
+                    sparse,
+                    size_bytes: size,
+                    used_bytes: used,
+                });
+            }
+            Err(e) => log(format!("failed: {e}")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (c, size, sparse);
+        log(format!("{path}: a system disk is made on Windows"));
+    }
+}
+
+/// Runs a command and sends each stdout line it parses, until the command ends.
+fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>, t: &Sender<Event>) {
+    let child = c
+        .command(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        let _ = t.send(Event::Wsl { up: false });
+        return;
+    };
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(e) = parse(&line) {
+                if t.send(e).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl Backend for WslBackend {
+    fn poll(&mut self) -> Vec<Event> {
+        self.rx.try_iter().collect()
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Start => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    // the day's snapshot first, when they are on (G3.3: before macOS writes anything today)
+                    #[cfg(windows)]
+                    daily_snapshot(&c, &t);
+                    // the user's system disk first, when there is one (it is gone after a restart of WSL)
+                    #[cfg(windows)]
+                    if let Some(p) = c
+                        .output(&["config", "get", "disk.vhdx"])
+                        .map(|o| o.trim().to_string())
+                        .filter(|p| !p.is_empty())
+                    {
+                        if let Err(e) = crate::disk::attach(std::path::Path::new(&p)) {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("disk: {e}")],
+                            });
+                        }
+                    }
+                    stream_lines(&c, &["start", "--json"], parse_start_line, &t)
+                });
+            }
+            Action::Shutdown => self.stream(&["stop", "--json"], parse_status),
+            Action::Restart => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    stream_lines(&c, &["stop", "--json"], parse_status, &t);
+                    stream_lines(&c, &["start", "--json"], parse_start_line, &t);
+                });
+            }
+            Action::OpenDesktop => open_desktop(&self.cmd, &self.tx),
+            Action::CreateDisk { path, size, sparse } => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || create_disk(&c, &path, size, sparse, &t));
+            }
+            Action::StartDownloads => {
+                let _ = self.downloads.send(true);
+            }
+            Action::PauseDownloads => {
+                let _ = self.downloads.send(false);
+            }
+            Action::MoveDisk(_) | Action::GrowDisk(_) | Action::CompactDisk => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || disk_action(&c, &t, action));
+            }
+            Action::TakeSnapshot | Action::RestoreSnapshot(_) | Action::DeleteSnapshot(_) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || snapshot_action(&c, &t, action));
+            }
+            Action::SetAutoSnapshots(on) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    if c.output(&["config", "set", "disk.auto_snapshots", &on.to_string()])
+                        .is_none()
+                    {
+                        let _ = t.send(Event::Log {
+                            lines: vec!["beringia: config set disk.auto_snapshots failed".into()],
+                        });
+                    }
+                });
+            }
+            Action::ReserveMemory(gib) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || reserve_memory(&c, gib, &t));
+            }
+            Action::Configure(keys) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    for (k, v) in &keys {
+                        if c.output(&["config", "set", k, v]).is_none() {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("beringia: config set {k} {v} failed")],
+                            });
+                        }
+                    }
+                    // what beringia keeps, read back: a refused value shows as it was
+                    if let Some(e) = read_config(&c) {
+                        let _ = t.send(e);
+                    }
+                });
+            }
+            // sleep, restart, the desktop window and its mode: task G2.1's remaining commands
+            other => {
+                let _ = self.tx.send(Event::Log {
+                    lines: vec![format!("beringia: {} is not available yet", other.name())],
+                });
+            }
+        }
+    }
+}

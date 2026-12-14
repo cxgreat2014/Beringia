@@ -1,0 +1,7 @@
+{
+  "frames": [
+    [{"kind": "wsl", "up": true}, {"kind": "host_disk", "drive": "C:", "free_bytes": 60000000000, "growth_last_hour": 10000000000}],
+    [{"kind": "host_disk", "drive": "C:", "free_bytes": 30000000000, "growth_last_hour": 20000000000}],
+    [{"kind": "host_disk", "drive": "C:", "free_bytes": 0, "growth_last_hour": 20000000000}]
+  ]
+}

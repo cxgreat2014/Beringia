@@ -42,8 +42,17 @@ The loader appends `beringia_hc=0x...` to XNU's command line. It is the same hos
 entry virtual address written to `beringia_hook`. BeringiaDisk reads it through
 the exported `PE_parse_boot_argn` KPI and uses a three-argument SysV call stub
 identical to `osfmk/x86_64/beringia.c`. This avoids importing `_beringia_call`,
-which is a kernel global but is **not** in a KPI export set. No XNU source patch
-is needed.
+which is a kernel global but is **not** in a KPI export set.
+
+When the kernel has `beringia_call_away` (hosted XNU patch), the loader also
+appends `beringia_hca=0x...`, that function's address, and BeringiaDisk sends
+its read, write, flush and unmap requests through it. A request is one
+synchronous host call that waits for the I/O; while its CPU is in the host it
+cannot answer a TLB shootdown, and without this every CPU that unmapped kernel
+memory meanwhile waited for that I/O (5.4 s of waiting in the first 30 s of a
+26.0 boot, 21 s on 26.5.1). `beringia_call_away` marks the CPU as one a
+shootdown need not signal, as XNU's idle path does, and takes the queued
+flushes on return. Without the boot-arg the kext calls the host directly.
 
 The kext allocates one physically contiguous `IOBufferMemoryDescriptor`: a
 4096-byte request page followed by the bounce buffer. `getPhysicalSegment(...,

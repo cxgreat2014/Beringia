@@ -417,6 +417,25 @@ static long ldr_block_rw(unsigned long a1)
 		block_io_leave();
 		return ldr_block_result(shared, error);
 	}
+	if (req.write == BERINGIA_BLOCK_UNMAP) {
+		if (req.nseg > BERINGIA_BLOCK_MAX_SEGS)
+			return ldr_block_result(shared, -EINVAL);
+		if (ldr.disk_read_only)
+			return ldr_block_result(shared, -EROFS);
+		/* every extent inside the disk and whole blocks before any is given back */
+		for (i = 0; i < req.nseg; i++) {
+			u64 at = req.seg[i].pa, len = req.seg[i].len;
+
+			if (at > ldr.disk_size || len > ldr.disk_size - at ||
+			    (at | len) % BERINGIA_BLOCK_SIZE)
+				return ldr_block_result(shared, -EINVAL);
+		}
+		block_io_enter();
+		for (i = 0; i < req.nseg && !error; i++)
+			error = bh_disk_discard(ldr.disk_file, req.seg[i].pa, req.seg[i].len);
+		block_io_leave();
+		return ldr_block_result(shared, error);
+	}
 	if (req.write != BERINGIA_BLOCK_READ && req.write != BERINGIA_BLOCK_WRITE)
 		return ldr_block_result(shared, -EINVAL);
 	if (req.nseg > BERINGIA_BLOCK_MAX_SEGS)

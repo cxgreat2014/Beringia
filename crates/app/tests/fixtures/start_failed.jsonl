@@ -1,0 +1,2 @@
+{"phase": "modules", "state": "done", "t": 0.4}
+{"phase": "kernel", "state": "failed", "t": 9.0, "error": "XNU halted", "help": "see the console log"}

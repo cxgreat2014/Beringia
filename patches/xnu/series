@@ -76,3 +76,5 @@ hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch
 hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch
 hosted/0073-revert-hosted-make-iodtnvram-a-stub-no-nvram-on-.patch
 hosted/0074-sync-the-shared-headers-from-native-include-beri.patch
+hosted/0075-a-disk-request-s-cpu-does-not-hold-up-tlb-shootd.patch
+hosted/0076-sync-the-shared-headers-from-native-include-beri.patch

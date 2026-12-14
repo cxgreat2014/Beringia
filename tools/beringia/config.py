@@ -5,6 +5,7 @@
 Uses only the Python 3 standard library (tomllib for reading, deterministic TOML writer for saving).
 Never reads or outputs the contents of paths.osk_file.
 """
+import re
 import json
 import os
 import pathlib
@@ -53,6 +54,22 @@ def default_config():
             "path": "gpu",
             "width": 1280,
             "height": 800,
+            "scale": "default",
+            "refresh": 60,
+        },
+        "sound": {
+            "output": "",
+            "input": "",
+            "mic_on_demand": True,
+        },
+        "input": {
+            "win_as_cmd": True,
+            "natural_scroll": True,
+            "scroll_speed": "medium",
+        },
+        "startup": {
+            "autostart": False,
+            "on_close": "keep",
         },
         "network": {
             "enabled": True,
@@ -67,6 +84,15 @@ def default_config():
             "assets": "",
             "kdk": "",
             "osk_file": "",
+        },
+        "disk": {
+            "vhdx": "",
+            "uuid": "",
+            "auto_snapshots": True,
+            "grow_pending": False,
+        },
+        "dev": {
+            "queue": "",
         },
     }
 
@@ -99,6 +125,13 @@ def _validate_bool(key, val, from_str=False):
     return val
 
 
+def _validate_int_choice(key, val, choices, from_str=False):
+    val = _validate_int(key, val, min(choices), max(choices), from_str)
+    if val not in choices:
+        raise ConfigError(f"{key}: expected one of {list(choices)}, got {val!r}")
+    return val
+
+
 def _validate_choice(key, val, choices, from_str=False):
     if not isinstance(val, str) or val not in choices:
         raise ConfigError(f"{key}: expected one of {list(choices)}, got {val!r}")
@@ -111,6 +144,13 @@ def _validate_str(key, val, from_str=False):
     if NL in val or CR in val or NUL in val:
         raise ConfigError(f"{key}: string must not contain newlines or NUL bytes")
     return val
+
+
+def _validate_uuid(key, val, from_str=False):
+    val = _validate_str(key, val, from_str)
+    if val and not re.fullmatch(r"[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", val):
+        raise ConfigError(f"{key}: expected a GUID, got {val!r}")
+    return val.lower()
 
 
 SCHEMA = {
@@ -127,6 +167,24 @@ SCHEMA = {
     "paths.assets": lambda v, fs: _validate_str("paths.assets", v, fs),
     "paths.kdk": lambda v, fs: _validate_str("paths.kdk", v, fs),
     "paths.osk_file": lambda v, fs: _validate_str("paths.osk_file", v, fs),
+    # the user's system disk (tools/beringia/disk.py): its VHDX on Windows, and its partition table's GUID in WSL
+    "disk.vhdx": lambda v, fs: _validate_str("disk.vhdx", v, fs),
+    "disk.uuid": lambda v, fs: _validate_uuid("disk.uuid", v, fs),
+    "disk.auto_snapshots": lambda v, fs: _validate_bool("disk.auto_snapshots", v, fs),
+    "disk.grow_pending": lambda v, fs: _validate_bool("disk.grow_pending", v, fs),
+    # beringia.exe's configuration page (docs/config.md: where each takes effect)
+    "display.scale": lambda v, fs: _validate_choice("display.scale", v, ("default", "larger", "space"), fs),
+    "display.refresh": lambda v, fs: _validate_int_choice("display.refresh", v, (60, 120, 144), fs),
+    "sound.output": lambda v, fs: _validate_str("sound.output", v, fs),
+    "sound.input": lambda v, fs: _validate_str("sound.input", v, fs),
+    "sound.mic_on_demand": lambda v, fs: _validate_bool("sound.mic_on_demand", v, fs),
+    "input.win_as_cmd": lambda v, fs: _validate_bool("input.win_as_cmd", v, fs),
+    "input.natural_scroll": lambda v, fs: _validate_bool("input.natural_scroll", v, fs),
+    "input.scroll_speed": lambda v, fs: _validate_choice("input.scroll_speed", v, ("slow", "medium", "fast"), fs),
+    "startup.autostart": lambda v, fs: _validate_bool("startup.autostart", v, fs),
+    "startup.on_close": lambda v, fs: _validate_choice("startup.on_close", v, ("keep", "sleep"), fs),
+    # developer mode: the run queue's reader (r0/runq-list.py), which beringia.exe's queue page runs
+    "dev.queue": lambda v, fs: _validate_str("dev.queue", v, fs),
 }
 
 
@@ -258,6 +316,8 @@ def format_env_exports(cfg):
         mapping.append(("BERINGIA_KDK", cfg["paths"]["kdk"]))
     if cfg["paths"]["osk_file"]:
         mapping.append(("BERINGIA_OSK_FILE", cfg["paths"]["osk_file"]))
+    if cfg["disk"]["uuid"]:
+        mapping.append(("BERINGIA_SYSTEM_UUID", cfg["disk"]["uuid"]))
     if cfg["instance"] != 0:
         mapping.append(("BERINGIA_INSTANCE", str(cfg["instance"])))
 
@@ -266,6 +326,23 @@ def format_env_exports(cfg):
         q = shlex.quote(val)
         lines.append(f'[ -n "${{{var}+x}}" ] || {var}={q}')
     return NL.join(lines) + NL
+
+
+def limits(env, cmdline):
+    """What this machine allows the configuration, for beringia.exe's configuration page: the memory macOS can have
+    without a change to .wslconfig (BERINGIA_CARVE's ranges, as scripts/lib/env.sh reads them, that the WSL kernel's
+    command line reserves) and Linux's CPUs (the hosted CPUs are Linux CPUs 1.., docs/adr/0009)."""
+    import doctor
+    reserved = doctor.memmap_reserved(cmdline)
+    carve = 0
+    for r in (env.get("BERINGIA_CARVE") or "").replace(",", " ").split():
+        try:
+            base, size = (int(x, 0) for x in r.split(":"))
+        except ValueError:
+            continue
+        if any(lo <= base and base + size <= hi for lo, hi in reserved):
+            carve += size
+    return {"carve_gib": carve >> 30, "linux_cpus": os.cpu_count() or 1}
 
 
 def format_scalar(val):
@@ -295,6 +372,16 @@ def cmd_config(args):
             val = set_value(args.key, args.value, cfg_path, from_str=True)
             if getattr(args, "json", False):
                 print(json.dumps({"key": args.key, "value": val}, ensure_ascii=False))
+            return 0
+        if args.config_cmd == "limits":
+            try:
+                cmdline = pathlib.Path("/proc/cmdline").read_text()
+            except OSError:
+                cmdline = ""
+            import doctor
+            # the carve a run reads: scripts/lib/env.sh's (local.env, the configuration file), as the doctor reads it
+            env = doctor.effective_env(cfg_path) or os.environ
+            print(json.dumps(limits(env, cmdline)))
             return 0
         if args.config_cmd == "env":
             cfg = load_config(cfg_path)

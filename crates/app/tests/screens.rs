@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Each screen of the design canvas, driven through its accessibility tree with the scripted backend, light and dark.
+use std::path::PathBuf;
+
+use beringia_app::app::{App, Page};
+use beringia_app::backend::fake::FakeBackend;
+use beringia_app::model::Action;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::Harness;
+
+fn app(script: &str, light: bool) -> App {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/scripts")
+        .join(script);
+    let mut a = App::new(Box::new(FakeBackend::from_script(&path).unwrap()));
+    a.state.theme_pin = Some(light);
+    a
+}
+
+fn harness(a: App) -> Harness<'static, App> {
+    let mut h = Harness::builder().with_size(egui::vec2(1240.0, 800.0)).build_ui_state(
+        |ui, a: &mut App| {
+            a.frame(ui);
+        },
+        a,
+    );
+    h.run();
+    h
+}
+
+fn has(h: &Harness<'_, App>, labels: &[&str]) {
+    for l in labels {
+        assert!(
+            h.query_all_by_label_contains(l).next().is_some(),
+            "no {l:?} on the screen"
+        );
+    }
+}
+
+#[test]
+fn overview_running() {
+    for light in [true, false] {
+        let h = harness(app("demo_running.json", light));
+        has(
+            &h,
+            &[
+                "我的 Mac",
+                "正在运行",
+                "Tahoe 26.5.1 (25F80)",
+                "打开桌面",
+                "整窗",
+                "无边框",
+                "睡眠",
+                "重启",
+                "关机",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "处理器",
+                "8 核",
+                "内存",
+                "8 GB",
+                "1920 × 1080",
+                "系统盘",
+                "网络",
+                "声音",
+                "系统日志",
+                "login complete",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "App 内存",
+                "联动内存",
+                "被压缩",
+                "已缓存文件",
+                "已使用的交换",
+                "每个核心",
+            ],
+        );
+    }
+}
+
+#[test]
+fn overview_off() {
+    for light in [true, false] {
+        let mut h = harness(app("demo_off.json", light));
+        has(
+            &h,
+            &[
+                "已关机",
+                "启动前检查",
+                "可以启动",
+                "系统日志 · 上次运行",
+                "正常关机",
+                "macOS halted",
+            ],
+        );
+        // the canvas has two: the disc over the picture and the capsule
+        assert_eq!(h.query_all_by_label("启动").count(), 2);
+        h.query_all_by_label("启动").next().unwrap().click();
+        h.run();
+        assert_eq!(h.state().backend_actions(), vec![Action::Start]);
+        has(&h, &["正在启动"]);
+    }
+}
+
+#[test]
+fn settings() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Settings;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "配置",
+                "处理器与内存",
+                "本机共 16 个逻辑处理器",
+                "显示",
+                "分辨率",
+                "刷新率",
+                "144 Hz",
+                "声音",
+                "麦克风",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "键盘与鼠标",
+                "Windows 键用作 Command",
+                "自然滚动",
+                "滚动速度",
+                "启动",
+                "关闭桌面窗口时",
+                "1 项改动在重启后生效",
+            ],
+        );
+    }
+}
+
+/// G4: a change on the Configuration page is written at once; one a running macOS reads at its start is counted.
+#[test]
+fn settings_changes_are_written() {
+    let mut a = app("demo_running.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "自然滚动")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("input.natural_scroll".into(), "false".into())])]
+    );
+    assert!(
+        !h.state().model.config.as_ref().unwrap().natural_scroll,
+        "shown at once"
+    );
+    // the demo's own pending change; scrolling is not read at the start
+    has(&h, &["1 项改动在重启后生效"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "120 Hz")
+        .click();
+    h.run();
+    h.run();
+    has(&h, &["2 项改动在重启后生效"]);
+}
+
+/// A click as a mouse makes it: the press and the release in frames of their own.
+fn press_release(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
+    let c = h.get_by_role_and_label(role, label).rect().center();
+    h.event(egui::Event::PointerMoved(c));
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: c,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run();
+    }
+}
+
+/// G4: the output device is chosen from Windows' active ones (or Windows' default); the configuration page's menus
+/// open and take a choice.
+#[test]
+fn the_output_device() {
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    h.state_mut().model.audio_outputs = vec!["扬声器 (Realtek Audio)".into(), "耳机 (USB)".into()];
+    h.run();
+    press_release(&mut h, egui::accesskit::Role::ComboBox, "输出");
+    has(&h, &["Windows 默认设备", "扬声器 (Realtek Audio)"]);
+    h.get_by_label("耳机 (USB)").click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("sound.output".into(), "耳机 (USB)".into())])]
+    );
+    press_release(&mut h, egui::accesskit::Role::ComboBox, "分辨率");
+    h.get_by_label("2560 × 1440").click();
+    h.run();
+    let c = h.state().model.config.clone().unwrap();
+    assert_eq!((c.width, c.height), (2560, 1440));
+}
+
+/// G4: more memory than WSL reserves opens the reservation sheet with .wslconfig's changes; agreeing is only
+/// possible while macOS is off.
+#[test]
+fn memory_beyond_the_reservation() {
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Settings;
+        let mut h = harness(a);
+        {
+            let c = h.state_mut().model.config.as_mut().unwrap();
+            (c.carve_gb, c.memory_gb, c.host_memory_gb) = (8, 8, 32);
+        }
+        h.run();
+        // the slider's middle: 4 + (32 - 16 - 4) / 2 = 10 GB
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, "内存").click();
+        h.run();
+        h.run();
+        assert_eq!(
+            h.state().model.config.as_ref().unwrap().memory_gb,
+            8,
+            "not before the user agrees"
+        );
+        has(
+            &h,
+            &[
+                "为 macOS 预留 10 GB 内存",
+                ".wslconfig 的改动",
+                "+ kernelCommandLine=memmap=3G$0x20000000 memmap=7G$0x200000000",
+                "+ memory=18GB",
+            ],
+        );
+        if off {
+            h.get_by_label("修改并重启 WSL").click();
+            h.run();
+            assert_eq!(h.state().backend_actions(), vec![Action::ReserveMemory(10)]);
+            assert!(h.state().state.reserve.is_none());
+        } else {
+            has(&h, &["先关闭 macOS 再修改"]);
+            h.get_by_label("修改并重启 WSL").click();
+            h.run();
+            assert!(h.state().backend_actions().is_empty());
+            h.get_by_label("取消").click();
+            h.run();
+            assert!(h.state().state.reserve.is_none());
+        }
+    }
+}
+
+/// G3.3: snapshots are taken, deleted and restored (restoring after a yes) only while macOS is off.
+#[test]
+fn snapshots() {
+    use beringia_app::backend::Snapshot;
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        let snap = |id: &str, kind: &str| Snapshot {
+            name: String::new(),
+            when: format!("2026-12-{} 09:00", &id[6..8]),
+            size_bytes: 1 << 30,
+            id: id.into(),
+            kind: kind.into(),
+        };
+        h.state_mut().model.snapshots = Some((
+            true,
+            vec![
+                snap("20261214-090000", "daily"),
+                snap("20261213-090000", "daily"),
+                snap("20261212-090000", "manual"),
+            ],
+        ));
+        h.run();
+        has(
+            &h,
+            &["每日快照", "手动快照", "现在拍一个快照", "2026-12-14 09:00 · 自动"],
+        );
+        if !off {
+            has(&h, &["关闭 macOS 后才能操作"]);
+            h.query_all_by_label("删除").next().unwrap().click();
+            h.get_by_label("拍摄").click();
+            h.run();
+            assert!(h.state().backend_actions().is_empty(), "nothing while macOS runs");
+            continue;
+        }
+        h.get_by_label("拍摄").click();
+        h.run();
+        h.query_all_by_label("删除").nth(1).unwrap().click();
+        h.run();
+        assert_eq!(
+            h.state().backend_actions(),
+            vec![Action::TakeSnapshot, Action::DeleteSnapshot("20261213-090000".into())]
+        );
+        h.query_all_by_label("恢复").nth(2).unwrap().click();
+        h.run();
+        has(&h, &["恢复到「手动快照 2026-12-12 09:00」？"]);
+        assert_eq!(h.state().backend_actions().len(), 2, "not before the yes");
+        h.query_all_by_label("恢复").last().unwrap().click();
+        h.run();
+        assert_eq!(
+            h.state().backend_actions().last(),
+            Some(&Action::RestoreSnapshot("20261212-090000".into()))
+        );
+    }
+}
+
+/// G3.3: 压缩 gives back what macOS trimmed, only while macOS is off.
+#[test]
+fn compact() {
+    for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
+        let mut a = app(script, true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        h.get_by_label("压缩").click();
+        h.run();
+        let want = if off { vec![Action::CompactDisk] } else { vec![] };
+        assert_eq!(h.state().backend_actions(), want);
+    }
+}
+
+/// G3.3: 扩容 asks for the new size; it is refused while there are snapshots.
+#[test]
+fn grow() {
+    for snaps in [false, true] {
+        let mut a = app("demo_off.json", true);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        if !snaps {
+            h.state_mut().model.snapshots = Some((true, Vec::new()));
+        }
+        h.run();
+        h.get_by_label("扩容…").click();
+        h.run();
+        has(&h, &["扩大系统盘"]);
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, "新大小").click();
+        h.run();
+        h.get_by_label("扩容").click();
+        h.run();
+        let acts = h.state().backend_actions();
+        if snaps {
+            has(&h, &["有快照时不能扩容：先删除快照"]);
+            assert!(acts.is_empty());
+        } else {
+            let size = h.state().model.storage.disk.as_ref().unwrap().size_bytes;
+            assert!(
+                matches!(acts.as_slice(), [Action::GrowDisk(b)] if *b > size && b % (32 << 30) == 0),
+                "{acts:?}"
+            );
+        }
+    }
+}
+
+/// G5: 重新安装's first step downloads Apple's package and the KDK; 继续 starts, 暂停 pauses, the card shows the
+/// progress and the check.
+#[test]
+fn reinstall_downloads() {
+    use beringia_app::backend::Event;
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    h.get_by_label("继续").click();
+    h.run();
+    assert_eq!(h.state().backend_actions(), vec![Action::StartDownloads]);
+    let dl = |name: &str, state: &str, done: u64, total: u64| Event::Download {
+        name: name.into(),
+        state: state.into(),
+        done,
+        total,
+        error: String::new(),
+    };
+    h.state_mut().model.apply_all(vec![
+        dl("macOS 26.5.1 (25F80)", "running", 9_000_000_000, 18_272_810_057),
+        dl("Kernel Debug Kit 26.5.1 (25F80)", "idle", 0, 1_179_405_545),
+    ]);
+    h.run();
+    has(&h, &["已下载 9.0 / 19.5 GB"]);
+    // the update card above has its own 暂停: the reinstall card's is the last
+    h.query_all_by_label("暂停").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::PauseDownloads));
+    h.state_mut().model.apply_all(vec![
+        dl("macOS 26.5.1 (25F80)", "done", 18_272_810_057, 18_272_810_057),
+        dl("Kernel Debug Kit 26.5.1 (25F80)", "done", 1_179_405_545, 1_179_405_545),
+    ]);
+    h.run();
+    has(&h, &["已核对 · 已下载 19.5 GB"]);
+    // step 2: 继续 opens the new-disk sheet on 存储; the disk it makes is the install's
+    h.query_all_by_label("继续").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().state.page, Page::Storage);
+    assert!(h.state().state.new_disk && h.state().state.install.asked);
+    let path = "D:\\Beringia\\新 Mac.vhdx";
+    h.state_mut().state.new_disk = false;
+    h.state_mut().state.install.disk = Some(path.into());
+    h.state_mut().model.apply_all(vec![Event::Disk {
+        path: path.into(),
+        present: true,
+        sparse: true,
+        size_bytes: 128 << 30,
+        used_bytes: 40 << 30,
+    }]);
+    h.state_mut().state.page = Page::Updates;
+    h.run();
+    has(&h, &[path]);
+    // step 3: the first start, then (macOS off again) the snapshot
+    let n = h.state().backend_actions().len();
+    h.query_all_by_label("启动").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions()[n..], [Action::Start]);
+    h.state_mut().model.machine.power = beringia_app::model::machine::Power::Running {
+        run_id: "r".into(),
+        responding: true,
+    };
+    h.run();
+    assert!(h.state().state.install.booted);
+    h.state_mut().model.machine.power = beringia_app::model::machine::Power::Off { last: None };
+    h.run();
+    has(&h, &["已经启动过：关机后拍一个快照，作为安装后的起点。"]);
+    h.query_all_by_label("拍摄").last().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::TakeSnapshot));
+    has(&h, &["安装完成，快照已拍好。", "完成"]);
+}
+
+#[test]
+fn storage() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Storage;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "存储",
+                "在资源管理器中显示",
+                "新建系统盘",
+                "D:\\Beringia\\我的 Mac.vhdx",
+                "磁盘文件",
+                "移动…",
+                "稀疏",
+                "预制",
+            ],
+        );
+        has(&h, &["扩容…", "压缩", "快照", "安装更新前", "恢复", "自动快照"]);
+    }
+}
+
+#[test]
+fn new_disk_sheet() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Storage;
+        let mut h = harness(a);
+        h.get_by_label("新建系统盘").click();
+        h.run();
+        has(
+            &h,
+            &[
+                "新建一个 VHDX",
+                "选择…",
+                "文件名",
+                "大小",
+                "动态扩展 VHDX",
+                "固定大小 VHDX",
+                "取消",
+                "创建",
+            ],
+        );
+        h.get_by_label("取消").click();
+        h.run();
+        assert!(h.query_all_by_label_contains("固定大小 VHDX").next().is_none());
+    }
+}
+
+#[test]
+fn updates() {
+    for light in [true, false] {
+        let mut a = app("demo_running.json", light);
+        a.state.page = Page::Updates;
+        let h = harness(a);
+        has(
+            &h,
+            &[
+                "安装与更新",
+                "有可用更新",
+                "macOS 26.7.3 (25G342)",
+                "暂停",
+                "当前版本",
+                "已是最新",
+                "自动检查更新",
+            ],
+        );
+        has(
+            &h,
+            &[
+                "自动下载更新",
+                "安装前自动建快照",
+                "重新安装 macOS",
+                "从苹果下载安装器",
+                "新建系统盘",
+                "第一次启动",
+                "继续",
+            ],
+        );
+    }
+}
+
+#[test]
+fn queue_dev_mode_only() {
+    let h = harness(app("demo_running.json", true));
+    assert!(
+        h.query_by_label("测试队列").is_none(),
+        "no queue outside developer mode"
+    );
+    let mut a = app("demo_running.json", true);
+    a.state.dev_mode = true;
+    let mut h = harness(a);
+    h.get_by_label("测试队列").click();
+    h.run();
+    has(
+        &h,
+        &[
+            "暂停队列",
+            "提交任务",
+            "正在运行",
+            "嫁接实验 3c",
+            "等待中 · 按优先级",
+            "显示验收",
+            "机器事件",
+        ],
+    );
+}
+
+#[test]
+fn wsl_down_is_shown() {
+    // the state is shown on the screen; that it recovers by itself is tests/model.rs's wsl_down_then_up
+    let h = harness(app("wsl_down.json", true));
+    assert!(!h.state().model.wsl_up);
+    has(&h, &["WSL 不可用"]);
+}

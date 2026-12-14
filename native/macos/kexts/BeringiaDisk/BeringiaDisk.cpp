@@ -50,12 +50,27 @@ hostCall(UInt64 hook, unsigned long nr, unsigned long a1, unsigned long a2)
 }
 }
 
+/*
+ * A disk request: one synchronous host call that waits for the I/O. Through the kernel's beringia_call_away when there
+ * is one, so that while this CPU waits in the host other CPUs' TLB shootdowns do not wait for it (the kernel marks it
+ * as an idle CPU is marked and takes the queued flushes on return); else straight to the host.
+ */
+static long
+diskCall(UInt64 away, UInt64 hook, unsigned long a1)
+{
+	if (away)
+		return reinterpret_cast<long (*)(unsigned long, unsigned long, unsigned long)>(away)(
+		    BERINGIA_CALL_BLOCK_RW, a1, 0);
+	return hostCall(hook, BERINGIA_CALL_BLOCK_RW, a1, 0);
+}
+
 class BeringiaDisk : public IOBlockStorageDevice {
 	OSDeclareDefaultStructors(BeringiaDisk)
 
 	UInt64 fBlocks = 0;
 	bool fReadOnly = false;
 	UInt64 fHostCall = 0;
+	UInt64 fHostCallAway = 0;	/* the kernel's beringia_call_away, when it has one (boot-arg beringia_hca) */
 	IOLock *fLock = nullptr;
 	IOBufferMemoryDescriptor *fDMA = nullptr;
 	beringia_block_req *fRequest = nullptr;
@@ -72,6 +87,8 @@ public:
 	bool start(IOService *provider) override;
 	void free() override;
 
+	IOReturn doUnmap(IOBlockStorageDeviceExtent *extents, UInt32 count,
+	    IOStorageUnmapOptions options) override;
 	IOReturn doEjectMedia() override { return kIOReturnUnsupported; }
 	IOReturn doFormatMedia(UInt64) override { return kIOReturnUnsupported; }
 	UInt32 doGetFormatCapacities(UInt64 *capacities, UInt32 maxCount) const override
@@ -152,6 +169,10 @@ BeringiaDisk::start(IOService *provider)
 		return false;
 	}
 
+	/* optional: an older kernel has none, and its disk requests then hold up TLB shootdowns while they wait */
+	if (!PE_parse_boot_argn(BERINGIA_HOSTCALL_AWAY_BOOT_ARG, &fHostCallAway, sizeof(fHostCallAway)))
+		fHostCallAway = 0;
+
 	fDMA = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
 	    (IOOptionBits)kIOMemoryPhysicallyContiguous | (IOOptionBits)kIODirectionOutIn,
 	    kRequestBytes + kBounceBytes, ~(mach_vm_address_t)0);
@@ -211,6 +232,20 @@ BeringiaDisk::start(IOService *provider)
 	OSSafeReleaseNULL(protocol);
 	OSSafeReleaseNULL(device);
 
+	/*
+	 * TRIM: the features of the device below the block storage driver (IOStorage.h:60-71, kIOStorageFeaturesKey;
+	 * :112-121, kIOStorageFeatureUnmap). APFS then hands freed blocks to doUnmap, and the host gives them back to the
+	 * VHDX below, which a compaction on Windows can then shrink. Not on a read-only disk.
+	 */
+	if (!fReadOnly) {
+		OSDictionary *features = OSDictionary::withCapacity(1);
+		if (features) {
+			features->setObject(kIOStorageFeatureUnmap, kOSBooleanTrue);
+			setProperty(kIOStorageFeaturesKey, features);
+		}
+		OSSafeReleaseNULL(features);
+	}
+
 	/* Publishing before IOBSD can deadlock APFS against IOResources matching.
 	 * Wait on a separate thread, as a disk below a real controller would arrive
 	 * after the BSD resource rather than synchronously inside that matching. */
@@ -266,7 +301,7 @@ BeringiaDisk::doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions)
 	fRequest->unit = 0;
 	fRequest->write = BERINGIA_BLOCK_FLUSH;
 	fRequest->result = -5; /* -EIO if the old host ignores the request */
-	callResult = hostCall(fHostCall, BERINGIA_CALL_BLOCK_RW, fRequestPA, 0);
+	callResult = diskCall(fHostCallAway, fHostCall, fRequestPA);
 	result = fRequest->result;
 	IOLockUnlock(fLock);
 	return callResult == 0 && result == 0 ? kIOReturnSuccess : kIOReturnIOError;
@@ -315,8 +350,7 @@ BeringiaDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 			fRequest->result = -5; /* -EIO */
 			fRequest->seg[0].pa = fBouncePA;
 			fRequest->seg[0].len = piece;
-			callResult = hostCall(fHostCall, BERINGIA_CALL_BLOCK_RW,
-			    fRequestPA, 0);
+			callResult = diskCall(fHostCallAway, fHostCall, fRequestPA);
 			if (callResult != 0 || fRequest->result != (long long)piece) {
 				IOLog("BeringiaDisk: %s at block %llu, length %llu failed "
 				    "(call %ld, result %lld)\n", write ? "write" : "read",
@@ -337,6 +371,50 @@ BeringiaDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	IOStorage::complete(completion, status,
 	    status == kIOReturnSuccess ? total : done);
 	return kIOReturnSuccess;
+}
+
+/* IOBlockStorageDevice.h:417-430: the extents, in blocks; BERINGIA_BLOCK_MAX_SEGS of them a host call. */
+IOReturn
+BeringiaDisk::doUnmap(IOBlockStorageDeviceExtent *extents, UInt32 count,
+    IOStorageUnmapOptions)
+{
+	IOReturn status = kIOReturnSuccess;
+
+	if (fReadOnly)
+		return kIOReturnNotWritable;
+	for (UInt32 i = 0; i < count; i++) {
+		if (extents[i].blockStart > fBlocks ||
+		    extents[i].blockCount > fBlocks - extents[i].blockStart)
+			return kIOReturnBadArgument;
+	}
+	IOLockLock(fLock);
+	for (UInt32 i = 0; i < count && status == kIOReturnSuccess;) {
+		UInt32 n = 0;
+		long callResult;
+
+		memset(fRequest, 0, sizeof(*fRequest));
+		fRequest->unit = 0;
+		fRequest->write = BERINGIA_BLOCK_UNMAP;
+		fRequest->result = -5; /* -EIO */
+		for (; i < count && n < BERINGIA_BLOCK_MAX_SEGS; i++) {
+			if (!extents[i].blockCount)
+				continue;
+			fRequest->seg[n].pa = extents[i].blockStart * BERINGIA_BLOCK_SIZE;
+			fRequest->seg[n].len = extents[i].blockCount * BERINGIA_BLOCK_SIZE;
+			n++;
+		}
+		if (!n)
+			break;
+		fRequest->nseg = n;
+		callResult = diskCall(fHostCallAway, fHostCall, fRequestPA);
+		if (callResult != 0 || fRequest->result != 0) {
+			IOLog("BeringiaDisk: unmap of %u extents failed (call %ld, result %lld)\n",
+			    n, callResult, fRequest->result);
+			status = kIOReturnIOError;
+		}
+	}
+	IOLockUnlock(fLock);
+	return status;
 }
 
 extern "C" {

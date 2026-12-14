@@ -75,7 +75,7 @@ def _check_wsl2(probes: DoctorProbes) -> dict:
 # The settings a run would use, from the place the run takes them from: scripts/lib/env.sh (the caller's environment,
 # local.env, then the configuration file). A check that looked anywhere else would judge paths no run reads.
 ENV_VARS = ("BERINGIA_WORK", "BERINGIA_ASSETS", "BERINGIA_KDK", "BERINGIA_KDK_EXTENSIONS", "BERINGIA_OSK_FILE",
-            "BERINGIA_GOLDEN", "BERINGIA_APFS_KO", "LINUX_KDIR")
+            "BERINGIA_GOLDEN", "BERINGIA_APFS_KO", "LINUX_KDIR", "BERINGIA_CARVE")
 
 
 def effective_env(config_path=None) -> Optional[dict]:
@@ -112,6 +112,7 @@ def _fallback_env(cfg: dict) -> dict:
         "BERINGIA_GOLDEN": os.environ.get("BERINGIA_GOLDEN", f"{assets}/system.warm.img"),
         "BERINGIA_APFS_KO": os.environ.get("BERINGIA_APFS_KO", ""),
         "LINUX_KDIR": os.environ.get("LINUX_KDIR", ""),
+        "BERINGIA_CARVE": os.environ.get("BERINGIA_CARVE", ""),
     }
 
 
@@ -194,29 +195,58 @@ def _check_kernel_modules(probes: DoctorProbes, env: dict) -> dict:
     return _item("kernel_modules", "ok", f"{names}: release and all {checked} imported symbol versions match the running kernel")
 
 
-def _check_memory_reservation(cfg: dict, probes: DoctorProbes) -> dict:
+_SIZE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+
+
+def _memparse(text: str) -> Optional[int]:
+    """The kernel's memparse: a number (0x for hex) and an optional K, M, G or T."""
+    m = re.fullmatch(r"(0[xX][0-9a-fA-F]+|\d+)([KMGTkmgt]?)", text.strip())
+    if not m:
+        return None
+    return int(m.group(1), 0) * _SIZE[m.group(2).upper()]
+
+
+def memmap_reserved(cmdline: str) -> list:
+    """The [base, end) ranges the command line's memmap=SIZE$BASE parameters reserve (a comma-separated list in one
+    parameter too, as arch/x86/kernel/e820.c parse_memmap_opt reads it); memmap's other kinds (@ # ! %) reserve nothing
+    for a run."""
+    ranges = []
+    for tok in cmdline.split():
+        if not tok.startswith("memmap="):
+            continue
+        for one in tok[len("memmap="):].split(","):
+            size, sep, base = one.partition("$")
+            n, b = _memparse(size), _memparse(base) if sep else None
+            if n and b is not None:
+                ranges.append((b, b + n))
+    return ranges
+
+
+def _check_memory_reservation(env: dict, probes: DoctorProbes) -> dict:
+    """What a run reads (scripts/lib/env.sh): BERINGIA_CARVE, BASE:SIZE,... Each range must lie inside one that the
+    WSL kernel's command line reserves (.wslconfig kernelCommandLine memmap=SIZE$BASE), or Linux uses that memory."""
     cmdline = probes.proc_cmdline if probes.proc_cmdline is not None else _read_text("/proc/cmdline")
-    iomem = probes.proc_iomem if probes.proc_iomem is not None else _read_text("/proc/iomem")
-    low_gib = cfg.get("memory", {}).get("low_gib", 3)
-    high_gib = cfg.get("memory", {}).get("high_gib", 4)
-    has_low_cmd = f"memmap={low_gib}G$" in cmdline
-    has_high_cmd = (high_gib == 0) or (f"memmap={high_gib}G$" in cmdline) or (f"cma={high_gib}G@" in cmdline)
-    has_reserved_iomem = "reserved" in iomem.lower()
-    if has_low_cmd and has_high_cmd and (has_reserved_iomem or not iomem):
-        return _item("memory_reservation", "ok", f"memmap active ({low_gib}G low + {high_gib}G high)")
-    missing = []
-    if not has_low_cmd:
-        missing.append(f"memmap={low_gib}G$...")
-    if not has_high_cmd:
-        missing.append(f"memmap={high_gib}G$...")
-    if iomem and not has_reserved_iomem:
-        missing.append("no Reserved entry in /proc/iomem")
-    return _item(
-        "memory_reservation",
-        "fail",
-        "memory reservation missing: " + ", ".join(missing),
-        "host.configure_wslconfig",
-    )
+    carve = (env.get("BERINGIA_CARVE") or "").strip()
+    if not carve:
+        return _item("memory_reservation", "fail", "BERINGIA_CARVE is not set: no memory for macOS",
+                     "host.configure_wslconfig")
+    reserved = memmap_reserved(cmdline)
+    total, missing = 0, []
+    for r in carve.replace(",", " ").split():
+        base, _, size = r.partition(":")
+        b, n = _memparse(base), _memparse(size)
+        if b is None or not n:
+            return _item("memory_reservation", "fail", f"BERINGIA_CARVE range {r!r} is not BASE:SIZE",
+                         "host.configure_wslconfig")
+        total += n
+        if not any(lo <= b and b + n <= hi for lo, hi in reserved):
+            missing.append(f"{b:#x}+{n >> 20} MiB")
+    if missing:
+        return _item("memory_reservation", "fail",
+                     "not reserved by the kernel's command line (memmap=SIZE$BASE): " + ", ".join(missing),
+                     "host.configure_wslconfig")
+    return _item("memory_reservation", "ok",
+                 f"BERINGIA_CARVE reserved: {total / (1 << 30):g} GiB in {len(carve.split(','))} range(s)")
 
 
 def _check_gpu_dxg(cfg: dict, probes: DoctorProbes) -> dict:
@@ -333,7 +363,7 @@ def run_doctor(cfg: Optional[dict] = None, probes: Optional[DoctorProbes] = None
     return [
         _check_wsl2(probes),
         _check_kernel_modules(probes, env),
-        _check_memory_reservation(cfg, probes),
+        _check_memory_reservation(env, probes),
         _check_gpu_dxg(cfg, probes),
         _check_wslg(probes),
         _check_disk_space(env, probes),

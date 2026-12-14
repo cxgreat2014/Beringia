@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
-[--title TEXT] [--no-sound]
+[--title TEXT] [--no-sound] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N]";
 
 struct Options {
@@ -43,6 +43,8 @@ struct Options {
     control_tcp: Option<String>,
     section: Option<String>,
     window_cap: usize,
+    input: input::Prefs,
+    sound_output: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -57,6 +59,8 @@ fn options() -> Result<Options, String> {
         control_tcp: None,
         section: None,
         window_cap: 16,
+        input: input::Prefs::default(),
+        sound_output: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -73,6 +77,29 @@ fn options() -> Result<Options, String> {
             "--control-tcp" => o.control_tcp = Some(val()?),
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
+            "--sound-output" => o.sound_output = Some(val()?).filter(|v| !v.is_empty()),
+            "--win-key" => {
+                o.input.win_key_command = match val()?.as_str() {
+                    "command" => true,
+                    "windows" => false,
+                    v => return Err(format!("--win-key {v}: command or windows")),
+                }
+            }
+            "--scroll" => {
+                o.input.reverse_wheel = match val()?.as_str() {
+                    "natural" => false,
+                    "reverse" => true,
+                    v => return Err(format!("--scroll {v}: natural or reverse")),
+                }
+            }
+            "--scroll-speed" => {
+                o.input.wheel_scale = match val()?.as_str() {
+                    "slow" => 0.5,
+                    "medium" => 1.0,
+                    "fast" => 2.0,
+                    v => return Err(format!("--scroll-speed {v}: slow, medium or fast")),
+                }
+            }
             _ => return Err(format!("{a}: unknown")),
         }
     }
@@ -120,6 +147,7 @@ struct Input {
     held: Held,
     hook: KeyHook,
     off: bool, // --view-only
+    prefs: input::Prefs,
 }
 
 impl Input {
@@ -168,18 +196,23 @@ impl Input {
             }
             Ev::Wheel { hwnd, dx, dy } => {
                 if let Some(s) = surface_of(hwnd) {
+                    let (dx, dy) = self.prefs.wheel(dx, dy);
                     out.push((s, input::scroll(dx, dy)));
                 }
             }
             Ev::Key {
                 hwnd, scan, ext, down, ..
             } => {
-                if let (Some(s), Some(r)) = (surface_of(hwnd), self.held.key(input::hid_usage(scan, ext), down)) {
+                let usage = input::hid_usage(scan, ext);
+                if !self.prefs.passes(usage) {
+                    return out;
+                }
+                if let (Some(s), Some(r)) = (surface_of(hwnd), self.held.key(usage, down)) {
                     out.push((s, r));
                 }
             }
             Ev::Focus { hwnd, on } => {
-                if hwnd == desktop.hwnd {
+                if hwnd == desktop.hwnd && self.prefs.win_key_command {
                     self.hook.focus(on.then_some(hwnd));
                 }
                 if !on {
@@ -265,6 +298,7 @@ pub fn main() -> i32 {
             target_ms: 40,
             max_ms: 150,
             idle_exit: 10,
+            device: o.sound_output.clone(),
         };
         let q = quit.clone();
         std::thread::spawn(move || sound::win::run(so, q));
@@ -281,6 +315,7 @@ pub fn main() -> i32 {
         held: Held::default(),
         hook: KeyHook::default(),
         off: o.view_only,
+        prefs: o.input,
     };
     let mut dump = Dump::from_env();
     let mut section: Option<Section> = None;

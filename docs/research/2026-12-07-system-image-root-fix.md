@@ -1750,7 +1750,7 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
 
 XNU 源码指 `/home/solar/w/xnu-recover`（`xnu-12377.1.9-71-g6785437`）。
 
-提交号：本节的 run 是在 rebase 之前做的，`meta.txt` 记的是当时的提交号。rebase 到 main `40d6b01` 之后，`7f33e6e`（镜像步骤加 0x6d）变为 `0303ca3`，`22566c9`（加载器改回 0x6f）变为 `15e943a`，内容不变。分析脚本只放在 r0 的工作区 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/t9/`，不进仓库。它们的输出放在 `/home/solar/beringia-work/wt/tmp-rootfix9/analysis/`，镜像的证据放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/`。
+提交号：本节的 run 是在 rebase 之前做的，`meta.txt` 记的是当时的提交号。rebase 到 main `40d6b01` 之后，`7f33e6e`（镜像步骤加 0x6d）变为 `0303ca3`，`22566c9`（加载器改回 0x6f）变为 `15e943a`，内容不变。分析脚本只放在 r0 的工作区 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/t9/`，不进仓库。它们的输出放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/analysis/`（原在 `wt/tmp-rootfix9/analysis/`，2026-12-14 挪来），镜像的证据放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/`。
 
 ### 9.1 XNU：什么样的 vnode 算 “SIP-protected”
 

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! What the window shows, built only from the backend's events; what the user asks for, as actions. The model
+//! refuses an action that cannot be carried out now (with the reason), so the backend never sees it.
+pub mod machine;
+pub mod queue;
+pub mod settings;
+pub mod storage;
+pub mod updates;
+
+use crate::backend::{Backend, Event, Figures, PhaseState, Snapshot};
+use machine::{LastRun, Machine, Phase, Power};
+pub use storage::{DiskWarning, Storage};
+
+/// Samples the charts keep: one a second, a minute.
+pub const HISTORY: usize = 60;
+/// Lines of the system log kept for the overview (and for a failed boot's tail).
+const LOG_KEEP: usize = 500;
+const FAILED_TAIL: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    Whole,
+    Borderless,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Start,
+    Shutdown,
+    Restart,
+    Sleep,
+    OpenDesktop,
+    SetWindowMode(WindowMode),
+    /// snapshots of the system disk (snapshots.rs; only while macOS is off)
+    TakeSnapshot,
+    /// the system disk and its snapshots into this folder (only while macOS is off)
+    MoveDisk(String),
+    /// the installer's downloads: start (or go on), pause
+    StartDownloads,
+    PauseDownloads,
+    /// give back to Windows the space macOS freed (TRIM) in the disk's files (sparse only, macOS off)
+    CompactDisk,
+    /// the system disk to this many bytes (only while macOS is off and without snapshots)
+    GrowDisk(u64),
+    RestoreSnapshot(String),
+    DeleteSnapshot(String),
+    SetAutoSnapshots(bool),
+    /// reserve `gib` GiB for macOS in .wslconfig and restart WSL (only while macOS is off; the user agreed)
+    ReserveMemory(u32),
+    /// write configuration keys (`beringia config set KEY VALUE`, in order); the model already shows them
+    Configure(Vec<(String, String)>),
+    /// make the system disk: a VHDX at `path` of `size` bytes, sparse or fixed (only while macOS is off)
+    CreateDisk {
+        path: String,
+        size: u64,
+        sparse: bool,
+    },
+}
+
+impl Action {
+    /// The name a script lists the action's frames under.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Action::Start => "start",
+            Action::Shutdown => "shutdown",
+            Action::Restart => "restart",
+            Action::Sleep => "sleep",
+            Action::OpenDesktop => "open_desktop",
+            Action::SetWindowMode(_) => "set_window_mode",
+            Action::CreateDisk { .. } => "create_disk",
+            Action::Configure(_) => "configure",
+            Action::ReserveMemory(_) => "reserve_memory",
+            Action::TakeSnapshot => "take_snapshot",
+            Action::MoveDisk(_) => "move_disk",
+            Action::GrowDisk(_) => "grow_disk",
+            Action::CompactDisk => "compact_disk",
+            Action::StartDownloads => "start_downloads",
+            Action::PauseDownloads => "pause_downloads",
+            Action::RestoreSnapshot(_) => "restore_snapshot",
+            Action::DeleteSnapshot(_) => "delete_snapshot",
+            Action::SetAutoSnapshots(_) => "set_auto_snapshots",
+        }
+    }
+}
+
+/// Why an action was not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    WslDown,
+    AlreadyRunning,
+    NotRunning,
+    /// the system disk is not where it should be (a USB disk unplugged, a letter changed)
+    DiskMissing(String),
+    /// a feature Beringia does not have yet: what is missing
+    NotAvailable(&'static str),
+}
+
+#[derive(Debug, Default)]
+pub struct Model {
+    pub machine: Machine,
+    pub storage: Storage,
+    pub figures: Option<Figures>,
+    pub log: Vec<String>,
+    pub wsl_up: bool,
+    pub dev_mode: bool,
+    /// the figures of the last HISTORY samples, oldest first
+    pub history: std::collections::VecDeque<Figures>,
+    pub config: Option<settings::Config>,
+    /// the installer's downloads by name: (state, done, total, error)
+    pub downloads: Vec<(String, String, u64, u64, String)>,
+    /// Windows' active output devices
+    pub audio_outputs: Vec<String>,
+    /// the configuration the running macOS started with (the first one seen while it ran)
+    pub booted: Option<settings::Config>,
+    pub network: Option<(bool, String)>,
+    pub updates: Option<updates::Updates>,
+    pub queue: Option<queue::Queue>,
+    pub snapshots: Option<(bool, Vec<Snapshot>)>,
+    pub disk_usage: Option<[u64; 5]>,
+    pub last_run: Option<(u64, Option<f32>, bool, String)>,
+    pub doctor: Vec<crate::backend::wsl::Check>,
+    /// the desktop's latest picture (the last one while off), and how many have come (the texture follows it)
+    pub preview: Option<crate::preview::Thumb>,
+    pub preview_gen: u64,
+}
+
+impl Model {
+    pub fn apply_all(&mut self, events: Vec<Event>) {
+        for e in events {
+            self.apply(e);
+        }
+    }
+
+    pub fn apply(&mut self, e: Event) {
+        self.apply_one(e);
+        // what the running macOS started with: kept from the first configuration seen while it runs
+        match self.machine.power {
+            Power::Off { .. } => self.booted = None,
+            Power::Running { .. } if self.booted.is_none() => self.booted = self.config.clone(),
+            _ => {}
+        }
+    }
+
+    fn apply_one(&mut self, e: Event) {
+        match e {
+            Event::Wsl { up } => self.wsl_up = up,
+            Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
+                (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
+                ("running", _) => {
+                    self.machine.power = Power::Running {
+                        run_id,
+                        responding: true,
+                    }
+                }
+                ("stopping", _) => self.machine.power = Power::Stopping,
+                ("stopped", Power::Running { run_id, .. }) => {
+                    let run_id = run_id.clone();
+                    self.machine.power = Power::Off {
+                        last: Some(LastRun::Stopped { run_id }),
+                    };
+                }
+                ("stopped", Power::Stopping) => self.machine.power = Power::Off { last: None },
+                _ => {}
+            },
+            Event::Phase {
+                phase,
+                state,
+                t,
+                run_id,
+                error,
+                help,
+            } => match state {
+                PhaseState::Done => {
+                    self.machine.power = match phase.next() {
+                        Some(next) => Power::Starting { phase: next, t },
+                        None => Power::Running {
+                            run_id: run_id.unwrap_or_default(),
+                            responding: true,
+                        },
+                    }
+                }
+                PhaseState::Failed => {
+                    let from = self.log.len().saturating_sub(FAILED_TAIL);
+                    self.machine.power = Power::Off {
+                        last: Some(LastRun::Failed {
+                            phase,
+                            reason: error.unwrap_or_default(),
+                            help,
+                            log_tail: self.log[from..].to_vec(),
+                        }),
+                    };
+                }
+            },
+            Event::Log { lines } => {
+                self.log.extend(lines);
+                if self.log.len() > LOG_KEEP {
+                    let cut = self.log.len() - LOG_KEEP;
+                    self.log.drain(..cut);
+                }
+            }
+            Event::Disk {
+                path,
+                present,
+                sparse,
+                size_bytes,
+                used_bytes,
+            } => {
+                self.storage.disk = Some(storage::Disk {
+                    path,
+                    present,
+                    sparse,
+                    size_bytes,
+                    used_bytes,
+                })
+            }
+            Event::HostDisk {
+                drive,
+                free_bytes,
+                growth_last_hour,
+            } => {
+                self.storage.host = Some(storage::HostDisk {
+                    drive,
+                    free_bytes,
+                    growth_last_hour,
+                })
+            }
+            Event::Figures(f) => {
+                self.history.push_back(f.clone());
+                while self.history.len() > HISTORY {
+                    self.history.pop_front();
+                }
+                self.figures = Some(f)
+            }
+            Event::Config(c) => self.config = Some(c),
+            Event::AudioOutputs { names } => self.audio_outputs = names,
+            Event::Download {
+                name,
+                state,
+                done,
+                total,
+                error,
+            } => match self.downloads.iter_mut().find(|d| d.0 == name) {
+                Some(d) => *d = (name, state, done, total, error),
+                None => self.downloads.push((name, state, done, total, error)),
+            },
+            Event::Network { connected, via } => self.network = Some((connected, via)),
+            Event::Updates(u) => self.updates = Some(u),
+            Event::Queue(q) => self.queue = Some(q),
+            Event::Snapshots { auto, list } => self.snapshots = Some((auto, list)),
+            Event::DiskUsage {
+                system,
+                apps,
+                docs,
+                other,
+                free,
+            } => self.disk_usage = Some([system, apps, docs, other, free]),
+            Event::Doctor { checks } => self.doctor = checks,
+            Event::Preview(t) => {
+                self.preview = Some(t);
+                self.preview_gen += 1;
+            }
+            Event::LastRun {
+                ran_s,
+                desktop_s,
+                clean,
+                when,
+            } => self.last_run = Some((ran_s, desktop_s, clean, when)),
+            Event::Version { product, build } => self.machine.version = Some((product, build)),
+        }
+    }
+
+    /// Settings that wait for the next start: those changed since the running macOS started.
+    pub fn pending_restart(&self) -> u32 {
+        let Some(c) = self.config.as_ref() else { return 0 };
+        let own = match (&self.machine.power, &self.booted) {
+            (Power::Off { .. }, _) | (_, None) => 0,
+            (_, Some(b)) => c.restart_changes(b),
+        };
+        own + c.pending_restart
+    }
+
+    /// Change the configuration: the model shows `new` at once, the backend writes what differs.
+    pub fn configure(&mut self, new: settings::Config, backend: &mut dyn Backend) -> Result<(), Blocked> {
+        let Some(old) = self.config.as_ref() else { return Ok(()) };
+        let keys = old.changes(&new);
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.act(Action::Configure(keys), backend)?;
+        self.config = Some(new);
+        Ok(())
+    }
+
+    /// Why Start cannot be sent now, if it cannot.
+    pub fn start_blocked(&self) -> Option<Blocked> {
+        if !self.wsl_up {
+            return Some(Blocked::WslDown);
+        }
+        if !matches!(self.machine.power, Power::Off { .. }) {
+            return Some(Blocked::AlreadyRunning);
+        }
+        match &self.storage.disk {
+            Some(d) if !d.present => Some(Blocked::DiskMissing(d.path.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn act(&mut self, a: Action, backend: &mut dyn Backend) -> Result<(), Blocked> {
+        match &a {
+            Action::Start => {
+                if let Some(b) = self.start_blocked() {
+                    return Err(b);
+                }
+                self.machine.power = Power::Starting {
+                    phase: Phase::Modules,
+                    t: 0.0,
+                };
+            }
+            // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
+            Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
+            Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            Action::StartDownloads | Action::PauseDownloads => {}
+            Action::SetAutoSnapshots(on) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if let Some(s) = self.snapshots.as_mut() {
+                    s.0 = *on;
+                }
+            }
+            Action::TakeSnapshot
+            | Action::RestoreSnapshot(_)
+            | Action::DeleteSnapshot(_)
+            | Action::MoveDisk(_)
+            | Action::GrowDisk(_)
+            | Action::CompactDisk
+            | Action::ReserveMemory(_) => {
+                if !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+            }
+            Action::Configure(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+            }
+            Action::CreateDisk { .. } => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+            }
+            Action::Shutdown | Action::Restart | Action::OpenDesktop | Action::SetWindowMode(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Running { .. }) {
+                    return Err(Blocked::NotRunning);
+                }
+                if a == Action::Shutdown {
+                    self.machine.power = Power::Stopping;
+                }
+            }
+        }
+        backend.act(a);
+        Ok(())
+    }
+}

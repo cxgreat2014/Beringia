@@ -99,8 +99,8 @@ if [ "${BERINGIA_NO_BUILD:-0}" != 1 ]; then
 	# Build as the owner of the tree, never as root: root-owned objects break the next build as the normal user.
 	owner=$(stat -c %U "$BERINGIA_ROOT")
 	as_owner() { if [ "$owner" != root ]; then runuser -u "$owner" -- "$@"; else "$@"; fi; }
-	as_owner make -s -C "$BERINGIA_ROOT/native/linux/host" KDIR="$LINUX_KDIR"
-	as_owner make -s -C "$BERINGIA_ROOT/native/linux/loader" KDIR="$LINUX_KDIR"
+	as_owner make -s -C "$BERINGIA_ROOT/native/linux/host" KDIR="$LINUX_KDIR" || die "building native/linux/host failed"
+	as_owner make -s -C "$BERINGIA_ROOT/native/linux/loader" KDIR="$LINUX_KDIR" || die "building native/linux/loader failed"
 fi
 img=${BERINGIA_KERNEL:-$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped}
 [ -f "$img" ] || die "no $img (scripts/xnu/build.sh)"

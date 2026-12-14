@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 14 Dec 2026 09:19:21 +0900
+Subject: [PATCH] hosted: sync the shared headers from native/include/beringia
+ (beringia_hca)
+
+---
+ EXTERNAL_HEADERS/beringia/abi.h | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index d7a8d07..9adcce4 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -32,6 +32,10 @@
+  * entry address it writes to beringia_hook as this numeric boot argument; a hosted kext may use the calling convention
+  * above. It is a kernel virtual address in the shared host-module mapping, not a physical address. */
+ #define BERINGIA_HOSTCALL_BOOT_ARG  "beringia_hc"
++/* The kernel's beringia_call_away(nr, a1, a2), a plain C function, published likewise (when the kernel has it) for a
++ * host call that may wait in the host, a disk request: for its duration the CPU does not hold up other CPUs' TLB
++ * shootdowns, as an idle CPU does not, and on return it takes the flushes queued meanwhile. */
++#define BERINGIA_HOSTCALL_AWAY_BOOT_ARG  "beringia_hca"
+ 
+ enum beringia_call {
+ 	/* console and diagnostics */
+@@ -155,12 +159,17 @@ struct beringia_cpu_start {
+ /* BERINGIA_CALL_BLOCK_RW: one request on host disk unit 0 (loader disk=PATH), data in physically contiguous segments.
+  * The host validates every segment with bh_phys before starting an operation. For read/write, offset is the file byte
+  * offset and segments are contiguous in device order. result is the total bytes moved, or a negative Linux errno.
+- * Flush currently completes outstanding host-file writes but does not promise an fsync to stable storage. */
++ * Flush completes outstanding host-file writes to stable storage.
++ * Unmap (macOS's TRIM, IOBlockStorageDevice::doUnmap): the segments are disk extents, not memory: seg[i].pa is the
++ * extent's byte offset on the disk and seg[i].len its length (both multiples of BERINGIA_BLOCK_SIZE); offset is
++ * ignored. The host gives the extents back to the disk below (a discard on a block device, a hole in a file) where it
++ * can; where it cannot the data simply stays (result 0 either way, a negative errno only for a bad request). */
+ #define BERINGIA_BLOCK_SIZE       512
+ #define BERINGIA_BLOCK_MAX_SEGS   16
+ #define BERINGIA_BLOCK_READ       0
+ #define BERINGIA_BLOCK_WRITE      1
+ #define BERINGIA_BLOCK_FLUSH      2
++#define BERINGIA_BLOCK_UNMAP      3
+ 
+ struct beringia_block_seg {
+ 	unsigned long long pa;
+@@ -169,7 +178,7 @@ struct beringia_block_seg {
+ 
+ struct beringia_block_req {
+ 	unsigned int unit;
+-	unsigned int write;                 /* BERINGIA_BLOCK_READ, _WRITE or _FLUSH */
++	unsigned int write;                 /* BERINGIA_BLOCK_READ, _WRITE, _FLUSH or _UNMAP */
+ 	unsigned long long offset;          /* bytes; ignored for flush */
+ 	unsigned int nseg;                  /* 0..BERINGIA_BLOCK_MAX_SEGS; must be 0 for flush */
+ 	unsigned int pad;
