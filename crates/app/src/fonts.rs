@@ -178,6 +178,12 @@ pub fn line_height(size: f32, cjk: bool) -> f32 {
     (a * size).round() + (d * size).round()
 }
 
+/// Where the baseline of such a line is, from its top (Chromium's rounded ascent): for rows aligned on their baselines.
+pub fn ascent(size: f32, cjk: bool) -> f32 {
+    let ((ia, _), (na, _)) = *ems();
+    (if cjk { ia.max(na) } else { ia } * size).round()
+}
+
 pub fn definitions() -> FontDefinitions {
     let mut d = FontDefinitions::empty();
     let mut add = |name: String, bytes: Vec<u8>| {

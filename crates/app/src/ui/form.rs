@@ -54,6 +54,25 @@ pub fn head_button(
     primary: bool,
     enabled: bool,
 ) -> (Response, Rect) {
+    capsule(ui, p, right, cy, label, primary, enabled, 16.0)
+}
+
+/// A sheet's own action (创建 and the like): the head's accent capsule with padding 0 18.
+pub fn sheet_button(ui: &mut Ui, p: &Palette, right: f32, cy: f32, label: &str, enabled: bool) -> (Response, Rect) {
+    capsule(ui, p, right, cy, label, true, enabled, 18.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capsule(
+    ui: &mut Ui,
+    p: &Palette,
+    right: f32,
+    cy: f32,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    pad: f32,
+) -> (Response, Rect) {
     let (w, color) = if primary {
         (Weight::Semibold, Color32::WHITE)
     } else {
@@ -62,8 +81,8 @@ pub fn head_button(
     let l = rich(label, 13.0, w, color);
     let size = kit::measure(ui, l.clone());
     let r = Rect::from_min_size(
-        Pos2::new(right - size.x - 32.0, cy - 16.0),
-        Vec2::new(size.x + 32.0, 32.0),
+        Pos2::new(right - size.x - 2.0 * pad, cy - 16.0),
+        Vec2::new(size.x + 2.0 * pad, 32.0),
     );
     let resp = kit::named(
         ui.interact(r, ui.scope_id().with(("head-button", label)), sense(enabled)),
@@ -176,11 +195,18 @@ pub struct List<'a> {
 impl List<'_> {
     /// A row: min height 46, padding 6 16, title 13 and its line 11 at the left, the controls at the right.
     pub fn row(&mut self, title: &str, sub: Option<&str>, controls: impl FnMut(&mut Row)) {
-        self.row_with(title, sub, Weight::Regular, controls)
+        self.row_with(title, sub, Weight::Regular, controls);
     }
 
-    /// A row whose title has weight `tw` (the snapshots' names are 600).
-    pub fn row_with(&mut self, title: &str, sub: Option<&str>, tweight: Weight, mut controls: impl FnMut(&mut Row)) {
+    /// A row whose title has weight `tw` (the snapshots' names are 600). Returns the row's own response (a secondary
+    /// click on it, for a context menu); its controls answer for themselves.
+    pub fn row_with(
+        &mut self,
+        title: &str,
+        sub: Option<&str>,
+        tweight: Weight,
+        mut controls: impl FnMut(&mut Row),
+    ) -> egui::Response {
         let p = self.p;
         // measure the controls
         // the controls' ids: the title and its line (two snapshots of a kind share a title)
@@ -199,14 +225,16 @@ impl List<'_> {
         let tg = kit::galley(self.ui, rich(title, 13.0, tweight, p.text), Some(tw));
         let sg = sub.map(|s| kit::galley(self.ui, rich(s, 11.0, Weight::Regular, p.text2), Some(tw)));
         let text_h = tg.size().y + sg.as_ref().map(|g| g.size().y + 1.0).unwrap_or(0.0);
-        let h = (text_h + 12.0).max(46.0);
+        // the canvas's row: min-height 46 with box-sizing border-box, so its 0.5 hairline is inside those 46 and on
+        // top of a taller row's padding
+        let h = (text_h + 12.0 + 0.5).max(46.0);
         let rect = Rect::from_min_size(Pos2::new(self.x, self.y), Vec2::new(self.w, h));
         let ty = rect.center().y - text_h / 2.0;
         let t = kit::label_wrapped(
             self.ui,
             Pos2::new(self.x + 16.0, ty),
             tw,
-            rich(title, 13.0, Weight::Regular, p.text),
+            rich(title, 13.0, tweight, p.text),
         );
         if let Some(s) = sub {
             kit::label_wrapped(
@@ -216,6 +244,10 @@ impl List<'_> {
                 rich(s, 11.0, Weight::Regular, p.text2),
             );
         }
+        // before the controls, so that they are on top of it; its id has the list's x too: the two columns of a page
+        // can have rows of the same title (Updates: 当前版本 for Beringia and for macOS)
+        let id = self.ui.make_persistent_id(("form-row", &key, self.x as i32));
+        let resp = self.ui.interact(rect, id, egui::Sense::click());
         let mut row = Row {
             ui: self.ui,
             key,
@@ -227,6 +259,7 @@ impl List<'_> {
         controls(&mut row);
         self.y += h;
         self.rules.push(self.y);
+        resp
     }
 
     /// A row drawn entirely by `draw` in its rect (height `h`), for rows the canvas lays out differently.
@@ -253,7 +286,8 @@ pub struct Row<'a> {
 impl Row<'_> {
     fn take(&mut self, w: f32, h: f32) -> Rect {
         let r = Rect::from_min_size(Pos2::new(self.right - w, self.cy - h / 2.0), Vec2::new(w, h));
-        self.right -= w + 10.0;
+        // the canvas's rows: gap 12 between their parts
+        self.right -= w + 12.0;
         r
     }
 

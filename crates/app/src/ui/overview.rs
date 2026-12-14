@@ -616,10 +616,11 @@ fn card_head(ui: &mut Ui, p: &Palette, at: Rect, title: &str, caption: Option<&s
     t.bottom()
 }
 
-/// The big figure: value 28/700 and its unit 13/500 on one baseline; returns the bottom.
+/// The big figure: value 28/700 (tabular figures) and its unit 13/500 on one baseline; returns the bottom.
 fn big(ui: &mut Ui, p: &Palette, at: Pos2, value: &str, unit: &str) -> f32 {
-    let v = kit::label_at(ui, at, rich(value, 28.0, Weight::Bold, p.text));
-    let u = rich(format!(" {unit}"), 13.0, Weight::Regular, p.text2);
+    let v = kit::label_at(ui, at, kit::num(value, 28.0, Weight::Bold, p.text));
+    // the unit is a span inside the figure's: it inherits the figure's letter-spacing, -0.02em of 28 px
+    let u = rich(format!(" {unit}"), 13.0, Weight::Medium, p.text2).extra_letter_spacing(-0.02 * 28.0);
     let size = kit::measure(ui, u.clone());
     kit::label_at(ui, Pos2::new(v.right(), v.bottom() - size.y - 4.0), u);
     v.bottom()
@@ -674,7 +675,7 @@ fn cpu_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
         kit::label_at(
             ui,
             Pos2::new(x, n.bottom() + 1.0),
-            rich(v, 13.0, Weight::Semibold, p.text),
+            kit::num(v, 13.0, Weight::Semibold, p.text),
         );
     }
     // "每个核心" and the bars sit at the bottom
@@ -769,7 +770,7 @@ fn memory_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
         let n = rich(name, 11.5, Weight::Regular, p.text_list);
         let h = kit::measure(ui, n.clone()).y;
         kit::label_at(ui, Pos2::new(r.left() + 13.0, r.center().y - h / 2.0), n);
-        let v = rich(
+        let v = kit::num(
             v.map(gb).unwrap_or_else(|| s.unknown.into()),
             11.5,
             Weight::Semibold,
@@ -860,19 +861,16 @@ fn area_chart(
     ui.painter()
         .rect_stroke(rect, r8, Stroke::new(0.5, p.chart_edge), egui::StrokeKind::Inside);
     if scale {
-        for (i, l) in ["100", "50", "0"].iter().enumerate() {
-            let y = match i {
-                0 => rect.top() + 6.0,
-                1 => rect.center().y,
-                _ => rect.bottom() - 6.0,
-            };
-            painter.text(
-                Pos2::new(rect.right() - 4.0, y),
-                egui::Align2::RIGHT_CENTER,
-                *l,
-                egui::FontId::new(9.0, egui::FontFamily::Proportional),
-                p.text3,
-            );
+        // the canvas's scale: a column at right 4, as wide as "100", its labels left-aligned, spread top to bottom
+        let font = egui::FontId::new(9.0, crate::fonts::family(Weight::Regular, false, true));
+        let w = ui.fonts_mut(|f| f.layout_no_wrap("100".into(), font.clone(), p.text3).size().x);
+        let x = rect.right() - 4.0 - w;
+        for (l, at, align) in [
+            ("100", rect.top(), egui::Align2::LEFT_TOP),
+            ("50", rect.center().y, egui::Align2::LEFT_CENTER),
+            ("0", rect.bottom(), egui::Align2::LEFT_BOTTOM),
+        ] {
+            painter.text(Pos2::new(x, at), align, l, font.clone(), p.text3);
         }
     }
 }
@@ -940,7 +938,8 @@ fn checks_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
     };
     let v = rich(verdict, 12.0, Weight::Semibold, vc);
     let size = kit::measure(ui, v.clone());
-    kit::label_at(ui, Pos2::new(c.right() - size.x, t.center().y - size.y / 2.0), v);
+    // the canvas's head row has no alignment of its own: both lines start at its top
+    kit::label_at(ui, Pos2::new(c.right() - size.x, t.top()), v);
     let mut y = t.bottom() + 6.0;
     let cfg = m.config.as_ref();
     let mut rows: Vec<(bool, String, String)> = Vec::new();
@@ -998,7 +997,8 @@ fn checks_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
             r.width() - 38.0 - nw,
             d,
         );
-        y += 34.0;
+        // the card is a flex column with gap 6: between the rows too
+        y += 34.0 + 6.0;
     }
     if let Power::Off {
         last: Some(LastRun::Failed { reason, help, .. }),

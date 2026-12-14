@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The tray's panel (canvas: Tray, TrayOff and their dark twins): 400 wide, radius 24, padding 12, blocks 10 apart.
+//! The tray's panel (canvas: Tray, TrayOff and their dark twins): 424 wide, radius 24, padding 12, blocks 10 apart.
 //! The Mac and 打开 Beringia; the picture (186 high) with the window mode and 打开桌面, or dimmed with 启动; while it
 //! runs sleep, restart and shut down as three tiles, processor and memory; while it is off the checks; the log.
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -13,8 +13,9 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::kit::{self, rich, Weight};
 use crate::ui::overview::paint_gradient;
 
-/// The panel's size: the viewport's (main.rs) and the canvas's.
-pub const SIZE: [f32; 2] = [400.0, 540.0];
+/// The panel's size: the viewport's (main.rs) and the canvas's: its box is width 400 with padding 12 (content-box), so
+/// 424 wide; 518 high (Tray's, the log filling what is left).
+pub const SIZE: [f32; 2] = [424.0, 518.0];
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
@@ -33,14 +34,6 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let w = full.width() - 24.0;
     let mut y = full.top() + 12.0;
     // the head: padding 2 4; tile 34, gap 10; the name 14/700 and the state 11; 打开 Beringia
-    let tile = Rect::from_min_size(Pos2::new(x + 4.0, y + 2.0), Vec2::splat(34.0));
-    paint_gradient(ui, tile, 9.0);
-    let open = rich(s.tray_open, 12.0, Weight::Semibold, p.text);
-    let ow = kit::measure(ui, open).x + 24.0;
-    let orect = Rect::from_min_size(Pos2::new(x + w - 4.0 - ow, tile.center().y - 14.0), Vec2::new(ow, 28.0));
-    if pill_button(ui, orect, p.fill, s.tray_open, p.text, 12.0).clicked() {
-        app.state.show_main = true;
-    }
     let (state, lit) = power_text(s, &app.model);
     let line = match &app.model.machine.power {
         Power::Running { responding, .. } => format!(
@@ -63,11 +56,22 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let n = rich(s.mac_name, 14.0, Weight::Bold, p.text);
     let l = rich(line, 11.0, Weight::Regular, if lit { p.green_ok } else { p.text2 });
     let (nh, lh) = (kit::measure(ui, n.clone()).y, kit::measure(ui, l.clone()).y);
-    let ty = tile.center().y - (nh + lh) / 2.0;
+    // the row (align-items center) is as tall as the taller of the tile and the two lines, plus its padding
+    let row_h = (nh + lh).max(34.0);
+    let cy = y + 2.0 + row_h / 2.0;
+    let tile = Rect::from_min_size(Pos2::new(x + 4.0, cy - 17.0), Vec2::splat(34.0));
+    paint_gradient(ui, tile, 9.0);
+    let open = rich(s.tray_open, 12.0, Weight::Semibold, p.text);
+    let ow = kit::measure(ui, open).x + 24.0;
+    let orect = Rect::from_min_size(Pos2::new(x + w - 4.0 - ow, tile.center().y - 14.0), Vec2::new(ow, 28.0));
+    if pill_button(ui, orect, p.fill, s.tray_open, p.text, 12.0).clicked() {
+        app.state.show_main = true;
+    }
+    let ty = cy - (nh + lh) / 2.0;
     let tx = tile.right() + 10.0;
     kit::label_at(ui, Pos2::new(tx, ty), n);
     kit::label_clipped(ui, Pos2::new(tx, ty + nh), orect.left() - 10.0 - tx, l);
-    y = tile.bottom() + 2.0 + 10.0;
+    y = cy + row_h / 2.0 + 2.0 + 10.0;
     // the picture
     let pic = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 186.0));
     screen(ui, app, p, s, pic, on);
@@ -311,14 +315,20 @@ fn figures(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, row: Rect) -> f32 {
                 .unwrap_or_default();
             (s.memory, v, total)
         };
-        let nl = kit::label_at(ui, c.min, rich(name, 12.0, Weight::Semibold, p.text2));
-        let u = rich(unit, 11.0, Weight::Regular, p.text2);
+        // the name 12/600 and the figure 18/800 (its unit a span inside it: 11, the figure's weight) on one baseline
+        let asc = |size: f32, t: &str| crate::fonts::ascent(size, crate::fonts::needs_cjk(t));
+        let base = c.top() + asc(12.0, name).max(asc(18.0, &big)).max(asc(11.0, &unit));
+        kit::label_at(
+            ui,
+            Pos2::new(c.left(), base - asc(12.0, name)),
+            rich(name, 12.0, Weight::Semibold, p.text2),
+        );
+        let u = rich(unit.as_str(), 11.0, Weight::ExtraBold, p.text2);
         let usz = kit::measure(ui, u.clone());
-        let b = rich(big, 18.0, Weight::Bold, p.text);
+        let b = rich(big.as_str(), 18.0, Weight::ExtraBold, p.text);
         let bsz = kit::measure(ui, b.clone());
-        let base = nl.bottom();
-        kit::label_at(ui, Pos2::new(c.right() - usz.x, base - usz.y), u);
-        kit::label_at(ui, Pos2::new(c.right() - usz.x - bsz.x, base - bsz.y + 2.0), b);
+        kit::label_at(ui, Pos2::new(c.right() - usz.x, base - asc(11.0, &unit)), u);
+        kit::label_at(ui, Pos2::new(c.right() - usz.x - bsz.x, base - asc(18.0, &big)), b);
         if i == 0 {
             // the last 20 samples: bars from the bottom, gap 2, green
             let area = Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 26.0), c.max);
@@ -404,18 +414,23 @@ fn checks(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, at: Pos2, w: f32) ->
     for d in m.doctor.iter().filter(|d| !d.ok()) {
         rows.push((false, d.id.clone(), d.detail.clone()));
     }
-    let h = 10.0 + 16.0 + 4.0 + rows.len() as f32 * (26.0 + 2.0) + 8.0;
+    // the canvas's card: padding 10 12; the head (its margin-bottom 2), then rows of 26, all 2 apart
+    let title = rich(s.prestart, 12.0, Weight::Semibold, p.text2);
+    let th = kit::measure(ui, title.clone()).y;
+    let n = rows.len() as f32;
+    let h = 10.0 + th + 2.0 + 2.0 + n * 26.0 + (n - 1.0).max(0.0) * 2.0 + 10.0;
     let r = Rect::from_min_size(at, Vec2::new(w, h));
     ui.painter().rect_filled(r, CornerRadius::same(14), p.tile);
     let c = Rect::from_min_max(r.min + Vec2::new(12.0, 10.0), r.max - Vec2::new(12.0, 10.0));
-    let t = kit::label_at(ui, c.min, rich(s.prestart, 12.0, Weight::Semibold, p.text2));
+    let t = kit::label_at(ui, c.min, title);
     let (verdict, vc) = match m.start_blocked() {
         None => (s.can_start, p.green_ok),
         Some(_) => (s.cannot_start, p.red_text),
     };
     let v = rich(verdict, 11.0, Weight::Semibold, vc);
     let vsz = kit::measure(ui, v.clone());
-    kit::label_at(ui, Pos2::new(c.right() - vsz.x, t.center().y - vsz.y / 2.0), v);
+    // the head row has no alignment of its own: both start at its top
+    kit::label_at(ui, Pos2::new(c.right() - vsz.x, t.top()), v);
     let mut y = t.bottom() + 4.0;
     // the names' column: the widest name on one line, at most 45 % (English's are long)
     let nw = rows

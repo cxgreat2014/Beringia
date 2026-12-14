@@ -95,26 +95,33 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                     } else {
                         format!("{} · {}", snap.when, s.auto_tag)
                     };
-                    l.row_with(&name, Some(&sub), Weight::Semibold, |r: &mut Row| {
+                    // the canvas's row: name, when, size, 恢复; 删除 is in its context menu
+                    let resp = l.row_with(&name, Some(&sub), Weight::Semibold, |r: &mut Row| {
                         if r.tinted(s.restore, off) {
                             act = Some(Action::RestoreSnapshot(snap.id.clone()));
                         }
-                        if r.plain(s.delete, off) {
-                            act = Some(Action::DeleteSnapshot(snap.id.clone()));
-                        }
                         r.value(&bytes(snap.size_bytes), 12.0, Weight::Regular, p.text2);
+                    });
+                    resp.context_menu(|ui| {
+                        let b = ui.add_enabled(off, egui::Button::new(s.delete));
+                        if !off {
+                            b.clone().on_disabled_hover_text(s.off_only);
+                        }
+                        if b.clicked() {
+                            act = Some(Action::DeleteSnapshot(snap.id.clone()));
+                            ui.close();
+                        }
                     });
                 }
             }
-            l.row(
-                s.take_snapshot,
-                Some(if off { s.snapshot_note_short } else { s.off_only }),
-                |r: &mut Row| {
-                    if r.tinted(s.take, off && d.is_some()) {
+            // a snapshot is taken with macOS off: the row is there only then (the canvas's running storage has none)
+            if off {
+                l.row(s.take_snapshot, Some(s.snapshot_note_short), |r: &mut Row| {
+                    if r.tinted(s.take, d.is_some()) {
                         act = Some(Action::TakeSnapshot);
                     }
-                },
-            );
+                });
+            }
             l.row(s.auto_snapshots, Some(s.auto_snapshots_hint), |r: &mut Row| {
                 if r.switch(s.auto_snapshots, &mut auto) {
                     act = Some(Action::SetAutoSnapshots(auto));
@@ -201,7 +208,7 @@ fn grow_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 ui.add_space(16.0);
                 let row = Rect::from_min_size(ui.cursor().min, Vec2::new(inner.width(), 32.0));
                 let ok = !snaps && gib > now;
-                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.grow_do, true, ok);
+                let (yes, yr) = form::sheet_button(ui, p, row.right(), row.center().y, s.grow_do, ok);
                 if yes.clicked() && ok {
                     app.act(Action::GrowDisk(gib << 30));
                     app.state.grow = None;
@@ -217,6 +224,8 @@ fn grow_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 row.bottom()
             });
             let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            // the area is centred by its size: the whole card's, padding included
+            ui.expand_to_include_rect(card);
             kit::fill_slot(
                 ui,
                 bg,
@@ -295,7 +304,7 @@ fn restore_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                     Pos2::new(inner.left(), b.bottom() + 18.0),
                     Vec2::new(inner.width(), 32.0),
                 );
-                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.restore, true, true);
+                let (yes, yr) = form::sheet_button(ui, p, row.right(), row.center().y, s.restore, true);
                 if yes.clicked() {
                     app.act(Action::RestoreSnapshot(id.clone()));
                     app.state.confirm_restore = None;
@@ -308,6 +317,8 @@ fn restore_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 row.bottom()
             });
             let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            // the area is centred by its size: the whole card's, padding included
+            ui.expand_to_include_rect(card);
             kit::fill_slot(
                 ui,
                 bg,
@@ -564,7 +575,7 @@ fn new_disk_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                     row.width() - 200.0,
                     ml,
                 );
-                let (create, cr) = form::head_button(ui, p, row.right(), row.center().y, s.create, true, ok);
+                let (create, cr) = form::sheet_button(ui, p, row.right(), row.center().y, s.create, ok);
                 if create.clicked() {
                     let path = format!("{}\\{}", f.dir.trim_end_matches('\\'), name);
                     if app.state.install.asked {
@@ -586,6 +597,8 @@ fn new_disk_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                 row.bottom()
             });
             let card = Rect::from_min_max(top, Pos2::new(top.x + width, bottom + 22.0));
+            // the area is centred by its size: the whole card's, padding included
+            ui.expand_to_include_rect(card);
             kit::fill_slot(
                 ui,
                 bg,
@@ -638,7 +651,6 @@ fn cancel_button(ui: &mut Ui, p: &Palette, right: f32, cy: f32, label: &str) -> 
 fn kind_cards(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, f: &crate::app::NewDiskForm) {
     let w = ui.available_width();
     let top = ui.cursor().min;
-    let cw = (w - 12.0) / 2.0;
     let size = size_text(app.state.new_disk_form.size_gib);
     let mut bottom = top.y;
     let cards = [
@@ -660,25 +672,28 @@ fn kind_cards(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, f: &crate::a
             s.fixed_m1,
         ),
     ];
-    // lay out first to know the taller card
+    // the canvas's cards (content-box): border 2 when chosen, else 1, inside it padding 14; flex: 1 shares the content
+    // width, so the chosen card is 2 wider; both as tall as the taller (stretch). The pros' line-height is 1.45.
+    const LH: f32 = 12.0 * 1.45;
+    let border = |sparse: bool| if f.sparse == sparse { 2.0 } else { 1.0 };
+    let pad = |sparse: bool| 14.0 + border(sparse);
+    let inner = (w - 12.0 - 2.0 * (pad(true) + pad(false))) / 2.0;
+    let line = |t: &str, c: Color32| kit::rich(t, 12.0, Weight::Regular, c).line_height(Some(LH));
     let mut heights = [0.0f32; 2];
-    for (i, (_, _, _, pros, con)) in cards.iter().enumerate() {
-        let mut h = 14.0 + 20.0;
-        for line in pros.iter().map(String::as_str).chain([*con]) {
-            h += 8.0
-                + kit::galley(
-                    ui,
-                    kit::rich(line, 12.0, Weight::Regular, p.text_list),
-                    Some(cw - 28.0 - 14.0),
-                )
-                .size()
-                .y * 1.2;
+    for (i, (sparse, _, _, pros, con)) in cards.iter().enumerate() {
+        // the head: the radio 18 and the name's line 20
+        let mut h = 20.0;
+        for l in pros.iter().map(String::as_str).chain([*con]) {
+            h += 8.0 + kit::galley(ui, line(l, p.text_list), Some(inner - 14.0)).size().y;
         }
-        heights[i] = h + 14.0;
+        heights[i] = h + 2.0 * pad(*sparse);
     }
     let ch = heights[0].max(heights[1]);
-    for (i, (sparse, title, sub, pros, con)) in cards.into_iter().enumerate() {
-        let r = Rect::from_min_size(Pos2::new(top.x + i as f32 * (cw + 12.0), top.y), Vec2::new(cw, ch));
+    let mut x = top.x;
+    for (sparse, title, sub, pros, con) in cards.into_iter() {
+        let pd = pad(sparse);
+        let r = Rect::from_min_size(Pos2::new(x, top.y), Vec2::new(inner + 2.0 * pd, ch));
+        x = r.right() + 12.0;
         let chosen = f.sparse == sparse;
         let resp = kit::named(
             ui.interact(r, ui.scope_id().with(("kind", title)), Sense::click()),
@@ -696,8 +711,8 @@ fn kind_cards(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, f: &crate::a
             ui.painter()
                 .rect_stroke(r, r14, Stroke::new(1.0, p.button_ring), egui::StrokeKind::Inside);
         }
-        let mut y = r.top() + 14.0;
-        let radio = Pos2::new(r.left() + 14.0 + 9.0, y + 10.0);
+        let mut y = r.top() + pd;
+        let radio = Pos2::new(r.left() + pd + 9.0, y + 10.0);
         if chosen {
             ui.painter().circle_stroke(radio, 6.5, Stroke::new(5.0, p.accent));
         } else {
@@ -706,29 +721,25 @@ fn kind_cards(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, f: &crate::a
         }
         let t = kit::label_at(
             ui,
-            Pos2::new(r.left() + 14.0 + 26.0, y + 1.0),
+            Pos2::new(r.left() + pd + 26.0, y),
             kit::rich(title, 14.0, Weight::Bold, p.text),
         );
         let sl = kit::rich(sub, 11.0, Weight::Regular, p.text2);
         let sh = kit::measure(ui, sl.clone()).y;
         kit::label_at(ui, Pos2::new(t.right() + 8.0, t.center().y - sh / 2.0), sl);
         y += 20.0;
-        for (line, sign, color) in pros
+        for (l, sign, color) in pros
             .iter()
             .map(|x| (x.as_str(), "+", p.green_ok))
             .chain([(con, "−", p.warn_text)])
         {
             y += 8.0;
-            kit::label_at(
-                ui,
-                Pos2::new(r.left() + 14.0, y),
-                kit::rich(sign, 12.0, Weight::Regular, color),
-            );
+            kit::label_at(ui, Pos2::new(r.left() + pd, y), line(sign, color));
             let lr = kit::label_wrapped(
                 ui,
-                Pos2::new(r.left() + 14.0 + 14.0, y),
-                cw - 42.0,
-                kit::rich(line, 12.0, Weight::Regular, p.text_list),
+                Pos2::new(r.left() + pd + 14.0, y),
+                inner - 14.0,
+                line(l, p.text_list),
             );
             y = lr.bottom();
         }

@@ -370,25 +370,23 @@ fn snapshots() {
             ],
         ));
         h.run();
-        has(
-            &h,
-            &["每日快照", "手动快照", "现在拍一个快照", "2026-12-14 09:00 · 自动"],
-        );
+        has(&h, &["每日快照", "手动快照", "2026-12-14 09:00 · 自动"]);
+        // 删除 is in a snapshot's context menu
+        h.query_all_by_label("每日快照").nth(1).unwrap().click_secondary();
+        h.run();
+        h.get_by_label("删除").click();
+        h.run();
         if !off {
-            has(&h, &["关闭 macOS 后才能操作"]);
-            h.query_all_by_label("删除").next().unwrap().click();
-            h.get_by_label("拍摄").click();
-            h.run();
+            // the canvas's running storage: no row to take one, 删除 there but off
+            assert!(h.query_by_label("现在拍一个快照").is_none());
             assert!(h.state().backend_actions().is_empty(), "nothing while macOS runs");
             continue;
         }
         h.get_by_label("拍摄").click();
         h.run();
-        h.query_all_by_label("删除").nth(1).unwrap().click();
-        h.run();
         assert_eq!(
             h.state().backend_actions(),
-            vec![Action::TakeSnapshot, Action::DeleteSnapshot("20261213-090000".into())]
+            vec![Action::DeleteSnapshot("20261213-090000".into()), Action::TakeSnapshot]
         );
         h.query_all_by_label("恢复").nth(2).unwrap().click();
         h.run();

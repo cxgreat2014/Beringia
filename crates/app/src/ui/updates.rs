@@ -322,10 +322,8 @@ fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
         let nh = kit::galley(ui, rich(name, 14.0, Weight::Semibold, p.text), Some(sw - 32.0))
             .size()
             .y;
-        let lh = kit::galley(ui, rich(line, 12.0, Weight::Regular, p.text2), Some(sw - 32.0))
-            .size()
-            .y
-            * 1.2;
+        // the canvas's step line: line-height 1.45
+        let lh = kit::galley(ui, step_line(line, p.text2), Some(sw - 32.0)).size().y;
         h = h.max(16.0 + 28.0 + 8.0 + nh + 8.0 + lh + 16.0);
     }
     for (i, (name, line)) in steps.into_iter().enumerate() {
@@ -361,10 +359,8 @@ fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
             ui,
             Pos2::new(r.left() + 16.0, n.bottom() + 8.0),
             sw - 32.0,
-            rich(
+            step_line(
                 line,
-                12.0,
-                Weight::Regular,
                 if i == 0 && failed.is_some() {
                     p.red_text
                 } else {
@@ -437,4 +433,9 @@ fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
         }
         _ => {}
     }
+}
+
+/// A step's line: 12, line-height 1.45 (the canvas's).
+fn step_line(text: &str, color: Color32) -> egui::RichText {
+    rich(text, 12.0, Weight::Regular, color).line_height(Some(12.0 * 1.45))
 }

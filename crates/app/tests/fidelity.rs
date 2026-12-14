@@ -41,6 +41,26 @@ fn screen(script: &str, light: bool, page: Page, dev: bool) -> Harness<'static, 
     h
 }
 
+/// The tray's panel at its own size (400 × 540, the canvas's Tray artboard less its margin).
+fn tray(script: &str, light: bool) -> Harness<'static, App> {
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::from(beringia_app::tray::panel::SIZE))
+        .build_ui_state(
+            // the whole window, as main.rs's CentralPanel with Frame::NONE (the harness's own has a margin of 8)
+            |ui, a: &mut App| {
+                let r = ui.ctx().content_rect();
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                child.set_clip_rect(r);
+                a.panel_frame(&mut child);
+            },
+            app(script, light),
+        );
+    for _ in 0..8 {
+        h.run();
+    }
+    h
+}
+
 fn texts(shape: &Shape, out: &mut Vec<String>) {
     match shape {
         Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
@@ -115,5 +135,7 @@ fn fidelity_dump() {
             "DevQueue",
             light,
         );
+        dump(&tray("demo_running.json", light), "Tray", light);
+        dump(&tray("demo_off.json", light), "TrayOff", light);
     }
 }

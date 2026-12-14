@@ -267,7 +267,7 @@ fn reserve_sheet(ui: &mut Ui, app: &mut App, p: &Palette) {
                     let wh = kit::measure(ui, w.clone()).y;
                     kit::label_at(ui, Pos2::new(row.left(), row.center().y - wh / 2.0), w);
                 }
-                let (yes, yr) = form::head_button(ui, p, row.right(), row.center().y, s.reserve_apply, true, off);
+                let (yes, yr) = form::sheet_button(ui, p, row.right(), row.center().y, s.reserve_apply, off);
                 if yes.clicked() && off {
                     app.act(Action::ReserveMemory(gib));
                     app.state.reserve = None;

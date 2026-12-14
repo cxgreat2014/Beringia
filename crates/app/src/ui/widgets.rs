@@ -350,7 +350,7 @@ pub fn bytes(b: u64) -> String {
     } else if gb >= 10.0 {
         format!("{gb:.0} GB")
     } else if gb >= 1.0 {
-        format!("{gb:.2} GB")
+        format!("{gb:.1} GB")
     } else if b >= 1_000_000 {
         format!("{:.0} MB", b as f64 / 1e6)
     } else {
