@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-fsd: BeringiaFS's Linux side, the Windows drives served to macOS's kext over /dev/beringia-fs[N]
+# (crates/fsd/README.md, docs/adr/0010-host-filesystem.md). Replaces tools/fs/beringia-fsd.c (migration step 4).
+[package]
+name = "beringia-fsd"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+libc = "0.2"
+
+[dev-dependencies]
+libc = "0.2"

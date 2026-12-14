@@ -560,6 +560,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-fsd"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "libc",
+]
+
+[[package]]
 name = "beringia-gpud"
 version = "0.1.0"
 dependencies = [
