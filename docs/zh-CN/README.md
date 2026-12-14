@@ -119,7 +119,7 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 | 显示 | 通过远端 Metal 设备在主机显卡上渲染，显示在一个 Windows 窗口里：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧。无边框模式下，拖出桌面的窗口会成为独立的 Windows 窗口 | run `20261214-160759`（每秒 36.0），[显示记录](../research/2026-12-09-display-frame-rate.md)；`tests/acceptance/seamless.sh` 8/8（runq `20261215-011253`） |
 | 声音 | macOS 的声音从 Windows 的扬声器放出；还没有麦克风 | 端到端 `sound-plays`（run `20261212-185010`） |
 | CPU | 可配置 1 到 64 个托管 CPU，默认 8 个。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |
-| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘；两个同时跑时内存紧张 | [ADR 0009](../adr/0009-two-instances.md)、[current-issues.md](../current-issues.md) |
+| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘；两个同时跑时内存紧张。2026-12-15 起不再是目标，也不再测试 | [ADR 0009](../adr/0009-two-instances.md) |
 | 关机 | 一次运行能按顺序结束并干净卸载，但偶尔例外：2026-12-14、15 两天 36 次关机里有 4 次卡在内核里 | [current-issues.md](../current-issues.md) |
 
 已知的毛病连同证据和计划都在 [current-issues.md](../current-issues.md)：显示帧率、偶发的关机卡死、注销会让内核 panic、登录偏慢、
