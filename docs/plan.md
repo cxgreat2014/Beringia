@@ -165,8 +165,9 @@ hand-built single-volume image patched per run (the container and the warm golde
 
 ## Verification assets
 
-- macOS 26.0 build 25A353 x86_64: the full OTA payload, its trust caches and the recovery image; fetched by
-  `scripts/assets/` into `BERINGIA_ASSETS`, never committed.
+- macOS 26.0 build 25A353 x86_64: the full OTA payload, its trust caches and the recovery image; fetched into
+  `BERINGIA_ASSETS` (by `scripts/assets/`, removed 2026-12-14; archived on E: since then), never committed. 26.5.1
+  (25F80) is fetched by `beringia setup` from the package `crates/app/src/manifest.rs` names.
 - Kernel Debug Kit 25A353 (headers, symbols, Apple's kexts for the prelinked kernel).
 
 ## Risks

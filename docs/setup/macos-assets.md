@@ -7,7 +7,7 @@ keep them under `BERINGIA_ASSETS` (default `~/beringia-work/assets/$MACOS_BUILD`
 
 | File | Used for | How to check it |
 |---|---|---|
-| The 26.5.1 full update package (`scripts/assets/sources.json` `25F80-full`, a ZIP for all supported Macs, Intel included) | The System volume (its payload's Apple Archive), the Data template, the cryptexes' patches, the trust caches | its SHA-1 is its file name, `fd6a595c…ef.zip` |
+| The 26.5.1 full update package (`crates/app/src/manifest.rs`, a ZIP for all supported Macs, Intel included) | The System volume (its payload's Apple Archive), the Data template, the cryptexes' patches, the trust caches | its SHA-1 is its file name, `fd6a595c…ef.zip` |
 | `cryptex1/os.dmg`, `cryptex1/app.dmg` with their `.root_hash`, `.trustcache` and `apticket.x86legacyap.im4m` | The OS and App cryptexes, grafted from Preboot at boot (the native layout: the System volume has none of their files) | restored from the package's RIDIFF10 patches with macOS's own RawImagePatch; each image's root hash equals its signed `.root_hash`; `SHA256SUMS` beside them |
 | Kernel Debug Kit 25F80 (`KDK.pkg` and `KDK_SDK.pkg`, expanded into `$BERINGIA_WORK/kdk/25F80`) | Headers for the XNU build (TrustCache and CoreEntitlements come from the SDK part); Apple's kexts for the prelinked kernel (`BERINGIA_KDK_EXTENSIONS`) | Apple's package signature; `kernel.development` is `xnu_development-12377.121.6~2` |
 
