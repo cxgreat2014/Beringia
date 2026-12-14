@@ -113,7 +113,10 @@ fi
 # The console channel (tools/beringia): a command in macOS through the host, without the network, with its stdout,
 # its stdin and its exit status. Skipped without the host's /dev/beringia-chan or without beringia-chand in the image
 # (chrome-demo.sh installs it when tools/beringia/build.sh has built it); --wait covers a daemon that launchd starts late.
-bch() { timeout 90 python3 -I "$root/tools/beringia/beringia" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
+# As the tree's owner, as every client of a run: one multiplexer per user holds the device, and root's own would find
+# it busy while the owner's (the control panel's) holds it (run 20261214-155412).
+owner=$(stat -c %U "$root")
+bch() { timeout 90 runuser -u "$owner" -- python3 -I "$root/tools/beringia/beringia" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
 if [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res beringia-exec SKIP "no $BERINGIA_CHAN_DEV (a host module without the console channel)"
 elif ! grep -q 'chan-daemon\.py' "$rd/meta.txt"; then

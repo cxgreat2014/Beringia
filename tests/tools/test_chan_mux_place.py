@@ -30,6 +30,16 @@ class MuxPlace(unittest.TestCase):
         env = (REPO / "scripts/lib/env.sh").read_text()
         self.assertIn("BERINGIA_STATE=/run/beringia$BERINGIA_SFX", env)
 
+    def test_root_scripts_use_the_owners_multiplexer(self):
+        # one multiplexer per user holds the device: a root script that runs the command as root starts a second one,
+        # which finds the device busy while the owner's (the control panel's) holds it (run 20261214-155412: e2e's
+        # beringia-exec, beringia-fs and sound-plays failed so). The run's own scripts ask as the tree's owner.
+        for rel in ("tests/e2e/chrome-desktop.sh", "tools/disk/restore-cryptexes.sh", "tools/perf/boot-record.sh"):
+            for n, line in enumerate((REPO / rel).read_text().splitlines(), 1):
+                code = line.split("#", 1)[0]
+                if re.search(r'tools/beringia/beringia["\s]', code):  # the command, not beringia-chand
+                    self.assertIn('runuser -u "$owner" --', code, f"{rel}:{n}")
+
     def test_the_command_falls_back_to_that_directory(self):
         mod = cli()
         seen = []
