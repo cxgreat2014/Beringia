@@ -15,9 +15,9 @@
 - `fs/`: BeringiaFS without macOS through `native/linux/host/fs.c` (`run.sh`, the module in `kmod/`; the protocol tests themselves are `crates/fsd/tests/protocol.rs`,
   escapes and races included; `tests/fs/run.sh`, as root: the same through `native/linux/host/fs.c` in a test module,
   `tests/fs/kmod`).
-- `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the
-  multiplexer and the command over a Unix socket; `tests/chan/run.sh`, as root: the same through `native/linux/host/chan.c` in a test
-  module, `tests/chan/kmod`).
+- `chan/`: the console channel through `native/linux/host/chan.c` in a test module (`tests/chan/run.sh`, as root;
+  `tests/chan/kmod`): the CLI's channel tests, `crates/cli/tests/chan.rs` (`beringia-chand` built for Linux, the
+  multiplexer and the command; over a Unix socket when run alone).
 - `run/`: the run scripts without a VM (`tests/run/watchdog-console.ps1`, in Windows PowerShell: the watchdog's console
   copies on a fake console log, with a fake VM and no `wsl.exe`; `tests/run/wsl-restart.ps1`: the WSL restart and its
   console log rotation, with a fake `wsl.exe`; `bash tests/run/console-check.sh`: a run's console copies hold only its

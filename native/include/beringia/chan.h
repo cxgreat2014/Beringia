@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * The console channel's framed protocol (tools/beringia/README.md, "The protocol"), as beringia-chand speaks it. The
- * Python side, tools/beringia/beringia, has the same numbers.
+ * The console channel's framed protocol (tools/beringia/README.md, "The protocol"): beringia-chand
+ * (tools/beringia/chand.c) includes it, and the CLI's crates/cli/src/chan has its numbers from crates/abi, which
+ * cargo xtask bindings generates from it.
  *
  * A frame is a 12-byte header and up to BCH_MAX_PAYLOAD bytes, all little-endian:
  *   u16 magic (BCH_MAGIC), u8 type, u8 flags, u32 session, u32 payload length.

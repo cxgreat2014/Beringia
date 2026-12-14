@@ -14,12 +14,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=${BERINGIA_CHAND_OUT:-$BERINGIA_BUILD/tools/beringia}
 mkdir -p "$out"
 if [ "${1:-}" = --linux ]; then
-	"${CC:-cc}" -O2 -Wall -Wextra -Werror -o "$out/beringia-chand-linux" "$here/chand.c" -lutil
+	"${CC:-cc}" -O2 -Wall -Wextra -Werror -I "$here/../../native/include" -o "$out/beringia-chand-linux" "$here/chand.c" -lutil
 	log "built $out/beringia-chand-linux"
 	exit 0
 fi
 cc=${BERINGIA_HOST_CLANG:-clang-21}
 ld=${BERINGIA_HOST_LD64:-/usr/bin/ld64.lld-21}
 "$cc" -target x86_64-apple-macos26.0 -isysroot "$BERINGIA_SDK" -fuse-ld=lld --ld-path="$ld" -mlinker-version=900 \
-	-Wl,-adhoc_codesign -O2 -Wall -Wextra -Werror -o "$out/beringia-chand" "$here/chand.c"
+	-Wl,-adhoc_codesign -O2 -Wall -Wextra -Werror -I "$here/../../native/include" -o "$out/beringia-chand" "$here/chand.c"
 log "built $out/beringia-chand"

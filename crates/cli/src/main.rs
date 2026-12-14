@@ -8,6 +8,8 @@ use beringia_image::manifest;
 use clap::{Parser, Subcommand};
 
 #[cfg(unix)]
+mod chan;
+#[cfg(unix)]
 mod debug;
 #[cfg(unix)]
 mod run;
@@ -21,6 +23,18 @@ mod settings;
     arg_required_else_help = true
 )]
 struct Cli {
+    /// The hosted instance (default: BERINGIA_INSTANCE, else 0)
+    #[arg(short = 'i', long, global = true)]
+    instance: Option<u32>,
+    /// The console channel (default: the instance's /dev/beringia-chan), or unix:PATH
+    #[arg(long, global = true)]
+    chan: Option<String>,
+    /// Seconds to wait for macOS's end of the channel to answer
+    #[arg(long, global = true, default_value_t = 10.0)]
+    wait: f64,
+    /// Seconds the channel's multiplexer stays without a client
+    #[arg(long, global = true, default_value_t = 30.0, hide = true)]
+    idle: f64,
     #[command(subcommand)]
     command: Command,
 }
@@ -32,6 +46,47 @@ enum Command {
         /// As shell lines: `export NAME='value'` for the exported ones
         #[arg(long)]
         shell: bool,
+    },
+    /// Run a command in macOS over the console channel (no shell: `exec sh -c '...'` for one); exits with its status
+    #[cfg(unix)]
+    Exec {
+        /// As USER (default: beringia, else root)
+        #[arg(short = 'u', long)]
+        user: Option<String>,
+        /// In this directory (default: the user's home)
+        #[arg(short = 'C', long)]
+        cwd: Option<String>,
+        /// NAME=VALUE for its environment
+        #[arg(short = 'e', long = "env")]
+        env: Vec<String>,
+        /// On a pseudo-terminal
+        #[arg(short = 't', long)]
+        tty: bool,
+        /// No stdin
+        #[arg(short = 'n', long = "no-stdin")]
+        no_stdin: bool,
+        /// CMD [ARG...]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// An interactive login shell in macOS over the console channel
+    #[cfg(unix)]
+    Console {
+        /// As USER (default: beringia, else root)
+        #[arg(short = 'u', long)]
+        user: Option<String>,
+        /// In this directory (default: the user's home)
+        #[arg(short = 'C', long)]
+        cwd: Option<String>,
+    },
+    /// What answers on macOS's end of the console channel
+    #[cfg(unix)]
+    Ping,
+    /// Hold the console channel and multiplex it (started on demand)
+    #[cfg(unix)]
+    Mux {
+        #[arg(long, hide = true)]
+        ready_fd: Option<i32>,
     },
     /// Build, load and boot the hosted XNU, as root (the run goes on after this returns)
     #[cfg(unix)]
@@ -237,8 +292,34 @@ enum ManifestCommand {
 }
 
 fn main() -> ExitCode {
-    let done = match Cli::parse().command {
+    let cli = Cli::parse();
+    #[cfg(unix)]
+    let target = || chan::Target::new(cli.instance, cli.chan.clone(), cli.wait, cli.idle);
+    let done = match cli.command {
         Command::Env { shell } => settings::env(shell),
+        #[cfg(unix)]
+        Command::Exec {
+            user,
+            cwd,
+            env,
+            tty,
+            no_stdin,
+            command,
+        } => target().and_then(|t| {
+            chan::session::cmd_exec(&t, &command, &env, user.as_deref(), cwd.as_deref(), tty, no_stdin)
+                .map(ExitCode::from)
+        }),
+        #[cfg(unix)]
+        Command::Console { user, cwd } => {
+            target().and_then(|t| chan::session::cmd_console(&t, user.as_deref(), cwd.as_deref()).map(ExitCode::from))
+        }
+        #[cfg(unix)]
+        Command::Ping => target().and_then(|t| chan::session::cmd_ping(&t).map(ExitCode::from)),
+        #[cfg(unix)]
+        Command::Mux { ready_fd } => target().and_then(|t| match chan::mux::cmd_mux(&t, ready_fd) {
+            Ok(code) => Ok(ExitCode::from(code as u8)),
+            Err(e) => Err((255, e)),
+        }),
         #[cfg(unix)]
         Command::Boot { seconds } => {
             with_env(|env, sys| run::boot::boot(env, sys, seconds).map(|()| ExitCode::SUCCESS))

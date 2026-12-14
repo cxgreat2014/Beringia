@@ -3,7 +3,7 @@
  * beringia-chand: the macOS end of the console channel (tools/beringia/README.md). It holds /dev/beringia-chan, which
  * native/macos/kexts/BeringiaChannel makes, and runs what Linux's `beringia` asks for: a login shell on a pty (`beringia console`)
  * or a command with its stdin, stdout, stderr and exit status (`beringia exec`). Sessions are multiplexed over the
- * channel's one byte stream in frames (proto.h), each with its own flow-control window, so a session whose reader is
+ * channel's one byte stream in frames (native/include/beringia/chan.h), each with its own flow-control window, so a session whose reader is
  * slow never stalls the others.
  *
  *   beringia-chand [-v] [-u USER] [-l SOCKET | DEVICE]
@@ -48,7 +48,7 @@
 #else
 #include <pty.h>
 #endif
-#include "proto.h"
+#include "beringia/chan.h"
 
 #define CHUNK           32768           /* the most one DATA frame carries */
 #define TXQ_HIGH        (512 * 1024)    /* stop reading sessions' output while this much waits for the channel */

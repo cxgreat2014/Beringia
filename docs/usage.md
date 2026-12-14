@@ -618,8 +618,8 @@ directory only that user can enter ([tools/beringia/README.md](../tools/beringia
 channel up (the loader's unload), so the multiplexer lets go of the device and `stop.sh` can unload the host module.
 
 Tested in macOS in run `20261202-002732` (exec with stdin, stdout, stderr and exit statuses, `-u root`, a console
-on a pty, 32 MiB of output at 67 MB/s), and on Linux without macOS with `tests/chan/loopback.py` over a Unix socket or
-through `native/linux/host/chan.c` (`tests/chan/run.sh`).
+on a pty, 32 MiB of output at 67 MB/s), and on Linux without macOS with `cargo test -p beringia --test chan` over a Unix
+socket or through `native/linux/host/chan.c` (`tests/chan/run.sh`).
 
 ### Windows folders as macOS volumes without the network (BeringiaFS)
 

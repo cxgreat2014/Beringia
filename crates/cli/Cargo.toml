@@ -8,10 +8,12 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+beringia-abi = { path = "../abi" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
 clap.workspace = true
 libc = "0.2"
+sha2 = "0.10"
 serde_json.workspace = true
 
 [dev-dependencies]

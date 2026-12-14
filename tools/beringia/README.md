@@ -9,9 +9,9 @@ Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 
 | File | What |
 |---|---|
-| `beringia` | The Linux command (Python 3, no dependencies): `exec`, `console`, `ping`, and `mux`, which it starts on demand |
+| `beringia` | The Linux command (Python 3) for the commands not yet in Rust; `exec`, `console`, `ping` and `mux` are the Rust `beringia`'s (`crates/cli/src/chan`) |
 | `chand.c` | `beringia-chand`, macOS's end: holds macOS's `/dev/beringia-chan` and runs the sessions; also builds on Linux for the tests |
-| `proto.h` | The protocol's numbers, for `chand.c` (`beringia` has the same) |
+| [`native/include/beringia/chan.h`](../../native/include/beringia/chan.h) | The protocol's numbers, for `chand.c`; the Rust side has them from `crates/abi` |
 | `build.sh` | Builds `beringia-chand` for the image (`$BERINGIA_BUILD/tools/beringia/beringia-chand`), or with `--linux` for this machine |
 | `phases.py` | Watches a boot and says each phase when it is reached (`scripts/run/desktop.sh` runs it; [docs/usage.md](../../docs/usage.md#running-the-desktop)) |
 | `runner.py` | `beringia start`, `stop` and `status`: the desktop entry with its phases as events |
@@ -99,7 +99,7 @@ stream is reset.
 
 ## Tested
 
-Without macOS, 2026-12-01: `tests/chan/loopback.py` over a Unix socket passed its 18 checks (exec, stdin, exit
+Without macOS, 2026-12-01: `tests/chan/loopback.py` (since 2026-12-14 `crates/cli/tests/chan.rs`) over a Unix socket passed its 18 checks (exec, stdin, exit
 statuses, signals, cwd and environment, a pty, 5 MiB through `cat`, 32 MiB of output, sessions independent of a stalled
 one, a console on a pty, the daemon and the multiplexer restarted). `tests/chan/run.sh` (run queue job
 `20261201-220550-console-chan-541725`) passed the same checks and `exec -u nobody` through `native/linux/host/chan.c` in a test
