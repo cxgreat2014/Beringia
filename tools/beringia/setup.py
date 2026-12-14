@@ -310,8 +310,9 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
 
     if step == "image.warm":
         out = p["assets"] / "system.warm.img"
-        _run_subprocess(_as_root(["bash", "-c", 'if [ -e "$1" ]; then chattr -i "$1"; rm -f "$1" "$1.provenance" "$1.sha256"; fi',
-                                  "_", str(out)]), env, step, emit)
+        # a failed try's leftovers too: warm-golden.sh keeps its half-done .tmp "for a look" and refuses while it exists
+        _run_subprocess(_as_root(["bash", "-c", 'for f in "$1" "$1.tmp"; do if [ -e "$f" ]; then chattr -i "$f" 2> /dev/null; '
+                                  'fi; done; rm -f "$1" "$1.tmp" "$1.provenance" "$1.sha256"', "_", str(out)]), env, step, emit)
         _run_subprocess(_as_root([str(REPO_ROOT / "tools" / "disk" / "warm-golden.sh"),
                                   str(p["assets"] / "system.container.img"), str(out)]), env, step, emit)
         return out
