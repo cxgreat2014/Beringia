@@ -28,12 +28,12 @@ class PrepTimes(unittest.TestCase):
 
     def test_the_entry_and_its_scripts_mark_every_step_up_to_the_loader(self):
         self.assertIn("prep_mark() {", read("scripts/lib/env.sh"))
-        self.assertIn('export BERINGIA_PREP_LOG=$log_dir/prep.log', read("scripts/run/desktop.sh"))
-        exp = read("scripts/run/experiment.sh")
+        self.assertIn('std::env::set_var("BERINGIA_PREP_LOG", &prep_log);', read("crates/cli/src/desktop/desktop.rs"))
+        exp = read("crates/cli/src/run/experiment.rs")
         for step in ("preflight", "disk (snapshot of the golden image)", "image patch (mount, write, unmount)",
                      "sync and drop caches"):
-            self.assertIn('prep_mark "%s"' % step, exp)
-        self.assertIn('prep_mark "loader module (insmod): XNU starts"', read("scripts/run/boot.sh"))
+            self.assertIn('prep_mark("%s")' % step, exp)
+        self.assertIn('prep_mark("loader module (insmod): XNU starts")', read("crates/cli/src/run/boot.rs"))
 
 
 if __name__ == "__main__":

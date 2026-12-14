@@ -1,7 +1,7 @@
 # tests/ (GPL-2.0-only)
 
 - `native/linux/host/`: the world-switch self-test of `beringia_host.ko` (M1) and the memory and FPU checks it runs
-  (`tests/host/run.sh`); `user_return_check.py`, the user process `scripts/run/selftest.sh` keeps on each of the
+  (`tests/host/run.sh`); `user_return_check.py`, the user process `beringia selftest` keeps on each of the
   self-test's Linux CPUs with `BERINGIA_SELFTEST_USER=1` (Linux's syscall MSRs and TSC_AUX must be back at every
   return to user mode).
 - `gpu/`: `/dev/beringia-gpu` (`native/linux/host/gpu.c`) without macOS: the host modules of both instances with their devices,
@@ -28,7 +28,7 @@
 ## End-to-end: the desktop and Google Chrome
 
 ```sh
-sudo tests/e2e/chrome-desktop.sh [URL]                  # boots a run (scripts/run/chrome-demo.sh), tests it, stops it
+sudo tests/e2e/chrome-desktop.sh [URL]                  # boots a run (beringia demo chrome), tests it, stops it
 sudo tests/e2e/chrome-desktop.sh --attach [URL]         # tests the run that is going, then stops it
 sudo tests/e2e/chrome-desktop.sh --attach --keep-running   # only the checks that need no shutdown
 sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/chrome-desktop.sh   # with the ssh check
@@ -43,7 +43,7 @@ The exit status is 0 only if no check failed. It takes about ten minutes with th
 | `vmbus-off-hosted-cpus` | no VMBus channel targets a hosted CPU (boot.sh moved them; the moves are in `meta.txt`) |
 | `macos-dhcp-lease` | dnsmasq gave macOS an address |
 | `ssh-into-macos` | `ssh beringia@ADDRESS 'uname -a; sw_vers'` with `$BERINGIA_SSH_KEY` prints Darwin and the macOS version (skipped without the variable; `chrome-demo.sh` installs the key's `.pub`) |
-| `beringia-exec` | `tools/beringia/beringia exec` reaches macOS over the console channel, without the network: `uname -a` prints Darwin, a line on stdin comes back through `tr`, and `sh -c 'exit 3'` gives 3 (skipped without the host's `/dev/beringia-chan` or without `beringia-chand` in the image) |
+| `beringia-exec` | `beringia exec` reaches macOS over the console channel, without the network: `uname -a` prints Darwin, a line on stdin comes back through `tr`, and `sh -c 'exit 3'` gives 3 (skipped without the host's `/dev/beringia-chan` or without `beringia-chand` in the image) |
 | `ssh-password-refused` | with `$BERINGIA_SSH_KEY`, sshd refuses the test account's password, really offered through ssh's askpass (`remote-login.py`'s keys-only drop-in; skipped with `BERINGIA_SSH_PASSWORDS=1`) |
 | `windows-share` | the first Windows folder of `tools/net/beringia-share.sh` is mounted at `/Volumes/NAME`: a file made on the Linux side reads in macOS, a file written in macOS appears in the folder, and 64 MB go each way (MD5 checked; dd's rates in the detail); the test's files are removed afterwards. Needs ssh |
 | `desktop-drawn`, `dock-icons` | the framebuffer has more than 1500 colours, the Dock's strip more than 250 (blank icons give far fewer) |
@@ -90,7 +90,7 @@ the same time.
 sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/two-instances.sh [URL]
 ```
 
-It boots instance 0 and instance 1 at the same time (`scripts/run/chrome-demo.sh URL` twice, screenshots at 120, 300
+It boots instance 0 and instance 1 at the same time (`beringia demo chrome URL` twice, screenshots at 120, 300
 and 600 s), checks them while both run, then runs `chrome-desktop.sh --attach URL` on both at once: each drives its own
 Chrome through its own input device and ends its own run. Results: `<run dir>/two/result.txt` in both run directories
 (and each run's own `e2e/result.txt`).
@@ -155,7 +155,7 @@ Beringia's version of xnulinux's 30-minute stress run ([docs/plan.md](../docs/pl
 it yet: it was written on the single-volume image of 2026-12-01 and has not run on the container image, so its checks
 and limits are not validated. The acceptance run is self-booting and whole-slot: runq holds a run's slot while it goes,
 so an `--attach` job would wait (attach is for a run booted outside the queue). It boots the Chrome demo
-(`scripts/run/chrome-demo.sh`, with the watchdog armed for the test's length plus an hour), waits for the login and for
+(`beringia demo chrome`, with the watchdog armed for the test's length plus an hour), waits for the login and for
 ssh, then drives macOS in rounds until the time is up (`--minutes`, default 30). The rounds run over ssh
 (`tests/stress/mac.sh`, copied into the account), with the keyboard (`tools/input/inject.py`) only where the UI needs
 it. A round:

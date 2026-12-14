@@ -136,3 +136,18 @@ pub fn absolute(p: &str) -> String {
         .display()
         .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sudo_keeps_the_callers_path_and_the_settings_named() {
+        // sudo's secure_path drops WSL's Windows directories, and the desktop's window is a Windows program: setup's
+        // image.warm failed with "WSL cannot start Windows programs here" without it
+        let a = super::sudo_argv("BERINGIA_CONFIG,BERINGIA_ASSETS");
+        assert_eq!(
+            a[..4],
+            ["sudo", "-n", "--preserve-env=BERINGIA_CONFIG,BERINGIA_ASSETS", "env"]
+        );
+        assert_eq!(a[4], format!("PATH={}", std::env::var("PATH").unwrap_or_default()));
+    }
+}

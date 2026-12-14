@@ -11,7 +11,7 @@ from the KDK).
    Beringia's scripts and local builds need, `/opt/beringia` (the released commit's source, the display path's prebuilt
    artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user
    `beringia` and systemd. `xtask/src/release.rs` says what goes in and why. XNU, the kernel collection and the system
-   image are built on the user's machine from what it downloads (`beringia setup`, `tools/beringia/setup.py`).
+   image are built on the user's machine from what it downloads (`beringia setup`, `crates/cli/src/install/setup.rs`).
 2. `beringia.exe`: the control panel (`crates/app`). A running panel takes a newer published release
    (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the tag is `vX.Y.Z`, newer than the panel's
    version; the release carries `beringia.exe` and a line for it in `SHA256SUMS`. With the program it fetches the

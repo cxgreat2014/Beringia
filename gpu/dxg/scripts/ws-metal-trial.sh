@@ -25,7 +25,7 @@
 #             stage 3, draft), which a host without it refuses: then it only logs that
 #
 # - Each boot: the remote-capable bundle ($BERINGIA_REMOTE_CLIENT_OUT, build-remote-client.sh), Chrome on the offline
-#   page with software rendering (scripts/run/chrome-demo.sh's flags), beringia_probe=1 (the kext logs each process's
+#   page with software rendering (beringia demo chrome's flags), beringia_probe=1 (the kext logs each process's
 #   ring: "AGXDISC ... ring N open"), tools/perf/macos-top.sh from 240 s, and tools/perf/chrome-set.sh at 250 s (the
 #   window part skipped). beringia0 gets DHCP/DNS/NAT at 3 s, as in chrome-demo.sh; BERINGIA_TRIAL_NET=0 opts out.
 #   BERINGIA_TRIAL_PROXY=socks5://192.168.77.1:1080 sends Chrome through a SOCKS listener on the Linux end and installs
@@ -61,8 +61,7 @@ for f in "$rc/XnuCpuMetal.bundle/Contents/Frameworks/libxnu_m2v_local.dylib" "$g
 done
 [ -d "$app" ] || die "no $app (scripts/apps/fetch-chrome.sh)"
 # the live window (start_viewer, below) starts in the background during each boot: check now that it can start
-. "$root/scripts/lib/display.sh"
-[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] || why=$(display_prereq) || die "window: $why (BERINGIA_TRIAL_VIEW=0: no window)"
+[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] || why=$("$BERINGIA_CLI" display prereq 2>&1) || die "window: $why (BERINGIA_TRIAL_VIEW=0: no window)"
 log "golden: $BERINGIA_GOLDEN"
 export BERINGIA_NCPUS
 desktop="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 amfi_get_out_of_my_way=1 beringia_probe=1"
@@ -71,7 +70,7 @@ proxy=${BERINGIA_TRIAL_PROXY:-}
 # Chrome resolves and connects through SOCKS5. This is a per-run guest setting, not a Windows proxy/firewall change.
 [ -z "$proxy" ] || [ "$proxy" = 0 ] || flags+=" --proxy-server=$proxy"
 
-# ---- image patch: the golden container's Data volume alone is mounted (scripts/run/experiment.sh), so every step
+# ---- image patch: the golden container's Data volume alone is mounted (beringia experiment), so every step
 # writes there: test instrumentation, preferences, the account; nothing here changes the operating system on the System
 # volume (tests/tools/test_image_patch_data_only.py).
 q() { printf '%q' "$1"; }
@@ -166,7 +165,7 @@ stop_gpud() {
 trap stop_gpud EXIT
 
 # A live window onto the trial, so the screen can be watched while it runs (BERINGIA_TRIAL_VIEW=0 turns it off): the
-# desktop's window and the relay (scripts/lib/display.sh's display_window_start) on the trial's own gpud. View-only by
+# desktop's window and the relay (beringia display side --window-only) on the trial's own gpud. View-only by
 # default: it never injects input into a trial. A demo kept for use (BERINGIA_TRIAL_KEEP plus
 # BERINGIA_TRIAL_VIEW_INPUT) runs it with input instead. --fps: its rate each second in the trial's windows-trial.log.
 # (The trials recorded before 2026-12-13 measured the WSLg viewer, which counted a commit every second while the screen
@@ -176,10 +175,11 @@ start_viewer() {
 
 	[ "${BERINGIA_TRIAL_VIEW:-1}" = 0 ] && return 0
 	[ -z "${BERINGIA_TRIAL_VIEW_INPUT:-}" ] || vo=
-	display_window_start "$tmp" trial $vo --fps || echo "trial: the window did not start"
+	"$BERINGIA_CLI" display side "$tmp" trial --window-only $vo --fps > "$tmp/side-trial.txt" 2>&1 &
+	viewer_pid=$!
 }
 stop_viewer() {
-	display_side_stop
+	[ -z "${viewer_pid:-}" ] || { kill -TERM "$viewer_pid" 2> /dev/null; wait "$viewer_pid" 2> /dev/null || true; viewer_pid=; }
 }
 
 failed=0
@@ -255,7 +255,7 @@ for v in "$@"; do
 	else
 		doarg="250:env $nf tools/perf/chrome-set.sh $label"
 	fi
-	exp=( "$root/scripts/run/experiment.sh" --note "T12 trial $label: $args" --shots "$shots" --settle "$settle"
+	exp=( "$BERINGIA_CLI" experiment --note "T12 trial $label: $args" --shots "$shots" --settle "$settle"
 		--image-patch "$patch" )
 	# chrome-demo.sh brings the guest link up here too. Without this, en0 gets no DHCP/DNS and Chrome has no
 	# default route or NAT. BERINGIA_TRIAL_NET=0 is an explicit offline-only experiment, not the desktop default.
@@ -269,7 +269,7 @@ for v in "$@"; do
 	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
 		# The run is kept on purpose: the daemon and the window belong to it (Metal commands from a kept
 		# guest must still be served; without beringia-gpud every present falls back to the CPU copy).
-		echo "trial: keeping beringia-gpud and the window with the run; stop with scripts/run/stop.sh"
+		echo "trial: keeping beringia-gpud and the window with the run; stop with beringia stop --run"
 	else
 		stop_viewer
 		stop_gpud
@@ -327,9 +327,9 @@ for v in "$@"; do
 	cat "$run_dir/trial/summary.txt"
 	if [ -n "${BERINGIA_TRIAL_KEEP:-}" ]; then
 		# Stay in the job so the daemon supervisor (and thus the display ring) and the window live as long
-		# as the kept run does; runq keeps the slot until scripts/run/stop.sh ends the run, which unloads
+		# as the kept run does; runq keeps the slot until beringia stop --run ends the run, which unloads
 		# the module and ends this wait.
-		echo "trial: kept run; waiting for the module to go (scripts/run/stop.sh ends it)"
+		echo "trial: kept run; waiting for the module to go (beringia stop --run ends it)"
 		while [ -d /sys/module/beringia_xnu ]; do sleep 5; done
 	fi
 	# the drag measurement's frame rate, when drag-fps.sh and its input are there: keep its numbers with the run's

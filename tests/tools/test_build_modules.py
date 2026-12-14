@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """scripts/lib/env.sh beringia_build_modules: the host and loader modules built (make rebuilds what changed) as the
-tree's owner, by every script that boots — boot.sh, experiment.sh, and warm-golden.sh, which had only looked for them
+tree's owner, by everything that boots — beringia boot, beringia experiment (crates/cli/src/run/common.rs
+build_modules) and warm-golden.sh, which had only looked for them
 and refused on a machine whose runtime update had just replaced the tree (job g5c3-newmachine-4: "no
 native/linux/host/beringia_host.ko: build the modules first")."""
 import os
@@ -42,9 +43,9 @@ class BuildModules(unittest.TestCase):
             self.assertIn("native/linux/loader", r.stderr)
 
     def test_every_booting_script_builds_them(self):
-        for rel in ("scripts/run/boot.sh", "scripts/run/experiment.sh", "tools/disk/warm-golden.sh"):
+        for rel in ("crates/cli/src/run/boot.rs", "crates/cli/src/run/experiment.rs", "tools/disk/warm-golden.sh"):
             s = (REPO / rel).read_text(encoding="utf-8")
-            self.assertIn("beringia_build_modules", s, rel)
+            self.assertIn("build_modules(" if rel.endswith(".rs") else "beringia_build_modules", s, rel)
             self.assertNotIn("build the modules first", s, rel)
 
 

@@ -97,12 +97,12 @@ sudo tools/disk/warm-golden.sh     $BERINGIA_ASSETS/system.container.img $BERING
 **6. 运行**
 
 ```sh
-sudo scripts/run/selftest.sh    # 10 秒：只测 world switch，不需要 macOS。先跑这个。
-sudo scripts/run/desktop.sh     # 把 macOS 启动到桌面，并打开一个显示它屏幕的窗口
+sudo beringia selftest    # 10 秒：只测 world switch，不需要 macOS。先跑这个。
+sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它屏幕的窗口
 ```
 
 登录账号 `beringia`，密码 `beringia`（镜像自带的测试账号）。窗口里 Windows 键是 Command，Alt 是 Option。关掉窗口，或者执行
-`sudo scripts/run/desktop.sh --stop`，macOS 会正常关机。每次运行用的都是镜像的写时复制快照，你做的任何改动都不会进镜像。
+`sudo beringia desktop --stop`，macOS 会正常关机。每次运行用的都是镜像的写时复制快照，你做的任何改动都不会进镜像。
 
 遇到问题：[debugging.md](../debugging.md) 按现象排查，[current-issues.md](../current-issues.md) 列着已知的问题。
 

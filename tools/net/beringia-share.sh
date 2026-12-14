@@ -6,7 +6,7 @@
 #
 #   tools/net/beringia-share.sh prepare | up | down | status          (run as root)
 #
-# prepare  before the boot (scripts/run/chrome-demo.sh runs it): the shares, a new password, smb.conf, the account in a
+# prepare  before the boot (beringia demo chrome runs it): the shares, a new password, smb.conf, the account in a
 #          passdb of its own, and client.conf, which windows-share.py copies into the image (root-only there too).
 #          Everything lives in the instance's state directory, /run/beringia/share (instance N: /run/beringiaN/share),
 #          0700; the system's /etc/samba is not read or changed.
@@ -20,7 +20,7 @@
 # BERINGIA_SHARES      what to share: entries PATH=NAME or PATH=NAME:ro, separated by ";". PATH is a Windows path
 #                      (C:/Users/me/Documents, C:\...) or a Linux one; NAME is the share and /Volumes/NAME in macOS.
 #                      Default: the Windows user's Desktop as Desktop (asked from Windows through WSL's interop);
-#                      scripts/run/chrome-demo.sh uses that default only when macOS takes no ssh password
+#                      beringia demo chrome uses that default only when macOS takes no ssh password
 #                      (BERINGIA_SSH_KEY set, BERINGIA_SSH_PASSWORDS unset), and shares nothing otherwise.
 #                      "none": no shares (prepare and up do nothing).
 # BERINGIA_SHARE_USER  the name macOS logs in with (default beringia). smbd reads and writes as the Linux owner of the

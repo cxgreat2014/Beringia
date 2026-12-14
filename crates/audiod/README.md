@@ -13,7 +13,7 @@ use the window. The whole path: [the sound plan](../../docs/superpowers/plans/20
     beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]
                     [--listen-vsock PORT | --listen-unix PATH]
 
-The entries that show the desktop start it with the window, gpud and the relay (`scripts/lib/display.sh`), as the tree's
+The entries that show the desktop start it with the window, gpud and the relay (`beringia display (crates/cli/src/desktop/display.rs)`), as the tree's
 owner, once the module's device is there: it listens on AF_VSOCK port 47851 + N, and the window connects to it (log
 `audiod-<tag>.log`; the window's lines are in `windows-<tag>.log`). Without it built the boot goes on without sound.
 

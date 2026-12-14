@@ -10,9 +10,9 @@ How to boot the hosted XNU, read its console and panics, symbolize a backtrace, 
 make -C native/linux/host    KDIR=$LINUX_KDIR
 make -C native/linux/loader  KDIR=$LINUX_KDIR
 # boot as root (wsl -u root), watch the console for N seconds (default 10):
-BERINGIA_NO_BUILD=1 bash scripts/run/boot.sh [N]
+BERINGIA_NO_BUILD=1 bash beringia boot [N]
 # end the run: save dmesg, unload, disarm the watchdog
-bash scripts/run/stop.sh
+bash beringia stop --run
 ```
 
 `boot.sh` installs the unstripped kernel to `/lib/firmware/beringia/kernel`, creates a run directory (below), arms the
@@ -25,7 +25,7 @@ running after the script returns. Settings (in `local.env` or the environment; s
 | `BERINGIA_KERNEL` | kernel/prelinked-kernel image to install and boot (default: the XNU build output). |
 | `BERINGIA_RAMDISK` | optional HFS+/APFS image loaded as memdev `pmd0`, with `rd=md0` appended. |
 | `BERINGIA_DISK` | optional raw host file exposed through BeringiaDisk as block unit 0. For the recovery container, add `rd=disk0` to `BERINGIA_BOOT_ARGS`. |
-| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `scripts/run/disk-copy.sh` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.container.img`, set in `scripts/lib/env.sh` for every entry point; local.env may name another image; empty: no copy. |
+| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `beringia disk copy` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.container.img`, set in `scripts/lib/env.sh` for every entry point; local.env may name another image; empty: no copy. |
 | `BERINGIA_RUN_ID`, `BERINGIA_NOTE` | the run's id (default: the date and time) and a note for `meta.txt`; `experiment.sh` sets both. |
 | `BERINGIA_OSK_FILE` | the DSMOS key from your own Mac, for BeringiaSMC ([setup/macos-assets.md](setup/macos-assets.md)); `meta.txt` records only whether one was supplied. |
 | `BERINGIA_FB` | the boot framebuffer, `WIDTHxHEIGHT` at 32 bpp (default: the loader's, 1280x800; empty: none). See "The screen" below. |
@@ -124,7 +124,7 @@ For example, with a run going:
 echo 1 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_spin
 echo 2 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_drop
 echo 3 | sudo tee /sys/module/beringia_xnu/parameters/debug_halt_calls
-sudo scripts/run/stop.sh
+sudo beringia stop --run
 ```
 
 Without the watch's diagnostic NMIs (`wedge_nmis=0`) and the recall (`recall_secs=0`) `debug_halt_spin` wedges rmmod
@@ -277,7 +277,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
 - Run `20261207-124823` (0068, a boot without the display acceptance test, `debug_early_nmis=1 debug_early_nmis_cpu=0`). CPU 0's NMI landed
   in `vm_page_bootstrap` (`+0xb93`), between `cpu_desc_load` and `cpu_data_realloc`: on the IST2 0067 gives CPU 0, its
   fault stack, not the top of its boot stack. It was claimed. Then `wedge-check.sh 1` passed (three D lines in
-  `bh_hostcall_trampoline`, no L, no `Uhhuh`), and `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` brought CPU 1 back after
+  `bh_hostcall_trampoline`, no L, no `Uhhuh`), and `BERINGIA_SHUTDOWN=0 beringia stop --run` brought CPU 1 back after
   one NMI.
 
 `tests/host/wedge-check.sh N` (root) sets `debug_wedge=N` and `wedge_nmis` (`WEDGE_CHECK_NMIS`, 3) for
@@ -285,7 +285,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
 there is no L line and no NMI Linux did not know: its `Uhhuh`, `NMI: PCI system error (SERR)` or `NMI: IOCK error`
 line (on this host the SERR one, below). It leaves the CPU wedged, its Linux CPU taking no tick: boot such a run with
 `BERINGIA_STALL_SECS=60`, or stop it right after the check (in the run below the wedge lasted 13.9 s, against the
-20 s fail-fast stall timeout). End it with `BERINGIA_SHUTDOWN=0 scripts/run/stop.sh` (XNU cannot shut down orderly
+20 s fail-fast stall timeout). End it with `BERINGIA_SHUTDOWN=0 beringia stop --run` (XNU cannot shut down orderly
 with a CPU gone), whose recall brings the CPU back:
 
 ```
@@ -439,8 +439,8 @@ sudo env BERINGIA_NO_BUILD=1 \
   BERINGIA_KERNEL="$BERINGIA_BUILD/kc/prelinkedkernel" \
   BERINGIA_DISK=/absolute/path/to/x86_64SURamDisk.dmg \
   BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1 rd=disk0" \
-  scripts/run/boot.sh 90
-sudo scripts/run/stop.sh
+  beringia boot 90
+sudo beringia stop --run
 ```
 
 Expected evidence includes `BeringiaDisk: ... blocks of 512 bytes`, `Got boot device`, `BSD root: disk0`, and an
@@ -455,9 +455,9 @@ start from different conditions. Keep one **golden image** that is never booted,
 ```sh
 sudo chattr +i "$BERINGIA_GOLDEN"           # once; not even root writes to it by accident
 # per run (boot.sh does this itself when BERINGIA_GOLDEN is set and BERINGIA_DISK is not):
-sudo scripts/run/disk-copy.sh RUN_ID        # a snapshot, /dev/mapper/beringia-RUN_ID (BERINGIA_DISK_MODE=copy: a
+sudo beringia disk copy RUN_ID        # a snapshot, /dev/mapper/beringia-RUN_ID (BERINGIA_DISK_MODE=copy: a
                                             # sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img); prints the path
-sudo scripts/run/disk-copy.sh --attach RUN_ID   # a kept run's disk, its snapshot made again after a WSL restart
+sudo beringia disk attach RUN_ID   # a kept run's disk, its snapshot made again after a WSL restart
 ```
 
 `disk-copy.sh` keeps at most `BERINGIA_KEEP_COPIES` (2) disks per instance (snapshots by default, copies with
@@ -466,14 +466,14 @@ which grows on the Windows drive and gives space back only when it is sparse (`w
 when that drive fills up, the whole distribution fails with I/O errors (2026-12-01). To change the image, change the golden one deliberately (`chattr -i`, mount, change,
 `chattr +i`) and say so in the next run's note.
 
-`scripts/run/experiment.sh` runs a whole experiment as one command (as root): copy the golden image, optionally patch
+`beringia experiment` runs a whole experiment as one command (as root): copy the golden image, optionally patch
 the copy, boot, take screenshots, dump the threads of chosen processes with their user stacks, stop, harvest macOS's
 own logs and summarize:
 
 ```sh
-sudo scripts/run/experiment.sh --note "what this run tests" --shots 60,120,180 \
+sudo beringia experiment --note "what this run tests" --shots 60,120,180 \
   --dump WindowServer,loginwindow --grep 'CARenderServer|Mode has dimensions'
-sudo scripts/run/experiment.sh --image-patch ./my-change.sh ...   # runs "./my-change.sh MOUNTPOINT" on the copy
+sudo beringia experiment --image-patch ./my-change.sh ...   # runs "./my-change.sh MOUNTPOINT" on the copy
 ```
 
 Everything lands in the run directory: the screenshots, `fb-<T>s.png` and a `frames.tsv` line each (a shot with the
@@ -727,8 +727,7 @@ path (next section), forced:
 powershell -NoProfile -ExecutionPolicy Bypass -File $env:USERPROFILE\xnu-work\beringia-wsl-restart.ps1 -Force -Reason wedged
 ```
 
-`-Force` is `wsl --shutdown --force` (plain `--shutdown` can block forever on a stuck instance); from Git Bash,
-`scripts/run/wsl-recover.sh` runs the same. During an armed run the watchdog shuts the VM down for you, after saving the
+`-Force` is `wsl --shutdown --force` (plain `--shutdown` can block forever on a stuck instance); from Git Bash, During an armed run the watchdog shuts the VM down for you, after saving the
 evidence (below), and runq-service restarts it. Afterwards, read the run directory (the console log first), then boot
 again.
 
@@ -773,7 +772,7 @@ before runq-service sees it down, is not rotated there: it goes on appending to 
 takes those bytes with the rest. `tests/run/wsl-restart.ps1` tests the script with a fake `wsl.exe`.
 
 A run's copies of the log hold only its own bytes: since `b13d9a9` (2026-12-07) the watchdog copies only the run's
-part (see [The watchdog](#the-watchdog)), and `scripts/run/console-check.sh`, run by `experiment.sh` at the end of a
+part (see [The watchdog](#the-watchdog)), and `beringia console-check`, run by `experiment.sh` at the end of a
 run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a watchdog copy over its 64 MB cap, or
 another run's begin marker of the same instance before the run's own in `console.log`).
 

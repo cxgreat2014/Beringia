@@ -43,7 +43,7 @@ debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
   `scripts/host/wslconfig.sh` prints a suitable line for the current VM, and the `BERINGIA_CARVE` for `local.env`
   (here `0x20000000:0xc0000000,0x200000000:0x140000000`).
 - `memory=`: what the VM has in all, the reservation included. Linux needs little while macOS runs: the run reads and
-  writes its disk past Linux's page cache (`scripts/run/disk-copy.sh`, `native/linux/host/main.c`), so Linux does not keep a second
+  writes its disk past Linux's page cache (`beringia disk copy`, `native/linux/host/main.c`), so Linux does not keep a second
   copy of what macOS caches itself.
 - `nopti`: no separate user page tables in Linux, so Linux's entry code never rewrites CR3 under XNU.
   (Security trade-off on CPUs vulnerable to Meltdown; acceptable for a development VM.)
@@ -101,7 +101,7 @@ sudo grep -v '^ ' /proc/iomem      # the reserved ranges are no longer System RA
 
 ## Disk space on the Windows side
 
-The distribution's virtual disk (`ext4.vhdx`) holds the golden image, each kept run's disk (`scripts/run/disk-copy.sh`
+The distribution's virtual disk (`ext4.vhdx`) holds the golden image, each kept run's disk (`beringia disk copy`
 keeps two besides those of running runs: a snapshot holds only the blocks the run wrote, a copy 31 GB) and the build
 trees, and it grows on its Windows drive. Put it on a drive with a few hundred GB free and make
 it sparse (`wsl --manage DISTRO --set-sparse true`, with the distribution stopped) so that space freed inside it returns
@@ -158,17 +158,16 @@ sudo apt install samba samba-vfs-modules        # smbd, pdbedit, and the fruit a
 sudo systemctl mask --now smbd nmbd samba-ad-dc
 ```
 
-Without `smbd`, `scripts/run/chrome-demo.sh` says so and runs without the shares.
+Without `smbd`, `beringia demo chrome` says so and runs without the shares.
 
 ## 3. Crash handling
 
 - `sudo sysctl -w kernel.panic_on_oops=0`: WSL sets `panic_on_oops=1` and `panic=-1`, which turns any bug into an
   instant VM reset (`boot.sh` does this).
-- `scripts/run/boot.sh` turns RCU stalls and soft lockups into panics (`BERINGIA_FAILFAST`), so a wedged CPU produces
+- `beringia boot` turns RCU stalls and soft lockups into panics (`BERINGIA_FAILFAST`), so a wedged CPU produces
   backtraces in the host-side console log and a VM reset instead of a silent hang.
 - `scripts/run/wsl-watchdog.ps1` (installed with `scripts/run/install-watchdog.ps1`) watches armed runs, keeps their
   evidence and force-stops a hung VM; see [../debugging.md](../debugging.md).
 - If the VM stops responding: restart it with `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`: plain
   `--shutdown` waits for the instance and can block forever), as installed by `install-watchdog.ps1`:
   `powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\xnu-work\beringia-wsl-restart.ps1 -Force`.
-  `scripts/run/wsl-recover.sh` runs it from Git Bash.

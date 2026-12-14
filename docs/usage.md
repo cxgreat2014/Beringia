@@ -30,7 +30,7 @@ everything from what the control panel downloaded (the KDK's disk image and Appl
 beringia setup --json --kdk-file Kernel_Debug_Kit_26.5.1_build_25F80.dmg --update-file <Apple's update>.zip
 ```
 
-Its steps (`tools/beringia/setup.py`), each skipped when its inputs and output are unchanged, so a stopped setup goes on
+Its steps (`crates/cli/src/install/setup.rs`), each skipped when its inputs and output are unchanged, so a stopped setup goes on
 where it stopped: runtime.link (the runtime's prebuilt artifacts into `BERINGIA_WORK`/`BERINGIA_BUILD`), kdk.import
 (the KDK's package checked for Apple's signature, then expanded), key.check, toolchain, xnu.build, kc.link,
 update.unpack, cryptexes (one bootstrap boot runs macOS's own RawImagePatch: `tools/disk/restore-cryptexes.sh`),
@@ -81,9 +81,9 @@ gpu/cpu-metal/scripts/build-bundle.sh      # XnuCpuMetal.bundle in $BERINGIA_WOR
 ## Run
 
 ```sh
-sudo scripts/run/selftest.sh          # the world switch against a tiny payload, no XNU (do this after host changes)
-sudo scripts/run/boot.sh 60           # build the modules, load them and boot XNU; watch the console for 60 s
-sudo scripts/run/stop.sh              # end the run in order and unload the modules
+sudo beringia selftest          # the world switch against a tiny payload, no XNU (do this after host changes)
+sudo beringia boot 60           # build the modules, load them and boot XNU; watch the console for 60 s
+sudo beringia stop --run              # end the run in order and unload the modules
 ```
 
 `stop.sh` asks macOS to shut down, waits for XNU's halt and unloads the modules. Once the unload has asked a hosted
@@ -91,18 +91,18 @@ CPU to stop, its next host call ends its run; one that stays in XNU without a ho
 (`beringia_host.ko recall_secs`) is sent NMIs, which bring it back unless XNU is past its own NMI handler's help;
 [debugging.md](debugging.md#stopping-a-run) has the log lines and the limits.
 
-For experiments, `scripts/run/experiment.sh` does a whole run as one command: a fresh disk made from the golden image
+For experiments, `beringia experiment` does a whole run as one command: a fresh disk made from the golden image
 (optionally patched), screenshots at given times, timed actions, thread dumps, an orderly stop, macOS's own logs and a
 summary, all in the run directory. Its header lists the options; [debugging.md](debugging.md) explains the evidence.
 One run per instance at a time: `boot.sh` and `stop.sh` take the instance's lock. Two instances can run at once
 ([Two runs at once](#two-runs-at-once)).
 
-Each run's disk is a device-mapper snapshot of the golden image (`scripts/run/disk-copy.sh`): the run's writes go to a
+Each run's disk is a device-mapper snapshot of the golden image (`beringia disk copy`): the run's writes go to a
 sparse file, `$BERINGIA_WORK/runs/RUN_ID/disk.cow`, and the disk is `/dev/mapper/beringia-RUN_ID`. It is made in a
 fraction of a second, where the copy took about a minute and 31 GB. It needs the `dm-snapshot` module, which the WSL
 kernel does not ship: `disk-copy.sh` loads `$LINUX_KDIR/drivers/md/dm-snapshot.ko` when the kernel tree has built
 its modules, or the one `scripts/host/dm-snapshot.sh` builds. Without it, or with `BERINGIA_DISK_MODE=copy`, the run
-gets a copy as before. After a restart of the WSL VM, `scripts/run/disk-copy.sh --attach RUN_ID` makes a kept run's
+gets a copy as before. After a restart of the WSL VM, `beringia disk attach RUN_ID` makes a kept run's
 snapshot again from its files (`tools/debug/run-files.sh` does this by itself). The last `BERINGIA_KEEP_COPIES`
 (default 2) disks of each instance are kept, and so is any disk a loaded run uses; no disk is made with less than
 `BERINGIA_DISK_FREE_GIB` (16) GiB free, since a full file system invalidates a snapshot mid-run.
@@ -133,8 +133,8 @@ decoder. [debugging.md](debugging.md#migrated-log-archives-refstsv) has the comm
 ### Running the desktop
 
 ```sh
-sudo scripts/run/desktop.sh            # boots to the desktop in a Windows window; close the window (or Ctrl-C) to end
-sudo scripts/run/desktop.sh --stop     # the same end, from another terminal
+sudo beringia desktop            # boots to the desktop in a Windows window; close the window (or Ctrl-C) to end
+sudo beringia desktop --stop     # the same end, from another terminal
 ```
 
 `desktop.sh` is the entry for using the hosted macOS. It boots a snapshot of the golden image on the GPU display path
@@ -142,7 +142,7 @@ sudo scripts/run/desktop.sh --stop     # the same end, from another terminal
 window ([the desktop's window](#the-desktops-window)), which takes the keyboard and the pointer (the Windows key is
 Command, Alt is Option) and plays the sound. It writes two things into the
 snapshot, both parts of Beringia that macOS runs: this tree's CPU Metal bundle, and `beringia-chand`, macOS's end of
-the console channel ([below](#a-shell-and-commands-without-the-network)), so `tools/beringia/beringia exec` and
+the console channel ([below](#a-shell-and-commands-without-the-network)), so `beringia exec` and
 `console` work on this run. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
 (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
@@ -150,7 +150,7 @@ macOS is shut down, the network and the daemon are stopped and the run's macOS l
 directory. `tests/acceptance/display-acceptance.sh` is the acceptance test of the same path, with its probes on the screen and the
 window's rate logged; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
 
-`desktop.sh` says "macOS is up" when macOS shows it, not after a fixed time. `tools/beringia/phases.py` watches the
+`desktop.sh` says "macOS is up" when macOS shows it, not after a fixed time. `crates/cli/src/desktop/phases.rs` watches the
 boot and writes each phase to the run's `phases.log` when it is reached:
 
 | Phase | What shows it | Seen from |
@@ -169,7 +169,7 @@ at 18.7 s (loginwindow's `CreateAndSwitch`; the console was the user's about 2 s
 that has not reached the desktop after `DESKTOP_BOOT_TIMEOUT` seconds (default 600) is ended, with the phase it
 stopped before.
 
-`tools/beringia/beringia start [--json]` runs the same entry and prints the phases as events, one a line
+`beringia start [--json]` runs the same entry and prints the phases as events, one a line
 (`{"phase": "login", "state": "done", "t": 55.6}`, `t` in seconds since the command started; the `desktop` event has
 the run's id; a boot that stops ends with `"state": "failed"`, the phase it did not reach, an `error` and a `help`
 link into [debugging.md](debugging.md)). `beringia status [--json]` says `stopped`, `starting` or `running` and the
@@ -194,7 +194,7 @@ after one. A run writes only this tree's plugin onto its copy, and the
 network comes up three seconds after the modules load:
 
 ```sh
-sudo scripts/run/experiment.sh --note "desktop" --shots 120,180,240 \
+sudo beringia experiment --note "desktop" --shots 120,180,240 \
   --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle' \
   --do "3:tools/net/beringia-net.sh up"
 sudo tools/net/beringia-net.sh down     # after the run
@@ -215,7 +215,7 @@ sudo tools/disk/warm-golden.sh $BERINGIA_ASSETS/system.container.img $BERINGIA_A
 ```
 
 `warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
-warm-up runs and what the last one saw); `scripts/run/disk-copy.sh` makes no run disk from an image without one.
+warm-up runs and what the last one saw); `beringia disk copy` makes no run disk from an image without one.
 
 A run of the software display path (`experiment.sh`, `chrome-demo.sh`: no gpud) is watched and used through the
 framebuffer while it is up (`--keep-running` keeps XNU running after the last screenshot):
@@ -244,7 +244,7 @@ closes the window and ends the run. Windows that the capture agent streams (Rout
 
 The frames come from `beringia-gpud` through `beringia-relay` ([crates/relay/README.md](../crates/relay/README.md)), which
 runs in WSLg's system distribution; the keyboard and pointer go back the same way to gpud, which writes them to
-`/dev/beringia-input`. `scripts/lib/display.sh` starts all of them (logs `windows-<tag>.log`, `relay-<tag>.log`,
+`/dev/beringia-input`. `beringia display (crates/cli/src/desktop/display.rs)` starts all of them (logs `windows-<tag>.log`, `relay-<tag>.log`,
 `gpud-<tag>.log`) after `cargo xtask windows` has built them:
 
 ```sh
@@ -257,7 +257,7 @@ cargo xtask test-windows             # its tests, on Windows (they open windows 
 
 The sound macOS plays comes out of Windows' default output device: `beringia-audiod` ([crates/audiod](../crates/audiod/README.md))
 reads it from `/dev/beringia-audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show
-the desktop start audiod beside the window (`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the
+the desktop start audiod beside the window (`beringia display (crates/cli/src/desktop/display.rs)`, log `audiod-<tag>.log`). Build it once as the
 tree's owner:
 
 ```sh
@@ -280,10 +280,10 @@ repository.
 ```sh
 scripts/apps/fetch-chrome.sh                       # as your user: $BERINGIA_WORK/apps/Google Chrome.app
 make -C native/linux/host KDIR=$LINUX_KDIR && make -C native/linux/loader KDIR=$LINUX_KDIR   # as your user, just before the run
-sudo scripts/run/chrome-demo.sh [URL]              # default: the offline test page tools/macos/beringia.html
+sudo beringia demo chrome [URL]              # default: the offline test page tools/macos/beringia.html
 sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
      python3 -I tools/input/viewer.py              # the macOS screen in a window on the Windows desktop
-sudo scripts/run/stop.sh && sudo tools/net/beringia-net.sh down
+sudo beringia stop --run && sudo tools/net/beringia-net.sh down
 ```
 
 - `fetch-chrome.sh` needs 7-Zip 24.01 or later: the DMG's blocks are XZ (ULMO), and Ubuntu 24.04's 7zip is 23.01. It
@@ -313,11 +313,11 @@ own modules, display, input, network and disk, half of the memory reservation (3
 CPUs. Scripts and tools take the instance from `BERINGIA_INSTANCE`:
 
 ```sh
-sudo BERINGIA_INSTANCE=0 scripts/run/chrome-demo.sh &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
-sudo BERINGIA_INSTANCE=1 scripts/run/chrome-demo.sh      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
+sudo BERINGIA_INSTANCE=0 beringia demo chrome &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
+sudo BERINGIA_INSTANCE=1 beringia demo chrome      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
 sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
 sudo tools/debug/fbshot.py --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
-sudo BERINGIA_INSTANCE=1 scripts/run/stop.sh && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
+sudo BERINGIA_INSTANCE=1 beringia stop --run && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
 sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)
 ```
 
@@ -366,7 +366,7 @@ sudo tools/perf/fbperf.sh keys pagedown --key-hz 8 --label scroll    # Page Down
 sudo tools/perf/fbperf.sh latency --count 40 move:1600,540 move:1660,620    # pointer to the cursor's pixels
 sudo tools/perf/fbperf.sh latency --region 22,140,1200,840 key:pagedown key:pageup   # key to the page's pixels
 sudo tools/perf/chrome-set.sh before                                 # all of the above on chrome-demo.sh's window
-sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"   # the same as an experiment action
+sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the same as an experiment action
 ```
 
 - Positions are framebuffer pixels from the top left. `--region X,Y,W,H` limits what is compared; a `move:` trial
@@ -437,7 +437,7 @@ sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"  
   each privileged instruction a world switch deals in (MSR reads and writes, control registers, descriptor tables,
   XCR0, XSAVE) and prints the price list. Under a hypervisor the ones that cost as much as `cpuid` leave the guest;
   the switch executes none of those on a round trip (`native/linux/host/arch/x86_64/world_asm.S`, "What a round trip may
-  execute"), and `BERINGIA_SELFTEST_ARGS='selftest_trip_ns=4000' scripts/run/selftest.sh` fails if a round trip takes
+  execute"), and `BERINGIA_SELFTEST_ARGS='selftest_trip_ns=4000' beringia selftest` fails if a round trip takes
   longer. `beringia_host.ko statecheck_us=N` (writable) sets how often the state safety net reads the MSRs it guards
   (default 1000; 0: at every exit).
 - Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
@@ -464,7 +464,7 @@ in `com.apple.access_ssh`). With `BERINGIA_SSH_KEY` naming a private key, its `.
 
 ```sh
 mkdir -p -m 700 ~/beringia-work/ssh && ssh-keygen -t ed25519 -N '' -f ~/beringia-work/ssh/id_ed25519
-sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 scripts/run/chrome-demo.sh
+sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 beringia demo chrome
 cat /run/beringia/dnsmasq.leases          # the macOS address on beringia0, e.g. 192.168.77.42 (instance 1: /run/beringia1/)
 ssh -i ~/beringia-work/ssh/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     beringia@192.168.77.42 'uname -a; sw_vers'
@@ -517,8 +517,8 @@ opened it on the Windows Desktop's files (`open /Volumes/Desktop`), and the shar
 `20261202-001845`: 39.2 and 33.2 MB/s. Samba is set up once ([setup/wsl2.md](setup/wsl2.md#packages-for-the-windows-folders)):
 
 ```sh
-sudo scripts/run/chrome-demo.sh                       # the default: BERINGIA_SHARES unset, the Windows Desktop
-sudo BERINGIA_SHARES='C:/Users/me/Documents=Documents;D:/data=Data:ro' scripts/run/chrome-demo.sh
+sudo beringia demo chrome                       # the default: BERINGIA_SHARES unset, the Windows Desktop
+sudo BERINGIA_SHARES='C:/Users/me/Documents=Documents;D:/data=Data:ro' beringia demo chrome
 sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS's connection
 ```
 
@@ -591,21 +591,21 @@ applications (`apps-open`).
 
 ### A shell and commands without the network
 
-`tools/beringia/beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
+`beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
 the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
 ([tools/beringia/README.md](../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `desktop.sh` installs
 in its run's snapshot, and `chrome-demo.sh` whenever `tools/beringia/build.sh` has built it.
 
 ```sh
 tools/beringia/build.sh                                  # once: beringia-chand for the image
-sudo scripts/run/desktop.sh                              # or chrome-demo.sh, or any run whose image has it (tools/disk/chan-daemon.py)
-tools/beringia/beringia exec uname -a                    # stdout and stderr here, the exit status as its own
-echo hi | tools/beringia/beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
-tools/beringia/beringia exec -u root -C / -e LC_ALL=C ls -la
-tools/beringia/beringia exec -t top -l 1                 # on a pseudo-terminal
-tools/beringia/beringia console                          # beringia's login shell; exit ends it
-tools/beringia/beringia --wait 300 ping                  # wait until macOS's end answers (it starts with launchd)
-tools/beringia/beringia -i 1 console                     # instance 1's macOS (or BERINGIA_INSTANCE=1)
+sudo beringia desktop                              # or chrome-demo.sh, or any run whose image has it (tools/disk/chan-daemon.py)
+beringia exec uname -a                    # stdout and stderr here, the exit status as its own
+echo hi | beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
+beringia exec -u root -C / -e LC_ALL=C ls -la
+beringia exec -t top -l 1                 # on a pseudo-terminal
+beringia console                          # beringia's login shell; exit ends it
+beringia --wait 300 ping                  # wait until macOS's end answers (it starts with launchd)
+beringia -i 1 console                     # instance 1's macOS (or BERINGIA_INSTANCE=1)
 ```
 
 Commands run as given, without a shell (`exec sh -c '...'` for a pipeline), as the account `beringia` unless `-u`
@@ -628,8 +628,8 @@ the network ([tools/fs/README.md](../tools/fs/README.md), ADR 0010):
 
 ```sh
 cargo xtask build --release; tools/fs/build.sh                    # once: the server, then the mount helper
-sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' scripts/run/chrome-demo.sh
-sudo BERINGIA_FS_DRIVES='Docs=C:/Users/me/Documents;Data=/mnt/d/data:ro' scripts/run/chrome-demo.sh
+sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' beringia demo chrome
+sudo BERINGIA_FS_DRIVES='Docs=C:/Users/me/Documents;Data=/mnt/d/data:ro' beringia demo chrome
 sudo tools/fs/beringia-fs.sh status                                # the server and its counters
 ```
 

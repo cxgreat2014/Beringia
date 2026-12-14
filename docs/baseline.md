@@ -335,7 +335,7 @@ is 3 GiB, 0x100000000 is 4 GiB).
 ## How the baseline was built and run
 
 The build was done as `solar`, in `/home/solar/wt/gpu-main` (branch `work-144hz`, ADR 0012), at `ac927e0`. It follows
-the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" header of `scripts/run/chrome-demo.sh` name:
+the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" header of `beringia demo chrome` name:
 
 ```sh
 . scripts/lib/env.sh
@@ -373,7 +373,7 @@ bash /mnt/c/Users/solar/Desktop/ws/Beringia/r0/runq.sh submit --name t6-baseline
 
 `tests/e2e/chrome-desktop.sh` does the whole run:
 
-- It boots the run itself through `scripts/run/chrome-demo.sh`: the desktop boot arguments, 4 CPUs,
+- It boots the run itself through `beringia demo chrome`: the desktop boot arguments, 4 CPUs,
   `system.cryptex.img`, and Chrome on `https://www.baidu.com`.
 - It checks the run while it goes, shuts it down, checks the logs, and writes `<run>/e2e/result.txt`.
 

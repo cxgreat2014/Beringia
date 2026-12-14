@@ -47,7 +47,7 @@ class OpenApp(unittest.TestCase):
         self.assertIn("/var/tmp/open-app.Safari.out", argv)
 
     def test_the_entries_give_a_bundle_path_for_what_they_copy_in(self):
-        for rel in ("scripts/run/chrome-demo.sh", "gpu/dxg/scripts/ws-metal-trial.sh"):
+        for rel in ("crates/cli/src/run/demo.rs", "gpu/dxg/scripts/ws-metal-trial.sh"):
             text = (REPO / rel).read_text()
             i = text.index("tools/macos/open-app.sh")
             after = text[i:i + 400]

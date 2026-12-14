@@ -115,7 +115,7 @@ fn realpath(p: &str) -> String {
 /// still checks who answers. One per instance, channel and user, wherever the command runs from (a login session's
 /// XDG_RUNTIME_DIR is not used, or two multiplexers fight for the one device: run 20261214-075607). BERINGIA_MUX_DIR
 /// (a 0700 directory of this user's) puts it elsewhere, for tests that run without root. The names are the ones
-/// tools/beringia/beringia used, so either finds the other's multiplexer.
+/// the Python command used until migration step 5, so a multiplexer it started was found.
 pub fn mux_paths(instance: u32, chan: &str) -> Result<(PathBuf, PathBuf), String> {
     let spec = if chan.starts_with("unix:") {
         chan.to_string()
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn the_mux_socket_is_named_as_the_python_cli_named_it() {
-        // tools/beringia/beringia's mux_paths for unix:/tmp/x, instance 0 and 1 (sha256("unix:/tmp/x")[:16])
+        // the Python command's mux_paths (until migration step 5) for unix:/tmp/x, instance 0 and 1 (sha256("unix:/tmp/x")[:16])
         let dir = std::env::temp_dir().join(format!("bmux-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         use std::os::unix::fs::PermissionsExt;

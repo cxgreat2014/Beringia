@@ -9,18 +9,15 @@ Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 
 | File | What |
 |---|---|
-| `beringia` | The Linux command (Python 3) for the commands not yet in Rust; `exec`, `console`, `ping` and `mux` are the Rust `beringia`'s (`crates/cli/src/chan`) |
+| [`crates/cli/src/chan`](../../crates/cli/src/chan) | Linux's end: `beringia exec`, `console`, `ping` and `mux` (the Python command here until migration step 5) |
 | `chand.c` | `beringia-chand`, macOS's end: holds macOS's `/dev/beringia-chan` and runs the sessions; also builds on Linux for the tests |
 | [`native/include/beringia/chan.h`](../../native/include/beringia/chan.h) | The protocol's numbers, for `chand.c`; the Rust side has them from `crates/abi` |
 | `build.sh` | Builds `beringia-chand` for the image (`$BERINGIA_BUILD/tools/beringia/beringia-chand`), or with `--linux` for this machine |
-| `phases.py` | Watches a boot and says each phase when it is reached (`scripts/run/desktop.sh` runs it; [docs/usage.md](../../docs/usage.md#running-the-desktop)) |
-| `runner.py` | `beringia start`, `stop` and `status`: the desktop entry with its phases as events |
-| `config.py`, `doctor.py`, `kcrc.py`, `setup.py`, `report.py` | The launcher's other commands: the configuration file, the checks of the machine (with the kernel's symbol versions), the preparation steps, the diagnostic archive ([docs/config.md](../../docs/config.md)) |
 
 `tools/disk/chan-daemon.py` installs the daemon in an image as the LaunchDaemon `org.beringia.chand` (an interactive
 job: with launchd's default limits for a daemon, a command waited tens of seconds for its turn in the minute after a
-login, run `20261212-042052`). `scripts/run/desktop.sh` does that for its run's snapshot, and
-`scripts/run/chrome-demo.sh` whenever the daemon is built. `scripts/run/boot.sh` gives Linux's device to the tree's
+login, run `20261212-042052`). `beringia desktop` does that for its run's snapshot, and
+`beringia demo chrome` whenever the daemon is built. `beringia boot` gives Linux's device to the tree's
 owner and makes that user's directory for the multiplexer's socket in the instance's state directory, for sessions
 without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-and-commands-without-the-network).
 
@@ -55,7 +52,7 @@ without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-an
     which other WSL distributions and host-network containers share (batch 7 review).
 - **Per instance** ([ADR 0009](../../docs/adr/0009-two-instances.md)): `native/linux/host/chan.c` is in both host modules, so
   instance 1's device is `/dev/beringia-chan1`; `beringia -i 1` (or `BERINGIA_INSTANCE=1`) uses it and its own
-  multiplexer. `boot.sh` gives the device to the tree's owner; the loader hangs it up when it unloads.
+  multiplexer. `beringia boot` gives the device to the tree's owner; the loader hangs it up when it unloads.
 - **Flow control per session.** Every session has a window each way, as an SSH channel has: the sender never has more
   than the window in flight, and the receiver grants more as its consumer takes the bytes. A session whose reader
   stalls (a `| less` left open) holds up only itself; the multiplexer's buffers stay bounded by the windows.

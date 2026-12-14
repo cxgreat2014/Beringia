@@ -13,9 +13,10 @@
 # `beringia env --shell` for the variables, with the shell's own variables that the rules read, and evaluates the
 # answer. What is left here are the helpers the scripts call.
 BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
-# the program: cargo xtask build's link, else a runtime package's or a plain cargo build's
-_beringia_cli=
-for _beringia_c in "$BERINGIA_ROOT/target/beringia" "$BERINGIA_ROOT/target/release/beringia" "$BERINGIA_ROOT/target/debug/beringia"; do
+# the program (BERINGIA_CLI, the scripts' `beringia`): the caller's, else cargo xtask build's link, else a runtime
+# package's or a plain cargo build's
+_beringia_cli=${BERINGIA_CLI:-}
+[ -n "$_beringia_cli" ] || for _beringia_c in "$BERINGIA_ROOT/target/beringia" "$BERINGIA_ROOT/target/release/beringia" "$BERINGIA_ROOT/target/debug/beringia"; do
 	if [ -x "$_beringia_c" ]; then _beringia_cli=$_beringia_c; break; fi
 done
 if [ -z "$_beringia_cli" ]; then
@@ -31,6 +32,8 @@ for _beringia_c in $(compgen -v); do
 done
 _beringia_out=$(env "${_beringia_in[@]}" BERINGIA_ROOT="$BERINGIA_ROOT" BERINGIA_SHELL_EXPORTED="$(compgen -e)" "$_beringia_cli" env --shell) || exit 1
 eval "$_beringia_out"
+BERINGIA_CLI=$_beringia_cli
+export BERINGIA_CLI
 unset _beringia_cli _beringia_c _beringia_in _beringia_out
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -177,7 +180,7 @@ wsl_distro() {
 	printf '%s\n' "$n"
 }
 
-# Put back the host settings scripts/run/boot.sh changed for a run (fail-fast panics, the RCU stall timeout, the
+# Put back the host settings beringia boot changed for a run (fail-fast panics, the RCU stall timeout, the
 # console log level), from what it saved in $BERINGIA_MACHINE_STATE/host-settings. Used by stop.sh and by a failed
 # boot.sh. They are the machine's, not one run's: the last instance to stop puts them back, under the lock boot.sh
 # saves them under, and not while another boot.sh is loading its modules (it holds the boot lock; BERINGIA_BOOTING=1
@@ -214,6 +217,6 @@ restore_host_settings() {
 }
 
 # prep_mark STEP: when a step of a boot's preparation ended (seconds since the epoch, then the step), appended to
-# BERINGIA_PREP_LOG when the entry set it (scripts/run/desktop.sh: its log directory's prep.log, then the run's;
+# BERINGIA_PREP_LOG when the entry set it (beringia desktop: its log directory's prep.log, then the run's;
 # tools/perf/prep-times.py turns the marks into each step's seconds).
 prep_mark() { [ -z "${BERINGIA_PREP_LOG:-}" ] || printf '%s %s\n' "$(date +%s.%N)" "$1" >> "$BERINGIA_PREP_LOG"; }

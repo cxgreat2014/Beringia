@@ -261,14 +261,14 @@ fn realpath_m(p: &str) -> String {
         .unwrap_or_else(|_| p.to_string())
 }
 
-/// The system disk of the device mode: found by its APFS container's GUID (tools/beringia/disk.py find).
+/// The system disk of the device mode: found by its APFS container's GUID (`beringia disk find`).
 fn device(env: &Env, sys: &Sys) -> Result<String, String> {
     let uuid = var(env, "BERINGIA_SYSTEM_UUID");
     if uuid.is_empty() {
         return Err("device mode needs BERINGIA_SYSTEM_UUID (the config key disk.uuid)".into());
     }
-    let disk_py = env.root().join("tools/beringia/disk.py");
-    sys.text("python3", ["-I", &disk_py.display().to_string(), "find", uuid]).ok_or_else(|| {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    sys.text(&me.display().to_string(), ["disk", "find", uuid]).ok_or_else(|| {
         format!("the system disk (APFS container {uuid}) is not attached: beringia.exe attaches it (wsl --mount --vhd PATH --bare)")
     })
 }

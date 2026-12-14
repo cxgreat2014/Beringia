@@ -17,7 +17,7 @@
 #       and never "Uhhuh": all three count.
 # Only kernel lines from the check's own marker on count. Run as root, on instance 0's run while it goes on.
 #   tests/host/wedge-check.sh CPU
-# The check does not stop the run: the CPU stays wedged, with its Linux CPU taking no tick, until scripts/run/stop.sh
+# The check does not stop the run: the CPU stays wedged, with its Linux CPU taking no tick, until beringia stop --run
 # recalls it (BERINGIA_SHUTDOWN=0: XNU cannot shut down orderly with a CPU gone). Stop right after the check, or boot
 # with BERINGIA_STALL_SECS=60: fail-fast panics on an RCU stall after 20 s by default. debug_wedge acts once per load
 # of beringia_xnu.ko.

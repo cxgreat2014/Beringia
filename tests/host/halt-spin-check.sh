@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # A hosted CPU that spins in XNU with interrupts off after XNU's halt must come back without a stop (rmmod), or Linux's
-# RCU stall detector panics WSL before scripts/run/stop.sh recalls it (run 20261213-200519: cpu 5 waited for a spin
+# RCU stall detector panics WSL before beringia stop --run recalls it (run 20261213-200519: cpu 5 waited for a spin
 # lock in _hw_lock_lock_contended after the halt, the watch's diagnostic NMIs went in and out of XNU, and 21 s after
 # the halt "Kernel panic - not syncing: RCU Stall"). This check halts the running XNU with beringia_xnu.ko's
 # debug_halt_spin on and waits, without stopping the run:
@@ -11,7 +11,7 @@
 #       its diagnostic NMI brings ends the run, as every host call does once XNU halted (ldr_forward, hostcalls.c);
 #   (d) no NMI that Linux did not know (the three lines of default_do_nmi, as tests/host/wedge-check.sh counts them).
 # Only kernel lines from the check's own marker on count. Run as root on instance 0's run while it goes on, then
-# scripts/run/stop.sh (the check ends the run's XNU; a CPU that failed (c) is recalled by the stop):
+# beringia stop --run (the check ends the run's XNU; a CPU that failed (c) is recalled by the stop):
 #   tests/host/halt-spin-check.sh CPU
 # Boot the run with BERINGIA_STALL_SECS=60 when the check may fail: fail-fast panics on an RCU stall after 20 s.
 # It sets beringia_host.ko's wedge_nmis to 3 for its wait and puts debug_halt_spin and wedge_nmis back on exit.

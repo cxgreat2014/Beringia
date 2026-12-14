@@ -8,7 +8,7 @@ PROGRAM is tools/fs/build.sh's beringia-mount. It goes to /usr/local/libexec/ber
 (org.beringia.fs): it mounts each DRIVE that Linux's beringia-fsd serves (tools/fs/beringia-fs.sh) at /Volumes/DRIVE
 for NAME (default beringia, tools/disk/gui-user.py's account), trying again until the server answers, and unmounts
 them at the shutdown. Its log is /var/tmp/org.beringia.fs.log. With the mount point last it fits
-scripts/run/experiment.sh --image-patch.
+beringia experiment --image-patch.
 """
 import os
 import plistlib

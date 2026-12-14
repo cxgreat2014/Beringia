@@ -125,7 +125,7 @@ class TheDevice(unittest.TestCase):
         self.assertIn("bh_audio_reset(&a->ring)", opened)
 
     def test_the_run_gives_the_device_to_the_trees_owner_and_ends_its_reader(self):
-        self.assertRegex(read("scripts/run/boot.sh"), r"for dev in [^;]*\bberingia-audio\b")
+        self.assertIn('"beringia-audio",', read("crates/cli/src/run/boot.rs"))
         self.assertIn("bh_audio_hangup();", read("native/linux/loader/main.c"))
 
 

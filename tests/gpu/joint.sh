@@ -205,7 +205,7 @@ for p in metaltest gpuring; do
 	patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/$p") $bin/$p \"\$MNT\""
 done
 patch+=" && python3 -I tools/disk/remote-login.py --key $(q "$BERINGIA_SSH_KEY.pub")"   # experiment.sh adds the mount point
-"$root/scripts/run/experiment.sh" --note "T4: ADR 0008 stage 1 end to end (ring, AGXDeviceUserClient, beringia-gpud)" \
+"$BERINGIA_CLI" experiment --note "T4: ADR 0008 stage 1 end to end (ring, AGXDeviceUserClient, beringia-gpud)" \
 	--shots 90 --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running || die "experiment.sh failed"
 arm=$BERINGIA_WIN_RUN/armed
 rd=$(sed -n 's/^run_dir_wsl=//p' "$arm" 2> /dev/null)
@@ -224,7 +224,7 @@ cleanup() {
 	local p
 	for p in "${bg[@]}"; do kill "$p" 2> /dev/null; done
 	if [ "$keep" = 0 ] && beringia_active; then
-		"$root/scripts/run/stop.sh" > "$out/stop-on-exit.txt" 2>&1
+		"$BERINGIA_CLI" stop --run > "$out/stop-on-exit.txt" 2>&1
 		"$root/tools/net/beringia-net.sh" down > /dev/null 2>&1
 	fi
 	[ "$keep" = 1 ] || { [ -z "$gpud" ] || kill "$gpud" 2> /dev/null; }
@@ -401,10 +401,10 @@ fi
 
 # ---- the end
 if [ "$keep" = 1 ]; then
-	echo "left running: $run_id (daemon pid $gpud); end it with scripts/run/stop.sh" | tee -a "$results"
+	echo "left running: $run_id (daemon pid $gpud); end it with beringia stop --run" | tee -a "$results"
 	exit $((fails != 0))
 fi
-timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1
+timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1
 # a panic leaves the loader "halted" too: a run whose XNU panicked did not halt cleanly (run 20261207-124923)
 if beringia_panicked; then res clean-halt FAIL "XNU panicked: $(klog_since "$log0" | grep -a -m1 'panic(cpu' | cut -c1-200)"
 elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"

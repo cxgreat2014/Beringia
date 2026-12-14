@@ -61,12 +61,10 @@ class ArtifactsTest(unittest.TestCase):
 def gpud_dirs(gpud_out=None):
     """beringia-gpud's directory as each user resolves it, after scripts/lib/env.sh (a copy, without this machine's
     local.env) with BERINGIA_WORK=/w and BERINGIA_GPUD_OUT as given: the entries that show the desktop
-    (scripts/lib/display.sh's display_gpud= line: desktop.sh and the display acceptance test), the T12 trial (its
+    (the display side's gpud, crates/cli/src/desktop/display.rs), the T12 trial (its
     default), the builder (BERINGIA_GPUD_OUT itself, where `cargo xtask gpud` writes) and the gate (the registry's
     gpud manifest directory, resolved by a Python process started from that shell, as preflight.py and
     check_artifacts.py are)."""
-    acceptance = next(l for l in (REPO / "scripts/lib/display.sh").read_text().splitlines()
-                      if l.startswith("display_gpud="))
     trial = next(l for l in (REPO / "gpu/dxg/scripts/ws-metal-trial.sh").read_text().splitlines()
                  if l.startswith("gpud="))
     gate = ("import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
@@ -78,7 +76,6 @@ def gpud_dirs(gpud_out=None):
         copy_scripts_lib(root)
         script = "\n".join([
             '. "$BERINGIA_ROOT/scripts/lib/env.sh"',
-            acceptance, 'echo "display=${display_gpud%/beringia-gpud}"',
             trial, 'echo "trial=${gpud%/beringia-gpud}"',
             'echo "builder=$BERINGIA_GPUD_OUT"',
             'echo "gate=$(python3 -I -c "$GATE" "$REPO")"'])
@@ -101,6 +98,10 @@ class GpudDirectoryTest(unittest.TestCase):
     def test_default(self):
         dirs = gpud_dirs()
         self.assertEqual(set(dirs.values()), {"/w/build/gpud"}, dirs)
+
+    def test_the_display_side_runs_the_built_gpud(self):
+        display = (REPO / "crates/cli/src/desktop/display.rs").read_text()
+        self.assertIn('gpud: Path::new(var(env, "BERINGIA_GPUD_OUT")).join("beringia-gpud")', display)
 
     def test_overridden(self):
         dirs = gpud_dirs("/elsewhere/gpud")

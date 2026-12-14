@@ -2,7 +2,7 @@
 //! The macOS instance's power state, as `beringia start --json` and `status --json` tell it.
 use serde::Deserialize;
 
-/// The phases `beringia start --json` reports, in their order (tools/beringia/phases.py).
+/// The phases `beringia start --json` reports, in their order (`beringia phases`, crates/cli/src/desktop/phases.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {

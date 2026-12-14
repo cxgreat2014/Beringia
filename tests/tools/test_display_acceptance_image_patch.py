@@ -60,7 +60,7 @@ class DisplayAcceptanceImagePatchTest(unittest.TestCase):
                  "coredisplay": coredisplay, "display": display},
             capture_output=True, text=True, timeout=30)
         self.assertEqual(build.returncode, 0, build.stderr)
-        # as scripts/run/experiment.sh runs it: the mount point appended, from the repository root
+        # as beringia experiment runs it: the mount point appended, from the repository root
         env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "ACCEPT_TEST_LOG": log, "MNT": mnt}
         if fail:
             env["ACCEPT_TEST_FAIL"] = fail

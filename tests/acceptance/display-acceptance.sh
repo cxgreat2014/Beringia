@@ -3,14 +3,14 @@
 # The display acceptance test: a real-machine run (a runq job; runs as root) of the capture probe on the pipe+present2
 # GPU variant, the display path a customer uses. It puts its probes on the screen (a red and green test window, a
 # screen-capture permission prompt) and has the desktop's window log its frame rate each second. To use the desktop,
-# without any of that: scripts/run/desktop.sh.
+# without any of that: beringia desktop.
 #
 #   bash tests/acceptance/display-acceptance.sh       no arguments; the switches are the ACCEPT_* variables below
 #
 # It works in the tree it is in (the repository root is two directories up). That tree needs:
 #   - its own local.env: scripts/lib/env.sh takes BERINGIA_BUILD, BERINGIA_WIN_DIR and BERINGIA_RUNS_DIR from it
 #     (without one the build root falls back to $BERINGIA_WORK/build and BERINGIA_RUNS_DIR is empty);
-#   - the Windows side built (cargo xtask windows: beringia-windows.exe and beringia-relay, scripts/lib/display.sh's
+#   - the Windows side built (cargo xtask windows: beringia-windows.exe and beringia-relay, beringia display's
 #     display_prereq): the boot is never headless.
 # The evidence goes to $BERINGIA_WORK/acceptance/display-<time>/ (docs/development/testing.md).
 #
@@ -24,7 +24,7 @@
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
 #      a system-TCC path grant for ScreenCapture and sshd (remote-login.py); the account and the hosted settings
 #      are the golden image's (tools/disk/warm-golden.sh), and the two display tools run only as overrides;
-#      keep the desktop's window (scripts/lib/display.sh: beringia-windows.exe --view-only --fps) up for the whole run.
+#      keep the desktop's window (beringia display side: beringia-windows.exe --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)
 #      and relaunch the probe agent: second start after the tccd restart, plus window geometry/hide/close handling.
@@ -74,16 +74,24 @@ say "boot args: $BERINGIA_BOOT_ARGS"
 [ -e "$bundle_dir/XnuCpuMetal.bundle" ] || { say "missing GPU prerequisite: $bundle_dir/XnuCpuMetal.bundle"; exit 1; }
 
 # ---- the display side: the boot must never be headless ---------------------------------------------
-# The desktop's window, gpud, the relay and the sound, as scripts/run/desktop.sh starts them (scripts/lib/display.sh),
+# The desktop's window, gpud, the relay and the sound, as beringia desktop starts them (beringia display),
 # the window with --view-only (nothing typed here reaches macOS; it opens behind the focused window) and --fps (its rate
 # each second in windows-acceptance.log; tools/debug/rates.py reads its last line). Checked before the boot, so that a
 # run never boots with no window.
-. scripts/lib/display.sh
-why=$(display_prereq) || { say "$why"; exit 1; }
+why=$("$BERINGIA_CLI" display prereq 2>&1) || { say "$why"; exit 1; }
 side_t0=$(date +%s)
-display_side_start "$ev" acceptance --view-only --fps || { say "the display side did not start"; exit 1; }
-say "window pid=$display_window_pid gpud waiter pid=$display_gpud_pid relay waiter pid=$display_relay_pid"
-stop_side() { display_side_stop; }
+"$BERINGIA_CLI" display side "$ev" acceptance --view-only --fps > "$ev/side-acceptance.txt" 2>&1 &
+side_pid=$!
+display_window_pid=
+for _ in $(seq 150); do
+  display_window_pid=$(sed -n 's/^window pid=//p' "$ev/side-acceptance.txt")
+  if [ -n "$display_window_pid" ] || ! kill -0 "$side_pid" 2>/dev/null; then break; fi
+  sleep 0.2
+done
+[ -n "$display_window_pid" ] && [ "$display_window_pid" != 0 ] ||
+  { say "the display side did not start: $(tail -1 "$ev/side-acceptance.txt")"; exit 1; }
+say "window pid=$display_window_pid display side pid=$side_pid"
+stop_side() { kill -TERM "$side_pid" 2>/dev/null; wait "$side_pid" 2>/dev/null || true; }
 
 # ---- image patch --------------------------------------------------------------------------------
 mac=$BERINGIA_BUILD/tools/macos
@@ -121,7 +129,7 @@ if [ "$boot_seconds" -gt 0 ]; then
   actions+=(--do "34:tools/debug/boot-window-diag.sh $ev")
   actions+=(--do "36:tools/debug/boot-display-diag.sh $ev")
 fi
-scripts/run/experiment.sh --note "display acceptance" --keep-running --shots "$shots" \
+"$BERINGIA_CLI" experiment --note "display acceptance" --keep-running --shots "$shots" \
   "${actions[@]}" --image-patch "$patch" 2>&1 | tee -a "$ev/experiment.log"
 rc=${PIPESTATUS[0]}
 say "experiment exit=$rc"
@@ -139,11 +147,11 @@ cp "$rundir/meta.txt" "$ev/meta.txt" 2>/dev/null || say "no meta.txt in $rundir"
 if [ "$boot_only" = 1 ] || [ "$boot_seconds" -gt 0 ]; then
   if [ "$boot_seconds" -gt 0 ]; then
     say "short-boot: ${boot_seconds} s up; stopping without an orderly shutdown"
-    BERINGIA_SHUTDOWN=0 scripts/run/stop.sh > /dev/null 2>&1
+    BERINGIA_SHUTDOWN=0 "$BERINGIA_CLI" stop --run > /dev/null 2>&1
   else
     say "boot-only: settling 20 s, then stopping"
     sleep 20
-    scripts/run/stop.sh > /dev/null 2>&1
+    "$BERINGIA_CLI" stop --run > /dev/null 2>&1
   fi
   stop_side
   say "boot-only done; evidence $ev (run $runid)"
@@ -299,12 +307,13 @@ python3 -I tests/acceptance/display_check.py --evidence "$ev" > "$ev/check.txt" 
 say "check: $(head -1 "$ev/check.txt")$(tail -n +2 "$ev/check.txt" | sed 's/^/; /' | tr -d '\n')"
 
 if [ "${ACCEPT_KEEP_RUN:-0}" = 1 ]; then
-  say "kept running: stop with scripts/run/stop.sh; window pid $display_window_pid"
-  wait "$display_window_pid"
+  say "kept running: stop with beringia stop --run; window pid $display_window_pid"
+  while kill -0 "$display_window_pid" 2>/dev/null; do sleep 2; done
+  stop_side
   exit 0
 fi
 say "stopping the run"
-scripts/run/stop.sh >"$ev/stop.log" 2>&1 || true
+"$BERINGIA_CLI" stop --run >"$ev/stop.log" 2>&1 || true
 sleep 2
 stop_side
 mkdir -p "$ev/run-files"

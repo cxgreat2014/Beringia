@@ -8,7 +8,7 @@
     apfs-volumes.py --at ROLE[,ROLE...] IMAGE
 
 --require prints nothing and exits 0 when the container has a volume of each ROLE (role names as listed: system,
-data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: scripts/run/disk-copy.sh
+data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: beringia disk copy
 refuses a golden image without a Preboot volume this way.
 
 --at prints nothing and exits 0 when the container's first slots hold volumes of these roles in this order (slot N is
@@ -17,7 +17,7 @@ with the slot that differs: tools/disk/build-native.sh --update writes System, D
 empty a Data volume it took for the System one.
 
 --boot-group prints the UUID of the volume group of the container's one system volume and nothing else: what the
-booter of a Mac names in /chosen as boot-uuid, and scripts/run/boot.sh hands to the loader. A container with no system
+booter of a Mac names in /chosen as boot-uuid, and beringia boot hands to the loader. A container with no system
 volume, with several, or with one that is in no volume group has no such UUID: exit 1 with the reason.
 
 Reads the container superblock of the newest valid checkpoint, the container's object map, and each volume's

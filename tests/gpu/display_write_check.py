@@ -47,7 +47,7 @@ def _read(path):
 
 def _log(evidence_dir, names):
     """The first of the files `names` (globs) in the directory that can be read: gpud-TAG.log and windows-TAG.log
-    (scripts/lib/display.sh), gpud.log and viewer.log in an older run's evidence."""
+    (beringia display), gpud.log and viewer.log in an older run's evidence."""
     for name in names:
         for path in sorted(evidence_dir.glob(name)):
             text = _read(path)

@@ -101,7 +101,7 @@ lim() {
 	return "$rc"
 }
 # Loop devices of our own (losetup -f), never mount -o loop: mount reuses a read-only loop device already attached to
-# the same file, and the golden image's is the origin of every running snapshot (scripts/run/disk-copy.sh), which
+# the same file, and the golden image's is the origin of every running snapshot (beringia disk copy), which
 # device-mapper holds: "already mounted or mount point busy" (job 20261202-032126-image-723115).
 sdev=$(losetup -r -f --show "$src_img")
 lim mount -t apfs -o ro "$sdev" "$src"

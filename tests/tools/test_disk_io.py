@@ -97,14 +97,13 @@ class TheDiskGoesPastThePageCache(unittest.TestCase):
         self.assertIn("bh_disk_open(disk", read("native/linux/loader/main.c"))
 
     def test_both_loop_devices_of_a_snapshot_are_set_to_direct_io(self):
-        text = read("scripts/run/disk-copy.sh")
-        self.assertRegex(body(text, "loop_direct() {"), r"losetup --direct-io=on")
-        self.assertIn('loop_direct "$l"', body(text, "golden_loop() {"))
-        self.assertIn('loop_direct "$cl"', body(text, "snapshot_up() {"))
+        text = read("crates/cli/src/run/disk.rs")
+        self.assertIn('self.sys.quiet("losetup", ["--direct-io=on", dev]);', text)
 
     def test_the_snapshot_target_comes_from_the_kernels_own_modules_first(self):
-        have = body(read("scripts/run/disk-copy.sh"), "have_dm_snapshot() {")
-        self.assertLess(have.index("modprobe -q dm_snapshot"), have.index("BERINGIA_DM_SNAPSHOT_KO"))
+        text = read("crates/cli/src/run/disk.rs")
+        have = text[text.index("fn have_dm_snapshot("):]
+        self.assertLess(have.index('"dm_snapshot"'), have.index("BERINGIA_DM_SNAPSHOT_KO"))
 
 
 if __name__ == "__main__":

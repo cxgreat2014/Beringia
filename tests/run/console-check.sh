@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# scripts/run/console-check.sh on made-up run directories: a run's console copies must hold only its own bytes.
-#   bash tests/run/console-check.sh [SCRIPT]
+# `beringia console-check` on made-up run directories: a run's console copies must hold only its own bytes.
+#   bash tests/run/console-check.sh [BERINGIA-PROGRAM]
 # Exit status 1 if a check fails.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
-check=${1:-$root/scripts/run/console-check.sh}
+cli=${1:-}
+if [ -z "$cli" ]; then
+	for c in "$root/target/beringia" "$root/target/release/beringia" "$root/target/debug/beringia"; do
+		if [ -x "$c" ]; then cli=$c; break; fi
+	done
+fi
+[ -n "$cli" ] || { echo "no beringia program in $root/target"; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 checks=0 fails=0
@@ -14,7 +20,7 @@ bad() { checks=$((checks + 1)); fails=$((fails + 1)); echo "FAIL $1"; }
 expect() {	# NAME WANT_RC WANT_REGEX DIR ID [PREFIX]
 	local name=$1 want_rc=$2 want=$3 out rc
 	shift 3
-	out=$(bash "$check" "$@" 2>&1); rc=$?
+	out=$("$cli" console-check "$@" 2>&1); rc=$?
 	if [ "$rc" = "$want_rc" ] && [[ $out =~ $want ]]; then ok "$name"; else bad "$name (rc=$rc: $out)"; fi
 }
 lines() {	# N TAG: N lines of filler
@@ -76,12 +82,12 @@ BERINGIA_CONSOLE_CAP_MB=1 expect 'both: one FAIL line with both reasons' 1 \
 	'^console_check=FAIL console-20261207-180500\.log is [0-9]+ bytes, over the cap of 1 MB; console\.log has the begin marker of 1 other' \
 	"$d" 20261207-180000 'beringia:'
 
-# 8. experiment.sh writes the line into meta.txt and warns on a FAIL.
-if grep -q 'scripts/run/console-check.sh' "$root/scripts/run/experiment.sh" &&
-	grep -q 'meta.txt' <(grep -A3 'console-check.sh' "$root/scripts/run/experiment.sh"); then
-	ok 'experiment.sh runs it into meta.txt'
+# 8. beringia experiment writes the line into meta.txt.
+if grep -q 'console_check' "$root/crates/cli/src/run/experiment.rs" &&
+	grep -q 'meta.txt' "$root/crates/cli/src/run/experiment.rs"; then
+	ok 'beringia experiment runs it into meta.txt'
 else
-	bad 'experiment.sh runs it into meta.txt'
+	bad 'beringia experiment runs it into meta.txt'
 fi
 
 echo "$checks checks, $fails failed"

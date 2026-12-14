@@ -5,7 +5,7 @@
 | level | command | what it proves |
 |---|---|---|
 | L0 local | `python3 -I tests/gpu/route-c-e2e.py --out DIR` from Windows | the stage suites and their protocols; no guest and no boot |
-| L1 guest smoke | `scripts/run/experiment.sh` with a gate | the loader and boot path reach the desktop |
+| L1 guest smoke | `beringia experiment` with a gate | the loader and boot path reach the desktop |
 | L2 capture-agent/capture-presenter | the acceptance runbooks | capture over viewer-link v2 and the Windows presenter |
 | L3 soak | the acceptance soak procedure | the same paths hold for a long run without restarts |
 
@@ -37,7 +37,7 @@ python3 -I tools/build/check_artifacts.py --gate display-acceptance
 # then the runbook's experiment.sh command
 ```
 
-`scripts/run/experiment.sh` runs `tests/gates/preflight.py` when
+`beringia experiment` runs `tests/gates/preflight.py` when
 `BERINGIA_GATE` is set. The preflight checks the gate's artifacts, the required
 boot tokens and the golden image; it refuses an unknown gate before any module
 loads or disk is copied. On success it writes `preflight.json` and

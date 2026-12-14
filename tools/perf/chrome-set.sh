@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# The standard display measurements on the Chrome window scripts/run/chrome-demo.sh opens, into the run directory
+# The standard display measurements on the Chrome window beringia demo chrome opens, into the run directory
 # (tools/perf/fbperf.sh), each labelled PREFIX-NAME. Run as root while the run goes, or as an experiment action:
 #
 #   sudo tools/perf/chrome-set.sh [PREFIX]                 PREFIX defaults to "run"; BERINGIA_INSTANCE=N: instance N's
-#   sudo scripts/run/chrome-demo.sh URL --do "250:tools/perf/chrome-set.sh before"
+#   sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"
 #
 #   idle            10 s of frames with nothing driven (the menu bar clock is all that should change)
 #   cursor          pointer moves between two points on the desktop: input to the cursor's pixels (40 trials)

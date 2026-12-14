@@ -9,7 +9,7 @@
 #   2. the bootstrap image: the update's System volume with that cache on it and no cryptex in Preboot
 #      (tools/disk/build-native.sh --bootstrap);
 #   3. into its Data volume: both patches, tools/macos/rawimgpatch and the console channel's daemon;
-#   4. boot it (scripts/run/boot.sh with the image itself as the disk, the software display path: nothing is shown),
+#   4. boot it (beringia boot with the image itself as the disk, the software display path: nothing is shown),
 #      run rawimgpatch for app.dmg and os.dmg over the console channel (RawImagePatch checks what it wrote against the
 #      digests the patch carries), shut it down;
 #   5. CRYPTEX1 from the restored images and the update's root hashes, trust caches and ticket (beringia image
@@ -24,8 +24,6 @@
 # restore-cryptexes.failed-<time> and starts anew) and the boot's run directory.
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
-# shellcheck source=scripts/lib/display.sh
-. "$(dirname "$0")/../../scripts/lib/display.sh"	# the boot arguments of a desktop run (BERINGIA_DESKTOP_BOOT_ARGS)
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
 [ $# -le 1 ] || die "usage: $0 [ASSETS]"
 root=$BERINGIA_ROOT
@@ -93,17 +91,18 @@ unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$1/tools/di
 
 log "4. the bootstrap boot $(date +%T)"
 run_id=$(date +%Y%m%d-%H%M%S)
-args=${BERINGIA_DESKTOP_BOOT_ARGS//beringia_metal=2/beringia_metal=0}
+args=$("$beringia" display boot-args)	# a desktop run's, with no GPU path: nothing is shown
+args=${args//beringia_metal=2/beringia_metal=0}
 args=${args//beringia_present=2/beringia_present=0}
 env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$img" BERINGIA_BOOT_ARGS="$args" \
-	BERINGIA_NOTE="restore-cryptexes: the bootstrap of $assets" "$root/scripts/run/boot.sh" 1 > "$w/boot.log" 2>&1 ||
-	{ "$root/scripts/run/stop.sh" > /dev/null 2>&1 || true; tail -5 "$w/boot.log" >&2; die "the bootstrap did not boot ($w/boot.log)"; }
+	BERINGIA_NOTE="restore-cryptexes: the bootstrap of $assets" "$beringia" boot 1 > "$w/boot.log" 2>&1 ||
+	{ "$beringia" stop --run > /dev/null 2>&1 || true; tail -5 "$w/boot.log" >&2; die "the bootstrap did not boot ($w/boot.log)"; }
 guest() {	# TIMEOUT ARG...: a command in macOS as root, over the console channel
 	local t=$1
 	shift
-	runuser -u "$owner" -- timeout "$t" python3 -I "$root/tools/beringia/beringia" --wait 5 exec -u root -n -- "$@"
+	runuser -u "$owner" -- timeout "$t" "$beringia" --wait 5 exec -u root -n -- "$@"
 }
-stop_it() { "$root/scripts/run/stop.sh" > "$w/stop.log" 2>&1 || true; }
+stop_it() { "$beringia" stop --run > "$w/stop.log" 2>&1 || true; }
 n=0
 until guest 30 /usr/bin/true > /dev/null 2>&1; do
 	n=$((n + 1))

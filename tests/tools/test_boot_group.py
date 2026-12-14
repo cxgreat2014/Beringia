@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""The boot volume group that scripts/run/boot.sh hands to the loader comes from the disk itself.
+"""The boot volume group that beringia boot hands to the loader comes from the disk itself.
 
     python3 tests/tools/test_boot_group.py -v
 
@@ -91,8 +91,8 @@ class BootScriptTest(unittest.TestCase):
     """boot.sh takes the UUID from the disk and from nowhere else: no variable names it."""
 
     def test_boot_sh_reads_the_disk(self):
-        text = (REPO / "scripts/run/boot.sh").read_text()
-        self.assertIn('apfs-volumes.py" --boot-group "$BERINGIA_DISK"', text)
+        text = (REPO / "crates/cli/src/run/boot.rs").read_text()
+        self.assertIn('.args(["--boot-group", &disk])', text)
         self.assertNotIn("BERINGIA_BOOT_UUID", text)
 
 

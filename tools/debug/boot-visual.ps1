@@ -11,8 +11,8 @@ param(
 # ("=prev"), not a file (shots.cs, the format of tools/debug/shots.py). The window is found by its
 # title prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If
 # the window is covered, the frames show what covers it — the window's own frame dump (BERINGIA_WINDOWS_DUMP,
-# exported by scripts/run/boot-visual.sh) is the occlusion-free source. Run through
-# scripts/run/boot-visual.sh, which copies this file and shots.cs next to the frames for Windows to execute.
+# exported by beringia debug boot-visual) is the occlusion-free source. Run through
+# beringia debug boot-visual, which copies this file and shots.cs next to the frames for Windows to execute.
 Add-Type -AssemblyName System.Drawing
 Add-Type -Path (Join-Path $PSScriptRoot 'shots.cs') -ReferencedAssemblies System.Drawing
 Add-Type @"

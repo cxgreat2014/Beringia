@@ -196,7 +196,7 @@ long bh_file_rw(void *f, int write, void *buf, unsigned long len, bh_u64 off);
 long bh_file_sync(void *f);
 void bh_file_close(void *f);
 /*
- * The foreign kernel's disk: a disk image, or a block device (a snapshot of one, scripts/run/disk-copy.sh; the size
+ * The foreign kernel's disk: a disk image, or a block device (a snapshot of one, beringia disk copy; the size
  * is then the device's). Read and written past Linux's page cache where the file allows it (*direct says whether):
  * the guest caches what it reads itself. A transfer is a list of pieces of the guest's memory, in the disk's order
  * from byte off; with direct I/O off and the total length must be multiples of the disk's block size, the pieces

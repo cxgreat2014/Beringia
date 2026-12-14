@@ -48,7 +48,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 status=0
 ev=/sys/module/$BERINGIA_XNU_MOD/parameters/device_event
-"$root/scripts/run/experiment.sh" --note "ADR 0008 stage 1, the macOS side: ABI 5, AGXDeviceUserClient, XM2V_REMOTE=ring" \
+"$BERINGIA_CLI" experiment --note "ADR 0008 stage 1, the macOS side: ABI 5, AGXDeviceUserClient, XM2V_REMOTE=ring" \
 	--shots "$shots" --settle 15 --image-patch "$patch" \
 	--do "130:for b in 0 0 0 5; do echo \$b > $ev || exit 1; sleep 1; done" 2>&1 | tee "$tmp/experiment.log" || status=$?
 

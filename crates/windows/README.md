@@ -2,8 +2,8 @@
 
 `beringia-windows.exe`: macOS's desktop in a Windows window, the windows the capture agent streams (Route C) in windows
 of their own, the keyboard and pointer back to macOS, and the sound macOS plays. Built for `x86_64-pc-windows-gnu` by
-`cargo xtask windows` (into `$BERINGIA_BUILD/windows`, with `poke.exe` and `beringia-relay`); `scripts/lib/display.sh`
-copies it to `$BERINGIA_WIN_DIR` and starts it, as `scripts/run/desktop.sh` and the display acceptance test do.
+`cargo xtask windows` (into `$BERINGIA_BUILD/windows`, with `poke.exe` and `beringia-relay`); `beringia display (crates/cli/src/desktop/display.rs)`
+copies it to `$BERINGIA_WIN_DIR` and starts it, as `beringia desktop` and the display acceptance test do.
 
 ```text
 beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] [--title TEXT] [--no-sound]
@@ -64,7 +64,7 @@ stops 10 s after audiod is gone. `--no-sound` turns it off.
 
 ## The frame dump
 
-`BERINGIA_WINDOWS_DUMP=DIR` (a Windows path; `scripts/lib/display.sh` passes a WSL one through `WSLENV`) and
+`BERINGIA_WINDOWS_DUMP=DIR` (a Windows path; `beringia display (crates/cli/src/desktop/display.rs)` passes a WSL one through `WSLENV`) and
 `BERINGIA_WINDOWS_DUMP_MS` (default 1000): the desktop's picture every so often as `DIR/cap-<epoch_ms>.png` and its
 line in `DIR/frames.tsv` (crates/shots; `tools/debug/shots.py` reads it).
 

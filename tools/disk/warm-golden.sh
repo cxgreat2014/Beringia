@@ -23,11 +23,11 @@
 #  2. writes what every entry used to write into each run's copy: the hosted settings, the CoreDisplay preferences, the
 #     account with automatic login (tools/disk/hosted-settings.py, core-display-prefs.py, gui-user.py), and the CPU
 #     Metal bundle of this tree, which the boot below needs (a run installs its own tree's over it);
-#  3. boots it on the GPU display path with a live viewer (scripts/lib/display.sh), the network up as the entries have
+#  3. boots it on the GPU display path with a live viewer (beringia display), the network up as the entries have
 #     it, and waits until the hosted CPUs are idle (tools/disk/warm_settle.py: WARM_WINDOWS windows in a row with every
 #     CPU at WARM_MIN_IDLE percent or more; default 2 and 85), at least WARM_MIN_SECS (300; WARM_NEXT_MIN_SECS, 120,
 #     for the boots after the first) and at most WARM_MAX_SECS (2400): past that nothing is sealed;
-#  4. shuts macOS down orderly (scripts/run/stop.sh must say so), keeps that boot's logs in its run directory and
+#  4. shuts macOS down orderly (beringia stop --run must say so), keeps that boot's logs in its run directory and
 #     clears them from the image (tools/debug/harvest.sh --clear): a run's logs are its own;
 #  5. reads that boot's unified log for first-time work (tools/disk/warm-converged.py) and goes back to 3 while there
 #     is some, WARM_MAX_BOOTS (3) boots at most: an image that has not converged by then is not sealed. Then every
@@ -52,13 +52,14 @@ next_min_secs=${WARM_NEXT_MIN_SECS:-120} max_boots=${WARM_MAX_BOOTS:-3}
 user=${WARM_USER:-beringia}
 [ -f "$cold" ] || die "no $cold"
 [ ! -e "$out" ] && [ ! -e "$out.tmp" ] || die "$out or $out.tmp exists (remove it first: chattr -i, rm)"
-beringia_active && die "a run is active: end it with scripts/run/stop.sh"
+beringia_active && die "a run is active: end it with beringia stop --run"
 # the boots below run with BERINGIA_NO_BUILD=1: the modules are built once here (env.sh)
 beringia_build_modules
 python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$cold" || die "$cold is no container image (no Preboot volume)"
-# shellcheck source=scripts/lib/display.sh
-. "$root/scripts/lib/display.sh"
-why=$(display_prereq) || die "$why"
+why=$("$BERINGIA_CLI" display prereq 2>&1) || die "$why"
+desktop_args=$("$BERINGIA_CLI" display boot-args)
+side_pid=
+side_stop() { [ -z "$side_pid" ] || { kill -TERM "$side_pid" 2> /dev/null; wait "$side_pid" 2> /dev/null || true; side_pid=; }; }
 bundle=${WARM_BUNDLE_DIR:-$BERINGIA_WORK/gpu/dzn/remote-client}/XnuCpuMetal.bundle
 [ -d "$bundle" ] || die "no $bundle (scripts/build/artifacts.sh --gate display-acceptance)"
 # as the owner of the tree: the checker asks git for the commit, and git refuses a repository of another user
@@ -102,11 +103,12 @@ while :; do
 	runs+=("$run_id")
 	need=$min_secs; [ "$n" = 1 ] || need=$next_min_secs
 	say "warm-up boot $n is run $run_id; host load $(cut -d' ' -f1-3 /proc/loadavg)"
-	display_side_start "$ev" "warm$n" --view-only
-	env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$tmp" BERINGIA_NO_BUILD=1 BERINGIA_BOOT_ARGS="$BERINGIA_DESKTOP_BOOT_ARGS" \
+	"$BERINGIA_CLI" display side "$ev" "warm$n" --view-only > "$ev/side-warm$n.txt" 2>&1 &
+	side_pid=$!
+	env BERINGIA_RUN_ID="$run_id" BERINGIA_DISK="$tmp" BERINGIA_NO_BUILD=1 BERINGIA_BOOT_ARGS="$desktop_args" \
 		BERINGIA_NOTE="warm-golden: boot $n of $cold" \
-		"$root/scripts/run/boot.sh" 1 > "$ev/boot-$n.log" 2>&1 ||
-		{ display_side_stop; "$root/scripts/run/stop.sh" > /dev/null 2>&1 || true; fail "boot $n (boot-$n.log)"; }
+		"$BERINGIA_CLI" boot 1 > "$ev/boot-$n.log" 2>&1 ||
+		{ side_stop; "$BERINGIA_CLI" stop --run > /dev/null 2>&1 || true; fail "boot $n (boot-$n.log)"; }
 	t0=$(date +%s)
 	sleep 3; "$root/tools/net/beringia-net.sh" up > "$ev/net-up-$n.log" 2>&1 || say "warning: the network did not come up (net-up-$n.log)"
 
@@ -126,8 +128,8 @@ while :; do
 	secs_all+=("$secs")
 	say "boot $n after $secs s: $(tail -1 "$ev/settle-$n.txt")"
 	"$root/tools/net/beringia-net.sh" down > "$ev/net-down-$n.log" 2>&1 || true
-	"$root/scripts/run/stop.sh" 2>&1 | tee "$ev/stop-$n.log" | sed 's/^/  stop: /' | tee -a "$ev/warm.log"
-	display_side_stop
+	"$BERINGIA_CLI" stop --run 2>&1 | tee "$ev/stop-$n.log" | sed 's/^/  stop: /' | tee -a "$ev/warm.log"
+	side_stop
 	grep -q "XNU shut down and halted" "$ev/stop-$n.log" || fail "macOS did not shut down orderly (stop-$n.log)"
 	[ "$settled" = 1 ] || fail "the hosted CPUs did not settle within $max_secs s (settle-$n.txt)"
 
@@ -167,7 +169,7 @@ python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$tmp" > "$ev/vo
 	echo "settle=min_idle $min_idle, windows $windows: $(grep -c '^window' "$ev/settle-$n.txt") windows seen in the last boot"
 	echo "user=$user"
 	echo "bundle=$bundle"
-	echo "boot_args=$BERINGIA_DESKTOP_BOOT_ARGS"
+	echo "boot_args=$desktop_args"
 	echo "evidence=$ev"
 	sed 's/^/idle: /' "$ev/settle-$n.txt"
 } > "$out.provenance"

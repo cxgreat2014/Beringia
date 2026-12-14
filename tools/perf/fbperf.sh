@@ -3,7 +3,7 @@
 # Run tools/perf/fbperf with its results in the current run's directory (<run dir>/perf/perf.txt and perf.jsonl), so
 # that it also works as an experiment action:
 #
-#   scripts/run/experiment.sh ... --do "300:tools/perf/fbperf.sh rate --seconds 10 --label idle"
+#   beringia experiment ... --do "300:tools/perf/fbperf.sh rate --seconds 10 --label idle"
 #   sudo tools/perf/fbperf.sh latency --count 40 move:1600,540 move:1660,620
 #
 # The run directory is the armed run's ($BERINGIA_WIN_DIR/run/armed, the way tests/e2e finds it; with

@@ -4,7 +4,7 @@
 #
 #   python3 -I tools/debug/rates.py EVIDENCE_DIR [--json]
 #
-# Reads probe1.log (phase A), probe2.log (phase B), gpud's log (gpud-TAG.log, scripts/lib/display.sh; gpud.log before
+# Reads probe1.log (phase A), probe2.log (phase B), gpud's log (gpud-TAG.log, beringia display; gpud.log before
 # 2026-12-13) and the desktop window's (windows-TAG.log; the WSLg viewer's viewer.log before) when they are present, and
 # reports the capture-probe rates, the guest present count, the window's rate and the gpud display budget. A missing file
 # leaves its fields None and the command still exits 0. Standard library only.

@@ -23,21 +23,21 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 
 | Key | Type | Valid values | Default | Environment variable | Notes |
 |---|---|---|---|---|---|
-| `cpus` | int | `1`–`64` | `8`, or half of the machine's CPUs where that is fewer | `BERINGIA_NCPUS` | The machine's hosted CPUs, Linux CPUs 1 and up (`scripts/lib/env.sh`, `scripts/run/boot.sh`, `native/linux/loader/main.c` `ncpus=`). One run has all of them; two instances at once have half each ([ADR 0009](adr/0009-two-instances.md)) |
+| `cpus` | int | `1`–`64` | `8`, or half of the machine's CPUs where that is fewer | `BERINGIA_NCPUS` | The machine's hosted CPUs, Linux CPUs 1 and up (`scripts/lib/env.sh`, `beringia boot`, `native/linux/loader/main.c` `ncpus=`). One run has all of them; two instances at once have half each ([ADR 0009](adr/0009-two-instances.md)) |
 | `memory.low_gib` | int | `1`–`3` | `3` | — | The part below 4 GiB of what `.wslconfig`'s `memmap=` reserves for macOS (GiB). beringia.exe sets it with the reservation it writes; no boot reads it: a run takes all of the reservation |
 | `memory.high_gib` | int | `0`–`128` | `4` | — | The part above 4 GiB of that reservation (GiB); as `memory.low_gib` |
-| `display.path` | string | `gpu`, `software` | `gpu` | `BERINGIA_DISPLAY_PATH` | `gpu` uses `beringia_metal=2 beringia_present=2`; `software` switches both to `0` in `scripts/run/desktop.sh` |
-| `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`scripts/run/boot.sh:131`, `native/linux/loader/main.c:276` `fb=WIDTHxHEIGHT`) |
+| `display.path` | string | `gpu`, `software` | `gpu` | `BERINGIA_DISPLAY_PATH` | `gpu` uses `beringia_metal=2 beringia_present=2`; `software` switches both to `0` in `beringia desktop` |
+| `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`beringia boot:131`, `native/linux/loader/main.c:276` `fb=WIDTHxHEIGHT`) |
 | `display.height` | int | `480`–`4096` | `800` | `BERINGIA_FB` (`WxH`) | Boot framebuffer height (`native/linux/loader/main.c:276`) |
-| `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `scripts/run/desktop.sh` brings up `tools/net/beringia-net.sh` |
+| `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `beringia desktop` brings up `tools/net/beringia-net.sh` |
 | `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Optional Windows folder to share with macOS |
-| `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `scripts/run/desktop.sh` |
+| `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `beringia desktop` |
 | `instance` | int | `0` or `1` | `0` | `BERINGIA_INSTANCE` | Hosted instance index (`docs/adr/0009-two-instances.md`); only exported when non-zero |
 | `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26.5.1 (25F80) assets and golden image |
 | `paths.kdk` | string | path or `""` | `""` | `BERINGIA_KDK` | Extracted Apple KDK directory |
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
-| `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |
-| `disk.uuid` | string | GUID | `""` | `BERINGIA_SYSTEM_UUID` | The UUID of the APFS container on that disk (the golden image is a bare container), by which WSL's side finds it; set: `scripts/run/desktop.sh` boots it as it is (its writes kept), not a snapshot of the golden image |
+| `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `crates/cli/src/install/user_disk.rs`) |
+| `disk.uuid` | string | GUID | `""` | `BERINGIA_SYSTEM_UUID` | The UUID of the APFS container on that disk (the golden image is a bare container), by which WSL's side finds it; set: `beringia desktop` boots it as it is (its writes kept), not a snapshot of the golden image |
 | `display.scale` | string | `default`, `larger`, `space` | `default` | — | beringia.exe's 缩放; kept for macOS's display modes (not yet applied at boot) |
 | `display.refresh` | int | `60`, `120`, `144` | `60` | — | beringia.exe's 刷新率; kept for the desktop window's frame rate (not yet applied) |
 | `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |

@@ -9,7 +9,7 @@
 //! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only), and under `prebuilt/` the
 //!   display path's artifacts as the display gate checks them (their manifests with them), laid out as under
 //!   `BERINGIA_WORK` (`prebuilt/work/…`) and `BERINGIA_BUILD` (`prebuilt/build/…`) — `beringia setup` links them into the
-//!   user's own (tools/beringia/setup.py, step runtime.link);
+//!   user's own (`beringia setup`, step runtime.link);
 //! - `/opt/beringia/kernel/<KVER>/`: what out-of-tree modules build against (the kernel tree's headers, scripts and
 //!   Module.symvers, [`kernel_header`]) and linux-apfs-rw's `apfs.ko` for that kernel (scripts/lib/env.sh takes both
 //!   from there when present);
@@ -60,7 +60,7 @@ pub const PACKAGES: &[&str] = &[
     "e2fsprogs",
     "dosfstools",
     "sudo",
-    // beringia setup's kdk.import: the KDK's disk image, its package's signature (tools/beringia/kdk.py)
+    // beringia setup's kdk.import: the KDK's disk image, its package's signature (`beringia setup`, crates/cli/src/install/kdk.rs)
     "7zip",
     "openssl",
     "ca-certificates",
@@ -764,7 +764,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     fs::write(opt.join("PACKAGES"), packages_file()).map_err(|e| format!("PACKAGES: {e}"))?;
     fs::write(opt.join("MASKED"), masked_file()).map_err(|e| format!("MASKED: {e}"))?;
     sh(&format!(
-        "ln -sfn /opt/beringia/tools/beringia/beringia {}/usr/local/bin/beringia && chown -R 1000:1000 {}",
+        "ln -sfn /opt/beringia/target/release/beringia {}/usr/local/bin/beringia && chown -R 1000:1000 {}",
         q(&rootfs),
         q(&opt)
     ))?;

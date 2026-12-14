@@ -4,13 +4,10 @@ between the instances when two run at once."""
 import os
 import re
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "tools" / "beringia"))
-import config as bconfig  # noqa: E402
 
 
 def env(assign):
@@ -28,8 +25,6 @@ def env(assign):
 class TheDefault(unittest.TestCase):
     def test_eight_or_half_of_the_machines_cpus(self):
         want = max(1, min(8, (os.cpu_count() or 1) // 2))
-        self.assertEqual(bconfig.default_cpus(), want)
-        self.assertEqual(bconfig.default_config()["cpus"], want)
         self.assertEqual(env(""), f"{want} {want} 1")
 
     def test_no_script_has_a_default_of_its_own(self):
@@ -58,9 +53,9 @@ class TheInstancesShare(unittest.TestCase):
         self.assertEqual(env("BERINGIA_NCPUS=8; BERINGIA_INSTANCE=1; BERINGIA_LINUX_CPU_1=12;"), "8 4 12")
 
     def test_boot_uses_the_runs_count_and_the_instances_parts(self):
-        boot = (REPO / "scripts/run/boot.sh").read_text(encoding="utf-8")
-        self.assertIn("count=$BERINGIA_RUN_NCPUS", boot)
-        self.assertIn('hosted+=("$(beringia_instance_cpus "$i")")', boot)
+        boot = (REPO / "crates/cli/src/run/boot.rs").read_text(encoding="utf-8")
+        self.assertIn('let count: u32 = num(env, "BERINGIA_RUN_NCPUS", 1);', boot)
+        self.assertIn("rules::instance_cpus(i, ncpus", boot)
         self.assertNotIn("1 + 4 * i", boot)
 
 

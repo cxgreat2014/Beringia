@@ -6,7 +6,7 @@ While a hosted CPU's thread is in Linux for a host call, its Linux CPU still hol
 and TSC_AUX (native/linux/host/arch/x86_64/world.c, "The lazy MSRs"); Linux's must be back before anything returns to user mode
 on that CPU. This process sleeps, wakes and makes a system call every 2 ms, pinned to CPU, and reads its CPU number
 the way the vDSO does (sched_getcpu: rdpid, that is TSC_AUX). A wrong number is a TSC_AUX that was not put back.
-scripts/run/selftest.sh starts one per CPU of the self-test (BERINGIA_SELFTEST_USER=1). Standard library only."""
+beringia selftest starts one per CPU of the self-test (BERINGIA_SELFTEST_USER=1). Standard library only."""
 import ctypes
 import os
 import sys

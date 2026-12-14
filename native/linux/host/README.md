@@ -34,5 +34,5 @@ The only code that touches Linux internals.
 - is otherwise the same code with its own state, its CPUs on other Linux CPUs than instance 0's.
 
 `bh_file_open` takes a file's size from its mapping, so a disk can also be a block device (a run's snapshot,
-`scripts/run/disk-copy.sh`). `selftest_cpu=N` runs the self-test from Linux CPU N (default 1), away from another
+`beringia disk copy`). `selftest_cpu=N` runs the self-test from Linux CPU N (default 1), away from another
 instance's CPUs.

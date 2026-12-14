@@ -45,7 +45,7 @@
  *                    costs a microsecond or more per instruction (tools/perf/hvcost.sh has the prices)
  *
  * Always: the syscall MSRs, TSC_AUX and IA32_PAT of every Linux CPU the test ran on are the same after it as before.
- * scripts/run/selftest.sh's BERINGIA_SELFTEST_USER=1 adds a user process on each of those CPUs that makes system
+ * beringia selftest's BERINGIA_SELFTEST_USER=1 adds a user process on each of those CPUs that makes system
  * calls and reads its CPU number (the vDSO's, from TSC_AUX) all through the run: the summary's count of returns to
  * user mode that put Linux's MSRs back must then be above 0.
  */

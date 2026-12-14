@@ -15,14 +15,14 @@ def read(rel):
 
 class TheImage(unittest.TestCase):
     def test_every_desktop_entry_installs_the_plugin(self):
-        for rel in ("scripts/run/desktop.sh", "scripts/run/chrome-demo.sh", "tests/acceptance/display-acceptance.sh"):
+        for rel in ("crates/cli/src/desktop/desktop.rs", "crates/cli/src/run/demo.rs", "tests/acceptance/display-acceptance.sh"):
             text = read(rel)
             self.assertIn("tools/audio/BeringiaAudio.driver", text, rel)
             self.assertIn(HAL, text, rel)
 
     def test_the_customer_entry_refuses_to_start_without_it(self):
-        text = read("scripts/run/desktop.sh")
-        self.assertIn('[ -d "$sound" ] || die "no $sound (as $owner: tools/audio/hal/build.sh)"', text)
+        text = read("crates/cli/src/desktop/desktop.rs")
+        self.assertIn('return Err(format!("no {sound} (as {owner}: tools/audio/hal/build.sh)"));', text)
 
     def test_the_kernel_collection_has_the_driver(self):
         self.assertIn("BeringiaAudio)", read("scripts/kc/build-full.sh"))

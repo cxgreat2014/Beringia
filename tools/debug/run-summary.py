@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-# Summarize one run directory (scripts/run/experiment.sh calls it): writes summary.json and summary.txt there.
+# Summarize one run directory (beringia experiment calls it): writes summary.json and summary.txt there.
 #
 #   tools/debug/run-summary.py RUN_DIR [--grep REGEX ...]
 #

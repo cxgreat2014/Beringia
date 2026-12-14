@@ -107,12 +107,12 @@ developer at the keyboard.
 **6. Run it**
 
 ```sh
-sudo scripts/run/selftest.sh    # 10 seconds: the world switch alone, without macOS. Run this first.
-sudo scripts/run/desktop.sh     # boots macOS to the desktop and opens a window with its screen
+sudo beringia selftest    # 10 seconds: the world switch alone, without macOS. Run this first.
+sudo beringia desktop     # boots macOS to the desktop and opens a window with its screen
 ```
 
 Log in as `beringia`, password `beringia` (the image's test account). In the window the Windows key is Command and Alt
-is Option. Close the window, or run `sudo scripts/run/desktop.sh --stop`, and macOS shuts down in order. Every run
+is Option. Close the window, or run `sudo beringia desktop --stop`, and macOS shuts down in order. Every run
 starts from a copy-on-write snapshot, so nothing you do changes the image.
 
 Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the symptoms, and

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Build the device-mapper snapshot target (dm-snapshot.ko) for the running WSL kernel, for the per-run disk snapshots of
-# scripts/run/disk-copy.sh (docs/adr/0009-two-instances.md). The WSL kernel has it as a module (CONFIG_DM_SNAPSHOT=m)
+# beringia disk copy (docs/adr/0009-two-instances.md). The WSL kernel has it as a module (CONFIG_DM_SNAPSHOT=m)
 # but ships no modules. Run as your user:
 #
 #   scripts/host/dm-snapshot.sh        prints the module's path

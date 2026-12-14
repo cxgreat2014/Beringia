@@ -329,7 +329,9 @@ enum MacosCommand {
 enum DisplayCommand {
     /// Whether a run can show its desktop (exit 1 with why when not)
     Prereq,
-    /// The display side until SIGTERM or SIGINT, then ended in order: DIR TAG [WINDOW-OPTION...]
+    /// The boot arguments of a desktop run (BERINGIA_DESKTOP_BOOT_ARGS, else the built-in ones)
+    BootArgs,
+    /// The display side until SIGTERM or SIGINT, then ended in order: DIR TAG [--window-only] [WINDOW-OPTION...]
     #[command(disable_help_flag = true)]
     Side {
         dir: PathBuf,
@@ -514,6 +516,10 @@ fn main() -> ExitCode {
         #[cfg(unix)]
         Command::Display { command } => match command {
             DisplayCommand::Prereq => with_env(|env, _| desktop::display::prereq(env).map(|()| ExitCode::SUCCESS)),
+            DisplayCommand::BootArgs => with_env(|env, _| {
+                println!("{}", desktop::display::boot_args(env));
+                Ok(ExitCode::SUCCESS)
+            }),
             DisplayCommand::Side { dir, tag, options } => {
                 with_env(|env, _| desktop::display::run_side(env, &dir, &tag, &options).map(|()| ExitCode::SUCCESS))
             }

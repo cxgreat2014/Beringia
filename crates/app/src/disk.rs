@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Making the user's system disk (r0 plan 2026-12-14-gui-v1, G3): a VHDX in a folder the user chooses (vhdx.rs makes
 //! it), attached to WSL with `wsl --mount --vhd PATH --bare`, the golden image written onto it by `beringia disk init`
-//! as root (tools/beringia/disk.py), and its path kept in the config (disk.vhdx). The checks and the device lookup are
+//! as root (`beringia disk init`), and its path kept in the config (disk.vhdx). The checks and the device lookup are
 //! here, for every platform; the steps that run Windows' and WSL's commands are below, on Windows.
 use serde::Deserialize;
 

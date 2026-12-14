@@ -7,7 +7,7 @@
 #   tools/beringia/build.sh --linux    for this machine, for tests/chan: .../beringia-chand-linux
 #
 # BERINGIA_CHAND_OUT puts both somewhere else (a build of its own: local.env sets BERINGIA_BUILD outright, so that cannot
-# be overridden); then point scripts/run/chrome-demo.sh at it with BERINGIA_CHAND.
+# be overridden); then point beringia demo chrome at it with BERINGIA_CHAND.
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 here=$(cd "$(dirname "$0")" && pwd)

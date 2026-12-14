@@ -86,7 +86,7 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   reverse SOCKS proxy that leaves from Windows, Chrome in macOS opened YouTube (run `20261201-064340`).
 
 - 2026-12-01: **Google Chrome.** `scripts/apps/fetch-chrome.sh` fetches Google's universal DMG and extracts the app
-  (7-Zip 25; the framework's `Versions/Current` symlink and the x86_64 slice checked). `scripts/run/chrome-demo.sh` boots the cryptex image on 4 CPUs and opens
+  (7-Zip 25; the framework's `Versions/Current` symlink and the x86_64 slice checked). `beringia demo chrome` boots the cryptex image on 4 CPUs and opens
   Chrome 158 on an offline test page: user agent `Chrome/158 (Macintosh; Intel Mac OS X)`, its script running. It took
   keyboard input and was shown live on the Windows desktop through the WSLg viewer at about 13 fps (run
   `20261201-050757`). A network page timed out: with XNU on Linux CPUs 1-4, Linux's `eth0` stopped receiving, because
@@ -165,7 +165,7 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
 - M1 is done: `beringia_host.ko`'s self-test runs a minimal foreign kernel (own CR3, GDT, IDT with IST, TSS,
   selectors, MSRs, XSAVE state) on 6 CPUs for 30 s: 10.9 M world round trips, 10.9 M exceptions taken by the foreign
   IDT, 23 649 Linux interrupts (Hyper-V timer, VMBus, IPIs) forwarded to Linux, no kernel warning
-  ([tests/results/m1-selftest.log](tests/results/m1-selftest.log), `sudo scripts/run/selftest.sh 30 6`).
+  ([tests/results/m1-selftest.log](tests/results/m1-selftest.log), `sudo beringia selftest 30 6`).
 - M2 is done: `beringia_xnu.ko` loads the kernel (Mach-O, slid headers, local relocations), and hosted XNU boots
   through `vstart`, `i386_init`, the whole memory subsystem (pmap, VM bootstrap, zones) and the scheduler into
   **IOKit platform matching** (`PE_init_iokit` → phase 17). Console output and full panic backtraces reach the host

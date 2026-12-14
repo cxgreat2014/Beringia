@@ -263,7 +263,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   as a byte stream; the server carries it out on drvfs, confined to the folder (ADR 0010).
 - `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
   `/dev/beringia-chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
-  `beringia-chand` holds it and runs what `tools/beringia/beringia exec` and `console` ask for, without the network.
+  `beringia-chand` holds it and runs what `beringia exec` and `console` ask for, without the network.
 - `BeringiaAudio` — the sound card's driver end. The card itself is a plug-in in user space,
   `/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver` (`tools/audio/hal`, an AudioServerPlugIn), which coreaudiod loads
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.

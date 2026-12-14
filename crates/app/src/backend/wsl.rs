@@ -1105,7 +1105,7 @@ fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
                 if let Err(e) = crate::vhdx::resize(Path::new(ch.top()), bytes) {
                     return log(format!("not grown: {e}"));
                 }
-                // macOS grows its container after its next start (scripts/run/desktop.sh: beringia disk grow)
+                // macOS grows its container after its next start (`beringia desktop` runs `beringia disk grow`)
                 let _ = c.output(&["config", "set", "disk.grow_pending", "true"]);
                 log(format!(
                     "grown to {} GB; macOS takes it after its next start",

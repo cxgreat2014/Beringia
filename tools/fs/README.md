@@ -41,8 +41,8 @@ The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by
 ```sh
 cargo xtask build --release; tools/fs/build.sh       # once: the server, then the mount helper
 mkdir /mnt/c/Users/me/Desktop/shared                 # a folder to show to macOS
-sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' scripts/run/chrome-demo.sh
-tools/beringia/beringia exec ls -la /Volumes/C       # macOS sees it (or Finder: /Volumes/C)
+sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' beringia demo chrome
+beringia exec ls -la /Volumes/C       # macOS sees it (or Finder: /Volumes/C)
 sudo tools/fs/beringia-fs.sh status                  # the server, the device's counters, the log's end
 ```
 

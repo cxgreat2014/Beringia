@@ -4,7 +4,7 @@
 
     python3 -I tests/gpu/boot_ui_check.py DIR [--gap-max S] [--boot-window S] [--json OUT]
 
-DIR is a capture directory of scripts/run/boot-visual.sh: the desktop window's client area, one frame per second (or
+DIR is a capture directory of beringia debug boot-visual: the desktop window's client area, one frame per second (or
 another interval), as lossless PNGs and frames.tsv (tools/debug/shots.py: a frame with the pixels of the one before is
 its line alone, "=prev"; a line may name any earlier PNG), plus captures.log. The window's own dump (DIR/window; DIR/viewer in a capture of the WSLg viewer) and
 beringia-gpud's present dump are in the same format and read the same way. A directory from before the PNGs

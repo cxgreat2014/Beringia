@@ -13,7 +13,7 @@
 # own dnsmasq (leases in /run/beringiaN/, or /run/beringia/ for instance 0) and NAT table (beringiaN). IPv4 forwarding
 # is the host's: the first up saves it, and the down of the last instance whose link is up puts it back.
 # The Windows folders go with the network: up starts tools/net/beringia-share.sh's smbd when its prepare has run (as
-# scripts/run/chrome-demo.sh does before the boot), and down stops it.
+# beringia demo chrome does before the boot), and down stops it.
 set -euo pipefail
 inst=${BERINGIA_INSTANCE:-0}
 case $inst in [0-9]) ;; *) echo "beringia-net: BERINGIA_INSTANCE=$inst: want a number" >&2; exit 1 ;; esac

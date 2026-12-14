@@ -5,7 +5,7 @@
 # run's perf/hcbench.txt (or BERINGIA_PERF_OUT), labelled. Run as root, or as an experiment action:
 #
 #   tools/perf/hcbench.sh linux [LABEL]    build it for Linux (once) and run it on a CPU that runs no hosted CPU
-#   tools/perf/hcbench.sh macos [LABEL]    run it in macOS over the console channel (tools/beringia/beringia exec),
+#   tools/perf/hcbench.sh macos [LABEL]    run it in macOS over the console channel (beringia exec),
 #                                          from /usr/local/bin/hcbench, which an image patch puts there:
 #       BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/copy-into.py $BERINGIA_BUILD/tools/macos/hcbench /usr/local/bin/hcbench "$MNT"'
 #   BERINGIA_HCBENCH_ARGS: hcbench's arguments (-q, test names); BERINGIA_HCBENCH_OUT: where the Linux build goes
@@ -40,7 +40,7 @@ linux)
 	what="Linux $(uname -r), CPU $cpu"
 	;;
 macos)
-	result=$("$root/tools/beringia/beringia" exec -n /usr/local/bin/hcbench "${args[@]}")
+	result=$("$BERINGIA_CLI" exec -n /usr/local/bin/hcbench "${args[@]}")
 	what="macOS (hosted, $(sed -n 's/^ncpus=//p' "${rd:-/nonexistent}/meta.txt" 2> /dev/null || echo "?") CPUs)"
 	;;
 *) die "usage: $0 linux|macos [LABEL]" ;;

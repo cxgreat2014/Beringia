@@ -9,7 +9,7 @@ inject kexts at boot. Background and measurements: [docs/research/m4-spike.md](.
 ```
 scripts/kc/build.sh corecrypto pthread        # kexts in load order, names of bundles in $BERINGIA_KDK_EXTENSIONS
 scripts/kc/build.sh --closure com.apple.kec.pthread com.apple.filesystems.apfs
-sudo BERINGIA_NO_BUILD=1 BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel scripts/run/boot.sh 40
+sudo BERINGIA_NO_BUILD=1 BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel beringia boot 40
 ```
 
 `--closure` computes dependencies and load order with `deps.py`. As XNU does, it prefers

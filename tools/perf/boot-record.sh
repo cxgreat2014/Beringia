@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# A performance record of one boot of the desktop entry (scripts/run/desktop.sh), from both sides. Run as root:
+# A performance record of one boot of the desktop entry (beringia desktop), from both sides. Run as root:
 #
 #   sudo tools/perf/boot-record.sh [ktrace|stacks|light] [OUT_DIR]
 #
@@ -34,8 +34,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 # shellcheck source=../../scripts/lib/env.sh
 . "$root/scripts/lib/env.sh"
-# shellcheck source=../../scripts/lib/display.sh
-. "$root/scripts/lib/display.sh"
 [ "$(id -u)" = 0 ] || die "run as root (sudo $0)"
 mode=${1:-ktrace}
 case $mode in ktrace | stacks | light) ;; *) die "usage: $0 [ktrace|stacks|light] [OUT_DIR]" ;; esac
@@ -43,7 +41,7 @@ out=${2:-$BERINGIA_WORK/boot-records/$(date +%Y%m%d-%H%M%S)-$mode}
 owner=$(stat -c %U "$root")
 ! beringia_active || die "a run is loaded: end it first"
 mkdir -p "$out"
-args=$BERINGIA_DESKTOP_BOOT_ARGS
+args=$("$BERINGIA_CLI" display boot-args)
 secs=${BOOT_RECORD_SECONDS:-60}
 # spindump writes its report after the sampling, slowly while the guest is busy: the run has to outlast it
 [ "$mode" = stacks ] && secs=${BOOT_RECORD_SECONDS:-170}
@@ -114,7 +112,7 @@ chown -R "$owner" "$out"
 
 # ---- the boot
 BERINGIA_DESKTOP_BOOT_ARGS=$args BERINGIA_EMIT_PHASES=1 DESKTOP_BOOT_TIMEOUT=${DESKTOP_BOOT_TIMEOUT:-200} DESKTOP_SECONDS=$secs \
-	"$root/scripts/run/desktop.sh" 2>&1 | stamp > "$out/desktop.log" &
+	"$BERINGIA_CLI" desktop 2>&1 | stamp > "$out/desktop.log" &
 dpid=$!
 xmod=beringia_xnu; [ "$bi" = 0 ] || xmod=beringia_xnu$bi
 until grep -q "^$xmod " /proc/modules; do kill -0 $dpid 2> /dev/null || break; sleep 0.1; done
@@ -125,7 +123,7 @@ echo 1 > "/sys/module/$xmod/parameters/stats_timing" 2> /dev/null || true
 ( top -b -d 1 -n 200 -w 160 -o %CPU 2> /dev/null | awk '/^top - /{n=0; print "== " $0; next} {n++} n>=6 && n<=20' ) > "$out/linux-top.log" &
 tpid=$!
 ( while kill -0 $dpid 2> /dev/null; do
-	runuser -u "$owner" -- timeout 400 python3 -I "$root/tools/beringia/beringia" --wait 2 exec -u root -n -- /bin/zsh -c "$(cat "$out/guest.zsh")" 2>&1
+	runuser -u "$owner" -- timeout 400 "$BERINGIA_CLI" --wait 2 exec -u root -n -- /bin/zsh -c "$(cat "$out/guest.zsh")" 2>&1
 	sleep 0.3
 done ) | stamp | grep -v -e 'did not answer' -e 'cannot open' > "$out/guest.log" &
 wait $dpid

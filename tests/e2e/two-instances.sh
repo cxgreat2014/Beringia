@@ -4,7 +4,7 @@
 #
 #   tests/e2e/two-instances.sh [URL]
 #
-# Boots instance 0 and instance 1 at the same time with scripts/run/chrome-demo.sh URL (default https://www.baidu.com),
+# Boots instance 0 and instance 1 at the same time with beringia demo chrome URL (default https://www.baidu.com),
 # then checks, while both run, what each has of its own: its modules, devices and network device, its memory (the
 # claims in /proc/iomem against its share), its hosted CPUs on its own Linux CPUs, no VMBus channel on either's CPUs,
 # its DHCP lease on its own network, ssh into it with the memory and CPUs macOS sees there (BERINGIA_SSH_KEY, as for
@@ -40,12 +40,12 @@ fwd0=$(sysctl -n net.ipv4.ip_forward)
 
 # ---- both at once
 for i in 0 1; do
-	BERINGIA_INSTANCE=$i "$root/scripts/run/chrome-demo.sh" "$url" > "$work/demo$i.log" 2>&1 &
+	BERINGIA_INSTANCE=$i "$BERINGIA_CLI" demo chrome "$url" > "$work/demo$i.log" 2>&1 &
 	pid[i]=$!
 done
 for i in 0 1; do
-	if wait "${pid[i]}"; then res "boot-$i" PASS "chrome-demo.sh (instance $i)"
-	else res "boot-$i" FAIL "chrome-demo.sh exited $? ($(tail -1 "$work/demo$i.log"))"; fi
+	if wait "${pid[i]}"; then res "boot-$i" PASS "beringia demo chrome (instance $i)"
+	else res "boot-$i" FAIL "beringia demo chrome exited $? ($(tail -1 "$work/demo$i.log"))"; fi
 done
 for i in 0 1; do
 	arm=$(inst "$i" BERINGIA_WIN_RUN)/armed
@@ -55,7 +55,7 @@ done
 echo "runs ${run[0]:-?} and ${run[1]:-?}" | tee -a "$out"
 if [ -z "${rd[0]}" ] || [ -z "${rd[1]}" ]; then
 	# no point in checking a run that is not there; end the other one
-	for i in 0 1; do [ -z "${rd[i]}" ] || BERINGIA_INSTANCE=$i "$root/scripts/run/stop.sh" > "$work/stop$i.log" 2>&1; done
+	for i in 0 1; do [ -z "${rd[i]}" ] || BERINGIA_INSTANCE=$i "$BERINGIA_CLI" stop --run > "$work/stop$i.log" 2>&1; done
 	for i in 0 1; do BERINGIA_INSTANCE=$i "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1; done
 	res both-running FAIL "a run did not come up (demo0.log, demo1.log); the other was stopped"
 	echo "passed $passes, failed $fails" | tee -a "$out"

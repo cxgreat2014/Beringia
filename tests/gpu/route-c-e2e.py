@@ -323,7 +323,7 @@ before building or running capture-agent/capture-presenter.
 Preconditions for every gate
 ----------------------------
 * Run on the run-queue machine, with the user's authorization. runq only; never headless.
-* Keep the desktop's window on (scripts/lib/display.sh's display_side_start, as scripts/run/desktop.sh and
+* Keep the desktop's window on (beringia display side, as beringia desktop and
   tests/acceptance/display-acceptance.sh start it: beringia-windows.exe, gpud and beringia-relay).
 * Boot variant pipe+present2: beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2.
 * The desktop (surface 0) stays in its window; the captured windows (surfaces 1..16) open beside it, in the
@@ -342,7 +342,7 @@ Build the probe and the window owner:
   bash tools/macos/build.sh capture-probe redwindow
 One image patch installs redwindow first and capture-probe second, then grants TCC by path
 (--aqua installs one user-session agent; --agent would install LoginWindow and Aqua copies):
-  scripts/run/experiment.sh --note "capture-probe" --keep-running \\
+  beringia experiment --note "capture-probe" --keep-running \\
     --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/capture-probe" --owner redwindow --delay 30 --seconds 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe "$m"; }; patch'
 Layer 0 is required: the shared selector (tools/macos/sck-window.m) drops every window whose
 windowLayer != 0, while redwindow defaults to NSScreenSaverWindowLevel. Pass redwindow --level 0
@@ -370,7 +370,7 @@ each frame at once. Without it gpud publishes over viewer-link v2 and, with no r
 fill and later frames are counted as dropped (the correct product default, not a capture-agent failure).
 One image patch installs redwindow and the agent, then grants TCC by path:
   export BERINGIA_CAPTURE_SINK=1
-  scripts/run/experiment.sh --note "capture-agent agent one window" --keep-running \\
+  beringia experiment --note "capture-agent agent one window" --keep-running \\
     --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --owner redwindow --delay 20 --seconds 60 --fps 60 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 --aqua installs one LaunchAgent in the user session; --agent would install two (LoginWindow and
 Aqua) and they can race for the same windows. Ordering: the agent's --delay 20 keeps its single
@@ -396,14 +396,14 @@ capture-presenter - relay + window surfaces + desktop regression (two windows)
 ----------------------------------------------------------------------------
 Build the Windows side (beringia-windows.exe, beringia-relay): cargo xtask windows
 One image patch installs two redwindow instances (two windows) and the agent, then grants TCC:
-  scripts/run/experiment.sh --note "capture-presenter two windows" --keep-running \\
+  beringia experiment --note "capture-presenter two windows" --keep-running \\
     --image-patch 'patch() { m=$1; python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow1 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/redwindow" --level 0 --seconds 300 "$m" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture "$BERINGIA_WORK/wt/gpu-main/build/tools/macos/beringia-capture" --all --owner redwindow --delay 30 --seconds 300 "$m" && python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/beringia-capture "$m"; }; patch'
 The two redwindows open at the same centre; both are on-screen layer-0 windows (--level 0), so
 --all --owner redwindow captures exactly those two processes' windows (surfaces with their IOSurface ids)
 without depending on other applications' windows being closed. --delay 30 keeps the agent's one
 enumeration after both windows exist; if exit 4 still recurs, relaunch the agent once the windows exist and
 do not score capture-presenter on that run.
-The display side is started as for the desktop (scripts/lib/display.sh): gpud publishes the desktop as
+The display side is started as for the desktop (beringia display): gpud publishes the desktop as
 surface 0 and the captured windows beside it on viewer link v2 ("viewer link v2 READY path=..."), and
 beringia-relay runs in the WSLg SYSTEM distribution (wsl.exe --system -u wslg), the one with the DAX mount
 /mnt/shared_memory that Windows maps:

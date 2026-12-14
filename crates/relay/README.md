@@ -6,7 +6,7 @@ The link between gpud and the Windows window: it reads viewer link v2 (`native/i
 WSLg's **system distribution**: only that distribution has the DAX mount `/mnt/shared_memory` whose files Windows sees
 as sections (`WSL\<VM>\wslg\<name>`); `/mnt/wslg`, where gpud's socket is, is shared with the user distribution, and
 `/mnt/wslg/distro` reaches the user distribution's files. Built for `x86_64-unknown-linux-musl`, static, by
-`cargo xtask windows`; `scripts/lib/display.sh` starts it once gpud listens:
+`cargo xtask windows`; `beringia display (crates/cli/src/desktop/display.rs)` starts it once gpud listens:
 
 ```text
 wsl.exe --system -u wslg -- /mnt/wslg/distro$BERINGIA_BUILD/windows/beringia-relay --instance N --vm GUID

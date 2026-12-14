@@ -6,10 +6,10 @@
 
 PROGRAM is tools/beringia/build.sh's beringia-chand. It goes to /usr/local/libexec/beringia/ and launchd keeps it
 running (org.beringia.chand: started at boot, restarted if it exits). It holds /dev/beringia-chan, which
-native/macos/kexts/BeringiaChannel makes, and runs what Linux's tools/beringia/beringia asks for; a session that names no user runs
+native/macos/kexts/BeringiaChannel makes, and runs what Linux's beringia asks for; a session that names no user runs
 as NAME (default beringia, tools/disk/gui-user.py's account; root if the image has no such account). Its log is
 /var/tmp/org.beringia.chand.log (tools/debug/run-files.sh reads it after a run). With the mount point last it fits
-scripts/run/experiment.sh --image-patch.
+beringia experiment --image-patch.
 """
 import os
 import plistlib

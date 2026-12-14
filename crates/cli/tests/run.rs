@@ -60,7 +60,7 @@ esac"#,
     ),
     (
         "python3",
-        r#"case "$*" in *--boot-group*) echo 11111111-2222-3333-4444-555555555555 ;; *--require*) exit 0 ;; *) exec /usr/bin/python3 "$@" ;; esac"#,
+        r#"case "$*" in *--boot-group*) echo 11111111-2222-3333-4444-555555555555 ;; *--require*) [ -z "${FAKE_NO_PREBOOT:-}" ] || exit 1; exit 0 ;; *) exec /usr/bin/python3 "$@" ;; esac"#,
     ),
 ];
 
@@ -478,6 +478,25 @@ fn disk_copy_refuses_below_the_free_space() {
         &[("BERINGIA_GOLDEN", bare.to_str().unwrap())],
     );
     assert!(text(&o).contains("is not a warm golden image: no "), "{}", text(&o));
+}
+
+#[test]
+fn disk_copy_refuses_an_image_without_a_preboot_volume_and_makes_nothing() {
+    let m = Machine::new("preboot");
+    let g = golden(&m);
+    let o = m.run(
+        &["disk", "copy", "20261214-120002"],
+        &[("BERINGIA_GOLDEN", g.as_str()), ("FAKE_NO_PREBOOT", "1")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o).contains("is no golden image: it has no Preboot volume"),
+        "{}",
+        text(&o)
+    );
+    assert!(text(&o).contains("tools/disk/build-container.sh"), "{}", text(&o));
+    assert!(o.stdout.is_empty(), "no disk path printed");
+    assert!(!m.p("work/runs/20261214-120002").exists());
 }
 
 #[test]

@@ -4,7 +4,7 @@
 #
 #   tests/e2e/chrome-desktop.sh [--attach] [--keep-running] [URL]
 #
-# Without --attach it boots a run with scripts/run/chrome-demo.sh URL (default https://www.baidu.com, a site this host
+# Without --attach it boots a run with beringia demo chrome URL (default https://www.baidu.com, a site this host
 # reaches without a proxy; for others give Chrome a proxy in BERINGIA_CHROME_FLAGS). With --attach it tests the run
 # that is going already (the one in $BERINGIA_WIN_DIR/run/armed). With --keep-running it skips the shutdown and the
 # checks that need it.
@@ -55,7 +55,7 @@ box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \
 	'BEGIN { printf "%.5f %.5f %.5f %.5f", x / w, y / h, bw / w, bh / h }'; }
 
 if [ "$attach" = 0 ]; then
-	"$root/scripts/run/chrome-demo.sh" "$url" || die "scripts/run/chrome-demo.sh failed"
+	"$BERINGIA_CLI" demo chrome "$url" || die "beringia demo chrome failed"
 fi
 arm=$BERINGIA_WIN_RUN/armed
 [ -f "$arm" ] || die "no run is armed ($arm): boot one, or run without --attach"
@@ -116,7 +116,7 @@ fi
 # As the tree's owner, as every client of a run: one multiplexer per user holds the device, and root's own would find
 # it busy while the owner's (the control panel's) holds it (run 20261214-155412).
 owner=$(stat -c %U "$root")
-bch() { timeout 90 runuser -u "$owner" -- python3 -I "$root/tools/beringia/beringia" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
+bch() { timeout 90 runuser -u "$owner" -- "$BERINGIA_CLI" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
 if [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res beringia-exec SKIP "no $BERINGIA_CHAN_DEV (a host module without the console channel)"
 elif ! grep -q 'chan-daemon\.py' "$rd/meta.txt"; then
@@ -438,7 +438,7 @@ if [ "$keep" = 1 ]; then
 fi
 
 # ---- after the shutdown
-timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
+timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
 # The whole run's log (boot.sh cleared it at the start unless another instance ran: then it has that run's lines too,
 # and Linux's warnings are the machine's either way), taken after the halt and the unload (stop.sh's rmmod).

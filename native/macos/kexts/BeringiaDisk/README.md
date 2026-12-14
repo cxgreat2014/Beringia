@@ -175,7 +175,7 @@ insmod "$BERINGIA_ROOT/native/linux/loader/beringia_xnu.ko" \
   boot_args="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1"
 ```
 
-`scripts/run/boot.sh` forwards `BERINGIA_DISK` to the loader's `disk=` parameter. The recovery container was booted
+`beringia boot` forwards `BERINGIA_DISK` to the loader's `disk=` parameter. The recovery container was booted
 this way (replace the image with your own):
 
 ```bash
@@ -183,8 +183,8 @@ sudo env BERINGIA_NO_BUILD=1 \
   BERINGIA_KERNEL="$BERINGIA_BUILD/kc/prelinkedkernel" \
   BERINGIA_DISK=/absolute/path/to/x86_64SURamDisk.dmg \
   BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 cpus=1 startup_debug=1 rd=disk0" \
-  scripts/run/boot.sh 90
-sudo scripts/run/stop.sh
+  beringia boot 90
+sudo beringia stop --run
 ```
 
 Do not add `pmd0=`/`rd=md0` for this test. Let root-device discovery find the APFS system volume, or supply the `rd=`

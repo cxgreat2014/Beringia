@@ -135,7 +135,7 @@ opts=(--note "ADR 0008 stage 0: metaltest on the CPU and on the remote device ($
 [ "$keep" = 0 ] || opts+=(--keep-running)
 log "logs in $tmp until the run directory exists; $BERINGIA_NCPUS CPUs, $BERINGIA_GOLDEN"
 status=0
-"$root/scripts/run/experiment.sh" "${opts[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
+"$BERINGIA_CLI" experiment "${opts[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
 [ "$keep" = 1 ] || "$root/tools/net/beringia-net.sh" down || true
 stop_helpers
 

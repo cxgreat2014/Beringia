@@ -4,9 +4,9 @@
 #
 #   sudo tools/debug/fbshot.py [OUT.png]          default: fb-YYYYmmdd-HHMMSS.png in the current directory
 #   sudo tools/debug/fbshot.py --every 5 [DIR]    a series in DIR (default .): a screenshot every 5 seconds, until
-#                                                 interrupted (fb-YYYYmmdd-HHMMSS.png; scripts/run/boot-visual.sh's fb/)
+#                                                 interrupted (fb-YYYYmmdd-HHMMSS.png; beringia debug boot-visual's fb/)
 #   sudo tools/debug/fbshot.py --series DIR NAME  one screenshot added to DIR's series as NAME
-#                                                 (scripts/run/experiment.sh's fb-<T>s.png)
+#                                                 (beringia experiment's fb-<T>s.png)
 #   --instance N                                 instance N's framebuffer (/dev/beringia-fbN; docs/adr/0009-two-instances.md)
 #                                                default $BERINGIA_INSTANCE, else instance 0's /dev/beringia-fb
 #

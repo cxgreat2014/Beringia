@@ -7,7 +7,7 @@
 # tools/perf/fbperf.sh does), or BERINGIA_PERF_OUT; also on stdout. Run as root, or as an experiment action:
 #
 #   tools/perf/linux-cpu.sh [SECONDS [LABEL]]            default 30 s, label "linux-cpu"
-#   scripts/run/chrome-demo.sh --do "660:tools/perf/linux-cpu.sh 30 quiet"
+#   beringia demo chrome --do "660:tools/perf/linux-cpu.sh 30 quiet"
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../../scripts/lib/env.sh

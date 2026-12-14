@@ -66,18 +66,33 @@ fn text(cmd: &mut Command) -> Option<String> {
 /// control panel's own %LOCALAPPDATA%\Beringia (docs/control-panel.md), asked of Windows (a user's machine has no
 /// local.env); made if missing.
 pub fn win_dir(env: &Env) -> Option<PathBuf> {
-    let d = match var(env, "BERINGIA_WIN_DIR") {
-        "" => {
-            // from a Windows directory: cmd.exe refuses a WSL one as its current directory
-            let local = text(
+    win_dir_from(
+        var(env, "BERINGIA_WIN_DIR"),
+        // from a Windows directory: cmd.exe refuses a WSL one as its current directory
+        || {
+            text(
                 Command::new("cmd.exe")
                     .args(["/d", "/c", "echo %LOCALAPPDATA%"])
                     .current_dir("/mnt/c"),
-            )?;
+            )
+        },
+        |local| text(Command::new("wslpath").args(["-u", local])),
+    )
+}
+
+/// [`win_dir`], with Windows asked through `local` (%LOCALAPPDATA%) and `wslpath`.
+fn win_dir_from(
+    set: &str,
+    local: impl FnOnce() -> Option<String>,
+    wslpath: impl FnOnce(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let d = match set {
+        "" => {
+            let local = local()?;
             if local.is_empty() || local.starts_with('%') {
                 return None;
             }
-            let u = text(Command::new("wslpath").args(["-u", &local]))?;
+            let u = wslpath(&local)?;
             if u.is_empty() {
                 return None;
             }
@@ -518,15 +533,85 @@ pub fn gpud_cache(dzn: &Path, owner: &str, gid: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `beringia display side DIR TAG [WINDOW-OPTION...]`: the side until SIGTERM or SIGINT, then ended in order.
+/// The boot arguments of a desktop run: BERINGIA_DESKTOP_BOOT_ARGS, else [`DESKTOP_BOOT_ARGS`].
+pub fn boot_args(env: &Env) -> String {
+    match env.get("BERINGIA_DESKTOP_BOOT_ARGS") {
+        Some(a) if !a.is_empty() => a.to_string(),
+        _ => DESKTOP_BOOT_ARGS.to_string(),
+    }
+}
+
+/// `beringia display side DIR TAG [--window-only] [WINDOW-OPTION...]`: the side (with --window-only the window and the
+/// relay alone, for an entry that runs gpud itself) until SIGTERM or SIGINT, then ended in order. Prints
+/// `window pid=N` once the window started.
 pub fn run_side(env: &Env, dir: &Path, tag: &str, options: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let ended = super::signals::catch();
-    let mut side = Side::start(env, dir, tag, options)?;
+    let mut side = match options.split_first() {
+        Some((first, rest)) if first == "--window-only" => Side::window(env, dir, tag, rest)?,
+        _ => Side::start(env, dir, tag, options)?,
+    };
     println!("window pid={}", side.window.as_ref().map_or(0, Child::id));
     while !ended.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(200));
     }
     side.stop();
     Ok(())
+}
+
+#[cfg(test)]
+mod side_tests {
+    use super::*;
+
+    #[test]
+    fn a_users_machine_runs_the_window_from_the_panels_directory_a_developers_from_its_own() {
+        // a user's machine has no local.env: image.warm refused there once ("BERINGIA_WIN_DIR (local.env) is not a
+        // directory", job g5c3-newmachine)
+        let t = std::env::temp_dir().join(format!("beringia-windir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let local = t.join("c/Local");
+        let asked = std::cell::Cell::new(false);
+        let d = win_dir_from(
+            "",
+            || {
+                asked.set(true);
+                Some(r"C:\Users\u\AppData\Local".into())
+            },
+            |w| (w == r"C:\Users\u\AppData\Local").then(|| local.display().to_string()),
+        )
+        .unwrap();
+        assert_eq!(d, local.join("Beringia"));
+        assert!(d.is_dir() && asked.get());
+        let mine = t.join("w");
+        let d = win_dir_from(
+            mine.to_str().unwrap(),
+            || panic!("Windows asked"),
+            |_| panic!("Windows asked"),
+        )
+        .unwrap();
+        assert_eq!(d, mine);
+        assert_eq!(win_dir_from("", || Some("%LOCALAPPDATA%".into()), |_| None), None);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn gpud_s_cache_is_made_the_owners() {
+        // a gpud that ran as root left it root's, and the owner's gpud then failed every device open on it (job
+        // g5c3-start: "ShaderCache ... PermissionDenied", no login)
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let t = std::env::temp_dir().join(format!("beringia-gpudcache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let id = |a: &str| {
+            String::from_utf8_lossy(&Command::new("id").arg(a).output().unwrap().stdout)
+                .trim()
+                .to_string()
+        };
+        gpud_cache(&t, &id("-un"), &id("-gn")).unwrap();
+        let m = std::fs::metadata(t.join("cache")).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o700);
+        // SAFETY: no arguments
+        assert_eq!(m.uid(), unsafe { libc::getuid() });
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

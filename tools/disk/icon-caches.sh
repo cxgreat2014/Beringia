@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # iconservicesagent's caches, harvested from a finished run and put into later runs' disk copies. Experimental: it does
-# not help yet (Status, below); scripts/run/chrome-demo.sh installs them only with BERINGIA_ICON_CACHES=1.
+# not help yet (Status, below); beringia demo chrome installs them only with BERINGIA_ICON_CACHES=1.
 #
 # Every run boots a fresh copy of the golden image, so iconservicesagent renders the icons of every application and
 # document type again, on the CPU Metal device: 1.2-1.9 CPUs for minutes after each boot (docs/current-issues.md,
@@ -16,7 +16,7 @@
 # account's name, so the directory is the same in every run.
 #
 #   sudo tools/disk/icon-caches.sh harvest RUN_ID     after the run: from $BERINGIA_WORK/runs/RUN_ID/system.img
-#   tools/disk/icon-caches.sh install MOUNTPOINT      an image patch (as root), e.g. for scripts/run/chrome-demo.sh:
+#   tools/disk/icon-caches.sh install MOUNTPOINT      an image patch (as root), e.g. for beringia demo chrome:
 #       BERINGIA_CHROME_EXTRA_PATCH='tools/disk/icon-caches.sh install "$MNT"'
 #
 # They are kept in $BERINGIA_ICON_CACHES (default $BERINGIA_WORK/icon-caches/$MACOS_BUILD), never in the repository:

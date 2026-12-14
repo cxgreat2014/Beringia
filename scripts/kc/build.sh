@@ -7,7 +7,7 @@
 #
 # KEXT is a bundle name in $BERINGIA_KDK_EXTENSIONS (pthread, corecrypto), or a bundle path relative to it
 # (AppleStorageDrivers.kext/Contents/PlugIns/AppleUSBTDM.kext), in load order. The result is
-# $BERINGIA_BUILD/kc/prelinkedkernel; boot it with BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel scripts/run/boot.sh.
+# $BERINGIA_BUILD/kc/prelinkedkernel; boot it with BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel beringia boot.
 # Fetches OpenCorePkg and acidanthera's EDK2 (audk, headers only) at pinned revisions into $BERINGIA_WORK/deps.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"

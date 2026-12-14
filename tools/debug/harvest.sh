@@ -14,7 +14,7 @@
 # The image is mounted with the linux-apfs-rw driver ($BERINGIA_APFS_KO, or an apfs module already loaded/installed)
 # in a private mount namespace, so the mount does not leak into other namespaces (WSL services hold copies of shared
 # mounts, which keeps the loop device and the module busy). Refuses to run while a loaded loader (beringia_xnu, or
-# another instance's beringia_xnuN) has the image open: XNU writes it. A run's snapshot (scripts/run/disk-copy.sh) is a
+# another instance's beringia_xnuN) has the image open: XNU writes it. A run's snapshot (beringia disk copy) is a
 # block device and is mounted as it is; a copy is a file, mounted through a loop device. Both go through
 # tools/disk/container-mount.sh: a container is read as macOS sees it (its System volume with the Data volume over the
 # firmlinks), and --clear writes its Data volume alone, where all of these logs are.
@@ -42,13 +42,13 @@ fi
 [ -n "$img" ] && [ "$img" != "<none>" ] || img=${BERINGIA_DISK:-}
 # a run's snapshot is gone after a restart of the WSL VM; its files are not
 case $img in
-/dev/mapper/beringia-*) [ -e "$img" ] || img=$("$BERINGIA_ROOT/scripts/run/disk-copy.sh" --attach "${img#/dev/mapper/beringia-}") ;;
+/dev/mapper/beringia-*) [ -e "$img" ] || img=$("$BERINGIA_CLI" disk attach "${img#/dev/mapper/beringia-}") ;;
 esac
 [ -n "$img" ] && { [ -f "$img" ] || [ -b "$img" ]; } ||
 	die "no image ${img:-given, none in the meta.txt of the newest run, no BERINGIA_DISK}"
 # Never while XNU may write it: the disk of any loaded loader, compared as a device or a file (not as a path), and the
 # disk of a run whose instance is still loaded with that run armed.
-beringia_disk_in_use "$img" && die "$img is the disk of a loaded run: end the run first (scripts/run/stop.sh)"
+beringia_disk_in_use "$img" && die "$img is the disk of a loaded run: end the run first (beringia stop --run)"
 out=${2:-}
 rd=$last
 [ -z "$out" ] || [ ! -f "$(dirname "$out")/meta.txt" ] || rd=$(cd "$(dirname "$out")" && pwd)
@@ -58,7 +58,7 @@ if [ -n "$rd" ] && [ -f "$rd/meta.txt" ]; then
 	l=$(beringia_loaded)
 	if grep -q "^$ri " <<< "$l" && [ -n "$armed" ] && [ -f "$armed" ] &&
 		[ "$(sed -n 's/^run_dir_wsl=//p' "$armed")" = "$rd" ]; then
-		die "run $(basename "$rd") of instance $ri is still loaded: end it first (BERINGIA_INSTANCE=$ri scripts/run/stop.sh)"
+		die "run $(basename "$rd") of instance $ri is still loaded: end it first (BERINGIA_INSTANCE=$ri beringia stop --run)"
 	fi
 fi
 if [ -z "$out" ]; then

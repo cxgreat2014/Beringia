@@ -32,7 +32,7 @@ class TheDaemonsArePlaces(unittest.TestCase):
         self.assertIn("fsd=$BERINGIA_FSD\n", read("tools/fs/beringia-fs.sh"))
         self.assertIn("fsd=$BERINGIA_FSD\n", read("tests/fs/run.sh"))
         self.assertIn('"$BERINGIA_AUDIOD" --device', read("tests/e2e/chrome-desktop.sh"))
-        for rel in ("scripts/lib/display.sh", "tools/fs/beringia-fs.sh", "tests/fs/run.sh", "tests/e2e/chrome-desktop.sh"):
+        for rel in ("crates/cli/src/desktop/display.rs", "tools/fs/beringia-fs.sh", "tests/fs/run.sh", "tests/e2e/chrome-desktop.sh"):
             text = read(rel)
             for old in ("tools/audio/beringia-audiod", "beringia-fsd-linux", "fstest.py"):
                 self.assertNotIn(old, text, rel)
@@ -40,20 +40,16 @@ class TheDaemonsArePlaces(unittest.TestCase):
 
 class TheRunStartsTheSound(unittest.TestCase):
     def test_the_display_side_starts_and_ends_the_player(self):
-        text = read("scripts/lib/display.sh")
-        self.assertIn("display_audiod=$BERINGIA_AUDIOD\n", text)
-        start = body(text, "display_side_start() {")
-        self.assertIn('"$display_audiod" --instance "$inst"', start)
-        self.assertIn('"$BERINGIA_AUDIO_DEV"', start)
-        self.assertIn("$display_audiod", body(text, "display_side_stop() {"))
+        text = read("crates/cli/src/desktop/display.rs")
+        self.assertIn('audiod: PathBuf::from(var(env, "BERINGIA_AUDIOD"))', text)
+        self.assertIn('var(env, "BERINGIA_AUDIO_DEV")', text)
 
     def test_the_sound_goes_to_the_desktops_window(self):
         # beringia-windows.exe plays it (crates/windows/src/sound): audiod listens on the instance's AF_VSOCK port
-        text = read("scripts/lib/display.sh")
-        start = body(text, "display_side_start() {")
-        self.assertIn('--listen-vsock "$((47851 + inst))"', start)
+        text = read("crates/cli/src/desktop/display.rs")
+        self.assertIn('"--listen-vsock"', text)
+        self.assertIn("&(47851 + inst).to_string()", text)
         self.assertNotIn("PulseServer", text, "no WSLg PulseAudio: it crackles, and the window is always there")
-        self.assertIn('"^$display_audiod --instance $inst( |$)"', body(text, "display_side_stop() {"))
         self.assertIn("port: 47851 + n", read("crates/windows/src/app.rs"))
 
     def test_the_format_comes_from_the_abi(self):

@@ -19,7 +19,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from scripts_lib_copy import copy_scripts_lib  # noqa: E402
 
-# Kernel log lines as the loader and boot.sh write them (native/linux/loader/hostcalls.c console_line, scripts/run/boot.sh's marker).
+# Kernel log lines as the loader and boot.sh write them (native/linux/loader/hostcalls.c console_line, beringia boot's marker).
 BEGIN = "[  900.000001] {p} run 20261207-000000 begins"
 BOOTED = "[  931.748536] {p} xnu0: apfs_vfsop_mount: BeringiaSystem mounted"
 PANIC_MSG = "[  932.157188] {p} xnu1: panic(cpu 1 caller 0xffffff8000000000):  initproc failed to start"
@@ -96,10 +96,10 @@ class CleanHaltChecksTest(unittest.TestCase):
             self.assertIn("beringia_panicked", text, f"{f}: its clean-halt check does not look for a panic")
 
     def test_stop_reports_a_panic(self):
-        text = (REPO / "scripts/run/stop.sh").read_text()
-        self.assertIn("beringia_panicked", text)
-        self.assertLess(text.index("if beringia_panicked"), text.index('echo "XNU shut down and halted'),
-                        "stop.sh says 'shut down and halted' before it has looked for a panic")
+        text = (REPO / "crates/cli/src/run/stop.rs").read_text()
+        ended = text[text.index("pub fn ended("):]
+        self.assertLess(ended.index("(true, _) => Ended::Panicked"), ended.index("Ended::ShutDown(p)"),
+                        "stop says 'shut down and halted' before it has looked for a panic")
 
 
 if __name__ == "__main__":

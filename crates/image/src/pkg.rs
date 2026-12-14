@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! A member of an Apple `.pkg` expanded into a directory (the KDK's KDK.pkg and KDK_SDK.pkg: tools/beringia/kdk.py).
+//! A member of an Apple `.pkg` expanded into a directory (the KDK's KDK.pkg and KDK_SDK.pkg: crates/cli/src/install/kdk.rs).
 use std::fs;
 use std::io::{self, BufReader, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};

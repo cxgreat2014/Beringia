@@ -156,6 +156,20 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | the rest of `tools/winview/` (the 144 Hz and VAIL v1 experiments), `tools/perf/link-fps.c`, `crates/gpud/examples/vail-feed.rs` | `experiments/windows-display/` (archived, not built) |
 | `tools/winview/vail_relay2_test.py`, `vail2_present_test.py` | `crates/relay/tests/relay.rs`, `crates/windows/tests/` |
 
+## Where things moved (step 5, the entries, 2026-12-14)
+
+| Before | Now |
+|---|---|
+| `scripts/run/boot.sh`, `stop.sh`, `disk-copy.sh`, `selftest.sh`, `console-check.sh` | `beringia boot`, `stop --run`, `disk copy\|attach`, `selftest`, `console-check` (`crates/cli/src/run/`) |
+| `scripts/run/experiment.sh`, `chrome-demo.sh`, `boot-visual.sh` | `beringia experiment`, `demo chrome`, `debug boot-visual` |
+| `scripts/run/desktop.sh`, `scripts/lib/display.sh`, `tools/beringia/runner.py`, `phases.py` | `beringia desktop [--stop]`, `display prereq\|side\|boot-args`, `start`, `stop`, `status`, `phases` (`crates/cli/src/desktop/`) |
+| `tools/beringia/beringia` (Python): `exec`, `console`, `ping`, `mux`; `tools/beringia/proto.h` | `crates/cli/src/chan/`; `native/include/beringia/chan.h` (and `crates/abi`) |
+| `tools/beringia/stats.py`, `logs.py`, `config.py` (`limits`) | `beringia stats`, `logs`, `config limits` (`crates/cli/src/panel/`, `settings.rs`); `beringia-core`'s config |
+| `tools/beringia/doctor.py`, `kcrc.py`, `report.py` | `beringia doctor`, `report` (`crates/cli/src/host_check/`) |
+| `tools/beringia/setup.py`, `kdk.py`, `macos.py`, `disk.py` | `beringia setup`, `macos install`, `disk find\|status\|init\|grow` (`crates/cli/src/install/`); the image scripts they run move in step 6 |
+| `scripts/run/wsl-recover.sh` | the restart script with `-Force` (`beringia.exe wsl restart --force` in task 5.6) |
+| the scripts' own way to the program | `scripts/lib/env.sh` exports `BERINGIA_CLI` (the caller's, else `target/beringia`, `target/release`, `target/debug`) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

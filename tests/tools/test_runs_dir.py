@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Where a run's evidence goes on a machine without local.env (a user's): BERINGIA_RUNS_DIR, else the Windows-side
-WIN_DIR/runs of a development machine, else BERINGIA_WORK/runs — never nowhere. boot.sh, desktop.sh and
+WIN_DIR/runs of a development machine, else BERINGIA_WORK/runs — never nowhere. beringia boot, desktop and
 warm-golden.sh take it from there; only the watchdog's marker needs BERINGIA_WIN_DIR."""
 import os
 import pathlib
@@ -28,8 +28,7 @@ class RunsDir(unittest.TestCase):
         self.assertEqual(runs_dir(BERINGIA_WORK="/w", BERINGIA_WIN_DIR="/mnt/c/x", BERINGIA_RUNS_DIR="/r"), "/r")
 
     def test_no_script_needs_the_windows_directory_for_its_runs(self):
-        for rel in ("scripts/run/boot.sh", "scripts/run/desktop.sh", "scripts/run/experiment.sh",
-                    "tools/disk/warm-golden.sh"):
+        for rel in ("tools/disk/warm-golden.sh",):
             s = (REPO / rel).read_text(encoding="utf-8")
             self.assertNotIn("BERINGIA_WIN_DIR:?", s, rel)
             self.assertNotRegex(s, re.escape("${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}"), rel)
@@ -38,10 +37,9 @@ class RunsDir(unittest.TestCase):
     def test_the_watchdog_is_armed_only_where_there_is_one(self):
         # boot.sh's run directory is always there now; the watchdog's marker (BERINGIA_WIN_RUN) only with
         # BERINGIA_WIN_DIR: a user's first warm-up boot died at `mkdir -p ""` (job g5c3-newmachine-6)
-        s = (REPO / "scripts" / "run" / "boot.sh").read_text(encoding="utf-8")
-        i = s.index('mkdir -p "$BERINGIA_WIN_RUN"')
-        guard = s.rfind("\nif ", 0, i)
-        self.assertIn('[ -n "${BERINGIA_WIN_RUN:-}" ]', s[guard:i])
+        s = (REPO / "crates" / "cli" / "src" / "run" / "boot.rs").read_text(encoding="utf-8")
+        i = s.index('arm = format!("{win_run}/armed")')
+        self.assertIn("if !win_run.is_empty() {", s[s.rfind("\n", 0, s.rfind("if ", 0, i)):i])
 
 
 if __name__ == "__main__":

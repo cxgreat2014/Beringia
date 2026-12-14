@@ -62,7 +62,7 @@ class Entries(unittest.TestCase):
 
     def test_the_scan_sees_the_entries(self):
         names = {str(p.relative_to(REPO)) for p in scripts()}
-        for must in ("tests/acceptance/display-acceptance.sh", "scripts/run/chrome-demo.sh",
+        for must in ("tests/acceptance/display-acceptance.sh",
                      "gpu/dxg/scripts/ws-metal-trial.sh",
                      "gpu/dxg/scripts/remote-run.sh", "gpu/dxg/scripts/ring-run.sh", "tests/gpu/joint.sh",
                      "tests/e2e/chrome-desktop.sh"):

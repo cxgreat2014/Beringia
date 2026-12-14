@@ -45,10 +45,10 @@ own override file (`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a 
 jobs' plists. `--user UID` writes the user's file instead (`disabled.UID.plist`, for the LaunchAgents of its `gui/UID`
 and `user/UID` domains, as `launchctl disable gui/UID/LABEL` does; macOS 26's launchd reads both). `--enable` records a
 job as enabled although its plist says `Disabled` (Remote Login's `com.openssh.sshd`); `--undo` removes the entry. With
-the mount point last it fits `scripts/run/experiment.sh --image-patch`, which tries a change on one run's copy only:
+the mount point last it fits `beringia experiment --image-patch`, which tries a change on one run's copy only:
 
 ```sh
-sudo scripts/run/experiment.sh --note "without Installer Progress" \
+sudo beringia experiment --note "without Installer Progress" \
   --image-patch "python3 -I tools/disk/launchd-disabled.py com.apple.InstallerProgress"
 ```
 
@@ -97,7 +97,7 @@ These change a mounted image (as root) and all take the mount point last, so eac
 with `&&`, giving `"$MNT"` to all but the last (see [../../docs/usage.md](../../docs/usage.md#running-the-desktop)).
 They are meant for a run's copy, not for the golden image, and add what a test or a tool needs: the operating system
 comes complete from `build-container.sh` (above). The desktop configuration applies the first three on every run, and
-`scripts/run/chrome-demo.sh` also `windows-share.py` and `remote-login.py`.
+`beringia demo chrome` also `windows-share.py` and `remote-login.py`.
 
 | Tool | What |
 |---|---|

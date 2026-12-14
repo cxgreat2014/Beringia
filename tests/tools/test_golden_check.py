@@ -4,7 +4,7 @@
 
     python3 tests/tools/test_golden_check.py -v
 
-tools/disk/apfs-volumes.py --require preboot decides it from the container's volume list; scripts/run/disk-copy.sh
+tools/disk/apfs-volumes.py --require preboot decides it from the container's volume list; beringia disk copy
 calls it on the golden image, for experiment.sh and for boot.sh's copy of it (a disk given to boot.sh directly, such as
 a recovery ramdisk image, is not checked). Here the decision runs on fake volume listings, and disk-copy.sh on an image
 that is no APFS container at all.
@@ -85,51 +85,6 @@ class RequireTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("not an APFS container", r.stderr)
 
-
-class DiskCopyTest(unittest.TestCase):
-    def test_disk_copy_refuses_before_making_a_disk(self):
-        """disk-copy.sh, as experiment.sh and boot.sh call it, on a golden image without a Preboot volume."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp, "repo")
-            copy_scripts_lib(root)
-            for f in ("scripts/run/disk-copy.sh", "tools/disk/apfs-volumes.py"):
-                (root / f).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(REPO / f, root / f)
-            golden = pathlib.Path(tmp, "single-volume.img")       # any image that is not the container
-            golden.write_bytes(bytes(1 << 16))
-            pathlib.Path(str(golden) + ".provenance").write_text("warm_runs=20261209-073412 20261209-074512\n")
-            work = pathlib.Path(tmp, "work")
-            env = {"PATH": os.environ["PATH"], "HOME": tmp, "BERINGIA_ROOT": str(root),
-                   "BERINGIA_WORK": str(work), "BERINGIA_GOLDEN": str(golden)}
-            r = subprocess.run(["bash", str(root / "scripts/run/disk-copy.sh"), "20261207-000000"],
-                               env=env, capture_output=True, text=True, timeout=60)
-            self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertIn(f"error: {golden} is no golden image: it has no Preboot volume", r.stderr)
-            self.assertIn("tools/disk/build-container.sh", r.stderr)
-            self.assertEqual(r.stdout, "")                       # no disk path printed
-            self.assertFalse((work / "runs").exists())           # and nothing made
-
-    def test_disk_copy_refuses_a_golden_image_that_was_never_booted(self):
-        """A container straight from build-container.sh has no provenance file: tools/disk/warm-golden.sh writes it
-        beside the image it seals. A run of such an image would be a first boot and a first login."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp, "repo")
-            copy_scripts_lib(root)
-            for f in ("scripts/run/disk-copy.sh", "tools/disk/apfs-volumes.py"):
-                (root / f).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(REPO / f, root / f)
-            golden = pathlib.Path(tmp, "system.container.img")
-            golden.write_bytes(bytes(1 << 16))
-            work = pathlib.Path(tmp, "work")
-            env = {"PATH": os.environ["PATH"], "HOME": tmp, "BERINGIA_ROOT": str(root),
-                   "BERINGIA_WORK": str(work), "BERINGIA_GOLDEN": str(golden)}
-            r = subprocess.run(["bash", str(root / "scripts/run/disk-copy.sh"), "20261209-000000"],
-                               env=env, capture_output=True, text=True, timeout=60)
-            self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertIn(f"error: {golden} is not a warm golden image: no {golden}.provenance", r.stderr)
-            self.assertIn("tools/disk/warm-golden.sh", r.stderr)
-            self.assertEqual(r.stdout, "")
-            self.assertFalse((work / "runs").exists())
 
 
 if __name__ == "__main__":

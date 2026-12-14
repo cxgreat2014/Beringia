@@ -5,7 +5,7 @@
 #
 #   tests/stress/desktop-30min.sh [--attach] [--minutes N] [--keep-running] [URL]
 #
-# Without --attach it boots a run with scripts/run/chrome-demo.sh URL (default: the offline test page); with --attach
+# Without --attach it boots a run with beringia demo chrome URL (default: the offline test page); with --attach
 # it drives the run that is going (the one in $BERINGIA_WIN_DIR/run/armed). BERINGIA_SSH_KEY must name the private key
 # whose .pub chrome-demo.sh installed: the rounds run over ssh (tests/stress/mac.sh, copied into the account), with the
 # keyboard (tools/input/inject.py) only where the UI needs it.
@@ -71,7 +71,7 @@ if [ "$attach" = 0 ]; then
 	export BERINGIA_CHROME_SHOTS=${BERINGIA_CHROME_SHOTS:-60,120}
 	# armed for the boot, the login, the rounds and the stop (the watchdog stops a run whose period has expired)
 	export BERINGIA_WATCH_MINUTES=${BERINGIA_WATCH_MINUTES:-$((minutes + 60))}
-	"$root/scripts/run/chrome-demo.sh" "$url" || die "scripts/run/chrome-demo.sh failed"
+	"$BERINGIA_CLI" demo chrome "$url" || die "beringia demo chrome failed"
 fi
 arm=${BERINGIA_WIN_RUN:-$BERINGIA_WIN_DIR/run}/armed
 [ -f "$arm" ] || die "no run is armed ($arm): boot one, or run without --attach"
@@ -323,7 +323,7 @@ if [ "$keep" = 1 ]; then
 fi
 
 # ---- after the shutdown (as tests/e2e/chrome-desktop.sh)
-timeout 600 "$root/scripts/run/stop.sh" > "$out/stop.txt" 2>&1
+timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
 dmesg > "$out/dmesg-after-stop.txt"
 # A run whose XNU panicked did not halt cleanly, whatever stop.sh printed: a panic leaves the loader "halted" too

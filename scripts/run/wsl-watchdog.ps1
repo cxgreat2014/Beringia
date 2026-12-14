@@ -6,10 +6,10 @@
 # when nobody is watching.
 #
 # How:
-#   * It acts only while a run is armed. scripts/run/boot.sh writes <StateDir>\run\armed (key=value lines: run_id,
+#   * It acts only while a run is armed. `beringia boot` writes <StateDir>\run\armed (key=value lines: run_id,
 #     instance, run_dir, distro, expires = unix seconds, stop_script) right before it loads the modules; instance N >= 1
 #     of two that share the machine (docs/adr/0009-two-instances.md) writes <StateDir>\runN\armed. Every marker is a
-#     run of its own. scripts/run/stop.sh removes it; an armed run also expires on its own (BERINGIA_WATCH_MINUTES), and
+#     run of its own. `beringia stop --run` removes it; an armed run also expires on its own (BERINGIA_WATCH_MINUTES), and
 #     then the watchdog runs its stop_script (an orderly unload, with BERINGIA_INSTANCE set to the run's instance) before
 #     disarming, because once the probes stop WSL idles the VM out and would kill a still-running XNU. While nothing is
 #     armed the watchdog never runs wsl.exe, so it neither keeps the VM alive nor starts it again after a crash (WSL
