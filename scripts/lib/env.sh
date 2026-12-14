@@ -303,6 +303,20 @@ beringia_disk_in_use() {
 	done
 	return 1
 }
+# beringia_kernel: what a boot loads — BERINGIA_KERNEL, else the kernel collection scripts/kc/build-full.sh links
+# (beringia setup's kc.link): macOS's own kexts start only from it, and corecrypto among them installs the kernel's
+# PRNG (register_and_init_prng, osfmk/prng/prng_random.c:333); a bare kernel panics in random_cpu_init (:364). Else the
+# bare kernel (bring-up, before any collection). A new machine has no local.env to name it.
+beringia_kernel() {
+	if [ -n "${BERINGIA_KERNEL:-}" ]; then
+		echo "$BERINGIA_KERNEL"
+	elif [ -f "$BERINGIA_BUILD/kc/prelinkedkernel" ]; then
+		echo "$BERINGIA_BUILD/kc/prelinkedkernel"
+	else
+		echo "$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+	fi
+}
+
 # beringia_runs [N]: instance N's run directories under $BERINGIA_RUNS_DIR (default this run's instance), oldest
 # first (run ids are timestamps; instance N >= 1's end in -iN).
 beringia_runs() {

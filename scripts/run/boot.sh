@@ -102,7 +102,7 @@ if [ "${BERINGIA_NO_BUILD:-0}" != 1 ]; then
 	as_owner make -s -C "$BERINGIA_ROOT/native/linux/host" KDIR="$LINUX_KDIR" || die "building native/linux/host failed"
 	as_owner make -s -C "$BERINGIA_ROOT/native/linux/loader" KDIR="$LINUX_KDIR" || die "building native/linux/loader failed"
 fi
-img=${BERINGIA_KERNEL:-$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped}
+img=$(beringia_kernel)
 [ -f "$img" ] || die "no $img (scripts/xnu/build.sh)"
 # per instance: another instance's boot.sh may be installing its own kernel at the same time
 fw=/lib/firmware/beringia$BERINGIA_SFX
