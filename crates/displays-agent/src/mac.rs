@@ -79,6 +79,7 @@ extern "C" {
     fn CGRectMakeWithDictionaryRepresentation(d: Ref, r: *mut CGRect) -> bool;
     fn CGEventCreateMouseEvent(source: Ref, t: u32, p: CGPoint, button: u32) -> Ref;
     fn CGEventPost(tap: u32, e: Ref);
+    fn CGEventCreateScrollWheelEvent(source: Ref, units: u32, count: u32, wheel1: i32, ...) -> Ref;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -407,6 +408,10 @@ impl Platform for Mac {
         }
     }
 
+    fn scroll(&mut self, dx: i32, dy: i32) {
+        self.wheel(dx, dy);
+    }
+
     fn post(&mut self, ev: MouseEv, x: f64, y: f64) {
         let (t, button) = match ev {
             MouseEv::LeftDown => (1, 0),
@@ -419,6 +424,18 @@ impl Platform for Mac {
         };
         unsafe {
             let e = Owned(CGEventCreateMouseEvent(std::ptr::null(), t, CGPoint { x, y }, button));
+            if !e.0.is_null() {
+                CGEventPost(HID_TAP, e.0);
+            }
+        }
+    }
+}
+
+impl Mac {
+    fn wheel(&mut self, dx: i32, dy: i32) {
+        // kCGScrollEventUnitLine (1), two wheels: vertical first
+        unsafe {
+            let e = Owned(CGEventCreateScrollWheelEvent(std::ptr::null(), 1, 2, dy, dx));
             if !e.0.is_null() {
                 CGEventPost(HID_TAP, e.0);
             }

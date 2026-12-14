@@ -2,7 +2,7 @@
 //! What the agent does with each message, over a [`Platform`] (macOS's CoreGraphics and AX in mac.rs; a stand-in in
 //! the tests).
 use crate::logic::{on_display2, pointer_events, MouseEv, RawWin};
-use beringia_displays::layout::{arrange, Arrangement, Inputs};
+use beringia_displays::layout::{arrange, d1_to_d2, Arrangement, Inputs};
 use beringia_displays::proto::{Msg, Win};
 
 /// The window actions the presenter asks for.
@@ -25,11 +25,14 @@ pub trait Platform {
     fn act(&mut self, wid: u32, a: Action) -> Result<(), String>;
     /// A mouse event at a global point.
     fn post(&mut self, ev: MouseEv, x: f64, y: f64);
+    /// The wheel, lines.
+    fn scroll(&mut self, dx: i32, dy: i32);
 }
 
 pub struct Agent<P: Platform> {
     pub p: P,
     display: Option<(Arrangement, u32)>,
+    inputs: Option<Inputs>,
     last: Option<Vec<Win>>,
     seq: u64,
     buttons: u32,
@@ -43,6 +46,7 @@ impl<P: Platform> Agent<P> {
         Agent {
             p,
             display: None,
+            inputs: None,
             last: None,
             seq: 0,
             buttons: 0,
@@ -95,13 +99,14 @@ impl<P: Platform> Agent<P> {
                 dpi,
             } => {
                 let (d1_w, d1_h) = self.p.display1();
-                let Some(a) = arrange(&Inputs {
+                let inputs = Inputs {
                     win_virtual,
                     desktop,
                     dpi,
                     d1_w,
                     d1_h,
-                }) else {
+                };
+                let Some(a) = arrange(&inputs) else {
                     self.errors
                         .push(format!("layout {win_virtual:?} {desktop:?} {dpi}: no arrangement"));
                     return vec![];
@@ -112,6 +117,7 @@ impl<P: Platform> Agent<P> {
                 match self.p.arrange(&a) {
                     Ok(id) => {
                         self.display = Some((a, id));
+                        self.inputs = Some(inputs);
                         self.last = None;
                         let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
                         v.extend(self.poll());
@@ -138,11 +144,52 @@ impl<P: Platform> Agent<P> {
                 self.menubar = shown;
                 vec![]
             }
+            Msg::Scroll { dx, dy } => {
+                self.p.scroll(dx, dy);
+                vec![]
+            }
+            Msg::Carry { x, y } => {
+                self.carry(x, y);
+                vec![]
+            }
             Msg::Display { .. } | Msg::Windows { .. } | Msg::Gone => {
                 self.errors.push(format!("not a presenter's message: {m:?}"));
                 vec![]
             }
         }
+    }
+
+    /// The front window of layer 0 on display 1 under (x, y): its drag there ends, it moves to display 2 at the same
+    /// Windows screen place, and the drag goes on there from the same point of its title bar.
+    fn carry(&mut self, x: f64, y: f64) {
+        let (Some((a, _)), Some(i)) = (self.display, self.inputs) else {
+            self.errors.push("carry before a layout".into());
+            return;
+        };
+        let (d1w, d1h) = (i.d1_w as f64, i.d1_h as f64);
+        let on_d1 = |r: &RawWin| {
+            r.x < a.d1_x as f64 + d1w
+                && r.x + r.w > a.d1_x as f64
+                && r.y < a.d1_y as f64 + d1h
+                && r.y + r.h > a.d1_y as f64
+        };
+        let Some(w) = self.p.windows().into_iter().find(|r| {
+            r.layer == 0 && r.alpha > 0.0 && on_d1(r) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+        }) else {
+            self.errors.push(format!("carry {x} {y}: no window there"));
+            return;
+        };
+        self.p.post(MouseEv::LeftUp, x, y);
+        let to = d1_to_d2(&i, &a, w.x, w.y);
+        if let Err(e) = self.p.act(w.wid, Action::Move(to.0, to.1)) {
+            self.errors.push(format!("carry {}: {e}", w.wid));
+            self.buttons = 0;
+            return;
+        }
+        let p = d1_to_d2(&i, &a, x, y);
+        self.p.post(MouseEv::LeftDown, p.0, p.1);
+        self.buttons = crate::logic::LEFT;
+        self.last = None;
     }
 
     fn act(&mut self, wid: u32, a: Action) -> Vec<Msg> {
@@ -164,6 +211,7 @@ pub mod tests {
         pub arranged: Vec<Arrangement>,
         pub acts: Vec<(u32, Action)>,
         pub posted: Vec<(MouseEv, f64, f64)>,
+        pub scrolled: Vec<(i32, i32)>,
         pub fail_arrange: bool,
     }
 
@@ -187,6 +235,9 @@ pub mod tests {
         }
         fn post(&mut self, ev: MouseEv, x: f64, y: f64) {
             self.posted.push((ev, x, y));
+        }
+        fn scroll(&mut self, dx: i32, dy: i32) {
+            self.scrolled.push((dx, dy));
         }
     }
 
@@ -324,6 +375,67 @@ pub mod tests {
         };
         assert!(a.handle(bad).is_empty());
         assert!(a.errors[0].contains("no arrangement"));
+    }
+
+    #[test]
+    fn carry_moves_the_window_under_the_point_to_display_2_and_goes_on_dragging_it() {
+        // TextEdit on display 1 at (1000, 200) 603x505, the desktop window's client area at (100, 100), 100 %
+        let te = RawWin {
+            x: 1000.0,
+            y: 200.0,
+            ..textedit(0.0)
+        };
+        let mut a = Agent::new(Fake {
+            wins: vec![te],
+            ..Default::default()
+        });
+        a.handle(layout());
+        a.handle(Msg::Pointer {
+            x: 1100.0,
+            y: 210.0,
+            buttons: 1,
+        }); // down on its title bar
+        a.handle(Msg::Carry { x: 1279.0, y: 215.0 });
+        // display 1 (1000, 200) is Windows (1100, 300) is display 2 (1280 + 1100, 300)
+        assert_eq!(a.p.acts, vec![(37, Action::Move(2380.0, 300.0))]);
+        let evs: Vec<(MouseEv, f64, f64)> = a.p.posted.clone();
+        assert_eq!(evs[0].0, MouseEv::LeftDown);
+        assert_eq!(
+            evs[1],
+            (MouseEv::LeftUp, 1279.0, 215.0),
+            "the drag on display 1 ends where the pointer left"
+        );
+        assert_eq!(
+            evs[2],
+            (MouseEv::LeftDown, 2659.0, 315.0),
+            "and goes on at the same screen place on display 2"
+        );
+        a.handle(Msg::Pointer {
+            x: 2700.0,
+            y: 320.0,
+            buttons: 1,
+        });
+        assert_eq!(a.p.posted[3].0, MouseEv::LeftDragged);
+    }
+
+    #[test]
+    fn carry_with_nothing_under_the_point_or_no_layout_does_nothing() {
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            ..Default::default()
+        });
+        a.handle(Msg::Carry { x: 10.0, y: 10.0 });
+        assert!(a.p.acts.is_empty() && a.p.posted.is_empty());
+        a.handle(layout());
+        a.handle(Msg::Carry { x: 10.0, y: 10.0 }); // TextEdit is on display 2, nothing of display 1 there
+        assert!(a.p.acts.is_empty() && a.p.posted.is_empty());
+    }
+
+    #[test]
+    fn scroll_reaches_the_platform() {
+        let mut a = Agent::new(Fake::default());
+        a.handle(Msg::Scroll { dx: 0, dy: -2 });
+        assert_eq!(a.p.scrolled, vec![(0, -2)]);
     }
 
     #[test]

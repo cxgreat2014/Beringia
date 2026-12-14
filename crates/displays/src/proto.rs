@@ -6,7 +6,8 @@
 //! The presenter sends:
 //!   `layout VX VY VW VH DX DY DW DH DPI` (the Windows virtual screen, the desktop window's client area, its DPI),
 //!   `raise WID`, `move WID X Y` (macOS global points), `close WID`, `minimize WID`,
-//!   `pointer X Y BUTTONS` (macOS global points, a bit per button), `menubar shown|hidden`.
+//!   `pointer X Y BUTTONS` (macOS global points, a bit per button), `menubar shown|hidden`, `scroll DX DY` (lines),
+//!   `carry X Y` (a drag that began on display 1 left the desktop window at that display 1 point).
 //! The agent sends:
 //!   `display D2W D2H D2X D2Y ID` (display 2 as it was made),
 //!   `windows SEQ N`, then N lines `w WID PID LAYER X Y W H ORDER TITLE` (the windows on display 2, front to back;
@@ -31,15 +32,47 @@ pub struct Win {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    Layout { win_virtual: Rect, desktop: Rect, dpi: u32 },
+    Layout {
+        win_virtual: Rect,
+        desktop: Rect,
+        dpi: u32,
+    },
     Raise(u32),
-    Move { wid: u32, x: f64, y: f64 },
+    Move {
+        wid: u32,
+        x: f64,
+        y: f64,
+    },
     Close(u32),
     Minimize(u32),
-    Pointer { x: f64, y: f64, buttons: u32 },
+    Pointer {
+        x: f64,
+        y: f64,
+        buttons: u32,
+    },
     Menubar(bool),
-    Display { w: u32, h: u32, x: i32, y: i32, id: u32 },
-    Windows { seq: u64, list: Vec<Win> },
+    /// The wheel: lines, + up and right
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// A drag that began on display 1 left the desktop window at this display 1 point: the window under it goes to
+    /// display 2 at the same screen place and the drag goes on there
+    Carry {
+        x: f64,
+        y: f64,
+    },
+    Display {
+        w: u32,
+        h: u32,
+        x: i32,
+        y: i32,
+        id: u32,
+    },
+    Windows {
+        seq: u64,
+        list: Vec<Win>,
+    },
     Gone,
 }
 
@@ -123,6 +156,8 @@ pub fn format(m: &Msg) -> String {
         Msg::Minimize(w) => format!("minimize {w}\n"),
         Msg::Pointer { x, y, buttons } => format!("pointer {x} {y} {buttons}\n"),
         Msg::Menubar(shown) => format!("menubar {}\n", if *shown { "shown" } else { "hidden" }),
+        Msg::Scroll { dx, dy } => format!("scroll {dx} {dy}\n"),
+        Msg::Carry { x, y } => format!("carry {x} {y}\n"),
         Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
         Msg::Windows { seq, list } => {
             let mut s = format!("windows {seq} {}\n", list.len());
@@ -243,6 +278,20 @@ impl Reader {
                     _ => return Err(ProtoError(format!("menubar shown|hidden: {line:?}"))),
                 }
             }
+            "scroll" => {
+                fields(line, &f, 3)?;
+                Msg::Scroll {
+                    dx: num(f[1], line)?,
+                    dy: num(f[2], line)?,
+                }
+            }
+            "carry" => {
+                fields(line, &f, 3)?;
+                Msg::Carry {
+                    x: num(f[1], line)?,
+                    y: num(f[2], line)?,
+                }
+            }
             "display" => {
                 fields(line, &f, 6)?;
                 Msg::Display {
@@ -348,6 +397,8 @@ mod tests {
             },
             Msg::Menubar(true),
             Msg::Menubar(false),
+            Msg::Scroll { dx: -3, dy: 2 },
+            Msg::Carry { x: 1279.5, y: 15.0 },
             Msg::Display {
                 w: 4480,
                 h: 1440,
