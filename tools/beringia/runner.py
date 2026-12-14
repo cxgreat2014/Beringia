@@ -28,6 +28,18 @@ RUN_RE = re.compile(r"^BERINGIA_RUN\s+(\S+)$")
 PHASE_RE = re.compile(r"^BERINGIA_PHASE\s+(\S+)\s+(done|failed)(?:\s+\S+)?(?:\s+(.*))?$")
 
 
+def root_argv(argv: list, euid: int, env) -> Optional[list]:
+    """How `beringia start`/`stop` runs again as root when a user called it (the control panel runs as the
+    distribution's user; macOS's entry, scripts/run/desktop.sh, and the run's state in /run are root's): through
+    `sudo -n` (the runtime's user may, without a password: cargo xtask release), keeping the user's configuration
+    (config.py finds it through SUDO_USER) and the run's settings. None when it already is root, or when a test's
+    stand-in entry (BERINGIA_DESKTOP_SCRIPT) runs."""
+    if euid == 0 or env.get("BERINGIA_DESKTOP_SCRIPT"):
+        return None
+    return ["sudo", "-n", "--preserve-env=BERINGIA_CONFIG,BERINGIA_INSTANCE,BERINGIA_EMIT_PHASES", sys.executable,
+            "-I"] + list(argv)
+
+
 def _state_dir(instance: int = 0) -> pathlib.Path:
     override = os.environ.get("BERINGIA_STATE_DIR")
     if override:

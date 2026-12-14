@@ -205,5 +205,22 @@ exit 130
         self.assertEqual(data["run_id"], "20261211-123456")
 
 
+
+class TestAsRoot(unittest.TestCase):
+    """start and stop run macOS's entry, which only root may (scripts/run/desktop.sh): the control panel calls them as
+    the distribution's user, so they go through sudo, keeping the user's configuration."""
+    CLI = ["/opt/beringia/tools/beringia/beringia", "start", "--json"]
+
+    def test_a_user_goes_through_sudo_with_the_settings_kept(self):
+        argv = brunner.root_argv(self.CLI, 1000, {})
+        self.assertEqual(argv[:2], ["sudo", "-n"])
+        self.assertIn("--preserve-env=BERINGIA_CONFIG,BERINGIA_INSTANCE,BERINGIA_EMIT_PHASES", argv)
+        self.assertEqual(argv[-3:], self.CLI)
+
+    def test_root_and_a_test_entry_run_as_they_are(self):
+        self.assertIsNone(brunner.root_argv(self.CLI, 0, {}))
+        self.assertIsNone(brunner.root_argv(self.CLI, 1000, {"BERINGIA_DESKTOP_SCRIPT": "/tmp/fake"}))
+
+
 if __name__ == "__main__":
     unittest.main()

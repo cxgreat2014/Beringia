@@ -856,6 +856,10 @@ def main():
         if _dir not in sys.path:
             sys.path.insert(0, _dir)
         import runner as _brunner
+        if args.cmd in ("start", "stop"):
+            again = _brunner.root_argv([os.path.realpath(__file__)] + sys.argv[1:], os.geteuid(), os.environ)
+            if again:
+                os.execvp(again[0], again)
         if args.instance is None:
             args.instance = int(os.environ.get("BERINGIA_INSTANCE") or 0)
         return {"start": _brunner.cmd_start, "stop": _brunner.cmd_stop, "status": _brunner.cmd_status}[args.cmd](args)
