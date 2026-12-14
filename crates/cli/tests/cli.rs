@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The command line's contract: what scripts and the launcher rely on.
+#![cfg(unix)]
 use std::path::PathBuf;
 use std::process::{Command, Output};
 

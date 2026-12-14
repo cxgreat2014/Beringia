@@ -79,8 +79,8 @@ fn the_sign_in_launch_starts_macos() {
     ));
     assert!(!beringia_app::autostart::launched_at_sign_in(Vec::<String>::new()));
     assert_eq!(
-        beringia_app::autostart::command_line(std::path::Path::new(r"C:\Program Files\Beringia\beringia.exe")),
-        r#""C:\Program Files\Beringia\beringia.exe" --autostart"#
+        beringia_app::autostart::command_line(std::path::Path::new(r"C:\Program Files\Beringia\beringia-ui.exe")),
+        r#""C:\Program Files\Beringia\beringia-ui.exe" --autostart"#
     );
     for (autostart, want) in [(true, vec![Action::Start]), (false, vec![])] {
         let mut a = app();

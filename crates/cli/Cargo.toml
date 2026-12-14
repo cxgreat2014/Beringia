@@ -8,10 +8,16 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+clap.workspace = true
+
+# Windows' beringia.exe is crates/winhost's restart and watchdog task; the rest is WSL's (and macOS's image tools)
+[target.'cfg(windows)'.dependencies]
+beringia-winhost = { path = "../winhost" }
+
+[target.'cfg(unix)'.dependencies]
 beringia-abi = { path = "../abi" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
-clap.workspace = true
 libc = "0.2"
 lzma-rs = "0.3"
 flate2 = "1"
@@ -21,5 +27,5 @@ roxmltree = "0.20"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_json.workspace = true
 
-[dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 beringia-testdata = { path = "../testdata" }

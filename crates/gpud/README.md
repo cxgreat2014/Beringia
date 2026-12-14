@@ -166,7 +166,7 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
 - Waits: `server.c` runs every wait on a thread it creates for it, so that what the wait needs can still arrive.
   gpud's `pthread_create` (`src/hooks.rs`, `gpud_spawn`) answers the wait of a command buffer that is done already at once, and gives the others
   to threads that stay (one per wait in progress).
-- It warns if run as root. It needs `/dev/dxg` and the device (0600; `boot.sh` gives it to the tree's owner), nothing
+- It warns if run as root. It needs `/dev/dxg` and the device (0600; `beringia boot` gives it to the tree's owner), nothing
   else. Keeping it off XNU's CPUs is the launcher's job (`taskset`).
 
 ## /dev/beringia-gpu (native/linux/host/gpu.c)
@@ -174,7 +174,7 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
 Part of each instance's host module ([ADR 0009](../../docs/adr/0009-two-instances.md)): `gpu.o` is in `native/linux/host/Kbuild`'s
 list, so `beringia_host.ko` has `/dev/beringia-gpu` and `beringia_host1.ko` `/dev/beringia-gpu1`, and the exports are
 in `host.h`'s rename list (`bh1_gpu_*`, `bh1_device_event*` for instance 1). The loader dispatches calls 39-41 to its
-own host, and resets the rings when it unloads. `boot.sh` gives the device to the tree's owner, and `stop.sh` ends a
+own host, and resets the rings when it unloads. `beringia boot` gives the device to the tree's owner, and `beringia stop --run` ends a
 daemon that still holds it before it unloads the host module (which its open file holds). The user-space interface
 is [`gpu_dev.h`](../../native/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
 

@@ -95,9 +95,9 @@ stop_side() { kill -TERM "$side_pid" 2>/dev/null; wait "$side_pid" 2>/dev/null |
 
 # ---- image patch --------------------------------------------------------------------------------
 mac=$BERINGIA_BUILD/tools/macos
-# One && chain, the short boot's window list and the last step grouped into it: experiment.sh stops the run when the
+# One && chain, the short boot's window list and the last step grouped into it: beringia experiment stops the run when the
 # command fails, so no step may sit behind an || or before a command whose success would stand for it
-# (tests/tools/test_display_acceptance_image_patch.py). The mount is the golden container's Data volume alone (experiment.sh,
+# (tests/tools/test_display_acceptance_image_patch.py). The mount is the golden container's Data volume alone (beringia experiment,
 # tools/disk/container-mount.sh), so every step writes the Data volume: test instrumentation, preferences, TCC, the
 # account; nothing here changes the operating system on the System volume (tests/tools/test_image_patch_data_only.py).
 patch="patch() { m=\$1; \
@@ -115,7 +115,7 @@ python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/li
 python3 -I tools/disk/remote-login.py \"\$m\" && \
 if [ \"$read_whole\" = 1 ]; then touch \"\$m/private/var/tmp/xm2v-read-whole\"; else rm -f \"\$m/private/var/tmp/xm2v-read-whole\"; fi; }; patch"
 
-say "booting (experiment.sh --keep-running)"
+say "booting (beringia experiment --keep-running)"
 shots=60,120,180
 [ "$boot_only" = 1 ] && shots=60,120
 [ "$boot_seconds" -gt 0 ] && shots=$boot_seconds

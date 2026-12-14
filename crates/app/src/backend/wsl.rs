@@ -510,7 +510,7 @@ impl WslBackend {
                     if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
                         let _ = t.send(Event::Doctor { checks });
                     }
-                    // BERINGIA_DEV_QUEUE (beringia.exe's own environment) wins over the config key
+                    // BERINGIA_DEV_QUEUE (beringia-ui.exe's own environment) wins over the config key
                     queue = std::env::var("BERINGIA_DEV_QUEUE")
                         .ok()
                         .or_else(|| c.output(&["config", "get", "dev.queue"]))
@@ -698,7 +698,7 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
     }
 }
 
-/// The desktop's window: beringia-windows.exe (beside beringia.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
+/// The desktop's window: beringia-windows.exe (beside beringia-ui.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
     {

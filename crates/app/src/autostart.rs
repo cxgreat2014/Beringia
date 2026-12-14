@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! 登录 Windows 时启动 macOS (the configuration page's startup.autostart): beringia.exe in the user's Run key
+//! 登录 Windows 时启动 macOS (the configuration page's startup.autostart): beringia-ui.exe in the user's Run key
 //! (HKCU\Software\Microsoft\Windows\CurrentVersion\Run, value "Beringia"), started with `--autostart`: it stays in the
 //! tray and starts macOS once WSL answers. The Run key needs no administrator (a Task Scheduler log-on task does).
 use std::path::Path;
@@ -89,7 +89,7 @@ pub fn set(line: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// Make the Run value say what the configuration says, for this beringia.exe (it may have moved).
+/// Make the Run value say what the configuration says, for this beringia-ui.exe (it may have moved).
 #[cfg(windows)]
 pub fn sync(on: bool) -> Result<(), String> {
     let want = if on {

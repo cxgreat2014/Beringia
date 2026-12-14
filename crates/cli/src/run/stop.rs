@@ -169,7 +169,7 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
             .collect();
         return Err(format!(
             "the modules of instance {bi} are still loaded ({} ) - the run stays armed; if rmmod keeps failing, \
-             restart WSL from Windows (scripts/run/wsl-restart.ps1 -Force)",
+             restart WSL from Windows (beringia.exe wsl restart --force)",
             mods.join(" ")
         ));
     }

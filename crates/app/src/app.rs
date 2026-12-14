@@ -36,7 +36,7 @@ pub struct NewDiskForm {
 
 /// Where 重新安装 is after its downloads: the sheet was opened from it (`asked`), the disk it made (`disk`), macOS
 /// ran from that disk (`booted`), the snapshot after it was asked for (`snapshot`). Not kept across restarts of
-/// beringia.exe: the disk and its snapshots are, and they are what the steps show again.
+/// beringia-ui.exe: the disk and its snapshots are, and they are what the steps show again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Install {
     pub asked: bool,
@@ -215,7 +215,7 @@ impl App {
             let was_running = matches!(self.model.machine.power, Power::Running { .. });
             self.model.apply_all(events);
             ui.ctx().request_repaint();
-            // macOS stopped: its last picture is kept for the off state, also across restarts of beringia.exe
+            // macOS stopped: its last picture is kept for the off state, also across restarts of beringia-ui.exe
             if was_running && !matches!(self.model.machine.power, Power::Running { .. }) {
                 if let (Some(t), Some(path)) = (&self.model.preview, crate::preview::last_screen_path()) {
                     let _ = crate::preview::save_png(t, &path);

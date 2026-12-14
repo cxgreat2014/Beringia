@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # A release (docs/release.md): the maintainer builds the runtime package on the machine where the display path's
 # acceptance passed (`cargo xtask release`: it refuses without that gate) and puts it with its SHA256SUMS on a draft
-# release named after the tag; pushing the tag runs this. Here beringia.exe is built from the tag's source, the runtime
+# release named after the tag; pushing the tag runs this. Here beringia-ui.exe (the control panel) is built from the tag's source, the runtime
 # package is checked as a user's machine gets it (its digest, the scan for Apple's files, its RELEASE, the CLI in a
 # chroot), and the program and a SHA256SUMS over both are attached. The maintainer publishes the draft; a running
 # control panel offers only published releases (crates/app/src/selfupdate.rs).
@@ -24,17 +24,17 @@ jobs:
         run: |
           v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "beringia-app"))')
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag $GITHUB_REF_NAME is not crates/app's version $v"; exit 1; }
-      - name: beringia.exe (MinGW-w64, as cargo xtask windows builds it)
+      - name: beringia-ui.exe (MinGW-w64, as cargo xtask windows builds it)
         run: |
           sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
           rustup target add x86_64-pc-windows-gnu
           cargo build --release --locked -p beringia-app --target x86_64-pc-windows-gnu \
             --config 'target.x86_64-pc-windows-gnu.linker="x86_64-w64-mingw32-gcc"'
-          mkdir -p dist && cp target/x86_64-pc-windows-gnu/release/beringia-app.exe dist/beringia.exe
+          mkdir -p dist && cp target/x86_64-pc-windows-gnu/release/beringia-ui.exe dist/beringia-ui.exe
       - uses: actions/upload-artifact@v4
         with:
           name: beringia-exe
-          path: dist/beringia.exe
+          path: dist/beringia-ui.exe
 
   runtime:
     needs: program
@@ -59,8 +59,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y zstd
           cargo build --locked -p xtask
           for p in rel/beringia-runtime-*.tar.zst; do sudo target/debug/xtask release --check "$p"; done
-      - name: beringia.exe and SHA256SUMS on the release
+      - name: beringia-ui.exe and SHA256SUMS on the release
         run: |
           (cd rel && grep ' beringia-runtime-.*\.tar\.zst$' SHA256SUMS) > dist/SHA256SUMS
-          (cd dist && sha256sum beringia.exe >> SHA256SUMS && cat SHA256SUMS)
-          gh release upload "$TAG" dist/beringia.exe dist/SHA256SUMS --clobber
+          (cd dist && sha256sum beringia-ui.exe >> SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" dist/beringia-ui.exe dist/SHA256SUMS --clobber

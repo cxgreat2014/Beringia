@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The system disk's VHDX operations of beringia.exe (src/vhdx.rs) from a command line, for acceptance jobs that drive
+//! The system disk's VHDX operations of beringia-ui.exe (src/vhdx.rs) from a command line, for acceptance jobs that drive
 //! a real disk through a boot (r0 plan 2026-12-14-gui-v1, G3 acceptance) and for developers:
 //!   vhdx-tool create PATH GIB sparse|fixed | child CHILD PARENT | resize PATH GIB | compact PATH | info PATH
 //! Prints one JSON line (info) or "ok"; exit 1 with the error otherwise. Windows only.

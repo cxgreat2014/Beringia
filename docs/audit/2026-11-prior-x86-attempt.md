@@ -18,7 +18,7 @@ the rest was not continued, so the same paths are not taken again.
 | The Linux build of x86_64 XNU (DroidVM build support, LLVM compatibility, two stand-in private headers) | `patches/xnu/build/` (verified on a pristine tag) |
 | Stack alignment: Linux runs on 8-byte-aligned stacks, XNU code uses aligned SSE stores (16 bytes) | world-switch entry aligns the stack |
 | `panic_on_oops=0` and synchronous trace files on the Windows side for crash forensics | `docs/setup/wsl2.md` |
-| `wsl --shutdown --force` when the VM wedges | `scripts/run/wsl-restart.ps1 -Force` |
+| `wsl --shutdown --force` when the VM wedges | `beringia.exe wsl restart --force` |
 | Version pairing: 25A353 ↔ `xnu-12377.1.9` (from the KDK and the boot KC) | ADR 0006 |
 | Acquisition and verification of the 25A353 Intel assets (BootKC, trust caches, recovery ramdisk, OTA payload) | `scripts/assets/`, `docs/setup/macos-assets.md` |
 

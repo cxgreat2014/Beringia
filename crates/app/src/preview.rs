@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The overview's picture of macOS: the desktop surface of the VAIL section beringia-relay writes (crates/windows,
 //! `vail`), scaled down to a thumbnail twice a second while macOS runs; the last one kept as a PNG, shown while it is
-//! off (also after beringia.exe starts again).
+//! off (also after beringia-ui.exe starts again).
 use std::path::Path;
 
 use beringia_windows::vail::{View, DESKTOP};

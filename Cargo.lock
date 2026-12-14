@@ -519,6 +519,7 @@ dependencies = [
  "beringia-core",
  "beringia-image",
  "beringia-testdata",
+ "beringia-winhost",
  "clap",
  "flate2",
  "libc",
@@ -658,6 +659,16 @@ dependencies = [
  "beringia-abi",
  "beringia-shots",
  "beringia-wire",
+ "windows",
+]
+
+[[package]]
+name = "beringia-winhost"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "libc",
+ "sha2",
  "windows",
 ]
 

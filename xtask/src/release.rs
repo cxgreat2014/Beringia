@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! `cargo xtask release --version VER [--kernel KVER] [--out DIR]`: the runtime package, the WSL distribution a user's
-//! `beringia.exe` imports (`wsl --import Beringia … beringia-runtime-<VER>-wsl<KVER>.tar.zst`; docs/release.md,
-//! docs/adr/0014-distribution.md), and beringia.exe beside it, with SHA256SUMS over both.
+//! `beringia-ui.exe` imports (`wsl --import Beringia … beringia-runtime-<VER>-wsl<KVER>.tar.zst`; docs/release.md,
+//! docs/adr/0014-distribution.md), and beringia-ui.exe beside it, with SHA256SUMS over both.
 //!
 //! The package is Canonical's Ubuntu 24.04 WSL root file system (pinned by SHA-256, [`BASE_URL`]) with:
 //! - the packages Beringia's scripts and its local builds need ([`PACKAGES`]; LLVM 21 from apt.llvm.org, as on the
@@ -126,7 +126,7 @@ pub fn package_name(version: &str, kernel: &str) -> String {
     format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
 }
 
-/// A release's version must be the workspace's (crates/app's, the version a running beringia.exe reports): a panel
+/// A release's version must be the workspace's (crates/app's, the version a running beringia-ui.exe reports): a panel
 /// at another version than its release's tag would offer that release again on every check.
 pub fn check_version(release: &str, workspace: &str) -> Result<(), String> {
     if release == workspace {
@@ -469,7 +469,7 @@ fn smoke(rootfs: &Path) -> Result<(), String> {
     )
 }
 
-/// `cargo xtask release --check PACKAGE`: a package as a user's beringia.exe gets it.
+/// `cargo xtask release --check PACKAGE`: a package as a user's beringia-ui.exe gets it.
 fn check(pkg: &Path) -> Result<(), String> {
     if String::from_utf8_lossy(&cmd_out("id", &["-u"])?).trim() != "0" {
         return Err("run as root (a chroot)".into());
@@ -626,7 +626,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             apfs.clone(),
             cli.clone(),
             work.join("gpu/dzn/dzn_icd.json"),
-            build.join("windows/beringia.exe"),
+            build.join("windows/beringia-ui.exe"),
         ])
         .filter(|p| !p.exists())
         .map(|p| p.display().to_string())
@@ -783,10 +783,11 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         q(&rootfs),
         q(&out.join(&name))
     ))?;
-    // beringia.exe, as `cargo xtask windows` built it from the same commit (the gate checked the windows artifact)
-    fs::copy(build.join("windows/beringia.exe"), out.join("beringia.exe")).map_err(|e| format!("beringia.exe: {e}"))?;
+    // beringia-ui.exe, as `cargo xtask windows` built it from the same commit (the gate checked the windows artifact)
+    fs::copy(build.join("windows/beringia-ui.exe"), out.join("beringia-ui.exe"))
+        .map_err(|e| format!("beringia-ui.exe: {e}"))?;
     let mut sums = String::new();
-    for f in [name.as_str(), "beringia.exe"] {
+    for f in [name.as_str(), "beringia-ui.exe"] {
         let p = out.join(f);
         if p.is_file() {
             sums.push_str(&sums_line(&sha256(&p)?, f));

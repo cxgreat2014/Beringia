@@ -15,9 +15,9 @@ BERINGIA_NO_BUILD=1 bash beringia boot [N]
 bash beringia stop --run
 ```
 
-`boot.sh` installs the unstripped kernel to `/lib/firmware/beringia/kernel`, creates a run directory (below), arms the
+`beringia boot` installs the unstripped kernel to `/lib/firmware/beringia/kernel`, creates a run directory (below), arms the
 watchdog, loads `beringia_host.ko` with the carve-outs, then `beringia_xnu.ko`, and prints XNU's console. XNU keeps
-running after the script returns. Settings (in `local.env` or the environment; see the header of `boot.sh`):
+running after the command returns. Settings (in `local.env` or the environment; see `crates/cli/src/run/boot.rs`):
 
 | Variable | Effect |
 |---|---|
@@ -26,7 +26,7 @@ running after the script returns. Settings (in `local.env` or the environment; s
 | `BERINGIA_RAMDISK` | optional HFS+/APFS image loaded as memdev `pmd0`, with `rd=md0` appended. |
 | `BERINGIA_DISK` | optional raw host file exposed through BeringiaDisk as block unit 0. For the recovery container, add `rd=disk0` to `BERINGIA_BOOT_ARGS`. |
 | `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `beringia disk copy` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.container.img`, set in `scripts/lib/env.sh` for every entry point; local.env may name another image; empty: no copy. |
-| `BERINGIA_RUN_ID`, `BERINGIA_NOTE` | the run's id (default: the date and time) and a note for `meta.txt`; `experiment.sh` sets both. |
+| `BERINGIA_RUN_ID`, `BERINGIA_NOTE` | the run's id (default: the date and time) and a note for `meta.txt`; `beringia experiment` sets both. |
 | `BERINGIA_OSK_FILE` | the DSMOS key from your own Mac, for BeringiaSMC ([setup/macos-assets.md](setup/macos-assets.md)); `meta.txt` records only whether one was supplied. |
 | `BERINGIA_FB` | the boot framebuffer, `WIDTHxHEIGHT` at 32 bpp (default: the loader's, 1280x800; empty: none). See "The screen" below. |
 | `BERINGIA_WIN_DIR` | e.g. `/mnt/c/Users/<you>/xnu-work`: per-run directories and the watchdog's marker live here. |
@@ -37,27 +37,27 @@ running after the script returns. Settings (in `local.env` or the environment; s
 It also sets `kernel.panic_on_oops=0` (an oops in a module thread does not reset the VM) and the console log level to
 7, so Beringia's `pr_info` lines reach the console and therefore the host-side console log. The values these settings
 had before the first boot are saved in `/mnt/wsl/beringia/host-settings` (`/run/beringia/` outside WSL2: the machine's
-state, shared by all distributions), and `stop.sh` puts them back (otherwise a later,
-unrelated stall would still reset the whole VM); with two instances running, the last one to stop does. `boot.sh` builds the modules as the owner of the tree even when it
+state, shared by all distributions), and `beringia stop --run` puts them back (otherwise a later,
+unrelated stall would still reset the whole VM); with two instances running, the last one to stop does. `beringia boot` builds the modules as the owner of the tree even when it
 runs as root.
 
 One XNU per instance at a time ([ADR 0009](adr/0009-two-instances.md): instance 1's paths below have a 1 added,
-`/run/beringia1/`, `run1.lock`, `run1/armed`): `boot.sh` and `stop.sh` serialize on `/run/beringia/run.lock`
-(`BERINGIA_LOCK_WAIT` seconds, default 600), and `boot.sh` refuses to start while the modules of an earlier run of
+`/run/beringia1/`, `run1.lock`, `run1/armed`): `beringia boot` and `beringia stop --run` serialize on `/run/beringia/run.lock`
+(`BERINGIA_LOCK_WAIT` seconds, default 600), and `beringia boot` refuses to start while the modules of an earlier run of
 the instance are still loaded, or while another instance holds memory or CPUs the run needs. End that run with
-`stop.sh` first; its evidence stays in its own run directory. From that check through both insmods, every `boot.sh`
-(and `selftest.sh`), of either instance and in any distribution, takes its turn under `/mnt/wsl/beringia/boot.lock`.
+`beringia stop --run` first; its evidence stays in its own run directory. From that check through both insmods, every `beringia boot`
+(and `beringia selftest`), of either instance and in any distribution, takes its turn under `/mnt/wsl/beringia/boot.lock`.
 The WSL distributions of one VM share its kernel and
 its carve-outs but each has its own `/run`, so with `BERINGIA_WIN_DIR` a run also holds `$BERINGIA_WIN_DIR/run.lock`,
-a directory on the Windows side, from `boot.sh` until `stop.sh`. Its `owner` file names the distribution, the run and
-the VM's boot. A lock from an earlier boot of the VM is stale and taken over; `stop.sh` removes the lock when it ends
+a directory on the Windows side, from `beringia boot` until `beringia stop --run`. Its `owner` file names the distribution, the run and
+the VM's boot. A lock from an earlier boot of the VM is stale and taken over; `beringia stop --run` removes the lock when it ends
 a loaded run, or when its own distribution took it. This works across distributions that use the same
 `BERINGIA_WIN_DIR`.
 
-`stop.sh` ends a run the way a power key would, not by pulling the plug: it writes `1` to the module parameter
+`beringia stop --run` ends a run the way a power key would, not by pulling the plug: it writes `1` to the module parameter
 `shutdown`, the kernel sends launchd SIGTERM (patch 0047), launchd shuts the system down — logd flushes its buffer,
 the volumes are unmounted — and calls `reboot(2)`, which reaches `halt_all_cpus`; the module's `state` parameter then
-reads `halted`. If that does not happen in `BERINGIA_SHUTDOWN_WAIT` seconds (default 60), `stop.sh` writes
+reads `halted`. If that does not happen in `BERINGIA_SHUTDOWN_WAIT` seconds (default 60), `beringia stop --run` writes
 `escalate`, and the kernel runs the BSD shutdown itself (`reboot_kernel`, `BERINGIA_ESTOP_WAIT`, default 30), before
 it unloads the modules anyway. `BERINGIA_SHUTDOWN=0` unloads at once, for a run that is known to be wedged.
 
@@ -136,7 +136,7 @@ diagnostic NMI, for the spin (which that NMI ends); B for the block. `sudo tests
 spin's end without a stop: it halts the running XNU with `debug_halt_spin=N` and wants CPU N out of the foreign world
 within `wedge_secs` + 5 s. Before the fix a diagnostic NMI went in and out of XNU, and a CPU spinning on a spin lock
 after a real halt (run `20261213-200519`) stayed until Linux's RCU stall detector panicked WSL, 21 s after the halt,
-before `stop.sh` came.
+before `beringia stop --run` came.
 
 ### The run-time wedge watch
 
@@ -454,13 +454,13 @@ start from different conditions. Keep one **golden image** that is never booted,
 
 ```sh
 sudo chattr +i "$BERINGIA_GOLDEN"           # once; not even root writes to it by accident
-# per run (boot.sh does this itself when BERINGIA_GOLDEN is set and BERINGIA_DISK is not):
+# per run (beringia boot does this itself when BERINGIA_GOLDEN is set and BERINGIA_DISK is not):
 sudo beringia disk copy RUN_ID        # a snapshot, /dev/mapper/beringia-RUN_ID (BERINGIA_DISK_MODE=copy: a
                                             # sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img); prints the path
 sudo beringia disk attach RUN_ID   # a kept run's disk, its snapshot made again after a WSL restart
 ```
 
-`disk-copy.sh` keeps at most `BERINGIA_KEEP_COPIES` (2) disks per instance (snapshots by default, copies with
+`beringia disk copy` keeps at most `BERINGIA_KEEP_COPIES` (2) disks per instance (snapshots by default, copies with
 `BERINGIA_DISK_MODE=copy`): it deletes older ones before it makes the new one, then trims the file system. The evidence of every run stays in its run directory. Each copy is about 31 GB on WSL's virtual disk,
 which grows on the Windows drive and gives space back only when it is sparse (`wsl --manage DISTRO --set-sparse true`);
 when that drive fills up, the whole distribution fails with I/O errors (2026-12-01). To change the image, change the golden one deliberately (`chattr -i`, mount, change,
@@ -606,7 +606,7 @@ objdump -D -b binary -m i386:x86-64 --adjust-vma=0x10dbe4a00 code.bin
 ## macOS's own logs
 
 macOS keeps its unified log (tracev3), launchd's log and its crash reports on the system image. After a run (the
-image is in use while XNU runs), copy them out as root (`experiment.sh` does this itself):
+image is in use while XNU runs), copy them out as root (`beringia experiment` does this itself):
 
 ```sh
 sudo env BERINGIA_UNIFIEDLOG=/path/to/unifiedlog_iterator BERINGIA_APFS_KO=/path/to/linux-apfs-rw/apfs.ko \
@@ -622,8 +622,8 @@ it yourself: `cargo build --release` in `examples/unifiedlog_iterator` of a chec
 copy of the golden image holds one boot; on an image booted again, filter by the newest `boot_uuid`, or empty the logs
 after harvesting with `--clear`.
 
-`stop.sh` ends a run with a real shutdown (patch 0047) and logd flushes on the way, but its newest entries still live
-in memory until then; `experiment.sh` waits `--settle` seconds (default 30) before stopping for that reason.
+`beringia stop --run` ends a run with a real shutdown (patch 0047) and logd flushes on the way, but its newest entries still live
+in memory until then; `beringia experiment` waits `--settle` seconds (default 30) before stopping for that reason.
 
 ### Migrated log archives (`refs.tsv`)
 
@@ -697,7 +697,7 @@ and, for a new image, the PNG); unset, it costs nothing ([crates/gpud/README.md]
 | `beringia_host.ko wedge_secs=3 wedge_nmis=3`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs; `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](#the-run-time-wedge-watch)). |
 | `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
-| `beringia_host.ko selftest_msr=1` | self-test: each test CPU's kernel writes IA32_CSTAR, as a hosted kernel writes its syscall MSRs, and reads it and its TSC_AUX back after every host call: they must stay its own whatever Linux ran on that CPU meanwhile. With `BERINGIA_SELFTEST_USER=1`, `selftest.sh` also keeps a user process returning to user mode on each of the test's Linux CPUs (`tests/host/user_return_check.py`): its CPU number, which the vDSO takes from TSC_AUX, must always be right, and the test must count returns that put Linux's MSRs back. After every self-test the syscall MSRs, TSC_AUX and IA32_PAT of those Linux CPUs must be what they were before it. |
+| `beringia_host.ko selftest_msr=1` | self-test: each test CPU's kernel writes IA32_CSTAR, as a hosted kernel writes its syscall MSRs, and reads it and its TSC_AUX back after every host call: they must stay its own whatever Linux ran on that CPU meanwhile. With `BERINGIA_SELFTEST_USER=1`, `beringia selftest` also keeps a user process returning to user mode on each of the test's Linux CPUs (`tests/host/user_return_check.py`): its CPU number, which the vDSO takes from TSC_AUX, must always be right, and the test must count returns that put Linux's MSRs back. After every self-test the syscall MSRs, TSC_AUX and IA32_PAT of those Linux CPUs must be what they were before it. |
 | `beringia_host.ko selftest_trip_ns=N` | self-test: fails when the shortest round trip of a yield, timed by the test kernel, is over N ns (it is always reported). About 1.4 us in a Hyper-V guest; one instruction of the switch that the hypervisor intercepts adds 0.3 us or more. |
 | `beringia_host.ko selftest_tr=1` | self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was ([NMIs in a host call](#nmis-in-a-host-call)). |
 | `beringia_host.ko selftest_nmi=N` | self-test: N software NMIs into the test kernel's host calls, at all four points of `debug_hc_nmi`; each must be held, handed to Linux and claimed ([NMIs in a host call](#nmis-in-a-host-call)). |
@@ -712,7 +712,7 @@ and, for a new image, the PNG); unset, it costs nothing ([crates/gpud/README.md]
 | `beringia_xnu.ko disk=PATH` | a raw host file used by BeringiaDisk (block unit 0); opened read/write when possible, otherwise read-only. |
 | `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1` (`cpus=N` would cap XNU below `ncpus`). |
 | `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1); hosted CPU *i* runs on Linux CPU N + *i*. |
-| `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `boot.sh` passes `BERINGIA_NCPUS`. |
+| `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `beringia boot` passes `BERINGIA_NCPUS`. |
 | `beringia_host.ko statecheck_us=1000` | (default; writable) the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU, and once more when the CPU's run ends; 0 reads them at every foreign-world exit. Under a hypervisor each read leaves the guest (about 0.3 us on Hyper-V, `tools/perf/hvcost.sh`). An MSR Linux never writes once it runs is compared with its value at the CPU's start, so a change is found at the next check wherever it was made; IA32_DEBUGCTL and the PMU controls, which Linux writes itself, are compared within the round trips that check (`native/linux/host/arch/x86_64/world.c`). |
 | `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`native/linux/host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
 | `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0063: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `tools/perf/hcstats.py RUN_DIR` gives each kind's world-switch cost. |
@@ -724,10 +724,10 @@ If WSL stops responding (an XNU or world-switch bug can wedge the guest), restar
 path (next section), forced:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File $env:USERPROFILE\xnu-work\beringia-wsl-restart.ps1 -Force -Reason wedged
+& $env:USERPROFILE\xnu-work\beringia.exe wsl restart --force --reason wedged
 ```
 
-`-Force` is `wsl --shutdown --force` (plain `--shutdown` can block forever on a stuck instance); from Git Bash, During an armed run the watchdog shuts the VM down for you, after saving the
+`--force` is `wsl --shutdown --force` (plain `--shutdown` can block forever on a stuck instance). During an armed run the watchdog shuts the VM down for you, after saving the
 evidence (below), and runq-service restarts it. Afterwards, read the run directory (the console log first), then boot
 again.
 
@@ -743,36 +743,39 @@ not for deletion, and never truncates or rewrites it (microsoft/WSL `src/windows
 `WslCoreVm::Initialize`; on this machine a `DELETE` open of the live log is a sharing violation and a `FILE_WRITE_DATA`
 open is not). So it is not started again when the VM starts or crashes: from 2026-11-26 to 2026-12-07 it grew to 2.9 GB
 over 120 Linux boots. It can only be renamed while the VM is down, so it is rotated at our own restarts, all of which go
-through `scripts/run/wsl-restart.ps1` (Windows PowerShell; `scripts/run/install-watchdog.ps1` installs it as
-`%USERPROFILE%\xnu-work\beringia-wsl-restart.ps1`, which runs while WSL is down):
+through `beringia.exe wsl restart` (`crates/winhost/src/restart.rs`; `beringia.exe watchdog install` copies the program
+to `%USERPROFILE%\xnu-work\beringia.exe`, a Windows disk, so that it runs while WSL is down):
 
 1. `wsl --shutdown` (`--shutdown --force` after 90 s, or when the VM is still up half a minute later, or at once with
-   `-Force`), then the VM's `vmmemWSL` process gone (exit 1 if it stays);
+   `--force`), then the VM's `vmmemWSL` process gone (exit 1 if it stays);
 2. up to 60 s for the watchdog to save and disarm armed runs (it copies their part of the log when their VM goes);
 3. the log renamed to `wsl-console-<yyyyMMdd-HHmmss>.log` next to it. Not when it is still in use or a run is still
    armed: then a warning, no rotation, and the restart goes on;
 4. `wsl -d Ubuntu-24.04 -- true` (exit 2 if it fails), and a check that WSL made a new `wsl-console.log` and writes to
    it (exit 3 if not);
 5. only then, with WSL up and only after a restart that worked, the archive: only the newest rotated log stays on C:,
-   older ones go to `E:\beringia-archive\console-logs\`. A copy is written through (`FileOptions.WriteThrough`, then
+   older ones go to `E:\beringia-archive\console-logs\`. A copy is written through (`FILE_FLAG_WRITE_THROUGH`, then
    flushed to the disk) and checked by its size and by a SHA-256 read past the Windows cache (`FILE_FLAG_NO_BUFFERING`:
    E: is a USB disk with write caching, and a read-back from the cache would not show that the bytes reached it); only
    then is the C: file deleted. It stays on C:, with a warning, when `E:\beringia-archive` is missing, a copy differs,
-   or 600 s pass (`-ArchiveSeconds`); nothing is copied with `-NoArchive` or while
+   or 600 s pass (`--archive-seconds`); nothing is copied with `--no-archive` or while
    `%USERPROFILE%\xnu-work\console-archive.hold` exists (its first line, the reason, is logged): create that file to
-   keep the restarts off E:. `-ArchiveOnly` is this step alone.
+   keep the restarts off E:. `beringia.exe wsl archive-logs` is this step alone.
 
 Its log is `%USERPROFILE%\xnu-work\wsl-restart.log`; exit status 0 (warnings in the log), 1 the VM did not go down, 2 it
-did not start, 3 no new console log; an unknown parameter is an error. runq-service (`r0/runq`) runs it, with
-`-NoArchive`, for its automatic restart after a wedge and, with `-IfDown` (nothing while the VM runs, no shutdown when it
+did not start, 3 no new console log. runq-service (`r0/runq`) runs it, with
+`--no-archive`, for its automatic restart after a wedge and, with `--if-down` (nothing while the VM runs, no shutdown when it
 is down), whenever it finds the distribution down and starts it again: after a crash, or after the watchdog's
-`wsl --shutdown --force` on a hang. Then it starts the archive apart (`-ArchiveOnly`), without waiting for it, so that
+`wsl --shutdown --force` on a hang. Then it starts the archive apart (`wsl archive-logs`), without waiting for it, so that
 WSL never waits on E:. A VM that resets by itself (a panic, `panic=-1`) and is started again at once by some `wsl.exe`,
 before runq-service sees it down, is not rotated there: it goes on appending to the same file, and the next rotation
-takes those bytes with the rest. `tests/run/wsl-restart.ps1` tests the script with a fake `wsl.exe`.
+takes those bytes with the rest. Without `wsl2.debugConsoleLogFile` in `.wslconfig` there is no log, and the restart only
+shuts WSL down and starts it. `crates/winhost/tests/restart.rs` tests the restart with a stand-in `wsl.exe`, VM and
+clock; `crates/cli/tests/windows.rs` runs `beringia.exe` itself with a stand-in `wsl.exe` (`cargo xtask test-windows`).
+Until 2026-12-14 this was `scripts/run/wsl-restart.ps1` (Windows PowerShell), with the same steps, files and lines.
 
 A run's copies of the log hold only its own bytes: since `b13d9a9` (2026-12-07) the watchdog copies only the run's
-part (see [The watchdog](#the-watchdog)), and `beringia console-check`, run by `experiment.sh` at the end of a
+part (see [The watchdog](#the-watchdog)), and `beringia console-check`, run by `beringia experiment` at the end of a
 run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a watchdog copy over its 64 MB cap, or
 another run's begin marker of the same instance before the run's own in `console.log`).
 
@@ -790,15 +793,16 @@ line. A line number in such a file is the old one less the lines before its firs
 
 ## The watchdog
 
-`scripts/run/wsl-watchdog.ps1` (Windows PowerShell, a scheduled task) protects **armed runs** only:
+`beringiad.exe` (`crates/winhost`; started at logon by the scheduled task `BeringiaWSLWatchdog`, as the user; until
+2026-12-14 `scripts/run/wsl-watchdog.ps1`, whose files and log lines it keeps) protects **armed runs** only:
 
-- `boot.sh` arms it by writing `$BERINGIA_WIN_DIR/run/armed` (run id, instance, run directory, distro, expiry, stop
-  script; instance 1 writes `run1/armed`) just before it loads the modules (and disarms it again if loading fails); `stop.sh` disarms it, but only once both
+- `beringia boot` arms it by writing `$BERINGIA_WIN_DIR/run/armed` (run id, instance, run directory, distro, expiry, stop
+  script; instance 1 writes `run1/armed`) just before it loads the modules (and disarms it again if loading fails); `beringia stop --run` disarms it, but only once both
   modules are really unloaded.
-- **expired** (after `BERINGIA_WATCH_MINUTES`): the watchdog runs the run's `stop.sh` itself (as root, an orderly
+- **expired** (after `BERINGIA_WATCH_MINUTES`): the watchdog runs the run's stop command (`beringia stop --run`) itself (as root, an orderly
   unload) and then disarms. It must: its 10-second probes are what keep an otherwise idle WSL VM running, and once
   they stop WSL shuts the VM down within a minute or so, which would kill a still-running XNU with its disk image
-  mounted read-write. `stop.sh` finds an expired run's directory through `$BERINGIA_WIN_DIR/run/last`.
+  mounted read-write. `beringia stop --run` finds an expired run's directory through `$BERINGIA_WIN_DIR/run/last`.
 - While nothing is armed it never runs `wsl.exe`, so it neither keeps the VM alive nor starts it again after a crash;
   it only reads the console log's length every poll, which is where the next run's part of the log begins.
 - While a run is armed it polls every 10 s: it copies the run's part of the host-side console log into the run
@@ -809,45 +813,48 @@ line. A line number in such a file is the old one less the lines before its firs
 - **vm-exited** (VM process gone or replaced, typically a panic with `panic=-1`): evidence saved, run disarmed.
 - **hang** (no answer three polls in a row, about a minute and a half): evidence saved, then
   `wsl --shutdown --force` (this kills all WSL distros), run disarmed.
-- Version 3 watches every marker (`run/armed`, `run1/armed`) as a run of its own: each is mirrored and expires on its
-  own, and its `stop.sh` runs with its `BERINGIA_INSTANCE`. A dead or hung VM is an incident of every armed run (each
-  run directory gets the evidence), and the VM is shut down once. Tested with `-DryRun -Once` on markers in a scratch
-  `-StateDir`: an expired instance 1 run disarmed while instance 0's stayed armed, and a simulated hang made an
+- It watches every marker (`run/armed`, `run1/armed`) as a run of its own: each is mirrored and expires on its
+  own, and its stop command runs with its `BERINGIA_INSTANCE`. A dead or hung VM is an incident of every armed run (each
+  run directory gets the evidence), and the VM is shut down once. Tested with `--dry-run --once` on markers in a scratch
+  `--state-dir`: an expired instance 1 run disarmed while instance 0's stayed armed, and a simulated hang made an
   incident in both run directories.
 - Evidence: `incident-*.txt`, `console-*.log` and `watchdog-*.log` in the run directory. The watchdog's own log is
   `%USERPROFILE%\xnu-work\beringia-watchdog.log` (state changes and incidents only).
 - **Console copies.** The console log covers the VM's whole lifetime (2.8 GB on 2026-12-07), and until 2026-12-07
   every armed run got all of it, twice after an incident. A run directory now gets only the run's part: the bytes
-  from the log's length at the last poll that read it before the run was first seen, so before `boot.sh` armed it (a
+  from the log's length at the last poll that read it before the run was first seen, so before `beringia boot` armed it (a
   poll that cannot open the log keeps the length it had). Each run has its own offsets, saved next to its marker
   (`run/watchdog.state`, `run1/watchdog.state`): a restarted watchdog goes on where it was, and a run whose VM changed
   meanwhile is a vm-exited incident. In the run directory:
-  - `console.log`: the run's part, appended per poll and never rewritten, up to 64 MB (`-ConsoleCapMB`), then a
+  - `console.log`: the run's part, appended per poll and never rewritten, up to 64 MB (`--console-cap-mb`), then a
     `beringia-watchdog:` note line with the byte to go on reading from in the host-side log;
   - `console-<time>.log` (an incident): the run's part, its last 64 MB if larger (the panic or stall is at the end);
     for a hang that went on printing past 64 MB, 32 MB from 16 MB before the last poll that got an answer, a note line,
     and the last 32 MB. `incident-*.txt` gives the run's part (`console_log_part`) and the bytes copied
     (`console_log_bytes`);
-  - `console-tail.log`: a run past 64 MB that ended in order (`stop.sh`, or expired): the last 64 MB that `console.log`
+  - `console-tail.log`: a run past 64 MB that ended in order (`beringia stop --run`, or expired): the last 64 MB that `console.log`
     lacks;
   - `console-before.log`: a run armed before the watchdog started, with no saved offsets: the log's last 64 MB when the
     watchdog took it over (`console.log` begins there, with a note line).
 
-  The log is known by the last 4 KB copied: when they are gone or differ, the log is a new file (`wsl-restart.ps1`
+  The log is known by the last 4 KB copied: when they are gone or differ, the log is a new file (`beringia.exe wsl restart`
   rotated it and WSL made a new one at the next start), and the copy goes on from the new log's byte 0 after a note
   line. A copy counts only the bytes that reached the file (a log that shrinks,
   a full disk), so nothing is copied twice. 64 MB: a run's part measured 0.2 to 8.7 MB in 21 of 23 consecutive runs
   from 2026-12-05 to 12-07 (the growth of the log from one run's copy to the next; 58 and 146 MB for the two with the
-  most output between them), and `experiment.sh`'s `console-run.log` was 2.1 to 7.3 MB, about 1 MB a minute: 64 MB
+  most output between them), and the experiment entry's `console-run.log` was 2.1 to 7.3 MB, about 1 MB a minute: 64 MB
   holds such a run's whole part even over the default 60-minute armed period, and for an incident far more than the
-  panic, the RCU-stall or soft-lockup backtraces and the lines that led to them. `tests/run/watchdog-console.ps1`
-  checks all of this on a fake log.
+  panic, the RCU-stall or soft-lockup backtraces and the lines that led to them. `crates/winhost/tests/watchdog.rs`
+  checks all of this on a stand-in log (and, on Windows, the real sharing rules).
 
 ```powershell
-# install or update (stops the old instance, copies the script to %USERPROFILE%\xnu-work, starts it at logon):
-powershell -ExecutionPolicy Bypass -File scripts\run\install-watchdog.ps1
-# try it without consequences: one poll / simulated hang, never shuts WSL down
-powershell -File wsl-watchdog.ps1 -DryRun -ProbeCommand 'sleep 60' -ProbeTimeoutSeconds 3 -PollSeconds 2
+# install or update: ends a running beringiad.exe, copies beringia.exe and beringiad.exe to %USERPROFILE%\xnu-work,
+# registers the logon task and starts it (`status` shows the task and the process, `uninstall` removes both)
+.\beringia.exe watchdog install
+# try it without consequences (a simulated hang; never shuts WSL down). One beringiad runs at a time: end the task's
+# first (schtasks /End /TN BeringiaWSLWatchdog). It has no console: read its log file.
+& $env:USERPROFILE\xnu-work\beringiad.exe --dry-run --probe-command 'sleep 60' --probe-timeout 3 --poll-seconds 2
 ```
 
-Run the installer from a Windows path (copy it out of `\\wsl.localhost\...` first if PowerShell refuses the UNC path).
+`cargo xtask windows` builds both into `$BERINGIA_BUILD/windows`; run `beringia.exe watchdog install` from a Windows
+path (copy the two programs out of `\\wsl.localhost\...` first if Windows refuses to start them from there).

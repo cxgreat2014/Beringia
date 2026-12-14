@@ -17,7 +17,7 @@ const LATEST: &str = r#"{
   "html_url": "https://github.com/cxgreat2014/Beringia/releases/tag/v0.2.0",
   "assets": [
     {"name": "SHA256SUMS", "size": 160, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/SHA256SUMS"},
-    {"name": "beringia.exe", "size": 44035072, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia.exe"}
+    {"name": "beringia-ui.exe", "size": 44035072, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-ui.exe"}
   ]
 }"#;
 
@@ -41,7 +41,7 @@ fn the_latest_release_offers_its_exe_with_the_sums_file() {
         o,
         Offer {
             version: "0.2.0".into(),
-            exe_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia.exe".into(),
+            exe_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-ui.exe".into(),
             exe_size: 44035072,
             sums_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/SHA256SUMS".into(),
             page: "https://github.com/cxgreat2014/Beringia/releases/tag/v0.2.0".into(),
@@ -54,7 +54,7 @@ fn the_latest_release_offers_its_exe_with_the_sums_file() {
 fn a_release_without_its_exe_or_sums_is_not_offered() {
     let no_sums = LATEST.replace("\"SHA256SUMS\"", "\"notes.txt\"");
     assert_eq!(selfupdate::offer("0.1.0", &no_sums).unwrap(), None);
-    let no_exe = LATEST.replace("\"beringia.exe\"", "\"beringia-runtime.tar.zst\"");
+    let no_exe = LATEST.replace("\"beringia-ui.exe\"", "\"beringia-runtime.tar.zst\"");
     assert_eq!(selfupdate::offer("0.1.0", &no_exe).unwrap(), None);
 }
 
@@ -71,15 +71,18 @@ fn no_release_published_yet_is_up_to_date_and_a_bad_answer_is_an_error() {
 #[test]
 fn the_exes_digest_comes_from_sha256sums() {
     let sums = "0f1e  beringia-runtime.tar.zst\n\
-                AB12CD34ef  *beringia.exe\n";
-    assert_eq!(selfupdate::sum_for(sums, "beringia.exe").as_deref(), Some("ab12cd34ef"));
+                AB12CD34ef  *beringia-ui.exe\n";
+    assert_eq!(
+        selfupdate::sum_for(sums, "beringia-ui.exe").as_deref(),
+        Some("ab12cd34ef")
+    );
     assert_eq!(selfupdate::sum_for(sums, "beringia-windows.exe"), None);
 }
 
 #[test]
 fn a_download_whose_digest_differs_is_refused() {
     let d = tmp("check");
-    let f = d.join("beringia.exe.new");
+    let f = d.join("beringia-ui.exe.new");
     std::fs::write(&f, b"abc").unwrap();
     // sha256("abc")
     let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -91,17 +94,17 @@ fn a_download_whose_digest_differs_is_refused() {
 #[test]
 fn the_running_program_is_renamed_aside_and_the_new_one_put_in_its_place() {
     let d = tmp("swap");
-    let exe = d.join("beringia.exe");
-    let new = d.join("beringia.exe.new");
+    let exe = d.join("beringia-ui.exe");
+    let new = d.join("beringia-ui.exe.new");
     std::fs::write(&exe, b"old").unwrap();
     std::fs::write(&new, b"new").unwrap();
-    std::fs::write(d.join("beringia.exe.old"), b"older").unwrap(); // a previous update's
+    std::fs::write(d.join("beringia-ui.exe.old"), b"older").unwrap(); // a previous update's
     selfupdate::swap(&exe, &new).unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-    assert_eq!(std::fs::read(d.join("beringia.exe.old")).unwrap(), b"old");
+    assert_eq!(std::fs::read(d.join("beringia-ui.exe.old")).unwrap(), b"old");
     assert!(!new.exists());
     selfupdate::clean_old(&exe);
-    assert!(!d.join("beringia.exe.old").exists(), "the next start removes it");
+    assert!(!d.join("beringia-ui.exe.old").exists(), "the next start removes it");
 }
 
 /// Windows lets the running program be renamed (not overwritten): this test's own program is swapped for a copy of
@@ -135,7 +138,7 @@ fn the_runtime_for_this_kernel() {
     );
     let json = format!(
         r#"{{"tag_name": "v1.2.0", "assets": [
-            {{"name": "beringia.exe", "size": 9, "browser_download_url": "https://x/beringia.exe"}},
+            {{"name": "beringia-ui.exe", "size": 9, "browser_download_url": "https://x/beringia-ui.exe"}},
             {{"name": "beringia-runtime-1.2.0-wsl{k}.tar.zst", "size": 7, "browser_download_url": "https://x/rt"}},
             {{"name": "beringia-runtime-1.2.0-wsl6.6.0-other.tar.zst", "size": 5, "browser_download_url": "https://x/o"}}]}}"#
     );
@@ -198,7 +201,7 @@ fn the_runtime_update_replaces_opt_beringia() {
 }
 
 /// G5c.3: the new tree's top directory gets its files' owner (the runtime's user, xtask release): `mkdir` as root made it
-/// root's, and boot.sh takes the run's user from it (the devices, gpud, the channel's socket directory), so after an
+/// root's, and beringia boot takes the run's user from it (the devices, gpud, the channel's socket directory), so after an
 /// update a user's `beringia exec` had no socket directory (job g5c3-newmachine-10: "/run/beringia/mux-1000:
 /// Permission denied") and gpud ran as root.
 #[test]

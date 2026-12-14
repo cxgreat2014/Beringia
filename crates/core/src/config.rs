@@ -167,7 +167,7 @@ const KEYS: &[Key] = &[
     key("disk.uuid", Check::Uuid, Default::Str("")),
     key("disk.auto_snapshots", Check::Bool, Default::Bool(true)),
     key("disk.grow_pending", Check::Bool, Default::Bool(false)),
-    // developer mode: the run queue's reader, which beringia.exe's queue page runs
+    // developer mode: the run queue's reader, which beringia-ui.exe's queue page runs
     key("dev.queue", Check::Str, Default::Str("")),
 ];
 

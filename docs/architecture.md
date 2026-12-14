@@ -187,7 +187,7 @@ entries 510–511). XNU uses slot 511 (kernel, PDPT entries 0–509), 510 (kext 
 ## 6. CPUs
 
 Each hosted XNU CPU is a kernel thread bound to one Linux CPU: hosted CPU *i* runs on Linux CPU `linux_cpu + i`
-(`beringia_xnu.ko linux_cpu=N ncpus=M`; `boot.sh` takes `BERINGIA_LINUX_CPU` and `BERINGIA_NCPUS`). The boot CPU
+(`beringia_xnu.ko linux_cpu=N ncpus=M`; `beringia boot` takes `BERINGIA_LINUX_CPU` and `BERINGIA_NCPUS`). The boot CPU
 enters `vstart`. The platform expert registers every CPU with XNU the way AppleACPICPU does on a Mac, then announces
 the count (`ml_set_max_cpus`) and starts them; starting a secondary CPU goes through `i386_start_cpu`, which asks the
 host (`BERINGIA_CALL_CPU_START`) to run a thread for it, and that thread enters `vstart` in long mode on XNU's slave
@@ -198,7 +198,7 @@ records the CPU counts registration built up (libmalloc sizes its per-CPU magazi
   (`mp_wait_for_cpu_up`, 1000 × 100 µs) and reboots if the AP does not come up — a hardware timeout. The host used to
   call `kthread_create` inside that window (`BERINGIA_CALL_CPU_START`); on a busy host, kthreadd/scheduler delay could
   push the AP thread's first instruction past 10 s (observed: CPU3's thread entered right after `Failed to start CPU
-  03`, 33 serial lines late). `beringia_host.ko` now takes the same `linux_cpu=`/`ncpus=` (boot.sh passes them) and
+  03`, 33 serial lines late). `beringia_host.ko` now takes the same `linux_cpu=`/`ncpus=` (beringia boot passes them) and
   creates and binds every AP thread at module load (`bh_cpu_prepare`), not running; `CPU_START` only fills the start
   state and wakes it. The thread logs wake-to-run latency: 6–22 µs on the same loaded host. A prepared thread that is
   never started is woken with `stop` by `bh_cpu_stop_all`, so it leaves at its entry.
@@ -296,7 +296,7 @@ kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-
 - A world-switch bug, by contrast, can take Linux down; the world-switch code is small, written in assembly with
   explicit invariants, and covered by a self-test (`native/linux/host/` selftest mode) that runs it against a tiny test payload
   before any XNU code is executed.
-- WSL2 recovery: `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`, the console log rotated, WSL
+- WSL2 recovery: `beringia.exe wsl restart --force` (`wsl --shutdown --force`, the console log rotated, WSL
   started again; see [debugging.md](debugging.md#restarting-wsl-and-the-console-log)).
 
 ## 10. Two instances

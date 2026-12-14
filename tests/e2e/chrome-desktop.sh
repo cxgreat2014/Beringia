@@ -10,7 +10,7 @@
 # checks that need it.
 #
 # While the run goes: XNU running; no VMBus channel on a hosted CPU; a DHCP lease for macOS; ssh into macOS with $BERINGIA_SSH_KEY
-# (a private key whose .pub chrome-demo.sh installed; skipped without it); a command through the console channel
+# (a private key whose .pub beringia demo chrome installed; skipped without it); a command through the console channel
 # (tools/beringia; skipped without it); the desktop and the Dock's icons in the
 # framebuffer; Chrome loading URL again, taking typed text, opening its File menu and its Share submenu (Chrome builds
 # that submenu with icons from iconservicesagent: a crashing iconservicesagent once hung it for ten minutes); a long
@@ -26,9 +26,9 @@
 # instance's display, input, network and modules; another instance can run its own test at the same time.
 #
 # Results: <run dir>/e2e/result.txt, one PASS, FAIL or SKIP line per check, and the frames compared. Exit status 0
-# only if no check failed. The input checks assume chrome-demo.sh's Chrome window, Chrome's menu layout and, for the
+# only if no check failed. The input checks assume beringia demo chrome's Chrome window, Chrome's menu layout and, for the
 # typing check, Chrome's address bar suggestions. Positions are in pixels from the top left, as macOS lays out its menu
-# bar and chrome-demo.sh's window at any screen size (tested at 1280x800 and 1920x1080).
+# bar and beringia demo chrome's window at any screen size (tested at 1280x800 and 1920x1080).
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
@@ -94,10 +94,10 @@ lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' "$BERINGIA
 if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
 else res macos-dhcp-lease FAIL "no lease given during this run in $BERINGIA_STATE/dnsmasq.leases"; fi
 
-# ssh: Remote Login (tools/disk/remote-login.py) with the key chrome-demo.sh installed for the account. The first
+# ssh: Remote Login (tools/disk/remote-login.py) with the key beringia demo chrome installed for the account. The first
 # connection also makes sshd's host keys (sshd-keygen-wrapper), hence the generous timeout.
 if [ -z "${BERINGIA_SSH_KEY:-}" ]; then
-	res ssh-into-macos SKIP "no BERINGIA_SSH_KEY (a private key whose .pub chrome-demo.sh installs)"
+	res ssh-into-macos SKIP "no BERINGIA_SSH_KEY (a private key whose .pub beringia demo chrome installs)"
 elif [ -z "$lease" ]; then
 	res ssh-into-macos FAIL "no address for macOS"
 else
@@ -112,7 +112,7 @@ fi
 
 # The console channel (tools/beringia): a command in macOS through the host, without the network, with its stdout,
 # its stdin and its exit status. Skipped without the host's /dev/beringia-chan or without beringia-chand in the image
-# (chrome-demo.sh installs it when tools/beringia/build.sh has built it); --wait covers a daemon that launchd starts late.
+# (beringia demo chrome installs it when tools/beringia/build.sh has built it); --wait covers a daemon that launchd starts late.
 # As the tree's owner, as every client of a run: one multiplexer per user holds the device, and root's own would find
 # it busy while the owner's (the control panel's) holds it (run 20261214-155412).
 owner=$(stat -c %U "$root")
@@ -288,7 +288,7 @@ else
 fi
 
 # Four of macOS's own applications, opened over ssh: each has a process and an on-screen window in WindowServer's list
-# (tools/macos/cgprobe, which chrome-demo.sh installs, run as root through sudo with the test account's password).
+# (tools/macos/cgprobe, which beringia demo chrome installs, run as root through sudo with the test account's password).
 if ! can_ssh; then
 	res apps-open SKIP "needs BERINGIA_SSH_KEY and an address"
 else
@@ -308,7 +308,7 @@ else
 	else res apps-open FAIL "no window or process: ${bad%, } (e2e/apps-windows.txt)"; fi
 fi
 
-# BeringiaFS (docs/adr/0010-host-filesystem.md; crates/fsd): with BERINGIA_FS_DRIVES set, chrome-demo.sh started
+# BeringiaFS (docs/adr/0010-host-filesystem.md; crates/fsd): with BERINGIA_FS_DRIVES set, beringia demo chrome started
 # beringia-fsd and macOS mounted its first drive at /Volumes/NAME (beringia-mount). A 4 MiB file each way, the same
 # SHA-256 on both sides; a rename and a delete in macOS that Linux sees. Unset: SKIP (e2e's other checks use Samba).
 if [ -z "${BERINGIA_FS_DRIVES:-}" ]; then
@@ -440,11 +440,11 @@ fi
 # ---- after the shutdown
 timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
 timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
-# The whole run's log (boot.sh cleared it at the start unless another instance ran: then it has that run's lines too,
-# and Linux's warnings are the machine's either way), taken after the halt and the unload (stop.sh's rmmod).
+# The whole run's log (beringia boot cleared it at the start unless another instance ran: then it has that run's lines too,
+# and Linux's warnings are the machine's either way), taken after the halt and the unload (beringia stop --run's rmmod).
 dmesg > "$out/dmesg-after-stop.txt"
-# A run whose XNU panicked did not halt cleanly, whatever stop.sh printed: a panic leaves the loader "halted" too, and
-# stop.sh once reported such a run halted by launchd's path (run 20261207-124923, a panic at boot).
+# A run whose XNU panicked did not halt cleanly, whatever beringia stop --run printed: a panic leaves the loader "halted" too, and
+# beringia stop --run once reported such a run halted by launchd's path (run 20261207-124923, a panic at boot).
 if beringia_panicked "$out/dmesg-after-stop.txt"; then
 	res clean-halt FAIL "XNU panicked: $(grep -a -F "$BERINGIA_LOG_PREFIX" "$out/dmesg-after-stop.txt" | grep -a -m1 'panic(cpu' | cut -c1-200)"
 elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"

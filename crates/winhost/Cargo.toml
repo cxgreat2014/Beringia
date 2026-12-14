@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-winhost: what the Windows side does for WSL while WSL may be down — the WSL restart with its console log's
+# rotation and archive (`beringia.exe wsl restart`, `wsl archive-logs`), and the watchdog of armed runs
+# (`beringiad.exe`, started at logon by a scheduled task that `beringia.exe watchdog install` registers). The logic runs
+# on Linux too, behind `host::Host` (wsl.exe, the VM's process, the clock, the files), so its tests run in every
+# `cargo test`; the Windows calls are in `sys`. Replaces scripts/run/wsl-restart.ps1, wsl-watchdog.ps1 and
+# install-watchdog.ps1 (migration step 5, task 5.6).
+[package]
+name = "beringia-winhost"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "beringiad"
+path = "src/bin/beringiad.rs"
+
+[dependencies]
+clap.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Beringia's own updates (G5): its releases on GitHub. A release offers an update when its tag (vX.Y.Z) is newer than
-//! this program's version and it carries `beringia.exe` and `SHA256SUMS`. The new program is fetched into the
+//! this program's version and it carries `beringia-ui.exe` and `SHA256SUMS`. The new program is fetched into the
 //! download folder, checked against its line in SHA256SUMS, and put in place of the running one: Windows lets a
-//! running program be renamed but not overwritten, so beringia.exe goes to beringia.exe.old and the new file takes its
+//! running program be renamed but not overwritten, so beringia-ui.exe goes to beringia-ui.exe.old and the new file takes its
 //! name; it runs from the next start, which removes the .old. What runs in WSL (the modules, beringia-gpud, …) comes
 //! with the release's runtime package for this machine's WSL kernel (`cargo xtask release`): /opt/beringia in the
 //! Beringia distribution is replaced from it while macOS is off ([`runtime_script`]), then linked again (`beringia
@@ -74,7 +74,7 @@ pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
 }
 
 /// The program's file name in a release, and the digests' file.
-pub const EXE: &str = "beringia.exe";
+pub const EXE: &str = "beringia-ui.exe";
 pub const SUMS: &str = "SHA256SUMS";
 
 /// An update this program can take.

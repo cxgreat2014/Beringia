@@ -167,7 +167,9 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | `tools/beringia/stats.py`, `logs.py`, `config.py` (`limits`) | `beringia stats`, `logs`, `config limits` (`crates/cli/src/panel/`, `settings.rs`); `beringia-core`'s config |
 | `tools/beringia/doctor.py`, `kcrc.py`, `report.py` | `beringia doctor`, `report` (`crates/cli/src/host_check/`) |
 | `tools/beringia/setup.py`, `kdk.py`, `macos.py`, `disk.py` | `beringia setup`, `macos install`, `disk find\|status\|init\|grow` (`crates/cli/src/install/`); the image scripts they run move in step 6 |
-| `scripts/run/wsl-recover.sh` | the restart script with `-Force` (`beringia.exe wsl restart --force` in task 5.6) |
+| `scripts/run/wsl-recover.sh` | `beringia.exe wsl restart --force` |
+| `scripts/run/wsl-restart.ps1`, `wsl-watchdog.ps1`, `install-watchdog.ps1`, `tests/run/wsl-restart.ps1`, `watchdog-console.ps1` | `crates/winhost` (`beringia.exe wsl restart\|archive-logs`, `watchdog install\|uninstall\|status`; the watchdog is `beringiad.exe`, a logon task's program without a console) and its tests; the same files and log lines |
+| the control panel's `beringia.exe` (`crates/app`) | `beringia-ui.exe`: `beringia` is the command line on both sides (user, 2026-12-14) |
 | the scripts' own way to the program | `scripts/lib/env.sh` exports `BERINGIA_CLI` (the caller's, else `target/beringia`, `target/release`, `target/debug`) |
 
 ## Consequences

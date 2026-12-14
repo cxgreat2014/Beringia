@@ -11,7 +11,7 @@
 //!   devices on direct I/O. dm-snapshot: the kernel's own module (modprobe), else BERINGIA_DM_SNAPSHOT_KO, else the one
 //!   built in LINUX_KDIR, else scripts/host/dm-snapshot.sh's. Without it, or if the snapshot cannot be made, a copy.
 //! - copy: a sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img, on the Linux file system.
-//! - device: the user's own system disk, a VHDX beringia.exe attached (BERINGIA_SYSTEM_UUID): booted as it is.
+//! - device: the user's own system disk, a VHDX beringia-ui.exe attached (BERINGIA_SYSTEM_UUID): booted as it is.
 //!
 //! At most BERINGIA_KEEP_COPIES disks of each instance (default 2, this one included) exist at a time, not counting
 //! those of runs that are loaded; older ones are removed before the new one is made. Then at least
@@ -269,7 +269,7 @@ fn device(env: &Env, sys: &Sys) -> Result<String, String> {
     }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     sys.text(&me.display().to_string(), ["disk", "find", uuid]).ok_or_else(|| {
-        format!("the system disk (APFS container {uuid}) is not attached: beringia.exe attaches it (wsl --mount --vhd PATH --bare)")
+        format!("the system disk (APFS container {uuid}) is not attached: beringia-ui.exe attaches it (wsl --mount --vhd PATH --bare)")
     })
 }
 

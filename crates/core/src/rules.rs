@@ -322,7 +322,7 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
         r.export(n);
     }
 
-    // BERINGIA_CARVE unset: what the kernel's command line reserves (beringia.exe writes it into .wslconfig)
+    // BERINGIA_CARVE unset: what the kernel's command line reserves (beringia-ui.exe writes it into .wslconfig)
     r.fill("BERINGIA_CARVE", cmdline_carve(&inp.cmdline));
 
     // ---- Instances (docs/adr/0009-two-instances.md)

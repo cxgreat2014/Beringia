@@ -12,9 +12,9 @@ from the KDK).
    artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user
    `beringia` and systemd. `xtask/src/release.rs` says what goes in and why. XNU, the kernel collection and the system
    image are built on the user's machine from what it downloads (`beringia setup`, `crates/cli/src/install/setup.rs`).
-2. `beringia.exe`: the control panel (`crates/app`). A running panel takes a newer published release
+2. `beringia-ui.exe`: the control panel (`crates/app`). A running panel takes a newer published release
    (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the tag is `vX.Y.Z`, newer than the panel's
-   version; the release carries `beringia.exe` and a line for it in `SHA256SUMS`. With the program it fetches the
+   version; the release carries `beringia-ui.exe` and a line for it in `SHA256SUMS`. With the program it fetches the
    runtime package for the machine's WSL kernel, checks it against the same file, and replaces `/opt/beringia` with it.
 3. `SHA256SUMS` over both (`sha256sum`'s format).
 
@@ -28,17 +28,17 @@ from the KDK).
    ```
 
    It refuses without the display-acceptance gate, with a dirty tree, or when the scan finds an Apple file in the
-   package. Output: `$BERINGIA_BUILD/release/` (the package, a local `beringia.exe`, `SHA256SUMS`).
+   package. Output: `$BERINGIA_BUILD/release/` (the package, a local `beringia-ui.exe`, `SHA256SUMS`).
 2. A draft release for the tag, with the package and that `SHA256SUMS`:
 
    ```sh
    gh release create vX.Y.Z --draft --title vX.Y.Z "$BERINGIA_BUILD"/release/beringia-runtime-*.tar.zst "$BERINGIA_BUILD"/release/SHA256SUMS
    ```
 
-3. Push the tag. `.github/workflows/release.yml` builds `beringia.exe` from the tag's source (refused when the tag is not
+3. Push the tag. `.github/workflows/release.yml` builds `beringia-ui.exe` from the tag's source (refused when the tag is not
    crates/app's version), checks the package as a user's machine gets it — its digest, `cargo xtask release --check`
    (unpacked: the scan, its `RELEASE` against its name, the kernel tree, Beringia's CLI in a chroot) — and attaches
-   `beringia.exe` and a `SHA256SUMS` over both.
+   `beringia-ui.exe` and a `SHA256SUMS` over both.
 4. Publish the draft. Until then no panel offers it.
 
 `cargo xtask release --check PACKAGE` (as root) is the same check on any machine.

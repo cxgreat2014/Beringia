@@ -175,6 +175,6 @@ hand-built single-volume image patched per run (the container and the warm golde
 |---|---|
 | A world-switch bug takes the WSL VM down | Self-test first; the watchdog keeps evidence; `wsl --shutdown --force` |
 | CPU rendering is slow | several CPUs (now working); a persistent shader cache; WindowServer off Metal meanwhile |
-| The host runs out of memory (WSL's page cache after copying 30 GB images) | `autoMemoryReclaim=dropCache` in `.wslconfig`; `experiment.sh` drops the cache; builds at `-j4`, never during a run |
+| The host runs out of memory (WSL's page cache after copying 30 GB images) | `autoMemoryReclaim=dropCache` in `.wslconfig`; `beringia experiment` drops the cache; builds at `-j4`, never during a run |
 | Apple kexts or daemons expect real Intel hardware (SMC, Bluetooth, sensors) | Minimal stand-ins (BeringiaSMC) or disabling the daemon with a reason |
 | Upstream LLVM vs Apple clang differences (kalloc_type, iig) | Documented compat patches; a clang plugin if zone behaviour diverges |

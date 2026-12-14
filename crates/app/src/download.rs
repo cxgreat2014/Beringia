@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! What the installer downloads (G5): Apple's full update package and the KDK, from where the manifest says, into
-//! beringia.exe's download folder. Windows' own curl.exe (System32 since Windows 10 1803) fetches, resuming from what is
+//! beringia-ui.exe's download folder. Windows' own curl.exe (System32 since Windows 10 1803) fetches, resuming from what is
 //! there (`-C -`), so a pause is the process ended and a restart goes on; progress is the file's size against the
 //! manifest's. A finished file is checked by size and digest before anything uses it. The files come from Apple and
 //! its mirror on the user's machine: Beringia distributes none of them.

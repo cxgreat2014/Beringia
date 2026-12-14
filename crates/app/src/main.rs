@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! beringia.exe: the window. Everything it shows is the library's (lib.rs); here only the window's creation, the
+//! beringia-ui.exe: the window. Everything it shows is the library's (lib.rs); here only the window's creation, the
 //! system backdrop (Mica), one instance at a time, the tray icon with its panel, the status pill and the window
 //! commands of the title area.
 #![cfg_attr(windows, windows_subsystem = "windows")]

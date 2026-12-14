@@ -4,6 +4,7 @@
 //! play the kernel's part (insmod and rmmod keep /proc/modules and /sys/module/NAME/parameters). Moved with the
 //! behaviours of scripts/run/boot.sh, stop.sh and disk-copy.sh that the Python tests held (migration step 5).
 #![cfg(unix)]
+#![cfg(unix)]
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

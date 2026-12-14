@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# The control panel (beringia.exe)
+# The control panel (beringia-ui.exe)
 
-beringia.exe is the Windows program that manages the one macOS Beringia runs on this PC: starting and stopping it,
+beringia-ui.exe is the Windows program that manages the one macOS Beringia runs on this PC: starting and stopping it,
 what it is given (processor, memory, display, sound, keyboard and mouse), its system disk, installing and updating it.
 It asks `beringia` in WSL for everything about macOS and keeps Windows' side (the disk file, `.wslconfig`, downloads,
 starting at sign-in) itself. Its structure: ADR 0017; its code and tests: `crates/app/README.md`.
 
-Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia.exe`, with the desktop window
+Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`, with the desktop window
 `beringia-windows.exe` beside it) and start it on Windows. A second start shows the window that is already open. Closing
 the window while macOS runs hides it in the notification area (with macOS off, it ends the program); the icon's panel
 shows the state and starts or stops macOS.
@@ -64,8 +64,8 @@ deleted.
 
 安装与更新 shows this program's version and asks Beringia's releases on GitHub for a newer one: at start when
 自动检查更新 is on, and on 检查更新. A release offers itself when its tag (`vX.Y.Z`) is newer and it carries
-`beringia.exe` and `SHA256SUMS` (`docs/release.md`). 更新 fetches the program next to the running one, checks its
-SHA-256 against the release's line, renames the running program to `beringia.exe.old` and puts the new one in its place
+`beringia-ui.exe` and `SHA256SUMS` (`docs/release.md`). 更新 fetches the program next to the running one, checks its
+SHA-256 against the release's line, renames the running program to `beringia-ui.exe.old` and puts the new one in its place
 (Windows lets a running program be renamed, not overwritten); it runs from the next start, which removes the `.old`.
 What runs in WSL comes with it: the release's runtime package for this machine's WSL kernel
 (`beringia-runtime-<version>-wsl<kernel>.tar.zst`, its SHA-256 from the same `SHA256SUMS`) replaces `/opt/beringia` in

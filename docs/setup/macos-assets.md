@@ -33,7 +33,7 @@ chmod 600 ~/beringia-work/secrets/dsmos-osk.txt
 echo "BERINGIA_OSK_FILE=$HOME/beringia-work/secrets/dsmos-osk.txt" >> local.env
 ```
 
-`boot.sh` passes the file to the loader (`beringia_xnu.ko osk=`, not visible in sysfs), which checks that it holds
+`beringia boot` passes the file to the loader (`beringia_xnu.ko osk=`, not visible in sysfs), which checks that it holds
 64 printable characters and hands it to XNU as the device-tree property `/efi/platform/beringia-osk`; BeringiaSMC
 takes it and removes the property before user space starts. Without the file the boot goes on, BeringiaSMC logs
 `no DSMOS key supplied` and DSMOS keeps waiting, so the binaries it protects cannot run.

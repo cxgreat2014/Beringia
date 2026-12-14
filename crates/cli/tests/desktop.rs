@@ -3,6 +3,7 @@
 //! with a stand-in for macOS (BERINGIA_PHASES_EXEC) and a stand-in /proc/modules and /sys. Moved from
 //! tests/tools/test_beringia_run.py and test_beringia_phases.py.
 #![cfg(unix)]
+#![cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

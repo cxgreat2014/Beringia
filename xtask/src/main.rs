@@ -12,7 +12,7 @@
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
 //! - `test-windows`: crates/windows' tests, run on Windows through WSL's interop (xtask::windows).
-//! - `release --version VER [--kernel KVER] [--out DIR]`: the runtime package and beringia.exe with SHA256SUMS, as root
+//! - `release --version VER [--kernel KVER] [--out DIR]`: the runtime package and beringia-ui.exe with SHA256SUMS, as root
 //! - `release --check PACKAGE`: a runtime package checked as the release pipeline checks it, as root
 //!   (xtask::release, docs/release.md).
 use beringia_core::Env;

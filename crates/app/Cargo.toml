@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# beringia.exe: the control panel of the macOS that Beringia runs (r0 plan 2026-12-14-gui-v1; crates/app/README.md).
+# beringia-ui.exe: the control panel of the macOS that Beringia runs (r0 plan 2026-12-14-gui-v1; crates/app/README.md).
 # Built for x86_64-pc-windows-gnu by cargo xtask windows; the model, the screens and their tests run on Linux too.
 [package]
 name = "beringia-app"
@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "beringia-app"
+name = "beringia-ui"
 path = "src/main.rs"
 
 [dependencies]

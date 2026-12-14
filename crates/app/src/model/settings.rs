@@ -42,7 +42,7 @@ const LOW_GIB: u32 = 3;
 
 impl Config {
     /// The configuration from `beringia config show --json` and `beringia config limits`, with the host's memory
-    /// (Windows' total, beringia.exe reads it) — None when the text is not the configuration.
+    /// (Windows' total, beringia-ui.exe reads it) — None when the text is not the configuration.
     pub fn from_cli(show: &str, limits: Option<&str>, host_memory_gb: u32) -> Option<Config> {
         let v: serde_json::Value = serde_json::from_str(show.trim()).ok()?;
         let l: Option<serde_json::Value> = limits.and_then(|l| serde_json::from_str(l.trim()).ok());

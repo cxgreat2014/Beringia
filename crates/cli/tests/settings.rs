@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! `beringia env` and `beringia config` as programs (moved with tests/tools/test_beringia_config.py's command-line
 //! checks, migration step 5).
+#![cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

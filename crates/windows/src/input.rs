@@ -99,7 +99,7 @@ pub fn hid_usage(scan: u32, extended: bool) -> u32 {
     TABLE.get(scan as usize).copied().unwrap_or(0) as u32
 }
 
-/// The configuration page's keyboard and wheel settings (beringia config's input.*, passed as flags by beringia.exe).
+/// The configuration page's keyboard and wheel settings (beringia config's input.*, passed as flags by beringia-ui.exe).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prefs {
     /// the Windows keys are Command (else they stay Windows' and macOS does not get them)

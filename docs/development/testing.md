@@ -34,7 +34,7 @@ from a run whose `meta.txt` carries the preflight provenance.
 export BERINGIA_GATE=display-acceptance
 scripts/build/artifacts.sh --gate display-acceptance
 python3 -I tools/build/check_artifacts.py --gate display-acceptance
-# then the runbook's experiment.sh command
+# then the runbook's beringia experiment command
 ```
 
 `beringia experiment` runs `tests/gates/preflight.py` when

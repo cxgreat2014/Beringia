@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! One beringia.exe at a time: the first claims a name; a second launch tells the first to show itself and exits
+//! One beringia-ui.exe at a time: the first claims a name; a second launch tells the first to show itself and exits
 //! (plan, Review Focus 5). Windows: a named mutex and a named auto-reset event. Elsewhere (tests on Linux): a Unix
 //! socket in the temporary directory.
 use std::io;

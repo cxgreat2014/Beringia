@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# crates/app: beringia.exe
+# crates/app: beringia-ui.exe
 
 The control panel of the macOS Beringia runs on this PC: its overview (power, the live picture, processor and
 memory, the system log), its configuration, its storage (the system disk, a VHDX), installing and updating it, and in
@@ -11,7 +11,7 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
 - Screens are placed with the canvas's own measures (`src/ui/kit.rs`: boxes at rects, shadows, text measured before it
   is put; `src/ui/form.rs`: grouped lists and their controls; `src/ui/icons.rs`: the canvas's SVG icons).
 - What the user changes takes effect: the configuration is `beringia config`'s (`config show --json`, `config set`,
-  `config limits`), read at the start and written at once; beringia.exe's own settings (language, light or dark, the
+  `config limits`), read at the start and written at once; beringia-ui.exe's own settings (language, light or dark, the
   status pill, developer mode) are kept in `%APPDATA%\Beringia\prefs.json`; starting macOS at sign-in is the user's
   Run key; more memory than WSL reserves changes `.wslconfig` after the user agrees (`src/wslconfig.rs`).
 - The system disk is a VHDX (`src/vhdx.rs`, virtdisk): made sparse or fixed, attached bare to WSL; snapshots are a chain
@@ -20,7 +20,7 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
   and digest (`src/download.rs`, `src/manifest.rs`); Beringia distributes neither.
 - Light or dark follows Windows unless Settings pins one; colors and sizes only from `src/theme.rs`.
 - Every string in `src/i18n/{zh,en}.rs` (简体中文, English).
-- Built for Windows by `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia.exe`); the library and its tests run
+- Built for Windows by `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`); the library and its tests run
   on Linux as well: `cargo test -p beringia-app`.
 
 ## Fonts (bundled, `assets/fonts`)

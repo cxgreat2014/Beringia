@@ -5,6 +5,7 @@
 //! stand-in for the kext) and the CLI HOST_DEV (native/linux/host/chan.c's device), so the stream crosses the real host
 //! code, resets included (tests/chan/run.sh, one test at a time). Moved from tests/chan/loopback.py.
 #![cfg(unix)]
+#![cfg(unix)]
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};

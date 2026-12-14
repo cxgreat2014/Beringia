@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `cargo xtask windows`: the programs of the Windows side, into $BERINGIA_BUILD/windows: beringia.exe (crates/app,
-//! the control panel), beringia-windows.exe and
-//! poke.exe (crates/windows, x86_64-pc-windows-gnu, MinGW-w64's linker: apt install gcc-mingw-w64-x86-64) and
-//! beringia-relay (crates/relay, x86_64-unknown-linux-musl, static: it runs in WSLg's system distribution).
+//! `cargo xtask windows`: the programs of the Windows side, into $BERINGIA_BUILD/windows: beringia-ui.exe (crates/app,
+//! the control panel), beringia.exe (crates/cli: WSL's restart, the watchdog's task), beringiad.exe (crates/winhost:
+//! the watchdog), beringia-windows.exe and poke.exe (crates/windows; x86_64-pc-windows-gnu, MinGW-w64's linker: apt
+//! install gcc-mingw-w64-x86-64) and beringia-relay (crates/relay, x86_64-unknown-linux-musl, static: it runs in WSLg's
+//! system distribution).
 //!
-//! `cargo xtask test-windows`: crates/windows' tests built for Windows, copied with beringia-windows.exe to
-//! $BERINGIA_WIN_DIR/test-windows with poke.exe (a Windows disk: Windows programs run from there) and run there through WSL's
-//! interop, one test at a time (each opens windows on the desktop of the user logged in).
+//! `cargo xtask test-windows`: the tests of crates/windows, crates/winhost and crates/cli built for Windows, copied
+//! with beringia-windows.exe, beringia.exe, beringiad.exe and poke.exe to $BERINGIA_WIN_DIR/test-windows (a Windows
+//! disk: Windows programs run from there) and run there through WSL's interop, one test at a time (some open windows
+//! on the desktop of the user logged in).
 use beringia_core::Env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -74,6 +76,10 @@ fn try_build(root: &Path) -> Result<(), String> {
             "beringia-windows",
             "-p",
             "beringia-app",
+            "-p",
+            "beringia",
+            "-p",
+            "beringia-winhost",
             "--bins",
             "--example",
             "poke",
@@ -98,10 +104,12 @@ fn try_build(root: &Path) -> Result<(), String> {
         &out.join("beringia-windows.exe"),
     )?;
     copy(&rel(WIN).join("examples/poke.exe"), &out.join("poke.exe"))?;
-    copy(&rel(WIN).join("beringia-app.exe"), &out.join("beringia.exe"))?;
+    for exe in ["beringia-ui.exe", "beringia.exe", "beringiad.exe"] {
+        copy(&rel(WIN).join(exe), &out.join(exe))?;
+    }
     copy(&rel(MUSL).join("beringia-relay"), &out.join("beringia-relay"))?;
     println!(
-        "==> {}: beringia.exe, beringia-windows.exe, poke.exe, beringia-relay",
+        "==> {}: beringia-ui.exe, beringia.exe, beringiad.exe, beringia-windows.exe, poke.exe, beringia-relay",
         out.display()
     );
     Ok(())
@@ -156,6 +164,10 @@ fn try_test(root: &Path) -> Result<u32, String> {
             LINKER,
             "-p",
             "beringia-windows",
+            "-p",
+            "beringia-winhost",
+            "-p",
+            "beringia",
             "--message-format",
             "json",
         ],
@@ -172,6 +184,10 @@ fn try_test(root: &Path) -> Result<u32, String> {
             LINKER,
             "-p",
             "beringia-windows",
+            "-p",
+            "beringia-winhost",
+            "-p",
+            "beringia",
             "--bins",
             "--examples",
         ],
@@ -183,6 +199,9 @@ fn try_test(root: &Path) -> Result<u32, String> {
         &dir.join("beringia-windows.exe"),
     )?;
     copy(&target.join(WIN).join("debug/examples/poke.exe"), &dir.join("poke.exe"))?;
+    for exe in ["beringia.exe", "beringiad.exe"] {
+        copy(&target.join(WIN).join("debug").join(exe), &dir.join(exe))?;
+    }
     let mut failed = 0;
     for exe in test_executables(&json) {
         let name = exe.file_name().unwrap().to_owned();

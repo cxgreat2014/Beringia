@@ -52,7 +52,7 @@ debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
 - `debugConsole=true`: a Windows console window with the guest's kernel log, which survives a guest crash.
 - `debugConsoleLogFile=...`: the same console, written to a file by Windows (WSL 2.x/3.x; the directory must exist).
   It is the record that survives a wedged or reset guest. WSL appends to it at every VM start and never truncates it;
-  `scripts/run/wsl-restart.ps1` rotates it when it restarts WSL
+  `beringia.exe wsl restart` rotates it when it restarts WSL
   ([../debugging.md](../debugging.md#restarting-wsl-and-the-console-log)).
 
 ### Optional: only the kernel's range reserved, the rest from CMA (ADR 0007, not validated yet)
@@ -163,11 +163,11 @@ Without `smbd`, `beringia demo chrome` says so and runs without the shares.
 ## 3. Crash handling
 
 - `sudo sysctl -w kernel.panic_on_oops=0`: WSL sets `panic_on_oops=1` and `panic=-1`, which turns any bug into an
-  instant VM reset (`boot.sh` does this).
+  instant VM reset (`beringia boot` does this).
 - `beringia boot` turns RCU stalls and soft lockups into panics (`BERINGIA_FAILFAST`), so a wedged CPU produces
   backtraces in the host-side console log and a VM reset instead of a silent hang.
-- `scripts/run/wsl-watchdog.ps1` (installed with `scripts/run/install-watchdog.ps1`) watches armed runs, keeps their
+- `beringiad.exe` (installed with `beringia.exe watchdog install`: a logon task) watches armed runs, keeps their
   evidence and force-stops a hung VM; see [../debugging.md](../debugging.md).
-- If the VM stops responding: restart it with `scripts/run/wsl-restart.ps1 -Force` (`wsl --shutdown --force`: plain
-  `--shutdown` waits for the instance and can block forever), as installed by `install-watchdog.ps1`:
-  `powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\xnu-work\beringia-wsl-restart.ps1 -Force`.
+- If the VM stops responding: restart it with `beringia.exe wsl restart --force` (`wsl --shutdown --force`: plain
+  `--shutdown` waits for the instance and can block forever), as installed by `beringia.exe watchdog install`:
+  `%USERPROFILE%\xnu-work\beringia.exe wsl restart --force`.

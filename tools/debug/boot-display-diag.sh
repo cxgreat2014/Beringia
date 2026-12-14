@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Captures the display-association evidence from the running guest (a short-boot diagnostic):
 # CoreDisplay's display/offline log lines, the IOFB's IOAccel/IODisplay properties, and this boot's
-# launchd spawn timeline. Runs as an experiment.sh --do action from the repository root:
+# launchd spawn timeline. Runs as an beringia experiment --do action from the repository root:
 #   tools/debug/boot-display-diag.sh EVIDENCE_DIR
 # Writes EVIDENCE_DIR/display-diag.log.
 set -uo pipefail

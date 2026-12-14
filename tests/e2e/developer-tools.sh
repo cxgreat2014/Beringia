@@ -9,7 +9,7 @@
 #   tests/e2e/developer-tools.sh [--install]
 #
 # Results: <run dir>/devtools/result.txt, one PASS, FAIL or SKIP line per check; exit status 0 only if none failed.
-# Needs BERINGIA_SSH_KEY (the .pub chrome-demo.sh installed) and BERINGIA_WIN_DIR (scripts/lib/env.sh).
+# Needs BERINGIA_SSH_KEY (the .pub beringia demo chrome installed) and BERINGIA_WIN_DIR (scripts/lib/env.sh).
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"

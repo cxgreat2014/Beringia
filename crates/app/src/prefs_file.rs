@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! This program's own settings, kept between runs (G4): language, light or dark, the status pill, developer mode,
 //! the update switches (G5).
-//! A JSON file of beringia.exe's own: `%APPDATA%\Beringia\prefs.json` (elsewhere `$XDG_CONFIG_HOME/beringia/
+//! A JSON file of beringia-ui.exe's own: `%APPDATA%\Beringia\prefs.json` (elsewhere `$XDG_CONFIG_HOME/beringia/
 //! app-prefs.json`); `BERINGIA_PREFS` names another. The Mac's configuration is beringia's (`beringia config`),
 //! not here.
 use std::path::{Path, PathBuf};

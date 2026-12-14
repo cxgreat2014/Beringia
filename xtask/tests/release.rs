@@ -146,7 +146,7 @@ fn the_packages_layer_is_named_by_what_it_is_made_of() {
 
 #[test]
 fn sums_lines_are_sha256sums() {
-    assert_eq!(sums_line("ab", "beringia.exe"), "ab  beringia.exe\n");
+    assert_eq!(sums_line("ab", "beringia-ui.exe"), "ab  beringia-ui.exe\n");
 }
 
 /// G5c.5: the release pipeline reads the version and the kernel back from the package's name.
@@ -156,7 +156,7 @@ fn the_packages_name_gives_back_its_version_and_kernel() {
     let k = "6.18.58.1-microsoft-standard-WSL2";
     let n = package_name("1.2.0-rc1", k);
     assert_eq!(parse_package_name(&n), Some(("1.2.0-rc1".to_string(), k.to_string())));
-    assert_eq!(parse_package_name("beringia.exe"), None);
+    assert_eq!(parse_package_name("beringia-ui.exe"), None);
     assert_eq!(parse_package_name("beringia-runtime-1.0.0.tar.zst"), None);
     assert_eq!(parse_package_name("beringia-runtime--wsl6.1.tar.zst"), None);
 }
