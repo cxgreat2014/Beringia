@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The line protocol between beringia-windows (the presenter) and beringia-displays-agent (macOS, in the user's
+//! session), over `beringia exec … beringia-displays-agent --ctl`. One message a line, fields split by spaces; a
+//! window's title is the last field, with `%`, spaces and control characters written as `%XX`.
+//!
+//! The presenter sends:
+//!   `layout VX VY VW VH DX DY DW DH DPI` (the Windows virtual screen, the desktop window's client area, its DPI),
+//!   `raise WID`, `move WID X Y` (macOS global points), `close WID`, `minimize WID`,
+//!   `pointer X Y BUTTONS` (macOS global points, a bit per button), `menubar shown|hidden`.
+//! The agent sends:
+//!   `display D2W D2H D2X D2Y ID` (display 2 as it was made),
+//!   `windows SEQ N`, then N lines `w WID PID LAYER X Y W H ORDER TITLE` (the windows on display 2, front to back;
+//!   points within display 2),
+//!   `gone` (the agent is ending: display 2 goes, and every window shown from it must close).
+use crate::layout::Rect;
+use std::fmt;
+
+/// A window on display 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Win {
+    pub wid: u32,
+    pub pid: i32,
+    pub layer: i32,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub order: u32,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Msg {
+    Layout { win_virtual: Rect, desktop: Rect, dpi: u32 },
+    Raise(u32),
+    Move { wid: u32, x: f64, y: f64 },
+    Close(u32),
+    Minimize(u32),
+    Pointer { x: f64, y: f64, buttons: u32 },
+    Menubar(bool),
+    Display { w: u32, h: u32, x: i32, y: i32, id: u32 },
+    Windows { seq: u64, list: Vec<Win> },
+    Gone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtoError(pub String);
+
+impl fmt::Display for ProtoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "protocol: {}", self.0)
+    }
+}
+
+impl std::error::Error for ProtoError {}
+
+/// A title as one field: `%`, whitespace and control characters as `%XX` (UTF-8 bytes); everything else as it is.
+pub fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '%' || c.is_whitespace() || c.is_control() {
+            let mut b = [0u8; 4];
+            for byte in c.encode_utf8(&mut b).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn unescape(s: &str) -> Result<String, ProtoError> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s
+                .get(i + 1..i + 3)
+                .ok_or_else(|| ProtoError(format!("bad escape in {s:?}")))?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|_| ProtoError(format!("bad escape in {s:?}")))?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| ProtoError(format!("title not UTF-8: {s:?}")))
+}
+
+fn win_line(w: &Win) -> String {
+    format!(
+        "w {} {} {} {} {} {} {} {} {}",
+        w.wid,
+        w.pid,
+        w.layer,
+        w.x,
+        w.y,
+        w.w,
+        w.h,
+        w.order,
+        escape(&w.title)
+    )
+}
+
+/// The message's line, or lines for `windows` (each ends with a newline).
+pub fn format(m: &Msg) -> String {
+    match m {
+        Msg::Layout {
+            win_virtual: v,
+            desktop: d,
+            dpi,
+        } => {
+            format!(
+                "layout {} {} {} {} {} {} {} {} {dpi}\n",
+                v.x, v.y, v.w, v.h, d.x, d.y, d.w, d.h
+            )
+        }
+        Msg::Raise(w) => format!("raise {w}\n"),
+        Msg::Move { wid, x, y } => format!("move {wid} {x} {y}\n"),
+        Msg::Close(w) => format!("close {w}\n"),
+        Msg::Minimize(w) => format!("minimize {w}\n"),
+        Msg::Pointer { x, y, buttons } => format!("pointer {x} {y} {buttons}\n"),
+        Msg::Menubar(shown) => format!("menubar {}\n", if *shown { "shown" } else { "hidden" }),
+        Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
+        Msg::Windows { seq, list } => {
+            let mut s = format!("windows {seq} {}\n", list.len());
+            for w in list {
+                s.push_str(&win_line(w));
+                s.push('\n');
+            }
+            s
+        }
+        Msg::Gone => "gone\n".into(),
+    }
+}
+
+fn num<T: std::str::FromStr>(f: &str, line: &str) -> Result<T, ProtoError> {
+    f.parse()
+        .map_err(|_| ProtoError(format!("bad number {f:?} in {line:?}")))
+}
+
+fn fields<'a>(line: &'a str, f: &[&'a str], n: usize) -> Result<(), ProtoError> {
+    if f.len() == n {
+        Ok(())
+    } else {
+        Err(ProtoError(format!(
+            "{} fields where {n} were expected: {line:?}",
+            f.len()
+        )))
+    }
+}
+
+fn parse_win(line: &str) -> Result<Win, ProtoError> {
+    let mut it = line.splitn(10, ' ');
+    let f: Vec<&str> = it.by_ref().take(9).collect();
+    if f.len() != 9 || f[0] != "w" {
+        return Err(ProtoError(format!("not a window line: {line:?}")));
+    }
+    Ok(Win {
+        wid: num(f[1], line)?,
+        pid: num(f[2], line)?,
+        layer: num(f[3], line)?,
+        x: num(f[4], line)?,
+        y: num(f[5], line)?,
+        w: num(f[6], line)?,
+        h: num(f[7], line)?,
+        order: num(f[8], line)?,
+        title: unescape(it.next().unwrap_or(""))?,
+    })
+}
+
+/// Lines in, messages out: a `windows` block is returned when its last `w` line has come.
+#[derive(Default)]
+pub struct Reader {
+    block: Option<(u64, usize, Vec<Win>)>,
+}
+
+impl Reader {
+    pub fn new() -> Reader {
+        Reader::default()
+    }
+
+    pub fn push(&mut self, line: &str) -> Result<Option<Msg>, ProtoError> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if let Some((seq, n, mut list)) = self.block.take() {
+            list.push(parse_win(line)?);
+            if list.len() == n {
+                return Ok(Some(Msg::Windows { seq, list }));
+            }
+            self.block = Some((seq, n, list));
+            return Ok(None);
+        }
+        let f: Vec<&str> = line.split(' ').collect();
+        let m = match f[0] {
+            "layout" => {
+                fields(line, &f, 10)?;
+                let r = |i: usize| -> Result<Rect, ProtoError> {
+                    Ok(Rect {
+                        x: num(f[i], line)?,
+                        y: num(f[i + 1], line)?,
+                        w: num(f[i + 2], line)?,
+                        h: num(f[i + 3], line)?,
+                    })
+                };
+                Msg::Layout {
+                    win_virtual: r(1)?,
+                    desktop: r(5)?,
+                    dpi: num(f[9], line)?,
+                }
+            }
+            "raise" | "close" | "minimize" => {
+                fields(line, &f, 2)?;
+                let w = num(f[1], line)?;
+                match f[0] {
+                    "raise" => Msg::Raise(w),
+                    "close" => Msg::Close(w),
+                    _ => Msg::Minimize(w),
+                }
+            }
+            "move" => {
+                fields(line, &f, 4)?;
+                Msg::Move {
+                    wid: num(f[1], line)?,
+                    x: num(f[2], line)?,
+                    y: num(f[3], line)?,
+                }
+            }
+            "pointer" => {
+                fields(line, &f, 4)?;
+                Msg::Pointer {
+                    x: num(f[1], line)?,
+                    y: num(f[2], line)?,
+                    buttons: num(f[3], line)?,
+                }
+            }
+            "menubar" => {
+                fields(line, &f, 2)?;
+                match f[1] {
+                    "shown" => Msg::Menubar(true),
+                    "hidden" => Msg::Menubar(false),
+                    _ => return Err(ProtoError(format!("menubar shown|hidden: {line:?}"))),
+                }
+            }
+            "display" => {
+                fields(line, &f, 6)?;
+                Msg::Display {
+                    w: num(f[1], line)?,
+                    h: num(f[2], line)?,
+                    x: num(f[3], line)?,
+                    y: num(f[4], line)?,
+                    id: num(f[5], line)?,
+                }
+            }
+            "windows" => {
+                fields(line, &f, 3)?;
+                let (seq, n): (u64, usize) = (num(f[1], line)?, num(f[2], line)?);
+                if n == 0 {
+                    return Ok(Some(Msg::Windows { seq, list: vec![] }));
+                }
+                self.block = Some((seq, n, Vec::with_capacity(n)));
+                return Ok(None);
+            }
+            "gone" => {
+                fields(line, &f, 1)?;
+                Msg::Gone
+            }
+            _ => return Err(ProtoError(format!("unknown message: {line:?}"))),
+        };
+        Ok(Some(m))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(text: &str) -> Vec<Msg> {
+        let mut r = Reader::new();
+        text.lines().filter_map(|l| r.push(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn test_parse_layout() {
+        let m = Reader::new()
+            .push("layout 0 0 2560 1440 100 100 1280 800 96")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            m,
+            Msg::Layout {
+                win_virtual: Rect {
+                    x: 0,
+                    y: 0,
+                    w: 2560,
+                    h: 1440
+                },
+                desktop: Rect {
+                    x: 100,
+                    y: 100,
+                    w: 1280,
+                    h: 800
+                },
+                dpi: 96
+            }
+        );
+        assert_eq!(format(&m), "layout 0 0 2560 1440 100 100 1280 800 96\n");
+    }
+
+    #[test]
+    fn test_windows_block_round_trip() {
+        let w = |wid, title: &str| Win {
+            wid,
+            pid: 300 + wid as i32,
+            layer: 0,
+            x: -5,
+            y: 40,
+            w: 640,
+            h: 480,
+            order: wid,
+            title: title.into(),
+        };
+        let m = Msg::Windows {
+            seq: 7,
+            list: vec![w(1, "Untitled 2"), w(2, "100% done"), w(3, "文稿 — 编辑")],
+        };
+        let text = format(&m);
+        assert_eq!(text.lines().count(), 4);
+        assert_eq!(feed(&text), vec![m]);
+    }
+
+    #[test]
+    fn test_every_message_round_trips() {
+        let all = vec![
+            Msg::Raise(9),
+            Msg::Move {
+                wid: 9,
+                x: -1920.0,
+                y: 22.5,
+            },
+            Msg::Close(9),
+            Msg::Minimize(9),
+            Msg::Pointer {
+                x: 100.25,
+                y: 200.0,
+                buttons: 1,
+            },
+            Msg::Menubar(true),
+            Msg::Menubar(false),
+            Msg::Display {
+                w: 4480,
+                h: 1440,
+                x: -1920,
+                y: 0,
+                id: 5,
+            },
+            Msg::Windows { seq: 1, list: vec![] },
+            Msg::Gone,
+        ];
+        let text: String = all.iter().map(format).collect();
+        assert_eq!(feed(&text), all);
+    }
+
+    #[test]
+    fn test_rejects_garbage() {
+        assert!(Reader::new().push("layout 1 2").is_err());
+        assert!(Reader::new().push("w x").is_err());
+        assert!(Reader::new().push("").is_err());
+        assert!(Reader::new().push("menubar maybe").is_err());
+        let mut r = Reader::new();
+        assert_eq!(r.push("windows 3 1").unwrap(), None);
+        assert!(r.push("gone").is_err(), "a block's line must be a window");
+    }
+
+    #[test]
+    fn test_agent_gone_closes_the_windows() {
+        assert_eq!(Reader::new().push("gone").unwrap(), Some(Msg::Gone));
+    }
+}

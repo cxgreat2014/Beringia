@@ -575,6 +575,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-displays"
+version = "0.1.0"
+
+[[package]]
 name = "beringia-formats"
 version = "0.1.0"
 dependencies = [

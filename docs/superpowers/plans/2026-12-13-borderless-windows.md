@@ -53,6 +53,25 @@
 4. **桌面窗口被移动、改大小、最小化、最大化**：显示器 2 的排布要跟着更新；最小化时不能把窗口全挤到显示器 2（Task 6 的测试 `test_desktop_window_moves_update_the_arrangement`、`test_minimized_desktop_window_keeps_the_arrangement`）。
 5. **代理程序退出或 WindowServer 重启，显示器 2 消失**：macOS 把窗口挪回显示器 1。Windows 上不能留下停在最后一帧的窗口，presenter 要关掉它们并重连（Task 2 的测试 `test_agent_gone_closes_the_windows`）。
 
+## 2026-12-14 修订：Rust 迁移之后的位置（用户 2026-12-14：客户反馈强烈，无边框窗口提前，迁移停在第 6 步）
+
+本计划写于迁移之前，文中的 `app/…`、`tools/winview/…`、`gpu/remote/…` 已经不存在。各任务的文件按下表落到现在的工作区（`crates/*`，根 `Cargo.toml`）；任务的接口、测试名和验收条件不变。
+
+| 计划里写的 | 现在的位置 |
+|---|---|
+| `app/beringia-displays`（布局、行协议） | `crates/displays`（包名 `beringia-displays`） |
+| `app/beringia-displays-agent` | `crates/displays-agent`（目标 `x86_64-apple-darwin`；`objc2` 系列） |
+| `app/beringia-windows`（新 presenter） | 现有的 `crates/windows`（`beringia-windows.exe`，迁移第 3 步）：在它上面加两种模式，不另起一个程序 |
+| `gpu/remote/display.h`, `display.c`, `gpud.c`；`test-loopback.sh` | `crates/gpud/src/display/*`、`hooks.rs`、`m2v.rs`；测试进 `crates/gpud/tests` |
+| `gpu/dxg/src/xnu_m2v.h` 与生成的操作 | `gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h`、`src/lib.rs`（`xm2v_texture_display_register`） |
+| `tools/winview/vail_relay2.c`, `vail_pool_v2.h`；`vail_relay2_test.py` | `crates/relay/src/section.rs`、`native/include/beringia/vail2.h`；测试进 `crates/relay` |
+| `tests/windows/present_test.py` | `crates/windows/tests`，经 `cargo xtask test-windows` 在 Windows 上跑 |
+| `link.rs` 启动 `python3 -I tools/beringia/beringia exec …` | 启动 `beringia exec -u beringia -- /usr/local/libexec/beringia/beringia-displays-agent --ctl`（CLI 已是 Rust） |
+| `tools/beringia/config.py` | `crates/core/src/config.rs`（`display.mode`、`display.menubar`），面板的设置页在 `crates/app` |
+| `scripts/run/desktop.sh`, `scripts/lib/display.sh` | `crates/cli/src/desktop/desktop.rs` |
+| `tools/disk/tcc-mdm.py` | `beringia image patch` 的一个子命令（`crates/image`） |
+| Task 1 的 `tests/tools/test_app_cargo.py` | 不要：`cargo test --workspace` 本来就是每次合入前的门槛 |
+
 ---
 
 ## 文件结构
