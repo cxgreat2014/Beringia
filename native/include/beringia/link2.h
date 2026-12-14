@@ -109,6 +109,8 @@
 #define BGR_LINK2_HDR           4096u           /* the resident header's page */
 #define BGR_LINK2_MAX_SURFACES  17u             /* the desktop and 16 windows */
 #define BGR_LINK2_DESKTOP       0u              /* the desktop's surface id */
+#define BGR_LINK2_DISPLAY2      0xffffffd2u     /* display 2, the borderless windows' virtual display: never an
+                                                   IOSurface id (those count up from 1) */
 #define BGR_LINK2_SLOTS         2u              /* per surface: one shown, one being filled/copied */
 #define BGR_LINK2_MAX_CLIENTS   8
 

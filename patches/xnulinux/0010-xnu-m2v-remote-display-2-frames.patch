@@ -1,0 +1,24 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: display 2's frames, an operation appended after the fused readback
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0009; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Beringia's xnu_m2v.h gained xm2v_texture_display2_frame (the borderless windows: WindowServer's canvas of the virtual
+display 2 is that display's frame; docs/superpowers/plans/2026-12-13-borderless-windows.md). gen.py generates it as
+any texture operation; like the fused readback (0003) its opcode goes after the internal operations, so that every
+earlier opcode keeps its number: OP_xm2v_texture_display_readback stays 150, OP_xm2v_texture_display2_frame is 151
+(crates/gpud-loopclient/tests/c/display_readback.c asserts both).
+
+--- a/gpu/xnu-m2v-remote/gen.py
++++ b/gpu/xnu-m2v-remote/gen.py
+@@ -133,7 +133,7 @@
+     s.append('    break; }')
+     sv.append('\n'.join(s))
+ # ABI additions go after the original internal operations, not merely at the end of the public header.
+-appended = ['xm2v_texture_display_readback']
++appended = ['xm2v_texture_display_readback', 'xm2v_texture_display2_frame']
+ wire_ops = [n for n in ops if n not in appended] + ['OP_BUFFER_WRITE', 'OP_BUFFER_READ', 'OP_GET_BYTES_CHANGED'] + appended
+ wire_ops = [n if n.startswith('OP_') else 'OP_' + n for n in wire_ops]
+ wire_names = [n[5:] if n.startswith('OP_xm2v_') else n[3:].lower() for n in wire_ops]

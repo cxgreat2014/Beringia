@@ -579,6 +579,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
  * one the kext's PRESENT will carry (the pre-write lock seed for a sync-to), not the seed this process's own write
  * leaves behind. */
 - (void)registerDisplayImage:(uint32_t)seed;
+- (void)noteDisplay2Frame:(uint32_t)seed;
 @end
 
 @implementation XcmTexture
@@ -867,6 +868,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             void *base = nullptr;
             size_t bpr = 0;
             bool ok = false, fused = false;
+            uint32_t regSeed = 0;   // the seed the display image was registered under
             if (xcmIOSurfacePlaneLayout(_iosurface, _iosurfacePlane, _width, _height, _pixelFormat, &base, &bpr)) {
                 uint32_t sid = IOSurfaceGetID(_iosurface);
                 uint32_t pf = IOSurfaceGetPixelFormat(_iosurface);
@@ -878,7 +880,8 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                     /* The lock seed names the same frame the kext reads at PRESENT. Registration is acknowledged
                      * before the RPC returns; an old daemon or any registration/readback failure uses legacy below. */
                     uint64_t perf = xcmPerfStart();
-                    fused = xm2v_texture_display_readback(_handle, base, sid, IOSurfaceGetSeed(_iosurface),
+                    regSeed = IOSurfaceGetSeed(_iosurface);
+                    fused = xm2v_texture_display_readback(_handle, base, sid, regSeed,
                                                          w, h, pf, (uint32_t)bpr);
                     xcmPerfRecord(XCM_PERF_DISPLAY_FUSED, xcmPerfElapsed(perf));
                     ok = fused;
@@ -934,7 +937,11 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             IOSurfaceUnlock(_iosurface, 0, nullptr);
             _sync->seed = IOSurfaceGetSeed(_iosurface);
             _sync->syncedIn = YES;
-            if (ok && !fused) [self registerDisplayImage:_sync->seed];
+            if (ok && !fused) {
+                regSeed = _sync->seed;
+                [self registerDisplayImage:regSeed];
+            }
+            if (ok) [self noteDisplay2Frame:regSeed];
         }
     }
 }
@@ -959,6 +966,36 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
  * IOSurfaceKext's IOSurface::getLockSeed 0x108b6 reads). The kext sends PRESENT.seed as 0 until it reads the same word
  * (returned patch text, not edited here).
  */
+/* Display 2 (docs/superpowers/plans/2026-12-13-borderless-windows.md, option B): WindowServer composes the virtual display
+ * beringia-displays-agent makes into canvases labelled com.apple.CoreDisplay.iosurface on this device (run 20261213-054453:
+ * two alternating 1920x1080 canvases for a 1920x1080 virtual display), and the agent writes that display's size to
+ * /var/tmp/beringia-displays ("W H ID", crates/displays-agent). A canvas of that size, just synced and registered, is a
+ * frame of display 2: gpud publishes its image (xm2v_texture_display2_frame). The file is read at most once a second. */
+static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
+    static std::mutex lock;
+    static uint32_t dw, dh;
+    static time_t checked;
+    std::lock_guard<std::mutex> lk(lock);
+    time_t now = time(nullptr);
+    if (now != checked) {
+        checked = now;
+        dw = dh = 0;
+        FILE *f = fopen("/var/tmp/beringia-displays", "r");
+        if (f) {
+            unsigned a = 0, b = 0;
+            if (fscanf(f, "%u %u", &a, &b) == 2) { dw = a; dh = b; }
+            fclose(f);
+        }
+    }
+    return dw && w == dw && h == dh;
+}
+- (void)noteDisplay2Frame:(uint32_t)seed {
+    if (!_iosurface || !_handle || _iosurfacePlane != 0) return;
+    if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return;
+    uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface), h = (uint32_t)IOSurfaceGetHeight(_iosurface);
+    if (!xcmDisplay2Size(w, h)) return;
+    (void)xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed);
+}
 - (void)registerDisplayImage:(uint32_t)seed {
     uint32_t sid, pf, w, h;
     size_t bpr;

@@ -10,7 +10,7 @@
 //! 0x108b6), the plane-0 geometry and fourcc. Only 'BGRA' is registered: the viewer pool is XRGB8888, the same bytes.
 //! A fused readback or an upload registers synchronously ([`register_sync`]): complete only once the supervisor has
 //! installed and mapped the image (its ACK).
-use super::images::{Ack, Reg, BGRA};
+use super::images::{Ack, Reg, BGRA, REG_DISPLAY2};
 use crate::m2v::{xm2v_last_error, xm2v_texture_get_bytes, xm2v_texture_gpu_resource_id, Xm2vTexture};
 use crate::metrics;
 use std::ffi::{c_void, CStr};
@@ -171,6 +171,7 @@ fn reg_of(
         // SAFETY: the bridge's id of a texture server.c holds
         resource_id: unsafe { xm2v_texture_gpu_resource_id(tex) },
         reserved: 0,
+        flags: 0,
     }
 }
 
@@ -249,6 +250,19 @@ fn displayable(
 ///
 /// # Safety
 /// `tex` is a texture server.c holds (or null).
+/// xnu_m2v.h's xm2v_texture_display2_frame: tells the supervisor that this ring's image of `surface_id` at `seed` (just
+/// registered) is a frame of display 2.
+pub fn display2_frame(surface_id: u32, seed: u64) -> bool {
+    let reg = Reg {
+        ring: RING_ID.load(Ordering::Relaxed),
+        surface_id,
+        seed,
+        flags: REG_DISPLAY2,
+        ..Default::default()
+    };
+    register(&reg, -1)
+}
+
 pub unsafe fn display_register(
     tex: *mut Xm2vTexture,
     surface_id: u32,

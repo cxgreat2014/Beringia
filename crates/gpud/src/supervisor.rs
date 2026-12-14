@@ -118,6 +118,9 @@ fn last() -> String {
     io::Error::last_os_error().to_string()
 }
 
+/// Display 2 marks whose image was not there (or no viewer link).
+static DISPLAY2_MISSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl Supervisor {
     fn now_ms(&self) -> u64 {
         self.t0.elapsed().as_millis() as u64
@@ -428,6 +431,16 @@ impl Supervisor {
                 }
                 continue;
             }
+            if reg.flags & crate::display::images::REG_DISPLAY2 != 0 {
+                if img >= 0 {
+                    // SAFETY: a mark carries no image
+                    unsafe { libc::close(img) };
+                }
+                if reg.ring == id as u32 {
+                    self.display2_frame(&reg);
+                }
+                continue;
+            }
             let installed = if reg.ring == id as u32 {
                 self.images.put(&reg, img, display_now_ns())
             } else {
@@ -460,6 +473,19 @@ impl Supervisor {
                 self.close_image_channel(id);
                 return;
             }
+        }
+    }
+
+    /// Display 2's frame (a mark on the image channel): the image it names to viewer link v2 as surface
+    /// BGR_LINK2_DISPLAY2. A frame whose image is gone, or that the relay has no free slot for, is counted and dropped.
+    fn display2_frame(&mut self, mark: &Reg) {
+        let Supervisor { images, link2, .. } = self;
+        let (Some(e), Some(l)) = (images.display2_frame(mark), link2.as_mut()) else {
+            DISPLAY2_MISSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
+        if let Some(px) = e.pixels() {
+            l.publish_display2(px, e.width, e.height, e.bytes_per_row);
         }
     }
 

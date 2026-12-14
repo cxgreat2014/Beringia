@@ -46,6 +46,7 @@
 #define VAIL2_VERSION           4u
 #define VAIL2_MAX_SURFACES      17u             /* surface 0 (the desktop) and 16 windows */
 #define VAIL2_DESKTOP           0u              /* the desktop's surface id */
+#define VAIL2_DISPLAY2          0xffffffd2u     /* display 2 (link2.h's BGR_LINK2_DISPLAY2) */
 #define VAIL2_SLOTS             2u              /* per surface: one shown, one being filled/copied */
 #define VAIL2_MAX_BYTES         (256u << 20)    /* the whole section, header page included */
 

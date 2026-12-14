@@ -23,7 +23,12 @@ pub struct Reg {
     pub seed: u64,
     pub resource_id: u64,
     pub reserved: u64,
+    /// [`REG_DISPLAY2`]: not an image but the mark that the image of (ring, surface_id) at seed is display 2's frame
+    pub flags: u64,
 }
+
+/// Reg.flags: xnu_m2v.h's xm2v_texture_display2_frame.
+pub const REG_DISPLAY2: u64 = 1;
 
 /// The supervisor's answer to a fused registration.
 #[repr(C)]
@@ -120,6 +125,15 @@ fn map_regular(fd: RawFd) -> Option<(*const u8, usize)> {
 }
 
 impl Table {
+    /// The image a display 2 mark names: (ring, surface id) with the mark's seed or a newer one.
+    pub fn display2_frame(&self, mark: &Reg) -> Option<&Entry> {
+        if mark.flags & REG_DISPLAY2 == 0 {
+            return None;
+        }
+        self.find(mark.ring, mark.surface_id)
+            .filter(|e| e.seed >= mark.seed && e.shm.is_some())
+    }
+
     pub fn find(&self, ring: u32, surface_id: u32) -> Option<&Entry> {
         self.slots
             .iter()
@@ -258,8 +272,36 @@ mod tests {
 
     #[test]
     fn the_wire_sizes() {
-        assert_eq!(std::mem::size_of::<Reg>(), 48);
+        assert_eq!(std::mem::size_of::<Reg>(), 56);
         assert_eq!(std::mem::size_of::<Ack>(), 16);
+    }
+
+    #[test]
+    fn display_2s_frame_is_the_registered_image_at_its_seed_or_newer() {
+        let mut t = Table::default();
+        t.put(&reg(2, 9, 10), memfd(&[7; 8]), 0);
+        let mark = |seed| Reg {
+            ring: 2,
+            surface_id: 9,
+            seed,
+            flags: REG_DISPLAY2,
+            ..Default::default()
+        };
+        assert_eq!(t.display2_frame(&mark(10)).map(|e| e.seed), Some(10));
+        assert_eq!(
+            t.display2_frame(&mark(9)).map(|e| e.seed),
+            Some(10),
+            "a newer image of the surface is newer content"
+        );
+        assert!(
+            t.display2_frame(&mark(11)).is_none(),
+            "the frame's own image has not come"
+        );
+        assert!(
+            t.display2_frame(&Reg { ring: 3, ..mark(10) }).is_none(),
+            "another ring's surface"
+        );
+        assert!(t.display2_frame(&Reg { flags: 0, ..mark(10) }).is_none(), "not marked");
     }
 
     #[test]

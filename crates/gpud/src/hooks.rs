@@ -217,6 +217,16 @@ pub unsafe extern "C" fn xm2v_texture_display_register(
     crate::display::serving::display_register(tex, surface_id, seed, width, height, pixel_format, bytes_per_row)
 }
 
+/// xnu_m2v.h's xm2v_texture_display2_frame (crate::display::serving::display2_frame).
+///
+/// # Safety
+/// `tex` is a texture server.c holds.
+#[no_mangle]
+pub unsafe extern "C" fn xm2v_texture_display2_frame(tex: *mut Xm2vTexture, surface_id: u32, seed: u64) -> bool {
+    let _ = tex;
+    crate::display::serving::display2_frame(surface_id, seed)
+}
+
 /// server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).
 ///
 /// # Safety

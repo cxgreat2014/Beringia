@@ -1626,3 +1626,10 @@ unsafe extern "C" {
         bytes_per_row: u32,
     ) -> bool;
 }
+unsafe extern "C" {
+    pub fn xm2v_texture_display2_frame(
+        tex: *const Xm2vTexture,
+        surface_id: u32,
+        seed: u64,
+    ) -> bool;
+}

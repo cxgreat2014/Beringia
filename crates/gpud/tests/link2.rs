@@ -12,8 +12,8 @@ use beringia_gpud::seqpacket::{bytes, read, recv, send};
 use beringia_wire::{
     bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_input, bgr_link2_setup, bgr_link2_shm,
     bgr_link2_unmap, capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED, BGR_LINK2_BYE_SERVER_EXIT,
-    BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT, BGR_LINK2_MAGIC,
-    BGR_LINK2_MAX_SURFACES, BGR_LINK2_SETUP, BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
+    BGR_LINK2_DISPLAY2, BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT,
+    BGR_LINK2_MAGIC, BGR_LINK2_MAX_SURFACES, BGR_LINK2_SETUP, BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
 };
 use std::mem::size_of;
 use std::os::fd::RawFd;
@@ -526,4 +526,31 @@ fn invalid_input_is_counted_not_written() {
     assert_eq!(std::fs::read(&dev).unwrap().len(), 32, "only the valid record");
     let st = s.stats();
     assert_eq!((st.inputs, st.input_invalid), (1, bad.len() as u64));
+}
+
+#[test]
+fn display_2s_frames_are_a_surface_of_their_own() {
+    let d = Dir::new("display2");
+    let mut s = Link2Server::create(&d.sock(), uid()).unwrap();
+    let mut acks = Vec::new();
+    let c = hello(&d.sock());
+    let mut pool = None;
+    let (w, h) = (64u32, 40u32);
+    let px = pixels(6, (w * 4 * h) as usize);
+    assert_eq!(s.publish_display2(&px, w, h, w * 4), 0);
+    let fr = next_frame(c, &mut s, &mut acks, &mut pool);
+    assert_eq!((fr.surface_id, fr.frame, fr.epoch), (BGR_LINK2_DISPLAY2, 1, 1));
+    ack(c, BGR_LINK2_DISPLAY2, fr.frame, fr.epoch);
+    settle(&mut s, &mut acks);
+    assert_eq!(
+        s.publish_desktop(&px, w, h, w * 4),
+        0,
+        "the desktop is surface 0 beside it"
+    );
+    let fr = next_frame(c, &mut s, &mut acks, &mut pool);
+    assert_eq!((fr.surface_id, fr.frame), (0, 1));
+    let px2 = pixels(7, (32 * 4 * 20) as usize);
+    assert_eq!(s.publish_display2(&px2, 32, 20, 32 * 4), 0, "a new size of display 2");
+    let fr = next_frame(c, &mut s, &mut acks, &mut pool);
+    assert_eq!((fr.surface_id, fr.frame, fr.epoch), (BGR_LINK2_DISPLAY2, 2, 2));
 }

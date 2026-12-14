@@ -424,6 +424,15 @@ bool xm2v_texture_display_upload_register(const Xm2vTexture *tex, const void *by
                                           uint32_t width, uint32_t height, uint32_t pixel_format,
                                           uint32_t bytes_per_row);
 
+/*
+ * Display 2 (docs/superpowers/plans/2026-12-13-borderless-windows.md, option B): the image this texture's latest
+ * display registration installed (display_readback, display_upload_register or display_register of surface_id at
+ * seed) is a frame of display 2, the virtual display beringia-displays-agent made beside display 1. The plugin says so
+ * for WindowServer's canvases of that display; beringia-gpud publishes the image as viewer link v2's surface
+ * BGR_LINK2_DISPLAY2. No answer. The local bridge and a plain TCP server have nothing to publish it to (false).
+ */
+bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed);
+
 #ifdef __cplusplus
 }
 #endif

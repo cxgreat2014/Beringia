@@ -82,6 +82,14 @@ bool xm2v_texture_display_register(Xm2vTexture *tex,
                                    uint32_t bytes_per_row);
 
 /**
+ * xnu_m2v.h's xm2v_texture_display2_frame (crate::display::serving::display2_frame).
+ *
+ * # Safety
+ * `tex` is a texture server.c holds.
+ */
+bool xm2v_texture_display2_frame(Xm2vTexture *tex, uint32_t surface_id, uint64_t seed);
+
+/**
  * server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).
  *
  * # Safety

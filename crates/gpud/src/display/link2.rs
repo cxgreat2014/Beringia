@@ -17,10 +17,10 @@ use beringia_abi::{
 use beringia_wire::{
     bgr_link2_ack, bgr_link2_bye, bgr_link2_frame, bgr_link2_hello, bgr_link2_input, bgr_link2_setup, bgr_link2_shm,
     bgr_link2_surface, bgr_link2_unmap, capture_frame_meta, BGR_LINK2_ACK, BGR_LINK2_BYE, BGR_LINK2_BYE_DENIED,
-    BGR_LINK2_BYE_SERVER_EXIT, BGR_LINK2_BYE_VERSION, BGR_LINK2_DESKTOP, BGR_LINK2_FMT_BGRA, BGR_LINK2_FRAME,
-    BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT, BGR_LINK2_MAGIC, BGR_LINK2_MAX_CLIENTS, BGR_LINK2_MAX_SURFACES,
-    BGR_LINK2_POOL_MAX, BGR_LINK2_SETUP, BGR_LINK2_SLOTS, BGR_LINK2_SLOT_MAX, BGR_LINK2_STATE_READY, BGR_LINK2_UNMAP,
-    BGR_LINK2_VERSION,
+    BGR_LINK2_BYE_SERVER_EXIT, BGR_LINK2_BYE_VERSION, BGR_LINK2_DESKTOP, BGR_LINK2_DISPLAY2, BGR_LINK2_FMT_BGRA,
+    BGR_LINK2_FRAME, BGR_LINK2_HDR, BGR_LINK2_HELLO, BGR_LINK2_INPUT, BGR_LINK2_MAGIC, BGR_LINK2_MAX_CLIENTS,
+    BGR_LINK2_MAX_SURFACES, BGR_LINK2_POOL_MAX, BGR_LINK2_SETUP, BGR_LINK2_SLOTS, BGR_LINK2_SLOT_MAX,
+    BGR_LINK2_STATE_READY, BGR_LINK2_UNMAP, BGR_LINK2_VERSION,
 };
 use std::ffi::CString;
 use std::mem::size_of;
@@ -112,9 +112,10 @@ pub struct Link2Server {
     desktop_epoch: u64,            // bumped when the display's geometry changes
     desktop_geom: (u32, u32, u32), // width, height, stride of that epoch
     desktop_dropped: u64,
-    input_path: String,     // the instance's input device ([`input_device`])
-    input_fd: RawFd,        // opened at the first INPUT
-    input_open_error: bool, // the open's failure was logged (once until it works again)
+    display2: (u64, u64, (u32, u32, u32), u64), // display 2's frame, epoch, geometry and dropped frames, as the desktop's
+    input_path: String,                         // the instance's input device ([`input_device`])
+    input_fd: RawFd,                            // opened at the first INPUT
+    input_open_error: bool,                     // the open's failure was logged (once until it works again)
     inputs: u64,
     input_invalid: u64,
     input_errors: u64,
@@ -273,6 +274,7 @@ impl Link2Server {
             desktop_epoch: 0,
             desktop_geom: (0, 0, 0),
             desktop_dropped: 0,
+            display2: (0, 0, (0, 0, 0), 0),
             input_path: String::new(),
             input_fd: -1,
             input_open_error: false,
@@ -543,6 +545,31 @@ impl Link2Server {
         } else if r == -libc::EAGAIN {
             self.desktop_dropped += 1;
         }
+        r
+    }
+
+    /// One frame of display 2 (the borderless windows' virtual display) as surface BGR_LINK2_DISPLAY2, as
+    /// [`Link2Server::publish_desktop`] does for surface 0: the next frame number, a new epoch with a new geometry,
+    /// dropped and counted when both slots are in flight.
+    pub fn publish_display2(&mut self, pixels: &[u8], width: u32, height: u32, stride: u32) -> i32 {
+        let (frame, mut epoch, geom, dropped) = self.display2;
+        if geom != (width, height, stride) || epoch == 0 {
+            epoch += 1;
+        }
+        let m = capture_frame_meta {
+            surface_id: BGR_LINK2_DISPLAY2,
+            frame: frame + 1,
+            epoch,
+            width,
+            height,
+            stride,
+            format: BGR_LINK2_FMT_BGRA,
+            ..Default::default()
+        };
+        let r = self.publish_surface(pixels, &m);
+        let frame = if r == 0 { frame + 1 } else { frame };
+        let dropped = if r == -libc::EAGAIN { dropped + 1 } else { dropped };
+        self.display2 = (frame, epoch, (width, height, stride), dropped);
         r
     }
 
