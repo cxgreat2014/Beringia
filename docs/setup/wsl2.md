@@ -15,7 +15,14 @@ scripts/host/wsl-kernel.sh          # clones microsoft/WSL2-Linux-Kernel at linu
 It keeps the configuration exactly as the running kernel has it (BTF included, so it needs `pahole`: Debian/Ubuntu
 `dwarves`) and stops if it would differ: the running kernel refuses modules whose symbol versions or `struct module`
 layout are another configuration's. The modules (`native/linux/host/`, `native/linux/loader/`) and linux-apfs-rw's `apfs.ko` are built against
-that tree (`LINUX_KDIR` in `local.env`); the snapshot target `dm-snapshot.ko` is among the modules WSL ships. The
+that tree (`LINUX_KDIR` in `local.env`); the snapshot target `dm-snapshot.ko` is among the modules WSL ships.
+linux-apfs-rw is [eafer/linux-apfs-rw](https://github.com/eafer/linux-apfs-rw) at `756ccb7` or later (`make -C
+$LINUX_KDIR M=$PWD modules` in its clone, `BERINGIA_APFS_KO` in `local.env` names the result): its 0.3.22 tag asks
+for block buffers with no reclaim on kernels from 6.7 on (its `apfs.h:1359`, `bdev_getblk(…, __GFP_MOVABLE)`), and
+under page-cache pressure that allocation fails and aborts the write ("page allocation failure …
+mode:0x40008(__GFP_MOVABLE|__GFP_COMP)", an image build's Input/output error on 2026-12-15); upstream `0318712`
+passes the flags the kernel's own `__getblk` does (`include/linux/buffer_head.h:372-381`). The module's build is
+not yet a step of `beringia toolchain setup`. The
 build is not booted: `.wslconfig` has no `kernel=` line, and a Windows update that brings another WSL kernel means
 building the tree and the modules again.
 

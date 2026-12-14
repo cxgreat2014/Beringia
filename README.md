@@ -56,7 +56,7 @@ it is not a product you install with one click yet. Before you start, check the 
 | **Your own** macOS 26.5.1 (25F80, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
 | The DSMOS key of your own Intel Mac | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. |
 | A GPU that WSL2 exposes through D3D12 (optional) | For the GPU display path (developed with an RTX 3060 Ti). Without it macOS draws in software. |
-| Patience with the command line | Several builds (XNU, LLVM, Mesa) and a hand-driven system image. |
+| Patience with the command line | Several builds (XNU, LLVM, Mesa); `beringia setup` then builds the system image from Apple's update. |
 
 If that is fine: welcome, and please tell us where the guide failed you ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
@@ -119,22 +119,23 @@ Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the sym
 
 ## What works today
 
-Status of 2026-12-09. Every line names the run or the page that shows it; what nobody has checked is said so.
+Status of 2026-12-15. Every line names the run or the page that shows it; what nobody has checked is said so.
 
 | | State | Evidence |
 |---|---|---|
-| Boot to the desktop | macOS 26 on 4 hosted CPUs; the desktop is usable about 29 s after the kernel starts (warm image) | run `20261209-122627`, [the boot record](docs/research/2026-12-09-boot-speed.md) |
-| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari, System Settings, TextEdit and Calculator open and draw | Chrome: baseline run `20261207-012709` (17 end-to-end checks, none failed, [docs/baseline.md](docs/baseline.md)); the others: the end-to-end run `20261209-082008` |
-| Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `beringia exec` runs a command in it | baseline run `20261207-012709` |
-| Display | Rendered on the host's GPU through a remote Metal device: 27-38 frames a second at 1280x800. **Not smooth yet**; the goal is 144 at 1920x1080 | run `20261209-115515`, [the display record](docs/research/2026-12-09-display-frame-rate.md) |
-| CPUs | 1 to 64 hosted CPUs can be configured; boots with 1, 2 and 4 are measured. A host call's round trip takes 1.4 us in the self-test (it was 20 us) | [the boot record](docs/research/2026-12-09-boot-speed.md) |
-| Two macOS at once | Two instances side by side, each with its own CPUs, memory, display, network and disk | [ADR 0009](docs/adr/0009-two-instances.md) |
-| Shutdown | A run ends in order and unloads cleanly | baseline run `20261207-012709` |
+| Boot to the desktop | macOS 26.5.1 (25F80) on 8 hosted CPUs; the desktop is usable about 18 s after the start (warm image) | run `20261214-093724`, [ADR 0016](docs/adr/0016-macos-26-5-1.md) |
+| Control panel | `beringia-ui.exe` on Windows: start and stop, the live picture and figures, the disk as a VHDX (grow, compact, snapshots), settings, macOS's and Beringia's updates | runs `20261214-101435`, `20261214-101536`, `20261214-151351`; [docs/control-panel.md](docs/control-panel.md) |
+| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari loads a page; Notes, System Settings, TextEdit and Calculator open and draw | the end-to-end test, 26 of 26 checks in run `20261214-192133` |
+| Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `ssh` into macOS; a Windows folder mounted in Finder; `beringia exec` runs a command in it | end-to-end runs `20261212-124954`, `20261214-192133` |
+| Display | Rendered on the host's GPU through a remote Metal device into a Windows window: 27-38 frames a second at 1280x800. **Not smooth yet**; the goal is 144 at 1920x1080. A borderless mode makes a window dragged out of the desktop a Windows window of its own | run `20261214-160759` (36.0 a second), [the display record](docs/research/2026-12-09-display-frame-rate.md); `tests/acceptance/seamless.sh` 8/8 (runq `20261215-011253`) |
+| Sound | macOS's sound on Windows' speakers; no microphone yet | end-to-end `sound-plays` (run `20261212-185010`) |
+| CPUs | 1 to 64 hosted CPUs can be configured; 8 by default. A host call's round trip takes 1.4 us in the self-test (it was 20 us) | [the boot record](docs/research/2026-12-09-boot-speed.md) |
+| Two macOS at once | Two instances side by side, each with its own CPUs, memory, display, network and disk; memory runs short with two | [ADR 0009](docs/adr/0009-two-instances.md), [docs/current-issues.md](docs/current-issues.md) |
+| Shutdown | A run ends in order and unloads cleanly, except now and then: 4 of 36 shutdowns stalled in the kernel (2026-12-14/15) | [docs/current-issues.md](docs/current-issues.md) |
 
 Known rough edges, with their evidence and plans, are in [docs/current-issues.md](docs/current-issues.md): the display
-frame rate, a slow login, Launchpad closing on a click (reported, not yet reproduced), relaxed code-signing
-checks (AMFI off, parts of SIP off), a system image that is still built by hand. Where it is going:
-[ROADMAP.md](ROADMAP.md).
+frame rate, a shutdown that stalls now and then, a logout that panics the kernel, a slow login, relaxed code-signing
+checks (AMFI off, parts of SIP off), a System volume without Apple's seal. Where it is going: [ROADMAP.md](ROADMAP.md).
 
 ## How it works
 

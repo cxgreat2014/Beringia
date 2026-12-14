@@ -44,11 +44,11 @@ Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 ma
 | 你需要 | 原因 |
 |---|---|
 | 一台装了 WSL2 的 x86_64 Windows PC（开发环境：Ubuntu 24.04、Intel CPU、32 GiB 内存） | 目前唯一支持的主机。Apple Silicon / arm64 是 [xnulinux](https://github.com/AFK-surf/xnulinux) 的范围。 |
-| 可以改动自己的 WSL 配置 | 要换上自己编译的 WSL2 内核，并在 WSL 启动时给 macOS 留出 7 GiB 内存（[setup/wsl2.md](../setup/wsl2.md)）。 |
-| **你自己的** macOS 26.0（25A353，Intel 版）文件和 Kernel Debug Kit | 仓库里没有任何苹果的软件，需要你自己提供（[setup/macos-assets.md](../setup/macos-assets.md)）。 |
+| 可以改动自己的 WSL 配置 | 在 WSL 启动时给 macOS 留出 8 GiB 内存，内核命令行加三个选项；内核用微软自带的（[setup/wsl2.md](../setup/wsl2.md)）。 |
+| **你自己的** macOS 26.5.1（25F80，Intel 版）文件和 Kernel Debug Kit | 仓库里没有任何苹果的软件，需要你自己提供（[setup/macos-assets.md](../setup/macos-assets.md)）。 |
 | 你自己那台 Intel Mac 的 DSMOS 密钥 | macOS 用它解密受保护的系统程序；它属于苹果，所以永远不会出现在仓库里。 |
 | WSL2 能通过 D3D12 用到的显卡（可选） | 用于 GPU 显示路径（开发用的是 RTX 3060 Ti）。没有的话 macOS 用软件绘制。 |
-| 对命令行有耐心 | 要编译几样东西（XNU、LLVM、Mesa），系统镜像还要手工操作。 |
+| 对命令行有耐心 | 要编译几样东西（XNU、LLVM、Mesa）；之后 `beringia setup` 从苹果的更新包构建系统镜像。 |
 
 都没问题的话：欢迎。哪一步文档没讲清楚，请告诉我们（[CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 
@@ -108,20 +108,22 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 
 ## 现在能做什么
 
-2026-12-09 的状态。每一行都写了出处（run 或文档）；没人核实过的会写明。
+2026-12-15 的状态。每一行都写了出处（run 或文档）；没人核实过的会写明。
 
 | | 状态 | 证据 |
 |---|---|---|
-| 启动到桌面 | 4 个托管 CPU 上的 macOS 26；内核启动后约 29 秒桌面可用（预热过的镜像） | run `20261209-122627`，[开机记录](../research/2026-12-09-boot-speed.md) |
-| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari、系统设置、文本编辑、计算器能打开并绘制 | Chrome：基线 run `20261207-012709`（17 项端到端检查，无失败，[baseline.md](../baseline.md)）；其余：端到端 run `20261209-082008` |
-| 网络 | macOS 通过半虚拟化以太网用 DHCP 拿到地址；`beringia exec` 可以在里面执行命令 | 基线 run `20261207-012709` |
-| 显示 | 通过远端 Metal 设备在主机显卡上渲染：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧 | run `20261209-115515`，[显示记录](../research/2026-12-09-display-frame-rate.md) |
-| CPU | 可配置 1 到 64 个托管 CPU；1、2、4 个 CPU 的开机有测量。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |
-| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘 | [ADR 0009](../adr/0009-two-instances.md) |
-| 关机 | 一次运行能按顺序结束并干净卸载 | 基线 run `20261207-012709` |
+| 启动到桌面 | 8 个托管 CPU 上的 macOS 26.5.1（25F80）；开机后约 18 秒桌面可用（预热过的镜像） | run `20261214-093724`，[ADR 0016](../adr/0016-macos-26-5-1.md) |
+| 控制面板 | Windows 上的 `beringia-ui.exe`：开关机、实时画面和数字、VHDX 磁盘（扩容、压缩、快照）、设置、macOS 和 Beringia 的更新 | run `20261214-101435`、`20261214-101536`、`20261214-151351`；[control-panel.md](../control-panel.md) |
+| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari 能打开网页；备忘录、系统设置、文本编辑、计算器能打开并绘制 | 端到端测试 26 项全过（run `20261214-192133`） |
+| 网络 | macOS 通过半虚拟化以太网用 DHCP 拿到地址；能 `ssh` 进 macOS；Finder 里挂上 Windows 文件夹；`beringia exec` 可以在里面执行命令 | 端到端 run `20261212-124954`、`20261214-192133` |
+| 显示 | 通过远端 Metal 设备在主机显卡上渲染，显示在一个 Windows 窗口里：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧。无边框模式下，拖出桌面的窗口会成为独立的 Windows 窗口 | run `20261214-160759`（每秒 36.0），[显示记录](../research/2026-12-09-display-frame-rate.md)；`tests/acceptance/seamless.sh` 8/8（runq `20261215-011253`） |
+| 声音 | macOS 的声音从 Windows 的扬声器放出；还没有麦克风 | 端到端 `sound-plays`（run `20261212-185010`） |
+| CPU | 可配置 1 到 64 个托管 CPU，默认 8 个。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |
+| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘；两个同时跑时内存紧张 | [ADR 0009](../adr/0009-two-instances.md)、[current-issues.md](../current-issues.md) |
+| 关机 | 一次运行能按顺序结束并干净卸载，但偶尔例外：2026-12-14、15 两天 36 次关机里有 4 次卡在内核里 | [current-issues.md](../current-issues.md) |
 
-已知的毛病连同证据和计划都在 [current-issues.md](../current-issues.md)：显示帧率、登录偏慢、点击 Launchpad 窗口内容它会退出（已报告，尚未复现）、
-放宽的代码签名检查（AMFI 关闭、SIP 部分关闭）、系统镜像仍靠手工制作。接下来要做什么：[ROADMAP.md](../../ROADMAP.md)。
+已知的毛病连同证据和计划都在 [current-issues.md](../current-issues.md)：显示帧率、偶发的关机卡死、注销会让内核 panic、登录偏慢、
+放宽的代码签名检查（AMFI 关闭、SIP 部分关闭）、系统卷还没有苹果的封签。接下来要做什么：[ROADMAP.md](../../ROADMAP.md)。
 
 ## 原理
 

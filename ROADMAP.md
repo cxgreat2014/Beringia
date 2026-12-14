@@ -8,33 +8,38 @@ D: on 2026-12-07; what rests on them (screenshots, e2e results, console) is as r
 
 | | Milestone | Exit criterion | Status |
 |---|---|---|---|
-| M0 | Reproducible XNU build on Linux | `scripts/xnu/build.sh` produces `kernel.development` (x86_64, `xnu-12377.1.9`) from a pristine tag + `patches/xnu/series` | ✅ |
+| M0 | Reproducible XNU build on Linux | `beringia xnu build` (until 2026-12-15 `scripts/xnu/build.sh`) produces `kernel.development` (x86_64; `xnu-12377.121.6` since 2026-12-14, [ADR 0016](docs/adr/0016-macos-26-5-1.md); `xnu-12377.1.9` before) from a pristine tag + `patches/xnu/series` | ✅ |
 | M1 | Host foundation | Carve-outs claimed; world-switch self-test: enter a test world (own CR3/GDT/IDT/TSS), take and forward a Linux timer interrupt, return, 10⁶ round trips without a Linux warning | ✅ |
 | M2 | XNU early boot | `vstart` → `i386_init` → `kernel_bootstrap_thread`; XNU's console and panics reach the host log | ✅ |
 | M3 | Time, idle, CPUs | Scheduler runs with a host timer; idle sleeps in Linux; 1 then N hosted CPUs with IPIs; no RCU stall / soft lockup over 10 min | ✅ (1, 2 and 4 hosted CPUs boot to the desktop, 2.7x sooner on 4; a 10-minute 4-CPU soak with no RCU stall or soft lockup, run `20261130-101342`. NMIs are forwarded: one that arrives while XNU runs goes to Linux's handler as vector 2 unless it is the host's own recall NMI at the stop (`native/linux/loader/hostcalls.c:92-100`, the hand-over at `native/linux/loader/hostcalls.c:119`; `0ee4198`). Open, tracked in current-issues: a CPU that wedges while a run goes (since `85a5d31` a watch reports it, with no diagnostic NMI yet), and the thread dump refuses more than one CPU) |
-| M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel of 55 kexts is built by `scripts/kc/build-full.sh`; IOKit runs far past "waiting for root device", to the desktop. `BeringiaCPU` objects are made by the platform expert, also in the kernel. Open: a true `MH_FILESET` boot KC — not needed so far) |
+| M4 | Platform & kernel collection | `BeringiaPlatform`/`BeringiaCPU` kexts; KC built on Linux from Beringia's kernel + 25A353 Apple kexts; IOKit reaches "waiting for root device" | 🔨 (the platform expert is linked into the kernel, and a legacy prelinked kernel is built on Linux by `beringia kc full` (63 kexts of 25F80's KDK and Beringia's; `scripts/kc/build-full.sh` until 2026-12-15); IOKit runs far past "waiting for root device", to the desktop. `BeringiaCPU` objects are made by the platform expert, also in the kernel. Open: a true `MH_FILESET` boot KC — not needed so far) |
 | M5 | First macOS 26 userspace | `BeringiaDisk` + 25A353 recovery ramdisk as root; `launchd` (PID 1) starts and runs a shell | 🔨 (the full system (not the recovery ramdisk) boots from BeringiaDisk and launchd (PID 1) runs ~200 processes; shell scripts run as launchd jobs, but no interactive console shell — deferred to M6) |
-| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; the image is still hand-built and lacks most of the OS cryptex; `ssh` into macOS with a key, run `20261201-103204`) |
+| M6 | Full macOS 26 system | System volume built from the 25A353 OTA payload; multi-user boot; console login; network (`BeringiaNet`), `ssh` into macOS | 🔨 (network done: DHCP, DNS, HTTPS to the internet, run `20261129-185216`; a local user logs in, run `20261129-185759`; since 2026-12-14 the image is built from Apple's 26.5.1 (25F80) update by `beringia image build`, the System volume in the native layout and the cryptexes on Preboot ([docs/plan.md](docs/plan.md), the System image row), not yet sealed; `ssh` into macOS with a key, run `20261201-103204`) |
 | M7 | Display & input | Framebuffer + input kexts; WindowServer and loginwindow on the CPU renderer; screenshot from the host | ✅ (the desktop: Finder's menu bar, Spotlight, Control Center, clock, run `20261129-201117`; keyboard and pointer from Linux; a CPU Metal device for applications; the desktop and the Dock's icons are drawn in the baseline run `20261207-012709`, `desktop-drawn` and `dock-icons` in its `e2e/result.txt`) |
-| M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | 🔨 (CI since 2026-12-02: `.github/workflows/build.yml` from `f4a7365`, macOS cross builds, the modules against the WSL2 kernel, sanitized user-space tests; whether it has run green is not verified. `tools/beringia` gives a console and `beringia exec` (`fb4bd95`); no build, disk or boot commands and no service yet) |
+| M8 | Productization | One `beringia` CLI (build, disk, boot, console); CI for modules + XNU; test suite; docs for non-WSL hosts | 🔨 (CI since 2026-12-02: `.github/workflows/build.yml` from `f4a7365`, macOS cross builds, the modules against the WSL2 kernel, sanitized user-space tests; whether it has run green is not verified. The `beringia` CLI in Rust builds, makes the image and boots (`start`, `stop`, `desktop`, `setup`, `image`, `kc`, `xnu`; migration steps 5 and 6); on Windows the control panel `beringia-ui.exe` and the watchdog `beringiad.exe` ([docs/control-panel.md](docs/control-panel.md)). No systemd service) |
 
-## Now (2026-12-07)
+## Now (2026-12-15)
 
-Work happens on `main` ([ADR 0012](docs/adr/0012-trees-branches-and-run-locations.md)). The pinned
-baseline is run `20261207-012709` ([docs/baseline.md](docs/baseline.md)): on 4 hosted CPUs, with WindowServer
-compositing into the framebuffer, it passes 17 end-to-end checks and fails none (the desktop and the Dock's icons
-drawn, a DHCP lease, `beringia exec`, Google Chrome taking typing, opening its menus and scrolling, a clean halt).
-Since 2026-12-01 the remote Metal device has reached WindowServer: stage 1's ring was committed on 2026-12-02
-(`be0bbd8`, `1346fdf`), and in display acceptance run `20261206-025613` WindowServer renders on the host's GPU and the display ring
-showed all 2099 frames it was sent. CI exists since 2026-12-02 (`f4a7365`). The work log of 2026-12-04..05 is
-[docs/research/2026-12-04-06-worklog.md](docs/research/2026-12-04-06-worklog.md).
+Work happens on `main` ([ADR 0012](docs/adr/0012-trees-branches-and-run-locations.md)), in the order the user set on
+2026-12-13 ([the work order](docs/superpowers/plans/2026-12-13-work-order.md)); every open problem with its evidence is
+in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/plan.md](docs/plan.md).
 
-Next, in order ([docs/plan.md](docs/plan.md)): the three open problems that have plans, before anything merges into
-`main` (a hosted CPU that wedges during a run, the black screen during the boot, whether the host shares GPU objects
-through VAIL); then the per-frame readback cost on the way to 144 Hz; then the APFS container image (so far only on a
-rescue branch, not on `work-144hz`) with Spotlight and installing applications; sound, `ssh` out of macOS and Screen
-Sharing; a 30-minute stress run, the service and the CLI. Every open problem with its evidence:
-[docs/current-issues.md](docs/current-issues.md).
+- **The system:** macOS 26.5.1 (25F80) on XNU `12377.121.6` with Beringia's hosted patches since 2026-12-14
+  ([ADR 0016](docs/adr/0016-macos-26-5-1.md)); a usable desktop about 18 s after the start (run `20261214-093724`).
+  The image is built from Apple's update by `beringia image build` and warmed by `beringia image warm`.
+- **Using it:** the control panel on Windows (`beringia-ui.exe`): power, the live picture and figures, the disk as a
+  VHDX with grow, compact and snapshots, settings, macOS's and Beringia's updates; accepted on the machine 2026-12-14
+  (runs `20261214-101435`, `20261214-101536`, `20261214-151351`). The desktop is a Windows window (`beringia-windows.exe`)
+  with sound; the borderless mode (`display.mode borderless`) makes a window dragged out of it a Windows window of its
+  own (`tests/acceptance/seamless.sh` 8/8, runq `20261215-011253`).
+- **The Rust migration** ([ADR 0015](docs/adr/0015-rust-first-layout.md),
+  [plan](docs/superpowers/plans/2026-12-13-rust-migration.md)): steps 1 to 5 done (the layout, `beringia-gpud`, the
+  Windows side, the daemons, the entries); step 6 (the image, the kernel's and the kernel collection's build) waits
+  for its verification boot; steps 7 to 9 not started.
+- **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
+  second, goal 144, below); the borderless mode's faults from the user's try; a logout that panics XNU; the
+  windows-only mode without content. Next after the migration: B (installing on a new machine, the release), C
+  (sound's latency, the microphone), D (the rest).
 
 ### Goal: 144 Hz
 
@@ -194,7 +199,8 @@ Tracked as issues once the repository is public; listed here so they are not for
 - **kalloc_type on upstream LLVM.** Apple's `__builtin_xnu_type_summary` does not exist in upstream LLVM; the build
   patch currently classifies every type as data. That changes zone segregation and may matter for zone-check panics.
   A faithful replacement (a clang plugin or a pass computing the summary) may be needed.
-- **iig output.** DriverKit interface code is pre-generated for a later XNU and adapted by `tools/build/iig_fixup.py`.
+- **iig output.** DriverKit interface code is pre-generated for a later XNU and adapted by `beringia xnu prepare`
+  (`crates/cli/src/install/xnu.rs`; `tools/build/iig_fixup.py` until 2026-12-15).
 - **Hyper-V specifics.** TSC frequency, x2APIC, synthetic timers and MSRs that Hyper-V refuses (#GP) on paths XNU
   takes at boot (power management, MCA, microcode).
 - **Code signing.** The desktop runs with `amfi_get_out_of_my_way=1` (platform processes load the ad-hoc-signed CPU
@@ -204,7 +210,7 @@ Tracked as issues once the repository is public; listed here so they are not for
   stays as macOS ships it: WindowServer gets Metal from the remote device (`beringia_metal=2`, ADR 0008), which
   compiles no shaders in the process (display acceptance run `20261207-155131`: WindowServer's ring open, no device-open failure);
   with the CPU device (`beringia_metal=1`) it composites in software.
-- **Kernel collection on Linux.** The legacy prelinked kernel works (`tools/kc`); an x86_64 `MH_FILESET` boot KC
+- **Kernel collection on Linux.** The legacy prelinked kernel works (`crates/kc`, `beringia kc`); an x86_64 `MH_FILESET` boot KC
   without `kmutil` is not needed so far.
 
 The previous, abandoned approach and why: [docs/audit/2026-11-prior-x86-attempt.md](docs/audit/2026-11-prior-x86-attempt.md).

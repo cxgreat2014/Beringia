@@ -26,13 +26,13 @@
 | 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
 | 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 完成：`2ce9270`，e2e 26/26（run `20261213-193310`），显示验收（run `20261213-203838`：桌面窗口 42.0，探针 37.3/40.1，输入经窗口到 macOS） |
 | 4 | `beringia-audiod`、`beringia-fsd` | 细化计划在会话工作区（未入库）；见下“第 4 步的执行记录” | 完成：`d3f1976`，e2e 27/27（run `20261214-161455`，新增 `beringia-fs`；控制面板开着），显示验收的声音和输入通过（run `20261214-160759`），帧率低于第 3 步，见执行记录 |
-| 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
-| 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 待写 | |
+| 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 细化计划在会话工作区（未入库） | 完成：`1f8a20f`、`4ac1625`、`50c38de`（WSL 一侧的入口都是 Rust 的 `beringia`，Python CLI 和 `scripts/run` 删除；Windows 一侧 `beringia.exe`、`beringiad.exe`），e2e 26/26（run `20261214-192133`），`beringia start`（run `20261214-194125`），显示验收（run `20261214-193511`：桌面窗口 38.0，输入和声音通过） |
+| 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 细化计划在会话工作区（未入库） | 进行中（2026-12-15）：代码在分支 `tmp/image` 上完成（`7ea9b25` 镜像补丁和镜像构建，`8f78537` cryptex 恢复和预热，`7b620b0` 内核、内核集合和工具链的构建）；Rust 构建器的容器与旧构建器的按 Apple 清单对照相同（`beringia image audit`，证据 `rust-step6-final-202612150304`）。验证开机两次被早于第 6 步的问题挡住：一次关机卡死（`docs/current-issues.md`），一次 linux-apfs-rw 分配失败（换上游 `756ccb7` 解决，`docs/setup/wsl2.md`）；在重跑（runq `20261215-034400`） |
 | 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 待写 | |
 | 8 | Metal 插件（`objc2`） | 待写 | |
 | 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 待写 | |
 
-无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）排在第 9 步之后，届时按新布局改写它的文件表。
+无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）原定排在第 9 步之后；用户 2026-12-14 改为先做，迁移停在第 6 步。无边界模式 2026-12-15 验收通过并合入（`dfe2641`），之后接着做第 6 步。
 
 ## Global Constraints
 
