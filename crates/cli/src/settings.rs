@@ -34,6 +34,34 @@ pub enum ConfigCommand {
     /// The variables a run takes from it, as shell lines that fill only unset variables
     #[command(hide = true)]
     Env,
+    /// Memory and CPUs this machine allows, as JSON (the control panel's configuration page)
+    Limits,
+}
+
+/// What this machine allows the configuration: the memory macOS can have without a change to .wslconfig
+/// (BERINGIA_CARVE's ranges that the WSL kernel's command line reserves, `memmap=SIZE$BASE`) and Linux's CPUs (the
+/// hosted CPUs are Linux CPUs 1.., docs/adr/0009). (carve_gib, linux_cpus)
+pub fn limits(carve: &str, cmdline: &str, cpus: u64) -> (u64, u64) {
+    let ranges = |spec: &str| -> Vec<(u64, u64)> {
+        spec.replace(',', " ")
+            .split_whitespace()
+            .filter_map(|r| {
+                let (b, n) = r.split_once(':')?;
+                let num = |t: &str| match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+                    Some(h) => u64::from_str_radix(h, 16).ok(),
+                    None => t.parse().ok(),
+                };
+                Some((num(b)?, num(n)?))
+            })
+            .collect()
+    };
+    let reserved = ranges(&beringia_core::rules::cmdline_carve(cmdline));
+    let gib: u64 = ranges(carve)
+        .into_iter()
+        .filter(|(b, n)| reserved.iter().any(|(rb, rn)| rb <= b && b + n <= rb + rn))
+        .map(|(_, n)| n)
+        .sum();
+    (gib >> 30, cpus)
 }
 
 /// The repository's root: BERINGIA_ROOT, else the tree this program was built in or shipped with (the first parent
@@ -111,6 +139,41 @@ pub fn config(file: Option<&Path>, command: ConfigCommand) -> Result<ExitCode, (
             let c = config::load(&path, cpus).map_err(err)?;
             print!("{}", c.env_shell());
         }
+        ConfigCommand::Limits => {
+            // the carve a run reads: the configuration's (local.env, this file), as `beringia env` gives it
+            if let Some(f) = file {
+                std::env::set_var("BERINGIA_CONFIG", f);
+            }
+            let carve = Env::load(&repo_root())
+                .ok()
+                .and_then(|e| e.get("BERINGIA_CARVE").map(str::to_string))
+                .unwrap_or_else(|| std::env::var("BERINGIA_CARVE").unwrap_or_default());
+            let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+            // SAFETY: sysconf has no side effects
+            let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as u64;
+            let (gib, n) = limits(&carve, &cmdline, online);
+            println!("{{\"carve_gib\": {gib}, \"linux_cpus\": {n}}}");
+        }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::limits;
+
+    #[test]
+    fn the_memory_macos_can_have_is_the_carve_the_kernel_reserves() {
+        let cmdline = "console=hvc0 memmap=3G$0x20000000 memmap=5G$0x200000000 nopti";
+        assert_eq!(
+            limits("0x20000000:0xc0000000,0x200000000:0x140000000", cmdline, 16),
+            (8, 16)
+        );
+        // a range the kernel does not reserve is not macOS's
+        assert_eq!(
+            limits("0x20000000:0xc0000000,0x400000000:0x140000000", cmdline, 16).0,
+            3
+        );
+        assert_eq!(limits("", cmdline, 16).0, 0);
+    }
 }
