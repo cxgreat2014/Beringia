@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `beringia desktop [--stop]`: boot the hosted macOS to its desktop and show it, the entry for using it, not a test
+//! (as root; moved from scripts/run/desktop.sh, migration step 5). It runs until the desktop's window is closed (or
+//! Ctrl-C, or `beringia desktop --stop` from another terminal), then shuts macOS down and stops everything it started.
+//!
+//! What it boots: a snapshot of the golden image (a warm image, docs/adr/0013-warm-golden.md), on the GPU display path
+//! (display.rs: the remote Metal device, presents through beringia-gpud), with the network up. Three things are written
+//! into the snapshot, all parts of Beringia that macOS runs: this tree's CPU Metal bundle, its sound card (BeringiaAudio
+//! .driver; played on this machine by beringia-audiod), and beringia-chand, macOS's end of the console channel, through
+//! which the boot's phases are asked. Nothing of the tests goes in: no probe, no test window, no permission grant, no
+//! sshd. The window is an ordinary Windows window: the desktop scaled to fit, its rate in the title; it takes the
+//! keyboard and the pointer and plays the sound. The account is beringia, password beringia.
+//!
+//! DESKTOP_SECONDS=N ends the run N seconds after the desktop is reached; a boot that has not reached it after
+//! DESKTOP_BOOT_TIMEOUT seconds (default 600) is ended as failed, with the phase it stopped before (phases.rs).
+//! BERINGIA_EMIT_PHASES=1 (`beringia start`) also prints the phase lines and "BERINGIA_RUN <id>" on stdout. The run's
+//! evidence is in $BERINGIA_RUNS_DIR/<id>/, with macOS's logs harvested at the end; this entry's own logs in
+//! $BERINGIA_WORK/desktop/<time>/.
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use beringia_core::Env;
+
+use super::display::{self, Side};
+use super::signals;
+use crate::run::common::{log, num, owner, prep_mark, var};
+use crate::run::machine;
+use crate::run::sys::Sys;
+
+/// What the snapshot gets: the CPU Metal bundle, the sound card and the console channel's daemon (the experiment
+/// appends the mount point to the last command and sets MNT).
+pub fn image_patch(bundle: &str, sound: &str, chand: &str) -> String {
+    format!(
+        "python3 -I tools/disk/copy-into.py \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\" && \
+         python3 -I tools/disk/copy-into.py \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\" && \
+         python3 -I tools/disk/chan-daemon.py \"{chand}\""
+    )
+}
+
+/// The desktop's boot arguments: the GPU display path's, without Metal and the GPU presents on the software path, and
+/// without the verbose boot's words when BERINGIA_BOOT_VERBOSE=0.
+pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {
+    let mut a = base.to_string();
+    if software {
+        a = a
+            .replace("beringia_metal=2", "beringia_metal=0")
+            .replace("beringia_present=2", "beringia_present=0");
+    }
+    if !verbose {
+        a = a
+            .split(' ')
+            .filter(|w| !["-v", "debug=0x8", "serial=3", "startup_debug=1"].contains(w) && !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    a
+}
+
+/// The run's id in the experiment's log: "experiment <YYYYMMDD-HHMMSS[-iN]>".
+pub fn run_id_in(log: &str) -> Option<String> {
+    for (i, _) in log.match_indices("experiment ") {
+        let rest = &log[i + "experiment ".len()..];
+        let id: String = rest.chars().take_while(|c| !c.is_whitespace() && *c != ':').collect();
+        let b = id.as_bytes();
+        if b.len() >= 15
+            && b[..8].iter().all(u8::is_ascii_digit)
+            && b[8] == b'-'
+            && b[9..15].iter().all(u8::is_ascii_digit)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn epoch() -> String {
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("{}.{:09}", d.as_secs(), d.subsec_nanos())
+}
+
+fn exe() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| "beringia".into())
+}
+
+fn to_file(p: &Path) -> Stdio {
+    std::fs::File::create(p).map(Stdio::from).unwrap_or(Stdio::null())
+}
+
+/// What the run started, for the one way out.
+struct Run {
+    root: PathBuf,
+    log_dir: PathBuf,
+    state: PathBuf,
+    bi: u32,
+    side: Option<Side>,
+    phases: Option<Child>,
+    run_dir: Option<PathBuf>,
+}
+
+pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
+    if !sys.is_root() {
+        return Err("run as root (sudo, or wsl -u root)".into());
+    }
+    let state = PathBuf::from(var(env, "BERINGIA_STATE")).join("desktop.pid");
+    if stop {
+        if let Some(pid) = std::fs::read_to_string(&state)
+            .ok()
+            .and_then(|p| p.trim().parse::<i32>().ok())
+        {
+            // SAFETY: a signal to the desktop run's process
+            if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+                println!("asked the desktop run (pid {pid}) to end");
+                return Ok(0);
+            }
+        }
+        return Err("no desktop run of this instance is going".into());
+    }
+    let prep_t0 = epoch();
+    let bi: u32 = num(env, "bi", 0);
+    if machine::active(sys, bi) {
+        return Err("a run is going: end it first (beringia desktop --stop, or beringia stop --run)".into());
+    }
+    display::prereq(env)?;
+    let root = env.root().to_path_buf();
+    let (_, _, owner) = owner(env);
+    let fresh = Command::new("runuser")
+        .args(["-u", &owner, "--", "python3", "-I"])
+        .arg(root.join("tools/build/check_artifacts.py"))
+        .args(["--gate", "display-acceptance"])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !fresh {
+        return Err(format!(
+            "the GPU artifacts are stale (as {owner}: scripts/build/artifacts.sh --gate display-acceptance)"
+        ));
+    }
+    let bundle = format!("{}/gpu/dzn/remote-client/XnuCpuMetal.bundle", var(env, "BERINGIA_WORK"));
+    if !Path::new(&bundle).is_dir() {
+        return Err(format!(
+            "no {bundle} (scripts/build/artifacts.sh --gate display-acceptance)"
+        ));
+    }
+    let chand = format!("{}/tools/beringia/beringia-chand", var(env, "BERINGIA_BUILD"));
+    if !Path::new(&chand).is_file() {
+        return Err(format!("no {chand} (as {owner}: tools/beringia/build.sh)"));
+    }
+    let sound = format!("{}/tools/audio/BeringiaAudio.driver", var(env, "BERINGIA_BUILD"));
+    if !Path::new(&sound).is_dir() {
+        return Err(format!("no {sound} (as {owner}: tools/audio/hal/build.sh)"));
+    }
+    let prep_t1 = epoch();
+    let stamp = sys.text("date", ["+%Y%m%d-%H%M%S"]).unwrap_or_default();
+    let log_dir = PathBuf::from(var(env, "BERINGIA_WORK")).join("desktop").join(stamp);
+    std::fs::create_dir_all(&log_dir).map_err(|e| format!("{}: {e}", log_dir.display()))?;
+    let _ = std::fs::create_dir_all(var(env, "BERINGIA_STATE"));
+    // each step of the preparation, until the modules are loaded (prep_mark)
+    let prep_log = log_dir.join("prep.log");
+    std::env::set_var("BERINGIA_PREP_LOG", &prep_log);
+    let _ = std::fs::write(&prep_log, format!("{prep_t0} start\n{prep_t1} checks and artifacts\n"));
+    let _ = std::fs::write(&state, format!("{}\n", std::process::id()));
+    signals::catch();
+    let mut run = Run {
+        root: root.clone(),
+        log_dir: log_dir.clone(),
+        state,
+        bi,
+        side: None,
+        phases: None,
+        run_dir: None,
+    };
+    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand);
+    finish(sys, &mut run);
+    match r {
+        Ok(()) if signals::caught() => Ok(130),
+        Ok(()) => Ok(0),
+        Err(e) if signals::caught() && e.is_empty() => Ok(130),
+        Err(e) => Err(e),
+    }
+}
+
+fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &str, chand: &str) -> Result<(), String> {
+    let (root, log_dir) = (run.root.clone(), run.log_dir.clone());
+    let emit = var(env, "BERINGIA_EMIT_PHASES") == "1";
+    let base = match var(env, "BERINGIA_DESKTOP_BOOT_ARGS") {
+        "" => display::DESKTOP_BOOT_ARGS,
+        b => b,
+    };
+    let args = boot_args(
+        base,
+        var(env, "BERINGIA_DISPLAY_PATH") == "software",
+        var(env, "BERINGIA_BOOT_VERBOSE") != "0",
+    );
+    let mut exp = Command::new(exe());
+    exp.env("BERINGIA_GATE", "display-acceptance")
+        .env("BERINGIA_BOOT_ARGS", &args);
+    // the user's own system disk, when the configuration names one (beringia disk): booted as it is, not a snapshot
+    let system_disk = !var(env, "BERINGIA_SYSTEM_UUID").is_empty();
+    if system_disk {
+        exp.env("BERINGIA_DISK_MODE", "device");
+    }
+    exp.args(["experiment", "--note", "desktop", "--keep-running", "--shots", ""]);
+    if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
+        exp.args(["--do", "3:tools/net/beringia-net.sh up"]);
+    }
+    exp.args(["--image-patch", &image_patch(bundle, sound, chand)]);
+    log(&format!(
+        "booting the desktop (golden {}); logs in {}",
+        var(env, "BERINGIA_GOLDEN"),
+        log_dir.display()
+    ));
+    run.side = Some(Side::start(env, &log_dir, "desktop", &[])?);
+    prep_mark("display side started");
+    // the watcher of the boot's phases: as the tree's owner, whose the console channel's device is (beringia boot)
+    let timeout = match var(env, "DESKTOP_BOOT_TIMEOUT") {
+        "" => "600",
+        t => t,
+    };
+    let mut p = [0i32; 2];
+    // SAFETY: a pipe into an array of two, each end owned from here
+    let (r, w) = unsafe {
+        if libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err("pipe failed".into());
+        }
+        (OwnedFd::from_raw_fd(p[0]), OwnedFd::from_raw_fd(p[1]))
+    };
+    let w2 = w.try_clone().map_err(|e| e.to_string())?;
+    let phases = Command::new("runuser")
+        .args(["-u", owner, "--"])
+        .arg(exe())
+        .args(["-i", &run.bi.to_string(), "phases", "--timeout", timeout])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(w))
+        .stderr(Stdio::from(w2))
+        .spawn()
+        .map_err(|e| format!("the phases' watcher did not start: {e}"))?;
+    run.phases = Some(phases);
+    let phases_log = log_dir.join("phases.log");
+    let tee = {
+        let phases_log = phases_log.clone();
+        std::thread::spawn(move || {
+            let mut f = std::fs::File::create(&phases_log).ok();
+            for line in BufReader::new(std::fs::File::from(r)).lines().map_while(Result::ok) {
+                if let Some(f) = f.as_mut() {
+                    let _ = writeln!(f, "{line}");
+                }
+                if emit {
+                    println!("{line}");
+                }
+            }
+        })
+    };
+    let exp_log = log_dir.join("experiment.log");
+    let out = to_file(&exp_log);
+    let err = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&exp_log)
+        .map(Stdio::from)
+        .unwrap_or(Stdio::null());
+    let booted = exp
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .status()
+        .is_ok_and(|s| s.success());
+    let exp_text = std::fs::read_to_string(&exp_log).unwrap_or_default();
+    if !booted {
+        let lines: Vec<&str> = exp_text.lines().collect();
+        for l in &lines[lines.len().saturating_sub(5)..] {
+            eprintln!("{l}");
+        }
+        return Err(format!("the boot failed ({})", exp_log.display()));
+    }
+    let run_id = run_id_in(&exp_text).ok_or_else(|| format!("no run id in {}", exp_log.display()))?;
+    let run_dir = PathBuf::from(var(env, "BERINGIA_RUNS_DIR")).join(&run_id);
+    run.run_dir = Some(run_dir.clone());
+    if emit {
+        println!("BERINGIA_RUN {run_id}");
+    }
+    let prep_log = log_dir.join("prep.log");
+    let times = log_dir.join("prep-times.txt");
+    let _ = Command::new("python3")
+        .arg("-I")
+        .arg(root.join("tools/perf/prep-times.py"))
+        .arg(&prep_log)
+        .stdout(to_file(&times))
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::copy(&prep_log, run_dir.join("prep.log"));
+    let _ = std::fs::copy(&times, run_dir.join("prep-times.txt"));
+    log(&format!("macOS is booting (run {run_id})"));
+
+    let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
+    let seconds: Option<u64> = var(env, "DESKTOP_SECONDS").parse().ok();
+    let mut up: Option<Instant> = None;
+    let mut tee = Some(tee);
+    loop {
+        if signals::caught() {
+            return Err(String::new());
+        }
+        if up.is_none() {
+            let ended = run.phases.as_mut().and_then(|p| p.try_wait().ok().flatten());
+            if let Some(st) = ended {
+                run.phases = None;
+                if let Some(t) = tee.take() {
+                    let _ = t.join();
+                }
+                if !st.success() {
+                    let text = std::fs::read_to_string(&phases_log).unwrap_or_default();
+                    let last = text
+                        .lines()
+                        .last()
+                        .and_then(|l| l.split_once(' '))
+                        .map_or("", |(_, rest)| rest)
+                        .to_string();
+                    return Err(format!(
+                        "macOS did not reach the desktop: {last} ({})",
+                        phases_log.display()
+                    ));
+                }
+                up = Some(Instant::now());
+                let _ = std::fs::copy(&phases_log, run_dir.join("phases.log"));
+                let shot = Command::new("python3")
+                    .arg("-I")
+                    .arg(root.join("tools/debug/fbshot.py"))
+                    .arg("--series")
+                    .arg(&run_dir)
+                    .arg("fb-desktop.png")
+                    .stdout(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !shot {
+                    log("the screenshot of the desktop failed");
+                }
+                log(&format!("macOS is up (run {run_id}). Close its window, press Ctrl-C here or run beringia desktop --stop to end it."));
+                // the user's disk grew (or is larger than the image): macOS's container takes the space
+                if system_disk {
+                    let _ = Command::new("runuser")
+                        .args(["-u", owner, "--"])
+                        .arg(exe())
+                        .args(["disk", "grow"])
+                        .stdin(Stdio::null())
+                        .stdout(to_file(&log_dir.join("grow.log")))
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
+            }
+        }
+        if !run.side.as_mut().is_some_and(Side::window_open) {
+            log("the window was closed");
+            break;
+        }
+        if !machine::active(sys, run.bi) {
+            log("the run ended by itself");
+            break;
+        }
+        if machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default()) {
+            log("XNU panicked");
+            break;
+        }
+        if let (Some(t0), Some(n)) = (up, seconds) {
+            if t0.elapsed() >= Duration::from_secs(n) {
+                log(&format!("DESKTOP_SECONDS={n} reached"));
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+/// The one way out: an orderly shutdown, the network, gpud, the relay and the window, the run's macOS logs. macOS shuts
+/// down first, the network after: at the shutdown the Windows shares' daemon unmounts them (tools/net/share-mount.sh),
+/// and smbfs waits on a server it can no longer reach (a shutdown stall, run 20261213-040812's report).
+fn finish(sys: &Sys, run: &mut Run) {
+    signals::ignore_during_cleanup();
+    if let Some(mut p) = run.phases.take() {
+        let _ = p.kill();
+        let _ = p.wait();
+    }
+    log("ending the desktop run");
+    let t0 = Instant::now();
+    let stop_log = run.log_dir.join("stop.log");
+    let mut text = String::new();
+    if machine::active(sys, run.bi) {
+        if let Ok(o) = Command::new(exe())
+            .args(["stop", "--run"])
+            .stdin(Stdio::null())
+            .output()
+        {
+            text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            for l in text.lines() {
+                println!("  {l}");
+            }
+        }
+    }
+    text += &format!("stopped in {} s\n", t0.elapsed().as_secs());
+    let _ = std::fs::write(&stop_log, text);
+    let _ = Command::new(run.root.join("tools/net/beringia-net.sh"))
+        .arg("down")
+        .stdout(to_file(&run.log_dir.join("net-down.log")))
+        .stderr(Stdio::null())
+        .status();
+    if let Some(mut side) = run.side.take() {
+        side.stop();
+    }
+    if run.run_dir.is_some() {
+        let _ = Command::new(run.root.join("tools/debug/harvest.sh"))
+            .stdout(to_file(&run.log_dir.join("harvest.log")))
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = std::fs::remove_file(&run.state);
+    if let Some(d) = &run.run_dir {
+        log(&format!("the run's evidence: {}", d.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Moved from tests/tools/test_desktop_entry.py: nothing of the tests goes into the desktop's run.
+    const TEST_ONLY: [&str; 14] = [
+        "probe-daemon.py",
+        "tcc-grant.py",
+        "remote-login.py",
+        "gui-user.py",
+        "hosted-settings.py",
+        "core-display-prefs.py",
+        "display-stable.py",
+        "windows-share.py",
+        "fs-mount.py",
+        "redwindow",
+        "capture-probe",
+        "windowlist",
+        "xm2v-read-whole",
+        "org.beringia.",
+    ];
+
+    fn code() -> String {
+        let src = include_str!("desktop.rs");
+        let end = src.find("#[cfg(test)]").unwrap();
+        src[..end]
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn nothing_of_the_tests_is_named() {
+        let c = code();
+        for w in TEST_ONLY {
+            assert!(!c.contains(w), "{w} belongs to the tests, not to the desktop entry");
+        }
+        let d = include_str!("display.rs");
+        let d: String = d
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!d.contains("\"--fps\""), "no option of a test's in the display side");
+    }
+
+    #[test]
+    fn the_image_patch_is_the_bundle_the_sound_card_and_the_channel_daemon() {
+        let dir = std::env::temp_dir().join(format!("beringia-desktop-patch-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let log = dir.join("steps.log");
+        let py = dir.join("bin/python3");
+        std::fs::write(
+            &py,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // as the experiment runs it: the mount point appended to the last command
+        let patch = image_patch("/b/XnuCpuMetal.bundle", "/s/BeringiaAudio.driver", "/c/beringia-chand");
+        let ok = Command::new("bash")
+            .args(["-c", &format!("{patch} \"$MNT\"")])
+            .env(
+                "PATH",
+                format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap()),
+            )
+            .env("MNT", "/mnt/x")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let steps = std::fs::read_to_string(&log).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            steps.lines().collect::<Vec<_>>(),
+            [
+                "-I tools/disk/copy-into.py /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
+                "-I tools/disk/copy-into.py /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
+                "-I tools/disk/chan-daemon.py /c/beringia-chand /mnt/x",
+            ]
+        );
+    }
+
+    #[test]
+    fn it_is_gated_like_the_acceptance_test_and_ends_what_it_started() {
+        let c = code();
+        assert!(c.contains("\"BERINGIA_GATE\", \"display-acceptance\""));
+        assert!(c.contains("check_artifacts.py"));
+        assert!(c.contains("display::prereq"));
+        let fin = &c[c.find("fn finish(").unwrap()..];
+        for must in ["\"stop\", \"--run\"", "beringia-net.sh", "side.stop()", "harvest.sh"] {
+            assert!(fin.contains(must), "{must} in finish");
+        }
+        // stop before the network goes down (tests/tools/test_desktop_shutdown_order.py)
+        assert!(fin.find("\"stop\", \"--run\"").unwrap() < fin.find("beringia-net.sh").unwrap());
+    }
+
+    #[test]
+    fn boot_args_and_the_run_id() {
+        let b = display::DESKTOP_BOOT_ARGS;
+        assert_eq!(boot_args(b, false, true), b);
+        let s = boot_args(b, true, false);
+        assert!(s.contains("beringia_metal=0") && s.contains("beringia_present=0"));
+        assert!(
+            !s.split(' ')
+                .any(|w| ["-v", "debug=0x8", "serial=3", "startup_debug=1", ""].contains(&w)),
+            "{s}"
+        );
+        assert_eq!(
+            run_id_in("==> experiment 20261214-120000: desktop\n"),
+            Some("20261214-120000".into())
+        );
+        assert_eq!(
+            run_id_in("==> experiment 20261214-120000-i1\n"),
+            Some("20261214-120000-i1".into())
+        );
+        assert_eq!(run_id_in("experiment lock\n"), None);
+    }
+}

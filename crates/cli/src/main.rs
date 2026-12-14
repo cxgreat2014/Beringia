@@ -12,6 +12,8 @@ mod chan;
 #[cfg(unix)]
 mod debug;
 #[cfg(unix)]
+mod desktop;
+#[cfg(unix)]
 mod run;
 mod settings;
 
@@ -95,13 +97,54 @@ enum Command {
         #[arg(default_value_t = 10)]
         seconds: u64,
     },
-    /// End a run, as root: XNU shut down, the modules unloaded, the host settings and the watchdog put back
+    /// End the desktop (through sudo for a user); with --run, end a run itself, as root: XNU shut down, the modules
+    /// unloaded, the host settings and the watchdog put back
     #[cfg(unix)]
     Stop {
-        /// The run itself (the desktop's own stop, which also ends its window, is the control panel's)
+        /// The run itself, not the desktop entry around it
         #[arg(long)]
         run: bool,
+        #[arg(long)]
+        json: bool,
     },
+    /// Boot the desktop and report its phases as they are reached (through sudo for a user)
+    #[cfg(unix)]
+    Start {
+        /// JSON lines, one per phase
+        #[arg(long)]
+        json: bool,
+    },
+    /// The instance's state and run
+    #[cfg(unix)]
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Boot the hosted macOS to its desktop and show it, until its window is closed (as root)
+    #[cfg(unix)]
+    Desktop {
+        /// End the desktop run of this instance, the same orderly way
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Say when a booting instance reaches each phase (as the tree's owner; `beringia desktop` runs it)
+    #[cfg(unix)]
+    #[command(hide = true)]
+    Phases {
+        #[arg(long, default_value_t = 600.0)]
+        timeout: f64,
+    },
+    /// The display side of a run: the window, gpud, the relay, the sound
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Display {
+        #[command(subcommand)]
+        command: DisplayCommand,
+    },
+    /// A command not yet moved from tools/beringia/beringia (Python): run there
+    #[cfg(unix)]
+    #[command(external_subcommand)]
+    Python(Vec<String>),
     /// A run's disk, made from the golden image
     #[cfg(unix)]
     #[command(arg_required_else_help = true)]
@@ -175,6 +218,21 @@ enum DiskCommand {
     Copy { run_id: String },
     /// The path of RUN_ID's disk, made again from its files if needed (a snapshot is gone after a restart of WSL)
     Attach { run_id: String },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum DisplayCommand {
+    /// Whether a run can show its desktop (exit 1 with why when not)
+    Prereq,
+    /// The display side until SIGTERM or SIGINT, then ended in order: DIR TAG [WINDOW-OPTION...]
+    #[command(disable_help_flag = true)]
+    Side {
+        dir: PathBuf,
+        tag: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        options: Vec<String>,
+    },
 }
 
 #[cfg(unix)]
@@ -325,16 +383,39 @@ fn main() -> ExitCode {
             with_env(|env, sys| run::boot::boot(env, sys, seconds).map(|()| ExitCode::SUCCESS))
         }
         #[cfg(unix)]
-        Command::Stop { run } => {
-            if run {
-                with_env(|env, sys| run::stop::stop(env, sys).map(|()| ExitCode::SUCCESS))
-            } else {
-                Err((
-                    2,
-                    "beringia stop: --run ends the run itself (the desktop's stop is the control panel's)".into(),
-                ))
-            }
+        Command::Stop { run: true, .. } => with_env(|env, sys| run::stop::stop(env, sys).map(|()| ExitCode::SUCCESS)),
+        #[cfg(unix)]
+        Command::Stop { run: false, json } => desktop::runner::again_as_root()
+            .map_err(|e| (1, e))
+            .map(|()| ExitCode::from(desktop::runner::cmd_stop(instance(cli.instance), json) as u8)),
+        #[cfg(unix)]
+        Command::Start { json } => desktop::runner::again_as_root().map_err(|e| (1, e)).map(|()| {
+            let asked = cli.instance.is_some() || std::env::var_os("BERINGIA_INSTANCE").is_some();
+            ExitCode::from(desktop::runner::cmd_start(instance(cli.instance), asked, json) as u8)
+        }),
+        #[cfg(unix)]
+        Command::Status { json } => Ok(ExitCode::from(
+            desktop::runner::cmd_status(instance(cli.instance), json) as u8,
+        )),
+        #[cfg(unix)]
+        Command::Desktop { stop } => {
+            with_env(|env, sys| desktop::desktop::desktop(env, sys, stop).map(|c| ExitCode::from(c as u8)))
         }
+        #[cfg(unix)]
+        Command::Phases { timeout } => {
+            Ok(ExitCode::from(
+                desktop::phases::watch(instance(cli.instance), timeout, &mut std::io::stdout()) as u8,
+            ))
+        }
+        #[cfg(unix)]
+        Command::Display { command } => match command {
+            DisplayCommand::Prereq => with_env(|env, _| desktop::display::prereq(env).map(|()| ExitCode::SUCCESS)),
+            DisplayCommand::Side { dir, tag, options } => {
+                with_env(|env, _| desktop::display::run_side(env, &dir, &tag, &options).map(|()| ExitCode::SUCCESS))
+            }
+        },
+        #[cfg(unix)]
+        Command::Python(args) => python_cli(&args),
         #[cfg(unix)]
         Command::Disk { command } => with_env(|env, sys| {
             let path = match command {
@@ -433,6 +514,42 @@ fn main() -> ExitCode {
             ExitCode::from(code)
         }
     }
+}
+
+/// The instance: -i, else BERINGIA_INSTANCE, else 0.
+#[cfg(unix)]
+fn instance(asked: Option<u32>) -> u32 {
+    asked.unwrap_or_else(|| {
+        std::env::var("BERINGIA_INSTANCE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+/// The commands still in tools/beringia/beringia (Python) until they move: run there with the same arguments.
+#[cfg(unix)]
+fn python_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    use std::os::unix::process::CommandExt;
+    let cli = settings::repo_root().join("tools/beringia/beringia");
+    if !cli.is_file() {
+        return Err((
+            2,
+            format!("unknown command {}", args.first().map_or("", String::as_str)),
+        ));
+    }
+    let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    // the global options stay in front, as the Python command takes them
+    if let Some(i) = argv.iter().position(|a| Some(a) == args.first()) {
+        argv.truncate(i);
+    }
+    argv.extend(args.iter().cloned());
+    let e = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(&cli)
+        .args(&argv)
+        .exec();
+    Err((1, format!("python3: {e}")))
 }
 
 /// A run command with the configuration and the machine: its errors are "error: ..." with exit 1, as the scripts'.
