@@ -28,9 +28,9 @@
 | 4 | `beringia-audiod`、`beringia-fsd` | 细化计划在会话工作区（未入库）；见下“第 4 步的执行记录” | 完成：`d3f1976`，e2e 27/27（run `20261214-161455`，新增 `beringia-fs`；控制面板开着），显示验收的声音和输入通过（run `20261214-160759`），帧率低于第 3 步，见执行记录 |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 细化计划在会话工作区（未入库） | 完成：`1f8a20f`、`4ac1625`、`50c38de`（WSL 一侧的入口都是 Rust 的 `beringia`，Python CLI 和 `scripts/run` 删除；Windows 一侧 `beringia.exe`、`beringiad.exe`），e2e 26/26（run `20261214-192133`），`beringia start`（run `20261214-194125`），显示验收（run `20261214-193511`：桌面窗口 38.0，输入和声音通过） |
 | 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 细化计划在会话工作区（未入库） | 完成（2026-12-15）：`7ea9b25` 镜像补丁和镜像构建，`8f78537` cryptex 恢复和预热，`7b620b0` 内核、内核集合和工具链的构建，`224fef0`、`2a88459`（关机超时时留下 XNU 的线程栈）。验证任务 runq `20261215-041013`（证据 `rust-step6-final-202612150410`）：Rust 构建器的容器与旧构建器的按 Apple 清单对照相同；预热三次开机；e2e 27/27（run `20261215-043408`）；显示验收 run `20261215-044808`（窗口 38.0，探针 35.6、36.8）；`beringia start` run `20261215-045733`（第一次 run `20261215-045431` 停在托管 CPU 启动超时，见 `docs/current-issues.md`）。它预热的黄金镜像 2026-12-15 起为正式镜像。此前两次验证被早于第 6 步的问题挡住：关机卡死（`docs/current-issues.md`）、linux-apfs-rw 分配失败（换上游 `756ccb7`，`docs/setup/wsl2.md`） |
-| 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 待写 | |
-| 8 | Metal 插件（`objc2`） | 待写 | |
-| 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 待写 | |
+| 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 草稿在会话工作区，2026-12-15 按现状复核；开工时写细化计划 | 在纯独立窗口模式之后（用户 2026-12-15） |
+| 8 | Metal 插件（`objc2`） | 草稿在会话工作区，2026-12-15 复核 | |
+| 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 草稿（9a 工具、9b 测试）在会话工作区，2026-12-15 复核：两实例测试去掉 | |
 
 无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）原定排在第 9 步之后；用户 2026-12-14 改为先做，迁移停在第 6 步。无边界模式 2026-12-15 验收通过并合入（`dfe2641`），之后接着做第 6 步。
 
