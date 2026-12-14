@@ -20,7 +20,8 @@
 #
 # Needs the kernel and the kernel collection (beringia setup builds them), beringia-chand (tools/beringia/build.sh),
 # rawimgpatch (tools/macos/build.sh rawimgpatch), the Rust beringia and apfsprogs; about 40 GB free under
-# BERINGIA_WORK. Evidence: BERINGIA_WORK/restore-cryptexes (kept when it fails) and the boot's run directory.
+# BERINGIA_WORK. Evidence: BERINGIA_WORK/restore-cryptexes (kept when it fails; the next try keeps its logs in
+# restore-cryptexes.failed-<time> and starts anew) and the boot's run directory.
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 # shellcheck source=scripts/lib/display.sh
@@ -42,7 +43,15 @@ done
 beringia_active && die "a run is going: end it first"
 owner=$(stat -c %U "$root")
 w=$BERINGIA_WORK/restore-cryptexes
-[ ! -e "$w" ] || die "$w exists, a try that failed: look at it, then remove it (chattr -i its image first)"
+if [ -e "$w" ]; then
+	# a try that failed (beringia setup runs this again): its logs kept beside it, its 40G image not
+	kept=$w.failed-$(date +%Y%m%d-%H%M%S)
+	mkdir -p "$kept" && cp -a "$w"/*.log "$w"/*.txt "$kept"/ 2> /dev/null
+	for l in $(losetup -n -O NAME -j "$w/bootstrap.img" 2> /dev/null); do losetup -d "$l"; done
+	chattr -i "$w/bootstrap.img" "$w/bootstrap.img.tmp" 2> /dev/null
+	rm -rf "$w"
+	log "an earlier try failed: its logs are in $kept"
+fi
 free=$(df -BG --output=avail "$BERINGIA_WORK" | tail -1 | tr -dc 0-9)
 # what the bootstrap writes (25F80, measured): the System volume 19.2 GB, the dyld cache 5.8 GB, the patches and os.dmg
 # on Data about 4 GB; the image is sparse
