@@ -8,7 +8,7 @@ use std::process::{Child, Stdio};
 
 use beringia_core::Env;
 
-use super::common::{num, var};
+use super::common::{build_modules, num, var};
 use super::lock::{wait_secs, Flock};
 use super::machine;
 use super::sys::Sys;
@@ -19,17 +19,8 @@ pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32) -> Result
     }
     let bi: u32 = num(env, "bi", 0);
     if var(env, "BERINGIA_NO_BUILD") != "1" {
-        let ok = sys
-            .tool("make")
-            .arg("-s")
-            .arg("-C")
-            .arg(env.root().join("native/linux/host"))
-            .arg(format!("KDIR={}", var(env, "LINUX_KDIR")))
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            return Err("building native/linux/host failed".into());
-        }
+        // as the tree's owner: root-owned objects break the owner's next build
+        build_modules(env, sys)?;
     }
     if machine::active(sys, bi) {
         return Err(format!(
@@ -138,4 +129,21 @@ fn contains_put(l: &str) -> bool {
     l.split("put Linux's MSRs back: ")
         .nth(1)
         .is_some_and(|r| r.starts_with(|c: char| ('1'..='9').contains(&c)))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The host module is built as the tree's owner (common::build_modules), not by a `make` of its own as root: the
+    /// selftest of job 20261214-191942 left root-owned objects in native/linux/host, and the owner's next build failed
+    /// ("opening dependency file ./.net.o.d: Permission denied", job 20261214-205326).
+    #[test]
+    fn the_modules_are_built_as_the_trees_owner() {
+        let src = include_str!("selftest.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(
+            code.contains("build_modules(env, sys)"),
+            "selftest builds through build_modules"
+        );
+        assert!(!code.contains(".tool(\"make\")"), "no make of its own");
+    }
 }
