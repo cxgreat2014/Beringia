@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Making the user's system disk: where it may go, which device it became after `wsl --mount --vhd --bare`, and that
 //! the model sends it only while macOS is off.
-use beringia_app::disk::{check_location, new_device, reclaimed_bytes, Location, Problem};
+use beringia_app::disk::{check_location, new_device, Location, Problem};
 
 const GIB: u64 = 1 << 30;
 
@@ -107,17 +107,4 @@ fn a_disk_is_made_only_while_macos_is_off() {
     m.machine.power = Power::Off { last: None };
     assert_eq!(m.act(make.clone(), &mut b), Ok(()));
     assert_eq!(b.acted, vec![make]);
-}
-
-/// `beringia disk reclaim`'s one JSON line (run on the acceptance disk, 2026-12-14): the bytes given back.
-#[test]
-fn what_reclaim_gave_back() {
-    let line = r#"{"block_size":4096,"bytes":48148512768,"dry_run":false,"free_blocks":11907955,"runs":25,"skipped_runs":13800,"xid":4153}"#;
-    assert_eq!(reclaimed_bytes(&format!("{line}\n")), Ok(48148512768));
-    assert!(reclaimed_bytes("").is_err());
-    assert!(reclaimed_bytes(r#"{"dry_run":true}"#).is_err());
-    assert!(
-        reclaimed_bytes(r#"{"bytes":1,"dry_run":true}"#).is_err(),
-        "a dry run gave nothing back"
-    );
 }

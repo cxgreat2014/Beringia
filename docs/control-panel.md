@@ -32,11 +32,12 @@ shows the state and starts or stops macOS.
 
 ## Compacting
 
-macOS's APFS does not pass the blocks it frees down to this disk (no TRIM reaches the VHDX), so 压缩 Compact first
-reads the container's own record of its free space and gives those blocks back to the disk (`beringia disk reclaim`,
-run as root with the VHDX attached bare to WSL), then has Windows compact the files. On the acceptance disk on
-2026-12-14 this took a snapshot's file from 4.97 GB to 1.49 GB, where compacting alone got back 134 MB. With snapshots,
-only the newest file gets back what it holds: the files below it are read-only until the snapshots are deleted.
+macOS gives the blocks it frees back to the disk itself (TRIM): BeringiaDisk passes APFS's unmaps to the host, which
+discards them on the attached VHDX, and at every mount APFS also trims all of its free space. 压缩 Compact then has
+Windows compact the files, which gives that room back to the drive. On the acceptance disk (2026-12-14, run
+20261214-091436) 1 GiB written and deleted in macOS made a snapshot's file 1.06 GB smaller after compaction. With
+snapshots only the newest file gets back what it holds: the files below it are read-only until the snapshots are
+deleted.
   Enlarging is refused while snapshots exist (Windows cannot resize a VHDX that has snapshot files on top of it).
 
 ## Where things are kept

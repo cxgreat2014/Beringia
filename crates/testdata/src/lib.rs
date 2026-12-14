@@ -4,8 +4,6 @@
 //! The repository holds no file of Apple's and no piece of one, so every test builds what it reads. These writers
 //! are for that only: they do the least that gives a well-formed file, and they let a test build a broken one.
 
-pub mod apfs;
-
 /// One DER element: the tag, the length in its shortest form, the content.
 pub fn der(tag: u8, content: &[u8]) -> Vec<u8> {
     let mut out = vec![tag];

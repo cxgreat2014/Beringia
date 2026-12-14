@@ -834,7 +834,7 @@ def main():
     ss_p.add_argument("--json", action="store_true", help="output JSON")
     sa_p = sub.add_parser("stats", help="macOS's processor and memory, a JSON line a second (stats.py)")
     sa_p.add_argument("--json", action="store_true", help="JSON lines (the only output)")
-    dk_p = sub.add_parser("disk", help="the user's system disk (disk.py): find, status, init, reclaim")
+    dk_p = sub.add_parser("disk", help="the user's system disk (disk.py): find, status, init")
     dk_p.add_argument("rest", nargs=argparse.REMAINDER, help="disk.py's arguments")
     lg_p = sub.add_parser("logs", help="a run's console lines as JSON (logs.py)")
     lg_w = lg_p.add_mutually_exclusive_group(required=True)
