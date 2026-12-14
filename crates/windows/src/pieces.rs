@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The macOS windows on display 2 as Windows windows (the borderless and windows-only modes; crate::borderless cuts
+//! them): one popup window and swap chain per macOS window, at its place on the Windows screen, in macOS's order,
+//! with its title (the taskbar and Alt+Tab show it). Each new frame of display 2 is cut into them; a window that left
+//! display 2 (or the agent gone) takes its Windows window with it.
+use crate::borderless::Piece;
+use crate::events::SURFACE_CLASS;
+use crate::render::{Gpu, Target};
+use crate::vail::{Snapshot, View};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, SetWindowPos, SetWindowTextW, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    WS_EX_APPWINDOW, WS_POPUP, WS_VISIBLE,
+};
+
+struct PieceWin {
+    wid: u32,
+    hwnd: HWND,
+    target: Target,
+    shown: Option<Piece>,
+}
+
+impl Drop for PieceWin {
+    fn drop(&mut self) {
+        // SAFETY: this window
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+pub struct Pieces {
+    instance: HINSTANCE,
+    wins: Vec<PieceWin>,
+    last: Option<(u64, u64)>,
+    order: Vec<u32>,
+    pub created: u64,
+    pub drawn: u64,
+}
+
+impl Pieces {
+    pub fn new(instance: HINSTANCE) -> Pieces {
+        Pieces {
+            instance,
+            wins: Vec::new(),
+            last: None,
+            order: Vec::new(),
+            created: 0,
+            drawn: 0,
+        }
+    }
+
+    /// The macOS window a Windows window shows.
+    pub fn by_hwnd(&self, hwnd: HWND) -> Option<u32> {
+        self.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.wid)
+    }
+
+    /// Every Windows window closed (the agent is gone, or display 2's surface left the section).
+    pub fn clear(&mut self) {
+        if !self.wins.is_empty() {
+            println!("beringia-windows: display 2's {} windows closed", self.wins.len());
+        }
+        self.wins.clear();
+        self.last = None;
+        self.order.clear();
+    }
+
+    fn window(&self, p: &Piece) -> Result<HWND, String> {
+        // SAFETY: a window of the registered class
+        unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                SURFACE_CLASS,
+                &HSTRING::from(p.title.as_str()),
+                WS_POPUP | WS_VISIBLE,
+                p.dst.x,
+                p.dst.y,
+                p.dst.w as i32,
+                p.dst.h as i32,
+                None,
+                None,
+                Some(self.instance),
+                None,
+            )
+        }
+        .map_err(|e| format!("CreateWindowExW: {e}"))
+    }
+
+    /// The windows made, moved, retitled and stacked as `list` says, and display 2's frame `s` cut into them when it is
+    /// new or the list changed: true when a new frame was presented (the caller ACKs it).
+    pub fn show(&mut self, gpu: &Gpu, view: &View, s: &Snapshot, list: &[Piece]) -> Result<bool, String> {
+        self.wins.retain(|w| list.iter().any(|p| p.wid == w.wid));
+        let mut changed = false;
+        for p in list {
+            let i = match self.wins.iter().position(|w| w.wid == p.wid) {
+                Some(i) => i,
+                None => {
+                    let hwnd = self.window(p)?;
+                    let target = Target::new(gpu, hwnd, p.dst.w, p.dst.h).inspect_err(|_| {
+                        // SAFETY: the window just made
+                        let _ = unsafe { DestroyWindow(hwnd) };
+                    })?;
+                    self.wins.push(PieceWin {
+                        wid: p.wid,
+                        hwnd,
+                        target,
+                        shown: None,
+                    });
+                    self.created += 1;
+                    self.wins.len() - 1
+                }
+            };
+            let w = &mut self.wins[i];
+            if w.shown.as_ref() == Some(p) {
+                continue;
+            }
+            changed = true;
+            let old = w.shown.clone();
+            // SAFETY: the window's place, size and title
+            unsafe {
+                if old.as_ref().is_none_or(|o| o.dst != p.dst) {
+                    let _ = SetWindowPos(
+                        w.hwnd,
+                        None,
+                        p.dst.x,
+                        p.dst.y,
+                        p.dst.w as i32,
+                        p.dst.h as i32,
+                        SWP_NOACTIVATE,
+                    );
+                }
+                if old.as_ref().is_none_or(|o| o.title != p.title) {
+                    let _ = SetWindowTextW(w.hwnd, &HSTRING::from(p.title.as_str()));
+                }
+            }
+            w.target.resize(gpu, p.dst.w, p.dst.h)?;
+            w.shown = Some(p.clone());
+        }
+        // macOS's order: the back one first to the top, the front one last
+        let order: Vec<u32> = list.iter().map(|p| p.wid).collect();
+        if order != self.order {
+            for wid in order.iter().rev() {
+                if let Some(w) = self.wins.iter().find(|w| w.wid == *wid) {
+                    // SAFETY: the window's place in the Z order
+                    let _ = unsafe {
+                        SetWindowPos(
+                            w.hwnd,
+                            Some(HWND_TOP),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        )
+                    };
+                }
+            }
+            self.order = order;
+        }
+        let new = self.last != Some((s.frame, s.epoch));
+        if !new && !changed {
+            return Ok(false);
+        }
+        let px = view.pixels(s);
+        for w in self.wins.iter_mut() {
+            let Some(p) = w.shown.as_ref() else { continue };
+            let (x, y, pw, ph) = p.src;
+            w.target.upload_region(gpu, px, s.stride, (x, y, pw, ph))?;
+            if !w.target.draw(gpu, (0, 0, p.dst.w, p.dst.h)) {
+                return Err(format!("display 2 window {}: Present failed", w.wid));
+            }
+            self.drawn += 1;
+        }
+        self.last = Some((s.frame, s.epoch));
+        Ok(new)
+    }
+}

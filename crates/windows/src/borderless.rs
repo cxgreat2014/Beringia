@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The borderless and windows-only modes' rules in beringia-windows (docs/superpowers/plans/
+//! 2026-12-13-borderless-windows.md, option B), for every platform and tested on Linux: which piece of display 2's
+//! frame each macOS window is and where it goes on the Windows screen ([`pieces`]), and where the pointer goes
+//! ([`Pointer`]): to display 1 through the desktop window, to display 2 elsewhere, a drag carried across the desktop
+//! window's edge. The pointer reaches macOS through beringia-displays-agent (global points, CGEventPost), not the
+//! HID device: its absolute axes belong to one display, the agent's points to all of them.
+use beringia_displays::layout::{arrange, d2_to_d1, d2_to_win, win_to_d1, win_to_d2, Arrangement, Inputs, Rect};
+use beringia_displays::proto::{Msg, Win};
+
+/// The menu bar's layer and its status items' (WindowServer's, run 20261214-232734).
+pub const MENUBAR_LAYERS: [i32; 2] = [24, 25];
+pub const LEFT: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geometry {
+    pub inputs: Inputs,
+    pub arr: Arrangement,
+}
+
+impl Geometry {
+    pub fn new(inputs: Inputs) -> Option<Geometry> {
+        arrange(&inputs).map(|arr| Geometry { inputs, arr })
+    }
+
+    /// The layout message for the agent.
+    pub fn layout(&self) -> Msg {
+        Msg::Layout {
+            win_virtual: self.inputs.win_virtual,
+            desktop: self.inputs.desktop,
+            dpi: self.inputs.dpi,
+        }
+    }
+}
+
+/// One macOS window on display 2 as a Windows window: the rectangle of display 2's frame (pixels) it shows and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub wid: u32,
+    pub src: (u32, u32, u32, u32),
+    pub dst: Rect,
+    pub order: u32,
+    pub layer: i32,
+    pub title: String,
+}
+
+/// The pieces of display 2's frame (`frame` pixels, display 2's own size at hiDPI 0) for the agent's window list,
+/// front to back; a window's part off the frame is cut; the menu bar's windows only when it is shown.
+pub fn pieces(g: &Geometry, wins: &[Win], frame: (u32, u32), menubar: bool) -> Vec<Piece> {
+    let (fw, fh) = (frame.0 as i64, frame.1 as i64);
+    let (ox, oy) = (g.arr.d2_x as f64, g.arr.d2_y as f64);
+    wins.iter()
+        .filter(|w| menubar || !MENUBAR_LAYERS.contains(&w.layer))
+        .filter_map(|w| {
+            let (x0, y0) = (w.x.max(0) as i64, w.y.max(0) as i64);
+            let (x1, y1) = ((w.x as i64 + w.w as i64).min(fw), (w.y as i64 + w.h as i64).min(fh));
+            if x1 <= x0 || y1 <= y0 {
+                return None;
+            }
+            let a = d2_to_win(&g.inputs, &g.arr, ox + x0 as f64, oy + y0 as f64);
+            let b = d2_to_win(&g.inputs, &g.arr, ox + x1 as f64, oy + y1 as f64);
+            Some(Piece {
+                wid: w.wid,
+                src: (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32),
+                dst: Rect {
+                    x: a.0,
+                    y: a.1,
+                    w: (b.0 - a.0).max(1) as u32,
+                    h: (b.1 - a.1).max(1) as u32,
+                },
+                order: w.order,
+                layer: w.layer,
+                title: w.title.clone(),
+            })
+        })
+        .collect()
+}
+
+/// What the pointer is over on the Windows screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    Desktop,
+    Piece(u32),
+    Nothing,
+}
+
+/// The pointer's state across events: a press decides where its drag goes.
+#[derive(Debug)]
+pub struct Pointer {
+    held: u32,
+    origin: Over,
+    carried: bool,
+    last_d1: Option<(f64, f64)>,
+}
+
+impl Default for Pointer {
+    fn default() -> Pointer {
+        Pointer {
+            held: 0,
+            origin: Over::Nothing,
+            carried: false,
+            last_d1: None,
+        }
+    }
+}
+
+impl Pointer {
+    /// The messages for the agent for the pointer at `screen` (Windows pixels) with `buttons` held, over `over`:
+    ///   - a press on a piece raises its window first;
+    ///   - display 1's point while the pointer is in the desktop window (or its drag began there), display 2's else;
+    ///   - a left drag that began in the desktop window and leaves it is carried: `carry` at the last display 1 point,
+    ///     then display 2's points;
+    ///   - a left drag on display 2 released inside the desktop window moves the window under it to display 1 at
+    ///     the same place.
+    pub fn event(&mut self, g: &Geometry, screen: (i32, i32), buttons: u32, over: Over, wins: &[Win]) -> Vec<Msg> {
+        let mut out = Vec::new();
+        if self.held == 0 && buttons != 0 {
+            self.origin = over;
+            self.carried = false;
+            if let Over::Piece(w) = over {
+                out.push(Msg::Raise(w));
+            }
+        }
+        let route = if self.held != 0 { self.origin } else { over };
+        let desktop = g.inputs.desktop;
+        let inside = !desktop.is_empty() && desktop.contains(screen.0, screen.1);
+        let d1 = |s: (i32, i32)| win_to_d1(&g.inputs, &g.arr, s.0, s.1);
+        let d2 = |s: (i32, i32)| win_to_d2(&g.inputs, &g.arr, s.0, s.1);
+        let point = match route {
+            Over::Desktop if !self.carried => {
+                if inside || desktop.is_empty() {
+                    let p = d1(screen);
+                    self.last_d1 = Some(p);
+                    Some(p)
+                } else if self.held & LEFT != 0 && buttons & LEFT != 0 {
+                    let at = self.last_d1.unwrap_or_else(|| d1(screen));
+                    out.push(Msg::Carry { x: at.0, y: at.1 });
+                    self.carried = true;
+                    Some(d2(screen))
+                } else {
+                    Some(d1(screen))
+                }
+            }
+            Over::Desktop | Over::Piece(_) => Some(d2(screen)),
+            Over::Nothing => None,
+        };
+        if let Some(p) = point {
+            out.push(Msg::Pointer {
+                x: p.0,
+                y: p.1,
+                buttons,
+            });
+        }
+        let released = self.held & !buttons;
+        let on_d2 = matches!(self.origin, Over::Piece(_)) || (self.origin == Over::Desktop && self.carried);
+        if released & LEFT != 0 && inside && on_d2 {
+            let p = d2(screen);
+            let (px, py) = (p.0 - g.arr.d2_x as f64, p.1 - g.arr.d2_y as f64);
+            let under = |w: &&Win| {
+                px >= w.x as f64 && px < w.x as f64 + w.w as f64 && py >= w.y as f64 && py < w.y as f64 + w.h as f64
+            };
+            let w = match self.origin {
+                Over::Piece(wid) => wins.iter().find(|w| w.wid == wid),
+                _ => wins.iter().filter(|w| w.layer == 0).find(under),
+            };
+            if let Some(w) = w {
+                let to = d2_to_d1(
+                    &g.inputs,
+                    &g.arr,
+                    g.arr.d2_x as f64 + w.x as f64,
+                    g.arr.d2_y as f64 + w.y as f64,
+                );
+                out.push(Msg::Move {
+                    wid: w.wid,
+                    x: to.0,
+                    y: to.1,
+                });
+            }
+        }
+        self.held = buttons;
+        if buttons == 0 {
+            self.origin = Over::Nothing;
+            self.carried = false;
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn geometry(desktop: Rect) -> Geometry {
+        Geometry::new(Inputs {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            },
+            desktop,
+            dpi: 96,
+            d1_w: 1280,
+            d1_h: 800,
+        })
+        .unwrap()
+    }
+
+    fn desktop() -> Rect {
+        Rect {
+            x: 100,
+            y: 100,
+            w: 1280,
+            h: 800,
+        }
+    }
+
+    fn win(wid: u32, layer: i32, x: i32, y: i32, w: u32, h: u32, order: u32) -> Win {
+        Win {
+            wid,
+            pid: 1,
+            layer,
+            x,
+            y,
+            w,
+            h,
+            order,
+            title: format!("w{wid}"),
+        }
+    }
+
+    #[test]
+    fn each_d2_window_is_a_piece_where_it_stands_on_the_windows_screen() {
+        let g = geometry(desktop());
+        let wins = vec![win(37, 0, 1500, 300, 603, 505, 0), win(19, 24, 0, 0, 2560, 30, 1)];
+        let p = pieces(&g, &wins, (2560, 1440), true);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].src, (1500, 300, 603, 505));
+        assert_eq!(
+            p[0].dst,
+            Rect {
+                x: 1500,
+                y: 300,
+                w: 603,
+                h: 505
+            },
+            "display 2 stands for the screen 1:1 at 100 %"
+        );
+        assert!(
+            pieces(&g, &wins, (2560, 1440), false).iter().all(|p| p.wid != 19),
+            "the menu bar hidden"
+        );
+    }
+
+    #[test]
+    fn pieces_scale_with_dpi_and_are_cut_at_the_frame() {
+        let g = Geometry::new(Inputs {
+            win_virtual: Rect {
+                x: -1920,
+                y: 0,
+                w: 4480,
+                h: 1440,
+            },
+            desktop: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1200,
+            },
+            dpi: 144,
+            d1_w: 1280,
+            d1_h: 800,
+        })
+        .unwrap();
+        let p = pieces(
+            &g,
+            &[win(5, 0, -10, 100, 200, 100, 0), win(6, 0, 3000, 0, 100, 100, 1)],
+            (2987, 960),
+            true,
+        );
+        assert_eq!(p.len(), 1, "a window wholly off the frame has no piece");
+        assert_eq!(p[0].src, (0, 100, 190, 100));
+        assert_eq!(
+            p[0].dst,
+            Rect {
+                x: -1920,
+                y: 150,
+                w: 285,
+                h: 150
+            }
+        );
+    }
+
+    #[test]
+    fn the_pointer_goes_to_display_1_in_the_desktop_window_and_display_2_elsewhere() {
+        let g = geometry(desktop());
+        let mut p = Pointer::default();
+        assert_eq!(
+            p.event(&g, (200, 150), 0, Over::Desktop, &[]),
+            vec![Msg::Pointer {
+                x: 100.0,
+                y: 50.0,
+                buttons: 0
+            }]
+        );
+        assert_eq!(
+            p.event(&g, (1500, 300), 0, Over::Piece(37), &[]),
+            vec![Msg::Pointer {
+                x: 2780.0,
+                y: 300.0,
+                buttons: 0
+            }]
+        );
+        assert!(p.event(&g, (2000, 1300), 0, Over::Nothing, &[]).is_empty());
+    }
+
+    #[test]
+    fn test_click_on_a_window_raises_it_first() {
+        let g = geometry(desktop());
+        let mut p = Pointer::default();
+        let m = p.event(&g, (1500, 300), LEFT, Over::Piece(37), &[]);
+        assert_eq!(m[0], Msg::Raise(37));
+        assert!(matches!(m[1], Msg::Pointer { buttons: 1, .. }));
+        assert_eq!(
+            p.event(&g, (1510, 300), LEFT, Over::Piece(37), &[]).len(),
+            1,
+            "raised once, at the press"
+        );
+    }
+
+    #[test]
+    fn a_drag_out_of_the_desktop_window_is_carried_to_display_2() {
+        let g = geometry(desktop());
+        let mut p = Pointer::default();
+        p.event(&g, (1100, 310), LEFT, Over::Desktop, &[]); // press on a title bar in the desktop window
+        p.event(&g, (1379, 315), LEFT, Over::Desktop, &[]); // the last pixel inside
+        let m = p.event(&g, (1385, 316), LEFT, Over::Nothing, &[]); // out
+        assert_eq!(m[0], Msg::Carry { x: 1279.0, y: 215.0 });
+        assert_eq!(
+            m[1],
+            Msg::Pointer {
+                x: 1280.0 + 1385.0,
+                y: 316.0,
+                buttons: 1
+            }
+        );
+        let m = p.event(&g, (1600, 400), LEFT, Over::Piece(37), &[]);
+        assert_eq!(
+            m,
+            vec![Msg::Pointer {
+                x: 2880.0,
+                y: 400.0,
+                buttons: 1
+            }],
+            "carried once; display 2 from then on"
+        );
+        let m = p.event(&g, (1600, 400), 0, Over::Piece(37), &[]);
+        assert_eq!(
+            m,
+            vec![Msg::Pointer {
+                x: 2880.0,
+                y: 400.0,
+                buttons: 0
+            }],
+            "released outside: it stays a window"
+        );
+    }
+
+    #[test]
+    fn a_display_2_window_dropped_into_the_desktop_window_goes_back_to_display_1() {
+        let g = geometry(desktop());
+        let wins = vec![win(37, 0, 1150, 200, 603, 505, 0)];
+        let mut p = Pointer::default();
+        p.event(&g, (1500, 210), LEFT, Over::Piece(37), &wins);
+        p.event(&g, (1200, 210), LEFT, Over::Piece(37), &wins);
+        let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &wins);
+        // Windows (1150, 200) is display 1 (1050, 100): the desktop window's client area starts at (100, 100)
+        assert_eq!(
+            m.last(),
+            Some(&Msg::Move {
+                wid: 37,
+                x: 1050.0,
+                y: 100.0
+            })
+        );
+    }
+
+    #[test]
+    fn windows_only_has_no_desktop_window_and_no_carry() {
+        let g = geometry(Rect::default());
+        let mut p = Pointer::default();
+        let m = p.event(&g, (10, 10), LEFT, Over::Piece(1), &[]);
+        assert_eq!(
+            m[1],
+            Msg::Pointer {
+                x: 10.0,
+                y: 10.0,
+                buttons: 1
+            },
+            "display 2 is main at (0, 0)"
+        );
+        let m = p.event(&g, (10, 10), 0, Over::Piece(1), &[]);
+        assert_eq!(m.len(), 1);
+    }
+}

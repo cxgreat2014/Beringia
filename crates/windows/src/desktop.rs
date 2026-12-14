@@ -12,7 +12,8 @@ use crate::vail::{Snapshot, View};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetClientRect, IsIconic, SetPropW, SetWindowTextW, ShowWindow, CW_USEDEFAULT, SW_SHOWMAXIMIZED,
+    CreateWindowExW, GetClientRect, GetWindowRect, IsIconic, IsZoomed, SetPropW, SetWindowPos, SetWindowTextW,
+    ShowWindow, CW_USEDEFAULT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_RESTORE, SW_SHOWMAXIMIZED,
     SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
 };
 
@@ -110,6 +111,38 @@ impl Desktop {
         self.last = Some((s.frame, s.epoch));
         self.meter.frame(now);
         Ok(true)
+    }
+
+    /// The client area made `w` x `h`, the window's place kept (the borderless mode: display 1 at the desktop's DPI,
+    /// one to one with display 2, docs/superpowers/plans/2026-12-13-borderless-windows.md); nothing when it is so already
+    /// or the window is minimized.
+    pub fn fit(&self, w: u32, h: u32) {
+        if self.minimized() {
+            return;
+        }
+        let c = self.client();
+        if c == (w, h) {
+            return;
+        }
+        // SAFETY: this window's size
+        unsafe {
+            if IsZoomed(self.hwnd).as_bool() {
+                let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            }
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            let ow = (r.right - r.left) - c.0 as i32 + w as i32;
+            let oh = (r.bottom - r.top) - c.1 as i32 + h as i32;
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                0,
+                0,
+                ow,
+                oh,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
 
     /// The window was sized: the picture drawn again at the new size.

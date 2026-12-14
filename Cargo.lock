@@ -673,6 +673,7 @@ name = "beringia-windows"
 version = "0.1.0"
 dependencies = [
  "beringia-abi",
+ "beringia-displays",
  "beringia-shots",
  "beringia-wire",
  "windows",

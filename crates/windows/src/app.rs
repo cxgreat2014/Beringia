@@ -3,6 +3,7 @@
 //! and again after the relay restarts; each round, every live surface's newest frame shown (surface 0 in the desktop
 //! window, the others in their own windows) and ACKed once shown; the windows' input sent up the control connection;
 //! the sound on threads of its own. Closing the desktop window ends it (0).
+use crate::borderless::{pieces, Geometry, Over, Pointer};
 use crate::control::{Control, Target as ControlTarget};
 use crate::desktop::Desktop;
 use crate::dump::Dump;
@@ -10,27 +11,39 @@ use crate::events::{self, Ev, DESKTOP_CLASS, SURFACE_CLASS};
 use crate::fps::end_line;
 use crate::input::{self, Held};
 use crate::keyhook::KeyHook;
+use crate::link::{wsl_command, Link};
+use crate::pieces::Pieces;
 use crate::render::Gpu;
 use crate::section::{object_name, Section};
 use crate::surfaces::Surfaces;
 use crate::{hvsock, sound, vail};
 use beringia_abi::beringia_input_event;
+use beringia_displays::layout::{Inputs, Rect};
+use beringia_displays::proto::{Msg, Win};
+use beringia_wire::VAIL2_DISPLAY2;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassW,
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
+};
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
-[--title TEXT] [--no-sound] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
-  tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N]";
+[--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] \
+[--agent-cli PATH] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
+  tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
 struct Options {
     instance: u32,
@@ -45,6 +58,20 @@ struct Options {
     window_cap: usize,
     input: input::Prefs,
     sound_output: Option<String>,
+    mode: Mode,
+    menubar: bool,
+    agent_cli: String,
+    distro: String,
+    agent_tcp: Option<String>,
+}
+
+/// The display mode (docs/superpowers/plans/2026-12-13-borderless-windows.md): macOS's desktop in the window (the
+/// default), the desktop with every window dragged out of it on its own (display 2), or no desktop at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Desktop,
+    Borderless,
+    Windows,
 }
 
 fn options() -> Result<Options, String> {
@@ -61,6 +88,11 @@ fn options() -> Result<Options, String> {
         window_cap: 16,
         input: input::Prefs::default(),
         sound_output: None,
+        mode: Mode::Desktop,
+        menubar: true,
+        agent_cli: "beringia".into(),
+        distro: String::new(),
+        agent_tcp: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -78,6 +110,24 @@ fn options() -> Result<Options, String> {
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
             "--sound-output" => o.sound_output = Some(val()?).filter(|v| !v.is_empty()),
+            "--mode" => {
+                o.mode = match val()?.as_str() {
+                    "desktop" => Mode::Desktop,
+                    "borderless" => Mode::Borderless,
+                    "windows" => Mode::Windows,
+                    v => return Err(format!("--mode {v}: desktop, borderless or windows")),
+                }
+            }
+            "--menubar" => {
+                o.menubar = match val()?.as_str() {
+                    "shown" => true,
+                    "hidden" => false,
+                    v => return Err(format!("--menubar {v}: shown or hidden")),
+                }
+            }
+            "--agent-cli" => o.agent_cli = val()?,
+            "--distro" => o.distro = val()?,
+            "--agent-tcp" => o.agent_tcp = Some(val()?),
             "--win-key" => {
                 o.input.win_key_command = match val()?.as_str() {
                     "command" => true,
@@ -229,6 +279,170 @@ impl Input {
     }
 }
 
+/// The borderless and windows-only modes' state: the link to beringia-displays-agent, display 2's windows, the pointer.
+struct Side {
+    mode: Mode,
+    menubar: bool,
+    agent: Vec<String>,
+    agent_tcp: Option<String>,
+    link: Option<Link>,
+    next_link: Instant,
+    geom: Option<Geometry>,
+    wins: Vec<Win>,
+    pointer: Pointer,
+    pieces: Pieces,
+}
+
+/// Windows wheel units (120 a notch) as lines, three a notch, at least one.
+fn lines(v: i32) -> i32 {
+    match (v as f32 / 40.0).round() as i32 {
+        0 => v.signum(),
+        l => l,
+    }
+}
+
+fn screen_point(hwnd: HWND, x: i32, y: i32) -> (i32, i32) {
+    let mut p = POINT { x, y };
+    // SAFETY: a client point of the window
+    let _ = unsafe { ClientToScreen(hwnd, &mut p) };
+    (p.x, p.y)
+}
+
+impl Side {
+    fn on(&self) -> bool {
+        self.mode != Mode::Desktop
+    }
+
+    /// The agent's link, started again two seconds after it ended.
+    fn connect(&mut self) {
+        if !self.on() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
+            return;
+        }
+        if self.link.take().is_some() {
+            self.gone();
+        }
+        let r = match &self.agent_tcp {
+            Some(a) => Link::tcp(a),
+            None => Link::spawn(&self.agent),
+        };
+        match r {
+            Ok(l) => {
+                println!("beringia-windows: displays agent: linked");
+                self.link = Some(l);
+                self.geom = None;
+            }
+            Err(e) => eprintln!("beringia-windows: displays agent: {e}"),
+        }
+        self.next_link = Instant::now() + Duration::from_secs(2);
+    }
+
+    fn gone(&mut self) {
+        self.wins.clear();
+        self.pieces.clear();
+        self.pointer = Pointer::default();
+    }
+
+    fn send(&mut self, m: &Msg) {
+        if let Some(l) = self.link.as_mut() {
+            l.send(m);
+        }
+    }
+
+    /// The Windows screen, the desktop window's picture of display 1 and its DPI; a new layout to the agent when they
+    /// changed (not while the desktop window is minimized: display 2 keeps its place).
+    fn layout(&mut self, desktop: &Desktop) {
+        if !self.on() || self.link.is_none() {
+            return;
+        }
+        let borderless = self.mode == Mode::Borderless;
+        let Some((d1_w, d1_h)) = desktop.guest else { return };
+        if borderless && desktop.minimized() {
+            return;
+        }
+        // SAFETY: the screen's metrics and the window's DPI
+        let (win_virtual, dpi) = unsafe {
+            (
+                Rect {
+                    x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                    y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+                    w: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(0) as u32,
+                    h: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(0) as u32,
+                },
+                GetDpiForWindow(desktop.hwnd),
+            )
+        };
+        let d = if borderless {
+            let scale = dpi.max(96) as f64 / 96.0;
+            desktop.fit(
+                (d1_w as f64 * scale).round() as u32,
+                (d1_h as f64 * scale).round() as u32,
+            );
+            let (lx, ly, lw, lh) = input::letterbox(client(desktop.hwnd), (d1_w, d1_h));
+            let (x, y) = screen_point(desktop.hwnd, lx, ly);
+            Rect { x, y, w: lw, h: lh }
+        } else {
+            Rect::default()
+        };
+        let Some(g) = Geometry::new(Inputs {
+            win_virtual,
+            desktop: d,
+            dpi,
+            d1_w,
+            d1_h,
+        }) else {
+            return;
+        };
+        if self.geom != Some(g) {
+            self.send(&g.layout());
+            self.send(&Msg::Menubar(self.menubar));
+            self.geom = Some(g);
+        }
+    }
+
+    /// The agent's messages.
+    fn take(&mut self) {
+        let Some(l) = self.link.as_ref() else { return };
+        for m in l.take() {
+            match m {
+                Msg::Windows { list, .. } => self.wins = list,
+                Msg::Display { w, h, x, y, id } => {
+                    println!("beringia-windows: display 2 is {w}x{h} at {x},{y} (0x{id:x})")
+                }
+                Msg::Gone => {
+                    println!("beringia-windows: displays agent: gone");
+                    self.gone();
+                }
+                other => eprintln!("beringia-windows: displays agent: unexpected {other:?}"),
+            }
+        }
+    }
+
+    /// The pointer at a client point of `hwnd` with `buttons` held: to the agent, display 1 or display 2.
+    fn pointer(&mut self, hwnd: HWND, x: i32, y: i32, buttons: u32, desktop: HWND) {
+        let Some(g) = self.geom else { return };
+        let over = if hwnd == desktop {
+            Over::Desktop
+        } else if let Some(w) = self.pieces.by_hwnd(hwnd) {
+            Over::Piece(w)
+        } else {
+            Over::Nothing
+        };
+        let screen = screen_point(hwnd, x, y);
+        for m in self.pointer.event(&g, screen, buttons, over, &self.wins) {
+            self.send(&m);
+        }
+    }
+
+    /// Display 2's frame cut into its windows: true when presented (the caller ACKs it).
+    fn show(&mut self, gpu: &Gpu, view: &vail::View, s: &vail::Snapshot) -> Result<bool, String> {
+        let Some(g) = self.geom.filter(|_| self.on()) else {
+            return Ok(false);
+        };
+        let list = pieces(&g, &self.wins, (s.width, s.height), self.menubar);
+        self.pieces.show(gpu, view, s, &list)
+    }
+}
+
 fn now_s(t0: Instant) -> f64 {
     t0.elapsed().as_secs_f64()
 }
@@ -311,6 +525,30 @@ pub fn main() -> i32 {
     );
 
     let mut surfaces = Surfaces::new(instance, o.window_cap);
+    let mut side = Side {
+        mode: o.mode,
+        menubar: o.menubar,
+        agent: wsl_command(&o.distro, &o.agent_cli),
+        agent_tcp: o.agent_tcp.clone(),
+        link: None,
+        next_link: Instant::now(),
+        geom: None,
+        wins: Vec::new(),
+        pointer: Pointer::default(),
+        pieces: Pieces::new(instance),
+    };
+    if o.mode == Mode::Windows {
+        // no desktop: display 1 is out of sight beside display 2, and its window with it
+        // SAFETY: the desktop window
+        let _ = unsafe { ShowWindow(desktop.hwnd, SW_HIDE) };
+    }
+    if o.mode != Mode::Desktop {
+        println!(
+            "beringia-windows: mode {:?}, menu bar {}",
+            o.mode,
+            if o.menubar { "shown" } else { "hidden" }
+        );
+    }
     let mut inp = Input {
         held: Held::default(),
         hook: KeyHook::default(),
@@ -340,8 +578,56 @@ pub fn main() -> i32 {
             }
         }
         for e in events::take() {
+            if side.on() && !inp.off {
+                // the pointer goes to the agent (display 1 or 2, global points); the keys stay the HID keyboard's
+                match e {
+                    Ev::Pointer { hwnd, x, y } => {
+                        let b = inp.held.buttons();
+                        side.pointer(hwnd, x, y, b, desktop.hwnd);
+                        continue;
+                    }
+                    Ev::Button { hwnd, x, y, bit, down } => {
+                        let b = inp.held.button(bit, down);
+                        side.pointer(hwnd, x, y, b, desktop.hwnd);
+                        continue;
+                    }
+                    Ev::Wheel { dx, dy, .. } => {
+                        let (dx, dy) = inp.prefs.wheel(dx, dy);
+                        side.send(&Msg::Scroll {
+                            dx: lines(dx),
+                            dy: lines(dy),
+                        });
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            // a key or the focus in one of display 2's windows is the desktop's: macOS sends keys to its front window
+            let e = match e {
+                Ev::Key {
+                    hwnd,
+                    scan,
+                    ext,
+                    down,
+                    repeat,
+                } if side.pieces.by_hwnd(hwnd).is_some() => Ev::Key {
+                    hwnd: desktop.hwnd,
+                    scan,
+                    ext,
+                    down,
+                    repeat,
+                },
+                Ev::Focus { hwnd, on } if side.pieces.by_hwnd(hwnd).is_some() => Ev::Focus { hwnd: desktop.hwnd, on },
+                other => other,
+            };
             match e {
                 Ev::AltF11 => surfaces.toggle(),
+                Ev::Close { hwnd } if side.pieces.by_hwnd(hwnd).is_some() => {
+                    // closing one of display 2's windows closes the macOS window (it goes when the agent says so)
+                    if let Some(w) = side.pieces.by_hwnd(hwnd) {
+                        side.send(&Msg::Close(w));
+                    }
+                }
                 Ev::Close { hwnd } => surfaces.close(hwnd),
                 Ev::Size { hwnd } if hwnd == desktop.hwnd => desktop.resized(&gpu),
                 _ => {
@@ -355,6 +641,7 @@ pub fn main() -> i32 {
             println!("beringia-windows: the section was stopped (the relay ended)");
             section = None;
             surfaces.retain(&[]);
+            side.pieces.clear();
             // the next relay takes the same section over (crates/relay/src/section.rs): open it again later, not on
             // every frame, so that a stopped section is not held open in a loop
             next_open = Instant::now() + Duration::from_millis(500);
@@ -390,6 +677,8 @@ pub fn main() -> i32 {
                             d.shown(view.pixels(&s), s.width, s.height, s.stride);
                         }
                     })
+                } else if id == VAIL2_DISPLAY2 {
+                    side.show(&gpu, view, &s)
                 } else {
                     match surfaces.ensure(&gpu, &s) {
                         Ok(Some(k)) => surfaces.show(&gpu, k, view, &s),
@@ -410,9 +699,19 @@ pub fn main() -> i32 {
                     }
                 }
             }
-            let ids: Vec<u32> = live.iter().map(|&(_, id)| id).filter(|&id| id != 0).collect();
+            let ids: Vec<u32> = live
+                .iter()
+                .map(|&(_, id)| id)
+                .filter(|&id| id != 0 && id != VAIL2_DISPLAY2)
+                .collect();
+            if !live.iter().any(|&(_, id)| id == VAIL2_DISPLAY2) {
+                side.pieces.clear();
+            }
             surfaces.retain(&ids);
         }
+        side.connect();
+        side.take();
+        side.layout(&desktop);
         if let Some(d) = dump.as_mut() {
             d.tick();
         }
@@ -449,6 +748,14 @@ pub fn main() -> i32 {
         control.connects.load(Ordering::Relaxed),
         surfaces.hidden as u32
     );
+    if side.on() {
+        println!(
+            "beringia-windows: display 2 windows created={} drawn={} agent messages sent={}",
+            side.pieces.created,
+            side.pieces.drawn,
+            side.link.as_ref().map_or(0, |l| l.sent)
+        );
+    }
     quit.store(true, Ordering::Relaxed);
     // SAFETY: undo the process-wide settings
     unsafe {

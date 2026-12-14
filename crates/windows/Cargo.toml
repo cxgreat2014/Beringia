@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 beringia-abi = { path = "../abi" }
 beringia-wire = { path = "../wire" }
+beringia-displays = { path = "../displays" }
 
 [target.'cfg(windows)'.dependencies]
 beringia-shots = { path = "../shots" }

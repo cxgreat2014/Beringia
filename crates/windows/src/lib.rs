@@ -3,8 +3,10 @@
 //! streams in windows of their own, the keyboard and pointer back to macOS, and the sound macOS plays. What does not
 //! depend on Windows is here for every platform and tested on Linux: the section's reading ([`vail`]), the input's
 //! mapping ([`input`]), the frame rate's line ([`fps`]), the sound stream ([`sound`]).
+pub mod borderless;
 pub mod fps;
 pub mod input;
+pub mod link;
 pub mod sound;
 pub mod vail;
 
@@ -22,6 +24,8 @@ pub mod events;
 pub mod hvsock;
 #[cfg(windows)]
 pub mod keyhook;
+#[cfg(windows)]
+pub mod pieces;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]

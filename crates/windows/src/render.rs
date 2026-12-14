@@ -257,7 +257,8 @@ impl Target {
             }
         }
         let (tex, ..) = self.tex.as_ref().unwrap();
-        if pixels.len() < stride as usize * h as usize {
+        // the last row is read only to the frame's width
+        if h == 0 || pixels.len() < (h as usize - 1) * stride as usize + w as usize * 4 {
             return Err("a frame shorter than its geometry".into());
         }
         // SAFETY: stride * h bytes of pixels into the texture
@@ -267,6 +268,24 @@ impl Target {
                 .UpdateSubresource(tex, 0, None, pixels.as_ptr() as *const _, stride, 0);
         }
         Ok(())
+    }
+
+    /// The rectangle `r` (x, y, width, height in pixels) of a frame (`stride` bytes a row of B,G,R,X) into the
+    /// texture: a piece of display 2's frame for one window (crate::pieces).
+    pub fn upload_region(
+        &mut self,
+        gpu: &Gpu,
+        pixels: &[u8],
+        stride: u32,
+        r: (u32, u32, u32, u32),
+    ) -> Result<(), String> {
+        let (x, y, w, h) = r;
+        let off = y as usize * stride as usize + x as usize * 4;
+        let need = (h as usize).saturating_sub(1) * stride as usize + w as usize * 4;
+        if w == 0 || h == 0 || x as usize * 4 + w as usize * 4 > stride as usize || pixels.len() < off + need {
+            return Err(format!("a region {r:?} outside its frame"));
+        }
+        self.upload(gpu, &pixels[off..off + need], w, h, stride)
     }
 
     /// Black, then the texture into `dst` (x, y, width, height of the client area), presented; false when the
