@@ -430,6 +430,38 @@ enum ImageCommand {
         /// Where to write
         out: PathBuf,
     },
+    /// Change a mounted system image for a run, the mount point last (it fits `beringia experiment --image-patch`,
+    /// which appends it); exit 1 on an error
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Patch {
+        #[command(subcommand)]
+        command: PatchCommand,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum PatchCommand {
+    /// A file or a tree into the image, root:wheel, without group or other write; an existing DEST is replaced
+    CopyInto {
+        /// The file or the directory to copy
+        src: PathBuf,
+        /// Where in the image: an absolute path without ..
+        dest: String,
+        /// The mounted volume
+        mount: PathBuf,
+    },
+    /// beringia-chand, macOS's end of the console channel, and its LaunchDaemon org.beringia.chand
+    ChanDaemon {
+        /// Who a session that names no user runs as (the golden image's account)
+        #[arg(long, default_value = "beringia")]
+        user: String,
+        /// tools/beringia/build.sh's beringia-chand
+        program: PathBuf,
+        /// The mounted volume
+        mount: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -664,6 +696,8 @@ pub fn main() -> ExitCode {
                 Err(e) => Err((1, format!("{}: {e}", pkg.display()))),
             },
             ImageCommand::DyldCache { patch, out } => dyld_cache(&patch, &out).map_err(|message| (1, message)),
+            #[cfg(unix)]
+            ImageCommand::Patch { command } => image_patch(command).map_err(|message| (1, message)),
         },
     };
     match done {
@@ -677,6 +711,18 @@ pub fn main() -> ExitCode {
             ExitCode::from(code)
         }
     }
+}
+
+/// `beringia image patch`: one change to a mounted image, written root:wheel; what it did, as one line.
+#[cfg(unix)]
+fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
+    use beringia_image::patch;
+    let said = match command {
+        PatchCommand::CopyInto { src, dest, mount } => patch::copy_into(&src, &dest, &mount, patch::ROOT)?,
+        PatchCommand::ChanDaemon { user, program, mount } => patch::chan_daemon(&program, &mount, &user, patch::ROOT)?,
+    };
+    println!("{said}");
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The instance: -i, else BERINGIA_INSTANCE, else 0.

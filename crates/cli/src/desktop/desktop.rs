@@ -30,13 +30,13 @@ use crate::run::common::{log, num, owner, prep_mark, var};
 use crate::run::machine;
 use crate::run::sys::Sys;
 
-/// What the snapshot gets: the CPU Metal bundle, the sound card and the console channel's daemon (the experiment
-/// appends the mount point to the last command and sets MNT).
+/// What the snapshot gets: the CPU Metal bundle, the sound card and the console channel's daemon, each a `beringia
+/// image patch` (the experiment appends the mount point to the last command and sets MNT, and BERINGIA_CLI to itself).
 pub fn image_patch(bundle: &str, sound: &str, chand: &str) -> String {
     format!(
-        "python3 -I tools/disk/copy-into.py \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\" && \
-         python3 -I tools/disk/copy-into.py \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\" && \
-         python3 -I tools/disk/chan-daemon.py \"{chand}\""
+        "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\" && \
+         \"$BERINGIA_CLI\" image patch copy-into \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\" && \
+         \"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\""
     )
 }
 
@@ -476,7 +476,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("beringia-desktop-patch-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let log = dir.join("steps.log");
-        let py = dir.join("bin/python3");
+        let py = dir.join("bin/beringia");
         std::fs::write(
             &py,
             format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display()),
@@ -488,10 +488,7 @@ mod tests {
         let patch = image_patch("/b/XnuCpuMetal.bundle", "/s/BeringiaAudio.driver", "/c/beringia-chand");
         let ok = Command::new("bash")
             .args(["-c", &format!("{patch} \"$MNT\"")])
-            .env(
-                "PATH",
-                format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap()),
-            )
+            .env("BERINGIA_CLI", &py)
             .env("MNT", "/mnt/x")
             .status()
             .unwrap()
@@ -502,9 +499,9 @@ mod tests {
         assert_eq!(
             steps.lines().collect::<Vec<_>>(),
             [
-                "-I tools/disk/copy-into.py /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
-                "-I tools/disk/copy-into.py /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
-                "-I tools/disk/chan-daemon.py /c/beringia-chand /mnt/x",
+                "image patch copy-into /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
+                "image patch copy-into /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
+                "image patch chan-daemon /c/beringia-chand /mnt/x",
             ]
         );
     }

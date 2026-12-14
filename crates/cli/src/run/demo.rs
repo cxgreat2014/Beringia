@@ -179,16 +179,17 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
     // one shell command line; the experiment appends the mount point to its last command and sets MNT
     let mnt = "\"$MNT\"";
     let mut patch = format!(
-        "python3 -I tools/disk/copy-into.py {} /Library/GPUBundles/XnuCpuMetal.bundle {mnt}",
+        "\"$BERINGIA_CLI\" image patch copy-into {} /Library/GPUBundles/XnuCpuMetal.bundle {mnt}",
         q(&bundle)
     );
     patch += &format!(
-        " && python3 -I tools/disk/copy-into.py {} {} {mnt}",
+        " && \"$BERINGIA_CLI\" image patch copy-into {} {} {mnt}",
         q(&app),
         q("/Applications/Google Chrome.app")
     );
-    patch +=
-        &format!(" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html {mnt}");
+    patch += &format!(
+        " && \"$BERINGIA_CLI\" image patch copy-into tools/macos/beringia.html /Users/Shared/beringia.html {mnt}"
+    );
     // the flags are separate words
     patch += &format!(
         " && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh {} {flags} {} {mnt}",
@@ -202,7 +203,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
     let sound = format!("{}/tools/audio/BeringiaAudio.driver", i.build);
     if Path::new(&sound).is_dir() {
         patch += &format!(
-            " && python3 -I tools/disk/copy-into.py {} /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver {mnt}",
+            " && \"$BERINGIA_CLI\" image patch copy-into {} /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver {mnt}",
             q(&sound)
         );
     } else {
@@ -211,7 +212,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         ));
     }
     if is_exec(&chand) {
-        patch += &format!(" && python3 -I tools/disk/chan-daemon.py {} {mnt}", q(&chand));
+        patch += &format!(" && \"$BERINGIA_CLI\" image patch chan-daemon {} {mnt}", q(&chand));
     } else {
         notes.push(format!(
             "no {chand} (tools/beringia/build.sh): no console channel daemon in this run"

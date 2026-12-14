@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The macOS system image: what Apple's manifest says it holds, what a tree or a volume holds, and the difference.
+//! The macOS system image: what Apple's manifest says it holds, what a tree or a volume holds, and the difference;
+//! and the per-run changes the entries make to a mounted image (`patch`).
 pub mod audit;
 #[cfg(unix)]
 pub mod cryptex;
 #[cfg(unix)]
 pub mod extract;
 pub mod manifest;
+#[cfg(unix)]
+pub mod patch;
 #[cfg(unix)]
 pub mod pkg;

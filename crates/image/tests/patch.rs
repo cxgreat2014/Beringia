@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `beringia image patch`'s changes on a stand-in mounted image (a directory with System/Library), owned by the test's
+//! own user (root:wheel in a real image): what tools/disk/copy-into.py and chan-daemon.py did.
+#![cfg(unix)]
+use std::fs;
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use beringia_image::patch::{chan_daemon, chand_plist, copy_into, Owner};
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("beringia-patch-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("mnt/System/Library")).unwrap();
+    d
+}
+
+fn me(d: &Path) -> Owner {
+    let m = fs::metadata(d).unwrap();
+    Owner {
+        uid: m.uid(),
+        gid: m.gid(),
+    }
+}
+
+fn mode(p: &Path) -> u32 {
+    fs::symlink_metadata(p).unwrap().mode() & 0o7777
+}
+
+/// What Python's plistlib.dumps wrote for the daemon (tools/disk/chan-daemon.py, user beringia).
+const PLISTLIB: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>org.beringia.chand</string>\n\t<key>ProcessType</key>\n\t<string>Interactive</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/usr/local/libexec/beringia/beringia-chand</string>\n\t\t<string>-u</string>\n\t\t<string>beringia</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/var/tmp/org.beringia.chand.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/var/tmp/org.beringia.chand.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
+
+#[test]
+fn a_tree_goes_in_with_its_links_modes_and_times_owned_and_not_group_writable() {
+    let d = scratch("tree");
+    let src = d.join("Thing.bundle");
+    fs::create_dir_all(src.join("Contents/MacOS")).unwrap();
+    fs::write(src.join("Contents/Info.plist"), "info").unwrap();
+    fs::write(src.join("Contents/MacOS/thing"), "program").unwrap();
+    fs::set_permissions(src.join("Contents/MacOS/thing"), fs::Permissions::from_mode(0o775)).unwrap();
+    fs::set_permissions(src.join("Contents"), fs::Permissions::from_mode(0o777)).unwrap();
+    symlink("Contents/MacOS/thing", src.join("thing")).unwrap();
+    let when = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+    fs::File::open(src.join("Contents/Info.plist"))
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    // what is there already goes
+    let dest = d.join("mnt/Library/GPUBundles/Thing.bundle");
+    fs::create_dir_all(dest.join("old")).unwrap();
+    fs::write(dest.join("old/stale"), "x").unwrap();
+
+    let said = copy_into(&src, "/Library/GPUBundles/Thing.bundle", &d.join("mnt"), me(&d)).unwrap();
+    assert_eq!(
+        said,
+        format!("copied {} -> /Library/GPUBundles/Thing.bundle", src.display())
+    );
+    assert!(!dest.join("old").exists());
+    assert_eq!(fs::read_to_string(dest.join("Contents/Info.plist")).unwrap(), "info");
+    assert_eq!(
+        fs::read_to_string(dest.join("Contents/MacOS/thing")).unwrap(),
+        "program"
+    );
+    assert_eq!(
+        mode(&dest.join("Contents/MacOS/thing")),
+        0o755,
+        "group and other write cleared"
+    );
+    assert_eq!(mode(&dest.join("Contents")), 0o755);
+    assert_eq!(
+        fs::read_link(dest.join("thing")).unwrap(),
+        Path::new("Contents/MacOS/thing")
+    );
+    assert_eq!(
+        fs::metadata(dest.join("Contents/Info.plist"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        when,
+        "times kept"
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_file_replaces_a_tree_and_dest_must_be_absolute_in_a_system_volume() {
+    let d = scratch("file");
+    let src = d.join("beringia.html");
+    fs::write(&src, "<html>").unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o666)).unwrap();
+    fs::create_dir_all(d.join("mnt/Users/Shared/beringia.html/inner")).unwrap();
+    copy_into(&src, "/Users/Shared/beringia.html", &d.join("mnt"), me(&d)).unwrap();
+    let dest = d.join("mnt/Users/Shared/beringia.html");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "<html>");
+    assert_eq!(mode(&dest), 0o644);
+
+    let e = copy_into(&src, "Users/x", &d.join("mnt"), me(&d)).unwrap_err();
+    assert!(e.contains("absolute path without .."), "{e}");
+    let e = copy_into(&src, "/Users/../etc/x", &d.join("mnt"), me(&d)).unwrap_err();
+    assert!(e.contains("absolute path without .."), "{e}");
+    let e = copy_into(&src, "/x", &d, me(&d)).unwrap_err();
+    assert!(e.contains("does not look like a mounted system volume"), "{e}");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_channel_daemon_is_the_program_and_plistlibs_property_list() {
+    assert_eq!(chand_plist("beringia"), PLISTLIB);
+    let d = scratch("chand");
+    let prog = d.join("beringia-chand");
+    fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
+    let said = chan_daemon(&prog, &d.join("mnt"), "beringia", me(&d)).unwrap();
+    assert_eq!(
+        said,
+        "chan-daemon: org.beringia.chand -> /usr/local/libexec/beringia/beringia-chand, sessions as beringia, log \
+         /var/tmp/org.beringia.chand.log"
+    );
+    let installed = d.join("mnt/usr/local/libexec/beringia/beringia-chand");
+    assert_eq!(fs::read(&installed).unwrap(), fs::read(&prog).unwrap());
+    assert_eq!(mode(&installed), 0o755);
+    let plist = d.join("mnt/Library/LaunchDaemons/org.beringia.chand.plist");
+    assert_eq!(fs::read_to_string(&plist).unwrap(), PLISTLIB);
+    assert_eq!(mode(&plist), 0o644);
+
+    let other = chan_daemon(&prog, &d.join("mnt"), "admin_2", me(&d));
+    assert!(other.is_ok() && fs::read_to_string(&plist).unwrap().contains("<string>admin_2</string>"));
+    assert!(chan_daemon(&prog, &d.join("mnt"), "-x", me(&d))
+        .unwrap_err()
+        .contains("bad user name"));
+    assert!(chan_daemon(&prog, &d.join("mnt"), "a b", me(&d))
+        .unwrap_err()
+        .contains("bad user name"));
+    fs::write(&prog, "#!/bin/sh\n").unwrap();
+    assert!(chan_daemon(&prog, &d.join("mnt"), "beringia", me(&d))
+        .unwrap_err()
+        .contains("not a Mach-O"));
+    assert!(chan_daemon(&d.join("none"), &d.join("mnt"), "beringia", me(&d))
+        .unwrap_err()
+        .contains("no program"));
+    fs::remove_dir_all(&d).unwrap();
+}

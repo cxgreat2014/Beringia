@@ -271,6 +271,8 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             ])
             .arg(&root)
             .arg(var(env, "BERINGIA_GOLDEN"))
+            // the image's changes are `"$BERINGIA_CLI" image patch ...`: this program, wherever it was started from
+            .env("BERINGIA_CLI", std::env::current_exe().map_err(|e| e.to_string())?)
             .status()
             .is_ok_and(|s| s.success());
         if !ok {
