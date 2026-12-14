@@ -111,7 +111,7 @@ host can share GPU objects is still not known: [the VAIL re-check](docs/research
   Finder, SystemUIServer, ControlCenter and WallpaperAgent run (runs `20261129-185759`, `20261129-201117`). Keyboard
   Setup Assistant stays away once BeringiaInput reports its identity through IOHIDDevice's getters.
 - 2026-11-29: **the network.** `native/macos/kexts/BeringiaNet` (adapted from xnulinux's XnuEthernet) is `en0`; frames go through
-  host calls 37/38 to the Linux device `beringia0` (`native/linux/host/net.c`), where `tools/net/beringia-net.sh` runs DHCP, DNS and
+  host calls 37/38 to the Linux device `beringia0` (`native/linux/host/net.c`), where `beringia net` runs DHCP, DNS and
   NAT. macOS gets 192.168.77.42, pings the host and 1.1.1.1, resolves names and fetches https://kernel.org/ (run
   `20261129-185216`).
 - 2026-11-29: **Metal, on the CPU (WindowServer excepted).** WindowServer loads the plugin once it is signed, but its

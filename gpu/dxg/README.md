@@ -264,7 +264,7 @@ A process chooses at its first call (`switch.c`):
 `remote-run.sh` (as root) boots the desktop configuration as `chrome-demo.sh` does: the image with the OS cryptex, 4
 CPUs, `beringia_metal=1 amfi_get_out_of_my_way=1`, and the remote-capable bundle. Before the boot it starts
 `remote-server.sh` as the tree's owner: `xm2v-server` on dzn, listening on the Linux end of `beringia0` once
-`beringia-net.sh up` has put 192.168.77.1 there (`XM2V_STATS=1`, each line time-stamped). In macOS a root
+`beringia net up` has put 192.168.77.1 there (`XM2V_STATS=1`, each line time-stamped). In macOS a root
 LaunchDaemon, `tools/macos/metal-remote.sh`, is not sandboxed and may open sockets. It waits for `en0`'s address, 90 s
 of uptime (the login's own Metal work) and the server's port, pings the server, then runs `metaltest` in rounds. Each
 round runs once on the CPU device and once with `XM2V_REMOTE=192.168.77.1:17001` on the remote one, each under

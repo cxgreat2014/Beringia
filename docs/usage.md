@@ -196,8 +196,8 @@ network comes up three seconds after the modules load:
 ```sh
 sudo beringia experiment --note "desktop" --shots 120,180,240 \
   --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle' \
-  --do "3:tools/net/beringia-net.sh up"
-sudo tools/net/beringia-net.sh down     # after the run
+  --do '3:"$BERINGIA_CLI" net up'
+sudo beringia net down     # after the run
 ```
 
 `--image-patch` appends the mount point to the command line, so its **last** command gets no `"$MNT"`; the others
@@ -283,7 +283,7 @@ make -C native/linux/host KDIR=$LINUX_KDIR && make -C native/linux/loader KDIR=$
 sudo beringia demo chrome [URL]              # default: the offline test page tools/macos/beringia.html
 sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
      python3 -I tools/input/viewer.py              # the macOS screen in a window on the Windows desktop
-sudo beringia stop --run && sudo tools/net/beringia-net.sh down
+sudo beringia stop --run && sudo beringia net down
 ```
 
 - `fetch-chrome.sh` needs 7-Zip 24.01 or later: the DMG's blocks are XZ (ULMO), and Ubuntu 24.04's 7zip is 23.01. It
@@ -317,7 +317,7 @@ sudo BERINGIA_INSTANCE=0 beringia demo chrome &    # instance 0: Linux CPUs 1-4,
 sudo BERINGIA_INSTANCE=1 beringia demo chrome      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
 sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
 sudo beringia debug fbshot --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
-sudo BERINGIA_INSTANCE=1 beringia stop --run && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
+sudo BERINGIA_INSTANCE=1 beringia stop --run && sudo BERINGIA_INSTANCE=1 beringia net down
 sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)
 ```
 
@@ -470,7 +470,7 @@ ssh -i ~/beringia-work/ssh/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHo
     beringia@192.168.77.42 'uname -a; sw_vers'
 ```
 
-The address is the newest lease in `/run/beringia/dnsmasq.leases` (written by `tools/net/beringia-net.sh`'s dnsmasq; its
+The address is the newest lease in `/run/beringia/dnsmasq.leases` (written by `beringia net`'s dnsmasq; its
 log is `/run/beringia/dnsmasq.log`). sshd is socket-activated, and the first connection also makes its host keys, so it
 takes a few seconds; every run's image makes new ones, hence no known-hosts file.
 
@@ -478,7 +478,7 @@ With a key, sshd takes keys only: `remote-login.py --key` adds `/etc/ssh/sshd_co
 (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`). macOS 26's `sshd_config` includes that directory
 before its own settings, and sshd keeps the first value it reads. The test account's password `beringia` is in this
 repository, and sshd answers on the VM's address on `beringia0`, behind Linux's NAT, where anything that can route to
-192.168.77.0/24 through the WSL VM (`beringia-net.sh` turns IPv4 forwarding on) could try it.
+192.168.77.0/24 through the WSL VM (`beringia net` turns IPv4 forwarding on) could try it.
 `BERINGIA_SSH_PASSWORDS=1` (`remote-login.py --allow-passwords`) keeps password logins; without a key they stay on, as
 there is no other way in, so do not route that network from elsewhere. Any image patch can do the same:
 `remote-login.py [--key PUBKEY] [--allow-passwords] [--user NAME] MNT`, after `gui-user.py`. In run `20261201-130437`
@@ -527,8 +527,8 @@ sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS'
   (it may have moved, e.g. into OneDrive); `none` shares nothing.
 - `tools/net/beringia-share.sh prepare` (run by `beringia demo chrome` before the boot) writes everything into the
   instance's `/run/beringia/share` (`/run/beringiaN/share`, 0700): a `smb.conf` of its own, the shares, a new random password, the account in a passdb of
-  its own, and `client.conf` for macOS. The system's `/etc/samba` is not used. `beringia-net.sh up` starts `smbd` once
-  link has its address, `beringia-net.sh down` stops it and deletes the password and the passdb; `smbd`'s log
+  its own, and `client.conf` for macOS. The system's `/etc/samba` is not used. `beringia net up` starts `smbd` once
+  link has its address, `beringia net down` stops it and deletes the password and the passdb; `smbd`'s log
   stays as `log.*` there. With two instances ([adr/0009-two-instances.md](adr/0009-two-instances.md)) each has its own
   `smbd`, bound to its own address (192.168.77.1, 192.168.78.1), with its own shares and password: the runs start and
   stop on their own, and one shared `smbd` would have to be reconfigured, its clients disturbed, whenever one did.

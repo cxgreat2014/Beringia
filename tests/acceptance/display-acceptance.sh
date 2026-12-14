@@ -121,7 +121,7 @@ shots=60,120,180
 [ "$boot_seconds" -gt 0 ] && shots=$boot_seconds
 # Short verification boots also sample the guest's login window and capture the display-association
 # evidence in-guest (docs/research/2026-12-07-display-association-and-login-rootcause.md).
-actions=(--do "3:tools/net/beringia-net.sh up")
+actions=(--do '3:"$BERINGIA_CLI" net up')
 if [ "$boot_seconds" -gt 0 ]; then
   actions+=(--do "4:tools/debug/boot-window-diag.sh $ev")
   actions+=(--do "10:tools/debug/boot-window-diag.sh $ev")

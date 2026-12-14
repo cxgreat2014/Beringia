@@ -256,7 +256,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   takes them with `BERINGIA_CALL_INPUT_READ` and turns them into reports.
 - `BeringiaNet` — `en0`, an `IOEthernetController` (adapted from xnulinux). Frames macOS sends go to the Linux network
   device `beringia0` (`BERINGIA_CALL_NET_SEND`); frames Linux sends on it are queued until the kext takes them
-  (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
+  (`BERINGIA_CALL_NET_RECV`). On the Linux side `beringia net` gives `beringia0` an address, DHCP and DNS
   (dnsmasq) and NAT.
 - `BeringiaFS` — the file system `beringiafs`: Windows folders as `/Volumes/NAME`. Every vnode operation is a FUSE
   request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `native/linux/host/fs.c` gives Linux's `beringia-fsd` (`crates/fsd`)

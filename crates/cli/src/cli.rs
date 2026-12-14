@@ -89,6 +89,13 @@ enum Command {
         #[arg(default_value_t = 10)]
         seconds: u64,
     },
+    /// The Linux end of macOS's network link (beringiaN), as root: its address, DHCP and DNS (dnsmasq), IPv4
+    /// forwarding and NAT
+    #[cfg(unix)]
+    Net {
+        #[command(subcommand)]
+        what: NetCommand,
+    },
     /// End the desktop (through sudo for a user); with --run, end a run itself, as root: XNU shut down, the modules
     /// unloaded, the host settings and the watchdog put back
     #[cfg(unix)]
@@ -364,6 +371,17 @@ enum DebugCommand {
     },
 }
 
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum NetCommand {
+    /// The address, dnsmasq, forwarding and NAT; the Windows folders' smbd when their prepare has run
+    Up,
+    /// All of it removed; forwarding put back once no instance's link is up
+    Down,
+    /// The device, dnsmasq, the leases and NAT
+    Status,
+}
+
 #[derive(Subcommand)]
 enum ImageCommand {
     /// Read Apple's manifest of the system volume
@@ -541,6 +559,16 @@ pub fn main() -> ExitCode {
         Command::Boot { seconds } => {
             with_env(|env, sys| run::boot::boot(env, sys, seconds).map(|()| ExitCode::SUCCESS))
         }
+        #[cfg(unix)]
+        Command::Net { what } => with_env(|env, sys| {
+            let out = match what {
+                NetCommand::Up => run::net::up(env, sys),
+                NetCommand::Down => run::net::down(env, sys),
+                NetCommand::Status => run::net::status(env, sys),
+            }?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }),
         #[cfg(unix)]
         Command::Stop { run: true, .. } => with_env(|env, sys| run::stop::stop(env, sys).map(|()| ExitCode::SUCCESS)),
         #[cfg(unix)]

@@ -6,7 +6,7 @@
 //!
 //! Before: scripts/apps/fetch-chrome.sh ($BERINGIA_WORK/apps/Google Chrome.app), the CPU Metal bundle
 //! (gpu/cpu-metal/scripts/build-bundle.sh), tools/macos/build.sh (cgprobe). The network comes up three seconds after
-//! the modules load (tools/net/beringia-net.sh). With beringia-chand built (or BERINGIA_CHAND), the image gets it too.
+//! the modules load (beringia net). With beringia-chand built (or BERINGIA_CHAND), the image gets it too.
 //!
 //! BERINGIA_CHROME_FLAGS (Chrome's flags), BERINGIA_CHROME_BOOT_ARGS (XNU's boot arguments; default the desktop
 //! configuration with Metal for applications), BERINGIA_CHROME_SHOTS (screenshot times, default 120,240,360,480),
@@ -286,7 +286,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         "--grep".into(),
         "Google Chrome|Chrome Helper|crash".into(),
         "--do".into(),
-        "3:tools/net/beringia-net.sh up".into(),
+        "3:\"$BERINGIA_CLI\" net up".into(),
     ];
     experiment.extend(fs_do);
     experiment.extend(["--image-patch".to_string(), patch, "--keep-running".into()]);
@@ -367,7 +367,7 @@ pub fn run_chrome(env: &beringia_core::Env, sys: &super::sys::Sys, args: &[Strin
     };
     log("running. Watch and use it on WSLg (as root):");
     println!("  env {e}DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py");
-    println!("End it: {e}beringia stop --run && {e}tools/net/beringia-net.sh down");
+    println!("End it: {e}beringia stop --run && {e}beringia net down");
     Ok(())
 }
 

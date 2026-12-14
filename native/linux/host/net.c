@@ -4,7 +4,7 @@
  *
  * What Linux transmits on beringia0 is queued for the foreign kernel, which takes frames one at a time with a host call
  * (bh_net_recv); what the foreign kernel sends (bh_net_send) arrives on beringia0 as received frames. Linux does the
- * rest: an address on beringia0, DHCP and NAT (tools/net/beringia-net.sh). The design follows xnulinux's fki xnu0 link.
+ * rest: an address on beringia0, DHCP and NAT (beringia net). The design follows xnulinux's fki xnu0 link.
  * Instance N (docs/adr/0009-two-instances.md) has beringiaN.
  *
  * Both host calls run in the host-call context (interrupts and preemption off, no sleeping): GFP_ATOMIC allocations

@@ -48,7 +48,7 @@ pub const PACKAGES: &[&str] = &[
     "iproute2",
     "iptables",
     "nftables",
-    "dnsmasq-base", // the instance's DHCP and DNS (tools/net/beringia-net.sh), without dnsmasq's own service
+    "dnsmasq-base", // the instance's DHCP and DNS (beringia net), without dnsmasq's own service
     "samba",        // Windows folders in macOS (tools/net/beringia-share.sh: an smbd of each instance's own)
     "jq",
     "rsync",

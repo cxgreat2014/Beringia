@@ -10,10 +10,10 @@
 #          passdb of its own, and client.conf, which windows-share.py copies into the image (root-only there too).
 #          Everything lives in the instance's state directory, /run/beringia/share (instance N: /run/beringiaN/share),
 #          0700; the system's /etc/samba is not read or changed.
-# up       after the network (tools/net/beringia-net.sh up runs it when prepare has): smbd, bound to $p.1:445.
-# down     stops smbd and removes the password, the passdb and client.conf; the logs stay (beringia-net.sh down runs it).
+# up       after the network (beringia net up runs it when prepare has): smbd, bound to $p.1:445.
+# down     stops smbd and removes the password, the passdb and client.conf; the logs stay (beringia net down runs it).
 #
-# BERINGIA_INSTANCE    as for beringia-net.sh (docs/adr/0009-two-instances.md): instance N's link, beringiaN on
+# BERINGIA_INSTANCE    as for beringia net (docs/adr/0009-two-instances.md): instance N's link, beringiaN on
 #                      192.168.(77+N).1, from scripts/lib/env.sh. Each instance has an smbd of its own, bound to its
 #                      own address: the two runs start and stop on their own, each with its own shares and password,
 #                      and a shared smbd would have to be reconfigured, and its clients disturbed, whenever one did.
@@ -27,7 +27,7 @@
 #                      first share's folder (on /mnt/c: the WSL default user, as the folders are on the Windows side),
 #                      never as root.
 # BERINGIA_SHARE_MOUNT the mount_smbfs options macOS uses (default soft; see share-mount.sh).
-# BERINGIA_NET_PREFIX  as for beringia-net.sh (default 192.168.(77+N)).
+# BERINGIA_NET_PREFIX  as for beringia net (default 192.168.(77+N)).
 #
 # Security: smbd listens on $p.1 only (the link to macOS, behind Linux's NAT), accepts only $p.0/24, has no guest
 # access and one account whose password is new for every run, at least SMB3. Anything that can route to $p.0/24
@@ -210,12 +210,12 @@ EOF
 up() {
 	[ -f "$dir/smb.conf" ] || prepare
 	[ -f "$dir/smb.conf" ] || return 0
-	# smbd binds to the interface's address when it starts: wait for the one beringia-net.sh gives beringia0
+	# smbd binds to the interface's address when it starts: wait for the one beringia net gives beringia0
 	for _ in $(seq 1 30); do
 		ip -4 addr show dev "$dev" 2> /dev/null | grep -q " $p.1/24 " && break
 		sleep 1
 	done
-	ip -4 addr show dev "$dev" 2> /dev/null | grep -q " $p.1/24 " || die "no $p.1 on $dev (tools/net/beringia-net.sh up)"
+	ip -4 addr show dev "$dev" 2> /dev/null | grep -q " $p.1/24 " || die "no $p.1 on $dev (beringia net up)"
 	stop_smbd
 	smbd -D -s "$dir/smb.conf" || die "smbd did not start (see $dir/log.smbd)"
 	for _ in $(seq 1 25); do

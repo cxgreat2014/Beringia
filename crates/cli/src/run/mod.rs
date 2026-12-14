@@ -11,6 +11,7 @@ pub mod fb;
 pub mod host_settings;
 pub mod lock;
 pub mod machine;
+pub mod net;
 pub mod selftest;
 pub mod stop;
 pub mod summary;

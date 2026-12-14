@@ -14,7 +14,7 @@
 #   --repeat 100 --render 200 twice, cold and warm, then --n 1048576 --repeat 10). The remote device is not the default:
 #   no other process in macOS has XM2V_REMOTE, and the switch gives them the real bridge.
 # - The daemon sends its log after each turn to a listener here (192.168.77.1:17002). The run ends once the log says
-#   "finished", or after BERINGIA_REMOTE_TIMEOUT seconds (default 900), with stop.sh and beringia-net.sh down, unless
+#   "finished", or after BERINGIA_REMOTE_TIMEOUT seconds (default 900), with stop.sh and beringia net down, unless
 #   --keep-running (the server then keeps serving; its process group is printed).
 # - In the run directory: remote/server.log (time-stamped), remote/metal-remote.log (as received), remote/summary.txt,
 #   remote/experiment.log, and files/var_tmp_metal-remote.log (the daemon's own copy, read from the image after the stop).
@@ -130,13 +130,13 @@ patch+=" $server $collector $settle"
 for a in "$@"; do patch+=" $(q "$a")"; done
 # the last command: experiment.sh appends the mount point (the account and the settings are the golden image's)
 opts=(--note "ADR 0008 stage 0: metaltest on the CPU and on the remote device ($server, dzn): $*" --shots "$shots" --settle 15
-	--do "3:tools/net/beringia-net.sh up" --do "4:gpu/dxg/scripts/remote-run.sh --wait $(q "$tmp/metal-remote.log") $timeout"
+	--do '3:"$BERINGIA_CLI" net up' --do "4:gpu/dxg/scripts/remote-run.sh --wait $(q "$tmp/metal-remote.log") $timeout"
 	--image-patch "$patch")
 [ "$keep" = 0 ] || opts+=(--keep-running)
 log "logs in $tmp until the run directory exists; $BERINGIA_NCPUS CPUs, $BERINGIA_GOLDEN"
 status=0
 "$BERINGIA_CLI" experiment "${opts[@]}" 2>&1 | tee "$tmp/experiment.log" || status=$?
-[ "$keep" = 1 ] || "$root/tools/net/beringia-net.sh" down || true
+[ "$keep" = 1 ] || "$BERINGIA_CLI" net down || true
 stop_helpers
 
 run_id=$(sed -n 's/^==> experiment \([0-9]\{8\}-[0-9]\{6\}\).*/\1/p' "$tmp/experiment.log" | head -1)

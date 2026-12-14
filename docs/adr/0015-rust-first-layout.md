@@ -156,6 +156,17 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | the rest of `tools/winview/` (the 144 Hz and VAIL v1 experiments), `tools/perf/link-fps.c`, `crates/gpud/examples/vail-feed.rs` | `experiments/windows-display/` (archived, not built) |
 | `tools/winview/vail_relay2_test.py`, `vail2_present_test.py` | `crates/relay/tests/relay.rs`, `crates/windows/tests/` |
 
+## Where things moved (step 6, the image, 2026-12-14, under way)
+
+| Was | Now |
+|---|---|
+| `scripts/assets/` (`ota.py`, `decode-pbzx.py`, `sources.json`) | removed: nothing called it; `beringia setup` fetches 26.5.1 from the package `crates/app/src/manifest.rs` names |
+| `tools/disk/copy-into.py`, `chan-daemon.py` | `beringia image patch copy-into\|chan-daemon` (`crates/image/src/patch.rs`) |
+| the reading of `tools/disk/apfs-volumes.py` (roles, the boot's volume group) | `beringia image volumes` (`crates/image/src/apfs.rs`); the script stays for setup's image chain until it moves |
+| `tools/perf/prep-times.py`, `tools/debug/run-summary.py` | `prep-times.txt` and `summary.json` written by `beringia` (`crates/cli/src/run/common.rs`, `summary.rs`) |
+| `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for `tests/e2e/fbcheck.py` |
+| `tools/net/beringia-net.sh` | `beringia net up\|down\|status` (`crates/cli/src/run/net.rs`); an experiment's actions get `BERINGIA_CLI` |
+
 ## Where things moved (step 5, the entries, 2026-12-14)
 
 | Before | Now |

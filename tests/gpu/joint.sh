@@ -206,7 +206,7 @@ for p in metaltest gpuring; do
 done
 patch+=" && python3 -I tools/disk/remote-login.py --key $(q "$BERINGIA_SSH_KEY.pub")"   # experiment.sh adds the mount point
 "$BERINGIA_CLI" experiment --note "T4: ADR 0008 stage 1 end to end (ring, AGXDeviceUserClient, beringia-gpud)" \
-	--shots 90 --do "3:tools/net/beringia-net.sh up" --image-patch "$patch" --keep-running || die "experiment.sh failed"
+	--shots 90 --do '3:"$BERINGIA_CLI" net up' --image-patch "$patch" --keep-running || die "experiment.sh failed"
 arm=$BERINGIA_WIN_RUN/armed
 rd=$(sed -n 's/^run_dir_wsl=//p' "$arm" 2> /dev/null)
 run_id=$(sed -n 's/^run_id=//p' "$arm" 2> /dev/null)
@@ -225,7 +225,7 @@ cleanup() {
 	for p in "${bg[@]}"; do kill "$p" 2> /dev/null; done
 	if [ "$keep" = 0 ] && beringia_active; then
 		"$BERINGIA_CLI" stop --run > "$out/stop-on-exit.txt" 2>&1
-		"$root/tools/net/beringia-net.sh" down > /dev/null 2>&1
+		"$BERINGIA_CLI" net down > /dev/null 2>&1
 	fi
 	[ "$keep" = 1 ] || { [ -z "$gpud" ] || kill "$gpud" 2> /dev/null; }
 }
@@ -418,7 +418,7 @@ else
 	res modules-unloaded PASS "$BERINGIA_XNU_MOD and $BERINGIA_HOST_MOD, and no beringia-gpud left"
 fi
 gpud=''
-"$root/tools/net/beringia-net.sh" down > /dev/null 2>&1
+"$BERINGIA_CLI" net down > /dev/null 2>&1
 clean_log "$out"
 echo "$fails failed (parts $part)" | tee -a "$results"
 exit $((fails != 0))

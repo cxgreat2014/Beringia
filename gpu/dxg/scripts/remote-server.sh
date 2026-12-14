@@ -9,7 +9,7 @@
 #
 # - Run it as your user: it opens /dev/dxg as any Vulkan program does and needs no privilege.
 # - It waits until ADDRESS is on an interface (BERINGIA_REMOTE_WAIT seconds, default 900), so it can be started before
-#   the run whose network puts it there (tools/net/beringia-net.sh up), and serves until it is stopped. Stop it with
+#   the run whose network puts it there (beringia net up), and serves until it is stopped. Stop it with
 #   its process group: it is a pipeline, and the server forks a process per connection.
 # - A process per connection, each one Metal device of one macOS process; nothing is authenticated or encrypted
 #   (xnulinux's README), which is why it listens on beringia0 only, never on 0.0.0.0.
@@ -41,7 +41,7 @@ stamp() {   # each line with the wall-clock time, to match the macOS side's log
 }
 for ((i = 0; ; i++)); do
 	ip -4 -o addr show | grep -q " inet $addr/" && break
-	[ "$i" -lt "$wait" ] || die "$addr is on no interface after $wait s (tools/net/beringia-net.sh up)"
+	[ "$i" -lt "$wait" ] || die "$addr is on no interface after $wait s (beringia net up)"
 	[ "$i" != 0 ] || log "waiting for $addr (the run's network)"
 	sleep 1
 done

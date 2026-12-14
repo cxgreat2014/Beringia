@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The Linux end of the hosted macOS's Ethernet link: `beringia net up | down | status`, as root, while the instance's
+//! beringia_host is loaded (the device beringiaN, native/linux/host/net.c; en0 in macOS, native/macos/kexts/BeringiaNet).
+//! Moved from tools/net/beringia-net.sh (migration step 6).
+//!
+//! up: PREFIX.1/24 on the device, IPv4 forwarding, NAT for PREFIX.0/24 out of the default route (an nftables table of
+//! its own, beringiaN), and dnsmasq on the device only (DHCP PREFIX.10-50, DNS forwarding to the host's resolvers).
+//! Besides the device, that table and dnsmasq, up turns on the host-wide net.ipv4.ip_forward; down puts back the value
+//! it had before the first up and removes the rest. PREFIX is 192.168.(77+N) for instance N (docs/adr/0009), or
+//! BERINGIA_NET_PREFIX. dnsmasq's pid file, leases and log are in the instance's BERINGIA_STATE (/run/beringiaN); the
+//! saved forwarding in BERINGIA_MACHINE_STATE, which every distribution of the VM shares: the down of the last instance
+//! whose link is up puts it back. The Windows folders go with the network: up starts tools/net/beringia-share.sh's smbd
+//! when its prepare has run (as beringia demo chrome does before the boot), and down stops it.
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use beringia_core::Env;
+
+use super::common::{num, var};
+use super::sys::Sys;
+
+struct Link {
+    bi: u32,
+    dev: String,
+    prefix: String,
+    table: String,
+    state: String,
+    machine: String,
+    share: PathBuf,
+}
+
+impl Link {
+    fn of(env: &Env) -> Link {
+        let bi: u32 = num(env, "bi", 0);
+        let sfx = if bi == 0 { String::new() } else { bi.to_string() };
+        let prefix = std::env::var("BERINGIA_NET_PREFIX")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| format!("192.168.{}", 77 + bi));
+        Link {
+            bi,
+            dev: var(env, "BERINGIA_NETDEV").to_string(),
+            prefix,
+            table: format!("beringia{sfx}"),
+            state: var(env, "BERINGIA_STATE").to_string(),
+            machine: var(env, "BERINGIA_MACHINE_STATE").to_string(),
+            share: env.root().join("tools/net/beringia-share.sh"),
+        }
+    }
+
+    fn pidfile(&self) -> String {
+        format!("{}/dnsmasq.pid", self.state)
+    }
+
+    fn saved(&self) -> String {
+        format!("{}/ip_forward.before", self.machine)
+    }
+
+    fn share(&self, what: &str) -> Command {
+        let mut c = Command::new(&self.share);
+        c.arg(what)
+            .env("BERINGIA_INSTANCE", self.bi.to_string())
+            .stdin(Stdio::null());
+        c
+    }
+}
+
+fn root(sys: &Sys) -> Result<(), String> {
+    if sys.is_root() {
+        Ok(())
+    } else {
+        Err("run as root (sudo beringia net ...)".into())
+    }
+}
+
+/// Runs one of the system's programs; its failure ends the command, with what it said.
+fn must(sys: &Sys, name: &str, args: &[&str]) -> Result<(), String> {
+    let o = sys
+        .tool(name)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("{name}: {e}"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
+    }
+}
+
+/// The interface of the default route (`ip -4 route show default`: `default via A dev IF ...`).
+fn default_dev(routes: &str) -> Option<String> {
+    let w: Vec<&str> = routes.lines().next()?.split_whitespace().collect();
+    w.iter()
+        .position(|x| *x == "dev")
+        .and_then(|i| w.get(i + 1))
+        .map(|s| s.to_string())
+}
+
+/// The NAT and the forwarding of the instance's /24: masquerade out of `wan`, and both directions of the device
+/// accepted (no conntrack match, "ct state": the WSL kernel has nftables' ct expression only as a module it does not
+/// ship; masquerade itself is built in).
+fn ruleset(l: &Link, wan: &str) -> String {
+    format!(
+        "table ip {t} {{\n\tchain postrouting {{\n\t\ttype nat hook postrouting priority srcnat;\n\t\t\
+         ip saddr {p}.0/24 oifname \"{wan}\" masquerade\n\t}}\n\tchain forward {{\n\t\t\
+         type filter hook forward priority filter;\n\t\tiifname \"{d}\" accept\n\t\toifname \"{d}\" accept\n\t}}\n}}\n",
+        t = l.table,
+        p = l.prefix,
+        d = l.dev
+    )
+}
+
+fn nft_load(sys: &Sys, rules: &str) -> bool {
+    let Ok(mut c) = sys
+        .tool("nft")
+        .args(["-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = c
+        .stdin
+        .take()
+        .is_some_and(|mut i| i.write_all(rules.as_bytes()).is_ok());
+    c.wait().is_ok_and(|s| s.success()) && wrote
+}
+
+/// Stops the dnsmasq that up started (only if the pid file still names a dnsmasq) and waits up to 2 s for it to end.
+fn stop_dnsmasq(sys: &Sys, l: &Link) {
+    let pf = l.pidfile();
+    if let Some(pid) = sys.value(&pf).and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0) {
+        if sys.value(format!("/proc/{pid}/comm")).as_deref() == Some("dnsmasq") {
+            // SAFETY: kill has no memory preconditions; the pid is dnsmasq's, as /proc says.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            for _ in 0..10 {
+                // SAFETY: as above; signal 0 only asks whether it is still there.
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+    let _ = fs::remove_file(sys.path(&pf));
+}
+
+pub fn up(env: &Env, sys: &Sys) -> Result<String, String> {
+    root(sys)?;
+    let l = Link::of(env);
+    if !sys.quiet("ip", ["link", "show", &l.dev]) {
+        let sfx = if l.bi == 0 { String::new() } else { l.bi.to_string() };
+        return Err(format!("no {} (is beringia_host{sfx}.ko loaded?)", l.dev));
+    }
+    for d in [&l.state, &l.machine] {
+        fs::create_dir_all(sys.path(d)).map_err(|e| format!("{d}: {e}"))?;
+    }
+    must(sys, "ip", &["link", "set", &l.dev, "up"])?;
+    let addr = format!("{}.1/24", l.prefix);
+    let have = sys
+        .text("ip", ["-4", "addr", "show", "dev", &l.dev])
+        .unwrap_or_default();
+    if !have.contains(&format!(" {addr} ")) {
+        must(sys, "ip", &["addr", "add", &addr, "dev", &l.dev])?;
+    }
+    // DHCP and DNS first: the link is usable to the host even if NAT cannot be set up
+    stop_dnsmasq(sys, &l);
+    let p = &l.prefix;
+    let s = &l.state;
+    must(
+        sys,
+        "dnsmasq",
+        &[
+            &format!("--interface={}", l.dev),
+            "--bind-interfaces",
+            "--except-interface=lo",
+            &format!("--pid-file={}", l.pidfile()),
+            &format!("--dhcp-range={p}.10,{p}.50,12h"),
+            &format!("--dhcp-option=option:router,{p}.1"),
+            &format!("--dhcp-option=option:dns-server,{p}.1"),
+            &format!("--dhcp-leasefile={s}/dnsmasq.leases"),
+            "--dhcp-authoritative",
+            "--log-dhcp",
+            &format!("--log-facility={s}/dnsmasq.log"),
+        ],
+    )?;
+    if !sys.exists(l.saved()) {
+        let v = sys
+            .text("sysctl", ["-n", "net.ipv4.ip_forward"])
+            .ok_or("sysctl -n net.ipv4.ip_forward failed")?;
+        sys.write(l.saved(), &format!("{v}\n"))
+            .map_err(|e| format!("{}: {e}", l.saved()))?;
+    }
+    must(sys, "sysctl", &["-qw", "net.ipv4.ip_forward=1"])?;
+    let wan = default_dev(&sys.text("ip", ["-4", "route", "show", "default"]).unwrap_or_default());
+    let _ = sys.quiet("nft", ["delete", "table", "ip", &l.table]);
+    let nat = match &wan {
+        Some(w) if nft_load(sys, &ruleset(&l, w)) => format!("via {w}"),
+        _ => {
+            eprintln!(
+                "beringia net: warning: no NAT (default route: {}); the link reaches the host only",
+                wan.as_deref().unwrap_or("none")
+            );
+            "off".to_string()
+        }
+    };
+    // the shares need the address; a share that fails must not take the network down with it
+    if sys.exists(format!("{s}/share/smb.conf")) && !l.share("up").status().is_ok_and(|st| st.success()) {
+        eprintln!("beringia net: warning: the Windows folders did not start");
+    }
+    Ok(format!(
+        "{} {addr}, NAT {nat}, DHCP {p}.10-50 (leases {s}/dnsmasq.leases)",
+        l.dev
+    ))
+}
+
+pub fn down(env: &Env, sys: &Sys) -> Result<String, String> {
+    root(sys)?;
+    let l = Link::of(env);
+    let _ = l.share("down").stdout(Stdio::null()).status();
+    stop_dnsmasq(sys, &l);
+    let _ = sys.quiet("nft", ["delete", "table", "ip", &l.table]);
+    // another instance's link still forwards (its NAT table is there): leave forwarding on for it
+    let tables = sys.text("nft", ["list", "tables", "ip"]).unwrap_or_default();
+    let other = tables.lines().any(|t| {
+        t.trim()
+            .strip_prefix("table ip beringia")
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+    });
+    if !other {
+        if let Some(v) = sys.value(l.saved()) {
+            let _ = sys.quiet("sysctl", ["-qw", &format!("net.ipv4.ip_forward={v}")]);
+            let _ = fs::remove_file(sys.path(l.saved()));
+        }
+    }
+    if sys.quiet("ip", ["link", "show", &l.dev]) {
+        must(sys, "ip", &["addr", "flush", "dev", &l.dev])?;
+        must(sys, "ip", &["link", "set", &l.dev, "down"])?;
+    }
+    Ok("down".into())
+}
+
+pub fn status(env: &Env, sys: &Sys) -> Result<String, String> {
+    let l = Link::of(env);
+    let mut s = Vec::new();
+    s.push(
+        sys.text("ip", ["-br", "addr", "show", &l.dev])
+            .unwrap_or_else(|| format!("no {}", l.dev)),
+    );
+    let running = sys
+        .value(l.pidfile())
+        .and_then(|p| p.parse::<i32>().ok())
+        .filter(|p| *p > 0)
+        // SAFETY: signal 0 only asks whether the process is there.
+        .is_some_and(|p| unsafe { libc::kill(p, 0) } == 0);
+    s.push(format!("dnsmasq: {}", if running { "running" } else { "not running" }));
+    if let Ok(leases) = sys.read(format!("{}/dnsmasq.leases", l.state)) {
+        s.push(leases.trim_end().to_string());
+    }
+    let nat = sys.quiet("nft", ["list", "table", "ip", &l.table]);
+    s.push(format!("nat: {}", if nat { "on" } else { "off" }));
+    if let Some(st) = sys.text("ip", ["-s", "link", "show", &l.dev]) {
+        s.extend(st.lines().skip(2).take(4).map(str::to_string));
+    }
+    Ok(s.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_dev;
+
+    #[test]
+    fn the_default_routes_device() {
+        assert_eq!(
+            default_dev("default via 172.20.0.1 dev eth0 proto kernel\n").as_deref(),
+            Some("eth0")
+        );
+        assert_eq!(default_dev(""), None);
+        assert_eq!(default_dev("default via 1.2.3.4"), None);
+    }
+}

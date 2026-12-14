@@ -89,7 +89,7 @@ moved=$(sed -n 's/^vmbus_moved=//p' "$rd/meta.txt")
 if [ "$on" = 0 ]; then res vmbus-off-hosted-cpus PASS "moved: ${moved:-none recorded}"
 else res vmbus-off-hosted-cpus FAIL "$on channels on CPUs $first-$((first + count - 1))"; fi
 
-# dnsmasq keeps unexpired leases across restarts: only one given during this run counts (12 h leases, beringia-net.sh).
+# dnsmasq keeps unexpired leases across restarts: only one given during this run counts (12 h leases, beringia net).
 lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' "$BERINGIA_STATE/dnsmasq.leases" 2>/dev/null)
 if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
 else res macos-dhcp-lease FAIL "no lease given during this run in $BERINGIA_STATE/dnsmasq.leases"; fi
@@ -439,7 +439,7 @@ fi
 
 # ---- after the shutdown
 timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1	# a hosted CPU that does not come back blocks rmmod
-timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
+timeout 120 "$BERINGIA_CLI" net down > /dev/null 2>&1 || true
 # The whole run's log (beringia boot cleared it at the start unless another instance ran: then it has that run's lines too,
 # and Linux's warnings are the machine's either way), taken after the halt and the unload (beringia stop --run's rmmod).
 dmesg > "$out/dmesg-after-stop.txt"

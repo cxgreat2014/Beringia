@@ -56,7 +56,7 @@ echo "runs ${run[0]:-?} and ${run[1]:-?}" | tee -a "$out"
 if [ -z "${rd[0]}" ] || [ -z "${rd[1]}" ]; then
 	# no point in checking a run that is not there; end the other one
 	for i in 0 1; do [ -z "${rd[i]}" ] || BERINGIA_INSTANCE=$i "$BERINGIA_CLI" stop --run > "$work/stop$i.log" 2>&1; done
-	for i in 0 1; do BERINGIA_INSTANCE=$i "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1; done
+	for i in 0 1; do BERINGIA_INSTANCE=$i "$BERINGIA_CLI" net down > /dev/null 2>&1; done
 	res both-running FAIL "a run did not come up (demo0.log, demo1.log); the other was stopped"
 	echo "passed $passes, failed $fails" | tee -a "$out"
 	for i in 0 1; do [ -z "${rd[i]}" ] || { mkdir -p "${rd[i]}/two"; cp "$work"/* "${rd[i]}/two/" 2>/dev/null; }; done
@@ -184,7 +184,7 @@ done
 # ---- after both
 left=$(beringia_loaded | awk '{ printf "%s ", $2 }')
 if [ -z "$left" ]; then res modules-unloaded PASS "no Beringia module"; else res modules-unloaded FAIL "$left"; fi
-for i in 0 1; do BERINGIA_INSTANCE=$i "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1; done
+for i in 0 1; do BERINGIA_INSTANCE=$i "$BERINGIA_CLI" net down > /dev/null 2>&1; done
 rest=
 ip link show beringia0 > /dev/null 2>&1 && rest+="beringia0 "
 ip link show beringia1 > /dev/null 2>&1 && rest+="beringia1 "

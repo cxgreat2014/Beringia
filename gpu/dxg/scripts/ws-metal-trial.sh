@@ -158,7 +158,7 @@ stop_gpud() {
 	pkill -TERM -f "$gpud" 2> /dev/null && sleep 2
 	pkill -KILL -f "$gpud" 2> /dev/null || true
 	if [ "$net_configured" = 1 ]; then
-		"$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
+		"$BERINGIA_CLI" net down > /dev/null 2>&1 || true
 		net_configured=0
 	fi
 }
@@ -261,7 +261,7 @@ for v in "$@"; do
 	# default route or NAT. BERINGIA_TRIAL_NET=0 is an explicit offline-only experiment, not the desktop default.
 	if [ "${BERINGIA_TRIAL_NET:-1}" != 0 ]; then
 		net_configured=1
-		exp+=( --do "3:tools/net/beringia-net.sh up" )
+		exp+=( --do '3:"$BERINGIA_CLI" net up' )
 	fi
 	[ -z "$doarg" ] || exp+=( --do "$doarg" )
 	[ -z "${BERINGIA_TRIAL_KEEP:-}" ] || exp+=( --keep-running )

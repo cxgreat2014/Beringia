@@ -29,7 +29,7 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `display.path` | string | `gpu`, `software` | `gpu` | `BERINGIA_DISPLAY_PATH` | `gpu` uses `beringia_metal=2 beringia_present=2`; `software` switches both to `0` in `beringia desktop` |
 | `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`beringia boot:131`, `native/linux/loader/main.c:276` `fb=WIDTHxHEIGHT`) |
 | `display.height` | int | `480`–`4096` | `800` | `BERINGIA_FB` (`WxH`) | Boot framebuffer height (`native/linux/loader/main.c:276`) |
-| `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `beringia desktop` brings up `tools/net/beringia-net.sh` |
+| `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `beringia desktop` brings up `beringia net` |
 | `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Optional Windows folder to share with macOS |
 | `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `beringia desktop` |
 | `instance` | int | `0` or `1` | `0` | `BERINGIA_INSTANCE` | Hosted instance index (`docs/adr/0009-two-instances.md`); only exported when non-zero |

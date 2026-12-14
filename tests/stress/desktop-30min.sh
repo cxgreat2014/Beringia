@@ -114,7 +114,7 @@ echo "stress run $run_id, $minutes min, $(date -Is), tree $(git -c safe.director
 st=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo "not loaded")
 if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; finish; fi
 
-# ---- ssh into macOS: the newest DHCP lease given during this run (12 h leases, beringia-net.sh)
+# ---- ssh into macOS: the newest DHCP lease given during this run (12 h leases, beringia net)
 started=$(date -d "$(sed -n 's/^date=//p' "$rd/meta.txt")" +%s 2>/dev/null || echo 0)
 lease() { awk -v t="$started" '$1 - 43200 >= t - 60 { a = $3 } END { print a }' "$BERINGIA_STATE/dnsmasq.leases" 2>/dev/null; }
 ssho=(-i "$BERINGIA_SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
@@ -324,7 +324,7 @@ fi
 
 # ---- after the shutdown (as tests/e2e/chrome-desktop.sh)
 timeout 600 "$BERINGIA_CLI" stop --run > "$out/stop.txt" 2>&1
-timeout 120 "$root/tools/net/beringia-net.sh" down > /dev/null 2>&1 || true
+timeout 120 "$BERINGIA_CLI" net down > /dev/null 2>&1 || true
 dmesg > "$out/dmesg-after-stop.txt"
 # A run whose XNU panicked did not halt cleanly, whatever stop.sh printed: a panic leaves the loader "halted" too
 # (as tests/e2e/chrome-desktop.sh checks it).

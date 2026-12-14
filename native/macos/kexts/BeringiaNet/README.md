@@ -4,7 +4,7 @@
 The hosted macOS's `en0`: an `IOEthernetController` whose frames go through the host. What macOS sends arrives on the
 Linux network device `beringia0` (`native/linux/host/net.c`); what Linux sends on `beringia0` is queued for macOS, which takes it with
 host calls (`BERINGIA_CALL_NET_SEND` / `_NET_RECV`, 37/38, `native/include/beringia/abi.h`) from a polling thread (1 ms
-after traffic, 10 ms when idle). Linux does the rest: `tools/net/beringia-net.sh up` puts 192.168.77.1/24 on
+after traffic, 10 ms when idle). Linux does the rest: `beringia net up` puts 192.168.77.1/24 on
 `beringia0`, runs dnsmasq there (DHCP, DNS) and masquerades 192.168.77.0/24 out of the default route.
 
 Adapted from xnulinux's `XnuEthernet` kext (BSD-2-Clause-Patent), itself after macOS-DroidVM's DroidVMEthernet; the

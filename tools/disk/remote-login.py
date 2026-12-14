@@ -21,7 +21,7 @@
   --allow-passwords keeps password logins (sshd's defaults); without --key they are kept too, as there is no other
   way in. Either removes the drop-in from an earlier run of this tool.
 
-Reach the machine at its DHCP address on beringia0 (tools/net/beringia-net.sh, /run/beringia/dnsmasq.leases).
+Reach the machine at its DHCP address on beringia0 (beringia net, /run/beringia/dnsmasq.leases).
 """
 import importlib.util
 import os

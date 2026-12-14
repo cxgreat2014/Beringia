@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // BeringiaNet: en0 of the hosted macOS, an IOEthernetController whose frames go through the host: the Linux network
-// device beringia0 (native/linux/host/net.c), where Linux routes, NATs and answers DHCP (tools/net/beringia-net.sh).
+// device beringia0 (native/linux/host/net.c), where Linux routes, NATs and answers DHCP (beringia net).
 //
 // Adapted from xnulinux's XnuEthernet kext (github.com/AFK-surf/xnulinux at dc8b093, BSD-2-Clause-Patent), which
 // follows DroidVMEthernet of Droid-VM/macOS-DroidVM (BSD-2-Clause-Patent). Changed for Beringia: the transport is the

@@ -349,6 +349,8 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
                 let out = sys
                     .tool("bash")
                     .args(["-c", &cmd])
+                    // an action's `"$BERINGIA_CLI" net up` and the like: this program
+                    .env("BERINGIA_CLI", std::env::current_exe().unwrap_or_default())
                     .current_dir(&root)
                     .stdin(Stdio::null())
                     .output();
@@ -520,7 +522,7 @@ mod tests {
             "--settle",
             "7",
             "--do",
-            "3:tools/net/beringia-net.sh up",
+            "3:beringia net up",
             "--do",
             "90:echo a:b",
             "--keep-running",
@@ -532,10 +534,7 @@ mod tests {
         assert_eq!(o.patch, "python3 x.py");
         assert_eq!(o.greps, vec!["a|b", "c"]);
         assert_eq!(o.settle, 7);
-        assert_eq!(
-            o.actions,
-            vec![(3, "tools/net/beringia-net.sh up".into()), (90, "echo a:b".into())]
-        );
+        assert_eq!(o.actions, vec![(3, "beringia net up".into()), (90, "echo a:b".into())]);
         assert!(o.keep);
         assert_eq!(parse(&[]).unwrap(), Options::default());
         assert_eq!(parse(&args(&["--do", "x:y"])).unwrap_err(), "--do wants SECS:COMMAND");

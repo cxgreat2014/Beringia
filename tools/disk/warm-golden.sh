@@ -110,7 +110,7 @@ while :; do
 		"$BERINGIA_CLI" boot 1 > "$ev/boot-$n.log" 2>&1 ||
 		{ side_stop; "$BERINGIA_CLI" stop --run > /dev/null 2>&1 || true; fail "boot $n (boot-$n.log)"; }
 	t0=$(date +%s)
-	sleep 3; "$root/tools/net/beringia-net.sh" up > "$ev/net-up-$n.log" 2>&1 || say "warning: the network did not come up (net-up-$n.log)"
+	sleep 3; "$BERINGIA_CLI" net up > "$ev/net-up-$n.log" 2>&1 || say "warning: the network did not come up (net-up-$n.log)"
 
 	settled=0
 	while :; do
@@ -127,7 +127,7 @@ while :; do
 	python3 -I "$root/tools/disk/warm_settle.py" --min-idle "$min_idle" --windows "$windows" "$run_dir/trace.txt" > "$ev/settle-$n.txt" 2>&1 || true
 	secs_all+=("$secs")
 	say "boot $n after $secs s: $(tail -1 "$ev/settle-$n.txt")"
-	"$root/tools/net/beringia-net.sh" down > "$ev/net-down-$n.log" 2>&1 || true
+	"$BERINGIA_CLI" net down > "$ev/net-down-$n.log" 2>&1 || true
 	"$BERINGIA_CLI" stop --run 2>&1 | tee "$ev/stop-$n.log" | sed 's/^/  stop: /' | tee -a "$ev/warm.log"
 	side_stop
 	grep -q "XNU shut down and halted" "$ev/stop-$n.log" || fail "macOS did not shut down orderly (stop-$n.log)"

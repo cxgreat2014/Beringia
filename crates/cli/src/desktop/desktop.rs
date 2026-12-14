@@ -206,7 +206,7 @@ fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &st
     }
     exp.args(["experiment", "--note", "desktop", "--keep-running", "--shots", ""]);
     if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
-        exp.args(["--do", "3:tools/net/beringia-net.sh up"]);
+        exp.args(["--do", "3:\"$BERINGIA_CLI\" net up"]);
     }
     exp.args(["--image-patch", &image_patch(bundle, sound, chand)]);
     log(&format!(
@@ -395,8 +395,8 @@ fn finish(sys: &Sys, run: &mut Run) {
     }
     text += &format!("stopped in {} s\n", t0.elapsed().as_secs());
     let _ = std::fs::write(&stop_log, text);
-    let _ = Command::new(run.root.join("tools/net/beringia-net.sh"))
-        .arg("down")
+    let _ = Command::new(exe())
+        .args(["net", "down"])
         .stdout(to_file(&run.log_dir.join("net-down.log")))
         .stderr(Stdio::null())
         .status();
@@ -504,11 +504,11 @@ mod tests {
         assert!(c.contains("check_artifacts.py"));
         assert!(c.contains("display::prereq"));
         let fin = &c[c.find("fn finish(").unwrap()..];
-        for must in ["\"stop\", \"--run\"", "beringia-net.sh", "side.stop()", "harvest.sh"] {
+        for must in ["\"stop\", \"--run\"", "\"net\", \"down\"", "side.stop()", "harvest.sh"] {
             assert!(fin.contains(must), "{must} in finish");
         }
         // stop before the network goes down (tests/tools/test_desktop_shutdown_order.py)
-        assert!(fin.find("\"stop\", \"--run\"").unwrap() < fin.find("beringia-net.sh").unwrap());
+        assert!(fin.find("\"stop\", \"--run\"").unwrap() < fin.find("\"net\", \"down\"").unwrap());
     }
 
     #[test]
