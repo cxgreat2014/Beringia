@@ -319,9 +319,11 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         let _ = fs::create_dir_all(sys.path(&win_run));
         arm = format!("{win_run}/armed");
         let now: u64 = sys.text("date", ["+%s"]).and_then(|s| s.parse().ok()).unwrap_or(0);
-        // the watchdog runs it with `wsl -u root -e`: this program, as it booted the run
+        // the watchdog runs it with `wsl -u root -e`, from a Windows directory: this program, as it booted the run, told
+        // which tree it is (a program in a build root outside the tree would otherwise find no local.env)
         let stop = format!(
-            "{} stop --run",
+            "env BERINGIA_ROOT={} {} stop --run",
+            env.root().display(),
             std::env::current_exe().map_err(|e| e.to_string())?.display()
         );
         let lines = format!(

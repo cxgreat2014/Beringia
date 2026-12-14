@@ -250,6 +250,15 @@ fn the_armed_marker_has_the_watchdogs_keys() {
     );
     let last = fs::read_to_string(m.p("win/run1/last")).unwrap();
     assert!(armed.contains(&format!("run_dir_wsl={}", last.trim())));
+    // the watchdog runs it as root with `wsl -e`, from no directory of the tree: it names the tree, so that the stop
+    // finds local.env also when the program lives in a build root outside it
+    let stop = armed.lines().find_map(|l| l.strip_prefix("stop_script=")).unwrap();
+    let rest = stop
+        .strip_prefix("env BERINGIA_ROOT=")
+        .unwrap_or_else(|| panic!("{stop}"));
+    let (tree, cmd) = rest.split_once(' ').unwrap();
+    assert_eq!(tree, m.p("repo").display().to_string(), "the tree the run booted from");
+    assert_eq!(cmd, format!("{} stop --run", env!("CARGO_BIN_EXE_beringia")));
     let log = m.log();
     assert!(log.contains("beringia_host1.ko carve=0x30000000:0x10000000,0x90000000:0x50000000,0x2a0000000:0xa0000000 linux_cpu=5 ncpus=4"), "{log}");
 }
