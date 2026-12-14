@@ -197,6 +197,20 @@ fn the_runtime_update_replaces_opt_beringia() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// G5c.3: the new tree's top directory gets its files' owner (the runtime's user, xtask release): `mkdir` as root made it
+/// root's, and boot.sh takes the run's user from it (the devices, gpud, the channel's socket directory), so after an
+/// update a user's `beringia exec` had no socket directory (job g5c3-newmachine-10: "/run/beringia/mux-1000:
+/// Permission denied") and gpud ran as root.
+#[test]
+fn the_runtime_update_keeps_the_trees_owner() {
+    use beringia_app::selfupdate::runtime_script;
+    let s = runtime_script("/mnt/d/p.tar.zst", "", "/proc/modules");
+    let own = s
+        .find(r#"chown "$(stat -c %u:%g "$n/RELEASE")" "$n""#)
+        .expect("the owner set");
+    assert!(own < s.find(r#"mv "$n" "$o""#).unwrap(), "before the swap: {s}");
+}
+
 /// G5c.1: an update of the distribution's runtime installs the packages the new runtime lists and the distribution
 /// lacks (/opt/beringia/PACKAGES): only in the distribution itself, not in a test's directory.
 #[test]

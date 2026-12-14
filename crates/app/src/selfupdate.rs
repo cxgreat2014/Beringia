@@ -65,6 +65,7 @@ pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
          rm -rf \"$n\" \"$o.old\"; mkdir -p \"$n\"\n\
          tar --zstd -xf {p} -C \"$n\" --strip-components=3 ./opt/beringia\n\
          [ -f \"$n/RELEASE\" ] || {{ echo 'the package has no opt/beringia/RELEASE' >&2; rm -rf \"$n\"; exit 4; }}\n\
+         chown \"$(stat -c %u:%g \"$n/RELEASE\")\" \"$n\"\n\
          if [ -e \"$o\" ]; then mv \"$o\" \"$o.old\"; fi; mv \"$n\" \"$o\"; rm -rf \"$o.old\"\n{packages}",
         r = q(root),
         m = q(modules),
