@@ -7,11 +7,13 @@
 pub mod aar;
 pub mod cpio;
 pub mod der;
+pub mod dyld;
 mod error;
 pub mod im4p;
 pub mod mtree;
 pub mod pbze;
 pub mod pbzx;
+pub mod ridiff;
 pub mod xar;
 
 pub use error::FormatError;

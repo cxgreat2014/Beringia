@@ -3,7 +3,7 @@
 # Build the system image in macOS's native layout from a full update's payload (as root): an APFS container with
 # BeringiaSystem (role System) and "BeringiaSystem - Data" (role Data) in a volume group, Preboot and VM.
 #
-#   tools/disk/build-native.sh [--size SIZE] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE      e.g.
+#   tools/disk/build-native.sh [--size SIZE] [--bootstrap] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE      e.g.
 #   tools/disk/build-native.sh $BERINGIA_ASSETS/ota/AssetData/payloadv2 $BERINGIA_ASSETS/cryptex1 \
 #       $BERINGIA_ASSETS/system.container.img
 #
@@ -22,6 +22,13 @@
 # - Preboot: <volume group UUID>/cryptex1/current with CRYPTEX1's files and os.clone.dmg, a real copy of os.dmg (the
 #   pre-reboot OS cryptex libignition asks for; a hard link fails the graft with EMLINK, run 20261213-235253).
 # - VM: empty.
+# --bootstrap: the system that restores the cryptexes on a machine that has none yet (tools/disk/restore-cryptexes.sh):
+#   CRYPTEX1 is then the OS cryptex's dyld shared cache as `beringia image dyld-cache` writes it from the update's image
+#   patch (System/Library/dyld/...), put on the System volume as the cryptex holds it, with SF_RESTRICTED as Apple's
+#   images give the cache's files (0x00080000; docs/research/2026-12-07-system-image-root-fix.md, section on the
+#   OS cryptex's files); Preboot gets no cryptex1, and libignition, finding no OS cryptex to graft, takes the System
+#   volume's cache (docs/research/2026-12-12-image-builder-phase0.md, the B experiment). It boots far enough to run
+#   macOS's RawImagePatch; it is never a golden image.
 # - The hosted deviations, each with its reason (and nothing else differs from what the update writes):
 #   * BTAudioHALPlugin.driver moved out of /System/Library/Audio/Plug-Ins/HAL: there is no Bluetooth controller; the
 #     plug-in retries bluetoothd's service without pause, about 7000 log entries a second (build-container.sh).
@@ -34,8 +41,15 @@ set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
 size=40G
-[ "${1:-}" = --size ] && { size=$2; shift 2; }
-[ $# = 3 ] || die "usage: $0 [--size SIZE] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE"
+bootstrap=0
+while [ $# -gt 3 ]; do
+	case $1 in
+	--size) size=$2; shift 2 ;;
+	--bootstrap) bootstrap=1; shift ;;
+	*) break ;;
+	esac
+done
+[ $# = 3 ] || die "usage: $0 [--size SIZE] [--bootstrap] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE"
 payload=$1 cx=$2 out=$3
 root=$BERINGIA_ROOT
 mkapfs=$BERINGIA_APFSPROGS/mkapfs/mkapfs apfsck=$BERINGIA_APFSPROGS/apfsck/apfsck
@@ -44,9 +58,14 @@ beringia=${BERINGIA_CLI:-$root/target/release/beringia}
 [ -x "$beringia" ] || die "no $beringia (cargo build --release -p beringia)"
 [ -f "$payload/payload.000" ] && [ -f "$payload/links.txt" ] && [ -f "$payload/firmlinks_payload" ] ||
 	die "$payload: not an update's payloadv2 (payload.000, links.txt, firmlinks_payload)"
-for f in os.dmg app.dmg os.dmg.root_hash app.dmg.root_hash os.dmg.trustcache app.dmg.trustcache apticket.x86legacyap.im4m; do
-	[ -f "$cx/$f" ] || die "no $cx/$f"
-done
+if [ "$bootstrap" = 1 ]; then
+	[ -f "$cx/System/Library/dyld/dyld_shared_cache_x86_64h" ] ||
+		die "no $cx/System/Library/dyld/dyld_shared_cache_x86_64h (beringia image dyld-cache)"
+else
+	for f in os.dmg app.dmg os.dmg.root_hash app.dmg.root_hash os.dmg.trustcache app.dmg.trustcache apticket.x86legacyap.im4m; do
+		[ -f "$cx/$f" ] || die "no $cx/$f"
+	done
+fi
 [ ! -e "$out" ] || die "$out exists (remove it first: chattr -i, rm)"
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 
@@ -58,9 +77,9 @@ uuid=$(python3 -I "$root/tools/disk/apfs-volumes.py" --boot-group "$out.tmp" | t
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-unshare -m --propagation private bash -s "$out.tmp" "$payload" "$cx" "$uuid" "$root" "$beringia" "$work" <<'EOF'
+unshare -m --propagation private bash -s "$out.tmp" "$payload" "$cx" "$uuid" "$root" "$beringia" "$work" "$bootstrap" <<'EOF'
 set -euo pipefail
-img=$1 payload=$2 cx=$3 uuid=$4 root=$5 beringia=$6 work=$7
+img=$1 payload=$2 cx=$3 uuid=$4 root=$5 beringia=$6 work=$7 bootstrap=$8
 t=$(mktemp -d)
 lim() {	# every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good
 	timeout 300 "$@" && return 0
@@ -105,6 +124,14 @@ fi
 for p in System/Library/dyld/dyld_shared_cache_x86_64h usr/lib/libSystem.B.dylib; do
 	[ ! -e "$t/$p" ] || { echo "build-native: /$p is on the System volume: it belongs to the OS cryptex" >&2; exit 1; }
 done
+if [ "$bootstrap" = 1 ]; then
+	# the bootstrap: the OS cryptex's dyld cache on the System volume, SF_RESTRICTED as Apple's images have it
+	( cd "$cx" && find . -type f -printf '%P\n' ) | while IFS= read -r f; do
+		install -D -o 0 -g 0 -m 0644 "$cx/$f" "$t/$f"
+		printf '%s 0x00080000\n' "$(stat -c %i "$t/$f")" >> "$work/flags.0dyld"
+	done
+	echo "the bootstrap's dyld cache: $(wc -l < "$work/flags.0dyld") files"
+fi
 inos "$t" > "$work/inos.0"
 cp "$t/usr/share/firmlinks" "$work/firmlinks"
 lim umount "$t"
@@ -126,6 +153,11 @@ lim umount "$t"
 
 echo "== Preboot: $(date +%T)"
 vol 2
+if [ "$bootstrap" = 1 ]; then
+	lim umount "$t"
+	echo "== done writing (bootstrap: no cryptex1): $(date +%T)"
+	exit 0
+fi
 c=$t/$uuid/cryptex1/current
 mkdir -p "$c"
 for f in os.dmg app.dmg os.dmg.root_hash app.dmg.root_hash os.dmg.trustcache app.dmg.trustcache apticket.x86legacyap.im4m; do

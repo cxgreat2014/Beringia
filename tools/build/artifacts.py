@@ -104,8 +104,9 @@ ARTIFACTS = {
         name="macos",
         # every program the display acceptance test writes into the run's disk (tests/acceptance/display-acceptance.sh:
         # windowlist, redwindow, capture-probe), and beringia-capture
-        builder=("bash", "tools/macos/build.sh", "capture-probe", "redwindow", "beringia-capture", "windowlist"),
-        outputs=("capture-probe", "redwindow", "beringia-capture", "windowlist"),
+        builder=("bash", "tools/macos/build.sh", "capture-probe", "redwindow", "beringia-capture", "windowlist",
+                 "rawimgpatch"),
+        outputs=("capture-probe", "redwindow", "beringia-capture", "windowlist", "rawimgpatch"),
         sources=("tools/macos", "tools/macos/build.sh", "native/include",
                  "native/macos/kexts/BeringiaFramebuffer", "scripts/lib/env.sh"),
         manifest_dir="{build}/tools/macos",

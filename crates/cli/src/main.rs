@@ -77,6 +77,15 @@ enum ImageCommand {
         /// Where to write: the mounted volume's root
         root: PathBuf,
     },
+    /// Write the OS cryptex's dyld shared cache from an update's image patch under a root (System/Library/dyld/...),
+    /// for the bootstrap system that restores the cryptexes (tools/disk/restore-cryptexes.sh); exit 1 on an error
+    #[command(arg_required_else_help = true)]
+    DyldCache {
+        /// The update's AssetData/payloadv2/image_patches/cryptex-system-x86_64
+        patch: PathBuf,
+        /// Where to write
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -115,6 +124,7 @@ fn main() -> ExitCode {
                 extract(&payload, &root, xattr_prefix, owners, subtree, flags.as_deref())
                     .map_err(|message| (1, message))
             }
+            ImageCommand::DyldCache { patch, out } => dyld_cache(&patch, &out).map_err(|message| (1, message)),
         },
     };
     match done {
@@ -157,6 +167,15 @@ impl Out {
 
 /// What `tools/disk/mtree.py list` prints for the same manifest: `type inode path`, `?` and `-` for what an entry
 /// does not say, `.` for the root.
+fn dyld_cache(patch: &Path, out: &Path) -> Result<ExitCode, String> {
+    let mut o = Out::new();
+    for (path, size) in beringia_image::cryptex::dyld_caches(patch, out)? {
+        o.line(format!("{size} {path}").as_bytes())?;
+    }
+    o.finish()?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn manifest_list(file: &Path) -> Result<ExitCode, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let records = manifest::records(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
