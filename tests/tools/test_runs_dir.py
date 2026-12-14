@@ -28,7 +28,8 @@ class RunsDir(unittest.TestCase):
         self.assertEqual(runs_dir(BERINGIA_WORK="/w", BERINGIA_WIN_DIR="/mnt/c/x", BERINGIA_RUNS_DIR="/r"), "/r")
 
     def test_no_script_needs_the_windows_directory_for_its_runs(self):
-        for rel in ("scripts/run/boot.sh", "scripts/run/desktop.sh", "tools/disk/warm-golden.sh"):
+        for rel in ("scripts/run/boot.sh", "scripts/run/desktop.sh", "scripts/run/experiment.sh",
+                    "tools/disk/warm-golden.sh"):
             s = (REPO / rel).read_text(encoding="utf-8")
             self.assertNotIn("BERINGIA_WIN_DIR:?", s, rel)
             self.assertNotRegex(s, re.escape("${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}"), rel)

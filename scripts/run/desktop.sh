@@ -33,7 +33,7 @@
 # desktop after DESKTOP_BOOT_TIMEOUT seconds (default 600) is ended as failed, with the phase it stopped before.
 # BERINGIA_EMIT_PHASES=1 (tools/beringia/runner.py, `beringia start`) also prints the phase lines and the run's id
 # ("BERINGIA_RUN <id>") on stdout.
-# Evidence of the run, as of any: $BERINGIA_WIN_DIR/runs/<id>/, with the macOS logs harvested at the end.
+# Evidence of the run, as of any: $BERINGIA_RUNS_DIR/<id>/ (scripts/lib/env.sh), with the macOS logs harvested at the end.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (sudo, or wsl -u root)"

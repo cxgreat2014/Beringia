@@ -27,7 +27,7 @@
 # settings (local.env, BERINGIA_BOOT_ARGS, BERINGIA_KERNEL, ...). Optional: BERINGIA_APFS_KO (linux-apfs-rw, for
 # --image-patch and the harvest), BERINGIA_UNIFIEDLOG (log decoder), BERINGIA_DYLD_CACHE (to name user frames; default:
 # the extracted system tree's cache under $BERINGIA_ASSETS/final-root). The evidence is in the run directory
-# ($BERINGIA_WIN_DIR/runs/<id>/); the run's disk stays in $BERINGIA_WORK/runs/<id>/ until disk-copy.sh prunes it.
+# ($BERINGIA_RUNS_DIR/<id>/, scripts/lib/env.sh); the run's disk stays in $BERINGIA_WORK/runs/<id>/ until disk-copy.sh prunes it.
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (wsl -u root)"
@@ -48,7 +48,6 @@ while [ $# -gt 0 ]; do
 	esac
 done
 : "${BERINGIA_GOLDEN:?BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)}"
-: "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the evidence goes there}"
 # One experiment per instance at a time, from the disk copy on: boot.sh's lock covers only the module load, so two
 # experiments started close together both made (and patched) a 30 GB copy before the second was refused (2026-11-28).
 mkdir -p "$BERINGIA_STATE"
@@ -70,7 +69,7 @@ apfs_loaded() {
 }
 
 run_id=$(date +%Y%m%d-%H%M%S)${BERINGIA_SFX:+-i$BERINGIA_SFX}
-run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
+run_dir=$BERINGIA_RUNS_DIR/$run_id
 log "experiment $run_id${note:+: $note}"
 if [ -n "${BERINGIA_GATE:-}" ]; then
 	python3 -I "$root/tests/gates/preflight.py" --gate "$BERINGIA_GATE" \
@@ -106,7 +105,7 @@ prep_mark "sync and drop caches"
 # The host-side console log is one file that WSL appends to at every VM start and never truncates (2.9 GB of 120 boots
 # by 2026-12-07; scripts/run/wsl-restart.ps1 rotates it when it restarts WSL): remember where this run starts, so the
 # extraction below reads only this run's part (scanning the log from the beginning held the queue for minutes).
-console_path=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
+console_path=${BERINGIA_CONSOLE_LOG:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/logs/wsl-console.log}}
 console_start=0
 [ -f "$console_path" ] && console_start=$(stat -c %s "$console_path" 2>/dev/null || echo 0)
 
@@ -173,7 +172,7 @@ beringia_panicked || sleep "$settle"
 # The host-side console log (.wslconfig wsl2.debugConsoleLogFile) holds every VM start since it was last rotated. Keep
 # this run's part, read from the live file: the watchdog's copy of the part in the run directory (console.log) lags by
 # a poll and stops at 64 MB. Without the live file, that copy, from its start (console_start is the live file's offset).
-console=${BERINGIA_CONSOLE_LOG:-$BERINGIA_WIN_DIR/logs/wsl-console.log}
+console=${BERINGIA_CONSOLE_LOG:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/logs/wsl-console.log}}
 [ -f "$console" ] || { console=$run_dir/console.log; console_start=0; }
 if [ -f "$console" ]; then
 	# this run's part only: the log holds many boots and reaches gigabytes
