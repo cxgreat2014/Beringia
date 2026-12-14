@@ -222,7 +222,7 @@ pub unsafe extern "C" fn xm2v_texture_display_register(
 /// # Safety
 /// `tex` is a texture server.c holds.
 #[no_mangle]
-pub unsafe extern "C" fn xm2v_texture_display2_frame(tex: *mut Xm2vTexture, surface_id: u32, seed: u64) -> bool {
+pub unsafe extern "C" fn xm2v_texture_display2_frame(tex: *const Xm2vTexture, surface_id: u32, seed: u64) -> bool {
     let _ = tex;
     crate::display::serving::display2_frame(surface_id, seed)
 }
