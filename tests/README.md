@@ -12,7 +12,7 @@
   (`tests/acceptance/display_check.py`); docs/development/testing.md.
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
 - `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
-- `fs/`: BeringiaFS without macOS (`tests/fs/fstest.py`: `beringia-fsd` against a new folder through the protocol,
+- `fs/`: BeringiaFS without macOS through `native/linux/host/fs.c` (`run.sh`, the module in `kmod/`; the protocol tests themselves are `crates/fsd/tests/protocol.rs`,
   escapes and races included; `tests/fs/run.sh`, as root: the same through `native/linux/host/fs.c` in a test module,
   `tests/fs/kmod`).
 - `chan/`: the console channel without macOS (`tests/chan/loopback.py`: `beringia-chand` built for Linux, the

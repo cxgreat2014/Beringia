@@ -75,6 +75,8 @@ unset _beringia_home
 : "${BERINGIA_ASSETS:=$BERINGIA_WORK/assets/$MACOS_BUILD}"      # your own macOS 26 assets (never committed)
 : "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
 : "${BERINGIA_IIG:=$BERINGIA_DROIDVM/k27/iig}"                  # pre-generated iig outputs (Apple's iig is not public)
+: "${BERINGIA_AUDIOD:=$BERINGIA_BUILD/target/release/beringia-audiod}"   # the sound's Linux end (crates/audiod; cargo xtask build --release)
+: "${BERINGIA_FSD:=$BERINGIA_BUILD/target/release/beringia-fsd}"         # BeringiaFS's Linux server (crates/fsd; the same)
 : "${BERINGIA_GPUD_OUT:=$BERINGIA_BUILD/gpud}"                   # beringia-gpud and its tests (cargo xtask gpud; per worktree;
                                                                 # exported: the gpud artifact's {gpud_out}, tools/build/artifacts.py)
 
@@ -98,6 +100,7 @@ unset _beringia_kernel
 : "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"
 
 export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD BERINGIA_GOLDEN BERINGIA_GPUD_OUT
+export BERINGIA_AUDIOD BERINGIA_FSD
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -152,7 +155,7 @@ BERINGIA_CHAN_DEV=/dev/beringia-chan$BERINGIA_SFX	# the console channel (tools/b
 BERINGIA_GPU_DEV=/dev/beringia-gpu$BERINGIA_SFX	# remote Metal devices' rings, for beringia-gpud (crates/gpud)
 BERINGIA_FS_DEV=/dev/beringia-fs$BERINGIA_SFX		# BeringiaFS's server end (tools/fs)
 BERINGIA_INPUT_DEV=/dev/beringia-input$BERINGIA_SFX	# keyboard and pointer records, written by beringia-gpud (crates/gpud)
-BERINGIA_AUDIO_DEV=/dev/beringia-audio$BERINGIA_SFX	# the sound macOS plays (tools/audio)
+BERINGIA_AUDIO_DEV=/dev/beringia-audio$BERINGIA_SFX	# the sound macOS plays (crates/audiod)
 BERINGIA_NETDEV=beringia$bi
 BERINGIA_LOG_PREFIX="beringia$BERINGIA_SFX:"	# beringia_host's lines in the kernel log
 BERINGIA_STATE=/run/beringia$BERINGIA_SFX		# this instance's locks and network state on the Linux side

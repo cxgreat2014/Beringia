@@ -6,7 +6,7 @@ itself is a plug-in in user space (`tools/audio/hal`) that coreaudiod's driver h
 registered; through the user client `BeringiaAudioUserClient` (the only class the plug-in's sandbox lets it open) it
 hands each mixed piece of sound here, and this driver passes it to Linux with host call 48,
 `BERINGIA_CALL_AUDIO_WRITE`, from one physically contiguous page. On Linux it comes out of `/dev/beringia-audio`
-(`native/linux/host/audio.c`) and `tools/audio/beringia-audiod` plays it.
+(`native/linux/host/audio.c`) and `beringia-audiod` (`crates/audiod`) passes it to the desktop window, which plays it.
 
 | Method | In | Out |
 |---|---|---|

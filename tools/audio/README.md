@@ -1,39 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# tools/audio: the sound macOS plays, on the Windows machine's speakers
+# tools/audio: macOS's sound card
 
-`beringia-audiod` reads the sound the hosted macOS plays from `/dev/beringia-audio` (instance N: `/dev/beringia-audioN`;
-`native/linux/host/audio.c`) and hands it to the desktop's window, `beringia-windows.exe`, which plays it on Windows'
-default output device (`crates/windows/src/sound`, WASAPI), over an AF_VSOCK socket. It can play on WSLg's PulseAudio
-instead, but WSLg's sound path crackles: the same file crackled through it and played clean through Windows itself
-(2026-12-13); the entries use the window. The whole path is
-in [the sound plan](../../docs/superpowers/plans/2026-12-12-sound.md).
-
-Build audiod as the tree's owner (it needs `libpulse-dev` and `pkg-config`); the window is `cargo xtask windows`
-(rustup's `x86_64-pc-windows-gnu` target and MinGW-w64, `gcc-mingw-w64-x86-64`):
-
-    make -C tools/audio
-
-The entries that show the desktop start audiod with the window, gpud and the relay (`scripts/lib/display.sh`), as the
-tree's owner, once the module's device is there: it listens on AF_VSOCK port 47851 + N, and the window connects to it
-(log `audiod-<tag>.log`; the window's lines are in `windows-<tag>.log`). Without audiod built the boot goes on without
-sound.
-
-    beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]
-                    [--listen-vsock PORT | --listen-unix PATH]
-
-- The format is fixed: 48 000 Hz, two 32-bit little-endian floats a frame (`native/include/beringia/abi.h`).
-- A player's connection starts with 16 bytes (`BRAU`, version 1, channels, rate, bytes a frame), then the frames. One
-  player at a time: a new connection replaces the old. audiod never waits on the socket.
-- `--latency-ms` (10–300, default 40): the buffer asked of PulseAudio. When more than three times that has piled up
-  (in either mode), the oldest is dropped and that much of the newest kept: the sound catches up with the picture.
-  Every 10 s of sound it logs what it played and dropped.
-- The window buffers 40 ms before it plays; when it runs dry it plays silence and waits for the 40 ms again; over 150 ms
-  it drops the oldest. Every 10 s it logs what it received, what it holds, underruns and drops. It connects again after
-  a break and stops playing once audiod has been gone 10 s.
-- Without PulseAudio, or after it went away, the sound is dropped and a connection tried every 2 s.
-- `--null` plays nothing; `--tee FILE` writes what it plays (tests: `tests/tools/test_audiod.py`).
-- It exits 0 when the run ends (end of file on the device) or on SIGTERM, 1 when the device cannot be opened (another
-  reader holds it).
+The sound macOS plays reaches the Windows machine's speakers through three parts: the sound card in macOS (`hal/`,
+below), the host module's `/dev/beringia-audio` (`native/linux/host/audio.c`), and on Linux `beringia-audiod`
+([crates/audiod](../../crates/audiod/README.md), which replaced `tools/audio/beringia-audiod.c` in migration step 4),
+which hands it to the desktop's window (`crates/windows/src/sound`). The whole path is in
+[the sound plan](../../docs/superpowers/plans/2026-12-12-sound.md).
 
 ## hal: macOS's end
 

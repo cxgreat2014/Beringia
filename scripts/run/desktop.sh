@@ -10,7 +10,7 @@
 # account exists and has logged in before), on the GPU display path (scripts/lib/display.sh: the remote Metal device,
 # presents through beringia-gpud), with the network up. Three things are written into the snapshot, all parts of
 # Beringia that macOS runs: this tree's CPU Metal bundle, its sound card (tools/audio/hal, BeringiaAudio.driver; the
-# sound is played on this machine by tools/audio/beringia-audiod, scripts/lib/display.sh), and beringia-chand, macOS's
+# sound is played on this machine by beringia-audiod, crates/audiod, scripts/lib/display.sh), and beringia-chand, macOS's
 # end of the console channel
 # (tools/disk/chan-daemon.py: a root LaunchDaemon that runs what this machine's `beringia exec` and `beringia console`
 # ask for, reachable only through the channel's device here, which is the tree owner's; the boot's phases are asked
@@ -23,7 +23,7 @@
 # tests/e2e/chrome-desktop.sh. Before the first run: the golden image (tools/disk/warm-golden.sh), the modules
 # (make -C host, -C loader), the GPU artifacts and the Windows side (scripts/build/artifacts.sh --gate display-acceptance:
 # gpud, cargo xtask windows), the channel's daemon (tools/beringia/build.sh), the sound card (tools/audio/hal/build.sh)
-# and its Linux end (make -C tools/audio; without it the desktop has no sound).
+# and its Linux end (beringia-audiod: cargo xtask build --release; without it the desktop has no sound).
 # DESKTOP_SECONDS=N ends the run by itself N seconds after the desktop is reached (for a check of this entry; no window
 # need be closed).
 #

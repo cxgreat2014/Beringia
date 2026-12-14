@@ -239,6 +239,16 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             build.join("tools/audio/BeringiaAudio.driver"),
             "build/tools/audio/BeringiaAudio.driver".into(),
         ),
+        // the daemons a run starts on Linux (crates/audiod, crates/fsd; cargo xtask build --release), where
+        // scripts/lib/env.sh's BERINGIA_AUDIOD and BERINGIA_FSD look for them
+        (
+            build.join("target/release/beringia-audiod"),
+            "build/target/release/beringia-audiod".into(),
+        ),
+        (
+            build.join("target/release/beringia-fsd"),
+            "build/target/release/beringia-fsd".into(),
+        ),
         // mkapfs and apfsck with their sources (tools/disk/build-apfsprogs.sh), for the image builder
         (work.join("deps/apfsprogs"), "work/deps/apfsprogs".into()),
         // the unified log's decoder (tools/debug/build-unifiedlog.sh), which the warm-up judges its boots with, and
@@ -607,7 +617,6 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             a.kernel
         ));
     }
-    let audiod = repo.join("tools/audio/beringia-audiod");
     // the Rust `beringia` (image extract, dyld-cache), where tools/disk/build-native.sh looks for it
     let cli = repo.join("target/release/beringia");
     let mut missing: Vec<String> = prebuilt(&work, &build, &gpud)
@@ -615,7 +624,6 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         .map(|(p, _)| p)
         .chain([
             apfs.clone(),
-            audiod.clone(),
             cli.clone(),
             work.join("gpu/dzn/dzn_icd.json"),
             build.join("windows/beringia.exe"),
@@ -728,11 +736,6 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     }
     // what `beringia setup` links into the user's BERINGIA_WORK and BERINGIA_BUILD (step runtime.link)
     fs::write(opt.join("prebuilt/LINKS"), links).map_err(|e| e.to_string())?;
-    sh(&format!(
-        "cp -a {} {}",
-        q(&audiod),
-        q(&opt.join("tools/audio/beringia-audiod"))
-    ))?;
     fs::create_dir_all(opt.join("target/release")).map_err(|e| e.to_string())?;
     sh(&format!(
         "cp -a {} {}",

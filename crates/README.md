@@ -29,6 +29,8 @@ the scripts under `scripts/` and `tools/`.
 | `gpud/` | `beringia-gpud` | The remote Metal device's daemon on dzn, with xnulinux's `server.c` compiled in as C ([gpud/README.md](gpud/README.md)). GPL-2.0-or-later. |
 | `relay/` | `beringia-relay` | gpud's frames (viewer link v2) into the VAIL v2 section Windows maps, the window's ACKs and input back; runs in WSLg's system distribution, static (musl) ([relay/README.md](relay/README.md)). |
 | `windows/` | `beringia-windows` | `beringia-windows.exe`: the desktop in a Windows window, the captured windows in their own, the keyboard and pointer, the sound macOS plays (WASAPI) ([windows/README.md](windows/README.md)). Its section reader, input mapping and sound stream build and test on Linux; the rest is Windows only (`cargo xtask test-windows`). |
+| `audiod/` | `beringia-audiod` | The sound macOS plays (`/dev/beringia-audio`) to the desktop window's player on AF_VSOCK, or PulseAudio, loaded when used ([audiod/README.md](audiod/README.md)). |
+| `fsd/` | `beringia-fsd` | BeringiaFS's Linux server: Windows folders served to macOS's kext through `/dev/beringia-fs`, confined by `openat2`, as the drive's owner ([fsd/README.md](fsd/README.md)). |
 | `shots/` | `beringia-shots` | Screenshots as lossless PNGs and `frames.tsv` (the format: `tools/debug/shots.py`), which gpud's present dump and the window's frame dump write. GPL-2.0-or-later. |
 | `gpud-loopclient/` | `beringia-gpud-loopclient` | `libxnu_m2v_ring.a`: xnulinux's `client.c` on gpud's ring for Linux, which the daemon's C test programs (`gpud-loopclient/tests/c`) link. GPL-2.0-or-later. |
 

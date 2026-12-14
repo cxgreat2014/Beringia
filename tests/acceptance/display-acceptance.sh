@@ -31,6 +31,8 @@
 #   C. the input check: poke (crates/windows/examples/poke.rs) moves the window's pointer to (200, 200) and (1500, 800)
 #      and clicks each; gpud's inputs counter rises, the host's input ring is drained by macOS (queued 0), and macOS's
 #      input kext logs its first record (console.log). ACCEPT_INPUT_CHECK=0 skips it.
+#   D. the sound check: afplay plays a system sound twice over ssh; beringia-audiod (crates/audiod) has the window as
+#      its player, and the window's received milliseconds grow. ACCEPT_SOUND_CHECK=0 skips it.
 #   Then stop the run, harvest the guest logs, and print a summary. ACCEPT_KEEP_RUN=1 leaves it running instead.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
@@ -254,6 +256,21 @@ if [ "${ACCEPT_INPUT_CHECK:-1}" = 1 ]; then
   say "input check: gpud inputs +$input_inputs, host ring queued ${input_queued:-?}, kext first record lines $input_kext"
 fi
 
+# ---- phase D: the sound check ------------------------------------------------------------------
+# The sound path end to end: afplay in macOS, BeringiaAudio, the host's /dev/beringia-audio, beringia-audiod, the
+# desktop's window (WASAPI). Two readings: audiod's log has the window as its player, and the window's 10 s line
+# ("sound: received N ms") grows across the two plays.
+sound_player='' sound_received=''
+if [ "${ACCEPT_SOUND_CHECK:-1}" = 1 ]; then
+  sound_rx() { grep -o 'sound: received [0-9]* ms' "$ev/windows-acceptance.log" 2>/dev/null | tail -1 | grep -o '[0-9][0-9]*'; }
+  before=$(sound_rx)
+  ssh_run 'afplay /System/Library/Sounds/Ping.aiff; afplay /System/Library/Sounds/Ping.aiff' >>"$ev/sound-check.log" 2>&1
+  sleep 11	# the window's next 10 s line
+  sound_received=$(( $(sound_rx || echo 0) - ${before:-0} ))
+  sound_player=$(grep -c 'player: connected' "$ev/audiod-acceptance.log" 2>/dev/null)
+  say "sound check: audiod player connected ${sound_player:-0} time(s), the window received +$sound_received ms"
+fi
+
 {
   echo "run_id=$runid"
   echo "read_whole=$read_whole"
@@ -275,6 +292,8 @@ fi
   echo "input_inputs=$input_inputs"
   echo "input_queued=$input_queued"
   echo "input_kext_first_record=$input_kext"
+  echo "sound_player_connected=$sound_player"
+  echo "sound_received_ms=$sound_received"
 } | tee "$ev/summary.txt"
 python3 -I tests/acceptance/display_check.py --evidence "$ev" > "$ev/check.txt" 2>&1
 say "check: $(head -1 "$ev/check.txt")$(tail -n +2 "$ev/check.txt" | sed 's/^/; /' | tr -d '\n')"

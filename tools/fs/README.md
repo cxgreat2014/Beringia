@@ -9,10 +9,10 @@ BeringiaFS shows Windows drives, or folders on them, as macOS volumes at `/Volum
 |---|---|---|
 | `BeringiaFS.kext` | `native/macos/kexts/BeringiaFS` | The file system `beringiafs` in macOS: vnode operations, each a FUSE request on a ring in XNU's RAM (calls 44-46) |
 | `/dev/beringia-fs` | `native/linux/host/fs.c` | The ring as a byte stream for the server (instance 1: `/dev/beringia-fs1`) |
-| `beringia-fsd` | `tools/fs/beringia-fsd.c` | The Linux server: carries out each request on the drvfs folder, as the folder's owner, never root |
+| `beringia-fsd` | `crates/fsd` ([README](../../crates/fsd/README.md)) | The Linux server: carries out each request on the drvfs folder, as the folder's owner, never root (`cargo xtask build --release`: `$BERINGIA_FSD`) |
 | `beringia-mount` | `tools/fs/beringia-mount.c` | macOS's mount helper: mounts the drives at boot, unmounts them at the shutdown (`tools/disk/fs-mount.py` installs it) |
 | `beringia-fs.sh` | `tools/fs/beringia-fs.sh` | Starts the server for a run (`up`, `down`, `status`) |
-| `build.sh` | `tools/fs/build.sh` | Builds the server (Linux) and the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
+| `build.sh` | `tools/fs/build.sh` | Builds the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
 
 The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by name), in
 `native/include/beringia/bfs.h`; the ring is ADR 0008's layout (`native/include/beringia/abi.h`).
@@ -39,7 +39,7 @@ The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by
 ## Use
 
 ```sh
-tools/fs/build.sh                                    # once: the server and the mount helper
+cargo xtask build --release; tools/fs/build.sh       # once: the server, then the mount helper
 mkdir /mnt/c/Users/me/Desktop/shared                 # a folder to show to macOS
 sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' scripts/run/chrome-demo.sh
 tools/beringia/beringia exec ls -la /Volumes/C       # macOS sees it (or Finder: /Volumes/C)
@@ -54,17 +54,18 @@ with the run.
 ## Tests
 
 ```sh
-tests/fs/fstest.py --daemon $BERINGIA_BUILD/fs/beringia-fsd-linux --root /path/new-folder          # socket
-sudo tests/fs/run.sh /mnt/c/Users/me/Desktop/new-folder                                               # native/linux/host/fs.c
+cargo test -p beringia-fsd -- --test-threads=1 --nocapture                                     # socket
+BERINGIA_FS_TEST_ROOT=/mnt/c/Users/me/Desktop/fs-test cargo test -p beringia-fsd -- --test-threads=1   # drvfs
+sudo tests/fs/run.sh /mnt/c/Users/me/Desktop/fs-test                                            # native/linux/host/fs.c
 ```
 
-`fstest.py` makes the folder, serves it with the server, and checks through the protocol: the operations, errors, a
+The protocol tests (`crates/fsd/tests/protocol.rs`, moved from `tests/fs/fstest.py` in migration step 4) make a folder per test, serve it with the server, and check through the protocol: the operations, errors, a
 read-only drive, escapes (names with `..`, `/` or absolute paths; links to files and folders outside, relative and
-absolute; a folder swapped for a link after its lookup), case, a renamed folder's children, a 64 MiB file each way with
-SHA-256, many files, eight threads racing renames, unlinks and creates, lookup counts, and a corrupt request.
+absolute; a folder swapped for a link after its lookup), case, a renamed folder's children, a 64 MiB file each way compared
+byte for byte, many files, eight threads racing renames, unlinks and creates, lookup counts, and a corrupt request.
 `run.sh` does the same through `native/linux/host/fs.c` in a test module with a stand-in for the kext's ring (`tests/fs/kmod`).
 
-Results (2026-12-02, this machine):
+Results (2026-12-02, this machine, the C server and `fstest.py`; the Rust server's figures: [crates/fsd](../../crates/fsd/README.md)):
 
 | Where | Result |
 |---|---|

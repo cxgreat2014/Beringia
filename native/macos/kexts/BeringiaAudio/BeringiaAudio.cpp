@@ -8,7 +8,7 @@
  * (AudioServerPlugIn_IOKitUserClients): BeringiaAudioUserClient. Through it the plug-in hands each mixed piece of
  * sound to this driver, which passes it on to Linux with one host call, BERINGIA_CALL_AUDIO_WRITE
  * (native/include/beringia/abi.h), from a physically contiguous page. Linux's /dev/beringia-audio (native/linux/host/audio.c) gives
- * it to beringia-audiod, which plays it on WSLg's PulseAudio.
+ * it to beringia-audiod (crates/audiod), which hands it to the desktop window's player on Windows.
  *
  * The host call never waits: when Linux's player is behind it takes nothing (0) and the piece is dropped there, so
  * the plug-in's I/O thread is never held up by Linux.

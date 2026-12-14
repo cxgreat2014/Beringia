@@ -124,6 +124,8 @@ fn the_prebuilt_part_is_the_display_gates_artifacts() {
         "build/windows",
         "build/tools/beringia/beringia-chand",
         "build/tools/audio/BeringiaAudio.driver",
+        "build/target/release/beringia-audiod",
+        "build/target/release/beringia-fsd",
         "work/deps/apfsprogs",
     ] {
         assert!(to.contains(&want), "{want} missing");

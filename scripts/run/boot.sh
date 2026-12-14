@@ -324,8 +324,8 @@ prep_mark "host module (insmod)"
 # The devices of the console channel (native/linux/host/chan.c), the remote Metal rings (native/linux/host/gpu.c) and BeringiaFS's server end
 # (native/linux/host/fs.c) and the sound (native/linux/host/audio.c), all 0600, and the input (native/linux/host/input.c, 0660) are the
 # tree owner's too: tools/beringia/beringia, beringia-gpud (crates/gpud: the rings, and the keyboard and pointer the Windows window
-# sends up viewer link v2), beringia-fsd (tools/fs, which opens its device again after a broken stream) and beringia-audiod
-# (tools/audio) run as that user, without sudo.
+# sends up viewer link v2), beringia-fsd (crates/fsd, which opens its device again after a broken stream) and beringia-audiod
+# (crates/audiod) run as that user, without sudo.
 for cdev in "$BERINGIA_CHAN_DEV" "$BERINGIA_GPU_DEV" "$BERINGIA_FS_DEV" "$BERINGIA_AUDIO_DEV" "$BERINGIA_INPUT_DEV"; do
 	[ ! -c "$cdev" ] || chown "$(stat -c %u "$BERINGIA_ROOT")" "$cdev"
 done

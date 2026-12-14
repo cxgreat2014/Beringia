@@ -255,12 +255,13 @@ cargo xtask test-windows             # its tests, on Windows (they open windows 
 
 ### Sound
 
-The sound macOS plays comes out of Windows' default output device: `tools/audio/beringia-audiod` reads it from
-`/dev/beringia-audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show the desktop
-start audiod beside the window (`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the tree's owner:
+The sound macOS plays comes out of Windows' default output device: `beringia-audiod` ([crates/audiod](../crates/audiod/README.md))
+reads it from `/dev/beringia-audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show
+the desktop start audiod beside the window (`scripts/lib/display.sh`, log `audiod-<tag>.log`). Build it once as the
+tree's owner:
 
 ```sh
-make -C tools/audio                  # needs pkg-config, libpulse-dev
+cargo xtask build --release          # $BERINGIA_BUILD/target/release/beringia-audiod, and beringia-fsd
 ```
 
 Without it the desktop starts without sound. macOS's end is the sound card
@@ -626,7 +627,7 @@ through `native/linux/host/chan.c` (`tests/chan/run.sh`).
 the network ([tools/fs/README.md](../tools/fs/README.md), ADR 0010):
 
 ```sh
-tools/fs/build.sh                                                  # once: the server and the mount helper
+cargo xtask build --release; tools/fs/build.sh                    # once: the server, then the mount helper
 sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' scripts/run/chrome-demo.sh
 sudo BERINGIA_FS_DRIVES='Docs=C:/Users/me/Documents;Data=/mnt/d/data:ro' scripts/run/chrome-demo.sh
 sudo tools/fs/beringia-fs.sh status                                # the server and its counters

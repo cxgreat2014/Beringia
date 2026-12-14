@@ -54,7 +54,7 @@ Three parts, as virtiofs splits it:
    rmdir, rename, link, symlink/readlink, open/close, read/write through the cluster layer and the UBC, pagein/pageout
    and mmap, fsync, statfs, inactive/reclaim. Extended attributes answer `ENOTSUP`, so Finder's metadata takes the
    AppleDouble fallback.
-2. **`beringia-fsd`**, a Linux user-space server (GPL, `tools/fs/`). It maps the ring from `/dev/beringia-fs` (made
+2. **`beringia-fsd`**, a Linux user-space server (GPL; `tools/fs/` at first, `crates/fsd` since migration step 4). It maps the ring from `/dev/beringia-fs` (made
    by `beringia_host.ko`, as `/dev/beringia-gpu` is), carries out each request on the drvfs mounts, and answers. It
    runs as the WSL user who owns `/mnt/c` (uid 1000 here), never as root.
 3. **Mounting**: a LaunchDaemon in macOS (`org.beringia.drives`, installed by an image patch) asks the kext for the

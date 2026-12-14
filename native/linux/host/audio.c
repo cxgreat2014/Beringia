@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * /dev/beringia-audio: the sound the foreign kernel plays, for a Linux process to play on (tools/audio). One fixed
+ * /dev/beringia-audio: the sound the foreign kernel plays, for a Linux process to play on (crates/audiod). One fixed
  * format, 48 000 Hz, two channels, 32-bit little-endian floats (native/include/beringia/abi.h).
  *
  * The foreign kernel's end is one host call, bh_audio_write, made by its sound driver (native/macos/kexts/BeringiaAudio) once for

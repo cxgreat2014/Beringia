@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * /dev/beringia-fs: BeringiaFS's ring (docs/adr/0010-host-filesystem.md) as a byte stream for its Linux server
- * (tools/fs/beringia-fsd). The foreign kernel's file system (native/macos/kexts/BeringiaFS) registers a ring in its own RAM
+ * (crates/fsd, beringia-fsd). The foreign kernel's file system (native/macos/kexts/BeringiaFS) registers a ring in its own RAM
  * (bh_fs_open, from BERINGIA_CALL_FS_OPEN): requests flow guest to host in its first area, replies host to guest in
  * its second (struct bh_ring_hdr, the counters and the sleeping flags of ADR 0008's rings). The server reads requests
  * from the device and writes replies to it; this file copies between the ring and the server's buffers, under one

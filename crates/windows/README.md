@@ -58,7 +58,7 @@ The program declares Per-Monitor V2 DPI awareness: its client coordinates are pi
 
 ## The sound
 
-`src/sound` plays what `tools/audio/beringia-audiod` sends (AF_HYPERV to AF_VSOCK port 47851 + N) on the default
+`src/sound` plays what `beringia-audiod` (`crates/audiod`) sends (AF_HYPERV to AF_VSOCK port 47851 + N) on the default
 output device with WASAPI, through a jitter buffer (40 ms target, 150 ms at most). It reconnects after a break and
 stops 10 s after audiod is gone. `--no-sound` turns it off.
 

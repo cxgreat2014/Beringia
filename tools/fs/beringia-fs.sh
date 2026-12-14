@@ -15,7 +15,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
-fsd=${BERINGIA_FSD_OUT:-$BERINGIA_BUILD/fs}/beringia-fsd-linux
+fsd=$BERINGIA_FSD
 pidf=$BERINGIA_STATE/fsd.pid
 logf=$BERINGIA_STATE/fsd.log
 mkdir -p "$BERINGIA_STATE"
@@ -24,7 +24,7 @@ running() { [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
 
 case ${1:-} in
 up)
-	[ -x "$fsd" ] || die "no $fsd (tools/fs/build.sh)"
+	[ -x "$fsd" ] || die "no $fsd (cargo xtask build --release)"
 	[ -c "$BERINGIA_FS_DEV" ] || die "no $BERINGIA_FS_DEV: is the run's host module loaded?"
 	running && die "beringia-fsd already runs (pid $(cat "$pidf"))"
 	args=()

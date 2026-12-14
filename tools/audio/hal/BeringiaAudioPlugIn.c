@@ -7,7 +7,7 @@
  * output device, "Beringia Audio", with one stream in one format (native/include/beringia/abi.h: 48 000 Hz, two 32-bit
  * floats a frame, interleaved), a volume and a mute control. CoreAudio mixes every client's sound into that format and
  * hands it over in WriteMix; the plug-in applies the volume and passes it, at most a page at a time, to the driver's
- * user client (method 0 write), which passes it to Linux. On Linux, tools/audio/beringia-audiod plays it on WSLg's
+ * user client (method 0 write), which passes it to Linux. On Linux, beringia-audiod (crates/audiod) plays it, through the desktop window on Windows or on
  * PulseAudio.
  *
  * The device has no hardware and no clock of its own: it runs at exactly 48 000 frames a second of the host's time

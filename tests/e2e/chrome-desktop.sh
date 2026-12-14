@@ -305,9 +305,41 @@ else
 	else res apps-open FAIL "no window or process: ${bad%, } (e2e/apps-windows.txt)"; fi
 fi
 
+# BeringiaFS (docs/adr/0010-host-filesystem.md; crates/fsd): with BERINGIA_FS_DRIVES set, chrome-demo.sh started
+# beringia-fsd and macOS mounted its first drive at /Volumes/NAME (beringia-mount). A 4 MiB file each way, the same
+# SHA-256 on both sides; a rename and a delete in macOS that Linux sees. Unset: SKIP (e2e's other checks use Samba).
+if [ -z "${BERINGIA_FS_DRIVES:-}" ]; then
+	res beringia-fs SKIP "BERINGIA_FS_DRIVES unset: no Windows folder served"
+else
+	fs_e=${BERINGIA_FS_DRIVES%%;*}; fs_name=${fs_e%%=*}; fs_dir=${fs_e#*=}; fs_dir=${fs_dir%:ro}
+	case $fs_dir in [A-Za-z]:[/\\]*) fs_dir=$(wslpath -u "$fs_dir") ;; esac
+	fs_v=/Volumes/$fs_name
+	bch exec -n ls -la "$fs_v" > "$out/beringia-fs-ls.txt" 2>&1
+	t0=$(date +%s.%N)
+	mac_sum=$(bch exec -u beringia -n -- sh -c "head -c 4194304 /dev/urandom > '$fs_v/e2e-from-mac.bin' && shasum -a 256 '$fs_v/e2e-from-mac.bin'" 2>> "$out/beringia-fs.log" | awk '{ print $1 }')
+	t1=$(date +%s.%N)
+	lin_of_mac=$(sha256sum "$fs_dir/e2e-from-mac.bin" 2> /dev/null | awk '{ print $1 }')
+	head -c 4194304 /dev/urandom > "$fs_dir/e2e-from-linux.bin"
+	lin_sum=$(sha256sum "$fs_dir/e2e-from-linux.bin" | awk '{ print $1 }')
+	t2=$(date +%s.%N)
+	mac_of_lin=$(bch exec -u beringia -n -- shasum -a 256 "$fs_v/e2e-from-linux.bin" 2>> "$out/beringia-fs.log" | awk '{ print $1 }')
+	t3=$(date +%s.%N)
+	bch exec -u beringia -n -- sh -c "mv '$fs_v/e2e-from-mac.bin' '$fs_v/e2e-renamed.bin' && rm '$fs_v/e2e-from-linux.bin'" >> "$out/beringia-fs.log" 2>&1
+	sleep 1
+	moved=no; [ -f "$fs_dir/e2e-renamed.bin" ] && [ ! -e "$fs_dir/e2e-from-mac.bin" ] && moved=yes
+	gone=no; [ ! -e "$fs_dir/e2e-from-linux.bin" ] && gone=yes
+	rm -f "$fs_dir/e2e-renamed.bin" "$fs_dir/e2e-from-mac.bin" "$fs_dir/e2e-from-linux.bin"
+	mbs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", 4.194304 / (b - a) }'; }
+	if [ -n "$mac_sum" ] && [ "$mac_sum" = "$lin_of_mac" ] && [ "$lin_sum" = "$mac_of_lin" ] && [ $moved = yes ] && [ $gone = yes ]; then
+		res beringia-fs PASS "$fs_v: 4 MiB each way, SHA-256 equal (macOS write $(mbs "$t0" "$t1") MB/s, read $(mbs "$t2" "$t3") MB/s with the exec's start); rename and delete seen on Linux"
+	else
+		res beringia-fs FAIL "macOS->Linux ${mac_sum:-none}/${lin_of_mac:-none}, Linux->macOS $lin_sum/${mac_of_lin:-none}, renamed $moved, deleted $gone (e2e/beringia-fs*.{txt,log})"
+	fi
+fi
+
 # Sound (docs/superpowers/plans/2026-12-12-sound.md): a 3 s 1 000 Hz tone that afplay plays in macOS comes out of
 # /dev/beringia-audio, and "Beringia Audio" is macOS's default output device. The tone is caught here with
-# tools/audio/beringia-audiod --null --tee (no PulseAudio needed). When another reader holds the device (a desktop run's
+# beringia-audiod --null --tee ($BERINGIA_AUDIOD, crates/audiod; no PulseAudio needed). When another reader holds the device (a desktop run's
 # player, with --attach), only the device's byte count is compared.
 if [ ! -c "$BERINGIA_AUDIO_DEV" ]; then
 	res sound-plays SKIP "no $BERINGIA_AUDIO_DEV (a host module without sound)"
@@ -325,8 +357,8 @@ w.writeframes(b"".join(struct.pack("<hh", s, s) for s in (int(16000 * math.sin(2
 	bch exec -n system_profiler SPAudioDataType > "$out/audio-devices.txt" 2>&1
 	default=$(awk '/^ +Beringia Audio:$/ { b = 1; next } b && /^ +[^ ].*:$/ && !/Default/ && !/:  / { } b && /Default Output Device: Yes/ { print "yes"; exit } b && /^ {8}[^ ]/ { b = 0 }' "$out/audio-devices.txt")
 	tee_pid=
-	if [ -x "$root/tools/audio/beringia-audiod" ]; then
-		"$root/tools/audio/beringia-audiod" --device "$BERINGIA_AUDIO_DEV" --null --tee "$out/sound.raw" 2> "$out/audiod.log" &
+	if [ -x "$BERINGIA_AUDIOD" ]; then
+		"$BERINGIA_AUDIOD" --device "$BERINGIA_AUDIO_DEV" --null --tee "$out/sound.raw" 2> "$out/audiod.log" &
 		tee_pid=$!
 		sleep 1
 		kill -0 "$tee_pid" 2> /dev/null || tee_pid=

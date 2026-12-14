@@ -259,7 +259,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   (`BERINGIA_CALL_NET_RECV`). On the Linux side `tools/net/beringia-net.sh` gives `beringia0` an address, DHCP and DNS
   (dnsmasq) and NAT.
 - `BeringiaFS` — the file system `beringiafs`: Windows folders as `/Volumes/NAME`. Every vnode operation is a FUSE
-  request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `native/linux/host/fs.c` gives Linux's `tools/fs/beringia-fsd`
+  request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `native/linux/host/fs.c` gives Linux's `beringia-fsd` (`crates/fsd`)
   as a byte stream; the server carries it out on drvfs, confined to the folder (ADR 0010).
 - `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
   `/dev/beringia-chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
@@ -269,7 +269,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.
   It hands the mixed sound to the kext's user client a page at a time, and the kext passes it to Linux with
   `BERINGIA_CALL_AUDIO_WRITE`; the host never makes macOS wait for it (a reader that is behind loses the piece).
-  Linux's `/dev/beringia-audio` (`native/linux/host/audio.c`) gives it to `tools/audio/beringia-audiod`, which sends it over an
+  Linux's `/dev/beringia-audio` (`native/linux/host/audio.c`) gives it to `beringia-audiod` (`crates/audiod`), which sends it over an
   AF_VSOCK socket to the desktop's window on Windows (`beringia-windows.exe`, `crates/windows/src/sound`, WASAPI), so
   to the Windows machine's speakers (audiod can still play on WSLg's PulseAudio, whose RDP path crackles; the entries
   do not). No microphone yet.

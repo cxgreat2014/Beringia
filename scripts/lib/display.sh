@@ -14,7 +14,7 @@
 #                                  publishes the frames on viewer link v2 and writes the window's input to the input
 #                                  device; beringia-relay in WSLg's system distribution (as soon as gpud's socket is
 #                                  there), which copies them into the section the window maps; and the sound's Linux
-#                                  end (tools/audio/beringia-audiod, as soon as /dev/beringia-audio is there), which the
+#                                  end (beringia-audiod, crates/audiod, as soon as /dev/beringia-audio is there), which the
 #                                  window connects to. Logs DIR/windows-TAG.log, DIR/gpud-TAG.log, DIR/relay-TAG.log,
 #                                  DIR/audiod-TAG.log. Call it before scripts/run/boot.sh loads the modules.
 #   display_window_start DIR TAG [WINDOW-OPTION...]  the window and the relay alone, for an entry that runs gpud
@@ -27,7 +27,7 @@
 : "${BERINGIA_DESKTOP_BOOT_ARGS:=-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2}"
 display_gpud=$BERINGIA_GPUD_OUT/beringia-gpud
 display_dzn=$BERINGIA_WORK/gpu/dzn
-display_audiod=$BERINGIA_ROOT/tools/audio/beringia-audiod
+display_audiod=$BERINGIA_AUDIOD
 display_windows=$BERINGIA_BUILD/windows/beringia-windows.exe
 display_relay=$BERINGIA_BUILD/windows/beringia-relay
 # The Windows directory the window's program is copied to and runs from: BERINGIA_WIN_DIR (a development machine's
@@ -127,7 +127,7 @@ display_side_start() {
 	display_gpud_pid=$!
 	# the sound's Linux end: the tree owner's beringia-audiod, on the Linux CPUs no hosted CPU runs on, listening on an
 	# AF_VSOCK port of the instance's (47851 + N), which the window connects to
-	( if [ ! -x "$display_audiod" ]; then echo "audiod: not built, no sound (make -C tools/audio)"; exit 0; fi
+	( if [ ! -x "$display_audiod" ]; then echo "audiod: not built, no sound (cargo xtask build --release)"; exit 0; fi
 	  for _ in $(seq 1200); do
 		[ -c "$BERINGIA_AUDIO_DEV" ] && [ -d "/sys/module/$xnu" ] &&
 			[ "$(stat -c %U "$BERINGIA_AUDIO_DEV" 2>/dev/null)" = "$owner" ] && break

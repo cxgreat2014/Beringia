@@ -2,7 +2,7 @@
 /*
  * BeringiaFS's messages (docs/adr/0010-host-filesystem.md): FUSE's wire format, protocol 7.31, for the operations
  * BeringiaFS uses, plus one Beringia operation (BFS_ATTACH). Shared by the kext (native/macos/kexts/BeringiaFS) and the Linux
- * server (tools/fs/beringia-fsd.c); includes nothing. The layouts are FUSE's (written out here, not copied), so a
+ * server (crates/fsd, beringia-fsd); includes nothing. The layouts are FUSE's (written out here, not copied), so a
  * FUSE server could serve them.
  *
  * The stream. Requests go guest to host, replies host to guest, each a header and its arguments, back to back and
