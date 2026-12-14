@@ -212,6 +212,21 @@ fn a_runpath_of_the_building_machine_is_refused() {
     assert_eq!(foreign_runpath(" 0x01 (NEEDED)  Shared library: [libc.so.6]\n"), None);
 }
 
+/// G5c.3: the warm-up judges its boots by the unified log, which harvest.sh decodes with unifiedlog_iterator: a release
+/// ships it with its licence (job g5c3-newmachine-8: no unifiedlog.jsonl.gz on the runtime distribution).
+#[test]
+fn a_release_ships_the_unified_logs_decoder() {
+    use std::path::Path;
+    use xtask::release::prebuilt;
+    let p = prebuilt(Path::new("/w"), Path::new("/b"), Path::new("/b/gpud"));
+    for want in [
+        "work/deps/macos-UnifiedLogs/unifiedlog_iterator",
+        "work/deps/macos-UnifiedLogs/LICENSE",
+    ] {
+        assert!(p.iter().any(|(_, to)| to == want), "{want} is not shipped");
+    }
+}
+
 /// G5c.1: the runtime names its packages in /opt/beringia/PACKAGES, one a line (an update installs the missing ones).
 #[test]
 fn the_packages_file_lists_every_package() {

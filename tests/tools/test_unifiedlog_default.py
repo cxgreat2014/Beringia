@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""The unified log's decoder where a user's machine has it: BERINGIA_UNIFIEDLOG defaults to the program
+tools/debug/build-unifiedlog.sh builds and a release ships (work/deps/macos-UnifiedLogs); without it harvest.sh wrote
+no unifiedlog.jsonl.gz and warm-golden.sh could not judge a warm-up boot (job g5c3-newmachine-8)."""
+import os
+import pathlib
+import subprocess
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+ENV_SH = (REPO / "scripts" / "lib" / "env.sh").read_text(encoding="utf-8")
+
+
+def resolve(**env):
+    lines = [l for l in ENV_SH.splitlines() if "UNIFIEDLOG" in l and l.startswith(": ")]
+    e = {"PATH": os.environ["PATH"], **env}
+    return subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf %s "$BERINGIA_UNIFIEDLOG"'], env=e,
+                          capture_output=True, text=True, check=True).stdout
+
+
+class UnifiedLog(unittest.TestCase):
+    def test_a_users_machine_finds_the_shipped_decoder(self):
+        self.assertEqual(resolve(BERINGIA_WORK="/w"), "/w/deps/macos-UnifiedLogs/unifiedlog_iterator")
+
+    def test_a_named_one_wins(self):
+        self.assertEqual(resolve(BERINGIA_WORK="/w", BERINGIA_UNIFIEDLOG="/x/u"), "/x/u")
+
+    def test_the_builder_pins_its_source(self):
+        s = (REPO / "tools" / "debug" / "build-unifiedlog.sh").read_text(encoding="utf-8")
+        self.assertIn("UNIFIEDLOGS_COMMIT", s)
+        self.assertIn("--locked", s)
+        self.assertRegex(ENV_SH, r'UNIFIEDLOGS_COMMIT:=[0-9a-f]{40}')
+
+
+if __name__ == "__main__":
+    unittest.main()

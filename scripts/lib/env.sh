@@ -55,6 +55,8 @@ unset _beringia_home
 : "${AUDK_COMMIT:=dfd5516702b4911f1fc1919a429d637b456df913}"
 : "${APFSPROGS_GIT:=https://github.com/eafer/apfsprogs.git}"           # mkapfs and apfsck, for the system image
 : "${APFSPROGS_COMMIT:=3721463ba7f539e532907bc1d10ed5b9a97d0449}"      # v0.2.1, + tools/disk/apfsprogs/*.patch
+: "${UNIFIEDLOGS_GIT:=https://github.com/mandiant/macos-UnifiedLogs.git}"  # unifiedlog_iterator, for harvest.sh
+: "${UNIFIEDLOGS_COMMIT:=8d543d98acdee2ecb6aecdad7044b304f8378ec6}"     # main of 2025 (docs/debugging.md); Apache-2.0
 
 # Layout under BERINGIA_WORK.
 : "${BERINGIA_DROIDVM:=$BERINGIA_WORK/deps/macOS-DroidVM}"
@@ -65,6 +67,8 @@ unset _beringia_home
 : "${BERINGIA_OPENCORE:=$BERINGIA_WORK/deps/OpenCorePkg}"           # tools/kc dependencies
 : "${BERINGIA_AUDK:=$BERINGIA_WORK/deps/audk}"
 : "${BERINGIA_APFSPROGS:=$BERINGIA_WORK/deps/apfsprogs}"           # tools/disk/build-apfsprogs.sh
+: "${BERINGIA_UNIFIEDLOGS:=$BERINGIA_WORK/deps/macos-UnifiedLogs}"  # tools/debug/build-unifiedlog.sh
+: "${BERINGIA_UNIFIEDLOG:=$BERINGIA_UNIFIEDLOGS/unifiedlog_iterator}"  # harvest.sh's decoder (a release ships it)
 : "${BERINGIA_FAKEROOT:=$BERINGIA_WORK/fakeroot}"               # the header-only SDK root XNU compiles against
 : "${BERINGIA_XNU_SRC:=$BERINGIA_WORK/src/xnu}"                 # pristine tag + patches/xnu/series applied
 : "${BERINGIA_BUILD:=$BERINGIA_WORK/build}"

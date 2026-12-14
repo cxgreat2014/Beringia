@@ -241,6 +241,16 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
         ),
         // mkapfs and apfsck with their sources (tools/disk/build-apfsprogs.sh), for the image builder
         (work.join("deps/apfsprogs"), "work/deps/apfsprogs".into()),
+        // the unified log's decoder (tools/debug/build-unifiedlog.sh), which the warm-up judges its boots with, and
+        // its licence (Apache-2.0): a program of its own, its sources at the commit scripts/lib/env.sh pins
+        (
+            work.join("deps/macos-UnifiedLogs/unifiedlog_iterator"),
+            "work/deps/macos-UnifiedLogs/unifiedlog_iterator".into(),
+        ),
+        (
+            work.join("deps/macos-UnifiedLogs/LICENSE"),
+            "work/deps/macos-UnifiedLogs/LICENSE".into(),
+        ),
     ];
     v.sort_by(|a, b| a.1.cmp(&b.1));
     v
