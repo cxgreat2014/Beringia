@@ -9,7 +9,8 @@ daemon restart and the second agent start). Both phases must satisfy every rule;
 summary.txt must carry tccd_restarted=1 (the run restarts tccd by process and records whether the
 pid changed), falling back to the old tccd-restart.log heuristic when the marker is absent; and
 the run's window events must be recorded in redwindow.log (authoritative when present, with the
-hide/show pair) or, when that log is absent, in summary.txt. A missing, unreadable or empty file is
+hide/show pair) or, when that log is absent, in summary.txt. The window's side must have worked too: the relay
+started, the window's control channel connected, and the input check's clicks reached gpud. A missing, unreadable or empty file is
 a PENDING reason naming it, never an exception. Exit 0 on PASS, 2 on PENDING.
 Standard library only.
 """
@@ -133,6 +134,30 @@ def _tccd_restart_reason(evidence_dir):
     return None
 
 
+def _display_side_reasons(evidence_dir):
+    """The window's side of the run, which the probes inside macOS do not see: the relay started (its READY line;
+    else its last error), the window's control channel connected (else no input reaches macOS), and the input
+    check's clicks reached gpud (input_inputs > 0, when the run made the check). Display acceptance run
+    20261214-093724 had none of the three and every probe rule met."""
+    reasons = []
+    relay = _read(evidence_dir / "relay-acceptance.log")
+    if relay is None:
+        reasons.append("relay-acceptance.log missing")
+    elif "VAIL2_RELAY_READY" not in relay:
+        errors = [line.strip() for line in relay.splitlines() if line.startswith("beringia-relay:")]
+        reasons.append("the relay did not start" + (": " + errors[-1] if errors else ""))
+    window = _read(evidence_dir / "windows-acceptance.log")
+    if window is None:
+        reasons.append("windows-acceptance.log missing")
+    elif "control connected" not in window:
+        reasons.append("the window's control channel never connected (no input reaches macOS)")
+    summary = _read(evidence_dir / "summary.txt") or ""
+    match = re.search(r"^input_inputs=(-?\d+)[ \t]*$", summary, re.MULTILINE)
+    if match and int(match.group(1)) <= 0:
+        reasons.append("input: no click reached gpud (input_inputs=%s)" % match.group(1))
+    return reasons
+
+
 def check_evidence(evidence_dir):
     """Evidence directory -> ("PASS", []) or ("PENDING", reasons)."""
     evidence_dir = pathlib.Path(evidence_dir)
@@ -153,6 +178,7 @@ def check_evidence(evidence_dir):
         reasons.append(tccd_reason)
     if not _window_events_ok(evidence_dir):
         reasons.append("phase B: window events missing")
+    reasons.extend(_display_side_reasons(evidence_dir))
     return ("PASS" if not reasons else "PENDING"), reasons
 
 

@@ -37,14 +37,32 @@ REDWINDOW_LOG = ("redwindow: resized to 800x500 at 45s\n"
 
 TCCD_FAILED = 'Password:Could not find service "com.apple.tccd" in domain for system\n'
 
-def write_evidence(root, a, b, redwindow_log=REDWINDOW_LOG, tccd=""):
+RELAY_READY = ("09:37:28 beringia-relay --instance 0\n"
+               "VAIL2_RELAY_READY file=/mnt/shared_memory/beringia-vail2 bytes=268435456 slots=2 surfaces=17\n"
+               "VAIL2_RELAY_CONTROL connected\n")
+# display acceptance run 20261214-093724: a dead relay's section still open in Windows (the control panel's preview)
+RELAY_EEXIST = ("09:37:28 beringia-relay --instance 0\n"
+                "beringia-relay: open /mnt/shared_memory/beringia-vail2: File exists (os error 17)\n")
+WINDOW_CONNECTED = ("beringia-windows: section open: 268435456 bytes, 0 surfaces\n"
+                    "beringia-windows: control connected (1)\n")
+WINDOW_UNCONNECTED = ("beringia-windows: section open: 268435456 bytes, 1 surfaces\n"
+                      "beringia-windows: summary created=0 rebuilt=0 evicted=0 rejected=0 closed=0 acks=0 inputs=0 "
+                      "dropped=7 control_connects=0 hidden=0\n")
+
+def write_evidence(root, a, b, redwindow_log=REDWINDOW_LOG, tccd="", relay=RELAY_READY, window=WINDOW_CONNECTED,
+                   inputs="6"):
     root.mkdir(parents=True, exist_ok=True)
     (root / "probe1.log").write_text(a)
     (root / "probe2.log").write_text(b)
-    (root / "summary.txt").write_text("redwindow_events=" + EVENTS.strip() + "\n")
+    (root / "summary.txt").write_text("redwindow_events=" + EVENTS.strip() + "\n"
+                                      + ("input_inputs=%s\n" % inputs if inputs is not None else ""))
     (root / "tccd-restart.log").write_text(tccd)
     if redwindow_log is not None:
         (root / "redwindow.log").write_text(redwindow_log)
+    if relay is not None:
+        (root / "relay-acceptance.log").write_text(relay)
+    if window is not None:
+        (root / "windows-acceptance.log").write_text(window)
 
 class DisplayCheckTest(unittest.TestCase):
     def test_both_phases_pass(self):
@@ -53,6 +71,46 @@ class DisplayCheckTest(unittest.TestCase):
             write_evidence(ev, PASS_A, PASS_A)
             verdict, reasons = check_evidence(ev)
             self.assertEqual(verdict, "PASS", reasons)
+
+    def test_a_relay_that_did_not_start_is_pending_with_its_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, relay=RELAY_EEXIST)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("relay did not start" in r and "File exists" in r for r in reasons), reasons)
+
+    def test_a_window_whose_control_never_connected_is_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, window=WINDOW_UNCONNECTED)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("control" in r for r in reasons), reasons)
+
+    def test_clicks_that_never_reached_gpud_are_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, inputs="0")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("input" in r for r in reasons), reasons)
+
+    def test_a_run_without_the_input_check_is_not_held_to_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, inputs="")
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PASS", reasons)
+
+    def test_missing_display_side_logs_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = pathlib.Path(d) / "ev"
+            write_evidence(ev, PASS_A, PASS_A, relay=None, window=None)
+            verdict, reasons = check_evidence(ev)
+            self.assertEqual(verdict, "PENDING")
+            self.assertTrue(any("relay-acceptance.log" in r for r in reasons), reasons)
+            self.assertTrue(any("windows-acceptance.log" in r for r in reasons), reasons)
 
     def test_phase_a_timeout_is_pending(self):
         with tempfile.TemporaryDirectory() as d:
