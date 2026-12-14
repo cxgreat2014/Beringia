@@ -17,6 +17,7 @@ import setup as bsetup  # noqa: E402
 
 
 EXPECTED_STEPS = [
+    "runtime.link",
     "assets.fetch",
     "kdk.import",
     "key.check",
@@ -90,7 +91,7 @@ class TestBeringiaSetup(unittest.TestCase):
             emit_fn=events1.append,
         )
         self.assertNotEqual(rc1, 0)
-        self.assertEqual(calls, ["assets.fetch", "kdk.import", "key.check"])
+        self.assertEqual(calls, ["runtime.link", "assets.fetch", "kdk.import", "key.check"])
         self.assertEqual(events1[-1]["step"], "xnu.build")
         self.assertEqual(events1[-1]["state"], "failed")
 
@@ -106,7 +107,7 @@ class TestBeringiaSetup(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(calls, ["xnu.build", "kc.link", "image.build", "image.warm"])
         skipped = [e["step"] for e in events2 if e["state"] == "skipped"]
-        self.assertEqual(skipped, ["assets.fetch", "kdk.import", "key.check"])
+        self.assertEqual(skipped, ["runtime.link", "assets.fetch", "kdk.import", "key.check"])
 
         # Run 3: change OSK file content -> key.check input hash changes -> key.check reruns (not skipped)
         self.osk.write_text(("C" * 64) + chr(10), encoding="utf-8")
@@ -162,6 +163,50 @@ class TestBeringiaSetup(unittest.TestCase):
         self.assertEqual(events[-1]["state"], "done")
         self.assertEqual(events[-1]["progress"], 1.0)
         self.assertNotIn(self.secret, r.stdout)
+
+
+
+class LinkRuntime(unittest.TestCase):
+    """runtime.link: the runtime package's prebuilt artifacts linked into the user's BERINGIA_WORK and BERINGIA_BUILD."""
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.TemporaryDirectory()
+        t = pathlib.Path(self.d.name)
+        self.pre, self.work, self.build = t / "prebuilt", t / "work", t / "build"
+        for f in ["work/gpu/dzn/install/lib/libvulkan_dzn.so", "work/gpu/dzn/remote-client/manifest.json",
+                  "build/windows/beringia-windows.exe", "build/tools/beringia/beringia-chand"]:
+            (self.pre / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.pre / f).write_text("x")
+        (self.pre / "LINKS").write_text("build/tools/beringia/beringia-chand\nbuild/windows\n"
+                                        "work/gpu/dzn/install\nwork/gpu/dzn/remote-client\n")
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def test_each_artifact_is_linked_where_the_scripts_look(self):
+        bsetup.link_runtime(self.pre, self.work, self.build)
+        self.assertEqual((self.build / "windows").resolve(), (self.pre / "build/windows").resolve())
+        self.assertTrue((self.build / "tools/beringia/beringia-chand").is_symlink())
+        self.assertTrue((self.work / "gpu/dzn/remote-client/manifest.json").is_file())
+
+    def test_dzn_manifest_names_the_runtimes_library(self):
+        bsetup.link_runtime(self.pre, self.work, self.build)
+        icd = json.loads((self.work / "gpu/dzn/dzn_icd.json").read_text())
+        self.assertEqual(icd["ICD"]["library_path"], str(self.pre / "work/gpu/dzn/install/lib/libvulkan_dzn.so"))
+
+    def test_a_newer_runtime_replaces_the_links_and_the_users_own_files_stay(self):
+        (self.build / "windows").mkdir(parents=True)
+        (self.build / "windows/mine.txt").write_text("mine")
+        bsetup.link_runtime(self.pre, self.work, self.build)
+        out = bsetup.link_runtime(self.pre, self.work, self.build)
+        self.assertTrue((self.build / "windows/mine.txt").is_file())
+        self.assertIn(f"kept {self.build / 'windows'}", out)
+        self.assertIn(f"linked {self.work / 'gpu/dzn/install'}", out)
+
+    def test_a_line_outside_work_and_build_is_refused(self):
+        (self.pre / "LINKS").write_text("work/../../etc\n")
+        with self.assertRaises(bsetup.SetupStepError):
+            bsetup.link_runtime(self.pre, self.work, self.build)
 
 
 if __name__ == "__main__":

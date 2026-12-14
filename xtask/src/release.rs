@@ -490,11 +490,16 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         q(repo),
         q(&opt)
     ))?;
+    let mut links = String::new();
     for (from, to) in prebuilt(&work, &build, &gpud) {
         let dst = opt.join("prebuilt").join(&to);
         fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
         sh(&format!("cp -a {} {}", q(&from), q(&dst)))?;
+        links.push_str(&to);
+        links.push('\n');
     }
+    // what `beringia setup` links into the user's BERINGIA_WORK and BERINGIA_BUILD (step runtime.link)
+    fs::write(opt.join("prebuilt/LINKS"), links).map_err(|e| e.to_string())?;
     sh(&format!(
         "cp -a {} {}",
         q(&audiod),

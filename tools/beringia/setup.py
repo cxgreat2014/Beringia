@@ -30,6 +30,7 @@ REQUIRED_MACOS_BUILD = bconfig.macos_build()
 CRLF = bytes([13, 10])
 
 STEPS = (
+    "runtime.link",
     "assets.fetch",
     "kdk.import",
     "key.check",
@@ -92,11 +93,50 @@ def _resolve_paths(cfg: dict) -> dict:
     return {"work": work, "assets": assets, "kdk": kdk, "osk": osk, "build": build}
 
 
+PREBUILT = REPO_ROOT / "prebuilt"
+
+
+def link_runtime(prebuilt: pathlib.Path, work: pathlib.Path, build: pathlib.Path) -> list:
+    """The runtime package's prebuilt artifacts (cargo xtask release: prebuilt/LINKS lists them, as work/... and
+    build/...) linked where the scripts look for them, in BERINGIA_WORK and BERINGIA_BUILD; dzn's ICD manifest written
+    for where its library is. A link of an older runtime is replaced; a file or directory of the user's own is kept.
+    Returns what was linked and what was kept."""
+    done = []
+    roots = {"work": work, "build": build}
+    for line in (prebuilt / "LINKS").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        top, _, rest = line.partition("/")
+        if top not in roots or not rest or ".." in rest.split("/"):
+            raise SetupStepError(f"prebuilt/LINKS: {line!r} is not under work/ or build/")
+        src, dst = prebuilt / line, roots[top] / rest
+        if dst.is_symlink():
+            dst.unlink()
+        elif dst.exists():
+            done.append(f"kept {dst}")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.symlink_to(src)
+        done.append(f"linked {dst}")
+    lib = prebuilt / "work/gpu/dzn/install/lib/libvulkan_dzn.so"
+    if lib.exists():
+        icd = {"ICD": {"api_version": "1.1.363", "library_arch": "64", "library_path": str(lib)},
+               "file_format_version": "1.0.1"}
+        (work / "gpu/dzn").mkdir(parents=True, exist_ok=True)
+        (work / "gpu/dzn/dzn_icd.json").write_text(json.dumps(icd, indent=4) + "\n", encoding="utf-8")
+        done.append(f"wrote {work / 'gpu/dzn/dzn_icd.json'}")
+    return done
+
+
 def compute_input_hash(step: str, cfg: dict) -> str:
     p = _resolve_paths(cfg)
     h = hashlib.sha256()
     h.update(step.encode())
-    if step == "assets.fetch":
+    if step == "runtime.link":
+        h.update(_hash_path(REPO_ROOT / "RELEASE").encode())
+        h.update(str(p["work"]).encode() + str(p["build"]).encode())
+    elif step == "assets.fetch":
         h.update(_hash_path(REPO_ROOT / "scripts" / "assets" / "sources.json").encode())
         h.update(str(p["assets"]).encode())
     elif step == "kdk.import":
@@ -163,6 +203,16 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
     env["BERINGIA_KDK"] = str(p["kdk"])
     if p["osk"]:
         env["BERINGIA_OSK_FILE"] = str(p["osk"])
+
+    if step == "runtime.link":
+        p = _resolve_paths(cfg)
+        if not (PREBUILT / "LINKS").is_file():
+            emit({"step": step, "state": "running", "progress": 1.0,
+                  "message": "no runtime package here (a development tree): nothing to link"})
+            return None
+        for line in link_runtime(PREBUILT, p["work"], p["build"]):
+            emit({"step": step, "state": "running", "progress": 0.5, "message": line})
+        return p["work"]
 
     if step == "assets.fetch":
         p["assets"].mkdir(parents=True, exist_ok=True)
