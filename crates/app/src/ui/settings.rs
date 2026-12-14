@@ -7,9 +7,10 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use super::form::{self, Row};
 use super::kit::{self, Weight};
 use crate::app::App;
-use crate::i18n::t;
+use crate::i18n::{t, window_modes};
 use crate::model::machine::Power;
 use crate::model::Action;
+use crate::model::WindowMode;
 use crate::theme::Palette;
 
 /// Resolutions offered (the current one is added when it is not among them).
@@ -91,9 +92,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 }
             });
             l.row(s.window_mode, None, |r: &mut Row| {
-                let keys = ["desktop", "borderless"];
+                let keys = WindowMode::ALL.map(|m| m.key());
                 let sel = keys.iter().position(|k| *k == c.mode).unwrap_or(0);
-                if let Some(i) = r.segmented(s.window_mode, &[s.whole, s.borderless], sel) {
+                if let Some(i) = r.segmented(s.window_mode, &window_modes(s), sel) {
                     c.mode = keys[i].into();
                 }
             });

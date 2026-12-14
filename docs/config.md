@@ -41,7 +41,7 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `display.scale` | string | `default`, `larger`, `space` | `default` | — | beringia-ui.exe's 缩放; kept for macOS's display modes (not yet applied at boot) |
 | `display.refresh` | int | `60`, `120`, `144` | `60` | — | beringia-ui.exe's 刷新率; kept for the desktop window's frame rate (not yet applied) |
 | `display.mode` | string | `desktop`, `borderless`, `windows` | `desktop` | — (`BERINGIA_DISPLAY_MODE` wins, for a test) | `beringia desktop` starts the window in this mode ([usage](usage.md#borderless-windows)) |
-| `display.menubar` | string | `shown`, `hidden` | `shown` | — (`BERINGIA_DISPLAY_MENUBAR` wins) | the windows-only mode: whether macOS's menu bar is a window of its own |
+| `display.menubar` | string | `shown`, `hidden` | `shown` | — (`BERINGIA_DISPLAY_MENUBAR` wins) | the windows-only mode: whether macOS's menu bar is a window of its own (the menus opened from it are shown either way) |
 | `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |
 | `sound.input` | string | device name or `""` | `""` | — | Windows input device for macOS's microphone; `""`: Windows' default (not yet applied) |
 | `sound.mic_on_demand` | bool | `true`, `false` | `true` | — | Open the microphone only while macOS records |

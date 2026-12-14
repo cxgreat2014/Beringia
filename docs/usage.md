@@ -161,7 +161,7 @@ beringia config set display.mode borderless   # desktop (the default): macOS's d
 sudo beringia desktop
 ```
 
-In the control panel it is 配置 → 显示 → 窗口模式 (整窗 or 无边框), or the switch beside 打开桌面 on the overview: either
+In the control panel it is 配置 → 显示 → 窗口模式 (整窗, 无边框 or 独立窗口), or the switch beside 打开桌面 on the overview: either
 writes `display.mode`, and the next start takes it (a running macOS keeps its mode; the change is counted in the chip
 at the top). A desktop window the panel opens again gets the mode's options from `beringia desktop --window-args`, as
 the one `beringia desktop` starts.
@@ -187,10 +187,16 @@ placed, an animated window on display 2 a window of its own at its size and at 1
 display 2 below display 1's, the way back, and a drag carried out of the desktop window and dropped back into it (all
 passed in the run of runq job `20261215-011253`).
 
-`display.mode windows` is the windows-only mode (no desktop window; display 2 is the main display). Its windows come up
-as Windows windows, but without their content: WindowServer does not draw display 2 on this device once it is the main
-display ([current issues](current-issues.md)). A logout panics XNU ([current issues](current-issues.md)); the
-Accessibility grant is by path, not by MDM.
+`display.mode windows` (独立窗口) is the windows-only mode: no desktop window, every macOS window a Windows window. The
+displays stand as in the borderless mode (display 1 main, display 2 beside it; making display 2 main left it without a
+picture, runq 20261215-011807), the desktop window is hidden, and a notional desktop, display 1's size at the top left
+of the primary monitor's work area, stands in for it. The agent moves every window that appears on display 1 (a new
+window, an alert) to display 2 at the place the notional desktop gives it, so it comes up as a window of its own there.
+Display 1's menu bar, its status items and the menus opened from them stay on display 1; the window shows them as
+windows of their own at the same place, always on top, never taking the focus (`display.menubar hidden` drops the menu
+bar but not the menus opened from it). The Dock stays at display 1's bottom and is not shown in this first version:
+switch and open applications with Cmd-Tab and Spotlight. Its acceptance run is still to come (未核实 on a running
+instance). A logout panics XNU ([current issues](current-issues.md)); the Accessibility grant is by path, not by MDM.
 
 `beringia desktop` says "macOS is up" when macOS shows it, not after a fixed time. `crates/cli/src/desktop/phases.rs` watches the
 boot and writes each phase to the run's `phases.log` when it is reached:

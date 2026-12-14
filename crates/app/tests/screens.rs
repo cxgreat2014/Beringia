@@ -207,6 +207,40 @@ fn the_window_mode_is_a_setting() {
     );
 }
 
+/// The windows-only mode (display.mode windows): a third choice wherever the window mode is chosen.
+#[test]
+fn the_window_mode_offers_windows_only() {
+    use beringia_app::model::WindowMode;
+    let mut a = app("demo_running.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    has(&h, &["窗口模式", "整窗", "无边框", "独立窗口"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "独立窗口")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "windows".into())])]
+    );
+    assert_eq!(h.state().model.window_mode(), WindowMode::Windows);
+    has(&h, &["2 项改动在重启后生效"]);
+
+    // the overview says it, and its switch offers it
+    let mut h = harness(app("demo_off.json", true));
+    h.state_mut().model.config.as_mut().unwrap().mode = "windows".into();
+    h.run();
+    has(&h, &["启动后打开：独立窗口"]);
+    let mut h = harness(app("demo_running.json", true));
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "独立窗口")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "windows".into())])]
+    );
+}
+
 /// A click as a mouse makes it: the press and the release in frames of their own.
 fn press_release(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
     let c = h.get_by_role_and_label(role, label).rect().center();

@@ -11,6 +11,11 @@ pub enum Lang {
     En,
 }
 
+/// The window modes' names, in [`crate::model::WindowMode::ALL`]'s order.
+pub fn window_modes(s: &Strings) -> [&'static str; 3] {
+    [s.whole, s.borderless, s.windows_only]
+}
+
 pub struct Strings {
     pub close: &'static str,
     pub minimise: &'static str,
@@ -38,6 +43,7 @@ pub struct Strings {
     pub open_desktop: &'static str,
     pub whole: &'static str,
     pub borderless: &'static str,
+    pub windows_only: &'static str,
     pub window_mode: &'static str,
     pub sleep: &'static str,
     pub restart: &'static str,

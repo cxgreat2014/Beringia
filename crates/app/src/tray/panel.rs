@@ -5,7 +5,7 @@
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::app::{power_text, App};
-use crate::i18n::{t, Strings};
+use crate::i18n::{t, window_modes, Strings};
 use crate::model::machine::Power;
 use crate::model::{Action, WindowMode};
 use crate::theme::Palette;
@@ -134,7 +134,7 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
             );
         }
         // the window mode, bottom left
-        let items = [s.whole, s.borderless];
+        let items = window_modes(s);
         let ws: Vec<f32> = items
             .iter()
             .enumerate()
@@ -159,7 +159,7 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
         let mut sx = track.left() + 2.0;
         for (i, it) in items.iter().enumerate() {
             let seg = Rect::from_min_size(Pos2::new(sx, track.top() + 2.0), Vec2::new(ws[i], 24.0));
-            let sel = i == (app.model.window_mode() == WindowMode::Borderless) as usize;
+            let sel = i == app.model.window_mode().index();
             let resp = ui.interact(seg, ui.scope_id().with(("tray-mode", i)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *it));
             if sel {
@@ -177,11 +177,7 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
                 },
             );
             if resp.clicked() && !sel {
-                app.act(Action::SetWindowMode(if i == 0 {
-                    WindowMode::Whole
-                } else {
-                    WindowMode::Borderless
-                }));
+                app.act(Action::SetWindowMode(WindowMode::ALL[i]));
             }
             sx += ws[i];
         }

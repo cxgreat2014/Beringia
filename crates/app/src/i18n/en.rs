@@ -28,6 +28,7 @@ pub static STRINGS: Strings = Strings {
     open_desktop: "Open Desktop",
     whole: "Window",
     borderless: "Borderless",
+    windows_only: "Separate windows",
     window_mode: "Window mode",
     sleep: "Sleep",
     restart: "Restart",

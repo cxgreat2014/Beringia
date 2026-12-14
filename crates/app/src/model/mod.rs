@@ -22,15 +22,26 @@ const FAILED_TAIL: usize = 20;
 pub enum WindowMode {
     Whole,
     Borderless,
+    /// no desktop window: every macOS window a Windows window
+    Windows,
 }
 
 impl WindowMode {
+    /// The modes in the order the panel offers them.
+    pub const ALL: [WindowMode; 3] = [WindowMode::Whole, WindowMode::Borderless, WindowMode::Windows];
+
     /// Its display.mode value.
     pub fn key(self) -> &'static str {
         match self {
             WindowMode::Whole => "desktop",
             WindowMode::Borderless => "borderless",
+            WindowMode::Windows => "windows",
         }
+    }
+
+    /// Its place in [`WindowMode::ALL`].
+    pub fn index(self) -> usize {
+        WindowMode::ALL.iter().position(|m| *m == self).unwrap_or(0)
     }
 }
 
@@ -326,10 +337,11 @@ impl Model {
         })
     }
 
-    /// The window mode the configuration has (whole when it is not known, or is the windows-only mode).
+    /// The window mode the configuration has (whole when it is not known).
     pub fn window_mode(&self) -> WindowMode {
         match self.config.as_ref().map(|c| c.mode.as_str()) {
             Some("borderless") => WindowMode::Borderless,
+            Some("windows") => WindowMode::Windows,
             _ => WindowMode::Whole,
         }
     }

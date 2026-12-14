@@ -17,8 +17,8 @@ pub struct Config {
     pub refresh: u32,
     #[serde(default)]
     pub refresh_options: Vec<u32>,
-    /// display.mode: "desktop" (macOS's desktop in its window) or "borderless" (and display 2's windows as Windows
-    /// windows of their own); "windows" (no desktop window) is set with `beringia config` only
+    /// display.mode: "desktop" (macOS's desktop in its window), "borderless" (and display 2's windows as Windows
+    /// windows of their own) or "windows" (no desktop window: every macOS window a Windows window)
     #[serde(default = "desktop_mode")]
     pub mode: String,
     #[serde(default)]

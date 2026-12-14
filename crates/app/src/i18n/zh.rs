@@ -28,6 +28,7 @@ pub static STRINGS: Strings = Strings {
     open_desktop: "打开桌面",
     whole: "整窗",
     borderless: "无边框",
+    windows_only: "独立窗口",
     window_mode: "窗口模式",
     sleep: "睡眠",
     restart: "重启",

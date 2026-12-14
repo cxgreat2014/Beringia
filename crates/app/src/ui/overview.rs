@@ -9,7 +9,7 @@ use super::icons::{self, Icon};
 use super::kit::{self, rich, Weight};
 use super::widgets::bytes;
 use crate::app::{power_text, App};
-use crate::i18n::{t, Strings};
+use crate::i18n::{t, window_modes, Strings};
 use crate::model::machine::{LastRun, Phase, Power};
 use crate::model::{Action, Model, WindowMode};
 use crate::theme::Palette;
@@ -348,10 +348,7 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
             app.act(Action::Start);
         }
         x = r.1.right() + 10.0;
-        let mode = match app.model.window_mode() {
-            WindowMode::Whole => s.whole,
-            WindowMode::Borderless => s.borderless,
-        };
+        let mode = window_modes(s)[app.model.window_mode().index()];
         let l = rich(format!("{}{}", s.start_opens, mode), 12.0, Weight::Regular, p.text2);
         let h = kit::measure(ui, l.clone()).y;
         kit::label_clipped(ui, Pos2::new(x, row.center().y - h / 2.0), (middle_end - x).max(0.0), l);
@@ -366,15 +363,11 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
             p,
             Pos2::new(x, row.top() + 2.0),
             s.window_mode,
-            &[s.whole, s.borderless],
-            (app.model.window_mode() == WindowMode::Borderless) as usize,
+            &window_modes(s),
+            app.model.window_mode().index(),
             middle_end - x,
         ) {
-            app.act(Action::SetWindowMode(if i == 0 {
-                WindowMode::Whole
-            } else {
-                WindowMode::Borderless
-            }));
+            app.act(Action::SetWindowMode(WindowMode::ALL[i]));
         }
     }
     // sleep, restart, shut down at the right: 36 round, gap 10
