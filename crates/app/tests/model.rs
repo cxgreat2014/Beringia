@@ -201,3 +201,29 @@ fn a_macos_update_for_an_older_build_only() {
     });
     assert_eq!(m.macos_update(), None, "newer than Beringia supports: nothing to offer");
 }
+
+/// G5c.4: a macOS update installs only while macOS is off, and only once at a time.
+#[test]
+fn a_macos_update_installs_only_while_macos_is_off() {
+    use beringia_app::model::machine::Power;
+    let mut m = Model {
+        wsl_up: true,
+        ..Default::default()
+    };
+    let mut b = FakeBackend::default();
+    m.machine.power = Power::Running {
+        run_id: "r".into(),
+        responding: true,
+    };
+    assert_eq!(
+        m.act(Action::InstallMacosUpdate { snapshot: false }, &mut b),
+        Err(Blocked::AlreadyRunning)
+    );
+    m.machine.power = Power::Off { last: None };
+    assert_eq!(m.act(Action::InstallMacosUpdate { snapshot: false }, &mut b), Ok(()));
+    assert!(m.macos_install.as_ref().is_some_and(|i| i.busy()));
+    assert_eq!(
+        m.act(Action::InstallMacosUpdate { snapshot: false }, &mut b),
+        Err(Blocked::AlreadyRunning)
+    );
+}

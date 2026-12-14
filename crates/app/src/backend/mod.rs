@@ -107,6 +107,8 @@ pub enum Event {
         via: String,
     },
     Updates(Updates),
+    /// a macOS update's install (`beringia macos install --json`)
+    MacosInstall(crate::model::updates::MacosInstall),
     Queue(Queue),
     Snapshots {
         auto: bool,

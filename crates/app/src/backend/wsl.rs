@@ -134,6 +134,74 @@ pub fn parse_start_line(line: &str) -> Option<Event> {
     })
 }
 
+/// One line of `beringia macos install --json`.
+pub fn parse_install_line(line: &str) -> Option<Event> {
+    serde_json::from_str(line.trim()).ok().map(Event::MacosInstall)
+}
+
+/// A Windows path as WSL sees it (C:\\a\\b → /mnt/c/a/b), or None for one that is not on a drive letter.
+pub fn wsl_path(p: &str) -> Option<String> {
+    let mut c = p.chars();
+    let (drive, colon) = (c.next()?, c.next()?);
+    if !drive.is_ascii_alphabetic() || colon != ':' {
+        return None;
+    }
+    let rest: String = c.collect::<String>().replace('\\', "/");
+    Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), rest))
+}
+
+/// The macOS update over the user's system: the snapshot the user keeps first (kind "update"), the disk attached,
+/// then `beringia macos install` with Apple's package (it unpacks it, restores the cryptexes, writes the system).
+fn install_macos_update(c: &WslCommand, t: &Sender<Event>, snapshot: bool) {
+    let fail = |step: &str, message: String| {
+        let _ = t.send(Event::MacosInstall(crate::model::updates::MacosInstall {
+            step: step.into(),
+            state: "failed".into(),
+            progress: 0.0,
+            message,
+        }));
+    };
+    #[cfg(windows)]
+    {
+        if snapshot {
+            if let Err(e) = change_chain(c, t, |ch| ch.take(&local_id(), "update")) {
+                return fail("snapshot", e);
+            }
+        }
+        if let Some(p) = c
+            .output(&["config", "get", "disk.vhdx"])
+            .map(|o| o.trim().to_string())
+            .filter(|p| !p.is_empty())
+        {
+            if let Err(e) = crate::disk::attach(std::path::Path::new(&p)) {
+                return fail("unpack", format!("the system disk: {e}"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = snapshot;
+    let item = crate::manifest::macos_update();
+    let Some(zip) = crate::manifest::download_dir().map(|d| d.join(&item.file)) else {
+        return fail("unpack", "no download folder".into());
+    };
+    let zip = zip.to_string_lossy().into_owned();
+    let zip = wsl_path(&zip).unwrap_or(zip);
+    stream_lines(
+        c,
+        &[
+            "macos",
+            "install",
+            "--zip",
+            &zip,
+            "--build",
+            crate::manifest::MACOS_BUILD,
+            "--json",
+        ],
+        parse_install_line,
+        t,
+    );
+}
+
 /// `beringia status --json`.
 pub fn parse_status(text: &str) -> Option<Event> {
     #[derive(Deserialize)]
@@ -1074,6 +1142,10 @@ impl Backend for WslBackend {
             }
             Action::StartDownloads => {
                 let _ = self.downloads.send(true);
+            }
+            Action::InstallMacosUpdate { snapshot } => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || install_macos_update(&c, &t, snapshot));
             }
             Action::CheckUpdates | Action::UpdateBeringia => {
                 let t = self.tx.clone();

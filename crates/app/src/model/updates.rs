@@ -28,6 +28,29 @@ pub struct Updates {
     pub macos_available: Option<Available>,
 }
 
+/// `beringia macos install --json`'s progress: the step (snapshot, unpack, cryptexes, system), its state (running,
+/// done, skipped, failed), how far (0..1) and its last line.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MacosInstall {
+    pub step: String,
+    pub state: String,
+    pub progress: f32,
+    pub message: String,
+}
+
+impl MacosInstall {
+    /// the last step done: the update is on the disk
+    pub fn finished(&self) -> bool {
+        self.step == "system" && self.state == "done"
+    }
+    pub fn failed(&self) -> bool {
+        self.state == "failed"
+    }
+    pub fn busy(&self) -> bool {
+        !self.finished() && !self.failed()
+    }
+}
+
 /// This program's update switches, kept with its settings (prefs_file.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switches {

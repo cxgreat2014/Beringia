@@ -59,6 +59,10 @@ pub enum Action {
     CheckUpdates,
     /// fetch the newer release's program, check it and put it in place of this one (it runs from the next start)
     UpdateBeringia,
+    /// install the downloaded macOS update over the user's system (macOS off): a snapshot first when `snapshot`
+    InstallMacosUpdate {
+        snapshot: bool,
+    },
 }
 
 impl Action {
@@ -85,6 +89,7 @@ impl Action {
             Action::SetAutoSnapshots(_) => "set_auto_snapshots",
             Action::CheckUpdates => "check_updates",
             Action::UpdateBeringia => "update_beringia",
+            Action::InstallMacosUpdate { .. } => "install_macos_update",
         }
     }
 }
@@ -128,6 +133,8 @@ pub struct Model {
     /// the desktop's latest picture (the last one while off), and how many have come (the texture follows it)
     pub preview: Option<crate::preview::Thumb>,
     pub preview_gen: u64,
+    /// a macOS update's install, while it runs and after (its last line)
+    pub macos_install: Option<updates::MacosInstall>,
 }
 
 impl Model {
@@ -251,6 +258,7 @@ impl Model {
             },
             Event::Network { connected, via } => self.network = Some((connected, via)),
             Event::Updates(u) => self.updates = Some(u),
+            Event::MacosInstall(i) => self.macos_install = Some(i),
             Event::Queue(q) => self.queue = Some(q),
             Event::Snapshots { auto, list } => self.snapshots = Some((auto, list)),
             Event::DiskUsage {
@@ -377,6 +385,21 @@ impl Model {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
                 }
+            }
+            Action::InstallMacosUpdate { snapshot } => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                let busy = self.macos_install.as_ref().is_some_and(|i| i.busy());
+                if busy || !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+                self.macos_install = Some(updates::MacosInstall {
+                    step: if *snapshot { "snapshot" } else { "unpack" }.into(),
+                    state: "running".into(),
+                    progress: 0.0,
+                    message: String::new(),
+                });
             }
             Action::CreateDisk { .. } => {
                 if !self.wsl_up {

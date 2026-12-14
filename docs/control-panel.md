@@ -57,8 +57,6 @@ deleted.
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk. Building it from the
   downloaded package on a machine without one needs a booted macOS once (Apple's `RawImagePatch` restores the OS
   cryptex): a bootstrap stage, with the runtime package (r0 install plan B1, B3).
-- A macOS update is offered when the running build is older than the one Beringia supports (26.5.1, 25F80) and its
-  package downloads like a reinstall's; installing it over the user's data comes with the same builder work.
 - Beringia's own update replaces `beringia.exe` only; what runs in WSL comes with the runtime package (B1).
 
 ## Updates
@@ -70,4 +68,12 @@ SHA-256 against the release's line, renames the running program to `beringia.exe
 (Windows lets a running program be renamed, not overwritten); it runs from the next start, which removes the `.old`.
 The three switches are this program's settings, kept with the others: 自动检查更新 (the check at start), 自动下载更新
 (a macOS update's package starts downloading by itself, once a run of the panel, when one is offered; off by default:
-it is 18 GB), 安装前自动建快照 (for the install of a macOS update, when it comes, "Not yet" above).
+it is 18 GB), 安装前自动建快照 (a snapshot of the system disk, kind "update", before a macOS update is installed).
+
+A macOS update is offered when the running build is older than the one Beringia supports (26.5.1, 25F80). Its card
+shows the package's download with 暂停 or 继续下载, and 安装 once it is whole; macOS must be off. 安装 takes the snapshot
+when the switch is on, attaches the disk, and runs `beringia macos install` in WSL (through sudo): it unpacks what the
+image builder reads of Apple's package, restores the OS and App cryptexes in one boot of a bootstrap system
+(`tools/disk/restore-cryptexes.sh`: macOS's own RawImagePatch), and writes the update into the user's disk
+(`tools/disk/build-native.sh --update`: the System volume and Preboot's cryptexes anew, the Data volume kept, the
+update's own entries under the firmlinks replaced). The card shows each step; the next start boots the new system.

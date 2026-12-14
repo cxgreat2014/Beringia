@@ -270,3 +270,22 @@ fn the_backend_writes_the_configuration() {
     assert_eq!(text, "cpus=6\ninput.natural_scroll=false\n");
     let _ = std::fs::remove_file(&log);
 }
+
+/// G5c.4: the install's lines become its events; the package's Windows path is given as WSL sees it.
+#[test]
+fn macos_install_lines_and_the_packages_path() {
+    use beringia_app::backend::wsl::{parse_install_line, wsl_path};
+    use beringia_app::backend::Event;
+    let e = parse_install_line(r#"{"step": "cryptexes", "state": "running", "progress": 0.5, "message": "boot"}"#);
+    match e {
+        Some(Event::MacosInstall(i)) => assert_eq!((i.step.as_str(), i.progress), ("cryptexes", 0.5)),
+        other => panic!("{other:?}"),
+    }
+    assert!(parse_install_line("not json").is_none());
+    assert_eq!(
+        wsl_path(r"C:\Users\a\AppData\Local\Beringia\downloads\macOS-26.5.1-25F80.zip").as_deref(),
+        Some("/mnt/c/Users/a/AppData/Local/Beringia/downloads/macOS-26.5.1-25F80.zip")
+    );
+    assert_eq!(wsl_path(r"D:\x").as_deref(), Some("/mnt/d/x"));
+    assert_eq!(wsl_path(r"\\server\share\x"), None);
+}

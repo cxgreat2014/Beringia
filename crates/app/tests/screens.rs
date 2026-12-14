@@ -617,3 +617,55 @@ fn auto_download_of_the_macos_update() {
         assert_eq!(h.state().backend_actions(), want, "auto_download {on}");
     }
 }
+
+/// G5c.4: the macOS update's card: 暂停 while its package downloads, 继续下载 when paused, 安装 once it is whole (with
+/// the snapshot switch's choice), then the install's step in the card.
+#[test]
+fn the_macos_update_card_pauses_then_installs() {
+    use beringia_app::backend::Event;
+    use beringia_app::model::updates::MacosInstall;
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    let item = beringia_app::manifest::macos_update();
+    let dl = |state: &str, done: u64| Event::Download {
+        name: item.name.clone(),
+        state: state.into(),
+        done,
+        total: item.size,
+        error: String::new(),
+    };
+    h.state_mut().model.updates = None; // the script's demo card, not the manifest's
+    h.state_mut().model.apply_all(vec![
+        Event::Version {
+            product: "26.0".into(),
+            build: "25A353".into(),
+        },
+        dl("running", 1 << 30),
+    ]);
+    h.run();
+    h.query_all_by_label("暂停").next().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::PauseDownloads));
+    h.state_mut().model.apply_all(vec![dl("paused", 1 << 30)]);
+    h.run();
+    h.query_all_by_label("继续下载").next().unwrap().click();
+    h.run();
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::StartDownloads));
+    h.state_mut().model.apply_all(vec![dl("done", item.size)]);
+    h.run();
+    h.query_all_by_label("安装").next().unwrap().click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions().last(),
+        Some(&Action::InstallMacosUpdate { snapshot: true })
+    );
+    h.state_mut().model.apply_all(vec![Event::MacosInstall(MacosInstall {
+        step: "cryptexes".into(),
+        state: "running".into(),
+        progress: 0.5,
+        message: "the bootstrap boot".into(),
+    })]);
+    h.run();
+    has(&h, &["还原系统映像"]);
+}

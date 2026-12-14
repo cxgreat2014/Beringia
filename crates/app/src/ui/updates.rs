@@ -16,7 +16,15 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
     form::head(ui, p, s.updates_sub, s.nav_updates, |_, _| {});
     if let Some(a) = app.model.macos_update() {
-        update_card(ui, p, s, &a);
+        let item = crate::manifest::macos_update().name;
+        // its download's state; an update known with a time left (a script's) is one downloading
+        let dl = app.model.downloads.iter().find(|d| d.0 == item).map(|d| d.1.clone());
+        let dl = dl.unwrap_or_else(|| if a.eta_s.is_some() { "running" } else { "" }.to_string());
+        let install = app.model.macos_install.clone();
+        let snapshot = app.state.update_switches.snapshot_before;
+        if let Some(act) = update_card(ui, p, s, &a, &dl, install.as_ref(), snapshot) {
+            app.act(act);
+        }
     }
     let u = app.model.updates.clone();
     let mut sw = app.state.update_switches;
@@ -87,14 +95,31 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
 
 /// The update (padding 20 22, gap 20): the macOS tile 64, the line "有可用更新" (12/600 accent), the version
 /// (20/700), the progress (6 high, at most 420) and its figures, the note; 暂停 and 更新内容 at the right.
-fn update_card(ui: &mut Ui, p: &Palette, s: &Strings, a: &crate::model::updates::Available) {
+fn update_card(
+    ui: &mut Ui,
+    p: &Palette,
+    s: &Strings,
+    a: &crate::model::updates::Available,
+    dl: &str,
+    install: Option<&crate::model::updates::MacosInstall>,
+    snapshot: bool,
+) -> Option<crate::model::Action> {
+    use crate::model::Action;
+    let whole = a.total_bytes > 0 && a.downloaded_bytes >= a.total_bytes;
+    // the right column's button: what can be done now (none while the install runs)
+    let (button, action) = match (install.filter(|i| i.busy()), dl, whole) {
+        (Some(_), _, _) => (None, None),
+        (None, "running", _) => (Some(s.pause), Some(Action::PauseDownloads)),
+        (None, _, true) => (Some(s.install_update), Some(Action::InstallMacosUpdate { snapshot })),
+        (None, _, false) => (Some(s.resume), Some(Action::StartDownloads)),
+    };
     let w = ui.available_width();
     let top = ui.cursor().min;
     let bg = kit::slot(ui);
     let tile = Rect::from_min_size(top + Vec2::new(22.0, 20.0), Vec2::splat(64.0));
     // the right column first: its width bounds the middle
-    let pause = rich(s.pause, 13.0, Weight::Regular, p.text);
-    let pw = kit::measure(ui, pause).x + 32.0;
+    let label = button.unwrap_or(s.pause);
+    let pw = kit::measure(ui, rich(label, 13.0, Weight::Regular, p.text)).x + 32.0;
     let x = tile.right() + 20.0;
     let right = top.x + w - 22.0;
     let mid_w = right - pw - 20.0 - x;
@@ -111,10 +136,11 @@ fn update_card(ui: &mut Ui, p: &Palette, s: &Strings, a: &crate::model::updates:
         rich(format!("macOS {} ({})", a.version, a.build), 20.0, Weight::Bold, p.text),
     );
     y = l2.bottom() + 6.0;
-    let frac = if a.total_bytes > 0 {
-        a.downloaded_bytes as f32 / a.total_bytes as f32
-    } else {
-        0.0
+    // the install's progress once it started, else the download's
+    let frac = match install {
+        Some(i) => i.progress,
+        None if a.total_bytes > 0 => a.downloaded_bytes as f32 / a.total_bytes as f32,
+        None => 0.0,
     };
     let eta = a
         .eta_s
@@ -137,11 +163,25 @@ fn update_card(ui: &mut Ui, p: &Palette, s: &Strings, a: &crate::model::updates:
     );
     kit::label_at(ui, Pos2::new(bar.right() + 12.0, y), figures);
     y += fsz.y + 6.0;
+    let (note_text, note_color) = match install {
+        Some(i) if i.finished() => (s.install_finished.to_string(), p.green_ok),
+        Some(i) if i.failed() => (format!("{}{}", s.install_failed, i.message), p.red_text),
+        Some(i) => {
+            let step = match i.step.as_str() {
+                "snapshot" => s.step_snapshot,
+                "unpack" => s.step_unpack,
+                "cryptexes" => s.step_cryptexes,
+                _ => s.step_system,
+            };
+            (step.to_string(), p.accent)
+        }
+        None => (s.update_note.to_string(), p.text2),
+    };
     let note = kit::label_wrapped(
         ui,
         Pos2::new(x, y),
         mid_w,
-        rich(s.update_note, 12.0, Weight::Regular, p.text2),
+        rich(note_text, 12.0, Weight::Regular, note_color),
     );
     let bottom = note.bottom().max(tile.bottom()) + 20.0;
     let card = Rect::from_min_max(top, Pos2::new(top.x + w, bottom));
@@ -152,24 +192,36 @@ fn update_card(ui: &mut Ui, p: &Palette, s: &Strings, a: &crate::model::updates:
     let col_h = 32.0 + 8.0 + lsz.y;
     let cy = card.center().y - col_h / 2.0 + 16.0;
     let pr = Rect::from_min_size(Pos2::new(right - pw, cy - 16.0), Vec2::new(pw, 32.0));
-    let resp = kit::named(
-        ui.interact(pr, ui.scope_id().with("update-pause"), Sense::click()),
-        egui::Role::Button,
-        true,
-        s.pause,
-    );
-    let _ = resp;
-    ui.painter().rect_filled(pr, CornerRadius::same(16), p.fill);
-    ui.painter().text(
-        pr.center(),
-        egui::Align2::CENTER_CENTER,
-        s.pause,
-        egui::FontId::new(13.0, kit::family(Weight::Regular)),
-        p.text,
-    );
+    let mut clicked = None;
+    if let Some(label) = button {
+        let resp = kit::named(
+            ui.interact(pr, ui.scope_id().with("update-button"), Sense::click()),
+            egui::Role::Button,
+            true,
+            label,
+        );
+        if resp.clicked() {
+            clicked = action;
+        }
+        // 安装 is the card's call to act: tinted; 暂停 and 继续 plain
+        let (fill, text) = if whole {
+            (p.accent, Color32::WHITE)
+        } else {
+            (p.fill, p.text)
+        };
+        ui.painter().rect_filled(pr, CornerRadius::same(16), fill);
+        ui.painter().text(
+            pr.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::new(13.0, kit::family(Weight::Regular)),
+            text,
+        );
+    }
     kit::label_at(ui, Pos2::new(pr.center().x - lsz.x / 2.0, pr.bottom() + 8.0), link);
     kit::fill_slot(ui, bg, card, 22.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
     ui.allocate_rect(card, Sense::hover());
+    clicked
 }
 
 /// 13.2 GB: one decimal, as the canvas writes the downloaded part.
