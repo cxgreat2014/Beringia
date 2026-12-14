@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Tue, 15 Dec 2026 05:03:06 +0900
+Subject: [PATCH] hosted: sync the shared headers from native/include/beringia
+ (the sound connection's hello, display 2's ids, chan.h, comments after the
+ move to Rust)
+
+---
+ EXTERNAL_HEADERS/beringia/abi.h   | 11 +++++++
+ EXTERNAL_HEADERS/beringia/bfs.h   |  2 +-
+ EXTERNAL_HEADERS/beringia/chan.h  | 49 +++++++++++++++++++++++++++++++
+ EXTERNAL_HEADERS/beringia/link2.h |  2 ++
+ EXTERNAL_HEADERS/beringia/vail2.h |  1 +
+ 5 files changed, 64 insertions(+), 1 deletion(-)
+ create mode 100644 EXTERNAL_HEADERS/beringia/chan.h
+
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index 9adcce4..73a9df6 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -90,6 +90,17 @@ enum beringia_call {
+ #define BERINGIA_AUDIO_CHANNELS     2
+ #define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
+ 
++/* The first bytes of a player's connection to beringia-audiod (crates/audiod; the desktop window's player,
++ * crates/windows/src/sound), little-endian: what the frames that follow are. */
++#define BERINGIA_AUDIO_HELLO_VERSION 1
++struct beringia_audio_hello {
++	char magic[4];                  /* "BRAU" */
++	unsigned short version;         /* BERINGIA_AUDIO_HELLO_VERSION */
++	unsigned short channels;        /* BERINGIA_AUDIO_CHANNELS */
++	unsigned int rate;              /* BERINGIA_AUDIO_RATE */
++	unsigned int frame_bytes;       /* BERINGIA_AUDIO_FRAME_BYTES */
++};
++
+ /* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; native/macos/kexts/BeringiaChannel, native/linux/host/chan.c),
+  * one byte stream each way with Linux's /dev/beringia-chan. WRITE returns the bytes taken (fewer than a2 when Linux's
+  * buffer is nearly full) or -EAGAIN when it is full; with nobody holding Linux's end it takes everything and drops it.
+diff --git a/EXTERNAL_HEADERS/beringia/bfs.h b/EXTERNAL_HEADERS/beringia/bfs.h
+index 096963d..5e97da0 100644
+--- a/EXTERNAL_HEADERS/beringia/bfs.h
++++ b/EXTERNAL_HEADERS/beringia/bfs.h
+@@ -2,7 +2,7 @@
+ /*
+  * BeringiaFS's messages (docs/adr/0010-host-filesystem.md): FUSE's wire format, protocol 7.31, for the operations
+  * BeringiaFS uses, plus one Beringia operation (BFS_ATTACH). Shared by the kext (native/macos/kexts/BeringiaFS) and the Linux
+- * server (tools/fs/beringia-fsd.c); includes nothing. The layouts are FUSE's (written out here, not copied), so a
++ * server (crates/fsd, beringia-fsd); includes nothing. The layouts are FUSE's (written out here, not copied), so a
+  * FUSE server could serve them.
+  *
+  * The stream. Requests go guest to host, replies host to guest, each a header and its arguments, back to back and
+diff --git a/EXTERNAL_HEADERS/beringia/chan.h b/EXTERNAL_HEADERS/beringia/chan.h
+new file mode 100644
+index 0000000..4488e53
+--- /dev/null
++++ b/EXTERNAL_HEADERS/beringia/chan.h
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * The console channel's framed protocol (tools/beringia/README.md, "The protocol"): beringia-chand
++ * (tools/beringia/chand.c) includes it, and the CLI's crates/cli/src/chan has its numbers from crates/abi, which
++ * cargo xtask bindings generates from it.
++ *
++ * A frame is a 12-byte header and up to BCH_MAX_PAYLOAD bytes, all little-endian:
++ *   u16 magic (BCH_MAGIC), u8 type, u8 flags, u32 session, u32 payload length.
++ */
++#ifndef BERINGIA_CHAN_PROTO_H
++#define BERINGIA_CHAN_PROTO_H
++
++#define BCH_MAGIC           0x4342u         /* "BC" */
++#define BCH_VERSION         1
++#define BCH_HDR             12
++#define BCH_MAX_PAYLOAD     65536
++
++enum bch_type {
++	BCH_HELLO = 1,      /* session 0: u32 version, u32 flags (BCH_HELLO_REPLY), text */
++	BCH_OPEN = 2,       /* client: start a session; fields (BCH_T_*) */
++	BCH_OPENED = 3,     /* daemon: u32 pid, u32 the daemon's stdin window */
++	BCH_DATA = 4,       /* flags = stream (BCH_STDIN, _STDOUT, _STDERR); bytes, counted against the window */
++	BCH_EOF = 5,        /* flags = stream: no more bytes on it */
++	BCH_WINDOW = 6,     /* u32: the receiver may be sent that many more DATA bytes */
++	BCH_SIGNAL = 7,     /* client: signal name ("INT", "TERM", ...) for the session's processes */
++	BCH_RESIZE = 8,     /* client: u16 rows, u16 cols of the session's pty */
++	BCH_EXIT = 9,       /* daemon: u8 how (BCH_EXITED, _SIGNALED, _FAILED), 3 pad, i32 code, text; ends the session */
++	BCH_CLOSE = 10,     /* client: abandon the session (its processes get SIGHUP, then SIGKILL); nothing follows */
++};
++
++#define BCH_HELLO_REPLY     1u              /* the sender (re)started its end of the stream: answer with a HELLO */
++
++enum bch_stream { BCH_STDIN = 0, BCH_STDOUT = 1, BCH_STDERR = 2 };
++
++/* OPEN's fields, back to back: u8 tag, u32 length, the bytes. */
++enum bch_tag {
++	BCH_T_ARG = 1,      /* repeated: argv, in order; none: the user's login shell */
++	BCH_T_ENV = 2,      /* repeated: NAME=VALUE over the daemon's base environment */
++	BCH_T_USER = 3,     /* user name; absent or empty: the daemon's default user */
++	BCH_T_CWD = 4,      /* working directory; absent: the user's home */
++	BCH_T_PTY = 5,      /* u16 rows, u16 cols, then TERM: run on a pty (stdout carries everything) */
++	BCH_T_WINDOW = 6,   /* u32: the client's window for the session's output (default BCH_WINDOW_DEFAULT) */
++};
++
++enum bch_how { BCH_EXITED = 0, BCH_SIGNALED = 1, BCH_FAILED = 2 };
++
++#define BCH_WINDOW_DEFAULT  (256u * 1024)
++
++#endif /* BERINGIA_CHAN_PROTO_H */
+diff --git a/EXTERNAL_HEADERS/beringia/link2.h b/EXTERNAL_HEADERS/beringia/link2.h
+index 6794843..b7157c0 100644
+--- a/EXTERNAL_HEADERS/beringia/link2.h
++++ b/EXTERNAL_HEADERS/beringia/link2.h
+@@ -109,6 +109,8 @@
+ #define BGR_LINK2_HDR           4096u           /* the resident header's page */
+ #define BGR_LINK2_MAX_SURFACES  17u             /* the desktop and 16 windows */
+ #define BGR_LINK2_DESKTOP       0u              /* the desktop's surface id */
++#define BGR_LINK2_DISPLAY2      0xffffffd2u     /* display 2, the borderless windows' virtual display: never an
++                                                   IOSurface id (those count up from 1) */
+ #define BGR_LINK2_SLOTS         2u              /* per surface: one shown, one being filled/copied */
+ #define BGR_LINK2_MAX_CLIENTS   8
+ 
+diff --git a/EXTERNAL_HEADERS/beringia/vail2.h b/EXTERNAL_HEADERS/beringia/vail2.h
+index 3e473a2..2527b05 100644
+--- a/EXTERNAL_HEADERS/beringia/vail2.h
++++ b/EXTERNAL_HEADERS/beringia/vail2.h
+@@ -46,6 +46,7 @@
+ #define VAIL2_VERSION           4u
+ #define VAIL2_MAX_SURFACES      17u             /* surface 0 (the desktop) and 16 windows */
+ #define VAIL2_DESKTOP           0u              /* the desktop's surface id */
++#define VAIL2_DISPLAY2          0xffffffd2u     /* display 2 (link2.h's BGR_LINK2_DISPLAY2) */
+ #define VAIL2_SLOTS             2u              /* per surface: one shown, one being filled/copied */
+ #define VAIL2_MAX_BYTES         (256u << 20)    /* the whole section, header page included */
+ 

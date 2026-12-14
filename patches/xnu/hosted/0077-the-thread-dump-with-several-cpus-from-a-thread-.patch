@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Tue, 15 Dec 2026 04:07:15 +0900
+Subject: [PATCH] hosted: the thread dump with several CPUs, from a thread call
+ under tasks_threads_lock
+
+With more than one CPU the dump refused (the walk in interrupt() takes no lock). The boot CPU now hands it to a
+kernel-high thread call that holds tasks_threads_lock, so a shutdown that stalls on eight CPUs can be looked at.
+---
+ osfmk/x86_64/beringia.c | 53 ++++++++++++++++++++++++++++++-----------
+ 1 file changed, 39 insertions(+), 14 deletions(-)
+
+diff --git a/osfmk/x86_64/beringia.c b/osfmk/x86_64/beringia.c
+index c443671..39d4943 100644
+--- a/osfmk/x86_64/beringia.c
++++ b/osfmk/x86_64/beringia.c
+@@ -40,6 +40,7 @@
+ #include <i386/pmap_internal.h>
+ #include <i386/machine_routines.h>
+ #include <kern/thread_call.h>
++#include <kern/processor.h>
+ #include <sys/reboot.h>
+ #include <pexpert/pexpert.h>
+ #include <i386/proc_reg.h>
+@@ -352,7 +353,10 @@ beringia_halt(unsigned int reason)
+  * launchd, for when it does not answer: it signals every process (logd flushes), syncs and unmounts on its own.
+  */
+ static thread_call_t beringia_shutdown_call;
+-static unsigned int beringia_shutdown_wanted;   /* 1: STOP, 2: ESTOP */
++static unsigned int beringia_shutdown_wanted;
++/* the thread dump's thread call (below), allocated with the shutdown's */
++static thread_call_t beringia_dump_call;
++static void beringia_dump_locked(thread_call_param_t p0, thread_call_param_t p1);   /* 1: STOP, 2: ESTOP */
+ 
+ static void
+ beringia_shutdown_request(thread_call_param_t param0, thread_call_param_t param1)
+@@ -371,6 +375,7 @@ void
+ beringia_shutdown_init(void)
+ {
+ 	beringia_shutdown_call = thread_call_allocate(&beringia_shutdown_request, NULL);
++	beringia_dump_call = thread_call_allocate_with_priority(&beringia_dump_locked, NULL, THREAD_CALL_PRIORITY_KERNEL_HIGH);
+ }
+ 
+ /* Interrupt context (interrupts off): defer to a thread call, which may signal and sleep. */
+@@ -484,9 +489,11 @@ beringia_wallclock(uint64_t *sec, uint64_t *nsec)
+ /*
+  * Bring-up: the host sets BERINGIA_PENDING_DUMP (beringia_xnu.ko parameter "dump") and this prints every thread: id,
+  * name, state, priority, block hint, wait event and continuation, and a frame-pointer backtrace from its saved kernel
+- * state. Called from interrupt() with interrupts off; it reads the global thread list without its lock, which is
+- * good enough for a debugging aid on a stopped (single-CPU) system. Addresses are slid: subtract the kernel slide
+- * before looking them up in the unstripped kernel.
++ * state. With one CPU the walk runs in interrupt() itself, without the list's lock: nothing else runs. With more, the
++ * boot CPU hands it to a thread call of kernel-high priority that holds tasks_threads_lock, under which no thread is
++ * created or terminated; a blocked thread's saved state does not change, a running one's backtrace is where it last
++ * blocked (a shutdown that stalls in IOFramebuffer's paging-off handling, docs/current-issues.md, needs the stacks of
++ * eight CPUs' threads). Addresses are slid: subtract the kernel slide before looking them up in the unstripped kernel.
+  */
+ extern queue_head_t threads;
+ extern int vsnprintf(char *, size_t, const char *, va_list);
+@@ -696,21 +703,13 @@ bad:
+ 	beringia_dump_line("BERINGIA peek: want peek:PID:ADDR:LEN (LEN 1..4096), not '%s'", spec);
+ }
+ 
+-void
+-beringia_dump_threads(void)
++static void
++beringia_dump_walk(void)
+ {
+ 	thread_t th;
+ 	task_t last_task = TASK_NULL;
+ 	int n = 0;
+ 
+-	/*
+-	 * The walk takes no lock (interrupt context): only safe while no other CPU can create, terminate or move a
+-	 * thread, i.e. with one CPU.
+-	 */
+-	if (real_ncpus > 1) {
+-		beringia_dump_line("BERINGIA dump: refused: %u CPUs (the thread walk is lock-free, one CPU only)", real_ncpus);
+-		return;
+-	}
+ 	{
+ 		char f[sizeof(beringia_shared.dump_filter)];
+ 
+@@ -759,3 +758,29 @@ beringia_dump_threads(void)
+ 	}
+ 	beringia_dump_line("BERINGIA dump: end");
+ }
++
++static void
++beringia_dump_locked(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	lck_mtx_lock(&tasks_threads_lock);
++	beringia_dump_walk();
++	lck_mtx_unlock(&tasks_threads_lock);
++}
++
++/* From interrupt() (interrupts off) on every CPU the host asked. */
++void
++beringia_dump_threads(void)
++{
++	if (real_ncpus <= 1) {
++		beringia_dump_walk();
++		return;
++	}
++	if (current_processor() != master_processor) {
++		return;
++	}
++	if (beringia_dump_call == NULL) {
++		beringia_dump_line("BERINGIA dump: refused: %u CPUs and no thread call yet (early boot)", real_ncpus);
++		return;
++	}
++	thread_call_enter(beringia_dump_call);
++}
