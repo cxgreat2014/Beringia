@@ -18,7 +18,7 @@ use crate::section::{object_name, Section};
 use crate::surfaces::Surfaces;
 use crate::{hvsock, sound, vail};
 use beringia_abi::beringia_input_event;
-use beringia_displays::layout::{Inputs, Rect};
+use beringia_displays::layout::{Inputs, Mode as Arranged, Rect};
 use beringia_displays::proto::{Msg, Win};
 use beringia_wire::VAIL2_DISPLAY2;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -402,6 +402,11 @@ impl Side {
             dpi,
             d1_w,
             d1_h,
+            mode: if borderless {
+                Arranged::Borderless
+            } else {
+                Arranged::Windows
+            },
         }) else {
             return;
         };

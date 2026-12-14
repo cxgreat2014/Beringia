@@ -4,7 +4,8 @@
 //! window's title is the last field, with `%`, spaces and control characters written as `%XX`.
 //!
 //! The presenter sends:
-//!   `layout VX VY VW VH DX DY DW DH DPI` (the Windows virtual screen, the desktop window's client area, its DPI),
+//!   `layout VX VY VW VH DX DY DW DH DPI MODE` (the Windows virtual screen, the desktop window's client area or the
+//!   windows-only mode's notional desktop, its DPI; MODE `borderless` or `windows`),
 //!   `raise WID`, `move WID X Y` (macOS global points), `close WID`, `minimize WID`,
 //!   `pointer X Y BUTTONS` (macOS global points, a bit per button), `menubar shown|hidden`, `scroll DX DY` (lines),
 //!   `carry X Y` (a drag that began on display 1 left the desktop window at that display 1 point).
@@ -13,7 +14,7 @@
 //!   `windows SEQ N`, then N lines `w WID PID LAYER X Y W H ORDER TITLE` (the windows on display 2, front to back;
 //!   points within display 2),
 //!   `gone` (the agent is ending: display 2 goes, and every window shown from it must close).
-use crate::layout::Rect;
+use crate::layout::{Mode, Rect};
 use std::fmt;
 
 /// A window on display 2.
@@ -36,6 +37,7 @@ pub enum Msg {
         win_virtual: Rect,
         desktop: Rect,
         dpi: u32,
+        mode: Mode,
     },
     Raise(u32),
     Move {
@@ -144,10 +146,22 @@ pub fn format(m: &Msg) -> String {
             win_virtual: v,
             desktop: d,
             dpi,
+            mode,
         } => {
             format!(
-                "layout {} {} {} {} {} {} {} {} {dpi}\n",
-                v.x, v.y, v.w, v.h, d.x, d.y, d.w, d.h
+                "layout {} {} {} {} {} {} {} {} {dpi} {}\n",
+                v.x,
+                v.y,
+                v.w,
+                v.h,
+                d.x,
+                d.y,
+                d.w,
+                d.h,
+                match mode {
+                    Mode::Borderless => "borderless",
+                    Mode::Windows => "windows",
+                }
             )
         }
         Msg::Raise(w) => format!("raise {w}\n"),
@@ -230,7 +244,7 @@ impl Reader {
         let f: Vec<&str> = line.split(' ').collect();
         let m = match f[0] {
             "layout" => {
-                fields(line, &f, 10)?;
+                fields(line, &f, 11)?;
                 let r = |i: usize| -> Result<Rect, ProtoError> {
                     Ok(Rect {
                         x: num(f[i], line)?,
@@ -243,6 +257,11 @@ impl Reader {
                     win_virtual: r(1)?,
                     desktop: r(5)?,
                     dpi: num(f[9], line)?,
+                    mode: match f[10] {
+                        "borderless" => Mode::Borderless,
+                        "windows" => Mode::Windows,
+                        _ => return Err(ProtoError(format!("layout mode borderless|windows: {line:?}"))),
+                    },
                 }
             }
             "raise" | "close" | "minimize" => {
@@ -333,7 +352,7 @@ mod tests {
     #[test]
     fn test_parse_layout() {
         let m = Reader::new()
-            .push("layout 0 0 2560 1440 100 100 1280 800 96")
+            .push("layout 0 0 2560 1440 100 100 1280 800 96 borderless")
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -351,10 +370,49 @@ mod tests {
                     w: 1280,
                     h: 800
                 },
-                dpi: 96
+                dpi: 96,
+                mode: Mode::Borderless,
             }
         );
-        assert_eq!(format(&m), "layout 0 0 2560 1440 100 100 1280 800 96\n");
+        assert_eq!(format(&m), "layout 0 0 2560 1440 100 100 1280 800 96 borderless\n");
+    }
+
+    #[test]
+    fn layout_carries_the_mode() {
+        for mode in [Mode::Borderless, Mode::Windows] {
+            let m = Msg::Layout {
+                win_virtual: Rect {
+                    x: -1920,
+                    y: 0,
+                    w: 3840,
+                    h: 1080,
+                },
+                desktop: Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1280,
+                    h: 800,
+                },
+                dpi: 120,
+                mode,
+            };
+            assert_eq!(feed(&format(&m)), vec![m]);
+        }
+        assert!(format(&Msg::Layout {
+            win_virtual: Rect::default(),
+            desktop: Rect::default(),
+            dpi: 96,
+            mode: Mode::Windows
+        })
+        .ends_with(" windows\n"));
+    }
+
+    #[test]
+    fn a_layout_without_its_mode_is_refused() {
+        assert!(Reader::new().push("layout 0 0 2560 1440 100 100 1280 800 96").is_err());
+        assert!(Reader::new()
+            .push("layout 0 0 2560 1440 100 100 1280 800 96 desktop")
+            .is_err());
     }
 
     #[test]

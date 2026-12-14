@@ -2,6 +2,8 @@
 //! What the agent does with each message, over a [`Platform`] (macOS's CoreGraphics and AX in mac.rs; a stand-in in
 //! the tests).
 use crate::logic::{on_display2, pointer_events, MouseEv, RawWin};
+#[cfg(test)]
+use beringia_displays::layout::Mode;
 use beringia_displays::layout::{arrange, d1_to_d2, Arrangement, Inputs};
 use beringia_displays::proto::{Msg, Win};
 
@@ -104,6 +106,7 @@ impl<P: Platform> Agent<P> {
                 win_virtual,
                 desktop,
                 dpi,
+                mode,
             } => {
                 let (d1_w, d1_h) = self.p.display1();
                 let inputs = Inputs {
@@ -112,6 +115,7 @@ impl<P: Platform> Agent<P> {
                     dpi,
                     d1_w,
                     d1_h,
+                    mode,
                 };
                 let Some(a) = arrange(&inputs) else {
                     self.errors
@@ -303,6 +307,7 @@ pub mod tests {
                 h: 800,
             },
             dpi: 96,
+            mode: Mode::Borderless,
         }
     }
 
@@ -419,6 +424,7 @@ pub mod tests {
             win_virtual: Rect::default(),
             desktop: Rect::default(),
             dpi: 96,
+            mode: Mode::Borderless,
         };
         assert!(a.handle(bad).is_empty());
         assert!(a.errors[0].contains("no arrangement"));

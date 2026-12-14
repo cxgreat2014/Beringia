@@ -8,8 +8,12 @@
 //!     scale;
 //!   - display 2 is as large as the Windows virtual screen and stands for all of it: a display 2 point m is the
 //!     Windows pixel win_virtual.origin + (m - d2) * scale;
-//!   - borderless: display 1 is main at (0, 0) and display 2 adjacent to its right, at (d1_w, 0); windows-only (no
-//!     desktop window): display 2 is main at (0, 0) and display 1 beside it, at (d2_w, 0), out of sight.
+//!   - both modes: display 1 is main at (0, 0) and display 2 adjacent to its right, at (d1_w, 0). Display 2 is not
+//!     made main in the windows-only mode: WindowServer then draws the main display another way and the device gets
+//!     no picture of it (runq 20261215-011807; the user's option A, 2026-12-15).
+//!   - windows-only: the desktop window is hidden and a notional desktop ([`notional_desktop`]: display 1's size at
+//!     the work area's top left) stands in for it, so that display 1's points still have a Windows place: the agent
+//!     moves display 1's windows to display 2 at it, and the menus left on display 1 are shown from there.
 //!
 //! scale = dpi / 96 (the desktop window's monitor) for both. A window that crosses the desktop window's edge is moved
 //! between the displays to the point that keeps its place on the Windows screen ([`d1_to_d2`], [`d2_to_d1`]).
@@ -33,18 +37,26 @@ impl Rect {
     }
 }
 
+/// The mode the two displays serve: borderless (a desktop window and windows of their own) or windows-only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Borderless,
+    Windows,
+}
+
 /// What the arrangement depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inputs {
     /// The Windows virtual screen, physical pixels.
     pub win_virtual: Rect,
-    /// The desktop window's client area, physical pixels; empty in the windows-only mode.
+    /// The desktop window's client area, physical pixels; in the windows-only mode the notional desktop.
     pub desktop: Rect,
     /// The DPI of the desktop window's monitor (96 = 100%).
     pub dpi: u32,
     /// Display 1's mode, macOS points.
     pub d1_w: u32,
     pub d1_h: u32,
+    pub mode: Mode,
 }
 
 /// The two displays' origins in macOS's global space (points), display 2's size, and Windows pixels per point.
@@ -59,10 +71,15 @@ pub struct Arrangement {
     pub scale: f64,
 }
 
-impl Arrangement {
-    /// Display 2 is main (windows-only).
-    pub fn d2_main(&self) -> bool {
-        self.d2_x == 0 && self.d2_y == 0
+/// The windows-only mode's stand-in for the desktop window: display 1 (`d1_w` x `d1_h` points) at `dpi`, at the
+/// top left of `work` (the primary monitor's work area, physical pixels).
+pub fn notional_desktop(work: Rect, dpi: u32, d1_w: u32, d1_h: u32) -> Rect {
+    let px = |v: u32| (v as u64 * dpi as u64).div_ceil(96) as u32;
+    Rect {
+        x: work.x,
+        y: work.y,
+        w: px(d1_w),
+        h: px(d1_h),
     }
 }
 
@@ -74,17 +91,12 @@ pub fn arrange(i: &Inputs) -> Option<Arrangement> {
     let scale = i.dpi as f64 / 96.0;
     let d2_w = (i.win_virtual.w as f64 / scale).ceil() as u32;
     let d2_h = (i.win_virtual.h as f64 / scale).ceil() as u32;
-    let (d2_x, d1_x) = if i.desktop.is_empty() {
-        (0, d2_w as i32)
-    } else {
-        (i.d1_w as i32, 0)
-    };
     Some(Arrangement {
         d2_w,
         d2_h,
-        d2_x,
+        d2_x: i.d1_w as i32,
         d2_y: 0,
-        d1_x,
+        d1_x: 0,
         d1_y: 0,
         scale,
     })
@@ -149,6 +161,7 @@ mod tests {
             win_virtual: v,
             desktop: d,
             dpi,
+            mode: Mode::Borderless,
             d1_w: 1280,
             d1_h: 800,
         }
@@ -164,7 +177,6 @@ mod tests {
         assert_eq!((a.d2_w, a.d2_h, a.d2_x, a.d2_y), (2560, 1440, 1280, 0));
         assert_eq!((a.d1_x, a.d1_y), (0, 0));
         assert_eq!(a.scale, 1.0);
-        assert!(!a.d2_main());
     }
 
     #[test]
@@ -237,13 +249,34 @@ mod tests {
     }
 
     #[test]
-    fn windows_mode_makes_d2_main() {
-        let i = inputs(r(-1920, -200, 4480, 1640), Rect::default(), 96);
+    fn windows_only_is_the_borderless_arrangement() {
+        let b = inputs(r(0, 0, 2560, 1440), r(0, 0, 1280, 800), 96);
+        let w = Inputs {
+            mode: Mode::Windows,
+            ..b
+        };
+        let (ab, aw) = (arrange(&b).unwrap(), arrange(&w).unwrap());
+        assert_eq!(ab, aw);
+        assert_eq!((aw.d1_x, aw.d1_y, aw.d2_x, aw.d2_y), (0, 0, 1280, 0));
+    }
+
+    #[test]
+    fn the_notional_desktop_is_display_1_at_the_work_area() {
+        assert_eq!(
+            notional_desktop(r(0, 0, 2560, 1400), 144, 1280, 800),
+            r(0, 0, 1920, 1200)
+        );
+    }
+
+    #[test]
+    fn a_left_secondary_monitor_keeps_the_notional_desktop_on_the_primary() {
+        let d = notional_desktop(r(0, 0, 1920, 1040), 96, 1280, 800);
+        let i = Inputs {
+            mode: Mode::Windows,
+            ..inputs(r(-1920, 0, 3840, 1080), d, 96)
+        };
         let a = arrange(&i).unwrap();
-        assert_eq!((a.d2_x, a.d2_y), (0, 0));
-        assert_eq!((a.d1_x, a.d1_y), (4480, 0));
-        assert!(a.d2_main());
-        assert_eq!(d2_to_win(&i, &a, 0.0, 0.0), (-1920, -200));
+        assert!(close(d1_to_d2(&i, &a, 100.0, 100.0), (1280.0 + 1920.0 + 100.0, 100.0)));
     }
 
     #[test]

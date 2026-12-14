@@ -5,6 +5,8 @@
 //! ([`Pointer`]): to display 1 through the desktop window, to display 2 elsewhere, a drag carried across the desktop
 //! window's edge. The pointer reaches macOS through beringia-displays-agent (global points, CGEventPost), not the
 //! HID device: its absolute axes belong to one display, the agent's points to all of them.
+#[cfg(test)]
+use beringia_displays::layout::Mode;
 use beringia_displays::layout::{arrange, d2_to_d1, d2_to_win, win_to_d1, win_to_d2, Arrangement, Inputs, Rect};
 use beringia_displays::proto::{Msg, Win};
 
@@ -40,6 +42,7 @@ impl Geometry {
             win_virtual: self.inputs.win_virtual,
             desktop: self.inputs.desktop,
             dpi: self.inputs.dpi,
+            mode: self.inputs.mode,
         }
     }
 }
@@ -217,6 +220,7 @@ mod tests {
             dpi: 96,
             d1_w: 1280,
             d1_h: 800,
+            mode: Mode::Borderless,
         })
         .unwrap()
     }
@@ -285,6 +289,7 @@ mod tests {
             dpi: 144,
             d1_w: 1280,
             d1_h: 800,
+            mode: Mode::Borderless,
         })
         .unwrap();
         let p = pieces(
@@ -416,18 +421,22 @@ mod tests {
     }
 
     #[test]
-    fn windows_only_has_no_desktop_window_and_no_carry() {
-        let g = geometry(Rect::default());
+    fn windows_only_keeps_display_2_beside_display_1() {
+        let g = Geometry::new(Inputs {
+            mode: Mode::Windows,
+            ..geometry(desktop()).inputs
+        })
+        .unwrap();
         let mut p = Pointer::default();
         let m = p.event(&g, (10, 10), LEFT, Over::Piece(1), &[]);
         assert_eq!(
             m[1],
             Msg::Pointer {
-                x: 10.0,
+                x: 1290.0,
                 y: 10.0,
                 buttons: 1
             },
-            "display 2 is main at (0, 0)"
+            "display 2 at (1280, 0), display 1 main (option A)"
         );
         let m = p.event(&g, (10, 10), 0, Over::Piece(1), &[]);
         assert_eq!(m.len(), 1);
