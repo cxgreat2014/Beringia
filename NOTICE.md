@@ -4,7 +4,7 @@
 
 | Project | License | Use |
 |---|---|---|
-| [XNU](https://github.com/apple-oss-distributions/xnu) `xnu-12377.1.9` | APSL-2.0 | The hosted kernel; `patches/xnu/` modify it |
+| [XNU](https://github.com/apple-oss-distributions/xnu) `xnu-12377.121.6` | APSL-2.0 | The hosted kernel; `patches/xnu/` modify it |
 | [macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) | see upstream | Linux-hosted Darwin toolchain support, XNU Linux build support (adapted in `patches/xnu/build/0001`), pre-generated iig output |
 | [cctools-port](https://github.com/tpoechtrager/cctools-port), bootstrap_cmds (MIG) | APSL-2.0 | Mach-O linker and tools, MIG |
 | LLVM | Apache-2.0 WITH LLVM-exception | Compiler |
@@ -14,6 +14,9 @@
 | [metal2vulkan](https://github.com/steelbrain/metal2vulkan) | GPL-2.0-or-later OR LGPL-3.0-or-later | The CPU Metal plugin's Metal runtime (`gpu/cpu-metal`) |
 | [Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader) | Apache-2.0 | The Vulkan loader inside the CPU Metal plugin |
 | [Mesa](https://mesa3d.org) (lavapipe) | MIT | The CPU Vulkan driver inside the CPU Metal plugin |
+| [apfsprogs](https://github.com/eafer/apfsprogs) v0.2.1 | GPL-2.0 | `mkapfs` and `apfsck` for the system image (`tools/disk/build-apfsprogs.sh`, patched by `tools/disk/apfsprogs/`); a runtime package carries them with their sources |
+| [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) v0.3.22 | GPL-2.0 | The APFS module the image tools mount with; a runtime package carries it built for its kernel |
+| [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) `8d543d9` | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | `unifiedlog_iterator`, a program of its own that decodes the hosted macOS's unified log for the harvest and the warm-up (`tools/debug/build-unifiedlog.sh`); a runtime package carries it with its license |
 
 ## Reference project
 
