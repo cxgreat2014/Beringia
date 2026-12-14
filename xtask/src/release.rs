@@ -67,7 +67,7 @@ pub const PACKAGES: &[&str] = &[
     "libdrm2",
     "libexpat1",
     "libzstd1",
-    "libelf1",
+    "libelf1t64", // noble's name (the t64 transition): "libelf1" is only a name apt resolves, never installed
     "pciutils",
     // the builds on the user's machine: XNU, the kernel collection, apfsprogs, the modules
     "git",
