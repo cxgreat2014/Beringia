@@ -369,6 +369,17 @@ enum LogarchiveCommand {
 #[cfg(unix)]
 #[derive(Subcommand)]
 enum DebugCommand {
+    /// macOS's own logs out of a run's image, as root: launchd's, system.log, crash reports and the unified log
+    /// (decoded when BERINGIA_UNIFIEDLOG is there), into the newest run's macos-logs; --clear then empties them in the
+    /// image
+    Harvest {
+        #[arg(long)]
+        clear: bool,
+        /// The image (default: the newest run's disk, its meta.txt)
+        image: Option<String>,
+        /// Where the logs go (default: the newest run's macos-logs)
+        outdir: Option<String>,
+    },
     /// A run's log archive by content: the store is <runs>/../shared/uuidtext/<sha256>, the run's
     /// logarchive/refs.tsv its map
     Logarchive {
@@ -737,6 +748,12 @@ pub fn main() -> ExitCode {
         Command::Debug {
             command: DebugCommand::BootVisual { runner, seconds },
         } => with_env(|env, _| debug::boot_visual(env, &runner, seconds)),
+        #[cfg(unix)]
+        Command::Debug {
+            command: DebugCommand::Harvest { clear, image, outdir },
+        } => with_env(|env, sys| {
+            run::harvest::harvest(env, sys, clear, image.as_deref(), outdir.as_deref()).map(|()| ExitCode::SUCCESS)
+        }),
         #[cfg(unix)]
         Command::Debug {
             command: DebugCommand::Logarchive { what },

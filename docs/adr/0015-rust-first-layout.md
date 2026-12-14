@@ -168,6 +168,7 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | `tools/net/beringia-net.sh` | `beringia net up\|down\|status` (`crates/cli/src/run/net.rs`); an experiment's actions get `BERINGIA_CLI` |
 | `tools/archive/logarchive_cas.py` store and assemble (migrate, a one-time move, removed) | `beringia debug logarchive store\|assemble` (`crates/cli/src/run/logarchive.rs`); mirror and refs-missing stay with `tools/docs/archive_runs.py` until step 9 |
 | `tools/disk/container-mount.sh` | `beringia image mount [-o ro\|readwrite] IMAGE MOUNTPOINT`, `-u MOUNTPOINT` (`crates/cli/src/run/mount.rs`) |
+| `tools/debug/harvest.sh` | `beringia debug harvest [--clear] [IMAGE] [OUTDIR]` (`crates/cli/src/run/harvest.rs`): its own private mount namespace, the store in-process through `debug logarchive` as the run's owner |
 
 ## Where things moved (step 5, the entries, 2026-12-14)
 

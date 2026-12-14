@@ -610,7 +610,7 @@ image is in use while XNU runs), copy them out as root (`beringia experiment` do
 
 ```sh
 sudo env BERINGIA_UNIFIEDLOG=/path/to/unifiedlog_iterator BERINGIA_APFS_KO=/path/to/linux-apfs-rw/apfs.ko \
-  tools/debug/harvest.sh            # the newest run's disk (its meta.txt) into its macos-logs/
+  beringia debug harvest            # the newest run's disk (its meta.txt) into its macos-logs/
 ```
 
 It mounts the image read-only with linux-apfs-rw inside a private mount namespace (a mount in the shared namespace
@@ -627,7 +627,7 @@ in memory until then; `beringia experiment` waits `--settle` seconds (default 30
 
 ### Migrated log archives (`refs.tsv`)
 
-`harvest.sh` now stores the archive's files by SHA-256 under `<runs>/../shared/uuidtext/` and leaves
+`beringia debug harvest` now stores the archive's files by SHA-256 under `<runs>/../shared/uuidtext/` and leaves
 `logarchive/refs.tsv` in the run (`path<TAB>sha256` per line; `dsc/` and the uuidtext directories). To decode such a
 run, assemble a symlink tree first:
 

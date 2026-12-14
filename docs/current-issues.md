@@ -466,7 +466,7 @@ call was 225 us, of a forwarded interrupt 300 us.)
   (`selftest_trip_ns`).
 - **Thread dump** (`echo 1 > /sys/module/beringia_xnu/parameters/dump`), `tools/debug/symbolize.py`, and fatal
   userspace exception logging (hosted patch 0036); since patch 0046 also user stacks (`dump=NAME`, named with
-  `tools/debug/dyldsym.py`) and user-memory peeks. macOS's own logs: `tools/debug/harvest.sh`.
+  `tools/debug/dyldsym.py`) and user-memory peeks. macOS's own logs: `beringia debug harvest`.
 - **One experiment at a time**: `beringia experiment` takes a lock, boots a fresh copy of the golden image,
   takes screenshots, runs timed actions (`--do`), stops the run in order (patch 0047) and keeps everything in the run
   directory; `tools/debug/run-files.sh` reads files from a run's image afterwards.

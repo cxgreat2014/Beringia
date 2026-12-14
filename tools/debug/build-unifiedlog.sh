@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Build Mandiant's unifiedlog_iterator (macos-UnifiedLogs, Apache-2.0; a program of its own, run by
-# tools/debug/harvest.sh) at the pinned commit: it decodes a run's unified log into unifiedlog.jsonl.gz, which
+# beringia debug harvest) at the pinned commit: it decodes a run's unified log into unifiedlog.jsonl.gz, which
 # tools/disk/warm-golden.sh judges each warm-up boot by. Run as your user.
 #
 #   tools/debug/build-unifiedlog.sh   ->  $BERINGIA_UNIFIEDLOGS/unifiedlog_iterator, its LICENSE beside it

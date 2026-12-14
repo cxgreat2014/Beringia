@@ -404,7 +404,8 @@ fn finish(sys: &Sys, run: &mut Run) {
         side.stop();
     }
     if run.run_dir.is_some() {
-        let _ = Command::new(run.root.join("tools/debug/harvest.sh"))
+        let _ = Command::new(exe())
+            .args(["debug", "harvest"])
             .stdout(to_file(&run.log_dir.join("harvest.log")))
             .stderr(Stdio::null())
             .status();
@@ -504,7 +505,12 @@ mod tests {
         assert!(c.contains("check_artifacts.py"));
         assert!(c.contains("display::prereq"));
         let fin = &c[c.find("fn finish(").unwrap()..];
-        for must in ["\"stop\", \"--run\"", "\"net\", \"down\"", "side.stop()", "harvest.sh"] {
+        for must in [
+            "\"stop\", \"--run\"",
+            "\"net\", \"down\"",
+            "side.stop()",
+            "\"debug\", \"harvest\"",
+        ] {
             assert!(fin.contains(must), "{must} in finish");
         }
         // stop before the network goes down (tests/tools/test_desktop_shutdown_order.py)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-# Crash and throttle counts per launchd service from a decoded unified log (tools/debug/harvest.sh's
+# Crash and throttle counts per launchd service from a decoded unified log (beringia debug harvest's
 # unifiedlog.jsonl.gz). launchd logs a service's exit with the service as the entry's subsystem, e.g.
 # "gui/501/com.apple.iconservices.iconservicesagent [1094]" and "exited due to SIGSEGV | sent by exc handler[1094] ...".
 #

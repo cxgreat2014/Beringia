@@ -28,7 +28,7 @@ pub const PINS: &[(&str, &str)] = &[
     ("AUDK_COMMIT", "dfd5516702b4911f1fc1919a429d637b456df913"),
     ("APFSPROGS_GIT", "https://github.com/eafer/apfsprogs.git"), // mkapfs and apfsck, for the system image
     ("APFSPROGS_COMMIT", "3721463ba7f539e532907bc1d10ed5b9a97d0449"), // v0.2.1, + tools/disk/apfsprogs/*.patch
-    ("UNIFIEDLOGS_GIT", "https://github.com/mandiant/macos-UnifiedLogs.git"), // unifiedlog_iterator, for harvest.sh
+    ("UNIFIEDLOGS_GIT", "https://github.com/mandiant/macos-UnifiedLogs.git"), // unifiedlog_iterator, for beringia debug harvest
     ("UNIFIEDLOGS_COMMIT", "8d543d98acdee2ecb6aecdad7044b304f8378ec6"), // main of 2025 (docs/debugging.md); Apache-2.0
 ];
 
@@ -292,7 +292,7 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
     r.fill("BERINGIA_APFSPROGS", format!("{w}/deps/apfsprogs")); // tools/disk/build-apfsprogs.sh
     r.fill("BERINGIA_UNIFIEDLOGS", format!("{w}/deps/macos-UnifiedLogs")); // tools/debug/build-unifiedlog.sh
     let ul = r.get("BERINGIA_UNIFIEDLOGS").to_string();
-    r.fill("BERINGIA_UNIFIEDLOG", format!("{ul}/unifiedlog_iterator")); // harvest.sh's decoder (a release ships it)
+    r.fill("BERINGIA_UNIFIEDLOG", format!("{ul}/unifiedlog_iterator")); // beringia debug harvest's decoder (a release ships it)
     r.fill("BERINGIA_FAKEROOT", format!("{w}/fakeroot")); // the header-only SDK root XNU compiles against
     r.fill("BERINGIA_XNU_SRC", format!("{w}/src/xnu")); // pristine tag + patches/xnu/series applied
     r.fill("BERINGIA_BUILD", format!("{w}/build"));

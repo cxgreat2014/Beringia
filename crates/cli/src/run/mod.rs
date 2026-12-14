@@ -8,6 +8,7 @@ pub mod demo;
 pub mod disk;
 pub mod experiment;
 pub mod fb;
+pub mod harvest;
 pub mod host_settings;
 pub mod lock;
 pub mod logarchive;

@@ -28,7 +28,7 @@
 #     CPU at WARM_MIN_IDLE percent or more; default 2 and 85), at least WARM_MIN_SECS (300; WARM_NEXT_MIN_SECS, 120,
 #     for the boots after the first) and at most WARM_MAX_SECS (2400): past that nothing is sealed;
 #  4. shuts macOS down orderly (beringia stop --run must say so), keeps that boot's logs in its run directory and
-#     clears them from the image (tools/debug/harvest.sh --clear): a run's logs are its own;
+#     clears them from the image (beringia debug harvest --clear): a run's logs are its own;
 #  5. reads that boot's unified log for first-time work (tools/disk/warm-converged.py) and goes back to 3 while there
 #     is some, WARM_MAX_BOOTS (3) boots at most: an image that has not converged by then is not sealed. Then every
 #     other diagnostic report is cleared;
@@ -134,7 +134,7 @@ while :; do
 	[ "$settled" = 1 ] || fail "the hosted CPUs did not settle within $max_secs s (settle-$n.txt)"
 
 	say "boot $n's logs: kept in $run_dir/macos-logs, cleared from the image"
-	"$root/tools/debug/harvest.sh" --clear "$tmp" "$run_dir/macos-logs" > "$ev/harvest-$n.log" 2>&1 || fail "harvest --clear (harvest-$n.log)"
+	"$BERINGIA_CLI" debug harvest --clear "$tmp" "$run_dir/macos-logs" > "$ev/harvest-$n.log" 2>&1 || fail "harvest --clear (harvest-$n.log)"
 	rc=0
 	python3 -I "$root/tools/disk/warm-converged.py" "$run_dir/macos-logs/unifiedlog.jsonl.gz" > "$ev/converged-$n.txt" 2>&1 || rc=$?
 	sed "s/^/  boot $n: /" "$ev/converged-$n.txt" | tee -a "$ev/warm.log"

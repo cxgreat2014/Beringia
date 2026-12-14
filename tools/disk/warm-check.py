@@ -13,7 +13,7 @@ image, and refuses to seal one that fails. What it looks for, and why (docs/rese
   autologin     loginwindow's autoLoginUser and /etc/kcpassword
   logged-in     the user's login keychain: loginwindow creates it at the first login ("Creating login keychain"), so
                 an image without it has never been logged in to and every run would pay the first login again
-  logs-cleared  no unified log, launchd log or diagnostic report of the warm-up boot (tools/debug/harvest.sh --clear,
+  logs-cleared  no unified log, launchd log or diagnostic report of the warm-up boot (beringia debug harvest --clear,
                 and warm-golden.sh for the reports that are not crash reports): a run's logs are its own
 
 Prints one line per check; exit 1 when any fails."""

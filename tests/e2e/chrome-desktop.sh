@@ -18,7 +18,7 @@
 # the Windows folders (tools/net/beringia-share.sh) read and written both ways; Safari loading a page served on the
 # link (beringiaN); Notes, Calculator, TextEdit and System Settings opening their windows.
 # After the shutdown: a clean halt (shut down on request, no XNU panic in the run) and both modules unloaded; no BUG, Oops, WARNING or stall in Linux's log; no crash and no launchd throttling
-# of iconservicesagent, WindowServer, the Dock or Finder in the unified log (tools/debug/harvest.sh); no process
+# of iconservicesagent, WindowServer, the Dock or Finder in the unified log (beringia debug harvest); no process
 # spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed; no process with three
 # or more of them.
 #
@@ -462,7 +462,7 @@ if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
 else res linux-log-clean FAIL "$n lines in e2e/dmesg-after-stop.txt"; fi
 
 img=$(sed -n 's/^disk=//p' "$rd/meta.txt")
-timeout 1200 "$root/tools/debug/harvest.sh" "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
+timeout 1200 "$BERINGIA_CLI" debug harvest "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
 ul=$rd/macos-logs/unifiedlog.jsonl.gz
 bt=com.apple.server.bluetooth.general.xpc
 if [ -s "$ul" ]; then

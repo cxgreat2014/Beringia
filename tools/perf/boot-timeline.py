@@ -15,7 +15,7 @@ Each source is put on it:
   console line arrives later, never earlier). Without such lines t0 is the printk time of "xnu: entering vstart".
 - a trace.txt alone (no host time): a line lies between the anchors around it: vstart (0), the System Event lines, and
   the loader's statistics blocks (block k is printed at k x stats_secs).
-- the unified log (RUN/macos-logs/unifiedlog.jsonl.gz, from tools/debug/harvest.sh): its timestamps are the guest's
+- the unified log (RUN/macos-logs/unifiedlog.jsonl.gz, from beringia debug harvest): its timestamps are the guest's
   calendar as the decoder rebuilds it from the timesync records, and timed steps that calendar during the boot. The
   offsets come from the timesync records (RUN/macos-logs/logarchive/timesync), else from timed's own "cmd,apply,src,
   settimeofday,...,mach,M,adjust,A,...,after_m,M2" lines, else from launchd lines found in both the console and the

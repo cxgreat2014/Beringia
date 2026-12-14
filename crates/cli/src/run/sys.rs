@@ -65,6 +65,32 @@ impl Sys {
         self.path(p).exists()
     }
 
+    /// A private mount namespace for this process from here on (unshare -m --propagation private): what it mounts
+    /// does not leak into other namespaces, where WSL's services keep copies that hold the device busy. Nothing for a
+    /// test's machine.
+    pub fn private_mounts(&self) -> Result<(), String> {
+        if self.root != Path::new("/") {
+            return Ok(());
+        }
+        // SAFETY: unshare and mount with constant, NUL-terminated arguments; this process has one thread here.
+        unsafe {
+            if libc::unshare(libc::CLONE_NEWNS) != 0 {
+                return Err(format!("unshare: {}", io::Error::last_os_error()));
+            }
+            if libc::mount(
+                c"none".as_ptr(),
+                c"/".as_ptr(),
+                std::ptr::null(),
+                libc::MS_REC | libc::MS_PRIVATE,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(format!("mount --make-rprivate /: {}", io::Error::last_os_error()));
+            }
+        }
+        Ok(())
+    }
+
     /// One of the system's programs, as a command to run.
     pub fn tool(&self, name: &str) -> Command {
         Command::new(name)

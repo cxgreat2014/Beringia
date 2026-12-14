@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The unified log's decoder where a user's machine has it: BERINGIA_UNIFIEDLOG defaults to the program
-tools/debug/build-unifiedlog.sh builds and a release ships (work/deps/macos-UnifiedLogs); without it harvest.sh wrote
+tools/debug/build-unifiedlog.sh builds and a release ships (work/deps/macos-UnifiedLogs); without it beringia debug harvest wrote
 no unifiedlog.jsonl.gz and warm-golden.sh could not judge a warm-up boot (job g5c3-newmachine-8)."""
 import os
 import pathlib

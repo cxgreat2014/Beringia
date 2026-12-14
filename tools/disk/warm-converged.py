@@ -4,7 +4,7 @@
 
     warm-converged.py UNIFIEDLOG
 
-UNIFIEDLOG is the boot's decoded unified log (tools/debug/harvest.sh: unifiedlog.jsonl.gz, one JSON object per entry
+UNIFIEDLOG is the boot's decoded unified log (beringia debug harvest: unifiedlog.jsonl.gz, one JSON object per entry
 after a header line; plain or gzip). tools/disk/warm-golden.sh boots the image again until this says a boot did none:
 every run is a snapshot of the golden image and is thrown away, so first-time work the golden image still holds is paid
 by every run, where a Mac pays it once. What counts (docs/research/2026-12-12-boot-record.md, section 9):

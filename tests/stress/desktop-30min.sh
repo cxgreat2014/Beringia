@@ -19,7 +19,7 @@
 # (/proc/stat), Linux's log; every 30 s a new ssh connection; every 60 s the framebuffer against the minute before
 # (tests/e2e/fbcheck.py); the watchdog's marker and incidents. At the end: the same WindowServer, Dock, Finder and
 # Chrome processes as at the start; a clean halt, both modules unloaded, Linux's log clean, macOS's logs harvested
-# (tools/debug/harvest.sh, the system's and each user's crash reports); no crash report written during the run, except
+# (beringia debug harvest, the system's and each user's crash reports); no crash report written during the run, except
 # from a process that BERINGIA_STRESS_ALLOW names (an extended regular expression of process names, default none);
 # iconservicesagent, WindowServer, the Dock, Finder and Chrome neither crashed nor throttled by launchd
 # (tests/e2e/logcheck.py).
@@ -342,7 +342,7 @@ if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
 else res linux-log-clean FAIL "$n lines in stress/dmesg-after-stop.txt"; fi
 
 img=$(sed -n 's/^disk=//p' "$rd/meta.txt")
-timeout 1200 "$root/tools/debug/harvest.sh" "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
+timeout 1200 "$BERINGIA_CLI" debug harvest "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
 ul=$rd/macos-logs/unifiedlog.jsonl.gz
 if [ -s "$ul" ]; then
 	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" "$ul" \
@@ -358,9 +358,9 @@ if [ -s "$ul" ]; then
 else
 	res desktop-services-stable SKIP "no decoded unified log (BERINGIA_UNIFIEDLOG; see $out/harvest.txt)"
 fi
-# Crash reports, by process: harvest.sh copies the system's and each user's into one directory; .diag files are not
+# Crash reports, by process: beringia debug harvest copies the system's and each user's into one directory; .diag files are not
 # crashes. Only reports written during this run: an image can carry reports of its own build or of an earlier boot
-# (harvest.sh keeps their times).
+# (beringia debug harvest keeps their times).
 since=$(date -d "@$started" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 1970-01-01)
 list=$(find "$rd/macos-logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -newermt "$since" -printf '%f\n' 2>/dev/null | sed -E 's/[-_][0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6,}(\.[0-9]+)?\.ips$//' | sort)
 not_allowed() { if [ -n "$allow" ]; then grep -v -E "^($allow)\$"; else cat; fi; }

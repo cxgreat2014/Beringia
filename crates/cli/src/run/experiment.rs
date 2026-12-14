@@ -422,7 +422,7 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
 
     if o.keep {
         log(&format!(
-            "left running (--keep-running): end it with{instance} beringia stop --run, then tools/debug/harvest.sh"
+            "left running (--keep-running): end it with{instance} beringia stop --run, then beringia debug harvest"
         ));
         return Ok(());
     }
@@ -470,7 +470,8 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
         log("no apfs module: the harvest will fail");
     }
     let harvested = sys
-        .tool(&root.join("tools/debug/harvest.sh").display().to_string())
+        .tool(&std::env::current_exe().unwrap_or_default().display().to_string())
+        .args(["debug", "harvest"])
         .args([&copy, &format!("{run_dir}/macos-logs")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())

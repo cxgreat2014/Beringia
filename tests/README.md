@@ -52,7 +52,7 @@ The exit status is 0 only if no check failed. It takes about ten minutes with th
 | `safari-loads-page` | Safari, which the image carries (`tools/disk/build-container.sh`), opens a page the test serves from Linux on `beringia0` (no internet needed): its script reports Safari's user agent back, and the middle of the screen turns to the page's colour (more than 50% of it changes). An image without `/Applications/Safari.app` fails. Needs ssh |
 | `apps-open` | Notes, Calculator, TextEdit and System Settings, opened over ssh with `open -a`, each have a process and an on-screen window in WindowServer's list (`tools/macos/cgprobe` through `sudo`). Needs ssh |
 | `clean-halt`, `modules-unloaded`, `linux-log-clean` | `stop.sh` shut XNU down and halted it (launchd's path or the kernel's), and the run's kernel log has no XNU panic (`beringia_panicked`, scripts/lib/env.sh: a panic leaves the loader `halted` too); both modules unloaded (otherwise the rest is skipped); no BUG, Oops, WARNING or stall in Linux's log after the shutdown |
-| `desktop-services-stable` | iconservicesagent, WindowServer, the Dock and Finder neither crashed nor were throttled by launchd (unified log, through `tools/debug/harvest.sh` and `tests/e2e/logcheck.py`) |
+| `desktop-services-stable` | iconservicesagent, WindowServer, the Dock and Finder neither crashed nor were throttled by launchd (unified log, through `beringia debug harvest` and `tests/e2e/logcheck.py`) |
 | `no-bluetooth-spin` | launchd logged fewer than 1000 failed lookups of `com.apple.server.bluetooth.general.xpc` in the whole run (`logcheck.py --lookups`); ContextStoreAgent and tipsd made about 1.3 million each before `hosted-settings.py` disabled them |
 | `not-a-first-login` | the run's unified log holds one boot, no `UserAccountUpdater` line says `was newUser: true`, and launchd spawned Dock within 10 s of loginwindow's first `SASetSessionState` (`tools/debug/login_check.py`): the run booted the warm golden image, not a system that logs in for the first time (`docs/research/2026-12-08-first-login-black-screen.md`) |
 | `chrome-requested-url` | Chrome's own log has a request for URL's host |
@@ -199,7 +199,7 @@ was killed; the run directory's `incident-*.txt` and console log tell which.
 | `vm-never-reset` | the watchdog's marker named the run at every sample, and the watchdog recorded no incident |
 | `clean-halt`, `modules-unloaded`, `linux-log-clean` | as in the end-to-end test |
 | `desktop-services-stable` | iconservicesagent, WindowServer, the Dock, Finder and Chrome neither crashed nor were throttled by launchd (`tests/e2e/logcheck.py`) |
-| `crash-reports` | no crash report (`.ips`) written during the run, the system's or a user's (both copied by `tools/debug/harvest.sh`), except from a process that `BERINGIA_STRESS_ALLOW` names (an extended regular expression; default none) |
+| `crash-reports` | no crash report (`.ips`) written during the run, the system's or a user's (both copied by `beringia debug harvest`), except from a process that `BERINGIA_STRESS_ALLOW` names (an extended regular expression; default none) |
 | `launchd-exits`, `launchd-throttled`, `last-front` | (information) services launchd saw exit on a signal or throttled; the frontmost application at the end |
 
 Not in the default lists: Dictionary and Notes (the notes from when the test was written: Dictionary crashed when it

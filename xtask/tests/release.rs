@@ -214,7 +214,7 @@ fn a_runpath_of_the_building_machine_is_refused() {
     assert_eq!(foreign_runpath(" 0x01 (NEEDED)  Shared library: [libc.so.6]\n"), None);
 }
 
-/// G5c.3: the warm-up judges its boots by the unified log, which harvest.sh decodes with unifiedlog_iterator: a release
+/// G5c.3: the warm-up judges its boots by the unified log, which beringia debug harvest decodes with unifiedlog_iterator: a release
 /// ships it with its licence (job g5c3-newmachine-8: no unifiedlog.jsonl.gz on the runtime distribution).
 #[test]
 fn a_release_ships_the_unified_logs_decoder() {

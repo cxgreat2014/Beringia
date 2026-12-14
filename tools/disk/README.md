@@ -65,7 +65,7 @@ every process start about 17 ms of CPU time. The four files Apple ships on the d
 and three of `/usr/lib/system`) are listed with `--all` only. Exit 0 with none, 1 with some, 2 without a cache.
 `build-container.sh` leaves such files out of the System volume and checks the volume again before it unmounts it.
 
-`warm-converged.py UNIFIEDLOG` reads a boot's decoded unified log (`tools/debug/harvest.sh`) for work that only a
+`warm-converged.py UNIFIEDLOG` reads a boot's decoded unified log (`beringia debug harvest`) for work that only a
 first boot does: the login keychain being made, the aerial wallpaper's full-length video being fetched, the
 wallpaper's first frame missing from its image cache. Every run is a snapshot of the golden image, so first-time work
 the golden image still holds is paid by every run. `warm-golden.sh` boots the image again until this finds none

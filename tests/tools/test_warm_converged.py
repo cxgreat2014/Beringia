@@ -84,7 +84,7 @@ class WarmGoldenBootsToAFixedPointTest(unittest.TestCase):
         loop = t.index("while :; do\n\tn=$((n + 1))")
         boot = t.index('"$BERINGIA_CLI" boot', loop)
         stop = t.index('"$BERINGIA_CLI" stop --run', boot)
-        harvest = t.index("tools/debug/harvest.sh\" --clear", stop)
+        harvest = t.index("debug harvest --clear", stop)
         judge = t.index("tools/disk/warm-converged.py", harvest)
         done = t.index("\ndone\n", judge)
         seal = t.index('mv "$tmp" "$out"')
