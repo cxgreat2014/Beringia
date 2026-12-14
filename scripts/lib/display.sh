@@ -30,8 +30,24 @@ display_dzn=$BERINGIA_WORK/gpu/dzn
 display_audiod=$BERINGIA_ROOT/tools/audio/beringia-audiod
 display_windows=$BERINGIA_BUILD/windows/beringia-windows.exe
 display_relay=$BERINGIA_BUILD/windows/beringia-relay
-# one copy per instance: an instance's run never replaces the program another instance's window is running
-display_windows_win=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/beringia-windows$BERINGIA_SFX.exe}
+# The Windows directory the window's program is copied to and runs from: BERINGIA_WIN_DIR (a development machine's
+# local.env), else the control panel's own %LOCALAPPDATA%\Beringia (docs/control-panel.md), asked of Windows by
+# display_find_win_dir (a user's machine has no local.env). One copy per instance: an instance's run never replaces
+# the program another instance's window is running.
+display_win_dir=${BERINGIA_WIN_DIR:-}
+display_windows_win=${display_win_dir:+$display_win_dir/beringia-windows$BERINGIA_SFX.exe}
+display_find_win_dir() {
+	local d
+	if [ -z "$display_win_dir" ]; then
+		# from a Windows directory: cmd.exe refuses a WSL one as its current directory
+		d=$(cd /mnt/c 2> /dev/null || exit; cmd.exe /d /c 'echo %LOCALAPPDATA%' 2> /dev/null | tr -d '\r')
+		case $d in '' | %*) return 1 ;; esac
+		d=$(wslpath -u "$d") && [ -n "$d" ] || return 1
+		display_win_dir=$d/Beringia
+	fi
+	mkdir -p "$display_win_dir" || return 1
+	display_windows_win=$display_win_dir/beringia-windows$BERINGIA_SFX.exe
+}
 display_window_pid=''
 display_relay_pid=''
 display_gpud_pid=''
@@ -45,9 +61,9 @@ display_prereq() {
 	for f in "$display_windows" "$display_relay"; do
 		[ -e "$f" ] || { echo "missing: $f (as the tree's owner: cargo xtask windows)"; return 1; }
 	done
-	[ -d "${BERINGIA_WIN_DIR:-}" ] || { echo "BERINGIA_WIN_DIR (local.env) is not a directory: the window runs from there"; return 1; }
 	grep -qs '^enabled' /proc/sys/fs/binfmt_misc/WSLInterop* && command -v wslinfo > /dev/null && command -v wsl.exe > /dev/null ||
 		{ echo "WSL cannot start Windows programs here (interop, wslinfo, wsl.exe): the desktop's window is one"; return 1; }
+	display_find_win_dir || { echo "no Windows directory for the window's program (BERINGIA_WIN_DIR, else %LOCALAPPDATA%\\Beringia)"; return 1; }
 	[ -d /mnt/wslg ] || { echo "no /mnt/wslg: the relay runs in WSLg's system distribution"; return 1; }
 	return 0
 }
@@ -59,10 +75,11 @@ display_window_start() {
 	local dir=$1 tag=$2 inst=${BERINGIA_INSTANCE:-0} vm sock
 	shift 2
 	vm=$(wslinfo --vm-id -n)
+	display_find_win_dir || { echo "no Windows directory for the window's program" >&2; return 1; }
 	# the window first: it shows that macOS is starting, then its desktop
 	cmp -s "$display_windows" "$display_windows_win" || cp "$display_windows" "$display_windows_win" ||
 		{ echo "cannot copy the window's program to $display_windows_win" >&2; return 1; }
-	( cd "$BERINGIA_WIN_DIR" || exit 1
+	( cd "$display_win_dir" || exit 1
 	  [ -z "${BERINGIA_WINDOWS_DUMP:-}" ] || export WSLENV=${WSLENV:+$WSLENV:}BERINGIA_WINDOWS_DUMP/p:BERINGIA_WINDOWS_DUMP_MS
 	  exec "$display_windows_win" --instance "$inst" --vm "$vm" "$@" < /dev/null
 	) > "$dir/windows-$tag.log" 2>&1 &

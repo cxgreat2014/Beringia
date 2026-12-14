@@ -67,6 +67,11 @@ def check(names, repo: Path, work: Path, build: Path,
     return sorted((name, error) for name, entries in by_name.items() for error in entries)
 
 
+def release_tree(root: Path) -> bool:
+    """A release's runtime (/opt/beringia): `xtask release` wrote RELEASE into a `git archive` of its commit."""
+    return (root / "RELEASE").is_file() and not (root / ".git").exists()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="check artifact freshness")
     choice = parser.add_mutually_exclusive_group(required=True)
@@ -76,6 +81,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--registry", metavar="PATH", help="a JSON registry override (tests)")
     args = parser.parse_args(argv)
+
+    if release_tree(REPO_ROOT):
+        # its prebuilt artifacts are the release's own commit's: xtask release built them and --check checked them;
+        # there is no tree to compare them with
+        commit = next((l.split("=", 1)[1] for l in (REPO_ROOT / "RELEASE").read_text().splitlines()
+                       if l.startswith("commit=")), "?")
+        print(f"artifacts: a release's runtime (commit {commit}): its prebuilt artifacts are that commit's")
+        return 0
 
     try:
         repo, work, build = paths_from_env()
