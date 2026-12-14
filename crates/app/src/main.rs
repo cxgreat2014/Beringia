@@ -29,9 +29,26 @@ struct Window {
 
 impl Window {
     fn new(cc: &eframe::CreationContext<'_>, raise: Arc<AtomicBool>) -> Self {
-        // beringia in WSL: BERINGIA_WSL_DISTRO (default: WSL's default distribution), BERINGIA_CLI (default: beringia)
+        // beringia in WSL: BERINGIA_WSL_DISTRO, else the runtime's distribution (Beringia) when there is one, else WSL's
+        // default distribution (a development machine); BERINGIA_CLI (default: beringia)
+        #[cfg(windows)]
+        let runtime = || {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("wsl.exe")
+                .args(["-l", "-q"])
+                .creation_flags(0x0800_0000)
+                .output()
+                .ok()
+                .filter(|o| beringia_app::backend::wsl::lists_runtime_distro(&o.stdout))
+                .map(|_| beringia_app::backend::wsl::RUNTIME_DISTRO.to_string())
+        };
+        #[cfg(not(windows))]
+        let runtime = || None::<String>;
         let cmd = WslCommand {
-            distro: std::env::var("BERINGIA_WSL_DISTRO").ok().filter(|d| !d.is_empty()),
+            distro: std::env::var("BERINGIA_WSL_DISTRO")
+                .ok()
+                .filter(|d| !d.is_empty())
+                .or_else(runtime),
             cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
         };
         let backend = WslBackend::new(cmd);

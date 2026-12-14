@@ -123,3 +123,76 @@ fn the_running_program_itself_can_be_swapped() {
     std::fs::remove_file(&exe).unwrap();
     std::fs::rename(&old, &exe).unwrap();
 }
+
+/// G5c.1: the runtime package of a release, for this machine's WSL kernel (xtask release names it).
+#[test]
+fn the_runtime_for_this_kernel() {
+    use beringia_app::selfupdate::{runtime_asset, runtime_name};
+    let k = "6.18.58.1-microsoft-standard-WSL2";
+    assert_eq!(
+        runtime_name("1.2.0", k),
+        format!("beringia-runtime-1.2.0-wsl{k}.tar.zst")
+    );
+    let json = format!(
+        r#"{{"tag_name": "v1.2.0", "assets": [
+            {{"name": "beringia.exe", "size": 9, "browser_download_url": "https://x/beringia.exe"}},
+            {{"name": "beringia-runtime-1.2.0-wsl{k}.tar.zst", "size": 7, "browser_download_url": "https://x/rt"}},
+            {{"name": "beringia-runtime-1.2.0-wsl6.6.0-other.tar.zst", "size": 5, "browser_download_url": "https://x/o"}}]}}"#
+    );
+    assert_eq!(
+        runtime_asset(&json, "1.2.0", k),
+        Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7))
+    );
+    assert_eq!(runtime_asset(&json, "1.2.0", "6.1.0-none"), None);
+}
+
+/// G5c.1: the runtime's update in the distribution: /opt/beringia replaced whole from the package, refused while
+/// macOS runs (its modules loaded).
+#[cfg(unix)]
+#[test]
+fn the_runtime_update_replaces_opt_beringia() {
+    use beringia_app::selfupdate::runtime_script;
+    use std::process::Command;
+    let d = std::env::temp_dir().join(format!("rt-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let stage = d.join("stage/opt/beringia");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join("RELEASE"), "version=1.2.0\n").unwrap();
+    let pkg = d.join("pkg.tar.zst");
+    let ok = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "tar -C {}/stage -cf - . | zstd -q -o {}",
+            d.display(),
+            pkg.display()
+        ))
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let root = d.join("root");
+    std::fs::create_dir_all(root.join("opt/beringia")).unwrap();
+    std::fs::write(root.join("opt/beringia/RELEASE"), "version=1.0.0\n").unwrap();
+    std::fs::write(root.join("opt/beringia/stale"), "x").unwrap();
+    let modules = d.join("modules");
+    std::fs::write(&modules, "apfs 1 0 - Live 0x0\n").unwrap();
+    let run = |m: &std::path::Path| {
+        Command::new("sh")
+            .arg("-c")
+            .arg(runtime_script(
+                &pkg.to_string_lossy(),
+                &root.to_string_lossy(),
+                &m.to_string_lossy(),
+            ))
+            .status()
+            .unwrap()
+    };
+    assert!(run(&modules).success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("opt/beringia/RELEASE")).unwrap(),
+        "version=1.2.0\n"
+    );
+    assert!(!root.join("opt/beringia/stale").exists());
+    std::fs::write(&modules, "beringia_xnu 1 0 - Live 0x0\n").unwrap();
+    assert!(!run(&modules).success(), "applied while macOS runs");
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -57,7 +57,8 @@ deleted.
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk. Building it from the
   downloaded package on a machine without one needs a booted macOS once (Apple's `RawImagePatch` restores the OS
   cryptex): a bootstrap stage, with the runtime package (r0 install plan B1, B3).
-- Beringia's own update replaces `beringia.exe` only; what runs in WSL comes with the runtime package (B1).
+- Importing the runtime package on a machine that has no Beringia distribution yet (`wsl --import Beringia ...`,
+  `docs/release.md`) is not a button yet (r0 install plan B2, host preparation).
 
 ## Updates
 
@@ -66,6 +67,11 @@ deleted.
 `beringia.exe` and `SHA256SUMS` (`docs/release.md`). 更新 fetches the program next to the running one, checks its
 SHA-256 against the release's line, renames the running program to `beringia.exe.old` and puts the new one in its place
 (Windows lets a running program be renamed, not overwritten); it runs from the next start, which removes the `.old`.
+What runs in WSL comes with it: the release's runtime package for this machine's WSL kernel
+(`beringia-runtime-<version>-wsl<kernel>.tar.zst`, its SHA-256 from the same `SHA256SUMS`) replaces `/opt/beringia` in
+the distribution as root, refused while macOS runs, and `beringia setup --only runtime.link` links its artifacts again.
+A release without a runtime for the kernel updates the program alone and says so in the log. The panel works with the
+distribution named `Beringia` when there is one (`BERINGIA_WSL_DISTRO` names another; else WSL's default).
 The three switches are this program's settings, kept with the others: 自动检查更新 (the check at start), 自动下载更新
 (a macOS update's package starts downloading by itself, once a run of the panel, when one is offered; off by default:
 it is 18 GB), 安装前自动建快照 (a snapshot of the system disk, kind "update", before a macOS update is installed).

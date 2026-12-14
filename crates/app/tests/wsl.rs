@@ -289,3 +289,13 @@ fn macos_install_lines_and_the_packages_path() {
     assert_eq!(wsl_path(r"D:\x").as_deref(), Some("/mnt/d/x"));
     assert_eq!(wsl_path(r"\\server\share\x"), None);
 }
+
+/// G5c.1: the panel uses the runtime's distribution when `wsl -l -q` lists it (UTF-16, as wsl.exe writes).
+#[test]
+fn the_runtime_distribution_is_found_in_wsls_list() {
+    use beringia_app::backend::wsl::lists_runtime_distro;
+    let utf16 = |s: &str| s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>();
+    assert!(lists_runtime_distro(&utf16("Ubuntu-24.04\r\nBeringia\r\n")));
+    assert!(!lists_runtime_distro(&utf16("Ubuntu-24.04\r\nBeringiaTest\r\n")));
+    assert!(!lists_runtime_distro(b""));
+}

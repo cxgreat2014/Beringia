@@ -4,7 +4,9 @@
 //! download folder, checked against its line in SHA256SUMS, and put in place of the running one: Windows lets a
 //! running program be renamed but not overwritten, so beringia.exe goes to beringia.exe.old and the new file takes its
 //! name; it runs from the next start, which removes the .old. What runs in WSL (the modules, beringia-gpud, …) comes
-//! with the runtime package (r0 install plan B1), not from here yet.
+//! with the release's runtime package for this machine's WSL kernel (`cargo xtask release`): /opt/beringia in the
+//! Beringia distribution is replaced from it while macOS is off ([`runtime_script`]), then linked again (`beringia
+//! setup --only runtime.link`).
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -12,9 +14,43 @@ use serde::Deserialize;
 /// The repository whose releases are Beringia's (README.md's).
 pub const REPO: &str = "cxgreat2014/Beringia";
 
-/// Where the newest release is asked for.
+/// Where the newest release is asked for (BERINGIA_RELEASES_URL names another answer of the same form: a mirror).
 pub fn latest_url() -> String {
-    format!("https://api.github.com/repos/{REPO}/releases/latest")
+    std::env::var("BERINGIA_RELEASES_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"))
+}
+
+/// The runtime package's name in a release (xtask::release::package_name).
+pub fn runtime_name(version: &str, kernel: &str) -> String {
+    format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
+}
+
+/// The release's runtime package for this WSL kernel: (name, URL, size), or None when it has none for it.
+pub fn runtime_asset(json: &str, version: &str, kernel: &str) -> Option<(String, String, u64)> {
+    let r: Release = serde_json::from_str(json).ok()?;
+    let name = runtime_name(version, kernel);
+    let a = r.assets.into_iter().find(|a| a.name == name)?;
+    Some((name, a.browser_download_url, a.size))
+}
+
+/// The shell script (as root, in the distribution) that puts a runtime package's /opt/beringia in place of the
+/// running one: refused while macOS runs (a beringia_ module in `modules`, /proc/modules), unpacked beside it, checked
+/// (its RELEASE), then swapped. `root` is "" for the distribution's own root (a test's directory otherwise).
+pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    format!(
+        "set -e; o={r}/opt/beringia; n=$o.new\n\
+         if grep -q '^beringia_' {m}; then echo 'macOS is running: shut it down first' >&2; exit 3; fi\n\
+         rm -rf \"$n\" \"$o.old\"; mkdir -p \"$n\"\n\
+         tar --zstd -xf {p} -C \"$n\" --strip-components=3 ./opt/beringia\n\
+         [ -f \"$n/RELEASE\" ] || {{ echo 'the package has no opt/beringia/RELEASE' >&2; rm -rf \"$n\"; exit 4; }}\n\
+         if [ -e \"$o\" ]; then mv \"$o\" \"$o.old\"; fi; mv \"$n\" \"$o\"; rm -rf \"$o.old\"\n",
+        r = q(root),
+        m = q(modules),
+        p = q(pkg),
+    )
 }
 
 /// The program's file name in a release, and the digests' file.

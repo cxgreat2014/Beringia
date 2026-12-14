@@ -37,6 +37,28 @@ impl WslCommand {
         self.program(&self.cli, args)
     }
 
+    /// A program in WSL as root (on Windows `wsl.exe -u root`; elsewhere through sudo).
+    pub fn root(&self, program: &str, args: &[&str]) -> Command {
+        #[cfg(windows)]
+        {
+            let mut c = self.program(program, args);
+            let mut all: Vec<std::ffi::OsString> = c.get_args().map(|a| a.to_owned()).collect();
+            all.splice(0..0, ["-u".into(), "root".into()]);
+            let mut r = Command::new("wsl.exe");
+            r.args(all);
+            use std::os::windows::process::CommandExt;
+            r.creation_flags(0x0800_0000);
+            c = r;
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = Command::new("sudo");
+            c.arg("-n").arg(program).args(args);
+            c
+        }
+    }
+
     /// Any program in WSL (on Windows through wsl.exe; elsewhere run here).
     pub fn program(&self, program: &str, args: &[&str]) -> Command {
         #[cfg(windows)]
@@ -132,6 +154,22 @@ pub fn parse_start_line(line: &str) -> Option<Event> {
         error: l.error,
         help: l.help,
     })
+}
+
+/// The distribution the runtime package made (`wsl --import Beringia …`, docs/release.md), when `wsl.exe -l -q` (its
+/// UTF-16 output) lists it: the panel's distribution unless BERINGIA_WSL_DISTRO names another.
+pub const RUNTIME_DISTRO: &str = "Beringia";
+
+pub fn lists_runtime_distro(wsl_l_q: &[u8]) -> bool {
+    let units: Vec<u16> = wsl_l_q
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    String::from_utf16_lossy(&units)
+        .lines()
+        .any(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0') == RUNTIME_DISTRO)
 }
 
 /// One line of `beringia macos install --json`.
@@ -704,7 +742,7 @@ fn downloads_loop(want: Receiver<bool>, t: Sender<Event>) {
 /// this one, checked against the release's SHA256SUMS and put in its place (it runs from the next start). Windows'
 /// curl.exe fetches, as for the installer's downloads.
 #[cfg(windows)]
-fn beringia_update(t: &Sender<Event>, install: bool) {
+fn beringia_update(c: &WslCommand, t: &Sender<Event>, install: bool) {
     use crate::selfupdate;
     use std::os::windows::process::CommandExt;
     let current = env!("CARGO_PKG_VERSION");
@@ -739,7 +777,11 @@ fn beringia_update(t: &Sender<Event>, install: bool) {
         }
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     };
-    let offer = match curl(&selfupdate::latest_url(), None).and_then(|j| selfupdate::offer(current, &j)) {
+    let json = match curl(&selfupdate::latest_url(), None) {
+        Ok(j) => j,
+        Err(e) => return send(None, e),
+    };
+    let offer = match selfupdate::offer(current, &json) {
         Ok(o) => o,
         Err(e) => return send(None, e),
     };
@@ -764,7 +806,41 @@ fn beringia_update(t: &Sender<Event>, install: bool) {
             let _ = std::fs::remove_file(&new);
             return Err(e);
         }
-        selfupdate::swap(&exe, &new).map_err(|e| format!("{}: {e}", exe.display()))
+        selfupdate::swap(&exe, &new).map_err(|e| format!("{}: {e}", exe.display()))?;
+        // what runs in WSL: the release's runtime for this machine's kernel
+        let kernel = output_of(c.program("uname", &["-r"])).map(|k| k.trim().to_string());
+        let Some((name, url, _)) = kernel
+            .as_deref()
+            .and_then(|k| selfupdate::runtime_asset(&json, &o.version, k))
+        else {
+            let _ = t.send(Event::Log {
+                lines: vec![format!(
+                    "update: the release has no runtime for WSL's kernel {}",
+                    kernel.unwrap_or_default()
+                )],
+            });
+            return Ok(());
+        };
+        let sum = selfupdate::sum_for(&sums, &name).ok_or_else(|| format!("{} names no {name}", selfupdate::SUMS))?;
+        let dir = crate::manifest::download_dir().ok_or("no download folder")?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let pkg = dir.join(&name);
+        curl(&url, Some(&pkg))?;
+        selfupdate::check(&pkg, &sum)?;
+        let pkg_w = pkg.to_string_lossy().into_owned();
+        let pkg_w = wsl_path(&pkg_w).unwrap_or(pkg_w);
+        let script = selfupdate::runtime_script(&pkg_w, "", "/proc/modules");
+        let o2 = c
+            .root("sh", &["-c", &script])
+            .output()
+            .map_err(|e| format!("wsl.exe: {e}"))?;
+        if !o2.status.success() {
+            return Err(format!("the runtime: {}", String::from_utf8_lossy(&o2.stderr).trim()));
+        }
+        output_of(c.command(&["setup", "--only", "runtime.link", "--json"]))
+            .ok_or("the runtime is in place, but `beringia setup --only runtime.link` failed")?;
+        let _ = std::fs::remove_file(&pkg);
+        Ok(())
     })();
     match result {
         Ok(()) => send(Some(o.version), "ready".into()),
@@ -773,7 +849,7 @@ fn beringia_update(t: &Sender<Event>, install: bool) {
 }
 
 #[cfg(not(windows))]
-fn beringia_update(_: &Sender<Event>, _: bool) {}
+fn beringia_update(_: &WslCommand, _: &Sender<Event>, _: bool) {}
 
 /// The snapshot chain of the disk beringia config names (snapshots.rs), and whether automatic snapshots are on.
 #[cfg(windows)]
@@ -1148,9 +1224,9 @@ impl Backend for WslBackend {
                 std::thread::spawn(move || install_macos_update(&c, &t, snapshot));
             }
             Action::CheckUpdates | Action::UpdateBeringia => {
-                let t = self.tx.clone();
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
                 let install = matches!(action, Action::UpdateBeringia);
-                std::thread::spawn(move || beringia_update(&t, install));
+                std::thread::spawn(move || beringia_update(&c, &t, install));
             }
             Action::PauseDownloads => {
                 let _ = self.downloads.send(false);
