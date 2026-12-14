@@ -47,6 +47,8 @@ fn a_missing_file_is_the_defaults() {
         ("startup.autostart", Value::Bool(false)),
         ("startup.on_close", Value::Str("keep".into())),
         ("disk.auto_snapshots", Value::Bool(true)),
+        ("display.mode", Value::Str("desktop".into())),
+        ("display.menubar", Value::Str("shown".into())),
     ] {
         assert_eq!(c.get(k).unwrap(), &v, "{k}");
     }
@@ -141,6 +143,16 @@ fn invalid_values_are_refused_with_the_range() {
             "display.refresh",
             "75",
             "display.refresh: expected one of [60, 120, 144], got 75",
+        ),
+        (
+            "display.mode",
+            "fullscreen",
+            "display.mode: expected one of ['desktop', 'borderless', 'windows'], got 'fullscreen'",
+        ),
+        (
+            "display.menubar",
+            "half",
+            "display.menubar: expected one of ['shown', 'hidden'], got 'half'",
         ),
         (
             "display.scale",

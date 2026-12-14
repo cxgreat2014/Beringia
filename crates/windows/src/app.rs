@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
 [--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] \
-[--agent-cli PATH] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
+[--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
 struct Options {
@@ -61,6 +61,8 @@ struct Options {
     mode: Mode,
     menubar: bool,
     agent_cli: String,
+    agent_user: String,
+    agent_instance: u32,
     distro: String,
     agent_tcp: Option<String>,
 }
@@ -91,6 +93,8 @@ fn options() -> Result<Options, String> {
         mode: Mode::Desktop,
         menubar: true,
         agent_cli: "beringia".into(),
+        agent_user: String::new(),
+        agent_instance: 0,
         distro: String::new(),
         agent_tcp: None,
     };
@@ -126,6 +130,8 @@ fn options() -> Result<Options, String> {
                 }
             }
             "--agent-cli" => o.agent_cli = val()?,
+            "--agent-user" => o.agent_user = val()?,
+            "--agent-instance" => o.agent_instance = num(val()?)? as u32,
             "--distro" => o.distro = val()?,
             "--agent-tcp" => o.agent_tcp = Some(val()?),
             "--win-key" => {
@@ -528,7 +534,7 @@ pub fn main() -> i32 {
     let mut side = Side {
         mode: o.mode,
         menubar: o.menubar,
-        agent: wsl_command(&o.distro, &o.agent_cli),
+        agent: wsl_command(&o.distro, &o.agent_user, &o.agent_cli, o.agent_instance),
         agent_tcp: o.agent_tcp.clone(),
         link: None,
         next_link: Instant::now(),

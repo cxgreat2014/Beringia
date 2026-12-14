@@ -20,15 +20,20 @@ pub struct Link {
 }
 
 /// The command that runs the agent's `--ctl` in macOS through WSL.
-pub fn wsl_command(distro: &str, cli: &str) -> Vec<String> {
+pub fn wsl_command(distro: &str, user: &str, cli: &str, instance: u32) -> Vec<String> {
     let mut v = vec!["wsl.exe".to_string()];
     if !distro.is_empty() {
         v.extend(["-d".into(), distro.to_string()]);
     }
+    if !user.is_empty() {
+        v.extend(["-u".into(), user.to_string()]);
+    }
+    v.extend(["--".into(), cli.to_string()]);
+    if instance != 0 {
+        v.extend(["-i".into(), instance.to_string()]);
+    }
     v.extend(
         [
-            "--",
-            cli,
             "exec",
             "-u",
             "beringia",
@@ -148,9 +153,11 @@ mod tests {
     #[test]
     fn the_wsl_command_runs_the_agents_ctl_as_the_account() {
         assert_eq!(
-            wsl_command("Ubuntu-24.04", "/home/u/beringia").join(" "),
-            "wsl.exe -d Ubuntu-24.04 -- /home/u/beringia exec -u beringia -- /usr/local/libexec/beringia/beringia-displays-agent --ctl"
+            wsl_command("Ubuntu-24.04", "solar", "/home/u/beringia", 1).join(" "),
+            "wsl.exe -d Ubuntu-24.04 -u solar -- /home/u/beringia -i 1 exec -u beringia -- \
+             /usr/local/libexec/beringia/beringia-displays-agent --ctl"
         );
+        assert_eq!(wsl_command("", "", "beringia", 0)[..3], ["wsl.exe", "--", "beringia"]);
     }
 
     #[test]

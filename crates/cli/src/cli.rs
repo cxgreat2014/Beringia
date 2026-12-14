@@ -567,6 +567,16 @@ enum PatchCommand {
         /// The mounted volume
         mount: PathBuf,
     },
+    /// beringia-displays-agent, the borderless windows' end in macOS, and its LaunchAgent org.beringia.displays
+    DisplaysAgent {
+        /// The account whose Spaces span the displays (the golden image's)
+        #[arg(long, default_value = "beringia")]
+        user: String,
+        /// cargo xtask macos's beringia-displays-agent
+        program: PathBuf,
+        /// The mounted volume
+        mount: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -934,6 +944,9 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
     let said = match command {
         PatchCommand::CopyInto { src, dest, mount } => patch::copy_into(&src, &dest, &mount, patch::ROOT)?,
         PatchCommand::ChanDaemon { user, program, mount } => patch::chan_daemon(&program, &mount, &user, patch::ROOT)?,
+        PatchCommand::DisplaysAgent { user, program, mount } => {
+            patch::displays_agent(&program, &mount, patch::ROOT, &user, patch::ACCOUNT)?
+        }
     };
     println!("{said}");
     Ok(ExitCode::SUCCESS)

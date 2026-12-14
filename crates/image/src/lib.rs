@@ -12,3 +12,5 @@ pub mod manifest;
 pub mod patch;
 #[cfg(unix)]
 pub mod pkg;
+#[cfg(unix)]
+pub mod sqlite;

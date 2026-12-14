@@ -217,32 +217,214 @@ pub fn chan_daemon(program: &Path, mount: &Path, user: &str, owner: Owner) -> Re
     if !valid_user(user) {
         return Err(format!("bad user name {user:?}"));
     }
-    let mut magic = [0u8; 4];
-    let read = File::open(program).and_then(|mut f| f.read_exact(&mut magic));
-    if !program.is_file() || read.is_err() {
-        return Err(format!("no program {} (tools/beringia/build.sh)", program.display()));
-    }
-    if magic != [0xcf, 0xfa, 0xed, 0xfe] && magic != [0xca, 0xfe, 0xba, 0xbe] {
-        return Err(format!(
-            "{} is not a Mach-O program (tools/beringia/build.sh builds one)",
-            program.display()
-        ));
-    }
+    macho(program, "tools/beringia/build.sh")?;
     system_volume(mount)?;
-    let err = |e: io::Error| e.to_string();
-    let libexec = mount.join(CHAND_LIBEXEC);
-    fs::create_dir_all(&libexec).map_err(err)?;
-    let target = libexec.join("beringia-chand");
-    fs::copy(program, &target).map_err(err)?;
-    lchown(&target, Some(owner.uid), Some(owner.gid)).map_err(err)?;
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).map_err(err)?;
-    let path = mount.join("Library/LaunchDaemons").join(format!("{CHAND_LABEL}.plist"));
-    fs::create_dir_all(path.parent().unwrap()).map_err(err)?;
-    fs::write(&path, chand_plist(user)).map_err(err)?;
-    // launchd refuses a daemon's plist not owned by root or writable by others
-    lchown(&path, Some(owner.uid), Some(owner.gid)).map_err(err)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(err)?;
+    install(program, "beringia-chand", mount, owner)?;
+    launchd_plist(
+        mount,
+        &format!("Library/LaunchDaemons/{CHAND_LABEL}.plist"),
+        &chand_plist(user),
+        owner,
+    )?;
     Ok(format!(
         "chan-daemon: {CHAND_LABEL} -> /{CHAND_LIBEXEC}/beringia-chand, sessions as {user}, log /var/tmp/{CHAND_LABEL}.log"
     ))
+}
+
+/// PROGRAM, if it is a Mach-O program (`how` builds it).
+fn macho(program: &Path, how: &str) -> Result<(), String> {
+    let mut magic = [0u8; 4];
+    let read = File::open(program).and_then(|mut f| f.read_exact(&mut magic));
+    if !program.is_file() || read.is_err() {
+        return Err(format!("no program {} ({how})", program.display()));
+    }
+    if magic != [0xcf, 0xfa, 0xed, 0xfe] && magic != [0xca, 0xfe, 0xba, 0xbe] {
+        return Err(format!(
+            "{} is not a Mach-O program ({how} builds one)",
+            program.display()
+        ));
+    }
+    Ok(())
+}
+
+/// PROGRAM to /usr/local/libexec/beringia/NAME in the image, 0755.
+fn install(program: &Path, name: &str, mount: &Path, owner: Owner) -> Result<(), String> {
+    let err = |e: io::Error| e.to_string();
+    let libexec = mount.join(CHAND_LIBEXEC);
+    fs::create_dir_all(&libexec).map_err(err)?;
+    let target = libexec.join(name);
+    fs::copy(program, &target).map_err(err)?;
+    lchown(&target, Some(owner.uid), Some(owner.gid)).map_err(err)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).map_err(err)
+}
+
+/// A launchd property list at REL in the image: launchd refuses one not owned by root or writable by others.
+fn launchd_plist(mount: &Path, rel: &str, text: &str, owner: Owner) -> Result<(), String> {
+    let err = |e: io::Error| e.to_string();
+    let path = mount.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).map_err(err)?;
+    fs::write(&path, text).map_err(err)?;
+    lchown(&path, Some(owner.uid), Some(owner.gid)).map_err(err)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(err)
+}
+
+pub const DISPLAYS_LABEL: &str = "org.beringia.displays";
+
+/// beringia-displays-agent's LaunchAgent property list: in the user's (Aqua) session only, where it has a window
+/// server connection, makes display 2 and moves windows through Accessibility; started again when it exits.
+pub fn displays_plist() -> String {
+    let log = format!("/var/tmp/{DISPLAYS_LABEL}.log");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>{DISPLAYS_LABEL}</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/{CHAND_LIBEXEC}/beringia-displays-agent</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>{log}</string>
+	<key>StandardOutPath</key>
+	<string>{log}</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// `displays-agent`: PROGRAM (`cargo xtask macos`'s beringia-displays-agent) to /usr/local/libexec/beringia/ in the
+/// image and its LaunchAgent org.beringia.displays (the borderless windows' end in macOS: display 2, the window list,
+/// the moves), allowed Accessibility before the image boots ([`tcc_grant`]: by path, not the MDM way,
+/// docs/current-issues.md), and one Space across the displays for `account` ([`spans_displays`]).
+pub fn displays_agent(
+    program: &Path,
+    mount: &Path,
+    owner: Owner,
+    account: &str,
+    user: Owner,
+) -> Result<String, String> {
+    macho(program, "cargo xtask macos")?;
+    system_volume(mount)?;
+    install(program, "beringia-displays-agent", mount, owner)?;
+    launchd_plist(
+        mount,
+        &format!("Library/LaunchAgents/{DISPLAYS_LABEL}.plist"),
+        &displays_plist(),
+        owner,
+    )?;
+    let grant = tcc_grant(
+        mount,
+        "kTCCServiceAccessibility",
+        &format!("/{CHAND_LIBEXEC}/beringia-displays-agent"),
+    )?;
+    let spans = spans_displays(mount, account, user)?;
+    Ok(format!(
+        "displays-agent: {DISPLAYS_LABEL} -> /{CHAND_LIBEXEC}/beringia-displays-agent, the user's session, log \
+         /var/tmp/{DISPLAYS_LABEL}.log\n{grant}\n{spans}"
+    ))
+}
+
+/// The golden image's account (tools/disk/gui-user.py made it: uid 501, staff).
+pub const ACCOUNT: Owner = Owner { uid: 501, gid: 20 };
+
+/// The system TCC database in the image, where tccd keeps what it allows each program; its MDM grants are rows of the
+/// same `access` table (ghidra-dump/tccd/TCCDMDMPolicyOverride__updateDatabaseForPolicyAuthorizationRecord_service_.c
+/// :152, INSERT OR REPLACE INTO access).
+pub const TCC_DB: &str = "Library/Application Support/com.apple.TCC/TCC.db";
+
+/// `service` allowed to the program at `client` before the image boots: a row of the system TCC database for a path
+/// client (client_type 1) without a code requirement, allowed (auth_value 2) and set by the system (auth_reason 4),
+/// as tccd keeps a grant. It does not ask the user.
+pub fn tcc_grant(mount: &Path, service: &str, client: &str) -> Result<String, String> {
+    if !service.starts_with("kTCCService") || !client.starts_with('/') {
+        return Err(format!("bad service {service:?} or client {client:?}"));
+    }
+    let path = mount.join(TCC_DB);
+    if !path.is_file() {
+        return Err(format!(
+            "no TCC database at {} (has the image booted once?)",
+            path.display()
+        ));
+    }
+    let db = crate::sqlite::Db::open(&path, false)?;
+    let cols: Vec<String> = db
+        .query("PRAGMA table_info(access)", &[])?
+        .into_iter()
+        .map(|r| r[1].clone())
+        .collect();
+    for c in [
+        "service",
+        "client",
+        "client_type",
+        "auth_value",
+        "auth_reason",
+        "auth_version",
+        "csreq",
+        "flags",
+    ] {
+        if !cols.iter().any(|k| k == c) {
+            return Err(format!("unexpected access table: {cols:?}"));
+        }
+    }
+    db.query(
+        "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, \
+         flags) VALUES (?1, ?2, 1, 2, 4, 1, NULL, 0)",
+        &[service, client],
+    )?;
+    let n = db.query(
+        "SELECT count(*) FROM access WHERE service = ?1 AND client = ?2",
+        &[service, client],
+    )?;
+    Ok(format!("tcc: {service} allowed for {client} ({} row)", n[0][0]))
+}
+
+/// One Space across the displays for `account` ("Displays have separate Spaces" off): com.apple.spaces
+/// spans-displays = true in its preferences, the file's other keys kept, written before its login (WindowServer reads
+/// it then; a logout panics XNU, docs/current-issues.md). With separate Spaces a window across two displays is drawn
+/// on one of them only, and the borderless mode's drag from the desktop window to display 2 needs it on both (run
+/// 20261214-233716).
+pub fn spans_displays(mount: &Path, account: &str, owner: Owner) -> Result<String, String> {
+    let home = mount.join("Users").join(account);
+    if !valid_user(account) || !home.is_dir() {
+        return Err(format!("no account {account:?} in the image"));
+    }
+    let err = |e: io::Error| e.to_string();
+    let prefs = home.join("Library/Preferences");
+    for d in [home.join("Library"), prefs.clone()] {
+        if !d.is_dir() {
+            fs::create_dir(&d).map_err(err)?;
+            lchown(&d, Some(owner.uid), Some(owner.gid)).map_err(err)?;
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).map_err(err)?;
+        }
+    }
+    let path = prefs.join("com.apple.spaces.plist");
+    let mut v = if path.is_file() {
+        plist::Value::from_file(&path).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        plist::Value::Dictionary(plist::Dictionary::new())
+    };
+    let d = v
+        .as_dictionary_mut()
+        .ok_or_else(|| format!("{}: not a dictionary", path.display()))?;
+    d.insert("spans-displays".into(), plist::Value::Boolean(true));
+    let keys = d.len();
+    let tmp = prefs.join("com.apple.spaces.plist.new");
+    v.to_file_binary(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    lchown(&tmp, Some(owner.uid), Some(owner.gid)).map_err(err)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(err)?;
+    fs::rename(&tmp, &path).map_err(err)?;
+    Ok(format!("spans-displays: on for {account} ({keys} keys)"))
 }

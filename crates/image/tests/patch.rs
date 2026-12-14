@@ -7,7 +7,10 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use beringia_image::patch::{chan_daemon, chand_plist, copy_into, Owner};
+use beringia_image::patch::{
+    chan_daemon, chand_plist, copy_into, displays_agent, displays_plist, spans_displays, tcc_grant, Owner, TCC_DB,
+};
+use beringia_image::sqlite::Db;
 
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("beringia-patch-{}-{name}", std::process::id()));
@@ -138,5 +141,125 @@ fn the_channel_daemon_is_the_program_and_plistlibs_property_list() {
     assert!(chan_daemon(&d.join("none"), &d.join("mnt"), "beringia", me(&d))
         .unwrap_err()
         .contains("no program"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_displays_agent_is_the_program_an_aqua_launch_agent_its_grant_and_one_space() {
+    let d = scratch("displays");
+    let mnt = d.join("mnt");
+    fs::create_dir_all(mnt.join("Users/beringia")).unwrap();
+    fs::create_dir_all(mnt.join("Library/Application Support/com.apple.TCC")).unwrap();
+    let db = Db::open(&mnt.join(TCC_DB), true).unwrap();
+    db.query(MACOS_ACCESS, &[]).unwrap();
+    let prog = d.join("beringia-displays-agent");
+    fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
+    let said = displays_agent(&prog, &mnt, me(&d), "beringia", me(&d)).unwrap();
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "displays-agent: org.beringia.displays -> /usr/local/libexec/beringia/beringia-displays-agent, the user's \
+             session, log /var/tmp/org.beringia.displays.log",
+            "tcc: kTCCServiceAccessibility allowed for /usr/local/libexec/beringia/beringia-displays-agent (1 row)",
+            "spans-displays: on for beringia (1 keys)",
+        ]
+    );
+    let installed = mnt.join("usr/local/libexec/beringia/beringia-displays-agent");
+    assert_eq!(fs::read(&installed).unwrap(), fs::read(&prog).unwrap());
+    assert_eq!(mode(&installed), 0o755);
+    let plist = mnt.join("Library/LaunchAgents/org.beringia.displays.plist");
+    assert_eq!(fs::read_to_string(&plist).unwrap(), displays_plist());
+    assert_eq!(mode(&plist), 0o644);
+    let p = displays_plist();
+    for want in [
+        "<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>",
+        "<key>Label</key>\n\t<string>org.beringia.displays</string>",
+        "\t\t<string>/usr/local/libexec/beringia/beringia-displays-agent</string>\n\t</array>",
+        "<key>KeepAlive</key>\n\t<true/>",
+        "<key>ProcessType</key>\n\t<string>Interactive</string>",
+    ] {
+        assert!(p.contains(want), "{want}");
+    }
+    let row = db
+        .query(
+            "SELECT client_type, auth_value, auth_reason, auth_version, quote(csreq), flags FROM access WHERE service = \
+             'kTCCServiceAccessibility' AND client = '/usr/local/libexec/beringia/beringia-displays-agent'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(row, [["1", "2", "4", "1", "NULL", "0"]]);
+    let spaces = mnt.join("Users/beringia/Library/Preferences/com.apple.spaces.plist");
+    assert_eq!(&fs::read(&spaces).unwrap()[..8], b"bplist00");
+    let v = plist::Value::from_file(&spaces).unwrap();
+    assert_eq!(
+        v.as_dictionary().unwrap().get("spans-displays"),
+        Some(&plist::Value::Boolean(true))
+    );
+    assert_eq!(mode(&spaces), 0o600);
+    // again: the same row, the same file
+    displays_agent(&prog, &mnt, me(&d), "beringia", me(&d)).unwrap();
+    assert_eq!(db.query("SELECT count(*) FROM access", &[]).unwrap(), [["1"]]);
+
+    fs::write(&prog, "#!/bin/sh\n").unwrap();
+    assert!(displays_agent(&prog, &mnt, me(&d), "beringia", me(&d))
+        .unwrap_err()
+        .contains("not a Mach-O"));
+    assert!(displays_agent(&d.join("none"), &mnt, me(&d), "beringia", me(&d))
+        .unwrap_err()
+        .contains("cargo xtask macos"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// macOS 26's access table (sqlite3 TCC.db .schema), as tccd makes it.
+const MACOS_ACCESS: &str = "CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT \
+     NULL, auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL, auth_version INTEGER NOT NULL, csreq BLOB, \
+     policy_id INTEGER, indirect_object_identifier_type INTEGER, indirect_object_identifier TEXT NOT NULL DEFAULT \
+     'UNUSED', indirect_object_code_identity BLOB, flags INTEGER, last_modified INTEGER NOT NULL DEFAULT \
+     (CAST(strftime('%s','now') AS INTEGER)), pid INTEGER, pid_version INTEGER, boot_uuid TEXT NOT NULL DEFAULT \
+     'UNUSED', last_reminded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (service, client, client_type, \
+     indirect_object_identifier))";
+
+#[test]
+fn a_grant_needs_the_database_and_its_table_and_spans_keeps_the_other_preferences() {
+    let d = scratch("tcc");
+    let mnt = d.join("mnt");
+    let e = tcc_grant(&mnt, "kTCCServiceAccessibility", "/x").unwrap_err();
+    assert!(e.contains("no TCC database"), "{e}");
+    fs::create_dir_all(mnt.join("Library/Application Support/com.apple.TCC")).unwrap();
+    Db::open(&mnt.join(TCC_DB), true)
+        .unwrap()
+        .query("CREATE TABLE access (service TEXT)", &[])
+        .unwrap();
+    let e = tcc_grant(&mnt, "kTCCServiceAccessibility", "/x").unwrap_err();
+    assert!(e.contains("unexpected access table"), "{e}");
+    assert!(tcc_grant(&mnt, "Accessibility", "/x")
+        .unwrap_err()
+        .contains("bad service"));
+    assert!(tcc_grant(&mnt, "kTCCServiceAccessibility", "x")
+        .unwrap_err()
+        .contains("bad service"));
+
+    assert!(spans_displays(&mnt, "beringia", me(&d))
+        .unwrap_err()
+        .contains("no account"));
+    let prefs = mnt.join("Users/beringia/Library/Preferences");
+    fs::create_dir_all(&prefs).unwrap();
+    let mut old = plist::Dictionary::new();
+    old.insert("SpacesDisplayConfiguration".into(), plist::Value::Integer(7.into()));
+    old.insert("spans-displays".into(), plist::Value::Boolean(false));
+    plist::Value::Dictionary(old)
+        .to_file_binary(prefs.join("com.apple.spaces.plist"))
+        .unwrap();
+    assert_eq!(
+        spans_displays(&mnt, "beringia", me(&d)).unwrap(),
+        "spans-displays: on for beringia (2 keys)"
+    );
+    let v = plist::Value::from_file(prefs.join("com.apple.spaces.plist")).unwrap();
+    let v = v.as_dictionary().unwrap();
+    assert_eq!(
+        v.get("SpacesDisplayConfiguration"),
+        Some(&plist::Value::Integer(7.into()))
+    );
+    assert_eq!(v.get("spans-displays"), Some(&plist::Value::Boolean(true)));
     fs::remove_dir_all(&d).unwrap();
 }

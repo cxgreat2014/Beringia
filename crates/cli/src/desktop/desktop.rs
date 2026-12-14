@@ -32,12 +32,56 @@ use crate::run::sys::Sys;
 
 /// What the snapshot gets: the CPU Metal bundle, the sound card and the console channel's daemon, each a `beringia
 /// image patch` (the experiment appends the mount point to the last command and sets MNT, and BERINGIA_CLI to itself).
-pub fn image_patch(bundle: &str, sound: &str, chand: &str) -> String {
+pub fn image_patch(bundle: &str, sound: &str, chand: &str, agent: &str) -> String {
     format!(
         "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\" && \
          \"$BERINGIA_CLI\" image patch copy-into \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\" && \
-         \"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\""
+         \"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\" \"$MNT\" && \
+         \"$BERINGIA_CLI\" image patch displays-agent \"{agent}\""
     )
+}
+
+/// display.mode and display.menubar from the caller's configuration (`beringia config`); BERINGIA_DISPLAY_MODE and
+/// BERINGIA_DISPLAY_MENUBAR in this process's environment win (a test's).
+fn display_mode() -> (String, String) {
+    let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
+    let get = |key: &str, var: &str, default: &str| {
+        std::env::var(var)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| c.as_ref().and_then(|c| c.get(key).ok().map(|v| v.to_string())))
+            .unwrap_or_else(|| default.to_string())
+    };
+    (
+        get("display.mode", "BERINGIA_DISPLAY_MODE", "desktop"),
+        get("display.menubar", "BERINGIA_DISPLAY_MENUBAR", "shown"),
+    )
+}
+
+/// The window's options from the configuration (display.mode, display.menubar): none for macOS's desktop alone;
+/// for the borderless and windows-only modes, the mode, the menu bar and how the window reaches beringia-displays-agent
+/// (this program's `exec` in this distribution, as the tree's owner, whose the console channel's device is).
+pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli: &str, instance: u32) -> Vec<String> {
+    if mode.is_empty() || mode == "desktop" {
+        return vec![];
+    }
+    let n = instance.to_string();
+    [
+        "--mode",
+        mode,
+        "--menubar",
+        menubar,
+        "--distro",
+        distro,
+        "--agent-user",
+        owner,
+        "--agent-cli",
+        cli,
+        "--agent-instance",
+        &n,
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// The desktop's boot arguments: the GPU display path's, without Metal and the GPU presents on the software path, and
@@ -150,6 +194,10 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     if !Path::new(&chand).is_file() {
         return Err(format!("no {chand} (as {owner}: tools/beringia/build.sh)"));
     }
+    let agent = format!("{}/macos/beringia-displays-agent", var(env, "BERINGIA_BUILD"));
+    if !Path::new(&agent).is_file() {
+        return Err(format!("no {agent} (as {owner}: cargo xtask macos)"));
+    }
     let sound = format!("{}/tools/audio/BeringiaAudio.driver", var(env, "BERINGIA_BUILD"));
     if !Path::new(&sound).is_dir() {
         return Err(format!("no {sound} (as {owner}: tools/audio/hal/build.sh)"));
@@ -174,7 +222,7 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         phases: None,
         run_dir: None,
     };
-    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand);
+    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent);
     finish(sys, &mut run);
     match r {
         Ok(()) if signals::caught() => Ok(130),
@@ -184,7 +232,17 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     }
 }
 
-fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &str, chand: &str) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn go(
+    env: &Env,
+    sys: &Sys,
+    run: &mut Run,
+    owner: &str,
+    bundle: &str,
+    sound: &str,
+    chand: &str,
+    agent: &str,
+) -> Result<(), String> {
     let (root, log_dir) = (run.root.clone(), run.log_dir.clone());
     let emit = var(env, "BERINGIA_EMIT_PHASES") == "1";
     let base = match var(env, "BERINGIA_DESKTOP_BOOT_ARGS") {
@@ -208,13 +266,22 @@ fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &st
     if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
         exp.args(["--do", "3:\"$BERINGIA_CLI\" net up"]);
     }
-    exp.args(["--image-patch", &image_patch(bundle, sound, chand)]);
+    exp.args(["--image-patch", &image_patch(bundle, sound, chand, agent)]);
     log(&format!(
         "booting the desktop (golden {}); logs in {}",
         var(env, "BERINGIA_GOLDEN"),
         log_dir.display()
     ));
-    run.side = Some(Side::start(env, &log_dir, "desktop", &[])?);
+    let (mode, menubar) = display_mode();
+    let options = window_options(
+        &mode,
+        &menubar,
+        &std::env::var("WSL_DISTRO_NAME").unwrap_or_default(),
+        owner,
+        &exe().display().to_string(),
+        run.bi,
+    );
+    run.side = Some(Side::start(env, &log_dir, "desktop", &options)?);
     prep_mark("display side started");
     // the watcher of the boot's phases: as the tree's owner, whose the console channel's device is (beringia boot)
     let timeout = match var(env, "DESKTOP_BOOT_TIMEOUT") {
@@ -462,7 +529,18 @@ mod tests {
     }
 
     #[test]
-    fn the_image_patch_is_the_bundle_the_sound_card_and_the_channel_daemon() {
+    fn the_window_takes_the_mode_and_reaches_the_agent_as_the_owner() {
+        assert!(window_options("desktop", "shown", "U", "solar", "/b/beringia", 0).is_empty());
+        assert!(window_options("", "shown", "U", "solar", "/b/beringia", 0).is_empty());
+        assert_eq!(
+            window_options("borderless", "hidden", "Ubuntu-24.04", "solar", "/b/beringia", 1).join(" "),
+            "--mode borderless --menubar hidden --distro Ubuntu-24.04 --agent-user solar --agent-cli /b/beringia \
+             --agent-instance 1"
+        );
+    }
+
+    #[test]
+    fn the_image_patch_is_the_bundle_the_sound_card_the_channel_daemon_and_the_displays_agent() {
         let dir = std::env::temp_dir().join(format!("beringia-desktop-patch-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let log = dir.join("steps.log");
@@ -475,7 +553,12 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
         // as the experiment runs it: the mount point appended to the last command
-        let patch = image_patch("/b/XnuCpuMetal.bundle", "/s/BeringiaAudio.driver", "/c/beringia-chand");
+        let patch = image_patch(
+            "/b/XnuCpuMetal.bundle",
+            "/s/BeringiaAudio.driver",
+            "/c/beringia-chand",
+            "/a/beringia-displays-agent",
+        );
         let ok = Command::new("bash")
             .args(["-c", &format!("{patch} \"$MNT\"")])
             .env("BERINGIA_CLI", &py)
@@ -492,6 +575,7 @@ mod tests {
                 "image patch copy-into /b/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle /mnt/x",
                 "image patch copy-into /s/BeringiaAudio.driver /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver /mnt/x",
                 "image patch chan-daemon /c/beringia-chand /mnt/x",
+                "image patch displays-agent /a/beringia-displays-agent /mnt/x",
             ]
         );
     }

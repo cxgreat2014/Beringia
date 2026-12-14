@@ -140,6 +140,18 @@ const KEYS: &[Key] = &[
         Default::Str("default"),
     ),
     key("display.refresh", Check::IntChoice(&[60, 120, 144]), Default::Int(60)),
+    // the borderless windows (docs/superpowers/plans/2026-12-13-borderless-windows.md): macOS's desktop in its window,
+    // that window with each macOS window dragged out of it a window of its own, or the windows alone
+    key(
+        "display.mode",
+        Check::Choice(&["desktop", "borderless", "windows"]),
+        Default::Str("desktop"),
+    ),
+    key(
+        "display.menubar",
+        Check::Choice(&["shown", "hidden"]),
+        Default::Str("shown"),
+    ),
     key("sound.output", Check::Str, Default::Str("")),
     key("sound.input", Check::Str, Default::Str("")),
     key("sound.mic_on_demand", Check::Bool, Default::Bool(true)),
