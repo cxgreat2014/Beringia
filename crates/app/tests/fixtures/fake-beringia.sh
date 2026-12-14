@@ -15,6 +15,7 @@ config)
 	# what was set, for the test that sent it (this script's parent is the test process)
 	set) echo "$3=$4" >> "${TMPDIR:-/tmp}/fake-beringia-set-$PPID.log" ;;
 	esac ;;
+exec) [ "$*" = "exec -n -- /usr/bin/sw_vers" ] && printf 'ProductName:\t\tmacOS\nProductVersion:\t\t26.5.1\nBuildVersion:\t\t25F80\n' ;;
 stop) echo '{"state": "stopped", "run_id": "", "instance": 0}' ;;
 *) echo "fake-beringia: $*" >&2; exit 2 ;;
 esac

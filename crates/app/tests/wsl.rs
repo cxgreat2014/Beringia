@@ -114,6 +114,12 @@ fn the_backend_runs_the_command_and_the_model_follows() {
         until(&mut m, &mut b, &|m| m.wsl_up && !m.doctor.is_empty()),
         "status and doctor at the start"
     );
+    // a running macOS's own version, once per run (the panel showed "macOS —" on the real machine, run 20261214-145947)
+    assert!(
+        until(&mut m, &mut b, &|m| m.machine.version
+            == Some(("26.5.1".to_string(), "25F80".to_string()))),
+        "sw_vers of the running macOS"
+    );
     // the fake status says running; a real stopped machine is what Start needs
     m.machine.power = Power::Off { last: None };
     m.act(Action::Start, &mut b).unwrap();

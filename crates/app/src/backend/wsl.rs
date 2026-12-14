@@ -290,6 +290,20 @@ fn install_macos_update(c: &WslCommand, t: &Sender<Event>, snapshot: bool) {
 }
 
 /// `beringia status --json`.
+/// macOS's `sw_vers` (ProductVersion, BuildVersion) as the Version event.
+pub fn parse_sw_vers(text: &str) -> Option<Event> {
+    let field = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    Some(Event::Version {
+        product: field("ProductVersion:")?,
+        build: field("BuildVersion:")?,
+    })
+}
+
 pub fn parse_status(text: &str) -> Option<Event> {
     #[derive(Deserialize)]
     struct Status {
@@ -456,6 +470,14 @@ impl WslBackend {
                         Event::Status { state, run_id } if state == "running" && !run_id.is_empty() => {
                             if following.as_deref() != Some(run_id.as_str()) {
                                 following = Some(run_id.clone());
+                                // macOS's own version, asked once per run
+                                let (c2, t2) = (c.clone(), t.clone());
+                                std::thread::spawn(move || {
+                                    let v = c2.output(&["exec", "-n", "--", "/usr/bin/sw_vers"]);
+                                    if let Some(e) = v.as_deref().and_then(parse_sw_vers) {
+                                        let _ = t2.send(e);
+                                    }
+                                });
                                 let (c2, t2, run) = (c.clone(), t.clone(), run_id.clone());
                                 std::thread::spawn(move || {
                                     let args = ["logs", "--follow", run.as_str(), "-n", "20", "--json"];
