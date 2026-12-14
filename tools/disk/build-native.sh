@@ -80,6 +80,9 @@ if [ "$update" = 1 ]; then
 	[ -b "$out" ] || [ -f "$out" ] || die "$out: no such disk"
 	grep -qE '^beringia_(host|xnu)[0-9]* ' /proc/modules && die "a run is loaded: macOS must be shut down"
 	! grep -q "^$(realpath "$out") " /proc/mounts || die "$out is mounted"
+	# System, Data and Preboot are written by slot (vol=0, 1, 2 below): a container laid out otherwise would have its
+	# Data volume emptied as the System one
+	python3 -I "$root/tools/disk/apfs-volumes.py" --at system,data,preboot "$out" || die "$out is not laid out as this builder lays out a container"
 else
 	[ ! -e "$out" ] || die "$out exists (remove it first: chattr -i, rm)"
 fi

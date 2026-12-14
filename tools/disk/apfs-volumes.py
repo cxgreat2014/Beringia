@@ -5,10 +5,16 @@
     apfs-volumes.py [--json] IMAGE
     apfs-volumes.py --require ROLE[,ROLE...] IMAGE
     apfs-volumes.py --boot-group IMAGE
+    apfs-volumes.py --at ROLE[,ROLE...] IMAGE
 
 --require prints nothing and exits 0 when the container has a volume of each ROLE (role names as listed: system,
 data, preboot, vm, ...), and otherwise exits 1 with what is missing and what the volumes are: scripts/run/disk-copy.sh
 refuses a golden image without a Preboot volume this way.
+
+--at prints nothing and exits 0 when the container's first slots hold volumes of these roles in this order (slot N is
+the volume linux-apfs-rw mounts with vol=N: nx_fs_oid[N], build/stock-apfs-v0.3.22/super.c:619), and otherwise exits 1
+with the slot that differs: tools/disk/build-native.sh --update writes System, Data and Preboot by slot, and must not
+empty a Data volume it took for the System one.
 
 --boot-group prints the UUID of the volume group of the container's one system volume and nothing else: what the
 booter of a Mac names in /chosen as boot-uuid, and scripts/run/boot.sh hands to the loader. A container with no system
@@ -99,7 +105,7 @@ class Container:
 
     def volumes(self):
         out = []
-        for oid in (o for o in struct.unpack_from('<100Q', self.sb, 184) if o):
+        for slot, oid in ((s, o) for s, o in enumerate(struct.unpack_from('<100Q', self.sb, 184)) if o):
             pa = self.lookup(self.omap_tree, oid)
             if pa is None:
                 raise SystemExit('volume oid %d is not in the object map' % oid)
@@ -111,7 +117,7 @@ class Container:
             group = v[1008:1024]
             out.append({
                 'name': v[704:960].split(b'\0')[0].decode('utf-8', 'replace'),
-                'index': struct.unpack_from('<I', v, 36)[0],
+                'index': struct.unpack_from('<I', v, 36)[0], 'slot': slot,
                 'oid': oid, 'block': pa,
                 'role': role, 'role_name': ROLES.get(role, 'unknown'),
                 'features': features, 'in_group': bool(features & VOLGRP),
@@ -128,6 +134,17 @@ def missing_roles(vols, roles):
     """The ROLES (role names) that no volume of VOLS, as volumes() lists them, has."""
     have = {v['role_name'] for v in vols}
     return [r for r in roles if r not in have]
+
+
+def roles_at(vols, roles):
+    """None when slot i of the container holds a volume of roles[i] for each i; else what differs."""
+    by_slot = {v['slot']: v for v in vols}
+    for i, want in enumerate(roles):
+        v = by_slot.get(i)
+        if v is None or v['role_name'] != want:
+            have = 'no volume' if v is None else '%r (%s)' % (v['name'], v['role_name'])
+            return 'slot %d holds %s, not a %s volume' % (i, have, want)
+    return None
 
 
 def boot_group(vols):
@@ -148,11 +165,14 @@ def main(argv):
     boot = bool(argv) and argv[0] == '--boot-group'
     if as_json or boot:
         argv = argv[1:]
-    require = None
+    require = at = None
     if len(argv) == 3 and argv[0] == '--require':
         require, argv = argv[1].split(','), argv[2:]
+    elif len(argv) == 3 and argv[0] == '--at':
+        at, argv = argv[1].split(','), argv[2:]
     if len(argv) != 1:
-        sys.exit('usage: apfs-volumes.py [--json] IMAGE | --require ROLE[,ROLE...] IMAGE | --boot-group IMAGE')
+        sys.exit('usage: apfs-volumes.py [--json] IMAGE | --require ROLE[,ROLE...] IMAGE | --at ROLE[,ROLE...] IMAGE'
+                 ' | --boot-group IMAGE')
     with open(argv[0], 'rb') as f:
         c = Container(f)
         vols = c.volumes()
@@ -162,6 +182,11 @@ def main(argv):
             sys.exit('%s: no %s volume (its volumes: %s)' % (
                 argv[0], ', '.join(missing),
                 ', '.join('%r %s' % (v['name'], v['role_name']) for v in vols) or 'none'))
+        return
+    if at is not None:
+        why = roles_at(vols, at)
+        if why:
+            sys.exit('%s: %s' % (argv[0], why))
         return
     if boot:
         group, why = boot_group(vols)
