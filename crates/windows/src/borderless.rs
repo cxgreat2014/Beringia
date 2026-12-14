@@ -23,6 +23,17 @@ impl Geometry {
         arrange(&inputs).map(|arr| Geometry { inputs, arr })
     }
 
+    /// Display 2 as macOS placed it (the agent's `display` message): its origin taken when the size is this
+    /// arrangement's; false for another size (a layout not yet arranged).
+    pub fn placed(&mut self, w: u32, h: u32, x: i32, y: i32) -> bool {
+        if (w, h) != (self.arr.d2_w, self.arr.d2_h) {
+            return false;
+        }
+        self.arr.d2_x = x;
+        self.arr.d2_y = y;
+        true
+    }
+
     /// The layout message for the agent.
     pub fn layout(&self) -> Msg {
         Msg::Layout {
@@ -401,5 +412,19 @@ mod tests {
         );
         let m = p.event(&g, (10, 10), 0, Over::Piece(1), &[]);
         assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn display_2_is_mapped_from_where_macos_says_it_is() {
+        let mut g = geometry(desktop());
+        assert!(!g.placed(2048, 1152, 1280, -1), "another size is not display 2");
+        assert!(g.placed(2560, 1440, 1280, -1));
+        assert_eq!((g.arr.d2_x, g.arr.d2_y), (1280, -1));
+        let p = pieces(&g, &[win(1, 0, 100, 101, 10, 10, 0)], (2560, 1440), true);
+        assert_eq!(
+            (p[0].dst.x, p[0].dst.y),
+            (100, 101),
+            "a window's place on display 2 is its place on the screen"
+        );
     }
 }

@@ -17,8 +17,9 @@ pub enum Action {
 pub trait Platform {
     /// Display 1's mode, points.
     fn display1(&mut self) -> (u32, u32);
-    /// Make display 2 (or change it) to the arrangement's size and set both displays' origins; its display id.
-    fn arrange(&mut self, a: &Arrangement) -> Result<u32, String>;
+    /// Make display 2 (or change it) to the arrangement's size and set both displays' origins: its display id and
+    /// the origin WindowServer gave it (it may move a display off the asked origin: run 20261215-003014).
+    fn arrange(&mut self, a: &Arrangement) -> Result<(u32, i32, i32), String>;
     /// The on-screen windows, front to back.
     fn windows(&mut self) -> Vec<RawWin>;
     /// An action on a window (by its CG window number).
@@ -31,7 +32,10 @@ pub trait Platform {
 
 pub struct Agent<P: Platform> {
     pub p: P,
+    /// display 2 as WindowServer placed it, and its id
     display: Option<(Arrangement, u32)>,
+    /// the arrangement last asked for
+    asked: Option<Arrangement>,
     inputs: Option<Inputs>,
     last: Option<Vec<Win>>,
     seq: u64,
@@ -46,6 +50,7 @@ impl<P: Platform> Agent<P> {
         Agent {
             p,
             display: None,
+            asked: None,
             inputs: None,
             last: None,
             seq: 0,
@@ -111,12 +116,21 @@ impl<P: Platform> Agent<P> {
                         .push(format!("layout {win_virtual:?} {desktop:?} {dpi}: no arrangement"));
                     return vec![];
                 };
-                if self.display.map(|(b, _)| b) == Some(a) {
+                if self.display.is_some() && self.asked == Some(a) {
                     return self.display_msg().into_iter().collect();
                 }
                 match self.p.arrange(&a) {
-                    Ok(id) => {
-                        self.display = Some((a, id));
+                    Ok((id, x, y)) if (x - a.d2_x).abs() > 2 || (y - a.d2_y).abs() > 2 => {
+                        self.errors.push(format!(
+                            "display 2: WindowServer put it at {x},{y}, asked {},{}",
+                            a.d2_x, a.d2_y
+                        ));
+                        let _ = id;
+                        vec![]
+                    }
+                    Ok((id, x, y)) => {
+                        self.asked = Some(a);
+                        self.display = Some((Arrangement { d2_x: x, d2_y: y, ..a }, id));
                         self.inputs = Some(inputs);
                         self.last = None;
                         let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
@@ -213,18 +227,20 @@ pub mod tests {
         pub posted: Vec<(MouseEv, f64, f64)>,
         pub scrolled: Vec<(i32, i32)>,
         pub fail_arrange: bool,
+        /// where WindowServer puts display 2, from the asked origin
+        pub shift: (i32, i32),
     }
 
     impl Platform for Fake {
         fn display1(&mut self) -> (u32, u32) {
             (1280, 800)
         }
-        fn arrange(&mut self, a: &Arrangement) -> Result<u32, String> {
+        fn arrange(&mut self, a: &Arrangement) -> Result<(u32, i32, i32), String> {
             if self.fail_arrange {
                 return Err("no virtual display".into());
             }
             self.arranged.push(*a);
-            Ok(0x3f0041)
+            Ok((0x3f0041, a.d2_x + self.shift.0, a.d2_y + self.shift.1))
         }
         fn windows(&mut self) -> Vec<RawWin> {
             self.wins.clone()
@@ -449,5 +465,27 @@ pub mod tests {
         let h = a.hello();
         assert_eq!(h.len(), 2);
         assert!(matches!(h[0], Msg::Display { .. }));
+    }
+
+    #[test]
+    fn display_2_is_where_windowserver_put_it_within_two_points() {
+        let mut a = Agent::new(Fake {
+            shift: (0, -1),
+            ..Fake::default()
+        });
+        let m = a.handle(layout());
+        let asked = a.p.arranged[0];
+        assert!(
+            matches!(m.first(), Some(&Msg::Display { x, y, .. }) if (x, y) == (asked.d2_x, asked.d2_y - 1)),
+            "{m:?}"
+        );
+        a.handle(layout());
+        assert_eq!(a.p.arranged.len(), 1, "the same layout again is not arranged again");
+        let mut b = Agent::new(Fake {
+            shift: (0, -5),
+            ..Fake::default()
+        });
+        assert!(b.handle(layout()).is_empty());
+        assert!(b.errors.iter().any(|e| e.contains("1280,-5")), "{:?}", b.errors);
     }
 }

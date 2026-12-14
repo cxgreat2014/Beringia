@@ -294,6 +294,8 @@ struct Side {
     link: Option<Link>,
     next_link: Instant,
     geom: Option<Geometry>,
+    /// the layout last sent (geom is it with display 2 where macOS placed it)
+    asked: Option<Geometry>,
     wins: Vec<Win>,
     pointer: Pointer,
     pieces: Pieces,
@@ -338,6 +340,7 @@ impl Side {
                 println!("beringia-windows: displays agent: linked");
                 self.link = Some(l);
                 self.geom = None;
+                self.asked = None;
             }
             Err(e) => eprintln!("beringia-windows: displays agent: {e}"),
         }
@@ -400,9 +403,10 @@ impl Side {
         }) else {
             return;
         };
-        if self.geom != Some(g) {
+        if self.asked != Some(g) {
             self.send(&g.layout());
             self.send(&Msg::Menubar(self.menubar));
+            self.asked = Some(g);
             self.geom = Some(g);
         }
     }
@@ -425,7 +429,11 @@ impl Side {
                     self.wins = list;
                 }
                 Msg::Display { w, h, x, y, id } => {
-                    println!("beringia-windows: display 2 is {w}x{h} at {x},{y} (0x{id:x})")
+                    let placed = self.geom.as_mut().is_some_and(|g| g.placed(w, h, x, y));
+                    println!(
+                        "beringia-windows: display 2 is {w}x{h} at {x},{y} (0x{id:x}){}",
+                        if placed { "" } else { ", not the layout's" }
+                    );
                 }
                 Msg::Gone => {
                     println!("beringia-windows: displays agent: gone");
@@ -572,6 +580,7 @@ pub fn main() -> i32 {
         link: None,
         next_link: Instant::now(),
         geom: None,
+        asked: None,
         wins: Vec::new(),
         pointer: Pointer::default(),
         pieces: Pieces::new(instance),
@@ -618,6 +627,16 @@ pub fn main() -> i32 {
             }
         }
         for e in events::take() {
+            if let (true, Ev::Poke { hwnd, kind, x, y }) = (side.on(), e) {
+                // poke's pointer (a test's, taken even with --view-only) goes the mouse's way in these modes
+                let b = match kind {
+                    1 => inp.held.button(1, true),
+                    2 => inp.held.button(1, false),
+                    _ => inp.held.buttons(),
+                };
+                side.pointer(hwnd, x, y, b, desktop.hwnd);
+                continue;
+            }
             if side.on() && !inp.off {
                 // the pointer goes to the agent (display 1 or 2, global points); the keys stay the HID keyboard's
                 match e {

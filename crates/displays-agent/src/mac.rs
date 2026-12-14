@@ -296,7 +296,7 @@ impl Platform for Mac {
         (b.size.width as u32, b.size.height as u32)
     }
 
-    fn arrange(&mut self, a: &Arrangement) -> Result<u32, String> {
+    fn arrange(&mut self, a: &Arrangement) -> Result<(u32, i32, i32), String> {
         self.virtual_display(a.d2_w, a.d2_h)?;
         pump(Duration::from_millis(300)); // the new display's mode settles (1x1 right after applySettings)
         let id = self.vd_id();
@@ -320,13 +320,8 @@ impl Platform for Mac {
         }
         pump(Duration::from_millis(200));
         let b = unsafe { CGDisplayBounds(id) };
-        if (
-            b.origin.x as i32,
-            b.origin.y as i32,
-            b.size.width as u32,
-            b.size.height as u32,
-        ) != (a.d2_x, a.d2_y, a.d2_w, a.d2_h)
-        {
+        // the size is ours; the origin WindowServer's (the agent judges it)
+        if (b.size.width as u32, b.size.height as u32) != (a.d2_w, a.d2_h) {
             return Err(format!(
                 "display 2 is {}x{} at {},{}, not {}x{} at {},{}",
                 b.size.width, b.size.height, b.origin.x, b.origin.y, a.d2_w, a.d2_h, a.d2_x, a.d2_y
@@ -336,7 +331,7 @@ impl Platform for Mac {
         std::fs::write(&tmp, format!("{} {} {id}\n", a.d2_w, a.d2_h))
             .and_then(|_| std::fs::rename(&tmp, crate::DISPLAY_FILE))
             .map_err(|e| format!("{}: {e}", crate::DISPLAY_FILE))?;
-        Ok(id)
+        Ok((id, b.origin.x.round() as i32, b.origin.y.round() as i32))
     }
 
     fn windows(&mut self) -> Vec<RawWin> {
