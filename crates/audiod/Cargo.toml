@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-audiod: macOS's sound from /dev/beringia-audio[N] to the desktop window's player (AF_VSOCK), a Unix socket
+# (tests) or PulseAudio (crates/audiod/README.md). Replaces tools/audio/beringia-audiod.c (migration step 4).
+[package]
+name = "beringia-audiod"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+libc = "0.2"
+
+[dev-dependencies]
+libc = "0.2"

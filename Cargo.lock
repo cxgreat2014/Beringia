@@ -537,6 +537,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-audiod"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "libc",
+]
+
+[[package]]
 name = "beringia-core"
 version = "0.1.0"
 
