@@ -13,16 +13,21 @@
 #   carry      a left drag (poke down, moves, up) on TextEdit's title bar out of the desktop window carries it to
 #              display 2: a window of its own in Windows
 #   drop       the same drag let go inside the desktop window brings it back to display 1
+# SEAMLESS_MODE=windows boots the windows-only mode instead (display 2 the main display at 0,0, display 1 beside it, no
+# desktop window): the same checks but carry and drop, and
+#   textedit   TextEdit, opened, is a window of its own
 # Each prints PASS, FAIL or SKIP; summary.txt in the evidence directory ($BERINGIA_WORK/acceptance/seamless-<time>).
 # A runq job (root): r0/runq.sh submit --name seamless --slot whole -- tests/acceptance/seamless.sh
 # The desktop mode's own checks are the display acceptance test's (tests/acceptance/display-acceptance.sh); the
-# windows-only mode is not checked here (未核实 in a boot).
+# windows-only mode's menu bar setting is not checked here.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
 cd "$repo" || exit 1
 . scripts/lib/env.sh
 B=$BERINGIA_CLI
-ev=$BERINGIA_WORK/acceptance/seamless-$(date +%Y%m%d-%H%M%S)
+mode=${SEAMLESS_MODE:-borderless}
+case $mode in borderless|windows) ;; *) echo "SEAMLESS_MODE: borderless or windows" >&2; exit 2;; esac
+ev=$BERINGIA_WORK/acceptance/seamless-$mode-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$ev" || exit 1
 owner=$(stat -c %U "$repo")
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$ev/run.log"; }
@@ -32,7 +37,7 @@ red=$BERINGIA_BUILD/tools/macos/redwindow
 poke=$BERINGIA_WIN_DIR/poke$BERINGIA_SFX.exe
 [ -x "$red" ] || { say "no $red (scripts/build/artifacts.sh --gate display-acceptance)"; exit 1; }
 cp "$BERINGIA_BUILD/windows/poke.exe" "$poke" || { say "cannot copy poke to $poke"; exit 1; }
-say "evidence=$ev"
+say "evidence=$ev mode=$mode"
 
 # ---- the desktop, borderless -------------------------------------------------------------------
 desk_pid=
@@ -52,7 +57,7 @@ finish() {
   say "done"
 }
 trap finish EXIT
-BERINGIA_DISPLAY_MODE=borderless BERINGIA_DISPLAY_MENUBAR=shown "$B" desktop >"$ev/desktop.log" 2>&1 &
+BERINGIA_DISPLAY_MODE=$mode BERINGIA_DISPLAY_MENUBAR=shown "$B" desktop >"$ev/desktop.log" 2>&1 &
 desk_pid=$!
 t0=$(date +%s)
 until grep -q 'macOS is up' "$ev/desktop.log"; do
@@ -96,7 +101,11 @@ if grep -q 'state = running' "$ev/agent.txt" && grep -q 'AX trusted true' "$ev/a
 else result agent FAIL "$(tail -2 "$ev/agent.txt" | tr '\n' ' ')"; fi
 placed=$(grep -a 'display 2 is ' "$wlog" | tail -1)
 set -- $(sed -n 's/.*display 2 is \([0-9]*\)x\([0-9]*\) at \(-\?[0-9]*\),\(-\?[0-9]*\).*/\1 \2 \3 \4/p' <<<"$placed")
-if [ $# = 4 ] && ! grep -q "not the layout's" <<<"$placed"; then d2x=$3 d2y=$4; result display2 PASS "${1}x$2 at $3,$4"
+# display 1's origin: (0, 0) beside it in the borderless mode; right of display 2, the main display, in windows-only
+d1x=0
+if [ $# = 4 ] && ! grep -q "not the layout's" <<<"$placed" && { [ "$mode" = borderless ] || [ "$3,$4" = 0,0 ]; }; then
+  d2x=$3 d2y=$4; [ "$mode" = borderless ] || d1x=$1
+  result display2 PASS "${1}x$2 at $3,$4"
 else result display2 FAIL "${placed:-the window never said}"; d2x=; fi
 
 # ---- piece, rate, cpu, back ------------------------------------------------------------------------
@@ -119,12 +128,23 @@ if [ -n "$d2x" ]; then
   awk -v a="${on1:-x}" -v b="${on2:-x}" 'BEGIN {exit !(a != "x" && b != "x" && b <= a + 10)}' &&
     result cpu PASS "WindowServer ${on2}% on display 2, ${on1}% on display 1" ||
     result cpu FAIL "WindowServer ${on2:-?}% on display 2, ${on1:-?}% on display 1"
-  ctl "move $rw 200 150" >/dev/null
+  ctl "move $rw $((d1x + 200)) 150" >/dev/null
   if wait_for 10 sh -c "! grep -a 'display 2 windows (' '$wlog' | tail -1 | grep -q -E '[(:;] ?$rw '"; then result back PASS
   else result back FAIL "$(d2_list)"; fi
   guest "pkill -f /usr/local/libexec/beringia/redwindow" >/dev/null
 else
   for c in piece rate cpu back; do result $c SKIP "no display 2"; done
+fi
+
+# ---- textedit (windows-only) ----------------------------------------------------------------------------
+if [ "$mode" = windows ]; then
+  guest 'echo seamless > /Users/Shared/seamless.txt && chmod 666 /Users/Shared/seamless.txt && launchctl asuser 501 /usr/bin/open -a TextEdit /Users/Shared/seamless.txt; sleep 6' >/dev/null
+  te=$(list | awk '$2 == "TextEdit" {print $1; exit}')
+  if [ -n "$d2x" ] && [ -n "$te" ] && wait_for 10 d2_has "$te"; then result textedit PASS "$(d2_list)"
+  else result textedit FAIL "TextEdit ${te:-not open}; $(d2_list)"; fi
+  result carry SKIP "no desktop window in the windows-only mode"; result drop SKIP "no desktop window in the windows-only mode"
+  grep -q ' FAIL' "$ev/summary.txt" && { say "FAIL"; exit 1; }
+  say "PASS"; exit 0
 fi
 
 # ---- carry, drop ------------------------------------------------------------------------------------
