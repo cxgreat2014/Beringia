@@ -275,7 +275,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   do not). No microphone yet.
 
 Apple's own kexts (corecrypto, AMFI, Sandbox, APFS, IOStorageFamily, IOGraphics, HID, IONetworkingFamily, ...) come
-from the user's Kernel Debug Kit for 25A353 and are linked with Beringia's kernel and kexts into a legacy prelinked
+from the user's Kernel Debug Kit for 25F80 and are linked with Beringia's kernel and kexts into a legacy prelinked
 kernel by `tools/kc/` (`scripts/kc/build-full.sh`, the list in `scripts/kc/full-system.kexts`).
 
 ## 8. Boot sequence

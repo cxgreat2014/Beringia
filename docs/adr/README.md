@@ -21,4 +21,5 @@ One file per decision that had a real alternative. Format: context, decision, co
 | [0013](0013-warm-golden.md) | The golden image is a warm one: the container booted and logged in to once at build time (`tools/disk/warm-golden.sh`), so that no run is a first boot and a first login |
 | [0014](0014-distribution.md) | Distribution boundaries and stock WSL2 kernel compatibility | accepted |
 | [0015](0015-rust-first-layout.md) | Rust first: one Cargo workspace at the root (`crates/`, `xtask/`), only what the platform requires in other languages (`native/`, `patches/`), each wire format and the configuration defined once | accepted |
+| [0016](0016-macos-26-5-1.md) | macOS 26.5.1 (25F80) is the guest: XNU 12377.121.6 with the hosted series, the golden image in the native layout (the cryptexes in Preboot, grafted at boot), built from the full update package | accepted |
 | [0017](0017-beringia-exe.md) | beringia.exe, the control panel: asks `beringia` in WSL, keeps Windows' side (VHDX, `.wslconfig`, downloads) its own, follows the design canvas | accepted |

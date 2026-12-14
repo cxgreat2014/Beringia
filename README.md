@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml"><img src="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/host-WSL2%20on%20x86__64%20Windows-0078D6" alt="Host: WSL2 on x86_64 Windows">
-  <img src="https://img.shields.io/badge/guest-macOS%2026.0%20(25A353)-555555" alt="Guest: macOS 26.0 (25A353)">
+  <img src="https://img.shields.io/badge/guest-macOS%2026.5.1%20(25F80)-555555" alt="Guest: macOS 26.5.1 (25F80)">
   <img src="https://img.shields.io/badge/stage-bring--up-orange" alt="Stage: bring-up">
   <img src="https://img.shields.io/badge/license-GPL--2.0%20%2F%20APSL--2.0-blue" alt="License: GPL-2.0 and APSL-2.0">
 </p>
@@ -53,7 +53,7 @@ it is not a product you install with one click yet. Before you start, check the 
 |---|---|
 | An x86_64 Windows PC with WSL2 (developed on Ubuntu 24.04, an Intel CPU, 32 GiB of RAM) | The first and only host so far. Apple Silicon and arm64 are the business of [xnulinux](https://github.com/AFK-surf/xnulinux). |
 | Permission to change your WSL setup | 8 GiB of RAM set aside for macOS at WSL's boot, and three options on its kernel command line; WSL keeps the kernel Microsoft ships ([docs/setup/wsl2.md](docs/setup/wsl2.md)). |
-| **Your own** macOS 26.0 (25A353, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
+| **Your own** macOS 26.5.1 (25F80, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
 | The DSMOS key of your own Intel Mac | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. |
 | A GPU that WSL2 exposes through D3D12 (optional) | For the GPU display path (developed with an RTX 3060 Ti). Without it macOS draws in software. |
 | Patience with the command line | Several builds (XNU, LLVM, Mesa) and a hand-driven system image. |
@@ -82,7 +82,7 @@ Put the kernel and the printed line into `%USERPROFILE%\.wslconfig`, then restar
 
 **3. Bring your macOS files and your key** ([docs/setup/macos-assets.md](docs/setup/macos-assets.md))
 
-Place the macOS 26.0 (25A353) files under `~/beringia-work/assets/25A353`, and the 64-character DSMOS key in a file
+Place the macOS 26.5.1 (25F80) files under `~/beringia-work/assets/25F80`, and the 64-character DSMOS key in a file
 that `local.env` names as `BERINGIA_OSK_FILE`.
 
 **4. Build** ([docs/usage.md](docs/usage.md#build-once))

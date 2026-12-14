@@ -32,7 +32,7 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Optional Windows folder to share with macOS |
 | `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `scripts/run/desktop.sh` |
 | `instance` | int | `0` or `1` | `0` | `BERINGIA_INSTANCE` | Hosted instance index (`docs/adr/0009-two-instances.md`); only exported when non-zero |
-| `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26 (25A353) assets and golden image |
+| `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26.5.1 (25F80) assets and golden image |
 | `paths.kdk` | string | path or `""` | `""` | `BERINGIA_KDK` | Extracted Apple KDK directory |
 | `paths.osk_file` | string | path or `""` | `""` | `BERINGIA_OSK_FILE` | Path to the 64-byte DSMOS key file (contents never printed) |
 | `disk.vhdx` | string | Windows path | `""` | — | The user's system disk, a VHDX (beringia.exe makes and attaches it; `tools/beringia/disk.py`) |

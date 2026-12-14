@@ -1,25 +1,20 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# macOS 26.0 (25A353) assets
+# macOS 26.5.1 (25F80) assets
 
-Beringia validates against macOS 26.0 build 25A353 for x86_64. None of these files are in the repository. Obtain them
-from your own licensed copy of macOS, or from Apple's public software-update servers, and keep them under
-`BERINGIA_ASSETS` (default `~/beringia-work/assets/25A353`).
+Beringia validates against macOS 26.5.1 build 25F80 for x86_64 (ADR 0016; before it 26.0 build 25A353). None of these
+files are in the repository. Obtain them from Apple's public software-update servers, or your own licensed copy, and
+keep them under `BERINGIA_ASSETS` (default `~/beringia-work/assets/$MACOS_BUILD`, i.e. `assets/25F80`).
 
 | File | Used for | How to check it |
 |---|---|---|
-| `BootKernelExtensions.kc` | Reference for Apple's kexts (the prelinked kernel takes them from the Kernel Debug Kit) | Mach-O x86_64, `MH_FILESET`; embeds `xnu-12377.1.9~3/RELEASE_X86_64` |
-| `BaseSystem.dmg.trustcache` (`bstc`), `x86_64SURamDisk.dmg.trustcache` (`rtsc`) | Code-signing trust caches (M5) | IM4P containers |
-| `x86_64SURamDisk.dmg` | First userspace root (M5) | APFS image, 4096-byte blocks |
-| Full OTA payload (`payload.000` …) | The complete system volume (M6; the image builder) | pbzx chunks of a `YAA1` Apple Archive |
-| `SystemVersion.plist` | Version check | `ProductVersion 26.0`, `ProductBuildVersion 25A353` |
-| Kernel Debug Kit 25A353 | Headers for the build; Apple's kexts for the prelinked kernel (`BERINGIA_KDK_EXTENSIONS`) | `kernel.development` is `xnu_development-12377.1.9~2` |
+| The 26.5.1 full update package (`scripts/assets/sources.json` `25F80-full`, a ZIP for all supported Macs, Intel included) | The System volume (its payload's Apple Archive), the Data template, the cryptexes' patches, the trust caches | its SHA-1 is its file name, `fd6a595c…ef.zip` |
+| `cryptex1/os.dmg`, `cryptex1/app.dmg` with their `.root_hash`, `.trustcache` and `apticket.x86legacyap.im4m` | The OS and App cryptexes, grafted from Preboot at boot (the native layout: the System volume has none of their files) | restored from the package's RIDIFF10 patches with macOS's own RawImagePatch; each image's root hash equals its signed `.root_hash`; `SHA256SUMS` beside them |
+| Kernel Debug Kit 25F80 (`KDK.pkg` and `KDK_SDK.pkg`, expanded into `$BERINGIA_WORK/kdk/25F80`) | Headers for the XNU build (TrustCache and CoreEntitlements come from the SDK part); Apple's kexts for the prelinked kernel (`BERINGIA_KDK_EXTENSIONS`) | Apple's package signature; `kernel.development` is `xnu_development-12377.121.6~2` |
 
-`scripts/assets/` fetches individual members of the OTA ZIP with HTTP range requests and verifies sizes and CRCs
-against the ZIP's central directory; `scripts/assets/decode-pbzx.py` turns payload chunks into the Apple Archive.
-Extract the archive on a POSIX file system (ext4 in WSL): Windows file systems lose modes and symlinks.
-
-Note: the Intel "update" payload is a delta subset (no `launchd`, no `dyld`). The complete system comes from the
-full OTA.
+`crates/formats` reads the packages (xar, pbzx, cpio) and `beringia image extract` the payload's Apple Archive;
+`tools/disk/build-native.sh` builds the container (System from the payload with its hard links and BSD flags, Data from
+the template, Preboot `cryptex1/current`), and `tools/disk/warm-golden.sh` makes the golden image from it. Extract on a
+POSIX file system (ext4 in WSL): Windows file systems lose modes and symlinks.
 
 ## The DSMOS key (`BERINGIA_OSK_FILE`)
 
