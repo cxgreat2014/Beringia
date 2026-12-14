@@ -133,6 +133,8 @@ pub struct Client {
     io: Mutex<Option<Io>>,
     unique: Mutex<u64>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
+    closing: Arc<std::sync::atomic::AtomicBool>,
+    reader: libc::pthread_t,
 }
 
 impl Client {
@@ -145,10 +147,16 @@ impl Client {
     fn new(io: Io) -> Client {
         let shared: Arc<(Mutex<Shared>, Condvar)> = Arc::default();
         let (r, sh) = (io.clone(), shared.clone());
-        std::thread::spawn(move || {
+        let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = closing.clone();
+        wake_signal();
+        let reader = std::thread::spawn(move || {
             let mut buf: Vec<u8> = Vec::new();
             let mut chunk = vec![0u8; 1 << 20];
             let why = loop {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break "closed".to_string();
+                }
                 let n = match r.read(&mut chunk) {
                     Ok(0) => break "the stream ended".to_string(),
                     Ok(n) => n,
@@ -179,13 +187,32 @@ impl Client {
             io: Mutex::new(Some(io)),
             unique: Mutex::new(0),
             shared,
+            closing,
+            reader: std::os::unix::thread::JoinHandleExt::as_pthread_t(&reader),
         }
     }
 
-    /// End the stream (the reader thread sees it end; a device is released once its read returns).
+    /// End the stream. A socket is shut down, and the reader sees it end. A device is released only once no read of
+    /// it is in progress, and the stand-in kext's read (tests/fs/kmod/fsguest.c, g_read) waits for as long as the ring
+    /// lives: the reader is woken with a signal (its read fails with EINTR) until it has gone.
     pub fn close(&self) {
-        if let Some(Io::Sock(s)) = self.io.lock().unwrap().take() {
-            let _ = s.shutdown(Shutdown::Both);
+        match self.io.lock().unwrap().take() {
+            Some(Io::Sock(s)) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            Some(Io::Dev(_)) => {
+                self.closing.store(true, std::sync::atomic::Ordering::SeqCst);
+                for _ in 0..500 {
+                    if self.shared.0.lock().unwrap().dead.is_some() {
+                        break;
+                    }
+                    // SAFETY: the reader thread's own handle; it is detached, and a signal to one that has just ended
+                    // is caught by the check above on the next round.
+                    unsafe { libc::pthread_kill(self.reader, libc::SIGUSR1) };
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            None => {}
         }
     }
 
@@ -430,6 +457,21 @@ impl Client {
 
 /// A client dropped ends its stream, as fstest.py's closed it: the daemon serves one stream at a time, and the reader
 /// thread's handle would keep this one open.
+/// SIGUSR1 interrupts a read (no SA_RESTART) and does nothing else: how a device client's close wakes its reader.
+fn wake_signal() {
+    extern "C" fn nothing(_: libc::c_int) {}
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a handler that does nothing, installed once; sa_mask empty, no SA_RESTART.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = nothing as *const () as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut());
+        }
+    });
+}
+
 impl Drop for Client {
     fn drop(&mut self) {
         self.close();
