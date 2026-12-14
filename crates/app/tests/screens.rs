@@ -597,3 +597,23 @@ fn beringia_update_ready() {
     has(&h, &["重新打开 Beringia 后生效"]);
     assert!(h.query_by_label("更新").is_none());
 }
+
+/// G5: 自动下载更新 starts the macOS update's download by itself, once, when there is one; off, it does not.
+#[test]
+fn auto_download_of_the_macos_update() {
+    use beringia_app::backend::Event;
+    for on in [true, false] {
+        let mut a = app("demo_off.json", true);
+        a.state.update_switches.auto_download = on;
+        let mut h = harness(a);
+        // a Mac on an older build than the one Beringia supports
+        h.state_mut().model.apply(Event::Version {
+            product: "26.0".into(),
+            build: "25A353".into(),
+        });
+        h.run();
+        h.run();
+        let want = if on { vec![Action::StartDownloads] } else { vec![] };
+        assert_eq!(h.state().backend_actions(), want, "auto_download {on}");
+    }
+}

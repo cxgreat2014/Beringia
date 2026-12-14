@@ -90,6 +90,8 @@ pub struct AppState {
     pub start_at_sign_in: bool,
     /// the update switches (kept with this program's settings)
     pub update_switches: crate::model::updates::Switches,
+    /// 自动下载更新 started the macOS update's download in this run of the program (once)
+    pub auto_downloaded: bool,
     /// the Run key was made to match the configuration (once a launch, when the configuration first comes)
     pub autostart_synced: bool,
 }
@@ -233,7 +235,26 @@ impl App {
         }
         self.save_prefs();
         self.sign_in_start();
+        self.auto_download();
         true
+    }
+
+    /// 自动下载更新: the macOS update's package starts downloading by itself, once a run of this program, when an
+    /// update is offered and its download is neither under way nor done.
+    fn auto_download(&mut self) {
+        if !self.state.update_switches.auto_download
+            || self.state.auto_downloaded
+            || self.model.macos_update().is_none()
+        {
+            return;
+        }
+        let name = crate::manifest::macos_update().name;
+        let state = self.model.downloads.iter().find(|d| d.0 == name).map(|d| d.1.as_str());
+        if matches!(state, Some("running") | Some("done")) {
+            return;
+        }
+        self.state.auto_downloaded = true;
+        self.act(Action::StartDownloads);
     }
 
     /// The sign-in launch's start, and the Run key kept to the configuration.

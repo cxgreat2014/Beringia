@@ -68,4 +68,6 @@ deleted.
 `beringia.exe` and `SHA256SUMS` (`docs/release.md`). 更新 fetches the program next to the running one, checks its
 SHA-256 against the release's line, renames the running program to `beringia.exe.old` and puts the new one in its place
 (Windows lets a running program be renamed, not overwritten); it runs from the next start, which removes the `.old`.
-The three switches (自动检查更新, 自动下载更新, 安装前自动建快照) are this program's settings, kept with the others.
+The three switches are this program's settings, kept with the others: 自动检查更新 (the check at start), 自动下载更新
+(a macOS update's package starts downloading by itself, once a run of the panel, when one is offered; off by default:
+it is 18 GB), 安装前自动建快照 (for the install of a macOS update, when it comes, "Not yet" above).
