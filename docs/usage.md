@@ -224,7 +224,7 @@ framebuffer while it is up (`--keep-running` keeps XNU running after the last sc
 sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
 sudo tools/input/inject.py text "hello"             # or script the keyboard and pointer
 sudo tools/input/inject.py scroll down 5            # and the wheel (up, down, left, right; notches, fractions too)
-sudo tools/debug/fbshot.py out.png                  # one screenshot
+sudo beringia debug fbshot out.png                  # one screenshot
 ```
 
 The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `gui-user.py` turns
@@ -316,7 +316,7 @@ CPUs. Scripts and tools take the instance from `BERINGIA_INSTANCE`:
 sudo BERINGIA_INSTANCE=0 beringia demo chrome &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
 sudo BERINGIA_INSTANCE=1 beringia demo chrome      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
 sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
-sudo tools/debug/fbshot.py --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
+sudo beringia debug fbshot --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
 sudo BERINGIA_INSTANCE=1 beringia stop --run && sudo BERINGIA_INSTANCE=1 tools/net/beringia-net.sh down
 sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)
 ```

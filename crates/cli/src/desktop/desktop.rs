@@ -323,15 +323,7 @@ fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &st
                 }
                 up = Some(Instant::now());
                 let _ = std::fs::copy(&phases_log, run_dir.join("phases.log"));
-                let shot = Command::new("python3")
-                    .arg("-I")
-                    .arg(root.join("tools/debug/fbshot.py"))
-                    .arg("--series")
-                    .arg(&run_dir)
-                    .arg("fb-desktop.png")
-                    .stdout(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
+                let shot = crate::run::fb::series_shot(sys, num(env, "bi", 0), &run_dir, "fb-desktop.png").is_ok();
                 if !shot {
                     log("the screenshot of the desktop failed");
                 }

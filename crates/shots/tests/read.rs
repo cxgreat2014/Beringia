@@ -128,3 +128,39 @@ fn frames_tsv_reads_back_with_each_repeat_naming_its_picture() {
     assert!(read_frames(&d).unwrap_err().contains("empty"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_resumed_series_repeats_the_last_line_another_writer_wrote() {
+    let d = dir("resume");
+    let a = picture(4, 4, 4);
+    Shots::open(&d, "epoch_ms")
+        .unwrap()
+        .frame(1, "a.png", &a, 4, 4, 16)
+        .unwrap();
+    let mut r = Shots::resume(&d, "epoch_ms").unwrap();
+    assert_eq!(r.frame(2, "b.png", &a, 4, 4, 16).unwrap(), Recorded::Repeat);
+    assert!(!d.join("b.png").exists());
+    assert!(Shots::resume(&d, "guest_ms")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("a epoch_ms series, not guest_ms"));
+    let mut t = std::fs::read(d.join(TSV)).unwrap();
+    t.extend_from_slice(b"3\tc.png");
+    std::fs::write(d.join(TSV), t).unwrap();
+    assert!(Shots::resume(&d, "epoch_ms")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("cut short"));
+    let e = dir("resume-new");
+    assert_eq!(
+        Shots::resume(&e, "epoch_ms")
+            .unwrap()
+            .frame(1, "a.png", &a, 4, 4, 16)
+            .unwrap(),
+        Recorded::File
+    );
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&e);
+}

@@ -7,6 +7,7 @@ pub mod console_check;
 pub mod demo;
 pub mod disk;
 pub mod experiment;
+pub mod fb;
 pub mod host_settings;
 pub mod lock;
 pub mod machine;

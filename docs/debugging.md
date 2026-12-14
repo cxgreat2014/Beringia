@@ -652,9 +652,9 @@ display offline). Linux reads the same memory through `/dev/beringia-fb` (root o
 `/sys/class/misc/beringia-fb/geometry`):
 
 ```sh
-sudo tools/debug/fbshot.py shot.png                   # one PNG
-sudo tools/debug/fbshot.py --every 5 shots/           # a series: one every 5 s until interrupted
-sudo tools/debug/fbshot.py --series shots/ NAME.png   # one more in a series
+sudo beringia debug fbshot shot.png                   # one PNG
+sudo beringia debug fbshot --every 5 shots/           # a series: one every 5 s until interrupted
+sudo beringia debug fbshot --series shots/ NAME.png   # one more in a series
 ```
 
 The PNGs are lossless (8-bit RGBA, the framebuffer's X byte kept as alpha). A series keeps `frames.tsv`, a line per

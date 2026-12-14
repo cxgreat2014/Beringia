@@ -30,4 +30,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+beringia-shots = { path = "../shots" }
 beringia-testdata = { path = "../testdata" }

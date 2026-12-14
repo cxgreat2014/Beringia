@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! `beringia debug boot-visual RUNNER [SECONDS]`: one boot's window capture (moved from scripts/run/boot-visual.sh,
 //! migration step 5). Once a second, the desktop window's client area (tools/debug/boot-visual.ps1, via Windows
-//! PowerShell) and /dev/beringia-fb (tools/debug/fbshot.py), while RUNNER (run as root by bash, from this process; it
+//! PowerShell) and /dev/beringia-fb (run::fb), while RUNNER (run as root by bash, from this process; it
 //! must start the window, as tests/acceptance/display-acceptance.sh does) boots the guest. Output:
 //! $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window), window/ (the window's own dump,
 //! BERINGIA_WINDOWS_DUMP), fb/ (the framebuffer), run.log, capture.log, and boot-visual.ps1 and shots.cs as executed.
 //! A frame with the pixels of the one before is only its frames.tsv line, "=prev" (tools/debug/shots.py). The boot UI
 //! continuity oracle reads the frames: tests/gpu/boot_ui_check.py DIR (or DIR/window).
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A capture's frames: frames.tsv's lines less the header, and its PNG files.
@@ -81,10 +82,9 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
         .spawn()
         .map_err(|e| format!("powershell.exe: {e}"))?;
     // the framebuffer, once its device is there (up to 5 minutes)
-    let fb: Arc<Mutex<Option<std::process::Child>>> = Arc::default();
     let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let fb_thread = {
-        let (fb, ended, out, root) = (fb.clone(), ended.clone(), out.clone(), root.clone());
+        let (ended, out) = (ended.clone(), out.clone());
         std::thread::spawn(move || {
             use std::os::unix::fs::FileTypeExt;
             let dev = Path::new("/dev/beringia-fb");
@@ -99,18 +99,21 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
                 let _ = fs::write(out.join("fbshot.log"), "no /dev/beringia-fb\n");
                 return;
             }
-            let child = Command::new("timeout")
-                .arg(seconds.to_string())
-                .args(["python3", "-I"])
-                .arg(root.join("tools/debug/fbshot.py"))
-                .args(["--every", "1"])
-                .arg(out.join("fb"))
-                .stdout(out_file(&out.join("fbshot.log")))
-                .stderr(Stdio::null())
-                .spawn();
-            if let Ok(c) = child {
-                *fb.lock().unwrap() = Some(c);
-            }
+            let sys = crate::run::sys::Sys::from_env();
+            let t0 = std::time::Instant::now();
+            let mut log = fs::File::create(out.join("fbshot.log")).ok();
+            crate::run::fb::every(
+                &sys,
+                0,
+                &out.join("fb"),
+                Duration::from_secs(1),
+                &|| ended.load(std::sync::atomic::Ordering::SeqCst) || t0.elapsed().as_secs() >= seconds,
+                &mut |line| {
+                    if let Some(f) = log.as_mut() {
+                        let _ = writeln!(f, "{line}");
+                    }
+                },
+            );
         })
     };
     println!("==> capture {} (window 1 s, fb 1 s), runner {runner}", out.display());
@@ -130,10 +133,6 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
     let _ = capture.wait();
     ended.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = fb_thread.join();
-    if let Some(mut c) = fb.lock().unwrap().take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
     println!("run rc={rc}; out={}", out.display());
     println!(
         "frames: window {}, window dump {}, fb {}",
@@ -142,6 +141,51 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
         frames(&out.join("fb"))
     );
     Ok(ExitCode::from(rc.clamp(0, 255) as u8))
+}
+
+/// `beringia debug fbshot`: the framebuffer as OUT.png, one more screenshot in a series, or a series every SECONDS.
+pub fn fbshot(
+    sys: &crate::run::sys::Sys,
+    instance: u32,
+    series: bool,
+    every: Option<f64>,
+    out: &[String],
+) -> Result<ExitCode, String> {
+    use crate::run::fb;
+    if series {
+        let [dir, name] = out else {
+            return Err("--series DIR NAME".into());
+        };
+        let column = fb::series_shot(sys, instance, Path::new(dir), name)?;
+        if column == *name {
+            println!("{}", Path::new(dir).join(name).display());
+        } else {
+            println!("{name} {column}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(secs) = every {
+        if out.len() > 1 || !secs.is_finite() || secs <= 0.0 {
+            return Err("--every SECONDS (above 0) [DIR]".into());
+        }
+        let dir = Path::new(out.first().map_or(".", String::as_str));
+        let mut say = |line: String| println!("{line}");
+        fb::every(sys, instance, dir, Duration::from_secs_f64(secs), &|| false, &mut say);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let path = match out {
+        [] => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            fb::stamp(now.as_secs() as i64)
+        }
+        [p] => p.clone(),
+        _ => return Err("one PNG file".into()),
+    };
+    let (w, h) = fb::png_shot(sys, instance, Path::new(&path))?;
+    println!("{path} {w}x{h}");
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

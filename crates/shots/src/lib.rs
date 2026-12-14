@@ -419,3 +419,40 @@ pub fn read_frames(dir: &Path) -> Result<(String, Vec<Frame>), String> {
     }
     Ok((cols[0].to_string(), frames))
 }
+
+impl Shots {
+    /// DIR/frames.tsv as [`Shots::open`] makes it, resumed: one that exists must be a series on `clock` that ends with a
+    /// whole line, and a frame with the pixels and the size of its last line is a "=prev" line, also when each frame
+    /// is its own process (beringia experiment's screenshots). Err(InvalidData) otherwise, before anything is written.
+    pub fn resume(dir: &Path, clock: &str) -> io::Result<Shots> {
+        let path = dir.join(TSV);
+        let mut last = None;
+        let text = match std::fs::read(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        if !text.is_empty() {
+            let head = text.split(|&b| b == b'\n').next().unwrap_or_default();
+            let head = String::from_utf8_lossy(head);
+            let head = head.split('\t').next().unwrap_or_default();
+            if head != clock {
+                return Err(corrupt(format!("{}: a {head} series, not {clock}", path.display())));
+            }
+            if text.last() != Some(&b'\n') {
+                return Err(corrupt(format!("{}: the last line is cut short", path.display())));
+            }
+            let (_, frames) = read_frames(dir).map_err(corrupt)?;
+            if let Some(f) = frames.last() {
+                let mut sha = [0u8; 32];
+                for (i, b) in sha.iter_mut().enumerate() {
+                    *b = u8::from_str_radix(&f.sha256[2 * i..2 * i + 2], 16).map_err(|_| corrupt("sha256"))?;
+                }
+                last = Some((sha, f.width, f.height));
+            }
+        }
+        let mut s = Shots::open(dir, clock)?;
+        s.last = last;
+        Ok(s)
+    }
+}

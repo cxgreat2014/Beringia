@@ -338,14 +338,8 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
         }
         match what {
             None => {
-                let ok = sys
-                    .tool("python3")
-                    .arg("-I")
-                    .arg(root.join("tools/debug/fbshot.py"))
-                    .args(["--series", &run_dir, &format!("fb-{t}s.png")])
-                    .stdout(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
+                let shot = format!("fb-{t}s.png");
+                let ok = super::fb::series_shot(sys, bi, std::path::Path::new(&run_dir), &shot).is_ok();
                 if !ok {
                     log(&format!("screenshot at {t}s failed"));
                 }

@@ -347,6 +347,21 @@ enum DebugCommand {
         #[arg(default_value_t = 330)]
         seconds: u64,
     },
+    /// Save the hosted XNU's framebuffer as a PNG (as root): OUT.png (default fb-YYYYmmdd-HHMMSS.png); --series DIR
+    /// NAME adds one to DIR's series; --every SECONDS [DIR] keeps adding until it is ended
+    Fbshot {
+        /// Instance N's framebuffer (default BERINGIA_INSTANCE, else 0)
+        #[arg(long, value_name = "N")]
+        instance: Option<u32>,
+        /// Add one screenshot to the series in DIR as NAME
+        #[arg(long, conflicts_with = "every")]
+        series: bool,
+        /// Keep adding screenshots to the series in DIR every SECONDS
+        #[arg(long, value_name = "SECONDS")]
+        every: Option<f64>,
+        /// OUT.png; DIR NAME with --series; DIR with --every
+        out: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -653,6 +668,16 @@ pub fn main() -> ExitCode {
         Command::Debug {
             command: DebugCommand::BootVisual { runner, seconds },
         } => with_env(|env, _| debug::boot_visual(env, &runner, seconds)),
+        #[cfg(unix)]
+        Command::Debug {
+            command:
+                DebugCommand::Fbshot {
+                    instance: asked,
+                    series,
+                    every,
+                    out,
+                },
+        } => debug::fbshot(&run::sys::Sys::from_env(), instance(asked), series, every, &out).map_err(|m| (1, m)),
         #[cfg(unix)]
         Command::Selftest { seconds, cpus, spin } => with_env(|env, sys| {
             run::selftest::selftest(env, sys, seconds, cpus, spin).map(|ok| {
