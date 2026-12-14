@@ -123,7 +123,11 @@ impl Default for Prefs {
 impl Prefs {
     /// A wheel turn as macOS gets it.
     pub fn wheel(&self, dx: i32, dy: i32) -> (i32, i32) {
-        let k = if self.reverse_wheel { -self.wheel_scale } else { self.wheel_scale };
+        let k = if self.reverse_wheel {
+            -self.wheel_scale
+        } else {
+            self.wheel_scale
+        };
         ((dx as f32 * k).round() as i32, (dy as f32 * k).round() as i32)
     }
 

@@ -100,7 +100,10 @@ fn try_build(root: &Path) -> Result<(), String> {
     copy(&rel(WIN).join("examples/poke.exe"), &out.join("poke.exe"))?;
     copy(&rel(WIN).join("beringia-app.exe"), &out.join("beringia.exe"))?;
     copy(&rel(MUSL).join("beringia-relay"), &out.join("beringia-relay"))?;
-    println!("==> {}: beringia.exe, beringia-windows.exe, poke.exe, beringia-relay", out.display());
+    println!(
+        "==> {}: beringia.exe, beringia-windows.exe, poke.exe, beringia-relay",
+        out.display()
+    );
     Ok(())
 }
 
