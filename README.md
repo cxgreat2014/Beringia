@@ -181,6 +181,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | Build, run and change it | [docs/usage.md](docs/usage.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Understand the design | [docs/architecture.md](docs/architecture.md), the decisions in [docs/adr/](docs/adr/) |
 | Find out why something fails | [docs/debugging.md](docs/debugging.md), [docs/current-issues.md](docs/current-issues.md) |
+| Know how its macOS differs from a Mac's | [docs/image-deviations.md](docs/image-deviations.md) |
 | See what is planned | [ROADMAP.md](ROADMAP.md), [docs/plan.md](docs/plan.md) |
 | Read the measurements | [docs/research/](docs/research/) |
 | 阅读中文说明 | [docs/zh-CN/README.md](docs/zh-CN/README.md) |

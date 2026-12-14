@@ -287,3 +287,18 @@ E: 的“之后”还包含第 5 节同一天从 C: 移来的 53 个 run（48807
 还在的：`main`、工作分支 `tmp/world-switch`（工作树 `tmp-display`）、`rescue/image-20261206/wip`（待审查）。
 各工作树在 `/home/solar/beringia-work/wt/` 下的构建目录没有动。
 
+## 2026-12-15 的删除（用户 2026-12-15 逐项确认）
+
+记录：`r0/scratchpad/sdd/2026-12-15-cleanup/deletions.log`。删除前确认没有加载的模块、没有运行中的任务。
+
+- `E:\beringia-archive\images\`：12-03、12-12 换下的四个镜像（`system.container.img.pre-202612031559`、`.pre-202612031744`、
+  `.pre-202612120610`，`system.warm.img.pre-202612120610`，各 40 GB）及其 `.provenance` 和 `SHA256SUMS`；目录随之删除。
+- `/home/solar/beringia-work` 的遗留：`restore-cryptexes`（12-14 留下的 `bootstrap.img.tmp` 等，30 GB；`beringia image cryptexes`
+  下次自己重建）、`tmp-dyld`（5.5 GB）、`icon-caches`（工具已于 `baecb29` 删除）、`c0-*`、`c1-vail2`、`c2-*`、`cleanup-*`、
+  `integrate`、`filter-repo-20261207`，和顶层 25 个旧脚本、日志（`run-*.sh`、`msg-*.txt`、`viewer.log` 等）。
+- `build144-b4`、`build144-family` 被研究文档和 ROADMAP 引作证据：先打成 `E:\beringia-archive\evidence\build144-20261215.tar`
+  （`tar --compare` 一致，sha256 在同目录 `SHA256SUMS`；套接字文件不入包），再从 WSL 删除。文档里的
+  `build144-b4/...`、`build144-family/...` 路径现在在这个包里。
+- 配置备份：gpu-main 的 `local.env.before-25f80-20261214`、`.before-mem16-20261212`、`.before-stock-20261212`，
+  `beringia-work/local.env.bak-20261130`，`C:\Users\solar\.wslconfig.bak-*` 六份和 `.wslconfig.lead-overwrite-20261212`。
+- 工作树 `/home/solar/wt/main-integrate`（分离 HEAD `14e474f`，已是 main 的祖先，没有未提交的改动）；`gpu12` 没有动。

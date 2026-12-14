@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """List content in a git tree that is reachable from no ref of a canonical repository.
 
 Items: uncommitted (changed tracked path), untracked (non-ignored file), stash

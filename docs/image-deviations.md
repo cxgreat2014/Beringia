@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+# How Beringia's macOS differs from a Mac's
+
+Status of 2026-12-15, macOS 26.5.1 (25F80). Everything Beringia's macOS has or lacks that the same release on a Mac
+would not, with the reason and where it is done. The image builder writes what Apple's update writes and nothing else
+(`crates/image/src/build.rs:15-30`); the rest of this list is what a hosted machine needs on top. Section 1's first three
+rows are the image builder's own deviations, for the user's confirmation (work order item 12); the rest follow from
+running macOS under Linux instead of on a Mac's firmware.
+
+## 1. In the system image (made once: `beringia image build`, then `beringia image warm`)
+
+| # | What | Why | Where |
+|---|---|---|---|
+| 1 | `BTAudioHALPlugin.driver` moved from `/System/Library/Audio/Plug-Ins/HAL` to `HAL.beringia-disabled` | There is no Bluetooth controller; the plug-in retries bluetoothd's service without pause, about 7000 log entries a second | `crates/image/src/build.rs:216-222` |
+| 2 | `com.apple.bluetoothd` disabled (launchd's overrides on the Data volume) | It waits forever for a controller, and Language Chooser blocks on it | `build.rs:302-309` |
+| 3 | `com.apple.cloudd` disabled | It aborts at boot on a volume without data protection (SIGILL, run `20261203-134432`) | `build.rs:302-309` |
+| 4 | The System volume is not sealed | No tool writes APFS's seal; XNU on x86_64 does not require one, and apfs.kext mounts an unsealed root from the live volume | [ADR 0016](adr/0016-macos-26-5-1.md), `docs/research/2026-12-12-image-audit.md` (S4) |
+| 5 | A test account `beringia` / `beringia` (uid 501, administrator), automatic login, Setup Assistant marked done, the account's preferences for a hosted machine (WebKit's GPU process for the DOM, the wheel's classic direction) | The machine boots to a desktop with no one at its setup. The password is public: Remote Login takes keys only (row 15) | `crates/image/src/account.rs:211-216` |
+| 6 | `com.apple.ContextStoreAgent` and `com.apple.tipsd` disabled for uid 501 | With bluetoothd off both retry the Bluetooth service, about 1.3 million failed lookups each in a run (`20261201-054038`) | `crates/image/src/settings.rs:119-124` |
+| 7 | `kern.memorystatus_highwater_enabled=0` in `/etc/sysctl.conf` | The CPU Metal device does a GPU's work inside the process that asks for it; with the high-water marks of a real GPU's clients WindowServer's device fails with OutOfMemory | `settings.rs:142-144` |
+| 8 | BeringiaInput's keyboard recorded as ANSI | Keeps Keyboard Setup Assistant away | `settings.rs:145-146` |
+| 9 | No display, system or disk sleep (`org.beringia.awake` runs `pmset`) | A hosted display has nothing to wake it | `settings.rs:147` |
+| 10 | No screen saver (`org.beringia.nosaver` at login) | The aerial video, decoded in software, takes the CPUs | `settings.rs:148` |
+| 11 | `XnuCpuMetal.bundle` in `/Library/GPUBundles` (written again each run) | The Metal device for applications | `crates/cli/src/install/warm.rs:570` |
+
+## 2. Each run, on the run's copy-on-write copy (the image itself is not changed)
+
+| # | What | Why | Where |
+|---|---|---|---|
+| 12 | `BeringiaAudio.driver` in `/Library/Audio/Plug-Ins/HAL` | macOS's sound to Windows' speakers | `crates/cli/src/desktop/desktop.rs:37-40` |
+| 13 | `org.beringia.chand` (`/usr/local/libexec/beringia/beringia-chand`) | The channel Linux's `beringia` runs commands through (`beringia exec`, status, stop) | `crates/image/src/patch.rs:228-232` |
+| 14 | `org.beringia.displays` (`beringia-displays-agent`), allowed Accessibility in the system TCC database by its path, one Space across the displays | The borderless windows. By path, not the MDM way the user chose (work order item 8, open) | `patch.rs:324-367`, `patch.rs:456-461` |
+| 15 | When configured: Remote Login (keys only), BeringiaFS's mounts (`org.beringia.fs`), a Windows share | `ssh` into macOS, Windows' folders in Finder | `settings.rs:282-288`, `crates/image/src/jobs.rs:249-252` |
+
+## 3. The kernel and the boot
+
+| # | What | Why | Where |
+|---|---|---|---|
+| 16 | XNU 12377.121.6 built from Apple's published source with 3 build patches and 78 hosted ones | It runs under Linux on borrowed CPUs, not on a Mac's hardware | `patches/xnu/series` |
+| 17 | A legacy prelinked kernel: Apple's kexts from the KDK (63 with Beringia's) and Beringia's nine (Audio, Channel, Disk, FS, Framebuffer, Input, Net, SMB, SMC) | Built on Linux (`beringia kc full`); the devices are paravirtual | `native/macos/kexts/` |
+| 18 | No Mac firmware: the Linux loader hands XNU its boot arguments, device tree and an NVRAM bank in `/chosen` | There is no `boot.efi`; 26.5's IONVRAM panics without `nvram-bank-size` | `native/linux/loader/boot.c`, ADR 0016 |
+| 19 | SIP relaxed: `csrActiveConfig` 0x6f (untrusted kexts, unrestricted file system, task_for_pid, kernel debugger, unrestricted DTrace and NVRAM), as `csrutil disable` sets it | With 0x6d (file system protection on) the Data volume's protected places lack their flags and the ad-hoc-signed Metal bundle is not loaded; on hold by the user's decision | `native/linux/loader/boot.c:572-585`, [current-issues.md](current-issues.md) |
+| 20 | AMFI off (`amfi_get_out_of_my_way=1`) | Beringia's own programs and bundles are ad-hoc signed; which of them AMFI would refuse is not verified (未核实) | `crates/cli/src/desktop/display.rs:25` |
