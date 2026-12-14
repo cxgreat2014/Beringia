@@ -181,10 +181,14 @@ impl Pointer {
                     g.arr.d2_x as f64 + w.x as f64,
                     g.arr.d2_y as f64 + w.y as f64,
                 );
+                // dropped into the desktop window: wholly on display 1, else a part would stay a window of its own
+                let (left, top) = (g.arr.d1_x as f64, g.arr.d1_y as f64);
+                let right = left + g.inputs.d1_w as f64 - w.w as f64;
+                let bottom = top + g.inputs.d1_h as f64 - w.h as f64;
                 out.push(Msg::Move {
                     wid: w.wid,
-                    x: to.0,
-                    y: to.1,
+                    x: to.0.min(right).max(left),
+                    y: to.1.min(bottom).max(top),
                 });
             }
         }
@@ -385,14 +389,29 @@ mod tests {
         p.event(&g, (1500, 210), LEFT, Over::Piece(37), &wins);
         p.event(&g, (1200, 210), LEFT, Over::Piece(37), &wins);
         let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &wins);
-        // Windows (1150, 200) is display 1 (1050, 100): the desktop window's client area starts at (100, 100)
+        // Windows (1150, 200) is display 1 (1050, 100): the desktop window's client area starts at (100, 100); 603
+        // wide it would end past display 1's 1280, so it lands at 1280 - 603: wholly in the desktop window it was
+        // dropped into (run 20261215-010802: dropped across the edge, it stayed half a window of its own)
         assert_eq!(
             m.last(),
             Some(&Msg::Move {
                 wid: 37,
-                x: 1050.0,
+                x: 677.0,
                 y: 100.0
             })
+        );
+        let small = vec![win(38, 0, 300, 200, 200, 100, 0)];
+        let mut p = Pointer::default();
+        p.event(&g, (350, 210), LEFT, Over::Piece(38), &small);
+        let m = p.event(&g, (350, 210), 0, Over::Piece(38), &small);
+        assert_eq!(
+            m.last(),
+            Some(&Msg::Move {
+                wid: 38,
+                x: 200.0,
+                y: 100.0
+            }),
+            "inside already: the same screen place"
         );
     }
 
