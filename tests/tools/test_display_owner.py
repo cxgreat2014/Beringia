@@ -33,8 +33,15 @@ class DisplayOwner(unittest.TestCase):
 
     def test_the_relay_is_named_by_its_resolved_path(self):
         s = DISPLAY_SH.read_text(encoding="utf-8")
-        line = next(l for l in s.splitlines() if "wsl.exe --system" in l)
+        line = next(l for l in s.splitlines() if "wsl.exe" in l and "--system" in l)
         self.assertIn('readlink -f "$display_relay"', line)
+
+    def test_the_relay_runs_in_this_distributions_system_distribution(self):
+        # `wsl.exe --system` alone is the default distribution's: its /mnt/wslg/distro is that distribution's root and
+        # its /mnt/wslg not this one's (BeringiaTest beside the development distribution: "No such file or directory")
+        s = DISPLAY_SH.read_text(encoding="utf-8")
+        line = next(l for l in s.splitlines() if "wsl.exe" in l and "--system" in l)
+        self.assertIn('-d "$(wsl_distro)" --system', line)
 
 
 if __name__ == "__main__":

@@ -90,7 +90,7 @@ display_window_start() {
 	( for _ in $(seq 1200); do [ -S "$sock" ] && pgrep -f "beringia-gpud -i $inst " > /dev/null && break; sleep 0.5; done
 	  [ -S "$sock" ] || { echo "relay: gpud never listened on $sock"; exit 1; }
 	  echo "$(date +%T) beringia-relay --instance $inst"
-	  exec wsl.exe --system -u wslg -- "/mnt/wslg/distro$(readlink -f "$display_relay")" --instance "$inst" --vm "$vm" --connect-timeout 60 < /dev/null
+	  exec wsl.exe -d "$(wsl_distro)" --system -u wslg -- "/mnt/wslg/distro$(readlink -f "$display_relay")" --instance "$inst" --vm "$vm" --connect-timeout 60 < /dev/null
 	) >> "$dir/relay-$tag.log" 2>&1 &
 	display_relay_pid=$!
 }
