@@ -511,7 +511,9 @@ dependencies = [
  "beringia-image",
  "beringia-testdata",
  "clap",
+ "flate2",
  "libc",
+ "lzma-rs",
  "serde_json",
  "sha2",
 ]

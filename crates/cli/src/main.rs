@@ -14,6 +14,8 @@ mod debug;
 #[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
+mod host_check;
+#[cfg(unix)]
 mod panel;
 #[cfg(unix)]
 mod run;
@@ -166,6 +168,26 @@ enum Command {
         /// JSON lines (the only output)
         #[arg(long)]
         json: bool,
+    },
+    /// Check the machine and the materials before a run (exit 1 when a check fails)
+    #[cfg(unix)]
+    Doctor {
+        #[arg(long)]
+        json: bool,
+        /// Another configuration file
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// A diagnostic archive (.tar.gz) without the key, Apple's files or the user's
+    #[cfg(unix)]
+    Report {
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+        /// Another configuration file
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// A command not yet moved from tools/beringia/beringia (Python): run there
     #[cfg(unix)]
@@ -452,6 +474,16 @@ fn main() -> ExitCode {
                     .unwrap_or_default(),
             };
             panel::logs::run(&base, follow.as_deref(), n, &mut std::io::stdout())
+                .map(|c| ExitCode::from(c as u8))
+                .map_err(|e| (1, e))
+        }
+        #[cfg(unix)]
+        Command::Doctor { json, config } => Ok(ExitCode::from(
+            host_check::doctor::cmd_doctor(config.as_deref(), json) as u8
+        )),
+        #[cfg(unix)]
+        Command::Report { out, json, config } => {
+            host_check::report::cmd_report(out.as_deref(), config.as_deref(), json)
                 .map(|c| ExitCode::from(c as u8))
                 .map_err(|e| (1, e))
         }
