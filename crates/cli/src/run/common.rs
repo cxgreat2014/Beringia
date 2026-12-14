@@ -26,8 +26,8 @@ pub fn num<T: std::str::FromStr>(env: &Env, name: &str, default: T) -> T {
     env.get(name).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-/// When a step of a boot's preparation ended, appended to BERINGIA_PREP_LOG when the entry set it
-/// (tools/perf/prep-times.py turns the marks into each step's seconds).
+/// When a step of a boot's preparation ended, appended to BERINGIA_PREP_LOG when the entry set it (prep_times turns
+/// the marks into each step's seconds).
 pub fn prep_mark(step: &str) {
     let Ok(f) = std::env::var("BERINGIA_PREP_LOG") else {
         return;
@@ -39,6 +39,36 @@ pub fn prep_mark(step: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(f) {
         let _ = writeln!(file, "{}.{:09} {step}", t.as_secs(), t.subsec_nanos());
     }
+}
+
+/// Each step of a boot's preparation and its seconds, longest first, then the whole, from prep_mark's lines (seconds
+/// since the epoch, then the step that ended); a line that is not a mark is passed over.
+pub fn prep_times(log: &str) -> String {
+    let marks: Vec<(f64, &str)> = log
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let (t, name) = l.split_once(' ').unwrap_or((l, ""));
+            t.parse::<f64>().ok().map(|t| (t, name))
+        })
+        .collect();
+    let mut rows: Vec<(&str, f64)> = marks.windows(2).map(|w| (w[1].1, w[1].0 - w[0].0)).collect();
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let total = match (marks.first(), marks.last()) {
+        (Some(a), Some(b)) => b.0 - a.0,
+        _ => 0.0,
+    };
+    let mut out = String::new();
+    for (name, secs) in rows {
+        out += &format!("{secs:7.2} s  {name}\n");
+    }
+    out + &format!("{total:7.2} s  in all, start to the last mark\n")
+}
+
+/// A release's runtime (/opt/beringia): `xtask release` wrote RELEASE into a `git archive` of its commit and built
+/// its artifacts from that commit; a development tree has .git.
+pub fn release_tree(root: &std::path::Path) -> bool {
+    root.join("RELEASE").is_file() && !root.join(".git").exists()
 }
 
 /// The tree's owner: (uid, gid, name).
@@ -97,4 +127,33 @@ pub fn install(src: &Path, dst: &Path) -> Result<(), String> {
         .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
         .and_then(|()| std::fs::rename(&tmp, dst))
         .map_err(|e| format!("{} -> {}: {e}", src.display(), dst.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Before cutting the 33 s before the hosted kernel starts: each step's share (was tests/tools/test_prep_times.py).
+    #[test]
+    fn each_step_is_the_time_since_the_mark_before_longest_first() {
+        let out = prep_times("100.0 start\n101.5 checks\n104.0 preflight\nnot a mark\n119.5 image patch\n");
+        assert_eq!(
+            out,
+            "  15.50 s  image patch\n   2.50 s  preflight\n   1.50 s  checks\n  19.50 s  in all, start to the last mark\n"
+        );
+        assert_eq!(prep_times(""), "   0.00 s  in all, start to the last mark\n");
+    }
+
+    #[test]
+    fn a_release_tree_has_release_and_no_git() {
+        let d = std::env::temp_dir().join(format!("beringia-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!release_tree(&d));
+        std::fs::write(d.join("RELEASE"), "commit=abc\n").unwrap();
+        assert!(release_tree(&d));
+        std::fs::create_dir(d.join(".git")).unwrap();
+        assert!(!release_tree(&d), "a development tree");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

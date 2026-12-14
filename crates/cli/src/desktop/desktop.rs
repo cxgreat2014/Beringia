@@ -26,7 +26,7 @@ use beringia_core::Env;
 
 use super::display::{self, Side};
 use super::signals;
-use crate::run::common::{log, num, owner, prep_mark, var};
+use crate::run::common::{log, num, owner, prep_mark, prep_times, release_tree, var};
 use crate::run::machine;
 use crate::run::sys::Sys;
 
@@ -126,13 +126,15 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     display::prereq(env)?;
     let root = env.root().to_path_buf();
     let (_, _, owner) = owner(env);
-    let fresh = Command::new("runuser")
-        .args(["-u", &owner, "--", "python3", "-I"])
-        .arg(root.join("tools/build/check_artifacts.py"))
-        .args(["--gate", "display-acceptance"])
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    // a release's artifacts are its own commit's (xtask release built and checked them): there is nothing to compare
+    let fresh = release_tree(&root)
+        || Command::new("runuser")
+            .args(["-u", &owner, "--", "python3", "-I"])
+            .arg(root.join("tools/build/check_artifacts.py"))
+            .args(["--gate", "display-acceptance"])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
     if !fresh {
         return Err(format!(
             "the GPU artifacts are stale (as {owner}: scripts/build/artifacts.sh --gate display-acceptance)"
@@ -283,13 +285,10 @@ fn go(env: &Env, sys: &Sys, run: &mut Run, owner: &str, bundle: &str, sound: &st
     }
     let prep_log = log_dir.join("prep.log");
     let times = log_dir.join("prep-times.txt");
-    let _ = Command::new("python3")
-        .arg("-I")
-        .arg(root.join("tools/perf/prep-times.py"))
-        .arg(&prep_log)
-        .stdout(to_file(&times))
-        .stderr(Stdio::null())
-        .status();
+    let _ = std::fs::write(
+        &times,
+        prep_times(&std::fs::read_to_string(&prep_log).unwrap_or_default()),
+    );
     let _ = std::fs::copy(&prep_log, run_dir.join("prep.log"));
     let _ = std::fs::copy(&times, run_dir.join("prep-times.txt"));
     log(&format!("macOS is booting (run {run_id})"));
