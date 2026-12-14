@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The runtime package's rules (xtask::release): its name, the scan, the kernel tree's part, the prebuilt list.
+use std::path::Path;
+use xtask::release::*;
+
+#[test]
+fn the_package_is_named_by_version_and_kernel() {
+    assert_eq!(
+        package_name("1.0.0", "6.18.58.1-microsoft-standard-WSL2"),
+        "beringia-runtime-1.0.0-wsl6.18.58.1-microsoft-standard-WSL2.tar.zst"
+    );
+}
+
+#[test]
+fn the_scan_refuses_each_kind_of_apple_file() {
+    for p in [
+        "opt/x/AppleACPIPlatform.kext",
+        "opt/x/BootKernelExtensions.kc",
+        "opt/dl/InstallAssistant.pkg",
+        "opt/dl/os.dmg",
+        "opt/x/UniversalMac.ipsw",
+        "opt/x/key.osk",
+        "opt/build/kernel.development",
+        "opt/build/kernel.release.t8101",
+        "opt/assets/system.warm.img",
+        "opt/assets/system.container.img",
+        "opt/c/dyld_shared_cache_x86_64h",
+        "opt/x/Dont Steal Mac OS X.kext",
+        "opt/kdk/KDK/System/Library/foo",
+        "opt/KernelDebugKit_25F80/x.h",
+        "opt/AppleInternal/x",
+        "opt/hdrs/PrivateHeaders/platform/x.h",
+    ] {
+        assert!(forbidden(p).is_some(), "{p} let through");
+    }
+}
+
+#[test]
+fn the_scan_lets_ours_through() {
+    for p in [
+        "opt/beringia/prebuilt/work/gpu/dist/XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal",
+        "opt/beringia/prebuilt/build/tools/audio/BeringiaAudio.driver/Contents/MacOS/BeringiaAudio",
+        "opt/beringia/native/macos/kexts/BeringiaFramebuffer/Info.plist",
+        "opt/beringia/kernel/6.18.58.1-microsoft-standard-WSL2/apfs.ko",
+        "opt/beringia/tools/disk/build-container.sh",
+        "opt/beringia/docs/kernel.md",
+    ] {
+        assert_eq!(forbidden(p), None, "{p}");
+    }
+}
+
+#[test]
+fn the_scan_names_what_it_found() {
+    let d = std::env::temp_dir().join(format!("xtask-scan-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("a/b")).unwrap();
+    std::fs::write(d.join("a/b/os.dmg"), b"x").unwrap();
+    std::fs::write(d.join("a/ok.txt"), b"x").unwrap();
+    let found = scan(&d);
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(found, vec!["a/b/os.dmg: a disk image".to_string()]);
+}
+
+#[test]
+fn the_kernel_part_is_what_a_module_build_needs() {
+    for p in [
+        ".config",
+        "Module.symvers",
+        "Makefile",
+        "arch/x86/Makefile",
+        "arch/x86/Makefile_32.cpu",
+        "drivers/net/Kconfig",
+        "fs/Kbuild",
+        "include/linux/module.h",
+        "include/generated/autoconf.h",
+        "include/config/auto.conf",
+        "arch/x86/include/asm/page.h",
+        "arch/x86/include/generated/asm/orc_hash.h",
+        "scripts/mod/modpost",
+        "scripts/basic/fixdep",
+        "scripts/module.lds",
+        "scripts/Makefile.modfinal",
+        "tools/objtool/objtool",
+    ] {
+        assert!(kernel_header(p), "{p} left out");
+    }
+    for p in [
+        "vmlinux",
+        "kernel/fork.c",
+        "drivers/net/e1000/e1000.o",
+        "scripts/mod/modpost.o",
+        "include/.x.cmd",
+        "arch/x86/kernel/head_64.S",
+        "System.map",
+    ] {
+        assert!(!kernel_header(p), "{p} taken");
+    }
+}
+
+#[test]
+fn the_prebuilt_part_is_the_display_gates_artifacts() {
+    let l = prebuilt(Path::new("/w"), Path::new("/b"), Path::new("/b/gpud"));
+    let to: Vec<&str> = l.iter().map(|(_, t)| t.as_str()).collect();
+    for want in [
+        "work/gpu/dist/XnuCpuMetal.bundle",
+        "work/gpu/dzn/remote-client",
+        "work/gpu/dzn/install",
+        "build/gpud",
+        "build/tools/macos",
+        "build/windows",
+        "build/tools/beringia/beringia-chand",
+        "build/tools/audio/BeringiaAudio.driver",
+    ] {
+        assert!(to.contains(&want), "{want} missing");
+    }
+    assert!(
+        l.iter().all(|(from, to)| from.ends_with(to.split_once('/').unwrap().1)),
+        "{l:?}"
+    );
+}
+
+#[test]
+fn sums_lines_are_sha256sums() {
+    assert_eq!(sums_line("ab", "beringia.exe"), "ab  beringia.exe\n");
+}

@@ -83,7 +83,15 @@ unset _beringia_n
 # set and empty (BERINGIA_GOLDEN=) means none, so that boot.sh boots no copy.
 : "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.warm.img}"
 
-# The Linux kernel tree the host modules build against (needs Module.symvers).
+# The Linux kernel tree the host modules build against (needs Module.symvers), and linux-apfs-rw's module: the runtime
+# package's for the running kernel when it brings them (cargo xtask release: $BERINGIA_ROOT/kernel/<release>/), else
+# the distribution's tree and `modprobe apfs` (scripts/run/experiment.sh).
+_beringia_kernel=$BERINGIA_ROOT/kernel/$(uname -r)
+if [ -d "$_beringia_kernel/build" ]; then
+	: "${LINUX_KDIR:=$_beringia_kernel/build}"
+	: "${BERINGIA_APFS_KO:=$_beringia_kernel/apfs.ko}"
+fi
+unset _beringia_kernel
 : "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"
 
 export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD BERINGIA_GOLDEN BERINGIA_GPUD_OUT

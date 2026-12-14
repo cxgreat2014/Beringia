@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `cargo xtask release --version VER [--kernel KVER] [--out DIR]`: the runtime package, the WSL distribution a user's
+//! `beringia.exe` imports (`wsl --import Beringia … beringia-runtime-<VER>-wsl<KVER>.tar.zst`; docs/release.md,
+//! docs/adr/0014-distribution.md), and beringia.exe beside it, with SHA256SUMS over both.
+//!
+//! The package is Canonical's Ubuntu 24.04 WSL root file system (pinned by SHA-256, [`BASE_URL`]) with:
+//! - the packages Beringia's scripts and its local builds need ([`PACKAGES`]; LLVM 21 from apt.llvm.org, as on the
+//!   development machine), installed in a chroot;
+//! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only), and under `prebuilt/` the
+//!   display path's artifacts as the display gate checks them (their manifests with them), laid out as under
+//!   `BERINGIA_WORK` (`prebuilt/work/…`) and `BERINGIA_BUILD` (`prebuilt/build/…`) — `beringia setup` links them into the
+//!   user's own (tools/beringia/setup.py, step runtime.link);
+//! - `/opt/beringia/kernel/<KVER>/`: what out-of-tree modules build against (the kernel tree's headers, scripts and
+//!   Module.symvers, [`kernel_header`]) and linux-apfs-rw's `apfs.ko` for that kernel (scripts/lib/env.sh takes both
+//!   from there when present);
+//! - a user `beringia` (uid 1000, sudo without a password), the default user, and systemd (`/etc/wsl.conf`).
+//!
+//! Nothing of Apple's and nothing built from the KDK enters it: the scan ([`forbidden`]) refuses the package
+//! otherwise. XNU, the kernel collection and the system image are built on the user's machine from what the user's
+//! machine downloads (`beringia setup`).
+//!
+//! It runs as root (a chroot, its mounts): `sudo -E env PATH="$PATH" cargo xtask release --version 1.0.0`.
+use beringia_core::Env;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Canonical's Ubuntu 24.04 WSL root file system: the release of 2024-04-23, pinned (`apt-get dist-upgrade` in the
+/// chroot brings it up to date).
+pub const BASE_URL: &str =
+    "https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
+pub const BASE_SHA256: &str = "8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea";
+/// apt.llvm.org: LLVM 21 for XNU's and the macOS programs' builds (scripts/toolchain/setup.sh, LLVM_BIN)
+pub const LLVM_SOURCE: &str = "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main";
+pub const LLVM_KEY_URL: &str = "https://apt.llvm.org/llvm-snapshot.gpg.key";
+
+/// What the scripts run (a run, the image builder, the diagnostics) and what `beringia setup` builds with on the
+/// user's machine (scripts/toolchain/setup.sh step_deps, tools/disk/build-apfsprogs.sh, tools/kc, the modules).
+pub const PACKAGES: &[&str] = &[
+    // a run: the modules, the display side, the network, the evidence
+    "kmod",
+    "python3",
+    "openssh-client",
+    "iproute2",
+    "iptables",
+    "rsync",
+    "zstd",
+    "xz-utils",
+    "cpio",
+    "file",
+    "util-linux",
+    "e2fsprogs",
+    "dosfstools",
+    "sudo",
+    "ca-certificates",
+    "curl",
+    "aria2",
+    "libvulkan1",
+    "libpulse0",
+    "libdrm2",
+    "libexpat1",
+    "libzstd1",
+    "libelf1",
+    "pciutils",
+    // the builds on the user's machine: XNU, the kernel collection, apfsprogs, the modules
+    "git",
+    "make",
+    "cmake",
+    "ninja-build",
+    "gcc",
+    "g++",
+    "libc6-dev",
+    "bc",
+    "bison",
+    "flex",
+    "m4",
+    "gawk",
+    "tcsh",
+    "pax",
+    "unifdef",
+    "uuid-dev",
+    "libbsd-dev",
+    "libmd-dev",
+    "libssl-dev",
+    "libelf-dev",
+    "autoconf",
+    "automake",
+    "libtool",
+    "python3-pip",
+    "pkg-config",
+    "clang-21",
+    "llvm-21",
+    "lld-21",
+];
+
+/// The runtime package's file name.
+pub fn package_name(version: &str, kernel: &str) -> String {
+    format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
+}
+
+/// Why a file must not be in the package (a path relative to the package's root), or None. Apple's files and what is
+/// built from the KDK (ADR 0014 D2): kexts of Apple's, kernel collections, packages and disk images, kernels, the
+/// system images, the dyld cache, the KDK's own tree, Apple's internal headers, the DSMOS key.
+pub fn forbidden(rel: &str) -> Option<&'static str> {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    let lower = base.to_ascii_lowercase();
+    if base.starts_with("Apple") && base.ends_with(".kext") {
+        return Some("an Apple kext");
+    }
+    for (suffix, why) in [
+        (".kc", "a kernel collection"),
+        (".pkg", "an Apple package"),
+        (".dmg", "a disk image"),
+        (".ipsw", "a restore image"),
+        (".osk", "a DSMOS key"),
+    ] {
+        if lower.ends_with(suffix) {
+            return Some(why);
+        }
+    }
+    if base.starts_with("kernel.development") || base.starts_with("kernel.release") {
+        return Some("an XNU kernel");
+    }
+    if base.starts_with("system.") && base.ends_with(".img") || base == "system.warm.img" {
+        return Some("a system image");
+    }
+    if base.starts_with("dyld_shared_cache") {
+        return Some("the dyld cache");
+    }
+    if base.contains("Dont Steal Mac OS X") {
+        return Some("the DSMOS key");
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| *p == "KDK" || p.starts_with("KernelDebugKit") || *p == "AppleInternal")
+    {
+        return Some("the KDK's files");
+    }
+    if rel.contains("PrivateHeaders/platform/") {
+        return Some("the KDK's private headers");
+    }
+    None
+}
+
+/// Whether a file of a built kernel tree (relative to it) is one an out-of-tree module build needs: the build system
+/// (every Makefile, Kbuild and Kconfig), the configuration and Module.symvers, the headers (`include/`, x86's), the
+/// scripts with their built host programs, objtool and resolve_btfids. Not the sources, objects or vmlinux.
+pub fn kernel_header(rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    if base.starts_with("Makefile") || base.starts_with("Kbuild") || base.starts_with("Kconfig") {
+        return true;
+    }
+    if matches!(
+        rel,
+        ".config" | "Module.symvers" | "tools/objtool/objtool" | "tools/bpf/resolve_btfids/resolve_btfids"
+    ) {
+        return true;
+    }
+    ["include/", "arch/x86/include/", "scripts/"]
+        .iter()
+        .any(|d| rel.starts_with(d))
+        && !rel.ends_with(".o")
+        && !rel.ends_with(".cmd")
+}
+
+/// The prebuilt artifacts: (where they are on this machine, where they go under `/opt/beringia/prebuilt`). Each
+/// artifact's directory goes whole, its manifest.json with it (the gate checks them where they land).
+pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)> {
+    let mut v = vec![
+        (
+            work.join("gpu/dist/XnuCpuMetal.bundle"),
+            "work/gpu/dist/XnuCpuMetal.bundle".to_string(),
+        ),
+        (work.join("gpu/dzn/remote-client"), "work/gpu/dzn/remote-client".into()),
+        (
+            work.join("gpu/dzn/m2v-bridge/manifest.json"),
+            "work/gpu/dzn/m2v-bridge/manifest.json".into(),
+        ),
+        (
+            work.join("gpu/dzn/m2v-bridge/target/release/libxnu_m2v.so"),
+            "work/gpu/dzn/m2v-bridge/target/release/libxnu_m2v.so".into(),
+        ),
+        (work.join("gpu/dzn/install"), "work/gpu/dzn/install".into()),
+        (gpud.to_path_buf(), "build/gpud".into()),
+        (build.join("tools/macos"), "build/tools/macos".into()),
+        (build.join("windows"), "build/windows".into()),
+        (
+            build.join("tools/beringia/beringia-chand"),
+            "build/tools/beringia/beringia-chand".into(),
+        ),
+        (
+            build.join("tools/audio/BeringiaAudio.driver"),
+            "build/tools/audio/BeringiaAudio.driver".into(),
+        ),
+    ];
+    v.sort_by(|a, b| a.1.cmp(&b.1));
+    v
+}
+
+/// SHA256SUMS's line for a file (sha256sum's text form).
+pub fn sums_line(digest: &str, name: &str) -> String {
+    format!("{digest}  {name}\n")
+}
+
+/// Every file under `dir`, relative to it, sorted.
+pub fn files_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(p);
+            } else if let Ok(rel) = p.strip_prefix(dir) {
+                out.push(rel.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The scan: every forbidden file under `dir`, with why.
+pub fn scan(dir: &Path) -> Vec<String> {
+    files_under(dir)
+        .into_iter()
+        .filter_map(|rel| forbidden(&rel).map(|why| format!("{rel}: {why}")))
+        .collect()
+}
+
+struct Args {
+    version: String,
+    kernel: String,
+    out: Option<PathBuf>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let (mut version, mut kernel, mut out) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--version" => version = Some(val()?),
+            "--kernel" => kernel = Some(val()?),
+            "--out" => out = Some(PathBuf::from(val()?)),
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let version = version.ok_or("--version is required")?;
+    if version.is_empty()
+        || !version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+    {
+        return Err(format!("--version {version:?}: letters, digits, '.', '-' and '+' only"));
+    }
+    let kernel = match kernel {
+        Some(k) => k,
+        None => String::from_utf8_lossy(&cmd_out("uname", &["-r"])?).trim().to_string(),
+    };
+    Ok(Args { version, kernel, out })
+}
+
+fn cmd_out(prog: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let o = Command::new(prog)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{prog}: {e}"))?;
+    if !o.status.success() {
+        return Err(format!(
+            "{prog} {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&o.stderr).trim()
+        ));
+    }
+    Ok(o.stdout)
+}
+
+fn sh(script: &str) -> Result<(), String> {
+    let s = Command::new("bash")
+        .arg("-euo")
+        .arg("pipefail")
+        .arg("-c")
+        .arg(script)
+        .status();
+    match s {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{s}: {}", script.lines().next().unwrap_or(""))),
+        Err(e) => Err(format!("bash: {e}")),
+    }
+}
+
+fn q(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
+}
+
+/// A file's SHA-256, as hex.
+pub fn sha256(path: &Path) -> Result<String, String> {
+    let out = cmd_out("sha256sum", &[&path.to_string_lossy()])?;
+    Ok(String::from_utf8_lossy(&out)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string())
+}
+
+/// The chroot's mounts, undone however the build ends.
+struct Mounts(PathBuf);
+impl Mounts {
+    fn new(root: &Path) -> Result<Mounts, String> {
+        let m = Mounts(root.to_path_buf());
+        sh(&format!(
+            "r={r}; mount -t proc proc $r/proc && mount --rbind /sys $r/sys && mount --make-rslave $r/sys && \
+             mount --rbind /dev $r/dev && mount --make-rslave $r/dev",
+            r = q(root)
+        ))?;
+        Ok(m)
+    }
+}
+impl Drop for Mounts {
+    fn drop(&mut self) {
+        let r = q(&self.0);
+        let _ = sh(&format!(
+            "umount -R {r}/dev 2>/dev/null; umount -R {r}/sys 2>/dev/null; umount {r}/proc 2>/dev/null; true"
+        ));
+    }
+}
+
+fn chroot(root: &Path, script: &str) -> Result<(), String> {
+    let s = Command::new("chroot")
+        .arg(root)
+        .args(["/bin/bash", "-euo", "pipefail", "-c", script])
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .env("HOME", "/root")
+        .env("LANG", "C.UTF-8")
+        .status()
+        .map_err(|e| format!("chroot: {e}"))?;
+    if !s.success() {
+        return Err(format!("in the chroot ({s}): {}", script.lines().next().unwrap_or("")));
+    }
+    Ok(())
+}
+
+/// `cargo xtask release …`
+pub fn run(root: &Path, args: &[String]) -> i32 {
+    match release(root, args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("xtask release: {e}");
+            1
+        }
+    }
+}
+
+fn release(repo: &Path, args: &[String]) -> Result<(), String> {
+    let a = parse(args)?;
+    if String::from_utf8_lossy(&cmd_out("id", &["-u"])?).trim() != "0" {
+        return Err("run as root (a chroot): sudo -E env PATH=\"$PATH\" cargo xtask release …".into());
+    }
+    let env = Env::load(repo).map_err(|e| e.to_string())?;
+    let work = env.path("BERINGIA_WORK").map_err(|e| e.to_string())?;
+    let build = env.build().map_err(|e| e.to_string())?;
+    let gpud = env.path("BERINGIA_GPUD_OUT").map_err(|e| e.to_string())?;
+    let kdir = env.path("LINUX_KDIR").map_err(|e| e.to_string())?;
+    let apfs = env.path("BERINGIA_APFS_KO").map_err(|e| e.to_string())?;
+    let out = a.out.clone().unwrap_or_else(|| build.join("release"));
+    let git = |args: &[&str]| -> Result<Vec<u8>, String> {
+        let mut v = vec!["-c", "safe.directory=*", "-C"];
+        let r = repo.to_string_lossy().into_owned();
+        v.push(&r);
+        v.extend_from_slice(args);
+        cmd_out("git", &v)
+    };
+
+    // 1. what goes in is current: a clean tree, fresh artifacts, a kernel tree and apfs.ko for KVER
+    let dirty = git(&["status", "--porcelain", "--untracked-files=no"])?;
+    if !dirty.is_empty() {
+        return Err("the tree has uncommitted changes: a release is a commit".into());
+    }
+    let commit = String::from_utf8_lossy(&git(&["rev-parse", "HEAD"])?)
+        .trim()
+        .to_string();
+    let gate = Command::new("python3")
+        .args(["-I", "tools/build/check_artifacts.py", "--gate", "display-acceptance"])
+        .current_dir(repo)
+        .status()
+        .map_err(|e| format!("check_artifacts: {e}"))?;
+    if !gate.success() {
+        return Err(
+            "the display gate's artifacts are stale (scripts/build/artifacts.sh --gate display-acceptance)".into(),
+        );
+    }
+    let release_of = fs::read_to_string(kdir.join("include/config/kernel.release"))
+        .map_err(|e| format!("{}: {e}", kdir.display()))?;
+    if release_of.trim() != a.kernel {
+        return Err(format!(
+            "LINUX_KDIR {} is {} , not {}",
+            kdir.display(),
+            release_of.trim(),
+            a.kernel
+        ));
+    }
+    let audiod = repo.join("tools/audio/beringia-audiod");
+    let mut missing: Vec<String> = prebuilt(&work, &build, &gpud)
+        .into_iter()
+        .map(|(p, _)| p)
+        .chain([
+            apfs.clone(),
+            audiod.clone(),
+            work.join("gpu/dzn/dzn_icd.json"),
+            build.join("windows/beringia.exe"),
+        ])
+        .filter(|p| !p.exists())
+        .map(|p| p.display().to_string())
+        .collect();
+    missing.sort();
+    if !missing.is_empty() {
+        return Err(format!("not built: {}", missing.join(", ")));
+    }
+
+    // 2. the base, fetched once and checked every time
+    let base = work
+        .join("release/base")
+        .join(BASE_URL.rsplit('/').next().unwrap_or("base.tar.gz"));
+    if !base.is_file() {
+        fs::create_dir_all(base.parent().unwrap()).map_err(|e| e.to_string())?;
+        sh(&format!(
+            "aria2c -q -x4 -c -d {} -o {} '{BASE_URL}'",
+            q(base.parent().unwrap()),
+            q(Path::new(base.file_name().unwrap()))
+        ))?;
+    }
+    let got = sha256(&base)?;
+    if got != BASE_SHA256 {
+        return Err(format!("{}: SHA-256 {got}, not {BASE_SHA256}", base.display()));
+    }
+
+    // 3. the root file system and its packages
+    let rootfs = build.join("release/rootfs");
+    if rootfs.exists() {
+        sh(&format!("findmnt -R -n -o TARGET {r} >/dev/null 2>&1 && umount -R {r}/dev {r}/sys {r}/proc 2>/dev/null; rm -rf --one-file-system {r}", r = q(&rootfs)))?;
+    }
+    fs::create_dir_all(&rootfs).map_err(|e| e.to_string())?;
+    eprintln!("xtask release: the base {}", base.display());
+    sh(&format!("tar -xzf {} -C {} --numeric-owner", q(&base), q(&rootfs)))?;
+    let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
+    fs::copy("/etc/resolv.conf", rootfs.join("etc/resolv.conf")).map_err(|e| format!("resolv.conf: {e}"))?;
+    let key = cmd_out("curl", &["-fsSL", "--retry", "3", LLVM_KEY_URL])?;
+    fs::write(rootfs.join("etc/apt/trusted.gpg.d/apt.llvm.org.asc"), key).map_err(|e| e.to_string())?;
+    fs::write(
+        rootfs.join("etc/apt/sources.list.d/llvm21.list"),
+        format!("{LLVM_SOURCE}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    {
+        let _m = Mounts::new(&rootfs)?;
+        eprintln!("xtask release: packages");
+        chroot(
+            &rootfs,
+            &format!(
+                "apt-get update -q && apt-get -y -q dist-upgrade && apt-get install -y -q --no-install-recommends {} && \
+                 apt-get clean && rm -rf /var/lib/apt/lists/*",
+                PACKAGES.join(" ")
+            ),
+        )?;
+        chroot(
+            &rootfs,
+            "id beringia >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo beringia; \
+             echo 'beringia ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/beringia; chmod 440 /etc/sudoers.d/beringia",
+        )?;
+    }
+    fs::write(
+        rootfs.join("etc/wsl.conf"),
+        "[boot]\nsystemd=true\n\n[user]\ndefault=beringia\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
+
+    // 4. /opt/beringia: the commit, the prebuilt artifacts, the kernel's part
+    let opt = rootfs.join("opt/beringia");
+    fs::create_dir_all(&opt).map_err(|e| e.to_string())?;
+    sh(&format!(
+        "git -c safe.directory='*' -C {} archive --format=tar {commit} | tar -x -C {}",
+        q(repo),
+        q(&opt)
+    ))?;
+    for (from, to) in prebuilt(&work, &build, &gpud) {
+        let dst = opt.join("prebuilt").join(&to);
+        fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
+        sh(&format!("cp -a {} {}", q(&from), q(&dst)))?;
+    }
+    sh(&format!(
+        "cp -a {} {}",
+        q(&audiod),
+        q(&opt.join("tools/audio/beringia-audiod"))
+    ))?;
+    let kout = opt.join("kernel").join(&a.kernel);
+    fs::create_dir_all(kout.join("build")).map_err(|e| e.to_string())?;
+    let headers: Vec<String> = files_under(&kdir).into_iter().filter(|r| kernel_header(r)).collect();
+    let list = build.join("release/kernel-files.txt");
+    fs::write(&list, headers.join("\n") + "\n").map_err(|e| e.to_string())?;
+    sh(&format!(
+        "cd {} && tar -cf - -T {} | tar -x -C {}",
+        q(&kdir),
+        q(&list),
+        q(&kout.join("build"))
+    ))?;
+    fs::copy(&apfs, kout.join("apfs.ko")).map_err(|e| format!("apfs.ko: {e}"))?;
+    let mut rel = fs::File::create(opt.join("RELEASE")).map_err(|e| e.to_string())?;
+    write!(
+        rel,
+        "version={}\ncommit={commit}\nkernel={}\nbase={BASE_SHA256}\n",
+        a.version, a.kernel
+    )
+    .map_err(|e| e.to_string())?;
+    sh(&format!(
+        "ln -sfn /opt/beringia/tools/beringia/beringia {}/usr/local/bin/beringia && chown -R 1000:1000 {}",
+        q(&rootfs),
+        q(&opt)
+    ))?;
+
+    // 5. the scan, a smoke test, the package
+    let bad = scan(&rootfs.join("opt"));
+    if !bad.is_empty() {
+        return Err(format!("the scan refused the package:\n  {}", bad.join("\n  ")));
+    }
+    {
+        let _m = Mounts::new(&rootfs)?;
+        chroot(
+            &rootfs,
+            "runuser -u beringia -- env HOME=/home/beringia beringia config show --json >/dev/null",
+        )?;
+    }
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let name = package_name(&a.version, &a.kernel);
+    eprintln!("xtask release: {}", out.join(&name).display());
+    sh(&format!(
+        "tar --numeric-owner --xattrs --acls -C {} -cf - . | zstd -q -T0 -12 -f -o {}",
+        q(&rootfs),
+        q(&out.join(&name))
+    ))?;
+    // beringia.exe, as `cargo xtask windows` built it from the same commit (the gate checked the windows artifact)
+    fs::copy(build.join("windows/beringia.exe"), out.join("beringia.exe")).map_err(|e| format!("beringia.exe: {e}"))?;
+    let mut sums = String::new();
+    for f in [name.as_str(), "beringia.exe"] {
+        let p = out.join(f);
+        if p.is_file() {
+            sums.push_str(&sums_line(&sha256(&p)?, f));
+        }
+    }
+    fs::write(out.join("SHA256SUMS"), &sums).map_err(|e| e.to_string())?;
+    let mut s = String::new();
+    fs::File::open(out.join("SHA256SUMS"))
+        .and_then(|mut f| f.read_to_string(&mut s))
+        .map_err(|e| e.to_string())?;
+    eprint!("{s}");
+    Ok(())
+}
