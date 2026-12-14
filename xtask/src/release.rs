@@ -194,6 +194,8 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             build.join("tools/audio/BeringiaAudio.driver"),
             "build/tools/audio/BeringiaAudio.driver".into(),
         ),
+        // mkapfs and apfsck with their sources (tools/disk/build-apfsprogs.sh), for the image builder
+        (work.join("deps/apfsprogs"), "work/deps/apfsprogs".into()),
     ];
     v.sort_by(|a, b| a.1.cmp(&b.1));
     v
@@ -430,12 +432,15 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         ));
     }
     let audiod = repo.join("tools/audio/beringia-audiod");
+    // the Rust `beringia` (image extract, dyld-cache), where tools/disk/build-native.sh looks for it
+    let cli = repo.join("target/release/beringia");
     let mut missing: Vec<String> = prebuilt(&work, &build, &gpud)
         .into_iter()
         .map(|(p, _)| p)
         .chain([
             apfs.clone(),
             audiod.clone(),
+            cli.clone(),
             work.join("gpu/dzn/dzn_icd.json"),
             build.join("windows/beringia.exe"),
         ])
@@ -527,6 +532,12 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         "cp -a {} {}",
         q(&audiod),
         q(&opt.join("tools/audio/beringia-audiod"))
+    ))?;
+    fs::create_dir_all(opt.join("target/release")).map_err(|e| e.to_string())?;
+    sh(&format!(
+        "cp -a {} {}",
+        q(&cli),
+        q(&opt.join("target/release/beringia"))
     ))?;
     let kout = opt.join("kernel").join(&a.kernel);
     fs::create_dir_all(kout.join("build")).map_err(|e| e.to_string())?;
