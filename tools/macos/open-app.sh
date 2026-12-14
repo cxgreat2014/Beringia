@@ -8,7 +8,7 @@
 # copied in: LaunchServices' database does not know it (on the warm golden image the database was built before the
 # copy, and `open -a "Google Chrome"` finds no such application: run 20261209-080428), and a path needs no database.
 #
-# Run as an Aqua LaunchAgent (tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh ...);
+# Run as an Aqua LaunchAgent (beringia image patch probe-daemon --aqua org.beringia.openapp tools/macos/open-app.sh ...);
 # output in /var/tmp/<label>.log, read after the run with tools/debug/run-files.sh. BERINGIA_OPEN_ROUNDS (default 40)
 # rounds of BERINGIA_OPEN_INTERVAL (default 15) seconds. Absolute paths throughout: a LaunchAgent's PATH is minimal.
 app=$1

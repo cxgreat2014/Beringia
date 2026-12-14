@@ -5,7 +5,7 @@
  * Used for the boot UI question (does InstallerProgress still have a window when the presented
  * surface goes black, and which display set is online). It must run inside a GUI session as a
  * launch agent, not from a root ssh session, which is a different login context and sees a
- * different window server. tools/disk/probe-daemon.py installs it as one of two agents:
+ * different window server. beringia image patch probe-daemon installs it as one of two agents:
  *   --session LoginWindow --interval 2 org.beringia.windowlist-lw: in the login window's session,
  *     before a login (as root), a snapshot every 2 s into /var/tmp/org.beringia.windowlist-lw.log;
  *   --aqua org.beringia.windowlist: in the user's session (gui/501) after the login, a snapshot at

@@ -27,7 +27,7 @@
  *
  * TCC: screen recording is checked with CGPreflightScreenCaptureAccess before any stream is created (--request also
  * asks for it); an ungranted agent exits without producing a partial stream. A LaunchDaemon is granted by path with
- * tools/disk/tcc-grant.py. --synthetic needs no TCC.
+ * beringia image patch tcc-grant. --synthetic needs no TCC.
  *
  *   beringia-capture [--owner SUBSTR | --window-id ID | --title SUBSTR | --all]
  *                    [--fps N] [--seconds N | --seconds 0] [--delay N] [--synthetic] [--list] [--request] [--verbose]
@@ -1173,7 +1173,7 @@ int main(int argc, char **argv)
 		printf("beringia-capture: TCC preflight=%d request=%d\n", preflight, request);
 		if (!preflight && request != 1) {
 			fprintf(stderr,
-				"beringia-capture: no screen recording permission: grant it by path (tools/disk/tcc-grant.py "
+				"beringia-capture: no screen recording permission: grant it by path (beringia image patch tcc-grant "
 				"kTCCServiceScreenCapture ...) or run once with --request\n");
 			return 3;
 		}

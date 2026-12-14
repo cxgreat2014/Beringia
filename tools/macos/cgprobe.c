@@ -5,7 +5,7 @@
  * Asks WindowServer, through public CoreGraphics, what it thinks is on screen: the active displays (online, active,
  * asleep, main, mode, vendor/model) and the on-screen windows (owner, layer, bounds, alpha). Then it tries
  * CGDisplayCreateImage and writes /var/tmp/cgprobe-<round>.png if WindowServer hands out an image (it needs the
- * screen-capture TCC permission: tools/disk/tcc-grant.py).
+ * screen-capture TCC permission: beringia image patch tcc-grant).
  *
  *   cgprobe [--rounds N] [--interval S] [--delay S]
  */

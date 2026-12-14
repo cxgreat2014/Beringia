@@ -71,7 +71,7 @@ for n in 0 1 2 3; do
 done
 ok apfsck-after-writes "the container with a file in each volume" "$apfsck" "$img"
 
-# The build's fixup on each volume (tools/disk/build-container.sh): INODE_NO_RSRC_FORK on every directory, which the
+# The build's fixup on each volume (tools/disk/build-native.sh): INODE_NO_RSRC_FORK on every directory, which the
 # root and private directories that mkapfs makes lack. apfsck must still pass, and a second pass find nothing to do.
 flags="python3 -I $BERINGIA_ROOT/tools/disk/apfs-inode-flags.py --dirs $img"
 for n in 0 1 2 3; do $flags "$n" 0x8000; done > "$t/dirs" 2>&1

@@ -10,7 +10,7 @@
  * frame is CPU-visible before a capture ring would read it.
  *
  * TCC: prints CGPreflightScreenCaptureAccess(), and with --request also asks for access.
- * A LaunchDaemon probe is granted by path with tools/disk/tcc-grant.py; the product path
+ * A LaunchDaemon probe is granted by path with beringia image patch tcc-grant; the product path
  * uses the normal prompt. Run for a fixed --seconds so a run harvest has a clean end.
  *
  *   capture-probe [--list] [--window-id ID] [--owner SUBSTR] [--title SUBSTR]

@@ -30,7 +30,7 @@ uses `scripts/darwin-cc`/`darwin-c++` (host clang-21, the macOS SDK, ld64.lld) a
 rustup with the `x86_64-apple-darwin` target; Mesa's meson setup needs `glslangValidator` on the host (Debian/Ubuntu:
 `glslang-tools`). Install into a run's disk copy:
 
-    experiment.sh --image-patch "python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle"
+    experiment.sh --image-patch "beringia image patch copy-into $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle"
 
 ## Upstream, fetched at pinned revisions and never committed
 

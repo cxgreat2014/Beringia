@@ -39,7 +39,7 @@
 #   big.", tools/disk/warm-golden.sh); tools/disk/apfs-volumes.py checks the volumes instead.
 # - The hosted deviations, each with its reason (and nothing else differs from what the update writes):
 #   * BTAudioHALPlugin.driver moved out of /System/Library/Audio/Plug-Ins/HAL: there is no Bluetooth controller; the
-#     plug-in retries bluetoothd's service without pause, about 7000 log entries a second (build-container.sh).
+#     plug-in retries bluetoothd's service without pause, about 7000 log entries a second (the former build-container.sh).
 #   * bluetoothd disabled on the Data volume: it waits forever for a controller and Language Chooser blocks on it.
 #   * cloudd disabled: it aborts at boot on a volume without data protection (SIGILL, run 20261203-134432).
 # Then INODE_NO_RSRC_FORK on every directory (Apple's fsck_apfs wants it), apfsck, tools/disk/apfs-volumes.py, and
@@ -116,7 +116,7 @@ dev=$(losetup -f --show "$img")
 dropper=
 trap 'set +e; [ -n "${dropper:-}" ] && kill "$dropper" 2> /dev/null; mountpoint -q "$t" && timeout 300 umount "$t"; losetup -d "$dev" 2> /dev/null; true' EXIT
 vol() { lim mount -t apfs -o "readwrite,vol=$1" "$dev" "$t"; grep -q " $t apfs rw" /proc/mounts || { echo "volume $1 did not mount read-write" >&2; exit 1; }; }
-# Free memory above the watermarks while ~20 GB go through linux-apfs-rw (build-container.sh: an allocation failure
+# Free memory above the watermarks while ~20 GB go through linux-apfs-rw (the former build-container.sh: an allocation failure
 # in apfs_create_node turned the mount read-only); never while a macOS guest is loaded.
 drop() { grep -qE '^beringia_(host|xnu)[0-9]* ' /proc/modules && return 0; sync; echo 3 > /proc/sys/vm/drop_caches 2> /dev/null || true; }
 drop; ( while :; do sleep 20; drop; done ) & dropper=$!
@@ -191,7 +191,7 @@ while IFS=$'\t' read -r path target; do
 	[ -e "$t/$target" ] || [ -L "$t/$target" ] || { echo "firmlink target not in the template: $target"; mkdir -p "$t/$target"; }
 done < "$work/fl"
 # deviations: bluetoothd and cloudd disabled (see the header)
-python3 -I "$root/tools/disk/launchd-disabled.py" com.apple.bluetoothd com.apple.cloudd "$t"
+"$beringia" image patch launchd-disabled com.apple.bluetoothd com.apple.cloudd "$t"
 inos "$t" > "$work/inos.1"
 lim umount "$t"
 
@@ -222,7 +222,7 @@ for v in 0 1; do
 	log "volume $v: BSD flags on $(wc -l < "$work/kept.$v") inodes"
 	[ ! -s "$work/kept.$v" ] || python3 -I "$root/tools/disk/apfs-inode-flags.py" --from "$work/kept.$v" "$target" "$v"
 done
-# the firmlink attribute is the file system's: FILE_SYSTEM_OWNED as well as DATA_EMBEDDED (build-container.sh)
+# the firmlink attribute is the file system's: FILE_SYSTEM_OWNED as well as DATA_EMBEDDED (the former build-container.sh)
 python3 -I "$root/tools/disk/apfs-xattr-flags.py" "$target" 0 com.apple.fs.firmlink 0x4
 for v in 0 1 2 3; do python3 -I "$root/tools/disk/apfs-inode-flags.py" --dirs "$target" "$v" 0x8000; done
 if [ "$update" = 1 ]; then

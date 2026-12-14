@@ -122,7 +122,7 @@ pub fn mount(env: &Env, sys: &Sys, opt: &str, img: &str, m: &str) -> Result<(), 
             mounted = true;
             return Ok(());
         }
-        // A container: volume 0 is the System volume, 1 the Data volume, 2 Preboot (build-container.sh's order).
+        // A container: volume 0 is the System volume, 1 the Data volume, 2 Preboot (the image builder's order, tools/disk/build-native.sh's mkapfs -V).
         // linux-apfs-rw 0.3.22 must never write a container that has another mount open (two oopses and a machine-wide
         // wedge, 2026-12-02): with -o readwrite only the Data volume is mounted, at MOUNTPOINT. Its root has the
         // firmlinks' targets (private, Library, Users, Applications, usr/local, ...), so a run's image patch finds
@@ -139,7 +139,7 @@ pub fn mount(env: &Env, sys: &Sys, opt: &str, img: &str, m: &str) -> Result<(), 
         let data = root.join("System/Volumes/Data");
         if !data.is_dir() {
             return Err(Fail::Other(format!(
-                "{img}: no /System/Volumes/Data in volume 0 (not from build-container.sh?)"
+                "{img}: no /System/Volumes/Data in volume 0 (not from the image builder?)"
             )));
         }
         let ds = data.display().to_string();

@@ -94,7 +94,7 @@ lease=$(awk -v t="$started" '$1 - 43200 >= t - 60 { print $3; exit }' "$BERINGIA
 if [ -n "$lease" ]; then res macos-dhcp-lease PASS "$lease"
 else res macos-dhcp-lease FAIL "no lease given during this run in $BERINGIA_STATE/dnsmasq.leases"; fi
 
-# ssh: Remote Login (tools/disk/remote-login.py) with the key beringia demo chrome installed for the account. The first
+# ssh: Remote Login (beringia image patch remote-login) with the key beringia demo chrome installed for the account. The first
 # connection also makes sshd's host keys (sshd-keygen-wrapper), hence the generous timeout.
 if [ -z "${BERINGIA_SSH_KEY:-}" ]; then
 	res ssh-into-macos SKIP "no BERINGIA_SSH_KEY (a private key whose .pub beringia demo chrome installs)"
@@ -143,7 +143,7 @@ mac() {
 }
 can_ssh() { [ -n "${BERINGIA_SSH_KEY:-}" ] && [ -n "$lease" ]; }
 
-# With a key, sshd takes keys only (remote-login.py's drop-in): the test account's well-known password is refused.
+# With a key, sshd takes keys only (image patch remote-login's drop-in): the test account's well-known password is refused.
 # The password is really offered (ssh's askpass), so a server that still took passwords would log in.
 if ! can_ssh; then
 	res ssh-password-refused SKIP "needs BERINGIA_SSH_KEY and an address"
@@ -163,7 +163,7 @@ else
 	else res ssh-password-refused FAIL "$(tail -1 "$out/ssh-password.txt")"; fi
 fi
 
-# Windows folders (tools/net/beringia-share.sh, tools/disk/windows-share.py): a file made in the first shared folder on
+# Windows folders (tools/net/beringia-share.sh, beringia image patch windows-share): a file made in the first shared folder on
 # the Linux side is read in macOS at /Volumes/NAME, a file written there in macOS appears in the folder, and 64 MB go
 # each way through the share (dd's rates in the detail; the 64 MB read is checked by its MD5 on both sides).
 shares=$BERINGIA_STATE/share/shares.tsv
@@ -234,7 +234,7 @@ inj key escape; inj key escape; sleep 1
 
 # The wheel: a page of numbered, coloured rows, typed as a data: URL (no '#' or '%': the omnibox would take them as a
 # fragment or an escape; no space inside the unquoted style values), turned 5 notches towards the user and 8 back. The rows move up under the pointer, then the
-# page is back at its top: the classic direction gui-user.py sets. A page that does not move, or moves the
+# page is back at its top: the classic direction image patch gui-user sets. A page that does not move, or moves the
 # other way (it cannot scroll above its top), fails.
 page="data:text/html,<body style=margin:0><script>for(i=0;i<400;i++)document.write('<div style=height:64px;font-size:48px;background:rgb('+((i*53)&255)+','+((i*97)&255)+',160)>'+i+'</div>')</script>"
 inj key cmd down; inj key l; inj key cmd up; sleep 1
@@ -255,7 +255,7 @@ b=$(fb changed "$out/scroll-top" "$out/scroll-back" $(box 40 200 900 400))
 if gt "$d" 0.3 && gt 0.05 "$b"; then res chrome-scrolls PASS "$d of the page changed scrolling down, $b differs back at the top"
 else res chrome-scrolls FAIL "$d of the page changed scrolling down, $b differs back at the top"; fi
 
-# Safari, which the image carries (tools/disk/build-container.sh: the App cryptex on the Preboot volume, Safari.app on
+# Safari, which the image carries (the App cryptex on the Preboot volume, Safari.app on
 # the System volume, the OS cryptex's frameworks with their links), loads a page served from Linux on the instance's
 # link, so the host's internet path does not matter: its script reports Safari's user agent back to the server
 # (WebKit's networking and web content processes work and run JavaScript), and the page's red fills the middle of the
@@ -263,7 +263,7 @@ else res chrome-scrolls FAIL "$d of the page changed scrolling down, $b differs 
 if ! can_ssh; then
 	res safari-loads-page SKIP "needs BERINGIA_SSH_KEY and an address"
 elif ! mac test -d /Applications/Safari.app/Contents; then
-	res safari-loads-page FAIL "no /Applications/Safari.app in the image (tools/disk/build-container.sh puts it there)"
+	res safari-loads-page FAIL "no /Applications/Safari.app in the image (the App cryptex puts it there)"
 else
 	web=$(mktemp -d)
 	lip=$(ip -4 -o addr show dev "$BERINGIA_NETDEV" | awk '{ split($4, a, "/"); print a[1]; exit }')
@@ -473,7 +473,7 @@ if [ -s "$ul" ]; then
 	if [ "$rc" = 0 ]; then res desktop-services-stable PASS "crashes/throttled: ${w%, }"
 	else res desktop-services-stable FAIL "crashes/throttled: ${w%, }"; fi
 	# ContextStoreAgent and tipsd made about 1.3 million failed lookups each of the missing Bluetooth service in a run
-	# (20261201-054038) before hosted-settings.py disabled them; WindowServer's own few at login are fine.
+	# (20261201-054038) before image patch hosted-settings disabled them; WindowServer's own few at login are fine.
 	n=$(awk '$1 == "lookups-total" { print $3 }' "$out/services.txt")
 	top=$(awk '$1 == "lookups" { printf "%s %s, ", $2, $3 }' "$out/services.txt")
 	# 0 proves nothing: WindowServer's own lookups at login (about 200-400) show that the count works

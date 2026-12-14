@@ -42,7 +42,7 @@ fn the_scan_lets_ours_through() {
         "opt/beringia/prebuilt/build/tools/audio/BeringiaAudio.driver/Contents/MacOS/BeringiaAudio",
         "opt/beringia/native/macos/kexts/BeringiaFramebuffer/Info.plist",
         "opt/beringia/kernel/6.18.58.1-microsoft-standard-WSL2/apfs.ko",
-        "opt/beringia/tools/disk/build-container.sh",
+        "opt/beringia/tools/disk/build-native.sh",
         "opt/beringia/docs/kernel.md",
     ] {
         assert_eq!(forbidden(p), None, "{p}");

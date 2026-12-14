@@ -6,11 +6,11 @@
 
 On the golden container a run's image patch gets one volume of the run's copy, read-write: its Data volume
 (beringia experiment, beringia image mount -o readwrite). What the operating system needs is built into
-the image (tools/disk/build-container.sh); a step that writes the System volume fails there before the boot (job
+the image (tools/disk/build-native.sh); a step that writes the System volume fails there before the boot (job
 20261207-122129-wedge-3bf-win-b4-195199: sandbox-allow-jit.py found no System/Library/Sandbox/Profiles under the
 mount). This builds each entry's command as the entry does, with every switch that adds a step, and checks it:
-every tools/disk tool it names is one that writes the Data volume only (DATA_TOOLS), and, run as experiment.sh runs
-it with a stand-in python3 that logs each step, no copy goes to /System and nothing appears under the mount's System.
+every image patch it names is one that writes the Data volume only (DATA_TOOLS), and, run as experiment.sh runs
+it with a stand-in beringia that logs each step, no copy goes to /System and nothing appears under the mount's System.
 """
 import os
 import pathlib
@@ -25,21 +25,22 @@ TRIAL = REPO / "gpu/dxg/scripts/ws-metal-trial.sh"
 # The tools that write only paths the Data volume holds (the firmlinks' targets: Library, Users, private, usr/local,
 # Applications), each with where it writes.
 DATA_TOOLS = {
-    "copy-into.py": "DEST under the mount (copy-into.py:29); a DEST under /System is refused below",
-    "probe-daemon.py": "usr/local/libexec/beringia, Library/LaunchAgents|LaunchDaemons, private/var/tmp "
-                       "(probe-daemon.py:37,138-153)",
-    "hosted-settings.py": "private/etc/sysctl.conf, Library/Preferences, Library/LaunchDaemons|LaunchAgents, launchd's "
-                          "overrides (hosted-settings.py:69-97)",
-    "gui-user.py": "private/var/db/dslocal, private/etc, Library/Preferences, Users; reads the System volume's user "
-                   "template from BERINGIA_SYSTEM_ROOT (gui-user.py:24-117)",
-    "tcc-grant.py": "Library/Application Support/com.apple.TCC, Users/beringia/Library/... (tcc-grant.py:21-22)",
-    "remote-login.py": "launchd's overrides, private/etc/ssh, private/var/db/dslocal, the account's home "
-                       "(remote-login.py:30,83-129)",
+    "copy-into": "DEST under the mount (crates/image/src/patch.rs, copy_into); a DEST under /System is refused below",
+    "probe-daemon": "usr/local/libexec/beringia, Library/LaunchAgents|LaunchDaemons, private/var/tmp "
+                    "(crates/image/src/jobs.rs, probe_daemon)",
+    "hosted-settings": "private/etc/sysctl.conf, Library/Preferences, Library/LaunchDaemons|LaunchAgents, launchd's "
+                       "overrides (crates/image/src/settings.rs, hosted_settings)",
+    "gui-user": "private/var/db/dslocal, private/etc, Library/Preferences, Users; reads the System volume's user "
+                "template from BERINGIA_SYSTEM_ROOT (crates/image/src/account.rs, gui_user)",
+    "tcc-grant": "Library/Application Support/com.apple.TCC, Users/beringia/Library/... (crates/image/src/patch.rs, "
+                 "tcc_grant, tcc_grant_user)",
+    "remote-login": "launchd's overrides, private/etc/ssh, private/var/db/dslocal, the account's home "
+                    "(crates/image/src/settings.rs, remote_login)",
 }
 # The image tools that wrote the System volume from these image patches (WindowServer's sandbox profile and launchd
 # job, the dyld shared cache), removed with them: none can run on a run's copy of the container. The names stay here
-# so that none comes back into an entry. The framework links' tool, a build step of tools/disk/build-container.sh, is
-# guarded by tests/tools/test_one_golden.py.
+# so that none comes back into an entry. The framework links come with the image
+# (tests/tools/test_one_golden.py guards against their repair on a run).
 SYSTEM_TOOLS = r"sandbox-allow-jit[.]py|windowserver-env[.]py|core-display-online-patch[.]py"
 FAKE_PYTHON = """#!/bin/sh
 printf '%s\\t' "$@" >> "$PATCH_TEST_LOG"
@@ -89,16 +90,18 @@ class ImagePatchDataOnlyTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = pathlib.Path(self.tmp.name)
         (self.dir / "bin").mkdir()
-        (self.dir / "bin/python3").write_text(FAKE_PYTHON)
-        (self.dir / "bin/python3").chmod(0o755)
+        for name in ("python3", "beringia"):
+            (self.dir / "bin" / name).write_text(FAKE_PYTHON)
+            (self.dir / "bin" / name).chmod(0o755)
 
     def run_command(self, command):
         """Run COMMAND as experiment.sh does (the mount point appended, from the repository root) on a mount point
-        that stands in for a Data volume; returns each python3 step's arguments."""
+        that stands in for a Data volume; returns each step's arguments."""
         mnt, log = self.dir / "mnt", self.dir / "steps.log"
         (mnt / "private/var/tmp").mkdir(parents=True)
         log.touch()
-        env = {"PATH": f"{self.dir}/bin:{os.environ['PATH']}", "PATCH_TEST_LOG": str(log), "MNT": str(mnt)}
+        env = {"PATH": f"{self.dir}/bin:{os.environ['PATH']}", "PATCH_TEST_LOG": str(log), "MNT": str(mnt),
+               "BERINGIA_CLI": f"{self.dir}/bin/beringia"}
         r = subprocess.run(["bash", "-c", command + ' "$MNT"'], cwd=REPO, env=env, capture_output=True, text=True,
                            timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -106,29 +109,29 @@ class ImagePatchDataOnlyTest(unittest.TestCase):
         return [line.rstrip("\t").split("\t") for line in log.read_text().splitlines()]
 
     def check(self, command):
-        tools = re.findall(r"tools/disk/([A-Za-z0-9_.-]+)", command)
+        tools = re.findall(r"image patch ([a-z-]+)", command)
         self.assertTrue(tools)
         others = sorted(set(t for t in tools if t not in DATA_TOOLS))
-        self.assertEqual(others, [], "the image patch runs tools that are not known to write the Data volume only; a "
-                                     "System-volume change belongs in tools/disk/build-container.sh")
+        self.assertEqual(others, [], "the image patch runs patches that are not known to write the Data volume only; a "
+                                     "System-volume change belongs in the image builder (tools/disk/build-native.sh)")
         steps = self.run_command(command)
         self.assertEqual(len(steps), len(tools), steps)
         for argv in steps:
-            self.assertEqual(argv[0], "-I", argv)
-            if argv[1] == "tools/disk/copy-into.py":
-                dest = argv[3]
+            self.assertEqual(argv[:2], ["image", "patch"], argv)
+            if argv[2] == "copy-into":
+                dest = argv[4]
                 self.assertFalse(dest == "/System" or dest.startswith("/System/"),
-                                 f"copy-into.py into {dest}: the System volume is not mounted")
+                                 f"image patch copy-into into {dest}: the System volume is not mounted")
         return steps
 
     def test_display_acceptance(self):
         steps = self.check(acceptance_command(self.tmp.name))
-        self.assertTrue(steps[-1][1].endswith("remote-login.py"), steps[-1])
+        self.assertEqual(steps[-1][2], "remote-login", steps[-1])
 
     def test_trial(self):
         steps = self.check(trial_command(self.tmp.name))
         # the account is the golden image's: the patch ends in a no-op that takes the mount point experiment.sh appends
-        self.assertFalse(any(a[1].endswith(("gui-user.py", "hosted-settings.py")) for a in steps), steps)
+        self.assertFalse(any(a[2] in ("gui-user", "hosted-settings") for a in steps), steps)
 
     def test_no_entry_names_a_system_volume_tool(self):
         scope = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")]

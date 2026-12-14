@@ -4,7 +4,7 @@
 # Runs as an experiment.sh --do action from the repository root:  boot-window-diag.sh EVIDENCE_DIR
 # Kickstarts the gui/501 agent org.beringia.windowlist (installed by display-acceptance.sh's patch chain; gui/501
 # exists only after a login) and harvests /var/tmp/org.beringia.windowlist.log; copies the snapshots the
-# login window's agent org.beringia.windowlist-lw (probe-daemon.py --session LoginWindow --interval 2)
+# login window's agent org.beringia.windowlist-lw (image patch probe-daemon --session LoginWindow --interval 2)
 # has taken every 2 s so far; saves the full process list, InstallerProgress's log lines and a
 # CoreDisplay log section. GUI state must come from an agent in a GUI session, not a root ssh session.
 set -uo pipefail

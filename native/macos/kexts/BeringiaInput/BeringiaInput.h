@@ -57,7 +57,7 @@ public:
 	virtual IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const APPLE_KEXT_OVERRIDE;
 	/* IOHIDDevice::start() publishes the device identity from these, over properties set before it (as xnulinux's
 	 * XnuInput does): vendor 0x1209 (pid.codes, open source), product 1. Keyboard Setup Assistant identifies the
-	 * keyboard by "<product>-<vendor>-0" (tools/disk/hosted-settings.py records its type as ANSI). */
+	 * keyboard by "<product>-<vendor>-0" (beringia image patch hosted-settings records its type as ANSI). */
 	virtual OSString *newTransportString() const APPLE_KEXT_OVERRIDE;
 	virtual OSString *newManufacturerString() const APPLE_KEXT_OVERRIDE;
 	virtual OSString *newProductString() const APPLE_KEXT_OVERRIDE;

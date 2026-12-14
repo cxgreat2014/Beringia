@@ -97,12 +97,11 @@ scripts/build/artifacts.sh --gate display-acceptance   # everything the desktop 
 **5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)
 
 ```sh
-sudo tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img
-sudo tools/disk/warm-golden.sh     $BERINGIA_ASSETS/system.container.img $BERINGIA_ASSETS/system.warm.img
+beringia setup --only image.build    # the container, from Apple's update package (tools/disk/build-native.sh)
+beringia setup --only image.warm     # the golden image: booted until its first-time work is done (tools/disk/warm-golden.sh)
 ```
 
-This is the roughest step today: the image is assembled from your macOS files by scripts that still expect a
-developer at the keyboard.
+`beringia setup` with no step runs every step from the KDK to the golden image, each skipped when it is done already.
 
 **6. Run it**
 

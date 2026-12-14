@@ -5,7 +5,7 @@
 #
 #   scripts/apps/fetch-chrome.sh            -> $BERINGIA_WORK/apps/Google Chrome.app (and chrome-version.txt)
 #
-#   experiment.sh --image-patch 'python3 -I tools/disk/copy-into.py "$BERINGIA_WORK/apps/Google Chrome.app" \
+#   experiment.sh --image-patch '"$BERINGIA_CLI" image patch copy-into "$BERINGIA_WORK/apps/Google Chrome.app" \
 #       "/Applications/Google Chrome.app" "$MNT" && ...'
 #
 # Nothing of Chrome goes into the repository. Needs 7-Zip 24.01 or later, which reads the DMG (UDIF) and the HFS+ file

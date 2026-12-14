@@ -5,7 +5,7 @@
 #
 #   metal-remote.sh SERVER COLLECTOR SETTLE ARG... [-- ARG...]...
 #
-# - Run it as a root LaunchDaemon (gpu/dxg/scripts/remote-run.sh installs it with tools/disk/probe-daemon.py): such a
+# - Run it as a root LaunchDaemon (gpu/dxg/scripts/remote-run.sh installs it with beringia image patch probe-daemon): such a
 #   process is not sandboxed and may open sockets, which stage 0's client needs.
 # - It needs the switch library in the CPU Metal bundle (gpu/dxg/scripts/build-remote-client.sh) and metaltest in
 #   /usr/local/libexec/beringia.

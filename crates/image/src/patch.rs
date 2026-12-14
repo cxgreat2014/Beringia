@@ -3,7 +3,10 @@
 //! with the mount point last so that they fit `beringia experiment --image-patch` (which appends it):
 //!   - `copy-into SRC DEST MNT`: a file or a tree into the image (was tools/disk/copy-into.py);
 //!   - `chan-daemon [--user NAME] PROGRAM MNT`: beringia-chand, macOS's end of the console channel, as a root
-//!     LaunchDaemon (was tools/disk/chan-daemon.py).
+//!     LaunchDaemon (was tools/disk/chan-daemon.py);
+//!   - `tcc-grant [--user] SERVICE CLIENT MNT`: a program allowed a TCC service by path (was tools/disk/tcc-grant.py);
+//!   - the jobs of the tests and demos ([`crate::jobs`]), the system settings and Remote Login ([`crate::settings`]),
+//!     the account ([`crate::account`]).
 //!
 //! The entries ran them as Python on every start; a customer's machine needs no Python for them now.
 use std::fs::{self, File, FileTimes};
@@ -21,7 +24,7 @@ pub struct Owner {
 
 pub const ROOT: Owner = Owner { uid: 0, gid: 0 };
 
-fn system_volume(mount: &Path) -> Result<(), String> {
+pub(crate) fn system_volume(mount: &Path) -> Result<(), String> {
     if mount.join("System/Library").is_dir() {
         Ok(())
     } else {
@@ -121,6 +124,17 @@ fn own(path: &Path, owner: Owner) -> io::Result<()> {
     Ok(())
 }
 
+/// chown -R: `owner` for the tree, links themselves included; modes as they are.
+pub(crate) fn chown_tree(path: &Path, owner: Owner) -> io::Result<()> {
+    lchown(path, Some(owner.uid), Some(owner.gid))?;
+    if fs::symlink_metadata(path)?.is_dir() {
+        for e in fs::read_dir(path)? {
+            chown_tree(&e?.path(), owner)?;
+        }
+    }
+    Ok(())
+}
+
 fn own_tree(path: &Path, owner: Owner) -> io::Result<()> {
     own(path, owner)?;
     if fs::symlink_metadata(path)?.is_dir() {
@@ -165,6 +179,8 @@ pub fn copy_into(src: &Path, dest: &str, mount: &Path, owner: Owner) -> Result<S
 
 pub const CHAND_LABEL: &str = "org.beringia.chand";
 const CHAND_LIBEXEC: &str = "usr/local/libexec/beringia";
+/// Where the image patches put programs.
+pub(crate) const LIBEXEC: &str = CHAND_LIBEXEC;
 
 /// The daemon's LaunchDaemon property list, as Python's plistlib wrote it (keys sorted, tabs): started at boot,
 /// started again when it exits, sessions that name no user as `user`. ProcessType Interactive: without it launchd
@@ -203,7 +219,7 @@ pub fn chand_plist(user: &str) -> String {
     )
 }
 
-fn valid_user(user: &str) -> bool {
+pub(crate) fn valid_user(user: &str) -> bool {
     let mut c = user.chars();
     matches!(c.next(), Some(f) if f.is_ascii_alphanumeric() || f == '_')
         && c.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
@@ -232,7 +248,7 @@ pub fn chan_daemon(program: &Path, mount: &Path, user: &str, owner: Owner) -> Re
 }
 
 /// PROGRAM, if it is a Mach-O program (`how` builds it).
-fn macho(program: &Path, how: &str) -> Result<(), String> {
+pub(crate) fn macho(program: &Path, how: &str) -> Result<(), String> {
     let mut magic = [0u8; 4];
     let read = File::open(program).and_then(|mut f| f.read_exact(&mut magic));
     if !program.is_file() || read.is_err() {
@@ -248,7 +264,7 @@ fn macho(program: &Path, how: &str) -> Result<(), String> {
 }
 
 /// PROGRAM to /usr/local/libexec/beringia/NAME in the image, 0755.
-fn install(program: &Path, name: &str, mount: &Path, owner: Owner) -> Result<(), String> {
+pub(crate) fn install(program: &Path, name: &str, mount: &Path, owner: Owner) -> Result<(), String> {
     let err = |e: io::Error| e.to_string();
     let libexec = mount.join(CHAND_LIBEXEC);
     fs::create_dir_all(&libexec).map_err(err)?;
@@ -349,9 +365,6 @@ pub const TCC_DB: &str = "Library/Application Support/com.apple.TCC/TCC.db";
 /// client (client_type 1) without a code requirement, allowed (auth_value 2) and set by the system (auth_reason 4),
 /// as tccd keeps a grant. It does not ask the user.
 pub fn tcc_grant(mount: &Path, service: &str, client: &str) -> Result<String, String> {
-    if !service.starts_with("kTCCService") || !client.starts_with('/') {
-        return Err(format!("bad service {service:?} or client {client:?}"));
-    }
     let path = mount.join(TCC_DB);
     if !path.is_file() {
         return Err(format!(
@@ -359,7 +372,53 @@ pub fn tcc_grant(mount: &Path, service: &str, client: &str) -> Result<String, St
             path.display()
         ));
     }
-    let db = crate::sqlite::Db::open(&path, false)?;
+    grant(&path, service, client, "system")
+}
+
+/// [`tcc_grant`] in `account`'s own database (Users/ACCOUNT/Library/Application Support/com.apple.TCC/TCC.db), which
+/// tccd reads for a client in the user's (Aqua) session: a ScreenCapture request from an Aqua LaunchAgent is one. The
+/// golden image has the account (gui-user) but no user database: it is made from a copy of the system one (the same
+/// schema), the account's (`owner`), the folder 0700. Only for probes on a run's disk copy, never for a golden image.
+pub fn tcc_grant_user(
+    mount: &Path,
+    service: &str,
+    client: &str,
+    account: &str,
+    owner: Owner,
+) -> Result<String, String> {
+    let home = mount.join("Users").join(account);
+    if !valid_user(account) || !home.is_dir() {
+        return Err(format!(
+            "no account {account} in the image (beringia image patch gui-user first)"
+        ));
+    }
+    let path = home.join(TCC_DB);
+    if !path.is_file() {
+        let system = mount.join(TCC_DB);
+        if !system.is_file() {
+            return Err(format!(
+                "no system TCC database at {} to seed the user one from",
+                system.display()
+            ));
+        }
+        let err = |e: io::Error| format!("{}: {e}", path.display());
+        let dir = path.parent().unwrap_or(&home);
+        fs::create_dir_all(dir).map_err(err)?;
+        fs::copy(&system, &path).map_err(err)?;
+        for p in [dir, path.as_path()] {
+            lchown(p, Some(owner.uid), Some(owner.gid)).map_err(err)?;
+        }
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(err)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(err)?;
+    }
+    grant(&path, service, client, "user")
+}
+
+fn grant(path: &Path, service: &str, client: &str, which: &str) -> Result<String, String> {
+    if !service.starts_with("kTCCService") || !client.starts_with('/') {
+        return Err(format!("bad service {service:?} or client {client:?}"));
+    }
+    let db = crate::sqlite::Db::open(path, false)?;
     let cols: Vec<String> = db
         .query("PRAGMA table_info(access)", &[])?
         .into_iter()
@@ -388,7 +447,10 @@ pub fn tcc_grant(mount: &Path, service: &str, client: &str) -> Result<String, St
         "SELECT count(*) FROM access WHERE service = ?1 AND client = ?2",
         &[service, client],
     )?;
-    Ok(format!("tcc: {service} allowed for {client} ({} row)", n[0][0]))
+    Ok(format!(
+        "tcc: {service} allowed for {client} ({} row, {which} database)",
+        n[0][0]
+    ))
 }
 
 /// One Space across the displays for `account` ("Displays have separate Spaces" off): com.apple.spaces

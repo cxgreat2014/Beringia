@@ -7,7 +7,7 @@
 experiment.sh stops a run whose --image-patch command fails ("the image patch failed"); a step whose failure the
 command line hides (behind an || or before a last command that succeeds) boots a half-patched copy. This takes the
 lines of tests/acceptance/display-acceptance.sh that build the command (from its "image patch" section to the boot), runs them with
-the entry's switches, and runs the command as experiment.sh does, with a stand-in python3 that logs each step and
+the entry's switches, and runs the command as experiment.sh does, with a stand-in beringia that logs each step and
 fails the one named.
 """
 import os
@@ -42,8 +42,9 @@ class DisplayAcceptanceImagePatchTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         bin_dir = pathlib.Path(self.tmp.name, "bin")
         bin_dir.mkdir()
-        (bin_dir / "python3").write_text(FAKE_PYTHON)
-        (bin_dir / "python3").chmod(0o755)
+        for name in ("python3", "beringia"):
+            (bin_dir / name).write_text(FAKE_PYTHON)
+            (bin_dir / name).chmod(0o755)
 
     def run_patch(self, fail=None, boot_seconds=0, read_whole=0):
         """Build the command with these switches and run it on a fresh mount point; returns (rc, steps, mnt)."""
@@ -60,7 +61,8 @@ class DisplayAcceptanceImagePatchTest(unittest.TestCase):
             capture_output=True, text=True, timeout=30)
         self.assertEqual(build.returncode, 0, build.stderr)
         # as beringia experiment runs it: the mount point appended, from the repository root
-        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "ACCEPT_TEST_LOG": log, "MNT": mnt}
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "ACCEPT_TEST_LOG": log, "MNT": mnt,
+               "BERINGIA_CLI": f"{bin_dir}/beringia"}
         if fail:
             env["ACCEPT_TEST_FAIL"] = fail
         r = subprocess.run(["bash", "-c", build.stdout + ' "$MNT"'], cwd=REPO, env=env,
@@ -74,10 +76,10 @@ class DisplayAcceptanceImagePatchTest(unittest.TestCase):
         self.assertEqual(len(steps), 8, steps)
         # the account, the hosted settings and the display preferences are the golden image's
         # (tools/disk/warm-golden.sh): no default step writes them into a run's disk
-        for tool in ("gui-user.py", "hosted-settings.py"):
+        for tool in ("image patch gui-user", "image patch hosted-settings"):
             self.assertFalse(any(tool in s for s in steps), (tool, steps))
         self.assertFalse(any("org.beringia.windowlist" in s for s in steps), steps)
-        self.assertTrue(steps[-1].startswith("-I tools/disk/remote-login.py"), steps[-1])
+        self.assertTrue(steps[-1].startswith("image patch remote-login"), steps[-1])
         self.assertFalse((mnt / "private/var/tmp/xm2v-read-whole").exists())
 
     def test_switches(self):

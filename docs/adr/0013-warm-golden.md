@@ -6,7 +6,7 @@
 
 每个 run 启动 golden 的一份快照。
 
-到 2026-12-08 为止，golden 是 `tools/disk/build-container.sh` 离线拼出来的容器，从没启动过；账户和托管设置由各个入口在每个 run 的快照里现写（`gui-user.py`、`hosted-settings.py`）。于是每个 run 都是这个系统的首次开机，也是这个账户的首次登录。
+到 2026-12-08 为止，golden 是 `tools/disk/build-container.sh` 离线拼出来的容器，从没启动过；账户和托管设置由各个入口在每个 run 的快照里现写（`image patch gui-user`、`image patch hosted-settings`）。于是每个 run 都是这个系统的首次开机，也是这个账户的首次登录。
 
 研究记录是 [../research/2026-12-08-first-login-black-screen.md](../research/2026-12-08-first-login-black-screen.md)。实测如下：
 
@@ -55,7 +55,7 @@ golden 是**预热过的镜像**，由 `tools/disk/warm-golden.sh COLD_IMAGE OUT
 ## 何时必须重新预热
 
 - 冷镜像变了：`build-container.sh` 或它的输入变了。
-- 写进镜像的账户或设置变了：`gui-user.py`、`hosted-settings.py`、`core-display-prefs.py` 的默认值。
+- 写进镜像的账户或设置变了：`image patch gui-user`、`image patch hosted-settings`、`core-display-prefs.py` 的默认值。
 - 机器身份变了。现在它是 loader 里的常量（`loader/boot.c:146-149`），预热时和各个 run 里相同。如果以后改成每次安装各不相同，预热就要按安装来做。
 
 CPU Metal bundle 变了**不需要**重新预热：每个 run 用自己那棵树的 bundle 覆盖镜像里的。

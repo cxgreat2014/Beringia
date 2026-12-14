@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# netprobe - bring-up probe for the hosted macOS's network (as root, from a LaunchDaemon: tools/disk/probe-daemon.py
+# netprobe - bring-up probe for the hosted macOS's network (as root, from a LaunchDaemon: beringia image patch probe-daemon
 # installs this script like a program). Logs en0's state, the DHCP lease, the routes, then reachability of the Linux
 # end (192.168.77.1), of the internet, DNS and HTTPS fetches. Every step runs even if an earlier one fails. With a
 # SOCKS proxy argument, repeats the same HTTPS set through it (socks5h:// keeps DNS on the proxy side too).

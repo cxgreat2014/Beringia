@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * beringia-mount: macOS's side of BeringiaFS's mounts (docs/adr/0010-host-filesystem.md). Run by launchd at boot
- * (tools/disk/fs-mount.py), as root:
+ * (beringia image patch fs-mount), as root:
  *
  *   beringia-mount [-u USER] DRIVE...
  *

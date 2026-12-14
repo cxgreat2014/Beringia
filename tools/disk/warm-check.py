@@ -9,7 +9,7 @@ system read-only; every path below is on the Data volume). tools/disk/warm-golde
 image, and refuses to seal one that fails. What it looks for, and why (docs/research/
 2026-12-08-first-login-black-screen.md):
 
-  account       the local user's record (tools/disk/gui-user.py), so that no run makes the account again
+  account       the local user's record (beringia image patch gui-user), so that no run makes the account again
   autologin     loginwindow's autoLoginUser and /etc/kcpassword
   logged-in     the user's login keychain: loginwindow creates it at the first login ("Creating login keychain"), so
                 an image without it has never been logged in to and every run would pay the first login again

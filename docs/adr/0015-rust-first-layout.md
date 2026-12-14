@@ -162,6 +162,9 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 |---|---|
 | `scripts/assets/` (`ota.py`, `decode-pbzx.py`, `sources.json`) | removed: nothing called it; `beringia setup` fetches 26.5.1 from the package `crates/app/src/manifest.rs` names |
 | `tools/disk/copy-into.py`, `chan-daemon.py` | `beringia image patch copy-into\|chan-daemon` (`crates/image/src/patch.rs`) |
+| `tools/disk/tcc-grant.py`, `probe-daemon.py`, `fs-mount.py`, `windows-share.py` | `beringia image patch tcc-grant\|probe-daemon\|fs-mount\|windows-share` (`crates/image/src/{patch,jobs}.rs`) |
+| `tools/disk/build-container.sh`, `mtree.py`, `framework-links.py`, `rootless.py`, `cache-shadows.py` | removed: the native builder (`tools/disk/build-native.sh` with `beringia image extract`, ADR 0016) replaced them |
+| `tools/disk/gui-user.py`, `hosted-settings.py`, `launchd-disabled.py`, `remote-login.py` | `beringia image patch gui-user\|hosted-settings\|launchd-disabled\|remote-login` (`crates/image/src/{account,settings}.rs`) |
 | the reading of `tools/disk/apfs-volumes.py` (roles, the boot's volume group) | `beringia image volumes` (`crates/image/src/apfs.rs`); the script stays for setup's image chain until it moves |
 | `tools/perf/prep-times.py`, `tools/debug/run-summary.py` | `prep-times.txt` and `summary.json` written by `beringia` (`crates/cli/src/run/common.rs`, `summary.rs`) |
 | `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for `tests/e2e/fbcheck.py` |

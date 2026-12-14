@@ -12,7 +12,7 @@
 #   /private/var/folders/XX/YY/C/com.apple.iconservices       the test account's index of that store (store.index)
 #   /private/var/folders/XX/YY/C/com.apple.iconservicesagent  the CPU Metal plugin's shader caches (xnu-cpu-metal-m2v)
 #
-# XX/YY is named after the account's uid and GeneratedUID, and tools/disk/gui-user.py derives the GeneratedUID from the
+# XX/YY is named after the account's uid and GeneratedUID, and beringia image patch gui-user derives the GeneratedUID from the
 # account's name, so the directory is the same in every run.
 #
 #   sudo tools/disk/icon-caches.sh harvest RUN_ID     after the run: from $BERINGIA_WORK/runs/RUN_ID/system.img

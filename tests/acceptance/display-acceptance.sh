@@ -22,7 +22,7 @@
 #
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
-#      a system-TCC path grant for ScreenCapture and sshd (remote-login.py); the account and the hosted settings
+#      a system-TCC path grant for ScreenCapture and sshd (image patch remote-login); the account and the hosted settings
 #      are the golden image's (tools/disk/warm-golden.sh), and the two display tools run only as overrides;
 #      keep the desktop's window (beringia display side: beringia-windows.exe --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
@@ -97,16 +97,16 @@ mac=$BERINGIA_BUILD/tools/macos
 # beringia image mount), so every step writes the Data volume: test instrumentation, preferences, TCC, the
 # account; nothing here changes the operating system on the System volume (tests/tools/test_image_patch_data_only.py).
 patch="patch() { m=\$1; \
-python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
-python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
-{ [ ! -d \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" ] || python3 -I tools/disk/copy-into.py \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$m\"; } && \
-{ [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
-python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
-python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 \"\$m\" && \
-python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \
-python3 -I tools/disk/tcc-grant.py kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
-python3 -I tools/disk/tcc-grant.py --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
-python3 -I tools/disk/remote-login.py \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch copy-into \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch copy-into \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
+{ [ ! -d \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" ] || \"\$BERINGIA_CLI\" image patch copy-into \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$m\"; } && \
+{ [ $boot_seconds -le 0 ] || \"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
+\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow2 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch tcc-grant kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch tcc-grant --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch remote-login \"\$m\" && \
 if [ \"$read_whole\" = 1 ]; then touch \"\$m/private/var/tmp/xm2v-read-whole\"; else rm -f \"\$m/private/var/tmp/xm2v-read-whole\"; fi; }; patch"
 
 say "booting (beringia experiment --keep-running)"

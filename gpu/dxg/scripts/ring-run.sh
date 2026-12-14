@@ -38,11 +38,11 @@ export BERINGIA_NCPUS
 export BERINGIA_BOOT_ARGS=${BERINGIA_REMOTE_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 
 q() { printf '%q' "$1"; }
-patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
+patch="\"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 for p in metaltest gpuring; do
-	patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/$p") /usr/local/libexec/beringia/$p \"\$MNT\""
+	patch+=" && \"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/macos/$p") /usr/local/libexec/beringia/$p \"\$MNT\""
 done
-patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.metalring tools/macos/metal-ring.sh $settle $(q "${expect:---either}")"
+patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon org.beringia.metalring tools/macos/metal-ring.sh $settle $(q "${expect:---either}")"
 # the last command: experiment.sh appends the mount point (the account and the settings are the golden image's)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -4,7 +4,7 @@
 #
 #   wait-go.sh FLAG [redwindow arguments...]
 #
-# Installed as an Aqua LaunchAgent by tools/disk/probe-daemon.py --aqua LABEL tools/macos/wait-go.sh FLAG ARGS...
+# Installed as an Aqua LaunchAgent by beringia image patch probe-daemon --aqua LABEL tools/macos/wait-go.sh FLAG ARGS...
 # Its launchd start is at login, before a test can time the window's events; creating FLAG (for example over ssh)
 # starts them then. It also ends an earlier redwindow, so a probe sees one window of that owner.
 flag=$1

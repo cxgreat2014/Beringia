@@ -7,7 +7,7 @@
 #   tools/perf/hcbench.sh linux [LABEL]    build it for Linux (once) and run it on a CPU that runs no hosted CPU
 #   tools/perf/hcbench.sh macos [LABEL]    run it in macOS over the console channel (beringia exec),
 #                                          from /usr/local/bin/hcbench, which an image patch puts there:
-#       BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/copy-into.py $BERINGIA_BUILD/tools/macos/hcbench /usr/local/bin/hcbench "$MNT"'
+#       BERINGIA_CHROME_EXTRA_PATCH='"$BERINGIA_CLI" image patch copy-into $BERINGIA_BUILD/tools/macos/hcbench /usr/local/bin/hcbench "$MNT"'
 #   BERINGIA_HCBENCH_ARGS: hcbench's arguments (-q, test names); BERINGIA_HCBENCH_OUT: where the Linux build goes
 #   (default $BERINGIA_BUILD/tools/linux)
 #

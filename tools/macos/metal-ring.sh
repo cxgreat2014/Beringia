@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # metal-ring.sh: ADR 0008 stage 1 checks in the hosted macOS, as a root LaunchDaemon (gpu/dxg/scripts/ring-run.sh
-# installs it with tools/disk/probe-daemon.py; its output goes to /var/tmp/org.beringia.metalring.log).
+# installs it with beringia image patch probe-daemon; its output goes to /var/tmp/org.beringia.metalring.log).
 #
 #   metal-ring.sh SETTLE GPURING_OPTION
 #

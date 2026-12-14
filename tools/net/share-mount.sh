@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # share-mount.sh: runs inside the hosted macOS, as root, as the LaunchDaemon org.beringia.windows-share
-# (tools/disk/windows-share.py installs it). It mounts each Windows folder tools/net/beringia-share.sh shares at
+# (beringia image patch windows-share installs it). It mounts each Windows folder tools/net/beringia-share.sh shares at
 # /Volumes/NAME for ACCOUNT, and unmounts them when launchd stops it at the shutdown.
 #
 #   share-mount.sh ACCOUNT

@@ -7,7 +7,7 @@
 The payload is an Apple Archive (YAA1 headers): each entry's PAT field is a 4-byte key "PATP", a little-endian 16-bit
 length and the path. A Mac's System volume has exactly these firmlink directories (17 in 25A353); the system tree's
 /usr/share/firmlinks lists one more, /AppleInternal, which the update does not make
-(docs/research/2026-12-12-image-audit.md, section 3, row 4). tools/disk/build-container.sh makes only these.
+(docs/research/2026-12-12-image-audit.md, section 3, row 4). tools/disk/build-native.sh makes only these.
 """
 import struct
 import sys

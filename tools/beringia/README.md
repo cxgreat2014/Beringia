@@ -14,7 +14,7 @@ Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 | [`native/include/beringia/chan.h`](../../native/include/beringia/chan.h) | The protocol's numbers, for `chand.c`; the Rust side has them from `crates/abi` |
 | `build.sh` | Builds `beringia-chand` for the image (`$BERINGIA_BUILD/tools/beringia/beringia-chand`), or with `--linux` for this machine |
 
-`tools/disk/chan-daemon.py` installs the daemon in an image as the LaunchDaemon `org.beringia.chand` (an interactive
+`beringia image patch chan-daemon` installs the daemon in an image as the LaunchDaemon `org.beringia.chand` (an interactive
 job: with launchd's default limits for a daemon, a command waited tens of seconds for its turn in the minute after a
 login, run `20261212-042052`). `beringia desktop` does that for its run's snapshot, and
 `beringia demo chrome` whenever the daemon is built. `beringia boot` gives Linux's device to the tree's

@@ -86,7 +86,7 @@ unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$BERINGIA_C
 	mkdir -p "$d"
 	cp "$3/cryptex-system-x86_64" "$3/cryptex-app" "$4" "$d/"
 	chmod 755 "$d/rawimgpatch"
-	cd "$1"; python3 -I tools/disk/chan-daemon.py "$5" "$m"; sync' _ "$root" "$img" "$patches" "$rawimg" "$chand" \
+	cd "$1"; "$cm" image patch chan-daemon "$5" "$m"; sync' _ "$root" "$img" "$patches" "$rawimg" "$chand" \
 	> "$w/put.log" 2>&1 || { tail -5 "$w/put.log" >&2; die "writing into the bootstrap's Data volume ($w/put.log)"; }
 
 log "4. the bootstrap boot $(date +%T)"

@@ -5,7 +5,7 @@
     python3 tests/tools/test_entries_boot_the_golden_account.py -v
 
 The golden image is a warm one (tools/disk/warm-golden.sh): its account was made, and logged in to once, when the image
-was built. An entry that runs tools/disk/gui-user.py or hosted-settings.py on a run's snapshot makes the account anew
+was built. An entry that runs beringia image patch gui-user or hosted-settings on a run's snapshot makes the account anew
 on a system that has already logged it in, and before the golden image was warm that step made every run a first
 login: about 27 s of black screen behind UserAccountUpdater (docs/research/2026-12-08-first-login-black-screen.md).
 Checked statically, over every shell script that can assemble an image patch."""
@@ -16,7 +16,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DIRS = ("scripts", "gpu/dxg/scripts", "tests/acceptance", "tests/gpu", "tests/e2e", "tests/stress", "tests/run")
 BUILD_TIME = {"tools/disk/warm-golden.sh"}	# where the account and the settings are written, once
-NEVER = ("tools/disk/gui-user.py", "tools/disk/hosted-settings.py")
+NEVER = ("image patch gui-user", "image patch hosted-settings")
 
 
 def scripts():

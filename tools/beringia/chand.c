@@ -9,7 +9,7 @@
  *   beringia-chand [-v] [-u USER] [-l SOCKET | DEVICE]
  *
  * DEVICE defaults to /dev/beringia-chan; -u names the user of a session that names none (default beringia, else the
- * daemon's own). launchd starts it as root (tools/disk/chan-daemon.py). It also builds on Linux, where -l SOCKET serves
+ * daemon's own). launchd starts it as root (beringia image patch chan-daemon). It also builds on Linux, where -l SOCKET serves
  * the protocol on a Unix socket, one connection at a time, for tests/chan/loopback.sh.
  *
  * Resets. The channel's two ends restart independently (the Linux client, this daemon). The device reports a restart

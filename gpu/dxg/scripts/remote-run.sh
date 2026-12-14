@@ -123,9 +123,9 @@ while time.time() < end:
 collector_pid=$!
 
 q() { printf '%q' "$1"; }
-patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
-patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/metaltest") /usr/local/libexec/beringia/metaltest \"\$MNT\""
-patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.metalremote tools/macos/metal-remote.sh"
+patch="\"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
+patch+=" && \"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/macos/metaltest") /usr/local/libexec/beringia/metaltest \"\$MNT\""
+patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon org.beringia.metalremote tools/macos/metal-remote.sh"
 patch+=" $server $collector $settle"
 for a in "$@"; do patch+=" $(q "$a")"; done
 # the last command: experiment.sh appends the mount point (the account and the settings are the golden image's)

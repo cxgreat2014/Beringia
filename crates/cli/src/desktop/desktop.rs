@@ -489,13 +489,13 @@ mod tests {
 
     /// Moved from tests/tools/test_desktop_entry.py: nothing of the tests goes into the desktop's run.
     const TEST_ONLY: [&str; 12] = [
-        "probe-daemon.py",
-        "tcc-grant.py",
-        "remote-login.py",
-        "gui-user.py",
-        "hosted-settings.py",
-        "windows-share.py",
-        "fs-mount.py",
+        "image patch probe-daemon",
+        "image patch tcc-grant",
+        "image patch remote-login",
+        "image patch gui-user",
+        "image patch hosted-settings",
+        "image patch windows-share",
+        "image patch fs-mount",
         "redwindow",
         "capture-probe",
         "windowlist",

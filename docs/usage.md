@@ -223,21 +223,21 @@ beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get
 CPU Metal plugin for applications (it needs `amfi_get_out_of_my_way=1`, which turns off library validation; leave both
 out to run without Metal). The account and the hosted settings are the golden image's: it is a warm image
 (`tools/disk/warm-golden.sh`, [adr/0013-warm-golden.md](adr/0013-warm-golden.md)), made once from the container
-`tools/disk/build-container.sh` builds by booting it, logging its account in, and booting it again until a boot's log
+the image builder makes (`tools/disk/build-native.sh`, setup's image.build) by booting it, logging its account in, and booting it again until a boot's log
 shows no first-time work (`tools/disk/warm-converged.py`), so that no run is a first boot, a first login, or the boot
 after one. A run writes only this tree's plugin onto its copy, and the
 network comes up three seconds after the modules load:
 
 ```sh
 sudo beringia experiment --note "desktop" --shots 120,180,240 \
-  --image-patch 'python3 -I tools/disk/copy-into.py $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle' \
+  --image-patch '"$BERINGIA_CLI" image patch copy-into $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle /Library/GPUBundles/XnuCpuMetal.bundle' \
   --do '3:"$BERINGIA_CLI" net up'
 sudo beringia net down     # after the run
 ```
 
 `--image-patch` appends the mount point to the command line, so its **last** command gets no `"$MNT"`; the others
 take it from the `MNT` variable the script sets. The account is `beringia`, password `beringia` (a test account, as
-xnulinux's is; it is made when the golden image is: `gui-user.py NAME PASSWORD UID` in `warm-golden.sh` makes another).
+xnulinux's is; it is made when the golden image is: `image patch gui-user NAME PASSWORD UID` in `warm-golden.sh` makes another).
 No entry makes the account or writes the hosted settings into a run's copy
 (`tests/tools/test_entries_boot_the_golden_account.py`). With one CPU the login takes a few minutes.
 
@@ -245,8 +245,8 @@ To make the golden image (a job that holds the whole machine; about 15 minutes, 
 to settle):
 
 ```sh
-sudo tools/disk/build-container.sh $BERINGIA_ASSETS/system.cryptex.img $BERINGIA_ASSETS/system.container.img   # the cold container
-sudo tools/disk/warm-golden.sh $BERINGIA_ASSETS/system.container.img $BERINGIA_ASSETS/system.warm.img          # the golden image
+beringia setup --only image.build    # the cold container (tools/disk/build-native.sh)
+beringia setup --only image.warm     # the golden image (tools/disk/warm-golden.sh)
 ```
 
 `warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
@@ -262,9 +262,9 @@ sudo tools/input/inject.py scroll down 5            # and the wheel (up, down, l
 sudo beringia debug fbshot out.png                  # one screenshot
 ```
 
-The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `gui-user.py` turns
+The wheel scrolls the way it does on Windows and Linux (turned towards you, the page moves down): `image patch gui-user` turns
 macOS's "natural" direction off in the account's own preferences when it makes the account
-(`tools/disk/gui-user.py:117-121`; System Settings, Mouse, can turn it back on). macOS gets a wheel in whole notches; a
+(`crates/image/src/account.rs`, `gui_user`: `com.apple.swipescrolldirection`; System Settings, Mouse, can turn it back on). macOS gets a wheel in whole notches; a
 touchpad's fractions of a notch add up in the kext, but there is no pixel-precise scrolling, no momentum and no
 gestures.
 
@@ -478,7 +478,7 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
 - Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
   pipe round trip, fork, posix_spawn, mmap, page faults, a thread round trip) on Linux, on a CPU that runs no hosted
   CPU, or in macOS over the console channel, into the run's `perf/hcbench.txt`. For macOS, build it
-  (`tools/macos/build.sh hcbench`) and put it into the image at `/usr/local/bin/hcbench` (`copy-into.py`, an image
+  (`tools/macos/build.sh hcbench`) and put it into the image at `/usr/local/bin/hcbench` (`image patch copy-into`, an image
   patch).
 - Linux's side of the CPUs: `tools/perf/linux-cpu.sh [SECONDS [LABEL]]` gives every Linux CPU's busy share over
   SECONDS from `/proc/stat`, the hosted ones marked, into the run's `perf/linux-cpu.txt`, with the loader's last line
@@ -486,14 +486,14 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   gave back to Linux in `BERINGIA_CALL_IDLE` and its host calls a second by kind (`xnu: cpu N: 30.0 s, idle ...`, in
   `trace.txt`). A hosted CPU's thread counts as busy in Linux for all the time it is in XNU, whatever XNU does there.
 - `tools/perf/macos-top.sh` samples `top` inside macOS during a run (a probe:
-  `BERINGIA_CHROME_EXTRA_PATCH='python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
+  `BERINGIA_CHROME_EXTRA_PATCH='"$BERINGIA_CLI" image patch probe-daemon org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
   after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`
   lists the busiest processes per sample and on average. `tools/perf/summary.py RUN_DIR...` puts several runs'
   numbers side by side. The numbers so far are in [current-issues.md](current-issues.md#performance).
 
 ### ssh into macOS
 
-`beringia demo chrome` turns on Remote Login (`tools/disk/remote-login.py`: sshd enabled in launchd's overrides, the account
+`beringia demo chrome` turns on Remote Login (`beringia image patch remote-login`: sshd enabled in launchd's overrides, the account
 in `com.apple.access_ssh`). With `BERINGIA_SSH_KEY` naming a private key, its `.pub` also goes into the account's
 `~/.ssh/authorized_keys`. Use a key made for this, kept outside the repository (and not your own `~/.ssh` keys):
 
@@ -509,14 +509,14 @@ The address is the newest lease in `/run/beringia/dnsmasq.leases` (written by `b
 log is `/run/beringia/dnsmasq.log`). sshd is socket-activated, and the first connection also makes its host keys, so it
 takes a few seconds; every run's image makes new ones, hence no known-hosts file.
 
-With a key, sshd takes keys only: `remote-login.py --key` adds `/etc/ssh/sshd_config.d/050-beringia-keys-only.conf`
+With a key, sshd takes keys only: `image patch remote-login --key` adds `/etc/ssh/sshd_config.d/050-beringia-keys-only.conf`
 (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`). macOS 26's `sshd_config` includes that directory
 before its own settings, and sshd keeps the first value it reads. The test account's password `beringia` is in this
 repository, and sshd answers on the VM's address on `beringia0`, behind Linux's NAT, where anything that can route to
 192.168.77.0/24 through the WSL VM (`beringia net` turns IPv4 forwarding on) could try it.
-`BERINGIA_SSH_PASSWORDS=1` (`remote-login.py --allow-passwords`) keeps password logins; without a key they stay on, as
+`BERINGIA_SSH_PASSWORDS=1` (`image patch remote-login --allow-passwords`) keeps password logins; without a key they stay on, as
 there is no other way in, so do not route that network from elsewhere. Any image patch can do the same:
-`remote-login.py [--key PUBKEY] [--allow-passwords] [--user NAME] MNT`, after `gui-user.py`. In run `20261201-130437`
+`image patch remote-login [--key PUBKEY] [--allow-passwords] [--user NAME] MNT`, after `image patch gui-user`. In run `20261201-130437`
 the key logged in and the password, really offered, was refused (`Permission denied (publickey)`).
 
 Over ssh, `open -a APP`, `lsappinfo front` and `osascript -e 'quit app "APP"'` work in the logged-in user's desktop.
@@ -567,7 +567,7 @@ sudo tools/net/beringia-share.sh status               # the shares, smbd, macOS'
   stays as `log.*` there. With two instances ([adr/0009-two-instances.md](adr/0009-two-instances.md)) each has its own
   `smbd`, bound to its own address (192.168.77.1, 192.168.78.1), with its own shares and password: the runs start and
   stop on their own, and one shared `smbd` would have to be reconfigured, its clients disturbed, whenever one did.
-- In macOS, `tools/disk/windows-share.py` puts `client.conf` into the run's image copy, root-only
+- In macOS, `beringia image patch windows-share` puts `client.conf` into the run's image copy, root-only
   (`/private/var/db/beringia/windows-share.conf`, 0600), and installs the LaunchDaemon `org.beringia.windows-share`
   (`tools/net/share-mount.sh`). It mounts each share as the account `beringia`, onto a mount point that account owns,
   as Finder would, retrying every 5 s until the server answers, and unmounts at the shutdown. Its log is
@@ -602,16 +602,14 @@ macOS shows a process's arguments to its own user and root only. Against a copy 
 
 ### Safari and other applications
 
-Safari is not on the system volume since macOS 13: it is in the App cryptex, an APFS image that `cryptexd` grafts at
-`/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points. Beringia's image has no Preboot volume
-and nothing grafts it, so `beringia demo chrome` copies the cryptex's tree there on the run's image copy
-(`tools/disk/app-cryptex.sh`; the golden image is not changed). For 25A353 x86_64 the App cryptex is
-`090-87766-656.dmg` (`AppCryptex.apfs`, 48 MB, a raw APFS image; its trust cache `090-87766-656.dmg.trustcache` is
-among the OTA's x86 sidecars). Name it in `local.env`, e.g.
-`BERINGIA_APP_CRYPTEX=$BERINGIA_ASSETS/.../090-87766-656.dmg` with the absolute path where your assets keep it; unset,
-`beringia demo chrome` says so and runs without Safari. WebKit and Safari's frameworks are in the OS cryptex, which was
-merged into `system.cryptex.img` without its symlinks: `tools/disk/framework-links.py` gives the 25 frameworks concerned their
-`Versions/Current` and top-level links again, also on the run's copy.
+Safari is not on the system volume since macOS 13: it is in the App cryptex, an APFS image that macOS grafts at
+`/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points. The image has it where a Mac has it:
+setup's cryptexes step restores the update's `os.dmg` and `app.dmg` with macOS's own RawImagePatch
+(`tools/disk/restore-cryptexes.sh`) and image.build puts them into Preboot's `cryptex1/current`
+(`tools/disk/build-native.sh`), so every golden image carries Safari, WebKit and their frameworks as the update does;
+no run copies anything for it (`safari-loads-page` passed in e2e run `20261214-205617`, on 26.5.1).
+
+The table below is from 26.0 on the single-volume image of 2026-12-01, before that.
 
 What works (runs `20261201-130437`, `20261201-211554` and `20261201-233146`, 4 CPUs, 1920x1080, opened over ssh with
 `open -a`):
@@ -633,7 +631,7 @@ in its run's snapshot, and `beringia demo chrome` whenever `tools/beringia/build
 
 ```sh
 tools/beringia/build.sh                                  # once: beringia-chand for the image
-sudo beringia desktop                              # or beringia demo chrome, or any run whose image has it (tools/disk/chan-daemon.py)
+sudo beringia desktop                              # or beringia demo chrome, or any run whose image has it (beringia image patch chan-daemon)
 beringia exec uname -a                    # stdout and stderr here, the exit status as its own
 echo hi | beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
 beringia exec -u root -C / -e LC_ALL=C ls -la
@@ -668,7 +666,7 @@ sudo BERINGIA_FS_DRIVES='Docs=C:/Users/me/Documents;Data=/mnt/d/data:ro' beringi
 sudo tools/fs/beringia-fs.sh status                                # the server and its counters
 ```
 
-`beringia demo chrome` installs the mount helper in the image (`tools/disk/fs-mount.py`) and starts the server with the
+`beringia demo chrome` installs the mount helper in the image (`beringia image patch fs-mount`) and starts the server with the
 network (`tools/fs/beringia-fs.sh up`). The server serves as the owner of the first folder, never as root, and reaches
 nothing outside the folders given. Every file shows as the user `beringia`'s; Windows decides what may be done. A change
 made in Windows shows in macOS at the next lookup or open. Runs `20261202-042207` and `20261202-081547`: 64 MiB at
@@ -678,7 +676,7 @@ Finder showing the volume is not verified yet.
 ### Probes inside macOS
 
 `tools/macos/` holds small macOS programs (window list, Metal test, input and network probes), built on Linux by
-`tools/macos/build.sh`. `tools/disk/probe-daemon.py` installs one in a run's image as a LaunchDaemon (or, with
+`tools/macos/build.sh`. `beringia image patch probe-daemon` installs one in a run's image as a LaunchDaemon (or, with
 `--agent`/`--aqua`, a LaunchAgent in the login window's or the user's session); its output goes to
 `/var/tmp/LABEL.log`, which `tools/debug/run-files.sh RUN_ID /var/tmp/LABEL.log` copies out after the run.
 

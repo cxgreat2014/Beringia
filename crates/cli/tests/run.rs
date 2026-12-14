@@ -540,7 +540,7 @@ fn disk_copy_refuses_an_image_without_a_preboot_volume_and_makes_nothing() {
         "{}",
         text(&o)
     );
-    assert!(text(&o).contains("tools/disk/build-container.sh"), "{}", text(&o));
+    assert!(text(&o).contains("beringia setup"), "{}", text(&o));
     assert!(o.stdout.is_empty(), "no disk path printed");
     assert!(!m.p("work/runs/20261214-120002").exists());
 }

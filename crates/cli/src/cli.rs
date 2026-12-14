@@ -567,6 +567,95 @@ enum PatchCommand {
         /// The mounted volume
         mount: PathBuf,
     },
+    /// A program allowed a TCC service by path (a probe's ScreenCapture), in the system database or with --user the
+    /// account's (made from the system's)
+    TccGrant {
+        /// The account's database, which tccd reads for a client in the user's session
+        #[arg(long)]
+        user: bool,
+        /// kTCCService...
+        service: String,
+        /// The program's path in macOS
+        client: String,
+        /// The mounted volume
+        mount: PathBuf,
+    },
+    /// A probe's program and its launchd job (log /var/tmp/LABEL.log): [--agent | --aqua | --session NAME]
+    /// [--keepalive | --interval SECONDS] LABEL PROGRAM [ARG...] MNT
+    ProbeDaemon {
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            required = true,
+            value_name = "WORDS"
+        )]
+        words: Vec<String>,
+    },
+    /// beringia-mount, which mounts BeringiaFS's drives at boot, as the LaunchDaemon org.beringia.fs: PROGRAM DRIVE... MNT
+    FsMount {
+        /// Whose the mounted drives are
+        #[arg(long, default_value = "beringia")]
+        user: String,
+        /// tools/fs/build.sh's beringia-mount
+        program: PathBuf,
+        /// The drives, then the mounted volume
+        #[arg(required = true, num_args = 2.., value_name = "DRIVE... MNT")]
+        words: Vec<String>,
+    },
+    /// The Windows folders beringia-share.sh shares, mounted at boot (LaunchDaemon org.beringia.windows-share)
+    WindowsShare {
+        /// Whose the mounted folders are (the account must exist)
+        #[arg(long, default_value = "beringia")]
+        user: String,
+        /// share-mount.sh (default: the tree's tools/net/share-mount.sh)
+        #[arg(long)]
+        script: Option<PathBuf>,
+        /// The instance's client.conf (beringia-share.sh prepare)
+        conf: PathBuf,
+        /// The mounted volume
+        mount: PathBuf,
+    },
+    /// launchd's override of each LABEL, as `launchctl disable` writes it: disabled, --enable enabled, --undo none
+    LaunchdDisabled {
+        /// No override (an empty file is removed)
+        #[arg(long, conflicts_with = "enable")]
+        undo: bool,
+        /// Enabled although the job's plist says Disabled
+        #[arg(long)]
+        enable: bool,
+        /// A user's domains (disabled.UID.plist) instead of the system's
+        #[arg(long)]
+        user: Option<u32>,
+        /// The labels, then the mounted volume
+        #[arg(required = true, num_args = 2.., value_name = "LABEL... MNT")]
+        words: Vec<String>,
+    },
+    /// The system settings the hosted macOS needs (sysctl, keyboard type, no sleep, no screen saver, the agents that
+    /// spin without Bluetooth off); BERINGIA_DISABLE_ICONSERVICES=1 also turns iconservicesagent off
+    HostedSettings {
+        /// The mounted volume
+        mount: PathBuf,
+    },
+    /// The account with automatic login: [NAME PASSWORD UID] MNT (default beringia / beringia / 501); the user
+    /// template is read under BERINGIA_SYSTEM_ROOT when MNT is a container's Data volume
+    GuiUser {
+        #[arg(required = true, num_args = 1..=4, value_name = "[NAME PASSWORD UID] MNT")]
+        words: Vec<String>,
+    },
+    /// Remote Login (sshd) on; with --key the key for the account and keys only
+    RemoteLogin {
+        /// A public key file (.pub) for the account's authorized_keys
+        #[arg(long)]
+        key: Option<PathBuf>,
+        /// Keep password logins with a key too
+        #[arg(long)]
+        allow_passwords: bool,
+        /// The account
+        #[arg(long, default_value = "beringia")]
+        user: String,
+        /// The mounted volume
+        mount: PathBuf,
+    },
     /// beringia-displays-agent, the borderless windows' end in macOS, and its LaunchAgent org.beringia.displays
     DisplaysAgent {
         /// The account whose Spaces span the displays (the golden image's)
@@ -940,13 +1029,76 @@ fn image_volumes(
 /// `beringia image patch`: one change to a mounted image, written root:wheel; what it did, as one line.
 #[cfg(unix)]
 fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
-    use beringia_image::patch;
+    use beringia_image::{account, jobs, patch, settings as image_settings};
+    use std::path::Path;
     let said = match command {
         PatchCommand::CopyInto { src, dest, mount } => patch::copy_into(&src, &dest, &mount, patch::ROOT)?,
         PatchCommand::ChanDaemon { user, program, mount } => patch::chan_daemon(&program, &mount, &user, patch::ROOT)?,
         PatchCommand::DisplaysAgent { user, program, mount } => {
             patch::displays_agent(&program, &mount, patch::ROOT, &user, patch::ACCOUNT)?
         }
+        PatchCommand::TccGrant {
+            user,
+            service,
+            client,
+            mount,
+        } => {
+            if user {
+                patch::tcc_grant_user(&mount, &service, &client, "beringia", patch::ACCOUNT)?
+            } else {
+                patch::tcc_grant(&mount, &service, &client)?
+            }
+        }
+        PatchCommand::ProbeDaemon { words } => jobs::probe_daemon(&jobs::Probe::parse(&words)?, patch::ROOT)?.1,
+        PatchCommand::FsMount { user, program, words } => {
+            let (mount, drives) = words.split_last().ok_or("no mount point")?;
+            jobs::fs_mount(&program, drives, Path::new(mount), &user, patch::ROOT)?
+        }
+        PatchCommand::WindowsShare {
+            user,
+            script,
+            conf,
+            mount,
+        } => {
+            let script = script.unwrap_or_else(|| settings::repo_root().join("tools/net/share-mount.sh"));
+            jobs::windows_share(&conf, &script, &mount, &user, patch::ROOT, None)?
+        }
+        PatchCommand::LaunchdDisabled {
+            undo,
+            enable,
+            user,
+            words,
+        } => {
+            let (mount, labels) = words.split_last().ok_or("no mount point")?;
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let value = if undo { None } else { Some(!enable) };
+            let d = image_settings::launchd_disabled(Path::new(mount), &labels, value, user, patch::ROOT)?;
+            image_settings::overrides_summary(Path::new(mount), user, &d)
+        }
+        PatchCommand::HostedSettings { mount } => {
+            let icons = std::env::var("BERINGIA_DISABLE_ICONSERVICES").as_deref() == Ok("1");
+            image_settings::hosted_settings(&mount, icons, patch::ROOT)?
+        }
+        PatchCommand::GuiUser { words } => {
+            let (mount, rest) = words.split_last().ok_or("no mount point")?;
+            let a = match rest {
+                [] => account::DEFAULT,
+                [name, password, uid] => account::Account {
+                    name,
+                    password,
+                    uid: uid.parse().map_err(|_| format!("bad uid {uid:?}"))?,
+                },
+                _ => return Err("usage: beringia image patch gui-user [NAME PASSWORD UID] MNT".into()),
+            };
+            let system = account::system_root_from_env();
+            account::gui_user(Path::new(mount), system.as_deref(), &a, account::Owners::image(a.uid))?
+        }
+        PatchCommand::RemoteLogin {
+            key,
+            allow_passwords,
+            user,
+            mount,
+        } => image_settings::remote_login(&mount, key.as_deref(), allow_passwords, &user, patch::ROOT, None)?,
     };
     println!("{said}");
     Ok(ExitCode::SUCCESS)
@@ -1002,7 +1154,7 @@ impl Out {
     }
 }
 
-/// What `tools/disk/mtree.py list` prints for the same manifest: `type inode path`, `?` and `-` for what an entry
+/// What the removed `tools/disk/mtree.py list` prints for the same manifest: `type inode path`, `?` and `-` for what an entry
 /// does not say, `.` for the root.
 fn cryptex1(firmware: &Path, restored: &Path, out: &Path) -> Result<ExitCode, String> {
     let files = beringia_image::cryptex::cryptex1_files(firmware, restored)?;

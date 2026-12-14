@@ -26,7 +26,7 @@ follows its architecture. Any file adapted from xnulinux states so in its header
 copyright notice. `gpu/cpu-metal/src/` (the CPU Metal plugin, GPL-2.0-or-later, and its shim, BSD-2-Clause-Patent, which xnulinux
 adapted from [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)), `patches/mesa-lavapipe/`, `patches/metal2vulkan/` and parts of
 `gpu/cpu-metal/scripts/` come from xnulinux's `gpu/xnu-cpu-metal`; `native/macos/kexts/BeringiaNet` (BSD-2-Clause-Patent) from its Ethernet driver,
-and `tools/disk/gui-user.py` and parts of `tools/disk/hosted-settings.py` (GPL-2.0-only) from its tools and disk script.
+and `crates/image/src/account.rs` (`beringia image patch gui-user`) and parts of `crates/image/src/settings.rs` (`hosted-settings`) (GPL-2.0-only) from its tools and disk script.
 `gpu/dxg/test/t2/*.ll` are its `gpu/xnu-m2v-remote/t2.metal` (GPL-2.0-or-later) written as AIR.
 
 ## Apple software

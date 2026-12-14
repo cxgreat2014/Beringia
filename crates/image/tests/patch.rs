@@ -160,7 +160,7 @@ fn the_displays_agent_is_the_program_an_aqua_launch_agent_its_grant_and_one_spac
         [
             "displays-agent: org.beringia.displays -> /usr/local/libexec/beringia/beringia-displays-agent, the user's \
              session, log /var/tmp/org.beringia.displays.log",
-            "tcc: kTCCServiceAccessibility allowed for /usr/local/libexec/beringia/beringia-displays-agent (1 row)",
+            "tcc: kTCCServiceAccessibility allowed for /usr/local/libexec/beringia/beringia-displays-agent (1 row, system database)",
             "spans-displays: on for beringia (1 keys)",
         ]
     );

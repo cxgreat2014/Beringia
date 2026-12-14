@@ -44,7 +44,7 @@ beringia image audit --manifest FILE [--json OUT] [--xattrs] [--ignore PATH]... 
 
 FILE is the manifest as a full update carries it beside the volume's root hash (for 25A353 on Intel,
 `090-87660-607.dmg.aea.x86.mtree`): an IM4P around a `pbze` stream around an Apple Archive that holds `mtree.txt`.
-The list is what `tools/disk/mtree.py list` prints for the text taken out of it, byte for byte.
+The list is what the removed `tools/disk/mtree.py list` prints for the text taken out of it, byte for byte.
 
 `audit` reads ROOT (a system volume mounted read-only, or a staged tree; as root, to see all of it) and changes
 nothing. It reports the paths ROOT lacks, the paths the manifest does not have (of a directory only its own path,

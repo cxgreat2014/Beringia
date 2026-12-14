@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # launch-app.sh: open each named application in this GUI session and log whether it stays up.
-# Run as an Aqua LaunchAgent (tools/disk/probe-daemon.py --aqua); output in /var/tmp/<label>.log, read after the run
+# Run as an Aqua LaunchAgent (beringia image patch probe-daemon --aqua); output in /var/tmp/<label>.log, read after the run
 # with tools/debug/run-files.sh. Absolute paths throughout: a LaunchAgent's PATH is minimal.
 for app in "$@"; do
   echo "== open -a \"$app\" ($(/bin/date '+%H:%M:%S'))"

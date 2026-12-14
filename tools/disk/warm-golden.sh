@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Make the golden image a warm one: boot the container tools/disk/build-container.sh built, log its user in, let the
+# Make the golden image a warm one: boot the container tools/disk/build-native.sh built, log its user in, let the
 # first boot's and the first login's work finish, shut it down, and boot it again until a boot finds no first-time
 # work left; then seal the result (as root; a job that holds the whole machine: r0's runq.sh submit --slot whole --
 # ...).
@@ -21,7 +21,7 @@
 # What it does:
 #  1. copies COLD_IMAGE (only read) to OUTPUT_IMAGE.tmp, a sparse file;
 #  2. writes what every entry used to write into each run's copy: the hosted settings and the
-#     account with automatic login (tools/disk/hosted-settings.py, gui-user.py), and the CPU
+#     account with automatic login (beringia image patch hosted-settings, image patch gui-user), and the CPU
 #     Metal bundle of this tree, which the boot below needs (a run installs its own tree's over it);
 #  3. boots it on the GPU display path with a live viewer (beringia display), the network up as the entries have
 #     it, and waits until the hosted CPUs are idle (tools/disk/warm_settle.py: WARM_WINDOWS windows in a row with every
@@ -87,9 +87,9 @@ unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) 
 	"$cm" image mount -o ro "$3" "$g"; export BERINGIA_SYSTEM_ROOT=$g
 	grep -q " $m apfs rw" /proc/mounts || { echo "the copy did not mount read-write" >&2; exit 1; }
 	cd "$1"
-	python3 -I tools/disk/copy-into.py "$4" /Library/GPUBundles/XnuCpuMetal.bundle "$m"
-	python3 -I tools/disk/hosted-settings.py "$m"
-	python3 -I tools/disk/gui-user.py "$m"' _ "$root" "$tmp" "$cold" "$bundle" > "$ev/patch.log" 2>&1 ||
+	"$cm" image patch copy-into "$4" /Library/GPUBundles/XnuCpuMetal.bundle "$m"
+	"$cm" image patch hosted-settings "$m"
+	"$cm" image patch gui-user "$m"' _ "$root" "$tmp" "$cold" "$bundle" > "$ev/patch.log" 2>&1 ||
 	{ tail -5 "$ev/patch.log" >&2; fail "writing the account and settings (patch.log)"; }
 sync; echo 1 > /proc/sys/vm/drop_caches 2> /dev/null || true
 

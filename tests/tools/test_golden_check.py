@@ -36,7 +36,7 @@ def vol(index, name, role_name):
 
 
 # as tools/disk/apfs-volumes.py lists them: the single-volume image (one volume, no role) and the container that
-# tools/disk/build-container.sh builds (docs/research/2026-12-07-system-image-root-fix.md, 4.4)
+# the image builder (tools/disk/build-native.sh) builds (docs/research/2026-12-07-system-image-root-fix.md, 4.4)
 SINGLE = [vol(0, "BeringiaSystem", "none")]
 CONTAINER = [vol(0, "BeringiaSystem", "system"), vol(1, "BeringiaSystem - Data", "data"),
              vol(2, "Preboot", "preboot"), vol(3, "VM", "vm")]

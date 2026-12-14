@@ -14,7 +14,7 @@
 #   doorbells while idle, kill -9 of a client, of its serving process and of the daemon, a clean stop with the daemon.
 #   It has its own boot only because ring-run.sh has no --keep-running and installs no ssh key; with those two hooks
 #   in ring-run.sh (BERINGIA_RING_KEEP=1 for experiment.sh --keep-running and no summary, BERINGIA_SSH_KEY for
-#   remote-login.py --key), part b would run in part a's run and its boot would go.
+#   image patch remote-login --key), part b would run in part a's run and its boot would go.
 # --keep-running (part b) leaves the run and the daemon going and skips the end.
 #
 # What it assumes of the macOS side (gpu-xnu's, read from ADR 0008's stage 1 text, native/include/beringia/ring.h and their tree
@@ -200,11 +200,11 @@ log "part b boots a copy of $BERINGIA_GOLDEN"
 export BERINGIA_NCPUS
 export BERINGIA_BOOT_ARGS=${BERINGIA_JOINT_BOOT_ARGS:-"-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1"}
 q() { printf '%q' "$1"; }
-patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
+patch="\"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 for p in metaltest gpuring; do
-	patch+=" && python3 -I tools/disk/copy-into.py $(q "$rc/macos/$p") $bin/$p \"\$MNT\""
+	patch+=" && \"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/macos/$p") $bin/$p \"\$MNT\""
 done
-patch+=" && python3 -I tools/disk/remote-login.py --key $(q "$BERINGIA_SSH_KEY.pub")"   # experiment.sh adds the mount point
+patch+=" && \"\$BERINGIA_CLI\" image patch remote-login --key $(q "$BERINGIA_SSH_KEY.pub")"   # experiment.sh adds the mount point
 "$BERINGIA_CLI" experiment --note "T4: ADR 0008 stage 1 end to end (ring, AGXDeviceUserClient, beringia-gpud)" \
 	--shots 90 --do '3:"$BERINGIA_CLI" net up' --image-patch "$patch" --keep-running || die "experiment.sh failed"
 arm=$BERINGIA_WIN_RUN/armed

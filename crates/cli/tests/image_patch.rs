@@ -31,3 +31,51 @@ fn image_patch_runs_as_a_command_and_says_what_is_wrong() {
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("bad user name"), "{err}");
 }
+
+#[test]
+fn the_moved_patches_take_their_old_words() {
+    // probe-daemon's options come before its label and its program's own options after it
+    let (code, err) = beringia(&[
+        "image",
+        "patch",
+        "probe-daemon",
+        "--aqua",
+        "org.beringia.redwindow",
+        "/nonexistent/redwindow",
+        "--level",
+        "0",
+        "/nonexistent",
+    ]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("no program /nonexistent/redwindow"), "{err}");
+    let (code, err) = beringia(&["image", "patch", "probe-daemon", "--aqua", "com.apple.x", "/p", "/m"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("bad label"), "{err}");
+    let (code, err) = beringia(&["image", "patch", "gui-user", "a", "b", "/m"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("usage: beringia image patch gui-user"), "{err}");
+    let (code, err) = beringia(&[
+        "image",
+        "patch",
+        "launchd-disabled",
+        "--undo",
+        "com.apple.x",
+        "/nonexistent",
+    ]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("is not the root of a macOS system volume"), "{err}");
+    let (code, err) = beringia(&[
+        "image",
+        "patch",
+        "tcc-grant",
+        "--user",
+        "kTCCServiceX",
+        "/c",
+        "/nonexistent",
+    ]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("no account beringia"), "{err}");
+    let (code, err) = beringia(&["image", "patch", "fs-mount", "/p", "Work", "/nonexistent"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("no program /p"), "{err}");
+}

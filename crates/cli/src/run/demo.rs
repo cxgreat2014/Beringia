@@ -192,12 +192,12 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
     );
     // the flags are separate words
     patch += &format!(
-        " && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh {} {flags} {} {mnt}",
+        " && \"$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.openapp tools/macos/open-app.sh {} {flags} {} {mnt}",
         q("/Applications/Google Chrome.app"),
         q(&url)
     );
     patch += &format!(
-        " && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.cgprobe {} --delay 120 --rounds 6 --interval 60 {mnt}",
+        " && \"$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.cgprobe {} --delay 120 --rounds 6 --interval 60 {mnt}",
         q(&cgprobe)
     );
     let sound = format!("{}/tools/audio/BeringiaAudio.driver", i.build);
@@ -230,7 +230,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
             .map(|e| q(e.split('=').next().unwrap_or("")))
             .collect();
         patch += &format!(
-            " && python3 -I tools/disk/fs-mount.py {} {} {mnt}",
+            " && \"$BERINGIA_CLI\" image patch fs-mount {} {} {mnt}",
             q(&fsmount),
             names.join(" ")
         );
@@ -261,13 +261,13 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         Shares::NoSmbd
     } else {
         patch += &format!(
-            " && python3 -I tools/disk/windows-share.py {} {mnt}",
+            " && \"$BERINGIA_CLI\" image patch windows-share {} {mnt}",
             q(&format!("{}/share/client.conf", i.state))
         );
         Shares::Prepare
     };
-    // after gui-user.py: the key goes into the account's home
-    patch += " && python3 -I tools/disk/remote-login.py";
+    // the key goes into the golden account's home
+    patch += " && \"$BERINGIA_CLI\" image patch remote-login";
     if !key.is_empty() {
         patch += &format!(" --key {}", q(&format!("{key}.pub")));
     }

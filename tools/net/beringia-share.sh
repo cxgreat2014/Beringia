@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Windows folders for the hosted macOS: Samba (smbd) on the Linux end of the instance's link only, with a
 # configuration, an account and a password made for one run. macOS mounts the shares at boot
-# (tools/disk/windows-share.py installs tools/net/share-mount.sh as a LaunchDaemon in the run's image copy).
+# (beringia image patch windows-share installs tools/net/share-mount.sh as a LaunchDaemon in the run's image copy).
 #
 #   tools/net/beringia-share.sh prepare | up | down | status          (run as root)
 #
 # prepare  before the boot (beringia demo chrome runs it): the shares, a new password, smb.conf, the account in a
-#          passdb of its own, and client.conf, which windows-share.py copies into the image (root-only there too).
+#          passdb of its own, and client.conf, which image patch windows-share copies into the image (root-only there too).
 #          Everything lives in the instance's state directory, /run/beringia/share (instance N: /run/beringiaN/share),
 #          0700; the system's /etc/samba is not read or changed.
 # up       after the network (beringia net up runs it when prepare has): smbd, bound to $p.1:445.
@@ -194,7 +194,7 @@ EOF
 	} > "$dir/smb.conf"
 	printf '%s\n%s\n' "$pass" "$pass" | pdbedit -s "$dir/smb.conf" -a -t -u "$owner" > /dev/null ||
 		die "pdbedit could not add $owner"
-	# what macOS needs: share-mount.sh reads it (windows-share.py copies it into the image, root-only)
+	# what macOS needs: share-mount.sh reads it (image patch windows-share copies it into the image, root-only)
 	{
 		printf 'host=%s\nuser=%s\npassword=%s\noptions=%s\n' "$p.1" "$user" "$pass" "$mountopts"
 		cut -f1 "$dir/shares.tsv.new" | sed 's/^/share=/'

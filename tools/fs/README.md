@@ -10,7 +10,7 @@ BeringiaFS shows Windows drives, or folders on them, as macOS volumes at `/Volum
 | `BeringiaFS.kext` | `native/macos/kexts/BeringiaFS` | The file system `beringiafs` in macOS: vnode operations, each a FUSE request on a ring in XNU's RAM (calls 44-46) |
 | `/dev/beringia-fs` | `native/linux/host/fs.c` | The ring as a byte stream for the server (instance 1: `/dev/beringia-fs1`) |
 | `beringia-fsd` | `crates/fsd` ([README](../../crates/fsd/README.md)) | The Linux server: carries out each request on the drvfs folder, as the folder's owner, never root (`cargo xtask build --release`: `$BERINGIA_FSD`) |
-| `beringia-mount` | `tools/fs/beringia-mount.c` | macOS's mount helper: mounts the drives at boot, unmounts them at the shutdown (`tools/disk/fs-mount.py` installs it) |
+| `beringia-mount` | `tools/fs/beringia-mount.c` | macOS's mount helper: mounts the drives at boot, unmounts them at the shutdown (`beringia image patch fs-mount` installs it) |
 | `beringia-fs.sh` | `tools/fs/beringia-fs.sh` | Starts the server for a run (`up`, `down`, `status`) |
 | `build.sh` | `tools/fs/build.sh` | Builds the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
 
@@ -47,7 +47,7 @@ sudo tools/fs/beringia-fs.sh status                  # the server, the device's 
 ```
 
 `BERINGIA_FS_DRIVES` holds `NAME=PATH` entries separated by `;`, with `:ro` for read-only; `PATH` is a Linux path or a
-Windows one (`C:/Users/me`). The image gets `beringia-mount` (`tools/disk/fs-mount.py`), which mounts each at
+Windows one (`C:/Users/me`). The image gets `beringia-mount` (`beringia image patch fs-mount`), which mounts each at
 `/Volumes/NAME` once the server answers; the server starts with the network (`tools/fs/beringia-fs.sh up`) and ends
 with the run.
 

@@ -573,8 +573,8 @@ int ldr_boot_build(const char *cmdline)
 	 * (bsd/kern/kern_csr.c:296-297; the XNU file:line here are xnu-12377.1.9's). 0x6f is what `csrutil disable`
 	 * sets (CSR_DISABLE_FLAGS, bsd/sys/csr.h:74) without CSR_ALLOW_APPLE_INTERNAL (0x10), which would make the
 	 * system behave as an Apple-internal build (MAC_MACH_UNEXPECTED becomes a panic, IONVRAM internal mode, ...).
-	 * CSR_ALLOW_UNRESTRICTED_FS (0x2) stays for user space. The System volume now has the SIP flags its rootless.conf
-	 * gives (tools/disk/rootless.py), so without 0x2 the shared region maps the dyld cache (bsd/vm/vm_unix.c:1436-1469)
+	 * CSR_ALLOW_UNRESTRICTED_FS (0x2) stays for user space. The System volume now has the SIP flags Apple's archive gives
+	 * its files (beringia image extract writes them), so without 0x2 the shared region maps the dyld cache (bsd/vm/vm_unix.c:1436-1469)
 	 * and the system boots; but then dyld refuses Chrome's helpers their @executable_path library, no process gets
 	 * the CPU Metal device, and XProtect refuses its rule file on the Data volume (0x6d: run 20261207-235719, e2e
 	 * 15/6; 0x6f on the same image: display acceptance run 20261208-021740 with the desktop). The user put 0x6d on hold on

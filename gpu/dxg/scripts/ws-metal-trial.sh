@@ -74,22 +74,22 @@ proxy=${BERINGIA_TRIAL_PROXY:-}
 # writes there: test instrumentation, preferences, the account; nothing here changes the operating system on the System
 # volume (tests/tools/test_image_patch_data_only.py).
 q() { printf '%q' "$1"; }
-patch="python3 -I tools/disk/copy-into.py $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
-patch+=" && python3 -I tools/disk/copy-into.py $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
-patch+=" && python3 -I tools/disk/copy-into.py tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
+patch="\"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
+patch+=" && \"\$BERINGIA_CLI\" image patch copy-into $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
+patch+=" && \"\$BERINGIA_CLI\" image patch copy-into tools/macos/beringia.html /Users/Shared/beringia.html \"\$MNT\""
 # shellcheck disable=SC2086  # the flags are separate words
-patch+=" && python3 -I tools/disk/probe-daemon.py --aqua org.beringia.openapp tools/macos/open-app.sh"
+patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.openapp tools/macos/open-app.sh"
 patch+=" $(q "/Applications/Google Chrome.app") $flags file:///Users/Shared/beringia.html \"\$MNT\""
 # macos-top.sh's DELAY COUNT INTERVAL: the default starts after the soak's first minute; a short soak or a CPU
 # measurement wants it earlier (BERINGIA_TRIAL_TOP="60 20 2").
-patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
+patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon org.beringia.top tools/perf/macos-top.sh ${BERINGIA_TRIAL_TOP:-240 40 4} \"\$MNT\""
 # A/B for client.c's changed-page readback fingerprints: the guest file selects its whole-texture path instead.
-[ -z "${BERINGIA_TRIAL_READ_WHOLE:-}" ] || patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.readwhole tools/macos/read-whole.sh \"\$MNT\""
+[ -z "${BERINGIA_TRIAL_READ_WHOLE:-}" ] || patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon org.beringia.readwhole tools/macos/read-whole.sh \"\$MNT\""
 if [ -n "$proxy" ] && [ "$proxy" != 0 ]; then
 	# socks5h for curl and socks5 for Chrome name the same listener; the h makes curl's DNS remote too.
 	probeproxy=$proxy
 	[ "${probeproxy#socks5://}" = "$probeproxy" ] || probeproxy=socks5h://${probeproxy#socks5://}
-	patch+=" && python3 -I tools/disk/probe-daemon.py org.beringia.netprobe tools/macos/netprobe.sh 20 $(q "$probeproxy") \"\$MNT\""
+	patch+=" && \"\$BERINGIA_CLI\" image patch probe-daemon org.beringia.netprobe tools/macos/netprobe.sh 20 $(q "$probeproxy") \"\$MNT\""
 fi
 patch+=" && true"	# experiment.sh appends the mount point to the last command; the account is the golden image's
 

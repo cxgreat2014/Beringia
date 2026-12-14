@@ -3,7 +3,7 @@
 //! which itself is never booted or written. Moved from scripts/run/disk-copy.sh (migration step 5).
 //!
 //! The golden image (BERINGIA_GOLDEN; keep it immutable, chattr +i) must be a warm image (tools/disk/warm-golden.sh,
-//! its .provenance file beside it) of the APFS container tools/disk/build-container.sh builds: one without a Preboot
+//! its .provenance file beside it) of the APFS container the image builder (tools/disk/build-native.sh) builds: one without a Preboot
 //! volume is refused before any disk is made. The disk is one of (BERINGIA_DISK_MODE):
 //! - snapshot (the default, as root): a device-mapper snapshot of the golden image, made in under a second: the golden
 //!   image on a read-only loop device every run shares, the run's writes in a sparse file $BERINGIA_WORK/runs/RUN_ID/
@@ -334,7 +334,7 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
     }
     let golden = realpath_m(golden_var);
     // a golden image is a warm one: tools/disk/warm-golden.sh writes the provenance file beside the image it seals; a
-    // container straight from build-container.sh has none, and a run of it would be a first boot and a first login
+    // container straight from the image builder (setup's image.build) has none, and a run of it would be a first boot and a first login
     if !Path::new(&format!("{golden}.provenance")).is_file() {
         return Err(format!(
             "{golden_var} is not a warm golden image: no {golden}.provenance (make it with tools/disk/warm-golden.sh)"
@@ -345,7 +345,7 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
         .volumes;
     if !beringia_image::apfs::missing_roles(&volumes, &["preboot"]).is_empty() {
         return Err(format!(
-            "{golden_var} is no golden image: it has no Preboot volume (build the container with tools/disk/build-container.sh)"
+            "{golden_var} is no golden image: it has no Preboot volume (build it with beringia setup: image.build, image.warm)"
         ));
     }
     let runs = format!("{}/runs", var(env, "BERINGIA_WORK"));
