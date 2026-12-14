@@ -632,7 +632,7 @@ in memory until then; `beringia experiment` waits `--settle` seconds (default 30
 run, assemble a symlink tree first:
 
 ```sh
-python3 -I tools/archive/logarchive_cas.py assemble RUN/macos-logs/logarchive /tmp/decoded \
+beringia debug logarchive assemble RUN/macos-logs/logarchive /tmp/decoded \
   --store "$(dirname "$BERINGIA_RUNS_DIR")/shared/uuidtext"
 sudo env BERINGIA_UNIFIEDLOG=/path/to/unifiedlog_iterator \
   "$BERINGIA_UNIFIEDLOG" -m log-archive -i /tmp/decoded -o /tmp/unifiedlog.jsonl

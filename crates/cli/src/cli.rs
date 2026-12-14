@@ -347,7 +347,34 @@ enum DemoCommand {
 
 #[cfg(unix)]
 #[derive(Subcommand)]
+enum LogarchiveCommand {
+    /// Put LOGARCHIVE's files into the store (checked) and leave LOGARCHIVE/refs.tsv; without --apply nothing is
+    /// written or deleted
+    Store {
+        logarchive: String,
+        #[arg(long)]
+        store: String,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Rebuild LOGARCHIVE in OUT with symlinks into the store, for the unified log's decoder
+    Assemble {
+        logarchive: String,
+        out: String,
+        #[arg(long)]
+        store: String,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
 enum DebugCommand {
+    /// A run's log archive by content: the store is <runs>/../shared/uuidtext/<sha256>, the run's
+    /// logarchive/refs.tsv its map
+    Logarchive {
+        #[command(subcommand)]
+        what: LogarchiveCommand,
+    },
     /// One boot's window and framebuffer, once a second, while RUNNER (a bash script that starts the window) runs
     BootVisual {
         runner: String,
@@ -696,6 +723,36 @@ pub fn main() -> ExitCode {
         Command::Debug {
             command: DebugCommand::BootVisual { runner, seconds },
         } => with_env(|env, _| debug::boot_visual(env, &runner, seconds)),
+        #[cfg(unix)]
+        Command::Debug {
+            command: DebugCommand::Logarchive { what },
+        } => match what {
+            LogarchiveCommand::Store {
+                logarchive,
+                store,
+                apply,
+            } => run::logarchive::store(Path::new(&logarchive), Path::new(&store), apply, None)
+                .map(|s| {
+                    println!("{}", s.line());
+                    for f in &s.failures {
+                        eprintln!("FAIL {f}");
+                    }
+                    if s.failures.is_empty() {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
+                })
+                .map_err(|m| (1, format!("error: {m}"))),
+            LogarchiveCommand::Assemble { logarchive, out, store } => {
+                run::logarchive::assemble(Path::new(&logarchive), Path::new(&out), Path::new(&store))
+                    .map(|n| {
+                        println!("assembled {n} files");
+                        ExitCode::SUCCESS
+                    })
+                    .map_err(|m| (1, format!("error: {m}")))
+            }
+        },
         #[cfg(unix)]
         Command::Debug {
             command:

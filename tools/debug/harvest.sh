@@ -139,7 +139,7 @@ keep_scratch() {
 	cp -r --preserve=timestamps "$scratch/." "$out/"
 	chown -R "$owner:" "$out" 2>/dev/null || true
 }
-if ! runuser -u "$owner" -- python3 -I "$BERINGIA_ROOT/tools/archive/logarchive_cas.py" \
+if ! runuser -u "$owner" -- "$BERINGIA_CLI" debug logarchive \
 	store "$scratch/logarchive" --store "$store" --apply >"$scratch/harvest-cas.txt" 2>&1; then
 	log "log archive store failed; keeping the original logarchive in $out"
 	keep_scratch
@@ -150,7 +150,7 @@ if [ -n "${BERINGIA_UNIFIEDLOG:-}" ] && [ -x "$BERINGIA_UNIFIEDLOG" ]; then
 	log "decoding the unified log"
 	decoded=$(mktemp -d "$BERINGIA_WORK/tmp/harvest-decoded.XXXXXX")
 	chown "$owner:" "$decoded"
-	if ! runuser -u "$owner" -- python3 -I "$BERINGIA_ROOT/tools/archive/logarchive_cas.py" \
+	if ! runuser -u "$owner" -- "$BERINGIA_CLI" debug logarchive \
 		assemble "$scratch/logarchive" "$decoded" --store "$store" >>"$scratch/harvest-cas.txt" 2>&1; then
 		log "log archive assemble failed; keeping the refs in $out"
 		keep_scratch

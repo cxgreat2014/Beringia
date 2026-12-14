@@ -166,6 +166,7 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | `tools/perf/prep-times.py`, `tools/debug/run-summary.py` | `prep-times.txt` and `summary.json` written by `beringia` (`crates/cli/src/run/common.rs`, `summary.rs`) |
 | `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for `tests/e2e/fbcheck.py` |
 | `tools/net/beringia-net.sh` | `beringia net up\|down\|status` (`crates/cli/src/run/net.rs`); an experiment's actions get `BERINGIA_CLI` |
+| `tools/archive/logarchive_cas.py` store and assemble (migrate, a one-time move, removed) | `beringia debug logarchive store\|assemble` (`crates/cli/src/run/logarchive.rs`); mirror and refs-missing stay with `tools/docs/archive_runs.py` until step 9 |
 
 ## Where things moved (step 5, the entries, 2026-12-14)
 

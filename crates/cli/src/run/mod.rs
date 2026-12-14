@@ -10,6 +10,7 @@ pub mod experiment;
 pub mod fb;
 pub mod host_settings;
 pub mod lock;
+pub mod logarchive;
 pub mod machine;
 pub mod net;
 pub mod selftest;
