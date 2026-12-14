@@ -548,3 +548,52 @@ fn wsl_down_is_shown() {
     assert!(!h.state().model.wsl_up);
     has(&h, &["WSL 不可用"]);
 }
+
+/// G5: a newer Beringia release is offered and 更新 fetches it; 检查更新 asks again.
+#[test]
+fn beringia_update() {
+    use beringia_app::backend::Event;
+    use beringia_app::model::updates::Updates;
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    // after the script's own first events (its updates among them)
+    h.state_mut().model.apply(Event::Updates(Updates {
+        beringia_version: "0.1.0".into(),
+        beringia_up_to_date: false,
+        beringia_new: Some("0.2.0".into()),
+        beringia_progress: String::new(),
+        macos_available: None,
+    }));
+    h.run();
+    has(&h, &["新版本 0.2.0", "当前版本", "0.1.0"]);
+    h.get_by_label("更新").click();
+    h.run();
+    h.get_by_label("检查更新").click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::UpdateBeringia, Action::CheckUpdates]
+    );
+}
+
+/// G5: once the new program is in place the page says so, and offers nothing more.
+#[test]
+fn beringia_update_ready() {
+    use beringia_app::backend::Event;
+    use beringia_app::model::updates::Updates;
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    // after the script's own first events (its updates among them)
+    h.state_mut().model.apply(Event::Updates(Updates {
+        beringia_version: "0.1.0".into(),
+        beringia_up_to_date: false,
+        beringia_new: Some("0.2.0".into()),
+        beringia_progress: "ready".into(),
+        macos_available: None,
+    }));
+    h.run();
+    has(&h, &["重新打开 Beringia 后生效"]);
+    assert!(h.query_by_label("更新").is_none());
+}

@@ -49,7 +49,8 @@ fn kept_between_runs() {
             lang: "en".into(),
             theme: "dark".into(),
             dev_mode: true,
-            pill: false
+            pill: false,
+            updates: Some(beringia_app::model::updates::Switches::default()),
         }
     );
     // the next run starts as the user left it
@@ -94,4 +95,43 @@ fn the_sign_in_launch_starts_macos() {
         assert_eq!(a.backend_actions(), want, "autostart {autostart}");
         assert!(!a.state.start_at_sign_in, "once");
     }
+}
+
+/// G5: the update switches are this program's settings, kept between runs; the defaults check and snapshot, and do
+/// not download by themselves.
+#[test]
+fn update_switches_are_kept() {
+    let dir = std::env::temp_dir().join(format!("beringia-prefs-upd-{}", std::process::id()));
+    let file = dir.join("prefs.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut a = app();
+    a.keep_prefs(file.clone());
+    let d = a.state.update_switches;
+    assert!(d.auto_check && !d.auto_download && d.snapshot_before);
+    a.state.update_switches.auto_check = false;
+    a.state.update_switches.auto_download = true;
+    let a = frames(a);
+    let kept = prefs_file::load(&file).unwrap();
+    let mut b = app();
+    kept.apply(&mut b.state);
+    assert_eq!(b.state.update_switches, a.state.update_switches);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G5: a start with automatic checks asks for one; without, it does not.
+#[test]
+fn a_start_checks_for_updates_when_automatic() {
+    use beringia_app::model::Action;
+    let dir = std::env::temp_dir().join(format!("beringia-prefs-chk-{}", std::process::id()));
+    let file = dir.join("prefs.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut a = app();
+    a.keep_prefs(file.clone());
+    assert_eq!(a.backend_actions(), vec![Action::CheckUpdates]);
+    a.state.update_switches.auto_check = false;
+    let _ = frames(a);
+    let mut b = app();
+    b.keep_prefs(file);
+    assert_eq!(b.backend_actions(), vec![]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

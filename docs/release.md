@@ -9,8 +9,15 @@ See [ADR 0014](adr/0014-distribution.md) for distribution boundaries (Decision D
    Contains Beringia's Linux kernel modules (matched by `Module.symvers` CRC to the target Microsoft WSL2 kernel),
    `beringia-gpud`, `beringia-relay`, Mesa dzn, `beringia` CLI, CPU Metal bundle, and Darwin cross-toolchain;
    `beringia-windows.exe`, the desktop's window, runs on Windows beside it.
-2. `Beringia.exe`: Self-contained .NET 8 WinForms single-file launcher for Windows x64.
+2. `beringia.exe`: the control panel (`crates/app`, Rust; `cargo xtask windows`). A running panel updates itself from the
+   newest release (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the release's tag is `vX.Y.Z`,
+   newer than the panel's version, and it carries the asset `beringia.exe` and a line for it in `SHA256SUMS`
+   (`sha256sum`'s format). A release without both is not offered.
 3. `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt`.
+
+Not yet (r0 install plan B1): `.github/workflows/release.yml` still builds the retired .NET launcher and stages only
+`tools/beringia` and two files of `scripts/lib` for the runtime; no release has been published (2026-12-14: the
+repository's releases list is empty).
 
 ## Building a Runtime Bundle Locally
 

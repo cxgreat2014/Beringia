@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Beringia's own updates (G5): its releases on GitHub. A release offers an update when its tag (vX.Y.Z) is newer than
+//! this program's version and it carries `beringia.exe` and `SHA256SUMS`. The new program is fetched into the
+//! download folder, checked against its line in SHA256SUMS, and put in place of the running one: Windows lets a
+//! running program be renamed but not overwritten, so beringia.exe goes to beringia.exe.old and the new file takes its
+//! name; it runs from the next start, which removes the .old. What runs in WSL (the modules, beringia-gpud, …) comes
+//! with the runtime package (r0 install plan B1), not from here yet.
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+/// The repository whose releases are Beringia's (README.md's).
+pub const REPO: &str = "cxgreat2014/Beringia";
+
+/// Where the newest release is asked for.
+pub fn latest_url() -> String {
+    format!("https://api.github.com/repos/{REPO}/releases/latest")
+}
+
+/// The program's file name in a release, and the digests' file.
+pub const EXE: &str = "beringia.exe";
+pub const SUMS: &str = "SHA256SUMS";
+
+/// An update this program can take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// X.Y.Z, without the tag's v
+    pub version: String,
+    pub exe_url: String,
+    pub exe_size: u64,
+    pub sums_url: String,
+    /// the release's page (更新内容)
+    pub page: String,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    size: u64,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+/// X.Y.Z of a version or a tag (an optional v); a pre-release (a suffix) or anything else is None.
+fn triple(v: &str) -> Option<(u64, u64, u64)> {
+    let v = v.strip_prefix('v').unwrap_or(v);
+    let mut it = v.split('.');
+    let t = (
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+    );
+    it.next().is_none().then_some(t)
+}
+
+/// Whether the release tagged `tag` is newer than `current` (this program's version).
+pub fn is_newer(current: &str, tag: &str) -> bool {
+    matches!((triple(current), triple(tag)), (Some(c), Some(t)) if t > c)
+}
+
+/// What GitHub's answer for /releases/latest offers to a program at `current`: None when it is not newer, lacks the
+/// program or its digests, or when no release is published (GitHub's 404 answer, `{"message":"Not Found"}`). An answer
+/// that is neither is an error (a proxy's page, a rate limit's message).
+pub fn offer(current: &str, json: &str) -> Result<Option<Offer>, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("GitHub's answer: {e}"))?;
+    if v.get("tag_name").is_none() {
+        return match v.get("message").and_then(|m| m.as_str()) {
+            Some("Not Found") => Ok(None),
+            Some(m) => Err(format!("GitHub: {m}")),
+            None => Err("GitHub's answer has no release".into()),
+        };
+    }
+    let r: Release = serde_json::from_value(v).map_err(|e| format!("GitHub's release: {e}"))?;
+    if r.draft || r.prerelease || !is_newer(current, &r.tag_name) {
+        return Ok(None);
+    }
+    let find = |n: &str| r.assets.iter().find(|a| a.name == n);
+    let (Some(exe), Some(sums)) = (find(EXE), find(SUMS)) else {
+        return Ok(None);
+    };
+    Ok(Some(Offer {
+        version: r.tag_name.trim_start_matches('v').to_string(),
+        exe_url: exe.browser_download_url.clone(),
+        exe_size: exe.size,
+        sums_url: sums.browser_download_url.clone(),
+        page: r.html_url,
+    }))
+}
+
+/// The SHA-256 (lower-case hex) SHA256SUMS gives for `name` (sha256sum's lines: digest, two spaces or " *", name).
+pub fn sum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (d, n) = l.trim_end().split_once(char::is_whitespace)?;
+        (n.trim_start().trim_start_matches('*') == name).then(|| d.to_ascii_lowercase())
+    })
+}
+
+/// Whether the file is the one SHA256SUMS names.
+pub fn check(path: &Path, sha256: &str) -> Result<(), String> {
+    let got = crate::download::digest(path, "sha256", &mut |_| {}).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got = got.trim_start_matches("sha256:");
+    if got != sha256.to_ascii_lowercase() {
+        return Err(format!("{}: SHA-256 {got}, the release says {sha256}", path.display()));
+    }
+    Ok(())
+}
+
+fn old(exe: &Path) -> PathBuf {
+    let mut o = exe.as_os_str().to_owned();
+    o.push(".old");
+    PathBuf::from(o)
+}
+
+/// The checked `new` file in place of `exe` (the running program, renamed aside to exe.old first).
+pub fn swap(exe: &Path, new: &Path) -> std::io::Result<()> {
+    let o = old(exe);
+    let _ = std::fs::remove_file(&o);
+    std::fs::rename(exe, &o)?;
+    if let Err(e) = std::fs::rename(new, exe) {
+        // put the running one back
+        let _ = std::fs::rename(&o, exe);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// At start: the program an update replaced goes (it ran until the update's restart).
+pub fn clean_old(exe: &Path) {
+    let _ = std::fs::remove_file(old(exe));
+}

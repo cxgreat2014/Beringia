@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! This program's own settings, kept between runs (G4): language, light or dark, the status pill, developer mode.
+//! This program's own settings, kept between runs (G4): language, light or dark, the status pill, developer mode,
+//! the update switches (G5).
 //! A JSON file of beringia.exe's own: `%APPDATA%\Beringia\prefs.json` (elsewhere `$XDG_CONFIG_HOME/beringia/
 //! app-prefs.json`); `BERINGIA_PREFS` names another. The Mac's configuration is beringia's (`beringia config`),
 //! not here.
@@ -19,6 +20,8 @@ pub struct Prefs {
     pub theme: String,
     pub dev_mode: bool,
     pub pill: bool,
+    /// the update switches (None in a file from before G5: the defaults)
+    pub updates: Option<crate::model::updates::Switches>,
 }
 
 impl Prefs {
@@ -33,6 +36,7 @@ impl Prefs {
             .into(),
             dev_mode: st.dev_mode,
             pill: st.pill,
+            updates: Some(st.update_switches),
         }
     }
 
@@ -46,6 +50,7 @@ impl Prefs {
         };
         st.dev_mode = self.dev_mode;
         st.pill = self.pill;
+        st.update_switches = self.updates.unwrap_or_default();
     }
 }
 

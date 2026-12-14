@@ -88,6 +88,8 @@ pub struct AppState {
     pub reserve: Option<(u32, String)>,
     /// started at Windows sign-in (`--autostart`): start macOS once WSL answers, if the configuration still says so
     pub start_at_sign_in: bool,
+    /// the update switches (kept with this program's settings)
+    pub update_switches: crate::model::updates::Switches,
     /// the Run key was made to match the configuration (once a launch, when the configuration first comes)
     pub autostart_synced: bool,
 }
@@ -146,6 +148,10 @@ impl App {
             p.apply(&mut self.state);
         }
         self.prefs = Some((path, crate::prefs_file::Prefs::of(&self.state)));
+        // a real start (its settings kept): Beringia's releases are asked once, when the user lets it check
+        if self.state.update_switches.auto_check {
+            self.act(Action::CheckUpdates);
+        }
     }
 
     /// Write this program's settings when they changed since the last write.
@@ -372,8 +378,9 @@ impl App {
             .model
             .updates
             .as_ref()
-            .map(|u| u.macos_available.is_some() as u32 + (!u.beringia_up_to_date) as u32)
-            .unwrap_or(0);
+            .map(|u| u.beringia_new.is_some() as u32)
+            .unwrap_or(0)
+            + self.model.macos_update().is_some() as u32;
         let pages = [
             (Page::Overview, Icon::Home, s.nav_overview, 0),
             (Page::Settings, Icon::Sliders, s.nav_settings, 0),

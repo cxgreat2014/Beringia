@@ -55,6 +55,10 @@ pub enum Action {
         size: u64,
         sparse: bool,
     },
+    /// ask Beringia's releases for a newer one (selfupdate.rs)
+    CheckUpdates,
+    /// fetch the newer release's program, check it and put it in place of this one (it runs from the next start)
+    UpdateBeringia,
 }
 
 impl Action {
@@ -79,6 +83,8 @@ impl Action {
             Action::RestoreSnapshot(_) => "restore_snapshot",
             Action::DeleteSnapshot(_) => "delete_snapshot",
             Action::SetAutoSnapshots(_) => "set_auto_snapshots",
+            Action::CheckUpdates => "check_updates",
+            Action::UpdateBeringia => "update_beringia",
         }
     }
 }
@@ -269,6 +275,33 @@ impl Model {
         }
     }
 
+    /// The macOS update to offer: the build Beringia supports (manifest.rs) when the running one is older, with its
+    /// download's progress; a script's own (the canvas's demo) first.
+    pub fn macos_update(&self) -> Option<updates::Available> {
+        if let Some(a) = self.updates.as_ref().and_then(|u| u.macos_available.clone()) {
+            return Some(a);
+        }
+        let (version, build) = self.machine.version.as_ref()?;
+        let nums = |v: &str| v.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+        if build == crate::manifest::MACOS_BUILD || nums(version) >= nums(crate::manifest::MACOS_VERSION) {
+            return None;
+        }
+        let item = crate::manifest::macos_update();
+        let (done, total) = self
+            .downloads
+            .iter()
+            .find(|d| d.0 == item.name)
+            .map(|d| (d.2, d.3))
+            .unwrap_or((0, item.size));
+        Some(updates::Available {
+            version: crate::manifest::MACOS_VERSION.into(),
+            build: crate::manifest::MACOS_BUILD.into(),
+            downloaded_bytes: done,
+            total_bytes: total,
+            eta_s: None,
+        })
+    }
+
     /// Settings that wait for the next start: those changed since the running macOS started.
     pub fn pending_restart(&self) -> u32 {
         let Some(c) = self.config.as_ref() else { return 0 };
@@ -319,7 +352,8 @@ impl Model {
             // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
             Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
-            Action::StartDownloads | Action::PauseDownloads => {}
+            // Windows' side alone: no WSL, no macOS needed
+            Action::StartDownloads | Action::PauseDownloads | Action::CheckUpdates | Action::UpdateBeringia => {}
             Action::SetAutoSnapshots(on) => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);

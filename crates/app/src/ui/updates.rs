@@ -15,10 +15,12 @@ use crate::theme::Palette;
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
     form::head(ui, p, s.updates_sub, s.nav_updates, |_, _| {});
-    if let Some(a) = app.model.updates.as_ref().and_then(|u| u.macos_available.clone()) {
+    if let Some(a) = app.model.macos_update() {
         update_card(ui, p, s, &a);
     }
-    let mut u = app.model.updates.clone();
+    let u = app.model.updates.clone();
+    let mut sw = app.state.update_switches;
+    let mut act = None;
     let macos = app
         .model
         .machine
@@ -29,26 +31,36 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let mut cols = form::columns(ui, 0.5);
     cols.left(ui, |ui| {
         form::section(ui, p, "Beringia", None, |l| {
+            // this program's own version is known here; the release's comes from the backend
             let v = u
                 .as_ref()
                 .map(|u| u.beringia_version.clone())
-                .unwrap_or_else(|| s.unknown.into());
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
             l.row(s.current_version, None, |r: &mut Row| {
                 r.value(&v, 13.0, Weight::Regular, p.text2);
             });
-            let (st, color) = match u.as_ref().map(|u| u.beringia_up_to_date) {
-                Some(true) => (s.up_to_date, p.green_ok),
-                Some(false) => (s.update_available, p.accent),
-                None => (s.unknown, p.text2),
+            let new = u.as_ref().and_then(|u| u.beringia_new.clone());
+            let progress = u.as_ref().map(|u| u.beringia_progress.clone()).unwrap_or_default();
+            let (st, color) = match (progress.as_str(), &new, u.as_ref().map(|u| u.beringia_up_to_date)) {
+                ("ready", _, _) => (s.update_ready.to_string(), p.green_ok),
+                ("downloading", _, _) => (s.update_downloading.to_string(), p.accent),
+                ("", Some(n), _) => (format!("{} {n}", s.new_version), p.accent),
+                ("", None, Some(true)) => (s.up_to_date.to_string(), p.green_ok),
+                ("", None, _) => (s.unknown.to_string(), p.text2),
+                (e, _, _) => (e.to_string(), p.red_text),
             };
             l.row(s.status, None, |r: &mut Row| {
-                r.value(st, 13.0, Weight::Semibold, color);
+                r.value(&st, 13.0, Weight::Semibold, color);
+                if new.is_some() && progress.is_empty() && r.tinted(s.update_now, true) {
+                    act = Some(crate::model::Action::UpdateBeringia);
+                }
             });
-            if let Some(t) = u.as_mut() {
-                l.row(s.auto_check, None, |r: &mut Row| {
-                    r.switch(s.auto_check, &mut t.auto_check);
-                });
-            }
+            l.row(s.auto_check, None, |r: &mut Row| {
+                r.switch(s.auto_check, &mut sw.auto_check);
+                if progress != "downloading" && r.plain(s.check_now, true) {
+                    act = Some(crate::model::Action::CheckUpdates);
+                }
+            });
         });
     });
     cols.right(ui, |ui| {
@@ -56,19 +68,20 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             l.row(s.current_version, None, |r: &mut Row| {
                 r.value(&macos, 13.0, Weight::Regular, p.text2);
             });
-            if let Some(t) = u.as_mut() {
-                l.row(s.auto_download, None, |r: &mut Row| {
-                    r.switch(s.auto_download, &mut t.auto_download);
-                });
-                l.row(s.snapshot_before, None, |r: &mut Row| {
-                    r.switch(s.snapshot_before, &mut t.snapshot_before);
-                });
-            }
+            l.row(s.auto_download, None, |r: &mut Row| {
+                r.switch(s.auto_download, &mut sw.auto_download);
+            });
+            l.row(s.snapshot_before, None, |r: &mut Row| {
+                r.switch(s.snapshot_before, &mut sw.snapshot_before);
+            });
         });
     });
     cols.end(ui);
-    // the switches show what was chosen; task G5 sends it to the backend
-    app.model.updates = u;
+    // the switches are this program's settings (kept by App::save_prefs)
+    app.state.update_switches = sw;
+    if let Some(a) = act {
+        app.act(a);
+    }
     reinstall(ui, app, p, s);
 }
 

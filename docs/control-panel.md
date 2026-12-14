@@ -45,7 +45,7 @@ deleted.
 | What | Where |
 |---|---|
 | The configuration of macOS | `~/.config/beringia/config.toml` in WSL (`docs/config.md`) |
-| The program's own settings | `%APPDATA%\Beringia\prefs.json` |
+| The program's own settings (language, theme, the pill, developer mode, the update switches) | `%APPDATA%\Beringia\prefs.json` |
 | Starting at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Beringia` |
 | Downloads | `%LOCALAPPDATA%\Beringia\downloads` |
 | The system disk and its snapshots | where you chose (`*.vhdx`, and `*.avhdx` beside it); the snapshot list in `<disk name>.snapshots.json` beside it |
@@ -54,6 +54,18 @@ deleted.
 
 - Scaling, refresh rate, the microphone on demand and "put macOS to sleep" on close are kept but not applied yet
   (`docs/config.md` says which).
-- Reinstalling writes the system image Beringia's builder made on this machine into the new disk; building it from the
-  downloaded package comes with the native image builder.
-- macOS updates and Beringia's own updates are shown, not yet installed from the panel.
+- Reinstalling writes the system image Beringia's builder made on this machine into the new disk. Building it from the
+  downloaded package on a machine without one needs a booted macOS once (Apple's `RawImagePatch` restores the OS
+  cryptex): a bootstrap stage, with the runtime package (r0 install plan B1, B3).
+- A macOS update is offered when the running build is older than the one Beringia supports (26.5.1, 25F80) and its
+  package downloads like a reinstall's; installing it over the user's data comes with the same builder work.
+- Beringia's own update replaces `beringia.exe` only; what runs in WSL comes with the runtime package (B1).
+
+## Updates
+
+安装与更新 shows this program's version and asks Beringia's releases on GitHub for a newer one: at start when
+自动检查更新 is on, and on 检查更新. A release offers itself when its tag (`vX.Y.Z`) is newer and it carries
+`beringia.exe` and `SHA256SUMS` (`docs/release.md`). 更新 fetches the program next to the running one, checks its
+SHA-256 against the release's line, renames the running program to `beringia.exe.old` and puts the new one in its place
+(Windows lets a running program be renamed, not overwritten); it runs from the next start, which removes the `.old`.
+The three switches (自动检查更新, 自动下载更新, 安装前自动建快照) are this program's settings, kept with the others.

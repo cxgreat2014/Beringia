@@ -163,3 +163,41 @@ fn features_not_there_say_so() {
     assert_eq!(m.act(Action::SetWindowMode(WindowMode::Whole), &mut b), Ok(()));
     assert_eq!(b.acted, vec![Action::Start, Action::SetWindowMode(WindowMode::Whole)]);
 }
+
+/// G5: macOS's update is offered when the running build is older than the one Beringia supports (manifest.rs), not
+/// when it is that one; its progress is the download's.
+#[test]
+fn a_macos_update_for_an_older_build_only() {
+    use beringia_app::backend::Event;
+    use beringia_app::manifest;
+    let mut m = Model::default();
+    assert_eq!(m.macos_update(), None, "nothing known");
+    m.apply(Event::Version {
+        product: manifest::MACOS_VERSION.into(),
+        build: manifest::MACOS_BUILD.into(),
+    });
+    assert_eq!(m.macos_update(), None, "the supported build itself");
+    m.apply(Event::Version {
+        product: "26.0".into(),
+        build: "25A353".into(),
+    });
+    let a = m.macos_update().expect("26.0 is older");
+    assert_eq!(
+        (a.version.as_str(), a.build.as_str()),
+        (manifest::MACOS_VERSION, manifest::MACOS_BUILD)
+    );
+    assert_eq!((a.downloaded_bytes, a.total_bytes), (0, manifest::macos_update().size));
+    m.apply(Event::Download {
+        name: manifest::macos_update().name,
+        state: "running".into(),
+        done: 1000,
+        total: manifest::macos_update().size,
+        error: String::new(),
+    });
+    assert_eq!(m.macos_update().unwrap().downloaded_bytes, 1000);
+    m.apply(Event::Version {
+        product: "27.0".into(),
+        build: "26A100".into(),
+    });
+    assert_eq!(m.macos_update(), None, "newer than Beringia supports: nothing to offer");
+}

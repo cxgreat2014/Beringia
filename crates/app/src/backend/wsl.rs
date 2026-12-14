@@ -634,6 +634,81 @@ fn downloads_loop(want: Receiver<bool>, t: Sender<Event>) {
     }
 }
 
+/// Beringia's own update (selfupdate.rs): its newest release asked for, and with `install` its program fetched next to
+/// this one, checked against the release's SHA256SUMS and put in its place (it runs from the next start). Windows'
+/// curl.exe fetches, as for the installer's downloads.
+#[cfg(windows)]
+fn beringia_update(t: &Sender<Event>, install: bool) {
+    use crate::selfupdate;
+    use std::os::windows::process::CommandExt;
+    let current = env!("CARGO_PKG_VERSION");
+    let send = |new: Option<String>, progress: String| {
+        let _ = t.send(Event::Updates(crate::model::updates::Updates {
+            beringia_version: current.into(),
+            beringia_up_to_date: new.is_none() && progress.is_empty(),
+            beringia_new: new,
+            beringia_progress: progress,
+            macos_available: None,
+        }));
+    };
+    let curl = |url: &str, out: Option<&std::path::Path>| -> Result<String, String> {
+        let mut c = Command::new("curl.exe");
+        c.args([
+            "-s",
+            "-L",
+            "--max-time",
+            "600",
+            "-H",
+            "Accept: application/vnd.github+json",
+        ])
+        .arg("-H")
+        .arg(format!("User-Agent: beringia/{current}"))
+        .creation_flags(0x0800_0000);
+        if let Some(o) = out {
+            c.arg("-f").arg("-o").arg(o);
+        }
+        let o = c.arg(url).output().map_err(|e| format!("curl.exe: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("curl.exe {url}: exit {}", o.status.code().unwrap_or(-1)));
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let offer = match curl(&selfupdate::latest_url(), None).and_then(|j| selfupdate::offer(current, &j)) {
+        Ok(o) => o,
+        Err(e) => return send(None, e),
+    };
+    let Some(o) = offer else {
+        return send(None, String::new());
+    };
+    if !install {
+        return send(Some(o.version), String::new());
+    }
+    send(Some(o.version.clone()), "downloading".into());
+    let result = (|| -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
+        let sums = curl(&o.sums_url, None)?;
+        let sum = selfupdate::sum_for(&sums, selfupdate::EXE)
+            .ok_or_else(|| format!("{} names no {}", selfupdate::SUMS, selfupdate::EXE))?;
+        // next to this one: the swap is a rename on the same volume
+        let mut new = exe.as_os_str().to_owned();
+        new.push(".new");
+        let new = std::path::PathBuf::from(new);
+        curl(&o.exe_url, Some(&new))?;
+        if let Err(e) = selfupdate::check(&new, &sum) {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+        selfupdate::swap(&exe, &new).map_err(|e| format!("{}: {e}", exe.display()))
+    })();
+    match result {
+        Ok(()) => send(Some(o.version), "ready".into()),
+        Err(e) => send(Some(o.version), e),
+    }
+}
+
+#[cfg(not(windows))]
+fn beringia_update(_: &Sender<Event>, _: bool) {}
+
 /// The snapshot chain of the disk beringia config names (snapshots.rs), and whether automatic snapshots are on.
 #[cfg(windows)]
 fn chain(c: &WslCommand) -> Option<(crate::snapshots::Chain, bool)> {
@@ -1034,6 +1109,11 @@ impl Backend for WslBackend {
             }
             Action::StartDownloads => {
                 let _ = self.downloads.send(true);
+            }
+            Action::CheckUpdates | Action::UpdateBeringia => {
+                let t = self.tx.clone();
+                let install = matches!(action, Action::UpdateBeringia);
+                std::thread::spawn(move || beringia_update(&t, install));
             }
             Action::PauseDownloads => {
                 let _ = self.downloads.send(false);

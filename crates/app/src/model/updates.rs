@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Beringia's and macOS's versions and what is available (task G5 fills it from the real sources).
-use serde::Deserialize;
+//! Beringia's and macOS's versions and what is available (G5): Beringia's own releases (selfupdate.rs), the macOS
+//! build Beringia supports (manifest.rs, Model::macos_update), and this program's update switches.
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Available {
@@ -16,9 +17,32 @@ pub struct Available {
 pub struct Updates {
     pub beringia_version: String,
     pub beringia_up_to_date: bool,
-    pub auto_check: bool,
+    /// a newer release's version, when there is one
+    #[serde(default)]
+    pub beringia_new: Option<String>,
+    /// "" (nothing under way), "downloading", "ready" (the new program runs from the next start) or why it failed
+    #[serde(default)]
+    pub beringia_progress: String,
+    /// a script's macOS update (the canvas's demo); the real one comes from the manifest (Model::macos_update)
     #[serde(default)]
     pub macos_available: Option<Available>,
+}
+
+/// This program's update switches, kept with its settings (prefs_file.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Switches {
+    pub auto_check: bool,
     pub auto_download: bool,
     pub snapshot_before: bool,
+}
+
+impl Default for Switches {
+    /// checks and a snapshot before an install; nothing large is fetched unasked
+    fn default() -> Self {
+        Switches {
+            auto_check: true,
+            auto_download: false,
+            snapshot_before: true,
+        }
+    }
 }
