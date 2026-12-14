@@ -255,10 +255,21 @@ struct Args {
     version: String,
     kernel: String,
     out: Option<PathBuf>,
+    fresh: bool,
+}
+
+/// The packages layer's name: what it is made of, so that a change of either makes a new one.
+pub fn layer_key(base: &str, packages: &[&str]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325; // FNV-1a
+    for b in base.bytes().chain(packages.join(" ").bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let (mut version, mut kernel, mut out) = (None, None, None);
+    let (mut version, mut kernel, mut out, mut fresh) = (None, None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -266,6 +277,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--version" => version = Some(val()?),
             "--kernel" => kernel = Some(val()?),
             "--out" => out = Some(PathBuf::from(val()?)),
+            "--fresh" => fresh = true,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -281,7 +293,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
         Some(k) => k,
         None => String::from_utf8_lossy(&cmd_out("uname", &["-r"])?).trim().to_string(),
     };
-    Ok(Args { version, kernel, out })
+    Ok(Args {
+        version,
+        kernel,
+        out,
+        fresh,
+    })
 }
 
 fn cmd_out(prog: &str, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -354,7 +371,7 @@ fn chroot(root: &Path, script: &str) -> Result<(), String> {
         .arg(root)
         .args(["/bin/bash", "-euo", "pipefail", "-c", script])
         .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
         .env("DEBIAN_FRONTEND", "noninteractive")
         .env("HOME", "/root")
         .env("LANG", "C.UTF-8")
@@ -469,47 +486,68 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         return Err(format!("{}: SHA-256 {got}, not {BASE_SHA256}", base.display()));
     }
 
-    // 3. the root file system and its packages
+    // 3. the root file system and its packages: a layer kept by what it is made of (the base and the package list),
+    // so that a second build does not fetch them again; --fresh makes it anew (a release: today's updates)
     let rootfs = build.join("release/rootfs");
     if rootfs.exists() {
-        sh(&format!("findmnt -R -n -o TARGET {r} >/dev/null 2>&1 && umount -R {r}/dev {r}/sys {r}/proc 2>/dev/null; rm -rf --one-file-system {r}", r = q(&rootfs)))?;
+        sh(&format!(
+            "findmnt -R -n -o TARGET {r} >/dev/null 2>&1 && umount -R {r}/dev {r}/sys {r}/proc 2>/dev/null; \
+             rm -rf --one-file-system {r}",
+            r = q(&rootfs)
+        ))?;
     }
     fs::create_dir_all(&rootfs).map_err(|e| e.to_string())?;
-    eprintln!("xtask release: the base {}", base.display());
-    sh(&format!("tar -xzf {} -C {} --numeric-owner", q(&base), q(&rootfs)))?;
-    let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
-    fs::copy("/etc/resolv.conf", rootfs.join("etc/resolv.conf")).map_err(|e| format!("resolv.conf: {e}"))?;
-    let key = cmd_out("curl", &["-fsSL", "--retry", "3", LLVM_KEY_URL])?;
-    fs::write(rootfs.join("etc/apt/trusted.gpg.d/apt.llvm.org.asc"), key).map_err(|e| e.to_string())?;
-    fs::write(
-        rootfs.join("etc/apt/sources.list.d/llvm21.list"),
-        format!("{LLVM_SOURCE}\n"),
-    )
-    .map_err(|e| e.to_string())?;
-    {
-        let _m = Mounts::new(&rootfs)?;
-        eprintln!("xtask release: packages");
-        chroot(
-            &rootfs,
-            &format!(
-                "apt-get update -q && apt-get -y -q dist-upgrade && apt-get install -y -q --no-install-recommends {} && \
-                 apt-get clean && rm -rf /var/lib/apt/lists/*",
-                PACKAGES.join(" ")
-            ),
-        )?;
-        chroot(
-            &rootfs,
-            "id beringia >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo beringia; \
-             echo 'beringia ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/beringia; chmod 440 /etc/sudoers.d/beringia",
-        )?;
+    let layer = work
+        .join("release")
+        .join(format!("layer-{}.tar.zst", layer_key(BASE_SHA256, PACKAGES)));
+    if layer.is_file() && !a.fresh {
+        eprintln!("xtask release: the packages layer {}", layer.display());
+        sh(&format!(
+            "zstd -q -d -c {} | tar -x -C {} --numeric-owner",
+            q(&layer),
+            q(&rootfs)
+        ))?;
+    } else {
+        eprintln!("xtask release: the base {}", base.display());
+        sh(&format!("tar -xzf {} -C {} --numeric-owner", q(&base), q(&rootfs)))?;
+        let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
+        fs::copy("/etc/resolv.conf", rootfs.join("etc/resolv.conf")).map_err(|e| format!("resolv.conf: {e}"))?;
+        let key = cmd_out("curl", &["-fsSL", "--retry", "3", LLVM_KEY_URL])?;
+        fs::write(rootfs.join("etc/apt/trusted.gpg.d/apt.llvm.org.asc"), key).map_err(|e| e.to_string())?;
+        fs::write(
+            rootfs.join("etc/apt/sources.list.d/llvm21.list"),
+            format!("{LLVM_SOURCE}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        {
+            let _m = Mounts::new(&rootfs)?;
+            eprintln!("xtask release: packages");
+            chroot(
+                &rootfs,
+                &format!(
+                    "apt-get update -q && apt-get -y -q dist-upgrade && apt-get install -y -q --no-install-recommends {} && \
+                     apt-get clean && rm -rf /var/lib/apt/lists/*",
+                    PACKAGES.join(" ")
+                ),
+            )?;
+            chroot(
+                &rootfs,
+                "id beringia >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash -G sudo beringia; \
+                 echo 'beringia ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/beringia; chmod 440 /etc/sudoers.d/beringia",
+            )?;
+        }
+        fs::write(
+            rootfs.join("etc/wsl.conf"),
+            "[boot]\nsystemd=true\n\n[user]\ndefault=beringia\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
+        sh(&format!(
+            "tar --numeric-owner --xattrs --acls -C {} -cf - . | zstd -q -T0 -3 -f -o {}",
+            q(&rootfs),
+            q(&layer)
+        ))?;
     }
-    fs::write(
-        rootfs.join("etc/wsl.conf"),
-        "[boot]\nsystemd=true\n\n[user]\ndefault=beringia\n",
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(rootfs.join("etc/resolv.conf"));
-
     // 4. /opt/beringia: the commit, the prebuilt artifacts, the kernel's part
     let opt = rootfs.join("opt/beringia");
     fs::create_dir_all(&opt).map_err(|e| e.to_string())?;

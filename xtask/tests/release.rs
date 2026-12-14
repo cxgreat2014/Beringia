@@ -135,6 +135,14 @@ fn the_prebuilt_part_is_the_display_gates_artifacts() {
 }
 
 #[test]
+fn the_packages_layer_is_named_by_what_it_is_made_of() {
+    let a = layer_key(BASE_SHA256, PACKAGES);
+    assert_eq!(a, layer_key(BASE_SHA256, PACKAGES));
+    assert_ne!(a, layer_key("other", PACKAGES));
+    assert_ne!(a, layer_key(BASE_SHA256, &PACKAGES[1..]));
+}
+
+#[test]
 fn sums_lines_are_sha256sums() {
     assert_eq!(sums_line("ab", "beringia.exe"), "ab  beringia.exe\n");
 }
