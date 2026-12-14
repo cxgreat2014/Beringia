@@ -46,9 +46,12 @@ w=$BERINGIA_WORK/restore-cryptexes
 if [ -e "$w" ]; then
 	# a try that failed (beringia setup runs this again): its logs kept beside it, its 40G image not
 	kept=$w.failed-$(date +%Y%m%d-%H%M%S)
-	mkdir -p "$kept" && cp -a "$w"/*.log "$w"/*.txt "$kept"/ 2> /dev/null
+	mkdir -p "$kept"
+	cp -a "$w"/*.log "$w"/*.txt "$kept"/ 2> /dev/null || true
 	for l in $(losetup -n -O NAME -j "$w/bootstrap.img" 2> /dev/null); do losetup -d "$l"; done
-	chattr -i "$w/bootstrap.img" "$w/bootstrap.img.tmp" 2> /dev/null
+	for f in "$w/bootstrap.img" "$w/bootstrap.img.tmp"; do
+		if [ -e "$f" ]; then chattr -i "$f"; fi
+	done
 	rm -rf "$w"
 	log "an earlier try failed: its logs are in $kept"
 fi
