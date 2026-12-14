@@ -110,8 +110,9 @@ struct RestartArgs {
     start_timeout: u64,
     #[arg(long, default_value_t = 60)]
     new_log_timeout: u64,
-    #[arg(long, default_value_t = 10)]
-    rename_retries: u32,
+    /// How long to wait for a console log another program holds, in seconds
+    #[arg(long, default_value_t = 60)]
+    rename_wait: u64,
     #[arg(long, default_value = "wsl.exe", hide = true)]
     wsl_exe: PathBuf,
     #[arg(long, default_value = "vmmemWSL", hide = true)]
@@ -154,7 +155,7 @@ pub fn main() -> ExitCode {
             r.watchdog_timeout = a.watchdog_timeout;
             r.start_timeout = a.start_timeout;
             r.new_log_timeout = a.new_log_timeout;
-            r.rename_retries = a.rename_retries;
+            r.rename_wait = a.rename_wait;
             let mut host = RealHost::new(a.wsl_exe, vec![a.vm_process]);
             ExitCode::from(r.restart(&mut host) as u8)
         }

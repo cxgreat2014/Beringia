@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! beringiad.exe: the watchdog of armed runs (beringia_winhost::watchdog), started at logon by the scheduled task
 //! `beringia.exe watchdog install` registers. A program of the Windows subsystem: no console, no window; it logs to
-//! <state>\beringia-watchdog.log (state changes and incidents only). One runs at a time (Local\BeringiaWatchdog).
+//! <state>\beringia-watchdog.log (state changes and incidents only). One runs at a time for a state directory
+//! (Local\BeringiaWatchdog-<the directory's hash>): another state directory's (a test's) is another watchdog.
 //! Testing: --dry-run (never shuts WSL down), --once (a single poll), --probe-command 'sleep 60' (a hang).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use std::path::PathBuf;
@@ -77,7 +78,7 @@ fn main() {
         },
         log_file,
     );
-    let mut one = NamedMutex::new("BeringiaWatchdog").ok();
+    let mut one = NamedMutex::new(&mutex_name(&state_dir)).ok();
     if let Some(m) = one.as_mut() {
         if !m.try_lock() {
             wd.log.line("another beringiad runs: this one ends");
@@ -125,4 +126,12 @@ fn main() {
         }
         host.sleep(Duration::from_secs(a.poll_seconds));
     }
+}
+
+/// The lock of the watchdog of `state_dir`: one per directory, the path's case not counting (Windows paths).
+fn mutex_name(state_dir: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(state_dir.display().to_string().to_lowercase().as_bytes());
+    let hex: String = h[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("BeringiaWatchdog-{hex}")
 }

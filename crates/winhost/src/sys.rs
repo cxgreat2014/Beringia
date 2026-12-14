@@ -193,8 +193,103 @@ pub fn utc_offset_at(unix: i64) -> i64 {
     tm.tm_gmtoff
 }
 
+/// The processes that hold `path` open, as "NAME (pid N)": the Restart Manager's list (RmGetList), the processes a
+/// rename or a delete of the file waits for. Empty when there is none or it cannot be told, and on other systems.
+pub fn holders(path: &Path) -> Vec<String> {
+    rm_list(path).unwrap_or_default()
+}
+
+/// [`holders`], or which Restart Manager call failed with what.
+#[cfg(windows)]
+pub fn rm_list(path: &Path) -> Result<Vec<String>, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows::Win32::System::RestartManager::{
+        RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY, RM_PROCESS_INFO,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    let mut session = 0u32;
+    // SAFETY: the session key and the file name are NUL-terminated buffers that outlive the calls; RmGetList writes at
+    // most `n` entries into `infos`, which has `n`.
+    unsafe {
+        let r = RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr()));
+        if r != ERROR_SUCCESS {
+            return Err(format!("RmStartSession: {}", r.0));
+        }
+        let files = [PCWSTR(wide.as_ptr())];
+        let mut out = Err(String::new());
+        let r = RmRegisterResources(session, Some(&files), None, None);
+        if r != ERROR_SUCCESS {
+            out = Err(format!("RmRegisterResources: {}", r.0));
+        } else {
+            let mut infos: Vec<RM_PROCESS_INFO> = Vec::new();
+            for _ in 0..4 {
+                let (mut needed, mut n, mut reasons) = (0u32, infos.len() as u32, 0u32);
+                let list = if infos.is_empty() {
+                    None
+                } else {
+                    Some(infos.as_mut_ptr())
+                };
+                let r = RmGetList(session, &mut needed, &mut n, list, &mut reasons);
+                if r == ERROR_MORE_DATA {
+                    infos = vec![RM_PROCESS_INFO::default(); needed as usize + 2];
+                    continue;
+                }
+                out = if r == ERROR_SUCCESS {
+                    Ok(infos[..(n as usize).min(infos.len())]
+                        .iter()
+                        .map(|i| {
+                            let name = &i.strAppName;
+                            let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                            format!(
+                                "{} (pid {})",
+                                String::from_utf16_lossy(&name[..end]),
+                                i.Process.dwProcessId
+                            )
+                        })
+                        .collect())
+                } else {
+                    Err(format!("RmGetList: {} (needed {needed})", r.0))
+                };
+                break;
+            }
+        }
+        let _ = RmEndSession(session);
+        out
+    }
+}
+
+#[cfg(not(windows))]
+pub fn rm_list(_path: &Path) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
+    /// A file this process holds without FILE_SHARE_DELETE: the Restart Manager names this process.
+    #[cfg(windows)]
+    #[test]
+    fn the_restart_manager_names_who_holds_a_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = std::env::temp_dir().join(format!("beringia-holders-{}", std::process::id()));
+        std::fs::write(&p, "x").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(&p)
+            .unwrap();
+        let got = super::rm_list(&p);
+        drop(held);
+        let _ = std::fs::remove_file(&p);
+        let me = format!("(pid {})", std::process::id());
+        assert!(
+            got.as_ref().is_ok_and(|l| l.iter().any(|h| h.ends_with(&me))),
+            "{got:?}"
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -60,6 +60,11 @@ pub trait Host {
         sha256_on_disk(path, &mut || me.now() > deadline)
     }
 
+    /// The processes that hold `path` open ("NAME (pid N)"; the Restart Manager's list on Windows).
+    fn holders(&mut self, path: &Path) -> Vec<String> {
+        sys::holders(path)
+    }
+
     /// The console log, for reading while WSL appends to it.
     fn open_console(&mut self, path: &Path) -> io::Result<File> {
         sys::open_shared_read(path)

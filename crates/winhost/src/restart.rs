@@ -16,7 +16,9 @@
 //!   3. waits up to watchdog_timeout for the watchdog to disarm the runs that were armed (beringiad copies a run's part
 //!      of the log when its VM goes; the log must still be there for that);
 //!   4. renames the log, if it is there and not empty, to wsl-console-<yyyyMMdd-HHmmss>.log in its directory. If it
-//!      cannot (in use, or a run is still armed) it does not rotate, warns, and goes on: the restart must not fail for it;
+//!      cannot (in use, or a run is still armed) it does not rotate, warns, and goes on: the restart must not fail for it.
+//!      Another program may hold it a while after WSL closed it (a scanner): the log names it (the Restart Manager's
+//!      list) and the rename is tried again each second up to rename_wait;
 //!   5. starts the VM: wsl -d <distro> -- true (fails: exit 2);
 //!   6. checks that WSL made a new log (or, without a rotation, that the old one grew): exit 3 if not, with the state;
 //!   7. only then, with WSL up, and only after a restart that worked: keeps only the newest rotated log next to the log;
@@ -53,7 +55,8 @@ pub struct Restart {
     pub watchdog_timeout: u64,
     pub start_timeout: u64,
     pub new_log_timeout: u64,
-    pub rename_retries: u32,
+    /// How long a log another program holds is waited for (a scanner reading what WSL just closed), in seconds.
+    pub rename_wait: u64,
 }
 
 fn secs(s: u64) -> Duration {
@@ -114,7 +117,7 @@ impl Restart {
             watchdog_timeout: 60,
             start_timeout: 180,
             new_log_timeout: 60,
-            rename_retries: 10,
+            rename_wait: 60,
         }
     }
 
@@ -170,28 +173,52 @@ impl Restart {
         let (dir, base, ext) = self.parts();
         let name = format!("{base}-{}{ext}", crate::time::file_stamp());
         let dest = dir.join(&name);
-        let mut err = String::new();
-        for i in 0..self.rename_retries.max(1) {
-            if i > 0 {
+        let mut err: String;
+        // another program may hold the log a while after WSL closed it (a scanner): who, said once for each holder,
+        // and waited for until rename_wait
+        let deadline = h.now() + secs(self.rename_wait);
+        let mut told: Vec<String> = Vec::new();
+        let mut first = true;
+        loop {
+            if !first {
                 h.sleep(secs(1));
             }
+            first = false;
             if dest.exists() {
                 err = format!("{} exists already", dest.display());
-                continue;
-            }
-            match h.rename(&self.console_log, &dest) {
-                Ok(()) => {
-                    self.say(&format!(
-                        "renamed {} ({len} bytes) to {name}",
-                        self.console_log.display()
-                    ));
-                    return Some(name);
+            } else {
+                match h.rename(&self.console_log, &dest) {
+                    Ok(()) => {
+                        self.say(&format!(
+                            "renamed {} ({len} bytes) to {name}",
+                            self.console_log.display()
+                        ));
+                        return Some(name);
+                    }
+                    Err(e) => err = e.to_string(),
                 }
-                Err(e) => err = e.to_string(),
+                let held = h.holders(&self.console_log);
+                if !held.is_empty() && held != told {
+                    self.say(&format!(
+                        "{} is held by {}; waiting up to {}s",
+                        self.console_log.display(),
+                        held.join(", "),
+                        self.rename_wait
+                    ));
+                    told = held;
+                }
+            }
+            if h.now() >= deadline {
+                break;
             }
         }
+        let by = if told.is_empty() {
+            String::new()
+        } else {
+            format!(" (held by {})", told.join(", "))
+        };
         self.say(&format!(
-            "warning: could not rename {} to {name} ({err}); not rotating it this time, the restart goes on",
+            "warning: could not rename {} to {name} ({err}){by}; not rotating it this time, the restart goes on",
             self.console_log.display()
         ));
         None

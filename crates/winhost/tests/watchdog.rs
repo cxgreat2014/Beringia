@@ -48,6 +48,8 @@ struct Fake {
     shrink_to: Option<u64>,
     fail_after: Option<usize>,
     calls: Vec<String>,
+    /// What `beringia stop --run` does to a marker it finds: (the marker, where it moves it).
+    stop_moves: Option<(PathBuf, PathBuf)>,
     log: PathBuf,
 }
 
@@ -63,6 +65,11 @@ impl Host for Fake {
     }
     fn wsl(&mut self, args: &[String], _timeout: Duration) -> WslOut {
         self.calls.push(args.join(" "));
+        if let Some((marker, to)) = &self.stop_moves {
+            if args.iter().any(|a| a == "/bin/false") && marker.exists() {
+                fs::rename(marker, to).unwrap();
+            }
+        }
         if self.probe_fails {
             return WslOut {
                 timed_out: true,
@@ -120,7 +127,11 @@ fn text(b: &[u8]) -> String {
 
 impl T {
     fn new() -> T {
-        let tmp = std::env::temp_dir().join(format!("beringia-watchdog-test-{}", std::process::id()));
+        T::with("", true)
+    }
+
+    fn with(name: &str, dry_run: bool) -> T {
+        let tmp = std::env::temp_dir().join(format!("beringia-watchdog-test-{}{name}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let log = tmp.join("wsl-console.log");
@@ -136,7 +147,7 @@ impl T {
                 heartbeat_minutes: 10,
                 probe_command: "true".into(),
                 console_cap: CAP,
-                dry_run: true,
+                dry_run,
             },
             wdlog.clone(),
         );
@@ -149,6 +160,7 @@ impl T {
                 shrink_to: None,
                 fail_after: None,
                 calls: vec![],
+                stop_moves: None,
                 log: log.clone(),
             },
             tmp,
@@ -284,6 +296,33 @@ fn part(b: &[u8], from: i64, count: i64) -> Vec<u8> {
 fn after_note(tail: &[u8]) -> Vec<u8> {
     let nl = tail.iter().position(|&c| c == b'\n').unwrap();
     tail[nl + 1..].to_vec()
+}
+
+/// An expired run, not a dry run: the watchdog disarms it as expired, then runs its stop command, which (as
+/// `beringia stop --run` does) moves a marker it still finds to armed.stopped: run 20261214-194329 ended that way and
+/// its directory did not say that the watchdog had ended it.
+#[test]
+fn an_expired_run_is_disarmed_as_expired_before_its_stop_command_runs() {
+    let mut t = T::with("-expired", false);
+    t.grow("before", 2000);
+    t.poll();
+    let rd = t.arm("run", "X", "0", -5);
+    t.fake.stop_moves = Some((t.tmp.join("run").join("armed"), rd.join("armed.stopped")));
+    t.grow("X", 3000);
+    t.poll();
+    assert!(
+        t.fake.calls.iter().any(|c| c.contains("/bin/false")),
+        "{:?}",
+        t.fake.calls
+    );
+    assert!(rd.join("armed.expired").exists(), "the run says the watchdog ended it");
+    assert!(!rd.join("armed.stopped").exists());
+    assert!(!t.tmp.join("run").join("armed").exists());
+    let log = fs::read_to_string(&t.wdlog).unwrap();
+    assert!(
+        log.contains("armed period expired; ran env BERINGIA_INSTANCE=0 /bin/false"),
+        "{log}"
+    );
 }
 
 #[test]

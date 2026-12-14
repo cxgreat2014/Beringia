@@ -751,7 +751,11 @@ impl Watchdog {
             if expired {
                 self.update_mirror(h, &arm.arm_file);
                 // Stop the run instead of just walking away: without the probes WSL idles the VM out within a minute
-                // or so, which would kill a still-running XNU with its disk image mounted read-write.
+                // or so, which would kill a still-running XNU with its disk image mounted read-write. Disarmed as
+                // expired first: the stop command (beringia stop --run) moves a marker it still finds to armed.stopped,
+                // and the run's directory would not say that the watchdog ended it (run 20261214-194329); without
+                // the marker it takes the run's directory from run/last (crates/cli/src/run/stop.rs).
+                self.disarm(arm, "expired");
                 let stop = arm.get("stop_script");
                 if !stop.is_empty() && !h.vm_ids().is_empty() {
                     if self.opts.dry_run {
@@ -776,7 +780,6 @@ impl Watchdog {
                     }
                 }
                 self.update_mirror(h, &arm.arm_file);
-                self.disarm(arm, "expired");
                 if let Some(w) = self.watched.get(&arm.arm_file).cloned() {
                     self.save_tail(h, &w);
                 }

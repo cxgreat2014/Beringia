@@ -25,6 +25,8 @@ struct Fake {
     start_makes_log: bool,
     start_fails: bool,
     held: bool,
+    held_for: u32,
+    holders: Vec<String>,
     corrupt_copy: bool,
     slow_copy: Duration,
     bad_disk_hash: bool,
@@ -74,12 +76,25 @@ impl Host for Fake {
         }
     }
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        if from == self.log && self.held_for > 0 {
+            self.held_for -= 1;
+            return Err(io::Error::other("used by another process"));
+        }
         if self.held && from == self.log {
             return Err(io::Error::other(
                 "The process cannot access the file because it is being used by another process",
             ));
         }
         fs::rename(from, to)
+    }
+    /// The stand-in holders while the stand-in holds the log; otherwise the Restart Manager's (a real handle, on
+    /// Windows).
+    fn holders(&mut self, path: &Path) -> Vec<String> {
+        if self.held || self.held_for > 0 {
+            self.holders.clone()
+        } else {
+            beringia_winhost::sys::holders(path)
+        }
     }
     fn copy_through(&mut self, from: &Path, to: &Path, deadline: Duration) -> Result<(), String> {
         let t = self.t;
@@ -152,6 +167,8 @@ impl Case {
                 start_makes_log: true,
                 start_fails: false,
                 held: false,
+                held_for: 0,
+                holders: Vec::new(),
                 corrupt_copy: false,
                 slow_copy: Duration::ZERO,
                 bad_disk_hash: false,
@@ -176,7 +193,7 @@ impl Case {
         r.vm_exit_timeout = 2;
         r.watchdog_timeout = 2;
         r.new_log_timeout = 2;
-        r.rename_retries = 2;
+        r.rename_wait = 2;
         r
     }
 
@@ -417,9 +434,11 @@ fn a_log_wsl_still_holds_is_not_rotated_and_the_restart_goes_on() {
     let mut c = Case::new("inuse");
     let old = c.new_log(20_000, "old");
     c.fake.held = true;
+    c.fake.holders = vec!["wslservice.exe (pid 9)".into()];
     let r = c.restart();
     assert_eq!(c.run(&r), 0);
     assert!(c.rotated().is_empty());
+    assert!(c.rlog().contains("(held by wslservice.exe (pid 9))"), "{}", c.rlog());
     assert!(c.fake.calls.iter().any(|a| a == "-d Fake -- true"));
     let now = fs::read(&c.log).unwrap();
     assert!(
@@ -427,6 +446,31 @@ fn a_log_wsl_still_holds_is_not_rotated_and_the_restart_goes_on() {
         "kept its bytes and WSL appended"
     );
     assert!(c.rlog().contains("warning: could not rename"), "{}", c.rlog());
+}
+
+/// A log another program holds for a while (a scanner reading the log WSL just closed: wsl-restart.log 2026-12-12
+/// 14:31:50 and 2026-12-14 19:17:48) is renamed once it lets go, within rename_wait, and the log says who held it.
+#[test]
+fn a_log_held_for_a_while_is_renamed_once_it_is_let_go_and_the_holder_is_named() {
+    let mut c = Case::new("heldawhile");
+    c.new_log(20_000, "old");
+    c.fake.held_for = 5;
+    c.fake.holders = vec!["MsMpEng.exe (pid 4)".into()];
+    let mut r = c.restart();
+    r.rename_wait = 60;
+    assert_eq!(c.run(&r), 0);
+    assert_eq!(c.rotated().len(), 1, "{}", c.rlog());
+    assert!(
+        c.rlog().contains("is held by MsMpEng.exe (pid 4); waiting up to 60s"),
+        "{}",
+        c.rlog()
+    );
+    assert_eq!(
+        c.rlog().matches("is held by").count(),
+        1,
+        "said once while the holder is the same"
+    );
+    assert!(!c.rlog().contains("could not rename"), "{}", c.rlog());
 }
 
 #[test]
@@ -563,4 +607,10 @@ fn on_windows_a_log_held_without_share_delete_is_not_renamed() {
     assert_eq!(rc, 0);
     assert!(c.rotated().is_empty());
     assert!(c.rlog().contains("warning: could not rename"), "{}", c.rlog());
+    // the Restart Manager names this process as the holder
+    assert!(
+        c.rlog().contains(&format!("(pid {})", std::process::id())),
+        "{}",
+        c.rlog()
+    );
 }
