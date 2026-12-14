@@ -2,7 +2,8 @@
 //! The macOS windows on display 2 as Windows windows (the borderless and windows-only modes; crate::borderless cuts
 //! them): one popup window and swap chain per macOS window, at its place on the Windows screen, in macOS's order,
 //! with its title (the taskbar and Alt+Tab show it). Each new frame of display 2 is cut into them; a window that left
-//! display 2 (or the agent gone) takes its Windows window with it.
+//! display 2 (or the agent gone) takes its Windows window with it. In the windows-only mode a second set shows
+//! display 1's menus the same way: always on top, never activated, not in the taskbar.
 use crate::borderless::Piece;
 use crate::events::SURFACE_CLASS;
 use crate::render::{Gpu, Target};
@@ -11,7 +12,8 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SetWindowPos, SetWindowTextW, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_POPUP,
+    SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 struct PieceWin {
@@ -30,6 +32,8 @@ impl Drop for PieceWin {
 
 pub struct Pieces {
     instance: HINSTANCE,
+    /// 2: display 2's windows; 1: display 1's menus
+    display: u8,
     wins: Vec<PieceWin>,
     last: Option<(u64, u64)>,
     order: Vec<u32>,
@@ -40,9 +44,10 @@ pub struct Pieces {
 }
 
 impl Pieces {
-    pub fn new(instance: HINSTANCE) -> Pieces {
+    pub fn new(instance: HINSTANCE, display: u8) -> Pieces {
         Pieces {
             instance,
+            display,
             wins: Vec::new(),
             last: None,
             order: Vec::new(),
@@ -60,7 +65,11 @@ impl Pieces {
     /// Every Windows window closed (the agent is gone, or display 2's surface left the section).
     pub fn clear(&mut self) {
         if !self.wins.is_empty() {
-            println!("beringia-windows: display 2's {} windows closed", self.wins.len());
+            println!(
+                "beringia-windows: display {}'s {} windows closed",
+                self.display,
+                self.wins.len()
+            );
         }
         self.wins.clear();
         self.last = None;
@@ -70,10 +79,15 @@ impl Pieces {
     /// A window for `p`, shown without the focus: a window that appears under a drag must not take the focus from the
     /// desktop window, whose focus loss lets go of the held buttons (run 20261215-005822: the drag ended there).
     fn window(&self, p: &Piece) -> Result<HWND, String> {
+        let ex: WINDOW_EX_STYLE = if self.display == 1 {
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE
+        } else {
+            WS_EX_APPWINDOW
+        };
         // SAFETY: a window of the registered class, then shown
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_APPWINDOW,
+                ex,
                 SURFACE_CLASS,
                 &HSTRING::from(p.title.as_str()),
                 WS_POPUP,
@@ -174,7 +188,7 @@ impl Pieces {
             let (x, y, pw, ph) = p.src;
             w.target.upload_region(gpu, px, s.stride, (x, y, pw, ph))?;
             if !w.target.draw(gpu, (0, 0, p.dst.w, p.dst.h)) {
-                return Err(format!("display 2 window {}: Present failed", w.wid));
+                return Err(format!("display {} window {}: Present failed", self.display, w.wid));
             }
             self.drawn += 1;
         }

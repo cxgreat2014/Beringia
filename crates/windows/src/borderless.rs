@@ -5,9 +5,9 @@
 //! ([`Pointer`]): to display 1 through the desktop window, to display 2 elsewhere, a drag carried across the desktop
 //! window's edge. The pointer reaches macOS through beringia-displays-agent (global points, CGEventPost), not the
 //! HID device: its absolute axes belong to one display, the agent's points to all of them.
-#[cfg(test)]
-use beringia_displays::layout::Mode;
-use beringia_displays::layout::{arrange, d2_to_d1, d2_to_win, win_to_d1, win_to_d2, Arrangement, Inputs, Rect};
+use beringia_displays::layout::{
+    arrange, d1_to_win, d2_to_d1, d2_to_win, win_to_d1, win_to_d2, Arrangement, Inputs, Mode, Rect,
+};
 use beringia_displays::proto::{Msg, Win};
 
 /// The menu bar's layer and its status items' (WindowServer's, run 20261214-232734).
@@ -47,9 +47,11 @@ impl Geometry {
     }
 }
 
-/// One macOS window on display 2 as a Windows window: the rectangle of display 2's frame (pixels) it shows and where.
+/// One macOS window as a Windows window: the rectangle of its display's frame (pixels) it shows and where; display 2's
+/// windows, or (windows-only mode) display 1's menus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
+    pub display: u8,
     pub wid: u32,
     pub src: (u32, u32, u32, u32),
     pub dst: Rect,
@@ -61,21 +63,53 @@ pub struct Piece {
 /// The pieces of display 2's frame (`frame` pixels, display 2's own size at hiDPI 0) for the agent's window list,
 /// front to back; a window's part off the frame is cut; the menu bar's windows only when it is shown.
 pub fn pieces(g: &Geometry, wins: &[Win], frame: (u32, u32), menubar: bool) -> Vec<Piece> {
-    let (fw, fh) = (frame.0 as i64, frame.1 as i64);
     let (ox, oy) = (g.arr.d2_x as f64, g.arr.d2_y as f64);
+    cut(wins, frame, frame, menubar, 2, |x, y| {
+        d2_to_win(&g.inputs, &g.arr, ox + x, oy + y)
+    })
+}
+
+/// The windows-only mode's pieces of display 1's frame (`frame` pixels for display 1's `d1_w` x `d1_h` points) for
+/// the agent's `windows1` list (its menus), at the Windows place the notional desktop gives them; the menu bar's
+/// windows only when it is shown, the menus opened from it always.
+pub fn pieces1(g: &Geometry, wins: &[Win], frame: (u32, u32), menubar: bool) -> Vec<Piece> {
+    let (ox, oy) = (g.arr.d1_x as f64, g.arr.d1_y as f64);
+    let size = (g.inputs.d1_w, g.inputs.d1_h);
+    cut(wins, size, frame, menubar, 1, |x, y| {
+        d1_to_win(&g.inputs, &g.arr, ox + x, oy + y)
+    })
+}
+
+/// The pieces of one display (`size` points, `frame` pixels) for its windows (points within the display): each cut
+/// to the display, its rectangle of the frame, and where `to_win` puts its corners on the Windows screen.
+fn cut(
+    wins: &[Win],
+    size: (u32, u32),
+    frame: (u32, u32),
+    menubar: bool,
+    display: u8,
+    to_win: impl Fn(f64, f64) -> (i32, i32),
+) -> Vec<Piece> {
+    let (dw, dh) = (size.0 as i64, size.1 as i64);
+    let (sx, sy) = (
+        frame.0 as f64 / size.0.max(1) as f64,
+        frame.1 as f64 / size.1.max(1) as f64,
+    );
+    let px = |v: i64, s: f64| (v as f64 * s).round() as u32;
     wins.iter()
         .filter(|w| menubar || !MENUBAR_LAYERS.contains(&w.layer))
         .filter_map(|w| {
             let (x0, y0) = (w.x.max(0) as i64, w.y.max(0) as i64);
-            let (x1, y1) = ((w.x as i64 + w.w as i64).min(fw), (w.y as i64 + w.h as i64).min(fh));
+            let (x1, y1) = ((w.x as i64 + w.w as i64).min(dw), (w.y as i64 + w.h as i64).min(dh));
             if x1 <= x0 || y1 <= y0 {
                 return None;
             }
-            let a = d2_to_win(&g.inputs, &g.arr, ox + x0 as f64, oy + y0 as f64);
-            let b = d2_to_win(&g.inputs, &g.arr, ox + x1 as f64, oy + y1 as f64);
+            let a = to_win(x0 as f64, y0 as f64);
+            let b = to_win(x1 as f64, y1 as f64);
             Some(Piece {
+                display,
                 wid: w.wid,
-                src: (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32),
+                src: (px(x0, sx), px(y0, sy), px(x1, sx) - px(x0, sx), px(y1, sy) - px(y0, sy)),
                 dst: Rect {
                     x: a.0,
                     y: a.1,
@@ -94,7 +128,10 @@ pub fn pieces(g: &Geometry, wins: &[Win], frame: (u32, u32), menubar: bool) -> V
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Over {
     Desktop,
+    /// one of display 2's windows
     Piece(u32),
+    /// one of display 1's menus (windows-only mode)
+    Piece1(u32),
     Nothing,
 }
 
@@ -125,7 +162,8 @@ impl Pointer {
     ///   - a left drag that began in the desktop window and leaves it is carried: `carry` at the last display 1 point,
     ///     then display 2's points;
     ///   - a left drag on display 2 released inside the desktop window moves the window under it to display 1 at
-    ///     the same place.
+    ///     the same place (borderless mode only: the windows-only mode's desktop is notional);
+    ///   - display 1's point on one of display 1's menus (windows-only mode), not raised: they are not AX windows.
     pub fn event(&mut self, g: &Geometry, screen: (i32, i32), buttons: u32, over: Over, wins: &[Win]) -> Vec<Msg> {
         let mut out = Vec::new();
         if self.held == 0 && buttons != 0 {
@@ -156,6 +194,7 @@ impl Pointer {
                 }
             }
             Over::Desktop | Over::Piece(_) => Some(d2(screen)),
+            Over::Piece1(_) => Some(d1(screen)),
             Over::Nothing => None,
         };
         if let Some(p) = point {
@@ -167,7 +206,7 @@ impl Pointer {
         }
         let released = self.held & !buttons;
         let on_d2 = matches!(self.origin, Over::Piece(_)) || (self.origin == Over::Desktop && self.carried);
-        if released & LEFT != 0 && inside && on_d2 {
+        if released & LEFT != 0 && inside && on_d2 && g.inputs.mode == Mode::Borderless {
             let p = d2(screen);
             let (px, py) = (p.0 - g.arr.d2_x as f64, p.1 - g.arr.d2_y as f64);
             let under = |w: &&Win| {
@@ -440,6 +479,127 @@ mod tests {
         );
         let m = p.event(&g, (10, 10), 0, Over::Piece(1), &[]);
         assert_eq!(m.len(), 1);
+    }
+
+    /// The windows-only mode on a 1920x1080 screen at 100%: the notional desktop at the work area's top left.
+    fn windows_geometry() -> Geometry {
+        Geometry::new(Inputs {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            desktop: beringia_displays::layout::notional_desktop(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1920,
+                    h: 1040,
+                },
+                96,
+                1280,
+                800,
+            ),
+            dpi: 96,
+            d1_w: 1280,
+            d1_h: 800,
+            mode: Mode::Windows,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn display_1_menu_pieces_sit_where_the_notional_desktop_puts_them() {
+        let g = windows_geometry();
+        let p = pieces1(&g, &[win(19, 24, 0, 0, 1280, 24, 0)], (1280, 800), true);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].wid, p[0].display, p[0].src), (19, 1, (0, 0, 1280, 24)));
+        assert_eq!(
+            p[0].dst,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1280,
+                h: 24
+            }
+        );
+        assert_eq!(
+            pieces(&g, &[win(37, 0, 100, 100, 600, 500, 0)], (1920, 1080), true)[0].display,
+            2
+        );
+    }
+
+    #[test]
+    fn menubar_hidden_drops_the_bar_but_keeps_open_menus() {
+        let g = windows_geometry();
+        let wins = [
+            win(19, 24, 0, 0, 1280, 24, 0),
+            win(21, 25, 1100, 0, 30, 24, 1),
+            win(90, 101, 10, 24, 240, 300, 2),
+        ];
+        let ids: Vec<u32> = pieces1(&g, &wins, (1280, 800), false).iter().map(|p| p.wid).collect();
+        assert_eq!(ids, vec![90]);
+    }
+
+    #[test]
+    fn a_menu_is_cut_whole_wherever_it_opens() {
+        let g = windows_geometry();
+        let p = pieces1(&g, &[win(91, 101, 900, 500, 240, 300, 0)], (1280, 800), true);
+        assert_eq!(p[0].src, (900, 500, 240, 300));
+        assert_eq!(
+            p[0].dst,
+            Rect {
+                x: 900,
+                y: 500,
+                w: 240,
+                h: 300
+            }
+        );
+    }
+
+    #[test]
+    fn a_press_on_a_display_1_piece_goes_to_display_1_points() {
+        let g = windows_geometry();
+        let mut p = Pointer::default();
+        let m = p.event(&g, (20, 10), LEFT, Over::Piece1(19), &[]);
+        assert_eq!(
+            m,
+            vec![Msg::Pointer {
+                x: 20.0,
+                y: 10.0,
+                buttons: 1
+            }],
+            "display 1's point, no raise (menus are not AX windows)"
+        );
+        let m = p.event(&g, (40, 200), LEFT, Over::Nothing, &[]);
+        assert_eq!(
+            m,
+            vec![Msg::Pointer {
+                x: 40.0,
+                y: 200.0,
+                buttons: 1
+            }],
+            "a drag that began on a menu stays display 1's"
+        );
+    }
+
+    #[test]
+    fn the_pointer_over_nothing_sends_nothing() {
+        let g = windows_geometry();
+        let mut p = Pointer::default();
+        assert!(p.event(&g, (1800, 1000), 0, Over::Nothing, &[]).is_empty());
+        assert!(p.event(&g, (1800, 1000), LEFT, Over::Nothing, &[]).is_empty());
+    }
+
+    #[test]
+    fn windows_only_never_drops_a_window_onto_display_1() {
+        let g = windows_geometry();
+        let wins = [win(37, 0, 100, 100, 600, 500, 0)];
+        let mut p = Pointer::default();
+        p.event(&g, (150, 110), LEFT, Over::Piece(37), &wins);
+        let m = p.event(&g, (200, 150), 0, Over::Piece(37), &wins);
+        assert!(m.iter().all(|m| !matches!(m, Msg::Move { .. })), "{m:?}");
     }
 
     #[test]

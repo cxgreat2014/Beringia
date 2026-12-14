@@ -3,7 +3,7 @@
 //! and again after the relay restarts; each round, every live surface's newest frame shown (surface 0 in the desktop
 //! window, the others in their own windows) and ACKed once shown; the windows' input sent up the control connection;
 //! the sound on threads of its own. Closing the desktop window ends it (0).
-use crate::borderless::{pieces, Geometry, Over, Pointer};
+use crate::borderless::{pieces, pieces1, Geometry, Over, Pointer};
 use crate::control::{Control, Target as ControlTarget};
 use crate::desktop::Desktop;
 use crate::dump::Dump;
@@ -18,7 +18,7 @@ use crate::section::{object_name, Section};
 use crate::surfaces::Surfaces;
 use crate::{hvsock, sound, vail};
 use beringia_abi::beringia_input_event;
-use beringia_displays::layout::{Inputs, Mode as Arranged, Rect};
+use beringia_displays::layout::{notional_desktop, Inputs, Mode as Arranged, Rect};
 use beringia_displays::proto::{Msg, Win};
 use beringia_wire::VAIL2_DISPLAY2;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,10 +26,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -300,6 +302,9 @@ struct Side {
     wins: Vec<Win>,
     pointer: Pointer,
     pieces: Pieces,
+    /// windows-only: display 1's menus (the agent's windows1) and their Windows windows
+    wins1: Vec<Win>,
+    pieces1: Pieces,
     /// the figures' last line: when, and display 2's frames then
     stat: (Instant, u64, u64),
 }
@@ -309,6 +314,33 @@ fn lines(v: i32) -> i32 {
     match (v as f32 / 40.0).round() as i32 {
         0 => v.signum(),
         l => l,
+    }
+}
+
+/// The primary monitor's work area (physical pixels) and DPI: where the windows-only mode's notional desktop stands.
+fn primary() -> (Rect, u32) {
+    // SAFETY: the primary monitor's information
+    unsafe {
+        let m = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(m, &mut mi);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_err() {
+            dx = 96;
+        }
+        let r = mi.rcWork;
+        (
+            Rect {
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(0) as u32,
+                h: (r.bottom - r.top).max(0) as u32,
+            },
+            dx,
+        )
     }
 }
 
@@ -352,6 +384,8 @@ impl Side {
     fn gone(&mut self) {
         self.wins.clear();
         self.pieces.clear();
+        self.wins1.clear();
+        self.pieces1.clear();
         self.pointer = Pointer::default();
     }
 
@@ -373,7 +407,7 @@ impl Side {
             return;
         }
         // SAFETY: the screen's metrics and the window's DPI
-        let (win_virtual, dpi) = unsafe {
+        let (win_virtual, mut dpi) = unsafe {
             (
                 Rect {
                     x: GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -394,7 +428,10 @@ impl Side {
             let (x, y) = screen_point(desktop.hwnd, lx, ly);
             Rect { x, y, w: lw, h: lh }
         } else {
-            Rect::default()
+            // no desktop window: display 1 stands at the primary monitor's work area, at its scale
+            let (work, pdpi) = primary();
+            dpi = pdpi;
+            notional_desktop(work, dpi, d1_w, d1_h)
         };
         let Some(g) = Geometry::new(Inputs {
             win_virtual,
@@ -435,6 +472,18 @@ impl Side {
                     );
                     self.wins = list;
                 }
+                Msg::Windows1 { list, .. } => {
+                    let says: Vec<String> = list
+                        .iter()
+                        .map(|w| format!("{} {} {},{} {}x{}", w.wid, w.layer, w.x, w.y, w.w, w.h))
+                        .collect();
+                    println!(
+                        "beringia-windows: display 1 menus ({}): {}",
+                        list.len(),
+                        says.join("; ")
+                    );
+                    self.wins1 = list;
+                }
                 Msg::Display { w, h, x, y, id } => {
                     let placed = self.geom.as_mut().is_some_and(|g| g.placed(w, h, x, y));
                     println!(
@@ -458,6 +507,8 @@ impl Side {
             Over::Desktop
         } else if let Some(w) = self.pieces.by_hwnd(hwnd) {
             Over::Piece(w)
+        } else if let Some(w) = self.pieces1.by_hwnd(hwnd) {
+            Over::Piece1(w)
         } else {
             Over::Nothing
         };
@@ -498,6 +549,21 @@ impl Side {
         };
         let list = pieces(&g, &self.wins, (s.width, s.height), self.menubar);
         self.pieces.show(gpu, view, s, &list)
+    }
+
+    /// The windows-only mode's display 1 frame cut into its menus: true when presented (the caller ACKs it; with no
+    /// menus nothing is drawn and the frame is taken all the same).
+    fn show1(&mut self, gpu: &Gpu, view: &vail::View, s: &vail::Snapshot) -> Result<bool, String> {
+        let Some(g) = self.geom else {
+            return Ok(true);
+        };
+        let list = pieces1(&g, &self.wins1, (s.width, s.height), self.menubar);
+        self.pieces1.show(gpu, view, s, &list)
+    }
+
+    /// One of the Windows windows this side shows (display 2's windows, display 1's menus).
+    fn ours(&self, hwnd: HWND) -> bool {
+        self.pieces.by_hwnd(hwnd).is_some() || self.pieces1.by_hwnd(hwnd).is_some()
     }
 }
 
@@ -594,7 +660,9 @@ pub fn main() -> i32 {
         asked: None,
         wins: Vec::new(),
         pointer: Pointer::default(),
-        pieces: Pieces::new(instance),
+        pieces: Pieces::new(instance, 2),
+        wins1: Vec::new(),
+        pieces1: Pieces::new(instance, 1),
         stat: (Instant::now(), 0, 0),
     };
     if o.mode == Mode::Windows {
@@ -677,7 +745,7 @@ pub fn main() -> i32 {
             if let (true, Ev::Focus { hwnd, on: false }) = (side.on(), e) {
                 // SAFETY: the window in the foreground now
                 let next = unsafe { GetForegroundWindow() };
-                let ours = |h: HWND| h == desktop.hwnd || side.pieces.by_hwnd(h).is_some();
+                let ours = |h: HWND| h == desktop.hwnd || side.ours(h);
                 if ours(hwnd) && ours(next) {
                     continue;
                 }
@@ -690,14 +758,14 @@ pub fn main() -> i32 {
                     ext,
                     down,
                     repeat,
-                } if side.pieces.by_hwnd(hwnd).is_some() => Ev::Key {
+                } if side.ours(hwnd) => Ev::Key {
                     hwnd: desktop.hwnd,
                     scan,
                     ext,
                     down,
                     repeat,
                 },
-                Ev::Focus { hwnd, on } if side.pieces.by_hwnd(hwnd).is_some() => Ev::Focus { hwnd: desktop.hwnd, on },
+                Ev::Focus { hwnd, on } if side.ours(hwnd) => Ev::Focus { hwnd: desktop.hwnd, on },
                 other => other,
             };
             match e {
@@ -751,7 +819,11 @@ pub fn main() -> i32 {
             let live = view.live();
             for &(i, id) in &live {
                 let Some(s) = view.latest(i) else { continue };
-                let shown = if id == vail::DESKTOP {
+                let shown = if id == vail::DESKTOP && o.mode == Mode::Windows {
+                    // no desktop window: display 1's frame is cut into its menus
+                    desktop.note_guest(&s);
+                    side.show1(&gpu, view, &s)
+                } else if id == vail::DESKTOP {
                     desktop.show(&gpu, view, &s, now_s(t0)).inspect(|&ok| {
                         if let (true, Some(d)) = (ok, dump.as_mut()) {
                             d.shown(view.pixels(&s), s.width, s.height, s.stride);
@@ -837,6 +909,12 @@ pub fn main() -> i32 {
             side.pieces.frames,
             side.link.as_ref().map_or(0, |l| l.sent)
         );
+        if o.mode == Mode::Windows {
+            println!(
+                "beringia-windows: display 1 menus created={} drawn={}",
+                side.pieces1.created, side.pieces1.drawn
+            );
+        }
     }
     quit.store(true, Ordering::Relaxed);
     // SAFETY: undo the process-wide settings

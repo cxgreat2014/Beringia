@@ -82,10 +82,9 @@ impl Desktop {
 
     /// Shows surface 0's latest frame unless it is shown already or the window is minimized: true when presented
     /// (the caller ACKs it).
-    pub fn show(&mut self, gpu: &Gpu, view: &View, s: &Snapshot, now: f64) -> Result<bool, String> {
-        if self.minimized() || self.last == Some((s.frame, s.epoch)) {
-            return Ok(false);
-        }
+    /// The guest's size from a frame of display 1 (the windows-only mode, which does not draw this hidden window,
+    /// still needs it).
+    pub fn note_guest(&mut self, s: &Snapshot) {
         if self.guest != Some((s.width, s.height)) {
             self.guest = Some((s.width, s.height));
             // SAFETY: a property of this window (an integer in a handle)
@@ -97,6 +96,13 @@ impl Desktop {
                 )
             };
         }
+    }
+
+    pub fn show(&mut self, gpu: &Gpu, view: &View, s: &Snapshot, now: f64) -> Result<bool, String> {
+        if self.minimized() || self.last == Some((s.frame, s.epoch)) {
+            return Ok(false);
+        }
+        self.note_guest(s);
         let client = self.client();
         if self.target.is_none() {
             self.target = Some(Target::new(gpu, self.hwnd, client.0, client.1)?);
