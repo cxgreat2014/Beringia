@@ -250,7 +250,10 @@ pub fn full(env: &Env, no_kexts: bool) -> Result<ExitCode, String> {
     let list = root.join("scripts/kc/full-system.kexts");
     let mut kexts = full_system_list(&fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?);
     for k in BERINGIA_KEXTS {
-        kexts.push(relative_to(&build.join(format!("kexts/{k}/{k}.kext")), &ext)?);
+        kexts.push(relative_to(
+            &build.join("kexts").join(k).join(format!("{k}.kext")),
+            &ext,
+        )?);
     }
     let dir = build.join("kc");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
