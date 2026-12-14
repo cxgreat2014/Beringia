@@ -504,10 +504,10 @@ set -u
 img=$1 out=$2 m=$(mktemp -d) o=ro
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; } ||
 	grep -q '^apfs ' /proc/modules	# another instance's test may have loaded it at the same moment
-# a snapshot or a copy; a container with its Data volume over the firmlinks (tools/disk/container-mount.sh)
-"$BERINGIA_ROOT/tools/disk/container-mount.sh" -o "$o" "$img" "$m" || exit 1
+# a snapshot or a copy; a container with its Data volume over the firmlinks (beringia image mount)
+"$BERINGIA_CLI" image mount -o "$o" "$img" "$m" || exit 1
 for f in "$m"/private/var/tmp/open-app.* "$m"/private/var/tmp/org.beringia.*.log; do [ -f "$f" ] && cp "$f" "$out/"; done
-"$BERINGIA_ROOT/tools/disk/container-mount.sh" -u "$m"
+"$BERINGIA_CLI" image mount -u "$m"
 IN
 	host=$(printf '%s\n' "$url" | sed -E 's#^[a-z]+://([^/]+).*#\1#')
 	if grep -q "NotifyBeforeURLRequest: https\?://$host" "$out"/open-app.Google_Chrome.err 2>/dev/null; then

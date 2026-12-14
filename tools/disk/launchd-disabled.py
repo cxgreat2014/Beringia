@@ -12,7 +12,7 @@
 # does); --enable writes false, --undo removes the entry.
 #
 # ROOT is the volume's mount point (last, so that beringia experiment --image-patch can append it; for a
-# container, its Data volume's, as tools/disk/container-mount.sh mounts it read-write). Prints the labels disabled and
+# container, its Data volume's, as beringia image mount mounts it read-write). Prints the labels disabled and
 # enabled afterwards. Keeps the file's format (binary or XML). Standard library only; run it with python3 -I. Other
 # tools import update() (tools/disk/remote-login.py, hosted-settings.py).
 import os

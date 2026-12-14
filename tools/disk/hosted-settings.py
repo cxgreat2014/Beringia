@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """System settings the hosted macOS needs, written into a mounted system image (run as root; for a container, its Data
-volume, as tools/disk/container-mount.sh mounts it read-write: everything below is on it).
+volume, as beringia image mount mounts it read-write: everything below is on it).
 
     hosted-settings.py MOUNTPOINT
 

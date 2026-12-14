@@ -8,7 +8,7 @@ From xnulinux's tools/hosted/gui-user.py (github.com/AFK-surf/xnulinux at dc8b09
 called: the mount point comes last (experiment.sh --image-patch appends it) and is the user-data root. The user template
 and SystemVersion.plist are the System volume's: under the mount point on a single-volume image, under
 BERINGIA_SYSTEM_ROOT (the golden image's System volume, read-only) when the mount point is a container's Data volume
-(beringia experiment, tools/disk/container-mount.sh). Nothing comes from the host: one local administrator (default
+(beringia experiment, beringia image mount). Nothing comes from the host: one local administrator (default
 beringia / beringia, uid 501, a test account like xnulinux's xnu / xnulinux; pass NAME PASSWORD UID for another) with the
 password as opendirectoryd keeps it (SALTED-SHA512-PBKDF2), member of admin and staff, a home from the system's own
 template, automatic login (loginwindow's autoLoginUser plus /etc/kcpassword), Setup Assistant marked done for the
@@ -20,7 +20,7 @@ if len(sys.argv) not in (2, 5):
     sys.exit("usage: gui-user.py [NAME PASSWORD UID] MOUNTPOINT")
 root = sys.argv[-1]
 # BERINGIA_SYSTEM_ROOT: a read-only view of the System volume, when ROOT is a container's Data volume
-# (beringia experiment, tools/disk/container-mount.sh)
+# (beringia experiment, beringia image mount)
 template = os.path.join(os.environ.get('BERINGIA_SYSTEM_ROOT') or root, 'System/Library/User Template')
 name = sys.argv[1] if len(sys.argv) == 5 else 'beringia'
 pw = sys.argv[2] if len(sys.argv) == 5 else 'beringia'

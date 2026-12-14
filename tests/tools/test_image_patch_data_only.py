@@ -5,7 +5,7 @@
     python3 tests/tools/test_image_patch_data_only.py -v
 
 On the golden container a run's image patch gets one volume of the run's copy, read-write: its Data volume
-(beringia experiment, tools/disk/container-mount.sh -o readwrite). What the operating system needs is built into
+(beringia experiment, beringia image mount -o readwrite). What the operating system needs is built into
 the image (tools/disk/build-container.sh); a step that writes the System volume fails there before the boot (job
 20261207-122129-wedge-3bf-win-b4-195199: sandbox-allow-jit.py found no System/Library/Sandbox/Profiles under the
 mount). This builds each entry's command as the entry does, with every switch that adds a step, and checks it:

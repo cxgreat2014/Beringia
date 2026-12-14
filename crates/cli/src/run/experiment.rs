@@ -10,7 +10,7 @@
 //! - `--dump P1,P2,...`: after the last screenshot, dump the threads of these processes (process-name substrings)
 //! - `--image-patch CMD`: before booting, run the shell command line CMD with the run's copy mounted read-write and its
 //!   mount point appended as the last argument, from the repository root (for a container its Data volume, and
-//!   BERINGIA_SYSTEM_ROOT the golden image's System volume, read-only: tools/disk/container-mount.sh)
+//!   BERINGIA_SYSTEM_ROOT the golden image's System volume, read-only: beringia image mount)
 //! - `--grep REGEX`: unified-log messages (or processes) matching REGEX into the summary; repeatable
 //! - `--settle SECS`: wait this long after the last screenshot before stopping (default 30)
 //! - `--do SECS:COMMAND`: at SECS seconds (the clock of --shots), run the shell command line COMMAND from the repository
@@ -246,14 +246,14 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
     if !o.patch.is_empty() {
         apfs_loaded(env, sys);
         log(&format!("patching the run's disk: {}", o.patch));
-        // A snapshot is a block device of its own, a copy a file, mounted as tools/disk/container-mount.sh does it; for
+        // A snapshot is a block device of its own, a copy a file, mounted as beringia image mount does it; for
         // a container that is its Data volume alone, and the System volume is read from the golden image (another
         // device: linux-apfs-rw must not write a container that has another mount).
-        let script = r#"set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$3/tools/disk/container-mount.sh
-		trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" -u \"\$d\"; fi; done
+        let script = r#"set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$BERINGIA_CLI
+		trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" image mount -u \"\$d\"; fi; done
 			rmdir \"$m\" \"$g\"" EXIT
-		"$cm" -o readwrite "$1" "$m"
-		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
+		"$cm" image mount -o readwrite "$1" "$m"
+		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" image mount -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\"""#;
         let ok = sys

@@ -78,9 +78,9 @@ log "2. the bootstrap image $(date +%T)"
 chattr -i "$img"
 rm -rf "$w/dyld"
 log "3. the patches, rawimgpatch and the console channel into its Data volume $(date +%T)"
-unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$1/tools/disk/container-mount.sh
-	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
-	"$cm" -o readwrite "$2" "$m"
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$BERINGIA_CLI
+	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" image mount -u \"$m\"; fi; rmdir \"$m\"" EXIT
+	"$cm" image mount -o readwrite "$2" "$m"
 	grep -q " $m apfs rw" /proc/mounts || { echo "the Data volume did not mount read-write" >&2; exit 1; }
 	d=$m/private/var/tmp/beringia-cx
 	mkdir -p "$d"
@@ -123,9 +123,9 @@ grep -q "XNU shut down and halted" "$w/stop.log" || log "warning: the bootstrap 
 
 log "5. CRYPTEX1 $(date +%T)"
 mkdir -p "$w/restored"
-unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$1/tools/disk/container-mount.sh
-	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
-	"$cm" -o readwrite "$2" "$m"
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d); cm=$BERINGIA_CLI
+	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" image mount -u \"$m\"; fi; rmdir \"$m\"" EXIT
+	"$cm" image mount -o readwrite "$2" "$m"
 	cp "$m/private/var/tmp/beringia-cx/os.dmg" "$m/private/var/tmp/beringia-cx/app.dmg" "$3/"' _ "$root" "$img" "$w/restored" ||
 	die "copying the restored images out of the bootstrap"
 rm -rf "$out.tmp"

@@ -24,7 +24,7 @@
 # booted with the caches installed (it only adds to them) or one that ran long enough for iconservicesagent to finish.
 # install leaves the image alone, and says so, when nothing has been harvested yet.
 #
-# A harvest mounts the disk through tools/disk/container-mount.sh, so a container image works too: the store and the
+# A harvest mounts the disk through beringia image mount, so a container image works too: the store and the
 # account directories are on its Data volume (where /Library and /private are), and that volume is what install gets as
 # the image patch's mount point.
 #
@@ -61,7 +61,7 @@ harvest() {
 	# read-only in a private mount namespace (a plain loop mount from WSL leaks into its other namespaces); only
 	# directory walks and the caches' own files are read, never the system's (compressed) files
 	unshare -m --propagation private bash -c 'set -euo pipefail; img=$1 tmp=$2 store=$3 cm=$4
-		m=$(mktemp -d); "$cm" -o ro "$img" "$m"; trap "cd /; \"$cm\" -u \"$m\"; rmdir \"$m\"" EXIT
+		m=$(mktemp -d); "$cm" image mount -o ro "$img" "$m"; trap "cd /; \"$cm\" image mount -u \"$m\"; rmdir \"$m\"" EXIT
 		cd "$m"
 		[ -d "$store" ] || { echo "error: no $store in the copy" >&2; exit 1; }
 		set -- "$store"
@@ -74,7 +74,7 @@ harvest() {
 			[ ! -d "$c/com.apple.iconservicesagent" ] || set -- "$@" "$c/com.apple.iconservicesagent"
 		done
 		tar --numeric-owner -cf - "$@" | tar -C "$tmp" --numeric-owner -xpf -' _ "$img" "$tmp" "$store" \
-		"$here/container-mount.sh"
+		"$BERINGIA_CLI"
 	rm -rf "$caches"
 	mv "$tmp" "$caches"
 	{

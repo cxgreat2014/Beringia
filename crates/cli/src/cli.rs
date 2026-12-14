@@ -411,6 +411,20 @@ enum NetCommand {
 
 #[derive(Subcommand)]
 enum ImageCommand {
+    /// Mount a system image as macOS sees it, as root in a private mount namespace (unshare -m): read-only, a
+    /// container's System volume with its Data volume over the firmlinks and Preboot; -o readwrite, its Data volume
+    /// alone; -u MOUNTPOINT unmounts it and everything below
+    #[cfg(unix)]
+    Mount {
+        #[arg(short = 'o', default_value = "ro")]
+        opt: String,
+        /// Unmount MOUNTPOINT and everything below it
+        #[arg(short = 'u')]
+        unmount: bool,
+        /// IMAGE MOUNTPOINT, or MOUNTPOINT with -u
+        #[arg(num_args = 1..=2, required = true)]
+        paths: Vec<String>,
+    },
     /// Read Apple's manifest of the system volume
     #[command(arg_required_else_help = true)]
     Manifest {
@@ -788,6 +802,15 @@ pub fn main() -> ExitCode {
         }
         Command::Config { file, command } => settings::config(file.as_deref(), command),
         Command::Image { command } => match command {
+            #[cfg(unix)]
+            ImageCommand::Mount { opt, unmount, paths } => with_env(|env, sys| {
+                match (unmount, paths.as_slice()) {
+                    (true, [m]) => run::mount::unmount(sys, m),
+                    (false, [img, m]) => run::mount::mount(env, sys, &opt, img, m),
+                    _ => Err("usage: beringia image mount [-o ro|readwrite] IMAGE MOUNTPOINT, or -u MOUNTPOINT".into()),
+                }
+                .map(|()| ExitCode::SUCCESS)
+            }),
             ImageCommand::Manifest { command } => match command {
                 ManifestCommand::List { file } => manifest_list(&file).map_err(|message| (1, message)),
             },

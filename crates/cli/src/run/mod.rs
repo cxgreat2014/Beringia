@@ -12,6 +12,7 @@ pub mod host_settings;
 pub mod lock;
 pub mod logarchive;
 pub mod machine;
+pub mod mount;
 pub mod net;
 pub mod selftest;
 pub mod stop;

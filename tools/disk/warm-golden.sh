@@ -80,11 +80,11 @@ say "sha256 $cold_sha; copying to $tmp"
 cp --sparse=always "$cold" "$tmp"
 
 say "the account, the hosted settings and this tree's CPU Metal bundle"
-unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
-	trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" -u \"\$d\"; fi; done; rmdir \"$m\" \"$g\"" EXIT
-	"$cm" -o readwrite "$2" "$m"
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) cm=$BERINGIA_CLI
+	trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" image mount -u \"\$d\"; fi; done; rmdir \"$m\" \"$g\"" EXIT
+	"$cm" image mount -o readwrite "$2" "$m"
 	# the System volume from the cold image, another device: linux-apfs-rw must not write a container with another mount
-	"$cm" -o ro "$3" "$g"; export BERINGIA_SYSTEM_ROOT=$g
+	"$cm" image mount -o ro "$3" "$g"; export BERINGIA_SYSTEM_ROOT=$g
 	grep -q " $m apfs rw" /proc/mounts || { echo "the copy did not mount read-write" >&2; exit 1; }
 	cd "$1"
 	python3 -I tools/disk/copy-into.py "$4" /Library/GPUBundles/XnuCpuMetal.bundle "$m"
@@ -144,16 +144,16 @@ while :; do
 done
 # harvest --clear removes the crash reports (*.ips); the warm-up boot leaves other reports there too (an analytics
 # census, a .diag), and they would turn up in every run's harvest as if they were the run's own
-unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
-	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
-	"$cm" -o readwrite "$2" "$m"
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$BERINGIA_CLI
+	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" image mount -u \"$m\"; fi; rmdir \"$m\"" EXIT
+	"$cm" image mount -o readwrite "$2" "$m"
 	for d in "$m"/Library/Logs/DiagnosticReports "$m"/Users/*/Library/Logs/DiagnosticReports; do
 		[ -d "$d" ] || continue
 		find "$d" -mindepth 1 -type f -print -delete
 	done' _ "$root" "$tmp" > "$ev/reports-cleared.txt" 2>&1 || fail "clearing the diagnostic reports (reports-cleared.txt)"
-unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$1/tools/disk/container-mount.sh
-	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" -u \"$m\"; fi; rmdir \"$m\"" EXIT
-	"$cm" -o ro "$2" "$m"
+unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) cm=$BERINGIA_CLI
+	trap "set +e; if mountpoint -q \"$m\"; then \"$cm\" image mount -u \"$m\"; fi; rmdir \"$m\"" EXIT
+	"$cm" image mount -o ro "$2" "$m"
 	python3 -I "$1/tools/disk/warm-check.py" --user "$3" "$m"' _ "$root" "$tmp" "$user" > "$ev/warm-check.txt" 2>&1 ||
 	{ cat "$ev/warm-check.txt" >&2; fail "the image is not warm (warm-check.txt)"; }
 sed 's/^/  check: /' "$ev/warm-check.txt" | tee -a "$ev/warm.log"

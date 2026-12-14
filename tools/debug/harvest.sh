@@ -16,7 +16,7 @@
 # mounts, which keeps the loop device and the module busy). Refuses to run while a loaded loader (beringia_xnu, or
 # another instance's beringia_xnuN) has the image open: XNU writes it. A run's snapshot (beringia disk copy) is a
 # block device and is mounted as it is; a copy is a file, mounted through a loop device. Both go through
-# tools/disk/container-mount.sh: a container is read as macOS sees it (its System volume with the Data volume over the
+# beringia image mount: a container is read as macOS sees it (its System volume with the Data volume over the
 # firmlinks), and --clear writes its Data volume alone, where all of these logs are.
 #
 # Unified log decoding uses Mandiant's macos-UnifiedLogs (Apache-2.0) "unifiedlog_iterator" from $BERINGIA_UNIFIEDLOG
@@ -84,14 +84,14 @@ log "copying logs from $img"
 unshare -m --propagation private bash -s "$img" "$scratch" "$clear" <<'EOF'
 set -euo pipefail
 img=$1 dst=$2 clear=$3
-mnt=$(mktemp -d) cm=$BERINGIA_ROOT/tools/disk/container-mount.sh
+mnt=$(mktemp -d) cm=$BERINGIA_CLI
 # a file or a snapshot device; a container with its Data volume over the firmlinks, as macOS sees it
 if [ "$clear" = 1 ]; then
-	"$cm" -o readwrite "$img" "$mnt"
+	"$cm" image mount -o readwrite "$img" "$mnt"
 else
-	"$cm" -o ro "$img" "$mnt"
+	"$cm" image mount -o ro "$img" "$mnt"
 fi
-trap 'sync; "$cm" -u "$mnt"; rmdir "$mnt"' EXIT
+trap 'sync; "$cm" image mount -u "$mnt"; rmdir "$mnt"' EXIT
 copy() {	# source relative to the volume root, destination
 	if [ -e "$mnt/$1" ]; then
 		mkdir -p "$2"

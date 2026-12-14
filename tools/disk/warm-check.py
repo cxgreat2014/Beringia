@@ -4,7 +4,7 @@
 
     warm-check.py [--user NAME] MOUNTPOINT
 
-MOUNTPOINT is the image as tools/disk/container-mount.sh mounts it (either way: the Data volume alone, or the whole
+MOUNTPOINT is the image as beringia image mount mounts it (either way: the Data volume alone, or the whole
 system read-only; every path below is on the Data volume). tools/disk/warm-golden.sh runs this before it seals the
 image, and refuses to seal one that fails. What it looks for, and why (docs/research/
 2026-12-08-first-login-black-screen.md):
