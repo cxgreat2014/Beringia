@@ -19,7 +19,7 @@
 #                                                ASSETS/cryptex1
 #
 # Needs the kernel and the kernel collection (beringia setup builds them), beringia-chand (tools/beringia/build.sh),
-# rawimgpatch (tools/macos/build.sh rawimgpatch), the Rust beringia and apfsprogs; about 30 GB free under
+# rawimgpatch (tools/macos/build.sh rawimgpatch), the Rust beringia and apfsprogs; about 40 GB free under
 # BERINGIA_WORK. Evidence: BERINGIA_WORK/restore-cryptexes (kept when it fails) and the boot's run directory.
 set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
@@ -44,7 +44,9 @@ owner=$(stat -c %U "$root")
 w=$BERINGIA_WORK/restore-cryptexes
 [ ! -e "$w" ] || die "$w exists, a try that failed: look at it, then remove it (chattr -i its image first)"
 free=$(df -BG --output=avail "$BERINGIA_WORK" | tail -1 | tr -dc 0-9)
-[ "$free" -ge 30 ] || die "$BERINGIA_WORK has $free GiB free; the bootstrap needs about 30"
+# what the bootstrap writes (25F80, measured): the System volume 19.2 GB, the dyld cache 5.8 GB, the patches and os.dmg
+# on Data about 4 GB; the image is sparse
+[ "$free" -ge 40 ] || die "$BERINGIA_WORK has $free GiB free; the bootstrap needs about 40"
 mkdir -p "$w"
 img=$w/bootstrap.img
 ok=0
@@ -61,7 +63,7 @@ grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insm
 log "1. the OS cryptex's dyld cache $(date +%T)"
 "$beringia" image dyld-cache "$patches/cryptex-system-x86_64" "$w/dyld" | tee "$w/dyld.txt"
 log "2. the bootstrap image $(date +%T)"
-"$root/tools/disk/build-native.sh" --bootstrap --size 24G "$ota/payloadv2" "$w/dyld" "$img" > "$w/build.log" 2>&1 ||
+"$root/tools/disk/build-native.sh" --bootstrap "$ota/payloadv2" "$w/dyld" "$img" > "$w/build.log" 2>&1 ||
 	{ tail -5 "$w/build.log" >&2; die "build-native --bootstrap failed ($w/build.log)"; }
 chattr -i "$img"
 rm -rf "$w/dyld"
