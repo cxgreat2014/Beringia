@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             vr.center(),
             egui::Align2::CENTER_CENTER,
             s.view,
-            egui::FontId::new(13.0, kit::family(Weight::Semibold)),
+            kit::font(13.0, Weight::Semibold, s.view),
             p.tint_text,
         );
         let tx = pic.right() + 16.0;
@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 disc,
                 egui::Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                egui::FontId::new(12.0, kit::family(Weight::Bold)),
+                kit::font(12.0, Weight::Bold, &(i + 1).to_string()),
                 p.text2,
             );
             // at the right: 取消 (red), 上移; 30 round, gap 14

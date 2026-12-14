@@ -27,19 +27,42 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
 
 | Font | Files | License |
 |---|---|---|
-| Inter 4.1 (rsms/inter) | Regular, SemiBold, Bold | SIL OFL 1.1, `Inter-OFL.txt` |
-| Noto Sans SC (notofonts/noto-cjk, SubsetOTF) | Regular, Bold | SIL OFL 1.1, `NotoSansSC-OFL.txt` |
+| Inter 4.1 (rsms/inter, `extras/ttf`) | Regular, Medium, SemiBold, Bold, ExtraBold; `InterTnum-*`: Regular, SemiBold, Bold, ExtraBold with the tabular figures made the default (the canvas's `tabular-nums`) | SIL OFL 1.1, `Inter-OFL.txt` |
+| Noto Sans SC (google/fonts `ofl/notosanssc`, the variable font) | Regular (whole); Medium, SemiBold, Bold, ExtraBold with only the window's own characters (the rest falls back to Regular) | SIL OFL 1.1, `NotoSansSC-OFL.txt` |
 | JetBrains Mono 2.304 | Regular | SIL OFL 1.1, `JetBrainsMono-OFL.txt` |
 
-Static weights: egui draws a variable font at its default instance only.
+Static instances: egui draws a variable font at its default instance only. The canvas's weights are 400 to 800, so
+each has its own file (`src/fonts.rs`). Lines with Chinese take Noto Sans SC's height, as Chromium lays out the
+canvas: `fonts::with_metrics_of` gives Inter Noto's vertical metrics at start-up (no file of its own).
+
+How the files were made (fontTools 4.69, opentype-feature-freezer 1.32), from
+`https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip` (sha256 `9883fdd4…6b11e`) and
+`https://github.com/google/fonts/raw/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf` (sha256 `a3041811…af0da`):
+
+```sh
+cat src/i18n/zh.rs src/i18n/en.rs > ui-text.txt
+U='U+0020-007E,U+00A0-00FF,U+2000-206F,U+2190-21FF,U+2212,U+2260-2265,U+3000-303F,U+FF00-FFEF'
+for w in 400:Regular 500:Medium 600:SemiBold 700:Bold 800:ExtraBold; do
+  fonttools varLib.instancer 'NotoSansSC[wght].ttf' wght=${w%%:*} -o NotoSansSC-${w#*:}-full.ttf
+done
+mv NotoSansSC-Regular-full.ttf NotoSansSC-Regular.ttf
+for n in Medium SemiBold Bold ExtraBold; do
+  pyftsubset NotoSansSC-$n-full.ttf --text-file=ui-text.txt --unicodes="$U" --layout-features='*' --output-file=NotoSansSC-$n.ttf
+done
+for n in Regular SemiBold Bold ExtraBold; do pyftfeatfreeze -f tnum -S -U Tnum Inter-$n.ttf InterTnum-$n.ttf; done
+```
+
+A new string with a character the subsets lack fails `tests/fonts.rs` (`every_weight_has_the_windows_own_characters`):
+make the subsets again.
 
 ## Dependencies
 
 | Crate | Version | License | For |
 |---|---|---|---|
-| `eframe`, `egui` | 0.38 | MIT OR Apache-2.0 | The window and its widgets |
+| `eframe` (glow), `egui` | 0.38 | MIT OR Apache-2.0 | The window and its widgets; OpenGL draws the window, so its translucent parts show the glass (wgpu only when OpenGL cannot start) |
+| `log` | 0.4 | MIT OR Apache-2.0 | `BERINGIA_UI_LOG=<file>`: the window's log |
 | `egui_kittest` (tests) | 0.38 | MIT OR Apache-2.0 | Driving the screens in tests through their accessibility tree |
-| `windows` | 0.62 | MIT OR Apache-2.0 | Mica (DWM) on Windows |
+| `windows` | 0.62 | MIT OR Apache-2.0 | The glass (DWM's Acrylic backdrop) and the rest of Win32 |
 | `raw-window-handle` | 0.6 | MIT OR Apache-2.0 OR Zlib | The window's HWND |
 | `serde`, `serde_json` | 1 | MIT OR Apache-2.0 | The backend's JSON |
 | `egui_extras` (svg) | 0.38 | MIT OR Apache-2.0 | The canvas's icons |

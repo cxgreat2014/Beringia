@@ -62,7 +62,7 @@ pub struct AppState {
     /// Some: pinned in Settings (true: light); None: follow Windows
     pub theme_pin: Option<bool>,
     pub page: Page,
-    /// Mica is behind the window: the window's own background stays translucent
+    /// the glass (Acrylic) is behind the window: its own fill stays translucent (theme::over_acrylic)
     pub backdrop: bool,
     pub dev_mode: bool,
     /// the status pill (off by default, user 2026-12-14)
@@ -285,8 +285,8 @@ impl App {
         let p = current_theme(ui, &self.state).palette();
         let m = metrics();
         let window = ui.max_rect();
-        // the glass: the canvas's ground (its color fields) under the translucent window fill; over Acrylic the
-        // desktop shows through and the fields only tint it. Drawn once per size into a texture.
+        // the window's translucent fill over the glass (the desktop, blurred); without a system backdrop over the
+        // canvas's ground (its base and color fields: the artboard's desktop), drawn once per size into a texture
         let r = if self.state.backdrop {
             CornerRadius::same(8)
         } else {
@@ -300,8 +300,10 @@ impl App {
             p.ground == Theme { light: true }.palette().ground,
             self.state.backdrop,
         );
-        if self.ground.as_ref().map(|(k, _)| *k) != Some(key) && pw > 0 && ph > 0 {
-            let img = kit::ground_image(pw, ph, &p, self.state.backdrop, r.nw as f32, ppp);
+        if self.state.backdrop {
+            self.ground = None;
+        } else if self.ground.as_ref().map(|(k, _)| *k) != Some(key) && pw > 0 && ph > 0 {
+            let img = kit::ground_image(pw, ph, &p, r.nw as f32, ppp);
             let tex = ui
                 .ctx()
                 .load_texture("beringia-ground", img, egui::TextureOptions::LINEAR);
@@ -315,7 +317,13 @@ impl App {
                 Color32::WHITE,
             );
         }
-        ui.painter().rect_filled(window, r, p.window);
+        // over Acrylic the window's fill lets as much of the desktop through as the canvas's does over a blurred one
+        let fill = if self.state.backdrop {
+            crate::theme::over_acrylic(p.window)
+        } else {
+            p.window
+        };
+        ui.painter().rect_filled(window, r, fill);
         ui.painter()
             .rect_stroke(window, r, Stroke::new(0.5, p.window_ring), egui::StrokeKind::Inside);
         let inner = window.shrink(10.0);
@@ -488,7 +496,7 @@ impl App {
             Pos2::new(rect.left() + 36.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::new(13.0, kit::family(w)),
+            kit::font(13.0, w, label),
             color,
         );
         if count > 0 {
@@ -509,8 +517,8 @@ impl App {
             ui.painter().text(
                 b.center(),
                 egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::new(11.0, kit::family(kit::Weight::Semibold)),
+                &text,
+                kit::font(11.0, kit::Weight::Semibold, &text),
                 ink,
             );
         }

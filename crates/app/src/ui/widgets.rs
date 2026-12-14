@@ -2,23 +2,23 @@
 //! The canvas's building blocks: card, value cell, switch, segmented control, capsule and round buttons, charts, the
 //! log terminal. Every one takes its colors from the palette and says what it is to the accessibility tree.
 use egui::{
-    Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Pos2, Rect, Response, RichText, Role, Sense,
-    Stroke, Ui, Vec2, WidgetInfo,
+    Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Pos2, Rect, Response, Role, Sense, Stroke, Ui,
+    Vec2, WidgetInfo,
 };
 
-use crate::fonts;
+use super::kit::{self, Weight};
 use crate::theme::Palette;
 
 pub fn text(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.label(RichText::new(s).size(size).color(color))
+    ui.label(kit::rich(s, size, Weight::Regular, color))
 }
 
 pub fn strong(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.label(RichText::new(s).size(size).color(color).family(fonts::semibold()))
+    ui.label(kit::rich(s, size, Weight::Semibold, color))
 }
 
 pub fn title(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.label(RichText::new(s).size(size).color(color).family(fonts::bold()))
+    ui.label(kit::rich(s, size, Weight::Bold, color))
 }
 
 /// A card: white 86 % (light) or 7 % (dark), radius 22, padding 14-18.
@@ -113,8 +113,12 @@ pub fn segmented(ui: &mut Ui, p: &Palette, group: &str, items: &[&str], selected
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (i, item) in items.iter().enumerate() {
                     let sel = i == selected;
-                    let rich = RichText::new(*item).size(12.0).color(p.text);
-                    let rich = if sel { rich.family(fonts::semibold()) } else { rich };
+                    let rich = kit::rich(
+                        *item,
+                        12.0,
+                        if sel { Weight::Semibold } else { Weight::Regular },
+                        p.text,
+                    );
                     let b = egui::Button::new(rich)
                         .fill(if sel { p.segment_selected } else { Color32::TRANSPARENT })
                         .stroke(Stroke::NONE)
@@ -140,7 +144,7 @@ pub fn capsule(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bo
     } else {
         (p.fill, p.text)
     };
-    let b = egui::Button::new(RichText::new(label).size(14.0).color(color).family(fonts::semibold()))
+    let b = egui::Button::new(kit::rich(label, 14.0, Weight::Semibold, color))
         .fill(fill)
         .stroke(Stroke::NONE)
         .corner_radius(18)
@@ -150,7 +154,7 @@ pub fn capsule(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bo
 
 /// A small capsule (12/600) for secondary actions inside cards.
 pub fn small_button(ui: &mut Ui, p: &Palette, label: &str, enabled: bool) -> Response {
-    let b = egui::Button::new(RichText::new(label).size(12.0).color(p.text).family(fonts::semibold()))
+    let b = egui::Button::new(kit::rich(label, 12.0, Weight::Semibold, p.text))
         .fill(p.fill)
         .stroke(Stroke::NONE)
         .corner_radius(14)
@@ -232,7 +236,7 @@ pub fn chip(ui: &mut Ui, text_color: Color32, dot: Color32, s: &str) -> Response
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 3.5, dot);
-                ui.label(RichText::new(s).size(12.0).color(text_color).family(fonts::semibold()));
+                ui.label(kit::rich(s, 12.0, Weight::Semibold, text_color));
             });
         })
         .response
@@ -334,12 +338,7 @@ pub fn log_lines(ui: &mut Ui, p: &Palette, lines: &[String]) {
     let rows = ((ui.available_height() / 19.0).floor() as usize).clamp(3, 40);
     let from = lines.len().saturating_sub(rows);
     for l in &lines[from..] {
-        ui.label(
-            RichText::new(l)
-                .size(11.5)
-                .color(p.log_text)
-                .family(FontFamily::Monospace),
-        );
+        ui.label(kit::mono(l, 11.5, p.log_text));
     }
 }
 

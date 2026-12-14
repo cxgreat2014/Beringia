@@ -90,7 +90,7 @@ pub fn head_button(
         r.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::new(13.0, kit::family(w)),
+        kit::font(13.0, w, label),
         color,
     );
     (resp, r)
@@ -294,7 +294,7 @@ impl Row<'_> {
             r.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::new(12.0, kit::family(Weight::Regular)),
+            kit::font(12.0, Weight::Regular, label),
             if enabled { self.p.text } else { self.p.text3 },
         );
         resp.clicked()
@@ -350,7 +350,7 @@ impl Row<'_> {
             r.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::new(12.0, kit::family(Weight::Semibold)),
+            kit::font(12.0, Weight::Semibold, label),
             self.p.tint_text.gamma_multiply(a),
         );
         resp.clicked()
@@ -404,7 +404,7 @@ impl Row<'_> {
                 seg.center(),
                 egui::Align2::CENTER_CENTER,
                 *it,
-                egui::FontId::new(12.0, kit::family(if sel { Weight::Semibold } else { Weight::Regular })),
+                kit::font(12.0, if sel { Weight::Semibold } else { Weight::Regular }, it),
                 self.p.text,
             );
             if r.clicked() && !sel {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The status pill: a small always-on-top capsule with macOS's state, shown only when Settings turns it on.
-use egui::{CornerRadius, Frame, Margin, RichText, Sense, Ui, Vec2};
+use egui::{CornerRadius, Frame, Margin, Sense, Ui, Vec2};
 
 use crate::app::{power_text, App, AppState};
-use crate::fonts;
 use crate::i18n::t;
+use crate::ui::kit::{self, Weight};
 
 pub fn visible(state: &AppState) -> bool {
     state.pill
@@ -24,12 +24,12 @@ pub fn show(ui: &mut Ui, app: &mut App) {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                 ui.painter()
                     .circle_filled(r.center(), 4.0, if on { p.green } else { p.text3 });
-                ui.label(
-                    RichText::new(format!("{} · {text}", s.mac_name))
-                        .size(12.0)
-                        .color(p.text)
-                        .family(fonts::semibold()),
-                );
+                ui.label(kit::rich(
+                    format!("{} · {text}", s.mac_name),
+                    12.0,
+                    Weight::Semibold,
+                    p.text,
+                ));
             });
         });
 }

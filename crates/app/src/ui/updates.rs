@@ -214,7 +214,7 @@ fn update_card(
             pr.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::new(13.0, kit::family(Weight::Regular)),
+            kit::font(13.0, Weight::Regular, label),
             text,
         );
     }
@@ -348,7 +348,7 @@ fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
             disc,
             egui::Align2::CENTER_CENTER,
             (i + 1).to_string(),
-            egui::FontId::new(13.0, kit::family(Weight::Bold)),
+            kit::font(13.0, Weight::Bold, &(i + 1).to_string()),
             Color32::WHITE,
         );
         let n = kit::label_wrapped(
@@ -412,7 +412,7 @@ fn reinstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
         cr.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::new(13.0, kit::family(Weight::Semibold)),
+        kit::font(13.0, Weight::Semibold, label),
         if act.is_some() { Color32::WHITE } else { p.text2 },
     );
     let card = Rect::from_min_max(Pos2::new(top.x, card_top), Pos2::new(top.x + w, inner.top() + h + 14.0));

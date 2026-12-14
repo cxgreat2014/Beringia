@@ -99,7 +99,7 @@ fn pill_button(ui: &mut Ui, r: Rect, fill: Color32, label: &str, ink: Color32, s
         r.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::new(size, kit::family(Weight::Semibold)),
+        kit::font(size, Weight::Semibold, label),
         ink,
     );
     resp
@@ -165,7 +165,7 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
                 seg.center(),
                 egui::Align2::CENTER_CENTER,
                 *it,
-                egui::FontId::new(11.0, kit::family(if sel { Weight::Semibold } else { Weight::Regular })),
+                kit::font(11.0, if sel { Weight::Semibold } else { Weight::Regular }, it),
                 if sel {
                     Color32::from_rgb(0x1D, 0x1D, 0x1F)
                 } else {

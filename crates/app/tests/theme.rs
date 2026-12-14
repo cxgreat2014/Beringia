@@ -46,6 +46,21 @@ fn radii_and_sizes_match_spec() {
         (m.window_radius, m.sidebar_radius, m.card_radius, m.list_radius),
         (26.0, 18.0, 22.0, 16.0)
     );
-    assert_eq!(m.sidebar_width, 224.0);
-    assert_eq!((m.default_size, m.min_size), ([1240.0, 800.0], [960.0, 640.0]));
+    assert_eq!(m.sidebar_width, 244.0);
+    assert_eq!((m.default_size, m.min_size), ([1168.0, 728.0], [960.0, 640.0]));
+}
+
+/// Over Acrylic (which lets half of the desktop through) the window's fill lets as much through as the canvas's
+/// rgba(246,247,250,.72) and rgba(30,30,34,.78) do over a blurred desktop: 28 % and 22 %.
+#[test]
+fn the_window_over_acrylic_lets_the_canvass_share_through() {
+    use beringia_app::theme::{over_acrylic, Theme};
+    let light = over_acrylic(Theme { light: true }.palette().window).to_srgba_unmultiplied();
+    let dark = over_acrylic(Theme { light: false }.palette().window).to_srgba_unmultiplied();
+    // its color stays the canvas's, but for the rounding of a premultiplied Color32
+    for (got, want) in light[..3].iter().zip([246u8, 247, 250]) {
+        assert!((*got as i32 - want as i32).abs() <= 2, "{light:?}");
+    }
+    assert!((light[3] as i32 - 112).abs() <= 1, "{light:?}");
+    assert!((dark[3] as i32 - 143).abs() <= 1, "{dark:?}");
 }

@@ -13,8 +13,9 @@ name = "beringia-ui"
 path = "src/main.rs"
 
 [dependencies]
-eframe = "0.38"
+eframe = { version = "0.38", features = ["glow"] }
 egui = "0.38"
+log = "0.4"
 # the canvas's icons are its SVGs
 egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 serde.workspace = true

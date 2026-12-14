@@ -62,33 +62,56 @@ pub fn span(cols: &[Rect], from: usize, to: usize) -> Rect {
     cols[from].union(cols[to])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weight {
-    Regular,
-    Semibold,
-    Bold,
+pub use crate::fonts::Weight;
+
+/// The family that draws `text` in weight `w` (with Chinese in it: Noto Sans SC's line, fonts.rs).
+pub fn family(w: Weight, text: &str) -> FontFamily {
+    fonts::family(w, fonts::needs_cjk(text), false)
 }
 
-pub fn family(w: Weight) -> FontFamily {
-    match w {
-        Weight::Regular => FontFamily::Proportional,
-        Weight::Semibold => fonts::semibold(),
-        Weight::Bold => fonts::bold(),
+/// The font of `text` at `size` in weight `w`.
+pub fn font(size: f32, w: Weight, text: &str) -> FontId {
+    FontId::new(size, family(w, text))
+}
+
+/// The canvas's tracking: -0.02em on its large bold titles and figures, -0.01em on the 20-point ones.
+fn tracking(size: f32, w: Weight) -> f32 {
+    match (w, size) {
+        (Weight::Bold | Weight::ExtraBold, s) if s >= 24.0 => -0.02 * s,
+        (Weight::Bold | Weight::ExtraBold, s) if s >= 20.0 => -0.01 * s,
+        _ => 0.0,
     }
 }
 
-/// Text as the canvas styles it: size, weight, color, and for large titles its negative tracking.
+fn styled(s: String, size: f32, w: Weight, color: Color32, tnum: bool) -> RichText {
+    let cjk = fonts::needs_cjk(&s);
+    let r = RichText::new(s)
+        .size(size)
+        .color(color)
+        .family(fonts::family(w, cjk, tnum))
+        .line_height(Some(fonts::line_height(size, cjk)));
+    match tracking(size, w) {
+        t if t != 0.0 => r.extra_letter_spacing(t),
+        _ => r,
+    }
+}
+
+/// Text as the canvas styles it: size, weight, color, its line height and its tracking.
 pub fn rich(s: impl Into<String>, size: f32, w: Weight, color: Color32) -> RichText {
-    let r = RichText::new(s).size(size).color(color).family(family(w));
-    if size >= 24.0 {
-        r.extra_letter_spacing(-0.02 * size)
-    } else {
-        r
-    }
+    styled(s.into(), size, w, color, false)
+}
+
+/// Figures as the canvas sets them (`font-variant-numeric: tabular-nums`).
+pub fn num(s: impl Into<String>, size: f32, w: Weight, color: Color32) -> RichText {
+    styled(s.into(), size, w, color, true)
 }
 
 pub fn mono(s: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(s).size(size).color(color).family(FontFamily::Monospace)
+    RichText::new(s)
+        .size(size)
+        .color(color)
+        .family(FontFamily::Monospace)
+        .line_height(Some(fonts::line_height(size, false)))
 }
 
 /// The text laid out (wrapped at `wrap` when given), for measuring and painting.
@@ -171,9 +194,9 @@ pub fn swatch(ui: &Ui, center: Pos2, size: f32, color: Color32) {
     );
 }
 
-/// The height of one line of text at `size` in the regular face (what a label of that size takes).
-pub fn line_height(ui: &Ui, size: f32) -> f32 {
-    ui.fonts_mut(|f| f.row_height(&FontId::new(size, FontFamily::Proportional)))
+/// The height of one line of `text` at `size` (what a label of it takes).
+pub fn line_height(size: f32, text: &str) -> f32 {
+    fonts::line_height(size, fonts::needs_cjk(text))
 }
 
 /// Clicked, with a role and name for the accessibility tree.
@@ -182,16 +205,9 @@ pub fn named(resp: Response, role: egui::Role, enabled: bool, name: &str) -> Res
     resp
 }
 
-/// The canvas's ground as an image of `w` × `h` pixels: its base (unless the system backdrop is behind), then its
-/// three color fields (CSS order: the first listed on top), outside the rounded rect of `radius` clear.
-pub fn ground_image(
-    w: usize,
-    h: usize,
-    p: &crate::theme::Palette,
-    backdrop: bool,
-    radius: f32,
-    ppp: f32,
-) -> egui::ColorImage {
+/// The canvas's ground as an image of `w` × `h` pixels (a window with no system backdrop): its base, then its three
+/// color fields (CSS order: the first listed on top), outside the rounded rect of `radius` clear.
+pub fn ground_image(w: usize, h: usize, p: &crate::theme::Palette, radius: f32, ppp: f32) -> egui::ColorImage {
     let lin = |c: Color32| [c.r() as f32, c.g() as f32, c.b() as f32];
     let reach = ((w * w + h * h) as f32).sqrt();
     let fields: Vec<(f32, f32, f32, [f32; 3])> = p
@@ -201,16 +217,15 @@ pub fn ground_image(
         .map(|(fx, fy, fr, c)| (fx * w as f32, fy * h as f32, fr * reach, lin(*c)))
         .collect();
     let base = lin(p.ground);
-    let field_alpha = if backdrop { 0.55 } else { 1.0 };
     let r = radius * ppp;
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
         for x in 0..w {
             let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (mut col, mut a) = if backdrop { ([0.0; 3], 0.0f32) } else { (base, 1.0f32) };
+            let (mut col, mut a) = (base, 1.0f32);
             for (cx, cy, rr, c) in &fields {
                 let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
-                let t = (1.0 - d / rr).clamp(0.0, 1.0) * field_alpha;
+                let t = (1.0 - d / rr).clamp(0.0, 1.0);
                 if t > 0.0 {
                     // source over, unpremultiplied
                     let na = t + a * (1.0 - t);

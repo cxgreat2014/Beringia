@@ -627,7 +627,7 @@ fn cancel_button(ui: &mut Ui, p: &Palette, right: f32, cy: f32, label: &str) -> 
         r.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::new(13.0, kit::family(Weight::Regular)),
+        kit::font(13.0, Weight::Regular, label),
         p.text,
     );
     (resp, r)

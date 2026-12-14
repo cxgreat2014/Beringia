@@ -430,7 +430,7 @@ pub fn capsule(
         Pos2::new(x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::new(14.0, kit::family(Weight::Semibold)),
+        kit::font(14.0, Weight::Semibold, label),
         Color32::WHITE,
     );
     (resp, rect)
@@ -490,7 +490,7 @@ pub fn segmented_within(
             seg.center(),
             egui::Align2::CENTER_CENTER,
             *it,
-            egui::FontId::new(12.0, kit::family(if sel { Weight::Semibold } else { Weight::Regular })),
+            kit::font(12.0, if sel { Weight::Semibold } else { Weight::Regular }, it),
             p.text,
         );
         if r.clicked() && !sel {

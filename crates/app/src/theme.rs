@@ -107,6 +107,18 @@ pub struct Palette {
     pub indigo: Color32,
 }
 
+/// The share of what is behind it that Windows' Acrylic (the window's system backdrop) lets through; its tint is
+/// the rest. Measured 2026-12-15 with red, then blue, behind the window (r0 fidelity-plan.md task 1): about half.
+pub const ACRYLIC_PASSES: f32 = 0.5;
+
+/// The canvas's translucent `c`, which lies over the desktop only blurred, for a window over Acrylic, whose tint
+/// already hides part of the desktop: the alpha that lets the same share of the desktop through in the end.
+pub fn over_acrylic(c: Color32) -> Color32 {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    let through = ((1.0 - a as f32 / 255.0) / ACRYLIC_PASSES).min(1.0);
+    Color32::from_rgba_unmultiplied(r, g, b, ((1.0 - through) * 255.0).round() as u8)
+}
+
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -281,8 +293,9 @@ pub fn metrics() -> Metrics {
         sidebar_radius: 18.0,
         card_radius: 22.0,
         list_radius: 16.0,
-        sidebar_width: 224.0,
-        default_size: [1240.0, 800.0],
+        // the canvas's nav is width 224 plus its padding 10 on each side (no box-sizing: border-box): 244 wide
+        sidebar_width: 244.0,
+        default_size: [1168.0, 728.0],
         min_size: [960.0, 640.0],
     }
 }

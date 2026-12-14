@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! beringia-ui.exe: the window. Everything it shows is the library's (lib.rs); here only the window's creation, the
-//! system backdrop (Mica), one instance at a time, the tray icon with its panel, the status pill and the window
+//! system backdrop (the glass), one instance at a time, the tray icon with its panel, the status pill and the window
 //! commands of the title area.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -112,9 +112,18 @@ impl Window {
     }
 }
 
-/// Mica behind the window (Windows 11 22H2 and later); false: the window paints a solid background instead.
+/// The glass behind the window: the desktop blurred under the system's tint (Acrylic), the window's own translucent
+/// fill over it (the canvas's rgba(246,247,250,.72) window over a blurred desktop, as macOS draws it). It needs a
+/// window whose pixels keep their alpha: OpenGL's (winit makes the window's alpha count with DWM's blur-behind).
+/// wgpu's DX12 swapchain from the window is opaque (wgpu-hal 30 dx12/adapter.rs), and the one from a DirectComposition
+/// visual was measured opaque white underneath on 2026-12-15 (r0 fidelity-plan.md task 1); with wgpu the window
+/// paints the canvas's solid ground instead (false).
 #[cfg(windows)]
 fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
+    if cc.gl.is_none() {
+        log::warn!("not OpenGL: no glass, the window paints its ground");
+        return false;
+    }
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
@@ -122,17 +131,38 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows::Win32::UI::Controls::MARGINS;
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, WS_SYSMENU,
+    };
     let Ok(handle) = cc.window_handle() else { return false };
     let RawWindowHandle::Win32(w) = handle.as_raw() else {
         return false;
     };
     let hwnd = HWND(w.hwnd.get() as *mut _);
-    // Acrylic: what is behind the window shows through, blurred (the canvas's glass); Mica only takes the
+    // Acrylic: what is behind the window shows through, blurred, under the system's own tint; Mica only takes the
     // wallpaper's tint. The system rounds the window (and so its backdrop) itself.
     let kind = DWMSBT_TRANSIENTWINDOW;
     let corners = DWMWCP_ROUND;
-    // SAFETY: hwnd is this process's live window; the attribute's value is a DWM_SYSTEMBACKDROP_TYPE.
+    // SAFETY: hwnd is this process's live window; the attributes' values are a DWM_WINDOW_CORNER_PREFERENCE and a
+    // DWM_SYSTEMBACKDROP_TYPE; the style is the window's own less one bit.
     unsafe {
+        // winit keeps WS_SYSMENU on a window without decorations (aero snap), and puts it back whenever it sets the
+        // window's style; over a frame extended into the whole window DWM draws the system's minimise, maximise and
+        // close buttons on the glass. The canvas's own traffic lights do those: the bit is kept off for good.
+        let _ = SetWindowSubclass(hwnd, Some(no_system_menu), 1, 0);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_SYSMENU.0 as isize));
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
         let margins = MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
@@ -145,15 +175,36 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
             &corners as *const _ as *const _,
             std::mem::size_of_val(&corners) as u32,
         );
-        DwmExtendFrameIntoClientArea(hwnd, &margins).is_ok()
-            && DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                &kind as *const _ as *const _,
-                std::mem::size_of_val(&kind) as u32,
-            )
-            .is_ok()
+        let extend = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let set = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &kind as *const _ as *const _,
+            std::mem::size_of_val(&kind) as u32,
+        );
+        log::info!("glass: the frame extended {extend:?}, the system backdrop {set:?}");
+        extend.is_ok() && set.is_ok()
     }
+}
+
+/// The window's subclass: no style change brings WS_SYSMENU back (backdrop()).
+#[cfg(windows)]
+unsafe extern "system" fn no_system_menu(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, STYLESTRUCT, WM_STYLECHANGING, WS_SYSMENU};
+    if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 {
+        // SAFETY: WM_STYLECHANGING's lparam is the STYLESTRUCT of the change, writable until it returns
+        unsafe { (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !WS_SYSMENU.0 };
+    }
+    // SAFETY: the rest goes on to winit's procedure, as if there were no subclass
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 #[cfg(not(windows))]
@@ -234,7 +285,38 @@ impl eframe::App for Window {
     }
 }
 
+/// BERINGIA_UI_LOG=<file>: the window's log (eframe's, wgpu's, the backdrop's) appended there, info and up (the window
+/// has no console).
+struct FileLog(std::sync::Mutex<std::fs::File>);
+
+impl log::Log for FileLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Info
+    }
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            use std::io::Write;
+            if let Ok(mut f) = self.0.lock() {
+                let _ = writeln!(f, "{} {}: {}", r.level(), r.target(), r.args());
+            }
+        }
+    }
+    fn flush(&self) {}
+}
+
+fn log_to_file() {
+    let Some(path) = std::env::var_os("BERINGIA_UI_LOG") else {
+        return;
+    };
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if log::set_boxed_logger(Box::new(FileLog(std::sync::Mutex::new(f)))).is_ok() {
+            log::set_max_level(log::LevelFilter::Info);
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    log_to_file();
     // one instance: a second launch brings the first to the front and ends (plan, Review Focus 5)
     let raise = Arc::new(AtomicBool::new(false));
     match claim("Beringia") {
@@ -263,11 +345,28 @@ fn main() -> eframe::Result {
             .with_transparent(true)
             // the sign-in launch stays in the tray
             .with_visible(!beringia_app::autostart::launched_at_sign_in(std::env::args().skip(1))),
+        // OpenGL: its window keeps its alpha, so the glass shows through (backdrop())
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native(
-        "Beringia",
-        options,
-        Box::new(move |cc| Ok(Box::new(Window::new(cc, raise)))),
-    )
+    let run = |options: eframe::NativeOptions, raise: Arc<AtomicBool>| {
+        eframe::run_native(
+            "Beringia",
+            options,
+            Box::new(move |cc| Ok(Box::new(Window::new(cc, raise)))),
+        )
+    };
+    let fallback = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: options.viewport.clone(),
+        ..Default::default()
+    };
+    match run(options, raise.clone()) {
+        // no OpenGL to be had (a remote session, a bare driver): wgpu, without the glass
+        Err(e @ (eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))) => {
+            log::warn!("OpenGL: {e}; wgpu instead");
+            run(fallback, raise)
+        }
+        r => r,
+    }
 }
