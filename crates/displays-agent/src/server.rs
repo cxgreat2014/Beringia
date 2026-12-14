@@ -14,6 +14,24 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// The trace's switch: the file at the agent's start.
+pub const TRACE_FILE: &str = "/var/tmp/beringia-displays.trace";
+static TRACE: AtomicBool = AtomicBool::new(false);
+
+/// Seconds since the epoch, to the millisecond, for the trace.
+fn now() -> String {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}.{:03}", d.as_secs(), d.subsec_millis())
+}
+
+fn trace(what: &str) {
+    if TRACE.load(Ordering::Relaxed) {
+        eprintln!("beringia-displays-agent: {} {what}", now());
+    }
+}
+
 enum Ev {
     New(u64, UnixStream),
     Msg(Msg),
@@ -32,6 +50,7 @@ fn read_client(id: u64, s: UnixStream, tx: Sender<Ev>) {
     let mut r = Reader::new();
     for line in BufReader::new(s).lines() {
         let Ok(line) = line else { break };
+        trace(&format!("client {id} sent: {line}"));
         let ev = match r.push(&line) {
             Ok(Some(m)) => Ev::Msg(m),
             Ok(None) => continue,
@@ -46,6 +65,7 @@ fn read_client(id: u64, s: UnixStream, tx: Sender<Ev>) {
 
 /// Listen on `path` (a stale socket is replaced), owner only.
 pub fn listen(path: &Path) -> io::Result<Server> {
+    TRACE.store(Path::new(TRACE_FILE).exists(), Ordering::Relaxed);
     let _ = std::fs::remove_file(path);
     let l = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -98,6 +118,7 @@ impl Server {
                     }
                 }
                 Ev::Msg(m) => {
+                    trace(&format!("handling {}", format(&m).trim_end()));
                     for r in agent.handle(m) {
                         self.broadcast(&r);
                     }

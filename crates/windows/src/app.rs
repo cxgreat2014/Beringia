@@ -37,7 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
+    GetForegroundWindow, GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SW_HIDE,
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
@@ -660,6 +661,16 @@ pub fn main() -> i32 {
                         continue;
                     }
                     _ => {}
+                }
+            }
+            // the focus going from one of our windows to another (the desktop window, display 2's) is not lost: the
+            // buttons held stay held
+            if let (true, Ev::Focus { hwnd, on: false }) = (side.on(), e) {
+                // SAFETY: the window in the foreground now
+                let next = unsafe { GetForegroundWindow() };
+                let ours = |h: HWND| h == desktop.hwnd || side.pieces.by_hwnd(h).is_some();
+                if ours(hwnd) && ours(next) {
+                    continue;
                 }
             }
             // a key or the focus in one of display 2's windows is the desktop's: macOS sends keys to its front window

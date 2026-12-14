@@ -10,8 +10,8 @@ use crate::vail::{Snapshot, View};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, SetWindowPos, SetWindowTextW, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    WS_EX_APPWINDOW, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, SetWindowPos, SetWindowTextW, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_POPUP,
 };
 
 struct PieceWin {
@@ -67,14 +67,16 @@ impl Pieces {
         self.order.clear();
     }
 
+    /// A window for `p`, shown without the focus: a window that appears under a drag must not take the focus from the
+    /// desktop window, whose focus loss lets go of the held buttons (run 20261215-005822: the drag ended there).
     fn window(&self, p: &Piece) -> Result<HWND, String> {
-        // SAFETY: a window of the registered class
-        unsafe {
+        // SAFETY: a window of the registered class, then shown
+        let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_APPWINDOW,
                 SURFACE_CLASS,
                 &HSTRING::from(p.title.as_str()),
-                WS_POPUP | WS_VISIBLE,
+                WS_POPUP,
                 p.dst.x,
                 p.dst.y,
                 p.dst.w as i32,
@@ -85,7 +87,10 @@ impl Pieces {
                 None,
             )
         }
-        .map_err(|e| format!("CreateWindowExW: {e}"))
+        .map_err(|e| format!("CreateWindowExW: {e}"))?;
+        // SAFETY: the window just made
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        Ok(hwnd)
     }
 
     /// The windows made, moved, retitled and stacked as `list` says, and display 2's frame `s` cut into them when it is
