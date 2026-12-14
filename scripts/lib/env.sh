@@ -160,8 +160,9 @@ else BERINGIA_MACHINE_STATE=/run/beringia; fi
 BERINGIA_WIN_RUN=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX}	# its watchdog marker (armed) and run/last
 BERINGIA_WIN_LOCK=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX.lock}
 # Run output (trace, console copy, screenshots, macos-logs) need not live on the Windows mount the watchdog
-# needs: BERINGIA_RUNS_DIR puts it on ext4 when set (local.env), and defaults to the old WIN_DIR/runs.
-BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/runs}}
+# needs: BERINGIA_RUNS_DIR puts it on ext4 when set (local.env), and defaults to the old WIN_DIR/runs; a machine with
+# neither (a user's, no local.env) keeps them in BERINGIA_WORK/runs.
+BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/runs}}; BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-$BERINGIA_WORK/runs}
 export BERINGIA_RUNS_DIR
 
 # beringia_share N: instance N's share of BERINGIA_CARVE, as BASE:SIZE,... The first range below 4 GiB gives each

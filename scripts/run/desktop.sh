@@ -120,7 +120,7 @@ phases_pid=$!
 	--image-patch "python3 -I tools/disk/copy-into.py \"$bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\" && python3 -I tools/disk/copy-into.py \"$sound\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$MNT\" && python3 -I tools/disk/chan-daemon.py \"$chand\"" \
 	> "$log_dir/experiment.log" 2>&1 || { tail -5 "$log_dir/experiment.log" >&2; die "the boot failed ($log_dir/experiment.log)"; }
 run_id=$(sed -n 's/.*experiment \([0-9]\{8\}-[0-9]\{6\}[^ :]*\).*/\1/p' "$log_dir/experiment.log" | head -1)
-run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
+run_dir=$BERINGIA_RUNS_DIR/$run_id
 [ "${BERINGIA_EMIT_PHASES:-0}" != 1 ] || echo "BERINGIA_RUN $run_id"
 python3 -I "$root/tools/perf/prep-times.py" "$BERINGIA_PREP_LOG" > "$log_dir/prep-times.txt" 2>&1 || true
 cp "$BERINGIA_PREP_LOG" "$log_dir/prep-times.txt" "$run_dir/" 2> /dev/null || true

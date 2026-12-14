@@ -52,7 +52,6 @@ next_min_secs=${WARM_NEXT_MIN_SECS:-120} max_boots=${WARM_MAX_BOOTS:-3}
 user=${WARM_USER:-beringia}
 [ -f "$cold" ] || die "no $cold"
 [ ! -e "$out" ] && [ ! -e "$out.tmp" ] || die "$out or $out.tmp exists (remove it first: chattr -i, rm)"
-: "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR (local.env): the run directories of the warm-up boots go there}"
 beringia_active && die "a run is active: end it with scripts/run/stop.sh"
 for m in "native/linux/host/$BERINGIA_HOST_MOD.ko" "native/linux/loader/$BERINGIA_XNU_MOD.ko"; do
 	[ -f "$root/$m" ] || die "no $m: build the modules first"
@@ -100,7 +99,7 @@ n=0
 while :; do
 	n=$((n + 1))
 	run_id=$(date +%Y%m%d-%H%M%S)
-	run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
+	run_dir=$BERINGIA_RUNS_DIR/$run_id
 	runs+=("$run_id")
 	need=$min_secs; [ "$n" = 1 ] || need=$next_min_secs
 	say "warm-up boot $n is run $run_id; host load $(cut -d' ' -f1-3 /proc/loadavg)"

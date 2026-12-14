@@ -147,11 +147,12 @@ if [ -n "${BERINGIA_DISK:-}" ] && [ -z "$ramdisk_param" ]; then
 	prep_mark "boot volume group (apfs-volumes.py)"
 fi
 
-# The per-run directory on the Windows side: never reused, so one run's evidence is not overwritten by the next.
-run_dir=
-if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
-	run_dir=${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}/$run_id
-	mkdir -p "$run_dir" "$BERINGIA_WIN_DIR/run"
+# The per-run directory (BERINGIA_RUNS_DIR, scripts/lib/env.sh): never reused, so one run's evidence is not overwritten
+# by the next.
+run_dir=$BERINGIA_RUNS_DIR/$run_id
+if [ -n "$run_dir" ]; then
+	mkdir -p "$run_dir"
+	[ -z "${BERINGIA_WIN_DIR:-}" ] || mkdir -p "$BERINGIA_WIN_DIR/run"
 	: "${BERINGIA_TRACE:=$run_dir/trace.txt}"
 	rev() { git -c safe.directory='*' -C "$1" describe --always --dirty 2>/dev/null || echo unknown; }
 	{
@@ -179,8 +180,9 @@ if [ -n "${BERINGIA_WIN_DIR:-}" ]; then
 	} > "$run_dir/meta.txt"
 	prep_mark "run directory and meta.txt"
 else
-	echo "warning: BERINGIA_WIN_DIR is not set: no run directory, and the watchdog is not armed" >&2
+	:
 fi
+[ -n "${BERINGIA_WIN_DIR:-}" ] || echo "note: BERINGIA_WIN_DIR is not set: the Windows-side watchdog is not armed" >&2
 
 # From here to the insmods, one boot.sh at a time on the whole machine, whatever the instance or the distribution (the
 # lock is in $BERINGIA_MACHINE_STATE, /mnt/wsl/beringia on WSL2): the check that no other instance has this run's
