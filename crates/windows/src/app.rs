@@ -297,6 +297,8 @@ struct Side {
     wins: Vec<Win>,
     pointer: Pointer,
     pieces: Pieces,
+    /// the figures' last line: when, and display 2's frames then
+    stat: (Instant, u64),
 }
 
 /// Windows wheel units (120 a notch) as lines, three a notch, at least one.
@@ -410,7 +412,18 @@ impl Side {
         let Some(l) = self.link.as_ref() else { return };
         for m in l.take() {
             match m {
-                Msg::Windows { list, .. } => self.wins = list,
+                Msg::Windows { list, .. } => {
+                    let says: Vec<String> = list
+                        .iter()
+                        .map(|w| format!("{} {:?} {},{} {}x{}", w.wid, w.title, w.x, w.y, w.w, w.h))
+                        .collect();
+                    println!(
+                        "beringia-windows: display 2 windows ({}): {}",
+                        list.len(),
+                        says.join("; ")
+                    );
+                    self.wins = list;
+                }
                 Msg::Display { w, h, x, y, id } => {
                     println!("beringia-windows: display 2 is {w}x{h} at {x},{y} (0x{id:x})")
                 }
@@ -437,6 +450,26 @@ impl Side {
         for m in self.pointer.event(&g, screen, buttons, over, &self.wins) {
             self.send(&m);
         }
+    }
+
+    /// Every 5 seconds while a mode is on: display 2's windows and the rate of its frames shown in them.
+    fn figures(&mut self) {
+        let dt = self.stat.0.elapsed().as_secs_f64();
+        if !self.on() || dt < 5.0 {
+            return;
+        }
+        let f = self.pieces.frames - self.stat.1;
+        println!(
+            "beringia-windows: display 2: {} windows, {f} frames in {dt:.1} s ({:.1} fps), agent {}",
+            self.wins.len(),
+            f as f64 / dt,
+            if self.link.as_ref().is_some_and(|l| l.alive()) {
+                "linked"
+            } else {
+                "not linked"
+            }
+        );
+        self.stat = (Instant::now(), self.pieces.frames);
     }
 
     /// Display 2's frame cut into its windows: true when presented (the caller ACKs it).
@@ -542,6 +575,7 @@ pub fn main() -> i32 {
         wins: Vec::new(),
         pointer: Pointer::default(),
         pieces: Pieces::new(instance),
+        stat: (Instant::now(), 0),
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it
@@ -718,6 +752,7 @@ pub fn main() -> i32 {
         side.connect();
         side.take();
         side.layout(&desktop);
+        side.figures();
         if let Some(d) = dump.as_mut() {
             d.tick();
         }
@@ -756,9 +791,10 @@ pub fn main() -> i32 {
     );
     if side.on() {
         println!(
-            "beringia-windows: display 2 windows created={} drawn={} agent messages sent={}",
+            "beringia-windows: display 2 windows created={} drawn={} frames={} agent messages sent={}",
             side.pieces.created,
             side.pieces.drawn,
+            side.pieces.frames,
             side.link.as_ref().map_or(0, |l| l.sent)
         );
     }

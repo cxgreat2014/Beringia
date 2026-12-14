@@ -35,6 +35,8 @@ pub struct Pieces {
     order: Vec<u32>,
     pub created: u64,
     pub drawn: u64,
+    /// display 2's frames shown (each in every window)
+    pub frames: u64,
 }
 
 impl Pieces {
@@ -46,6 +48,7 @@ impl Pieces {
             order: Vec::new(),
             created: 0,
             drawn: 0,
+            frames: 0,
         }
     }
 
@@ -171,6 +174,9 @@ impl Pieces {
             self.drawn += 1;
         }
         self.last = Some((s.frame, s.epoch));
+        if new {
+            self.frames += 1;
+        }
         Ok(new)
     }
 }
