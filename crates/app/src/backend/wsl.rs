@@ -8,6 +8,7 @@
 //! - Start: `beringia start --json`, one phase line at a time; Shut Down: `beringia stop --json`;
 //! - while macOS runs: `beringia stats --json`, a line of figures a second, and `beringia logs --follow RUN`;
 //!   while it is off, the last run's tail (`beringia logs --last`).
+use crate::model::updates::MacosInstall;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,6 +178,27 @@ pub fn parse_install_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.trim()).ok().map(Event::MacosInstall)
 }
 
+/// What the card must still be told when `beringia macos install` has ended: nothing when its last line was the last
+/// step done or a failure; otherwise a failure of the step it was in (or "unpack" before any), with the end of what it
+/// wrote on stderr (sudo's question for a password, a traceback) or its exit.
+pub fn install_end(last: Option<&MacosInstall>, exit_ok: bool, stderr: &str) -> Option<MacosInstall> {
+    if last.is_some_and(|l| l.finished() || l.failed()) {
+        return None;
+    }
+    let tail: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    let why = match tail.last() {
+        Some(l) => l.trim().to_string(),
+        None if exit_ok => "beringia macos install ended before its last step".into(),
+        None => "beringia macos install failed".into(),
+    };
+    Some(MacosInstall {
+        step: last.map_or_else(|| "unpack".into(), |l| l.step.clone()),
+        state: "failed".into(),
+        progress: 0.0,
+        message: why,
+    })
+}
+
 /// A Windows path as WSL sees it (C:\\a\\b → /mnt/c/a/b), or None for one that is not on a drive letter.
 pub fn wsl_path(p: &str) -> Option<String> {
     let mut c = p.chars();
@@ -224,20 +246,47 @@ fn install_macos_update(c: &WslCommand, t: &Sender<Event>, snapshot: bool) {
     };
     let zip = zip.to_string_lossy().into_owned();
     let zip = wsl_path(&zip).unwrap_or(zip);
-    stream_lines(
-        c,
-        &[
-            "macos",
-            "install",
-            "--zip",
-            &zip,
-            "--build",
-            crate::manifest::MACOS_BUILD,
-            "--json",
-        ],
-        parse_install_line,
-        t,
-    );
+    let args = [
+        "macos",
+        "install",
+        "--zip",
+        &zip,
+        "--build",
+        crate::manifest::MACOS_BUILD,
+        "--json",
+    ];
+    let child = c
+        .command(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(ch) => ch,
+        Err(e) => return fail("unpack", format!("wsl.exe: {e}")),
+    };
+    // stderr on its own thread: a full pipe would stop the install while its stdout is read here
+    let err = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = std::io::Read::read_to_string(&mut e, &mut s);
+            s
+        })
+    });
+    let mut last = None;
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(Event::MacosInstall(m)) = parse_install_line(&line) {
+                last = Some(m.clone());
+                let _ = t.send(Event::MacosInstall(m));
+            }
+        }
+    }
+    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+    let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
+    if let Some(e) = install_end(last.as_ref(), ok, &stderr) {
+        let _ = t.send(Event::MacosInstall(e));
+    }
 }
 
 /// `beringia status --json`.

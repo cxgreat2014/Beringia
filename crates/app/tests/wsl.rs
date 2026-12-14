@@ -299,3 +299,24 @@ fn the_runtime_distribution_is_found_in_wsls_list() {
     assert!(!lists_runtime_distro(&utf16("Ubuntu-24.04\r\nBeringiaTest\r\n")));
     assert!(!lists_runtime_distro(b""));
 }
+
+/// G5c.4: an install that ends without its last step done or a failure (sudo asked for a password, the program died)
+/// is a failure the card shows, with what it wrote; otherwise the card would stay busy and 安装 never come back.
+#[test]
+fn an_install_that_ends_unfinished_is_a_failure() {
+    use beringia_app::backend::wsl::install_end;
+    use beringia_app::model::updates::MacosInstall;
+    let m = |step: &str, state: &str| MacosInstall {
+        step: step.into(),
+        state: state.into(),
+        progress: 0.5,
+        message: String::new(),
+    };
+    assert_eq!(install_end(Some(&m("system", "done")), true, ""), None);
+    assert_eq!(install_end(Some(&m("cryptexes", "failed")), false, "x"), None);
+    let e = install_end(None, false, "sudo: a password is required\n").unwrap();
+    assert!(e.failed() && e.message.contains("password"), "{e:?}");
+    assert_eq!(e.step, "unpack");
+    let e = install_end(Some(&m("cryptexes", "running")), true, "").unwrap();
+    assert!(e.failed() && e.step == "cryptexes", "{e:?}");
+}
