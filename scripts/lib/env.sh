@@ -304,6 +304,22 @@ beringia_disk_in_use() {
 	done
 	return 1
 }
+# beringia_build_modules: build the host and loader modules in the tree against LINUX_KDIR, as the tree's owner
+# (root-owned objects break the owner's next build). Built, not only found: make rebuilds only what changed, and a
+# loader left from an older build once answered the disk's unmaps with EINVAL (runs of 2026-12-14); a runtime update
+# replaces the tree, objects and all. A failed build ends the caller.
+beringia_build_modules() {
+	local owner d
+	owner=$(stat -c %U "$BERINGIA_ROOT")
+	for d in native/linux/host native/linux/loader; do
+		if [ "$owner" != root ] && [ "$owner" != "$(id -un)" ]; then
+			runuser -u "$owner" -- make -s -C "$BERINGIA_ROOT/$d" KDIR="$LINUX_KDIR" > /dev/null
+		else
+			make -s -C "$BERINGIA_ROOT/$d" KDIR="$LINUX_KDIR" > /dev/null
+		fi || die "building $d failed (make -C $d KDIR=\$LINUX_KDIR as $owner shows why)"
+	done
+}
+
 # beringia_kernel: what a boot loads — BERINGIA_KERNEL, else the kernel collection scripts/kc/build-full.sh links
 # (beringia setup's kc.link): macOS's own kexts start only from it, and corecrypto among them installs the kernel's
 # PRNG (register_and_init_prng, osfmk/prng/prng_random.c:333); a bare kernel panics in random_cpu_init (:364). Else the

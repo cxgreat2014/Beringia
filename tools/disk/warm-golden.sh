@@ -53,9 +53,8 @@ user=${WARM_USER:-beringia}
 [ -f "$cold" ] || die "no $cold"
 [ ! -e "$out" ] && [ ! -e "$out.tmp" ] || die "$out or $out.tmp exists (remove it first: chattr -i, rm)"
 beringia_active && die "a run is active: end it with scripts/run/stop.sh"
-for m in "native/linux/host/$BERINGIA_HOST_MOD.ko" "native/linux/loader/$BERINGIA_XNU_MOD.ko"; do
-	[ -f "$root/$m" ] || die "no $m: build the modules first"
-done
+# the boots below run with BERINGIA_NO_BUILD=1: the modules are built once here (env.sh)
+beringia_build_modules
 python3 -I "$root/tools/disk/apfs-volumes.py" --require preboot "$cold" || die "$cold is no container image (no Preboot volume)"
 # shellcheck source=scripts/lib/display.sh
 . "$root/scripts/lib/display.sh"
