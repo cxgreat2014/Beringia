@@ -217,7 +217,8 @@ EOF
 
 # BSD flags, offline: only the inodes still in the volume (the firmlinked content moved to Data is gone from System)
 for v in 0 1; do
-	cat "$work"/flags."$v"* 2> /dev/null | sort -k1,1 | awk 'NR == FNR { keep[$1] = 1; next } keep[$1]' "$work/inos.$v" - > "$work/kept.$v"
+	# no flags file for a volume is no flag to set (--update writes Data's only for what the update moves there)
+	{ cat "$work"/flags."$v"* 2> /dev/null || true; } | sort -k1,1 | awk 'NR == FNR { keep[$1] = 1; next } keep[$1]' "$work/inos.$v" - > "$work/kept.$v"
 	log "volume $v: BSD flags on $(wc -l < "$work/kept.$v") inodes"
 	[ ! -s "$work/kept.$v" ] || python3 -I "$root/tools/disk/apfs-inode-flags.py" --from "$work/kept.$v" "$target" "$v"
 done
