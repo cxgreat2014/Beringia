@@ -32,7 +32,9 @@ class Layout(unittest.TestCase):
 
     def test_no_old_paths(self):
         """Nothing current names a place native code and patches moved away from (the table of ADR 0015)."""
-        old = (r"(^|[^A-Za-z0-9_./$-])(host|loader|kexts)/|(ROOT|root)\}?\"?/(host|loader|kexts)\b"
+        # not after `{`: a shell expansion such as ${host/_host/} (two-instances.sh) is no path; 01fdf42's move turned it
+        # into ${native/linux/host/_host/}, an empty string (fixed in 0c7dc60)
+        old = (r"(^|[^A-Za-z0-9_./${-])(host|loader|kexts)/|(ROOT|root)\}?\"?/(host|loader|kexts)\b"
                r"|(^|[^A-Za-z0-9_.-])xnu/(include|patches)|(^|[^A-Za-z0-9_./-])xnu/series"
                r"|gpu/dxg/patches|gpu/cpu-metal/patches|(^|[^A-Za-z0-9_.-])src/bundle\b|(^|[^A-Za-z0-9_./-])xnu/README")
         self.assertEqual(current_matches(old), [])
