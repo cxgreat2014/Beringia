@@ -1,0 +1,3 @@
+nproc_all=8
+nproc=6
+wsl=1

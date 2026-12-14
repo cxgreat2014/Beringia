@@ -48,7 +48,7 @@ scripts/kc/build-full.sh        # build Beringia's kexts and link them with Appl
 
 Real gates do not use these builders directly: `scripts/build/artifacts.sh --gate NAME` builds the registered
 artifacts in dependency order and writes a manifest for each, and `tools/build/check_artifacts.py --gate NAME`
-refuses a stale one (source `scripts/lib/env.sh` first; see `docs/development/testing.md`). The individual
+refuses a stale one (source `scripts/lib/env.sh` first, which needs `cargo xtask build --release` once; see `docs/development/testing.md`). The individual
 builders below are for development.
 
 Set up `.wslconfig` (the memory reservation; no kernel of your own) per [setup/wsl2.md](setup/wsl2.md), then `wsl --shutdown`.
@@ -337,7 +337,7 @@ sudo tests/e2e/two-instances.sh                                    # both at onc
 - With `BERINGIA_INSTANCE` unset, a run is instance 0 with all of the memory, as before, apart from details the ADR
   lists (a snapshot disk by default, no `dmesg -C` before thread dumps, `selftest.sh` from `BERINGIA_LINUX_CPU`). Such a run and an
   instance 1 cannot run together: the second `boot.sh` refuses, and says which memory or CPUs the other run holds.
-- The shares come from `BERINGIA_CARVE` (`scripts/lib/env.sh`, `beringia_share`): from the range below 4 GiB, each
+- The shares come from `BERINGIA_CARVE` (`crates/core/src/rules.rs`, `share`): from the range below 4 GiB, each
   instance's kernel range (256 MiB, instance 1's starting 256 MiB after instance 0's), then half of the rest; half of
   every other range. `BERINGIA_CARVE_0` and `BERINGIA_CARVE_1` set them by hand (the loader refuses a kernel range
   that would end above 1000 MiB), `BERINGIA_RAM` is halved between them, `BERINGIA_RAM_0` and

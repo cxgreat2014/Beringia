@@ -8,14 +8,15 @@ import subprocess
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-ENV_SH = (REPO / "scripts" / "lib" / "env.sh").read_text(encoding="utf-8")
+RULES = (REPO / "crates" / "core" / "src" / "rules.rs").read_text(encoding="utf-8")
 
 
 def resolve(**env):
-    lines = [l for l in ENV_SH.splitlines() if "UNIFIEDLOG" in l and l.startswith(": ")]
-    e = {"PATH": os.environ["PATH"], **env}
-    return subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf %s "$BERINGIA_UNIFIEDLOG"'], env=e,
-                          capture_output=True, text=True, check=True).stdout
+    """BERINGIA_UNIFIEDLOG as scripts/lib/env.sh gives it, without this machine's local.env and configuration."""
+    e = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "BERINGIA_LOCAL_ENV": "",
+         "BERINGIA_CONFIG": "/nonexistent", **env}
+    return subprocess.run(["bash", "-c", '. "$0/scripts/lib/env.sh" && printf %s "$BERINGIA_UNIFIEDLOG"', str(REPO)],
+                          env=e, capture_output=True, text=True, check=True).stdout
 
 
 class UnifiedLog(unittest.TestCase):
@@ -29,7 +30,7 @@ class UnifiedLog(unittest.TestCase):
         s = (REPO / "tools" / "debug" / "build-unifiedlog.sh").read_text(encoding="utf-8")
         self.assertIn("UNIFIEDLOGS_COMMIT", s)
         self.assertIn("--locked", s)
-        self.assertRegex(ENV_SH, r'UNIFIEDLOGS_COMMIT:=[0-9a-f]{40}')
+        self.assertRegex(RULES, r'\("UNIFIEDLOGS_COMMIT", "[0-9a-f]{40}"\)')
 
 
 if __name__ == "__main__":

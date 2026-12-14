@@ -11,10 +11,13 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from scripts_lib_copy import copy_scripts_lib  # noqa: E402
 
 # Kernel log lines as the loader and boot.sh write them (native/linux/loader/hostcalls.c console_line, scripts/run/boot.sh's marker).
 BEGIN = "[  900.000001] {p} run 20261207-000000 begins"
@@ -33,7 +36,7 @@ def panicked(text, instance=None):
     """beringia_panicked on a log file with TEXT, from a copy of scripts/lib without this machine's local.env."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+        copy_scripts_lib(root)
         f = root / "kernel.log"
         f.write_bytes(text.encode())
         env = [f"HOME={os.environ.get('HOME', tmp)}", f"BERINGIA_ROOT={root}"]

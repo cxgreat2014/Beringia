@@ -1,0 +1,1 @@
+cmdline=BOOT_IMAGE=/vmlinuz memmap=3G$0x20000000 memmap=5G$0x200000000 quiet

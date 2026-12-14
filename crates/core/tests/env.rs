@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Env reads what scripts/lib/env.sh makes of the environment, local.env and the user's configuration.
+//! Env: the configuration's rules on the environment, local.env and the user's configuration, read from files.
 use beringia_core::Env;
-use std::ffi::OsString;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -12,14 +12,18 @@ fn root() -> PathBuf {
 }
 
 /// A clean environment: no machine settings (no user configuration, the given local.env or none).
-fn vars(home: &Path, local_env: &str, extra: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
-    let mut v: Vec<(OsString, OsString)> = vec![
-        ("PATH".into(), std::env::var_os("PATH").unwrap()),
-        ("HOME".into(), home.into()),
-        ("BERINGIA_CONFIG".into(), home.join("no-config.toml").into()),
-        ("BERINGIA_LOCAL_ENV".into(), local_env.into()),
-    ];
-    v.extend(extra.iter().map(|(k, val)| (k.into(), val.into())));
+fn vars(home: &Path, local_env: &str, extra: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let mut v: BTreeMap<String, String> = [
+        ("PATH".to_string(), std::env::var("PATH").unwrap()),
+        ("HOME".to_string(), home.display().to_string()),
+        (
+            "BERINGIA_CONFIG".to_string(),
+            home.join("no-config.toml").display().to_string(),
+        ),
+        ("BERINGIA_LOCAL_ENV".to_string(), local_env.to_string()),
+    ]
+    .into();
+    v.extend(extra.iter().map(|(k, val)| (k.to_string(), val.to_string())));
     v
 }
 

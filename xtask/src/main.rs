@@ -4,6 +4,9 @@
 //! - `build [ARGS]...`: `cargo build --locked ARGS` with the build root's target directory,
 //!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart). The build root is the
 //!   configuration's (beringia-core: the environment, local.env, the user's configuration), as every script's.
+//!   Then `$ROOT/target/beringia` links to the `beringia` it built, which scripts/lib/env.sh asks for the
+//!   configuration (`beringia env --shell`).
+//! - `install`: `/usr/local/bin/beringia`, a link to that link, so that `sudo beringia` finds it (through sudo).
 //! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
@@ -17,7 +20,8 @@ use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
-const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check] | \
+const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask install | \
+cargo xtask bindings [--check] | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
@@ -25,6 +29,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("build") => exit(build(&args[1..])),
+        Some("install") if args.len() == 1 => exit(install()),
         Some("bindings") if args.len() == 1 => exit(xtask::bindings::run(&root(), false)),
         Some("bindings") if args.len() == 2 && args[1] == "--check" => exit(xtask::bindings::run(&root(), true)),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
@@ -62,10 +67,72 @@ fn build(rest: &[String]) -> i32 {
         .env("CARGO_TARGET_DIR", &target)
         .current_dir(root())
         .status();
-    match status {
+    let code = match status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("xtask: cargo: {e}");
+            return 1;
+        }
+    };
+    if code == 0 {
+        if let Err(e) = link_cli(&target, rest) {
+            eprintln!("xtask: {e}");
+            return 1;
+        }
+    }
+    code
+}
+
+/// `$ROOT/target/beringia` -> the `beringia` this build made (release with `--release` or `-r`, else debug), when it
+/// made one: env.sh finds the program there before the build root is known (local.env says where that is).
+fn link_cli(target: &std::path::Path, args: &[String]) -> Result<(), String> {
+    let profile = if args.iter().any(|a| a == "--release" || a == "-r") {
+        "release"
+    } else {
+        "debug"
+    };
+    let built = target.join(profile).join("beringia");
+    if !built.is_file() {
+        return Ok(());
+    }
+    let dir = root().join("target");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let link = dir.join("beringia");
+    let tmp = dir.join(".beringia.link");
+    let _ = std::fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(&built, &tmp)
+        .and_then(|()| std::fs::rename(&tmp, &link))
+        .map_err(|e| format!("{}: {e}", link.display()))
+}
+
+/// `/usr/local/bin/beringia` -> `$ROOT/target/beringia` (through sudo when not root).
+fn install() -> i32 {
+    let link = root().join("target/beringia");
+    if !link.exists() {
+        eprintln!("xtask: no {}: cargo xtask build --release first", link.display());
+        return 1;
+    }
+    let mut c = Command::new("ln");
+    c.args(["-sfn"]).arg(&link).arg("/usr/local/bin/beringia");
+    // SAFETY: geteuid has no preconditions.
+    let status = if unsafe { libc::geteuid() } == 0 {
+        c.status()
+    } else {
+        Command::new("sudo")
+            .arg("ln")
+            .arg("-sfn")
+            .arg(&link)
+            .arg("/usr/local/bin/beringia")
+            .status()
+    };
+    match status {
+        Ok(s) if s.success() => {
+            println!("/usr/local/bin/beringia -> {}", link.display());
+            0
+        }
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("xtask: ln: {e}");
             1
         }
     }

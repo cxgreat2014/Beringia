@@ -14,10 +14,13 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from scripts_lib_copy import copy_scripts_lib  # noqa: E402
 TOOL = REPO / "tools/disk/apfs-volumes.py"
 
 
@@ -88,7 +91,7 @@ class DiskCopyTest(unittest.TestCase):
         """disk-copy.sh, as experiment.sh and boot.sh call it, on a golden image without a Preboot volume."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp, "repo")
-            shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+            copy_scripts_lib(root)
             for f in ("scripts/run/disk-copy.sh", "tools/disk/apfs-volumes.py"):
                 (root / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(REPO / f, root / f)
@@ -111,7 +114,7 @@ class DiskCopyTest(unittest.TestCase):
         beside the image it seals. A run of such an image would be a first boot and a first login."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp, "repo")
-            shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+            copy_scripts_lib(root)
             for f in ("scripts/run/disk-copy.sh", "tools/disk/apfs-volumes.py"):
                 (root / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(REPO / f, root / f)

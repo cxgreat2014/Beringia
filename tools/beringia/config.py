@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 
@@ -25,14 +26,15 @@ class ConfigError(ValueError):
 
 
 def macos_build():
-    """The macOS build Beringia targets: $MACOS_BUILD, else scripts/lib/env.sh's default (the one place it is pinned)."""
+    """The macOS build Beringia targets: $MACOS_BUILD, else the configuration's (crates/core/src/rules.rs pins it)."""
     if os.environ.get("MACOS_BUILD"):
         return os.environ["MACOS_BUILD"]
     env_sh = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "lib" / "env.sh"
-    m = re.search(r'^: "\$\{MACOS_BUILD:=([0-9A-Z]+)\}"', env_sh.read_text(), re.M)
-    if not m:
-        raise RuntimeError(f"no MACOS_BUILD default in {env_sh}")
-    return m.group(1)
+    r = subprocess.run(["bash", "-c", '. "$1" > /dev/null && printf %s "$MACOS_BUILD"', "_", str(env_sh)],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError(f"no MACOS_BUILD from {env_sh}: {r.stderr.strip()}")
+    return r.stdout
 
 
 def default_cpus():

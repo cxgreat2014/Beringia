@@ -3,229 +3,46 @@
 # Common environment for Beringia's scripts. Source it; do not run it.
 #
 # Everything Beringia downloads or builds lives under BERINGIA_WORK (default ~/beringia-work), never in the
-# repository. Any path below can be overridden from the environment or from a local file, $BERINGIA_ROOT/local.env
-# (git-ignored), e.g. to reuse a toolchain that is already built elsewhere. BERINGIA_LOCAL_ENV names another such file;
-# set and empty, none is read (the tests: their result must not depend on the machine's own settings).
-
+# repository. Any path can be overridden from the environment or from a local file, $BERINGIA_ROOT/local.env
+# (git-ignored; NAME=VALUE and : "${NAME:=VALUE}" lines), e.g. to reuse a toolchain that is already built elsewhere.
+# BERINGIA_LOCAL_ENV names another such file; set and empty, none is read (the tests: their result must not depend on
+# the machine's own settings). The user's configuration (~/.config/beringia/config.toml, docs/config.md) fills what
+# neither says.
+#
+# The rules are beringia-core's (crates/core/src/rules.rs, the pinned upstreams included): this file asks
+# `beringia env --shell` for the variables, with the shell's own variables that the rules read, and evaluates the
+# answer. What is left here are the helpers the scripts call.
 BERINGIA_ROOT=${BERINGIA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
-_beringia_local=${BERINGIA_LOCAL_ENV-$BERINGIA_ROOT/local.env}
-[ -n "$_beringia_local" ] && [ -f "$_beringia_local" ] && . "$_beringia_local"
-unset _beringia_local
-
-# User-facing configuration (~/.config/beringia/config.toml, docs/config.md).
-# Only fills variables not already set by the caller or local.env.
-# The user's home: the caller's, also when it is root through sudo (`beringia start` from the control panel runs as the
-# distribution's user and goes through sudo, which sets HOME to root's): the configuration and BERINGIA_WORK are theirs.
-if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-	_beringia_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
+# the program: cargo xtask build's link, else a runtime package's or a plain cargo build's
+_beringia_cli=
+for _beringia_c in "$BERINGIA_ROOT/target/beringia" "$BERINGIA_ROOT/target/release/beringia" "$BERINGIA_ROOT/target/debug/beringia"; do
+	if [ -x "$_beringia_c" ]; then _beringia_cli=$_beringia_c; break; fi
+done
+if [ -z "$_beringia_cli" ]; then
+	echo "error: no beringia program in $BERINGIA_ROOT/target: cargo xtask build --release" >&2
+	exit 1
 fi
-: "${_beringia_home:=$HOME}"
-_beringia_cfg=${BERINGIA_CONFIG:-$_beringia_home/.config/beringia/config.toml}
-if [ -f "$_beringia_cfg" ] && command -v python3 >/dev/null 2>&1; then
-	_beringia_cfg_env=$(BERINGIA_CONFIG="$_beringia_cfg" python3 -I "$BERINGIA_ROOT/tools/beringia/beringia" config env 2>/dev/null) || true
-	[ -n "$_beringia_cfg_env" ] && eval "$_beringia_cfg_env"
-fi
-unset _beringia_cfg _beringia_cfg_env
-
-# The machine's hosted CPUs, for a caller, a local.env and a configuration that say nothing: eight, or half of Linux's
-# CPUs where that is fewer (the rule of tools/beringia/config.py, default_cpus). The one default: no script has its own.
-_beringia_n=$(($(nproc --all) / 2))
-[ "$_beringia_n" -le 8 ] || _beringia_n=8
-[ "$_beringia_n" -ge 1 ] || _beringia_n=1
-: "${BERINGIA_NCPUS:=$_beringia_n}"
-unset _beringia_n
-
-: "${BERINGIA_WORK:=$_beringia_home/beringia-work}"
-unset _beringia_home
-: "${BERINGIA_JOBS:=$(nproc)}"
-
-# Pinned upstreams.
-: "${XNU_GIT:=https://github.com/apple-oss-distributions/xnu.git}"
-: "${XNU_TAG:=xnu-12377.121.6}"                                  # macOS 26.5.1, build 25F80 (its kernel: xnu-12377.121.6~2)
-: "${XNU_COMMIT:=ac9718fb1af618d5ce8678d0dc6e8a58f252216f}"
-: "${XNU_PROJECT_VERSION:=12377.121.6}"
-: "${XNU_DARWIN_VERSION:=25.5.0}"
-: "${MACOS_BUILD:=25F80}"
-: "${DROIDVM_GIT:=https://github.com/Droid-VM/macOS-DroidVM}"  # Linux-hosted Darwin toolchain (cctools, MIG, tool shims)
-: "${DROIDVM_COMMIT:=524d27b}"
-: "${LLVM_BIN:=/usr/lib/llvm-21/bin}"
-: "${OPENCORE_GIT:=https://github.com/acidanthera/OpenCorePkg.git}"  # OcAppleKernelLib, the kext linker (tools/kc)
-: "${OPENCORE_COMMIT:=ebea824880706ac9faa8ee45604245de62be658b}"
-: "${AUDK_GIT:=https://github.com/acidanthera/audk.git}"              # the EDK2 headers OpenCorePkg builds against
-: "${AUDK_COMMIT:=dfd5516702b4911f1fc1919a429d637b456df913}"
-: "${APFSPROGS_GIT:=https://github.com/eafer/apfsprogs.git}"           # mkapfs and apfsck, for the system image
-: "${APFSPROGS_COMMIT:=3721463ba7f539e532907bc1d10ed5b9a97d0449}"      # v0.2.1, + tools/disk/apfsprogs/*.patch
-: "${UNIFIEDLOGS_GIT:=https://github.com/mandiant/macos-UnifiedLogs.git}"  # unifiedlog_iterator, for harvest.sh
-: "${UNIFIEDLOGS_COMMIT:=8d543d98acdee2ecb6aecdad7044b304f8378ec6}"     # main of 2025 (docs/debugging.md); Apache-2.0
-
-# Layout under BERINGIA_WORK.
-: "${BERINGIA_DROIDVM:=$BERINGIA_WORK/deps/macOS-DroidVM}"
-: "${BERINGIA_SDK:=$BERINGIA_DROIDVM/toolchains/sdks/MacOSX26.1.sdk}"
-: "${BERINGIA_TOOLCHAIN:=$BERINGIA_WORK/toolchain/x86_64}"      # cctools/MIG for x86_64-apple-darwin, tool shims
-: "${BERINGIA_KDK:=$BERINGIA_WORK/kdk/$MACOS_BUILD}"           # headers and libraries from Apple's KDK (not shipped here)
-: "${BERINGIA_KDK_EXTENSIONS:=$BERINGIA_KDK/System/Library/Extensions}"  # its kexts (M4)
-: "${BERINGIA_OPENCORE:=$BERINGIA_WORK/deps/OpenCorePkg}"           # tools/kc dependencies
-: "${BERINGIA_AUDK:=$BERINGIA_WORK/deps/audk}"
-: "${BERINGIA_APFSPROGS:=$BERINGIA_WORK/deps/apfsprogs}"           # tools/disk/build-apfsprogs.sh
-: "${BERINGIA_UNIFIEDLOGS:=$BERINGIA_WORK/deps/macos-UnifiedLogs}"  # tools/debug/build-unifiedlog.sh
-: "${BERINGIA_UNIFIEDLOG:=$BERINGIA_UNIFIEDLOGS/unifiedlog_iterator}"  # harvest.sh's decoder (a release ships it)
-: "${BERINGIA_FAKEROOT:=$BERINGIA_WORK/fakeroot}"               # the header-only SDK root XNU compiles against
-: "${BERINGIA_XNU_SRC:=$BERINGIA_WORK/src/xnu}"                 # pristine tag + patches/xnu/series applied
-: "${BERINGIA_BUILD:=$BERINGIA_WORK/build}"
-: "${BERINGIA_ASSETS:=$BERINGIA_WORK/assets/$MACOS_BUILD}"      # your own macOS 26 assets (never committed)
-: "${BERINGIA_XNU_MK:=$BERINGIA_TOOLCHAIN/xnu-linux-x86.mk}"
-: "${BERINGIA_IIG:=$BERINGIA_DROIDVM/k27/iig}"                  # pre-generated iig outputs (Apple's iig is not public)
-: "${BERINGIA_AUDIOD:=$BERINGIA_BUILD/target/release/beringia-audiod}"   # the sound's Linux end (crates/audiod; cargo xtask build --release)
-: "${BERINGIA_FSD:=$BERINGIA_BUILD/target/release/beringia-fsd}"         # BeringiaFS's Linux server (crates/fsd; the same)
-: "${BERINGIA_GPUD_OUT:=$BERINGIA_BUILD/gpud}"                   # beringia-gpud and its tests (cargo xtask gpud; per worktree;
-                                                                # exported: the gpud artifact's {gpud_out}, tools/build/artifacts.py)
-
-# The golden image, chosen here and nowhere else: every run boots a copy of it (scripts/run/disk-copy.sh), and the entry
-# points (scripts/run, gpu/dxg/scripts, tests) only read it. It is the warm image tools/disk/warm-golden.sh seals: the
-# APFS container tools/disk/build-container.sh makes (System and Data volumes in one group, Preboot with the cryptexes,
-# VM), with the account and the hosted settings, booted and logged in to once, so that no run is a first boot
-# (docs/adr/0013-warm-golden.md). Its provenance file is beside it. local.env or the caller may name another image;
-# set and empty (BERINGIA_GOLDEN=) means none, so that boot.sh boots no copy.
-: "${BERINGIA_GOLDEN=$BERINGIA_ASSETS/system.warm.img}"
-
-# The Linux kernel tree the host modules build against (needs Module.symvers), and linux-apfs-rw's module: the runtime
-# package's for the running kernel when it brings them (cargo xtask release: $BERINGIA_ROOT/kernel/<release>/), else
-# the distribution's tree and `modprobe apfs` (scripts/run/experiment.sh).
-_beringia_kernel=$BERINGIA_ROOT/kernel/$(uname -r)
-if [ -d "$_beringia_kernel/build" ]; then
-	: "${LINUX_KDIR:=$_beringia_kernel/build}"
-	: "${BERINGIA_APFS_KO:=$_beringia_kernel/apfs.ko}"
-fi
-unset _beringia_kernel
-: "${LINUX_KDIR:=/lib/modules/$(uname -r)/build}"
-
-export BERINGIA_ROOT BERINGIA_WORK BERINGIA_BUILD BERINGIA_JOBS XNU_TAG XNU_COMMIT MACOS_BUILD BERINGIA_GOLDEN BERINGIA_GPUD_OUT
-export BERINGIA_AUDIOD BERINGIA_FSD
+_beringia_in=()
+for _beringia_c in $(compgen -v); do
+	case $_beringia_c in
+	BERINGIA_* | XNU_* | MACOS_BUILD | DROIDVM_* | LLVM_BIN | OPENCORE_* | AUDK_* | APFSPROGS_* | UNIFIEDLOGS_* | LINUX_KDIR | SUDO_USER | HOME)
+		_beringia_in+=("$_beringia_c=${!_beringia_c}") ;;
+	esac
+done
+_beringia_out=$(env "${_beringia_in[@]}" BERINGIA_ROOT="$BERINGIA_ROOT" BERINGIA_SHELL_EXPORTED="$(compgen -e)" "$_beringia_cli" env --shell) || exit 1
+eval "$_beringia_out"
+unset _beringia_cli _beringia_c _beringia_in _beringia_out
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
-# beringia_cmdline_carve [FILE]: the ranges a kernel command line (default /proc/cmdline) reserves with
-# memmap=SIZE$BASE (a comma-separated list in one parameter too, as arch/x86/kernel/e820.c parse_memmap_opt reads it;
-# memmap's other kinds reserve nothing), as BERINGIA_CARVE's BASE:SIZE,... (tools/beringia/doctor.py memmap_reserved
-# reads them the same way).
-beringia_cmdline_carve() {
-	local t one size base n bytes out=
-	local -a parts
-	for t in $(cat "${1:-/proc/cmdline}" 2>/dev/null); do
-		[[ $t == memmap=* ]] || continue
-		IFS=, read -ra parts <<<"${t#memmap=}"
-		for one in "${parts[@]}"; do
-			[[ $one == *'$'* ]] || continue
-			size=${one%%\$*} base=${one#*\$}
-			n=${size%[KkMmGg]}
-			[[ $n =~ ^[0-9]+$ && $base =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || continue
-			case $size in
-			*[Gg]) bytes=$((n << 30)) ;; *[Mm]) bytes=$((n << 20)) ;; *[Kk]) bytes=$((n << 10)) ;; *) bytes=$n ;;
-			esac
-			out+=${out:+,}$(printf '0x%x:0x%x' "$((base))" "$bytes")
-		done
-	done
-	echo "$out"
-}
-# BERINGIA_CARVE unset (a machine without local.env, as a user's): what the kernel's command line reserves, which is
-# what beringia.exe writes into .wslconfig (kernelCommandLine) when the user gives macOS more memory.
-: "${BERINGIA_CARVE:=$(beringia_cmdline_carve)}"
-
-# ---- Instances (docs/adr/0009-two-instances.md)
-# BERINGIA_INSTANCE unset: one run with all of the machine, as before (instance 0's names, BERINGIA_CARVE, BERINGIA_RAM,
-# Linux CPUs from BERINGIA_LINUX_CPU). Set to 0 or 1: that instance, with its share of the machine, so that the other
-# one can run at the same time: BERINGIA_CARVE_N (default: beringia_share N), BERINGIA_RAM_N (default none), Linux CPUs
-# from BERINGIA_LINUX_CPU_N and as many as BERINGIA_NCPUS_N (default: beringia_instance_cpus N, an equal part of
-# BERINGIA_NCPUS). The names below follow from the number; the user's own settings are left as they are, and what this
-# run uses is in BERINGIA_RUN_CARVE, BERINGIA_RUN_RAM, BERINGIA_RUN_LINUX_CPU and BERINGIA_RUN_NCPUS.
-BERINGIA_INSTANCES=2		# instances the machine is shared between (beringia_share halves the reservations)
-# bi: this run's instance number, 0 when BERINGIA_INSTANCE is unset
-case ${BERINGIA_INSTANCE-} in
-'') bi=0 ;;
-[0-1]) bi=$BERINGIA_INSTANCE; export BERINGIA_INSTANCE ;;
-*) die "BERINGIA_INSTANCE=$BERINGIA_INSTANCE: want 0 or 1 (docs/adr/0009-two-instances.md)" ;;
-esac
-BERINGIA_SFX=${bi#0}			# "" for instance 0, as before; "1" for instance 1
-BERINGIA_HOST_MOD=beringia_host$BERINGIA_SFX
-BERINGIA_XNU_MOD=beringia_xnu$BERINGIA_SFX
-BERINGIA_FB_DEV=/dev/beringia-fb$BERINGIA_SFX
-BERINGIA_FB_GEOMETRY=/sys/class/misc/beringia-fb$BERINGIA_SFX/geometry
-BERINGIA_CHAN_DEV=/dev/beringia-chan$BERINGIA_SFX	# the console channel (tools/beringia)
-BERINGIA_GPU_DEV=/dev/beringia-gpu$BERINGIA_SFX	# remote Metal devices' rings, for beringia-gpud (crates/gpud)
-BERINGIA_FS_DEV=/dev/beringia-fs$BERINGIA_SFX		# BeringiaFS's server end (tools/fs)
-BERINGIA_INPUT_DEV=/dev/beringia-input$BERINGIA_SFX	# keyboard and pointer records, written by beringia-gpud (crates/gpud)
-BERINGIA_AUDIO_DEV=/dev/beringia-audio$BERINGIA_SFX	# the sound macOS plays (crates/audiod)
-BERINGIA_NETDEV=beringia$bi
-BERINGIA_LOG_PREFIX="beringia$BERINGIA_SFX:"	# beringia_host's lines in the kernel log
-BERINGIA_STATE=/run/beringia$BERINGIA_SFX		# this instance's locks and network state on the Linux side
-# What belongs to the machine, not to one instance: the boot lock, the saved host settings, IPv4 forwarding's saved
-# value. In the tmpfs every WSL2 distribution of the VM shares (/mnt/wsl), since a run in another distribution shares
-# the kernel; /run/beringia where there is none.
-if grep -q ' /mnt/wsl ' /proc/mounts 2>/dev/null; then BERINGIA_MACHINE_STATE=/mnt/wsl/beringia
-else BERINGIA_MACHINE_STATE=/run/beringia; fi
-BERINGIA_WIN_RUN=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX}	# its watchdog marker (armed) and run/last
-BERINGIA_WIN_LOCK=${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/run$BERINGIA_SFX.lock}
-# Run output (trace, console copy, screenshots, macos-logs) need not live on the Windows mount the watchdog
-# needs: BERINGIA_RUNS_DIR puts it on ext4 when set (local.env), and defaults to the old WIN_DIR/runs; a machine with
-# neither (a user's, no local.env) keeps them in BERINGIA_WORK/runs.
-BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-${BERINGIA_WIN_DIR:+$BERINGIA_WIN_DIR/runs}}; BERINGIA_RUNS_DIR=${BERINGIA_RUNS_DIR:-$BERINGIA_WORK/runs}
-export BERINGIA_RUNS_DIR
-
-# beringia_share N: instance N's share of BERINGIA_CARVE, as BASE:SIZE,... The first range below 4 GiB gives each
-# instance in turn 256 MiB from its start (its kernel's range, which must start low enough for XNU's bootstrap page
-# tables to reach the kernel: NKPT 500 x 2 MiB), then each a half of the rest; every other range is halved. No two
-# ranges of one share are neighbours (XNU would merge them, and bh_phys cannot follow a buffer across carve-outs).
-beringia_share() {
-	local n=$1 r base size half k=$((256 << 20)) low=0 out=
-	local IFS=,
-	for r in ${BERINGIA_CARVE:-}; do
-		base=$((${r%%:*})) size=$((${r#*:}))
-		if [ "$low" = 0 ] && [ $((base + size)) -le $((4 << 30)) ]; then
-			low=1
-			# instance 1's kernel (staged in at most 64 MiB) and its boot data must end below 1000 MiB
-			[ "$size" -ge $((4 * k)) ] && [ $((base + k + (64 << 20))) -le $((1000 << 20)) ] || return 1
-			half=$(( (size - 2 * k) / 2 & ~0x1fffff ))
-			out+=$(printf ',%#x:%#x,%#x:%#x' $((base + n * k)) "$k" $((base + 2 * k + n * half)) "$half")
-		else
-			half=$(( size / 2 & ~0x1fffff ))
-			out+=$(printf ',%#x:%#x' $((base + n * half)) "$half")
-		fi
-	done
-	[ "$low" = 1 ] || return 1
-	printf '%s\n' "${out#,}"
-}
-
-# beringia_half SIZE: half of a size as ram= takes it (4G, 4096M, 4294967296), in MiB; nothing below 512 MiB.
-beringia_half() {
-	local n=${1%[kKmMgG]} u=${1#"${1%[kKmMgG]}"}
-	case $n in ''|*[!0-9]*) return 1 ;; esac
-	case $u in k|K) n=$((n >> 10)) ;; m|M) ;; g|G) n=$((n << 10)) ;; '') n=$((n >> 20)) ;; esac
-	[ $((n / 2)) -ge 512 ] || return 1
-	echo "$((n / 2))M"
-}
-
-# beringia_instance_cpus N: instance N's Linux CPUs as FIRST:COUNT. BERINGIA_NCPUS is the machine's hosted CPUs, as
-# BERINGIA_CARVE is its memory: each instance has an equal part of them, one part after the other from Linux CPU 1
-# (BERINGIA_NCPUS_N and BERINGIA_LINUX_CPU_N say otherwise).
-beringia_instance_cpus() {
-	local part=$((BERINGIA_NCPUS / BERINGIA_INSTANCES)) f=BERINGIA_LINUX_CPU_$1 c=BERINGIA_NCPUS_$1
-	[ "$part" -ge 1 ] || part=1
-	echo "${!f:-$((1 + part * $1))}:${!c:-$part}"
-}
-
-BERINGIA_RUN_CARVE=${BERINGIA_CARVE:-} BERINGIA_RUN_RAM=${BERINGIA_RAM:-} BERINGIA_RUN_LINUX_CPU=${BERINGIA_LINUX_CPU:-1}
-BERINGIA_RUN_NCPUS=$BERINGIA_NCPUS
-if [ -n "${BERINGIA_INSTANCE-}" ]; then
-	v=BERINGIA_CARVE_$bi; BERINGIA_RUN_CARVE=${!v:-}
-	# not fatal here: only boot.sh needs it (stop.sh, the network and the tools must work whatever the memory is)
-	[ -n "$BERINGIA_RUN_CARVE" ] || [ -z "${BERINGIA_CARVE:-}" ] || BERINGIA_RUN_CARVE=$(beringia_share "$bi") || true
-	# BERINGIA_RAM is shared out like the reservation: half each, unless BERINGIA_RAM_N says otherwise
-	v=BERINGIA_RAM_$bi; BERINGIA_RUN_RAM=${!v:-}
-	[ -n "$BERINGIA_RUN_RAM" ] || [ -z "${BERINGIA_RAM:-}" ] || BERINGIA_RUN_RAM=$(beringia_half "$BERINGIA_RAM") || true
-	v=$(beringia_instance_cpus "$bi"); BERINGIA_RUN_LINUX_CPU=${v%:*} BERINGIA_RUN_NCPUS=${v#*:}
-	unset v
-fi
+# _beringia_of N NAME: NAME as instance N's run has it (the rules with BERINGIA_INSTANCE=N).
+_beringia_of() { (BERINGIA_INSTANCE=$1; export BERINGIA_INSTANCE; . "$BERINGIA_ROOT/scripts/lib/env.sh" > /dev/null && printf '%s\n' "${!2}"); }
+# beringia_share N: instance N's share of BERINGIA_CARVE (BASE:SIZE,...), as its run has it; nothing, and status 1,
+# when the reservation cannot be shared (crates/core/src/rules.rs, share).
+beringia_share() { local s; s=$(_beringia_of "$1" BERINGIA_RUN_CARVE) && [ -n "$s" ] && echo "$s"; }
+# beringia_instance_cpus N: instance N's Linux CPUs as FIRST:COUNT, as its run has them.
+beringia_instance_cpus() { echo "$(_beringia_of "$1" BERINGIA_RUN_LINUX_CPU):$(_beringia_of "$1" BERINGIA_RUN_NCPUS)"; }
 
 # The module names of the instances that have a module loaded, one "N MODULE" per line.
 beringia_loaded() {
@@ -290,9 +107,6 @@ beringia_panicked() {
 		index($0, p) { if (index($0, p "run ") && $0 ~ / begins\r?$/) n = 0; else if (index($0, p "XNU PANIC")) n++ }
 		END { exit !n }' < <(if [ $# -gt 0 ]; then cat -- "$1"; else dmesg; fi 2> /dev/null)
 }
-# The module name of instance N's host or loader: beringia_mod host|xnu N.
-beringia_mod() { if [ "$2" = 0 ]; then echo "beringia_$1"; else echo "beringia_$1$2"; fi; }
-
 # beringia_disk_id PATH: what a disk is whatever the path that names it (a symlink, /dev/mapper/X or /dev/dm-N, a
 # relative path): "b MAJ:MIN" for a block device, "f DEV:INODE" for a file.
 beringia_disk_id() {

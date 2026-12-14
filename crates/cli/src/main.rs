@@ -7,6 +7,8 @@ use std::process::ExitCode;
 use beringia_image::manifest;
 use clap::{Parser, Subcommand};
 
+mod settings;
+
 #[derive(Parser)]
 #[command(
     name = "beringia",
@@ -21,6 +23,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// The configuration a run sees (scripts/lib/env.sh evaluates `beringia env --shell`)
+    Env {
+        /// As shell lines: `export NAME='value'` for the exported ones
+        #[arg(long)]
+        shell: bool,
+    },
+    /// Read or change the user's configuration (~/.config/beringia/config.toml)
+    #[command(arg_required_else_help = true)]
+    Config {
+        /// Another configuration file
+        #[arg(long = "config", value_name = "FILE")]
+        file: Option<PathBuf>,
+        #[command(subcommand)]
+        command: settings::ConfigCommand,
+    },
     /// Build and check the macOS system image
     #[command(arg_required_else_help = true)]
     Image {
@@ -123,6 +140,8 @@ enum ManifestCommand {
 
 fn main() -> ExitCode {
     let done = match Cli::parse().command {
+        Command::Env { shell } => settings::env(shell),
+        Command::Config { file, command } => settings::config(file.as_deref(), command),
         Command::Image { command } => match command {
             ImageCommand::Manifest { command } => match command {
                 ManifestCommand::List { file } => manifest_list(&file).map_err(|message| (1, message)),
@@ -167,7 +186,11 @@ fn main() -> ExitCode {
     match done {
         Ok(code) => code,
         Err((code, message)) => {
-            eprintln!("beringia: {message}");
+            if message.starts_with("error: ") || message.starts_with("beringia config: ") {
+                eprintln!("{message}");
+            } else {
+                eprintln!("beringia: {message}");
+            }
             ExitCode::from(code)
         }
     }

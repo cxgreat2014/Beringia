@@ -145,7 +145,7 @@ The commands behind each row follow. `$BERINGIA_*` and `$LINUX_KDIR` are the val
 ```
 $ ls /home/solar/beringia-work/assets
 25A353
-$ grep -n 'MACOS_BUILD:=' scripts/lib/env.sh
+$ grep -n '"MACOS_BUILD"' crates/core/src/rules.rs
 21:: "${MACOS_BUILD:=25A353}"
 $ grep -A1 -E 'ProductBuildVersion|ProductVersion' $BERINGIA_ASSETS/final-root/System/Library/CoreServices/SystemVersion.plist
 	<key>ProductBuildVersion</key>
@@ -177,7 +177,7 @@ The run booted `golden=/home/solar/beringia-work/assets/25A353/system.cryptex.im
 ### XNU
 
 ```
-$ grep -n -E 'XNU_(TAG|COMMIT):=' scripts/lib/env.sh
+$ grep -n -E '"XNU_(TAG|COMMIT)"' crates/core/src/rules.rs
 17:: "${XNU_TAG:=xnu-12377.1.9}"                                  # macOS 26.0, build 25A353
 18:: "${XNU_COMMIT:=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea}"
 $ git -C /home/solar/w/xnu-recover rev-parse 'xnu-12377.1.9^{commit}'

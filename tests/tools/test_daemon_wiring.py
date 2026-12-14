@@ -3,6 +3,7 @@
 became crates/audiod and crates/fsd, migration step 4): the paths come from scripts/lib/env.sh, the sound goes to the
 desktop's window, and the format is the ABI's."""
 import os
+import subprocess
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -20,10 +21,12 @@ def body(text, head):
 
 class TheDaemonsArePlaces(unittest.TestCase):
     def test_env_names_the_rust_daemons(self):
-        env = read("scripts/lib/env.sh")
-        self.assertIn(': "${BERINGIA_AUDIOD:=$BERINGIA_BUILD/target/release/beringia-audiod}"', env)
-        self.assertIn(': "${BERINGIA_FSD:=$BERINGIA_BUILD/target/release/beringia-fsd}"', env)
-        self.assertIn("export BERINGIA_AUDIOD BERINGIA_FSD", env)
+        e = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "BERINGIA_LOCAL_ENV": "",
+             "BERINGIA_CONFIG": "/nonexistent", "BERINGIA_BUILD": "/b"}
+        out = subprocess.run(["bash", "-c", '. "$0/scripts/lib/env.sh" && export -p', ROOT], env=e,
+                             capture_output=True, text=True, check=True).stdout
+        self.assertIn('declare -x BERINGIA_AUDIOD="/b/target/release/beringia-audiod"', out)
+        self.assertIn('declare -x BERINGIA_FSD="/b/target/release/beringia-fsd"', out)
 
     def test_the_callers_use_the_variables(self):
         self.assertIn("fsd=$BERINGIA_FSD\n", read("tools/fs/beringia-fs.sh"))

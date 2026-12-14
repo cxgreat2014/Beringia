@@ -1,0 +1,24 @@
+cpus = 6
+instance = 1
+
+[display]
+path = "software"
+width = 1920
+height = 1080
+
+[network]
+enabled = false
+
+[boot]
+verbose = true
+
+[share]
+windows_dir = "C:/Users/u/Desktop/share"
+
+[paths]
+assets = "/data/assets"
+kdk = "/data/kdk"
+osk_file = "/data/osk.txt"
+
+[disk]
+uuid = "0A1B2C3D-0000-4000-8000-00000000ABCD"

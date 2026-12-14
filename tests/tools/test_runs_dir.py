@@ -9,14 +9,14 @@ import subprocess
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-ENV_SH = (REPO / "scripts" / "lib" / "env.sh").read_text(encoding="utf-8")
 
 
 def runs_dir(**env):
-    line = next(l for l in ENV_SH.splitlines() if l.startswith("BERINGIA_RUNS_DIR="))
-    e = {"PATH": os.environ["PATH"], **env}
-    return subprocess.run(["bash", "-c", line + '\nprintf %s "$BERINGIA_RUNS_DIR"'], env=e, capture_output=True,
-                          text=True, check=True).stdout
+    """BERINGIA_RUNS_DIR as scripts/lib/env.sh gives it, without this machine's local.env and configuration."""
+    e = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "BERINGIA_LOCAL_ENV": "",
+         "BERINGIA_CONFIG": "/nonexistent", **env}
+    return subprocess.run(["bash", "-c", '. "$0/scripts/lib/env.sh" && printf %s "$BERINGIA_RUNS_DIR"', str(REPO)],
+                          env=e, capture_output=True, text=True, check=True).stdout
 
 
 class RunsDir(unittest.TestCase):

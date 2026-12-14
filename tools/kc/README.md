@@ -31,5 +31,5 @@ bundle path relative to `$BERINGIA_KDK_EXTENSIONS` to the closure list. A comple
 | `macho.py` | GPL-2.0-only | the Mach-O helpers the scripts share |
 
 `scripts/kc/build.sh` fetches OpenCorePkg and acidanthera's audk (EDK2 headers) at the commits pinned in
-`scripts/lib/env.sh` into `$BERINGIA_WORK/deps`; nothing from them, and nothing from Apple, is committed. The output
+`crates/core/src/rules.rs` (PINS) into `$BERINGIA_WORK/deps`; nothing from them, and nothing from Apple, is committed. The output
 (`$BERINGIA_BUILD/kc/prelinkedkernel`) contains Apple's binaries: keep it local.

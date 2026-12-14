@@ -1,0 +1,276 @@
+{
+ "vars": {
+  "APFSPROGS_COMMIT": {
+   "exported": false,
+   "value": "3721463ba7f539e532907bc1d10ed5b9a97d0449"
+  },
+  "APFSPROGS_GIT": {
+   "exported": false,
+   "value": "https://github.com/eafer/apfsprogs.git"
+  },
+  "AUDK_COMMIT": {
+   "exported": false,
+   "value": "dfd5516702b4911f1fc1919a429d637b456df913"
+  },
+  "AUDK_GIT": {
+   "exported": false,
+   "value": "https://github.com/acidanthera/audk.git"
+  },
+  "BERINGIA_APFSPROGS": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/apfsprogs"
+  },
+  "BERINGIA_ASSETS": {
+   "exported": false,
+   "value": "/home/u/beringia-work/assets/25F80"
+  },
+  "BERINGIA_AUDIOD": {
+   "exported": true,
+   "value": "/home/u/beringia-work/build/target/release/beringia-audiod"
+  },
+  "BERINGIA_AUDIO_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-audio1"
+  },
+  "BERINGIA_AUDK": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/audk"
+  },
+  "BERINGIA_BUILD": {
+   "exported": true,
+   "value": "/home/u/beringia-work/build"
+  },
+  "BERINGIA_CARVE": {
+   "exported": false,
+   "value": "0x20000000:0xc0000000,0x200000000:0x140000000"
+  },
+  "BERINGIA_CHAN_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-chan1"
+  },
+  "BERINGIA_DROIDVM": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/macOS-DroidVM"
+  },
+  "BERINGIA_FAKEROOT": {
+   "exported": false,
+   "value": "/home/u/beringia-work/fakeroot"
+  },
+  "BERINGIA_FB_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-fb1"
+  },
+  "BERINGIA_FB_GEOMETRY": {
+   "exported": false,
+   "value": "/sys/class/misc/beringia-fb1/geometry"
+  },
+  "BERINGIA_FSD": {
+   "exported": true,
+   "value": "/home/u/beringia-work/build/target/release/beringia-fsd"
+  },
+  "BERINGIA_FS_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-fs1"
+  },
+  "BERINGIA_GOLDEN": {
+   "exported": true,
+   "value": "/home/u/beringia-work/assets/25F80/system.warm.img"
+  },
+  "BERINGIA_GPUD_OUT": {
+   "exported": true,
+   "value": "/home/u/beringia-work/build/gpud"
+  },
+  "BERINGIA_GPU_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-gpu1"
+  },
+  "BERINGIA_HOST_MOD": {
+   "exported": false,
+   "value": "beringia_host1"
+  },
+  "BERINGIA_IIG": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/macOS-DroidVM/k27/iig"
+  },
+  "BERINGIA_INPUT_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-input1"
+  },
+  "BERINGIA_INSTANCE": {
+   "exported": true,
+   "value": "1"
+  },
+  "BERINGIA_INSTANCES": {
+   "exported": false,
+   "value": "2"
+  },
+  "BERINGIA_JOBS": {
+   "exported": true,
+   "value": "20"
+  },
+  "BERINGIA_KDK": {
+   "exported": false,
+   "value": "/home/u/beringia-work/kdk/25F80"
+  },
+  "BERINGIA_KDK_EXTENSIONS": {
+   "exported": false,
+   "value": "/home/u/beringia-work/kdk/25F80/System/Library/Extensions"
+  },
+  "BERINGIA_LOG_PREFIX": {
+   "exported": false,
+   "value": "beringia1:"
+  },
+  "BERINGIA_MACHINE_STATE": {
+   "exported": false,
+   "value": "/run/beringia"
+  },
+  "BERINGIA_NCPUS": {
+   "exported": false,
+   "value": "8"
+  },
+  "BERINGIA_NETDEV": {
+   "exported": false,
+   "value": "beringia1"
+  },
+  "BERINGIA_OPENCORE": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/OpenCorePkg"
+  },
+  "BERINGIA_RAM": {
+   "exported": true,
+   "value": "8G"
+  },
+  "BERINGIA_ROOT": {
+   "exported": true,
+   "value": "@ROOT@"
+  },
+  "BERINGIA_RUNS_DIR": {
+   "exported": true,
+   "value": "/home/u/beringia-work/runs"
+  },
+  "BERINGIA_RUN_CARVE": {
+   "exported": false,
+   "value": "0x30000000:0x10000000,0x90000000:0x50000000,0x2a0000000:0xa0000000"
+  },
+  "BERINGIA_RUN_LINUX_CPU": {
+   "exported": false,
+   "value": "5"
+  },
+  "BERINGIA_RUN_NCPUS": {
+   "exported": false,
+   "value": "4"
+  },
+  "BERINGIA_RUN_RAM": {
+   "exported": false,
+   "value": "4096M"
+  },
+  "BERINGIA_SDK": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/macOS-DroidVM/toolchains/sdks/MacOSX26.1.sdk"
+  },
+  "BERINGIA_SFX": {
+   "exported": false,
+   "value": "1"
+  },
+  "BERINGIA_STATE": {
+   "exported": false,
+   "value": "/run/beringia1"
+  },
+  "BERINGIA_TOOLCHAIN": {
+   "exported": false,
+   "value": "/home/u/beringia-work/toolchain/x86_64"
+  },
+  "BERINGIA_UNIFIEDLOG": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/macos-UnifiedLogs/unifiedlog_iterator"
+  },
+  "BERINGIA_UNIFIEDLOGS": {
+   "exported": false,
+   "value": "/home/u/beringia-work/deps/macos-UnifiedLogs"
+  },
+  "BERINGIA_WIN_LOCK": {
+   "exported": false,
+   "value": ""
+  },
+  "BERINGIA_WIN_RUN": {
+   "exported": false,
+   "value": ""
+  },
+  "BERINGIA_WORK": {
+   "exported": true,
+   "value": "/home/u/beringia-work"
+  },
+  "BERINGIA_XNU_MK": {
+   "exported": false,
+   "value": "/home/u/beringia-work/toolchain/x86_64/xnu-linux-x86.mk"
+  },
+  "BERINGIA_XNU_MOD": {
+   "exported": false,
+   "value": "beringia_xnu1"
+  },
+  "BERINGIA_XNU_SRC": {
+   "exported": false,
+   "value": "/home/u/beringia-work/src/xnu"
+  },
+  "DROIDVM_COMMIT": {
+   "exported": false,
+   "value": "524d27b"
+  },
+  "DROIDVM_GIT": {
+   "exported": false,
+   "value": "https://github.com/Droid-VM/macOS-DroidVM"
+  },
+  "LINUX_KDIR": {
+   "exported": false,
+   "value": "/lib/modules/6.6.87.2-microsoft-standard-WSL2/build"
+  },
+  "LLVM_BIN": {
+   "exported": false,
+   "value": "/usr/lib/llvm-21/bin"
+  },
+  "MACOS_BUILD": {
+   "exported": true,
+   "value": "25F80"
+  },
+  "OPENCORE_COMMIT": {
+   "exported": false,
+   "value": "ebea824880706ac9faa8ee45604245de62be658b"
+  },
+  "OPENCORE_GIT": {
+   "exported": false,
+   "value": "https://github.com/acidanthera/OpenCorePkg.git"
+  },
+  "UNIFIEDLOGS_COMMIT": {
+   "exported": false,
+   "value": "8d543d98acdee2ecb6aecdad7044b304f8378ec6"
+  },
+  "UNIFIEDLOGS_GIT": {
+   "exported": false,
+   "value": "https://github.com/mandiant/macos-UnifiedLogs.git"
+  },
+  "XNU_COMMIT": {
+   "exported": true,
+   "value": "ac9718fb1af618d5ce8678d0dc6e8a58f252216f"
+  },
+  "XNU_DARWIN_VERSION": {
+   "exported": false,
+   "value": "25.5.0"
+  },
+  "XNU_GIT": {
+   "exported": false,
+   "value": "https://github.com/apple-oss-distributions/xnu.git"
+  },
+  "XNU_PROJECT_VERSION": {
+   "exported": false,
+   "value": "12377.121.6"
+  },
+  "XNU_TAG": {
+   "exported": true,
+   "value": "xnu-12377.121.6"
+  },
+  "bi": {
+   "exported": false,
+   "value": "1"
+  }
+ }
+}

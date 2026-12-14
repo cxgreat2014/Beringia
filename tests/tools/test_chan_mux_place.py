@@ -27,8 +27,8 @@ class MuxPlace(unittest.TestCase):
         m = re.search(r'install -d -m 0700 -o "\$owner_uid" .* "\$BERINGIA_STATE/mux-\$owner_uid"', boot)
         self.assertTrue(m, "boot.sh does not make the owner's multiplexer directory")
         self.assertIn('owner_uid=$(stat -c %u "$BERINGIA_ROOT")', boot)
-        env = (REPO / "scripts/lib/env.sh").read_text()
-        self.assertIn("BERINGIA_STATE=/run/beringia$BERINGIA_SFX", env)
+        rules = (REPO / "crates/core/src/rules.rs").read_text()
+        self.assertIn('r.set("BERINGIA_STATE", format!("/run/beringia{sfx}"));', rules)
 
     def test_root_scripts_use_the_owners_multiplexer(self):
         # one multiplexer per user holds the device: a root script that runs the command as root starts a second one,

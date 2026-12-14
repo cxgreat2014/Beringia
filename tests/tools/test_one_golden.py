@@ -9,10 +9,13 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from scripts_lib_copy import copy_scripts_lib  # noqa: E402
 
 # An entry point that chooses its own golden image: a golden variable of its own (the plan's two names, or any
 # BERINGIA_<ENTRY>_GOLDEN), a golden default under $BERINGIA_ASSETS, one of the single-volume images by name, or any
@@ -55,7 +58,7 @@ def source_env(script, local_env=None, golden=None):
     None, is BERINGIA_GOLDEN as the caller's environment would give it."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+        copy_scripts_lib(root)
         if local_env is not None:
             (root / "local.env").write_text(local_env)
         env = [f"HOME={os.environ.get('HOME', tmp)}", f"BERINGIA_ROOT={root}"]

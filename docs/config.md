@@ -2,7 +2,8 @@
 # Beringia Configuration (`~/.config/beringia/config.toml`)
 
 User-facing settings live in `~/.config/beringia/config.toml` (override path with `BERINGIA_CONFIG`).
-Developer build paths remain in `$BERINGIA_ROOT/local.env`. When `scripts/lib/env.sh` is sourced,
+Developer build paths remain in `$BERINGIA_ROOT/local.env` (`NAME=VALUE` and `: "${NAME:=VALUE}"` lines; anything else is an
+error that names the line). When `scripts/lib/env.sh` is sourced (it asks `beringia env --shell`, crates/core),
 any variable already set in the environment or `local.env` takes precedence over `config.toml`.
 
 `beringia config limits` prints, as JSON, what this machine allows the configuration page: `carve_gib`, the memory macOS can have without a change to `.wslconfig` (BERINGIA_CARVE's ranges that the kernel's command line reserves), and `linux_cpus`.

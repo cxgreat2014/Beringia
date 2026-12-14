@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""The macOS build the tools expect comes from one place: scripts/lib/env.sh's MACOS_BUILD (or the environment)."""
+"""The macOS build the tools expect comes from one place: the configuration's pinned MACOS_BUILD
+(crates/core/src/rules.rs, PINS), or the environment."""
 import os
 import pathlib
 import re
@@ -15,8 +16,8 @@ import config as bconfig  # noqa: E402
 
 
 def env_sh_default():
-    text = (REPO / "scripts" / "lib" / "env.sh").read_text()
-    return re.search(r'^: "\$\{MACOS_BUILD:=([0-9A-Z]+)\}"', text, re.M).group(1)
+    text = (REPO / "crates" / "core" / "src" / "rules.rs").read_text()
+    return re.search(r'\("MACOS_BUILD", "([0-9A-Z]+)"\)', text).group(1)
 
 
 class TestMacosBuild(unittest.TestCase):

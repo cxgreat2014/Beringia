@@ -1,0 +1,4 @@
+cpus = 6
+[paths]
+assets = "/cfg/assets"
+kdk = "/cfg/kdk"

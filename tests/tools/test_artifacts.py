@@ -10,6 +10,8 @@ import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from scripts_lib_copy import copy_scripts_lib  # noqa: E402
 sys.path.insert(0, str(REPO))
 
 from tools.build.artifacts import ARTIFACTS, GATES, order
@@ -73,7 +75,7 @@ def gpud_dirs(gpud_out=None):
             "Path(os.environ['BERINGIA_BUILD'])))")
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        shutil.copytree(REPO / "scripts/lib", root / "scripts/lib")
+        copy_scripts_lib(root)
         script = "\n".join([
             '. "$BERINGIA_ROOT/scripts/lib/env.sh"',
             acceptance, 'echo "display=${display_gpud%/beringia-gpud}"',

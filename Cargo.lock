@@ -506,6 +506,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "beringia"
 version = "0.1.0"
 dependencies = [
+ "beringia-core",
  "beringia-image",
  "beringia-testdata",
  "clap",
@@ -547,6 +548,11 @@ dependencies = [
 [[package]]
 name = "beringia-core"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
 
 [[package]]
 name = "beringia-formats"
@@ -5555,6 +5561,7 @@ dependencies = [
  "beringia-core",
  "bindgen",
  "cbindgen",
+ "libc",
 ]
 
 [[package]]
