@@ -242,7 +242,10 @@ def cmd_start(args) -> int:
 
     _write_status(sdir, "starting", "")
     env = dict(os.environ)
-    env["BERINGIA_INSTANCE"] = str(inst)
+    # BERINGIA_INSTANCE unset is one run with all of the machine; 0 or 1 is one of two that share it, half each
+    # (scripts/lib/env.sh, docs/adr/0009-two-instances.md): set only when an instance was asked for
+    if inst != 0 or "BERINGIA_INSTANCE" in env:
+        env["BERINGIA_INSTANCE"] = str(inst)
     env["BERINGIA_EMIT_PHASES"] = "1"
 
     proc = subprocess.Popen(

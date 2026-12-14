@@ -190,6 +190,33 @@ exit 130
         events = [json.loads(line) for line in r.stdout.strip().splitlines() if line.strip()]
         self.assertEqual([(e["phase"], e["state"]) for e in events], [("modules", "done")])
 
+    def _start_records_instance(self, extra_env, argv=()):
+        (self.root / "proc_modules").write_text("", encoding="utf-8")
+        seen = self.root / "instance"
+        self._write_fake_desktop(f"""
+[ "${{1:-}}" = "--stop" ] && exit 0
+echo "${{BERINGIA_INSTANCE-unset}}" > {seen}
+echo "BERINGIA_PHASE modules done 1.0"
+echo "BERINGIA_RUN 20261214-000000"
+echo "BERINGIA_PHASE desktop done 2.0"
+""")
+        env = {k: v for k, v in self._env().items() if k != "BERINGIA_INSTANCE"}
+        env.update(extra_env)
+        r = subprocess.run([sys.executable, str(BERINGIA_CLI), *argv, "start", "--json"],
+                           env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return seen.read_text(encoding="utf-8").strip()
+
+    def test_a_start_of_the_one_machine_leaves_the_instance_unset(self):
+        # scripts/lib/env.sh: BERINGIA_INSTANCE unset is one run with all of the machine; 0 or 1 is one of two that
+        # share it, half the CPUs and half the reservation each. The panel's start (no instance asked for) got the
+        # half: 4 CPUs and 4 GiB of 8 (run 20261214-145947, meta.txt "instance=0 (of 2)", ncpus=4).
+        self.assertEqual(self._start_records_instance({}), "unset")
+
+    def test_an_instance_asked_for_is_passed_on(self):
+        self.assertEqual(self._start_records_instance({"BERINGIA_INSTANCE": "1"}), "1")
+        self.assertEqual(self._start_records_instance({"BERINGIA_INSTANCE": "0"}), "0")
+
     def test_status_reports_running_with_run_id(self):
         (self.root / "proc_modules").write_text("beringia_host 1000 0 - Live 0x0" + chr(10), encoding="utf-8")
         (self.state_dir / "desktop.pid").write_text(str(os.getpid()) + chr(10), encoding="utf-8")
