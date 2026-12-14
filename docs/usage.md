@@ -23,10 +23,24 @@ opaque handles. XNU-side code talks to the host through `native/include/beringia
 
 ## Build once
 
+On a new machine (the runtime distribution a release carries, [release.md](release.md)), one command builds
+everything from what the control panel downloaded (the KDK's disk image and Apple's full update package):
+
+```sh
+beringia setup --json --kdk-file Kernel_Debug_Kit_26.5.1_build_25F80.dmg --update-file <Apple's update>.zip
+```
+
+Its steps (`tools/beringia/setup.py`), each skipped when its inputs and output are unchanged, so a stopped setup goes on
+where it stopped: runtime.link (the runtime's prebuilt artifacts into `BERINGIA_WORK`/`BERINGIA_BUILD`), kdk.import
+(the KDK's package checked for Apple's signature, then expanded), key.check, toolchain, xnu.build, kc.link,
+update.unpack, cryptexes (one bootstrap boot runs macOS's own RawImagePatch: `tools/disk/restore-cryptexes.sh`),
+image.build (`tools/disk/build-native.sh`) and image.warm (`tools/disk/warm-golden.sh`). A development tree runs the
+builders itself:
+
 ```sh
 scripts/toolchain/setup.sh      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
 scripts/host/wsl-kernel.sh      # build the running WSL2 kernel's source (the modules need its symbol versions)
-scripts/xnu/prepare.sh          # fetch xnu-12377.1.9 and apply patches/xnu/series
+scripts/xnu/prepare.sh          # fetch xnu-12377.121.6 and apply patches/xnu/series
 scripts/xnu/fakeroot.sh         # header-only SDK root + libfirehose_kernel
 scripts/xnu/build.sh            # build the x86_64 kernel
 scripts/kc/build-full.sh        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
