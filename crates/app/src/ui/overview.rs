@@ -343,7 +343,11 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
             app.act(Action::Start);
         }
         x = r.1.right() + 10.0;
-        let l = rich(format!("{}{}", s.start_opens, s.whole), 12.0, Weight::Regular, p.text2);
+        let mode = match app.model.window_mode() {
+            WindowMode::Whole => s.whole,
+            WindowMode::Borderless => s.borderless,
+        };
+        let l = rich(format!("{}{}", s.start_opens, mode), 12.0, Weight::Regular, p.text2);
         let h = kit::measure(ui, l.clone()).y;
         kit::label_clipped(ui, Pos2::new(x, row.center().y - h / 2.0), (middle_end - x).max(0.0), l);
     } else {
@@ -358,7 +362,7 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
             Pos2::new(x, row.top() + 2.0),
             s.window_mode,
             &[s.whole, s.borderless],
-            0,
+            (app.model.window_mode() == WindowMode::Borderless) as usize,
             middle_end - x,
         ) {
             app.act(Action::SetWindowMode(if i == 0 {

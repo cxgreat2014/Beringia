@@ -17,6 +17,10 @@ pub struct Config {
     pub refresh: u32,
     #[serde(default)]
     pub refresh_options: Vec<u32>,
+    /// display.mode: "desktop" (macOS's desktop in its window) or "borderless" (and display 2's windows as Windows
+    /// windows of their own); "windows" (no desktop window) is set with `beringia config` only
+    #[serde(default = "desktop_mode")]
+    pub mode: String,
     #[serde(default)]
     pub audio_out: Option<String>,
     #[serde(default)]
@@ -35,6 +39,10 @@ pub struct Config {
     /// the memory macOS can have without a change to .wslconfig (`beringia config limits`); 0: not known
     #[serde(default)]
     pub carve_gb: u32,
+}
+
+fn desktop_mode() -> String {
+    "desktop".into()
 }
 
 /// The low carve below 4 GiB that memory.low_gib takes first (docs/config.md: 1–3, default 3).
@@ -69,6 +77,7 @@ impl Config {
             scale: st(&v["display"]["scale"], "default"),
             refresh: n(&v["display"]["refresh"]).unwrap_or(60),
             refresh_options: vec![60, 120, 144],
+            mode: st(&v["display"]["mode"], "desktop"),
             audio_out: opt(&v["sound"]["output"]),
             audio_in: opt(&v["sound"]["input"]),
             mic_on_demand: b(&v["sound"]["mic_on_demand"], true),
@@ -100,6 +109,7 @@ impl Config {
         put(self.height != new.height, "display.height", new.height.to_string());
         put(self.scale != new.scale, "display.scale", new.scale.clone());
         put(self.refresh != new.refresh, "display.refresh", new.refresh.to_string());
+        put(self.mode != new.mode, "display.mode", new.mode.clone());
         put(
             self.audio_out != new.audio_out,
             "sound.output",
@@ -174,6 +184,8 @@ impl Config {
             (self.width, self.height) != (booted.width, booted.height),
             self.scale != booted.scale,
             self.refresh != booted.refresh,
+            // the window's mode and display 2 are made when macOS starts
+            self.mode != booted.mode,
         ]
         .iter()
         .filter(|x| **x)

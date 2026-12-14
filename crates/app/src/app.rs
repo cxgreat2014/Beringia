@@ -187,7 +187,6 @@ impl App {
                 crate::model::Blocked::AlreadyRunning => s.already_running.to_string(),
                 crate::model::Blocked::NotRunning => s.not_running.to_string(),
                 crate::model::Blocked::DiskMissing(path) => format!("{}: {path}", s.disk_missing),
-                crate::model::Blocked::NotAvailable("borderless") => s.na_borderless.to_string(),
                 crate::model::Blocked::NotAvailable(_) => s.na_sleep.to_string(),
             });
         }

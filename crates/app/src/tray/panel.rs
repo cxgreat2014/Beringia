@@ -155,7 +155,7 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
         let mut sx = track.left() + 2.0;
         for (i, it) in items.iter().enumerate() {
             let seg = Rect::from_min_size(Pos2::new(sx, track.top() + 2.0), Vec2::new(ws[i], 24.0));
-            let sel = i == 0;
+            let sel = i == (app.model.window_mode() == WindowMode::Borderless) as usize;
             let resp = ui.interact(seg, ui.scope_id().with(("tray-mode", i)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *it));
             if sel {
@@ -173,7 +173,11 @@ fn screen(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, r: Rect, on: boo
                 },
             );
             if resp.clicked() && !sel {
-                app.act(Action::SetWindowMode(WindowMode::Borderless));
+                app.act(Action::SetWindowMode(if i == 0 {
+                    WindowMode::Whole
+                } else {
+                    WindowMode::Borderless
+                }));
             }
             sx += ws[i];
         }

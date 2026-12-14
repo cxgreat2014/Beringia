@@ -90,6 +90,13 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                     c.refresh = c.refresh_options[i];
                 }
             });
+            l.row(s.window_mode, None, |r: &mut Row| {
+                let keys = ["desktop", "borderless"];
+                let sel = keys.iter().position(|k| *k == c.mode).unwrap_or(0);
+                if let Some(i) = r.segmented(s.window_mode, &[s.whole, s.borderless], sel) {
+                    c.mode = keys[i].into();
+                }
+            });
         });
     });
     cols.right(ui, |ui| {

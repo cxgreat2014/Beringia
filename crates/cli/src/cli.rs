@@ -125,6 +125,9 @@ enum Command {
         /// End the desktop run of this instance, the same orderly way
         #[arg(long)]
         stop: bool,
+        /// Print the desktop window's mode options for this configuration, one a line (the control panel's)
+        #[arg(long, hide = true, conflicts_with = "stop")]
+        window_args: bool,
     },
     /// Say when a booting instance reaches each phase (as the tree's owner; `beringia desktop` runs it)
     #[cfg(unix)]
@@ -900,9 +903,14 @@ pub fn main() -> ExitCode {
             desktop::runner::cmd_status(instance(cli.instance), json) as u8,
         )),
         #[cfg(unix)]
-        Command::Desktop { stop } => {
-            with_env(|env, sys| desktop::desktop::desktop(env, sys, stop).map(|c| ExitCode::from(c as u8)))
-        }
+        Command::Desktop { stop, window_args } => with_env(|env, sys| {
+            if window_args {
+                desktop::desktop::window_args(env)
+            } else {
+                desktop::desktop::desktop(env, sys, stop)
+            }
+            .map(|c| ExitCode::from(c as u8))
+        }),
         #[cfg(unix)]
         Command::Phases { timeout } => {
             Ok(ExitCode::from(

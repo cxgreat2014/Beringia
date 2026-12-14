@@ -716,11 +716,24 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
             .and_then(|o| crate::model::settings::Config::from_cli(&o, None, 0))
             .map(|cfg| cfg.desktop_args())
             .unwrap_or_default();
+        // the window's mode (display.mode) as `beringia desktop` gives it, so that a reopened window is the same one:
+        // borderless, with its way to beringia-displays-agent
+        let mode: Vec<String> = c
+            .output(&["desktop", "--window-args"])
+            .map(|o| {
+                o.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
         match (exe, vm) {
             (Some(exe), Some(vm)) if !vm.is_empty() => {
                 if Command::new(&exe)
                     .args(["--instance", "0", "--vm", &vm])
                     .args(&prefs)
+                    .args(&mode)
                     .spawn()
                     .is_err()
                 {

@@ -219,7 +219,6 @@ pub struct Strings {
     pub loc_encrypted: &'static str,
     pub loc_no_room: &'static str,
     pub loc_ok: &'static str,
-    pub na_borderless: &'static str,
     pub na_sleep: &'static str,
     pub start_opens: &'static str,
     pub ran: &'static str,

@@ -209,7 +209,6 @@ pub static STRINGS: Strings = Strings {
     loc_encrypted: "This folder is EFS-encrypted: the system disk cannot go here",
     loc_no_room: "Not enough room: needs",
     loc_ok: "It can go here; free:",
-    na_borderless: "Borderless windows are not finished yet: there is the whole window only.",
     na_sleep: "A hosted macOS cannot sleep yet: shut it down instead.",
     start_opens: "Opens after start: ",
     ran: "Ran",

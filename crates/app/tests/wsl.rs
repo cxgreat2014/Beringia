@@ -198,19 +198,26 @@ fn the_configuration_from_the_cli() {
     let mut n = c.clone();
     n.memory_gb = 9;
     n.refresh = 144;
+    n.mode = "borderless".into();
     n.on_close_sleep = true;
     let keys = c.changes(&n);
     let want: Vec<(String, String)> = [
         ("memory.low_gib", "3"),
         ("memory.high_gib", "6"),
         ("display.refresh", "144"),
+        ("display.mode", "borderless"),
         ("startup.on_close", "sleep"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     assert_eq!(keys, want);
-    assert_eq!(n.restart_changes(&c), 2, "memory and refresh wait for the next start");
+    assert_eq!(c.mode, "desktop", "display.mode unset: the desktop mode");
+    assert_eq!(
+        n.restart_changes(&c),
+        3,
+        "memory, refresh and the window mode wait for the next start"
+    );
     // the desktop window's flags
     assert_eq!(
         c.desktop_args(),

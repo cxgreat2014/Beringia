@@ -169,6 +169,44 @@ fn settings_changes_are_written() {
     has(&h, &["2 项改动在重启后生效"]);
 }
 
+/// Q-B3: the window mode is display.mode, set on the Configuration page or with the overview's switch, whatever the
+/// power state; a running macOS takes it at its next start.
+#[test]
+fn the_window_mode_is_a_setting() {
+    use beringia_app::model::WindowMode;
+    let mut a = app("demo_running.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    has(&h, &["窗口模式", "整窗", "无边框"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "无边框")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "borderless".into())])]
+    );
+    assert_eq!(h.state().model.window_mode(), WindowMode::Borderless);
+    // the demo's own pending change and this one
+    has(&h, &["2 项改动在重启后生效"]);
+
+    // the overview's switch, macOS off: it says what the next start opens
+    let mut h = harness(app("demo_off.json", true));
+    has(&h, &["启动后打开：整窗"]);
+    h.state_mut().model.config.as_mut().unwrap().mode = "borderless".into();
+    h.run();
+    has(&h, &["启动后打开：无边框"]);
+    // and while it runs, the switch writes it
+    let mut h = harness(app("demo_running.json", true));
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "无边框")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "borderless".into())])]
+    );
+}
+
 /// A click as a mouse makes it: the press and the release in frames of their own.
 fn press_release(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
     let c = h.get_by_role_and_label(role, label).rect().center();

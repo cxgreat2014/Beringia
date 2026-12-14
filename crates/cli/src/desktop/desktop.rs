@@ -84,6 +84,19 @@ pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli:
     .to_vec()
 }
 
+/// `beringia desktop --window-args`: the window's mode options for this instance (display.mode, display.menubar), one
+/// a line: what `beringia desktop` gives the window, for the control panel's reopened window. None in the desktop mode.
+pub fn window_args(env: &Env) -> Result<i32, String> {
+    let (mode, menubar) = display_mode();
+    let (_, _, owner) = owner(env);
+    let bi: u32 = num(env, "bi", 0);
+    let distro = std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
+    for a in window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi) {
+        println!("{a}");
+    }
+    Ok(0)
+}
+
 /// The desktop's boot arguments: the GPU display path's, without Metal and the GPU presents on the software path, and
 /// without the verbose boot's words when BERINGIA_BOOT_VERBOSE=0.
 pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {

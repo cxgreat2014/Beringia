@@ -154,14 +154,17 @@ fn features_not_there_say_so() {
     drain(&mut m, &mut b);
     m.act(Action::Start, &mut b).unwrap();
     drain(&mut m, &mut b);
-    // borderless windows and sleep are not there yet: refused with the reason, never sent
-    assert!(matches!(
-        m.act(Action::SetWindowMode(WindowMode::Borderless), &mut b),
-        Err(Blocked::NotAvailable(_))
-    ));
+    // sleep is not there yet: refused with the reason, never sent
     assert!(matches!(m.act(Action::Sleep, &mut b), Err(Blocked::NotAvailable(_))));
-    assert_eq!(m.act(Action::SetWindowMode(WindowMode::Whole), &mut b), Ok(()));
-    assert_eq!(b.acted, vec![Action::Start, Action::SetWindowMode(WindowMode::Whole)]);
+    // the window mode is the configuration's display.mode (Q-B3), written while macOS runs, for its next start
+    assert_eq!(m.act(Action::SetWindowMode(WindowMode::Borderless), &mut b), Ok(()));
+    assert_eq!(
+        b.acted,
+        vec![
+            Action::Start,
+            Action::Configure(vec![("display.mode".into(), "borderless".into())])
+        ]
+    );
 }
 
 /// G5: macOS's update is offered when the running build is older than the one Beringia supports (manifest.rs), not

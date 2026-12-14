@@ -159,6 +159,11 @@ beringia config set display.mode borderless   # desktop (the default): macOS's d
 sudo beringia desktop
 ```
 
+In the control panel it is 配置 → 显示 → 窗口模式 (整窗 or 无边框), or the switch beside 打开桌面 on the overview: either
+writes `display.mode`, and the next start takes it (a running macOS keeps its mode; the change is counted in the chip
+at the top). A desktop window the panel opens again gets the mode's options from `beringia desktop --window-args`, as
+the one `beringia desktop` starts.
+
 In the borderless mode macOS has a second display, display 2, as large as the Windows screen (all its monitors, at the
 desktop window's DPI) and lying beside display 1, the desktop window's picture. Every macOS window on display 2 is a
 Windows window of its own: at its place on the Windows screen, in macOS's order, with its title in the taskbar and

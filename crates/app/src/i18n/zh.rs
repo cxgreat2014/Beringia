@@ -208,7 +208,6 @@ pub static STRINGS: Strings = Strings {
     loc_encrypted: "这个文件夹开了 EFS 加密，系统盘不能放在这里",
     loc_no_room: "空间不够：需要",
     loc_ok: "可以放在这里，还剩",
-    na_borderless: "无边框窗口还没有完成：现在只有整窗。",
     na_sleep: "托管的 macOS 还不能睡眠：请关机。",
     start_opens: "启动后打开：",
     ran: "运行",

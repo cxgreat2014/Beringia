@@ -17,10 +17,21 @@ pub const HISTORY: usize = 60;
 const LOG_KEEP: usize = 500;
 const FAILED_TAIL: usize = 20;
 
+/// The desktop window's mode: the configuration's display.mode, which macOS's next start takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMode {
     Whole,
     Borderless,
+}
+
+impl WindowMode {
+    /// Its display.mode value.
+    pub fn key(self) -> &'static str {
+        match self {
+            WindowMode::Whole => "desktop",
+            WindowMode::Borderless => "borderless",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -310,6 +321,14 @@ impl Model {
         })
     }
 
+    /// The window mode the configuration has (whole when it is not known, or is the windows-only mode).
+    pub fn window_mode(&self) -> WindowMode {
+        match self.config.as_ref().map(|c| c.mode.as_str()) {
+            Some("borderless") => WindowMode::Borderless,
+            _ => WindowMode::Whole,
+        }
+    }
+
     /// Settings that wait for the next start: those changed since the running macOS started.
     pub fn pending_restart(&self) -> u32 {
         let Some(c) = self.config.as_ref() else { return 0 };
@@ -357,8 +376,21 @@ impl Model {
                     t: 0.0,
                 };
             }
-            // borderless windows: the plan of 2026-12-13 (borderless-windows); sleep: a hosted macOS has none yet
-            Action::SetWindowMode(WindowMode::Borderless) => return Err(Blocked::NotAvailable("borderless")),
+            // the window mode is display.mode, written now and taken by the next start (a running macOS keeps its own)
+            Action::SetWindowMode(m) => {
+                let m = *m;
+                return match self.config.clone() {
+                    Some(mut new) => {
+                        new.mode = m.key().into();
+                        self.configure(new, backend)
+                    }
+                    None => self.act(
+                        Action::Configure(vec![("display.mode".into(), m.key().into())]),
+                        backend,
+                    ),
+                };
+            }
+            // sleep: a hosted macOS has none yet
             Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
             // Windows' side alone: no WSL, no macOS needed
             Action::StartDownloads | Action::PauseDownloads | Action::CheckUpdates | Action::UpdateBeringia => {}
@@ -409,7 +441,7 @@ impl Model {
                     return Err(Blocked::AlreadyRunning);
                 }
             }
-            Action::Shutdown | Action::Restart | Action::OpenDesktop | Action::SetWindowMode(_) => {
+            Action::Shutdown | Action::Restart | Action::OpenDesktop => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
                 }
