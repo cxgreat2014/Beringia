@@ -2,7 +2,7 @@
 //! The screens against the design canvas, measured: every text the window draws (its galleys, from one frame's
 //! shapes) with its box, size, family and color, at the canvas's window size (1168 × 728: the artboard's 1240 × 800
 //! less its 36-point desktop margin). `FID_DIR=<dir> cargo test --test fidelity -- --ignored --nocapture` writes
-//! <dir>/<Screen>[Dark].json; the canvas's side is r0's fid/ref2/boxes (Edge, the same font files).
+//! <dir>/<Screen>[Dark].json (FID_PPP=1.5: at 150 %); the canvas's side is r0's fid/ref2/boxes (Edge, the same font files).
 use std::path::PathBuf;
 
 use beringia_app::app::{App, Page};
@@ -22,19 +22,30 @@ fn app(script: &str, light: bool) -> App {
     a
 }
 
+/// The display's scale (FID_PPP, default 1): the layout is in points, the same at 125 % and 150 %.
+fn ppp() -> f32 {
+    std::env::var("FID_PPP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0)
+}
+
 fn screen(script: &str, light: bool, page: Page, dev: bool) -> Harness<'static, App> {
     let mut a = app(script, light);
     a.state.page = page;
     a.state.dev_mode = dev;
-    let mut h = Harness::builder().with_size(WINDOW).build_ui_state(
-        |ui, a: &mut App| {
-            let r = ui.ctx().content_rect();
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            child.set_clip_rect(r);
-            a.frame(&mut child);
-        },
-        a,
-    );
+    let mut h = Harness::builder()
+        .with_size(WINDOW)
+        .with_pixels_per_point(ppp())
+        .build_ui_state(
+            |ui, a: &mut App| {
+                let r = ui.ctx().content_rect();
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                child.set_clip_rect(r);
+                a.frame(&mut child);
+            },
+            a,
+        );
     for _ in 0..8 {
         h.run();
     }
@@ -45,6 +56,7 @@ fn screen(script: &str, light: bool, page: Page, dev: bool) -> Harness<'static, 
 fn tray(script: &str, light: bool) -> Harness<'static, App> {
     let mut h = Harness::builder()
         .with_size(egui::Vec2::from(beringia_app::tray::panel::SIZE))
+        .with_pixels_per_point(ppp())
         .build_ui_state(
             // the whole window, as main.rs's CentralPanel with Frame::NONE (the harness's own has a margin of 8)
             |ui, a: &mut App| {
