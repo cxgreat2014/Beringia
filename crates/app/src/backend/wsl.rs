@@ -301,8 +301,6 @@ impl WslBackend {
                         Event::Status { state, run_id } if state == "running" && !run_id.is_empty() => {
                             if following.as_deref() != Some(run_id.as_str()) {
                                 following = Some(run_id.clone());
-                                let (c3, t3) = (c.clone(), t.clone());
-                                std::thread::spawn(move || grow_container(&c3, &t3));
                                 let (c2, t2, run) = (c.clone(), t.clone(), run_id.clone());
                                 std::thread::spawn(move || {
                                     let args = ["logs", "--follow", run.as_str(), "-n", "20", "--json"];
@@ -892,7 +890,7 @@ fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
                 if let Err(e) = crate::vhdx::resize(Path::new(ch.top()), bytes) {
                     return log(format!("not grown: {e}"));
                 }
-                // macOS grows its container after its next start (grow_container)
+                // macOS grows its container after its next start (scripts/run/desktop.sh: beringia disk grow)
                 let _ = c.output(&["config", "set", "disk.grow_pending", "true"]);
                 log(format!(
                     "grown to {} GB; macOS takes it after its next start",
@@ -907,39 +905,6 @@ fn disk_action(c: &WslCommand, t: &Sender<Event>, a: Action) {
         let _ = (c, a);
         log("the system disk is Windows'".into());
     }
-}
-
-/// macOS's side of growing: once a run is up after the disk grew, the APFS container takes the new space
-/// (`diskutil apfs resizeContainer <the container of /> 0`), then disk.grow_pending is cleared.
-fn grow_container(c: &WslCommand, t: &Sender<Event>) {
-    if c.output(&["config", "get", "disk.grow_pending"])
-        .map(|o| o.trim() == "true")
-        != Some(true)
-    {
-        return;
-    }
-    let script = "c=$(diskutil info -plist / | plutil -extract APFSContainerReference raw -) && \
-                  diskutil apfs resizeContainer \"$c\" 0";
-    // the channel answers some time after the run is up: a few tries
-    let mut r = None;
-    for _ in 0..10 {
-        r = c.output(&["exec", "-u", "root", "-n", "--", "/bin/sh", "-c", script]);
-        if r.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(30));
-    }
-    let line = match r {
-        Some(out) => {
-            let _ = c.output(&["config", "set", "disk.grow_pending", "false"]);
-            format!(
-                "disk: macOS took the new space: {}",
-                out.lines().last().unwrap_or("").trim()
-            )
-        }
-        None => "disk: macOS did not take the new space yet (diskutil apfs resizeContainer failed)".into(),
-    };
-    let _ = t.send(Event::Log { lines: vec![line] });
 }
 
 /// At Start, automatic snapshots on and none today: one, then the automatic ones beyond seven deleted.

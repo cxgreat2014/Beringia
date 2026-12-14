@@ -136,6 +136,9 @@ while :; do
 		python3 -I "$root/tools/debug/fbshot.py" --series "$run_dir" fb-desktop.png > /dev/null ||
 			log "the screenshot of the desktop failed"
 		log "macOS is up (run $run_id). Close its window, press Ctrl-C here or run $0 --stop to end it."
+		# the user's disk grew (or is larger than the image): macOS's container takes the space (disk.grow_pending)
+		[ -z "${BERINGIA_SYSTEM_UUID:-}" ] ||
+			runuser -u "$owner" -- python3 -I "$root/tools/beringia/beringia" disk grow > "$log_dir/grow.log" 2>&1 &
 	fi
 	kill -0 "$display_window_pid" 2> /dev/null || { log "the window was closed"; break; }
 	beringia_active || { log "the run ended by itself"; break; }

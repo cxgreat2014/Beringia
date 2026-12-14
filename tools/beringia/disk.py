@@ -12,6 +12,9 @@ a bare APFS container (macOS boots it as rd=disk0, no partition table), and the 
                                          made (BYTES: its size, which names it), and record its UUID in the config;
                                          a disk larger than the image is taken by macOS at its first start
                                          (disk.grow_pending)
+    disk.py grow                         when disk.grow_pending: macOS's container takes the disk's space (diskutil
+                                         apfs resizeContainer over the console channel); scripts/run/desktop.sh
+                                         runs it once a run on the user's disk is up
 
 The boot of a user's disk: scripts/run/desktop.sh with BERINGIA_SYSTEM_UUID set boots the device as it is
 (BERINGIA_DISK_MODE=device in scripts/run/disk-copy.sh), and its writes stay; tests and experiments boot snapshots of
@@ -166,6 +169,49 @@ def cmd_init(a):
     return 0
 
 
+# macOS's side of a larger disk: the container of / takes all of its physical store
+GROW_SCRIPT = 'c=$(diskutil info -plist / | plutil -extract APFSContainerReference raw -) && diskutil apfs resizeContainer "$c" 0'
+
+
+def grow(run_exec, config_path=None, tries=10, wait=30, sleep=None):
+    """When disk.grow_pending says so, macOS's container takes the disk's new space; the flag goes only when that
+    worked (else the next start tries again). run_exec(script) -> (returncode, output) runs a shell script as root
+    in macOS (the console channel answers some time after the desktop: a few tries)."""
+    import time
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import config as bconfig
+    sleep = sleep or time.sleep
+    if not bconfig.load_config(config_path)["disk"]["grow_pending"]:
+        return {"grown": False, "pending": False}
+    out = ""
+    for i in range(tries):
+        rc, out = run_exec(GROW_SCRIPT)
+        if rc == 0:
+            bconfig.set_value("disk.grow_pending", False, config_path)
+            lines = [l for l in out.splitlines() if l.strip()]
+            return {"grown": True, "line": lines[-1].strip() if lines else ""}
+        if i + 1 < tries:
+            sleep(wait)
+    return {"grown": False, "pending": True, "error": out.strip()[-300:]}
+
+
+def cmd_grow(a):
+    cli = os.path.join(os.path.dirname(os.path.realpath(__file__)), "beringia")
+
+    def run_exec(script):
+        try:
+            r = subprocess.run([sys.executable, "-I", cli, "exec", "-u", "root", "-n", "--", "/bin/sh", "-c", script],
+                               capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            return 1, "the console channel did not answer in 600 s"
+        return r.returncode, r.stdout + r.stderr
+    out = grow(run_exec, getattr(a, "config_path", None))
+    print(json.dumps(out))
+    return 0 if out.get("grown") or not out.get("pending") else 1
+
+
 def main(argv=None, config_path=None):
     ap = argparse.ArgumentParser(prog="beringia disk")
     sub = ap.add_subparsers(dest="op", required=True)
@@ -176,9 +222,10 @@ def main(argv=None, config_path=None):
     i = sub.add_parser("init")
     i.add_argument("device")
     i.add_argument("--size", type=int, required=True)
+    sub.add_parser("grow")
     a = ap.parse_args(argv)
     a.config_path = config_path
-    return {"find": cmd_find, "status": cmd_status, "init": cmd_init}[a.op](a)
+    return {"find": cmd_find, "status": cmd_status, "init": cmd_init, "grow": cmd_grow}[a.op](a)
 
 
 if __name__ == "__main__":

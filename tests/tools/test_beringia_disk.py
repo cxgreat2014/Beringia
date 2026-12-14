@@ -99,5 +99,49 @@ class InitConfig(unittest.TestCase):
                              ("03c24244-fcb6-4a31-8ad6-c028226167c4", True))
 
 
+
+class Grow(unittest.TestCase):
+    """disk grow, at the start after the disk grew (or a new disk larger than the image): macOS's container takes the
+    space (diskutil apfs resizeContainer over the console channel), and the flag goes only when that worked."""
+    def setUp(self):
+        import tempfile
+        import config as bconfig
+        self.bconfig = bconfig
+        self.d = tempfile.TemporaryDirectory()
+        self.path = str(pathlib.Path(self.d.name) / "config.toml")
+        self.calls = []
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def run_grow(self, pending, answers):
+        self.bconfig.set_value("disk.grow_pending", pending, self.path)
+        it = iter(answers)
+
+        def run_exec(script):
+            self.calls.append(script)
+            return next(it)
+        out = disk.grow(run_exec, self.path, tries=3, wait=0, sleep=lambda s: None)
+        return out, self.bconfig.load_config(self.path)["disk"]["grow_pending"]
+
+    def test_nothing_pending_runs_nothing(self):
+        out, pending = self.run_grow(False, [])
+        self.assertEqual((out["grown"], pending, self.calls), (False, False, []))
+
+    def test_the_container_takes_the_space_and_the_flag_goes(self):
+        out, pending = self.run_grow(True, [(0, "Finished APFS operation")])
+        self.assertEqual((out["grown"], pending), (True, False))
+        self.assertIn("resizeContainer", self.calls[0])
+
+    def test_a_channel_not_answering_yet_is_tried_again(self):
+        out, pending = self.run_grow(True, [(1, "did not answer"), (0, "Finished APFS operation")])
+        self.assertEqual((out["grown"], pending, len(self.calls)), (True, False, 2))
+
+    def test_failing_every_time_keeps_the_flag_for_the_next_start(self):
+        out, pending = self.run_grow(True, [(1, "no")] * 3)
+        self.assertEqual((out["grown"], pending, len(self.calls)), (False, True, 3))
+        self.assertIn("no", out["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
