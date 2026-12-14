@@ -55,9 +55,20 @@ mkdir -p "$BERINGIA_STATE"
 exec 8>"$BERINGIA_STATE/experiment.lock"
 flock -n 8 || die "another experiment.sh is running ($BERINGIA_STATE/experiment.lock)"
 beringia_active && die "a run of instance $bi is still active: end it with${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh"
-# boot.sh runs with BERINGIA_NO_BUILD=1 below: the modules must be built (as the tree's owner) before the disk copy.
+# boot.sh runs with BERINGIA_NO_BUILD=1 below, so the modules are built here, before the disk copy, as the tree's
+# owner (root-owned objects break the owner's next build). Built, not only found: the runs of 2026-12-14 loaded the
+# loader of 12-13 (its build failed unseen once the host module gained a symbol), which answered the disk's unmaps with
+# EINVAL. make rebuilds only what changed; a failed build ends the experiment.
+owner=$(stat -c %U "$BERINGIA_ROOT")
+for d in native/linux/host native/linux/loader; do
+	if [ "$owner" != root ]; then
+		runuser -u "$owner" -- make -s -C "$BERINGIA_ROOT/$d" KDIR="$LINUX_KDIR" > /dev/null
+	else
+		make -s -C "$BERINGIA_ROOT/$d" KDIR="$LINUX_KDIR" > /dev/null
+	fi || die "building $d failed (make -C $d KDIR=\$LINUX_KDIR as $owner shows why)"
+done
 for m in "native/linux/host/$BERINGIA_HOST_MOD.ko" "native/linux/loader/$BERINGIA_XNU_MOD.ko"; do
-	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m: build the modules first (make -C native/linux/host KDIR=\$LINUX_KDIR; the same for loader)"
+	[ -f "$BERINGIA_ROOT/$m" ] || die "no $m after the build"
 done
 root=$BERINGIA_ROOT
 cache=${BERINGIA_DYLD_CACHE:-$BERINGIA_ASSETS/final-root/System/Library/dyld/dyld_shared_cache_x86_64h}
