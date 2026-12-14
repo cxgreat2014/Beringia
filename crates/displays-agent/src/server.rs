@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The agent's socket: any number of clients (the presenter through `--ctl`, a test), each read on a thread of its own;
+//! the platform's work stays on the caller's thread (macOS wants CoreGraphics and AX on the main thread, whose run
+//! loop `pump` turns).
+use crate::agent::{Agent, Platform};
+use beringia_displays::proto::{format, Msg, Reader};
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+enum Ev {
+    New(u64, UnixStream),
+    Msg(Msg),
+    Bad(u64, String),
+    Closed(u64),
+}
+
+pub struct Server {
+    rx: Receiver<Ev>,
+    clients: HashMap<u64, UnixStream>,
+}
+
+fn read_client(id: u64, s: UnixStream, tx: Sender<Ev>) {
+    let mut r = Reader::new();
+    for line in BufReader::new(s).lines() {
+        let Ok(line) = line else { break };
+        let ev = match r.push(&line) {
+            Ok(Some(m)) => Ev::Msg(m),
+            Ok(None) => continue,
+            Err(e) => Ev::Bad(id, e.to_string()),
+        };
+        if tx.send(ev).is_err() {
+            return;
+        }
+    }
+    let _ = tx.send(Ev::Closed(id));
+}
+
+/// Listen on `path` (a stale socket is replaced), owner only.
+pub fn listen(path: &Path) -> io::Result<Server> {
+    let _ = std::fs::remove_file(path);
+    let l = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        for (id, s) in l.incoming().flatten().enumerate() {
+            let id = id as u64;
+            let Ok(r) = s.try_clone() else { continue };
+            let t = tx.clone();
+            thread::spawn(move || read_client(id, r, t));
+            if tx.send(Ev::New(id, s)).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(Server {
+        rx,
+        clients: HashMap::new(),
+    })
+}
+
+impl Server {
+    fn send(&mut self, id: u64, m: &Msg) {
+        let text = format(m);
+        if let Some(s) = self.clients.get_mut(&id) {
+            if s.write_all(text.as_bytes()).is_err() {
+                self.clients.remove(&id);
+            }
+        }
+    }
+
+    pub fn broadcast(&mut self, m: &Msg) {
+        let ids: Vec<u64> = self.clients.keys().copied().collect();
+        for id in ids {
+            self.send(id, m);
+        }
+    }
+
+    /// Everything the clients sent since the last call; problems for the log.
+    pub fn step<P: Platform>(&mut self, agent: &mut Agent<P>, log: &mut impl FnMut(&str)) {
+        while let Ok(ev) = self.rx.try_recv() {
+            match ev {
+                Ev::New(id, s) => {
+                    self.clients.insert(id, s);
+                    for m in agent.hello() {
+                        self.send(id, &m);
+                    }
+                }
+                Ev::Msg(m) => {
+                    for r in agent.handle(m) {
+                        self.broadcast(&r);
+                    }
+                }
+                Ev::Bad(id, e) => log(&format!("client {id}: {e}")),
+                Ev::Closed(id) => {
+                    if let Some(s) = self.clients.remove(&id) {
+                        let _ = s.shutdown(std::net::Shutdown::Both);
+                    }
+                }
+            }
+            for e in agent.errors.drain(..) {
+                log(&e);
+            }
+        }
+    }
+}
+
+/// Serve until `stop`: `pump` turns the platform's run loop for up to the time given; display 2's windows are read
+/// every `every`; at the end every client gets `gone`.
+pub fn run<P: Platform>(
+    srv: &mut Server,
+    agent: &mut Agent<P>,
+    stop: &AtomicBool,
+    every: Duration,
+    mut pump: impl FnMut(Duration),
+    mut log: impl FnMut(&str),
+) {
+    let mut polled = Instant::now();
+    while !stop.load(Ordering::SeqCst) {
+        pump(Duration::from_millis(20));
+        srv.step(agent, &mut log);
+        if polled.elapsed() >= every {
+            polled = Instant::now();
+            if let Some(m) = agent.poll() {
+                srv.broadcast(&m);
+            }
+        }
+    }
+    srv.broadcast(&Msg::Gone);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tests::{layout, textedit, Fake};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_client_gets_display_2_its_windows_and_gone_at_the_end() {
+        let dir = std::env::temp_dir().join(format!("beringia-displays-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let mut srv = listen(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let t = thread::spawn(move || {
+            let mut a = Agent::new(Fake {
+                wins: vec![textedit(1500.0)],
+                ..Default::default()
+            });
+            run(&mut srv, &mut a, &st, Duration::from_millis(30), thread::sleep, |_| {});
+        });
+        let mut c = UnixStream::connect(&path).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c.write_all(format(&layout()).as_bytes()).unwrap();
+        let mut lines = BufReader::new(c.try_clone().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "display 2560 1440 1280 0 4128833");
+        assert_eq!(lines.next().unwrap().unwrap(), "windows 1 1");
+        assert_eq!(lines.next().unwrap().unwrap(), "w 37 527 0 220 300 603 505 0 Untitled");
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(lines.next().unwrap().unwrap(), "gone");
+        t.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
