@@ -319,12 +319,17 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         let _ = fs::create_dir_all(sys.path(&win_run));
         arm = format!("{win_run}/armed");
         let now: u64 = sys.text("date", ["+%s"]).and_then(|s| s.parse().ok()).unwrap_or(0);
+        // the watchdog runs it with `wsl -u root -e`: this program, as it booted the run
+        let stop = format!(
+            "{} stop --run",
+            std::env::current_exe().map_err(|e| e.to_string())?.display()
+        );
         let lines = format!(
             "run_id={run_id}\ninstance={bi}\nrun_dir={}\nrun_dir_wsl={run_dir}\ndistro={}\nexpires={}\nstop_script={}\n",
             sys.text("wslpath", ["-w", &run_dir]).unwrap_or_default(),
             machine::wsl_distro(sys),
             now + num::<u64>(env, "BERINGIA_WATCH_MINUTES", 60) * 60,
-            env.root().join("scripts/run/stop.sh").display()
+            stop,
         );
         let tmp = sys.path(format!("{arm}.tmp"));
         fs::write(&tmp, lines)

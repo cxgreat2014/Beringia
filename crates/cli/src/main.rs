@@ -16,6 +16,8 @@ mod desktop;
 #[cfg(unix)]
 mod host_check;
 #[cfg(unix)]
+mod install;
+#[cfg(unix)]
 mod panel;
 #[cfg(unix)]
 mod run;
@@ -189,10 +191,33 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
-    /// A command not yet moved from tools/beringia/beringia (Python): run there
+    /// A new machine's preparation, step by step and resumable: runtime, KDK, key, toolchain, XNU, kernel collection,
+    /// the update, its cryptexes, the image and its warm-up (crates/cli/src/install/setup.rs)
     #[cfg(unix)]
-    #[command(external_subcommand)]
-    Python(Vec<String>),
+    Setup {
+        /// One JSON line per step event
+        #[arg(long)]
+        json: bool,
+        /// Only this step
+        #[arg(long)]
+        only: Option<String>,
+        /// The KDK's .dmg (or KernelDebugKit.pkg), for kdk.import
+        #[arg(long)]
+        kdk_file: Option<String>,
+        /// Apple's full update package (.zip), for update.unpack
+        #[arg(long)]
+        update_file: Option<String>,
+        /// Another configuration file
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// macOS's updates on the user's system
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Macos {
+        #[command(subcommand)]
+        command: MacosCommand,
+    },
     /// A run's disk, made from the golden image
     #[cfg(unix)]
     #[command(arg_required_else_help = true)]
@@ -266,6 +291,37 @@ enum DiskCommand {
     Copy { run_id: String },
     /// The path of RUN_ID's disk, made again from its files if needed (a snapshot is gone after a restart of WSL)
     Attach { run_id: String },
+    /// The user's system disk: the attached device holding the APFS container UUID (exit 1: not attached)
+    Find { uuid: String },
+    /// The configured system disk: its UUID, device, whether attached
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// (root) The golden image onto the disk just attached and made (SIZE names it); its UUID recorded
+    Init {
+        device: String,
+        #[arg(long)]
+        size: u64,
+    },
+    /// When disk.grow_pending: macOS's container takes the disk's space (over the console channel)
+    Grow,
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum MacosCommand {
+    /// Install a macOS update over the user's system (macOS off, the disk attached)
+    Install {
+        /// The update's build, e.g. 25F80
+        #[arg(long)]
+        build: String,
+        /// Apple's full update package (not needed once unpacked)
+        #[arg(long)]
+        zip: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[cfg(unix)]
@@ -488,16 +544,58 @@ fn main() -> ExitCode {
                 .map_err(|e| (1, e))
         }
         #[cfg(unix)]
-        Command::Python(args) => python_cli(&args),
-        #[cfg(unix)]
-        Command::Disk { command } => with_env(|env, sys| {
-            let path = match command {
-                DiskCommand::Copy { run_id } => run::disk::copy(env, sys, &run_id)?,
-                DiskCommand::Attach { run_id } => run::disk::attach(env, sys, &run_id)?,
+        Command::Setup {
+            json,
+            only,
+            kdk_file,
+            update_file,
+            config,
+        } => {
+            if let Some(f) = &config {
+                std::env::set_var("BERINGIA_CONFIG", f);
+            }
+            let a = install::setup::Args {
+                json,
+                only,
+                kdk_file,
+                update_file,
             };
-            println!("{path}");
-            Ok(ExitCode::SUCCESS)
-        }),
+            with_env(|env, _| Ok(ExitCode::from(install::setup::cmd_setup(env, &a) as u8)))
+        }
+        #[cfg(unix)]
+        Command::Macos {
+            command: MacosCommand::Install { build, zip, json },
+        } => {
+            if install::euid() != 0 {
+                // the restore's boot and the System volume's writing are root's
+                Err((1, install::again_as_root("BERINGIA_CONFIG,BERINGIA_INSTANCE")))
+            } else {
+                with_env(|env, _| {
+                    Ok(ExitCode::from(
+                        install::update::cmd_install(env, &build, zip.as_deref(), json) as u8,
+                    ))
+                })
+            }
+        }
+        #[cfg(unix)]
+        Command::Disk { command } => match command {
+            DiskCommand::Copy { run_id } => with_env(|env, sys| {
+                println!("{}", run::disk::copy(env, sys, &run_id)?);
+                Ok(ExitCode::SUCCESS)
+            }),
+            DiskCommand::Attach { run_id } => with_env(|env, sys| {
+                println!("{}", run::disk::attach(env, sys, &run_id)?);
+                Ok(ExitCode::SUCCESS)
+            }),
+            DiskCommand::Find { uuid } => Ok(ExitCode::from(install::user_disk::cmd_find(&uuid) as u8)),
+            DiskCommand::Status { json } => {
+                with_env(|env, _| Ok(ExitCode::from(install::user_disk::cmd_status(env, json) as u8)))
+            }
+            DiskCommand::Init { device, size } => {
+                with_env(|env, _| Ok(ExitCode::from(install::user_disk::cmd_init(env, &device, size) as u8)))
+            }
+            DiskCommand::Grow => Ok(ExitCode::from(install::user_disk::cmd_grow() as u8)),
+        },
         #[cfg(unix)]
         Command::Experiment { options } => match run::experiment::parse(&options) {
             Ok(o) => with_env(|env, sys| run::experiment::experiment(env, sys, &o).map(|()| ExitCode::SUCCESS)),
@@ -598,31 +696,6 @@ fn instance(asked: Option<u32>) -> u32 {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
     })
-}
-
-/// The commands still in tools/beringia/beringia (Python) until they move: run there with the same arguments.
-#[cfg(unix)]
-fn python_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
-    use std::os::unix::process::CommandExt;
-    let cli = settings::repo_root().join("tools/beringia/beringia");
-    if !cli.is_file() {
-        return Err((
-            2,
-            format!("unknown command {}", args.first().map_or("", String::as_str)),
-        ));
-    }
-    let mut argv: Vec<String> = std::env::args().skip(1).collect();
-    // the global options stay in front, as the Python command takes them
-    if let Some(i) = argv.iter().position(|a| Some(a) == args.first()) {
-        argv.truncate(i);
-    }
-    argv.extend(args.iter().cloned());
-    let e = std::process::Command::new("python3")
-        .arg("-I")
-        .arg(&cli)
-        .args(&argv)
-        .exec();
-    Err((1, format!("python3: {e}")))
 }
 
 /// A run command with the configuration and the machine: its errors are "error: ..." with exit 1, as the scripts'.

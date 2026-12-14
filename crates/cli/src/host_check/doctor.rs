@@ -461,7 +461,7 @@ fn check_macos_assets(s: &Settings, build: &str) -> Item {
 }
 
 /// The KDK's build from its plists (an XML plist's string value of one of the keys), else from its path.
-fn detect_kdk_build(kdk: &Path, build: &str) -> String {
+pub fn detect_kdk_build(kdk: &Path, build: &str) -> String {
     for cand in [
         kdk.join("Info.plist"),
         kdk.join("System/Library/CoreServices/SystemVersion.plist"),

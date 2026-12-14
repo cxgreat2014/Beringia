@@ -1,0 +1,833 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `beringia setup [--json] [--only STEP]`: a new machine, from what the control panel downloaded (the KDK's .dmg,
+//! Apple's full update package) to the warm golden image every run boots: the runtime's artifacts linked; the KDK
+//! imported (Apple's signature checked); the DSMOS key checked; the Darwin toolchain, XNU and the kernel collection
+//! built here (ADR 0014: nothing built from the KDK is shipped); the update unpacked; its cryptexes restored; the
+//! native image built and warmed. The last three are root's (through sudo).
+//!
+//! Each step that finished writes a stamp (its inputs' hash, its output and the output's hash) in
+//! BERINGIA_SETUP_STATE_DIR, else BERINGIA_WORK/setup-stamps; a step whose inputs and output did not change is skipped.
+//! The hashes are tools/beringia/setup.py's, so the stamps it wrote stay good.
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::{run_lines, sudo_argv, Event};
+
+pub const STEPS: [&str; 10] = [
+    "runtime.link",
+    "kdk.import",
+    "key.check",
+    "toolchain",
+    "xnu.build",
+    "kc.link",
+    "update.unpack",
+    "cryptexes",
+    "image.build",
+    "image.warm",
+];
+
+/// Where setup reads and writes: the settings a run reads (`beringia env`).
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub repo: PathBuf,
+    pub work: PathBuf,
+    pub assets: PathBuf,
+    pub kdk: PathBuf,
+    pub osk: Option<PathBuf>,
+    pub build: PathBuf,
+    pub macos_build: String,
+}
+
+impl Paths {
+    pub fn from_env(env: &beringia_core::Env) -> Paths {
+        let get = |k: &str| env.get(k).unwrap_or("").to_string();
+        let osk = get("BERINGIA_OSK_FILE");
+        Paths {
+            repo: env.root().to_path_buf(),
+            work: PathBuf::from(get("BERINGIA_WORK")),
+            assets: PathBuf::from(get("BERINGIA_ASSETS")),
+            kdk: PathBuf::from(get("BERINGIA_KDK")),
+            osk: (!osk.is_empty()).then(|| PathBuf::from(osk)),
+            build: env
+                .build()
+                .unwrap_or_else(|_| PathBuf::from(get("BERINGIA_WORK")).join("build")),
+            macos_build: get("MACOS_BUILD"),
+        }
+    }
+}
+
+/// The downloads given once (--kdk-file, --update-file), kept for the next run.
+#[derive(Debug, Clone, Default)]
+pub struct Inputs {
+    pub kdk_file: Option<String>,
+    pub update_file: Option<String>,
+}
+
+fn hex(d: &[u8]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn mtime_ns(m: &std::fs::Metadata) -> i128 {
+    use std::os::unix::fs::MetadataExt;
+    m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128
+}
+
+/// What a path holds, as setup.py's _hash_path: a small file's bytes; a large one's size, time and first and last
+/// 64 KiB; a directory's entries' names, sizes and times; "missing".
+pub fn hash_path(p: Option<&Path>) -> String {
+    let Some(p) = p.filter(|p| p.exists()) else {
+        return "missing".into();
+    };
+    let Ok(m) = std::fs::metadata(p) else {
+        return "missing".into();
+    };
+    if m.is_file() {
+        if m.len() <= 32 << 20 {
+            return hex(&Sha256::digest(std::fs::read(p).unwrap_or_default()));
+        }
+        let mut h = Sha256::new();
+        h.update(format!("{}:{}", m.len(), mtime_ns(&m)).as_bytes());
+        if let Ok(mut f) = std::fs::File::open(p) {
+            let mut buf = vec![0u8; 65536];
+            let n = f.read(&mut buf).unwrap_or(0);
+            h.update(&buf[..n]);
+            let _ = f.seek(SeekFrom::Start(m.len().saturating_sub(65536)));
+            let mut tail = Vec::new();
+            let _ = f.take(65536).read_to_end(&mut tail);
+            h.update(&tail);
+        }
+        return hex(&h.finalize());
+    }
+    let mut h = Sha256::new();
+    let mut names: Vec<_> = std::fs::read_dir(p)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    names.sort_by_key(|c: &PathBuf| c.file_name().map(|n| n.to_os_string()));
+    for c in names {
+        let name = c
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match std::fs::metadata(&c) {
+            Ok(m) => h.update(format!("{name}:{}:{}", m.len(), mtime_ns(&m)).as_bytes()),
+            Err(_) => h.update(name.as_bytes()),
+        }
+    }
+    hex(&h.finalize())
+}
+
+pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
+    let mut h = Sha256::new();
+    h.update(step.as_bytes());
+    let ota = p.assets.join("ota/AssetData");
+    let hp = |x: &Path| hash_path(Some(x));
+    match step {
+        "runtime.link" => {
+            h.update(hp(&p.repo.join("RELEASE")));
+            h.update(format!("{}{}", p.work.display(), p.build.display()));
+        }
+        "kdk.import" => {
+            h.update(p.kdk.display().to_string());
+            h.update(hp(&p.kdk.join("System/Library/Extensions")));
+        }
+        "key.check" => {
+            h.update(p.osk.as_ref().map(|o| o.display().to_string()).unwrap_or_default());
+            h.update(hash_path(p.osk.as_deref()));
+        }
+        "toolchain" => h.update(hp(&p.repo.join("scripts/toolchain/setup.sh"))),
+        "xnu.build" => {
+            h.update(hp(&p.kdk));
+            h.update(hp(&p.repo.join("patches/xnu/series")));
+        }
+        "kc.link" => {
+            h.update(hp(&p.kdk.join("System/Library/Extensions")));
+            h.update(hp(&p.repo.join("scripts/kc/full-system.kexts")));
+        }
+        "update.unpack" => {
+            h.update(inputs.update_file.clone().unwrap_or_default());
+            h.update(hp(&ota.join("payloadv2")));
+        }
+        "cryptexes" => h.update(hp(&ota.join("payloadv2/image_patches"))),
+        "image.build" => {
+            h.update(hp(&p.assets.join("cryptex1")));
+            h.update(hp(&ota.join("payloadv2")));
+        }
+        "image.warm" => {
+            h.update(hp(&p.assets.join("system.container.img")));
+            h.update(hash_path(p.osk.as_deref()));
+        }
+        _ => {}
+    }
+    hex(&h.finalize())
+}
+
+/// The runtime package's prebuilt artifacts (`cargo xtask release`: prebuilt/LINKS lists them, as work/... and
+/// build/...) linked where the scripts look for them; dzn's ICD manifest written for where its library is. A link of
+/// an older runtime is replaced; a file or directory of the user's own is kept. Returns what was done.
+pub fn link_runtime(prebuilt: &Path, work: &Path, build: &Path) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    let links = std::fs::read_to_string(prebuilt.join("LINKS")).map_err(|e| format!("prebuilt/LINKS: {e}"))?;
+    for line in links.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (top, rest) = line.split_once('/').unwrap_or((line, ""));
+        let root = match top {
+            "work" => work,
+            "build" => build,
+            _ => return Err(format!("prebuilt/LINKS: '{line}' is not under work/ or build/")),
+        };
+        if rest.is_empty() || rest.split('/').any(|c| c == "..") {
+            return Err(format!("prebuilt/LINKS: '{line}' is not under work/ or build/"));
+        }
+        let (src, dst) = (prebuilt.join(line), root.join(rest));
+        if dst.is_symlink() {
+            std::fs::remove_file(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else if dst.exists() {
+            done.push(format!("kept {}", dst.display()));
+            continue;
+        }
+        if let Some(d) = dst.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        std::os::unix::fs::symlink(&src, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        done.push(format!("linked {}", dst.display()));
+    }
+    let lib = prebuilt.join("work/gpu/dzn/install/lib/libvulkan_dzn.so");
+    if lib.exists() {
+        let dir = work.join("gpu/dzn");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let icd = format!(
+            "{{\n    \"ICD\": {{\n        \"api_version\": \"1.1.363\",\n        \"library_arch\": \"64\",\n        \"library_path\": {}\n    }},\n    \"file_format_version\": \"1.0.1\"\n}}\n",
+            json!(lib.display().to_string())
+        );
+        std::fs::write(dir.join("dzn_icd.json"), icd).map_err(|e| e.to_string())?;
+        done.push(format!("wrote {}", dir.join("dzn_icd.json").display()));
+    }
+    Ok(done)
+}
+
+/// "BERINGIA_PROGRESS 0.42 message" in a script's output: (0.42, the message, else the line).
+fn progress_of(line: &str) -> Option<(f64, String)> {
+    let at = line.find("BERINGIA_PROGRESS")?;
+    let rest = &line[at + "BERINGIA_PROGRESS".len()..];
+    let trimmed = rest.trim_start();
+    if trimmed.len() == rest.len() {
+        return None;
+    }
+    let n = trimmed
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(trimmed.len());
+    if n == 0 {
+        return None;
+    }
+    let v: f64 = trimmed[..n].parse().ok()?;
+    let msg = trimmed[n..].trim_start();
+    Some((
+        v.clamp(0.0, 1.0),
+        if msg.is_empty() {
+            line.to_string()
+        } else {
+            msg.to_string()
+        },
+    ))
+}
+
+/// The commands of image.warm: a failed try's leftovers cleared (warm-golden.sh keeps its half-done .tmp "for a look"
+/// and refuses while it exists), then warm-golden.sh.
+pub fn warm_commands(repo: &Path, assets: &Path) -> [Vec<String>; 2] {
+    let out = assets.join("system.warm.img").display().to_string();
+    [
+        vec![
+            "bash".into(),
+            "-c".into(),
+            r#"for f in "$1" "$1.tmp"; do if [ -e "$f" ]; then chattr -i "$f" 2> /dev/null; fi; done; rm -f "$1" "$1.tmp" "$1.provenance" "$1.sha256""#.into(),
+            "_".into(),
+            out.clone(),
+        ],
+        vec![
+            repo.join("tools/disk/warm-golden.sh").display().to_string(),
+            assets.join("system.container.img").display().to_string(),
+            out,
+        ],
+    ]
+}
+
+pub type Emit<'a> = &'a mut dyn FnMut(Event);
+
+/// One step, for real: its output path (what the stamp hashes), or why it failed.
+pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Result<Option<PathBuf>, String> {
+    let mut env = vec![
+        ("BERINGIA_ASSETS".to_string(), p.assets.display().to_string()),
+        ("BERINGIA_KDK".to_string(), p.kdk.display().to_string()),
+    ];
+    if let Some(o) = &p.osk {
+        env.push(("BERINGIA_OSK_FILE".into(), o.display().to_string()));
+    }
+    // the scripts' `beringia` (image extract, pkg-expand, exec): this program
+    if let Ok(exe) = std::env::current_exe() {
+        env.push(("BERINGIA_CLI".into(), exe.display().to_string()));
+    }
+    let as_root = |cmd: Vec<String>| -> Vec<String> {
+        if super::euid() == 0 {
+            cmd
+        } else {
+            let mut a = sudo_argv("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_KDK,BERINGIA_OSK_FILE,BERINGIA_CLI");
+            a.extend(cmd);
+            a
+        }
+    };
+    let run = |argv: Vec<String>, emit: &mut dyn FnMut(Event)| {
+        run_lines(&argv, &env, |line| {
+            if let Some((v, msg)) = progress_of(line) {
+                emit(Event::new(step, "running", v, msg));
+            }
+        })
+    };
+    let s = |p: &Path| p.display().to_string();
+    let ota = p.assets.join("ota");
+    match step {
+        "runtime.link" => {
+            let pre = p.repo.join("prebuilt");
+            if !pre.join("LINKS").is_file() {
+                emit(Event::new(
+                    step,
+                    "running",
+                    1.0,
+                    "no runtime package here (a development tree): nothing to link",
+                ));
+                return Ok(None);
+            }
+            for line in link_runtime(&pre, &p.work, &p.build)? {
+                emit(Event::new(step, "running", 0.5, line));
+            }
+            Ok(Some(p.work.clone()))
+        }
+        "kdk.import" => {
+            let ext = p.kdk.join("System/Library/Extensions");
+            if !ext.is_dir() {
+                let Some(src) = &inputs.kdk_file else {
+                    return Err(format!(
+                        "no KDK at {}: give the KDK's .dmg ({}) with --kdk-file",
+                        p.kdk.display(),
+                        p.macos_build
+                    ));
+                };
+                super::kdk::import(Path::new(src), &p.kdk, &mut |m| {
+                    emit(Event::new(step, "running", 0.5, m))
+                })?;
+            }
+            let found = crate::host_check::doctor::detect_kdk_build(&p.kdk, &p.macos_build);
+            if !found.is_empty() && found != p.macos_build {
+                return Err(format!("KDK build mismatch: found {found}, expected {}", p.macos_build));
+            }
+            Ok(Some(ext))
+        }
+        "key.check" => {
+            let Some(osk) = p.osk.as_ref().filter(|o| o.is_file()) else {
+                return Err("DSMOS key file not configured or missing (set paths.osk_file)".into());
+            };
+            let raw = std::fs::read(osk)
+                .map_err(|e| format!("DSMOS key file unreadable: {}", crate::chan::mux::errtext(&e)))?;
+            let mut r = raw.as_slice();
+            while let [rest @ .., b'\r' | b'\n'] = r {
+                r = rest;
+            }
+            if r.len() != 64 || !r.iter().all(|b| (0x20..=0x7e).contains(b)) {
+                return Err(format!(
+                    "DSMOS key invalid: expected 64 printable ASCII characters, got {} bytes",
+                    r.len()
+                ));
+            }
+            Ok(Some(osk.clone()))
+        }
+        "toolchain" => {
+            run(vec!["bash".into(), s(&p.repo.join("scripts/toolchain/setup.sh"))], emit)?;
+            Ok(None)
+        }
+        "xnu.build" => {
+            for sc in ["prepare.sh", "fakeroot.sh", "build.sh"] {
+                run(vec!["bash".into(), s(&p.repo.join("scripts/xnu").join(sc))], emit)?;
+            }
+            Ok(Some(p.build.join("xnu")))
+        }
+        "kc.link" => {
+            run(vec!["bash".into(), s(&p.repo.join("scripts/kc/build-full.sh"))], emit)?;
+            Ok(Some(p.build.join("kc")))
+        }
+        "update.unpack" => {
+            let src = inputs.update_file.as_deref();
+            if ota.join("AssetData/payloadv2/payload.000").is_file() && src.is_none() {
+                return Ok(Some(ota));
+            }
+            let Some(src) = src else {
+                return Err(format!(
+                    "no {}: give Apple's full update package ({}) with --update-file",
+                    ota.display(),
+                    p.macos_build
+                ));
+            };
+            super::update::unpack(Path::new(src), &ota, &mut |_, _, v, msg| {
+                emit(Event::new(step, "running", v, msg))
+            })?;
+            Ok(Some(ota))
+        }
+        "cryptexes" => {
+            if !p.assets.join("cryptex1/os.dmg").is_file() {
+                run(
+                    as_root(vec![s(&p.repo.join("tools/disk/restore-cryptexes.sh")), s(&p.assets)]),
+                    emit,
+                )?;
+            }
+            Ok(Some(p.assets.join("cryptex1")))
+        }
+        "image.build" => {
+            let out = p.assets.join("system.container.img");
+            let clear = r#"if [ -e "$1" ]; then chattr -i "$1"; rm -f "$1"; fi"#;
+            run(
+                as_root(vec!["bash".into(), "-c".into(), clear.into(), "_".into(), s(&out)]),
+                emit,
+            )?;
+            run(
+                as_root(vec![
+                    s(&p.repo.join("tools/disk/build-native.sh")),
+                    s(&ota.join("AssetData/payloadv2")),
+                    s(&p.assets.join("cryptex1")),
+                    s(&out),
+                ]),
+                emit,
+            )?;
+            Ok(Some(out))
+        }
+        "image.warm" => {
+            let [clear, warm] = warm_commands(&p.repo, &p.assets);
+            run(as_root(clear), emit)?;
+            run(as_root(warm), emit)?;
+            Ok(Some(p.assets.join("system.warm.img")))
+        }
+        _ => Err(format!("unknown setup step: {step}")),
+    }
+}
+
+fn stamp_path(dir: &Path, step: &str) -> PathBuf {
+    dir.join(format!("{step}.stamp.json"))
+}
+
+fn up_to_date(dir: &Path, step: &str, input: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(stamp_path(dir, step)) else {
+        return false;
+    };
+    let Ok(stamp) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    if stamp.get("input_hash").and_then(Value::as_str) != Some(input) {
+        return false;
+    }
+    let out = stamp.get("output_path").and_then(Value::as_str).unwrap_or("");
+    if !out.is_empty() {
+        let out = Path::new(out);
+        if !out.exists() || Some(hash_path(Some(out)).as_str()) != stamp.get("output_hash").and_then(Value::as_str) {
+            return false;
+        }
+    }
+    true
+}
+
+fn write_stamp(dir: &Path, step: &str, input: &str, out: Option<&Path>) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (op, oh) = match out {
+        Some(o) => (o.display().to_string(), hash_path(Some(o))),
+        None => (String::new(), String::new()),
+    };
+    let text = format!(
+        "{{\n  \"step\": {},\n  \"input_hash\": {},\n  \"output_path\": {},\n  \"output_hash\": {}\n}}",
+        json!(step),
+        json!(input),
+        json!(op),
+        json!(oh)
+    );
+    std::fs::write(stamp_path(dir, step), text).map_err(|e| e.to_string())
+}
+
+pub type Executor<'a> = &'a mut dyn FnMut(&str, Emit) -> Result<Option<PathBuf>, String>;
+
+/// The steps (all, or only one), each skipped when its inputs and output did not change. 0: done; 1: a step failed;
+/// 2: no such step.
+pub fn run_setup(p: &Paths, inputs: &Inputs, only: Option<&str>, dir: &Path, exec: Executor, emit: Emit) -> i32 {
+    let selected: Vec<&str> = match only {
+        Some(o) if !STEPS.contains(&o) => {
+            emit(Event::new(
+                o,
+                "failed",
+                0.0,
+                format!("unknown step '{o}'; valid: {}", STEPS.join(", ")),
+            ));
+            return 2;
+        }
+        Some(o) => vec![o],
+        None => STEPS.to_vec(),
+    };
+    for step in selected {
+        let input = input_hash(step, p, inputs);
+        if up_to_date(dir, step, &input) {
+            emit(Event::new(step, "skipped", 1.0, "inputs and output unchanged"));
+            continue;
+        }
+        emit(Event::new(step, "running", 0.0, format!("starting {step}")));
+        match exec(step, &mut *emit) {
+            Ok(out) => {
+                if let Err(e) = write_stamp(dir, step, &input, out.as_deref()) {
+                    emit(Event::new(step, "failed", 0.0, e));
+                    return 1;
+                }
+                emit(Event::new(step, "done", 1.0, format!("{step} complete")));
+            }
+            Err(e) => {
+                emit(Event::new(step, "failed", 0.0, e));
+                return 1;
+            }
+        }
+    }
+    0
+}
+
+pub struct Args {
+    pub json: bool,
+    pub only: Option<String>,
+    pub kdk_file: Option<String>,
+    pub update_file: Option<String>,
+}
+
+pub fn cmd_setup(env: &beringia_core::Env, a: &Args) -> i32 {
+    let p = Paths::from_env(env);
+    let dir = match std::env::var("BERINGIA_SETUP_STATE_DIR") {
+        Ok(d) if !d.is_empty() => PathBuf::from(d),
+        _ => p.work.join("setup-stamps"),
+    };
+    // the downloads given once are kept for the next run (a stopped setup goes on without them again)
+    let kept = dir.join("inputs.json");
+    let mut saved: serde_json::Map<String, Value> = std::fs::read_to_string(&kept)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    for (k, v) in [("kdk_file", &a.kdk_file), ("update_file", &a.update_file)] {
+        if let Some(v) = v {
+            saved.insert(k.into(), json!(super::absolute(v)));
+        }
+    }
+    if !saved.is_empty() {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&kept, serde_json::to_string_pretty(&saved).unwrap_or_default());
+    }
+    let get = |k: &str| saved.get(k).and_then(Value::as_str).map(String::from);
+    let inputs = Inputs {
+        kdk_file: get("kdk_file"),
+        update_file: get("update_file"),
+    };
+    let as_json = a.json;
+    let mut emit = |ev: Event| {
+        if as_json {
+            println!("{}", ev.json());
+        } else {
+            let pct = (ev.progress * 100.0).round() as i64;
+            println!(
+                "[{:<7}] {} ({pct:>3}%): {}",
+                ev.state.to_uppercase(),
+                ev.step,
+                ev.message
+            );
+        }
+    };
+    let mut exec = |step: &str, emit: Emit| execute_step(step, &p, &inputs, emit);
+    run_setup(&p, &inputs, a.only.as_deref(), &dir, &mut exec, &mut emit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct T {
+        root: PathBuf,
+        p: Paths,
+    }
+
+    impl T {
+        fn new(tag: &str) -> T {
+            let root = std::env::temp_dir().join(format!("beringia-setup-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("assets/ota/AssetData/payloadv2")).unwrap();
+            std::fs::create_dir_all(root.join("kdk/System/Library/Extensions")).unwrap();
+            std::fs::write(
+                root.join("kdk/Info.plist"),
+                "<plist><dict><key>CFBundleVersion</key><string>25F80</string></dict></plist>",
+            )
+            .unwrap();
+            std::fs::write(root.join("osk.key"), "B".repeat(64) + "\n").unwrap();
+            let p = Paths {
+                repo: root.join("repo"),
+                work: root.join("work"),
+                assets: root.join("assets"),
+                kdk: root.join("kdk"),
+                osk: Some(root.join("osk.key")),
+                build: root.join("build"),
+                macos_build: "25F80".into(),
+            };
+            T { root, p }
+        }
+    }
+
+    impl Drop for T {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn the_steps_in_order() {
+        assert_eq!(
+            STEPS,
+            [
+                "runtime.link",
+                "kdk.import",
+                "key.check",
+                "toolchain",
+                "xnu.build",
+                "kc.link",
+                "update.unpack",
+                "cryptexes",
+                "image.build",
+                "image.warm"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stopped_setup_goes_on_and_a_changed_input_runs_its_step_again() {
+        let t = T::new("resume");
+        let dir = t.root.join("state");
+        let inputs = Inputs::default();
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let fake = |step: &str| -> Result<Option<PathBuf>, String> {
+            calls.borrow_mut().push(step.into());
+            let out = t.root.join(format!("out-{step}.bin"));
+            std::fs::write(&out, format!("done-{step}-{}", calls.borrow().len())).unwrap();
+            Ok(Some(out))
+        };
+        let mut ev1 = Vec::new();
+        let rc = run_setup(
+            &t.p,
+            &inputs,
+            None,
+            &dir,
+            &mut |s, _| {
+                if s == "xnu.build" {
+                    Err("interrupted mid-build".into())
+                } else {
+                    fake(s)
+                }
+            },
+            &mut |e| ev1.push(e),
+        );
+        assert_ne!(rc, 0);
+        assert_eq!(
+            *calls.borrow(),
+            ["runtime.link", "kdk.import", "key.check", "toolchain"]
+        );
+        let last = ev1.last().unwrap();
+        assert_eq!((last.step.as_str(), last.state), ("xnu.build", "failed"));
+
+        calls.borrow_mut().clear();
+        let mut ev2 = Vec::new();
+        assert_eq!(
+            run_setup(&t.p, &inputs, None, &dir, &mut |s, _| fake(s), &mut |e| ev2.push(e)),
+            0
+        );
+        assert_eq!(
+            *calls.borrow(),
+            [
+                "xnu.build",
+                "kc.link",
+                "update.unpack",
+                "cryptexes",
+                "image.build",
+                "image.warm"
+            ]
+        );
+        let skipped: Vec<&str> = ev2
+            .iter()
+            .filter(|e| e.state == "skipped")
+            .map(|e| e.step.as_str())
+            .collect();
+        assert_eq!(skipped, ["runtime.link", "kdk.import", "key.check", "toolchain"]);
+
+        std::fs::write(t.root.join("osk.key"), "C".repeat(64) + "\n").unwrap();
+        calls.borrow_mut().clear();
+        assert_eq!(
+            run_setup(&t.p, &inputs, None, &dir, &mut |s, _| fake(s), &mut |_| {}),
+            0
+        );
+        assert!(calls.borrow().iter().any(|s| s == "key.check"));
+        assert!(!calls.borrow().iter().any(|s| s == "toolchain"));
+    }
+
+    #[test]
+    fn a_wrong_kdk_and_a_bad_key_fail_with_their_reason_and_never_show_the_key() {
+        let t = T::new("bad");
+        let dir = t.root.join("state");
+        let inputs = Inputs::default();
+        std::fs::write(
+            t.p.kdk.join("Info.plist"),
+            "<plist><dict><key>CFBundleVersion</key><string>24Z000</string></dict></plist>",
+        )
+        .unwrap();
+        let mut ev = Vec::new();
+        let rc = run_setup(
+            &t.p,
+            &inputs,
+            Some("kdk.import"),
+            &dir,
+            &mut |s, e| execute_step(s, &t.p, &inputs, e),
+            &mut |e| ev.push(e),
+        );
+        assert_ne!(rc, 0);
+        let last = ev.last().unwrap();
+        assert!(
+            last.state == "failed" && last.step == "kdk.import" && last.message.contains("25F80"),
+            "{last:?}"
+        );
+
+        let bad = "BAD_SECRET_VALUE_SHOULD_NEVER_LEAK";
+        std::fs::write(t.root.join("osk.key"), format!("{bad}\n")).unwrap();
+        let mut ev = Vec::new();
+        let rc = run_setup(
+            &t.p,
+            &inputs,
+            Some("key.check"),
+            &dir,
+            &mut |s, e| execute_step(s, &t.p, &inputs, e),
+            &mut |e| ev.push(e),
+        );
+        assert_ne!(rc, 0);
+        assert_eq!(ev.last().unwrap().state, "failed");
+        assert!(!ev.iter().any(|e| e.json().contains(bad)));
+
+        std::fs::write(t.root.join("osk.key"), "B".repeat(64) + "\n").unwrap();
+        let mut ev = Vec::new();
+        assert_eq!(
+            run_setup(
+                &t.p,
+                &inputs,
+                Some("key.check"),
+                &dir,
+                &mut |s, e| execute_step(s, &t.p, &inputs, e),
+                &mut |e| ev.push(e)
+            ),
+            0
+        );
+        let last = ev.last().unwrap();
+        assert_eq!(
+            last.json(),
+            r#"{"step": "key.check", "state": "done", "progress": 1.0, "message": "key.check complete"}"#
+        );
+        assert!(!ev.iter().any(|e| e.json().contains(&"B".repeat(64))));
+        assert_eq!(
+            run_setup(&t.p, &inputs, Some("nope"), &dir, &mut |_, _| Ok(None), &mut |_| {}),
+            2
+        );
+    }
+
+    fn prebuilt(t: &T) -> (PathBuf, PathBuf, PathBuf) {
+        let (pre, work, build) = (t.root.join("prebuilt"), t.root.join("w"), t.root.join("b"));
+        for f in [
+            "work/gpu/dzn/install/lib/libvulkan_dzn.so",
+            "work/gpu/dzn/remote-client/manifest.json",
+            "build/windows/beringia-windows.exe",
+            "build/tools/beringia/beringia-chand",
+        ] {
+            std::fs::create_dir_all(pre.join(f).parent().unwrap()).unwrap();
+            std::fs::write(pre.join(f), "x").unwrap();
+        }
+        std::fs::write(
+            pre.join("LINKS"),
+            "build/tools/beringia/beringia-chand\nbuild/windows\nwork/gpu/dzn/install\nwork/gpu/dzn/remote-client\n",
+        )
+        .unwrap();
+        (pre, work, build)
+    }
+
+    #[test]
+    fn the_runtime_is_linked_where_the_scripts_look_and_the_users_files_stay() {
+        let t = T::new("link");
+        let (pre, work, build) = prebuilt(&t);
+        std::fs::create_dir_all(build.join("windows")).unwrap();
+        std::fs::write(build.join("windows/mine.txt"), "mine").unwrap();
+        link_runtime(&pre, &work, &build).unwrap();
+        assert!(build.join("tools/beringia/beringia-chand").is_symlink());
+        assert!(work.join("gpu/dzn/remote-client/manifest.json").is_file());
+        let icd: Value =
+            serde_json::from_str(&std::fs::read_to_string(work.join("gpu/dzn/dzn_icd.json")).unwrap()).unwrap();
+        assert_eq!(
+            icd["ICD"]["library_path"],
+            json!(pre
+                .join("work/gpu/dzn/install/lib/libvulkan_dzn.so")
+                .display()
+                .to_string())
+        );
+        let out = link_runtime(&pre, &work, &build).unwrap();
+        assert!(build.join("windows/mine.txt").is_file());
+        assert!(out.contains(&format!("kept {}", build.join("windows").display())));
+        assert!(out.contains(&format!("linked {}", work.join("gpu/dzn/install").display())));
+        std::fs::write(pre.join("LINKS"), "work/../../etc\n").unwrap();
+        assert!(link_runtime(&pre, &work, &build).is_err());
+    }
+
+    #[test]
+    fn a_failed_warm_s_leftovers_go_before_warm_golden_runs() {
+        let t = T::new("warm");
+        for f in ["system.warm.img", "system.warm.img.tmp", "system.warm.img.provenance"] {
+            std::fs::write(t.p.assets.join(f), "x").unwrap();
+        }
+        let [clear, warm] = warm_commands(&t.p.repo, &t.p.assets);
+        assert!(warm[0].ends_with("tools/disk/warm-golden.sh"));
+        assert!(std::process::Command::new(&clear[0])
+            .args(&clear[1..])
+            .status()
+            .unwrap()
+            .success());
+        let left: Vec<_> = std::fs::read_dir(&t.p.assets)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["ota"]);
+    }
+
+    #[test]
+    fn a_script_s_progress_lines() {
+        assert_eq!(
+            progress_of("BERINGIA_PROGRESS 0.5 building"),
+            Some((0.5, "building".into()))
+        );
+        assert_eq!(
+            progress_of("x BERINGIA_PROGRESS 2"),
+            Some((1.0, "x BERINGIA_PROGRESS 2".into()))
+        );
+        assert_eq!(progress_of("BERINGIA_PROGRESS0.5"), None);
+        assert_eq!(progress_of("plain"), None);
+    }
+
+    #[test]
+    fn the_hashes_are_setup_py_s() {
+        // sha256("key.check" + str(path) + sha256(bytes)) as setup.py computes it, for a fixed path and content
+        let t = T::new("hash");
+        let p = Paths {
+            osk: Some(PathBuf::from("/nonexistent/key")),
+            ..t.p.clone()
+        };
+        let mut h = Sha256::new();
+        h.update(b"key.check");
+        h.update(b"/nonexistent/key");
+        h.update(b"missing");
+        assert_eq!(input_hash("key.check", &p, &Inputs::default()), hex(&h.finalize()));
+    }
+}
