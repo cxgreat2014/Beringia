@@ -24,6 +24,8 @@ enum Ev {
 pub struct Server {
     rx: Receiver<Ev>,
     clients: HashMap<u64, UnixStream>,
+    /// what happened to the clients, for the log
+    notes: Vec<String>,
 }
 
 fn read_client(id: u64, s: UnixStream, tx: Sender<Ev>) {
@@ -62,6 +64,7 @@ pub fn listen(path: &Path) -> io::Result<Server> {
     Ok(Server {
         rx,
         clients: HashMap::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -69,7 +72,8 @@ impl Server {
     fn send(&mut self, id: u64, m: &Msg) {
         let text = format(m);
         if let Some(s) = self.clients.get_mut(&id) {
-            if s.write_all(text.as_bytes()).is_err() {
+            if let Err(e) = s.write_all(text.as_bytes()) {
+                self.notes.push(format!("client {id}: write: {e}"));
                 self.clients.remove(&id);
             }
         }
@@ -87,6 +91,7 @@ impl Server {
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 Ev::New(id, s) => {
+                    log(&format!("client {id}: in"));
                     self.clients.insert(id, s);
                     for m in agent.hello() {
                         self.send(id, &m);
@@ -99,12 +104,13 @@ impl Server {
                 }
                 Ev::Bad(id, e) => log(&format!("client {id}: {e}")),
                 Ev::Closed(id) => {
+                    log(&format!("client {id}: out"));
                     if let Some(s) = self.clients.remove(&id) {
                         let _ = s.shutdown(std::net::Shutdown::Both);
                     }
                 }
             }
-            for e in agent.errors.drain(..) {
+            for e in agent.errors.drain(..).chain(self.notes.drain(..)) {
                 log(&e);
             }
         }

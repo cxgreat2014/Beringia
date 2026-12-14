@@ -43,6 +43,7 @@ finish() {
     for _ in $(seq 120); do kill -0 "$desk_pid" 2>/dev/null || break; sleep 1; done
     kill -0 "$desk_pid" 2>/dev/null && { kill -TERM "$desk_pid"; wait "$desk_pid"; }
   fi
+  [ -z "${logs:-}" ] || guest -s 10 'cat /var/tmp/org.beringia.displays.log' >"$ev/agent.log" 2>&1
   [ -z "${logs:-}" ] || cp "$logs"/windows-desktop.log "$logs"/gpud-desktop.log "$ev"/ 2>/dev/null
   chown -R "$owner" "$ev" 2>/dev/null
   say "done"

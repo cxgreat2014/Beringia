@@ -84,13 +84,21 @@ impl Link {
         c.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         let mut child = c.spawn()?;
+        if let Some(err) = child.stderr.take() {
+            // what the agent's way says when it fails (wsl.exe, beringia exec): into the window's log
+            thread::spawn(move || {
+                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    eprintln!("beringia-windows: displays agent: {line}");
+                }
+            });
+        }
         let out = child.stdin.take().ok_or_else(|| io::Error::other("no stdin"))?;
         let input = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
         Ok(Link::start(input, Box::new(out), Some(child)))
@@ -102,6 +110,16 @@ impl Link {
         let _ = s.set_nodelay(true);
         let r = s.try_clone()?;
         Ok(Link::start(r, Box::new(s), None))
+    }
+
+    /// How the child ended, when it did ("running" while it runs; "tcp" for a TCP link).
+    pub fn status(&mut self) -> String {
+        match self.child.as_mut().map(|c| c.try_wait()) {
+            None => "tcp".into(),
+            Some(Ok(Some(s))) => s.to_string(),
+            Some(Ok(None)) => "running".into(),
+            Some(Err(e)) => e.to_string(),
+        }
     }
 
     pub fn alive(&self) -> bool {

@@ -328,7 +328,8 @@ impl Side {
         if !self.on() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
             return;
         }
-        if self.link.take().is_some() {
+        if let Some(mut l) = self.link.take() {
+            println!("beringia-windows: displays agent: the link ended ({})", l.status());
             self.gone();
         }
         let r = match &self.agent_tcp {
