@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! beringia boot, stop and disk without a machine: the program runs with BERINGIA_TEST_SYSROOT (its /proc, /sys,
+//! /dev, /run, /lib/firmware there) and fake system programs in front of PATH, which log what they are asked and
+//! play the kernel's part (insmod and rmmod keep /proc/modules and /sys/module/NAME/parameters). Moved with the
+//! behaviours of scripts/run/boot.sh, stop.sh and disk-copy.sh that the Python tests held (migration step 5).
+#![cfg(unix)]
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Machine {
+    dir: PathBuf,
+}
+
+const FAKES: &[(&str, &str)] = &[
+    (
+        "insmod",
+        r#"echo "insmod $*" >> "$FAKE_LOG"
+m=$(basename "$1" .ko); shift
+case " ${FAKE_INSMOD_FAIL:-} " in *" $m "*) echo "insmod: ERROR: could not insert module $m" >&2; exit 1 ;; esac
+echo "$m 16384 0 - Live 0x0" >> "$BERINGIA_TEST_SYSROOT/proc/modules"
+mkdir -p "$BERINGIA_TEST_SYSROOT/sys/module/$m/parameters"
+for a; do printf '%s\n' "${a#*=}" > "$BERINGIA_TEST_SYSROOT/sys/module/$m/parameters/${a%%=*}"; done
+case $m in beringia_xnu*) echo "${FAKE_STATE:-running}" > "$BERINGIA_TEST_SYSROOT/sys/module/$m/parameters/state"; : > "$BERINGIA_TEST_SYSROOT/sys/module/$m/parameters/shutdown" ;; esac"#,
+    ),
+    (
+        "rmmod",
+        r#"echo "rmmod $*" >> "$FAKE_LOG"
+case " ${FAKE_RMMOD_FAIL:-} " in *" $1 "*) exit 1 ;; esac
+grep -v "^$1 " "$BERINGIA_TEST_SYSROOT/proc/modules" > "$BERINGIA_TEST_SYSROOT/proc/modules.new"
+mv "$BERINGIA_TEST_SYSROOT/proc/modules.new" "$BERINGIA_TEST_SYSROOT/proc/modules"
+rm -rf "$BERINGIA_TEST_SYSROOT/sys/module/$1""#,
+    ),
+    (
+        "dmesg",
+        r#"case "$*" in
+-C) echo "dmesg -C" >> "$FAKE_LOG"; : > "$BERINGIA_TEST_SYSROOT/dev/kmsg" ;;
+-n*) echo "dmesg $*" >> "$FAKE_LOG" ;;
+*) cat "$BERINGIA_TEST_SYSROOT/dev/kmsg" ;;
+esac"#,
+    ),
+    (
+        "sysctl",
+        r#"echo "sysctl $*" >> "$FAKE_LOG"; [ "$1" = -n ] && echo 0; exit 0"#,
+    ),
+    ("findmnt", r#"echo drvfs"#),
+    ("fuser", r#"exit 1"#),
+    ("make", r#"echo "make $*" >> "$FAKE_LOG""#),
+    ("runuser", r#"echo "runuser $*" >> "$FAKE_LOG""#),
+    ("wslpath", r#"echo 'C:\fake'"#),
+    ("modprobe", r#"exit 1"#),
+    ("dmsetup", r#"exit 1"#),
+    ("losetup", r#"exit 1"#),
+    ("fstrim", r#"echo "fstrim $*" >> "$FAKE_LOG""#),
+    ("sync", r#"exit 0"#),
+    (
+        "df",
+        r#"case "$*" in *avail*) printf 'Avail\n%s\n' "${FAKE_AVAIL:-1099511627776}" ;; *) printf 'Mounted on\n/\n' ;; esac"#,
+    ),
+    (
+        "python3",
+        r#"case "$*" in *--boot-group*) echo 11111111-2222-3333-4444-555555555555 ;; *--require*) exit 0 ;; *) exec /usr/bin/python3 "$@" ;; esac"#,
+    ),
+];
+
+impl Machine {
+    fn new(name: &str) -> Machine {
+        let dir = std::env::temp_dir().join(format!("beringia-run-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in [
+            "root/proc/sys/kernel/random",
+            "root/sys/module",
+            "root/dev",
+            "root/run",
+            "root/lib/firmware",
+            "bin",
+            "repo",
+            "work",
+            "runs",
+            "win",
+        ] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("root/proc/modules"), "").unwrap();
+        fs::write(dir.join("root/proc/cmdline"), "quiet\n").unwrap();
+        fs::write(dir.join("root/proc/sys/kernel/random/boot_id"), "boot-1\n").unwrap();
+        fs::write(dir.join("root/proc/sys/kernel/printk"), "4\t4\t1\t7\n").unwrap();
+        fs::write(dir.join("root/dev/kmsg"), "").unwrap();
+        fs::write(dir.join("kernel"), "a kernel").unwrap();
+        for (name, body) in FAKES {
+            let p = dir.join("bin").join(name);
+            fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Machine { dir }
+    }
+
+    fn p(&self, rel: &str) -> PathBuf {
+        self.dir.join(rel)
+    }
+
+    fn load(&self, module: &str, params: &[(&str, &str)]) {
+        let mut m = fs::read_to_string(self.p("root/proc/modules")).unwrap();
+        m.push_str(&format!("{module} 16384 0 - Live 0x0\n"));
+        fs::write(self.p("root/proc/modules"), m).unwrap();
+        let d = self.p(&format!("root/sys/module/{module}/parameters"));
+        fs::create_dir_all(&d).unwrap();
+        for (k, v) in params {
+            fs::write(d.join(k), format!("{v}\n")).unwrap();
+        }
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.p("log")).unwrap_or_default()
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let path = format!("{}:{}", self.p("bin").display(), std::env::var("PATH").unwrap());
+        let mut c = Command::new(env!("CARGO_BIN_EXE_beringia"));
+        c.args(args)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", self.p("work"))
+            .env("BERINGIA_TEST_SYSROOT", self.p("root"))
+            .env("FAKE_LOG", self.p("log"))
+            .env("BERINGIA_ROOT", self.p("repo"))
+            .env("BERINGIA_LOCAL_ENV", "")
+            .env("BERINGIA_CONFIG", "/nonexistent")
+            .env("BERINGIA_WORK", self.p("work"))
+            .env("BERINGIA_RUNS_DIR", self.p("runs"))
+            .env("BERINGIA_KERNEL", self.p("kernel"))
+            .env("BERINGIA_CARVE", "0x20000000:0xc0000000,0x200000000:0x140000000")
+            .env("BERINGIA_NCPUS", "8")
+            .env("BERINGIA_NO_BUILD", "1")
+            .env("BERINGIA_GOLDEN", "")
+            .env("BERINGIA_LOCK_WAIT", "1")
+            .env("LINUX_KDIR", "/nonexistent");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    }
+}
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn run_dir(m: &Machine) -> PathBuf {
+    fs::read_dir(m.p("runs"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("meta.txt").exists())
+        .unwrap()
+}
+
+#[test]
+fn a_boot_loads_both_modules_with_the_runs_share() {
+    let m = Machine::new("boot");
+    let win = m.p("win").display().to_string();
+    let o = m.run(
+        &["boot", "0"],
+        &[
+            ("BERINGIA_WIN_DIR", &win),
+            ("BERINGIA_WIN_DIR_ANY", "1"),
+            ("BERINGIA_BOOT_ARGS", "-v keepsyms=1"),
+        ],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let log = m.log();
+    let insmods: Vec<&str> = log.lines().filter(|l| l.starts_with("insmod ")).collect();
+    assert_eq!(insmods.len(), 2, "{log}");
+    assert!(insmods[0].contains("/native/linux/host/beringia_host.ko carve=0x20000000:0xc0000000,0x200000000:0x140000000 linux_cpu=1 ncpus=8 trace="), "{log}");
+    assert!(insmods[1].contains("/native/linux/loader/beringia_xnu.ko kernel=/lib/firmware/beringia/kernel linux_cpu=1 ncpus=8 boot_args=\"-v keepsyms=1\""), "{log}");
+    assert_eq!(
+        fs::read_to_string(m.p("root/lib/firmware/beringia/kernel")).unwrap(),
+        "a kernel"
+    );
+    let rd = run_dir(&m);
+    let meta = fs::read_to_string(rd.join("meta.txt")).unwrap();
+    for k in [
+        "run_id=",
+        "carve=0x20000000:0xc0000000,0x200000000:0x140000000",
+        "ram=<none>",
+        "disk=<none>",
+        "dsmos_key=none",
+        "linux_cpu=1",
+        "ncpus=8",
+        "vmbus_moved=",
+    ] {
+        assert!(meta.contains(k), "{k} in {meta}");
+    }
+    let kmsg = fs::read_to_string(m.p("root/dev/kmsg")).unwrap();
+    assert!(kmsg.starts_with("beringia: run ") && kmsg.contains(" begins"), "{kmsg}");
+    assert!(
+        log.contains(
+            "sysctl -qw kernel.softlockup_panic=1 kernel.softlockup_all_cpu_backtrace=1 kernel.panic_on_rcu_stall=1"
+        ),
+        "{log}"
+    );
+    assert!(
+        m.p("win/run.lock/owner").exists(),
+        "the Windows-side lock is held until stop"
+    );
+    assert!(text(&o).contains("watchdog armed;"), "{}", text(&o));
+}
+
+#[test]
+fn the_armed_marker_has_the_watchdogs_keys() {
+    let m = Machine::new("armed");
+    let win = m.p("win").display().to_string();
+    let o = m.run(
+        &["boot", "0"],
+        &[
+            ("BERINGIA_WIN_DIR", &win),
+            ("BERINGIA_WIN_DIR_ANY", "1"),
+            ("BERINGIA_INSTANCE", "1"),
+            ("BERINGIA_WATCH_MINUTES", "5"),
+        ],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let armed = fs::read_to_string(m.p("win/run1/armed")).unwrap();
+    let keys: Vec<&str> = armed.lines().map(|l| l.split('=').next().unwrap()).collect();
+    assert_eq!(
+        keys,
+        [
+            "run_id",
+            "instance",
+            "run_dir",
+            "run_dir_wsl",
+            "distro",
+            "expires",
+            "stop_script"
+        ]
+    );
+    assert!(
+        armed.contains("\ninstance=1\n") && armed.contains("run_dir=C:\\fake\n"),
+        "{armed}"
+    );
+    assert!(
+        armed.lines().next().unwrap().ends_with("-i1"),
+        "instance 1's run id: {armed}"
+    );
+    let last = fs::read_to_string(m.p("win/run1/last")).unwrap();
+    assert!(armed.contains(&format!("run_dir_wsl={}", last.trim())));
+    let log = m.log();
+    assert!(log.contains("beringia_host1.ko carve=0x30000000:0x10000000,0x90000000:0x50000000,0x2a0000000:0xa0000000 linux_cpu=5 ncpus=4"), "{log}");
+}
+
+#[test]
+fn boot_refuses_while_the_instances_modules_are_loaded() {
+    let m = Machine::new("loaded");
+    m.load("beringia_xnu", &[("linux_cpu", "1"), ("ncpus", "8")]);
+    let o = m.run(&["boot", "0"], &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(text(&o).contains("error: a run of instance 0 is still active (beringia_host or beringia_xnu is loaded; end it with beringia stop --run)"), "{}", text(&o));
+    assert!(!m.log().contains("insmod"));
+}
+
+#[test]
+fn boot_refuses_when_another_instance_has_the_cpus_or_memory() {
+    let m = Machine::new("others");
+    m.load("beringia_xnu1", &[("linux_cpu", "3"), ("ncpus", "4")]);
+    let o = m.run(&["boot", "0"], &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o).contains("error: instance 1 (beringia_xnu1) runs on Linux CPUs 3-6; this run wants 1-8"),
+        "{}",
+        text(&o)
+    );
+    let m = Machine::new("others-mem");
+    m.load("beringia_host1", &[("carve", "0x30000000:0x10000000")]);
+    let o = m.run(&["boot", "0"], &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o).contains("error: instance 1 (beringia_host1) holds memory this run needs"),
+        "{}",
+        text(&o)
+    );
+}
+
+#[test]
+fn an_interrupted_boot_leaves_nothing_behind() {
+    let m = Machine::new("interrupted");
+    let win = m.p("win").display().to_string();
+    let o = m.run(
+        &["boot", "0"],
+        &[
+            ("BERINGIA_WIN_DIR", &win),
+            ("BERINGIA_WIN_DIR_ANY", "1"),
+            ("FAKE_INSMOD_FAIL", "beringia_xnu"),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        text(&o).contains("error: loading the modules failed; watchdog disarmed"),
+        "{}",
+        text(&o)
+    );
+    let log = m.log();
+    assert!(
+        log.contains("rmmod beringia_host"),
+        "the host module this boot loaded is unloaded: {log}"
+    );
+    assert_eq!(
+        fs::read_to_string(m.p("root/proc/modules")).unwrap(),
+        "",
+        "no module left"
+    );
+    assert!(!m.p("win/run/armed").exists(), "not armed");
+    assert!(
+        run_dir(&m).join("armed.load-failed").exists(),
+        "the marker kept as evidence"
+    );
+    assert!(!m.p("win/run.lock").exists(), "the Windows-side lock released");
+    let ms = if Path::new("/mnt/wsl").exists() {
+        "root/mnt/wsl/beringia"
+    } else {
+        "root/run/beringia"
+    };
+    assert!(
+        !m.p(&format!("{ms}/host-settings")).exists(),
+        "the host settings put back"
+    );
+    assert!(log.contains("sysctl -qw kernel.panic_on_oops=0\n"), "{log}");
+}
+
+#[test]
+fn stop_ends_the_run_and_disarms() {
+    let m = Machine::new("stop");
+    let win = m.p("win").display().to_string();
+    let env = [
+        ("BERINGIA_WIN_DIR", win.as_str()),
+        ("BERINGIA_WIN_DIR_ANY", "1"),
+        ("FAKE_STATE", "halted"),
+    ];
+    assert!(m.run(&["boot", "0"], &env).status.success());
+    let rd = run_dir(&m);
+    let o = m.run(&["stop", "--run"], &env);
+    assert!(o.status.success(), "{}", text(&o));
+    let out = text(&o);
+    assert!(
+        out.contains("XNU had halted before the shutdown request: the run ended itself"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("watchdog disarmed (run directory {})", rd.display())),
+        "{out}"
+    );
+    assert!(String::from_utf8_lossy(&o.stdout).ends_with("stopped\n"), "{out}");
+    assert_eq!(fs::read_to_string(m.p("root/proc/modules")).unwrap(), "");
+    assert!(rd.join("armed.stopped").exists() && rd.join("dmesg-stop.txt").exists());
+    assert!(!m.p("win/run.lock").exists() && !m.p("win/run/last").exists());
+}
+
+#[test]
+fn stop_keeps_the_run_armed_while_a_module_stays() {
+    let m = Machine::new("stop-stuck");
+    let win = m.p("win").display().to_string();
+    let env = [
+        ("BERINGIA_WIN_DIR", win.as_str()),
+        ("BERINGIA_WIN_DIR_ANY", "1"),
+        ("FAKE_STATE", "halted"),
+        ("FAKE_RMMOD_FAIL", "beringia_host"),
+    ];
+    assert!(m.run(&["boot", "0"], &env).status.success());
+    let o = m.run(&["stop", "--run"], &env);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o).contains("error: the modules of instance 0 are still loaded (beringia_host ) - the run stays armed"),
+        "{}",
+        text(&o)
+    );
+    assert!(m.p("win/run/armed").exists());
+}
+
+fn golden(m: &Machine) -> String {
+    let g = m.p("golden.img");
+    fs::write(&g, vec![7u8; 4096]).unwrap();
+    fs::write(m.p("golden.img.provenance"), "x").unwrap();
+    g.display().to_string()
+}
+
+#[test]
+fn disk_copy_keeps_at_most_keep_copies_and_never_a_loaded_runs() {
+    let m = Machine::new("keep");
+    let g = golden(&m);
+    let env = [
+        ("BERINGIA_GOLDEN", g.as_str()),
+        ("BERINGIA_DISK_MODE", "copy"),
+        ("BERINGIA_KEEP_COPIES", "2"),
+    ];
+    let runs = m.p("work/runs");
+    for (i, id) in [
+        "20261201-000001",
+        "20261201-000002",
+        "20261201-000003-i1",
+        "20261201-000004",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::create_dir_all(runs.join(id)).unwrap();
+        fs::write(runs.join(id).join("system.img"), "old").unwrap();
+        let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + i as u64);
+        fs::File::options()
+            .write(true)
+            .open(runs.join(id).join("system.img"))
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    // the oldest is the disk of a loaded run: kept, and not counted
+    m.load(
+        "beringia_xnu",
+        &[("disk", &runs.join("20261201-000001/system.img").display().to_string())],
+    );
+    let o = m.run(&["disk", "copy", "20261214-120000"], &env);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).trim(),
+        runs.join("20261214-120000/system.img").display().to_string()
+    );
+    assert!(
+        runs.join("20261201-000001/system.img").exists(),
+        "a loaded run's disk stays"
+    );
+    assert!(
+        !runs.join("20261201-000002/system.img").exists(),
+        "the oldest other one goes"
+    );
+    assert!(
+        runs.join("20261201-000003-i1/system.img").exists(),
+        "another instance's are not counted"
+    );
+    assert!(
+        runs.join("20261201-000004/system.img").exists(),
+        "the newest stays: two with this one"
+    );
+    assert_eq!(
+        fs::read(runs.join("20261214-120000/system.img")).unwrap(),
+        vec![7u8; 4096]
+    );
+    assert!(m.log().contains("fstrim /"), "trimmed after removing: {}", m.log());
+    let o = m.run(&["disk", "attach", "20261214-120000"], &env);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).trim(),
+        runs.join("20261214-120000/system.img").display().to_string()
+    );
+}
+
+#[test]
+fn disk_copy_refuses_below_the_free_space() {
+    let m = Machine::new("free");
+    let g = golden(&m);
+    let o = m.run(
+        &["disk", "copy", "20261214-120000"],
+        &[("BERINGIA_GOLDEN", g.as_str()), ("FAKE_AVAIL", "1073741824")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o)
+            .contains("error: only 1 GiB free on / for run 20261214-120000's disk, want 16 (BERINGIA_DISK_FREE_GIB)"),
+        "{}",
+        text(&o)
+    );
+    assert!(!m.p("work/runs/20261214-120000").exists());
+    let bare = m.p("bare.img");
+    fs::write(&bare, "x").unwrap();
+    let o = m.run(
+        &["disk", "copy", "20261214-120001"],
+        &[("BERINGIA_GOLDEN", bare.to_str().unwrap())],
+    );
+    assert!(text(&o).contains("is not a warm golden image: no "), "{}", text(&o));
+}
+
+#[test]
+fn console_check_is_a_command() {
+    let m = Machine::new("console");
+    let rd = m.p("runs/20261214-120000");
+    fs::create_dir_all(&rd).unwrap();
+    fs::write(
+        rd.join("console.log"),
+        "beringia: run 20261213-000000 begins\nberingia: run 20261214-120000 begins\n",
+    )
+    .unwrap();
+    let o = m.run(&["console-check", rd.to_str().unwrap(), "20261214-120000"], &[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .starts_with("console_check=FAIL console.log has the begin marker of 1 other run(s)"));
+}

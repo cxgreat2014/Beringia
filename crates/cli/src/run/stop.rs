@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `beringia stop --run`: end a hosted XNU run as root: save dmesg into the run directory, ask XNU to shut down, unload
+//! the modules, put back the host settings boot changed, and disarm the watchdog (which also runs this when an armed
+//! period expires). BERINGIA_INSTANCE=N ends instance N's run; the other instance's goes on. Moved from
+//! scripts/run/stop.sh (migration step 5).
+//!
+//! XNU is first asked to shut down orderly (module parameter shutdown; BERINGIA_SHUTDOWN=0 skips that, and
+//! BERINGIA_SHUTDOWN_WAIT / BERINGIA_ESTOP_WAIT set the two waits, 60 s and 30 s). Once rmmod has asked a hosted CPU
+//! to stop, its next host call ends its run; one that stays in XNU without a host call for recall_secs is sent NMIs.
+//! If that fails, rmmod waits for its CPU thread forever: restart WSL from Windows (docs/debugging.md).
+use std::fs;
+use std::thread::sleep;
+use std::time::Duration;
+
+use beringia_core::Env;
+
+use super::common::{num, var};
+use super::lock::{wait_secs, Flock};
+use super::sys::Sys;
+use super::{host_settings, machine};
+
+/// How XNU ended, as stop reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// a panic in this run's kernel log: no orderly shutdown
+    Panicked,
+    /// it had halted before the request: the run ended itself
+    Before,
+    /// it shut down and halted on the request: launchd's path, or the kernel's
+    ShutDown(&'static str),
+    /// it did not halt in time: unloaded as it was
+    NotInTime,
+}
+
+impl Ended {
+    /// The line stop prints (to stderr for NotInTime).
+    pub fn line(&self) -> &'static str {
+        match self {
+            Ended::Panicked => "XNU panicked: no orderly shutdown (XNU PANIC in this run's kernel log)",
+            Ended::Before => "XNU had halted before the shutdown request: the run ended itself",
+            Ended::ShutDown("launchd's path") => "XNU shut down and halted (launchd's path)",
+            Ended::ShutDown(_) => "XNU shut down and halted (the kernel's path)",
+            Ended::NotInTime => "XNU did not halt in time: unloading it as it is",
+        }
+    }
+}
+
+/// "Shut down and halted" is said only of a halt that followed the request without a panic: a panic also leaves the
+/// loader's state "halted", and a run that had halted before the request did not shut down on it (run
+/// 20261207-124923 panicked at boot and was reported halted by launchd's path).
+pub fn ended(panicked: bool, path: Option<&'static str>) -> Ended {
+    match (panicked, path) {
+        (true, _) => Ended::Panicked,
+        (false, Some("before")) => Ended::Before,
+        (false, Some(p)) => Ended::ShutDown(p),
+        (false, None) => Ended::NotInTime,
+    }
+}
+
+pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
+    if !sys.is_root() {
+        return Err("run as root (wsl -u root)".into());
+    }
+    let state = var(env, "BERINGIA_STATE");
+    let bi: u32 = num(env, "bi", 0);
+    let _ = fs::create_dir_all(sys.path(state));
+    // serialized with boot (which holds the lock only while it loads the modules)
+    let _lock = Flock::take(&sys.path(format!("{state}/run.lock")), wait_secs())
+        .map_err(|e| format!("{state}/run.lock: {e}"))?
+        .ok_or_else(|| format!("another boot or stop holds {state}/run.lock"))?;
+    let (xnu, host) = (var(env, "BERINGIA_XNU_MOD"), var(env, "BERINGIA_HOST_MOD"));
+    let was_loaded = machine::active(sys, bi);
+    let win_run = var(env, "BERINGIA_WIN_RUN");
+    let arm = if win_run.is_empty() {
+        String::new()
+    } else {
+        format!("{win_run}/armed")
+    };
+    let mut run_dir = String::new();
+    if !arm.is_empty() {
+        if let Ok(t) = sys.read(&arm) {
+            run_dir = t
+                .lines()
+                .find_map(|l| l.strip_prefix("run_dir_wsl="))
+                .unwrap_or("")
+                .to_string();
+        }
+    }
+    // an expired run is no longer armed but may still be loaded: its directory is in run/last
+    if run_dir.is_empty() && !win_run.is_empty() && machine::active(sys, bi) {
+        if let Some(l) = sys.value(format!("{win_run}/last")) {
+            run_dir = l;
+        }
+    }
+    let dmesg = || sys.text("dmesg", [] as [&str; 0]).unwrap_or_default();
+    if !run_dir.is_empty() && sys.path(&run_dir).is_dir() {
+        let _ = fs::write(sys.path(format!("{run_dir}/dmesg-stop.txt")), dmesg() + "\n");
+    }
+
+    // An orderly end first: XNU shuts itself down (launchd gets SIGTERM, logd flushes, the disks are unmounted), then
+    // it halts and the host calls abort. If it does not answer, the kernel's own shutdown path runs; then the VM is
+    // freed from outside. The watchdog's stop timeout is 180 s: both waits stay inside it.
+    let param = |p: &str| format!("/sys/module/{xnu}/parameters/{p}");
+    let halted = || sys.value(param("state")).as_deref() == Some("halted");
+    let wait_halted = |secs: u64| {
+        let mut i = 0;
+        while i < secs {
+            if halted() {
+                return true;
+            }
+            sleep(Duration::from_secs(2));
+            i += 2;
+        }
+        halted()
+    };
+    let wait1 = num::<u64>(env, "BERINGIA_SHUTDOWN_WAIT", 60).min(120);
+    let wait2 = num::<u64>(env, "BERINGIA_ESTOP_WAIT", 30).min(60);
+    let shutdown = sys.path(param("shutdown"));
+    if machine::active(sys, bi) && var(env, "BERINGIA_SHUTDOWN") != "0" && writable(&shutdown) {
+        let path = if halted() {
+            Some("before")
+        } else {
+            if fs::write(&shutdown, "1\n").is_err() {
+                eprintln!("could not ask XNU to shut down (ABI mismatch?); unloading as it is");
+            }
+            if wait_halted(wait1) {
+                Some("launchd's path")
+            } else if fs::write(&shutdown, "escalate\n").is_ok() && wait_halted(wait2) {
+                Some("the kernel's path")
+            } else {
+                None
+            }
+        };
+        let e = ended(machine::panicked(var(env, "BERINGIA_LOG_PREFIX"), &dmesg()), path);
+        if e == Ended::NotInTime {
+            eprintln!("{}", e.line());
+        } else {
+            println!("{}", e.line());
+        }
+    }
+    // "halted" means XNU made its halt call, not that every hosted CPU has come back. If one has not, rmmod waits for
+    // it, and a kernel IPI to its Linux CPU may never complete (run 20261201-061639). With the fail-fast settings on,
+    // the RCU stall that follows panics and resets the whole VM: put them back before unloading.
+    let mstate = var(env, "BERINGIA_MACHINE_STATE");
+    if halted() {
+        host_settings::restore(sys, mstate, bi, false);
+    }
+    sys.quiet("rmmod", [xnu]);
+    // beringia-gpud holds beringia_host while it has the instance's /dev/beringia-gpu open, and the loader's unload has
+    // sent it a CLOSE for every ring: end it
+    sys.quiet("fuser", ["-s", "-k", "-TERM", var(env, "BERINGIA_GPU_DEV")]);
+    // a program that still has /dev/beringia-fb mapped or /dev/beringia-input open (a viewer) holds beringia_host until
+    // it notices the framebuffer has gone (within a second): try for a few seconds
+    for _ in 0..6 {
+        if sys.quiet("rmmod", [host]) {
+            break;
+        }
+        if !machine::loaded(sys).iter().any(|(_, m)| m == host) {
+            break;
+        }
+        sleep(Duration::from_secs(1));
+    }
+    if machine::active(sys, bi) {
+        // keep the run armed: XNU (or the host module) is still in the kernel, and the watchdog must keep watching it
+        let mods: Vec<String> = machine::loaded(sys)
+            .into_iter()
+            .filter(|(i, _)| *i == bi)
+            .map(|(_, m)| m)
+            .collect();
+        return Err(format!(
+            "the modules of instance {bi} are still loaded ({} ) - the run stays armed; if rmmod keeps failing, \
+             restart WSL from Windows (scripts/run/wsl-restart.ps1 -Force)",
+            mods.join(" ")
+        ));
+    }
+
+    host_settings::restore(sys, mstate, bi, false);
+    // the run's Windows folders: smbd and this run's password end with the run (the network stays up for the harvest)
+    let share = env.root().join("tools/net/beringia-share.sh");
+    if !sys.quiet(&share.to_string_lossy(), ["down"]) {
+        eprintln!("tools/net/beringia-share.sh down failed");
+    }
+    if !arm.is_empty() && sys.exists(&arm) {
+        if !run_dir.is_empty() && sys.path(&run_dir).is_dir() {
+            let _ = fs::rename(sys.path(&arm), sys.path(format!("{run_dir}/armed.stopped")));
+        } else {
+            let _ = fs::remove_file(sys.path(&arm));
+        }
+        println!(
+            "watchdog disarmed{}",
+            if run_dir.is_empty() {
+                String::new()
+            } else {
+                format!(" (run directory {run_dir})")
+            }
+        );
+    }
+    if !win_run.is_empty() {
+        let _ = fs::remove_file(sys.path(format!("{win_run}/last")));
+    }
+    // The lock across distributions: this run's to release when this ended a loaded run, or when it was taken from
+    // this distribution. Otherwise it may belong to a boot in another distribution that has not loaded yet.
+    let wl = var(env, "BERINGIA_WIN_LOCK");
+    if !wl.is_empty() && sys.path(wl).is_dir() {
+        let owner = sys
+            .read(format!("{wl}/owner"))
+            .ok()
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("distro=")).map(str::to_string))
+            .unwrap_or_default();
+        let me = machine::wsl_distro(sys);
+        if was_loaded || (!owner.is_empty() && owner == me) {
+            let _ = fs::remove_dir_all(sys.path(wl));
+        } else {
+            eprintln!(
+                "left {wl}: it belongs to distribution '{}', and no run was loaded",
+                if owner.is_empty() { "?" } else { &owner }
+            );
+        }
+    }
+    println!("stopped");
+    Ok(())
+}
+
+fn writable(p: &std::path::Path) -> bool {
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    // SAFETY: a NUL-terminated path.
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+}

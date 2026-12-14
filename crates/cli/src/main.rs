@@ -7,6 +7,8 @@ use std::process::ExitCode;
 use beringia_image::manifest;
 use clap::{Parser, Subcommand};
 
+#[cfg(unix)]
+mod run;
 mod settings;
 
 #[derive(Parser)]
@@ -29,6 +31,45 @@ enum Command {
         #[arg(long)]
         shell: bool,
     },
+    /// Build, load and boot the hosted XNU, as root (the run goes on after this returns)
+    #[cfg(unix)]
+    Boot {
+        /// Seconds to watch the kernel log before returning
+        #[arg(default_value_t = 10)]
+        seconds: u64,
+    },
+    /// End a run, as root: XNU shut down, the modules unloaded, the host settings and the watchdog put back
+    #[cfg(unix)]
+    Stop {
+        /// The run itself (the desktop's own stop, which also ends its window, is the control panel's)
+        #[arg(long)]
+        run: bool,
+    },
+    /// A run's disk, made from the golden image
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Disk {
+        #[command(subcommand)]
+        command: DiskCommand,
+    },
+    /// The world-switch self-test of the host module, as root (no XNU)
+    #[cfg(unix)]
+    Selftest {
+        #[arg(default_value_t = 10)]
+        seconds: u32,
+        #[arg(default_value_t = 2)]
+        cpus: u32,
+        #[arg(default_value_t = 50)]
+        spin: u32,
+    },
+    /// Whether a run directory's console copies hold only the run's own bytes (one line for meta.txt)
+    #[cfg(unix)]
+    ConsoleCheck {
+        run_dir: PathBuf,
+        run_id: String,
+        /// This instance's prefix of the host module's lines (default BERINGIA_LOG_PREFIX, else "beringia:")
+        prefix: Option<String>,
+    },
     /// Read or change the user's configuration (~/.config/beringia/config.toml)
     #[command(arg_required_else_help = true)]
     Config {
@@ -44,6 +85,15 @@ enum Command {
         #[command(subcommand)]
         command: ImageCommand,
     },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum DiskCommand {
+    /// Make RUN_ID's disk: a snapshot of the golden image, or a copy; prints its path
+    Copy { run_id: String },
+    /// The path of RUN_ID's disk, made again from its files if needed (a snapshot is gone after a restart of WSL)
+    Attach { run_id: String },
 }
 
 #[derive(Subcommand)]
@@ -141,6 +191,53 @@ enum ManifestCommand {
 fn main() -> ExitCode {
     let done = match Cli::parse().command {
         Command::Env { shell } => settings::env(shell),
+        #[cfg(unix)]
+        Command::Boot { seconds } => {
+            with_env(|env, sys| run::boot::boot(env, sys, seconds).map(|()| ExitCode::SUCCESS))
+        }
+        #[cfg(unix)]
+        Command::Stop { run } => {
+            if run {
+                with_env(|env, sys| run::stop::stop(env, sys).map(|()| ExitCode::SUCCESS))
+            } else {
+                Err((
+                    2,
+                    "beringia stop: --run ends the run itself (the desktop's stop is the control panel's)".into(),
+                ))
+            }
+        }
+        #[cfg(unix)]
+        Command::Disk { command } => with_env(|env, sys| {
+            let path = match command {
+                DiskCommand::Copy { run_id } => run::disk::copy(env, sys, &run_id)?,
+                DiskCommand::Attach { run_id } => run::disk::attach(env, sys, &run_id)?,
+            };
+            println!("{path}");
+            Ok(ExitCode::SUCCESS)
+        }),
+        #[cfg(unix)]
+        Command::Selftest { seconds, cpus, spin } => with_env(|env, sys| {
+            run::selftest::selftest(env, sys, seconds, cpus, spin).map(|ok| {
+                if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
+            })
+        }),
+        #[cfg(unix)]
+        Command::ConsoleCheck {
+            run_dir,
+            run_id,
+            prefix,
+        } => {
+            let prefix = prefix
+                .or_else(|| std::env::var("BERINGIA_LOG_PREFIX").ok().filter(|p| !p.is_empty()))
+                .unwrap_or_else(|| "beringia:".into());
+            let (line, code) = run::console_check::run(&run_dir, &run_id, &prefix);
+            println!("{line}");
+            Ok(ExitCode::from(code))
+        }
         Command::Config { file, command } => settings::config(file.as_deref(), command),
         Command::Image { command } => match command {
             ImageCommand::Manifest { command } => match command {
@@ -194,6 +291,16 @@ fn main() -> ExitCode {
             ExitCode::from(code)
         }
     }
+}
+
+/// A run command with the configuration and the machine: its errors are "error: ..." with exit 1, as the scripts'.
+#[cfg(unix)]
+fn with_env(
+    f: impl FnOnce(&beringia_core::Env, &run::sys::Sys) -> Result<ExitCode, String>,
+) -> Result<ExitCode, (u8, String)> {
+    let env = beringia_core::Env::load(&settings::repo_root()).map_err(|e| (1, format!("error: {e}")))?;
+    let sys = run::sys::Sys::from_env();
+    f(&env, &sys).map_err(|e| (1, format!("error: {e}")))
 }
 
 /// Writes to standard output until the reader has what it wanted (`| head`): that is not an error.

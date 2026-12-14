@@ -510,6 +510,7 @@ dependencies = [
  "beringia-image",
  "beringia-testdata",
  "clap",
+ "libc",
  "serde_json",
 ]
 

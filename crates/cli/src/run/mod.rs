@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! A run of the hosted macOS on Linux, as root (moved from scripts/run, migration step 5): `beringia boot`,
+//! `beringia stop --run`, `beringia disk copy|attach`, `beringia selftest`, `beringia console-check`.
+pub mod boot;
+pub mod common;
+pub mod console_check;
+pub mod disk;
+pub mod host_settings;
+pub mod lock;
+pub mod machine;
+pub mod selftest;
+pub mod stop;
+pub mod sys;
