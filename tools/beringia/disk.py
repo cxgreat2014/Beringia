@@ -9,7 +9,9 @@ a bare APFS container (macOS boots it as rd=disk0, no partition table), and the 
     disk.py find UUID                    the attached disk's device (exit 1: not attached)
     disk.py status [--json]              the configured disk: its UUID, device, whether attached
     disk.py init DEVICE --size BYTES     (root) write the golden image onto the disk beringia.exe has just attached and
-                                         made (BYTES: its size, which names it), and record its UUID in the config
+                                         made (BYTES: its size, which names it), and record its UUID in the config;
+                                         a disk larger than the image is taken by macOS at its first start
+                                         (disk.grow_pending)
 
 The boot of a user's disk: scripts/run/desktop.sh with BERINGIA_SYSTEM_UUID set boots the device as it is
 (BERINGIA_DISK_MODE=device in scripts/run/disk-copy.sh), and its writes stay; tests and experiments boot snapshots of
@@ -122,6 +124,13 @@ def cmd_status(a):
     return 0
 
 
+def init_config(uuid, size, golden_size):
+    """The configuration keys disk init sets: the container's UUID, and whether macOS grows its container at its next
+    start (the image's container has the image's size; the disk may be larger: beringia.exe's grow_container then
+    runs `diskutil apfs resizeContainer` once the run is up)."""
+    return [("disk.uuid", uuid), ("disk.grow_pending", size > golden_size)]
+
+
 def cmd_init(a):
     if os.geteuid() != 0:
         print("disk init writes a disk: run as root", file=sys.stderr)
@@ -151,7 +160,8 @@ def cmd_init(a):
     here = os.path.dirname(os.path.realpath(__file__))
     sys.path.insert(0, here)
     import config as bconfig
-    bconfig.set_value("disk.uuid", pt, getattr(a, "config_path", None))
+    for key, value in init_config(pt, a.size, os.path.getsize(golden)):
+        bconfig.set_value(key, value, getattr(a, "config_path", None))
     print(json.dumps({"device": a.device, "uuid": pt, "golden": golden}))
     return 0
 

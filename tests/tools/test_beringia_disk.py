@@ -74,5 +74,30 @@ class InitTarget(unittest.TestCase):
         self.assertIsNotNone(self.check("/dev/nope", 40 * GIB))
 
 
+
+class InitConfig(unittest.TestCase):
+    """What disk init records: the container's UUID, and that macOS takes a disk larger than the image at its first
+    start (the golden image's container is the image's size; G5 acceptance run 20261214-101435: a 64 GiB VHDX, a
+    40 GiB container)."""
+    def test_a_disk_larger_than_the_image_grows_at_its_first_start(self):
+        self.assertEqual(disk.init_config("abc", 64 * GIB, 40 * GIB),
+                         [("disk.uuid", "abc"), ("disk.grow_pending", True)])
+
+    def test_a_disk_of_the_images_size_has_nothing_to_grow(self):
+        self.assertEqual(disk.init_config("abc", 40 * GIB, 40 * GIB),
+                         [("disk.uuid", "abc"), ("disk.grow_pending", False)])
+
+    def test_the_keys_are_ones_the_config_takes(self):
+        import tempfile
+        import config as bconfig
+        with tempfile.TemporaryDirectory() as d:
+            path = str(pathlib.Path(d) / "config.toml")
+            for key, value in disk.init_config("03c24244-fcb6-4a31-8ad6-c028226167c4", 64 * GIB, 40 * GIB):
+                bconfig.set_value(key, value, path)
+            cfg = bconfig.load_config(path)
+            self.assertEqual((cfg["disk"]["uuid"], cfg["disk"]["grow_pending"]),
+                             ("03c24244-fcb6-4a31-8ad6-c028226167c4", True))
+
+
 if __name__ == "__main__":
     unittest.main()
