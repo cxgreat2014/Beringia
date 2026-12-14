@@ -39,7 +39,8 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   not started.
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
   second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; the
-  windows-only mode without content. Next after the migration: B (installing on a new machine, the release), C
+  windows-only mode without content. The order (the user, 2026-12-15): the windows-only mode,
+  migration steps 7 to 9, the rest of A (with these problems), then B (installing on a new machine, the release), C
   (sound's latency, the microphone), D (the rest).
 
 ### Goal: 144 Hz

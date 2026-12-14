@@ -72,8 +72,9 @@ evidence is in [current-issues.md](current-issues.md).
 **Now (2026-12-15).** macOS 26.5.1 (25F80) is the system every entry boots ([ADR 0016](adr/0016-macos-26-5-1.md)),
 to a usable desktop in about 18 s (run `20261214-093724`). The control panel is in (row B11; its look measured against the design,
 `c29c1d0`) and the borderless windows too (row A5-A8, the user's try's faults fixed and checked). The Rust migration has steps 1 to 6 on `main` (row R). Found on
-the way and open: a shutdown that stalls in the kernel now and then (row A4b). The user's order stands: the migration,
-then B, C and D below.
+the way and open: a shutdown that stalls in the kernel now and then (row A4b). The user's order (2026-12-15): the windows-only mode, migration steps 7 to 9,
+the rest of A (the logout panic, the slow borderless drag, WSL's hv_sock restart and the console channel's reset joined
+it), then B, C and D below.
 
 **Now (2026-12-12).** The three problem plans this section began with are closed or handed on: the hosted-CPU wedge
 watch and the boot black screen are done ([the plan index](superpowers/plans/INDEX.md)), and the last step of the VAIL re-check went to
