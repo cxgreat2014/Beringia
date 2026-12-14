@@ -612,6 +612,53 @@ fn stale_section_of_a_dead_relay_is_replaced() {
 }
 
 #[test]
+fn a_reader_still_holding_a_dead_relays_section_sees_the_new_relay() {
+    // On WSLg's DAX mount a section file cannot be unlinked (EINVAL) and stays while a Windows reader (the window,
+    // the control panel's preview) has it open: the new relay must take that same file over, or it cannot start
+    // (O_EXCL: EEXIST, display acceptance run 20261214-093724) and the readers keep the dead one.
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let dir = temp("held");
+    let section = "vail2-held";
+    let mut dead = vec![0u8; SECTION_BYTES as usize];
+    let g = vail2_global {
+        magic: VAIL2_MAGIC,
+        version: VAIL2_VERSION,
+        stop: 1,
+        bytes: SECTION_BYTES,
+        ..Default::default()
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            &g as *const vail2_global as *const u8,
+            dead.as_mut_ptr(),
+            std::mem::size_of::<vail2_global>(),
+        )
+    };
+    std::fs::write(dir.join(section), &dead).unwrap(); // a dead relay's section, stopped
+    let reader = std::fs::File::open(dir.join(section)).unwrap(); // still held by a reader
+    let server = Link2Server::create(&dir.join("link.sock").to_string_lossy(), unsafe { libc::getuid() }).unwrap();
+    let relay = Relay::start(&dir, section, &[]);
+    relay.wait_line("VAIL2_RELAY_READY");
+    assert_eq!(
+        std::fs::metadata(dir.join(section)).unwrap().ino(),
+        reader.metadata().unwrap().ino(),
+        "the same file, taken over"
+    );
+    let mut head = [0u8; std::mem::size_of::<vail2_global>()];
+    reader.read_exact_at(&mut head, 0).unwrap();
+    let mut seen = vail2_global::default();
+    unsafe { std::ptr::copy_nonoverlapping(head.as_ptr(), &mut seen as *mut vail2_global as *mut u8, head.len()) };
+    assert_eq!(
+        (seen.magic, seen.version, seen.stop, seen.bytes),
+        (VAIL2_MAGIC, VAIL2_VERSION, 0, SECTION_BYTES)
+    );
+    let (rc, _) = relay.finish();
+    assert_eq!(rc, 0);
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn second_relay_for_an_instance_refuses() {
     let dir = temp("second");
     let server = Link2Server::create(&dir.join("link.sock").to_string_lossy(), unsafe { libc::getuid() }).unwrap();

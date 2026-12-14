@@ -411,7 +411,9 @@ fn vm_id(c: &WslCommand) -> Option<String> {
 }
 
 /// The overview's picture while macOS runs: instance 0's VAIL section (beringia-relay's, mapped read-only), its
-/// desktop scaled to 360 px twice a second. Opened again while it is missing (the relay starts with the desktop).
+/// desktop scaled to 360 px twice a second. Opened again while it is missing (the relay starts with the desktop), and
+/// 2 s after it was stopped: the next relay takes the same section over (crates/relay/src/section.rs), and a stopped
+/// one is not held open in a loop.
 #[cfg(windows)]
 fn preview_loop(c: WslCommand, t: Sender<Event>) {
     use beringia_windows::section::{object_name, Section};
@@ -438,6 +440,8 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
                     }
                     std::thread::sleep(Duration::from_millis(500));
                 }
+                drop(sec);
+                std::thread::sleep(Duration::from_secs(2));
             }
             Err(_) => std::thread::sleep(Duration::from_secs(2)),
         }

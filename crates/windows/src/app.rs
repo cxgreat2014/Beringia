@@ -355,6 +355,9 @@ pub fn main() -> i32 {
             println!("beringia-windows: the section was stopped (the relay ended)");
             section = None;
             surfaces.retain(&[]);
+            // the next relay takes the same section over (crates/relay/src/section.rs): open it again later, not on
+            // every frame, so that a stopped section is not held open in a loop
+            next_open = Instant::now() + Duration::from_millis(500);
         }
         if section.is_none() && Instant::now() >= next_open {
             match Section::open(&name) {

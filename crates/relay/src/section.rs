@@ -6,7 +6,10 @@
 //!
 //! One relay per section: [`Lock`] is an abstract unix socket named after the section's file, held for the process's
 //! life (it goes with the process, whatever ends it, and needs nothing of the file system the section is on). The
-//! section file of a relay that died is then the new relay's to replace.
+//! section file of a relay that died is then the new relay's to take over: the same file, its header written anew.
+//! Not replaced: on WSLg's DAX mount a file cannot be unlinked (EINVAL) and lives while a Windows reader (the window,
+//! the control panel's preview) has its section open, so a new file cannot be made beside it, and those readers keep
+//! the mapping they have and see the new relay in it.
 use beringia_wire::{
     bgr_link2_surface, vail2_global, vail2_surface, VAIL2_DATA_OFF, VAIL2_FMT_BGRA, VAIL2_MAGIC, VAIL2_MAX_BYTES,
     VAIL2_MAX_SURFACES, VAIL2_SLOTS, VAIL2_SURFACE_LIVE, VAIL2_SURFACE_OFF, VAIL2_VERSION,
@@ -171,8 +174,8 @@ pub struct Frame<'a> {
 }
 
 impl Section {
-    /// The section file `path` of `bytes` (rounded down to pages, VAIL2_DATA_OFF..=VAIL2_MAX_BYTES), made anew: a
-    /// file that is there is a dead relay's (the caller holds the [`Lock`]).
+    /// The section file `path` of `bytes` (rounded down to pages, VAIL2_DATA_OFF..=VAIL2_MAX_BYTES), made, or taken
+    /// over from a dead relay (a file that is there is one's: the caller holds the [`Lock`]; see the module's text).
     pub fn create(path: &str, bytes: u64, stall_ms: u64) -> Result<Section, String> {
         if !(VAIL2_DATA_OFF as u64..=VAIL2_MAX_BYTES as u64).contains(&bytes) {
             return Err(format!(
@@ -181,25 +184,30 @@ impl Section {
         }
         let bytes = (bytes & !4095) as usize;
         let c = CString::new(path).map_err(|_| format!("{path}: a NUL in the path"))?;
-        // SAFETY: open, size and map a new file; its header page cleared and written before anyone reads it
+        // SAFETY: open, size and map the file; its header page cleared and written anew (a dead relay's readers see
+        // the new header in the mapping they have)
         unsafe {
-            libc::unlink(c.as_ptr());
-            let fd = libc::open(
-                c.as_ptr(),
-                libc::O_CREAT | libc::O_EXCL | libc::O_RDWR | libc::O_CLOEXEC,
-                0o600,
-            );
+            let fd = libc::open(c.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o600);
             if fd < 0 {
                 return Err(format!("open {path}: {}", std::io::Error::last_os_error()));
             }
             let fail = |what: &str| {
                 let e = std::io::Error::last_os_error();
                 libc::close(fd);
-                libc::unlink(c.as_ptr());
                 Err(format!("{what} {path}: {e}"))
             };
-            if libc::fallocate(fd, 0, 0, bytes as libc::off_t) < 0 && libc::ftruncate(fd, bytes as libc::off_t) < 0 {
-                return fail("size");
+            let mut st: libc::stat = std::mem::zeroed();
+            if libc::fstat(fd, &mut st) < 0 {
+                return fail("stat");
+            }
+            let had = st.st_size as usize;
+            if had != bytes
+                && !(had < bytes && libc::fallocate(fd, 0, 0, bytes as libc::off_t) == 0)
+                && libc::ftruncate(fd, bytes as libc::off_t) < 0
+            {
+                return fail(&format!(
+                    "size ({had} bytes there, {bytes} wanted; a dead relay's section that a Windows reader still has open cannot change size)"
+                ));
             }
             let base = libc::mmap(
                 std::ptr::null_mut(),
@@ -590,7 +598,8 @@ impl Section {
 }
 
 impl Drop for Section {
-    /// The section belongs to this run: marked stopped, then removed, so the next run starts clean.
+    /// The section belongs to this run: marked stopped, then removed where the file system lets it go (on WSLg's DAX
+    /// mount it stays while a Windows reader has it open, and the next relay takes it over).
     fn drop(&mut self) {
         self.stop();
         // SAFETY: the mapping, the descriptor and the file of this section
