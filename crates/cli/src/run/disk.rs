@@ -340,15 +340,10 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
             "{golden_var} is not a warm golden image: no {golden}.provenance (make it with tools/disk/warm-golden.sh)"
         ));
     }
-    let vols = env.root().join("tools/disk/apfs-volumes.py");
-    if !sys
-        .tool("python3")
-        .arg("-I")
-        .arg(&vols)
-        .args(["--require", "preboot", &golden])
-        .status()
-        .is_ok_and(|s| s.success())
-    {
+    let volumes = beringia_image::apfs::read(Path::new(&golden))
+        .map_err(|e| format!("{golden_var} is no golden image: {golden}: {e}"))?
+        .volumes;
+    if !beringia_image::apfs::missing_roles(&volumes, &["preboot"]).is_empty() {
         return Err(format!(
             "{golden_var} is no golden image: it has no Preboot volume (build the container with tools/disk/build-container.sh)"
         ));

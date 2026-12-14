@@ -185,28 +185,14 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     // arguments.
     let mut boot_uuid = String::new();
     if !disk.is_empty() && ramdisk.is_empty() {
-        let o = sys
-            .tool("python3")
-            .arg("-I")
-            .arg(env.root().join("tools/disk/apfs-volumes.py"))
-            .args(["--boot-group", &disk])
-            .output()
-            .map_err(|e| format!("python3: {e}"))?;
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        );
-        if o.status.success() {
-            boot_uuid = text.trim().to_string();
-        } else {
-            let why = text.trim();
-            log(&format!(
-                "no boot volume group ({}): the root device is the boot arguments' rd=",
-                why.rsplit(": ").next().unwrap_or(why)
-            ));
+        use beringia_image::apfs;
+        match apfs::read(Path::new(&disk)).and_then(|c| apfs::boot_group(&c.volumes)) {
+            Ok(group) => boot_uuid = group,
+            Err(why) => log(&format!(
+                "no boot volume group ({why}): the root device is the boot arguments' rd="
+            )),
         }
-        prep_mark("boot volume group (apfs-volumes.py)");
+        prep_mark("boot volume group");
     }
 
     // the run directory (BERINGIA_RUNS_DIR): never reused, so one run's evidence is not overwritten by the next

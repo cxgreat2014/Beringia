@@ -192,3 +192,128 @@ pub fn manifest(mtree: &[u8]) -> Vec<u8> {
     archive.file("mtree.txt", mtree, &[]);
     im4p(b"xmtr", "0", &pbze(&archive.finish(), 1 << 14))
 }
+
+/// One volume of [`apfs_container`]: its name, its role (APFS_VOL_ROLE_*: 1 system, 0x40 data, 0x10 preboot, 8 vm) and
+/// the volume group it is in, if any.
+pub struct ApfsVolume<'a> {
+    pub name: &'a str,
+    pub role: u16,
+    pub group: Option<[u8; 16]>,
+}
+
+fn apfs_seal(block: &mut [u8]) {
+    const M: u64 = 0xffff_ffff;
+    let (mut s1, mut s2) = (0u64, 0u64);
+    for w in block[8..].as_chunks::<4>().0 {
+        s1 = (s1 + u32::from_le_bytes(*w) as u64) % M;
+        s2 = (s2 + s1) % M;
+    }
+    let c1 = M - ((s1 + s2) % M);
+    let c2 = M - ((s1 + c1) % M);
+    block[..8].copy_from_slice(&((c2 << 32) | c1).to_le_bytes());
+}
+
+fn put(b: &mut [u8], at: usize, bytes: &[u8]) {
+    b[at..at + bytes.len()].copy_from_slice(bytes);
+}
+
+/// An APFS container of 4 KiB blocks with `volumes` in slots 0, 1, ..., holding only what a reader of the volume list
+/// needs: block 0 an older container superblock (xid 1, no volumes), block 1 the checkpoint's newer one (xid 2) that
+/// names them, block 2 the object map, block 3 its B-tree (one root leaf, with a mapping from a later transaction that
+/// a reader must pass over), blocks 4... the volume superblocks.
+pub fn apfs_container(volumes: &[ApfsVolume]) -> Vec<u8> {
+    const BS: usize = 4096;
+    let n = volumes.len();
+    let mut img = vec![0u8; BS * (4 + n)];
+    for (block, xid) in [(0usize, 1u64), (1, 2)] {
+        let b = &mut img[block * BS..(block + 1) * BS];
+        put(b, 8, &1u64.to_le_bytes());
+        put(b, 16, &xid.to_le_bytes());
+        put(b, 32, b"NXSB");
+        put(b, 36, &(BS as u32).to_le_bytes());
+        put(b, 104, &1u32.to_le_bytes()); // nx_xp_desc_blocks
+        put(b, 112, &1u64.to_le_bytes()); // nx_xp_desc_base
+        put(b, 160, &2u64.to_le_bytes()); // nx_omap_oid
+        if xid == 2 {
+            for i in 0..n {
+                put(b, 184 + 8 * i, &(1026 + i as u64).to_le_bytes());
+            }
+        }
+        apfs_seal(b);
+    }
+    let om = &mut img[2 * BS..3 * BS];
+    put(om, 48, &3u64.to_le_bytes()); // om_tree_oid
+    apfs_seal(om);
+    // (oid, xid, paddr): each volume's mapping, and one for the first from transaction 3, after the checkpoint's
+    let mut entries: Vec<(u64, u64, u64)> = (0..n).map(|i| (1026 + i as u64, 1, 4 + i as u64)).collect();
+    if n > 0 {
+        entries.push((1026, 3, 0));
+    }
+    let t = &mut img[3 * BS..4 * BS];
+    put(t, 32, &7u16.to_le_bytes()); // root, leaf, fixed-size keys and values
+    put(t, 36, &(entries.len() as u32).to_le_bytes());
+    put(t, 42, &((4 * entries.len()) as u16).to_le_bytes());
+    let (kstart, vend) = (56 + 4 * entries.len(), BS - 40);
+    for (i, (oid, xid, paddr)) in entries.iter().enumerate() {
+        put(t, 56 + 4 * i, &((16 * i) as u16).to_le_bytes());
+        put(t, 58 + 4 * i, &((16 * (i + 1)) as u16).to_le_bytes());
+        put(t, kstart + 16 * i, &oid.to_le_bytes());
+        put(t, kstart + 16 * i + 8, &xid.to_le_bytes());
+        put(t, vend - 16 * (i + 1) + 4, &(BS as u32).to_le_bytes());
+        put(t, vend - 16 * (i + 1) + 8, &paddr.to_le_bytes());
+    }
+    apfs_seal(t);
+    for (i, v) in volumes.iter().enumerate() {
+        let b = &mut img[(4 + i) * BS..(5 + i) * BS];
+        put(b, 32, b"APSB");
+        put(b, 36, &(i as u32).to_le_bytes());
+        let in_group = v.group.is_some();
+        put(b, 40, &(if in_group { 0x10u64 } else { 0 }).to_le_bytes());
+        let next = if in_group && v.role == 1 {
+            0x0FFF_FFFF_0000_0000u64
+        } else {
+            16
+        };
+        put(b, 176, &next.to_le_bytes());
+        put(b, 192, &1u64.to_le_bytes());
+        put(b, 240, &[i as u8 + 1; 16]);
+        put(b, 704, v.name.as_bytes());
+        put(b, 964, &v.role.to_le_bytes());
+        if let Some(g) = v.group {
+            put(b, 1008, &g);
+        }
+        apfs_seal(b);
+    }
+    img
+}
+
+/// The volume group of the test containers: 7299f3a4-0ad5-40ee-acc2-aa47cb3affeb.
+pub const APFS_GROUP: [u8; 16] = [
+    0x72, 0x99, 0xf3, 0xa4, 0x0a, 0xd5, 0x40, 0xee, 0xac, 0xc2, 0xaa, 0x47, 0xcb, 0x3a, 0xff, 0xeb,
+];
+
+/// A container laid out as the golden image's: System and Data in one group, Preboot, VM.
+pub fn apfs_golden() -> Vec<u8> {
+    apfs_container(&[
+        ApfsVolume {
+            name: "BeringiaSystem",
+            role: 1,
+            group: Some(APFS_GROUP),
+        },
+        ApfsVolume {
+            name: "BeringiaSystem - Data",
+            role: 0x40,
+            group: Some(APFS_GROUP),
+        },
+        ApfsVolume {
+            name: "Preboot",
+            role: 0x10,
+            group: None,
+        },
+        ApfsVolume {
+            name: "VM",
+            role: 8,
+            group: None,
+        },
+    ])
+}

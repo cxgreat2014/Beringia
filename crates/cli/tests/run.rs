@@ -59,10 +59,6 @@ esac"#,
         "df",
         r#"case "$*" in *avail*) printf 'Avail\n%s\n' "${FAKE_AVAIL:-1099511627776}" ;; *) printf 'Mounted on\n/\n' ;; esac"#,
     ),
-    (
-        "python3",
-        r#"case "$*" in *--boot-group*) echo 11111111-2222-3333-4444-555555555555 ;; *--require*) [ -z "${FAKE_NO_PREBOOT:-}" ] || exit 1; exit 0 ;; *) exec /usr/bin/python3 "$@" ;; esac"#,
-    ),
 ];
 
 impl Machine {
@@ -392,7 +388,7 @@ fn stop_keeps_the_run_armed_while_a_module_stays() {
 
 fn golden(m: &Machine) -> String {
     let g = m.p("golden.img");
-    fs::write(&g, vec![7u8; 4096]).unwrap();
+    fs::write(&g, beringia_testdata::apfs_golden()).unwrap();
     fs::write(m.p("golden.img.provenance"), "x").unwrap();
     g.display().to_string()
 }
@@ -455,7 +451,7 @@ fn disk_copy_keeps_at_most_keep_copies_and_never_a_loaded_runs() {
     );
     assert_eq!(
         fs::read(runs.join("20261214-120000/system.img")).unwrap(),
-        vec![7u8; 4096]
+        beringia_testdata::apfs_golden()
     );
     assert!(m.log().contains("fstrim /"), "trimmed after removing: {}", m.log());
     let o = m.run(&["disk", "attach", "20261214-120000"], &env);
@@ -494,10 +490,13 @@ fn disk_copy_refuses_below_the_free_space() {
 fn disk_copy_refuses_an_image_without_a_preboot_volume_and_makes_nothing() {
     let m = Machine::new("preboot");
     let g = golden(&m);
-    let o = m.run(
-        &["disk", "copy", "20261214-120002"],
-        &[("BERINGIA_GOLDEN", g.as_str()), ("FAKE_NO_PREBOOT", "1")],
-    );
+    let no_preboot = [
+        ("BeringiaSystem", 1, Some(beringia_testdata::APFS_GROUP)),
+        ("BeringiaSystem - Data", 0x40, Some(beringia_testdata::APFS_GROUP)),
+    ]
+    .map(|(name, role, group)| beringia_testdata::ApfsVolume { name, role, group });
+    fs::write(&g, beringia_testdata::apfs_container(&no_preboot)).unwrap();
+    let o = m.run(&["disk", "copy", "20261214-120002"], &[("BERINGIA_GOLDEN", g.as_str())]);
     assert_eq!(o.status.code(), Some(1));
     assert!(
         text(&o).contains("is no golden image: it has no Preboot volume"),

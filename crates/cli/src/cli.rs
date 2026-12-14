@@ -430,6 +430,26 @@ enum ImageCommand {
         /// Where to write
         out: PathBuf,
     },
+    /// The volumes of an APFS container image or device, read without mounting it: name, role, volume group; exit 1
+    /// when --require, --at or --boot-group does not hold or the container cannot be read
+    #[command(arg_required_else_help = true)]
+    Volumes {
+        /// As JSON
+        #[arg(long, conflicts_with_all = ["require", "at", "boot_group"])]
+        json: bool,
+        /// Print nothing, and exit 1 unless the container has a volume of each ROLE (system, data, preboot, vm, ...)
+        #[arg(long, value_name = "ROLE,...", value_delimiter = ',', conflicts_with_all = ["at", "boot_group"])]
+        require: Option<Vec<String>>,
+        /// Print nothing, and exit 1 unless the first slots hold volumes of these roles in this order (slot N is the
+        /// volume linux-apfs-rw mounts with vol=N)
+        #[arg(long, value_name = "ROLE,...", value_delimiter = ',', conflicts_with = "boot_group")]
+        at: Option<Vec<String>>,
+        /// Print the UUID of the volume group of the one system volume: what a Mac's booter names as boot-uuid
+        #[arg(long)]
+        boot_group: bool,
+        /// The container: an image file or a device
+        image: PathBuf,
+    },
     /// Change a mounted system image for a run, the mount point last (it fits `beringia experiment --image-patch`,
     /// which appends it); exit 1 on an error
     #[cfg(unix)]
@@ -696,6 +716,13 @@ pub fn main() -> ExitCode {
                 Err(e) => Err((1, format!("{}: {e}", pkg.display()))),
             },
             ImageCommand::DyldCache { patch, out } => dyld_cache(&patch, &out).map_err(|message| (1, message)),
+            ImageCommand::Volumes {
+                json,
+                require,
+                at,
+                boot_group,
+                image,
+            } => image_volumes(json, require, at, boot_group, &image).map_err(|message| (1, message)),
             #[cfg(unix)]
             ImageCommand::Patch { command } => image_patch(command).map_err(|message| (1, message)),
         },
@@ -711,6 +738,43 @@ pub fn main() -> ExitCode {
             ExitCode::from(code)
         }
     }
+}
+
+/// `beringia image volumes`: the container's volumes, or whether it has the roles asked for, or its boot group.
+fn image_volumes(
+    json: bool,
+    require: Option<Vec<String>>,
+    at: Option<Vec<String>>,
+    boot_group: bool,
+    image: &std::path::Path,
+) -> Result<ExitCode, String> {
+    use beringia_image::apfs;
+    let name = image.display();
+    let c = apfs::read(image).map_err(|e| format!("{name}: {e}"))?;
+    if let Some(roles) = require {
+        let missing = apfs::missing_roles(&c.volumes, &roles);
+        if !missing.is_empty() {
+            return Err(format!(
+                "{name}: no {} volume (its volumes: {})",
+                missing.join(", "),
+                apfs::names_and_roles(&c.volumes)
+            ));
+        }
+    } else if let Some(roles) = at {
+        if let Some(why) = apfs::roles_at(&c.volumes, &roles) {
+            return Err(format!("{name}: {why}"));
+        }
+    } else if boot_group {
+        println!(
+            "{}",
+            apfs::boot_group(&c.volumes).map_err(|why| format!("{name}: {why}"))?
+        );
+    } else if json {
+        println!("{}", serde_json::to_string_pretty(&c).map_err(|e| e.to_string())?);
+    } else {
+        print!("{}", apfs::listing(&c));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `beringia image patch`: one change to a mounted image, written root:wheel; what it did, as one line.
