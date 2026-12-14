@@ -72,6 +72,17 @@
 | `tools/disk/tcc-mdm.py` | `beringia image patch` 的一个子命令（`crates/image`） |
 | Task 1 的 `tests/tools/test_app_cargo.py` | 不要：`cargo test --workspace` 本来就是每次合入前的门槛 |
 
+## 2026-12-14 用户决定：方案 B（两次开机调研之后）
+
+调研记录 `r0/scratchpad/sdd/2026-12-13-borderless-windows/geo/findings.md`（run `20261214-232734`、`20261214-233716`）：macOS 不允许显示器重叠（WindowServer 把重叠的显示器挪到边上），所以原来“显示器 2 盖住整个 Windows 屏、和桌面窗口对齐”做不出来。用户在“四周围一圈虚拟屏”（A）和“旁边一块大屏、过界时搬窗口”（B）之间选了 **B**。本节取代上文中与之冲突的说法：
+
+- **排布**（Task 1）：显示器 2 和 Windows 虚拟屏一样大（`ceil(VW/scale) × ceil(VH/scale)`），代表整个 Windows 屏；无边界模式下显示器 1 是主屏在 (0,0)，显示器 2 接在它右边 `(d1_w, 0)`；纯独立窗口模式下显示器 2 是主屏在 (0,0)，显示器 1 放在它右边 `(d2_w, 0)`，看不见。换算分两套：显示器 1 的点按桌面窗口客户区换成 Windows 像素，显示器 2 的点按 Windows 虚拟屏原点换算（`d1_to_win`/`win_to_d1`、`d2_to_win`/`win_to_d2`），过界用 `d1_to_d2`/`d2_to_d1`（窗口在 Windows 屏上的位置不变）。原来的 `mac_to_win`/`win_to_mac` 取消。移动桌面窗口不改变排布（只有 Windows 屏或 DPI 变时才重排），已经拖出的窗口不动。
+- **过界**（Task 6）：一扇窗不会一半在桌面里、一半在外。在桌面窗口里拖着一扇窗的标题栏，指针出了客户区：presenter 结束这次拖动（松开），用 `move` 把窗口搬到 `d1_to_d2` 算出的位置（AX 实测 0.5–5 ms），之后的拖动由 presenter 接着做（独立窗口跟着指针，放下时再发一次 `move`）；反方向：独立窗口被拖进桌面窗口客户区并放下时，`move` 到 `d2_to_d1` 的位置。这样不依赖“HID 按下 + CGEventPost 拖动”是否被认作同一次拖动。
+- **镜像不用**：显示器 1 镜像虚拟屏会把它压成显示器 1 的分辨率（实测）。
+- **“显示器具有单独的空间”关掉**（Task 7 的镜像设置）：`com.apple.spaces` 的 `spans-displays = true` 在登录前写进镜像里账户的偏好。实测：这样只有主屏有菜单栏，Dock 留在显示器 1；不关的话每块虚拟屏都有自己的菜单栏。
+- 同时最多 4 块虚拟显示器（实测），本方案只用 1 块。
+- 调研顺带发现：注销（WindowServer 重启）会让 XNU panic（`IOAccelResource2::prepare`，见 `docs/current-issues.md`），Review Focus 第 5 条的“WindowServer 重启”在修好之前没法真机验证。
+
 ---
 
 ## 文件结构
