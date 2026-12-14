@@ -80,6 +80,6 @@ A macOS update is offered when the running build is older than the one Beringia 
 shows the package's download with 暂停 or 继续下载, and 安装 once it is whole; macOS must be off. 安装 takes the snapshot
 when the switch is on, attaches the disk, and runs `beringia macos install` in WSL (through sudo): it unpacks what the
 image builder reads of Apple's package, restores the OS and App cryptexes in one boot of a bootstrap system
-(`tools/disk/restore-cryptexes.sh`: macOS's own RawImagePatch), and writes the update into the user's disk
-(`tools/disk/build-native.sh --update`: the System volume and Preboot's cryptexes anew, the Data volume kept, the
+(`beringia image cryptexes`: macOS's own RawImagePatch), and writes the update into the user's disk
+(`beringia image build --update`: the System volume and Preboot's cryptexes anew, the Data volume kept, the
 update's own entries under the firmlinks replaced). The card shows each step; the next start boots the new system.

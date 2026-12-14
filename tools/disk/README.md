@@ -6,12 +6,12 @@ obtained yourself ([../../docs/setup/macos-assets.md](../../docs/setup/macos-ass
 
 ## The image builder
 
-`beringia setup`'s image.build runs `build-native.sh`: an APFS container (System and Data in a volume group, Preboot, VM)
+`beringia setup`'s image.build runs `beringia image build`: an APFS container (System and Data in a volume group, Preboot, VM)
 with the System volume written from the update's Apple Archive by `beringia image extract` (`crates/image/src/extract.rs`):
 every hard-linked name, every extended attribute and each inode's BSD flags as the archive gives them, so the System
 volume carries the SIP flags and `com.apple.rootless` attributes Apple's files do and the framework links the update
 has. Data comes from the system's own template, Preboot gets the cryptexes macOS's RawImagePatch restored
-(`restore-cryptexes.sh`). The script's header lists the deviations from a Mac and why. `beringia image manifest list
+(`beringia image cryptexes`). Its source, `crates/image/src/build.rs`, lists the deviations from a Mac and why. `beringia image manifest list
 FILE.mtree` reads the manifest the update carries ([crates/README.md](../../crates/README.md)); `beringia image audit`
 compares a built tree with it.
 
@@ -22,7 +22,7 @@ native builder replaced it (ADR 0016).
 ## launchd's overrides
 
 The changes a machine without Bluetooth hardware needs (bluetoothd disabled; cloudd too) are build steps of
-`build-native.sh`, so every golden image carries them; nothing changes the golden image afterwards.
+`beringia image build`, so every golden image carries them; nothing changes the golden image afterwards.
 
 `beringia image patch launchd-disabled [--undo | --enable] [--user UID] LABEL... ROOT` disables launchd jobs through launchd's
 own override file (`/private/var/db/com.apple.xpc.launchd/disabled.plist`) on a mounted volume, without touching the
@@ -36,13 +36,14 @@ sudo beringia experiment --note "without Installer Progress" \
   --image-patch "beringia image patch launchd-disabled com.apple.InstallerProgress"
 ```
 
-## warm-converged.py: when the warm-up is done
+## beringia image warm: when the warm-up is done
 
-`warm-converged.py UNIFIEDLOG` reads a boot's decoded unified log (`beringia debug harvest`) for work that only a
-first boot does: the login keychain being made, the aerial wallpaper's full-length video being fetched, the
-wallpaper's first frame missing from its image cache. Every run is a snapshot of the golden image, so first-time work
-the golden image still holds is paid by every run. `warm-golden.sh` boots the image again until this finds none
-(exit 0; 1 with some; 2 when the log holds no login), three boots at most, and seals nothing that has not converged.
+After each warm-up boot, `beringia image warm` reads that boot's decoded unified log (`beringia debug harvest`) for
+work that only a first boot does: the login keychain being made, the aerial wallpaper's full-length video being
+fetched, the wallpaper's first frame missing from its image cache. Every run is a snapshot of the golden image, so
+first-time work the golden image still holds is paid by every run. It boots the image again until a boot shows none
+(a log that holds no login proves nothing and stops it), three boots at most (WARM_MAX_BOOTS), and seals nothing that
+has not converged; each boot's verdict is `converged-N.txt` in its evidence directory.
 
 ## Per-run changes for the desktop and for probes
 

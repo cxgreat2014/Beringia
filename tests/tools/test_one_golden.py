@@ -36,7 +36,7 @@ SCOPE = [f"{d}/*.{e}" for d in ("scripts", "gpu", "tests") for e in ("sh", "py")
 DEFINED_IN = "scripts/lib/env.sh"
 # A run that repairs the operating system: XNU's Preboot hide (the boot argument of a removed hosted patch) or
 # a per-run step that makes the framework links or copies Safari's App cryptex in. The image builder
-# (tools/disk/build-native.sh) writes all of it as Apple's update has it. Comments count: they would
+# (beringia image build) writes all of it as Apple's update has it. Comments count: they would
 # describe a repair that no longer happens.
 OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari-app[.]sh"
 # ... and XNU's side of the hide (beringia_preboot_hidden() and cryptexd's exemption from it, hosted 0039 and 0049
@@ -123,7 +123,7 @@ class OneGoldenTest(unittest.TestCase):
         self.assertIn(r.returncode, (0, 1), f"git grep failed: {r.stderr}")   # 1: no match
         if r.stdout:
             self.fail("these lines repair the operating system on a run's copy (or say so); the image carries it "
-                      f"(tools/disk/build-native.sh):\n{r.stdout}")
+                      f"(beringia image build):\n{r.stdout}")
 
     def test_the_preboot_hide_stays_out_of_xnu(self):
         r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(REPO), "grep", "-n", "-I", "-E", XNU_HIDE,

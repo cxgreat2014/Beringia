@@ -209,10 +209,7 @@ pub fn cmd_init(env: &beringia_core::Env, device: &str, size: u64) -> i32 {
     let golden = env.get("BERINGIA_GOLDEN").unwrap_or("").to_string();
     let gsize = std::fs::metadata(&golden).ok().filter(|m| m.is_file()).map(|m| m.len());
     let Some(gsize) = gsize.filter(|_| std::path::Path::new(&format!("{golden}.provenance")).is_file()) else {
-        return fail(
-            2,
-            format!("no warm golden image at '{golden}' (tools/disk/warm-golden.sh)"),
-        );
+        return fail(2, format!("no warm golden image at '{golden}' (beringia image warm)"));
     };
     let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
     let disks = match lsblk() {

@@ -219,6 +219,24 @@ fn set_mtime(path: &Path, (secs, nanos): Mtime) -> io::Result<()> {
     }
 }
 
+/// An update's payloadv2 directory (its chunks and links.txt) or one Apple Archive (its firmlinks_payload), written
+/// into `root`.
+pub fn extract_path(payload: &Path, root: &Path, opts: &Options) -> Result<Written, String> {
+    let (stream, links): (Box<dyn Read>, _) = if payload.is_file() {
+        let file = fs::File::open(payload).map_err(|e| format!("{}: {e}", payload.display()))?;
+        (Box::new(BufReader::new(file)), Vec::new())
+    } else {
+        let links_file = payload.join("links.txt");
+        let links = match fs::read(&links_file) {
+            Ok(text) => parse_links(&text).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("{}: {e}", links_file.display())),
+        };
+        (Box::new(payload_reader(payload).map_err(|e| e.to_string())?), links)
+    };
+    extract(stream, &links, root, opts).map_err(|e| e.to_string())
+}
+
 pub fn extract<R: Read>(archive: R, links: &[LinkGroup], root: &Path, opts: &Options) -> Result<Written, ExtractError> {
     let mut r = Reader::new(archive);
     let mut w = Written::default();

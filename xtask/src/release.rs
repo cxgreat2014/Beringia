@@ -617,7 +617,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             a.kernel
         ));
     }
-    // the Rust `beringia` (image extract, dyld-cache), where tools/disk/build-native.sh looks for it
+    // the Rust `beringia` (image extract, dyld-cache), where beringia image build looks for it
     let cli = repo.join("target/release/beringia");
     let mut missing: Vec<String> = prebuilt(&work, &build, &gpud)
         .into_iter()

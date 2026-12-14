@@ -4,12 +4,12 @@
 
     python3 -I tools/build/golden_digest.py IMAGE        prints IMAGE's sha256 (computing it only if needed)
 
-The golden image is 40 GiB (sparse) and sealed immutable (chattr +i) by tools/disk/warm-golden.sh: reading all of it
+The golden image is 40 GiB (sparse) and sealed immutable (chattr +i) by beringia image warm: reading all of it
 for its digest took 29 s, the whole of the 33 s before a boot (tests/gates/preflight.py did it at every boot; run
 20261213-020338's prep.log, 2026-12-13). Its digest is kept beside it, IMAGE.sha256, with what identifies the file
 (device, inode, size, the modification and change times, in ns): while those are the same, the file is the same one,
 unchanged (a write changes the modification time; chattr, a rename onto it or a new file changes the change time or
-the inode), and the kept digest is its. Otherwise it is computed again and kept. warm-golden.sh computes it when it
+the inode), and the kept digest is its. Otherwise it is computed again and kept. beringia image warm computes it when it
 seals an image, so that no boot pays for it.
 """
 from __future__ import annotations

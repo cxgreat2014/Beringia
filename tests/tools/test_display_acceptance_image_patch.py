@@ -75,7 +75,7 @@ class DisplayAcceptanceImagePatchTest(unittest.TestCase):
         # the bundle, the window list tool, three probes, two TCC grants, sshd
         self.assertEqual(len(steps), 8, steps)
         # the account, the hosted settings and the display preferences are the golden image's
-        # (tools/disk/warm-golden.sh): no default step writes them into a run's disk
+        # (beringia image warm): no default step writes them into a run's disk
         for tool in ("image patch gui-user", "image patch hosted-settings"):
             self.assertFalse(any(tool in s for s in steps), (tool, steps))
         self.assertFalse(any("org.beringia.windowlist" in s for s in steps), steps)

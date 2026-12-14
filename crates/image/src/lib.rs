@@ -4,7 +4,11 @@
 #[cfg(unix)]
 pub mod account;
 pub mod apfs;
+#[cfg(unix)]
+pub mod apfs_write;
 pub mod audit;
+#[cfg(unix)]
+pub mod build;
 #[cfg(unix)]
 pub mod cryptex;
 #[cfg(unix)]

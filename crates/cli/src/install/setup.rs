@@ -233,9 +233,9 @@ fn progress_of(line: &str) -> Option<(f64, String)> {
     ))
 }
 
-/// The commands of image.warm: a failed try's leftovers cleared (warm-golden.sh keeps its half-done .tmp "for a look"
-/// and refuses while it exists), then warm-golden.sh.
-pub fn warm_commands(repo: &Path, assets: &Path) -> [Vec<String>; 2] {
+/// The commands of image.warm: a failed try's leftovers cleared (`beringia image warm` keeps its half-done .tmp "for a
+/// look" and refuses while it exists), then `cli image warm`.
+pub fn warm_commands(cli: &str, assets: &Path) -> [Vec<String>; 2] {
     let out = assets.join("system.warm.img").display().to_string();
     [
         vec![
@@ -246,7 +246,9 @@ pub fn warm_commands(repo: &Path, assets: &Path) -> [Vec<String>; 2] {
             out.clone(),
         ],
         vec![
-            repo.join("tools/disk/warm-golden.sh").display().to_string(),
+            cli.to_string(),
+            "image".into(),
+            "warm".into(),
             assets.join("system.container.img").display().to_string(),
             out,
         ],
@@ -264,10 +266,11 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
     if let Some(o) = &p.osk {
         env.push(("BERINGIA_OSK_FILE".into(), o.display().to_string()));
     }
-    // the scripts' `beringia` (image extract, pkg-expand, exec): this program
-    if let Ok(exe) = std::env::current_exe() {
-        env.push(("BERINGIA_CLI".into(), exe.display().to_string()));
-    }
+    // the scripts' `beringia`, and the steps that are this program's own (image build, cryptexes, warm)
+    let cli = std::env::current_exe()
+        .map(|e| e.display().to_string())
+        .unwrap_or_else(|_| "beringia".into());
+    env.push(("BERINGIA_CLI".into(), cli.clone()));
     let as_root = |cmd: Vec<String>| -> Vec<String> {
         if super::euid() == 0 {
             cmd
@@ -375,7 +378,7 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
         "cryptexes" => {
             if !p.assets.join("cryptex1/os.dmg").is_file() {
                 run(
-                    as_root(vec![s(&p.repo.join("tools/disk/restore-cryptexes.sh")), s(&p.assets)]),
+                    as_root(vec![cli.clone(), "image".into(), "cryptexes".into(), s(&p.assets)]),
                     emit,
                 )?;
             }
@@ -390,7 +393,9 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             )?;
             run(
                 as_root(vec![
-                    s(&p.repo.join("tools/disk/build-native.sh")),
+                    cli.clone(),
+                    "image".into(),
+                    "build".into(),
                     s(&ota.join("AssetData/payloadv2")),
                     s(&p.assets.join("cryptex1")),
                     s(&out),
@@ -400,7 +405,7 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             Ok(Some(out))
         }
         "image.warm" => {
-            let [clear, warm] = warm_commands(&p.repo, &p.assets);
+            let [clear, warm] = warm_commands(&cli, &p.assets);
             run(as_root(clear), emit)?;
             run(as_root(warm), emit)?;
             Ok(Some(p.assets.join("system.warm.img")))
@@ -787,8 +792,8 @@ mod tests {
         for f in ["system.warm.img", "system.warm.img.tmp", "system.warm.img.provenance"] {
             std::fs::write(t.p.assets.join(f), "x").unwrap();
         }
-        let [clear, warm] = warm_commands(&t.p.repo, &t.p.assets);
-        assert!(warm[0].ends_with("tools/disk/warm-golden.sh"));
+        let [clear, warm] = warm_commands("/bin/beringia", &t.p.assets);
+        assert_eq!(warm[..3], ["/bin/beringia", "image", "warm"]);
         assert!(std::process::Command::new(&clear[0])
             .args(&clear[1..])
             .status()

@@ -97,8 +97,8 @@ scripts/build/artifacts.sh --gate display-acceptance   # everything the desktop 
 **5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)
 
 ```sh
-beringia setup --only image.build    # the container, from Apple's update package (tools/disk/build-native.sh)
-beringia setup --only image.warm     # the golden image: booted until its first-time work is done (tools/disk/warm-golden.sh)
+beringia setup --only image.build    # the container, from Apple's update package (beringia image build)
+beringia setup --only image.warm     # the golden image: booted until its first-time work is done (beringia image warm)
 ```
 
 `beringia setup` with no step runs every step from the KDK to the golden image, each skipped when it is done already.

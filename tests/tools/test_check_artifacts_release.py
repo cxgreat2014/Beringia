@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """tools/build/check_artifacts.py on a release's runtime (/opt/beringia: RELEASE, no git): its prebuilt artifacts are
 the release's own commit's (xtask release built them and --check checked them), so there is nothing to compare; it had
-failed with "not in a git repository" and stopped desktop.sh and warm-golden.sh on every user's machine."""
+failed with "not in a git repository" and stopped desktop.sh and beringia image warm on every user's machine."""
 import io
 import pathlib
 import sys

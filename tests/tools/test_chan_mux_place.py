@@ -21,7 +21,7 @@ class MuxPlace(unittest.TestCase):
         # one multiplexer per user holds the device: a root script that runs the command as root starts a second one,
         # which finds the device busy while the owner's (the control panel's) holds it (run 20261214-155412: e2e's
         # beringia-exec, beringia-fs and sound-plays failed so). The run's own scripts ask as the tree's owner.
-        for rel in ("tests/e2e/chrome-desktop.sh", "tools/disk/restore-cryptexes.sh", "tools/perf/boot-record.sh"):
+        for rel in ("tests/e2e/chrome-desktop.sh", "tools/perf/boot-record.sh"):
             for n, line in enumerate((REPO / rel).read_text().splitlines(), 1):
                 code = line.split("#", 1)[0]
                 if re.search(r'"\$(BERINGIA_CLI|beringia)"\s.*\b(exec|--chan|--wait)\b', code):

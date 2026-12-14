@@ -12,8 +12,8 @@ keep them under `BERINGIA_ASSETS` (default `~/beringia-work/assets/$MACOS_BUILD`
 | Kernel Debug Kit 25F80 (`KDK.pkg` and `KDK_SDK.pkg`, expanded into `$BERINGIA_WORK/kdk/25F80`) | Headers for the XNU build (TrustCache and CoreEntitlements come from the SDK part); Apple's kexts for the prelinked kernel (`BERINGIA_KDK_EXTENSIONS`) | Apple's package signature; `kernel.development` is `xnu_development-12377.121.6~2` |
 
 `crates/formats` reads the packages (xar, pbzx, cpio) and `beringia image extract` the payload's Apple Archive;
-`tools/disk/build-native.sh` builds the container (System from the payload with its hard links and BSD flags, Data from
-the template, Preboot `cryptex1/current`), and `tools/disk/warm-golden.sh` makes the golden image from it. Extract on a
+`beringia image build` builds the container (System from the payload with its hard links and BSD flags, Data from
+the template, Preboot `cryptex1/current`), and `beringia image warm` makes the golden image from it. Extract on a
 POSIX file system (ext4 in WSL): Windows file systems lose modes and symlinks.
 
 ## The DSMOS key (`BERINGIA_OSK_FILE`)

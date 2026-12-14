@@ -2,8 +2,8 @@
 //! `beringia disk copy RUN_ID` and `beringia disk attach RUN_ID`: the disk of one run, made from the golden image,
 //! which itself is never booted or written. Moved from scripts/run/disk-copy.sh (migration step 5).
 //!
-//! The golden image (BERINGIA_GOLDEN; keep it immutable, chattr +i) must be a warm image (tools/disk/warm-golden.sh,
-//! its .provenance file beside it) of the APFS container the image builder (tools/disk/build-native.sh) builds: one without a Preboot
+//! The golden image (BERINGIA_GOLDEN; keep it immutable, chattr +i) must be a warm image (beringia image warm,
+//! its .provenance file beside it) of the APFS container the image builder (beringia image build) builds: one without a Preboot
 //! volume is refused before any disk is made. The disk is one of (BERINGIA_DISK_MODE):
 //! - snapshot (the default, as root): a device-mapper snapshot of the golden image, made in under a second: the golden
 //!   image on a read-only loop device every run shares, the run's writes in a sparse file $BERINGIA_WORK/runs/RUN_ID/
@@ -333,11 +333,11 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
         return Err(format!("no golden image at {golden_var}"));
     }
     let golden = realpath_m(golden_var);
-    // a golden image is a warm one: tools/disk/warm-golden.sh writes the provenance file beside the image it seals; a
+    // a golden image is a warm one: beringia image warm writes the provenance file beside the image it seals; a
     // container straight from the image builder (setup's image.build) has none, and a run of it would be a first boot and a first login
     if !Path::new(&format!("{golden}.provenance")).is_file() {
         return Err(format!(
-            "{golden_var} is not a warm golden image: no {golden}.provenance (make it with tools/disk/warm-golden.sh)"
+            "{golden_var} is not a warm golden image: no {golden}.provenance (make it with beringia image warm)"
         ));
     }
     let volumes = beringia_image::apfs::read(Path::new(&golden))

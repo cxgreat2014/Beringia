@@ -74,19 +74,19 @@ pub fn fletcher64(block: &[u8]) -> u64 {
     (c2 << 32) | c1
 }
 
-fn valid(block: &[u8]) -> bool {
+pub(crate) fn valid(block: &[u8]) -> bool {
     block.len() >= 8 && fletcher64(block) == u64_at(block, 0)
 }
 
-fn u16_at(b: &[u8], o: usize) -> u16 {
+pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
     b.get(o..o + 2).map_or(0, |s| u16::from_le_bytes(s.try_into().unwrap()))
 }
 
-fn u32_at(b: &[u8], o: usize) -> u32 {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
     b.get(o..o + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()))
 }
 
-fn u64_at(b: &[u8], o: usize) -> u64 {
+pub(crate) fn u64_at(b: &[u8], o: usize) -> u64 {
     b.get(o..o + 8).map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap()))
 }
 
@@ -95,13 +95,13 @@ fn uuid(b: &[u8]) -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
-struct Reader {
-    f: File,
-    bs: u64,
+pub(crate) struct Reader {
+    pub(crate) f: File,
+    pub(crate) bs: u64,
 }
 
 impl Reader {
-    fn block(&mut self, n: u64) -> Result<Vec<u8>, String> {
+    pub(crate) fn block(&mut self, n: u64) -> Result<Vec<u8>, String> {
         let mut b = vec![0u8; self.bs as usize];
         let at = n
             .checked_mul(self.bs)
@@ -115,7 +115,7 @@ impl Reader {
 
     /// The physical address of virtual object `oid` in the object map's B-tree at `addr`: the newest mapping whose xid
     /// is not past `xid`.
-    fn lookup(&mut self, addr: u64, oid: u64, xid: u64, depth: u32) -> Result<Option<u64>, String> {
+    pub(crate) fn lookup(&mut self, addr: u64, oid: u64, xid: u64, depth: u32) -> Result<Option<u64>, String> {
         if depth > 16 {
             return Err("the object map's B-tree is deeper than 16 levels".into());
         }
@@ -157,7 +157,12 @@ impl Reader {
 
 /// The container at `path` and its volumes.
 pub fn read(path: &Path) -> Result<Container, String> {
-    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let f = File::open(path).map_err(|e| e.to_string())?;
+    open(f).map(|(_, c)| c)
+}
+
+/// The container in `f` (read from its start) and a reader of its blocks.
+pub(crate) fn open(mut f: File) -> Result<(Reader, Container), String> {
     let mut b0 = vec![0u8; 4096];
     f.read_exact(&mut b0)
         .map_err(|_| "not an APFS container (shorter than a block)".to_string())?;
@@ -213,11 +218,14 @@ pub fn read(path: &Path) -> Result<Container, String> {
             directories: u64_at(&v, 192),
         });
     }
-    Ok(Container {
-        xid,
-        block_size: bs,
-        volumes,
-    })
+    Ok((
+        r,
+        Container {
+            xid,
+            block_size: bs,
+            volumes,
+        },
+    ))
 }
 
 /// The `roles` (role names) that no volume has.

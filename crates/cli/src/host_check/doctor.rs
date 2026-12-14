@@ -604,7 +604,7 @@ fn check_golden_image(s: &Settings, p: &Probes) -> Item {
             (
                 false,
                 format!(
-                    "missing provenance file beside {} (run tools/disk/warm-golden.sh)",
+                    "missing provenance file beside {} (run beringia image warm)",
                     img.display()
                 ),
             )

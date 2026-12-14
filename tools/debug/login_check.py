@@ -4,7 +4,7 @@
 
     login_check.py [--max-dock SECONDS] RUN_DIR | UNIFIEDLOG.jsonl.gz
 
-A run boots a snapshot of the warm golden image (tools/disk/warm-golden.sh), so its login must not be a first login.
+A run boots a snapshot of the warm golden image (beringia image warm), so its login must not be a first login.
 A first login is what made the screen black for about 27 s (docs/research/2026-12-08-first-login-black-screen.md):
 loginwindow waits for UserAccountUpdater, which runs for a new user, and starts Dock only after it. Checks, on the one
 boot the log must hold:

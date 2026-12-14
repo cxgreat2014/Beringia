@@ -5,16 +5,16 @@
 #   tests/disk/container.sh          (after tools/disk/build-apfsprogs.sh)
 #
 # Makes a 2 GiB container with mkapfs -V: System and Data in a volume group, Preboot and VM, and checks it with
-# apfsck, with tools/disk/apfs-volumes.py (roles, the group, the system volume's inode number space) and with
+# apfsck, with beringia image volumes (roles, the group, the system volume's inode number space) and with
 # linux-apfs-rw: every volume mounts read-only; a directory, a file, a hard link and a symbolic link written into each
 # one keep apfsck happy and land in the right inode number space; the build's directory-flag fixup
-# (tools/disk/apfs-inode-flags.py --dirs) keeps it happy too. A one-volume container (no -V) is checked as well: it
+# (beringia image inode-flags --dirs) keeps it happy too. A one-volume container (no -V) is checked as well: it
 # must be what mkapfs made before the patch. One PASS or FAIL line per check; exit status 0 only if none failed.
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root (the volumes are mounted)"
 mkapfs=$BERINGIA_APFSPROGS/mkapfs/mkapfs apfsck=$BERINGIA_APFSPROGS/apfsck/apfsck
-vols="python3 -I $BERINGIA_ROOT/tools/disk/apfs-volumes.py"
+vols="$BERINGIA_CLI image volumes"
 [ -x "$mkapfs" ] && [ -x "$apfsck" ] || die "no $mkapfs or $apfsck (tools/disk/build-apfsprogs.sh)"
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 t=$(mktemp -d)
@@ -71,10 +71,10 @@ for n in 0 1 2 3; do
 done
 ok apfsck-after-writes "the container with a file in each volume" "$apfsck" "$img"
 
-# The build's fixup on each volume (tools/disk/build-native.sh): INODE_NO_RSRC_FORK on every directory, which the
+# The build's fixup on each volume (beringia image build): INODE_NO_RSRC_FORK on every directory, which the
 # root and private directories that mkapfs makes lack. apfsck must still pass, and a second pass find nothing to do.
-flags="python3 -I $BERINGIA_ROOT/tools/disk/apfs-inode-flags.py --dirs $img"
-for n in 0 1 2 3; do $flags "$n" 0x8000; done > "$t/dirs" 2>&1
+flags="$BERINGIA_CLI image inode-flags --dirs 0x8000 $img"
+for n in 0 1 2 3; do $flags "$n"; done > "$t/dirs" 2>&1
 if grep -q '^volume 0: internal_flags 0x8000 set on [1-9][0-9]* of ' "$t/dirs" && [ "$(grep -c ' set on ' "$t/dirs")" = 4 ]
 then res dirs-no-rsrc-fork PASS "$(head -1 "$t/dirs")"; else res dirs-no-rsrc-fork FAIL "$(tail -1 "$t/dirs")"; fi
 ok apfsck-after-dirs "the container after the fixup" "$apfsck" "$img"

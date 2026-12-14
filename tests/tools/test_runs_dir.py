@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Where a run's evidence goes on a machine without local.env (a user's): BERINGIA_RUNS_DIR, else the Windows-side
 WIN_DIR/runs of a development machine, else BERINGIA_WORK/runs — never nowhere. beringia boot, desktop and
-warm-golden.sh take it from there; only the watchdog's marker needs BERINGIA_WIN_DIR."""
+beringia image warm take it from there; only the watchdog's marker needs BERINGIA_WIN_DIR."""
 import os
 import pathlib
 import re
@@ -28,7 +28,7 @@ class RunsDir(unittest.TestCase):
         self.assertEqual(runs_dir(BERINGIA_WORK="/w", BERINGIA_WIN_DIR="/mnt/c/x", BERINGIA_RUNS_DIR="/r"), "/r")
 
     def test_no_script_needs_the_windows_directory_for_its_runs(self):
-        for rel in ("tools/disk/warm-golden.sh",):
+        for rel in ("crates/cli/src/install/warm.rs",):
             s = (REPO / rel).read_text(encoding="utf-8")
             self.assertNotIn("BERINGIA_WIN_DIR:?", s, rel)
             self.assertNotRegex(s, re.escape("${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}"), rel)

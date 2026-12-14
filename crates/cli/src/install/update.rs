@@ -4,10 +4,10 @@
 //!
 //! 1. unpack: the members of Apple's full update package the image builder reads into BERINGIA_WORK/assets/BUILD/ota;
 //!    a member already there whole is kept, so a stopped unpack goes on where it stopped
-//! 2. cryptexes: the OS and App cryptex images, restored (tools/disk/restore-cryptexes.sh), unless assets/BUILD/cryptex1
+//! 2. cryptexes: the OS and App cryptex images, restored (beringia image cryptexes), unless assets/BUILD/cryptex1
 //!    has them
 //! 3. system: the user's disk (config disk.uuid, attached) gets the update: its System volume and Preboot's cryptexes
-//!    written anew, its Data volume kept (tools/disk/build-native.sh --update)
+//!    written anew, its Data volume kept (beringia image build --update)
 //!
 //! Each step prints, with --json, {"step", "state", "progress", "message"} lines, as `beringia setup` does. Root's: a
 //! user's call goes through sudo.
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use super::{run_lines, Event};
 
-/// What tools/disk/build-native.sh and restore-cryptexes.sh read of the package (by pattern: the product numbers of
+/// What beringia image build and beringia image cryptexes read of the package (by pattern: the product numbers of
 /// the root hashes change with each update). Python's fnmatch: `*` matches `/` too.
 pub const WANTED: [&str; 10] = [
     "AssetData/payloadv2/payload.[0-9]*",
@@ -136,19 +136,21 @@ pub fn unpack(zip_path: &Path, ota: &Path, emit: Progress) -> Result<u64, String
 }
 
 /// The root commands of steps 2 and 3, as (step, argv); step 2 only when the cryptexes are not restored yet.
-pub fn steps(repo: &Path, device: &str, assets: &Path) -> Vec<(&'static str, Vec<String>)> {
+pub fn steps(cli: &str, device: &str, assets: &Path) -> Vec<(&'static str, Vec<String>)> {
     let s = |p: PathBuf| p.display().to_string();
     let mut out = Vec::new();
     if !assets.join("cryptex1/os.dmg").is_file() {
         out.push((
             "cryptexes",
-            vec![s(repo.join("tools/disk/restore-cryptexes.sh")), s(assets.to_path_buf())],
+            vec![cli.into(), "image".into(), "cryptexes".into(), s(assets.to_path_buf())],
         ));
     }
     out.push((
         "system",
         vec![
-            s(repo.join("tools/disk/build-native.sh")),
+            cli.into(),
+            "image".into(),
+            "build".into(),
             "--update".into(),
             s(assets.join("ota/AssetData/payloadv2")),
             s(assets.join("cryptex1")),
@@ -196,11 +198,11 @@ fn install(
     }
     let device = super::user_disk::find(uuid, &super::user_disk::lsblk()?)?
         .ok_or_else(|| format!("the system disk (APFS container {uuid}) is not attached"))?;
-    let mut child_env = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        child_env.push(("BERINGIA_CLI".to_string(), exe.display().to_string()));
-    }
-    for (s, argv) in steps(env.root(), &device, &assets) {
+    let cli = std::env::current_exe()
+        .map(|e| e.display().to_string())
+        .unwrap_or_else(|_| "beringia".into());
+    let child_env = vec![("BERINGIA_CLI".to_string(), cli.clone())];
+    for (s, argv) in steps(&cli, &device, &assets) {
         *step = s;
         emit(Event::new(s, "running", 0.0, argv.join(" ")));
         run_lines(&argv, &child_env, |line| emit(Event::new(s, "running", 0.5, line)))?;
@@ -331,10 +333,12 @@ mod tests {
         let a = std::env::temp_dir().join(format!("beringia-update-steps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&a);
         std::fs::create_dir_all(&a).unwrap();
-        let s = steps(Path::new("/repo"), "/dev/sde", &a);
+        let s = steps("/bin/beringia", "/dev/sde", &a);
         assert_eq!(s.iter().map(|x| x.0).collect::<Vec<_>>(), ["cryptexes", "system"]);
+        assert_eq!(s[0].1[..3], ["/bin/beringia", "image", "cryptexes"]);
+        assert_eq!(s[1].1[..3], ["/bin/beringia", "image", "build"]);
         assert_eq!(
-            s[1].1[1..],
+            s[1].1[3..],
             [
                 "--update".to_string(),
                 a.join("ota/AssetData/payloadv2").display().to_string(),
@@ -345,7 +349,7 @@ mod tests {
         std::fs::create_dir_all(a.join("cryptex1")).unwrap();
         std::fs::write(a.join("cryptex1/os.dmg"), "x").unwrap();
         assert_eq!(
-            steps(Path::new("/repo"), "/dev/sde", &a)
+            steps("/bin/beringia", "/dev/sde", &a)
                 .iter()
                 .map(|x| x.0)
                 .collect::<Vec<_>>(),

@@ -23,7 +23,7 @@
 # Phases:
 #   A. boot with redwindow (steady, layer 0) + capture-probe --owner redwindow --delay 30 --seconds 60,
 #      a system-TCC path grant for ScreenCapture and sshd (image patch remote-login); the account and the hosted settings
-#      are the golden image's (tools/disk/warm-golden.sh), and the two display tools run only as overrides;
+#      are the golden image's (beringia image warm), and the two display tools run only as overrides;
 #      keep the desktop's window (beringia display side: beringia-windows.exe --view-only --fps) up for the whole run.
 #   B. over ssh: kickstart tccd (grant survival), seed the user TCC database with the same row if phase A
 #      shows preflight=0, start redwindow2 (wait-go.sh + redwindow --resize/--hide/--show/--close)

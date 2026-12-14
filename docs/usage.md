@@ -33,8 +33,8 @@ beringia setup --json --kdk-file Kernel_Debug_Kit_26.5.1_build_25F80.dmg --updat
 Its steps (`crates/cli/src/install/setup.rs`), each skipped when its inputs and output are unchanged, so a stopped setup goes on
 where it stopped: runtime.link (the runtime's prebuilt artifacts into `BERINGIA_WORK`/`BERINGIA_BUILD`), kdk.import
 (the KDK's package checked for Apple's signature, then expanded), key.check, toolchain, xnu.build, kc.link,
-update.unpack, cryptexes (one bootstrap boot runs macOS's own RawImagePatch: `tools/disk/restore-cryptexes.sh`),
-image.build (`tools/disk/build-native.sh`) and image.warm (`tools/disk/warm-golden.sh`). A development tree runs the
+update.unpack, cryptexes (one bootstrap boot runs macOS's own RawImagePatch: `beringia image cryptexes`),
+image.build (`beringia image build`) and image.warm (`beringia image warm`). A development tree runs the
 builders itself:
 
 ```sh
@@ -222,9 +222,9 @@ beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get
 `beringia_pci=1 beringia_accel=0` gives WindowServer the framebuffer it composites into; `beringia_metal=1` names the
 CPU Metal plugin for applications (it needs `amfi_get_out_of_my_way=1`, which turns off library validation; leave both
 out to run without Metal). The account and the hosted settings are the golden image's: it is a warm image
-(`tools/disk/warm-golden.sh`, [adr/0013-warm-golden.md](adr/0013-warm-golden.md)), made once from the container
-the image builder makes (`tools/disk/build-native.sh`, setup's image.build) by booting it, logging its account in, and booting it again until a boot's log
-shows no first-time work (`tools/disk/warm-converged.py`), so that no run is a first boot, a first login, or the boot
+(`beringia image warm`, [adr/0013-warm-golden.md](adr/0013-warm-golden.md)), made once from the container
+the image builder makes (`beringia image build`, setup's image.build) by booting it, logging its account in, and booting it again until a boot's log
+shows no first-time work (`beringia image warm`), so that no run is a first boot, a first login, or the boot
 after one. A run writes only this tree's plugin onto its copy, and the
 network comes up three seconds after the modules load:
 
@@ -237,7 +237,7 @@ sudo beringia net down     # after the run
 
 `--image-patch` appends the mount point to the command line, so its **last** command gets no `"$MNT"`; the others
 take it from the `MNT` variable the script sets. The account is `beringia`, password `beringia` (a test account, as
-xnulinux's is; it is made when the golden image is: `image patch gui-user NAME PASSWORD UID` in `warm-golden.sh` makes another).
+xnulinux's is; it is made when the golden image is: `image patch gui-user NAME PASSWORD UID` in `beringia image warm` makes another).
 No entry makes the account or writes the hosted settings into a run's copy
 (`tests/tools/test_entries_boot_the_golden_account.py`). With one CPU the login takes a few minutes.
 
@@ -245,11 +245,11 @@ To make the golden image (a job that holds the whole machine; about 15 minutes, 
 to settle):
 
 ```sh
-beringia setup --only image.build    # the cold container (tools/disk/build-native.sh)
-beringia setup --only image.warm     # the golden image (tools/disk/warm-golden.sh)
+beringia setup --only image.build    # the cold container (beringia image build)
+beringia setup --only image.warm     # the golden image (beringia image warm)
 ```
 
-`warm-golden.sh` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
+`beringia image warm` leaves `system.warm.img.provenance` beside the image (the cold image's sha256, the commit, the
 warm-up runs and what the last one saw); `beringia disk copy` makes no run disk from an image without one.
 
 A run of the software display path (`beringia experiment`, `beringia demo chrome`: no gpud) is watched and used through the
@@ -605,8 +605,8 @@ macOS shows a process's arguments to its own user and root only. Against a copy 
 Safari is not on the system volume since macOS 13: it is in the App cryptex, an APFS image that macOS grafts at
 `/System/Volumes/Preboot/Cryptexes/App`, where `/Applications/Safari.app` points. The image has it where a Mac has it:
 setup's cryptexes step restores the update's `os.dmg` and `app.dmg` with macOS's own RawImagePatch
-(`tools/disk/restore-cryptexes.sh`) and image.build puts them into Preboot's `cryptex1/current`
-(`tools/disk/build-native.sh`), so every golden image carries Safari, WebKit and their frameworks as the update does;
+(`beringia image cryptexes`) and image.build puts them into Preboot's `cryptex1/current`
+(`beringia image build`), so every golden image carries Safari, WebKit and their frameworks as the update does;
 no run copies anything for it (`safari-loads-page` passed in e2e run `20261214-205617`, on 26.5.1).
 
 The table below is from 26.0 on the single-volume image of 2026-12-01, before that.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The hosted macOS's local account and automatic login, written into a mounted system image (`beringia image patch
 //! gui-user`). Moved from tools/disk/gui-user.py (migration step 6), which came from xnulinux's tools/hosted/gui-user.py
-//! (github.com/AFK-surf/xnulinux at dc8b093, GPL-2.0-only). The image build runs it once (tools/disk/warm-golden.sh):
+//! (github.com/AFK-surf/xnulinux at dc8b093, GPL-2.0-only). The image build runs it once (beringia image warm):
 //! a run's entry never makes the account anew (the golden image has logged it in already).
 use std::fs;
 use std::io::Read;

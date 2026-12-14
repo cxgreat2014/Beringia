@@ -2,11 +2,15 @@
 //! A new machine and a macOS update: `beringia setup` (the steps from the downloads to the warm golden image),
 //! `beringia macos install` (an update over the user's own system), `beringia disk find|status|init|grow` (the user's
 //! system disk) and the KDK's import. Moved from tools/beringia/{setup,kdk,macos,disk}.py, migration step 5; the image
-//! scripts they run (tools/disk, scripts/xnu, scripts/kc, scripts/toolchain) move in step 6.
+//! image chain is the program's own since step 6 (`beringia image build|cryptexes|warm`); scripts/xnu, scripts/kc and
+//! scripts/toolchain still run as scripts.
+pub mod cryptexes;
+pub mod image_build;
 pub mod kdk;
 pub mod setup;
 pub mod update;
 pub mod user_disk;
+pub mod warm;
 
 use std::io::{BufRead, BufReader};
 use std::os::fd::{FromRawFd, OwnedFd};

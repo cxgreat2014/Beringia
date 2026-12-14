@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The OS cryptex's dyld shared cache, from the update's image patch (beringia_formats::ridiff): the files a bootstrap
 //! system needs on its System volume to boot once without the OS cryptex, so that macOS's own RawImagePatch can then
-//! restore the cryptex images (tools/disk/restore-cryptexes.sh). The patch has no names: each fork that is a cache file
+//! restore the cryptex images (beringia image cryptexes). The patch has no names: each fork that is a cache file
 //! is named from the caches' own headers (beringia_formats::dyld).
 use beringia_formats::{dyld, im4p, ridiff};
 use std::fs::{self, File};
@@ -51,7 +51,7 @@ pub fn dyld_caches(patch: &Path, out: &Path) -> Result<Vec<(String, u64)>, Strin
     Ok(done)
 }
 
-/// What tools/disk/build-native.sh takes as CRYPTEX1, as (source, name): the restored `os.dmg` and `app.dmg` from
+/// What beringia image build takes as CRYPTEX1, as (source, name): the restored `os.dmg` and `app.dmg` from
 /// `restored`, and from the update's `boot/Firmware` each image's root hash and trust cache, told apart by the root
 /// hash's IM4P type (`cssy` the OS cryptex's, `casy` the App cryptex's: the entries the Cryptex1 ticket signs,
 /// docs/research/2026-12-12-image-builder-phase0.md), with the ticket (Manifests/Boot/restore/cryptex1).

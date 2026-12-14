@@ -482,7 +482,7 @@ enum ImageCommand {
         /// Where to write: the mounted volume's root
         root: PathBuf,
     },
-    /// Gather the cryptexes' files for the native image (tools/disk/build-native.sh CRYPTEX1): the restored images and
+    /// Gather the cryptexes' files for the native image (beringia image build CRYPTEX1): the restored images and
     /// the update's root hashes, trust caches and ticket
     #[command(arg_required_else_help = true)]
     Cryptex1 {
@@ -507,7 +507,7 @@ enum ImageCommand {
         out: PathBuf,
     },
     /// Write the OS cryptex's dyld shared cache from an update's image patch under a root (System/Library/dyld/...),
-    /// for the bootstrap system that restores the cryptexes (tools/disk/restore-cryptexes.sh); exit 1 on an error
+    /// for the bootstrap system that restores the cryptexes (beringia image cryptexes); exit 1 on an error
     #[command(arg_required_else_help = true)]
     DyldCache {
         /// The update's AssetData/payloadv2/image_patches/cryptex-system-x86_64
@@ -534,6 +534,73 @@ enum ImageCommand {
         boot_group: bool,
         /// The container: an image file or a device
         image: PathBuf,
+    },
+    /// Make the golden image a warm one, as root (was beringia image warm): COLD_IMAGE copied, the account and
+    /// settings written, booted and logged in until a boot finds no first-time work, checked, sealed; exit 1 when it
+    /// does not converge or a check fails (nothing sealed)
+    #[cfg(unix)]
+    Warm {
+        /// The container image setup's image.build made
+        cold: PathBuf,
+        /// The golden image to write (with .provenance and .sha256 beside it)
+        out: PathBuf,
+    },
+    /// Restore the update's OS and App cryptex images with macOS's own RawImagePatch in one bootstrap boot, as root (was
+    /// beringia image cryptexes): ASSETS/cryptex1 from ASSETS/ota/AssetData
+    #[cfg(unix)]
+    Cryptexes {
+        /// Default BERINGIA_ASSETS
+        assets: Option<PathBuf>,
+    },
+    /// The system image in macOS's native layout from an update's payload, as root (was beringia image build): a
+    /// new container OUTPUT, the system that restores the cryptexes (--bootstrap), or an update over the user's own
+    /// container (--update: System written anew, the user's Data kept); exit 1 on an error
+    #[cfg(unix)]
+    Build {
+        /// The new container's size (truncate -s)
+        #[arg(long, default_value = "40G")]
+        size: String,
+        /// The bootstrap system: CRYPTEX1 is the OS cryptex's dyld cache (beringia image dyld-cache), no cryptex1
+        #[arg(long, conflicts_with = "update")]
+        bootstrap: bool,
+        /// Over the user's own container (a device or an image file), macOS shut down
+        #[arg(long)]
+        update: bool,
+        /// The update's AssetData/payloadv2
+        payload: PathBuf,
+        /// Preboot's cryptex1 files (beringia image cryptex1), or with --bootstrap the dyld cache's directory
+        cryptex1: PathBuf,
+        /// The container to write
+        out: PathBuf,
+    },
+    /// Flags of one volume's inodes in an unmounted container (the image build's; never a mounted one): --from LIST
+    /// ORs each "INODE FLAGS" line's flags into that inode's bsd_flags, --dirs FLAGS into every directory's
+    /// internal_flags; exit 1 on an error, with nothing written for an inode not in the volume
+    #[cfg(unix)]
+    InodeFlags {
+        /// "INODE FLAGS" lines (beringia image extract --flags)
+        #[arg(long, conflicts_with = "dirs", required_unless_present = "dirs")]
+        from: Option<PathBuf>,
+        /// The flags for every directory (0x8000: INODE_NO_RSRC_FORK)
+        #[arg(long)]
+        dirs: Option<String>,
+        /// The container image
+        image: PathBuf,
+        /// The volume, as `beringia image volumes` numbers them
+        volume: usize,
+    },
+    /// OR FLAGS into the flags word of every extended attribute named NAME in one volume of an unmounted container
+    #[cfg(unix)]
+    XattrFlags {
+        image: PathBuf,
+        volume: usize,
+        name: String,
+        flags: String,
+    },
+    /// The paths an update's firmlinks_payload makes firmlinks, one a line
+    Firmlinks {
+        /// AssetData/payloadv2/firmlinks_payload
+        payload: PathBuf,
     },
     /// Change a mounted system image for a run, the mount point last (it fits `beringia experiment --image-patch`,
     /// which appends it); exit 1 on an error
@@ -974,6 +1041,70 @@ pub fn main() -> ExitCode {
             } => image_volumes(json, require, at, boot_group, &image).map_err(|message| (1, message)),
             #[cfg(unix)]
             ImageCommand::Patch { command } => image_patch(command).map_err(|message| (1, message)),
+            #[cfg(unix)]
+            ImageCommand::Warm { cold, out } => {
+                let a = crate::install::warm::Args { cold, out };
+                with_env(|env, sys| crate::install::warm::run(&a, env, sys))
+            }
+            #[cfg(unix)]
+            ImageCommand::Cryptexes { assets } => with_env(|env, sys| crate::install::cryptexes::run(assets, env, sys)),
+            #[cfg(unix)]
+            ImageCommand::Build {
+                size,
+                bootstrap,
+                update,
+                payload,
+                cryptex1,
+                out,
+            } => {
+                use beringia_image::build::Kind;
+                let kind = if bootstrap {
+                    Kind::Bootstrap
+                } else if update {
+                    Kind::Update
+                } else {
+                    Kind::Image
+                };
+                let a = crate::install::image_build::Args {
+                    size,
+                    kind,
+                    payload,
+                    cryptex1,
+                    out,
+                };
+                with_env(|env, sys| crate::install::image_build::run(&a, env, sys))
+            }
+            #[cfg(unix)]
+            ImageCommand::InodeFlags {
+                from,
+                dirs,
+                image,
+                volume,
+            } => image_inode_flags(from, dirs, &image, volume).map_err(|message| (1, message)),
+            #[cfg(unix)]
+            ImageCommand::XattrFlags {
+                image,
+                volume,
+                name,
+                flags,
+            } => parse_flags(&flags)
+                .and_then(|f| u16::try_from(f).map_err(|_| format!("{flags}: not a 16-bit flags word")))
+                .and_then(|f| beringia_image::apfs_write::xattr_flags(&image, volume, &name, f))
+                .map(|said| {
+                    println!("{said}");
+                    ExitCode::SUCCESS
+                })
+                .map_err(|message| (1, message)),
+            ImageCommand::Firmlinks { payload } => std::fs::read(&payload)
+                .map_err(|e| (1, format!("{}: {e}", payload.display())))
+                .and_then(|data| {
+                    let found = beringia_image::apfs_write::firmlink_paths(&data);
+                    if found.is_empty() {
+                        return Err((1, format!("no path in {}", payload.display())));
+                    }
+                    println!("{}", found.join("\n"));
+                    Ok(ExitCode::SUCCESS)
+                }),
         },
     };
     match done {
@@ -1023,6 +1154,37 @@ fn image_volumes(
     } else {
         print!("{}", apfs::listing(&c));
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A flags word: 0x hex or decimal.
+#[cfg(unix)]
+fn parse_flags(s: &str) -> Result<u64, String> {
+    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u64::from_str_radix(h, 16),
+        None => s.parse(),
+    }
+    .map_err(|_| format!("{s}: not a number"))
+}
+
+/// `beringia image inode-flags`.
+#[cfg(unix)]
+fn image_inode_flags(
+    from: Option<PathBuf>,
+    dirs: Option<String>,
+    image: &std::path::Path,
+    volume: usize,
+) -> Result<ExitCode, String> {
+    use beringia_image::apfs_write;
+    let said = match (from, dirs) {
+        (Some(list), _) => {
+            let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+            apfs_write::inode_flags_from(image, volume, &apfs_write::parse_flag_list(&text)?)?
+        }
+        (None, Some(f)) => apfs_write::dirs_internal_flags(image, volume, parse_flags(&f)?)?,
+        (None, None) => return Err("--from LIST or --dirs FLAGS".into()),
+    };
+    println!("{said}");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1325,28 +1487,12 @@ fn extract(
 ) -> Result<ExitCode, String> {
     use beringia_image::extract;
 
-    // a single archive (firmlinks_payload), or a payloadv2 directory with its chunks and links.txt
-    let (stream, links): (Box<dyn io::Read>, _) = if payload.is_file() {
-        let file = std::fs::File::open(payload).map_err(|e| format!("{}: {e}", payload.display()))?;
-        (Box::new(io::BufReader::new(file)), Vec::new())
-    } else {
-        let links_file = payload.join("links.txt");
-        let links = match std::fs::read(&links_file) {
-            Ok(text) => extract::parse_links(&text).map_err(|e| e.to_string())?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("{}: {e}", links_file.display())),
-        };
-        (
-            Box::new(extract::payload_reader(payload).map_err(|e| e.to_string())?),
-            links,
-        )
-    };
     let options = extract::Options {
         xattr_prefix,
         owners,
         subtree,
     };
-    let written = extract::extract(stream, &links, root, &options).map_err(|e| e.to_string())?;
+    let written = extract::extract_path(payload, root, &options)?;
     if let Some(flags) = flags {
         let mut text = String::new();
         for (inode, value) in &written.flags {

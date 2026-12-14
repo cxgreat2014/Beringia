@@ -49,7 +49,7 @@ class GoldenDigest(unittest.TestCase):
     def test_the_preflight_and_the_sealing_use_it(self):
         self.assertIn("golden_digest", (ROOT / "tests/gates/preflight.py").read_text())
         self.assertNotIn("sha256_file(golden_path)", (ROOT / "tests/gates/preflight.py").read_text())
-        self.assertIn("tools/build/golden_digest.py", (ROOT / "tools/disk/warm-golden.sh").read_text())
+        self.assertIn("tools/build/golden_digest.py keeps the same file", (ROOT / "crates/cli/src/install/warm.rs").read_text())
 
 
 if __name__ == "__main__":

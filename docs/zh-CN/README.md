@@ -88,8 +88,8 @@ scripts/build/artifacts.sh --gate display-acceptance   # 桌面需要的全部�
 **5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，约 15 分钟）
 
 ```sh
-beringia setup --only image.build    # 从苹果的更新包构建容器（tools/disk/build-native.sh）
-beringia setup --only image.warm     # 黄金镜像：反复开机，直到首次开机才做的事都做完（tools/disk/warm-golden.sh）
+beringia setup --only image.build    # 从苹果的更新包构建容器（beringia image build）
+beringia setup --only image.warm     # 黄金镜像：反复开机，直到首次开机才做的事都做完（beringia image warm）
 ```
 
 不带步骤的 `beringia setup` 从 KDK 一直做到黄金镜像，已经做完的步骤会跳过。

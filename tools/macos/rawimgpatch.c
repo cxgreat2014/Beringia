@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // rawimgpatch PATCH OUTPUT [INPUT]: macOS's own RawImagePatch (/usr/lib/libParallelCompression.dylib) restores a disk
-// image from an update's RIDIFF10 image patch (the OS and App cryptexes: tools/disk/restore-cryptexes.sh). A patch of
+// image from an update's RIDIFF10 image patch (the OS and App cryptexes: beringia image cryptexes). A patch of
 // one variant is a full replacement and needs no INPUT. RawImagePatch checks what it wrote against the digests the
 // patch carries ("Digest match"). Exit 0 when it returned 0.
 //

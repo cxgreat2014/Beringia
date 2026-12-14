@@ -531,6 +531,7 @@ dependencies = [
  "flate2",
  "libc",
  "lzma-rs",
+ "plist",
  "regex",
  "roxmltree 0.20.0",
  "serde_json",

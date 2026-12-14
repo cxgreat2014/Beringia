@@ -6,7 +6,7 @@
 
 On the golden container a run's image patch gets one volume of the run's copy, read-write: its Data volume
 (beringia experiment, beringia image mount -o readwrite). What the operating system needs is built into
-the image (tools/disk/build-native.sh); a step that writes the System volume fails there before the boot (job
+the image (beringia image build); a step that writes the System volume fails there before the boot (job
 20261207-122129-wedge-3bf-win-b4-195199: sandbox-allow-jit.py found no System/Library/Sandbox/Profiles under the
 mount). This builds each entry's command as the entry does, with every switch that adds a step, and checks it:
 every image patch it names is one that writes the Data volume only (DATA_TOOLS), and, run as experiment.sh runs
@@ -113,7 +113,7 @@ class ImagePatchDataOnlyTest(unittest.TestCase):
         self.assertTrue(tools)
         others = sorted(set(t for t in tools if t not in DATA_TOOLS))
         self.assertEqual(others, [], "the image patch runs patches that are not known to write the Data volume only; a "
-                                     "System-volume change belongs in the image builder (tools/disk/build-native.sh)")
+                                     "System-volume change belongs in the image builder (beringia image build)")
         steps = self.run_command(command)
         self.assertEqual(len(steps), len(tools), steps)
         for argv in steps:
