@@ -28,6 +28,8 @@ pub trait Platform {
     fn post(&mut self, ev: MouseEv, x: f64, y: f64);
     /// The wheel, lines.
     fn scroll(&mut self, dx: i32, dy: i32);
+    /// Let the window server work for `d` (the run loop turns).
+    fn wait(&mut self, d: std::time::Duration);
 }
 
 pub struct Agent<P: Platform> {
@@ -200,6 +202,24 @@ impl<P: Platform> Agent<P> {
             self.buttons = 0;
             return;
         }
+        // WindowServer shows an AX move some time after it returns (up to 300 ms, run 20261214-232734): the press on
+        // display 2 waits for the window, else it lands beside it and the drag moves nothing (run 20261215-010124)
+        let there = |p: &mut P| {
+            p.windows()
+                .iter()
+                .any(|r| r.wid == w.wid && (r.x - to.0).abs() < 2.0 && (r.y - to.1).abs() < 2.0)
+        };
+        let mut n = 0;
+        while !there(&mut self.p) {
+            n += 1;
+            if n > 60 {
+                self.errors
+                    .push(format!("carry {}: the window did not reach {},{}", w.wid, to.0, to.1));
+                self.buttons = 0;
+                return;
+            }
+            self.p.wait(std::time::Duration::from_millis(10));
+        }
         let p = d1_to_d2(&i, &a, x, y);
         self.p.post(MouseEv::LeftDown, p.0, p.1);
         self.buttons = crate::logic::LEFT;
@@ -229,6 +249,9 @@ pub mod tests {
         pub fail_arrange: bool,
         /// where WindowServer puts display 2, from the asked origin
         pub shift: (i32, i32),
+        /// an AX move the window server never shows
+        pub stuck: bool,
+        pub waited: u32,
     }
 
     impl Platform for Fake {
@@ -247,7 +270,15 @@ pub mod tests {
         }
         fn act(&mut self, wid: u32, a: Action) -> Result<(), String> {
             self.acts.push((wid, a));
+            if let (Action::Move(x, y), false) = (a, self.stuck) {
+                for w in self.wins.iter_mut().filter(|w| w.wid == wid) {
+                    (w.x, w.y) = (x, y);
+                }
+            }
             Ok(())
+        }
+        fn wait(&mut self, _d: std::time::Duration) {
+            self.waited += 1;
         }
         fn post(&mut self, ev: MouseEv, x: f64, y: f64) {
             self.posted.push((ev, x, y));
@@ -487,5 +518,43 @@ pub mod tests {
         });
         assert!(b.handle(layout()).is_empty());
         assert!(b.errors.iter().any(|e| e.contains("1280,-5")), "{:?}", b.errors);
+    }
+
+    #[test]
+    fn a_carry_presses_on_display_2_only_once_the_window_is_there() {
+        let te = RawWin {
+            x: 1000.0,
+            y: 200.0,
+            ..textedit(0.0)
+        };
+        let mut a = Agent::new(Fake {
+            wins: vec![te.clone()],
+            stuck: true,
+            ..Default::default()
+        });
+        a.handle(layout());
+        a.handle(Msg::Pointer {
+            x: 1100.0,
+            y: 210.0,
+            buttons: 1,
+        });
+        a.handle(Msg::Carry { x: 1279.0, y: 215.0 });
+        assert!(a.p.waited > 10, "it waited for the window ({} times)", a.p.waited);
+        assert_eq!(
+            a.p.posted.last().map(|e| e.0),
+            Some(MouseEv::LeftUp),
+            "no press beside a window that is not there"
+        );
+        assert!(a.errors.iter().any(|e| e.contains("did not reach")), "{:?}", a.errors);
+        a.handle(Msg::Pointer {
+            x: 2700.0,
+            y: 320.0,
+            buttons: 1,
+        });
+        assert_eq!(
+            a.p.posted.last().map(|e| e.0),
+            Some(MouseEv::LeftDown),
+            "the drag is over: the next press is new"
+        );
     }
 }

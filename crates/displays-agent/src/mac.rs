@@ -407,6 +407,10 @@ impl Platform for Mac {
         self.wheel(dx, dy);
     }
 
+    fn wait(&mut self, d: Duration) {
+        pump(d);
+    }
+
     fn post(&mut self, ev: MouseEv, x: f64, y: f64) {
         let (t, button) = match ev {
             MouseEv::LeftDown => (1, 0),
