@@ -38,12 +38,15 @@ say "evidence=$ev"
 desk_pid=
 finish() {
   set +e
+  if [ -n "${logs:-}" ]; then
+    guest -s 10 'cat /var/tmp/org.beringia.displays.log' >"$ev/agent.log" 2>&1
+    guest -s 10 'grep -v ": session [0-9]*: pid" /var/tmp/org.beringia.chand.log' >"$ev/chand.log" 2>&1
+  fi
   if [ -n "$desk_pid" ] && kill -0 "$desk_pid" 2>/dev/null; then
     "$B" desktop --stop >"$ev/stop.log" 2>&1
     for _ in $(seq 120); do kill -0 "$desk_pid" 2>/dev/null || break; sleep 1; done
     kill -0 "$desk_pid" 2>/dev/null && { kill -TERM "$desk_pid"; wait "$desk_pid"; }
   fi
-  [ -z "${logs:-}" ] || guest -s 10 'cat /var/tmp/org.beringia.displays.log' >"$ev/agent.log" 2>&1
   [ -z "${logs:-}" ] || cp "$logs"/windows-desktop.log "$logs"/gpud-desktop.log "$ev"/ 2>/dev/null
   chown -R "$owner" "$ev" 2>/dev/null
   say "done"
@@ -85,6 +88,9 @@ d2_has() { d2_list | grep -q -E "[(:;] ?$1 "; }
 wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
 
 # ---- agent, display2 -----------------------------------------------------------------------------
+# the agent's trace on (each message with its time, in agent.log); the window links again by itself
+guest 'touch /var/tmp/beringia-displays.trace; launchctl kickstart -k gui/501/org.beringia.displays' >/dev/null
+sleep 8
 guest 'launchctl print gui/501/org.beringia.displays | grep -E "^\tstate|^\tpid"; cat /var/tmp/org.beringia.displays.log' >"$ev/agent.txt" 2>&1
 if grep -q 'state = running' "$ev/agent.txt" && grep -q 'AX trusted true' "$ev/agent.txt"; then result agent PASS
 else result agent FAIL "$(tail -2 "$ev/agent.txt" | tr '\n' ' ')"; fi
@@ -131,8 +137,12 @@ if [ -n "$d2x" ] && [ -n "$te" ]; then
   list >"$ev/carry-before.txt"
   poke move 520 212; poke down 520 212
   for x in 700 900 1100 1270 1300 1350 1400; do poke move $x 230; sleep 0.2; done
-  if wait_for 10 d2_has "$te"; then result carry PASS "$(d2_list)"; else result carry FAIL "$(d2_list)"; fi
+  sleep 3
   list >"$ev/carry-out.txt"
+  ox=$(awk -v w="$te" '$1 == w {split($3, p, ","); print int(p[1]); exit}' "$ev/carry-out.txt")
+  # carried: wholly on display 2 (a window straddling the edge is listed too, and is not carried)
+  if [ -n "$ox" ] && [ "$ox" -ge "$d2x" ] && d2_has "$te"; then result carry PASS "TextEdit at x $ox; $(d2_list)"
+  else result carry FAIL "TextEdit x ${ox:-?}; $(d2_list)"; fi
   for x in 1300 1100 900; do poke move $x 300; sleep 0.2; done
   poke up 900 300; sleep 3
   list >"$ev/carry-back.txt"
