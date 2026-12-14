@@ -17,10 +17,28 @@ shows the state and starts or stops macOS.
 |---|---|
 | 概览 Overview | Power (启动, 打开桌面, sleep, restart, shut down), the window mode (整窗 or 无边框: the configuration's `display.mode`, which the next start takes), the last screen or the live one, processor and memory (macOS's own figures, once a second), the system log; when macOS is off, the checks before a start and what the last run ended with |
 | 配置 Configuration | Processor and memory, resolution, scaling and refresh rate, the window mode (整窗 or 无边框), sound output and input, the microphone on demand, the Windows key as Command, natural scrolling and scroll speed, starting at sign-in, what closing the desktop window does. Changes are written at once (`beringia config`); those that need a restart are counted in the chip at the top |
-| 存储 Storage | The system disk (a VHDX): where it is, sparse or fixed, its size and how much of it is used, the drive's room; moving it, enlarging it, compacting it (giving back to Windows what macOS freed); snapshots (taken, restored, deleted; one a day when automatic snapshots are on, the newest seven kept); a new system disk |
+| 存储 Storage | The system disk (a VHDX): where it is, sparse or fixed, its size and how much of it is used, the drive's room; moving it, enlarging it, compacting it (giving back to Windows what macOS freed); snapshots (taken, restored, deleted — 删除 is in a snapshot's right-click menu; one a day when automatic snapshots are on, the newest seven kept); a new system disk |
 | 安装与更新 Install & Update | Beringia's and macOS's versions; reinstalling macOS: Apple's update package and the KDK downloaded (resumable, checked), a new system disk with macOS written into it, its first start and a snapshot after it |
 | 设置 Settings | The program's own: language (简体中文, English), light or dark (or as Windows), the status pill, developer mode |
 | 测试队列 Test queue | Developer mode only: the run queue (`r0/runq.sh`), what runs, what waits, the machine's events |
+
+## How it looks
+
+The window follows the design canvas "Beringia GUI v1.0" (light and dark). It is translucent like a macOS window:
+Windows' Acrylic backdrop under a fill made lighter by what Acrylic itself adds (`theme::over_acrylic`), drawn through
+OpenGL (Direct3D 12 swapchains of a window cannot be translucent here); where OpenGL fails it falls back to an opaque
+window. Its type is Inter and Noto Sans SC at five weights with Chromium's line heights (`crates/app/README.md`). The
+place of every text was measured against the canvas rendered by Edge with the same font files (`tests/fidelity.rs`;
+2026-12-15, `c29c1d0`): the pages and the tray's panel match within 2 points (what differs more is demo data, and two
+rows the canvas itself wraps for lack of room); at 150 % (Storage and Settings measured) within 1.4 points. The window has no
+Alt+Space system menu (it would put Windows' caption buttons on the glass).
+
+## When it cannot reach macOS's side
+
+The panel runs `wsl.exe -- beringia status --json` every two seconds. "WSL 不可用" means WSL does not answer; it
+updates by itself when WSL is back. "找不到 beringia" means WSL answers but has no `beringia` command: the runtime is
+not installed (reinstall it), or, on a development tree, `cargo xtask install` was not run (`BERINGIA_CLI` names
+another path, `BERINGIA_WSL_DISTRO` another distribution).
 
 ## What asks first, and what waits for macOS to be off
 

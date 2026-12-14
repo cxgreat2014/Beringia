@@ -29,15 +29,16 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   The image is built from Apple's update by `beringia image build` and warmed by `beringia image warm`.
 - **Using it:** the control panel on Windows (`beringia-ui.exe`): power, the live picture and figures, the disk as a
   VHDX with grow, compact and snapshots, settings, macOS's and Beringia's updates; accepted on the machine 2026-12-14
-  (runs `20261214-101435`, `20261214-101536`, `20261214-151351`). The desktop is a Windows window (`beringia-windows.exe`)
-  with sound; the borderless mode (`display.mode borderless`) makes a window dragged out of it a Windows window of its
-  own (`tests/acceptance/seamless.sh` 8/8, runq `20261215-011253`).
+  (runs `20261214-101435`, `20261214-101536`, `20261214-151351`); its look measured against the design (2026-12-15,
+  `c29c1d0`). The desktop is a Windows window (`beringia-windows.exe`) with sound; the borderless mode
+  (`display.mode borderless`) makes a window dragged out of it a Windows window of its own (`tests/acceptance/seamless.sh`
+  all checks, runq `20261215-051228`: 115 frames/s on display 2).
 - **The Rust migration** ([ADR 0015](docs/adr/0015-rust-first-layout.md),
   [plan](docs/superpowers/plans/2026-12-13-rust-migration.md)): steps 1 to 6 done (the layout, `beringia-gpud`, the
   Windows side, the daemons, the entries, the image and the kernel's and the kernel collection's build); steps 7 to 9
   not started.
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
-  second, goal 144, below); the borderless mode's faults from the user's try; a logout that panics XNU; the
+  second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; the
   windows-only mode without content. Next after the migration: B (installing on a new machine, the release), C
   (sound's latency, the microphone), D (the rest).
 

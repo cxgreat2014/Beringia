@@ -78,3 +78,7 @@ make the subsets again. (Last rebuilt 2026-12-15 for the "找不到 beringia" st
   moves), downloads with curl.exe, the disk sheet's checks.
 - `tests/shots.rs` (Windows, ignored): every screen rendered through wgpu, light and dark, English and 150 %, for review
   beside the design canvas.
+- `tests/fidelity.rs` (ignored): `FID_DIR=<dir> cargo test --test fidelity -- --ignored` writes every text each screen
+  and the tray's panel draw (box, size, family, colour) as `<dir>/<Screen>[Dark].json`, at the canvas's window size;
+  `FID_PPP=1.5` at 150 %. They are compared with the same texts of the design canvas rendered in Edge with the same
+  font files (kept outside the repository with the canvas).
