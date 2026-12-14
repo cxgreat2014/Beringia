@@ -381,8 +381,10 @@ fn unacked_desktop_frames_are_dropped_not_blocking() {
     for i in 0..10 {
         let t0 = Instant::now();
         let r = s.publish_desktop(&px, w, h, w * 4);
+        // the first two copy 8 MB into a slot never touched before (its pages faulted in: a few ms, more under load);
+        // the rest are dropped at once
         assert!(
-            t0.elapsed() < Duration::from_millis(if i == 0 { 50 } else { 5 }),
+            t0.elapsed() < Duration::from_millis(if i < 2 { 50 } else { 5 }),
             "publish {i} waited"
         );
         assert_eq!(r, if i < 2 { 0 } else { -libc::EAGAIN });
