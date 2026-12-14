@@ -65,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the artifact names")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--registry", metavar="PATH", help="a JSON registry override (tests)")
+    parser.add_argument("--repo", metavar="PATH", help="the tree to build from (tests; default: this file's tree)")
     args = parser.parse_args(argv)
 
     registry = load_registry(args.registry)
@@ -84,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
             if not names:
                 parser.error("one of --gate/--names or a NAME is required")
         repo, work, build_dir = paths_from_env()
+        if args.repo:
+            repo = Path(args.repo)
         return build(names, repo, work, build_dir, registry, args.dry_run)
     except ValueError as error:
         print(f"build: {error}", file=sys.stderr)

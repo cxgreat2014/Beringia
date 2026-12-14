@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,15 +151,9 @@ def resolve(template: str, repo: Path, work: Path, build: Path,
 
 
 def paths_from_env() -> tuple[Path, Path, Path]:
-    """The repository, BERINGIA_WORK and BERINGIA_BUILD for this invocation."""
-    completed = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    if completed.returncode != 0:
-        print("artifacts: not in a git repository", file=sys.stderr)
-        raise SystemExit(2)
-    repo = Path(completed.stdout.strip())
+    """The repository, BERINGIA_WORK and BERINGIA_BUILD for this invocation. The repository is the tree this file is in,
+    not the current directory's: the panel calls from a Windows directory, a queued job from the Windows checkout."""
+    repo = Path(__file__).resolve().parents[2]
     work = os.environ.get("BERINGIA_WORK")
     build = os.environ.get("BERINGIA_BUILD")
     if not work or not build:

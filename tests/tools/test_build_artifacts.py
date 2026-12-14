@@ -59,6 +59,8 @@ class BuildArtifactsTest(unittest.TestCase):
 
     def run_entry(self, *args, cwd=None):
         env = dict(os.environ, BERINGIA_WORK=str(self.work), BERINGIA_BUILD=str(self.build))
+        if cwd is None:     # the tree the build works in is this test's repository, not the one ENTRY is in
+            args = ("--repo", str(self.repo), *args)
         return subprocess.run([sys.executable, "-I", str(ENTRY), *args],
                               cwd=str(cwd or self.repo), env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
