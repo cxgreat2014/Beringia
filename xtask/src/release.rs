@@ -100,6 +100,12 @@ pub const PACKAGES: &[&str] = &[
     "lld-21",
 ];
 
+/// /opt/beringia/PACKAGES: the packages this runtime needs, one a line; the control panel's update of the runtime
+/// installs those a distribution lacks (crates/app/src/selfupdate.rs, runtime_script).
+pub fn packages_file() -> String {
+    PACKAGES.iter().map(|p| format!("{p}\n")).collect()
+}
+
 /// The runtime package's file name.
 pub fn package_name(version: &str, kernel: &str) -> String {
     format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
@@ -450,6 +456,9 @@ fn check(pkg: &Path) -> Result<(), String> {
                 return Err(format!("opt/beringia/RELEASE has no {want}"));
             }
         }
+        if !dir.join("opt/beringia/PACKAGES").is_file() {
+            return Err("no opt/beringia/PACKAGES".into());
+        }
         if !dir
             .join("opt/beringia/kernel")
             .join(&kernel)
@@ -683,6 +692,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         a.version, a.kernel
     )
     .map_err(|e| e.to_string())?;
+    fs::write(opt.join("PACKAGES"), packages_file()).map_err(|e| format!("PACKAGES: {e}"))?;
     sh(&format!(
         "ln -sfn /opt/beringia/tools/beringia/beringia {}/usr/local/bin/beringia && chown -R 1000:1000 {}",
         q(&rootfs),

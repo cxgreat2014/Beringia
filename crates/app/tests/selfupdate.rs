@@ -196,3 +196,19 @@ fn the_runtime_update_replaces_opt_beringia() {
     assert!(!run(&modules).success(), "applied while macOS runs");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// G5c.1: an update of the distribution's runtime installs the packages the new runtime lists and the distribution
+/// lacks (/opt/beringia/PACKAGES): only in the distribution itself, not in a test's directory.
+#[test]
+fn the_runtime_update_installs_what_the_new_runtime_lists() {
+    use beringia_app::selfupdate::runtime_script;
+    let real = runtime_script("/mnt/d/p.tar.zst", "", "/proc/modules");
+    assert!(
+        real.contains("/opt/beringia/PACKAGES") || real.contains("$o/PACKAGES"),
+        "{real}"
+    );
+    assert!(real.contains("apt-get install"), "{real}");
+    assert!(real.contains("dpkg-query"), "only the missing ones: {real}");
+    let test = runtime_script("/tmp/p.tar.zst", "/tmp/root", "/tmp/modules");
+    assert!(!test.contains("apt-get"), "{test}");
+}

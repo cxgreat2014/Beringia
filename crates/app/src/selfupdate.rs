@@ -37,16 +37,32 @@ pub fn runtime_asset(json: &str, version: &str, kernel: &str) -> Option<(String,
 
 /// The shell script (as root, in the distribution) that puts a runtime package's /opt/beringia in place of the
 /// running one: refused while macOS runs (a beringia_ module in `modules`, /proc/modules), unpacked beside it, checked
-/// (its RELEASE), then swapped. `root` is "" for the distribution's own root (a test's directory otherwise).
+/// (its RELEASE), then swapped; in the distribution itself (`root` "", a test's directory otherwise) the packages the
+/// new runtime lists in PACKAGES and the distribution lacks are installed (no network when none is missing).
 pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let packages = if root.is_empty() {
+        concat!(
+            "if [ -f \"$o/PACKAGES\" ]; then\n",
+            "\tmissing=$(while read -r p; do [ -z \"$p\" ] || dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null | ",
+            "grep -q 'ok installed' || echo \"$p\"; done < \"$o/PACKAGES\")\n",
+            "\tif [ -n \"$missing\" ]; then\n",
+            "\t\texport DEBIAN_FRONTEND=noninteractive\n",
+            "\t\tapt-get update -q && apt-get install -y -q --no-install-recommends $missing || ",
+            "{ echo \"the runtime is in place; installing $missing failed\" >&2; exit 5; }\n",
+            "\tfi\n",
+            "fi\n",
+        )
+    } else {
+        ""
+    };
     format!(
         "set -e; o={r}/opt/beringia; n=$o.new\n\
          if grep -q '^beringia_' {m}; then echo 'macOS is running: shut it down first' >&2; exit 3; fi\n\
          rm -rf \"$n\" \"$o.old\"; mkdir -p \"$n\"\n\
          tar --zstd -xf {p} -C \"$n\" --strip-components=3 ./opt/beringia\n\
          [ -f \"$n/RELEASE\" ] || {{ echo 'the package has no opt/beringia/RELEASE' >&2; rm -rf \"$n\"; exit 4; }}\n\
-         if [ -e \"$o\" ]; then mv \"$o\" \"$o.old\"; fi; mv \"$n\" \"$o\"; rm -rf \"$o.old\"\n",
+         if [ -e \"$o\" ]; then mv \"$o\" \"$o.old\"; fi; mv \"$n\" \"$o\"; rm -rf \"$o.old\"\n{packages}",
         r = q(root),
         m = q(modules),
         p = q(pkg),

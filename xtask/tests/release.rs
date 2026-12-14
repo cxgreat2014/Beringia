@@ -179,3 +179,12 @@ fn the_runtime_has_what_setup_runs() {
         assert!(PACKAGES.contains(&p), "{p} is not in PACKAGES");
     }
 }
+
+/// G5c.1: the runtime names its packages in /opt/beringia/PACKAGES, one a line (an update installs the missing ones).
+#[test]
+fn the_packages_file_lists_every_package() {
+    use xtask::release::{packages_file, PACKAGES};
+    let f = packages_file();
+    assert_eq!(f.lines().collect::<Vec<_>>(), PACKAGES.to_vec());
+    assert!(f.ends_with('\n'));
+}
