@@ -61,6 +61,21 @@ fn the_scan_names_what_it_found() {
 }
 
 #[test]
+fn a_linux_trees_kernel_release_is_not_an_xnu_kernel() {
+    let d = std::env::temp_dir().join(format!("xtask-scan-k-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("build/include/config")).unwrap();
+    std::fs::write(
+        d.join("build/include/config/kernel.release"),
+        b"6.18.58.1-microsoft-standard-WSL2\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("kernel.release.t8101"), [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
+    let found = scan(&d);
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(found, vec!["kernel.release.t8101: an XNU kernel".to_string()]);
+}
+
+#[test]
 fn the_kernel_part_is_what_a_module_build_needs() {
     for p in [
         ".config",

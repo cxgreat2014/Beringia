@@ -224,11 +224,28 @@ pub fn files_under(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The scan: every forbidden file under `dir`, with why.
+/// Whether a file is a Mach-O (thin or universal): what an XNU kernel is, as opposed to a text file of the same name
+/// (a Linux tree's include/config/kernel.release).
+pub fn is_macho(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok()
+        && matches!(
+            magic,
+            [0xcf, 0xfa, 0xed, 0xfe] | [0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe]
+        )
+}
+
+/// The scan: every forbidden file under `dir`, with why. A file named as an XNU kernel is one only if it is a Mach-O.
 pub fn scan(dir: &Path) -> Vec<String> {
     files_under(dir)
         .into_iter()
-        .filter_map(|rel| forbidden(&rel).map(|why| format!("{rel}: {why}")))
+        .filter_map(|rel| {
+            let why = forbidden(&rel)?;
+            if why == "an XNU kernel" && !is_macho(&dir.join(&rel)) {
+                return None;
+            }
+            Some(format!("{rel}: {why}"))
+        })
         .collect()
 }
 
