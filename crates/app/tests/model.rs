@@ -227,3 +227,20 @@ fn a_macos_update_installs_only_while_macos_is_off() {
         Err(Blocked::AlreadyRunning)
     );
 }
+
+/// 测试队列's 查看: the running job's machine, when macOS runs, is its desktop window; otherwise there is no screen
+/// (the job builds, or its macOS is not up yet) and the page says so instead of doing nothing.
+#[test]
+fn the_queues_view_opens_the_desktop_of_a_running_machine() {
+    use beringia_app::ui::queue::view_action;
+    let mut m = Model {
+        wsl_up: true,
+        ..Default::default()
+    };
+    assert_eq!(view_action(&m), None);
+    m.machine.power = Power::Running {
+        run_id: "20261214-120000".into(),
+        responding: true,
+    };
+    assert_eq!(view_action(&m), Some(Action::OpenDesktop));
+}

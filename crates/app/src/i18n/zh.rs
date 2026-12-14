@@ -188,6 +188,7 @@ pub static STRINGS: Strings = Strings {
     move_up: "上移",
     cancel_job: "取消",
     q_empty: "没有任务",
+    q_no_screen: "这个任务现在没有运行中的 macOS（构建中或尚未开机），没有画面可看",
     prefs_sub: "这个程序自己的设置",
     language: "语言",
     appearance: "外观",

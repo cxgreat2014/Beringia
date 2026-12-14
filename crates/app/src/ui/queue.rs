@@ -11,6 +11,11 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::theme::Palette;
 
+/// What 查看 does for the running job: its machine's desktop window when macOS runs; None when there is no screen.
+pub fn view_action(m: &crate::model::Model) -> Option<crate::model::Action> {
+    matches!(m.machine.power, crate::model::machine::Power::Running { .. }).then_some(crate::model::Action::OpenDesktop)
+}
+
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
     let q = app.model.queue.clone().unwrap_or_default();
@@ -44,12 +49,19 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         let view = rich(s.view, 13.0, Weight::Semibold, p.tint_text);
         let vw = kit::measure(ui, view).x + 28.0;
         let vr = Rect::from_min_size(Pos2::new(x + w - 12.0 - vw, pic.center().y - 16.0), Vec2::new(vw, 32.0));
-        kit::named(
+        let clicked = kit::named(
             ui.interact(vr, ui.scope_id().with("queue-view"), Sense::click()),
             egui::Role::Link,
             true,
             s.view,
-        );
+        )
+        .clicked();
+        if clicked {
+            match view_action(&app.model) {
+                Some(a) => app.act(a),
+                None => app.state.notice = Some(s.q_no_screen.to_string()),
+            }
+        }
         ui.painter().rect_filled(vr, CornerRadius::same(16), p.tint_bg);
         ui.painter().text(
             vr.center(),

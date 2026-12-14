@@ -199,6 +199,7 @@ pub struct Strings {
     pub move_up: &'static str,
     pub cancel_job: &'static str,
     pub q_empty: &'static str,
+    pub q_no_screen: &'static str,
     pub prefs_sub: &'static str,
     pub language: &'static str,
     pub appearance: &'static str,

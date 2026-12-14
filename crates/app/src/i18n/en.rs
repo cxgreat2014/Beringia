@@ -189,6 +189,7 @@ pub static STRINGS: Strings = Strings {
     move_up: "Move up",
     cancel_job: "Cancel",
     q_empty: "No jobs",
+    q_no_screen: "This job has no macOS running now (building, or not booted yet): no screen to show",
     prefs_sub: "This program's own settings",
     language: "Language",
     appearance: "Appearance",
