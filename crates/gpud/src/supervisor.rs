@@ -120,6 +120,9 @@ fn last() -> String {
 
 /// Display 2 marks whose image was not there (or no viewer link).
 static DISPLAY2_MISSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Display 2's marks: all, and those from another serving process than the image channel's (dropped).
+static DISPLAY2_MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DISPLAY2_OTHER_RING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Supervisor {
     fn now_ms(&self) -> u64 {
@@ -436,8 +439,11 @@ impl Supervisor {
                     // SAFETY: a mark carries no image
                     unsafe { libc::close(img) };
                 }
+                DISPLAY2_MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if reg.ring == id as u32 {
                     self.display2_frame(&reg);
+                } else {
+                    DISPLAY2_OTHER_RING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 continue;
             }
@@ -520,6 +526,15 @@ impl Supervisor {
                 s.inputs,
                 s.input_invalid,
                 s.input_errors
+            );
+        }
+        let n = |c: &std::sync::atomic::AtomicU64| c.load(std::sync::atomic::Ordering::Relaxed);
+        if n(&DISPLAY2_MARKS) > 0 {
+            eprintln!(
+                "[{me}] DISPLAY2 marks={} other_ring={} missed={}",
+                n(&DISPLAY2_MARKS),
+                n(&DISPLAY2_OTHER_RING),
+                n(&DISPLAY2_MISSED)
             );
         }
     }

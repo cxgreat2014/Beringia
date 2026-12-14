@@ -990,11 +990,18 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     return dw && w == dw && h == dh;
 }
 - (void)noteDisplay2Frame:(uint32_t)seed {
+    /* the decisions counted, the first 20 and every 1000th logged: where display 2's frames are lost, if they are */
+    static std::atomic<uint64_t> calls{0}, marked{0}, sent{0};
+    uint64_t n = ++calls;
     if (!_iosurface || !_handle || _iosurfacePlane != 0) return;
     if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return;
     uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface), h = (uint32_t)IOSurfaceGetHeight(_iosurface);
-    if (!xcmDisplay2Size(w, h)) return;
-    (void)xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed);
+    bool d2 = xcmDisplay2Size(w, h);
+    bool ok = d2 && xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed);
+    uint64_t m = d2 ? ++marked : marked.load(), s = ok ? ++sent : sent.load();
+    if (n <= 20 || n % 1000 == 0)
+        os_log_error(OS_LOG_DEFAULT, "XCM D2 calls=%{public}llu display2=%{public}llu sent=%{public}llu last sid=0x%{public}x %{public}ux%{public}u seed=0x%{public}x",
+                     (unsigned long long)n, (unsigned long long)m, (unsigned long long)s, IOSurfaceGetID(_iosurface), w, h, seed);
 }
 - (void)registerDisplayImage:(uint32_t)seed {
     uint32_t sid, pf, w, h;
