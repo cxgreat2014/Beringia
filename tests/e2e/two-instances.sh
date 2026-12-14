@@ -78,8 +78,8 @@ for i in 0 1; do
 	# the claims in /proc/iomem, named after the instance (beringia, beringia1), are exactly the share scripts/lib/env.sh
 	# gives it
 	want=$(beringia_ranges "$(inst "$i" BERINGIA_RUN_CARVE)" | while read -r a b; do printf '%x-%x\n' "$a" $((b - 1)); done | sort)
-	have[i]=$(awk -v m="${native/linux/host/_host/}" '$NF == m { print $1 }' /proc/iomem | sort)
-	if [ -n "$want" ] && [ "$want" = "${have[i]}" ]; then res "memory-$i" PASS "$(echo "${have[i]}" | tr '\n' ' ')as ${native/linux/host/_host/}"
+	have[i]=$(awk -v m="${host/_host/}" '$NF == m { print $1 }' /proc/iomem | sort)
+	if [ -n "$want" ] && [ "$want" = "${have[i]}" ]; then res "memory-$i" PASS "$(echo "${have[i]}" | tr '\n' ' ')as ${host/_host/}"
 	else res "memory-$i" FAIL "want $(echo "$want" | tr '\n' ' '); /proc/iomem: $(echo "${have[i]}" | tr '\n' ' ')"; fi
 
 	# every hosted CPU's thread on its own Linux CPU of the instance's range: the host logs where each thread really
