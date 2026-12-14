@@ -27,7 +27,7 @@ class TheDriver(unittest.TestCase):
             self.plist = plistlib.load(f)
 
     def test_it_is_built_into_the_prelinked_kernel(self):
-        line = re.search(r"^beringia_kexts=\((.*)\)$", read("scripts/kc/build-full.sh"), re.M).group(1).split()
+        line = re.findall(r'"(Beringia\w+)"', re.search(r"BERINGIA_KEXTS: \[&str; \d+\] = \[(.*?)\];", read("crates/cli/src/install/kc.rs"), re.S).group(1))
         self.assertIn("BeringiaAudio", line)
         self.assertTrue(os.access(os.path.join(KEXT, "build.sh"), os.X_OK))
         self.assertIn("[BeringiaAudio](BeringiaAudio/README.md)", read("native/macos/kexts/README.md"))

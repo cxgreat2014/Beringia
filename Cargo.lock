@@ -524,6 +524,7 @@ dependencies = [
  "beringia-abi",
  "beringia-core",
  "beringia-image",
+ "beringia-kc",
  "beringia-shots",
  "beringia-testdata",
  "beringia-winhost",
@@ -534,6 +535,7 @@ dependencies = [
  "plist",
  "regex",
  "roxmltree 0.20.0",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -650,6 +652,15 @@ dependencies = [
  "sha1",
  "sha2",
  "xattr",
+]
+
+[[package]]
+name = "beringia-kc"
+version = "0.1.0"
+dependencies = [
+ "plist",
+ "regex",
+ "sha2",
 ]
 
 [[package]]

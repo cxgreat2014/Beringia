@@ -218,7 +218,7 @@ $ diff /home/solar/w/xnu-recover/EXTERNAL_HEADERS/beringia/abi.h native/include/
 - The 1 changed line (hunk 224c236) is the comment on `flags` in `struct beringia_gpu_open`. It was `/* 0 */` and is
   now `/* 0, BERINGIA_GPU_OPEN_DISPLAY or _CAPTURE */`.
 
-`scripts/xnu/prepare.sh:42` copies that header in only when the source is prepared.
+`beringia xnu prepare` (`crates/cli/src/install/xnu.rs`) copies that header in only when the source is prepared.
 
 ### Host kernel
 
@@ -340,7 +340,7 @@ the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" heade
 ```sh
 . scripts/lib/env.sh
 make -s -C native/linux/host KDIR="$LINUX_KDIR" && make -s -C native/linux/loader KDIR="$LINUX_KDIR"
-scripts/kc/build-full.sh     # Beringia's kexts and Apple's onto the XNU kernel: "KC: 62 kexts", build/kc/prelinkedkernel
+beringia kc full     # Beringia's kexts and Apple's onto the XNU kernel: "KC: 62 kexts", build/kc/prelinkedkernel
 tools/macos/build.sh         # cgprobe and the other macOS-side probes
 tools/beringia/build.sh      # beringia-chand, for the console-channel check (beringia-exec)
 ```

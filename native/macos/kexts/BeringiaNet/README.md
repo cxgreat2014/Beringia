@@ -16,4 +16,4 @@ Run `20261129-185216`: DHCP lease 192.168.77.42, ping to the host and to 1.1.1.1
 `curl https://kernel.org/` answering 200.
 
     native/macos/kexts/BeringiaNet/build.sh       # $BERINGIA_BUILD/kexts/BeringiaNet/BeringiaNet.kext
-    scripts/kc/build-full.sh         # the full-system KC with it (IONetworkingFamily is in scripts/kc/full-system.kexts)
+    beringia kc full         # the full-system KC with it (IONetworkingFamily is in scripts/kc/full-system.kexts)

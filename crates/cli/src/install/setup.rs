@@ -137,7 +137,7 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
             h.update(p.osk.as_ref().map(|o| o.display().to_string()).unwrap_or_default());
             h.update(hash_path(p.osk.as_deref()));
         }
-        "toolchain" => h.update(hp(&p.repo.join("scripts/toolchain/setup.sh"))),
+        "toolchain" => h.update(hp(&p.repo.join("crates/cli/src/install/toolchain.rs"))),
         "xnu.build" => {
             h.update(hp(&p.kdk));
             h.update(hp(&p.repo.join("patches/xnu/series")));
@@ -345,17 +345,17 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             Ok(Some(osk.clone()))
         }
         "toolchain" => {
-            run(vec!["bash".into(), s(&p.repo.join("scripts/toolchain/setup.sh"))], emit)?;
+            run(vec![cli.clone(), "toolchain".into(), "setup".into()], emit)?;
             Ok(None)
         }
         "xnu.build" => {
-            for sc in ["prepare.sh", "fakeroot.sh", "build.sh"] {
-                run(vec!["bash".into(), s(&p.repo.join("scripts/xnu").join(sc))], emit)?;
+            for sc in ["prepare", "fakeroot", "build"] {
+                run(vec![cli.clone(), "xnu".into(), sc.into()], emit)?;
             }
             Ok(Some(p.build.join("xnu")))
         }
         "kc.link" => {
-            run(vec!["bash".into(), s(&p.repo.join("scripts/kc/build-full.sh"))], emit)?;
+            run(vec![cli.clone(), "kc".into(), "full".into()], emit)?;
             Ok(Some(p.build.join("kc")))
         }
         "update.unpack" => {

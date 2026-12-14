@@ -79,9 +79,9 @@ macOS 26.0（25A353）的文件放到 `~/beringia-work/assets/25A353`；64 个�
 **4. 构建**（[usage.md](../usage.md#build-once)）
 
 ```sh
-scripts/toolchain/setup.sh                 # Linux 上的 Darwin 交叉工具链
-scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # 用苹果公开的源码编译 XNU
-scripts/kc/build-full.sh                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
+beringia toolchain setup                 # Linux 上的 Darwin 交叉工具链
+beringia xnu prepare && beringia xnu fakeroot && beringia xnu build    # 用苹果公开的源码编译 XNU
+beringia kc full                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
 scripts/build/artifacts.sh --gate display-acceptance   # 桌面需要的全部产物，按依赖顺序构建
 ```
 

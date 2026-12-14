@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Builds kcinject with OpenCorePkg's userspace build (User/Makefile), out of tree:
 #   make -C BUILD_DIR -f tools/kc/Makefile OC_USER=.../OpenCorePkg UDK_PATH=.../audk
-# scripts/kc/build.sh does this. Object list as OpenCorePkg Utilities/TestKextInject/Makefile.
+# beringia kc build does this. Object list as OpenCorePkg Utilities/TestKextInject/Makefile.
 
 KC_DIR  := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 

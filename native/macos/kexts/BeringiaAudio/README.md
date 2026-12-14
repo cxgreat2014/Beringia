@@ -16,4 +16,4 @@ hands each mixed piece of sound here, and this driver passes it to Linux with ho
 One client at a time. Against a loader without call 48 the probe at start gets `-ENOSYS`, the service is not
 registered, and macOS has no sound card, as before.
 
-Built by `native/macos/kexts/BeringiaAudio/build.sh` and linked into the prelinked kernel by `scripts/kc/build-full.sh`.
+Built by `native/macos/kexts/BeringiaAudio/build.sh` and linked into the prelinked kernel by `beringia kc full`.

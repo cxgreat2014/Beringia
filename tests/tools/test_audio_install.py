@@ -25,7 +25,7 @@ class TheImage(unittest.TestCase):
         self.assertIn('return Err(format!("no {sound} (as {owner}: tools/audio/hal/build.sh)"));', text)
 
     def test_the_kernel_collection_has_the_driver(self):
-        self.assertIn("BeringiaAudio)", read("scripts/kc/build-full.sh"))
+        self.assertIn('"BeringiaAudio",\n];', read("crates/cli/src/install/kc.rs"))
 
 
 class TheEndToEndTest(unittest.TestCase):

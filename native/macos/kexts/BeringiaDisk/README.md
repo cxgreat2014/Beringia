@@ -113,7 +113,7 @@ for XNU, checks the Mach header with LLVM objdump, and runs `kpibind.py
 ```bash
 llvm-objdump-21 --macho --private-headers \
   ~/beringia-work/build/kexts/BeringiaDisk/BeringiaDisk.kext/Contents/MacOS/BeringiaDisk
-python3 -I tools/kc/kpibind.py --strict \
+beringia kc kpibind --strict \
   ~/beringia-work/build/kexts/BeringiaDisk/BeringiaDisk.kext/Contents/MacOS/BeringiaDisk \
   ~/beringia-work/build/kexts/BeringiaDisk/BeringiaDisk.kext/Contents/Info.plist \
   "$BERINGIA_KDK_EXTENSIONS" \
@@ -122,7 +122,7 @@ python3 -I tools/kc/kpibind.py --strict \
 
 ## Link into the prelinked kernel
 
-The current `scripts/kc/build.sh` prefixes every kext argument with
+The current `beringia kc build` prefixes every kext argument with
 `BERINGIA_KDK_EXTENSIONS`, so pass the custom bundle as a relative path (it does
 not yet accept an absolute bundle path). This is the exact APFS-plus-disk
 invocation used to test injection:
@@ -132,11 +132,11 @@ cd ~/Beringia
 . scripts/lib/env.sh
 native/macos/kexts/BeringiaDisk/build.sh
 mapfile -t apfs_kexts < <(
-  python3 -I tools/kc/deps.py "$BERINGIA_KDK_EXTENSIONS" com.apple.filesystems.apfs
+  beringia kc deps "$BERINGIA_KDK_EXTENSIONS" com.apple.filesystems.apfs
 )
 disk_kext=$(realpath --relative-to="$BERINGIA_KDK_EXTENSIONS" \
   "$BERINGIA_BUILD/kexts/BeringiaDisk/BeringiaDisk.kext")
-scripts/kc/build.sh "${apfs_kexts[@]}" "$disk_kext"
+beringia kc build "${apfs_kexts[@]}" "$disk_kext"
 ```
 
 The result is `$BERINGIA_BUILD/kc/prelinkedkernel`. For a full macOS boot, use

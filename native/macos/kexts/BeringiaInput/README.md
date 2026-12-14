@@ -18,7 +18,7 @@ notch; the kext sends whole notches and keeps the fraction for the next record, 
 (or with a loader that answers -ENOSYS) the device exists and stays idle.
 
     native/macos/kexts/BeringiaInput/build.sh     # $BERINGIA_BUILD/kexts/BeringiaInput/BeringiaInput.kext
-    scripts/kc/build-full.sh         # the full-system KC with it
+    beringia kc full         # the full-system KC with it
 
 Design notes and alternatives (a fake USB device, posting into IOHIDSystem directly): the P2 input analysis of
 2026-11-28.

@@ -88,9 +88,9 @@ that `local.env` names as `BERINGIA_OSK_FILE`.
 **4. Build** ([docs/usage.md](docs/usage.md#build-once))
 
 ```sh
-scripts/toolchain/setup.sh                 # the Darwin cross toolchain, on Linux
-scripts/xnu/prepare.sh && scripts/xnu/fakeroot.sh && scripts/xnu/build.sh    # XNU from Apple's published sources
-scripts/kc/build-full.sh                   # Beringia's drivers + Apple's (from your KDK) -> the prelinked kernel
+beringia toolchain setup                 # the Darwin cross toolchain, on Linux
+beringia xnu prepare && beringia xnu fakeroot && beringia xnu build    # XNU from Apple's published sources
+beringia kc full                   # Beringia's drivers + Apple's (from your KDK) -> the prelinked kernel
 scripts/build/artifacts.sh --gate display-acceptance   # everything the desktop needs, in dependency order
 ```
 

@@ -1,7 +1,7 @@
 # native/macos/kexts/ (APSL-2.0; BeringiaNet BSD-2-Clause-Patent)
 
 XNU drivers for the hosted machine. Each is built by its `build.sh` and linked into the prelinked kernel by
-`scripts/kc/build-full.sh`; each README says what it does and how it was validated.
+`beringia kc full`; each README says what it does and how it was validated.
 
 | Kext | What |
 |---|---|

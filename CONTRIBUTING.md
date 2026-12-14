@@ -10,7 +10,7 @@ Beringia is developed in the open; issues and pull requests are welcome.
   `native/linux/loader/`, `native/macos/kexts/` and `xnu/` (APSL-2.0) must not include Linux code or headers beyond `native/linux/host/include/beringia/host.h`.
 - **Every file has an `SPDX-License-Identifier`** (`scripts/check-spdx.sh` runs in CI).
 - **XNU changes are patches** in `patches/xnu/`, one topic per patch, generated with `git format-patch` from a tree
-  prepared by `scripts/xnu/prepare.sh` (`scripts/xnu/export.sh` regenerates them). Hosted changes are guarded by
+  prepared by `beringia xnu prepare` (`beringia xnu export` regenerates them). Hosted changes are guarded by
   `beringia_hosted()` so that the patched tree still builds and behaves as a stock kernel when not hosted.
 - **Evidence for claims.** A milestone or a fix is "done" when its effect is observed (log excerpt, test output) and
   the evidence is linked in the pull request.

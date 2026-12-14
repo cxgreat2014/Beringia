@@ -38,12 +38,12 @@ image.build (`beringia image build`) and image.warm (`beringia image warm`). A d
 builders itself:
 
 ```sh
-scripts/toolchain/setup.sh      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
+beringia toolchain setup      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
 scripts/host/wsl-kernel.sh      # build the running WSL2 kernel's source (the modules need its symbol versions)
-scripts/xnu/prepare.sh          # fetch xnu-12377.121.6 and apply patches/xnu/series
-scripts/xnu/fakeroot.sh         # header-only SDK root + libfirehose_kernel
-scripts/xnu/build.sh            # build the x86_64 kernel
-scripts/kc/build-full.sh        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
+beringia xnu prepare          # fetch xnu-12377.121.6 and apply patches/xnu/series
+beringia xnu fakeroot         # header-only SDK root + libfirehose_kernel
+beringia xnu build            # build the x86_64 kernel
+beringia kc full        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
 ```
 
 Real gates do not use these builders directly: `scripts/build/artifacts.sh --gate NAME` builds the registered
@@ -301,7 +301,7 @@ cargo xtask build --release          # $BERINGIA_BUILD/target/release/beringia-a
 
 Without it the desktop starts without sound. macOS's end is the sound card
 `BeringiaAudio.driver` (build it with `tools/audio/hal/build.sh`; the desktop entry refuses to start without it) and
-the kext `BeringiaAudio` in the prelinked kernel (`scripts/kc/build-full.sh`). In macOS the output device is
+the kext `BeringiaAudio` in the prelinked kernel (`beringia kc full`). In macOS the output device is
 "Beringia Audio"; the volume and mute in macOS act on it. No microphone yet. The whole path:
 [the sound plan](superpowers/plans/2026-12-12-sound.md).
 
@@ -711,12 +711,12 @@ sudo gpu/dxg/scripts/remote-run.sh           # one run: metaltest on the CPU dev
 XNU changes are **patches**, one topic per patch, generated from a git tree, never ad-hoc scripts:
 
 ```sh
-# $BERINGIA_XNU_SRC is a checkout of xnu-12377.1.9 with the series applied (scripts/xnu/prepare.sh).
+# $BERINGIA_XNU_SRC is a checkout of xnu-12377.1.9 with the series applied (beringia xnu prepare).
 #   edit, then commit per topic ("hosted: ..." or "build: ...")
-scripts/xnu/export.sh            # regenerate patches/xnu/ and patches/xnu/series from those commits
-scripts/xnu/prepare.sh --check   # verify the series applies to a pristine tag
-scripts/xnu/build.sh             # rebuild the kernel
-scripts/kc/build-full.sh         # and the prelinked kernel that contains it
+beringia xnu export            # regenerate patches/xnu/ and patches/xnu/series from those commits
+beringia xnu prepare --check   # verify the series applies to a pristine tag
+beringia xnu build             # rebuild the kernel
+beringia kc full         # and the prelinked kernel that contains it
 ```
 
 Hosted changes are guarded by `beringia_hosted()` so a non-hosted build still behaves as stock XNU.

@@ -144,7 +144,7 @@ beringia_build_modules() {
 	done
 }
 
-# beringia_kernel: what a boot loads — BERINGIA_KERNEL, else the kernel collection scripts/kc/build-full.sh links
+# beringia_kernel: what a boot loads — BERINGIA_KERNEL, else the kernel collection beringia kc full links
 # (beringia setup's kc.link): macOS's own kexts start only from it, and corecrypto among them installs the kernel's
 # PRNG (register_and_init_prng, osfmk/prng/prng_random.c:333); a bare kernel panics in random_cpu_init (:364). Else the
 # bare kernel (bring-up, before any collection). A new machine has no local.env to name it.

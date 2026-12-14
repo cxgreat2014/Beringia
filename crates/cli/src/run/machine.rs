@@ -147,7 +147,7 @@ pub fn disk_in_use(sys: &Sys, path: &str) -> bool {
         .any(|d| !d.is_empty() && disk_id(sys, &d).as_deref() == Some(&id))
 }
 
-/// What a boot loads: BERINGIA_KERNEL, else the kernel collection scripts/kc/build-full.sh links (macOS's own kexts
+/// What a boot loads: BERINGIA_KERNEL, else the kernel collection beringia kc full links (macOS's own kexts
 /// start only from it, and corecrypto among them installs the kernel's PRNG, osfmk/prng/prng_random.c:333; a bare
 /// kernel panics in random_cpu_init, :364), else the bare kernel (bring-up, before any collection).
 pub fn kernel(env: &Env) -> String {

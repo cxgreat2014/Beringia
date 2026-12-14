@@ -8,7 +8,7 @@
  * One group of four arguments per kext, in load order (dependencies first). BUNDLE_PATH is the path XNU reports
  * (e.g. /System/Library/Extensions/pthread.kext); EXEC_RELPATH is the executable's path inside the bundle
  * (Contents/MacOS/pthread); EXECUTABLE is a thin x86_64 MH_KEXT_BUNDLE file. EXEC_RELPATH and EXECUTABLE are "-"
- * for a codeless kext. IN comes from tools/kc/skeleton.py.
+ * for a codeless kext. IN comes from beringia kc skeleton.
  *
  * Derived from OpenCorePkg Utilities/TestKextInject/KextInject.c,
  * Copyright (C) 2018, vit9696. All rights reserved. Licensed under the BSD License (BSD-3-Clause).
@@ -188,7 +188,7 @@ ENTRY_POINT (
 
   Status = PrelinkedContextInit (&Context, Prelinked, PrelinkedSize, AllocSize, FALSE);
   if (EFI_ERROR (Status)) {
-    fprintf (stderr, "kcinject: %s is not a prelinked kernel (%llx); make it with tools/kc/skeleton.py\n", argv[1], (unsigned long long)Status);
+    fprintf (stderr, "kcinject: %s is not a prelinked kernel (%llx); make it with beringia kc skeleton\n", argv[1], (unsigned long long)Status);
     return 1;
   }
 

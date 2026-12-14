@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: APSL-2.0
 # Build BeringiaAudio.kext (macOS's sound driver, native/macos/kexts/BeringiaAudio/README.md) as a thin x86_64 MH_KEXT_BUNDLE for
-# scripts/kc/build.sh.
+# beringia kc build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../../../../scripts/lib/env.sh
@@ -47,6 +47,6 @@ grep -Eq 'MH_MAGIC_64 +X86_64 +ALL +0x00 +KEXTBUNDLE' <<<"$headers" ||
 	die "output is not a thin x86_64 MH_KEXT_BUNDLE"
 printf '%s\n' "$headers" | sed -n '1,5p'
 
-python3 -I "$BERINGIA_ROOT/tools/kc/kpibind.py" --strict \
+"$BERINGIA_CLI" kc kpibind --strict \
 	"$exe" "$bundle/Contents/Info.plist" "$BERINGIA_KDK_EXTENSIONS" "$out/BeringiaAudio.bound"
 log "built $bundle"

@@ -269,11 +269,108 @@ enum Command {
         #[command(subcommand)]
         command: settings::ConfigCommand,
     },
+    /// The prelinked kernel: the built XNU kernel with Apple's kexts from the KDK and Beringia's (was scripts/kc and
+    /// tools/kc's Python)
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Kc {
+        #[command(subcommand)]
+        command: KcCommand,
+    },
+    /// XNU: the source at the pinned tag with patches/xnu, the SDK root it compiles against, the kernel (was
+    /// scripts/xnu)
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Xnu {
+        #[command(subcommand)]
+        command: XnuCommand,
+    },
+    /// The Darwin cross toolchain XNU's build uses (was scripts/toolchain)
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Toolchain {
+        #[command(subcommand)]
+        command: ToolchainCommand,
+    },
     /// Build and check the macOS system image
     #[command(arg_required_else_help = true)]
     Image {
         #[command(subcommand)]
         command: ImageCommand,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum XnuCommand {
+    /// Clone XNU at XNU_TAG if needed and apply patches/xnu/series on a fresh branch (beringia)
+    Prepare {
+        /// Only check that the series applies (in a throwaway worktree)
+        #[arg(long)]
+        check: bool,
+    },
+    /// The header-only SDK root XNU compiles against (BERINGIA_FAKEROOT)
+    Fakeroot,
+    /// Build the x86_64 kernel (KERNEL_CONFIG, default DEVELOPMENT) into BERINGIA_BUILD/xnu
+    Build {
+        /// The make target (default build; installhdrs for the headers)
+        target: Option<String>,
+    },
+    /// Regenerate patches/xnu from the commits on top of the pinned tag in BERINGIA_XNU_SRC
+    Export,
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum ToolchainCommand {
+    /// Make the toolchain: STEP... of deps droidvm refs cctools shims appleclang makeconfig (default: all)
+    Setup { steps: Vec<String> },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum KcCommand {
+    /// A prelinked kernel from the kernel and KEXTs (bundle names or paths relative to BERINGIA_KDK_EXTENSIONS, in
+    /// load order; default pthread), or the closure of bundle identifiers: BERINGIA_BUILD/kc/prelinkedkernel
+    Build {
+        /// KEXT... are bundle identifiers: link their dependency closure
+        #[arg(long)]
+        closure: bool,
+        kexts: Vec<String>,
+    },
+    /// The full-system kernel collection a boot loads: scripts/kc/full-system.kexts and Beringia's kexts (built first)
+    Full {
+        /// Use Beringia's kexts as they are built
+        #[arg(long)]
+        no_kexts: bool,
+    },
+    /// Bind one kext's imports through its declared dependencies (KPI aliases renamed); report the rest
+    Kpibind {
+        /// Exit 1 when a dependency is missing or an import is not exported by one
+        #[arg(long)]
+        strict: bool,
+        /// An unresolved import matching this regular expression does not fail --strict (repeatable)
+        #[arg(long, value_name = "REGEX")]
+        allow: Vec<String>,
+        /// The kext executable (thin or fat)
+        kext: PathBuf,
+        info_plist: PathBuf,
+        /// The KDK's /System/Library/Extensions
+        extensions: PathBuf,
+        out: PathBuf,
+    },
+    /// A kext dependency closure in load order (bundle paths relative to EXTENSIONS)
+    Deps {
+        extensions: PathBuf,
+        #[arg(required = true)]
+        bundle_ids: Vec<String>,
+    },
+    /// The empty prelinked kernel: the kernel with the KDK's KPI pseudo-extensions
+    Skeleton {
+        kernel: PathBuf,
+        /// The KDK's System.kext/PlugIns
+        kpi_dir: PathBuf,
+        out: PathBuf,
     },
 }
 
@@ -984,6 +1081,42 @@ pub fn main() -> ExitCode {
             Ok(ExitCode::from(code))
         }
         Command::Config { file, command } => settings::config(file.as_deref(), command),
+        #[cfg(unix)]
+        Command::Xnu { command } => {
+            use crate::install::xnu;
+            match command {
+                XnuCommand::Prepare { check } => with_env(|env, _| xnu::prepare(env, check)),
+                XnuCommand::Fakeroot => with_env(|env, _| xnu::fakeroot(env)),
+                XnuCommand::Build { target } => with_env(|env, _| xnu::build(env, target)),
+                XnuCommand::Export => with_env(|env, _| xnu::export(env)),
+            }
+        }
+        #[cfg(unix)]
+        Command::Toolchain {
+            command: ToolchainCommand::Setup { steps },
+        } => with_env(|env, _| crate::install::toolchain::setup(env, steps)),
+        #[cfg(unix)]
+        Command::Kc { command } => {
+            use crate::install::kc;
+            match command {
+                KcCommand::Build { closure, kexts } => with_env(|env, _| kc::build(env, closure, kexts)),
+                KcCommand::Full { no_kexts } => with_env(|env, _| kc::full(env, no_kexts)),
+                KcCommand::Kpibind {
+                    strict,
+                    allow,
+                    kext,
+                    info_plist,
+                    extensions,
+                    out,
+                } => kc::kpibind_cmd(strict, &allow, &kext, &info_plist, &extensions, &out).map_err(|e| (1, e)),
+                KcCommand::Deps { extensions, bundle_ids } => {
+                    kc::deps_cmd(&extensions, &bundle_ids).map_err(|e| (1, e))
+                }
+                KcCommand::Skeleton { kernel, kpi_dir, out } => {
+                    kc::skeleton_cmd(&kernel, &kpi_dir, &out).map_err(|e| (1, e))
+                }
+            }
+        }
         Command::Image { command } => match command {
             #[cfg(unix)]
             ImageCommand::Mount { opt, unmount, paths } => with_env(|env, sys| {

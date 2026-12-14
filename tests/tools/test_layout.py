@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """The repository's layout (docs/adr/0015-rust-first-layout.md): one Cargo workspace at the root, and no current file
 that still names a place things moved away from. Dated records (docs/research, the plans, the ADRs) and the patches
-(upstream diffs, made by scripts/xnu/export.sh and the like) keep the paths of
+(upstream diffs, made by beringia xnu export and the like) keep the paths of
 their time and are not checked."""
 import pathlib
 import re

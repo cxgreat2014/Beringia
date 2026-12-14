@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: APSL-2.0
-# Build BeringiaDisk.kext as a thin x86_64 MH_KEXT_BUNDLE for scripts/kc/build.sh.
+# Build BeringiaDisk.kext as a thin x86_64 MH_KEXT_BUNDLE for beringia kc build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../../../../scripts/lib/env.sh
@@ -47,8 +47,8 @@ grep -Eq 'MH_MAGIC_64 +X86_64 +ALL +0x00 +KEXTBUNDLE' <<<"$headers" ||
 printf '%s\n' "$headers" | sed -n '1,5p'
 
 # This both checks every import against the declared dependencies and writes a
-# KPI-alias-bound copy for inspection. scripts/kc/build.sh performs this step
+# KPI-alias-bound copy for inspection. beringia kc build performs this step
 # again when injecting the bundle into a prelinked kernel.
-python3 -I "$BERINGIA_ROOT/tools/kc/kpibind.py" --strict \
+"$BERINGIA_CLI" kc kpibind --strict \
 	"$exe" "$bundle/Contents/Info.plist" "$BERINGIA_KDK_EXTENSIONS" "$out/BeringiaDisk.bound"
 log "built $bundle"

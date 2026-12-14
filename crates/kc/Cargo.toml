@@ -1,0 +1,12 @@
+[package]
+name = "beringia-kc"
+description = "The prelinked kernel: the kexts' dependency closure, the skeleton, KPI binding (was tools/kc/*.py)"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish = false
+
+[dependencies]
+plist = { version = "1.7", default-features = false }
+regex = "1"
+sha2 = "0.10"

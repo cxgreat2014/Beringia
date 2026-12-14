@@ -150,7 +150,7 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     }
     let img = machine::kernel(env);
     if !Path::new(&img).is_file() {
-        return Err(format!("no {img} (scripts/xnu/build.sh)"));
+        return Err(format!("no {img} (beringia xnu build)"));
     }
     // per instance: another instance's boot may be installing its own kernel at the same time
     let fw = format!("/lib/firmware/beringia{sfx}");

@@ -171,7 +171,7 @@ fn the_release_is_the_programs_version() {
 }
 
 /// G5c.3: what `beringia setup` runs on a new machine is in the runtime: 7z opens the KDK's disk image and openssl
-/// checks its package's signature (crates/cli/src/install/kdk.rs); the toolchain's host packages (scripts/toolchain/setup.sh).
+/// checks its package's signature (crates/cli/src/install/kdk.rs); the toolchain's host packages (beringia toolchain setup).
 #[test]
 fn the_runtime_has_what_setup_runs() {
     use xtask::release::PACKAGES;

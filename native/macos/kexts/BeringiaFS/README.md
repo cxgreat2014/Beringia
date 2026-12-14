@@ -27,9 +27,9 @@ operation is a FUSE request (`native/include/beringia/bfs.h`) on one ring in XNU
   marked local (so Spotlight leaves it alone).
 
     native/macos/kexts/BeringiaFS/build.sh        # $BERINGIA_BUILD/kexts/BeringiaFS/BeringiaFS.kext
-    scripts/kc/build-full.sh         # the full-system KC with it
+    beringia kc full         # the full-system KC with it
 
-Validation: `tools/kc/kpibind.py --strict` finds every import exported by its KPI libraries (383 imports). Run
+Validation: `beringia kc kpibind --strict` finds every import exported by its KPI libraries (383 imports). Run
 `20261202-042207`: mounted at boot, reads, writes, create, rename, delete, changes made in Windows, a program run from
 the volume, 64 MiB at 84.9 MB/s in and 44.0 MB/s out (tools/fs/README.md), and a clean unmount at the shutdown;
 run `20261202-081547` again, at 91.5 and 48.3 MB/s. Not verified: Finder showing the volume (`open /Volumes/C` brought

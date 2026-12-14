@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: APSL-2.0
-# Build BeringiaNet.kext (the Ethernet link) as a thin x86_64 MH_KEXT_BUNDLE for scripts/kc/build.sh.
+# Build BeringiaNet.kext (the Ethernet link) as a thin x86_64 MH_KEXT_BUNDLE for beringia kc build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../../../../scripts/lib/env.sh
@@ -51,6 +51,6 @@ printf '%s\n' "$headers" | sed -n '1,5p'
 
 # IONetworkController's vtable slots 2-5 are reserved in the SDK header but used by the shipped family (outputStart ...
 # networkInterfaceNotification); the KC linker fills a subclass's reserved-slot entries from the parent's vtable.
-python3 -I "$BERINGIA_ROOT/tools/kc/kpibind.py" --strict --allow '_ZN19IONetworkController29_RESERVEDIONetworkController' \
+"$BERINGIA_CLI" kc kpibind --strict --allow '_ZN19IONetworkController29_RESERVEDIONetworkController' \
 	"$exe" "$bundle/Contents/Info.plist" "$BERINGIA_KDK_EXTENSIONS" "$out/BeringiaNet.bound"
 log "built $bundle"

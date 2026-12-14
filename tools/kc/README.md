@@ -7,12 +7,12 @@ Linux with [OpenCorePkg](https://github.com/acidanthera/OpenCorePkg)'s OcAppleKe
 inject kexts at boot. Background and measurements: [docs/research/m4-spike.md](../../docs/research/m4-spike.md).
 
 ```
-scripts/kc/build.sh corecrypto pthread        # kexts in load order, names of bundles in $BERINGIA_KDK_EXTENSIONS
-scripts/kc/build.sh --closure com.apple.kec.pthread com.apple.filesystems.apfs
+beringia kc build corecrypto pthread        # kexts in load order, names of bundles in $BERINGIA_KDK_EXTENSIONS
+beringia kc build --closure com.apple.kec.pthread com.apple.filesystems.apfs
 sudo BERINGIA_NO_BUILD=1 BERINGIA_KERNEL=$BERINGIA_BUILD/kc/prelinkedkernel beringia boot 40
 ```
 
-`--closure` computes dependencies and load order with `deps.py`. As XNU does, it prefers
+`--closure` computes dependencies and load order (`beringia kc deps`). As XNU does, it prefers
 `OSBundleLibraries_x86_64` over the generic list; this is important for Apple's security kexts, whose generic lists
 contain Apple-silicon-only dependencies. A bundle path relative to `$BERINGIA_KDK_EXTENSIONS` (including a PlugIns
 path) is also accepted.
@@ -24,12 +24,16 @@ bundle path relative to `$BERINGIA_KDK_EXTENSIONS` to the closure list. A comple
 
 | File | License | What |
 |---|---|---|
-| `deps.py` | GPL-2.0-only | computes the dependency closure and load order, preferring `OSBundleLibraries_x86_64` |
-| `skeleton.py` | GPL-2.0-only | kernel → empty prelinked kernel with the KDK's KPI pseudo-extensions |
-| `kpibind.py` | GPL-2.0-only | binds a kext's imports through its declared dependencies (KPI aliases); reports the rest |
 | `kcinject.c`, `Makefile` | BSD-3-Clause | links kexts into the prelinked kernel (derived from OpenCorePkg's TestKextInject) |
-| `macho.py` | GPL-2.0-only | the Mach-O helpers the scripts share |
 
-`scripts/kc/build.sh` fetches OpenCorePkg and acidanthera's audk (EDK2 headers) at the commits pinned in
+The rest is Rust (GPL-2.0-only), in [`crates/kc`](../../crates/kc): the dependency closure and load order, preferring
+`OSBundleLibraries_x86_64` (`deps.rs`, `beringia kc deps`); the kernel turned into an empty prelinked kernel with the
+KDK's KPI pseudo-extensions (`skeleton.rs`, `beringia kc skeleton`); a kext's imports bound through its declared
+dependencies, KPI aliases renamed, the rest reported (`kpibind.rs`, `beringia kc kpibind`); the Mach-O helpers they
+share (`macho.rs`). `beringia kc build` (`crates/cli/src/install/kc.rs`) runs them and kcinject; `beringia kc full`
+builds the kernel collection a boot loads. On the real kernel and KDK the Rust tools made the same prelinked kernel,
+byte for byte, as the Python ones they replace (2026-12-15).
+
+`beringia kc build` fetches OpenCorePkg and acidanthera's audk (EDK2 headers) at the commits pinned in
 `crates/core/src/rules.rs` (PINS) into `$BERINGIA_WORK/deps`; nothing from them, and nothing from Apple, is committed. The output
 (`$BERINGIA_BUILD/kc/prelinkedkernel`) contains Apple's binaries: keep it local.

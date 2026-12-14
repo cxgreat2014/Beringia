@@ -41,7 +41,7 @@ DEFINED_IN = "scripts/lib/env.sh"
 OS_REPAIR = r"beringia_hide_preboot|framework-links[.]py|app-cryptex[.]sh|safari-app[.]sh"
 # ... and XNU's side of the hide (beringia_preboot_hidden() and cryptexd's exemption from it, hosted 0039 and 0049
 # until the series was re-exported without them) must not come back into the patch series, e.g. through
-# scripts/xnu/export.sh from a source tree that still has those commits.
+# beringia xnu export from a source tree that still has those commits.
 XNU_HIDE = r"beringia_hide_preboot|preboot_hidden"
 XNU_SCOPE = ["patches/xnu/series", "patches/xnu"]
 # This file: its patterns would match themselves.

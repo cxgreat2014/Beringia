@@ -34,12 +34,12 @@ use std::process::Command;
 pub const BASE_URL: &str =
     "https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
 pub const BASE_SHA256: &str = "8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea";
-/// apt.llvm.org: LLVM 21 for XNU's and the macOS programs' builds (scripts/toolchain/setup.sh, LLVM_BIN)
+/// apt.llvm.org: LLVM 21 for XNU's and the macOS programs' builds (beringia toolchain setup, LLVM_BIN)
 pub const LLVM_SOURCE: &str = "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main";
 pub const LLVM_KEY_URL: &str = "https://apt.llvm.org/llvm-snapshot.gpg.key";
 
 /// What the scripts run (a run, the image builder, the diagnostics) and what `beringia setup` builds with on the
-/// user's machine (scripts/toolchain/setup.sh step_deps, tools/disk/build-apfsprogs.sh, tools/kc, the modules).
+/// user's machine (beringia toolchain setup's deps step, tools/disk/build-apfsprogs.sh, tools/kc, the modules).
 pub const PACKAGES: &[&str] = &[
     // a run: the modules, the display side, the network, the evidence
     "kmod",

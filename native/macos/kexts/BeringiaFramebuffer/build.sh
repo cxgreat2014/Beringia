@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: APSL-2.0
-# Build BeringiaFramebuffer.kext as a thin x86_64 MH_KEXT_BUNDLE for scripts/kc/build.sh.
+# Build BeringiaFramebuffer.kext as a thin x86_64 MH_KEXT_BUNDLE for beringia kc build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=../../../../scripts/lib/env.sh
@@ -53,6 +53,6 @@ printf '%s\n' "$headers" | sed -n '1,5p'
 
 # IOPCIDevice's reserved vtable slots are exported by the kernel's IOPCIFamily but not by the KDK kext's export list;
 # kcinject resolves them (they are in the KC), so the subclass is buildable.
-python3 -I "$BERINGIA_ROOT/tools/kc/kpibind.py" --strict --allow '_ZN11IOPCIDevice22_RESERVEDIOPCIDevice' \
+"$BERINGIA_CLI" kc kpibind --strict --allow '_ZN11IOPCIDevice22_RESERVEDIOPCIDevice' \
 	"$exe" "$bundle/Contents/Info.plist" "$BERINGIA_KDK_EXTENSIONS" "$out/BeringiaFramebuffer.bound"
 log "built $bundle"

@@ -18,6 +18,7 @@ beringia-winhost = { path = "../winhost" }
 beringia-abi = { path = "../abi" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
+beringia-kc = { path = "../kc" }
 beringia-shots = { path = "../shots" }
 regex = "1"
 libc = "0.2"
@@ -29,6 +30,7 @@ sha1 = "0.10"
 roxmltree = "0.20"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_json.workspace = true
+serde.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 beringia-shots = { path = "../shots" }

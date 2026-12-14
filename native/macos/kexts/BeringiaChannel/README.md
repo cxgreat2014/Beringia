@@ -22,8 +22,8 @@ the character device `/dev/beringia-chan` (root, 0600, one opener at a time), wh
   after which the idle poll can be slower. Not done yet.
 
     native/macos/kexts/BeringiaChannel/build.sh   # $BERINGIA_BUILD/kexts/BeringiaChannel/BeringiaChannel.kext
-    scripts/kc/build-full.sh         # the full-system KC with it
+    beringia kc full         # the full-system KC with it
 
-Validation: `tools/kc/kpibind.py --strict` finds every import exported by its KPI libraries (316 imports). Run
+Validation: `beringia kc kpibind --strict` finds every import exported by its KPI libraries (316 imports). Run
 `20261202-002732`: the kext made `/dev/beringia-chan` (major 30), `beringia-chand` used it with `select`, and
 `beringia exec` and `console` worked through it (32 MiB of output at 67 MB/s; tools/beringia/README.md, "Tested").
