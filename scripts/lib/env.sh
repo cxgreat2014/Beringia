@@ -14,20 +14,18 @@ unset _beringia_local
 
 # User-facing configuration (~/.config/beringia/config.toml, docs/config.md).
 # Only fills variables not already set by the caller or local.env.
-_beringia_cfg=${BERINGIA_CONFIG:-}
-if [ -z "$_beringia_cfg" ]; then
-	if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-		_beringia_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
-	else
-		_beringia_home=$HOME
-	fi
-	_beringia_cfg="$_beringia_home/.config/beringia/config.toml"
+# The user's home: the caller's, also when it is root through sudo (`beringia start` from the control panel runs as the
+# distribution's user and goes through sudo, which sets HOME to root's): the configuration and BERINGIA_WORK are theirs.
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+	_beringia_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)
 fi
+: "${_beringia_home:=$HOME}"
+_beringia_cfg=${BERINGIA_CONFIG:-$_beringia_home/.config/beringia/config.toml}
 if [ -f "$_beringia_cfg" ] && command -v python3 >/dev/null 2>&1; then
 	_beringia_cfg_env=$(BERINGIA_CONFIG="$_beringia_cfg" python3 -I "$BERINGIA_ROOT/tools/beringia/beringia" config env 2>/dev/null) || true
 	[ -n "$_beringia_cfg_env" ] && eval "$_beringia_cfg_env"
 fi
-unset _beringia_cfg _beringia_home _beringia_cfg_env
+unset _beringia_cfg _beringia_cfg_env
 
 # The machine's hosted CPUs, for a caller, a local.env and a configuration that say nothing: eight, or half of Linux's
 # CPUs where that is fewer (the rule of tools/beringia/config.py, default_cpus). The one default: no script has its own.
@@ -37,7 +35,8 @@ _beringia_n=$(($(nproc --all) / 2))
 : "${BERINGIA_NCPUS:=$_beringia_n}"
 unset _beringia_n
 
-: "${BERINGIA_WORK:=$HOME/beringia-work}"
+: "${BERINGIA_WORK:=$_beringia_home/beringia-work}"
+unset _beringia_home
 : "${BERINGIA_JOBS:=$(nproc)}"
 
 # Pinned upstreams.
