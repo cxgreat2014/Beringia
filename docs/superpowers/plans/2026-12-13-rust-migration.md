@@ -25,7 +25,7 @@
 | 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
 | 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
 | 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 完成：`2ce9270`，e2e 26/26（run `20261213-193310`），显示验收（run `20261213-203838`：桌面窗口 42.0，探针 37.3/40.1，输入经窗口到 macOS） |
-| 4 | `beringia-audiod`、`beringia-fsd` | 待写 | |
+| 4 | `beringia-audiod`、`beringia-fsd` | 细化计划在会话工作区（未入库）；见下“第 4 步的执行记录” | 完成：`d3f1976`，e2e 27/27（run `20261214-161455`，新增 `beringia-fs`；控制面板开着），显示验收的声音和输入通过（run `20261214-160759`），帧率低于第 3 步，见执行记录 |
 | 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 待写 | |
 | 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 待写 | |
 | 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 待写 | |
@@ -646,6 +646,20 @@ unix socket；名字沿用原测试的阶段名：`setup_maps_the_pool`、`frame
    `desktop.sh` 与验收测试共用 `display_side_start`，所以不单独再开一次机；它自己的接线由 `test_desktop_entry.py` 查。
 
 **收尾：** 合入 main、推送，实验台账记一行，路线表第 3 步标为完成，ADR 0015 和本节写执行记录。
+
+### 第 4 步的执行记录
+
+- 测试先搬：`crates/audiod/tests/audiod.rs`、`crates/fsd/tests/protocol.rs`（15 项）先对 C 守护进程通过，再换成 Rust 的。
+- 设备路径（`tests/fs/run.sh`，经 `native/linux/host/fs.c` 和测试模块 `tests/fs/kmod`）第一次是 14/15：`daemon_alive` 第三次打开
+  `/dev/beringia-fs-guest` 时一直 busy。对照任务（job `fsd-device-ab`）里 C 版和 Rust 版各两次都一样失败，是测试客户端的缺陷：
+  关闭设备客户端只放下自己的句柄，读线程还停在测试模块的 `g_read` 里（它在环存在期间一直等），文件没有释放（`g_release` 才清
+  `g_open`）。`d3f1976` 让关闭时用信号叫醒读线程。旧的 `fstest.py` 从不在流结束前关闭设备客户端，所以以前没碰到。
+- e2e 第一次是 24/27（run `20261214-155412`）：`beringia-exec`、`beringia-fs`、`sound-plays` 都是 `/dev/beringia-chan` busy。控制面板
+  以 solar 身份开着通道多路复用器，e2e 以 root 另开一个（多路复用器的 socket 按 uid 分）。`d0b0b36` 让 e2e 以树的所有者身份用
+  通道，与面板共用；复跑 27/27（run `20261214-161455`）。
+- 显示验收（run `20261214-160759`）：声音（播放器连上，窗口收到 4586 ms）和输入通过；帧率是窗口中位数 36.0、探针 33.9/33.8，
+  低于第 3 步定的门槛（39.90/35.44/38.10）。第 3 步的 run 是 macOS 25A353、内核 `e3ea48f1`，现在是 25F80、内核 `31ba86f9`；
+  这一步只换了主机上的声音和文件守护进程。原因未核实，记在 `docs/current-issues.md`，第 5 步的开机验证关掉面板再比。
 
 ### 第 3 步的执行记录（与上文计划不同的地方）
 
