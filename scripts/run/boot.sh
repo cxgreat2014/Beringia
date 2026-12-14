@@ -238,8 +238,9 @@ echo "$BERINGIA_LOG_PREFIX run $run_id begins" > /dev/kmsg
 # Arm the watchdog just before the risky part (scripts/run/wsl-watchdog.ps1 reads this; stop.sh removes it). At the
 # end of the armed period the watchdog runs stop_script itself: once it stops probing, WSL idles the VM out and would
 # kill a still-running XNU (with its disk image mounted read-write) instead of stopping it.
+# Only where there is one: BERINGIA_WIN_RUN comes with BERINGIA_WIN_DIR (a development machine).
 arm=
-if [ -n "$run_dir" ]; then
+if [ -n "$run_dir" ] && [ -n "${BERINGIA_WIN_RUN:-}" ]; then
 	mkdir -p "$BERINGIA_WIN_RUN"
 	arm=$BERINGIA_WIN_RUN/armed
 	{
@@ -344,4 +345,4 @@ flock -u 6	# and another instance's boot.sh may go on: both modules are in, with
 unset BERINGIA_BOOTING
 sleep "$secs"
 dmesg | grep -E "$BERINGIA_LOG_PREFIX|BUG:|Oops:|RIP:|WARNING:|rcu:|watchdog:" | tail -200
-[ -z "$run_dir" ] || { dmesg > "$run_dir/dmesg.txt"; echo "run $run_id: $run_dir (watchdog armed;${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh to end)"; }
+[ -z "$run_dir" ] || { dmesg > "$run_dir/dmesg.txt"; echo "run $run_id: $run_dir (${arm:+watchdog armed; }${BERINGIA_INSTANCE:+ BERINGIA_INSTANCE=$bi} scripts/run/stop.sh to end)"; }

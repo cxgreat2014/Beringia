@@ -35,5 +35,14 @@ class RunsDir(unittest.TestCase):
             self.assertNotRegex(s, re.escape("${BERINGIA_RUNS_DIR:-$BERINGIA_WIN_DIR/runs}"), rel)
 
 
+    def test_the_watchdog_is_armed_only_where_there_is_one(self):
+        # boot.sh's run directory is always there now; the watchdog's marker (BERINGIA_WIN_RUN) only with
+        # BERINGIA_WIN_DIR: a user's first warm-up boot died at `mkdir -p ""` (job g5c3-newmachine-6)
+        s = (REPO / "scripts" / "run" / "boot.sh").read_text(encoding="utf-8")
+        i = s.index('mkdir -p "$BERINGIA_WIN_RUN"')
+        guard = s.rfind("\nif ", 0, i)
+        self.assertIn('[ -n "${BERINGIA_WIN_RUN:-}" ]', s[guard:i])
+
+
 if __name__ == "__main__":
     unittest.main()
