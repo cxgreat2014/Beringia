@@ -18,6 +18,8 @@ pub static STRINGS: Strings = Strings {
     off: "已关机",
     wsl_down: "WSL 不可用",
     wsl_down_why: "Windows 子系统没有响应；它恢复后这里会自己更新。",
+    cli_missing: "找不到 beringia",
+    cli_missing_why: "WSL 在运行，但里面没有 beringia 命令：Beringia 的运行环境没装好，在“安装与更新”里重新安装即可。",
     dev_mode: "开发者模式",
     on: "开",
     off_short: "关",

@@ -87,16 +87,24 @@ impl WslCommand {
     }
 }
 
+/// Exit 127: the shell wsl.exe runs the command with found no such program (bash's "command not found").
+const NOT_FOUND: i32 = 127;
+
 /// A command's whole output, or None when it could not run, failed or took too long.
-fn output_of(mut cmd: Command) -> Option<String> {
+fn output_of(cmd: Command) -> Option<String> {
+    run_of(cmd).ok()
+}
+
+/// A command's whole output, or its exit code when it failed (None: it could not run or took too long).
+fn run_of(mut cmd: Command) -> Result<String, Option<i32>> {
     {
         let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .stdin(Stdio::null())
             .spawn()
-            .ok()?;
-        let mut out = child.stdout.take()?;
+            .map_err(|_| None)?;
+        let mut out = child.stdout.take().ok_or(None)?;
         let reader = std::thread::spawn(move || {
             let mut s = String::new();
             std::io::Read::read_to_string(&mut out, &mut s).ok().map(|_| s)
@@ -105,13 +113,13 @@ fn output_of(mut cmd: Command) -> Option<String> {
         loop {
             match child.try_wait() {
                 Ok(Some(st)) => {
-                    let text = reader.join().ok().flatten()?;
-                    return st.success().then_some(text);
+                    let text = reader.join().ok().flatten().ok_or(None)?;
+                    return if st.success() { Ok(text) } else { Err(st.code()) };
                 }
                 Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
                 _ => {
                     let _ = child.kill();
-                    return None;
+                    return Err(None);
                 }
             }
         }
@@ -449,9 +457,11 @@ impl WslBackend {
             let mut queue: Option<String> = None;
             let mut ticks = 0u32;
             loop {
-                let status = c.output(&["status", "--json"]).and_then(|o| parse_status(&o));
+                let probe = run_of(c.command(&["status", "--json"]));
+                let cli_missing = probe == Err(Some(NOT_FOUND));
+                let status = probe.ok().and_then(|o| parse_status(&o));
                 let up = status.is_some();
-                if t.send(Event::Wsl { up }).is_err() {
+                if t.send(Event::Wsl { up, cli_missing }).is_err() {
                     return; // the backend is gone
                 }
                 if let Some(s) = status {
@@ -553,7 +563,10 @@ impl WslBackend {
                 .stdin(Stdio::null())
                 .spawn();
             let Ok(mut child) = child else {
-                let _ = t.send(Event::Wsl { up: false });
+                let _ = t.send(Event::Wsl {
+                    up: false,
+                    cli_missing: false,
+                });
                 return;
             };
             if let Some(out) = child.stdout.take() {
@@ -1242,7 +1255,10 @@ fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>,
         .stdin(Stdio::null())
         .spawn();
     let Ok(mut child) = child else {
-        let _ = t.send(Event::Wsl { up: false });
+        let _ = t.send(Event::Wsl {
+            up: false,
+            cli_missing: false,
+        });
         return;
     };
     if let Some(out) = child.stdout.take() {

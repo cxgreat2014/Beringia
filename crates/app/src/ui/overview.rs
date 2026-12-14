@@ -36,7 +36,12 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette, area: Rect) {
     // what stops a start, and actions refused: a line each between the hero and the grid
     let mut notes: Vec<(String, Color32)> = Vec::new();
     if !app.model.wsl_up {
-        notes.push((format!("{} · {}", s.wsl_down, s.wsl_down_why), p.red));
+        let (what, why) = if app.model.cli_missing {
+            (s.cli_missing, s.cli_missing_why)
+        } else {
+            (s.wsl_down, s.wsl_down_why)
+        };
+        notes.push((format!("{what} · {why}"), p.red));
     }
     if let Some(n) = app.state.notice.clone() {
         notes.push((n, p.red));
@@ -959,7 +964,14 @@ fn checks_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
     rows.push((
         m.wsl_up,
         s.wsl.into(),
-        if m.wsl_up { s.ready } else { s.wsl_down }.into(),
+        if m.wsl_up {
+            s.ready
+        } else if m.cli_missing {
+            s.cli_missing
+        } else {
+            s.wsl_down
+        }
+        .into(),
     ));
     // what `beringia doctor` found wrong, as it says it
     for d in m.doctor.iter().filter(|d| !d.ok()) {

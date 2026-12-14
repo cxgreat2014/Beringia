@@ -18,6 +18,8 @@ pub static STRINGS: Strings = Strings {
     off: "Off",
     wsl_down: "WSL unavailable",
     wsl_down_why: "The Windows Subsystem for Linux does not answer; this updates by itself when it is back.",
+    cli_missing: "beringia not found",
+    cli_missing_why: "WSL runs, but has no beringia command: Beringia's runtime is not installed; reinstall it in Install & Update.",
     dev_mode: "Developer mode",
     on: "On",
     off_short: "Off",

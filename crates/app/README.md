@@ -53,7 +53,7 @@ for n in Regular SemiBold Bold ExtraBold; do pyftfeatfreeze -f tnum -S -U Tnum I
 ```
 
 A new string with a character the subsets lack fails `tests/fonts.rs` (`every_weight_has_the_windows_own_characters`):
-make the subsets again.
+make the subsets again. (Last rebuilt 2026-12-15 for the "找不到 beringia" strings, with fontTools 4.68.)
 
 ## Dependencies
 

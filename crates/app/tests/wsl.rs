@@ -140,12 +140,41 @@ fn a_missing_command_means_wsl_is_down() {
     let mut seen = None;
     while Instant::now() < end && seen.is_none() {
         seen = b.poll().into_iter().find_map(|e| match e {
-            Event::Wsl { up } => Some(up),
+            Event::Wsl { up, cli_missing } => Some((up, cli_missing)),
             _ => None,
         });
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(seen, Some(false));
+    assert_eq!(seen, Some((false, false)));
+}
+
+/// WSL answers but has no beringia (`wsl.exe -- beringia` exits 127, "command not found"): said apart from WSL being
+/// down, a development distribution without `cargo xtask install`'s link showed "WSL 不可用" (2026-12-15).
+#[cfg(unix)]
+#[test]
+fn a_distribution_without_beringia_is_not_wsl_down() {
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no-beringia.sh");
+    let mut b = WslBackend::new(WslCommand {
+        distro: None,
+        cli: cli.to_string_lossy().into(),
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut seen = None;
+    while Instant::now() < end && seen.is_none() {
+        seen = b.poll().into_iter().find_map(|e| match e {
+            Event::Wsl { up, cli_missing } => Some((up, cli_missing)),
+            _ => None,
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(seen, Some((false, true)));
+    let mut m = beringia_app::model::Model::default();
+    m.apply_all(vec![Event::Wsl {
+        up: false,
+        cli_missing: true,
+    }]);
+    let s = beringia_app::i18n::t(beringia_app::i18n::Lang::Zh);
+    assert_eq!(beringia_app::app::power_text(s, &m).0, s.cli_missing);
 }
 
 /// The window sleeps until something asks for a frame: the backend must wake it when its threads have news (it

@@ -124,6 +124,8 @@ pub struct Model {
     pub figures: Option<Figures>,
     pub log: Vec<String>,
     pub wsl_up: bool,
+    /// WSL answers but has no beringia: the runtime is not installed (or, developing, no `cargo xtask install`)
+    pub cli_missing: bool,
     pub dev_mode: bool,
     /// the figures of the last HISTORY samples, oldest first
     pub history: std::collections::VecDeque<Figures>,
@@ -167,7 +169,10 @@ impl Model {
 
     fn apply_one(&mut self, e: Event) {
         match e {
-            Event::Wsl { up } => self.wsl_up = up,
+            Event::Wsl { up, cli_missing } => {
+                self.wsl_up = up;
+                self.cli_missing = !up && cli_missing;
+            }
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
                 (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
                 ("running", _) => {

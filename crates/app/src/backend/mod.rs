@@ -53,9 +53,11 @@ pub enum Event {
     AudioOutputs {
         names: Vec<String>,
     },
-    /// WSL answers (or not)
+    /// beringia in WSL answers (or not); `cli_missing`: WSL answered but has no beringia (exit 127)
     Wsl {
         up: bool,
+        #[serde(default)]
+        cli_missing: bool,
     },
     /// `beringia status --json`
     Status {

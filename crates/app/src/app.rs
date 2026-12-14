@@ -117,7 +117,7 @@ pub fn current_theme(ui: &Ui, state: &AppState) -> Theme {
 /// The text of the machine's state, for the sidebar and the overview.
 pub fn power_text(s: &Strings, model: &Model) -> (&'static str, bool) {
     if !model.wsl_up {
-        return (s.wsl_down, false);
+        return (if model.cli_missing { s.cli_missing } else { s.wsl_down }, false);
     }
     match &model.machine.power {
         Power::Running { .. } => (s.running, true),
@@ -183,6 +183,7 @@ impl App {
         let s = t(self.state.lang);
         if let Err(b) = self.model.act(a, self.backend.as_mut()) {
             self.state.notice = Some(match b {
+                crate::model::Blocked::WslDown if self.model.cli_missing => s.cli_missing.to_string(),
                 crate::model::Blocked::WslDown => s.wsl_down.to_string(),
                 crate::model::Blocked::AlreadyRunning => s.already_running.to_string(),
                 crate::model::Blocked::NotRunning => s.not_running.to_string(),

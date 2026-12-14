@@ -28,6 +28,8 @@ pub struct Strings {
     pub off: &'static str,
     pub wsl_down: &'static str,
     pub wsl_down_why: &'static str,
+    pub cli_missing: &'static str,
+    pub cli_missing_why: &'static str,
     pub dev_mode: &'static str,
     pub on: &'static str,
     pub off_short: &'static str,

@@ -409,7 +409,14 @@ fn checks(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, at: Pos2, w: f32) ->
     rows.push((
         m.wsl_up,
         s.wsl.into(),
-        if m.wsl_up { s.ready } else { s.wsl_down }.into(),
+        if m.wsl_up {
+            s.ready
+        } else if m.cli_missing {
+            s.cli_missing
+        } else {
+            s.wsl_down
+        }
+        .into(),
     ));
     for d in m.doctor.iter().filter(|d| !d.ok()) {
         rows.push((false, d.id.clone(), d.detail.clone()));
