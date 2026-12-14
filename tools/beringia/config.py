@@ -301,8 +301,6 @@ def format_env_exports(cfg):
     fb = f"{cfg['display']['width']}x{cfg['display']['height']}"
     mapping = [
         ("BERINGIA_NCPUS", str(cfg["cpus"])),
-        ("BERINGIA_MEM_LOW_GIB", str(cfg["memory"]["low_gib"])),
-        ("BERINGIA_MEM_HIGH_GIB", str(cfg["memory"]["high_gib"])),
         ("BERINGIA_DISPLAY_PATH", cfg["display"]["path"]),
         ("BERINGIA_FB", fb),
         ("BERINGIA_NETWORK_ENABLED", "1" if cfg["network"]["enabled"] else "0"),

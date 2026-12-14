@@ -174,10 +174,13 @@ fn the_configuration_from_the_cli() {
         std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config-show.json"))
             .unwrap();
     let c = Config::from_cli(&show, Some(r#"{"carve_gib": 8, "linux_cpus": 20}"#), 32).unwrap();
+    // macOS's memory is what WSL reserves (a run takes all of the carve; memory.low_gib/high_gib are no boot's), the
+    // configuration's only where the reservation is unknown (run 20261214-145947: 7 shown, 8 GiB reserved)
     assert_eq!(
         (c.cpus, c.host_cpus, c.memory_gb, c.host_memory_gb, c.carve_gb),
-        (8, 20, 7, 32, 8)
+        (8, 20, 8, 32, 8)
     );
+    assert_eq!(Config::from_cli(&show, None, 32).unwrap().memory_gb, 7);
     assert_eq!(
         (c.width, c.height, c.refresh, c.scale.as_str()),
         (1920, 1080, 60, "default")
@@ -187,13 +190,13 @@ fn the_configuration_from_the_cli() {
     assert!(Config::from_cli("beringia: not json", None, 32).is_none());
     // what the page changes, as `beringia config set` pairs
     let mut n = c.clone();
-    n.memory_gb = 8;
+    n.memory_gb = 9;
     n.refresh = 144;
     n.on_close_sleep = true;
     let keys = c.changes(&n);
     let want: Vec<(String, String)> = [
         ("memory.low_gib", "3"),
-        ("memory.high_gib", "5"),
+        ("memory.high_gib", "6"),
         ("display.refresh", "144"),
         ("startup.on_close", "sleep"),
     ]

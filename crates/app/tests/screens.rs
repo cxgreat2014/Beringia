@@ -257,6 +257,39 @@ fn memory_beyond_the_reservation() {
     }
 }
 
+/// Less memory than WSL reserves goes through the reservation too: reserved memory is Linux's and Windows' loss
+/// whether macOS uses it or not, so only a smaller reservation gives it back.
+#[test]
+fn memory_below_the_reservation() {
+    let mut a = app("demo_off.json", true);
+    a.state.page = Page::Settings;
+    let mut h = harness(a);
+    {
+        let c = h.state_mut().model.config.as_mut().unwrap();
+        (c.carve_gb, c.memory_gb, c.host_memory_gb) = (12, 12, 32);
+    }
+    h.run();
+    // the slider's middle: 4 + (32 - 16 - 4) / 2 = 10 GB, below the 12 reserved
+    h.get_by_role_and_label(egui::accesskit::Role::Slider, "内存").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.state().model.config.as_ref().unwrap().memory_gb,
+        12,
+        "not before the user agrees"
+    );
+    has(
+        &h,
+        &[
+            "为 macOS 预留 10 GB 内存",
+            "+ kernelCommandLine=memmap=3G$0x20000000 memmap=7G$0x200000000",
+        ],
+    );
+    h.get_by_label("修改并重启 WSL").click();
+    h.run();
+    assert_eq!(h.state().backend_actions(), vec![Action::ReserveMemory(10)]);
+}
+
 /// G3.3: snapshots are taken, deleted and restored (restoring after a yes) only while macOS is off.
 #[test]
 fn snapshots() {

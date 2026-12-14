@@ -149,8 +149,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         });
     });
     cols.end(ui);
-    // more than is reserved: the sheet asks, and the slider stays until then
-    if copy.carve_gb > 0 && copy.memory_gb > copy.carve_gb && copy.memory_gb != before.memory_gb {
+    // other than is reserved: the sheet asks, and the slider stays until then (less too: reserved memory is lost to
+    // Linux and Windows whether macOS uses it or not, so only a smaller reservation gives it back)
+    if copy.carve_gb > 0 && copy.memory_gb != copy.carve_gb && copy.memory_gb != before.memory_gb {
         app.state.reserve = Some((copy.memory_gb, current_wslconfig()));
         copy.memory_gb = before.memory_gb;
     }

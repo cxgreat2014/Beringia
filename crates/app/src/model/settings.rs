@@ -50,7 +50,14 @@ impl Config {
         let b = |v: &serde_json::Value, d: bool| v.as_bool().unwrap_or(d);
         let st = |v: &serde_json::Value, d: &str| v.as_str().unwrap_or(d).to_string();
         let opt = |v: &serde_json::Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
-        let mem = n(&v["memory"]["low_gib"])? + n(&v["memory"]["high_gib"])?;
+        // macOS's memory is what WSL reserves now: a run takes all of the carve (scripts/lib/env.sh), and no boot
+        // reads memory.low_gib/high_gib; they are the configuration's record of it, used only where the reservation
+        // is unknown
+        let carve = l.as_ref().and_then(|l| n(&l["carve_gib"])).unwrap_or(0);
+        let mem = match carve {
+            0 => n(&v["memory"]["low_gib"])? + n(&v["memory"]["high_gib"])?,
+            c => c,
+        };
         Some(Config {
             cpus: n(&v["cpus"])?,
             host_cpus: l.as_ref().and_then(|l| n(&l["linux_cpus"])).unwrap_or(0),
@@ -71,7 +78,7 @@ impl Config {
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
             pending_restart: 0,
-            carve_gb: l.as_ref().and_then(|l| n(&l["carve_gib"])).unwrap_or(0),
+            carve_gb: carve,
         })
     }
 
