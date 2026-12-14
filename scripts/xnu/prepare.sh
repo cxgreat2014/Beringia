@@ -31,6 +31,9 @@ if [ -n "$(git status --porcelain)" ]; then
 	die "$src has local changes; commit or discard them first (patches are regenerated from this tree with scripts/xnu/export.sh)"
 fi
 git checkout -q -B beringia "$XNU_COMMIT"
+# git am records a committer: where git has no identity (a new machine's user), the build names itself
+git config user.email > /dev/null || export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-Beringia build} \
+	GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-beringia-build@localhost}
 grep -v '^#' "$BERINGIA_ROOT/patches/xnu/series" | while read -r p; do
 	[ -n "$p" ] || continue
 	git am -q --keep-cr "$BERINGIA_ROOT/patches/xnu/$p" ||
