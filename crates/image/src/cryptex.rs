@@ -3,7 +3,7 @@
 //! system needs on its System volume to boot once without the OS cryptex, so that macOS's own RawImagePatch can then
 //! restore the cryptex images (tools/disk/restore-cryptexes.sh). The patch has no names: each fork that is a cache file
 //! is named from the caches' own headers (beringia_formats::dyld).
-use beringia_formats::{dyld, ridiff};
+use beringia_formats::{dyld, im4p, ridiff};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -49,4 +49,60 @@ pub fn dyld_caches(patch: &Path, out: &Path) -> Result<Vec<(String, u64)>, Strin
     fs::remove_dir(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     done.sort();
     Ok(done)
+}
+
+/// What tools/disk/build-native.sh takes as CRYPTEX1, as (source, name): the restored `os.dmg` and `app.dmg` from
+/// `restored`, and from the update's `boot/Firmware` each image's root hash and trust cache, told apart by the root
+/// hash's IM4P type (`cssy` the OS cryptex's, `casy` the App cryptex's: the entries the Cryptex1 ticket signs,
+/// docs/research/2026-12-12-image-builder-phase0.md), with the ticket (Manifests/Boot/restore/cryptex1).
+pub fn cryptex1_files(firmware: &Path, restored: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut out = vec![
+        (restored.join("os.dmg"), "os.dmg".to_string()),
+        (restored.join("app.dmg"), "app.dmg".to_string()),
+        (
+            firmware.join("Manifests/Boot/restore/cryptex1/apticket.x86legacyap.im4m"),
+            "apticket.x86legacyap.im4m".to_string(),
+        ),
+    ];
+    let rd = fs::read_dir(firmware).map_err(|e| format!("{}: {e}", firmware.display()))?;
+    let mut roots: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".dmg.root_hash"))
+        })
+        .collect();
+    roots.sort();
+    for p in roots {
+        let bytes = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let kind = im4p::parse(&bytes).map_err(|e| format!("{}: {e}", p.display()))?.kind;
+        let which = match &kind {
+            b"cssy" => "os",
+            b"casy" => "app",
+            _ => continue, // the system volume's own (xsys), not a cryptex's
+        };
+        if out.iter().any(|(_, n)| n == &format!("{which}.dmg.root_hash")) {
+            return Err(format!("{}: a second {which} cryptex root hash", p.display()));
+        }
+        let name = p.file_name().and_then(|n| n.to_str()).expect("checked above");
+        let trust = p.with_file_name(name.replace(".root_hash", ".trustcache"));
+        out.push((p.clone(), format!("{which}.dmg.root_hash")));
+        out.push((trust, format!("{which}.dmg.trustcache")));
+    }
+    for want in ["os.dmg.root_hash", "app.dmg.root_hash"] {
+        if !out.iter().any(|(_, n)| n == want) {
+            return Err(format!(
+                "{}: no {want} (an IM4P of type {})",
+                firmware.display(),
+                if want.starts_with("os") { "cssy" } else { "casy" }
+            ));
+        }
+    }
+    if let Some((p, _)) = out.iter().find(|(p, _)| !p.is_file()) {
+        return Err(format!("no {}", p.display()));
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
 }

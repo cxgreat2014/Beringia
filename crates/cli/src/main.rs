@@ -77,6 +77,19 @@ enum ImageCommand {
         /// Where to write: the mounted volume's root
         root: PathBuf,
     },
+    /// Gather the cryptexes' files for the native image (tools/disk/build-native.sh CRYPTEX1): the restored images and
+    /// the update's root hashes, trust caches and ticket
+    #[command(arg_required_else_help = true)]
+    Cryptex1 {
+        /// The update's AssetData/boot/Firmware
+        #[arg(long, value_name = "DIR")]
+        firmware: PathBuf,
+        /// Where RawImagePatch's os.dmg and app.dmg are
+        #[arg(long, value_name = "DIR")]
+        restored: PathBuf,
+        /// The CRYPTEX1 directory to write
+        out: PathBuf,
+    },
     /// Write the OS cryptex's dyld shared cache from an update's image patch under a root (System/Library/dyld/...),
     /// for the bootstrap system that restores the cryptexes (tools/disk/restore-cryptexes.sh); exit 1 on an error
     #[command(arg_required_else_help = true)]
@@ -124,6 +137,11 @@ fn main() -> ExitCode {
                 extract(&payload, &root, xattr_prefix, owners, subtree, flags.as_deref())
                     .map_err(|message| (1, message))
             }
+            ImageCommand::Cryptex1 {
+                firmware,
+                restored,
+                out,
+            } => cryptex1(&firmware, &restored, &out).map_err(|message| (1, message)),
             ImageCommand::DyldCache { patch, out } => dyld_cache(&patch, &out).map_err(|message| (1, message)),
         },
     };
@@ -167,6 +185,18 @@ impl Out {
 
 /// What `tools/disk/mtree.py list` prints for the same manifest: `type inode path`, `?` and `-` for what an entry
 /// does not say, `.` for the root.
+fn cryptex1(firmware: &Path, restored: &Path, out: &Path) -> Result<ExitCode, String> {
+    let files = beringia_image::cryptex::cryptex1_files(firmware, restored)?;
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut o = Out::new();
+    for (src, name) in files {
+        std::fs::copy(&src, out.join(&name)).map_err(|e| format!("{} -> {name}: {e}", src.display()))?;
+        o.line(format!("{name} {}", src.display()).as_bytes())?;
+    }
+    o.finish()?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn dyld_cache(patch: &Path, out: &Path) -> Result<ExitCode, String> {
     let mut o = Out::new();
     for (path, size) in beringia_image::cryptex::dyld_caches(patch, out)? {
