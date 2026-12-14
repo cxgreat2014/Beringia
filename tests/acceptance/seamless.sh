@@ -18,13 +18,19 @@
 #   carry-finder  the drag, quick (no pause between the moves), on a Finder window: carried too (run 20261215-023247:
 #              Finder's own frame lagged WindowServer's, the agent did not find its AX window)
 #   shutdown   macOS shut down from inside (shutdown -h now, as the Apple menu's Shut Down) ends the desktop run
-# SEAMLESS_MODE=windows boots the windows-only mode instead (display 2 the main display at 0,0, display 1 beside it, no
-# desktop window): the same checks but carry and drop, and
-#   textedit   TextEdit, opened, is a window of its own
+# SEAMLESS_MODE=windows boots the windows-only mode instead (option A: display 1 main and out of sight, display 2
+# beside it; the desktop window hidden): agent, display2, piece and rate as above, and
+#   desktop-hidden  the desktop window is not visible
+#   carry-new  TextEdit, opened (on display 1), becomes a window of its own on display 2 without a drag
+#   apps       Calculator and Finder too
+#   menubar    display 1's menu bar is a window of its own (a topmost tool window)
+#   menu-open  the Apple menu, clicked through the agent, is a window of its own; clicked again, it goes
+#   shutdown   as above; then
+#   windows-gone  no window of beringia-windows is left
 # Each prints PASS, FAIL or SKIP; summary.txt in the evidence directory ($BERINGIA_WORK/acceptance/seamless-<time>).
 # A runq job (root): r0/runq.sh submit --name seamless --slot whole -- tests/acceptance/seamless.sh
 # The desktop mode's own checks are the display acceptance test's (tests/acceptance/display-acceptance.sh); the
-# windows-only mode's menu bar setting is not checked here.
+# windows-only mode's menu bar is checked shown (display.menubar hidden is not).
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
 cd "$repo" || exit 1
@@ -104,6 +110,38 @@ poke() { (cd "$BERINGIA_WIN_DIR" && "$poke" --instance "${BERINGIA_INSTANCE:-0}"
 d2_list() { grep -a 'display 2 windows (' "$wlog" | tail -1; }
 d2_has() { d2_list | grep -q -E "[(:;] ?$1 "; }
 wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+# display 1's menus as the window last heard them ("WID LAYER X,Y WxH; ...")
+d1_menus() { grep -a 'display 1 menus (' "$wlog" | tail -1; }
+d1_has_layer() { d1_menus | grep -q -E "[(:;] ?[0-9]+ $1 "; }
+d1_has_menu() { d1_menus | grep -q -E "[(:;] ?[0-9]+ (1[0-9][0-9]|[2-9][0-9][0-9]) "; }
+# beringia-windows' top-level windows on the Windows screen: "CLASS VISIBLE EXSTYLE X,Y WxH" (EnumWindows)
+winlist() {
+  powershell.exe -NoProfile -Command '
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class W {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  public struct R { public int l, t, r, b; }
+}
+"@
+$ids = @(Get-Process | Where-Object { $_.ProcessName -like "beringia-windows*" } | ForEach-Object { $_.Id })
+$out = New-Object System.Collections.Generic.List[string]
+[void][W]::EnumWindows({ param($h, $l)
+  $p = 0; [void][W]::GetWindowThreadProcessId($h, [ref]$p)
+  if ($ids -contains $p) {
+    $c = New-Object Text.StringBuilder 64; [void][W]::GetClassName($h, $c, 64)
+    $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
+    $out.Add(("{0} {1} {2:x} {3},{4} {5}x{6}" -f $c, [int][W]::IsWindowVisible($h), [W]::GetWindowLong($h, -20), $r.l, $r.t, ($r.r - $r.l), ($r.b - $r.t)))
+  }
+  $true }, [IntPtr]::Zero)
+$out' 2>/dev/null | tr -d '\r'
+}
 
 # ---- agent, display2 -----------------------------------------------------------------------------
 # the agent's trace on (each message with its time, in agent.log); the window links again by itself
@@ -114,10 +152,10 @@ if grep -q 'state = running' "$ev/agent.txt" && grep -q 'AX trusted true' "$ev/a
 else result agent FAIL "$(tail -2 "$ev/agent.txt" | tr '\n' ' ')"; fi
 placed=$(grep -a 'display 2 is ' "$wlog" | tail -1)
 set -- $(sed -n 's/.*display 2 is \([0-9]*\)x\([0-9]*\) at \(-\?[0-9]*\),\(-\?[0-9]*\).*/\1 \2 \3 \4/p' <<<"$placed")
-# display 1's origin: (0, 0) beside it in the borderless mode; right of display 2, the main display, in windows-only
+# display 1 is main at (0, 0) in both modes, display 2 beside it
 d1x=0
-if [ $# = 4 ] && ! grep -q "not the layout's" <<<"$placed" && { [ "$mode" = borderless ] || [ "$3,$4" = 0,0 ]; }; then
-  d2x=$3 d2y=$4; [ "$mode" = borderless ] || d1x=$1
+if [ $# = 4 ] && ! grep -q "not the layout's" <<<"$placed" && [ "$3" -gt 0 ]; then
+  d2x=$3 d2y=$4
   result display2 PASS "${1}x$2 at $3,$4"
 else result display2 FAIL "${placed:-the window never said}"; d2x=; fi
 
@@ -132,7 +170,9 @@ if [ -n "$d2x" ]; then
   rate1=$(grep -a 'display 2: ' "$wlog" | tail -n +$((from1 + 1)) |
     sed -n 's/.* frames in \([0-9.]*\) s .*display 1: \([0-9]*\) frames.*/\2 \1/p' |
     awk '{f += $1; t += $2} END {if (t) printf "%.1f", f / t}')
-  result rate1 INFO "${rate1:-none} fps (the desktop window, redwindow animating on display 1)"
+  if [ "$mode" = borderless ]; then
+    result rate1 INFO "${rate1:-none} fps (the desktop window, redwindow animating on display 1)"
+  fi
   ctl "move $rw $((d2x + 200)) $((d2y + 150))" >/dev/null
   if [ -n "$rw" ] && wait_for 10 d2_has "$rw" && d2_list | grep -q "$rw \"redwindow\" 200,150 640x400"; then result piece PASS "$(d2_list)"
   else result piece FAIL "window ${rw:-?}: $(d2_list)"; fi
@@ -143,27 +183,61 @@ if [ -n "$d2x" ]; then
     awk '{f += $1; t += $2} END {if (t) printf "%.1f", f / t}')
   awk -v r="${rate:-0}" 'BEGIN {exit !(r >= 57)}' && result rate PASS "$rate fps" || result rate FAIL "${rate:-none} fps"
   on2=$(cpu)
-  awk -v a="${on1:-x}" -v b="${on2:-x}" 'BEGIN {exit !(a != "x" && b != "x" && b <= a + 10)}' &&
-    result cpu PASS "WindowServer ${on2}% on display 2, ${on1}% on display 1" ||
-    result cpu FAIL "WindowServer ${on2:-?}% on display 2, ${on1:-?}% on display 1"
-  ctl "move $rw $((d1x + 200)) 150" >/dev/null
-  if wait_for 10 sh -c "! grep -a 'display 2 windows (' '$wlog' | tail -1 | grep -q -E '[(:;] ?$rw '"; then result back PASS
-  else result back FAIL "$(d2_list)"; fi
+  if [ "$mode" = borderless ]; then
+    awk -v a="${on1:-x}" -v b="${on2:-x}" 'BEGIN {exit !(a != "x" && b != "x" && b <= a + 10)}' &&
+      result cpu PASS "WindowServer ${on2}% on display 2, ${on1}% on display 1" ||
+      result cpu FAIL "WindowServer ${on2:-?}% on display 2, ${on1:-?}% on display 1"
+    ctl "move $rw $((d1x + 200)) 150" >/dev/null
+    if wait_for 10 sh -c "! grep -a 'display 2 windows (' '$wlog' | tail -1 | grep -q -E '[(:;] ?$rw '"; then result back PASS
+    else result back FAIL "$(d2_list)"; fi
+  else
+    result cpu INFO "WindowServer ${on2:-?}% with the animation on display 2 (display 1's figure is not to be had: a window there is carried at once)"
+  fi
   guest "pkill -f /usr/local/libexec/beringia/redwindow" >/dev/null
 else
   for c in piece rate cpu back; do result $c SKIP "no display 2"; done
 fi
 
-# ---- textedit (windows-only) ----------------------------------------------------------------------------
+# ---- the windows-only mode ------------------------------------------------------------------------------
 if [ "$mode" = windows ]; then
+  winlist >"$ev/winlist-up.txt"
+  if grep -q '^BeringiaDesktop 0 ' "$ev/winlist-up.txt" && ! grep -q '^BeringiaDesktop 1 ' "$ev/winlist-up.txt"; then
+    result desktop-hidden PASS
+  else result desktop-hidden FAIL "$(grep BeringiaDesktop "$ev/winlist-up.txt" | tr '\n' ';')"; fi
+  # carry-new: a window that opens on display 1 is carried to display 2 by the agent, no drag
   guest 'echo seamless > /Users/Shared/seamless.txt && chmod 666 /Users/Shared/seamless.txt && launchctl asuser 501 /usr/bin/open -a TextEdit /Users/Shared/seamless.txt; sleep 6' >/dev/null
   te=$(list | awk '$2 == "TextEdit" {print $1; exit}')
-  if [ -n "$d2x" ] && [ -n "$te" ] && wait_for 10 d2_has "$te"; then result textedit PASS "$(d2_list)"
-  else result textedit FAIL "TextEdit ${te:-not open}; $(d2_list)"; fi
-  result carry SKIP "no desktop window in the windows-only mode"; result drop SKIP "no desktop window in the windows-only mode"
-  grep -q ' FAIL' "$ev/summary.txt" && { say "FAIL"; exit 1; }
-  say "PASS"; exit 0
+  if [ -n "$d2x" ] && [ -n "$te" ] && wait_for 10 d2_has "$te"; then result carry-new PASS "$(d2_list)"
+  else result carry-new FAIL "TextEdit ${te:-not open}; $(list | tr '\n' ';'); $(d2_list)"; fi
+  # apps: Calculator and Finder too
+  guest 'launchctl asuser 501 /usr/bin/open -a Calculator; launchctl asuser 501 /usr/bin/open /Applications; sleep 6' >/dev/null
+  list >"$ev/apps.txt"
+  ca=$(awk '$2 == "Calculator" {print $1; exit}' "$ev/apps.txt"); fi_=$(awk '$2 == "Finder" {print $1; exit}' "$ev/apps.txt")
+  if [ -n "$ca" ] && [ -n "$fi_" ] && wait_for 10 d2_has "$ca" && wait_for 10 d2_has "$fi_"; then result apps PASS "$(d2_list)"
+  else result apps FAIL "Calculator ${ca:-?} Finder ${fi_:-?}; $(d2_list)"; fi
+  # menubar: display 1's menu bar (layer 24) reported and shown as a topmost tool window
+  winlist >"$ev/winlist-apps.txt"
+  # WS_EX_TOOLWINDOW (0x80) | WS_EX_TOPMOST (0x8)
+  tools=0
+  while read -r cls vis ex _; do
+    [ "$cls" = BeringiaSurface ] && [ "$vis" = 1 ] && (( (16#$ex & 0x88) == 0x88 )) && tools=$((tools + 1))
+  done <"$ev/winlist-apps.txt"
+  if wait_for 10 d1_has_layer 24 && [ "$tools" -ge 1 ]; then result menubar PASS "$(d1_menus); $tools tool windows"
+  else result menubar FAIL "$(d1_menus); $tools tool windows"; fi
+  # menu-open: the Apple menu (display 1's top left) clicked through the agent opens; clicked again, it goes
+  ctl 'pointer 18 11 0\npointer 18 11 1\npointer 18 11 0' >/dev/null
+  if wait_for 10 d1_has_menu; then
+    winlist >"$ev/winlist-menu.txt"
+    open_=$(d1_menus)
+    ctl 'pointer 18 11 1\npointer 18 11 0' >/dev/null
+    if wait_for 10 sh -c "! grep -a 'display 1 menus (' '$wlog' | tail -1 | grep -q -E '[(:;] ?[0-9]+ (1[0-9][0-9]|[2-9][0-9][0-9]) '"; then
+      result menu-open PASS "$open_"
+    else result menu-open FAIL "the menu stayed: $(d1_menus)"; fi
+  else result menu-open FAIL "no menu: $(d1_menus)"; fi
+  for c in carry drop carry-finder; do result $c SKIP "no desktop window in the windows-only mode"; done
 fi
+
+if [ "$mode" = borderless ]; then
 
 # ---- carry, drop ------------------------------------------------------------------------------------
 # TextEdit at a known place of display 1; a drag on its title bar (poke: points of macOS's display, beyond it outside
@@ -210,6 +284,7 @@ if [ -n "$d2x" ] && [ -n "$fw" ]; then
 else
   result carry-finder SKIP "no display 2 or no Finder window"
 fi
+fi
 
 # ---- shutdown ----------------------------------------------------------------------------------------
 logs_from_macos
@@ -220,6 +295,12 @@ if ! alive "$desk_pid" && grep -q 'macOS shut down' "$ev/desktop.log"; then
   result shutdown PASS "$(grep -a 'macOS shut down\|XNU had halted\|stopped' "$ev/desktop.log" | tr '\n' ' ')"
 else
   result shutdown FAIL "$(alive "$desk_pid" && echo 'the desktop is still running: ')$(tail -3 "$ev/desktop.log" | tr '\n' ' ')"
+fi
+if [ "$mode" = windows ]; then
+  sleep 5
+  winlist >"$ev/winlist-down.txt"
+  if ! grep -q ' 1 ' "$ev/winlist-down.txt"; then result windows-gone PASS
+  else result windows-gone FAIL "$(tr '\n' ';' <"$ev/winlist-down.txt")"; fi
 fi
 
 grep -q ' FAIL' "$ev/summary.txt" && { say "FAIL"; exit 1; }
