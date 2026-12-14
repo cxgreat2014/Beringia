@@ -55,17 +55,13 @@ perf_rc=$BERINGIA_WORK/gpu/dzn/remote-client-perf
 #   ACCEPT_READ_WHOLE=0|1   put /var/tmp/xm2v-read-whole in the run image (whole-surface readback vs changed pages)
 #   ACCEPT_BUNDLE_DIR=DIR   use this remote-client variant (perf / flush / fused)
 #   ACCEPT_FLUSH_TRACE=1    harvest the compile-time XCM FLUSH trace through log show
-#   ACCEPT_DISPLAY=default|stable   stable disables the login-time display configuration jobs (boot UI A/B)
 #   ACCEPT_BOOT_ONLY=1      boot to the desktop and stop; no probe phases (boot UI runs)
 #   ACCEPT_BOOT_SECONDS=N   short verification: one shot at N s and stop at once, no orderly shutdown
-#   ACCEPT_COREDISPLAY=default|iop  iop turns on the DisplaySurfacePool prefs (useIOP + displaySurfaceUsesIOSurface)
 #   ACCEPT_GATE=NAME        the preflight gate (unset: display-acceptance); ACCEPT_GATE= (set and empty) boots with no gate, as the
 #                       boot UI runs do
 read_whole=${ACCEPT_READ_WHOLE:-0}
-display=${ACCEPT_DISPLAY:-default}
 boot_only=${ACCEPT_BOOT_ONLY:-0}
 boot_seconds=${ACCEPT_BOOT_SECONDS:-0}
-coredisplay=${ACCEPT_COREDISPLAY:-default}
 bundle_dir=${ACCEPT_BUNDLE_DIR:-$perf_rc}
 export BERINGIA_GATE=${ACCEPT_GATE-display-acceptance}
 export BERINGIA_BOOT_ARGS="-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_no_coredump=1 beringia_pci=1 beringia_accel=1 amfi_get_out_of_my_way=1 beringia_probe=1 beringia_metal=2 beringia_present=2"
@@ -105,8 +101,6 @@ python3 -I tools/disk/copy-into.py \"$bundle_dir/XnuCpuMetal.bundle\" /Library/G
 python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
 { [ ! -d \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" ] || python3 -I tools/disk/copy-into.py \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$m\"; } && \
 { [ $boot_seconds -le 0 ] || python3 -I tools/disk/probe-daemon.py --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
-{ [ \"$coredisplay\" != iop ] || python3 -I tools/disk/core-display-prefs.py \"\$m\" 1 1; } && \
-{ [ \"$display\" = default ] || python3 -I tools/disk/display-stable.py \"\$m\" $display; } && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.redwindow2 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 \"\$m\" && \
 python3 -I tools/disk/probe-daemon.py --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \
@@ -282,8 +276,6 @@ fi
 {
   echo "run_id=$runid"
   echo "read_whole=$read_whole"
-  echo "display=$display"
-  echo "coredisplay=$coredisplay"
   echo "bundle_dir=$bundle_dir"
   echo "preflight_meta=$(grep -E '^(gate|commit|git_dirty|artifacts|golden_sha256|boot_args)=' "$ev/meta.txt" 2>/dev/null | tr '\n' ';')"
   echo "phaseA_preflight=$(grep -m1 -o 'TCC preflight=[01]' "$ev/probe1.log" 2>/dev/null)"

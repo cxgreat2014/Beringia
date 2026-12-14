@@ -421,14 +421,12 @@ mod tests {
     use super::*;
 
     /// Moved from tests/tools/test_desktop_entry.py: nothing of the tests goes into the desktop's run.
-    const TEST_ONLY: [&str; 14] = [
+    const TEST_ONLY: [&str; 12] = [
         "probe-daemon.py",
         "tcc-grant.py",
         "remote-login.py",
         "gui-user.py",
         "hosted-settings.py",
-        "core-display-prefs.py",
-        "display-stable.py",
         "windows-share.py",
         "fs-mount.py",
         "redwindow",

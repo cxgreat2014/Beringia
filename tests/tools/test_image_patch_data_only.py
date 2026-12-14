@@ -28,8 +28,6 @@ DATA_TOOLS = {
     "copy-into.py": "DEST under the mount (copy-into.py:29); a DEST under /System is refused below",
     "probe-daemon.py": "usr/local/libexec/beringia, Library/LaunchAgents|LaunchDaemons, private/var/tmp "
                        "(probe-daemon.py:37,138-153)",
-    "core-display-prefs.py": "Library/Preferences (core-display-prefs.py:33-34)",
-    "display-stable.py": "private/var/db/com.apple.xpc.launchd (display-stable.py:24-25,55)",
     "hosted-settings.py": "private/etc/sysctl.conf, Library/Preferences, Library/LaunchDaemons|LaunchAgents, launchd's "
                           "overrides (hosted-settings.py:69-97)",
     "gui-user.py": "private/var/db/dslocal, private/etc, Library/Preferences, Users; reads the System volume's user "
@@ -59,12 +57,11 @@ def section(path, start, end):
 
 def acceptance_command(tmp):
     """display-acceptance.sh's image patch with every switch that adds a step (the short boot's window list, the read-whole file,
-    the iop CoreDisplay prefs, the stable display and a built sound card)."""
+    and a built sound card)."""
     os.makedirs(f"{tmp}/build/tools/audio/BeringiaAudio.driver", exist_ok=True)
     code = section(ACCEPTANCE, r"^# ---- image patch", r"; patch\"$")
     env = {"PATH": os.environ["PATH"], "BERINGIA_BUILD": f"{tmp}/build", "repo": str(REPO),
-           "bundle_dir": f"{tmp}/bundle", "boot_seconds": "30", "read_whole": "1", "coredisplay": "iop",
-           "display": "stable"}
+           "bundle_dir": f"{tmp}/bundle", "boot_seconds": "30", "read_whole": "1"}
     return build(code, env)
 
 
@@ -73,7 +70,7 @@ def trial_command(tmp):
     code = section(TRIAL, r"^q\(\) \{", r"^patch\+=\" && true\"")
     env = {"PATH": os.environ["PATH"], "rc": f"{tmp}/remote-client", "app": f"{tmp}/apps/Google Chrome.app",
            "flags": "--no-first-run --disable-gpu", "proxy": "socks5://192.168.77.1:1080", "probeproxy": "",
-           "BERINGIA_TRIAL_READ_WHOLE": "1", "BERINGIA_TRIAL_GPUWRANGLER": "0", "BERINGIA_TRIAL_IOPRESENTMENT": "1",
+           "BERINGIA_TRIAL_READ_WHOLE": "1",
            "BERINGIA_COREDISPLAY_ONLINE_PATCH": "1"}
     return build(code, env)
 

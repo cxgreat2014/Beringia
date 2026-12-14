@@ -20,8 +20,8 @@
 #
 # What it does:
 #  1. copies COLD_IMAGE (only read) to OUTPUT_IMAGE.tmp, a sparse file;
-#  2. writes what every entry used to write into each run's copy: the hosted settings, the CoreDisplay preferences, the
-#     account with automatic login (tools/disk/hosted-settings.py, core-display-prefs.py, gui-user.py), and the CPU
+#  2. writes what every entry used to write into each run's copy: the hosted settings and the
+#     account with automatic login (tools/disk/hosted-settings.py, gui-user.py), and the CPU
 #     Metal bundle of this tree, which the boot below needs (a run installs its own tree's over it);
 #  3. boots it on the GPU display path with a live viewer (beringia display), the network up as the entries have
 #     it, and waits until the hosted CPUs are idle (tools/disk/warm_settle.py: WARM_WINDOWS windows in a row with every
@@ -88,7 +88,6 @@ unshare -m --propagation private bash -c 'set -e; m=$(mktemp -d) g=$(mktemp -d) 
 	grep -q " $m apfs rw" /proc/mounts || { echo "the copy did not mount read-write" >&2; exit 1; }
 	cd "$1"
 	python3 -I tools/disk/copy-into.py "$4" /Library/GPUBundles/XnuCpuMetal.bundle "$m"
-	python3 -I tools/disk/core-display-prefs.py "$m" 1 0
 	python3 -I tools/disk/hosted-settings.py "$m"
 	python3 -I tools/disk/gui-user.py "$m"' _ "$root" "$tmp" "$cold" "$bundle" > "$ev/patch.log" 2>&1 ||
 	{ tail -5 "$ev/patch.log" >&2; fail "writing the account and settings (patch.log)"; }
