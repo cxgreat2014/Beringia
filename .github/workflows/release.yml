@@ -1,76 +1,66 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# A release (docs/release.md): the maintainer builds the runtime package on the machine where the display path's
+# acceptance passed (`cargo xtask release`: it refuses without that gate) and puts it with its SHA256SUMS on a draft
+# release named after the tag; pushing the tag runs this. Here beringia.exe is built from the tag's source, the runtime
+# package is checked as a user's machine gets it (its digest, the scan for Apple's files, its RELEASE, the CLI in a
+# chroot), and the program and a SHA256SUMS over both are attached. The maintainer publishes the draft; a running
+# control panel offers only published releases (crates/app/src/selfupdate.rs).
 name: Release Beringia
 
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version label"
-        required: false
-        default: "0.0.0-dev"
-      wsl_kernel:
-        description: "Target Microsoft WSL2 kernel release"
-        required: false
-        default: "6.18.58.1-microsoft-standard-WSL2"
 
 permissions:
   contents: write
 
 jobs:
-  runtime-bundle:
+  program:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Install packaging tools
-        run: sudo apt-get update && sudo apt-get install -y zstd python3
-      - name: Stage Beringia runtime (open-source components only)
-        env:
-          VER: ${{ inputs.version || github.ref_name }}
-          KVER: ${{ inputs.wsl_kernel || '6.18.58.1-microsoft-standard-WSL2' }}
+      - uses: actions/checkout@v5
+      - name: the tag is the control panel's version
         run: |
-          mkdir -p /tmp/beringia-stage/opt/beringia/tools/beringia
-          cp -r tools/beringia/* /tmp/beringia-stage/opt/beringia/tools/beringia/
-          mkdir -p /tmp/beringia-stage/opt/beringia/scripts/lib
-          cp scripts/lib/env.sh scripts/lib/display.sh /tmp/beringia-stage/opt/beringia/scripts/lib/
-          scripts/release/bundle.sh \
-            --version "$VER" \
-            --kernel "$KVER" \
-            --staging /tmp/beringia-stage \
-            --out dist/runtime
-      - name: Smoke-test CLI inside staged runtime
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "beringia-app"))')
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag $GITHUB_REF_NAME is not crates/app's version $v"; exit 1; }
+      - name: beringia.exe (MinGW-w64, as cargo xtask windows builds it)
         run: |
-          python3 /tmp/beringia-stage/opt/beringia/tools/beringia/beringia config show --json
-          python3 /tmp/beringia-stage/opt/beringia/tools/beringia/beringia doctor --json || true
-      - name: Upload runtime bundle
-        uses: actions/upload-artifact@v4
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --locked -p beringia-app --target x86_64-pc-windows-gnu \
+            --config 'target.x86_64-pc-windows-gnu.linker="x86_64-w64-mingw32-gcc"'
+          mkdir -p dist && cp target/x86_64-pc-windows-gnu/release/beringia-app.exe dist/beringia.exe
+      - uses: actions/upload-artifact@v4
         with:
-          name: beringia-runtime
-          path: dist/runtime/
+          name: beringia-exe
+          path: dist/beringia.exe
 
-  launcher-windows:
-    runs-on: windows-latest
+  runtime:
+    needs: program
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
         with:
-          dotnet-version: "8.0.x"
-      - name: Test HostSetup & Launcher
-        if: hashFiles('tools/launcher/HostSetup/*.csproj') != ''
-        run: dotnet test tools/launcher/Beringia.Launcher.sln --configuration Release
-      - name: Publish single-file Beringia.exe
-        if: hashFiles('tools/launcher/Beringia.Launcher/*.csproj') != ''
+          name: beringia-exe
+          path: dist
+      - name: the runtime package of the draft release
         run: |
-          dotnet publish tools/launcher/Beringia.Launcher/Beringia.Launcher.csproj \
-            -c Release -r win-x64 --self-contained true \
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-            -o dist/launcher
-      - name: Upload Windows launcher
-        if: hashFiles('dist/launcher/Beringia.exe') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: beringia-launcher-win-x64
-          path: dist/launcher/
+          gh release view "$TAG" --json isDraft,assets --jq '.isDraft, (.assets[].name)'
+          gh release download "$TAG" --dir rel --pattern 'beringia-runtime-*.tar.zst' --pattern SHA256SUMS
+          ls rel/beringia-runtime-*.tar.zst
+          (cd rel && grep ' beringia-runtime-.*\.tar\.zst$' SHA256SUMS | sha256sum -c -)
+      - name: checked as a user's machine gets it
+        run: |
+          sudo apt-get update && sudo apt-get install -y zstd
+          cargo build --locked -p xtask
+          for p in rel/beringia-runtime-*.tar.zst; do sudo target/debug/xtask release --check "$p"; done
+      - name: beringia.exe and SHA256SUMS on the release
+        run: |
+          (cd rel && grep ' beringia-runtime-.*\.tar\.zst$' SHA256SUMS) > dist/SHA256SUMS
+          (cd dist && sha256sum beringia.exe >> SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" dist/beringia.exe dist/SHA256SUMS --clobber

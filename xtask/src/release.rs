@@ -20,6 +20,9 @@
 //! machine downloads (`beringia setup`).
 //!
 //! It runs as root (a chroot, its mounts): `sudo -E env PATH="$PATH" cargo xtask release --version 1.0.0`.
+//!
+//! `cargo xtask release --check PACKAGE` (root) checks a package someone else built, as the release pipeline does
+//! (.github/workflows/release.yml): unpacked, the scan, its RELEASE against its name, the same smoke test.
 use beringia_core::Env;
 use std::fs;
 use std::io::{Read, Write};
@@ -97,6 +100,24 @@ pub const PACKAGES: &[&str] = &[
 /// The runtime package's file name.
 pub fn package_name(version: &str, kernel: &str) -> String {
     format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
+}
+
+/// A release's version must be the workspace's (crates/app's, the version a running beringia.exe reports): a panel
+/// at another version than its release's tag would offer that release again on every check.
+pub fn check_version(release: &str, workspace: &str) -> Result<(), String> {
+    if release == workspace {
+        return Ok(());
+    }
+    Err(format!(
+        "--version {release} is not the workspace's version {workspace} (Cargo.toml [workspace.package]): set it there first"
+    ))
+}
+
+/// The version and the kernel a runtime package's file name names ([`package_name`]'s inverse).
+pub fn parse_package_name(name: &str) -> Option<(String, String)> {
+    let rest = name.strip_prefix("beringia-runtime-")?.strip_suffix(".tar.zst")?;
+    let (version, kernel) = rest.split_once("-wsl")?;
+    (!version.is_empty() && !kernel.is_empty()).then(|| (version.to_string(), kernel.to_string()))
 }
 
 /// Why a file must not be in the package (a path relative to the package's root), or None. Apple's files and what is
@@ -282,6 +303,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         }
     }
     let version = version.ok_or("--version is required")?;
+    check_version(&version, env!("CARGO_PKG_VERSION"))?;
     if version.is_empty()
         || !version
             .chars()
@@ -383,9 +405,71 @@ fn chroot(root: &Path, script: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The package's checks inside its root file system: Beringia's CLI answers as the distribution's user.
+fn smoke(rootfs: &Path) -> Result<(), String> {
+    let _m = Mounts::new(rootfs)?;
+    chroot(
+        rootfs,
+        "runuser -u beringia -- env HOME=/home/beringia beringia config show --json >/dev/null",
+    )
+}
+
+/// `cargo xtask release --check PACKAGE`: a package as a user's beringia.exe gets it.
+fn check(pkg: &Path) -> Result<(), String> {
+    if String::from_utf8_lossy(&cmd_out("id", &["-u"])?).trim() != "0" {
+        return Err("run as root (a chroot)".into());
+    }
+    let name = pkg
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (version, kernel) = parse_package_name(&name).ok_or(format!(
+        "{name}: not a runtime package's name ({})",
+        package_name("VER", "KVER")
+    ))?;
+    let dir = std::env::temp_dir().join(format!("beringia-release-check-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let r = (|| {
+        sh(&format!(
+            "tar --numeric-owner --xattrs --acls --zstd -xpf {} -C {}",
+            q(pkg),
+            q(&dir)
+        ))?;
+        let bad = scan(&dir.join("opt"));
+        if !bad.is_empty() {
+            return Err(format!("the scan refused the package:\n  {}", bad.join("\n  ")));
+        }
+        let rel =
+            fs::read_to_string(dir.join("opt/beringia/RELEASE")).map_err(|e| format!("opt/beringia/RELEASE: {e}"))?;
+        for want in [format!("version={version}"), format!("kernel={kernel}")] {
+            if !rel.lines().any(|l| l == want) {
+                return Err(format!("opt/beringia/RELEASE has no {want}"));
+            }
+        }
+        if !dir
+            .join("opt/beringia/kernel")
+            .join(&kernel)
+            .join("build/Module.symvers")
+            .is_file()
+        {
+            return Err(format!("no opt/beringia/kernel/{kernel}/build/Module.symvers"));
+        }
+        smoke(&dir)
+    })();
+    let _ = sh(&format!("rm -rf --one-file-system {}", q(&dir)));
+    r?;
+    eprintln!("xtask release --check: {name} ok (version {version}, kernel {kernel})");
+    Ok(())
+}
+
 /// `cargo xtask release …`
 pub fn run(root: &Path, args: &[String]) -> i32 {
-    match release(root, args) {
+    let r = match args {
+        [flag, pkg] if flag == "--check" => check(Path::new(pkg)),
+        _ => release(root, args),
+    };
+    match r {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("xtask release: {e}");
@@ -607,13 +691,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     if !bad.is_empty() {
         return Err(format!("the scan refused the package:\n  {}", bad.join("\n  ")));
     }
-    {
-        let _m = Mounts::new(&rootfs)?;
-        chroot(
-            &rootfs,
-            "runuser -u beringia -- env HOME=/home/beringia beringia config show --json >/dev/null",
-        )?;
-    }
+    smoke(&rootfs)?;
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let name = package_name(&a.version, &a.kernel);
     eprintln!("xtask release: {}", out.join(&name).display());

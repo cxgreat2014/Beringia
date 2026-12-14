@@ -1,39 +1,49 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# Beringia Release & Runtime Packaging
+# Releases
 
-See [ADR 0014](adr/0014-distribution.md) for distribution boundaries (Decision D2: no Apple files or KDK-built XNU binaries).
+See [ADR 0014](adr/0014-distribution.md) for what may be distributed (decision D2: nothing of Apple's, nothing built
+from the KDK).
 
-## Artifacts
+## What a release carries
 
-1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: WSL distro rootfs importable via `wsl --import Beringia ...`.
-   Contains Beringia's Linux kernel modules (matched by `Module.symvers` CRC to the target Microsoft WSL2 kernel),
-   `beringia-gpud`, `beringia-relay`, Mesa dzn, `beringia` CLI, CPU Metal bundle, and Darwin cross-toolchain;
-   `beringia-windows.exe`, the desktop's window, runs on Windows beside it.
-2. `beringia.exe`: the control panel (`crates/app`, Rust; `cargo xtask windows`). A running panel updates itself from the
-   newest release (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the release's tag is `vX.Y.Z`,
-   newer than the panel's version, and it carries the asset `beringia.exe` and a line for it in `SHA256SUMS`
-   (`sha256sum`'s format). A release without both is not offered.
-3. `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt`.
+1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: the WSL distribution a user's control panel imports
+   (`wsl --import Beringia <folder> <package>`). Canonical's Ubuntu 24.04 WSL root file system with the packages
+   Beringia's scripts and local builds need, `/opt/beringia` (the released commit's source, the display path's prebuilt
+   artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user
+   `beringia` and systemd. `xtask/src/release.rs` says what goes in and why. XNU, the kernel collection and the system
+   image are built on the user's machine from what it downloads (`beringia setup`, `tools/beringia/setup.py`).
+2. `beringia.exe`: the control panel (`crates/app`). A running panel takes a newer published release
+   (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the tag is `vX.Y.Z`, newer than the panel's
+   version; the release carries `beringia.exe` and a line for it in `SHA256SUMS`. With the program it fetches the
+   runtime package for the machine's WSL kernel, checks it against the same file, and replaces `/opt/beringia` with it.
+3. `SHA256SUMS` over both (`sha256sum`'s format).
 
-Not yet (r0 install plan B1): `.github/workflows/release.yml` still builds the retired .NET launcher and stages only
-`tools/beringia` and two files of `scripts/lib` for the runtime; no release has been published (2026-12-14: the
-repository's releases list is empty).
+## Making one
 
-## Building a Runtime Bundle Locally
+1. On the machine where the display path's acceptance passed (the package's artifacts are the ones it checked), a clean
+   tree at the commit to release, crates/app's version set to the release's:
 
-```sh
-scripts/release/bundle.sh \
-  --version 0.1.0 \
-  --kernel "$(uname -r)" \
-  --staging /path/to/staged-rootfs \
-  --out dist/runtime
-```
+   ```sh
+   sudo -E env PATH="$PATH" cargo xtask release --version X.Y.Z    # [--fresh]: today's packages, not the cached layer
+   ```
 
-`bundle.sh` runs a compliance scan over the staging tree and aborts if any Apple binary, KDK header/kext,
-XNU binary, kernel collection, macOS disk image, or DSMOS key file is present.
+   It refuses without the display-acceptance gate, with a dirty tree, or when the scan finds an Apple file in the
+   package. Output: `$BERINGIA_BUILD/release/` (the package, a local `beringia.exe`, `SHA256SUMS`).
+2. A draft release for the tag, with the package and that `SHA256SUMS`:
 
-## Known CI Gap
+   ```sh
+   gh release create vX.Y.Z --draft --title vX.Y.Z "$BERINGIA_BUILD"/release/beringia-runtime-*.tar.zst "$BERINGIA_BUILD"/release/SHA256SUMS
+   ```
 
-GitHub-hosted `ubuntu-24.04` runners are not WSL2 and cannot load `beringia_host.ko`. CI verifies packaging,
-compliance scanning, `beringia config show --json`, `beringia doctor --json`, and `.NET` unit tests. Full
-`scripts/run/selftest.sh` verification requires a self-hosted Windows 11 + WSL2 runner.
+3. Push the tag. `.github/workflows/release.yml` builds `beringia.exe` from the tag's source (refused when the tag is not
+   crates/app's version), checks the package as a user's machine gets it — its digest, `cargo xtask release --check`
+   (unpacked: the scan, its `RELEASE` against its name, the kernel tree, Beringia's CLI in a chroot) — and attaches
+   `beringia.exe` and a `SHA256SUMS` over both.
+4. Publish the draft. Until then no panel offers it.
+
+`cargo xtask release --check PACKAGE` (as root) is the same check on any machine.
+
+## Not yet
+
+No release has been published (2026-12-14: the repository's releases list is empty). GitHub-hosted runners are not
+WSL2: the pipeline cannot load Beringia's modules or boot macOS; that acceptance is the release machine's (step 1).

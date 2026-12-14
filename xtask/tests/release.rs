@@ -146,3 +146,24 @@ fn the_packages_layer_is_named_by_what_it_is_made_of() {
 fn sums_lines_are_sha256sums() {
     assert_eq!(sums_line("ab", "beringia.exe"), "ab  beringia.exe\n");
 }
+
+/// G5c.5: the release pipeline reads the version and the kernel back from the package's name.
+#[test]
+fn the_packages_name_gives_back_its_version_and_kernel() {
+    use xtask::release::parse_package_name;
+    let k = "6.18.58.1-microsoft-standard-WSL2";
+    let n = package_name("1.2.0-rc1", k);
+    assert_eq!(parse_package_name(&n), Some(("1.2.0-rc1".to_string(), k.to_string())));
+    assert_eq!(parse_package_name("beringia.exe"), None);
+    assert_eq!(parse_package_name("beringia-runtime-1.0.0.tar.zst"), None);
+    assert_eq!(parse_package_name("beringia-runtime--wsl6.1.tar.zst"), None);
+}
+
+/// G5c.5: a release's version is the program's (a panel at another version would offer the same release again).
+#[test]
+fn the_release_is_the_programs_version() {
+    use xtask::release::check_version;
+    assert!(check_version("0.1.0", "0.1.0").is_ok());
+    let e = check_version("0.9.0-rc1", "0.1.0").unwrap_err();
+    assert!(e.contains("0.1.0"), "{e}");
+}

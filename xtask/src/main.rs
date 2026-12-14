@@ -10,6 +10,7 @@
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
 //! - `test-windows`: crates/windows' tests, run on Windows through WSL's interop (xtask::windows).
 //! - `release --version VER [--kernel KVER] [--out DIR]`: the runtime package and beringia.exe with SHA256SUMS, as root
+//! - `release --check PACKAGE`: a runtime package checked as the release pipeline checks it, as root
 //!   (xtask::release, docs/release.md).
 use beringia_core::Env;
 use std::env;
@@ -18,7 +19,7 @@ use std::process::{exit, Command};
 
 const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask bindings [--check] | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask release --version VER [--kernel KVER] \
-[--out DIR]";
+[--out DIR] | cargo xtask release --check PACKAGE";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
