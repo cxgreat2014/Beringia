@@ -301,7 +301,7 @@ struct Side {
     pointer: Pointer,
     pieces: Pieces,
     /// the figures' last line: when, and display 2's frames then
-    stat: (Instant, u64),
+    stat: (Instant, u64, u64),
 }
 
 /// Windows wheel units (120 a notch) as lines, three a notch, at least one.
@@ -462,24 +462,28 @@ impl Side {
         }
     }
 
-    /// Every 5 seconds while a mode is on: display 2's windows and the rate of its frames shown in them.
-    fn figures(&mut self) {
+    /// Every 5 seconds while a mode is on: display 2's windows and the rate of its frames shown in them; display 1's
+    /// (the desktop window's, `d1_frames` so far) over the same time.
+    fn figures(&mut self, d1_frames: u64) {
         let dt = self.stat.0.elapsed().as_secs_f64();
         if !self.on() || dt < 5.0 {
             return;
         }
         let f = self.pieces.frames - self.stat.1;
+        let f1 = d1_frames.saturating_sub(self.stat.2);
         println!(
-            "beringia-windows: display 2: {} windows, {f} frames in {dt:.1} s ({:.1} fps), agent {}",
+            "beringia-windows: display 2: {} windows, {f} frames in {dt:.1} s ({:.1} fps), agent {}; display 1: {f1} \
+             frames ({:.1} fps)",
             self.wins.len(),
             f as f64 / dt,
             if self.link.as_ref().is_some_and(|l| l.alive()) {
                 "linked"
             } else {
                 "not linked"
-            }
+            },
+            f1 as f64 / dt
         );
-        self.stat = (Instant::now(), self.pieces.frames);
+        self.stat = (Instant::now(), self.pieces.frames, d1_frames);
     }
 
     /// Display 2's frame cut into its windows: true when presented (the caller ACKs it).
@@ -586,7 +590,7 @@ pub fn main() -> i32 {
         wins: Vec::new(),
         pointer: Pointer::default(),
         pieces: Pieces::new(instance),
-        stat: (Instant::now(), 0),
+        stat: (Instant::now(), 0, 0),
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it
@@ -783,7 +787,7 @@ pub fn main() -> i32 {
         side.connect();
         side.take();
         side.layout(&desktop);
-        side.figures();
+        side.figures(desktop.meter.frames);
         if let Some(d) = dump.as_mut() {
             d.tick();
         }

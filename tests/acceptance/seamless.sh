@@ -9,10 +9,15 @@
 #   piece      redwindow (--animate 60), moved to display 2 by the agent, is a window of its own in Windows, of its size
 #   rate       its frames reach that window at 57 fps or more over 60 s (a 60 fps source, 5 % short)
 #   cpu        WindowServer's CPU with the animation on display 2 is at most 10 points above it on display 1
+#   rate1      (INFO) the desktop window's frame rate with the animation on display 1, the agent running (the
+#              window's figures: "display 1: N frames")
 #   back       moved back to display 1, the window of its own goes
 #   carry      a left drag (poke down, moves, up) on TextEdit's title bar out of the desktop window carries it to
 #              display 2: a window of its own in Windows
 #   drop       the same drag let go inside the desktop window brings it back to display 1
+#   carry-finder  the drag, quick (no pause between the moves), on a Finder window: carried too (run 20261215-023247:
+#              Finder's own frame lagged WindowServer's, the agent did not find its AX window)
+#   shutdown   macOS shut down from inside (shutdown -h now, as the Apple menu's Shut Down) ends the desktop run
 # SEAMLESS_MODE=windows boots the windows-only mode instead (display 2 the main display at 0,0, display 1 beside it, no
 # desktop window): the same checks but carry and drop, and
 #   textedit   TextEdit, opened, is a window of its own
@@ -41,11 +46,19 @@ say "evidence=$ev mode=$mode"
 
 # ---- the desktop, borderless -------------------------------------------------------------------
 desk_pid=
+collected=
+logs_from_macos() {
+  [ -z "$collected" ] || return 0
+  collected=1
+  guest -s 10 'cat /var/tmp/org.beringia.displays.log' >"$ev/agent.log" 2>&1
+  guest -s 10 'grep -v ": session [0-9]*: pid" /var/tmp/org.beringia.chand.log' >"$ev/chand.log" 2>&1
+}
+# alive: the desktop's process is there and not a zombie (kill -0 says yes to one)
+alive() { [ -n "$(ps -o stat= -p "$1" 2>/dev/null | grep -v Z)" ]; }
 finish() {
   set +e
   if [ -n "${logs:-}" ]; then
-    guest -s 10 'cat /var/tmp/org.beringia.displays.log' >"$ev/agent.log" 2>&1
-    guest -s 10 'grep -v ": session [0-9]*: pid" /var/tmp/org.beringia.chand.log' >"$ev/chand.log" 2>&1
+    logs_from_macos
   fi
   if [ -n "$desk_pid" ] && kill -0 "$desk_pid" 2>/dev/null; then
     "$B" desktop --stop >"$ev/stop.log" 2>&1
@@ -114,7 +127,12 @@ if [ -n "$d2x" ]; then
   guest 'launchctl asuser 501 sudo -u beringia /usr/local/libexec/beringia/redwindow --level 0 --seconds 600 --animate 60 > /var/tmp/rw.log 2>&1 & sleep 5; cat /var/tmp/rw.log' >"$ev/redwindow.txt" 2>&1
   rw=$(grep -o 'window [0-9]*' "$ev/redwindow.txt" | head -1 | cut -d' ' -f2)
   cpu() { guest -s 40 'p=$(pgrep -x WindowServer); top -l 4 -s 5 -pid $p -stats pid,cpu | grep "^$p" | tail -3' | awk '{s += $2; n++} END {if (n) printf "%.1f", s / n}'; }
+  from1=$(grep -a -c 'display 2: ' "$wlog")
   on1=$(cpu)
+  rate1=$(grep -a 'display 2: ' "$wlog" | tail -n +$((from1 + 1)) |
+    sed -n 's/.* frames in \([0-9.]*\) s .*display 1: \([0-9]*\) frames.*/\2 \1/p' |
+    awk '{f += $1; t += $2} END {if (t) printf "%.1f", f / t}')
+  result rate1 INFO "${rate1:-none} fps (the desktop window, redwindow animating on display 1)"
   ctl "move $rw $((d2x + 200)) $((d2y + 150))" >/dev/null
   if [ -n "$rw" ] && wait_for 10 d2_has "$rw" && d2_list | grep -q "$rw \"redwindow\" 200,150 640x400"; then result piece PASS "$(d2_list)"
   else result piece FAIL "window ${rw:-?}: $(d2_list)"; fi
@@ -171,6 +189,37 @@ if [ -n "$d2x" ] && [ -n "$te" ]; then
   else result drop FAIL "TextEdit x ${tx:-?}; $(d2_list)"; fi
 else
   result carry SKIP "no display 2 or no TextEdit window"; result drop SKIP "no display 2 or no TextEdit window"
+fi
+
+# ---- carry-finder ------------------------------------------------------------------------------------
+# a Finder window at a known place; the drag on its title bar's row (right of the buttons, over the sidebar), its
+# moves with no pause between them
+guest 'launchctl asuser 501 /usr/bin/open /Applications; sleep 5' >/dev/null
+fw=$(list | awk '$2 == "Finder" {print $1; exit}')
+if [ -n "$d2x" ] && [ -n "$fw" ]; then
+  ctl "move $fw 300 200" >/dev/null; sleep 2
+  list >"$ev/finder-before.txt"
+  poke move 450 218; poke down 450 218
+  for x in 600 800 1000 1200 1270 1300 1400 1500; do poke move $x 240; done
+  sleep 3
+  list >"$ev/finder-out.txt"
+  poke up 1500 240; sleep 2
+  fx=$(awk -v w="$fw" '$1 == w {split($3, p, ","); print int(p[1]); exit}' "$ev/finder-out.txt")
+  if [ -n "$fx" ] && [ "$fx" -ge "$d2x" ] && d2_has "$fw"; then result carry-finder PASS "Finder at x $fx; $(d2_list)"
+  else result carry-finder FAIL "Finder x ${fx:-?}; $(d2_list)"; fi
+else
+  result carry-finder SKIP "no display 2 or no Finder window"
+fi
+
+# ---- shutdown ----------------------------------------------------------------------------------------
+logs_from_macos
+guest -s 10 'shutdown -h now' >/dev/null 2>&1
+for _ in $(seq 180); do alive "$desk_pid" || break; sleep 1; done
+if ! alive "$desk_pid" && grep -q 'macOS shut down' "$ev/desktop.log"; then
+  wait "$desk_pid"; desk_pid=
+  result shutdown PASS "$(grep -a 'macOS shut down\|XNU had halted\|stopped' "$ev/desktop.log" | tr '\n' ' ')"
+else
+  result shutdown FAIL "$(alive "$desk_pid" && echo 'the desktop is still running: ')$(tail -3 "$ev/desktop.log" | tr '\n' ' ')"
 fi
 
 grep -q ' FAIL' "$ev/summary.txt" && { say "FAIL"; exit 1; }
