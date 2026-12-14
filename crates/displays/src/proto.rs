@@ -13,6 +13,8 @@
 //!   `display D2W D2H D2X D2Y ID` (display 2 as it was made),
 //!   `windows SEQ N`, then N lines `w WID PID LAYER X Y W H ORDER TITLE` (the windows on display 2, front to back;
 //!   points within display 2),
+//!   `windows1 SEQ N`, then N `w` lines as for `windows` (windows-only mode: display 1's menu bar, its status items
+//!   and the menus and popups open on display 1, in display 1's points),
 //!   `gone` (the agent is ending: display 2 goes, and every window shown from it must close).
 use crate::layout::{Mode, Rect};
 use std::fmt;
@@ -72,6 +74,11 @@ pub enum Msg {
         id: u32,
     },
     Windows {
+        seq: u64,
+        list: Vec<Win>,
+    },
+    /// Display 1's menus (windows-only mode)
+    Windows1 {
         seq: u64,
         list: Vec<Win>,
     },
@@ -173,8 +180,13 @@ pub fn format(m: &Msg) -> String {
         Msg::Scroll { dx, dy } => format!("scroll {dx} {dy}\n"),
         Msg::Carry { x, y } => format!("carry {x} {y}\n"),
         Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
-        Msg::Windows { seq, list } => {
-            let mut s = format!("windows {seq} {}\n", list.len());
+        Msg::Windows { seq, list } | Msg::Windows1 { seq, list } => {
+            let tag = if matches!(m, Msg::Windows1 { .. }) {
+                "windows1"
+            } else {
+                "windows"
+            };
+            let mut s = format!("{tag} {seq} {}\n", list.len());
             for w in list {
                 s.push_str(&win_line(w));
                 s.push('\n');
@@ -220,10 +232,19 @@ fn parse_win(line: &str) -> Result<Win, ProtoError> {
     })
 }
 
-/// Lines in, messages out: a `windows` block is returned when its last `w` line has come.
+/// A `windows` (false) or `windows1` (true) block's message.
+fn block_msg(d1: bool, seq: u64, list: Vec<Win>) -> Msg {
+    if d1 {
+        Msg::Windows1 { seq, list }
+    } else {
+        Msg::Windows { seq, list }
+    }
+}
+
+/// Lines in, messages out: a `windows` or `windows1` block is returned when its last `w` line has come.
 #[derive(Default)]
 pub struct Reader {
-    block: Option<(u64, usize, Vec<Win>)>,
+    block: Option<(bool, u64, usize, Vec<Win>)>,
 }
 
 impl Reader {
@@ -233,12 +254,12 @@ impl Reader {
 
     pub fn push(&mut self, line: &str) -> Result<Option<Msg>, ProtoError> {
         let line = line.trim_end_matches(['\r', '\n']);
-        if let Some((seq, n, mut list)) = self.block.take() {
+        if let Some((d1, seq, n, mut list)) = self.block.take() {
             list.push(parse_win(line)?);
             if list.len() == n {
-                return Ok(Some(Msg::Windows { seq, list }));
+                return Ok(Some(block_msg(d1, seq, list)));
             }
-            self.block = Some((seq, n, list));
+            self.block = Some((d1, seq, n, list));
             return Ok(None);
         }
         let f: Vec<&str> = line.split(' ').collect();
@@ -321,13 +342,14 @@ impl Reader {
                     id: num(f[5], line)?,
                 }
             }
-            "windows" => {
+            "windows" | "windows1" => {
                 fields(line, &f, 3)?;
+                let d1 = f[0] == "windows1";
                 let (seq, n): (u64, usize) = (num(f[1], line)?, num(f[2], line)?);
                 if n == 0 {
-                    return Ok(Some(Msg::Windows { seq, list: vec![] }));
+                    return Ok(Some(block_msg(d1, seq, vec![])));
                 }
-                self.block = Some((seq, n, Vec::with_capacity(n)));
+                self.block = Some((d1, seq, n, Vec::with_capacity(n)));
                 return Ok(None);
             }
             "gone" => {
@@ -468,6 +490,39 @@ mod tests {
             Msg::Gone,
         ];
         let text: String = all.iter().map(format).collect();
+        assert_eq!(feed(&text), all);
+    }
+
+    #[test]
+    fn windows1_round_trips() {
+        let w = Win {
+            wid: 19,
+            pid: 120,
+            layer: 24,
+            x: 0,
+            y: 0,
+            w: 1280,
+            h: 24,
+            order: 0,
+            title: "Menubar".into(),
+        };
+        let all = vec![
+            Msg::Windows1 {
+                seq: 4,
+                list: vec![
+                    w.clone(),
+                    Win {
+                        wid: 90,
+                        layer: 101,
+                        ..w
+                    },
+                ],
+            },
+            Msg::Windows1 { seq: 5, list: vec![] },
+            Msg::Windows { seq: 5, list: vec![] },
+        ];
+        let text: String = all.iter().map(format).collect();
+        assert!(text.starts_with("windows1 4 2\n"));
         assert_eq!(feed(&text), all);
     }
 

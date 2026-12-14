@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! What the agent does with each message, over a [`Platform`] (macOS's CoreGraphics and AX in mac.rs; a stand-in in
 //! the tests).
-use crate::logic::{on_display2, pointer_events, MouseEv, RawWin};
-#[cfg(test)]
-use beringia_displays::layout::Mode;
-use beringia_displays::layout::{arrange, d1_to_d2, Arrangement, Inputs};
+use crate::logic::{menus_on, on_display, pointer_events, to_carry, MouseEv, RawWin};
+use beringia_displays::layout::{arrange, d1_to_d2, Arrangement, Inputs, Mode};
 use beringia_displays::proto::{Msg, Win};
 
 /// The window actions the presenter asks for.
@@ -43,6 +41,11 @@ pub struct Agent<P: Platform> {
     inputs: Option<Inputs>,
     last: Option<Vec<Win>>,
     seq: u64,
+    /// windows-only: display 1's menus last sent, their sequence, and the windows moved off display 1 that have not
+    /// yet been seen off it
+    last1: Option<Vec<Win>>,
+    seq1: u64,
+    carried: Vec<u32>,
     buttons: u32,
     pub menubar: bool,
     /// What went wrong last (logged by the caller).
@@ -58,6 +61,9 @@ impl<P: Platform> Agent<P> {
             inputs: None,
             last: None,
             seq: 0,
+            last1: None,
+            seq1: 0,
+            carried: Vec::new(),
             buttons: 0,
             menubar: true,
             errors: Vec::new(),
@@ -80,12 +86,48 @@ impl<P: Platform> Agent<P> {
         if let Some(list) = self.current() {
             v.push(Msg::Windows { seq: self.seq, list });
         }
+        if let Some(list) = self.last1.clone() {
+            v.push(Msg::Windows1 { seq: self.seq1, list });
+        }
         v
     }
 
     fn current(&mut self) -> Option<Vec<Win>> {
         let (a, _) = self.display?;
-        Some(on_display2(&self.p.windows(), (a.d2_x, a.d2_y, a.d2_w, a.d2_h)))
+        Some(on_display(&self.p.windows(), (a.d2_x, a.d2_y, a.d2_w, a.d2_h)))
+    }
+
+    /// The windows-only mode's display 1: each window that appeared on it is moved to display 2 at the Windows place
+    /// the notional desktop gives it (once; again only after it was seen off display 1), and display 1's menus when
+    /// they changed. Nothing in the borderless mode.
+    pub fn poll_display1(&mut self) -> Option<Msg> {
+        let (Some((a, _)), Some(i)) = (self.display, self.inputs) else {
+            return None;
+        };
+        if i.mode != Mode::Windows {
+            return None;
+        }
+        let raws = self.p.windows();
+        let d1 = (a.d1_x, a.d1_y, i.d1_w, i.d1_h);
+        let carry = to_carry(&raws, d1);
+        self.carried.retain(|w| carry.iter().any(|c| c.0 == *w));
+        for (wid, x, y) in carry {
+            if self.carried.contains(&wid) {
+                continue;
+            }
+            self.carried.push(wid);
+            let to = d1_to_d2(&i, &a, x, y);
+            if let Err(e) = self.p.act(wid, Action::Move(to.0, to.1)) {
+                self.errors.push(format!("window {wid} to display 2: {e}"));
+            }
+        }
+        let list = menus_on(&raws, d1);
+        if self.last1.as_ref() == Some(&list) {
+            return None;
+        }
+        self.seq1 += 1;
+        self.last1 = Some(list.clone());
+        Some(Msg::Windows1 { seq: self.seq1, list })
     }
 
     /// The windows block when display 2's windows changed since the last one sent.
@@ -139,8 +181,10 @@ impl<P: Platform> Agent<P> {
                         self.display = Some((Arrangement { d2_x: x, d2_y: y, ..a }, id));
                         self.inputs = Some(inputs);
                         self.last = None;
+                        self.last1 = None;
                         let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
                         v.extend(self.poll());
+                        v.extend(self.poll_display1());
                         v
                     }
                     Err(e) => {
@@ -172,7 +216,7 @@ impl<P: Platform> Agent<P> {
                 self.carry(x, y);
                 vec![]
             }
-            Msg::Display { .. } | Msg::Windows { .. } | Msg::Gone => {
+            Msg::Display { .. } | Msg::Windows { .. } | Msg::Windows1 { .. } | Msg::Gone => {
                 self.errors.push(format!("not a presenter's message: {m:?}"));
                 vec![]
             }
@@ -482,6 +526,133 @@ pub mod tests {
         a.handle(layout());
         a.handle(Msg::Carry { x: 10.0, y: 10.0 }); // TextEdit is on display 2, nothing of display 1 there
         assert!(a.p.acts.is_empty() && a.p.posted.is_empty());
+    }
+
+    /// The windows-only mode's layout: a 1920x1080 screen, the notional desktop at the work area's top left, 100%.
+    fn windows_layout() -> Msg {
+        Msg::Layout {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            desktop: beringia_displays::layout::notional_desktop(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1920,
+                    h: 1040,
+                },
+                96,
+                1280,
+                800,
+            ),
+            dpi: 96,
+            mode: Mode::Windows,
+        }
+    }
+
+    fn on_d1(wid: u32, layer: i32, (x, y, w, h): (f64, f64, f64, f64), owner: &str, title: &str) -> RawWin {
+        RawWin {
+            wid,
+            layer,
+            x,
+            y,
+            w,
+            h,
+            owner: owner.into(),
+            title: title.into(),
+            ..textedit(0.0)
+        }
+    }
+
+    #[test]
+    fn windows_mode_moves_a_new_window_to_display_2() {
+        let mut a = Agent::new(Fake {
+            wins: vec![on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled")],
+            ..Default::default()
+        });
+        a.handle(windows_layout());
+        a.poll_display1();
+        assert_eq!(a.p.acts, vec![(37, Action::Move(1380.0, 100.0))]);
+        assert!(
+            matches!(a.poll(), Some(Msg::Windows { list, .. }) if list.len() == 1 && list[0].x == 100),
+            "it is display 2's now"
+        );
+    }
+
+    #[test]
+    fn an_alert_on_display_1_is_carried_too() {
+        let mut a = Agent::new(Fake {
+            wins: vec![on_d1(44, 0, (490.0, 325.0, 300.0, 150.0), "TextEdit", "")],
+            ..Default::default()
+        });
+        a.handle(windows_layout());
+        a.poll_display1();
+        assert_eq!(a.p.acts, vec![(44, Action::Move(1770.0, 325.0))]);
+    }
+
+    #[test]
+    fn a_carried_window_is_not_moved_again() {
+        let mut a = Agent::new(Fake {
+            wins: vec![on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled")],
+            stuck: true,
+            ..Default::default()
+        });
+        a.handle(windows_layout());
+        a.poll_display1();
+        a.poll_display1();
+        assert_eq!(a.p.acts.len(), 1, "{:?}", a.p.acts);
+    }
+
+    #[test]
+    fn borderless_mode_carries_nothing_by_itself() {
+        let mut a = Agent::new(Fake {
+            wins: vec![
+                on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled"),
+                on_d1(19, 24, (0.0, 0.0, 1280.0, 24.0), "Window Server", "Menubar"),
+            ],
+            ..Default::default()
+        });
+        a.handle(layout());
+        assert_eq!(a.poll_display1(), None);
+        assert!(a.p.acts.is_empty());
+    }
+
+    #[test]
+    fn windows_mode_reports_display_1s_menus() {
+        let mut a = Agent::new(Fake {
+            wins: vec![
+                on_d1(19, 24, (0.0, 0.0, 1280.0, 24.0), "Window Server", "Menubar"),
+                on_d1(90, 101, (10.0, 24.0, 240.0, 300.0), "TextEdit", ""),
+            ],
+            ..Default::default()
+        });
+        let r = a.handle(windows_layout());
+        let w1: Vec<&Msg> = r.iter().filter(|m| matches!(m, Msg::Windows1 { .. })).collect();
+        match w1.as_slice() {
+            [Msg::Windows1 { seq: 1, list }] => {
+                assert_eq!(list.iter().map(|w| w.wid).collect::<Vec<_>>(), vec![19, 90]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(a.poll_display1(), None, "no change, nothing sent");
+        a.p.wins.pop();
+        assert_eq!(
+            a.poll_display1(),
+            Some(Msg::Windows1 {
+                seq: 2,
+                list: vec![Win {
+                    order: 0,
+                    ..on_display(&a.p.wins, (0, 0, 1280, 800))[0].clone()
+                }]
+            })
+        );
+        assert!(
+            a.hello().iter().any(|m| matches!(m, Msg::Windows1 { seq: 2, .. })),
+            "a new client gets them too"
+        );
     }
 
     #[test]

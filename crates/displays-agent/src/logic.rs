@@ -22,11 +22,11 @@ const OVERLAY_LAYERS: [i32; 2] = [20, 21];
 /// Above this are the cursor and other WindowServer furniture (the cursor is at 2147483630).
 const MAX_LAYER: i32 = 1000;
 
-/// The windows on display 2 (its rectangle in global points), front to back, in display 2's points: layer 0 and the
-/// menus, popups and the menu bar above it; not the desktop's own layers, the Dock's and Notification Center's
+/// The windows on a display (its rectangle in global points), front to back, in the display's points: layer 0 and
+/// the menus, popups and the menu bar above it; not the desktop's own layers, the Dock's and Notification Center's
 /// overlays, the cursor, invisible or empty windows. The title is the window's, else its owner's.
-pub fn on_display2(raws: &[RawWin], d2: (i32, i32, u32, u32)) -> Vec<Win> {
-    let (dx, dy, dw, dh) = (d2.0 as f64, d2.1 as f64, d2.2 as f64, d2.3 as f64);
+pub fn on_display(raws: &[RawWin], d: (i32, i32, u32, u32)) -> Vec<Win> {
+    let (dx, dy, dw, dh) = (d.0 as f64, d.1 as f64, d.2 as f64, d.3 as f64);
     raws.iter()
         .filter(|r| r.layer >= 0 && r.layer <= MAX_LAYER && !OVERLAY_LAYERS.contains(&r.layer))
         .filter(|r| r.alpha > 0.0 && r.w >= 1.0 && r.h >= 1.0)
@@ -48,6 +48,26 @@ pub fn on_display2(raws: &[RawWin], d2: (i32, i32, u32, u32)) -> Vec<Win> {
             },
         })
         .collect()
+}
+
+/// The windows-only mode's windows to move off display 1 (`d1`, global points): layer 0, shown, not empty, with
+/// their centre on display 1 (a window mostly on display 2 stays where it is), as (window number, global x, y).
+pub fn to_carry(raws: &[RawWin], d1: (i32, i32, u32, u32)) -> Vec<(u32, f64, f64)> {
+    let (dx, dy, dw, dh) = (d1.0 as f64, d1.1 as f64, d1.2 as f64, d1.3 as f64);
+    raws.iter()
+        .filter(|r| r.layer == 0 && r.alpha > 0.0 && r.w >= 1.0 && r.h >= 1.0)
+        .filter(|r| {
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            cx >= dx && cx < dx + dw && cy >= dy && cy < dy + dh
+        })
+        .map(|r| (r.wid, r.x, r.y))
+        .collect()
+}
+
+/// Display 1's menus (windows-only mode): what [`on_display`] reports on it above layer 0 — the menu bar (24), its
+/// status items (25), the menus and popups opened from them.
+pub fn menus_on(raws: &[RawWin], d1: (i32, i32, u32, u32)) -> Vec<Win> {
+    on_display(raws, d1).into_iter().filter(|w| w.layer > 0).collect()
 }
 
 /// A mouse event to post (CGEventType's names).
@@ -197,7 +217,7 @@ mod tests {
             },
             raw(53, -2147483603, 1280.0, 0.0, 2560.0, 1440.0, "Finder", ""), // the desktop
         ];
-        let w = on_display2(&raws, d2);
+        let w = on_display(&raws, d2);
         let ids: Vec<u32> = w.iter().map(|w| w.wid).collect();
         assert_eq!(ids, vec![90, 37, 50]);
         assert_eq!((w[1].x, w[1].y, w[1].w, w[1].h, w[1].order), (220, 300, 603, 505, 1));
@@ -207,6 +227,35 @@ mod tests {
             w[2].x, -80,
             "a window that reaches into display 2 is reported with its whole frame"
         );
+    }
+
+    fn display_1_list() -> Vec<RawWin> {
+        vec![
+            raw(4, 2147483630, 600.0, 300.0, 28.0, 40.0, "Window Server", ""), // the cursor
+            raw(19, 24, 0.0, 0.0, 1280.0, 24.0, "Window Server", "Menubar"),
+            raw(21, 25, 1100.0, 0.0, 30.0, 24.0, "Control Center", ""), // a status item
+            raw(90, 101, 10.0, 24.0, 240.0, 300.0, "TextEdit", ""),     // a menu
+            raw(13, 21, 0.0, 0.0, 1280.0, 800.0, "Notification Center", ""),
+            raw(7, 20, 0.0, 0.0, 1280.0, 800.0, "Dock", ""),
+            raw(69, 0, 140.0, 392.0, 230.0, 308.0, "Calculator", ""),
+            raw(37, 0, 1500.0, 300.0, 603.0, 505.0, "TextEdit", "Untitled"), // on display 2
+            raw(50, 0, 1200.0, 100.0, 300.0, 200.0, "Notes", "Mostly on 2"),
+            raw(53, -2147483603, 0.0, 0.0, 1280.0, 800.0, "Finder", ""), // the desktop
+        ]
+    }
+
+    #[test]
+    fn only_layer_0_windows_of_display_1_are_carried() {
+        let c = to_carry(&display_1_list(), (0, 0, 1280, 800));
+        assert_eq!(c, vec![(69, 140.0, 392.0)]);
+    }
+
+    #[test]
+    fn display_1_menus_are_the_menu_bar_and_what_opens_from_it() {
+        let m = menus_on(&display_1_list(), (0, 0, 1280, 800));
+        let ids: Vec<(u32, i32)> = m.iter().map(|w| (w.wid, w.layer)).collect();
+        assert_eq!(ids, vec![(19, 24), (21, 25), (90, 101)]);
+        assert_eq!((m[2].x, m[2].y, m[2].w, m[2].h), (10, 24, 240, 300));
     }
 
     #[test]

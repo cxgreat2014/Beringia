@@ -154,7 +154,7 @@ pub fn run<P: Platform>(
         srv.step(agent, &mut log);
         if polled.elapsed() >= every {
             polled = Instant::now();
-            if let Some(m) = agent.poll() {
+            for m in agent.poll().into_iter().chain(agent.poll_display1()) {
                 srv.broadcast(&m);
             }
         }
