@@ -59,6 +59,12 @@ pub fn last_dump(log: &str) -> Option<String> {
     None
 }
 
+/// Whether XNU module `xnu` has halted: macOS shut itself down (or panicked: a panic halts it too). The module stays
+/// loaded until stop unloads it.
+pub fn halted(sys: &Sys, xnu: &str) -> bool {
+    sys.value(format!("/sys/module/{xnu}/parameters/state")).as_deref() == Some("halted")
+}
+
 /// Whether another instance than `bi` has one.
 pub fn others_active(sys: &Sys, bi: u32) -> bool {
     loaded(sys).iter().any(|(i, _)| *i != bi)
@@ -225,6 +231,21 @@ mod tests {
             "not whole"
         );
         assert_eq!(last_dump("[1] BERINGIA dump: refused: 8 CPUs\n"), None);
+    }
+
+    #[test]
+    fn halted_is_the_modules_state() {
+        let root = std::env::temp_dir().join(format!("beringia-halted-{}", std::process::id()));
+        let params = root.join("sys/module/beringia_xnu1/parameters");
+        std::fs::create_dir_all(&params).unwrap();
+        let sys = Sys::at(&root);
+        assert!(!halted(&sys, "beringia_xnu1"), "no state file");
+        std::fs::write(params.join("state"), "running\n").unwrap();
+        assert!(!halted(&sys, "beringia_xnu1"));
+        std::fs::write(params.join("state"), "halted\n").unwrap();
+        assert!(halted(&sys, "beringia_xnu1"));
+        assert!(!halted(&sys, "beringia_xnu"), "another instance's module");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

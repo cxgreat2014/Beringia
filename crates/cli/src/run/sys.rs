@@ -18,15 +18,20 @@ impl Sys {
     /// The machine: `/`, or BERINGIA_TEST_SYSROOT (tests, which then act as root).
     pub fn from_env() -> Sys {
         match std::env::var_os("BERINGIA_TEST_SYSROOT").filter(|r| !r.is_empty()) {
-            Some(r) => Sys {
-                root: PathBuf::from(r),
-                root_user: true,
-            },
+            Some(r) => Sys::at(r),
             // SAFETY: geteuid has no preconditions.
             None => Sys {
                 root: PathBuf::from("/"),
                 root_user: unsafe { libc::geteuid() } == 0,
             },
+        }
+    }
+
+    /// A test's machine: the machine's places under `root`, acting as root.
+    pub fn at(root: impl Into<PathBuf>) -> Sys {
+        Sys {
+            root: root.into(),
+            root_user: true,
         }
     }
 

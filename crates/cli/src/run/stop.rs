@@ -126,7 +126,7 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
     // it halts and the host calls abort. If it does not answer, the kernel's own shutdown path runs; then the VM is
     // freed from outside. The watchdog's stop timeout is 180 s: both waits stay inside it.
     let param = |p: &str| format!("/sys/module/{xnu}/parameters/{p}");
-    let halted = || sys.value(param("state")).as_deref() == Some("halted");
+    let halted = || machine::halted(sys, xnu);
     let wait_halted = |secs: u64| {
         let mut i = 0;
         while i < secs {

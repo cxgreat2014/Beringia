@@ -374,6 +374,7 @@ fn go(
     log(&format!("macOS is booting (run {run_id})"));
 
     let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
+    let xnu = var(env, "BERINGIA_XNU_MOD").to_string();
     let seconds: Option<u64> = var(env, "DESKTOP_SECONDS").parse().ok();
     let mut up: Option<Instant> = None;
     let mut tee = Some(tee);
@@ -431,6 +432,11 @@ fn go(
         }
         if machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default()) {
             log("XNU panicked");
+            break;
+        }
+        // shut down from inside macOS (Apple menu, Shut Down): XNU halts, its module stays loaded until stop
+        if machine::halted(sys, &xnu) {
+            log("macOS shut down");
             break;
         }
         if let (Some(t0), Some(n)) = (up, seconds) {
