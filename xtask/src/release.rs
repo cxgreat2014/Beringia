@@ -389,6 +389,10 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     let gate = Command::new("python3")
         .args(["-I", "tools/build/check_artifacts.py", "--gate", "display-acceptance"])
         .current_dir(repo)
+        // root reads the tree of its owner: git refuses another user's repository unless told it is safe
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "safe.directory")
+        .env("GIT_CONFIG_VALUE_0", "*")
         .status()
         .map_err(|e| format!("check_artifacts: {e}"))?;
     if !gate.success() {
