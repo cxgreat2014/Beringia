@@ -386,6 +386,43 @@ fn stop_keeps_the_run_armed_while_a_module_stays() {
     assert!(m.p("win/run/armed").exists());
 }
 
+/// The loader gets the volume group of the disk's one system volume, read from the disk (what a Mac's booter names
+/// as boot-uuid); a disk without one gets none, and XNU takes the root device from rd= (was tests/tools/
+/// test_boot_group.py's look at the boot script).
+#[test]
+fn a_boot_hands_the_loader_the_disks_volume_group() {
+    let m = Machine::new("bootgroup");
+    fs::write(m.p("disk.img"), beringia_testdata::apfs_golden()).unwrap();
+    let disk = m.p("disk.img").display().to_string();
+    let o = m.run(&["boot", "0"], &[("BERINGIA_DISK", disk.as_str())]);
+    assert!(o.status.success(), "{}", text(&o));
+    let log = m.log();
+    let xnu = log.lines().find(|l| l.contains("beringia_xnu.ko")).unwrap_or_default();
+    assert!(xnu.contains(" boot_uuid=7299f3a4-0ad5-40ee-acc2-aa47cb3affeb"), "{log}");
+    let meta = fs::read_to_string(run_dir(&m).join("meta.txt")).unwrap();
+    assert!(
+        meta.contains("boot_uuid=7299f3a4-0ad5-40ee-acc2-aa47cb3affeb"),
+        "{meta}"
+    );
+
+    let m = Machine::new("bootgroup-none");
+    let alone = [beringia_testdata::ApfsVolume {
+        name: "Macintosh HD",
+        role: 1,
+        group: None,
+    }];
+    fs::write(m.p("disk.img"), beringia_testdata::apfs_container(&alone)).unwrap();
+    let disk = m.p("disk.img").display().to_string();
+    let o = m.run(&["boot", "0"], &[("BERINGIA_DISK", disk.as_str())]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!m.log().contains("boot_uuid="), "{}", m.log());
+    assert!(
+        text(&o).contains("no boot volume group (the system volume 'Macintosh HD' is in no volume group)"),
+        "{}",
+        text(&o)
+    );
+}
+
 fn golden(m: &Machine) -> String {
     let g = m.p("golden.img");
     fs::write(&g, beringia_testdata::apfs_golden()).unwrap();

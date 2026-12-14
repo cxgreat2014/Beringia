@@ -186,7 +186,7 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     let mut boot_uuid = String::new();
     if !disk.is_empty() && ramdisk.is_empty() {
         use beringia_image::apfs;
-        match apfs::read(Path::new(&disk)).and_then(|c| apfs::boot_group(&c.volumes)) {
+        match apfs::read(&sys.path(&disk)).and_then(|c| apfs::boot_group(&c.volumes)) {
             Ok(group) => boot_uuid = group,
             Err(why) => log(&format!(
                 "no boot volume group ({why}): the root device is the boot arguments' rd="

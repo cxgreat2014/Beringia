@@ -5,8 +5,9 @@
     python3 tests/tools/test_boot_group.py -v
 
 tools/disk/apfs-volumes.py --boot-group prints the volume group of the container's one system volume: what the booter
-of a Mac puts in /chosen as boot-uuid (native/linux/loader/boot.c). A disk that has none makes it fail with the reason, and boot.sh
-then leaves the root device to rd=. The decision runs here on fake volume listings.
+of a Mac puts in /chosen as boot-uuid (native/linux/loader/boot.c). A disk that has none makes it fail with the reason.
+The decision runs here on fake volume listings; beringia boot reads it with crates/image/src/apfs.rs (crates/cli/tests/
+run.rs a_boot_hands_the_loader_the_disks_volume_group).
 """
 import contextlib
 import importlib.util
@@ -85,15 +86,6 @@ class BootGroupTest(unittest.TestCase):
         code, out, err = self.main([vol(0, "BeringiaSystem", "none")])
         self.assertEqual((code, out), (1, ""))
         self.assertIn("no system volume", err)
-
-
-class BootScriptTest(unittest.TestCase):
-    """boot.sh takes the UUID from the disk and from nowhere else: no variable names it."""
-
-    def test_boot_sh_reads_the_disk(self):
-        text = (REPO / "crates/cli/src/run/boot.rs").read_text()
-        self.assertIn('.args(["--boot-group", &disk])', text)
-        self.assertNotIn("BERINGIA_BOOT_UUID", text)
 
 
 if __name__ == "__main__":
