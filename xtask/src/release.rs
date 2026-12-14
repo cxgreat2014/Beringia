@@ -386,10 +386,12 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     let commit = String::from_utf8_lossy(&git(&["rev-parse", "HEAD"])?)
         .trim()
         .to_string();
-    let gate = Command::new("python3")
-        .args(["-I", "tools/build/check_artifacts.py", "--gate", "display-acceptance"])
+    // as every script runs it: with the configuration loaded; root reads its owner's tree, which git refuses unless
+    // told it is safe
+    let gate = Command::new("bash")
+        .arg("-c")
+        .arg(". scripts/lib/env.sh && exec python3 -I tools/build/check_artifacts.py --gate display-acceptance")
         .current_dir(repo)
-        // root reads the tree of its owner: git refuses another user's repository unless told it is safe
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "safe.directory")
         .env("GIT_CONFIG_VALUE_0", "*")
