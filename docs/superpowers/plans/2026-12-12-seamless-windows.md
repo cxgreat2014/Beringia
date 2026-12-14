@@ -13,6 +13,8 @@
 
 状态：2026-12-12 起草（用户当天要求“独立窗口也单独写一份计划”）。2026-12-13 第 0 阶段做了两次开机，结果在 `docs/research/2026-12-13-seamless-windows-phase0.md`：capture-agent 修好后 36 帧/秒（目标 55），捕获占 WindowServer 主线程约 11%；WindowServer 给窗口纹理的标注不经过我们的设备；辅助功能 API 能置前（150 ms）、移动、最小化。文中标“未核实”的都是没有证据的判断，不能当事实引用。
 
+2026-12-15：第 1 阶段的无边界模式完成并验收（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)，方案 B：旁边一块和 Windows 屏一样大的显示器 2，拖出桌面窗口的窗口搬过去；`tests/acceptance/seamless.sh` 8/8，runq `20261215-011253`，显示器 2 每秒 119 帧）。纯独立窗口模式的窗口还没有内容：显示器 2 成为主显示器后，WindowServer 不再在我们的设备上画它（`docs/current-issues.md`）。
+
 ---
 
 ## 已有的

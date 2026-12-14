@@ -4,6 +4,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 > 本计划由主会话自己执行（用户 2026-12-08：不再派子代理），用 superpowers:executing-plans。
 
+状态（2026-12-15）：Task 1–8 已实现。无边界模式验收通过：`tests/acceptance/seamless.sh` 8/8（runq `20261215-011253`，tmp/borderless `0c534da`）。纯独立窗口模式：窗口能出现，但显示器 2 成为主显示器后没有画面（runq `20261215-011807`；`docs/current-issues.md`）。辅助功能按路径写进镜像，不是 MDM 方式（`docs/current-issues.md`）。台账：`r0/scratchpad/sdd/2026-12-13-borderless-windows/progress.md`。
+
 **Goal:** macOS 的窗口在 Windows 上实现两种显示：
 - **无边界模式**：macOS 桌面放在一个极窄边框的 Windows 窗口里；把窗口拖出这个窗口的边界，它就成为 Windows 上的独立窗口，拖回来又回到桌面。
 - **纯独立窗口模式**：不显示桌面，每个 macOS 窗口都是 Windows 上的独立窗口（像 WSLg）。

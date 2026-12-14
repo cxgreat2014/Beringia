@@ -143,12 +143,47 @@ window ([the desktop's window](#the-desktops-window)), which takes the keyboard 
 Command, Alt is Option) and plays the sound. It writes two things into the
 snapshot, both parts of Beringia that macOS runs: this tree's CPU Metal bundle, and `beringia-chand`, macOS's end of
 the console channel ([below](#a-shell-and-commands-without-the-network)), so `beringia exec` and
-`console` work on this run. Nothing of the tests goes in: no probe, no test window, no permission grant, no sshd
+`console` work on this run, and `beringia-displays-agent`, the borderless windows' end in macOS
+([below](#borderless-windows)), with its Accessibility allowed and one Space across the displays. Nothing of the tests
+goes in: no probe, no test window, no test's permission grant, no sshd
 (`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
 macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
 directory. `tests/acceptance/display-acceptance.sh` is the acceptance test of the same path, with its probes on the screen and the
 window's rate logged; `tests/e2e/chrome-desktop.sh` tests applications on the software display path.
+
+### Borderless windows
+
+```sh
+beringia config set display.mode borderless   # desktop (the default): macOS's desktop in its window, nothing more
+sudo beringia desktop
+```
+
+In the borderless mode macOS has a second display, display 2, as large as the Windows screen (all its monitors, at the
+desktop window's DPI) and lying beside display 1, the desktop window's picture. Every macOS window on display 2 is a
+Windows window of its own: at its place on the Windows screen, in macOS's order, with its title in the taskbar and
+Alt+Tab. Drag a window's title bar out of the desktop window and it leaves the desktop: it is carried to display 2 at the
+same place on the screen and goes on following the pointer. Drag one of those windows back into the desktop window and let
+go, and it is on display 1 again, wholly inside the desktop window. Closing such a window closes the macOS window. The
+desktop window keeps display 1's size at the screen's DPI in this mode (one point of display 1 is one point of display 2).
+
+How it works: `beringia-displays-agent` (`crates/displays-agent`, an Aqua LaunchAgent that every desktop image carries)
+makes display 2 (a `CGVirtualDisplay`), places the two displays as the window asks (`crates/displays/src/layout.rs`; macOS
+may move display 2 by a point, and the agent takes macOS's place), reports display 2's windows and moves them through
+Accessibility. WindowServer draws display 2 on the remote Metal device; the plugin marks its canvases, gpud sends them to
+Windows as viewer link v2's surface `BGR_LINK2_DISPLAY2`, and `beringia-windows.exe --mode borderless` cuts each window's
+rectangle out of it. The pointer reaches macOS through the agent (macOS's global points), the keys through the keyboard
+device as in the desktop mode. The window talks to the agent through `beringia exec` over the console channel.
+
+`tests/acceptance/seamless.sh` is the acceptance test (one boot of `beringia desktop`, a runq job): display 2 made and
+placed, an animated window on display 2 a window of its own at its size and at 119 frames/s, WindowServer's CPU on
+display 2 below display 1's, the way back, and a drag carried out of the desktop window and dropped back into it (all
+passed in the run of runq job `20261215-011253`).
+
+`display.mode windows` is the windows-only mode (no desktop window; display 2 is the main display). Its windows come up
+as Windows windows, but without their content: WindowServer does not draw display 2 on this device once it is the main
+display ([current issues](current-issues.md)). A logout panics XNU ([current issues](current-issues.md)); the
+Accessibility grant is by path, not by MDM.
 
 `beringia desktop` says "macOS is up" when macOS shows it, not after a fixed time. `crates/cli/src/desktop/phases.rs` watches the
 boot and writes each phase to the run's `phases.log` when it is reached:
