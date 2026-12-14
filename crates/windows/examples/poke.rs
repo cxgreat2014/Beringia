@@ -4,9 +4,10 @@
 //! acceptance test's window takes nothing from the user): from there the path is the real one, the letterbox mapping,
 //! the control connection, the relay, gpud and the input device. A key goes as WM_KEYDOWN/WM_KEYUP (input on only).
 //!
-//!   poke [--instance N] move X Y | click X Y | key NAME
+//!   poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME
 //!
-//! X Y are a point of macOS's display (its pixels); the window's guest size comes from its BeringiaGuestSize property.
+//! down and up press and let go of the left button at the point (a drag: down, moves, up). X Y are a point of macOS's
+//! display (its pixels), beyond it for a point outside the picture; the window's guest size comes from its BeringiaGuestSize property.
 //! NAME: a, b, ..., z, return, space, escape, tab.
 #[cfg(windows)]
 fn main() {
@@ -93,7 +94,7 @@ mod poke {
             )
         };
         let ok = match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-            [cmd @ ("move" | "click"), x, y] => {
+            [cmd @ ("move" | "click" | "down" | "up"), x, y] => {
                 let (Ok(x), Ok(y)) = (x.parse::<u32>(), y.parse::<u32>()) else {
                     eprintln!("poke: X Y are numbers");
                     return 2;
@@ -109,8 +110,11 @@ mod poke {
                 let lp = ((cy as isize & 0xffff) << 16) | (cx as isize & 0xffff);
                 let m = poke_message();
                 let mut ok = post(hwnd, m, 0, lp);
-                if *cmd == "click" {
-                    ok &= post(hwnd, m, 1, lp) && post(hwnd, m, 2, lp);
+                match *cmd {
+                    "click" => ok &= post(hwnd, m, 1, lp) && post(hwnd, m, 2, lp),
+                    "down" => ok &= post(hwnd, m, 1, lp),
+                    "up" => ok &= post(hwnd, m, 2, lp),
+                    _ => {}
                 }
                 println!(
                     "poke: {cmd} {x} {y}: client ({cx}, {cy}) of {}x{}, guest {}x{}",
@@ -127,7 +131,7 @@ mod poke {
                 post(hwnd, WM_KEYDOWN, 0, lp) && post(hwnd, WM_KEYUP, 0, lp | (3 << 30))
             }
             _ => {
-                eprintln!("usage: poke [--instance N] move X Y | click X Y | key NAME");
+                eprintln!("usage: poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME");
                 return 2;
             }
         };

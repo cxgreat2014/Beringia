@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# The borderless windows' acceptance (docs/superpowers/plans/2026-12-13-borderless-windows.md, Task 8): one boot of
+# the customer's entry, `beringia desktop`, in the borderless mode (BERINGIA_DISPLAY_MODE=borderless; its image patch
+# puts beringia-displays-agent, its Accessibility and one Space across the displays into every desktop image), then,
+# driven over the console channel and the window's poke (crates/windows/examples/poke.rs):
+#   agent      the agent runs in the user's session with Accessibility (its log: "AX trusted true")
+#   display2   display 2 is made and the window says where macOS placed it
+#   piece      redwindow (--animate 60), moved to display 2 by the agent, is a window of its own in Windows, of its size
+#   rate       its frames reach that window at 57 fps or more over 60 s (a 60 fps source, 5 % short)
+#   cpu        WindowServer's CPU with the animation on display 2 is at most 10 points above it on display 1
+#   back       moved back to display 1, the window of its own goes
+#   carry      a left drag (poke down, moves, up) on TextEdit's title bar out of the desktop window carries it to
+#              display 2: a window of its own in Windows
+#   drop       the same drag let go inside the desktop window brings it back to display 1
+# Each prints PASS, FAIL or SKIP; summary.txt in the evidence directory ($BERINGIA_WORK/acceptance/seamless-<time>).
+# A runq job (root): r0/runq.sh submit --name seamless --slot whole -- tests/acceptance/seamless.sh
+# The desktop mode's own checks are the display acceptance test's (tests/acceptance/display-acceptance.sh); the
+# windows-only mode is not checked here (未核实 in a boot).
+set -uo pipefail
+repo=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
+cd "$repo" || exit 1
+. scripts/lib/env.sh
+B=$BERINGIA_CLI
+ev=$BERINGIA_WORK/acceptance/seamless-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$ev" || exit 1
+owner=$(stat -c %U "$repo")
+say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$ev/run.log"; }
+result() { printf '%s %s %s\n' "$1" "$2" "${3:-}" | tee -a "$ev/summary.txt"; }
+grep -q '^beringia_' /proc/modules && { say "a run is loaded"; exit 1; }
+red=$BERINGIA_BUILD/tools/macos/redwindow
+poke=$BERINGIA_WIN_DIR/poke$BERINGIA_SFX.exe
+[ -x "$red" ] || { say "no $red (scripts/build/artifacts.sh --gate display-acceptance)"; exit 1; }
+cp "$BERINGIA_BUILD/windows/poke.exe" "$poke" || { say "cannot copy poke to $poke"; exit 1; }
+say "evidence=$ev"
+
+# ---- the desktop, borderless -------------------------------------------------------------------
+desk_pid=
+finish() {
+  set +e
+  if [ -n "$desk_pid" ] && kill -0 "$desk_pid" 2>/dev/null; then
+    "$B" desktop --stop >"$ev/stop.log" 2>&1
+    for _ in $(seq 120); do kill -0 "$desk_pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$desk_pid" 2>/dev/null && { kill -TERM "$desk_pid"; wait "$desk_pid"; }
+  fi
+  [ -z "${logs:-}" ] || cp "$logs"/windows-desktop.log "$logs"/gpud-desktop.log "$ev"/ 2>/dev/null
+  chown -R "$owner" "$ev" 2>/dev/null
+  say "done"
+}
+trap finish EXIT
+BERINGIA_DISPLAY_MODE=borderless BERINGIA_DISPLAY_MENUBAR=shown "$B" desktop >"$ev/desktop.log" 2>&1 &
+desk_pid=$!
+t0=$(date +%s)
+until grep -q 'macOS is up' "$ev/desktop.log"; do
+  kill -0 "$desk_pid" 2>/dev/null || { say "the desktop ended: $(tail -5 "$ev/desktop.log")"; exit 1; }
+  [ $(( $(date +%s) - t0 )) -lt 900 ] || { say "no desktop in 15 minutes"; exit 1; }
+  sleep 3
+done
+logs=$(sed -n 's/.*logs in \([^ ]*\).*/\1/p' "$ev/desktop.log" | head -1)
+wlog=$logs/windows-desktop.log
+say "macOS is up after $(( $(date +%s) - t0 )) s; logs $logs"
+sleep 20 # the login's apps settle; the window links to the agent
+
+# a command in macOS over the console channel (as the tree's owner, whose the channel is); stdin passed when -i
+guest() {
+  local secs=30 user=root stdin=-n
+  while [ $# -gt 1 ]; do case $1 in -s) secs=$2; shift 2;; -u) user=$2; shift 2;; -i) stdin=; shift;; *) break;; esac; done
+  timeout $(( secs + 30 )) runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" \
+    "$B" exec --wait "$secs" -u "$user" $stdin -- /bin/sh -c "$1"
+}
+ctl() { guest -u beringia "(printf '$1\n'; sleep 3) | /usr/local/libexec/beringia/beringia-displays-agent --ctl"; }
+# the windows of layer 0 as "NUMBER OWNER X,Y WxH" in global points (CGWindowList through JXA: no permission needed)
+guest -i 'cat > /var/tmp/seamless-list.js' <<'JS'
+ObjC.import('CoreGraphics');
+ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0))).filter(w => w.kCGWindowLayer == 0).map(w =>
+  w.kCGWindowNumber + ' ' + w.kCGWindowOwnerName + ' ' + w.kCGWindowBounds.X + ',' + w.kCGWindowBounds.Y + ' ' +
+  w.kCGWindowBounds.Width + 'x' + w.kCGWindowBounds.Height).join('\n');
+JS
+list() { guest 'launchctl asuser 501 osascript -l JavaScript /var/tmp/seamless-list.js'; }
+poke() { (cd "$BERINGIA_WIN_DIR" && "$poke" --instance "${BERINGIA_INSTANCE:-0}" "$@") >>"$ev/poke.log" 2>&1; }
+# the window's latest list of display 2's windows, and whether it holds window $1
+d2_list() { grep -a 'display 2 windows (' "$wlog" | tail -1; }
+d2_has() { d2_list | grep -q -E "[(:;] ?$1 "; }
+wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+
+# ---- agent, display2 -----------------------------------------------------------------------------
+guest 'launchctl print gui/501/org.beringia.displays | grep -E "^\tstate|^\tpid"; cat /var/tmp/org.beringia.displays.log' >"$ev/agent.txt" 2>&1
+if grep -q 'state = running' "$ev/agent.txt" && grep -q 'AX trusted true' "$ev/agent.txt"; then result agent PASS
+else result agent FAIL "$(tail -2 "$ev/agent.txt" | tr '\n' ' ')"; fi
+placed=$(grep -a 'display 2 is ' "$wlog" | tail -1)
+set -- $(sed -n 's/.*display 2 is \([0-9]*\)x\([0-9]*\) at \(-\?[0-9]*\),\(-\?[0-9]*\).*/\1 \2 \3 \4/p' <<<"$placed")
+if [ $# = 4 ] && ! grep -q "not the layout's" <<<"$placed"; then d2x=$3 d2y=$4; result display2 PASS "${1}x$2 at $3,$4"
+else result display2 FAIL "${placed:-the window never said}"; d2x=; fi
+
+# ---- piece, rate, cpu, back ------------------------------------------------------------------------
+if [ -n "$d2x" ]; then
+  guest -i 'cat > /usr/local/libexec/beringia/redwindow && chmod 755 /usr/local/libexec/beringia/redwindow' <"$red"
+  guest 'launchctl asuser 501 sudo -u beringia /usr/local/libexec/beringia/redwindow --level 0 --seconds 600 --animate 60 > /var/tmp/rw.log 2>&1 & sleep 5; cat /var/tmp/rw.log' >"$ev/redwindow.txt" 2>&1
+  rw=$(grep -o 'window [0-9]*' "$ev/redwindow.txt" | head -1 | cut -d' ' -f2)
+  cpu() { guest -s 40 'p=$(pgrep -x WindowServer); top -l 4 -s 5 -pid $p -stats pid,cpu | grep "^$p" | tail -3' | awk '{s += $2; n++} END {if (n) printf "%.1f", s / n}'; }
+  on1=$(cpu)
+  ctl "move $rw $((d2x + 200)) $((d2y + 150))" >/dev/null
+  if [ -n "$rw" ] && wait_for 10 d2_has "$rw" && d2_list | grep -q "$rw \"redwindow\" 200,150 640x400"; then result piece PASS "$(d2_list)"
+  else result piece FAIL "window ${rw:-?}: $(d2_list)"; fi
+  sleep 5
+  from=$(grep -a -c 'display 2: ' "$wlog")
+  sleep 62
+  rate=$(grep -a 'display 2: ' "$wlog" | tail -n +$((from + 1)) | sed -n 's/.* \([0-9]*\) frames in \([0-9.]*\) s.*/\1 \2/p' |
+    awk '{f += $1; t += $2} END {if (t) printf "%.1f", f / t}')
+  awk -v r="${rate:-0}" 'BEGIN {exit !(r >= 57)}' && result rate PASS "$rate fps" || result rate FAIL "${rate:-none} fps"
+  on2=$(cpu)
+  awk -v a="${on1:-x}" -v b="${on2:-x}" 'BEGIN {exit !(a != "x" && b != "x" && b <= a + 10)}' &&
+    result cpu PASS "WindowServer ${on2}% on display 2, ${on1}% on display 1" ||
+    result cpu FAIL "WindowServer ${on2:-?}% on display 2, ${on1:-?}% on display 1"
+  ctl "move $rw 200 150" >/dev/null
+  if wait_for 10 sh -c "! grep -a 'display 2 windows (' '$wlog' | tail -1 | grep -q -E '[(:;] ?$rw '"; then result back PASS
+  else result back FAIL "$(d2_list)"; fi
+  guest "pkill -f /usr/local/libexec/beringia/redwindow" >/dev/null
+else
+  for c in piece rate cpu back; do result $c SKIP "no display 2"; done
+fi
+
+# ---- carry, drop ------------------------------------------------------------------------------------
+# TextEdit at a known place of display 1; a drag on its title bar (poke: points of macOS's display, beyond it outside
+# the desktop window's picture)
+guest 'echo seamless > /Users/Shared/seamless.txt && chmod 666 /Users/Shared/seamless.txt && launchctl asuser 501 /usr/bin/open -a TextEdit /Users/Shared/seamless.txt; sleep 6' >/dev/null
+te=$(list | awk '$2 == "TextEdit" {print $1; exit}')
+if [ -n "$d2x" ] && [ -n "$te" ]; then
+  ctl "move $te 300 200" >/dev/null; sleep 2
+  list >"$ev/carry-before.txt"
+  poke move 520 212; poke down 520 212
+  for x in 700 900 1100 1270 1300 1350 1400; do poke move $x 230; sleep 0.2; done
+  if wait_for 10 d2_has "$te"; then result carry PASS "$(d2_list)"; else result carry FAIL "$(d2_list)"; fi
+  list >"$ev/carry-out.txt"
+  for x in 1300 1100 900; do poke move $x 300; sleep 0.2; done
+  poke up 900 300; sleep 3
+  list >"$ev/carry-back.txt"
+  tx=$(awk -v w="$te" '$1 == w {split($3, p, ","); print int(p[1]); exit}' "$ev/carry-back.txt")
+  if ! d2_has "$te" && [ -n "$tx" ] && [ "$tx" -lt 1280 ]; then result drop PASS "TextEdit at x $tx on display 1"
+  else result drop FAIL "TextEdit x ${tx:-?}; $(d2_list)"; fi
+else
+  result carry SKIP "no display 2 or no TextEdit window"; result drop SKIP "no display 2 or no TextEdit window"
+fi
+
+grep -q ' FAIL' "$ev/summary.txt" && { say "FAIL"; exit 1; }
+say "PASS"
