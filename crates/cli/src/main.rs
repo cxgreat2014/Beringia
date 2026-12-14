@@ -90,6 +90,17 @@ enum ImageCommand {
         /// The CRYPTEX1 directory to write
         out: PathBuf,
     },
+    /// Expand a member of an Apple package into a directory (the KDK: KDK.pkg, KDK_SDK.pkg); exit 1 on an error
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    PkgExpand {
+        /// The package (xar), e.g. KernelDebugKit.pkg
+        pkg: PathBuf,
+        /// The member whose Payload to expand, e.g. KDK.pkg
+        member: String,
+        /// Where to write
+        out: PathBuf,
+    },
     /// Write the OS cryptex's dyld shared cache from an update's image patch under a root (System/Library/dyld/...),
     /// for the bootstrap system that restores the cryptexes (tools/disk/restore-cryptexes.sh); exit 1 on an error
     #[command(arg_required_else_help = true)]
@@ -142,6 +153,14 @@ fn main() -> ExitCode {
                 restored,
                 out,
             } => cryptex1(&firmware, &restored, &out).map_err(|message| (1, message)),
+            #[cfg(unix)]
+            ImageCommand::PkgExpand { pkg, member, out } => match beringia_image::pkg::expand(&pkg, &member, &out) {
+                Ok((files, bytes)) => {
+                    println!("{files} files, {bytes} bytes into {}", out.display());
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(e) => Err((1, format!("{}: {e}", pkg.display()))),
+            },
             ImageCommand::DyldCache { patch, out } => dyld_cache(&patch, &out).map_err(|message| (1, message)),
         },
     };

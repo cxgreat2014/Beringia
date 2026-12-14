@@ -34,7 +34,7 @@ def make_healthy_env(root: pathlib.Path):
     """Build a fake filesystem & probe dict where every single doctor check is ok."""
     assets = root / "assets"
     assets.mkdir(parents=True, exist_ok=True)
-    (assets / "final-root").mkdir()
+    (assets / "ota" / "AssetData" / "payloadv2").mkdir(parents=True)
     golden = assets / "system.warm.img"
     golden.write_bytes(b"IMG")
     (assets / "system.warm.img.provenance").write_text("warm_check=PASS" + chr(10), encoding="utf-8")

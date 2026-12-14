@@ -29,13 +29,20 @@ REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
 REQUIRED_MACOS_BUILD = bconfig.macos_build()
 CRLF = bytes([13, 10])
 
+# A new machine, from what the control panel downloaded (the KDK's .dmg, Apple's full update package) to the warm
+# golden image every run boots: the runtime's artifacts linked; the KDK imported (Apple's signature checked); the
+# DSMOS key checked; the Darwin toolchain, XNU and the kernel collection built here (ADR 0014: nothing built from the
+# KDK is shipped); the update unpacked; its cryptexes restored by macOS's own RawImagePatch in one bootstrap boot; the
+# native image built and warmed. The last three are root's (through sudo).
 STEPS = (
     "runtime.link",
-    "assets.fetch",
     "kdk.import",
     "key.check",
+    "toolchain",
     "xnu.build",
     "kc.link",
+    "update.unpack",
+    "cryptexes",
     "image.build",
     "image.warm",
 )
@@ -133,28 +140,33 @@ def compute_input_hash(step: str, cfg: dict) -> str:
     p = _resolve_paths(cfg)
     h = hashlib.sha256()
     h.update(step.encode())
+    inputs = cfg.get("inputs") or {}
+    ota = p["assets"] / "ota" / "AssetData"
     if step == "runtime.link":
         h.update(_hash_path(REPO_ROOT / "RELEASE").encode())
         h.update(str(p["work"]).encode() + str(p["build"]).encode())
-    elif step == "assets.fetch":
-        h.update(_hash_path(REPO_ROOT / "scripts" / "assets" / "sources.json").encode())
-        h.update(str(p["assets"]).encode())
     elif step == "kdk.import":
         h.update(str(p["kdk"]).encode())
-        h.update(_hash_path(p["kdk"] / "Info.plist").encode())
         h.update(_hash_path(p["kdk"] / "System" / "Library" / "Extensions").encode())
     elif step == "key.check":
         h.update(str(p["osk"] or "").encode())
         h.update(_hash_path(p["osk"]).encode())
+    elif step == "toolchain":
+        h.update(_hash_path(REPO_ROOT / "scripts" / "toolchain" / "setup.sh").encode())
     elif step == "xnu.build":
         h.update(_hash_path(p["kdk"]).encode())
-        h.update(_hash_path(REPO_ROOT / "xnu" / "series").encode())
+        h.update(_hash_path(REPO_ROOT / "patches" / "xnu" / "series").encode())
     elif step == "kc.link":
         h.update(_hash_path(p["kdk"] / "System" / "Library" / "Extensions").encode())
         h.update(_hash_path(REPO_ROOT / "scripts" / "kc" / "full-system.kexts").encode())
+    elif step == "update.unpack":
+        h.update(str(inputs.get("update_file", "")).encode())
+        h.update(_hash_path(ota / "payloadv2").encode())
+    elif step == "cryptexes":
+        h.update(_hash_path(ota / "payloadv2" / "image_patches").encode())
     elif step == "image.build":
-        h.update(_hash_path(p["assets"] / "final-root").encode())
-        h.update(_hash_path(p["assets"] / "system.cryptex.img").encode())
+        h.update(_hash_path(p["assets"] / "cryptex1").encode())
+        h.update(_hash_path(ota / "payloadv2").encode())
     elif step == "image.warm":
         h.update(_hash_path(p["assets"] / "system.container.img").encode())
         h.update(_hash_path(p["osk"]).encode())
@@ -196,6 +208,19 @@ def _run_subprocess(cmd: list, env: dict, step: str, emit: Callable) -> None:
         raise SetupStepError(last_line or f"command exited with status {rc}: {' '.join(cmd)}")
 
 
+def _cli() -> str:
+    """The Rust beringia (image pkg-expand, extract, dyld-cache), where tools/disk/build-native.sh finds it."""
+    return os.environ.get("BERINGIA_CLI") or str(REPO_ROOT / "target" / "release" / "beringia")
+
+
+def _as_root(cmd: list) -> list:
+    """A command of root's: through sudo for a user (the runtime's user may, without a password), the user's
+    configuration and BERINGIA_WORK kept (scripts/lib/env.sh finds them through SUDO_USER)."""
+    if os.geteuid() == 0:
+        return cmd
+    return ["sudo", "-n", "--preserve-env=BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_KDK,BERINGIA_OSK_FILE"] + cmd
+
+
 def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathlib.Path]:
     p = _resolve_paths(cfg)
     env = dict(os.environ)
@@ -214,19 +239,18 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
             emit({"step": step, "state": "running", "progress": 0.5, "message": line})
         return p["work"]
 
-    if step == "assets.fetch":
-        p["assets"].mkdir(parents=True, exist_ok=True)
-        out_dir = p["assets"] / "ota-payload"
-        _run_subprocess(
-            [sys.executable, str(REPO_ROOT / "scripts" / "assets" / "ota.py"), "payload", f"{REQUIRED_MACOS_BUILD}-full", "--out", str(out_dir), "--progress"],
-            env, step, emit,
-        )
-        return out_dir
-
     if step == "kdk.import":
         ext = p["kdk"] / "System" / "Library" / "Extensions"
         if not ext.is_dir():
-            raise SetupStepError(f"KDK extensions directory not found at {ext}; extract Apple KDK {REQUIRED_MACOS_BUILD} first")
+            src = (cfg.get("inputs") or {}).get("kdk_file")
+            if not src:
+                raise SetupStepError(f"no KDK at {p['kdk']}: give the KDK's .dmg ({REQUIRED_MACOS_BUILD}) with --kdk-file")
+            import kdk as bkdk
+            try:
+                bkdk.import_kdk(pathlib.Path(src), p["kdk"], _cli(),
+                                lambda m: emit({"step": step, "state": "running", "progress": 0.5, "message": m}))
+            except bkdk.KdkError as e:
+                raise SetupStepError(str(e))
         build = _detect_kdk_build(p["kdk"])
         if build and build != REQUIRED_MACOS_BUILD:
             raise SetupStepError(f"KDK build mismatch: found {build}, expected {REQUIRED_MACOS_BUILD}")
@@ -240,6 +264,10 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
             raise SetupStepError(f"DSMOS key invalid: expected 64 printable ASCII characters, got {len(raw)} bytes")
         return p["osk"]
 
+    if step == "toolchain":
+        _run_subprocess(["bash", str(REPO_ROOT / "scripts" / "toolchain" / "setup.sh")], env, step, emit)
+        return None
+
     if step == "xnu.build":
         for sc in ("prepare.sh", "fakeroot.sh", "build.sh"):
             _run_subprocess(["bash", str(REPO_ROOT / "scripts" / "xnu" / sc)], env, step, emit)
@@ -249,17 +277,43 @@ def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathl
         _run_subprocess(["bash", str(REPO_ROOT / "scripts" / "kc" / "build-full.sh")], env, step, emit)
         return p["build"] / "kc"
 
+    ota = p["assets"] / "ota"
+    if step == "update.unpack":
+        src = (cfg.get("inputs") or {}).get("update_file")
+        if (ota / "AssetData" / "payloadv2" / "payload.000").is_file() and not src:
+            return ota
+        if not src:
+            raise SetupStepError(f"no {ota}: give Apple's full update package ({REQUIRED_MACOS_BUILD}) with --update-file")
+        import macos as bmacos
+        try:
+            bmacos.unpack(src, ota, lambda st, sta, prog, msg: emit({"step": step, "state": "running",
+                                                                     "progress": prog, "message": msg}))
+        except (bmacos.InstallError, OSError) as e:
+            raise SetupStepError(str(e))
+        return ota
+
+    if step == "cryptexes":
+        if not (p["assets"] / "cryptex1" / "os.dmg").is_file():
+            _run_subprocess(_as_root([str(REPO_ROOT / "tools" / "disk" / "restore-cryptexes.sh"), str(p["assets"])]),
+                            env, step, emit)
+        return p["assets"] / "cryptex1"
+
     if step == "image.build":
-        src = p["assets"] / "system.cryptex.img"
-        dst = p["assets"] / "system.container.img"
-        _run_subprocess(["bash", str(REPO_ROOT / "tools" / "disk" / "build-container.sh"), str(src), str(dst)], env, step, emit)
-        return dst
+        out = p["assets"] / "system.container.img"
+        _run_subprocess(_as_root(["bash", "-c", 'if [ -e "$1" ]; then chattr -i "$1"; rm -f "$1"; fi', "_", str(out)]),
+                        env, step, emit)
+        _run_subprocess(_as_root([str(REPO_ROOT / "tools" / "disk" / "build-native.sh"),
+                                  str(ota / "AssetData" / "payloadv2"), str(p["assets"] / "cryptex1"), str(out)]),
+                        env, step, emit)
+        return out
 
     if step == "image.warm":
-        src = p["assets"] / "system.container.img"
-        dst = p["assets"] / "system.warm.img"
-        _run_subprocess(["bash", str(REPO_ROOT / "tools" / "disk" / "warm-golden.sh"), str(src), str(dst)], env, step, emit)
-        return dst
+        out = p["assets"] / "system.warm.img"
+        _run_subprocess(_as_root(["bash", "-c", 'if [ -e "$1" ]; then chattr -i "$1"; rm -f "$1" "$1.provenance" "$1.sha256"; fi',
+                                  "_", str(out)]), env, step, emit)
+        _run_subprocess(_as_root([str(REPO_ROOT / "tools" / "disk" / "warm-golden.sh"),
+                                  str(p["assets"] / "system.container.img"), str(out)]), env, step, emit)
+        return out
 
     raise SetupStepError(f"unknown setup step: {step}")
 
@@ -342,6 +396,21 @@ def run_setup(
 
 def cmd_setup(args) -> int:
     cfg = bconfig.load_config(getattr(args, "config_path", None))
+    # the downloads given once are kept for the next run (a stopped setup goes on without them again)
+    sdir = _default_state_dir()
+    kept = sdir / "inputs.json"
+    try:
+        inputs = json.loads(kept.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        inputs = {}
+    for key in ("kdk_file", "update_file"):
+        v = getattr(args, key, None)
+        if v:
+            inputs[key] = str(pathlib.Path(v).resolve())
+    if inputs:
+        sdir.mkdir(parents=True, exist_ok=True)
+        kept.write_text(json.dumps(inputs, indent=2), encoding="utf-8")
+    cfg = dict(cfg, inputs=inputs)
     as_json = getattr(args, "json", False)
 
     def _emit(ev: dict):

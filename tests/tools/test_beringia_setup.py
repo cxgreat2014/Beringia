@@ -18,11 +18,13 @@ import setup as bsetup  # noqa: E402
 
 EXPECTED_STEPS = [
     "runtime.link",
-    "assets.fetch",
     "kdk.import",
     "key.check",
+    "toolchain",
     "xnu.build",
     "kc.link",
+    "update.unpack",
+    "cryptexes",
     "image.build",
     "image.warm",
 ]
@@ -35,7 +37,7 @@ class TestBeringiaSetup(unittest.TestCase):
         self.state_dir = self.root / "setup-state"
         self.assets = self.root / "assets"
         self.assets.mkdir()
-        (self.assets / "final-root").mkdir()
+        (self.assets / "ota" / "AssetData" / "payloadv2").mkdir(parents=True)
         self.kdk = self.root / "kdk"
         (self.kdk / "System" / "Library" / "Extensions").mkdir(parents=True)
         (self.kdk / "Info.plist").write_text(
@@ -91,7 +93,7 @@ class TestBeringiaSetup(unittest.TestCase):
             emit_fn=events1.append,
         )
         self.assertNotEqual(rc1, 0)
-        self.assertEqual(calls, ["runtime.link", "assets.fetch", "kdk.import", "key.check"])
+        self.assertEqual(calls, ["runtime.link", "kdk.import", "key.check", "toolchain"])
         self.assertEqual(events1[-1]["step"], "xnu.build")
         self.assertEqual(events1[-1]["state"], "failed")
 
@@ -105,9 +107,9 @@ class TestBeringiaSetup(unittest.TestCase):
             emit_fn=events2.append,
         )
         self.assertEqual(rc2, 0)
-        self.assertEqual(calls, ["xnu.build", "kc.link", "image.build", "image.warm"])
+        self.assertEqual(calls, ["xnu.build", "kc.link", "update.unpack", "cryptexes", "image.build", "image.warm"])
         skipped = [e["step"] for e in events2 if e["state"] == "skipped"]
-        self.assertEqual(skipped, ["runtime.link", "assets.fetch", "kdk.import", "key.check"])
+        self.assertEqual(skipped, ["runtime.link", "kdk.import", "key.check", "toolchain"])
 
         # Run 3: change OSK file content -> key.check input hash changes -> key.check reruns (not skipped)
         self.osk.write_text(("C" * 64) + chr(10), encoding="utf-8")
@@ -121,7 +123,7 @@ class TestBeringiaSetup(unittest.TestCase):
         )
         self.assertEqual(rc3, 0)
         self.assertIn("key.check", calls)
-        self.assertNotIn("assets.fetch", calls)
+        self.assertNotIn("toolchain", calls)
 
     def test_invalid_kdk_and_osk_fail_with_clear_reason_and_no_secret_leak(self):
         # Wrong KDK build

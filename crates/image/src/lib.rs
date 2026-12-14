@@ -6,3 +6,5 @@ pub mod cryptex;
 #[cfg(unix)]
 pub mod extract;
 pub mod manifest;
+#[cfg(unix)]
+pub mod pkg;

@@ -847,6 +847,8 @@ def main():
     su_p = sub.add_parser("setup", help="run resumable macOS preparation steps")
     su_p.add_argument("--json", action="store_true", help="emit JSON lines for each step event")
     su_p.add_argument("--only", default=None, help="run only a single named step")
+    su_p.add_argument("--kdk-file", default=None, help="the KDK's .dmg (or KernelDebugKit.pkg), for kdk.import")
+    su_p.add_argument("--update-file", default=None, help="Apple's full update package (.zip), for update.unpack")
     su_p.add_argument("--config", dest="config_path", default=None, help="override config file path")
     rp_p = sub.add_parser("report", help="collect sanitized diagnostic archive")
     rp_p.add_argument("--out", default=None, help="output .tar.gz path")

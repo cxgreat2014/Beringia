@@ -284,11 +284,12 @@ def _check_disk_space(env: dict, probes: DoctorProbes) -> dict:
 def _check_macos_assets(env: dict) -> dict:
     assets_dir = pathlib.Path(env["BERINGIA_ASSETS"])
     if not assets_dir.is_dir():
-        return _item("macos_assets", "fail", f"assets directory not found: {assets_dir}", "setup.assets.fetch")
-    markers = [assets_dir / "final-root", assets_dir / "system.warm.img", assets_dir / "system.container.img"]
+        return _item("macos_assets", "fail", f"assets directory not found: {assets_dir}", "setup.update.unpack")
+    markers = [assets_dir / "ota" / "AssetData" / "payloadv2", assets_dir / "system.warm.img",
+               assets_dir / "system.container.img"]
     if any(m.exists() for m in markers):
         return _item("macos_assets", "ok", f"macOS {REQUIRED_MACOS_BUILD} assets present at {assets_dir}")
-    return _item("macos_assets", "fail", f"assets directory {assets_dir} is empty/incomplete", "setup.assets.fetch")
+    return _item("macos_assets", "fail", f"assets directory {assets_dir} is empty/incomplete", "setup.update.unpack")
 
 
 def _detect_kdk_build(kdk_dir: pathlib.Path) -> str:

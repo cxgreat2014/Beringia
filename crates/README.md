@@ -59,7 +59,7 @@ It prints the counts and where the findings are; `--json` has every finding. Exi
 cargo xtask build --release       # $BERINGIA_BUILD/target/release/beringia (after . scripts/lib/env.sh)
 cargo test --workspace            # the tests; cargo's own target/ at the root is ignored by git
 cargo run -p beringia-formats --example aar-list < ARCHIVE      # a developer's look at an Apple Archive
-cargo run -p beringia-formats --example pkg-expand -- PKG MEMBER DIR   # a package member's payload into DIR (the KDK)
+beringia image pkg-expand PKG MEMBER DIR                          # a package member's payload into DIR (the KDK)
 cargo xtask windows               # beringia-windows.exe, poke.exe, beringia-relay into $BERINGIA_BUILD/windows
 cargo xtask test-windows          # crates/windows' tests, on Windows through WSL's interop
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings      # what CI holds the code to

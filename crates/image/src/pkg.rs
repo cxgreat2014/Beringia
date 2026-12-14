@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Expand a member's payload of an Apple `.pkg` into a directory: xar → `<member>/Payload` (pbzx) → cpio → files.
-//!
-//!     cargo run --release -p beringia-formats --example pkg-expand -- PKG MEMBER OUT_DIR
-//!     e.g. … KernelDebugKit.pkg KDK.pkg /home/solar/beringia-work/kdk/25F80-all
-//!
-//! Regular files, directories and symlinks are written with their permission bits; owners and times are not set.
-//! A name that would leave OUT_DIR (an absolute path, `..`) is refused. Hard links come out as separate copies.
+//! A member of an Apple `.pkg` expanded into a directory (the KDK's KDK.pkg and KDK_SDK.pkg: tools/beringia/kdk.py).
 use std::fs;
 use std::io::{self, BufReader, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::exit;
 
 use beringia_formats::{cpio, pbzx, xar};
 
@@ -26,10 +19,16 @@ fn inside(out: &Path, name: &str) -> Option<PathBuf> {
     Some(p)
 }
 
-fn run(pkg: &str, member: &str, out: &Path) -> Result<(u64, u64), Box<dyn std::error::Error>> {
+/// Expand `member`'s payload of the package at `pkg` into `out` (xar → `<member>/Payload` → pbzx → cpio → files):
+/// regular files, directories and symlinks with their permission bits (owners and times are not set); a name that
+/// would leave `out` (absolute, `..`) is refused; hard links come out as separate copies. Returns (files, bytes).
+pub fn expand(pkg: &Path, member: &str, out: &Path) -> Result<(u64, u64), Box<dyn std::error::Error>> {
     let mut a = xar::Archive::open(BufReader::new(fs::File::open(pkg)?))?;
     let path = format!("{member}/Payload");
-    let entry = a.find(&path).cloned().ok_or_else(|| format!("{pkg} has no {path}"))?;
+    let entry = a
+        .find(&path)
+        .cloned()
+        .ok_or_else(|| format!("{} has no {path}", pkg.display()))?;
     let payload = a.open_entry(&entry)?;
     let mut c = cpio::Reader::new(pbzx::Reader::new(BufReader::with_capacity(1 << 20, payload))?);
     fs::create_dir_all(out)?;
@@ -62,19 +61,4 @@ fn run(pkg: &str, member: &str, out: &Path) -> Result<(u64, u64), Box<dyn std::e
         }
     }
     Ok((files, bytes))
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 3 {
-        eprintln!("usage: pkg-expand PKG MEMBER OUT_DIR");
-        exit(2);
-    }
-    match run(&args[0], &args[1], Path::new(&args[2])) {
-        Ok((files, bytes)) => println!("{files} files, {bytes} bytes into {}", args[2]),
-        Err(e) => {
-            eprintln!("pkg-expand: {e}");
-            exit(1);
-        }
-    }
 }
