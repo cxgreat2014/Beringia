@@ -268,7 +268,7 @@ first: estimate / updates (looks)), with the hosted CPUs' mean busy share; laten
   BackgroundShortcutRunner about 1.5 minutes later, and macOS then idled at 97% (`top` from about 60 s on, every 4 s). What it builds:
   `/Library/Caches/com.apple.iconservices.store` (1335 `.isdata` files, 1.4 GB, after 9 minutes in run `121334`; 1727,
   1.9 GB, after 13 minutes in run `124047`), the account's index of it and the CPU Metal plugin's shader caches in
-  the account's `C/` directory. `tools/disk/icon-caches.sh` harvests them from a finished run and installs them into
+  the account's `C/` directory. An experiment (the tool `tools/disk/icon-caches.sh`, removed 2026-12-15 as it did not help; in git history) harvested them from a finished run and installed them into
   a run's copy (10 s for 1.9 GB). The first try installed `C/` without the account directory's other parts (`0/`, with
   LaunchServices' database, `T/` and `X/`): iconservicesagent still used 1.6 CPUs, Chrome did not take the drag or the
   scroll (run `223732`), and in the next run lsd and trustd kept the four CPUs fully busy and Chrome drew nothing by

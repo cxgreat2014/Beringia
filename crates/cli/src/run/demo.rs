@@ -11,7 +11,7 @@
 //! BERINGIA_CHROME_FLAGS (Chrome's flags), BERINGIA_CHROME_BOOT_ARGS (XNU's boot arguments; default the desktop
 //! configuration with Metal for applications), BERINGIA_CHROME_SHOTS (screenshot times, default 120,240,360,480),
 //! BERINGIA_CHROME_EXTRA_PATCH (more image-patch commands, each taking the mount point from "$MNT"),
-//! BERINGIA_ICON_CACHES=1 (experimental: the icon caches of an earlier run), BERINGIA_FS_DRIVES (NAME=PATH;... as
+//! BERINGIA_FS_DRIVES (NAME=PATH;... as
 //! macOS volumes through BeringiaFS), BERINGIA_SSH_KEY (a private key whose .pub goes into authorized_keys; then keys
 //! only, unless BERINGIA_SSH_PASSWORDS=1), BERINGIA_SHARES (Windows folders over SMB; default the Windows Desktop when
 //! macOS takes no password over ssh; "none" for none).
@@ -239,9 +239,6 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
     let extra = var("BERINGIA_CHROME_EXTRA_PATCH");
     if !extra.is_empty() {
         patch += &format!(" && {extra}");
-    }
-    if !matches!(var("BERINGIA_ICON_CACHES").as_str(), "" | "0") {
-        patch += &format!(" && tools/disk/icon-caches.sh install {mnt}");
     }
     // Windows folders: this run's account and password now, smbd once the network is up. The default share (the
     // Windows Desktop, read-write) only when macOS takes no password over ssh; BERINGIA_SHARES set is honoured.

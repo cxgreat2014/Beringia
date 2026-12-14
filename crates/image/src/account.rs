@@ -78,8 +78,8 @@ pub fn uuid5_dns(name: &str) -> String {
     )
 }
 
-/// The account's GeneratedUID: the same in every image built for the same name (tools/disk/icon-caches.sh relies on it,
-/// as on the account directory under /private/var/folders it names).
+/// The account's GeneratedUID: the same in every image built for the same name (the account directory under
+/// /private/var/folders is named by it).
 pub fn account_guid(name: &str) -> String {
     uuid5_dns(&format!("beringia.user.{name}"))
 }

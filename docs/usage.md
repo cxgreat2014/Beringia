@@ -445,13 +445,6 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   flushing the whole screen 240 times a second raised Chrome's Page Down latency from 49 to 139 ms. Then read
   without them: `BERINGIA_PERF_NO_FLUSH=1` for `chrome-set.sh`, `--no-flush` for fbperf by hand. The two views are
   coherent without the flush when both are write-back.
-- Icon caches (experimental, off by default): every run boots a fresh copy of the golden image, so iconservicesagent
-  renders every icon again on the CPU Metal device for minutes after the boot. `sudo tools/disk/icon-caches.sh
-  harvest RUN_ID` keeps a finished run's caches in `$BERINGIA_WORK/icon-caches/25A353` (Apple's software's output:
-  never in the repository), and the image patch `tools/disk/icon-caches.sh install "$MNT"` puts them into a run's
-  copy (1.9 GB in about 10 s); `BERINGIA_ICON_CACHES=1` makes `beringia demo chrome` do that. It does not help yet:
-  iconservicesagent throws the installed store away and builds its own, and the tool's first version broke a run's
-  login ([current-issues.md](current-issues.md#performance)).
 - Where a boot's time goes: `tools/perf/boot-timeline.py RUN_DIR` puts the run's console, its harvested unified log
   (`macos-logs/`), the loader's statistics and, with `--frames` and `--gpud-log`, the screenshots and the presents on
   one clock, the guest's `mach_absolute_time`: when the kernel, launchd, WindowServer, loginwindow (each login state),
