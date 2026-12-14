@@ -68,5 +68,7 @@ fn main() {
         .compile("bgr_server");
     println!("cargo:rustc-link-search=native={}", bridge.display());
     println!("cargo:rustc-link-lib=dylib=xnu_m2v");
-    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{}", bridge.display());
+    // beside the program: cargo xtask gpud puts libxnu_m2v.so in BERINGIA_GPUD_OUT with it, which goes whole into a
+    // release; a path of the building machine would not be there on a user's
+    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");
 }

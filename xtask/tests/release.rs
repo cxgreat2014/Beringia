@@ -194,6 +194,24 @@ fn the_runtime_has_what_a_runs_network_and_folders_need() {
     assert_eq!(masked_file().lines().collect::<Vec<_>>(), MASKED.to_vec());
 }
 
+/// G5c.3: a prebuilt program finds its libraries beside it, not where the building machine had them (job
+/// g5c3-newmachine-7: beringia-gpud's RUNPATH was /home/<builder>/beringia-work/gpu/dzn/m2v-bridge/target/release).
+#[test]
+fn a_runpath_of_the_building_machine_is_refused() {
+    use xtask::release::foreign_runpath;
+    let built = " 0x000000000000001d (RUNPATH)            Library runpath: [/home/b/beringia-work/gpu/dzn/m2v-bridge/target/release]\n";
+    assert_eq!(
+        foreign_runpath(built).as_deref(),
+        Some("/home/b/beringia-work/gpu/dzn/m2v-bridge/target/release")
+    );
+    assert_eq!(foreign_runpath(" 0x1d (RUNPATH)  Library runpath: [$ORIGIN]\n"), None);
+    assert_eq!(
+        foreign_runpath(" 0x0f (RPATH)  Library rpath: [$ORIGIN/../lib:/opt/x]\n").as_deref(),
+        Some("/opt/x")
+    );
+    assert_eq!(foreign_runpath(" 0x01 (NEEDED)  Shared library: [libc.so.6]\n"), None);
+}
+
 /// G5c.1: the runtime names its packages in /opt/beringia/PACKAGES, one a line (an update installs the missing ones).
 #[test]
 fn the_packages_file_lists_every_package() {

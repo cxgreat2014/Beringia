@@ -241,6 +241,11 @@ fn try_build(root: &Path) -> Result<(), String> {
     let gpud = out.join("beringia-gpud");
     let _ = std::fs::remove_file(&gpud);
     std::fs::copy(release.join("beringia-gpud"), &gpud).map_err(|e| format!("{}: {e}", gpud.display()))?;
+    // the bridge beside the programs that load it (their RUNPATH is $ORIGIN): the directory is whole by itself, on
+    // this machine and in a release (build/gpud)
+    let lib = out.join("libxnu_m2v.so");
+    let _ = std::fs::remove_file(&lib);
+    std::fs::copy(bridge.join("libxnu_m2v.so"), &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
     for g in GONE {
         let _ = std::fs::remove_file(out.join(g));
     }
@@ -282,7 +287,7 @@ fn try_build(root: &Path) -> Result<(), String> {
             Link::Bridge => {
                 c.arg(format!("-L{}", bridge.display()))
                     .arg("-lxnu_m2v")
-                    .arg(format!("-Wl,-rpath,{}", bridge.display()));
+                    .arg("-Wl,-rpath,$ORIGIN");
             }
         }
         c.arg("-lm").arg("-o").arg(out.join(p.name));

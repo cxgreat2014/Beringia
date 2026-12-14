@@ -246,6 +246,17 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
     v
 }
 
+/// From `readelf -d`'s output: the first RUNPATH or RPATH directory that is not under `$ORIGIN`. A path of the
+/// building machine (/home/<builder>/...) is not on a user's, and leaks the builder's name besides.
+pub fn foreign_runpath(dynamic: &str) -> Option<String> {
+    dynamic
+        .lines()
+        .filter(|l| l.contains("(RUNPATH)") || l.contains("(RPATH)"))
+        .filter_map(|l| Some(l.split_once('[')?.1.split_once(']')?.0.to_string()))
+        .flat_map(|p| p.split(':').map(str::to_string).collect::<Vec<_>>())
+        .find(|d| !d.is_empty() && !d.starts_with("$ORIGIN"))
+}
+
 /// SHA256SUMS's line for a file (sha256sum's text form).
 pub fn sums_line(digest: &str, name: &str) -> String {
     format!("{digest}  {name}\n")
@@ -473,6 +484,33 @@ fn check(pkg: &Path) -> Result<(), String> {
         }
         if !dir.join("opt/beringia/PACKAGES").is_file() {
             return Err("no opt/beringia/PACKAGES".into());
+        }
+        // every program and library of the package finds its libraries on a user's machine
+        let elfs = cmd_out(
+            "find",
+            &[
+                &dir.join("opt/beringia/prebuilt").to_string_lossy(),
+                "-type",
+                "f",
+                "-size",
+                "+1k",
+            ],
+        )?;
+        for f in String::from_utf8_lossy(&elfs).lines() {
+            let mut magic = [0u8; 4];
+            let is_elf = fs::File::open(f)
+                .and_then(|mut h| std::io::Read::read_exact(&mut h, &mut magic))
+                .is_ok()
+                && magic == *b"\x7fELF";
+            if !is_elf {
+                continue;
+            }
+            let d = cmd_out("readelf", &["-d", f]).unwrap_or_default();
+            if let Some(p) = foreign_runpath(&String::from_utf8_lossy(&d)) {
+                return Err(format!(
+                    "{f}: its libraries are looked for in {p}, a path of the building machine"
+                ));
+            }
         }
         if !dir
             .join("opt/beringia/kernel")
