@@ -38,8 +38,9 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   Windows side, the daemons, the entries, the image and the kernel's and the kernel collection's build); steps 7 to 9
   not started.
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
-  second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; the
-  windows-only mode without content. The order (the user, 2026-12-15): the windows-only mode,
+  second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
+  memory doubled, and a window that never saw the relay's surface (both 2026-12-15, [current issues](docs/current-issues.md)).
+  The windows-only mode is done (runq `20261215-081418`). The order (the user, 2026-12-15): the windows-only mode (done),
   migration steps 7 to 9, the rest of A (with these problems), then B (installing on a new machine, the release), C
   (sound's latency, the microphone), D (the rest).
 

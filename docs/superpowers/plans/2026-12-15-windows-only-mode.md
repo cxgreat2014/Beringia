@@ -12,6 +12,8 @@
 
 现在的做法（显示器 2 当主显示器，`Arrangement::d2_main`）去掉：WindowServer 对主显示器换了一条画法，我们的设备拿不到画面（runq `20261215-011807`）。
 
+**状态（2026-12-15）：** 完成。tmp/windows-only `7999081`..`613ddc0`；验收 runq `20261215-081418`：整窗端到端 26 PASS，纯独立窗口全部 PASS（显示器 2 104.6 帧/秒），无边框那次开机因 gpud 在 dzn 里崩溃、重跑那次因窗口看不到 relay 的 surface 而未跑完（两者都与本计划的改动无关，见 `docs/current-issues.md`）。裁定见台账 `r0/scratchpad/sdd/2026-12-15-windows-only/progress.md`。
+
 **Tech Stack:** Rust（`crates/displays`、`crates/displays-agent`、`crates/windows`、`crates/app`），`tests/acceptance/seamless.sh`。
 
 **Spec:** `docs/superpowers/plans/2026-12-13-borderless-windows.md`（方案 B 的几何、Task 8 的验收项）；r0 `scratchpad/sdd/2026-12-14-gui-v1/questions.md` 的 Q-B2（方案 A）；
@@ -50,15 +52,15 @@
   `Msg::Layout { win_virtual, desktop, dpi, mode }`，线上格式 `layout VX VY VW VH DX DY DW DH DPI MODE`，MODE 为 `borderless` 或 `windows`。
 - `arrange` 不再看 `desktop` 是否为空：两种模式都是显示器 1 在 (0,0)、显示器 2 在 (d1_w, 0)。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `windows_only_is_the_borderless_arrangement`：`d1 1280×800`、虚拟屏幕 `(0,0,2560,1440)`、dpi 96，`mode Windows` 与 `mode Borderless` 的 `arrange` 结果相同，`d1 (0,0)`、`d2 (1280,0)`。
   - `the_notional_desktop_is_display_1_at_the_work_area`：`notional_desktop(Rect{x:0,y:0,w:2560,h:1400}, 144, 1280, 800) == Rect{x:0,y:0,w:1920,h:1200}`。
   - `a_left_secondary_monitor_keeps_the_notional_desktop_on_the_primary`：虚拟屏幕 `(-1920,0,3840,1080)`、工作区 `(0,0,1920,1040)`、dpi 96、`d1 1280×800`：`d1_to_d2` 把显示器 1 的 (100,100) 换到显示器 2 的 `(1280 + 1920 + 100, 100)`。
   - `proto.rs`：`layout_carries_the_mode`（两种 MODE 往返不变）；`a_layout_without_its_mode_is_refused`（9 个字段报错）。
-- [ ] **Step 2:** `cargo test -p beringia-displays`，预期：编译失败（没有 `Mode`、`notional_desktop`）。
-- [ ] **Step 3:** 按 Interfaces 实现；删掉 `d2_main` 与它唯一的测试，`grep -rn d2_main crates` 为空。
-- [ ] **Step 4:** `cargo test -p beringia-displays`，预期全部通过。
-- [ ] **Step 5:** 提交 `feat(displays): the windows-only mode keeps display 1 main, around a notional desktop`。
+- [x] **Step 2:** `cargo test -p beringia-displays`，预期：编译失败（没有 `Mode`、`notional_desktop`）。
+- [x] **Step 3:** 按 Interfaces 实现；删掉 `d2_main` 与它唯一的测试，`grep -rn d2_main crates` 为空。
+- [x] **Step 4:** `cargo test -p beringia-displays`，预期全部通过。
+- [x] **Step 5:** 提交 `feat(displays): the windows-only mode keeps display 1 main, around a notional desktop`。
 
 ### Task 2: 代理把显示器 1 的窗口搬到显示器 2，并报显示器 1 的菜单
 
@@ -77,17 +79,17 @@
   - `Msg::Windows1 { seq: u64, list: Vec<Win> }`，线上格式 `windows1 SEQ N` 后跟 N 行 `w …`（与 `windows` 相同）。
 - 行为：`mode Windows` 时，每次 `poll` 对 `to_carry` 的每个窗口发一次移动（目标是 `d1_to_d2`，名义桌面换算），同一 wid 在它留在显示器 2 期间不再搬；`menus_on` 有变化时发 `windows1`。`mode Borderless` 时两者都不做。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `logic.rs`：`only_layer_0_windows_of_display_1_are_carried`（layer 0 的窗口在内；桌面图层（负 layer）、Dock 20、菜单栏 24、显示器 2 上的窗口都不在）；
     `display_1_menus_are_the_menu_bar_and_what_opens_from_it`（layer 24、25、101 在内；0、20、21 不在）。
   - `agent.rs`：`windows_mode_moves_a_new_window_to_display_2`（虚拟屏幕 `(0,0,1920,1080)`、工作区 `(0,0,1920,1040)`、dpi 96、`d1 1280×800`：显示器 1 上 (100,100) 的窗口收到移动到 `(1380,100)`）；
     `an_alert_on_display_1_is_carried_too`（layer 0、无标题的小窗口同样被搬）；`a_carried_window_is_not_moved_again`（第二次 `poll` 不再发移动）；
     `borderless_mode_carries_nothing_by_itself`；`windows_mode_reports_display_1s_menus`（`windows1 1 2` 后跟菜单栏与一个菜单）。
   - `proto.rs`：`windows1_round_trips`。
-- [ ] **Step 2:** `cargo test -p beringia-displays -p beringia-displays-agent`，预期：编译失败。
-- [ ] **Step 3:** 实现。搬运用已有的按窗口编号找 AX 窗口（`962bb97`）与 `Action::Move`。
-- [ ] **Step 4:** 同一条命令，预期全部通过；`cargo xtask macos` 能编出代理。
-- [ ] **Step 5:** 提交 `feat(displays-agent): the windows-only mode carries display 1's windows and reports its menus`。
+- [x] **Step 2:** `cargo test -p beringia-displays -p beringia-displays-agent`，预期：编译失败。
+- [x] **Step 3:** 实现。搬运用已有的按窗口编号找 AX 窗口（`962bb97`）与 `Action::Move`。
+- [x] **Step 4:** 同一条命令，预期全部通过；`cargo xtask macos` 能编出代理。
+- [x] **Step 5:** 提交 `feat(displays-agent): the windows-only mode carries display 1's windows and reports its menus`。
 
 ### Task 3: Windows 一侧：藏起桌面窗口，显示器 1 的菜单做成独立窗口，指针按显示器分发
 
@@ -106,16 +108,16 @@
 - `app.rs`：`Mode::Windows` 时桌面窗口一直隐藏；`Geometry` 的 `Inputs.desktop` 取 `notional_desktop(主显示器工作区, 桌面窗口所在显示器的 DPI, d1_w, d1_h)`，`mode Windows`；
   `vail::DESKTOP` 的帧交给 `side.show_d1(gpu, view, &s)`，已呈现的照常 ACK。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `display_1_menu_pieces_sit_where_the_notional_desktop_puts_them`：名义桌面 `(0,0,1280,800)`、dpi 96，显示器 1 的菜单栏 `(0,0,1280,24)` 切成 `src (0,0,1280,24)`、`dst (0,0,1280,24)`、`display 1`。
   - `menubar_hidden_drops_the_bar_but_keeps_open_menus`：layer 24 的去掉，layer 101 的菜单留下。
   - `a_menu_is_cut_whole_wherever_it_opens`：贴着显示器 1 底边、向上展开的菜单 `(900,500,240,300)` 整块切出。
   - `a_press_on_a_display_1_piece_goes_to_display_1_points`：`Over::Piece1(7)` 上按下，先 `raise 7`，再 `pointer` 给显示器 1 的点。
   - `the_pointer_over_nothing_sends_nothing`：`Over::Nothing` 时 `Pointer::event` 返回空。
-- [ ] **Step 2:** `cargo test -p beringia-windows`，预期：编译失败。
-- [ ] **Step 3:** 实现；Windows 专属部分（`app.rs`、`pieces.rs`）用 `cargo clippy --target x86_64-pc-windows-gnu` 检查。
-- [ ] **Step 4:** `cargo test -p beringia-windows` 通过，两个平台 clippy 无警告。
-- [ ] **Step 5:** 提交 `feat(windows): the windows-only mode: no desktop window, display 1's menus as windows of their own`。
+- [x] **Step 2:** `cargo test -p beringia-windows`，预期：编译失败。
+- [x] **Step 3:** 实现；Windows 专属部分（`app.rs`、`pieces.rs`）用 `cargo clippy --target x86_64-pc-windows-gnu` 检查。
+- [x] **Step 4:** `cargo test -p beringia-windows` 通过，两个平台 clippy 无警告。
+- [x] **Step 5:** 提交 `feat(windows): the windows-only mode: no desktop window, display 1's menus as windows of their own`。
 
 ### Task 4: 面板里能选，文档
 
@@ -127,11 +129,11 @@
 **Interfaces:**
 - Consumes: 配置键 `display.mode` 的三个值（`crates/core/src/config.rs:147`）。
 
-- [ ] **Step 1:** 写失败的测试 `the_window_mode_offers_windows_only`：配置 → 显示 → 窗口模式有三个选项（整窗、无边框、独立窗口），选“独立窗口”后 backend 收到 `display.mode windows`，macOS 运行中时计入“重启后生效”。
-- [ ] **Step 2:** `cargo test -p beringia-app --test screens`，预期 FAIL。
-- [ ] **Step 3:** 实现；新文案的字若不在 500–800 的 Noto 子集里，按 `crates/app/README.md` 重做子集（`fonts` 测试会拦）。
-- [ ] **Step 4:** `cargo test -p beringia-app` 全部通过。
-- [ ] **Step 5:** 提交 `feat(app): the windows-only mode in the panel`。
+- [x] **Step 1:** 写失败的测试 `the_window_mode_offers_windows_only`：配置 → 显示 → 窗口模式有三个选项（整窗、无边框、独立窗口），选“独立窗口”后 backend 收到 `display.mode windows`，macOS 运行中时计入“重启后生效”。
+- [x] **Step 2:** `cargo test -p beringia-app --test screens`，预期 FAIL。
+- [x] **Step 3:** 实现；新文案的字若不在 500–800 的 Noto 子集里，按 `crates/app/README.md` 重做子集（`fonts` 测试会拦）。
+- [x] **Step 4:** `cargo test -p beringia-app` 全部通过。
+- [x] **Step 5:** 提交 `feat(app): the windows-only mode in the panel`。
 
 ### Task 5: 真机验收（一个排队任务）、合入
 
@@ -139,14 +141,14 @@
 - Modify: `tests/acceptance/seamless.sh`（`SEAMLESS_MODE=windows` 的检查项）
 - Create（r0，不入库）：`r0/scratchpad/sdd/2026-12-15-windows-only/job.sh`
 
-- [ ] **Step 1:** `seamless.sh` 的 windows 模式改为这些检查项（每项 `PASS/FAIL/SKIP`）：
+- [x] **Step 1:** `seamless.sh` 的 windows 模式改为这些检查项（每项 `PASS/FAIL/SKIP`）：
   - `desktop-hidden`：桌面窗口不可见；
   - `carry-new`：新开的 TextEdit 窗口无需拖动就成为一个 Windows 窗口；
   - `apps`：TextEdit、计算器、Finder 各有一个 Windows 窗口；
   - `rate`：动画测试窗口在显示器 2 上，60 秒平均不低于 60 帧/秒；
   - `menubar`：菜单栏是一个 Windows 窗口；`menu-open`：经 `beringia exec` 用 AppleScript 点开 TextEdit 的“文件”菜单，菜单成为一个 Windows 窗口，按 Escape 后消失；
   - `shutdown`：在 macOS 里关机，所有窗口随之关闭。
-- [ ] **Step 2:** `job.sh`：一个任务里依次跑 `desktop`（端到端测试，整屏不退步）、`borderless`（已有的检查项全部 PASS）、`windows`（上面各项），并带上[合并排查计划](2026-12-15-combined-investigations.md)第 1 节的被动采集。合入前确认没有加载的模块、队列为空。
-- [ ] **Step 3:** `r0/runq.sh submit --name windows-only-acceptance --slot whole -- bash job.sh`；预期三种模式全部 PASS。未达标的写进 `docs/current-issues.md`（附数据），不放宽门槛。
-- [ ] **Step 4:** 更新 `docs/current-issues.md`（关掉 windows-only 那一行或改写）、`docs/plan.md` 的 A5-A8 行、无边界计划的状态行、工作顺序第 7 项；实验台账记一行。
-- [ ] **Step 5:** 门控 `gates ok=1` 后快进合入 main，推送；删除 `tmp/windows-only`。
+- [x] **Step 2:** `job.sh`：一个任务里依次跑 `desktop`（端到端测试，整屏不退步）、`borderless`（已有的检查项全部 PASS）、`windows`（上面各项），并带上[合并排查计划](2026-12-15-combined-investigations.md)第 1 节的被动采集。合入前确认没有加载的模块、队列为空。
+- [x] **Step 3:** `r0/runq.sh submit --name windows-only-acceptance --slot whole -- bash job.sh`；预期三种模式全部 PASS。未达标的写进 `docs/current-issues.md`（附数据），不放宽门槛。
+- [x] **Step 4:** 更新 `docs/current-issues.md`（关掉 windows-only 那一行或改写）、`docs/plan.md` 的 A5-A8 行、无边界计划的状态行、工作顺序第 7 项；实验台账记一行。
+- [x] **Step 5:** 门控 `gates ok=1` 后快进合入 main，推送；删除 `tmp/windows-only`。

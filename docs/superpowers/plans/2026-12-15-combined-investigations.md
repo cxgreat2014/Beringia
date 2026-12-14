@@ -32,6 +32,14 @@
 
 ---
 
+## 2026-12-15 加入的两项（纯独立窗口模式的验收开机里发现）
+
+- **gpud 在 dzn 里崩溃，同时虚拟机内存一分钟里翻倍**（`docs/current-issues.md`）：和第 3 项（内存）、第 4d 项（拖动慢）一起查。
+  长会话第 1 项（拖动）前后各记一次 gpud 的 GPU 内存（`/proc/<gpud>/status` 的 VmRSS 与 dzn 的分配统计）；
+  任务开始前给 gpud 打开 core dump（`ulimit -c unlimited` 与 `core_pattern`），崩溃时收 core 与 dzn 的源码行。
+- **窗口看不到 relay 的 surface**（`docs/current-issues.md`）：短开机部分连着开机，正是它出现的条件；
+  每次记下窗口打开的段名、relay 的就绪时间和上一个 relay 的结束时间。
+
 ## 第 1 节：被动采集（挂在本来就要做的开机上）
 
 ### Task 1: 采集脚本 `r0/scratchpad/sdd/2026-12-15-investigations/passive.sh`
