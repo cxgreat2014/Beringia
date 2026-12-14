@@ -56,6 +56,9 @@ pub const PACKAGES: &[&str] = &[
     "e2fsprogs",
     "dosfstools",
     "sudo",
+    // beringia setup's kdk.import: the KDK's disk image, its package's signature (tools/beringia/kdk.py)
+    "7zip",
+    "openssl",
     "ca-certificates",
     "curl",
     "aria2",

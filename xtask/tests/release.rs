@@ -167,3 +167,15 @@ fn the_release_is_the_programs_version() {
     let e = check_version("0.9.0-rc1", "0.1.0").unwrap_err();
     assert!(e.contains("0.1.0"), "{e}");
 }
+
+/// G5c.3: what `beringia setup` runs on a new machine is in the runtime: 7z opens the KDK's disk image and openssl
+/// checks its package's signature (tools/beringia/kdk.py); the toolchain's host packages (scripts/toolchain/setup.sh).
+#[test]
+fn the_runtime_has_what_setup_runs() {
+    use xtask::release::PACKAGES;
+    for p in [
+        "7zip", "openssl", "gawk", "tcsh", "pax", "unifdef", "clang-21", "lld-21", "git",
+    ] {
+        assert!(PACKAGES.contains(&p), "{p} is not in PACKAGES");
+    }
+}
