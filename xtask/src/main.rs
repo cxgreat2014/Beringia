@@ -46,9 +46,12 @@ fn main() {
     }
 }
 
-/// The repository's root: xtask's own directory's parent.
+/// The repository's root: xtask's own directory's parent. `cargo xtask` (cargo run) gives the manifest's directory to
+/// this run; the compiled-in one is only the fallback, since worktrees that share a target directory share this binary.
 fn root() -> PathBuf {
-    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let here = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     here.parent().map(PathBuf::from).unwrap_or(here)
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! With the `client` feature: xnulinux's client.c through c/client_glue.c (BERINGIA_XNULINUX_REMOTE: xnulinux's
 //! gpu/xnu-m2v-remote, patched, with gen.py's output; the same checkout beringia-gpud's server feature uses).
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=BERINGIA_XNULINUX_REMOTE");
@@ -22,7 +22,10 @@ fn main() {
         client.display()
     );
     println!("cargo:rerun-if-changed={}", client.display());
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // the manifest's directory as cargo gives it to this run, not as it was when the script was compiled: worktrees
+    // that share a target directory share this script's binary, and a compiled-in path names another tree
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("../..");
     cc::Build::new()
         .file("c/client_glue.c")
         .include("c")

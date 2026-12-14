@@ -4,7 +4,7 @@
 //! patches/xnulinux applied and gen_server.inc made by its gen.py; BERINGIA_M2V_BRIDGE: the directory of
 //! libxnu_m2v.so built for Linux). Without the feature nothing of this is needed. Always: c/reference.c, the C side's
 //! definitions for the tests (src/cref.rs).
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn need(var: &str, what: &str) -> PathBuf {
     match std::env::var_os(var) {
@@ -19,7 +19,10 @@ fn main() {
     for f in ["c/server_glue.c", "c/hooks.h", "c/glue.h", "c/reference.c"] {
         println!("cargo:rerun-if-changed={f}");
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // the manifest's directory as cargo gives it to this run, not as it was when the script was compiled: worktrees
+    // that share a target directory share this script's binary, and a compiled-in path names another tree
+    let root =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("../..");
     // the C side's definitions, for the tests that check the Rust against them (src/cref.rs)
     for h in [
         "native/include/beringia/ring.h",
