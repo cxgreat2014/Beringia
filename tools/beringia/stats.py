@@ -12,10 +12,11 @@ them into the sample:
 
 Memory as Activity Monitor counts it: App = anonymous less purgeable, Wired, Compressed = the pages the compressor
 occupies, Cached files = file-backed and purgeable, Used = App + Wired + Compressed. A value no line gave is left out
-(the window shows a dash), never guessed. Per-core load is not in it yet (the host module's per-CPU counters are not
-exported; plan G2.3): "cores" is empty.
+(the window shows a dash), never guessed. "cores" is each hosted CPU's load from the Linux side (Cores); empty when
+it cannot be read.
 """
 import json
+import pathlib
 import re
 import subprocess
 import sys
@@ -103,17 +104,63 @@ class State:
         return None
 
 
+class Cores:
+    """Per-core load in %, one value per hosted CPU. Each hosted CPU is a Linux thread on its own Linux CPU, from
+    beringia_host's linux_cpu= for ncpus= (native/linux/host/cpu.c:112-114), and the thread sleeps while XNU idles
+    (bh_idle, cpu.c:955; idle_poll_us is 0, so no poll first): that Linux CPU's busy share between two readings of
+    /proc/stat is the core's load. [] when there is no earlier reading or no run of this instance."""
+
+    def __init__(self, instance, stat="/proc/stat", modules="/sys/module"):
+        self.stat = pathlib.Path(stat)
+        self.params = pathlib.Path(modules) / f"beringia_host{instance or ''}" / "parameters"
+        self.prev = None
+
+    def _placement(self):
+        try:
+            first = int((self.params / "linux_cpu").read_text())
+            count = int((self.params / "ncpus").read_text())
+        except (OSError, ValueError):
+            return None
+        return range(first, first + count)
+
+    def _times(self, cpus):
+        want = {f"cpu{n}" for n in cpus}
+        out = {}
+        try:
+            for line in self.stat.read_text().splitlines():
+                f = line.split()
+                if f and f[0] in want:
+                    v = [int(x) for x in f[1:9]]        # user nice system idle iowait irq softirq steal
+                    out[f[0]] = (sum(v), v[3] + v[4])   # guest time is in user already
+        except (OSError, ValueError):
+            return None
+        return [out.get(f"cpu{n}") for n in cpus]
+
+    def sample(self):
+        cpus = self._placement()
+        now = self._times(cpus) if cpus else None
+        prev, self.prev = self.prev, (cpus, now)
+        if not now or None in now or not prev or prev[0] != cpus or not prev[1] or None in prev[1]:
+            return []
+        out = []
+        for (t1, i1), (t0, i0) in zip(now, prev[1]):
+            dt = t1 - t0
+            out.append(round(100.0 * (dt - (i1 - i0)) / dt, 1) if dt > 0 else 0.0)
+        return out
+
+
 def run(beringia, instance):
     """Streams samples until the session ends (macOS stops, or the caller is killed); exit status 0 if any came."""
     cmd = [sys.executable, "-I", beringia, "-i", str(instance), "exec", "-n", "--", "/bin/zsh", "-f", "-c", GUEST]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
-    state, any_sample = State(), False
+    state, cores, any_sample = State(), Cores(instance), False
     assert proc.stdout is not None
     try:
         for line in proc.stdout:
             sample = state.feed(line.rstrip("\n"))
             if sample is not None:
                 any_sample = True
+                sample["cores"] = cores.sample()
                 print(json.dumps(sample), flush=True)
     except (BrokenPipeError, KeyboardInterrupt):
         pass

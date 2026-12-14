@@ -48,6 +48,7 @@ pub static STRINGS: Strings = Strings {
     system: "System",
     idle: "Idle",
     per_core: "Per core",
+    per_core_why: "Per-core load could not be read: this run's CPU placement is not readable",
     allocated: "Allocated",
     pressure: "Memory pressure",
     pressure_low: "low",

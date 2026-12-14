@@ -48,6 +48,7 @@ pub static STRINGS: Strings = Strings {
     system: "系统",
     idle: "空闲",
     per_core: "每个核心",
+    per_core_why: "各核心的负载读不到：这次运行的处理器位置不可读",
     allocated: "分配",
     pressure: "内存压力",
     pressure_low: "低",

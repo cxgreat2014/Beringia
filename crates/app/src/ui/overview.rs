@@ -675,10 +675,19 @@ fn cpu_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
     }
     // "每个核心" and the bars sit at the bottom
     let bars = Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 22.0), c.max);
+    let cores_now = f.map(|f| f.cores.clone()).unwrap_or_default();
+    if cores_now.is_empty() {
+        // not read (no run, or its CPUs' placement unreadable): a dash with the reason, not bars at zero
+        let lab = rich(format!("{} {}", s.per_core, s.unknown), 10.0, Weight::Regular, p.text2);
+        let h = kit::measure(ui, lab.clone()).y;
+        let r = kit::label_at(ui, Pos2::new(c.left(), bars.top() - 4.0 - h), lab);
+        ui.interact(r, ui.scope_id().with("per-core-why"), Sense::hover())
+            .on_hover_text(s.per_core_why);
+        return;
+    }
     let lab = rich(s.per_core, 10.0, Weight::Regular, p.text2);
     let h = kit::measure(ui, lab.clone()).y;
     kit::label_at(ui, Pos2::new(c.left(), bars.top() - 4.0 - h), lab);
-    let cores_now = f.map(|f| f.cores.clone()).unwrap_or_default();
     let n = cores_now.len().max(cores as usize).max(1);
     let w = (bars.width() - 3.0 * (n - 1) as f32) / n as f32;
     for i in 0..n {

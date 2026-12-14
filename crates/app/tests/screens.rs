@@ -290,6 +290,24 @@ fn memory_below_the_reservation() {
     assert_eq!(h.state().backend_actions(), vec![Action::ReserveMemory(10)]);
 }
 
+/// Per-core load that could not be read is a dash with the reason, not bars at zero ("no invented numbers").
+#[test]
+fn per_core_unknown_is_a_dash() {
+    let mut a = app("demo_running.json", true);
+    if let Some(f) = a.model.figures.as_mut() {
+        f.cores.clear();
+    }
+    let mut h = harness(a);
+    {
+        let m = &mut h.state_mut().model;
+        if let Some(f) = m.figures.as_mut() {
+            f.cores.clear();
+        }
+    }
+    h.run();
+    has(&h, &["每个核心 —"]);
+}
+
 /// G3.3: snapshots are taken, deleted and restored (restoring after a yes) only while macOS is off.
 #[test]
 fn snapshots() {

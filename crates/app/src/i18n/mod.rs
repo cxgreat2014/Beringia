@@ -58,6 +58,7 @@ pub struct Strings {
     pub system: &'static str,
     pub idle: &'static str,
     pub per_core: &'static str,
+    pub per_core_why: &'static str,
     pub allocated: &'static str,
     pub pressure: &'static str,
     pub pressure_low: &'static str,

@@ -77,5 +77,47 @@ class Parse(unittest.TestCase):
         self.assertNotIn("pressure", out)
 
 
+
+class Cores(unittest.TestCase):
+    """Per-core load: each hosted CPU is a Linux thread on its own Linux CPU (beringia_host's linux_cpu= and ncpus=,
+    native/linux/host/cpu.c:112-114) that sleeps while XNU idles (bh_idle, cpu.c:955; idle_poll_us 0, no poll):
+    that Linux CPU's busy share is the core's load."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        params = self.root / "beringia_host" / "parameters"
+        params.mkdir(parents=True)
+        (params / "linux_cpu").write_text("1\n")
+        (params / "ncpus").write_text("2\n")
+        self.stat = self.root / "stat"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, cpu1, cpu2):
+        # user nice system idle iowait irq softirq steal guest guest_nice
+        self.stat.write_text("cpu  9 9 9 9 9 9 9 9 0 0\ncpu0 5 0 5 90 0 0 0 0 0 0\n"
+                             f"cpu1 {cpu1}\ncpu2 {cpu2}\ncpu3 1 0 1 98 0 0 0 0 0 0\nintr 1 2\n")
+
+    def cores(self, instance=0):
+        return stats.Cores(instance, stat=self.stat, modules=self.root)
+
+    def test_the_hosted_cpus_busy_share_since_the_last_reading(self):
+        c = self.cores()
+        self.write("100 0 100 800 0 0 0 0 0 0", "0 0 0 1000 0 0 0 0 0 0")
+        self.assertEqual(c.sample(), [], "the first reading has nothing to compare with")
+        # cpu1: +30 user +10 system +60 idle; cpu2: +5 irq +95 idle +0 (iowait counts as idle)
+        self.write("130 0 110 860 0 0 0 0 0 0", "0 0 0 1090 5 5 0 0 0 0")
+        self.assertEqual(c.sample(), [40.0, 5.0])
+
+    def test_no_run_no_cores(self):
+        self.write("1 0 1 98 0 0 0 0 0 0", "1 0 1 98 0 0 0 0 0 0")
+        c = self.cores(instance=1)          # beringia_host1 is not loaded
+        self.assertEqual(c.sample(), [])
+        self.assertEqual(c.sample(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
