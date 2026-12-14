@@ -119,7 +119,7 @@ owner=$(stat -c %U "$root")
 bch() { timeout 90 runuser -u "$owner" -- "$BERINGIA_CLI" --chan "$BERINGIA_CHAN_DEV" --wait 60 "$@"; }
 if [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res beringia-exec SKIP "no $BERINGIA_CHAN_DEV (a host module without the console channel)"
-elif ! grep -q 'chan-daemon\.py' "$rd/meta.txt"; then
+elif ! grep -q 'chan-daemon' "$rd/meta.txt"; then    # beringia image patch chan-daemon (chan-daemon.py before 164e45f)
 	res beringia-exec SKIP "no beringia-chand in the image (tools/beringia/build.sh)"
 else
 	bch exec -n uname -a > "$out/beringia-exec.txt" 2>&1
