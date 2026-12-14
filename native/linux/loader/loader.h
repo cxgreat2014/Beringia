@@ -27,7 +27,7 @@ struct ldr {
 	u32 fb_width, fb_height;        /* the boot framebuffer (fb=WxH), XRGB8888; 0: none */
 	u32 fb_stride;                  /* bytes per row */
 	u64 fb_pa, fb_size;             /* taken from the top of the low carve-out, outside XNU's RAM */
-	u64 sym_vstart, sym_stack, sym_hook, sym_shared;     /* slid virtual addresses */
+	u64 sym_vstart, sym_stack, sym_hook, sym_shared, sym_call_away;     /* slid virtual addresses */
 	struct beringia_shared *shared; /* host address of XNU's beringia_shared */
 	unsigned int ncpus;
 	int linux_cpu;                  /* Linux CPU that runs hosted CPU 0; CPU i runs on linux_cpu + i */

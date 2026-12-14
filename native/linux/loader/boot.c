@@ -413,7 +413,7 @@ int ldr_boot_build(const char *cmdline)
 	ba->Version = kBootArgsVersion2;
 	ba->efiMode = kBootArgsEfiMode64;
 	/*
-	 * The command line: [pmd0=RAMDISK ]user args beringia_hc=ENTRY[ rd=md0]. pmd0 goes first because XNU's memdev
+	 * The command line: [pmd0=RAMDISK ]user args beringia_hc=ENTRY[ beringia_hca=AWAY][ rd=md0]. pmd0 goes first because XNU's memdev
 	 * scans only the first 256 bytes of it by hand; rd=md0 goes last so a root the user names wins. beringia_hc:
 	 * BeringiaDisk uses the exported PE_parse_boot_argn KPI instead of importing the kernel's non-KPI beringia_call;
 	 * it is exactly the entry address fill_shared writes to beringia_hook, in the host-module mapping shared with XNU.
@@ -428,8 +428,18 @@ int ldr_boot_build(const char *cmdline)
 		if (added < 0 || (size_t)added >= room)
 			return -E2BIG;
 		used = added;
-		added = snprintf(ba->CommandLine + used, room - used, "%s %s=%#llx%s", cmdline,
-		    BERINGIA_HOSTCALL_BOOT_ARG, (unsigned long long)bh_hostcall_entry(), ldr.ramdisk_size ? " rd=md0" : "");
+		added = snprintf(ba->CommandLine + used, room - used, "%s %s=%#llx", cmdline,
+		    BERINGIA_HOSTCALL_BOOT_ARG, (unsigned long long)bh_hostcall_entry());
+		if (added >= 0 && (size_t)added < room - used) {
+			used += added;
+			/* beringia_hca: the kernel's beringia_call_away, for host calls that may wait (BeringiaDisk) */
+			added = ldr.sym_call_away ? snprintf(ba->CommandLine + used, room - used, " %s=%#llx",
+			    BERINGIA_HOSTCALL_AWAY_BOOT_ARG, (unsigned long long)ldr.sym_call_away) : 0;
+		}
+		if (added >= 0 && (size_t)added < room - used) {
+			used += added;
+			added = snprintf(ba->CommandLine + used, room - used, "%s", ldr.ramdisk_size ? " rd=md0" : "");
+		}
 		if (added < 0 || (size_t)added >= room - used) {
 			bh_logf("xnu: boot-args too long (%zu bytes available)", room);
 			return -E2BIG;

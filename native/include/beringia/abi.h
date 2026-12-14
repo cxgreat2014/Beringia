@@ -32,6 +32,10 @@
  * entry address it writes to beringia_hook as this numeric boot argument; a hosted kext may use the calling convention
  * above. It is a kernel virtual address in the shared host-module mapping, not a physical address. */
 #define BERINGIA_HOSTCALL_BOOT_ARG  "beringia_hc"
+/* The kernel's beringia_call_away(nr, a1, a2), a plain C function, published likewise (when the kernel has it) for a
+ * host call that may wait in the host, a disk request: for its duration the CPU does not hold up other CPUs' TLB
+ * shootdowns, as an idle CPU does not, and on return it takes the flushes queued meanwhile. */
+#define BERINGIA_HOSTCALL_AWAY_BOOT_ARG  "beringia_hca"
 
 enum beringia_call {
 	/* console and diagnostics */

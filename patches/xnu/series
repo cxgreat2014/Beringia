@@ -74,3 +74,5 @@ hosted/0069-beringia-privlog-1-names-the-mac-policy-that-ref.patch
 hosted/0070-sync-the-shared-abi-header-sound-host-call-48.patch
 hosted/0071-ca-client-and-unrestricted-work-intervals-need-n.patch
 hosted/0072-a-stackshot-s-waiting-cpus-yield-to-the-host.patch
+hosted/0073-sync-the-shared-headers-from-native-include-beri.patch
+hosted/0074-a-disk-request-s-cpu-does-not-hold-up-tlb-shootd.patch

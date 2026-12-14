@@ -6,6 +6,7 @@ pub const BERINGIA_ABI_VERSION: u32 = 5;
 pub const BERINGIA_KERNEL_BASE: u64 = 18446743523953737728;
 pub const BERINGIA_MAX_CPUS: u32 = 64;
 pub const BERINGIA_HOSTCALL_BOOT_ARG: &[u8; 12] = b"beringia_hc\0";
+pub const BERINGIA_HOSTCALL_AWAY_BOOT_ARG: &[u8; 13] = b"beringia_hca\0";
 pub const BERINGIA_EAGAIN: u32 = 11;
 pub const BERINGIA_ENOSYS: u32 = 38;
 pub const BERINGIA_EMSGSIZE: u32 = 90;

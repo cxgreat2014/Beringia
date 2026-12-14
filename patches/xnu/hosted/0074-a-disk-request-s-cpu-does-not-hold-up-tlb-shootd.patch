@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 14 Dec 2026 08:56:14 +0900
+Subject: [PATCH] hosted: a disk request's CPU does not hold up TLB shootdowns
+
+beringia_call_away() makes a host call that may wait in the host (BeringiaDisk's synchronous requests) with the CPU
+marked as one a TLB shootdown need not signal, as machine_idle marks an idle CPU, and takes the flushes queued
+meanwhile on return (x86_filter_TLB_coherency_interrupts). Without it every CPU that unmapped kernel memory waited for
+the I/O: 5.4 s of waiting in the first 30 s of a 26.0 boot, 21 s on 26.5.1. The loader publishes its address to kexts
+as the boot-arg beringia_hca.
+---
+ EXTERNAL_HEADERS/beringia_hosted.h |  1 +
+ osfmk/x86_64/beringia.c            | 25 +++++++++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/EXTERNAL_HEADERS/beringia_hosted.h b/EXTERNAL_HEADERS/beringia_hosted.h
+index 85ec339..9c83a35 100644
+--- a/EXTERNAL_HEADERS/beringia_hosted.h
++++ b/EXTERNAL_HEADERS/beringia_hosted.h
+@@ -60,6 +60,7 @@ beringia_cpu(void)
+ }
+ 
+ long beringia_call(unsigned long nr, unsigned long a1, unsigned long a2);
++long beringia_call_away(unsigned long nr, unsigned long a1, unsigned long a2);
+ 
+ /*
+  * A hosted CPU that waits for other CPUs with interrupts off calls this on every turn of its loop. The Linux CPU under
+diff --git a/osfmk/x86_64/beringia.c b/osfmk/x86_64/beringia.c
+index f944428..c443671 100644
+--- a/osfmk/x86_64/beringia.c
++++ b/osfmk/x86_64/beringia.c
+@@ -156,6 +156,31 @@ beringia_call(unsigned long nr, unsigned long a1, unsigned long a2)
+ 	return r;
+ }
+ 
++/*
++ * A host call that may wait in the host: a disk request (BeringiaDisk), which is one synchronous direct-I/O read or
++ * write. While the CPU is in the host it cannot answer a TLB shootdown, so every CPU that unmaps kernel memory
++ * meanwhile would spin until that I/O returns (pmap_flush_tlbs signals each CPU whose CR3 is active and waits for it):
++ * 5.4 s of such waiting in the first 30 s of a 26.0 boot, 21 s on 26.5.1, whose compressed dyld cache frees kmem on
++ * every page-in (runs 20261214-084950, 20261214-084706). So for the call the CPU counts as one a shootdown need not
++ * signal, as machine_idle marks an idle CPU (MARK_CPU_IDLE), and on return it takes the flushes queued meanwhile
++ * before anything it does could use a stale translation: x86_filter_TLB_coherency_interrupts(FALSE) marks it active
++ * and runs pmap_update_interrupt. The round trip's CR3 reload does not do that alone: XNU's kernel mappings may be
++ * global. Kexts cannot import this (no KPI exports it): the loader publishes its address as the boot-arg
++ * BERINGIA_HOSTCALL_AWAY_BOOT_ARG.
++ */
++long
++beringia_call_away(unsigned long nr, unsigned long a1, unsigned long a2)
++{
++	long r;
++
++	disable_preemption();
++	x86_filter_TLB_coherency_interrupts(TRUE);
++	r = beringia_call(nr, a1, a2);
++	x86_filter_TLB_coherency_interrupts(FALSE);
++	enable_preemption();
++	return r;
++}
++
+ /*
+  * A hosted CPU's every NMI, from idt64_nmi's hosted path: on the CPU's NMI stack (IST2), with the kernel's GS and page
+  * tables and interrupts off, and nothing else of XNU's to rely on: the CPU may be before its first thread, or in an
