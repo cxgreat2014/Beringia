@@ -47,6 +47,10 @@ pub const PACKAGES: &[&str] = &[
     "openssh-client",
     "iproute2",
     "iptables",
+    "nftables",
+    "dnsmasq-base", // the instance's DHCP and DNS (tools/net/beringia-net.sh), without dnsmasq's own service
+    "samba",        // Windows folders in macOS (tools/net/beringia-share.sh: an smbd of each instance's own)
+    "jq",
     "rsync",
     "zstd",
     "xz-utils",
@@ -99,6 +103,17 @@ pub const PACKAGES: &[&str] = &[
     "llvm-21",
     "lld-21",
 ];
+
+/// Services of those packages that must not run: Beringia starts an smbd of its own for each instance, bound to that
+/// instance's link (tools/net/beringia-share.sh); Samba's own would hold port 445 on every address first. Masked in
+/// the runtime before the packages are installed (so their installation does not start them), and by an update of the
+/// runtime from /opt/beringia/MASKED (crates/app/src/selfupdate.rs, runtime_script).
+pub const MASKED: &[&str] = &["smbd", "nmbd", "samba-ad-dc"];
+
+/// /opt/beringia/MASKED: [`MASKED`], one a line.
+pub fn masked_file() -> String {
+    MASKED.iter().map(|u| format!("{u}\n")).collect()
+}
 
 /// /opt/beringia/PACKAGES: the packages this runtime needs, one a line; the control panel's update of the runtime
 /// installs those a distribution lacks (crates/app/src/selfupdate.rs, runtime_script).
@@ -593,9 +608,10 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         ))?;
     }
     fs::create_dir_all(&rootfs).map_err(|e| e.to_string())?;
-    let layer = work
-        .join("release")
-        .join(format!("layer-{}.tar.zst", layer_key(BASE_SHA256, PACKAGES)));
+    let layer = work.join("release").join(format!(
+        "layer-{}.tar.zst",
+        layer_key(BASE_SHA256, &[PACKAGES, MASKED].concat())
+    ));
     if layer.is_file() && !a.fresh {
         eprintln!("xtask release: the packages layer {}", layer.display());
         sh(&format!(
@@ -621,8 +637,10 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             chroot(
                 &rootfs,
                 &format!(
-                    "apt-get update -q && apt-get -y -q dist-upgrade && apt-get install -y -q --no-install-recommends {} && \
+                    "mkdir -p /etc/systemd/system && for u in {}; do ln -sf /dev/null /etc/systemd/system/$u.service; done && \
+                     apt-get update -q && apt-get -y -q dist-upgrade && apt-get install -y -q --no-install-recommends {} && \
                      apt-get clean && rm -rf /var/lib/apt/lists/*",
+                    MASKED.join(" "),
                     PACKAGES.join(" ")
                 ),
             )?;
@@ -693,6 +711,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     fs::write(opt.join("PACKAGES"), packages_file()).map_err(|e| format!("PACKAGES: {e}"))?;
+    fs::write(opt.join("MASKED"), masked_file()).map_err(|e| format!("MASKED: {e}"))?;
     sh(&format!(
         "ln -sfn /opt/beringia/tools/beringia/beringia {}/usr/local/bin/beringia && chown -R 1000:1000 {}",
         q(&rootfs),

@@ -180,6 +180,20 @@ fn the_runtime_has_what_setup_runs() {
     }
 }
 
+/// G5c.3: a run's network and Windows folders on a new machine (job g5c3-newmachine-7: "dnsmasq: command not
+/// found"); Samba's own services kept off, before its installation could start them.
+#[test]
+fn the_runtime_has_what_a_runs_network_and_folders_need() {
+    use xtask::release::{masked_file, MASKED, PACKAGES};
+    for p in ["dnsmasq-base", "nftables", "samba", "jq", "iptables", "iproute2"] {
+        assert!(PACKAGES.contains(&p), "{p} is not in PACKAGES");
+    }
+    for u in ["smbd", "nmbd"] {
+        assert!(MASKED.contains(&u), "{u} is not masked");
+    }
+    assert_eq!(masked_file().lines().collect::<Vec<_>>(), MASKED.to_vec());
+}
+
 /// G5c.1: the runtime names its packages in /opt/beringia/PACKAGES, one a line (an update installs the missing ones).
 #[test]
 fn the_packages_file_lists_every_package() {

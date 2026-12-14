@@ -209,6 +209,10 @@ fn the_runtime_update_installs_what_the_new_runtime_lists() {
     );
     assert!(real.contains("apt-get install"), "{real}");
     assert!(real.contains("dpkg-query"), "only the missing ones: {real}");
+    // the services the runtime keeps off are masked before an installation could start them
+    let mask = real.find("$o/MASKED").expect("MASKED read");
+    assert!(mask < real.find("apt-get install").unwrap(), "{real}");
+    assert!(real.contains("ln -sf /dev/null"), "{real}");
     let test = runtime_script("/tmp/p.tar.zst", "/tmp/root", "/tmp/modules");
     assert!(!test.contains("apt-get"), "{test}");
 }

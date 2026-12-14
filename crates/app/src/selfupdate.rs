@@ -47,6 +47,9 @@ pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
             "\tmissing=$(while read -r p; do [ -z \"$p\" ] || dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null | ",
             "grep -q 'ok installed' || echo \"$p\"; done < \"$o/PACKAGES\")\n",
             "\tif [ -n \"$missing\" ]; then\n",
+            // the services the runtime keeps off (xtask release, MASKED), masked before their packages are installed
+            "\t\tif [ -f \"$o/MASKED\" ]; then while read -r u; do [ -z \"$u\" ] || ",
+            "ln -sf /dev/null \"/etc/systemd/system/$u.service\"; done < \"$o/MASKED\"; fi\n",
             "\t\texport DEBIAN_FRONTEND=noninteractive\n",
             "\t\tapt-get update -q && apt-get install -y -q --no-install-recommends $missing || ",
             "{ echo \"the runtime is in place; installing $missing failed\" >&2; exit 5; }\n",
