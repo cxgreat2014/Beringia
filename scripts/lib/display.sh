@@ -90,9 +90,17 @@ display_window_start() {
 	( for _ in $(seq 1200); do [ -S "$sock" ] && pgrep -f "beringia-gpud -i $inst " > /dev/null && break; sleep 0.5; done
 	  [ -S "$sock" ] || { echo "relay: gpud never listened on $sock"; exit 1; }
 	  echo "$(date +%T) beringia-relay --instance $inst"
-	  exec wsl.exe --system -u wslg -- "/mnt/wslg/distro$display_relay" --instance "$inst" --vm "$vm" --connect-timeout 60 < /dev/null
+	  exec wsl.exe --system -u wslg -- "/mnt/wslg/distro$(readlink -f "$display_relay")" --instance "$inst" --vm "$vm" --connect-timeout 60 < /dev/null
 	) >> "$dir/relay-$tag.log" 2>&1 &
 	display_relay_pid=$!
+}
+
+# gpud's shader cache (display_dzn/cache), the tree owner's, as gpud runs: a gpud that ran as root (a runtime whose
+# /opt/beringia was root's, before 66dcbbe) left it root's, and the owner's gpud then failed every device open on it.
+display_gpud_cache() {
+	local owner=$1 c=$display_dzn/cache
+	install -d -o "$owner" -g "$(id -g "$owner")" -m 0700 "$c" || return 1
+	[ -z "$(find "$c" ! -user "$owner" -print -quit 2> /dev/null)" ] || chown -R "$owner:$(id -g "$owner")" "$c"
 }
 
 display_side_start() {
@@ -100,6 +108,7 @@ display_side_start() {
 	shift 2
 	owner=$(stat -c %U "$BERINGIA_ROOT")
 	display_window_start "$dir" "$tag" "$@" || return 1
+	display_gpud_cache "$owner" || echo "warning: gpud's cache $display_dzn/cache is not $owner's" >&2
 	( for _ in $(seq 1200); do
 		[ -c "$BERINGIA_GPU_DEV" ] && [ -d "/sys/module/$xnu" ] &&
 			[ "$(stat -c %U "$BERINGIA_GPU_DEV" 2>/dev/null)" = "$owner" ] && break
