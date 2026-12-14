@@ -4,7 +4,9 @@
 pub mod boot;
 pub mod common;
 pub mod console_check;
+pub mod demo;
 pub mod disk;
+pub mod experiment;
 pub mod host_settings;
 pub mod lock;
 pub mod machine;

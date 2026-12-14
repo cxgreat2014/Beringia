@@ -8,6 +8,8 @@ use beringia_image::manifest;
 use clap::{Parser, Subcommand};
 
 #[cfg(unix)]
+mod debug;
+#[cfg(unix)]
 mod run;
 mod settings;
 
@@ -52,6 +54,30 @@ enum Command {
         #[command(subcommand)]
         command: DiskCommand,
     },
+    /// One experiment, as root: boot a fresh copy of the golden image (optionally patched), screenshots, actions and
+    /// thread dumps on a timeline, stop, harvest macOS's logs, summary.json (see crates/cli/src/run/experiment.rs)
+    #[cfg(unix)]
+    #[command(disable_help_flag = true)]
+    Experiment {
+        /// --note TEXT, --shots T1,T2, --dump P1,P2, --image-patch CMD, --grep REGEX, --settle SECS,
+        /// --do SECS:COMMAND, --keep-running
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        options: Vec<String>,
+    },
+    /// A demonstration run, left running to be watched and used
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Demo {
+        #[command(subcommand)]
+        command: DemoCommand,
+    },
+    /// Developer captures
+    #[cfg(unix)]
+    #[command(arg_required_else_help = true)]
+    Debug {
+        #[command(subcommand)]
+        command: DebugCommand,
+    },
     /// The world-switch self-test of the host module, as root (no XNU)
     #[cfg(unix)]
     Selftest {
@@ -94,6 +120,28 @@ enum DiskCommand {
     Copy { run_id: String },
     /// The path of RUN_ID's disk, made again from its files if needed (a snapshot is gone after a restart of WSL)
     Attach { run_id: String },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum DemoCommand {
+    /// Boot with Google Chrome open, as root: [URL] [EXPERIMENT-OPTIONS...] (crates/cli/src/run/demo.rs)
+    #[command(disable_help_flag = true)]
+    Chrome {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum DebugCommand {
+    /// One boot's window and framebuffer, once a second, while RUNNER (a bash script that starts the window) runs
+    BootVisual {
+        runner: String,
+        #[arg(default_value_t = 330)]
+        seconds: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -215,6 +263,19 @@ fn main() -> ExitCode {
             println!("{path}");
             Ok(ExitCode::SUCCESS)
         }),
+        #[cfg(unix)]
+        Command::Experiment { options } => match run::experiment::parse(&options) {
+            Ok(o) => with_env(|env, sys| run::experiment::experiment(env, sys, &o).map(|()| ExitCode::SUCCESS)),
+            Err(e) => Err((2, format!("experiment: {e}"))),
+        },
+        #[cfg(unix)]
+        Command::Demo {
+            command: DemoCommand::Chrome { args },
+        } => with_env(|env, sys| run::demo::run_chrome(env, sys, &args).map(|()| ExitCode::SUCCESS)),
+        #[cfg(unix)]
+        Command::Debug {
+            command: DebugCommand::BootVisual { runner, seconds },
+        } => with_env(|env, _| debug::boot_visual(env, &runner, seconds)),
         #[cfg(unix)]
         Command::Selftest { seconds, cpus, spin } => with_env(|env, sys| {
             run::selftest::selftest(env, sys, seconds, cpus, spin).map(|ok| {

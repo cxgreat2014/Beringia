@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `beringia debug boot-visual RUNNER [SECONDS]`: one boot's window capture (moved from scripts/run/boot-visual.sh,
+//! migration step 5). Once a second, the desktop window's client area (tools/debug/boot-visual.ps1, via Windows
+//! PowerShell) and /dev/beringia-fb (tools/debug/fbshot.py), while RUNNER (run as root by bash, from this process; it
+//! must start the window, as tests/acceptance/display-acceptance.sh does) boots the guest. Output:
+//! $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window), window/ (the window's own dump,
+//! BERINGIA_WINDOWS_DUMP), fb/ (the framebuffer), run.log, capture.log, and boot-visual.ps1 and shots.cs as executed.
+//! A frame with the pixels of the one before is only its frames.tsv line, "=prev" (tools/debug/shots.py). The boot UI
+//! continuity oracle reads the frames: tests/gpu/boot_ui_check.py DIR (or DIR/window).
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A capture's frames: frames.tsv's lines less the header, and its PNG files.
+pub fn frames(dir: &Path) -> String {
+    let lines = fs::read_to_string(dir.join("frames.tsv"))
+        .map(|t| t.lines().count().saturating_sub(1))
+        .unwrap_or(0);
+    let pngs = fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+                .count()
+        })
+        .unwrap_or(0);
+    format!("{lines} ({pngs} files)")
+}
+
+fn out_file(p: &Path) -> Stdio {
+    fs::File::create(p).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
+}
+
+pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Result<ExitCode, String> {
+    let root = env.root().to_path_buf();
+    let win = env.get("BERINGIA_WIN_DIR").unwrap_or("");
+    if win.is_empty() {
+        return Err("BERINGIA_WIN_DIR is empty (scripts/lib/env.sh)".into());
+    }
+    let ts = Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .map_err(|e| e.to_string())?;
+    let out = Path::new(win)
+        .join("boot-visual")
+        .join(String::from_utf8_lossy(&ts.stdout).trim());
+    fs::create_dir_all(out.join("window")).map_err(|e| format!("{}: {e}", out.display()))?;
+    // the window's own dump: the desktop's start passes these to it (WSLENV, the directory as a Windows path);
+    // 4 frames a second pin the display-surface handoff
+    std::env::set_var("BERINGIA_WINDOWS_DUMP", out.join("window"));
+    if std::env::var_os("BERINGIA_WINDOWS_DUMP_MS").is_none() {
+        std::env::set_var("BERINGIA_WINDOWS_DUMP_MS", "250");
+    }
+    let wslpath = |p: &Path| {
+        Command::new("wslpath")
+            .arg("-w")
+            .arg(p)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .map_err(|e| format!("wslpath: {e}"))
+    };
+    let win_out = wslpath(&out)?;
+    for f in ["boot-visual.ps1", "shots.cs"] {
+        fs::copy(root.join("tools/debug").join(f), out.join(f)).map_err(|e| format!("tools/debug/{f}: {e}"))?;
+    }
+    let win_ps1 = wslpath(&out.join("boot-visual.ps1"))?;
+    let mut capture = Command::new("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &win_ps1,
+            "-OutDir",
+            &win_out,
+        ])
+        .args(["-Seconds", &seconds.to_string(), "-IntervalMs", "1000"])
+        .stdout(out_file(&out.join("capture.log")))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("powershell.exe: {e}"))?;
+    // the framebuffer, once its device is there (up to 5 minutes)
+    let fb: Arc<Mutex<Option<std::process::Child>>> = Arc::default();
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fb_thread = {
+        let (fb, ended, out, root) = (fb.clone(), ended.clone(), out.clone(), root.clone());
+        std::thread::spawn(move || {
+            use std::os::unix::fs::FileTypeExt;
+            let dev = Path::new("/dev/beringia-fb");
+            let is_dev = || fs::metadata(dev).is_ok_and(|m| m.file_type().is_char_device());
+            for _ in 0..600 {
+                if is_dev() || ended.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if !is_dev() {
+                let _ = fs::write(out.join("fbshot.log"), "no /dev/beringia-fb\n");
+                return;
+            }
+            let child = Command::new("timeout")
+                .arg(seconds.to_string())
+                .args(["python3", "-I"])
+                .arg(root.join("tools/debug/fbshot.py"))
+                .args(["--every", "1"])
+                .arg(out.join("fb"))
+                .stdout(out_file(&out.join("fbshot.log")))
+                .stderr(Stdio::null())
+                .spawn();
+            if let Ok(c) = child {
+                *fb.lock().unwrap() = Some(c);
+            }
+        })
+    };
+    println!("==> capture {} (window 1 s, fb 1 s), runner {runner}", out.display());
+    let rc = Command::new("bash")
+        .arg(runner)
+        .stdout(out_file(&out.join("run.log")))
+        .stderr(
+            fs::OpenOptions::new()
+                .append(true)
+                .open(out.join("run.log"))
+                .map(Stdio::from)
+                .unwrap_or(Stdio::null()),
+        )
+        .status()
+        .map(|s| s.code().unwrap_or(1))
+        .unwrap_or(127);
+    let _ = capture.wait();
+    ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = fb_thread.join();
+    if let Some(mut c) = fb.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    println!("run rc={rc}; out={}", out.display());
+    println!(
+        "frames: window {}, window dump {}, fb {}",
+        frames(&out),
+        frames(&out.join("window")),
+        frames(&out.join("fb"))
+    );
+    Ok(ExitCode::from(rc.clamp(0, 255) as u8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_count_the_lines_less_the_header_and_the_pngs() {
+        let d = std::env::temp_dir().join(format!("beringia-frames-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        assert_eq!(frames(&d), "0 (0 files)");
+        fs::write(d.join("frames.tsv"), "t\tfile\n1\ta.png\n2\t=prev\n").unwrap();
+        fs::write(d.join("a.png"), "").unwrap();
+        fs::write(d.join("x.txt"), "").unwrap();
+        assert_eq!(frames(&d), "2 (1 files)");
+        let _ = fs::remove_dir_all(&d);
+    }
+}
