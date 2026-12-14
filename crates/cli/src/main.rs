@@ -14,6 +14,8 @@ mod debug;
 #[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
+mod panel;
+#[cfg(unix)]
 mod run;
 mod settings;
 
@@ -140,6 +142,30 @@ enum Command {
     Display {
         #[command(subcommand)]
         command: DisplayCommand,
+    },
+    /// macOS's processor and memory, a JSON line a second
+    #[cfg(unix)]
+    Stats {
+        /// JSON lines (the only output)
+        #[arg(long)]
+        json: bool,
+    },
+    /// A run's console lines as JSON
+    #[cfg(unix)]
+    #[command(group(clap::ArgGroup::new("which").required(true)))]
+    Logs {
+        /// The newest run's last lines
+        #[arg(long, group = "which")]
+        last: bool,
+        /// That run's last lines, then each new one
+        #[arg(long, value_name = "RUN_ID", group = "which")]
+        follow: Option<String>,
+        /// How many of the last lines
+        #[arg(short = 'n', default_value_t = 20)]
+        n: usize,
+        /// JSON lines (the only output)
+        #[arg(long)]
+        json: bool,
     },
     /// A command not yet moved from tools/beringia/beringia (Python): run there
     #[cfg(unix)]
@@ -414,6 +440,21 @@ fn main() -> ExitCode {
                 with_env(|env, _| desktop::display::run_side(env, &dir, &tag, &options).map(|()| ExitCode::SUCCESS))
             }
         },
+        #[cfg(unix)]
+        Command::Stats { .. } => Ok(ExitCode::from(panel::stats::run(instance(cli.instance)) as u8)),
+        #[cfg(unix)]
+        Command::Logs { follow, n, .. } => {
+            let base = match std::env::var("BERINGIA_RUNS_DIR") {
+                Ok(d) if !d.is_empty() => PathBuf::from(d),
+                _ => beringia_core::Env::load(&settings::repo_root())
+                    .ok()
+                    .and_then(|e| e.get("BERINGIA_RUNS_DIR").map(PathBuf::from))
+                    .unwrap_or_default(),
+            };
+            panel::logs::run(&base, follow.as_deref(), n, &mut std::io::stdout())
+                .map(|c| ExitCode::from(c as u8))
+                .map_err(|e| (1, e))
+        }
         #[cfg(unix)]
         Command::Python(args) => python_cli(&args),
         #[cfg(unix)]
