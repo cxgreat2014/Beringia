@@ -4,6 +4,7 @@
 # BeringiaSystem (role System) and "BeringiaSystem - Data" (role Data) in a volume group, Preboot and VM.
 #
 #   tools/disk/build-native.sh [--size SIZE] [--bootstrap] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE      e.g.
+#   tools/disk/build-native.sh --update PAYLOADV2 CRYPTEX1 CONTAINER
 #   tools/disk/build-native.sh $BERINGIA_ASSETS/ota/AssetData/payloadv2 $BERINGIA_ASSETS/cryptex1 \
 #       $BERINGIA_ASSETS/system.container.img
 #
@@ -29,6 +30,13 @@
 #   OS cryptex's files); Preboot gets no cryptex1, and libignition, finding no OS cryptex to graft, takes the System
 #   volume's cache (docs/research/2026-12-12-image-builder-phase0.md, the B experiment). It boots far enough to run
 #   macOS's RawImagePatch; it is never a golden image.
+# --update: a macOS update installed over the user's own system (the control panel's install, `beringia macos install`):
+#   CONTAINER is the user's disk (a block device, or an image file), macOS shut down, a snapshot taken before when the
+#   user keeps one. The System volume is emptied and written as above; the Data volume keeps everything of the user's
+#   and gets only what the update writes through the firmlinks (Apple's own directories: the payload's content under a
+#   firmlinked path), as the installer writes it; the template is not applied again (it seeds a new Data volume only);
+#   Preboot's cryptex1 is replaced. No apfsck: it cannot read a container macOS has booted ("Keybag entry: is too
+#   big.", tools/disk/warm-golden.sh); tools/disk/apfs-volumes.py checks the volumes instead.
 # - The hosted deviations, each with its reason (and nothing else differs from what the update writes):
 #   * BTAudioHALPlugin.driver moved out of /System/Library/Audio/Plug-Ins/HAL: there is no Bluetooth controller; the
 #     plug-in retries bluetoothd's service without pause, about 7000 log entries a second (build-container.sh).
@@ -41,15 +49,17 @@ set -euo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
 size=40G
-bootstrap=0
+bootstrap=0 update=0
 while [ $# -gt 3 ]; do
 	case $1 in
 	--size) size=$2; shift 2 ;;
 	--bootstrap) bootstrap=1; shift ;;
+	--update) update=1; shift ;;
 	*) break ;;
 	esac
 done
-[ $# = 3 ] || die "usage: $0 [--size SIZE] [--bootstrap] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE"
+[ $# = 3 ] || die "usage: $0 [--size SIZE] [--bootstrap] PAYLOADV2 CRYPTEX1 OUTPUT_IMAGE | --update PAYLOADV2 CRYPTEX1 CONTAINER"
+[ "$bootstrap$update" != 11 ] || die "--bootstrap and --update together"
 payload=$1 cx=$2 out=$3
 root=$BERINGIA_ROOT
 mkapfs=$BERINGIA_APFSPROGS/mkapfs/mkapfs apfsck=$BERINGIA_APFSPROGS/apfsck/apfsck
@@ -66,20 +76,32 @@ else
 		[ -f "$cx/$f" ] || die "no $cx/$f"
 	done
 fi
-[ ! -e "$out" ] || die "$out exists (remove it first: chattr -i, rm)"
+if [ "$update" = 1 ]; then
+	[ -b "$out" ] || [ -f "$out" ] || die "$out: no such disk"
+	grep -qE '^beringia_(host|xnu)[0-9]* ' /proc/modules && die "a run is loaded: macOS must be shut down"
+	! grep -q "^$(realpath "$out") " /proc/mounts || die "$out is mounted"
+else
+	[ ! -e "$out" ] || die "$out exists (remove it first: chattr -i, rm)"
+fi
 grep -q '^apfs ' /proc/modules || { if [ -n "${BERINGIA_APFS_KO:-}" ]; then insmod "$BERINGIA_APFS_KO"; else modprobe apfs; fi; }
 
-log "the container: $out ($size)"
-truncate -s "$size" "$out.tmp"
-"$mkapfs" -V BeringiaSystem:system:group -V "BeringiaSystem - Data:data:group" -V Preboot:preboot -V VM:vm "$out.tmp"
-uuid=$(python3 -I "$root/tools/disk/apfs-volumes.py" --boot-group "$out.tmp" | tr a-f A-F)
-[ ${#uuid} = 36 ] || die "no boot volume group in $out.tmp"
+if [ "$update" = 1 ]; then
+	target=$out
+	log "the update of $out"
+else
+	target=$out.tmp
+	log "the container: $out ($size)"
+	truncate -s "$size" "$target"
+	"$mkapfs" -V BeringiaSystem:system:group -V "BeringiaSystem - Data:data:group" -V Preboot:preboot -V VM:vm "$target"
+fi
+uuid=$(python3 -I "$root/tools/disk/apfs-volumes.py" --boot-group "$target" | tr a-f A-F)
+[ ${#uuid} = 36 ] || die "no boot volume group in $target"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-unshare -m --propagation private bash -s "$out.tmp" "$payload" "$cx" "$uuid" "$root" "$beringia" "$work" "$bootstrap" <<'EOF'
+unshare -m --propagation private bash -s "$target" "$payload" "$cx" "$uuid" "$root" "$beringia" "$work" "$bootstrap" "$update" <<'EOF'
 set -euo pipefail
-img=$1 payload=$2 cx=$3 uuid=$4 root=$5 beringia=$6 work=$7 bootstrap=$8
+img=$1 payload=$2 cx=$3 uuid=$4 root=$5 beringia=$6 work=$7 bootstrap=$8 update=$9
 t=$(mktemp -d)
 lim() {	# every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good
 	timeout 300 "$@" && return 0
@@ -99,6 +121,11 @@ inos() { find "$1" -xdev -printf '%i\n' | sort -u; }
 
 echo "== System: $(date +%T)"
 vol 0
+if [ "$update" = 1 ]; then
+	# the old system goes whole: nothing on the System volume is the user's
+	echo "the old System volume: $(find "$t" -xdev | wc -l) entries removed"
+	find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+fi
 "$beringia" image extract --owners --flags "$work/flags.0" "$payload" "$t"
 "$beringia" image extract --owners --flags "$work/flags.0fl" "$payload/firmlinks_payload" "$t"
 # the firmlinks: "PATH<TAB>TARGET" (usr/share/firmlinks), only those the update makes (firmlinks_payload)
@@ -138,8 +165,22 @@ lim umount "$t"
 
 echo "== Data: $(date +%T)"
 vol 1
-"$beringia" image extract --owners --flags "$work/flags.1" --subtree System/Library/Templates/Data "$payload" "$t"
+if [ "$update" = 0 ]; then
+	"$beringia" image extract --owners --flags "$work/flags.1" --subtree System/Library/Templates/Data "$payload" "$t"
+fi
 while IFS=$'\t' read -r path target; do
+	if [ "$update" = 1 ] && [ -d "$t/$target" ]; then
+		# what the update writes through this firmlink replaces the old system's entries of the same names, one
+		# by one (a bundle whole: a file the new one lacks would break its signature); the user's own stay
+		names=$(mktemp -d)
+		"$beringia" image extract --xattr-prefix user. --subtree "$path" "$payload" "$names" > /dev/null
+		for n in "$names"/* "$names"/.[!.]*; do
+			[ -e "$n" ] || [ -L "$n" ] || continue
+			echo "the update replaces $target/${n##*/}"
+			rm -rf "$t/$target/${n##*/}"
+		done
+		rm -rf "$names"
+	fi
 	mkdir -p "$t/$target"
 	"$beringia" image extract --owners --flags "$work/flags.1.$(echo "$target" | tr / _)" --subtree "$path" "$payload" "$t/$target"
 done < "$work/moved"
@@ -159,6 +200,7 @@ if [ "$bootstrap" = 1 ]; then
 	exit 0
 fi
 c=$t/$uuid/cryptex1/current
+rm -rf "$c"
 mkdir -p "$c"
 for f in os.dmg app.dmg os.dmg.root_hash app.dmg.root_hash os.dmg.trustcache app.dmg.trustcache apticket.x86legacyap.im4m; do
 	cp "$cx/$f" "$c/$f"
@@ -174,14 +216,19 @@ EOF
 for v in 0 1; do
 	cat "$work"/flags."$v"* 2> /dev/null | sort -k1,1 | awk 'NR == FNR { keep[$1] = 1; next } keep[$1]' "$work/inos.$v" - > "$work/kept.$v"
 	log "volume $v: BSD flags on $(wc -l < "$work/kept.$v") inodes"
-	[ ! -s "$work/kept.$v" ] || python3 -I "$root/tools/disk/apfs-inode-flags.py" --from "$work/kept.$v" "$out.tmp" "$v"
+	[ ! -s "$work/kept.$v" ] || python3 -I "$root/tools/disk/apfs-inode-flags.py" --from "$work/kept.$v" "$target" "$v"
 done
 # the firmlink attribute is the file system's: FILE_SYSTEM_OWNED as well as DATA_EMBEDDED (build-container.sh)
-python3 -I "$root/tools/disk/apfs-xattr-flags.py" "$out.tmp" 0 com.apple.fs.firmlink 0x4
-for v in 0 1 2 3; do python3 -I "$root/tools/disk/apfs-inode-flags.py" --dirs "$out.tmp" "$v" 0x8000; done
+python3 -I "$root/tools/disk/apfs-xattr-flags.py" "$target" 0 com.apple.fs.firmlink 0x4
+for v in 0 1 2 3; do python3 -I "$root/tools/disk/apfs-inode-flags.py" --dirs "$target" "$v" 0x8000; done
+if [ "$update" = 1 ]; then
+	python3 -I "$root/tools/disk/apfs-volumes.py" "$target"
+	log "updated $out (volume group $uuid)"
+	exit 0
+fi
 log "apfsck"
-"$apfsck" "$out.tmp" || log "warning: apfsck found problems in $out.tmp (above)"
-python3 -I "$root/tools/disk/apfs-volumes.py" "$out.tmp"
-mv "$out.tmp" "$out"
+"$apfsck" "$target" || log "warning: apfsck found problems in $target (above)"
+python3 -I "$root/tools/disk/apfs-volumes.py" "$target"
+mv "$target" "$out"
 chattr +i "$out" 2> /dev/null || log "warning: could not make $out immutable"
 log "built $out (volume group $uuid)"
