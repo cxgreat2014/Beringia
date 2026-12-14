@@ -36,6 +36,29 @@ pub fn active(sys: &Sys, bi: u32) -> bool {
     loaded(sys).iter().any(|(i, _)| *i == bi)
 }
 
+/// The last whole thread dump in a kernel log (the hosted XNU's "BERINGIA dump: N threads" to "BERINGIA dump: end"),
+/// each line from after "BERINGIA dump: ": what tools/debug/symbolize.py reads. None without a whole one.
+pub fn last_dump(log: &str) -> Option<String> {
+    const TAG: &str = "BERINGIA dump: ";
+    let lines: Vec<&str> = log.lines().collect();
+    let start = lines.iter().rposition(|l| {
+        l.find(TAG)
+            .is_some_and(|i| l[i + TAG.len()..].contains(" threads (current "))
+    })?;
+    let mut out = String::new();
+    for l in &lines[start..] {
+        if let Some(i) = l.find(TAG) {
+            let rest = l[i + TAG.len()..].trim_end();
+            out.push_str(rest);
+            out.push('\n');
+            if rest == "end" {
+                return Some(out);
+            }
+        }
+    }
+    None
+}
+
 /// Whether another instance than `bi` has one.
 pub fn others_active(sys: &Sys, bi: u32) -> bool {
     loaded(sys).iter().any(|(i, _)| *i != bi)
@@ -180,6 +203,29 @@ pub fn wsl_distro(sys: &Sys) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_whole_thread_dump() {
+        let log = "[1.0] beringia: BERINGIA dump: 3 threads (current 0x1)\n\
+                   [1.1] beringia: BERINGIA dump: end\n\
+                   [9.0] beringia: xnu: something else\n\
+                   [9.1] beringia1: BERINGIA dump: 2 threads (current 0x2)\n\
+                   [9.2] beringia1: BERINGIA dump: pid 0 proc 'kernel_task' thread 0x3 tid 4 '' state 0x1\n\
+                   [9.3] beringia1: xnu1: interleaved\n\
+                   [9.4] beringia1: BERINGIA dump:   rip 0xffffff8000001000 bt 0xffffff8000002000\n\
+                   [9.5] beringia1: BERINGIA dump: end\n";
+        assert_eq!(
+            last_dump(log).unwrap(),
+            "2 threads (current 0x2)\npid 0 proc 'kernel_task' thread 0x3 tid 4 '' state 0x1\n  \
+             rip 0xffffff8000001000 bt 0xffffff8000002000\nend\n"
+        );
+        assert_eq!(
+            last_dump("[1] BERINGIA dump: 5 threads (current 0x1)\n[2] BERINGIA dump: pid 1\n"),
+            None,
+            "not whole"
+        );
+        assert_eq!(last_dump("[1] BERINGIA dump: refused: 8 CPUs\n"), None);
+    }
 
     #[test]
     fn a_panic_after_this_runs_marker() {

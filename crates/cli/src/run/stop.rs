@@ -57,6 +57,31 @@ pub fn ended(panicked: bool, path: Option<&'static str>) -> Ended {
     }
 }
 
+/// A shutdown that did not halt in time: XNU's threads (the hosted thread dump; with several CPUs a thread call that
+/// holds tasks_threads_lock) into the run's stall-threads.txt before the escalation, so that what it waits for is
+/// known (docs/current-issues.md: the shutdown that stalls in IOFramebuffer's paging-off handling).
+fn stall_threads(sys: &Sys, dump: &str, run_dir: &str, waited: u64, dmesg: &dyn Fn() -> String) {
+    if fs::write(sys.path(dump), "1\n").is_err() {
+        return;
+    }
+    let mut text = None;
+    for _ in 0..15 {
+        sleep(Duration::from_secs(1));
+        text = machine::last_dump(&dmesg());
+        if text.is_some() {
+            break;
+        }
+    }
+    if run_dir.is_empty() || !sys.path(run_dir).is_dir() {
+        return;
+    }
+    let f = format!("{run_dir}/stall-threads.txt");
+    let text = text.unwrap_or_else(|| "no whole thread dump in the kernel log within 15 s\n".into());
+    if fs::write(sys.path(&f), text).is_ok() {
+        eprintln!("XNU did not halt in {waited} s: its threads are in {f}");
+    }
+}
+
 pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
     if !sys.is_root() {
         return Err("run as root (wsl -u root)".into());
@@ -125,10 +150,13 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
             }
             if wait_halted(wait1) {
                 Some("launchd's path")
-            } else if fs::write(&shutdown, "escalate\n").is_ok() && wait_halted(wait2) {
-                Some("the kernel's path")
             } else {
-                None
+                stall_threads(sys, &param("dump"), &run_dir, wait1, &dmesg);
+                if fs::write(&shutdown, "escalate\n").is_ok() && wait_halted(wait2) {
+                    Some("the kernel's path")
+                } else {
+                    None
+                }
             }
         };
         let e = ended(machine::panicked(var(env, "BERINGIA_LOG_PREFIX"), &dmesg()), path);
