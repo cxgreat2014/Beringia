@@ -158,7 +158,7 @@ def preflight(gate: str, repo: Path, work: Path, build: Path, run_dir: Path,
     hashes = {}
     for name in artifacts:
         manifest = manifest_dir_of(ARTIFACTS[name], repo, work, build) / "manifest.json"
-        hashes[name] = sha256_file(manifest)
+        hashes[name] = sha256_file(manifest) if manifest.is_file() else ""   # a release may link none
     # computed once per image (tools/build/golden_digest.py): reading the 40 GiB image was 29 s of every boot
     golden_sha = golden_digest(golden_path) if golden_path is not None else ""
     data = {

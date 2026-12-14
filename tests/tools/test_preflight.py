@@ -117,6 +117,22 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(rc, 0, stderr)
         self.assertIn("golden_sha256=", (self.run / "preflight.env").read_text())
 
+    def test_a_release_tree_boots_on_its_own_artifacts(self):
+        # a user's machine (/opt/beringia: RELEASE, no git): its artifacts are the release's, linked from prebuilt/,
+        # which a development tree's freshness rules call "inside the repository" (job g5c3-newmachine-9)
+        repo = pathlib.Path(self.tmp.name) / "opt"
+        repo.mkdir()
+        (repo / "RELEASE").write_text("version=0.1.0\ncommit=abc123\nkernel=k\n")
+        golden = pathlib.Path(self.tmp.name) / "system.warm.img"
+        golden.write_bytes(b"image\n")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = preflight(gate="display-acceptance", repo=repo, work=self.work, build=self.build, run_dir=self.run,
+                           golden=str(golden), host={"load1": 0.0, "modules": [], "processes": []},
+                           boot_args="-v beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2")
+        self.assertEqual(rc, 0, stderr.getvalue())
+        self.assertIn("commit=abc123", (self.run / "preflight.env").read_text())
+
     def test_display_acceptance_refuses_another_golden(self):
         # any other name, e.g. a local.env that still names the single-volume image
         rc, stderr = self.display_acceptance("other.img")

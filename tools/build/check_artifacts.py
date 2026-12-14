@@ -25,12 +25,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tools.build.artifacts import ARTIFACTS, GATES, load_registry, order, paths_from_env
-from tools.build.manifest import check_manifest, expand_outputs
+from tools.build.manifest import check_manifest, expand_outputs, release_commit, release_tree
 
 
 def check(names, repo: Path, work: Path, build: Path,
           registry: dict | None = None) -> list[tuple[str, str]]:
     """(artifact, error) pairs for every stale artifact, sorted by artifact."""
+    if release_tree(repo):
+        return []   # a release's artifacts are its own commit's: xtask release built them, --check checked them
     artifacts = ARTIFACTS if registry is None else registry
     ordered = order(list(names), artifacts)
     errors: list[tuple[str, str]] = []
@@ -67,11 +69,6 @@ def check(names, repo: Path, work: Path, build: Path,
     return sorted((name, error) for name, entries in by_name.items() for error in entries)
 
 
-def release_tree(root: Path) -> bool:
-    """A release's runtime (/opt/beringia): `xtask release` wrote RELEASE into a `git archive` of its commit."""
-    return (root / "RELEASE").is_file() and not (root / ".git").exists()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="check artifact freshness")
     choice = parser.add_mutually_exclusive_group(required=True)
@@ -85,8 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     if release_tree(REPO_ROOT):
         # its prebuilt artifacts are the release's own commit's: xtask release built them and --check checked them;
         # there is no tree to compare them with
-        commit = next((l.split("=", 1)[1] for l in (REPO_ROOT / "RELEASE").read_text().splitlines()
-                       if l.startswith("commit=")), "?")
+        commit = release_commit(REPO_ROOT) or "?"
         print(f"artifacts: a release's runtime (commit {commit}): its prebuilt artifacts are that commit's")
         return 0
 

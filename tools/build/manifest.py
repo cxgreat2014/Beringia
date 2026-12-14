@@ -128,7 +128,23 @@ def _git(repo: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
+def release_tree(root: Path) -> bool:
+    """A release's runtime (/opt/beringia): `xtask release` wrote RELEASE into a `git archive` of its commit, and its
+    artifacts are prebuilt from that commit (linked from prebuilt/ into BERINGIA_WORK and BERINGIA_BUILD)."""
+    return (root / "RELEASE").is_file() and not (root / ".git").exists()
+
+
+def release_commit(root: Path) -> str:
+    """The commit a release tree was made from (its RELEASE's commit=)."""
+    for line in (root / "RELEASE").read_text(encoding="utf-8").splitlines():
+        if line.startswith("commit="):
+            return line.split("=", 1)[1]
+    return ""
+
+
 def git_info(repo: Path) -> dict:
+    if release_tree(repo):
+        return {"commit": release_commit(repo), "dirty": False, "branch": "release"}
     return {
         "commit": _git(repo, "rev-parse", "HEAD"),
         "dirty": bool(_git(repo, "status", "--porcelain", "--untracked-files=no")),
