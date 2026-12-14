@@ -479,7 +479,7 @@ sudo beringia experiment --image-patch ./my-change.sh ...   # runs "./my-change.
 Everything lands in the run directory: the screenshots, `fb-<T>s.png` and a `frames.tsv` line each (a shot with the
 pixels of the one before is its line alone, `=prev`: [tools/debug/shots.py](../tools/debug/shots.py)), `dump-<P>.txt`
 (and `dump-<P>-sym.txt`, named from the dyld shared cache), `macos-logs/`, and `summary.txt` / `summary.json` from
-`tools/debug/run-summary.py`: the share of lit pixels and the colour count of each screenshot, kernel panics and Linux
+`crates/cli/src/run/summary.rs`: the share of lit pixels and the colour count of each screenshot, kernel panics and Linux
 warnings, watchdog incidents, crash reports by process, launchd's exits by service, the unified log's top writers and
 the messages matching `--grep`. A panic ends the screenshot loop early. `--keep-running` leaves XNU up for interactive
 work.

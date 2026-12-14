@@ -492,15 +492,10 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
         ));
     }
     append(&meta, &format!("{check}\n"));
-    let mut summary = sys.tool("python3");
-    summary
-        .arg("-I")
-        .arg(root.join("tools/debug/run-summary.py"))
-        .arg(&run_dir);
-    for g in &o.greps {
-        summary.args(["--grep", g]);
+    match super::summary::summarize(std::path::Path::new(&run_dir), &o.greps) {
+        Ok(text) => print!("{text}"),
+        Err(e) => log(&format!("warning: the run's summary: {e}")),
     }
-    let _ = summary.status();
     drop_caches(sys);
     Ok(())
 }

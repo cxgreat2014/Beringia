@@ -12,4 +12,5 @@ pub mod lock;
 pub mod machine;
 pub mod selftest;
 pub mod stop;
+pub mod summary;
 pub mod sys;

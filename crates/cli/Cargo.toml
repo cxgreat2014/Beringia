@@ -18,6 +18,8 @@ beringia-winhost = { path = "../winhost" }
 beringia-abi = { path = "../abi" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
+beringia-shots = { path = "../shots" }
+regex = "1"
 libc = "0.2"
 lzma-rs = "0.3"
 flate2 = "1"

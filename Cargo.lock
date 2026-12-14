@@ -518,12 +518,14 @@ dependencies = [
  "beringia-abi",
  "beringia-core",
  "beringia-image",
+ "beringia-shots",
  "beringia-testdata",
  "beringia-winhost",
  "clap",
  "flate2",
  "libc",
  "lzma-rs",
+ "regex",
  "roxmltree 0.20.0",
  "serde_json",
  "sha1",
@@ -642,6 +644,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",
+ "png",
  "sha2",
 ]
 
