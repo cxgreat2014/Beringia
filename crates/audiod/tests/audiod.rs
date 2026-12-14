@@ -299,6 +299,28 @@ fn a_player_that_does_not_keep_up_gets_whole_frames_in_order() {
     assert!(left.len() < 51 * 960, "and some of the backlog was dropped");
 }
 
+/// No libpulse-simple on the machine is no PulseAudio: the sound is dropped, the run's end still ends it with 0.
+#[test]
+fn without_libpulse_it_is_no_pulseaudio() {
+    let d = Dir::new();
+    let dev = d.join("dev");
+    fs::write(&dev, frames(0, 480)).unwrap();
+    let p = Command::new(audiod())
+        .arg("--device")
+        .arg(&dev)
+        .env("BERINGIA_LIBPULSE_SIMPLE", d.join("no-libpulse-simple.so.0"))
+        .env("PULSE_SERVER", format!("unix:{}", d.join("no-such-socket").display()))
+        .output()
+        .unwrap();
+    let err = text(&p.stderr);
+    assert_eq!(p.status.code(), Some(0), "{err}");
+    assert!(
+        err.contains("PulseAudio: ") && err.contains("trying again every 2 s"),
+        "{err}"
+    );
+    assert!(err.contains("end of the run"), "{err}");
+}
+
 #[test]
 fn a_device_that_cannot_be_opened_is_an_error() {
     let p = Command::new(audiod())

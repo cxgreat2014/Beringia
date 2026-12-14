@@ -90,6 +90,17 @@ enum beringia_call {
 #define BERINGIA_AUDIO_CHANNELS     2
 #define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
 
+/* The first bytes of a player's connection to beringia-audiod (crates/audiod; the desktop window's player,
+ * crates/windows/src/sound), little-endian: what the frames that follow are. */
+#define BERINGIA_AUDIO_HELLO_VERSION 1
+struct beringia_audio_hello {
+	char magic[4];                  /* "BRAU" */
+	unsigned short version;         /* BERINGIA_AUDIO_HELLO_VERSION */
+	unsigned short channels;        /* BERINGIA_AUDIO_CHANNELS */
+	unsigned int rate;              /* BERINGIA_AUDIO_RATE */
+	unsigned int frame_bytes;       /* BERINGIA_AUDIO_FRAME_BYTES */
+};
+
 /* BERINGIA_CALL_CHAN_WRITE / _CHAN_READ: the console channel (ADR 0008, stage 1; native/macos/kexts/BeringiaChannel, native/linux/host/chan.c),
  * one byte stream each way with Linux's /dev/beringia-chan. WRITE returns the bytes taken (fewer than a2 when Linux's
  * buffer is nearly full) or -EAGAIN when it is full; with nobody holding Linux's end it takes everything and drops it.

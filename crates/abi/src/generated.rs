@@ -14,6 +14,7 @@ pub const BERINGIA_ECONNRESET: u32 = 104;
 pub const BERINGIA_AUDIO_RATE: u32 = 48000;
 pub const BERINGIA_AUDIO_CHANNELS: u32 = 2;
 pub const BERINGIA_AUDIO_FRAME_BYTES: u32 = 8;
+pub const BERINGIA_AUDIO_HELLO_VERSION: u32 = 1;
 pub const BERINGIA_PENDING_TIMER: u32 = 1;
 pub const BERINGIA_PENDING_IPI: u32 = 2;
 pub const BERINGIA_PENDING_STOP: u32 = 4;
@@ -93,6 +94,39 @@ pub const beringia_call_BERINGIA_CALL_FS_KICK: beringia_call = 45;
 pub const beringia_call_BERINGIA_CALL_FS_CLOSE: beringia_call = 46;
 pub const beringia_call_BERINGIA_CALL_AUDIO_WRITE: beringia_call = 48;
 pub type beringia_call = ::core::ffi::c_uint;
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct beringia_audio_hello {
+    pub magic: [::core::ffi::c_char; 4usize],
+    pub version: ::core::ffi::c_ushort,
+    pub channels: ::core::ffi::c_ushort,
+    pub rate: ::core::ffi::c_uint,
+    pub frame_bytes: ::core::ffi::c_uint,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of beringia_audio_hello",
+    ][::core::mem::size_of::<beringia_audio_hello>() - 16usize];
+    [
+        "Alignment of beringia_audio_hello",
+    ][::core::mem::align_of::<beringia_audio_hello>() - 4usize];
+    [
+        "Offset of field: beringia_audio_hello::magic",
+    ][::core::mem::offset_of!(beringia_audio_hello, magic) - 0usize];
+    [
+        "Offset of field: beringia_audio_hello::version",
+    ][::core::mem::offset_of!(beringia_audio_hello, version) - 4usize];
+    [
+        "Offset of field: beringia_audio_hello::channels",
+    ][::core::mem::offset_of!(beringia_audio_hello, channels) - 6usize];
+    [
+        "Offset of field: beringia_audio_hello::rate",
+    ][::core::mem::offset_of!(beringia_audio_hello, rate) - 8usize];
+    [
+        "Offset of field: beringia_audio_hello::frame_bytes",
+    ][::core::mem::offset_of!(beringia_audio_hello, frame_bytes) - 12usize];
+};
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct beringia_cpu_shared {

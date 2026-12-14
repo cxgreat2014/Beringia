@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The stream from beringia-audiod: 16 bytes of struct audio_hello ("BRAU", version 1, channels, rate, bytes a
+//! The stream from beringia-audiod: 16 bytes of struct beringia_audio_hello (abi.h) ("BRAU", version 1, channels, rate, bytes a
 //! frame, little-endian), then frames of 32-bit little-endian floats, channel after channel.
 
-pub const HELLO_LEN: usize = 16;
+/// struct beringia_audio_hello (native/include/beringia/abi.h)
+pub const HELLO_LEN: usize = core::mem::size_of::<beringia_abi::beringia_audio_hello>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hello {
@@ -18,8 +19,11 @@ pub fn parse_hello(b: &[u8; HELLO_LEN]) -> Result<Hello, String> {
     let channels = u16::from_le_bytes([b[6], b[7]]);
     let rate = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
     let frame_bytes = u32::from_le_bytes([b[12], b[13], b[14], b[15]]);
-    if version != 1 {
-        return Err(format!("version {version}, not 1"));
+    if version as u32 != beringia_abi::BERINGIA_AUDIO_HELLO_VERSION {
+        return Err(format!(
+            "version {version}, not {}",
+            beringia_abi::BERINGIA_AUDIO_HELLO_VERSION
+        ));
     }
     if channels == 0 || channels > 8 || frame_bytes != 4 * channels as u32 || !(8000..=192_000).contains(&rate) {
         return Err(format!(
