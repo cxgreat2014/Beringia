@@ -232,6 +232,10 @@ fn main() -> eframe::Result {
         }
         Err(_) => {} // without the claim the window still works
     }
+    // the program an update replaced ran until this start (selfupdate.rs); only the first instance gets here
+    if let Ok(exe) = std::env::current_exe() {
+        beringia_app::selfupdate::clean_old(&exe);
+    }
     let m = theme::metrics();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
