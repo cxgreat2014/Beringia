@@ -24,6 +24,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import config as bconfig  # noqa: E402
+import runner as brunner  # noqa: E402
 
 REPO_ROOT = pathlib.Path(_HERE).resolve().parents[1]
 REQUIRED_MACOS_BUILD = bconfig.macos_build()
@@ -218,7 +219,7 @@ def _as_root(cmd: list) -> list:
     configuration and BERINGIA_WORK kept (scripts/lib/env.sh finds them through SUDO_USER)."""
     if os.geteuid() == 0:
         return cmd
-    return ["sudo", "-n", "--preserve-env=BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_KDK,BERINGIA_OSK_FILE"] + cmd
+    return brunner.sudo_argv("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_KDK,BERINGIA_OSK_FILE") + cmd
 
 
 def default_execute_step(step: str, cfg: dict, emit: Callable) -> Optional[pathlib.Path]:
