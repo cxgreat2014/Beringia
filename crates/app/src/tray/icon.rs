@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The tray icon (Windows): a rounded square with a dot for macOS's state; a click opens or closes the panel; its
-//! menu opens the window or quits.
+//! The tray icon (Windows): the programs' icon (crates/icon) at the small-icon size, with a green dot while macOS
+//! runs and a grey ring while it is stopped; a click opens or closes the panel; its menu opens the window or quits.
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
 pub struct Tray {
     icon: TrayIcon,
@@ -22,31 +23,11 @@ pub enum TrayCmd {
 }
 
 fn image(lit: bool) -> Icon {
-    const N: u32 = 32;
-    let mut rgba = vec![0u8; (N * N * 4) as usize];
-    let dot = if lit { [0x30, 0xD1, 0x58] } else { [0x8E, 0x8E, 0x93] };
-    for y in 0..N {
-        for x in 0..N {
-            let i = ((y * N + x) * 4) as usize;
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let inside = {
-                let r = 7.0;
-                let cx = fx.clamp(r + 1.0, N as f32 - r - 1.0);
-                let cy = fy.clamp(r + 1.0, N as f32 - r - 1.0);
-                (fx - cx).powi(2) + (fy - cy).powi(2) <= r * r
-            };
-            let in_dot = (fx - 23.0).powi(2) + (fy - 23.0).powi(2) <= 36.0;
-            let c = if in_dot {
-                dot
-            } else if inside {
-                [0x3A, 0x2F, 0x5C]
-            } else {
-                continue;
-            };
-            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-        }
-    }
-    Icon::from_rgba(rgba, N, N).expect("a 32x32 RGBA image")
+    // the tray draws a small icon: SM_CXSMICON is its width at the system's scaling (16 px at 100 %)
+    // SAFETY: a plain metric query
+    let metric = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+    let (rgba, w, h) = crate::icon::tray(metric, lit);
+    Icon::from_rgba(rgba, w, h).expect("an RGBA image of its size")
 }
 
 impl Tray {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Names the tree's commit for `beringia --version`: BERINGIA_COMMIT when the build sets it (a build outside git),
-//! else what git says, else "unknown".
+//! else what git says, else "unknown". Windows' beringia.exe also carries the programs' icon (crates/icon).
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
@@ -25,4 +25,5 @@ fn main() {
         .or_else(|| git(&["rev-parse", "--short", "HEAD"]))
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=BERINGIA_COMMIT={commit}");
+    beringia_icon::embed();
 }

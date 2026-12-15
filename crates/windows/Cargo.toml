@@ -14,6 +14,10 @@ publish.workspace = true
 name = "beringia-windows"
 path = "src/main.rs"
 
+[build-dependencies]
+# beringia-windows.exe carries the programs' icon (crates/icon); its windows take it from there (app.rs)
+beringia-icon = { path = "../icon" }
+
 [dependencies]
 beringia-abi = { path = "../abi" }
 beringia-wire = { path = "../wire" }

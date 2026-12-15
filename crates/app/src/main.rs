@@ -339,6 +339,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Beringia")
+            .with_icon(Arc::new(beringia_app::icon::window()))
             .with_inner_size(m.default_size)
             .with_min_inner_size(m.min_size)
             .with_decorations(false)

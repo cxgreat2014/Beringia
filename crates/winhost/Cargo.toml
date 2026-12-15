@@ -16,6 +16,10 @@ publish.workspace = true
 name = "beringiad"
 path = "src/bin/beringiad.rs"
 
+[build-dependencies]
+# beringiad.exe carries the programs' icon (crates/icon)
+beringia-icon = { path = "../icon" }
+
 [dependencies]
 clap.workspace = true
 sha2 = "0.10"

@@ -24,6 +24,7 @@ use beringia_wire::VAIL2_DISPLAY2;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -35,7 +36,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetClientRect, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassW,
+    DispatchMessageW, GetClientRect, LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassW,
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -178,6 +179,9 @@ fn register(instance: HINSTANCE) {
     // SAFETY: the two window classes and their procedures
     unsafe {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        // icon 1: the programs' icon, which build.rs put into the program (crates/icon); the taskbar and Alt+Tab
+        // show it for the desktop window and the captured windows
+        let icon = LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default();
         for (name, proc_) in [
             (SURFACE_CLASS, events::surface_proc as _),
             (DESKTOP_CLASS, events::desktop_proc as _),
@@ -187,6 +191,7 @@ fn register(instance: HINSTANCE) {
                 hInstance: instance,
                 lpszClassName: name,
                 hCursor: cursor,
+                hIcon: icon,
                 ..Default::default()
             };
             RegisterClassW(&wc);
