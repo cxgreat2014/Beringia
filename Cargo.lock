@@ -523,6 +523,7 @@ version = "0.1.0"
 dependencies = [
  "beringia-abi",
  "beringia-core",
+ "beringia-icon",
  "beringia-image",
  "beringia-kc",
  "beringia-shots",
@@ -550,6 +551,7 @@ version = "0.1.0"
 name = "beringia-app"
 version = "0.1.0"
 dependencies = [
+ "beringia-icon",
  "beringia-windows",
  "beringia-wire",
  "eframe",
@@ -640,6 +642,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-icon"
+version = "0.1.0"
+
+[[package]]
 name = "beringia-image"
 version = "0.1.0"
 dependencies = [
@@ -697,6 +703,7 @@ version = "0.1.0"
 dependencies = [
  "beringia-abi",
  "beringia-displays",
+ "beringia-icon",
  "beringia-shots",
  "beringia-wire",
  "windows",
@@ -706,6 +713,7 @@ dependencies = [
 name = "beringia-winhost"
 version = "0.1.0"
 dependencies = [
+ "beringia-icon",
  "clap",
  "libc",
  "sha2",
@@ -5725,9 +5733,11 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "beringia-core",
+ "beringia-icon",
  "bindgen",
  "cbindgen",
  "libc",
+ "resvg",
 ]
 
 [[package]]

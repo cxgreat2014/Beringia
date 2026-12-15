@@ -8,6 +8,7 @@
 //!   configuration (`beringia env --shell`).
 //! - `install`: `/usr/local/bin/beringia`, a link to that link, so that `sudo beringia` finds it (through sudo).
 //! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
+//! - `icons [--check]`: crates/icon's ICO and PNGs, rendered from its SVGs (xtask::icons).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
@@ -22,7 +23,7 @@ use std::path::PathBuf;
 use std::process::{exit, Command};
 
 const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask install | \
-cargo xtask bindings [--check] | \
+cargo xtask bindings [--check] | cargo xtask icons [--check] | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
@@ -33,6 +34,8 @@ fn main() {
         Some("install") if args.len() == 1 => exit(install()),
         Some("bindings") if args.len() == 1 => exit(xtask::bindings::run(&root(), false)),
         Some("bindings") if args.len() == 2 && args[1] == "--check" => exit(xtask::bindings::run(&root(), true)),
+        Some("icons") if args.len() == 1 => exit(xtask::icons::run(false)),
+        Some("icons") if args.len() == 2 && args[1] == "--check" => exit(xtask::icons::run(true)),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
         Some("macos") if args.len() == 1 => exit(xtask::macos::build(&root())),

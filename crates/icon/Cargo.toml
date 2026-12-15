@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-icon: the programs' icon (README.md): its SVG sources, the ICO and PNGs `cargo xtask icons` renders from
+# them, what the programs read of those, and the build-script step that puts the ICO into a Windows program.
+[package]
+name = "beringia-icon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# WINDOW_PNG and tray_png(): the rendered PNGs compiled in (beringia-ui.exe's); off for xtask, which renders them,
+# and for the build scripts
+bytes = []
