@@ -18,6 +18,13 @@
 | [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) v0.3.22 | GPL-2.0 | The APFS module the image tools mount with; a runtime package carries it built for its kernel |
 | [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) `8d543d9` | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | `unifiedlog_iterator`, a program of its own that decodes the hosted macOS's unified log for the harvest and the warm-up (`tools/debug/build-unifiedlog.sh`); a runtime package carries it with its license |
 
+## Code adapted from other projects
+
+- `crates/cli/src/darwin/openstep.rs` reads OpenStep property lists as
+  [openstep_parser](https://github.com/kronenthaler/openstep-parser) 2.0.3 does, step by step (Copyright (c) 2015,
+  Ignacio Calderon; its two-clause BSD license is `LICENSES/openstep_parser.txt`). The file is GPL-2.0-only with that
+  notice kept.
+
 ## Reference project
 
 [xnulinux](https://github.com/AFK-surf/xnulinux) (Copyright (c) 2026 Heyang Zhou and contributors; GPL-2.0-only /

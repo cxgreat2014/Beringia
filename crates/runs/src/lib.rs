@@ -7,8 +7,9 @@
 //! - [`evidence`]: the run ids, commits, paths and plans the docs cite, and whether each exists
 //!   (`cargo xtask docs evidence`);
 //! - [`archive`]: old runs moved out of the runs directory by the retention rule, never a cited or a protected one
-//!   (`cargo xtask runs archive`).
+//!   (`cargo xtask runs archive`);
+//! - [`py`]: what those Python tools got from Python itself (beringia's Darwin tools use its `copystat` too).
 pub mod archive;
 pub mod evidence;
 pub mod logarchive;
-mod py;
+pub mod py;
