@@ -39,7 +39,7 @@ log "linking MH_KEXT_BUNDLE"
 "$ld" -arch x86_64 -macosx_version_min 26.0 -kext -static \
 	-pagezero_size 0 -headerpad 152 -o "$exe" "$obj"
 cp "$here/Info.plist" "$bundle/Contents/Info.plist"
-python3 -I -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' "$bundle/Contents/Info.plist"
+"$BERINGIA_TOOLCHAIN/binx86/plutil" -lint -s "$bundle/Contents/Info.plist"
 
 headers=$($LLVM_BIN/llvm-objdump --macho --private-headers "$exe")
 grep -Eq 'MH_MAGIC_64 +X86_64 +ALL +0x00 +KEXTBUNDLE' <<<"$headers" ||
