@@ -1,25 +1,53 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Screenshots as lossless PNGs, and a directory's frames.tsv, in which a frame with the pixels and the size of the one
-//! before it is a line and not a file (the format in full: tools/debug/shots.py); written and read back
-//! (png_decode, read_frames: beringia's run summary reads them). gpud's present dump
-//! (BERINGIA_GPUD_PRESENT_DUMP) and the desktop window's (BERINGIA_WINDOWS_DUMP) both write it with this crate.
+//! Screenshots as lossless PNGs, and a directory's frames.tsv, in which a frame with the pixels and the size of one
+//! before it is a line and not a file: the format every screenshot series of Beringia's is written in (this crate's
+//! writers: gpud's present dump BERINGIA_GPUD_PRESENT_DUMP, the desktop window's frame dump BERINGIA_WINDOWS_DUMP and
+//! `beringia debug fbshot`; tools/debug/shots.cs for the Windows capture, boot-visual.ps1), and read back here by the
+//! same rules (png_decode, read_frames, series: beringia's run summary, its boot timeline and the frame checks).
+//! Directories from before the PNGs hold BMPs (cap-<epoch_ms>.bmp, present-g<guest_ms>-....bmp, [`legacy`]);
+//! [`series`] and [`image_read`] read those as well, and [`migrate`] (`beringia debug shots-to-png`) turns them into
+//! this format.
 //!
-//! The PNG: 8-bit RGBA, not interlaced, filter 0 on every row (on boot and desktop frames filter 0 came out smallest of
-//! None, Sub and Up), zlib level 6, IDAT chunks of at most 64 KiB. The source is 32-bpp B, G, R, A (or X) bytes, rows
-//! top-down `bytes_per_row` apart; the PNG holds R, G, B, A, each byte as it was (the fourth too, 0 included), and no
-//! row padding. It is written to NAME.tmp and renamed, so a file under its real name is always whole.
+//! The PNG: 8-bit RGBA (colour type 6), not interlaced, one zlib stream in IDAT. A pixel's four bytes are the source's
+//! B, G, R and A (or X) bytes reordered to R, G, B, A and otherwise unchanged: the fourth byte is kept as it was, also
+//! where the source calls it X and it is 0 (an image viewer then shows the pixel transparent; the bytes are what was
+//! captured). No row padding. Writers may use any PNG row filter; readers undo all five. This crate writes filter 0 on
+//! every row (on boot and desktop frames it came out smallest of None, Sub and Up), zlib level 6, IDAT chunks of at
+//! most 64 KiB, to NAME.tmp and then renamed, so that a file under its real name is always whole.
 //!
-//! frames.tsv: the header "CLOCK\tfile\tsha256\twidth\theight", CLOCK naming the time column's clock (guest_ms or
-//! epoch_ms, whole milliseconds), then "TIME\tFILE\tSHA256\tWIDTH\tHEIGHT" per frame. FILE is the PNG's name in the
-//! directory, or "=prev" when the pixels and the size are the line before's (no file). SHA256 is lower-case hex of the
-//! pixels' R, G, B, A bytes, rows top-down, nothing between rows: the PNG's decoded bytes. A line is written with one
-//! write() to a file opened O_APPEND, after its file is whole; a torn line is cut back off.
+//! frames.tsv, next to the PNGs: a header line, then a line per frame, fields separated by a tab, lines by LF:
+//!
+//! ```text
+//! CLOCK   file    sha256  width   height
+//! ```
+//!
+//! - CLOCK names the first column's clock, whole milliseconds: guest_ms (beringia-gpud: the PRESENT's guest_ns // 10^6,
+//!   the guest's mach_absolute_time since early boot) or epoch_ms (the window, fbshot and the Windows capture: Unix
+//!   time).
+//! - file: the PNG's name in the directory, or =prev when the frame's pixels and size are those of the line before.
+//!   Such a frame has no file: its picture is the nearest earlier line's file. A writer's first line is always a
+//!   file. A line may also name a PNG an earlier line names, with that line's pixels and size (a migration keeps each
+//!   distinct picture once): readers take the picture from the file a line names, never from the line before. A file
+//!   is never written over: a writer refuses a frame whose name exists.
+//! - sha256: lower-case hex SHA-256 of the pixels as the PNG decodes: R, G, B, A of each pixel, left to right, rows top
+//!   to bottom, nothing between rows (what png_decode returns).
+//! - width, height: the frame's, in pixels.
+//!
+//! A line is written with one write() to a file opened O_APPEND, after its file is whole; a torn line is cut back off.
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+
+pub mod legacy;
+pub mod migrate;
+/// Python's words for errors, kept by the tools ported from Python scripts.
+#[doc(hidden)]
+pub mod pytext;
+
+pub use legacy::{bmp_decode, image_read, rgba_sha256, series};
 
 pub const TSV: &str = "frames.tsv";
 pub const PREV: &str = "=prev";
@@ -108,6 +136,40 @@ pub fn png(bgra: &[u8], width: u32, height: u32, bpr: u32) -> io::Result<Vec<u8>
     Ok(out)
 }
 
+/// A PNG of 8-bit rows as they are: `colour` is the PNG colour type (0 grey, 2 RGB, 6 RGBA), `rows` the rows one after
+/// another, each width times the colour's channels bytes, filter 0 on every row. Nothing is checked: a width or a
+/// height of 0 makes the (empty) PNG it says.
+pub fn png_raw(width: u32, height: u32, colour: u8, rows: &[u8]) -> io::Result<Vec<u8>> {
+    let channels = match colour {
+        0 => 1,
+        2 => 3,
+        6 => 4,
+        _ => return Err(invalid()),
+    };
+    let n = width as usize * channels;
+    if rows.len() != n * height as usize {
+        return Err(invalid());
+    }
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::new(6));
+    for y in 0..height as usize {
+        z.write_all(&[0])?;
+        z.write_all(&rows[y * n..(y + 1) * n])?;
+    }
+    let idat = z.finish()?;
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = [0u8; 13];
+    ihdr[..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = colour;
+    chunk(&mut out, b"IHDR", &ihdr)?;
+    for part in idat.chunks(IDAT_MAX) {
+        chunk(&mut out, b"IDAT", part)?;
+    }
+    chunk(&mut out, b"IEND", &[])?;
+    Ok(out)
+}
+
 /// `path` as a PNG (path.tmp, then renamed), and nothing else.
 pub fn png_write(path: &Path, bgra: &[u8], width: u32, height: u32, bpr: u32) -> io::Result<()> {
     let bytes = png(bgra, width, height, bpr)?;
@@ -155,7 +217,8 @@ impl Shots {
     ) -> io::Result<Recorded> {
         if name.is_empty()
             || name.len() > NAME_MAX
-            || name.contains(['/', '\t', '\n'])
+            // what read_frames takes as a name in the directory: no '\\' or '\r' either
+            || name.contains(['/', '\\', '\t', '\n', '\r'])
             || name == PREV
             || !valid(bgra, width, height, bpr)
         {
@@ -200,7 +263,7 @@ impl Shots {
     }
 }
 
-// ---- reading: what tools/debug/shots.py's png_decode and read_frames did ----------------------------------------
+// ---- reading: png_decode and read_frames (were tools/debug/shots.py's) -------------------------------------------
 
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 /// The largest picture read: 16384 x 8192 RGBA.
@@ -252,8 +315,8 @@ fn unfilter(kind: u8, line: &mut [u8], prev: &[u8], bpp: usize) -> io::Result<()
     Ok(())
 }
 
-/// (width, height, rgba) of a PNG: 8-bit RGBA (this crate's), or 8-bit RGB (tools/debug/fbshot.py's before the series,
-/// given alpha 255), not interlaced. InvalidData for anything else, a bad CRC, a short or corrupt image.
+/// (width, height, rgba) of a PNG: 8-bit RGBA (this crate's), or 8-bit RGB (the framebuffer screenshots' before the
+/// series, given alpha 255), not interlaced. InvalidData for anything else, a bad CRC, a short or corrupt image.
 pub fn png_decode(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
     if data.len() < 8 || &data[..8] != SIGNATURE {
         return Err(corrupt("not a PNG"));
@@ -265,7 +328,8 @@ pub fn png_decode(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
         }
         let n = u32::from_be_bytes(data[i..i + 4].try_into().unwrap()) as usize;
         let kind = &data[i + 4..i + 8];
-        let name = String::from_utf8_lossy(kind).into_owned();
+        // the chunk's type as the Python reader named it, repr(bytes): b'IDAT'
+        let name = bytes_repr(kind);
         let end = (i + 12)
             .checked_add(n)
             .filter(|&e| e <= data.len())
@@ -279,13 +343,14 @@ pub fn png_decode(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
         }
         i = end;
         match kind {
+            b"IHDR" if body.len() != 13 => return Err(corrupt("corrupt PNG: unpack requires a buffer of 13 bytes")),
             b"IHDR" => ihdr = Some(body),
             b"IDAT" => idat.extend_from_slice(body),
             b"IEND" => break,
             _ => {}
         }
     }
-    let h = ihdr.filter(|h| h.len() == 13).ok_or_else(|| corrupt("no IHDR"))?;
+    let h = ihdr.ok_or_else(|| corrupt("no IHDR"))?;
     let width = u32::from_be_bytes(h[0..4].try_into().unwrap());
     let height = u32::from_be_bytes(h[4..8].try_into().unwrap());
     let (depth, colour, interlace) = (h[8], h[9], h[12]);
@@ -303,14 +368,9 @@ pub fn png_decode(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
     let bpp = if colour == 6 { 4 } else { 3 };
     let (n, h) = (width as usize * bpp, height as usize);
     let want = (n + 1) * h;
-    let mut raw = Vec::with_capacity(want);
-    io::Read::read_to_end(
-        &mut io::Read::take(flate2::read::ZlibDecoder::new(&idat[..]), want as u64 + 1),
-        &mut raw,
-    )
-    .map_err(|e| corrupt(format!("corrupt PNG: {e}")))?;
-    if raw.len() != want {
-        return Err(corrupt(format!("image data of {} bytes, want {want}", raw.len())));
+    let (raw, total) = inflate(&idat, want)?;
+    if total != want {
+        return Err(corrupt(format!("image data of {total} bytes, want {want}")));
     }
     let mut pixels = vec![0u8; n * h];
     for y in 0..h {
@@ -337,6 +397,74 @@ pub fn png_decode(data: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
     Ok((width, height, pixels))
 }
 
+/// `repr()` of a bytes object, as Python's reader named a chunk in its errors: `b'IDAT'`, `b'\x00ab'`.
+pub fn bytes_repr(b: &[u8]) -> String {
+    let quote = if b.contains(&b'\'') && !b.contains(&b'"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut s = format!("b{quote}");
+    for &c in b {
+        match c {
+            b'\\' => s.push_str("\\\\"),
+            b'\t' => s.push_str("\\t"),
+            b'\n' => s.push_str("\\n"),
+            b'\r' => s.push_str("\\r"),
+            c if c as char == quote => {
+                s.push('\\');
+                s.push(quote);
+            }
+            0x20..0x7f => s.push(c as char),
+            c => s.push_str(&format!("\\x{c:02x}")),
+        }
+    }
+    s.push(quote);
+    s
+}
+
+/// The zlib stream of a PNG's IDAT chunks inflated: the first `want` + 1 bytes of it and its whole length (the rest
+/// is counted, not kept). Its errors are worded as Python's zlib.decompress words them, where the reason can be told:
+/// a bad header, a stream cut short; any other damage is "invalid data".
+fn inflate(z: &[u8], want: usize) -> io::Result<(Vec<u8>, usize)> {
+    let error = |what: &str| corrupt(format!("corrupt PNG: Error {what}"));
+    let truncated = || error("-5 while decompressing data: incomplete or truncated stream");
+    if z.len() >= 2 {
+        let (cmf, flg) = (z[0] as u32, z[1] as u32);
+        if (cmf << 8 | flg) % 31 != 0 {
+            return Err(error("-3 while decompressing data: incorrect header check"));
+        }
+        if cmf & 15 != 8 {
+            return Err(error("-3 while decompressing data: unknown compression method"));
+        }
+        if (cmf >> 4) + 8 > 15 {
+            return Err(error("-3 while decompressing data: invalid window size"));
+        }
+        if flg & 0x20 != 0 {
+            return Err(error("2 while decompressing data"));
+        }
+    }
+    let mut d = flate2::Decompress::new(true);
+    let mut out = Vec::with_capacity(want + 1);
+    let mut buf = vec![0u8; 1 << 16];
+    let mut total = 0usize;
+    loop {
+        let (inp, outp) = (d.total_in(), d.total_out());
+        let status = d
+            .decompress(&z[inp as usize..], &mut buf, flate2::FlushDecompress::None)
+            .map_err(|_| error("-3 while decompressing data: invalid data"))?;
+        let made = (d.total_out() - outp) as usize;
+        let keep = made.min((want + 1).saturating_sub(out.len()));
+        out.extend_from_slice(&buf[..keep]);
+        total += made;
+        match status {
+            flate2::Status::StreamEnd => return Ok((out, total)),
+            _ if made == 0 && d.total_in() == inp => return Err(truncated()),
+            _ => {}
+        }
+    }
+}
+
 /// [`png_decode`] of a file.
 pub fn png_read(path: &Path) -> io::Result<(u32, u32, Vec<u8>)> {
     png_decode(&std::fs::read(path)?)
@@ -358,7 +486,7 @@ pub struct Frame {
 /// name, a leading =prev, a =prev that is not the line before's pixels and size, or one file named with two pictures.
 pub fn read_frames(dir: &Path) -> Result<(String, Vec<Frame>), String> {
     let text = std::fs::read(dir.join(TSV)).map_err(|e| format!("{TSV}: {e}"))?;
-    let text = String::from_utf8(text).map_err(|_| format!("{TSV}: not UTF-8"))?;
+    let text = pytext::utf8(&text)?.to_string();
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.last() == Some(&"") {
         lines.pop();
@@ -371,7 +499,7 @@ pub fn read_frames(dir: &Path) -> Result<(String, Vec<Frame>), String> {
         || !["guest_ms", "epoch_ms"].contains(&cols[0])
         || cols[1..] != ["file", "sha256", "width", "height"]
     {
-        return Err(format!("{TSV}: header {head:?}"));
+        return Err(format!("{TSV}: header {}", pytext::repr(head)));
     }
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let mut frames: Vec<Frame> = Vec::new();
@@ -388,7 +516,7 @@ pub fn read_frames(dir: &Path) -> Result<(String, Vec<Frame>), String> {
             && f[2].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         let parsed = ok.then(|| (f[0].parse::<u64>(), f[3].parse::<u32>(), f[4].parse::<u32>()));
         let Some((Ok(time), Ok(width), Ok(height))) = parsed else {
-            return Err(format!("{TSV}:{n}: {line:?}"));
+            return Err(format!("{TSV}:{n}: {}", pytext::repr(line)));
         };
         let picture = (f[2].to_string(), width, height);
         let repeat = f[1] == PREV;
@@ -401,7 +529,10 @@ pub fn read_frames(dir: &Path) -> Result<(String, Vec<Frame>), String> {
             }
         } else {
             if f[1].is_empty() || f[1] == "." || f[1] == ".." || f[1].contains(['/', '\\', '\r']) {
-                return Err(format!("{TSV}:{n}: file {:?} is not a name in the directory", f[1]));
+                return Err(format!(
+                    "{TSV}:{n}: file {} is not a name in the directory",
+                    pytext::repr(f[1])
+                ));
             }
             if named.entry(f[1].to_string()).or_insert_with(|| picture.clone()) != &picture {
                 return Err(format!("{TSV}:{n}: {}, named before with other pixels or size", f[1]));

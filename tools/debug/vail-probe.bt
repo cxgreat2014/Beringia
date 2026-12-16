@@ -10,13 +10,13 @@
  * (docs/research/2026-12-06-b4-capability-probe.md).
  *
  *     bpftrace tools/debug/vail-probe.bt > LOG     # as root; rebind; then SIGINT
- *     python3 -I tools/debug/vail_probe.py --log LOG
+ *     beringia debug vail-probe --log LOG
  *
  * Prints "vail_probe: armed" at start, one "vail_probe: ret=..." line per reply and
  * "vail_probe: done=0|1" at exit. w0..w3 are the first 16 bytes of
  * struct dxgkvmb_command_getinternaladapterinfo_return; the four bits after them come from
  * w3 (byte 12: bit 2 is_vail_supported, 5 va_backed_vm, 6 async_msg_enabled,
- * 3 hw_sch_enabled). vail_probe.py re-derives the bits from w3 and rejects a line where
+ * 3 hw_sch_enabled). beringia debug vail-probe re-derives the bits from w3 and rejects a line where
  * they disagree, a failed call (ret < 0) and a reply too short to hold w3.
  *
  * "armed" comes from BEGIN, which bpftrace runs before the probes attach: a caller must not

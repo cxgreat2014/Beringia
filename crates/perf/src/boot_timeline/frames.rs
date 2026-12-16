@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Screenshot series on g (--frames, with --bridge for epoch_ms ones) and gpud's first PRESENT (--gpud-log).
 //!
-//! A series is read as tools/debug/shots.py's series() read it: frames.tsv through beringia-shots' read_frames, and
-//! each BMP of an older producer whose time frames.tsv does not list (cap-<epoch_ms>.bmp, present-g<guest_ms>-....bmp).
-//! beringia-shots has no BMP reader and no series(), so both are here; a PNG is decoded by its png_decode.
+//! A series is read as beringia-shots' series() reads it (once tools/debug/shots.py's): frames.tsv through its
+//! read_frames, and each BMP of an older producer whose time frames.tsv does not list (cap-<epoch_ms>.bmp,
+//! present-g<guest_ms>-....bmp). The series is read here and not through beringia_shots::series, for the errors in the
+//! words of Python's exceptions that this tool prints and for names that are not UTF-8; a picture is read by
+//! beringia_shots::image_read (a PNG, or an older BMP).
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
@@ -70,7 +72,7 @@ fn legacy() -> &'static [(&'static str, BytesRegex); 2] {
     })
 }
 
-/// (clock, frames) of a screenshot directory of any age, in time order (shots.py's series()).
+/// (clock, frames) of a screenshot directory of any age, in time order (beringia_shots::series's reading).
 pub fn series(dir: &str) -> R<(Option<String>, Vec<Frame>)> {
     let tsv = Path::new(dir).join(beringia_shots::TSV);
     let (mut clock, mut rows) = if tsv.exists() {
@@ -197,12 +199,7 @@ pub fn bmp_decode(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 /// The mean of a screenshot's R, G and B (a PNG through beringia-shots, or an older BMP); None for a file that cannot
 /// be read or decoded.
 fn mean(path: &Path) -> Option<f64> {
-    let data = std::fs::read(path).ok()?;
-    let (w, h, px) = if data.starts_with(b"BM") {
-        bmp_decode(&data).ok()?
-    } else {
-        beringia_shots::png_decode(&data).ok()?
-    };
+    let (w, h, px) = beringia_shots::image_read(path).ok()?;
     let mut sum = 0u64;
     for p in px.as_chunks::<4>().0 {
         sum += p[0] as u64 + p[1] as u64 + p[2] as u64;

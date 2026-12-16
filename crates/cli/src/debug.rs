@@ -5,8 +5,16 @@
 //! must start the window, as tests/acceptance/display-acceptance.sh does) boots the guest. Output:
 //! $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window), window/ (the window's own dump,
 //! BERINGIA_WINDOWS_DUMP), fb/ (the framebuffer), run.log, capture.log, and boot-visual.ps1 and shots.cs as executed.
-//! A frame with the pixels of the one before is only its frames.tsv line, "=prev" (tools/debug/shots.py). The boot UI
+//! A frame with the pixels of the one before is only its frames.tsv line, "=prev" (the format: crates/shots). The boot UI
 //! continuity oracle reads the frames: beringia check boot-ui-check DIR (or DIR/window).
+pub mod dyldsym;
+pub mod flush_trace;
+pub mod peek2bin;
+pub mod stress_summary;
+pub mod symbolize;
+pub mod user_return;
+pub mod vail_probe;
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -110,7 +118,7 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
                 &|| ended.load(std::sync::atomic::Ordering::SeqCst) || t0.elapsed().as_secs() >= seconds,
                 &mut |line| {
                     if let Some(f) = log.as_mut() {
-                        let _ = writeln!(f, "{line}");
+                        let _ = writeln!(f, "{}", line.unwrap_or_else(|e| e));
                     }
                 },
             );
@@ -143,34 +151,63 @@ pub fn boot_visual(env: &beringia_core::Env, runner: &str, seconds: u64) -> Resu
     Ok(ExitCode::from(rc.clamp(0, 255) as u8))
 }
 
+/// Set by SIGTERM or SIGINT while `beringia debug fbshot --every` runs: the series ends after the screenshot in hand
+/// (timeout(1) ends it so, and a screenshot cut short would leave a file without its line).
+static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn end_series(_: libc::c_int) {
+    ENDED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// `beringia debug fbshot`: the framebuffer as OUT.png, one more screenshot in a series, or a series every SECONDS.
+/// `asked` is --instance; BERINGIA_INSTANCE must be a number when it is set at all.
 pub fn fbshot(
     sys: &crate::run::sys::Sys,
-    instance: u32,
+    asked: Option<u32>,
     series: bool,
     every: Option<f64>,
     out: &[String],
 ) -> Result<ExitCode, String> {
     use crate::run::fb;
-    if series {
-        let [dir, name] = out else {
-            return Err("--series DIR NAME".into());
-        };
-        let column = fb::series_shot(sys, instance, Path::new(dir), name)?;
-        if column == *name {
-            println!("{}", Path::new(dir).join(name).display());
-        } else {
-            println!("{name} {column}");
-        }
-        return Ok(ExitCode::SUCCESS);
+    let env = std::env::var("BERINGIA_INSTANCE").unwrap_or_default();
+    if !env.is_empty() && !env.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("not an instance number: {env}"));
     }
-    if let Some(secs) = every {
-        if out.len() > 1 || !secs.is_finite() || secs <= 0.0 {
-            return Err("--every SECONDS (above 0) [DIR]".into());
+    let instance = asked.unwrap_or_else(|| env.parse().unwrap_or(0));
+    let usage = |m: &str| {
+        eprintln!("beringia debug fbshot: {m}");
+        Ok(ExitCode::from(2))
+    };
+    // --every 0 is no series: one screenshot, as the script's truth test had it
+    let every = every.filter(|&s| s != 0.0);
+    if series || every.is_some() {
+        if (series && every.is_some()) || if series { out.len() != 2 } else { out.len() > 1 } {
+            return usage("--series DIR NAME, or --every SECONDS [DIR]");
         }
         let dir = Path::new(out.first().map_or(".", String::as_str));
-        let mut say = |line: String| println!("{line}");
-        fb::every(sys, instance, dir, Duration::from_secs_f64(secs), &|| false, &mut say);
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // a series on another clock, or one whose last line is cut short, is refused before any screenshot
+        beringia_shots::Shots::resume(dir, "epoch_ms").map_err(|e| e.to_string())?;
+        if series {
+            let shot = fb::series_shot(sys, instance, dir, &out[1])?;
+            println!("{}", fb::said(dir, &out[1], &shot));
+            return Ok(ExitCode::SUCCESS);
+        }
+        let secs = every.unwrap();
+        if !secs.is_finite() || secs < 0.0 {
+            return usage("--every SECONDS: not below 0");
+        }
+        // SAFETY: the handler only stores to an atomic.
+        unsafe {
+            libc::signal(libc::SIGTERM, end_series as *const () as libc::sighandler_t);
+            libc::signal(libc::SIGINT, end_series as *const () as libc::sighandler_t);
+        }
+        let mut say = |line: Result<String, String>| match line {
+            Ok(l) => println!("{l}"),
+            Err(e) => eprintln!("{e}"),
+        };
+        let ended = || ENDED.load(std::sync::atomic::Ordering::SeqCst);
+        fb::every(sys, instance, dir, Duration::from_secs_f64(secs), &ended, &mut say);
         return Ok(ExitCode::SUCCESS);
     }
     let path = match out {
@@ -181,7 +218,7 @@ pub fn fbshot(
             fb::stamp(now.as_secs() as i64)
         }
         [p] => p.clone(),
-        _ => return Err("one PNG file".into()),
+        _ => return usage("one PNG file"),
     };
     let (w, h) = fb::png_shot(sys, instance, Path::new(&path))?;
     println!("{path} {w}x{h}");

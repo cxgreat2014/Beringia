@@ -39,6 +39,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 serde_json.workspace = true
 serde.workspace = true
 
+# beringia debug snap2png and trace-summary: beringia-gpud's own formats, read where gpud runs
+[target.'cfg(target_os = "linux")'.dependencies]
+beringia-gpud = { path = "../gpud" }
+
 [target.'cfg(unix)'.dev-dependencies]
 beringia-shots = { path = "../shots" }
 beringia-testdata = { path = "../testdata" }

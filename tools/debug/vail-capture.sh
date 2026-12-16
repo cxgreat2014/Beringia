@@ -6,7 +6,7 @@
 #   tools/debug/vail-capture.sh [--dry-run] [--out DIR]        # as root
 #
 # Pre-checks, else "vail-capture: refused: <why>" and exit 3 with nothing written: root; no other vail-capture;
-# bpftrace, python3, vulkaninfo and dmesg present; dzn (VK_DRIVER_FILES=$BERINGIA_WORK/gpu/dzn/dzn_icd.json, as in
+# bpftrace, vulkaninfo, dmesg and the beringia program present; dzn (VK_DRIVER_FILES=$BERINGIA_WORK/gpu/dzn/dzn_icd.json, as in
 # gpu/dxg/scripts/build-dzn.sh) enumerates a device now; the run queue's running/ is empty; no beringia-gpud; no
 # beringia module loaded; no process has /dev/dxg open, neither in this distro (/proc) nor, when WSLg is up
 # (/mnt/wslg is a mount), in its system distro (wsl.exe -d DISTRO --system; refused when it cannot be looked into).
@@ -24,9 +24,9 @@
 #   exit 3, sysfs untouched); the pre-checks and the probe gate again; the four writes, 2 s apart, each given 60 s (a
 #   write still blocked then: "step N hung", dmesg.txt, the recovery order, exit 4); up to 10 s for a capture line;
 #   SIGINT to bpftrace; the number of capture lines (steps.txt); dmesg since the marker (dmesg.txt); the post-check
-#   (post.txt: /dev/dxg, both devices bound again, dzn enumerates a device) and its verdict; python3 -I vail_probe.py
+#   (post.txt: /dev/dxg, both devices bound again, dzn enumerates a device) and its verdict; beringia debug vail-probe
 #   --log probe.log. SIGINT, SIGTERM and SIGHUP are ignored from the first write until the verdict is printed.
-# Exit: vail_probe.py's (0 captured, 2 mismatch, 1 otherwise), 3 refused, 4 a step hung or the GPU did not come back
+# Exit: beringia debug vail-probe's (0 captured, 2 mismatch, 1 otherwise), 3 refused, 4 a step hung or the GPU did not come back
 #   (the manual recovery order is printed).
 set -uo pipefail
 
@@ -34,10 +34,12 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # BERINGIA_WORK as the scripts read it (scripts/lib/env.sh: local.env, the configuration; under sudo, in the caller's
 # home); empty when it cannot be read, and then the pre-checks refuse
 work=${BERINGIA_WORK:-$(. "$here/../../scripts/lib/env.sh" > /dev/null && echo "$BERINGIA_WORK")}
+# the beringia program, whose `debug vail-probe` decodes the capture (scripts/lib/env.sh's BERINGIA_CLI); empty when
+# there is none, and then the pre-checks refuse
+cli=${BERINGIA_CLI:-$(. "$here/../../scripts/lib/env.sh" > /dev/null 2>&1 && echo "$BERINGIA_CLI")}
 runq=${RUNQ_DIR:-$work/runq}
 dzn_icd=${VAIL_DZN_ICD:-$work/gpu/dzn/dzn_icd.json}
 bt=$here/vail-probe.bt
-decoder=$here/vail_probe.py
 kplist=/sys/kernel/debug/kprobes/list
 pci_drv=/sys/bus/pci/drivers/dxgkrnl
 vmbus_drv=/sys/bus/vmbus/drivers/dxgkrnl
@@ -114,11 +116,11 @@ done
 tool_checks() {
 	local t
 	[ "$(id -u)" = 0 ] || refuse "not root (the checks read every process's open files and debugfs)"
-	for t in bpftrace python3 vulkaninfo dmesg lsmod pgrep timeout flock; do
+	for t in bpftrace vulkaninfo dmesg lsmod pgrep timeout flock; do
 		command -v "$t" > /dev/null || refuse "$t is missing"
 	done
 	[ -r "$bt" ] || refuse "$bt is missing"
-	[ -r "$decoder" ] || refuse "$decoder is missing"
+	[ -n "$cli" ] && [ -x "$cli" ] || refuse "no beringia program (BERINGIA_CLI; cargo xtask build --release)"
 	[ -n "$work" ] || refuse "no BERINGIA_WORK (set it, or build the beringia program scripts/lib/env.sh asks: cargo xtask build --release)"
 	[ -r "$dzn_icd" ] || refuse "no dzn ICD at $dzn_icd (gpu/dxg/scripts/build-dzn.sh; or set VAIL_DZN_ICD)"
 }
@@ -502,7 +504,7 @@ stop_bpftrace
 n=$(grep -c '^vail_probe: ret=' "$dir/probe.log")
 note "capture lines in probe.log: $n"
 if [ "$n" -gt 1 ]; then
-	note "more than one capture line: all are kept in probe.log, vail_probe.py decodes the last"
+	note "more than one capture line: all are kept in probe.log, beringia debug vail-probe decodes the last"
 	say "$n capture lines in probe.log (all kept; the decoder uses the last)"
 fi
 save_dmesg
@@ -520,9 +522,9 @@ else
 fi
 trap - INT TERM HUP
 
-dec=$(python3 -I "$decoder" --log "$dir/probe.log")
+dec=$("$cli" debug vail-probe --log "$dir/probe.log")
 rc=$?
 echo "$dec"
-note "vail_probe.py: ${dec//$'\n'/ } (exit $rc)"
+note "beringia debug vail-probe: ${dec//$'\n'/ } (exit $rc)"
 [ $post_ok = 1 ] || exit 4
 exit $rc

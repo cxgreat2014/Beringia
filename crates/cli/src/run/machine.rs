@@ -37,7 +37,7 @@ pub fn active(sys: &Sys, bi: u32) -> bool {
 }
 
 /// The last whole thread dump in a kernel log (the hosted XNU's "BERINGIA dump: N threads" to "BERINGIA dump: end"),
-/// each line from after "BERINGIA dump: ": what tools/debug/symbolize.py reads. None without a whole one.
+/// each line from after "BERINGIA dump: ": what `beringia debug symbolize` reads. None without a whole one.
 pub fn last_dump(log: &str) -> Option<String> {
     const TAG: &str = "BERINGIA dump: ";
     let lines: Vec<&str> = log.lines().collect();

@@ -522,6 +522,114 @@ enum DebugCommand {
         /// OUT.png; DIR NAME with --series; DIR with --every
         out: Vec<String>,
     },
+    /// Name user addresses in macOS's dyld shared cache: each ADDR (less --slide), or else a "BERINGIA dump" on stdin
+    /// annotated (the slide from its "task image" lines)
+    Dyldsym {
+        /// The main cache file (dyld_shared_cache_x86_64h); its subcaches and its .map next to it
+        cache: String,
+        #[arg(long, value_parser = int0)]
+        slide: Option<i128>,
+        #[arg(value_parser = int0, allow_negative_numbers = true)]
+        addr: Vec<i128>,
+    },
+    /// The XnuCpuMetal plugin's IOSurface flush trace (XNU_CPU_METAL_FLUSH_TRACE) summed up
+    FlushTrace { file: String },
+    /// The "BERINGIA peek:" lines of a log on stdin as one binary file: OUT; prints its base address and size
+    #[command(disable_help_flag = true)]
+    Peek2bin {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Legacy screenshot series (BMPs, raw framebuffer dumps) as deduplicated lossless PNGs and frames.tsv
+    #[command(subcommand)]
+    ShotsToPng(ShotsToPngCommand),
+    /// PNGs of beringia-gpud's texture snapshots (BERINGIA_GPUD_SNAP): SNAPDIR [OUTDIR]
+    #[cfg(target_os = "linux")]
+    #[command(disable_help_flag = true)]
+    Snap2png {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The stress test's checks or its timing tables: checks|timing OUT_DIR (tests/stress/desktop-30min.sh)
+    #[command(disable_help_flag = true)]
+    StressSummary {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Slid XNU addresses in a log on stdin annotated with symbol+offset, from the unstripped kernel
+    Symbolize {
+        /// The unstripped kernel (kernel.development.unstripped)
+        kernel: String,
+        #[arg(long, value_parser = int0, default_value = "0x20000000")]
+        slide: i128,
+        /// The nm to list its symbols (default: $NM, else /usr/lib/llvm-21/bin/llvm-nm)
+        #[arg(long)]
+        nm: Option<String>,
+    },
+    /// A summary of a beringia-gpud trace (BERINGIA_GPUD_TRACE): TRACE [--passes]
+    #[cfg(target_os = "linux")]
+    #[command(disable_help_flag = true)]
+    TraceSummary {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// A process pinned to Linux CPU CPU that keeps returning to user mode for SECONDS, checking its CPU number
+    /// (beringia selftest's, BERINGIA_SELFTEST_USER=1): CPU SECONDS
+    #[command(disable_help_flag = true)]
+    UserReturnCheck {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The host's VAIL capability bit from tools/debug/vail-probe.bt's output: exit 0 captured, 2 mismatch, 1 otherwise
+    VailProbe {
+        #[arg(long)]
+        log: String,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum ShotsToPngCommand {
+    /// Each directory under DIR that holds BMPs: PNGs and frames.tsv, a BMP deleted once its PNG is read back (only
+    /// with --apply); --manifest FILE lists each BMP for verify-bmp-manifest
+    Bmp {
+        #[arg(required = true)]
+        dirs: Vec<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long, value_name = "FILE")]
+        manifest: Option<String>,
+    },
+    /// Check a migration's manifest against the PNGs
+    VerifyBmpManifest { root: String, manifest: String },
+    /// Each NAME.raw with a NAME.geom checked against NAME.png, deleted only when lossless (only with --apply)
+    Raw {
+        #[arg(required = true)]
+        dirs: Vec<String>,
+        #[arg(long)]
+        apply: bool,
+        /// Stop after N I/O errors in a row
+        #[arg(long, value_name = "N", value_parser = int10)]
+        stop_after_io_errors: Option<i128>,
+    },
+}
+
+/// An integer as Python's int(text, 0) reads it: 0x, 0o, 0b or decimal.
+#[cfg(unix)]
+fn int0(s: &str) -> Result<i128, String> {
+    match beringia_perf::py::parse_int(s, true) {
+        beringia_perf::py::Int::Ok(v) => Ok(v),
+        _ => Err(format!("invalid int value: {s:?}")),
+    }
+}
+
+/// An integer as Python's int(text) reads it.
+#[cfg(unix)]
+fn int10(s: &str) -> Result<i128, String> {
+    match beringia_perf::py::parse_int(s, false) {
+        beringia_perf::py::Int::Ok(v) => Ok(v),
+        _ => Err(format!("invalid int value: {s:?}")),
+    }
 }
 
 #[cfg(unix)]
@@ -1099,7 +1207,9 @@ pub fn main() -> ExitCode {
                     every,
                     out,
                 },
-        } => debug::fbshot(&run::sys::Sys::from_env(), instance(asked), series, every, &out).map_err(|m| (1, m)),
+        } => debug::fbshot(&run::sys::Sys::from_env(), asked, series, every, &out).map_err(|m| (1, m)),
+        #[cfg(unix)]
+        Command::Debug { command } => Ok(debug_tool(command)),
         #[cfg(unix)]
         Command::Selftest { seconds, cpus, spin } => with_env(|env, sys| {
             run::selftest::selftest(env, sys, seconds, cpus, spin).map(|ok| {
@@ -1444,6 +1554,54 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
 
 /// The instance: -i, else BERINGIA_INSTANCE, else 0.
 #[cfg(unix)]
+/// `beringia debug TOOL`: the developer tools that read dumps, logs and screenshots, each with its stdout, stderr and
+/// exit status.
+#[cfg(unix)]
+fn debug_tool(command: DebugCommand) -> ExitCode {
+    use std::io::Read;
+    let (mut out, mut err) = (io::stdout().lock(), io::stderr());
+    let stdin = || {
+        let mut b = Vec::new();
+        let _ = io::stdin().read_to_end(&mut b);
+        b
+    };
+    let code = match command {
+        DebugCommand::Dyldsym { cache, slide, addr } => {
+            debug::dyldsym::main(&cache, slide, &addr, &mut { stdin }, &mut out, &mut err)
+        }
+        DebugCommand::FlushTrace { file } => debug::flush_trace::main(&file, &mut out, &mut err),
+        DebugCommand::Peek2bin { args } => debug::peek2bin::main(&args, &stdin(), &mut out, &mut err),
+        DebugCommand::ShotsToPng(ShotsToPngCommand::Bmp { dirs, apply, manifest }) => {
+            let manifest = manifest.filter(|m| !m.is_empty());
+            beringia_shots::migrate::bmp_main(&dirs, apply, manifest.as_deref().map(Path::new), &mut out, &mut err)
+        }
+        DebugCommand::ShotsToPng(ShotsToPngCommand::Raw {
+            dirs,
+            apply,
+            stop_after_io_errors,
+        }) => beringia_shots::migrate::raw_main(&dirs, apply, stop_after_io_errors, &mut out, &mut err),
+        DebugCommand::ShotsToPng(ShotsToPngCommand::VerifyBmpManifest { root, manifest }) => {
+            beringia_shots::migrate::verify_main(&root, &manifest, &mut out, &mut err)
+        }
+        #[cfg(target_os = "linux")]
+        DebugCommand::Snap2png { args } => beringia_gpud::snap::main(&args, &mut out, &mut err),
+        DebugCommand::StressSummary { args } => debug::stress_summary::main(&args, &mut out, &mut err),
+        DebugCommand::Symbolize { kernel, slide, nm } => {
+            debug::symbolize::main(&kernel, slide, nm.as_deref(), &stdin(), &mut out, &mut err)
+        }
+        #[cfg(target_os = "linux")]
+        DebugCommand::TraceSummary { args } => beringia_gpud::trace_summary::main(&args, &mut out, &mut err),
+        DebugCommand::UserReturnCheck { args } => debug::user_return::main(&args, &mut out, &mut err),
+        DebugCommand::VailProbe { log } => debug::vail_probe::main(&log, &mut out, &mut err),
+        DebugCommand::Harvest { .. }
+        | DebugCommand::Logarchive { .. }
+        | DebugCommand::BootVisual { .. }
+        | DebugCommand::Fbshot { .. } => unreachable!("matched before"),
+    };
+    let _ = out.flush();
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
 fn instance(asked: Option<u32>) -> u32 {
     asked.unwrap_or_else(|| {
         std::env::var("BERINGIA_INSTANCE")

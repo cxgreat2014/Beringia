@@ -313,12 +313,12 @@ if [ "$pids1" = "$pids0" ]; then res services-kept-running PASS "$pids1"
 else res services-kept-running FAIL "at the start $pids0; at the end ${pids1:-no answer}"; fi
 fb grab "$out/frames/end" > /dev/null 2>&1
 rm -f "$out/frames/prev.png"	# the monitor's last sample; the five-minute copies stay
-while read -r name status detail; do res "$name" "$status" "$detail"; done < <(python3 -I "$root/tests/stress/summary.py" checks "$out")
+while read -r name status detail; do res "$name" "$status" "$detail"; done < <("$BERINGIA_CLI" debug stress-summary checks "$out")
 res last-front SKIP "$(front) frontmost at the end"
 
 if [ "$keep" = 1 ]; then
 	res after-shutdown SKIP "--keep-running"
-	python3 -I "$root/tests/stress/summary.py" timing "$out" | tee -a "$out/result.txt"
+	"$BERINGIA_CLI" debug stress-summary timing "$out" | tee -a "$out/result.txt"
 	finish
 fi
 
@@ -372,5 +372,5 @@ allowed=$(printf '%s\n' "$list" | allowed_only | grep -v '^$' | uniq -c | sed -E
 if [ -z "$unexpected" ]; then res crash-reports PASS "none outside the allowlist${allowed:+ (allowed: $allowed)}"
 else res crash-reports FAIL "$unexpected${allowed:+ (allowed: $allowed)}"; fi
 
-python3 -I "$root/tests/stress/summary.py" timing "$out" | tee -a "$out/result.txt"
+"$BERINGIA_CLI" debug stress-summary timing "$out" | tee -a "$out/result.txt"
 finish

@@ -52,7 +52,10 @@ pub fn grab(sys: &Sys, instance: u32) -> Result<Grab, String> {
     let mut bgra = vec![0u8; stride as usize * height as usize];
     File::open(sys.path(&dev))
         .and_then(|mut f| f.read_exact(&mut bgra))
-        .map_err(|e| format!("{dev}: {e}"))?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => format!("short read from {dev}"),
+            _ => format!("{dev}: {e}"),
+        })?;
     Ok(Grab {
         width,
         height,
@@ -69,9 +72,9 @@ pub fn png_shot(sys: &Sys, instance: u32, path: &Path) -> Result<(u32, u32), Str
     Ok((g.width, g.height))
 }
 
-/// One screenshot into DIR's series as NAME; the file column written, NAME or "=prev". A NAME that exists is not
-/// written over (an earlier line may name it): that screenshot is not recorded, an error.
-pub fn series_shot(sys: &Sys, instance: u32, dir: &Path, name: &str) -> Result<String, String> {
+/// One screenshot into DIR's series as NAME; the file column written (NAME or "=prev"), the width and the height. A
+/// NAME that exists is not written over (an earlier line may name it): that screenshot is not recorded, an error.
+pub fn series_shot(sys: &Sys, instance: u32, dir: &Path, name: &str) -> Result<(String, u32, u32), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let g = grab(sys, instance)?;
     let mut series = Shots::resume(dir, "epoch_ms").map_err(|e| e.to_string())?;
@@ -80,12 +83,15 @@ pub fn series_shot(sys: &Sys, instance: u32, dir: &Path, name: &str) -> Result<S
         .unwrap_or_default()
         .as_millis() as u64;
     match series.frame(ms, name, &g.bgra, g.width, g.height, g.stride) {
-        Ok(Recorded::File) => Ok(name.to_string()),
-        Ok(Recorded::Repeat) => Ok(PREV.to_string()),
+        Ok(Recorded::File) => Ok((name.to_string(), g.width, g.height)),
+        Ok(Recorded::Repeat) => Ok((PREV.to_string(), g.width, g.height)),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
             "{} exists: not written over (an earlier screenshot's file)",
             dir.join(name).display()
         )),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+            Err(format!("bad file name {}", beringia_shots::pytext::repr(name)))
+        }
         Err(e) => Err(format!("{}: {e}", dir.join(name).display())),
     }
 }
@@ -107,15 +113,24 @@ pub fn stamp(secs: i64) -> String {
     )
 }
 
+/// What a series prints of a screenshot recorded: "DIR/NAME WxH", or "NAME =prev WxH" for a repeat.
+pub fn said(dir: &Path, name: &str, (column, w, h): &(String, u32, u32)) -> String {
+    if column == name {
+        format!("{} {w}x{h}", dir.join(name).display())
+    } else {
+        format!("{name} {column} {w}x{h}")
+    }
+}
+
 /// Screenshots into DIR's series every `every` until `stop` says so, each named by its time (a name taken in the same
-/// second is skipped); one line per screenshot to `say`.
+/// second is skipped, and so is a screenshot that fails); a line per screenshot to `say`, Err for one not recorded.
 pub fn every(
     sys: &Sys,
     instance: u32,
     dir: &Path,
     every: std::time::Duration,
     stop: &dyn Fn() -> bool,
-    say: &mut dyn FnMut(String),
+    say: &mut dyn FnMut(Result<String, String>),
 ) {
     while !stop() {
         let secs = SystemTime::now()
@@ -124,10 +139,17 @@ pub fn every(
             .as_secs() as i64;
         let name = stamp(secs);
         match series_shot(sys, instance, dir, &name) {
-            Ok(column) if column == name => say(dir.join(&name).display().to_string()),
-            Ok(column) => say(format!("{name} {column}")),
-            Err(e) => say(format!("{e}; skipped")),
+            Ok(shot) => say(Ok(said(dir, &name, &shot))),
+            Err(e) => say(Err(format!("{e}; skipped"))),
         }
-        std::thread::sleep(every);
+        // the wait, a little at a time so that an end asked for is not kept waiting
+        let until = std::time::Instant::now() + every;
+        while !stop() {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(50)));
+        }
     }
 }

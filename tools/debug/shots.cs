@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // shots.cs: the Windows capture's screenshots (tools/debug/boot-visual.ps1) as lossless PNGs and the directory's
-// frames.tsv, by the rules of crates/shots (the format in full: tools/debug/shots.py). The PNG is 8-bit RGBA, not
+// frames.tsv, by the rules of crates/shots (the format in full: crates/shots/src/lib.rs). The PNG is 8-bit RGBA, not
 // interlaced, filter 0 on every row; a pixel's B, G, R, A bytes are reordered to R, G, B, A and otherwise kept, alpha
 // included. A frame with the pixels and size of the one before is a "=prev" line in frames.tsv and no file. A file is
 // never written over: a frame whose name exists is refused (an IOException), as is a write that fails, with nothing

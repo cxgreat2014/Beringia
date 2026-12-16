@@ -8,18 +8,18 @@ geometry; no device file: the grab fails). This is what the monitor does every m
 files fbcheck does not write (the .raw and .geom it wrote before ff42829) shows here as every sample "first".
 STRESS_SCRIPT names another copy of the script to test; BERINGIA_CLI the beringia program (default this tree's, as
 cargo xtask build links it).
+That the summary takes these samples is crates/cli/src/debug/stress_summary.rs's test (beringia debug
+stress-summary).
 """
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.environ.get("STRESS_SCRIPT") or os.path.join(REPO, "tests", "stress", "desktop-30min.sh")
-SUMMARY = os.path.join(REPO, "tests", "stress", "summary.py")
 W, H, STRIDE = 8, 4, 36           # a pixel of row padding
 
 
@@ -89,19 +89,6 @@ class ScreenSampleTest(unittest.TestCase):
         self.assertEqual(err, "", "the sampler moves or reads files fbcheck did not write")
         # the last sample kept for the next one, a copy at 0 and at 320 (five minutes apart), nothing else
         self.assertEqual(sorted(os.listdir(self.frames)), ["prev.png", "t0000.png", "t0320.png"])
-
-    def test_summary_takes_them(self):
-        got, _ = self.sample([(0, frame((1, 2, 3))), (60, frame((4, 5, 6))), (120, frame((7, 8, 9)))])
-        out = os.path.join(self.tmp, "stress")
-        os.mkdir(out)
-        with open(os.path.join(out, "steps.tsv"), "w") as f:
-            f.write("round\tstep\tstatus\tseconds\tsummary\n1\tsample\tok\t1.0\tx\n")
-        with open(os.path.join(out, "monitor.log"), "w") as f:
-            for i, fb in enumerate(got):
-                f.write("t=%d state=running panic=0 fb=%s armed=yes incidents=0\n" % (60 * i, fb))
-        r = subprocess.run([sys.executable, "-I", SUMMARY, "checks", out], capture_output=True, text=True)
-        line = [l for l in r.stdout.splitlines() if l.startswith("screen-kept-changing ")]
-        self.assertTrue(line and line[0].split()[1] == "PASS", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

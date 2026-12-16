@@ -401,18 +401,19 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             let dump_file = format!("{run_dir}/dump-{p}.txt");
             let _ = fs::write(&dump_file, dump);
             if std::path::Path::new(&cache).is_file() {
-                let ok = fs::File::open(&dump_file)
-                    .and_then(|input| {
-                        let out = fs::File::create(format!("{run_dir}/dump-{p}-sym.txt"))?;
-                        sys.tool("python3")
-                            .arg("-I")
-                            .arg(root.join("tools/debug/dyldsym.py"))
-                            .arg(&cache)
-                            .stdin(input)
-                            .stdout(out)
-                            .status()
-                    })
-                    .is_ok_and(|s| s.success());
+                // beringia debug dyldsym's, in this process
+                let ok = fs::read(&dump_file).is_ok_and(|input| {
+                    let mut out = Vec::new();
+                    let code = crate::debug::dyldsym::main(
+                        &cache,
+                        None,
+                        &[],
+                        &mut || input.clone(),
+                        &mut out,
+                        &mut std::io::stderr(),
+                    );
+                    fs::write(format!("{run_dir}/dump-{p}-sym.txt"), out).is_ok() && code == 0
+                });
                 if !ok {
                     log(&format!("symbolizing the dump of {p} failed"));
                 }

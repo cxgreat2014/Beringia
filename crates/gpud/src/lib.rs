@@ -22,7 +22,9 @@ pub mod ringio;
 pub mod seqpacket;
 #[cfg(feature = "server")]
 pub mod serving;
+pub mod snap;
 #[cfg(feature = "server")]
 pub mod supervisor;
 #[cfg(feature = "server")]
 pub mod trace;
+pub mod trace_summary;

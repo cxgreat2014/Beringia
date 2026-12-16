@@ -2,8 +2,8 @@
 //! `beringia selftest [SECONDS] [CPUS] [SPIN]`: the world-switch self-test (ROADMAP M1), beringia_host.ko's foreign
 //! test kernel; no XNU needed; as root. Moved from scripts/run/selftest.sh (migration step 5).
 //! BERINGIA_NO_BUILD=1 does not build; BERINGIA_SELFTEST_ARGS adds beringia_host.ko parameters; BERINGIA_SELFTEST_USER=1
-//! keeps a user process on each of the test's Linux CPUs returning to user mode through the run
-//! (tests/host/user_return_check.py); BERINGIA_INSTANCE=N tests instance N's module on its CPUs.
+//! keeps a user process on each of the test's Linux CPUs returning to user mode through the run (beringia debug
+//! user-return-check, crates/cli/src/debug/user_return.rs); BERINGIA_INSTANCE=N tests instance N's module on its CPUs.
 use std::process::{Child, Stdio};
 
 use beringia_core::Env;
@@ -48,16 +48,15 @@ pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32) -> Result
     let mut checkers: Vec<(u32, Child)> = Vec::new();
     if user {
         for c in first..first + ncpu {
-            let child = sys
-                .tool("python3")
-                .arg("-I")
-                .arg(env.root().join("tests/host/user_return_check.py"))
+            let me = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
+            let child = std::process::Command::new(me)
+                .args(["debug", "user-return-check"])
                 .arg(c.to_string())
                 .arg((secs + 2).to_string())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("python3: {e}"))?;
+                .map_err(|e| format!("beringia debug user-return-check: {e}"))?;
             checkers.push((c, child));
         }
     }

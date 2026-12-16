@@ -886,6 +886,83 @@ impl Cli {
     }
 }
 
+/// `int(text, 16)`: blanks around it, a sign, an optional 0x, hex digits with single underscores between them.
+pub fn parse_hex(text: &str) -> Int {
+    let ascii = to_ascii(text);
+    let s = ascii.trim_matches(' ');
+    let (negative, s) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let lower = s.to_ascii_lowercase();
+    let body = match lower.strip_prefix("0x") {
+        Some(rest) => rest.strip_prefix('_').unwrap_or(rest),
+        None => &lower[..],
+    };
+    let Some(digits) = digits_with_underscores(body, 16) else {
+        return Int::Invalid;
+    };
+    match i128::from_str_radix(&digits, 16) {
+        Ok(v) => Int::Ok(if negative { -v } else { v }),
+        Err(_) => Int::TooBig,
+    }
+}
+
+/// Text from UTF-8 bytes, or the UnicodeDecodeError's message: `'utf-8' codec can't decode byte 0xff in position 0:
+/// invalid start byte`.
+pub fn utf8(data: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(data).map_err(|e| {
+        let at = e.valid_up_to();
+        let (end, why) = match e.error_len() {
+            None => (data.len(), "unexpected end of data"),
+            Some(_) if matches!(data[at], 0xc2..=0xf4) => (at + 1, "invalid continuation byte"),
+            Some(_) => (at + 1, "invalid start byte"),
+        };
+        if end - at == 1 {
+            format!(
+                "'utf-8' codec can't decode byte 0x{:02x} in position {at}: {why}",
+                data[at]
+            )
+        } else {
+            format!("'utf-8' codec can't decode bytes in position {at}-{}: {why}", end - 1)
+        }
+    })
+}
+
+/// Text read in text mode: \r\n and a lone \r become \n (universal newlines).
+pub fn newlines(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The lines of a text as `for line in file` gives them: each with its \n, the last one without if the text does not
+/// end in one.
+pub fn lines_keep(s: &str) -> Vec<&str> {
+    s.split_inclusive('\n').collect()
+}
+
+/// `str.split()`: runs of whitespace separate, none at either end.
+pub fn split_ws(s: &str) -> Vec<&str> {
+    s.split(is_space).filter(|w| !w.is_empty()).collect()
+}
+
+/// A path as pathlib prints it (and an OSError names a pathlib path): empty and "." parts dropped, a leading "//"
+/// kept (POSIX allows it), "." for none.
+pub fn pathlib(p: &str) -> String {
+    let lead = if p.starts_with("//") && !p.starts_with("///") {
+        "//"
+    } else if p.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let parts: Vec<&str> = p.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    match (lead, parts.is_empty()) {
+        ("", true) => ".".into(),
+        (l, _) => format!("{l}{}", parts.join("/")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

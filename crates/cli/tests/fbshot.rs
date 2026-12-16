@@ -111,7 +111,7 @@ fn a_series_repeats_a_picture_as_a_line_even_one_shot_per_process() {
     assert!(fb.run(&["--series", s(&dir), "a.png"]).status.success());
     let o = fb.run(&["--series", s(&dir), "b.png"]);
     assert!(o.status.success());
-    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "b.png =prev");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "b.png =prev 3x2\n");
     assert!(!dir.join("b.png").exists());
     fb.show(9, 0);
     assert!(fb.run(&["--series", s(&dir), "c.png"]).status.success());
@@ -187,4 +187,131 @@ fn every_keeps_a_series_until_ended() {
         frames.iter().skip(1).all(|f| f.repeat || f.file != *name),
         "one picture, one file"
     );
+}
+
+/// Starts `--every SECONDS DIR` just after a second begins, so that the first shots share their second's name.
+fn every_at_a_second(fb: &Fb, every: &str, dir: &Path) -> std::process::Child {
+    let frac = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_millis();
+    std::thread::sleep(std::time::Duration::from_millis(u64::from(1000 - frac) + 20));
+    fb.command(&["--every", every, s(dir)])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn end(child: std::process::Child, signal: i32) -> Output {
+    // SAFETY: the child is ours and still running (it only ends when told).
+    unsafe { libc::kill(child.id() as i32, signal) };
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn every_ends_with_sigterm_or_sigint_after_the_shot_in_hand() {
+    for (name, signal) in [("term", libc::SIGTERM), ("int", libc::SIGINT)] {
+        let fb = Fb::new(&format!("every-{name}"));
+        fb.show(5, 0);
+        let dir = fb.p("fb");
+        let child = fb
+            .command(&["--every", "0.2", s(&dir)])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let o = end(child, signal);
+        assert_eq!(o.status.code(), Some(0), "{name}: {o:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let first = out.lines().next().unwrap();
+        assert!(
+            first.starts_with(&format!("{}/fb-", dir.display())) && first.ends_with(".png 3x2"),
+            "{first}"
+        );
+        assert!(out.lines().skip(1).all(|l| l.contains(" =prev 3x2")), "{out}");
+        let tsv = fs::read_to_string(dir.join("frames.tsv")).unwrap();
+        assert!(tsv.ends_with('\n'), "a whole last line: {tsv:?}");
+    }
+}
+
+#[test]
+fn every_skips_a_name_taken_in_the_same_second() {
+    // names have whole seconds: below a second apart, a new picture can get the last file's name; it is skipped, not
+    // written over, and the series goes on
+    let fb = Fb::new("every-skip");
+    fb.show(5, 0);
+    let dir = fb.p("fb");
+    let child = every_at_a_second(&fb, "0.2", &dir);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    fb.show(9, 0);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let o = end(child, libc::SIGTERM);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.lines()
+            .all(|l| l.ends_with("exists: not written over (an earlier screenshot's file); skipped")),
+        "{err}"
+    );
+    assert!(!err.is_empty(), "a new picture in the first file's second is skipped");
+    let (_, frames) = beringia_shots::read_frames(&dir).unwrap();
+    assert_eq!(
+        beringia_shots::png_read(&dir.join(&frames[0].file)).unwrap().2,
+        rgba(&frame(5))
+    );
+}
+
+#[test]
+fn a_bad_instance_or_usage_is_refused() {
+    let fb = Fb::new("usage");
+    fb.show(5, 0);
+    let o = fb
+        .command(&[s(&fb.p("x.png"))])
+        .env("BERINGIA_INSTANCE", "x")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "beringia: not an instance number: x\n"
+    );
+    for args in [
+        vec!["a.png", "b.png"],
+        vec!["--series", "d"],
+        vec!["--every", "1", "a", "b"],
+        vec!["--every", "-1"],
+    ] {
+        let o = fb.run(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+    }
+    // --every 0 is no series: one screenshot
+    let out = fb.p("zero.png");
+    let o = fb.run(&["--every", "0", s(&out)]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), format!("{} 3x2\n", out.display()));
+}
+
+#[test]
+fn a_short_device_or_another_format_in_the_scripts_words() {
+    let fb = Fb::new("short");
+    fs::create_dir_all(fb.p("root/sys/class/misc/beringia-fb")).unwrap();
+    fs::write(
+        fb.p("root/sys/class/misc/beringia-fb/geometry"),
+        format!("{W} {H} {STRIDE} xrgb8888\n"),
+    )
+    .unwrap();
+    fs::write(fb.p("root/dev/beringia-fb"), &frame(5)[..10]).unwrap();
+    let o = fb.run(&[s(&fb.p("x.png"))]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "beringia: short read from /dev/beringia-fb\n"
+    );
+    fs::write(fb.p("root/sys/class/misc/beringia-fb/geometry"), "3 2 16 rgb565\n").unwrap();
+    let o = fb.run(&[s(&fb.p("x.png"))]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "beringia: unsupported pixel format rgb565\n"
+    );
+    assert!(!fb.p("x.png").exists());
 }

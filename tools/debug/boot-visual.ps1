@@ -8,7 +8,7 @@ param(
 # Captures the desktop's window's client area (beringia-windows.exe) once per interval into $OutDir as cap-<epoch-ms>.png (lossless,
 # 640 pixels wide) with a line in $OutDir\frames.tsv (clock epoch_ms), plus captures.log (epoch-ms, fps
 # from the window title, title). A capture with the pixels of the one before is its frames.tsv line alone
-# ("=prev"), not a file (shots.cs, the format of tools/debug/shots.py). The window is found by its
+# ("=prev"), not a file (shots.cs, the format of crates/shots/src/lib.rs). The window is found by its
 # title prefix and brought to the front once; it is NOT kept topmost (that made the desktop unusable). If
 # the window is covered, the frames show what covers it — the window's own frame dump (BERINGIA_WINDOWS_DUMP,
 # exported by beringia debug boot-visual) is the occlusion-free source. Run through
