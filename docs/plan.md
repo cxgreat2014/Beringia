@@ -118,7 +118,7 @@ audit withdrew parts of it ([research/2026-12-06-problem-audit.md](research/2026
 - **A. Display and smoothness** (`native/macos/kexts/BeringiaFramebuffer`, `gpu/`, `native/linux/host/gpu.c`): the display frame rate plan (the
   waits on WindowServer's main thread, the readbacks nobody reads, the buffer hashing), then Chrome's GPU
   rasterization. One chain; do not measure Chrome's GPU path before the display path is settled.
-- **B. Image and applications** (`tools/disk`, `scripts/run`, the image build): the container and the warm golden
+- **B. Image and applications** (`crates/image`, `crates/cli`, the image build): the container and the warm golden
   image are in; next the image builder, then mds, Spotlight and Finder with a volume mounted after the boot, then
   Xcode, CLT, Homebrew, pkg and DMG. One image build serves all of it; do not install Xcode on a throwaway image.
 

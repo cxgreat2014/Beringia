@@ -148,7 +148,7 @@ the console channel ([below](#a-shell-and-commands-without-the-network)), so `be
 `console` work on this run, and `beringia-displays-agent`, the borderless windows' end in macOS
 ([below](#borderless-windows)), with its Accessibility allowed and one Space across the displays. Nothing of the tests
 goes in: no probe, no test window, no test's permission grant, no sshd
-(`tests/tools/test_desktop_entry.py`). What is on the screen is macOS's own: the desktop of a new
+(the test in `crates/cli/src/desktop/desktop.rs`; `tests/tools/test_desktop_entry.py` until 2026-12-14). What is on the screen is macOS's own: the desktop of a new
 account has the widgets macOS puts there (a calendar, a weather widget that asks for the location). When it ends,
 macOS is shut down, the network and the daemon are stopped and the run's macOS logs are harvested into its run
 directory. `tests/acceptance/display-acceptance.sh` is the acceptance test of the same path, with its probes on the screen and the

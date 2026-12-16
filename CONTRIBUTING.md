@@ -7,7 +7,7 @@ Beringia is developed in the open; issues and pull requests are welcome.
 - **No Apple binaries** in the repository or in pull requests (kernels, kexts, KCs, trust caches, SDK/KDK content,
   disk images, screenshots with private data are fine to discuss but not to commit as assets).
 - **Respect the license line.** `native/linux/host/` (GPL-2.0-only) may use Linux internals and must not include XNU code.
-  `native/linux/loader/`, `native/macos/kexts/` and `xnu/` (APSL-2.0) must not include Linux code or headers beyond `native/linux/host/include/beringia/host.h`.
+  `native/linux/loader/`, `native/macos/kexts/` and `patches/xnu/` (APSL-2.0) must not include Linux code or headers beyond `native/linux/host/include/beringia/host.h`.
 - **Every file has an `SPDX-License-Identifier`** (`scripts/check-spdx.sh` runs in CI).
 - **XNU changes are patches** in `patches/xnu/`, one topic per patch, generated with `git format-patch` from a tree
   prepared by `beringia xnu prepare` (`beringia xnu export` regenerates them). Hosted changes are guarded by
@@ -18,8 +18,9 @@ Beringia is developed in the open; issues and pull requests are welcome.
 
 ## CI
 
-`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `patches/xnu/series` applies, and that the
-modules build against the runner's own kernel. `.github/workflows/build.yml` runs one script of `scripts/ci/` per
+`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `patches/xnu/series` applies, that the
+modules build against the runner's own kernel, and the Rust workspace: `cargo xtask bindings --check`, `cargo fmt --check`,
+`cargo clippy -D warnings` and `cargo test`. `.github/workflows/build.yml` runs one script of `scripts/ci/` per
 job, and each runs the same way on a developer's machine:
 
 | Job | Script | What |
@@ -39,4 +40,6 @@ first line.
 
 ## Commit messages
 
-`area: summary` (areas: `host`, `loader`, `xnu`, `kexts`, `scripts`, `tools`, `docs`, `ci`), body explaining why.
+`type(scope): summary`, body explaining why. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`, `ci`.
+The scope is the part touched, by its directory or crate (`host`, `loader`, `xnu`, `kexts`, `gpud`, `app`, `windows`,
+`image`, `cli`, ...); several are separated by commas (`feat(app, windows): ...`).

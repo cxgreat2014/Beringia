@@ -4,7 +4,7 @@
 Status: proposed. Stage 0 is done (2026-12-01): the Linux half (`gpu/dxg`), and in macOS `client.c` over TCP from an
 unsandboxed `metaltest` on dzn (runs `20261201-102728`, `20261201-104554`). Stage 1's macOS side is built: the ABI 5
 kernel patch, `AGXDeviceUserClient` and `client.c`'s ring transport ([gpu/dxg/README.md](../../gpu/dxg/README.md#stage-1-the-ring-from-the-macos-side)).
-So is its Linux half ([gpu/remote](../../gpu/remote/README.md)): `beringia-gpud` on the ring passes a loopback test on
+So is its Linux half ([crates/gpud](../../crates/gpud/README.md)): `beringia-gpud` on the ring passes a loopback test on
 Linux, and `/dev/beringia-gpu` (`host/gpu.c`) is in each instance's host module, with the loader's calls 39-41, tested
 through a test module that stands in for the guest (`tests/gpu`). The two halves ran together first in run
 `20261202-080606` (`gpu/dxg/scripts/ring-run.sh --expect-open`, with `beringia-gpud` serving the instance): rings
@@ -432,7 +432,7 @@ At 1920x1080, a frame is 8.3 MB, and 60 frames a second leave 16.7 ms for each. 
   `20261202-091312`): the login went on, but CoreDisplay's GPU pass, which renders into `BGR10A2Unorm`
   (`A2R10G10B10_UNORM_PACK32`, which Direct3D 12 does not have), had its pipeline refused, the only refused pipeline
   in the daemon's log. `gpu/cpu-metal/patches/metal2vulkan/0004` emulates that format in `A2B10G10R10` with red and
-  blue exchanged (verified on Linux on dzn, [gpu/remote](../../gpu/remote/README.md#bgr10a2unorm-on-dzn), and in run
+  blue exchanged (verified on Linux on dzn, [crates/gpud](../../crates/gpud/README.md#bgr10a2unorm-on-dzn), and in run
   `20261202-122233`: no refused pipeline left, the desktop's defects unchanged, so they have another cause). They are
   the same with the remote device on lavapipe (runs `20261202-132201` and `20261202-133133`, lit 0.933 on both):
   without a display pipe WindowServer composites no frame on the device, only layer contents and backdrop sources,
