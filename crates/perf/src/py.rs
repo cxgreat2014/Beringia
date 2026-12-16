@@ -2,7 +2,8 @@
 //! What frame-budget, rates and present-trace got from Python itself, kept so that their output stays the same:
 //! `repr(float)`, `"%.Nf"` and `"%g"`, `repr(str)`, `json.dumps`, `int()` and `float()` of text, `sum()`, `max()`,
 //! text-mode lines with `errors="replace"`, OS errors as Python words them, and the part of argparse the three tools
-//! use (their usage, help and error text, exit status 2).
+//! use (their usage, help and error text, exit status 2). crates/checks uses it too, for the evidence checkers' output
+//! and command lines.
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -331,6 +332,41 @@ pub fn dumps(value: &Json, indent: usize, sort_keys: bool) -> String {
     out
 }
 
+/// `json.dumps(value)`: one line, items apart by ", " and keys from values by ": ".
+pub fn dumps_line(value: &Json) -> String {
+    let mut out = String::new();
+    dump_line(value, &mut out);
+    out
+}
+
+fn dump_line(value: &Json, out: &mut String) {
+    match value {
+        Json::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                dump_line(item, out);
+            }
+            out.push(']');
+        }
+        Json::Dict(items) => {
+            out.push('{');
+            for (i, (k, v)) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                json_str(k, out);
+                out.push_str(": ");
+                dump_line(v, out);
+            }
+            out.push('}');
+        }
+        scalar => dump(scalar, 0, false, 0, out),
+    }
+}
+
 fn dump(value: &Json, indent: usize, sort_keys: bool, level: usize, out: &mut String) {
     let newline = |out: &mut String, level: usize| {
         out.push('\n');
@@ -578,10 +614,14 @@ pub struct Cli {
     /// The program's name in error lines.
     pub prog: &'static str,
     pub options: &'static [Opt],
-    /// The positional argument's name.
+    /// The positional argument's name; "" for none.
     pub positional: &'static str,
     /// Whether it takes one or more (`nargs="+"`) rather than exactly one.
     pub many: bool,
+    /// The options that must be given (`required=True`).
+    pub required: &'static [&'static str],
+    /// The options whose value is a number (`type=float`): an error at once for one that is not.
+    pub floats: &'static [&'static str],
 }
 
 /// The parsed command line: the options' values (a flag's is "") and the positional values.
@@ -620,6 +660,15 @@ impl Cli {
     fn error(&self, err: &mut dyn Write, msg: &str) -> Exit {
         let _ = writeln!(err, "{}{}: error: {msg}", self.usage, self.prog);
         2
+    }
+
+    /// An option's value as its type takes it: argparse stops at the first that is not a number.
+    fn value(&self, opt: usize, v: &str, err: &mut dyn Write) -> Result<(), Exit> {
+        let long = self.options[opt].long;
+        if self.floats.contains(&long) && parse_float(v).is_none() {
+            return Err(self.error(err, &format!("argument {long}: invalid float value: {}", repr_str(v))));
+        }
+        Ok(())
     }
 
     fn name(&self, opt: Option<usize>) -> String {
@@ -724,7 +773,7 @@ impl Cli {
                         .copied()
                         .filter(|&k| matches!(classes[k], Class::Value))
                         .collect();
-                    if !positional_done && !values.is_empty() {
+                    if !positional_done && !self.positional.is_empty() && !values.is_empty() {
                         // The positional takes one value (or, with nargs="+", all of them) and the `--`s around it.
                         let take = if self.many { values.len() } else { 1 };
                         let last = values[take - 1];
@@ -753,6 +802,7 @@ impl Cli {
                         let Some(v) = value.clone() else {
                             if takes_value {
                                 if i + 1 < argv.len() && matches!(classes[i + 1], Class::Value) {
+                                    self.value(o.unwrap(), &argv[i + 1], err)?;
                                     args.options.push((self.options[o.unwrap()].long, argv[i + 1].clone()));
                                     stop = i + 2;
                                 } else {
@@ -766,6 +816,7 @@ impl Cli {
                             break;
                         };
                         if takes_value {
+                            self.value(o.unwrap(), &v, err)?;
                             args.options.push((self.options[o.unwrap()].long, v));
                             break;
                         }
@@ -813,10 +864,19 @@ impl Cli {
                 }
             }
         }
-        if !positional_done {
+        let mut missing: Vec<&str> = self
+            .required
+            .iter()
+            .copied()
+            .filter(|r| args.get(r).is_none())
+            .collect();
+        if !positional_done && !self.positional.is_empty() {
+            missing.push(self.positional);
+        }
+        if !missing.is_empty() {
             return Err(self.error(
                 err,
-                &format!("the following arguments are required: {}", self.positional),
+                &format!("the following arguments are required: {}", missing.join(", ")),
             ));
         }
         if !extras.is_empty() {

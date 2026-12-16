@@ -41,7 +41,7 @@
 //!           session created)
 //! Dock, Finder  their first unified log line
 //! 首个非黑帧  the first frame after the longest stretch of black frames (mean of R, G, B below 8, as
-//!           tests/gpu/boot_ui_check.py's BLANK_MEAN), the earliest over the series given
+//!           beringia check boot-ui-check's BLANK_MEAN), the earliest over the series given
 //! 桌面可用  loginwindow's "login state: LoginComplete", its last login state
 //! ```
 //!
@@ -85,7 +85,7 @@ pub const PHASES: [(&str, &str); 10] = [
     ("desktop", "桌面可用"),
 ];
 pub const MISSING: &str = "缺";
-/// tests/gpu/boot_ui_check.py's BLANK_MEAN.
+/// beringia check boot-ui-check's BLANK_MEAN (crates/checks/src/boot_ui_check.rs).
 const BLACK_MEAN: f64 = 8.0;
 /// Two readings of a calendar time closer than this are one.
 const AMBIGUOUS: f64 = 0.005;

@@ -522,6 +522,7 @@ name = "beringia"
 version = "0.1.0"
 dependencies = [
  "beringia-abi",
+ "beringia-checks",
  "beringia-core",
  "beringia-icon",
  "beringia-image",
@@ -577,6 +578,18 @@ version = "0.1.0"
 dependencies = [
  "beringia-abi",
  "libc",
+]
+
+[[package]]
+name = "beringia-checks"
+version = "0.1.0"
+dependencies = [
+ "beringia-perf",
+ "beringia-shots",
+ "flate2",
+ "libc",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

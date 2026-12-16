@@ -295,7 +295,7 @@ fi
   echo "sound_player_connected=$sound_player"
   echo "sound_received_ms=$sound_received"
 } | tee "$ev/summary.txt"
-python3 -I tests/acceptance/display_check.py --evidence "$ev" > "$ev/check.txt" 2>&1
+"$BERINGIA_CLI" check display-check --evidence "$ev" > "$ev/check.txt" 2>&1
 say "check: $(head -1 "$ev/check.txt")$(tail -n +2 "$ev/check.txt" | sed 's/^/; /' | tr -d '\n')"
 
 if [ "${ACCEPT_KEEP_RUN:-0}" = 1 ]; then

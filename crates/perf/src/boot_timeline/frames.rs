@@ -134,10 +134,25 @@ pub fn series(dir: &str) -> R<(Option<String>, Vec<Frame>)> {
 }
 
 /// (width, height, rgba) of a BMP as the producers wrote them before the PNGs (shots.py's bmp_decode): 32 bpp, BI_RGB,
-/// rows bottom-up or top-down, any info header of 40 bytes or more, and 24 bpp given alpha 255. None for anything else.
-pub fn bmp_decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    if data.len() < 34 || &data[..2] != b"BM" {
-        return None;
+/// rows bottom-up or top-down, any info header of 40 bytes or more, and 24 bpp given alpha 255. Anything else is an
+/// error, in shots.py's words.
+pub fn bmp_decode(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    if data.len() < 2 || &data[..2] != b"BM" {
+        return Err("not a BMP".into());
+    }
+    // struct.unpack_from's complaint about a short header
+    let short = |need: usize, unpack: usize, at: usize| {
+        format!(
+            "truncated BMP header: unpack_from requires a buffer of at least {need} bytes for unpacking {unpack} bytes at \
+             offset {at} (actual buffer size is {})",
+            data.len()
+        )
+    };
+    if data.len() < 14 {
+        return Err(short(14, 4, 10));
+    }
+    if data.len() < 34 {
+        return Err(short(34, 20, 14));
     }
     let u32_at = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
     let off = u32_at(10) as i128;
@@ -147,12 +162,14 @@ pub fn bmp_decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let bpp = u16::from_le_bytes([data[28], data[29]]) as i128;
     let compression = u32_at(30);
     if size < 40 || compression != 0 || !(bpp == 24 || bpp == 32) || width < 1 || height == 0 || height == -(1 << 31) {
-        return None;
+        return Err(format!(
+            "BMP of {width}x{height}, {bpp} bpp, compression {compression}, info header {size}: only 24 or 32 bpp BI_RGB"
+        ));
     }
     let h = height.abs();
     let stride = (width * bpp / 8 + 3) / 4 * 4;
     if off + stride * (h - 1) + width * bpp / 8 > data.len() as i128 {
-        return None;
+        return Err(format!("BMP of {width}x{h}: pixel data short"));
     }
     let (first, step) = if height < 0 {
         (off, stride)
@@ -174,7 +191,7 @@ pub fn bmp_decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             }
         }
     }
-    Some((width as u32, h as u32, out))
+    Ok((width as u32, h as u32, out))
 }
 
 /// The mean of a screenshot's R, G and B (a PNG through beringia-shots, or an older BMP); None for a file that cannot
@@ -182,7 +199,7 @@ pub fn bmp_decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 fn mean(path: &Path) -> Option<f64> {
     let data = std::fs::read(path).ok()?;
     let (w, h, px) = if data.starts_with(b"BM") {
-        bmp_decode(&data)?
+        bmp_decode(&data).ok()?
     } else {
         beringia_shots::png_decode(&data).ok()?
     };

@@ -245,6 +245,14 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// A run's evidence checked after a boot: TOOL [ARGS] (display-check, readback-ab, display-write-check,
+    /// boot-ui-check, fbcheck, logcheck, login-check; `beringia check` lists them, `beringia check TOOL --help` gives
+    /// an argparse-style tool's arguments)
+    #[command(disable_help_flag = true)]
+    Check {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Developer captures
     #[cfg(unix)]
     #[command(arg_required_else_help = true)]
@@ -1029,6 +1037,16 @@ pub fn main() -> ExitCode {
             }
             _ => {
                 print!("usage: beringia perf TOOL [ARGS]\n{}", beringia_perf::usage());
+                Ok(ExitCode::SUCCESS)
+            }
+        },
+        Command::Check { args } => match args.split_first() {
+            Some((tool, rest)) if tool != "-h" && tool != "--help" => {
+                let code = beringia_checks::main(tool, rest, &mut std::io::stdout().lock(), &mut std::io::stderr());
+                Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+            }
+            _ => {
+                print!("usage: beringia check TOOL [ARGS]\n{}", beringia_checks::usage());
                 Ok(ExitCode::SUCCESS)
             }
         },

@@ -168,6 +168,8 @@ options:
     ],
     positional: "logs",
     many: true,
+    required: &[],
+    floats: &[],
 };
 
 /// A value of a `key=value` field, as Python's `number()` made it.

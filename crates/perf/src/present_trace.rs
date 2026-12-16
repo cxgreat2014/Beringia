@@ -59,6 +59,8 @@ options:
     }],
     positional: "file",
     many: false,
+    required: &[],
+    floats: &[],
 };
 
 /// One kext window: its length, presents and rate, and the display ring's counters.

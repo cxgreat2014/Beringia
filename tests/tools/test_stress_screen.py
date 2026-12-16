@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Tests for tests/stress/desktop-30min.sh's screen sample (screen_sample), without a framebuffer.
 
-The function is taken out of the script as it is and run in bash with the real tests/e2e/fbcheck.py behind `fb`; only
-fbshot.grab is replaced, by a fake framebuffer read from the file FAKE_FB (no file: the grab fails). This is what the
-monitor does every minute, so a sampler that looks for files fbcheck.py does not write (the .raw and .geom it wrote
-before ff42829) shows here as every sample "first". STRESS_SCRIPT names another copy of the script to test.
+The function is taken out of the script as it is and run in bash with the real `beringia check fbcheck` behind `fb`,
+on a fake framebuffer: files under a machine root of the test's (BERINGIA_TEST_SYSROOT: /dev/beringia-fb and its
+geometry; no device file: the grab fails). This is what the monitor does every minute, so a sampler that looks for
+files fbcheck does not write (the .raw and .geom it wrote before ff42829) shows here as every sample "first".
+STRESS_SCRIPT names another copy of the script to test; BERINGIA_CLI the beringia program (default this tree's, as
+cargo xtask build links it).
 """
 import os
 import re
@@ -20,19 +22,16 @@ SCRIPT = os.environ.get("STRESS_SCRIPT") or os.path.join(REPO, "tests", "stress"
 SUMMARY = os.path.join(REPO, "tests", "stress", "summary.py")
 W, H, STRIDE = 8, 4, 36           # a pixel of row padding
 
-FB_HELPER = r'''
-import importlib.util, os, sys
-repo = sys.argv[1]
-spec = importlib.util.spec_from_file_location("fbcheck", os.path.join(repo, "tests", "e2e", "fbcheck.py"))
-fbcheck = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fbcheck)
-def grab():
-    with open(os.environ["FAKE_FB"], "rb") as f:   # no file: the grab fails, as with no framebuffer
-        return %d, %d, %d, f.read()
-fbcheck.fbshot.grab = grab
-sys.argv = ["fbcheck.py"] + sys.argv[2:]
-fbcheck.main()
-''' % (W, H, STRIDE)
+
+
+def beringia():
+    """The beringia program: $BERINGIA_CLI, else this tree's."""
+    if os.environ.get("BERINGIA_CLI"):
+        return os.environ["BERINGIA_CLI"]
+    for p in ("target/beringia", "target/release/beringia", "target/debug/beringia"):
+        if os.path.exists(os.path.join(REPO, p)):
+            return os.path.join(REPO, p)
+    raise RuntimeError("no beringia program in %s/target: cargo xtask build --release" % REPO)
 
 
 def frame(colour, x_byte=0):
@@ -58,20 +57,22 @@ class ScreenSampleTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="stress-screen-")
         self.frames = os.path.join(self.tmp, "frames")
         os.mkdir(self.frames)
-        self.helper = os.path.join(self.tmp, "fb.py")
-        with open(self.helper, "w") as f:
-            f.write(FB_HELPER)
 
     def sample(self, steps):
         """steps: (t, frame bytes or None for a failed grab); the $fbres of each, in order."""
-        lines = ["set -u", 'fb() { python3 -I "$HELPER" "$REPO" "$@"; }', script_functions(), "lpng=-1000 fbres="]
+        lines = ["set -u", 'fb() { "$BERINGIA_CLI" check fbcheck "$@"; }', script_functions(), "lpng=-1000 fbres="]
         for i, (t, raw) in enumerate(steps):
-            path = os.path.join(self.tmp, "fb%d" % i)
+            root = os.path.join(self.tmp, "root%d" % i)
+            os.makedirs(os.path.join(root, "sys", "class", "misc", "beringia-fb"))
+            os.mkdir(os.path.join(root, "dev"))
+            with open(os.path.join(root, "sys", "class", "misc", "beringia-fb", "geometry"), "w") as f:
+                f.write("%d %d %d xrgb8888\n" % (W, H, STRIDE))
             if raw is not None:
-                with open(path, "wb") as f:
+                with open(os.path.join(root, "dev", "beringia-fb"), "wb") as f:
                     f.write(raw)
-            lines.append('FAKE_FB=%s screen_sample "$DIR" %d; echo "$fbres"' % (path, t))
-        env = dict(os.environ, HELPER=self.helper, REPO=REPO, DIR=self.frames)
+            lines.append('BERINGIA_TEST_SYSROOT=%s screen_sample "$DIR" %d; echo "$fbres"' % (root, t))
+        env = dict(os.environ, BERINGIA_CLI=beringia(), DIR=self.frames)
+        env.pop("BERINGIA_INSTANCE", None)
         r = subprocess.run(["bash", "-c", "\n".join(lines)], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.split(), r.stderr
@@ -85,7 +86,7 @@ class ScreenSampleTest(unittest.TestCase):
         self.assertTrue(got[2].startswith("changed:") and float(got[2].split(":")[1]) == 1.0, got[2])
         self.assertEqual(got[3], "same", "only the unused fourth byte differs")
         self.assertEqual(got[4], "no-grab")
-        self.assertEqual(err, "", "the sampler moves or reads files fbcheck.py did not write")
+        self.assertEqual(err, "", "the sampler moves or reads files fbcheck did not write")
         # the last sample kept for the next one, a copy at 0 and at 320 (five minutes apart), nothing else
         self.assertEqual(sorted(os.listdir(self.frames)), ["prev.png", "t0000.png", "t0320.png"])
 

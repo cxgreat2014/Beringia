@@ -6,7 +6,7 @@
 //! $BERINGIA_WIN_DIR/boot-visual/<timestamp>/: cap-*.png and frames.tsv (the window), window/ (the window's own dump,
 //! BERINGIA_WINDOWS_DUMP), fb/ (the framebuffer), run.log, capture.log, and boot-visual.ps1 and shots.cs as executed.
 //! A frame with the pixels of the one before is only its frames.tsv line, "=prev" (tools/debug/shots.py). The boot UI
-//! continuity oracle reads the frames: tests/gpu/boot_ui_check.py DIR (or DIR/window).
+//! continuity oracle reads the frames: beringia check boot-ui-check DIR (or DIR/window).
 use std::fs;
 use std::io::Write;
 use std::path::Path;

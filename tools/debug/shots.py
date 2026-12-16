@@ -7,7 +7,8 @@ The format every screenshot series of Beringia's is written in: beringia-gpud's 
 crates/shots; the WSLg viewer's before 2026-12-13),
 the Windows capture (tools/debug/boot-visual.ps1 through tools/debug/shots.cs) and the framebuffer's
 (tools/debug/fbshot.py through this module). This module reads it and writes it by the same rules, for the tools that
-read the frames (tests/gpu/boot_ui_check.py, tests/e2e/fbcheck.py, crates/cli/src/run/summary.rs) or convert older ones.
+read the frames (crates/cli/src/run/summary.rs; beringia check boot-ui-check and fbcheck read them through crates/shots)
+or convert older ones.
 Directories from before the PNGs hold BMPs (cap-<epoch_ms>.bmp, present-g<guest_ms>-....bmp); series() and
 image_read() read those as well.
 

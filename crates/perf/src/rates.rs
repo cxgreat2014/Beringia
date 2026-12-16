@@ -96,6 +96,8 @@ options:
     }],
     positional: "evidence_dir",
     many: false,
+    required: &[],
+    floats: &[],
 };
 
 /// A number of the SUMMARY line: avg_fps and best_fps are floats, the rest integers.
@@ -328,7 +330,7 @@ fn presents_rate(
 
 /// The text of the first of the files `names` (each a name, or a glob with one `*`) in the directory that can be
 /// read; a glob's files by name.
-fn log(dir: &Path, names: &[&str]) -> Option<String> {
+pub fn log(dir: &Path, names: &[&str]) -> Option<String> {
     for name in names {
         let paths: Vec<PathBuf> = match name.split_once('*') {
             None => vec![dir.join(name)],

@@ -149,8 +149,8 @@ for i in 0 1; do
 	*) why="no lease given during this run"; [ -n "$started" ] || why="no date= in ${rd[i]}/meta.txt"
 		res "lease-$i" FAIL "${lease:-$why} in $leases" ;;
 	esac
-	BERINGIA_INSTANCE=$i python3 -I "$root/tests/e2e/fbcheck.py" grab "$work/fb$i" > /dev/null 2>&1
-	n=$(python3 -I "$root/tests/e2e/fbcheck.py" colours "$work/fb$i" 2>/dev/null || echo 0)
+	BERINGIA_INSTANCE=$i "$BERINGIA_CLI" check fbcheck grab "$work/fb$i" > /dev/null 2>&1
+	n=$("$BERINGIA_CLI" check fbcheck colours "$work/fb$i" 2>/dev/null || echo 0)
 	if [ "$n" -gt 1500 ]; then res "desktop-$i" PASS "$n colours in $(inst "$i" BERINGIA_FB_DEV)"
 	else res "desktop-$i" FAIL "$n colours in $(inst "$i" BERINGIA_FB_DEV)"; fi
 	if [ -z "${BERINGIA_SSH_KEY:-}" ]; then res "ssh-$i" SKIP "no BERINGIA_SSH_KEY"; continue; fi

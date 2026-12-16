@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The evidence checkers: a run's evidence after a boot read into a gate's verdict or a figure (were
+# tests/acceptance/display_check.py, tests/gpu/*_check.py, tests/e2e/{fbcheck,logcheck}.py and
+# tools/debug/{readback_ab,login_check}.py; ADR 0015 step 9b): `beringia check TOOL ARGS`.
+[package]
+name = "beringia-checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+regex = "1"
+flate2 = "1"
+libc = "0.2"
+beringia-perf = { path = "../perf" }
+beringia-shots = { path = "../shots" }

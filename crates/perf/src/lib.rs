@@ -8,7 +8,7 @@ pub mod frame_budget;
 pub mod hcstats;
 pub mod ktsum;
 pub mod present_trace;
-mod py;
+pub mod py;
 pub mod rates;
 pub mod spinsum;
 pub mod summary;

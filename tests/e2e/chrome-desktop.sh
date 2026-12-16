@@ -45,10 +45,10 @@ done
 url=${1:-https://www.baidu.com}
 root=$BERINGIA_ROOT
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR: the test reads the run directory}"
-fb() { python3 -I "$root/tests/e2e/fbcheck.py" "$@"; }
+fb() { "$BERINGIA_CLI" check fbcheck "$@"; }
 inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
-# Pixels to fractions of the screen, for inject.py and fbcheck.py: at X Y, box X Y W H.
+# Pixels to fractions of the screen, for inject.py and fbcheck: at X Y, box X Y W H.
 geom() { read -r W H _ _ < "$BERINGIA_FB_GEOMETRY"; }
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
 box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \
@@ -466,7 +466,7 @@ timeout 1200 "$BERINGIA_CLI" debug harvest "$img" "$rd/macos-logs" > "$out/harve
 ul=$rd/macos-logs/unifiedlog.jsonl.gz
 bt=com.apple.server.bluetooth.general.xpc
 if [ -s "$ul" ]; then
-	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" --lookups "$bt" "$ul" \
+	timeout 600 "$BERINGIA_CLI" check logcheck --lookups "$bt" "$ul" \
 		iconservicesagent WindowServer com.apple.Dock com.apple.Finder > "$out/services.txt" 2>&1
 	rc=$?
 	w=$(grep '^watched' "$out/services.txt" | awk '{ printf "%s %s/%s, ", $2, $4, $6 }')
@@ -482,7 +482,7 @@ if [ -s "$ul" ]; then
 	else res no-bluetooth-spin FAIL "$n failed lookups of $bt${top:+ (${top%, })}"; fi
 	# The run boots the warm golden image: its login must not be a first login (UserAccountUpdater for a new user, Dock
 	# half a minute after the session: docs/research/2026-12-08-first-login-black-screen.md), and its log is its own.
-	timeout 600 python3 -I "$root/tools/debug/login_check.py" "$ul" > "$out/login.txt" 2>&1
+	timeout 600 "$BERINGIA_CLI" check login-check "$ul" > "$out/login.txt" 2>&1
 	rc=$?
 	w=$(awk '{ $1 = $1 } 1' "$out/login.txt" | paste -sd';' | sed 's/;/; /g')
 	if [ "$rc" = 0 ]; then res not-a-first-login PASS "$w"

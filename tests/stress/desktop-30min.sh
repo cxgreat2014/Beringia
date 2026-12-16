@@ -17,12 +17,12 @@
 # focus at the start of a round (UserNotificationCenter: a crash or a consent dialog) is recorded and sent Escape.
 # Meanwhile, every BERINGIA_STRESS_SAMPLE (10) seconds, from Linux: XNU's state, the hosted CPUs' busy share
 # (/proc/stat), Linux's log; every 30 s a new ssh connection; every 60 s the framebuffer against the minute before
-# (tests/e2e/fbcheck.py); the watchdog's marker and incidents. At the end: the same WindowServer, Dock, Finder and
+# (beringia check fbcheck); the watchdog's marker and incidents. At the end: the same WindowServer, Dock, Finder and
 # Chrome processes as at the start; a clean halt, both modules unloaded, Linux's log clean, macOS's logs harvested
 # (beringia debug harvest, the system's and each user's crash reports); no crash report written during the run, except
 # from a process that BERINGIA_STRESS_ALLOW names (an extended regular expression of process names, default none);
 # iconservicesagent, WindowServer, the Dock, Finder and Chrome neither crashed nor throttled by launchd
-# (tests/e2e/logcheck.py).
+# (beringia check logcheck).
 #
 # Results in <run dir>/stress/: result.txt (a PASS, FAIL or SKIP line per check, then the timing), steps.tsv (round,
 # step, status, seconds, summary), rounds/NNN.log (every step's output), monitor.log, frames/ (screenshots every five
@@ -61,7 +61,7 @@ roots=("/System/Applications /usr" "/System/Library/Frameworks" "/System/Library
 	"/System/Library/CoreServices /System/Library/Extensions" "/Library /Applications /bin /sbin" "/System/Library")
 queries=(Calculator TextEdit Terminal Chess Preview Safari Grapher Weather)
 badre='BUG:|Oops:|WARNING:|rcu: INFO|soft lockup|hung_task|general protection'
-fb() { python3 -I "$root/tests/e2e/fbcheck.py" "$@"; }
+fb() { "$BERINGIA_CLI" check fbcheck "$@"; }
 inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
 secs() { awk -v a="$1" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }'; }
@@ -163,8 +163,8 @@ busy_between() {	# A B: each hosted CPU's busy share between two cpus_now readin
 		printf " %.0f\n", n ? s / n : 0 }'
 }
 screen_sample() {	# DIR T: one minute-apart framebuffer sample into $fbres: first, same, changed:FRACTION or no-grab
-	# fbcheck.py's grab writes DIR/now.png alone, lossless (tools/debug/shots.py), so the same pixels make the same bytes;
-	# a PNG that differs only in the framebuffer's unused fourth byte is "same" too (fbcheck.py changed compares R, G, B).
+	# fbcheck's grab writes DIR/now.png alone, lossless (crates/shots), so the same pixels make the same bytes;
+	# a PNG that differs only in the framebuffer's unused fourth byte is "same" too (fbcheck changed compares R, G, B).
 	# DIR/prev.png is kept for the next sample, and a copy every five minutes (DIR/tNNNN.png; $lpng is the last one's T).
 	local f=$1 t=$2 d
 	if ! fb grab "$f/now" > /dev/null 2>&1; then
@@ -345,7 +345,7 @@ img=$(sed -n 's/^disk=//p' "$rd/meta.txt")
 timeout 1200 "$BERINGIA_CLI" debug harvest "$img" "$rd/macos-logs" > "$out/harvest.txt" 2>&1
 ul=$rd/macos-logs/unifiedlog.jsonl.gz
 if [ -s "$ul" ]; then
-	timeout 600 python3 -I "$root/tests/e2e/logcheck.py" "$ul" \
+	timeout 600 "$BERINGIA_CLI" check logcheck "$ul" \
 		iconservicesagent WindowServer com.apple.Dock com.apple.Finder com.google.Chrome > "$out/services.txt" 2>&1
 	rc=$?
 	seen=$(grep '^watched' "$out/services.txt" | awk '{ printf "%s %s/%s, ", $2, $4, $6 }')

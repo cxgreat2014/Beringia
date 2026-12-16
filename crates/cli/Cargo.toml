@@ -20,6 +20,7 @@ beringia-winhost = { path = "../winhost" }
 
 [target.'cfg(unix)'.dependencies]
 beringia-abi = { path = "../abi" }
+beringia-checks = { path = "../checks" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
 beringia-kc = { path = "../kc" }
