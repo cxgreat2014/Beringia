@@ -203,6 +203,25 @@ plans and a real move (the copies' contents, modes, times and extended attribute
 | `tools/docs/archive_runs.py`, `tests/tools/test_archive_runs.py` | `cargo xtask runs archive` (`crates/runs/src/archive.rs`, `crates/runs/tests/archive.rs`) |
 | `tools/archive/logarchive_cas.py mirror\|refs-missing`, `tests/tools/test_logarchive_cas.py`; `crates/cli/src/run/logarchive.rs` | `crates/runs/src/logarchive.rs` (`mirror_refs`, `refs_missing_bytes`, with `store` and `assemble` for `beringia debug logarchive`) |
 
+## Where things moved (step 9a, the offline analysers, 2026-12-16)
+
+`beringia perf TOOL` (`crates/perf`; `beringia perf` lists the tools). On every input the Python read without
+stopping, the Rust prints the same bytes and exits the same (side by side: boot-timeline 135 inputs, ktsum, spinsum,
+topsum, summary and hcstats 285, frame-budget, rates and present-trace 327). Where the Python stopped with a traceback
+the Rust prints `TOOL: <message>` and exits 1; usage errors and `--help` are clap's words, not argparse's; hcstats
+lists the kinds by name where the Python's order changed from run to run. frame-budget reads apart a gpud line that
+another process's line ran into (`n=0[1635226] ...`), which stopped the Python ([current issues](../current-issues.md)),
+and skips a record it cannot read, with a count on stderr. boot-timeline has `--marks`, the milestones in the form
+`ktsum --marks` takes (`tools/perf/boot-record.sh` computed them in Python).
+
+| Before | Now |
+|---|---|
+| `tools/perf/boot-timeline.py`, `tests/tools/test_boot_timeline.py` | `beringia perf boot-timeline` (`crates/perf/src/boot_timeline.rs`, `crates/perf/tests/boot_timeline.rs`) |
+| `tools/perf/ktsum.py`, `spinsum.py`, `topsum.py`, `summary.py`, `hcstats.py`; `tests/tools/test_perf_ktsum.py`, `test_perf_spinsum.py` | `beringia perf ktsum\|spinsum\|topsum\|summary\|hcstats` (`crates/perf/src/`, `crates/perf/tests/`) |
+| `tools/perf/frame-budget.py` | `beringia perf frame-budget` (`crates/perf/src/frame_budget.rs`, tests from the Python's own output in `crates/perf/tests/fixtures/frame_budget/`) |
+| `tools/debug/present_trace.py`, `tests/tools/test_present_trace.py` | `beringia perf present-trace` (`crates/perf/src/present_trace.rs`, `crates/perf/tests/present_trace.rs`) |
+| `tools/debug/rates.py` (its command line) | `beringia perf rates` (`crates/perf/src/rates.rs`); the file stays until `tests/acceptance/display_check.py` and `tools/debug/readback_ab.py`, which import its parsers, move (step 9b) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

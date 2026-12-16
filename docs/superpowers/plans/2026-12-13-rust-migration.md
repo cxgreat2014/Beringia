@@ -30,7 +30,7 @@
 | 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 细化计划在会话工作区（未入库） | 完成（2026-12-15）：`54a9be1` 镜像补丁和镜像构建，`255d24c` cryptex 恢复和预热，`8153a28` 内核、内核集合和工具链的构建，`e77fab4`、`2c86576`（关机超时时留下 XNU 的线程栈）。验证任务 runq `20261215-041013`（证据 `rust-step6-final-202612150410`）：Rust 构建器的容器与旧构建器的按 Apple 清单对照相同；预热三次开机；e2e 27/27（run `20261215-043408`）；显示验收 run `20261215-044808`（窗口 38.0，探针 35.6、36.8）；`beringia start` run `20261215-045733`（第一次 run `20261215-045431` 停在托管 CPU 启动超时，见 `docs/current-issues.md`）。它预热的黄金镜像 2026-12-15 起为正式镜像。此前两次验证被早于第 6 步的问题挡住：关机卡死（`docs/current-issues.md`）、linux-apfs-rw 分配失败（换上游 `756ccb7`，`docs/setup/wsl2.md`） |
 | 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 草稿在会话工作区，2026-12-15 按现状复核；开工时写细化计划 | 在纯独立窗口模式之后（用户 2026-12-15） |
 | 8 | Metal 插件（`objc2`） | 草稿在会话工作区，2026-12-15 复核 | |
-| 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 草稿（9a 工具、9b 测试）在会话工作区，2026-12-15 复核：两实例测试去掉 | 进行中（2026-12-16）：9a 第一组完成，文档的证据检查、run 归档和日志存储的镜像并入 `crates/runs`（`cargo xtask docs evidence`、`cargo xtask runs archive`；ADR 0015“step 9a”一节），新旧两版对同一输入的输出相同后删去 Python 版 |
+| 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 草稿（9a 工具、9b 测试）在会话工作区，2026-12-15 复核：两实例测试去掉 | 进行中（2026-12-16）：9a 第一组完成，文档的证据检查、run 归档和日志存储的镜像并入 `crates/runs`（`cargo xtask docs evidence`、`cargo xtask runs archive`；ADR 0015“step 9a”一节），新旧两版对同一输入的输出相同后删去 Python 版；第二组完成，九个离线分析工具并入 `crates/perf`（`beringia perf TOOL`；ADR 0015“step 9a, the offline analysers”一节），`tools/debug/rates.py` 等 `display_check.py`、`readback_ab.py`（引用它的解析函数）在 9b 迁走后再删 |
 
 无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）原定排在第 9 步之后；用户 2026-12-14 改为先做，迁移停在第 6 步。无边界模式 2026-12-15 验收通过并合入（`a30e95e`），之后接着做第 6 步。
 

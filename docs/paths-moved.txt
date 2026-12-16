@@ -21,6 +21,19 @@ tools/archive/logarchive_cas.py crates/runs/src/logarchive.rs
 tests/tools/test_check_evidence.py crates/runs/tests/evidence.rs
 tests/tools/test_archive_runs.py crates/runs/tests/archive.rs
 tests/tools/test_logarchive_cas.py crates/runs/src/logarchive.rs
+# 2026-12-16: the offline analysers moved to Rust (crates/perf; ADR 0015, step 9a): beringia perf TOOL.
+tools/perf/boot-timeline.py crates/perf/src/boot_timeline.rs
+tools/perf/ktsum.py crates/perf/src/ktsum.rs
+tools/perf/spinsum.py crates/perf/src/spinsum.rs
+tools/perf/topsum.py crates/perf/src/topsum.rs
+tools/perf/summary.py crates/perf/src/summary.rs
+tools/perf/hcstats.py crates/perf/src/hcstats.rs
+tools/perf/frame-budget.py crates/perf/src/frame_budget.rs
+tools/debug/present_trace.py crates/perf/src/present_trace.rs
+tests/tools/test_boot_timeline.py crates/perf/tests/boot_timeline.rs
+tests/tools/test_perf_ktsum.py crates/perf/tests/ktsum.rs
+tests/tools/test_perf_spinsum.py crates/perf/tests/spinsum.rs
+tests/tools/test_present_trace.py crates/perf/tests/present_trace.rs
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot
