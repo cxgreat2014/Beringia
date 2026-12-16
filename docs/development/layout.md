@@ -33,22 +33,26 @@ every relative link or anchor that leads nowhere in any of them.
 
 ## Build artifacts and manifests
 
-`tools/build/artifacts.py` is the single registry: it names each artifact, its
-builder, outputs, source roots, dependencies and the artifacts a gate needs.
+`crates/artifacts` is the single registry: it names each artifact, its
+builder, outputs, source roots, dependencies and the artifacts a gate needs
+(`cargo xtask artifacts` lists them; `--gate NAME` gives a gate's in dependency order).
 `gpud` depends on `m2v-bridge`; the bridge is built from the pinned metal2vulkan
 tree with `patches/metal2vulkan` applied, and `gpud`'s manifest
 records the bridge's manifest hash.
 
-Build through `scripts/build/artifacts.sh`, never by calling a builder directly
-for a gate. The entrypoint builds dependencies first, removes the artifact's old
+Build through `cargo xtask artifacts build`, never by calling a builder directly
+for a gate. It builds dependencies first, removes the artifact's old
 manifest before its builder runs, and writes a new manifest only when the builder
 succeeds and every registered output exists.
 
 Each `manifest.json` (schema 1) records the artifact name, builder argv, build
 time, repository commit/dirty/branch, every source and output with its sha256,
-and the manifest hash of each dependency. `tools/build/check_artifacts.py` fails
-when a source changed or was added, the commit moved, a dependency was rebuilt,
-or an output is missing or changed. Manifests live next to the artifact, never
+and the manifest hash of each dependency. `cargo xtask artifacts check` fails
+when a source changed or was added, a dependency was rebuilt, the builder changed,
+or an output is missing or changed; the commit is recorded, not compared. `beringia`
+runs the same check before the desktop, the warm-up and a gated experiment
+(whose preflight, `crates/cli/src/run/preflight.rs`, also checks the boot arguments,
+the golden image and the host). Manifests live next to the artifact, never
 in the repository.
 
 ## Protected paths

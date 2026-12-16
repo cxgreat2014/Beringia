@@ -522,6 +522,7 @@ name = "beringia"
 version = "0.1.0"
 dependencies = [
  "beringia-abi",
+ "beringia-artifacts",
  "beringia-checks",
  "beringia-core",
  "beringia-gpud",
@@ -572,6 +573,16 @@ dependencies = [
  "sha2",
  "tray-icon",
  "windows",
+]
+
+[[package]]
+name = "beringia-artifacts"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -5795,6 +5806,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "beringia-artifacts",
  "beringia-core",
  "beringia-icon",
  "beringia-perf",

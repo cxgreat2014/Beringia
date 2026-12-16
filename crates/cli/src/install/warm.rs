@@ -329,7 +329,7 @@ pub fn sha256_of(p: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The golden image's sha256, computed once (tools/build/golden_digest.py keeps the same file): IMAGE.sha256 holds
+/// The golden image's sha256, computed once (a gate's preflight reads the same file): IMAGE.sha256 holds
 /// "IDENTITY DIGEST", the identity device:inode:size:mtime_ns:ctime_ns; while it is the same, the file is the same one,
 /// unchanged, and the kept digest is its. Reading the 40 GiB image took 29 s of every boot's 33 s before it was kept.
 pub fn digest(p: &Path) -> Result<String, String> {
@@ -511,24 +511,15 @@ pub fn run(a: &Args, env: &Env, sys: &Sys) -> Result<ExitCode, String> {
     let bundle = PathBuf::from(bundle_dir).join("XnuCpuMetal.bundle");
     if !bundle.is_dir() {
         return Err(format!(
-            "no {} (scripts/build/artifacts.sh --gate display-acceptance)",
+            "no {} (cargo xtask artifacts build --gate display-acceptance)",
             bundle.display()
         ));
     }
     let root = env.root().to_path_buf();
     let (_, _, owner_name) = owner(env);
-    // as the owner of the tree: the checker asks git for the commit, and git refuses a repository of another user
-    let fresh = sys
-        .tool("runuser")
-        .args(["-u", &owner_name, "--", "python3", "-I"])
-        .arg(root.join("tools/build/check_artifacts.py"))
-        .args(["--gate", "display-acceptance"])
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !fresh {
+    if !crate::run::common::stale_artifacts(env, "display-acceptance")?.is_empty() {
         return Err(format!(
-            "the display-acceptance artifacts are stale (as {owner_name}: scripts/build/artifacts.sh --gate display-acceptance)"
+            "the display-acceptance artifacts are stale (as {owner_name}: cargo xtask artifacts build --gate display-acceptance)"
         ));
     }
     crate::run::mount::apfs_module(env, sys)?;

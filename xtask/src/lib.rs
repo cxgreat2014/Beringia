@@ -9,3 +9,17 @@ pub mod macos;
 pub mod release;
 pub mod tree_inventory;
 pub mod windows;
+
+/// The registry's directories for the tree at `root`: BERINGIA_WORK, BERINGIA_BUILD and BERINGIA_GPUD_OUT by the
+/// rules `beringia env` applies (the caller's environment first, then local.env, the configuration and the defaults).
+pub fn artifact_paths(root: &std::path::Path) -> Result<beringia_artifacts::Paths, String> {
+    let env = beringia_core::Env::load(root).map_err(|e| e.to_string())?;
+    let work = env.path("BERINGIA_WORK").map_err(|e| e.to_string())?;
+    let build = env.build().map_err(|e| e.to_string())?;
+    Ok(beringia_artifacts::Paths::new(
+        root,
+        &work,
+        &build,
+        env.get("BERINGIA_GPUD_OUT"),
+    ))
+}

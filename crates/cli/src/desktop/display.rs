@@ -114,7 +114,7 @@ pub fn prereq(env: &Env) -> Result<(), String> {
     for f in [p.gpud.clone(), p.dzn.join("dzn_icd.json")] {
         if !f.exists() {
             return Err(format!(
-                "missing GPU prerequisite: {} (scripts/build/artifacts.sh --gate display-acceptance)",
+                "missing GPU prerequisite: {} (cargo xtask artifacts build --gate display-acceptance)",
                 f.display()
             ));
         }

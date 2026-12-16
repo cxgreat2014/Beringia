@@ -92,7 +92,7 @@ cargo xtask build --release && cargo xtask install   # the beringia command, lin
 beringia toolchain setup                 # the Darwin cross toolchain, on Linux
 beringia xnu prepare && beringia xnu fakeroot && beringia xnu build    # XNU from Apple's published sources
 beringia kc full                   # Beringia's drivers + Apple's (from your KDK) -> the prelinked kernel
-scripts/build/artifacts.sh --gate display-acceptance   # everything the desktop needs, in dependency order
+cargo xtask artifacts build --gate display-acceptance   # everything the desktop needs, in dependency order
 ```
 
 **5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)

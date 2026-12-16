@@ -71,6 +71,37 @@ pub fn release_tree(root: &std::path::Path) -> bool {
     root.join("RELEASE").is_file() && !root.join(".git").exists()
 }
 
+/// The artifact registry's directories in this configuration: the tree, BERINGIA_WORK, BERINGIA_BUILD and
+/// BERINGIA_GPUD_OUT.
+pub fn artifact_paths(env: &Env) -> beringia_artifacts::Paths {
+    beringia_artifacts::Paths::new(
+        env.root(),
+        std::path::Path::new(var(env, "BERINGIA_WORK")),
+        std::path::Path::new(var(env, "BERINGIA_BUILD")),
+        env.get("BERINGIA_GPUD_OUT"),
+    )
+}
+
+/// The gate's artifacts checked against this tree (beringia_artifacts, as `cargo xtask artifacts check --gate GATE`):
+/// nothing, or each stale artifact and why, printed to stderr as the check prints them. A release's runtime has none
+/// to check: its artifacts are its own commit's.
+pub fn stale_artifacts(env: &Env, gate: &str) -> Result<Vec<(String, String)>, String> {
+    let root = env.root();
+    if release_tree(root) {
+        return Ok(Vec::new());
+    }
+    let stale = beringia_artifacts::check(
+        &beringia_artifacts::gate(gate)?,
+        &artifact_paths(env),
+        &beringia_artifacts::builtin(),
+    )?;
+    for (artifact, error) in &stale {
+        eprintln!("STALE {artifact}: {error}");
+        eprintln!("fix: {}", beringia_artifacts::fix(artifact));
+    }
+    Ok(stale)
+}
+
 /// The tree's owner: (uid, gid, name).
 pub fn owner(env: &Env) -> (u32, u32, String) {
     let root = env.root();

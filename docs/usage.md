@@ -13,7 +13,7 @@ A practical guide to the repository: what each part does, how to build and run i
 | `native/macos/kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../native/macos/kexts/README.md](../native/macos/kexts/README.md)). |
 | `gpu/cpu-metal/` | (GPL-2.0-or-later) | The CPU Metal plugin (from xnulinux) and the scripts that cross-build it and its dependencies for x86_64 macOS on Linux. |
 | `gpu/dxg/` | (GPL-2.0-or-later) | Mesa's dozen (Vulkan on the host's GPU through `/dev/dxg`), metal2vulkan's tests on it, and xnulinux's remote renderer: its server on Linux and its client in the CPU Metal bundle ([ADR 0008](adr/0008-remote-metal-device.md) stage 0). |
-| `scripts/` | (GPL-2.0) | The shell that is left: `scripts/lib/env.sh` (the environment, from `beringia env --shell`), the WSL2 kernel, memory reservation and log limits (`scripts/host/`), the CI checks (`scripts/ci/`), the build registry (`scripts/build/artifacts.sh`), the ramdisk and Chrome fetch. The toolchain, the XNU build, the prelinked kernel, boot, stop, experiments and the self-test are `beringia` subcommands ([ADR 0015](adr/0015-rust-first-layout.md)); the watchdog is `beringiad.exe` (`crates/winhost`). |
+| `scripts/` | (GPL-2.0) | The shell that is left: `scripts/lib/env.sh` (the environment, from `beringia env --shell`), the WSL2 kernel, memory reservation and log limits (`scripts/host/`), the CI checks (`scripts/ci/`), the ramdisk and Chrome fetch. The toolchain, the XNU build, the prelinked kernel, boot, stop, experiments and the self-test are `beringia` subcommands, the build registry is `cargo xtask artifacts` ([ADR 0015](adr/0015-rust-first-layout.md)); the watchdog is `beringiad.exe` (`crates/winhost`). |
 | `tools/` | (GPL-2.0, BSD-3-Clause in `tools/kc`) | Prelinked-kernel linker helpers, disk-image tools, debugging, input and viewer, network, macOS-side probes ([../tools/README.md](../tools/README.md)). |
 | `docs/` | (GPL-2.0) | Architecture, plan, ADRs, setup, current issues, debugging, this guide. |
 | `tests/` | (GPL-2.0) | Host isolation tests and recorded self-test results. |
@@ -48,8 +48,8 @@ beringia xnu build            # build the x86_64 kernel
 beringia kc full        # build Beringia's kexts and link them with Apple's (your KDK) into the prelinked kernel
 ```
 
-Real gates do not use these builders directly: `scripts/build/artifacts.sh --gate NAME` builds the registered
-artifacts in dependency order and writes a manifest for each, and `tools/build/check_artifacts.py --gate NAME`
+Real gates do not use these builders directly: `cargo xtask artifacts build --gate NAME` builds the registered
+artifacts in dependency order and writes a manifest for each, and `cargo xtask artifacts check --gate NAME`
 refuses a stale one (source `scripts/lib/env.sh` first, which needs `cargo xtask build --release` once; see `docs/development/testing.md`). The individual
 builders below are for development.
 

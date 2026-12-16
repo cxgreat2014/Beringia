@@ -83,7 +83,7 @@ cargo xtask build --release && cargo xtask install   # beringia 命令，链接�
 beringia toolchain setup                 # Linux 上的 Darwin 交叉工具链
 beringia xnu prepare && beringia xnu fakeroot && beringia xnu build    # 用苹果公开的源码编译 XNU
 beringia kc full                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
-scripts/build/artifacts.sh --gate display-acceptance   # 桌面需要的全部产物，按依赖顺序构建
+cargo xtask artifacts build --gate display-acceptance   # 桌面需要的全部产物，按依赖顺序构建
 ```
 
 **5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，约 15 分钟）

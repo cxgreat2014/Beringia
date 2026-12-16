@@ -591,20 +591,20 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     let commit = String::from_utf8_lossy(&git(&["rev-parse", "HEAD"])?)
         .trim()
         .to_string();
-    // as every script runs it: with the configuration loaded; root reads its owner's tree, which git refuses unless
-    // told it is safe
-    let gate = Command::new("bash")
-        .arg("-c")
-        .arg(". scripts/lib/env.sh && exec python3 -I tools/build/check_artifacts.py --gate display-acceptance")
-        .current_dir(repo)
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "safe.directory")
-        .env("GIT_CONFIG_VALUE_0", "*")
-        .status()
-        .map_err(|e| format!("check_artifacts: {e}"))?;
-    if !gate.success() {
+    // with the configuration's directories, as `cargo xtask artifacts check --gate display-acceptance`
+    let paths = crate::artifact_paths(repo)?;
+    let stale = beringia_artifacts::check(
+        &beringia_artifacts::gate("display-acceptance")?,
+        &paths,
+        &beringia_artifacts::builtin(),
+    )?;
+    for (artifact, error) in &stale {
+        eprintln!("STALE {artifact}: {error}");
+        eprintln!("fix: {}", beringia_artifacts::fix(artifact));
+    }
+    if !stale.is_empty() {
         return Err(
-            "the display gate's artifacts are stale (scripts/build/artifacts.sh --gate display-acceptance)".into(),
+            "the display gate's artifacts are stale (cargo xtask artifacts build --gate display-acceptance)".into(),
         );
     }
     let release_of = fs::read_to_string(kdir.join("include/config/kernel.release"))

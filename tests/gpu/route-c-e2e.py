@@ -186,8 +186,8 @@ def capture_wsl(script, timeout, repo_wsl):
 def artifact_check(out_wsl, repo_wsl):
     """--skip-build consumes these: gpud and the Windows side must be fresh."""
     checks = (
-        ("gpud", ". scripts/lib/env.sh && python3 -I tools/build/check_artifacts.py --need gpud"),
-        ("windows", ". scripts/lib/env.sh && python3 -I tools/build/check_artifacts.py --need windows"),
+        ("gpud", ". scripts/lib/env.sh && cargo xtask artifacts check --need gpud"),
+        ("windows", ". scripts/lib/env.sh && cargo xtask artifacts check --need windows"),
     )
     for label, script in checks:
         result = capture_wsl(script, 120, repo_wsl)
@@ -209,12 +209,12 @@ def build_steps(out, out_wsl, repo_wsl):
     steps = [
         ("build/gpud", 1800,
          ". scripts/lib/env.sh && bash gpu/dxg/scripts/build-m2v-bridge.sh && "
-         "python3 -I tools/build/manifest.py write m2v-bridge && "
+         "cargo xtask artifacts manifest write m2v-bridge && "
          "cargo xtask gpud && "
-         "python3 -I tools/build/manifest.py write gpud"),
+         "cargo xtask artifacts manifest write gpud"),
         ("build/agent-check", 1200, "bash tests/gpu/build-agent-check.sh"),
         ("build/windows", 900,
-         ". scripts/lib/env.sh && cargo xtask windows && python3 -I tools/build/manifest.py write windows"),
+         ". scripts/lib/env.sh && cargo xtask windows && cargo xtask artifacts manifest write windows"),
     ]
     results = []
     for label, timeout, command in steps:
@@ -288,7 +288,7 @@ def run_local(out, skip_build, stages=STAGES, repo=None, skip_artifact_check=Fal
     total = len(stages)
     ok = passed == total and build_ok
     provenance = capture_wsl(
-        ". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary", 120, repo_wsl)
+        ". scripts/lib/env.sh && cargo xtask artifacts provenance", 120, repo_wsl)
     provenance_lines = (provenance.stdout.splitlines() if provenance.returncode == 0
                         else ["provenance: unavailable"])
     summary = [
@@ -498,7 +498,7 @@ def self_test(out=None, repo=None):
     provenance_ok = False
     try:
         repo_wsl = repo or (to_wsl_path(REPO) if WINDOWS else str(REPO))
-        result = capture_wsl(". scripts/lib/env.sh && python3 -I tools/build/e2e_provenance.py summary", 60, repo_wsl)
+        result = capture_wsl(". scripts/lib/env.sh && cargo xtask artifacts provenance", 60, repo_wsl)
         provenance_ok = result.returncode == 0 and "commit=" in result.stdout
     except (OSError, subprocess.SubprocessError, RunnerError):
         provenance_ok = False

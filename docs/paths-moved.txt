@@ -112,6 +112,26 @@ tests/tools/test_audio_install.py xtask/tests/scripts.rs
 tests/tools/test_chan_mux_place.py xtask/tests/scripts.rs
 tests/tools/test_layout.py xtask/tests/layout.rs
 crates/app/tests/fixtures/fake-runq-list.py crates/app/tests/fixtures/fake-runq-list.sh
+# 2026-12-16: the build registry, its manifests and the gate preflight moved to Rust (crates/artifacts, ADR 0015 step 9a):
+# cargo xtask artifacts [build|check|manifest|provenance]; the preflight is part of beringia experiment.
+tools/build/artifacts.py crates/artifacts/src/registry.rs
+tools/build/manifest.py crates/artifacts/src/manifest.rs
+tools/build/check_artifacts.py crates/artifacts/src/lib.rs
+tools/build/build_artifacts.py crates/artifacts/src/lib.rs
+tools/build/e2e_provenance.py crates/artifacts/src/cli.rs
+tools/build/golden_digest.py crates/cli/src/install/warm.rs
+scripts/build/artifacts.sh crates/artifacts/src/cli.rs
+scripts/build/ crates/artifacts/src/
+tests/gates/preflight.py crates/cli/src/run/preflight.rs
+tests/gates/ crates/cli/src/run/
+tests/tools/test_artifacts.py crates/artifacts/tests/artifacts.rs
+tests/tools/test_artifacts_tree.py xtask/src/main.rs
+tests/tools/test_manifest.py crates/artifacts/tests/artifacts.rs
+tests/tools/test_check_artifacts.py crates/artifacts/tests/artifacts.rs
+tests/tools/test_check_artifacts_release.py crates/artifacts/tests/artifacts.rs
+tests/tools/test_build_artifacts.py crates/artifacts/tests/artifacts.rs
+tests/tools/test_preflight.py crates/cli/src/run/preflight.rs
+tests/tools/test_golden_digest.py crates/cli/src/install/warm.rs
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot

@@ -20,6 +20,8 @@
 //!   reaches, before a tree is archived or deleted (xtask::tree_inventory).
 //! - `clean --work DIR [--runs DIR] [OPTIONS]`: the one-time cleanup of the work directory's old experiment
 //!   directories and runs, printed or (`--apply`) done (xtask::clean).
+//! - `artifacts [build|check|manifest|provenance] ...`: the artifact registry: the names, a build with provenance,
+//!   the freshness check, one manifest, route-c-e2e's provenance lines (beringia_artifacts::cli).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
@@ -38,6 +40,10 @@ cargo xtask bindings [--check] | cargo xtask icons [--check] | cargo xtask docs 
 cargo xtask docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE... | \
 cargo xtask runs archive --runs DIR --dest DIR [OPTIONS] [ID]... | \
 cargo xtask tree-inventory --canonical REPO TREE... | cargo xtask clean --work DIR [OPTIONS] | \
+cargo xtask artifacts [--list | --gate NAME | --order NAME...] [--json] | \
+cargo xtask artifacts build [NAME...] [--gate NAME | --names a,b] [--dry-run] | \
+cargo xtask artifacts check (--gate NAME | --need a,b | --all) [--json] | \
+cargo xtask artifacts manifest write|check NAME | cargo xtask artifacts provenance | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
@@ -63,6 +69,7 @@ fn main() {
             &mut std::io::stdout().lock(),
             &mut std::io::stderr(),
         )),
+        Some("artifacts") => exit(artifacts(&args[1..])),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
         Some("macos") if args.len() == 1 => exit(xtask::macos::build(&root())),
@@ -91,6 +98,17 @@ fn archive(args: &[String]) -> i32 {
             2
         }
     }
+}
+
+/// `artifacts`: the registry over this tree, with the configuration's directories.
+fn artifacts(args: &[String]) -> i32 {
+    let root = root();
+    let paths = || xtask::artifact_paths(&root);
+    let ctx = beringia_artifacts::cli::Ctx {
+        root: root.clone(),
+        paths: &paths,
+    };
+    beringia_artifacts::cli::main(args, &ctx, &mut std::io::stdout().lock(), &mut std::io::stderr())
 }
 
 /// The repository's root: xtask's own directory's parent. `cargo xtask` (cargo run) gives the manifest's directory to

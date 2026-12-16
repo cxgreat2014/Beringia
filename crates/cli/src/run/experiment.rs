@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use beringia_core::Env;
 
-use super::common::{build_modules, log, num, prep_mark, var};
+use super::common::{artifact_paths, build_modules, log, num, prep_mark, var};
 use super::lock::Flock;
 use super::sys::Sys;
 use super::{console_check, disk, machine};
@@ -214,30 +214,18 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
     ));
     let gate = var(env, "BERINGIA_GATE");
     if !gate.is_empty() {
-        let ok = sys
-            .tool("python3")
-            .arg("-I")
-            .arg(root.join("tests/gates/preflight.py"))
-            .args(["--gate", gate, "--repo"])
-            .arg(&root)
-            .args([
-                "--work",
-                var(env, "BERINGIA_WORK"),
-                "--build",
-                var(env, "BERINGIA_BUILD"),
-                "--run-dir",
-                &run_dir,
-            ])
-            .args([
-                "--boot-args",
-                var(env, "BERINGIA_BOOT_ARGS"),
-                "--golden",
-                var(env, "BERINGIA_GOLDEN"),
-            ])
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            return Err(format!("the {gate} preflight failed"));
+        let paths = artifact_paths(env);
+        let q = super::preflight::Request {
+            gate,
+            paths: &paths,
+            run_dir: std::path::Path::new(&run_dir),
+            boot_args: var(env, "BERINGIA_BOOT_ARGS"),
+            golden: var(env, "BERINGIA_GOLDEN"),
+            host: super::preflight::Host::read(),
+            strict: var(env, "BERINGIA_GATE_STRICT_HOST") == "1",
+        };
+        if let Err(e) = super::preflight::preflight(&q, &mut std::io::stderr()) {
+            return Err(format!("the {gate} preflight failed: {e}"));
         }
         prep_mark("preflight");
     }

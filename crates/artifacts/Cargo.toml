@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The artifact registry (docs/development/layout.md): what is built, from what, into which manifest directory, and
+# which artifacts each real gate needs; the manifests that record a build's provenance and the check that refuses a
+# stale artifact. `cargo xtask artifacts` builds and lists; `beringia` checks before a boot (desktop, warm-up, a
+# gate's preflight).
+[package]
+name = "beringia-artifacts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"

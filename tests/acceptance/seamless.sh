@@ -46,7 +46,7 @@ result() { printf '%s %s %s\n' "$1" "$2" "${3:-}" | tee -a "$ev/summary.txt"; }
 grep -q '^beringia_' /proc/modules && { say "a run is loaded"; exit 1; }
 red=$BERINGIA_BUILD/tools/macos/redwindow
 poke=$BERINGIA_WIN_DIR/poke$BERINGIA_SFX.exe
-[ -x "$red" ] || { say "no $red (scripts/build/artifacts.sh --gate display-acceptance)"; exit 1; }
+[ -x "$red" ] || { say "no $red (cargo xtask artifacts build --gate display-acceptance)"; exit 1; }
 cp "$BERINGIA_BUILD/windows/poke.exe" "$poke" || { say "cannot copy poke to $poke"; exit 1; }
 say "evidence=$ev mode=$mode"
 

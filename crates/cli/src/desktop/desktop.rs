@@ -26,7 +26,7 @@ use beringia_core::Env;
 
 use super::display::{self, Side};
 use super::signals;
-use crate::run::common::{log, num, owner, prep_mark, prep_times, release_tree, var};
+use crate::run::common::{log, num, owner, prep_mark, prep_times, stale_artifacts, var};
 use crate::run::machine;
 use crate::run::sys::Sys;
 
@@ -184,23 +184,15 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     let root = env.root().to_path_buf();
     let (_, _, owner) = owner(env);
     // a release's artifacts are its own commit's (xtask release built and checked them): there is nothing to compare
-    let fresh = release_tree(&root)
-        || Command::new("runuser")
-            .args(["-u", &owner, "--", "python3", "-I"])
-            .arg(root.join("tools/build/check_artifacts.py"))
-            .args(["--gate", "display-acceptance"])
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-    if !fresh {
+    if !stale_artifacts(env, "display-acceptance")?.is_empty() {
         return Err(format!(
-            "the GPU artifacts are stale (as {owner}: scripts/build/artifacts.sh --gate display-acceptance)"
+            "the GPU artifacts are stale (as {owner}: cargo xtask artifacts build --gate display-acceptance)"
         ));
     }
     let bundle = format!("{}/gpu/dzn/remote-client/XnuCpuMetal.bundle", var(env, "BERINGIA_WORK"));
     if !Path::new(&bundle).is_dir() {
         return Err(format!(
-            "no {bundle} (scripts/build/artifacts.sh --gate display-acceptance)"
+            "no {bundle} (cargo xtask artifacts build --gate display-acceptance)"
         ));
     }
     let chand = format!("{}/tools/beringia/beringia-chand", var(env, "BERINGIA_BUILD"));
@@ -603,7 +595,7 @@ mod tests {
     fn it_is_gated_like_the_acceptance_test_and_ends_what_it_started() {
         let c = code();
         assert!(c.contains("\"BERINGIA_GATE\", \"display-acceptance\""));
-        assert!(c.contains("check_artifacts.py"));
+        assert!(c.contains("stale_artifacts(env, \"display-acceptance\")"));
         assert!(c.contains("display::prereq"));
         let fin = &c[c.find("fn finish(").unwrap()..];
         for must in [

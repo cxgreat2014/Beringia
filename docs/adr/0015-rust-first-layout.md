@@ -294,6 +294,24 @@ and exits 1). `crates/app` runs a `dev.queue` reader with `python3` only when it
 (`5e0aac18b8`, the user's decision of 2026-12-16): nothing built or ran it, and docs/paths-moved.txt follows the
 `tools/winview/` lines that pointed into it to the removal.
 
+## Where things moved (step 9a, the build registry, 2026-12-16)
+
+The same registry, manifests (byte for byte but the time), messages and exit status; one ruling: a stale artifact's
+`fix:` line names `cargo xtask artifacts build NAME`, the command that is left. Old and new were run side by side on one
+tree in 82 cases (each command, every staleness reason, the registry overrides, builds that fail or leave no output);
+the tests moved with them. `beringia` checks in-process where it ran the Python as the tree's owner.
+
+| Before | Now |
+|---|---|
+| `tools/build/artifacts.py`, `scripts/build/artifacts.sh`, `tools/build/build_artifacts.py` | `cargo xtask artifacts [--gate\|--order]`, `cargo xtask artifacts build` (`crates/artifacts/src/{registry,lib}.rs`) |
+| `tools/build/manifest.py`, `tools/build/check_artifacts.py` | `cargo xtask artifacts manifest write\|check`, `cargo xtask artifacts check` (`crates/artifacts/src/manifest.rs`, `lib.rs`); `beringia desktop`, the warm-up and `xtask release` call `beringia_artifacts::check` |
+| `tools/build/e2e_provenance.py summary` | `cargo xtask artifacts provenance` (`crates/artifacts/src/cli.rs`) |
+| `tests/gates/preflight.py` | `crates/cli/src/run/preflight.rs` (in `beringia experiment`) |
+| `tools/build/golden_digest.py` | `crates/cli/src/install/warm.rs` `digest`, which already kept the same file |
+| `tests/tools/test_{artifacts,artifacts_tree,manifest,check_artifacts,check_artifacts_release,build_artifacts}.py`, `test_preflight.py`, `test_golden_digest.py` | `crates/artifacts/tests/artifacts.rs`, `crates/cli/src/run/preflight.rs`'s tests, `warm.rs`'s digest test; `test_artifacts_tree.py`'s case (the tree is the tool's, not the current directory's) is xtask's `root()` |
+
+`tools/build/gen_ioaf2_aux.py` stays: it reads a KDK, and moves when it can be checked against one.
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

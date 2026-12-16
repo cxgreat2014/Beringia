@@ -33,8 +33,8 @@ from a run whose `meta.txt` carries the preflight provenance.
 ```bash
 . scripts/lib/env.sh
 export BERINGIA_GATE=display-acceptance
-scripts/build/artifacts.sh --gate display-acceptance
-python3 -I tools/build/check_artifacts.py --gate display-acceptance
+cargo xtask artifacts build --gate display-acceptance
+cargo xtask artifacts check --gate display-acceptance
 # then the runbook's beringia experiment command
 ```
 
@@ -96,9 +96,9 @@ may change the capture-probe gate row in
 
 ## When an artifact is stale
 
-Run the checker first: `python3 -I tools/build/check_artifacts.py --gate NAME`.
+Run the checker first: `cargo xtask artifacts check --gate NAME`.
 Every `STALE` line names the artifact whose source, dependency, builder or output
 changed. The commit an artifact was built at is recorded, not compared: a commit
-that changes none of its sources (documentation) leaves it current. Rebuild through `scripts/build/artifacts.sh` — never rerun a gate on an
+that changes none of its sources (documentation) leaves it current. Rebuild through `cargo xtask artifacts build` (the `fix:` line names the command) — never rerun a gate on an
 artifact the checker rejected, and never rebuild a dependent without its
 dependency.
