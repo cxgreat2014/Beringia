@@ -289,7 +289,7 @@ and exits 1). `crates/app` runs a `dev.queue` reader with `python3` only when it
 | `tests/tools/test_{capture_start,disk_io,audio_host,audio_hal,audio_kext,metal_switch,metal_device_selectors,work_interval,stackshot}.py` | `xtask/tests/native.rs` (C harnesses in `xtask/tests/c/`) |
 | `tests/tools/test_{wslconfig,wsl_logs,open_app,display_acceptance_image_patch,image_patch_data_only,entries_boot_the_golden_account,audio_install,chan_mux_place}.py`, `test_layout.py`, `test_stress_screen.py` | `xtask/tests/scripts.rs`, `xtask/tests/layout.rs`, `crates/cli/tests/stress_screen.rs` |
 
-`tests/tools/scripts_lib_copy.py` stays until the artifact registry's branch removes its last user (`test_artifacts.py`).
+`tests/tools/scripts_lib_copy.py` went with its last user, `test_artifacts.py`, when the artifact registry moved.
 
 `experiments/windows-display/`, the archived display experiments with three Python test scripts, was removed
 (`5e0aac18b8`, the user's decision of 2026-12-16): nothing built or ran it, and docs/paths-moved.txt follows the

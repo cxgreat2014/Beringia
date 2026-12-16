@@ -112,6 +112,7 @@ tests/tools/test_audio_install.py xtask/tests/scripts.rs
 tests/tools/test_chan_mux_place.py xtask/tests/scripts.rs
 tests/tools/test_layout.py xtask/tests/layout.rs
 crates/app/tests/fixtures/fake-runq-list.py crates/app/tests/fixtures/fake-runq-list.sh
+tests/tools/scripts_lib_copy.py crates/cli/tests/envsh.rs
 # 2026-12-16: the build registry, its manifests and the gate preflight moved to Rust (crates/artifacts, ADR 0015 step 9a):
 # cargo xtask artifacts [build|check|manifest|provenance]; the preflight is part of beringia experiment.
 tools/build/artifacts.py crates/artifacts/src/registry.rs
