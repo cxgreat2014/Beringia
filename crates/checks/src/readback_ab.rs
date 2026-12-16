@@ -49,6 +49,7 @@ options:
     many: false,
     required: &["--off", "--on"],
     floats: &[],
+    ints: &[],
 };
 
 /// One side of the comparison.

@@ -83,6 +83,7 @@ options:
     many: false,
     required: &[],
     floats: &["--gap-max", "--boot-window"],
+    ints: &[],
 };
 
 /// What a frame's pixels measure.

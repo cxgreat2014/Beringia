@@ -107,6 +107,7 @@ options:
     many: false,
     required: &["--work"],
     floats: &[],
+    ints: &[],
 };
 
 /// What the cleanup does to one directory.

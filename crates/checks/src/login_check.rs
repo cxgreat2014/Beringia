@@ -63,6 +63,7 @@ options:
     many: false,
     required: &[],
     floats: &["--max-dock"],
+    ints: &[],
 };
 
 /// One boot's lines.

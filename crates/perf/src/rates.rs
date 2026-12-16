@@ -98,6 +98,7 @@ options:
     many: false,
     required: &[],
     floats: &[],
+    ints: &[],
 };
 
 /// A number of the SUMMARY line: avg_fps and best_fps are floats, the rest integers.

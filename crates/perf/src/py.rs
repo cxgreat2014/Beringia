@@ -622,6 +622,8 @@ pub struct Cli {
     pub required: &'static [&'static str],
     /// The options whose value is a number (`type=float`): an error at once for one that is not.
     pub floats: &'static [&'static str],
+    /// The options whose value is an integer (`type=int`), likewise.
+    pub ints: &'static [&'static str],
 }
 
 /// The parsed command line: the options' values (a flag's is "") and the positional values.
@@ -667,6 +669,9 @@ impl Cli {
         let long = self.options[opt].long;
         if self.floats.contains(&long) && parse_float(v).is_none() {
             return Err(self.error(err, &format!("argument {long}: invalid float value: {}", repr_str(v))));
+        }
+        if self.ints.contains(&long) && parse_int(v, false) == Int::Invalid {
+            return Err(self.error(err, &format!("argument {long}: invalid int value: {}", repr_str(v))));
         }
         Ok(())
     }

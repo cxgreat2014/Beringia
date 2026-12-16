@@ -67,6 +67,7 @@ options:
     many: false,
     required: &["--evidence"],
     floats: &[],
+    ints: &[],
 };
 
 /// A file's text as `Path.read_text(errors="replace")` gives it, or None when it is missing or unreadable.

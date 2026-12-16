@@ -43,6 +43,7 @@ options:
     many: true,
     required: &["--canonical"],
     floats: &[],
+    ints: &[],
 };
 
 /// One piece of content found in no canonical ref.

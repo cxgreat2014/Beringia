@@ -170,6 +170,7 @@ options:
     many: true,
     required: &[],
     floats: &[],
+    ints: &[],
 };
 
 /// A value of a `key=value` field, as Python's `number()` made it.

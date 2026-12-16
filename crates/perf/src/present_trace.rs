@@ -61,6 +61,7 @@ options:
     many: false,
     required: &[],
     floats: &[],
+    ints: &[],
 };
 
 /// One kext window: its length, presents and rate, and the display ring's counters.

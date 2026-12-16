@@ -79,6 +79,7 @@ options:
     many: false,
     required: &["--evidence"],
     floats: &["--min-fps"],
+    ints: &[],
 };
 
 /// A run of digits a pattern matched, as `int()` makes it: a count of more than 127 bits is taken as the largest.
