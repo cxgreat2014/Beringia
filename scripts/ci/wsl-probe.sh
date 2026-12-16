@@ -11,11 +11,13 @@ export BERINGIA_WORK=/root/bw
 case ${1:-} in
 kernel)
 	export DEBIAN_FRONTEND=noninteractive
+	pkgs=(build-essential bc bison flex libelf-dev libssl-dev cpio dwarves git curl kmod)
+	# a mirror between two updates answers 404 for a package the index names: update and try once more
 	apt-get update -qq
-	apt-get install -y -qq build-essential bc bison flex libelf-dev libssl-dev cpio dwarves git curl kmod rsync > /dev/null
+	apt-get install -y -qq "${pkgs[@]}" > /dev/null || { apt-get update -qq && apt-get install -y -qq "${pkgs[@]}" > /dev/null; }
 	curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal > /dev/null
 	mkdir -p /root/src
-	rsync -a --exclude target "$src/" /root/src/beringia/
+	cp -a "$src" /root/src/beringia
 	cd /root/src/beringia
 	# shellcheck source=/dev/null
 	. /root/.cargo/env
