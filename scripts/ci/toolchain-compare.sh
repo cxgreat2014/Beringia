@@ -136,6 +136,11 @@ binary() {
 			fi
 		done
 	strings -a "$f" | grep -m3 -E '^Darwin Kernel Version|^@\(#\)VERSION' | sed 's/^/version /' || true
+	# what is outside the sections: the load commands (less LC_UUID) and the symbol table with the debug map's
+	# object file times (N_OSO's value: the .o's mtime) as 0, and how many such times there are
+	echo "loadcommands $("$llvm/llvm-objdump" --macho --private-headers "$f" 2> /dev/null | grep -v '^ *uuid ' | sha256sum | cut -d' ' -f1)"
+	echo "symtab $("$llvm/llvm-nm" -ap "$f" 2> /dev/null | sed -E 's/^[0-9a-f]+( - [0-9a-f]+ [0-9a-f]+ +OSO )/0\1/' | sha256sum | cut -d' ' -f1)"
+	echo "oso $("$llvm/llvm-nm" -ap "$f" 2> /dev/null | grep -c ' OSO ') entries, $("$llvm/llvm-nm" -ap "$f" 2> /dev/null | awk '/ OSO / { print $1 }' | sort -u | wc -l) distinct times"
 }
 
 side() {
@@ -219,11 +224,13 @@ records() {
 		[ -f "$f" ] && [ "${f%.xz}" = "$f" ] || continue
 		n=${f##*/}
 		joined "$f" > "$f.joined"
-		# Task 5: the successful execve of LLVM's clang and of ld64, pids and environment blocks out, the side's
-		# directories as tokens, clang's temporary names (NAME-XXXXXX.EXT) as one, sorted
+		# Task 5: the successful execve of LLVM's clang and of ld64, pids and environment blocks out, strace's padding
+		# before "=" out, the side's directories as tokens, temporary names as one (clang's and configure's
+		# NAME-XXXXXX.EXT, mktemp's mig.XXXXXX and cgXXXXXX, MIG's NAME.PID.c in it), sorted
 		grep -E '^[0-9]+ execve\("[^"]*/(clang|clang\+\+|x86_64-apple-darwin-ld)", .* = 0$' "$f.joined" |
-			sed -E "s/^[0-9]+ +//; s#, 0x[0-9a-f]+ /\\* [0-9]+ vars \\*/\\)#)#; s#$SRC#SRC#g; s#$BASE#BASE#g;
-				s#(BASE/build/tmp/[^\"/]*-)[0-9A-Za-z]{6}(\\.[A-Za-z]+\")#\\1XXXXXX\\2#g" |
+			sed -E "s/^[0-9]+ +//; s#, 0x[0-9a-f]+ /\\* [0-9]+ vars \\*/\\)#)#; s/\\) +=/) =/; s#$SRC#SRC#g; s#$BASE#BASE#g;
+				s#(/tmp/([^\"]*/)?[^\"/]*-)[0-9A-Za-z]{6}(\\.[A-Za-z]+\")#\\1XXXXXX\\3#g;
+				s#/(mig\\.|cg)[0-9A-Za-z]{6}/#/\\1XXXXXX/#g; s#(/mig\\.XXXXXX/[^\"/]*)\\.[0-9]+\\.c\"#\\1.PID.c\"#g" |
 			LC_ALL=C sort > "$OUT/norm/$n.txt" || true
 		# Task 6: every execve of python, and of target-iig
 		grep -E '^[0-9]+ execve\("[^"]*/(python[^"/]*|target-iig)"' "$f.joined" |
@@ -309,10 +316,11 @@ compare() {
 		compare_binaries "$b/binaries.txt" "$a/binaries.txt"
 		echo
 		echo "## Task 6: Python (and target-iig)"
-		echo "AFTER, every execve of python* or target-iig in setup, the KDK import, XNU and the kexts:"
-		if [ -s "$a/python-iig.txt" ]; then clip 200 < "$a/python-iig.txt" | sed 's/^/    /'; else echo "    none"; fi
-		echo "BEFORE (expected: darwin-tool.py, DroidVM's scripts, the kexts' plistlib), per record:"
-		cut -d: -f1 "$b/python-iig.txt" 2> /dev/null | sort | uniq -c | sed 's/^/    /'
+		echo "AFTER, every successful execve of python* or target-iig (setup, the KDK import, xnu prepare, fakeroot, build, the kexts):"
+		if grep -q ' = 0$' "$a/python-iig.txt" 2> /dev/null; then grep ' = 0$' "$a/python-iig.txt" | clip 100 | sed 's/^/    /'; else echo "    none"; fi
+		echo "AFTER, failed ones (a PATH search's misses): $(grep -vc ' = 0$' "$a/python-iig.txt" 2> /dev/null)"
+		echo "BEFORE (expected: darwin-tool.py, DroidVM's scripts, the kexts' plistlib), successful ones per record:"
+		grep ' = 0$' "$b/python-iig.txt" 2> /dev/null | cut -d: -f1 | sort | uniq -c | sed 's/^/    /'
 		grep -h 'target-iig' "$b/python-iig.txt" "$a/python-iig.txt" 2> /dev/null | clip 5 | sed 's/^/    target-iig: /' || true
 		echo
 		echo "## execve counts"
@@ -340,7 +348,7 @@ compare_binaries() {
 				echo "- $name: differs; llvm-size -m DIFFERENT"
 				diff <(grep '^size' <<< "$x") <(grep '^size' <<< "$y") | clip 20 | sed 's/^/    /'
 			fi
-			diff <(grep -E '^(section|version|uuid)' <<< "$x") <(grep -E '^(section|version|uuid)' <<< "$y") | grep '^[<>]' | clip 30 | sed 's/^/    /'
+			diff <(grep -E '^(section|version|uuid|loadcommands|symtab|oso)' <<< "$x") <(grep -E '^(section|version|uuid|loadcommands|symtab|oso)' <<< "$y") | grep '^[<>]' | clip 30 | sed 's/^/    /'
 		fi
 	done
 }

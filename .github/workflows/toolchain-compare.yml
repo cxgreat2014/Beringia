@@ -19,7 +19,7 @@ on:
         description: the ref whose toolchain is the reference
         default: main
       fresh:
-        description: the toolchain downloads the SDK and the package itself (the cached downloads not put in place)
+        description: the toolchain fetches everything itself (no cached download put in place, no cached checkout)
         type: boolean
         default: false
 
@@ -87,6 +87,7 @@ jobs:
       # change to it fetches anew); without the SDK and the package
       - name: DroidVM's checkouts
         id: dvm
+        if: ${{ !inputs.fresh }}
         uses: actions/cache/restore@v4
         with:
           path: |
