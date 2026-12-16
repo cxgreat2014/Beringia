@@ -377,6 +377,16 @@ pub fn parse_log_line(line: &str) -> Option<Event> {
     Some(Event::Log { lines: vec![l.line] })
 }
 
+/// The run queue's reader that dev.queue names, as a command: a Python file (r0's `runq-list.py`) through
+/// `python3 -I`, any other a program of its own.
+pub fn queue_reader(c: &WslCommand, reader: &str) -> Command {
+    if reader.ends_with(".py") {
+        c.program("python3", &["-I", reader])
+    } else {
+        c.program(reader, &[])
+    }
+}
+
 /// r0's run queue as `runq-list.py` prints it (developer mode).
 pub fn parse_queue(text: &str) -> Option<crate::model::queue::Queue> {
     serde_json::from_str(text.trim()).ok()
@@ -453,7 +463,8 @@ impl WslBackend {
         let mut last_shown = false;
         std::thread::spawn(move || {
             let mut since_doctor = DOCTOR_EVERY;
-            // developer mode's run queue: the config key dev.queue names r0's runq-list.py (read with the doctor)
+            // developer mode's run queue: the config key dev.queue names its reader, r0's runq-list.py (read with
+            // the doctor)
             let mut queue: Option<String> = None;
             let mut ticks = 0u32;
             loop {
@@ -530,7 +541,7 @@ impl WslBackend {
                 }
                 ticks += 1;
                 if let (true, Some(q)) = (up && ticks.is_multiple_of(2), queue.as_deref()) {
-                    if let Some(qu) = output_of(c.program("python3", &["-I", q])).and_then(|o| parse_queue(&o)) {
+                    if let Some(qu) = output_of(queue_reader(&c, q)).and_then(|o| parse_queue(&o)) {
                         let _ = t.send(Event::Queue(qu));
                     }
                 }

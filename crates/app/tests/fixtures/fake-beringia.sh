@@ -10,7 +10,7 @@ stats) printf '%s\n' '{"cpu_user": 14.0, "cpu_system": 9.0, "cores": [], "mem_us
 logs) echo '{"run_id": "20261214-040000", "line": "loginwindow login complete"}' ;;
 config)
 	case "$2" in
-	get) [ "$3" = dev.queue ] && echo "$d/fake-runq-list.py" ;;
+	get) [ "$3" = dev.queue ] && echo "$d/fake-runq-list.sh" ;;
 	show) cat "$d/config-show.json" ;;
 	limits) echo '{"carve_gib": 8, "linux_cpus": 20}' ;;
 	# what was set, for the test that sent it (this script's parent is the test process)

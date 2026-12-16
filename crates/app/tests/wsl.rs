@@ -73,6 +73,23 @@ fn the_run_queue_as_runq_list_prints_it() {
     assert!(parse_queue("{").is_none());
 }
 
+/// The run queue's reader: r0's runq-list.py through `python3 -I`, anything else run as it is.
+#[cfg(unix)]
+#[test]
+fn the_queue_reader_runs_python_only_for_a_python_file() {
+    use beringia_app::backend::wsl::queue_reader;
+    let c = WslCommand {
+        distro: None,
+        cli: "beringia".into(),
+    };
+    let py = queue_reader(&c, "/r0/runq-list.py");
+    assert_eq!(py.get_program(), "python3");
+    assert_eq!(py.get_args().collect::<Vec<_>>(), ["-I", "/r0/runq-list.py"]);
+    let sh = queue_reader(&c, "/x/fake-runq-list.sh");
+    assert_eq!(sh.get_program(), "/x/fake-runq-list.sh");
+    assert_eq!(sh.get_args().count(), 0);
+}
+
 #[test]
 fn status_and_doctor() {
     assert_eq!(
@@ -113,6 +130,14 @@ fn the_backend_runs_the_command_and_the_model_follows() {
     assert!(
         until(&mut m, &mut b, &|m| m.wsl_up && !m.doctor.is_empty()),
         "status and doctor at the start"
+    );
+    // developer mode: dev.queue names the run queue's reader (fixtures/fake-runq-list.sh), whose JSON the model takes
+    assert!(
+        until(&mut m, &mut b, &|m| m
+            .queue
+            .as_ref()
+            .is_some_and(|q| q.waiting.len() == 1 && !q.paused)),
+        "the run queue"
     );
     // a running macOS's own version, once per run (the panel showed "macOS —" on the real machine, run 20261214-145947)
     assert!(
