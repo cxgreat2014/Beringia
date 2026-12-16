@@ -40,9 +40,9 @@ pub const STEPS: [&str; 7] = [
 /// The host packages XNU's build needs. gawk: XNU's makesyscalls.sh writes "\(" in printf strings, which gawk (like
 /// macOS's awk) prints as "(" and mawk, Ubuntu's default awk, prints with the backslash: init_sysent.c then does not
 /// compile. curl: the pinned aria2c's archive, which then downloads the rest ([`download`]); no system aria2c is
-/// used. No Python: nothing of the toolchain runs it.
-pub const PACKAGES: &str =
-    "git make cmake ninja-build clang-21 llvm-21 lld-21 autoconf automake libtool bison flex m4 \
+/// used. No Python, CMake or Ninja: nothing of the toolchain runs them (AvailabilityVersions is
+/// crates/cli/src/darwin/availability.rs).
+pub const PACKAGES: &str = "git make clang-21 llvm-21 lld-21 autoconf automake libtool bison flex m4 \
 gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio curl";
 
 fn status(c: &mut Command, what: &str) -> Result<(), String> {
@@ -670,7 +670,7 @@ fn shims(c: &Ctx) -> Result<(), String> {
             Some(s(prefix.join(format!("bin/x86_64-apple-darwin-{name}")))),
         ));
     }
-    for name in ["git", "cmake", "ninja", "unifdef", "python3"] {
+    for name in ["git", "unifdef"] {
         tools.push((name.into(), which(name)));
     }
     let settings_path = c.sdk.join("SDKSettings.json");
@@ -1319,6 +1319,9 @@ mod tests {
         // no system aria2c: the host packages do not bring one
         assert!(!PACKAGES.split_whitespace().any(|p| p == "aria2"));
         assert!(PACKAGES.split_whitespace().any(|p| p == "curl"));
+        for gone in ["cmake", "ninja-build", "python3"] {
+            assert!(!PACKAGES.split_whitespace().any(|p| p == gone), "{gone}");
+        }
     }
 
     #[test]

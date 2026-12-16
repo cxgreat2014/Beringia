@@ -77,8 +77,6 @@ pub const PACKAGES: &[&str] = &[
     // the builds on the user's machine: XNU, the kernel collection, apfsprogs, the modules
     "git",
     "make",
-    "cmake",
-    "ninja-build",
     "gcc",
     "g++",
     "libc6-dev",
