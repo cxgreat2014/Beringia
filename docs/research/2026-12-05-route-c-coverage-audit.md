@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Route C path coverage audit (2026-12-05)
 
 Status: answers "which components on the product path still lack reverse-engineered

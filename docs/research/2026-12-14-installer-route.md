@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 安装器路线调研（2026-12-13 至 12-14，结题）
 
 问题：客户能不能用苹果自己的安装器（InstallAssistant.pkg）在 Beringia 上装 macOS。结论：现在不能；客户的系统改由

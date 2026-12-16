@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # T22 容器镜像移植：4 卷 APFS 容器从 rescue 分支回到 work-144hz，并在当前栈上重新验证 Implementation Plan
 
 > **状态：superseded**（2026-12-07）。这份计划没有执行过，已由 [2026-12-07-system-image-root-fix.md](2026-12-07-system-image-root-fix.md) 取代：后者不止移植和验证，而是把容器设为唯一的 golden，并删掉每次 run 的修补。

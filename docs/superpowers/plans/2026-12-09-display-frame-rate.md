@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 显示流畅度：从显示路径验收测试的帧率到 Route C 验收线 Implementation Plan
 
 **状态：** active（证据见 [INDEX.md](INDEX.md)）

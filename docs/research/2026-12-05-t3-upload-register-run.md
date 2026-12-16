@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # T3: upload+register on real WindowServer (2026-12-05)
 
 Status: T3 correctness and budget evidence for the mode 2 upload+register path.

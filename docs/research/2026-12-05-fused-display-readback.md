@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Fused display readback ABI (2026-12-05)
 
 Status: implementation contract for the `work-144hz` branch. Loopback tests and

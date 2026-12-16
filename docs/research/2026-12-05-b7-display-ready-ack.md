@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # B7: display-ready ACK and pending PRESENT (design)
 
 Status: design contract for the asynchronous display pipeline. T4 measured the

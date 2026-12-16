@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 144 Hz display branch: H1 evidence (2026-12-04)
 
 Branch: `work-144hz`. This is a display-transport experiment, not a claim that

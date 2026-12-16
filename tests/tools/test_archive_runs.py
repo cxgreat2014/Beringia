@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Tests for tools/docs/archive_runs.py: a git repo with docs, a runs dir, a runq dir and an archive dir, all in temp dirs."""
 import hashlib
 import io

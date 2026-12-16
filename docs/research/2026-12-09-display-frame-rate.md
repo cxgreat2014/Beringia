@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 显示流畅度：P1 帧率低的三个根因与修复（2026-12-09）
 
 状态：三个根因都已定位、修复并合入 main（提交见各节）；P1 的窗口捕获帧率从 13.4 / 14.8 升到 26.8 / 36.8 帧/秒（下一次 run 是 34.3 / 37.8），主机 viewer 从 14.8 升到 31.4–34.7 帧/秒。离 Route C 的验收线（55 帧/秒，`tests/gpu/route-c-e2e.py:409`）还有距离，剩下的开销在第 6 节，逐项带证据；计划 [../superpowers/plans/2026-12-09-display-frame-rate.md](../superpowers/plans/2026-12-09-display-frame-rate.md) 接手。

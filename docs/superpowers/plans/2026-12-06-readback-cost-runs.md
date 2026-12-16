@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 144Hz 读回路径：测量、低成本杠杆与 Z1/B7 异步管线（下一步完整计划）
 **状态：** superseded，由 [2026-12-09-display-frame-rate.md](2026-12-09-display-frame-rate.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

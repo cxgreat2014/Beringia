@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 启动 UI 到显示 ring 的交接：呈现面 trace 证据
 
 2026-12-07。支撑 `docs/superpowers/plans/2026-12-06-boot-ui-pipe-continuity.md` 的 Task 3；回答“呈现面在何时换成哪块、启动 UI 为何不再出现”。

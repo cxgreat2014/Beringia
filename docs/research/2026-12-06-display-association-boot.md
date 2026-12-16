@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 显示关联与登录停顿的验证 boot：判定
 
 2026-12-06。对应计划 `docs/superpowers/plans/2026-12-06-display-association-verification.md`（Task 2）；判据来自 `docs/research/2026-12-06-display-association-and-login-rootcause.md` §1.4/§2.3。两轮短 boot（`run-boot-30.sh`，P1_BOOT_SECONDS=40，viewer dump + 窗口抓屏）：

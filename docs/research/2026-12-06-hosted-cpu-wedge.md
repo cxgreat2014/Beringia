@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 托管 CPU 卡死：复现与判读
 
 2026-12-07。计划见 [2026-12-06-hosted-cpu-wedge-watch.md](../superpowers/plans/2026-12-06-hosted-cpu-wedge-watch.md)，本文是它的 Task 4：

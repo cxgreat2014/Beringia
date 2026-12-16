@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # P1 GPU capture rate attribution (2026-12-06)
 
 Status: **PENDING.** One controlled `p1-gpu` run on a quiet host. The checker

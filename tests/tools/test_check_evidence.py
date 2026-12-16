@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Tests for tools/docs/check_evidence.py, run against a real git repo, a fake runs dir and markdown in temp dirs."""
 import subprocess
 import sys

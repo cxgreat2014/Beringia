@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 [package]
 name = "beringia-kc"
 description = "The prelinked kernel: the kexts' dependency closure, the skeleton, KPI binding (was tools/kc/*.py)"

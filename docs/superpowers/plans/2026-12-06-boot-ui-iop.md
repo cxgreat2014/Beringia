@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 启动 UI 的 DisplaySurfacePool 实验 Implementation Plan
 **状态：** superseded，由 [2026-12-06-boot-black-screen.md](2026-12-06-boot-black-screen.md) 接手（证据见 [INDEX.md](INDEX.md)）
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

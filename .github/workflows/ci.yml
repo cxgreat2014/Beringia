@@ -18,7 +18,7 @@ jobs:
           # every shell script in the tree, bash or POSIX sh by its first line (scripts/ci/shellcheck.sh)
           bash scripts/ci/shellcheck.sh
       - name: python syntax
-        run: python3 -m py_compile scripts/*/*.py tools/*/*.py tests/*/*.py
+        run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
 
   xnu-patches:
     runs-on: ubuntu-24.04

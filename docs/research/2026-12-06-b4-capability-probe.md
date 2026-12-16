@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # B4 capability probe: is_vail_supported = 0 (2026-12-06)
 
 > **Re-check, 2026-12-09.** No raw reply was kept with the value below, and it could not be read again: the capture

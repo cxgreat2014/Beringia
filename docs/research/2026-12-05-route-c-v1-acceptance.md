@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Route C V1 acceptance and status (2026-12-05)
 
 Status: **every local build and loopback stage PASS; every real gate PENDING.** This note is

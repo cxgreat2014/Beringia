@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 托管 CPU 卡死的根因：跨世界的死锁环（2026-12-08）
 
 状态：环的结构由 run `20261207-162831` 的 trace 文件写入顺序确认；2026-12-09 在自测里复现了同一条路径上的延迟并修掉了它（最后一节）；9p 回复变慢的原因仍未核实。计划 [../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md](../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md) 的 Task 1 复现并确定。

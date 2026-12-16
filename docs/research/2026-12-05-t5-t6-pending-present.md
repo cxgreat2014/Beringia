@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # T5/T6: pending PRESENT and deadline fault on real WindowServer (2026-12-05)
 
 Status: real-run evidence for B7's daemon-side pending PRESENT. T5 hides each

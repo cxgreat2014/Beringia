@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # T2: fused display readback on real WindowServer (2026-12-05)
 
 Status: T2 correctness and budget evidence. T2 keeps T1's exact guest

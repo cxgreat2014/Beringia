@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Move old runs out of the runs directory by the retention rule (ADR 0012 D6), never a protected one.
 
 The rule keeps, and every other run directory is moved to --dest:

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # ADR 0013：golden 是预热过的镜像
 
 日期：2026-12-09。状态：已采纳，已实施（`9a8da79`、`3a335ee`、`5a57724`、`b08ea05`）。

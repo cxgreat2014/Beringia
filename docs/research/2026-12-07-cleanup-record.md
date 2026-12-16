@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 2026-12-07 清理记录：旧树、run 和构建目录去了哪里
 
 整理计划（[2026-12-06-project-consolidation.html](../superpowers/plans/2026-12-06-project-consolidation.html)）Task 10 的记录。

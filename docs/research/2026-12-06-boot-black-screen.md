@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 启动黑屏（guest 16–50 s）：呈现了什么，进度程序的窗口在不在
 
 2026-12-08。计划 `docs/superpowers/plans/2026-12-06-boot-black-screen.md` 的 Task 4：拿 Task 3 收集的证据，按计划里事先写好的判读表下结论。

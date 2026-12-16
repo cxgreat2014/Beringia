@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # T13 display gate: what changed on 2026-12-03 and what is next
 
 Short record of the evening's experiments on ADR 0008 stage 3 (`presents`), with the runs that show each step.

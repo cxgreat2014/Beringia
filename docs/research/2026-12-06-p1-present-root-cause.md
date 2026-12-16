@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # P1 present root cause: per-command-buffer display readbacks (2026-12-06)
 
 Status: **root cause measured; P1 acceptance unchanged (PENDING).** One instrumented

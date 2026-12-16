@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 镜像构建器第 0 阶段的可行性实验（2026-12-12 起）
 
 计划 `docs/superpowers/plans/2026-12-12-image-builder.md` 的 Task 4。每个实验一节：问题、读了什么、做了什么、结论。没有做完的实验写明停在哪里。现有镜像对苹果清单的偏差全表在 `docs/research/2026-12-12-image-audit.md`。

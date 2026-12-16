@@ -34,8 +34,16 @@ and `crates/image/src/account.rs` (`beringia image patch gui-user`) and parts of
 No Apple binaries are part of Beringia. macOS, its kernel collections, kexts, trust caches, SDKs and Kernel Debug Kits
 are Apple's; users supply their own. macOS is a trademark of Apple Inc. Beringia is not affiliated with Apple.
 
+## Fonts
+
+The control panel's fonts in `crates/app/assets/fonts/` (Inter 4.1, Noto Sans SC and JetBrains Mono 2.304) are under the
+SIL Open Font License 1.1, each with its license beside it (`Inter-OFL.txt`, `NotoSansSC-OFL.txt`,
+`JetBrainsMono-OFL.txt`); where they come from and how they were cut is in `crates/app/README.md`.
+
 ## Pictures
 
+- `crates/icon/assets/` (the programs' icon, PNG and ICO) are rendered by `cargo xtask icons` from
+  `crates/icon/svg/` (GPL-2.0-only), under the same license.
 - `docs/images/readme/bering-strait-little-diomede.jpg` is
   [Little Diomede Island 2018 Drone Photo](https://commons.wikimedia.org/wiki/File:Little_Diomede_Island_2018_Drone_Photo.jpg)
   by Walter Holt Rose, from Wikimedia Commons, licensed

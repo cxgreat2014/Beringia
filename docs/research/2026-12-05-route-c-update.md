@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Route C V1: end-to-end runner and real-run gates (2026-12-05)
 
 Status: **local loopback stages PASS; every real gate is PENDING.** This note records the

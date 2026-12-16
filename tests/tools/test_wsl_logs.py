@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Tests for scripts/host/wsl-logs.sh on a temporary root (--root): the files it writes, --check, and a second run."""
 import os
 import shutil

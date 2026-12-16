@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 启动 UI 连续性：A 路线第一阶段决策（2026-12-07）
 
 对应计划 `docs/superpowers/plans/2026-12-06-boot-ui-pipe-continuity.md` 的 Task 5（FAIL 分支）。用户选择方案 A（让启动阶段的合成目标就是 pipe 提交面、真机同款）。

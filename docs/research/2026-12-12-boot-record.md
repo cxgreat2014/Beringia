@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 开机的完整性能记录：方法、一次开机里 CPU 的去向、第一个根因（2026-12-12）
 
 状态：记录方法和工具已入库（`tools/perf/boot-record.sh`、`ktsum.py`、`spinsum.py`）。第一个根因已定位并在镜像构建里根治（`tools/disk/cache-shadows.py`、`tools/disk/build-container.sh`）：系统卷上多出的一份 `/usr/lib/libSystem.B.dylib` 让 dyld 弃用所有预构建 loader，每次进程启动多花约 17 ms CPU。黄金镜像已按此重建并替换（2026-12-12 07:26，第 5.1 节）：同一台机器上，到“桌面可用”的时间从平均 31.2 s 降到 21.7 s，登录后满载结束的时刻从 g 79 s 提前到 g 40 s。登录后的两个超时也已查明（第 9 节）。 第 8 节是按证据排的其余调优项，每一项都写明哪些是量到的、哪些未核实。

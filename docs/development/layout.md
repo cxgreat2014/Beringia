@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Repository and build layout
 
 Four layers, kept strictly apart. Nothing in the build, run or archive layer is

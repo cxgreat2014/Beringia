@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 系统镜像根治：研究记录
 
 2026-12-07 起。计划见 [2026-12-07-system-image-root-fix.md](../superpowers/plans/2026-12-07-system-image-root-fix.md)。

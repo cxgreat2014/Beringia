@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 开机黑屏与登录慢的根因：每次开机都是首次登录（2026-12-08）
 
 状态：根因已由两对冷/热开机实验确认（第 6 节是第二对和计划 Task 1 的其余结果；计划 [../superpowers/plans/2026-12-08-warm-golden.md](../superpowers/plans/2026-12-08-warm-golden.md) 的 Task 1）。

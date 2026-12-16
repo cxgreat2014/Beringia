@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 启动 UI 的 pipe 呈现连续性（真机同款）设计
 
 2026-12-07。给计划 `docs/superpowers/plans/2026-12-06-boot-ui-pipe-continuity.md` 提供依据；沿用户选定的方案 A。

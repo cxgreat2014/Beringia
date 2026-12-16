@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Zero-copy direct write (Z1): protocol and acceptance gate (2026-12-06)
 
 Status: **protocol and gate only; no product code.** This is the experiment protocol for the

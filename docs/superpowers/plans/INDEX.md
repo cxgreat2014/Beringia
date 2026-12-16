@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # 计划台账
 
 2026-12-07 建立（整理计划 Task 8）。每份计划一行。

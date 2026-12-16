@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Check the evidence that docs cite: run ids, commits, repository paths and plans.
 
 Kinds of reference, and when each is ok:

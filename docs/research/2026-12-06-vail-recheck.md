@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # VAIL 能力复核：主机回报能力位为 0，ShareWithHost 被拒绝（2026-12-09、2026-12-12）
 
 状态：计划 [../superpowers/plans/2026-12-06-vail-recheck.md](../superpowers/plans/2026-12-06-vail-recheck.md) 的 Task 3、4。结论：**这台机器的主机回报 `is_vail_supported` 为 0，并拒绝 `ShareWithHost`**。原始输出在 `/home/solar/beringia-work/evidence/vail-20261209-121522/`（ShareWithHost）和 `/home/solar/beringia-work/evidence/vail-20261212-032715/`（能力位），不进 git。

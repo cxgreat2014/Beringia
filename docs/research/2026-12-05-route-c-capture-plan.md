@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Route C: WindowServer capture stack and implementation plan (2026-12-05)
 
 Status: research note for the dual-mode display work. The full illustrated report

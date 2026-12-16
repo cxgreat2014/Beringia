@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Run ids whose directory is not in the runs directory, and where each went or what is left of it.
 # One "<run-id> <where>" per line; tools/docs/check_evidence.py accepts a run id listed here.
 # The archive is $BERINGIA_ARCHIVE, the maintainer's cold-data drive (a USB disk, E:; docs/development/layout.md); until 2026-12-07 it was
