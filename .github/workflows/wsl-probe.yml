@@ -48,7 +48,9 @@ jobs:
         id: kernel
         shell: pwsh
         run: |
-          $src = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          # D:\a\x -> /mnt/d/a/x here: wsl's arguments go through a shell, which eats backslashes
+          $w = $env:GITHUB_WORKSPACE
+          $src = '/mnt/' + $w.Substring(0, 1).ToLower() + ($w.Substring(2) -replace '\\', '/')
           wsl -d Ubuntu-24.04 -u root -- bash -euo pipefail -c @"
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
@@ -74,7 +76,8 @@ jobs:
           target/debug/beringia selftest 10 1 2>&1 | tee /root/selftest.txt
           "@
           $rc = $LASTEXITCODE
-          $out = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:RUNNER_TEMP").Trim()
+          $t = $env:RUNNER_TEMP
+          $out = '/mnt/' + $t.Substring(0, 1).ToLower() + ($t.Substring(2) -replace '\\', '/')
           wsl -d Ubuntu-24.04 -u root -- bash -c "dmesg | tail -300 > '$out/dmesg.txt'; cp /root/selftest.txt '$out/'"
           if ($rc -ne 0) { throw "beringia selftest failed ($rc)" }
 
