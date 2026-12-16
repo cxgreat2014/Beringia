@@ -173,6 +173,14 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
   `strace` 未必装着（`sudo apt install strace`）。apple-tools 里 Python 版解出整个 CLT 负载、新版只解出 kext 运行库，所以只比
   `libclang_rt.cc_kext*`。
 
+- [x] 完成（2026-12-16，不在用户 PC 上，在 GitHub 的 ubuntu-24.04 上：`.github/workflows/toolchain-compare.yml`、
+  `scripts/ci/toolchain-compare.sh`，手动触发；用户同日同意临时把分支推上 GitHub 跑完即删）。运行 49871778331（`fresh=true`：
+  setup 自己下载一切，curl 取固定的 aria2c，aria2c 取 SDK 与 CLT 包），改动前为 main `d3587ab`：
+  - Task 3：7 个检出的 `git rev-parse`、101,934 行的 `find` 清单、kext 运行库的 sha256 都相同；
+  - 编译与链接命令：setup 493、fakeroot 64、XNU 1275 条、每个 kext 都逐条相同（临时文件名与 strace 的对齐空白归一后）；
+  - 二进制：内核只有 `__TEXT,__const` 里版本串的编译时间和随之变的 LC_UUID 不同，`llvm-size -m`、其余各节、装载命令、符号表都同；
+    kext 只有调试映射里目标文件的修改时间不同；`target-iig` 两边都没被执行。
+
 ### Task 6：端到端核实（一次开机批次，和一键安装的首次验收合并）
 
 1. 在这个提交上跑显示路径验收（`cargo xtask release` 要它），再 `cargo xtask release --version 0.1.0` 出运行环境包。
@@ -180,12 +188,23 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
    `beringia setup`（十步，含三次预热开机）和 `beringia start --json` 到桌面。
 3. 通过标准：strace 里没有任何 `python` 的 execve；桌面在 60 s 内出现；`target-iig` 与 `$(PYTHON)` 都没被执行。
 
+- 不开机的一半已在 Task 5 的同一次运行里查过（2026-12-16，运行 49871778331，改动后的 setup、KDK 导入、`xnu prepare`、
+  kext 都没有 Python）：**不通过**。`xnu.build` 一步里有 19 次 Python 的 execve，都是苹果自己的构建脚本，不是 Beringia 的或
+  DroidVM 的：
+  - `xnu fakeroot` 的 AvailabilityVersions（12 次）：它的 Makefile 跑 `python3 refer-AvailabilityVersions/availability
+    --av_version Local --preprocess …` 一次，再对 11 个模板各跑一次 `build/availability/availability --preprocess`；
+  - `availability.pl`（6 次）：装进 SDK 的 `usr/local/libexec/availability.pl` 就是同一个 Python 脚本（shebang
+    `#!/usr/bin/env python3`），XNU 的 `bsd/sys/make_symbol_aliasing.sh:79,97` 以 `--ios`、`--macosx` 调它；
+  - XNU 的 `$(PYTHON)`（1 次）：`osfmk/mach/Makefile:464` 跑 `tools/vm_sanitize_enforcement.py`（`makedefs/MakeInc.cmd:329`
+    定义 `PYTHON`）——起草时“未核实”的那一条，它会跑。
+  去掉它们要另定做法（见风险第一条），开机的一半仍并入合并开机。
+
 这一步要几次开机（上次同样的 setup 用了约 2.5 小时：runq `20261214-115340`…`140141`）。一键安装的首次验收也要从发布包装起，
 到时候复用这次的发行版和记录，不再重复从头装。
 
 ## 风险
 
-- XNU 编译里有 Python 垫片之外的地方调 python（Task 6 的 strace 会暴露）：出现就按同样办法改，或在计划里加一项。
+- XNU 编译里有 Python 垫片之外的地方调 python：2026-12-16 已出现（Task 6 下的三处，都是苹果的脚本），做法待用户定。
 - OpenStep 解析与 openstep_parser 行为不同（已知的差异见 Task 2，都按格式裁定）：XNU 编译里真读到的 OpenStep plist 是否落在
   这些差异里未核实，Task 5 的逐条比较与 plutil 输出比较能发现。
 - 静态 aria2c 的发布附件被上游替换（1.37.0 的附件发布于 2026-05-10，晚于 aria2 1.37.0 本身，说明重新上传过）：sha256 不符时
