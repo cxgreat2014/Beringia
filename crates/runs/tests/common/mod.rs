@@ -39,6 +39,12 @@ pub fn git(cwd: &Path, args: &[&str]) -> String {
             "user.email=t@t",
             "-c",
             "commit.gpgsign=false",
+            // no maintenance in the background after a commit (newer git detaches it): its objects/maintenance.lock
+            // would appear in a snapshot of the tree taken meanwhile
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
         ])
         .arg("-C")
         .arg(cwd)
