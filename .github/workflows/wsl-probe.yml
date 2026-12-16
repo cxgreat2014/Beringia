@@ -17,6 +17,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
+      # the scripts run in WSL: Linux line ends (the Windows image converts them on checkout)
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
 
       - name: what the runner has
@@ -51,34 +53,21 @@ jobs:
           # D:\a\x -> /mnt/d/a/x here: wsl's arguments go through a shell, which eats backslashes
           $w = $env:GITHUB_WORKSPACE
           $src = '/mnt/' + $w.Substring(0, 1).ToLower() + ($w.Substring(2) -replace '\\', '/')
-          wsl -d Ubuntu-24.04 -u root -- bash -euo pipefail -c @"
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq build-essential bc bison flex libelf-dev libssl-dev cpio dwarves git curl kmod rsync > /dev/null
-          curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal > /dev/null
-          mkdir -p /root/src && rsync -a --exclude target "$src/" /root/src/beringia/
-          cd /root/src/beringia
-          . /root/.cargo/env
-          cargo build --locked -q -p beringia
-          export BERINGIA_WORK=/root/bw
-          nproc; free -g; uname -r
-          time scripts/host/wsl-kernel.sh
-          "@
+          wsl -d Ubuntu-24.04 -u root -- bash "$src/scripts/ci/wsl-probe.sh" kernel
           if ($LASTEXITCODE -ne 0) { throw "the kernel tree did not build ($LASTEXITCODE)" }
 
       - name: 3. the host module and beringia selftest
         id: selftest
         shell: pwsh
         run: |
-          wsl -d Ubuntu-24.04 -u root -- bash -euo pipefail -c @"
-          cd /root/src/beringia
-          export BERINGIA_WORK=/root/bw LINUX_KDIR=/root/bw/src/wsl-kernel
-          target/debug/beringia selftest 10 1 2>&1 | tee /root/selftest.txt
-          "@
-          $rc = $LASTEXITCODE
+          $w = $env:GITHUB_WORKSPACE
+          $src = '/mnt/' + $w.Substring(0, 1).ToLower() + ($w.Substring(2) -replace '\\', '/')
           $t = $env:RUNNER_TEMP
           $out = '/mnt/' + $t.Substring(0, 1).ToLower() + ($t.Substring(2) -replace '\\', '/')
-          wsl -d Ubuntu-24.04 -u root -- bash -c "dmesg | tail -300 > '$out/dmesg.txt'; cp /root/selftest.txt '$out/'"
+          wsl -d Ubuntu-24.04 -u root -- bash -c "bash '$src/scripts/ci/wsl-probe.sh' selftest > '$out/selftest.txt' 2>&1"
+          $rc = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP/selftest.txt"
+          wsl -d Ubuntu-24.04 -u root -- bash -c "dmesg | tail -300 > '$out/dmesg.txt'"
           if ($rc -ne 0) { throw "beringia selftest failed ($rc)" }
 
       - name: summary
