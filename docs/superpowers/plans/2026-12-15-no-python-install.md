@@ -66,7 +66,8 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
   退出码、输出与文件相同；其余 12 组是认可的差异：XML 里带空格的 `<integer>`（Python 的 int() 容忍，Rust 拒绝）7 组；
   `-extract raw` 取字典、数组或数据（Python 打印 repr，Rust 报错，与 macOS 的 plutil 一样）4 组；ditto 复制文件进已有目录时目录的
   mtime 是运行时刻（比较脚本的产物）1 组。另外：exec 前 SIGPIPE 恢复默认；报错文字不同（都退出 1）；`target-iig` 都报错。
-  这次比较用的是当时照 openstep_parser 逐步写的 OpenStep 读法，下一条换掉了它，没有重跑这 501 组。
+  这次比较用的是当时照 openstep_parser 逐步写的 OpenStep 读法，下一条换掉了它；换后重跑这 501 组（2026-12-16）：416 组相同，
+  新多出的 73 组都是下一条列出的格式裁定（字典最后一项缺 `;`、不加引号的串里有 `?`、`=`，顶层值之后还有内容等，旧读法收下，新读法照格式拒绝）。
 - [x] OpenStep 读法重写（用户 2026-12-16 决定）：旧的 `openstep.rs` 未读即删，按格式本身重写（苹果的 “Old-Style ASCII Property
   Lists”、GNUstep 与 CoreFoundation 对格式的描述：字典 `{ k = v; }` 每对以 `;` 结尾，数组 `( a, b )` 末尾可多一个逗号，带引号
   字符串的转义 `\\ \" \n \t \r \a \b \f \v`、一到三位八进制、`\U` 加一到四位十六进制（代理对合成一个字符），其他字符前的
