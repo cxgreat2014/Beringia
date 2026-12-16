@@ -56,8 +56,8 @@ in `newResource()`/`newSysMemory()`. Validated in run `20261128-224319` (see the
 
 ### F5. Stale progress notes (fixed by the second audit)
 
-`PROGRESS.md` listed six local commits "not pushed" (`6871748`, `95ec80c`, `1d0d7e8`, `1d9ecbb`, `9eae153`,
-`f043cdb`); `git log origin/main..HEAD` is empty — all of them are on origin/main. It also described gate 11 as
+`PROGRESS.md` listed six local commits "not pushed" (`8cb19e7`, `9f7475e`, `c6d376a`, `cd5b098`, `8c814ae`,
+`62b7521`); `git log origin/main..HEAD` is empty — all of them are on origin/main. It also described gate 11 as
 "running" without recording its panic. The first audit marked this fixed but did not edit the file; the second audit
 did.
 

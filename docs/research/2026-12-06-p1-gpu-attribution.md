@@ -52,8 +52,8 @@ tccd restart. Its hide/show rule passes. The rest of the checker's rules passed:
 - Both phases' `capture-probe: sample` lines show the same IOSurface pixels: red top-left
   `(0,0)=0100feff`, blue `(10,0)=0000ffff`, green `mid=03ff05ff` and `mid+1=03ff06ff`. The
   `rows=` checksum changes with the window geometry rather than staying one constant: phase A
-  is `9417317b500af94e` on frame 1 and `b4d58dcc94e7f85e` for frames 2-346, while phase B is
-  `b4d58dcc94e7f85e` for frames 1-130 and then `034141d386365991` for the majority of the
+  is `rows=9417317b500af94e` on frame 1 and `rows=b4d58dcc94e7f85e` for frames 2-346, while phase B is
+  `rows=b4d58dcc94e7f85e` for frames 1-130 and then `rows=034141d386365991` for the majority of the
   stream (313 frames across 132-448), with a few transitional values (frames 131 and
   230-233). The phase-B change is mid-stream, near the 45 s resize, not at the start. Each
   phase's checksum matches its own window content, which is the acceptance's "IOSurface

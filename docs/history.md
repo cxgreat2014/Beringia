@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # History
 
-What was done and fixed, newest first, as it was recorded at the time. Paths are those of the day: a file that moved
-since is listed in [paths-moved.txt](paths-moved.txt), and a removed one is in git history. What works now is in
+What was done and fixed, newest first, as it was recorded at the time. Paths and commits are those of the day:
+[paths-moved.txt](paths-moved.txt) says where a file went or which commit removed it, and
+[commits-elsewhere.txt](commits-elsewhere.txt) where a commit of another project or of an unpushed branch is. What works now is in
 [../README.md](../README.md#what-works-today), what is open in [current-issues.md](current-issues.md), the milestones in
 [../ROADMAP.md](../ROADMAP.md).
 

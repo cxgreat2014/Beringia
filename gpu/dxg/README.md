@@ -90,7 +90,7 @@ Scripts (run from the repository, outputs in `$BERINGIA_WORK/gpu/dzn/results`):
 The tree is metal2vulkan `d9236a8` (v0.2.0) with `patches/metal2vulkan` applied, built with its pinned
 `nightly-2026-11-03` (rustc 1.101.0-nightly 1c3a65069), cargo-nextest 0.9.152, and the crates in
 `gpu/dxg/metal2vulkan.Cargo.lock` (66 packages; the tree keeps no lock file). Two things about this host: the
-workspace's `scripts/rustc-wrapper` is a `#!/bin/sh` script, and Ubuntu's dash drops `CARGO_BIN_EXE_scratch-holder`
+workspace's `metal2vulkan:scripts/rustc-wrapper` is a `#!/bin/sh` script, and Ubuntu's dash drops `CARGO_BIN_EXE_scratch-holder`
 (a name with a hyphen) from the environment it passes on, so a conformance test does not compile: the scripts set
 `RUSTC_WRAPPER=` (the tree's documented way to run rustc directly). The lane's engine and L4 tests need
 `VK_LAYER_KHRONOS_validation` with `VK_EXT_layer_settings`; Ubuntu 24.04's `vulkan-validationlayers` (1.3.275,
@@ -111,7 +111,7 @@ Each is one process (`test-m2v.sh examples`, a second run; the first took 0.68 t
 
 ### The device lane (verified)
 
-`scripts/device-lane/device-lane --profile debug`, everything `--cfg m2v_gpu` adds: 3529 tests (2270 validation,
+`metal2vulkan:scripts/device-lane/device-lane --profile debug`, everything `--cfg m2v_gpu` adds: 3529 tests (2270 validation,
 1245 runtime, 14 conformance), 221 of them `#[ignore]`d, 3308 run in 27 shards of 4 test threads. 2393 s with the
 build (346 s for the plain and cfg builds before it, at -j8).
 
@@ -214,7 +214,7 @@ Making a device costs about 0.5 s on dzn against 0.1 s on lavapipe, which is mos
 
 ### xnulinux's remote renderer (verified)
 
-`gpu/xnu-m2v-remote` at xnulinux `4a9ff2d` is the cut the later stages need: the plugin's C interface (`xnu_m2v.h`)
+`xnulinux:gpu/xnu-m2v-remote` at xnulinux `4a9ff2d` is the cut the later stages need: the plugin's C interface (`xnu_m2v.h`)
 as messages over TCP to `xm2v-server`, which makes the calls on the bridge library on the machine with the GPU. Its
 server, client library and tests build unchanged on Linux against the bridge (Beringia's `gpu/cpu-metal/src/m2v-bridge`,
 the same source) built for Linux (`libxnu_m2v.so`, 4 min 6 s at -j4, release with thin LTO). Its tests read
@@ -435,7 +435,7 @@ that admits no user client), then `metaltest` on the CPU device and with `XM2V_R
   everything under `$BERINGIA_WORK`, Mesa's shader cache (`MESA_SHADER_CACHE_DIR`) and `xm2v-server`'s cache
   included, except `/tmp/m2v-cache`, which xnulinux's `t2.c` and `t3.c` hard-code for their in-process runs. The runs
   above still used `~/.cache/mesa_shader_cache` and the server's default `/tmp/m2v-cache`, shared between runs, so
-  the timings mix cold and warm caches. Disk: `gpu/dzn` took 74 GB, of which the tree's two debug target directories
+  the timings mix cold and warm caches. Disk: `$BERINGIA_WORK/gpu/dzn` took 74 GB, of which the tree's two debug target directories
   (the lane's `--cfg m2v_gpu` and plain builds) 37 and 34 GB, the toolchain 0.9 GB, Mesa's source and build 0.6 GB.
 - While a hosted macOS run was going, WSL's eth0 dropped new connections for minutes at a time (that run's own
   network monitor saw its probes fail too); the downloads of this stage went through a local SOCKS proxy that leaves

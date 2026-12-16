@@ -496,7 +496,7 @@ viewer；帧经 Rust 的 `beringia-relay` 从 gpud 到 Windows，键盘和指针
 - 修改：`crates/gpud/src/display/link2.rs`：收 `BGR_LINK2_INPUT`，按 `vail_relay2.c:555-577`（`relay_input_valid`）的规则校验，
   写进本实例的输入设备（`/dev/beringia-input`，N ≥ 1 时 `/dev/beringia-inputN`）；设备第一次打不开时记一行原因，之后计数。
   每 10 秒的计数行加 `inputs`、`input_invalid`、`input_errors`、`desktop_dropped`。
-- 删除：`crates/gpud/src/display/link.rs`、`tests/link.rs`、`native/include/beringia/link.h`、`native/linux/link/viewer_link.{c,h}`。
+- 删除：`crates/gpud/src/display/link.rs`、`crates/gpud/tests/link.rs`、`native/include/beringia/link.h`、`native/linux/link/viewer_link.{c,h}`。
 - 移动：`native/linux/link/viewer_link2.{c,h}` → `crates/gpud-loopclient/tests/c/`（只剩 `capture_chain_test.c` 用它）；
   `native/linux/link/` 删除。
 - 移动：`crates/gpud/src/shots.rs` → `crates/shots/src/lib.rs`（`beringia-shots`），gpud 改为依赖它。

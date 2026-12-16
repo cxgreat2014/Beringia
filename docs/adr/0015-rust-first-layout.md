@@ -138,7 +138,7 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 |---|---|
 | `tools/audio/beringia-audiod.c`, `tools/audio/Makefile` (`make -C tools/audio`) | `crates/audiod` (`beringia-audiod`; `cargo xtask build --release`, `$BERINGIA_AUDIOD`); PulseAudio through `libpulse-simple` opened when used |
 | `tools/fs/beringia-fsd.c` (`tools/fs/build.sh`'s `beringia-fsd-linux`) | `crates/fsd` (`beringia-fsd`; `$BERINGIA_FSD`); `tools/fs/build.sh` builds only macOS's `beringia-mount` |
-| `tests/tools/test_audiod.py`, `tests/fs/fstest.py`, `tests/fs/bfsclient.py` | `crates/audiod/tests/audiod.rs`, `crates/fsd/tests/protocol.rs` and `tests/common/client.rs` (first passed on the C daemons); `display.sh`'s wiring checks in `tests/tools/test_daemon_wiring.py` |
+| `tests/tools/test_audiod.py`, `tests/fs/fstest.py`, `tests/fs/bfsclient.py` | `crates/audiod/tests/audiod.rs`, `crates/fsd/tests/protocol.rs` and `crates/fsd/tests/common/client.rs` (first passed on the C daemons); `display.sh`'s wiring checks in `tests/tools/test_daemon_wiring.py` |
 | the audio hello, `struct audio_hello` in the C daemon and again in `crates/windows/src/sound/wire.rs` | `struct beringia_audio_hello` in `native/include/beringia/abi.h` |
 
 ## Where things moved (step 3, the Windows side, 2026-12-13)

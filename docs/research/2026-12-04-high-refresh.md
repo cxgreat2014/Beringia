@@ -655,7 +655,7 @@ missing namespace root. On this session the full name is:
 A normal `OpenFileMappingW("{pool-GUID}")` searches the wrong directory. Using
 `NtOpenSection` on the source-derived full path succeeded on a live Weston pool:
 the native view was exactly 8,294,400 bytes and the controlled first pixel
-changed from `424242ff` to `464646ff` in 50 ms. The earlier inference that VAIL
+changed from `0x424242ff` to `0x464646ff` in 50 ms. The earlier inference that VAIL
 mapping itself had failed is withdrawn. `vail-open.exe` reproduces this mapping;
 `vail-sections.exe` and `vail-views.exe` are read-only diagnostics. The handle
 enumerator also now grows its buffer on `STATUS_INFO_LENGTH_MISMATCH` and takes

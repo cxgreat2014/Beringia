@@ -6,11 +6,11 @@
 
 ## 1. rescue 分支 wip 的改动块分类（Task 1 Step 1）
 
-**来源**：`rescue/image-20261206/wip`（`2b2a81d`，父提交 `69ded26`）。`git cherry work-144hz 69ded26` 没有 `+`。
+**来源**：`rescue/image-20261206/wip`（`2b2a81d`，父提交 `94553fb`）。`git cherry work-144hz 69ded26` 没有 `+`。
 
 **范围**：`git diff 69ded26 rescue/image-20261206/wip`，共 26 个文件、60 个块，另有 3 个文件改了模式。
 
-**编号**：hN 按 diff 里的顺序编号，括号里是 `69ded26` 一侧的起始行（`@@ -L`）。
+**编号**：hN 按 diff 里的顺序编号，括号里是 `94553fb` 一侧的起始行（`@@ -L`）。
 
 **判据**（计划 Task 1 Step 1）：块里涉及以下任一项即算 T22：
 

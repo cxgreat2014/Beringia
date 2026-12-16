@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Audit of the M4/M5 bring-up work (2026-11-26 to 2026-11-27)
 
-The M4 and M5 work (commits `94c83f1`..`7ff73f8`, hosted patches 0023–0042, and the uncommitted loader, BeringiaSMC
+The M4 and M5 work (commits `fc34ac5`..`525dca6`, hosted patches 0023–0042, and the uncommitted loader, BeringiaSMC
 and patch changes that followed) was reviewed after the fact: the host module and run scripts, the loader and kexts,
 and the XNU patches, each read independently, every finding then checked against the code and, where possible, a
 boot. This records what was wrong, what was fixed, and what is still open, so the same mistakes are not repeated.
@@ -73,7 +73,7 @@ boot. This records what was wrong, what was fixed, and what is still open, so th
 
 | Finding | Status |
 |---|---|
-| The docs cited commit `403fa76` for the UMIP fix; that commit is on no branch (it was amended into `f661243`) | **Fixed** |
+| The docs cited commit `403fa76` for the UMIP fix; that commit is on no branch (it was amended into `7c5e319`) | **Fixed** |
 | `docs/current-issues.md` still described the recovery image as the stopping point; the CSR, Preboot, UUID and SMC work, BeringiaSMC and patches 0039–0042 existed only in working trees | **Fixed**: committed and documented |
 | `prepare.sh`, and after edits through the Windows share also `boot.sh`, `stop.sh`, `export.sh` and `tests/host/run.sh`, lacked the executable bit | **Fixed** |
 | The system image is hand-built, single-volume, not reproducible, without a pristine copy | **Open**: next step 1 in [../current-issues.md](../current-issues.md); a copy of the image as it was on 2026-11-27 is kept next to it |

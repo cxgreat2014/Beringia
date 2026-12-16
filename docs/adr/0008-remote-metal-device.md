@@ -47,7 +47,7 @@ A dispatch committed and waited for took 2.94 ms (median) against 1.47 ms, where
 MB over TCP on `beringia0` took 120 ms each way, against 3.5 ms for lavapipe's read-back. The boot-arg path
 (`xm2v-remote=1`) needs the user client of stage 1.
 
-xnulinux's `GPU=remote` (`gpu/xnu-m2v-remote` at `4a9ff2d`, GPL-2.0-or-later) works like this. A stand-in
+xnulinux's `GPU=remote` (`xnulinux:gpu/xnu-m2v-remote` at `4a9ff2d`, GPL-2.0-or-later) works like this. A stand-in
 `libxnu_m2v.dylib` serializes the calls (`proto.h`: `xr_hdr {op, len, req}`; `gen.py`). Callers choose the object ids,
 so only calls that return something are answered, and batches of up to 1 MB are flushed within 1 ms. The stream goes
 through the XnuDrm kext's user client (APSL-2.0; sandboxes deny sockets) and a relay to `xm2v-server`, which forks one
@@ -431,7 +431,7 @@ At 1920x1080, a frame is 8.3 MB, and 60 frames a second leave 16.7 ms for each. 
   has chosen. The login then fails at once, which is at least easy to see. Verified in gpu-xnu's first trial (run
   `20261202-091312`): the login went on, but CoreDisplay's GPU pass, which renders into `BGR10A2Unorm`
   (`A2R10G10B10_UNORM_PACK32`, which Direct3D 12 does not have), had its pipeline refused, the only refused pipeline
-  in the daemon's log. `gpu/cpu-metal/patches/metal2vulkan/0004` emulates that format in `A2B10G10R10` with red and
+  in the daemon's log. `gpu/cpu-metal/patches/metal2vulkan/0004-bgr10a2-render-target-without-a2r10g10b10.patch` emulates that format in `A2B10G10R10` with red and
   blue exchanged (verified on Linux on dzn, [crates/gpud](../../crates/gpud/README.md#bgr10a2unorm-on-dzn), and in run
   `20261202-122233`: no refused pipeline left, the desktop's defects unchanged, so they have another cause). They are
   the same with the remote device on lavapipe (runs `20261202-132201` and `20261202-133133`, lit 0.933 on both):

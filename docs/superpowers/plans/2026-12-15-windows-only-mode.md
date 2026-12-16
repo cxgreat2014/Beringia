@@ -87,7 +87,7 @@
     `borderless_mode_carries_nothing_by_itself`；`windows_mode_reports_display_1s_menus`（`windows1 1 2` 后跟菜单栏与一个菜单）。
   - `proto.rs`：`windows1_round_trips`。
 - [x] **Step 2:** `cargo test -p beringia-displays -p beringia-displays-agent`，预期：编译失败。
-- [x] **Step 3:** 实现。搬运用已有的按窗口编号找 AX 窗口（`962bb97`）与 `Action::Move`。
+- [x] **Step 3:** 实现。搬运用已有的按窗口编号找 AX 窗口（`40e6615a`）与 `Action::Move`。
 - [x] **Step 4:** 同一条命令，预期全部通过；`cargo xtask macos` 能编出代理。
 - [x] **Step 5:** 提交 `feat(displays-agent): the windows-only mode carries display 1's windows and reports its menus`。
 

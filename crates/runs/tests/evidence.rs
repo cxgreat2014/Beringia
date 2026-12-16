@@ -204,6 +204,170 @@ fn moved_list_rejects_malformed_lines() {
         .contains("expected '<old path> <new path>'"));
 }
 
+/// A directory that moved: every path under it is looked for under the new directory; a file's own line wins.
+#[test]
+fn moved_directory_by_prefix() {
+    let f = setup();
+    write(&f.repo.join("tools/new/b.py"), "b\n");
+    f.moved("tools/old/ tools/new/\ntools/old/x.py tools/a.py\n");
+    let p = f.doc(
+        "`tools/old/b.py:3` `tools/old/c.py` `tools/old/x.py` `tools/old` `tools/old/`\n",
+        "doc.md",
+    );
+    assert_eq!(
+        refs(&f.scan(&[&p]), Kind::Path),
+        v(&[
+            ("tools/old/b.py:3", true),
+            ("tools/old/c.py", false),
+            ("tools/old/x.py", true),
+            ("tools/old", true),
+            ("tools/old/", true)
+        ])
+    );
+}
+
+/// "<old> - <commit>": ok only if the path is in the commit's parent and not in the commit.
+#[test]
+fn removed_path_checked_in_git() {
+    let f = setup();
+    write(&f.repo.join("tools/gone/b.py"), "b\n");
+    write(&f.repo.join("tools/c.py"), "c\n");
+    write(&f.repo.join("tools/kept.py"), "k\n");
+    write(&f.repo.join("tools/gone/prog.c"), "p\n");
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "add"]);
+    git(&f.repo, &["commit", "-q", "--allow-empty", "-m", "between"]);
+    let between = git(&f.repo, &["rev-parse", "--short", "HEAD"]);
+    git(
+        &f.repo,
+        &["rm", "-q", "-r", "tools/gone", "tools/c.py", "tools/kept.py"],
+    );
+    git(&f.repo, &["commit", "-q", "-m", "remove"]);
+    let rm = git(&f.repo, &["rev-parse", "--short", "HEAD"]);
+    f.moved(&format!(
+        "tools/gone/ - {rm}\ntools/c.py - {rm}\ntools/never.py - {rm}\ntools/kept.py - {between}\n"
+    ));
+    let p = f.doc(
+        "`tools/gone/b.py` `tools/gone/` `tools/gone/x.py` `tools/c.py:2` `tools/gone/b.py/` `tools/never.py` \
+         `tools/kept.py` `tools/gone/prog` `tools/gone/nope`\n",
+        "doc.md",
+    );
+    assert_eq!(
+        refs(&f.scan(&[&p]), Kind::Path),
+        v(&[
+            ("tools/gone/b.py", true),
+            ("tools/gone/", true),
+            ("tools/gone/x.py", false),
+            ("tools/c.py:2", true),
+            ("tools/gone/b.py/", false),
+            ("tools/never.py", false),
+            ("tools/kept.py", false),
+            ("tools/gone/prog", true),
+            ("tools/gone/nope", false)
+        ])
+    );
+}
+
+#[test]
+fn moved_list_rejects_a_directory_to_a_file_and_a_bad_commit() {
+    for text in ["tools/old/ tools/a.py\n", "tools/old.py - nothex\n", "tools/old.py -\n"] {
+        let f = setup();
+        f.moved(text);
+        let p = f.doc("nothing\n", "doc.md");
+        assert!(
+            f.scan_with(&[&p], &[s(&f.runs)])
+                .unwrap_err()
+                .contains("expected '<old path> <new path>'"),
+            "{text:?}"
+        );
+    }
+}
+
+/// Elisions are not checked.
+#[test]
+fn elided_path_skipped() {
+    let f = setup();
+    let p = f.doc("`tools/…` `gpu/x/…/y.c`\n", "doc.md");
+    assert_eq!(refs(&f.scan(&[&p]), Kind::Path), v(&[]));
+}
+
+/// A commit of another project or of an unpushed branch: docs/commits-elsewhere.txt says where it is.
+#[test]
+fn commit_listed_elsewhere_ok() {
+    let f = setup();
+    write(
+        &f.repo.join("docs/commits-elsewhere.txt"),
+        "# sha where\n\nabcdef1234 metal2vulkan v0.2.0\n1234567 the tag archive/x\n",
+    );
+    let p = f.doc("`abcdef1` `abcdef1234567` `1234567` `7654321`\n", "doc.md");
+    assert_eq!(
+        refs(&f.scan(&[&p]), Kind::Commit),
+        v(&[
+            ("abcdef1", true),
+            ("abcdef1234567", true),
+            ("1234567", true),
+            ("7654321", false)
+        ])
+    );
+    write(&f.repo.join("docs/commits-elsewhere.txt"), "abcdef1234\n");
+    assert!(f
+        .scan_with(&[&p], &[s(&f.runs)])
+        .unwrap_err()
+        .contains("expected '<sha> <where it is>'"));
+}
+
+/// A crate's README cites its own files from its directory; a program is cited by the name it is built as.
+#[test]
+fn path_from_the_document_and_program_by_its_source() {
+    let f = setup();
+    write(&f.repo.join("gpu/x/tests/t.rs"), "\n");
+    write(&f.repo.join("tools/probe.c"), "\n");
+    write(&f.repo.join("tools/lib.h"), "\n");
+    let readme = f.repo.join("gpu/x/README.md");
+    write(
+        &readme,
+        "`tests/t.rs` `tests/u.rs` `tools/probe` `tools/lib` `tools/probe.o` `tools/a.py:3,9-12`\n",
+    );
+    assert_eq!(
+        refs(&f.scan(&[&readme]), Kind::Path),
+        v(&[
+            ("tests/t.rs", true),
+            ("tests/u.rs", false),
+            ("tools/probe", true),
+            ("tools/lib", false),
+            ("tools/probe.o", false),
+            ("tools/a.py:3,9-12", true)
+        ])
+    );
+    let elsewhere = f.doc("`tests/t.rs`\n", "doc.md");
+    assert_eq!(refs(&f.scan(&[&elsewhere]), Kind::Path), v(&[("tests/t.rs", false)]));
+}
+
+/// "<path> never": a plan named it and no commit ever had it.
+#[test]
+fn never_made_path_checked_in_git() {
+    let f = setup();
+    write(&f.repo.join("tools/once.py"), "\n");
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "add"]);
+    git(&f.repo, &["rm", "-q", "tools/once.py"]);
+    git(&f.repo, &["commit", "-q", "-m", "remove"]);
+    f.moved("tools/planned.py never\ntools/once.py never\ntools/plan/ never\n");
+    let p = f.doc(
+        "`tools/planned.py` `tools/once.py` `tools/plan/x.rs` `tools/plan`\n",
+        "doc.md",
+    );
+    assert_eq!(
+        refs(&f.scan(&[&p]), Kind::Path),
+        v(&[
+            ("tools/planned.py", true),
+            ("tools/once.py", false),
+            ("tools/plan/x.rs", true),
+            ("tools/plan", true)
+        ])
+    );
+}
+
 #[test]
 fn protect_list_only_existing() {
     let f = setup();

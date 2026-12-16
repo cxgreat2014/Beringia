@@ -29,7 +29,7 @@ main-integrate 是它的 worktree），git 2.43。完整命令输出（cherry �
 | `main` | `c8882aa` | 集成分支，checkout 在 `/home/solar/wt/main-integrate` |
 | `work-144hz` | `279c29f` | 日常分支，checkout 在 `/home/solar/wt/gpu-main` |
 | `work-gpu12` | `19181a3` | 已冻结，checkout 在 `/home/solar/wt/gpu12` |
-| `origin/main` | `6da5c09` | origin = `/home/solar/beringia-tidy2`，本机的非裸仓库（`rev-parse --is-bare-repository` 为 false），它的 `main` 现在也是 `6da5c09` |
+| `origin/main` | `e19801b` | origin = `/home/solar/beringia-tidy2`，本机的非裸仓库（`rev-parse --is-bare-repository` 为 false），它的 `main` 现在也是 `e19801b` |
 | `github/main` | `c8882aa` | 本地的 remote-tracking ref；本任务没有联系 github（无 fetch、无 push） |
 
 merge-base：`main`×`work-144hz` = `55d1406`；`main`×`work-gpu12` = `9f02b87`；`main`×`origin/main` = `9f02b87`。
@@ -68,7 +68,7 @@ $ git cherry -v work-144hz main      # 反方向：main 上 work-144hz 没有的
 
 ### 2.2 origin/main：0 个 `+`
 
-64 个提交全部是 `-`，没有需要标注的提交。`origin/main`（`6da5c09`）是 work-gpu12 的祖先
+64 个提交全部是 `-`，没有需要标注的提交。`origin/main`（`e19801b`）是 work-gpu12 的祖先
 （`git merge-base --is-ancestor origin/main work-gpu12` 成立，`git rev-list --count work-gpu12..origin/main` = 0），
 它的 64 个提交就是 work-gpu12 在 `9f02b87` 之后的前 64 个，所以它的对照表就是 §2.4 的第 1–64 行（`o` 列）。
 main 不包含 `origin/main`：`git merge-base --is-ancestor origin/main main` 不成立，`origin/main..main` 136 个提交，

@@ -47,7 +47,7 @@
 
 ### Task 1: 生产端写 PNG，并记逐帧清单
 **Files:**
-- 修改：`gpu/remote/present_dump.c/.h`、`tools/viewer/viewer-dump.c`、`gpu/remote/gpud.c` 的说明、`tools/debug/boot-visual.ps1`、`scripts/run/boot-visual.sh`、`tests/e2e/fbcheck.py`（不再写 `.raw`，像素核对改为读 PNG）。
+- 修改：`gpu/remote/present_dump.{c,h}`、`tools/viewer/viewer-dump.c`、`gpu/remote/gpud.c` 的说明、`tools/debug/boot-visual.ps1`、`scripts/run/boot-visual.sh`、`tests/e2e/fbcheck.py`（不再写 `.raw`，像素核对改为读 PNG）。
 - 测试：`tests/gpu/present-dump.c`、`tests/tools/test_viewer_dump.py`，以及新写的 PNG 编码自检。
 
 - [ ] 写测试，先看它失败：

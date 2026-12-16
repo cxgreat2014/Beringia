@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Files that were moved, for the documents written before the move: "<old path> <new path>" per line.
-# cargo xtask docs evidence (crates/runs/src/evidence.rs) takes a reference to an old path as one to the new path. Research records and finished
-# plans keep the path they were written with; a line number after it is the old file's.
+# Paths the documents cite that are not in the tree, for the documents written before: where each went, the commit that removed it, or
+# that it was never made. Research records, ADRs and plans keep the path they were written with; a line number after it is the old file's.
+# One per line (cargo xtask docs evidence, crates/runs/src/evidence.rs, checks each against the tree or git):
+#   <old path> <new path>     it moved there, or that replaced it
+#   <old path> - <commit>     the commit removed it (it is in the commit's parent, not in the commit); the commit's message and
+#                             ADR 0015's tables say what took its place
+#   <path> never              a plan named it and it was never made (no commit has it)
+# An old path ending in / is the directory and everything under it; a file's own line wins over its directory's.
 #
 # 2026-12-12: the display acceptance test got its name (it was called "P1"; docs/development/testing.md).
 scripts/run/p1/run-p1.sh tests/acceptance/display-acceptance.sh
@@ -16,3 +21,191 @@ tools/archive/logarchive_cas.py crates/runs/src/logarchive.rs
 tests/tools/test_check_evidence.py crates/runs/tests/evidence.rs
 tests/tools/test_archive_runs.py crates/runs/tests/archive.rs
 tests/tools/test_logarchive_cas.py crates/runs/src/logarchive.rs
+#
+# Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
+# 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot
+tools/disk/app-cryptex.sh - df2b8dd889
+tools/disk/safari-app.sh - df2b8dd889
+# 2026-12-07, d9b1bdee81: fix(disk): the bring-up overrides are build steps of build-container.sh; overrides.sh retired
+tools/disk/overrides.sh - d9b1bdee81
+# 2026-12-07, a14530ba53: refactor(tools): the image tools that wrote the System volume go; WindowServer keeps its sandbox
+tests/tools/test_windowserver_env.py - a14530ba53
+tools/disk/core-display-online-patch.py - a14530ba53
+tools/disk/sandbox-allow-jit.py - a14530ba53
+tools/disk/windowserver-env.py - a14530ba53
+# 2026-12-13, b58936352e: build: native code and patches in their own places: native/linux/{host,loader}, native/macos/{kexts,metal-plugin}, native/include, patches/{xnu,mesa-dzn,mesa-lavapipe,metal2vulkan,xnulinux} (ADR 0015, step 1, task 3)
+gpu/cpu-metal/patches/ - b58936352e
+gpu/cpu-metal/patches/mesa/ patches/mesa-lavapipe/
+gpu/cpu-metal/patches/metal2vulkan/ patches/metal2vulkan/
+gpu/cpu-metal/src/bundle/ native/macos/metal-plugin/
+gpu/dxg/patches/ - b58936352e
+gpu/dxg/patches/mesa/ patches/mesa-dzn/
+gpu/dxg/patches/xnulinux/ patches/xnulinux/
+xnu/include/ native/include/
+xnu/patches/ patches/xnu/
+# 2026-12-13, b92af15373: docs: the repository's layout after step 1 of the Rust migration; xnu/README.md is patches/xnu/README.md; where things moved (ADR 0015); open problems found on the way
+xnu/ patches/xnu/
+# 2026-12-13, 338edf8aed: wire: the formats between gpud, the guest's drivers, the viewer and the relay in native/include/beringia (ring, display, capture, link, link2), beringia-wire generated from them; cargo xtask bindings makes abi and wire (step 2, task 2.1)
+gpu/remote/capture.h native/include/beringia/capture.h
+gpu/remote/display.h native/include/beringia/display.h
+gpu/remote/ring.h native/include/beringia/ring.h
+# 2026-12-13, 7d7fe9dd78: gpud: the C daemon removed; cargo xtask gpud builds the daemon, its loopback client and the C programs that drive it; the link clients beside their users (native/linux/link, tools/viewer, tools/macos); the loopback device's messages in native/include (gpu_loop.h); BERINGIA_GPUD_OUT per worktree; vail-feed in Rust; docs (step 2, task 2.8)
+gpu/remote/ - 7d7fe9dd78
+gpu/remote/README.md crates/gpud/README.md
+gpu/remote/capture_ring.c tools/macos/capture_ring.c
+gpu/remote/capture_ring.h tools/macos/capture_ring.h
+gpu/remote/scripts/snap2png.py crates/gpud/scripts/snap2png.py
+gpu/remote/scripts/test-alloc-churn.sh crates/gpud/scripts/test-alloc-churn.sh
+gpu/remote/scripts/test-loopback.sh crates/gpud/scripts/test-loopback.sh
+gpu/remote/test/bench.c crates/gpud-loopclient/tests/c/bench.c
+gpu/remote/test/capture_ring_test.c tools/macos/test/capture_ring_test.c
+gpu/remote/test/display_readback.c crates/gpud-loopclient/tests/c/display_readback.c
+gpu/remote/test/readback_offload.c crates/gpud-loopclient/tests/c/readback_offload.c
+tests/gpu/present-dump.c - 7d7fe9dd78
+tests/gpu/present-dump.sh - 7d7fe9dd78
+tests/gpu/viewer-link.sh - 7d7fe9dd78
+tests/gpu/viewer-link2.c - 7d7fe9dd78
+tests/gpu/viewer-link2.sh - 7d7fe9dd78
+# 2026-12-13, 35def0a8c3: wire: VAIL v2's section format in native/include (vail2.h, from tools/winview); viewer link v2 version 4: the desktop is surface 0 (17 entries), INPUT carries abi.h's input record up to gpud (step 3, task 3.1)
+tools/winview/vail_pool_v2.h native/include/beringia/vail2.h
+# 2026-12-13, 59bb1f76ec: gpud: the desktop is viewer link v2's surface 0 (dropped and counted while both its slots wait for the relay, never waited for); INPUT records checked and written to the instance's input device; link v1 removed (its daemon end, link.h and the C client moved to experiments/windows-display with vail-feed and link-fps); viewer_link2.c beside the test that uses it; the screenshot format as crates/shots (step 3, task 3.2)
+tools/perf/link-fps.c experiments/windows-display/link-fps.c
+# 2026-12-13, 8498c518af: refactor(windows): the desktop in the Windows window; the WSLg viewer, winview and the C relay retired
+scripts/lib/viewer.sh - 8498c518af
+tests/tools/test_viewer_dump.py - 8498c518af
+tools/audio/build-windows.sh - 8498c518af
+tools/viewer/ - 8498c518af
+tools/winview/ - 8498c518af
+tools/winview/README.md experiments/windows-display/README.md
+tools/winview/build-vail.sh experiments/windows-display/build-vail.sh
+tools/winview/build.sh experiments/windows-display/build.sh
+tools/winview/vail_map2.cpp experiments/windows-display/vail_map2.cpp
+tools/winview/vail_pool.h experiments/windows-display/vail_pool.h
+tools/winview/vail_pool_matrix.py experiments/windows-display/vail_pool_matrix.py
+tools/winview/vail_share.cpp experiments/windows-display/vail_share.cpp
+tools/winview/winfeed.c experiments/windows-display/winfeed.c
+tools/winview/winview.cpp experiments/windows-display/winview.cpp
+# 2026-12-14, 6954716f1e: feat(release): the release pipeline builds beringia.exe and checks the runtime
+scripts/release/ - 6954716f1e
+# 2026-12-14, 03e84070cd: refactor(audiod, fsd): the entries use the Rust daemons; the C daemons and their Python tests retired
+tests/fs/bfsclient.py - 03e84070cd
+tests/fs/fstest.py - 03e84070cd
+tests/tools/test_audiod.py - 03e84070cd
+tools/audio/Makefile - 03e84070cd
+tools/audio/beringia-audiod.c - 03e84070cd
+tools/fs/beringia-fsd.c - 03e84070cd
+# 2026-12-14, 3519daa3b7: feat(cli): the console channel in Rust: exec, console, ping, mux
+tests/chan/loopback.py - 3519daa3b7
+tools/beringia/proto.h native/include/beringia/chan.h
+# 2026-12-14, 2a9037b26a: refactor(entries): scripts/run, scripts/lib/display.sh and the Python beringia retired; beringia does it
+scripts/lib/display.sh - 2a9037b26a
+scripts/run/boot-visual.sh - 2a9037b26a
+scripts/run/boot.sh - 2a9037b26a
+scripts/run/chrome-demo.sh - 2a9037b26a
+scripts/run/desktop.sh - 2a9037b26a
+scripts/run/disk-copy.sh - 2a9037b26a
+scripts/run/experiment.sh - 2a9037b26a
+scripts/run/selftest.sh - 2a9037b26a
+scripts/run/stop.sh - 2a9037b26a
+scripts/run/wsl-recover.sh - 2a9037b26a
+tests/tools/test_beringia_config.py - 2a9037b26a
+tests/tools/test_beringia_doctor.py - 2a9037b26a
+tests/tools/test_beringia_phases.py - 2a9037b26a
+tests/tools/test_beringia_report.py - 2a9037b26a
+tests/tools/test_beringia_run.py - 2a9037b26a
+tests/tools/test_beringia_setup.py - 2a9037b26a
+tests/tools/test_desktop_entry.py - 2a9037b26a
+tests/tools/test_desktop_shutdown_order.py - 2a9037b26a
+tools/beringia/beringia - 2a9037b26a
+tools/beringia/config.py - 2a9037b26a
+tools/beringia/doctor.py - 2a9037b26a
+tools/beringia/phases.py - 2a9037b26a
+tools/beringia/report.py - 2a9037b26a
+tools/beringia/runner.py - 2a9037b26a
+tools/beringia/setup.py - 2a9037b26a
+tools/beringia/stats.py - 2a9037b26a
+# 2026-12-14, 6b6dc4c169: feat(winhost): beringia.exe restarts WSL, beringiad.exe watches runs; the PowerShell goes; the panel is beringia-ui.exe
+scripts/run/ - 6b6dc4c169
+tests/run/wsl-restart.ps1 - 6b6dc4c169
+# 2026-12-14, 9977c60794: feat(desktop): a release's start runs no Python before the boot: prep times in Rust, no artifact check in a release
+tools/perf/prep-times.py - 9977c60794
+# 2026-12-14, 6bc2c562c7: feat(run): a run's summary in Rust; the end of every run runs no Python
+tools/debug/run-summary.py - 6bc2c562c7
+# 2026-12-14, dfcd012398: chore(assets): scripts/assets removed: nothing calls ota.py or decode-pbzx.py (ADR 0015 step 6, class A)
+scripts/assets/ - dfcd012398
+# 2026-12-14, 627cc96a1a: fix(tests): the old-paths check passes a shell expansion such as ${host/_host/}
+tools/net/beringia-net.sh - 627cc96a1a
+# 2026-12-14, 95e16faae2: feat(image): beringia image mount in Rust; tools/disk/container-mount.sh removed (ADR 0015 step 6)
+tools/disk/container-mount.sh - 95e16faae2
+# 2026-12-14, 64123f25a1: feat(debug): beringia debug harvest in Rust; tools/debug/harvest.sh removed (ADR 0015 step 6)
+tools/debug/harvest.sh - 64123f25a1
+# 2026-12-14, 54e61063c1: chore(disk): the finished CoreDisplay and display-configuration experiments removed (ADR 0015 step 6)
+tests/tools/test_core_display_prefs.py - 54e61063c1
+tests/tools/test_display_stable.py - 54e61063c1
+tools/disk/core-display-prefs.py - 54e61063c1
+tools/disk/display-stable.py - 54e61063c1
+# 2026-12-15, 54a9be1adb: feat(image): the image patches of the tests and the image build in Rust; the old container builder removed (ADR 0015 step 6)
+tests/tools/test_build_container.py - 54a9be1adb
+tests/tools/test_cache_shadows.py - 54a9be1adb
+tests/tools/test_probe_daemon.py - 54a9be1adb
+tests/tools/test_rootless.py - 54a9be1adb
+tools/disk/build-container.sh - 54a9be1adb
+tools/disk/cache-shadows.py - 54a9be1adb
+tools/disk/copy-into.py - 54a9be1adb
+tools/disk/framework-links.py - 54a9be1adb
+tools/disk/gui-user.py - 54a9be1adb
+tools/disk/hosted-settings.py - 54a9be1adb
+tools/disk/launchd-disabled.py - 54a9be1adb
+tools/disk/mtree.py - 54a9be1adb
+tools/disk/probe-daemon.py - 54a9be1adb
+tools/disk/rootless.py - 54a9be1adb
+tools/disk/tcc-grant.py - 54a9be1adb
+# 2026-12-15, 255d24c0e8: feat(image): the image build, the cryptexes' restore and the warm-up in Rust (ADR 0015 step 6)
+tests/tools/test_boot_group.py - 255d24c0e8
+tests/tools/test_golden_check.py - 255d24c0e8
+tests/tools/test_warm_converged.py - 255d24c0e8
+tools/disk/apfs-inode-flags.py - 255d24c0e8
+tools/disk/apfs-volumes.py - 255d24c0e8
+tools/disk/apfs-xattr-flags.py - 255d24c0e8
+tools/disk/build-native.sh - 255d24c0e8
+tools/disk/firmlinks-payload.py - 255d24c0e8
+tools/disk/warm-check.py - 255d24c0e8
+tools/disk/warm-converged.py - 255d24c0e8
+tools/disk/warm-golden.sh - 255d24c0e8
+tools/disk/warm_settle.py - 255d24c0e8
+# 2026-12-15, 8153a28612: feat(kc, xnu, toolchain): the kernel's build in Rust (ADR 0015 step 6)
+scripts/kc/build-full.sh - 8153a28612
+scripts/kc/build.sh - 8153a28612
+scripts/toolchain/ - 8153a28612
+scripts/xnu/ - 8153a28612
+tools/build/iig_fixup.py - 8153a28612
+tools/kc/deps.py - 8153a28612
+tools/kc/kpibind.py - 8153a28612
+tools/kc/skeleton.py - 8153a28612
+# 2026-12-15, 7bb6e446b2: fix(app): "找不到 beringia" when WSL answers without the command
+tools/disk/icon-caches.sh - 7bb6e446b2
+# 2026-12-16, 139b32b303: refactor(tools): the evidence check and the run archiver are Rust (crates/runs)
+tools/docs/ - 139b32b303
+#
+# Named in a plan and never made: the plans went another way (docs/superpowers/plans/INDEX.md).
+docs/launcher.md never
+tools/launcher/ never
+scripts/host/install.ps1 never
+tests/launcher/ never
+docs/research/2026-12-06-b7-guest-gate-design.md never
+docs/research/2026-12-06-readback-cost-runs.md never
+gpu/cpu-metal/patches/metal2vulkan/0005-cache-readback-staging.patch never
+docs/research/2026-12-06-boot-ui-surface-lifecycle.md never
+docs/research/2026-12-06-boot-ui-window-state.md never
+tools/macos/cdtrace.c never
+docs/research/2026-12-07-t22-port.md never
+tests/disk/warm-golden.sh never
+tests/tools/test_warm_golden.py never
+tests/tools/test_app_cargo.py never
+tests/tools/test_config.py never
+tests/tools/test_tcc_mdm.py never
+tools/disk/tcc-mdm.py never
+tests/windows/present_test.py never
+# Named in a plan under another name than the one it got.
+docs/research/2026-12-08-boot-speed.md docs/research/2026-12-09-boot-speed.md
+gpu/dxg/src/xnu_m2v.h gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h

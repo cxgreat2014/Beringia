@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Commits the documents cite that are not in this repository: other projects' commits, and commits of local branches and
+# tags that were never pushed (rebased, squashed or replaced since). One "<sha> <where it is>" per line; cargo xtask docs
+# evidence (crates/runs/src/evidence.rs) accepts a cited commit listed here. The source for each line is the record that
+# cites it; a commit of a local ref cannot be checked from GitHub. Commits of this repository are cited by their own id
+# and never listed here.
+#
+# Other projects, at the commit a document pins or read.
+4a9ff2d xnulinux (github.com/AFK-surf/xnulinux), the cut gpu/dxg/README.md and crates/gpud/README.md pin
+b87a1a9 xnulinux (docs/adr/0008-remote-metal-device.md)
+157c7e6 xnulinux, its exec agent in history (docs/research/2026-12-01-gap-analysis.md)
+449d055 xnulinux (docs/adr/0010-host-filesystem.md)
+dc8b093 xnulinux, the cut gpu/cpu-metal/README.md builds the plugin from
+826fb86 xnulinux's Mesa patch 0002 (docs/research/2026-12-01-gap-analysis.md)
+d9236a8 metal2vulkan v0.2.0
+756ccb7 linux-apfs-rw (github.com/eafer/linux-apfs-rw), the version docs/setup/wsl2.md asks for
+0318712 linux-apfs-rw upstream, the allocation fix (docs/setup/wsl2.md)
+8d543d9 macos-UnifiedLogs (github.com/mandiant/macos-UnifiedLogs), NOTICE.md
+9e393d6 DirectX-Headers v1.619.1 (gpu/dxg/README.md)
+ac9718fb1af618d5ce8678d0dc6e8a58f252216f apple-oss-distributions/xnu, tag xnu-12377.121.6 (patches/xnu/README.md)
+3721463 apfsprogs v0.2.1 (docs/superpowers/plans/2026-12-07-t22-container-port.md)
+7fbf69314f8a74450c265650232f66f59a4e0630 Weston (docs/research/2026-12-04-high-refresh.md)
+f31f15e7cc3dd3c84916ca5241f67fcb74c915cb FreeRDP (docs/research/2026-12-04-high-refresh.md)
+#
+# work-gpu12: the local tag archive/work-gpu12-20261204 in /home/solar/wt/gpu12's .git keeps it; main has it again as
+# 249c19d (docs/research/2026-12-06-branch-reconciliation.md).
+19181a3 work-gpu12's tip, tag archive/work-gpu12-20261204
+d84cfb0 work-gpu12, the parent of 19181a3
+#
+# work-144hz before its rebase of 2026-12-07: the local tag archive/work-144hz-pre-rebase-20261207 (-> 279c29f) in
+# /home/solar/wt/gpu12's .git keeps the old ids (docs/research/2026-12-06-branch-reconciliation.md); each is the record's
+# own citation, not checked against the tag from here.
+279c29f work-144hz's tip before the rebase
+dca5d8f work-144hz before the rebase (docs/research/2026-12-06-branch-reconciliation.md)
+7798f9b work-144hz before the rebase (docs/research/2026-12-06-branch-reconciliation.md)
+78e2909 work-144hz before the rebase (docs/research/2026-12-06-branch-reconciliation.md)
+b1f854a work-144hz before the rebase (docs/superpowers/plans/INDEX.md)
+3443838 work-144hz before the rebase (docs/research/2026-12-07-system-image-root-fix.md)
+2ce547a work-144hz before the rebase (docs/research/2026-12-05-route-c-update.md)
+9a36f09 work-144hz before the rebase (docs/research/2026-12-05-route-c-update.md)
+6f1e8fd work-144hz before the rebase (docs/research/2026-12-05-route-c-update.md)
+c6b9efb work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+0df1e0d work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+795a40b work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+6226f08 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+6f65378 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+c1a7559 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+59b02a1 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+5c3be36 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+91b92a0 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+5090b10 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+7d91808 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+8fb5e30 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+2522165 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+6450c21 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+fff78c0 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+32a714c work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+f2f54b8 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+a4d23fd work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+7a14b57 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+e7ad559 work-144hz before the rebase (docs/research/2026-12-05-route-c-v1-acceptance.md)
+71a9179 work-144hz before the rebase (docs/research/2026-12-05-t1-144-timing-run.md)
+fde2d2a work-144hz before the rebase (docs/research/2026-12-05-t2-fused-display-run.md)
+f56e2eb work-144hz before the rebase (docs/research/2026-12-05-t3-upload-register-run.md)
+73cf78fad0143e87a953f432ea3ad79f785ba7c9 work-144hz before the rebase (docs/research/2026-12-06-p1-gpu-attribution.md)
+9fc4ba7 a branch of 2026-12-06, before the rebase (docs/research/2026-12-06-p1-present-root-cause.md; 未核实 which)
+c9e75d0 a branch of 2026-12-06, before the rebase (docs/research/2026-12-06-display-association-boot.md; 未核实 which)
+cac2bcd a branch of 2026-12-05, before the rebase (docs/research/2026-12-05-build-artifact-hygiene.md; 未核实 which)
+#
+# The root-fix plan's temporary branches before their rebase onto main; the record's own table (section 8.11) or text
+# names the main commit for each (docs/research/2026-12-07-system-image-root-fix.md).
+c5239f3 tmp/rootfix-t7 before the rebase; main ee9a620
+f58bcd9 tmp/rootfix-t7 before the rebase; main f59fed3
+10cfab2 tmp/rootfix-t7 before the rebase; main 90aa6c9
+8cc2ccf tmp/rootfix-t7 before the rebase; main 8422186
+90c1607 tmp/rootfix-t7 before the rebase; main 95a19cf
+3eca73d tmp/rootfix-t7 before the rebase; main 579ef2c
+7aa6f7b tmp/rootfix-t7 before the rebase; main 9529ec0
+7f33e6e a temporary branch before its rebase onto main c5e971c; main 8865409
+22566c9 a temporary branch before its rebase onto main c5e971c; main ab8a74a
+de7d8d9 a temporary branch of the root-fix plan, the base its shellcheck comparison used
+#
+# Rescue branches and old clones (docs/superpowers/plans/2026-12-07-t22-container-port.md).
+2b2a81d rescue/image-20261206/wip in /home/solar/wt/gpu12's .git: /home/solar/wt/image's uncommitted work on 94553fb
+58fdf52 an old clone in D:\beringia-backup-20261206\wt-leftovers\ (deleted 2026-12-07)
+403fa76 on no branch: amended into 7c5e319 (docs/audit/2026-11-27-m5-session-audit.md)
+#
+# The kernel a run's records name; 未核实 which tree the id is from (not a commit of this repository).
+31ba86f9 the kernel of the step 4 display acceptance runs (docs/current-issues.md)
+e3ea48f1 the kernel of step 3's display acceptance run (docs/current-issues.md)

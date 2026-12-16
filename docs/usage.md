@@ -9,11 +9,11 @@ A practical guide to the repository: what each part does, how to build and run i
 |---|---|---|
 | `native/linux/host/` | `beringia_host.ko` (GPL-2.0) | The only code that touches Linux internals: carve-out RAM, the x86_64 world switch, interrupt forwarding, CPU threads, timers, host files, logging, and the Linux ends of the devices: `/dev/beringia-fb` (`fb.c`), `/dev/beringia-input` (`input.c`), the network device `beringia0` (`net.c`), the console channel `/dev/beringia-chan` (`chan.c`), the remote Metal devices' rings `/dev/beringia-gpu` (`gpu.c`), BeringiaFS's server end `/dev/beringia-fs` (`fs.c`), and the device events that wake a hosted kext (`event.c`). |
 | `native/linux/loader/` | `beringia_xnu.ko` (APSL-2.0) | Loads XNU (Mach-O, slid headers, local relocations), builds boot_args/EFI map/device tree/page tables, dispatches host calls, serves the disk (`disk=PATH`). |
-| `xnu/` | patches + ABI | `patches/xnu/build/` (build on Linux) and `patches/xnu/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `native/include/beringia/abi.h`, the shared ABI. |
+| `patches/xnu/` | patches + ABI | `patches/xnu/build/` (build on Linux) and `patches/xnu/hosted/` (the BERINGIA machine glue, BeringiaPlatform included), plus `native/include/beringia/abi.h`, the shared ABI. |
 | `native/macos/kexts/` | (APSL-2.0, BSD-2-Clause-Patent) | The hosted machine's device drivers: `BeringiaDisk`, `BeringiaSMC`, `BeringiaFramebuffer` (with the virtual PCI GPU and the accelerators), `BeringiaInput`, `BeringiaNet` ([../native/macos/kexts/README.md](../native/macos/kexts/README.md)). |
 | `gpu/cpu-metal/` | (GPL-2.0-or-later) | The CPU Metal plugin (from xnulinux) and the scripts that cross-build it and its dependencies for x86_64 macOS on Linux. |
 | `gpu/dxg/` | (GPL-2.0-or-later) | Mesa's dozen (Vulkan on the host's GPU through `/dev/dxg`), metal2vulkan's tests on it, and xnulinux's remote renderer: its server on Linux and its client in the CPU Metal bundle ([ADR 0008](adr/0008-remote-metal-device.md) stage 0). |
-| `scripts/` | (GPL-2.0) | Toolchain, XNU build, prelinked kernel, WSL2 kernel and memory reservation, boot, stop, experiments, self-test, watchdog. |
+| `scripts/` | (GPL-2.0) | The shell that is left: `scripts/lib/env.sh` (the environment, from `beringia env --shell`), the WSL2 kernel, memory reservation and log limits (`scripts/host/`), the CI checks (`scripts/ci/`), the build registry (`scripts/build/artifacts.sh`), the ramdisk and Chrome fetch. The toolchain, the XNU build, the prelinked kernel, boot, stop, experiments and the self-test are `beringia` subcommands ([ADR 0015](adr/0015-rust-first-layout.md)); the watchdog is `beringiad.exe` (`crates/winhost`). |
 | `tools/` | (GPL-2.0, BSD-3-Clause in `tools/kc`) | Prelinked-kernel linker helpers, disk-image tools, debugging, input and viewer, network, macOS-side probes ([../tools/README.md](../tools/README.md)). |
 | `docs/` | (GPL-2.0) | Architecture, plan, ADRs, setup, current issues, debugging, this guide. |
 | `tests/` | (GPL-2.0) | Host isolation tests and recorded self-test results. |
@@ -230,7 +230,7 @@ records) are in `native/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERS
 ## Ground rules for contributions
 
 - No Apple binaries in the repository (kernels, kexts, KCs, trust caches, SDKs, disk images).
-- Respect the license line (`native/linux/host/` GPL, `native/linux/loader/`/`xnu/` APSL, `native/macos/kexts/` APSL except `BeringiaNet` BSD-2-Clause-Patent, `tools/kc` BSD-3-Clause, interface headers MIT); code adapted from
+- Respect the license line (`native/linux/host/` GPL, `native/linux/loader/`/`patches/xnu/` APSL, `native/macos/kexts/` APSL except `BeringiaNet` BSD-2-Clause-Patent, `tools/kc` BSD-3-Clause, interface headers MIT); code adapted from
   xnulinux keeps its license and says where it came from.
 - A step is done when its check is observed and recorded (a run directory, a log line, a test).
 - Decisions with real alternatives get an ADR in `docs/adr/`.

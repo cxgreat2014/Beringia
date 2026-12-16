@@ -26,7 +26,7 @@
 
 - 两个构建根并存：`env.sh` 默认 `BERINGIA_BUILD=$BERINGIA_WORK/build`（53 GB，历史产物多），
   `local.env` 把它覆盖成 `/home/solar/beringia-work/wt/gpu-main/build`；文档与脚本混用两者。
-- 共享产物目录被多个 worktree 直接消费：`$BERINGIA_WORK/gpu/remote`、`gpu/dist`、`gpu/dzn/remote-client`、
+- 共享产物目录被多个 worktree 直接消费：`$BERINGIA_WORK/gpu/remote`、`$BERINGIA_WORK/gpu/dist`、`$BERINGIA_WORK/gpu/dzn/remote-client`、
   `$BERINGIA_WORK/build/gpu/remote/beringia-gpud`，没有任何 manifest 记录它由哪个 commit/哪些源码构建。
 - 构建入口分散：`gpu/remote/scripts/build.sh`、`gpu/cpu-metal/scripts/build-*.sh`、
   `gpu/dxg/scripts/build-remote-client.sh`、`tools/macos/build.sh`、`tools/winview/build.sh`、

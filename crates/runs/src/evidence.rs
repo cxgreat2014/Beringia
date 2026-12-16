@@ -9,13 +9,27 @@
 //!   evidence directory warm-golden-20261212-071417 does, is not a run id); ok if `<DIR>/<id>` exists for one of the
 //!   `--runs` dirs, or if the id is listed in docs/runs-archived.txt of the repository (one "<run-id> <where it
 //!   went>" per line; # comments and blank lines allowed).
-//! - **commit**: a code span that is wholly 7-40 lower-case hex digits; ok if it names a commit of the repository.
+//! - **commit**: a code span that is wholly 7-40 lower-case hex digits; ok if it names a commit of the repository,
+//!   or if docs/commits-elsewhere.txt of the repository lists it: one "<sha> <where it is>" per line for commits of
+//!   other projects and of branches and tags that were never pushed (# comments and blank lines allowed; a listed
+//!   sha and a cited one match when one starts with the other).
 //! - **path**: a code span that starts with tools/ scripts/ docs/ native/linux/host/ native/linux/loader/ gpu/
-//!   native/macos/kexts/ tests/ or xnu/: its first word, less a :N or :N-M line suffix, must exist under the
-//!   repository root (a trailing / asks for a directory); words holding any of * ? < > { } $ are globs or
-//!   placeholders and are not checked. A file that was moved: docs/paths-moved.txt of the repository lists "<old
-//!   path> <new path>" per line (# comments and blank lines allowed), and a reference to an old path is ok if its new
-//!   path exists.
+//!   native/macos/kexts/ tests/ or xnu/: its first word, less a line suffix (:N, :N-M, or a list of them such as
+//!   :43,53), must exist under the repository root or under the citing document's own directory (a crate's README
+//!   cites tests/x.rs) (a trailing / asks for a directory); a word with no extension may also name a program, built
+//!   from the source beside it (tools/macos/cgprobe from tools/macos/cgprobe.c; .c .m .mm .cpp .sh). Words holding
+//!   any of * ? < > { } $ … are globs, placeholders or elisions and are not checked. Paths of other projects are
+//!   written `<project>:<path>`, which is no repository path. A path that is not there: docs/paths-moved.txt of the
+//!   repository (# comments and blank lines allowed) has one of, per line,
+//!   - "<old path> <new path>": the file moved, or this replaced it; a reference to the old path is ok if the new
+//!     one exists;
+//!   - "<old path> - <commit>": the commit removed it, with nothing in its place; ok if the path (or, for a program,
+//!     its source) exists in the commit's first parent and not in the commit;
+//!   - "<path> never": a plan named it and it was never made; ok if no commit of HEAD's history touches it.
+//!
+//!   An old path that ends in / stands for the directory and everything under it ("<old dir>/ <new dir>/",
+//!   "<old dir>/ - <commit>", "<dir>/ never"); the longest such entry applies, and a line for the file itself before
+//!   any.
 //! - **plan**: in docs/superpowers/plans/INDEX.md alone: every .md or .html file under docs/superpowers/plans/ that
 //!   it links to or names in a code span must exist; links and code spans without a repository prefix (bare file
 //!   names) are read relative to INDEX.md, code spans starting docs/superpowers/plans/ from the root.
@@ -35,6 +49,7 @@ use crate::py;
 
 pub const ARCHIVED_LIST: &str = "docs/runs-archived.txt";
 pub const MOVED_LIST: &str = "docs/paths-moved.txt";
+pub const ELSEWHERE_LIST: &str = "docs/commits-elsewhere.txt";
 const PLANS_DIR: &str = "docs/superpowers/plans";
 pub const PLAN_INDEX: &str = "docs/superpowers/plans/INDEX.md";
 const PLAN_SUFFIXES: [&str; 2] = [".md", ".html"];
@@ -49,7 +64,7 @@ const PATH_PREFIXES: [&str; 9] = [
     "tests/",
     "xnu/",
 ];
-const PLACEHOLDER_CHARS: [char; 7] = ['*', '?', '<', '>', '{', '}', '$'];
+const PLACEHOLDER_CHARS: [char; 8] = ['*', '?', '<', '>', '{', '}', '$', '…'];
 
 /// `git -c safe.directory=*`: the trees are often another user's.
 pub fn git() -> Command {
@@ -228,29 +243,114 @@ fn path_word(code: &str) -> Option<&str> {
     (has_path_prefix(word) && !has_placeholder(word)).then_some(word)
 }
 
-/// A path less its :N or :N-M line suffix.
+/// A path less its line suffix: :N, :N-M, or a comma-separated list of those (:43,53).
 fn strip_line_suffix(word: &str) -> &str {
     if let Some(k) = word.rfind(':') {
-        let suffix = &word[k + 1..];
-        let (a, b) = match suffix.split_once('-') {
-            Some((a, b)) => (a, Some(b)),
-            None => (suffix, None),
+        let lines = |part: &str| {
+            let (a, b) = match part.split_once('-') {
+                Some((a, b)) => (a, Some(b)),
+                None => (part, None),
+            };
+            py::is_digits(a) && b.is_none_or(py::is_digits)
         };
-        if py::is_digits(a) && b.is_none_or(py::is_digits) {
+        if word[k + 1..].split(',').all(lines) {
             return &word[..k];
         }
     }
     word
 }
 
-fn path_ok(repo: &Path, word: &str, moved: &HashMap<String, String>) -> bool {
-    let target = strip_line_suffix(word);
-    let target = moved.get(target).map(String::as_str).unwrap_or(target);
-    let full = repo.join(target);
-    if target.ends_with('/') {
+fn exists(repo: &Path, path: &str) -> bool {
+    let full = repo.join(path);
+    if path.ends_with('/') {
         full.is_dir()
     } else {
         full.exists()
+    }
+}
+
+/// What docs/paths-moved.txt says of an old path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// It moved here, or this replaced it.
+    To(String),
+    /// This commit removed it.
+    Removed(String),
+    /// A plan named it and it was never made.
+    Never,
+}
+
+/// Whether a reference is ok: known now, or (a removed or never made path) only once git has said so.
+enum Check {
+    Known(bool),
+    /// `<commit>^:<path>` must exist (a tree if `dir`) and `<commit>:<path>` must not.
+    Removed {
+        commit: String,
+        path: String,
+        dir: bool,
+    },
+    /// No commit of HEAD's history may touch the path.
+    Never(String),
+}
+
+/// The suffixes of the sources a program cited by its built name (`tools/macos/cgprobe`) can be built from.
+const PROGRAM_SOURCES: [&str; 5] = ["c", "m", "mm", "cpp", "sh"];
+
+/// Whether `path` names a file or directory of the repository: from the root, from the citing document's directory,
+/// or as a program beside its source.
+fn found(repo: &Path, doc_dir: &Path, path: &str) -> bool {
+    if exists(repo, path) || doc_dir != repo && exists(doc_dir, path) {
+        return true;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    !name.is_empty()
+        && !name.contains('.')
+        && PROGRAM_SOURCES
+            .iter()
+            .any(|ext| repo.join(format!("{path}.{ext}")).is_file())
+}
+
+/// The entry of the list for `target`: the file's own line, else the longest directory line holding it; with the
+/// part of `target` below the entry.
+fn moved_entry<'a>(moved: &'a HashMap<String, Moved>, target: &'a str) -> Option<(&'a Moved, &'a str)> {
+    if let Some(m) = moved.get(target) {
+        return Some((m, ""));
+    }
+    let bare = target.strip_suffix('/').unwrap_or(target);
+    if let Some(m) = moved.get(&format!("{bare}/")) {
+        return Some((m, &target[bare.len()..]));
+    }
+    let mut cut = bare.len();
+    while let Some(k) = bare[..cut].rfind('/') {
+        if let Some(m) = moved.get(&bare[..=k]) {
+            return Some((m, &target[k + 1..]));
+        }
+        cut = k;
+    }
+    None
+}
+
+fn path_check(repo: &Path, doc_dir: &Path, word: &str, moved: &HashMap<String, Moved>) -> Check {
+    let target = strip_line_suffix(word);
+    if found(repo, doc_dir, target) {
+        return Check::Known(true);
+    }
+    match moved_entry(moved, target) {
+        None => Check::Known(false),
+        Some((Moved::To(new), rest)) => {
+            let new = if rest.is_empty() {
+                new.clone()
+            } else {
+                format!("{new}{rest}")
+            };
+            Check::Known(exists(repo, &new))
+        }
+        Some((Moved::Removed(commit), _)) => Check::Removed {
+            commit: commit.clone(),
+            path: target.trim_end_matches('/').to_string(),
+            dir: target.ends_with('/'),
+        },
+        Some((Moved::Never, _)) => Check::Never(target.trim_end_matches('/').to_string()),
     }
 }
 
@@ -349,8 +449,8 @@ pub fn load_archived(repo: &Path) -> Result<BTreeSet<String>, String> {
     Ok(ids)
 }
 
-/// Old path -> new path, from docs/paths-moved.txt of the repository (none if the file is absent).
-pub fn load_moved(repo: &Path) -> Result<HashMap<String, String>, String> {
+/// Old path -> where it went, from docs/paths-moved.txt of the repository (none if the file is absent).
+pub fn load_moved(repo: &Path) -> Result<HashMap<String, Moved>, String> {
     let path = repo.join(MOVED_LIST);
     let text = match py::read_strict(&path) {
         Ok(t) => t,
@@ -363,14 +463,44 @@ pub fn load_moved(repo: &Path) -> Result<HashMap<String, String>, String> {
         if s.is_empty() || s.starts_with('#') {
             continue;
         }
-        match py::split(s)[..] {
-            [old, new] => {
-                moved.insert(old.to_string(), new.to_string());
+        let entry = match py::split(s)[..] {
+            [old, "never"] => (old, Moved::Never),
+            [old, new] if new != "-" && old.ends_with('/') == new.ends_with('/') => (old, Moved::To(new.to_string())),
+            [old, "-", commit] if is_commit(commit) => (old, Moved::Removed(commit.to_string())),
+            _ => {
+                return Err(line_error(
+                    &path,
+                    n + 1,
+                    "<old path> <new path>', '<old path> - <commit>' or '<path> never",
+                    s,
+                ))
             }
-            _ => return Err(line_error(&path, n + 1, "<old path> <new path>", s)),
-        }
+        };
+        moved.insert(entry.0.to_string(), entry.1);
     }
     Ok(moved)
+}
+
+/// The shas listed in docs/commits-elsewhere.txt of the repository (none if the file is absent).
+pub fn load_elsewhere(repo: &Path) -> Result<Vec<String>, String> {
+    let path = repo.join(ELSEWHERE_LIST);
+    let text = match py::read_strict(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut shas = Vec::new();
+    for (n, line) in text.split('\n').enumerate() {
+        let s = py::strip(line);
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        match py::split(s)[..] {
+            [sha, _, ..] if is_commit(sha) => shas.push(sha.to_string()),
+            _ => return Err(line_error(&path, n + 1, "<sha> <where it is>", s)),
+        }
+    }
+    Ok(shas)
 }
 
 fn checked_runs_dirs(cwd: &Path, runs_dirs: &[String]) -> Result<Vec<PathBuf>, String> {
@@ -391,10 +521,10 @@ fn run_exists(id: &str, runs_dirs: &[PathBuf]) -> bool {
     runs_dirs.iter().any(|d| d.join(id).exists())
 }
 
-/// Whether each hex string names a commit of the repository.
-fn commits(repo: &Path, shas: &BTreeSet<String>) -> Result<HashMap<String, bool>, String> {
-    if shas.is_empty() {
-        return Ok(HashMap::new());
+/// The type git gives each object name (`git cat-file --batch-check`), or None if it names nothing.
+fn object_types(repo: &Path, names: &[String]) -> Result<Vec<Option<String>>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
     }
     let fail = |e: &dyn std::fmt::Display| format!("git cat-file failed in {}: {e}", repo.display());
     let mut child = git()
@@ -406,20 +536,56 @@ fn commits(repo: &Path, shas: &BTreeSet<String>) -> Result<HashMap<String, bool>
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| fail(&e))?;
-    let input: String = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
+    let input: String = names.iter().map(|s| format!("{s}\n")).collect();
     let mut stdin = child.stdin.take().expect("piped stdin");
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
     let out = child.wait_with_output().map_err(|e| fail(&e))?;
     let _ = writer.join();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
-    if !out.status.success() || lines.len() != shas.len() {
+    if !out.status.success() || lines.len() != names.len() {
         return Err(fail(&String::from_utf8_lossy(&out.stderr).trim()));
     }
+    // "<sha> <type> <size>", or "<name> missing" / "<name> ambiguous"; a name may hold spaces, so read from the end.
+    Ok(lines
+        .iter()
+        .map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            match w[..] {
+                [.., t, size] if size.bytes().all(|b| b.is_ascii_digit()) => Some(t.to_string()),
+                _ => None,
+            }
+        })
+        .collect())
+}
+
+/// Whether a commit of HEAD's history touches `path`.
+fn touched(repo: &Path, path: &str) -> Result<bool, String> {
+    let out = git()
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-list", "-1", "HEAD", "--", path])
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("git rev-list failed in {}: {e}", repo.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git rev-list failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(!out.stdout.is_empty())
+}
+
+/// Whether each hex string names a commit of the repository.
+fn commits(repo: &Path, shas: &BTreeSet<String>) -> Result<HashMap<String, bool>, String> {
+    let names: Vec<String> = shas.iter().map(|s| format!("{s}^{{commit}}")).collect();
+    let types = object_types(repo, &names)?;
     Ok(shas
         .iter()
-        .zip(lines)
-        .map(|(s, l)| (s.clone(), l.split_whitespace().nth(1) == Some("commit")))
+        .zip(types)
+        .map(|(s, t)| (s.clone(), t.as_deref() == Some("commit")))
         .collect())
 }
 
@@ -430,52 +596,84 @@ pub fn scan(cwd: &Path, files: &[String], runs_dirs: &[String], repo: &Path) -> 
     let runs_dirs = checked_runs_dirs(cwd, runs_dirs)?;
     let archived = load_archived(&repo)?;
     let moved = load_moved(&repo)?;
+    let elsewhere = load_elsewhere(&repo)?;
+    let mut removed: Vec<(usize, String, String, bool)> = Vec::new();
+    let mut never: Vec<(usize, String)> = Vec::new();
     let index = py::realpath(&repo.join(PLAN_INDEX));
     let mut run_ok: HashMap<String, bool> = HashMap::new();
     let mut results = Vec::new();
     for file in files {
         let path = cwd.join(file);
+        let doc_dir = py::abspath(cwd, path.parent().unwrap_or(cwd));
         let is_index = py::realpath(&path) == index;
         let text = py::read_lossy(&path).map_err(|e| format!("{file}: {e}"))?;
         for (n, line) in text.split('\n').enumerate() {
-            let mut found: Vec<(usize, Kind, String, bool)> = Vec::new();
+            let mut found: Vec<(usize, Kind, String, Check)> = Vec::new();
             for (col, id) in run_ids(line) {
                 let ok = *run_ok
                     .entry(id.to_string())
                     .or_insert_with(|| archived.contains(id) || run_exists(id, &runs_dirs));
-                found.push((col, Kind::Run, id.to_string(), ok));
+                found.push((col, Kind::Run, id.to_string(), Check::Known(ok)));
             }
             if is_index {
                 let mut links = inline_links(line);
                 links.extend(ref_link(line));
                 for (col, target) in links {
                     if let Some(rel) = plan_link(target) {
-                        found.push((col, Kind::Plan, target.to_string(), repo.join(rel).is_file()));
+                        found.push((
+                            col,
+                            Kind::Plan,
+                            target.to_string(),
+                            Check::Known(repo.join(rel).is_file()),
+                        ));
                     }
                 }
             }
             for (col, content) in code_spans(line) {
                 let code = py::strip(content);
                 if is_commit(code) {
-                    found.push((col, Kind::Commit, code.to_string(), false));
+                    found.push((col, Kind::Commit, code.to_string(), Check::Known(false)));
                     continue;
                 }
                 if let Some(rel) = is_index.then(|| plan_name(code)).flatten() {
-                    found.push((col, Kind::Plan, code.to_string(), repo.join(rel).is_file()));
+                    found.push((
+                        col,
+                        Kind::Plan,
+                        code.to_string(),
+                        Check::Known(repo.join(rel).is_file()),
+                    ));
                     continue;
                 }
                 if let Some(word) = path_word(code) {
-                    found.push((col, Kind::Path, word.to_string(), path_ok(&repo, word, &moved)));
+                    found.push((
+                        col,
+                        Kind::Path,
+                        word.to_string(),
+                        path_check(&repo, &doc_dir, word, &moved),
+                    ));
                 }
             }
             found.sort_by_key(|f| f.0);
-            results.extend(found.into_iter().map(|(_, kind, reference, ok)| Ref {
-                file: file.clone(),
-                line: n + 1,
-                kind,
-                reference,
-                ok,
-            }));
+            for (_, kind, reference, check) in found {
+                let ok = match check {
+                    Check::Known(ok) => ok,
+                    Check::Removed { commit, path, dir } => {
+                        removed.push((results.len(), commit, path, dir));
+                        false
+                    }
+                    Check::Never(path) => {
+                        never.push((results.len(), path));
+                        false
+                    }
+                };
+                results.push(Ref {
+                    file: file.clone(),
+                    line: n + 1,
+                    kind,
+                    reference,
+                    ok,
+                });
+            }
         }
     }
     let shas: BTreeSet<String> = results
@@ -485,7 +683,54 @@ pub fn scan(cwd: &Path, files: &[String], runs_dirs: &[String], repo: &Path) -> 
         .collect();
     let known = commits(&repo, &shas)?;
     for r in results.iter_mut().filter(|r| r.kind == Kind::Commit) {
-        r.ok = known[&r.reference];
+        r.ok = known[&r.reference]
+            || elsewhere
+                .iter()
+                .any(|e| e.starts_with(r.reference.as_str()) || r.reference.starts_with(e.as_str()));
+    }
+    // A removed path: in the commit's first parent (a tree if a directory was cited), not in the commit; a program
+    // cited by its built name, by its source.
+    let variants = |p: &str, dir: bool| -> Vec<String> {
+        let mut v = vec![p.to_string()];
+        let name = p.rsplit('/').next().unwrap_or(p);
+        if !dir && !name.contains('.') {
+            v.extend(PROGRAM_SOURCES.iter().map(|ext| format!("{p}.{ext}")));
+        }
+        v
+    };
+    let mut names: Vec<String> = Vec::new();
+    for (_, c, p, dir) in &removed {
+        for v in variants(p, *dir) {
+            names.push(format!("{c}^:{v}"));
+            names.push(format!("{c}:{v}"));
+        }
+    }
+    let types = object_types(&repo, &names)?;
+    let mut types = types.chunks(2);
+    for (i, _, p, dir) in &removed {
+        let (mut before, mut after) = (false, false);
+        for (k, _) in variants(p, *dir).iter().enumerate() {
+            let t = types.next().expect("two answers per name");
+            before |= match &t[0] {
+                Some(t) => k > 0 || !*dir || t == "tree",
+                None => false,
+            };
+            after |= t[1].is_some();
+        }
+        results[*i].ok = before && !after;
+    }
+    // Never made: no commit of HEAD's history touches the path.
+    let mut untouched: HashMap<String, bool> = HashMap::new();
+    for (i, path) in never {
+        let ok = match untouched.get(&path) {
+            Some(&ok) => ok,
+            None => {
+                let ok = !touched(&repo, &path)?;
+                untouched.insert(path, ok);
+                ok
+            }
+        };
+        results[i].ok = ok;
     }
     Ok(results)
 }
