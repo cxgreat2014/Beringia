@@ -197,14 +197,71 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
     `#!/usr/bin/env python3`），XNU 的 `bsd/sys/make_symbol_aliasing.sh:79,97` 以 `--ios`、`--macosx` 调它；
   - XNU 的 `$(PYTHON)`（1 次）：`osfmk/mach/Makefile:464` 跑 `tools/vm_sanitize_enforcement.py`（`makedefs/MakeInc.cmd:329`
     定义 `PYTHON`）——起草时“未核实”的那一条，它会跑。
-  去掉它们要另定做法（见风险第一条），开机的一半仍并入合并开机。
+  用户 2026-12-16 定的做法：改成 Rust（Task 7）。开机的一半仍并入合并开机。
 
 这一步要几次开机（上次同样的 setup 用了约 2.5 小时：runq `20261214-115340`…`140141`）。一键安装的首次验收也要从发布包装起，
 到时候复用这次的发行版和记录，不再重复从头装。
 
+### Task 7：苹果的三个 Python 构建脚本改成 Rust（不开机）
+
+用户 2026-12-16 定：Task 6 查出的三个脚本改成 Rust，setup 里不再跑 Python。三个都是苹果的，许可证是 APSL 2.0，和 Beringia 的
+GPL-2.0-only 不兼容，所以**不读、不译它们的代码**：只读它们的用法、它们读的数据和模板、它们写出的东西和调用它们的地方
+（AvailabilityVersions 的 Makefile、CMakeLists.txt，XNU 的 `make_symbol_aliasing.sh`、`osfmk/mach/Makefile`），脚本本身当黑盒
+（`python3 -I`）在大量输入上运行，和 Rust 版逐字节比。
+
+| 原来跑的 Python | 换成 | 接入处 |
+|---|---|---|
+| AvailabilityVersions 的 `availability --preprocess`（CMake、Ninja 调 12 次） | `crates/cli/src/darwin/availability.rs`：读 `availability.dsl`，九个模板指令，`install` 按 CMakeLists.txt 的布局安装 11 个头文件、Kernel.framework 的 8 个链接和 `AppleInternal` | `beringia xnu fakeroot` 进程内调用，这一步不再跑 make、cmake、ninja |
+| SDK 里的 `usr/local/libexec/availability.pl --ios`、`--macosx`（`make_symbol_aliasing.sh` 调） | 同一模块的查询：`beringia` 以 `availability.pl` 为名启动时（`darwin/mod.rs`，按 AT_EXECFN）读身旁的 `availability.dsl` 作答 | fakeroot 与 SDK 里的 `availability.pl` 改成链到 `beringia` 的链接，旁边放一份 `availability.dsl`（setup 原本就替换 SDK 里这个文件） |
+| XNU 的 `$(PYTHON) tools/vm_sanitize_enforcement.py X_server.c …` | `crates/cli/src/darwin/vm_sanitize.rs`，即 `beringia xnu vm-sanitize-check` | makeconfig：`override PYTHON := <beringia>`、`override VM_SANITIZE_ADOPTION_CHECK := xnu vm-sanitize-check`；别的 `$(PYTHON)` 规则（lldbmacros 的语法检查，没被执行）会因为没有这个子命令而失败，不会跑 Python |
+
+XNU 的编译不再设 `PYTHONPATH`（DroidVM 的 pyhook，只对 Python 有用）。
+
+行为怎么定的（都是黑盒运行加比较）：
+
+- AvailabilityVersions：数据文件逐种写法（注释、空白、`-flag`、`k=v`、参数个数、平台重定义、版本格式与顺序检查、版本集）、
+  每个指令的每个参数、命令行（argparse 的前缀匹配、互斥、重复的选项名）都单独试过，再做随机差分：随机的数据文件（合法的
+  与故意写错的）和随机的模板，比退出码、stdout、写出的文件（stderr 只比有没有，参考实现那里是 Python 的 traceback）。
+  结果：真实数据上 11 个模板逐字节相同，27 种命令行里只有 `-h` 的帮助文字不同（argparse 的排版，不复刻）；最终版本上随机
+  差分 2 个种子共 6,000 次比较（其中 624 次产出非平凡的头文件），0 处不同。之前的种子查出并改掉了两类不同（共 33 处）：
+  选项名重复时参考实现建不起命令行解析器，任何调用都以 1 退出（21 处）；版本号里两个数之间可以是任意一个非数字字符、数字
+  可以是任何文字的十进制数字（`1-2`、`0x10.1`、`٣.0`，12 处）。
+- vm_sanitize：参数检查、豁免名单（按参数原样匹配）、`.c` 换成 `.h` 读、25 个“安全类型”及其顺序（从 XNU 里 2,993 个
+  `_t` 名字逐个试出）、分隔符（空白、`,`、`:`、`;`；括号、`*`、`[` 不算）、MIG 回复结构里 `reserved` 一行的例外、最后的
+  说明文字都单独试过；再对本地用 MIG 生成的 20 个真实服务端文件，以及随机改坏的（安全类型插在随机位置、`_ut` 改成 `_t`）
+  做差分：最终版本上 2 个种子共 366 次比较，0 处不同（之前 `-h` 被 clap 当成帮助，已关掉）。
+- 已知差异，都不在真实数据和模板里：`--help` 的文字；失败时 stderr 的文字（参考实现是 traceback，退出码相同）；
+  `minVersion` 这类选项只收整数写法（参考实现按 Python 字面量求值）；数字 64 位；vm_sanitize 最后一段说明里脚本路径换成
+  `beringia xnu vm-sanitize-check`。
+
+本地另外核对（不在仓库里，苹果的文件只放在临时目录）：在同一份 refer-AvailabilityVersions 上，`make install`（CMake、Ninja）
+装出的目录树与 `beringia xnu fakeroot` 装出的逐项相同（模式、链接目标、sha256），只差 `availability.pl`（文件换成链接）和多出的
+`availability.dsl`；XNU 的 `make_symbol_aliasing.sh` 用两种 `availability.pl` 生成的 `_symbol_aliasing.h` 相同。单元测试用合成数据
+（`crates/cli/tests/fixtures/availability/`，期望输出是参考实现对同一合成数据的输出）；变异检查 6 处（版本顺序的比较、短版本号
+的范围、`maxVersion` 的开闭、`;` 是否分隔、`reserved` 例外、`AppleInternal` 的模式）都被测试抓到。
+
+- [x] GitHub 核实（2026-12-16，`toolchain-compare.yml` 加了这一项的比较：两边各记下 build/availability 的头文件、fakeroot 的
+  整棵树〔模式、链接目标、sha256〕、SDK 里 `availability.pl` 的回答；AFTER 上再把苹果的脚本本身〔`python3 -I`，不在 strace
+  里〕和 `beringia` 在同样的真实输入上对比）。运行 49894295355（改动前为 main `d3407f6`）通过：
+  - AFTER 的 setup、KDK 导入、`xnu prepare`、fakeroot、XNU、kext 里 **没有一次 Python 的 execve**（成功的、失败的都没有）；
+    改动前 1,320 次；
+  - 编译与链接命令：setup 493、fakeroot 64、XNU 1275 条、每个 kext 都逐条相同；二进制的差别与 Task 5 相同（内核版本串的
+    编译时间与 LC_UUID、kext 调试映射里的目标文件时间）；
+  - 11 个生成的头文件两边逐字节相同；fakeroot 3,475 个文件、281 个目录、13 个链接里只有三处不同：`availability.pl`（文件换成
+    链到 `beringia` 的链接）、多出的 `availability.dsl`，以及 `libfirehose_kernel.a`（cctools 的 ar 记下成员的修改时间；
+    里面的 `firehose_buffer.o` 两边相同，与本项无关）；Task 3 的清单里 SDK 的 `usr/local/libexec` 同样是这两处；
+  - SDK 里 `availability.pl` 对 `--ios`、`--macosx`、`--macos`、`--sets` 的回答两边相同；
+  - AFTER 上苹果的脚本与 `beringia`：11 个模板、12 种查询（含一个不存在的平台，退出码 2）、vm_sanitize 在编译出的 20 个
+    MIG 服务端文件上（0 个错误，退出码 0）和把其中两个头文件的 `_ut` 改成 `_t` 之后（502 个错误，退出码 1，消息逐字相同），
+    全部相同。
+  前一次运行 49891303075 结果相同，只是 vm_sanitize 那一项没找到 MIG 服务端（它们在
+  `obj/DEVELOPMENT_X86_64/osfmk/DEVELOPMENT/mach`，脚本找错了路径，已改）。
+
 ## 风险
 
-- XNU 编译里有 Python 垫片之外的地方调 python：2026-12-16 已出现（Task 6 下的三处，都是苹果的脚本），做法待用户定。
+- XNU 编译里有 Python 垫片之外的地方调 python：2026-12-16 已出现（Task 6 下的三处，都是苹果的脚本），改成 Rust（Task 7）。
+  苹果更新 AvailabilityVersions 或 XNU 时，新的模板指令、数据写法或 `$(PYTHON)` 规则要再按黑盒补上：未知的指令和命令会报错停下，
+  不会静默产出不同的头文件。
 - OpenStep 解析与 openstep_parser 行为不同（已知的差异见 Task 2，都按格式裁定）：XNU 编译里真读到的 OpenStep plist 是否落在
   这些差异里未核实，Task 5 的逐条比较与 plutil 输出比较能发现。
 - 静态 aria2c 的发布附件被上游替换（1.37.0 的附件发布于 2026-05-10，晚于 aria2 1.37.0 本身，说明重新上传过）：sha256 不符时
