@@ -66,7 +66,7 @@ stops 10 s after audiod is gone. `--no-sound` turns it off.
 
 `BERINGIA_WINDOWS_DUMP=DIR` (a Windows path; `beringia display (crates/cli/src/desktop/display.rs)` passes a WSL one through `WSLENV`) and
 `BERINGIA_WINDOWS_DUMP_MS` (default 1000): the desktop's picture every so often as `DIR/cap-<epoch_ms>.png` and its
-line in `DIR/frames.tsv` (crates/shots; `tools/debug/shots.py` reads it).
+line in `DIR/frames.tsv` (crates/shots writes it and reads it back; its `src/lib.rs` has the format).
 
 ## poke
 

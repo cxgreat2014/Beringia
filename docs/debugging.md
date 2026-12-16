@@ -98,7 +98,7 @@ sudo beringia experiment --image-patch ./my-change.sh ...   # runs "./my-change.
 ```
 
 Everything lands in the run directory: the screenshots, `fb-<T>s.png` and a `frames.tsv` line each (a shot with the
-pixels of the one before is its line alone, `=prev`: [tools/debug/shots.py](../tools/debug/shots.py)), `dump-<P>.txt`
+pixels of the one before is its line alone, `=prev`: [crates/shots](../crates/shots/src/lib.rs)), `dump-<P>.txt`
 (and `dump-<P>-sym.txt`, named from the dyld shared cache), `macos-logs/`, and `summary.txt` / `summary.json` from
 `crates/cli/src/run/summary.rs`: the share of lit pixels and the colour count of each screenshot, kernel panics and Linux
 warnings, watchdog incidents, crash reports by process, launchd's exits by service, the unified log's top writers and
@@ -185,26 +185,27 @@ When XNU stops making progress without a panic (it idles with a far deadline), a
 echo 1 > /sys/module/beringia_xnu/parameters/dump        # as root, while beringia_xnu.ko is loaded (instance 1:
                                                          # beringia_xnu1, its lines prefixed beringia1:)
 dmesg | grep 'BERINGIA dump' | sed 's/^.*BERINGIA dump: //' |
-	python3 tools/debug/symbolize.py ~/beringia-work/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
+	beringia debug symbolize ~/beringia-work/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 ```
 
 Every thread is printed with its name, state, priority, wait event, continuation and a frame-pointer backtrace;
-`symbolize.py` annotates every slid kernel address (`0xffffff80...`) with `symbol+offset`. Wait events are usually the
-address of the object waited on, so they symbolize too (e.g. `_max_cpus_initialized`). The same script works on panic
+`beringia debug symbolize` annotates every slid kernel address (`0xffffff80...`) with `symbol+offset` (`--slide`, default
+`0x20000000`; `--nm`, default `$NM`, else `/usr/lib/llvm-21/bin/llvm-nm`). Wait events are usually the
+address of the object waited on, so they symbolize too (e.g. `_max_cpus_initialized`). The same command works on panic
 backtraces. The walk takes no lock, so it refuses to run with more than one hosted CPU.
 
 ## Where is a user process stuck?
 
 Write a process name (a substring, or `*` for all) instead of `1`: the dump then also prints, for each thread of the
 matching processes, its saved user RIP/RSP and a frame-pointer walk of its user stack, and per process the main
-image's address and the dyld shared cache slide. `tools/debug/dyldsym.py` names the frames from the shared cache
+image's address and the dyld shared cache slide. `beringia debug dyldsym` names the frames from the shared cache
 itself (its `.map` and the images' symbol tables; the cache must be the one on the booted image, e.g. from the tree
 the image was built from):
 
 ```sh
 echo WindowServer > /sys/module/beringia_xnu/parameters/dump
 dmesg | grep 'BERINGIA dump' | sed 's/^.*BERINGIA dump: //' > dump.txt
-python3 -I tools/debug/dyldsym.py "$ROOT/System/Library/dyld/dyld_shared_cache_x86_64h" < dump.txt
+beringia debug dyldsym "$ROOT/System/Library/dyld/dyld_shared_cache_x86_64h" < dump.txt
 #   0x7ff802eba5c6 libsystem_kernel.dylib`___semwait_signal+0xa
 #   0x7ff802d991c4 libsystem_c.dylib`_usleep+0x35
 #   0x7ff81547aa8f GPUWrangler`_GPUWranglerOpenWithTimeout+0x19f      <- what it waits for
@@ -220,7 +221,7 @@ instead of a dump, so a function can be disassembled at the address it runs at:
 
 ```sh
 echo 'peek:142:0x10dbe4a00:0x300' > /sys/module/beringia_xnu/parameters/dump
-dmesg | python3 -I tools/debug/peek2bin.py code.bin          # prints the base address
+dmesg | beringia debug peek2bin code.bin                     # prints the base address
 objdump -D -b binary -m i386:x86-64 --adjust-vma=0x10dbe4a00 code.bin
 ```
 
@@ -280,15 +281,15 @@ sudo beringia debug fbshot --series shots/ NAME.png   # one more in a series
 
 The PNGs are lossless (8-bit RGBA, the framebuffer's X byte kept as alpha). A series keeps `frames.tsv`, a line per
 screenshot, and a screenshot with the pixels of the series' last one is its line alone (`=prev`), not a file; a name
-that exists is not written over ([tools/debug/shots.py](../tools/debug/shots.py) has the format and reads it).
+that exists is not written over ([crates/shots](../crates/shots/src/lib.rs) has the format and reads it).
 
 Old screenshot series are migrated in place; nothing is deleted until the PNG has been read back and compared with
 the BMP/raw:
 
 ```sh
-python3 -I tools/archive/shots_to_png.py bmp DIR [--apply] [--manifest FILE]
-python3 -I tools/archive/shots_to_png.py raw DIR [--apply] [--stop-after-io-errors 2]
-python3 -I tools/archive/shots_to_png.py verify-bmp-manifest DIR MANIFEST
+beringia debug shots-to-png bmp DIR [--apply] [--manifest FILE]
+beringia debug shots-to-png raw DIR [--apply] [--stop-after-io-errors 2]
+beringia debug shots-to-png verify-bmp-manifest DIR MANIFEST
 ```
 
 `bmp` writes one lossless PNG per distinct picture and a `frames.tsv`; a later duplicate names the first file (or is
@@ -303,7 +304,7 @@ mappings). The read side flushes the cache lines it reads, so a screenshot shows
 What beringia-gpud handed the desktop's window, by the guest's clock: `BERINGIA_GPUD_PRESENT_DUMP=DIR` in its environment writes
 the registered image each PRESENT shows as `DIR/present-gMS-sidSID-seedSEED-WxH.png` (lossless) with a line in
 `DIR/frames.tsv`, an image that repeats the one before being the line alone (`=prev`; the format:
-[tools/debug/shots.py](../tools/debug/shots.py)), MS being the guest's
+[crates/shots](../crates/shots/src/lib.rs)), MS being the guest's
 `mach_absolute_time()` in ms (not a `kern.boottime` offset), within `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS`
 (default `0-120000`), at most one every `BERINGIA_GPUD_PRESENT_DUMP_EVERY_MS` (250) and `BERINGIA_GPUD_PRESENT_DUMP_MAX`
 (240 files) in all. Each frame is recorded synchronously and delays that PRESENT by some tens of milliseconds (hashing
@@ -318,7 +319,7 @@ and, for a new image, the PNG); unset, it costs nothing ([crates/gpud/README.md]
 | `beringia_host.ko wedge_secs=3 wedge_nmis=3`, `beringia_xnu.ko debug_wedge=N` | (defaults; writable) the run-time wedge watch: report a running CPU after this many seconds in XNU without a host call, and send it this many diagnostic NMIs; `debug_wedge` wedges CPU N on purpose ([The run-time wedge watch](debugging/stopping-and-wedges.md#the-run-time-wedge-watch)). |
 | `beringia_xnu.ko debug_halt_spin=N`, `debug_halt_drop=N`, `debug_halt_calls=N`, `debug_halt_block=N` | (debug, writable, default -1) from the halt on, hosted CPU N spins in XNU with interrupts off, drops its next forwarded interrupt, makes host calls in a loop with interrupts off, or sleeps 15 s in a host call ([Stopping a run](debugging/stopping-and-wedges.md#stopping-a-run)). |
 | `beringia_host.ko selftest_sleep=N selftest_tamper=1` | self-test: every Nth host call sleeps in `bh_idle`; the test kernel changes IA32_PAT behind the host's back. |
-| `beringia_host.ko selftest_msr=1` | self-test: each test CPU's kernel writes IA32_CSTAR, as a hosted kernel writes its syscall MSRs, and reads it and its TSC_AUX back after every host call: they must stay its own whatever Linux ran on that CPU meanwhile. With `BERINGIA_SELFTEST_USER=1`, `beringia selftest` also keeps a user process returning to user mode on each of the test's Linux CPUs (`tests/host/user_return_check.py`): its CPU number, which the vDSO takes from TSC_AUX, must always be right, and the test must count returns that put Linux's MSRs back. After every self-test the syscall MSRs, TSC_AUX and IA32_PAT of those Linux CPUs must be what they were before it. |
+| `beringia_host.ko selftest_msr=1` | self-test: each test CPU's kernel writes IA32_CSTAR, as a hosted kernel writes its syscall MSRs, and reads it and its TSC_AUX back after every host call: they must stay its own whatever Linux ran on that CPU meanwhile. With `BERINGIA_SELFTEST_USER=1`, `beringia selftest` also keeps a user process returning to user mode on each of the test's Linux CPUs (`beringia debug user-return-check`): its CPU number, which the vDSO takes from TSC_AUX, must always be right, and the test must count returns that put Linux's MSRs back. After every self-test the syscall MSRs, TSC_AUX and IA32_PAT of those Linux CPUs must be what they were before it. |
 | `beringia_host.ko selftest_trip_ns=N` | self-test: fails when the shortest round trip of a yield, timed by the test kernel, is over N ns (it is always reported). About 1.4 us in a Hyper-V guest; one instruction of the switch that the hypervisor intercepts adds 0.3 us or more. |
 | `beringia_host.ko selftest_tr=1` | self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was ([NMIs in a host call](debugging/stopping-and-wedges.md#nmis-in-a-host-call)). |
 | `beringia_host.ko selftest_nmi=N` | self-test: N software NMIs into the test kernel's host calls, at all four points of `debug_hc_nmi`; each must be held, handed to Linux and claimed ([NMIs in a host call](debugging/stopping-and-wedges.md#nmis-in-a-host-call)). |

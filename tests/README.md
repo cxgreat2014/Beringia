@@ -1,9 +1,9 @@
 # tests/ (GPL-2.0-only)
 
 - `native/linux/host/`: the world-switch self-test of `beringia_host.ko` (M1) and the memory and FPU checks it runs
-  (`tests/host/run.sh`); `user_return_check.py`, the user process `beringia selftest` keeps on each of the
-  self-test's Linux CPUs with `BERINGIA_SELFTEST_USER=1` (Linux's syscall MSRs and TSC_AUX must be back at every
-  return to user mode).
+  (`tests/host/run.sh`); `beringia debug user-return-check` (`crates/cli/src/debug/user_return.rs`), the user process
+  `beringia selftest` keeps on each of the self-test's Linux CPUs with `BERINGIA_SELFTEST_USER=1` (Linux's syscall
+  MSRs and TSC_AUX must be back at every return to user mode).
 - `gpu/`: `/dev/beringia-gpu` (`native/linux/host/gpu.c`) without macOS: the host modules of both instances with their devices,
   then a test module with `native/linux/host/gpu.c` and a stand-in for the guest's end, through which `beringia-gpud` and
   xnulinux's tests run (`tests/gpu/run.sh`, as root alone on the machine; crates/gpud/README.md).

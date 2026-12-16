@@ -53,8 +53,8 @@ command.
 | `src/capture/` | The capture ring: the parser and the surface registry; `src/display/link2.rs`: viewer link v2's daemon end |
 | `src/revoke.rs` | The rings the host takes back before their close (SIGBUS) |
 | `src/trace.rs`, `src/budget.rs`, `src/metrics.rs` | Debugging aids in each serving process: the library dump, the trace, the snapshots (below); the frame budgets |
-| `src/present_dump.rs`, `src/shots.rs` | A debugging aid in the supervisor: the presented images as PNGs on the guest's clock (below), and the PNG and `frames.tsv` writer (the format: `../../tools/debug/shots.py`) |
-| `scripts/trace-summary.py`, `scripts/snap2png.py` | A trace's summary; PNGs of a snapshot's textures |
+| `src/present_dump.rs`, `src/shots.rs` | A debugging aid in the supervisor: the presented images as PNGs on the guest's clock (below), and the PNG and `frames.tsv` writer (the format: `../shots/src/lib.rs`) |
+| `src/trace_summary.rs`, `src/snap.rs` | A trace's summary; PNGs of a snapshot's textures (`beringia debug trace-summary`, `beringia debug snap2png`) |
 | `tests/` | The Rust tests: the ring alone, the device, the display and capture paths, both links, the present dump, TCP |
 | `../gpud-loopclient/tests/c/bench.c`, `bgr10.c`, `display_readback.c`, `readback_offload.c`, `capture_*_test.c` | The stage 1 measurements and the C programs that drive the daemon, through any `libxnu_m2v` |
 | `scripts/test-loopback.sh` | The loopback test, on the daemon's loopback device or (`--kmod`) through the test module |
@@ -77,16 +77,16 @@ pixels, Apple's among them, and stay on the machine):
   repeated on Linux.
 - `BERINGIA_GPUD_TRACE=DIR` (`BERINGIA_GPUD_TRACE_RINGS=0,17` for some rings): `DIR/ringN-PID.trace`, a line for each
   texture made, upload, read-back, pipeline, render pass, texture bound, draw, dispatch, blit and commit;
-  `scripts/trace-summary.py` sums it up.
+  `beringia debug trace-summary TRACE [--passes]` sums it up.
 - `BERINGIA_GPUD_SNAP=SECONDS,COUNT` with the trace: the textures of COUNT command buffers from SECONDS on, read back
-  once each completes, into `DIR/snapN-PID/`; `scripts/snap2png.py` makes PNGs.
+  once each completes, into `DIR/snapN-PID/`; `beringia debug snap2png SNAPDIR [OUTDIR]` makes PNGs.
 - `BERINGIA_GPUD_PRESENT_DUMP=DIR`: the registered image each PRESENT shows (the one the display ring's lookup finds, also
   for a held PRESENT published later), before it goes to the viewer, as
   `DIR/present-gMS-sidSID-seedSEED-WxH.png` (`present-g%08llu-sid%u-seed%08x-%ux%u.png`; 8-bit RGBA, lossless: the
   surface's B, G, R, A bytes reordered, the A byte kept, `src/shots.rs`) with a line in `DIR/frames.tsv` (time column
   `guest_ms`), logged as `present-dump: g=MS sid=SID seed=SEED file=PATH`. An image with the pixels and size of the
   last one recorded, whatever its surface, is its `frames.tsv` line alone (`=prev`) and logged `file==prev`; the format
-  is described in `../../tools/debug/shots.py`. MS is the
+  is described in `../shots/src/lib.rs`. MS is the
   PRESENT's `guest_ns` in ms: the guest's `mach_absolute_time()`, zero at XNU's `rtclock_early_init` early in boot, the
   clock of the `FRAME` lines' `guest_ns` (`src/present_dump.rs` traces it; `kern.boottime` is later than that zero by the
   uptime when the calendar was set). `BERINGIA_GPUD_PRESENT_DUMP_WINDOW=FROM_MS-TO_MS` (default `0-120000`, the end

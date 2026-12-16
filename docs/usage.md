@@ -126,7 +126,7 @@ of it (`console.log`, at most 64 MB, from the watchdog), and `beringia experimen
 
 ### Old screenshots and log archives
 
-Legacy screenshot directories are migrated with `tools/archive/shots_to_png.py bmp|raw DIR [--apply]`: one lossless
+Legacy screenshot directories are migrated with `beringia debug shots-to-png bmp|raw DIR [--apply]`: one lossless
 PNG per distinct picture, a `frames.tsv` for the series, and a raw deleted only after its PNG is read back and equal.
 `beringia debug harvest` keeps a run's `logarchive` by content under `<runs>/../shared/uuidtext/<sha256>` and leaves
 `logarchive/refs.tsv`; `beringia debug logarchive assemble ... --store DIR` rebuilds the symlink tree for the
