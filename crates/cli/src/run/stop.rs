@@ -256,3 +256,21 @@ fn writable(p: &std::path::Path) -> bool {
     // SAFETY: a NUL-terminated path.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic halts XNU as its own halt does: stop says so before it names a shutdown path (was
+    /// tests/tools/test_halt_report.py's test_stop_reports_a_panic; run 20261207-124923 panicked at boot and passed as
+    /// "shut down and halted").
+    #[test]
+    fn a_panic_is_reported_before_any_shutdown_path() {
+        assert_eq!(ended(true, Some("launchd's path")), Ended::Panicked);
+        assert_eq!(ended(true, Some("before")), Ended::Panicked);
+        assert_eq!(ended(true, None), Ended::Panicked);
+        assert_eq!(ended(false, Some("launchd's path")), Ended::ShutDown("launchd's path"));
+        assert_eq!(ended(false, Some("before")), Ended::Before);
+        assert_eq!(ended(false, None), Ended::NotInTime);
+    }
+}

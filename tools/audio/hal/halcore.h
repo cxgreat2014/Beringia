@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The arithmetic of BeringiaAudio.driver (BeringiaAudioPlugIn.c), apart from CoreAudio so that it runs in user space on
- * Linux too (tests/tools/test_audio_hal.py): the volume control's curve, the gain it gives the sound, and the device's
+ * Linux too (xtask/tests/native.rs, audio_hal): the volume control's curve, the gain it gives the sound, and the device's
  * clock.
  *
  * Volume. The control's scalar (0..1, the slider) maps linearly onto decibels from HAL_DB_MIN to 0; the bottom of the

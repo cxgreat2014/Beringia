@@ -101,7 +101,7 @@ sudo beringia net down     # after the run
 take it from the `MNT` variable the script sets. The account is `beringia`, password `beringia` (a test account, as
 xnulinux's is; it is made when the golden image is: `image patch gui-user NAME PASSWORD UID` in `beringia image warm` makes another).
 No entry makes the account or writes the hosted settings into a run's copy
-(`tests/tools/test_entries_boot_the_golden_account.py`). With one CPU the login takes a few minutes.
+(`xtask/tests/scripts.rs`, entries_boot_the_golden_account). With one CPU the login takes a few minutes.
 
 To make the golden image (a job that holds the whole machine; about 15 minutes, most of it waiting for the first boot
 to settle):

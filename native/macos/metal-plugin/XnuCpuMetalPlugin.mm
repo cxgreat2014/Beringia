@@ -3791,7 +3791,7 @@ static void xcmDev_newComputePSOAsync(id self, SEL, id<MTLFunction> fn, void (^h
     id pso = xcmDev_newComputePSO(self, nullptr, fn, &err);
     if (handler) handler(pso, err);
 }
-// Every form of the request is answered here (tests/tools/test_metal_device_selectors.py). One left to the base class
+// Every form of the request is answered here (xtask/tests/native.rs, metal_device_selectors). One left to the base class
 // goes to Apple's compiler with functions that are not its own and comes back nil; CoreAnimation asks with the
 // descriptor-and-error form.
 static id xcmDev_newComputePSODescErr(id self, SEL, MTLComputePipelineDescriptor *desc, NSError **error) {

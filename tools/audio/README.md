@@ -14,5 +14,5 @@ loads once the kernel driver `native/macos/kexts/BeringiaAudio` has registered i
 "Beringia Audio" (48 000 Hz, two 32-bit floats a frame), with a volume and a mute control, and passes the mixed
 sound to the driver's user client a page at a time while I/O runs. Its clock is the host's, at exactly 48 000
 frames a second. The arithmetic (volume curve, gain, clock) is `hal/halcore.h`, tested on Linux by
-`tests/tools/test_audio_hal.py`. Build it with `tools/audio/hal/build.sh` (the macOS SDK, as the CPU Metal plugin):
+`xtask/tests/native.rs` (audio_hal). Build it with `tools/audio/hal/build.sh` (the macOS SDK, as the CPU Metal plugin):
 `$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver`, installed at `/Library/Audio/Plug-Ins/HAL/`.

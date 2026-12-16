@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The walk over a disk request's segments, apart from the I/O itself so that it can be run in user space
- * (tests/tools/test_disk_io.py). Included by native/linux/host/main.c after struct bh_disk_seg and memcpy are declared.
+ * (xtask/tests/native.rs, disk_io). Included by native/linux/host/main.c after struct bh_disk_seg and memcpy are declared.
  */
 #ifndef BERINGIA_HOST_DISKIO_H
 #define BERINGIA_HOST_DISKIO_H

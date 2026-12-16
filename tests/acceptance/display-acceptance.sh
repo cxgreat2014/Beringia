@@ -93,9 +93,9 @@ stop_side() { kill -TERM "$side_pid" 2>/dev/null; wait "$side_pid" 2>/dev/null |
 mac=$BERINGIA_BUILD/tools/macos
 # One && chain, the short boot's window list and the last step grouped into it: beringia experiment stops the run when the
 # command fails, so no step may sit behind an || or before a command whose success would stand for it
-# (tests/tools/test_display_acceptance_image_patch.py). The mount is the golden container's Data volume alone (beringia experiment,
+# (xtask/tests/scripts.rs, display_acceptance_image_patch). The mount is the golden container's Data volume alone (beringia experiment,
 # beringia image mount), so every step writes the Data volume: test instrumentation, preferences, TCC, the
-# account; nothing here changes the operating system on the System volume (tests/tools/test_image_patch_data_only.py).
+# account; nothing here changes the operating system on the System volume (xtask/tests/scripts.rs, image_patch_data_only).
 patch="patch() { m=\$1; \
 \"\$BERINGIA_CLI\" image patch copy-into \"$bundle_dir/XnuCpuMetal.bundle\" /Library/GPUBundles/XnuCpuMetal.bundle \"\$m\" && \
 \"\$BERINGIA_CLI\" image patch copy-into \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \

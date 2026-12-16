@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The ring between the foreign kernel's sound and Linux's /dev/beringia-audio, apart from the device so that it can
- * be run in user space (tests/tools/test_audio_host.py). Included by native/linux/host/audio.c after memcpy is declared.
+ * be run in user space (xtask/tests/native.rs, audio_host). Included by native/linux/host/audio.c after memcpy is declared.
  *
  * What goes in is whole frames (native/include/beringia/abi.h: 48 000 Hz, two 32-bit floats a frame), and it goes in
  * whole or not at all: a piece cut short would swap the channels for everything after it. A piece that does not fit

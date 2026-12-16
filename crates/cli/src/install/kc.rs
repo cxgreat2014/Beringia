@@ -331,6 +331,18 @@ pub fn skeleton_cmd(kernel: &Path, kpi: &Path, out: &Path) -> Result<ExitCode, S
 mod tests {
     use super::*;
 
+    /// The sound driver is linked into the collection, where every desktop boot loads it, and each of Beringia's
+    /// kexts has its source and build (was tests/tools/test_audio_kext.py's and test_audio_install.py's checks of
+    /// this list).
+    #[test]
+    fn the_collection_has_the_sound_driver_and_each_kext_is_ours() {
+        assert!(BERINGIA_KEXTS.contains(&"BeringiaAudio"));
+        let kexts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/macos/kexts");
+        for k in BERINGIA_KEXTS {
+            assert!(kexts.join(k).join("build.sh").is_file(), "{k}");
+        }
+    }
+
     #[test]
     fn the_full_list_drops_comments_and_empty_lines_only() {
         assert_eq!(

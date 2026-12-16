@@ -72,7 +72,7 @@ proxy=${BERINGIA_TRIAL_PROXY:-}
 
 # ---- image patch: the golden container's Data volume alone is mounted (beringia experiment), so every step
 # writes there: test instrumentation, preferences, the account; nothing here changes the operating system on the System
-# volume (tests/tools/test_image_patch_data_only.py).
+# volume (xtask/tests/scripts.rs, image_patch_data_only).
 q() { printf '%q' "$1"; }
 patch="\"\$BERINGIA_CLI\" image patch copy-into $(q "$rc/XnuCpuMetal.bundle") /Library/GPUBundles/XnuCpuMetal.bundle \"\$MNT\""
 patch+=" && \"\$BERINGIA_CLI\" image patch copy-into $(q "$app") $(q "/Applications/Google Chrome.app") \"\$MNT\""
