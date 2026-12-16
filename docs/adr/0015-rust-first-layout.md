@@ -169,7 +169,7 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | `tools/disk/gui-user.py`, `hosted-settings.py`, `launchd-disabled.py`, `remote-login.py` | `beringia image patch gui-user\|hosted-settings\|launchd-disabled\|remote-login` (`crates/image/src/{account,settings}.rs`) |
 | the reading of `tools/disk/apfs-volumes.py` (roles, the boot's volume group) | `beringia image volumes` (`crates/image/src/apfs.rs`); the script stays for setup's image chain until it moves |
 | `tools/perf/prep-times.py`, `tools/debug/run-summary.py` | `prep-times.txt` and `summary.json` written by `beringia` (`crates/cli/src/run/common.rs`, `summary.rs`) |
-| `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for the debug tools of step 9b (its last caller, `tests/e2e/fbcheck.py`, moved to `crates/checks`) |
+| `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script went in step 9b (below) |
 | `tools/net/beringia-net.sh` | `beringia net up\|down\|status` (`crates/cli/src/run/net.rs`); an experiment's actions get `BERINGIA_CLI` |
 | `tools/archive/logarchive_cas.py` store and assemble (migrate, a one-time move, removed) | `beringia debug logarchive store\|assemble` (`crates/cli/src/run/logarchive.rs`); mirror and refs-missing stay with `tools/docs/archive_runs.py` until step 9 |
 | `tools/disk/container-mount.sh` | `beringia image mount [-o ro\|readwrite] IMAGE MOUNTPOINT`, `-u MOUNTPOINT` (`crates/cli/src/run/mount.rs`) |
@@ -237,6 +237,22 @@ Where the Python stopped with a traceback the Rust prints `TOOL: <message>` and 
 | `tests/acceptance/display_check.py`, `tests/tools/test_display_check.py` | `beringia check display-check` (`crates/checks/src/display_check.rs`, `crates/checks/tests/display_check.rs`) |
 | `tests/e2e/fbcheck.py`, `tests/e2e/logcheck.py`, `tools/debug/login_check.py` and their tests | `beringia check fbcheck\|logcheck\|login-check` (`crates/checks/src/`, `crates/checks/tests/`) |
 | `tests/gpu/boot_ui_check.py`, `tests/gpu/display_write_check.py`, `tools/debug/readback_ab.py` and their tests | `beringia check boot-ui-check\|display-write-check\|readback-ab` (`crates/checks/src/`, `crates/checks/tests/`) |
+
+## Where things moved (step 9b, the debug tools, 2026-12-16)
+
+`beringia debug TOOL`, and the screenshot format with its readers in `crates/shots`. On every input the Python read
+without stopping, the Rust prints the same bytes (422 inputs side by side); the differences are the rulings of the
+earlier groups (a traceback becomes `TOOL: <message>` and exit 1, clap's usage text, ASCII digits only) and these: a
+PNG's bytes (another deflate; the pixels are the same), corrupt zlib data reported without zlib's detail, and
+`fbshot --every` going on after a failed grab, where the script stopped.
+
+| Before | Now |
+|---|---|
+| `tools/debug/shots.py`, `tools/archive/shots_to_png.py` and their tests | `crates/shots` (`src/lib.rs`, `src/legacy.rs`, `src/migrate.rs`: `beringia debug shots-to-png`; `crates/shots/tests/series.rs`, `crates/shots/tests/migrate.rs`) |
+| `tools/debug/fbshot.py`, `tests/tools/test_fbshot.py` | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`, `crates/cli/tests/fbshot.rs`) |
+| `tools/debug/dyldsym.py`, `flush_trace.py`, `peek2bin.py`, `symbolize.py`, `vail_probe.py` and their tests | `beringia debug dyldsym\|flush-trace\|peek2bin\|symbolize\|vail-probe` (`crates/cli/src/debug/`) |
+| `tests/stress/summary.py`, `tests/host/user_return_check.py` | `beringia debug stress-summary\|user-return-check` (`crates/cli/src/debug/`) |
+| `crates/gpud/scripts/snap2png.py`, `trace-summary.py` | `beringia debug snap2png\|trace-summary` (`crates/gpud/src/snap.rs`, `trace_summary.rs`) |
 
 ## Consequences
 

@@ -51,6 +51,25 @@ tests/tools/test_fbcheck.py crates/checks/tests/fbcheck.rs
 tests/tools/test_logcheck.py crates/checks/tests/logcheck.rs
 tests/tools/test_login_check.py crates/checks/tests/login_check.rs
 tests/tools/test_rates.py crates/perf/tests/rates.rs
+# 2026-12-16: the debug tools moved to Rust (ADR 0015, step 9b): beringia debug TOOL, the screenshot format in crates/shots.
+tools/debug/shots.py crates/shots/src/lib.rs
+tools/debug/fbshot.py crates/cli/src/run/fb.rs
+tools/archive/shots_to_png.py crates/shots/src/migrate.rs
+tools/archive/ crates/shots/src/
+tools/debug/dyldsym.py crates/cli/src/debug/dyldsym.rs
+tools/debug/flush_trace.py crates/cli/src/debug/flush_trace.rs
+tools/debug/peek2bin.py crates/cli/src/debug/peek2bin.rs
+tools/debug/symbolize.py crates/cli/src/debug/symbolize.rs
+tools/debug/vail_probe.py crates/cli/src/debug/vail_probe.rs
+crates/gpud/scripts/snap2png.py crates/gpud/src/snap.rs
+crates/gpud/scripts/trace-summary.py crates/gpud/src/trace_summary.rs
+tests/stress/summary.py crates/cli/src/debug/stress_summary.rs
+tests/host/user_return_check.py crates/cli/src/debug/user_return.rs
+tests/tools/test_shots.py crates/shots/tests/series.rs
+tests/tools/test_shots_to_png.py crates/shots/tests/migrate.rs
+tests/tools/test_fbshot.py crates/cli/tests/fbshot.rs
+tests/tools/test_flush_trace.py crates/cli/src/debug/flush_trace.rs
+tests/tools/test_vail_probe.py crates/cli/src/debug/vail_probe.rs
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot
@@ -84,7 +103,7 @@ gpu/remote/ - 7d7fe9dd78
 gpu/remote/README.md crates/gpud/README.md
 gpu/remote/capture_ring.c tools/macos/capture_ring.c
 gpu/remote/capture_ring.h tools/macos/capture_ring.h
-gpu/remote/scripts/snap2png.py crates/gpud/scripts/snap2png.py
+gpu/remote/scripts/snap2png.py crates/gpud/src/snap.rs
 gpu/remote/scripts/test-alloc-churn.sh crates/gpud/scripts/test-alloc-churn.sh
 gpu/remote/scripts/test-loopback.sh crates/gpud/scripts/test-loopback.sh
 gpu/remote/test/bench.c crates/gpud-loopclient/tests/c/bench.c
