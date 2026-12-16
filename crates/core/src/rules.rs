@@ -32,6 +32,16 @@ pub const PINS: &[(&str, &str)] = &[
     ("UNIFIEDLOGS_COMMIT", "8d543d98acdee2ecb6aecdad7044b304f8378ec6"), // main of 2025 (docs/debugging.md); Apache-2.0
 ];
 
+/// The aria2c `beringia toolchain setup` downloads the macOS SDK and the CommandLineTools package with: a static
+/// x86_64 Linux build of aria2 (musl, OpenSSL), the release asset of abcfy2/aria2-static-build, checked by its size
+/// and sha256 before it is unpacked. Not a variable, and never a system aria2c: one pinned tool. aria2 is
+/// GPL-2.0-or-later with an OpenSSL exception (NOTICE.md).
+pub const ARIA2C_VERSION: &str = "1.37.0";
+pub const ARIA2C_URL: &str =
+    "https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-x86_64-linux-musl_static.zip";
+pub const ARIA2C_SIZE: u64 = 5_407_608;
+pub const ARIA2C_SHA256: &str = "e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a";
+
 /// The macOS build Beringia targets when nothing says otherwise.
 pub fn macos_build() -> &'static str {
     PINS.iter()

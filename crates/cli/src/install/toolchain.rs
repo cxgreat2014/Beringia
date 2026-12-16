@@ -11,7 +11,8 @@
 //! the kext runtime (`libclang_rt.cc_kext*.a`, [`extract_kext_runtime`]; Darling, which DroidVM runs that compiler in,
 //! is not used). Its darwin-tool.py, the Darwin tools' adapter, is `beringia` itself (`crate::darwin`): the shims step
 //! links the tools to this program. Beringia adds cctools/MIG for the x86_64-apple-darwin target, the tools configured
-//! for x86_64, and the make configuration XNU's build reads.
+//! for x86_64, and the make configuration XNU's build reads. The SDK and the package are downloaded with a pinned static
+//! aria2c ([`aria2c_from`]; the pin is in the rules), itself fetched with curl.
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -20,7 +21,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use beringia_core::Env;
+use beringia_core::{rules, Env};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -38,10 +39,11 @@ pub const STEPS: [&str; 7] = [
 
 /// The host packages XNU's build needs. gawk: XNU's makesyscalls.sh writes "\(" in printf strings, which gawk (like
 /// macOS's awk) prints as "(" and mawk, Ubuntu's default awk, prints with the backslash: init_sysent.c then does not
-/// compile. aria2: the downloads ([`download`]). No Python: nothing of the toolchain runs it.
+/// compile. curl: the pinned aria2c's archive, which then downloads the rest ([`download`]); no system aria2c is
+/// used. No Python: nothing of the toolchain runs it.
 pub const PACKAGES: &str =
     "git make cmake ninja-build clang-21 llvm-21 lld-21 autoconf automake libtool bison flex m4 \
-gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio aria2";
+gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio curl";
 
 fn status(c: &mut Command, what: &str) -> Result<(), String> {
     match c.status() {
@@ -398,7 +400,7 @@ fn droidvm(c: &Ctx, url: &str, commit: &str) -> Result<(), String> {
         .get("macosx-sdk")
         .ok_or("env.lock.json: no downloads.macosx-sdk")?;
     println!("macOS SDK: {}", sdk.url);
-    macos_sdk(&c.dv, sdk, &download)?;
+    macos_sdk(&c.dv, sdk, &|url, to| download(&c.tc, url, to))?;
     let ios = lock.git("ios-sdks")?;
     println!("iPhoneOS SDK: {} at {}", ios.url, ios.commit);
     pinned(&c.dv.join(&ios.path), &ios.pin()?)?;
@@ -552,13 +554,57 @@ fn cctools(c: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-/// A download to `to` (aria2c where there is one, else curl).
-fn download(url: &str, to: &Path) -> Result<(), String> {
+/// The pinned aria2c ([`rules::ARIA2C_URL`]) under `dir`, its archive fetched with curl when it is not there already,
+/// checked (size and sha256) and unpacked.
+fn aria2c(dir: &Path) -> Result<PathBuf, String> {
+    aria2c_from(
+        dir,
+        (rules::ARIA2C_URL, rules::ARIA2C_SIZE, rules::ARIA2C_SHA256),
+        &curl,
+    )
+}
+
+/// The aria2c of the archive `(url, size, sha256)` under `dir`: the archive kept when it is that file, else fetched
+/// by `get` and checked; its `aria2c` (the archive's only program) unpacked anew, executable, beside it.
+pub fn aria2c_from(
+    dir: &Path,
+    (url, size, sha256): (&str, u64, &str),
+    get: &dyn Fn(&str, &Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let archive = dir.join(url.rsplit('/').next().ok_or("no file name")?);
+    fetch(url, &archive, sha256, Some(size), get)?;
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", archive.display());
+    let f = fs::File::open(&archive).map_err(|e| err(&e))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| err(&e))?;
+    let mut entry = z.by_name("aria2c").map_err(|e| err(&e))?;
+    let (bin, partial) = (dir.join("aria2c"), dir.join("aria2c.new"));
+    let mut out = fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+    std::io::copy(&mut entry, &mut out).map_err(|e| err(&e))?;
+    drop(out);
+    fs::set_permissions(&partial, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    fs::rename(&partial, &bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+    Ok(bin)
+}
+
+/// A file fetched with curl (the pinned aria2c's archive).
+fn curl(url: &str, to: &Path) -> Result<(), String> {
+    status(
+        Command::new("curl")
+            .args(["-fsSL", "--retry", "3", "-o"])
+            .arg(to)
+            .arg(url),
+        &format!("downloading {url}"),
+    )
+}
+
+/// A download to `to` with the pinned aria2c (TOOLCHAIN/aria2/aria2c).
+fn download(tc: &Path, url: &str, to: &Path) -> Result<(), String> {
+    let aria2c = aria2c(&tc.join("aria2"))?;
     let dir = to.parent().ok_or("no directory")?;
     let name = to.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
     let _ = fs::remove_file(to);
-    let ok = if which("aria2c").is_some() {
-        Command::new("aria2c")
+    status(
+        Command::new(&aria2c)
             .args([
                 "-q",
                 "-x4",
@@ -567,20 +613,9 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
                 "-d",
             ])
             .arg(dir)
-            .args(["-o", &name, url])
-            .status()
-    } else {
-        Command::new("curl")
-            .args(["-fsSL", "--retry", "3", "-o"])
-            .arg(to)
-            .arg(url)
-            .status()
-    };
-    if ok.is_ok_and(|s| s.success()) {
-        Ok(())
-    } else {
-        Err(format!("downloading {url} failed"))
-    }
+            .args(["-o", &name, url]),
+        &format!("downloading {url}"),
+    )
 }
 
 /// The Darwin tools' configuration (`crate::darwin` reads it), keys in this order (darwin-tool.py's).
@@ -691,7 +726,9 @@ fn appleclang(c: &Ctx) -> Result<(), String> {
     let pkg = &lock.apple;
     let file = d.join(&pkg.file);
     println!("CommandLineTools package: {} ({} bytes)", pkg.url, pkg.size);
-    fetch(&pkg.url, &file, &pkg.sha256, Some(pkg.size), &download)?;
+    fetch(&pkg.url, &file, &pkg.sha256, Some(pkg.size), &|url, to| {
+        download(&c.tc, url, to)
+    })?;
     let n = extract_kext_runtime(&file, pkg.payload_offset, pkg.payload_length, &d.join("apple-tools"))?;
     println!("{n} files taken out");
     kext_runtime(&c.dv)
@@ -1186,6 +1223,77 @@ mod tests {
         // the right digest at the wrong size
         assert!(fetch("u", &to, &digest, Some(3), &serve(body.clone())).is_err());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A zip of these files, as the static aria2 builds' release assets are.
+    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, body) in files {
+            let o = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .unix_permissions(0o644);
+            z.start_file(*name, o).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn the_pinned_aria2c_is_checked_before_it_is_unpacked() {
+        let d = tmp("aria2c");
+        let program = b"#!/bin/sh\necho aria2 version 0.0\n";
+        let good = zip_of(&[("aria2c", program)]);
+        let (size, digest) = (good.len() as u64, sha256_hex(&good));
+        let url = "https://example.invalid/r/aria2-static.zip";
+        let gets = std::cell::Cell::new(0);
+        let serve = |bytes: Vec<u8>| {
+            let gets = &gets;
+            move |u: &str, p: &Path| -> Result<(), String> {
+                assert_eq!(u, url);
+                gets.set(gets.get() + 1);
+                fs::write(p, &bytes).map_err(|e| e.to_string())
+            }
+        };
+        // the wrong size, the wrong sha256: refused, nothing unpacked
+        let other = zip_of(&[("aria2c", b"#!/bin/sh\necho tampered\n")]);
+        let e = aria2c_from(&d, (url, size + 1, &digest), &serve(good.clone())).unwrap_err();
+        assert!(e.contains("size or sha256"), "{e}");
+        let e = aria2c_from(&d, (url, other.len() as u64, &digest), &serve(other)).unwrap_err();
+        assert!(e.contains("size or sha256"), "{e}");
+        assert!(!d.join("aria2c").exists() && !d.join("aria2-static.zip").exists());
+        // the pinned one: kept beside its archive, executable
+        let bin = aria2c_from(&d, (url, size, &digest), &serve(good.clone())).unwrap();
+        assert_eq!(bin, d.join("aria2c"));
+        assert_eq!(fs::read(&bin).unwrap(), program);
+        assert_eq!(fs::metadata(&bin).unwrap().permissions().mode() & 0o777, 0o755);
+        // through sh: another test's fork may still hold the file open for writing (ETXTBSY on exec)
+        let out = Command::new("sh").arg(&bin).output().unwrap();
+        assert_eq!(out.stdout, b"aria2 version 0.0\n");
+        // again: the archive is not fetched again, the program is unpacked anew
+        fs::write(&bin, "changed").unwrap();
+        aria2c_from(&d, (url, size, &digest), &serve(vec![])).unwrap();
+        assert_eq!((fs::read(&bin).unwrap(), gets.get()), (program.to_vec(), 3));
+        // an archive without the program
+        let none = zip_of(&[("README", b"x")]);
+        let e = aria2c_from(&d.join("n"), (url, none.len() as u64, &sha256_hex(&none)), &serve(none)).unwrap_err();
+        assert!(e.contains("aria2-static.zip"), "{e}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_aria2c_pin_is_one_release_asset() {
+        assert!(rules::ARIA2C_URL.starts_with("https://github.com/abcfy2/aria2-static-build/releases/download/"));
+        assert!(rules::ARIA2C_URL.contains(&format!("/{}/", rules::ARIA2C_VERSION)));
+        assert!(rules::ARIA2C_URL.ends_with("/aria2-x86_64-linux-musl_static.zip"));
+        assert_eq!(rules::ARIA2C_SHA256.len(), 64);
+        assert!(rules::ARIA2C_SHA256
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+        const { assert!(rules::ARIA2C_SIZE > 1_000_000) };
+        // no system aria2c: the host packages do not bring one
+        assert!(!PACKAGES.split_whitespace().any(|p| p == "aria2"));
+        assert!(PACKAGES.split_whitespace().any(|p| p == "curl"));
     }
 
     #[test]

@@ -175,6 +175,7 @@ fn the_release_is_the_programs_version() {
 
 /// G5c.3: what `beringia setup` runs on a new machine is in the runtime: 7z opens the KDK's disk image and openssl
 /// checks its package's signature (crates/cli/src/install/kdk.rs); the toolchain's host packages (beringia toolchain setup).
+/// No aria2: setup downloads with a pinned aria2c of its own.
 #[test]
 fn the_runtime_has_what_setup_runs() {
     use xtask::release::PACKAGES;
@@ -183,6 +184,9 @@ fn the_runtime_has_what_setup_runs() {
     ] {
         assert!(PACKAGES.contains(&p), "{p} is not in PACKAGES");
     }
+    // the toolchain's downloads: curl fetches the pinned static aria2c, which does the rest; no system aria2c
+    assert!(PACKAGES.contains(&"curl"));
+    assert!(!PACKAGES.contains(&"aria2"));
 }
 
 /// G5c.3: a run's network and Windows folders on a new machine (job g5c3-newmachine-7: "dnsmasq: command not

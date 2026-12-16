@@ -18,6 +18,16 @@
 | [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) v0.3.22 | GPL-2.0 | The APFS module the image tools mount with; a runtime package carries it built for its kernel |
 | [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) `8d543d9` | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | `unifiedlog_iterator`, a program of its own that decodes the hosted macOS's unified log for the harvest and the warm-up (`tools/debug/build-unifiedlog.sh`); a runtime package carries it with its license |
 
+## Programs `beringia setup` downloads and runs (pinned, neither committed nor in a release)
+
+- aria2c: [aria2](https://github.com/aria2/aria2) 1.37.0 (Copyright (C) 2006, 2019 Tatsuhiro Tsujikawa), GPL-2.0-or-later
+  with an exception for linking OpenSSL, as the static x86_64 Linux build of
+  [abcfy2/aria2-static-build](https://github.com/abcfy2/aria2-static-build) (its release asset; URL, size and sha256 in
+  `crates/core/src/rules.rs`). That build links in OpenSSL (Apache-2.0), zlib-ng (Zlib), libxml2 (MIT), SQLite (public
+  domain), c-ares (MIT) and libssh2 (BSD-3-Clause), as its `aria2c --version` lists them. `beringia toolchain setup`
+  keeps it under the toolchain directory and downloads the macOS SDK and the CommandLineTools package with it; aria2's
+  source is at the URL above.
+
 ## Reference project
 
 [xnulinux](https://github.com/AFK-surf/xnulinux) (Copyright (c) 2026 Heyang Zhou and contributors; GPL-2.0-only /

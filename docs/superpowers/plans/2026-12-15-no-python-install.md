@@ -89,23 +89,31 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 ### Task 3：DroidVM 的三个下载脚本改成 Rust
 
 `toolchain.rs` 的 droidvm、appleclang 两步不再调 Python，改为读 DroidVM 检出里的锁文件，自己做：
-- SDK：`DroidVM:configs/env.lock.json` 的 `downloads.macosx-sdk`——下载（aria2c，没有就先取静态版本，按用户 2026-12-13 的规定）、
+- SDK：`DroidVM:configs/env.lock.json` 的 `downloads.macosx-sdk`——下载（固定版本的静态 aria2c，见下）、
   核对 sha256、`tar -x`；`git.ios-sdks` 按固定提交检出（sparse、`--filter=blob:none`）。
 - Linux 工具源码：`DroidVM:compat/xnu-linux/linux/sources.json` 里不带 `sparse_path` 的各项，按固定提交检出并核对干净。
 - AppleClang 的内核运行库：`DroidVM:compat/xnu-linux/linux/appleclang-sources.json` 的 `apple` 一项——下载、核对大小与 sha256，
   从 `payload_offset` 处的 PBZX 负载（`crates/formats` 的 pbzx、cpio）只解出 `usr/lib/clang/*/lib/darwin/libclang_rt.cc_kext*.a`。
   不下载 Darling（我们不用）。`kext_runtime()` 照旧找 `libclang_rt.cc_kext.a`。
 
-检出的公共部分（init、remote、fetch 固定提交、检出、核对 HEAD）与现有 `refs()` 合成一个函数。测试：三个锁文件的解析
-（测试里现做的合成锁文件，形状与 `524d27b` 的相同、值是编的，仓库里不放 DroidVM 的文件——用户 2026-12-16 决定；另一条测试
-核对合成文件用到 `524d27b` 用到的每个键，每个键要么被读、要么列为不读）；PBZX 负载按文件名筛选（合成的小样本）。
+检出的公共部分（init、remote、fetch 固定提交、检出、核对 HEAD）与现有 `refs()` 合成一个函数。下载一律用一个固定的静态
+aria2c（用户 2026-12-16 决定：不用 apt 的 `aria2`，不用系统里的 aria2c，大文件不退回 curl）：`toolchain setup` 先用 curl 取
+一个静态 x86_64 Linux 构建（版本、URL、大小、sha256 像 `DROIDVM_COMMIT` 一样固定在 `crates/core/src/rules.rs`），核对大小与
+sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 和 CLT 包。测试：三个锁文件的解析（测试里现做的合成锁文件，形状与
+`524d27b` 的相同、值是编的，仓库里不放 DroidVM 的文件；另一条测试核对合成文件用到 `524d27b` 用到的每个键，每个键要么被读、
+要么列为不读）；PBZX 负载按文件名筛选（合成的小样本）；aria2c 固定版本的核对（合成的 zip：大小错、sha256 错、正确的，不联网）。
 
 - [x] 完成（2026-12-16，`0009944`）。`pinned()` 统一所有检出（含 `refs()`），锁里带 `also`、`submodules`、`am`、`apply`、
-  `ancestor` 的项拒绝（Beringia 取的项都没有）。下载：有 aria2c 用 aria2c，否则 curl；`aria2` 加进工具链的 `PACKAGES`，deps 一步
-  会装上，所以“先取静态版本”这一支没有写（偏离原文，未核实用户机器上 apt 能否装 aria2）。测试：合成的锁文件（原先的夹具
-  `crates/cli/tests/fixtures/droidvm-524d27b/` 是 DroidVM 的文件，已删），本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
+  `ancestor` 的项拒绝（Beringia 取的项都没有）。测试：本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
   做出来的 SDK 包解开一次，合成 PBZX/cpio 负载只解出 `libclang_rt.cc_kext*.a`（`crates/testdata` 加 `pbzx`、`cpio_odc`）。
   与 Python 版产出同一棵树，Task 5 在用户机器上核对（真下载 SDK 与 CLT 包没有在这里做）。
+- [x] 下载与夹具（用户 2026-12-16 决定）：下载只用固定的静态 aria2c——abcfy2/aria2-static-build 的 1.37.0 发布附件
+  `aria2-x86_64-linux-musl_static.zip`（5407608 字节，sha256 `e0a09b12…b499a`，`rules.rs` 的 `ARIA2C_*`），curl 取来、核对、
+  解到 `$BERINGIA_TOOLCHAIN/aria2/aria2c`；`aria2` 从工具链和发布包的 `PACKAGES` 都去掉（发布包里再没有用它的地方；
+  `cargo xtask release` 在构建机上用 aria2c 取基础镜像，那是构建机自己的，不变），工具链的清单加 `curl`。这个附件在这里
+  真下载过一次：大小与 sha256 与固定值相同，`aria2c --version` 是 1.37.0（静态链接，OpenSSL 3.6），并用它经 HTTPS 下载了同一
+  文件、sha256 一致。aria2 是 GPL-2.0-or-later 加 OpenSSL 例外，记在 NOTICE.md。DroidVM 的三个锁文件
+  （`crates/cli/tests/fixtures/droidvm-524d27b/`）删掉，测试改用现做的合成锁文件（见 Task 3 正文）。
 
 ### Task 4：发布包与清单
 
@@ -179,3 +187,5 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 - XNU 编译里有 Python 垫片之外的地方调 python（Task 6 的 strace 会暴露）：出现就按同样办法改，或在计划里加一项。
 - OpenStep 解析与 openstep_parser 行为不同（已知的差异见 Task 2，都按格式裁定）：XNU 编译里真读到的 OpenStep plist 是否落在
   这些差异里未核实，Task 5 的逐条比较与 plutil 输出比较能发现。
+- 静态 aria2c 的发布附件被上游替换（1.37.0 的附件发布于 2026-05-10，晚于 aria2 1.37.0 本身，说明重新上传过）：sha256 不符时
+  setup 报错停下，要重新固定。

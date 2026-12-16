@@ -13,6 +13,11 @@ from the KDK).
    artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user
    `beringia` and systemd. `xtask/src/release.rs` says what goes in and why. XNU, the kernel collection and the system
    image are built on the user's machine from what it downloads (`beringia setup`, `crates/cli/src/install/setup.rs`).
+   The package has no `aria2`: `beringia toolchain setup` fetches one pinned static aria2c with curl (aria2 1.37.0,
+   abcfy2/aria2-static-build's release asset, its URL, size and sha256 in `crates/core/src/rules.rs`), checks it and
+   keeps it under the toolchain directory (`aria2/aria2c`), then downloads the macOS SDK and the CommandLineTools
+   package with it. It is a third-party program the user's machine downloads and runs, not one the release carries;
+   its licence is in `NOTICE.md`.
 2. `beringia-ui.exe`: the control panel (`crates/app`). A running panel takes a newer published release
    (`crates/app/src/selfupdate.rs`, `docs/control-panel.md` "Updates"): the tag is `vX.Y.Z`, newer than the panel's
    version; the release carries `beringia-ui.exe` and a line for it in `SHA256SUMS`. With the program it fetches the

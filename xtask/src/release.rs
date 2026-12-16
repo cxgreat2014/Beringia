@@ -67,7 +67,6 @@ pub const PACKAGES: &[&str] = &[
     "openssl",
     "ca-certificates",
     "curl",
-    "aria2",
     "libvulkan1",
     "libpulse0",
     "libdrm2",
