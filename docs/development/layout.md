@@ -27,6 +27,8 @@ The documents write a location as the variable that holds it, not as one machine
 
 `~/wt/<name>` is one of the maintainer's worktrees ([ADR 0012](../adr/0012-trees-branches-and-run-locations.md)).
 A record quoted from a run (a `meta.txt`, a command's output) shows the maintainer's paths in the same form.
+`cargo xtask docs` (in CI) finds a home directory or the archive drive written out in a current document, and
+every relative link or anchor that leads nowhere in any of them.
 
 ## Build artifacts and manifests
 

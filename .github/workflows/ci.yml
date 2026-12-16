@@ -48,6 +48,7 @@ jobs:
         run: |
           sudo apt-get install -y libclang-dev   # bindgen, for cargo xtask bindings
           cargo xtask bindings --check           # crates/abi and crates/wire match native/include/beringia
+          cargo xtask docs                       # links, anchors, no machine's paths (docs/development/layout.md)
           cargo fmt --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked

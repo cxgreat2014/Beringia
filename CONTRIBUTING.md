@@ -19,7 +19,8 @@ Beringia is developed in the open; issues and pull requests are welcome.
 ## CI
 
 `.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `patches/xnu/series` applies, that the
-modules build against the runner's own kernel, and the Rust workspace: `cargo xtask bindings --check`, `cargo fmt --check`,
+modules build against the runner's own kernel, and the Rust workspace: `cargo xtask bindings --check`, `cargo xtask docs` (the Markdown files' links and anchors, and
+no machine's paths in the current documents), `cargo fmt --check`,
 `cargo clippy -D warnings` and `cargo test`. `.github/workflows/build.yml` runs one script of `scripts/ci/` per
 job, and each runs the same way on a developer's machine:
 
