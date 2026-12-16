@@ -18,11 +18,6 @@
 | [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) v0.3.22 | GPL-2.0 | The APFS module the image tools mount with; a runtime package carries it built for its kernel |
 | [macos-UnifiedLogs](https://github.com/mandiant/macos-UnifiedLogs) `8d543d9` | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | `unifiedlog_iterator`, a program of its own that decodes the hosted macOS's unified log for the harvest and the warm-up (`tools/debug/build-unifiedlog.sh`); a runtime package carries it with its license |
 
-## Code adapted from other projects
-
-- `crates/cli/tests/fixtures/droidvm-524d27b/` are three lock files of macOS-DroidVM at `524d27b` (URLs, commits and
-  digests; no code), the toolchain's tests read them as `beringia toolchain setup` does.
-
 ## Reference project
 
 [xnulinux](https://github.com/AFK-surf/xnulinux) (Copyright (c) 2026 Heyang Zhou and contributors; GPL-2.0-only /

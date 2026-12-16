@@ -97,12 +97,13 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
   不下载 Darling（我们不用）。`kext_runtime()` 照旧找 `libclang_rt.cc_kext.a`。
 
 检出的公共部分（init、remote、fetch 固定提交、检出、核对 HEAD）与现有 `refs()` 合成一个函数。测试：三个锁文件的解析
-（用 DroidVM `524d27b` 的真实文件做夹具，不含苹果的内容）；PBZX 负载按文件名筛选（合成的小样本）。
+（测试里现做的合成锁文件，形状与 `524d27b` 的相同、值是编的，仓库里不放 DroidVM 的文件——用户 2026-12-16 决定；另一条测试
+核对合成文件用到 `524d27b` 用到的每个键，每个键要么被读、要么列为不读）；PBZX 负载按文件名筛选（合成的小样本）。
 
 - [x] 完成（2026-12-16，`0009944`）。`pinned()` 统一所有检出（含 `refs()`），锁里带 `also`、`submodules`、`am`、`apply`、
   `ancestor` 的项拒绝（Beringia 取的项都没有）。下载：有 aria2c 用 aria2c，否则 curl；`aria2` 加进工具链的 `PACKAGES`，deps 一步
-  会装上，所以“先取静态版本”这一支没有写（偏离原文，未核实用户机器上 apt 能否装 aria2）。测试：DroidVM `524d27b` 三个锁文件做夹具
-  （`crates/cli/tests/fixtures/droidvm-524d27b/`），本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
+  会装上，所以“先取静态版本”这一支没有写（偏离原文，未核实用户机器上 apt 能否装 aria2）。测试：合成的锁文件（原先的夹具
+  `crates/cli/tests/fixtures/droidvm-524d27b/` 是 DroidVM 的文件，已删），本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
   做出来的 SDK 包解开一次，合成 PBZX/cpio 负载只解出 `libclang_rt.cc_kext*.a`（`crates/testdata` 加 `pbzx`、`cpio_odc`）。
   与 Python 版产出同一棵树，Task 5 在用户机器上核对（真下载 SDK 与 CLT 包没有在这里做）。
 

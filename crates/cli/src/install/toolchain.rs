@@ -839,8 +839,6 @@ fn makeconfig(c: &Ctx) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/droidvm-524d27b");
-
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("beringia-toolchain-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -911,69 +909,192 @@ mod tests {
         }
     }
 
+    /// Lock files of the shape DroidVM 524d27b's have (configs/env.lock.json, compat/xnu-linux/linux/sources.json,
+    /// appleclang-sources.json): every key its entries use, with made-up values. The names the toolchain looks up
+    /// (macosx-sdk, ios-sdks, the reference sources, apple) are the real ones; the rest are made up.
+    fn locks(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let env = serde_json::json!({
+            "comment": "made up",
+            "host": {"apt": ["make"], "python": {"version": "0.0", "pip": ["x"], "comment": "c"}, "llvm": {"version": "0", "bin": "/l"}, "rust": {"toolchain": "t", "components": ["c"]}},
+            "downloads": {
+                "macosx-sdk": {"url": "https://example.invalid/sdk/MacOSX1.2.sdk.tar.xz", "sha256": "11".repeat(32), "to": "tc/sdks/MacOSX1.2.sdk.tar.xz", "extract": "tc/sdks"},
+                "a-file": {"url": "https://example.invalid/a.py", "sha256": "22".repeat(32), "to": "out/a.py"}
+            },
+            "git": {
+                "ios-sdks": {"url": "https://example.invalid/sdks.git", "commit": "a1".repeat(20), "path": "tc/sdks/ios", "sparse": ["iPhoneOS9.9.sdk"], "check": {"iPhoneOS9.9.sdk/SDKSettings.json": "33".repeat(32)}},
+                "refer-libdispatch": {"url": "https://example.invalid/d.git", "commit": "b1".repeat(20), "tag": "d-1", "path": "out/refer-libdispatch"},
+                "refer-libplatform": {"url": "https://example.invalid/p.git", "commit": "b2".repeat(20), "tag": "p-1", "path": "out/refer-libplatform"},
+                "refer-AvailabilityVersions": {"url": "https://example.invalid/v.git", "commit": "b3".repeat(20), "tag": "v-1", "path": "out/refer-AvailabilityVersions"},
+                "with-comment": {"url": "u", "commit": "c1".repeat(20), "path": "p1", "comment": "c"},
+                "with-sparse": {"url": "u", "commit": "c2".repeat(20), "path": "p2", "sparse": ["a", "b"], "comment": "c"},
+                "with-patched": {"url": "u", "commit": "c3".repeat(20), "path": "p3", "patched": true, "comment": "c"},
+                "with-ancestor": {"url": "u", "commit": "c4".repeat(20), "path": "p4", "ancestor": true, "comment": "c"},
+                "with-also": {"url": "u", "commit": "c5".repeat(20), "path": "p5", "also": ["d1".repeat(20)], "comment": "c"},
+                "with-submodules": {"url": "u", "commit": "c6".repeat(20), "path": "p6", "submodules": ["m"], "comment": "c"},
+                "with-am": {"url": "u", "commit": "c7".repeat(20), "path": "p7", "am": "patches/x", "ancestor": true, "comment": "c"},
+                "with-apply": {"url": "u", "commit": "c8".repeat(20), "path": "p8", "apply": "patches/y", "comment": "c"}
+            },
+            "toolchain": {"linux": "tc/linux", "sdk": "tc/sdks/ios/iPhoneOS9.9.sdk", "container": "c", "image": "c:1", "bin26": {"native_compile": true, "drop_args": ["-x"], "extra_args": ["-y"]}},
+            "x12377": {"comment": "c", "patches": "p", "k27_tree": "e1".repeat(20), "series": ["s"]}
+        });
+        let sources = serde_json::json!({
+            "tool-b": {"url": "https://example.invalid/b.git", "commit": "f2".repeat(20)},
+            "tool-a": {"url": "https://example.invalid/a.git", "commit": "f1".repeat(20)},
+            "a-sdk-mirror": {"url": "https://example.invalid/m.git", "commit": "f3".repeat(20), "sparse_path": "X.sdk", "provenance": "p"}
+        });
+        let apple = serde_json::json!({
+            "apple": {"url": "https://example.invalid/pkg/Tools.pkg", "file": "Tools-1.pkg", "size": 123456789u64, "sha256": "44".repeat(32), "version": "1.0", "compiler_version": "clang 1", "catalog_toc_sha1": "55".repeat(20), "payload_offset": 4096u64, "payload_length": 123400000u64},
+            "darling": {"url": "https://example.invalid/d.zip", "file": "d.zip", "size": 1u64, "sha256": "66".repeat(32), "commit": "f4".repeat(20), "package_version": "0"}
+        });
+        let paths = (
+            dir.join("env.lock.json"),
+            dir.join("sources.json"),
+            dir.join("appleclang-sources.json"),
+        );
+        for (p, v) in [(&paths.0, &env), (&paths.1, &sources), (&paths.2, &apple)] {
+            fs::write(p, serde_json::to_string_pretty(v).unwrap()).unwrap();
+        }
+        paths
+    }
+
+    /// The keys 524d27b's lock files use, by kind of entry; each is read by the toolchain or deliberately not.
+    const READ: [(&str, &[&str]); 6] = [
+        ("env.lock.json", &["downloads", "git"]),
+        ("downloads.*", &["url", "sha256", "to", "extract"]),
+        (
+            "git.*",
+            &[
+                "url",
+                "commit",
+                "path",
+                "sparse",
+                "check",
+                "tag",
+                "also",
+                "submodules",
+                "am",
+                "apply",
+                "ancestor",
+            ],
+        ),
+        ("sources.json *", &["url", "commit", "sparse_path"]),
+        ("appleclang-sources.json", &["apple"]),
+        (
+            "apple",
+            &["url", "file", "size", "sha256", "payload_offset", "payload_length"],
+        ),
+    ];
+    const NOT_READ: [(&str, &[&str]); 6] = [
+        ("env.lock.json", &["comment", "host", "toolchain", "x12377"]),
+        ("downloads.*", &[]),
+        ("git.*", &["comment", "patched"]),
+        ("sources.json *", &["provenance"]),
+        ("appleclang-sources.json", &["darling"]),
+        ("apple", &["version", "compiler_version", "catalog_toc_sha1"]),
+    ];
+
+    #[test]
+    fn the_synthetic_locks_use_every_key_524d27b_s_do_and_no_other() {
+        let d = tmp("lockshape");
+        let (env, sources, apple) = locks(&d);
+        let json = |p: &Path| -> serde_json::Value { serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap() };
+        let (env, sources, apple) = (json(&env), json(&sources), json(&apple));
+        let keys = |vs: Vec<&serde_json::Value>| -> std::collections::BTreeSet<String> {
+            vs.iter().flat_map(|v| v.as_object().unwrap().keys().cloned()).collect()
+        };
+        fn all(m: &serde_json::Value) -> Vec<&serde_json::Value> {
+            m.as_object().unwrap().values().collect()
+        }
+        let seen = [
+            keys(vec![&env]),
+            keys(all(&env["downloads"])),
+            keys(all(&env["git"])),
+            keys(all(&sources)),
+            keys(vec![&apple]),
+            keys(vec![&apple["apple"]]),
+        ];
+        for ((kind, read), ((_, not_read), seen)) in READ.iter().zip(NOT_READ.iter().zip(seen)) {
+            let want: std::collections::BTreeSet<String> =
+                read.iter().chain(not_read.iter()).map(|k| k.to_string()).collect();
+            assert_eq!(seen, want, "{kind}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn droidvm_s_locks_read_as_its_scripts_read_them() {
-        let lock: EnvLock = read_lock(&Path::new(FIXTURES).join("env.lock.json")).unwrap();
+        let d = tmp("locks");
+        let (env, sources, apple) = locks(&d);
+        let lock: EnvLock = read_lock(&env).unwrap();
         let sdk = &lock.downloads["macosx-sdk"];
-        assert_eq!(
-            sdk.url,
-            "https://github.com/joseluisq/macosx-sdks/releases/download/26.1/MacOSX26.1.sdk.tar.xz"
-        );
-        assert_eq!(
-            sdk.sha256,
-            "beee7212d265a6d2867d0236cc069314b38d5fb3486a6515734e76fa210c784c"
-        );
+        assert_eq!(sdk.url, "https://example.invalid/sdk/MacOSX1.2.sdk.tar.xz");
+        assert_eq!(sdk.sha256, "11".repeat(32));
         assert_eq!(
             (sdk.to.as_str(), sdk.extract.as_deref()),
-            ("toolchains/sdks/MacOSX26.1.sdk.tar.xz", Some("toolchains/sdks"))
+            ("tc/sdks/MacOSX1.2.sdk.tar.xz", Some("tc/sdks"))
         );
-        assert_eq!(unpacked_name(&sdk.to), "MacOSX26.1.sdk");
+        assert_eq!(unpacked_name(&sdk.to), "MacOSX1.2.sdk");
+        assert_eq!(lock.downloads["a-file"].extract, None);
         let ios = lock.git("ios-sdks").unwrap().pin().unwrap();
-        assert_eq!(ios.commit, "ad607cb07fe4ad1c9b91cf970bd228c2a9253207");
+        assert_eq!(ios.commit, "a1".repeat(20));
         assert_eq!(
             (ios.sparse.clone(), ios.blobless, ios.clean),
-            (vec!["iPhoneOS26.5.sdk".to_string()], true, false)
+            (vec!["iPhoneOS9.9.sdk".to_string()], true, false)
         );
-        assert_eq!(
-            ios.check["iPhoneOS26.5.sdk/SDKSettings.json"],
-            "6d01ffc01efe09ccb1bbaf5e90a96a34b07bfe049ee77e7352303984193f83f0"
-        );
+        assert_eq!(ios.check["iPhoneOS9.9.sdk/SDKSettings.json"], "33".repeat(32));
+        assert_eq!(lock.git["ios-sdks"].path, "tc/sdks/ios");
         for name in REFS {
-            let p = lock.git(name).unwrap().pin().unwrap();
+            let e = lock.git(name).unwrap();
+            assert!(e.tag.is_some() && e.path.ends_with(name), "{name}");
+            let p = e.pin().unwrap();
             assert!(p.sparse.is_empty() && !p.blobless && p.check.is_empty(), "{name}");
             assert_eq!(p.commit.len(), 40, "{name}");
         }
+        assert!(lock.git("nope").is_err());
+        // a comment or patched: checked out as pinned
+        for name in ["with-comment", "with-patched"] {
+            assert!(lock.git(name).unwrap().pin().is_ok(), "{name}");
+        }
+        assert_eq!(lock.git("with-sparse").unwrap().pin().unwrap().sparse, ["a", "b"]);
         // what setup-env.py would also do and Beringia does not: refused, not ignored
         for (name, key) in [
-            ("linux-apfs-rw", "\"am\""),
-            ("edk2", "\"submodules\""),
-            ("apfsprogs", "\"apply\""),
+            ("with-ancestor", "\"ancestor\""),
+            ("with-also", "\"also\""),
+            ("with-submodules", "\"submodules\""),
+            ("with-am", "\"am\""),
+            ("with-apply", "\"apply\""),
         ] {
             assert!(lock.git(name).unwrap().pin().unwrap_err().contains(key), "{name}");
         }
 
-        let sources: Sources = read_lock(&Path::new(FIXTURES).join("sources.json")).unwrap();
+        let sources: Sources = read_lock(&sources).unwrap();
         let fetched: Vec<(&str, Pin)> = linux_sources(&sources);
         assert_eq!(
-            fetched.iter().map(|(n, p)| (*n, p.commit.as_str())).collect::<Vec<_>>(),
+            fetched
+                .iter()
+                .map(|(n, p)| (*n, p.url.as_str(), p.commit.clone()))
+                .collect::<Vec<_>>(),
             [
-                ("bootstrap_cmds-linux", "f337e600741638896fb6056ce87c6479f74b89a3"),
-                ("cctools-port-linux", "e101a6940dcb5988808a16626bc43851f00dc05f")
+                ("tool-a", "https://example.invalid/a.git", "f1".repeat(20)),
+                ("tool-b", "https://example.invalid/b.git", "f2".repeat(20))
             ]
         );
         assert!(fetched
             .iter()
             .all(|(_, p)| p.blobless && p.clean && p.sparse.is_empty()));
 
-        let apple: AppleClang = read_lock(&Path::new(FIXTURES).join("appleclang-sources.json")).unwrap();
+        let apple: AppleClang = read_lock(&apple).unwrap();
         let a = &apple.apple;
-        assert_eq!((a.file.as_str(), a.size), ("CLTools-052-59890.pkg", 565536039));
-        assert_eq!((a.payload_offset, a.payload_length), (130201, 565404708));
-        assert_eq!(
-            a.sha256,
-            "3812e6cce85d90f2a142440628a56ececd90d7fcb2ebfb35cc2faee3d81bd6ab"
-        );
-        assert!(a.url.ends_with("/CLTools_Executables.pkg"));
+        assert_eq!(a.url, "https://example.invalid/pkg/Tools.pkg");
+        assert_eq!((a.file.as_str(), a.size), ("Tools-1.pkg", 123456789));
+        assert_eq!((a.payload_offset, a.payload_length), (4096, 123400000));
+        assert_eq!(a.sha256, "44".repeat(32));
+        // a lock that is not JSON, or lacks what is read
+        fs::write(d.join("bad.json"), "{").unwrap();
+        assert!(read_lock::<EnvLock>(&d.join("bad.json")).is_err());
+        fs::write(d.join("bad.json"), r#"{"downloads": {}}"#).unwrap();
+        assert!(read_lock::<EnvLock>(&d.join("bad.json")).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
