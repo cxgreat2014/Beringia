@@ -22,7 +22,7 @@
 //!   written `<project>:<path>`, which is no repository path. A path that is not there: docs/paths-moved.txt of the
 //!   repository (# comments and blank lines allowed) has one of, per line,
 //!   - "<old path> <new path>": the file moved, or this replaced it; a reference to the old path is ok if the new
-//!     one exists;
+//!     one exists, or if another line accounts for the new one (moved again, or removed), up to 8 lines in a row;
 //!   - "<old path> - <commit>": the commit removed it, with nothing in its place; ok if the path (or, for a program,
 //!     its source) exists in the commit's first parent and not in the commit;
 //!   - "<path> never": a plan named it and it was never made; ok if no commit of HEAD's history touches it.
@@ -331,7 +331,13 @@ fn moved_entry<'a>(moved: &'a HashMap<String, Moved>, target: &'a str) -> Option
 }
 
 fn path_check(repo: &Path, doc_dir: &Path, word: &str, moved: &HashMap<String, Moved>) -> Check {
-    let target = strip_line_suffix(word);
+    follow(repo, doc_dir, strip_line_suffix(word), moved, 0)
+}
+
+/// How many "<old> <new>" lines one reference may pass through (a path moved, then moved or removed again).
+const MAX_MOVES: usize = 8;
+
+fn follow(repo: &Path, doc_dir: &Path, target: &str, moved: &HashMap<String, Moved>, moves: usize) -> Check {
     if found(repo, doc_dir, target) {
         return Check::Known(true);
     }
@@ -343,7 +349,10 @@ fn path_check(repo: &Path, doc_dir: &Path, word: &str, moved: &HashMap<String, M
             } else {
                 format!("{new}{rest}")
             };
-            Check::Known(exists(repo, &new))
+            if moves + 1 >= MAX_MOVES {
+                return Check::Known(exists(repo, &new));
+            }
+            follow(repo, repo, &new, moved, moves + 1)
         }
         Some((Moved::Removed(commit), _)) => Check::Removed {
             commit: commit.clone(),

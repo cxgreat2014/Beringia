@@ -193,6 +193,38 @@ fn moved_path_must_lead_to_a_file() {
     assert_eq!(refs(&f.scan(&[&p]), Kind::Path), v(&[("tools/old.py", false)]));
 }
 
+/// A path that moved and then moved again or was removed: the lines are followed one after another.
+#[test]
+fn moved_path_followed_through_later_lines() {
+    let f = setup();
+    write(&f.repo.join("tools/gone/b.py"), "b\n");
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "add"]);
+    git(&f.repo, &["rm", "-q", "-r", "tools/gone"]);
+    git(&f.repo, &["commit", "-q", "-m", "remove"]);
+    let rm = git(&f.repo, &["rev-parse", "--short", "HEAD"]);
+    f.moved(&format!(
+        "tools/first.py tools/second.py\ntools/second.py tools/a.py\n\
+         tools/old/b.py tools/gone/b.py\ntools/old/c.py tools/gone/c.py\ntools/gone/ - {rm}\n\
+         tools/loop1.py tools/loop2.py\ntools/loop2.py tools/loop1.py\n\
+         tools/lost.py tools/second-lost.py\n"
+    ));
+    let p = f.doc(
+        "`tools/first.py` `tools/old/b.py` `tools/old/c.py` `tools/loop1.py` `tools/lost.py`\n",
+        "doc.md",
+    );
+    assert_eq!(
+        refs(&f.scan(&[&p]), Kind::Path),
+        v(&[
+            ("tools/first.py", true),
+            ("tools/old/b.py", true),
+            ("tools/old/c.py", false),
+            ("tools/loop1.py", false),
+            ("tools/lost.py", false)
+        ])
+    );
+}
+
 #[test]
 fn moved_list_rejects_malformed_lines() {
     let f = setup();
