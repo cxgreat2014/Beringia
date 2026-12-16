@@ -317,7 +317,8 @@ apple_scripts() {
 		if [ "$x" = "$y" ]; then echo "same: availability $a (${y##*rc })"; else echo "DIFFERENT: availability $a"; fi
 	done
 	# vm_sanitize_enforcement.py where the build ran it: osfmk/mach's MIG servers
-	mach=$(find "$BASE/build/xnu/obj" -name mach_vm_server.h -path '*osfmk/mach/*' -printf '%h\n' -quit 2> /dev/null)
+	# (in the kernel's object directory: obj/CONFIG_ARCH/osfmk/CONFIG/mach)
+	mach=$(find "$BASE/build/xnu/obj" -name mach_vm_server.h -path '*/osfmk/*' -printf '%h\n' -quit 2> /dev/null)
 	if [ -n "$mach" ]; then
 		local servers
 		servers=$(cd "$mach" && find . -maxdepth 1 -name '*_server.c' -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')
