@@ -49,6 +49,11 @@ jobs:
           sudo bash "$RUNNER_TEMP/llvm.sh" 21
           sudo apt-get install -y clang-21 lld-21 llvm-21 glslang-tools ninja-build python3-venv
           rustup target add x86_64-apple-darwin
+      # scripts/lib/env.sh asks the beringia program for the configuration (crates/core/src/rules.rs); a developer has it
+      # from cargo xtask build, a runner builds it here (env.sh also takes target/debug/beringia)
+      - name: the beringia program
+        if: steps.sdk.outputs.have == '1'
+        run: cargo build --locked -q -p beringia
       # Caches hold open source only: the upstream sources, LLVM's own libraries built for macOS, cargo's registry.
       - name: cache the fetched sources
         if: steps.sdk.outputs.have == '1'
@@ -89,6 +94,10 @@ jobs:
         run: |
           echo "BERINGIA_WORK=$RUNNER_TEMP/beringia-work" >> "$GITHUB_ENV"
           sudo apt-get install -y bc bison flex libelf-dev libssl-dev cpio dwarves
+      # scripts/lib/env.sh asks the beringia program for the configuration (crates/core/src/rules.rs); a developer has it
+      # from cargo xtask build, a runner builds it here (env.sh also takes target/debug/beringia)
+      - name: the beringia program
+        run: cargo build --locked -q -p beringia
       # The prepared tree (headers, configuration, built scripts and objtool, vmlinux's symbols; GPL-2.0)
       - name: cache the WSL2 kernel tree
         uses: actions/cache@v4
@@ -104,6 +113,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      # scripts/lib/env.sh asks the beringia program for the configuration (crates/core/src/rules.rs); a developer has it
+      # from cargo xtask build, a runner builds it here (env.sh also takes target/debug/beringia)
+      - name: the beringia program
+        run: cargo build --locked -q -p beringia
       - name: test
         run: bash scripts/ci/userspace.sh "$RUNNER_TEMP/userspace"
       - name: logs
