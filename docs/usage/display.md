@@ -118,7 +118,7 @@ A run of the software display path (`beringia experiment`, `beringia demo chrome
 framebuffer while it is up (`--keep-running` keeps XNU running after the last screenshot):
 
 ```sh
-sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
+sudo -E beringia-viewer                             # live window (crates/viewer); the Windows key is Command, Alt is Option
 sudo beringia input text "hello"                    # or script the keyboard and pointer
 sudo beringia input scroll down 5                   # and the wheel (up, down, left, right; notches, fractions too)
 sudo beringia debug fbshot out.png                  # one screenshot

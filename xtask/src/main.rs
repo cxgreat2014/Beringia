@@ -5,8 +5,10 @@
 //!   `$BERINGIA_BUILD/target` (all targets share it; cargo keeps each triple apart). The build root is the
 //!   configuration's (beringia-core: the environment, local.env, the user's configuration), as every script's.
 //!   Then `$ROOT/target/beringia` links to the `beringia` it built, which scripts/lib/env.sh asks for the
-//!   configuration (`beringia env --shell`).
-//! - `install`: `/usr/local/bin/beringia`, a link to that link, so that `sudo beringia` finds it (through sudo).
+//!   configuration (`beringia env --shell`), and `$ROOT/target/beringia-viewer` to the software display path's window
+//!   (crates/viewer) beside it.
+//! - `install`: `/usr/local/bin/beringia` and `/usr/local/bin/beringia-viewer`, links to those links, so that sudo
+//!   finds them.
 //! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
 //! - `icons [--check]`: crates/icon's ICO and PNGs, rendered from its SVGs (xtask::icons).
 //! - `docs`: the Markdown files' links and anchors, and no machine's paths in the current documents (xtask::docs).
@@ -125,7 +127,7 @@ fn build(rest: &[String]) -> i32 {
         }
     };
     if code == 0 {
-        if let Err(e) = link_cli(&target, rest) {
+        if let Err(e) = link_programs(&target, rest) {
             eprintln!("xtask: {e}");
             return 1;
         }
@@ -133,57 +135,70 @@ fn build(rest: &[String]) -> i32 {
     code
 }
 
-/// `$ROOT/target/beringia` -> the `beringia` this build made (release with `--release` or `-r`, else debug), when it
-/// made one: env.sh finds the program there before the build root is known (local.env says where that is).
-fn link_cli(target: &std::path::Path, args: &[String]) -> Result<(), String> {
+/// The programs linked into `$ROOT/target` (and from there into /usr/local/bin): the command, and the software display
+/// path's window, which sudo runs by name too.
+const LINKED: [&str; 2] = ["beringia", "beringia-viewer"];
+
+/// `$ROOT/target/PROGRAM` -> the PROGRAM this build made (release with `--release` or `-r`, else debug), for each it
+/// made: env.sh finds the command there before the build root is known (local.env says where that is).
+fn link_programs(target: &std::path::Path, args: &[String]) -> Result<(), String> {
     let profile = if args.iter().any(|a| a == "--release" || a == "-r") {
         "release"
     } else {
         "debug"
     };
-    let built = target.join(profile).join("beringia");
-    if !built.is_file() {
-        return Ok(());
+    for name in LINKED {
+        let built = target.join(profile).join(name);
+        if !built.is_file() {
+            continue;
+        }
+        let dir = root().join("target");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let link = dir.join(name);
+        let tmp = dir.join(format!(".{name}.link"));
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(&built, &tmp)
+            .and_then(|()| std::fs::rename(&tmp, &link))
+            .map_err(|e| format!("{}: {e}", link.display()))?;
     }
-    let dir = root().join("target");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let link = dir.join("beringia");
-    let tmp = dir.join(".beringia.link");
-    let _ = std::fs::remove_file(&tmp);
-    std::os::unix::fs::symlink(&built, &tmp)
-        .and_then(|()| std::fs::rename(&tmp, &link))
-        .map_err(|e| format!("{}: {e}", link.display()))
+    Ok(())
 }
 
-/// `/usr/local/bin/beringia` -> `$ROOT/target/beringia` (through sudo when not root).
+/// `/usr/local/bin/PROGRAM` -> `$ROOT/target/PROGRAM` (through sudo when not root), for the command and, when it was
+/// built, the viewer.
 fn install() -> i32 {
     let link = root().join("target/beringia");
     if !link.exists() {
         eprintln!("xtask: no {}: cargo xtask build --release first", link.display());
         return 1;
     }
-    let mut c = Command::new("ln");
-    c.args(["-sfn"]).arg(&link).arg("/usr/local/bin/beringia");
-    // SAFETY: geteuid has no preconditions.
-    let status = if unsafe { libc::geteuid() } == 0 {
-        c.status()
-    } else {
-        Command::new("sudo")
-            .arg("ln")
-            .arg("-sfn")
-            .arg(&link)
-            .arg("/usr/local/bin/beringia")
-            .status()
-    };
-    match status {
-        Ok(s) if s.success() => {
-            println!("/usr/local/bin/beringia -> {}", link.display());
-            0
+    for name in LINKED {
+        let link = root().join("target").join(name);
+        if !link.exists() {
+            continue;
         }
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("xtask: ln: {e}");
-            1
+        let dest = format!("/usr/local/bin/{name}");
+        let mut c = Command::new("ln");
+        c.args(["-sfn"]).arg(&link).arg(&dest);
+        // SAFETY: geteuid has no preconditions.
+        let status = if unsafe { libc::geteuid() } == 0 {
+            c.status()
+        } else {
+            Command::new("sudo")
+                .arg("ln")
+                .arg("-sfn")
+                .arg(&link)
+                .arg(&dest)
+                .status()
+        };
+        match status {
+            Ok(s) if s.success() => println!("{dest} -> {}", link.display()),
+            Ok(s) => return s.code().unwrap_or(1),
+            Err(e) => {
+                eprintln!("xtask: ln: {e}");
+                return 1;
+            }
         }
     }
+    0
 }

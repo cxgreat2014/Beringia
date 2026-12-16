@@ -39,7 +39,7 @@ builders itself:
 
 ```sh
 cargo xtask build --release   # the beringia command (and the other Rust programs) into $BERINGIA_BUILD/target
-cargo xtask install           # once: /usr/local/bin/beringia -> the tree's target/beringia (sudo; the panel and sudo find it)
+cargo xtask install           # once: /usr/local/bin/beringia -> the tree's target/beringia (sudo; the panel and sudo find it), and beringia-viewer likewise
 beringia toolchain setup      # Darwin cross toolchain (cctools/ld64, MIG, SDK, KDK headers)
 scripts/host/wsl-kernel.sh      # build the running WSL2 kernel's source (the modules need its symbol versions)
 beringia xnu prepare          # fetch xnu-12377.121.6 and apply patches/xnu/series

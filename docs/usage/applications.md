@@ -15,7 +15,7 @@ scripts/apps/fetch-chrome.sh                       # as your user: $BERINGIA_WOR
 make -C native/linux/host KDIR=$LINUX_KDIR && make -C native/linux/loader KDIR=$LINUX_KDIR   # as your user, just before the run
 sudo beringia demo chrome [URL]              # default: the offline test page tools/macos/beringia.html
 sudo env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
-     python3 -I tools/input/viewer.py              # the macOS screen in a window on the Windows desktop
+     beringia-viewer                               # the macOS screen in a window on the Windows desktop
 sudo beringia stop --run && sudo beringia net down
 ```
 
@@ -32,9 +32,10 @@ sudo beringia stop --run && sudo beringia net down
 - Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
   (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
   stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.
-- Drive it from `tools/input/viewer.py`, or script it: `sudo beringia input key cmd down`, `key l`, `key cmd up`,
+- Drive it from `beringia-viewer` (`crates/viewer`; `cargo xtask build` and `cargo xtask install` put it beside
+  `beringia`), or script it: `sudo beringia input key cmd down`, `key l`, `key cmd up`,
   `text https://www.baidu.com`, `key return`.
-- `viewer.py` keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
+- `beringia-viewer` keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
   idle distribution and would take the viewer and the network with it.
 - Options after the URL go to `beringia experiment` as they are (`--do "250:..."`, actions while the run goes), and
   `BERINGIA_CHROME_SHOTS` replaces the screenshot times (default `120,240,360,480`).

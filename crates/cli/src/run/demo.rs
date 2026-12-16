@@ -362,8 +362,14 @@ pub fn run_chrome(env: &beringia_core::Env, sys: &super::sys::Sys, args: &[Strin
     } else {
         format!("BERINGIA_INSTANCE={bi} ")
     };
+    // the window is built beside this program (cargo xtask build); else the name, as cargo xtask install links it
+    let viewer = std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.join("beringia-viewer")))
+        .filter(|p| p.is_file())
+        .map_or_else(|| "beringia-viewer".to_string(), |p| p.display().to_string());
     log("running. Watch and use it on WSLg (as root):");
-    println!("  env {e}DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir python3 -I tools/input/viewer.py");
+    println!("  env {e}DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir {viewer}");
     println!("End it: {e}beringia stop --run && {e}beringia net down");
     Ok(())
 }

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-viewer: the software display path's window on Linux (WSLg or any X11/Wayland display): /dev/beringia-fb shown,
+# the keyboard and pointer written to /dev/beringia-input (was tools/input/viewer.py). egui drawn with glow, on winit
+# directly rather than through eframe: egui's events have no modifier keys and no Super on Linux, which is Command.
+[package]
+name = "beringia-viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "beringia-viewer"
+path = "src/main.rs"
+
+[dependencies]
+beringia-input = { path = "../input" }
+beringia-perf = { path = "../perf" }
+egui = "0.38"
+egui_glow = { version = "0.38", features = ["winit", "x11", "wayland"] }
+glow = "0.17"
+glutin = "0.32"
+glutin-winit = "0.5"
+winit = "0.30"
+
+[dev-dependencies]
+egui_kittest = "0.38"

@@ -35,6 +35,8 @@ the scripts under `scripts/` and `tools/`.
 | `audiod/` | `beringia-audiod` | The sound macOS plays (`/dev/beringia-audio`) to the desktop window's player on AF_VSOCK, or PulseAudio, loaded when used ([audiod/README.md](audiod/README.md)). |
 | `fsd/` | `beringia-fsd` | BeringiaFS's Linux server: Windows folders served to macOS's kext through `/dev/beringia-fs`, confined by `openat2`, as the drive's owner ([fsd/README.md](fsd/README.md)). |
 | `runs/` | `beringia-runs` | The runs and the evidence the docs cite: a run's log archive by content (`beringia debug logarchive`), the run ids, commits, paths and plans a document cites checked (`cargo xtask docs evidence`), old runs moved to the archive by the retention rule of ADR 0012 (`cargo xtask runs archive`). |
+| `input/` | `beringia-input` | The hosted macOS's input records (`struct beringia_input_event`, as `/dev/beringia-input` takes them) and the US-layout keys by name as HID usages: one copy for `beringia input` and beringia-viewer. |
+| `viewer/` | `beringia-viewer` | The software display path's window on WSLg or any X11/Wayland display: `/dev/beringia-fb` shown, the keyboard, pointer and wheel written to `/dev/beringia-input` (was `tools/input/viewer.py`). egui on glow and winit; `cargo xtask build` builds it beside `beringia`, `cargo xtask install` links it. Its records, frames and window content are tested without a display. |
 | `perf/` | `beringia-perf` | The offline analysers (`beringia perf TOOL`): a boot's phases on one clock (`boot-timeline`), a kernel trace second by second (`ktsum`), a spindump report (`spinsum`), macOS's top log (`topsum`), several runs' display numbers (`summary`), host call costs (`hcstats`), where a frame's time goes (`frame-budget`), a display acceptance run's rates (`rates`), the present trace (`present-trace`). Same arguments, output and exit status as the Python tools they replaced. |
 | `checks/` | `beringia-checks` | The checkers of a test's evidence (`beringia check TOOL`): the display acceptance verdict (`display-check`), a readback A/B (`readback-ab`), the display write path's (`display-write-check`), the boot UI continuity oracle (`boot-ui-check`), the framebuffer's grabs and comparisons (`fbcheck`), launchd's crashes and failed lookups in a unified log (`logcheck`), a warm login (`login-check`). Same arguments, output and exit status as the Python tools they replaced. |
 | `shots/` | `beringia-shots` | Screenshots as lossless PNGs and `frames.tsv` (the format: `src/lib.rs`), which gpud's present dump, the window's frame dump and `beringia debug fbshot` write; the older BMP and raw series read and migrated (`beringia debug shots-to-png`). GPL-2.0-or-later. |
@@ -94,7 +96,11 @@ Test data is made by the tests: no file of Apple's, and no piece of one, is in t
 | `bindgen` | 0.72 | BSD-3-Clause | `cargo xtask bindings`: Rust from the C headers |
 | `cbindgen` | 0.29 | MPL-2.0 | `cargo xtask bindings`: C headers from Rust |
 | `eframe`, `egui`, `egui_extras` | 0.38 | MIT OR Apache-2.0 | beringia-ui.exe's window and widgets |
-| `egui_kittest` | 0.38 | MIT OR Apache-2.0 | beringia-ui.exe's interface tests (tests only) |
+| `egui_kittest` | 0.38 | MIT OR Apache-2.0 | beringia-ui.exe's and beringia-viewer's interface tests (tests only) |
+| `egui_glow` | 0.38 | MIT OR Apache-2.0 | beringia-viewer's window: egui drawn with OpenGL (eframe's own part) |
+| `glow` | 0.17 | MIT OR Apache-2.0 OR Zlib | beringia-viewer's OpenGL calls |
+| `glutin`, `winit` | 0.32, 0.30 | Apache-2.0 | beringia-viewer's OpenGL context and window, and winit's own key events (eframe passes on egui's, which have no modifier keys) |
+| `glutin-winit` | 0.5 | MIT | beringia-viewer's OpenGL configuration for a winit window |
 | `log` | 0.4 | MIT OR Apache-2.0 | beringia-ui.exe's log |
 | `raw-window-handle` | 0.6 | MIT OR Apache-2.0 OR Zlib | beringia-ui.exe's Win32 window handle |
 | `tray-icon` | 0.28 | MIT OR Apache-2.0 | beringia-ui.exe's notification-area icon |

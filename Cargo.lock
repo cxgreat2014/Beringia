@@ -745,6 +745,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-viewer"
+version = "0.1.0"
+dependencies = [
+ "beringia-input",
+ "beringia-perf",
+ "egui",
+ "egui_glow",
+ "egui_kittest",
+ "glow",
+ "glutin",
+ "glutin-winit",
+ "winit",
+]
+
+[[package]]
 name = "beringia-windows"
 version = "0.1.0"
 dependencies = [
@@ -1551,6 +1566,7 @@ checksum = "b9a5431dcfd4e6df7a1fe48c2f00ecb7b82c330eb13ce38f0acc1f00bf53b696"
 dependencies = [
  "bytemuck",
  "egui",
+ "egui-winit",
  "glow",
  "log",
  "profiling",

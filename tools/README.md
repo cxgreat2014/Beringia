@@ -14,7 +14,7 @@
 
 With two instances ([../docs/adr/0009-two-instances.md](../docs/adr/0009-two-instances.md)), the tools take the
 instance from `BERINGIA_INSTANCE`: `beringia net` sets up `beringiaN` on 192.168.(77+N).0/24, `beringia input` (`-i N`),
-`viewer.py` and `beringia debug fbshot` (`--instance N`) and `fbperf` use `/dev/beringia-fbN` and
+`beringia-viewer` and `beringia debug fbshot` (`--instance N`) and `fbperf` use `/dev/beringia-fbN` and
 `/dev/beringia-inputN`, `fbperf.sh` and `chrome-set.sh` the instance's run directory. An explicit device path still
 wins.
 | `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing; `hcbench.c`, kernel-path microbenchmarks that also build for Linux), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py`; `metal-remote.sh` runs the Metal test on the CPU device and on the host's GPU in turns ([../gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified)) |
