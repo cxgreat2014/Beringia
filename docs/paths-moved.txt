@@ -72,6 +72,9 @@ tests/tools/test_flush_trace.py crates/cli/src/debug/flush_trace.rs
 tests/tools/test_vail_probe.py crates/cli/src/debug/vail_probe.rs
 # 2026-12-16: the input injector moved to Rust (ADR 0015, step 9b): beringia input.
 tools/input/inject.py crates/cli/src/input.rs
+# 2026-12-16: the software display path's viewer moved to Rust (ADR 0015, step 9b): beringia-viewer.
+tools/input/viewer.py crates/viewer/src/lib.rs
+tools/input/ crates/input/src/
 # 2026-12-16: tests/tools' Python tests of scripts, native code and patches moved to Rust tests, and two repository
 # tools to cargo xtask (ADR 0015, step 9b).
 tools/repo/tree_inventory.py xtask/src/tree_inventory.rs

@@ -32,7 +32,7 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   Windows side, the daemons, the entries, the image and the kernel's and the kernel collection's build); step 9 under
   way (2026-12-16: the docs' evidence check and the run archiver in `crates/runs`, the offline analysers in
   `crates/perf`; step 9b's evidence checkers in `crates/checks` and
-  debug tools as `beringia debug`, the input injector as `beringia input`, tests/tools' Python tests as Rust tests); steps 7 and 8 not started.
+  debug tools as `beringia debug`, the input injector as `beringia input` and the viewer as `beringia-viewer`, tests/tools' Python tests as Rust tests); steps 7 and 8 not started.
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
   second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
   memory doubled, and a window that never saw the relay's surface (both 2026-12-15, [current issues](docs/current-issues.md)).

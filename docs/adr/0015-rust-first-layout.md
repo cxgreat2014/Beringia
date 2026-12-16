@@ -260,12 +260,17 @@ PNG's bytes (another deflate; the pixels are the same), corrupt zlib data report
 did, built from `beringia_abi`'s `beringia_input_event` (generated from `native/include/beringia/abi.h`), so the record
 has one definition. Side by side on 381 inputs, the device's bytes, stdout and exit status are the same; where the
 script stopped with a traceback the Rust prints `beringia input: <message>` and exits 1. `tools/input/viewer.py`, the
-software display path's viewer (`beringia demo`, `beringia experiment` without gpud), stays in Python for now: it
-carries its own copy of the key tables, and a Rust port needs a window toolkit.
+software display path's window (`beringia demo`, `beringia experiment` without gpud), is `beringia-viewer`
+(`crates/viewer`): egui drawn with glow on winit, not through eframe, whose events carry no Super key (Command). The
+records and key names both use are `crates/input`. Replayed against the script's own classes on 367 event sequences
+and 16 frames, and driven side by side under Xvfb (570 records): the same bytes, but for the wheel's tilt buttons 6
+and 7, which now follow the script's own table (Tk 8.6 delivered them as vertical notches), and the order keys are
+released in on focus loss.
 
 | Before | Now |
 |---|---|
 | `tools/input/inject.py` | `beringia input` (`crates/cli/src/input.rs`, `crates/cli/tests/input.rs`) |
+| `tools/input/viewer.py` | `beringia-viewer` (`crates/viewer`, tests in `crates/viewer/tests/`); the shared records and key names in `crates/input` |
 
 ## Where things moved (step 9b, the tests of scripts and two repository tools, 2026-12-16)
 
