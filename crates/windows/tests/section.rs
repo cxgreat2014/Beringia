@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Opening the VAIL v2 section on Windows (src/section.rs, src/vail.rs): the test makes a pagefile section in this
 //! session's BaseNamedObjects and writes it as beringia-relay does; the checks of vail-map2.exe (the first phase of
-//! vail2_present_test.py; both in experiments/windows-display or removed), each with a test. Run by cargo xtask test-windows.
+//! vail2_present_test.py; both removed, see docs/paths-moved.txt), each with a test. Run by cargo xtask test-windows.
 #![cfg(windows)]
 mod common;
 

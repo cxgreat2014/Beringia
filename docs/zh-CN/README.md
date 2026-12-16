@@ -185,7 +185,6 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 | `scripts/` | GPL-2.0-only | 仍是 shell 的部分：主机准备（`scripts/host`）、产物构建（`scripts/build`）、CI（`scripts/ci`）、所有脚本都要 source 的环境（`scripts/lib/env.sh`）、预链接内核的 kext 清单、Chrome 的下载。工具链、XNU、内核集合和运行脚本已经变成 `beringia` 的子命令（迁移第 5、6 步） |
 | `tools/` | GPL-2.0-only、BSD-3-Clause（`tools/kc`） | 预链接内核、磁盘、调试、性能、输入、网络以及 macOS 内部用的工具 |
 | `tests/` | GPL-2.0-only | 测试和记录下来的结果 |
-| `experiments/` | 各文件自己的 | 归档的实验，不再构建和维护，留着是因为它们证明过的东西（[experiments/windows-display/README.md](../../experiments/windows-display/README.md)） |
 | `docs/` | GPL-2.0-only（图片见 [NOTICE.md](../../NOTICE.md)） | 设计、计划、ADR、安装指南、研究记录 |
 
 还不是 Rust 的部分按[迁移计划](../superpowers/plans/2026-12-13-rust-migration.md)的顺序迁移；`native/` 和 `patches/`

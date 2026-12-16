@@ -9,7 +9,7 @@
 //!   (`/home/NAME`, `C:\Users\NAME`, `/mnt/c/Users/NAME`) or the project's data on an external drive
 //!   (`/mnt/e/beringia-archive`). Placeholders
 //!   (`<you>`, `$HOME`) and the examples `me`, `Shared`, `Public` pass. Records of their day are left as written:
-//!   docs/research, docs/superpowers, docs/audit, docs/history.md and experiments/.
+//!   docs/research, docs/superpowers, docs/audit and docs/history.md.
 //!
 //! Prints one line per finding, `FILE:LINE: what`, then the count; exit 0 with none, 1 with some, 2 if git fails.
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,13 +17,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// Directories and files whose text is a record of its date: not checked for machine paths.
-const RECORDS: [&str; 5] = [
-    "docs/research/",
-    "docs/superpowers/",
-    "docs/audit/",
-    "docs/history.md",
-    "experiments/",
-];
+const RECORDS: [&str; 4] = ["docs/research/", "docs/superpowers/", "docs/audit/", "docs/history.md"];
 /// User names that are examples, not someone's machine.
 const EXAMPLE_USERS: [&str; 4] = ["me", "Shared", "Public", "Default"];
 

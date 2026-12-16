@@ -203,7 +203,6 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `scripts/` | GPL-2.0-only | What is still shell: host setup (`scripts/host`), the artifact build (`scripts/build`), CI (`scripts/ci`), the environment every script sources (`scripts/lib/env.sh`), the kext list of the prelinked kernel, Chrome's fetch. The toolchain, XNU, kernel-collection and run scripts became `beringia` commands (migration steps 5 and 6) |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |
-| `experiments/` | each file's | Archived experiments, not built or maintained, kept for what they proved ([experiments/windows-display/README.md](experiments/windows-display/README.md)) |
 | `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
 
 What is not Rust yet moves in the order of [the migration plan](docs/superpowers/plans/2026-12-13-rust-migration.md);
