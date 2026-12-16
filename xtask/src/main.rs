@@ -14,6 +14,10 @@
 //!   the files cite, each checked (beringia_runs::evidence).
 //! - `runs archive --runs DIR --dest DIR [--apply] [ID]...`: old runs moved to the archive by the retention rule,
 //!   never a cited or protected one (beringia_runs::archive; ADR 0012 D6).
+//! - `tree-inventory --canonical REPO TREE...`: the content of git trees that no ref of the canonical repository
+//!   reaches, before a tree is archived or deleted (xtask::tree_inventory).
+//! - `clean --work DIR [--runs DIR] [OPTIONS]`: the one-time cleanup of the work directory's old experiment
+//!   directories and runs, printed or (`--apply`) done (xtask::clean).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
@@ -31,6 +35,7 @@ const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xt
 cargo xtask bindings [--check] | cargo xtask icons [--check] | cargo xtask docs | \
 cargo xtask docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE... | \
 cargo xtask runs archive --runs DIR --dest DIR [OPTIONS] [ID]... | \
+cargo xtask tree-inventory --canonical REPO TREE... | cargo xtask clean --work DIR [OPTIONS] | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
@@ -46,6 +51,16 @@ fn main() {
         Some("docs") if args.len() == 1 => exit(xtask::docs::run(&root())),
         Some("docs") if args[1] == "evidence" => exit(evidence(&args[2..])),
         Some("runs") if args.len() > 1 && args[1] == "archive" => exit(archive(&args[2..])),
+        Some("tree-inventory") => exit(xtask::tree_inventory::main(
+            &args[1..],
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr(),
+        )),
+        Some("clean") => exit(xtask::clean::main(
+            &args[1..],
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr(),
+        )),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
         Some("macos") if args.len() == 1 => exit(xtask::macos::build(&root())),

@@ -5773,11 +5773,16 @@ version = "0.1.0"
 dependencies = [
  "beringia-core",
  "beringia-icon",
+ "beringia-perf",
  "beringia-runs",
  "bindgen",
  "cbindgen",
  "libc",
+ "plist",
+ "regex",
  "resvg",
+ "sha1",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

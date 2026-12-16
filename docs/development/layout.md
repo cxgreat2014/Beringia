@@ -60,7 +60,7 @@ check resolves symlinks, so a link named like an experiment does not bypass it.
 
 ## Cleanup
 
-`tools/worktree/clean.py` is a dry-run planner by default. `--apply` archives
+`cargo xtask clean --work "$BERINGIA_WORK" --runs "$BERINGIA_RUNS_DIR"` (xtask/src/clean.rs) is a dry-run planner by default. `--apply` archives
 old experiment directories (`build144-*`, `build-main-*`, `c0-*`, `c1-*`,
 `c2-*`, `cleanup-*`, `e2e-*`) into `archive/<date>/`. Run directories are only
 reported as candidates; deleting them requires an explicit `--delete-runs`.

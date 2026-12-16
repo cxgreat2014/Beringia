@@ -14,5 +14,15 @@ bindgen = { version = "0.72", default-features = false, features = ["runtime", "
 beringia-core = { path = "../crates/core" }
 beringia-icon = { path = "../crates/icon" }
 beringia-runs = { path = "../crates/runs" }
+# Python-matching argument parsing and output for tree-inventory and clean (were Python tools)
+beringia-perf = { path = "../crates/perf" }
+regex = "1"
+sha1 = "0.10"
 # crates/icon's SVGs to PNG (xtask::icons); the version egui_extras already brings, without text or raster images
 resvg = { version = "0.50", default-features = false }
+
+[dev-dependencies]
+# the kext's and the sound plug-in's Info.plist (tests/native.rs)
+plist = { version = "1.7", default-features = false }
+# the workspace's manifest (tests/layout.rs)
+toml = "0.9"
