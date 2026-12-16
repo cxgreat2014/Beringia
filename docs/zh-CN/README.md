@@ -173,7 +173,7 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 
 | 路径 | 许可证 | 内容 |
 |---|---|---|
-| `crates/`、`xtask/` | GPL-2.0-only（`crates/abi`：MIT；`crates/gpud`、`crates/gpud-loopclient`、`crates/shots`：GPL-2.0-or-later；`crates/wire`：MIT AND GPL-2.0-or-later AND GPL-2.0-only，同它所由生成的头文件） | Rust 工作区（[ADR 0015](../adr/0015-rust-first-layout.md)）：`beringia` 命令、系统镜像构建器、Windows 窗口（`beringia-windows`：桌面、单独捕获的窗口、声音）和它的中继（`beringia-relay`）、配置（`beringia-core`）、主机与客体之间的 ABI（`beringia-abi`，由 `native/include` 生成）、`beringia-gpud`（远端 Metal 设备在 dzn 上的守护进程，[crates/gpud/README.md](../../crates/gpud/README.md)）；用 `cargo xtask` 构建（[crates/README.md](../../crates/README.md)） |
+| `crates/`、`xtask/` | GPL-2.0-only（`crates/abi`：MIT；`crates/gpud`、`crates/gpud-loopclient`、`crates/shots`：GPL-2.0-or-later；`crates/wire`：MIT AND GPL-2.0-or-later AND GPL-2.0-only，同它所由生成的头文件） | Rust 工作区（[ADR 0015](../adr/0015-rust-first-layout.md)）：`beringia` 命令、系统镜像构建器、Windows 窗口（`beringia-windows`：桌面、单独捕获的窗口、声音）和它的中继（`beringia-relay`）、配置（`beringia-core`）、主机与客体之间的 ABI（`beringia-abi`，由 `native/include` 生成）、`beringia-gpud`（远端 Metal 设备在 dzn 上的守护进程，[crates/gpud/README.md](../../crates/gpud/README.md)）、构建产物的登记和 manifest（`beringia-artifacts`）；用 `cargo xtask` 构建（[crates/README.md](../../crates/README.md)） |
 | `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`：唯一接触 Linux 内部的代码（还有 `/dev/beringia-fb`、`/dev/beringia-input`、`beringia0`） |
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`：Mach-O / 预链接内核的装载器、启动环境、host call 分发 |
 | `native/macos/kexts/` | APSL-2.0、BSD-2-Clause-Patent | XNU 的半虚拟化设备驱动（磁盘、SMC、帧缓冲、输入、网络、声音、文件共享、控制台通道）（[native/macos/kexts/README.md](../../native/macos/kexts/README.md)） |
@@ -182,7 +182,7 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 | `patches/` | 各上游自己的 | 对上游项目的补丁：XNU（`patches/xnu`，按 `series` 的顺序应用）、给 dozen（`mesa-dzn`）和 lavapipe（`mesa-lavapipe`）的 Mesa 补丁、metal2vulkan、xnulinux |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | Metal 插件在 Linux 上的构建链（来自 xnulinux）和 `m2v-bridge` |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa 的 dozen（经 WSL2 的 `/dev/dxg` 在 D3D12 上跑 Vulkan），以及在它上面跑的 metal2vulkan 测试 |
-| `scripts/` | GPL-2.0-only | 仍是 shell 的部分：主机准备（`scripts/host`）、产物构建（`scripts/build`）、CI（`scripts/ci`）、所有脚本都要 source 的环境（`scripts/lib/env.sh`）、预链接内核的 kext 清单、Chrome 的下载。工具链、XNU、内核集合和运行脚本已经变成 `beringia` 的子命令（迁移第 5、6 步） |
+| `scripts/` | GPL-2.0-only | 仍是 shell 的部分：主机准备（`scripts/host`）、CI（`scripts/ci`）、所有脚本都要 source 的环境（`scripts/lib/env.sh`）、预链接内核的 kext 清单、Chrome 的下载。工具链、XNU、内核集合和运行脚本已经变成 `beringia` 的子命令（迁移第 5、6 步），产物构建变成 `cargo xtask artifacts`（第 9 步） |
 | `tools/` | GPL-2.0-only、BSD-3-Clause（`tools/kc`） | 预链接内核、磁盘、调试、性能、输入、网络以及 macOS 内部用的工具 |
 | `tests/` | GPL-2.0-only | 测试和记录下来的结果 |
 | `docs/` | GPL-2.0-only（图片见 [NOTICE.md](../../NOTICE.md)） | 设计、计划、ADR、安装指南、研究记录 |

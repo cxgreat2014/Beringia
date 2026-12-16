@@ -15,7 +15,7 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 
 ## Gates
 
-| gate | artifacts (`--gate`) | boot variant | golden |
+| gate | artifacts (`cargo xtask artifacts --gate NAME`) | boot variant | golden |
 |---|---|---|---|
 | `capture-probe` | `macos`, `gpud` | the default bring-up | recorded in the run |
 | `display-acceptance` | `macos`, `cpu-bundle`, `remote-client`, `gpud`, `windows` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.warm.img` (`BERINGIA_GOLDEN`'s default; another name is refused) |
@@ -25,7 +25,7 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 
 Gate artifacts are checked before the disk copy. `gpud` depends on `m2v-bridge` (the
 metal2vulkan bridge it loads), and `remote-client` on `cpu-bundle`, so a gate also checks
-each dependency's manifest and the build builds it first. A gate may only claim a result
+each dependency's manifest and `cargo xtask artifacts build` builds it first. A gate may only claim a result
 from a run whose `meta.txt` carries the preflight provenance.
 
 ## Before a gate
@@ -38,7 +38,7 @@ cargo xtask artifacts check --gate display-acceptance
 # then the runbook's beringia experiment command
 ```
 
-`beringia experiment` runs `tests/gates/preflight.py` when
+`beringia experiment` runs the preflight (`crates/cli/src/run/preflight.rs`) when
 `BERINGIA_GATE` is set. The preflight checks the gate's artifacts, the required
 boot tokens, the golden image and the host (another instance's modules loaded or
 a `beringia-gpud` still running refuse the boot; a load average above 4 warns, and
@@ -47,10 +47,10 @@ loads or disk is copied. On success it writes `preflight.json` and
 `preflight.env`, and `meta.txt` carries the commit, dirty flag, every artifact
 manifest hash, the golden sha256 and the boot args.
 
-`--skip-build` on the local runner performs the same artifact checks for the
-`gpud` and the Windows side (`--need gpud`, `--need windows`); it never consumes them
-unchecked. The summary records the commit, dirty flag and the sha256 of the
-binaries the stages used.
+`--skip-build` on the local runner performs the same artifact checks for
+`gpud` and the Windows side (`cargo xtask artifacts check --need gpud`, `--need windows`);
+it never consumes them unchecked. The summary records the commit, dirty flag and the
+sha256 of the binaries the stages used (`cargo xtask artifacts provenance`).
 
 ## The display acceptance test
 

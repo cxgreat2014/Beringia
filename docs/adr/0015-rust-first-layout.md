@@ -58,7 +58,8 @@ One Cargo workspace at the root of the repository. Code is grouped by where it r
 ```
 Cargo.toml                    the workspace
 crates/
-  core/            beringia-core       config, paths, instances, the run queue's client, artifacts and their manifests
+  core/            beringia-core       config, paths, instances, the run queue's client
+  artifacts/       beringia-artifacts  the artifacts, their manifests and the freshness check (step 9a, was tools/build)
   abi/             beringia-abi        the host <-> guest ABI (generated from native/include/beringia/abi.h by bindgen: one source)
   wire/            beringia-wire       the frame and control formats between the processes: ring, capture, viewer-link,
                                        VAIL2 sections, input records, the displays protocol
@@ -73,7 +74,7 @@ crates/
   windows/         beringia-windows    the Windows program: launcher window, desktop window, seamless windows, sound
   guest/           beringia-guest      programs inside macOS (x86_64-apple-darwin): chand, the displays agent,
                                        capture, the sound plug-in once ported, test windows and probes
-xtask/                                 build, test and developer tools (now tools/build, tools/debug, tools/perf, ...)
+xtask/                                 build, test and developer tools (now tools/debug, tools/perf, ...)
 native/
   linux/host/, linux/loader/           the kernel modules
   macos/kexts/<Name>/                  the drivers
@@ -90,7 +91,7 @@ docs/
   - Every format between our own processes is defined once, in `beringia-wire`, and used by both ends.
 - **One configuration and one set of paths**, `beringia-core`. These now live in `local.env`, `scripts/lib/env.sh`, `tools/beringia/config.py` and the Rust `beringia`.
 - **Entries become subcommands of `beringia`**: `desktop.sh`, `boot.sh`, `stop.sh`, `experiment.sh`, `disk-copy.sh`. The scripts that stay are build bootstraps for the native parts (`make` for the kernel modules, the kext and plugin builds).
-- **Builds go through `cargo xtask build`**, which also builds the native parts and writes the artifacts' manifests (now `tools/build`).
+- **Builds go through `cargo xtask`**: `cargo xtask build` for the programs, `cargo xtask artifacts build` for the artifacts a gate needs, each with its manifest (`crates/artifacts`, step 9a; was `tools/build`).
 
 ### 4. How the move is done
 
