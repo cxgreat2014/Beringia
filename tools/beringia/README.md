@@ -19,7 +19,7 @@ job: with launchd's default limits for a daemon, a command waited tens of second
 login, run `20261212-042052`). `beringia desktop` does that for its run's snapshot, and
 `beringia demo chrome` whenever the daemon is built. `beringia boot` gives Linux's device to the tree's
 owner and makes that user's directory for the multiplexer's socket in the instance's state directory, for sessions
-without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage.md#a-shell-and-commands-without-the-network).
+without `XDG_RUNTIME_DIR`. Usage: [docs/usage.md](../../docs/usage/network-and-folders.md#a-shell-and-commands-without-the-network).
 
 ## The shape, and why
 

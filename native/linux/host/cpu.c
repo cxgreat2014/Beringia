@@ -431,7 +431,8 @@ static void bh_watch_block(bool block)
 
 /*
  * Debug: fault injection into the foreign kernel's NMI path early in a CPU's life, where a kernel that is not ready
- * for one loses the CPU or the VM (docs/debugging.md, "The run-time wedge watch"). debug_early_nmis=K sends each
+ * for one loses the CPU or the VM (docs/debugging/stopping-and-wedges.md, "The run-time wedge watch").
+ * debug_early_nmis=K sends each
  * running CPU K NMIs from its first host call seen off the host's boot IDT on: for XNU an application processor's
  * first console line in i386_init_slave, and CPU 0's first in i386_init, both long before the CPU first runs a user
  * thread. Each counts as a diagnostic NMI, so the foreign kernel's module claims it and logs where the CPU was (the

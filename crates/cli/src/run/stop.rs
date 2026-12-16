@@ -7,7 +7,7 @@
 //! XNU is first asked to shut down orderly (module parameter shutdown; BERINGIA_SHUTDOWN=0 skips that, and
 //! BERINGIA_SHUTDOWN_WAIT / BERINGIA_ESTOP_WAIT set the two waits, 60 s and 30 s). Once rmmod has asked a hosted CPU
 //! to stop, its next host call ends its run; one that stays in XNU without a host call for recall_secs is sent NMIs.
-//! If that fails, rmmod waits for its CPU thread forever: restart WSL from Windows (docs/debugging.md).
+//! If that fails, rmmod waits for its CPU thread forever: restart WSL from Windows (docs/debugging/wsl.md).
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;

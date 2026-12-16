@@ -60,7 +60,7 @@ debugConsoleLogFile=C:\\Users\\<you>\\xnu-work\\logs\\wsl-console.log
 - `debugConsoleLogFile=...`: the same console, written to a file by Windows (WSL 2.x/3.x; the directory must exist).
   It is the record that survives a wedged or reset guest. WSL appends to it at every VM start and never truncates it;
   `beringia.exe wsl restart` rotates it when it restarts WSL
-  ([../debugging.md](../debugging.md#restarting-wsl-and-the-console-log)).
+  ([../debugging.md](../debugging/wsl.md#restarting-wsl-and-the-console-log)).
 
 ### Optional: only the kernel's range reserved, the rest from CMA (ADR 0007, not validated yet)
 
@@ -80,7 +80,7 @@ variants.
 ### Two instances at once
 
 Two runs can share the reservation, with no change to `.wslconfig` ([ADR 0009](../adr/0009-two-instances.md),
-[usage.md](../usage.md#two-runs-at-once)): with `BERINGIA_INSTANCE=0` or `1`, a run takes its instance's share of
+[usage.md](../usage/stress-and-instances.md#two-runs-at-once)): with `BERINGIA_INSTANCE=0` or `1`, a run takes its instance's share of
 `BERINGIA_CARVE`. From the range below 4 GiB, each instance gets a kernel range of 256 MiB, instance 0's at the range's
 start and instance 1's right after it, then half of the rest; every other range is halved. With the reservation
 above, each instance has 4 GiB (and half of the hosted CPUs, `BERINGIA_NCPUS`):
@@ -156,7 +156,7 @@ the limit; `scripts/host/wsl-logs.sh --check` shows it, and running the script a
 
 ## Packages for the Windows folders
 
-The Windows folders in macOS ([../usage.md](../usage.md#windows-folders-in-macos)) need Samba in the distribution.
+The Windows folders in macOS ([../usage.md](../usage/network-and-folders.md#windows-folders-in-macos)) need Samba in the distribution.
 Beringia runs its own `smbd` for each run, with a configuration in `/run/beringia/share`; the distribution's own
 servers would serve `/etc/samba/smb.conf` on every interface, so keep them masked:
 

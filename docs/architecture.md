@@ -297,7 +297,7 @@ kernel by `tools/kc/` (`beringia kc full`, the list in `scripts/kc/full-system.k
   explicit invariants, and covered by a self-test (`native/linux/host/` selftest mode) that runs it against a tiny test payload
   before any XNU code is executed.
 - WSL2 recovery: `beringia.exe wsl restart --force` (`wsl --shutdown --force`, the console log rotated, WSL
-  started again; see [debugging.md](debugging.md#restarting-wsl-and-the-console-log)).
+  started again; see [debugging.md](debugging/wsl.md#restarting-wsl-and-the-console-log)).
 
 ## 10. Two instances
 

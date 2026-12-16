@@ -35,7 +35,7 @@
  *              run: a frame writes each row it changes once (top to bottom or in any order), so rows changing again
  *              are the next frame (the row being written as a look passes shows in both looks, hence the margin). It
  *              miscounts a frame written in two passes over the same rows (twice) and frames that change disjoint or
- *              nearly disjoint rows back to back (once). Checked against generated frames (docs/usage.md).
+ *              nearly disjoint rows back to back (once). Checked against generated frames (docs/usage/display.md).
  * Each comes per second (median and percentiles over the one-second windows of the run), with the gaps between
  * changed looks and the share of the region that changed. "Big" frames changed more than 16 tiles: a pointer move
  * alone (the cursor) changes fewer.

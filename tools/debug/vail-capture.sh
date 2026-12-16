@@ -307,7 +307,7 @@ recovery() {
   4. if both are bound and dzn still sees no device (the adapter stayed stopped), the ordered rebind once more:
      echo $pci > $pci_drv/unbind; sleep 2; echo $vmb > $vmbus_drv/unbind; sleep 2
      echo $pci > $pci_drv/bind; sleep 2; echo $vmb > $vmbus_drv/bind
-  5. last resort, from Windows: restart the WSL VM with beringia.exe wsl restart (docs/debugging.md)
+  5. last resort, from Windows: restart the WSL VM with beringia.exe wsl restart (docs/debugging/wsl.md)
 EOF
 }
 

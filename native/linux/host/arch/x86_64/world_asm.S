@@ -17,7 +17,8 @@
  * in a read-only GDT with CR0.WP off. CR4.UMIP, clear in the foreign world, goes back with the lazy MSRs. What is
  * left costs nanoseconds: CR3, the descriptor tables, the selectors, the FS and GS bases, the XSAVE state.
  *
- * NMIs (docs/debugging.md, "NMIs in a host call"). A host call (bh_round_trip) has two commit points. Before the first,
+ * NMIs (docs/debugging/stopping-and-wedges.md, "NMIs in a host call").
+ * A host call (bh_round_trip) has two commit points. Before the first,
  * its lidt of a transition IDT, it has written nothing to its world but the call count and the IDT register, which any
  * host call on this CPU stores with the same value; after the second, its lidt of the foreign IDT on the way back, it
  * uses only its registers and the foreign stack. There an NMI may enter the foreign kernel's NMI handler and be

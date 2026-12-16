@@ -59,7 +59,8 @@ module_param(statecheck_us, uint, 0644);
 MODULE_PARM_DESC(statecheck_us, "the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU (default 1000; 0: at every foreign-world exit)");
 
 /*
- * Debug: fault injection into the host-call path itself (docs/debugging.md, "NMIs in a host call"). debug_hc_nmi=N arms
+ * Debug: fault injection into the host-call path itself (docs/debugging/stopping-and-wedges.md, "NMIs in a host call").
+ * debug_hc_nmi=N arms
  * N software NMIs (int $2): each goes to the next host call that matches debug_hc_nmi_cpu, _nr and _a1 (-1: any), at a
  * point of debug_hc_nmi_at's mask (world.S, DEBUG_NMI): 1 on the way in, right after the call's number, arguments and
  * stack pointer are stored; 2 on the way back, right after the switch back, before they are read; 4 in the switch to

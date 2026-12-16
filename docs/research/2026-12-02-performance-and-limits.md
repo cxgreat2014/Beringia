@@ -12,7 +12,7 @@ problems above.
 
 ## Performance
 
-Measured with `tools/perf` ([usage.md](../usage.md#measuring-the-display)) on the Chrome demo at 1920x1080 with 4 hosted
+Measured with `tools/perf` ([usage.md](../usage/display.md#measuring-the-display)) on the Chrome demo at 1920x1080 with 4 hosted
 CPUs on an i5-13600KF under WSL2: `tools/perf/chrome-set.sh` as an experiment action 250 s after the modules load.
 Rates are **updates** a second (runs of looks that saw a change), changed looks in brackets, and the hosted CPUs' mean
 busy share; latencies are median / p90 from the input's write to the first changed pixel. These runs came before
@@ -325,7 +325,7 @@ call was 225 us, of a forwarded interrupt 300 us.)
 - **The stop brings every CPU back** (`bh_cpu_stop_all`): a forwarded interrupt is handed to Linux even when the run
   is over; the host hands any vector still in service to Linux's handler when a CPU leaves the foreign world (and logs it);
   every host call after the stop ends the CPU's run; a CPU that stays in XNU without a host call for `recall_secs`
-  (default 5 s) is recalled with NMIs ([debugging.md](../debugging.md#stopping-a-run)).
+  (default 5 s) is recalled with NMIs ([debugging.md](../debugging/stopping-and-wedges.md#stopping-a-run)).
 - **Restricted physmap**: only the carve-outs are mapped; an access to unrelated host RAM faults instead of silently
   corrupting it.
 - **Self-test** covers sleeping inside a host call (`selftest_sleep`), the safety net (`selftest_tamper`), the lazily

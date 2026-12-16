@@ -141,7 +141,7 @@ The whole test with them (run `20261202-022914`, the apps tree on batch 6, 1920x
 share mounted `nobrowse` for that run): 20 of 21 checks passed, `windows-share` at 37.9 MB/s to macOS and 34.2 MB/s
 back, `safari-loads-page`, `apps-open` and `ssh-password-refused` among them. `no-crash-loops` failed on mds (7 crash
 reports; it crashes on every mounted volume in the single-volume image, `nobrowse` or not, see
-[docs/usage.md](../docs/usage.md#windows-folders-in-macos)).
+[docs/usage.md](../docs/usage/network-and-folders.md#windows-folders-in-macos)).
 
 ## Stress: 30 minutes on the desktop
 

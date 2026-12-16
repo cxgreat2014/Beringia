@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Wedge a hosted CPU of the running XNU run on purpose (beringia_xnu.ko's debug_wedge) and check what the run-time
-# watch and the loader log about it (docs/debugging.md, "The run-time wedge watch"):
+# watch and the loader log about it (docs/debugging/stopping-and-wedges.md, "The run-time wedge watch"):
 #   (a) the loader's W line: the CPU spins in the foreign world with interrupts off;
 #   (b) the watch's A line for it;
 #   (c) at least one D line for it (a diagnostic NMI claimed), each at an address whose nearest symbol at or below it
