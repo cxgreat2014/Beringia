@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Whether a GitHub-hosted Windows runner can run Beringia's host side: WSL2 (it needs nested virtualization, which
+# GitHub does not document for its Windows runners), the running WSL kernel's tree (scripts/host/wsl-kernel.sh), the
+# host module, and `beringia selftest` (the world switch against its test payload: no XNU, no Apple files). By hand
+# only (the user, 2026-12-16: one probe run); each stage runs only if the one before worked, and the summary says
+# how far it got. macOS itself never boots here.
+name: wsl-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: what the runner has
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          systeminfo | Select-String 'OS Name','OS Version','Hyper-V','Virtualization','Total Physical Memory'
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors, VirtualizationFirmwareEnabled | Format-List
+          wsl --version
+          wsl --status
+
+      - name: 1. WSL2 starts
+        id: wsl
+        shell: pwsh
+        run: |
+          wsl --set-default-version 2
+          wsl --install -d Ubuntu-24.04 --no-launch --web-download
+          if ($LASTEXITCODE -ne 0) { throw "wsl --install failed ($LASTEXITCODE)" }
+          # a store-packaged distribution registers on its first launch; the newer .wsl packages at install
+          wsl -d Ubuntu-24.04 -u root -- true
+          if ($LASTEXITCODE -ne 0 -and (Get-Command ubuntu2404.exe -ErrorAction SilentlyContinue)) { ubuntu2404.exe install --root }
+          wsl -l -v
+          wsl -d Ubuntu-24.04 -u root -- uname -a
+          if ($LASTEXITCODE -ne 0) { throw "the distribution did not start ($LASTEXITCODE)" }
+          $v = (wsl -l -v | Out-String) -replace "`0", ''
+          if ($v -notmatch 'Ubuntu-24\.04\s+\S+\s+2') { throw "Ubuntu-24.04 is not running as WSL 2:`n$v" }
+
+      - name: 2. the running kernel's tree
+        id: kernel
+        shell: pwsh
+        run: |
+          $src = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          wsl -d Ubuntu-24.04 -u root -- bash -euo pipefail -c @"
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq build-essential bc bison flex libelf-dev libssl-dev cpio dwarves git curl kmod rsync > /dev/null
+          curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal > /dev/null
+          mkdir -p /root/src && rsync -a --exclude target "$src/" /root/src/beringia/
+          cd /root/src/beringia
+          . /root/.cargo/env
+          cargo build --locked -q -p beringia
+          export BERINGIA_WORK=/root/bw
+          nproc; free -g; uname -r
+          time scripts/host/wsl-kernel.sh
+          "@
+          if ($LASTEXITCODE -ne 0) { throw "the kernel tree did not build ($LASTEXITCODE)" }
+
+      - name: 3. the host module and beringia selftest
+        id: selftest
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -euo pipefail -c @"
+          cd /root/src/beringia
+          export BERINGIA_WORK=/root/bw LINUX_KDIR=/root/bw/src/wsl-kernel
+          target/debug/beringia selftest 10 1 2>&1 | tee /root/selftest.txt
+          "@
+          $rc = $LASTEXITCODE
+          $out = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:RUNNER_TEMP").Trim()
+          wsl -d Ubuntu-24.04 -u root -- bash -c "dmesg | tail -300 > '$out/dmesg.txt'; cp /root/selftest.txt '$out/'"
+          if ($rc -ne 0) { throw "beringia selftest failed ($rc)" }
+
+      - name: summary
+        if: always()
+        shell: pwsh
+        run: |
+          $s = "| stage | outcome |`n|---|---|`n"
+          $s += "| 1. WSL2 starts | ${{ steps.wsl.outcome }} |`n"
+          $s += "| 2. the running kernel's tree | ${{ steps.kernel.outcome }} |`n"
+          $s += "| 3. host module and selftest | ${{ steps.selftest.outcome }} |`n"
+          $s | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wsl-probe
+          path: |
+            ${{ runner.temp }}/selftest.txt
+            ${{ runner.temp }}/dmesg.txt
+          if-no-files-found: ignore
