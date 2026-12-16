@@ -24,10 +24,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - name: series applies to xnu-12377.1.9
+      - name: series applies to the pinned XNU (XNU_TAG, XNU_COMMIT in crates/core/src/rules.rs)
         run: |
-          git clone -q --depth 1 --branch xnu-12377.1.9 https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
-          grep -v '^#' patches/xnu/series | while read -r p; do [ -n "$p" ] && git -C /tmp/xnu apply "$PWD/patches/xnu/$p" && echo "ok $p"; done
+          pin() { sed -n "s/^ *(\"$1\", \"\([^\"]*\)\").*/\1/p" crates/core/src/rules.rs; }
+          tag=$(pin XNU_TAG) commit=$(pin XNU_COMMIT)
+          [ -n "$tag" ] && [ -n "$commit" ] || { echo "no XNU_TAG or XNU_COMMIT in crates/core/src/rules.rs"; exit 1; }
+          git clone -q --depth 1 --branch "$tag" https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
+          head=$(git -C /tmp/xnu rev-parse HEAD)
+          [ "$head" = "$commit" ] || { echo "$tag is $head, not the pinned $commit"; exit 1; }
+          grep -v '^#' patches/xnu/series | while read -r p; do
+            [ -n "$p" ] || continue
+            git -C /tmp/xnu apply "$PWD/patches/xnu/$p" || { echo "FAILED $p on $tag"; exit 1; }
+            echo "ok $p"
+          done
 
   modules:
     runs-on: ubuntu-24.04
