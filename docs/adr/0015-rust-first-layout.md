@@ -267,6 +267,24 @@ carries its own copy of the key tables, and a Rust port needs a window toolkit.
 |---|---|
 | `tools/input/inject.py` | `beringia input` (`crates/cli/src/input.rs`, `crates/cli/tests/input.rs`) |
 
+## Where things moved (step 9b, the tests of scripts and two repository tools, 2026-12-16)
+
+Each case of `tests/tools`' Python tests has a Rust test asserting the same thing, beside what it tests, run by `cargo
+test`: they set up their own tree, HOME, `local.env` and `beringia` program instead of reading the machine's, so they
+run on CI. Checks of a script's or a patch's text stay text checks where the line only runs in a boot; a few became
+behaviour tests (stop's order, the kext list). `cargo xtask tree-inventory` and `cargo xtask clean` print what the
+scripts printed (102 inputs side by side; where `clean.py` stopped with a traceback the Rust prints `clean: <message>`
+and exits 1). `crates/app` runs a `dev.queue` reader with `python3` only when it is a `.py`.
+
+| Before | Now |
+|---|---|
+| `tools/repo/tree_inventory.py`, `tools/worktree/clean.py` and their tests | `cargo xtask tree-inventory\|clean` (`xtask/src/tree_inventory.rs`, `clean.rs`; `xtask/tests/`) |
+| `tests/tools/test_{boot_kernel,build_modules,unifiedlog_default,runs_dir,hosted_cpus,halt_report,one_golden,daemon_wiring}.py` | `crates/cli/tests/envsh.rs` |
+| `tests/tools/test_{capture_start,disk_io,audio_host,audio_hal,audio_kext,metal_switch,metal_device_selectors,work_interval,stackshot}.py` | `xtask/tests/native.rs` (C harnesses in `xtask/tests/c/`) |
+| `tests/tools/test_{wslconfig,wsl_logs,open_app,display_acceptance_image_patch,image_patch_data_only,entries_boot_the_golden_account,audio_install,chan_mux_place}.py`, `test_layout.py`, `test_stress_screen.py` | `xtask/tests/scripts.rs`, `xtask/tests/layout.rs`, `crates/cli/tests/stress_screen.rs` |
+
+`tests/tools/scripts_lib_copy.py` stays until the artifact registry's branch removes its last user (`test_artifacts.py`).
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

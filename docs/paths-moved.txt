@@ -12,7 +12,7 @@
 scripts/run/p1/run-p1.sh tests/acceptance/display-acceptance.sh
 tests/gpu/p1_check.py crates/checks/src/display_check.rs
 tests/tools/test_p1_check.py crates/checks/tests/display_check.rs
-tests/tools/test_p1_image_patch.py tests/tools/test_display_acceptance_image_patch.py
+tests/tools/test_p1_image_patch.py xtask/tests/scripts.rs
 # 2026-12-16: the evidence check, the run archiver and the log archive's store moved to Rust (crates/runs; ADR 0015,
 # step 9a): cargo xtask docs evidence, cargo xtask runs archive, beringia debug logarchive.
 tools/docs/check_evidence.py crates/runs/src/evidence.rs
@@ -72,6 +72,43 @@ tests/tools/test_flush_trace.py crates/cli/src/debug/flush_trace.rs
 tests/tools/test_vail_probe.py crates/cli/src/debug/vail_probe.rs
 # 2026-12-16: the input injector moved to Rust (ADR 0015, step 9b): beringia input.
 tools/input/inject.py crates/cli/src/input.rs
+# 2026-12-16: tests/tools' Python tests of scripts, native code and patches moved to Rust tests, and two repository
+# tools to cargo xtask (ADR 0015, step 9b).
+tools/repo/tree_inventory.py xtask/src/tree_inventory.rs
+tools/repo/ xtask/src/
+tools/worktree/clean.py xtask/src/clean.rs
+tools/worktree/ xtask/src/
+tests/tools/test_tree_inventory.py xtask/tests/tree_inventory.rs
+tests/tools/test_clean.py xtask/tests/clean.rs
+tests/tools/test_boot_kernel.py crates/cli/tests/envsh.rs
+tests/tools/test_build_modules.py crates/cli/tests/envsh.rs
+tests/tools/test_unifiedlog_default.py crates/cli/tests/envsh.rs
+tests/tools/test_runs_dir.py crates/cli/tests/envsh.rs
+tests/tools/test_hosted_cpus.py crates/cli/tests/envsh.rs
+tests/tools/test_halt_report.py crates/cli/tests/envsh.rs
+tests/tools/test_one_golden.py crates/cli/tests/envsh.rs
+tests/tools/test_daemon_wiring.py crates/cli/tests/envsh.rs
+tests/tools/test_stress_screen.py crates/cli/tests/stress_screen.rs
+tests/tools/test_capture_start.py xtask/tests/native.rs
+tests/tools/test_disk_io.py xtask/tests/native.rs
+tests/tools/test_audio_host.py xtask/tests/native.rs
+tests/tools/test_audio_hal.py xtask/tests/native.rs
+tests/tools/test_audio_kext.py xtask/tests/native.rs
+tests/tools/test_metal_switch.py xtask/tests/native.rs
+tests/tools/test_metal_device_selectors.py xtask/tests/native.rs
+tests/tools/test_work_interval.py xtask/tests/native.rs
+tests/tools/test_stackshot.py xtask/tests/native.rs
+tests/tools/capture_start_test.c xtask/tests/c/capture_start_test.c
+tests/tools/test_wslconfig.py xtask/tests/scripts.rs
+tests/tools/test_wsl_logs.py xtask/tests/scripts.rs
+tests/tools/test_open_app.py xtask/tests/scripts.rs
+tests/tools/test_display_acceptance_image_patch.py xtask/tests/scripts.rs
+tests/tools/test_image_patch_data_only.py xtask/tests/scripts.rs
+tests/tools/test_entries_boot_the_golden_account.py xtask/tests/scripts.rs
+tests/tools/test_audio_install.py xtask/tests/scripts.rs
+tests/tools/test_chan_mux_place.py xtask/tests/scripts.rs
+tests/tools/test_layout.py xtask/tests/layout.rs
+crates/app/tests/fixtures/fake-runq-list.py crates/app/tests/fixtures/fake-runq-list.sh
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot
