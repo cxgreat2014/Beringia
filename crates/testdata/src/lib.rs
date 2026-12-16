@@ -46,6 +46,55 @@ pub fn pbze(data: &[u8], block: usize) -> Vec<u8> {
     out
 }
 
+/// A `pbzx` stream of these chunks, each xz-compressed (true) or stored as it is (false), every chunk's flags
+/// saying more may follow (Apple's packages set 0x1000000 on all but the last; readers go by the length).
+pub fn pbzx(chunks: &[(&[u8], bool)]) -> Vec<u8> {
+    let mut out = b"pbzx".to_vec();
+    out.extend((16u64 << 20).to_be_bytes());
+    for (bytes, xz) in chunks {
+        let stored = if *xz {
+            let mut v = Vec::new();
+            lzma_rs::xz_compress(&mut &bytes[..], &mut v).expect("xz into memory");
+            v
+        } else {
+            bytes.to_vec()
+        };
+        out.extend((1u64 << 24).to_be_bytes());
+        out.extend((stored.len() as u64).to_be_bytes());
+        out.extend(stored);
+    }
+    out
+}
+
+/// A `cpio` archive in the portable ASCII format (odc) of (name, st_mode, data), with its trailer. A symlink's data
+/// is its target.
+pub fn cpio_odc(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let trailer: (&str, u32, &[u8]) = ("TRAILER!!!", 0, b"");
+    for (ino, (name, mode, data)) in entries.iter().chain([&trailer]).enumerate() {
+        out.extend(
+            format!(
+                "070707{:06o}{:06o}{:06o}{:06o}{:06o}{:06o}{:06o}{:011o}{:06o}{:011o}",
+                1,
+                ino + 1,
+                mode,
+                0,
+                0,
+                1,
+                0,
+                1_700_000_000u64,
+                name.len() + 1,
+                data.len()
+            )
+            .as_bytes(),
+        );
+        out.extend(name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(data);
+    }
+    out
+}
+
 /// `len` bytes no compressor shrinks, the same for the same `seed`.
 pub fn noise(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;

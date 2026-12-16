@@ -300,10 +300,7 @@ pub fn build(env: &Env, target: Option<String>) -> Result<ExitCode, String> {
         .env("TMPDIR", &tmp)
         .env("XDG_CACHE_HOME", &cache)
         .env("PATH", path)
-        .env(
-            "PYTHONPATH",
-            format!("{dv}/compat/droidvm-linux/pyhook:{}/python-deps", tc.display()),
-        )
+        .env("PYTHONPATH", format!("{dv}/compat/droidvm-linux/pyhook"))
         .env("GUNYAH_APPLE_TARGET", "x86_64-apple-macos26.0")
         .env("GUNYAH_LINUX_BIN", tc.join("binx86"))
         .env("GUNYAH_LINUX", "1")

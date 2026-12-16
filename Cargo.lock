@@ -525,6 +525,7 @@ dependencies = [
  "beringia-artifacts",
  "beringia-checks",
  "beringia-core",
+ "beringia-formats",
  "beringia-gpud",
  "beringia-icon",
  "beringia-image",
@@ -753,6 +754,7 @@ name = "beringia-testdata"
 version = "0.1.0"
 dependencies = [
  "lzfse_rust",
+ "lzma-rs",
 ]
 
 [[package]]

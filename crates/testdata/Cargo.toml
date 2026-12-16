@@ -8,3 +8,4 @@ publish.workspace = true
 
 [dependencies]
 lzfse_rust.workspace = true
+lzma-rs = "0.3"

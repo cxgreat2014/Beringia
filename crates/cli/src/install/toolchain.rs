@@ -3,17 +3,25 @@
 //! for building x86_64 XNU on a Linux host. Steps: deps droidvm refs cctools shims appleclang makeconfig (default:
 //! all, in that order).
 //!
-//! Built on macOS-DroidVM's Linux toolchain support (pinned in the rules: DROIDVM_GIT, DROIDVM_COMMIT): its
-//! setup-env.py fetches the macOS SDK and the Linux tool sources, its lock file pins the reference sources `beringia
-//! xnu fakeroot` builds from, and its darwin-tool.py is the Darwin tools' adapter (these stay DroidVM's own Python).
-//! Beringia adds cctools/MIG for the x86_64-apple-darwin target, the tool shims configured for x86_64, AppleClang's
-//! kext runtime, and the make configuration XNU's build reads.
+//! Built on macOS-DroidVM's Linux toolchain support (pinned in the rules: DROIDVM_GIT, DROIDVM_COMMIT), from its lock
+//! files and without its Python (no step runs Python): what its setup-env.py, setup-linux.py and setup-appleclang.py
+//! fetched, this module fetches from the same locks ([`EnvLock`], [`Sources`], [`AppleClang`]): the macOS SDK and the
+//! iPhoneOS SDK checkout, the Linux tool sources (cctools-port, MIG) and the reference sources `beringia xnu fakeroot`
+//! builds from, each git checkout at its pinned commit ([`pinned`]), and of AppleClang's CommandLineTools package only
+//! the kext runtime (`libclang_rt.cc_kext*.a`, [`extract_kext_runtime`]; Darling, which DroidVM runs that compiler in,
+//! is not used). Its darwin-tool.py, the Darwin tools' adapter, is `beringia` itself (`crate::darwin`): the shims step
+//! links the tools to this program. Beringia adds cctools/MIG for the x86_64-apple-darwin target, the tools configured
+//! for x86_64, and the make configuration XNU's build reads.
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use beringia_core::Env;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::run::common::{log, var};
@@ -30,13 +38,10 @@ pub const STEPS: [&str; 7] = [
 
 /// The host packages XNU's build needs. gawk: XNU's makesyscalls.sh writes "\(" in printf strings, which gawk (like
 /// macOS's awk) prints as "(" and mawk, Ubuntu's default awk, prints with the backslash: init_sysent.c then does not
-/// compile.
-pub const PACKAGES: &str = "git make cmake ninja-build clang-21 llvm-21 lld-21 python3 python3-pip autoconf automake \
-libtool bison flex m4 gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio";
-
-/// openstep_parser, which DroidVM's darwin-tool.py reads Xcode-style plists with: the wheel and its sha256.
-const WHEEL_URL: &str = "https://files.pythonhosted.org/packages/b5/29/c8212e5b3f7e0f164b425e19f0b58780751d744773805dc35c5b16487a30/openstep_parser-2.0.3-py3-none-any.whl";
-const WHEEL_SHA256: &str = "f219954501e92ced2d3589781201786a930e9a8738128f193b4a425bbee517be";
+/// compile. aria2: the downloads ([`download`]). No Python: nothing of the toolchain runs it.
+pub const PACKAGES: &str =
+    "git make cmake ninja-build clang-21 llvm-21 lld-21 autoconf automake libtool bison flex m4 \
+gawk tcsh pax unifdef uuid-dev libbsd-dev libmd-dev libssl-dev xz-utils cpio aria2";
 
 fn status(c: &mut Command, what: &str) -> Result<(), String> {
     match c.status() {
@@ -152,6 +157,232 @@ fn git(dir: &Path) -> Command {
     c
 }
 
+/// The parts of DroidVM's configs/env.lock.json the toolchain reads.
+#[derive(Debug, Deserialize)]
+pub struct EnvLock {
+    pub downloads: BTreeMap<String, Download>,
+    pub git: BTreeMap<String, GitPin>,
+}
+
+/// A file to fetch: its URL and sha256, where it goes (relative to DroidVM's checkout) and, for an archive, where it
+/// unpacks.
+#[derive(Debug, Deserialize)]
+pub struct Download {
+    pub url: String,
+    pub sha256: String,
+    pub to: String,
+    pub extract: Option<String>,
+}
+
+/// A git checkout: its URL, commit and path (relative to DroidVM's checkout); `sparse`: only these directories
+/// (fetched without blobs until checked out); `check`: files whose sha256 must match.
+#[derive(Debug, Deserialize)]
+pub struct GitPin {
+    pub url: String,
+    pub commit: String,
+    pub path: String,
+    #[serde(default)]
+    pub sparse: Vec<String>,
+    #[serde(default)]
+    pub check: BTreeMap<String, String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, serde_json::Value>,
+}
+
+/// DroidVM's compat/xnu-linux/linux/sources.json: the Linux tools' sources by name.
+pub type Sources = BTreeMap<String, Source>;
+
+#[derive(Debug, Deserialize)]
+pub struct Source {
+    pub url: String,
+    pub commit: String,
+    /// an SDK mirror's directory: such an entry is fetched only for an SDK mirror, which Beringia does not use
+    pub sparse_path: Option<String>,
+}
+
+/// DroidVM's compat/xnu-linux/linux/appleclang-sources.json; of it only `apple`, the CommandLineTools package.
+#[derive(Debug, Deserialize)]
+pub struct AppleClang {
+    pub apple: Package,
+}
+
+/// A flat package: its URL, file name, size and sha256, and where its PBZX payload lies in it.
+#[derive(Debug, Deserialize)]
+pub struct Package {
+    pub url: String,
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+    pub payload_offset: u64,
+    pub payload_length: u64,
+}
+
+/// A JSON file of DroidVM's checkout.
+fn read_lock<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+impl EnvLock {
+    fn git(&self, name: &str) -> Result<&GitPin, String> {
+        self.git
+            .get(name)
+            .ok_or_else(|| format!("env.lock.json: no git.{name}"))
+    }
+}
+
+impl GitPin {
+    /// The checkout as [`pinned`] makes it. What setup-env.py also did for some entries (more commits fetched,
+    /// submodules, patches applied, a descendant accepted) is refused: no entry Beringia fetches has it.
+    pub fn pin(&self) -> Result<Pin, String> {
+        for key in ["also", "submodules", "am", "apply", "ancestor"] {
+            if self.rest.contains_key(key) {
+                return Err(format!("{}: \"{key}\" is not supported", self.path));
+            }
+        }
+        Ok(Pin {
+            url: self.url.clone(),
+            commit: self.commit.clone(),
+            sparse: self.sparse.clone(),
+            blobless: !self.sparse.is_empty(),
+            clean: false,
+            check: self.check.clone(),
+        })
+    }
+}
+
+/// A git checkout at a pinned commit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pin {
+    pub url: String,
+    pub commit: String,
+    /// `git sparse-checkout set` these first (on a new checkout)
+    pub sparse: Vec<String>,
+    /// fetched with `--filter=blob:none`
+    pub blobless: bool,
+    /// no tracked file changed
+    pub clean: bool,
+    /// these files' sha256
+    pub check: BTreeMap<String, String>,
+}
+
+fn head(path: &Path) -> String {
+    git(path)
+        .args(["rev-parse", "-q", "--verify", "HEAD"])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// `path` checked out at the pin's commit, and checked: a new checkout is made (init, the remote, the sparse
+/// directories, a fetch of that commit alone, a detached checkout), one at another commit is moved to it; then HEAD
+/// must be the commit, and the tree clean and the files' sha256 as the pin says. A directory that is not empty and
+/// not a checkout is refused.
+pub fn pinned(path: &Path, p: &Pin) -> Result<(), String> {
+    if !path.join(".git").exists() {
+        if fs::read_dir(path).is_ok_and(|mut d| d.next().is_some()) {
+            return Err(format!(
+                "{} exists but is not a git checkout; move it aside",
+                path.display()
+            ));
+        }
+        fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        status(git(path).args(["init", "-q"]), "git init")?;
+        status(git(path).args(["remote", "add", "origin", &p.url]), "git remote add")?;
+        if !p.sparse.is_empty() {
+            status(
+                git(path).args(["sparse-checkout", "set"]).args(&p.sparse),
+                "git sparse-checkout",
+            )?;
+        }
+    }
+    if head(path) != p.commit {
+        let filter: &[&str] = if p.blobless { &["--filter=blob:none"] } else { &[] };
+        status(
+            git(path)
+                .args(["fetch", "-q", "--depth", "1"])
+                .args(filter)
+                .args(["origin", &p.commit]),
+            &format!("git fetch {} {}", p.url, p.commit),
+        )?;
+        status(
+            git(path).args([
+                "-c",
+                "advice.detachedHead=false",
+                "checkout",
+                "-q",
+                "--detach",
+                &p.commit,
+            ]),
+            &format!("git checkout {}", p.commit),
+        )?;
+    }
+    let at = head(path);
+    if at != p.commit {
+        return Err(format!("{}: at {at}, the lock wants {}", path.display(), p.commit));
+    }
+    if p.clean {
+        let dirty = git(path)
+            .args(["status", "--porcelain", "--untracked-files=no"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !dirty.status.success() || !dirty.stdout.is_empty() {
+            return Err(format!("{}: changed files in a pinned checkout", path.display()));
+        }
+    }
+    for (name, digest) in &p.check {
+        if sha256_file(&path.join(name)).as_deref() != Ok(digest.as_str()) {
+            return Err(format!("{}: sha256 differs from the lock", path.join(name).display()));
+        }
+    }
+    Ok(())
+}
+
+/// A file's sha256, as hex.
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut f = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Whether `path` is the file the lock names: its size (when the lock has one) and sha256.
+fn verified(path: &Path, sha256: &str, size: Option<u64>) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && size.is_none_or(|s| m.len() == s))
+        && sha256_file(path).as_deref() == Ok(sha256)
+}
+
+/// `to`, the file the lock names: kept when it is that file already, else fetched by `get` into `to.download`,
+/// checked, and renamed into place.
+pub fn fetch(
+    url: &str,
+    to: &Path,
+    sha256: &str,
+    size: Option<u64>,
+    get: &dyn Fn(&str, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if verified(to, sha256, size) {
+        return Ok(());
+    }
+    let dir = to.parent().ok_or("no directory")?;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut name = to.file_name().ok_or("no file name")?.to_os_string();
+    name.push(".download");
+    let partial = dir.join(name);
+    get(url, &partial)?;
+    if !verified(&partial, sha256, size) {
+        return Err(format!("{url}: size or sha256 differs from the lock"));
+    }
+    fs::rename(&partial, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// DroidVM at its commit, then what its `setup-env.py sdks` and `setup-linux.py fetch` fetched: the macOS SDK
+/// (downloads.macosx-sdk, unpacked unless it is), the iPhoneOS SDK checkout (git.ios-sdks) and the Linux tools'
+/// sources (sources.json without the SDK mirror) under toolchains/linux-sources, each at its pinned commit with no
+/// tracked file changed.
 fn droidvm(c: &Ctx, url: &str, commit: &str) -> Result<(), String> {
     log(&format!("macOS-DroidVM at {commit}"));
     if !c.dv.join(".git").is_dir() {
@@ -161,21 +392,20 @@ fn droidvm(c: &Ctx, url: &str, commit: &str) -> Result<(), String> {
         status(Command::new("git").args(["clone", "-q", url]).arg(&c.dv), "git clone")?;
     }
     status(git(&c.dv).args(["checkout", "-q", commit]), "git checkout")?;
-    // the SDK, the reference sources (libdispatch, libplatform, AvailabilityVersions), the Linux tool sources
-    // (cctools-port, MIG): DroidVM's own scripts
-    let logp = c.tc.join("logs/droidvm.log");
-    let f = fs::File::create(&logp).map_err(|e| e.to_string())?;
-    let e2 = f.try_clone().map_err(|e| e.to_string())?;
-    let ok = Command::new("sh")
-        .arg("-c")
-        .arg("python3 scripts/setup-env.py sdks && python3 compat/xnu-linux/scripts/setup-linux.py fetch --sources toolchains/linux-sources")
-        .current_dir(&c.dv)
-        .stdout(f)
-        .stderr(e2)
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
-        return Err(format!("DroidVM setup failed ({})", logp.display()));
+    let lock: EnvLock = read_lock(&c.dv.join("configs/env.lock.json"))?;
+    let sdk = lock
+        .downloads
+        .get("macosx-sdk")
+        .ok_or("env.lock.json: no downloads.macosx-sdk")?;
+    println!("macOS SDK: {}", sdk.url);
+    macos_sdk(&c.dv, sdk, &download)?;
+    let ios = lock.git("ios-sdks")?;
+    println!("iPhoneOS SDK: {} at {}", ios.url, ios.commit);
+    pinned(&c.dv.join(&ios.path), &ios.pin()?)?;
+    let sources: Sources = read_lock(&c.dv.join("compat/xnu-linux/linux/sources.json"))?;
+    for (name, p) in linux_sources(&sources) {
+        println!("{name}: {} at {}", p.url, p.commit);
+        pinned(&c.dv.join("toolchains/linux-sources").join(name), &p)?;
     }
     if !c.sdk.is_dir() {
         return Err(format!("no SDK at {}", c.sdk.display()));
@@ -183,57 +413,71 @@ fn droidvm(c: &Ctx, url: &str, commit: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The Linux tools' sources to fetch: every entry but an SDK mirror's (`sparse_path`), fetched without blobs, checked
+/// clean.
+pub fn linux_sources(sources: &Sources) -> Vec<(&str, Pin)> {
+    sources
+        .iter()
+        .filter(|(_, s)| s.sparse_path.is_none())
+        .map(|(name, s)| {
+            let pin = Pin {
+                url: s.url.clone(),
+                commit: s.commit.clone(),
+                sparse: vec![],
+                blobless: true,
+                clean: true,
+                check: BTreeMap::new(),
+            };
+            (name.as_str(), pin)
+        })
+        .collect()
+}
+
+/// The SDK an archive download unpacks to: its file name less `.tar.xz` (or `.tar.gz`, `.tar`).
+pub fn unpacked_name(to: &str) -> &str {
+    let name = to.rsplit('/').next().unwrap_or(to);
+    [".tar.xz", ".tar.gz", ".tar"]
+        .iter()
+        .find_map(|x| name.strip_suffix(x))
+        .unwrap_or(name)
+}
+
+/// The macOS SDK: the archive fetched and checked, and unpacked into its directory unless the SDK's SDKSettings.json
+/// is there already.
+pub fn macos_sdk(dv: &Path, d: &Download, get: &dyn Fn(&str, &Path) -> Result<(), String>) -> Result<(), String> {
+    let archive = dv.join(&d.to);
+    fetch(&d.url, &archive, &d.sha256, None, get)?;
+    let into = dv.join(d.extract.as_deref().ok_or("macosx-sdk: no \"extract\"")?);
+    if into.join(unpacked_name(&d.to)).join("SDKSettings.json").exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+    status(
+        Command::new("tar").arg("-C").arg(&into).arg("-xf").arg(&archive),
+        &format!("unpacking {}", archive.display()),
+    )
+}
+
 /// libdispatch, libplatform and AvailabilityVersions at the commits DroidVM's lock (configs/env.lock.json) pins,
 /// where `beringia xnu fakeroot` looks for them. DroidVM's own "setup-env.py x12377" would fetch them too, but it also
 /// builds DroidVM's arm64 kernel environment, which Beringia does not use.
 fn refs(c: &Ctx) -> Result<(), String> {
     log("reference sources (libdispatch, libplatform, AvailabilityVersions) at DroidVM's pins");
-    let lockp = c.dv.join("configs/env.lock.json");
-    let lock: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&lockp).map_err(|e| format!("{}: {e}", lockp.display()))?)
-            .map_err(|e| format!("{}: {e}", lockp.display()))?;
-    for name in ["refer-libdispatch", "refer-libplatform", "refer-AvailabilityVersions"] {
-        let entry = &lock["git"][name];
-        let field = |k: &str| entry[k].as_str().map(str::to_string);
-        let (Some(url), Some(commit), Some(path)) = (field("url"), field("commit"), field("path")) else {
-            return Err(format!("{}: no git.{name} url, commit and path", lockp.display()));
-        };
-        let path = c.dv.join(path);
-        if !path.join(".git").exists() {
-            if path.exists() && fs::read_dir(&path).map(|mut d| d.next().is_some()).unwrap_or(false) {
-                return Err(format!(
-                    "{} exists but is not a git checkout; move it aside",
-                    path.display()
-                ));
-            }
-            fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-            status(git(&path).args(["init", "-q"]), "git init")?;
-            status(git(&path).args(["remote", "add", "origin", &url]), "git remote add")?;
-        }
-        let head = git(&path)
-            .args(["rev-parse", "-q", "--verify", "HEAD"])
-            .stderr(Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        if head != commit {
-            status(
-                git(&path).args(["fetch", "-q", "--depth", "1", "origin", &commit]),
-                "git fetch",
-            )?;
-            status(
-                git(&path).args(["-c", "advice.detachedHead=false", "checkout", "-q", &commit]),
-                "git checkout",
-            )?;
-        }
+    let lock: EnvLock = read_lock(&c.dv.join("configs/env.lock.json"))?;
+    for name in REFS {
+        let entry = lock.git(name)?;
+        pinned(&c.dv.join(&entry.path), &entry.pin()?)?;
         println!(
             "{name} at {} ({})",
-            &commit[..12.min(commit.len())],
-            field("tag").unwrap_or_default()
+            &entry.commit[..12.min(entry.commit.len())],
+            entry.tag.as_deref().unwrap_or_default()
         );
     }
     Ok(())
 }
+
+/// The reference sources of `beringia xnu fakeroot` (env.lock.json's git entries).
+pub const REFS: [&str; 3] = ["refer-libdispatch", "refer-libplatform", "refer-AvailabilityVersions"];
 
 fn cctools(c: &Ctx) -> Result<(), String> {
     log("cctools + MIG for x86_64-apple-darwin");
@@ -308,20 +552,26 @@ fn cctools(c: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-/// The wheel downloaded to `to` (aria2c where there is one, else curl).
+/// A download to `to` (aria2c where there is one, else curl).
 fn download(url: &str, to: &Path) -> Result<(), String> {
     let dir = to.parent().ok_or("no directory")?;
     let name = to.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
     let _ = fs::remove_file(to);
     let ok = if which("aria2c").is_some() {
         Command::new("aria2c")
-            .args(["-q", "--allow-overwrite=true", "--auto-file-renaming=false", "-d"])
+            .args([
+                "-q",
+                "-x4",
+                "--allow-overwrite=true",
+                "--auto-file-renaming=false",
+                "-d",
+            ])
             .arg(dir)
             .args(["-o", &name, url])
             .status()
     } else {
         Command::new("curl")
-            .args(["-fsSL", "--max-time", "120", "-o"])
+            .args(["-fsSL", "--retry", "3", "-o"])
             .arg(to)
             .arg(url)
             .status()
@@ -333,7 +583,7 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
     }
 }
 
-/// The adapter's configuration, keys in this order (darwin-tool.py reads it).
+/// The Darwin tools' configuration (`crate::darwin` reads it), keys in this order (darwin-tool.py's).
 #[derive(Serialize)]
 struct Config {
     sdk: String,
@@ -342,7 +592,6 @@ struct Config {
     clangxx: String,
     ld: String,
     tools: Tools,
-    python_deps: String,
     sdk_settings_sha256: String,
     native_compile: bool,
     drop_args: Vec<&'static str>,
@@ -362,40 +611,15 @@ impl Serialize for Tools {
     }
 }
 
-/// DroidVM's Darwin tool adapter (darwin-tool.py) configured for x86_64-apple-darwin (was make-shims.py):
-/// TOOLCHAIN/binx86/{xcrun,target-clang,target-clang++,target-iig,plutil,ditto} -> darwin-tool.py and the
-/// linux-toolchain.json it reads.
+/// The Darwin tools configured for x86_64-apple-darwin (was make-shims.py with DroidVM's darwin-tool.py):
+/// TOOLCHAIN/binx86/{xcrun,target-clang,target-clang++,target-iig,plutil,ditto} -> this program, which is the tool
+/// its link names (`crate::darwin`), and the linux-toolchain.json beside them.
 fn shims(c: &Ctx) -> Result<(), String> {
     log("Darwin tool shims (target-clang, xcrun, plutil, ...) for x86_64");
-    let (binpath, deps) = (c.tc.join("binx86"), c.tc.join("python-deps"));
+    let binpath = c.tc.join("binx86");
     fs::create_dir_all(&binpath).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&deps).map_err(|e| e.to_string())?;
-    let wheel = c.tc.join(WHEEL_URL.rsplit('/').next().unwrap());
-    if fs::read(&wheel).map(|b| sha256_hex(&b)).ok().as_deref() != Some(WHEEL_SHA256) {
-        download(WHEEL_URL, &wheel)?;
-        if fs::read(&wheel).map(|b| sha256_hex(&b)).ok().as_deref() != Some(WHEEL_SHA256) {
-            return Err("openstep_parser wheel: checksum mismatch".into());
-        }
-    }
-    let f = fs::File::open(&wheel).map_err(|e| e.to_string())?;
-    zip::ZipArchive::new(f)
-        .and_then(|mut z| z.extract(&deps))
-        .map_err(|e| format!("{}: {e}", wheel.display()))?;
-    let tool = c.dv.join("compat/xnu-linux/linux/darwin-tool.py");
-    for name in [
-        "xcrun",
-        "target-clang",
-        "target-clang++",
-        "target-iig",
-        "plutil",
-        "ditto",
-    ] {
-        let p = binpath.join(name);
-        if fs::symlink_metadata(&p).is_ok() {
-            fs::remove_file(&p).map_err(|e| e.to_string())?;
-        }
-        std::os::unix::fs::symlink(&tool, &p).map_err(|e| format!("{}: {e}", p.display()))?;
-    }
+    let me = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
+    link_tools(&binpath, &me)?;
     let prefix = c.tc.join("toolchain");
     let s = |p: PathBuf| p.display().to_string();
     let mut tools: Vec<(String, Option<String>)> = vec![
@@ -425,7 +649,6 @@ fn shims(c: &Ctx) -> Result<(), String> {
         clangxx: s(c.llvm.join("clang++")),
         ld: s(prefix.join("bin/x86_64-apple-darwin-ld")),
         tools: Tools(tools),
-        python_deps: s(deps),
         sdk_settings_sha256: sha256_hex(&raw),
         native_compile: true,
         drop_args: vec!["-mno-implicit-sme"],
@@ -437,32 +660,103 @@ fn shims(c: &Ctx) -> Result<(), String> {
         ],
     };
     let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())? + "\n";
-    fs::write(binpath.join("linux-toolchain.json"), json).map_err(|e| e.to_string())?;
+    fs::write(binpath.join(crate::darwin::CONFIG), json).map_err(|e| e.to_string())?;
     println!("shims ready: {}", binpath.display());
     Ok(())
 }
 
-fn appleclang(c: &Ctx) -> Result<(), String> {
-    log("AppleClang kext runtime (libclang_rt.cc_kext.a)");
-    let d = c.dv.join("toolchains/linux/appleclang");
-    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let script = c.dv.join("compat/xnu-linux/scripts/setup-appleclang.py");
-    for what in ["fetch", "extract"] {
-        status(
-            Command::new("python3")
-                .arg(&script)
-                .arg(what)
-                .arg("--directory")
-                .arg(&d),
-            &format!("setup-appleclang.py {what}"),
-        )?;
+/// DIR/NAME -> `program` for each Darwin tool, replacing what is there (darwin-tool.py's links of before).
+pub fn link_tools(dir: &Path, program: &Path) -> Result<(), String> {
+    for name in crate::darwin::TOOLS {
+        let p = dir.join(name);
+        if fs::symlink_metadata(&p).is_ok() {
+            fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        std::os::unix::fs::symlink(program, &p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     Ok(())
 }
 
+/// AppleClang's kext runtime, from the CommandLineTools package DroidVM's appleclang-sources.json pins (its `apple`
+/// entry): the package fetched and checked (size and sha256), then only `libclang_rt.cc_kext*.a` taken out of its
+/// payload. Nothing is done when the runtime is there.
+fn appleclang(c: &Ctx) -> Result<(), String> {
+    log("AppleClang kext runtime (libclang_rt.cc_kext.a)");
+    if let Some(rt) = kext_runtime(&c.dv) {
+        println!("present: {}", rt.display());
+        return Ok(());
+    }
+    let d = c.dv.join("toolchains/linux/appleclang");
+    let lock: AppleClang = read_lock(&c.dv.join("compat/xnu-linux/linux/appleclang-sources.json"))?;
+    let pkg = &lock.apple;
+    let file = d.join(&pkg.file);
+    println!("CommandLineTools package: {} ({} bytes)", pkg.url, pkg.size);
+    fetch(&pkg.url, &file, &pkg.sha256, Some(pkg.size), &download)?;
+    let n = extract_kext_runtime(&file, pkg.payload_offset, pkg.payload_length, &d.join("apple-tools"))?;
+    println!("{n} files taken out");
+    kext_runtime(&c.dv)
+        .map(|_| ())
+        .ok_or_else(|| format!("{}: no libclang_rt.cc_kext.a in it", file.display()))
+}
+
+/// Whether a path of the package's payload is a kext runtime of its clang:
+/// `[./]Library/Developer/CommandLineTools/usr/lib/clang/<version>/lib/darwin/libclang_rt.cc_kext*.a`.
+pub fn is_kext_runtime(name: &str) -> bool {
+    let name = name.strip_prefix("./").unwrap_or(name);
+    let Some(rest) = name.strip_prefix("Library/Developer/CommandLineTools/usr/lib/clang/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    matches!(parts[..], [version, "lib", "darwin", file]
+        if !version.is_empty() && file.starts_with("libclang_rt.cc_kext") && file.ends_with(".a"))
+}
+
+/// The kext runtimes of a flat package's payload (a PBZX stream of a cpio archive, `length` bytes at `offset`) into
+/// `out`, by their paths in it; a file is written beside its place and renamed into it. Returns how many.
+pub fn extract_kext_runtime(pkg: &Path, offset: u64, length: u64, out: &Path) -> Result<usize, String> {
+    use beringia_formats::{cpio, pbzx};
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", pkg.display());
+    let mut f = fs::File::open(pkg).map_err(|e| err(&e))?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| err(&e))?;
+    let payload = pbzx::Reader::new(std::io::BufReader::new(f).take(length)).map_err(|e| err(&e))?;
+    let mut archive = cpio::Reader::new(payload);
+    let mut n = 0;
+    while let Some(h) = archive.next_entry().map_err(|e| err(&e))? {
+        if !is_kext_runtime(&h.name) || !(h.is_file() || h.is_symlink()) {
+            continue;
+        }
+        let rel = h.name.strip_prefix("./").unwrap_or(&h.name);
+        let to = out.join(rel);
+        let dir = to.parent().expect("a path under out");
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut tmp = to.clone().into_os_string();
+        tmp.push(".partial");
+        let tmp = PathBuf::from(tmp);
+        let _ = fs::remove_file(&tmp);
+        if h.is_symlink() {
+            let mut target = Vec::new();
+            archive.data().read_to_end(&mut target).map_err(|e| err(&e))?;
+            std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&target), &tmp)
+                .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        } else {
+            let mut w = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            std::io::copy(&mut archive.data(), &mut w).map_err(|e| err(&e))?;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(h.mode & 0o777))
+                .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        }
+        fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// The first libclang_rt.cc_kext.a of AppleClang's runtimes (by version directory name).
 fn kext_runtime(dv: &Path) -> Option<PathBuf> {
-    let base = dv.join("toolchains/linux/appleclang/apple-tools/Library/Developer/CommandLineTools/usr/lib/clang");
+    kext_runtime_in(&dv.join("toolchains/linux/appleclang/apple-tools"))
+}
+
+fn kext_runtime_in(tools: &Path) -> Option<PathBuf> {
+    let base = tools.join("Library/Developer/CommandLineTools/usr/lib/clang");
     let mut v: Vec<PathBuf> = fs::read_dir(base)
         .ok()?
         .flatten()
@@ -545,6 +839,382 @@ fn makeconfig(c: &Ctx) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/droidvm-524d27b");
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("beringia-toolchain-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// git in a test's repository: no signing, no background maintenance (newer git detaches it after a commit)
+    fn g(dir: &Path, args: &[&str]) -> String {
+        let o = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args([
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    }
+
+    /// A repository with two commits: a/x and b/y, then a/x changed. Returns (file:// URL, first, second).
+    fn upstream(d: &Path) -> (String, String, String) {
+        let up = d.join("up");
+        fs::create_dir_all(up.join("a")).unwrap();
+        fs::create_dir_all(up.join("b")).unwrap();
+        g(&up, &["init", "-q"]);
+        fs::write(up.join("a/x"), "one").unwrap();
+        fs::write(up.join("b/y"), "why").unwrap();
+        g(&up, &["add", "a", "b"]);
+        g(&up, &["commit", "-q", "-m", "1"]);
+        let first = g(&up, &["rev-parse", "HEAD"]);
+        fs::write(up.join("a/x"), "two").unwrap();
+        g(&up, &["commit", "-q", "-am", "2"]);
+        let second = g(&up, &["rev-parse", "HEAD"]);
+        // a fetch by commit (and a filtered one) from a local repository needs the server to allow them
+        g(&up, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        g(&up, &["config", "uploadpack.allowFilter", "true"]);
+        (format!("file://{}", up.display()), first, second)
+    }
+
+    fn pin(url: &str, commit: &str) -> Pin {
+        Pin {
+            url: url.into(),
+            commit: commit.into(),
+            sparse: vec![],
+            blobless: false,
+            clean: true,
+            check: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn droidvm_s_locks_read_as_its_scripts_read_them() {
+        let lock: EnvLock = read_lock(&Path::new(FIXTURES).join("env.lock.json")).unwrap();
+        let sdk = &lock.downloads["macosx-sdk"];
+        assert_eq!(
+            sdk.url,
+            "https://github.com/joseluisq/macosx-sdks/releases/download/26.1/MacOSX26.1.sdk.tar.xz"
+        );
+        assert_eq!(
+            sdk.sha256,
+            "beee7212d265a6d2867d0236cc069314b38d5fb3486a6515734e76fa210c784c"
+        );
+        assert_eq!(
+            (sdk.to.as_str(), sdk.extract.as_deref()),
+            ("toolchains/sdks/MacOSX26.1.sdk.tar.xz", Some("toolchains/sdks"))
+        );
+        assert_eq!(unpacked_name(&sdk.to), "MacOSX26.1.sdk");
+        let ios = lock.git("ios-sdks").unwrap().pin().unwrap();
+        assert_eq!(ios.commit, "ad607cb07fe4ad1c9b91cf970bd228c2a9253207");
+        assert_eq!(
+            (ios.sparse.clone(), ios.blobless, ios.clean),
+            (vec!["iPhoneOS26.5.sdk".to_string()], true, false)
+        );
+        assert_eq!(
+            ios.check["iPhoneOS26.5.sdk/SDKSettings.json"],
+            "6d01ffc01efe09ccb1bbaf5e90a96a34b07bfe049ee77e7352303984193f83f0"
+        );
+        for name in REFS {
+            let p = lock.git(name).unwrap().pin().unwrap();
+            assert!(p.sparse.is_empty() && !p.blobless && p.check.is_empty(), "{name}");
+            assert_eq!(p.commit.len(), 40, "{name}");
+        }
+        // what setup-env.py would also do and Beringia does not: refused, not ignored
+        for (name, key) in [
+            ("linux-apfs-rw", "\"am\""),
+            ("edk2", "\"submodules\""),
+            ("apfsprogs", "\"apply\""),
+        ] {
+            assert!(lock.git(name).unwrap().pin().unwrap_err().contains(key), "{name}");
+        }
+
+        let sources: Sources = read_lock(&Path::new(FIXTURES).join("sources.json")).unwrap();
+        let fetched: Vec<(&str, Pin)> = linux_sources(&sources);
+        assert_eq!(
+            fetched.iter().map(|(n, p)| (*n, p.commit.as_str())).collect::<Vec<_>>(),
+            [
+                ("bootstrap_cmds-linux", "f337e600741638896fb6056ce87c6479f74b89a3"),
+                ("cctools-port-linux", "e101a6940dcb5988808a16626bc43851f00dc05f")
+            ]
+        );
+        assert!(fetched
+            .iter()
+            .all(|(_, p)| p.blobless && p.clean && p.sparse.is_empty()));
+
+        let apple: AppleClang = read_lock(&Path::new(FIXTURES).join("appleclang-sources.json")).unwrap();
+        let a = &apple.apple;
+        assert_eq!((a.file.as_str(), a.size), ("CLTools-052-59890.pkg", 565536039));
+        assert_eq!((a.payload_offset, a.payload_length), (130201, 565404708));
+        assert_eq!(
+            a.sha256,
+            "3812e6cce85d90f2a142440628a56ececd90d7fcb2ebfb35cc2faee3d81bd6ab"
+        );
+        assert!(a.url.ends_with("/CLTools_Executables.pkg"));
+    }
+
+    #[test]
+    fn a_pinned_checkout_is_made_moved_and_checked() {
+        let d = tmp("pinned");
+        let (url, first, second) = upstream(&d);
+        let co = d.join("co");
+        pinned(&co, &pin(&url, &first)).unwrap();
+        assert_eq!(head(&co), first);
+        assert_eq!(fs::read_to_string(co.join("a/x")).unwrap(), "one");
+        // shallow: only that commit is there
+        assert_eq!(g(&co, &["rev-list", "--count", "HEAD"]), "1");
+        // again: nothing to do; then to the other commit
+        pinned(&co, &pin(&url, &first)).unwrap();
+        pinned(&co, &pin(&url, &second)).unwrap();
+        assert_eq!(fs::read_to_string(co.join("a/x")).unwrap(), "two");
+        // a changed tracked file: refused (when clean is asked for), an untracked one is not
+        fs::write(co.join("new"), "untracked").unwrap();
+        pinned(&co, &pin(&url, &second)).unwrap();
+        fs::write(co.join("a/x"), "changed").unwrap();
+        assert!(pinned(&co, &pin(&url, &second)).unwrap_err().contains("changed files"));
+        assert!(pinned(
+            &co,
+            &Pin {
+                clean: false,
+                ..pin(&url, &second)
+            }
+        )
+        .is_ok());
+        // a commit the remote does not have
+        let missing = pin(&url, "0123456789012345678901234567890123456789");
+        assert!(pinned(&d.join("co2"), &missing).is_err());
+        // a directory with something in it that is no checkout
+        fs::create_dir_all(d.join("busy")).unwrap();
+        fs::write(d.join("busy/f"), "").unwrap();
+        assert!(pinned(&d.join("busy"), &pin(&url, &first))
+            .unwrap_err()
+            .contains("not a git checkout"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sparse_checkout_has_only_its_directories_and_its_files_are_checked() {
+        let d = tmp("sparse");
+        let (url, first, _) = upstream(&d);
+        let mut p = pin(&url, &first);
+        p.sparse = vec!["a".into()];
+        p.blobless = true;
+        p.check = BTreeMap::from([("a/x".to_string(), sha256_hex(b"one"))]);
+        pinned(&d.join("co"), &p).unwrap();
+        assert!(d.join("co/a/x").is_file());
+        assert!(!d.join("co/b").exists());
+        assert_eq!(
+            g(&d.join("co"), &["config", "remote.origin.partialclonefilter"]),
+            "blob:none"
+        );
+        p.check = BTreeMap::from([("a/x".to_string(), sha256_hex(b"other"))]);
+        assert!(pinned(&d.join("co"), &p).unwrap_err().contains("sha256 differs"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_download_is_kept_when_it_is_the_locked_file_and_checked_before_it_is() {
+        let d = tmp("fetch");
+        let to = d.join("sub/file.bin");
+        let body = b"the payload".to_vec();
+        let digest = sha256_hex(&body);
+        let gets = std::cell::Cell::new(0);
+        let serve = |bytes: Vec<u8>| {
+            let gets = &gets;
+            move |_: &str, p: &Path| -> Result<(), String> {
+                gets.set(gets.get() + 1);
+                fs::write(p, &bytes).map_err(|e| e.to_string())
+            }
+        };
+        fetch("u", &to, &digest, Some(body.len() as u64), &serve(body.clone())).unwrap();
+        assert_eq!((fs::read(&to).unwrap(), gets.get()), (body.clone(), 1));
+        assert!(!d.join("sub/file.bin.download").exists());
+        // there and right: not fetched again
+        fetch("u", &to, &digest, Some(body.len() as u64), &serve(body.clone())).unwrap();
+        assert_eq!(gets.get(), 1);
+        // there and wrong: fetched again; a wrong download is refused and not put in place
+        fs::write(&to, "stale").unwrap();
+        fetch("u", &to, &digest, None, &serve(body.clone())).unwrap();
+        assert_eq!((fs::read(&to).unwrap(), gets.get()), (body.clone(), 2));
+        fs::remove_file(&to).unwrap();
+        assert!(fetch("u", &to, &digest, None, &serve(b"tampered".to_vec())).is_err());
+        assert!(!to.exists());
+        // the right digest at the wrong size
+        assert!(fetch("u", &to, &digest, Some(3), &serve(body.clone())).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_macos_sdk_is_unpacked_once() {
+        let d = tmp("sdk");
+        let src = d.join("src/MacOSX9.9.sdk");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("SDKSettings.json"), r#"{"Version": "9.9"}"#).unwrap();
+        let archive = d.join("made.tar.xz");
+        status(
+            Command::new("tar")
+                .arg("-C")
+                .arg(d.join("src"))
+                .arg("-cJf")
+                .arg(&archive)
+                .arg("MacOSX9.9.sdk"),
+            "tar",
+        )
+        .unwrap();
+        let bytes = fs::read(&archive).unwrap();
+        let dl = Download {
+            url: "u".into(),
+            sha256: sha256_hex(&bytes),
+            to: "toolchains/sdks/MacOSX9.9.sdk.tar.xz".into(),
+            extract: Some("toolchains/sdks".into()),
+        };
+        let dv = d.join("dv");
+        let get = |_: &str, p: &Path| fs::write(p, &bytes).map_err(|e| e.to_string());
+        macos_sdk(&dv, &dl, &get).unwrap();
+        let settings = dv.join("toolchains/sdks/MacOSX9.9.sdk/SDKSettings.json");
+        assert_eq!(fs::read_to_string(&settings).unwrap(), r#"{"Version": "9.9"}"#);
+        // unpacked already: left as it is
+        fs::write(&settings, "kept").unwrap();
+        macos_sdk(&dv, &dl, &get).unwrap();
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_the_kext_runtimes_come_out_of_the_package_s_payload() {
+        for (name, want) in [
+            (
+                "./Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin/libclang_rt.cc_kext.a",
+                true,
+            ),
+            (
+                "Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin/libclang_rt.cc_kext_ios.a",
+                true,
+            ),
+            (
+                "./Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin/libclang_rt.osx.a",
+                false,
+            ),
+            (
+                "./Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin/libclang_rt.cc_kext.a.txt",
+                false,
+            ),
+            (
+                "./Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/libclang_rt.cc_kext.a",
+                false,
+            ),
+            (
+                "./Library/Developer/CommandLineTools/usr/lib/clang//lib/darwin/libclang_rt.cc_kext.a",
+                false,
+            ),
+            ("./Library/Developer/CommandLineTools/usr/bin/clang", false),
+            ("./usr/lib/clang/15.0.0/lib/darwin/libclang_rt.cc_kext.a", false),
+        ] {
+            assert_eq!(is_kext_runtime(name), want, "{name}");
+        }
+        let d = tmp("pbzx");
+        let base = "./Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin";
+        let kext = beringia_testdata::noise(3000, 1);
+        let ios = beringia_testdata::noise(2000, 2);
+        let cpio = beringia_testdata::cpio_odc(&[
+            ("./Library", 0o40755, b""),
+            (
+                "./Library/Developer/CommandLineTools/usr/bin/clang",
+                0o100755,
+                b"not taken",
+            ),
+            (&format!("{base}/libclang_rt.osx.a"), 0o100644, b"not taken"),
+            (&format!("{base}/libclang_rt.cc_kext.a"), 0o100644, &kext),
+            (&format!("{base}/libclang_rt.cc_kext_ios.a"), 0o100600, &ios),
+            (
+                &format!("{base}/libclang_rt.cc_kext_link.a"),
+                0o120755,
+                b"libclang_rt.cc_kext.a",
+            ),
+        ]);
+        // the payload in chunks, xz and stored, inside a package: bytes before it and after it
+        let (a, b) = cpio.split_at(cpio.len() / 3);
+        let payload = beringia_testdata::pbzx(&[(a, true), (b, false)]);
+        let pkg = d.join("CLTools.pkg");
+        let head = b"xar!".repeat(100);
+        fs::write(&pkg, [&head[..], &payload, b"the rest of the package"].concat()).unwrap();
+        let out = d.join("apple-tools");
+        let n = extract_kext_runtime(&pkg, head.len() as u64, payload.len() as u64, &out).unwrap();
+        assert_eq!(n, 3);
+        let dir = out.join("Library/Developer/CommandLineTools/usr/lib/clang/15.0.0/lib/darwin");
+        assert_eq!(fs::read(dir.join("libclang_rt.cc_kext.a")).unwrap(), kext);
+        assert_eq!(fs::read(dir.join("libclang_rt.cc_kext_ios.a")).unwrap(), ios);
+        assert_eq!(
+            fs::metadata(dir.join("libclang_rt.cc_kext_ios.a"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::read_link(dir.join("libclang_rt.cc_kext_link.a")).unwrap(),
+            PathBuf::from("libclang_rt.cc_kext.a")
+        );
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "libclang_rt.cc_kext.a",
+                "libclang_rt.cc_kext_ios.a",
+                "libclang_rt.cc_kext_link.a"
+            ]
+        );
+        assert!(!out.join("Library/Developer/CommandLineTools/usr/bin").exists());
+        assert_eq!(kext_runtime_in(&out), Some(dir.join("libclang_rt.cc_kext.a")));
+        // the wrong offset is no pbzx stream; a payload cut short is an error
+        assert!(extract_kext_runtime(&pkg, 1, payload.len() as u64, &d.join("x")).is_err());
+        assert!(extract_kext_runtime(&pkg, head.len() as u64, payload.len() as u64 - 9, &d.join("y")).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_tools_are_links_to_this_program() {
+        let d = tmp("links");
+        fs::write(d.join("xcrun"), "an old file").unwrap();
+        std::os::unix::fs::symlink("/old/darwin-tool.py", d.join("plutil")).unwrap();
+        link_tools(&d, Path::new("/opt/beringia/target/release/beringia")).unwrap();
+        for t in crate::darwin::TOOLS {
+            assert_eq!(
+                fs::read_link(d.join(t)).unwrap(),
+                PathBuf::from("/opt/beringia/target/release/beringia")
+            );
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_make_configuration_names_the_toolchain_s_tools() {
         let t = makeconfig_text(
@@ -574,7 +1244,6 @@ mod tests {
             clangxx: "cx".into(),
             ld: "ld".into(),
             tools: Tools(vec![("clang++".into(), Some("x".into())), ("ninja".into(), None)]),
-            python_deps: "p".into(),
             sdk_settings_sha256: "h".into(),
             native_compile: true,
             drop_args: vec!["-a"],
