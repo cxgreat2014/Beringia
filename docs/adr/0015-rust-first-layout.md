@@ -285,6 +285,10 @@ and exits 1). `crates/app` runs a `dev.queue` reader with `python3` only when it
 
 `tests/tools/scripts_lib_copy.py` stays until the artifact registry's branch removes its last user (`test_artifacts.py`).
 
+`experiments/windows-display/`, the archived display experiments with three Python test scripts, was removed
+(`5e0aac18b8`, the user's decision of 2026-12-16): nothing built or ran it, and docs/paths-moved.txt follows the
+`tools/winview/` lines that pointed into it to the removal.
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.
