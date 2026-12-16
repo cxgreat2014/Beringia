@@ -62,11 +62,29 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 （字典、数组、带引号与不带引号的字符串、`<…>` 数据、注释）；plist 三种格式互转。
 
 - [x] 完成（2026-12-16，分支 `tmp/no-python`，`5c7ae8f`；shims 一步在 `0009944`）。`crates/cli/src/darwin/`：按启动路径
-  （`AT_EXECFN`，即脚本看到的 argv[0]）分派；OpenStep 读法按 openstep_parser 2.0.3 逐步重写，保留其版权声明
-  （`LICENSES/openstep_parser.txt`）。与 darwin-tool.py 并排比较（假编译器在 PATH 上，合成 plist）：501 组参数，489 组退出码、
-  输出与文件相同；其余 12 组是认可的差异：XML 里带空格的 `<integer>`（Python 的 int() 容忍，Rust 拒绝）7 组；
+  （`AT_EXECFN`，即脚本看到的 argv[0]）分派。与 darwin-tool.py 并排比较（假编译器在 PATH 上，合成 plist）：501 组参数，489 组
+  退出码、输出与文件相同；其余 12 组是认可的差异：XML 里带空格的 `<integer>`（Python 的 int() 容忍，Rust 拒绝）7 组；
   `-extract raw` 取字典、数组或数据（Python 打印 repr，Rust 报错，与 macOS 的 plutil 一样）4 组；ditto 复制文件进已有目录时目录的
   mtime 是运行时刻（比较脚本的产物）1 组。另外：exec 前 SIGPIPE 恢复默认；报错文字不同（都退出 1）；`target-iig` 都报错。
+  这次比较用的是当时照 openstep_parser 逐步写的 OpenStep 读法，下一条换掉了它，没有重跑这 501 组。
+- [x] OpenStep 读法重写（用户 2026-12-16 决定）：旧的 `openstep.rs` 未读即删，按格式本身重写（苹果的 “Old-Style ASCII Property
+  Lists”、GNUstep 与 CoreFoundation 对格式的描述：字典 `{ k = v; }` 每对以 `;` 结尾，数组 `( a, b )` 末尾可多一个逗号，带引号
+  字符串的转义 `\\ \" \n \t \r \a \b \f \v`、一到三位八进制、`\U` 加一到四位十六进制（代理对合成一个字符），其他字符前的
+  反斜杠去掉；不带引号的字符串只能是 `A-Z a-z 0-9 _ $ / : . -`；`<…>` 十六进制数据；`//`、`/* */` 注释；顶层任一值，之后只许空白
+  与注释）。`LICENSES/openstep_parser.txt` 与 NOTICE.md 的那一条删掉。与 openstep_parser 2.0.3 黑盒比较（固定的 wheel，sha256
+  核对过，装在临时 venv 里只调用 `OpenStepDecoder.ParseFromString`，不读其代码；比较 darwin-tool.py 的做法——解析后
+  `plistlib.dumps` 成 XML——和 `beringia` 作 `plutil -convert xml1` 的输出、退出状态）：不含下列差异的随机 plist 6000 个全部相同；
+  加上手写 84 个和含差异的随机及变异输入 9000 个，共 15084 个，13265 个相同，1819 个不同，每个都落在下面的类别里，裁定都是
+  按格式（也是 macOS 的 plutil，即 CoreFoundation 的读法）：
+  - 旧的不认、新的认：顶层 `{` 前的空白或注释；顶层不是字典（数组、字符串、数据）；`//` 注释；连着的两个 `/* */`（旧的读出空串
+    或报错）；以 `\\` 结尾的字符串（旧的认为引号被转义，报错）；`<0F BD>` 这样带空格的数据。
+  - 值不同：键里的转义（旧的原样保留，键里的 `\"` 还会报错）；`\r \a \b \f \v`、八进制、`\U`、其他字符前的反斜杠（旧的原样保留；
+    `\a\b\f\v` 得到控制字符，转 XML 时照 plistlib 报错）；`\\t`、`\\n`（旧的先把 `\\` 变成 `\` 再当 `\t` 解一次）；`<hex>`
+    （旧的是字符串 `"<…>"`，新的是数据）。
+  - 旧的认、新的拒绝：`}` 前少了 `;`；顶层值之后还有文字；不带引号的字符串里有集合外的字符（`+ @ ! ' ( { = "`、非 ASCII）；空的
+    键或值（`{ = b; }`、`{ a = ; }`、`(,)`）；单数位或非十六进制的 `<…>`；`\U` 后没有数字、落单的代理、大于 `\377` 的八进制。
+  已知与 CoreFoundation 不同（未核实是否有输入用到）：八进制大于 `\177` 时取 Latin-1 字符，CF 按 NeXTSTEP 编码；`\U` 后没有数字、
+  落单的代理 CF 照收，这里拒绝；CF 认可的 strings 文件写法（`key;`、顶层不带花括号）这里拒绝（旧的也拒绝）。
 
 ### Task 3：DroidVM 的三个下载脚本改成 Rust
 
@@ -158,4 +176,5 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 ## 风险
 
 - XNU 编译里有 Python 垫片之外的地方调 python（Task 6 的 strace 会暴露）：出现就按同样办法改，或在计划里加一项。
-- OpenStep 解析与 openstep_parser 行为不同：Task 5 的逐条比较与 plutil 输出比较能发现。
+- OpenStep 解析与 openstep_parser 行为不同（已知的差异见 Task 2，都按格式裁定）：XNU 编译里真读到的 OpenStep plist 是否落在
+  这些差异里未核实，Task 5 的逐条比较与 plutil 输出比较能发现。

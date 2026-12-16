@@ -20,10 +20,6 @@
 
 ## Code adapted from other projects
 
-- `crates/cli/src/darwin/openstep.rs` reads OpenStep property lists as
-  [openstep_parser](https://github.com/kronenthaler/openstep-parser) 2.0.3 does, step by step (Copyright (c) 2015,
-  Ignacio Calderon; its two-clause BSD license is `LICENSES/openstep_parser.txt`). The file is GPL-2.0-only with that
-  notice kept.
 - `crates/cli/tests/fixtures/droidvm-524d27b/` are three lock files of macOS-DroidVM at `524d27b` (URLs, commits and
   digests; no code), the toolchain's tests read them as `beringia toolchain setup` does.
 

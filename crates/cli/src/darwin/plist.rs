@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Property lists as DroidVM's darwin-tool.py held and wrote them: its values are Python's (str, int, float, bool,
-//! bytes, datetime, plistlib.UID, list, dict), read from XML and binary plists by plistlib and from OpenStep text by
-//! openstep_parser ([`super::openstep`]), and written by `plistlib.dumps(value, fmt=...)` (keys sorted) and
-//! `json.dumps(value)`. The writers here give the same bytes:
+//! bytes, datetime, plistlib.UID, list, dict), read from XML and binary plists as plistlib read them and from
+//! OpenStep text as the format has it ([`super::openstep`]), and written by `plistlib.dumps(value, fmt=...)` (keys
+//! sorted) and `json.dumps(value)`. The writers here give the same bytes:
 //!
 //! - **xml1**: plistlib's header and DOCTYPE, `<plist version="1.0">`, the value at no indent, each level one tab;
 //!   an empty dict or array as `<dict/>`, `<array/>`; strings with \r\n and \r made \n and `&`, `<`, `>` escaped,
