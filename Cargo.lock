@@ -527,6 +527,7 @@ dependencies = [
  "beringia-gpud",
  "beringia-icon",
  "beringia-image",
+ "beringia-input",
  "beringia-kc",
  "beringia-perf",
  "beringia-runs",
@@ -676,6 +677,13 @@ dependencies = [
  "sha1",
  "sha2",
  "xattr",
+]
+
+[[package]]
+name = "beringia-input"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
 ]
 
 [[package]]

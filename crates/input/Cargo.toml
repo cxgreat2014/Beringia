@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The hosted macOS's input records and key names, shared by `beringia input` (crates/cli) and beringia-viewer
+# (crates/viewer): struct beringia_input_event as /dev/beringia-input takes it, and US-layout keys as HID usages.
+[package]
+name = "beringia-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+beringia-abi = { path = "../abi" }
