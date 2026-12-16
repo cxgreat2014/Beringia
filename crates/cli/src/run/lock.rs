@@ -40,15 +40,34 @@ impl Flock {
     /// Whether nobody holds the lock on `path` now (the shell's `flock -n PATH true`).
     pub fn free(path: &Path) -> bool {
         match File::open(path) {
-            // SAFETY: a valid descriptor of ours; LOCK_UN at close.
-            Ok(f) => (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) == 0,
+            Ok(f) => {
+                // SAFETY: a valid descriptor of ours.
+                let free = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+                unlock(&f);
+                free
+            }
             Err(_) => true,
         }
     }
 
     pub fn release(&mut self) {
-        self.file = None;
+        if let Some(f) = self.file.take() {
+            unlock(&f);
+        }
     }
+}
+
+impl Drop for Flock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// Unlocks now rather than at close: a child forked by another thread holds the descriptor until it execs (O_CLOEXEC),
+/// and with it the lock, so closing ours alone may leave the lock held for a moment.
+fn unlock(f: &File) {
+    // SAFETY: a valid descriptor of ours.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
 }
 
 /// How long a run waits for another boot or stop (BERINGIA_LOCK_WAIT, 600 s).
