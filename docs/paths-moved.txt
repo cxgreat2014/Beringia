@@ -10,8 +10,8 @@
 #
 # 2026-12-12: the display acceptance test got its name (it was called "P1"; docs/development/testing.md).
 scripts/run/p1/run-p1.sh tests/acceptance/display-acceptance.sh
-tests/gpu/p1_check.py tests/acceptance/display_check.py
-tests/tools/test_p1_check.py tests/tools/test_display_check.py
+tests/gpu/p1_check.py crates/checks/src/display_check.rs
+tests/tools/test_p1_check.py crates/checks/tests/display_check.rs
 tests/tools/test_p1_image_patch.py tests/tools/test_display_acceptance_image_patch.py
 # 2026-12-16: the evidence check, the run archiver and the log archive's store moved to Rust (crates/runs; ADR 0015,
 # step 9a): cargo xtask docs evidence, cargo xtask runs archive, beringia debug logarchive.
@@ -34,6 +34,23 @@ tests/tools/test_boot_timeline.py crates/perf/tests/boot_timeline.rs
 tests/tools/test_perf_ktsum.py crates/perf/tests/ktsum.rs
 tests/tools/test_perf_spinsum.py crates/perf/tests/spinsum.rs
 tests/tools/test_present_trace.py crates/perf/tests/present_trace.rs
+# 2026-12-16: the evidence checkers moved to Rust (crates/checks; ADR 0015, step 9b): beringia check TOOL.
+tests/acceptance/display_check.py crates/checks/src/display_check.rs
+tools/debug/readback_ab.py crates/checks/src/readback_ab.rs
+tests/gpu/display_write_check.py crates/checks/src/display_write_check.rs
+tests/gpu/boot_ui_check.py crates/checks/src/boot_ui_check.rs
+tests/e2e/fbcheck.py crates/checks/src/fbcheck.rs
+tests/e2e/logcheck.py crates/checks/src/logcheck.rs
+tools/debug/login_check.py crates/checks/src/login_check.rs
+tools/debug/rates.py crates/perf/src/rates.rs
+tests/tools/test_display_check.py crates/checks/tests/display_check.rs
+tests/tools/test_readback_ab.py crates/checks/tests/readback_ab.rs
+tests/tools/test_display_write_check.py crates/checks/tests/display_write_check.rs
+tests/tools/test_boot_ui_check.py crates/checks/tests/boot_ui_check.rs
+tests/tools/test_fbcheck.py crates/checks/tests/fbcheck.rs
+tests/tools/test_logcheck.py crates/checks/tests/logcheck.rs
+tests/tools/test_login_check.py crates/checks/tests/login_check.rs
+tests/tools/test_rates.py crates/perf/tests/rates.rs
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot

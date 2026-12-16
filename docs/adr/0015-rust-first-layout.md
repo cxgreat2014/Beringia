@@ -169,7 +169,7 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | `tools/disk/gui-user.py`, `hosted-settings.py`, `launchd-disabled.py`, `remote-login.py` | `beringia image patch gui-user\|hosted-settings\|launchd-disabled\|remote-login` (`crates/image/src/{account,settings}.rs`) |
 | the reading of `tools/disk/apfs-volumes.py` (roles, the boot's volume group) | `beringia image volumes` (`crates/image/src/apfs.rs`); the script stays for setup's image chain until it moves |
 | `tools/perf/prep-times.py`, `tools/debug/run-summary.py` | `prep-times.txt` and `summary.json` written by `beringia` (`crates/cli/src/run/common.rs`, `summary.rs`) |
-| `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for `tests/e2e/fbcheck.py` |
+| `tools/debug/fbshot.py` for a run's screenshots | `beringia debug fbshot` (`crates/cli/src/run/fb.rs`); the script stays for the debug tools of step 9b (its last caller, `tests/e2e/fbcheck.py`, moved to `crates/checks`) |
 | `tools/net/beringia-net.sh` | `beringia net up\|down\|status` (`crates/cli/src/run/net.rs`); an experiment's actions get `BERINGIA_CLI` |
 | `tools/archive/logarchive_cas.py` store and assemble (migrate, a one-time move, removed) | `beringia debug logarchive store\|assemble` (`crates/cli/src/run/logarchive.rs`); mirror and refs-missing stay with `tools/docs/archive_runs.py` until step 9 |
 | `tools/disk/container-mount.sh` | `beringia image mount [-o ro\|readwrite] IMAGE MOUNTPOINT`, `-u MOUNTPOINT` (`crates/cli/src/run/mount.rs`) |
@@ -220,7 +220,23 @@ and skips a record it cannot read, with a count on stderr. boot-timeline has `--
 | `tools/perf/ktsum.py`, `spinsum.py`, `topsum.py`, `summary.py`, `hcstats.py`; `tests/tools/test_perf_ktsum.py`, `test_perf_spinsum.py` | `beringia perf ktsum\|spinsum\|topsum\|summary\|hcstats` (`crates/perf/src/`, `crates/perf/tests/`) |
 | `tools/perf/frame-budget.py` | `beringia perf frame-budget` (`crates/perf/src/frame_budget.rs`, tests from the Python's own output in `crates/perf/tests/fixtures/frame_budget/`) |
 | `tools/debug/present_trace.py`, `tests/tools/test_present_trace.py` | `beringia perf present-trace` (`crates/perf/src/present_trace.rs`, `crates/perf/tests/present_trace.rs`) |
-| `tools/debug/rates.py` (its command line) | `beringia perf rates` (`crates/perf/src/rates.rs`); the file stays until `tests/acceptance/display_check.py` and `tools/debug/readback_ab.py`, which import its parsers, move (step 9b) |
+| `tools/debug/rates.py`, `tests/tools/test_rates.py` | `beringia perf rates` (`crates/perf/src/rates.rs`, `crates/perf/tests/rates.rs`); the file went with its last importers in step 9b (below) |
+
+## Where things moved (step 9b, the evidence checkers, 2026-12-16)
+
+`beringia check TOOL` (`crates/checks`; `beringia check` lists the tools): what reads a run's evidence and gives a gate
+its verdict. On every input the Python read without stopping, the Rust reaches the same verdict with the same reasons
+and prints the same bytes (391 inputs side by side; the differences are the program's name in usage and help, an
+integer wider than 127 bits in the evidence, which the Rust refuses, and the quoting of a bad `frames.tsv` header).
+Where the Python stopped with a traceback the Rust prints `TOOL: <message>` and exits 1. The gates call them through
+`BERINGIA_CLI`: display acceptance (`display-check`), the e2e and stress tests (`fbcheck`, `logcheck`,
+`login-check`); `boot-ui-check`, `display-write-check` and `readback-ab` are run by hand. Not yet run in a boot.
+
+| Before | Now |
+|---|---|
+| `tests/acceptance/display_check.py`, `tests/tools/test_display_check.py` | `beringia check display-check` (`crates/checks/src/display_check.rs`, `crates/checks/tests/display_check.rs`) |
+| `tests/e2e/fbcheck.py`, `tests/e2e/logcheck.py`, `tools/debug/login_check.py` and their tests | `beringia check fbcheck\|logcheck\|login-check` (`crates/checks/src/`, `crates/checks/tests/`) |
+| `tests/gpu/boot_ui_check.py`, `tests/gpu/display_write_check.py`, `tools/debug/readback_ab.py` and their tests | `beringia check boot-ui-check\|display-write-check\|readback-ab` (`crates/checks/src/`, `crates/checks/tests/`) |
 
 ## Consequences
 
