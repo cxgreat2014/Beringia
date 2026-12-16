@@ -6,6 +6,7 @@
 # and never listed here.
 #
 # Other projects, at the commit a document pins or read.
+524d27b macOS-DroidVM (github.com/Droid-VM/macOS-DroidVM), DROIDVM_COMMIT in crates/core/src/rules.rs
 4a9ff2d xnulinux (github.com/AFK-surf/xnulinux), the cut gpu/dxg/README.md and crates/gpud/README.md pin
 b87a1a9 xnulinux (docs/adr/0008-remote-metal-device.md)
 157c7e6 xnulinux, its exec agent in history (docs/research/2026-12-01-gap-analysis.md)
