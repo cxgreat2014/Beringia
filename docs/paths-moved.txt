@@ -70,6 +70,8 @@ tests/tools/test_shots_to_png.py crates/shots/tests/migrate.rs
 tests/tools/test_fbshot.py crates/cli/tests/fbshot.rs
 tests/tools/test_flush_trace.py crates/cli/src/debug/flush_trace.rs
 tests/tools/test_vail_probe.py crates/cli/src/debug/vail_probe.rs
+# 2026-12-16: the input injector moved to Rust (ADR 0015, step 9b): beringia input.
+tools/input/inject.py crates/cli/src/input.rs
 #
 # Found in git when this list was extended (2026-12-16): the commit of each removal, oldest first.
 # 2026-12-07, df2b8dd889: fix(run,xnu): no per-run OS repair and no Preboot hide; the image carries Safari, the framework links and a real Preboot

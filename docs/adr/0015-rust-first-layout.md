@@ -254,6 +254,19 @@ PNG's bytes (another deflate; the pixels are the same), corrupt zlib data report
 | `tests/stress/summary.py`, `tests/host/user_return_check.py` | `beringia debug stress-summary\|user-return-check` (`crates/cli/src/debug/`) |
 | `crates/gpud/scripts/snap2png.py`, `trace-summary.py` | `beringia debug snap2png\|trace-summary` (`crates/gpud/src/snap.rs`, `trace_summary.rs`) |
 
+## Where things moved (step 9b, the input injector, 2026-12-16)
+
+`beringia input` (`crates/cli/src/input.rs`) writes the same records to `/dev/beringia-input` as `tools/input/inject.py`
+did, built from `beringia_abi`'s `beringia_input_event` (generated from `native/include/beringia/abi.h`), so the record
+has one definition. Side by side on 381 inputs, the device's bytes, stdout and exit status are the same; where the
+script stopped with a traceback the Rust prints `beringia input: <message>` and exits 1. `tools/input/viewer.py`, the
+software display path's viewer (`beringia demo`, `beringia experiment` without gpud), stays in Python for now: it
+carries its own copy of the key tables, and a Rust port needs a window toolkit.
+
+| Before | Now |
+|---|---|
+| `tools/input/inject.py` | `beringia input` (`crates/cli/src/input.rs`, `crates/cli/tests/input.rs`) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.
