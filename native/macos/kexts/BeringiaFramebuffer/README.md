@@ -22,7 +22,8 @@ What it adds over IONDRVSupport's `IOBootNDRV`, and why:
   throttling it enables the interrupt for one VBL about every five seconds); the display pipe's handler is meant to
   retire its transactions (built, not exercised). It is on by default only with the display pipe (`beringia_pci=1`,
   `beringia_accel` not 0): on the VRAM path it bought nothing measurable, and in two of three runs with it Chrome
-  scrolled at half the rate (docs/current-issues.md, Performance). `beringia_vbl=1` turns it on, `0` off, `2` calls
+  scrolled at half the rate (docs/research/2026-12-02-performance-and-limits.md, Performance).
+  `beringia_vbl=1` turns it on, `0` off, `2` calls
   the handlers on every tick even while disabled. IOGraphics' own `niog=2` (clears `kIOGDbgVBLThrottle`) keeps
   IOFramebuffer's interrupt enabled, so that every VBL updates the shared VBL time and count (not tried yet). A
   registration that comes while the framebuffer stops is refused, so no timer is left on the work loop of a freed

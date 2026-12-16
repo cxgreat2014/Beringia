@@ -319,7 +319,7 @@ while frames still come back into the framebuffer (the VRAM path, `beringia_acce
 applications actually ask of the accelerator (`r0/scratchpad/gpu-xnu-agent/t12-discovery.md`); until that exists, every
 statement about those requests is inferred.
 
-**Why.** Verified (fb, runs `20261201-131712` to `20261202-000410`, [current-issues.md](../current-issues.md#performance)):
+**Why.** Verified (fb, runs `20261201-131712` to `20261202-000410`, [the 2026-12-02 performance record](../research/2026-12-02-performance-and-limits.md#performance)):
 at 1920x1080 on 4 hosted CPUs, macOS makes 16-21 frames a second during a window drag (7-9 with the viewer
 presenting) and 30-33 while Chrome scrolls, with the CPUs 87-98% busy. WindowServer takes 1.4-1.8 CPUs while dragging (about 90 ms of CPU a frame), and
 iconservicesagent 1.1-2.0 CPUs for minutes after each boot, on the CPU Metal device. A write-back framebuffer (hosted

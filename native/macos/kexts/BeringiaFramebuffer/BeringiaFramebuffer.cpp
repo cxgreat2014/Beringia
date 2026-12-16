@@ -21,7 +21,8 @@
  * every page outside its managed RAM uncached whatever the mapping asks for, and the loader puts the framebuffer
  * outside it; hosted patch 0061 (beringia_fbwb, on by default) gives the framebuffer's pages write-back, so the flag
  * makes WindowServer's stores cached. It is off by default: with WindowServer CPU-bound, macOS made as many frames
- * with it as without (docs/current-issues.md, Performance). beringia_fbbench=1 measures the memory's bandwidth
+ * with it as without (docs/research/2026-12-02-performance-and-limits.md, Performance).
+ * beringia_fbbench=1 measures the memory's bandwidth
  * through each mapping type once at start, and that of XNU's own RAM for comparison.
  *
  * The display (IODisplayConnect, then AppleDisplay) is created by the kernel open, and CoreDisplay's
@@ -513,7 +514,8 @@ BeringiaFramebuffer::start(IOService *provider)
 		UInt32 v, pci = 0, accel = 1;
 		/* the display pipe (BeringiaDisplayHost: beringia_pci=1 and beringia_accel not 0) retires its transactions
 		 * at the VBL, so it gets one by default; on the VRAM path the VBL bought nothing measurable and Chrome
-		 * scrolled at half the rate with it (docs/current-issues.md, Performance), so there it is opt-in */
+		 * scrolled at half the rate with it (docs/research/2026-12-02-performance-and-limits.md, Performance),
+		 * so there it is opt-in */
 		bool pipe = PE_parse_boot_argn("beringia_pci", &pci, sizeof(pci)) && pci &&
 		    !(PE_parse_boot_argn("beringia_accel", &accel, sizeof(accel)) && !accel);
 

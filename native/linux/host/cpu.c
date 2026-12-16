@@ -915,7 +915,8 @@ EXPORT_SYMBOL(bh_kick);
  * wakeup to come back, and in a VM also the hypervisor's wakeup of its halted virtual CPU: tens to hundreds of
  * microseconds. XNU hands work from CPU to CPU all the time (a thread made runnable on another CPU, a TLB shootdown),
  * and with 6 and 8 hosted CPUs, more of them idle at any moment, Chrome scrolled at half the rate of 4 and answered
- * Page Down in 95-134 ms instead of 50 (docs/current-issues.md, Performance). So an idle CPU first spins, for up to its
+ * Page Down in 95-134 ms instead of 50 (docs/research/2026-12-02-performance-and-limits.md, Performance).
+ * So an idle CPU first spins, for up to its
  * window, watching for what would end its sleep, and for Linux wanting the CPU. The window grows (doubling, up to
  * idle_poll_us) after a sleep that a wakeup ended within idle_poll_us, and halves after a longer one, so a CPU that
  * stays idle soon polls hardly at all; its cost shows in Linux as busy time. 0: never poll, the default: with a 200 us

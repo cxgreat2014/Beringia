@@ -495,7 +495,7 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   `BERINGIA_CHROME_EXTRA_PATCH='"$BERINGIA_CLI" image patch probe-daemon org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
   after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`
   lists the busiest processes per sample and on average. `tools/perf/summary.py RUN_DIR...` puts several runs'
-  numbers side by side. The numbers so far are in [current-issues.md](current-issues.md#performance).
+  numbers side by side. The numbers so far are in [the 2026-12-02 performance record](research/2026-12-02-performance-and-limits.md#performance).
 
 ### ssh into macOS
 
