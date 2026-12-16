@@ -5,7 +5,7 @@
 The function is taken out of the script as it is and run in bash with the real tests/e2e/fbcheck.py behind `fb`; only
 fbshot.grab is replaced, by a fake framebuffer read from the file FAKE_FB (no file: the grab fails). This is what the
 monitor does every minute, so a sampler that looks for files fbcheck.py does not write (the .raw and .geom it wrote
-before 245fc30) shows here as every sample "first". STRESS_SCRIPT names another copy of the script to test.
+before ff42829) shows here as every sample "first". STRESS_SCRIPT names another copy of the script to test.
 """
 import os
 import re

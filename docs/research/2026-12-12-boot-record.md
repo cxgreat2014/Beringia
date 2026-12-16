@@ -11,7 +11,7 @@
 - 根因（第 4 节）：系统卷上有一份 `/usr/lib/libSystem.B.dylib`。它是移植早期从恢复系统的根里拷进系统树的，当时树里还没有共享缓存。对 dyld 来说，磁盘上的同名文件就是对缓存里那个库的替换；每个程序都依赖 libSystem，所以每个程序的预构建 loader 都作废，每次启动都要现场给约 1100 个库建 loader、查符号。
 - 把这个文件拿掉后，`/bin/sleep` 的一次启动从 26 ms CPU 降到 8–9.5 ms，`xpcproxy` 从 38 ms 降到 17.6 ms，dyld 在用户态采样里的份额从 33.1% 降到 15.5%（剩下的约三分之一是跟踪自己的开销，第 7 节）。
 - 整机效果（第 6 节）：自动登录和 LoginComplete 的时刻没有可测的变化（平均 23.4 对 24.1 s、30.4 对 31.2 s，而同一配置各次之间就差 ±5 s）；登录后的满载提前约 13 s 结束（g 66 s 对 79 s），到那时为止少用约 19% 的 CPU 时间（236 对 294 CPU·s）。里程碑不动的原因在第 9 节：登录后的两个等待是超时，不随 CPU 的忙闲变。
-- 记录本身有代价（第 7 节）：开着内核跟踪时 CPU 更早满载；开机进度监视器原来每秒启动约 5 个进程来轮询，登录等待期间占掉约五分之一个 CPU，已改成不启动进程（`d177bbe`）。
+- 记录本身有代价（第 7 节）：开着内核跟踪时 CPU 更早满载；开机进度监视器原来每秒启动约 5 个进程来轮询，登录等待期间占掉约五分之一个 CPU，已改成不启动进程（`8c2600b`）。
 
 ## 2. 记录方法
 
@@ -46,7 +46,7 @@ Apple 工具的输出（跟踪文件、spindump 报告、`top` 输出）不进�
 
 ## 3. 基线：一次开机里 CPU 的去向
 
-机器：i5-13600KF，WSL2，4 个托管 CPU，main `b86c899`，预热过的黄金镜像。时钟 g 是 guest 的 `mach_absolute_time`（秒）。
+机器：i5-13600KF，WSL2，4 个托管 CPU，main `5924000`，预热过的黄金镜像。时钟 g 是 guest 的 `mach_absolute_time`（秒）。
 
 证据：`/home/solar/beringia-work/evidence/boot-record-20261212-044810/`（`light`，run `20261212-044831`）和 `/home/solar/beringia-work/evidence/boot-record-20261212-045647/`（`ktrace`，run `20261212-045928`；`stacks`，run `20261212-045649`）。
 
@@ -184,7 +184,7 @@ Apple 自带的那三个 `libsystem_*` 文件不算替换：文件挪开之后�
 - dyld 在跟踪打开时自己发事件，所以跟踪里看到的 dyld 时间偏高（第 6 节）。
 - 采样偏移（假设，未核实）：`ml_set_interrupts_enabled` 占内核态采样的 17%–21%。kperf 的采样靠定时器；托管的 XNU 关中断期间定时器投递不进来，重新开中断时才投递，所以关中断期间花的时间会记在开中断的那个函数上。用户态里 `libsystem_kernel`（系统调用桩）的 19%–25% 很可能同理，是系统调用返回时才采到的内核时间。按这个读法，内核态的真实份额接近一半，和 `top` 看到的 46%–60% 相符。要核实需要对照托管补丁里投递定时器的位置。
 - kperf 的采样从 g 3.3 s 左右才开始，内核初始化那一段没有栈。
-- 进度监视器（`tools/beringia/phases.py`）原来在 macOS 里用 `pgrep`、`stat`、`sleep` 每 0.2 s 轮询一次；每次进程启动 30 ms，35 s 里花掉约 1.7 s CPU。现在用 zsh 自带的 `zstat` 和 `zselect`，只在没有内建办法的地方每 0.3 s 跑一次 `pgrep`（`d177bbe`；run `20261212-053040` 起的开机都用它）。
+- 进度监视器（`tools/beringia/phases.py`）原来在 macOS 里用 `pgrep`、`stat`、`sleep` 每 0.2 s 轮询一次；每次进程启动 30 ms，35 s 里花掉约 1.7 s CPU。现在用 zsh 自带的 `zstat` 和 `zselect`，只在没有内建办法的地方每 0.3 s 跑一次 `pgrep`（`8c2600b`；run `20261212-053040` 起的开机都用它）。
 - 开机之间的波动大：同样的镜像、同样的代码，LoginComplete 在 g 27.8–34.2 s 之间（第 6 节的各次基线）。单次对比看不出 2–3 s 的差别。
 
 ## 8. 还剩什么（按证据排，都还没有修）
@@ -217,7 +217,7 @@ Apple 自带的那三个 `libsystem_*` 文件不算替换：文件挪开之后�
 
 证据（任务 `wallpaper-wait-411171`，run `20261212-064319`，证据 `/home/solar/beringia-work/evidence/boot-record-wallpaper-20261212-064317/`）：开机时缓存目录里只有 `d867d11e…-41c85c4c29c42e6d.bmp`（自带视频的帧）；开机后多出 `8535d8b3…-41c86650d8bc789a.bmp`（下载视频的帧）。
 
-修法（`a84c23b`）：`tools/disk/warm-golden.sh` 不再只开机一次，而是开到不动点：每次开机后由 `tools/disk/warm-converged.py` 读这次开机的统一日志，里面还有首次工作（建登录钥匙串、下载壁纸、壁纸帧缓存未命中）就再开一次，最多 `WARM_MAX_BOOTS` 次（默认 3）；到上限还没收敛就拒绝这个镜像。ADR 0013 的第 6 步记了这条。
+修法（`077cd7e`）：`tools/disk/warm-golden.sh` 不再只开机一次，而是开到不动点：每次开机后由 `tools/disk/warm-converged.py` 读这次开机的统一日志，里面还有首次工作（建登录钥匙串、下载壁纸、壁纸帧缓存未命中）就再开一次，最多 `WARM_MAX_BOOTS` 次（默认 3）；到上限还没收敛就拒绝这个镜像。ADR 0013 的第 6 步记了这条。
 
 这次重建实际用了三次开机（`warm-golden.log`）：第 1 次有首次登录、壁纸下载、壁纸帧未命中；第 2 次还有下载视频的帧未命中；第 3 次没有首次工作。之后的 4 次验证开机，`warm-converged.py` 都判定 “no first-time work”，壁纸帧都是缓存命中（“Reading … from image cache”）：
 

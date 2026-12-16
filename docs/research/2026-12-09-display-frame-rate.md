@@ -15,12 +15,12 @@
 
 | P1 run | main | 这一步改了什么 | 捕获 A / B（帧/秒） | viewer（帧/秒） | guest PRESENT 数 | 主机循环占用 |
 |---|---|---|---|---|---|---|
-| `20261209-101249` | `e2b6c81` | 基线 | 13.4 / 14.8 | 14.8 | 3,926 | 166.2 s |
-| `20261209-104235` | `ad41d27` | 修复 1：dzn 保留上传缓冲 | 19.8 / 23.0 | 21.8 | 5,958 | 123.1 s |
-| `20261209-112111` | `bdf1ed9` | 修复 2：显示读回移出服务循环 | 16.8 / 23.8 | 22.0 | 5,975 | 54.5 s |
-| `20261209-113240` | `c85dae8` | 修复 3a：同一远端纹理上的读者不等写者 | 25.0 / 32.1 | 31.4 | 8,913 | 66.1 s |
-| `20261209-115515` | `42715da` | 修复 3b：一个 IOSurface 一个远端纹理 | 26.8 / 36.8 | 31.4 | 8,688 | 66.9 s |
-| `20261209-120701` | `e230825` | 只加了缓冲区计数（第 6 节第 3 项） | 34.3 / 37.8 | 34.7 | 10,000 | 73.4 s |
+| `20261209-101249` | `9f96d1d` | 基线 | 13.4 / 14.8 | 14.8 | 3,926 | 166.2 s |
+| `20261209-104235` | `6c4708f` | 修复 1：dzn 保留上传缓冲 | 19.8 / 23.0 | 21.8 | 5,958 | 123.1 s |
+| `20261209-112111` | `b4f09f9` | 修复 2：显示读回移出服务循环 | 16.8 / 23.8 | 22.0 | 5,975 | 54.5 s |
+| `20261209-113240` | `ded2e1d` | 修复 3a：同一远端纹理上的读者不等写者 | 25.0 / 32.1 | 31.4 | 8,913 | 66.1 s |
+| `20261209-115515` | `c540029` | 修复 3b：一个 IOSurface 一个远端纹理 | 26.8 / 36.8 | 31.4 | 8,688 | 66.9 s |
+| `20261209-120701` | `5ff25be` | 只加了缓冲区计数（第 6 节第 3 项） | 34.3 / 37.8 | 34.7 | 10,000 | 73.4 s |
 
 - 每个 run 的最后一条 `FRAME` 行都是 `unknown=0 dropped=0`：guest 提交的每一帧都配到了画面并显示。例：run `20261209-115515` 的 `gpud.log` 末行 `sent=8682 answers=8682 shown=8682 unknown=0 dropped=0`。
 - “主机循环占用”是服务循环在约 285 s 的 run 里忙着的总时间。修复 2 之后它只占 19%–23%，帧率却没有跟着升：瓶颈从主机换到了 guest（第 5 节）。
@@ -31,7 +31,7 @@
 
 - 现象（run `20261209-101249`，按操作统计）：`render_encoder_new` 每次 357.4 µs（85,007 次，30.4 s），`render_encoder_draw_indexed_primitives` 每次 268.5 µs（154,684 次，41.5 s），`render_encoder_end` 每次 274.2 µs。画一个三角形列表不该要四分之一毫秒。
 - 原因：Mesa dzn 的 `dzn_cmd_buffer_alloc_internal_buf`（`src/microsoft/vulkan/dzn_cmd_buffer.c`，Mesa 26.3.1）给每个命令缓冲新建一个 4 MiB 的上传缓冲，命令缓冲 reset 或销毁时释放，源码里留着一句 `TODO: Return resources to the pool`。metal2vulkan 给每个渲染 pass 用一个 Vulkan 命令缓冲，所以这是每秒约 330 次的 D3D12 资源创建和销毁；每次创建在 WSL 里是 dxgkrnl 的约 9 次 ioctl 往返（`LX_DXCREATEALLOCATION` 等，`include/uapi/misc/d3dkmthk.h:1751`，WSL 内核源码）。
-- 修复（`ad41d27`）：`gpu/dxg/patches/mesa/0001-dzn-keep-upload-buffers-across-command-buffers.patch`。设备上留一个空闲链表（最多 32 个默认大小的上传缓冲），命令缓冲 reset/销毁时把缓冲还回去，分配时先取链表里的。
+- 修复（`6c4708f`）：`gpu/dxg/patches/mesa/0001-dzn-keep-upload-buffers-across-command-buffers.patch`。设备上留一个空闲链表（最多 32 个默认大小的上传缓冲），命令缓冲 reset/销毁时把缓冲还回去，分配时先取链表里的。
 - 验证：
   - `gpu/remote/scripts/test-alloc-churn.sh`：在 strace 下数基准程序稳态阶段的 `LX_DXCREATEALLOCATION`，补丁前整个基准 1,454 次，补丁后稳态 6 次（上限 60）。
   - P1 run `20261209-104235`：`render_encoder_new` 35.9 µs，`draw_indexed` 41.9 µs，`render_encoder_end` 111.6 µs；捕获帧率 19.8 / 23.0。
@@ -41,7 +41,7 @@
 
 - 现象（run `20261209-104235`）：主机循环 123.1 s 里有 78.2 s 是 `texture_display_register`（36,738 次，每次 2.13 ms）：把纹理整幅读回、放进一个 memfd、登记成可显示的画面。它在服务循环里做，期间这个连接上的所有其它请求都排在后面。
 - 同一件事的另一条路（“fused” 读回，一次请求同时登记画面并把变化的字节送回 guest）当时只在实验变体里，也是在循环里做：run `20261209-105252`，`texture_display_readback` 39,545 次，每次 2.50 ms，共 99.1 s，循环占用反而升到 146.3 s。
-- 修复（`09f55a3`、`bdf1ed9`）：
+- 修复（`9d4f21e`、`b4f09f9`）：
   - `gpu/dxg/patches/xnulinux/0008-xnu-m2v-remote-display-readback-on-a-thread.patch`：读回在自己的线程上做，服务循环只负责交接；`gpu/remote/gpud.c:969` 的 `bgr_gpud_image_register_sync` 让并发的登记排队。
   - 插件对可显示的 IOSurface 一律用 fused 的读回和上传（`XnuCpuMetalPlugin.mm:735`、`:792`），不再有编译开关；旧的 `get_bytes` 加登记只在 fused 操作失败时作退路。
 - 验证：
@@ -57,8 +57,8 @@
   - 之后任何纹理 B 被采样、被当作 Load 附件或被拷贝之前，先等 A 的命令缓冲完成并读回（一次往返加一次整幅读回），再比较表面的 seed，不同就把整个表面上传进 B。
 - WindowServer 一帧里这样做好几次：CoreDisplay 的显示管线把合成器刚渲染的表面作为 Load 附件和采样源；窗口捕获每次为源和目的各建一个新纹理。这些都在主线程上。
 - Metal 的语义是“表面就是存储”：同一表面上的纹理是同一块像素的几个名字。所以修复是让远端一侧也如此。
-  - 修复 3a（`c85dae8`）：`xcmSettleIOSurfaceWriter`（`XnuCpuMetalPlugin.mm:640`）。读者用的远端纹理就是写者渲染进去的那个时，不等也不上传：daemon 按提交顺序执行命令，和 GPU 一样。纹理和它的视图共用一份同步状态 `XcmSurfaceSync`（`:533`）；原来视图各存一份 seed，纹理每渲染一帧视图就发现“过期”，把刚由这个远端纹理产生的内容再整幅上传一遍。写者已经读回时也不再发一次等待请求。
-  - 修复 3b（`42715da`）：`gSurfaceRoots`（`:3135`）按（表面 id，plane）记住持有远端纹理的那个纹理；之后的 `newTextureWithDescriptor:iosurface:plane:` 在形状、用途、像素格式都能由它服务时，返回它的一个视图（`xcmNewSharedSurfaceTexture`，`:3143`）。
+  - 修复 3a（`ded2e1d`）：`xcmSettleIOSurfaceWriter`（`XnuCpuMetalPlugin.mm:640`）。读者用的远端纹理就是写者渲染进去的那个时，不等也不上传：daemon 按提交顺序执行命令，和 GPU 一样。纹理和它的视图共用一份同步状态 `XcmSurfaceSync`（`:533`）；原来视图各存一份 seed，纹理每渲染一帧视图就发现“过期”，把刚由这个远端纹理产生的内容再整幅上传一遍。写者已经读回时也不再发一次等待请求。
+  - 修复 3b（`c540029`）：`gSurfaceRoots`（`:3135`）按（表面 id，plane）记住持有远端纹理的那个纹理；之后的 `newTextureWithDescriptor:iosurface:plane:` 在形状、用途、像素格式都能由它服务时，返回它的一个视图（`xcmNewSharedSurfaceTexture`，`:3143`）。
 - 验证：
   - run `20261209-113240`（3a）：`writer_wait` 从 21,630 次（平均 6.71 ms）降到 3,033 次；`wait_explicit` 从 27,342 次降到 11,501 次；捕获 25.0 / 32.1，viewer 31.4。
   - run `20261209-115515`（3b）：`writer_wait` 0 次，`writer_same` 33,748 次；`surface_shared` 3,834、`surface_new` 7,748；捕获 26.8 / 36.8；`gpud.log` 里没有错误行，`FUSED`/`UPLOAD` 的 `ack_fail` 都是 0。

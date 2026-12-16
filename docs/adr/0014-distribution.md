@@ -13,7 +13,7 @@ manually. Phase 0 research (`docs/research/2026-12-09-launcher-phase0.md`) estab
 
 - **I1 (Stock WSL2 kernel):** Microsoft's stock WSL2 kernel (`6.18.58.1-microsoft-standard-WSL2`) differs from our
   custom kernel only by `CONFIG_CMA`. Modules built against the stock tag + extracted config match 12,117/12,117
-  symbol CRCs and vermagic (`5643557`), and `host/mem.c` builds cleanly without CMA (`c4ce98f`). On Microsoft's kernel itself (2026-12-12) these modules
+  symbol CRCs and vermagic (`6bcf7d2`), and `host/mem.c` builds cleanly without CMA (`067a81f`). On Microsoft's kernel itself (2026-12-12) these modules
   load and pass the self-test, and macOS boots to the desktop (run `20261212-031326`) once linux-apfs-rw's `apfs.ko`
   is built against the same tree too: a runtime bundle carries three kinds of modules per kernel release
   (`host/`, `loader/`, `apfs.ko`). A second experiment the same day ran the whole round there (the self-test, three

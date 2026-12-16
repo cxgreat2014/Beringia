@@ -368,7 +368,7 @@ impl Side {
             home,
         };
         // gpud's shader cache, the tree owner's, as gpud runs: a gpud that ran as root (a runtime whose /opt/beringia was
-        // root's, before 66dcbbe) left it root's, and the owner's gpud then failed every device open on it
+        // root's, before 13e09a0) left it root's, and the owner's gpud then failed every device open on it
         if let Err(e) = gpud_cache(&side.paths.dzn, &owner, &gid) {
             eprintln!(
                 "warning: gpud's cache {}/cache is not {owner}'s ({e})",

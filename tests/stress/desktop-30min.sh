@@ -53,7 +53,7 @@ sample=${BERINGIA_STRESS_SAMPLE:-10}
 IFS=, read -r -a apps <<< "${BERINGIA_STRESS_APPS-Terminal,TextEdit,Calculator}"
 # Not in the list (notes from when this test was written, on the single-volume image; not verified since): Dictionary
 # crashed when it was quit, Notes' first-run sheet refuses the quit. Safari was missing from the single-volume image;
-# the container image's build installs it (a0e6b6e), which this test has not checked: not verified here.
+# the container image's build installs it (df2b8dd), which this test has not checked: not verified here.
 IFS=, read -r -a more <<< "${BERINGIA_STRESS_MORE-Preview,System Settings,Activity Monitor,Stickies,Chess,Font Book,Calendar,Reminders,Contacts,Console,Grapher,Script Editor,Freeform,Clock,Weather}"
 allow=${BERINGIA_STRESS_ALLOW:-}	# empty: no process is allowed
 # The disk, a part per round in turn, and a Spotlight query per round in turn.

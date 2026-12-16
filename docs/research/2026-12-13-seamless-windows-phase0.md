@@ -9,7 +9,7 @@ git): run `20261213-023832` and run `20261213-024436`. Each boot had:
 - `beringia-capture` on one of them;
 - `windowlist`;
 - `ax-probe`;
-- the CPU Metal plugin's label trace (`994b2ac`).
+- the CPU Metal plugin's label trace (`b9b23c7`).
 
 Statements without a run or file:line are marked unverified.
 
@@ -19,7 +19,7 @@ Statements without a run or file:line are marked unverified.
   - On the first boot the agent found no device. `tools/macos/beringia-capture.m` matched the class
     `BeringiaMetalAccelerator`, which on the customer's boot (Metal on the display) steps aside for the display
     accelerator (`kexts/BeringiaFramebuffer/BeringiaAccelerator.cpp:1227-1230`).
-  - Fixed in `391f4eb`: the agent now matches the IOAccelerator with `BeringiaRingDevice`, as the Metal client does
+  - Fixed in `40adaf0`: the agent now matches the IOAccelerator with `BeringiaRingDevice`, as the Metal client does
     (`gpu/dxg/src/xr_ring.c:56-61`).
   - Second boot: TCC preflight=1 with the path grant. One 640x400 window, 60 s, 2178 frames, `avg_fps=36.1`, no queue
     or send drops, 7 "other" completions. gpud's `CAPTURE ... dropped=0 acks=2178`.

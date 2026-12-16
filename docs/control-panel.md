@@ -29,7 +29,7 @@ Windows' Acrylic backdrop under a fill made lighter by what Acrylic itself adds 
 OpenGL (Direct3D 12 swapchains of a window cannot be translucent here); where OpenGL fails it falls back to an opaque
 window. Its type is Inter and Noto Sans SC at five weights with Chromium's line heights (`crates/app/README.md`). The
 place of every text was measured against the canvas rendered by Edge with the same font files (`crates/app/tests/fidelity.rs`;
-2026-12-15, `c29c1d0`): the pages and the tray's panel match within 2 points (what differs more is demo data, and two
+2026-12-15, `8ea9afb`): the pages and the tray's panel match within 2 points (what differs more is demo data, and two
 rows the canvas itself wraps for lack of room); at 150 % (Storage and Settings measured) within 1.4 points. The window has no
 Alt+Space system menu (it would put Windows' caption buttons on the glass).
 

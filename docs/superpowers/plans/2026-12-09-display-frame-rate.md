@@ -36,27 +36,27 @@
 
 ### Task 1: dzn 跨命令缓冲保留上传缓冲 — done
 
-- [x] 失败的测试：`gpu/remote/scripts/test-alloc-churn.sh`（稳态的 `LX_DXCREATEALLOCATION` 次数，上限 60）— `ad41d27`
-- [x] `gpu/dxg/patches/mesa/0001-dzn-keep-upload-buffers-across-command-buffers.patch` — `ad41d27`
+- [x] 失败的测试：`gpu/remote/scripts/test-alloc-churn.sh`（稳态的 `LX_DXCREATEALLOCATION` 次数，上限 60）— `6c4708f`
+- [x] `gpu/dxg/patches/mesa/0001-dzn-keep-upload-buffers-across-command-buffers.patch` — `6c4708f`
 - [x] 显示路径验收测试：run `20261209-104235`，19.8 / 23.0 帧/秒（基线 run `20261209-101249` 是 13.4 / 14.8）
 
 ### Task 2: 显示读回移出服务循环；可显示的 IOSurface 一律走 fused 操作 — done
 
-- [x] 失败的测试：`gpu/remote/test/display_readback.c` 的 offload 用例，`test-loopback.sh` 的 `display-readback-offload` — `09f55a3`
-- [x] `gpu/dxg/patches/xnulinux/0008-xnu-m2v-remote-display-readback-on-a-thread.patch`，`gpu/remote/gpud.c` 的登记排队 — `09f55a3`
-- [x] 插件去掉 `XCM_DISPLAY_FUSED_DEFAULT` 开关 — `bdf1ed9`
+- [x] 失败的测试：`gpu/remote/test/display_readback.c` 的 offload 用例，`test-loopback.sh` 的 `display-readback-offload` — `9d4f21e`
+- [x] `gpu/dxg/patches/xnulinux/0008-xnu-m2v-remote-display-readback-on-a-thread.patch`，`gpu/remote/gpud.c` 的登记排队 — `9d4f21e`
+- [x] 插件去掉 `XCM_DISPLAY_FUSED_DEFAULT` 开关 — `b4f09f9`
 - [x] 显示路径验收测试：run `20261209-112111`，主机循环占用 123.1 s → 54.5 s
 
 ### Task 3: 读者用的就是写者渲染进去的远端纹理时，不等也不上传 — done
 
-- [x] `xcmSettleIOSurfaceWriter`、`XcmSurfaceSync`、计数 `writer_same` — `c85dae8`、`0e52004`
+- [x] `xcmSettleIOSurfaceWriter`、`XcmSurfaceSync`、计数 `writer_same` — `ded2e1d`、`a8e51cb`
 - [x] 显示路径验收测试：run `20261209-113240`，25.0 / 32.1 帧/秒，`writer_wait` 21,630 → 3,033 次
 - 没有先写失败的单元测试：guest 里没有能跑这段逻辑的测试（Task 5 补）。当时的“红”是 run `20261209-112111` 的 `writer_wait` 计数和 WindowServer 的采样。
 
 ### Task 4: 一个进程里每个（IOSurface，plane）只有一个远端纹理 — done
 
-- [x] `gSurfaceRoots`、`xcmNewSharedSurfaceTexture`、计数 `surface_shared` / `surface_new` — `42715da`
-- [x] `XCM PERF buffers`（缓冲区的存储模式、`didModifyRange:`、哈希与发送的字节数）— `e230825`
+- [x] `gSurfaceRoots`、`xcmNewSharedSurfaceTexture`、计数 `surface_shared` / `surface_new` — `c540029`
+- [x] `XCM PERF buffers`（缓冲区的存储模式、`didModifyRange:`、哈希与发送的字节数）— `5ff25be`
 - [x] 显示路径验收测试：run `20261209-115515`，26.8 / 36.8 帧/秒，`writer_wait` 0 次；run `20261209-120701`，34.3 / 37.8
 
 ### Task 5: guest 里的 IOSurface 纹理测试
@@ -76,7 +76,7 @@ Task 3、4 的逻辑现在只有显示路径验收测试能测到。
   - (c) A 再渲染一次并 `waitUntilCompleted`；之后表面的内存（`IOSurfaceLock` 只读）是渲染的颜色。
   - (d) 表面上再建一个 `BGRA8Unorm_sRGB` 的纹理和一个只有 `ShaderRead` 用途的纹理：都能用，采样结果与 (c) 一致。
   - (e) 释放这个表面上的所有纹理和表面本身，新建一个表面（内容不同）并在其上建纹理采样：是新表面的内容。
-- [ ] **Step 2: 在修复前的插件上运行，确认 (a) 慢或者不等价的地方被测到**：用 `bdf1ed9` 的 bundle 跑，记录 (a) 的耗时和 `XCM PERF writer_wait` 的次数；在 main 上 `writer_wait` 为 0。
+- [ ] **Step 2: 在修复前的插件上运行，确认 (a) 慢或者不等价的地方被测到**：用 `b4f09f9` 的 bundle 跑，记录 (a) 的耗时和 `XCM PERF writer_wait` 的次数；在 main 上 `writer_wait` 为 0。
 - [ ] **Step 3: 接进 `tests/gpu/joint.sh`**，运行，五行都是 ok。
 - [ ] **Step 4: Commit**（`test(tools/macos): metaltest --iosurface …`）
 
@@ -137,9 +137,9 @@ fused 的读回和上传成为唯一路径之后，旧路径只剩“fused 失�
 
 ### Task 12: VAIL 能力位 — 已抓到：0
 
-- [x] ShareWithHost 复测并留下原始行：`docs/research/2026-12-06-vail-recheck.md`（证据目录 `/home/solar/beringia-work/evidence/vail-20261209-121522/`） — `2358ee4`
-- [x] 修正 `docs/research/2026-12-06-b4-capability-probe.md` 和 `2026-12-06-144hz-readback-zerocopy.md` 里没有原始证据的陈述 — `2358ee4`
-- [x] 抓能力位：用户 2026-12-12 同意临时关掉 WSLg；以 root 运行 `tools/debug/vail-capture.sh`，主机答复 `vail_supported=0`（证据目录 `/home/solar/beringia-work/evidence/vail-20261212-032715/`），结果已补进上面的研究记录；`.wslconfig` 已还原 — `f435a3a`
+- [x] ShareWithHost 复测并留下原始行：`docs/research/2026-12-06-vail-recheck.md`（证据目录 `/home/solar/beringia-work/evidence/vail-20261209-121522/`） — `4000672`
+- [x] 修正 `docs/research/2026-12-06-b4-capability-probe.md` 和 `2026-12-06-144hz-readback-zerocopy.md` 里没有原始证据的陈述 — `4000672`
+- [x] 抓能力位：用户 2026-12-12 同意临时关掉 WSLg；以 root 运行 `tools/debug/vail-capture.sh`，主机答复 `vail_supported=0`（证据目录 `/home/solar/beringia-work/evidence/vail-20261212-032715/`），结果已补进上面的研究记录；`.wslconfig` 已还原 — `f589b35`
 
 ### Task 13: 验收
 

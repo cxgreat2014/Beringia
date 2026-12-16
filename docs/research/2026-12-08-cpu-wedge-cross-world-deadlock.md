@@ -3,7 +3,7 @@
 状态：环的结构由 run `20261207-162831` 的 trace 文件写入顺序确认；2026-12-09 在自测里复现了同一条路径上的延迟并修掉了它（最后一节）；9p 回复变慢的原因仍未核实。计划 [../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md](../superpowers/plans/2026-12-08-cpu-wedge-cross-world-deadlock.md) 的 Task 1 复现并确定。
 接续 [2026-12-06-hosted-cpu-wedge.md](2026-12-06-hosted-cpu-wedge.md)：那份记录把三个 CPU 各自的状态判读到“因果未判定”为止。
 
-数据点：run 20261207-162831（`/mnt/c/Users/solar/xnu-work/runs/20261207-162831/`；host 和 loader 的代码等于 cf7ed91）。
+数据点：run 20261207-162831（`/mnt/c/Users/solar/xnu-work/runs/20261207-162831/`；host 和 loader 的代码等于 6b11b47）。
 
 ## 证据
 - `console.log`（带时间戳）：
@@ -27,7 +27,7 @@
 - 所以：14073.7837 打印的两行（`:3969`、`:3970`），62 s 之后才写进 trace，排在 NMI 行之后。NMI 之后 2 ms 之内，CPU 2 进了 XNU，CPU 0 的 CPU_START 也返回了。
 
 ## 代码
-- `host/main.c:94-113` `bh_log`（cf7ed91 和 main 相同）：
+- `host/main.c:94-113` `bh_log`（6b11b47 和 main 相同）：
   - 上下文可睡眠时（`!in_interrupt() && !irqs_disabled() && preemptible()`），先 `flush_work(&trace_work)`，再 `trace_write()`：`mutex_lock(&trace_lock)`，`kernel_write` 到 trace 文件。
   - trace 文件是 `/mnt/c/.../runs/<id>/trace.txt`，在 9p drvfs 上：`trans=fd, cache=0x5`。
   - 原子上下文时，写进 ring，再 `queue_work(system_unbound_wq, &trace_work)`。
@@ -70,7 +70,7 @@
 - 每第 N 次 yield，像 loader 的 CPU_START 那样打开中断和抢占，调一次 `bh_logf`，并计时。
 - 配合 `selftest_wedge=10`：另一个 CPU 在外部世界关着中断自旋 10 s。
 - trace 文件放在 run 用的文件系统上：`/mnt/c`，9p。
-- 在 `d127aaa` 上跑 6 轮，每轮 24 s、4 个 CPU（作业名 `wedge-logblock`）。
+- 在 `3a335ee` 上跑 6 轮，每轮 24 s、4 个 CPU（作业名 `wedge-logblock`）。
 
 | 轮 | 最长一行 | 100 ms 以上 / 1 s 以上 |
 |---|---|---|
@@ -87,7 +87,7 @@
 - 一个 CPU 关着中断时，9p 的回复为什么变慢，**未核实**。候选是该 CPU 承担的 jiffies 更新职责，以及 RCU 宽限期。
 - 测量时磁盘缓解作业正在往 E: 复制，这是同一条 9p 上的另一路流量。
 
-**修复**（`host/main.c`，`9e41f49`）：`bh_log` 不再在调用者的路径上写 trace 文件。
+**修复**（`host/main.c`，`8c67f65`）：`bh_log` 不再在调用者的路径上写 trace 文件。
 - 所有的行都进 ring，由一个专用线程写出。
 - 这个线程让开托管 CPU 所在的 Linux CPU（`bh_cpu_hosted`，`host/cpu.c`）。
 - 模块停止时排空 ring。
@@ -109,12 +109,12 @@
 | 主机调用 | 睡在哪里 | 在 Linux 里等什么 | 结论与依据 |
 |---|---|---|---|
 | 块 I/O：flush、读写 | `loader/hostcalls.c:390-392`、`loader/hostcalls.c:421-437`。`block_io_enter`（`loader/hostcalls.c:229-234`）打开抢占和中断，拿互斥锁 `block_io_lock` | `bh_file_sync` → `vfs_fsync`（`host/main.c:233-235`）；`bh_file_rw` → `kernel_read`、`kernel_write`（`host/main.c:225-229`）：页缓存、文件系统、块层 | 实测不成环，见下表。互斥锁的持有者是另一个睡在同一段 I/O 里的托管 CPU，不是自旋者 |
-| `CPU_START` | `loader/hostcalls.c:580-582` 打开抢占和中断后调 `bh_cpu_start`（`host/cpu.c:579`） | 新 CPU 的线程在它自己的 Linux CPU 上跑起来；这个 Linux CPU 此时还没有进外部世界 | 它周围的日志行是 Task 1 找到的那一环，`9e41f49` 已修。修复后的启动次数见“验证”一节 |
+| `CPU_START` | `loader/hostcalls.c:580-582` 打开抢占和中断后调 `bh_cpu_start`（`host/cpu.c:579`） | 新 CPU 的线程在它自己的 Linux CPU 上跑起来；这个 Linux CPU 此时还没有进外部世界 | 它周围的日志行是 Task 1 找到的那一环，`8c67f65` 已修。修复后的启动次数见“验证”一节 |
 | `IDLE` | `loader/hostcalls.c:539-550` → `bh_idle`，`schedule_hrtimeout_range`（`host/cpu.c:981`、`host/cpu.c:984`） | 定时器、kick | 设计如此。XNU 先把这个 CPU 标成空闲（`osfmk/i386/pmCPU.c:131` 的 `MARK_CPU_IDLE`，定义在 `osfmk/i386/pmap.h:858-862`），TLB flush 不等它（`osfmk/x86_64/pmap.c:3059`） |
 | `YIELD` | `loader/hostcalls.c:587-589` → `bh_yield`，`cond_resched`（`host/cpu.c:867-874`） | 一次调度 | 设计如此 |
 | `debug_halt_block` | `loader/hostcalls.c:75-79`，`msleep(15000)` | 定时器 | 调试开关，默认关 |
 
-**块 I/O 的自测**（`selftest_io=N selftest_io_file=PATH`，`host/selftest.c`，`ba08a47`）：
+**块 I/O 的自测**（`selftest_io=N selftest_io_file=PATH`，`host/selftest.c`，`8cb3fb7`）：
 - 每第 N 次 yield，像 `block_io_enter` 那样打开抢占和中断、拿一把互斥锁，写 64 KiB，每第 8 次再 `fsync`，并计时；有一次失败或者达到 1 s，自测就失败。
 - 配合 `selftest_wedge=10`：另一个 CPU 在外部世界关着中断自旋 10 s。
 - 4 个 CPU，每轮 24 s，目标轮流是 ext4 上的一个文件和这种文件上的 loop 设备（作业名 `wedge-io`）。
@@ -150,10 +150,10 @@
 
 ## 验证（计划 Task 5）
 
-- `9e41f49` 之后的真实开机 9 次（run `20261209-073412`, `20261209-074641`, `20261209-075829`, `20261209-080428`, `20261209-082008`, `20261209-083259`, `20261209-084744`, `20261209-085426`, `20261209-090848`），共启动 27 个从 CPU。其中有一次 P1（`20261209-075829`）和两次 e2e（`20261209-080428`、`20261209-082008`）。
+- `8c67f65` 之后的真实开机 9 次（run `20261209-073412`, `20261209-074641`, `20261209-075829`, `20261209-080428`, `20261209-082008`, `20261209-083259`, `20261209-084744`, `20261209-085426`, `20261209-090848`），共启动 27 个从 CPU。其中有一次 P1（`20261209-075829`）和两次 e2e（`20261209-080428`、`20261209-082008`）。
   - 运行期间监视没有报告过卡住：9 个 `trace.txt` 里都没有 `while running` 的报告行。
   - 有两次（`20261209-073412`、`20261209-080428`）在 XNU halt 之后，各有一个 CPU 留在 XNU 里，由停止时的召回带回（5 s 后发 1 个 NMI，`back after 1 NMI(s)`）。这是停止路径上的召回（`docs/debugging.md` 的 “Stopping a run”），不是运行期间的卡住。
-- 100 次 CPU 启动（作业名 `wedge-starts`，`ba08a47`）：34 轮自测，每轮 4 s、4 个 CPU，全部 PASSED。
+- 100 次 CPU 启动（作业名 `wedge-starts`，`8cb3fb7`）：34 轮自测，每轮 4 s、4 个 CPU，全部 PASSED。
   - 从 CPU 启动 102 次；
   - 从唤醒到线程在自己的 Linux CPU 上运行：中位数 16 us，最长 473 us；
   - 监视的报告 0 条。

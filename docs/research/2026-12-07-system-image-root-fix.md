@@ -125,7 +125,7 @@ T22 部分的去向：
 
 ### 1.2 wip 的块在 work-144hz 上能否直接应用
 
-方法：`git diff 69ded26 rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `594d3f2` 上执行。
+方法：`git diff 69ded26 rescue/image-20261206/wip -- FILE | patch -p1 --dry-run`，在 work-144hz `56d5204` 上执行。
 
 | 文件 | 结果 |
 |---|---|
@@ -312,7 +312,7 @@ Task 2 应加一个清理 trap。
   - `gpu/dxg/scripts/ring-run.sh:45`、`:47`
   - `gpu/dxg/scripts/ws-metal-trial.sh:68`、`:97`
   - `tests/gpu/joint.sh:207`
-  - P1 入口 `scripts/run/p1/run-p1.sh:112-113`（work-144hz `23bc757` 起在 git 里；之前是 `/home/solar/beringia-work/p1/run-p1.sh:101-102`）
+  - P1 入口 `scripts/run/p1/run-p1.sh:112-113`（work-144hz `c0a9d10` 起在 git 里；之前是 `/home/solar/beringia-work/p1/run-p1.sh:101-102`）
 
 **考虑过的做法。**
 
@@ -398,12 +398,12 @@ red 两例漏掉的 loop 设备由测试脚本自行分离。作业前后 `loset
 
 `git grep -n -E 'mount -t apfs|,loop'` 的结果，本任务都没有改动：
 
-- **`6d2c38b:tools/disk/overrides.sh:39`**（Task 5 删除了这个文件）：以 `readwrite,loop` 不带 `vol=` 挂载 IMAGE（默认 `$BERINGIA_DISK`，再默认 `$BERINGIA_GOLDEN`）。
+- **`90ead74:tools/disk/overrides.sh:39`**（Task 5 删除了这个文件）：以 `readwrite,loop` 不带 `vol=` 挂载 IMAGE（默认 `$BERINGIA_DISK`，再默认 `$BERINGIA_GOLDEN`）。
   - 对容器，这会以读写方式挂上 System 卷：`disabled.plist` 会写到 System 卷上被 firmlink 遮住的 `/private` 目录里，HAL 插件也是在 System 卷上移动。
   - container-mount 的读写模式只挂 Data 卷，没法代替它。
   - 按 3.4，容器已经从源镜像继承了这两项 override。
   - 交给控制者裁定：让它拒绝容器（指向 build-container.sh），或者改由构建负责。
-- **`6d2c38b:tools/disk/app-cryptex.sh:27`**：挂的是 App cryptex 镜像，不是系统镜像。Task 5 删除。
+- **`90ead74:tools/disk/app-cryptex.sh:27`**：挂的是 App cryptex 镜像，不是系统镜像。Task 5 删除。
 - **`tools/disk/build-container.sh`、`tests/disk/container.sh`**：构建和测试容器本身，按卷单独挂载是有意的。
 
 ### 3.7 dmesg
@@ -434,17 +434,17 @@ rf3 作业的 dmesg 里有 `APFS (dm-1:0): can't clone a file with no dstream` 1
 
 | 作业 | 运行（2026-12-07） | 树 | rc | 内容 |
 |---|---|---|---|---|
-| Step 1（不经队列） | 03:41:48 起 | `998524d` | 0 | 构建 apfsprogs，见 4.1 |
-| `rootfix-t3-test-641412` | 03:43:21–03:43:23 | `998524d` | 0 | Step 2，见 4.2 |
-| `rootfix-t3-refuse-643657` | 03:43:37–03:43:39 | `16ecefb` | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
+| Step 1（不经队列） | 03:41:48 起 | `ea96cbe` | 0 | 构建 apfsprogs，见 4.1 |
+| `rootfix-t3-test-641412` | 03:43:21–03:43:23 | `ea96cbe` | 0 | Step 2，见 4.2 |
+| `rootfix-t3-refuse-643657` | 03:43:37–03:43:39 | `6306f5a` | 2 | Step 3，见 4.3。rc 来自脚本最后那条 `ls`，它确认没有 `.tmp` 文件；`build-container.sh` 本身是 rc=1 |
 | `rootfix-t3-rename-645950` | 03:44:04–03:44:06 | 不用树里的工具 | 0 | Step 4，见 4.3。只有 `chattr`、`mv` |
-| `rootfix-t3-build-648080` | 03:44:19–03:51:28 | `16ecefb` | 0 | Step 5 构建，`build-container.sh` 本身用时 428 s，见 4.4 |
-| `rootfix-t3-inspect-669613` | 03:51:40–03:52:10 | `16ecefb` | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
-| `rootfix-t3-rw-673222` | 03:52:23–03:54:47 | `16ecefb` | 0 | Step 6，见 4.5 |
+| `rootfix-t3-build-648080` | 03:44:19–03:51:28 | `6306f5a` | 0 | Step 5 构建，`build-container.sh` 本身用时 428 s，见 4.4 |
+| `rootfix-t3-inspect-669613` | 03:51:40–03:52:10 | `6306f5a` | 0 | Step 5 的检查：sha256、卷、N3、N4、RF7，见 4.4 |
+| `rootfix-t3-rw-673222` | 03:52:23–03:54:47 | `6306f5a` | 0 | Step 6，见 4.5 |
 
 - **时间。** 作业的起止取自 runq 作业文件里的 `started=` 和 `ended=`。Step 1 的时间取自它日志的第一行。第一版这一栏写的是提交时间，也就是作业号里的时间，修复第 1 轮已改正。
 - **树。** 各作业运行的树，是日志第二行记下的 gpu-main HEAD；Step 1 的记在它日志的第一行。
-  - 期间 work-144hz 由别的 agent 前进了两个提交：`6851ccb`、`16ecefb`。
+  - 期间 work-144hz 由别的 agent 前进了两个提交：`4093219`、`6306f5a`。
   - 这两个提交只改了 host/、loader/、docs/debugging.md、tests/host/。
   - 所以 `tools/disk/` 和 `scripts/lib/` 在这两棵树上相同。
 
@@ -557,7 +557,7 @@ container: xid 301, block size 4096, 4 volume(s)
 - 用户模板在 System 卷上，有 42 项；System 卷的 `usr/share/firmlinks` 有 18 条。
 - `/Users` 下只有 `.localized` 和 `Shared`。
 
-**RF7：`6d2c38b:tools/disk/overrides.sh`（Task 5 删除）的两项 bring-up 改动都在新镜像里。**
+**RF7：`90ead74:tools/disk/overrides.sh`（Task 5 删除）的两项 bring-up 改动都在新镜像里。**
 
 | 项 | 有没有 | 证据（作业 `rootfix-t3-inspect-669613`） |
 |---|---|---|
@@ -673,7 +673,7 @@ usage.md 的镜像一节、ADR 0011、`docs/baseline.md` 仍写着 `system.crypt
   |---|---|---|
   | `tools/disk/build-container.sh:7` | 用法说明，`system.cryptex.img` 是构建输入（SOURCE） | 不动 |
   | `tools/disk/framework-links.py:9` | 描述源镜像的文档串 | Task 5 改写文件头 |
-  | `6d2c38b:tools/disk/overrides.sh:28` | 回退到 `$BERINGIA_GOLDEN`，只读取 | Task 5 退役它（RF8） |
+  | `90ead74:tools/disk/overrides.sh:28` | 回退到 `$BERINGIA_GOLDEN`，只读取 | Task 5 退役它（RF8） |
 
 **RED**：在 `de7d8d9` 上只加测试文件，`python3 tests/tools/test_one_golden.py -v`：
 
@@ -696,7 +696,7 @@ Ran 3 tests ... FAILED (failures=2)
 
 - 这两次重跑是在 03f42ef 上做的（两个输出文件的首行都写着 `tree 03f42ef`）。之后提交又 amend 了一次，成为 44c37a0。amend 只改了本文（+5/−1），代码和测试与 03f42ef 相同，所以这份 GREEN 也适用于 44c37a0。
   - 这两个是历史改写（2026-12-07 去掉提交信息里的署名行）之前的 id。改写时它们已不在任何分支上，shamap 里没有，所以这里不加代码格式。
-- Task 5 把分支 rebase 到 work-144hz 的 `f2329da`（改写前是 34b328c），这个提交随之成为 ce69b9c（改写前是 95fa865）。Task 5 修复第 1 轮又 rebase 到 main（最后是 `2d9a546`），现为 `d578b8f`。
+- Task 5 把分支 rebase 到 work-144hz 的 `e4004d8`（改写前是 34b328c），这个提交随之成为 ce69b9c（改写前是 95fa865）。Task 5 修复第 1 轮又 rebase 到 main（最后是 `86a645d`），现为 `7443d98`。
 
 **证据链接**：`tools/docs/check_evidence.py` 检查本文：DANGLING 0。`docs/usage.md`（11）和 `docs/debugging.md`（1）的 DANGLING 数与 `3443838` 上的相同，都不在本任务改的行里。
 
@@ -725,28 +725,28 @@ gpu-main 的 `local.env:20` 是 `: "${BERINGIA_GOLDEN:=/home/solar/beringia-work
 
 **树**：与 Task 4 同一分支 `tmp/rootfix-t45`（RF11），worktree `/home/solar/wt/tmp-rootfix45`。
 
-- 第一次 rebase 到 work-144hz 的 34b328c（改写后为 `f2329da`）。
+- 第一次 rebase 到 work-144hz 的 34b328c（改写后为 `e4004d8`）。
 - 之后历史改写，去掉了提交信息里的署名行。树没有变，id 都变了。
-- 修复第 1 轮再 rebase 到 main，最后一次是 `2d9a546`（wedge 计划的 XNU 补丁合入之后）。
+- 修复第 1 轮再 rebase 到 main，最后一次是 `86a645d`（wedge 计划的 XNU 补丁合入之后）。
 
 本节一律写最后的 id。证据文件（`t5-*.txt`）的首行、作业日志和 run 的 `meta.txt` 里，记的是当时的 id，对照如下：
 
 | 提交（现在） | 改写前 | 内容 |
 |---|---|---|
-| `d578b8f` | 95fa865 | Task 4（第 5 节） |
-| `a6df39c` | 9f710c7 | Task 4 审查的几项（6.7） |
-| `fd251c7` | 5ed439e | P1 image patch 的命令链（6.5） |
-| `6c4cd68` | b252103 | bring-up overrides 成为构建步骤，`overrides.sh` 删除（6.4） |
-| `a0e6b6e` | 2f174e1 | 入口、删除的文件、XNU series、e2e（6.1–6.3），提交信息用 brief 给的那一句 |
-| `654be2f` | afa5558 | 本节的初版 |
-| `3abb021` | — | 修复第 1 轮：没有 Preboot 卷的盘被拒绝（6.10 第 1 项） |
-| `09b24e3` | — | 修复第 1 轮：两处守卫（6.10 第 4、5 项） |
-| `105d58e` | — | 修复第 1 轮：重新导出的 series（6.10 第 8 项） |
-| `91ee345` | — | 修复第 1 轮：补丁号的引用跟着改（6.10 第 8 项）；修复第 2 轮改了提交标题（原 04581fd） |
-| `5938186` | — | 修复第 1 轮：mds 的说法和本节 6.10；修复第 2 轮改了提交标题（原 e9976a4） |
-| `7947e5b` | — | 修复第 2 轮：撤掉 boot.sh 的检查（6.11） |
-| `fdb23da` | — | 修复第 2 轮：守卫也认 Python 的写法（6.11） |
-| `7165f82` | — | 修复第 2 轮：ADR 0011、plan.md 的补丁号，current-issues 的 mds 一行（6.11） |
+| `7443d98` | 95fa865 | Task 4（第 5 节） |
+| `c1db91f` | 9f710c7 | Task 4 审查的几项（6.7） |
+| `99c9acb` | 5ed439e | P1 image patch 的命令链（6.5） |
+| `d9b1bde` | b252103 | bring-up overrides 成为构建步骤，`overrides.sh` 删除（6.4） |
+| `df2b8dd` | 2f174e1 | 入口、删除的文件、XNU series、e2e（6.1–6.3），提交信息用 brief 给的那一句 |
+| `2a3f5c7` | afa5558 | 本节的初版 |
+| `92f87bb` | — | 修复第 1 轮：没有 Preboot 卷的盘被拒绝（6.10 第 1 项） |
+| `847b6ed` | — | 修复第 1 轮：两处守卫（6.10 第 4、5 项） |
+| `c1d8b38` | — | 修复第 1 轮：重新导出的 series（6.10 第 8 项） |
+| `8543fbd` | — | 修复第 1 轮：补丁号的引用跟着改（6.10 第 8 项）；修复第 2 轮改了提交标题（原 04581fd） |
+| `1f768d0` | — | 修复第 1 轮：mds 的说法和本节 6.10；修复第 2 轮改了提交标题（原 e9976a4） |
+| `bcb616d` | — | 修复第 2 轮：撤掉 boot.sh 的检查（6.11） |
+| `b45d312` | — | 修复第 2 轮：守卫也认 Python 的写法（6.11） |
+| `ae7049c` | — | 修复第 2 轮：ADR 0011、plan.md 的补丁号，current-issues 的 mds 一行（6.11） |
 
 `r0/scratchpad/sdd/2026-12-06-project-consolidation/shamap.txt` 给的是改写前到改写后的对应，那时还没有 rebase 到 main，例如 95fa865 → ce69b9c。rebase 到 main 又换了一次 id，树不变。
 
@@ -762,7 +762,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 
 ### 6.1 各入口：之前 → 之后
 
-“之前”的行号是 `d578b8f` 上的（run-p1.sh 的 `:105` 是 `fd251c7` 上的），“之后”指 `a0e6b6e`。
+“之前”的行号是 `7443d98` 上的（run-p1.sh 的 `:105` 是 `99c9acb` 上的），“之后”指 `df2b8dd`。
 
 | 入口 | 之前 | 之后 |
 |---|---|---|
@@ -778,7 +778,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 
 ### 6.2 删掉和保留的文件
 
-- **删除** `tools/disk/` 下的 `safari-app.sh`、`app-cryptex.sh`（删前的内容见 main 上的 `6d2c38b:tools/disk/safari-app.sh` 等）。删前确认过没有构建脚本调用它们：`git grep` 只在入口、e2e 注释、README 里出现。build-container.sh 自己挂 App cryptex，再 `cp -R` 到 Preboot 的 `Cryptexes/App`（`tools/disk/build-container.sh:220-221`）。
+- **删除** `tools/disk/` 下的 `safari-app.sh`、`app-cryptex.sh`（删前的内容见 main 上的 `90ead74:tools/disk/safari-app.sh` 等）。删前确认过没有构建脚本调用它们：`git grep` 只在入口、e2e 注释、README 里出现。build-container.sh 自己挂 App cryptex，再 `cp -R` 到 Preboot 的 `Cryptexes/App`（`tools/disk/build-container.sh:220-221`）。
 - **保留** `tools/disk/framework-links.py`，它是 build-container.sh 的构建步骤（`tools/disk/build-container.sh:178`）。文件头改为“构建时运行一次”，删掉了 “Meant for experiment.sh --image-patch”。
 - `tools/disk/README.md` 和 `tools/README.md` 里指向被删文件的条目已改：app-cryptex 一行删掉，framework-links 移到“构建时的改动”一节。其余文档里的旧说法留给 Task 8，见 6.9。
 
@@ -790,7 +790,7 @@ gpu-main 的构建根和 local.env 都没有写过。
 - 测试文件自身被排除。正则原文里有 `beringia_hide_preboot`，不排除就会匹配到自己。
 - build-container.sh 在 `tools/` 下，不在范围内，它调用 framework-links.py 是合法的。
 
-**RED**（`a6df39c` 加上这个测试，`/home/solar/beringia-work/evidence/image-root-fix/t5-red.txt`）：`test_no_entry_repairs_the_os ... FAIL`，16 行：
+**RED**（`c1db91f` 加上这个测试，`/home/solar/beringia-work/evidence/image-root-fix/t5-red.txt`）：`test_no_entry_repairs_the_os ... FAIL`，16 行：
 
 ```
 gpu/dxg/scripts/remote-run.sh:64  ring-run.sh:38  ws-metal-trial.sh:60,74,81
@@ -845,7 +845,7 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 - `a && b && [ … ] || c && d …` 按 `((a && b && [ … ]) || c) && d …` 结合。a 失败时，短启动才需要的 windowlist 探针 c 照样会跑，然后继续往下。
 - 函数的最后一条命令是 `; if [ read_whole ] … fi`，它的退出码就是函数的退出码。因此链上任何一步失败，函数都返回 0。
 
-改法（`fd251c7`，`scripts/run/p1/run-p1.sh:99-118`）：
+改法（`99c9acb`，`scripts/run/p1/run-p1.sh:99-118`）：
 
 - 整条用 `&&` 连起来；
 - windowlist 那一步放进 `{ [ N -le 0 ] || …; }`；
@@ -862,10 +862,10 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 
 - `xnu/series` 删掉这两行，两个补丁文件也删掉，剩下 69 个补丁。当时编号不连续，0039、0049 两个号空着。修复第 1 轮按 RF12 从去掉这两个提交的 XNU 源码重新导出之后，编号连续了（见 6.10）。本节和前几节写的补丁号，都是重新导出之前的编号。
 - **构建**：作业 `rootfix-t5-xnu-kc2-381278`，`--slot whole`。作业本身以 root 运行，构建步骤经 `runuser -u solar` 执行；脚本是本 SDD 目录下的 `t5/build-job.sh`。
-- **构建用的树**：`d578b8f`（作业日志第一行记的是改写前的 95fa865）加上当时未提交的改动。
-  - 未提交的改动里，影响构建的只有 `xnu/`：series 删了两行，两个补丁文件删了。这与 `a0e6b6e` 的 `xnu/` 相同：`git diff d578b8f a0e6b6e -- xnu` 正好是这三处。
+- **构建用的树**：`7443d98`（作业日志第一行记的是改写前的 95fa865）加上当时未提交的改动。
+  - 未提交的改动里，影响构建的只有 `xnu/`：series 删了两行，两个补丁文件删了。这与 `df2b8dd` 的 `xnu/` 相同：`git diff 7443d98 df2b8dd -- xnu` 正好是这三处。
   - 其余未提交的文件，是测试、本文和 `test_preflight.py`（作业日志里的 `git status`）。
-  - 构建读到的其他目录，`d578b8f` 到 `a0e6b6e` 之间都没有改动：`scripts/xnu`、`scripts/kc`、`kexts`、`host`、`loader`、`tools/macos`、`tools/beringia`（`git diff --stat d578b8f a0e6b6e -- <这些目录>` 为空）。
+  - 构建读到的其他目录，`7443d98` 到 `df2b8dd` 之间都没有改动：`scripts/xnu`、`scripts/kc`、`kexts`、`host`、`loader`、`tools/macos`、`tools/beringia`（`git diff --stat 7443d98 df2b8dd -- <这些目录>` 为空）。
 - 作业的内容：`XNU_GIT=/home/solar/w/xnu-recover scripts/xnu/prepare.sh`（WSL 连不上 github，从本机的 XNU 树克隆）、`scripts/xnu/build.sh`、`scripts/kc/build-full.sh`、host 和 loader 模块、`tools/macos/build.sh`、`tools/beringia/build.sh`。
 - 第一次提交的作业 `rootfix-t5-xnu-kc-375675` 打补丁成功，但脚本把日志写进一个还不存在的目录，rc=1。
 - **结果**：rc=0，10:48:13 到 10:51:38。
@@ -882,7 +882,7 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 - **源码差异**：新源码与 xnu-recover 的提交 81eb555（series 最后一个补丁 0068 对应的提交；xnu-recover 的提交号不在本仓库里，所以不加代码格式）相比，只差 `bsd/vfs/vfs_syscalls.c` 的 45 行删除，正好是 0039 和 0049 的内容（在 xnu-src 里执行 `git diff --stat 81eb555 beringia`）。
 - xnu-recover 的 `beringia-hosted` 现在已到 37b0d51（wedge 计划，还没导出到 series），见 6.9。
 
-### 6.7 Task 4 审查的几项（`a6df39c`）
+### 6.7 Task 4 审查的几项（`c1db91f`）
 
 - `test_one_golden.py`：OWN_GOLDEN 加了赋值的写法：`export BERINGIA_GOLDEN=`、行首的 `BERINGIA_GOLDEN=`、`${BERINGIA_GOLDEN=`、`${BERINGIA_GOLDEN:=`。不管赋的是哪个镜像，都算入口自己选 golden。
   - 测试文件自身被排除。
@@ -906,7 +906,7 @@ RED（只加测试，`t5-bringup-red.txt`）：4 个全失败，原因是 “no 
 | golden | `/home/solar/beringia-work/assets/25A353/system.container.img` |
 | 内核 | `kernel_sha256=9cc14e6f…`，即 6.6 里新建的 KC；`xnu_rev=xnu-12377.1.9-69-g8341e51` |
 | 启动参数 | 不含 `beringia_hide_preboot` |
-| 树 | `beringia_rev=2f174e1`，即现在的 `a0e6b6e` |
+| 树 | `beringia_rev=2f174e1`，即现在的 `df2b8dd` |
 | image patch | 依次是 copy-into、hosted-settings、copy-into ×2、probe-daemon ×2、chan-daemon、gui-user、remote-login；没有 framework-links、app-cryptex、safari-app |
 
 `e2e/result.txt` 原文：
@@ -973,12 +973,12 @@ dmesg：`linux-log-clean` PASS。
 
 ### 6.10 修复第 1 轮
 
-审查重跑了测试，核对了证据，结论成立。以下几项按审查意见改动。修复期间分支 rebase 到 main 两次（`005891b`，然后 `2d9a546`），最后的 id 见本节开头的对照表。
+审查重跑了测试，核对了证据，结论成立。以下几项按审查意见改动。修复期间分支 rebase 到 main 两次（`cbb3e11`，然后 `86a645d`），最后的 id 见本节开头的对照表。
 
 **1. 没有 Preboot 卷的镜像被拒绝（Important）。**
 
 - **问题**：0039/0049 去掉之后，单卷镜像的 `/System/Volumes/Preboot` 只是一个目录，XNU 不再把它藏起来。
-  - 按 0049 的补丁头，这样的启动会在 `init_featureflags` panic。补丁头见 `6d2c38b:xnu/patches/hosted/0049-let-cryptexd-stat-the-hidden-preboot-directory.patch`；它引的 run 已不存在，未核实。
+  - 按 0049 的补丁头，这样的启动会在 `init_featureflags` panic。补丁头见 `90ead74:xnu/patches/hosted/0049-let-cryptexd-stat-the-hidden-preboot-directory.patch`；它引的 run 已不存在，未核实。
   - 而 local.env 仍然可以指向单卷镜像，任何地方都不会拒绝。
 - **检查本身**：`tools/disk/apfs-volumes.py` 新加 `--require ROLE[,ROLE...]`（`missing_roles()`）。只读容器超级块、对象映射和各卷的超级块，不挂载。
 - **在哪里检查**：
@@ -998,7 +998,7 @@ dmesg：`linux-log-clean` PASS。
   - 先用 `system.cryptex.img` 调用 disk-copy.sh：上面两行消息都出现，rc=1，没有建 run 目录，也没有建 dm 设备。
   - 再在容器上跑 e2e，run `20261207-113130`：`passed 17, failed 0`，6 个 SKIP 与之前相同（没有 ssh key）。这次经过了新的 disk-copy.sh 检查，以及当时还在的 boot.sh 检查。
   - **run 的 `meta.txt` 记的是 `beringia_rev=378e8a9-dirty`。**
-    - 378e8a9 后来 rebase 成为 `09b24e3`，两者在 `scripts tools tests` 下没有差别（`git diff 378e8a9 09b24e3 -- scripts tools tests` 为空）。
+    - 378e8a9 后来 rebase 成为 `847b6ed`，两者在 `scripts tools tests` 下没有差别（`git diff 378e8a9 847b6ed -- scripts tools tests` 为空）。
     - 当时未提交的是 5 个文件：本文、`docs/usage.md`、`tests/README.md`、`tools/disk/README.md`、`tests/e2e/chrome-desktop.sh`，后来在修复第 1 轮的最后一个提交里提交。
     - 其中唯一可执行的 `chrome-desktop.sh`，只改了 `no-crash-loops` 上面的注释（4 行）。所以 run 执行的代码就是 378e8a9 的代码。
 - 单卷镜像配新内核到底会不会 panic，没有拿 run 去试。按规则，不靠 run 试错。
@@ -1018,7 +1018,7 @@ dmesg：`linux-log-clean` PASS。
 
 **4. 防止 0039/0049 回到 series。** 新测试 `test_the_preboot_hide_stays_out_of_xnu`：`git grep -E 'beringia_hide_preboot|preboot_hidden' -- xnu/series xnu/patches`，预期没有命中。
 
-- RED：同一条 grep 在 main 的 `6d2c38b` 上命中两个补丁文件里的 7 行（`t5-f1-xnu-guard-red.txt`）。
+- RED：同一条 grep 在 main 的 `90ead74` 上命中两个补丁文件里的 7 行（`t5-f1-xnu-guard-red.txt`）。
 - GREEN：本分支 0 行。
 - 这条守卫也挡住从还带着这两个提交的 xnu-recover 导出（6.9）。
 
@@ -1030,11 +1030,11 @@ dmesg：`linux-log-clean` PASS。
 
 **6.** 6.4 “没有做的”一段改了理由，并写明下一次构建镜像时必须核对的两件事。
 
-**7.** 6.6 补了构建用的树（`d578b8f` 加上与 `a0e6b6e` 的 `xnu/` 相同的未提交改动）。
+**7.** 6.6 补了构建用的树（`7443d98` 加上与 `df2b8dd` 的 `xnu/` 相同的未提交改动）。
 
 **8. RF12：从去掉 0039/0049 的 XNU 源码重新导出 series，再构建一次。**
 
-- **时机**：wedge 计划 Task 3b 修复轮的 XNU 补丁合入 main（`2d9a546`）之后才做。xnu-recover 当时状态干净，HEAD 是 9cbb8d1。它的 72 个提交与 main 的 series 按 patch-id 逐个相同（`t5-f1-rf12.txt` 之前的检查）。
+- **时机**：wedge 计划 Task 3b 修复轮的 XNU 补丁合入 main（`86a645d`）之后才做。xnu-recover 当时状态干净，HEAD 是 9cbb8d1。它的 72 个提交与 main 的 series 按 patch-id 逐个相同（`t5-f1-rf12.txt` 之前的检查）。
 - **在哪里改**：没有在 xnu-recover 的检出上 rebase，而是在它的一个临时克隆上做（`/home/solar/beringia-work/wt/tmp-rootfix45/xnu-rf12`），理由如下：
   - gpu-main 的 XNU 构建直接用 xnu-recover 的工作树；
   - 在 Tasks 4+5 合入之前，gpu-main 的 local.env 仍然启动单卷的 `system.golden.img`；
@@ -1053,7 +1053,7 @@ dmesg：`linux-log-clean` PASS。
   - 只有 29 个文件改了编号：0040–0048 → 0039–0047，0050–0069 → 0048–0067。0001–0038 和 3 个 build 补丁不变；
   - git 把这 29 个记为 rename，内容 0 改动；
   - `scripts/xnu/prepare.sh --check` 70 个都是 `ok`。
-- **重新构建**：作业 `rootfix-t5-f1-xnu-kc-124600`，`--slot whole`，脚本 `t5/build2-job.sh`，树 `105d58e`。
+- **重新构建**：作业 `rootfix-t5-f1-xnu-kc-124600`，`--slot whole`，脚本 `t5/build2-job.sh`，树 `c1d8b38`。
   - 本 worktree 的 xnu-src 由 prepare.sh 打上新 series 之后，与克隆的 HEAD 相比树完全相同（`git diff --stat` 为空）；
   - 与第一次 Task 5 构建的源码（8341e51）相比，只差 wedge 计划新合入的那个补丁（`osfmk/i386/mp_desc.c`、`osfmk/x86_64/idt64.s`）。所以新内核的 sha256 与 6.6 的不同，原因就是这个补丁，不是重新编号。
   - 结果：rc=0，11:44:27 到 11:48:01。KC 有 61 个 kext。字符串 `beringia_hide_preboot` 在内核里出现 0 次。
@@ -1077,24 +1077,24 @@ dmesg：`linux-log-clean` PASS。
 
 复审确认第 1 轮的 8 项都已改好，RF12 的做法也成立：patch-id、两个引用、重新构建，以及 `reset --keep` 是安全的。本轮的改动：
 
-1. **撤掉 `scripts/run/boot.sh` 对 `BERINGIA_DISK` 的检查（`7947e5b`）。**
+1. **撤掉 `scripts/run/boot.sh` 对 `BERINGIA_DISK` 的检查（`bcb616d`）。**
    - 它拒绝任何没有 Preboot 卷的盘，不只是 golden。这样会挡住文档里写的恢复 ramdisk 启动：`docs/debugging.md` 和 `kexts/BeringiaDisk/README.md` 都写了 `BERINGIA_DISK=…/x86_64SURamDisk.dmg`。
    - 它的注释把“这样的盘启动不了”当作事实，其实未核实。
    - 检查只留在 golden 变成 run 盘的地方：`scripts/run/disk-copy.sh:46-50`。experiment.sh 和 boot.sh 从 golden 做盘都经过它。
    - apfs-volumes.py 和 `test_golden_check.py` 的说明跟着改。boot.sh 的文件头本来就没有写这项检查。
    - 现在 boot.sh 与 main 的差别，只剩 Task 4 改的 `BERINGIA_GOLDEN` 说明。
 2. **提交标题按 `type(scope):` 改写。** 分支没有推送过，在 rebase 里改，正文不动：
-   - 04581fd 改为 `docs(xnu): hosted patch numbers follow the re-exported series in docs and comments`，现为 `91ee345`；
-   - e9976a4 改为 `docs(tests,research): mds with a share mounted cited from the 2026-12-03 container run; research §6 fix round 1`，现为 `5938186`。
+   - 04581fd 改为 `docs(xnu): hosted patch numbers follow the re-exported series in docs and comments`，现为 `8543fbd`；
+   - e9976a4 改为 `docs(tests,research): mds with a share mounted cited from the 2026-12-03 container run; research §6 fix round 1`，现为 `1f768d0`。
 3. **冒烟 run 的树带未提交的改动。** 已写进 6.10 第 1 项：run `20261207-113130` 的 `beringia_rev=378e8a9-dirty`，未提交的部分不涉及可执行代码。
-4. **ADR 0011 和 plan.md 里的 “patch 0039/0049”（`7165f82`）。** 重新编号之后，0039 是 core-dump 那个补丁，0049 是启动从 CPU 那个补丁。
+4. **ADR 0011 和 plan.md 里的 “patch 0039/0049”（`ae7049c`）。** 重新编号之后，0039 是 core-dump 那个补丁，0049 是启动从 CPU 那个补丁。
    - `docs/adr/0011-apfs-container-image.md` 的 stopgap 表、构建步骤 5、阶段 2 和 3，以及 `docs/plan.md` 的 stopgap 一行，改称“Preboot-hide 补丁（原 hosted 0039/0049，root-fix Task 5 删除）”。
    - ADR 0011 里其余的旧说法（每次 run 的 framework-links、app-cryptex）仍留给 Task 8。
-5. **`docs/current-issues.md` 的 mds 一行（`7165f82`）。**
+5. **`docs/current-issues.md` 的 mds 一行（`ae7049c`）。**
    - 改写为：单卷镜像上的证据照留；`KNOWN mds-crash-loop` 已从 e2e 删掉；`tools/disk/build-container.sh` 已在仓库里。
    - 引用 2026-12-03 容器的作业日志（image-t22-validate7c-290105）：挂着共享时 `mds crash reports: 0`、`MDSDiskStorePolicy.m:608 assertions: 0`，mds 一直是 pid 95。
    - 现在的 golden 挂着共享时怎样，未核实，归 Task 7。
-6. **`OWN_GOLDEN` 也认 Python 的写法（`fdb23da`）。**
+6. **`OWN_GOLDEN` 也认 Python 的写法（`b45d312`）。**
    - 新加两项：dict 里的 `"BERINGIA_GOLDEN":`（例如交给 subprocess 的 env），以及元素赋值 `["BERINGIA_GOLDEN"] =`（不含 `==`）。
    - 取值（`env["BERINGIA_GOLDEN"]`、`.get("BERINGIA_GOLDEN")`）和比较不算。
    - 第 1 轮的正则对 3 条新样例都没有命中（`t5-f2-own-golden-red.txt`）。样例表加了这 3 条，以及 3 条取值和比较。
@@ -1194,7 +1194,7 @@ XNU 源码均指 `/home/solar/w/xnu-recover`（分支 beringia-hosted，提交 6
 | | 基线 | 实验 |
 |---|---|---|
 | 作业 | `rootfix-t6-base-5428` | `rootfix-t6-exp-5450` |
-| 树 | gpu-main（`8a41724`，有别人未提交的 `host/cpu.c`） | `/home/solar/wt/tmp-rootfix6`（`8a41724`，只改了 `loader/boot.c:469`） |
+| 树 | gpu-main（`841361d`，有别人未提交的 `host/cpu.c`） | `/home/solar/wt/tmp-rootfix6`（`841361d`，只改了 `loader/boot.c:469`） |
 | `csrActiveConfig` | 0x6f | 0x6d |
 | loader 模块 | gpu-main 树里构建好的 beringia_xnu.ko（sha256 `a3daebc1…`） | 本树构建（`f6993a57…`） |
 | host 模块 | `3eb091ab…` | 同一文件，从 gpu-main 复制（连同 `Module.symvers`），逐字节相同 |
@@ -1212,7 +1212,7 @@ XNU 源码均指 `/home/solar/w/xnu-recover`（分支 beringia-hosted，提交 6
 **基线**：run `20261207-123444`，`e2e/result.txt` 原文：
 
 ```
-e2e run 20261207-123444, https://www.baidu.com, 2026-12-07T12:42:52+09:00, tree 014c4a7
+e2e run 20261207-123444, https://www.baidu.com, 2026-12-07T12:42:52+09:00, tree 0d4da7a
 PASS xnu-running                state running
 PASS vmbus-off-hosted-cpus      moved: 18:1->0 19:2->5 20:3->6 21:4->7 10:2->8 11:3->9 12:4->10 9:1->11
 PASS macos-dhcp-lease           192.168.77.42
@@ -1239,13 +1239,13 @@ PASS no-crash-loops             no process with 3 or more crash reports
 passed 22, failed 0 (/mnt/c/Users/solar/xnu-work/runs/20261207-123444/e2e/result.txt)
 ```
 
-- 第一行的 `tree 014c4a7` 是 e2e 开始那一刻 gpu-main 的 HEAD（wedge 计划在 run 进行中提交了 `014c4a7`）。启动时的树以 `meta.txt` 为准：`beringia_rev=8a41724-dirty`。所用模块的 sha256 见上表，在作业开始时记下。
+- 第一行的 `tree 0d4da7a` 是 e2e 开始那一刻 gpu-main 的 HEAD（wedge 计划在 run 进行中提交了 `0d4da7a`）。启动时的树以 `meta.txt` 为准：`beringia_rev=841361d-dirty`。所用模块的 sha256 见上表，在作业开始时记下。
 - 这是第一次带 SSH key、挂着共享跑容器 golden。它的统一日志里 `MDSDiskStorePolicy.m:608` 出现 0 次（`zgrep -c`，`macos-logs/unifiedlog.jsonl.gz`）。这一点供 Task 7 参考，不替代 Task 7 的检查。
 
 **实验**：run `20261207-124923`，`e2e/result.txt` 原文：
 
 ```
-e2e run 20261207-124923, https://www.baidu.com, 2026-12-07T12:49:33+09:00, tree 8a41724
+e2e run 20261207-124923, https://www.baidu.com, 2026-12-07T12:49:33+09:00, tree 841361d
 FAIL xnu-running                state halted
 PASS vmbus-off-hosted-cpus      moved: none recorded
 FAIL macos-dhcp-lease           no lease given during this run in /run/beringia/dnsmasq.leases
@@ -1320,9 +1320,9 @@ passed 5, failed 11 (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/result
 
 ### 8.1 做法
 
-- **树**：worktree `/home/solar/wt/tmp-rootfix7`，分支 `tmp/rootfix-t7`，从 main `2afd7ac`（含托管 CPU 卡死计划 Task 3d 的 host call NMI 改动）起。验证用的提交是 `c5239f3`，即 main 加上本任务的三个修复（8.2、8.7）。
+- **树**：worktree `/home/solar/wt/tmp-rootfix7`，分支 `tmp/rootfix-t7`，从 main `0189bc9`（含托管 CPU 卡死计划 Task 3d 的 host call NMI 改动）起。验证用的提交是 `c5239f3`，即 main 加上本任务的三个修复（8.2、8.7）。
 - **隔离**：gpu-main 的构建根里有 Task 3d 的实验内核，所以本任务全部从这个 worktree 自己构建，构建根是 `/home/solar/beringia-work/wt/tmp-rootfix7/build`。local.env 从 gpu-main 复制，改了三行：`BERINGIA_BUILD` 和 `BERINGIA_KERNEL` 指向本构建根；`BERINGIA_XNU_SRC` 指向本构建根旁自己的 XNU 克隆。原因是 `prepare.sh` 会在源码目录里重置 `beringia` 分支（`scripts/xnu/prepare.sh:33`），不能碰共享的 `/home/solar/w/xnu-recover`。共享的 golden 没有改。
-- **构建 A**（作业 `rootfix-t7-build-a-82551`，`2afd7ac`，rc=0）：
+- **构建 A**（作业 `rootfix-t7-build-a-82551`，`0189bc9`，rc=0）：
   - `prepare.sh`：71 个补丁，克隆来源是 `XNU_GIT=/home/solar/w/xnu-recover`；
   - XNU：`kernel.development.unstripped` 的 sha256 是 `e5c84721…`；
   - KC（`build-full.sh`）：`dcec1456…`；
@@ -1340,7 +1340,7 @@ passed 5, failed 11 (/mnt/c/Users/solar/xnu-work/runs/20261207-124923/e2e/result
 
 **问题。** run `20261207-124923` 在启动时 panic 了（`initproc failed to start … Library not loaded: /usr/lib/libobjc.A.dylib`），它的 `e2e/result.txt` 却是 `PASS clean-halt  XNU shut down and halted (launchd's path)`。原因有两层：
 
-- panic 也会把 loader 的状态置为 `halted`（`loader/hostcalls.c:520-523`，`BERINGIA_CALL_PANIC`）。stop.sh 请求关机后马上看到 `halted`，就打印“shut down and halted (launchd's path)”（`2afd7ac` 的 `scripts/run/stop.sh:55-65`）。
+- panic 也会把 loader 的状态置为 `halted`（`loader/hostcalls.c:520-523`，`BERINGIA_CALL_PANIC`）。stop.sh 请求关机后马上看到 `halted`，就打印“shut down and halted (launchd's path)”（`0189bc9` 的 `scripts/run/stop.sh:55-65`）。
 - `tests/e2e/chrome-desktop.sh:317`、`tests/gpu/joint.sh:405` 只看 stop.sh 的这一行。
 
 **修复**（`f58bcd9`）：
@@ -1515,7 +1515,7 @@ FAIL safari-loads-page          0.999 of the middle changed; script: no report (
 - metaltest 共 6 轮：
   - CPU 设备 3 轮（llvmpipe）都是 0 failed；
   - 远程设备 3 轮（经 TCP 的 xm2v-server，`Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Ti)`）都失败：`compute status 4 mismatches 1024`，`getBytes … centre bgra 0 0 0 0 -> FAIL`（3、3、2 failed）。
-- 这与镜像无关：同一次启动里 CPU 设备通过，远程设备能拿到，失败出在主机一侧的数据。原因未核实。线索是 xm2v-server 是 2026-12-05 06:46 构建的，它不在产物注册表里，门控不会重建它；而 bridge 和客户端是在 `c5239f3` 重建的，此后 `a4bfb7b`、`216ebb3`、`d80fe60` 都改过 xnulinux 补丁。上一次有记录的通过是 runs `20261201-102728`、`20261201-104554`（`docs/zh-CN/README.md:85`）。下一步：用 `gpu/dxg/scripts/test-m2v-remote.sh` 重建服务器，再跑一次 remote-run。
+- 这与镜像无关：同一次启动里 CPU 设备通过，远程设备能拿到，失败出在主机一侧的数据。原因未核实。线索是 xm2v-server 是 2026-12-05 06:46 构建的，它不在产物注册表里，门控不会重建它；而 bridge 和客户端是在 `c5239f3` 重建的，此后 `a71a5ed`、`216ebb3`、`d80fe60` 都改过 xnulinux 补丁。上一次有记录的通过是 runs `20261201-102728`、`20261201-104554`（`docs/zh-CN/README.md:85`）。下一步：用 `gpu/dxg/scripts/test-m2v-remote.sh` 重建服务器，再跑一次 remote-run。
 
 **ring-run**：作业 `rootfix-t7-ring-167234`，run `20261207-205416`。
 - 启动正常：记了 `image_patch=`，退出码 0，`kernel: clean`，没有 `.ips`。`fb-300s.png` 是 Finder 桌面，Dock 里的 Safari 是正常图标。
@@ -1555,7 +1555,7 @@ FAIL safari-loads-page          0.999 of the middle changed; script: no report (
   - 修复前（`10cfab2` 的 gpud.c）：`FAIL the supervisor after the revocation (exit 135)`，即 128+7，SIGBUS。
 - 第一次跑（作业 `rootfix-t7-gputest2-441511`）时 supervisor 也活了下来，但没打印 revoked 那一行：循环先读设备记录，CLOSE 先把 ring unmap 掉了，revoked 的检查就没轮到。`90c1607` 改成在 `display_unmap` 和 `capture_close` 里打印，不管 CLOSE 和这次检查谁先到。
 - 两遍里第 2b 段（capture-open）都失败：`FAIL capture-open: flags 4: capture-open-test: flags 0x4: Invalid argument`。两遍里修复前后的 gpud 都是这个结果，所以与本修复无关。测试为什么判它 FAIL、从什么时候开始失败，都未核实。其余各段两遍都 PASS，包括 `test-loopback.sh --kmod dzn` 和 linux-log-clean。
-- 旁证：21:19 之后共享的 gpud 换成了 main `de25d97` 的构建，不带修复。21:25、21:31、21:37 又各出现一个这个二进制的 signal 7 转储。那段时间队列里跑的是别的计划的 run，具体是哪一个，未核实。本测试修复前那一遍留下的两个转储已删除。
+- 旁证：21:19 之后共享的 gpud 换成了 main `1a7b711` 的构建，不带修复。21:25、21:31、21:37 又各出现一个这个二进制的 signal 7 转储。那段时间队列里跑的是别的计划的 run，具体是哪一个，未核实。本测试修复前那一遍留下的两个转储已删除。
 
 trial 本身：作业 `rootfix-t7-trial-167256`，run `20261207-210001`，`ws-metal-trial.sh pipe+present2`（`BERINGIA_TRIAL_SHOTS=60,120 BERINGIA_TRIAL_SETTLE=3 BERINGIA_TRIAL_DO=`）。
 - 没有设 `BERINGIA_GPUD`，用的是默认路径上的 gpud 产物。
@@ -1600,24 +1600,24 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
   - 20:29：按 RF-6b-2，从 `c5239f3` 重建了这些产物；
   - 20:42–20:49：P1 用它们跑；
   - 21:17–21:18：托管 CPU 卡死计划的作业 `wedge-t4-p1-1-174050`、`-p1-2-174072` 停在 `build failed (rc 2): stopping (no P1_GATE= bypass)`，与本任务的重建有没有关系未核实；
-  - 21:19：这些产物被从 main `de25d97` 重建（共享目录里 gpud 的 `manifest.json`：`$BERINGIA_WORK/gpu/remote/manifest.json`），本任务的 gpud 修复因此不在共享 gpud 里，8.7 的 kmod 测试改用本树构建根里自己编译的 gpud。
+  - 21:19：这些产物被从 main `1a7b711` 重建（共享目录里 gpud 的 `manifest.json`：`$BERINGIA_WORK/gpu/remote/manifest.json`），本任务的 gpud 修复因此不在共享 gpud 里，8.7 的 kmod 测试改用本树构建根里自己编译的 gpud。
   - 控制者 21:4x 的排序裁定（先等启动黑屏计划 Task 3 的 P1 跑完，再重建共享产物、跑 P1）到达时，本任务的重建和 P1 已经做完了。
 
 ### 8.11 修复第 1 轮（控制者裁定之后）
 
-**提交与 rebase。** 分支 rebase 到 main `61e8828`，`experiment.sh`、`stop.sh`、`tests/README.md` 都自动合并，没有冲突。rebase 时顺带改写了 `c5239f3` 的提交说明：原来写 “every P1 and T12 trial run”，现在写“读了十个转储里的四个”。本节以前引用的 sha 都是 rebase 之前的，对应关系：
+**提交与 rebase。** 分支 rebase 到 main `8244f13`，`experiment.sh`、`stop.sh`、`tests/README.md` 都自动合并，没有冲突。rebase 时顺带改写了 `c5239f3` 的提交说明：原来写 “every P1 and T12 trial run”，现在写“读了十个转储里的四个”。本节以前引用的 sha 都是 rebase 之前的，对应关系：
 
 | 之前 | 之后 |
 |---|---|
-| `f58bcd9` | `c38beee` |
-| `10cfab2` | `062c2fd` |
-| `c5239f3`（各入口 run 的 `beringia_rev`） | `1e78f91` |
-| `8cc2ccf` | `5b150a9` |
-| `90c1607` | `1c88778` |
-| `3eca73d` | `8d591b4` |
-| `7aa6f7b` | `f3a4de9` |
+| `f58bcd9` | `f59fed3` |
+| `10cfab2` | `90aa6c9` |
+| `c5239f3`（各入口 run 的 `beringia_rev`） | `ee9a620` |
+| `8cc2ccf` | `8422186` |
+| `90c1607` | `95a19cf` |
+| `3eca73d` | `579ef2c` |
+| `7aa6f7b` | `9529ec0` |
 
-**`cpus-N` 的匹配**（`f3a4de9`）：
+**`cpus-N` 的匹配**（`9529ec0`）：
 - 改成只匹配稳定的部分 `cpu K: thread on Linux CPU L`，后面跟什么都行。
 - 用 run `20261207-210240` 和 `-i1` 的 trace.txt 复核：旧写法各找到 0/4，新写法各找到 4/4（`0 1;1 2;2 3;3 4`、`0 5;1 6;2 7;3 8`）。两位数的 CPU 号和 CR 行尾也都认。
 
@@ -1643,12 +1643,12 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
 - share-submenu 和 scrolls：4 个实例次里 3 次失败。旧 golden 上没带 key 的两实例 run，4 次里有 3 次在某个实例上失败（`20261202-024130`、`20261203-123215`、`20261203-131923`；`20261203-130745` 全部通过），和这次相当。
 
 **控制者裁定 RF-7-1**：
-- remote-run 的远程设备失败和 kmod 第 2b 段，已记入 `docs/current-issues.md`（`0b752b6`），不算 Task 7 的阻塞。
+- remote-run 的远程设备失败和 kmod 第 2b 段，已记入 `docs/current-issues.md`（`24e5e03`），不算 Task 7 的阻塞。
 - ring-run 单独跑、没有 gpud 时返回 `0xe00002d9`，是预期的。
 
 **控制者裁定 RF-7-2**：共享 GPU 产物与门控的耦合，留给 Task 8。
 
-**rebase 之后重跑单元测试**（树 `0b752b6`）：
+**rebase 之后重跑单元测试**（树 `24e5e03`）：
 - `tests/tools` 29 个文件全部通过，其中 `test_halt_report.py` 10 个用例 OK；
 - `bash tests/run/console-check.sh` 10 项检查 0 失败；
 - 改过的 shell 脚本 `bash -n` 全部通过；
@@ -1719,7 +1719,7 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
   1. 在根治前的树（旧 KC、旧 golden、每次 run 的 Safari 拷贝）上，带 key 跑同样的两实例测试，比较 Safari 时间线和 jetsam 次数；
   2. 或在两种镜像上，同样的两实例负载下，各按进程量一次客机内存。
 
-**诊断 run**：作业 `rootfix-t7f2-safari-diag-561745`，runs `20261207-224253` 与 `-i1`，树 `088fbaa`。
+**诊断 run**：作业 `rootfix-t7f2-safari-diag-561745`，runs `20261207-224253` 与 `-i1`，树 `6a5c0fc`。
 - 唯一的变量是时间。tests/e2e 两个脚本的副本放在 `/home/solar/beringia-work/evidence/image-root-fix/t7-safari-diag/`，没有提交，与仓库的差异见同目录的 `*.diff`。副本里的 Safari 检查最多等 300 s 等报告，服务器活 420 s。判读仍按 40 s 时的帧和 HTTP 日志，所以两个实例照旧 FAIL。
 - 另外在打开 Safari 之前和等待结束之后，各用一次 ssh 读客机的内存；主机的 load 和内存每 5 s 记一次。这两次 ssh 算一点额外负载。
 - 结果，时间相对 `open -a Safari` 返回：
@@ -1750,7 +1750,7 @@ Task 6b 的 viewer 帧里没有 Dock。对比：
 
 XNU 源码指 `/home/solar/w/xnu-recover`（`xnu-12377.1.9-71-g6785437`）。
 
-提交号：本节的 run 是在 rebase 之前做的，`meta.txt` 记的是当时的提交号。rebase 到 main `40d6b01` 之后，`7f33e6e`（镜像步骤加 0x6d）变为 `0303ca3`，`22566c9`（加载器改回 0x6f）变为 `15e943a`，内容不变。分析脚本只放在 r0 的工作区 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/t9/`，不进仓库。它们的输出放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/analysis/`（原在 `wt/tmp-rootfix9/analysis/`，2026-12-14 挪来），镜像的证据放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/`。
+提交号：本节的 run 是在 rebase 之前做的，`meta.txt` 记的是当时的提交号。rebase 到 main `c5e971c` 之后，`7f33e6e`（镜像步骤加 0x6d）变为 `8865409`，`22566c9`（加载器改回 0x6f）变为 `ab8a74a`，内容不变。分析脚本只放在 r0 的工作区 `r0/scratchpad/sdd/2026-12-07-system-image-root-fix/t9/`，不进仓库。它们的输出放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/analysis/`（原在 `wt/tmp-rootfix9/analysis/`，2026-12-14 挪来），镜像的证据放在 `/home/solar/beringia-work/evidence/image-root-fix/t9/`。
 
 ### 9.1 XNU：什么样的 vnode 算 “SIP-protected”
 

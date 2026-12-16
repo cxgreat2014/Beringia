@@ -12,7 +12,7 @@
 
 现在的做法（显示器 2 当主显示器，`Arrangement::d2_main`）去掉：WindowServer 对主显示器换了一条画法，我们的设备拿不到画面（runq `20261215-011807`）。
 
-**状态（2026-12-15）：** 完成。tmp/windows-only `7999081`..`613ddc0`；验收 runq `20261215-081418`：整窗端到端 26 PASS，纯独立窗口全部 PASS（显示器 2 104.6 帧/秒），无边框那次开机因 gpud 在 dzn 里崩溃、重跑那次因窗口看不到 relay 的 surface 而未跑完（两者都与本计划的改动无关，见 `docs/current-issues.md`）。裁定见台账 `r0/scratchpad/sdd/2026-12-15-windows-only/progress.md`。
+**状态（2026-12-15）：** 完成。tmp/windows-only `def95ab`..`131112c`；验收 runq `20261215-081418`：整窗端到端 26 PASS，纯独立窗口全部 PASS（显示器 2 104.6 帧/秒），无边框那次开机因 gpud 在 dzn 里崩溃、重跑那次因窗口看不到 relay 的 surface 而未跑完（两者都与本计划的改动无关，见 `docs/current-issues.md`）。裁定见台账 `r0/scratchpad/sdd/2026-12-15-windows-only/progress.md`。
 
 **Tech Stack:** Rust（`crates/displays`、`crates/displays-agent`、`crates/windows`、`crates/app`），`tests/acceptance/seamless.sh`。
 

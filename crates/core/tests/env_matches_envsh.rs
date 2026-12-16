@@ -2,7 +2,7 @@
 //! beringia-core's rules against scripts/lib/env.sh's, which they replaced (migration step 5): for each recorded set
 //! of inputs (fixtures/env/NAME: caller.env, machine, local.env, config.toml), every variable env.sh left, with its
 //! value and whether it was exported, is what [`Env::resolve`] gives, and nothing more is assigned. The fixtures were
-//! recorded by running env.sh at commit bdff05d with the machine's facts faked; `@ROOT@` is the repository's root.
+//! recorded by running env.sh at commit 03e8407 with the machine's facts faked; `@ROOT@` is the repository's root.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;

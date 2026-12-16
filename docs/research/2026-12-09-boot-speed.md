@@ -1,6 +1,6 @@
 # 开机速度：时间花在哪里，以及不再陷入 hypervisor 的 world switch（2026-12-09）
 
-状态：world switch 的根因已定位并修复（`f31fd9c`），自测通过。修复前后 1、2、4、6、8 个 CPU 各两次的开机都已读（第 3、8 节）：往返成本降到原来的六分之一到三分之一，**开机时间没有可测的变化**。第 9 节的其余各项未做。
+状态：world switch 的根因已定位并修复（`9ae1247`），自测通过。修复前后 1、2、4、6、8 个 CPU 各两次的开机都已读（第 3、8 节）：往返成本降到原来的六分之一到三分之一，**开机时间没有可测的变化**。第 9 节的其余各项未做。
 
 本记录取代 `docs/current-issues.md` 性能一节里 T15（2026-12-02）对 world switch 成本的推断（“约 60 次 MSR 访问，其中许多会陷入”），那里的测量保留作历史；原因现在是逐条指令量出来的。
 
@@ -15,12 +15,12 @@
 ## 2. 测量方法
 
 - 入口是客户入口 `scripts/run/desktop.sh`（预热过的 golden 镜像，GPU 显示路径），每次只改托管 CPU 数（`BERINGIA_NCPUS`）。主机 i5-13600KF，WSL2 看到 20 个 CPU（10 核 × 2 线程），托管 CPU 从 Linux CPU 1 起。
-- 时间线：`tools/perf/boot-timeline.py RUN_DIR`（`8b2410f`），时钟 g 是 guest 的 `mach_absolute_time`，单位秒。“桌面可用”是 loginwindow 的 `LoginComplete`。
+- 时间线：`tools/perf/boot-timeline.py RUN_DIR`（`6d271fb`），时钟 g 是 guest 的 `mach_absolute_time`，单位秒。“桌面可用”是 loginwindow 的 `LoginComplete`。
 - host call 的成本：boot-arg `beringia_hcstats=1`（XNU 给每次往返计时）加 `beringia_xnu.ko stats_timing=1`（loader 给自己的处理计时），`tools/perf/hcstats.py` 把两者并排，差值就是 world switch。中位数是直方图桶的下沿（18.8 us 是 18.8–23.4 us 这一桶）。
 - 指令价目表：`tools/perf/hvcost.sh`（本次新增），在本机逐条给 world switch 涉及的特权指令计时。
 - 原始输出在 `/home/solar/beringia-work/evidence/boot-speed-20261209/`：每次开机一个目录 `<标签>-<run id>/`（`timeline.txt`、`hcstats-first60.txt`、`job.log`），价目表 `hvcost-cpu19-b.txt`、`hvcost-cpu2.txt`，自测 `ws-selftest-125023-a/`（修复前）和 `ws-selftest-125707-all/`（修复后）。
 
-## 3. 修复前：1、2、4、6、8 个 CPU 的开机（main `8b2410f`）
+## 3. 修复前：1、2、4、6、8 个 CPU 的开机（main `6d271fb`）
 
 | | 1 个 CPU | 1 个 CPU | 2 个 CPU | 2 个 CPU | 4 个 CPU | 4 个 CPU | 6 个 CPU | 6 个 CPU | 8 个 CPU | 8 个 CPU |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -103,7 +103,7 @@ host call 的往返（开机后前 60 s，XNU 一侧计时；“其余”即 wor
 
 为什么这些指令原来在路径上：两个内核各有自己的 syscall 入口（XNU 在 `cpu_syscall_init` 里写 SYSENTER_CS/EIP/ESP、LSTAR、STAR、FMASK，`mp_desc.c:536-556`），TSC_AUX 在 XNU 一侧是主机的标记加 CPU 序号（host call 的跳板和 hosted 补丁 0001 都用 `rdpid` 读它），所以每次切换都把它们整组换掉。在真机上这是几十个周期的事；在 hypervisor 下每条 0.3 us。T15 靠 `statecheck_every=64` 量出安全网占 5.5 us，但把其余的归给了“44 次 MSR 访问、两次 CR3、XSAVE”，没有分开量；实际上 CR3 和 XSAVE 一共不到 0.2 us。
 
-## 6. 修复：往返路径上不执行会离开 guest 的指令（`f31fd9c`）
+## 6. 修复：往返路径上不执行会离开 guest 的指令（`9ae1247`）
 
 规则写在 `host/arch/x86_64/world_asm.S` 开头（“What a round trip may execute”）。五处改动：
 
@@ -127,7 +127,7 @@ host call 的往返（开机后前 60 s，XNU 一侧计时；“其余”即 wor
 - 每次自测结束后，参与的每个 Linux CPU 的 syscall MSR、TSC_AUX、PAT 必须与开始前相同。
 - 原有各项照常通过：`selftest_tamper`（默认 1 ms 抽查，10 s 里 4 个 CPU 发现并写回 36,149 次篡改；`statecheck_us=0` 时每次都发现，152,024 次）、`selftest_wedge`、`selftest_restart`、`selftest_boot_idt`、`selftest_nmi=4000`、`selftest_tr`。11 项全部通过，内核无告警（`ws-selftest-125707-all/job.log`）。
 
-## 8. 修复后：同样的开机（main `0db08d5`）
+## 8. 修复后：同样的开机（main `241e93f`）
 
 同样的开机（1、2、4、6、8 个 CPU 各两次），再加两次去掉 `-v debug=0x8 serial=3 startup_debug=1` 的 4 个 CPU 开机，合成一个队列任务跑完：
 12 次开机返回码全是 0，Linux 内核没有告警（证据目录的 `after-series.txt`；两张时间线表是 `table-before.txt`、`table-after.txt`，host call 统计是 `hcstats-all.txt`）。

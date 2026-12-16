@@ -41,7 +41,7 @@
 
 做了的（任务 `image-s2-template-734598`，证据 `/home/solar/beringia-work/evidence/image-s2-template-202612120904/`）：
 
-`tools/disk/build-container.sh` 加了一个实验用的选项 `--data-from-template`（`ff41d5d`）：Data 卷只放模板的内容，firmlink 的目标目录里模板没有的就建空目录，不从源镜像带任何东西；后面清开机状态、停用两个服务、Safari 链接几步不变。用它建一个容器，走平常的预热（`tools/disk/warm-golden.sh`，账户、托管设置、GPU bundle 都由它写），再录一次开机。
+`tools/disk/build-container.sh` 加了一个实验用的选项 `--data-from-template`（`a3d2df5`）：Data 卷只放模板的内容，firmlink 的目标目录里模板没有的就建空目录，不从源镜像带任何东西；后面清开机状态、停用两个服务、Safari 链接几步不变。用它建一个容器，走平常的预热（`tools/disk/warm-golden.sh`，账户、托管设置、GPU bundle 都由它写），再录一次开机。
 
 | | 从源镜像复制（今天的黄金镜像） | 只用模板 |
 |---|---|---|
@@ -214,7 +214,7 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 
 ### B 的实验（S3 的 c 部分的前两步）：做了，四次开机都到桌面
 
-改动（`c134841`，默认行为都不变）：
+改动（`803add3`，默认行为都不变）：
 
 - loader 的模块参数 `boot_uuid=`（`BERINGIA_BOOT_UUID`）：在设备树 `/chosen` 里写 `boot-uuid` 和 `apfs-preboot-uuid`，两个值相同。Intel Mac 的启动器就是这样给的（XNU `bsd/kern/kern_sysctl.c:3069-3071` 的注释：“bootuuid and apfsprebootuuid are populated by efiboot and they are alias”）。
 - 有 `/chosen/boot-uuid` 时 XNU 不再按 `rd=` 找根设备，而是等资源 `boot-uuid-media`（`iokit/bsddev/IOKitBSDInit.cpp:744-757`）。发布这个资源的是苹果的 `AppleFileSystemDriver.kext`（KDK 里带符号，反编译在 `analysis/s3-afsd`）：有 `apfs-preboot-uuid` 时，它找 `VolGroupUUID` 等于该值、角色是 System 的 APFS 卷（`start`、`volumeMatchesAPFSUUID`）。这个 kext 以前不在我们的预链接内核里，现在加进了 `scripts/kc/full-system.kexts`（62 个）。它匹配资源 `boot-uuid`，按 `rd=` 开机时不启动。
@@ -249,7 +249,7 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 
 ### 改成默认（2026-12-12，用户的决定）
 
-`fd0bb48` 做了三件事：
+`d203c78` 做了三件事：
 
 - `scripts/run/boot.sh:137-143` 每次启动用 `tools/disk/apfs-volumes.py --boot-group` 从镜像读出启动卷组的 UUID，交给 loader 的 `boot_uuid=`。镜像没有卷组（旧的单卷镜像）时记一行日志，照旧按 `rd=` 找根。手填 UUID 的开关删了。
 - BeringiaDisk 不再发布接口类型，也不发布介质类型（`kexts/BeringiaDisk/BeringiaDisk.cpp:186-200`）；`beringia_disk_virtual`、`beringia_disk_ssd` 两个实验用的启动参数删了。
@@ -356,7 +356,7 @@ B 是 C 的前两步，已经做了实验，见下一小节。
 | firmlink 的标志与属性、目录的 `INODE_NO_RSRC_FORK`、`com.apple.rootless` | 值对齐原生，写入方式是事后改盘 | 值原生；写法不变。rootless 的值在第 1 阶段对着归档逐项比 |
 | Data 卷 | S2：只用模板能预热收敛、开到桌面 | 从模板生成；“清开机状态”一段不再需要。`Data.symlink-patterns` 的含义未核实，先照抄内容 |
 | 扩展属性（第 11 行，151 595 项） | 推测是透明压缩，未核实 | 第 1 阶段读归档确认后再定 |
-| 磁盘类型与启动 UUID | S3 的 B：已是默认（`fd0bb48`）；五次开机、显示路径验收测试、e2e 都没有因它出问题 | 原生：启动脚本从镜像读卷组 UUID，磁盘不报成虚拟 |
+| 磁盘类型与启动 UUID | S3 的 B：已是默认（`d203c78`）；五次开机、显示路径验收测试、e2e 都没有因它出问题 | 原生：启动脚本从镜像读卷组 UUID，磁盘不报成虚拟 |
 | 固态标志 | 对读盘策略的影响没有测；没有证据 | 不发布（实验开关已删） |
 | 扩展映像的内容（第 5–8 行：36 个框架、共享缓存、53 个二进制、Safari） | S3：映像用 macOS 自己的 `RawImagePatch` 还原出来了；AppleImage4 拒绝嫁接，因为平台没有 NVRAM，读不到 Apple Secure Boot 变量；嫁接失败会停机 | 未定：先做托管 NVRAM 的实验（方向是原生，用户 2026-12-12）；嫁接通过之前沿用合并的做法 |
 | Preboot 的内容 | S5：位置清楚了，完整清单未做 | 以卷组 UUID 命名的目录由构建器建；其余跟着上一行 |

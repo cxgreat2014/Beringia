@@ -236,19 +236,19 @@ git commit -m "perf(metal2vulkan): reuse completed readback staging buffers"
 - Consumes: `server.c` 的 `serve()` 单线程循环、`start_wait`/`wait_thread` 模式（`:135-145, :355`）、`OP_GET_BYTES_CHANGED`/`OP_xm2v_texture_get_bytes`（`:245-263`）。
 - Produces: 两个 get_bytes 处理器在独立线程执行并按 `h.req` 应答；主循环在读回期间继续服务其它 op。
 
-- [x] **Step 1: 写测试**：`gpu/remote/test/readback_offload.c`——同一连接先发 get_bytes（大 surface），立刻发一个轻量 op（如 `texture_gpu_resource_id`），断言轻量 op 的答案先于 get_bytes 的答案到达；无补丁时测试 FAIL — `a4bfb7b`
-- [x] **Step 2: 跑测试确认失败** — `a4bfb7b`
+- [x] **Step 1: 写测试**：`gpu/remote/test/readback_offload.c`——同一连接先发 get_bytes（大 surface），立刻发一个轻量 op（如 `texture_gpu_resource_id`），断言轻量 op 的答案先于 get_bytes 的答案到达；无补丁时测试 FAIL — `a71a5ed`
+- [x] **Step 2: 跑测试确认失败** — `a71a5ed`
 
 Run: `gpu/remote/scripts/build.sh && $BERINGIA_WORK/gpu/remote/test/readback_offload`
 Expected: FAIL（轻量 op 被读回阻塞）
 
-- [x] **Step 3: 写补丁并应用**（把两个 case 的处理器改为 `start_readback` 线程；答案顺序不做假设，客户端按 req 匹配） — `a4bfb7b`
-- [x] **Step 4: 跑测试确认通过 + 现有 ring 测试** — `a4bfb7b`
+- [x] **Step 3: 写补丁并应用**（把两个 case 的处理器改为 `start_readback` 线程；答案顺序不做假设，客户端按 req 匹配） — `a71a5ed`
+- [x] **Step 4: 跑测试确认通过 + 现有 ring 测试** — `a71a5ed`
 
 Run: `gpu/remote/scripts/build.sh && $BERINGIA_WORK/gpu/remote/test/readback_offload && bash gpu/dxg/test/ring/run.sh`
 Expected: PASS
 
-- [x] **Step 5: 提交** — `a4bfb7b`
+- [x] **Step 5: 提交** — `a71a5ed`
 
 ```bash
 git add gpu/dxg/patches/xnulinux/0005-xnu-m2v-remote-offload-getbytes.patch gpu/remote/test/readback_offload.c

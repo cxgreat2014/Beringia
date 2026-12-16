@@ -180,7 +180,7 @@ WSL 跑在微软发布的内核上（`/proc/version`：`6.18.58.1-microsoft-stan
 这次还看到：
 
 - 微软的内核带着自己的模块（`/lib/modules/6.18.58.1-microsoft-standard-WSL2`，748 个，其中有 `dm-snapshot.ko`），
-  所以每次开机的磁盘快照不必用我们另建的那一份（`scripts/run/disk-copy.sh` 先 `modprobe`，`3f6a46b`）。
+  所以每次开机的磁盘快照不必用我们另建的那一份（`scripts/run/disk-copy.sh` 先 `modprobe`，`8609f59`）。
 - 它带的头文件目录（`/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2`）里只有 `include`，没有 `Module.symvers`：
   构建 `host/`、`loader/` 和 `apfs.ko` 仍要一棵按原版配置编过的源码树（`scripts/host/wsl-kernel.sh` 在原版内核上运行得到的就是它）。
 - 没有换过的是内核命令行：`memmap=` 的预留和 `nopti ibt=off nmi_watchdog=0` 都还在。同一天下午 `.wslconfig` 曾被外部改写成

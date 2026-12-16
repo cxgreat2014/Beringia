@@ -3,12 +3,12 @@
 
 日期：2026-12-04（设计草稿）。**这是研究记录，不是现行设计。**2026-12-08 复核后收入 main。
 
-## 复核说明（2026-12-08，main `64fe36b`）
+## 复核说明（2026-12-08，main `4a707d7`）
 
 - **来源**：gpu12 工作树里没有提交的草稿，2026-12-06 整理时救回（`rescue/gpu12-20261206/wip` 与
   `rescue/windows-gpu12-20261206/wip` 两份，逐字节相同）。原稿没有经过评审，原作者是先前的 agent。
 - **读法**：凡写“今天”“当前”“已实现”的地方，指 2026-12-04 的 gpu12 树。复核把每条现状陈述对到 main 的代码：
-  - 〔main：…〕：main 里仍然如此，后面是出处（file:line，行号按 `64fe36b`）；
+  - 〔main：…〕：main 里仍然如此，后面是出处（file:line，行号按 `4a707d7`）；
   - 〔已被取代：…〕：main 已经不是这样，后面是 main 的出处或提交；
   - 〔未核实〕：没有找到代码或运行证据，只是原稿的说法或推断。
 - **§3 到 §11 是提议，main 都没有实现**：main 没有 `gpud.h`、`sv.c`、`ds.c`、`events.c`（gpu/remote 下），
@@ -84,7 +84,7 @@ ABI、不改 `host/gpu.c` 的 ABI、不改 kext、不改 xnulinux client.c 的 m
    单 daemon 必须把“不可回收的客户端”当作设备级故障处理（退出并让 host 把所有环标 DEAD），
    或者继续提供 `--isolate=metal`（每客户端 fork）作为逃生路径。见 §7。
    〔main：1 秒强制撤销在 `host/gpu.c:234`，撤销在 `host/gpu.c:250-288`（unmap 在 :269）。已被部分取代：
-   supervisor 自己服务的显示环和 capture ring 被撤销时，信号处理函数在原地换上匿名页，进程不死（1e78f91，
+   supervisor 自己服务的显示环和 capture ring 被撤销时，信号处理函数在原地换上匿名页，进程不死（ee9a620，
    `gpu/remote/gpud.c:2272-2309`）。Metal 环的 serving 进程仍按默认动作死于 SIGBUS（`gpu/remote/gpud.c:411`）。
    单 daemon 若对 Metal 环用同样的手法，线程会在匿名页上继续解析，需要另外设计（未核实）。〕
 6. **迁移不需要改 `host/gpu.c`**：它已经只允许一个进程打开 `/dev/beringia-gpuN`（`gpu_open` 的
@@ -126,7 +126,7 @@ ABI、不改 `host/gpu.c` 的 ABI、不改 kext、不改 xnulinux client.c 的 m
 
 ### 2.2 今天已实现的部分（2026-12-04 的 gpu12 树；右列是 2026-12-08 的 main）
 
-| 事项 | 2026-12-04 的状态（原稿） | main `64fe36b` |
+| 事项 | 2026-12-04 的状态（原稿） | main `4a707d7` |
 |---|---|---|
 | supervisor + 每 Metal 环 fork | 已实现 | 仍是：`gpu/remote/gpud.c:2394`（supervise）→ `gpu/remote/gpud.c:2123`（on_record）→ fork `gpu/remote/gpud.c:2202` → `gpu/remote/gpud.c:387`（serve_ring） |
 | 每环一个 eventfd、`bgr_io` 自旋/睡眠 | 已实现 | 仍是：`gpu/remote/gpud.c:387-420`；`gpu/remote/ringio.c:154`（bgr_io_read）、`gpu/remote/ringio.c:177`（bgr_io_write）；`gpu/remote/ring.h` |
@@ -649,7 +649,7 @@ API 面是 `gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h:369-382` 的 “Event
 `host/gpu.c` 的 gpu_finish 在 `R_CLOSING` 后 1 秒强制（`host/gpu.c:234` 排 1 秒的 work，`host/gpu.c:250-288` 执行）：
 `unmap_mapping_range(daemon_mapping, id * STRIDE, STRIDE, 1)`（`host/gpu.c:269`），把整个 daemon 的映射里该 ring
 的页撤销。在今天，受害者是只服务该 ring 的子进程；在单 daemon，受害者是整个进程。〔main 补充：supervisor
-自己服务的环被撤销时，`gpu/remote/gpud.c:2272-2309` 的处理函数换上匿名页，进程不死（1e78f91）。这说明“撤销
+自己服务的环被撤销时，`gpu/remote/gpud.c:2272-2309` 的处理函数换上匿名页，进程不死（ee9a620）。这说明“撤销
 即 SIGBUS 即死”可以绕开；但 Metal 环的线程撤销后若继续解析匿名页里的数据，结果未定义，下面的规则仍是提议。〕
 
 因此单 daemon 的 teardown 规则必须是〔提议，未实现〕：
@@ -960,7 +960,7 @@ survive”）。
   〔已被取代：WindowServer 经显示环 present，P1 run `20261206-025613`，`docs/plan.md:21`〕。本设计不改变 stage 2 的
   设备创建方式，只把 stage 3 的 daemon 合并。
 - **stage 3（单 daemon、显示 pipe、VBL）**：本设计覆盖单 daemon 的对象模型、图像表、共享事件、故障域与迁移。
-  原稿列的“未实现”项，到 main `64fe36b` 的状态：
+  原稿列的“未实现”项，到 main `4a707d7` 的状态：
   - 去掉 Cut 1 的 `xm2v_texture_get_bytes` 读回和 memfd/socketpair，直接注册 `VkImage`：仍未做（fused readback
     与 upload register 减少了读回，见 §1 第 4 条）；
   - 真正的“一 IOSurface 一 image” alias：仍未做；
@@ -977,7 +977,7 @@ survive”）。
 
 ---
 
-## 13. 关键文件索引（main `64fe36b`）
+## 13. 关键文件索引（main `4a707d7`）
 
 | 主题 | 文件:行（函数） |
 |---|---|

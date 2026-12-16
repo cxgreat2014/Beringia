@@ -27,7 +27,7 @@
 
 ## 2. 与 2026-12-07 计划的差异（范围决定）
 
-- **T1/T2 已完成**：`245fc30`、`64fe36b` 已提交，`test_shots.py`、`test_fbshot.py`、`test_boot_ui_check.py`、`test_viewer_dump.py` 全绿。本计划从 T3 开始。
+- **T1/T2 已完成**：`ff42829`、`4a707d7` 已提交，`test_shots.py`、`test_fbshot.py`、`test_boot_ui_check.py`、`test_viewer_dump.py` 全绿。本计划从 T3 开始。
 - **截图去重按目录（一个序列）进行**：`frames.tsv` 的 `file` 列只能是本目录的文件名，跨目录引用需要改格式。实测每个目录去重后 PNG 总量只有约 61 MiB，跨目录再省很少；跨目录共享不在本计划。
 - **语义命名的 e2e raw 不去重、不改名**：`desktop.png`、`after-typing.png` 等被 `fbcheck.py` 按路径直接读取；只做“核对已有 PNG 的 RGB，若 alpha 不同则先写 RGBA PNG，然后删 raw”。
 - **gputrace raw 不在本计划**：`gpu/remote/gputrace.c` 写的 `cC-tT-WxH-fF-ROLE.raw` 是 GPU texture 快照，不是截图序列；`snap2png.py` 明确丢弃 alpha，浮点/10-bit 格式无法用普通 8-bit PNG 无损表示。没有同名 `.geom` 的 raw 一律跳过。若需要，另立计划。

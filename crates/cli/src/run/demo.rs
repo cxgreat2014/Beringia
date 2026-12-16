@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(absolute("k"), std::env::current_dir().unwrap().join("k"));
     }
 
-    /// The fixtures are what chrome-demo.sh (bdff05d) passed experiment.sh, recorded by s5/record-chrome.sh with its
+    /// The fixtures are what chrome-demo.sh (03e8407) passed experiment.sh, recorded by s5/record-chrome.sh with its
     /// paths under /tmp/chromefx and smbd installed; here the same layout under a directory of this test's.
     #[test]
     fn chrome_demo_builds_the_same_image_patch() {

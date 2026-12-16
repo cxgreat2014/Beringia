@@ -22,17 +22,17 @@
 
 | 步 | 内容 | 计划 | 状态 |
 |---|---|---|---|
-| 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`ffdca86`，e2e 26/26（run `20261213-071506`） |
-| 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`c3e1392`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
-| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 完成：`2ce9270`，e2e 26/26（run `20261213-193310`），显示验收（run `20261213-203838`：桌面窗口 42.0，探针 37.3/40.1，输入经窗口到 macOS） |
-| 4 | `beringia-audiod`、`beringia-fsd` | 细化计划在会话工作区（未入库）；见下“第 4 步的执行记录” | 完成：`d3f1976`，e2e 27/27（run `20261214-161455`，新增 `beringia-fs`；控制面板开着），显示验收的声音和输入通过（run `20261214-160759`），帧率低于第 3 步，见执行记录 |
-| 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 细化计划在会话工作区（未入库） | 完成：`1f8a20f`、`4ac1625`、`50c38de`（WSL 一侧的入口都是 Rust 的 `beringia`，Python CLI 和 `scripts/run` 删除；Windows 一侧 `beringia.exe`、`beringiad.exe`），e2e 26/26（run `20261214-192133`），`beringia start`（run `20261214-194125`），显示验收（run `20261214-193511`：桌面窗口 38.0，输入和声音通过） |
-| 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 细化计划在会话工作区（未入库） | 完成（2026-12-15）：`7ea9b25` 镜像补丁和镜像构建，`8f78537` cryptex 恢复和预热，`7b620b0` 内核、内核集合和工具链的构建，`224fef0`、`2a88459`（关机超时时留下 XNU 的线程栈）。验证任务 runq `20261215-041013`（证据 `rust-step6-final-202612150410`）：Rust 构建器的容器与旧构建器的按 Apple 清单对照相同；预热三次开机；e2e 27/27（run `20261215-043408`）；显示验收 run `20261215-044808`（窗口 38.0，探针 35.6、36.8）；`beringia start` run `20261215-045733`（第一次 run `20261215-045431` 停在托管 CPU 启动超时，见 `docs/current-issues.md`）。它预热的黄金镜像 2026-12-15 起为正式镜像。此前两次验证被早于第 6 步的问题挡住：关机卡死（`docs/current-issues.md`）、linux-apfs-rw 分配失败（换上游 `756ccb7`，`docs/setup/wsl2.md`） |
+| 1 | 骨架：根工作区，`app/*` 移入 `crates/`，`native/`、`patches/`，`beringia-core`、`beringia-abi`、`xtask` | 本文下半部分 | 完成：`b92af15`，e2e 26/26（run `20261213-071506`） |
+| 2 | `beringia-gpud`（xnulinux 的协议代码按用户 2026-12-13 的选择保留为 C，经 FFI 调用）、`beringia-wire` | 本文“第 2 步”一节 | 完成：`7d7fe9d`，e2e 26/26（run `20261213-140542`），显示验收帧率不低于 C 版（run `20261213-141835`：viewer 41.8，探针 35.8/36.9） |
+| 3 | Windows 一侧：`beringia-relay`、`beringia-windows`（桌面窗口取代 WSLg viewer 和 C++ presenter；声音播放器并入） | 本文“第 3 步”一节 | 完成：`8498c51`，e2e 26/26（run `20261213-193310`），显示验收（run `20261213-203838`：桌面窗口 42.0，探针 37.3/40.1，输入经窗口到 macOS） |
+| 4 | `beringia-audiod`、`beringia-fsd` | 细化计划在会话工作区（未入库）；见下“第 4 步的执行记录” | 完成：`1985ec6`，e2e 27/27（run `20261214-161455`，新增 `beringia-fs`；控制面板开着），显示验收的声音和输入通过（run `20261214-160759`），帧率低于第 3 步，见执行记录 |
+| 5 | 入口：`scripts/run`、`scripts/lib` 并入 `beringia` | 细化计划在会话工作区（未入库） | 完成：`2a9037b`、`6b6dc4c`、`91b06c4`（WSL 一侧的入口都是 Rust 的 `beringia`，Python CLI 和 `scripts/run` 删除；Windows 一侧 `beringia.exe`、`beringiad.exe`），e2e 26/26（run `20261214-192133`），`beringia start`（run `20261214-194125`），显示验收（run `20261214-193511`：桌面窗口 38.0，输入和声音通过） |
+| 6 | 镜像：`tools/disk`、`tools/kc`、`build-container.sh`、`warm-golden.sh` 并入 `beringia-image` | 细化计划在会话工作区（未入库） | 完成（2026-12-15）：`54a9be1` 镜像补丁和镜像构建，`255d24c` cryptex 恢复和预热，`8153a28` 内核、内核集合和工具链的构建，`e77fab4`、`2c86576`（关机超时时留下 XNU 的线程栈）。验证任务 runq `20261215-041013`（证据 `rust-step6-final-202612150410`）：Rust 构建器的容器与旧构建器的按 Apple 清单对照相同；预热三次开机；e2e 27/27（run `20261215-043408`）；显示验收 run `20261215-044808`（窗口 38.0，探针 35.6、36.8）；`beringia start` run `20261215-045733`（第一次 run `20261215-045431` 停在托管 CPU 启动超时，见 `docs/current-issues.md`）。它预热的黄金镜像 2026-12-15 起为正式镜像。此前两次验证被早于第 6 步的问题挡住：关机卡死（`docs/current-issues.md`）、linux-apfs-rw 分配失败（换上游 `756ccb7`，`docs/setup/wsl2.md`） |
 | 7 | macOS 里的程序：`beringia-guest`（chand、捕获、声音插件、测试窗口和探针） | 草稿在会话工作区，2026-12-15 按现状复核；开工时写细化计划 | 在纯独立窗口模式之后（用户 2026-12-15） |
 | 8 | Metal 插件（`objc2`） | 草稿在会话工作区，2026-12-15 复核 | |
 | 9 | `xtask`（构建产物、调试、性能工具）和剩下的测试；仓库里不再有 Python | 草稿（9a 工具、9b 测试）在会话工作区，2026-12-15 复核：两实例测试去掉 | |
 
-无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）原定排在第 9 步之后；用户 2026-12-14 改为先做，迁移停在第 6 步。无边界模式 2026-12-15 验收通过并合入（`dfe2641`），之后接着做第 6 步。
+无边界窗口（[2026-12-13-borderless-windows.md](2026-12-13-borderless-windows.md)）原定排在第 9 步之后；用户 2026-12-14 改为先做，迁移停在第 6 步。无边界模式 2026-12-15 验收通过并合入（`a30e95e`），之后接着做第 6 步。
 
 ## Global Constraints
 
@@ -653,9 +653,9 @@ unix socket；名字沿用原测试的阶段名：`setup_maps_the_pool`、`frame
 - 设备路径（`tests/fs/run.sh`，经 `native/linux/host/fs.c` 和测试模块 `tests/fs/kmod`）第一次是 14/15：`daemon_alive` 第三次打开
   `/dev/beringia-fs-guest` 时一直 busy。对照任务（job `fsd-device-ab`）里 C 版和 Rust 版各两次都一样失败，是测试客户端的缺陷：
   关闭设备客户端只放下自己的句柄，读线程还停在测试模块的 `g_read` 里（它在环存在期间一直等），文件没有释放（`g_release` 才清
-  `g_open`）。`d3f1976` 让关闭时用信号叫醒读线程。旧的 `fstest.py` 从不在流结束前关闭设备客户端，所以以前没碰到。
+  `g_open`）。`1985ec6` 让关闭时用信号叫醒读线程。旧的 `fstest.py` 从不在流结束前关闭设备客户端，所以以前没碰到。
 - e2e 第一次是 24/27（run `20261214-155412`）：`beringia-exec`、`beringia-fs`、`sound-plays` 都是 `/dev/beringia-chan` busy。控制面板
-  以 solar 身份开着通道多路复用器，e2e 以 root 另开一个（多路复用器的 socket 按 uid 分）。`d0b0b36` 让 e2e 以树的所有者身份用
+  以 solar 身份开着通道多路复用器，e2e 以 root 另开一个（多路复用器的 socket 按 uid 分）。`be0fe52` 让 e2e 以树的所有者身份用
   通道，与面板共用；复跑 27/27（run `20261214-161455`）。
 - 显示验收（run `20261214-160759`）：声音（播放器连上，窗口收到 4586 ms）和输入通过；帧率是窗口中位数 36.0、探针 33.9/33.8，
   低于第 3 步定的门槛（39.90/35.44/38.10）。第 3 步的 run 是 macOS 25A353、内核 `e3ea48f1`，现在是 25F80、内核 `31ba86f9`；

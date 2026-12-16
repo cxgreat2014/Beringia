@@ -7,7 +7,7 @@
 ## 1. 方法
 
 - 清单：`$BERINGIA_ASSETS/installer/ota-25A353-full/metadata/090-87660-607.dmg.aea.x86.mtree`，470 202 项（目录 165 486、文件 289 083、符号链接 15 633）。它是系统卷封印的输入，列的是原生系统卷上的每一个名字。
-- 工具：`beringia image audit --manifest FILE ROOT`（`app/beringia-image/src/audit.rs`，`5f9b424`）。
+- 工具：`beringia image audit --manifest FILE ROOT`（`app/beringia-image/src/audit.rs`，`0bd7499`）。
 - 对象一：黄金镜像 `system.warm.img`（`cold_sha256=a6759980…`，`warm_runs=20261212-071518 20261212-072155 20261212-072411`）的系统卷，用 `tools/disk/container-mount.sh -o ro` 只读挂载。
 - 对象二：`$BERINGIA_ASSETS/final-root`，移植早期留下的系统树（ext4 上的目录，2026-11-27）。
 - 任务 `image-audit-527417`；证据 `/home/solar/beringia-work/evidence/image-audit-202612120738/`（每个对象一份 JSON，带和不带扩展属性各一次）。
@@ -53,7 +53,7 @@
 
 所以这四行不能各自单独去掉：要么都留（维持今天的路径），要么走原生路径一起消失。原生路径要的东西（磁盘不报成虚拟、设备树给 `boot-uuid`、苹果原样的映像和签名文件放在 Preboot 的原生位置）列在 S3 一节，其中苹果原样的 OS 映像目前还原不出来。
 
-2026-12-13：第 1–4、10 行改过的构建（`b1b8905`）已重建成现用的黄金镜像，系统卷核对结果见工作顺序计划第 2 项（`docs/superpowers/plans/2026-12-13-work-order.md`）。
+2026-12-13：第 1–4、10 行改过的构建（`f840f0f`）已重建成现用的黄金镜像，系统卷核对结果见工作顺序计划第 2 项（`docs/superpowers/plans/2026-12-13-work-order.md`）。
 
 ## 4. 清单比不出来的构建步骤
 
@@ -69,7 +69,7 @@
 | Data 卷：停用 `com.apple.cloudd` | 卷不支持数据保护，cloudd 开机时崩溃 12 次（脚本注释；它引用的 run 已不在，未核实） | 有现行理由的改动，列入交用户确认的偏差表。 |
 | Data 卷：停用 `com.apple.bluetoothd` | 没有蓝牙控制器，bluetoothd 永不回答，语言选择器卡住 | 同上，与第 3 节第 9 行是一件事。 |
 | Preboot 卷：源镜像的 `/System/Volumes/Preboot`，加 App 扩展映像的内容展开在 `Cryptexes/App` | `/System/Cryptexes/App` 指向这里 | 偏离原生（原生是嫁接上去的映像，不是展开的目录；嫁接点由 libignition 开机时自己建）。实验 S3、S5。 |
-| 不在镜像里、但决定镜像布局的一处：BeringiaDisk 报的磁盘类型 | 2026-12-12 之前它报“虚拟接口”，APFS 和 libignition 因此走“根在磁盘映像上”的路径 | 已对齐原生（`fd0bb48`）：不报接口类型（`kexts/BeringiaDisk/BeringiaDisk.cpp:186-200`），启动脚本给出启动卷组的 UUID，libignition 走内部磁盘的 `local` 规格（五次开机，run `20261212-122620` 至 `20261212-124054`）。镜像里合并进系统卷的内容还在，见 3.1 和实验 S3。 |
+| 不在镜像里、但决定镜像布局的一处：BeringiaDisk 报的磁盘类型 | 2026-12-12 之前它报“虚拟接口”，APFS 和 libignition 因此走“根在磁盘映像上”的路径 | 已对齐原生（`d203c78`）：不报接口类型（`kexts/BeringiaDisk/BeringiaDisk.cpp:186-200`），启动脚本给出启动卷组的 UUID，libignition 走内部磁盘的 `local` 规格（五次开机，run `20261212-122620` 至 `20261212-124054`）。镜像里合并进系统卷的内容还在，见 3.1 和实验 S3。 |
 
 ## 5. `final-root` 不是今天镜像的来源
 

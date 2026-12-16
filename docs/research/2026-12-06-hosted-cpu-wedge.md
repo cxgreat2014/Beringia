@@ -8,7 +8,7 @@
 call for S s while running`）、M（`meanwhile`）、B（`in Linux in one host call (nr X)`）、R（`host calls again`）、
 N（`sent a diagnostic NMI`）、D（`xnu: cpu N: diagnostic NMI: it was at`）、F（`Linux's NMI, forwarded`）、
 L（`its diagnostic NMI was never claimed`）。打印处在 `host/cpu.c:293-384` 和 `loader/hostcalls.c:116-194`。
-`098876c` 起，D 和 F 每个 CPU 每秒只打前 3 行，其余计数，之后补一行 `M more … were not printed` 的汇总
+`fee3267` 起，D 和 F 每个 CPU 每秒只打前 3 行，其余计数，之后补一行 `M more … were not printed` 的汇总
 （`loader/hostcalls.c:105-155`）。下文的计数都包括汇总行。
 
 ## 1. 历史发生次数（Step 1）
@@ -28,7 +28,7 @@ L（`its diagnostic NMI was never claimed`）。打印处在 `host/cpu.c:293-384
 
 其余 30 个 run，末尾 4 MiB 里都没有 stall 行。
 
-## 2. 判读工具的修正（`858b7fc`）
+## 2. 判读工具的修正（`1769de2`）
 
 `tests/host/wedge-check.sh` 的 (e) 检查原来只数 `Uhhuh`。
 
@@ -49,9 +49,9 @@ Linux 对一个没有被任何 NMI_LOCAL handler 认领的 NMI，会打下面三
 
 **配置**（三次相同）：
 - 入口：gpu-main 里的 `scripts/run/p1/run-p1.sh`，默认门控 `p1-gpu`，没有用 `P1_GATE=`。
-- 代码：`commit=de25d97…`、`git_dirty=0`（各 run 的 `meta.txt`）。`858b7fc` 之后 main 上别人的提交只改了 run 脚本、
+- 代码：`commit=1a7b711…`、`git_dirty=0`（各 run 的 `meta.txt`）。`1769de2` 之后 main 上别人的提交只改了 run 脚本、
   tools 和文档，没有改 `host/`、`loader/`、`xnu/`。
-- GPU 产物：在同一个 runq job 里，先以 solar 身份从 `de25d97` 重建门控的产物（门控 4 个，连同依赖 m2v-bridge 共 5 个），再启动；预检记录在各 run 的
+- GPU 产物：在同一个 runq job 里，先以 solar 身份从 `1a7b711` 重建门控的产物（门控 4 个，连同依赖 m2v-bridge 共 5 个），再启动；预检记录在各 run 的
   `preflight.json`。
 - 内核：KC `be08f6f9…`，XNU 6785437（xnu-recover 的 `beringia-hosted`）；模块 `beringia_host.ko` `36bbdfa6…`、`beringia_xnu.ko` `870891cd…`。
 - fail-fast 开着：运行中读到 `rcu_cpu_stall_timeout` 为 20，`kernel.panic_on_rcu_stall = 1`，`kernel.softlockup_panic = 1`。
@@ -86,7 +86,7 @@ KERNEL 是 gpu-main 构建根里的 `kernel.development.unstripped`（`eaa461e0�
 **run 条件**（`meta.txt`）：
 - 由 `boot.sh` 启动，不是 P1。3d 报告说用了 `BERINGIA_STALL_SECS=60`，`meta.txt` 不记这一项；stall 报告里是
   `t=15005 jiffies`（`:3971`）。
-- `beringia_rev=aa9af80`。aa9af80 与 3d 报告写的 host `cf7ed91` 在 `host/`、`loader/` 下内容相同（`git diff cf7ed91 aa9af80 -- host loader` 为空）。
+- `beringia_rev=80f9fcc`。80f9fcc 与 3d 报告写的 host `6b11b47` 在 `host/`、`loader/` 下内容相同（`git diff 6b11b47 80f9fcc -- host loader` 为空）。
 - `xnu_rev=xnu-12377.1.9-71-g6785437`，`kernel_sha256=be08f6f9…`；4 个托管 CPU，在 Linux CPU 1–4 上。
 - VM 在 16:29:39 重置（run 目录里的 incident 文件和 watchdog 日志，文件名带这个时间）。
 
@@ -178,8 +178,8 @@ CPU_START host call 里。**未核实**：没有 CPU 0 的栈。另外，XNU 自
 在大约 58 s 里没有 panic，原因也未核实。
 
 **第 5 行，托管 CPU 0**：读 host call `nr 20`。
-- 这个 run 加载的代码（`aa9af80`）：`loader/hostcalls.c:480-510`，调用 `bh_cpu_start`，见 `host/cpu.c:573-609`；当前 main 的对应位置是 `loader/hostcalls.c:556-586`、`host/cpu.c:568-604`。
-- `console.log:3956` 是 `bh_cpu_start` 末尾的日志行（aa9af80 的 `host/cpu.c:605`）。也就是说，`bh_cpu_start` 已经走到了末尾。
+- 这个 run 加载的代码（`80f9fcc`）：`loader/hostcalls.c:480-510`，调用 `bh_cpu_start`，见 `host/cpu.c:573-609`；当前 main 的对应位置是 `loader/hostcalls.c:556-586`、`host/cpu.c:568-604`。
+- `console.log:3956` 是 `bh_cpu_start` 末尾的日志行（80f9fcc 的 `host/cpu.c:605`）。也就是说，`bh_cpu_start` 已经走到了末尾。
 - 从那以后到 14135 s，CPU 0 在 Linux 里做什么，没有证据：stall 报告只回溯了 Linux CPU 2，没有 Linux CPU 1 的栈。
 - 托管 CPU 2 的线程在 `:3957` 开始运行，之后只有 B 行（`nr 0`，即没做过 host call）和 M 行（在 Linux 里）。它为什么一直没有进入外部世界，同样未知。
 

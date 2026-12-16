@@ -51,7 +51,7 @@
 | 3 内存 | `vmmemWSL` 的私有内存与工作集、Windows 可用内存、虚拟机工作进程的 GPU 专用与共享内存；Linux 的 `MemTotal`、`MemFree`、`/proc/iomem` 里两块划出内存的状态 | `powershell.exe Get-Counter` / `Get-Process`；`/proc/meminfo` |
 | 22 登录后满载 | 开机后 120 秒内每个托管 CPU 的忙闲；WindowServer 等 audiomxd 的时间 | `beringia stats`、`tools/perf/boot-timeline.py RUN_DIR --json` |
 | 22 CPU 起不来、23 停机后 CPU 不回来 | 每次开机各 CPU 的启动时刻；停机后 `clean-halt` 与模块卸载 | 运行目录的 trace 与 `stop.log` |
-| 4b 关机卡死 | 每次停机是否升级；升级时的 `stall-threads.txt` | `stop.log`、`<run>/stall-threads.txt`（`2a88459`） |
+| 4b 关机卡死 | 每次停机是否升级；升级时的 `stall-threads.txt` | `stop.log`、`<run>/stall-threads.txt`（`2c86576`） |
 | 4e hv_sock、4f 通道 | `wsl-console.log` 与窗口日志里 `page allocation failure`、`hv_sock`、`channel … reset` 的行 | 任务结束后检索，只截这次运行的时间段 |
 
 - [ ] **Step 1:** 写脚本；每项输出一行 `ITEM NAME VALUE|SKIP 原因`，汇总到运行目录的 `passive.txt`。

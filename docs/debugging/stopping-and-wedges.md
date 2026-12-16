@@ -193,7 +193,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   host's boot IDT: its prints in `vstart` now come on that IDT.
 - Run `20261207-111959` (0067) aimed at CPU 0 between `cpu_data_realloc` and its first thread: `debug_early_nmis=3
   debug_early_nmis_cpu=0 debug_early_nmis_from=1199 debug_early_nmis_quiet=2` (the last one is gone since
-  `aa5c42a`). Host call 1199 is CPU 0's
+  `2c36ea6`). Host call 1199 is CPU 0's
   `Reallocated master cpu data` line, the end of `cpu_data_realloc`. All three NMIs landed in `bzero`, after that line
   and before `kernel_bootstrap: load_context - done`, on the old boot stack with `CPU_KERNEL_STACK` 0 and a thread
   without a task. All were claimed, the desktop came up, and the run shut down orderly. With 0067's first version
@@ -215,7 +215,7 @@ handling and an exception-stack seed. 0068 replaced all of that with the path ab
   `:147606`). XNU had printed `Interrupt watchdog, cpu: 0 interrupt: 0xed` from `console.log:13253` (388.481) on, the
   watch's diagnostic NMIs found CPU 1 in `mp_kdp_enter+0x2b0` (`:117412`), and XNU printed nothing more: it was
   entering its debugger rendezvous, waiting for CPU 0, which was stuck in that host-call loop. The host-call path is
-  NMI-safe since `aa5c42a` ([NMIs in a host call](#nmis-in-a-host-call)).
+  NMI-safe since `2c36ea6` ([NMIs in a host call](#nmis-in-a-host-call)).
 - Run `20261207-124823` (0068, a boot without the display acceptance test, `debug_early_nmis=1 debug_early_nmis_cpu=0`). CPU 0's NMI landed
   in `vm_page_bootstrap` (`+0xb93`), between `cpu_desc_load` and `cpu_data_realloc`: on the IST2 0067 gives CPU 0, its
   fault stack, not the top of its boot stack. It was claimed. Then `wedge-check.sh 1` passed (three D lines in
@@ -259,7 +259,7 @@ with `wedge_nmis=3`) and the run above cover the rest.
 A hosted CPU takes NMIs at any time: the host's (the stop's recall, the watch's diagnostic NMIs, `debug_early_nmis`) and
 Linux's own (a backtrace request after a stall or a soft lockup, perf). In XNU they enter XNU's hosted NMI path
 (hosted 0068, above), which forwards each in a host call (`FORWARD_IRQ` 2). Until 2026-12-07 the host-call path itself
-was not safe against them (`native/linux/host/arch/x86_64/world_asm.S` at `cc16bbb`):
+was not safe against them (`native/linux/host/arch/x86_64/world_asm.S` at `88cb73f`):
 
 - From the trampoline's entry until `to_linux` loaded a transition IDT (`:259-322`, `:93`), XNU's IDT was live while the
   call was half stored in the CPU's `struct bh_world`. An NMI there was forwarded in a host call nested in this one,
@@ -272,7 +272,7 @@ was not safe against them (`native/linux/host/arch/x86_64/world_asm.S` at `cc16b
   in Linux's GDT, Linux's 0x10 is data in XNU's), and between a CR3 load and the next GDT load the loaded GDT was not
   mapped: a #GP, a #DF or a triple fault.
 
-Run `20261207-123157` hit the first window (above). Since `aa5c42a` a host call (`bh_round_trip`) has two commit
+Run `20261207-123157` hit the first window (above). Since `2c36ea6` a host call (`bh_round_trip`) has two commit
 points:
 
 - Before the first, its `lidt` of a transition IDT, it has stored nothing in its world but the call count and the IDT
@@ -324,7 +324,7 @@ arguments and stack pointer are stored, 2 after the switch back before they are 
 Linux's CR3 with XNU's CS, 8 in the switch back on XNU's CR3 with Linux's CS. A software NMI goes through the IDT as a
 real one does but does not block NMIs. `selftest_nmi=N` checks the four points without XNU.
 
-- Before (host `cf7ed91`, `red3d.sh` in `$BERINGIA_WORK/evidence/wedge-t3d/`). Run `20261207-162150`: one
+- Before (host `6b11b47`, `red3d.sh` in `$BERINGIA_WORK/evidence/wedge-t3d/`). Run `20261207-162150`: one
   software NMI at point 1 of XNU CPU 1's next host call. Its D line is at `bh_dbg_nmi+0x70`; then 302 `Linux's NMI,
   forwarded` lines at that address in 0.32 s, each followed by Linux's `NMI: PCI system error (SERR) ... Dazed and
   confused`: the outer call ran as the nested call's `FORWARD_IRQ` 2, again and again (run `20261207-123157`'s
@@ -333,13 +333,13 @@ real one does but does not block NMIs. `selftest_nmi=N` checks the four points w
   stop's recall brought it back. (The injection's own call frame is on the transition stack
   there, which the nested call reused, so the loop goes through the helper's `ret`; with a real NMI the outer call
   would take the nested call's `BHW_X_RSP` instead: a loop either way.)
-- After (`aa5c42a`, `098876c`, `197c56e`; `green3d.sh`, same directory). Runs `20261207-163818` and `20261207-164605`:
+- After (`2c36ea6`, `fee3267`, `3c39d9a`; `green3d.sh`, same directory). Runs `20261207-163818` and `20261207-164605`:
   700 software NMIs each at the four points (200 into CPU 1's host calls, 400 into every CPU's, then 100 only into host
   calls that forward an XNU NMI, while `debug_early_nmis=300` sent real NMIs into XNU on every CPU), every one held and
   claimed (`0 not claimed`). Real NMIs landed in the switches too: the runs held 1,159 and 971 in all, 459 and 271 more
   than they injected, the last of them at `to_linux+0x17f`, `to_linux+0x1bc`, `to_linux+0x28`, `to_linux+0x194`,
   `bh_round_trip+0x117` and others. (Run `20261207-163818` and the first self-tests ran the uncommitted tree that became
-  `aa5c42a` and `098876c`; run `20261207-164605` ran `197c56e`.) `debug_early_nmis`' 1,200 were
+  `2c36ea6` and `fee3267`; run `20261207-164605` ran `3c39d9a`.) `debug_early_nmis`' 1,200 were
   all claimed, `wedge-check.sh 1` passed, and the stop's recall brought CPU 1 back; no `Uhhuh`, F line, soft lockup or
   stall. The self-tests `selftest_nmi=2000` (2 CPUs) and `selftest_nmi=4000` (4 CPUs, with a wedge and sleeps) held
   and claimed every one (the run queue's logs of jobs `wedge-3d-nmi-st` and `wedge-3d-nmi4-st`, 2026-12-07 16:35 and

@@ -232,7 +232,7 @@ call was 225 us, of a forwarded interrupt 300 us.)
 - **A world switch out and back cost about 20 us** then, 20-50 times the host's handling of most calls. While macOS
   was busy a hosted CPU made about 10,000 such calls a second (interval 10: 1.26 million timer, IPI and interrupt calls
   in 30 s on 4 CPUs), so the switches took about a quarter of its time. **Cause found and fixed 2026-12-09**
-  (`f31fd9c`): priced one instruction at a time (`tools/perf/hvcost.sh`), a round trip executed 56 instructions that
+  (`9ae1247`): priced one instruction at a time (`tools/perf/hvcost.sh`), a round trip executed 56 instructions that
   leave a Hyper-V guest, 17.65 us of it: the syscall MSRs and TSC_AUX read and written both ways, the safety net's MSR
   reads, `xsetbv`, the CR0.WP and CR4.UMIP writes. CR3 and XSAVE, suspected here before, are under 0.2 us together.
   The switch executes none of those now; the self-test's round trip fell from 20,086 ns to 1,347-1,403 ns
@@ -282,7 +282,7 @@ call was 225 us, of a forwarded interrupt 300 us.)
   the next check wherever it was made; sampling every Nth round trip could miss a one-time change for good.
 - **The reductions, by expected gain** (a busy hosted CPU makes about 10,000 host calls a second at about 25 us
   each, a quarter of its time):
-  1. **A cheaper world switch** (done 2026-12-09, `f31fd9c`): a round trip that executes nothing the hypervisor
+  1. **A cheaper world switch** (done 2026-12-09, `9ae1247`): a round trip that executes nothing the hypervisor
      intercepts, about 1.4 us instead of 20 in the self-test (above). Its effect on a boot: none that two boots a
      configuration can show (above).
   2. **The lazy timer** (done, on by default): 55-61% fewer timer calls, 1,700-3,300 fewer round trips a second on a

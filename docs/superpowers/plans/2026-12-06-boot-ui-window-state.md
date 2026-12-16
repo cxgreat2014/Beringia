@@ -39,7 +39,7 @@
 - Consumes: `tools/macos/build.sh windowlist` → `$BERINGIA_BUILD/tools/macos/windowlist`（ad-hoc 签名）；`tools/disk/copy-into.py SRC DEST MOUNT`；`tools/disk/probe-daemon.py --aqua LABEL PROGRAM [args] MOUNT`。
 - Produces: `/usr/local/bin/beringia-windowlist`（run 镜像内）；launch agent `org.beringia.windowlist`（gui/501），日志 `/var/tmp/org.beringia.windowlist.log`；run-p1.sh 在 `boot_seconds>0` 时额外安装该 agent。
 
-- [x] **Step 1: 写 `tools/macos/windowlist.c`** — `53a67cd`
+- [x] **Step 1: 写 `tools/macos/windowlist.c`** — `bd01b3b`
 
 程序行为（CoreGraphics/CoreFoundation，ARC 不需要）：
 1. `CGGetActiveDisplayList(kCGDisplayListOptionAll, ...)`：逐个打印 display id、`CGDisplayIsOnline`、`CGDisplayIsAsleep`、`CGDisplayIsActive`、`CGDisplayIsBuiltIn`、bounds（`CGDisplayBounds`）。
@@ -47,7 +47,7 @@
 3. `CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID)`：逐窗口打印 window number、owner pid、owner name、layer、bounds、alpha、isOnscreen；`--verbose` 时对整个字典 `CFShow`（这样任何 display-id 类字段也被保留，不承诺特定键存在）。
 4. 每个段首打印 `date` 与 `getpid()`，方便与 sid/日志对齐。
 
-- [x] **Step 2: 构建与静态检查** — `53a67cd`
+- [x] **Step 2: 构建与静态检查** — `bd01b3b`
 
 Run: `tools/macos/build.sh windowlist`
 Expected: `$BERINGIA_BUILD/tools/macos/windowlist` 生成，编译无 `-Werror` 报错。
@@ -68,7 +68,7 @@ python3 -I tools/disk/copy-into.py \"$mac/windowlist\" /usr/local/bin/beringia-w
 Run: `cd /home/solar/beringia-work/p1 && sed "s/^export BERINGIA_GATE=p1-gpu$/export BERINGIA_GATE=/" run-p1.sh > tcc-observe-run.sh.new && chmod 755 tcc-observe-run.sh.new && sudo -n install -m 0755 tcc-observe-run.sh.new tcc-observe-run.sh && rm tcc-observe-run.sh.new && bash -n run-p1.sh && bash -n tcc-observe-run.sh && grep -n "windowlist" run-p1.sh tcc-observe-run.sh`
 Expected: 两文件 patch 链都有 copy-into 与 probe-daemon 两行。
 
-- [x] **Step 5: 提交** — `53a67cd`
+- [x] **Step 5: 提交** — `bd01b3b`
 
 ```bash
 git add tools/macos/windowlist.c
@@ -86,7 +86,7 @@ git commit -m "feat(macos): a window/display state probe for the boot UI questio
 - Consumes: gui/501 agent `org.beringia.windowlist`；`launchctl kickstart -k gui/501/org.beringia.windowlist`。
 - Produces: `$ev/window-diag-<epoch>.log`（显示列表 + 窗口列表）、`$ev/ps-installer.log`、CoreDisplay 全量段；与 gpud FRAME sid 轨迹同轮。
 
-- [x] **Step 1: 写 `tools/debug/boot-window-diag.sh`** — `53a67cd`
+- [x] **Step 1: 写 `tools/debug/boot-window-diag.sh`** — `bd01b3b`
 
 复用 `boot-display-diag.sh` 的租约轮询、askpass、boottime/stale 检查与 `timeout`：
 - 取 `date +%s.%N` 作为快照名；
@@ -106,7 +106,7 @@ Run: `bash -n tools/debug/boot-window-diag.sh` 与 usage（无参 rc 2）。
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-boot-30.sh 90`（后台）
 Expected: evidence 里有 `window-diag-*.log`（两段显示/窗口状态）、`ps-installer-*.log`、`coredisplay-*.log`、gpud.log 与 viewer dump。
 
-- [x] **Step 4: 提交诊断脚本** — `53a67cd`
+- [x] **Step 4: 提交诊断脚本** — `bd01b3b`
 
 ```bash
 git add tools/debug/boot-window-diag.sh

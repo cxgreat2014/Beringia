@@ -2,7 +2,7 @@
 
 2026-12-08。计划 `docs/superpowers/plans/2026-12-06-boot-black-screen.md` 的 Task 4：拿 Task 3 收集的证据，按计划里事先写好的判读表下结论。
 
-- 证据来自一次 70 s 的 P1 boot：run 20261207-213750。门控 p1-gpu，提交 `de25d97`，`git_dirty=0`，golden 为 `system.container.img`（据该 run 的 `meta.txt`）。
+- 证据来自一次 70 s 的 P1 boot：run 20261207-213750。门控 p1-gpu，提交 `1a7b711`，`git_dirty=0`，golden 为 `system.container.img`（据该 run 的 `meta.txt`）。
 - g 指 guest 开机以来的 `mach_absolute_time`，单位秒。它就是 kext 写进 PRESENT 的 `guest_ns`（`kexts/BeringiaFramebuffer/BeringiaAccelerator.cpp:743`），两次 run 之间可以直接比较。
 - 标“推断”的是推断。没有原始行支撑的写“未核实”。落在判读表之外，或者缺列的，写“未判定”。
 
@@ -28,7 +28,7 @@
 第 5 行只说明 22.08 到 ≤27.19 这一段不黑。本次 run 里黑屏同样出现了，只是比 144859 晚，见第 7 节。
 
 `boot_ui_check` 在 g 26.912 判出的“第一帧空白”（Task 3，已确认），画面其实是深色进度画面，不是全黑（第 3 节）。
-- 原因是 `classify` 先判 `mean < BLANK_MEAN`（8.0），然后才看进度条的 fill（`tests/gpu/boot_ui_check.py:99-105`，在 `64fe36b`；`de25d97` 是 `:107-113`）。
+- 原因是 `classify` 先判 `mean < BLANK_MEAN`（8.0），然后才看进度条的 fill（`tests/gpu/boot_ui_check.py:99-105`，在 `4a707d7`；`1a7b711` 是 `:107-113`）。
 - FAIL 的判定不变：viewer 上真正的全黑从下一帧 27.30 开始，即 T+24.06，仍在 30.0 s 的 boot 窗口里（`boot_ui_check-viewer.txt:7`）。
 
 ## 2. 证据与覆盖
@@ -50,7 +50,7 @@
 **覆盖**。用的是 Task 3 审查修正后的结论，本 Task 不重新推导。
 
 - **gpud**：
-  - 10–60 s 之间，gpud 处理了 75 次 PRESENT（`seq=1` 在 22.083，`seq=75` 在 57.819），dump 下来 21 次。限速是每 250 ms 一张（`gpu/remote/present_dump.c:213`，在 `de25d97`）。
+  - 10–60 s 之间，gpud 处理了 75 次 PRESENT（`seq=1` 在 22.083，`seq=75` 在 57.819），dump 下来 21 次。限速是每 250 ms 一张（`gpu/remote/present_dump.c:213`，在 `1a7b711`）。
   - 只有 29.80–53.17 s 这一段 dump 是完整的：`seq` 38–41 连续，每次都有 dump。
   - ≤22.95–26.51 s 和 ≤55.49–57.82 s 可能各漏了一个画面状态，这两段由 viewer 覆盖。
   - `seq=21`（27.517）有 FRAME 行，没有 dump。
@@ -197,14 +197,14 @@ Aqua 快照，`org.beringia.windowlist.log:2-8`（g 43.3）和 `:9-15`（g 48.3�
 
 | 项 | 144859 | 213750（本次） |
 |---|---|---|
-| beringia 版本 | `9da9d96-dirty` | `de25d97`，`git_dirty=0`，门控 p1-gpu |
+| beringia 版本 | `9da9d96-dirty` | `1a7b711`，`git_dirty=0`，门控 p1-gpu |
 | xnu | `xnu-12377.1.9-69-g8f8a99e`，kernel `464c4ec01bc9…` | `xnu-12377.1.9-71-g6785437`，kernel `be08f6f98a74…` |
 | golden | `system.cryptex.img`（单卷） | `system.container.img`（sha256 `cf8657a992da…`） |
 | boot args | 多一个 `beringia_hide_preboot=1` | 没有；其余参数相同 |
 | image patch | 有 `sandbox-allow-jit.py com.apple.WindowServer`、`windowserver-env.py XNU_CPU_METAL_PERF=1`、`framework-links.py` | 这三项都没有：前两个工具已从仓库删除，`framework-links.py` 还在，但本次的 patch 链没有调用。多了 LoginWindow agent `org.beringia.windowlist-lw`（`--session LoginWindow --interval 2`） |
 | `P1_BOOT_SECONDS` | 40 | 70 |
 | diag 动作 | 4、5 s（`login-sample.sh` 25 s）、10、20、34、36 s | 4、10、20、34、36 s，没有 login-sample |
-| gpud present dump | 没有（`gpud.log` 里没有 `present-dump` 行） | 开着：窗口 5000–70000 ms，每 250 ms 一张。在处理 PRESENT 的路径上同步写，先于发给 viewer（`gpu/remote/gpud.c:1403`，在 `de25d97`）。它对 guest 计时有没有影响，未核实 |
+| gpud present dump | 没有（`gpud.log` 里没有 `present-dump` 行） | 开着：窗口 5000–70000 ms，每 250 ms 一张。在处理 PRESENT 的路径上同步写，先于发给 viewer（`gpu/remote/gpud.c:1403`，在 `1a7b711`）。它对 guest 计时有没有影响，未核实 |
 | 相同的项 | 主机内核和 cmdline、carve、`ncpus=4`、`linux_cpu=1`、fb（loader 默认）、dsmos | 同左 |
 
 **两次 run 在同一时钟上的时间线**。下面都是 FRAME 行的 `guest_ns`，以及 `image #N … first B,G,R,A` 行在日志里的位置：

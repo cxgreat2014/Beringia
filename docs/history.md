@@ -161,10 +161,10 @@ Removed from the table on 2026-12-14:
 - `ssh` out of macOS and Screen Sharing from Windows left the open work (the user, 2026-12-13).
 
 Two findings of the same day, fixed, that were never rows: a run loaded the modules the tree had last built, not the
-tree's (desktop runs skipped the build, and the loader's build had failed unseen since `3c72f83`; `1665d31`), so macOS's
+tree's (desktop runs skipped the build, and the loader's build had failed unseen since `06d428f`; `6c639a5`), so macOS's
 TRIM had been answered with `-EINVAL`; with current modules it reaches the VHDX (run `20261214-091436`). And a CPU in a
 disk request held up every TLB shootdown until its I/O ended (5.4 s of waiting in the first 30 s of a 26.0 boot, 21 s
-on 26.5.1, whose compressed dyld cache frees kernel memory on every page-in); hosted patch 0075 (`e2fe9d1`) leaves
+on 26.5.1, whose compressed dyld cache frees kernel memory on every page-in); hosted patch 0075 (`30466a2`) leaves
 such a CPU out, as an idle one is (1.6 and 5.2 s; ADR 0016, "Evidence").
 
 Removed from the table on 2026-12-12 because a run shows them fixed:
@@ -177,25 +177,25 @@ Removed from the table on 2026-12-12 because a run shows them fixed:
   gpud `gpu/dxg/scripts/xnulinux.sh` with `patches/xnulinux`), and `tests/tools/test_manifest.py` holds every
   file a builder sources to them.
 - "A live stackshot (spindump) freezes every hosted CPU and WSL panics" (found and fixed 2026-12-13; never in the table).
-- "Three Control Center extensions crash after the login" (2026-12-12). The fix (`4789faf`, `com.apple.siriactionsd`
-  no longer disabled) was already in the tree that warmed the golden image in use (`fe817cb`, its provenance): runs
+- "Three Control Center extensions crash after the login" (2026-12-12). The fix (`2aa7462`, `com.apple.siriactionsd`
+  no longer disabled) was already in the tree that warmed the golden image in use (`10e7ef0`, its provenance): runs
   `20261213-022506`, `20261213-023006`, `20261213-024436` and `20261213-035826` on it have no report of
   `DisplayControls`, `ScreenshotControls` or `WindowManagerControlsExtension`.
 - "Eight hosted CPUs start macOS no faster than four" (2026-12-12). Kernel traces put the critical path on WindowServer
-  waiting for beringia-gpud: for its GPU device (a warm serving process, `37064cf`) and for NVIDIA's driver compiling
-  its first pipelines (WindowServer's pipeline states made before it asks, `c8afef5`). On the same kernel, image and
+  waiting for beringia-gpud: for its GPU device (a warm serving process, `90f9731`) and for NVIDIA's driver compiling
+  its first pipelines (WindowServer's pipeline states made before it asks, `22c5648`). On the same kernel, image and
   tree the desktop is usable 15.0 and 14.9 s after `desktop.sh` starts with eight CPUs, 17.1 and 18.0 s with four
   (runs `20261213-022506`, `20261213-023006`, `20261213-022622`, `20261213-022732`); a kernel trace of an eight-CPU boot
   has the desktop usable at 14.55 s of macOS's time, from 18.75 (runs `20261213-023113`, `20261212-201358`).
 - "A customer start spends about 33 s on the disk before the kernel starts" (2026-12-12). Timing each step (`prep.log`
   in each run directory) put 28.9 of 32.2 s in the gate preflight, which read the whole 40 GiB golden image for its
   sha256 at every start; the disk work itself is under 3 s. The digest is now computed once per image
-  (`tools/build/golden_digest.py`, `fea88f3`): the preparation takes 2.7 and 3.4 s, the desktop is usable 17.8 and 17.4 s
+  (`tools/build/golden_digest.py`, `3509b73`): the preparation takes 2.7 and 3.4 s, the desktop is usable 17.8 and 17.4 s
   after `desktop.sh` starts, from 46 to 52 s (runs `20261213-020905`, `20261213-021034`).
   The CPUs of a stackshot wait for each other with interrupts off; a CPU in a disk host call (34) waits for a Linux
   interrupt that the Linux CPUs under the waiting ones cannot take, so it never joined, and the Linux watchdog panicked
   WSL on an RCU stall (consoles of 2026-12-12 20:21 and 20:25: every CPU in `stackshot_aux_cpu_entry` or
-  `mp_kdp_enter`). Hosted patch 0072 (`77a0a5b`) makes those waits yield to the host; the e2e check
+  `mp_kdp_enter`). Hosted patch 0072 (`462ec5d`) makes those waits yield to the host; the e2e check
   `stackshot-survives` (two spindumps during raw disk reads) passes in run `20261213-004204`.
 - "The Launchpad (Apps) window goes away on a wheel scroll" (the user, 2026-12-09 and 2026-12-12; Spotlight aborted in
   AppKit's `PerfRegulatorStart`: `Failed to create performance regulator work interval (error 1)`, run `20261212-150620`).
@@ -204,7 +204,7 @@ Removed from the table on 2026-12-12 because a run shows them fixed:
   `work_interval_ctl`, CREATE2: type `0x30000000` and `WORK_INTERVAL_FLAG_UNRESTRICTED` skip `priv_check_cred`); the
   published xnu-12377.1.9 we build checks `PRIV_WORK_INTERVAL` for every type, and Sandbox's platform profile refuses it
   to any process without `com.apple.private.kernel.work-interval` (`beringia_privlog=1`, hosted patch 0069: "MAC policy
-  Sandbox refuses privilege 1008", run `20261212-191556`). Hosted patch 0071 does as the shipping kernel (`866e12d`);
+  Sandbox refuses privilege 1008", run `20261212-191556`). Hosted patch 0071 does as the shipping kernel (`3f2b985`);
   the e2e check `launchpad-scrolls` passes in run `20261212-194352` (Spotlight alive after four wheel notches). Whether
   the click of 2026-12-09 was the same abort is not known (nothing was kept from then).
 - "On the customer entry, the first injected click ends at the lock screen" (runs `20261209-154006`, `20261209-154559`,
@@ -213,7 +213,7 @@ Removed from the table on 2026-12-12 because a run shows them fixed:
   two seconds later with `Metal failed to build compute pipeline | function=compute_average_luma` and
   `OS_REASON_COREANIMATION`). CoreAnimation asks the Metal device with `newComputePipelineStateWithDescriptor:error:`;
   `XcmBackendDevice` did not answer that form, so `_MTLDevice`'s own method handed the request to Apple's compiler, which
-  has nothing for our functions and returned nil. `d686910` answers every form of a pipeline state request
+  has nothing for our functions and returned nil. `7d79d21` answers every form of a pipeline state request
   (`tests/tools/test_metal_device_selectors.py`). Run `20261212-141217` on that commit: the same WindowServer process
   before and after a click, `open -a Notes` and a click in Notes; Notes runs; no such line in the log.
 

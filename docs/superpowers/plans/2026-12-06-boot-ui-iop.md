@@ -43,24 +43,24 @@
 - Consumes: `tools/disk/core-display-prefs.py MOUNT [GPUWRANGLER] [IOPRESENTMENT]`（`1 1` 写 `useIOP`、`useIOP_on*`、`displaySurfaceUsesIOSurface`；`1 0` 无写入）。
 - Produces: 单元测试；run-p1.sh 的 `coredisplay=${P1_COREDISPLAY:-default}`；patch 链里 `core-display-prefs.py "$m" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0)`；summary 增加 `coredisplay=$coredisplay`；`run-boot-only-iop.sh`（`P1_BOOT_ONLY=1 P1_COREDISPLAY=iop`）。
 
-- [x] **Step 1: 写失败测试** — `2f68d33`
+- [x] **Step 1: 写失败测试** — `760ce27`
 
 `tests/tools/test_core_display_prefs.py`（unittest 或脚本式均可，与 `tests/tools/` 现有风格一致）：
 - `test_iop_writes_the_pool_keys`：临时 mnt 运行 `core-display-prefs.py MNT 1 1` → `<mnt>/Library/Preferences/com.apple.CoreDisplay.plist` 存在，含 `useIOP`、`useIOP_onNVIDIA`、`useIOP_onAMD`、`useIOP_onAPV`、`useIOP_onIG`、`displaySurfaceUsesIOSurface` 均为 True。
 - `test_default_writes_nothing`：`core-display-prefs.py MNT 1 0` → 退出码 0，plist 不存在（或未含 iop 键）。
 - `test_gpuwrangler_zero`：`core-display-prefs.py MNT 0 0` → `useGPUWrangler` 为 False。
 
-- [x] **Step 2: 跑测试确认失败** — `2f68d33`
+- [x] **Step 2: 跑测试确认失败** — `760ce27`
 
 Run: `python3 -I tests/tools/test_core_display_prefs.py`
 Expected: 断言失败（若工具已完整实现 iop 模式，三条测试会立即通过——那是既有行为的特征化护栏，属正常；在 ledger 记一笔“工具已支持，测试为回归护栏”即可，不要为制造红色去改测试）。如失败原因不是“断言不符”，修正测试。
 
-- [x] **Step 3: 实现（如有缺口）并跑通** — `2f68d33`
+- [x] **Step 3: 实现（如有缺口）并跑通** — `760ce27`
 
 若 Step 2 暴露工具缺口，最小修改 `tools/disk/core-display-prefs.py`；否则不改。
 Run: `python3 -I tests/tools/test_core_display_prefs.py` → PASS。
 
-- [x] **Step 4: 给 run-p1.sh 加开关（仓库外）** — `d4f0704`
+- [x] **Step 4: 给 run-p1.sh 加开关（仓库外）** — `afb79db`
 
 1. 开关列表加一行注释与 `coredisplay=${P1_COREDISPLAY:-default}`。
 2. patch 链里 `core-display-prefs.py \"\$m\" 1 0` 改为 `core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0)`（默认时展开为 `1 0`，与现在逐字节一致）。
@@ -72,7 +72,7 @@ Run: `python3 -I tests/tools/test_core_display_prefs.py` → PASS。
 Run: `bash -lc 'cd /home/solar/beringia-work/p1 && grep -n "core-display-prefs" run-p1.sh tcc-observe-run.sh'`
 Expected: 两处都是 `core-display-prefs.py \"\$m\" 1 $([ "$coredisplay" = iop ] && echo 1 || echo 0)`；用 `coredisplay=default` 展开的结果是 `1 0`（在 Step 3 的 shell 里 `echo` 验证一次）。
 
-- [x] **Step 6: 提交** — `2f68d33`
+- [x] **Step 6: 提交** — `760ce27`
 
 ```bash
 git add tests/tools/test_core_display_prefs.py tools/disk/core-display-prefs.py
@@ -85,23 +85,23 @@ git commit -m "test(disk): pin the CoreDisplay DisplaySurfacePool preference wri
 - Consumes: `tests/gpu/boot_ui_check.py`、`tools/debug/present_trace.py`、`scripts/run/boot-visual.sh`、`run-boot-only-iop.sh`（Task 1）、上一计划的基线数据（`20261206-052328`/`052329`）。
 - Produces: 一次 iop boot 的 capture 与 gpud.log；判定结果（checker PASS/FAIL、sid 时间线是否改变）。
 
-- [x] **Step 1: 跑 iop boot** — `d4f0704`
+- [x] **Step 1: 跑 iop boot** — `afb79db`
 
 Run: `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-boot-only-iop.sh 240`
 Expected: run rc=0；capture 目录有约 230 个 `cap-*.bmp` 与 fb 帧；evidence 的 summary 记 `coredisplay=iop`、`display=default`、`boot_only` 生效。
 
-- [x] **Step 2: oracle 与时间线** — `d4f0704`
+- [x] **Step 2: oracle 与时间线** — `afb79db`
 
 Run: `python3 -I tests/gpu/boot_ui_check.py <capture dir>`
 Run: `python3 -I tools/debug/present_trace.py <evidence>/gpud.log`
 Expected: 记录 verdict 与分类转移；`surfaces`/`transitions` 时间线与基线（sid 2 @14.75 s、2→3 @16.5 s、3→5 @18.7 s）对比。
 
-- [x] **Step 3: 核验桌面未破坏** — `d4f0704`
+- [x] **Step 3: 核验桌面未破坏** — `afb79db`
 
 检查 capture 的 desktop 帧（1280x800、content ≥3%）与 run 的 guest-diag（若 boot-only 跳过了 SSH，则用 capture 的桌面帧与 run rc 作判据）。
 Expected: 桌面正常出现；checker 有 desktop 帧；run rc=0。
 
-- [x] **Step 4: 记录判定** — `d4f0704`
+- [x] **Step 4: 记录判定** — `afb79db`
 
 把三项结果（checker verdict、sid 时间线、桌面核验）写进 `docs/research/2026-12-06-boot-ui-iop.md`（新建，引用 run id/文件名/相对秒数）。
 Expected: 文档明确回答“iop 是否改变了换面/黑屏”。
@@ -118,11 +118,11 @@ Expected: 文档明确回答“iop 是否改变了换面/黑屏”。
 把默认 patch 的 `core-display-prefs` 参数改为 `1 1`（或让 `P1_COREDISPLAY` 默认 `iop`），再跑一次 `scripts/run/boot-visual.sh /home/solar/beringia-work/p1/run-boot-only.sh 240`；两次 iop boot 的 checker 都须 PASS。
 Expected: 2/2 PASS；桌面正常。
 
-- [x] **Step 2 (FAIL 分支): 记录下一步** — `d4f0704`
+- [x] **Step 2 (FAIL 分支): 记录下一步** — `afb79db`
 
 保持默认 `1 0`；在 `2026-12-06-boot-ui-iop.md` 记录：换面是否改变、sid 时间线、以及下一步（逐帧 present trace 定位 `sid 2` 最后一次 present；kext 的 `setDisplayMode`/online 通知时序）。
 
-- [x] **Step 3: 更新 current-issues 并提交** — `d4f0704`
+- [x] **Step 3: 更新 current-issues 并提交** — `afb79db`
 
 boot 行补 iop A/B 的结论与下一步。提交：
 ```bash

@@ -6,7 +6,7 @@ not maintained**: no build script, artifact, gate or test of the repository uses
 `beringia-windows.exe` (crates/windows) with `beringia-relay` (crates/relay), step 3 of the Rust migration
 (docs/superpowers/plans/2026-12-13-rust-migration.md); its throughput without a boot is in crates/windows/tests/README.md.
 
-Every file here builds as it was at commit `7d48b76` (the last before step 3), from its old place: `tools/winview/`
+Every file here builds as it was at commit `5bd3a53` (the last before step 3), from its old place: `tools/winview/`
 (with `build.sh` and `build-vail.sh`), `tools/perf/link-fps.c` (`make -C tools/perf link-fps`),
 `crates/gpud/examples/vail-feed.rs` (`cargo build -p beringia-gpud --example vail-feed`). `link.h`, `viewer_link.c` and
 `viewer_link.h` are viewer link v1 (the WSLg viewer's frame link, removed in step 3), which `link-fps.c`, `winfeed.c`

@@ -59,12 +59,12 @@ shuts WSL down and starts it. `crates/winhost/tests/restart.rs` tests the restar
 clock; `crates/cli/tests/windows.rs` runs `beringia.exe` itself with a stand-in `wsl.exe` (`cargo xtask test-windows`).
 Until 2026-12-14 this was `scripts/run/wsl-restart.ps1` (Windows PowerShell), with the same steps, files and lines.
 
-A run's copies of the log hold only its own bytes: since `b13d9a9` (2026-12-07) the watchdog copies only the run's
+A run's copies of the log hold only its own bytes: since `005fa9a` (2026-12-07) the watchdog copies only the run's
 part (see [The watchdog](#the-watchdog)), and `beringia console-check`, run by `beringia experiment` at the end of a
 run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a watchdog copy over its 64 MB cap, or
 another run's begin marker of the same instance before the run's own in `console.log`).
 
-Runs from before `b13d9a9` held whole copies of the log, 2-3 GB each. On 2026-12-07 all 119 such copies of 100 MB or
+Runs from before `005fa9a` held whole copies of the log, 2-3 GB each. On 2026-12-07 all 119 such copies of 100 MB or
 more were cut down: the 11 in C:'s runs directory (30,036,819,286 bytes freed) and the 108 in `$BERINGIA_ARCHIVE/runs`
 (224,977,576,815 bytes freed; 2,615,348,415 bytes kept there). A copy is cut only if it is byte for byte a prefix of the
 log (the SHA-256 of the whole file against that of the log's prefix of the same length; all 119 were); it then keeps

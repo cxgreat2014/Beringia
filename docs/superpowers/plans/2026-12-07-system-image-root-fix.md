@@ -70,13 +70,13 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
   - `tools/disk/build-container.sh [--size SIZE] SOURCE_IMAGE OUTPUT_IMAGE`（需 root）。
   - `tests/disk/container.sh`（需 root，逐行 PASS/FAIL，末行 `failed N`）。
 
-- [x] **Step 1：块分类。**（`075f13e`；分类更正 `c9c9f6d`）对 wip 的 26 个文件逐块判定，写进研究文档。T22 的判据：块里涉及 container、`container-mount.sh`、`BERINGIA_SYSTEM_ROOT`、APFSPROGS、卷组或 Data 卷、firmlink、`system.container.img`、mds。`tests/e2e/developer-tools.sh` 读文件头后判定。
-- [x] **Step 2：拷入新增文件，合并 env.sh 的三行。** — `075f13e`
-- [x] **Step 3：离线检查。** — `075f13e`（结果记在 `docs/research/2026-12-07-system-image-root-fix.md:253-255`）
+- [x] **Step 1：块分类。**（`ed8587f`；分类更正 `2b3ed0d`）对 wip 的 26 个文件逐块判定，写进研究文档。T22 的判据：块里涉及 container、`container-mount.sh`、`BERINGIA_SYSTEM_ROOT`、APFSPROGS、卷组或 Data 卷、firmlink、`system.container.img`、mds。`tests/e2e/developer-tools.sh` 读文件头后判定。
+- [x] **Step 2：拷入新增文件，合并 env.sh 的三行。** — `ed8587f`
+- [x] **Step 3：离线检查。** — `ed8587f`（结果记在 `docs/research/2026-12-07-system-image-root-fix.md:253-255`）
   - `bash -n` 每个新 `.sh`，`python3 -m py_compile` 每个新 `.py`；
   - 本机有 shellcheck 就跑一遍；
   - 预期全部通过。
-- [x] **Step 4：Commit**：`git commit -m "feat(disk): the container tools (multi-volume mkapfs patch, container build, mount and checks)"` — `075f13e`
+- [x] **Step 4：Commit**：`git commit -m "feat(disk): the container tools (multi-volume mkapfs patch, container build, mount and checks)"` — `ed8587f`
 
 ### Task 2: 让所有挂载镜像的地方经 container-mount.sh
 
@@ -242,7 +242,7 @@ T22 的代码在 `rescue/image-20261206/wip`（`2b2a81d`）里。它的基底 `6
 - Create：`tools/disk/rootless.py`（`xattrs`、`flags`、`check` 三种用法）、`tests/tools/test_rootless.py`。
 - Modify：
   - `tools/disk/build-container.sh`：System 卷拷完、卸载之前写属性；卸载之后写标志，再检查，检查不过就失败。
-  - `loader/boot.c`：试过 0x6d（`0303ca3`，rebase 前是 `7f33e6e`），结果见 Step 4；保留 0x6f，注释按新事实重写。
+  - `loader/boot.c`：试过 0x6d（`8865409`，rebase 前是 `7f33e6e`），结果见 Step 4；保留 0x6f，注释按新事实重写。
   - `tools/disk/README.md`。
   - 文档：`docs/current-issues.md`、`docs/plan.md`、ADR 0011、`gpu/cpu-metal/README.md`、研究文档第 9 节。
 
