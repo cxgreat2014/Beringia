@@ -195,7 +195,7 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
     --av_version Local --preprocess …` 一次，再对 11 个模板各跑一次 `build/availability/availability --preprocess`；
   - `availability.pl`（6 次）：装进 SDK 的 `usr/local/libexec/availability.pl` 就是同一个 Python 脚本（shebang
     `#!/usr/bin/env python3`），XNU 的 `bsd/sys/make_symbol_aliasing.sh:79,97` 以 `--ios`、`--macosx` 调它；
-  - XNU 的 `$(PYTHON)`（1 次）：`osfmk/mach/Makefile:464` 跑 `tools/vm_sanitize_enforcement.py`（`makedefs/MakeInc.cmd:329`
+  - XNU 的 `$(PYTHON)`（1 次）：`osfmk/mach/Makefile:464` 跑 `xnu:tools/vm_sanitize_enforcement.py`（`makedefs/MakeInc.cmd:329`
     定义 `PYTHON`）——起草时“未核实”的那一条，它会跑。
   用户 2026-12-16 定的做法：改成 Rust（Task 7）。开机的一半仍并入合并开机。
 
