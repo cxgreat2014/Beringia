@@ -146,6 +146,11 @@ Moved from ROADMAP.md on 2026-12-16.
 Rows taken out of [current-issues.md](current-issues.md)'s table once a run showed them fixed, with that evidence;
 moved here on 2026-12-16.
 
+Removed from the table on 2026-12-16:
+
+- "173 files lack an SPDX line": every source file names its license since `4ec36e15` (the documents, scripts and
+  data files got the header; `scripts/check-spdx.sh` exits 0 on main, and CI's lint job runs it).
+
 Removed from the table on 2026-12-15:
 
 - "The login on the warm image is still slow (launchd to the desktop about 35-40 s of guest time)": the desktop is usable

@@ -18,6 +18,9 @@ the scripts under `scripts/` and `tools/`.
 | `image/` | `beringia-image` | The system image: what Apple's manifest says it holds, what a tree holds, the difference: the manifest's records from the file an update carries (`manifest`), and a tree compared with them (`audit`). |
 | `testdata/` | `beringia-testdata` | Makes the tests' data: files in those formats with made-up contents. Used by the other crates' tests only. |
 | `cli/` | `beringia` | The command. `beringia --version` prints `beringia <version> (<commit>)`; a usage error exits with 2. |
+| `kc/` | `beringia-kc` | The prelinked kernel's own tools: the empty prelinked kernel (`skeleton`), the kexts' order (`deps`) and each kext's imports bound the way Apple's linker binds them (`kpibind`); `beringia kc build` runs them and `tools/kc/kcinject.c`. |
+| `icon/` | `beringia-icon` | The programs' icon: its SVG sources, the ICO and PNGs `cargo xtask icons` renders from them, and the build-script step that puts the ICO into a Windows program ([icon/README.md](icon/README.md)). |
+| `winhost/` | `beringia-winhost` | What Windows does for WSL while WSL may be down: `beringia.exe wsl restart` with its console log's rotation and archive, and `beringiad.exe`, the watchdog of armed runs. Its logic runs and is tested on Linux too. |
 
 ## The daemons, the formats and the configuration
 
@@ -33,6 +36,8 @@ the scripts under `scripts/` and `tools/`.
 | `fsd/` | `beringia-fsd` | BeringiaFS's Linux server: Windows folders served to macOS's kext through `/dev/beringia-fs`, confined by `openat2`, as the drive's owner ([fsd/README.md](fsd/README.md)). |
 | `runs/` | `beringia-runs` | The runs and the evidence the docs cite: a run's log archive by content (`beringia debug logarchive`), the run ids, commits, paths and plans a document cites checked (`cargo xtask docs evidence`), old runs moved to the archive by the retention rule of ADR 0012 (`cargo xtask runs archive`). |
 | `shots/` | `beringia-shots` | Screenshots as lossless PNGs and `frames.tsv` (the format: `tools/debug/shots.py`), which gpud's present dump and the window's frame dump write. GPL-2.0-or-later. |
+| `displays/` | `beringia-displays` | The borderless and windows-only modes' logic both ends share: macOS's second, virtual display placed over the Windows screen, and the line protocol between the macOS agent and beringia-windows. |
+| `displays-agent/` | `beringia-displays-agent` | macOS's end of those modes, an Aqua LaunchAgent: it makes the virtual display, reports the windows on it and carries out beringia-windows' window actions and pointer. Built for macOS by `cargo xtask macos`; its logic is tested on Linux. |
 | `gpud-loopclient/` | `beringia-gpud-loopclient` | `libxnu_m2v_ring.a`: xnulinux's `client.c` on gpud's ring for Linux, which the daemon's C test programs (`gpud-loopclient/tests/c`) link. GPL-2.0-or-later. |
 
 ## Commands
@@ -86,3 +91,18 @@ Test data is made by the tests: no file of Apple's, and no piece of one, is in t
 | `cc` | 1 | MIT OR Apache-2.0 | Compiling xnulinux's C into beringia-gpud (build time) |
 | `bindgen` | 0.72 | BSD-3-Clause | `cargo xtask bindings`: Rust from the C headers |
 | `cbindgen` | 0.29 | MPL-2.0 | `cargo xtask bindings`: C headers from Rust |
+| `eframe`, `egui`, `egui_extras` | 0.38 | MIT OR Apache-2.0 | beringia-ui.exe's window and widgets |
+| `egui_kittest` | 0.38 | MIT OR Apache-2.0 | beringia-ui.exe's interface tests (tests only) |
+| `log` | 0.4 | MIT OR Apache-2.0 | beringia-ui.exe's log |
+| `raw-window-handle` | 0.6 | MIT OR Apache-2.0 OR Zlib | beringia-ui.exe's Win32 window handle |
+| `tray-icon` | 0.28 | MIT OR Apache-2.0 | beringia-ui.exe's notification-area icon |
+| `windows` | 0.62 | MIT OR Apache-2.0 | The Win32 calls of beringia-ui.exe, beringia-windows.exe and beringia-winhost |
+| `objc2` | 0.6 | MIT | beringia-displays-agent's calls into macOS |
+| `png` | 0.18 | MIT OR Apache-2.0 | beringia-ui.exe's icon and previews |
+| `resvg` | 0.50 | Apache-2.0 OR MIT | `cargo xtask icons`: the icon's SVGs to PNGs |
+| `plist` | 1 | MIT | Property lists: the system image's accounts and settings, the warm-up's checks, the kexts' and the prelinked kernel's |
+| `libsqlite3-sys` | 0.30 | MIT | SQLite (bundled): the TCC databases in the system image |
+| `regex` | 1 | MIT OR Apache-2.0 | A run's summary, `beringia kc`'s `--allow` |
+| `sha1` | 0.10 | MIT OR Apache-2.0 | The checksums Apple's downloads and `xar` tables of contents carry |
+| `toml` | 0.9 | MIT OR Apache-2.0 | The user's `config.toml` |
+| `zip` | 2 | MIT | The toolchain's and the updates' archives |

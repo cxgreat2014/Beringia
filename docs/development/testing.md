@@ -18,14 +18,14 @@ needs Windows; a WSL-only run reports that stage as FAIL by design.
 | gate | artifacts (`--gate`) | boot variant | golden |
 |---|---|---|---|
 | `capture-probe` | `macos`, `gpud` | the default bring-up | recorded in the run |
-| `display-acceptance` | `macos`, `cpu-bundle`, `remote-client`, `gpud` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.container.img` (`scripts/lib/env.sh`) |
-| `capture-agent` | `macos`, `gpud`, `winview` | the acceptance capture-agent variant | recorded in the run |
-| `capture-presenter` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance capture-presenter variant | recorded in the run |
-| `capture-soak` | `macos`, `gpud`, `remote-client`, `winview` | the acceptance soak variant | recorded in the run |
+| `display-acceptance` | `macos`, `cpu-bundle`, `remote-client`, `gpud`, `windows` | `beringia_pci=1 beringia_accel=1 beringia_metal=2 beringia_present=2` | `system.warm.img` (`BERINGIA_GOLDEN`'s default; another name is refused) |
+| `capture-agent` | `macos`, `gpud`, `windows` | the acceptance capture-agent variant | recorded in the run |
+| `capture-presenter` | `macos`, `gpud`, `remote-client`, `windows` | the acceptance capture-presenter variant | recorded in the run |
+| `capture-soak` | `macos`, `gpud`, `remote-client`, `windows` | the acceptance soak variant | recorded in the run |
 
 Gate artifacts are checked before the disk copy. `gpud` depends on `m2v-bridge` (the
-metal2vulkan bridge it loads), so every gate that includes `gpud` also checks the bridge's
-manifest and rebuilds it first. A gate may only claim a result
+metal2vulkan bridge it loads), and `remote-client` on `cpu-bundle`, so a gate also checks
+each dependency's manifest and the build builds it first. A gate may only claim a result
 from a run whose `meta.txt` carries the preflight provenance.
 
 ## Before a gate
@@ -40,13 +40,15 @@ python3 -I tools/build/check_artifacts.py --gate display-acceptance
 
 `beringia experiment` runs `tests/gates/preflight.py` when
 `BERINGIA_GATE` is set. The preflight checks the gate's artifacts, the required
-boot tokens and the golden image; it refuses an unknown gate before any module
+boot tokens, the golden image and the host (another instance's modules loaded or
+a `beringia-gpud` still running refuse the boot; a load average above 4 warns, and
+refuses with `BERINGIA_GATE_STRICT_HOST=1`); it refuses an unknown gate before any module
 loads or disk is copied. On success it writes `preflight.json` and
 `preflight.env`, and `meta.txt` carries the commit, dirty flag, every artifact
 manifest hash, the golden sha256 and the boot args.
 
 `--skip-build` on the local runner performs the same artifact checks for the
-`gpud` binary and its own winview directory; it no longer consumes them
+`gpud` and the Windows side (`--need gpud`, `--need windows`); it never consumes them
 unchecked. The summary records the commit, dirty flag and the sha256 of the
 binaries the stages used.
 
