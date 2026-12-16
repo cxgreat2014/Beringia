@@ -23,6 +23,7 @@ beringia-abi = { path = "../abi" }
 beringia-core = { path = "../core" }
 beringia-image = { path = "../image" }
 beringia-kc = { path = "../kc" }
+beringia-runs = { path = "../runs" }
 beringia-shots = { path = "../shots" }
 regex = "1"
 libc = "0.2"

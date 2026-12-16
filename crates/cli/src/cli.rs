@@ -1033,7 +1033,7 @@ pub fn main() -> ExitCode {
                 logarchive,
                 store,
                 apply,
-            } => run::logarchive::store(Path::new(&logarchive), Path::new(&store), apply, None)
+            } => beringia_runs::logarchive::store(Path::new(&logarchive), Path::new(&store), apply, None)
                 .map(|s| {
                     println!("{}", s.line());
                     for f in &s.failures {
@@ -1047,7 +1047,7 @@ pub fn main() -> ExitCode {
                 })
                 .map_err(|m| (1, format!("error: {m}"))),
             LogarchiveCommand::Assemble { logarchive, out, store } => {
-                run::logarchive::assemble(Path::new(&logarchive), Path::new(&out), Path::new(&store))
+                beringia_runs::logarchive::assemble(Path::new(&logarchive), Path::new(&out), Path::new(&store))
                     .map(|n| {
                         println!("assembled {n} files");
                         ExitCode::SUCCESS

@@ -24,7 +24,7 @@ The documents write a location as the variable that holds it, not as one machine
 | `$BERINGIA_RUNS_DIR` | run directories, `<run id>/` each | `$BERINGIA_WIN_DIR/runs`, else `$BERINGIA_WORK/runs` |
 | `$BERINGIA_WIN_DIR` | the Windows-side directory (watchdog marker, console log) | unset; the maintainer's is `C:\Users\<you>\xnu-work` |
 | `$BERINGIA_XNU_SRC`, `$LINUX_KDIR`, `$BERINGIA_DROIDVM` | the XNU tree, the WSL kernel tree, macOS-DroidVM | see `crates/core/src/rules.rs` |
-| `$BERINGIA_ARCHIVE` | the maintainer's cold-data drive: archived runs (`runs/<id>/`), console logs, evidence | none: nothing builds or runs from it; `tools/docs/archive_runs.py --dest` names it |
+| `$BERINGIA_ARCHIVE` | the maintainer's cold-data drive: archived runs (`runs/<id>/`), console logs, evidence | none: nothing builds or runs from it; `cargo xtask runs archive --dest` names it |
 
 `~/wt/<name>` is one of the maintainer's worktrees ([ADR 0012](../adr/0012-trees-branches-and-run-locations.md)).
 A record quoted from a run (a `meta.txt`, a command's output) shows the maintainer's paths in the same form.

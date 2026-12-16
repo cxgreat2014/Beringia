@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! beringia debug logarchive store and assemble from the command line (harvest's use; the behaviours are the unit
-//! tests of crates/cli/src/run/logarchive.rs, moved from tests/tools/test_logarchive_cas.py).
+//! tests of crates/runs/src/logarchive.rs, moved from tests/tools/test_logarchive_cas.py).
 #![cfg(unix)]
 use std::fs;
 use std::path::PathBuf;

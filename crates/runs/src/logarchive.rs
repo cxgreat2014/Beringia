@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! A run's log archive by content (moved from tools/archive/logarchive_cas.py's store and assemble, migration step 6):
-//! the store is `<runs>/../shared/uuidtext/<sha256>`, one file per content; a run's `logarchive/refs.tsv`
-//! (`path<TAB>sha256`, sorted by path) maps each relative path to its hash. `store` puts the archive's files there and
-//! deletes each one only after the store's copy is checked; `assemble` rebuilds the whole archive in another directory
-//! with symlinks, for the unified log's decoder. Without `apply`, store writes and deletes nothing.
+//! A run's log archive by content (moved from tools/archive/logarchive_cas.py: store and assemble in migration step
+//! 6, mirror in step 9a): the store is `<runs>/../shared/uuidtext/<sha256>`, one file per content; a run's
+//! `logarchive/refs.tsv` (`path<TAB>sha256`, sorted by path) maps each relative path to its hash. `store` puts the
+//! archive's files there and deletes each one only after the store's copy is checked; `assemble` rebuilds the whole
+//! archive in another directory with symlinks, for the unified log's decoder. Without `apply`, store writes and
+//! deletes nothing. When a run moves to another runs directory, `mirror_refs` copies the contents its refs need into
+//! that directory's store first (`crate::archive`).
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
@@ -256,9 +258,81 @@ pub fn assemble(logarchive: &Path, out: &Path, store: &Path) -> Result<usize, St
     Ok(n)
 }
 
+/// The store of the runs in `runs_root`: `<runs_root>/../shared/uuidtext`.
+pub fn store_for_runs_root(runs_root: &Path) -> PathBuf {
+    runs_root
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .join("shared")
+        .join("uuidtext")
+}
+
+/// For each ref of the run's log archive that `dst_store` lacks, its size in `src_store`; a copy in `dst_store` that
+/// does not match its hash, or a ref that `src_store` lacks or holds corrupt, is an error.
+fn refs_to_mirror(run_dir: &Path, src_store: &Path, dst_store: &Path) -> Result<Vec<(String, u64)>, String> {
+    let refs = read_refs(&run_dir.join("macos-logs").join("logarchive"))?;
+    let mut todo = Vec::new();
+    for (rel, sha) in &refs {
+        let dst = dst_store.join(sha);
+        if dst.exists() {
+            if sha256_file(&dst).map_err(|e| format!("{}: {e}", dst.display()))? != *sha {
+                return Err(format!(
+                    "{}: the destination copy of {rel} is corrupt",
+                    dst_store.display()
+                ));
+            }
+            continue;
+        }
+        let src = src_store.join(sha);
+        if !src.exists() || sha256_file(&src).map_err(|e| format!("{}: {e}", src.display()))? != *sha {
+            return Err(format!(
+                "{}: {rel} is missing from the source store",
+                src_store.display()
+            ));
+        }
+        let size = fs::metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?.len();
+        todo.push((sha.clone(), size));
+    }
+    Ok(todo)
+}
+
+/// The bytes `mirror_refs` would copy, copying nothing.
+pub fn refs_missing_bytes(run_dir: &Path, src_store: &Path, dst_store: &Path) -> Result<u64, String> {
+    Ok(refs_to_mirror(run_dir, src_store, dst_store)?
+        .iter()
+        .map(|(_, n)| n)
+        .sum())
+}
+
+/// Copies every content the run's refs need from `src_store` to `dst_store`, each through a temporary name and kept
+/// only when its hash matches; returns the bytes copied.
+pub fn mirror_refs(run_dir: &Path, src_store: &Path, dst_store: &Path) -> Result<u64, String> {
+    let todo = refs_to_mirror(run_dir, src_store, dst_store)?;
+    if todo.is_empty() {
+        return Ok(0);
+    }
+    fs::create_dir_all(dst_store).map_err(|e| format!("{}: {e}", dst_store.display()))?;
+    let mut copied = 0;
+    for (sha, size) in todo {
+        let dst = dst_store.join(&sha);
+        if dst.exists() {
+            continue; // two refs, one content
+        }
+        let tmp = dst_store.join(format!("{sha}.tmp"));
+        fs::copy(src_store.join(&sha), &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        if sha256_file(&tmp).ok().as_deref() != Some(sha.as_str()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("{}: the copy did not verify", dst.display()));
+        }
+        fs::rename(&tmp, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        copied += size;
+    }
+    Ok(copied)
+}
+
 #[cfg(test)]
 mod tests {
-    //! Moved from tests/tools/test_logarchive_cas.py (store and assemble).
+    //! Moved from tests/tools/test_logarchive_cas.py.
     use super::*;
 
     struct Dir(PathBuf);
@@ -412,5 +486,64 @@ mod tests {
         }
         fs::write(la.join(REFS), "path\tsha\n").unwrap();
         assert!(read_refs(&la).unwrap_err().contains("header"));
+    }
+
+    #[test]
+    fn the_store_of_a_runs_dir_is_beside_it() {
+        assert_eq!(
+            store_for_runs_root(Path::new("/mnt/c/Users/u/xnu-work/runs")),
+            PathBuf::from("/mnt/c/Users/u/xnu-work/shared/uuidtext")
+        );
+        assert_eq!(
+            store_for_runs_root(Path::new("/mnt/e/beringia-archive/runs")),
+            PathBuf::from("/mnt/e/beringia-archive/shared/uuidtext")
+        );
+    }
+
+    fn run_with_ref(d: &Dir, data: &[u8]) -> PathBuf {
+        let run = d.0.join("runs/one");
+        write(&run.join("macos-logs/logarchive/dsc/a"), data);
+        fs::write(
+            run.join("macos-logs/logarchive").join(REFS),
+            format!("path\tsha256\ndsc/a\t{}\n", sha(data)),
+        )
+        .unwrap();
+        run
+    }
+
+    #[test]
+    fn mirror_copies_the_missing_contents_and_counts_them() {
+        let d = dir("mirror");
+        let run = run_with_ref(&d, b"a");
+        write(&d.0.join("src").join(sha(b"a")), b"a");
+        let (src, dst) = (d.0.join("src"), d.0.join("dst"));
+        assert_eq!(refs_missing_bytes(&run, &src, &dst).unwrap(), 1);
+        assert!(!dst.exists(), "counting copies nothing");
+        assert_eq!(mirror_refs(&run, &src, &dst).unwrap(), 1);
+        assert_eq!(fs::read(dst.join(sha(b"a"))).unwrap(), b"a");
+        assert_eq!(refs_missing_bytes(&run, &src, &dst).unwrap(), 0);
+        assert_eq!(mirror_refs(&run, &src, &dst).unwrap(), 0);
+    }
+
+    #[test]
+    fn mirror_checks_the_destination_and_the_source() {
+        let d = dir("mirror-bad");
+        let run = run_with_ref(&d, b"a");
+        let (src, dst) = (d.0.join("src"), d.0.join("dst"));
+        assert!(mirror_refs(&run, &src, &dst)
+            .unwrap_err()
+            .contains("missing from the source store"));
+        write(&src.join(sha(b"a")), b"a");
+        write(&dst.join(sha(b"a")), b"corrupt");
+        assert!(mirror_refs(&run, &src, &dst).unwrap_err().contains("is corrupt"));
+        assert!(refs_missing_bytes(&run, &src, &dst).unwrap_err().contains("is corrupt"));
+    }
+
+    #[test]
+    fn a_run_without_refs_mirrors_nothing() {
+        let d = dir("mirror-none");
+        let (src, dst) = (d.0.join("src"), d.0.join("dst"));
+        assert_eq!(mirror_refs(&d.0.join("runs/none"), &src, &dst).unwrap(), 0);
+        assert!(!dst.exists());
     }
 }

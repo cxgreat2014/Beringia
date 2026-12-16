@@ -14,7 +14,7 @@ also inside quoted outputs; the machine that recorded them had the maintainer's 
 **Run `20261207-012709` is the current milestone.** Its directory is `$BERINGIA_RUNS_DIR/20261207-012709/`.
 Because this document cites it, it belongs on the protection list of
 [ADR 0012](adr/0012-trees-branches-and-run-locations.md) (D6).
-`tools/docs/archive_runs.py` reads the run id from the bold line above and always keeps that run, also with
+`cargo xtask runs archive` reads the run id from the bold line above and always keeps that run, also with
 `--include-cited`; if the line is missing or reworded, the tool refuses to run. Keep its wording when the milestone changes.
 
 The old milestone run no longer exists:
@@ -79,7 +79,7 @@ note=Chrome: https://www.baidu.com (...)
   ```
 
   The job's id is not written here. It starts with its submit time in the same form as a run id, but no run has that
-  id, so `tools/docs/check_evidence.py` would report it as a missing run. The marker's file name is that id, and so is
+  id, so `cargo xtask docs evidence` would report it as a missing run. The marker's file name is that id, and so is
   the name of the job's log in `$BERINGIA_WORK/runq/logs/`.
 
 ### The e2e result

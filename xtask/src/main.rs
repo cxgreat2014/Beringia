@@ -10,6 +10,10 @@
 //! - `bindings [--check]`: what is generated across the C/Rust line (xtask::bindings).
 //! - `icons [--check]`: crates/icon's ICO and PNGs, rendered from its SVGs (xtask::icons).
 //! - `docs`: the Markdown files' links and anchors, and no machine's paths in the current documents (xtask::docs).
+//! - `docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE...`: the run ids, commits, paths and plans
+//!   the files cite, each checked (beringia_runs::evidence).
+//! - `runs archive --runs DIR --dest DIR [--apply] [ID]...`: old runs moved to the archive by the retention rule,
+//!   never a cited or protected one (beringia_runs::archive; ADR 0012 D6).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
@@ -25,6 +29,8 @@ use std::process::{exit, Command};
 
 const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask install | \
 cargo xtask bindings [--check] | cargo xtask icons [--check] | cargo xtask docs | \
+cargo xtask docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE... | \
+cargo xtask runs archive --runs DIR --dest DIR [OPTIONS] [ID]... | \
 cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
@@ -38,6 +44,8 @@ fn main() {
         Some("icons") if args.len() == 1 => exit(xtask::icons::run(false)),
         Some("icons") if args.len() == 2 && args[1] == "--check" => exit(xtask::icons::run(true)),
         Some("docs") if args.len() == 1 => exit(xtask::docs::run(&root())),
+        Some("docs") if args[1] == "evidence" => exit(evidence(&args[2..])),
+        Some("runs") if args.len() > 1 && args[1] == "archive" => exit(archive(&args[2..])),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
         Some("macos") if args.len() == 1 => exit(xtask::macos::build(&root())),
@@ -47,6 +55,23 @@ fn main() {
         _ => {
             eprintln!("{USAGE}");
             exit(2);
+        }
+    }
+}
+
+/// `docs evidence`, in the caller's directory (cargo run keeps it).
+fn evidence(args: &[String]) -> i32 {
+    let cwd = env::current_dir().unwrap_or_else(|_| root());
+    beringia_runs::evidence::main(args, &cwd, &mut std::io::stdout().lock(), &mut std::io::stderr())
+}
+
+/// `runs archive`, in the caller's directory.
+fn archive(args: &[String]) -> i32 {
+    match beringia_runs::archive::Ctx::from_process() {
+        Ok(ctx) => beringia_runs::archive::main(args, &ctx, &mut std::io::stdout().lock(), &mut std::io::stderr()),
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            2
         }
     }
 }

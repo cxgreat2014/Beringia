@@ -13,5 +13,6 @@ cbindgen = { version = "0.29", default-features = false }
 bindgen = { version = "0.72", default-features = false, features = ["runtime", "prettyplease"] }
 beringia-core = { path = "../crates/core" }
 beringia-icon = { path = "../crates/icon" }
+beringia-runs = { path = "../crates/runs" }
 # crates/icon's SVGs to PNG (xtask::icons); the version egui_extras already brings, without text or raster images
 resvg = { version = "0.50", default-features = false }

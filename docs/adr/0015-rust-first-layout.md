@@ -191,6 +191,18 @@ Dated records (`docs/research/`, the plans, the ADRs) and the patches themselves
 | the control panel's `beringia.exe` (`crates/app`) | `beringia-ui.exe`: `beringia` is the command line on both sides (user, 2026-12-14) |
 | the scripts' own way to the program | `scripts/lib/env.sh` exports `BERINGIA_CLI` (the caller's, else `target/beringia`, `target/release`, `target/debug`) |
 
+## Where things moved (step 9a, the docs' evidence and the runs, 2026-12-16)
+
+The same rules, output and exit status; the tests moved with them. Old and new were run side by side on the same
+input before the old went: the evidence check on every document and on 151 of the maintainer's ledgers, the archiver's
+plans and a real move (the copies' contents, modes, times and extended attributes, and the archive list).
+
+| Before | Now |
+|---|---|
+| `tools/docs/check_evidence.py`, `tests/tools/test_check_evidence.py` | `cargo xtask docs evidence` (`crates/runs/src/evidence.rs`, `crates/runs/tests/evidence.rs`) |
+| `tools/docs/archive_runs.py`, `tests/tools/test_archive_runs.py` | `cargo xtask runs archive` (`crates/runs/src/archive.rs`, `crates/runs/tests/archive.rs`) |
+| `tools/archive/logarchive_cas.py mirror\|refs-missing`, `tests/tools/test_logarchive_cas.py`; `crates/cli/src/run/logarchive.rs` | `crates/runs/src/logarchive.rs` (`mirror_refs`, `refs_missing_bytes`, with `store` and `assemble` for `beringia debug logarchive`) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

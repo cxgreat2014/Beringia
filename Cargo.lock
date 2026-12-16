@@ -526,6 +526,7 @@ dependencies = [
  "beringia-icon",
  "beringia-image",
  "beringia-kc",
+ "beringia-runs",
  "beringia-shots",
  "beringia-testdata",
  "beringia-winhost",
@@ -679,6 +680,16 @@ dependencies = [
  "beringia-gpud",
  "beringia-wire",
  "libc",
+]
+
+[[package]]
+name = "beringia-runs"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "libc",
+ "sha2",
+ "xattr",
 ]
 
 [[package]]
@@ -5735,6 +5746,7 @@ version = "0.1.0"
 dependencies = [
  "beringia-core",
  "beringia-icon",
+ "beringia-runs",
  "bindgen",
  "cbindgen",
  "libc",

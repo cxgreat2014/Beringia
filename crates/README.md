@@ -31,6 +31,7 @@ the scripts under `scripts/` and `tools/`.
 | `windows/` | `beringia-windows` | `beringia-windows.exe`: the desktop in a Windows window, the captured windows in their own, the keyboard and pointer, the sound macOS plays (WASAPI) ([windows/README.md](windows/README.md)). Its section reader, input mapping and sound stream build and test on Linux; the rest is Windows only (`cargo xtask test-windows`). |
 | `audiod/` | `beringia-audiod` | The sound macOS plays (`/dev/beringia-audio`) to the desktop window's player on AF_VSOCK, or PulseAudio, loaded when used ([audiod/README.md](audiod/README.md)). |
 | `fsd/` | `beringia-fsd` | BeringiaFS's Linux server: Windows folders served to macOS's kext through `/dev/beringia-fs`, confined by `openat2`, as the drive's owner ([fsd/README.md](fsd/README.md)). |
+| `runs/` | `beringia-runs` | The runs and the evidence the docs cite: a run's log archive by content (`beringia debug logarchive`), the run ids, commits, paths and plans a document cites checked (`cargo xtask docs evidence`), old runs moved to the archive by the retention rule of ADR 0012 (`cargo xtask runs archive`). |
 | `shots/` | `beringia-shots` | Screenshots as lossless PNGs and `frames.tsv` (the format: `tools/debug/shots.py`), which gpud's present dump and the window's frame dump write. GPL-2.0-or-later. |
 | `gpud-loopclient/` | `beringia-gpud-loopclient` | `libxnu_m2v_ring.a`: xnulinux's `client.c` on gpud's ring for Linux, which the daemon's C test programs (`gpud-loopclient/tests/c`) link. GPL-2.0-or-later. |
 

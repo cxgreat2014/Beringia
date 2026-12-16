@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Files that were moved, for the documents written before the move: "<old path> <new path>" per line.
-# tools/docs/check_evidence.py takes a reference to an old path as one to the new path. Research records and finished
+# cargo xtask docs evidence (crates/runs/src/evidence.rs) takes a reference to an old path as one to the new path. Research records and finished
 # plans keep the path they were written with; a line number after it is the old file's.
 #
 # 2026-12-12: the display acceptance test got its name (it was called "P1"; docs/development/testing.md).
@@ -8,3 +8,11 @@ scripts/run/p1/run-p1.sh tests/acceptance/display-acceptance.sh
 tests/gpu/p1_check.py tests/acceptance/display_check.py
 tests/tools/test_p1_check.py tests/tools/test_display_check.py
 tests/tools/test_p1_image_patch.py tests/tools/test_display_acceptance_image_patch.py
+# 2026-12-16: the evidence check, the run archiver and the log archive's store moved to Rust (crates/runs; ADR 0015,
+# step 9a): cargo xtask docs evidence, cargo xtask runs archive, beringia debug logarchive.
+tools/docs/check_evidence.py crates/runs/src/evidence.rs
+tools/docs/archive_runs.py crates/runs/src/archive.rs
+tools/archive/logarchive_cas.py crates/runs/src/logarchive.rs
+tests/tools/test_check_evidence.py crates/runs/tests/evidence.rs
+tests/tools/test_archive_runs.py crates/runs/tests/archive.rs
+tests/tools/test_logarchive_cas.py crates/runs/src/logarchive.rs

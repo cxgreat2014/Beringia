@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Run ids whose directory is not in the runs directory, and where each went or what is left of it.
-# One "<run-id> <where>" per line; tools/docs/check_evidence.py accepts a run id listed here.
+# One "<run-id> <where>" per line; cargo xtask docs evidence (crates/runs/src/evidence.rs) accepts a run id listed here.
 # The archive is $BERINGIA_ARCHIVE, the maintainer's cold-data drive (a USB disk, E:; docs/development/layout.md); until 2026-12-07 it was
 # D:\beringia-archive, and it was moved to E: that day with the rest of the project's old data on D: (see below).
 # First lookup, 2026-12-07, with `ls -d <dir>/<id>*` per id (never a recursive scan) in $BERINGIA_RUNS_DIR,

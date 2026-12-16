@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The runs and the evidence the docs cite (docs/adr/0012-trees-branches-and-run-locations.md D6): a run's log
+# archive by content, the docs' references checked, old runs moved to the archive. `beringia debug logarchive` and
+# `cargo xtask docs evidence|runs archive` use it.
+[package]
+name = "beringia-runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+libc = "0.2"
+sha2 = "0.10"
+xattr.workspace = true
