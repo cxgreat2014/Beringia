@@ -2,8 +2,14 @@
 # The no-Python install plan's Tasks 5 and 6 without a boot (docs/superpowers/plans/2026-12-15-no-python-install.md):
 # `beringia toolchain setup` on a clean Ubuntu, XNU and the kexts built with the toolchain of BEFORE and of the ref
 # this runs on, their compile commands and binaries compared, and whether any Python runs. By hand only; a held
-# branch is pushed to GitHub for the run and deleted after (the user, 2026-12-16). This stub only names the inputs:
-# the job itself is written on the branch it checks.
+# branch is pushed to GitHub for the run and deleted after (the user, 2026-12-16):
+#
+#   gh workflow run toolchain-compare.yml --ref tmp/BRANCH -f before=main
+#
+# The two sides build on two runners at once, each in the same directories, so their commands and binaries compare
+# as they are; scripts/ci/toolchain-compare.sh does the work. Apple's files (the SDK, the CommandLineTools package,
+# the KDK) are cached under keys made of their pins so a rerun does not download them again; neither they nor the
+# kernel and kexts built from them are ever uploaded: the artifacts are logs and text.
 name: toolchain-compare
 
 on:
@@ -12,12 +18,134 @@ on:
       before:
         description: the ref whose toolchain is the reference
         default: main
+      fresh:
+        description: the toolchain downloads the SDK and the package itself (the cached downloads not put in place)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  compare:
+  downloads:
+    name: the pinned downloads
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.pins.outputs.key }}
     steps:
-      - run: echo "run this on the branch to check (gh workflow run toolchain-compare.yml --ref tmp/...)"
+      - uses: actions/checkout@v5
+      - name: pins
+        id: pins
+        run: |
+          scripts/ci/toolchain-compare.sh pins | tee "$RUNNER_TEMP/pins.txt"
+          echo "key=toolchain-downloads-$(sha256sum < "$RUNNER_TEMP/pins.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: cached
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/dl
+          key: ${{ steps.pins.outputs.key }}
+          lookup-only: true
+      - name: download
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/ci/toolchain-compare.sh fetch "$RUNNER_TEMP/pins.txt" "$RUNNER_TEMP/dl"
+      - name: cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/dl
+          key: ${{ steps.pins.outputs.key }}
+
+  side:
+    name: ${{ matrix.side }}
+    needs: downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+    steps:
+      # this ref's scripts, whichever side builds
+      - uses: actions/checkout@v5
+        with:
+          path: ci
+      - name: free disk
+        run: ci/scripts/ci/toolchain-compare.sh free-disk
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.side == 'before' && inputs.before || github.sha }}
+          path: src
+      - name: downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/dl
+          key: ${{ needs.downloads.outputs.key }}
+          fail-on-cache-miss: true
+      # DroidVM and the checkouts its locks pin, as this side's setup made them (the key has its toolchain.rs, so a
+      # change to it fetches anew); without the SDK and the package
+      - name: DroidVM's checkouts
+        id: dvm
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/*
+            !${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains/sdks/ios-sdks
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains/linux-sources
+          key: toolchain-dvm-${{ matrix.side }}-${{ needs.downloads.outputs.key }}-${{ hashFiles('src/crates/cli/src/install/toolchain.rs') }}
+      - name: cargo's registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: toolchain-cargo-${{ hashFiles('src/Cargo.lock') }}
+      - name: setup, XNU and the kexts
+        id: side
+        env:
+          TC_FRESH: ${{ inputs.fresh && '1' || '' }}
+        run: ci/scripts/ci/toolchain-compare.sh side ${{ matrix.side }} "$GITHUB_WORKSPACE/src" "$RUNNER_TEMP/bw" "$RUNNER_TEMP/dl" "$GITHUB_WORKSPACE/out"
+      - name: cache DroidVM's checkouts
+        if: always() && steps.dvm.outputs.cache-hit != 'true' && steps.side.outputs.setup == 'ok'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/*
+            !${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains/sdks/ios-sdks
+            ${{ runner.temp }}/bw/work/deps/macOS-DroidVM/toolchains/linux-sources
+          key: toolchain-dvm-${{ matrix.side }}-${{ needs.downloads.outputs.key }}-${{ hashFiles('src/crates/cli/src/install/toolchain.rs') }}
+      # text only: logs, execve records, listings, sha256s
+      - name: records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: records-${{ matrix.side }}
+          path: out/
+          retention-days: 14
+          if-no-files-found: warn
+
+  compare:
+    name: compare
+    needs: side
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: records-*
+          path: records
+      - name: compare
+        run: |
+          scripts/ci/toolchain-compare.sh compare "$PWD/records/records-before" "$PWD/records/records-after" "$PWD/comparison"
+          { echo '```'; head -c 900000 comparison/comparison.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison
+          path: comparison/
+          retention-days: 14
