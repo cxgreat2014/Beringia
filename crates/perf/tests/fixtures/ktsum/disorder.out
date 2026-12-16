@@ -1,0 +1,30 @@
+17 events, 0.500 s to 2.000 s (11 events/s); 8 out of time order
+  class 0x01 subclass 0x40:        7 events (5/s)
+  class 0x03 subclass 0x02:        5 events (3/s)
+  class 0x07 subclass 0x00:        2 events (1/s)
+  class 0x07 subclass 0x01:        2 events (1/s)
+  class 0x04 subclass 0x01:        1 events (1/s)
+
+3 CPUs; 1 threads made, 1 execs, 1 process names
+
+== second by second: busy share of the CPUs, execs, threads made, disk MB read/written (requests), the five busiest
+  0 s  busy  42.9%  exec   0  thr    1  rd    0.0 MB (   0)  wr   0.0 MB (   0) | kernel_task 750
+  1 s  busy  50.0%  exec   1  thr    0  rd    0.0 MB (   1)  wr   1.0 MB (   1) | kernel_task 1000, launchd 250, sleep 250
+  2 s  busy  33.3%  exec   0  thr    0  rd    0.0 MB (   0)  wr   0.0 MB (   0) | kernel_task 0
+
+== CPU time by process name over the trace: 2.2 s busy, 2.5 s idle
+    1750 ms   77.8%  execs    0  kernel_task
+     250 ms   11.1%  execs    0  launchd
+     250 ms   11.1%  execs    1  sleep
+
+== programs by the number of execs
+    1       250 ms  sleep
+
+== between the marks: seconds, busy share, execs, MB read, the eight busiest (ms)
+start -> end: 1.50 s, busy 47.4%, 1 execs, 0 MB read | kernel_task 1750, launchd 250, sleep 250
+
+== disk requests by the process whose thread issued them: MB read (requests), MB written (requests)
+     0.0 MB (    0)      1.0 MB (    1)  kernel_task
+     0.0 MB (    1)      0.0 MB (    0)  launchd
+
+== disk request latency, ms: 2 requests, mean 150.50, p50 300.00, p90 300.00, p99 300.00, max 300.0

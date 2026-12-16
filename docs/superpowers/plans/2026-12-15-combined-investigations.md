@@ -10,7 +10,7 @@
 - 第 2 节是一个排队任务：一次长会话（无边界模式，机器上不编译），依次跑各项主动检查，注销放在最后；接着十次短开机，专门抓偶发的问题；
 - 修复不在本计划里预先写：每个问题查到根因后，各写一个带测试的修复任务（RED→GREEN），它们的验证再合进下一次必要的开机。
 
-**Tech Stack:** `r0/runq.sh`，`beringia start|stop|exec|stats`，`tools/perf/boot-timeline.py`，`tests/stress`，Windows 侧 PowerShell 计数器。
+**Tech Stack:** `r0/runq.sh`，`beringia start|stop|exec|stats`，`beringia perf boot-timeline`，`tests/stress`，Windows 侧 PowerShell 计数器。
 
 **Spec:** `docs/superpowers/plans/2026-12-13-work-order.md`（A 段第 3、4b–4f、9 项，D 段第 21–23 项）；`docs/current-issues.md` 对应各行。
 
@@ -49,7 +49,7 @@
 | 项 | 采什么 | 来源 |
 |---|---|---|
 | 3 内存 | `vmmemWSL` 的私有内存与工作集、Windows 可用内存、虚拟机工作进程的 GPU 专用与共享内存；Linux 的 `MemTotal`、`MemFree`、`/proc/iomem` 里两块划出内存的状态 | `powershell.exe Get-Counter` / `Get-Process`；`/proc/meminfo` |
-| 22 登录后满载 | 开机后 120 秒内每个托管 CPU 的忙闲；WindowServer 等 audiomxd 的时间 | `beringia stats`、`tools/perf/boot-timeline.py RUN_DIR --json` |
+| 22 登录后满载 | 开机后 120 秒内每个托管 CPU 的忙闲；WindowServer 等 audiomxd 的时间 | `beringia stats`、`beringia perf boot-timeline RUN_DIR --json` |
 | 22 CPU 起不来、23 停机后 CPU 不回来 | 每次开机各 CPU 的启动时刻；停机后 `clean-halt` 与模块卸载 | 运行目录的 trace 与 `stop.log` |
 | 4b 关机卡死 | 每次停机是否升级；升级时的 `stall-threads.txt` | `stop.log`、`<run>/stall-threads.txt`（`2c86576`） |
 | 4e hv_sock、4f 通道 | `wsl-console.log` 与窗口日志里 `page allocation failure`、`hv_sock`、`channel … reset` 的行 | 任务结束后检索，只截这次运行的时间段 |

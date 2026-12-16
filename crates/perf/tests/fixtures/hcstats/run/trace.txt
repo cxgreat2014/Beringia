@@ -1,0 +1,13 @@
+boot
+[ 12.1] BERINGIA hc 1 timer: 100000 calls, mean 18800 ns, p50 18000, p90 36000, p99 72000 (bucket floors)
+[ 12.1] BERINGIA hc 1 ipi: 5000 calls, mean 25000 ns, p50 23000, p90 46000, p99 92000 (bucket floors)
+[ 12.1] BERINGIA hc 1 idle: 900 calls, mean 1000000 ns, p50 800000, p90 1600000, p99 3200000 (bucket floors)
+[ 30.000] beringia_xnu: xnu: handling, all CPUs, 30.0 s: idle 900 calls mean 990000 ns p50 790000 p90 1580000 p99 2370000; timer 100000 calls mean 640 ns p50 600 p90 1200 p99 1800; ipi 5000 calls mean 900 ns p50 860 p90 1720 p99 2580; yield 0 calls mean 0 ns p50 0 p90 0 p99 0
+xnu: forwarded vectors, all CPUs, 30.0 s: 0xed 20000, below 0xe0 3000
+[ 12.2] BERINGIA hc 2 timer: 120000 calls, mean 17500 ns, p50 17000, p90 34000, p99 68000 (bucket floors)
+[ 12.2] BERINGIA hc 2 ipi: 4000 calls, mean 26000 ns, p50 24000, p90 48000, p99 96000 (bucket floors)
+[ 12.2] BERINGIA hc 2 irq: 7 calls, mean 30001 ns, p50 29000, p90 58000, p99 116000 (bucket floors)
+[ 30.000] beringia_xnu: xnu: handling, all CPUs, 30.0 s: timer 120000 calls mean 655 ns p50 610 p90 1220 p99 1830; ipi 4000 calls mean 910 ns p50 870 p90 1740 p99 2610
+[ 12.3] BERINGIA hc 3 timer: 110000 calls, mean 18100 ns, p50 18000, p90 36000, p99 72000 (bucket floors)
+[ 30.000] beringia_xnu: xnu: handling, all CPUs, 30.0 s: timer 110000 calls mean 645 ns p50 600 p90 1200 p99 1800; bogus entry 1 calls mean 1 ns p50 1 p90 2 p99 3
+garbage xnu: handling, all CPUs, x s: 

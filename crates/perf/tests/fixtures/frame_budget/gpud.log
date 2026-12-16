@@ -1,0 +1,40 @@
+[1635225] FRAME ring=1 seq=1 sid=4 seed=0x1 guest_ns=6350072038248 recv_ns=6350072538248 done_ns=6350073239248 sent=1 answers=1 shown=1 unknown=0 dropped=0 bad=0 seq_gaps=0 seq_gap_events=0 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] FRAME ring=2 seq=1 sid=4 seed=0x1 guest_ns=6350572038248 recv_ns=6350572538248 done_ns=6350573239248 sent=1 answers=1 shown=1 unknown=0 dropped=0 bad=0 seq_gaps=0 seq_gap_events=0 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=61 sid=4 seed=0x3d guest_ns=6351072039482 recv_ns=6351072539482 done_ns=6351073300482 sent=61 answers=61 shown=61 unknown=0 dropped=0 bad=0 seq_gaps=20 seq_gap_events=12 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=121 sid=4 seed=0x79 guest_ns=6352072040716 recv_ns=6352072540716 done_ns=6352073361716 sent=121 answers=121 shown=121 unknown=0 dropped=0 bad=0 seq_gaps=40 seq_gap_events=24 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=181 sid=4 seed=0xb5 guest_ns=6353072041950 recv_ns=6353072541950 done_ns=6353073422950 sent=181 answers=181 shown=181 unknown=0 dropped=0 bad=0 seq_gaps=60 seq_gap_events=36 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] FRAME ring=2 seq=91 sid=4 seed=0x5b guest_ns=6353572038248 recv_ns=6353572538248 done_ns=6353573329248 sent=91 answers=91 shown=91 unknown=0 dropped=0 bad=0 seq_gaps=30 seq_gap_events=18 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] BUDGET display_process n=43 mean=1.629 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=7.000 ms bins=6,4,2,4,4,2,5,1,2,2,1,0,2,2,2,0,4
+[1635226] BUDGET readback n=0
+[1635226] BUDGET register_total n=13 mean=3.400 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=12.500 ms bins=4,1,0,1,1,0,1,0,2,0,0,0,0,1,1,0,1
+[1635225] ring 1 (display): 180 sent, 180 answers, 179 shown, 1 unknown, 0 dropped, 0 bad, 2 seq_gaps, 1 seq_gap_events, 0 seq_repeats, 0 seq_out_of_order, seed_eq 3, seed_lt 0 (max 0), seed_none 0, pending_held 0, pending_shown 0, pending_dropped 0, link_full 0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=241 sid=4 seed=0xf1 guest_ns=6354072043184 recv_ns=6354072543184 done_ns=6354073484184 sent=241 answers=241 shown=241 unknown=0 dropped=0 bad=0 seq_gaps=80 seq_gap_events=48 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=301 sid=4 seed=0x12d guest_ns=6355072044418 recv_ns=6355072544418 done_ns=6355073545418 sent=301 answers=301 shown=301 unknown=0 dropped=0 bad=0 seq_gaps=100 seq_gap_events=60 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=361 sid=4 seed=0x169 guest_ns=6356072045652 recv_ns=6356072545652 done_ns=6356073606652 sent=361 answers=361 shown=361 unknown=0 dropped=0 bad=0 seq_gaps=120 seq_gap_events=72 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] FRAME ring=2 seq=181 sid=4 seed=0xb5 guest_ns=6356572038248 recv_ns=6356572538248 done_ns=6356573419248 sent=181 answers=181 shown=181 unknown=0 dropped=0 bad=0 seq_gaps=60 seq_gap_events=36 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=421 sid=4 seed=0x1a5 guest_ns=6357072046886 recv_ns=6357072546886 done_ns=6357073667886 sent=421 answers=421 shown=421 unknown=0 dropped=0 bad=0 seq_gaps=140 seq_gap_events=84 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] BUDGET display_process n=47 mean=2.200 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=8.333 ms bins=10,6,5,6,3,6,2,2,1,0,1,2,0,1,0,0,2
+[1635226] BUDGET readback n=0
+[1635226] BUDGET register_total n=17 mean=7.400 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=16.500 ms bins=1,3,3,0,1,2,1,1,1,1,0,0,0,0,0,1,2
+[1635225] ring 1 (display): 420 sent, 420 answers, 419 shown, 1 unknown, 0 dropped, 0 bad, 2 seq_gaps, 1 seq_gap_events, 0 seq_repeats, 0 seq_out_of_order, seed_eq 3, seed_lt 0 (max 0), seed_none 0, pending_held 0, pending_shown 0, pending_dropped 0, link_full 0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=481 sid=4 seed=0x1e1 guest_ns=6358072048120 recv_ns=6358072548120 done_ns=6358073729120 sent=481 answers=481 shown=481 unknown=0 dropped=0 bad=0 seq_gaps=160 seq_gap_events=96 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=541 sid=4 seed=0x21d guest_ns=6359072049354 recv_ns=6359072549354 done_ns=6359073790354 sent=541 answers=541 shown=541 unknown=0 dropped=0 bad=0 seq_gaps=180 seq_gap_events=108 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] FRAME ring=2 seq=271 sid=4 seed=0x10f guest_ns=6359572038248 recv_ns=6359572538248 done_ns=6359573509248 sent=271 answers=271 shown=271 unknown=0 dropped=0 bad=0 seq_gaps=90 seq_gap_events=54 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=601 sid=4 seed=0x259 guest_ns=6360072050588 recv_ns=6360072550588 done_ns=6360073851588 sent=601 answers=601 shown=601 unknown=0 dropped=0 bad=0 seq_gaps=200 seq_gap_events=120 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] some other line with key=value
+[1635225] FRAME ring=1 seq=661 sid=4 seed=0x295 guest_ns=6361072051822 recv_ns=6361072551822 done_ns=6361073912822 sent=661 answers=661 shown=661 unknown=0 dropped=0 bad=0 seq_gaps=220 seq_gap_events=132 seq_repeats=0 seq_out_of_order=0 pending_held=0 pending_shown=0 pending_dropped=0
+[1635225] BUDGET display_process n=51 mean=2.771 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=9.667 ms bins=8,5,4,3,8,3,3,3,1,1,1,1,4,0,0,0,6
+[1635226] BUDGET readback n=0
+[1635226] BUDGET register_total n=21 mean=11.400 ms p50<=0.750 ms p95<=6.944 ms p99>100.000 ms max=20.500 ms bins=0,5,3,4,1,0,1,1,1,1,1,1,0,0,0,1,1
+[1635225] ring 1 (display): 660 sent, 660 answers, 659 shown, 1 unknown, 0 dropped, 0 bad, 2 seq_gaps, 1 seq_gap_events, 0 seq_repeats, 0 seq_out_of_order, seed_eq 3, seed_lt 0 (max 0), seed_none 0, pending_held 0, pending_shown 0, pending_dropped 0, link_full 0
+[1635225] some other line with key=value

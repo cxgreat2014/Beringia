@@ -1,0 +1,5 @@
+| kind | calls (XNU) | XNU round trip, mean / median ns | loader handling, mean / median ns | switch and the rest, mean ns |
+|---|---|---|---|---|
+| timer | 230000 | 17787 / 18000 | 650 / 610 | 17137 |
+| ipi | 4000 | 26000 / 24000 | 910 / 870 | 25090 |
+| irq | 7 | 30001 / 29000 | - | - |

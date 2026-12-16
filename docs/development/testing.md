@@ -79,11 +79,11 @@ Judge the newest one with the rates parser and the display acceptance checker:
 
 ```bash
 ev=$(ls -dt "$BERINGIA_WORK"/acceptance/display-* | head -1)
-python3 -I tools/debug/rates.py "$ev"
+beringia perf rates "$ev"
 python3 -I tests/acceptance/display_check.py --evidence "$ev"
 ```
 
-`rates.py` prints the probe A/B rates, seed changes per second, guest presents
+`beringia perf rates` prints the probe A/B rates, seed changes per second, guest presents
 per second and the basis it was measured over, viewer fps and gpud
 `display_process`; a missing file leaves its fields `missing` and the command
 still exits 0. `display_check.py` prints `PASS` (exit 0) or `PENDING` with one reason

@@ -1,0 +1,3 @@
+ 1  user 12.50% sys 8.33% idle 79.16%: iconservicesagent 151, Google Chrome He 60
+ 2  user ?% sys ?% idle ?%: kernel_task 2, WindowServer 2
+mean %CPU: iconservicesagent 76, Google Chrome He 30, WindowServer 14, kernel_task 6

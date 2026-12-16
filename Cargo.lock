@@ -526,6 +526,7 @@ dependencies = [
  "beringia-icon",
  "beringia-image",
  "beringia-kc",
+ "beringia-perf",
  "beringia-runs",
  "beringia-shots",
  "beringia-testdata",
@@ -670,6 +671,17 @@ dependencies = [
  "plist",
  "regex",
  "sha2",
+]
+
+[[package]]
+name = "beringia-perf"
+version = "0.1.0"
+dependencies = [
+ "beringia-shots",
+ "clap",
+ "flate2",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]

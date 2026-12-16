@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The desktop window's frame rate: new frames shown a second, logged once a second, and the line at the end that
-//! tools/debug/rates.py reads ("beringia-windows: N frames in S s: R fps", the WSLg viewer's line before it).
+//! beringia perf rates reads ("beringia-windows: N frames in S s: R fps", the WSLg viewer's line before it).
 
 /// The end line.
 pub fn end_line(frames: u64, seconds: f64) -> String {

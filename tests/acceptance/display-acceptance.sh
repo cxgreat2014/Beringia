@@ -72,7 +72,7 @@ say "boot args: $BERINGIA_BOOT_ARGS"
 # ---- the display side: the boot must never be headless ---------------------------------------------
 # The desktop's window, gpud, the relay and the sound, as beringia desktop starts them (beringia display),
 # the window with --view-only (nothing typed here reaches macOS; it opens behind the focused window) and --fps (its rate
-# each second in windows-acceptance.log; tools/debug/rates.py reads its last line). Checked before the boot, so that a
+# each second in windows-acceptance.log; beringia perf rates reads its last line). Checked before the boot, so that a
 # run never boots with no window.
 why=$("$BERINGIA_CLI" display prereq 2>&1) || { say "$why"; exit 1; }
 side_t0=$(date +%s)

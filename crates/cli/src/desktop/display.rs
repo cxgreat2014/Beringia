@@ -454,7 +454,7 @@ impl Side {
 
     /// End the side (after the run's stop): gpud and audiod, the relay (it ends when gpud goes; its waiter may still be
     /// waiting), then the window, asked to close (WM_CLOSE) so that it writes its last line (its frame count,
-    /// tools/debug/rates.py), forced after 5 s.
+    /// beringia perf rates), forced after 5 s.
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let inst = self.paths.instance;

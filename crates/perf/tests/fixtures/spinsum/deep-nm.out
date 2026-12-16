@@ -1,0 +1,39 @@
+samples 78 (1 per ms on a CPU): kernel 49 (62.8%), user 29
+
+== processes by samples: total, kernel share
+     78  100.0%  kernel  63%  WindowServer
+
+== kernel self time by function
+     15   30.6%  kext@0xffffff7f81234000
+      6   12.2%  _unix_syscall64
+      5   10.2%  _bzero
+      5   10.2%  _mach_msg_overwrite_trap
+      5   10.2%  _hndl_unix_scall64_b
+      4    8.2%  thread_block_reason (kernel.development 
+      3    6.1%  _ipc_kmsg_send
+      2    4.1%  _idle_thread
+      2    4.1%  _hndl_unix_scall64
+      1    2.0%  0xfffffffffffffffff0
+      1    2.0%  no address here at all, a long kernel fr
+
+== the way into the kernel (first kernel frames), self samples below it
+     30   61.2%  _hndl_unix_scall64_b > _unix_syscall64 > _mach_msg_overwrite_trap
+      6   12.2%  _hndl_unix_scall64_b > _unix_syscall64
+      5   10.2%  _hndl_unix_scall64_b
+      4    8.2%  _hndl_unix_scall64_b > _unix_syscall64 > thread_block_reason (kernel.development 
+      2    4.1%  _idle_thread
+      2    4.1%  _hndl_unix_scall64
+
+== user self time by binary
+     12   41.4%  WindowServer
+      9   31.0%  libobjc.A.dylib
+      5   17.2%  ?
+      3   10.3%  CoreFoundation
+
+== user self time by function
+     12   41.4%  WindowServer  over count
+      5   17.2%  libobjc.A.dylib  objc_msgSend
+      4   13.8%  libobjc.A.dylib  after weird
+      3   10.3%  ?  ???
+      3   10.3%  CoreFoundation  CFRunLoopRun
+      2    6.9%  ?  WSUpdate

@@ -1,0 +1,14 @@
+bench: roundtrip n 1000 median 812.5 us p95 1210.25 us p99 2002.125 us
+noise bench:	submit  n 10 median 1.0005 us p95 2 us p99 3.25 us tail
+2026-12-13 12:00:01 kernel XCM PERF buffers n=16 mean=0.5 ms p50<=0.25 ms p95<=1.0 ms p99<=9999999999999 ms max=120.0 ms bins=0,1,2,3,4,5,0,0,0,0,0,0,0,0,0,1
+{"timestamp": "x", "message": "XCM PERF commit n=4 mean=2.5 ms p50<=2.0 ms p95>100.0 ms max=3.0 ms"}
+  {"message": "XCM PERF commit n=6 mean=1.5 ms p50<=1.0 ms p95<=2.0 ms max=4.0 ms"}
+{"message": 5, "x": "XCM PERF "}
+[1, "XCM PERF "]
+{"bad json XCM PERF 
+["XCM PERF list"]
+{"note": "XCM PERF nomessage"}
+{"message": null, "m": "XCM PERF "}
+[9] BUDGET wait_completed n=5 mean=1.000 ms p50<=0.750 ms p95<=2.000 ms p99>100.000 ms max=150.0 ms
+[9] BUDGET wait_completed n=7 mean=2.5 ms p50<=1.000 ms p95<=4.000 ms p99>100.000 ms max=8.0 ms
+[9] BUDGET wait_completed n=0 mean=0 ms p50<=0 ms p95<=0 ms p99>0 ms max=0 ms

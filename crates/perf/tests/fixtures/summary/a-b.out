@@ -1,0 +1,7 @@
+| measurement | run-a | run-b |
+|---|---|---|
+| idle | 0.4/s (0.5-0.2), CPUs 12% | 0.5/s (0.2), CPUs 10% |
+| scroll | 61.0/s (51.0-50.0) |  |
+| typing | 49.2 / 80.3 ms | 39.0 / 70.0 ms (2 timed out) |
+| pagedown | no change | 139.0 / 150.0 ms (1 timed out) |
+| video |  | 24.0/s (23.9) |

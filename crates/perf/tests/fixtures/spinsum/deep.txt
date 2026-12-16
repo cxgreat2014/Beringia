@@ -1,0 +1,30 @@
+Process:          WindowServer [100]
+  Thread 0x9
+  50  thread_start + 1 (libsystem_pthread.dylib + 10) [0x7ff800001000]
+    50  _pthread_start + 2 (libsystem_pthread.dylib + 20) [0x7ff800002000]
+      45  mach_msg2_trap + 10 (libsystem_kernel.dylib + 30) [0x7ff800003000]
+       *45  hndl_unix_scall64 + 22 (kernel.development + 1000) [0xffffff8000201000]
+         *40  unix_syscall64 + 100 (kernel.development + 2000) [0xffffff8000202000]
+           *30  mach_msg_overwrite_trap + 1 (kernel.development + 3000) [0xffffff8000203000]
+             *25  ipc_kmsg_send + 1 (kernel.development + 4000) [0xffffff8000204000]
+               *20  BeringiaFramebuffer::flush + 1 (BeringiaFramebuffer + 50) [0xffffff7f81234567]
+                 *5  bzero + 1 (kernel.development + 5000) [0xffffff8000999999]
+               *1  ??? [0xfffffffffffffffff0]
+               *1  no address here at all, a long kernel frame description
+           *4  thread_block_reason (kernel.development + 6000)
+      3  ??? (???) [0x1234]
+      2  WSUpdate (in SkyLight) + 3 [0x5678]
+  Thread 0x10
+  7  objc_msgSend + 1 (libobjc.A.dylib + 1) [0x1]
+  *2  idle_thread + 1 (kernel.development + 7000) [0xffffff8000207000]
+weird line in between
+  4  after weird + 1 (libobjc.A.dylib + 1) [0x2]
+  5  CFRunLoopRun + 1 (CoreFoundation + 1) [0x3]
+	3  tabbed (x + 1) [0x4]
+     *2  ??? (<X> + 5) [0x00ffffff8000200010]
+
+Process:          WindowServer [101]
+  Thread 0x11
+  9  WSMain + 1 (WindowServer + 1) [0x5]
+    9  WSMain + 1 (WindowServer + 1) [0x5]
+      12  over count + 1 (WindowServer + 1) [0x6]

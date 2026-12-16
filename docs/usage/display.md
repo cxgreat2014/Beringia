@@ -61,7 +61,7 @@ boot and writes each phase to the run's `phases.log` when it is reached:
 launchd starts the channel's daemon 12 to 17 s into the boot, after its own services, so `windowserver` is reported
 then, a few seconds after WindowServer started; `login` and `desktop` are reported as they happen. In run
 `20261212-043157` the watcher said kernel at 2.8 s, windowserver at 12.0 s, login at 16.9 s and desktop at 19.9 s after
-the modules; the same run's logs (`tools/perf/boot-timeline.py`) have WindowServer's first line at 6.4 s, the login
+the modules; the same run's logs (`beringia perf boot-timeline`) have WindowServer's first line at 6.4 s, the login
 at 18.7 s (loginwindow's `CreateAndSwitch`; the console was the user's about 2 s before it), the Dock at 19.3 s, Finder at 19.4 s and loginwindow's `LoginComplete` at 23.4 s. A boot
 that has not reached the desktop after `DESKTOP_BOOT_TIMEOUT` seconds (default 600) is ended, with the phase it
 stopped before.
@@ -206,24 +206,25 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   flushing the whole screen 240 times a second raised Chrome's Page Down latency from 49 to 139 ms. Then read
   without them: `BERINGIA_PERF_NO_FLUSH=1` for `chrome-set.sh`, `--no-flush` for fbperf by hand. The two views are
   coherent without the flush when both are write-back.
-- Where a boot's time goes: `tools/perf/boot-timeline.py RUN_DIR` puts the run's console, its harvested unified log
+- Where a boot's time goes: `beringia perf boot-timeline RUN_DIR` puts the run's console, its harvested unified log
   (`macos-logs/`), the loader's statistics and, with `--frames` and `--gpud-log`, the screenshots and the presents on
   one clock, the guest's `mach_absolute_time`: when the kernel, launchd, WindowServer, loginwindow (each login state),
   the Dock and the Finder came, when loginwindow reached `LoginComplete` (the desktop usable), how busy the hosted CPUs
   were in each stretch and who wrote the log there. `--json`, and `--table A.json B.json ...` for several runs side
-  by side. A phase no source shows is printed as missing, never as 0.
+  by side; `--marks` gives the milestones in the form `beringia perf ktsum --marks` takes. A phase no source shows is
+  printed as missing, never as 0.
 - Who uses the CPUs during a boot: `sudo tools/perf/boot-record.sh [ktrace|stacks|light] [OUT_DIR]` boots the customer
   entry once and leaves a record in OUT_DIR, `summary.txt` first. `light` disturbs least (macOS's `top`, `vm_stat` and
   `iostat` once a second over the console channel, the loader's idle share per CPU every 5 s, Linux's `top`); `stacks`
   adds a `spindump` of the whole system and `fs_usage`; `ktrace` boots with XNU's kernel trace and kperf's sampler in
   the boot-args (scheduling, execs, disk requests and a stack per CPU every millisecond from the kernel's start), and
-  `tools/perf/ktsum.py` (second by second: who had the CPUs, execs, disk) and `tools/perf/spinsum.py` (processes, kernel
+  `beringia perf ktsum` (second by second: who had the CPUs, execs, disk) and `beringia perf spinsum` (processes, kernel
   functions, the way into the kernel, user binaries) read the result. The trace costs CPU time itself: compare
   milestones between `light` records only, and between series, not single boots (the same image's boots differ by
   about 5 s). Method and a first reading: [research/2026-12-12-boot-record.md](../research/2026-12-12-boot-record.md).
 - What a host call costs: boot-arg `beringia_hcstats=1` (hosted patch 0063) makes XNU time every host call's round
   trip and print a line per kind every 30 s; `beringia_xnu.ko stats_timing=1` (writable: `echo 1 >
-  /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `tools/perf/hcstats.py
+  /sys/module/beringia_xnu/parameters/stats_timing`) times the loader's handling of the same calls; `beringia perf hcstats
   RUN_DIR [FIRST [LAST]]` puts the two side by side, and the difference is the world switch. Both off by default.
   The lazy timer (hosted patch 0064, on by default; `beringia_lazytimer=0` turns it off) leaves out the timer
   programming that the host's armed timer already covers.
@@ -246,8 +247,8 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   `trace.txt`). A hosted CPU's thread counts as busy in Linux for all the time it is in XNU, whatever XNU does there.
 - `tools/perf/macos-top.sh` samples `top` inside macOS during a run (a probe:
   `BERINGIA_CHROME_EXTRA_PATCH='"$BERINGIA_CLI" image patch probe-daemon org.beringia.top tools/perf/macos-top.sh "$MNT"'`;
-  after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `tools/perf/topsum.py LOG`
-  lists the busiest processes per sample and on average. `tools/perf/summary.py RUN_DIR...` puts several runs'
+  after the run `tools/debug/run-files.sh RUN_ID /var/tmp/org.beringia.top.log`), and `beringia perf topsum LOG`
+  lists the busiest processes per sample and on average. `beringia perf summary RUN_DIR...` puts several runs'
   numbers side by side. The numbers so far are in [the 2026-12-02 performance record](../research/2026-12-02-performance-and-limits.md#performance).
 
 ## Metal on the host's GPU for one process (ADR 0008, stage 0)

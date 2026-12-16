@@ -1,0 +1,5 @@
+{"time": "2026-12-02T10:00:00", "label": "base-idle", "mode": "rate", "seconds": 30.0, "fps": 0.25, "ups": 0.5, "est_fps": 0.4, "hosted_busy_pct": [], "hosted_busy_mean_pct": 12.5}
+{"time": "2026-12-02T10:00:00", "label": "base-scroll", "mode": "rate", "seconds": 30.0, "fps": 49.75, "ups": 50.25, "est_fps": 60.05, "hosted_busy_pct": [], "hosted_busy_mean_pct": 75.5}
+{"label": "base-typing", "mode": "latency", "trials": 10, "timeouts": 0, "latency_ms": {"n": 10, "median": 49.25, "p10": 1.0, "p90": 80.35, "p99": 9.0, "max": 9.5, "mean": 3.0}}
+{"label": "base-pagedown", "mode": "latency", "trials": 10, "timeouts": 3, "latency_ms": {"n": 10, "median": null, "p10": 1.0, "p90": null, "p99": 9.0, "max": 9.5, "mean": 3.0}}
+{"time": "2026-12-02T10:00:00", "label": "base-scroll", "mode": "rate", "seconds": 30.0, "fps": 50.0, "ups": 51.0, "est_fps": 61.0, "hosted_busy_pct": [], "hosted_busy_mean_pct": null}

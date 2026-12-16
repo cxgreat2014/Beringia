@@ -1,0 +1,28 @@
+samples 78 (1 per ms on a CPU): kernel 49 (62.8%), user 29
+
+== processes by samples: total, kernel share
+     78  100.0%  kernel  63%  WindowServer
+
+== kernel self time by function
+     15   30.6%  kext@0xffffff7f81234000
+      6   12.2%  0xffffff8000202000
+      5   10.2%  0xffffff8000999999
+
+== the way into the kernel (first kernel frames), self samples below it
+     30   61.2%  0xffffff8000201000 > 0xffffff8000202000 > 0xffffff8000203000
+      6   12.2%  0xffffff8000201000 > 0xffffff8000202000
+      5   10.2%  0xffffff8000201000
+
+== user self time by binary
+     12   41.4%  WindowServer
+      9   31.0%  libobjc.A.dylib
+      5   17.2%  ?
+      3   10.3%  CoreFoundation
+
+== user self time by function
+     12   41.4%  WindowServer  over count
+      5   17.2%  libobjc.A.dylib  objc_msgSend
+      4   13.8%  libobjc.A.dylib  after weird
+      3   10.3%  ?  ???
+      3   10.3%  CoreFoundation  CFRunLoopRun
+      2    6.9%  ?  WSUpdate

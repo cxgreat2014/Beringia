@@ -8,8 +8,8 @@
 #                     trace_typefilter= (the scheduler, kperf's samples, dyld, process and disk events) and kperf=
 #                     (a kernel and a user stack of every CPU each millisecond, osfmk/kperf/kperf.c). The buffer does
 #                     not wrap: it holds the boot's first 35 s or so. After the desktop it is written out in macOS
-#                     (ktrace dump -E), read there by spindump, and copied out. tools/perf/ktsum.py gives the boot
-#                     second by second (who had the CPUs, execs, disk requests); tools/perf/spinsum.py gives where the
+#                     (ktrace dump -E), read there by spindump, and copied out. beringia perf ktsum gives the boot
+#                     second by second (who had the CPUs, execs, disk requests); beringia perf spinsum gives where the
 #                     samples were taken (processes, kernel functions, the way into the kernel, user binaries).
 #   stacks            nothing in the boot-args; from the console channel's first answer (launchd starts its daemon 12
 #                     to 17 s in) as root: spindump of the whole system (40 s, a sample every 50 ms), fs_usage of the
@@ -28,7 +28,7 @@
 #   BOOT_RECORD_TRACE_ARGS   the boot-args of the ktrace mode (default: trace=8000000
 #                            trace_typefilter=C0x25,S0x0140,C0x1f,S0x0401,S0x0302 kperf=0xf@1000000)
 #   BOOT_RECORD_MARKS        ktsum's --marks, NAME=SECONDS,... on the guest's clock (default: launchd, WindowServer,
-#                            the login, the Dock and LoginComplete as boot-timeline.py found them)
+#                            the login, the Dock and LoginComplete as beringia perf boot-timeline found them)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -139,21 +139,17 @@ echo "$run" > "$out/run-id"
 : > "$out/run-files.log"
 for f in $files; do "$root/tools/debug/run-files.sh" "$run" "/var/tmp/bootrec/$f" >> "$out/run-files.log" 2>&1 || true; done
 for f in "$rd"/files/var_tmp_bootrec_*; do [ ! -e "$f" ] || mv "$f" "$out/${f##*/var_tmp_bootrec_}"; done
-python3 -I "$root/tools/perf/boot-timeline.py" "$rd" > "$out/timeline.txt" 2>&1 || true
-python3 -I "$root/tools/perf/boot-timeline.py" --json "$rd" > "$out/timeline.json" 2> /dev/null || true
+"$BERINGIA_CLI" perf boot-timeline "$rd" > "$out/timeline.txt" 2>&1 || true
+"$BERINGIA_CLI" perf boot-timeline --json "$rd" > "$out/timeline.json" 2> /dev/null || true
 grep -E 'xnu: (cpu [0-9]+:|handling)|kernel tracing started' "$rd/console.log" > "$out/loader-stats.txt" 2> /dev/null || true
 kernel=$BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 m=$(cat "$out/modules-epoch")
-marks=${BOOT_RECORD_MARKS-$(python3 -I -c '
-import json, sys
-ev = json.load(open(sys.argv[1]))["events"]
-names = (("launchd", "launchd"), ("windowserver", "WindowServer"), ("autologin", "login"), ("dock", "Dock"), ("desktop", "LoginComplete"))
-print(",".join("%s=%.2f" % (n, ev[k]["g"]) for k, n in names if ev.get(k, {}).get("g") is not None))' "$out/timeline.json" 2> /dev/null)}
+marks=${BOOT_RECORD_MARKS-$("$BERINGIA_CLI" perf boot-timeline --marks "$rd" 2> /dev/null)}
 {
 	echo "boot record ($mode): run $run, $out"
 	echo "== the phases desktop.sh saw, seconds since the modules"
 	grep -E 'BERINGIA_PHASE|macOS is up' "$out/desktop.log" | awk -v m="$m" '{ printf "%7.2f %s\n", $1 - m, substr($0, index($0, " ") + 1) }' | cut -c1-100
-	echo "== the same boot from its logs (tools/perf/boot-timeline.py; the guest's clock)"
+	echo "== the same boot from its logs (beringia perf boot-timeline; the guest's clock)"
 	sed -n -e 1p -e '/^阶段/,/^$/p' "$out/timeline.txt"
 	echo "== the loader: idle share of each hosted CPU, 5 s windows"
 	sed -n 's/.*xnu: cpu \([0-9]*\): [0-9.]* s, idle \([0-9.]*\)%.*/\1 \2/p' "$out/loader-stats.txt" |
@@ -162,17 +158,17 @@ print(",".join("%s=%.2f" % (n, ev[k]["g"]) for k, n in names if ev.get(k, {}).ge
 	awk '/^== top/ { s++ } $1 ~ /^[0-9]+$/ && NF >= 12 { c[$12] += $9 } END { for (k in c) if (c[k] / s >= 3) printf "%6.1f%% %s\n", c[k] / s, k }' "$out/linux-top.log" | sort -rn
 	if [ -s "$out/top.txt" ]; then
 		echo "== macOS: top"
-		python3 -I "$root/tools/perf/topsum.py" "$out/top.txt" 6 | tail -12
+		"$BERINGIA_CLI" perf topsum "$out/top.txt" 6 | tail -12
 	fi
 	if [ -s "$out/boot.ktrace" ]; then
-		echo "== the trace (tools/perf/ktsum.py)"
-		python3 -I "$root/tools/perf/ktsum.py" "$out/boot.ktrace" ${marks:+--marks "$marks"} 2>&1 | tee "$out/ktsum.txt"
+		echo "== the trace (beringia perf ktsum)"
+		"$BERINGIA_CLI" perf ktsum "$out/boot.ktrace" ${marks:+--marks "$marks"} 2>&1 | tee "$out/ktsum.txt"
 	fi
 	for f in spindump-ktrace.txt spindump.txt; do
 		[ -s "$out/$f" ] || continue
-		echo "== where the samples were taken ($f; tools/perf/spinsum.py)"
-		if [ -f "$kernel" ]; then python3 -I "$root/tools/perf/spinsum.py" "$out/$f" --kernel "$kernel" 2>&1 | tee "$out/spinsum.txt"
-		else python3 -I "$root/tools/perf/spinsum.py" "$out/$f" 2>&1 | tee "$out/spinsum.txt"; fi
+		echo "== where the samples were taken ($f; beringia perf spinsum)"
+		if [ -f "$kernel" ]; then "$BERINGIA_CLI" perf spinsum "$out/$f" --kernel "$kernel" 2>&1 | tee "$out/spinsum.txt"
+		else "$BERINGIA_CLI" perf spinsum "$out/$f" 2>&1 | tee "$out/spinsum.txt"; fi
 	done
 	if grep -qs 'Interrupted' "$out"/spindump*.out; then
 		echo "spindump was interrupted before its report was whole (the run ended first): raise BOOT_RECORD_SECONDS"

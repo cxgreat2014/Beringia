@@ -238,6 +238,13 @@ enum Command {
         #[command(subcommand)]
         command: DemoCommand,
     },
+    /// A run's records analysed: TOOL [ARGS] (boot-timeline, ktsum, spinsum, topsum, summary, hcstats, frame-budget,
+    /// rates, present-trace; `beringia perf` lists them, `beringia perf TOOL --help` gives a tool's arguments)
+    #[command(disable_help_flag = true)]
+    Perf {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Developer captures
     #[cfg(unix)]
     #[command(arg_required_else_help = true)]
@@ -1015,6 +1022,16 @@ pub fn main() -> ExitCode {
         Command::Demo {
             command: DemoCommand::Chrome { args },
         } => with_env(|env, sys| run::demo::run_chrome(env, sys, &args).map(|()| ExitCode::SUCCESS)),
+        Command::Perf { args } => match args.split_first() {
+            Some((tool, rest)) if tool != "-h" && tool != "--help" => {
+                let code = beringia_perf::main(tool, rest, &mut std::io::stdout().lock(), &mut std::io::stderr());
+                Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+            }
+            _ => {
+                print!("usage: beringia perf TOOL [ARGS]\n{}", beringia_perf::usage());
+                Ok(ExitCode::SUCCESS)
+            }
+        },
         #[cfg(unix)]
         Command::Debug {
             command: DebugCommand::BootVisual { runner, seconds },

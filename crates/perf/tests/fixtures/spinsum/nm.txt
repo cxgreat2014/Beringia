@@ -1,0 +1,13 @@
+ffffff8000200000 T _hndl_unix_scall64
+ffffff8000200000 t _a_alias
+ffffff8000201000 T _hndl_unix_scall64_b
+ffffff8000202000 t _unix_syscall64
+ffffff8000203000 S _mach_msg_overwrite_trap
+ffffff8000204000 s _ipc_kmsg_send
+ffffff8000205000 D _some_data
+ffffff8000206000 B _bss
+ffffff8000207000 Ts _idle_thread
+ffffff8000998000 T _bzero
+                 U _undefined
+ffffff8000300000 T
+0x0000_ffffff8000300000 T _underscored_hex

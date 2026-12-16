@@ -1,0 +1,21 @@
+samples 13 (1 per ms on a CPU): kernel 5 (38.5%), user 8
+
+== processes by samples: total, kernel share
+     10   76.9%  kernel  20%  sleep
+      3   23.1%  kernel 100%  launchd
+
+== kernel self time by function
+      3   60.0%  0xffffff8000200010
+      2   40.0%  0xffffff8000300010
+
+== the way into the kernel (first kernel frames), self samples below it
+      3   60.0%  0xffffff8000200010
+      2   40.0%  0xffffff8000200010 > 0xffffff8000300010
+
+== user self time by binary
+      4   50.0%  dyld
+      4   50.0%  sleep
+
+== user self time by function
+      4   50.0%  dyld  dyld4::bind()
+      4   50.0%  sleep  main

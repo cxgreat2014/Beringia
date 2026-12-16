@@ -13,7 +13,7 @@ beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] 
 `--vm` is `wslinfo --vm-id`. `--view-only`: nothing typed or clicked in its windows goes to macOS, and the desktop's
 window opens behind the focused one (a test's run). `--fps`: the desktop's rate each second in the log. It ends when the
 desktop's window is closed (0), after `--seconds`, or on an error (1); its last lines are
-`beringia-windows: N frames in S s: R fps` (`tools/debug/rates.py` reads it) and a summary.
+`beringia-windows: N frames in S s: R fps` (`beringia perf rates` reads it) and a summary.
 
 ## The frames
 

@@ -1,0 +1,37 @@
+84 events, 0.013 s to 2.904 s (29 events/s); 5 out of time order
+  class 0x01 subclass 0x40:       45 events (16/s)
+  class 0x07 subclass 0x01:       13 events (4/s)
+  class 0x03 subclass 0x02:       12 events (4/s)
+  class 0x07 subclass 0x00:       11 events (4/s)
+  class 0x05 subclass 0x00:        2 events (1/s)
+  class 0x04 subclass 0x01:        1 events (0/s)
+
+2 CPUs; 4 threads made, 7 execs, 4 process names
+
+== second by second: busy share of the CPUs, execs, threads made, disk MB read/written (requests), the five busiest
+  0 s  busy 100.0%  exec   3  thr    0  rd    0.0 MB (   0)  wr   0.0 MB (   0) | kernel_task 1935, xxxxxxxxxxxxxxxxxx 38
+  1 s  busy  89.4%  exec   3  thr    2  rd    0.0 MB (   1)  wr   0.0 MB (   2) | kernel_task 1787
+  2 s  busy  98.6%  exec   1  thr    2  rd    0.0 MB (   1)  wr   0.0 MB (   2) | kernel_task 1623, sh 147, xxxxxxxxxxxxxxxxxx 12
+
+== CPU time by process name over the trace: 5.5 s busy, 0.2 s idle
+    5345 ms   96.4%  execs    0  kernel_task
+     147 ms    2.7%  execs    1  sh
+      50 ms    0.9%  execs    3  xxxxxxxxxxxxxxxxxxxx
+
+== programs by the number of execs
+    3        50 ms  xxxxxxxxxxxxxxxxxxxx
+    1       147 ms  sh
+    1         0 ms  sleep
+    1         0 ms  orphan
+
+== between the marks: seconds, busy share, execs, MB read, the eight busiest (ms)
+start -> a: 0.99 s, busy 100.0%, 2 execs, 0 MB read | kernel_task 1935, xxxxxxxxxxxxxxxxxx 38
+a -> end: 1.90 s, busy 93.8%, 4 execs, 0 MB read | kernel_task 3410, sh 147, xxxxxxxxxxxxxxxxxx 12
+
+== disk requests by the process whose thread issued them: MB read (requests), MB written (requests)
+     0.0 MB (    0)      0.0 MB (    3)  kernel_task
+     0.0 MB (    1)      0.0 MB (    0)  (idle)
+     0.0 MB (    0)      0.0 MB (    1)  sh
+     0.0 MB (    1)      0.0 MB (    0)  xxxxxxxxxxxxxxxxxxxx
+
+== disk request latency, ms: 4 requests, mean 12.28, p50 14.66, p90 16.75, p99 16.75, max 16.8

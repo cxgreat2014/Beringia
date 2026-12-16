@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The offline analysers of a run's records (were tools/perf/*.py and tools/debug/{rates,present_trace}.py; ADR 0015
+# step 9a): `beringia perf TOOL ARGS`.
+[package]
+name = "beringia-perf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+serde_json.workspace = true
+regex = "1"
+flate2 = "1"
+beringia-shots = { path = "../shots" }

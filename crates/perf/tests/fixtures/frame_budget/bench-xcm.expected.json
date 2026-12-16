@@ -1,0 +1,94 @@
+{
+  "frames": [],
+  "budgets": [
+    {
+      "name": "guest_buffers",
+      "windows": 1,
+      "n": 16,
+      "mean_ms": 0.5,
+      "max_ms": 120.0,
+      "bins": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "bin_edges_ms": [
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.0,
+        4.0,
+        6.94,
+        10.0,
+        16.67,
+        33.333,
+        50.0,
+        100.0,
+        "inf"
+      ],
+      "p50_ms": 0.25,
+      "p95_ms": "inf",
+      "p99_ms": "inf",
+      "percentiles": "whole-run bin upper bounds"
+    },
+    {
+      "name": "guest_commit",
+      "windows": 2,
+      "n": 10,
+      "mean_ms": 1.9,
+      "max_ms": 4.0,
+      "p50_worst_window_ms": 2.0,
+      "p95_worst_window_ms": "inf",
+      "p99_worst_window_ms": null,
+      "percentiles": "worst reported window; no whole-run percentile without bins"
+    },
+    {
+      "name": "wait_completed",
+      "windows": 2,
+      "n": 12,
+      "mean_ms": 1.875,
+      "max_ms": 150.0,
+      "p50_worst_window_ms": 1.0,
+      "p95_worst_window_ms": 4.0,
+      "p99_worst_window_ms": "inf",
+      "percentiles": "worst reported window; no whole-run percentile without bins"
+    }
+  ],
+  "display_counters": [],
+  "bench": [
+    {
+      "source": "bench-xcm.log",
+      "name": "roundtrip",
+      "n": 1000,
+      "median_ms": 0.8125,
+      "p95_ms": 1.21025,
+      "p99_ms": 2.002125
+    },
+    {
+      "source": "bench-xcm.log",
+      "name": "submit",
+      "n": 10,
+      "median_ms": 0.0010004999999999999,
+      "p95_ms": 0.002,
+      "p99_ms": 0.00325
+    }
+  ],
+  "frame_anchors": []
+}

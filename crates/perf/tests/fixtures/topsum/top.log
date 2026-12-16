@@ -1,0 +1,31 @@
+Processes: 512 total, 3 running, 509 sleeping, 2345 threads
+2026/12/02 10:00:00
+Load Avg: 2.10, 1.80, 1.50
+CPU usage: 0.00% user, 0.00% sys, 100.00% idle
+SharedLibs: 300M resident, 50M data, 20M linkedit.
+
+PID    COMMAND          %CPU TIME     #TH    STATE
+0      kernel_task      12.0 00:01.23 120/8  running
+Processes: 512 total, 3 running, 509 sleeping, 2345 threads
+2026/12/02 10:00:04
+Load Avg: 2.10, 1.80, 1.50
+CPU usage: 12.50% user, 8.33% sys, 79.16% idle
+SharedLibs: 300M resident, 50M data, 20M linkedit.
+
+PID    COMMAND          %CPU TIME     #TH    STATE
+0      kernel_task      10.0 00:01.23 120/8  running
+456    Google Chrome He 60.4 00:01.23 20/2   running
+123    WindowServer     25.3 00:01.23 12     sleeping
+901    iconservicesagent 150.5 00:01.23 3      running
+902    iconservicesagent 0.5  00:01.23 3      running
+77     mds              -    00:01.23 1      stuck
+Processes: 512 total, 3 running, 509 sleeping, 2345 threads
+2026/12/02 10:00:08
+Load Avg: 2.10, 1.80, 1.50
+SharedLibs: 300M resident, 50M data, 20M linkedit.
+
+PID    COMMAND          %CPU TIME     #TH    STATE
+0      kernel_task      2.5  00:01.23 120/8  running
+123    WindowServer     2.5  00:01.23 12     sleeping
+456    Google Chrome He 0.5  00:01.23 20/2   running
+79     short            1.0  00:01.23        
