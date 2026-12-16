@@ -6,10 +6,12 @@ value below was read on 2026-12-07 and comes with the command that produced it (
 from outputs shown here (such as a difference between two timestamps). A value that could not be read that way is
 marked "not verified (未核实)". To compare a later change against this baseline, rerun the same job
 (see "How the baseline was built and run") and diff the two `e2e/result.txt` files.
+Paths are written as the variables of [development/layout.md](development/layout.md#paths-in-the-documents),
+also inside quoted outputs; the machine that recorded them had the maintainer's values.
 
 ## The current milestone run
 
-**Run `20261207-012709` is the current milestone.** Its directory is `/mnt/c/Users/solar/xnu-work/runs/20261207-012709/`.
+**Run `20261207-012709` is the current milestone.** Its directory is `$BERINGIA_RUNS_DIR/20261207-012709/`.
 Because this document cites it, it belongs on the protection list of
 [ADR 0012](adr/0012-trees-branches-and-run-locations.md) (D6).
 `tools/docs/archive_runs.py` reads the run id from the bold line above and always keeps that run, also with
@@ -18,11 +20,11 @@ Because this document cites it, it belongs on the protection list of
 The old milestone run no longer exists:
 
 ```
-$ ls -d /mnt/c/Users/solar/xnu-work/runs/20261204-051045
-ls: cannot access '/mnt/c/Users/solar/xnu-work/runs/20261204-051045': No such file or directory
+$ ls -d $BERINGIA_RUNS_DIR/20261204-051045
+ls: cannot access '$BERINGIA_RUNS_DIR/20261204-051045': No such file or directory
 ```
 
-`ls /mnt/c/Users/solar/xnu-work/runs | wc -l` printed 94 before this run and 95 after it. In the same listing,
+`ls $BERINGIA_RUNS_DIR | wc -l` printed 94 before this run and 95 after it. In the same listing,
 `| head -1` prints the oldest run, `20261204-070157`, and `| tail -1` printed `20261206-145440` before this run. The only first-hand
 description of the old run still in the repository is `docs/research/2026-12-03-display-gate.md:455`. It says the run's
 framebuffer showed only the cursor (`lit=0.0 colours=6`).
@@ -36,18 +38,18 @@ run_id=20261207-012709
 date=2026-12-07T01:27:16+09:00
 host_kernel=6.18.58.1-microsoft-standard-WSL2
 beringia_rev=1d39069-dirty
-xnu_src=/home/solar/w/xnu-recover
+xnu_src=$BERINGIA_XNU_SRC
 xnu_rev=xnu-12377.1.9-69-g8f8a99e
 kernel_sha256=8b70fbc7652e8d508ad385817641653ef242bd8cb4116ddeb847b0ecaf8d566a
 carve=0x20000000:0xc0000000,0x400000000:0x100000000
 boot_args=-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1 rd=disk0 beringia_hide_preboot=1 beringia_no_coredump=1 beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1
-golden=/home/solar/beringia-work/assets/25A353/system.cryptex.img
+golden=$BERINGIA_WORK/assets/25A353/system.cryptex.img
 ncpus=4
 note=Chrome: https://www.baidu.com (...)
 ```
 
 - **The commit of the build** was `ac927e0` on `work-144hz`. The build script printed `date -Is` and
-  `git rev-parse HEAD` as its first lines. From `/home/solar/beringia-work/logs/t6-baseline-build.log`:
+  `git rev-parse HEAD` as its first lines. From `$BERINGIA_WORK/logs/t6-baseline-build.log`:
   `== start 2026-12-07T01:26:15+09:00` and `build_rev=ac927e09ced4634123928bd7efab2f33a1ca078e branch=work-144hz`.
 - **The commit of the run** differs, because other work landed on `work-144hz` while the job ran:
   - The boot (`meta.txt`) recorded `beringia_rev=1d39069-dirty`.
@@ -78,7 +80,7 @@ note=Chrome: https://www.baidu.com (...)
 
   The job's id is not written here. It starts with its submit time in the same form as a run id, but no run has that
   id, so `tools/docs/check_evidence.py` would report it as a missing run. The marker's file name is that id, and so is
-  the name of the job's log in `/home/solar/beringia-work/runq/logs/`.
+  the name of the job's log in `$BERINGIA_WORK/runq/logs/`.
 
 ### The e2e result
 
@@ -109,7 +111,7 @@ PASS no-bluetooth-spin          173 failed lookups of com.apple.server.bluetooth
 SKIP crash-reports              none
 PASS chrome-requested-url       www.baidu.com in Chrome's log
 PASS no-crash-loops             no process with 3 or more crash reports
-passed 17, failed 0, known 0 (/mnt/c/Users/solar/xnu-work/runs/20261207-012709/e2e/result.txt)
+passed 17, failed 0, known 0 ($BERINGIA_RUNS_DIR/20261207-012709/e2e/result.txt)
 ```
 
 The result is **17 PASS, 0 FAIL, 0 KNOWN and 6 SKIP**. The skips are:
@@ -132,18 +134,18 @@ e2e frames, `dmesg.txt` and `console.log`, and the harvested macOS logs (`macos-
 |---|---|
 | macOS | 26.0, build 25A353 (`sw_vers` in the run: not verified (未核实); see below) |
 | XNU | tag xnu-12377.1.9, plus 69 Beringia patches: `xnu-12377.1.9-69-g8f8a99e` |
-| Host kernel | `6.18.58.1-microsoft-standard-WSL2`, built from `LINUX_KDIR=/home/solar/w/src/wsl-kernel` at tag `linux-msft-wsl-6.18.58.1` |
+| Host kernel | `6.18.58.1-microsoft-standard-WSL2`, built from `LINUX_KDIR=$LINUX_KDIR` at tag `linux-msft-wsl-6.18.58.1` |
 | clang | 21.1.8 (Ubuntu `clang-21`, installed 2026-11-24 and not changed since, per dpkg's log). It builds the host tools, and builds XNU and the kexts through the Darwin toolchain wrapper |
 | Mesa | 26.3.1 source trees for lavapipe (CPU Metal bundle) and dozen. That the binaries in use were built from them is not verified (未核实). Ubuntu's own Mesa is 25.2.8 |
-| WSL kernel | `.wslconfig` names `C:\\Users\\solar\\wsl-x86\\bzImage`, sha256 `a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4` |
+| WSL kernel | `.wslconfig` names `C:\\Users\\<you>\\wsl-x86\\bzImage`, sha256 `a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4` |
 
 The commands behind each row follow. `$BERINGIA_*` and `$LINUX_KDIR` are the values after `. scripts/lib/env.sh` in
-`/home/solar/wt/gpu-main`.
+`~/wt/gpu-main`.
 
 ### macOS build
 
 ```
-$ ls /home/solar/beringia-work/assets
+$ ls $BERINGIA_WORK/assets
 25A353
 $ grep -n '"MACOS_BUILD"' crates/core/src/rules.rs
 21:: "${MACOS_BUILD:=25A353}"
@@ -154,7 +156,7 @@ $ grep -A1 -E 'ProductBuildVersion|ProductVersion' $BERINGIA_ASSETS/final-root/S
 	<string>26.0</string>
 ```
 
-The run booted `golden=/home/solar/beringia-work/assets/25A353/system.cryptex.img` (`meta.txt`).
+The run booted `golden=$BERINGIA_WORK/assets/25A353/system.cryptex.img` (`meta.txt`).
 
 **`sw_vers` inside the run: not verified (未核实).** The e2e test runs `sw_vers` only over ssh, and ssh was skipped
 (no `BERINGIA_SSH_KEY`). Two things the run did record agree with 25A353:
@@ -180,26 +182,26 @@ The run booted `golden=/home/solar/beringia-work/assets/25A353/system.cryptex.im
 $ grep -n -E '"XNU_(TAG|COMMIT)"' crates/core/src/rules.rs
 17:: "${XNU_TAG:=xnu-12377.1.9}"                                  # macOS 26.0, build 25A353
 18:: "${XNU_COMMIT:=f6217f891ac0bb64f3d375211650a4c1ff8ca1ea}"
-$ git -C /home/solar/w/xnu-recover rev-parse 'xnu-12377.1.9^{commit}'
+$ git -C $BERINGIA_XNU_SRC rev-parse 'xnu-12377.1.9^{commit}'
 f6217f891ac0bb64f3d375211650a4c1ff8ca1ea
-$ git -C /home/solar/w/xnu-recover describe --tags --long; git -C /home/solar/w/xnu-recover rev-parse HEAD
+$ git -C $BERINGIA_XNU_SRC describe --tags --long; git -C $BERINGIA_XNU_SRC rev-parse HEAD
 xnu-12377.1.9-69-g8f8a99e
 8f8a99e49981d8e174ae3832438f477d5b791dc5
-$ git -C /home/solar/w/xnu-recover rev-list --count xnu-12377.1.9..HEAD; grep -v '^#' patches/xnu/series | grep -c .
+$ git -C $BERINGIA_XNU_SRC rev-list --count xnu-12377.1.9..HEAD; grep -v '^#' patches/xnu/series | grep -c .
 69
 69
 ```
 
-The run's `meta.txt` has `xnu_src=/home/solar/w/xnu-recover` and `xnu_rev=xnu-12377.1.9-69-g8f8a99e`. That value is
+The run's `meta.txt` has `xnu_src=$BERINGIA_XNU_SRC` and `xnu_rev=xnu-12377.1.9-69-g8f8a99e`. That value is
 `git describe` of the source directory. Only timestamps show whether the kernel binary was built from exactly that
 tree. The kernel is 40 s newer than the source's last commit, and no source file is newer than the kernel:
 
 ```
-$ git -C /home/solar/w/xnu-recover log -1 --format=%ci
+$ git -C $BERINGIA_XNU_SRC log -1 --format=%ci
 2026-12-02 17:29:17 +0900
 $ stat -c '%y %s' $BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 2026-12-02 17:29:57.138990667 +0900 28556256
-$ find /home/solar/w/xnu-recover -path /home/solar/w/xnu-recover/.git -prune -o -type f \
+$ find $BERINGIA_XNU_SRC -path $BERINGIA_XNU_SRC/.git -prune -o -type f \
     -newer $BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped -print | wc -l
 0
 ```
@@ -208,7 +210,7 @@ One difference with this repository was recorded and not fixed. Compared with th
 `EXTERNAL_HEADERS/beringia/abi.h`, this repository's `native/include/beringia/abi.h` has 12 added lines and 1 changed line:
 
 ```
-$ diff /home/solar/w/xnu-recover/EXTERNAL_HEADERS/beringia/abi.h native/include/beringia/abi.h | grep -E '^[0-9]'
+$ diff $BERINGIA_XNU_SRC/EXTERNAL_HEADERS/beringia/abi.h native/include/beringia/abi.h | grep -E '^[0-9]'
 220a221,232
 224c236
 ```
@@ -227,7 +229,7 @@ $ uname -r; uname -v
 6.18.58.1-microsoft-standard-WSL2
 #2 SMP PREEMPT_DYNAMIC Tue Nov 24 07:31:08 CST 2026
 $ grep -n '^LINUX_KDIR' local.env
-9:LINUX_KDIR=/home/solar/w/src/wsl-kernel
+9:LINUX_KDIR=$LINUX_KDIR
 $ git -C $LINUX_KDIR describe --tags --long --dirty; git -C $LINUX_KDIR rev-parse HEAD; git -C $LINUX_KDIR tag --points-at HEAD
 linux-msft-wsl-6.18.58.1-0-ga98917192
 a989171929bed4ea681be8d77333845ce1c1732a
@@ -253,7 +255,7 @@ Ubuntu clang version 21.1.8 (++20251221032922+2078da43e25a-1~exp1~20251221153059
 $ /usr/bin/ld64.lld-21 --version
 Ubuntu LLD 21.1.8
 $ readlink $BERINGIA_TOOLCHAIN/binx86/target-clang     # the compiler of XNU and the kexts
-/home/solar/w/dvm/compat/xnu-linux/linux/darwin-tool.py
+$BERINGIA_DROIDVM/compat/xnu-linux/linux/darwin-tool.py
 $ python3 -c '...' $BERINGIA_TOOLCHAIN/binx86/linux-toolchain.json   # its "clang", "appleclang", "native_compile"
 clang = "/usr/lib/llvm-21/bin/clang"
 appleclang = null
@@ -280,7 +282,7 @@ $ cat $BERINGIA_WORK/gpu/src/mesa/VERSION $BERINGIA_WORK/gpu/dzn/src/mesa/VERSIO
 26.3.1
 26.3.1
 $ sha256sum $BERINGIA_WORK/gpu/build/mesa-26.3.1.tar.xz
-4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961  /home/solar/beringia-work/gpu/build/mesa-26.3.1.tar.xz
+4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961  $BERINGIA_WORK/gpu/build/mesa-26.3.1.tar.xz
 $ dpkg-query -W -f='${Package} ${Version}\n' libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0
 libegl-mesa0 25.2.8-0ubuntu0.24.04.5
 libgl1-mesa-dri 25.2.8-0ubuntu0.24.04.5
@@ -312,16 +314,16 @@ The following are not verified (未核实):
 `.wslconfig` was read only:
 
 ```
-$ grep -n -i -E '^\s*kernel' /mnt/c/Users/solar/.wslconfig
-2:kernel=C:\\Users\\solar\\wsl-x86\\bzImage
+$ grep -n -i -E '^\s*kernel' /mnt/c/Users/<you>/.wslconfig
+2:kernel=C:\\Users\\<you>\\wsl-x86\\bzImage
 5:kernelCommandLine=memmap=3G$0x20000000 memmap=4G$0x400000000 nopti ibt=off nmi_watchdog=0
-$ sha256sum /mnt/c/Users/solar/wsl-x86/bzImage $LINUX_KDIR/arch/x86/boot/bzImage
-a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4  /mnt/c/Users/solar/wsl-x86/bzImage
-a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4  /home/solar/w/src/wsl-kernel/arch/x86/boot/bzImage
-$ stat -c '%y %s %n' /mnt/c/Users/solar/wsl-x86/bzImage $LINUX_KDIR/arch/x86/boot/bzImage
-2026-11-24 10:49:41.317377800 +0900 15811584 /mnt/c/Users/solar/wsl-x86/bzImage
-2026-11-24 08:31:44.981200109 +0900 15811584 /home/solar/w/src/wsl-kernel/arch/x86/boot/bzImage
-$ file /mnt/c/Users/solar/wsl-x86/bzImage
+$ sha256sum /mnt/c/Users/<you>/wsl-x86/bzImage $LINUX_KDIR/arch/x86/boot/bzImage
+a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4  /mnt/c/Users/<you>/wsl-x86/bzImage
+a2e0f38b7b54b643cd8c4cf2b1955bfb8c3d536b88e122849d068f1ba41758e4  $LINUX_KDIR/arch/x86/boot/bzImage
+$ stat -c '%y %s %n' /mnt/c/Users/<you>/wsl-x86/bzImage $LINUX_KDIR/arch/x86/boot/bzImage
+2026-11-24 10:49:41.317377800 +0900 15811584 /mnt/c/Users/<you>/wsl-x86/bzImage
+2026-11-24 08:31:44.981200109 +0900 15811584 $LINUX_KDIR/arch/x86/boot/bzImage
+$ file /mnt/c/Users/<you>/wsl-x86/bzImage
 ... bzImage, version 6.18.58.1-microsoft-standard-WSL2 (solar@DESKTOP-P4O9GTV) #2 SMP PREEMPT_DYNAMIC Tue Nov 24 07:31:08 CST 2026, ...
 ```
 
@@ -334,7 +336,7 @@ is 3 GiB, 0x100000000 is 4 GiB).
 
 ## How the baseline was built and run
 
-The build was done as `solar`, in `/home/solar/wt/gpu-main` (branch `work-144hz`, ADR 0012), at `ac927e0`. It follows
+The build was done as `solar`, in `~/wt/gpu-main` (branch `work-144hz`, ADR 0012), at `ac927e0`. It follows
 the steps that `docs/usage.md` ("Running Google Chrome") and the "Before:" header of `beringia demo chrome` name:
 
 ```sh
@@ -345,7 +347,7 @@ tools/macos/build.sh         # cgprobe and the other macOS-side probes
 tools/beringia/build.sh      # beringia-chand, for the console-channel check (beringia-exec)
 ```
 
-The build log is `/home/solar/beringia-work/logs/t6-baseline-build.log`. All five steps ended with `-- rc=0` there,
+The build log is `$BERINGIA_WORK/logs/t6-baseline-build.log`. All five steps ended with `-- rc=0` there,
 and the build script ended with `== end 2026-12-07T01:26:47+09:00 rc=0`. The warnings in the log:
 
 ```
@@ -360,14 +362,14 @@ The script ran `sha256sum` on its outputs (from the log):
 ```
 cf5119c387d80d2c0f3f7d795bc782dea4fbc364c605612e9d66f74a0b3dbd48  native/linux/host/beringia_host.ko
 9271fae959af73bdda02090564a3314306d9e94b4c22f3ad6f9ce40d917b1c8d  native/linux/loader/beringia_xnu.ko
-8b70fbc7652e8d508ad385817641653ef242bd8cb4116ddeb847b0ecaf8d566a  /home/solar/beringia-work/wt/gpu-main/build/kc/prelinkedkernel
-309f03e66499aa41ff871367337f089d4c26c4a6316c4d999af8a1fec56397b4  /home/solar/beringia-work/wt/gpu-main/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
+8b70fbc7652e8d508ad385817641653ef242bd8cb4116ddeb847b0ecaf8d566a  $BERINGIA_BUILD/kc/prelinkedkernel
+309f03e66499aa41ff871367337f089d4c26c4a6316c4d999af8a1fec56397b4  $BERINGIA_BUILD/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 ```
 
 Then one run-queue job ran as root, without building:
 
 ```sh
-bash /mnt/c/Users/solar/Desktop/ws/Beringia/r0/runq.sh submit --name t6-baseline --cwd /home/solar/wt/gpu-main \
+bash /mnt/c/Users/<you>/Desktop/ws/Beringia/r0/runq.sh submit --name t6-baseline --cwd ~/wt/gpu-main \
   --timeout 5400 -- env BERINGIA_NO_BUILD=1 tests/e2e/chrome-desktop.sh
 ```
 

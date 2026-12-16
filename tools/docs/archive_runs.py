@@ -19,7 +19,9 @@ first: copy to <dest>/.<id>.archive-tmp (each file's sha256 taken as it is read)
 source (the same paths, types, file sizes and link targets, and the source unchanged meanwhile), hash every
 copied file again and compare, rename the copy to <dest>/<id>, then delete the source. Each moved id gets the
 line "<id> <dest>/<id>（移动于 <date>[，<note>]）" in docs/runs-archived.txt (the list check_evidence.py
-reads): a line already there for the id is replaced, never repeated. The first failure stops the moves; the
+reads), with <dest> written as $BERINGIA_ARCHIVE/... when it is under the directory that variable names, so the
+list does not hold one machine's paths (docs/development/layout.md): a line already there for the id is replaced,
+never repeated. The first failure stops the moves; the
 runs moved before it stay recorded.
 
 With --include-cited a run that the docs cite is no longer kept for that reason alone: it moves unless it is
@@ -280,6 +282,17 @@ def _copy_tree(src, dst):
     return digests
 
 
+def shown_path(path):
+    """path as docs/runs-archived.txt writes it: $BERINGIA_ARCHIVE/<rest> when it is under $BERINGIA_ARCHIVE."""
+    archive = os.environ.get("BERINGIA_ARCHIVE", "")
+    if not archive:
+        return path
+    root, real = os.path.realpath(archive), os.path.realpath(path)
+    if real != root and os.path.commonpath([root, real]) == root:
+        return "$BERINGIA_ARCHIVE/" + os.path.relpath(real, root)
+    return path
+
+
 def check_dest(dest):
     """Raises UsageError unless the archive root (--dest's parent) exists and, for a --dest under MOUNT_ROOT/<x>/,
     MOUNT_ROOT/<x> is a mount point (its drive is there)."""
@@ -467,7 +480,7 @@ def run(args):
 
     for rid in todo:
         final = os.path.join(dest, rid)
-        line = f"{rid} {final}（移动于 {date}{note}）"
+        line = f"{rid} {shown_path(final)}（移动于 {date}{note}）"
         try:
             use = in_use(runs_dir, rid, _jobs(args.runq))
         except (OSError, UsageError) as e:

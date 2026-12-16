@@ -4,7 +4,7 @@
 Where Beringia is going and in what order. The architecture is in [architecture.md](architecture.md); milestones and
 their exit criteria are in [../ROADMAP.md](../ROADMAP.md); open problems are in [current-issues.md](current-issues.md).
 A run id that is not in the runs directory is listed, with where it is, in [runs-archived.txt](runs-archived.txt);
-most such runs are archived whole in `/mnt/e/beringia-archive/runs/<id>/`. Those from before 2026-12-04 were found on
+most such runs are archived whole in `$BERINGIA_ARCHIVE/runs/<id>/`. Those from before 2026-12-04 were found on
 D: on 2026-12-07; what rests on them (screenshots, e2e results, console) is as recorded then and was not re-checked.
 
 ## Goal: parity with xnulinux
@@ -54,19 +54,19 @@ before it is pushed.
 
 This section merges the 2026-12-03 rewrite made in the Windows checkout (kept in git:
 `git show rescue/windows-20261206/wip:docs/plan.md`); the table is of 2026-12-07 and the cells that name a later day
-were brought up to it. Work happens on `main` in `/home/solar/wt/gpu-main`
+were brought up to it. Work happens on `main` in `~/wt/gpu-main`
 ([ADR 0012](adr/0012-trees-branches-and-run-locations.md)). The order is by what a user notices first, then by what
 makes the next capability cheaper. The baseline to compare against is [baseline.md](baseline.md); each open problem's
 evidence is in [current-issues.md](current-issues.md).
 
 | # | Capability a user feels | Check | State (2026-12-07, unless the cell names a later day) |
 |---|---|---|---|
-| 1 | A smooth desktop: 144 Hz, drag and scroll, input | presents > 0; at least 55 capture frames a second for 60 s on the way (`tests/gpu/route-c-e2e.py`, the capture-agent gate); then 144 new frames a second at 1920x1080 ([../ROADMAP.md](../ROADMAP.md#goal-144-hz)); input to pixels < 50 ms | 🔨 presents flow, and the capture averages 27 to 38 frames a second (display acceptance runs `20261209-115515`, `20261209-120701` and, on 2026-12-12, `20261212-124404`: 35.6 and 36.9); on 2026-12-06 it was 6.8 and 12.6 (`/home/solar/beringia-work/p1/evidence-20261206-025613/summary.txt:5`, `:10`) |
+| 1 | A smooth desktop: 144 Hz, drag and scroll, input | presents > 0; at least 55 capture frames a second for 60 s on the way (`tests/gpu/route-c-e2e.py`, the capture-agent gate); then 144 new frames a second at 1920x1080 ([../ROADMAP.md](../ROADMAP.md#goal-144-hz)); input to pixels < 50 ms | 🔨 presents flow, and the capture averages 27 to 38 frames a second (display acceptance runs `20261209-115515`, `20261209-120701` and, on 2026-12-12, `20261212-124404`: 35.6 and 36.9); on 2026-12-06 it was 6.8 and 12.6 (`$BERINGIA_WORK/p1/evidence-20261206-025613/summary.txt:5`, `:10`) |
 | 2 | Spotlight and desktop services do not crash | no mds crash loop with a Windows folder mounted; Spotlight up | 🔨 2026-12-12: with a Windows folder mounted over the network the e2e run `20261212-124954` passes `desktop-services-stable` and its crash reports are of three Control Center extensions alone, none of mds; it fails `no-crash-loops` on one of the three ([current-issues.md](current-issues.md)). A volume mounted after the boot, where mds crash-looped on the single-volume image (job `20261202-024912-apps-674187`), has not been tried on the container image; Spotlight itself not checked |
 | 3 | Install and run real apps: Xcode, CLT, Homebrew, pkg, DMG | `xcodebuild`; `brew install`; a pkg and a DMG install | ⬜ depends on 2 |
 | 4 | Sound | macOS's sound on Windows' speakers, clean | ✅ 2026-12-13 for output: e2e run `20261212-185010` `sound-plays`; the user listened on the customer entry (run `20261213-000911`): WSLg's PulseAudio crackled, the Windows player (`beringia-sound.exe`, WASAPI) played clean, 0 underruns; no microphone |
 | 5 | Windows folders and Finder | Finder browses `/Volumes`; no mds loop | 🔨 2026-12-12: a Windows folder mounted over the network at `/Volumes/Desktop`, read 141.8 MB/s and write 193.0 MB/s (e2e run `20261212-124954`, `windows-share`). BeringiaFS, Windows folders without the network, is in git (`c561afe`, 2026-12-02); its speeds (85-92 MB/s in, 44-48 MB/s out) are from the 2026-12-03 rewrite, not re-checked. Finder not verified |
-| 7 | Two instances at once (throughput for every test); not needed any more (the user, 2026-12-15), no longer tested | five boots, 4/4 CPUs each, no failed CPU start | ✅ for the boots and the CPUs: the job's log (`/home/solar/beringia-work/runq/logs/20261203-123212-tboot-fix-5boots-76667.log`, runs `20261203-123215` to `20261203-131923`) has `boot-0` and `boot-1` PASS 5 of 5, `cpus-0` and `cpus-1` 10 of 10, `cpus-disjoint` 5 of 5, and no `Failed to start CPU`. The full test passed only in boot 4 (run `20261203-130745`, `passed 21, failed 0`): boots 1, 2, 3 and 5 ended rc=1 on Chrome checks (`chrome-share-submenu` and others), and boot 1 also had `FAIL nothing-left ip_forward`. On the container image the two-instance test's Safari check fails and each 3.5 GiB guest is at critical memory pressure ([current-issues.md](current-issues.md)) |
+| 7 | Two instances at once (throughput for every test); not needed any more (the user, 2026-12-15), no longer tested | five boots, 4/4 CPUs each, no failed CPU start | ✅ for the boots and the CPUs: the job's log (`$BERINGIA_WORK/runq/logs/20261203-123212-tboot-fix-5boots-76667.log`, runs `20261203-123215` to `20261203-131923`) has `boot-0` and `boot-1` PASS 5 of 5, `cpus-0` and `cpus-1` 10 of 10, `cpus-disjoint` 5 of 5, and no `Failed to start CPU`. The full test passed only in boot 4 (run `20261203-130745`, `passed 21, failed 0`): boots 1, 2, 3 and 5 ended rc=1 on Chrome checks (`chrome-share-submenu` and others), and boot 1 also had `FAIL nothing-left ip_forward`. On the container image the two-instance test's Safari check fails and each 3.5 GiB guest is at critical memory pressure ([current-issues.md](current-issues.md)) |
 | 8 | A service and a CLI, a 30-minute stress run, CI | the service restarts after a panic; 30 minutes with no panic or crash report; CI green | 🔨 CI since `f4a7365`, green not verified; the `beringia` CLI and the control panel (the capability table's Service row); the stress script (`tests/stress/desktop-30min.sh`) has not completed a run yet; no service |
 
 **Now (2026-12-15).** macOS 26.5.1 (25F80) is the system every entry boots ([ADR 0016](adr/0016-macos-26-5-1.md)),

@@ -116,7 +116,7 @@ WSL writes the VM's kernel console (`.wslconfig` `debugConsoleLogFile`) to one f
 WSL appends to it at every VM start (120 boots, 2.9 GB from 2026-11-26 to 2026-12-07). `beringia.exe wsl restart`,
 the one way to restart WSL on purpose, rotates it between the shutdown and the start: the old file becomes
 `logs\wsl-console-<yyyyMMdd-HHmmss>.log`, the newest such file stays in `logs\`, the older ones go to
-`E:\beringia-archive\console-logs\` once WSL is up again (written through and checked on the disk before they leave C:;
+`--archive-dir` (default `E:\beringia-archive\console-logs`) once WSL is up again (written through and checked on the disk before they leave C:;
 not while `%USERPROFILE%\xnu-work\console-archive.hold` exists). runq-service also rotates it when it finds WSL down
 (after a crash or the watchdog's shutdown) and starts it again. A VM that resets and is started again at once by
 something else is not rotated then; the next rotation takes those bytes too. A run directory gets only the run's part

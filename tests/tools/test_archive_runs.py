@@ -34,6 +34,10 @@ def git(cwd, *args):
 
 class ArchiveRunsTest(unittest.TestCase):
     def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BERINGIA_ARCHIVE", None)  # the lines name --dest as it is, unless a test sets it
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -394,6 +398,21 @@ class ArchiveRunsTest(unittest.TestCase):
         text = self.archived.read_text(encoding="utf-8")
         self.assertEqual(text.count(f"\n{R1} "), 1)
         self.assertIn(self.line(R1, "Task 11"), text)
+
+    def test_apply_writes_the_archive_variable(self):
+        os.environ["BERINGIA_ARCHIVE"] = str(self.dest.parent)
+        rc, out, err = self.cli("--apply", "--note", "Task 10", R1)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.archived.read_text(encoding="utf-8"),
+                         HEADER + OLD_LINE + f"{R1} $BERINGIA_ARCHIVE/runs/{R1}（移动于 {self.today}，Task 10）\n")
+        import check_evidence
+        self.assertIn(R1, check_evidence.load_archived(str(self.repo)))
+
+    def test_a_dest_outside_the_archive_is_written_as_it_is(self):
+        os.environ["BERINGIA_ARCHIVE"] = str(self.root / "elsewhere")
+        rc, out, err = self.cli("--apply", "--note", "Task 10", R1)
+        self.assertEqual(rc, 0, err)
+        self.assertIn(self.line(R1), self.archived.read_text(encoding="utf-8"))
 
     def failed_copy_stops_and_keeps_source(self, corrupt):
         """R2's copy is corrupted (corrupt(path of the copied data.bin)) after its data.bin is written."""

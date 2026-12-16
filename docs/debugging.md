@@ -382,7 +382,7 @@ arguments and stack pointer are stored, 2 after the switch back before they are 
 Linux's CR3 with XNU's CS, 8 in the switch back on XNU's CR3 with Linux's CS. A software NMI goes through the IDT as a
 real one does but does not block NMIs. `selftest_nmi=N` checks the four points without XNU.
 
-- Before (host `cf7ed91`, `red3d.sh` in `/home/solar/beringia-work/evidence/wedge-t3d/`). Run `20261207-162150`: one
+- Before (host `cf7ed91`, `red3d.sh` in `$BERINGIA_WORK/evidence/wedge-t3d/`). Run `20261207-162150`: one
   software NMI at point 1 of XNU CPU 1's next host call. Its D line is at `bh_dbg_nmi+0x70`; then 302 `Linux's NMI,
   forwarded` lines at that address in 0.32 s, each followed by Linux's `NMI: PCI system error (SERR) ... Dazed and
   confused`: the outer call ran as the nested call's `FORWARD_IRQ` 2, again and again (run `20261207-123157`'s
@@ -401,9 +401,9 @@ real one does but does not block NMIs. `selftest_nmi=N` checks the four points w
   all claimed, `wedge-check.sh 1` passed, and the stop's recall brought CPU 1 back; no `Uhhuh`, F line, soft lockup or
   stall. The self-tests `selftest_nmi=2000` (2 CPUs) and `selftest_nmi=4000` (4 CPUs, with a wedge and sleeps) held
   and claimed every one (the run queue's logs of jobs `wedge-3d-nmi-st` and `wedge-3d-nmi4-st`, 2026-12-07 16:35 and
-  16:36, in `/home/solar/beringia-work/runq/logs/`).
+  16:36, in `$BERINGIA_WORK/runq/logs/`).
 - 3c's first configuration again, `debug_early_nmis=20000` on every CPU from insmod (runs `20261207-163942` and
-  `20261207-173048`, `v13d.sh` in `/home/solar/beringia-work/evidence/wedge-t3d/`): 80,000 NMIs each, 8,400-8,800 of
+  `20261207-173048`, `v13d.sh` in `$BERINGIA_WORK/evidence/wedge-t3d/`): 80,000 NMIs each, 8,400-8,800 of
   them held in host calls' switches (all on the way in), 13,700-13,900 kernel lines in about 104 s (3c's attempt had
   23,772 D lines alone in its first 40 s and reset the VM), no soft lockup or stall, an orderly halt. In the second
   run six of the knob's NMIs came more than 2 ms after they were sent, were given up, and then reached XNU or Linux
@@ -427,7 +427,7 @@ What is left:
   host call, probes which TSS the TR holds (an IST1 gate's stack), then loads that TSS itself. Before the fix both
   CPUs took a #GP at their `ltr` and the probe found the second TSS already in TR; after it, the boot TSS until the
   test's own `ltr`, then the second (the run queue's logs of jobs `wedge-3d-f1-tr-red-st` and `wedge-3d-f1-tr-st`,
-  2026-12-07 18:37 and 18:38, in `/home/solar/beringia-work/runq/logs/`).
+  2026-12-07 18:37 and 18:38, in `$BERINGIA_WORK/runq/logs/`).
 
 `LINUX_KDIR` is the WSL2 kernel tree you built (`scripts/host/wsl-kernel.sh`). Paths are in `local.env` (git-ignored;
 absolute paths so they also work under sudo/root).
@@ -754,10 +754,10 @@ to `%USERPROFILE%\xnu-work\beringia.exe`, a Windows disk, so that it runs while 
 4. `wsl -d Ubuntu-24.04 -- true` (exit 2 if it fails), and a check that WSL made a new `wsl-console.log` and writes to
    it (exit 3 if not);
 5. only then, with WSL up and only after a restart that worked, the archive: only the newest rotated log stays on C:,
-   older ones go to `E:\beringia-archive\console-logs\`. A copy is written through (`FILE_FLAG_WRITE_THROUGH`, then
+   older ones go to `--archive-dir` (default `E:\beringia-archive\console-logs`). A copy is written through (`FILE_FLAG_WRITE_THROUGH`, then
    flushed to the disk) and checked by its size and by a SHA-256 read past the Windows cache (`FILE_FLAG_NO_BUFFERING`:
    E: is a USB disk with write caching, and a read-back from the cache would not show that the bytes reached it); only
-   then is the C: file deleted. It stays on C:, with a warning, when `E:\beringia-archive` is missing, a copy differs,
+   then is the C: file deleted. It stays on C:, with a warning, when the archive directory's parent is missing, a copy differs,
    or 600 s pass (`--archive-seconds`); nothing is copied with `--no-archive` or while
    `%USERPROFILE%\xnu-work\console-archive.hold` exists (its first line, the reason, is logged): create that file to
    keep the restarts off E:. `beringia.exe wsl archive-logs` is this step alone.
@@ -780,7 +780,7 @@ run, writes `console_check=ok` or `console_check=FAIL ...` into `meta.txt` (a wa
 another run's begin marker of the same instance before the run's own in `console.log`).
 
 Runs from before `b13d9a9` held whole copies of the log, 2-3 GB each. On 2026-12-07 all 119 such copies of 100 MB or
-more were cut down: the 11 in C:'s runs directory (30,036,819,286 bytes freed) and the 108 in `E:\beringia-archive\runs`
+more were cut down: the 11 in C:'s runs directory (30,036,819,286 bytes freed) and the 108 in `$BERINGIA_ARCHIVE/runs`
 (224,977,576,815 bytes freed; 2,615,348,415 bytes kept there). A copy is cut only if it is byte for byte a prefix of the
 log (the SHA-256 of the whole file against that of the log's prefix of the same length; all 119 were); it then keeps
 only the bytes that no smaller copy has, so that each byte is kept once, in the copy of the first run that had it, and
@@ -788,7 +788,7 @@ the kept bytes of all 119 join up from byte 0 to byte 2,815,461,811 of the log. 
 `beringia-dedupe: ...`, says which bytes of the log the file holds (with their SHA-256 and the whole copy's), in which
 run's copy the bytes before them are, and where the log went; a copy of the same size as an earlier one keeps only that
 line. A line number in such a file is the old one less the lines before its first byte, plus one. Every cut copy is in
-`E:\beringia-archive\console-logs\run-console-dedupe-20261207.tsv`. The log itself (rotated by `wsl-restart.ps1` at
+`$BERINGIA_ARCHIVE/console-logs/run-console-dedupe-20261207.tsv`. The log itself (rotated by `wsl-restart.ps1` at
 17:52 that day; `wsl-restart.log` names the file) still holds all of these bytes.
 
 ## The watchdog

@@ -1,11 +1,11 @@
 # Run ids whose directory is not in the runs directory, and where each went or what is left of it.
 # One "<run-id> <where>" per line; tools/docs/check_evidence.py accepts a run id listed here.
-# The archive is /mnt/e/beringia-archive (E:\beringia-archive, a USB disk); until 2026-12-07 it was
+# The archive is $BERINGIA_ARCHIVE, the maintainer's cold-data drive (a USB disk, E:; docs/development/layout.md); until 2026-12-07 it was
 # D:\beringia-archive, and it was moved to E: that day with the rest of the project's old data on D: (see below).
-# First lookup, 2026-12-07, with `ls -d <dir>/<id>*` per id (never a recursive scan) in /mnt/c/Users/solar/xnu-work/runs,
-# /home/solar/beringia-work/runs, the archive (then on D:), its macos-logs/ and r0/archive (Windows checkout); an id
+# First lookup, 2026-12-07, with `ls -d <dir>/<id>*` per id (never a recursive scan) in $BERINGIA_RUNS_DIR,
+# $BERINGIA_WORK/runs, the archive (then on D:), its macos-logs/ and r0/archive (Windows checkout); an id
 # still not found was also looked up in each subdirectory of the archive and of r0/archive/historical, in
-# /home/solar/beringia-work/evidence and in D:\beringia-backup-20261206 (since deleted). It found, for most ids, only
+# $BERINGIA_WORK/evidence and in D:\beringia-backup-20261206 (since deleted). It found, for most ids, only
 # the macOS unified log the archive keeps per run in macos-logs/<id>/ (the docs marked those ids ‡) or nothing (†).
 # Second lookup, 2026-12-07, an inventory of the whole of D: (its top-level directories, then each one that belongs to
 # Beringia): the run directories of 47 of those ids were in D:\xnu-work\runs (343 runs, 2026-11-26..12-04),
@@ -13,439 +13,439 @@
 # and the archive's runs/, macos-logs/ and macos25A353-intel/, were copied to E: with robocopy, compared entry by entry
 # (relative path and size of every file and directory) and only then deleted from D:
 # (docs/research/2026-12-07-cleanup-record.md §6). A found id's line now reads
-# "<id> /mnt/e/beringia-archive/runs/<id>（原在 <D: 上的位置>，2026-12-07 移到 E:）", naming the <id>-i1 directory of a
+# "<id> $BERINGIA_ARCHIVE/runs/<id>（原在 <D: 上的位置>，2026-12-07 移到 E:）", naming the <id>-i1 directory of a
 # second instance too where there is one; the docs no longer mark those ids. The unified logs stay in
-# /mnt/e/beringia-archive/macos-logs/<id>/.
+# $BERINGIA_ARCHIVE/macos-logs/<id>/.
 # "<id> 已不存在（未找到副本，检查于 2026-12-07）": nothing of the run was found by either lookup; the docs that cite it
 # say it is gone.
-# For most looked-up ids /home/solar/beringia-work/runs/<id> (and <id>-i1 for a second instance) exists but is an
+# For most looked-up ids $BERINGIA_WORK/runs/<id> (and <id>-i1 for a second instance) exists but is an
 # empty directory (0 entries on 2026-12-07), which is not a copy.
 # Three ids are not runs (two run-queue job ids and an evidence directory); their line says where they point.
 # Third lookup, 2026-12-07 (after the move to E:): every other id that check_evidence.py still found dangling in all the
-# docs (*.md, *.html; 135 ids), with `ls -d` per id in /mnt/e/beringia-archive/runs (each directory found holds files),
-# its macos-logs/, /home/solar/beringia-work/runs, /home/solar/beringia-work/runq/done and logs/,
-# /mnt/c/Users/solar/xnu-work/boot-visual and /home/solar/beringia-work/evidence. 98 are runs that came from D: and are
-# in /mnt/e/beringia-archive/runs/<id>; 28 are runq job ids ("<id> <job log>（runq 作业日志，不是 run 目录）"); one is
+# docs (*.md, *.html; 135 ids), with `ls -d` per id in $BERINGIA_ARCHIVE/runs (each directory found holds files),
+# its macos-logs/, $BERINGIA_WORK/runs, $BERINGIA_WORK/runq/done and logs/,
+# $BERINGIA_WIN_DIR/boot-visual and $BERINGIA_WORK/evidence. 98 are runs that came from D: and are
+# in $BERINGIA_ARCHIVE/runs/<id>; 28 are runq job ids ("<id> <job log>（runq 作业日志，不是 run 目录）"); one is
 # a boot-visual directory, one an incident's time stamp and four the made-up ids of a plan's test code ("<id> 不是
 # run：..."); three were not found ("<id> 已不存在（...）"). The other runs that came from D: and that no doc cites are
-# not listed; they are in /mnt/e/beringia-archive/runs/<id>.
+# not listed; they are in $BERINGIA_ARCHIVE/runs/<id>.
 # Since 2026-12-07 the list also holds the runs moved by the retention rule of ADR 0012 D6 (the newest 10 runs, the
-# runs the docs cite and the baseline stay): "<id> /mnt/e/beringia-archive/runs/<id>（移动于 <date>，<note>）". The whole
+# runs the docs cite and the baseline stay): "<id> $BERINGIA_ARCHIVE/runs/<id>（移动于 <date>，<note>）". The whole
 # run directory is there; tools/docs/archive_runs.py copied it, compared the copy file by file (sizes, sha256) and only
 # then deleted the source, and wrote the line. These lines follow the looked-up ids, in the order the runs were moved.
 # The first 40 (note "Task 10") are the consolidation plan's Task 10: docs/research/2026-12-07-cleanup-record.md §2;
 # they were moved to D: and, later the same day, from D: to E: with the rest of the archive (§6).
-# The lines with the note "磁盘缓解 C:" (2026-12-07) were moved to /mnt/e/beringia-archive/runs/ under disk pressure
+# The lines with the note "磁盘缓解 C:" (2026-12-07) were moved to $BERINGIA_ARCHIVE/runs/ under disk pressure
 # (C: below 50 GiB), with archive_runs.py --include-cited: runs that the docs cite moved too (never the newest 10 or
 # the baseline), and the docs still cite them by id, which this list resolves: docs/research/2026-12-07-cleanup-record.md §5.
-20261126-212949 /mnt/e/beringia-archive/runs/20261126-212949（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261126-214058 /mnt/e/beringia-archive/runs/20261126-214058（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261126-224344 /mnt/e/beringia-archive/runs/20261126-224344（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261126-233250 /mnt/e/beringia-archive/runs/20261126-233250（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-001823 /mnt/e/beringia-archive/runs/20261127-001823（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-011005 /mnt/e/beringia-archive/runs/20261127-011005（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-012220 /mnt/e/beringia-archive/runs/20261127-012220（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-130943 /mnt/e/beringia-archive/runs/20261127-130943（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-142558 /mnt/e/beringia-archive/runs/20261127-142558（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-150801 /mnt/e/beringia-archive/runs/20261127-150801（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-151619 /mnt/e/beringia-archive/runs/20261127-151619（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-153054 /mnt/e/beringia-archive/runs/20261127-153054（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-155310 /mnt/e/beringia-archive/runs/20261127-155310（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261127-160330 /mnt/e/beringia-archive/runs/20261127-160330（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-021901 /mnt/e/beringia-archive/runs/20261128-021901（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-023734 /mnt/e/beringia-archive/runs/20261128-023734（原在 D:\xnu-work-archive，2026-12-07 移到 E:）
-20261128-035849 /mnt/e/beringia-archive/runs/20261128-035849（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-042946 /mnt/e/beringia-archive/runs/20261128-042946（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-051403 /mnt/e/beringia-archive/runs/20261128-051403（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-054029 /mnt/e/beringia-archive/runs/20261128-054029（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-062114 /mnt/e/beringia-archive/runs/20261128-062114（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-062407 /mnt/e/beringia-archive/runs/20261128-062407（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-064951 /mnt/e/beringia-archive/runs/20261128-064951（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-065558 /mnt/e/beringia-archive/runs/20261128-065558（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-065909 /mnt/e/beringia-archive/runs/20261128-065909（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-121204 /mnt/e/beringia-archive/runs/20261128-121204（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-121723 /mnt/e/beringia-archive/runs/20261128-121723（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-133311 /mnt/e/beringia-archive/runs/20261128-133311（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-133856 /mnt/e/beringia-archive/runs/20261128-133856（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-134517 /mnt/e/beringia-archive/runs/20261128-134517（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-140400 /mnt/e/beringia-archive/runs/20261128-140400（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-141144 /mnt/e/beringia-archive/runs/20261128-141144（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-143509 /mnt/e/beringia-archive/runs/20261128-143509（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-143954 /mnt/e/beringia-archive/runs/20261128-143954（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-145639 /mnt/e/beringia-archive/runs/20261128-145639（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-222241 /mnt/e/beringia-archive/runs/20261128-222241（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261126-212949 $BERINGIA_ARCHIVE/runs/20261126-212949（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261126-214058 $BERINGIA_ARCHIVE/runs/20261126-214058（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261126-224344 $BERINGIA_ARCHIVE/runs/20261126-224344（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261126-233250 $BERINGIA_ARCHIVE/runs/20261126-233250（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-001823 $BERINGIA_ARCHIVE/runs/20261127-001823（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-011005 $BERINGIA_ARCHIVE/runs/20261127-011005（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-012220 $BERINGIA_ARCHIVE/runs/20261127-012220（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-130943 $BERINGIA_ARCHIVE/runs/20261127-130943（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-142558 $BERINGIA_ARCHIVE/runs/20261127-142558（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-150801 $BERINGIA_ARCHIVE/runs/20261127-150801（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-151619 $BERINGIA_ARCHIVE/runs/20261127-151619（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-153054 $BERINGIA_ARCHIVE/runs/20261127-153054（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-155310 $BERINGIA_ARCHIVE/runs/20261127-155310（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261127-160330 $BERINGIA_ARCHIVE/runs/20261127-160330（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-021901 $BERINGIA_ARCHIVE/runs/20261128-021901（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-023734 $BERINGIA_ARCHIVE/runs/20261128-023734（原在 D:\xnu-work-archive，2026-12-07 移到 E:）
+20261128-035849 $BERINGIA_ARCHIVE/runs/20261128-035849（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-042946 $BERINGIA_ARCHIVE/runs/20261128-042946（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-051403 $BERINGIA_ARCHIVE/runs/20261128-051403（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-054029 $BERINGIA_ARCHIVE/runs/20261128-054029（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-062114 $BERINGIA_ARCHIVE/runs/20261128-062114（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-062407 $BERINGIA_ARCHIVE/runs/20261128-062407（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-064951 $BERINGIA_ARCHIVE/runs/20261128-064951（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-065558 $BERINGIA_ARCHIVE/runs/20261128-065558（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-065909 $BERINGIA_ARCHIVE/runs/20261128-065909（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-121204 $BERINGIA_ARCHIVE/runs/20261128-121204（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-121723 $BERINGIA_ARCHIVE/runs/20261128-121723（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-133311 $BERINGIA_ARCHIVE/runs/20261128-133311（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-133856 $BERINGIA_ARCHIVE/runs/20261128-133856（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-134517 $BERINGIA_ARCHIVE/runs/20261128-134517（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-140400 $BERINGIA_ARCHIVE/runs/20261128-140400（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-141144 $BERINGIA_ARCHIVE/runs/20261128-141144（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-143509 $BERINGIA_ARCHIVE/runs/20261128-143509（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-143954 $BERINGIA_ARCHIVE/runs/20261128-143954（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-145639 $BERINGIA_ARCHIVE/runs/20261128-145639（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-222241 $BERINGIA_ARCHIVE/runs/20261128-222241（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
 20261128-222257 已不存在（$BERINGIA_WORK/runs 下的一份磁盘副本，从未启动；检查于 2026-12-07）
-20261128-223921 /mnt/e/beringia-archive/runs/20261128-223921（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-224319 /mnt/e/beringia-archive/runs/20261128-224319（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261128-234915 /mnt/e/beringia-archive/runs/20261128-234915（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-000123 /mnt/e/beringia-archive/runs/20261129-000123（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-000838 /mnt/e/beringia-archive/runs/20261129-000838（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-132938 /mnt/e/beringia-archive/runs/20261129-132938（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-133424 /mnt/e/beringia-archive/runs/20261129-133424（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-171848 /mnt/e/beringia-archive/runs/20261129-171848（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-185216 /mnt/e/beringia-archive/runs/20261129-185216（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-185759 /mnt/e/beringia-archive/runs/20261129-185759（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-190732 /mnt/e/beringia-archive/runs/20261129-190732（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261129-201117 /mnt/e/beringia-archive/runs/20261129-201117（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261130-011526 /mnt/e/beringia-archive/runs/20261130-011526（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261130-090157 /mnt/e/beringia-archive/runs/20261130-090157（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261130-095123 /mnt/e/beringia-archive/runs/20261130-095123（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261130-101342 /mnt/e/beringia-archive/runs/20261130-101342（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-223921 $BERINGIA_ARCHIVE/runs/20261128-223921（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-224319 $BERINGIA_ARCHIVE/runs/20261128-224319（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261128-234915 $BERINGIA_ARCHIVE/runs/20261128-234915（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-000123 $BERINGIA_ARCHIVE/runs/20261129-000123（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-000838 $BERINGIA_ARCHIVE/runs/20261129-000838（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-132938 $BERINGIA_ARCHIVE/runs/20261129-132938（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-133424 $BERINGIA_ARCHIVE/runs/20261129-133424（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-171848 $BERINGIA_ARCHIVE/runs/20261129-171848（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-185216 $BERINGIA_ARCHIVE/runs/20261129-185216（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-185759 $BERINGIA_ARCHIVE/runs/20261129-185759（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-190732 $BERINGIA_ARCHIVE/runs/20261129-190732（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261129-201117 $BERINGIA_ARCHIVE/runs/20261129-201117（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261130-011526 $BERINGIA_ARCHIVE/runs/20261130-011526（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261130-090157 $BERINGIA_ARCHIVE/runs/20261130-090157（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261130-095123 $BERINGIA_ARCHIVE/runs/20261130-095123（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261130-101342 $BERINGIA_ARCHIVE/runs/20261130-101342（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
 20261201-000000 不是 run：docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md 测试代码里的示例 id
-20261201-031831 /mnt/e/beringia-archive/runs/20261201-031831（原在 D:\ws\evidence\runs，2026-12-07 移到 E:）
-20261201-050757 /mnt/e/beringia-archive/runs/20261201-050757（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-054038 /mnt/e/beringia-archive/runs/20261201-054038（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-061639 /mnt/e/beringia-archive/runs/20261201-061639（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-064340 /mnt/e/beringia-archive/runs/20261201-064340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-071305 /mnt/e/beringia-archive/runs/20261201-071305（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-102728 /mnt/e/beringia-archive/runs/20261201-102728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-103204 /mnt/e/beringia-archive/runs/20261201-103204（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-104554 /mnt/e/beringia-archive/runs/20261201-104554（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-105147 /mnt/e/beringia-archive/runs/20261201-105147（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-110216 /mnt/e/beringia-archive/runs/20261201-110216（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-111713 /mnt/e/beringia-archive/runs/20261201-111713（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-112742 /mnt/e/beringia-archive/runs/20261201-112742（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-115920 /mnt/e/beringia-archive/runs/20261201-115920（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-121334 /mnt/e/beringia-archive/runs/20261201-121334（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-130437 /mnt/e/beringia-archive/runs/20261201-130437（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-131712 /mnt/e/beringia-archive/runs/20261201-131712（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-132948 /mnt/e/beringia-archive/runs/20261201-132948（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-134702 /mnt/e/beringia-archive/runs/20261201-134702（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-135002 /mnt/e/beringia-archive/runs/20261201-135002（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-135358 /mnt/e/beringia-archive/runs/20261201-135358（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-211554 /mnt/e/beringia-archive/runs/20261201-211554（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-212511 /mnt/e/beringia-archive/runs/20261201-212511（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-213950 /mnt/e/beringia-archive/runs/20261201-213950（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-214939 /mnt/e/beringia-archive/runs/20261201-214939（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-220550 /home/solar/beringia-work/runq/logs/20261201-220550-console-chan-541725.log（runq 作业日志，不是 run 目录）
-20261201-221042 /mnt/e/beringia-archive/runs/20261201-221042 和 /mnt/e/beringia-archive/runs/20261201-221042-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-222634 /mnt/e/beringia-archive/runs/20261201-222634（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-225436 /mnt/e/beringia-archive/runs/20261201-225436 和 /mnt/e/beringia-archive/runs/20261201-225436-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-230126 /mnt/e/beringia-archive/runs/20261201-230126（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-231054 /mnt/e/beringia-archive/runs/20261201-231054 和 /mnt/e/beringia-archive/runs/20261201-231054-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-231308 /mnt/e/beringia-archive/runs/20261201-231308（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-232004 /mnt/e/beringia-archive/runs/20261201-232004 和 /mnt/e/beringia-archive/runs/20261201-232004-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-233146 /mnt/e/beringia-archive/runs/20261201-233146（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-234209 /mnt/e/beringia-archive/runs/20261201-234209（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-234915 /home/solar/beringia-work/runq/logs/20261201-234915-console-phase3-608616.log（runq 作业日志，不是 run 目录）
-20261201-234948 /mnt/e/beringia-archive/runs/20261201-234948（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261201-235820 /home/solar/beringia-work/runq/logs/20261201-235820-gpu-linux-613072.log（runq 作业日志，不是 run 目录）
+20261201-031831 $BERINGIA_ARCHIVE/runs/20261201-031831（原在 D:\ws\evidence\runs，2026-12-07 移到 E:）
+20261201-050757 $BERINGIA_ARCHIVE/runs/20261201-050757（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-054038 $BERINGIA_ARCHIVE/runs/20261201-054038（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-061639 $BERINGIA_ARCHIVE/runs/20261201-061639（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-064340 $BERINGIA_ARCHIVE/runs/20261201-064340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-071305 $BERINGIA_ARCHIVE/runs/20261201-071305（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-102728 $BERINGIA_ARCHIVE/runs/20261201-102728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-103204 $BERINGIA_ARCHIVE/runs/20261201-103204（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-104554 $BERINGIA_ARCHIVE/runs/20261201-104554（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-105147 $BERINGIA_ARCHIVE/runs/20261201-105147（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-110216 $BERINGIA_ARCHIVE/runs/20261201-110216（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-111713 $BERINGIA_ARCHIVE/runs/20261201-111713（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-112742 $BERINGIA_ARCHIVE/runs/20261201-112742（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-115920 $BERINGIA_ARCHIVE/runs/20261201-115920（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-121334 $BERINGIA_ARCHIVE/runs/20261201-121334（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-130437 $BERINGIA_ARCHIVE/runs/20261201-130437（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-131712 $BERINGIA_ARCHIVE/runs/20261201-131712（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-132948 $BERINGIA_ARCHIVE/runs/20261201-132948（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-134702 $BERINGIA_ARCHIVE/runs/20261201-134702（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-135002 $BERINGIA_ARCHIVE/runs/20261201-135002（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-135358 $BERINGIA_ARCHIVE/runs/20261201-135358（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-211554 $BERINGIA_ARCHIVE/runs/20261201-211554（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-212511 $BERINGIA_ARCHIVE/runs/20261201-212511（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-213950 $BERINGIA_ARCHIVE/runs/20261201-213950（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-214939 $BERINGIA_ARCHIVE/runs/20261201-214939（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-220550 $BERINGIA_WORK/runq/logs/20261201-220550-console-chan-541725.log（runq 作业日志，不是 run 目录）
+20261201-221042 $BERINGIA_ARCHIVE/runs/20261201-221042 和 $BERINGIA_ARCHIVE/runs/20261201-221042-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-222634 $BERINGIA_ARCHIVE/runs/20261201-222634（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-225436 $BERINGIA_ARCHIVE/runs/20261201-225436 和 $BERINGIA_ARCHIVE/runs/20261201-225436-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-230126 $BERINGIA_ARCHIVE/runs/20261201-230126（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-231054 $BERINGIA_ARCHIVE/runs/20261201-231054 和 $BERINGIA_ARCHIVE/runs/20261201-231054-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-231308 $BERINGIA_ARCHIVE/runs/20261201-231308（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-232004 $BERINGIA_ARCHIVE/runs/20261201-232004 和 $BERINGIA_ARCHIVE/runs/20261201-232004-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-233146 $BERINGIA_ARCHIVE/runs/20261201-233146（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-234209 $BERINGIA_ARCHIVE/runs/20261201-234209（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-234915 $BERINGIA_WORK/runq/logs/20261201-234915-console-phase3-608616.log（runq 作业日志，不是 run 目录）
+20261201-234948 $BERINGIA_ARCHIVE/runs/20261201-234948（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261201-235820 $BERINGIA_WORK/runq/logs/20261201-235820-gpu-linux-613072.log（runq 作业日志，不是 run 目录）
 20261202-000000 不是 run：docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md 测试代码里的示例 id
-20261202-000410 /mnt/e/beringia-archive/runs/20261202-000410（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-001127 /mnt/e/beringia-archive/runs/20261202-001127（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-001845 /mnt/e/beringia-archive/runs/20261202-001845（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-002732 /mnt/e/beringia-archive/runs/20261202-002732（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-022655 /home/solar/beringia-work/runq/logs/20261202-022655-gpu-linux-637063.log（runq 作业日志，不是 run 目录）
-20261202-022914 /mnt/e/beringia-archive/runs/20261202-022914（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-022936 /home/solar/beringia-work/runq/logs/20261202-022936-gpu-linux-644156.log（runq 作业日志，不是 run 目录）
-20261202-024130 /mnt/e/beringia-archive/runs/20261202-024130 和 /mnt/e/beringia-archive/runs/20261202-024130-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-024912 /home/solar/beringia-work/runq/logs/20261202-024912-apps-674187.log（runq 作业日志，不是 run 目录）
-20261202-030345 /mnt/e/beringia-archive/runs/20261202-030345（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-042207 /mnt/e/beringia-archive/runs/20261202-042207（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-074905 /home/solar/beringia-work/runq/logs/20261202-074905-fs-phase3b-214063.log（runq 作业日志，不是 run 目录）
-20261202-080606 /mnt/e/beringia-archive/runs/20261202-080606（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-081547 /mnt/e/beringia-archive/runs/20261202-081547（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-085728 /mnt/e/beringia-archive/runs/20261202-085728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-091312 /mnt/e/beringia-archive/runs/20261202-091312（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-093633 /mnt/e/beringia-archive/runs/20261202-093633（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-094552 /mnt/e/beringia-archive/runs/20261202-094552（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-102327 /mnt/e/beringia-archive/runs/20261202-102327（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-122233 /mnt/e/beringia-archive/runs/20261202-122233（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-125610 /mnt/e/beringia-archive/runs/20261202-125610（原在 D:\xnu-work-archive，2026-12-07 移到 E:）
-20261202-132201 /mnt/e/beringia-archive/runs/20261202-132201（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-133133 /mnt/e/beringia-archive/runs/20261202-133133（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-142305 /mnt/e/beringia-archive/runs/20261202-142305（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-144744 /mnt/e/beringia-archive/runs/20261202-144744（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-145412 /mnt/e/beringia-archive/runs/20261202-145412（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-151816 /mnt/e/beringia-archive/runs/20261202-151816（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-172253 /mnt/e/beringia-archive/runs/20261202-172253（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261202-181340 /mnt/e/beringia-archive/runs/20261202-181340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-000410 $BERINGIA_ARCHIVE/runs/20261202-000410（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-001127 $BERINGIA_ARCHIVE/runs/20261202-001127（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-001845 $BERINGIA_ARCHIVE/runs/20261202-001845（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-002732 $BERINGIA_ARCHIVE/runs/20261202-002732（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-022655 $BERINGIA_WORK/runq/logs/20261202-022655-gpu-linux-637063.log（runq 作业日志，不是 run 目录）
+20261202-022914 $BERINGIA_ARCHIVE/runs/20261202-022914（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-022936 $BERINGIA_WORK/runq/logs/20261202-022936-gpu-linux-644156.log（runq 作业日志，不是 run 目录）
+20261202-024130 $BERINGIA_ARCHIVE/runs/20261202-024130 和 $BERINGIA_ARCHIVE/runs/20261202-024130-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-024912 $BERINGIA_WORK/runq/logs/20261202-024912-apps-674187.log（runq 作业日志，不是 run 目录）
+20261202-030345 $BERINGIA_ARCHIVE/runs/20261202-030345（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-042207 $BERINGIA_ARCHIVE/runs/20261202-042207（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-074905 $BERINGIA_WORK/runq/logs/20261202-074905-fs-phase3b-214063.log（runq 作业日志，不是 run 目录）
+20261202-080606 $BERINGIA_ARCHIVE/runs/20261202-080606（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-081547 $BERINGIA_ARCHIVE/runs/20261202-081547（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-085728 $BERINGIA_ARCHIVE/runs/20261202-085728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-091312 $BERINGIA_ARCHIVE/runs/20261202-091312（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-093633 $BERINGIA_ARCHIVE/runs/20261202-093633（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-094552 $BERINGIA_ARCHIVE/runs/20261202-094552（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-102327 $BERINGIA_ARCHIVE/runs/20261202-102327（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-122233 $BERINGIA_ARCHIVE/runs/20261202-122233（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-125610 $BERINGIA_ARCHIVE/runs/20261202-125610（原在 D:\xnu-work-archive，2026-12-07 移到 E:）
+20261202-132201 $BERINGIA_ARCHIVE/runs/20261202-132201（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-133133 $BERINGIA_ARCHIVE/runs/20261202-133133（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-142305 $BERINGIA_ARCHIVE/runs/20261202-142305（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-144744 $BERINGIA_ARCHIVE/runs/20261202-144744（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-145412 $BERINGIA_ARCHIVE/runs/20261202-145412（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-151816 $BERINGIA_ARCHIVE/runs/20261202-151816（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-172253 $BERINGIA_ARCHIVE/runs/20261202-172253（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261202-181340 $BERINGIA_ARCHIVE/runs/20261202-181340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
 20261203-000000 不是 run：docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md 测试代码里的示例 id
-20261203-113315 /mnt/e/beringia-archive/runs/20261203-113315（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-123212 /home/solar/beringia-work/runq/logs/20261203-123212-tboot-fix-5boots-76667.log（runq 作业日志，不是 run 目录）
-20261203-123215 /mnt/e/beringia-archive/runs/20261203-123215 和 /mnt/e/beringia-archive/runs/20261203-123215-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-130745 /mnt/e/beringia-archive/runs/20261203-130745 和 /mnt/e/beringia-archive/runs/20261203-130745-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-131923 /mnt/e/beringia-archive/runs/20261203-131923 和 /mnt/e/beringia-archive/runs/20261203-131923-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-133128 /mnt/e/beringia-archive/runs/20261203-133128（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-140706 /mnt/e/beringia-archive/runs/20261203-140706（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-143506 /mnt/e/beringia-archive/runs/20261203-143506（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-150710 /mnt/e/beringia-archive/runs/20261203-150710（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-154953 /mnt/e/beringia-archive/runs/20261203-154953（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-164010 /mnt/e/beringia-archive/runs/20261203-164010（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-165423 /mnt/e/beringia-archive/runs/20261203-165423（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-170530 /mnt/e/beringia-archive/runs/20261203-170530（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-174937 /home/solar/beringia-work/runq/logs/20261203-174937-image-t22-validate7c-290105.log（runq 作业日志，不是 run 目录）
-20261203-180149 /mnt/e/beringia-archive/runs/20261203-180149（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-231227 /mnt/e/beringia-archive/runs/20261203-231227（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-232340 /mnt/e/beringia-archive/runs/20261203-232340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-233403 /mnt/e/beringia-archive/runs/20261203-233403（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-234700 /mnt/e/beringia-archive/runs/20261203-234700（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261203-235722 /mnt/e/beringia-archive/runs/20261203-235722（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-113315 $BERINGIA_ARCHIVE/runs/20261203-113315（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-123212 $BERINGIA_WORK/runq/logs/20261203-123212-tboot-fix-5boots-76667.log（runq 作业日志，不是 run 目录）
+20261203-123215 $BERINGIA_ARCHIVE/runs/20261203-123215 和 $BERINGIA_ARCHIVE/runs/20261203-123215-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-130745 $BERINGIA_ARCHIVE/runs/20261203-130745 和 $BERINGIA_ARCHIVE/runs/20261203-130745-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-131923 $BERINGIA_ARCHIVE/runs/20261203-131923 和 $BERINGIA_ARCHIVE/runs/20261203-131923-i1（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-133128 $BERINGIA_ARCHIVE/runs/20261203-133128（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-140706 $BERINGIA_ARCHIVE/runs/20261203-140706（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-143506 $BERINGIA_ARCHIVE/runs/20261203-143506（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-150710 $BERINGIA_ARCHIVE/runs/20261203-150710（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-154953 $BERINGIA_ARCHIVE/runs/20261203-154953（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-164010 $BERINGIA_ARCHIVE/runs/20261203-164010（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-165423 $BERINGIA_ARCHIVE/runs/20261203-165423（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-170530 $BERINGIA_ARCHIVE/runs/20261203-170530（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-174937 $BERINGIA_WORK/runq/logs/20261203-174937-image-t22-validate7c-290105.log（runq 作业日志，不是 run 目录）
+20261203-180149 $BERINGIA_ARCHIVE/runs/20261203-180149（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-231227 $BERINGIA_ARCHIVE/runs/20261203-231227（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-232340 $BERINGIA_ARCHIVE/runs/20261203-232340（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-233403 $BERINGIA_ARCHIVE/runs/20261203-233403（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-234700 $BERINGIA_ARCHIVE/runs/20261203-234700（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261203-235722 $BERINGIA_ARCHIVE/runs/20261203-235722（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
 20261204-000000 不是 run：docs/superpowers/plans/2026-12-05-build-artifact-hygiene.md 测试代码里的示例 id
-20261204-000002 /mnt/e/beringia-archive/runs/20261204-000002（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-001429 /mnt/e/beringia-archive/runs/20261204-001429（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-001647 /home/solar/beringia-work/runq/logs/20261204-001647-t13-t4steal-854259.log（runq 作业日志，不是 run 目录）
-20261204-002849 /home/solar/beringia-work/runq/logs/20261204-002849-t13-t4steal2-873646.log（runq 作业日志，不是 run 目录）
-20261204-002937 /mnt/e/beringia-archive/runs/20261204-002937（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-003116 /home/solar/beringia-work/runq/logs/20261204-003116-t13-t4planes-881771.log（runq 作业日志，不是 run 目录）
-20261204-003159 /mnt/e/beringia-archive/runs/20261204-003159（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-003449 /home/solar/beringia-work/runq/logs/20261204-003449-t13-machineattach-893261.log（runq 作业日志，不是 run 目录）
-20261204-004237 /mnt/e/beringia-archive/runs/20261204-004237（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-004420 /mnt/e/beringia-archive/runs/20261204-004420（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-005449 /mnt/e/beringia-archive/runs/20261204-005449（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-005920 /home/solar/beringia-work/runq/logs/20261204-005920-t13-nowrangler-946144.log（runq 作业日志，不是 run 目录）
-20261204-010553 /mnt/e/beringia-archive/runs/20261204-010553（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-012206 /home/solar/beringia-work/runq/logs/20261204-012206-t13-connects-991557.log（runq 作业日志，不是 run 目录）
-20261204-012231 /mnt/e/beringia-archive/runs/20261204-012231（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-014431 /home/solar/beringia-work/runq/logs/20261204-014431-t13-fbprobe-1017745.log（runq 作业日志，不是 run 目录）
-20261204-015510 /mnt/e/beringia-archive/runs/20261204-015510（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-015618 /home/solar/beringia-work/runq/logs/20261204-015618-t13-fbprobe3-1039613.log（runq 作业日志，不是 run 目录）
-20261204-020529 /mnt/e/beringia-archive/runs/20261204-020529（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-020740 /home/solar/beringia-work/runq/logs/20261204-020740-t13-onlineforce-1058392.log（runq 作业日志，不是 run 目录）
-20261204-025633 /mnt/e/beringia-archive/runs/20261204-025633（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-030725 /home/solar/beringia-work/runq/logs/20261204-030725-t13-useiop-1143923.log（runq 作业日志，不是 run 目录）
-20261204-031246 /home/solar/beringia-work/runq/logs/20261204-031246-t13-vendor-useiop-1153170.log（runq 作业日志，不是 run 目录）
-20261204-033453 /mnt/e/beringia-archive/runs/20261204-033453（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-034728 /mnt/e/beringia-archive/runs/20261204-034728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
-20261204-035059 /mnt/e/beringia-archive/runs/20261204-035059（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-000002 $BERINGIA_ARCHIVE/runs/20261204-000002（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-001429 $BERINGIA_ARCHIVE/runs/20261204-001429（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-001647 $BERINGIA_WORK/runq/logs/20261204-001647-t13-t4steal-854259.log（runq 作业日志，不是 run 目录）
+20261204-002849 $BERINGIA_WORK/runq/logs/20261204-002849-t13-t4steal2-873646.log（runq 作业日志，不是 run 目录）
+20261204-002937 $BERINGIA_ARCHIVE/runs/20261204-002937（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-003116 $BERINGIA_WORK/runq/logs/20261204-003116-t13-t4planes-881771.log（runq 作业日志，不是 run 目录）
+20261204-003159 $BERINGIA_ARCHIVE/runs/20261204-003159（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-003449 $BERINGIA_WORK/runq/logs/20261204-003449-t13-machineattach-893261.log（runq 作业日志，不是 run 目录）
+20261204-004237 $BERINGIA_ARCHIVE/runs/20261204-004237（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-004420 $BERINGIA_ARCHIVE/runs/20261204-004420（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-005449 $BERINGIA_ARCHIVE/runs/20261204-005449（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-005920 $BERINGIA_WORK/runq/logs/20261204-005920-t13-nowrangler-946144.log（runq 作业日志，不是 run 目录）
+20261204-010553 $BERINGIA_ARCHIVE/runs/20261204-010553（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-012206 $BERINGIA_WORK/runq/logs/20261204-012206-t13-connects-991557.log（runq 作业日志，不是 run 目录）
+20261204-012231 $BERINGIA_ARCHIVE/runs/20261204-012231（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-014431 $BERINGIA_WORK/runq/logs/20261204-014431-t13-fbprobe-1017745.log（runq 作业日志，不是 run 目录）
+20261204-015510 $BERINGIA_ARCHIVE/runs/20261204-015510（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-015618 $BERINGIA_WORK/runq/logs/20261204-015618-t13-fbprobe3-1039613.log（runq 作业日志，不是 run 目录）
+20261204-020529 $BERINGIA_ARCHIVE/runs/20261204-020529（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-020740 $BERINGIA_WORK/runq/logs/20261204-020740-t13-onlineforce-1058392.log（runq 作业日志，不是 run 目录）
+20261204-025633 $BERINGIA_ARCHIVE/runs/20261204-025633（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-030725 $BERINGIA_WORK/runq/logs/20261204-030725-t13-useiop-1143923.log（runq 作业日志，不是 run 目录）
+20261204-031246 $BERINGIA_WORK/runq/logs/20261204-031246-t13-vendor-useiop-1153170.log（runq 作业日志，不是 run 目录）
+20261204-033453 $BERINGIA_ARCHIVE/runs/20261204-033453（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-034728 $BERINGIA_ARCHIVE/runs/20261204-034728（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
+20261204-035059 $BERINGIA_ARCHIVE/runs/20261204-035059（原在 D:\xnu-work\runs，2026-12-07 移到 E:）
 20261204-051045 已不存在（未找到副本，检查于 2026-12-07）
-20261204-051535 已不存在（未找到副本，检查于 2026-12-07；/home/solar/beringia-work/runs/20261204-051535 是空目录）
-20261204-062246 已不存在（未找到副本，检查于 2026-12-07；/home/solar/beringia-work/runs/20261204-062246 是空目录）
-20261204-191702 /home/solar/beringia-work/runq/logs/20261204-191702-p0-chrome-socks-2074335.log（runq 作业日志，不是 run 目录）
-20261205-062555 /home/solar/beringia-work/runq/logs/20261205-062555-t1-144-timing-legacy-3602284.log（runq 作业日志，不是 run 目录）
-20261205-063413 /home/solar/beringia-work/runq/logs/20261205-063413-t2-144-fused-3619070.log（runq 作业日志，不是 run 目录）
-20261205-065244 /home/solar/beringia-work/runq/logs/20261205-065244-t3-144-upload-3647225.log（runq 作业日志，不是 run 目录）
-20261205-071112 /home/solar/beringia-work/runq/logs/20261205-071112-t5-144-pending5-28171.log（runq 作业日志，不是 run 目录）
-20261205-072115 /home/solar/beringia-work/runq/logs/20261205-072115-t6-144-pending30-42308.log（runq 作业日志，不是 run 目录）
-20261205-161509 /home/solar/beringia-work/runq/logs/20261205-161509-p1-gpu-gated-679799.log（runq 作业日志，不是 run 目录）
-20261205-161614 /home/solar/beringia-work/runq/logs/20261205-161614-p1-gpu-gated2-683226.log（runq 作业日志，不是 run 目录）
-20261206-013258 /home/solar/beringia-work/runq/logs/20261206-013258-p1-gpu-attribution-1132294.log（runq 作业日志，不是 run 目录）
-20261206-052328 /mnt/c/Users/solar/xnu-work/boot-visual/20261206-052328（scripts/run/boot-visual.sh 的逐秒截图目录，不是 run 目录；其 run 是 20261206-052329）
-20261206-145517 不是 run：run 20261206-145440 的 watchdog 事件时间（incident-20261206-145517.txt、console-20261206-145517.log 在 /mnt/e/beringia-archive/runs/20261206-145440/）
-20261207-011306 /home/solar/beringia-work/runq/logs/20261207-011306-t4-selftest-378325.log（runq 作业日志，不是 run 目录）
-20261207-012913 /home/solar/beringia-work/evidence/vail-20261207-012913（VAIL 探针的证据目录，不是 run 目录）
-20261204-070539 /mnt/e/beringia-archive/runs/20261204-070539（移动于 2026-12-07，Task 10）
-20261204-070844 /mnt/e/beringia-archive/runs/20261204-070844（移动于 2026-12-07，Task 10）
-20261204-072558 /mnt/e/beringia-archive/runs/20261204-072558（移动于 2026-12-07，Task 10）
-20261204-072910 /mnt/e/beringia-archive/runs/20261204-072910（移动于 2026-12-07，Task 10）
-20261204-075100 /mnt/e/beringia-archive/runs/20261204-075100（移动于 2026-12-07，Task 10）
-20261204-080927 /mnt/e/beringia-archive/runs/20261204-080927（移动于 2026-12-07，Task 10）
-20261204-083719 /mnt/e/beringia-archive/runs/20261204-083719（移动于 2026-12-07，Task 10）
-20261204-090107 /mnt/e/beringia-archive/runs/20261204-090107（移动于 2026-12-07，Task 10）
-20261204-095112 /mnt/e/beringia-archive/runs/20261204-095112（移动于 2026-12-07，Task 10）
-20261204-095947 /mnt/e/beringia-archive/runs/20261204-095947（移动于 2026-12-07，Task 10）
-20261204-100317 /mnt/e/beringia-archive/runs/20261204-100317（移动于 2026-12-07，Task 10）
-20261204-100900 /mnt/e/beringia-archive/runs/20261204-100900（移动于 2026-12-07，Task 10）
-20261204-101804 /mnt/e/beringia-archive/runs/20261204-101804（移动于 2026-12-07，Task 10）
-20261204-102543 /mnt/e/beringia-archive/runs/20261204-102543（移动于 2026-12-07，Task 10）
-20261204-103258 /mnt/e/beringia-archive/runs/20261204-103258（移动于 2026-12-07，Task 10）
-20261204-123024 /mnt/e/beringia-archive/runs/20261204-123024（移动于 2026-12-07，Task 10）
-20261204-155853 /mnt/e/beringia-archive/runs/20261204-155853（移动于 2026-12-07，Task 10）
-20261205-025105 /mnt/e/beringia-archive/runs/20261205-025105（移动于 2026-12-07，Task 10）
-20261205-025508 /mnt/e/beringia-archive/runs/20261205-025508（移动于 2026-12-07，Task 10）
-20261205-030822 /mnt/e/beringia-archive/runs/20261205-030822（移动于 2026-12-07，Task 10）
-20261205-033135 /mnt/e/beringia-archive/runs/20261205-033135（移动于 2026-12-07，Task 10）
-20261205-065247 /mnt/e/beringia-archive/runs/20261205-065247（移动于 2026-12-07，Task 10）
-20261205-144226 /mnt/e/beringia-archive/runs/20261205-144226（移动于 2026-12-07，Task 10）
-20261205-145719 /mnt/e/beringia-archive/runs/20261205-145719（移动于 2026-12-07，Task 10）
-20261205-150358 /mnt/e/beringia-archive/runs/20261205-150358（移动于 2026-12-07，Task 10）
-20261205-150951 /mnt/e/beringia-archive/runs/20261205-150951（移动于 2026-12-07，Task 10）
-20261205-151539 /mnt/e/beringia-archive/runs/20261205-151539（移动于 2026-12-07，Task 10）
-20261205-152133 /mnt/e/beringia-archive/runs/20261205-152133（移动于 2026-12-07，Task 10）
-20261205-153746 /mnt/e/beringia-archive/runs/20261205-153746（移动于 2026-12-07，Task 10）
-20261205-155032 /mnt/e/beringia-archive/runs/20261205-155032（移动于 2026-12-07，Task 10）
-20261205-155325 /mnt/e/beringia-archive/runs/20261205-155325（移动于 2026-12-07，Task 10）
-20261206-035242 /mnt/e/beringia-archive/runs/20261206-035242（移动于 2026-12-07，Task 10）
-20261206-040056 /mnt/e/beringia-archive/runs/20261206-040056（移动于 2026-12-07，Task 10）
-20261206-040922 /mnt/e/beringia-archive/runs/20261206-040922（移动于 2026-12-07，Task 10）
-20261206-041731 /mnt/e/beringia-archive/runs/20261206-041731（移动于 2026-12-07，Task 10）
-20261206-042539 /mnt/e/beringia-archive/runs/20261206-042539（移动于 2026-12-07，Task 10）
-20261206-045116 /mnt/e/beringia-archive/runs/20261206-045116（移动于 2026-12-07，Task 10）
-20261206-050135 /mnt/e/beringia-archive/runs/20261206-050135（移动于 2026-12-07，Task 10）
-20261206-050346 /mnt/e/beringia-archive/runs/20261206-050346（移动于 2026-12-07，Task 10）
-20261206-051024 /mnt/e/beringia-archive/runs/20261206-051024（移动于 2026-12-07，Task 10）
-20261206-144128 /mnt/e/beringia-archive/runs/20261206-144128（移动于 2026-12-07，磁盘缓解 C:）
-20261206-143633 /mnt/e/beringia-archive/runs/20261206-143633（移动于 2026-12-07，磁盘缓解 C:）
-20261206-114103 /mnt/e/beringia-archive/runs/20261206-114103（移动于 2026-12-07，磁盘缓解 C:）
-20261206-113855 /mnt/e/beringia-archive/runs/20261206-113855（移动于 2026-12-07，磁盘缓解 C:）
-20261206-062759 /mnt/e/beringia-archive/runs/20261206-062759（移动于 2026-12-07，磁盘缓解 C:）
-20261206-063602 /mnt/e/beringia-archive/runs/20261206-063602（移动于 2026-12-07，磁盘缓解 C:）
-20261206-055002 /mnt/e/beringia-archive/runs/20261206-055002（移动于 2026-12-07，磁盘缓解 C:）
-20261206-052329 /mnt/e/beringia-archive/runs/20261206-052329（移动于 2026-12-07，磁盘缓解 C:）
-20261206-025613 /mnt/e/beringia-archive/runs/20261206-025613（移动于 2026-12-07，磁盘缓解 C:）
-20261206-024820 /mnt/e/beringia-archive/runs/20261206-024820（移动于 2026-12-07，磁盘缓解 C:）
-20261206-023527 /mnt/e/beringia-archive/runs/20261206-023527（移动于 2026-12-07，磁盘缓解 C:）
-20261206-013301 /mnt/e/beringia-archive/runs/20261206-013301（移动于 2026-12-07，磁盘缓解 C:）
-20261205-161618 /mnt/e/beringia-archive/runs/20261205-161618（移动于 2026-12-07，磁盘缓解 C:）
-20261205-160132 /mnt/e/beringia-archive/runs/20261205-160132（移动于 2026-12-07，磁盘缓解 C:）
-20261205-065334 /mnt/e/beringia-archive/runs/20261205-065334（移动于 2026-12-07，磁盘缓解 C:）
-20261204-181141 /mnt/e/beringia-archive/runs/20261204-181141（移动于 2026-12-07，磁盘缓解 C:）
-20261205-063418 /mnt/e/beringia-archive/runs/20261205-063418（移动于 2026-12-07，磁盘缓解 C:）
-20261205-070339 /mnt/e/beringia-archive/runs/20261205-070339（移动于 2026-12-07，磁盘缓解 C:）
-20261205-062559 /mnt/e/beringia-archive/runs/20261205-062559（移动于 2026-12-07，磁盘缓解 C:）
-20261205-071117 /mnt/e/beringia-archive/runs/20261205-071117（移动于 2026-12-07，磁盘缓解 C:）
-20261205-072116 /mnt/e/beringia-archive/runs/20261205-072116（移动于 2026-12-07，磁盘缓解 C:）
-20261204-214144 /mnt/e/beringia-archive/runs/20261204-214144（移动于 2026-12-07，磁盘缓解 C:）
-20261205-035330 /mnt/e/beringia-archive/runs/20261205-035330（移动于 2026-12-07，磁盘缓解 C:）
-20261205-033955 /mnt/e/beringia-archive/runs/20261205-033955（移动于 2026-12-07，磁盘缓解 C:）
-20261204-174020 /mnt/e/beringia-archive/runs/20261204-174020（移动于 2026-12-07，磁盘缓解 C:）
-20261204-191706 /mnt/e/beringia-archive/runs/20261204-191706（移动于 2026-12-07，磁盘缓解 C:）
-20261204-170424 /mnt/e/beringia-archive/runs/20261204-170424（移动于 2026-12-07，磁盘缓解 C:）
-20261205-031300 /mnt/e/beringia-archive/runs/20261205-031300（移动于 2026-12-07，磁盘缓解 C:）
-20261204-152126 /mnt/e/beringia-archive/runs/20261204-152126（移动于 2026-12-07，磁盘缓解 C:）
-20261204-164529 /mnt/e/beringia-archive/runs/20261204-164529（移动于 2026-12-07，磁盘缓解 C:）
-20261204-173329 /mnt/e/beringia-archive/runs/20261204-173329（移动于 2026-12-07，磁盘缓解 C:）
-20261204-172748 /mnt/e/beringia-archive/runs/20261204-172748（移动于 2026-12-07，磁盘缓解 C:）
-20261204-170030 /mnt/e/beringia-archive/runs/20261204-170030（移动于 2026-12-07，磁盘缓解 C:）
-20261204-161930 /mnt/e/beringia-archive/runs/20261204-161930（移动于 2026-12-07，磁盘缓解 C:）
-20261204-163006 /mnt/e/beringia-archive/runs/20261204-163006（移动于 2026-12-07，磁盘缓解 C:）
-20261204-161518 /mnt/e/beringia-archive/runs/20261204-161518（移动于 2026-12-07，磁盘缓解 C:）
-20261204-153512 /mnt/e/beringia-archive/runs/20261204-153512（移动于 2026-12-07，磁盘缓解 C:）
-20261204-175404 /mnt/e/beringia-archive/runs/20261204-175404（移动于 2026-12-07，磁盘缓解 C:）
-20261204-154342 /mnt/e/beringia-archive/runs/20261204-154342（移动于 2026-12-07，磁盘缓解 C:）
-20261204-155153 /mnt/e/beringia-archive/runs/20261204-155153（移动于 2026-12-07，磁盘缓解 C:）
-20261204-180248 /mnt/e/beringia-archive/runs/20261204-180248（移动于 2026-12-07，磁盘缓解 C:）
-20261204-213120 /mnt/e/beringia-archive/runs/20261204-213120（移动于 2026-12-07，磁盘缓解 C:）
-20261204-093324 /mnt/e/beringia-archive/runs/20261204-093324（移动于 2026-12-07，磁盘缓解 C:）
-20261204-151037 /mnt/e/beringia-archive/runs/20261204-151037（移动于 2026-12-07，磁盘缓解 C:）
-20261204-075810 /mnt/e/beringia-archive/runs/20261204-075810（移动于 2026-12-07，磁盘缓解 C:）
-20261204-121704 /mnt/e/beringia-archive/runs/20261204-121704（移动于 2026-12-07，磁盘缓解 C:）
-20261204-085450 /mnt/e/beringia-archive/runs/20261204-085450（移动于 2026-12-07，磁盘缓解 C:）
-20261204-084704 /mnt/e/beringia-archive/runs/20261204-084704（移动于 2026-12-07，磁盘缓解 C:）
-20261204-101316 /mnt/e/beringia-archive/runs/20261204-101316（移动于 2026-12-07，磁盘缓解 C:）
-20261204-102139 /mnt/e/beringia-archive/runs/20261204-102139（移动于 2026-12-07，磁盘缓解 C:）
-20261204-070157 /mnt/e/beringia-archive/runs/20261204-070157（移动于 2026-12-07，磁盘缓解 C:）
-20261204-145631 /mnt/e/beringia-archive/runs/20261204-145631（移动于 2026-12-07，磁盘缓解 C:）
-20261206-145440 /mnt/e/beringia-archive/runs/20261206-145440（移动于 2026-12-07，磁盘缓解 C:）
-20261207-121012 /mnt/e/beringia-archive/runs/20261207-121012（移动于 2026-12-08）
-20261202-134105 /mnt/e/beringia-archive/runs/20261202-134105（在 E: 归档；uuidtext 中断后已修复）
-20261209-121522 /home/solar/beringia-work/evidence/vail-20261209-121522（VAIL 复核的证据目录，不是 run 目录）
-20261212-032715 /home/solar/beringia-work/evidence/vail-20261212-032715（VAIL 能力位抓取的证据目录，不是 run 目录）
-20261209-114028 /home/solar/beringia-work/evidence/display-20261209-114028-run-prof2（显示路径 strace 采样的证据目录，不是 run 目录）
-20261209-114707 /home/solar/beringia-work/evidence/display-20261209-114707-run-gdb2（显示路径 gdb 采样的证据目录，不是 run 目录）
-20261206-144859 /mnt/e/beringia-archive/runs/20261206-144859（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-033735 /mnt/e/beringia-archive/runs/20261207-033735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-044506 /mnt/e/beringia-archive/runs/20261207-044506（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-045424 /mnt/e/beringia-archive/runs/20261207-045424（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-105547 /mnt/e/beringia-archive/runs/20261207-105547（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-110516 /mnt/e/beringia-archive/runs/20261207-110516（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-110949 /mnt/e/beringia-archive/runs/20261207-110949（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-111959 /mnt/e/beringia-archive/runs/20261207-111959（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-113130 /mnt/e/beringia-archive/runs/20261207-113130（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-122456 /mnt/e/beringia-archive/runs/20261207-122456（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-122552 /mnt/e/beringia-archive/runs/20261207-122552（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-123157 /mnt/e/beringia-archive/runs/20261207-123157（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-123444 /mnt/e/beringia-archive/runs/20261207-123444（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-124823 /mnt/e/beringia-archive/runs/20261207-124823（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-124923 /mnt/e/beringia-archive/runs/20261207-124923（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-155131 /mnt/e/beringia-archive/runs/20261207-155131（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-155735 /mnt/e/beringia-archive/runs/20261207-155735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-160012 /mnt/e/beringia-archive/runs/20261207-160012（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-160300 /mnt/e/beringia-archive/runs/20261207-160300（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-162150 /mnt/e/beringia-archive/runs/20261207-162150（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-162831 /mnt/e/beringia-archive/runs/20261207-162831（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-163213 /mnt/e/beringia-archive/runs/20261207-163213（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-163818 /mnt/e/beringia-archive/runs/20261207-163818（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-163942 /mnt/e/beringia-archive/runs/20261207-163942（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-164342 /mnt/e/beringia-archive/runs/20261207-164342（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-164605 /mnt/e/beringia-archive/runs/20261207-164605（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-164735 /mnt/e/beringia-archive/runs/20261207-164735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-173048 /mnt/e/beringia-archive/runs/20261207-173048（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-183854 /mnt/e/beringia-archive/runs/20261207-183854（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-203058 /mnt/e/beringia-archive/runs/20261207-203058（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-204257 /mnt/e/beringia-archive/runs/20261207-204257（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-204930 /mnt/e/beringia-archive/runs/20261207-204930（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-205416 /mnt/e/beringia-archive/runs/20261207-205416（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-210001 /mnt/e/beringia-archive/runs/20261207-210001（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-210240 /mnt/e/beringia-archive/runs/20261207-210240（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-211908 /mnt/e/beringia-archive/runs/20261207-211908（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-212525 /mnt/e/beringia-archive/runs/20261207-212525（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-213132 /mnt/e/beringia-archive/runs/20261207-213132（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-213750 /mnt/e/beringia-archive/runs/20261207-213750（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-215908 /mnt/e/beringia-archive/runs/20261207-215908（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-221459 /mnt/e/beringia-archive/runs/20261207-221459（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-224253 /mnt/e/beringia-archive/runs/20261207-224253（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-232738 /mnt/e/beringia-archive/runs/20261207-232738（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261207-235719 /mnt/e/beringia-archive/runs/20261207-235719（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-000931 /mnt/e/beringia-archive/runs/20261208-000931（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-012807 /mnt/e/beringia-archive/runs/20261208-012807（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-021740 /mnt/e/beringia-archive/runs/20261208-021740（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-025945 /mnt/e/beringia-archive/runs/20261208-025945（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-030415 /mnt/e/beringia-archive/runs/20261208-030415（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-032948 /mnt/e/beringia-archive/runs/20261208-032948（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-033749 /mnt/e/beringia-archive/runs/20261208-033749（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-034053 /mnt/e/beringia-archive/runs/20261208-034053（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261208-052453 /mnt/e/beringia-archive/runs/20261208-052453（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-073412 /mnt/e/beringia-archive/runs/20261209-073412（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-074641 /mnt/e/beringia-archive/runs/20261209-074641（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-075829 /mnt/e/beringia-archive/runs/20261209-075829（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-080428 /mnt/e/beringia-archive/runs/20261209-080428（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-082008 /mnt/e/beringia-archive/runs/20261209-082008（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-083259 /mnt/e/beringia-archive/runs/20261209-083259（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-084744 /mnt/e/beringia-archive/runs/20261209-084744（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-085426 /mnt/e/beringia-archive/runs/20261209-085426（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-090114 /mnt/e/beringia-archive/runs/20261209-090114（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-090848 /mnt/e/beringia-archive/runs/20261209-090848（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-092622 /mnt/e/beringia-archive/runs/20261209-092622（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-093235 /mnt/e/beringia-archive/runs/20261209-093235（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-093903 /mnt/e/beringia-archive/runs/20261209-093903（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-094535 /mnt/e/beringia-archive/runs/20261209-094535（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-095528 /mnt/e/beringia-archive/runs/20261209-095528（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-101249 /mnt/e/beringia-archive/runs/20261209-101249（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-102017 /mnt/e/beringia-archive/runs/20261209-102017（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-102759 /mnt/e/beringia-archive/runs/20261209-102759（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-104235 /mnt/e/beringia-archive/runs/20261209-104235（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-105252 /mnt/e/beringia-archive/runs/20261209-105252（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-112111 /mnt/e/beringia-archive/runs/20261209-112111（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-113240 /mnt/e/beringia-archive/runs/20261209-113240（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-114101 /mnt/e/beringia-archive/runs/20261209-114101（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-114741 /mnt/e/beringia-archive/runs/20261209-114741（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-115515 /mnt/e/beringia-archive/runs/20261209-115515（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-120701 /mnt/e/beringia-archive/runs/20261209-120701（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-122627 /mnt/e/beringia-archive/runs/20261209-122627（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-123432 /mnt/e/beringia-archive/runs/20261209-123432（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-124224 /mnt/e/beringia-archive/runs/20261209-124224（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-125053 /mnt/e/beringia-archive/runs/20261209-125053（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-130021 /mnt/e/beringia-archive/runs/20261209-130021（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-130641 /mnt/e/beringia-archive/runs/20261209-130641（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-131206 /mnt/e/beringia-archive/runs/20261209-131206（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-131720 /mnt/e/beringia-archive/runs/20261209-131720（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-132248 /mnt/e/beringia-archive/runs/20261209-132248（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-132819 /mnt/e/beringia-archive/runs/20261209-132819（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-133358 /mnt/e/beringia-archive/runs/20261209-133358（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-134220 /mnt/e/beringia-archive/runs/20261209-134220（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-135015 /mnt/e/beringia-archive/runs/20261209-135015（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-135815 /mnt/e/beringia-archive/runs/20261209-135815（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-140621 /mnt/e/beringia-archive/runs/20261209-140621（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-141450 /mnt/e/beringia-archive/runs/20261209-141450（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-142250 /mnt/e/beringia-archive/runs/20261209-142250（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-143054 /mnt/e/beringia-archive/runs/20261209-143054（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-143902 /mnt/e/beringia-archive/runs/20261209-143902（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-144705 /mnt/e/beringia-archive/runs/20261209-144705（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-145518 /mnt/e/beringia-archive/runs/20261209-145518（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-150315 /mnt/e/beringia-archive/runs/20261209-150315（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-151121 /mnt/e/beringia-archive/runs/20261209-151121（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-153413 /mnt/e/beringia-archive/runs/20261209-153413（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-154006 /mnt/e/beringia-archive/runs/20261209-154006（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-154559 /mnt/e/beringia-archive/runs/20261209-154559（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261209-155152 /mnt/e/beringia-archive/runs/20261209-155152（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-025833 /mnt/e/beringia-archive/runs/20261212-025833（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-031121 /mnt/e/beringia-archive/runs/20261212-031121（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-031326 /mnt/e/beringia-archive/runs/20261212-031326（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-034544 /mnt/e/beringia-archive/runs/20261212-034544（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-035358 /mnt/e/beringia-archive/runs/20261212-035358（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-041041 /mnt/e/beringia-archive/runs/20261212-041041（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-041733 /mnt/e/beringia-archive/runs/20261212-041733（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-042052 /mnt/e/beringia-archive/runs/20261212-042052（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-042624 /mnt/e/beringia-archive/runs/20261212-042624（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-043157 /mnt/e/beringia-archive/runs/20261212-043157（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-044831 /mnt/e/beringia-archive/runs/20261212-044831（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-045054 /mnt/e/beringia-archive/runs/20261212-045054（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-045649 /mnt/e/beringia-archive/runs/20261212-045649（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-045928 /mnt/e/beringia-archive/runs/20261212-045928（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-051232 /mnt/e/beringia-archive/runs/20261212-051232（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-051851 /mnt/e/beringia-archive/runs/20261212-051851（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-053040 /mnt/e/beringia-archive/runs/20261212-053040（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-053431 /mnt/e/beringia-archive/runs/20261212-053431（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-053935 /mnt/e/beringia-archive/runs/20261212-053935（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
-20261212-054224 /mnt/e/beringia-archive/runs/20261212-054224（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261204-051535 已不存在（未找到副本，检查于 2026-12-07；$BERINGIA_WORK/runs/20261204-051535 是空目录）
+20261204-062246 已不存在（未找到副本，检查于 2026-12-07；$BERINGIA_WORK/runs/20261204-062246 是空目录）
+20261204-191702 $BERINGIA_WORK/runq/logs/20261204-191702-p0-chrome-socks-2074335.log（runq 作业日志，不是 run 目录）
+20261205-062555 $BERINGIA_WORK/runq/logs/20261205-062555-t1-144-timing-legacy-3602284.log（runq 作业日志，不是 run 目录）
+20261205-063413 $BERINGIA_WORK/runq/logs/20261205-063413-t2-144-fused-3619070.log（runq 作业日志，不是 run 目录）
+20261205-065244 $BERINGIA_WORK/runq/logs/20261205-065244-t3-144-upload-3647225.log（runq 作业日志，不是 run 目录）
+20261205-071112 $BERINGIA_WORK/runq/logs/20261205-071112-t5-144-pending5-28171.log（runq 作业日志，不是 run 目录）
+20261205-072115 $BERINGIA_WORK/runq/logs/20261205-072115-t6-144-pending30-42308.log（runq 作业日志，不是 run 目录）
+20261205-161509 $BERINGIA_WORK/runq/logs/20261205-161509-p1-gpu-gated-679799.log（runq 作业日志，不是 run 目录）
+20261205-161614 $BERINGIA_WORK/runq/logs/20261205-161614-p1-gpu-gated2-683226.log（runq 作业日志，不是 run 目录）
+20261206-013258 $BERINGIA_WORK/runq/logs/20261206-013258-p1-gpu-attribution-1132294.log（runq 作业日志，不是 run 目录）
+20261206-052328 $BERINGIA_WIN_DIR/boot-visual/20261206-052328（scripts/run/boot-visual.sh 的逐秒截图目录，不是 run 目录；其 run 是 20261206-052329）
+20261206-145517 不是 run：run 20261206-145440 的 watchdog 事件时间（incident-20261206-145517.txt、console-20261206-145517.log 在 $BERINGIA_ARCHIVE/runs/20261206-145440/）
+20261207-011306 $BERINGIA_WORK/runq/logs/20261207-011306-t4-selftest-378325.log（runq 作业日志，不是 run 目录）
+20261207-012913 $BERINGIA_WORK/evidence/vail-20261207-012913（VAIL 探针的证据目录，不是 run 目录）
+20261204-070539 $BERINGIA_ARCHIVE/runs/20261204-070539（移动于 2026-12-07，Task 10）
+20261204-070844 $BERINGIA_ARCHIVE/runs/20261204-070844（移动于 2026-12-07，Task 10）
+20261204-072558 $BERINGIA_ARCHIVE/runs/20261204-072558（移动于 2026-12-07，Task 10）
+20261204-072910 $BERINGIA_ARCHIVE/runs/20261204-072910（移动于 2026-12-07，Task 10）
+20261204-075100 $BERINGIA_ARCHIVE/runs/20261204-075100（移动于 2026-12-07，Task 10）
+20261204-080927 $BERINGIA_ARCHIVE/runs/20261204-080927（移动于 2026-12-07，Task 10）
+20261204-083719 $BERINGIA_ARCHIVE/runs/20261204-083719（移动于 2026-12-07，Task 10）
+20261204-090107 $BERINGIA_ARCHIVE/runs/20261204-090107（移动于 2026-12-07，Task 10）
+20261204-095112 $BERINGIA_ARCHIVE/runs/20261204-095112（移动于 2026-12-07，Task 10）
+20261204-095947 $BERINGIA_ARCHIVE/runs/20261204-095947（移动于 2026-12-07，Task 10）
+20261204-100317 $BERINGIA_ARCHIVE/runs/20261204-100317（移动于 2026-12-07，Task 10）
+20261204-100900 $BERINGIA_ARCHIVE/runs/20261204-100900（移动于 2026-12-07，Task 10）
+20261204-101804 $BERINGIA_ARCHIVE/runs/20261204-101804（移动于 2026-12-07，Task 10）
+20261204-102543 $BERINGIA_ARCHIVE/runs/20261204-102543（移动于 2026-12-07，Task 10）
+20261204-103258 $BERINGIA_ARCHIVE/runs/20261204-103258（移动于 2026-12-07，Task 10）
+20261204-123024 $BERINGIA_ARCHIVE/runs/20261204-123024（移动于 2026-12-07，Task 10）
+20261204-155853 $BERINGIA_ARCHIVE/runs/20261204-155853（移动于 2026-12-07，Task 10）
+20261205-025105 $BERINGIA_ARCHIVE/runs/20261205-025105（移动于 2026-12-07，Task 10）
+20261205-025508 $BERINGIA_ARCHIVE/runs/20261205-025508（移动于 2026-12-07，Task 10）
+20261205-030822 $BERINGIA_ARCHIVE/runs/20261205-030822（移动于 2026-12-07，Task 10）
+20261205-033135 $BERINGIA_ARCHIVE/runs/20261205-033135（移动于 2026-12-07，Task 10）
+20261205-065247 $BERINGIA_ARCHIVE/runs/20261205-065247（移动于 2026-12-07，Task 10）
+20261205-144226 $BERINGIA_ARCHIVE/runs/20261205-144226（移动于 2026-12-07，Task 10）
+20261205-145719 $BERINGIA_ARCHIVE/runs/20261205-145719（移动于 2026-12-07，Task 10）
+20261205-150358 $BERINGIA_ARCHIVE/runs/20261205-150358（移动于 2026-12-07，Task 10）
+20261205-150951 $BERINGIA_ARCHIVE/runs/20261205-150951（移动于 2026-12-07，Task 10）
+20261205-151539 $BERINGIA_ARCHIVE/runs/20261205-151539（移动于 2026-12-07，Task 10）
+20261205-152133 $BERINGIA_ARCHIVE/runs/20261205-152133（移动于 2026-12-07，Task 10）
+20261205-153746 $BERINGIA_ARCHIVE/runs/20261205-153746（移动于 2026-12-07，Task 10）
+20261205-155032 $BERINGIA_ARCHIVE/runs/20261205-155032（移动于 2026-12-07，Task 10）
+20261205-155325 $BERINGIA_ARCHIVE/runs/20261205-155325（移动于 2026-12-07，Task 10）
+20261206-035242 $BERINGIA_ARCHIVE/runs/20261206-035242（移动于 2026-12-07，Task 10）
+20261206-040056 $BERINGIA_ARCHIVE/runs/20261206-040056（移动于 2026-12-07，Task 10）
+20261206-040922 $BERINGIA_ARCHIVE/runs/20261206-040922（移动于 2026-12-07，Task 10）
+20261206-041731 $BERINGIA_ARCHIVE/runs/20261206-041731（移动于 2026-12-07，Task 10）
+20261206-042539 $BERINGIA_ARCHIVE/runs/20261206-042539（移动于 2026-12-07，Task 10）
+20261206-045116 $BERINGIA_ARCHIVE/runs/20261206-045116（移动于 2026-12-07，Task 10）
+20261206-050135 $BERINGIA_ARCHIVE/runs/20261206-050135（移动于 2026-12-07，Task 10）
+20261206-050346 $BERINGIA_ARCHIVE/runs/20261206-050346（移动于 2026-12-07，Task 10）
+20261206-051024 $BERINGIA_ARCHIVE/runs/20261206-051024（移动于 2026-12-07，Task 10）
+20261206-144128 $BERINGIA_ARCHIVE/runs/20261206-144128（移动于 2026-12-07，磁盘缓解 C:）
+20261206-143633 $BERINGIA_ARCHIVE/runs/20261206-143633（移动于 2026-12-07，磁盘缓解 C:）
+20261206-114103 $BERINGIA_ARCHIVE/runs/20261206-114103（移动于 2026-12-07，磁盘缓解 C:）
+20261206-113855 $BERINGIA_ARCHIVE/runs/20261206-113855（移动于 2026-12-07，磁盘缓解 C:）
+20261206-062759 $BERINGIA_ARCHIVE/runs/20261206-062759（移动于 2026-12-07，磁盘缓解 C:）
+20261206-063602 $BERINGIA_ARCHIVE/runs/20261206-063602（移动于 2026-12-07，磁盘缓解 C:）
+20261206-055002 $BERINGIA_ARCHIVE/runs/20261206-055002（移动于 2026-12-07，磁盘缓解 C:）
+20261206-052329 $BERINGIA_ARCHIVE/runs/20261206-052329（移动于 2026-12-07，磁盘缓解 C:）
+20261206-025613 $BERINGIA_ARCHIVE/runs/20261206-025613（移动于 2026-12-07，磁盘缓解 C:）
+20261206-024820 $BERINGIA_ARCHIVE/runs/20261206-024820（移动于 2026-12-07，磁盘缓解 C:）
+20261206-023527 $BERINGIA_ARCHIVE/runs/20261206-023527（移动于 2026-12-07，磁盘缓解 C:）
+20261206-013301 $BERINGIA_ARCHIVE/runs/20261206-013301（移动于 2026-12-07，磁盘缓解 C:）
+20261205-161618 $BERINGIA_ARCHIVE/runs/20261205-161618（移动于 2026-12-07，磁盘缓解 C:）
+20261205-160132 $BERINGIA_ARCHIVE/runs/20261205-160132（移动于 2026-12-07，磁盘缓解 C:）
+20261205-065334 $BERINGIA_ARCHIVE/runs/20261205-065334（移动于 2026-12-07，磁盘缓解 C:）
+20261204-181141 $BERINGIA_ARCHIVE/runs/20261204-181141（移动于 2026-12-07，磁盘缓解 C:）
+20261205-063418 $BERINGIA_ARCHIVE/runs/20261205-063418（移动于 2026-12-07，磁盘缓解 C:）
+20261205-070339 $BERINGIA_ARCHIVE/runs/20261205-070339（移动于 2026-12-07，磁盘缓解 C:）
+20261205-062559 $BERINGIA_ARCHIVE/runs/20261205-062559（移动于 2026-12-07，磁盘缓解 C:）
+20261205-071117 $BERINGIA_ARCHIVE/runs/20261205-071117（移动于 2026-12-07，磁盘缓解 C:）
+20261205-072116 $BERINGIA_ARCHIVE/runs/20261205-072116（移动于 2026-12-07，磁盘缓解 C:）
+20261204-214144 $BERINGIA_ARCHIVE/runs/20261204-214144（移动于 2026-12-07，磁盘缓解 C:）
+20261205-035330 $BERINGIA_ARCHIVE/runs/20261205-035330（移动于 2026-12-07，磁盘缓解 C:）
+20261205-033955 $BERINGIA_ARCHIVE/runs/20261205-033955（移动于 2026-12-07，磁盘缓解 C:）
+20261204-174020 $BERINGIA_ARCHIVE/runs/20261204-174020（移动于 2026-12-07，磁盘缓解 C:）
+20261204-191706 $BERINGIA_ARCHIVE/runs/20261204-191706（移动于 2026-12-07，磁盘缓解 C:）
+20261204-170424 $BERINGIA_ARCHIVE/runs/20261204-170424（移动于 2026-12-07，磁盘缓解 C:）
+20261205-031300 $BERINGIA_ARCHIVE/runs/20261205-031300（移动于 2026-12-07，磁盘缓解 C:）
+20261204-152126 $BERINGIA_ARCHIVE/runs/20261204-152126（移动于 2026-12-07，磁盘缓解 C:）
+20261204-164529 $BERINGIA_ARCHIVE/runs/20261204-164529（移动于 2026-12-07，磁盘缓解 C:）
+20261204-173329 $BERINGIA_ARCHIVE/runs/20261204-173329（移动于 2026-12-07，磁盘缓解 C:）
+20261204-172748 $BERINGIA_ARCHIVE/runs/20261204-172748（移动于 2026-12-07，磁盘缓解 C:）
+20261204-170030 $BERINGIA_ARCHIVE/runs/20261204-170030（移动于 2026-12-07，磁盘缓解 C:）
+20261204-161930 $BERINGIA_ARCHIVE/runs/20261204-161930（移动于 2026-12-07，磁盘缓解 C:）
+20261204-163006 $BERINGIA_ARCHIVE/runs/20261204-163006（移动于 2026-12-07，磁盘缓解 C:）
+20261204-161518 $BERINGIA_ARCHIVE/runs/20261204-161518（移动于 2026-12-07，磁盘缓解 C:）
+20261204-153512 $BERINGIA_ARCHIVE/runs/20261204-153512（移动于 2026-12-07，磁盘缓解 C:）
+20261204-175404 $BERINGIA_ARCHIVE/runs/20261204-175404（移动于 2026-12-07，磁盘缓解 C:）
+20261204-154342 $BERINGIA_ARCHIVE/runs/20261204-154342（移动于 2026-12-07，磁盘缓解 C:）
+20261204-155153 $BERINGIA_ARCHIVE/runs/20261204-155153（移动于 2026-12-07，磁盘缓解 C:）
+20261204-180248 $BERINGIA_ARCHIVE/runs/20261204-180248（移动于 2026-12-07，磁盘缓解 C:）
+20261204-213120 $BERINGIA_ARCHIVE/runs/20261204-213120（移动于 2026-12-07，磁盘缓解 C:）
+20261204-093324 $BERINGIA_ARCHIVE/runs/20261204-093324（移动于 2026-12-07，磁盘缓解 C:）
+20261204-151037 $BERINGIA_ARCHIVE/runs/20261204-151037（移动于 2026-12-07，磁盘缓解 C:）
+20261204-075810 $BERINGIA_ARCHIVE/runs/20261204-075810（移动于 2026-12-07，磁盘缓解 C:）
+20261204-121704 $BERINGIA_ARCHIVE/runs/20261204-121704（移动于 2026-12-07，磁盘缓解 C:）
+20261204-085450 $BERINGIA_ARCHIVE/runs/20261204-085450（移动于 2026-12-07，磁盘缓解 C:）
+20261204-084704 $BERINGIA_ARCHIVE/runs/20261204-084704（移动于 2026-12-07，磁盘缓解 C:）
+20261204-101316 $BERINGIA_ARCHIVE/runs/20261204-101316（移动于 2026-12-07，磁盘缓解 C:）
+20261204-102139 $BERINGIA_ARCHIVE/runs/20261204-102139（移动于 2026-12-07，磁盘缓解 C:）
+20261204-070157 $BERINGIA_ARCHIVE/runs/20261204-070157（移动于 2026-12-07，磁盘缓解 C:）
+20261204-145631 $BERINGIA_ARCHIVE/runs/20261204-145631（移动于 2026-12-07，磁盘缓解 C:）
+20261206-145440 $BERINGIA_ARCHIVE/runs/20261206-145440（移动于 2026-12-07，磁盘缓解 C:）
+20261207-121012 $BERINGIA_ARCHIVE/runs/20261207-121012（移动于 2026-12-08）
+20261202-134105 $BERINGIA_ARCHIVE/runs/20261202-134105（在 E: 归档；uuidtext 中断后已修复）
+20261209-121522 $BERINGIA_WORK/evidence/vail-20261209-121522（VAIL 复核的证据目录，不是 run 目录）
+20261212-032715 $BERINGIA_WORK/evidence/vail-20261212-032715（VAIL 能力位抓取的证据目录，不是 run 目录）
+20261209-114028 $BERINGIA_WORK/evidence/display-20261209-114028-run-prof2（显示路径 strace 采样的证据目录，不是 run 目录）
+20261209-114707 $BERINGIA_WORK/evidence/display-20261209-114707-run-gdb2（显示路径 gdb 采样的证据目录，不是 run 目录）
+20261206-144859 $BERINGIA_ARCHIVE/runs/20261206-144859（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-033735 $BERINGIA_ARCHIVE/runs/20261207-033735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-044506 $BERINGIA_ARCHIVE/runs/20261207-044506（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-045424 $BERINGIA_ARCHIVE/runs/20261207-045424（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-105547 $BERINGIA_ARCHIVE/runs/20261207-105547（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-110516 $BERINGIA_ARCHIVE/runs/20261207-110516（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-110949 $BERINGIA_ARCHIVE/runs/20261207-110949（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-111959 $BERINGIA_ARCHIVE/runs/20261207-111959（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-113130 $BERINGIA_ARCHIVE/runs/20261207-113130（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-122456 $BERINGIA_ARCHIVE/runs/20261207-122456（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-122552 $BERINGIA_ARCHIVE/runs/20261207-122552（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-123157 $BERINGIA_ARCHIVE/runs/20261207-123157（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-123444 $BERINGIA_ARCHIVE/runs/20261207-123444（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-124823 $BERINGIA_ARCHIVE/runs/20261207-124823（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-124923 $BERINGIA_ARCHIVE/runs/20261207-124923（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-155131 $BERINGIA_ARCHIVE/runs/20261207-155131（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-155735 $BERINGIA_ARCHIVE/runs/20261207-155735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-160012 $BERINGIA_ARCHIVE/runs/20261207-160012（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-160300 $BERINGIA_ARCHIVE/runs/20261207-160300（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-162150 $BERINGIA_ARCHIVE/runs/20261207-162150（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-162831 $BERINGIA_ARCHIVE/runs/20261207-162831（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-163213 $BERINGIA_ARCHIVE/runs/20261207-163213（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-163818 $BERINGIA_ARCHIVE/runs/20261207-163818（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-163942 $BERINGIA_ARCHIVE/runs/20261207-163942（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-164342 $BERINGIA_ARCHIVE/runs/20261207-164342（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-164605 $BERINGIA_ARCHIVE/runs/20261207-164605（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-164735 $BERINGIA_ARCHIVE/runs/20261207-164735（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-173048 $BERINGIA_ARCHIVE/runs/20261207-173048（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-183854 $BERINGIA_ARCHIVE/runs/20261207-183854（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-203058 $BERINGIA_ARCHIVE/runs/20261207-203058（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-204257 $BERINGIA_ARCHIVE/runs/20261207-204257（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-204930 $BERINGIA_ARCHIVE/runs/20261207-204930（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-205416 $BERINGIA_ARCHIVE/runs/20261207-205416（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-210001 $BERINGIA_ARCHIVE/runs/20261207-210001（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-210240 $BERINGIA_ARCHIVE/runs/20261207-210240（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-211908 $BERINGIA_ARCHIVE/runs/20261207-211908（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-212525 $BERINGIA_ARCHIVE/runs/20261207-212525（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-213132 $BERINGIA_ARCHIVE/runs/20261207-213132（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-213750 $BERINGIA_ARCHIVE/runs/20261207-213750（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-215908 $BERINGIA_ARCHIVE/runs/20261207-215908（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-221459 $BERINGIA_ARCHIVE/runs/20261207-221459（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-224253 $BERINGIA_ARCHIVE/runs/20261207-224253（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-232738 $BERINGIA_ARCHIVE/runs/20261207-232738（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261207-235719 $BERINGIA_ARCHIVE/runs/20261207-235719（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-000931 $BERINGIA_ARCHIVE/runs/20261208-000931（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-012807 $BERINGIA_ARCHIVE/runs/20261208-012807（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-021740 $BERINGIA_ARCHIVE/runs/20261208-021740（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-025945 $BERINGIA_ARCHIVE/runs/20261208-025945（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-030415 $BERINGIA_ARCHIVE/runs/20261208-030415（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-032948 $BERINGIA_ARCHIVE/runs/20261208-032948（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-033749 $BERINGIA_ARCHIVE/runs/20261208-033749（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-034053 $BERINGIA_ARCHIVE/runs/20261208-034053（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261208-052453 $BERINGIA_ARCHIVE/runs/20261208-052453（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-073412 $BERINGIA_ARCHIVE/runs/20261209-073412（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-074641 $BERINGIA_ARCHIVE/runs/20261209-074641（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-075829 $BERINGIA_ARCHIVE/runs/20261209-075829（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-080428 $BERINGIA_ARCHIVE/runs/20261209-080428（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-082008 $BERINGIA_ARCHIVE/runs/20261209-082008（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-083259 $BERINGIA_ARCHIVE/runs/20261209-083259（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-084744 $BERINGIA_ARCHIVE/runs/20261209-084744（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-085426 $BERINGIA_ARCHIVE/runs/20261209-085426（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-090114 $BERINGIA_ARCHIVE/runs/20261209-090114（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-090848 $BERINGIA_ARCHIVE/runs/20261209-090848（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-092622 $BERINGIA_ARCHIVE/runs/20261209-092622（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-093235 $BERINGIA_ARCHIVE/runs/20261209-093235（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-093903 $BERINGIA_ARCHIVE/runs/20261209-093903（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-094535 $BERINGIA_ARCHIVE/runs/20261209-094535（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-095528 $BERINGIA_ARCHIVE/runs/20261209-095528（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-101249 $BERINGIA_ARCHIVE/runs/20261209-101249（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-102017 $BERINGIA_ARCHIVE/runs/20261209-102017（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-102759 $BERINGIA_ARCHIVE/runs/20261209-102759（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-104235 $BERINGIA_ARCHIVE/runs/20261209-104235（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-105252 $BERINGIA_ARCHIVE/runs/20261209-105252（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-112111 $BERINGIA_ARCHIVE/runs/20261209-112111（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-113240 $BERINGIA_ARCHIVE/runs/20261209-113240（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-114101 $BERINGIA_ARCHIVE/runs/20261209-114101（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-114741 $BERINGIA_ARCHIVE/runs/20261209-114741（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-115515 $BERINGIA_ARCHIVE/runs/20261209-115515（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-120701 $BERINGIA_ARCHIVE/runs/20261209-120701（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-122627 $BERINGIA_ARCHIVE/runs/20261209-122627（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-123432 $BERINGIA_ARCHIVE/runs/20261209-123432（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-124224 $BERINGIA_ARCHIVE/runs/20261209-124224（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-125053 $BERINGIA_ARCHIVE/runs/20261209-125053（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-130021 $BERINGIA_ARCHIVE/runs/20261209-130021（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-130641 $BERINGIA_ARCHIVE/runs/20261209-130641（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-131206 $BERINGIA_ARCHIVE/runs/20261209-131206（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-131720 $BERINGIA_ARCHIVE/runs/20261209-131720（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-132248 $BERINGIA_ARCHIVE/runs/20261209-132248（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-132819 $BERINGIA_ARCHIVE/runs/20261209-132819（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-133358 $BERINGIA_ARCHIVE/runs/20261209-133358（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-134220 $BERINGIA_ARCHIVE/runs/20261209-134220（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-135015 $BERINGIA_ARCHIVE/runs/20261209-135015（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-135815 $BERINGIA_ARCHIVE/runs/20261209-135815（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-140621 $BERINGIA_ARCHIVE/runs/20261209-140621（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-141450 $BERINGIA_ARCHIVE/runs/20261209-141450（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-142250 $BERINGIA_ARCHIVE/runs/20261209-142250（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-143054 $BERINGIA_ARCHIVE/runs/20261209-143054（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-143902 $BERINGIA_ARCHIVE/runs/20261209-143902（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-144705 $BERINGIA_ARCHIVE/runs/20261209-144705（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-145518 $BERINGIA_ARCHIVE/runs/20261209-145518（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-150315 $BERINGIA_ARCHIVE/runs/20261209-150315（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-151121 $BERINGIA_ARCHIVE/runs/20261209-151121（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-153413 $BERINGIA_ARCHIVE/runs/20261209-153413（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-154006 $BERINGIA_ARCHIVE/runs/20261209-154006（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-154559 $BERINGIA_ARCHIVE/runs/20261209-154559（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261209-155152 $BERINGIA_ARCHIVE/runs/20261209-155152（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-025833 $BERINGIA_ARCHIVE/runs/20261212-025833（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-031121 $BERINGIA_ARCHIVE/runs/20261212-031121（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-031326 $BERINGIA_ARCHIVE/runs/20261212-031326（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-034544 $BERINGIA_ARCHIVE/runs/20261212-034544（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-035358 $BERINGIA_ARCHIVE/runs/20261212-035358（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-041041 $BERINGIA_ARCHIVE/runs/20261212-041041（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-041733 $BERINGIA_ARCHIVE/runs/20261212-041733（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-042052 $BERINGIA_ARCHIVE/runs/20261212-042052（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-042624 $BERINGIA_ARCHIVE/runs/20261212-042624（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-043157 $BERINGIA_ARCHIVE/runs/20261212-043157（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-044831 $BERINGIA_ARCHIVE/runs/20261212-044831（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-045054 $BERINGIA_ARCHIVE/runs/20261212-045054（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-045649 $BERINGIA_ARCHIVE/runs/20261212-045649（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-045928 $BERINGIA_ARCHIVE/runs/20261212-045928（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-051232 $BERINGIA_ARCHIVE/runs/20261212-051232（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-051851 $BERINGIA_ARCHIVE/runs/20261212-051851（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-053040 $BERINGIA_ARCHIVE/runs/20261212-053040（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-053431 $BERINGIA_ARCHIVE/runs/20261212-053431（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-053935 $BERINGIA_ARCHIVE/runs/20261212-053935（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）
+20261212-054224 $BERINGIA_ARCHIVE/runs/20261212-054224（移动于 2026-12-14，disk relief 2026-12-14 (C: 41 GiB free)）

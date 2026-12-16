@@ -5,10 +5,28 @@ committed; the repository holds sources and documentation only.
 
 | layer | location | contents |
 |---|---|---|
-| source | a git worktree such as `/home/solar/wt/gpu-main` | tracked sources; no binaries, images, Apple binaries or pseudocode |
+| source | a git worktree such as `~/wt/gpu-main` | tracked sources; no binaries, images, Apple binaries or pseudocode |
 | build | `$BERINGIA_BUILD` for this tree, plus the shared `$BERINGIA_WORK/gpu/{remote,dist,dzn}` | build outputs, each artifact directory with a `manifest.json` |
 | run | `$BERINGIA_RUNS_DIR/<run id>` and `$BERINGIA_WORK/acceptance/display-*` | `preflight.json`, `preflight.env`, `meta.txt`, console and stage logs |
 | archive | `$BERINGIA_WORK/archive/<YYYY-MM-DD>/` | cleanup output; the tool archives, it does not delete |
+
+## Paths in the documents
+
+The documents write a location as the variable that holds it, not as one machine's path: `local.env` and
+`beringia env` (`crates/core/src/rules.rs`) give each its value on yours.
+
+| variable | what | default |
+|---|---|---|
+| `$BERINGIA_ROOT` | this source tree | the tree `scripts/lib/env.sh` is sourced from |
+| `$BERINGIA_WORK` | everything downloaded or built, the run queue, evidence | `~/beringia-work` |
+| `$BERINGIA_BUILD` | this tree's build root | `$BERINGIA_WORK/build` (the maintainer's `local.env`: `$BERINGIA_WORK/wt/<worktree>/build`) |
+| `$BERINGIA_RUNS_DIR` | run directories, `<run id>/` each | `$BERINGIA_WIN_DIR/runs`, else `$BERINGIA_WORK/runs` |
+| `$BERINGIA_WIN_DIR` | the Windows-side directory (watchdog marker, console log) | unset; the maintainer's is `C:\Users\<you>\xnu-work` |
+| `$BERINGIA_XNU_SRC`, `$LINUX_KDIR`, `$BERINGIA_DROIDVM` | the XNU tree, the WSL kernel tree, macOS-DroidVM | see `crates/core/src/rules.rs` |
+| `$BERINGIA_ARCHIVE` | the maintainer's cold-data drive: archived runs (`runs/<id>/`), console logs, evidence | none: nothing builds or runs from it; `tools/docs/archive_runs.py --dest` names it |
+
+`~/wt/<name>` is one of the maintainer's worktrees ([ADR 0012](../adr/0012-trees-branches-and-run-locations.md)).
+A record quoted from a run (a `meta.txt`, a command's output) shows the maintainer's paths in the same form.
 
 ## Build artifacts and manifests
 
