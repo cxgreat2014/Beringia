@@ -57,6 +57,13 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 `linux-toolchain.json` 去掉 `python_deps`。测试：每个分支按上面的规则各一条（参数进、命令出，不真 exec）；OpenStep 解析
 （字典、数组、带引号与不带引号的字符串、`<…>` 数据、注释）；plist 三种格式互转。
 
+- [x] 完成（2026-12-16，分支 `tmp/no-python`，`6c4830c`；shims 一步在 `84324d9`）。`crates/cli/src/darwin/`：按启动路径
+  （`AT_EXECFN`，即脚本看到的 argv[0]）分派；OpenStep 读法按 openstep_parser 2.0.3 逐步重写，保留其版权声明
+  （`LICENSES/openstep_parser.txt`）。与 darwin-tool.py 并排比较（假编译器在 PATH 上，合成 plist）：501 组参数，489 组退出码、
+  输出与文件相同；其余 12 组是认可的差异：XML 里带空格的 `<integer>`（Python 的 int() 容忍，Rust 拒绝）7 组；
+  `-extract raw` 取字典、数组或数据（Python 打印 repr，Rust 报错，与 macOS 的 plutil 一样）4 组；ditto 复制文件进已有目录时目录的
+  mtime 是运行时刻（比较脚本的产物）1 组。另外：exec 前 SIGPIPE 恢复默认；报错文字不同（都退出 1）；`target-iig` 都报错。
+
 ### Task 3：DroidVM 的三个下载脚本改成 Rust
 
 `toolchain.rs` 的 droidvm、appleclang 两步不再调 Python，改为读 DroidVM 检出里的锁文件，自己做：
@@ -70,6 +77,13 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 检出的公共部分（init、remote、fetch 固定提交、检出、核对 HEAD）与现有 `refs()` 合成一个函数。测试：三个锁文件的解析
 （用 DroidVM `524d27b` 的真实文件做夹具，不含苹果的内容）；PBZX 负载按文件名筛选（合成的小样本）。
 
+- [x] 完成（2026-12-16，`84324d9`）。`pinned()` 统一所有检出（含 `refs()`），锁里带 `also`、`submodules`、`am`、`apply`、
+  `ancestor` 的项拒绝（Beringia 取的项都没有）。下载：有 aria2c 用 aria2c，否则 curl；`aria2` 加进工具链的 `PACKAGES`，deps 一步
+  会装上，所以“先取静态版本”这一支没有写（偏离原文，未核实用户机器上 apt 能否装 aria2）。测试：DroidVM `524d27b` 三个锁文件做夹具
+  （`crates/cli/tests/fixtures/droidvm-524d27b/`），本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
+  做出来的 SDK 包解开一次，合成 PBZX/cpio 负载只解出 `libclang_rt.cc_kext*.a`（`crates/testdata` 加 `pbzx`、`cpio_odc`）。
+  与 Python 版产出同一棵树，Task 5 在用户机器上核对（真下载 SDK 与 CLT 包没有在这里做）。
+
 ### Task 4：发布包与清单
 
 - `xtask/src/release.rs` 的 `PACKAGES` 和 `toolchain.rs` 的 `PACKAGES` 去掉 `python3-pip`（`python3` 也从我们的清单去掉：
@@ -77,10 +91,55 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 - `/opt/beringia`：`git archive` 排除 `*.py`（release.rs），`cargo xtask release --check` 加一条：包里没有 `.py`。
 - 文档：`docs/release.md`、`crates/cli` 里写着“DroidVM's own Python”的注释、`docs/current-issues.md` 若有相关行。
 
+- [x] 完成（2026-12-16，`6950acc`）。发布包与工具链的清单去掉 `python3`、`python3-pip`。`/opt/beringia` 删去 `*.py`，
+  `prebuilt/`、`kernel/` 之外；`--check` 查同一条。暂留 `PY_KEPT`（`tools/build/check_artifacts.py` 与它导入的两个模块）：
+  这个分支上 `warm.rs` 还跑它，Task 1 合入后清空。
+- [x] 计划外的一处（2026-12-16，`30ab139`）：setup 的 kc.link 一步跑 `native/macos/kexts/*/build.sh`，八个脚本都用
+  `python3 -I -c 'import plistlib…'` 检查 Info.plist，改为 `$BERINGIA_TOOLCHAIN/binx86/plutil -lint -s`。
+
 ### Task 5：XNU 编译一致性（不开机）
 
 改动前后各编一次 XNU（同一源码树），用 `GUNYAH_TOOL_TRACE` 记下 target-clang 收到并转出的命令行，两份逐行相同；
 内核与 kext 的 Mach-O 段大小一致（时间戳、UUID 之外）。
+
+- 注意（2026-12-16 核对 darwin-tool.py 与 Rust 版）：`GUNYAH_TOOL_TRACE` 只记不含 `-c` 的命令行，编译行不在里面。
+  比较改用 `strace -f -e trace=execve`：两版最后都以同样的 argv exec LLVM 的 clang 与 ld64，比这些 execve 即可。
+  改动前后各编一次到不同的 `BERINGIA_BUILD`，把两个目录名换成同一个记号后排序逐行比较；再比较内核与 kext（先 `cmp`，
+  不同再比 `llvm-size -m`）。Task 3 同时在这里核对：用新程序在另一个目录取一遍 DroidVM 的依赖，和 Python 取的比。命令
+  （WSL，solar；`NEW` 是本分支 release 构建的 `beringia`；`DV`、`TC` 取 `beringia env --shell` 里的 `BERINGIA_DROIDVM`、
+  `BERINGIA_TOOLCHAIN`；每次改 `BERINGIA_BUILD` 后先用 `beringia env --shell` 确认生效）：
+
+  ```sh
+  T=/home/solar/beringia-work/t5; mkdir -p $T
+  # Task 3：同样的检出、同样的文件
+  BERINGIA_DROIDVM=$T/dvm $NEW toolchain setup droidvm appleclang
+  for d in toolchains/sdks/ios-sdks toolchains/linux-sources/bootstrap_cmds-linux toolchains/linux-sources/cctools-port-linux; do
+    echo "$d $(git -C $DV/$d rev-parse HEAD) $(git -C $T/dvm/$d rev-parse HEAD)"; done
+  tree() { (cd $1 && find toolchains/sdks toolchains/linux-sources -name .git -prune -o -printf '%p %s %m %l\n' | sort); }
+  diff <(tree $DV) <(tree $T/dvm)
+  kext() { (cd $1/toolchains/linux/appleclang/apple-tools && find . -name 'libclang_rt.cc_kext*' -exec sha256sum {} + | sort -k2); }
+  diff <(kext $DV) <(kext $T/dvm)
+  # Task 2：改动前（binx86 链到 darwin-tool.py）编 XNU 与 kext，记下 execve
+  readlink $TC/binx86/target-clang
+  BERINGIA_BUILD=$T/before strace -f -qq -s 65536 -e trace=execve -o $T/before.xnu beringia xnu build
+  for k in native/macos/kexts/*/build.sh; do   # 在 main 的树里跑
+    BERINGIA_BUILD=$T/before BERINGIA_CLI=$(command -v beringia) strace -f -qq -s 65536 -e trace=execve -o $T/before.$(basename $(dirname $k)) $k; done
+  # 改动后：shims 链到 NEW，同样编一次（kext 用本分支树里的 build.sh）
+  $NEW toolchain setup shims; readlink $TC/binx86/target-clang
+  BERINGIA_BUILD=$T/after strace -f -qq -s 65536 -e trace=execve -o $T/after.xnu $NEW xnu build
+  for k in native/macos/kexts/*/build.sh; do
+    BERINGIA_BUILD=$T/after BERINGIA_CLI=$NEW strace -f -qq -s 65536 -e trace=execve -o $T/after.$(basename $(dirname $k)) $k; done
+  # 比较：编译器与链接器收到的参数（去掉 pid、环境块、目录名）
+  norm() { grep -E 'execve\("[^"]*/(clang|clang\+\+|x86_64-apple-darwin-ld)",.* = 0$' $1 |
+    sed -E "s/^[0-9]+ +//; s#, 0x[0-9a-f]+ /\* [0-9]+ vars \*/\)#)#; s#$2#BUILD#g" | sort; }
+  for f in $T/before.*; do x=${f##*/before.}; diff <(norm $f $T/before) <(norm $T/after.$x $T/after) >/dev/null && echo "$x same" || echo "$x DIFFERENT"; done
+  K=xnu/obj/DEVELOPMENT_X86_64/kernel.development
+  cmp $T/before/$K $T/after/$K || diff <(llvm-size-21 -m $T/before/$K) <(llvm-size-21 -m $T/after/$K)
+  for k in $T/before/kexts/*/*.kext/Contents/MacOS/*; do a=${k/before/after}; cmp $k $a || diff <(llvm-size-21 -m $k) <(llvm-size-21 -m $a); done
+  ```
+
+  `strace` 未必装着（`sudo apt install strace`）。apple-tools 里 Python 版解出整个 CLT 负载、新版只解出 kext 运行库，所以只比
+  `libclang_rt.cc_kext*`。
 
 ### Task 6：端到端核实（一次开机批次，和一键安装的首次验收合并）
 
