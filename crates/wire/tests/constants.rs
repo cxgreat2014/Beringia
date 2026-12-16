@@ -52,7 +52,8 @@ fn link2_header_fits_its_page() {
     assert_eq!(BGR_LINK2_INPUT, 7);
 }
 
-/// The record tools/input/inject.py packs as "<IIiiIIQ": type, code, x, y, buttons, down, timestamp.
+/// The input record (native/include/beringia/abi.h, as `beringia input` writes it: crates/cli/src/input.rs): type,
+/// code, x, y, buttons, down, timestamp.
 #[test]
 fn input_record_is_32_bytes() {
     assert_eq!(size_of::<beringia_input_event>(), 32);

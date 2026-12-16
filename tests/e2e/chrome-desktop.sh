@@ -46,9 +46,9 @@ url=${1:-https://www.baidu.com}
 root=$BERINGIA_ROOT
 : "${BERINGIA_WIN_DIR:?set BERINGIA_WIN_DIR: the test reads the run directory}"
 fb() { "$BERINGIA_CLI" check fbcheck "$@"; }
-inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
+inj() { "$BERINGIA_CLI" input "$@"; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
-# Pixels to fractions of the screen, for inject.py and fbcheck: at X Y, box X Y W H.
+# Pixels to fractions of the screen, for beringia input and fbcheck: at X Y, box X Y W H.
 geom() { read -r W H _ _ < "$BERINGIA_FB_GEOMETRY"; }
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
 box() { awk -v x="$1" -v y="$2" -v bw="$3" -v bh="$4" -v w="$W" -v h="$H" \

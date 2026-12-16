@@ -35,8 +35,8 @@ perf() {
 	shift
 	"$here/fbperf.sh" "$mode" "${nf[@]}" "$@" || echo "chrome-set: fbperf $mode $* failed; going on" >&2
 }
-inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
-# instance N's devices and run (docs/adr/0009-two-instances.md); fbperf.sh and inject.py take BERINGIA_INSTANCE too
+inj() { "$BERINGIA_CLI" input "$@"; }
+# instance N's devices and run (docs/adr/0009-two-instances.md); fbperf.sh and beringia input take BERINGIA_INSTANCE too
 sfx=${BERINGIA_INSTANCE:-0}; sfx=${sfx#0}
 read -r W H _ _ < "/sys/class/misc/beringia-fb$sfx/geometry"
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }

@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn keys_go_by_position() {
-        // a few against the HID usage table (and tools/input/inject.py's names)
+        // a few against the HID usage table (and `beringia input`'s names, crates/cli/src/input.rs)
         for (scan, ext, usage) in [
             (0x01, false, 0x29), // Esc
             (0x10, false, 0x14), // Q

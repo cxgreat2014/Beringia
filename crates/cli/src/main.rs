@@ -13,6 +13,8 @@ mod desktop;
 #[cfg(unix)]
 mod host_check;
 #[cfg(unix)]
+mod input;
+#[cfg(unix)]
 mod install;
 #[cfg(unix)]
 mod panel;

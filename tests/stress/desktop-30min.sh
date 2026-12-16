@@ -8,7 +8,7 @@
 # Without --attach it boots a run with beringia demo chrome URL (default: the offline test page); with --attach
 # it drives the run that is going (the one in $BERINGIA_WIN_DIR/run/armed). BERINGIA_SSH_KEY must name the private key
 # whose .pub chrome-demo.sh installed: the rounds run over ssh (tests/stress/mac.sh, copied into the account), with the
-# keyboard (tools/input/inject.py) only where the UI needs it.
+# keyboard (beringia input) only where the UI needs it.
 #
 # A round, started until the time is up: a new Chrome tab (closed again with Command-W); every application in
 # BERINGIA_STRESS_APPS opened and quit, then the next two of BERINGIA_STRESS_MORE in turn; three Finder windows (closed
@@ -62,7 +62,7 @@ roots=("/System/Applications /usr" "/System/Library/Frameworks" "/System/Library
 queries=(Calculator TextEdit Terminal Chess Preview Safari Grapher Weather)
 badre='BUG:|Oops:|WARNING:|rcu: INFO|soft lockup|hung_task|general protection'
 fb() { "$BERINGIA_CLI" check fbcheck "$@"; }
-inj() { python3 -I "$root/tools/input/inject.py" "$@"; }
+inj() { "$BERINGIA_CLI" input "$@"; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }	# gt A B: A > B (numbers, also fractions)
 secs() { awk -v a="$1" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }'; }
 

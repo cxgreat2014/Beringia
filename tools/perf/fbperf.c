@@ -124,7 +124,8 @@ static void sleep_ms(double ms)
 	sleep_until(now_ns() + (uint64_t)(ms * 1e6));
 }
 
-/* ---- input: the 32-byte records of tools/input/inject.py (struct bh_input_event, native/linux/host/include/beringia/host.h) */
+/* ---- input: the 32-byte records of /dev/beringia-input (struct bh_input_event, native/linux/host/include/beringia/host.h;
+ * native/include/beringia/abi.h's struct beringia_input_event, which `beringia input` writes) */
 
 static int input_fd = -1;
 static bool button_held;
@@ -150,7 +151,7 @@ static void send_record(uint32_t type, uint32_t code, int32_t x, int32_t y, uint
 
 static unsigned int fb_w, fb_h;
 
-/* A pixel position as the absolute pointer's 0..32767, the way tests/e2e and inject.py turn fractions into it. */
+/* A pixel position as the absolute pointer's 0..32767, the way tests/e2e and `beringia input` turn fractions into it. */
 static int32_t abs_x(double px)
 {
 	double v = px / fb_w * 32767.0;

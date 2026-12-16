@@ -6,7 +6,7 @@
  * events for IOHIDSystem and WindowServer.
  *
  * Records come from the host through BERINGIA_CALL_INPUT_READ (native/include/beringia/abi.h); Linux user space writes
- * them to /dev/beringia-input (native/linux/host/input.c, tools/input/inject.py).
+ * them to /dev/beringia-input (native/linux/host/input.c; `beringia input`, crates/cli/src/input.rs).
  */
 #ifndef _BERINGIA_INPUT_H_
 #define _BERINGIA_INPUT_H_

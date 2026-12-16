@@ -2,7 +2,7 @@
 /*
  * inputprobe - bring-up probe that runs inside the hosted macOS as a LaunchAgent in the loginwindow GUI session.
  *
- * Question it answers: do keystrokes and clicks from the host (tools/input/inject.py -> BeringiaInput) reach an app?
+ * Question it answers: do keystrokes and clicks from the host (beringia input -> BeringiaInput) reach an app?
  * It opens a 640x300 window at the top centre of the screen with a large editable text field, activates itself, and
  * logs every key-down (characters, key code) and mouse-down (window location) it receives; the field shows what was
  * typed, so a host screenshot shows it too.

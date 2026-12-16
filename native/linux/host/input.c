@@ -2,7 +2,7 @@
 /*
  * /dev/beringia-input: keyboard and pointer records from Linux user space for the foreign kernel's input device.
  *
- * write(2) takes whole 32-byte struct bh_input_event records (tools/input/inject.py, a viewer); the foreign kernel's
+ * write(2) takes whole 32-byte struct bh_input_event records (`beringia input`, crates/cli/src/input.rs; a viewer); the foreign kernel's
  * input kext takes them in order with a host call (bh_input_read, through the loader). Ring of 256 records under one
  * spinlock. A pointer move that follows another queued move replaces it (moves are absolute: only the newest matters,
  * and the order of everything else is kept); a scroll that follows another queued scroll is added to it (deltas: the

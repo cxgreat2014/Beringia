@@ -245,6 +245,15 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The hosted macOS's keyboard, pointer and wheel, as root: key NAME [down|up], text STRING, move X Y,
+    /// click [BUTTON] [down|up], scroll DIRECTION [NOTCHES], raw TYPE CODE X Y BUTTONS DOWN, state
+    /// (`beringia input --help`); -d DEV, -n (the records printed, not written), --delay MS before the command
+    #[cfg(unix)]
+    #[command(disable_help_flag = true)]
+    Input {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// A run's evidence checked after a boot: TOOL [ARGS] (display-check, readback-ab, display-write-check,
     /// boot-ui-check, fbcheck, logcheck, login-check; `beringia check` lists them, `beringia check TOOL --help` gives
     /// an argparse-style tool's arguments)
@@ -968,6 +977,18 @@ enum ManifestCommand {
 }
 
 pub fn main() -> ExitCode {
+    // `beringia input ARGS`: the arguments are the tool's, read as tools/input/inject.py read them (its -i too, which
+    // clap would take for the global one)
+    #[cfg(unix)]
+    {
+        let args: Vec<_> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
+        if let Some(Ok(first)) = args.first() {
+            if first == "input" && args.iter().all(Result::is_ok) {
+                let args: Vec<String> = args.into_iter().skip(1).flatten().collect();
+                return run_input(&args, None);
+            }
+        }
+    }
     let cli = Cli::parse();
     #[cfg(unix)]
     let target = || chan::Target::new(cli.instance, cli.chan.clone(), cli.wait, cli.idle);
@@ -1148,6 +1169,8 @@ pub fn main() -> ExitCode {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        #[cfg(unix)]
+        Command::Input { args } => Ok(run_input(&args, cli.instance)),
         Command::Check { args } => match args.split_first() {
             Some((tool, rest)) if tool != "-h" && tool != "--help" => {
                 let code = beringia_checks::main(tool, rest, &mut std::io::stdout().lock(), &mut std::io::stderr());
@@ -1599,6 +1622,14 @@ fn debug_tool(command: DebugCommand) -> ExitCode {
         | DebugCommand::Fbshot { .. } => unreachable!("matched before"),
     };
     let _ = out.flush();
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// `beringia input`, with the instance `beringia -i N` gave before it.
+#[cfg(unix)]
+fn run_input(args: &[String], instance: Option<u32>) -> ExitCode {
+    let sys = run::sys::Sys::from_env();
+    let code = crate::input::main(&sys, args, instance, &mut io::stdout().lock(), &mut io::stderr());
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
