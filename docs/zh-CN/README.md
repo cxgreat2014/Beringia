@@ -79,6 +79,7 @@ macOS 26.0（25A353）的文件放到 `~/beringia-work/assets/25A353`；64 个�
 **4. 构建**（[usage.md](../usage.md#build-once)）
 
 ```sh
+cargo xtask build --release && cargo xtask install   # beringia 命令，链接为 /usr/local/bin/beringia（需要 sudo）
 beringia toolchain setup                 # Linux 上的 Darwin 交叉工具链
 beringia xnu prepare && beringia xnu fakeroot && beringia xnu build    # 用苹果公开的源码编译 XNU
 beringia kc full                   # Beringia 的驱动 + 苹果的驱动（来自你的 KDK）-> 预链接内核
@@ -161,10 +162,37 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 | 构建、运行、修改 | [usage.md](../usage.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) |
 | 理解设计 | [architecture.md](../architecture.md)、[adr/](../adr/) 里的各项决定 |
 | 查某个现象的原因 | [debugging.md](../debugging.md)、[current-issues.md](../current-issues.md) |
+| 了解这里的 macOS 和 Mac 上的有什么不同 | [image-deviations.md](../image-deviations.md) |
 | 看计划 | [ROADMAP.md](../../ROADMAP.md)、[plan.md](../plan.md) |
-| 看测量记录 | [research/](../research/) |
+| 看做过什么（按日期） | [history.md](../history.md) |
+| 看测量和调查记录 | [research/](../research/README.md)（按当时的情况记录） |
 
 除本页外，文档目前是英文的（部分研究记录是中文）。
+
+## 仓库结构
+
+| 路径 | 许可证 | 内容 |
+|---|---|---|
+| `crates/`、`xtask/` | GPL-2.0-only（`crates/abi`：MIT；`crates/gpud`、`crates/gpud-loopclient`：GPL-2.0-or-later） | Rust 工作区（[ADR 0015](../adr/0015-rust-first-layout.md)）：`beringia` 命令、系统镜像构建器、Windows 窗口（`beringia-windows`：桌面、单独捕获的窗口、声音）和它的中继（`beringia-relay`）、配置（`beringia-core`）、主机与客体之间的 ABI（`beringia-abi`，由 `native/include` 生成）、`beringia-gpud`（远端 Metal 设备在 dzn 上的守护进程，[crates/gpud/README.md](../../crates/gpud/README.md)）；用 `cargo xtask` 构建（[crates/README.md](../../crates/README.md)） |
+| `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`：唯一接触 Linux 内部的代码（还有 `/dev/beringia-fb`、`/dev/beringia-input`、`beringia0`） |
+| `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`：Mach-O / 预链接内核的装载器、启动环境、host call 分发 |
+| `native/macos/kexts/` | APSL-2.0、BSD-2-Clause-Patent | XNU 的半虚拟化设备驱动（磁盘、SMC、帧缓冲、输入、网络、声音、文件共享、控制台通道）（[native/macos/kexts/README.md](../../native/macos/kexts/README.md)） |
+| `native/macos/metal-plugin/` | GPL-2.0-or-later、BSD-2-Clause-Patent | WindowServer 和应用程序加载的 CPU Metal 插件（来自 xnulinux） |
+| `native/include/beringia/` | MIT（`link2.h`：GPL-2.0-or-later，`vail2.h`：GPL-2.0-only） | 跨越边界的格式，每种只定义一次：主机与客体的 ABI（`abi.h`）、BeringiaFS 的消息（`bfs.h`）、远端 Metal 设备的 ring（`ring.h`）、显示 ring（`display.h`）和捕获 ring（`capture.h`）、gpud 到中继的帧链路（`link2.h`）、中继给 Windows 的共享区（`vail2.h`）、gpud 的回环设备（`gpu_loop.h`）；`crates/abi` 和 `crates/wire` 由它们生成 |
+| `patches/` | 各上游自己的 | 对上游项目的补丁：XNU（`patches/xnu`，按 `series` 的顺序应用）、给 dozen（`mesa-dzn`）和 lavapipe（`mesa-lavapipe`）的 Mesa 补丁、metal2vulkan、xnulinux |
+| `gpu/cpu-metal/` | GPL-2.0-or-later | Metal 插件在 Linux 上的构建链（来自 xnulinux）和 `m2v-bridge` |
+| `gpu/dxg/` | GPL-2.0-or-later | Mesa 的 dozen（经 WSL2 的 `/dev/dxg` 在 D3D12 上跑 Vulkan），以及在它上面跑的 metal2vulkan 测试 |
+| `scripts/` | GPL-2.0-only | 仍是 shell 的部分：主机准备（`scripts/host`）、产物构建（`scripts/build`）、CI（`scripts/ci`）、所有脚本都要 source 的环境（`scripts/lib/env.sh`）、预链接内核的 kext 清单、Chrome 的下载。工具链、XNU、内核集合和运行脚本已经变成 `beringia` 的子命令（迁移第 5、6 步） |
+| `tools/` | GPL-2.0-only、BSD-3-Clause（`tools/kc`） | 预链接内核、磁盘、调试、性能、输入、网络以及 macOS 内部用的工具 |
+| `tests/` | GPL-2.0-only | 测试和记录下来的结果 |
+| `experiments/` | 各文件自己的 | 归档的实验，不再构建和维护，留着是因为它们证明过的东西（[experiments/windows-display/README.md](../../experiments/windows-display/README.md)） |
+| `docs/` | GPL-2.0-only（图片见 [NOTICE.md](../../NOTICE.md)） | 设计、计划、ADR、安装指南、研究记录 |
+
+还不是 Rust 的部分按[迁移计划](../superpowers/plans/2026-12-13-rust-migration.md)的顺序迁移；`native/` 和 `patches/`
+放的是各平台要求用其他语言写的东西。
+
+跨许可证边界共享的接口头文件（`native/linux/host/include/beringia/host.h`、`native/include/beringia/abi.h`）是 MIT
+许可。每个源文件都带 `SPDX-License-Identifier`；见 [LICENSE](../../LICENSE) 和 [NOTICE.md](../../NOTICE.md)。
 
 ## 仓库里永远不会有的东西
 

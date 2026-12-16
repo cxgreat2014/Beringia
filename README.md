@@ -183,7 +183,8 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | Find out why something fails | [docs/debugging.md](docs/debugging.md), [docs/current-issues.md](docs/current-issues.md) |
 | Know how its macOS differs from a Mac's | [docs/image-deviations.md](docs/image-deviations.md) |
 | See what is planned | [ROADMAP.md](ROADMAP.md), [docs/plan.md](docs/plan.md) |
-| Read the measurements | [docs/research/](docs/research/) |
+| See what was done, day by day | [docs/history.md](docs/history.md) |
+| Read the measurements and investigations | [docs/research/](docs/research/README.md) (records of their day) |
 | 阅读中文说明 | [docs/zh-CN/README.md](docs/zh-CN/README.md) |
 
 ## Repository layout
@@ -199,7 +200,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `patches/` | each upstream's | Patches to upstream projects: XNU (`patches/xnu`, applied in the order of its `series`), Mesa for dozen (`mesa-dzn`) and for lavapipe (`mesa-lavapipe`), metal2vulkan, xnulinux |
 | `gpu/cpu-metal/` | GPL-2.0-or-later | The Metal plugin's Linux-hosted build chain (from xnulinux) and `m2v-bridge` |
 | `gpu/dxg/` | GPL-2.0-or-later | Mesa's dozen (Vulkan on D3D12 through WSL2's `/dev/dxg`) and metal2vulkan's tests on it |
-| `scripts/` | GPL-2.0-only | Toolchain, XNU build, prelinked kernel, host setup, boot and experiment scripts |
+| `scripts/` | GPL-2.0-only | What is still shell: host setup (`scripts/host`), the artifact build (`scripts/build`), CI (`scripts/ci`), the environment every script sources (`scripts/lib/env.sh`), the kext list of the prelinked kernel, Chrome's fetch. The toolchain, XNU, kernel-collection and run scripts became `beringia` commands (migration steps 5 and 6) |
 | `tools/` | GPL-2.0-only, BSD-3-Clause (`tools/kc`) | Prelinked-kernel, disk, debugging, performance, input, network and macOS-side tools |
 | `tests/` | GPL-2.0-only | Tests and recorded results |
 | `experiments/` | each file's | Archived experiments, not built or maintained, kept for what they proved ([experiments/windows-display/README.md](experiments/windows-display/README.md)) |
