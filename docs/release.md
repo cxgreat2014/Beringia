@@ -47,10 +47,5 @@ from the KDK).
 
 ## Not yet
 
-The package still carries three Python files: `tools/build/check_artifacts.py` and the two it imports, which the image
-warm-up of `beringia setup` runs (`crates/cli/src/install/warm.rs`; `PY_KEPT` in `xtask/src/release.rs`). The warm-up
-checks the artifacts in-process once Task 1 of the [no-Python plan](superpowers/plans/2026-12-15-no-python-install.md)
-lands; then the list is empty.
-
 No release has been published (2026-12-14: the repository's releases list is empty). GitHub-hosted runners are not
 WSL2: the pipeline cannot load Beringia's modules or boot macOS; that acceptance is the release machine's (step 1).

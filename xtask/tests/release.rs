@@ -245,7 +245,7 @@ fn the_packages_file_lists_every_package() {
 /// not install it, /opt/beringia carries none of Beringia's but what setup still runs, and the check finds any other.
 #[test]
 fn the_runtime_carries_no_python_of_beringia_s() {
-    use xtask::release::{python_files, PACKAGES, PY_KEPT};
+    use xtask::release::{python_files, PACKAGES};
     for p in ["python3", "python3-pip"] {
         assert!(!PACKAGES.contains(&p), "{p} is in PACKAGES");
     }
@@ -272,15 +272,17 @@ fn the_runtime_carries_no_python_of_beringia_s() {
         found,
         [
             "tests/fixtures/x.py",
+            "tools/build/artifacts.py",
             "tools/build/build_artifacts.py",
+            "tools/build/check_artifacts.py",
+            "tools/build/manifest.py",
             "tools/debug/rates.py"
         ]
     );
-    // what is kept is what warm.rs still runs, and exists
+    // setup runs no Python of the tree's: the warm-up and the desktop check the artifacts in-process
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for k in PY_KEPT {
-        assert!(root.join(k).is_file(), "{k}");
+    for f in ["crates/cli/src/install/warm.rs", "crates/cli/src/desktop/desktop.rs"] {
+        let text = std::fs::read_to_string(root.join(f)).unwrap();
+        assert!(!text.contains("check_artifacts.py"), "{f}");
     }
-    let warm = std::fs::read_to_string(root.join("crates/cli/src/install/warm.rs")).unwrap();
-    assert!(warm.contains("tools/build/check_artifacts.py"));
 }

@@ -6,8 +6,8 @@
 //! The package is Canonical's Ubuntu 24.04 WSL root file system (pinned by SHA-256, [`BASE_URL`]) with:
 //! - the packages Beringia's scripts and its local builds need ([`PACKAGES`]; LLVM 21 from apt.llvm.org, as on the
 //!   development machine), installed in a chroot;
-//! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only) without its Python ([`PY_KEPT`]
-//!   aside: a user's machine runs no Python of Beringia's), and under `prebuilt/` the
+//! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only) without its Python (a user's
+//!   machine runs no Python of Beringia's), and under `prebuilt/` the
 //!   display path's artifacts as the display gate checks them (their manifests with them), laid out as under
 //!   `BERINGIA_WORK` (`prebuilt/work/…`) and `BERINGIA_BUILD` (`prebuilt/build/…`) — `beringia setup` links them into the
 //!   user's own (`beringia setup`, step runtime.link);
@@ -122,22 +122,12 @@ pub fn packages_file() -> String {
     PACKAGES.iter().map(|p| format!("{p}\n")).collect()
 }
 
-/// The Python files of the commit that `/opt/beringia` still carries, because `beringia setup` runs them on the
-/// user's machine: the image warm-up's artifact check (crates/cli/src/install/warm.rs runs
-/// tools/build/check_artifacts.py, which imports the other two). Empty once warm.rs checks a release's artifacts
-/// in-process (docs/superpowers/plans/2026-12-15-no-python-install.md, Task 1).
-pub const PY_KEPT: &[&str] = &[
-    "tools/build/artifacts.py",
-    "tools/build/check_artifacts.py",
-    "tools/build/manifest.py",
-];
-
-/// Beringia's Python files under an `/opt/beringia` (relative to it) that it must not carry: every `*.py` but
-/// [`PY_KEPT`], outside `prebuilt/` and `kernel/` (other projects' files: the Linux tree's scripts have Python).
+/// Beringia's Python files under an `/opt/beringia` (relative to it), which it must not carry: every `*.py`
+/// outside `prebuilt/` and `kernel/` (other projects' files: the Linux tree's scripts have Python).
 pub fn python_files(opt: &Path) -> Vec<String> {
     files_under(opt)
         .into_iter()
-        .filter(|r| r.ends_with(".py") && !PY_KEPT.contains(&r.as_str()))
+        .filter(|r| r.ends_with(".py"))
         .filter(|r| !r.starts_with("prebuilt/") && !r.starts_with("kernel/"))
         .collect()
 }

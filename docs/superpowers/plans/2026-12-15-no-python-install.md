@@ -40,6 +40,10 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 `check_artifacts.py`。两处合成一个函数 `artifacts_fresh(env, owner) -> bool`（`crates/cli/src/desktop/display.rs` 或
 `run/common.rs`），开发树照旧调用 Python。测试：发布树上该函数不起任何进程（注入的 `Sys` 记录为空）。
 
+- [x] 完成（2026-12-16，分支 `tmp/artifacts`，`5884376`）：做法比上面更彻底——构建产物的登记和检查整个迁成 Rust
+  （`crates/artifacts`），`warm.rs`、`desktop.rs` 都在进程内检查（`crate::run::common::stale_artifacts`），开发树也不再跑
+  Python；发布树照旧跳过。
+
 ### Task 2：Darwin 工具适配器改成 Rust
 
 `beringia` 程序按 argv[0] 分派（main 的第一件事，不读配置）：
@@ -57,7 +61,7 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 `linux-toolchain.json` 去掉 `python_deps`。测试：每个分支按上面的规则各一条（参数进、命令出，不真 exec）；OpenStep 解析
 （字典、数组、带引号与不带引号的字符串、`<…>` 数据、注释）；plist 三种格式互转。
 
-- [x] 完成（2026-12-16，分支 `tmp/no-python`，`6c4830c`；shims 一步在 `84324d9`）。`crates/cli/src/darwin/`：按启动路径
+- [x] 完成（2026-12-16，分支 `tmp/no-python`，`5c7ae8f`；shims 一步在 `0009944`）。`crates/cli/src/darwin/`：按启动路径
   （`AT_EXECFN`，即脚本看到的 argv[0]）分派；OpenStep 读法按 openstep_parser 2.0.3 逐步重写，保留其版权声明
   （`LICENSES/openstep_parser.txt`）。与 darwin-tool.py 并排比较（假编译器在 PATH 上，合成 plist）：501 组参数，489 组退出码、
   输出与文件相同；其余 12 组是认可的差异：XML 里带空格的 `<integer>`（Python 的 int() 容忍，Rust 拒绝）7 组；
@@ -77,7 +81,7 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 检出的公共部分（init、remote、fetch 固定提交、检出、核对 HEAD）与现有 `refs()` 合成一个函数。测试：三个锁文件的解析
 （用 DroidVM `524d27b` 的真实文件做夹具，不含苹果的内容）；PBZX 负载按文件名筛选（合成的小样本）。
 
-- [x] 完成（2026-12-16，`84324d9`）。`pinned()` 统一所有检出（含 `refs()`），锁里带 `also`、`submodules`、`am`、`apply`、
+- [x] 完成（2026-12-16，`0009944`）。`pinned()` 统一所有检出（含 `refs()`），锁里带 `also`、`submodules`、`am`、`apply`、
   `ancestor` 的项拒绝（Beringia 取的项都没有）。下载：有 aria2c 用 aria2c，否则 curl；`aria2` 加进工具链的 `PACKAGES`，deps 一步
   会装上，所以“先取静态版本”这一支没有写（偏离原文，未核实用户机器上 apt 能否装 aria2）。测试：DroidVM `524d27b` 三个锁文件做夹具
   （`crates/cli/tests/fixtures/droidvm-524d27b/`），本地仓库检出（稀疏、无 blob、换提交、脏树、缺提交），合成文件的下载核对，
@@ -91,10 +95,10 @@ DroidVM 顶层没找到许可证文件：这里是照它的行为用 Rust 重写
 - `/opt/beringia`：`git archive` 排除 `*.py`（release.rs），`cargo xtask release --check` 加一条：包里没有 `.py`。
 - 文档：`docs/release.md`、`crates/cli` 里写着“DroidVM's own Python”的注释、`docs/current-issues.md` 若有相关行。
 
-- [x] 完成（2026-12-16，`6950acc`）。发布包与工具链的清单去掉 `python3`、`python3-pip`。`/opt/beringia` 删去 `*.py`，
-  `prebuilt/`、`kernel/` 之外；`--check` 查同一条。暂留 `PY_KEPT`（`tools/build/check_artifacts.py` 与它导入的两个模块）：
-  这个分支上 `warm.rs` 还跑它，Task 1 合入后清空。
-- [x] 计划外的一处（2026-12-16，`30ab139`）：setup 的 kc.link 一步跑 `native/macos/kexts/*/build.sh`，八个脚本都用
+- [x] 完成（2026-12-16，`f9bb17c`）。发布包与工具链的清单去掉 `python3`、`python3-pip`。`/opt/beringia` 删去 `*.py`，
+  `prebuilt/`、`kernel/` 之外；`--check` 查同一条。不留例外：Task 1 在下面，
+  `warm.rs` 不再跑 `check_artifacts.py`（测试 `xtask/tests/release.rs` 查这两处）。
+- [x] 计划外的一处（2026-12-16，`81a7031`）：setup 的 kc.link 一步跑 `native/macos/kexts/*/build.sh`，八个脚本都用
   `python3 -I -c 'import plistlib…'` 检查 Info.plist，改为 `$BERINGIA_TOOLCHAIN/binx86/plutil -lint -s`。
 
 ### Task 5：XNU 编译一致性（不开机）
