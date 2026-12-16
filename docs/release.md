@@ -8,7 +8,8 @@ from the KDK).
 
 1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: the WSL distribution a user's control panel imports
    (`wsl --import Beringia <folder> <package>`). Canonical's Ubuntu 24.04 WSL root file system with the packages
-   Beringia's scripts and local builds need, `/opt/beringia` (the released commit's source, the display path's prebuilt
+   Beringia's scripts and local builds need (no Python of its own: Ubuntu's `python3` stays in the base, Beringia adds
+   neither it nor `pip`), `/opt/beringia` (the released commit's source without its `*.py`, the display path's prebuilt
    artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user
    `beringia` and systemd. `xtask/src/release.rs` says what goes in and why. XNU, the kernel collection and the system
    image are built on the user's machine from what it downloads (`beringia setup`, `crates/cli/src/install/setup.rs`).
@@ -37,13 +38,19 @@ from the KDK).
 
 3. Push the tag. `.github/workflows/release.yml` builds `beringia-ui.exe` from the tag's source (refused when the tag is not
    crates/app's version), checks the package as a user's machine gets it — its digest, `cargo xtask release --check`
-   (unpacked: the scan, its `RELEASE` against its name, the kernel tree, Beringia's CLI in a chroot) — and attaches
+   (unpacked: the scan, no `*.py` of Beringia's under `/opt/beringia`, its `RELEASE` against its name, the kernel tree,
+   Beringia's CLI in a chroot) — and attaches
    `beringia-ui.exe` and a `SHA256SUMS` over both.
 4. Publish the draft. Until then no panel offers it.
 
 `cargo xtask release --check PACKAGE` (as root) is the same check on any machine.
 
 ## Not yet
+
+The package still carries three Python files: `tools/build/check_artifacts.py` and the two it imports, which the image
+warm-up of `beringia setup` runs (`crates/cli/src/install/warm.rs`; `PY_KEPT` in `xtask/src/release.rs`). The warm-up
+checks the artifacts in-process once Task 1 of the [no-Python plan](superpowers/plans/2026-12-15-no-python-install.md)
+lands; then the list is empty.
 
 No release has been published (2026-12-14: the repository's releases list is empty). GitHub-hosted runners are not
 WSL2: the pipeline cannot load Beringia's modules or boot macOS; that acceptance is the release machine's (step 1).

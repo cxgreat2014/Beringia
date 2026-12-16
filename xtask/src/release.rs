@@ -6,7 +6,8 @@
 //! The package is Canonical's Ubuntu 24.04 WSL root file system (pinned by SHA-256, [`BASE_URL`]) with:
 //! - the packages Beringia's scripts and its local builds need ([`PACKAGES`]; LLVM 21 from apt.llvm.org, as on the
 //!   development machine), installed in a chroot;
-//! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only), and under `prebuilt/` the
+//! - `/opt/beringia`: `git archive` of the commit being released (a clean tree only) without its Python ([`PY_KEPT`]
+//!   aside: a user's machine runs no Python of Beringia's), and under `prebuilt/` the
 //!   display path's artifacts as the display gate checks them (their manifests with them), laid out as under
 //!   `BERINGIA_WORK` (`prebuilt/work/…`) and `BERINGIA_BUILD` (`prebuilt/build/…`) — `beringia setup` links them into the
 //!   user's own (`beringia setup`, step runtime.link);
@@ -22,7 +23,8 @@
 //! It runs as root (a chroot, its mounts): `sudo -E env PATH="$PATH" cargo xtask release --version 1.0.0`.
 //!
 //! `cargo xtask release --check PACKAGE` (root) checks a package someone else built, as the release pipeline does
-//! (.github/workflows/release.yml): unpacked, the scan, its RELEASE against its name, the same smoke test.
+//! (.github/workflows/release.yml): unpacked, the scan, no Python of Beringia's ([`python_files`]), its RELEASE
+//! against its name, the same smoke test.
 use beringia_core::Env;
 use std::fs;
 use std::io::{Read, Write};
@@ -39,11 +41,11 @@ pub const LLVM_SOURCE: &str = "deb https://apt.llvm.org/noble/ llvm-toolchain-no
 pub const LLVM_KEY_URL: &str = "https://apt.llvm.org/llvm-snapshot.gpg.key";
 
 /// What the scripts run (a run, the image builder, the diagnostics) and what `beringia setup` builds with on the
-/// user's machine (beringia toolchain setup's deps step, tools/disk/build-apfsprogs.sh, tools/kc, the modules).
+/// user's machine (beringia toolchain setup's deps step, tools/disk/build-apfsprogs.sh, tools/kc, the modules). No
+/// Python: nothing on a user's machine runs Beringia's (Ubuntu's own python3 stays in the base).
 pub const PACKAGES: &[&str] = &[
     // a run: the modules, the display side, the network, the evidence
     "kmod",
-    "python3",
     "openssh-client",
     "iproute2",
     "iptables",
@@ -97,7 +99,6 @@ pub const PACKAGES: &[&str] = &[
     "autoconf",
     "automake",
     "libtool",
-    "python3-pip",
     "pkg-config",
     "clang-21",
     "llvm-21",
@@ -119,6 +120,26 @@ pub fn masked_file() -> String {
 /// installs those a distribution lacks (crates/app/src/selfupdate.rs, runtime_script).
 pub fn packages_file() -> String {
     PACKAGES.iter().map(|p| format!("{p}\n")).collect()
+}
+
+/// The Python files of the commit that `/opt/beringia` still carries, because `beringia setup` runs them on the
+/// user's machine: the image warm-up's artifact check (crates/cli/src/install/warm.rs runs
+/// tools/build/check_artifacts.py, which imports the other two). Empty once warm.rs checks a release's artifacts
+/// in-process (docs/superpowers/plans/2026-12-15-no-python-install.md, Task 1).
+pub const PY_KEPT: &[&str] = &[
+    "tools/build/artifacts.py",
+    "tools/build/check_artifacts.py",
+    "tools/build/manifest.py",
+];
+
+/// Beringia's Python files under an `/opt/beringia` (relative to it) that it must not carry: every `*.py` but
+/// [`PY_KEPT`], outside `prebuilt/` and `kernel/` (other projects' files: the Linux tree's scripts have Python).
+pub fn python_files(opt: &Path) -> Vec<String> {
+    files_under(opt)
+        .into_iter()
+        .filter(|r| r.ends_with(".py") && !PY_KEPT.contains(&r.as_str()))
+        .filter(|r| !r.starts_with("prebuilt/") && !r.starts_with("kernel/"))
+        .collect()
 }
 
 /// The runtime package's file name.
@@ -511,6 +532,10 @@ fn check(pkg: &Path) -> Result<(), String> {
         if !dir.join("opt/beringia/PACKAGES").is_file() {
             return Err("no opt/beringia/PACKAGES".into());
         }
+        let py = python_files(&dir.join("opt/beringia"));
+        if !py.is_empty() {
+            return Err(format!("Python in the package:\n  {}", py.join("\n  ")));
+        }
         // every program and library of the package finds its libraries on a user's machine
         let elfs = cmd_out(
             "find",
@@ -733,6 +758,9 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         q(repo),
         q(&opt)
     ))?;
+    for rel in python_files(&opt) {
+        fs::remove_file(opt.join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+    }
     let mut links = String::new();
     for (from, to) in prebuilt(&work, &build, &gpud) {
         let dst = opt.join("prebuilt").join(&to);
