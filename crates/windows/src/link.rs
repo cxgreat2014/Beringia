@@ -171,8 +171,8 @@ mod tests {
     #[test]
     fn the_wsl_command_runs_the_agents_ctl_as_the_account() {
         assert_eq!(
-            wsl_command("Ubuntu-24.04", "solar", "/home/u/beringia", 1).join(" "),
-            "wsl.exe -d Ubuntu-24.04 -u solar -- /home/u/beringia -i 1 exec -u beringia -- \
+            wsl_command("Ubuntu-24.04", "u", "/home/u/beringia", 1).join(" "),
+            "wsl.exe -d Ubuntu-24.04 -u u -- /home/u/beringia -i 1 exec -u beringia -- \
              /usr/local/libexec/beringia/beringia-displays-agent --ctl"
         );
         assert_eq!(wsl_command("", "", "beringia", 0)[..3], ["wsl.exe", "--", "beringia"]);

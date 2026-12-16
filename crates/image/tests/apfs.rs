@@ -139,11 +139,16 @@ fn the_boot_group_is_the_one_system_volumes() {
 /// mkapfs (tools/disk/build-apfsprogs.sh), when it is built: the container the image builder starts from.
 #[test]
 fn a_container_mkapfs_made() {
-    let mkapfs = std::env::var("BERINGIA_APFSPROGS")
-        .unwrap_or_else(|_| "/home/solar/beringia-work/deps/apfsprogs".into())
-        + "/mkapfs/mkapfs";
-    if !Path::new(&mkapfs).is_file() {
-        eprintln!("skipped: no {mkapfs} (tools/disk/build-apfsprogs.sh)");
+    // BERINGIA_APFSPROGS as `beringia image build` reads it (the environment, local.env, the configuration; else
+    // $BERINGIA_WORK/deps/apfsprogs)
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mkapfs = beringia_core::Env::load(&root)
+        .expect("the configuration (local.env, ~/.config/beringia/config.toml)")
+        .path("BERINGIA_APFSPROGS")
+        .expect("BERINGIA_APFSPROGS")
+        .join("mkapfs/mkapfs");
+    if !mkapfs.is_file() {
+        eprintln!("skipped: no {} (tools/disk/build-apfsprogs.sh)", mkapfs.display());
         return;
     }
     let p = std::env::temp_dir().join(format!("beringia-apfs-{}-mkapfs", std::process::id()));

@@ -82,7 +82,7 @@ class ArchiveRunsTest(unittest.TestCase):
         return self.doc(f"# The pinned baseline\n\n**Run `{rid}` is the current milestone.** Its directory is ...\n",
                         name="docs/baseline.md", commit=commit)
 
-    def job(self, name, cwd="/home/solar/wt/gpu-main", cmd="true", state="running"):
+    def job(self, name, cwd="/home/u/wt/gpu-main", cmd="true", state="running"):
         (self.runq / state / name).write_text(f"prio=5\nname=x\ncwd={cwd}\nslot=whole\ncmd={cmd}\n")
 
     def cli(self, *args, keep=2):
@@ -299,7 +299,7 @@ class ArchiveRunsTest(unittest.TestCase):
         # a live run that made its own directory, not armed and not named by the job: R5 and later stay, even
         # outside the newest N
         (self.runq / "running" / "20261201-000005-live-1").write_text(
-            f"name=live\ncwd=/home/solar/wt/gpu-main\ncmd=bash live.sh\nsubmitted={at(R3)}\nstarted={at(R5)}\n")
+            f"name=live\ncwd=/home/u/wt/gpu-main\ncmd=bash live.sh\nsubmitted={at(R3)}\nstarted={at(R5)}\n")
         why = "in use (made since runq job 20261201-000005-live-1 started at 20261201-000005)"
         for keep in (2, 0):
             rc, out, err = self.cli(keep=keep)

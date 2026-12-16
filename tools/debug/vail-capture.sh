@@ -31,7 +31,9 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-work=${BERINGIA_WORK:-/home/solar/beringia-work}
+# BERINGIA_WORK as the scripts read it (scripts/lib/env.sh: local.env, the configuration; under sudo, in the caller's
+# home); empty when it cannot be read, and then the pre-checks refuse
+work=${BERINGIA_WORK:-$(. "$here/../../scripts/lib/env.sh" > /dev/null && echo "$BERINGIA_WORK")}
 runq=${RUNQ_DIR:-$work/runq}
 dzn_icd=${VAIL_DZN_ICD:-$work/gpu/dzn/dzn_icd.json}
 bt=$here/vail-probe.bt
@@ -117,6 +119,7 @@ tool_checks() {
 	done
 	[ -r "$bt" ] || refuse "$bt is missing"
 	[ -r "$decoder" ] || refuse "$decoder is missing"
+	[ -n "$work" ] || refuse "no BERINGIA_WORK (set it, or build the beringia program scripts/lib/env.sh asks: cargo xtask build --release)"
 	[ -r "$dzn_icd" ] || refuse "no dzn ICD at $dzn_icd (gpu/dxg/scripts/build-dzn.sh; or set VAIL_DZN_ICD)"
 }
 

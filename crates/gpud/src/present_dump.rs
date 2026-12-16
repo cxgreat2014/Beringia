@@ -10,7 +10,7 @@
 //! TSC from the base that rtc_set_timescale sets to zero (rtc_nanotime_init(0), rtclock.c:352) when rtclock_early_init
 //! runs (rtclock.c:277-281), very early in i386_init (osfmk/i386/i386_init.c:916); absolutetime_to_nanoseconds is the
 //! identity there (rtclock.c:524-529). So "g" in a file name is the guest's monotonic milliseconds since XNU's early
-//! boot (the clock of the FRAME lines' guest_ns). kern.boottime is not that zero (paths in /home/solar/w/xnu-recover):
+//! boot (the clock of the FRAME lines' guest_ns). kern.boottime is not that zero (in $BERINGIA_XNU_SRC):
 //! the sysctl returns clock_boottime (bsd/kern/kern_time.c:279-287, osfmk/kern/clock.c:1490-1501), which
 //! clock_initialize_calendar sets to the UTC time it read (clock.c:1052, :1105), not to that time less the uptime it
 //! read with it (clock.c:1053), and which calendar changes move (clock.c:787, :797). A timeline built from

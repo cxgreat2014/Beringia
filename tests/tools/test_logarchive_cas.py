@@ -53,8 +53,8 @@ class LogarchiveCasTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_store_for_runs_root_c_and_e(self):
-        self.assertEqual(self.t.store_for_runs_root(Path("/mnt/c/Users/solar/xnu-work/runs")),
-                         Path("/mnt/c/Users/solar/xnu-work/shared/uuidtext"))
+        self.assertEqual(self.t.store_for_runs_root(Path("/mnt/c/Users/u/xnu-work/runs")),
+                         Path("/mnt/c/Users/u/xnu-work/shared/uuidtext"))
         self.assertEqual(self.t.store_for_runs_root(Path("/mnt/e/beringia-archive/runs")),
                          Path("/mnt/e/beringia-archive/shared/uuidtext"))
 

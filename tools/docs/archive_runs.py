@@ -63,7 +63,9 @@ _cas_spec.loader.exec_module(logarchive_cas)
 DOC_SUFFIXES = ("*.md", "*.html")
 BASELINE_DOC = "docs/baseline.md"
 BASELINE_RE = re.compile(r"\*\*Run `(20\d{6}-\d{6})` is the current milestone\.\*\*", re.ASCII)
-DEFAULT_RUNQ = os.environ.get("RUNQ_DIR", "/home/solar/beringia-work/runq")  # as r0/runq.sh
+# the queue r0/runq.sh keeps: RUNQ_DIR, else $BERINGIA_WORK/runq (BERINGIA_WORK's default ~/beringia-work, scripts/lib/env.sh)
+DEFAULT_RUNQ = os.environ.get("RUNQ_DIR") or os.path.join(
+    os.environ.get("BERINGIA_WORK") or os.path.expanduser("~/beringia-work"), "runq")
 RESERVE = 1 << 30  # bytes left free in --dest after each copy
 MOUNT_ROOT = "/mnt"  # WSL mounts Windows drive X: at /mnt/x
 CHUNK = 8 << 20

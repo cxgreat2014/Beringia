@@ -19,6 +19,7 @@ sha2 = "0.10"
 xattr.workspace = true
 
 [dev-dependencies]
+beringia-core = { path = "../core" }
 xattr.workspace = true
 beringia-testdata = { path = "../testdata" }
 serde_json.workspace = true

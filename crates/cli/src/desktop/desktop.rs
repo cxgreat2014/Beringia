@@ -549,11 +549,11 @@ mod tests {
 
     #[test]
     fn the_window_takes_the_mode_and_reaches_the_agent_as_the_owner() {
-        assert!(window_options("desktop", "shown", "U", "solar", "/b/beringia", 0).is_empty());
-        assert!(window_options("", "shown", "U", "solar", "/b/beringia", 0).is_empty());
+        assert!(window_options("desktop", "shown", "U", "u", "/b/beringia", 0).is_empty());
+        assert!(window_options("", "shown", "U", "u", "/b/beringia", 0).is_empty());
         assert_eq!(
-            window_options("borderless", "hidden", "Ubuntu-24.04", "solar", "/b/beringia", 1).join(" "),
-            "--mode borderless --menubar hidden --distro Ubuntu-24.04 --agent-user solar --agent-cli /b/beringia \
+            window_options("borderless", "hidden", "Ubuntu-24.04", "u", "/b/beringia", 1).join(" "),
+            "--mode borderless --menubar hidden --distro Ubuntu-24.04 --agent-user u --agent-cli /b/beringia \
              --agent-instance 1"
         );
     }

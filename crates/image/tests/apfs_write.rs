@@ -9,10 +9,14 @@ use beringia_image::apfs_write::{
     dirs_internal_flags, firmlink_paths, inode_fields, inode_flags_from, parse_flag_list, xattr_flags,
 };
 
+/// Where tools/disk/build-apfsprogs.sh puts mkapfs and apfsck: BERINGIA_APFSPROGS as `beringia image build` reads it
+/// (the environment, local.env, the configuration; else $BERINGIA_WORK/deps/apfsprogs).
 fn apfsprogs() -> PathBuf {
-    PathBuf::from(
-        std::env::var("BERINGIA_APFSPROGS").unwrap_or_else(|_| "/home/solar/beringia-work/deps/apfsprogs".into()),
-    )
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    beringia_core::Env::load(&root)
+        .expect("the configuration (local.env, ~/.config/beringia/config.toml)")
+        .path("BERINGIA_APFSPROGS")
+        .expect("BERINGIA_APFSPROGS")
 }
 
 /// A fresh container, or None without mkapfs: sparse, 2 GiB (APFS gives a container one volume per 512 MiB, and

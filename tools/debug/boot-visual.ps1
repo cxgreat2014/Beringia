@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 param(
-  [string]$OutDir = "C:\Users\solar\xnu-work\boot-visual",
+  [string]$OutDir = (Join-Path $env:USERPROFILE "xnu-work\boot-visual"),  # %USERPROFILE%\xnu-work, as beringia.exe (crates/winhost/src/wslconfig.rs)
   [int]$Seconds = 320,
   [int]$IntervalMs = 1000,
   [string]$TitlePrefix = "Beringia"
