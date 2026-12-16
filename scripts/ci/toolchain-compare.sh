@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# The no-Python install plan's Tasks 5 and 6 without a boot (docs/superpowers/plans/2026-12-15-no-python-install.md),
-# for .github/workflows/toolchain-compare.yml: on a clean Ubuntu, one side (BEFORE: the reference ref, whose Darwin
-# tools are DroidVM's darwin-tool.py; AFTER: the ref under test) builds `beringia`, runs `beringia toolchain setup`,
-# imports the KDK, prepares XNU, builds its fakeroot and kernel and the kexts, each under strace (execve only), and
-# keeps text records; `compare` puts the two sides' records side by side.
+# The no-Python install plan's Tasks 5, 6 (without a boot) and 7
+# (docs/superpowers/plans/2026-12-15-no-python-install.md), for .github/workflows/toolchain-compare.yml: on a clean
+# Ubuntu, one side (BEFORE: the reference ref, whose Darwin tools are DroidVM's darwin-tool.py; AFTER: the ref under
+# test) builds `beringia`, runs `beringia toolchain setup`, imports the KDK, prepares XNU, builds its fakeroot and
+# kernel and the kexts, each under strace (execve only), and keeps text records; `compare` puts the two sides'
+# records side by side.
 #
 #   scripts/ci/toolchain-compare.sh free-disk
 #   scripts/ci/toolchain-compare.sh pins                       the pinned downloads, one per line:
@@ -201,6 +202,7 @@ side() {
 	fi
 
 	records "$llvm"
+	apple_scripts > "$OUT/apple-scripts.txt" 2>&1 || true
 	# the toolchain's own build logs (cctools, MIG), text
 	[ ! -d "$TC/logs" ] || cp -r "$TC/logs" "$OUT/logs/toolchain"
 	df -h / > "$OUT/logs/df.txt"
@@ -265,6 +267,82 @@ records() {
 	find "$OUT/logs" -type f -size +20M -exec xz -T0 {} +
 }
 
+# What took the place of Apple's Python scripts (the plan's Task 7), as sha256s and exit statuses: on each side the
+# AvailabilityVersions headers as made (build/availability) and as installed (the fakeroot's tree), and the answers of
+# the SDK's availability.pl that XNU's make_symbol_aliasing.sh runs; on AFTER, Apple's scripts themselves (python3 -I,
+# not traced) against beringia on the same real inputs: AvailabilityVersions' data and templates, and XNU's
+# vm_sanitize_enforcement.py on the MIG servers the kernel build made, as they are and with their unsafe types made
+# safe (which must fail).
+apple_scripts() {
+	local fr sdk av xnu mach tmp f t x y
+	fr=$(setting BERINGIA_FAKEROOT) sdk=$(setting BERINGIA_SDK) av=$DV/out/x12377/refer-AvailabilityVersions
+	xnu=$(setting BERINGIA_XNU_SRC)
+	echo "## made"
+	for f in "$BASE"/build/availability/*.h "$BASE"/build/availability/*.inc; do
+		[ -f "$f" ] && echo "${f##*/} $(sha256sum < "$f" | cut -d' ' -f1)"
+	done
+	echo "## installed (the fakeroot: directories and files with their mode, links with their target, files' sha256)"
+	if [ -d "$fr" ]; then
+		(cd "$fr" && find . -type d -printf 'dir %p %m\n' -o -type l -printf 'link %p -> %l\n' -o -printf 'file %p %m\n' |
+			LC_ALL=C sort)
+		(cd "$fr" && find . -type f -print0 | xargs -0 -r sha256sum | awk '{ print "sha256 " $2 " " $1 }' | LC_ALL=C sort)
+	fi
+	echo "## the SDK's availability.pl (stdout's sha256, exit status)"
+	local a out rc
+	for a in --ios --macosx --macos --sets; do
+		rc=0
+		out=$("$sdk/usr/local/libexec/availability.pl" "$a" 2> /dev/null) || rc=$?
+		echo "$a $(printf '%s\n' "$out" | sha256sum | cut -d' ' -f1) $rc"
+	done
+	[ "$SIDE" = after ] || return 0
+	tmp=$(mktemp -d)
+	echo "## Apple's scripts against beringia on the same inputs (same / DIFFERENT)"
+	# availability: a copy beside its data, as the project runs it; beringia as availability.pl beside the same data
+	mkdir "$tmp/ref" "$tmp/ber" "$tmp/ref-out" "$tmp/ber-out"
+	cp "$av/availability" "$av/availability.dsl" "$tmp/ref/"
+	cp "$av/availability.dsl" "$tmp/ber/"
+	ln -s "$B" "$tmp/ber/availability.pl"
+	for t in "$av"/templates/*; do
+		python3 -I "$tmp/ref/availability" --preprocess "$t" "$tmp/ref-out/${t##*/}"; echo "$?" > "$tmp/ref-out/${t##*/}.rc"
+		"$tmp/ber/availability.pl" --preprocess "$t" "$tmp/ber-out/${t##*/}"; echo "$?" > "$tmp/ber-out/${t##*/}.rc"
+		if cmp -s "$tmp/ref-out/${t##*/}" "$tmp/ber-out/${t##*/}" && cmp -s "$tmp/ref-out/${t##*/}.rc" "$tmp/ber-out/${t##*/}.rc"; then
+			echo "same: template ${t##*/} ($(wc -l < "$tmp/ber-out/${t##*/}") lines)"
+		else
+			echo "DIFFERENT: template ${t##*/}"
+		fi
+	done
+	for a in --ios --macosx --macos --osx --watchos --tvos --bridgeos --driverkit --visionos --xros --sets --nope; do
+		x=$(python3 -I "$tmp/ref/availability" "$a" 2> /dev/null; echo "rc $?")
+		y=$("$tmp/ber/availability.pl" "$a" 2> /dev/null; echo "rc $?")
+		if [ "$x" = "$y" ]; then echo "same: availability $a (${y##*rc })"; else echo "DIFFERENT: availability $a"; fi
+	done
+	# vm_sanitize_enforcement.py where the build ran it: osfmk/mach's MIG servers
+	mach=$(find "$BASE/build/xnu/obj" -name mach_vm_server.h -path '*osfmk/mach/*' -printf '%h\n' -quit 2> /dev/null)
+	if [ -n "$mach" ]; then
+		local servers
+		servers=$(cd "$mach" && find . -maxdepth 1 -name '*_server.c' -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')
+		echo "MIG servers in ${mach#"$BASE"/}: $servers"
+		cp "$mach"/*_server.[ch] "$tmp/"
+		mkdir "$tmp/bad"
+		cp "$mach"/*_server.[ch] "$tmp/bad/"
+		sed -i 's/_ut\([ \t;]\)/_t\1/g' "$tmp/bad/mach_vm_server.h" "$tmp/bad/vm_map_server.h"
+		for d in "$tmp" "$tmp/bad"; do
+			# shellcheck disable=SC2086 # the server names, one word each
+			x=$(cd "$d" && python3 -I "$xnu/tools/vm_sanitize_enforcement.py" $servers 2>&1 > /dev/null | sed "s#$xnu/tools/vm_sanitize_enforcement.py#PROG#"; echo "rc ${PIPESTATUS[0]}")
+			# shellcheck disable=SC2086
+			y=$(cd "$d" && "$B" xnu vm-sanitize-check $servers 2>&1 > /dev/null | sed "s#$B xnu vm-sanitize-check#PROG#"; echo "rc ${PIPESTATUS[0]}")
+			if [ "$x" = "$y" ]; then
+				echo "same: vm_sanitize ${d#"$tmp"} ($(grep -c 'Found safe type' <<< "$y") errors, ${y##*rc })"
+			else
+				echo "DIFFERENT: vm_sanitize ${d#"$tmp"}"
+			fi
+		done
+	else
+		echo "DIFFERENT: no MIG servers under build/xnu/obj"
+	fi
+	rm -rf "$tmp"
+}
+
 # --- the two sides ---
 
 # a block: at most N lines of at most 1000 characters each
@@ -322,6 +400,23 @@ compare() {
 		echo "BEFORE (expected: darwin-tool.py, DroidVM's scripts, the kexts' plistlib), successful ones per record:"
 		grep ' = 0$' "$b/python-iig.txt" 2> /dev/null | cut -d: -f1 | sort | uniq -c | sed 's/^/    /'
 		grep -h 'target-iig' "$b/python-iig.txt" "$a/python-iig.txt" 2> /dev/null | clip 5 | sed 's/^/    target-iig: /' || true
+		echo
+		echo "## Task 7: what took the place of Apple's Python scripts"
+		if [ ! -s "$b/apple-scripts.txt" ] || [ ! -s "$a/apple-scripts.txt" ]; then
+			echo "- apple-scripts.txt: missing on a side"
+		else
+			# the made headers, the installed tree and the SDK script's answers: the side before the comparisons
+			sed '/^## Apple/,$d' "$b/apple-scripts.txt" > "$out/diff/apple-before.txt"
+			sed '/^## Apple/,$d' "$a/apple-scripts.txt" > "$out/diff/apple-after.txt"
+			if diff "$out/diff/apple-before.txt" "$out/diff/apple-after.txt" > "$out/diff/apple-scripts.txt"; then
+				echo "- headers made and installed, availability.pl's answers: same ($(grep -c . "$out/diff/apple-after.txt") lines)"
+			else
+				echo "- headers made and installed, availability.pl's answers: $(grep -c '^[<>]' "$out/diff/apple-scripts.txt") lines differ"
+				clip 40 < "$out/diff/apple-scripts.txt" | sed 's/^/    /'
+			fi
+			sed -n '/^## made/,/^## installed/p' "$a/apple-scripts.txt" | sed '$d' | sed 's/^/    /'
+			sed -n '/^## Apple/,$p' "$a/apple-scripts.txt" | clip 60 | sed 's/^/    /'
+		fi
 		echo
 		echo "## execve counts"
 		paste <(sed 's/^/before: /' "$b/execve-counts.txt" 2> /dev/null) <(sed 's/^/after: /' "$a/execve-counts.txt" 2> /dev/null) | column -t -s $'\t' | sed 's/^/    /'

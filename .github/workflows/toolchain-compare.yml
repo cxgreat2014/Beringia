@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# The no-Python install plan's Tasks 5 and 6 without a boot (docs/superpowers/plans/2026-12-15-no-python-install.md):
+# The no-Python install plan's Tasks 5, 6 (without a boot) and 7 (docs/superpowers/plans/2026-12-15-no-python-install.md):
 # `beringia toolchain setup` on a clean Ubuntu, XNU and the kexts built with the toolchain of BEFORE and of the ref
 # this runs on, their compile commands and binaries compared, and whether any Python runs. By hand only; a held
 # branch is pushed to GitHub for the run and deleted after (the user, 2026-12-16):
