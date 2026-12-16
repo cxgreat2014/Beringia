@@ -18,13 +18,17 @@
 //!   `-extract KEY.PATH raw -n FILE`; a file is XML, binary or OpenStep text ([`plist`], [`openstep`]).
 //! - **ditto SRC DST**: a directory copied over DST (links as links; modes, times and extended attributes kept), or
 //!   a file copied to DST or into it.
+//! - **availability.pl**, **availability**: Apple's AvailabilityVersions script, with `availability.dsl` beside the
+//!   link: the versions of a platform, the version sets, a template made into a header ([`availability`]).
 //! - **target-iig**: refused. DroidVM ran Apple's iig inside Darling, which Beringia does not set up.
 //!
 //! `GUNYAH_TOOL_TRACE` (a file) gets each command line run without `-c`, appended. A command that is run replaces
 //! this process (execv: by its path as given, never looked up in PATH). An invocation not listed above is an error,
 //! never a successful no-op: "Darwin tool adapter: ..." and exit status 1.
+pub mod availability;
 pub mod openstep;
 pub mod plist;
+pub mod vm_sanitize;
 
 use std::fs;
 use std::io::Write;
@@ -42,6 +46,10 @@ pub const TOOLS: [&str; 6] = [
     "plutil",
     "ditto",
 ];
+
+/// The names this program answers to as Apple's AvailabilityVersions script (`availability`), with its data beside
+/// the link ([`availability`]).
+pub const AVAILABILITY: [&str; 2] = ["availability.pl", "availability"];
 
 /// The adapter's configuration file, beside the links.
 pub const CONFIG: &str = "linux-toolchain.json";
@@ -95,6 +103,11 @@ pub fn dispatch() -> Option<ExitCode> {
         None => on_path(&argv0).unwrap_or_else(|| absolute(&argv0)),
     };
     let name = invoked.file_name()?.to_str()?.to_string();
+    if AVAILABILITY.contains(&name.as_str()) {
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        let dir = invoked.parent().map(Path::to_path_buf).unwrap_or_default();
+        return Some(availability::main(&name, &dir, &args));
+    }
     if !TOOLS.contains(&name.as_str()) {
         return None;
     }

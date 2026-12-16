@@ -300,7 +300,6 @@ pub fn build(env: &Env, target: Option<String>) -> Result<ExitCode, String> {
         .env("TMPDIR", &tmp)
         .env("XDG_CACHE_HOME", &cache)
         .env("PATH", path)
-        .env("PYTHONPATH", format!("{dv}/compat/droidvm-linux/pyhook"))
         .env("GUNYAH_APPLE_TARGET", "x86_64-apple-macos26.0")
         .env("GUNYAH_LINUX_BIN", tc.join("binx86"))
         .env("GUNYAH_LINUX", "1")
@@ -336,7 +335,9 @@ fn user_writable(p: &Path) {
 
 /// `xnu fakeroot`: the header-only SDK root XNU's kernel build compiles and links against (BERINGIA_FAKEROOT):
 /// AvailabilityVersions, libplatform and libdispatch headers (DroidVM's pinned reference sources), XNU's own exported
-/// headers (installhdrs of BERINGIA_XNU_SRC), and libfirehose_kernel.a for x86_64.
+/// headers (installhdrs of BERINGIA_XNU_SRC), and libfirehose_kernel.a for x86_64. AvailabilityVersions' headers are
+/// made in-process from its data and templates (`darwin::availability`, which was its Python script run by CMake and
+/// Ninja), and its `availability.pl` in the fakeroot and in BERINGIA_SDK is this program.
 pub fn fakeroot(env: &Env) -> Result<ExitCode, String> {
     let tc = PathBuf::from(var(env, "BERINGIA_TOOLCHAIN"));
     let dv = PathBuf::from(var(env, "BERINGIA_DROIDVM"));
@@ -360,31 +361,24 @@ pub fn fakeroot(env: &Env) -> Result<ExitCode, String> {
         )
     };
 
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let av = refs.join("refer-AvailabilityVersions");
     if !out.join("usr/include/AvailabilityVersions.h").exists() {
         log("AvailabilityVersions");
-        let ab = build.join("availability");
-        to_log(
-            Command::new("make")
-                .arg("-C")
-                .arg(refs.join("refer-AvailabilityVersions"))
-                .arg("install")
-                .arg(format!("-j{}", var(env, "BERINGIA_JOBS")))
-                .arg(format!("OBJROOT={}", ab.display()))
-                .arg(format!("SYMROOT={}", ab.display()))
-                .arg(format!("DSTROOT={}", out.display()))
-                .args(["CMAKE=/usr/bin/cmake", "NINJA=/usr/bin/ninja"]),
-            "availability.log",
-        )?;
+        crate::darwin::availability::install(&av, &build.join("availability"), &out, &me)?;
     }
-    for f in [
-        "usr/local/libexec/availability.pl",
-        "usr/include/AvailabilityVersions.h",
-    ] {
-        let d = sdk.join(f);
-        fs::create_dir_all(d.parent().unwrap()).map_err(|e| e.to_string())?;
-        let _ = fs::remove_file(&d);
-        fs::copy(out.join(f), &d).map_err(|e| format!("{}: {e}", d.display()))?;
+    // availability.pl is this program with the data beside it, in the fakeroot (also one made before) and in the SDK,
+    // whose script XNU's bsd/sys/make_symbol_aliasing.sh runs
+    let dsl = av.join(crate::darwin::availability::DSL);
+    let text = fs::read_to_string(&dsl).map_err(|e| format!("{}: {e}", dsl.display()))?;
+    for root in [&out, &sdk] {
+        crate::darwin::availability::link_script(&root.join(crate::darwin::availability::SCRIPT), &me, &text)?;
     }
+    let header = "usr/include/AvailabilityVersions.h";
+    let d = sdk.join(header);
+    fs::create_dir_all(d.parent().unwrap()).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&d);
+    fs::copy(out.join(header), &d).map_err(|e| format!("{}: {e}", d.display()))?;
 
     log("libplatform / libdispatch headers");
     for (src, dst) in [
@@ -427,7 +421,6 @@ pub fn fakeroot(env: &Env) -> Result<ExitCode, String> {
     fs::create_dir_all(out.join("AppleInternal")).map_err(|e| e.to_string())?;
 
     log("XNU installhdrs");
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let hdrs = build.join("hdrs");
     to_log(
         Command::new(&me)

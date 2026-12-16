@@ -345,6 +345,13 @@ enum XnuCommand {
     },
     /// Regenerate patches/xnu from the commits on top of the pinned tag in BERINGIA_XNU_SRC
     Export,
+    /// XNU's check that its MIG servers take VM types unsafe (X_server.c ...: their headers read); what
+    /// osfmk/mach's `checked` rule runs (was tools/vm_sanitize_enforcement.py)
+    #[command(disable_help_flag = true)]
+    VmSanitizeCheck {
+        #[arg(allow_hyphen_values = true)]
+        files: Vec<String>,
+    },
 }
 
 #[cfg(unix)]
@@ -1265,6 +1272,13 @@ pub fn main() -> ExitCode {
                 XnuCommand::Fakeroot => with_env(|env, _| xnu::fakeroot(env)),
                 XnuCommand::Build { target } => with_env(|env, _| xnu::build(env, target)),
                 XnuCommand::Export => with_env(|env, _| xnu::export(env)),
+                XnuCommand::VmSanitizeCheck { files } => {
+                    let prog = std::env::args().next().unwrap_or_default();
+                    Ok(crate::darwin::vm_sanitize::main(
+                        &format!("{prog} xnu vm-sanitize-check"),
+                        &files,
+                    ))
+                }
             }
         }
         #[cfg(unix)]
