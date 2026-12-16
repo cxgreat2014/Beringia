@@ -40,7 +40,7 @@ golden 是**预热过的镜像**，由 `tools/disk/warm-golden.sh COLD_IMAGE OUT
 - `scripts/run/disk-copy.sh` 不为旁边没有 `.provenance` 的镜像制作 run 的磁盘：那是没预热过的容器，没有账户。
 - 入口不再在 run 的快照里建账户或写托管设置，守卫测试是 `tests/tools/test_entries_boot_the_golden_account.py`。`core-display-prefs.py` 和 `display-stable.py` 只作为某个 run 显式要求的覆盖。
 - 每个 run 的补丁只剩两类：随提交变化的 CPU Metal bundle，以及测试自己的探针。预热之后由 Linux 写这块盘是可行的，run `20261208-034053` 验证了一次。
-- e2e 的 `not-a-first-login` 检查（`tools/debug/login_check.py`）判定一个 run 确实不是首次登录：日志里只有一次开机，没有 `was newUser: true`，会话开始后 10 s 内派生 Dock。
+- e2e 的 `not-a-first-login` 检查（`beringia check login-check`，原 `tools/debug/login_check.py`）判定一个 run 确实不是首次登录：日志里只有一次开机，没有 `was newUser: true`，会话开始后 10 s 内派生 Dock。
 
 ## 结果
 

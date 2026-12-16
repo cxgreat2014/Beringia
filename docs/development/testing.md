@@ -80,13 +80,13 @@ Judge the newest one with the rates parser and the display acceptance checker:
 ```bash
 ev=$(ls -dt "$BERINGIA_WORK"/acceptance/display-* | head -1)
 beringia perf rates "$ev"
-python3 -I tests/acceptance/display_check.py --evidence "$ev"
+beringia check display-check --evidence "$ev"
 ```
 
 `beringia perf rates` prints the probe A/B rates, seed changes per second, guest presents
 per second and the basis it was measured over, viewer fps and gpud
 `display_process`; a missing file leaves its fields `missing` and the command
-still exits 0. `display_check.py` prints `PASS` (exit 0) or `PENDING` with one reason
+still exits 0. `beringia check display-check` prints `PASS` (exit 0) or `PENDING` with one reason
 per line (exit 2), and reports a missing or truncated log as a reason instead of
 raising. Its verdict includes the tccd-restart and window-hide rules, not only
 the rate: `tccd-restart.log` must be present and record a successful kickstart,
