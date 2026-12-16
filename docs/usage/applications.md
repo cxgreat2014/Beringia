@@ -32,7 +32,7 @@ sudo beringia stop --run && sudo beringia net down
 - Chrome's flags: no first-run dialogs, a mock keychain (`--use-mock-keychain`), software rendering and compositing
   (`--disable-gpu --disable-gpu-compositing`), no updater or background traffic, a throwaway profile, and its log on
   stderr. Override them with `BERINGIA_CHROME_FLAGS`. If helper processes fail, add `--no-sandbox`.
-- Drive it from `tools/input/viewer.py`, or script it: `sudo tools/input/inject.py key cmd down`, `key l`, `key cmd up`,
+- Drive it from `tools/input/viewer.py`, or script it: `sudo beringia input key cmd down`, `key l`, `key cmd up`,
   `text https://www.baidu.com`, `key return`.
 - `viewer.py` keeps the WSL session alive. Started from a script, keep its `wsl.exe` in the foreground: WSL stops an
   idle distribution and would take the viewer and the network with it.

@@ -61,7 +61,7 @@ The exit status is 0 only if no check failed. It takes about ten minutes with th
 
 The input checks assume the window `chrome-demo.sh` opens and Chrome's menu layout. Positions are pixels from the top
 left, where macOS puts its menu bar and the window at any screen size (1280x800 and 1920x1080 tested); the test turns
-them into fractions of the screen for `tools/input/inject.py` and `beringia check fbcheck`.
+them into fractions of the screen for `beringia input` and `beringia check fbcheck`.
 
 Results so far, all with the shutdown unless noted:
 
@@ -156,7 +156,7 @@ and limits are not validated. The acceptance run is self-booting and whole-slot:
 so an `--attach` job would wait (attach is for a run booted outside the queue). It boots the Chrome demo
 (`beringia demo chrome`, with the watchdog armed for the test's length plus an hour), waits for the login and for
 ssh, then drives macOS in rounds until the time is up (`--minutes`, default 30). The rounds run over ssh
-(`tests/stress/mac.sh`, copied into the account), with the keyboard (`tools/input/inject.py`) only where the UI needs
+(`tests/stress/mac.sh`, copied into the account), with the keyboard (`beringia input`) only where the UI needs
 it. A round:
 
 - a new Chrome tab (`open -a "Google Chrome" URL`), closed again with Command-W while Chrome is frontmost;

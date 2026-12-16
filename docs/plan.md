@@ -35,7 +35,7 @@ x86_64 macOS 26 on x86_64 Linux (first host WSL2). Each capability has a check:
 |---|---|---|
 | Experiment discipline | one run at a time, per-run logs, review before push | ✅ |
 | Display | the VRAM-mapped path that WindowServer composites into (`beringia_pci=1 beringia_accel=0`), and a CPU Metal device (`gpu/cpu-metal`, `beringia_metal=1`) | ✅ (WindowServer on Metal came through the remote device instead: the host GPU phase) |
-| Input | `BeringiaInput`, `/dev/beringia-input`, `tools/input/inject.py`, `tools/input/viewer.py`; the scroll wheel | ✅ |
+| Input | `BeringiaInput`, `/dev/beringia-input`, `beringia input`, `tools/input/viewer.py`; the scroll wheel | ✅ |
 | System image | `tools/disk/` builds it from the OTA; a real APFS container (System, Data, Preboot, VM); the OS cryptex as a Mac has it; `CSR_ALLOW_UNRESTRICTED_FS` goes only once the image also carries the SIP flags (`SF_RESTRICTED`) macOS's files have (run `20261207-124923`; [current-issues.md](current-issues.md)) | 🔨 the container and the warm golden image are what every entry boots; the cryptexes, the seal and a builder that needs no hand-made tree are open (the capability table's row) |
 | Desktop | the test account and automatic login (`beringia image patch gui-user`), hosted settings; the Dock and the wallpaper; Setup Assistant out of the way | ✅ the golden image carries them (`beringia image warm`); open: how long the login takes and the busy CPUs after it ([current-issues.md](current-issues.md)) |
 | Network | `BeringiaNet`, `beringia0`, DHCP/DNS/NAT; `ssh` into macOS; `beringia net` started by the boot | 🔨 (the capability table's row) |

@@ -119,8 +119,8 @@ framebuffer while it is up (`--keep-running` keeps XNU running after the last sc
 
 ```sh
 sudo -E tools/input/viewer.py                       # live window; the Windows key is Command, Alt is Option
-sudo tools/input/inject.py text "hello"             # or script the keyboard and pointer
-sudo tools/input/inject.py scroll down 5            # and the wheel (up, down, left, right; notches, fractions too)
+sudo beringia input text "hello"                    # or script the keyboard and pointer
+sudo beringia input scroll down 5                   # and the wheel (up, down, left, right; notches, fractions too)
 sudo beringia debug fbshot out.png                  # one screenshot
 ```
 

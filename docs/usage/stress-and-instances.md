@@ -29,7 +29,7 @@ CPUs. Scripts and tools take the instance from `BERINGIA_INSTANCE`:
 ```sh
 sudo BERINGIA_INSTANCE=0 beringia demo chrome &    # instance 0: Linux CPUs 1-4, beringia0, 192.168.77.0/24
 sudo BERINGIA_INSTANCE=1 beringia demo chrome      # instance 1: Linux CPUs 5-8, beringia1, 192.168.78.0/24
-sudo BERINGIA_INSTANCE=1 tools/input/inject.py text hello          # or inject.py -i 1 ...
+sudo BERINGIA_INSTANCE=1 beringia input text hello                # or beringia input -i 1 ...
 sudo beringia debug fbshot --instance 1 out.png                    # viewer.py and beringia-windows.exe: --instance 1
 sudo BERINGIA_INSTANCE=1 beringia stop --run && sudo BERINGIA_INSTANCE=1 beringia net down
 sudo tests/e2e/two-instances.sh                                    # both at once, tested (tests/README.md)

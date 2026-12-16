@@ -101,7 +101,7 @@ Route C V1 的全部真机 gate（capture-probe、capture-agent、capture-presen
 
 **Files:** 同上。
 
-- [ ] 回答：在 Windows 上点一个窗口时，要让 macOS 里对应的窗口先到最前，再送事件，这个“先置前”要多久；键盘事件在置前完成之前到达会不会进错窗口。用 Task 0.3 的试验程序加 `tools/input/inject.py` 测。
+- [ ] 回答：在 Windows 上点一个窗口时，要让 macOS 里对应的窗口先到最前，再送事件，这个“先置前”要多久；键盘事件在置前完成之前到达会不会进错窗口。用 Task 0.3 的试验程序加 `beringia input`（原 `tools/input/inject.py`）测。
 - [ ] 读 `host/input.c` 和 `kexts/BeringiaInput`，写明现在的事件格式能不能带“目标窗口”，不能的话最小的改动是什么。
 
 ### Task 0.5: 数据量与拷贝次数
