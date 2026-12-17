@@ -65,19 +65,29 @@ pub fn limits(carve: &str, cmdline: &str, cpus: u64) -> (u64, u64) {
 }
 
 /// The repository's root: BERINGIA_ROOT, else the tree this program was built in or shipped with (the first parent
-/// of its own path that holds scripts/lib/env.sh), else the working directory.
+/// of its own path that holds scripts/lib/env.sh), else the tree the working directory is in (the same test), else the
+/// working directory. Always absolute: commands run git and make in other directories with paths under it (xnu
+/// prepare's patches). A build root outside the tree (`BERINGIA_BUILD`, as local.env sets it) leaves the program's
+/// own path outside the tree too, which once fell back to ".".
 pub fn repo_root() -> PathBuf {
-    if let Some(r) = std::env::var_os("BERINGIA_ROOT").filter(|r| !r.is_empty()) {
-        return PathBuf::from(r);
+    root_from(
+        std::env::var_os("BERINGIA_ROOT"),
+        std::env::current_exe().ok(),
+        std::env::current_dir().ok(),
+    )
+}
+
+fn root_from(var: Option<std::ffi::OsString>, exe: Option<PathBuf>, cwd: Option<PathBuf>) -> PathBuf {
+    let cwd = cwd.unwrap_or_else(|| PathBuf::from("/"));
+    let tree = |p: &Path| {
+        p.ancestors()
+            .find(|d| d.join("scripts/lib/env.sh").is_file())
+            .map(Path::to_path_buf)
+    };
+    if let Some(r) = var.filter(|r| !r.is_empty()) {
+        return cwd.join(r);
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.ancestors()
-                .find(|d| d.join("scripts/lib/env.sh").is_file())
-                .map(Path::to_path_buf)
-        })
-        .unwrap_or_else(|| PathBuf::from("."))
+    exe.as_deref().and_then(tree).or_else(|| tree(&cwd)).unwrap_or(cwd)
 }
 
 /// `beringia env --shell`: the variables as shell lines (scripts/lib/env.sh evaluates them); without `--shell`,
@@ -156,6 +166,46 @@ pub fn config(file: Option<&Path>, command: ConfigCommand) -> Result<ExitCode, (
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::root_from;
+    use std::path::{Path, PathBuf};
+
+    fn tree(at: &Path) {
+        std::fs::create_dir_all(at.join("scripts/lib")).unwrap();
+        std::fs::write(at.join("scripts/lib/env.sh"), "").unwrap();
+    }
+
+    #[test]
+    fn the_root_is_absolute_wherever_the_program_is() {
+        let t = std::env::temp_dir().join(format!("beringia-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let repo = t.join("repo");
+        tree(&repo);
+        let outside = t.join("work/build/target/release/beringia");
+        let sub = repo.join("crates/cli");
+        std::fs::create_dir_all(&sub).unwrap();
+        // built inside the tree
+        assert_eq!(
+            root_from(None, Some(repo.join("target/release/beringia")), Some(t.clone())),
+            repo
+        );
+        // built outside it (BERINGIA_BUILD elsewhere): the working directory's tree, from any of its directories
+        assert_eq!(root_from(None, Some(outside.clone()), Some(repo.clone())), repo);
+        assert_eq!(root_from(None, Some(outside.clone()), Some(sub.clone())), repo);
+        // neither: the working directory, as it is (absolute), never "."
+        assert_eq!(root_from(None, Some(outside), Some(t.clone())), t.clone());
+        // BERINGIA_ROOT wins; a relative one is taken from the working directory
+        assert_eq!(root_from(Some("repo".into()), None, Some(t.clone())), repo);
+        assert_eq!(
+            root_from(Some("/x/y".into()), None, Some(t.clone())),
+            PathBuf::from("/x/y")
+        );
+        assert_eq!(root_from(Some("".into()), None, Some(repo.clone())), repo);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 }
 
 #[cfg(test)]
