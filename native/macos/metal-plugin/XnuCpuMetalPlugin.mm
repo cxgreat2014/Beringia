@@ -569,10 +569,12 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     XcmBuffer *_buffer;
     NSUInteger _bufferOffset;
     NSUInteger _bufferBytesPerRow;
+    std::atomic<uint64_t> _syncAsked;   // the copies into the surface asked for so far (syncToIOSurfaceUnlessSuperseded:)
 }
 - (instancetype)initWithHandle:(Xm2vTexture *)h device:(id)dev descriptor:(MTLTextureDescriptor *)desc;
 - (void)syncFromIOSurfaceIfNeeded;
 - (void)syncToIOSurface;
+- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip;
 - (uint32_t)iosurfaceID;
 - (size_t)iosurfaceAllocSize;
 /* ADR 0008 stage 3, Cut 1: after a sync, name this texture's IOSurface to the daemon (xnu_m2v.h). The seed is the
@@ -861,9 +863,22 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
     }
 }
 - (void)syncToIOSurface {
+    [self syncToIOSurfaceUnlessSuperseded:NO];
+}
+/* The texture's pixels into its surface's memory. A window that draws faster than this copy runs (about 55 ms for
+ * 1280x800 through the ring) had one copy queued for every command buffer that completed, each waiting here for the
+ * one before: Language Chooser's queue was about 190 frames (10 s) long behind Setup Assistant, and every command
+ * buffer in it kept the textures it had used (five of Metal Performance Shaders' temporaries a frame: 7.6 GB, the
+ * whole of an 8 GB GPU; D3D12 then removed the device and Setup Assistant died at its next screen; run
+ * 20261217-153322). With maySkip, a request that finds a later one waiting for the lock leaves the copy to it: every
+ * request here comes after its command buffer has completed, so the later copy holds this one's pixels too. A caller
+ * that reads the surface when its own call returns (waitUntilCompleted, replaceRegion) passes NO. */
+- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {
     if (!_sync) return;
+    uint64_t ticket = _syncAsked.fetch_add(1) + 1;
     @synchronized(_sync) {
         if (!_iosurface || !_handle) return;
+        if (maySkip && _syncAsked.load() != ticket) return;
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
@@ -2731,7 +2746,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         if (!_handlersFired) [_completedHandlers addObject:[block copy]];
     }
 }
-- (void)_flushIOSurfacesOnce {
+- (void)_flushIOSurfacesOnce:(BOOL)maySkip {
     uint64_t perf = xcmPerfStart();
     @synchronized(self) {
         if (_iosurfaceFlushed) return;
@@ -2741,7 +2756,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                 os_log_error(OS_LOG_DEFAULT, "XCM FLUSH cb=0x%{public}llx sid=0x%{public}x bytes=%{public}zu",
                              (unsigned long long)(uintptr_t)(__bridge void *)self,
                              [tex iosurfaceID], [tex iosurfaceAllocSize]);
-            [tex syncToIOSurface];
+            [tex syncToIOSurfaceUnlessSuperseded:maySkip];
         }
         [_dirtyIOSurfaceTextures removeAllObjects];
         _iosurfaceFlushDone.store(true);
@@ -2856,7 +2871,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                             (__bridge void *)self, wok, st, ebuf[0] ? ebuf : (wok ? "ok" : xm2v_last_error()));
                 }
             }
-            [self _flushIOSurfacesOnce];
+            [self _flushIOSurfacesOnce:YES];
             [self _fireHandlersOnce];
             [self _releaseRetainedResourcesOnce];
         });
@@ -2874,7 +2889,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         xm2v_command_buffer_wait_until_completed(_handle, 0);
         xcmPerfRecord(XCM_PERF_WAIT_EXPLICIT, xcmPerfElapsed(perf));
     }
-    [self _flushIOSurfacesOnce];
+    [self _flushIOSurfacesOnce:NO];
     [self _fireHandlersOnce];
     [self _releaseRetainedResourcesOnce];
 }

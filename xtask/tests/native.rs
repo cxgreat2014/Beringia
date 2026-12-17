@@ -802,3 +802,48 @@ mod stackshot {
         assert!(text.contains("/usr/sbin/spindump -notarget"));
     }
 }
+
+/// A window that draws faster than its picture can be copied into its IOSurface: each completed command buffer queued
+/// its own copy, the queue fell about 190 frames behind, and every queued command buffer kept the textures it had used
+/// (five of Metal Performance Shaders' per frame in Language Chooser: 7.6 GB, the GPU's whole memory, on the
+/// first-run screens; run 20261217-153322's trace). A copy that a later one will make again is not made.
+mod superseded_surface_copies {
+    use super::*;
+
+    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+
+    fn body<'a>(text: &'a str, start: &str) -> &'a str {
+        let from = text.find(start).unwrap_or_else(|| panic!("{start} is not in {PLUGIN}"));
+        let rest = &text[from..];
+        &rest[..rest.find("\n}\n").expect("the end of the method")]
+    }
+
+    #[test]
+    fn a_copy_another_waits_to_make_is_skipped() {
+        let text = read(PLUGIN);
+        let sync = body(&text, "- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let asked = sync.find("_syncAsked.fetch_add(1)").expect("each request takes a number");
+        let lock = sync.find("@synchronized(_sync)").expect("the surface's lock");
+        let skip = sync
+            .find("if (maySkip && _syncAsked.load() != ticket) return;")
+            .expect("the skip");
+        let copy = sync.find("IOSurfaceLock(").expect("the copy");
+        assert!(asked < lock, "the number is taken before waiting for the lock");
+        assert!(lock < skip && skip < copy, "the skip is under the lock, before the copy");
+    }
+
+    #[test]
+    fn only_the_copy_nobody_waits_for_may_be_skipped() {
+        let text = read(PLUGIN);
+        // commit's own wait, on its queue
+        let commit = body(&text, "- (void)commit {");
+        assert!(commit.contains("[self _flushIOSurfacesOnce:YES];"));
+        // the caller that waits reads the surface when the call returns
+        let wait = body(&text, "- (void)waitUntilCompleted {");
+        assert!(wait.contains("[self _flushIOSurfacesOnce:NO];"));
+        let plain = body(&text, "- (void)syncToIOSurface {");
+        assert!(plain.contains("[self syncToIOSurfaceUnlessSuperseded:NO];"));
+        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
+        assert!(flush.contains("[tex syncToIOSurfaceUnlessSuperseded:maySkip];"));
+    }
+}
