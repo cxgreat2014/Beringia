@@ -131,12 +131,35 @@ fn pid_alive(pid: i32) -> bool {
         && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
+/// The desktop run's pid, while desktop.pid still names that process (not a pid that went to another one).
 fn read_pid(sdir: &Path) -> Option<i32> {
-    std::fs::read_to_string(sdir.join("desktop.pid"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+    crate::run::stop::live_pid(
+        &std::fs::read_to_string(sdir.join("desktop.pid")).ok()?,
+        &crate::run::stop::started,
+    )
+}
+
+/// BERINGIA_INSTANCE for a command `stop` runs, when what it would inherit (`env`) names another instance than the
+/// one asked for, or none where one was. None: leave the environment as it is (the one machine has no instance set).
+pub fn instance_env(env: Option<&str>, instance: u32) -> Option<String> {
+    match env.filter(|e| !e.is_empty()) {
+        None => (instance != 0).then(|| instance.to_string()),
+        Some(e) => (e.parse() != Ok(instance)).then(|| instance.to_string()),
+    }
+}
+
+/// One of the commands that end a run whose desktop died (FORCE), for this instance: this program's own, or a test's
+/// stand-in (BERINGIA_FORCE_SCRIPT, given the same arguments).
+fn force_command(args: &[&str], instance: u32) -> Command {
+    let mut c = match std::env::var("BERINGIA_FORCE_SCRIPT") {
+        Ok(s) if !s.is_empty() => Command::new(s),
+        _ => Command::new(std::env::current_exe().unwrap_or_else(|_| "beringia".into())),
+    };
+    c.args(args);
+    if let Some(i) = instance_env(std::env::var("BERINGIA_INSTANCE").ok().as_deref(), instance) {
+        c.env("BERINGIA_INSTANCE", i);
+    }
+    c
 }
 
 fn write_status(sdir: &Path, state: &str, run_id: &str) {
@@ -255,6 +278,8 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
     let (state, run_id) = get_status(instance);
     // a status that says stopped over loaded modules is a run whose desktop died: it is ended below
     if state == "stopped" && !modules_loaded(instance) {
+        // no run; a desktop run that was killed before its boot left its window and relay all the same
+        crate::run::stop::end_side(&sdir, Duration::from_secs(5));
         if as_json {
             println!("{}", status_line("stopped", "", instance));
         } else {
@@ -271,7 +296,11 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
         }
     };
     if entry_exists().is_ok() {
-        let ok = entry(true)
+        let mut ask = entry(true);
+        if let Some(i) = instance_env(std::env::var("BERINGIA_INSTANCE").ok().as_deref(), instance) {
+            ask.env("BERINGIA_INSTANCE", i);
+        }
+        let ok = ask
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -288,8 +317,7 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
         &mut || modules_loaded(instance),
         &mut || {
             let run = |args: &[&str]| {
-                Command::new(std::env::current_exe().unwrap_or_else(|_| "beringia".into()))
-                    .args(args)
+                force_command(args, instance)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -297,8 +325,10 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
                     .is_ok_and(|s| s.success())
             };
             let ended = run(FORCE[0]);
-            // whether or not the run ended: nothing else takes this network down
-            run(FORCE[1]);
+            // nothing else takes this run's network down; a run that did not end is still using it
+            if !modules_loaded(instance) {
+                run(FORCE[1]);
+            }
             ended
         },
         if desktop_lives { STOP_WAIT } else { Duration::ZERO },
@@ -589,11 +619,15 @@ mod tests {
             "{r:?}"
         );
     }
-    /// A run whose desktop died has its network still up (the desktop takes it down after the harvest): the forced
-    /// end takes it down too, or its dnsmasq holds the address at the next boot (runq
-    /// 20261217-085949-login-swap-image left one, and the next distribution's net up failed on it).
+    /// `beringia -i 1 stop` ends instance 1: what it runs gets the instance, also when the environment names
+    /// another or none. The one machine (no instance asked, none in the environment) stays without one.
     #[test]
-    fn the_forced_end_takes_the_network_down_too() {
-        assert_eq!(FORCE, [&["stop", "--run"][..], &["net", "down"][..]]);
+    fn what_stop_runs_gets_the_instance() {
+        assert_eq!(instance_env(None, 0), None);
+        assert_eq!(instance_env(None, 1), Some("1".into()));
+        assert_eq!(instance_env(Some("0"), 1), Some("1".into()));
+        assert_eq!(instance_env(Some("1"), 0), Some("0".into()));
+        assert_eq!(instance_env(Some("1"), 1), None);
+        assert_eq!(instance_env(Some(""), 0), None);
     }
 }

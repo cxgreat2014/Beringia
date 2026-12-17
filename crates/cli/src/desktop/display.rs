@@ -246,8 +246,10 @@ pub fn record(state: &Path, name: &str, pid: u32) {
 }
 
 /// Start side.pids anew with this process as the side's owner: while it lives, `beringia stop --run` leaves the side to
-/// it.
+/// it. A side whose owner died is ended first.
 pub fn record_owner(state: &Path) {
+    // what an owner that died left (a desktop run killed before its boot has no run for `stop` to end)
+    crate::run::stop::end_side(state, std::time::Duration::from_secs(5));
     let _ = std::fs::remove_file(state.join("side.pids"));
     record(state, crate::run::stop::OWNER, std::process::id());
 }

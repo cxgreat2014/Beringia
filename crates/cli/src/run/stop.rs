@@ -263,6 +263,19 @@ pub fn started(pid: u32) -> Option<u64> {
     stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()
 }
 
+/// The pid a desktop.pid names, when that process is still the one that wrote it: the file holds `PID START` (the
+/// start time as [`started`] gives it), and a pid that went to another process is no desktop run. A file with the pid
+/// alone (written before 2026-12-17) counts when the pid lives.
+pub fn live_pid(text: &str, started: &dyn Fn(u32) -> Option<u64>) -> Option<i32> {
+    let mut w = text.split_whitespace();
+    let pid: u32 = w.next()?.parse().ok().filter(|p| *p > 0)?;
+    let now = started(pid)?;
+    match w.next() {
+        Some(then) => (then.parse() == Ok(now)).then_some(pid as i32),
+        None => Some(pid as i32),
+    }
+}
+
 /// End what a display side recorded in `state`/side.pids (desktop::display::record) and did not end itself, because
 /// the process that started it died: SIGTERM to each process that is still the one recorded, SIGKILL after `grace`.
 /// One line per process ended; the file is removed. A line that names no such process is skipped. While the process
@@ -411,5 +424,38 @@ mod tests {
         assert!(d.join("side.pids").exists());
         let _ = a.kill();
         let _ = a.wait();
+    }
+    /// desktop.pid names its process by pid and start time: a pid that went to another process, or a file that is not
+    /// a pid, is no desktop run. A file with the pid alone (before 2026-12-17) is taken as it was.
+    #[test]
+    fn a_stale_desktop_pid_is_no_desktop() {
+        let started = |p: u32| (p == 4242).then_some(77u64);
+        assert_eq!(live_pid("4242 77\n", &started), Some(4242));
+        assert_eq!(live_pid("4242 78\n", &started), None);
+        assert_eq!(live_pid("4243 77\n", &started), None);
+        assert_eq!(live_pid("4242\n", &started), Some(4242));
+        assert_eq!(live_pid("4243\n", &started), None);
+        assert_eq!(live_pid("", &started), None);
+        assert_eq!(live_pid("0 77", &started), None);
+        assert_eq!(live_pid("-1", &started), None);
+        assert_eq!(live_pid("x y", &started), None);
+    }
+
+    /// A desktop run that was killed before its boot left its window and relay, and no run for `stop` to end: the
+    /// next desktop run ends them before it starts its own side.
+    #[test]
+    fn the_next_owner_ends_what_a_dead_one_left() {
+        let d = dir("next-owner");
+        let mut a = sleeper();
+        fs::write(
+            d.join("side.pids"),
+            format!("owner 4194000 1\nsleep {} {}\n", a.id(), started(a.id()).unwrap()),
+        )
+        .unwrap();
+        crate::desktop::display::record_owner(&d);
+        assert!(a.wait().is_ok_and(|s| !s.success()), "the leftover was not ended");
+        let now = fs::read_to_string(d.join("side.pids")).unwrap();
+        assert_eq!(now.lines().count(), 1, "{now}");
+        assert!(now.starts_with(&format!("owner {} ", std::process::id())), "{now}");
     }
 }

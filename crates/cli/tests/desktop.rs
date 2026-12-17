@@ -205,6 +205,143 @@ fn a_run_ended_on_request_is_not_a_failure() {
     assert_eq!(pairs(&o), ps(&[("modules", "done")]));
 }
 
+/// A stand-in for the two commands the forced stop runs (BERINGIA_FORCE_SCRIPT): it writes each call and its instance
+/// to `force.log`, and `stop --run` unloads the stand-in modules unless told to fail.
+fn force_script(d: &Dir, fail: bool) -> String {
+    let then = if fail {
+        "exit 1".to_string()
+    } else {
+        format!("if [ \"$1\" = stop ]; then : > {}; fi", d.p("proc_modules").display())
+    };
+    d.script(
+        "force.sh",
+        &format!(
+            "echo \"$* instance=${{BERINGIA_INSTANCE-unset}}\" >> {}\n{then}",
+            d.p("force.log").display()
+        ),
+    )
+    .display()
+    .to_string()
+}
+
+const LOADED: &str = "beringia_xnu 397312 0 - Live 0x0\nberingia_host 1609728 4 - Live 0x0\n";
+
+/// A desktop run that was killed left macOS running: stop ends the run itself, then takes its network down (the
+/// desktop does that after the harvest, and it is gone). Before 2026-12-17 it printed "stopped" over a running XNU,
+/// and the run's dnsmasq held the address at the next boot (runq 20261217-085949-login-swap-image).
+#[test]
+fn stop_ends_a_run_whose_desktop_died_and_takes_its_network_down() {
+    let d = Dir::new("forced");
+    d.write("proc_modules", LOADED);
+    d.script("fake-desktop.sh", "exit 0");
+    let f = force_script(&d, false);
+    let o = runner(&d, &["stop", "--json"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(events(&o)[0]["state"], "stopped");
+    assert_eq!(
+        std::fs::read_to_string(d.p("force.log")).unwrap(),
+        "stop --run instance=unset\nnet down instance=unset\n"
+    );
+}
+
+/// When the run cannot be ended macOS still runs: stop fails and says so, the status stays running, and the network
+/// macOS is using is left up.
+#[test]
+fn a_run_that_cannot_be_ended_is_an_error_and_keeps_its_network() {
+    let d = Dir::new("force-fails");
+    d.write("proc_modules", LOADED);
+    d.script("fake-desktop.sh", "exit 0");
+    let f = force_script(&d, true);
+    let o = runner(&d, &["stop", "--json"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let e = &events(&o)[0];
+    assert_eq!(e["state"], "running");
+    assert!(e["error"].as_str().unwrap().contains("still running"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(d.p("force.log")).unwrap(),
+        "stop --run instance=unset\n"
+    );
+    let o = runner(&d, &["status", "--json"], &[]);
+    assert_eq!(events(&o)[0]["state"], "running");
+}
+
+/// `beringia -i 1 stop` ends instance 1, not the environment's instance: the desktop entry and both forced commands
+/// get it.
+#[test]
+fn stop_of_an_instance_ends_that_instance() {
+    let d = Dir::new("instance-1");
+    d.write(
+        "proc_modules",
+        "beringia_xnu1 397312 0 - Live 0x0\nberingia_host1 1609728 4 - Live 0x0\n",
+    );
+    d.script(
+        "fake-desktop.sh",
+        &format!(
+            "echo \"entry $* instance=${{BERINGIA_INSTANCE-unset}}\" >> {}",
+            d.p("force.log").display()
+        ),
+    );
+    let f = force_script(&d, false);
+    let o = runner(&d, &["-i", "1", "stop"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(
+        std::fs::read_to_string(d.p("force.log")).unwrap(),
+        "entry --stop instance=1\nstop --run instance=1\nnet down instance=1\n"
+    );
+}
+
+fn start_time(pid: u32) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    stat[stat.rfind(')').unwrap() + 2..]
+        .split(' ')
+        .nth(19)
+        .unwrap()
+        .to_string()
+}
+
+/// A desktop run killed before its boot leaves a window and a relay and no run: stop ends them, though there is
+/// nothing else to stop.
+#[test]
+fn stop_ends_a_side_left_without_a_run() {
+    let d = Dir::new("side-only");
+    d.write("proc_modules", "ext4 1000 0 - Live 0x0\n");
+    d.script("fake-desktop.sh", "exit 0");
+    let mut a = Command::new("sleep").arg("60").spawn().unwrap();
+    d.write(
+        "state/side.pids",
+        &format!("owner 4194000 1\nsleep {} {}\n", a.id(), start_time(a.id())),
+    );
+    let o = runner(&d, &["stop"], &[]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("already stopped"), "{o:?}");
+    assert!(a.wait().is_ok_and(|s| !s.success()), "the leftover was not ended");
+    assert!(!d.p("state/side.pids").exists());
+}
+
+/// desktop.pid outlives a desktop run that was killed, and its pid goes to another process: stop does not signal that
+/// process, and does not wait two minutes for it to end the run.
+#[test]
+fn a_stale_desktop_pid_is_neither_signalled_nor_waited_for() {
+    let d = Dir::new("stale-pid");
+    d.write("proc_modules", LOADED);
+    // the entry fails, as the real one does when it has no run to ask: stop then signals the pid it has
+    d.script("fake-desktop.sh", "exit 1");
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    d.write("state/desktop.pid", &format!("{} 1\n", other.id()));
+    let f = force_script(&d, false);
+    let t0 = std::time::Instant::now();
+    let o = runner(&d, &["stop"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        t0.elapsed() < std::time::Duration::from_secs(30),
+        "waited {:?}",
+        t0.elapsed()
+    );
+    assert!(other.try_wait().unwrap().is_none(), "another process was signalled");
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
 fn start_records_instance(extra: &[(&str, &str)], argv: &[&str]) -> String {
     let d = Dir::new(&format!(
         "inst{}",

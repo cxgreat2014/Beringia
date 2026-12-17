@@ -180,7 +180,7 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     if stop {
         if let Some(pid) = std::fs::read_to_string(&state)
             .ok()
-            .and_then(|p| p.trim().parse::<i32>().ok())
+            .and_then(|p| crate::run::stop::live_pid(&p, &crate::run::stop::started))
         {
             // SAFETY: a signal to the desktop run's process
             if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
@@ -234,7 +234,9 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     let prep_log = log_dir.join("prep.log");
     std::env::set_var("BERINGIA_PREP_LOG", &prep_log);
     let _ = std::fs::write(&prep_log, format!("{prep_t0} start\n{prep_t1} checks and artifacts\n"));
-    let _ = std::fs::write(&state, format!("{}\n", std::process::id()));
+    // the pid with its start time: a pid alone would name another process once this one is gone (live_pid)
+    let me = std::process::id();
+    let _ = std::fs::write(&state, format!("{me} {}\n", crate::run::stop::started(me).unwrap_or(0)));
     signals::catch();
     let mut run = Run {
         root: root.clone(),
