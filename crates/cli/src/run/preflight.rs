@@ -369,7 +369,16 @@ mod tests {
     #[test]
     fn display_acceptance_boots_the_warm_golden() {
         let t = tree("warm");
-        t.built(&["macos", "m2v-bridge", "gpud", "cpu-bundle", "remote-client", "windows"]);
+        t.built(&[
+            "macos",
+            "m2v-bridge",
+            "gpud",
+            "cpu-bundle",
+            "remote-client",
+            "windows",
+            "audio-hal",
+            "chand",
+        ]);
         let golden = t.golden("system.warm.img");
         let (ok, err) = t.run("display-acceptance", DISPLAY_ARGS, &golden, Host::default(), false);
         assert!(ok, "{err}");
@@ -389,7 +398,16 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["macos", "cpu-bundle", "remote-client", "m2v-bridge", "gpud", "windows"]
+            [
+                "macos",
+                "cpu-bundle",
+                "remote-client",
+                "m2v-bridge",
+                "gpud",
+                "windows",
+                "audio-hal",
+                "chand"
+            ]
         );
     }
 

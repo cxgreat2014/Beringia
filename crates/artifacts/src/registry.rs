@@ -134,7 +134,7 @@ pub fn builtin() -> Registry {
             &["m2v-bridge"],
         ),
         // every program the display acceptance test writes into the run's disk (tests/acceptance/display-acceptance.sh:
-        // windowlist, redwindow, capture-probe), and beringia-capture
+        // windowlist, redwindow, capture-probe), beringia-capture, and the probe beringia demo chrome adds (cgprobe)
         artifact(
             "macos",
             &[
@@ -145,6 +145,7 @@ pub fn builtin() -> Registry {
                 "beringia-capture",
                 "windowlist",
                 "rawimgpatch",
+                "cgprobe",
             ],
             &[
                 "capture-probe",
@@ -152,6 +153,7 @@ pub fn builtin() -> Registry {
                 "beringia-capture",
                 "windowlist",
                 "rawimgpatch",
+                "cgprobe",
             ],
             &[
                 "tools/macos",
@@ -161,6 +163,35 @@ pub fn builtin() -> Registry {
                 "scripts/lib/env.sh",
             ],
             "{build}/tools/macos",
+            &[],
+        ),
+        // macOS's sound card (tools/audio/hal): the desktop and the display acceptance test copy it into the run's disk
+        // when it is there and go on without sound when it is not; a release ships it built
+        artifact(
+            "audio-hal",
+            &["bash", "tools/audio/hal/build.sh"],
+            &["BeringiaAudio.driver"],
+            &["tools/audio/hal", "native/include", "scripts/lib/env.sh"],
+            "{build}/tools/audio",
+            &[],
+        ),
+        // the console channel's daemon in macOS and its Linux build (tools/beringia): the desktop, beringia demo chrome
+        // and the cryptex step write it into the disk; a release ships it built
+        artifact(
+            "chand",
+            &["bash", "tools/beringia/build.sh"],
+            &["beringia-chand", "beringia-chand-linux"],
+            &["tools/beringia", "native/include", "scripts/lib/env.sh"],
+            "{build}/tools/beringia",
+            &[],
+        ),
+        // BeringiaFS's mount helper in macOS (tools/fs): beringia demo chrome writes it into the disk
+        artifact(
+            "fs-mount",
+            &["bash", "tools/fs/build.sh"],
+            &["beringia-mount"],
+            &["tools/fs", "native/include", "scripts/lib/env.sh"],
+            "{build}/fs",
             &[],
         ),
         // the desktop's window and the window surfaces (crates/windows), the relay (crates/relay), the formats they
@@ -187,12 +218,22 @@ pub fn builtin() -> Registry {
 }
 
 /// Each real gate and the artifacts it needs.
-pub const GATES: [(&str, &[&str]); 5] = [
+pub const GATES: [(&str, &[&str]); 6] = [
     ("capture-probe", &["macos", "gpud"]),
     (
         "display-acceptance",
-        &["macos", "cpu-bundle", "remote-client", "gpud", "windows"],
+        &[
+            "macos",
+            "cpu-bundle",
+            "remote-client",
+            "gpud",
+            "windows",
+            "audio-hal",
+            "chand",
+        ],
     ),
+    // tests/e2e/chrome-desktop.sh and tests/stress/desktop-30min.sh (beringia demo chrome)
+    ("e2e", &["macos", "cpu-bundle", "audio-hal", "chand", "fs-mount"]),
     ("capture-agent", &["macos", "gpud", "windows"]),
     ("capture-presenter", &["macos", "gpud", "remote-client", "windows"]),
     ("capture-soak", &["macos", "gpud", "remote-client", "windows"]),
@@ -368,7 +409,16 @@ mod tests {
         let r = builtin();
         assert_eq!(
             order(&gate("display-acceptance").unwrap(), &r).unwrap(),
-            vec!["macos", "cpu-bundle", "remote-client", "m2v-bridge", "gpud", "windows"]
+            vec![
+                "macos",
+                "cpu-bundle",
+                "remote-client",
+                "m2v-bridge",
+                "gpud",
+                "windows",
+                "audio-hal",
+                "chand"
+            ]
         );
         assert_eq!(order(&s(&["nope"]), &r).unwrap_err(), "unknown artifact: nope");
         assert!(gate("x")

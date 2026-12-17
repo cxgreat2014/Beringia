@@ -136,7 +136,17 @@ fn registry_and_order() {
     names.sort();
     assert_eq!(
         names,
-        ["cpu-bundle", "gpud", "m2v-bridge", "macos", "remote-client", "windows"]
+        [
+            "audio-hal",
+            "chand",
+            "cpu-bundle",
+            "fs-mount",
+            "gpud",
+            "m2v-bridge",
+            "macos",
+            "remote-client",
+            "windows"
+        ]
     );
     assert_eq!(
         order(&s(&["remote-client"]), &r).unwrap(),
@@ -178,7 +188,21 @@ fn the_display_gates_need_the_windows_side() {
         assert!(gate(g).unwrap().contains(&"windows".into()), "{g}");
     }
     assert_eq!(builtin().get("windows").unwrap().builder, ["cargo", "xtask", "windows"]);
-    assert_eq!(GATES.len(), 5);
+    assert_eq!(GATES.len(), 6);
+}
+
+/// What the desktop and the tests copy into a run's disk only when it is there is in their gates, so a tree that
+/// builds its gate's artifacts gets sound and the console channel instead of a run without them.
+#[test]
+fn the_gates_build_what_the_disk_patches_copy_when_present() {
+    for g in ["display-acceptance", "e2e"] {
+        let names = gate(g).unwrap();
+        for a in ["audio-hal", "chand"] {
+            assert!(names.contains(&a.into()), "{g} lacks {a}");
+        }
+    }
+    assert!(gate("e2e").unwrap().contains(&"fs-mount".into()));
+    assert!(builtin().get("macos").unwrap().outputs.contains(&"cgprobe".into()));
 }
 
 /// Staleness follows the sources alone, so every file a builder sources is one of its artifact's sources.
@@ -583,7 +607,16 @@ fn a_dry_run_prints_the_gate_order_and_touches_nothing() {
     let built: Vec<&str> = out.lines().filter_map(|l| l.strip_prefix("==> build ")).collect();
     assert_eq!(
         built,
-        ["macos", "cpu-bundle", "remote-client", "m2v-bridge", "gpud", "windows"]
+        [
+            "macos",
+            "cpu-bundle",
+            "remote-client",
+            "m2v-bridge",
+            "gpud",
+            "windows",
+            "audio-hal",
+            "chand"
+        ]
     );
     assert!(out.contains("\n    cargo xtask gpud\n"), "{out}");
     assert_eq!(fs::read_dir(&t.paths.work).unwrap().count(), 0);
@@ -607,7 +640,7 @@ fn the_listing() {
     );
     assert_eq!(
         t.cli(&root, &[]).1,
-        "cpu-bundle\nremote-client\nm2v-bridge\ngpud\nmacos\nwindows\n"
+        "cpu-bundle\nremote-client\nm2v-bridge\ngpud\nmacos\naudio-hal\nchand\nfs-mount\nwindows\n"
     );
     assert_eq!(
         t.cli(&root, &["--order", "nope"]),
