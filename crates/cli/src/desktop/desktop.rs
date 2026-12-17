@@ -12,7 +12,8 @@
 //! keyboard and the pointer and plays the sound. The account is beringia, password beringia.
 //!
 //! DESKTOP_SECONDS=N ends the run N seconds after the desktop is reached; a boot that has not reached it after
-//! DESKTOP_BOOT_TIMEOUT seconds (default 600) is ended as failed, with the phase it stopped before (phases.rs).
+//! DESKTOP_BOOT_TIMEOUT seconds (default 600) is ended as failed, with the phase it stopped before (phases.rs); where
+//! the user sets macOS up (account mode own) that limit ends when WindowServer runs ([`phases_args`]).
 //! BERINGIA_EMIT_PHASES=1 (`beringia start`) also prints the phase lines and "BERINGIA_RUN <id>" on stdout. The run's
 //! evidence is in $BERINGIA_RUNS_DIR/<id>/, with macOS's logs harvested at the end; this entry's own logs in
 //! $BERINGIA_WORK/desktop/<time>/.
@@ -95,6 +96,18 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
         println!("{a}");
     }
     Ok(0)
+}
+
+/// The phases watcher's arguments. Where the user sets macOS up (account mode `own`) the time limit ends when
+/// WindowServer runs: macOS's own setup, and its login window after it, take as long as the person at them does, and
+/// a boot ended for being slow there would end their setup. The ready-made account logs in by itself: its boot keeps
+/// the limit to the desktop.
+pub fn phases_args(timeout: &str, account_mode: &str) -> Vec<String> {
+    let mut a = vec!["phases".to_string(), "--timeout".to_string(), timeout.to_string()];
+    if account_mode == "own" {
+        a.push("--wait-for-setup".into());
+    }
+    a
 }
 
 /// The disk a desktop run boots (BERINGIA_DISK_MODE), None for the run's own snapshot of the golden image: a
@@ -340,7 +353,8 @@ fn go(
     let phases = Command::new("runuser")
         .args(["-u", owner, "--"])
         .arg(exe())
-        .args(["-i", &run.bi.to_string(), "phases", "--timeout", timeout])
+        .args(["-i", &run.bi.to_string()])
+        .args(phases_args(timeout, var(env, "BERINGIA_ACCOUNT_MODE")))
         .stdin(Stdio::null())
         .stdout(Stdio::from(w))
         .stderr(Stdio::from(w2))
@@ -532,6 +546,16 @@ fn finish(sys: &Sys, run: &mut Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_boot_has_no_time_limit_at_macoss_setup_where_the_user_sets_it_up() {
+        assert_eq!(
+            phases_args("600", "own"),
+            ["phases", "--timeout", "600", "--wait-for-setup"]
+        );
+        assert_eq!(phases_args("600", "ready"), ["phases", "--timeout", "600"]);
+        assert_eq!(phases_args("45", ""), ["phases", "--timeout", "45"]);
+    }
 
     #[test]
     fn the_desktop_boots_the_users_own_system_where_there_is_one() {

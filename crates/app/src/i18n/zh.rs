@@ -14,6 +14,7 @@ pub static STRINGS: Strings = Strings {
     mac_name: "我的 Mac",
     running: "正在运行",
     starting: "正在启动",
+    setup_waiting: "请在 macOS 窗口里完成它的设置",
     stopping: "正在关机",
     off: "已关机",
     wsl_down: "WSL 不可用",

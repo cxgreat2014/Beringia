@@ -14,6 +14,7 @@ pub static STRINGS: Strings = Strings {
     mac_name: "My Mac",
     running: "Running",
     starting: "Starting",
+    setup_waiting: "Finish macOS's setup in its window",
     stopping: "Shutting down",
     off: "Off",
     wsl_down: "WSL unavailable",

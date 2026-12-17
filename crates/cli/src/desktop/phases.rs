@@ -12,6 +12,9 @@
 //!   (native/macos/kexts/BeringiaChannel probes the host when it starts; native/linux/host/chan.c counts the calls in
 //!   /sys/class/misc/beringia-chanN/stats, guest_calls), about 3 s into the boot
 //! - windowserver: a WindowServer process exists
+//! - setup: macOS's own setup is on the screen (a process named Setup Assistant or Language Chooser while nobody is
+//!   logged in): an install whose user sets macOS up, at its first start. Its line says `waiting`, not `done`: it is
+//!   printed when the setup is seen, and the login is what ends it. A boot without the setup prints no such line.
 //! - login: /dev/console belongs to a user account (uid 501 or more: loginwindow gives it to whoever logs in)
 //! - desktop: the Dock and Finder are running
 //!
@@ -20,23 +23,32 @@
 //! which `beringia desktop` installs in the run's snapshot), one command that waits for each in turn, started again when
 //! the channel does not answer yet or breaks. Ends with 0 when the desktop is reached; otherwise the last line is
 //! `BERINGIA_PHASE <phase> failed <SECONDS> <why>` and the status 1 (--timeout passed, default 600 s) or 2 (the run
-//! ended: the modules are gone, or XNU halted). Run it as the user the channel's device belongs to (the tree's owner).
+//! ended: the modules are gone, or XNU halted). With --wait-for-setup the time limit ends when WindowServer runs: from
+//! there on a person may be at macOS's setup or its login window for as long as they like, and only the run's own end
+//! ends the watch. Run it as the user the channel's device belongs to (the tree's owner).
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const PHASES: [&str; 5] = ["modules", "kernel", "windowserver", "login", "desktop"];
+/// Every phase a line can name, in order.
+pub const PHASES: [&str; 6] = ["modules", "kernel", "windowserver", "setup", "login", "desktop"];
+/// The phases every boot reaches, in order (`setup` is only said when macOS's own setup is seen).
+pub const ORDER: [&str; 5] = ["modules", "kernel", "windowserver", "login", "desktop"];
+/// What the `setup` line means to the person at the window.
+pub const SETUP_HINT: &str = "finish macOS's setup in the window";
 
 /// What macOS runs (/bin/zsh -f): each phase is waited for only after the one before it. The waiting itself starts no
 /// process: a launch costs this macOS some 30 ms of CPU (docs/research/2026-12-12-boot-record.md), and a loop of pgrep,
 /// stat and sleep five times a second took a fifth of a CPU through the login. zsh's own stat and zselect do the looking
 /// and the sleeping (the external ones only if a module is missing); pgrep runs every 0.3 s, and only where no builtin
-/// can look: for WindowServer, which is there by the time the channel answers, and from the login to the desktop.
+/// can look: for WindowServer, which is there by the time the channel answers, from the login to the desktop, and,
+/// until someone is logged in and at every tenth turn only, for macOS's own setup (once seen, not again).
 pub const GUEST: &str = "zmodload zsh/stat zsh/zselect 2> /dev/null
 nap() { zselect -t $1 2> /dev/null; (( $? == 1 )) || /bin/sleep 0.$1 }
 until /usr/bin/pgrep -x WindowServer > /dev/null; do nap 30; done; print windowserver
-until { zstat -A u +uid /dev/console 2> /dev/null || u=($(/usr/bin/stat -f %u /dev/console)) } && (( ${u[1]:-0} >= 501 )); do nap 20; done; print login
+n=0 s=0
+until { zstat -A u +uid /dev/console 2> /dev/null || u=($(/usr/bin/stat -f %u /dev/console)) } && (( ${u[1]:-0} >= 501 )); do (( s == 0 && n++ % 10 == 0 )) && /usr/bin/pgrep -x 'Setup Assistant|Language Chooser' > /dev/null && { print setup; s=1 }; nap 20; done; print login
 until r=$(/usr/bin/pgrep -lx 'Dock|Finder') && [[ $r == *Dock* && $r == *Finder* ]]; do nap 30; done; print desktop
 ";
 
@@ -179,8 +191,8 @@ fn g(s: f64) -> String {
     super::super::chan::mux::secs(s)
 }
 
-/// Watch instance's boot; the exit status.
-pub fn watch(instance: u32, timeout: f64, out: &mut dyn Write) -> i32 {
+/// Watch instance's boot; the exit status. `wait_for_setup`: no time limit once WindowServer runs.
+pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, out: &mut dyn Write) -> i32 {
     let sfx = if instance > 0 {
         instance.to_string()
     } else {
@@ -188,11 +200,10 @@ pub fn watch(instance: u32, timeout: f64, out: &mut dyn Write) -> i32 {
     };
     let t0 = Instant::now();
     let mut done = 0usize;
-    let mut say = |done: usize, state: &str, why: &str| {
+    let mut say = |phase: &str, state: &str, why: &str| {
         let _ = writeln!(
             out,
-            "BERINGIA_PHASE {} {state} {:.1}{}",
-            PHASES[done],
+            "BERINGIA_PHASE {phase} {state} {:.1}{}",
             t0.elapsed().as_secs_f64(),
             if why.is_empty() {
                 String::new()
@@ -208,18 +219,22 @@ pub fn watch(instance: u32, timeout: f64, out: &mut dyn Write) -> i32 {
         buf: Vec::new(),
         retry_at: Instant::now(),
     };
+    // WindowServer is ORDER[2]: past it, the next thing is a person's (macOS's setup, the login window)
+    const PERSON: usize = 3;
+    let mut setup_said = false;
     let code = loop {
-        if done == PHASES.len() {
+        if done == ORDER.len() {
             break 0;
         }
-        if t0.elapsed().as_secs_f64() > timeout {
-            say(done, "failed", &format!("not reached within {} s", g(timeout)));
+        let limited = !(wait_for_setup && done >= PERSON);
+        if limited && t0.elapsed().as_secs_f64() > timeout {
+            say(ORDER[done], "failed", &format!("not reached within {} s", g(timeout)));
             break 1;
         }
         let (host, xnu) = loaded_modules(&sfx);
         if done == 0 {
             if host && xnu {
-                say(done, "done", "");
+                say(ORDER[done], "done", "");
                 done = 1;
             } else {
                 std::thread::sleep(Duration::from_millis(200));
@@ -227,16 +242,20 @@ pub fn watch(instance: u32, timeout: f64, out: &mut dyn Write) -> i32 {
             continue;
         }
         if !xnu {
-            say(done, "failed", "the run ended: the modules are not loaded any more");
+            say(
+                ORDER[done],
+                "failed",
+                "the run ended: the modules are not loaded any more",
+            );
             break 2;
         }
         if halted(&sfx) {
-            say(done, "failed", "XNU halted (a panic, or macOS shut down)");
+            say(ORDER[done], "failed", "XNU halted (a panic, or macOS shut down)");
             break 2;
         }
         if done == 1 {
             if guest_calls(&sfx) > 0 {
-                say(done, "done", "");
+                say(ORDER[done], "done", "");
                 done = 2;
             } else {
                 std::thread::sleep(Duration::from_millis(200));
@@ -245,9 +264,12 @@ pub fn watch(instance: u32, timeout: f64, out: &mut dyn Write) -> i32 {
         }
         for token in guest.tokens(Duration::from_millis(500)) {
             // phases already reached are printed again when the command is started again: only the next one counts
-            if done < PHASES.len() && token == PHASES[done] {
-                say(done, "done", "");
+            if done < ORDER.len() && token == ORDER[done] {
+                say(ORDER[done], "done", "");
                 done += 1;
+            } else if token == "setup" && done == PERSON && !setup_said {
+                say("setup", "waiting", SETUP_HINT);
+                setup_said = true;
             }
         }
     };

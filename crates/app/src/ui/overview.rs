@@ -311,6 +311,7 @@ fn state_row(ui: &mut Ui, app: &App, p: &Palette, s: &Strings, at: Pos2) -> f32 
         Power::Running { responding, .. } => {
             Some(if *responding { s.responding } else { s.not_responding }.to_string())
         }
+        Power::Starting { .. } if app.model.machine.setup => Some(s.setup_waiting.to_string()),
         Power::Starting { phase, t } => Some(format!(
             "{} {}/5 · {:.0} s",
             phase_name(s, *phase),

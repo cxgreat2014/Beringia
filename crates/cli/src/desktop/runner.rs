@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-pub const PHASES: [&str; 5] = super::phases::PHASES;
+pub const PHASES: [&str; 6] = super::phases::PHASES;
 
 fn help(phase: &str) -> &'static str {
     match phase {
@@ -208,6 +208,9 @@ fn emit(ev: &[(&str, Value)], as_json: bool) {
     if !s("help").is_empty() {
         extra += &format!(" ({})", s("help"));
     }
+    if !s("hint").is_empty() {
+        extra += &format!(" ({})", s("hint"));
+    }
     println!("[{t:5.1}s] {}: {}{extra}", s("phase"), s("state"));
 }
 
@@ -368,7 +371,7 @@ fn run_line(line: &str) -> Option<String> {
     w.next().is_none().then(|| id.to_string())
 }
 
-/// `BERINGIA_PHASE <phase> done|failed [SECONDS] [why...]`: (phase, state, why)
+/// `BERINGIA_PHASE <phase> done|failed|waiting [SECONDS] [why...]`: (phase, state, why)
 pub fn phase_line(line: &str) -> Option<(String, String, String)> {
     let rest = line.strip_prefix("BERINGIA_PHASE")?;
     if !rest.starts_with(char::is_whitespace) {
@@ -377,11 +380,26 @@ pub fn phase_line(line: &str) -> Option<(String, String, String)> {
     let mut w = rest.split_whitespace();
     let phase = w.next()?.to_string();
     let state = w.next()?.to_string();
-    if state != "done" && state != "failed" {
+    if !["done", "failed", "waiting"].contains(&state.as_str()) {
         return None;
     }
     let _seconds = w.next();
     Some((phase, state, w.collect::<Vec<_>>().join(" ")))
+}
+
+/// The event of a phase that waits for the person at the window (`setup`): its hint is what they do next.
+pub fn waiting_event(phase: &str, t: Value, hint: &str) -> Vec<(&'static str, Value)> {
+    let hint = if hint.is_empty() {
+        super::phases::SETUP_HINT
+    } else {
+        hint
+    };
+    vec![
+        ("phase", json!(phase)),
+        ("state", json!("waiting")),
+        ("t", t),
+        ("hint", json!(hint)),
+    ]
 }
 
 pub fn cmd_start(instance: u32, instance_asked: bool, as_json: bool) -> i32 {
@@ -469,6 +487,11 @@ pub fn cmd_start(instance: u32, instance_asked: bool, as_json: bool) -> i32 {
                 phase_error = why;
                 continue;
             }
+            if st == "waiting" {
+                // macOS's own setup is on the screen: the person at the window goes on from here
+                emit(&waiting_event(&ph, secs(t0), &why), as_json);
+                continue;
+            }
             reached.push(ph.clone());
             let mut ev = vec![("phase", json!(ph)), ("state", json!("done")), ("t", secs(t0))];
             if ph == "desktop" {
@@ -498,7 +521,7 @@ pub fn cmd_start(instance: u32, instance_asked: bool, as_json: bool) -> i32 {
     if rc != 0 {
         // the phase the boot stopped before: the one the watcher named, else the first one it did not show
         let phase = if failed_phase.is_empty() {
-            PHASES
+            super::phases::ORDER
                 .iter()
                 .find(|p| !reached.iter().any(|r| r == *p))
                 .copied()
@@ -551,6 +574,23 @@ mod tests {
             Some(("modules".into(), "done".into(), String::new()))
         );
         assert_eq!(phase_line("BERINGIA_PHASE modules started 1"), None);
+        assert_eq!(
+            phase_line("BERINGIA_PHASE setup waiting 41.5 finish macOS's setup in the window"),
+            Some((
+                "setup".into(),
+                "waiting".into(),
+                "finish macOS's setup in the window".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_setup_event_tells_the_person_what_to_do() {
+        let ev = waiting_event("setup", json!(41.5), "");
+        assert_eq!(
+            dumps(&ev),
+            r#"{"phase": "setup", "state": "waiting", "t": 41.5, "hint": "finish macOS's setup in the window"}"#
+        );
         assert_eq!(run_line("BERINGIA_RUN 20261211-120000"), Some("20261211-120000".into()));
         assert_eq!(run_line("BERINGIA_RUN a b"), None);
         assert_eq!(

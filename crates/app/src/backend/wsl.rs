@@ -137,11 +137,19 @@ struct StartLine {
     error: Option<String>,
     #[serde(default)]
     help: Option<String>,
+    #[serde(default)]
+    hint: Option<String>,
 }
 
 /// One line of `beringia start --json`.
 pub fn parse_start_line(line: &str) -> Option<Event> {
     let l: StartLine = serde_json::from_str(line.trim()).ok()?;
+    if l.phase == "setup" {
+        return (l.state == "waiting").then(|| Event::Setup {
+            t: l.t,
+            hint: l.hint.unwrap_or_default(),
+        });
+    }
     let phase = match l.phase.as_str() {
         "modules" => Phase::Modules,
         "kernel" => Phase::Kernel,

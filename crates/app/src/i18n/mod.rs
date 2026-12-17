@@ -29,6 +29,8 @@ pub struct Strings {
     pub mac_name: &'static str,
     pub running: &'static str,
     pub starting: &'static str,
+    /// the start waits at macOS's own setup (an install whose user sets macOS up)
+    pub setup_waiting: &'static str,
     pub stopping: &'static str,
     pub off: &'static str,
     pub wsl_down: &'static str,

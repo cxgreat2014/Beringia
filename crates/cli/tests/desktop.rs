@@ -402,12 +402,23 @@ impl Phases {
             .write(&format!("sys/class/misc/{dev}/stats"), &format!("{line}\n"));
     }
     fn run(&self, guest: &str, timeout: &str, instance: Option<&str>) -> (i32, Vec<(String, String)>, String) {
+        self.run_with(guest, timeout, instance, &[])
+    }
+    /// With more options of `beringia phases` (--wait-for-setup: an install whose user sets macOS up).
+    fn run_with(
+        &self,
+        guest: &str,
+        timeout: &str,
+        instance: Option<&str>,
+        more: &[&str],
+    ) -> (i32, Vec<(String, String)>, String) {
         let g = self.d.script("guest.sh", guest);
         let mut c = Command::new(BIN);
         if let Some(i) = instance {
             c.args(["-i", i]);
         }
         c.args(["phases", "--timeout", timeout])
+            .args(more)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap())
             .env("BERINGIA_PROC_MODULES", self.d.p("modules"))
@@ -577,4 +588,130 @@ fn another_instance_has_its_own_modules_and_channel() {
         Some("1"),
     );
     assert_eq!(rc, 0);
+}
+
+/// An install whose user sets macOS up (`beringia phases --wait-for-setup`, which the desktop entry passes in account
+/// mode own): macOS's own setup takes as long as its user does, so nothing ends the boot for being slow once
+/// WindowServer runs; and the watcher says when that setup is on the screen.
+mod self_setup {
+    use super::*;
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect()
+    }
+
+    const OWN: [&str; 1] = ["--wait-for-setup"];
+
+    #[test]
+    fn a_first_start_reports_setup_and_waits() {
+        let p = Phases::new("setup-waits");
+        // the user takes 3 s over macOS's setup, with a 1 s time limit
+        let (rc, got, out) = p.run_with(
+            "echo windowserver; echo setup; sleep 3; echo login; echo desktop",
+            "1",
+            None,
+            &OWN,
+        );
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(
+            got,
+            pairs(&[
+                ("modules", "done"),
+                ("kernel", "done"),
+                ("windowserver", "done"),
+                ("setup", "waiting"),
+                ("login", "done"),
+                ("desktop", "done"),
+            ])
+        );
+    }
+
+    #[test]
+    fn setup_is_said_once_when_the_channel_starts_the_command_again() {
+        let p = Phases::new("setup-once");
+        // the command ends (the channel broke) and is started again: it prints what it sees again
+        let (rc, got, out) = p.run_with(
+            "echo windowserver; echo setup; if [ -e $D/again ]; then sleep 0.3; echo login; echo desktop; else touch $D/again; fi",
+            "20",
+            None,
+            &OWN,
+        );
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(got.iter().filter(|(p, _)| p == "setup").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn no_time_limit_at_the_login_window_in_own_mode() {
+        let p = Phases::new("own-login");
+        // no setup on the screen (the account is made): the user is at the login window, typing a password
+        let (rc, got, out) = p.run_with("echo windowserver; sleep 3; echo login; echo desktop", "1", None, &OWN);
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(got, all_done());
+        // and from the login to the desktop, which is where a new account's first login does its work
+        let (rc, got, out) = p.run_with("echo windowserver; echo login; sleep 3; echo desktop", "1", None, &OWN);
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(got, all_done());
+    }
+
+    #[test]
+    fn the_time_limit_holds_until_windowserver_in_own_mode() {
+        let p = Phases::new("own-early");
+        let (rc, got, out) = p.run_with("sleep 5; echo windowserver", "1", None, &OWN);
+        assert_eq!(rc, 1, "{out}");
+        assert_eq!(
+            got.last(),
+            Some(&("windowserver".to_string(), "failed".to_string())),
+            "{out}"
+        );
+        assert!(out.contains("not reached within 1 s"), "{out}");
+    }
+
+    #[test]
+    fn ready_mode_keeps_its_time_limit() {
+        let p = Phases::new("ready-limit");
+        let (rc, got, out) = p.run(
+            "echo windowserver; echo setup; sleep 5; echo login; echo desktop",
+            "1",
+            None,
+        );
+        assert_eq!(rc, 1, "{out}");
+        assert_eq!(got.last(), Some(&("login".to_string(), "failed".to_string())), "{out}");
+    }
+
+    #[test]
+    fn a_boot_without_setup_assistant_prints_no_setup_line() {
+        let p = Phases::new("no-setup");
+        for more in [&OWN[..], &[]] {
+            let (rc, got, out) = p.run_with("echo windowserver; echo login; echo desktop", "20", None, more);
+            assert_eq!(rc, 0, "{out}");
+            assert_eq!(got, all_done(), "{more:?}");
+        }
+    }
+
+    #[test]
+    fn the_wait_ends_when_the_run_does() {
+        let p = Phases::new("setup-ends");
+        // the user closes the window in the middle of macOS's setup: the run is stopped, the modules go
+        let (rc, got, out) = p.run_with(
+            "echo windowserver; echo setup; sleep 1; : > $D/modules; sleep 20",
+            "1",
+            None,
+            &OWN,
+        );
+        assert_eq!(rc, 2, "{out}");
+        assert_eq!(got.last(), Some(&("login".to_string(), "failed".to_string())), "{out}");
+        assert!(out.contains("the run ended"), "{out}");
+    }
+
+    /// What macOS runs looks for its setup only while nobody is logged in, and not at every turn of the wait (a
+    /// process launch costs this macOS some 30 ms of CPU).
+    #[test]
+    fn the_guest_command_looks_for_macoss_setup() {
+        let o = Command::new(BIN).args(["phases", "--print-guest"]).output().unwrap();
+        let g = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(g.contains("pgrep -x 'Setup Assistant|Language Chooser'"), "{g}");
+        let login = g.lines().find(|l| l.ends_with("print login")).expect("the login wait");
+        assert!(login.contains("print setup"), "{login}");
+        assert!(login.contains("% 10"), "looked for at every tenth turn: {login}");
+    }
 }

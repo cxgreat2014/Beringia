@@ -202,6 +202,12 @@ impl Model {
                 ("stopped", Power::Stopping) => self.machine.power = Power::Off { last: None },
                 _ => {}
             },
+            Event::Setup { t, .. } => {
+                if let Power::Starting { phase, .. } = &self.machine.power {
+                    self.machine.setup = true;
+                    self.machine.power = Power::Starting { phase: *phase, t };
+                }
+            }
             Event::Phase {
                 phase,
                 state,
@@ -211,6 +217,9 @@ impl Model {
                 help,
             } => match state {
                 PhaseState::Done => {
+                    if phase.index() >= Phase::Login.index() {
+                        self.machine.setup = false;
+                    }
                     self.machine.power = match phase.next() {
                         Some(next) => Power::Starting { phase: next, t },
                         None => Power::Running {
@@ -220,6 +229,7 @@ impl Model {
                     }
                 }
                 PhaseState::Failed => {
+                    self.machine.setup = false;
                     let from = self.log.len().saturating_sub(FAILED_TAIL);
                     self.machine.power = Power::Off {
                         last: Some(LastRun::Failed {
@@ -388,6 +398,7 @@ impl Model {
                 if let Some(b) = self.start_blocked() {
                     return Err(b);
                 }
+                self.machine.setup = false;
                 self.machine.power = Power::Starting {
                     phase: Phase::Modules,
                     t: 0.0,

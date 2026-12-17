@@ -73,6 +73,9 @@ impl Default for Power {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Machine {
     pub power: Power,
+    /// macOS's own setup is on the screen and waits for the person at the window (`beringia start --json`'s setup
+    /// line); the login, or the start's end, clears it
+    pub setup: bool,
     /// macOS's own report (sw_vers): product version and build
     pub version: Option<(String, String)>,
 }

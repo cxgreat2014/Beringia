@@ -135,6 +135,13 @@ enum Command {
     Phases {
         #[arg(long, default_value_t = 600.0)]
         timeout: f64,
+        /// No time limit once WindowServer runs: a person is at macOS's setup or its login window (what the desktop
+        /// entry asks for where the user sets macOS up)
+        #[arg(long)]
+        wait_for_setup: bool,
+        /// Print what macOS is asked to run, and end
+        #[arg(long)]
+        print_guest: bool,
     },
     /// The display side of a run: the window, gpud, the relay, the sound
     #[cfg(unix)]
@@ -1086,10 +1093,22 @@ pub fn main() -> ExitCode {
             .map(|c| ExitCode::from(c as u8))
         }),
         #[cfg(unix)]
-        Command::Phases { timeout } => {
-            Ok(ExitCode::from(
-                desktop::phases::watch(instance(cli.instance), timeout, &mut std::io::stdout()) as u8,
-            ))
+        Command::Phases {
+            timeout,
+            wait_for_setup,
+            print_guest,
+        } => {
+            if print_guest {
+                print!("{}", desktop::phases::GUEST);
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(desktop::phases::watch(
+                    instance(cli.instance),
+                    timeout,
+                    wait_for_setup,
+                    &mut std::io::stdout(),
+                ) as u8))
+            }
         }
         #[cfg(unix)]
         Command::Display { command } => match command {

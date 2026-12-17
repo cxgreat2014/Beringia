@@ -247,3 +247,52 @@ fn the_queues_view_opens_the_desktop_of_a_running_machine() {
     };
     assert_eq!(view_action(&m), Some(Action::OpenDesktop));
 }
+
+/// An install whose user sets macOS up: the start waits at macOS's own setup for as long as the person takes, and the
+/// overview says so; the login ends the wait.
+#[test]
+fn a_first_start_waits_at_macoss_setup() {
+    use beringia_app::backend::{Event, PhaseState};
+    let mut m = Model::default();
+    let done = |phase, t| Event::Phase {
+        phase,
+        state: PhaseState::Done,
+        t,
+        run_id: None,
+        error: None,
+        help: None,
+    };
+    for (ph, t) in [(Phase::Modules, 0.4), (Phase::Kernel, 3.1), (Phase::WindowServer, 14.0)] {
+        m.apply(done(ph, t));
+    }
+    assert!(!m.machine.setup);
+    m.apply(Event::Setup {
+        t: 41.5,
+        hint: "finish macOS's setup in the window".into(),
+    });
+    assert!(m.machine.setup);
+    // still starting, still before the login: the setup is not a failure and not the desktop
+    assert!(matches!(
+        m.machine.power,
+        Power::Starting {
+            phase: Phase::Login,
+            ..
+        }
+    ));
+    m.apply(done(Phase::Login, 600.0));
+    assert!(!m.machine.setup, "the login ends macOS's setup");
+    // a start that fails while the setup is shown does not leave the note behind
+    m.apply(Event::Setup {
+        t: 1.0,
+        hint: String::new(),
+    });
+    m.apply(Event::Phase {
+        phase: Phase::Login,
+        state: PhaseState::Failed,
+        t: 9.0,
+        run_id: None,
+        error: Some("the run ended".into()),
+        help: None,
+    });
+    assert!(!m.machine.setup);
+}

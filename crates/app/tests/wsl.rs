@@ -37,6 +37,17 @@ fn start_lines_become_phase_events() {
     assert!(
         matches!(&failed[1], Event::Phase { phase: Phase::Kernel, state: PhaseState::Failed, error: Some(e), .. } if e == "XNU halted")
     );
+    // macOS's own setup is on the screen (an install whose user sets macOS up, at its first start)
+    assert_eq!(
+        parse_start_line(
+            r#"{"phase": "setup", "state": "waiting", "t": 41.5, "hint": "finish macOS's setup in the window"}"#
+        ),
+        Some(Event::Setup {
+            t: 41.5,
+            hint: "finish macOS's setup in the window".into()
+        })
+    );
+    assert_eq!(parse_start_line(r#"{"phase": "setup", "state": "done", "t": 1}"#), None);
     assert_eq!(parse_start_line("not json"), None);
     assert_eq!(
         parse_start_line(r#"{"phase": "nonsense", "state": "done", "t": 1}"#),

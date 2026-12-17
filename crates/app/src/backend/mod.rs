@@ -64,6 +64,13 @@ pub enum Event {
         state: String,
         run_id: String,
     },
+    /// `beringia start --json`'s setup line: macOS's own setup is on the screen and waits for the person at the window
+    /// (an install whose user sets macOS up, at its first start); `hint` says what they do
+    Setup {
+        t: f32,
+        #[serde(default)]
+        hint: String,
+    },
     /// one line of `beringia start --json`
     Phase {
         phase: Phase,
