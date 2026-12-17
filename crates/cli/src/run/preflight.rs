@@ -50,16 +50,22 @@ pub struct Host {
 impl Host {
     /// From /proc; without one the load is 0.0 and the lists are empty, so the check degrades to nothing.
     pub fn read() -> Host {
-        let load1 = fs::read_to_string("/proc/loadavg")
+        Host::read_from(Path::new("/proc"))
+    }
+
+    /// [`Host::read`] from another root. A zombie (state Z) is not a running process: it holds nothing, and only
+    /// waits for a parent that has not collected it.
+    pub fn read_from(proc: &Path) -> Host {
+        let load1 = fs::read_to_string(proc.join("loadavg"))
             .ok()
             .and_then(|t| t.split_whitespace().next().and_then(|v| v.parse().ok()))
             .unwrap_or(0.0);
-        let modules = fs::read_to_string("/proc/modules")
+        let modules = fs::read_to_string(proc.join("modules"))
             .unwrap_or_default()
             .lines()
             .filter_map(|l| l.split_whitespace().next().map(String::from))
             .collect();
-        let mut processes: Vec<(u32, String)> = fs::read_dir("/proc")
+        let mut processes: Vec<(u32, String)> = fs::read_dir(proc)
             .into_iter()
             .flatten()
             .flatten()
@@ -67,6 +73,10 @@ impl Host {
                 let pid = e.file_name().to_str()?.parse().ok()?;
                 // the process may have exited since the listing
                 let name = fs::read_to_string(e.path().join("comm")).ok()?;
+                let stat = fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+                if process_state(&stat) == Some('Z') {
+                    return None;
+                }
                 Some((pid, name.trim().to_string()))
             })
             .collect();
@@ -85,6 +95,12 @@ impl Host {
             "processes": self.processes.iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
         })
     }
+}
+
+/// The state field of a /proc/PID/stat line: the one after the name, which is in parentheses and may itself hold
+/// spaces and parentheses.
+pub fn process_state(stat: &str) -> Option<char> {
+    stat[stat.rfind(')')? + 1..].split_whitespace().next()?.chars().next()
 }
 
 /// The reasons a gate must not boot on this host, as (errors, warnings). A loaded Beringia module or a live
@@ -558,5 +574,29 @@ mod tests {
         let h = Host::read();
         assert!(h.processes.iter().any(|(p, _)| *p == std::process::id()));
         assert!(h.processes.windows(2).all(|w| w[0] <= w[1]));
+    }
+    #[test]
+    fn the_state_is_after_the_last_parenthesis() {
+        assert_eq!(process_state("340889 (beringia-gpud) Z 340270 1 1"), Some('Z'));
+        assert_eq!(process_state("12 (a (b) c) S 1 1"), Some('S'));
+        assert_eq!(process_state(""), None);
+    }
+
+    #[test]
+    fn zombies_are_not_running() {
+        let proc = std::env::temp_dir().join(format!("beringia-preflight-proc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&proc);
+        fs::create_dir_all(proc.join("77")).unwrap();
+        fs::write(proc.join("77/comm"), "beringia-gpud\n").unwrap();
+        fs::write(proc.join("77/stat"), "77 (beringia-gpud) Z 1 77 77 0\n").unwrap();
+        let host = Host::read_from(&proc);
+        assert!(host_problems(&host, false).0.is_empty(), "{host:?}");
+        fs::write(proc.join("77/stat"), "77 (beringia-gpud) S 1 77 77 0\n").unwrap();
+        let host = Host::read_from(&proc);
+        assert_eq!(
+            host_problems(&host, false).0,
+            ["host: beringia-gpud is running (pid 77)"]
+        );
+        let _ = fs::remove_dir_all(&proc);
     }
 }
