@@ -229,6 +229,13 @@ fn what_a_run_takes_from_it() {
         c.env_shell(),
         "[ -n \"${BERINGIA_NCPUS+x}\" ] || BERINGIA_NCPUS=8\n[ -n \"${BERINGIA_DISPLAY_PATH+x}\" ] || BERINGIA_DISPLAY_PATH=gpu\n[ -n \"${BERINGIA_FB+x}\" ] || BERINGIA_FB=1280x800\n[ -n \"${BERINGIA_NETWORK_ENABLED+x}\" ] || BERINGIA_NETWORK_ENABLED=1\n[ -n \"${BERINGIA_BOOT_VERBOSE+x}\" ] || BERINGIA_BOOT_VERBOSE=0\n"
     );
+    c.set_text("setup.account", "own").unwrap();
+    assert!(
+        c.env_shell().contains("|| BERINGIA_ACCOUNT_MODE=own\n"),
+        "{}",
+        c.env_shell()
+    );
+    assert!(c.set_text("setup.account", "mine").is_err());
     c.set_text("disk.uuid", "6F1C2A7E-0000-4B1D-9C1E-2A3B4C5D6E7F").unwrap();
     c.set_text("share.windows_dir", "C:/Users/me/My Files").unwrap();
     c.set_text("instance", "1").unwrap();

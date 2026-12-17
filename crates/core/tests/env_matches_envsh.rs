@@ -55,6 +55,8 @@ fn resolve(dir: &Path) -> Result<Env, String> {
     let kernel_dir = format!("{ROOT}/kernel/{}/build", m["uname"]);
     let has_kernel = m["kernel_dir"] == "1";
     let is_dir = move |p: &str| has_kernel && p == kernel_dir;
+    // the fixtures are of an install that has a warmed image
+    let is_file = |p: &str| p.ends_with("/system.warm.img") || p.ends_with("/system.warm.img.provenance");
     let inputs = Inputs {
         exported: vars.keys().cloned().collect(),
         vars,
@@ -68,6 +70,7 @@ fn resolve(dir: &Path) -> Result<Env, String> {
         cmdline: m["cmdline"].clone(),
         wsl_shared_tmpfs: m["wsl"] == "1",
         is_dir: &is_dir,
+        is_file: &is_file,
     };
     Env::resolve(&inputs).map_err(|e| e.to_string())
 }
@@ -184,6 +187,7 @@ fn a_shell_variable_the_rules_export_is_exported() {
     .into();
     vars.insert("X".into(), "y".into());
     let is_dir = |_: &str| false;
+    let is_file = |_: &str| false;
     let inputs = Inputs {
         exported: ["HOME".to_string()].into(),
         vars,
@@ -197,6 +201,7 @@ fn a_shell_variable_the_rules_export_is_exported() {
         cmdline: String::new(),
         wsl_shared_tmpfs: false,
         is_dir: &is_dir,
+        is_file: &is_file,
     };
     let env = Env::resolve(&inputs).unwrap();
     let sh = env.shell();
@@ -205,4 +210,57 @@ fn a_shell_variable_the_rules_export_is_exported() {
         !sh.contains("BERINGIA_KERNEL"),
         "a shell variable the rules leave alone stays as it is: {sh}"
     );
+}
+
+/// The golden image follows the account mode: a new install's is the one the user sets up; an install that has a
+/// warmed image keeps it; what is configured wins over both.
+#[test]
+fn the_golden_image_follows_the_account_mode() {
+    let resolve = |mode: Option<&str>, config: Option<&str>, warmed: bool| {
+        let mut vars: BTreeMap<String, String> = [("HOME", "/home/u")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into();
+        if let Some(m) = mode {
+            vars.insert("BERINGIA_ACCOUNT_MODE".into(), m.into());
+        }
+        let is_dir = |_: &str| false;
+        let is_file =
+            move |p: &str| warmed && (p.ends_with("/system.warm.img") || p.ends_with("/system.warm.img.provenance"));
+        let inputs = Inputs {
+            exported: vars.keys().cloned().collect(),
+            vars,
+            root: ROOT.into(),
+            local_env: None,
+            home: "/home/u".into(),
+            config: config.map(|c| format!("[setup]\naccount = \"{c}\"\n")),
+            nproc_all: 8,
+            nproc: 8,
+            kernel_release: "k".into(),
+            cmdline: String::new(),
+            wsl_shared_tmpfs: false,
+            is_dir: &is_dir,
+            is_file: &is_file,
+        };
+        let env = Env::resolve(&inputs).unwrap();
+        let golden = env
+            .get("BERINGIA_GOLDEN")
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        (env.get("BERINGIA_ACCOUNT_MODE").unwrap().to_string(), golden)
+    };
+    let own = ("own".to_string(), "system.own.img".to_string());
+    let ready = ("ready".to_string(), "system.warm.img".to_string());
+    assert_eq!(resolve(None, None, false), own);
+    assert_eq!(resolve(None, None, true), ready);
+    assert_eq!(resolve(None, Some("own"), true), own);
+    assert_eq!(resolve(None, Some("ready"), false), ready);
+    assert_eq!(
+        resolve(Some("own"), Some("ready"), true),
+        own,
+        "the caller's variable over the configuration"
+    );
+    assert_eq!(resolve(Some(""), None, true), ready, "set and empty is nothing said");
 }

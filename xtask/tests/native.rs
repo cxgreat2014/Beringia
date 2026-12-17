@@ -685,7 +685,9 @@ mod compute_stage_input {
     fn the_bundle_build_rebuilds_a_bridge_older_than_its_source() {
         let sh = read("gpu/cpu-metal/scripts/build-bundle.sh");
         let check = sh.find("-newer \"$m2v\"").expect("no check of the bridge's age");
-        let build = sh.find("bash \"$here/scripts/build-m2v.sh\"").expect("the bridge is not rebuilt");
+        let build = sh
+            .find("bash \"$here/scripts/build-m2v.sh\"")
+            .expect("the bridge is not rebuilt");
         let used = sh.find("for f in \"$dist/m2v/lib/libxnu_m2v.dylib\"").unwrap();
         assert!(check < build && build < used);
     }

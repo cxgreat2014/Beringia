@@ -606,23 +606,38 @@ mod one_golden {
     /// beringia xnu export from a source tree that still has those commits.
     const XNU_HIDE: &str = r"beringia_hide_preboot|preboot_hidden";
 
+    /// The default follows the account mode: a new install's image is the one its user sets up; said ready, or with
+    /// a warmed image there already, the warmed one.
     #[test]
-    fn env_default_is_the_warm_golden() {
+    fn env_default_is_the_account_modes_golden() {
         let root = tmp("golden-default");
         copy_scripts_lib(&root);
-        let out = in_copy(
-            &root,
-            "echo \"$BERINGIA_GOLDEN\"; echo \"$BERINGIA_ASSETS\"; bash -c 'echo \"$BERINGIA_GOLDEN\"'",
-            &[],
-        );
-        let lines: Vec<&str> = out.lines().collect();
-        let [golden, assets, child] = lines[..] else {
-            panic!("{out}")
+        let script = "echo \"$BERINGIA_GOLDEN\"; echo \"$BERINGIA_ASSETS\"; bash -c 'echo \"$BERINGIA_GOLDEN $BERINGIA_ACCOUNT_MODE\"'";
+        let run = |vars: &[(&str, &str)]| -> [String; 3] {
+            let out = in_copy(&root, script, vars);
+            let lines: Vec<String> = out.lines().map(String::from).collect();
+            lines.try_into().unwrap_or_else(|_| panic!("{out}"))
         };
-        assert!(golden.ends_with("/system.warm.img"), "BERINGIA_GOLDEN={golden:?}");
-        assert_eq!(golden, format!("{assets}/system.warm.img"));
+        let [golden, assets, child] = run(&[]);
+        assert_eq!(golden, format!("{assets}/system.own.img"));
         // exported: the processes an entry point starts (beringia experiment, boot) boot the image it logged
-        assert_eq!(child, golden);
+        assert_eq!(child, format!("{golden} own"));
+        let [golden, assets, child] = run(&[("BERINGIA_ACCOUNT_MODE", "ready")]);
+        assert_eq!(golden, format!("{assets}/system.warm.img"));
+        assert_eq!(child, format!("{golden} ready"));
+        // an install from before the choice: its warmed image and provenance are there, nothing is configured
+        let dir = root.join("assets-warm");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("system.warm.img"), "").unwrap();
+        fs::write(dir.join("system.warm.img.provenance"), "").unwrap();
+        let [golden, _, child] = run(&[("BERINGIA_ASSETS", dir.to_str().unwrap())]);
+        assert_eq!(golden, format!("{}/system.warm.img", dir.display()));
+        assert_eq!(child, format!("{golden} ready"));
+        let [golden, _, _] = run(&[
+            ("BERINGIA_ASSETS", dir.to_str().unwrap()),
+            ("BERINGIA_ACCOUNT_MODE", "own"),
+        ]);
+        assert_eq!(golden, format!("{}/system.own.img", dir.display()));
     }
 
     #[test]

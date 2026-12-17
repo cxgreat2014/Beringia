@@ -65,6 +65,46 @@ const EXPORTED: &[&str] = &[
     "BERINGIA_FSD",
 ];
 
+/// The two golden images' names under `$BERINGIA_ASSETS`.
+pub const WARM_IMAGE: &str = "system.warm.img";
+pub const OWN_IMAGE: &str = "system.own.img";
+
+/// Whose account macOS has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Account {
+    /// The user makes it in macOS's own Setup Assistant at the first start (system.own.img, beringia image prepare).
+    Own,
+    /// The ready-made account beringia of a warmed image (system.warm.img, beringia image warm).
+    Ready,
+}
+
+impl Account {
+    pub fn name(self) -> &'static str {
+        match self {
+            Account::Own => "own",
+            Account::Ready => "ready",
+        }
+    }
+    /// The mode's golden image, under `$BERINGIA_ASSETS`.
+    pub fn image(self) -> &'static str {
+        match self {
+            Account::Own => OWN_IMAGE,
+            Account::Ready => WARM_IMAGE,
+        }
+    }
+}
+
+/// The account mode: what is configured ("own", "ready") wins; with nothing said, `Ready` where a warmed image and
+/// its provenance are, else `Own`.
+pub fn account(configured: &str, warm_image: bool) -> Account {
+    match configured {
+        "own" => Account::Own,
+        "ready" => Account::Ready,
+        _ if warm_image => Account::Ready,
+        _ => Account::Own,
+    }
+}
+
 /// Instances the machine is shared between (docs/adr/0009-two-instances.md).
 pub const INSTANCES: u32 = 2;
 
@@ -93,6 +133,8 @@ pub struct Inputs<'a> {
     pub wsl_shared_tmpfs: bool,
     /// Whether a path is a directory (the runtime package's kernel tree, `$BERINGIA_ROOT/kernel/<release>/build`).
     pub is_dir: &'a dyn Fn(&str) -> bool,
+    /// Whether a path is a file (a warmed golden image's provenance, `$BERINGIA_ASSETS/system.warm.img.provenance`).
+    pub is_file: &'a dyn Fn(&str) -> bool,
 }
 
 /// Why the rules gave no result.
@@ -317,7 +359,16 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
 
     // The golden image, chosen here and nowhere else (docs/adr/0013-warm-golden.md); set and empty means none.
     let assets = r.get("BERINGIA_ASSETS").to_string();
-    r.fill_unset("BERINGIA_GOLDEN", format!("{assets}/system.warm.img"));
+    // Which one follows the account mode (docs/adr/0018-the-user-sets-macos-up.md): BERINGIA_ACCOUNT_MODE, which the
+    // configuration's setup.account fills; said neither way, ready where a warmed image is (an install from before the
+    // choice keeps its account), else own.
+    let warmed =
+        (inp.is_file)(&format!("{assets}/{WARM_IMAGE}")) && (inp.is_file)(&format!("{assets}/{WARM_IMAGE}.provenance"));
+    let mode = account(r.get("BERINGIA_ACCOUNT_MODE"), warmed);
+    r.set("BERINGIA_ACCOUNT_MODE", mode.name());
+    r.export("BERINGIA_ACCOUNT_MODE");
+    let golden = mode.image();
+    r.fill_unset("BERINGIA_GOLDEN", format!("{assets}/{golden}"));
 
     // The Linux kernel tree the host modules build against, and linux-apfs-rw's module: the runtime package's for
     // the running kernel when it brings them (cargo xtask release: $BERINGIA_ROOT/kernel/<release>/), else the
@@ -435,6 +486,25 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_install_sets_itself_up() {
+        assert_eq!(account("", false), Account::Own);
+        assert_eq!(Account::Own.image(), "system.own.img");
+    }
+
+    #[test]
+    fn an_install_with_a_warm_image_stays_ready() {
+        assert_eq!(account("", true), Account::Ready);
+        assert_eq!(Account::Ready.image(), "system.warm.img");
+    }
+
+    #[test]
+    fn the_configured_mode_wins() {
+        assert_eq!(account("own", true), Account::Own);
+        assert_eq!(account("ready", false), Account::Ready);
+        assert_eq!((Account::Own.name(), Account::Ready.name()), ("own", "ready"));
+    }
 
     #[test]
     fn the_carve_of_the_command_line() {

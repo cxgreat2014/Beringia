@@ -203,6 +203,10 @@ enum Command {
         /// Apple's full update package (.zip), for update.unpack
         #[arg(long)]
         update_file: Option<String>,
+        /// Whose account macOS has, kept in the configuration (setup.account): own, you make it in macOS's own setup
+        /// at the first start; ready, the ready-made account beringia (the warm-up boots, about a quarter of an hour)
+        #[arg(long, value_parser = ["own", "ready"])]
+        account: Option<String>,
         /// Another configuration file
         #[arg(long)]
         config: Option<PathBuf>,
@@ -1110,18 +1114,28 @@ pub fn main() -> ExitCode {
             only,
             kdk_file,
             update_file,
+            account,
             config,
         } => {
             if let Some(f) = &config {
                 std::env::set_var("BERINGIA_CONFIG", f);
             }
+            let recorded = if let Some(mode) = &account {
+                let path = beringia_core::env::config_path();
+                install::setup::record_account(&path, mode, beringia_core::env::linux_cpus())
+            } else {
+                Ok(())
+            };
             let a = install::setup::Args {
                 json,
                 only,
                 kdk_file,
                 update_file,
             };
-            with_env(|env, _| Ok(ExitCode::from(install::setup::cmd_setup(env, &a) as u8)))
+            match recorded {
+                Err(e) => Err((2, e)),
+                Ok(()) => with_env(|env, _| Ok(ExitCode::from(install::setup::cmd_setup(env, &a) as u8))),
+            }
         }
         #[cfg(unix)]
         Command::Macos {

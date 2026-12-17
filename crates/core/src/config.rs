@@ -179,6 +179,9 @@ const KEYS: &[Key] = &[
     key("disk.uuid", Check::Uuid, Default::Str("")),
     key("disk.auto_snapshots", Check::Bool, Default::Bool(true)),
     key("disk.grow_pending", Check::Bool, Default::Bool(false)),
+    // whose account macOS has: own, the user makes it in macOS's Setup Assistant at the first start; ready, the
+    // ready-made account beringia of a warmed image (beringia image warm); unset: ready where a warmed image is, else own
+    key("setup.account", Check::Choice(&["", "own", "ready"]), Default::Str("")),
     // developer mode: the run queue's reader, which beringia-ui.exe's queue page runs
     key("dev.queue", Check::Str, Default::Str("")),
 ];
@@ -543,6 +546,7 @@ impl Config {
             ("BERINGIA_KDK", "paths.kdk"),
             ("BERINGIA_OSK_FILE", "paths.osk_file"),
             ("BERINGIA_SYSTEM_UUID", "disk.uuid"),
+            ("BERINGIA_ACCOUNT_MODE", "setup.account"),
         ] {
             if !self.str(key).is_empty() {
                 v.push((var, self.str(key).to_string()));

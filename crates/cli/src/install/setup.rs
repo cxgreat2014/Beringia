@@ -16,7 +16,10 @@ use sha2::{Digest, Sha256};
 
 use super::{run_lines, sudo_argv, Event};
 
-pub const STEPS: [&str; 10] = [
+pub use beringia_core::rules::{account, Account};
+
+/// What every install does before its image is made ready.
+const COMMON: [&str; 9] = [
     "runtime.link",
     "kdk.import",
     "key.check",
@@ -26,8 +29,24 @@ pub const STEPS: [&str; 10] = [
     "update.unpack",
     "cryptexes",
     "image.build",
-    "image.warm",
 ];
+
+/// The steps of an account mode: the last one makes the mode's golden image. `Own`: image.prepare, the image the user
+/// sets up in macOS's own Setup Assistant; `Ready`: image.warm, the boots that make the account beringia.
+pub fn steps(a: Account) -> [&'static str; 10] {
+    let mut all = [""; 10];
+    all[..9].copy_from_slice(&COMMON);
+    all[9] = match a {
+        Account::Own => "image.prepare",
+        Account::Ready => "image.warm",
+    };
+    all
+}
+
+/// Every step there is (`--only` takes the other mode's image step too).
+fn known(step: &str) -> bool {
+    steps(Account::Own).contains(&step) || step == "image.warm"
+}
 
 /// Where setup reads and writes: the settings a run reads (`beringia env`).
 #[derive(Debug, Clone)]
@@ -41,6 +60,8 @@ pub struct Paths {
     pub config: Option<PathBuf>,
     pub build: PathBuf,
     pub macos_build: String,
+    /// Whose account macOS has (BERINGIA_ACCOUNT_MODE): which image step setup ends with.
+    pub account: Account,
 }
 
 impl Paths {
@@ -58,6 +79,7 @@ impl Paths {
                 .build()
                 .unwrap_or_else(|_| PathBuf::from(get("BERINGIA_WORK")).join("build")),
             macos_build: get("MACOS_BUILD"),
+            account: account(&get("BERINGIA_ACCOUNT_MODE"), false),
         }
     }
 }
@@ -330,6 +352,17 @@ pub fn record_key(config: &Path, osk: &Path, linux_cpus: u32) -> Result<bool, St
     Ok(true)
 }
 
+/// `beringia setup --account own|ready`: the mode written to the configuration, before the steps read it.
+pub fn record_account(config: &Path, mode: &str, linux_cpus: u32) -> Result<(), String> {
+    use beringia_core::config;
+    if !["own", "ready"].contains(&mode) {
+        return Err(format!("--account: expected own or ready, got '{mode}'"));
+    }
+    let mut c = config::load(config, linux_cpus).map_err(|e| e.to_string())?;
+    c.set_text("setup.account", mode).map_err(|e| e.to_string())?;
+    config::save(&c, config).map_err(|e| e.to_string())
+}
+
 pub type Emit<'a> = &'a mut dyn FnMut(Event);
 
 /// One step, for real: its output path (what the stamp hashes), or why it failed.
@@ -548,17 +581,20 @@ pub type Executor<'a> = &'a mut dyn FnMut(&str, Emit) -> Result<Option<PathBuf>,
 /// 2: no such step.
 pub fn run_setup(p: &Paths, inputs: &Inputs, only: Option<&str>, dir: &Path, exec: Executor, emit: Emit) -> i32 {
     let selected: Vec<&str> = match only {
-        Some(o) if !STEPS.contains(&o) => {
+        Some(o) if !known(o) => {
             emit(Event::new(
                 o,
                 "failed",
                 0.0,
-                format!("unknown step '{o}'; valid: {}", STEPS.join(", ")),
+                format!(
+                    "unknown step '{o}'; valid: {}, image.warm",
+                    steps(Account::Own).join(", ")
+                ),
             ));
             return 2;
         }
         Some(o) => vec![o],
-        None => STEPS.to_vec(),
+        None => steps(p.account).to_vec(),
     };
     for step in selected {
         let input = input_hash(step, p, inputs);
@@ -665,6 +701,7 @@ mod tests {
                 config: None,
                 build: root.join("build"),
                 macos_build: "25F80".into(),
+                account: Account::Ready,
             };
             T { root, p }
         }
@@ -677,9 +714,18 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_in_order() {
+    fn a_new_install_sets_itself_up() {
+        assert_eq!(account("", false), Account::Own);
+        let s = steps(Account::Own);
+        assert_eq!(s[9], "image.prepare");
+        assert!(!s.contains(&"image.warm"));
+    }
+
+    #[test]
+    fn an_install_with_a_warm_image_stays_ready() {
+        assert_eq!(account("", true), Account::Ready);
         assert_eq!(
-            STEPS,
+            steps(Account::Ready),
             [
                 "runtime.link",
                 "kdk.import",
@@ -692,6 +738,52 @@ mod tests {
                 "image.build",
                 "image.warm"
             ]
+        );
+    }
+
+    #[test]
+    fn the_modes_differ_only_in_the_last_step() {
+        assert_eq!(steps(Account::Own)[..9], steps(Account::Ready)[..9]);
+    }
+
+    #[test]
+    fn the_account_option_is_written_and_a_wrong_one_refused() {
+        let t = T::new("account");
+        let cfg = t.root.join("config.toml");
+        record_account(&cfg, "own", 8).unwrap();
+        let c = beringia_core::config::load(&cfg, 8).unwrap();
+        assert_eq!(c.get("setup.account").unwrap().to_string(), "own");
+        assert_eq!(
+            record_account(&cfg, "mine", 8),
+            Err("--account: expected own or ready, got 'mine'".to_string())
+        );
+        record_account(&cfg, "ready", 8).unwrap();
+        assert!(std::fs::read_to_string(&cfg).unwrap().contains("account = \"ready\""));
+    }
+
+    #[test]
+    fn a_mode_runs_its_own_image_step_and_only_takes_the_others() {
+        let mut t = T::new("mode-steps");
+        t.p.account = Account::Own;
+        let dir = t.root.join("stamps");
+        let ran = std::cell::RefCell::new(Vec::new());
+        let mut exec = |step: &str, _: Emit| {
+            ran.borrow_mut().push(step.to_string());
+            Ok(None)
+        };
+        let mut emit = |_: Event| {};
+        assert_eq!(run_setup(&t.p, &Inputs::default(), None, &dir, &mut exec, &mut emit), 0);
+        assert_eq!(ran.borrow().last().map(String::as_str), Some("image.prepare"));
+        assert!(!ran.borrow().iter().any(|s| s == "image.warm"));
+        ran.borrow_mut().clear();
+        assert_eq!(
+            run_setup(&t.p, &Inputs::default(), Some("image.warm"), &dir, &mut exec, &mut emit),
+            0
+        );
+        assert_eq!(*ran.borrow(), ["image.warm"]);
+        assert_eq!(
+            run_setup(&t.p, &Inputs::default(), Some("image.cook"), &dir, &mut exec, &mut emit),
+            2
         );
     }
 
@@ -990,6 +1082,7 @@ mod tests {
             config: None,
             build: d.join("build"),
             macos_build: "25F80".into(),
+            account: Account::Ready,
         };
         let unconfigured = input_hash("key.check", &p, &Inputs::default());
         p.config = Some(d.join("config.toml"));

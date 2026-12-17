@@ -16,6 +16,10 @@
    "exported": false,
    "value": "https://github.com/acidanthera/audk.git"
   },
+  "BERINGIA_ACCOUNT_MODE": {
+   "exported": true,
+   "value": "ready"
+  },
   "BERINGIA_APFSPROGS": {
    "exported": false,
    "value": "/root/beringia-work/deps/apfsprogs"

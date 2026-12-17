@@ -183,6 +183,7 @@ impl Env {
         let config = fs::read_to_string(config_path).ok();
         let nproc = machine::nproc(&vars);
         let is_dir = |p: &str| Path::new(p).is_dir();
+        let is_file = |p: &str| Path::new(p).is_file();
         let inputs = Inputs {
             vars,
             exported,
@@ -196,6 +197,7 @@ impl Env {
             cmdline: fs::read_to_string("/proc/cmdline").unwrap_or_default(),
             wsl_shared_tmpfs: fs::read_to_string("/proc/mounts").is_ok_and(|m| m.contains(" /mnt/wsl ")),
             is_dir: &is_dir,
+            is_file: &is_file,
         };
         Env::resolve(&inputs)
     }
