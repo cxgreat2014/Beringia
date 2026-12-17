@@ -20,6 +20,13 @@ export BERINGIA_SDK
 perf_flags=()
 [ -z "${BERINGIA_XCM_PERF_DEFAULT:-}" ] || perf_flags=(-DXCM_PERF_DEFAULT=1)
 [ -z "${BERINGIA_XCM_FLUSH_TRACE_DEFAULT:-}" ] || perf_flags+=(-DXCM_FLUSH_TRACE_DEFAULT=1)
+# The bridge is this tree's own source: a library and header older than it would link the plugin against the last
+# tree's interface (a function added to xnu_m2v.h is then "undeclared" here).
+m2v=$dist/m2v/lib/libxnu_m2v.dylib
+if [ -f "$m2v" ] && [ -n "$(find "$here/src/m2v-bridge" -type f -newer "$m2v" -print -quit)" ]; then
+	log "src/m2v-bridge is newer than $m2v: building it first"
+	bash "$here/scripts/build-m2v.sh"
+fi
 for f in "$dist/m2v/lib/libxnu_m2v.dylib" "$dist/vulkan-loader/lib/libvulkan.1.dylib" \
 	"$dist/lavapipe/lib/libvulkan_lvp.dylib"; do
 	[ -f "$f" ] || die "missing $f (run the build-*.sh scripts first)"
