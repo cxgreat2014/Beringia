@@ -617,8 +617,9 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             a.kernel
         ));
     }
-    // the Rust `beringia` (image extract, dyld-cache), where beringia image build looks for it
-    let cli = repo.join("target/release/beringia");
+    // the Rust `beringia` (image extract, dyld-cache), where `cargo xtask build --release` puts it: the build root's
+    // target, $BERINGIA_BUILD/target/release (a build root outside the tree leaves only the target/beringia link here)
+    let cli = build.join("target/release/beringia");
     let mut missing: Vec<String> = prebuilt(&work, &build, &gpud)
         .into_iter()
         .map(|(p, _)| p)
