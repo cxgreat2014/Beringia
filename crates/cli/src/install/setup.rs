@@ -37,6 +37,8 @@ pub struct Paths {
     pub assets: PathBuf,
     pub kdk: PathBuf,
     pub osk: Option<PathBuf>,
+    /// The user's configuration file, where key.check records a key it was given another way; None: not recorded.
+    pub config: Option<PathBuf>,
     pub build: PathBuf,
     pub macos_build: String,
 }
@@ -51,6 +53,7 @@ impl Paths {
             assets: PathBuf::from(get("BERINGIA_ASSETS")),
             kdk: PathBuf::from(get("BERINGIA_KDK")),
             osk: (!osk.is_empty()).then(|| PathBuf::from(osk)),
+            config: Some(beringia_core::env::config_path()),
             build: env
                 .build()
                 .unwrap_or_else(|_| PathBuf::from(get("BERINGIA_WORK")).join("build")),
@@ -295,6 +298,26 @@ pub fn warm_commands(cli: &str, assets: &Path) -> [Vec<String>; 2] {
     ]
 }
 
+/// Record the key file in the configuration when it names none (true), so that the boots after setup have the key
+/// setup had. A configuration that names a key keeps it (false).
+pub fn record_key(config: &Path, osk: &Path, linux_cpus: u32) -> Result<bool, String> {
+    use beringia_core::config;
+    let mut c = config::load(config, linux_cpus).map_err(|e| e.to_string())?;
+    if !c
+        .get("paths.osk_file")
+        .map_err(|e| e.to_string())?
+        .to_string()
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    let abs = std::path::absolute(osk).unwrap_or_else(|_| osk.to_path_buf());
+    c.set_text("paths.osk_file", &abs.display().to_string())
+        .map_err(|e| e.to_string())?;
+    config::save(&c, config).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 pub type Emit<'a> = &'a mut dyn FnMut(Event);
 
 /// One step, for real: its output path (what the stamp hashes), or why it failed.
@@ -381,6 +404,19 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
                     "DSMOS key invalid: expected 64 printable ASCII characters, got {} bytes",
                     r.len()
                 ));
+            }
+            // a key given by the caller's environment alone would be gone at the next boot
+            if let Some(cfg) = &p.config {
+                match record_key(cfg, osk, beringia_core::env::linux_cpus()) {
+                    Ok(true) => emit(Event::new(
+                        step,
+                        "running",
+                        0.9,
+                        format!("paths.osk_file = {} recorded in {}", osk.display(), cfg.display()),
+                    )),
+                    Ok(false) => {}
+                    Err(e) => return Err(format!("the DSMOS key's path could not be recorded: {e}")),
+                }
             }
             Ok(Some(osk.clone()))
         }
@@ -614,6 +650,7 @@ mod tests {
                 assets: root.join("assets"),
                 kdk: root.join("kdk"),
                 osk: Some(root.join("osk.key")),
+                config: None,
                 build: root.join("build"),
                 macos_build: "25F80".into(),
             };
@@ -895,6 +932,7 @@ mod tests {
         let t = T::new("hash");
         let p = Paths {
             osk: Some(PathBuf::from("/nonexistent/key")),
+            config: None,
             ..t.p.clone()
         };
         let mut h = Sha256::new();
@@ -902,5 +940,24 @@ mod tests {
         h.update(b"/nonexistent/key");
         h.update(b"missing");
         assert_eq!(input_hash("key.check", &p, &Inputs::default()), hex(&h.finalize()));
+    }
+    /// The key setup was given is the key later boots need: a configuration that does not name it gets it, and one
+    /// that names a key keeps its own.
+    #[test]
+    fn setup_records_a_key_the_configuration_lacks() {
+        let d = std::env::temp_dir().join(format!("beringia-setup-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (cfg, key) = (d.join("config.toml"), d.join("osk.key"));
+        std::fs::write(&key, "B".repeat(64)).unwrap();
+        assert_eq!(record_key(&cfg, &key, 8), Ok(true));
+        let c = beringia_core::config::load(&cfg, 8).unwrap();
+        assert_eq!(c.get("paths.osk_file").unwrap().to_string(), key.display().to_string());
+        assert_eq!(record_key(&cfg, &key, 8), Ok(false));
+        let other = d.join("other.key");
+        assert_eq!(record_key(&cfg, &other, 8), Ok(false));
+        let c = beringia_core::config::load(&cfg, 8).unwrap();
+        assert_eq!(c.get("paths.osk_file").unwrap().to_string(), key.display().to_string());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

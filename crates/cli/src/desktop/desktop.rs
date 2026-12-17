@@ -116,6 +116,21 @@ pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {
     a
 }
 
+/// Why the desktop cannot boot with this DSMOS key file (BERINGIA_OSK_FILE, the configuration's paths.osk_file), or
+/// None. Without the key XNU boots and WindowServer draws, and then every program of Apple's that is protected
+/// (loginwindow first) waits in the pager that decrypts it: no login, and nothing that says why.
+pub fn key_problem(osk: &str) -> Option<String> {
+    if osk.is_empty() {
+        return Some(
+            "no DSMOS key: paths.osk_file is not set (beringia config set paths.osk_file FILE); without it macOS \
+             cannot start its own programs and the desktop never appears"
+                .into(),
+        );
+    }
+    (!Path::new(osk).is_file())
+        .then(|| format!("no DSMOS key file at {osk} (paths.osk_file): without it the desktop never appears"))
+}
+
 /// The run's id in the experiment's log: "experiment <YYYYMMDD-HHMMSS[-iN]>".
 pub fn run_id_in(log: &str) -> Option<String> {
     for (i, _) in log.match_indices("experiment ") {
@@ -181,6 +196,9 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         return Err("a run is going: end it first (beringia desktop --stop, or beringia stop --run)".into());
     }
     display::prereq(env)?;
+    if let Some(e) = key_problem(var(env, "BERINGIA_OSK_FILE")) {
+        return Err(e);
+    }
     let root = env.root().to_path_buf();
     let (_, _, owner) = owner(env);
     // a release's artifacts are its own commit's (xtask release built and checked them): there is nothing to compare
@@ -630,5 +648,19 @@ mod tests {
             Some("20261214-120000-i1".into())
         );
         assert_eq!(run_id_in("experiment lock\n"), None);
+    }
+    /// Without the DSMOS key the pager that decrypts Apple's protected programs waits for good: loginwindow never
+    /// runs, and the desktop stops after WindowServer with no message (the fresh install of 2026-12-17, run
+    /// 20261217-091956; with the key, 20261217-093734 logs in at 12 s).
+    #[test]
+    fn a_desktop_without_a_key_is_refused() {
+        let none = key_problem("").unwrap();
+        assert!(none.contains("paths.osk_file"), "{none}");
+        let gone = key_problem("/nonexistent/beringia-key").unwrap();
+        assert!(gone.contains("/nonexistent/beringia-key"), "{gone}");
+        let f = std::env::temp_dir().join(format!("beringia-desktop-key-{}", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        assert_eq!(key_problem(&f.display().to_string()), None);
+        let _ = std::fs::remove_file(&f);
     }
 }

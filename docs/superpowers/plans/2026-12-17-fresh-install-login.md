@@ -113,14 +113,43 @@ that makes it log in 2 of 2.
 
 ### Task 4: The fix
 
-Written by Task 3's last step. Its fixed parts:
+**The cause (Task 3B, 2026-12-17).** The boot had no DSMOS key. A thread dump of a failing boot (module parameter
+`dump`, symbolized with `beringia debug symbolize`) shows loginwindow's one thread, `mds` and a `sample` started to
+look at them all blocked in `apple_protect_pager_data_request+0x8cc` under `vm_fault_page`: the pager that decrypts
+Apple's protected programs waits for the key, for good. `beringia setup` had the key from the caller's environment
+(`BERINGIA_OSK_FILE` on the test's command line), so its warm-up boots logged in; nothing recorded it, the
+configuration had no `paths.osk_file`, and every later `beringia start` booted without it (`osk none` in the run's
+meta). With the key file given and nothing else changed the same install logs in at 12.2 s and shows the desktop at
+13.1 s (run `20261217-093734`; without it `20261217-091956`). Ruled out on the way, one boot each: the image (it
+logs in from the user's distribution, runq `20261217-085949-login-swap-image`, 2 of 2), the verbose boot arguments
+(`20261217-092400`), the kernel collection (`20261217-092559`), the network and the framebuffer setting. The
+comparison of Task 1 missed it because its script dropped every line with "osk" or "key" to keep the key out of
+its output.
 
-- [ ] A test that fails before the fix (a unit or xtask test when the cause is in setup's or the desktop's code; a
-  boot check added to the fresh-install record when only a boot can show it).
-- [ ] When the cause is a state setup leaves in the image: setup's last image step checks for it and fails with a
-  message naming it, so that no image is sealed that way again.
-- [ ] `cargo fmt --all --check`, clippy with `-D warnings`, the workspace's tests, the `windows-cross` clippy when a
-  Windows crate changed. One commit per change, `fix(<scope>): ...`.
+So the install was the test's own mistake, and two gaps made it silent; a first user who gives the key the same way
+meets both.
+
+**Files:**
+- Modify: `crates/cli/src/desktop/desktop.rs` (`key_problem`, called in `desktop` after `display::prereq`)
+- Modify: `crates/cli/src/install/setup.rs` (`Paths::config`, `record_key`, the `key.check` step)
+
+**Interfaces:**
+- Produces: `desktop::key_problem(osk: &str) -> Option<String>`: for an empty path `no DSMOS key: paths.osk_file is
+  not set (beringia config set paths.osk_file FILE); without it macOS cannot start its own programs and the desktop
+  never appears`; for a path that is no file, a message naming it; `None` for a file.
+  `setup::record_key(config: &Path, osk: &Path, linux_cpus: u32) -> Result<bool, String>`: writes the key file's
+  absolute path as `paths.osk_file` when the configuration names none (`true`), keeps a configured one (`false`).
+
+- [x] **Step 1: the failing tests**: `a_desktop_without_a_key_is_refused` (desktop.rs: `""` gives a message with
+  `paths.osk_file`, `/nonexistent/beringia-key` one with that path, a file `None`);
+  `setup_records_a_key_the_configuration_lacks` (setup.rs: on no configuration `Ok(true)` and the file then holds
+  the path; again `Ok(false)`; with another key `Ok(false)` and the first path kept).
+- [x] **Step 2:** `cargo test -p beringia --bin beringia`: FAIL (`key_problem`, `record_key` not found).
+- [x] **Step 3:** both functions; `beringia desktop` refuses before it starts anything; `key.check` records the key
+  after it checked it and says so in the step's output (`Paths::config` is `None` in the tests, which must not write
+  the developer's own configuration).
+- [x] **Step 4:** `cargo test -p beringia`: PASS (333).
+- [x] **Step 5:** commit `fix(desktop): no boot without the DSMOS key, and setup records the key it was given`.
 
 ### Task 5: Proof and records
 
