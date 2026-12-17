@@ -774,23 +774,42 @@ BeringiaDisplayPipe::displayModeDidChange(void)
 {
 	void **vblRef = (void **)((UInt8 *)this + 0xd8);
 	IOReturn r = *vblRef ? kIOReturnSuccess : kIOReturnNotAttached;
+	UInt8 *fbResource;
+	SInt32 prepareCount = 0;
 
 	/* IOAccelDisplayPipe's own implementation (IOAF2 0x4a8b4) registers the VBL interrupt
 	 * (signalVBLInterrupt, type 'vbl ' = 0x76626c20, target this, ref NULL, &this+0xd8) and disables it,
-	 * then calls init_framebuffer_resource (0x4a56a), which asks the display machine for a framebuffer
-	 * resource (pipe slot 0x858 -> machine slot 0x878, 0x4a4e2) and treats the answer as an IOAccelMemoryMap
-	 * (it is stored at the resource's +0x88, then the resource is prepared through its slot 0x170).  The boot
-	 * framebuffer has no GPU memory map, so that path cannot succeed for this device.  This override does
-	 * the first part as the base does: it registers the base's VBL handler (through vblInterrupt) with the
+	 * then calls init_framebuffer_resource (0x4a56a), which asks for the framebuffer resource's memory
+	 * (pipe slot 0x858, whose base forwards to machine slot 0x878, 0x4a4e2), stores the answer at the
+	 * resource's +0x88 as an IOAccelMemory (IOAccelResource2::map calls its createMappingInTask, slot 0x138)
+	 * and prepares the resource through its slot 0x170.  Apple's paravirt pipe answers slot 0x858 with
+	 * IOAccelSysMemory::withMemoryDescriptor over its framebuffer's memory (AppleParavirtGPU 25A353 0xb9bc).
+	 * This pipe does not take that path: the flips the base would then make to the resource (WSAA exit, below)
+	 * would go live while IOFramebuffer holds its gate, and this pipe's transactions complete on the
+	 * framebuffer's VBL, which runs under that gate.  This override does the first part as the base does: it registers the base's VBL handler (through vblInterrupt) with the
 	 * framebuffer, keeps the reference at +0xd8 where the base's enableVBLInterrupt/disableVBLInterrupt
 	 * (0x4d6ea/0x4d728) find it, and leaves it disabled until a transaction arms it. Then it sets the
 	 * per-pipe active byte at +0x298, the byte isActive (0x4a2bc) reads and init_framebuffer_resource
 	 * (0x4a56a) sets / destroy_framebuffer_resource (0x4a43c) clears; transaction_end checks it.  The
-	 * pixels are copied to the scanout memory by submitTransaction().  Still a bring-up stand-in for the
-	 * second part: the base sees the pipe active on the next mode change and tears down a framebuffer
-	 * resource that was never set up, which drives that resource's prepare count (+0x28) negative (null
-	 * checks keep it from faulting today).  Before the VBL (2026-12-01) queued transactions were
-	 * never retired, so once four were queued the next present waited forever. */
+	 * pixels are copied to the scanout memory by submitTransaction().  Before the VBL (2026-12-01) queued
+	 * transactions were never retired, so once four were queued the next present waited forever.
+	 *
+	 * The framebuffer resource (+0xe0, created by the base's init as createResource(0, 0x40)) has no memory
+	 * here, and the active byte makes the base treat it as set up: every display-mode-will-change while the
+	 * pipe is active (IOAccelDisplayMachine::display_mode_will_change, 0xe0fc) calls
+	 * destroy_framebuffer_resource (0x4a43c), whose IOAccelResource2::complete (slot 0x178, 0x274fc) takes
+	 * the never-prepared resource's prepare count (+0x28) from 0 to -1.  A WindowServer that starts again
+	 * (logout, crash) leaves WSAA defer: IOAccelDisplayPipe::wsaaWillExitDefer (0x4ab72) flips to this
+	 * resource (submitFlipBufferTransaction -> make_flip_transaction -> set_current_plane_resources ->
+	 * IOAccelResource2::prepare, 0x26fe4; in 25F80, the build of crates/core's XNU_TAG: 0x4a8f4 and 0x26e4e).
+	 * With the count at 0, prepare goes to IOAccelResource2::map (0x26d5a), which finds no memory for a
+	 * type-0x40 resource (+0x88 and +0x80 NULL), logs "no memory" and fails, so the flip fails cleanly; with
+	 * the count not 0, prepare only counts up and then reads the resource's memory (+0x70, NULL) at +0xc:
+	 * the page fault at CR2 0xc of run 20261214-232734.  So set the count to 0 here, as
+	 * init_framebuffer_resource does before it sets the resource up: the resource is then as unprepared as
+	 * it is.  The count is below 0 only between a will-change and this did-change, while the pipe is
+	 * inactive, and wsaaWillExitDefer flips only an active pipe; both run under the accelerator's lock
+	 * (display_mode_did_change, wsaa_will_exit_defer). */
 	if (fFramebuffer && !*vblRef) {
 		r = fFramebuffer->registerForInterruptType(kIOFBVBLInterruptType, &BeringiaDisplayPipe::vblInterrupt,
 		    this, NULL, vblRef);
@@ -800,9 +819,15 @@ BeringiaDisplayPipe::displayModeDidChange(void)
 			*vblRef = NULL;
 		}
 	}
+	fbResource = *(UInt8 * volatile *)((UInt8 *)this + 0xe0);
+	if (fbResource) {
+		prepareCount = *(volatile SInt32 *)(fbResource + 0x28);
+		*(volatile SInt32 *)(fbResource + 0x28) = 0;
+	}
 	*(volatile UInt8 *)((UInt8 *)this + 0x298) = 1;
-	IOLog("BeringiaDisplayPipe: display mode changed; pipe active, VBL %s (%#x)\n",
-	    *vblRef ? "registered" : "not registered: transactions complete at once", r);
+	IOLog("BeringiaDisplayPipe: display mode changed; pipe active, VBL %s (%#x); framebuffer resource %p, "
+	    "prepare count %d -> 0\n", *vblRef ? "registered" : "not registered: transactions complete at once", r,
+	    fbResource, (int)prepareCount);
 }
 
 void
@@ -909,7 +934,7 @@ BeringiaDisplayMachine::framebuffer_will_power_off(unsigned int index)
 	IOAccelDisplayMachine::framebuffer_will_power_off(index);
 }
 
-IOAccelMemoryMap *
+IOAccelMemory *
 BeringiaDisplayMachine::initFramebufferResource(unsigned int index,
     unsigned int pipeIndex, IOFramebuffer *framebuffer, IOAccelResource2 *resource)
 {
@@ -917,14 +942,14 @@ BeringiaDisplayMachine::initFramebufferResource(unsigned int index,
 	(void)pipeIndex;
 	(void)framebuffer;
 	(void)resource;
-	/* The object this call must return is an IOAccelMemoryMap for the framebuffer.  The caller
+	/* The object this call must return is the framebuffer resource's memory, an IOAccelMemory.  The caller
 	 * (IOAccelDisplayPipe::init_framebuffer_resource, IOAF2 0x4a56a, reached through pipe slot 0x858 ->
 	 * machine slot 0x878 here, 0x4a4e2) stores a non-NULL result at the framebuffer resource's +0x88 and
-	 * then prepares that resource through its slot 0x170; it does not call a slot on the map itself.
-	 * Returning the scanout IOAccelResource2 instead made that path dispatch into IOAccelResource2::init
-	 * with a bogus shared pointer and panic (run 20261128-140400).  There is no GPU memory map behind the
-	 * boot framebuffer, so answer like the base class does (0xedae returns NULL); the pipe no longer uses
-	 * this path (see BeringiaDisplayPipe::displayModeDidChange). */
+	 * then prepares that resource through its slot 0x170, whose map() calls the memory's slot 0x138
+	 * (createMappingInTask).  Returning the scanout IOAccelResource2 instead made that call land in
+	 * IOAccelResource2::init with a bogus shared pointer and panic (run 20261128-140400).  Answer like the
+	 * base class does (0xedae returns NULL); the pipe does not use this path (see
+	 * BeringiaDisplayPipe::displayModeDidChange for why, and for what Apple's paravirt pipe answers). */
 	return nullptr;
 }
 

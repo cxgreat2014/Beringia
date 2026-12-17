@@ -187,7 +187,7 @@ public:
 	/* 0x860 */ virtual void stop(void);
 	/* 0x868 */ virtual bool displayModeWillChange(void) = 0;      /* pure in base; al = ok */
 	/* 0x870 */ virtual bool displayModeDidChange(void) = 0;       /* pure in base; al = ok */
-	/* 0x878 */ virtual IOAccelMemoryMap *initFramebufferResource(unsigned int index, unsigned int count,
+	/* 0x878 */ virtual IOAccelMemory *initFramebufferResource(unsigned int index, unsigned int count,
 	                                                 IOFramebuffer *fb, IOAccelResource2 *resource);
 	/* 0x880 */ virtual void destroyFramebufferResource(unsigned int index, unsigned int count,
 	                                                    IOFramebuffer *fb, IOAccelResource2 *resource);
@@ -229,7 +229,9 @@ public:
 	/* 0x850 */ virtual bool init(IOGraphicsAccelerator2 *accelerator,
 	                              IOAccelDisplayMachine *machine,
 	                              IOFramebuffer *framebuffer, unsigned int index);
-	/* 0x858 */ virtual IOAccelMemoryMap *initFramebufferResource(unsigned int index, IOAccelResource2 *resource);
+	/* 0x858: the memory init_framebuffer_resource stores at the resource's +0x88 (an IOAccelMemory: map() calls its
+	 * createMappingInTask; AppleParavirtDisplayPipe answers IOAccelSysMemory::withMemoryDescriptor, 25A353 0xb9bc) */
+	virtual IOAccelMemory *initFramebufferResource(unsigned int index, IOAccelResource2 *resource);
 	/* 0x860 */ virtual void destroyFramebufferResource(unsigned int index, IOAccelResource2 *resource);
 	/* 0x868 */ virtual void displayModeWillChange(void);
 	/* 0x870 */ virtual void displayModeDidChange(void);

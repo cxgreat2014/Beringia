@@ -151,15 +151,16 @@ public:
 	virtual IOReturn submitTransaction(IOAccelDisplayPipeTransaction2 *txn) APPLE_KEXT_OVERRIDE;
 	/* vtable slot 0x870.  The base implementation (IOAF2 0x4a8b4) registers its VBL handler
 	 * (signalVBLInterrupt, type 'vbl ' = 0x76626c20, target = this, ref = NULL, &+0xd8) and disables it, then
-	 * calls init_framebuffer_resource (0x4a56a).  That asks the machine for an IOAccelMemoryMap (pipe slot
-	 * 0x858 -> machine slot 0x878, IOAF2 0x4a4e2/0xedae) and, only if one comes back, stores it at the
+	 * calls init_framebuffer_resource (0x4a56a).  That asks for the resource's memory, an IOAccelMemory (pipe
+	 * slot 0x858 -> machine slot 0x878, IOAF2 0x4a4e2/0xedae) and, only if one comes back, stores it at the
 	 * framebuffer resource's +0x88, prepares that resource (IOAccelResource2 slot 0x170) and sets the active
-	 * byte +0x298.  There is no GPU memory map behind the boot framebuffer, and returning the scanout resource
-	 * from there made the base dispatch into IOAccelResource2::init with mismatched arguments (run
+	 * byte +0x298.  Returning the scanout resource from there made IOAccelResource2::map call the resource's
+	 * slot 0x138 (IOAccelMemory's createMappingInTask, IOAccelResource2's init) with mismatched arguments (run
 	 * 20261128-140400, CR2=0xffffff9a5b6fc69c).  The display pipe only needs to be marked active so
 	 * transaction_end/isActive (0x4a2bc) accept presents; the pixels are copied by submitTransaction(), not by
 	 * a GPU mapping. It also registers the base's VBL handler with the framebuffer, as the base does, so that
-	 * transactions retire. */
+	 * transactions retire.  It also keeps the memoryless framebuffer resource's prepare count at 0, so that the
+	 * base's flip to it at a WSAA exit fails instead of faulting (the logout panic; BeringiaAccelerator.cpp). */
 	virtual void displayModeDidChange(void) APPLE_KEXT_OVERRIDE;
 	/* vtable slot 0x8b0 (IOAF2 event_interrupt_gated 0x4c9c2 calls it with the live transaction).  The base
 	 * (0x4defe) answers "complete" only for a transaction older than the live one (+0x248) or at/below the
@@ -197,10 +198,10 @@ public:
 	 * discovery: the framebuffer's registry identity, the pipe's, and the keys the base published on the fb */
 	virtual void found_framebuffer(IOFramebuffer *fb) APPLE_KEXT_OVERRIDE;
 	/* Machine slot 0x878, called by IOAccelDisplayPipe::initFramebufferResource (pipe slot 0x858 forwards here;
-	 * IOAF2 0x4a4e2/0x4a56a).  The base (0xedae) returns NULL; the caller expects an IOAccelMemoryMap, and
-	 * there is none behind the boot framebuffer, so Beringia also returns NULL.  The pipe's own
+	 * IOAF2 0x4a4e2/0x4a56a).  The base (0xedae) returns NULL; the caller expects the resource's memory, an
+	 * IOAccelMemory (see BeringiaAccelerator.cpp), and Beringia returns NULL too.  The pipe's own
 	 * displayModeDidChange() marks it active without this path. */
-	virtual IOAccelMemoryMap *initFramebufferResource(unsigned int index,
+	virtual IOAccelMemory *initFramebufferResource(unsigned int index,
 	    unsigned int pipeIndex, IOFramebuffer *framebuffer,
 	    IOAccelResource2 *resource) APPLE_KEXT_OVERRIDE;
 	/* Machine slots 0x8b8/0x8c0; the base (IOAF2 0xe7d0/0xe876) forwards each to the pipe's
