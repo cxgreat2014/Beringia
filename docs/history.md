@@ -148,6 +148,13 @@ moved here on 2026-12-16.
 
 Removed from the table on 2026-12-16:
 
+- "A logout panics XNU: WindowServer's restart faults in IOAccelResource2::prepare" (run `20261214-232734`): the display
+  pipe's framebuffer resource, which has no memory on this device, had its prepare count taken below 0 by each display
+  mode change while the pipe was active, so the new WindowServer's first flip made `IOAccelResource2::prepare` skip
+  `map()` and read through NULL (CR2 0xc). BeringiaFramebuffer's `displayModeDidChange` now sets the count to 0, as
+  Apple's `init_framebuffer_resource` does (`c4a4eba`). On the user's machine (runq `20261216-234316`, run
+  `20261216-234338`, the GPU display path) the kext logged `prepare count -1 -> 0` four times, then `killall
+  loginwindow` brought WindowServer back (pid 185, then 1257) with no trap, and the run halted cleanly.
 - "173 files lack an SPDX line": every source file names its license since `4ec36e15` (the documents, scripts and
   data files got the header; `scripts/check-spdx.sh` exits 0 on main, and CI's lint job runs it).
 
