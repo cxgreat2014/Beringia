@@ -36,6 +36,8 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
   second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
   memory doubled, and a window that never saw the relay's surface (both 2026-12-15, [current issues](docs/current-issues.md)).
+  A PC without a discrete GPU: nothing switches to the software display path by itself, that path shows no window
+  through `beringia desktop`, and integrated GPUs are untested (work order, item 14).
   The windows-only mode is done (runq `20261215-081418`). The order (the user, 2026-12-16,
   [work order](docs/superpowers/plans/2026-12-13-work-order.md)): migration step 9 and the
   [no-Python install](docs/superpowers/plans/2026-12-15-no-python-install.md) (no boot), a self-hosted CI runner for

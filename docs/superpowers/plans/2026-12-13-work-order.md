@@ -52,6 +52,9 @@
 9. C 段（声音延迟、麦克风），然后 D 段。
 理由：开机只能在用户的 PC 上做，所以先做不开机的，再让开机自动化，发布前先修会丢数据的问题。
 
+同日补充（用户）：第 3 项不做——不用 GitHub runner，开机由会话直接在用户 PC 上排队、看证据（第 4 项从 2026-12-16 晚开始，
+检查树 `/home/solar/wt/check`）；第 6 项之前加上**没有独立显卡的机器**（B 段第 14 项）：首批用户多半是只有集成显卡的笔记本。
+
 ## A 段：正在做的和紧接着的（第 1–10 项）
 
 - [x] **1. 合并任务 `20261213-040802`**（一个任务两次开机）：
@@ -200,6 +203,25 @@
 - [x] **13. 原生 cryptex 嫁接**：2026-12-14 随 26.5.1 完成：系统卷不带扩展映像的文件，Preboot 放苹果签名的 `os.dmg`、`app.dmg`，
   开机时嫁接（run `20261214-044823`：OS 和 App 都嫁接上，dyld 共享缓存来自 `/System/Cryptexes/OS`）；镜像审计第 5–8 行随旧构建器
   一起消失，现在的偏差只剩 [image-deviations.md](../../image-deviations.md) 第 1 节的三项。
+
+- [ ] **14. 没有独立显卡的机器**（用户 2026-12-16）。现状（2026-12-16 读代码）：
+  - 配置有 `display.path`（`gpu`、`software`，默认 `gpu`；`crates/core/src/config.rs:118`）；`software` 时 `beringia desktop`
+    用 `beringia_metal=0 beringia_present=0` 开机（`crates/cli/src/desktop/desktop.rs:267`）。没有 `/dev/dxg` 时 `beringia doctor`
+    报失败而不是改走软件路径（`crates/cli/src/host_check/doctor.rs:341`），要用户自己知道去改配置。
+  - 软件路径的画面只在 `/dev/beringia-fb`，只有 `beringia-viewer` 显示；`beringia desktop` 起的是只显示 gpud 画面的
+    `beringia-windows`，而且仍然走 `display-acceptance` 门控和它的 GPU 构建产物。所以 README“没有 GPU 时 macOS 用软件绘制”对普通
+    用户未核实，多半没有窗口。
+  - 只有集成显卡（Intel Iris Xe、AMD Radeon 核显）时 WSL 仍有 `/dev/dxg`，GPU 路径会启动，但只在 RTX 3060 Ti 上开发和测过：
+    dozen 在这些驱动上缺不缺 gpud 要的特性、VAIL 呈现路径能不能用、核显加独显的笔记本选哪块卡（现在没有选择），都未核实。
+  要做：
+  - [ ] 自动选择：setup 和 doctor 探测 `/dev/dxg` 与 dozen 能否建出 gpud 要的设备（特性清单写进 doctor），不行就自动用软件路径并
+    说明原因；配置里加选卡（`display.adapter`，默认高性能那块）；
+  - [ ] 软件路径给用户一个窗口：`beringia desktop` 在软件路径下起 `beringia-viewer`（或让 `beringia-windows` 显示帧缓冲），门控和
+    构建产物按路径分开，不再要求 GPU 的产物；
+  - [ ] 测试：在用户 PC 上把 `display.path` 设成 `software` 跑一次桌面验收（并进下一次要开的机）；记下软件路径的帧率；
+  - [ ] 集成显卡：用户 PC 上 `vulkaninfo` 经 dozen 列出的设备与特性记进文档；找一台只有核显的机器（或请首批用户）跑
+    `beringia doctor --report` 和一次桌面验收；
+  - [ ] README 与安装文档写清三种机器（独显、核显、没有可用 GPU）各自能得到什么。
 
 ## C 段：声音和远程
 
