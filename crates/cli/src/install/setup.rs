@@ -170,6 +170,10 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
         "key.check" => {
             h.update(p.osk.as_ref().map(|o| o.display().to_string()).unwrap_or_default());
             h.update(hash_path(p.osk.as_deref()));
+            // a configuration that names no key: the step is due, and records the one it has (record_key)
+            if p.config.as_deref().is_some_and(|c| !names_key(c)) {
+                h.update("unrecorded");
+            }
         }
         "toolchain" => h.update(hp(&p.repo.join("crates/cli/src/install/toolchain.rs"))),
         "xnu.build" => {
@@ -296,6 +300,14 @@ pub fn warm_commands(cli: &str, assets: &Path) -> [Vec<String>; 2] {
             out,
         ],
     ]
+}
+
+/// Whether the configuration file names a DSMOS key file (one that cannot be read names none).
+fn names_key(config: &Path) -> bool {
+    beringia_core::config::load(config, beringia_core::env::linux_cpus())
+        .ok()
+        .and_then(|c| c.get("paths.osk_file").ok().map(|v| !v.to_string().is_empty()))
+        .unwrap_or(false)
 }
 
 /// Record the key file in the configuration when it names none (true), so that the boots after setup have the key
@@ -958,6 +970,33 @@ mod tests {
         assert_eq!(record_key(&cfg, &other, 8), Ok(false));
         let c = beringia_core::config::load(&cfg, 8).unwrap();
         assert_eq!(c.get("paths.osk_file").unwrap().to_string(), key.display().to_string());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    /// An install whose key step is done but whose configuration names no key (set up before 2026-12-17 with the key
+    /// in the environment) runs the step again, which records it; after that the step is up to date.
+    #[test]
+    fn the_key_step_is_due_while_the_key_is_unrecorded() {
+        let d = std::env::temp_dir().join(format!("beringia-setup-keydue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let key = d.join("osk.key");
+        std::fs::write(&key, "B".repeat(64)).unwrap();
+        let mut p = Paths {
+            repo: d.join("repo"),
+            work: d.join("work"),
+            assets: d.join("assets"),
+            kdk: d.join("kdk"),
+            osk: Some(key.clone()),
+            config: None,
+            build: d.join("build"),
+            macos_build: "25F80".into(),
+        };
+        let unconfigured = input_hash("key.check", &p, &Inputs::default());
+        p.config = Some(d.join("config.toml"));
+        let due = input_hash("key.check", &p, &Inputs::default());
+        assert_ne!(due, unconfigured);
+        assert_eq!(record_key(&d.join("config.toml"), &key, 8), Ok(true));
+        assert_eq!(input_hash("key.check", &p, &Inputs::default()), unconfigured);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
