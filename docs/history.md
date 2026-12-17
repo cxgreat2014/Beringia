@@ -248,3 +248,32 @@ Removed from the table on 2026-12-07 because git or a run shows them fixed (or n
 - WindowServer too slow on the CPU Metal device: the GPU runs put WindowServer on the remote device instead
   (`beringia_metal=2`, row "Display smoothness" above).
 - "60 frames per second at 1920x1080" and "some sites time out from WSL" are folded into the display smoothness and network rows.
+
+Removed from the table on 2026-12-17:
+
+- "A fresh install from the runtime package does not reach the login: the desktop stops after WindowServer": the boot
+  had no DSMOS key. `beringia setup` had the key from the caller's environment (`BERINGIA_OSK_FILE`), nothing wrote
+  it into the configuration, and `beringia start` then booted without it: the pager that decrypts Apple's protected
+  programs waits for the key for good (a thread dump of run `20261217-091956`: loginwindow, `mds` and `sample` all
+  in `apple_protect_pager_data_request` under `vm_fault_page`), so WindowServer draws and nothing logs in. Not the
+  image (it logs in from the user's distribution, runq `20261217-085949-login-swap-image`), not the window (the
+  correction of 2026-12-17 in that row), not the boot arguments, the kernel collection, the network or the
+  framebuffer setting (one boot each). Fixed in `7db30be` and `28bb118`: `beringia desktop` refuses to boot without
+  a key file and says how to set one, and setup's key step records the key it was given in a configuration that
+  names none. On the test distribution with the new package: `beringia start` without a key fails in 0 s with that
+  message; `beringia setup --only key.check` with the key in the environment wrote `paths.osk_file`; then two boots
+  reached the desktop in 25.8 s and 12.7 s (runs `20261217-095404`, `20261217-095448`; login at 24.8 s and 11.7 s).
+  The user's distribution on the same code: five boots, the desktop in 17.0 to 18.7 s (runs `20261217-094432` to
+  `20261217-095124`). That setup re-runs its key step on an install that has the step's stamp and no key in the
+  configuration (`28bb118`) is covered by its unit test only.
+- "A dnsmasq can outlive its run and take the next boot's network": two causes found and closed. A desktop run that
+  dies (or a `beringia start` that is killed) left its network up, and `beringia stop` printed `stopped` without
+  looking: it now ends the run itself when the desktop's process is gone, takes the network down, and fails when
+  macOS still runs (`ac45221`, `75c3d66`; run `20261217-094552`: the desktop killed with `kill -9`, `beringia stop`
+  exit 0 in 7 s, no module, daemon, window or dnsmasq left). And `net up` now ends a dnsmasq of its own instance
+  that is not in its pid file, and names one that belongs to another WSL distribution instead of failing later on
+  the address (`aa5311e`; 2026-12-17: with the test distribution's run holding 192.168.77.1, `net up` in the user's
+  distribution exited 1 with "192.168.77.1 is taken by a dnsmasq of another WSL distribution (a run there that did
+  not stop): run 'beringia net down' there", and left that dnsmasq alone). Two desktops back to back start and stop
+  clean (runs `20261217-094432`, `20261217-094511`), and the preflight no longer counts a zombie `beringia-gpud` as
+  a running one (`5b785f0`; runq `20261217-045733` was refused by one).

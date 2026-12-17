@@ -210,6 +210,10 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
     相同；不同在 Windows 窗口：它一直在等中继的显示 section（`NtOpenSection … beringia-vail2: 0xc0000034`），中继发的 8 帧没人
     确认，WindowServer 停住，loginwindow 不登录。手动起同一个窗口立即连上。这是窗口与中继的问题（`docs/current-issues.md`），
     不在本计划的改动里（窗口和中继与 main 相同），所以本计划合入，桌面一项随那个问题核实。
+    **2026-12-17 更正并结项**：原因不是窗口，是那次安装开机时没有 DSMOS key——setup 的 key 来自命令行环境变量，配置里没有
+    `paths.osk_file`，`beringia start` 就不带 key 开机，苹果的受保护程序（loginwindow 在内）卡在解密页的 pager 里
+    （`2026-12-17-fresh-install-login.md` Task 4）。修复后（`7db30be`、`28bb118`）新装的发行版两次到桌面：25.8 s、12.7 s
+    （run `20261217-095404`、`20261217-095448`）。
 
 这一步要几次开机（上次同样的 setup 用了约 2.5 小时：runq `20261214-115340`…`140141`）。一键安装的首次验收也要从发布包装起，
 到时候复用这次的发行版和记录，不再重复从头装。

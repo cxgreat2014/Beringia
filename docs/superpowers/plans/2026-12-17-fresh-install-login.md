@@ -47,32 +47,32 @@ the distributions `Ubuntu-24.04` (the user's, logs in) and `BeringiaTest` (fresh
 
 **Files:** none in the repository; a table in `r0/scratchpad/sdd/2026-12-17-fresh-install-login/compare.md`.
 
-- [ ] **Step 1: The two images' macOS.** Mount each read-only (`beringia image mount`, as the 2026-12-17
+- [x] **Step 1: The two images' macOS.** Mount each read-only (`beringia image mount`, as the 2026-12-17
   `imgstate.sh` did) and record: `SystemVersion.plist`'s build; the sizes and sha256 of
   `/Library/Preferences/com.apple.loginwindow.plist`, `/var/db/.AppleSetupDone`, the system `TCC.db`,
   `/var/db/com.apple.xpc.launchd/disabled*.plist`, `/Library/LaunchAgents` and `/Library/LaunchDaemons` listings, the
   account's `~/Library/Preferences` listing, `/var/db/dslocal/nodes/Default/users/beringia.plist`'s keys (not its
   hash data). Expected: a table with every difference named.
-- [ ] **Step 2: What each desktop patches in.** sha256 of the four patch inputs in each distribution
+- [x] **Step 2: What each desktop patches in.** sha256 of the four patch inputs in each distribution
   (`XnuCpuMetal.bundle`'s binary, `BeringiaAudio.driver`'s binary, `beringia-chand`, `beringia-displays-agent`) and
   of the kernel collection and kernel each boots; `beringia --version` and the release's commit.
-- [ ] **Step 3: The environments.** In each distribution, the resolved settings the desktop uses (`beringia config
+- [x] **Step 3: The environments.** In each distribution, the resolved settings the desktop uses (`beringia config
   show` or the environment `scripts/lib/env.sh` gives): instance, hosted CPUs, carve, display path, network, boot
   arguments, `BERINGIA_WIN_DIR`, `BERINGIA_SYSTEM_UUID`. Expected: a diff with every differing key.
-- [ ] **Step 4: Record.** `compare.md`, and one row in `r0/experiments.tsv`. A difference that explains the login by
+- [x] **Step 4: Record.** `compare.md`, and one row in `r0/experiments.tsv`. A difference that explains the login by
   itself (another macOS build; an account key missing) goes straight to Task 4.
 
 ### Task 2: Swap the image (one boot, twice)
 
 Question: with Ubuntu-24.04's environment and artifacts, does the fresh image log in?
 
-- [ ] **Step 1: Make the fresh image visible.** In a `BeringiaTest` session that stays: bind-mount the directory of
+- [x] **Step 1: Make the fresh image visible.** In a `BeringiaTest` session that stays: bind-mount the directory of
   its golden image read-only under `/mnt/wsl/beringiatest-image` (`/mnt/wsl` is shared by all distributions). In
   Ubuntu-24.04, check the file's size and first 4 KiB's sha256 against `BeringiaTest`'s.
-- [ ] **Step 2: Boot it from Ubuntu-24.04**, in the check tree `/home/solar/wt/check`, through the queue:
+- [x] **Step 2: Boot it from Ubuntu-24.04**, in the check tree `/home/solar/wt/check`, through the queue:
   `BERINGIA_GOLDEN=/mnt/wsl/beringiatest-image/<file> DESKTOP_SECONDS=60 beringia desktop`, twice. The snapshot keeps
   the image unwritten.
-- [ ] **Step 3: Read it.** `phases.log` (login, desktop), macOS's `last -3` through the channel, the window log's
+- [x] **Step 3: Read it.** `phases.log` (login, desktop), macOS's `last -3` through the channel, the window log's
   `section open` and the relay's `acks`. Expected: one of two outcomes, written in `r0/experiments.tsv`:
   - **no login, 2 of 2** → the image carries the fault: Task 3A;
   - **login, 2 of 2** → the environment does: Task 3B;
@@ -83,7 +83,7 @@ Question: with Ubuntu-24.04's environment and artifacts, does the fresh image lo
 Only the branch Task 2 chose. Each boot changes one thing against the baseline that fails; stop at the first change
 that makes it log in 2 of 2.
 
-**3A: the image.**
+**3A: the image.** (Not run: Task 2 pointed at 3B.)
 - [ ] **Step 1:** From Task 1's table, order the image differences by how directly they touch the login (account
   record, loginwindow's preferences, TCC, launchd's disabled lists, then the rest).
 - [ ] **Step 2:** While a failing boot is up, ask macOS: `launchctl print system/com.apple.loginwindow`,
@@ -98,17 +98,22 @@ that makes it log in 2 of 2.
   file:line. That is the cause Task 4 fixes.
 
 **3B: the environment.**
-- [ ] **Step 1:** In `BeringiaTest`, one boot each, in this order (cheapest and likeliest first):
+- [x] **Step 1:** In `BeringiaTest`, one boot each, in this order (cheapest and likeliest first):
   1. `BERINGIA_NETWORK_ENABLED=0` (the network was this install's known trouble);
   2. Ubuntu-24.04's kernel collection and kernel in place of its own (bind-mounted under `/mnt/wsl`, by the
      settings' kernel and collection paths);
   3. the patch inputs replaced one at a time by Ubuntu-24.04's file (the bundle, the sound driver, the channel
      daemon, the displays agent);
   4. `display.path=software`.
-- [ ] **Step 2:** For the change that makes it log in: the same Step 2 as 3A in a failing boot, to see what
+- [x] **Step 2:** For the change that makes it log in: the same Step 2 as 3A in a failing boot, to see what
   loginwindow waited on, and the file:line that makes the fresh install differ there.
 
-- [ ] **Last step (either branch): write the cause** into `docs/current-issues.md`'s row with the run ids, and write
+  As run: the list's order was not kept. The boots were the verbose boot arguments, Ubuntu-24.04's kernel
+  collection, the network working (a stray dnsmasq ended) and the default framebuffer size, none of which logged
+  in; items 3 and 4 were not tried, because the thread dump of a failing boot (the stop code's `dump` parameter)
+  showed the wait directly.
+
+- [x] **Last step (either branch): write the cause** into `docs/current-issues.md`'s row with the run ids, and write
   Task 4's steps into this plan: the failing test (named, with its assertions), the files, the change.
 
 ### Task 4: The fix
@@ -153,10 +158,21 @@ meets both.
 
 ### Task 5: Proof and records
 
-- [ ] **Step 1:** A new 0.1.0 package from the fix (`cargo xtask release --version 0.1.0`), put into `BeringiaTest`
+- [x] **Step 1:** A new 0.1.0 package from the fix (`cargo xtask release --version 0.1.0`), put into `BeringiaTest`
   the control panel's way; when the image itself was at fault, the image step re-run (`beringia setup` redoes only
   what changed) rather than a hand repair.
-- [ ] **Step 2:** `beringia start --json` in `BeringiaTest`, twice: `desktop` with `t` under 60 both times.
-- [ ] **Step 3:** Ubuntu-24.04's desktop, twice: still logs in.
-- [ ] **Step 4:** Rows in `r0/experiments.tsv`; the issue's row moved to `docs/history.md` with the run ids; the
+- [x] **Step 2:** `beringia start --json` in `BeringiaTest`, twice: `desktop` with `t` under 60 both times.
+- [x] **Step 3:** Ubuntu-24.04's desktop, twice: still logs in.
+- [x] **Step 4:** Rows in `r0/experiments.tsv`; the issue's row moved to `docs/history.md` with the run ids; the
   no-Python plan's Task 6 desktop item closed; this plan's row in `docs/superpowers/plans/INDEX.md` set to done.
+
+**Results (2026-12-17).** Tasks 1-2: the images are the same build with the same login files, and the fresh image
+logs in from Ubuntu-24.04 (runq `20261217-085949-login-swap-image`, login at 17.6 s and 18.2 s): the environment,
+so Task 3B, and Task 3A was not needed. Task 3B and the cause are under Task 4. Task 5: the package of `7db30be`
+put into `BeringiaTest` the panel's way; `beringia start` without a key: `no DSMOS key: paths.osk_file is not set
+…`, exit 1 in 0 s, no module loaded; `beringia setup --only key.check` with `BERINGIA_OSK_FILE` in the environment:
+`paths.osk_file = … recorded in /home/beringia/.config/beringia/config.toml`; then `beringia start --json` twice:
+desktop at 25.8 s and 12.7 s (runs `20261217-095404`, `20261217-095448`). Ubuntu-24.04 on the same code: the
+desktop in 17.0 to 18.7 s, five boots (the stop plan's checks). Not checked on the machine: `28bb118` (the key step
+due on an install that has its stamp and no key recorded) came after that package and has its unit test only; and
+in the test the step's stamp could not be written (the harness ran it with root's home), which is the harness's.
