@@ -119,6 +119,37 @@ pub fn hash_path(p: Option<&Path>) -> String {
     hex(&h.finalize())
 }
 
+/// What a source tree holds: every file's path under it and its bytes, recursively (hash_path looks only at a
+/// directory's own entries, so an edit inside a subdirectory would not change it); "missing" when it is not there.
+pub fn hash_tree(p: &Path) -> String {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&path, base, out),
+                Ok(_) => out.push((
+                    path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned(),
+                    path,
+                )),
+                Err(_) => {}
+            }
+        }
+    }
+    if !p.exists() {
+        return "missing".into();
+    }
+    let mut files = Vec::new();
+    walk(p, p, &mut files);
+    files.sort();
+    let mut h = Sha256::new();
+    for (rel, path) in files {
+        h.update(rel.as_bytes());
+        h.update(hash_path(Some(&path)).as_bytes());
+    }
+    hex(&h.finalize())
+}
+
 pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
     let mut h = Sha256::new();
     h.update(step.as_bytes());
@@ -141,10 +172,19 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
         "xnu.build" => {
             h.update(hp(&p.kdk));
             h.update(hp(&p.repo.join("patches/xnu/series")));
+            // the patches themselves and the headers xnu prepare copies in: an update that changes one rebuilds
+            h.update(hash_tree(&p.repo.join("patches/xnu")));
+            h.update(hash_tree(&p.repo.join("native/include")));
         }
         "kc.link" => {
             h.update(hp(&p.kdk.join("System/Library/Extensions")));
             h.update(hp(&p.repo.join("scripts/kc/full-system.kexts")));
+            // Beringia's kexts, built in this step, and the kernel it links (xnu.build's output)
+            h.update(hash_tree(&p.repo.join("native/macos/kexts")));
+            h.update(hash_tree(&p.repo.join("native/include")));
+            h.update(hp(&p
+                .build
+                .join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped")));
         }
         "update.unpack" => {
             h.update(inputs.update_file.clone().unwrap_or_default());
@@ -819,6 +859,34 @@ mod tests {
         );
         assert_eq!(progress_of("BERINGIA_PROGRESS0.5"), None);
         assert_eq!(progress_of("plain"), None);
+    }
+
+    /// An edit inside a kext's directory, a patch or the kernel changes the step that builds from it (a setup after an
+    /// update used to skip kc.link: "inputs and output unchanged", and boot the old kexts).
+    #[test]
+    fn the_sources_a_step_builds_from_change_its_hash() {
+        let t = T::new("srchash");
+        let kext = t.p.repo.join("native/macos/kexts/BeringiaFramebuffer");
+        std::fs::create_dir_all(&kext).unwrap();
+        std::fs::write(kext.join("a.cpp"), "one\n").unwrap();
+        std::fs::create_dir_all(t.p.repo.join("patches/xnu/hosted")).unwrap();
+        std::fs::write(t.p.repo.join("patches/xnu/hosted/0001.patch"), "p\n").unwrap();
+        let kc = || input_hash("kc.link", &t.p, &Inputs::default());
+        let xnu = || input_hash("xnu.build", &t.p, &Inputs::default());
+        let (kc0, xnu0) = (kc(), xnu());
+        std::fs::write(kext.join("a.cpp"), "two\n").unwrap();
+        assert_ne!(kc(), kc0, "a kext's source");
+        let kc1 = kc();
+        let kernel =
+            t.p.build
+                .join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped");
+        std::fs::create_dir_all(kernel.parent().unwrap()).unwrap();
+        std::fs::write(&kernel, "k").unwrap();
+        assert_ne!(kc(), kc1, "the kernel");
+        assert_eq!(xnu(), xnu0, "kexts and the kernel are not xnu.build's");
+        std::fs::write(t.p.repo.join("patches/xnu/hosted/0001.patch"), "q\n").unwrap();
+        assert_ne!(xnu(), xnu0, "a patch");
+        assert_eq!(hash_tree(&t.p.repo.join("nope")), "missing");
     }
 
     #[test]
