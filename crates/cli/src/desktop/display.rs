@@ -229,6 +229,29 @@ fn device_ready(dev: &str, xnu: &str, owner: &str) -> bool {
     Path::new(dev).exists() && module_loaded(xnu) && owner_of(Path::new(dev)) == owner
 }
 
+/// Note a process the side started in `state`/side.pids, as `name pid start-time`: what `beringia stop --run` ends when
+/// this process died before it could (run::stop::end_side).
+pub fn record(state: &Path, name: &str, pid: u32) {
+    use std::io::Write;
+    let Some(start) = crate::run::stop::started(pid) else {
+        return;
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(state.join("side.pids"))
+    {
+        let _ = writeln!(f, "{name} {pid} {start}");
+    }
+}
+
+/// Start side.pids anew with this process as the side's owner: while it lives, `beringia stop --run` leaves the side to
+/// it.
+pub fn record_owner(state: &Path) {
+    let _ = std::fs::remove_file(state.join("side.pids"));
+    record(state, crate::run::stop::OWNER, std::process::id());
+}
+
 /// The display side, started: its processes, and the waiters that start them.
 pub struct Side {
     pub window: Option<Child>,
@@ -239,6 +262,7 @@ pub struct Side {
     stop: Arc<AtomicBool>,
     waiters: Vec<JoinHandle<()>>,
     paths: Paths,
+    state: PathBuf,
 }
 
 /// Wait (up to 10 minutes, every 0.5 s) for ready; false when the side is being stopped or it never came.
@@ -292,12 +316,18 @@ impl Side {
             .stderr(log_to(&log))
             .spawn()
             .map_err(|e| format!("{}: {e}", exe.display()))?;
+        let state = PathBuf::from(var(env, "BERINGIA_STATE"));
+        let _ = std::fs::create_dir_all(&state);
+        // a new side: what an earlier one recorded is not this one's
+        record_owner(&state);
+        record(&state, "beringia-windows", window.id());
         let stop = Arc::new(AtomicBool::new(false));
         let relay: Arc<Mutex<Option<Child>>> = Arc::default();
         // the relay, in the distribution that has the DAX mount Windows maps, once a gpud listens (its socket is in
         // /mnt/wslg, which both distributions see; crates/gpud/src/display/link2.rs). It ends when gpud does.
         let waiter = {
             let (stop, relay, rlog) = (stop.clone(), relay.clone(), dir.join(format!("relay-{tag}.log")));
+            let state = state.clone();
             let relay_bin = std::fs::canonicalize(&paths.relay).unwrap_or(paths.relay.clone());
             let distro = super::super::run::machine::wsl_distro(&super::super::run::sys::Sys::from_env());
             std::thread::spawn(move || {
@@ -332,6 +362,7 @@ impl Side {
                     .stderr(log_to(&rlog))
                     .spawn();
                 if let Ok(ch) = ch {
+                    record(&state, "beringia-relay", ch.id());
                     *relay.lock().unwrap() = Some(ch);
                 }
             })
@@ -349,6 +380,7 @@ impl Side {
             stop,
             waiters: vec![waiter],
             paths,
+            state,
         })
     }
 
@@ -386,6 +418,7 @@ impl Side {
             );
             let (dev, xnu, who) = (var(env, "BERINGIA_GPU_DEV").to_string(), xnu.clone(), who.clone());
             let (gpud, dzn) = (side.paths.gpud.clone(), side.paths.dzn.clone());
+            let state = side.state.clone();
             side.waiters.push(std::thread::spawn(move || {
                 if !wait_for(&stop, || device_ready(&dev, &xnu, &who.name)) && !module_loaded(&xnu) {
                     if !stop.load(Ordering::SeqCst) {
@@ -404,6 +437,7 @@ impl Side {
                 c.args(["-i", &inst.to_string(), "/usr/lib/x86_64-linux-gnu/libvulkan.so.1"]);
                 c.arg(dzn.join("dzn_icd.json")).arg(dzn.join("cache/m2v"));
                 if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {
+                    record(&state, "beringia-gpud", ch.id());
                     *slot.lock().unwrap() = Some(ch);
                 }
             }));
@@ -417,6 +451,7 @@ impl Side {
             );
             let (dev, xnu, who) = (var(env, "BERINGIA_AUDIO_DEV").to_string(), xnu.clone(), who.clone());
             let audiod = side.paths.audiod.clone();
+            let state = side.state.clone();
             side.waiters.push(std::thread::spawn(move || {
                 use std::os::unix::fs::PermissionsExt;
                 if !std::fs::metadata(&audiod).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
@@ -438,6 +473,7 @@ impl Side {
                     &(47851 + inst).to_string(),
                 ]);
                 if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {
+                    record(&state, "beringia-audiod", ch.id());
                     *slot.lock().unwrap() = Some(ch);
                 }
             }));
@@ -503,7 +539,8 @@ impl Side {
         }
         if let Some(mut w) = self.window.take() {
             let _ = w.wait();
-        }
+        } // all ended here: nothing is left for stop --run to end
+        let _ = std::fs::remove_file(self.state.join("side.pids"));
     }
 }
 

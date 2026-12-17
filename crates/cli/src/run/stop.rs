@@ -245,8 +245,68 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
             );
         }
     }
+    // the display side of a desktop run whose own process died before it could end it
+    for l in end_side(&sys.path(state), Duration::from_secs(5)) {
+        println!("{l}");
+    }
     println!("stopped");
     Ok(())
+}
+
+/// The name under which the process that started a display side records itself in side.pids.
+pub const OWNER: &str = "owner";
+
+/// When the process started, in clock ticks since the boot (/proc/PID/stat's field 22): with the pid it names one
+/// process and no later one, and it does not change when the process execs.
+pub fn started(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()
+}
+
+/// End what a display side recorded in `state`/side.pids (desktop::display::record) and did not end itself, because
+/// the process that started it died: SIGTERM to each process that is still the one recorded, SIGKILL after `grace`.
+/// One line per process ended; the file is removed. A line that names no such process is skipped. While the process
+/// that started the side lives, nothing is done.
+pub fn end_side(state: &std::path::Path, grace: Duration) -> Vec<String> {
+    let file = state.join("side.pids");
+    let Ok(text) = fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let mut live: Vec<(String, u32, u64)> = text
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (name, pid, start) = (w.next()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+            (started(pid) == Some(start)).then(|| (name.to_string(), pid, start))
+        })
+        .collect();
+    // the process that started the side is alive: the side is its to end, in its own order
+    if live.iter().any(|(n, _, _)| n == OWNER) {
+        return Vec::new();
+    }
+    let _ = fs::remove_file(&file);
+    live.retain(|(n, _, _)| n != OWNER);
+    for (_, pid, _) in &live {
+        // SAFETY: a signal to a process that is the one the side recorded (same pid and start time)
+        unsafe { libc::kill(*pid as i32, libc::SIGTERM) };
+    }
+    let gone = |pid: u32, start: u64| {
+        // a zombie has ended: its parent has only not collected it
+        started(pid) != Some(start)
+            || fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| super::preflight::process_state(&s) == Some('Z'))
+    };
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < grace && !live.iter().all(|(_, p, s)| gone(*p, *s)) {
+        sleep(Duration::from_millis(50));
+    }
+    for (_, pid, start) in &live {
+        if !gone(*pid, *start) {
+            // SAFETY: as above
+            unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        }
+    }
+    live.iter().map(|(n, p, _)| format!("ended {n} (pid {p})")).collect()
 }
 
 fn writable(p: &std::path::Path) -> bool {
@@ -260,6 +320,7 @@ fn writable(p: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::display::record;
 
     /// A panic halts XNU as its own halt does: stop says so before it names a shutdown path (was
     /// tests/tools/test_halt_report.py's test_stop_reports_a_panic; run 20261207-124923 panicked at boot and passed as
@@ -272,5 +333,83 @@ mod tests {
         assert_eq!(ended(false, Some("launchd's path")), Ended::ShutDown("launchd's path"));
         assert_eq!(ended(false, Some("before")), Ended::Before);
         assert_eq!(ended(false, None), Ended::NotInTime);
+    }
+    fn sleeper() -> std::process::Child {
+        std::process::Command::new("sleep").arg("60").spawn().unwrap()
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("beringia-side-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn stop_ends_what_the_side_started() {
+        let d = dir("ends");
+        let (mut a, mut b) = (sleeper(), sleeper());
+        record(&d, "sleep", a.id());
+        record(&d, "sleep", b.id());
+        let ended = end_side(&d, Duration::from_secs(1));
+        assert_eq!(ended.len(), 2, "{ended:?}");
+        assert!(ended[0].starts_with("ended sleep (pid "), "{ended:?}");
+        // collected here: end_side's signal ended them
+        assert!(a.wait().is_ok_and(|s| !s.success()));
+        assert!(b.wait().is_ok_and(|s| !s.success()));
+        assert!(!d.join("side.pids").exists());
+    }
+
+    #[test]
+    fn a_recycled_pid_is_left_alone() {
+        let d = dir("recycled");
+        let mut a = sleeper();
+        // the pid of a live process, recorded with another process's start time
+        fs::write(d.join("side.pids"), format!("beringia-gpud {} 1\n", a.id())).unwrap();
+        assert!(end_side(&d, Duration::from_millis(200)).is_empty());
+        assert!(a.try_wait().unwrap().is_none(), "the process was signalled");
+        let _ = a.kill();
+        let _ = a.wait();
+    }
+
+    #[test]
+    fn a_bad_file_is_no_error() {
+        let d = dir("bad");
+        fs::write(
+            d.join("side.pids"),
+            "x\n\nberingia-gpud notanumber 5\nberingia-gpud 12\n",
+        )
+        .unwrap();
+        assert!(end_side(&d, Duration::from_millis(100)).is_empty());
+        assert!(!d.join("side.pids").exists());
+        assert!(end_side(&d, Duration::from_millis(100)).is_empty());
+    }
+
+    #[test]
+    fn each_instance_has_its_own_file() {
+        let (d0, d1) = (dir("inst0"), dir("inst1"));
+        let (mut a, mut b) = (sleeper(), sleeper());
+        record(&d0, "sleep", a.id());
+        record(&d1, "sleep", b.id());
+        assert_eq!(end_side(&d0, Duration::from_secs(1)).len(), 1);
+        let _ = a.wait();
+        assert!(b.try_wait().unwrap().is_none());
+        assert!(d1.join("side.pids").exists());
+        assert_eq!(end_side(&d1, Duration::from_secs(1)).len(), 1);
+        let _ = b.wait();
+    }
+    /// A desktop run that is alive ends its own side, in its own order (the window is asked to close, and writes its
+    /// last lines): stop --run, which that run itself calls, leaves it alone.
+    #[test]
+    fn a_live_owner_ends_its_own_side() {
+        let d = dir("owner");
+        let mut a = sleeper();
+        crate::desktop::display::record_owner(&d);
+        record(&d, "sleep", a.id());
+        assert!(end_side(&d, Duration::from_millis(200)).is_empty());
+        assert!(a.try_wait().unwrap().is_none(), "the process was signalled");
+        assert!(d.join("side.pids").exists());
+        let _ = a.kill();
+        let _ = a.wait();
     }
 }
