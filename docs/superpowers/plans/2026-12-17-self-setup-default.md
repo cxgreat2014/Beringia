@@ -59,6 +59,8 @@ Expected: Setup Assistant's first screen within 2 minutes, an account made, a se
 
 **Gate:** if Setup Assistant does not appear or cannot be finished, stop, write what was seen in `docs/current-issues.md`, and bring it to the user: the remaining tasks assume it works. If it works only with a change (for example a setting that must be written first), add that to Task 3's `image.prepare`.
 
+**Result (2026-12-17): the gate is not passed.** Setup Assistant starts and is driven through five screens, with two changes (NVRAM `lca_has_keyboard=1`/`lca_has_mouse=1` before the Language Chooser starts; `AppleDiskImages2.kext` in the kernel collection), and then crashes at the account screen in Apple's avatar renderer on Beringia's Metal layer. Evidence and what is unverified: `docs/current-issues.md`, the row "macOS's own Setup Assistant cannot be finished". Tasks 2 to 8 wait for the user's decision.
+
 ### Task 2: The account mode
 
 **Files:**
