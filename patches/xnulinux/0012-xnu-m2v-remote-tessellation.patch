@@ -1,0 +1,30 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: tessellation, four operations appended after a compute kernel's stage input
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0011; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Beringia's xnu_m2v.h gained xm2v_render_encoder_set_tessellation_factor_buffer, _set_tessellation_factor_scale,
+_draw_patches and _draw_indexed_patches, and Xm2vRenderPipelineDesc ends with the descriptor's tessellation state
+(Xm2vTessellationDesc; client.c and server.c carry the descriptor's bytes whole, so the state needs nothing here).
+VFX asks the device whether it tessellates and, told no, draws a mesh OpenSubdiv was to draw from a deformed mesh
+with no elements: Setup Assistant ended at the account screen, where AvatarKit draws the picture (run
+20261217-154832, docs/current-issues.md). gen.py generates the four: handles and scalars, a buffer each draw or
+setting reads referenced for its encoder as any other is, a null patch index buffer the caller's. Their opcodes go
+after the stage input's two, so that every earlier opcode keeps its number: 154, 155, 156 and 157
+(crates/gpud-loopclient/tests/c/display_readback.c asserts them).
+
+--- a/gpu/xnu-m2v-remote/gen.py
++++ b/gpu/xnu-m2v-remote/gen.py
+@@ -134,7 +134,9 @@
+     sv.append('\n'.join(s))
+ # ABI additions go after the original internal operations, not merely at the end of the public header.
+ appended = ['xm2v_texture_display_readback', 'xm2v_texture_display2_frame', 'xm2v_compute_pipeline_new_with_stage_in',
+-            'xm2v_compute_encoder_set_stage_in_region']
++            'xm2v_compute_encoder_set_stage_in_region', 'xm2v_render_encoder_set_tessellation_factor_buffer',
++            'xm2v_render_encoder_set_tessellation_factor_scale', 'xm2v_render_encoder_draw_patches',
++            'xm2v_render_encoder_draw_indexed_patches']
+ wire_ops = [n for n in ops if n not in appended] + ['OP_BUFFER_WRITE', 'OP_BUFFER_READ', 'OP_GET_BYTES_CHANGED'] + appended
+ wire_ops = [n if n.startswith('OP_') else 'OP_' + n for n in wire_ops]
+ wire_names = [n[5:] if n.startswith('OP_xm2v_') else n[3:].lower() for n in wire_ops]

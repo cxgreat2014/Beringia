@@ -101,6 +101,19 @@ typedef struct Xm2vStageInDesc {
     Xm2vStageInLayout layouts[XM2V_STAGE_IN_MAX];
 } Xm2vStageInDesc;
 
+/* A render pipeline descriptor's tessellation state, as MTLRenderPipelineDescriptor has it (Metal's raw values). It is
+ * read when the vertex function is a post-tessellation one. present 0 means Metal's defaults. */
+typedef struct Xm2vTessellationDesc {
+    uint32_t present;
+    uint32_t max_tessellation_factor;
+    uint32_t partition_mode;
+    uint32_t factor_format;
+    uint32_t factor_step_function;
+    uint32_t output_winding_order;
+    uint32_t control_point_index_type;
+    uint32_t factor_scale_enabled;
+} Xm2vTessellationDesc;
+
 typedef struct Xm2vRenderPipelineDesc {
     Xm2vFunction *vertex_function;
     Xm2vFunction *fragment_function;
@@ -121,6 +134,8 @@ typedef struct Xm2vRenderPipelineDesc {
     uint32_t vertex_attribute_count;
     const Xm2vVertexLayout *vertex_layouts;
     uint32_t vertex_layout_count;
+    /* Last: the remote client sends the descriptor's bytes whole, so a field added here needs no wire change. */
+    Xm2vTessellationDesc tessellation;
 } Xm2vRenderPipelineDesc;
 
 typedef struct Xm2vRenderPassColorAttachment {
@@ -367,6 +382,19 @@ bool xm2v_render_encoder_draw_primitives(Xm2vRenderEncoder *enc, uint64_t prim, 
 bool xm2v_render_encoder_draw_indexed_primitives(Xm2vRenderEncoder *enc, uint64_t prim, uint64_t index_count, uint64_t index_type,
                                                  Xm2vBuffer *index_buf, uint64_t index_offset, uint64_t instance_count,
                                                  int64_t base_vertex, uint64_t base_instance);
+/* Tessellation: the factors a patch draw reads (buf NULL for nil), their scale, and the patch draws of a pipeline
+ * whose vertex function is a post-tessellation one. patch_index_buf may be NULL. */
+bool xm2v_render_encoder_set_tessellation_factor_buffer(Xm2vRenderEncoder *enc, Xm2vBuffer *buf, uint64_t offset,
+                                                        uint64_t instance_stride);
+bool xm2v_render_encoder_set_tessellation_factor_scale(Xm2vRenderEncoder *enc, float scale);
+bool xm2v_render_encoder_draw_patches(Xm2vRenderEncoder *enc, uint64_t control_points, uint64_t patch_start,
+                                      uint64_t patch_count, Xm2vBuffer *patch_index_buf, uint64_t patch_index_offset,
+                                      uint64_t instance_count, uint64_t base_instance);
+bool xm2v_render_encoder_draw_indexed_patches(Xm2vRenderEncoder *enc, uint64_t control_points, uint64_t patch_start,
+                                              uint64_t patch_count, Xm2vBuffer *patch_index_buf,
+                                              uint64_t patch_index_offset, Xm2vBuffer *control_point_index_buf,
+                                              uint64_t control_point_index_offset, uint64_t instance_count,
+                                              uint64_t base_instance);
 bool xm2v_render_encoder_update_fence(Xm2vRenderEncoder *enc, Xm2vFence *fence, uint64_t after_stages);
 bool xm2v_render_encoder_wait_fence(Xm2vRenderEncoder *enc, Xm2vFence *fence, uint64_t before_stages);
 bool xm2v_render_encoder_end(Xm2vRenderEncoder *enc);

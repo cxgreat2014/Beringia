@@ -2501,6 +2501,63 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount {
     [self drawPrimitives:primitiveType vertexStart:vertexStart vertexCount:vertexCount instanceCount:1 baseInstance:0];
 }
+/* Tessellation. A nil factor buffer is Metal's; a buffer that is not ours is not passed. */
+- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset instanceStride:(NSUInteger)instanceStride {
+    if (!_handle) return;
+    Xm2vBuffer *b = nullptr;
+    if (buffer) {
+        if (![(id)buffer isKindOfClass:[XcmBuffer class]]) return;
+        [_cmdBuf retainResource:buffer];
+        b = ((XcmBuffer *)buffer)->_handle;
+    }
+    if (!xm2v_render_encoder_set_tessellation_factor_buffer(_handle, b, offset, instanceStride))
+        fprintf(stderr, "XCM setTessellationFactorBuffer FAILED: %s\n", xm2v_last_error());
+}
+- (void)setTessellationFactorScale:(float)scale {
+    if (!_handle) return;
+    if (!xm2v_render_encoder_set_tessellation_factor_scale(_handle, scale))
+        fprintf(stderr, "XCM setTessellationFactorScale FAILED: %s\n", xm2v_last_error());
+}
+- (void)drawPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart
+         patchCount:(NSUInteger)patchCount patchIndexBuffer:(id<MTLBuffer>)patchIndexBuffer
+    patchIndexBufferOffset:(NSUInteger)patchIndexBufferOffset instanceCount:(NSUInteger)instanceCount
+       baseInstance:(NSUInteger)baseInstance {
+    if (!_handle || !_hasPipeline) return;
+    Xm2vBuffer *pi = nullptr;
+    if (patchIndexBuffer) {
+        if (![(id)patchIndexBuffer isKindOfClass:[XcmBuffer class]]) return;
+        [_cmdBuf retainResource:patchIndexBuffer];
+        pi = ((XcmBuffer *)patchIndexBuffer)->_handle;
+    }
+    [self _traceDraw:"drawPatches" prim:(MTLPrimitiveType)numberOfPatchControlPoints start:patchStart count:patchCount inst:instanceCount];
+    [self _windowDraw:"drawPatches" count:patchCount];
+    if (!xm2v_render_encoder_draw_patches(_handle, numberOfPatchControlPoints, patchStart, patchCount, pi,
+                                          patchIndexBufferOffset, instanceCount, baseInstance))
+        fprintf(stderr, "XCM drawPatches FAILED: %s\n", xm2v_last_error());
+}
+- (void)drawIndexedPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart
+                patchCount:(NSUInteger)patchCount patchIndexBuffer:(id<MTLBuffer>)patchIndexBuffer
+    patchIndexBufferOffset:(NSUInteger)patchIndexBufferOffset
+   controlPointIndexBuffer:(id<MTLBuffer>)controlPointIndexBuffer
+    controlPointIndexBufferOffset:(NSUInteger)controlPointIndexBufferOffset
+             instanceCount:(NSUInteger)instanceCount baseInstance:(NSUInteger)baseInstance {
+    if (!_handle || !_hasPipeline || !controlPointIndexBuffer ||
+        ![(id)controlPointIndexBuffer isKindOfClass:[XcmBuffer class]]) return;
+    Xm2vBuffer *pi = nullptr;
+    if (patchIndexBuffer) {
+        if (![(id)patchIndexBuffer isKindOfClass:[XcmBuffer class]]) return;
+        [_cmdBuf retainResource:patchIndexBuffer];
+        pi = ((XcmBuffer *)patchIndexBuffer)->_handle;
+    }
+    [_cmdBuf retainResource:controlPointIndexBuffer];
+    [self _traceDraw:"drawIdxPatches" prim:(MTLPrimitiveType)numberOfPatchControlPoints start:patchStart count:patchCount inst:instanceCount];
+    [self _windowDraw:"drawIdxPatches" count:patchCount];
+    if (!xm2v_render_encoder_draw_indexed_patches(_handle, numberOfPatchControlPoints, patchStart, patchCount, pi,
+                                                  patchIndexBufferOffset,
+                                                  ((XcmBuffer *)controlPointIndexBuffer)->_handle,
+                                                  controlPointIndexBufferOffset, instanceCount, baseInstance))
+        fprintf(stderr, "XCM drawIndexedPatches FAILED: %s\n", xm2v_last_error());
+}
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType indexCount:(NSUInteger)indexCount
                     indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount
@@ -3959,6 +4016,15 @@ static id xcmDev_newRenderPSO(id self, SEL, MTLRenderPipelineDescriptor *desc, N
     rd.vertex_attribute_count = (uint32_t)vattrs.size();
     rd.vertex_layouts = vlayouts.empty() ? nullptr : vlayouts.data();
     rd.vertex_layout_count = (uint32_t)vlayouts.size();
+    /* Read only by a pipeline whose vertex function is a post-tessellation one. */
+    rd.tessellation.present = 1;
+    rd.tessellation.max_tessellation_factor = (uint32_t)desc.maxTessellationFactor;
+    rd.tessellation.partition_mode = (uint32_t)desc.tessellationPartitionMode;
+    rd.tessellation.factor_format = (uint32_t)desc.tessellationFactorFormat;
+    rd.tessellation.factor_step_function = (uint32_t)desc.tessellationFactorStepFunction;
+    rd.tessellation.output_winding_order = (uint32_t)desc.tessellationOutputWindingOrder;
+    rd.tessellation.control_point_index_type = (uint32_t)desc.tessellationControlPointIndexType;
+    rd.tessellation.factor_scale_enabled = desc.isTessellationFactorScaleEnabled ? 1 : 0;
     Xm2vRenderPipeline *pso = xm2v_render_pipeline_new(gXm2vDevice, &rd);
     if (!pso) {
         // Retry once with unspecified declared function constants defaulted to zero
@@ -4301,6 +4367,10 @@ static Class createBackendDeviceClass(void) {
             {"supportsNonPrivateDepthStencilTextures", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsUnalignedVertexFetch", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsBaseVertexInstanceDrawing", (IMP)xcmDev_yes, "B16@0:8"},
+            /* VFX reads this once per render context (VFX+0x152334) and, told no, still gives a mesh OpenSubdiv is to
+             * draw to a deformer stack that keeps none of its polygons; its draw then indexes the empty array
+             * (VFX+0x15c380). _MTLDevice's answer is NO, and no Mac's is. The encoder draws the patches. */
+            {"supportsTessellation", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsDepthClipMode", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsTextureCubeArray", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsNonUniformThreadgroupSize", (IMP)xcmDev_yes, "B16@0:8"},

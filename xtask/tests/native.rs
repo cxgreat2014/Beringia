@@ -588,6 +588,162 @@ mod metal_device_selectors {
     }
 }
 
+/// VFX decides from the mesh alone that OpenSubdiv's patches draw it, and asks the device (`supportsTessellation`)
+/// whether its draw may tessellate; a device that says no gets a deformed mesh with no elements and the draw indexes
+/// the empty array. No Mac says no. Setup Assistant died so at the account screen, whose picture AvatarKit draws with
+/// VFX (run 20261217-154832, VFX+0x15c380 under -[AVTSnapshotHelper newCGImageWithRenderer:…]). The device says yes
+/// and draws what follows: the pipeline's tessellation state, the factor buffer and scale, and the patch draws go
+/// through the bridge and the remote protocol to metal2vulkan, which has them.
+mod tessellation {
+    use super::*;
+
+    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+    const HEADER: &str = "gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h";
+    const BRIDGE: &str = "gpu/cpu-metal/src/m2v-bridge/src/lib.rs";
+    const PATCH: &str = "patches/xnulinux/0012-xnu-m2v-remote-tessellation.patch";
+    const FUNCTIONS: [&str; 4] = [
+        "xm2v_render_encoder_set_tessellation_factor_buffer",
+        "xm2v_render_encoder_set_tessellation_factor_scale",
+        "xm2v_render_encoder_draw_patches",
+        "xm2v_render_encoder_draw_indexed_patches",
+    ];
+
+    fn method<'a>(src: &'a str, head: &str) -> &'a str {
+        let at = src.find(head).unwrap_or_else(|| panic!("no {head}"));
+        &src[at..at + src[at..].find("\n}\n").unwrap()]
+    }
+
+    #[test]
+    fn the_bridge_declares_and_defines_the_four() {
+        let (header, bridge) = (read(HEADER), read(BRIDGE));
+        for f in FUNCTIONS {
+            assert!(header.contains(&format!("{f}(")), "{f} is not in {HEADER}");
+            assert!(
+                bridge.contains(&format!("pub extern \"C\" fn {f}(")),
+                "{f} is not in {BRIDGE}"
+            );
+        }
+    }
+
+    /// The remote client sends the descriptor's bytes whole, so the state rides at its end; the bridge's own copy of
+    /// the struct has the same last field.
+    #[test]
+    fn the_pipeline_descriptor_ends_with_the_tessellation_state() {
+        let header = read(HEADER);
+        assert!(header.contains("} Xm2vTessellationDesc;"));
+        let desc = &header[..header.find("} Xm2vRenderPipelineDesc;").unwrap()];
+        let last = desc.trim_end().lines().last().unwrap().trim();
+        assert_eq!(last, "Xm2vTessellationDesc tessellation;");
+        let bridge = read(BRIDGE);
+        let at = bridge.find("pub struct Xm2vRenderPipelineDesc {").unwrap();
+        let body = &bridge[at..at + bridge[at..].find("\n}\n").unwrap()];
+        assert_eq!(
+            body.trim_end().lines().last().unwrap().trim(),
+            "pub tessellation: Xm2vTessellationDesc,"
+        );
+        let new = method(&bridge, "pub extern \"C\" fn xm2v_render_pipeline_new(");
+        assert!(new.contains("rpd.tessellation = Some("), "the state is not passed on");
+    }
+
+    #[test]
+    fn the_remote_protocol_carries_the_four_after_the_stage_input() {
+        let patch = read(PATCH);
+        // the list as the patch leaves it: its context and what it adds
+        let after: String = patch
+            .lines()
+            .filter(|l| !l.starts_with('-'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let appended = &after[after.find("appended = [").expect("the appended operations")..];
+        let at = |f: &str| appended.find(f).unwrap_or_else(|| panic!("{f} is not appended"));
+        let mut last = at("xm2v_compute_encoder_set_stage_in_region");
+        for f in FUNCTIONS {
+            // "…draw_patches" is also the start of nothing else here: the indexed one is "draw_indexed_patches"
+            let here = at(&format!("'{f}'"));
+            assert!(last < here, "{f} is out of order");
+            last = here;
+        }
+        let asserts = read("crates/gpud-loopclient/tests/c/display_readback.c");
+        for (f, n) in FUNCTIONS.iter().zip(154..) {
+            assert!(
+                asserts.contains(&format!("OP_{f} == {n},")),
+                "{f} is not asserted at {n}"
+            );
+        }
+        assert!(asserts.contains("OP_COUNT == 158,"));
+    }
+
+    #[test]
+    fn the_device_says_it_tessellates() {
+        let src = read(PLUGIN);
+        assert!(src.contains("{\"supportsTessellation\", (IMP)xcmDev_yes, \"B16@0:8\"},"));
+    }
+
+    #[test]
+    fn the_pipeline_passes_the_tessellation_state_of_the_descriptor() {
+        let src = read(PLUGIN);
+        let body = method(
+            &src,
+            "static id xcmDev_newRenderPSO(id self, SEL, MTLRenderPipelineDescriptor *desc",
+        );
+        for p in [
+            "desc.maxTessellationFactor",
+            "desc.tessellationPartitionMode",
+            "desc.tessellationFactorFormat",
+            "desc.tessellationFactorStepFunction",
+            "desc.tessellationOutputWindingOrder",
+            "desc.tessellationControlPointIndexType",
+            "desc.isTessellationFactorScaleEnabled",
+        ] {
+            assert!(body.contains(p), "{p} is not read");
+        }
+        assert!(body.contains("rd.tessellation.present = 1;"));
+    }
+
+    #[test]
+    fn the_render_encoder_answers_the_factors_and_the_patch_draws() {
+        let src = read(PLUGIN);
+        let at = src.find("@implementation XcmRenderEncoder").unwrap();
+        let class = &src[at..at + src[at..].find("\n@end\n").unwrap()];
+        for (head, call) in [
+            (
+                "- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset instanceStride:(NSUInteger)instanceStride {",
+                "xm2v_render_encoder_set_tessellation_factor_buffer(",
+            ),
+            (
+                "- (void)setTessellationFactorScale:(float)scale {",
+                "xm2v_render_encoder_set_tessellation_factor_scale(",
+            ),
+            (
+                "- (void)drawPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart",
+                "xm2v_render_encoder_draw_patches(",
+            ),
+            (
+                "- (void)drawIndexedPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart",
+                "xm2v_render_encoder_draw_indexed_patches(",
+            ),
+        ] {
+            assert!(method(class, head).contains(call), "{head} does not call {call}");
+        }
+    }
+
+    /// A buffer the draw reads stays alive until the command buffer has run, as an index buffer does.
+    #[test]
+    fn the_buffers_of_a_patch_draw_are_kept_for_the_command_buffer() {
+        let src = read(PLUGIN);
+        let at = src.find("@implementation XcmRenderEncoder").unwrap();
+        let class = &src[at..at + src[at..].find("\n@end\n").unwrap()];
+        let set = method(class, "- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer");
+        assert!(set.contains("[_cmdBuf retainResource:buffer]"));
+        let indexed = method(
+            class,
+            "- (void)drawIndexedPatches:(NSUInteger)numberOfPatchControlPoints",
+        );
+        assert!(indexed.contains("[_cmdBuf retainResource:controlPointIndexBuffer]"));
+        assert!(indexed.contains("[_cmdBuf retainResource:patchIndexBuffer]"));
+    }
+}
+
 /// macOS's first-run chooser (Language Chooser) stops at "Pair Your Keyboard" unless it finds an attached keyboard and
 /// pointer, and BeringiaHIDDevice (Transport "Virtual") is not one to it. It takes the NVRAM variables
 /// lca_has_keyboard and lca_has_mouse instead (run 20261217-135904: set by hand, the chooser went on). The loader's
@@ -822,14 +978,19 @@ mod superseded_surface_copies {
     fn a_copy_another_waits_to_make_is_skipped() {
         let text = read(PLUGIN);
         let sync = body(&text, "- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
-        let asked = sync.find("_syncAsked.fetch_add(1)").expect("each request takes a number");
+        let asked = sync
+            .find("_syncAsked.fetch_add(1)")
+            .expect("each request takes a number");
         let lock = sync.find("@synchronized(_sync)").expect("the surface's lock");
         let skip = sync
             .find("if (maySkip && _syncAsked.load() != ticket) return;")
             .expect("the skip");
         let copy = sync.find("IOSurfaceLock(").expect("the copy");
         assert!(asked < lock, "the number is taken before waiting for the lock");
-        assert!(lock < skip && skip < copy, "the skip is under the lock, before the copy");
+        assert!(
+            lock < skip && skip < copy,
+            "the skip is under the lock, before the copy"
+        );
     }
 
     #[test]

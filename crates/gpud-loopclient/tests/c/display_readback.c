@@ -21,7 +21,11 @@ _Static_assert(OP_xm2v_texture_display_readback == 150, "fused readback must app
 _Static_assert(OP_xm2v_texture_display2_frame == 151, "display 2's frame must append after the fused readback");
 _Static_assert(OP_xm2v_compute_pipeline_new_with_stage_in == 152, "the stage-input pipeline must append after display 2's frame");
 _Static_assert(OP_xm2v_compute_encoder_set_stage_in_region == 153, "the stage-in region must append after the stage-input pipeline");
-_Static_assert(OP_COUNT == 154, "the appended operations: the fused readback, display 2's frame and the two of a compute kernel's stage input");
+_Static_assert(OP_xm2v_render_encoder_set_tessellation_factor_buffer == 154, "the tessellation factor buffer must append after the stage-in region");
+_Static_assert(OP_xm2v_render_encoder_set_tessellation_factor_scale == 155, "the tessellation factor scale must append after the factor buffer");
+_Static_assert(OP_xm2v_render_encoder_draw_patches == 156, "the patch draw must append after the factor scale");
+_Static_assert(OP_xm2v_render_encoder_draw_indexed_patches == 157, "the indexed patch draw must append after the patch draw");
+_Static_assert(OP_COUNT == 158, "the appended operations: the fused readback, display 2's frame, the two of a compute kernel's stage input and the four of tessellation");
 
 enum { SMALL_W = 64, SMALL_H = 64, LARGE_W = 256, LARGE_H = 256, GUARD = 0xa5 };
 static Xm2vDevice *dev;

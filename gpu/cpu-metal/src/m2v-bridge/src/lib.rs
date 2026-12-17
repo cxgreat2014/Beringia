@@ -217,6 +217,34 @@ pub struct Xm2vRenderPipelineDesc {
     pub vertex_attribute_count: u32,
     pub vertex_layouts: *const Xm2vVertexLayout,
     pub vertex_layout_count: u32,
+    pub tessellation: Xm2vTessellationDesc,
+}
+
+/// xnu_m2v.h's: a render pipeline descriptor's tessellation state in Metal's raw values, `present` 0 for the defaults.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Xm2vTessellationDesc {
+    pub present: u32,
+    pub max_tessellation_factor: u32,
+    pub partition_mode: u32,
+    pub factor_format: u32,
+    pub factor_step_function: u32,
+    pub output_winding_order: u32,
+    pub control_point_index_type: u32,
+    pub factor_scale_enabled: u32,
+}
+
+/// The descriptor's tessellation state for metal2vulkan; a raw value Metal does not have is refused.
+fn tessellation_of(t: &Xm2vTessellationDesc) -> Result<metal2vulkan::pipeline::TessellationDescriptor, String> {
+    let mut d = metal2vulkan::pipeline::TessellationDescriptor::default();
+    d.max_tessellation_factor = t.max_tessellation_factor;
+    d.partition_mode = raw_enum(t.partition_mode as u64, "TessellationPartitionMode")?;
+    d.factor_format = raw_enum(t.factor_format as u64, "TessellationFactorFormat")?;
+    d.factor_step_function = raw_enum(t.factor_step_function as u64, "TessellationFactorStepFunction")?;
+    d.output_winding_order = raw_enum(t.output_winding_order as u64, "Winding")?;
+    d.control_point_index_type = raw_enum(t.control_point_index_type as u64, "TessellationControlPointIndexType")?;
+    d.factor_scale_enabled = t.factor_scale_enabled != 0;
+    Ok(d)
 }
 
 #[repr(C)]
@@ -1443,6 +1471,9 @@ pub extern "C" fn xm2v_render_pipeline_new(
             }
             rpd.vertex_descriptor = Some(vd);
         }
+        if d.tessellation.present != 0 {
+            rpd.tessellation = Some(tessellation_of(&d.tessellation)?);
+        }
         let pso = dev
             .new_render_pipeline_state(&rpd, &PipelineOptions::default())
             .map_err(|e| format!("render pipeline: {e:?}"))?;
@@ -2367,6 +2398,97 @@ pub extern "C" fn xm2v_render_encoder_draw_indexed_primitives(
                 base_instance as u32,
             )
             .map_err(|e| format!("draw_indexed_primitives: {e:?}"))?;
+        Ok(true)
+    })
+}
+
+/// `setTessellationFactorBuffer:offset:instanceStride:`; a null buffer is Metal's nil.
+#[no_mangle]
+pub extern "C" fn xm2v_render_encoder_set_tessellation_factor_buffer(
+    enc: *mut RenderCommandEncoder,
+    buf: *mut Buffer,
+    offset: u64,
+    instance_stride: u64,
+) -> bool {
+    guard(false, || {
+        let buf = if buf.is_null() { None } else { Some(get(buf)?) };
+        get_mut(enc)?
+            .set_tessellation_factor_buffer(buf, offset, instance_stride)
+            .map_err(|e| format!("set_tessellation_factor_buffer: {e:?}"))?;
+        Ok(true)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn xm2v_render_encoder_set_tessellation_factor_scale(
+    enc: *mut RenderCommandEncoder,
+    scale: f32,
+) -> bool {
+    guard(false, || {
+        get_mut(enc)?.set_tessellation_factor_scale(scale);
+        Ok(true)
+    })
+}
+
+/// `drawPatches:patchStart:patchCount:patchIndexBuffer:patchIndexBufferOffset:instanceCount:baseInstance:`; a null
+/// patch index buffer is Metal's nil.
+#[no_mangle]
+pub extern "C" fn xm2v_render_encoder_draw_patches(
+    enc: *mut RenderCommandEncoder,
+    control_points: u64,
+    patch_start: u64,
+    patch_count: u64,
+    patch_index_buf: *mut Buffer,
+    patch_index_offset: u64,
+    instance_count: u64,
+    base_instance: u64,
+) -> bool {
+    guard(false, || {
+        let patch_index = if patch_index_buf.is_null() { None } else { Some(get(patch_index_buf)?) };
+        get_mut(enc)?
+            .draw_patches(
+                control_points as u32,
+                patch_start as u32,
+                patch_count as u32,
+                patch_index,
+                patch_index_offset,
+                instance_count as u32,
+                base_instance as u32,
+            )
+            .map_err(|e| format!("draw_patches: {e:?}"))?;
+        Ok(true)
+    })
+}
+
+/// `drawIndexedPatches:…controlPointIndexBuffer:controlPointIndexBufferOffset:instanceCount:baseInstance:`.
+#[no_mangle]
+pub extern "C" fn xm2v_render_encoder_draw_indexed_patches(
+    enc: *mut RenderCommandEncoder,
+    control_points: u64,
+    patch_start: u64,
+    patch_count: u64,
+    patch_index_buf: *mut Buffer,
+    patch_index_offset: u64,
+    control_point_index_buf: *mut Buffer,
+    control_point_index_offset: u64,
+    instance_count: u64,
+    base_instance: u64,
+) -> bool {
+    guard(false, || {
+        let patch_index = if patch_index_buf.is_null() { None } else { Some(get(patch_index_buf)?) };
+        get_mut(enc)?
+            .draw_indexed_patches(
+                control_points as u32,
+                patch_start as u32,
+                patch_count as u32,
+                patch_index,
+                patch_index_offset,
+                get(control_point_index_buf)?,
+                control_point_index_offset,
+                instance_count as u32,
+                base_instance as u32,
+            )
+            .map_err(|e| format!("draw_indexed_patches: {e:?}"))?;
         Ok(true)
     })
 }
