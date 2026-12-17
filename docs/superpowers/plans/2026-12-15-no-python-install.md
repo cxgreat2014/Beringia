@@ -199,6 +199,18 @@ sha256，解开、加执行权限，放在工具链目录下，再用它下 SDK 
     定义 `PYTHON`）——起草时“未核实”的那一条，它会跑。
   用户 2026-12-16 定的做法：改成 Rust（Task 7）。开机的一半仍并入合并开机。
 
+- [x] 开机的一半（2026-12-17，用户的 PC，发行版 `BeringiaTest`，`D:\wsl\BeringiaTest`；本分支的 0.1.0 运行环境包）：
+  - **没有 Python**：两次 `beringia setup`（第一次 image.warm 因另一发行版留下的 dnsmasq 占了 192.168.77.1 失败，去掉它后重跑
+    只补 image.warm）共 39,772 次成功的 execve，`python` 的 execve 0 次（连失败的尝试也没有），`.py` 0，`target-iig` 0，
+    cmake/ninja 0；`beringia start` 的 strace 同样没有。setup 约 75 分钟（不是 2.5 小时）。
+  - 首个包缺 `beringia-displays-agent`，`beringia start` 一开始就拒绝：已在 main 修（`7be96993`，包里带上它、显示门控要它），
+    重出的包按控制面板的更新办法换进 `/opt/beringia`，`runtime.link` 链好。
+  - **桌面**：同一代码在用户原有发行版和黄金镜像上，`beringia start` 19.4 s 到桌面（login 18.2 s；runq
+    `20261217-045803`）。新装的发行版里停在登录窗口：两个镜像的登录状态（autoLoginUser、kcpassword 的散列、设置完成标记）逐项
+    相同；不同在 Windows 窗口：它一直在等中继的显示 section（`NtOpenSection … beringia-vail2: 0xc0000034`），中继发的 8 帧没人
+    确认，WindowServer 停住，loginwindow 不登录。手动起同一个窗口立即连上。这是窗口与中继的问题（`docs/current-issues.md`），
+    不在本计划的改动里（窗口和中继与 main 相同），所以本计划合入，桌面一项随那个问题核实。
+
 这一步要几次开机（上次同样的 setup 用了约 2.5 小时：runq `20261214-115340`…`140141`）。一键安装的首次验收也要从发布包装起，
 到时候复用这次的发行版和记录，不再重复从头装。
 

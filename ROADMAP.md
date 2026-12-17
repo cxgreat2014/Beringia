@@ -42,8 +42,8 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   through `beringia desktop`, and integrated GPUs are untested (work order, item 14).
   The windows-only mode is done (runq `20261215-081418`). The order (the user, 2026-12-16,
   [work order](docs/superpowers/plans/2026-12-13-work-order.md)): migration step 9 and the
-  [no-Python install](docs/superpowers/plans/2026-12-15-no-python-install.md) (no boot), a self-hosted CI runner for
-  boot checks, the problems that would hurt first users (the shutdown stall, the logout panic, the gpud crash), then B
+  [no-Python install](docs/superpowers/plans/2026-12-15-no-python-install.md) (done 2026-12-17: a fresh install from
+  the 0.1.0 package runs no Python at all), boot checks driven on the user's machine (no CI runner), the problems that would hurt first users (the shutdown stall, the logout panic, the gpud crash), then B
   (installing on a new machine, the first release), migration steps 7 and 8, the frame rate, C (sound's latency, the
   microphone), D (the rest).
 
