@@ -141,18 +141,79 @@ fn stop_dnsmasq(sys: &Sys, l: &Link) {
     let pf = l.pidfile();
     if let Some(pid) = sys.value(&pf).and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0) {
         if sys.value(format!("/proc/{pid}/comm")).as_deref() == Some("dnsmasq") {
-            // SAFETY: kill has no memory preconditions; the pid is dnsmasq's, as /proc says.
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-            for _ in 0..10 {
-                // SAFETY: as above; signal 0 only asks whether it is still there.
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
+            end(pid);
         }
     }
     let _ = fs::remove_file(sys.path(&pf));
+}
+
+/// Who holds a DNS or DHCP socket on an address: a process of this distribution, or one that is not visible here
+/// (WSL's distributions share the network and not the processes: a run in another one that did not stop).
+#[derive(Debug, PartialEq)]
+pub enum Holder {
+    Here { pid: u32 },
+    Elsewhere,
+}
+
+/// The holders of `addr`:53 and `addr`:67 in the output of `ss -H -lunp`.
+pub fn holders(ss: &str, addr: &str) -> Vec<Holder> {
+    ss.lines()
+        .filter(|l| {
+            l.split_whitespace()
+                .nth(3)
+                .is_some_and(|local| local == format!("{addr}:53") || local == format!("{addr}:67"))
+        })
+        .map(|l| {
+            let pid = l
+                .split("pid=")
+                .nth(1)
+                .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+            match pid {
+                Some(pid) => Holder::Here { pid },
+                None => Holder::Elsewhere,
+            }
+        })
+        .collect()
+}
+
+/// A dnsmasq that holds this link's address without being the pid file's: one of this instance that an earlier run
+/// left (its command line names the link's device) is ended; one of another distribution cannot be, and is named.
+fn clear_strays(sys: &Sys, l: &Link) -> Result<(), String> {
+    let addr = format!("{}.1", l.prefix);
+    let ss = sys.text("ss", ["-H", "-lunp"]).unwrap_or_default();
+    for h in holders(&ss, &addr) {
+        match h {
+            Holder::Here { pid } => {
+                let cmd = fs::read(sys.path(format!("/proc/{pid}/cmdline"))).unwrap_or_default();
+                let ours = String::from_utf8_lossy(&cmd)
+                    .split('\0')
+                    .any(|a| a == format!("--interface={}", l.dev));
+                if ours && sys.value(format!("/proc/{pid}/comm")).as_deref() == Some("dnsmasq") {
+                    end(pid as i32);
+                }
+            }
+            Holder::Elsewhere => {
+                return Err(format!(
+                    "net up: {addr} is taken by a dnsmasq of another WSL distribution (a run there that did not \
+                     stop): run 'beringia net down' there"
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// SIGTERM to a dnsmasq, and up to 2 s for it to end.
+fn end(pid: i32) {
+    // SAFETY: kill has no memory preconditions; the pid is dnsmasq's, as /proc says.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    for _ in 0..10 {
+        // SAFETY: as above; signal 0 only asks whether it is still there.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 pub fn up(env: &Env, sys: &Sys) -> Result<String, String> {
@@ -175,6 +236,7 @@ pub fn up(env: &Env, sys: &Sys) -> Result<String, String> {
     }
     // DHCP and DNS first: the link is usable to the host even if NAT cannot be set up
     stop_dnsmasq(sys, &l);
+    clear_strays(sys, &l)?;
     let p = &l.prefix;
     let s = &l.state;
     must(
@@ -229,6 +291,8 @@ pub fn down(env: &Env, sys: &Sys) -> Result<String, String> {
     let l = Link::of(env);
     let _ = l.share("down").stdout(Stdio::null()).status();
     stop_dnsmasq(sys, &l);
+    // one of this instance that the pid file no longer names; another distribution's is not this down's to report
+    let _ = clear_strays(sys, &l);
     let _ = sys.quiet("nft", ["delete", "table", "ip", &l.table]);
     // another instance's link still forwards (its NAT table is there): leave forwarding on for it
     let tables = sys.text("nft", ["list", "tables", "ip"]).unwrap_or_default();
@@ -277,7 +341,7 @@ pub fn status(env: &Env, sys: &Sys) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::default_dev;
+    use super::{default_dev, holders, Holder};
 
     #[test]
     fn the_default_routes_device() {
@@ -287,5 +351,32 @@ mod tests {
         );
         assert_eq!(default_dev(""), None);
         assert_eq!(default_dev("default via 1.2.3.4"), None);
+    }
+    #[test]
+    fn a_foreign_dnsmasq_is_named() {
+        assert_eq!(
+            holders("UNCONN 0 0 192.168.77.1:53 0.0.0.0:*\n", "192.168.77.1"),
+            [Holder::Elsewhere]
+        );
+    }
+
+    #[test]
+    fn our_dnsmasq_is_ours() {
+        assert_eq!(
+            holders(
+                "UNCONN 0 0 192.168.77.1:53 0.0.0.0:* users:((\"dnsmasq\",pid=341935,fd=6))\n",
+                "192.168.77.1"
+            ),
+            [Holder::Here { pid: 341935 }]
+        );
+    }
+
+    #[test]
+    fn other_addresses_do_not_count() {
+        assert!(holders(
+            "UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\nUNCONN 0 0 192.168.77.10:53 0.0.0.0:*\n",
+            "192.168.77.1"
+        )
+        .is_empty());
     }
 }
