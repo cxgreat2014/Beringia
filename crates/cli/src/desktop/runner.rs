@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -217,10 +217,40 @@ pub fn cmd_status(instance: u32, as_json: bool) -> i32 {
     0
 }
 
+/// How long stop waits for a desktop run that was asked to end (macOS's own shutdown, then the unload) before it ends
+/// the run itself.
+pub const STOP_WAIT: Duration = Duration::from_secs(120);
+
+/// After the desktop run was asked to end: wait (every `step`, up to `wait`) until the instance's modules are gone;
+/// when they stay (the desktop's process died, and nothing is ending the run), `force` once, and look again.
+/// Ok(false): the run ended by itself; Ok(true): the force ended it.
+pub fn settle(
+    loaded: &mut dyn FnMut() -> bool,
+    force: &mut dyn FnMut() -> bool,
+    wait: Duration,
+    step: Duration,
+) -> Result<bool, String> {
+    let t0 = std::time::Instant::now();
+    loop {
+        if !loaded() {
+            return Ok(false);
+        }
+        if t0.elapsed() >= wait {
+            break;
+        }
+        std::thread::sleep(step);
+    }
+    if force() && !loaded() {
+        return Ok(true);
+    }
+    Err("macOS is still running: 'beringia stop --run' did not end it (as root: beringia stop --run)".into())
+}
+
 pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
     let sdir = state_dir(instance);
     let (state, run_id) = get_status(instance);
-    if state == "stopped" {
+    // a status that says stopped over loaded modules is a run whose desktop died: it is ended below
+    if state == "stopped" && !modules_loaded(instance) {
         if as_json {
             println!("{}", status_line("stopped", "", instance));
         } else {
@@ -247,6 +277,39 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
         }
     } else {
         term();
+    }
+    // a desktop run that lives ends the run itself; one that died left XNU running, and nothing would end it
+    let desktop_lives = pid.is_some_and(pid_alive);
+    let ended = settle(
+        &mut || modules_loaded(instance),
+        &mut || {
+            Command::new(std::env::current_exe().unwrap_or_else(|_| "beringia".into()))
+                .args(["stop", "--run"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        },
+        if desktop_lives { STOP_WAIT } else { Duration::ZERO },
+        Duration::from_secs(1),
+    );
+    if let Err(e) = ended {
+        write_status(&sdir, "running", &run_id);
+        if as_json {
+            println!(
+                "{}",
+                dumps(&[
+                    ("state", json!("running")),
+                    ("run_id", json!(run_id)),
+                    ("instance", json!(instance)),
+                    ("error", json!(e)),
+                ])
+            );
+        } else {
+            eprintln!("{e}");
+        }
+        return 1;
     }
     write_status(&sdir, "stopped", "");
     if as_json {
@@ -453,6 +516,67 @@ mod tests {
         assert_eq!(
             dumps(&[("state", json!("x")), ("t", json!(1.5))]),
             r#"{"state": "x", "t": 1.5}"#
+        );
+    }
+    #[test]
+    fn a_run_that_ended_needs_no_force() {
+        let mut forced = 0;
+        let r = settle(
+            &mut || false,
+            &mut || {
+                forced += 1;
+                true
+            },
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        );
+        assert_eq!((r, forced), (Ok(false), 0));
+    }
+
+    #[test]
+    fn a_slow_stop_is_waited_for() {
+        let (mut asked, mut forced) = (0, 0);
+        let r = settle(
+            &mut || {
+                asked += 1;
+                asked <= 3
+            },
+            &mut || {
+                forced += 1;
+                true
+            },
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        );
+        assert_eq!((r, forced), (Ok(false), 0));
+    }
+
+    #[test]
+    fn a_dead_desktop_is_forced() {
+        let forced = std::cell::Cell::new(false);
+        let r = settle(
+            &mut || !forced.get(),
+            &mut || {
+                forced.set(true);
+                true
+            },
+            Duration::from_millis(50),
+            Duration::from_millis(10),
+        );
+        assert_eq!(r, Ok(true));
+    }
+
+    #[test]
+    fn a_failed_force_is_an_error() {
+        let r = settle(
+            &mut || true,
+            &mut || false,
+            Duration::from_millis(30),
+            Duration::from_millis(10),
+        );
+        assert!(
+            r.as_ref().is_err_and(|e| e.starts_with("macOS is still running")),
+            "{r:?}"
         );
     }
 }
