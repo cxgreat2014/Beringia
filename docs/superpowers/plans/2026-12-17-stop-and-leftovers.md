@@ -193,3 +193,8 @@ check a row in `r0/experiments.tsv`.
   next boot in Ubuntu-24.04 (run `20261217-095811`), after that run's stop, brought its network up.
 - An addition found by the login plan's boots: the forced path of `beringia stop` also takes the network down
   (`75c3d66`, test `the_forced_end_takes_the_network_down_too`).
+- The review's fix pass (`43c4725`: the forced commands get the instance, no `net down` when the run could not be
+  ended, `desktop.pid` with its start time, a side left without a run is ended) ran the first two steps again
+  (runq `20261217-101954-stop-checks-3`, runs `20261217-102000`, `20261217-102040`, `20261217-102129`): the same
+  results (stop in 4 s and 14 s; the killed desktop's run ended in 8 s, nothing left). On the way a cancelled boot
+  left its run lock, which `beringia stop` does not clear: a new row in `docs/current-issues.md`.
