@@ -5,7 +5,7 @@
 
 | level | command | what it proves |
 |---|---|---|
-| L0 local | `python3 -I tests/gpu/route-c-e2e.py --out DIR` from Windows | the stage suites and their protocols; no guest and no boot |
+| L0 local | `cargo xtask route-c-e2e --out DIR` in WSL | the stage suites and their protocols; no guest and no boot |
 | L1 guest smoke | `beringia experiment` with a gate | the loader and boot path reach the desktop |
 | L2 capture-agent/capture-presenter | the acceptance runbooks | capture over viewer-link v2 and the Windows presenter |
 | L3 soak | the acceptance soak procedure | the same paths hold for a long run without restarts |

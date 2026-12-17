@@ -17,7 +17,8 @@ capture probe on the GPU display path is the display acceptance test (`tests/acc
 gate `display-acceptance`, until then `p1-gpu`).
 
 Branch `work-144hz`; C3's work completed at `c6b9efb`, the base for C4. C4's documentation
-commit is `0df1e0d`; it adds this note, `tests/gpu/route-c-docs-check.py` and the
+commit is `0df1e0d`; it adds this note, its machine check (`route-c-docs-check.py`, since the Rust migration's
+step 9b `cargo xtask docs route-c`) and the
 README/current-issues updates. The review pass that follows updates the same files.
 
 After the final whole-branch review, the fix wave (commit `6f1e8fd`) wired gpud's capture
@@ -79,8 +80,8 @@ deliberately PENDING everywhere; see section 4.
 | C1 | multi-surface native presenter | `fff78c0` | `vail2_present_test.py` presenter phases PASS (one HWND per surface, Present-then-ACK, no surface-0 window; `crates/windows` since step 3, `crates/windows/tests/surfaces.rs`) | PENDING |
 | C0 | guest window origin across every layer | `32a714c` | four suites plus `tests/gpu/build-agent-check.sh` PASS with `BGR_CAPTURE_VERSION 2` | PENDING |
 | C2 | window lifecycle and input bridge | `f2f54b8`, `a4d23fd`, `7a14b57`, `2ce547a` | presenter lifecycle/input/eviction phases and the relay input phase PASS; Alt+F11 and bare-F11 repeat sequences covered | PENDING |
-| C3 | end-to-end runner and real-run checklists | `9a36f09`, `e7ad559`, `c6b9efb` | `tests/gpu/route-c-e2e.py`: 6/6 local stages PASS (including the new `capture-chain`); missing-binary failure path, `--list`, `--real`, `--soak` refusal PASS | PENDING |
-| C4 | acceptance note, docs check, install/fallback docs | `0df1e0d` (base `c6b9efb`) | `tests/gpu/route-c-docs-check.py` PASS (also with its build-root options); C3 runner re-run (section 3) | PENDING |
+| C3 | end-to-end runner and real-run checklists | `9a36f09`, `e7ad559`, `c6b9efb` | `route-c-e2e.py`: 6/6 local stages PASS (including the new `capture-chain`); missing-binary failure path, `--list`, `--real`, `--soak` refusal PASS (the runner is `cargo xtask route-c-e2e` since the Rust migration's step 9b, `xtask/src/route_c_e2e.rs`) | PENDING |
+| C4 | acceptance note, docs check, install/fallback docs | `0df1e0d` (base `c6b9efb`) | `route-c-docs-check.py` PASS (also with its build-root options; `cargo xtask docs route-c` since step 9b, `xtask/src/route_c_docs.rs`); C3 runner re-run (section 3) | PENDING |
 
 The task reports under `.superpowers/sdd/2026-12-05-route-c-v1/` hold the full per-task
 evidence (RED/GREEN output, review rounds and deferred minors). The deferred minors are not
@@ -90,12 +91,12 @@ acceptance failures; the real gates remain the release condition.
 
 ### 3.1 The six stage suites
 
-From Windows (Git Bash or PowerShell), because `vail2-present` needs real HWNDs; the Linux
-stages go through `wsl.exe -d Ubuntu-24.04 --exec bash -lc ...`:
+In WSL, in the repository; the `windows` stage reaches real HWNDs through WSL's interop. (Until the Rust
+migration's step 9b the runner was `route-c-e2e.py`, started from Windows, which ran the Linux stages through
+`wsl.exe -d Ubuntu-24.04 --exec bash -lc ...`.)
 
 ```
-python -I //wsl.localhost/Ubuntu-24.04/home/solar/wt/gpu-main/tests/gpu/route-c-e2e.py \
-  --out //wsl.localhost/Ubuntu-24.04/home/solar/beringia-work/build/route-c/e2e
+cargo xtask route-c-e2e --out "$BERINGIA_WORK/build/route-c/e2e"
 ```
 
 The runner builds with `cargo xtask gpud`, `tests/gpu/build-agent-check.sh` and
@@ -145,25 +146,25 @@ cargo xtask test-windows
 ### 3.2 Documentation check
 
 ```
-python -I tests/gpu/route-c-docs-check.py
+cargo xtask docs route-c
 ```
 
 It parses the fenced commands and backticked paths of this note, `crates/windows/README.md`, `crates/relay/README.md`,
 `tools/disk/README.md` and `docs/current-issues.md`, requires every repository-relative path
 to exist (a first segment one edit away from a repository root, such as `toolz` for `tools`, is
 a failure; an unrecognized prefix is warned), requires both the capture-probe/capture-agent/capture-presenter/capture-soak table and every
-per-task "Real gate" cell to stay PENDING, and runs `tests/gpu/route-c-e2e.py --help`, `--list`
-and `--real` plus the two Windows-side test runners with `--help`. It never boots, never calls
+per-task "Real gate" cell to stay PENDING, and runs `cargo xtask route-c-e2e --help`, `--list`
+and `--real` (in its own process). It never boots, never calls
 runq and never runs a stage. A missing path, a gate wrongly marked PASS or a failing probe
 exits nonzero.
 
-The C3 runner writes two separate roots: `cargo xtask gpud` puts the capture test binaries in
-`$BERINGIA_GPUD_OUT`, while `tests/gpu/route-c-e2e.py` puts the `winview` binaries under its `--out`.
-The checker takes both explicitly:
+The C3 runner's builds write two separate roots: `cargo xtask gpud` puts the capture test binaries in
+`$BERINGIA_GPUD_OUT`, and `cargo xtask windows` the Windows side in `$BERINGIA_BUILD/windows` (until the
+Rust migration's step 3 the runner put the `winview` binaries under its `--out`). The checker takes both
+explicitly:
 
 ```
-python -I tests/gpu/route-c-docs-check.py --gpud-dir "$BERINGIA_GPUD_OUT" \
-  --out-dir "$BERINGIA_WORK/build/route-c/e2e-c4"
+cargo xtask docs route-c --gpud-dir "$BERINGIA_GPUD_OUT" --windows-dir "$BERINGIA_BUILD/windows"
 ```
 
 Either option may be omitted; without both, the artifact check is skipped.
@@ -450,7 +451,7 @@ Required observations:
 
 ### capture-soak - 30 minutes (real gate only)
 
-`python -I tests/gpu/route-c-e2e.py --soak 1800` prints this procedure and exits 2 locally; it
+`cargo xtask route-c-e2e --soak 1800` prints this procedure and exits 2 locally; it
 never runs a fake soak. On the run-queue machine, keep the capture-presenter setup (two windows, full-screen
 viewer, relay, presenter) running for 1800 s without a restart, sampling every 60 s:
 
@@ -603,7 +604,9 @@ was:
   `docs/research/2026-12-05-route-c-coverage-audit.md` - the spec and the reverse-engineering
   coverage audit.
 - `docs/superpowers/plans/2026-12-05-route-c-v1.md` - the task plan and the review focus.
-- `tests/gpu/route-c-e2e.py` - the local stage runner and the pending real-gate checklist.
-- `tests/gpu/route-c-docs-check.py` - this note's machine check.
+- `xtask/src/route_c_e2e.rs` (`cargo xtask route-c-e2e`, until the Rust migration's step 9b
+  `route-c-e2e.py`) - the local stage runner and the pending real-gate checklist.
+- `xtask/src/route_c_docs.rs` (`cargo xtask docs route-c`, until step 9b `route-c-docs-check.py`) - this
+  note's machine check.
 - `.superpowers/sdd/2026-12-05-route-c-v1/` - per-task briefs and reports (local, not part of
   the product documentation).

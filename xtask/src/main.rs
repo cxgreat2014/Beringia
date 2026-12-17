@@ -14,6 +14,10 @@
 //! - `docs`: the Markdown files' links and anchors, and no machine's paths in the current documents (xtask::docs).
 //! - `docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE...`: the run ids, commits, paths and plans
 //!   the files cite, each checked (beringia_runs::evidence).
+//! - `docs route-c [--repo DIR] [--gpud-dir DIR] [--windows-dir DIR] [--skip-probes]`: Route C V1's acceptance note
+//!   and READMEs against the repository: the paths they name, every real gate still PENDING (xtask::route_c_docs).
+//! - `route-c-e2e --out DIR [--skip-build] | --list | --real | --soak SECONDS | --self-test`: Route C V1's end-to-end
+//!   runner, the stage suites that need no macOS guest, and the real gates' checklists (xtask::route_c_e2e).
 //! - `runs archive --runs DIR --dest DIR [--apply] [ID]...`: old runs moved to the archive by the retention rule,
 //!   never a cited or protected one (beringia_runs::archive; ADR 0012 D6).
 //! - `tree-inventory --canonical REPO TREE...`: the content of git trees that no ref of the canonical repository
@@ -21,7 +25,7 @@
 //! - `clean --work DIR [--runs DIR] [OPTIONS]`: the one-time cleanup of the work directory's old experiment
 //!   directories and runs, printed or (`--apply`) done (xtask::clean).
 //! - `artifacts [build|check|manifest|provenance] ...`: the artifact registry: the names, a build with provenance,
-//!   the freshness check, one manifest, route-c-e2e's provenance lines (beringia_artifacts::cli).
+//!   the freshness check, one manifest, `cargo xtask route-c-e2e`'s provenance lines (beringia_artifacts::cli).
 //! - `gpud`: beringia-gpud, its loopback client's library and the C programs that test it, into BERINGIA_GPUD_OUT
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
@@ -38,6 +42,8 @@ use std::process::{exit, Command};
 const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask install | \
 cargo xtask bindings [--check] | cargo xtask icons [--check] | cargo xtask docs | \
 cargo xtask docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE... | \
+cargo xtask docs route-c [--repo DIR] [--gpud-dir DIR] [--windows-dir DIR] [--skip-probes] | \
+cargo xtask route-c-e2e [--out DIR] [--list] [--real] [--soak SECONDS] [--self-test] [--skip-build] | \
 cargo xtask runs archive --runs DIR --dest DIR [OPTIONS] [ID]... | \
 cargo xtask tree-inventory --canonical REPO TREE... | cargo xtask clean --work DIR [OPTIONS] | \
 cargo xtask artifacts [--list | --gate NAME | --order NAME...] [--json] | \
@@ -58,6 +64,19 @@ fn main() {
         Some("icons") if args.len() == 2 && args[1] == "--check" => exit(xtask::icons::run(true)),
         Some("docs") if args.len() == 1 => exit(xtask::docs::run(&root())),
         Some("docs") if args[1] == "evidence" => exit(evidence(&args[2..])),
+        Some("docs") if args[1] == "route-c" => exit(xtask::route_c_docs::main(
+            &args[2..],
+            &root(),
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr(),
+        )),
+        Some("route-c-e2e") => exit(xtask::route_c_e2e::main(
+            &args[1..],
+            &xtask::route_c_e2e::Ctx::new(&root()),
+            true,
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr(),
+        )),
         Some("runs") if args.len() > 1 && args[1] == "archive" => exit(archive(&args[2..])),
         Some("tree-inventory") => exit(xtask::tree_inventory::main(
             &args[1..],

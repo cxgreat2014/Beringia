@@ -359,7 +359,8 @@ fn manifest_main(args: &[String], ctx: &Ctx, out: &mut dyn Write, err: &mut dyn 
     }
 }
 
-/// The artifacts whose binaries tests/gpu/route-c-e2e.py's stages consume, and which of their outputs it names.
+/// The artifacts whose binaries the stages of `cargo xtask route-c-e2e` (xtask::route_c_e2e) consume, and which of
+/// their outputs it names.
 const CONSUMED: [&str; 2] = ["gpud", "windows"];
 
 /// The repository's commit and dirty state, and the sha256 of the binaries route-c-e2e's stages consume:
