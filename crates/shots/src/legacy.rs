@@ -5,7 +5,6 @@
 //! nothing between them (what [`crate::png_decode`] gives).
 use std::ffi::OsStr;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -150,7 +149,7 @@ pub fn image_read(path: &Path) -> io::Result<(u32, u32, Vec<u8>)> {
 /// for present-gT-....bmp (as Python's `$` matched, a newline may end the name). The time is None when it does not
 /// fit in 64 bits.
 pub fn legacy_time(name: &OsStr) -> Option<(&'static str, Option<u64>)> {
-    let b = name.as_bytes();
+    let b = name.as_encoded_bytes();
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     let digits = |s: &[u8]| -> Option<Option<u64>> {
         (!s.is_empty() && s.iter().all(u8::is_ascii_digit))
