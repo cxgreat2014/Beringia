@@ -154,7 +154,7 @@ fn the_displays_agent_is_the_program_an_aqua_launch_agent_its_grant_and_one_spac
     db.query(MACOS_ACCESS, &[]).unwrap();
     let prog = d.join("beringia-displays-agent");
     fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
-    let said = displays_agent(&prog, &mnt, me(&d), "beringia", me(&d)).unwrap();
+    let said = displays_agent(&prog, &mnt, me(&d), Some(("beringia".to_string(), me(&d)))).unwrap();
     assert_eq!(
         said.lines().collect::<Vec<_>>(),
         [
@@ -197,16 +197,122 @@ fn the_displays_agent_is_the_program_an_aqua_launch_agent_its_grant_and_one_spac
     );
     assert_eq!(mode(&spaces), 0o600);
     // again: the same row, the same file
-    displays_agent(&prog, &mnt, me(&d), "beringia", me(&d)).unwrap();
+    displays_agent(&prog, &mnt, me(&d), Some(("beringia".to_string(), me(&d)))).unwrap();
     assert_eq!(db.query("SELECT count(*) FROM access", &[]).unwrap(), [["1"]]);
 
     fs::write(&prog, "#!/bin/sh\n").unwrap();
-    assert!(displays_agent(&prog, &mnt, me(&d), "beringia", me(&d))
-        .unwrap_err()
-        .contains("not a Mach-O"));
-    assert!(displays_agent(&d.join("none"), &mnt, me(&d), "beringia", me(&d))
-        .unwrap_err()
-        .contains("cargo xtask macos"));
+    assert!(
+        displays_agent(&prog, &mnt, me(&d), Some(("beringia".to_string(), me(&d))))
+            .unwrap_err()
+            .contains("not a Mach-O")
+    );
+    assert!(
+        displays_agent(&d.join("none"), &mnt, me(&d), Some(("beringia".to_string(), me(&d))))
+            .unwrap_err()
+            .contains("cargo xtask macos")
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// An image that has not booted: macOS makes the TCC database at its first boot and the account in its own setup.
+#[test]
+fn the_displays_agent_goes_in_before_a_first_boot() {
+    let d = scratch("displays-first");
+    let mnt = d.join("mnt");
+    fs::create_dir_all(mnt.join("Users")).unwrap();
+    let prog = d.join("beringia-displays-agent");
+    fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
+    let said = displays_agent(&prog, &mnt, me(&d), None).unwrap();
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "displays-agent: org.beringia.displays -> /usr/local/libexec/beringia/beringia-displays-agent, the user's \
+             session, log /var/tmp/org.beringia.displays.log",
+            "grant pending: no TCC database yet (granted on the next start)",
+            "spans-displays pending: no account yet (set on the next start)",
+        ]
+    );
+    assert!(mnt.join("usr/local/libexec/beringia/beringia-displays-agent").is_file());
+    assert_eq!(
+        fs::read_to_string(mnt.join("Library/LaunchAgents/org.beringia.displays.plist")).unwrap(),
+        displays_plist()
+    );
+    // nothing made that macOS makes itself
+    assert!(!mnt.join(TCC_DB).exists());
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_grant_is_made_once_the_database_exists() {
+    let d = scratch("displays-later");
+    let mnt = d.join("mnt");
+    fs::create_dir_all(mnt.join("Users/ada")).unwrap();
+    let prog = d.join("beringia-displays-agent");
+    fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).unwrap();
+    let ada = || Some(("ada".to_string(), me(&d)));
+    // the account is there, the database not yet: the Spaces are set, the grant waits
+    let said = displays_agent(&prog, &mnt, me(&d), ada()).unwrap();
+    assert!(said.contains("grant pending: no TCC database yet"), "{said}");
+    assert!(said.contains("spans-displays: on for ada (1 keys)"), "{said}");
+    fs::create_dir_all(mnt.join("Library/Application Support/com.apple.TCC")).unwrap();
+    let db = Db::open(&mnt.join(TCC_DB), true).unwrap();
+    db.query(MACOS_ACCESS, &[]).unwrap();
+    let said = displays_agent(&prog, &mnt, me(&d), ada()).unwrap();
+    assert!(said.contains("tcc: kTCCServiceAccessibility allowed for"), "{said}");
+    assert_eq!(db.query("SELECT count(*) FROM access", &[]).unwrap(), [["1"]]);
+    // an account whose home is not there (a record without a home yet) does not fail the start
+    let said = displays_agent(&prog, &mnt, me(&d), Some(("grace".to_string(), me(&d)))).unwrap();
+    assert!(said.contains("spans-displays pending: no home of grace yet"), "{said}");
+    let said = displays_agent(&prog, &mnt, me(&d), Some(("../ada".to_string(), me(&d)))).unwrap();
+    assert!(
+        said.contains("spans-displays skipped: the account's name \"../ada\""),
+        "{said}"
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_channels_sessions_run_as_the_account_and_as_root_while_there_is_none() {
+    use beringia_image::patch::session_user;
+    let who = Owner { uid: 501, gid: 20 };
+    assert_eq!(session_user(Some(("ada".to_string(), who))), "ada");
+    assert_eq!(session_user(None), "root");
+    assert_eq!(session_user(Some(("ada l".to_string(), who))), "root");
+}
+
+/// The account macOS's own setup made is found by its uid; the system's accounts (below 501) are not it.
+#[test]
+fn the_account_is_found_by_uid_and_odd_names_are_kept() {
+    use beringia_image::account::find;
+    let d = scratch("find");
+    let mnt = d.join("mnt");
+    let users = mnt.join("private/var/db/dslocal/nodes/Default/users");
+    assert_eq!(find(&mnt), Ok(None), "no directory of users at all");
+    fs::create_dir_all(&users).unwrap();
+    let record = |file: &str, name: &str, uid: &str, gid: &str| {
+        let mut r = plist::Dictionary::new();
+        for (k, v) in [("name", name), ("uid", uid), ("gid", gid)] {
+            r.insert(k.into(), plist::Value::Array(vec![plist::Value::String(v.into())]));
+        }
+        plist::Value::Dictionary(r).to_file_binary(users.join(file)).unwrap();
+    };
+    record("root.plist", "root", "0", "0");
+    record("_mbsetupuser.plist", "_mbsetupuser", "248", "248");
+    record("nobody.plist", "nobody", "4294967294", "4294967294");
+    assert_eq!(find(&mnt), Ok(None), "only the system's accounts");
+    record("second.plist", "second", "502", "20");
+    record("ada.lovelace-2.plist", "ada.lovelace-2", "501", "20");
+    assert_eq!(
+        find(&mnt),
+        Ok(Some(("ada.lovelace-2".to_string(), Owner { uid: 501, gid: 20 })))
+    );
+    // a name with a space (a record made by hand): kept as it is, not cut
+    fs::remove_file(users.join("ada.lovelace-2.plist")).unwrap();
+    record("ada l.plist", "ada l", "501", "20");
+    assert_eq!(find(&mnt), Ok(Some(("ada l".to_string(), Owner { uid: 501, gid: 20 }))));
+    // a record that cannot be read is said, not skipped: the patches would go to the wrong account
+    fs::write(users.join("broken.plist"), b"garbage").unwrap();
+    assert!(find(&mnt).unwrap_err().contains("broken.plist"));
     fs::remove_dir_all(&d).unwrap();
 }
 

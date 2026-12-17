@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Who the written files belong to: root:wheel in an image (`ROOT`); a test's own ids.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Owner {
     pub uid: u32,
     pub gid: u32,
@@ -225,6 +225,17 @@ pub(crate) fn valid_user(user: &str) -> bool {
         && c.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
 }
 
+/// Who the console channel's sessions run as when they name no user: the image's account ([`crate::account::find`]);
+/// root while there is none (an image at its first start, in macOS's own setup: no other account could run them, and
+/// what watches the boot asks through such a session). A name the daemon's property list cannot carry (a record made
+/// by hand) is root's too.
+pub fn session_user(found: Option<(String, Owner)>) -> String {
+    match found {
+        Some((name, _)) if valid_user(&name) => name,
+        _ => "root".to_string(),
+    }
+}
+
 /// `chan-daemon`: PROGRAM (tools/beringia/build.sh's beringia-chand, a Mach-O) to /usr/local/libexec/beringia/ in the
 /// image and its LaunchDaemon org.beringia.chand; it holds /dev/beringia-chan (native/macos/kexts/BeringiaChannel) and
 /// runs what Linux's beringia asks for, a session that names no user as `user` (the golden image's account). Its log
@@ -325,12 +336,16 @@ pub fn displays_plist() -> String {
 /// image and its LaunchAgent org.beringia.displays (the borderless windows' end in macOS: display 2, the window list,
 /// the moves), allowed Accessibility before the image boots ([`tcc_grant`]: by path, not the MDM way,
 /// docs/current-issues.md), and one Space across the displays for `account` ([`spans_displays`]).
+///
+/// An image whose user sets macOS up has neither a TCC database (tccd makes it at the first boot) nor an account (the
+/// user makes it in Setup Assistant) at its first start: the program and the LaunchAgent go in all the same, and the
+/// text says what waits for the next start. That is no error: the desktop window works without the agent, and the
+/// borderless mode (which needs it) says so itself.
 pub fn displays_agent(
     program: &Path,
     mount: &Path,
     owner: Owner,
-    account: &str,
-    user: Owner,
+    account: Option<(String, Owner)>,
 ) -> Result<String, String> {
     macho(program, "cargo xtask macos")?;
     system_volume(mount)?;
@@ -341,19 +356,33 @@ pub fn displays_agent(
         &displays_plist(),
         owner,
     )?;
-    let grant = tcc_grant(
-        mount,
-        "kTCCServiceAccessibility",
-        &format!("/{CHAND_LIBEXEC}/beringia-displays-agent"),
-    )?;
-    let spans = spans_displays(mount, account, user)?;
+    let grant = if mount.join(TCC_DB).is_file() {
+        tcc_grant(
+            mount,
+            "kTCCServiceAccessibility",
+            &format!("/{CHAND_LIBEXEC}/beringia-displays-agent"),
+        )?
+    } else {
+        "grant pending: no TCC database yet (granted on the next start)".to_string()
+    };
+    let spans = match account {
+        None => "spans-displays pending: no account yet (set on the next start)".to_string(),
+        Some((name, _)) if !valid_user(&name) => {
+            format!("spans-displays skipped: the account's name {name:?} is not one a path can be made of")
+        }
+        Some((name, _)) if !mount.join("Users").join(&name).is_dir() => {
+            format!("spans-displays pending: no home of {name} yet (set on the next start)")
+        }
+        Some((name, user)) => spans_displays(mount, &name, user)?,
+    };
     Ok(format!(
         "displays-agent: {DISPLAYS_LABEL} -> /{CHAND_LIBEXEC}/beringia-displays-agent, the user's session, log \
          /var/tmp/{DISPLAYS_LABEL}.log\n{grant}\n{spans}"
     ))
 }
 
-/// The golden image's account (tools/disk/gui-user.py made it: uid 501, staff).
+/// The warmed golden image's account (beringia image warm makes it: uid 501, staff). An image whose user sets macOS up
+/// has the account its user made: [`crate::account::find`].
 pub const ACCOUNT: Owner = Owner { uid: 501, gid: 20 };
 
 /// The system TCC database in the image, where tccd keeps what it allows each program; its MDM grants are rows of the

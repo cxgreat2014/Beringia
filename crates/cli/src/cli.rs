@@ -886,9 +886,10 @@ enum PatchCommand {
     },
     /// beringia-chand, macOS's end of the console channel, and its LaunchDaemon org.beringia.chand
     ChanDaemon {
-        /// Who a session that names no user runs as (the golden image's account)
-        #[arg(long, default_value = "beringia")]
-        user: String,
+        /// Who a session that names no user runs as (default: the image's account, the one its user made or the
+        /// warmed image's beringia; root while there is none yet)
+        #[arg(long)]
+        user: Option<String>,
         /// tools/beringia/build.sh's beringia-chand
         program: PathBuf,
         /// The mounted volume
@@ -985,9 +986,10 @@ enum PatchCommand {
     },
     /// beringia-displays-agent, the borderless windows' end in macOS, and its LaunchAgent org.beringia.displays
     DisplaysAgent {
-        /// The account whose Spaces span the displays (the golden image's)
-        #[arg(long, default_value = "beringia")]
-        user: String,
+        /// The account whose Spaces span the displays (default: the image's account, the one its user made or the
+        /// warmed image's beringia; none yet: set on the next start)
+        #[arg(long)]
+        user: Option<String>,
         /// cargo xtask macos's beringia-displays-agent
         program: PathBuf,
         /// The mounted volume
@@ -1566,9 +1568,19 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
     use std::path::Path;
     let said = match command {
         PatchCommand::CopyInto { src, dest, mount } => patch::copy_into(&src, &dest, &mount, patch::ROOT)?,
-        PatchCommand::ChanDaemon { user, program, mount } => patch::chan_daemon(&program, &mount, &user, patch::ROOT)?,
+        PatchCommand::ChanDaemon { user, program, mount } => {
+            let user = match user {
+                Some(u) => u,
+                None => patch::session_user(account::find(&mount)?),
+            };
+            patch::chan_daemon(&program, &mount, &user, patch::ROOT)?
+        }
         PatchCommand::DisplaysAgent { user, program, mount } => {
-            patch::displays_agent(&program, &mount, patch::ROOT, &user, patch::ACCOUNT)?
+            let account = match user {
+                Some(u) => Some((u, patch::ACCOUNT)),
+                None => account::find(&mount)?,
+            };
+            patch::displays_agent(&program, &mount, patch::ROOT, account)?
         }
         PatchCommand::TccGrant {
             user,

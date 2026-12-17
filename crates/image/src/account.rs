@@ -110,6 +110,47 @@ pub const DEFAULT: Account<'static> = Account {
     uid: 501,
 };
 
+/// The account of the person who uses this macOS, from the image's local directory
+/// (private/var/db/dslocal/nodes/Default/users/*.plist): the lowest uid from 501 up (macOS gives 501 to the first
+/// account its setup makes; the system's own are below, and nobody's is 4294967294), with its short name and its
+/// group. None while there is none (an image whose user has not finished macOS's setup). A record that cannot be read
+/// is an error: skipping it could hand another account's files the patches.
+pub fn find(mount: &Path) -> Result<Option<(String, Owner)>, String> {
+    let users = mount.join("private/var/db/dslocal/nodes/Default/users");
+    let entries = match fs::read_dir(&users) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", users.display())),
+    };
+    let mut best: Option<(u32, String, u32)> = None;
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("plist") {
+            continue;
+        }
+        let v = Value::from_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let first = |key: &str| -> Option<String> {
+            match v.as_dictionary()?.get(key)? {
+                Value::Array(a) => a.first()?.as_string().map(str::to_string),
+                Value::String(s) => Some(s.clone()),
+                _ => None,
+            }
+        };
+        let (Some(name), Some(uid)) = (first("name"), first("uid").and_then(|u| u.parse::<u32>().ok())) else {
+            continue;
+        };
+        // 501 and up are people; the top of the range is nobody and its like (uid -2 as unsigned)
+        if !(501..0x7fff_ffff).contains(&uid) || name.is_empty() {
+            continue;
+        }
+        let gid = first("gid").and_then(|g| g.parse().ok()).unwrap_or(STAFF);
+        if best.as_ref().is_none_or(|(u, _, _)| uid < *u) {
+            best = Some((uid, name, gid));
+        }
+    }
+    Ok(best.map(|(uid, name, gid)| (name, Owner { uid, gid })))
+}
+
 const STAFF: u32 = 20;
 const SEEN: [&str; 18] = [
     "DidSeeCloudSetup",
