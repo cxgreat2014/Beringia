@@ -694,6 +694,7 @@ pub fn main() -> i32 {
     let mut said = String::new();
     let t0 = Instant::now();
     let mut result = 0;
+    let mut was_minimized = None;
     'run: loop {
         // SAFETY: this thread's messages
         unsafe {
@@ -870,6 +871,9 @@ pub fn main() -> i32 {
         side.take();
         side.layout(&desktop);
         side.figures(desktop.meter.frames);
+        if let Some(l) = crate::fps::minimized_line(&mut was_minimized, desktop.minimized()) {
+            println!("{l}");
+        }
         if let Some(d) = dump.as_mut() {
             d.tick();
         }

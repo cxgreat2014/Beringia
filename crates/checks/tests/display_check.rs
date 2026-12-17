@@ -146,6 +146,25 @@ fn a_window_whose_control_never_connected_is_pending() {
     assert!(has(&r, |r| r.contains("control")), "{r:?}");
 }
 
+/// A window that was minimized when the run ended showed nothing for part of it: its rates are not the display's.
+/// One that was restored again counts.
+#[test]
+fn a_window_left_minimized_is_pending() {
+    let min = format!("{WINDOW_CONNECTED}beringia-windows: the window is minimized: frames are not shown or acknowledged until it is restored\n");
+    let (v, r) = verdict(&evidence(Ev {
+        window: Some(&min),
+        ..Ev::default()
+    }));
+    assert_eq!(v, "PENDING");
+    assert!(has(&r, |r| r.contains("minimized")), "{r:?}");
+    let back = format!("{min}beringia-windows: the window is restored\n");
+    let (_, r) = verdict(&evidence(Ev {
+        window: Some(&back),
+        ..Ev::default()
+    }));
+    assert!(!has(&r, |r| r.contains("minimized")), "{r:?}");
+}
+
 #[test]
 fn clicks_that_never_reached_gpud_are_pending() {
     let (v, r) = verdict(&evidence(Ev {

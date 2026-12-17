@@ -214,6 +214,17 @@ fn display_side_reasons(dir: &Path) -> Vec<String> {
         Some(w) if !w.contains("control connected") => {
             reasons.push("the window's control channel never connected (no input reaches macOS)".into())
         }
+        // the last word on it: minimized and not restored (crates/windows/src/fps.rs's lines)
+        Some(w)
+            if py::splitlines(&w)
+                .into_iter()
+                .rfind(|l| l.contains("the window is minimized") || l.contains("the window is restored"))
+                .is_some_and(|l| l.contains("minimized")) =>
+        {
+            reasons.push(
+                "the window was minimized when the run ended (it shows and acknowledges no frame while it is)".into(),
+            )
+        }
         Some(_) => {}
     }
     let summary = read(&dir.join("summary.txt")).unwrap_or_default();
