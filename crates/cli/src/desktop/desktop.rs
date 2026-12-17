@@ -450,6 +450,10 @@ fn go(
                     log("the screenshot of the desktop failed");
                 }
                 log(&format!("macOS is up (run {run_id}). Close its window, press Ctrl-C here or run beringia desktop --stop to end it."));
+                // the user's own system reached the desktop: macOS's setup is behind it (beringia doctor says so)
+                if disk == Some("file") {
+                    crate::run::disk::mark_set_up(var(env, "BERINGIA_WORK"), &run_id);
+                }
                 // the user's disk grew (or is larger than the image): macOS's container takes the space
                 if system_disk {
                     let _ = Command::new("runuser")

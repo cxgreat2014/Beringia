@@ -296,6 +296,31 @@ pub fn system_path(env: &Env) -> PathBuf {
     PathBuf::from(format!("{}/system/macos.img", var(env, "BERINGIA_WORK")))
 }
 
+/// Beside the file mode's disk: written when a start of it reached the desktop, so macOS's setup is finished
+/// (the run's id inside); `beringia disk reset` removes it with the disk.
+pub const SET_UP_MARK: &str = "set-up";
+
+/// Where the file mode's disk stands: "not made yet", "being set up" (the disk is there and no start of it has
+/// reached the desktop) or "set up".
+pub fn system_state(work: &str) -> &'static str {
+    let dir = PathBuf::from(format!("{work}/system"));
+    if !dir.join("macos.img").is_file() {
+        "not made yet"
+    } else if dir.join(SET_UP_MARK).is_file() {
+        "set up"
+    } else {
+        "being set up"
+    }
+}
+
+/// A start of the file mode's disk reached the desktop.
+pub fn mark_set_up(work: &str, run_id: &str) {
+    let mark = PathBuf::from(format!("{work}/system/{SET_UP_MARK}"));
+    if !mark.exists() {
+        let _ = fs::write(&mark, format!("{run_id}\n"));
+    }
+}
+
 /// The system disk of the file mode: as it is when it exists (whatever the golden image is by now), else a sparse
 /// copy of the golden image, made once. Refused, with the figures, when the file system has less free than the
 /// image's used size and BERINGIA_DISK_FREE_GIB.
@@ -375,7 +400,11 @@ pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
         return Err((1, "a run is loaded: end it with beringia stop".into()));
     }
     let mut gone = false;
-    for f in [disk.clone(), disk.with_extension("img.tmp")] {
+    for f in [
+        disk.clone(),
+        disk.with_extension("img.tmp"),
+        disk.with_file_name(SET_UP_MARK),
+    ] {
         match fs::remove_file(&f) {
             Ok(()) => gone = true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -609,6 +638,29 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_the_system_disk_stands() {
+        let d = std::env::temp_dir().join(format!("beringia-sysstate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let work = d.display().to_string();
+        assert_eq!(system_state(&work), "not made yet");
+        fs::create_dir_all(d.join("system")).unwrap();
+        fs::write(d.join("system/macos.img"), "x").unwrap();
+        assert_eq!(system_state(&work), "being set up");
+        mark_set_up(&work, "20261217-162339");
+        assert_eq!(system_state(&work), "set up");
+        assert_eq!(
+            fs::read_to_string(d.join("system").join(SET_UP_MARK)).unwrap(),
+            "20261217-162339\n"
+        );
+        // the first run that reached the desktop stays named
+        mark_set_up(&work, "20261218-000000");
+        assert!(fs::read_to_string(d.join("system/set-up"))
+            .unwrap()
+            .starts_with("20261217"));
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_instance_of_a_run() {

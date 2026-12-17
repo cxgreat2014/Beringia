@@ -712,9 +712,13 @@ mod system_disk {
             .success());
         let disk = m.p("work/system/macos.img");
         fs::write(&disk, "mine").unwrap();
+        // the mark of a finished setup goes with the disk: the new one is not set up
+        let mark = m.p("work/system/set-up");
+        fs::write(&mark, "20261217-120000\n").unwrap();
         let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
         assert!(o.status.success(), "{}", text(&o));
         assert!(!disk.exists());
+        assert!(!mark.exists(), "the mark of a finished setup stays");
         // nothing to remove is not an error
         assert!(m.run(&["disk", "reset", "--yes"], &env(&g, &[])).status.success());
         assert!(m

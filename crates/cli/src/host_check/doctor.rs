@@ -440,6 +440,7 @@ fn check_macos_assets(s: &Settings, build: &str) -> Item {
     if [
         a.join("ota/AssetData/payloadv2"),
         a.join("system.warm.img"),
+        a.join("system.own.img"),
         a.join("system.container.img"),
     ]
     .iter()
@@ -574,14 +575,23 @@ fn check_osk_key(s: &Settings) -> Item {
     )
 }
 
+/// The golden image of the account mode (docs/adr/0018-the-user-sets-macos-up.md): system.own.img, sealed by
+/// beringia image prepare, where the user sets macOS up, and then also where their system disk stands;
+/// system.warm.img, sealed by beringia image warm, for the ready-made account.
 fn check_golden_image(s: &Settings, p: &Probes) -> Item {
+    let own = s.get("BERINGIA_ACCOUNT_MODE") == "own";
+    let (fix, name, tool) = if own {
+        ("setup.image.prepare", "golden image", "beringia image prepare")
+    } else {
+        ("setup.image.warm", "warm golden image", "beringia image warm")
+    };
     let golden = s.get("BERINGIA_GOLDEN");
     if golden.is_empty() {
         return item(
             "golden_image",
             "fail",
             "no golden image is configured (BERINGIA_GOLDEN is empty)",
-            "setup.image.warm",
+            fix,
         );
     }
     let img = Path::new(golden);
@@ -589,32 +599,48 @@ fn check_golden_image(s: &Settings, p: &Probes) -> Item {
         return item(
             "golden_image",
             "fail",
-            format!("warm golden image not found at {}", img.display()),
-            "setup.image.warm",
+            format!("{name} not found at {}", img.display()),
+            fix,
         );
     }
-    let (ok, detail) = p.warm_check.clone().unwrap_or_else(|| {
+    let (ok, mut detail) = p.warm_check.clone().unwrap_or_else(|| {
         let prov = PathBuf::from(format!("{golden}.provenance"));
-        if std::fs::metadata(&prov).is_ok_and(|m| m.is_file() && m.len() > 0) {
-            (
-                true,
-                format!("warm golden image and provenance present ({})", img.display()),
-            )
-        } else {
-            (
+        if !std::fs::metadata(&prov).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return (
+                false,
+                format!("missing provenance file beside {} (run {tool})", img.display()),
+            );
+        }
+        match (own, crate::run::disk::kind(golden).as_deref() == Some("own")) {
+            (true, false) => (
                 false,
                 format!(
-                    "missing provenance file beside {} (run beringia image warm)",
+                    "{} is a warmed image (the ready-made account), and this install's user sets macOS up (run {tool}, or set setup.account to ready)",
                     img.display()
                 ),
-            )
+            ),
+            (false, true) => (
+                false,
+                format!(
+                    "{} is an image whose user sets macOS up, and this install has the ready-made account (run {tool}, or set setup.account to own)",
+                    img.display()
+                ),
+            ),
+            _ => (true, format!("{name} and provenance present ({})", img.display())),
         }
     });
+    if ok && own {
+        detail += match crate::run::disk::system_state(s.get("BERINGIA_WORK")) {
+            "set up" => "; the system disk: set up",
+            "being set up" => "; the system disk: being set up (macOS's setup is not finished)",
+            _ => "; the system disk: not made yet (the first start makes it)",
+        };
+    }
     item(
         "golden_image",
         if ok { "ok" } else { "fail" },
         detail,
-        if ok { "" } else { "setup.image.warm" },
+        if ok { "" } else { fix },
     )
 }
 
@@ -674,6 +700,7 @@ pub fn settings(config: Option<&Path>) -> Settings {
                 "BERINGIA_KDK_EXTENSIONS",
                 "BERINGIA_OSK_FILE",
                 "BERINGIA_GOLDEN",
+                "BERINGIA_ACCOUNT_MODE",
                 "BERINGIA_APFS_KO",
                 "LINUX_KDIR",
                 "BERINGIA_CARVE",
@@ -875,6 +902,107 @@ mod tests {
         assert_eq!(fails(&s1, &p1), ["gpu_dxg"]);
         s1.display_path = "software".into();
         assert!(fails(&s1, &p1).is_empty(), "software display: a warning");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The golden image check of a machine in account mode `mode`, whose image is `name` with the provenance `prov`.
+    fn golden(root: &Path, mode: &str, name: &str, prov: Option<&str>) -> Item {
+        let _ = std::fs::remove_dir_all(root);
+        let (mut s, mut p) = healthy(root);
+        p.warm_check = None;
+        let img = root.join("assets").join(name);
+        std::fs::write(&img, "x").unwrap();
+        if let Some(t) = prov {
+            std::fs::write(format!("{}.provenance", img.display()), t).unwrap();
+        }
+        s.vars.insert("BERINGIA_GOLDEN".into(), img.display().to_string());
+        s.vars.insert("BERINGIA_ACCOUNT_MODE".into(), mode.into());
+        s.vars
+            .insert("BERINGIA_WORK".into(), root.join("work").display().to_string());
+        check_golden_image(&s, &p)
+    }
+
+    #[test]
+    fn doctor_wants_the_modes_image() {
+        let root = std::env::temp_dir().join(format!("beringia-doctor-m-{}", std::process::id()));
+        let i = golden(&root, "own", "system.own.img", Some("kind=own\nmade=x\n"));
+        assert_eq!((i.state, i.fix), ("ok", ""), "{i:?}");
+        assert!(
+            i.detail.contains("system.own.img") && !i.detail.contains("warm"),
+            "{i:?}"
+        );
+        // no image, no provenance, or a warmed image where the user sets macOS up: image.prepare makes the one wanted
+        let i = golden(&root, "own", "system.own.img", None);
+        assert_eq!((i.state, i.fix), ("fail", "setup.image.prepare"), "{i:?}");
+        assert!(i.detail.contains("beringia image prepare"), "{i:?}");
+        let i = golden(&root, "own", "system.own.img", Some("made=x\n"));
+        assert_eq!((i.state, i.fix), ("fail", "setup.image.prepare"), "{i:?}");
+        assert!(i.detail.contains("a warmed image"), "{i:?}");
+        let (mut s, mut p) = healthy(&root);
+        p.warm_check = None;
+        s.vars.insert("BERINGIA_ACCOUNT_MODE".into(), "own".into());
+        s.vars.insert(
+            "BERINGIA_GOLDEN".into(),
+            root.join("assets/none.img").display().to_string(),
+        );
+        assert_eq!(check_golden_image(&s, &p).fix, "setup.image.prepare");
+        s.vars.insert("BERINGIA_GOLDEN".into(), String::new());
+        assert_eq!(check_golden_image(&s, &p).fix, "setup.image.prepare");
+        // the ready-made account: the warmed image, as before
+        let i = golden(&root, "ready", "system.warm.img", Some("made=x\n"));
+        assert_eq!((i.state, i.fix), ("ok", ""), "{i:?}");
+        assert!(
+            i.detail.starts_with("warm golden image and provenance present"),
+            "{i:?}"
+        );
+        let i = golden(&root, "ready", "system.warm.img", None);
+        assert_eq!((i.state, i.fix), ("fail", "setup.image.warm"), "{i:?}");
+        let i = golden(&root, "ready", "system.warm.img", Some("kind=own\n"));
+        assert_eq!((i.state, i.fix), ("fail", "setup.image.warm"), "{i:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn doctor_says_where_the_users_setup_stands() {
+        let root = std::env::temp_dir().join(format!("beringia-doctor-u-{}", std::process::id()));
+        let own = |root: &Path| golden(root, "own", "system.own.img", Some("kind=own\n"));
+        let i = own(&root);
+        assert!(
+            i.state == "ok"
+                && i.detail
+                    .ends_with("the system disk: not made yet (the first start makes it)"),
+            "{i:?}"
+        );
+        let sys = root.join("work/system");
+        std::fs::create_dir_all(&sys).unwrap();
+        std::fs::write(sys.join("macos.img"), "x").unwrap();
+        let (mut s, mut p) = healthy(&root);
+        p.warm_check = None;
+        std::fs::write(root.join("assets/system.own.img"), "x").unwrap();
+        std::fs::write(root.join("assets/system.own.img.provenance"), "kind=own\n").unwrap();
+        s.vars.insert(
+            "BERINGIA_GOLDEN".into(),
+            root.join("assets/system.own.img").display().to_string(),
+        );
+        s.vars.insert("BERINGIA_ACCOUNT_MODE".into(), "own".into());
+        s.vars
+            .insert("BERINGIA_WORK".into(), root.join("work").display().to_string());
+        let i = check_golden_image(&s, &p);
+        assert!(
+            i.state == "ok"
+                && i.detail
+                    .ends_with("the system disk: being set up (macOS's setup is not finished)"),
+            "{i:?}"
+        );
+        std::fs::write(sys.join(crate::run::disk::SET_UP_MARK), "20261217-162339\n").unwrap();
+        let i = check_golden_image(&s, &p);
+        assert!(
+            i.state == "ok" && i.detail.ends_with("the system disk: set up"),
+            "{i:?}"
+        );
+        // the ready-made account has no such disk: nothing is said of one
+        let i = golden(&root, "ready", "system.warm.img", Some("made=x\n"));
+        assert!(!i.detail.contains("system disk"), "{i:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
