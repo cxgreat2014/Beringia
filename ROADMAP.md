@@ -33,7 +33,7 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   way (2026-12-16: the docs' evidence check and the run archiver in `crates/runs`, the offline analysers in
   `crates/perf`; step 9b's evidence checkers in `crates/checks` and
   debug tools as `beringia debug`, the input injector as `beringia input` and the viewer as `beringia-viewer`, tests/tools' Python tests as Rust tests); steps 7 and 8 not started.
-  debug tools as `beringia debug`, the input injector as `beringia input`, tests/tools' Python tests as Rust tests; the artifact registry and the gate
+  debug tools as `beringia debug`, the input injector as `beringia input`, tests/tools' Python tests as Rust tests, Route C's runner as `cargo xtask route-c-e2e`; only `tools/build/gen_ioaf2_aux.py` is still Python; the artifact registry and the gate
   preflight in `crates/artifacts`, checked in three boots on the user's PC on 2026-12-16); steps 7 and 8 not started.
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
   second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
@@ -55,7 +55,7 @@ making a new frame every 6.944 ms and each one presented
 
 | Part | Measured | Evidence |
 |---|---|---|
-| macOS's frames: the display acceptance test's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `$BERINGIA_WORK/acceptance/display-<id>/`; `tests/gpu/route-c-e2e.py:409`; run `20261206-025613` |
+| macOS's frames: the display acceptance test's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `$BERINGIA_WORK/acceptance/display-<id>/`; `xtask/src/route_c_e2e.rs:477`; run `20261206-025613` |
 | What a frame waits for in the guest | Of 1,909 samples of WindowServer's main thread: 742 in CoreDisplay's two waits a frame (the host finishing the frame, the scanout's readback), 464 in the window capture the display acceptance test itself runs, 188 hashing buffers at commit | run `20261209-115515`: `windowserver-sample.txt`; [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md), section 6 |
 | The first true-GPU baseline, 1280x800 | 4.949 display updates a second over 454 s; the daemon's readback 7.291 ms on average | run `20261204-214144`: `trial/frame-budget.md` |
 | The Windows side alone: the VAIL relay and a D3D11 presenter, synthetic frames, no guest | 17,263 new frames uploaded in 120 s (143.86 a second), 143.98 presents a second | `build144-b4/vail/present-20261205-003/present.log` (since 2026-12-15 in `$BERINGIA_ARCHIVE/evidence/build144-20261215.tar`) |

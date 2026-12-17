@@ -313,6 +313,22 @@ the tests moved with them. `beringia` checks in-process where it ran the Python 
 
 `tools/build/gen_ioaf2_aux.py` stays: it reads a KDK, and moves when it can be checked against one.
 
+## Where things moved (step 9b, Route C's runner and docs check, 2026-12-16)
+
+`cargo xtask route-c-e2e` runs the real-machine Route C gates as `tests/gpu/route-c-e2e.py` did: the same arguments,
+builds, stage commands, logs, `summary.txt`, checklists and exit statuses (83 cases side by side against fakes of the
+repository, HOME and cargo, including failing builds and stages, stale artifacts, signals and a stage timeout).
+`cargo xtask docs route-c` is the documents' check (26 cases); it asks the runner in-process instead of starting it. A
+traceback became `<tool>: <message>` and exit 1 (7 cases), and the runner runs in WSL only, as the rest of xtask.
+
+| Before | Now |
+|---|---|
+| `tests/gpu/route-c-e2e.py` | `cargo xtask route-c-e2e` (`xtask/src/route_c_e2e.rs`, `xtask/tests/route_c.rs`) |
+| `tests/gpu/route-c-docs-check.py` | `cargo xtask docs route-c` (`xtask/src/route_c_docs.rs`, `xtask/tests/route_c.rs`) |
+
+The repository's last Python file is `tools/build/gen_ioaf2_aux.py`: it reads a KDK, and moves when it can be checked
+against one.
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

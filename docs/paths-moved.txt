@@ -325,3 +325,7 @@ gpu/dxg/src/xnu_m2v.h gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h
 experiments/windows-display/ - 5e0aac18b8
 # 2026-12-16, 1bb4f7b6a0: test: scripts_lib_copy.py removed with test_artifacts.py, its last user; tests/tools/ is empty (ADR 0015, step 9b).
 tests/tools/ - 1bb4f7b6a0
+# 2026-12-16: Route C's runner and docs check moved to Rust (ADR 0015, step 9b): cargo xtask route-c-e2e, cargo xtask docs route-c.
+tests/gpu/route-c-e2e.py xtask/src/route_c_e2e.rs
+tests/gpu/route-c-docs-check.py xtask/src/route_c_docs.rs
+tools/disk/remote-login.py - 54a9be1adb
