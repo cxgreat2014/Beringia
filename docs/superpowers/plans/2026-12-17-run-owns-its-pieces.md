@@ -3,6 +3,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **2026-12-17: stopped at Task 1, step 1.** The check did not confirm the claim: no stale section exists, and the
+> window that died was killed by how the test started the desktop (a `wsl.exe` call that exited). The fresh install's
+> login failure is something else (`docs/current-issues.md`). Tasks 2-3 are withdrawn; Tasks 4-6 (a bounded wait on
+> the window, stop ending the display side, zombies, dnsmasq) still describe real faults and wait for a revised plan.
+
 **Goal:** A run's display section, window, daemons and network are its own: a new run never attaches to an old
 run's section, every piece ends when the run ends, and what an earlier run left behind is found and named before a
 boot instead of breaking it.
