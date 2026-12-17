@@ -401,3 +401,12 @@ fn an_install_that_ends_unfinished_is_a_failure() {
     let e = install_end(Some(&m("cryptexes", "running")), true, "").unwrap();
     assert!(e.failed() && e.step == "cryptexes", "{e:?}");
 }
+
+/// The first start of a new install shows macOS's own setup (docs/adr/0018-the-user-sets-macos-up.md): the step that
+/// asks for that start says so, in both languages.
+#[test]
+fn the_first_start_step_says_macos_asks_to_be_set_up() {
+    use beringia_app::i18n::{t, Lang};
+    assert!(t(Lang::En).step3_hint.contains("set it up in its window"));
+    assert!(t(Lang::Zh).step3_hint.contains("在窗口里完成 macOS 的设置"));
+}

@@ -181,7 +181,7 @@ pub static STRINGS: Strings = Strings {
     step2: "新建系统盘",
     step2_hint: "选位置、大小和类型（稀疏或预制），建一个 VHDX，把 macOS 写进去。",
     step3: "第一次启动",
-    step3_hint: "从新盘启动 macOS；关机后拍一个快照，作为安装后的起点。",
+    step3_hint: "从新盘启动 macOS，在窗口里完成 macOS 的设置（语言、用户）；关机后拍一个快照，作为安装后的起点。",
     continue_: "继续",
     queue_title: "测试队列",
     pause_queue: "暂停队列",

@@ -182,7 +182,7 @@ pub static STRINGS: Strings = Strings {
     step2: "Create the system disk",
     step2_hint: "Choose place, size and type (sparse or fixed) for a VHDX; macOS is written into it.",
     step3: "First start",
-    step3_hint: "Start macOS from the new disk; after it is shut down, a snapshot is the starting point.",
+    step3_hint: "Start macOS from the new disk and set it up in its window (language, your account); after it is shut down, a snapshot is the starting point.",
     continue_: "Continue",
     queue_title: "Test Queue",
     pause_queue: "Pause queue",
