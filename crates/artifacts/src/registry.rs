@@ -175,12 +175,12 @@ pub fn builtin() -> Registry {
             "{build}/tools/audio",
             &[],
         ),
-        // the console channel's daemon in macOS and its Linux build (tools/beringia): the desktop, beringia demo chrome
-        // and the cryptex step write it into the disk; a release ships it built
+        // the console channel's daemon in macOS (tools/beringia; its Linux build, --linux, is for tests/chan only): the
+        // desktop, beringia demo chrome and the cryptex step write it into the disk; a release ships it built
         artifact(
             "chand",
             &["bash", "tools/beringia/build.sh"],
-            &["beringia-chand", "beringia-chand-linux"],
+            &["beringia-chand"],
             &["tools/beringia", "native/include", "scripts/lib/env.sh"],
             "{build}/tools/beringia",
             &[],
