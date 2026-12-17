@@ -74,6 +74,33 @@ typedef struct Xm2vVertexLayout {
     bool dynamic_stride;
 } Xm2vVertexLayout;
 
+/* Beringia: a compute kernel's stage input (MTLComputePipelineDescriptor.stageInputDescriptor), a fixed-size value so
+ * that the remote protocol carries it as it carries the other descriptors. Formats and step functions are Metal's raw
+ * values (MTLAttributeFormat, MTLStepFunction, MTLIndexType). */
+#define XM2V_STAGE_IN_MAX 31
+typedef struct Xm2vStageInAttribute {
+    uint32_t index;
+    uint32_t format;
+    uint32_t offset;
+    uint32_t buffer_index;
+} Xm2vStageInAttribute;
+
+typedef struct Xm2vStageInLayout {
+    uint32_t index;
+    uint32_t stride;
+    uint32_t step_function;
+    uint32_t step_rate;
+} Xm2vStageInLayout;
+
+typedef struct Xm2vStageInDesc {
+    uint32_t attribute_count;
+    uint32_t layout_count;
+    uint32_t index_type;
+    uint32_t index_buffer_index;
+    Xm2vStageInAttribute attributes[XM2V_STAGE_IN_MAX];
+    Xm2vStageInLayout layouts[XM2V_STAGE_IN_MAX];
+} Xm2vStageInDesc;
+
 typedef struct Xm2vRenderPipelineDesc {
     Xm2vFunction *vertex_function;
     Xm2vFunction *fragment_function;
@@ -256,6 +283,8 @@ Xm2vComputePipeline *xm2v_compute_pipeline_new(Xm2vDevice *dev, Xm2vFunction *fn
 Xm2vComputePipeline *xm2v_compute_pipeline_new_with_linked(Xm2vDevice *dev, Xm2vFunction *fn,
                                                            Xm2vFunction *const *linked_fns, uint32_t linked_count,
                                                            Xm2vFunction *const *private_fns, uint32_t private_count);
+/* Beringia: the kernel compiled under its stage input (a kernel with [[stage_in]] attributes compiles under nothing else). */
+Xm2vComputePipeline *xm2v_compute_pipeline_new_with_stage_in(Xm2vDevice *dev, Xm2vFunction *fn, const Xm2vStageInDesc *desc);
 void xm2v_compute_pipeline_release(Xm2vComputePipeline *pso);
 uint64_t xm2v_compute_pipeline_max_threads(const Xm2vComputePipeline *pso);
 uint64_t xm2v_compute_pipeline_thread_width(const Xm2vComputePipeline *pso);
@@ -296,6 +325,9 @@ bool xm2v_compute_encoder_set_bytes(Xm2vComputeEncoder *enc, const void *bytes, 
 bool xm2v_compute_encoder_set_texture(Xm2vComputeEncoder *enc, Xm2vTexture *tex, uint32_t index);
 bool xm2v_compute_encoder_set_sampler(Xm2vComputeEncoder *enc, Xm2vSampler *samp, uint32_t index);
 bool xm2v_compute_encoder_set_threadgroup_memory_length(Xm2vComputeEncoder *enc, uint32_t length, uint32_t index);
+/* Beringia: setStageInRegion: */
+bool xm2v_compute_encoder_set_stage_in_region(Xm2vComputeEncoder *enc, uint64_t x, uint64_t y, uint64_t z,
+                                              uint64_t width, uint64_t height, uint64_t depth);
 bool xm2v_compute_encoder_use_buffer(Xm2vComputeEncoder *enc, Xm2vBuffer *buf, uint64_t usage);
 bool xm2v_compute_encoder_use_texture(Xm2vComputeEncoder *enc, Xm2vTexture *tex, uint64_t usage);
 bool xm2v_compute_encoder_dispatch_threadgroups(Xm2vComputeEncoder *enc,

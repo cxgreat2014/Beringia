@@ -2064,6 +2064,18 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index {
     if (_handle) xm2v_compute_encoder_set_threadgroup_memory_length(_handle, (uint32_t)length, (uint32_t)index);
 }
+- (void)setStageInRegion:(MTLRegion)region {
+    if (_handle)
+        xm2v_compute_encoder_set_stage_in_region(_handle, region.origin.x, region.origin.y, region.origin.z,
+                                                 region.size.width, region.size.height, region.size.depth);
+}
+// The region from a buffer is not carried: the kernel then reads its stage input from the grid's origin. Answered so
+// that a caller is not thrown out by an unknown selector.
+- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)indirectBuffer indirectBufferOffset:(NSUInteger)offset {
+    (void)indirectBuffer; (void)offset;
+    static bool sLogged = false;
+    if (!sLogged) { sLogged = true; os_log_error(OS_LOG_DEFAULT, "XnuCpuMetal: setStageInRegionWithIndirectBuffer is not carried"); }
+}
 - (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage {
     if (!_handle || !resource) return;
     [_cmdBuf retainResource:resource];
@@ -3751,6 +3763,36 @@ static void xcmCollectLinkedFunctions(MTLLinkedFunctions *linked,
     push(linked.privateFunctions, privOut);
 }
 
+// The descriptor's stage input as the bridge takes it: the attributes that have a format, and the layouts of the
+// buffers they read. False when it describes nothing (the plain pipeline is then the right one).
+static bool xcmStageInput(MTLStageInputOutputDescriptor *d, Xm2vStageInDesc *out) {
+    memset(out, 0, sizeof *out);
+    if (!d) return false;
+    bool used[XM2V_STAGE_IN_MAX] = {};
+    for (uint32_t i = 0; i < XM2V_STAGE_IN_MAX; i++) {
+        MTLAttributeDescriptor *a = d.attributes[i];
+        if (!a || a.format == MTLAttributeFormatInvalid) continue;
+        Xm2vStageInAttribute *o = &out->attributes[out->attribute_count++];
+        o->index = i;
+        o->format = (uint32_t)a.format;
+        o->offset = (uint32_t)a.offset;
+        o->buffer_index = (uint32_t)a.bufferIndex;
+        if (a.bufferIndex < XM2V_STAGE_IN_MAX) used[a.bufferIndex] = true;
+    }
+    if (!out->attribute_count) return false;
+    for (uint32_t i = 0; i < XM2V_STAGE_IN_MAX; i++) {
+        if (!used[i]) continue;
+        MTLBufferLayoutDescriptor *l = d.layouts[i];
+        Xm2vStageInLayout *o = &out->layouts[out->layout_count++];
+        o->index = i;
+        o->stride = l ? (uint32_t)l.stride : 0;
+        o->step_function = l ? (uint32_t)l.stepFunction : (uint32_t)MTLStepFunctionThreadPositionInGridX;
+        o->step_rate = l ? (uint32_t)l.stepRate : 1;
+    }
+    out->index_type = (uint32_t)d.indexType;
+    out->index_buffer_index = (uint32_t)d.indexBufferIndex;
+    return true;
+}
 static id xcmDev_newComputePSODesc(id self, SEL, MTLComputePipelineDescriptor *desc, MTLPipelineOption opts, MTLComputePipelineReflection **refl, NSError **error) {
     (void)opts;
     if (refl) *refl = nil;
@@ -3761,7 +3803,14 @@ static id xcmDev_newComputePSODesc(id self, SEL, MTLComputePipelineDescriptor *d
     }
     std::vector<Xm2vFunction *> pubLinked, privLinked;
     xcmCollectLinkedFunctions(desc.linkedFunctions, pubLinked, privLinked);
-    Xm2vComputePipeline *pso = (pubLinked.empty() && privLinked.empty())
+    // A kernel with [[stage_in]] attributes compiles only under the descriptor's stage input (VFX's copy_generic and
+    // blend_generic, which AvatarKit draws the account picture with: Setup Assistant, run 20261217-135904). The bridge
+    // takes it without linked functions; a descriptor with both keeps the linked form.
+    Xm2vStageInDesc stageIn;
+    bool hasStageIn = pubLinked.empty() && privLinked.empty() && xcmStageInput(desc.stageInputDescriptor, &stageIn);
+    Xm2vComputePipeline *pso = hasStageIn
+        ? xm2v_compute_pipeline_new_with_stage_in(gXm2vDevice, ((XcmFunction *)desc.computeFunction)->_handle, &stageIn)
+        : (pubLinked.empty() && privLinked.empty())
         ? xm2v_compute_pipeline_new(gXm2vDevice, ((XcmFunction *)desc.computeFunction)->_handle)
         : xm2v_compute_pipeline_new_with_linked(
               gXm2vDevice, ((XcmFunction *)desc.computeFunction)->_handle,

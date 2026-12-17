@@ -1,0 +1,46 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: a compute kernel's stage input, two operations appended after display 2's frames
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0010; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Beringia's xnu_m2v.h gained xm2v_compute_pipeline_new_with_stage_in (the descriptor's stage input, the fixed-size
+Xm2vStageInDesc, carried like the other descriptors) and xm2v_compute_encoder_set_stage_in_region. A kernel with
+[[stage_in]] attributes compiles under nothing else: VFX's copy_generic, blend_generic and blend_indexed_u8_generic were
+refused, and Setup Assistant ended at the account screen, where AvatarKit draws the picture with them (run
+20261217-135904, docs/current-issues.md). gen.py generates both; the creation is answered, as the plain one is. Their
+opcodes go after the internal operations, so that every earlier opcode keeps its number:
+OP_xm2v_compute_pipeline_new_with_stage_in is 152, OP_xm2v_compute_encoder_set_stage_in_region is 153
+(crates/gpud-loopclient/tests/c/display_readback.c asserts both).
+
+--- a/gpu/xnu-m2v-remote/gen.py
++++ b/gpu/xnu-m2v-remote/gen.py
+@@ -10,7 +10,7 @@
+ src = re.sub(r'/\*.*?\*/', '', src, flags=re.S)
+ src = re.sub(r'//[^\n]*', '', src)
+ HANDLES = re.findall(r'typedef struct (Xm2v\w+) \1;', src)
+-BLOBS = ['Xm2vTextureDesc', 'Xm2vSamplerDesc', 'Xm2vDepthStencilDesc']
++BLOBS = ['Xm2vTextureDesc', 'Xm2vSamplerDesc', 'Xm2vDepthStencilDesc', 'Xm2vStageInDesc']
+ SCALARS = {'uint64_t', 'uint32_t', 'int64_t', 'bool', 'uint8_t', 'size_t', 'float', 'double'}
+ MANUAL = set('''xm2v_last_error xm2v_device_open xm2v_device_open_direct xm2v_device_release xm2v_device_name
+ xm2v_device_max_threads_per_threadgroup xm2v_buffer_new xm2v_buffer_new_page_aligned xm2v_buffer_new_no_copy
+@@ -27,7 +27,7 @@
+ # C entry points whose wire form is another operation's: no opcode and no generated server case of their own.
+ ALIASES = set('''xm2v_texture_display_upload_register'''.split())
+ # creations answered (ok or not): rare, and their callers act on a failure
+-SYNC_NEW = set('''xm2v_library_new_function xm2v_library_new_extern_function xm2v_compute_pipeline_new xm2v_function_new_argument_encoder
++SYNC_NEW = set('''xm2v_library_new_function xm2v_library_new_extern_function xm2v_compute_pipeline_new xm2v_compute_pipeline_new_with_stage_in xm2v_function_new_argument_encoder
+ xm2v_argument_encoder_new_nested xm2v_shared_event_new_with_handle xm2v_shared_event_new_handle'''.split())
+ SYNC_BOOL = set('''xm2v_device_supports_family'''.split())
+ # buffers the GPU may write: (function, parameter)
+@@ -133,7 +133,8 @@
+     s.append('    break; }')
+     sv.append('\n'.join(s))
+ # ABI additions go after the original internal operations, not merely at the end of the public header.
+-appended = ['xm2v_texture_display_readback', 'xm2v_texture_display2_frame']
++appended = ['xm2v_texture_display_readback', 'xm2v_texture_display2_frame', 'xm2v_compute_pipeline_new_with_stage_in',
++            'xm2v_compute_encoder_set_stage_in_region']
+ wire_ops = [n for n in ops if n not in appended] + ['OP_BUFFER_WRITE', 'OP_BUFFER_READ', 'OP_GET_BYTES_CHANGED'] + appended
+ wire_ops = [n if n.startswith('OP_') else 'OP_' + n for n in wire_ops]
+ wire_names = [n[5:] if n.startswith('OP_xm2v_') else n[3:].lower() for n in wire_ops]

@@ -588,6 +588,125 @@ mod metal_device_selectors {
     }
 }
 
+/// macOS's first-run chooser (Language Chooser) stops at "Pair Your Keyboard" unless it finds an attached keyboard and
+/// pointer, and BeringiaHIDDevice (Transport "Virtual") is not one to it. It takes the NVRAM variables
+/// lca_has_keyboard and lca_has_mouse instead (run 20261217-135904: set by hand, the chooser went on). The loader's
+/// NVRAM is all macOS starts with, so they are in it, under the GUID `nvram` and /options show by default; the Apple
+/// Secure Boot variables keep theirs. And Setup Assistant makes its own account's home on a disk image: the kernel
+/// collection has the driver.
+mod first_run {
+    use super::*;
+
+    #[test]
+    fn the_loader_says_a_keyboard_and_a_pointer_are_attached() {
+        let src = read("native/linux/loader/boot.c");
+        assert!(
+            src.contains("7C436110-AB2A-4BBB-A880-FE41995C9F82"),
+            "no Apple common NVRAM GUID"
+        );
+        for name in ["lca_has_keyboard", "lca_has_mouse"] {
+            assert!(
+                src.contains(&format!("nvram_var(bank, off, apple_common, \"{name}\", \"1\", 1)")),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            count(&src, "nvram_var(bank, off, secure_boot, "),
+            9,
+            "the Secure Boot variables"
+        );
+    }
+
+    #[test]
+    fn the_kernel_collection_has_the_disk_image_driver() {
+        let list = read("scripts/kc/full-system.kexts");
+        let kexts: Vec<&str> = list
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .collect();
+        let at = |k: &str| kexts.iter().position(|l| *l == k);
+        let (storage, images) = (at("IOStorageFamily.kext"), at("AppleDiskImages2.kext"));
+        assert!(images.is_some(), "AppleDiskImages2.kext is not in the list");
+        assert!(storage < images, "AppleDiskImages2 links against IOStorageFamily");
+    }
+}
+
+/// A compute kernel with [[stage_in]] attributes compiles only under the descriptor's stage input, and its caller
+/// then sets the region the input is read over. The plugin passed neither: VFX's copy_generic and blend_generic were
+/// refused, and Setup Assistant ended at the account screen, whose picture AvatarKit draws with them (run
+/// 20261217-135904: "newComputePSODesc failed ... NeedsInput(StageInputDescriptor { attribute: 0 })", then
+/// doesNotRecognizeSelector under VFX).
+mod compute_stage_input {
+    use super::*;
+
+    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+    const HEADER: &str = "gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h";
+    const BRIDGE: &str = "gpu/cpu-metal/src/m2v-bridge/src/lib.rs";
+    const FUNCTIONS: [&str; 2] = [
+        "xm2v_compute_pipeline_new_with_stage_in",
+        "xm2v_compute_encoder_set_stage_in_region",
+    ];
+
+    #[test]
+    fn the_bridge_declares_and_defines_both() {
+        let (header, bridge) = (read(HEADER), read(BRIDGE));
+        for f in FUNCTIONS {
+            assert!(header.contains(&format!("{f}(")), "{f} is not in {HEADER}");
+            assert!(
+                bridge.contains(&format!("pub extern \"C\" fn {f}(")),
+                "{f} is not in {BRIDGE}"
+            );
+        }
+        assert!(header.contains("} Xm2vStageInDesc;"));
+    }
+
+    #[test]
+    fn the_remote_protocol_carries_them_after_the_earlier_operations() {
+        let patch = read("patches/xnulinux/0011-xnu-m2v-remote-compute-stage-input.patch");
+        let added: String = patch
+            .lines()
+            .filter(|l| l.starts_with('+'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            added.contains("'Xm2vStageInDesc']"),
+            "the descriptor is not a blob the generator carries"
+        );
+        let appended = &added[added.find("appended = [").expect("the appended operations")..];
+        for f in FUNCTIONS {
+            assert!(appended.contains(f), "{f} is not appended");
+        }
+    }
+
+    #[test]
+    fn the_device_passes_the_stage_input() {
+        let src = read(PLUGIN);
+        let at = src
+            .find("static id xcmDev_newComputePSODesc(id self, SEL, MTLComputePipelineDescriptor *desc")
+            .unwrap();
+        let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
+        assert!(
+            body.contains("desc.stageInputDescriptor"),
+            "the descriptor's stage input is not read"
+        );
+        assert!(body.contains("xm2v_compute_pipeline_new_with_stage_in("));
+    }
+
+    #[test]
+    fn the_compute_encoder_answers_the_stage_in_region() {
+        let src = read(PLUGIN);
+        let at = src.find("@implementation XcmComputeEncoder").unwrap();
+        let body = &src[at..at + src[at..].find("\n@end").unwrap()];
+        for sel in [
+            "- (void)setStageInRegion:(MTLRegion)region",
+            "- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)indirectBuffer indirectBufferOffset:(NSUInteger)offset",
+        ] {
+            assert!(body.contains(sel), "XcmComputeEncoder has no {sel}");
+        }
+        assert!(body.contains("xm2v_compute_encoder_set_stage_in_region(_handle"));
+    }
+}
+
 /// The hosted XNU creates work intervals as macOS 26.0's shipping kernel does: a CA_CLIENT work interval needs no
 /// privilege (the published xnu-12377.1.9 asked PRIV_WORK_INTERVAL for every type, Sandbox refused it, and AppKit
 /// aborted Spotlight's Apps window on a live scroll; docs/current-issues.md, 2026-12-12).

@@ -13,7 +13,8 @@ use metal2vulkan::metal::{
 };
 use metal2vulkan::pipeline::{
     ColorAttachmentDescriptor, ComputePipelineDescriptor, LinkedFunctions,
-    RenderPipelineDescriptor, StageSource, VertexAttributeDescriptor,
+    RenderPipelineDescriptor, StageInputAttributeDescriptor, StageInputDescriptor,
+    StageInputLayoutDescriptor, StageSource, VertexAttributeDescriptor,
     VertexBufferLayoutDescriptor, VertexDescriptor,
 };
 use metal2vulkan_runtime::{
@@ -1248,6 +1249,81 @@ pub extern "C" fn xm2v_compute_pipeline_new_with_linked(
     })
 }
 
+/// Beringia: `XM2V_STAGE_IN_MAX`, `Xm2vStageInAttribute`, `Xm2vStageInLayout`, `Xm2vStageInDesc` of xnu_m2v.h.
+pub const XM2V_STAGE_IN_MAX: usize = 31;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Xm2vStageInAttribute {
+    pub index: u32,
+    pub format: u32,
+    pub offset: u32,
+    pub buffer_index: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Xm2vStageInLayout {
+    pub index: u32,
+    pub stride: u32,
+    pub step_function: u32,
+    pub step_rate: u32,
+}
+
+#[repr(C)]
+pub struct Xm2vStageInDesc {
+    pub attribute_count: u32,
+    pub layout_count: u32,
+    pub index_type: u32,
+    pub index_buffer_index: u32,
+    pub attributes: [Xm2vStageInAttribute; XM2V_STAGE_IN_MAX],
+    pub layouts: [Xm2vStageInLayout; XM2V_STAGE_IN_MAX],
+}
+
+/// Beringia: metal2vulkan's stage input from the C value; a count past the arrays, or a raw value Metal does not
+/// name, is an error.
+fn stage_input(d: &Xm2vStageInDesc) -> Result<StageInputDescriptor, String> {
+    let (na, nl) = (d.attribute_count as usize, d.layout_count as usize);
+    if na > XM2V_STAGE_IN_MAX || nl > XM2V_STAGE_IN_MAX {
+        return Err(format!("stage input: {na} attributes, {nl} layouts (at most {XM2V_STAGE_IN_MAX})"));
+    }
+    let mut si = StageInputDescriptor::new();
+    for a in &d.attributes[..na] {
+        let format = raw_enum(u64::from(a.format), "AttributeFormat")?;
+        si.attributes
+            .insert(a.index, StageInputAttributeDescriptor::new(format, a.offset, a.buffer_index));
+    }
+    for l in &d.layouts[..nl] {
+        let mut ld = StageInputLayoutDescriptor::new(Some(l.stride));
+        ld.step_function = raw_enum(u64::from(l.step_function), "StepFunction")?;
+        ld.step_rate = l.step_rate;
+        si.layouts.insert(l.index, ld);
+    }
+    si.index_type = raw_enum::<IndexType>(u64::from(d.index_type), "IndexType")?;
+    si.index_buffer_index = d.index_buffer_index;
+    Ok(si)
+}
+
+/// Beringia: the kernel compiled under its stage input (MTLComputePipelineDescriptor.stageInputDescriptor).
+#[no_mangle]
+pub extern "C" fn xm2v_compute_pipeline_new_with_stage_in(
+    dev: *mut Device,
+    f: *mut Function,
+    desc: *const Xm2vStageInDesc,
+) -> *mut ComputePipelineState {
+    guard(std::ptr::null_mut(), || {
+        let dev = get(dev)?;
+        let f = get(f)?;
+        let d = unsafe { desc.as_ref() }.ok_or("null stage input")?;
+        let mut cpd = ComputePipelineDescriptor::new(StageSource::Function(f.function_descriptor()));
+        cpd.stage_input = Some(stage_input(d)?);
+        let pso = dev
+            .new_compute_pipeline_state(&cpd, &PipelineOptions::default())
+            .map_err(|e| format!("compute pipeline: {e:?}"))?;
+        Ok(boxed(pso))
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn xm2v_compute_pipeline_release(pso: *mut ComputePipelineState) {
     release(pso);
@@ -1777,6 +1853,25 @@ pub extern "C" fn xm2v_compute_encoder_use_texture(
         get_mut(enc)?
             .use_resource(ResourceRef::Texture(get(tex)?), u)
             .map_err(|e| format!("compute use_texture: {e:?}"))?;
+        Ok(true)
+    })
+}
+
+/// Beringia: `setStageInRegion:`.
+#[no_mangle]
+pub extern "C" fn xm2v_compute_encoder_set_stage_in_region(
+    enc: *mut ComputeCommandEncoder,
+    x: u64,
+    y: u64,
+    z: u64,
+    width: u64,
+    height: u64,
+    depth: u64,
+) -> bool {
+    guard(false, || {
+        get_mut(enc)?
+            .set_stage_in_region(Region::new_3d(x, y, z, width, height, depth))
+            .map_err(|e| format!("set_stage_in_region: {e:?}"))?;
         Ok(true)
     })
 }

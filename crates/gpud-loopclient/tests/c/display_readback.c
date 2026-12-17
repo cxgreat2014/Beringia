@@ -19,6 +19,8 @@ _Static_assert(OP_BUFFER_READ == 148, "buffer read ABI changed");
 _Static_assert(OP_GET_BYTES_CHANGED == 149, "changed-page ABI changed");
 _Static_assert(OP_xm2v_texture_display_readback == 150, "fused readback must append after the internal operations");
 _Static_assert(OP_xm2v_texture_display2_frame == 151, "display 2's frame must append after the fused readback");
+_Static_assert(OP_xm2v_compute_pipeline_new_with_stage_in == 152, "the stage-input pipeline must append after display 2's frame");
+_Static_assert(OP_xm2v_compute_encoder_set_stage_in_region == 153, "the stage-in region must append after the stage-input pipeline");
 _Static_assert(OP_COUNT == 152, "the appended operations: the fused readback and display 2's frame");
 
 enum { SMALL_W = 64, SMALL_H = 64, LARGE_W = 256, LARGE_H = 256, GUARD = 0xa5 };

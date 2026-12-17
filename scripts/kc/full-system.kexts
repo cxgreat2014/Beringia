@@ -23,6 +23,10 @@
 #                                      (boot_uuid=): the System volume of that APFS volume group becomes the resource
 #                                      boot-uuid-media, which IOFindBSDRoot waits for. It matches on the resource
 #                                      boot-uuid and does nothing in a boot by rd=
+#   AppleDiskImages2                   AppleDiskImagesController: Setup Assistant makes the home of its own account
+#                                      (_mbsetupuser) on a disk image; without the controller it exits at once
+#                                      ("MBSetupUser: createHomeDirectory failed ... DiskImages2 ... code 153") and the
+#                                      first-run flow starts over (run 20261217-135123)
 #   lifs                               LiveFS, FSKit's kernel side: without its user client fskitd exits ("sending
 #                                      mach port to kernel"), and diskarbitrationd -> storagekitd -> loginwindow's
 #                                      desktop picture wait for it
@@ -33,6 +37,7 @@ AppleImage4.kext
 CoreAnalyticsFamily.kext
 AppleMobileFileIntegrity.kext
 IOStorageFamily.kext
+AppleDiskImages2.kext
 AppleMatch.kext
 Sandbox.kext
 Quarantine.kext

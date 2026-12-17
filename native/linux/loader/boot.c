@@ -115,6 +115,8 @@ static void dt_u32(struct dt_builder *b, const char *name, u32 v)
  * without them: "odometer[CHIP_CRYPTEX1_BOOT_X86]: failed to query odometer cylinder: CPRO: 2", and the graft is
  * refused). The values are those of the machine the ticket in Apple's update is issued for, an Intel Mac without a
  * T2 chip (apticket.x86legacyap.im4m: CHIP 0x8012, BORD 0xf0, SDOM 1, CPRO 1, CEPO 1; it names no ECID).
+ * Those are under Apple's Secure Boot GUID; a variable macOS's own programs read by its bare name is under the common
+ * one.
  */
 #define NVRAM_BANK	4096
 
@@ -132,11 +134,15 @@ struct nv3_var {
 	u32 crc;
 };
 
-static u32 nvram_var(u8 *bank, u32 off, const char *name, const void *val, u32 len)
+static const u8 secure_boot[16] = {	/* 94B73556-2197-4702-82A8-3E1337DAFBFB */
+	0x94, 0xb7, 0x35, 0x56, 0x21, 0x97, 0x47, 0x02, 0x82, 0xa8, 0x3e, 0x13, 0x37, 0xda, 0xfb, 0xfb,
+};
+static const u8 apple_common[16] = {	/* 7C436110-AB2A-4BBB-A880-FE41995C9F82: what `nvram NAME` reads and writes */
+	0x7c, 0x43, 0x61, 0x10, 0xab, 0x2a, 0x4b, 0xbb, 0xa8, 0x80, 0xfe, 0x41, 0x99, 0x5c, 0x9f, 0x82,
+};
+
+static u32 nvram_var(u8 *bank, u32 off, const u8 *guid, const char *name, const void *val, u32 len)
 {
-	static const u8 secure_boot[16] = {	/* 94B73556-2197-4702-82A8-3E1337DAFBFB */
-		0x94, 0xb7, 0x35, 0x56, 0x21, 0x97, 0x47, 0x02, 0x82, 0xa8, 0x3e, 0x13, 0x37, 0xda, 0xfb, 0xfb,
-	};
 	struct nv3_var *v = (struct nv3_var *)(bank + off);
 	u32 nlen = strlen(name) + 1;
 
@@ -146,7 +152,7 @@ static u32 nvram_var(u8 *bank, u32 off, const char *name, const void *val, u32 l
 	v->state = 0x7f;			/* VAR_ADDED */
 	v->name_size = nlen;
 	v->data_size = len;
-	memcpy(v->guid, secure_boot, sizeof(v->guid));
+	memcpy(v->guid, guid, sizeof(v->guid));
 	v->crc = crc32_le(~0U, val, len) ^ ~0U;	/* XNU's crc32(0, value, length) */
 	memcpy(v + 1, name, nlen);
 	memcpy((u8 *)(v + 1) + nlen, val, len);
@@ -168,15 +174,22 @@ static void build_nvram(u8 *bank, const u8 *machine)
 	h->version = 1;
 	h->common_size = NVRAM_BANK;		/* no system region */
 	memcpy(&ecid, machine, sizeof(ecid));	/* this machine's own number; the ticket does not name one */
-	off = nvram_var(bank, off, "ApChipID", &chip, sizeof(chip));
-	off = nvram_var(bank, off, "ApBoardID", &board, sizeof(board));
-	off = nvram_var(bank, off, "ApSecurityDomain", &domain, sizeof(domain));
-	off = nvram_var(bank, off, "ApECID", &ecid, sizeof(ecid));
-	off = nvram_var(bank, off, "CertificateEpoch", &epoch, sizeof(epoch));
-	off = nvram_var(bank, off, "ApProductionStatus", &yes, sizeof(yes));
-	off = nvram_var(bank, off, "ApSecurityMode", &yes, sizeof(yes));
-	off = nvram_var(bank, off, "EffectiveProductionStatus", &yes, sizeof(yes));
-	nvram_var(bank, off, "EffectiveSecurityMode", &yes, sizeof(yes));
+	off = nvram_var(bank, off, secure_boot, "ApChipID", &chip, sizeof(chip));
+	off = nvram_var(bank, off, secure_boot, "ApBoardID", &board, sizeof(board));
+	off = nvram_var(bank, off, secure_boot, "ApSecurityDomain", &domain, sizeof(domain));
+	off = nvram_var(bank, off, secure_boot, "ApECID", &ecid, sizeof(ecid));
+	off = nvram_var(bank, off, secure_boot, "CertificateEpoch", &epoch, sizeof(epoch));
+	off = nvram_var(bank, off, secure_boot, "ApProductionStatus", &yes, sizeof(yes));
+	off = nvram_var(bank, off, secure_boot, "ApSecurityMode", &yes, sizeof(yes));
+	off = nvram_var(bank, off, secure_boot, "EffectiveProductionStatus", &yes, sizeof(yes));
+	off = nvram_var(bank, off, secure_boot, "EffectiveSecurityMode", &yes, sizeof(yes));
+	/*
+	 * macOS's first-run chooser (Language Chooser) asks for a Bluetooth keyboard and pointer unless it finds attached
+	 * ones, and BeringiaHIDDevice (Transport "Virtual") is none to it; these two say there are (its own override:
+	 * "NVRAM override set, ignoring hardware keyboard"). The value is what `nvram NAME=1` stores. Run 20261217-135904.
+	 */
+	off = nvram_var(bank, off, apple_common, "lca_has_keyboard", "1", 1);
+	nvram_var(bank, off, apple_common, "lca_has_mouse", "1", 1);
 }
 
 /* The machine's identity (/efi/platform/system-id). A fixed value for bring-up; it should become per installation. */
