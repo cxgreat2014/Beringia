@@ -61,3 +61,14 @@ jobs:
           cargo fmt --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
+
+  windows-cross:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: the Windows programs build from Linux (cargo xtask windows's packages and target)
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64   # the linker, and windres's preprocessor (crates/icon)
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy --locked --target x86_64-pc-windows-gnu -p beringia-windows -p beringia-app -p beringia \
+            -p beringia-winhost --all-targets -- -D warnings
