@@ -421,6 +421,14 @@ enum DiskCommand {
     Attach { run_id: String },
     /// The user's system disk: the attached device holding the APFS container UUID (exit 1: not attached)
     Find { uuid: String },
+    /// Remove the system disk an install whose user sets macOS up boots ($BERINGIA_WORK/system/macos.img): the next
+    /// start makes a new one and macOS's setup starts over. Everything in it is gone
+    #[cfg(unix)]
+    Reset {
+        /// Yes, remove it
+        #[arg(long)]
+        yes: bool,
+    },
     /// The configured system disk: its UUID, device, whether attached
     Status {
         #[arg(long)]
@@ -1166,6 +1174,19 @@ pub fn main() -> ExitCode {
             DiskCommand::Copy { run_id } => with_env(|env, sys| {
                 println!("{}", run::disk::copy(env, sys, &run_id)?);
                 Ok(ExitCode::SUCCESS)
+            }),
+            #[cfg(unix)]
+            DiskCommand::Reset { yes } => with_env(|env, sys| {
+                Ok(match run::disk::reset(env, sys, yes) {
+                    Ok(said) => {
+                        println!("{said}");
+                        ExitCode::SUCCESS
+                    }
+                    Err((code, e)) => {
+                        eprintln!("error: {e}");
+                        ExitCode::from(code)
+                    }
+                })
             }),
             DiskCommand::Attach { run_id } => with_env(|env, sys| {
                 println!("{}", run::disk::attach(env, sys, &run_id)?);

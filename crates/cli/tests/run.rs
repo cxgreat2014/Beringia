@@ -560,3 +560,167 @@ fn console_check_is_a_command() {
     assert!(String::from_utf8_lossy(&o.stdout)
         .starts_with("console_check=FAIL console.log has the begin marker of 1 other run(s)"));
 }
+
+/// The file mode (an install whose user sets macOS up): one disk, $BERINGIA_WORK/system/macos.img, made from the
+/// golden image at the first start and booted as it is at every start after it.
+mod system_disk {
+    use super::*;
+
+    const FILE: [(&str, &str); 1] = [("BERINGIA_DISK_MODE", "file")];
+
+    fn env<'a>(g: &'a str, more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        let mut v = vec![("BERINGIA_GOLDEN", g)];
+        v.extend_from_slice(&FILE);
+        v.extend_from_slice(more);
+        v
+    }
+
+    #[test]
+    fn the_first_start_copies_the_image_once() {
+        let m = Machine::new("sysdisk-first");
+        let g = golden(&m);
+        let o = m.run(&["disk", "copy", "20261217-120000"], &env(&g, &[]));
+        assert!(o.status.success(), "{}", text(&o));
+        let disk = m.p("work/system/macos.img");
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), disk.display().to_string());
+        assert_eq!(fs::read(&disk).unwrap(), beringia_testdata::apfs_golden());
+        assert!(!m.p("work/system/macos.img.tmp").exists());
+        // no disk of the run's own beside it
+        assert!(!m.p("work/runs/20261217-120000/system.img").exists());
+        assert!(!m.p("work/runs/20261217-120000/disk.cow").exists());
+    }
+
+    #[test]
+    fn a_start_after_an_unfinished_setup_boots_the_same_disk() {
+        let m = Machine::new("sysdisk-again");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let disk = m.p("work/system/macos.img");
+        // what the first boot wrote (half of macOS's setup, say)
+        fs::write(&disk, "the user's half-finished setup").unwrap();
+        for sub in ["copy", "attach"] {
+            let o = m.run(&["disk", sub, "20261217-130000"], &env(&g, &[]));
+            assert!(o.status.success(), "{sub}: {}", text(&o));
+            assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), disk.display().to_string());
+            assert_eq!(
+                fs::read_to_string(&disk).unwrap(),
+                "the user's half-finished setup",
+                "{sub}"
+            );
+        }
+        // and a golden image that is gone or changed does not matter to a disk that exists
+        fs::remove_file(m.p("golden.img.provenance")).unwrap();
+        let o = m.run(&["disk", "copy", "20261217-140000"], &env(&g, &[]));
+        assert!(o.status.success(), "{}", text(&o));
+        assert_eq!(fs::read_to_string(&disk).unwrap(), "the user's half-finished setup");
+    }
+
+    #[test]
+    fn the_system_disk_is_refused_without_room() {
+        let m = Machine::new("sysdisk-room");
+        let g = golden(&m);
+        let o = m.run(
+            &["disk", "copy", "20261217-120000"],
+            &env(&g, &[("FAKE_AVAIL", "1073741824")]),
+        );
+        assert_eq!(o.status.code(), Some(1));
+        assert!(
+            text(&o).contains(
+                "error: only 1 GiB free on / for the system disk, want 16 (the image's 0 GiB and BERINGIA_DISK_FREE_GIB)"
+            ),
+            "{}",
+            text(&o)
+        );
+        assert!(!m.p("work/system/macos.img").exists());
+        assert!(!m.p("work/system/macos.img.tmp").exists());
+    }
+
+    #[test]
+    fn a_first_start_without_a_golden_image_says_what_to_run() {
+        let m = Machine::new("sysdisk-nogolden");
+        let missing = m.p("system.own.img").display().to_string();
+        let o = m.run(&["disk", "copy", "20261217-120000"], &env(&missing, &[]));
+        assert_eq!(o.status.code(), Some(1));
+        assert!(text(&o).contains("no golden image at "), "{}", text(&o));
+        assert!(!m.p("work/system/macos.img").exists());
+    }
+
+    #[test]
+    fn old_run_disks_go_but_the_system_disk_stays() {
+        let m = Machine::new("sysdisk-keep");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let runs = m.p("work/runs");
+        for id in ["20261201-000001", "20261201-000002"] {
+            fs::create_dir_all(runs.join(id)).unwrap();
+            fs::write(runs.join(id).join("system.img"), "old").unwrap();
+        }
+        let o = m.run(
+            &["disk", "copy", "20261217-130000"],
+            &[
+                ("BERINGIA_GOLDEN", g.as_str()),
+                ("BERINGIA_DISK_MODE", "copy"),
+                ("BERINGIA_KEEP_COPIES", "1"),
+            ],
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(!runs.join("20261201-000001/system.img").exists());
+        assert!(!runs.join("20261201-000002/system.img").exists());
+        assert_eq!(
+            fs::read(m.p("work/system/macos.img")).unwrap(),
+            beringia_testdata::apfs_golden()
+        );
+    }
+
+    #[test]
+    fn reset_is_refused_while_a_run_is_loaded() {
+        let m = Machine::new("sysdisk-reset");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let disk = m.p("work/system/macos.img");
+        let o = m.run(&["disk", "reset"], &env(&g, &[]));
+        assert_eq!(o.status.code(), Some(2));
+        assert!(text(&o).contains("--yes"), "{}", text(&o));
+        assert!(disk.exists());
+        m.load("beringia_xnu", &[("disk", &disk.display().to_string())]);
+        let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
+        assert_eq!(o.status.code(), Some(1));
+        assert!(
+            text(&o).contains("a run is loaded: end it with beringia stop"),
+            "{}",
+            text(&o)
+        );
+        assert!(disk.exists());
+    }
+
+    #[test]
+    fn reset_removes_the_disk_and_the_next_start_makes_a_new_one() {
+        let m = Machine::new("sysdisk-reset-ok");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let disk = m.p("work/system/macos.img");
+        fs::write(&disk, "mine").unwrap();
+        let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(!disk.exists());
+        // nothing to remove is not an error
+        assert!(m.run(&["disk", "reset", "--yes"], &env(&g, &[])).status.success());
+        assert!(m
+            .run(&["disk", "copy", "20261217-130000"], &env(&g, &[]))
+            .status
+            .success());
+        assert_eq!(fs::read(&disk).unwrap(), beringia_testdata::apfs_golden());
+    }
+}

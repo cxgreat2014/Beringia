@@ -97,6 +97,19 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The disk a desktop run boots (BERINGIA_DISK_MODE), None for the run's own snapshot of the golden image: a
+/// configured system disk (`disk.uuid`) is the `device`; else an install whose user sets macOS up (account mode `own`)
+/// boots its `file`, $BERINGIA_WORK/system/macos.img, so that what the user set up is there at the next start.
+pub fn disk_mode(system_uuid: &str, account_mode: &str) -> Option<&'static str> {
+    if !system_uuid.is_empty() {
+        Some("device")
+    } else if account_mode == "own" {
+        Some("file")
+    } else {
+        None
+    }
+}
+
 /// The desktop's boot arguments: the GPU display path's, without Metal and the GPU presents on the software path, and
 /// without the verbose boot's words when BERINGIA_BOOT_VERBOSE=0.
 pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {
@@ -282,11 +295,13 @@ fn go(
     let mut exp = Command::new(exe());
     exp.env("BERINGIA_GATE", "display-acceptance")
         .env("BERINGIA_BOOT_ARGS", &args);
-    // the user's own system disk, when the configuration names one (beringia disk): booted as it is, not a snapshot
-    let system_disk = !var(env, "BERINGIA_SYSTEM_UUID").is_empty();
-    if system_disk {
-        exp.env("BERINGIA_DISK_MODE", "device");
+    // the user's own system, booted as it is and not as a snapshot: the disk the configuration names (beringia disk),
+    // else, where the user sets macOS up, the file every start boots
+    let disk = disk_mode(var(env, "BERINGIA_SYSTEM_UUID"), var(env, "BERINGIA_ACCOUNT_MODE"));
+    if let Some(mode) = disk {
+        exp.env("BERINGIA_DISK_MODE", mode);
     }
+    let system_disk = disk == Some("device");
     exp.args(["experiment", "--note", "desktop", "--keep-running", "--shots", ""]);
     if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
         exp.args(["--do", "3:\"$BERINGIA_CLI\" net up"]);
@@ -517,6 +532,19 @@ fn finish(sys: &Sys, run: &mut Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_boots_the_users_own_system_where_there_is_one() {
+        assert_eq!(disk_mode("6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", "own"), Some("device"));
+        assert_eq!(
+            disk_mode("6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", "ready"),
+            Some("device")
+        );
+        assert_eq!(disk_mode("", "own"), Some("file"));
+        // the ready-made account: every run a snapshot of the warmed image, as before
+        assert_eq!(disk_mode("", "ready"), None);
+        assert_eq!(disk_mode("", ""), None);
+    }
 
     /// Moved from tests/tools/test_desktop_entry.py: nothing of the tests goes into the desktop's run.
     const TEST_ONLY: [&str; 12] = [

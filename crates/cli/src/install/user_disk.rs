@@ -180,6 +180,15 @@ pub fn cmd_status(env: &beringia_core::Env, as_json: bool) -> i32 {
             Err(e) => error = Some(e),
         }
     }
+    // the file an install whose user sets macOS up boots (crates/cli/src/run/disk.rs, the file mode)
+    let file = crate::run::disk::system_path(env);
+    let file_bytes = std::fs::metadata(&file)
+        .ok()
+        .map(|m| std::os::unix::fs::MetadataExt::blocks(&m) * 512);
+    let file_line = match file_bytes {
+        Some(b) => format!("{}: {:.1} GiB used", file.display(), b as f64 / (1u64 << 30) as f64),
+        None => format!("{}: not made yet (the first start makes it)", file.display()),
+    };
     if as_json {
         println!(
             "{}",
@@ -187,9 +196,13 @@ pub fn cmd_status(env: &beringia_core::Env, as_json: bool) -> i32 {
                 ("uuid", json!(pt)),
                 ("device", json!(device)),
                 ("attached", json!(device.is_some())),
-                ("error", json!(error))
+                ("error", json!(error)),
+                ("file", json!(file.display().to_string())),
+                ("file_bytes", json!(file_bytes))
             ])
         );
+    } else if pt.is_empty() && env.get("BERINGIA_ACCOUNT_MODE") == Some("own") {
+        println!("{file_line}");
     } else if pt.is_empty() {
         println!("no system disk configured (disk.uuid)");
     } else {

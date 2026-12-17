@@ -12,6 +12,10 @@
 //!   built in LINUX_KDIR, else scripts/host/dm-snapshot.sh's. Without it, or if the snapshot cannot be made, a copy.
 //! - copy: a sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img, on the Linux file system.
 //! - device: the user's own system disk, a VHDX beringia-ui.exe attached (BERINGIA_SYSTEM_UUID): booted as it is.
+//! - file: the user's own system as a file, $BERINGIA_WORK/system/macos.img ([`system_file`]): a sparse copy of the
+//!   golden image made at the first start, booted as it is at every start after it (what the user did in macOS's
+//!   setup and since is on it). It is no run's disk: BERINGIA_KEEP_COPIES never counts or removes it; `beringia disk
+//!   reset --yes` does.
 //!
 //! At most BERINGIA_KEEP_COPIES disks of each instance (default 2, this one included) exist at a time, not counting
 //! those of runs that are loaded; older ones are removed before the new one is made. Then at least
@@ -287,11 +291,132 @@ fn device(env: &Env, sys: &Sys) -> Result<String, String> {
     })
 }
 
+/// The file mode's disk.
+pub fn system_path(env: &Env) -> PathBuf {
+    PathBuf::from(format!("{}/system/macos.img", var(env, "BERINGIA_WORK")))
+}
+
+/// The system disk of the file mode: as it is when it exists (whatever the golden image is by now), else a sparse
+/// copy of the golden image, made once. Refused, with the figures, when the file system has less free than the
+/// image's used size and BERINGIA_DISK_FREE_GIB.
+pub fn system_file(env: &Env, sys: &Sys) -> Result<String, String> {
+    let disk = system_path(env);
+    if disk.is_file() {
+        return Ok(disk.display().to_string());
+    }
+    let golden_var = var(env, "BERINGIA_GOLDEN");
+    if golden_var.is_empty() {
+        return Err(
+            "BERINGIA_GOLDEN is empty: no golden image to make the system disk from (scripts/lib/env.sh)".into(),
+        );
+    }
+    if !Path::new(golden_var).is_file() {
+        return Err(format!("no golden image at {golden_var} (beringia setup makes it)"));
+    }
+    let golden = realpath_m(golden_var);
+    sealed(golden_var, &golden)?;
+    let dir = disk.parent().expect("a file in a directory").to_path_buf();
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir_s = dir.display().to_string();
+    let floor: u64 = num::<u64>(env, "BERINGIA_DISK_FREE_GIB", 16) << 30;
+    let used = fs::metadata(&golden).map(|m| m.blocks() * 512).unwrap_or(0);
+    let avail: Option<u64> = sys
+        .text("df", ["--output=avail", "-B1", &dir_s])
+        .and_then(|t| t.lines().last().and_then(|l| l.trim().parse().ok()));
+    if let Some(avail) = avail.filter(|a| *a < used + floor) {
+        let target = sys
+            .text("df", ["--output=target", &dir_s])
+            .and_then(|t| t.lines().last().map(str::to_string))
+            .unwrap_or_default();
+        let _ = fs::remove_dir(&dir);
+        return Err(format!(
+            "only {} GiB free on {target} for the system disk, want {} (the image's {} GiB and BERINGIA_DISK_FREE_GIB)",
+            avail >> 30,
+            (used + floor) >> 30,
+            used >> 30
+        ));
+    }
+    eprintln!(
+        "disk: making the system disk {} from {golden_var} (once)",
+        disk.display()
+    );
+    let tmp = dir.join("macos.img.tmp");
+    let copied = sys
+        .tool("cp")
+        .arg("--sparse=always")
+        .arg(golden_var)
+        .arg(&tmp)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !copied {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("copying {golden_var} to {} failed", disk.display()));
+    }
+    // the golden image is immutable and root's; the disk is written by every boot
+    let _ = sys.quiet("chattr", ["-i", &tmp.display().to_string()]);
+    fs::rename(&tmp, &disk).map_err(|e| format!("{}: {e}", disk.display()))?;
+    Ok(disk.display().to_string())
+}
+
+/// `beringia disk reset --yes`: the system disk removed, so that the next start makes a new one from the golden
+/// image (macOS's setup starts over; everything in the old one is gone). Refused while a run is loaded.
+pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
+    let disk = system_path(env);
+    if !yes {
+        return Err((
+            2,
+            format!(
+                "this removes {} with everything in it (the account, the files, the apps); say --yes",
+                disk.display()
+            ),
+        ));
+    }
+    if !machine::loaded(sys).is_empty() {
+        return Err((1, "a run is loaded: end it with beringia stop".into()));
+    }
+    let mut gone = false;
+    for f in [disk.clone(), disk.with_extension("img.tmp")] {
+        match fs::remove_file(&f) {
+            Ok(()) => gone = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err((1, format!("{}: {e}", f.display()))),
+        }
+    }
+    Ok(if gone {
+        format!("removed {}: the next start makes a new one", disk.display())
+    } else {
+        format!("no {}: nothing to remove", disk.display())
+    })
+}
+
+/// A golden image is a sealed one: beringia image prepare (the user sets macOS up) and beringia image warm (the
+/// ready-made account) write the provenance file beside the image they seal; a container straight from the image
+/// builder (setup's image.build) has none, and has neither the hosted settings nor this tree's Metal bundle. And it
+/// has a Preboot volume.
+fn sealed(golden_var: &str, golden: &str) -> Result<(), String> {
+    if kind(golden).is_none() {
+        return Err(format!(
+            "{golden_var} is not a golden image: no {golden}.provenance (make it with beringia setup: image.prepare, or image.warm for the ready-made account)"
+        ));
+    }
+    let volumes = beringia_image::apfs::read(Path::new(golden))
+        .map_err(|e| format!("{golden_var} is no golden image: {golden}: {e}"))?
+        .volumes;
+    if !beringia_image::apfs::missing_roles(&volumes, &["preboot"]).is_empty() {
+        return Err(format!(
+            "{golden_var} is no golden image: it has no Preboot volume (build it with beringia setup: image.build, then image.prepare or image.warm)"
+        ));
+    }
+    Ok(())
+}
+
 /// RUN_ID's disk, made again from its files if needed (a snapshot is gone after a restart of the WSL VM; its
 /// files are not).
 pub fn attach(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
-    if var(env, "BERINGIA_DISK_MODE") == "device" {
-        return device(env, sys);
+    match var(env, "BERINGIA_DISK_MODE") {
+        "device" => return device(env, sys),
+        "file" => return system_file(env, sys),
+        _ => {}
     }
     let golden_var = var(env, "BERINGIA_GOLDEN");
     if golden_var.is_empty() {
@@ -336,8 +461,10 @@ pub fn attach(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
 
 /// Makes RUN_ID's disk; its path.
 pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
-    if var(env, "BERINGIA_DISK_MODE") == "device" {
-        return device(env, sys);
+    match var(env, "BERINGIA_DISK_MODE") {
+        "device" => return device(env, sys),
+        "file" => return system_file(env, sys),
+        _ => {}
     }
     let golden_var = var(env, "BERINGIA_GOLDEN");
     if golden_var.is_empty() {
@@ -347,22 +474,7 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
         return Err(format!("no golden image at {golden_var}"));
     }
     let golden = realpath_m(golden_var);
-    // a golden image is a sealed one: beringia image prepare (the user sets macOS up) and beringia image warm (the
-    // ready-made account) write the provenance file beside the image they seal; a container straight from the image
-    // builder (setup's image.build) has none, and has neither the hosted settings nor this tree's Metal bundle
-    if kind(&golden).is_none() {
-        return Err(format!(
-            "{golden_var} is not a golden image: no {golden}.provenance (make it with beringia setup: image.prepare, or image.warm for the ready-made account)"
-        ));
-    }
-    let volumes = beringia_image::apfs::read(Path::new(&golden))
-        .map_err(|e| format!("{golden_var} is no golden image: {golden}: {e}"))?
-        .volumes;
-    if !beringia_image::apfs::missing_roles(&volumes, &["preboot"]).is_empty() {
-        return Err(format!(
-            "{golden_var} is no golden image: it has no Preboot volume (build it with beringia setup: image.build, then image.prepare or image.warm)"
-        ));
-    }
+    sealed(golden_var, &golden)?;
     let runs = format!("{}/runs", var(env, "BERINGIA_WORK"));
     let dir = PathBuf::from(format!("{runs}/{run_id}"));
     if dir.join("system.img").exists() || dir.join("disk.cow").exists() {
