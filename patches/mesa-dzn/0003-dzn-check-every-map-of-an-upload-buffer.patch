@@ -1,0 +1,115 @@
+From: Beringia contributors
+Subject: [PATCH] dzn: check every map of an upload buffer
+SPDX-License-Identifier: MIT
+
+Against Mesa 26.3.1 with 0001 and 0002, src/microsoft/vulkan (MIT); applied by gpu/dxg/scripts/build-dzn.sh.
+
+dzn maps its upload buffers with ID3D12Resource_Map and writes through the pointer without looking at the result:
+the bindless entries of a descriptor pool (dzn_descriptor_pool_create, mapped once for the pool's life) and, in a
+command buffer, the bindless entries of dynamic buffers at a draw or a dispatch, the data of a clear by copy, of
+vkCmdFillBuffer and vkCmdUpdateBuffer, a rewritten triangle-fan index buffer and the arguments of an indexed
+triangle-fan draw. When the map fails the pointer is unusable (the pool's stays NULL: the pool is allocated zeroed)
+and the write faults. beringia-gpud's WindowServer ring died so ("segfault at 0 ... error 6 in libvulkan_dzn.so", in
+dzn_buffer_get_bindless_buffer_descriptor's store to the entry, reached from dzn_cmd_buffer_update_heaps or
+dzn_bindless_descriptor_set_write_buffer_desc) while Windows had 764 MB free (docs/current-issues.md, run
+20261215-083006). A failed map now fails the call the way a failed creation of the same buffer does a few lines
+before it: vkCreateDescriptorPool returns VK_ERROR_OUT_OF_DEVICE_MEMORY, and a command buffer records the error
+(vkEndCommandBuffer returns it) and skips the command. dzn_device.c and dzn_query.c already check their maps.
+
+---
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -1927,7 +1927,10 @@ dzn_cmd_buffer_clear_rects_with_copy(struct dzn_cmd_buffer *cmdbuf,
+    assert(!(res_size % fill_step));
+ 
+    uint8_t *cpu_ptr;
+-   ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr))) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+    cpu_ptr += src_offset;
+    for (uint32_t i = 0; i < res_size; i += fill_step)
+       memcpy(&cpu_ptr[i], buf, fill_step);
+@@ -2076,7 +2079,10 @@ dzn_cmd_buffer_clear_ranges_with_copy(struct dzn_cmd_buffer *cmdbuf,
+    assert(!(res_size % fill_step));
+ 
+    uint8_t *cpu_ptr;
+-   ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr))) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+    cpu_ptr += src_offset;
+    for (uint32_t i = 0; i < res_size; i += fill_step)
+       memcpy(&cpu_ptr[i], buf, fill_step);
+@@ -3444,7 +3450,8 @@ dzn_cmd_buffer_update_heaps(struct dzn_cmd_buffer *cmdbuf, uint32_t bindpoint)
+ 
+          uint64_t gpuva = ID3D12Resource_GetGPUVirtualAddress(dynamic_buffer_buf) + dynamic_buffer_buf_offset;
+          struct dxil_spirv_bindless_entry *map;
+-         ID3D12Resource_Map(dynamic_buffer_buf, 0, NULL, (void **)&map);
++         if (FAILED(ID3D12Resource_Map(dynamic_buffer_buf, 0, NULL, (void **)&map)))
++            return vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+          map += (dynamic_buffer_buf_offset / sizeof(*map));
+ 
+          for (uint32_t s = 0; s < MAX_SETS; ++s) {
+@@ -3663,7 +3670,8 @@ dzn_cmd_buffer_triangle_fan_create_index(struct dzn_cmd_buffer *cmdbuf, uint32_t
+       return result;
+ 
+    void *cpu_ptr;
+-   ID3D12Resource_Map(index_buf, 0, NULL, &cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(index_buf, 0, NULL, &cpu_ptr)))
++      return vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    cpu_ptr = (uint8_t *)cpu_ptr + index_offset;
+ 
+    /* TODO: VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT */
+@@ -4584,7 +4592,10 @@ dzn_CmdFillBuffer(VkCommandBuffer commandBuffer,
+       return;
+ 
+    uint32_t *cpu_ptr;
+-   ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(src_res, 0, NULL, (void **)&cpu_ptr))) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+    cpu_ptr += src_offset / sizeof(uint32_t);
+    for (uint32_t i = 0; i < size / 4; i++)
+       cpu_ptr[i] = data;
+@@ -4627,7 +4638,10 @@ dzn_CmdUpdateBuffer(VkCommandBuffer commandBuffer,
+       return;
+ 
+    void *cpu_ptr;
+-   ID3D12Resource_Map(src_res, 0, NULL, &cpu_ptr);
++   if (FAILED(ID3D12Resource_Map(src_res, 0, NULL, &cpu_ptr))) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+    memcpy((uint8_t *)cpu_ptr + src_offset, data, size),
+    ID3D12Resource_Unmap(src_res, 0, NULL);
+ 
+@@ -5426,7 +5440,10 @@ dzn_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+          return;
+ 
+       void *cpu_ptr;
+-      ID3D12Resource_Map(draw_buf, 0, NULL, &cpu_ptr);
++      if (FAILED(ID3D12Resource_Map(draw_buf, 0, NULL, &cpu_ptr))) {
++         vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++         return;
++      }
+       memcpy((uint8_t *)cpu_ptr + offset, &params, sizeof(params));
+ 
+       ID3D12Resource_Unmap(draw_buf, 0, NULL);
+--- a/src/microsoft/vulkan/dzn_descriptor_set.c
++++ b/src/microsoft/vulkan/dzn_descriptor_set.c
+@@ -1822,7 +1822,10 @@ dzn_descriptor_pool_create(struct dzn_device *device,
+             return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+          }
+          pool->bindless.gpuva = ID3D12Resource_GetGPUVirtualAddress(pool->bindless.buf);
+-         ID3D12Resource_Map(pool->bindless.buf, 0, NULL, (void **)&pool->bindless.map);
++         if (FAILED(ID3D12Resource_Map(pool->bindless.buf, 0, NULL, (void **)&pool->bindless.map))) {
++            dzn_descriptor_pool_destroy(pool, pAllocator);
++            return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++         }
+       }
+    } else {
+       dzn_foreach_pool_type(type) {
