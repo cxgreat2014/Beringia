@@ -788,6 +788,15 @@ enum ImageCommand {
         /// The golden image to write (with .provenance and .sha256 beside it)
         out: PathBuf,
     },
+    /// Make the golden image of an install whose user sets macOS up themselves, as root: COLD_IMAGE copied, the
+    /// hosted settings and the Metal bundle written, no account, sealed. Nothing boots (about a minute)
+    #[cfg(unix)]
+    Prepare {
+        /// The container image setup's image.build made
+        cold: PathBuf,
+        /// The golden image to write (with .provenance and .sha256 beside it)
+        out: PathBuf,
+    },
     /// Restore the update's OS and App cryptex images with macOS's own RawImagePatch in one bootstrap boot, as root (was
     /// beringia image cryptexes): ASSETS/cryptex1 from ASSETS/ota/AssetData
     #[cfg(unix)]
@@ -1382,6 +1391,10 @@ pub fn main() -> ExitCode {
             ImageCommand::Warm { cold, out } => {
                 let a = crate::install::warm::Args { cold, out };
                 with_env(|env, sys| crate::install::warm::run(&a, env, sys))
+            }
+            #[cfg(unix)]
+            ImageCommand::Prepare { cold, out } => {
+                with_env(|env, sys| crate::install::prepare::run(&cold, &out, env, sys))
             }
             #[cfg(unix)]
             ImageCommand::Cryptexes { assets } => with_env(|env, sys| crate::install::cryptexes::run(assets, env, sys)),

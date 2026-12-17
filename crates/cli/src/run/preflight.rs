@@ -2,7 +2,7 @@
 //! The gate preflight: refuse to boot a real gate on stale artifacts (was tests/gates/preflight.py).
 //!
 //! It checks the gate's artifacts (beringia_artifacts::check), then the boot variant (display-acceptance must carry the
-//! four GPU tokens and boot system.warm.img, the golden image the configuration names: a local.env that names another
+//! four GPU tokens and boot the account mode's golden image (system.own.img or system.warm.img): a local.env that names another
 //! one does not pass), then the host: another instance's modules loaded or a previous run's beringia-gpud still alive
 //! refuse the boot, and a load1 above [`MAX_LOAD1`] warns (fatal when BERINGIA_GATE_STRICT_HOST=1) because the run's
 //! fps would not be trustworthy. On success it writes RUN/preflight.json and RUN/preflight.env, which the experiment
@@ -16,9 +16,9 @@ use std::path::Path;
 use beringia_artifacts::{manifest, py, Paths};
 use serde_json::{json, Value};
 
-/// The boot tokens each gate needs and the golden image it must boot (none: any).
-const GATE_CONFIG: [(&str, &[&str], Option<&str>); 5] = [
-    ("capture-probe", &[], None),
+/// The boot tokens each gate needs and whether it must boot the account mode's golden image (false: any).
+const GATE_CONFIG: [(&str, &[&str], bool); 5] = [
+    ("capture-probe", &[], false),
     (
         "display-acceptance",
         &[
@@ -27,11 +27,11 @@ const GATE_CONFIG: [(&str, &[&str], Option<&str>); 5] = [
             "beringia_metal=2",
             "beringia_present=2",
         ],
-        Some("system.warm.img"),
+        true,
     ),
-    ("capture-agent", &[], None),
-    ("capture-presenter", &[], None),
-    ("capture-soak", &[], None),
+    ("capture-agent", &[], false),
+    ("capture-presenter", &[], false),
+    ("capture-soak", &[], false),
 ];
 
 pub const MAX_LOAD1: f64 = 4.0;
@@ -140,6 +140,8 @@ pub struct Request<'a> {
     pub run_dir: &'a Path,
     pub boot_args: &'a str,
     pub golden: &'a str,
+    /// The account mode (BERINGIA_ACCOUNT_MODE): its image is the one a gate that names a golden image must boot
+    pub account: beringia_core::rules::Account,
     pub host: Host,
     /// BERINGIA_GATE_STRICT_HOST=1: a high load refuses the boot
     pub strict: bool,
@@ -148,7 +150,7 @@ pub struct Request<'a> {
 /// Check the gate; on success write the run's preflight.json and preflight.env. The refusals go to `err`, each line
 /// `preflight: ...`.
 pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
-    let Some((_, tokens, golden_name)) = GATE_CONFIG.iter().find(|(g, _, _)| *g == q.gate) else {
+    let Some((_, tokens, mode_golden)) = GATE_CONFIG.iter().find(|(g, _, _)| *g == q.gate) else {
         let mut known: Vec<&str> = GATE_CONFIG.iter().map(|(g, _, _)| *g).collect();
         known.sort();
         let _ = writeln!(err, "preflight: unknown gate: {} (known: {})", q.gate, known.join(", "));
@@ -168,7 +170,7 @@ pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
         }
     }
     let golden = (!q.golden.is_empty()).then(|| Path::new(q.golden));
-    if let Some(expected) = golden_name {
+    if let Some(expected) = mode_golden.then(|| q.account.image()) {
         match golden {
             None => errors.push(format!("golden missing: {expected}")),
             Some(g) => {
@@ -176,7 +178,7 @@ pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                if name != *expected {
+                if name != expected {
                     errors.push(format!("golden is {name}, expected {expected}"));
                 }
             }
@@ -250,6 +252,7 @@ pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beringia_core::rules::Account;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -332,6 +335,18 @@ mod tests {
         }
 
         fn run(&self, gate: &str, boot_args: &str, golden: &str, host: Host, strict: bool) -> (bool, String) {
+            self.run_as(Account::Ready, gate, boot_args, golden, host, strict)
+        }
+
+        fn run_as(
+            &self,
+            account: Account,
+            gate: &str,
+            boot_args: &str,
+            golden: &str,
+            host: Host,
+            strict: bool,
+        ) -> (bool, String) {
             let mut err = Vec::new();
             let q = Request {
                 gate,
@@ -339,6 +354,7 @@ mod tests {
                 run_dir: &self.run,
                 boot_args,
                 golden,
+                account,
                 host,
                 strict,
             };
@@ -430,6 +446,36 @@ mod tests {
     }
 
     #[test]
+    fn the_preflight_accepts_the_modes_image_and_refuses_the_other() {
+        let t = tree("mode");
+        t.built(&[
+            "macos",
+            "m2v-bridge",
+            "gpud",
+            "cpu-bundle",
+            "remote-client",
+            "windows",
+            "audio-hal",
+            "chand",
+            "displays-agent",
+        ]);
+        let (own, warm) = (t.golden("system.own.img"), t.golden("system.warm.img"));
+        let run = |a, g: &str| t.run_as(a, "display-acceptance", DISPLAY_ARGS, g, Host::default(), false);
+        let (ok, err) = run(Account::Own, &warm);
+        assert!(
+            !ok && err.contains("golden is system.warm.img, expected system.own.img"),
+            "{err}"
+        );
+        let (ok, err) = run(Account::Ready, &own);
+        assert!(
+            !ok && err.contains("golden is system.own.img, expected system.warm.img"),
+            "{err}"
+        );
+        let (ok, err) = run(Account::Own, &own);
+        assert!(ok, "{err}");
+    }
+
+    #[test]
     fn display_acceptance_refuses_another_golden() {
         let t = tree("other");
         t.built(&["macos", "m2v-bridge", "gpud", "cpu-bundle", "remote-client", "windows"]);
@@ -457,6 +503,7 @@ mod tests {
             run_dir: &t.run,
             boot_args: DISPLAY_ARGS,
             golden: &golden,
+            account: Account::Ready,
             host: Host::default(),
             strict: false,
         };

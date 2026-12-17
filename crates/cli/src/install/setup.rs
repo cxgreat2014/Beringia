@@ -228,6 +228,11 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
             h.update(hp(&p.assets.join("system.container.img")));
             h.update(hash_path(p.osk.as_deref()));
         }
+        // the container, and the key the first start will need (a setup without one must not end "done")
+        "image.prepare" => {
+            h.update(hp(&p.assets.join("system.container.img")));
+            h.update(hash_path(p.osk.as_deref()));
+        }
         _ => {}
     }
     hex(&h.finalize())
@@ -300,6 +305,23 @@ fn progress_of(line: &str) -> Option<(f64, String)> {
             msg.to_string()
         },
     ))
+}
+
+/// The commands of image.prepare: a failed try's leftovers cleared, then `cli image prepare`.
+pub fn prepare_commands(cli: &str, assets: &Path) -> [Vec<String>; 2] {
+    let out = assets.join(beringia_core::rules::OWN_IMAGE).display().to_string();
+    let [mut clear, _] = warm_commands(cli, assets);
+    *clear.last_mut().expect("the image's path") = out.clone();
+    [
+        clear,
+        vec![
+            cli.to_string(),
+            "image".into(),
+            "prepare".into(),
+            assets.join("system.container.img").display().to_string(),
+            out,
+        ],
+    ]
 }
 
 /// The commands of image.warm: a failed try's leftovers cleared (`beringia image warm` keeps its half-done .tmp "for a
@@ -525,6 +547,12 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             )?;
             Ok(Some(out))
         }
+        "image.prepare" => {
+            let [clear, prepare] = prepare_commands(&cli, &p.assets);
+            run(as_root(clear), emit)?;
+            run(as_root(prepare), emit)?;
+            Ok(Some(p.assets.join(beringia_core::rules::OWN_IMAGE)))
+        }
         "image.warm" => {
             let [clear, warm] = warm_commands(&cli, &p.assets);
             run(as_root(clear), emit)?;
@@ -711,6 +739,37 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn image_prepare_clears_its_own_leftovers_and_seals_the_own_image() {
+        let [clear, prepare] = prepare_commands("/opt/b/beringia", Path::new("/a"));
+        assert_eq!(clear.last().map(String::as_str), Some("/a/system.own.img"));
+        assert!(
+            clear[2].contains(r#"rm -f "$1" "$1.tmp" "$1.provenance" "$1.sha256""#),
+            "{}",
+            clear[2]
+        );
+        assert_eq!(
+            prepare,
+            [
+                "/opt/b/beringia",
+                "image",
+                "prepare",
+                "/a/system.container.img",
+                "/a/system.own.img"
+            ]
+        );
+        // the warm image is another file: preparing does not touch it
+        assert!(!clear.iter().chain(&prepare).any(|a| a.contains("system.warm.img")));
+    }
+
+    #[test]
+    fn image_prepare_is_due_again_when_the_container_changes() {
+        let t = T::new("prepare-hash");
+        let before = input_hash("image.prepare", &t.p, &Inputs::default());
+        std::fs::write(t.p.assets.join("system.container.img"), "new").unwrap();
+        assert_ne!(input_hash("image.prepare", &t.p, &Inputs::default()), before);
     }
 
     #[test]

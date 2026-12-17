@@ -520,7 +520,7 @@ fn disk_copy_refuses_below_the_free_space() {
         &["disk", "copy", "20261214-120001"],
         &[("BERINGIA_GOLDEN", bare.to_str().unwrap())],
     );
-    assert!(text(&o).contains("is not a warm golden image: no "), "{}", text(&o));
+    assert!(text(&o).contains("is not a golden image: no "), "{}", text(&o));
 }
 
 #[test]

@@ -2,8 +2,8 @@
 //! `beringia disk copy RUN_ID` and `beringia disk attach RUN_ID`: the disk of one run, made from the golden image,
 //! which itself is never booted or written. Moved from scripts/run/disk-copy.sh (migration step 5).
 //!
-//! The golden image (BERINGIA_GOLDEN; keep it immutable, chattr +i) must be a warm image (beringia image warm,
-//! its .provenance file beside it) of the APFS container the image builder (beringia image build) builds: one without a Preboot
+//! The golden image (BERINGIA_GOLDEN; keep it immutable, chattr +i) must be a sealed image (beringia image prepare or
+//! beringia image warm, its .provenance file beside it) of the APFS container the image builder (beringia image build) builds: one without a Preboot
 //! volume is refused before any disk is made. The disk is one of (BERINGIA_DISK_MODE):
 //! - snapshot (the default, as root): a device-mapper snapshot of the golden image, made in under a second: the golden
 //!   image on a read-only loop device every run shares, the run's writes in a sparse file $BERINGIA_WORK/runs/RUN_ID/
@@ -33,6 +33,20 @@ use super::sys::Sys;
 const CHUNK: u64 = 32;
 
 /// The instance a run belongs to, from its id (instance N >= 1's end in -iN).
+/// What kind of golden image this is, from the provenance file beside it: `own` (beringia image prepare: its user
+/// sets macOS up) or `warm` (beringia image warm, whose file has no kind line). None: no provenance file, no golden
+/// image.
+pub fn kind(golden: &str) -> Option<String> {
+    let text = std::fs::read_to_string(format!("{golden}.provenance")).ok()?;
+    Some(
+        text.lines()
+            .find_map(|l| l.strip_prefix("kind="))
+            .unwrap_or("warm")
+            .trim()
+            .to_string(),
+    )
+}
+
 pub fn instance_of(run_id: &str) -> u32 {
     match run_id.rsplit_once("-i") {
         Some((_, n)) if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => n.parse().unwrap_or(0),
@@ -333,11 +347,12 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
         return Err(format!("no golden image at {golden_var}"));
     }
     let golden = realpath_m(golden_var);
-    // a golden image is a warm one: beringia image warm writes the provenance file beside the image it seals; a
-    // container straight from the image builder (setup's image.build) has none, and a run of it would be a first boot and a first login
-    if !Path::new(&format!("{golden}.provenance")).is_file() {
+    // a golden image is a sealed one: beringia image prepare (the user sets macOS up) and beringia image warm (the
+    // ready-made account) write the provenance file beside the image they seal; a container straight from the image
+    // builder (setup's image.build) has none, and has neither the hosted settings nor this tree's Metal bundle
+    if kind(&golden).is_none() {
         return Err(format!(
-            "{golden_var} is not a warm golden image: no {golden}.provenance (make it with beringia image warm)"
+            "{golden_var} is not a golden image: no {golden}.provenance (make it with beringia setup: image.prepare, or image.warm for the ready-made account)"
         ));
     }
     let volumes = beringia_image::apfs::read(Path::new(&golden))
@@ -345,7 +360,7 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
         .volumes;
     if !beringia_image::apfs::missing_roles(&volumes, &["preboot"]).is_empty() {
         return Err(format!(
-            "{golden_var} is no golden image: it has no Preboot volume (build it with beringia setup: image.build, image.warm)"
+            "{golden_var} is no golden image: it has no Preboot volume (build it with beringia setup: image.build, then image.prepare or image.warm)"
         ));
     }
     let runs = format!("{}/runs", var(env, "BERINGIA_WORK"));

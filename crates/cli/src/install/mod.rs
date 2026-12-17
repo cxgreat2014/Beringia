@@ -8,6 +8,7 @@ pub mod cryptexes;
 pub mod image_build;
 pub mod kc;
 pub mod kdk;
+pub mod prepare;
 pub mod setup;
 pub mod toolchain;
 pub mod update;

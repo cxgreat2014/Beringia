@@ -221,6 +221,7 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             run_dir: std::path::Path::new(&run_dir),
             boot_args: var(env, "BERINGIA_BOOT_ARGS"),
             golden: var(env, "BERINGIA_GOLDEN"),
+            account: beringia_core::rules::account(var(env, "BERINGIA_ACCOUNT_MODE"), false),
             host: super::preflight::Host::read(),
             strict: var(env, "BERINGIA_GATE_STRICT_HOST") == "1",
         };
