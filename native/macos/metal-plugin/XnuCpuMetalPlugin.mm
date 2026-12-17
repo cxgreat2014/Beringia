@@ -3136,6 +3136,8 @@ static NSUInteger xcmDev_minTileAlign(id, SEL, MTLPixelFormat) { return 16; }
 static NSUInteger xcmDev_align16(id, SEL) { return 16; }
 static NSUInteger xcmDev_rwTexTier(id, SEL) { return MTLReadWriteTextureTier2; }
 static BOOL xcmDev_yes(id, SEL) { return YES; }
+/* A Mac's limit. _MTLDevice's is 0, which a render pipeline descriptor's setter refuses, and VFX copies it there. */
+static NSUInteger xcmDev_maxTessellationFactor(id, SEL) { return 64; }
 static BOOL xcmDev_supportsSampleCount(id, SEL, NSUInteger c) { return c == 1; }
 static BOOL xcmDev_supportsFeatureSet(id, SEL, NSUInteger) { return YES; }
 static BOOL xcmDev_supportsFamily(id, SEL, MTLGPUFamily family) {
@@ -4371,6 +4373,7 @@ static Class createBackendDeviceClass(void) {
              * draw to a deformer stack that keeps none of its polygons; its draw then indexes the empty array
              * (VFX+0x15c380). _MTLDevice's answer is NO, and no Mac's is. The encoder draws the patches. */
             {"supportsTessellation", (IMP)xcmDev_yes, "B16@0:8"},
+            {"maxTessellationFactor", (IMP)xcmDev_maxTessellationFactor, "Q16@0:8"},
             {"supportsDepthClipMode", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsTextureCubeArray", (IMP)xcmDev_yes, "B16@0:8"},
             {"supportsNonUniformThreadgroupSize", (IMP)xcmDev_yes, "B16@0:8"},

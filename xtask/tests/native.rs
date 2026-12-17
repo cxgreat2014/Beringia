@@ -679,6 +679,16 @@ mod tessellation {
         assert!(src.contains("{\"supportsTessellation\", (IMP)xcmDev_yes, \"B16@0:8\"},"));
     }
 
+    /// VFX's tessellator copies the device's limit into the pipeline descriptor, whose setter refuses _MTLDevice's 0
+    /// ("validateMaxTessellationFactor", abort under -[MTLRenderPipelineDescriptorInternal setMaxTessellationFactor:],
+    /// run 20261217-161715). A Mac's limit is 64.
+    #[test]
+    fn the_device_states_the_largest_factor() {
+        let src = read(PLUGIN);
+        assert!(src.contains("static NSUInteger xcmDev_maxTessellationFactor(id, SEL) { return 64; }"));
+        assert!(src.contains("{\"maxTessellationFactor\", (IMP)xcmDev_maxTessellationFactor, \"Q16@0:8\"},"));
+    }
+
     #[test]
     fn the_pipeline_passes_the_tessellation_state_of_the_descriptor() {
         let src = read(PLUGIN);
