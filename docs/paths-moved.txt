@@ -323,3 +323,5 @@ docs/research/2026-12-08-boot-speed.md docs/research/2026-12-09-boot-speed.md
 gpu/dxg/src/xnu_m2v.h gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h
 # 2026-12-16, 5e0aac18b8: chore(experiments): experiments/windows-display removed (the user's decision; ADR 0015, step 9b).
 experiments/windows-display/ - 5e0aac18b8
+# 2026-12-16, 1bb4f7b6a0: test: scripts_lib_copy.py removed with test_artifacts.py, its last user; tests/tools/ is empty (ADR 0015, step 9b).
+tests/tools/ - 1bb4f7b6a0
