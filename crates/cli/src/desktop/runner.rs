@@ -221,6 +221,10 @@ pub fn cmd_status(instance: u32, as_json: bool) -> i32 {
 /// the run itself.
 pub const STOP_WAIT: Duration = Duration::from_secs(120);
 
+/// What ends a run whose desktop died, as this program's own commands, in order: the run, then its network (which a
+/// living desktop takes down itself, after the harvest).
+pub const FORCE: [&[&str]; 2] = [&["stop", "--run"], &["net", "down"]];
+
 /// After the desktop run was asked to end: wait (every `step`, up to `wait`) until the instance's modules are gone;
 /// when they stay (the desktop's process died, and nothing is ending the run), `force` once, and look again.
 /// Ok(false): the run ended by itself; Ok(true): the force ended it.
@@ -283,13 +287,19 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
     let ended = settle(
         &mut || modules_loaded(instance),
         &mut || {
-            Command::new(std::env::current_exe().unwrap_or_else(|_| "beringia".into()))
-                .args(["stop", "--run"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
+            let run = |args: &[&str]| {
+                Command::new(std::env::current_exe().unwrap_or_else(|_| "beringia".into()))
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+            let ended = run(FORCE[0]);
+            // whether or not the run ended: nothing else takes this network down
+            run(FORCE[1]);
+            ended
         },
         if desktop_lives { STOP_WAIT } else { Duration::ZERO },
         Duration::from_secs(1),
@@ -578,5 +588,12 @@ mod tests {
             r.as_ref().is_err_and(|e| e.starts_with("macOS is still running")),
             "{r:?}"
         );
+    }
+    /// A run whose desktop died has its network still up (the desktop takes it down after the harvest): the forced
+    /// end takes it down too, or its dnsmasq holds the address at the next boot (runq
+    /// 20261217-085949-login-swap-image left one, and the next distribution's net up failed on it).
+    #[test]
+    fn the_forced_end_takes_the_network_down_too() {
+        assert_eq!(FORCE, [&["stop", "--run"][..], &["net", "down"][..]]);
     }
 }
