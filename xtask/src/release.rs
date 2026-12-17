@@ -239,6 +239,12 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             build.join("tools/audio/BeringiaAudio.driver"),
             "build/tools/audio/BeringiaAudio.driver".into(),
         ),
+        // the agent in macOS beringia desktop writes into the run's disk (cargo xtask macos); without it the desktop
+        // does not start (a fresh install from 0.1.0's first package, 2026-12-17)
+        (
+            build.join("macos/beringia-displays-agent"),
+            "build/macos/beringia-displays-agent".into(),
+        ),
         // the daemons a run starts on Linux (crates/audiod, crates/fsd; cargo xtask build --release), where
         // scripts/lib/env.sh's BERINGIA_AUDIOD and BERINGIA_FSD look for them
         (

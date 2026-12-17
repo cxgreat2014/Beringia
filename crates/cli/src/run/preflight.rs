@@ -378,6 +378,7 @@ mod tests {
             "windows",
             "audio-hal",
             "chand",
+            "displays-agent",
         ]);
         let golden = t.golden("system.warm.img");
         let (ok, err) = t.run("display-acceptance", DISPLAY_ARGS, &golden, Host::default(), false);
@@ -406,7 +407,8 @@ mod tests {
                 "gpud",
                 "windows",
                 "audio-hal",
-                "chand"
+                "chand",
+                "displays-agent",
             ]
         );
     }

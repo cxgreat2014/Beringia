@@ -194,6 +194,24 @@ pub fn builtin() -> Registry {
             "{build}/fs",
             &[],
         ),
+        // the agent in macOS that the desktop's borderless and windows-only modes talk to (crates/displays-agent, for
+        // x86_64-apple-darwin): beringia desktop writes it into the run's disk and refuses to start without it; a release
+        // ships it built
+        artifact(
+            "displays-agent",
+            &["cargo", "xtask", "macos"],
+            &["beringia-displays-agent"],
+            &[
+                "crates/displays-agent",
+                "crates/displays",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
+            ],
+            "{build}/macos",
+            &[],
+        ),
         // the desktop's window and the window surfaces (crates/windows), the relay (crates/relay), the formats they
         // read (crates/wire, crates/abi from native/include), the frame dump's format (crates/shots)
         artifact(
@@ -230,6 +248,7 @@ pub const GATES: [(&str, &[&str]); 6] = [
             "windows",
             "audio-hal",
             "chand",
+            "displays-agent",
         ],
     ),
     // tests/e2e/chrome-desktop.sh and tests/stress/desktop-30min.sh (beringia demo chrome)
@@ -417,7 +436,8 @@ mod tests {
                 "gpud",
                 "windows",
                 "audio-hal",
-                "chand"
+                "chand",
+                "displays-agent"
             ]
         );
         assert_eq!(order(&s(&["nope"]), &r).unwrap_err(), "unknown artifact: nope");

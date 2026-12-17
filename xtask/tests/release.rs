@@ -124,6 +124,9 @@ fn the_prebuilt_part_is_the_display_gates_artifacts() {
         "build/windows",
         "build/tools/beringia/beringia-chand",
         "build/tools/audio/BeringiaAudio.driver",
+        // what beringia desktop refuses to start without (crates/cli/src/desktop/desktop.rs), besides the bundle,
+        // the console daemon and the sound card above: a fresh install from 0.1.0's first package lacked it
+        "build/macos/beringia-displays-agent",
         "build/target/release/beringia-audiod",
         "build/target/release/beringia-fsd",
         "work/deps/apfsprogs",
