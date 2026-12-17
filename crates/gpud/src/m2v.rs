@@ -360,6 +360,51 @@ const _: () = {
     ][::core::mem::offset_of!(Xm2vStageInDesc, layouts) - 512usize];
 };
 #[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct Xm2vTessellationDesc {
+    pub present: u32,
+    pub max_tessellation_factor: u32,
+    pub partition_mode: u32,
+    pub factor_format: u32,
+    pub factor_step_function: u32,
+    pub output_winding_order: u32,
+    pub control_point_index_type: u32,
+    pub factor_scale_enabled: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of Xm2vTessellationDesc",
+    ][::core::mem::size_of::<Xm2vTessellationDesc>() - 32usize];
+    [
+        "Alignment of Xm2vTessellationDesc",
+    ][::core::mem::align_of::<Xm2vTessellationDesc>() - 4usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::present",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, present) - 0usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::max_tessellation_factor",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, max_tessellation_factor) - 4usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::partition_mode",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, partition_mode) - 8usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_format",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_format) - 12usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_step_function",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_step_function) - 16usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::output_winding_order",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, output_winding_order) - 20usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::control_point_index_type",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, control_point_index_type) - 24usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_scale_enabled",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_scale_enabled) - 28usize];
+};
+#[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct Xm2vRenderPipelineDesc {
     pub vertex_function: *mut Xm2vFunction,
@@ -381,12 +426,13 @@ pub struct Xm2vRenderPipelineDesc {
     pub vertex_attribute_count: u32,
     pub vertex_layouts: *const Xm2vVertexLayout,
     pub vertex_layout_count: u32,
+    pub tessellation: Xm2vTessellationDesc,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of Xm2vRenderPipelineDesc",
-    ][::core::mem::size_of::<Xm2vRenderPipelineDesc>() - 720usize];
+    ][::core::mem::size_of::<Xm2vRenderPipelineDesc>() - 752usize];
     [
         "Alignment of Xm2vRenderPipelineDesc",
     ][::core::mem::align_of::<Xm2vRenderPipelineDesc>() - 8usize];
@@ -460,6 +506,9 @@ const _: () = {
     [
         "Offset of field: Xm2vRenderPipelineDesc::vertex_layout_count",
     ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_layout_count) - 712usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::tessellation",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, tessellation) - 716usize];
 };
 impl Default for Xm2vRenderPipelineDesc {
     fn default() -> Self {
@@ -1517,6 +1566,46 @@ unsafe extern "C" {
         index_offset: u64,
         instance_count: u64,
         base_vertex: i64,
+        base_instance: u64,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn xm2v_render_encoder_set_tessellation_factor_buffer(
+        enc: *mut Xm2vRenderEncoder,
+        buf: *mut Xm2vBuffer,
+        offset: u64,
+        instance_stride: u64,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn xm2v_render_encoder_set_tessellation_factor_scale(
+        enc: *mut Xm2vRenderEncoder,
+        scale: f32,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn xm2v_render_encoder_draw_patches(
+        enc: *mut Xm2vRenderEncoder,
+        control_points: u64,
+        patch_start: u64,
+        patch_count: u64,
+        patch_index_buf: *mut Xm2vBuffer,
+        patch_index_offset: u64,
+        instance_count: u64,
+        base_instance: u64,
+    ) -> bool;
+}
+unsafe extern "C" {
+    pub fn xm2v_render_encoder_draw_indexed_patches(
+        enc: *mut Xm2vRenderEncoder,
+        control_points: u64,
+        patch_start: u64,
+        patch_count: u64,
+        patch_index_buf: *mut Xm2vBuffer,
+        patch_index_offset: u64,
+        control_point_index_buf: *mut Xm2vBuffer,
+        control_point_index_offset: u64,
+        instance_count: u64,
         base_instance: u64,
     ) -> bool;
 }
