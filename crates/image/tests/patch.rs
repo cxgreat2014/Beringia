@@ -381,3 +381,20 @@ fn a_grant_needs_the_database_and_its_table_and_spans_keeps_the_other_preference
     assert_eq!(v.get("spans-displays"), Some(&plist::Value::Boolean(true)));
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// fs-mount and windows-share: the folders are the image's account's (the one its user made, or the warmed image's
+/// beringia) unless one is named; none yet is an error that says when to come back.
+#[test]
+fn the_folders_are_the_images_accounts_unless_one_is_named() {
+    use beringia_image::patch::folders_user;
+    let who = Owner { uid: 501, gid: 20 };
+    assert_eq!(folders_user(None, Some(("ada".to_string(), who))).unwrap(), "ada");
+    assert_eq!(
+        folders_user(Some("grace".to_string()), Some(("ada".to_string(), who))).unwrap(),
+        "grace"
+    );
+    assert_eq!(folders_user(Some("grace".to_string()), None).unwrap(), "grace");
+    let e = folders_user(None, None).unwrap_err();
+    assert!(e.contains("no account in the image yet"), "{e}");
+    assert!(e.contains("finish macOS's setup"), "{e}");
+}

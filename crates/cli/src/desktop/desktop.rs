@@ -101,11 +101,15 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
 /// The phases watcher's arguments. Where the user sets macOS up (account mode `own`) the time limit ends when
 /// WindowServer runs: macOS's own setup, and its login window after it, take as long as the person at them does, and
 /// a boot ended for being slow there would end their setup. The ready-made account logs in by itself: its boot keeps
-/// the limit to the desktop.
-pub fn phases_args(timeout: &str, account_mode: &str) -> Vec<String> {
+/// the limit to the desktop. `making_disk`: this start makes the system disk first (a copy of the golden image, as
+/// long as the disk it is on takes), so the limit counts from the modules' load.
+pub fn phases_args(timeout: &str, account_mode: &str, making_disk: bool) -> Vec<String> {
     let mut a = vec!["phases".to_string(), "--timeout".to_string(), timeout.to_string()];
     if account_mode == "own" {
         a.push("--wait-for-setup".into());
+    }
+    if making_disk {
+        a.push("--limit-from-modules".into());
     }
     a
 }
@@ -354,7 +358,11 @@ fn go(
         .args(["-u", owner, "--"])
         .arg(exe())
         .args(["-i", &run.bi.to_string()])
-        .args(phases_args(timeout, var(env, "BERINGIA_ACCOUNT_MODE")))
+        .args(phases_args(
+            timeout,
+            var(env, "BERINGIA_ACCOUNT_MODE"),
+            var(env, "BERINGIA_DISK_MODE") == "file" && !crate::run::disk::system_path(env).is_file(),
+        ))
         .stdin(Stdio::null())
         .stdout(Stdio::from(w))
         .stderr(Stdio::from(w2))
@@ -554,11 +562,21 @@ mod tests {
     #[test]
     fn the_boot_has_no_time_limit_at_macoss_setup_where_the_user_sets_it_up() {
         assert_eq!(
-            phases_args("600", "own"),
+            phases_args("600", "own", false),
             ["phases", "--timeout", "600", "--wait-for-setup"]
         );
-        assert_eq!(phases_args("600", "ready"), ["phases", "--timeout", "600"]);
-        assert_eq!(phases_args("45", ""), ["phases", "--timeout", "45"]);
+        assert_eq!(phases_args("600", "ready", false), ["phases", "--timeout", "600"]);
+        assert_eq!(phases_args("45", "", false), ["phases", "--timeout", "45"]);
+    }
+
+    /// The first start copies the golden image into the system disk before any module is loaded; on a slow disk
+    /// that alone can pass the limit, which is for the boot.
+    #[test]
+    fn the_time_limit_counts_from_the_modules_when_the_system_disk_is_being_made() {
+        assert_eq!(
+            phases_args("600", "own", true),
+            ["phases", "--timeout", "600", "--wait-for-setup", "--limit-from-modules"]
+        );
     }
 
     #[test]

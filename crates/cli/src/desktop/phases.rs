@@ -191,8 +191,19 @@ fn g(s: f64) -> String {
     super::super::chan::mux::secs(s)
 }
 
-/// Watch instance's boot; the exit status. `wait_for_setup`: no time limit once WindowServer runs.
-pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, out: &mut dyn Write) -> i32 {
+/// WindowServer is ORDER[2]: past it, the next thing is a person's (macOS's setup, the login window).
+const PERSON: usize = 3;
+
+/// Whether the time limit holds before phase `done` is reached. `wait_for_setup`: none once WindowServer runs.
+/// `from_modules`: none before the modules are loaded either (the system disk is being made, and the limit then
+/// counts from the modules' load).
+pub fn limited(done: usize, wait_for_setup: bool, from_modules: bool) -> bool {
+    !(wait_for_setup && done >= PERSON) && !(from_modules && done == 0)
+}
+
+/// Watch instance's boot; the exit status. `wait_for_setup`: no time limit once WindowServer runs. `from_modules`:
+/// the limit counts from the modules' load, not from now.
+pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, from_modules: bool, out: &mut dyn Write) -> i32 {
     let sfx = if instance > 0 {
         instance.to_string()
     } else {
@@ -219,15 +230,13 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, out: &mut dyn Wr
         buf: Vec::new(),
         retry_at: Instant::now(),
     };
-    // WindowServer is ORDER[2]: past it, the next thing is a person's (macOS's setup, the login window)
-    const PERSON: usize = 3;
+    let mut limit_from = t0;
     let mut setup_said = false;
     let code = loop {
         if done == ORDER.len() {
             break 0;
         }
-        let limited = !(wait_for_setup && done >= PERSON);
-        if limited && t0.elapsed().as_secs_f64() > timeout {
+        if limited(done, wait_for_setup, from_modules) && limit_from.elapsed().as_secs_f64() > timeout {
             say(ORDER[done], "failed", &format!("not reached within {} s", g(timeout)));
             break 1;
         }
@@ -236,6 +245,9 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, out: &mut dyn Wr
             if host && xnu {
                 say(ORDER[done], "done", "");
                 done = 1;
+                if from_modules {
+                    limit_from = Instant::now();
+                }
             } else {
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -275,4 +287,29 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, out: &mut dyn Wr
     };
     guest.close();
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::limited;
+
+    #[test]
+    fn the_limit_holds_until_the_desktop_unless_a_person_is_at_macos() {
+        for done in 0..5 {
+            assert!(limited(done, false, false), "phase {done}");
+        }
+        // where the user sets macOS up: none once WindowServer runs
+        assert!(limited(2, true, false));
+        assert!(!limited(3, true, false));
+        assert!(!limited(4, true, false));
+    }
+
+    #[test]
+    fn no_limit_before_the_modules_while_the_system_disk_is_being_made() {
+        assert!(!limited(0, true, true));
+        assert!(!limited(0, false, true));
+        // the boot itself keeps it
+        assert!(limited(1, true, true));
+        assert!(limited(2, false, true));
+    }
 }

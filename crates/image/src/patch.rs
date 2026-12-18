@@ -236,6 +236,18 @@ pub fn session_user(found: Option<(String, Owner)>) -> String {
     }
 }
 
+/// Whose the shared folders are (`fs-mount`, `windows-share`): the one named, else the image's account (the one its
+/// user made, or the warmed image's beringia). None yet is an error: the folders are mounted for an account.
+pub fn folders_user(given: Option<String>, found: Option<(String, Owner)>) -> Result<String, String> {
+    match (given, found) {
+        (Some(u), _) => Ok(u),
+        (None, Some((name, _))) => Ok(name),
+        (None, None) => {
+            Err("no account in the image yet: finish macOS's setup in the window first, or name one with --user".into())
+        }
+    }
+}
+
 /// `chan-daemon`: PROGRAM (tools/beringia/build.sh's beringia-chand, a Mach-O) to /usr/local/libexec/beringia/ in the
 /// image and its LaunchDaemon org.beringia.chand; it holds /dev/beringia-chan (native/macos/kexts/BeringiaChannel) and
 /// runs what Linux's beringia asks for, a session that names no user as `user` (the golden image's account). Its log

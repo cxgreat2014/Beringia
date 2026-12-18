@@ -34,7 +34,7 @@ A person who installs macOS expects macOS's own first start: choose a language, 
 - The per-account patches of a start (the displays agent's grant and its Spaces preference, the channel's default
   session) do not name the account: they find the first account with uid 501 or more on the disk, and do nothing
   while there is none; a record that cannot be read is passed over. The folders' patches (`image patch fs-mount`,
-  `windows-share`) still take `beringia` unless told the account.
+  `windows-share`) take the image's account too, and refuse while there is none.
 - `beringia doctor` checks the mode's image, and in `own` mode says where the system disk stands: not made yet, being
   set up, set up (a mark beside the disk, written when a start of it reaches the desktop).
 
@@ -61,6 +61,11 @@ login window, took the password and reached the desktop (run `20261217-163705`).
 
 - A new install's setup is shorter by the warm-up, and the first-login work the warm-up used to absorb (ADR 0013)
   now happens once in front of the user, after they make their account.
+- The golden image stays needed after the system disk is made: every start's image patch reads macOS's System volume
+  from it (the disk's own cannot be mounted beside its Data volume). A start without it says so and how to make it
+  again (`beringia setup --only image.prepare`); the disk is kept.
+- The first start's copy of the golden image is outside the boot's time limit: the limit counts from the modules'
+  load on that start.
 - The user's system is a 40 GiB sparse file beside the golden image; the first start refuses, with the figures, when
   the file system has too little free for it.
 - The acceptance gates, the development trees and `beringia image warm` stay on `ready` mode: a boot that must reach

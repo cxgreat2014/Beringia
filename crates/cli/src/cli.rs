@@ -139,6 +139,10 @@ enum Command {
         /// entry asks for where the user sets macOS up)
         #[arg(long)]
         wait_for_setup: bool,
+        /// The limit counts from the modules' load: before it the system disk is being made (the first start of an
+        /// install whose user sets macOS up)
+        #[arg(long)]
+        limit_from_modules: bool,
         /// Print what macOS is asked to run, and end
         #[arg(long)]
         print_guest: bool,
@@ -928,9 +932,9 @@ enum PatchCommand {
     },
     /// beringia-mount, which mounts BeringiaFS's drives at boot, as the LaunchDaemon org.beringia.fs: PROGRAM DRIVE... MNT
     FsMount {
-        /// Whose the mounted drives are
-        #[arg(long, default_value = "beringia")]
-        user: String,
+        /// Whose the mounted drives are (default: the image's account)
+        #[arg(long)]
+        user: Option<String>,
         /// tools/fs/build.sh's beringia-mount
         program: PathBuf,
         /// The drives, then the mounted volume
@@ -939,9 +943,9 @@ enum PatchCommand {
     },
     /// The Windows folders beringia-share.sh shares, mounted at boot (LaunchDaemon org.beringia.windows-share)
     WindowsShare {
-        /// Whose the mounted folders are (the account must exist)
-        #[arg(long, default_value = "beringia")]
-        user: String,
+        /// Whose the mounted folders are (default: the image's account; it must exist)
+        #[arg(long)]
+        user: Option<String>,
         /// share-mount.sh (default: the tree's tools/net/share-mount.sh)
         #[arg(long)]
         script: Option<PathBuf>,
@@ -1096,6 +1100,7 @@ pub fn main() -> ExitCode {
         Command::Phases {
             timeout,
             wait_for_setup,
+            limit_from_modules,
             print_guest,
         } => {
             if print_guest {
@@ -1106,6 +1111,7 @@ pub fn main() -> ExitCode {
                     instance(cli.instance),
                     timeout,
                     wait_for_setup,
+                    limit_from_modules,
                     &mut std::io::stdout(),
                 ) as u8))
             }
@@ -1626,6 +1632,10 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
         PatchCommand::ProbeDaemon { words } => jobs::probe_daemon(&jobs::Probe::parse(&words)?, patch::ROOT)?.1,
         PatchCommand::FsMount { user, program, words } => {
             let (mount, drives) = words.split_last().ok_or("no mount point")?;
+            let user = match user {
+                Some(u) => u,
+                None => patch::folders_user(None, account::find(Path::new(mount))?)?,
+            };
             jobs::fs_mount(&program, drives, Path::new(mount), &user, patch::ROOT)?
         }
         PatchCommand::WindowsShare {
@@ -1635,6 +1645,10 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
             mount,
         } => {
             let script = script.unwrap_or_else(|| settings::repo_root().join("tools/net/share-mount.sh"));
+            let user = match user {
+                Some(u) => u,
+                None => patch::folders_user(None, account::find(&mount)?)?,
+            };
             jobs::windows_share(&conf, &script, &mount, &user, patch::ROOT, None)?
         }
         PatchCommand::LaunchdDisabled {

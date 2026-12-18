@@ -77,5 +77,18 @@ fn the_moved_patches_take_their_old_words() {
     assert!(err.contains("no account beringia"), "{err}");
     let (code, err) = beringia(&["image", "patch", "fs-mount", "/p", "Work", "/nonexistent"]);
     assert_eq!(code, Some(1), "{err}");
+    // the folders are the image's account's, and this image has none
+    assert!(err.contains("no account in the image yet"), "{err}");
+    let (code, err) = beringia(&[
+        "image",
+        "patch",
+        "fs-mount",
+        "--user",
+        "ada",
+        "/p",
+        "Work",
+        "/nonexistent",
+    ]);
+    assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("no program /p"), "{err}");
 }
