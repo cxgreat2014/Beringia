@@ -125,6 +125,11 @@ pub fn phases_args(timeout: &str, account_mode: &str, making_disk: bool) -> Vec<
     a
 }
 
+/// Whether this start makes the system disk first: the file mode, and no file yet.
+pub fn makes_disk(disk: Option<&str>, exists: bool) -> bool {
+    disk == Some("file") && !exists
+}
+
 /// The disk a desktop run boots (BERINGIA_DISK_MODE), None for the run's own snapshot of the golden image: a
 /// configured system disk (`disk.uuid`) is the `device`; else an install whose user sets macOS up (account mode `own`)
 /// boots its `file`, $BERINGIA_WORK/system/macos.img, so that what the user set up is there at the next start.
@@ -372,7 +377,7 @@ fn go(
         .args(phases_args(
             timeout,
             var(env, "BERINGIA_ACCOUNT_MODE"),
-            var(env, "BERINGIA_DISK_MODE") == "file" && !crate::run::disk::system_path(env).is_file(),
+            makes_disk(disk, crate::run::disk::system_path(env).is_file()),
         ))
         .stdin(Stdio::null())
         .stdout(Stdio::from(w))
@@ -620,6 +625,15 @@ mod tests {
             Some("device")
         );
         assert_eq!(disk_mode("", "own"), Some("file"));
+        // the start that makes that file: the one before it exists (the desktop entry's own mode, which no
+        // BERINGIA_DISK_MODE in the settings says)
+        assert!(makes_disk(disk_mode("", "own"), false));
+        assert!(!makes_disk(disk_mode("", "own"), true));
+        assert!(!makes_disk(
+            disk_mode("6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", "own"),
+            false
+        ));
+        assert!(!makes_disk(disk_mode("", "ready"), false));
         // the ready-made account: every run a snapshot of the warmed image, as before
         assert_eq!(disk_mode("", "ready"), None);
         assert_eq!(disk_mode("", ""), None);
