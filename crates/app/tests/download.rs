@@ -96,3 +96,21 @@ fn a_fetch_goes_on_from_what_is_there_and_is_checked() {
         .contains("digest"));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// A file shorter than the item (the drive filled, the PC slept) is never taken for the download.
+#[test]
+fn a_short_file_is_not_done() {
+    let d = dir("short");
+    let body = b"0123456789";
+    let item = Item {
+        name: "short".into(),
+        url: "http://127.0.0.1:9/none".into(),
+        size: body.len() as u64 * 2,
+        digest: "sha1:0000000000000000000000000000000000000000".into(),
+        file: "short.bin".into(),
+        agent: String::new(),
+    };
+    std::fs::write(d.join("short.bin"), body).unwrap();
+    let mut f = Fetch::new(item, &d);
+    assert_eq!(f.poll(), State::Paused { done: 10, total: 20 });
+}

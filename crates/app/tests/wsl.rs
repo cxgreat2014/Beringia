@@ -410,3 +410,127 @@ fn the_first_start_step_says_macos_asks_to_be_set_up() {
     assert!(t(Lang::En).step3_hint.contains("set it up in its window"));
     assert!(t(Lang::Zh).step3_hint.contains("在窗口里完成 macOS 的设置"));
 }
+
+// --- the first-run install's last stage: `beringia setup --json` (plan 2026-12-18-first-run-install, Task 4) ---
+
+#[test]
+fn a_setup_line_is_a_tenth_of_the_setup_stage() {
+    use beringia_app::backend::wsl::parse_setup_line;
+    let l = parse_setup_line(r#"{"step": "xnu.build", "state": "running", "progress": 0.5, "message": "compiling"}"#)
+        .unwrap();
+    assert_eq!((l.stage.as_str(), l.state.as_str()), ("setup", "running"));
+    assert!((l.progress - 0.45).abs() < 0.001, "{}", l.progress);
+    assert_eq!(l.message, "xnu.build: compiling");
+    // a step that ended is its whole tenth, and the stage goes on
+    let l = parse_setup_line(
+        r#"{"step": "runtime.link", "state": "skipped", "progress": 1.0, "message": "inputs and output unchanged"}"#,
+    )
+    .unwrap();
+    assert_eq!(l.state, "running");
+    assert!((l.progress - 0.1).abs() < 0.001);
+}
+
+#[test]
+fn the_last_step_done_is_the_stage_done() {
+    use beringia_app::backend::wsl::parse_setup_line;
+    for step in ["image.prepare", "image.warm"] {
+        for state in ["done", "skipped"] {
+            let l = parse_setup_line(&format!(
+                r#"{{"step": "{step}", "state": "{state}", "progress": 1.0, "message": "{step} complete"}}"#
+            ))
+            .unwrap();
+            assert_eq!((l.state.as_str(), l.progress), ("done", 1.0), "{step} {state}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_step_is_the_stage_failed_with_its_reason() {
+    use beringia_app::backend::wsl::parse_setup_line;
+    let l = parse_setup_line(
+        r#"{"step": "kdk.import", "state": "failed", "progress": 0.0, "message": "KDK build mismatch: found 25A353, expected 25F80"}"#,
+    )
+    .unwrap();
+    assert_eq!(l.state, "failed");
+    assert_eq!(
+        l.message,
+        "kdk.import: KDK build mismatch: found 25A353, expected 25F80"
+    );
+}
+
+#[test]
+fn a_line_that_is_not_json_is_none() {
+    use beringia_app::backend::wsl::parse_setup_line;
+    assert_eq!(parse_setup_line("make: Entering directory"), None);
+    assert_eq!(parse_setup_line(""), None);
+}
+
+/// The panel does not link the CLI: its copy of setup's step order is checked against setup's source.
+#[test]
+fn the_setup_steps_are_setup_s() {
+    use beringia_app::backend::wsl::SETUP_STEPS;
+    let src =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cli/src/install/setup.rs")).unwrap();
+    let from = src.find("const COMMON: [&str; 9] = [").expect("setup.rs's COMMON");
+    let body = &src[from..from + src[from..].find("];").unwrap()];
+    let theirs: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
+    assert_eq!(theirs, SETUP_STEPS);
+}
+
+#[test]
+fn setup_lines_stream_through_the_fixture() {
+    use beringia_app::backend::wsl::setup_lines;
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-beringia.sh");
+    let c = WslCommand {
+        distro: None,
+        cli: cli.to_string_lossy().into_owned(),
+    };
+    let mut lines = Vec::new();
+    let r = setup_lines(
+        c.command(&["setup", "--json", "--kdk-file", "/k.dmg", "--update-file", "/u.zip"]),
+        &mut |l| lines.push(l),
+    );
+    assert_eq!(r, Ok(()));
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0].message, "runtime.link: starting runtime.link /k.dmg /u.zip");
+    assert_eq!(lines[2].state, "done");
+    // a setup that ends badly without saying which step: what it wrote last on stderr
+    let mut none = Vec::new();
+    let r = setup_lines(c.command(&["setup", "--json", "--only", "broken"]), &mut |l| {
+        none.push(l)
+    });
+    assert_eq!(r, Err("sudo: a password is required".to_string()));
+    assert!(none.is_empty());
+}
+
+/// The key reaches the distribution on standard input, never as an argument.
+#[test]
+fn the_key_s_script_takes_it_from_standard_input() {
+    use beringia_app::backend::wsl::{key_script, KEY_FILE};
+    let dir = std::env::temp_dir().join(format!("beringia-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = "k".repeat(64);
+    assert!(!key_script().contains(&key));
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", key_script()])
+        .env("HOME", &dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let file = dir.join(KEY_FILE);
+    // the script says where the key is: the path the configuration is given
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), file.to_string_lossy());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), key);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

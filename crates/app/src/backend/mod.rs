@@ -11,6 +11,7 @@ use crate::model::updates::Updates;
 use crate::model::Action;
 
 pub mod fake;
+pub mod install;
 pub mod wsl;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

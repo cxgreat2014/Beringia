@@ -17,6 +17,17 @@ config)
 	set) echo "$3=$4" >> "${TMPDIR:-/tmp}/fake-beringia-set-$PPID.log" ;;
 	esac ;;
 exec) [ "$*" = "exec -n -- /usr/bin/sw_vers" ] && printf 'ProductName:\t\tmacOS\nProductVersion:\t\t26.5.1\nBuildVersion:\t\t25F80\n' ;;
+setup)
+	if [ "$3" = --only ]; then
+		echo "noise" >&2
+		echo "sudo: a password is required" >&2
+		exit 1
+	fi
+	echo "{\"step\": \"runtime.link\", \"state\": \"running\", \"progress\": 0.0, \"message\": \"starting runtime.link $4 $6\"}"
+	echo 'make: not a JSON line'
+	echo '{"step": "runtime.link", "state": "done", "progress": 1.0, "message": "runtime.link complete"}'
+	echo '{"step": "image.prepare", "state": "done", "progress": 1.0, "message": "image.prepare complete"}'
+	;;
 stop) echo '{"state": "stopped", "run_id": "", "instance": 0}' ;;
 *) echo "fake-beringia: $*" >&2; exit 2 ;;
 esac

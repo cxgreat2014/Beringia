@@ -65,3 +65,312 @@ fn enough_says_what_is_missing() {
     assert_eq!(enough(NEED_FREE), Ok(()));
     assert_eq!(enough(NEED_FREE - 5), Err(5));
 }
+
+// --- the stages (backend/install.rs `run`) against a machine that is a script ---
+
+use beringia_app::backend::install::{run, Host, Request, PAUSED};
+use beringia_app::install::wsl_text;
+use beringia_app::model::install::Line;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+const K: &str = "6.18.58.1-microsoft-standard-WSL2";
+
+struct Scripted {
+    calls: RefCell<Vec<String>>,
+    kernel: Option<String>,
+    distro: bool,
+    free: u64,
+    reserved: u32,
+    has_key: bool,
+    /// the call that fails, and what it says
+    fail: Option<(&'static str, &'static str)>,
+}
+
+impl Scripted {
+    fn empty() -> Scripted {
+        Scripted {
+            calls: RefCell::new(Vec::new()),
+            kernel: Some(K.into()),
+            distro: false,
+            free: 281 << 30,
+            reserved: 0,
+            has_key: false,
+            fail: None,
+        }
+    }
+    fn call(&self, name: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push(name.into());
+        match self.fail {
+            Some((n, why)) if n == name => Err(why.into()),
+            _ => Ok(()),
+        }
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Host for Scripted {
+    fn kernel(&self) -> Option<String> {
+        self.kernel.clone()
+    }
+    fn has_distro(&self, _: &str) -> bool {
+        self.distro
+    }
+    fn free(&self, _: &Path) -> Result<u64, String> {
+        Ok(self.free)
+    }
+    fn fetch_runtime(&self, kernel: &str, to: &Path, progress: &mut dyn FnMut(f32, String)) -> Result<PathBuf, String> {
+        self.call("fetch_runtime")?;
+        progress(0.5, "half".into());
+        Ok(to.join(format!("beringia-runtime-0.1.0-wsl{kernel}.tar.zst")))
+    }
+    fn import(&self, _: &str, _: &Path, package: &Path) -> Result<(), String> {
+        self.call(&format!("import {}", package.file_name().unwrap().to_string_lossy()))
+    }
+    fn reserved_gib(&self) -> u32 {
+        self.reserved
+    }
+    fn reserve(&self, _: &str, gib: u32) -> Result<(), String> {
+        self.call(&format!("reserve {gib}"))
+    }
+    fn download(&self, dir: &Path, _: &mut dyn FnMut(f32, String)) -> Result<(PathBuf, PathBuf), String> {
+        self.call("download")?;
+        Ok((dir.join("kdk.dmg"), dir.join("update.zip")))
+    }
+    fn store_key(&self, _: &str, key: &Key) -> Result<(), String> {
+        self.call(&format!("store_key {}", key.expose().len()))
+    }
+    fn has_key(&self, _: &str) -> bool {
+        self.has_key
+    }
+    fn setup(&self, _: &str, kdk: &Path, update: &Path, line: &mut dyn FnMut(Line)) -> Result<(), String> {
+        self.call(&format!(
+            "setup {} {}",
+            kdk.file_name().unwrap().to_string_lossy(),
+            update.file_name().unwrap().to_string_lossy()
+        ))?;
+        line(Line::new("setup", "running", 0.45, "xnu.build: compiling"));
+        Ok(())
+    }
+}
+
+fn request(key: bool) -> Request {
+    Request {
+        dir: PathBuf::from("/x/Beringia 测试"),
+        distro: "Beringia".into(),
+        key: key.then(|| Key::parse(&"k".repeat(64)).unwrap()),
+        package: None,
+    }
+}
+
+fn go(req: &Request, host: &Scripted) -> (bool, Vec<Line>) {
+    let mut lines = Vec::new();
+    let ok = run(req, host, &mut |l| lines.push(l));
+    (ok, lines)
+}
+
+/// each stage's last state, in order
+fn ends(lines: &[Line]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for l in lines {
+        match out.iter_mut().find(|x| x.0 == l.stage) {
+            Some(x) => x.1 = l.state.clone(),
+            None => out.push((l.stage.clone(), l.state.clone())),
+        }
+    }
+    out
+}
+
+#[test]
+fn the_stages_run_in_order_on_an_empty_machine() {
+    let h = Scripted::empty();
+    let (ok, lines) = go(&request(true), &h);
+    assert!(ok);
+    assert_eq!(
+        h.calls(),
+        [
+            "fetch_runtime",
+            &format!("import beringia-runtime-0.1.0-wsl{K}.tar.zst"),
+            "reserve 8",
+            "store_key 64",
+            "download",
+            "setup kdk.dmg update.zip"
+        ]
+    );
+    let e = ends(&lines);
+    assert_eq!(
+        e.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+        beringia_app::model::install::STAGES
+    );
+    assert!(e.iter().all(|x| x.1 == "done"), "{e:?}");
+    // every stage says it began before it says it ended
+    assert_eq!(lines[0], Line::new("runtime.fetch", "running", 0.0, ""));
+    assert!(lines
+        .iter()
+        .any(|l| l.stage == "runtime.fetch" && l.progress == 0.5 && l.message == "half"));
+    assert!(lines
+        .iter()
+        .any(|l| l.stage == "setup" && l.message == "xnu.build: compiling"));
+    assert!(
+        lines.iter().all(|l| !l.message.contains("kkkk")),
+        "the key is in no line"
+    );
+}
+
+#[test]
+fn a_machine_with_the_distribution_and_the_reservation_skips_three_stages() {
+    let h = Scripted {
+        distro: true,
+        reserved: 8,
+        free: 1 << 30, // an install that is there is not asked for room again
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(ok);
+    assert_eq!(h.calls(), ["store_key 64", "download", "setup kdk.dmg update.zip"]);
+    let e = ends(&lines);
+    assert_eq!(e.iter().filter(|x| x.1 == "skipped").count(), 3, "{e:?}");
+}
+
+#[test]
+fn a_drive_without_room_fails_before_anything_is_fetched() {
+    let h = Scripted {
+        free: 61 << 30,
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(!ok);
+    assert!(h.calls().is_empty());
+    let last = lines.last().unwrap();
+    assert_eq!((last.stage.as_str(), last.state.as_str()), ("runtime.fetch", "failed"));
+    assert!(
+        last.message.contains("61 GB") && last.message.contains("100 GB"),
+        "{}",
+        last.message
+    );
+}
+
+#[test]
+fn a_machine_without_wsl_is_told_what_to_run() {
+    let h = Scripted {
+        kernel: None,
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(!ok);
+    assert!(lines.last().unwrap().message.contains("wsl --install"));
+    assert!(h.calls().is_empty());
+}
+
+#[test]
+fn a_package_for_another_kernel_is_refused() {
+    let h = Scripted::empty();
+    let req = Request {
+        package: Some(PathBuf::from(
+            "/d/beringia-runtime-0.1.0-wsl6.6.87.2-microsoft-standard-WSL2.tar.zst",
+        )),
+        ..request(true)
+    };
+    let (ok, lines) = go(&req, &h);
+    assert!(!ok);
+    assert!(h.calls().is_empty());
+    let m = &lines.last().unwrap().message;
+    assert!(m.contains("6.6.87.2-microsoft-standard-WSL2") && m.contains(K), "{m}");
+}
+
+#[test]
+fn a_package_from_a_file_is_imported_without_a_fetch() {
+    let h = Scripted::empty();
+    let name = format!("beringia-runtime-0.1.0-wsl{K}.tar.zst");
+    let req = Request {
+        package: Some(PathBuf::from("/d").join(&name)),
+        ..request(true)
+    };
+    let (ok, _) = go(&req, &h);
+    assert!(ok);
+    assert_eq!(h.calls()[0], format!("import {name}"));
+}
+
+#[test]
+fn a_failed_download_stops_before_setup() {
+    let h = Scripted {
+        fail: Some(("download", "drive D: has 3 GB free; the downloads need 12 GB more")),
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(!ok);
+    assert_eq!(h.calls().last().unwrap(), "download");
+    let last = lines.last().unwrap();
+    assert_eq!((last.stage.as_str(), last.state.as_str()), ("downloads", "failed"));
+    assert!(last.message.contains("3 GB free"));
+}
+
+#[test]
+fn a_paused_download_is_paused_not_failed() {
+    let h = Scripted {
+        fail: Some(("download", PAUSED)),
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(!ok);
+    assert_eq!(lines.last().unwrap().state, "paused");
+}
+
+#[test]
+fn a_setup_that_fails_is_the_install_s_failure() {
+    let h = Scripted {
+        fail: Some(("setup kdk.dmg update.zip", "sudo: a password is required")),
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(true), &h);
+    assert!(!ok);
+    let last = lines.last().unwrap();
+    assert_eq!((last.stage.as_str(), last.state.as_str()), ("setup", "failed"));
+    assert_eq!(last.message, "sudo: a password is required");
+}
+
+#[test]
+fn a_retry_without_a_key_goes_on_when_the_key_is_there() {
+    let h = Scripted {
+        distro: true,
+        reserved: 8,
+        has_key: true,
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(false), &h);
+    assert!(ok);
+    assert_eq!(h.calls(), ["download", "setup kdk.dmg update.zip"]);
+    assert!(ends(&lines).contains(&("key".to_string(), "skipped".to_string())));
+}
+
+#[test]
+fn a_retry_without_a_key_fails_when_it_is_not() {
+    let h = Scripted {
+        distro: true,
+        reserved: 8,
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(false), &h);
+    assert!(!ok);
+    assert!(
+        h.calls().is_empty(),
+        "nothing is downloaded for an install that cannot be set up"
+    );
+    assert_eq!(lines.last().unwrap().message, "the key is missing: paste it again");
+}
+
+#[test]
+fn wsl_text_reads_both_encodings() {
+    let utf16: Vec<u8> = "Beringia\r\nUbuntu-24.04\r\n"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    assert_eq!(wsl_text(&utf16), "Beringia\r\nUbuntu-24.04\r\n");
+    assert_eq!(
+        wsl_text("内核版本: 6.18.58.1-1\n".as_bytes()),
+        "内核版本: 6.18.58.1-1\n"
+    );
+    assert_eq!(wsl_text(b""), "");
+}

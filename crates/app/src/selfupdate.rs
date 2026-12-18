@@ -35,6 +35,22 @@ pub fn runtime_asset(json: &str, version: &str, kernel: &str) -> Option<(String,
     Some((name, a.browser_download_url, a.size))
 }
 
+/// A release's file by its name: (URL, size), or None when the release has none of that name.
+pub fn asset(json: &str, name: &str) -> Option<(String, u64)> {
+    let r: Release = serde_json::from_str(json).ok()?;
+    let a = r.assets.into_iter().find(|a| a.name == name)?;
+    Some((a.browser_download_url, a.size))
+}
+
+/// Where the release of this version is asked for (the first-run install takes the runtime that was released with
+/// this program, not a newer one's): BERINGIA_RELEASES_URL as for [`latest_url`], else the tag's release.
+pub fn release_url(version: &str) -> String {
+    std::env::var("BERINGIA_RELEASES_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/tags/v{version}"))
+}
+
 /// The shell script (as root, in the distribution) that puts a runtime package's /opt/beringia in place of the
 /// running one: refused while macOS runs (a beringia_ module in `modules`, /proc/modules), unpacked beside it, checked
 /// (its RELEASE), then swapped; in the distribution itself (`root` "", a test's directory otherwise) the packages the

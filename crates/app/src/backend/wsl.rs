@@ -189,6 +189,133 @@ pub fn lists_runtime_distro(wsl_l_q: &[u8]) -> bool {
         .any(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0') == RUNTIME_DISTRO)
 }
 
+/// `beringia setup`'s steps before the image step, in its order (crates/cli/src/install/setup.rs COMMON; the panel
+/// does not link the CLI, and tests/wsl.rs checks this copy against that source). The tenth is image.prepare or
+/// image.warm.
+pub const SETUP_STEPS: [&str; 9] = [
+    "runtime.link",
+    "kdk.import",
+    "key.check",
+    "toolchain",
+    "xnu.build",
+    "kc.link",
+    "update.unpack",
+    "cryptexes",
+    "image.build",
+];
+
+/// One line of `beringia setup --json` as a line of the install's stage "setup": each step is a tenth of it; the
+/// image step's end is the stage's; a failed step is the stage failed, with the step's reason.
+pub fn parse_setup_line(line: &str) -> Option<crate::model::install::Line> {
+    use crate::model::install::Line;
+    #[derive(Deserialize)]
+    struct Step {
+        step: String,
+        state: String,
+        #[serde(default)]
+        progress: f32,
+        #[serde(default)]
+        message: String,
+    }
+    let s: Step = serde_json::from_str(line.trim()).ok()?;
+    let last = s.step == "image.prepare" || s.step == "image.warm";
+    let index = if last {
+        Some(SETUP_STEPS.len())
+    } else {
+        SETUP_STEPS.iter().position(|n| *n == s.step)
+    };
+    let over = s.state == "done" || s.state == "skipped";
+    let all = (SETUP_STEPS.len() + 1) as f32;
+    let progress = match index {
+        Some(i) if over => (i + 1) as f32 / all,
+        Some(i) => (i as f32 + s.progress.clamp(0.0, 1.0)) / all,
+        None => 0.0,
+    };
+    let state = match (s.state.as_str(), last && over) {
+        ("failed", _) => "failed",
+        (_, true) => "done",
+        _ => "running",
+    };
+    Some(Line::new(
+        "setup",
+        state,
+        if state == "failed" { 0.0 } else { progress },
+        format!("{}: {}", s.step, s.message),
+    ))
+}
+
+/// `beringia setup --json` (the command given) run to its end, each of its lines to `line`. Err: it ended badly;
+/// the reason is what it wrote last on stderr (sudo's question for a password, a missing program), else its exit.
+pub fn setup_lines(mut cmd: Command, line: &mut dyn FnMut(crate::model::install::Line)) -> Result<(), String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("beringia setup: {e}"))?;
+    // stderr is read beside stdout: a build writes a lot there
+    let err = child.stderr.take().map(|e| {
+        std::thread::spawn(move || {
+            let mut last = String::new();
+            for l in BufReader::new(e).lines().map_while(Result::ok) {
+                if !l.trim().is_empty() {
+                    last = l.trim().to_string();
+                }
+            }
+            last
+        })
+    });
+    if let Some(out) = child.stdout.take() {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(l) = parse_setup_line(&l) {
+                line(l);
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| format!("beringia setup: {e}"))?;
+    let last = err.and_then(|h| h.join().ok()).unwrap_or_default();
+    if status.success() {
+        Ok(())
+    } else if last.is_empty() {
+        Err(format!("beringia setup: exit {}", status.code().unwrap_or(-1)))
+    } else {
+        Err(last)
+    }
+}
+
+/// Where the user's key is kept in the distribution, under the home directory (setup's secrets folder).
+pub const KEY_FILE: &str = "beringia-work/secrets/dsmos-osk.txt";
+
+/// The shell commands that put what comes on standard input into [`KEY_FILE`], readable by its owner alone, and
+/// print the file's path. No quote and no `$`: wsl.exe hands the line to a shell of its own first.
+pub fn key_script() -> &'static str {
+    "umask 077; mkdir -p ~/beringia-work/secrets && cat > ~/beringia-work/secrets/dsmos-osk.txt && echo \
+     ~/beringia-work/secrets/dsmos-osk.txt"
+}
+
+/// The distribution an install makes: the one the panel was pointed at, else the runtime's own name.
+pub fn install_distro(c: &WslCommand) -> String {
+    c.distro.clone().unwrap_or_else(|| RUNTIME_DISTRO.to_string())
+}
+
+/// What Windows says about the machine now.
+#[cfg(windows)]
+fn host_event(c: &WslCommand) -> Event {
+    use super::install::Host as _;
+    let h = super::install::Windows {
+        pause: Arc::new(AtomicBool::new(false)),
+        cli: c.cli.clone(),
+    };
+    let kernel = h.kernel();
+    Event::Host(crate::model::install::Host {
+        wsl: kernel.is_some(),
+        distro: h.has_distro(&install_distro(c)),
+        kernel,
+        reserved_gib: h.reserved_gib(),
+        memory_gb: host_memory_gb(),
+    })
+}
+
 /// One line of `beringia macos install --json`.
 pub fn parse_install_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.trim()).ok().map(Event::MacosInstall)
@@ -428,6 +555,8 @@ pub struct WslBackend {
     waker: Waker,
     /// the installer's downloads: true to fetch, false to pause (downloads_loop)
     downloads: Sender<bool>,
+    /// set to stop the first-run install's downloads for now (backend/install.rs)
+    pause: Arc<AtomicBool>,
 }
 
 /// What wakes the window; empty until `set_waker`.
@@ -527,6 +656,9 @@ impl WslBackend {
                     let _ = t.send(s);
                 }
                 if since_doctor >= DOCTOR_EVERY {
+                    // after the first answer (or none) of beringia: the page asks both before it offers an install
+                    #[cfg(windows)]
+                    let _ = t.send(host_event(&c));
                     #[cfg(windows)]
                     let _ = t.send(Event::AudioOutputs {
                         names: beringia_windows::sound::win::output_devices(),
@@ -568,6 +700,7 @@ impl WslBackend {
             rx,
             waker,
             downloads,
+            pause: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1349,6 +1482,46 @@ impl Backend for WslBackend {
             }
             Action::PauseDownloads => {
                 let _ = self.downloads.send(false);
+                self.pause.store(true, Ordering::SeqCst);
+            }
+            #[cfg(windows)]
+            Action::Install { dir, key, package } => {
+                let (c, t, pause) = (self.cmd.clone(), self.tx.clone(), self.pause.clone());
+                pause.store(false, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let req = super::install::Request {
+                        dir: dir.into(),
+                        distro: install_distro(&c),
+                        key,
+                        package: package.map(Into::into),
+                    };
+                    let host = super::install::Windows {
+                        pause,
+                        cli: c.cli.clone(),
+                    };
+                    super::install::run(&req, &host, &mut |l| {
+                        let _ = t.send(Event::Install(l));
+                    });
+                    let _ = t.send(host_event(&c));
+                });
+            }
+            // only a distribution the panel was pointed at by name: never WSL's default one
+            #[cfg(windows)]
+            Action::Uninstall => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let line = match &c.distro {
+                        Some(name) => match super::install::unregister(name) {
+                            Ok(()) => format!("uninstall: {name} removed from WSL"),
+                            Err(e) => format!("uninstall: {e}"),
+                        },
+                        None => {
+                            "uninstall: this panel uses WSL's default distribution, which it does not remove".into()
+                        }
+                    };
+                    let _ = t.send(Event::Log { lines: vec![line] });
+                    let _ = t.send(host_event(&c));
+                });
             }
             Action::MoveDisk(_) | Action::GrowDisk(_) | Action::CompactDisk => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());

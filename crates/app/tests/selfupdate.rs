@@ -233,3 +233,22 @@ fn the_runtime_update_installs_what_the_new_runtime_lists() {
     let test = runtime_script("/tmp/p.tar.zst", "/tmp/root", "/tmp/modules");
     assert!(!test.contains("apt-get"), "{test}");
 }
+
+/// The first-run install takes its own version's release and finds a file in it by name.
+#[test]
+fn a_release_s_file_by_its_name() {
+    use beringia_app::selfupdate::{asset, release_url, REPO};
+    let json = r#"{"tag_name":"v1.2.0","assets":[{"name":"SHA256SUMS","browser_download_url":"https://x/SHA256SUMS","size":200}]}"#;
+    assert_eq!(
+        asset(json, "SHA256SUMS"),
+        Some(("https://x/SHA256SUMS".to_string(), 200))
+    );
+    assert_eq!(asset(json, "beringia-ui.exe"), None);
+    assert_eq!(asset(r#"{"message":"Not Found"}"#, "SHA256SUMS"), None);
+    if std::env::var_os("BERINGIA_RELEASES_URL").is_none() {
+        assert_eq!(
+            release_url("1.2.0"),
+            format!("https://api.github.com/repos/{REPO}/releases/tags/v1.2.0")
+        );
+    }
+}
