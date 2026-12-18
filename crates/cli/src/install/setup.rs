@@ -385,6 +385,28 @@ pub fn record_account(config: &Path, mode: &str, linux_cpus: u32) -> Result<(), 
     config::save(&c, config).map_err(|e| e.to_string())
 }
 
+/// A setup without --account: the mode found (what the configuration says, else `ready` where a warmed image is,
+/// else `own`) is written down where the configuration says nothing. Without this an install from before the choice
+/// is `ready` only while its warmed image exists, and the warm-up begins by removing that image. True when written.
+pub fn keep_account(config: &Path, found: &str, linux_cpus: u32) -> Result<bool, String> {
+    use beringia_core::config;
+    let mut c = config::load(config, linux_cpus).map_err(|e| e.to_string())?;
+    if !c
+        .get("setup.account")
+        .map_err(|e| e.to_string())?
+        .to_string()
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    if !["own", "ready"].contains(&found) {
+        return Ok(false);
+    }
+    c.set_text("setup.account", found).map_err(|e| e.to_string())?;
+    config::save(&c, config).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 pub type Emit<'a> = &'a mut dyn FnMut(Event);
 
 /// One step, for real: its output path (what the stamp hashes), or why it failed.
@@ -803,6 +825,21 @@ mod tests {
     #[test]
     fn the_modes_differ_only_in_the_last_step() {
         assert_eq!(steps(Account::Own)[..9], steps(Account::Ready)[..9]);
+    }
+
+    /// An install from before the choice is `ready` only while its warmed image is there, and the warm-up's first
+    /// act is to remove that image: the mode found is written down, so a warm-up that fails does not turn the
+    /// install into one whose user sets macOS up.
+    #[test]
+    fn the_mode_found_is_kept_in_the_configuration() {
+        let t = T::new("keep-account");
+        let cfg = t.root.join("config.toml");
+        assert_eq!(keep_account(&cfg, "ready", 8), Ok(true));
+        let c = beringia_core::config::load(&cfg, 8).unwrap();
+        assert_eq!(c.get("setup.account").unwrap().to_string(), "ready");
+        // what is written already stays, whatever is found now
+        assert_eq!(keep_account(&cfg, "own", 8), Ok(false));
+        assert!(std::fs::read_to_string(&cfg).unwrap().contains("account = \"ready\""));
     }
 
     #[test]

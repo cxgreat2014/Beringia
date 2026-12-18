@@ -1162,7 +1162,17 @@ pub fn main() -> ExitCode {
                 let path = beringia_core::env::config_path();
                 install::setup::record_account(&path, mode, beringia_core::env::linux_cpus())
             } else {
-                Ok(())
+                // the mode found is kept: a warm-up that fails must not change whose account this install has
+                let found = beringia_core::Env::load(&settings::repo_root())
+                    .ok()
+                    .and_then(|e| e.get("BERINGIA_ACCOUNT_MODE").map(str::to_string))
+                    .unwrap_or_default();
+                install::setup::keep_account(
+                    &beringia_core::env::config_path(),
+                    &found,
+                    beringia_core::env::linux_cpus(),
+                )
+                .map(|_| ())
             };
             let a = install::setup::Args {
                 json,
