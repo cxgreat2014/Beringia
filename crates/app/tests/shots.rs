@@ -45,6 +45,11 @@ fn screen_with(
     a.state.page = page;
     a.state.dev_mode = dev;
     a.state.lang = lang;
+    harness_of(a, ppp)
+}
+
+/// The window over an app as it is.
+fn harness_of(a: App, ppp: f32) -> Harness<'static, App> {
     let mut h = Harness::builder()
         .with_size(egui::vec2(1168.0, 728.0))
         .with_pixels_per_point(ppp)
@@ -125,6 +130,33 @@ fn shots() {
                 h.run();
             }
             save(&mut h, name, light);
+        }
+    }
+}
+
+/// The first-run install's page: its form (with the memory question), an install under way, one that failed, one
+/// that finished; 简体中文 light and dark, English light.
+#[test]
+#[ignore]
+fn shots_install() {
+    use beringia_app::i18n::Lang;
+    let states = [
+        ("first_run_no_memory.json", "InstallForm", false),
+        ("first_run_running.json", "InstallRunning", true),
+        ("first_run_failed.json", "InstallFailed", true),
+        ("first_run_done.json", "InstallDone", true),
+    ];
+    for (lang, light, suffix) in [(Lang::Zh, true, ""), (Lang::Zh, false, ""), (Lang::En, true, "En")] {
+        for (script, name, pending) in states {
+            let mut a = app(script, light);
+            a.state.lang = lang;
+            a.state.install_form.dir = "D:\\Beringia".into();
+            a.state.install_form.free = Some(("D:\\Beringia".into(), 281 << 30));
+            a.state.install_form.key = "0123456789abcdef".repeat(3);
+            a.state.install_form.show_key = true;
+            a.state.install_pending = pending;
+            let mut h = harness_of(a, 1.0);
+            save(&mut h, &format!("{name}{suffix}"), light);
         }
     }
 }

@@ -2,6 +2,7 @@
 //! The pages of the design canvas.
 pub mod form;
 pub mod icons;
+pub mod install;
 pub mod kit;
 pub mod overview;
 pub mod prefs;

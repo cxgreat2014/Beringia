@@ -22,6 +22,9 @@ pub struct Prefs {
     pub pill: bool,
     /// the update switches (None in a file from before G5: the defaults)
     pub updates: Option<crate::model::updates::Switches>,
+    /// the first-run install's folder, and whether an install was begun and has not finished (never its key)
+    pub install_dir: String,
+    pub install_pending: bool,
 }
 
 impl Prefs {
@@ -37,6 +40,8 @@ impl Prefs {
             dev_mode: st.dev_mode,
             pill: st.pill,
             updates: Some(st.update_switches),
+            install_dir: st.install_form.dir.clone(),
+            install_pending: st.install_pending,
         }
     }
 
@@ -51,6 +56,8 @@ impl Prefs {
         st.dev_mode = self.dev_mode;
         st.pill = self.pill;
         st.update_switches = self.updates.unwrap_or_default();
+        st.install_form.dir = self.install_dir.clone();
+        st.install_pending = self.install_pending;
     }
 }
 

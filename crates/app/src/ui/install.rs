@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The first-run page: Beringia is not on this PC yet (or its install did not finish). One folder, one key, one
+//! button; then the stages as they go, the reason when one fails, and Start at the end. Laid out like 设置: grouped
+//! lists in one column (not a canvas screen; plan 2026-12-18-first-run-install).
+use egui::{Color32, CornerRadius, Pos2, Rect, Ui, Vec2};
+
+use super::form::{self, Row};
+use super::kit::{self, rich, Weight};
+use crate::app::App;
+use crate::backend::install::{drive, NO_KEY, RESERVE_GIB};
+use crate::i18n::{t, Strings};
+use crate::install::{enough, gb, Key, KeyProblem, KEY_LEN, NEED_FREE};
+use crate::model::install::{Line, STAGES};
+use crate::model::Action;
+use crate::theme::Palette;
+
+/// Where the page's link explains the key.
+const KEY_DOC: &str =
+    "https://github.com/cxgreat2014/Beringia/blob/main/docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file";
+
+/// What the user chose on the page. The key is here only while it is typed: Install takes it out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstallForm {
+    /// the folder everything goes under; empty: not chosen (and no default could be found)
+    pub dir: String,
+    pub key: String,
+    pub show_key: bool,
+    /// a runtime package on this PC, instead of the release's
+    pub package: Option<String>,
+    /// the user agreed to the change of .wslconfig and WSL's restart
+    pub agreed: bool,
+    /// the folder that was measured and the bytes free on its drive (None: not measured, as off Windows)
+    pub free: Option<(String, u64)>,
+}
+
+/// What the page asks the app to do once its borrow of the state is over.
+enum Ask {
+    Install,
+    Pause,
+    Start,
+    PickFolder,
+    PickPackage,
+    Copy(String),
+    OpenKeyDoc,
+}
+
+fn stage_name(s: &Strings, stage: &str) -> &'static str {
+    match stage {
+        "runtime.fetch" => s.stage_fetch,
+        "runtime.import" => s.stage_import,
+        "memory" => s.stage_memory,
+        "key" => s.stage_key,
+        "downloads" => s.stage_downloads,
+        _ => s.stage_setup,
+    }
+}
+
+fn fill(text: &str, pairs: &[(&str, String)]) -> String {
+    let mut out = text.to_string();
+    for (k, v) in pairs {
+        out = out.replace(k, v);
+    }
+    out
+}
+
+/// The folder's line: how much room its drive has against what Beringia needs; whether it fits.
+fn room(s: &Strings, f: &InstallForm) -> (Option<String>, bool) {
+    let Some((_, free)) = f.free.as_ref().filter(|(d, _)| *d == f.dir) else {
+        return (None, true);
+    };
+    let d = drive(std::path::Path::new(&f.dir));
+    let pairs = |m: u64| {
+        [
+            ("{d}", d.clone()),
+            ("{f}", gb(*free).to_string()),
+            ("{n}", gb(NEED_FREE).to_string()),
+            ("{m}", m.to_string()),
+        ]
+    };
+    match enough(*free) {
+        Ok(()) => (Some(fill(s.install_room, &pairs(0))), true),
+        Err(_) => (Some(fill(s.install_no_room, &pairs(gb(NEED_FREE) - gb(*free)))), false),
+    }
+}
+
+/// What the key field says under itself, and the key when it is one.
+fn key_line(s: &Strings, text: &str) -> (String, Option<Key>) {
+    let n = text.chars().filter(|c| !c.is_whitespace()).count();
+    let count = s.install_key_count.replace("{n}", &n.to_string());
+    match Key::parse(text) {
+        Ok(k) => (count, Some(k)),
+        Err(KeyProblem::Characters) => (format!("{count} · {}", s.install_key_chars), None),
+        Err(_) => (count, None),
+    }
+}
+
+pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
+    let s = t(app.state.lang);
+    form::head(ui, p, s.install_sub, s.install_title, |_, _| {});
+    let Some(host) = app.model.host.clone() else {
+        kit::label_at(
+            ui,
+            ui.cursor().min + Vec2::new(6.0, 0.0),
+            rich(s.install_checking, 13.0, Weight::Regular, p.text2),
+        );
+        return;
+    };
+    #[cfg(windows)]
+    measure(&mut app.state.install_form);
+    let install = app.model.install.clone();
+    let mut ask: Option<Ask> = None;
+    let mut cols = form::columns(ui, 0.62);
+    cols.left(ui, |ui| {
+        if !host.wsl && !host.distro {
+            form::list(ui, p, |l| {
+                l.row(s.install_no_wsl, None, |_: &mut Row| {});
+            });
+        } else if install.finished() {
+            form::list(ui, p, |l| {
+                l.row(s.install_ready, Some(s.install_ready_hint), |r: &mut Row| {
+                    if r.tinted(s.start, true) {
+                        ask = Some(Ask::Start);
+                    }
+                });
+            });
+        } else if install.busy() {
+            stages(ui, p, s, &install, &mut ask, true);
+        } else {
+            let f = &mut app.state.install_form;
+            let failed = install.failed().cloned();
+            // an install that began on this PC: its distribution is there and its key was stored (unless the key
+            // stage says it was not)
+            let again = host.distro || !install.lines.is_empty();
+            let key_missing = failed.as_ref().is_some_and(|l| l.stage == "key" && l.message == NO_KEY);
+            let ask_key = !again || key_missing;
+            let ask_memory = host.reserved_gib < RESERVE_GIB;
+            if !install.lines.is_empty() {
+                stages(ui, p, s, &install, &mut ask, false);
+            }
+            let (room_line, fits) = room(s, f);
+            if !again || f.dir.is_empty() {
+                form::section(ui, p, s.install_where, Some(s.install_folder_hint), |l| {
+                    let title = if f.dir.is_empty() {
+                        s.install_folder
+                    } else {
+                        f.dir.as_str()
+                    };
+                    l.row(title, room_line.as_deref(), |r: &mut Row| {
+                        if r.plain(s.choose, true) {
+                            ask = Some(Ask::PickFolder);
+                        }
+                    });
+                });
+            }
+            let mut key_ok = true;
+            if ask_key {
+                let (line, key) = key_line(s, &f.key);
+                key_ok = key.is_some();
+                let hint = if key_missing {
+                    s.install_key_again
+                } else {
+                    s.install_key_hint
+                };
+                form::section(ui, p, s.install_key, Some(hint), |l| {
+                    let (text, show_key) = (&mut f.key, &mut f.show_key);
+                    l.custom(46.0, |ui, p, rect| {
+                        let toggle = if *show_key { s.hide } else { s.show };
+                        let (resp, b) = form::sheet_button(ui, p, rect.right() - 16.0, rect.center().y, toggle, true);
+                        if resp.clicked() {
+                            *show_key = !*show_key;
+                        }
+                        let field = Rect::from_min_max(
+                            Pos2::new(rect.left() + 16.0, rect.center().y - 11.0),
+                            Pos2::new(b.left() - 12.0, rect.center().y + 11.0),
+                        );
+                        ui.put(
+                            field,
+                            egui::TextEdit::singleline(text)
+                                .password(!*show_key)
+                                .hint_text(s.install_key_field)
+                                .frame(egui::Frame::NONE)
+                                .font(kit::font(13.0, Weight::Regular, "a"))
+                                .text_color(p.text),
+                        );
+                    });
+                    l.row(&line, None, |r: &mut Row| {
+                        if r.plain(s.install_key_how, true) {
+                            ask = Some(Ask::OpenKeyDoc);
+                        }
+                    });
+                });
+            }
+            if ask_memory {
+                form::section(ui, p, s.install_memory, None, |l| {
+                    l.row(s.install_memory_why, None, |r: &mut Row| {
+                        r.switch(s.install_memory_agree, &mut f.agreed);
+                        r.value(s.install_memory_agree, 12.0, Weight::Regular, r.p.text2);
+                    });
+                });
+            }
+            let ready = !f.dir.is_empty() && fits && key_ok && (!ask_memory || f.agreed);
+            let label = if failed.is_some() {
+                s.install_try_again
+            } else if again {
+                s.continue_
+            } else {
+                s.nav_install
+            };
+            form::list(ui, p, |l| {
+                let package = f.package.as_deref().map(|p| {
+                    std::path::Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.to_string())
+                });
+                let (title, sub) = match (&package, host.distro) {
+                    (Some(name), _) => (name.as_str(), Some(s.install_package)),
+                    (None, false) => (s.install_package_release, Some(s.install_package)),
+                    (None, true) => ("", None),
+                };
+                l.row(title, sub, |r: &mut Row| {
+                    if r.tinted(label, ready) {
+                        ask = Some(Ask::Install);
+                    }
+                    if !host.distro && r.plain(s.install_from_file, true) {
+                        ask = Some(Ask::PickPackage);
+                    }
+                    if let Some(l) = &failed {
+                        if r.plain(s.install_copy, true) {
+                            ask = Some(Ask::Copy(format!("{}: {}", l.stage, l.message)));
+                        }
+                    }
+                });
+            });
+        }
+    });
+    cols.end(ui);
+    match ask {
+        Some(Ask::Install) => begin(app),
+        Some(Ask::Pause) => app.act(Action::PauseDownloads),
+        Some(Ask::Start) => {
+            app.state.install_closed = true;
+            app.state.page = crate::app::Page::Overview;
+            app.act(Action::Start);
+        }
+        Some(Ask::PickFolder) => {
+            if let Some(d) = super::storage::pick_folder() {
+                app.state.install_form.dir = d;
+            }
+        }
+        Some(Ask::PickPackage) => {
+            if let Some(f) = super::storage::pick_file() {
+                app.state.install_form.package = Some(f);
+            }
+        }
+        Some(Ask::Copy(text)) => ui.ctx().copy_text(text),
+        Some(Ask::OpenKeyDoc) => ui.ctx().open_url(egui::OpenUrl::new_tab(KEY_DOC)),
+        None => {}
+    }
+}
+
+/// Install (or Continue, or Try again): the key leaves the form with the action.
+fn begin(app: &mut App) {
+    let f = &mut app.state.install_form;
+    let key = Key::parse(&f.key).ok();
+    f.key.clear();
+    f.show_key = false;
+    let a = Action::Install {
+        dir: f.dir.clone(),
+        key,
+        package: f.package.clone(),
+    };
+    app.state.install_pending = true;
+    app.state.install_closed = false;
+    app.act(a);
+}
+
+/// The stages, each with how it stands; under them the whole install's bar and, while the downloads run, Pause.
+fn stages(
+    ui: &mut Ui,
+    p: &Palette,
+    s: &Strings,
+    install: &crate::model::install::Install,
+    ask: &mut Option<Ask>,
+    busy: bool,
+) {
+    form::section(ui, p, s.install_progress, None, |l| {
+        for stage in STAGES {
+            let line: Option<&Line> = install.line(stage);
+            let (state, color): (&str, Color32) = match line.map(|l| l.state.as_str()) {
+                Some("done") => (s.stage_done, l_green(p)),
+                Some("skipped") => (s.stage_there, l_green(p)),
+                Some("failed") => (s.stage_failed, p.red_text),
+                Some("paused") => (s.stage_paused, p.text2),
+                Some(_) => (s.stage_working, p.accent),
+                None => (s.stage_waiting, p.text2),
+            };
+            let sub = line
+                .filter(|l| !l.over() && !l.message.is_empty())
+                .map(|l| l.message.as_str());
+            l.row(stage_name(s, stage), sub, |r: &mut Row| {
+                r.value(state, 12.0, Weight::Semibold, color);
+            });
+        }
+        let done = install.overall();
+        l.custom(34.0, |ui, p, rect| {
+            let pct = rich(format!("{:.0}%", done * 100.0), 12.0, Weight::Semibold, p.text2);
+            let w = kit::measure(ui, pct.clone());
+            kit::label_at(
+                ui,
+                Pos2::new(rect.right() - 16.0 - w.x, rect.center().y - w.y / 2.0),
+                pct,
+            );
+            let track = Rect::from_min_max(
+                Pos2::new(rect.left() + 16.0, rect.center().y - 3.0),
+                Pos2::new(rect.right() - 16.0 - w.x - 12.0, rect.center().y + 3.0),
+            );
+            ui.painter().rect_filled(track, CornerRadius::same(3), p.track);
+            let mut bar = track;
+            bar.set_width(track.width() * done.clamp(0.0, 1.0));
+            ui.painter().rect_filled(bar, CornerRadius::same(3), p.accent);
+        });
+        if busy && install.line("downloads").is_some_and(|l| l.state == "running") {
+            l.row("", None, |r: &mut Row| {
+                if r.plain(s.pause, true) {
+                    *ask = Some(Ask::Pause);
+                }
+            });
+        }
+    });
+}
+
+fn l_green(p: &Palette) -> Color32 {
+    p.green_text
+}
+
+/// The chosen folder's drive measured when the folder changed; a default folder when none was chosen yet.
+#[cfg(windows)]
+fn measure(f: &mut InstallForm) {
+    use std::path::Path;
+    let free_of = |dir: &str| {
+        let p = Path::new(dir);
+        p.ancestors()
+            .find(|a| a.is_dir())
+            .and_then(|a| crate::disk::location(a).ok())
+    };
+    if f.dir.is_empty() {
+        // the user's own application folder, unless its drive has no room and another NTFS drive has
+        let local = std::env::var("LOCALAPPDATA").ok().map(|d| format!("{d}\\Beringia"));
+        let fits = |d: &str| free_of(d).is_some_and(|l| enough(l.free).is_ok());
+        f.dir = match local {
+            Some(d) if fits(&d) => d,
+            local => ('C'..='Z')
+                .filter_map(|c| {
+                    let root = format!("{c}:\\");
+                    let l = crate::disk::location(Path::new(&root)).ok()?;
+                    (l.fs == "NTFS" && enough(l.free).is_ok()).then_some((l.free, format!("{root}Beringia")))
+                })
+                .max()
+                .map(|(_, d)| d)
+                .or(local)
+                .unwrap_or_default(),
+        };
+    }
+    if f.free.as_ref().map(|(d, _)| d) != Some(&f.dir) && !f.dir.is_empty() {
+        if let Some(l) = free_of(&f.dir) {
+            f.free = Some((f.dir.clone(), l.free));
+        }
+    }
+}
+
+/// The length a key has, for the page's "n of 64".
+pub const KEY_CHARS: usize = KEY_LEN;

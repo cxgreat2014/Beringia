@@ -1,0 +1,7 @@
+{ "frames": [[{"kind": "host", "wsl": true, "distro": false, "kernel": "6.18.58.1-microsoft-standard-WSL2", "reserved_gib": 8, "memory_gb": 64},
+              {"kind": "wsl", "up": false}]],
+  "on": {"install": [[{"kind": "install", "stage": "runtime.fetch", "state": "skipped", "progress": 1.0, "message": "a package from this PC"},
+                      {"kind": "install", "stage": "runtime.import", "state": "done", "progress": 1.0, "message": ""},
+                      {"kind": "install", "stage": "memory", "state": "skipped", "progress": 1.0, "message": ""},
+                      {"kind": "install", "stage": "key", "state": "done", "progress": 1.0, "message": ""},
+                      {"kind": "install", "stage": "downloads", "state": "running", "progress": 0.38, "message": "7.4 of 19.5 GB"}]]} }

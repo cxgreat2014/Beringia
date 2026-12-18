@@ -790,3 +790,189 @@ fn the_macos_update_card_pauses_then_installs() {
     h.run();
     has(&h, &["还原系统映像"]);
 }
+
+// --- the first-run install (plan 2026-12-18-first-run-install, Task 5) ---
+
+fn first_run(script: &str, light: bool) -> App {
+    let mut a = app(script, light);
+    a.state.lang = beringia_app::i18n::Lang::En;
+    a.state.install_form.dir = "D:\\Beringia".into();
+    a
+}
+
+fn lacks(h: &Harness<'_, App>, labels: &[&str]) {
+    for l in labels {
+        assert!(
+            h.query_all_by_label_contains(l).next().is_none(),
+            "{l:?} is on the screen"
+        );
+    }
+}
+
+/// The key field (a text input, a password input while the key is hidden).
+fn key_field<'a>(h: &'a Harness<'_, App>) -> egui_kittest::Node<'a> {
+    use egui::accesskit::Role;
+    h.query_by_role(Role::PasswordInput)
+        .or_else(|| h.query_by_role(Role::TextInput))
+        .expect("no key field")
+}
+
+fn type_key(h: &mut Harness<'_, App>, text: &str) {
+    key_field(h).focus();
+    h.run();
+    key_field(h).type_text(text);
+    h.run();
+}
+
+/// Click the control of that name (its text beside it is a label of the same words).
+fn press(h: &mut Harness<'_, App>, label: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    h.query_all_by_label(label)
+        .find(|n| n.accesskit_node().role() != Role::Label)
+        .unwrap_or_else(|| panic!("no control {label:?}"))
+        .click();
+    h.run();
+}
+
+#[test]
+fn first_run_shows_the_form_not_the_pages() {
+    for light in [true, false] {
+        let h = harness(first_run("first_run.json", light));
+        has(&h, &["Install Beringia", "Your key", "Where", "D:\\Beringia"]);
+        press(&mut harness(first_run("first_run.json", light)), "Install");
+        lacks(&h, &["Overview", "Storage", "Configuration"]);
+        // this PC reserves the memory already: nothing of .wslconfig is asked
+        lacks(&h, &["restart WSL"]);
+    }
+}
+
+#[test]
+fn install_is_disabled_until_the_key_has_64_characters() {
+    let mut h = harness(first_run("first_run.json", true));
+    type_key(&mut h, &"k".repeat(63));
+    has(&h, &["63 of 64"]);
+    press(&mut h, "Install");
+    assert!(h.state().backend_actions().is_empty(), "a short key installs nothing");
+    type_key(&mut h, "k");
+    has(&h, &["64 of 64"]);
+    press(&mut h, "Install");
+    let acted = h.state().backend_actions();
+    assert!(
+        matches!(acted.last(), Some(Action::Install { dir, key: Some(_), package: None }) if dir == "D:\\Beringia"),
+        "{acted:?}"
+    );
+    assert!(
+        !format!("{acted:?}").contains("kkkk"),
+        "the key is not in the action's text"
+    );
+    // the page shows the stages now, and the install is remembered for the next start of the program
+    has(&h, &["Download macOS 26.5.1 from Apple", "7.4 of 19.5 GB", "Pause"]);
+    lacks(&h, &["Your key"]);
+    assert!(h.state().state.install_pending);
+    assert!(
+        h.state().state.install_form.key.is_empty(),
+        "the typed key is not kept once it is sent"
+    );
+}
+
+#[test]
+fn the_memory_section_shows_only_without_a_reservation() {
+    let mut h = harness(first_run("first_run_no_memory.json", true));
+    has(&h, &["Memory", "Change it and restart WSL"]);
+    type_key(&mut h, &"k".repeat(64));
+    press(&mut h, "Install");
+    assert!(
+        h.state().backend_actions().is_empty(),
+        "not before the user agrees to the restart"
+    );
+    press(&mut h, "Change it and restart WSL");
+    press(&mut h, "Install");
+    assert_eq!(h.state().backend_actions().len(), 1);
+}
+
+#[test]
+fn a_drive_without_room_cannot_be_installed_to() {
+    let mut a = first_run("first_run.json", true);
+    a.state.install_form.free = Some(("D:\\Beringia".into(), 61 << 30));
+    let mut h = harness(a);
+    has(&h, &["61 GB free", "39 GB short"]);
+    type_key(&mut h, &"k".repeat(64));
+    press(&mut h, "Install");
+    assert!(h.state().backend_actions().is_empty());
+}
+
+#[test]
+fn a_pc_without_wsl_is_told_what_to_run() {
+    let h = harness(first_run("first_run_no_wsl.json", true));
+    has(&h, &["wsl --install"]);
+    lacks(&h, &["Your key"]);
+    assert!(h.query_all_by_label("Install").next().is_none());
+}
+
+#[test]
+fn a_failed_stage_shows_its_reason_and_try_again() {
+    for light in [true, false] {
+        let mut a = first_run("first_run_failed.json", light);
+        a.state.install_pending = true;
+        let mut h = harness(a);
+        has(
+            &h,
+            &[
+                "drive D: has 3 GB free; the downloads need 12 GB more",
+                "Try again",
+                "Copy details",
+            ],
+        );
+        press(&mut h, "Try again");
+        let acted = h.state().backend_actions();
+        assert!(
+            matches!(acted.last(), Some(Action::Install { dir, key: None, .. }) if dir == "D:\\Beringia"),
+            "{acted:?}"
+        );
+    }
+}
+
+#[test]
+fn resumes_from_the_first_stage_not_done() {
+    // the program was closed during an install: the distribution is there and beringia answers
+    let mut a = first_run("first_run_resume.json", true);
+    a.state.install_pending = true;
+    let mut h = harness(a);
+    has(&h, &["Install Beringia", "Continue"]);
+    lacks(&h, &["Your key", "Overview"]);
+    press(&mut h, "Continue");
+    let acted = h.state().backend_actions();
+    assert!(
+        matches!(acted.last(), Some(Action::Install { dir, key: None, .. }) if dir == "D:\\Beringia"),
+        "{acted:?}"
+    );
+}
+
+#[test]
+fn the_finished_install_offers_start() {
+    let mut a = first_run("first_run_done.json", true);
+    a.state.install_pending = true;
+    let mut h = harness(a);
+    has(&h, &["macOS is ready.", "choose a language and make your account"]);
+    assert!(!h.state().state.install_pending, "a finished install is not pending");
+    press(&mut h, "Start");
+    assert_eq!(h.state().backend_actions().last(), Some(&Action::Start));
+    // the pages are back
+    has(&h, &["Overview"]);
+    lacks(&h, &["macOS is ready."]);
+}
+
+#[test]
+fn removing_beringia_asks_twice() {
+    let mut a = app("demo_off.json", true);
+    a.state.lang = beringia_app::i18n::Lang::En;
+    a.state.page = Page::Updates;
+    let mut h = harness(a);
+    has(&h, &["Remove Beringia from this PC"]);
+    press(&mut h, "Remove…");
+    assert!(h.state().backend_actions().is_empty(), "one press removes nothing");
+    press(&mut h, "Remove for good");
+    assert_eq!(h.state().backend_actions(), vec![Action::Uninstall]);
+    assert!(!h.state().state.install_pending);
+}

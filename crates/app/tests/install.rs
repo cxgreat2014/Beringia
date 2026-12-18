@@ -124,6 +124,7 @@ impl Host for Scripted {
     fn fetch_runtime(&self, kernel: &str, to: &Path, progress: &mut dyn FnMut(f32, String)) -> Result<PathBuf, String> {
         self.call("fetch_runtime")?;
         progress(0.5, "half".into());
+        progress(0.5004, "half".into());
         Ok(to.join(format!("beringia-runtime-0.1.0-wsl{kernel}.tar.zst")))
     }
     fn import(&self, _: &str, _: &Path, package: &Path) -> Result<(), String> {
@@ -210,6 +211,8 @@ fn the_stages_run_in_order_on_an_empty_machine() {
     assert!(lines
         .iter()
         .any(|l| l.stage == "runtime.fetch" && l.progress == 0.5 && l.message == "half"));
+    // a stage that reports twice a second says a thing once: the page and the log get a line when the words change
+    assert_eq!(lines.iter().filter(|l| l.message == "half").count(), 1);
     assert!(lines
         .iter()
         .any(|l| l.stage == "setup" && l.message == "xnu.build: compiling"));

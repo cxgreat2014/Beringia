@@ -2,7 +2,7 @@
 //! G4: this program's own settings (language, light or dark, the pill, developer mode) are kept between runs.
 use std::path::PathBuf;
 
-use beringia_app::app::App;
+use beringia_app::app::{App, AppState};
 use beringia_app::backend::fake::FakeBackend;
 use beringia_app::i18n::Lang;
 use beringia_app::prefs_file::{self, Prefs};
@@ -51,6 +51,7 @@ fn kept_between_runs() {
             dev_mode: true,
             pill: false,
             updates: Some(beringia_app::model::updates::Switches::default()),
+            ..Default::default()
         }
     );
     // the next run starts as the user left it
@@ -134,4 +135,29 @@ fn a_start_checks_for_updates_when_automatic() {
     b.keep_prefs(file);
     assert_eq!(b.backend_actions(), vec![]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An install begun and not finished is remembered with its folder; the key never is.
+#[test]
+fn the_install_s_folder_and_pending_flag_round_trip() {
+    let mut st = AppState {
+        install_pending: true,
+        ..Default::default()
+    };
+    st.install_form.dir = "D:\\Beringia".into();
+    st.install_form.key = "k".repeat(64);
+    let p = Prefs::of(&st);
+    let text = serde_json::to_string(&p).unwrap();
+    assert!(!text.contains("kkkk"));
+    let back: Prefs = serde_json::from_str(&text).unwrap();
+    let mut st2 = AppState::default();
+    back.apply(&mut st2);
+    assert!(st2.install_pending);
+    assert_eq!(st2.install_form.dir, "D:\\Beringia");
+    assert!(st2.install_form.key.is_empty());
+    // a file from before has neither
+    let old: Prefs = serde_json::from_str(r#"{"lang":"en","theme":"auto","dev_mode":false,"pill":false}"#).unwrap();
+    let mut st3 = AppState::default();
+    old.apply(&mut st3);
+    assert!(!st3.install_pending);
 }

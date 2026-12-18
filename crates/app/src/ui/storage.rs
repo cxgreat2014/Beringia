@@ -815,7 +815,7 @@ fn location_problem(_dir: &str, _size: u64, _sparse: bool, _s: &Strings) -> Opti
 
 /// Windows' folder picker (IFileOpenDialog, folders only); None if cancelled.
 #[cfg(windows)]
-fn pick_folder() -> Option<String> {
+pub(crate) fn pick_folder() -> Option<String> {
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{
         FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
@@ -834,6 +834,29 @@ fn pick_folder() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn pick_folder() -> Option<String> {
+pub(crate) fn pick_folder() -> Option<String> {
+    None
+}
+
+/// Windows' file picker (IFileOpenDialog); None if cancelled.
+#[cfg(windows)]
+pub(crate) fn pick_file() -> Option<String> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    // SAFETY: as pick_folder
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = d.GetOptions().ok()?;
+        d.SetOptions(o | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(None).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn pick_file() -> Option<String> {
     None
 }

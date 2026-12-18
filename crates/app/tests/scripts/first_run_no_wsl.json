@@ -1,0 +1,1 @@
+{ "frames": [[{"kind": "host", "wsl": false, "distro": false, "reserved_gib": 0, "memory_gb": 32}, {"kind": "wsl", "up": false}]] }

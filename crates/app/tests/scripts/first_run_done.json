@@ -1,0 +1,4 @@
+{ "frames": [[{"kind": "host", "wsl": true, "distro": true, "kernel": "6.18.58.1-microsoft-standard-WSL2", "reserved_gib": 8, "memory_gb": 64},
+              {"kind": "wsl", "up": true}, {"kind": "status", "state": "stopped", "run_id": ""},
+              {"kind": "install", "stage": "setup", "state": "done", "progress": 1.0, "message": "image.prepare: image.prepare complete"}]],
+  "on": {"start": [[{"kind": "phase", "phase": "modules", "state": "done", "t": 1.9}]]} }

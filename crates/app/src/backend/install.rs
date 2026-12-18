@@ -63,7 +63,14 @@ type Progress<'a> = &'a mut dyn FnMut(f32, String);
 /// One stage: its first line, its work (which reports how far it is), its last line. False: it failed or was paused.
 fn stage(name: &str, emit: &mut dyn FnMut(Line), work: &mut dyn FnMut(Progress) -> Result<End, String>) -> bool {
     emit(Line::new(name, "running", 0.0, ""));
-    let end = work(&mut |p, m| emit(Line::new(name, "running", p, m)));
+    // a download reports twice a second: a line when its words change
+    let mut said = String::new();
+    let end = work(&mut |p, m| {
+        if m != said {
+            said.clone_from(&m);
+            emit(Line::new(name, "running", p, m))
+        }
+    });
     match end {
         Ok(End::Done) => emit(Line::new(name, "done", 1.0, "")),
         Ok(End::Skipped(why)) => emit(Line::new(name, "skipped", 1.0, why)),

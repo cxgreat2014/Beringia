@@ -21,6 +21,8 @@ pub enum Page {
     Updates,
     Queue,
     Prefs,
+    /// the first-run install (ui/install.rs): shown instead of the pages while Beringia is not installed
+    Install,
 }
 
 /// The new-disk sheet's choices, and the last check of its folder.
@@ -94,6 +96,14 @@ pub struct AppState {
     pub auto_downloaded: bool,
     /// the Run key was made to match the configuration (once a launch, when the configuration first comes)
     pub autostart_synced: bool,
+    /// the first-run page's choices
+    pub install_form: ui::install::InstallForm,
+    /// an install was begun and has not finished (kept with this program's settings: the model's lines are not)
+    pub install_pending: bool,
+    /// the finished install's page was left (Start)
+    pub install_closed: bool,
+    /// 移除 was pressed once: the next press removes
+    pub uninstall_confirm: bool,
 }
 
 pub struct App {
@@ -137,6 +147,17 @@ impl App {
             ground: None,
             prefs: None,
         }
+    }
+
+    /// The first-run page has the window: Beringia is not on this PC, or its install is under way, stopped before
+    /// its end, or just finished and not yet left.
+    pub fn installing(&self) -> bool {
+        let i = &self.model.install;
+        self.model.needs_install()
+            || self.state.install_pending
+            || i.busy()
+            || i.failed().is_some()
+            || (i.finished() && !self.state.install_closed)
     }
 
     pub fn backend_actions(&self) -> Vec<Action> {
@@ -232,6 +253,16 @@ impl App {
             self.state.fonts_ready = true;
             ui.ctx().request_repaint();
             return false;
+        }
+        if self.model.install.finished() {
+            self.state.install_pending = false;
+        }
+        // the first-run page instead of the pages (设置 stays: the language is chosen there)
+        let installing = self.installing();
+        if installing && !matches!(self.state.page, Page::Install | Page::Prefs) {
+            self.state.page = Page::Install;
+        } else if !installing && self.state.page == Page::Install {
+            self.state.page = Page::Overview;
         }
         self.save_prefs();
         self.sign_in_start();
@@ -358,6 +389,7 @@ impl App {
                                 Page::Updates => ui::updates::show(ui, self, &p),
                                 Page::Queue => ui::queue::show(ui, self, &p),
                                 Page::Prefs => ui::prefs::show(ui, self, &p),
+                                Page::Install => ui::install::show(ui, self, &p),
                                 Page::Overview => {}
                             }
                         });
@@ -391,7 +423,12 @@ impl App {
         let avatar = Rect::from_min_size(Pos2::new(x + 8.0, y), Vec2::splat(36.0));
         ui::overview::paint_gradient(ui, avatar, 10.0);
         let name = kit::rich(s.mac_name, 13.0, kit::Weight::Semibold, p.text);
-        let (state, on) = power_text(s, &self.model);
+        let installing = self.installing();
+        let (state, on) = if installing {
+            (s.not_installed, false)
+        } else {
+            power_text(s, &self.model)
+        };
         let st = kit::rich(
             format!("{} {state}", if on { "●" } else { "○" }),
             11.0,
@@ -416,12 +453,14 @@ impl App {
             (Page::Storage, Icon::Disk, s.nav_storage, 0),
             (Page::Updates, Icon::Download, s.nav_updates, badge),
         ];
-        for (page, icon, label, count) in pages {
+        // not installed: the one page there is
+        let install = [(Page::Install, Icon::Download, s.install_title, 0)];
+        for (page, icon, label, count) in if installing { &install[..] } else { &pages[..] } {
             let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 34.0));
-            self.nav_item(ui, p, r, page, icon, label, count);
+            self.nav_item(ui, p, r, *page, *icon, label, *count);
             y += 34.0 + 4.0;
         }
-        if self.state.dev_mode {
+        if self.state.dev_mode && !installing {
             // 开发者: 11/600, padding 14 10 4, then the queue with its waiting count
             let g = kit::label_at(
                 ui,

@@ -21,6 +21,11 @@ struct Window {
     maximised: bool,
     /// a second launch asked for the window
     raise: Arc<AtomicBool>,
+    /// the backend addresses WSL's default distribution, as on a machine without the runtime's own; once the
+    /// first-run install has made that one, a new backend addresses it (`follow_install`)
+    default_distro: bool,
+    /// wakes the window from the backend's threads
+    ctx: egui::Context,
     #[cfg(windows)]
     tray: Option<beringia_app::tray::icon::Tray>,
     /// the tray panel is open, anchored at this point (logical pixels)
@@ -51,6 +56,7 @@ impl Window {
                 .or_else(runtime),
             cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
         };
+        let default_distro = cmd.distro.is_none();
         let backend = WslBackend::new(cmd);
         // the backend's threads wake the window when they have news
         let ctx = cc.egui_ctx.clone();
@@ -73,6 +79,8 @@ impl Window {
             app,
             maximised: false,
             raise,
+            default_distro,
+            ctx: cc.egui_ctx.clone(),
             #[cfg(windows)]
             tray,
             panel_at: None,
@@ -212,9 +220,29 @@ fn backdrop(_: &eframe::CreationContext<'_>) -> bool {
     false
 }
 
+impl Window {
+    /// The first-run install made the runtime's distribution: from here on beringia is asked there. Not while the
+    /// install runs: its lines come through the backend that started it.
+    fn follow_install(&mut self) {
+        let made = self.app.model.host.as_ref().is_some_and(|h| h.distro);
+        if !self.default_distro || !made || self.app.model.install.busy() {
+            return;
+        }
+        self.default_distro = false;
+        let backend = WslBackend::new(WslCommand {
+            distro: Some(beringia_app::backend::wsl::RUNTIME_DISTRO.to_string()),
+            cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
+        });
+        let ctx = self.ctx.clone();
+        backend.set_waker(move || ctx.request_repaint());
+        self.app.backend = Box::new(backend);
+    }
+}
+
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.follow_install();
         if self.raise.swap(false, Ordering::SeqCst) || std::mem::take(&mut self.app.state.show_main) {
             self.panel_at = None;
             self.show_main(&ctx);

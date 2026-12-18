@@ -91,6 +91,35 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         app.act(a);
     }
     reinstall(ui, app, p, s);
+    uninstall(ui, app, p, s);
+}
+
+/// 移除: the distribution removed from WSL, asked twice; only while macOS is off and no install runs.
+fn uninstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
+    let off = matches!(app.model.machine.power, crate::model::machine::Power::Off { .. });
+    let confirm = app.state.uninstall_confirm;
+    let (mut ask, mut cancel, mut go) = (false, false, false);
+    form::section(ui, p, s.uninstall, Some(s.uninstall_hint), |l| {
+        l.row(s.uninstall, if off { None } else { Some(s.off_only) }, |r: &mut Row| {
+            if confirm {
+                go = r.tinted(s.uninstall_confirm, off);
+                cancel = r.plain(s.cancel, true);
+            } else {
+                ask = r.plain(s.uninstall_button, off);
+            }
+        });
+    });
+    if ask {
+        app.state.uninstall_confirm = true;
+    }
+    if cancel || go {
+        app.state.uninstall_confirm = false;
+    }
+    if go {
+        app.state.install_pending = false;
+        app.state.install_closed = false;
+        app.act(crate::model::Action::Uninstall);
+    }
 }
 
 /// The update (padding 20 22, gap 20): the macOS tile 64, the line "有可用更新" (12/600 accent), the version
