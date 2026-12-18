@@ -138,6 +138,58 @@ impl Server {
     }
 }
 
+/// When the windows are read: every `every` while nothing moves, and at every turn of the loop ([`Pace::QUICK`]) from a
+/// read that found them changed until [`Pace::HOLD`] after the last such read. A window that is dragged moves in every
+/// frame of the display's picture; the presenter puts its piece's Windows window where the last list says the window
+/// is, so with a list 100 ms old that window moves in ten jumps a second. With this it moves in steps a frame apart
+/// (the piece can still be off its picture by a frame: docs/research/2026-12-18-drag-shake.md).
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    every: Duration,
+    polled: Instant,
+    changed: Option<Instant>,
+}
+
+impl Pace {
+    pub const QUICK: Duration = Duration::from_millis(8);
+    pub const HOLD: Duration = Duration::from_millis(500);
+    const IDLE: Duration = Duration::from_millis(20);
+
+    pub fn new(every: Duration, now: Instant) -> Pace {
+        Pace {
+            every,
+            polled: now,
+            changed: None,
+        }
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.changed.is_some_and(|c| now.duration_since(c) < Self::HOLD)
+    }
+
+    /// How long the loop turns the run loop before it looks again.
+    pub fn pump(&self, now: Instant) -> Duration {
+        if self.moving(now) {
+            Self::QUICK
+        } else {
+            Self::IDLE
+        }
+    }
+
+    /// Whether the windows are read now.
+    pub fn due(&self, now: Instant) -> bool {
+        self.moving(now) || now.duration_since(self.polled) >= self.every
+    }
+
+    /// The windows were read at `now`; `changed`: the list was another than the last one sent.
+    pub fn polled(&mut self, now: Instant, changed: bool) {
+        self.polled = now;
+        if changed {
+            self.changed = Some(now);
+        }
+    }
+}
+
 /// Serve until `stop`: `pump` turns the platform's run loop for up to the time given; display 2's windows are read
 /// every `every`; at the end every client gets `gone`.
 pub fn run<P: Platform>(
@@ -148,15 +200,18 @@ pub fn run<P: Platform>(
     mut pump: impl FnMut(Duration),
     mut log: impl FnMut(&str),
 ) {
-    let mut polled = Instant::now();
+    let mut pace = Pace::new(every, Instant::now());
     while !stop.load(Ordering::SeqCst) {
-        pump(Duration::from_millis(20));
+        pump(pace.pump(Instant::now()));
         srv.step(agent, &mut log);
-        if polled.elapsed() >= every {
-            polled = Instant::now();
+        let now = Instant::now();
+        if pace.due(now) {
+            let mut changed = false;
             for m in agent.poll().into_iter().chain(agent.poll_display1()) {
+                changed = true;
                 srv.broadcast(&m);
             }
+            pace.polled(now, changed);
         }
     }
     srv.broadcast(&Msg::Gone);
@@ -167,6 +222,32 @@ mod tests {
     use super::*;
     use crate::agent::tests::{layout, textedit, Fake};
     use std::sync::Arc;
+
+    #[test]
+    fn the_windows_are_read_at_every_turn_while_they_move_and_slowly_again_after() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let mut p = Pace::new(ms(100), t0);
+        // nothing moves: a read every 100 ms, the loop turns every 20 ms
+        assert!(!p.due(t0 + ms(50)));
+        assert_eq!(p.pump(t0 + ms(50)), ms(20));
+        assert!(p.due(t0 + ms(100)));
+        p.polled(t0 + ms(100), false);
+        assert!(!p.due(t0 + ms(150)));
+        // a read finds the list changed: from then on a read at every turn, and the turns are short
+        p.polled(t0 + ms(200), true);
+        assert!(p.due(t0 + ms(208)));
+        assert_eq!(p.pump(t0 + ms(208)), Pace::QUICK);
+        // each changed read holds the pace; reads that find nothing new do not
+        p.polled(t0 + ms(400), true);
+        p.polled(t0 + ms(600), false);
+        assert!(p.due(t0 + ms(880)));
+        // 500 ms after the last change: slow again
+        p.polled(t0 + ms(900), false);
+        assert!(!p.due(t0 + ms(950)));
+        assert_eq!(p.pump(t0 + ms(950)), ms(20));
+        assert!(p.due(t0 + ms(1000)));
+    }
 
     #[test]
     fn a_client_gets_display_2_its_windows_and_gone_at_the_end() {

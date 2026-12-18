@@ -67,6 +67,8 @@ The plans that these notes fed, with their state, are in [../superpowers/plans/I
 - [安装器路线调研（2026-12-13 至 12-14，结题）](2026-12-14-installer-route.md)
 - [Language Chooser stuck on a first boot: IOBluetooth's lost wake-up, and bluetoothd without its controller](2026-12-18-language-chooser-bluetooth.md)
 - [WindowServer's abort on 2026-12-18: `beringia start` died of a hangup and took the renderer with it](2026-12-18-windowserver-abort.md)
+- [The borderless and windows modes on a self-setup install: the window could not reach the agent](2026-12-18-window-modes-self-setup.md)
+- [A carried window shakes and flashes while it is dragged: the list and the picture disagree](2026-12-18-drag-shake.md)
 
 ## The project: builds, branches, cleanup, audits
 
