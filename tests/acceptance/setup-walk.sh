@@ -98,10 +98,11 @@ ended() {
 }
 finish() {
 	if [ "$1" = 0 ]; then
-		# the channel into macOS takes one caller at a time (the start's own checks use it too): asked again
+		# asked as the caller, not through sudo: a user's exec goes through the channel's multiplexer, and root's
+		# own open of the channel is refused while that runs. Asked again if nothing came back.
 		local who="" _
 		for _ in 1 2 3 4 5 6 7 8; do
-			who=$("${B[@]}" exec --wait 15 -u root -n -- /usr/bin/stat -f %Su /dev/console 2> /dev/null | tail -1)
+			who=$("$bin" exec --wait 15 -u root -n -- /usr/bin/stat -f %Su /dev/console 2> /dev/null | tail -1)
 			[ -z "$who" ] || break
 			sleep 3
 		done
