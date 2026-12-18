@@ -3,14 +3,15 @@
 # A command buffer abandoned while it records, then its command pool taken back, on dzn:
 # crates/gpud-loopclient/tests/c/abandon.c against the bridge in the process (abandon-local), each variant in a
 # process of its own, ROUNDS rounds (default 200). On 2026-12-18 beringia-gpud's serving process died of signal 11 in
-# NVIDIA's D3D12 driver under this sequence (docs/current-issues.md): dzn_cmd_buffer_reset closed the recording list
-# after it had dropped what the list refers to; patches/mesa-dzn/0004 is the fix this test holds. Prints one line a
-# variant, "abandon: VARIANT ok" or "abandon: VARIANT died of signal N in round R"; fails when one died, hung
-# (VARIANT_TIMEOUT seconds, default 900) or failed.
-# Result on 2026-12-18 (RTX 3060 Ti, dzn with patches 0001-0003): no variant faults in 200 rounds, so the sequence as
-# modelled here is not what the driver faulted on, and the test guards a sequence that is legal and works. Keep
-# ROUNDS at a few hundred: a command buffer released with its encoder never ended is never given back (about 4.9 MB
-# of address space each, its upload buffer), and near 1,700 rounds of unended or freed D3D12 removes the device.
+# NVIDIA's D3D12 driver, in the Close that dzn_cmd_buffer_reset made on a list still recording when its pool was
+# reset (docs/current-issues.md; patches/mesa-dzn/0004 takes that Close away, and its test is a walk of Setup
+# Assistant, tests/acceptance/setup-walk.sh --transfer mac). This test goes through the sequence in the three ways
+# Metal allows and does not reach that fault, with the patch or without (RTX 3060 Ti, 200 rounds of each): it guards
+# a sequence that is legal and works. Prints one line a variant, "abandon: VARIANT ok" or "abandon: VARIANT died of
+# signal N in round R"; fails when one died, hung (VARIANT_TIMEOUT seconds, default 900) or failed.
+# Keep ROUNDS at a few hundred: a command buffer released with its encoder never ended is never given back (about
+# 4.9 MB of address space each, its upload buffer), and near 1,800 rounds of unended or freed the device gives out
+# (D3D12 removes it, or the driver faults in the next list's reset).
 # Needs `cargo xtask gpud`'s output, gpu/dxg/scripts/build-dzn.sh's dzn and test-m2v-remote.sh's t2.metallib.
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
