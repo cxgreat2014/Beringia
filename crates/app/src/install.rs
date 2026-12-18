@@ -132,3 +132,62 @@ pub fn wsl_text(bytes: &[u8]) -> String {
 pub fn gb(bytes: u64) -> u64 {
     bytes >> 30
 }
+
+/// What the program was started to do instead of showing its window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Headless {
+    /// `--install --dir <folder> [--key-file <file>] [--package <file>] [--distro <name>] [--log <file>]`: the
+    /// first-run install without the window, each line of it as JSON on standard output (and in `log`)
+    Install {
+        dir: String,
+        key_file: Option<String>,
+        package: Option<String>,
+        distro: Option<String>,
+        log: Option<String>,
+    },
+    /// `--uninstall --distro <name>`: that distribution removed from WSL
+    Uninstall { distro: String },
+}
+
+/// The program's arguments (without its own name). None: the window. Err: what is wrong with them.
+pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Option<Headless>, String> {
+    let args: Vec<String> = args.collect();
+    let install = args.iter().any(|a| a == "--install");
+    let uninstall = args.iter().any(|a| a == "--uninstall");
+    if !install && !uninstall {
+        return Ok(None);
+    }
+    let (mut dir, mut key_file, mut package, mut distro, mut log) = (None, None, None, None, None);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let slot = match a.as_str() {
+            "--install" | "--uninstall" => continue,
+            "--dir" => &mut dir,
+            "--key-file" => &mut key_file,
+            "--package" => &mut package,
+            "--distro" => &mut distro,
+            "--log" => &mut log,
+            _ => return Err(format!("unknown argument {a}")),
+        };
+        *slot = Some(it.next().ok_or_else(|| format!("{a} needs a value"))?);
+    }
+    if uninstall {
+        return match distro {
+            Some(distro) => Ok(Some(Headless::Uninstall { distro })),
+            None => Err("--uninstall needs --distro <name>".into()),
+        };
+    }
+    let dir = dir.ok_or("--install needs --dir <folder>")?;
+    Ok(Some(Headless::Install {
+        dir,
+        key_file,
+        package,
+        distro,
+        log,
+    }))
+}
+
+/// One line of the install as one line of JSON (the shape of `beringia setup --json`'s, with `stage` for `step`).
+pub fn line_json(l: &crate::model::install::Line) -> String {
+    serde_json::json!({"stage": l.stage, "state": l.state, "progress": l.progress, "message": l.message}).to_string()
+}

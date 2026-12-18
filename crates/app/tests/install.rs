@@ -374,3 +374,83 @@ fn wsl_text_reads_both_encodings() {
     );
     assert_eq!(wsl_text(b""), "");
 }
+
+// --- the same install without the window: beringia-ui.exe --install … (Task 6) ---
+
+use beringia_app::install::{line_json, parse_args, Headless};
+
+fn args(a: &[&str]) -> Result<Option<Headless>, String> {
+    parse_args(a.iter().map(|s| s.to_string()))
+}
+
+#[test]
+fn no_install_argument_is_the_window() {
+    assert_eq!(args(&[]), Ok(None));
+    assert_eq!(args(&["--at-sign-in"]), Ok(None));
+}
+
+#[test]
+fn install_arguments() {
+    let h = args(&[
+        "--install",
+        "--dir",
+        "D:\\wsl\\Beringia 测试",
+        "--key-file",
+        "D:\\k.txt",
+        "--package",
+        "D:\\p.tar.zst",
+        "--distro",
+        "BeringiaFirstRun",
+        "--log",
+        "D:\\lines.jsonl",
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        h,
+        Headless::Install {
+            dir: "D:\\wsl\\Beringia 测试".into(),
+            key_file: Some("D:\\k.txt".into()),
+            package: Some("D:\\p.tar.zst".into()),
+            distro: Some("BeringiaFirstRun".into()),
+            log: Some("D:\\lines.jsonl".into()),
+        }
+    );
+    // a retry needs no key
+    assert!(matches!(
+        args(&["--install", "--dir", "D:\\b"]),
+        Ok(Some(Headless::Install { key_file: None, .. }))
+    ));
+}
+
+#[test]
+fn bad_install_arguments_say_what_is_wrong() {
+    assert_eq!(args(&["--install"]).unwrap_err(), "--install needs --dir <folder>");
+    assert_eq!(args(&["--install", "--dir"]).unwrap_err(), "--dir needs a value");
+    assert_eq!(
+        args(&["--install", "--dir", "x", "--frob"]).unwrap_err(),
+        "unknown argument --frob"
+    );
+    assert_eq!(args(&["--uninstall"]).unwrap_err(), "--uninstall needs --distro <name>");
+}
+
+#[test]
+fn uninstall_names_its_distribution() {
+    assert_eq!(
+        args(&["--uninstall", "--distro", "BeringiaFirstRun"]),
+        Ok(Some(Headless::Uninstall {
+            distro: "BeringiaFirstRun".into()
+        }))
+    );
+}
+
+#[test]
+fn a_line_as_json() {
+    let l = Line::new("downloads", "running", 0.5, "7.4 of 19.5 GB \"x\"");
+    let v: serde_json::Value = serde_json::from_str(&line_json(&l)).unwrap();
+    assert_eq!(v["stage"], "downloads");
+    assert_eq!(v["state"], "running");
+    assert_eq!(v["progress"], 0.5);
+    assert_eq!(v["message"], "7.4 of 19.5 GB \"x\"");
+    assert!(!line_json(&l).contains('\n'));
+}

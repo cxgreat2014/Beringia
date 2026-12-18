@@ -315,8 +315,94 @@ fn log_to_file() {
     }
 }
 
+/// The install without the window (`--install …`, `--uninstall …`): its lines as JSON on standard output and in
+/// the log file; the exit code says how it ended (0 done, 1 failed, 2 bad arguments).
+fn headless(h: beringia_app::install::Headless) -> i32 {
+    #[cfg(windows)]
+    {
+        use beringia_app::backend::install::{run, unregister, Request, Windows};
+        use beringia_app::backend::wsl::RUNTIME_DISTRO;
+        use beringia_app::install::Headless;
+        use beringia_app::model::install::Line;
+        use std::io::Write;
+        match h {
+            Headless::Install {
+                dir,
+                key_file,
+                package,
+                distro,
+                log,
+            } => {
+                let mut log = log.and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+                let mut say = |l: Line| {
+                    let j = beringia_app::install::line_json(&l);
+                    // a program without a console may have no standard output: the log file is the record
+                    let _ = writeln!(std::io::stdout(), "{j}");
+                    if let Some(f) = log.as_mut() {
+                        let _ = writeln!(f, "{j}");
+                    }
+                };
+                let key = match key_file {
+                    Some(p) => {
+                        let parsed = std::fs::read_to_string(&p)
+                            .map_err(|e| format!("{p}: {e}"))
+                            .and_then(|t| beringia_app::install::Key::parse(&t).map_err(|e| format!("{p}: {e:?}")));
+                        match parsed {
+                            Ok(k) => Some(k),
+                            Err(e) => {
+                                say(Line::new("key", "failed", 0.0, e));
+                                return 1;
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                let req = Request {
+                    dir: dir.into(),
+                    distro: distro
+                        .or_else(|| std::env::var("BERINGIA_WSL_DISTRO").ok().filter(|d| !d.is_empty()))
+                        .unwrap_or_else(|| RUNTIME_DISTRO.to_string()),
+                    key,
+                    package: package.map(Into::into),
+                };
+                let host = Windows {
+                    pause: Arc::new(AtomicBool::new(false)),
+                    cli: std::env::var("BERINGIA_CLI").unwrap_or_else(|_| "beringia".into()),
+                };
+                if run(&req, &host, &mut say) {
+                    0
+                } else {
+                    1
+                }
+            }
+            Headless::Uninstall { distro } => match unregister(&distro) {
+                Ok(()) => 0,
+                Err(e) => {
+                    log::warn!("{e}");
+                    1
+                }
+            },
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = h;
+        eprintln!("beringia-ui: an install is done on Windows");
+        2
+    }
+}
+
 fn main() -> eframe::Result {
     log_to_file();
+    match beringia_app::install::parse_args(std::env::args().skip(1)) {
+        Ok(None) => {}
+        Ok(Some(h)) => std::process::exit(headless(h)),
+        Err(e) => {
+            log::warn!("{e}");
+            eprintln!("beringia-ui: {e}");
+            std::process::exit(2);
+        }
+    }
     // one instance: a second launch brings the first to the front and ends (plan, Review Focus 5)
     let raise = Arc::new(AtomicBool::new(false));
     match claim("Beringia") {

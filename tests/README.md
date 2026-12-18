@@ -16,6 +16,11 @@
   path), finds the words with tesseract (`apt install tesseract-ocr`) and answers by `setup-walk-rules.txt` through
   `beringia input`, so it uses neither the window nor the keyboard and pointer of the person at the PC
   (`--transfer new|mac`, `--done-file` the output of `beringia start --json`, `--out`).
+  `tests/acceptance/first-run-install.ps1` (Windows PowerShell, on the PC) makes a first-run install without the
+  window, `beringia-ui.exe --install`, into a new distribution in a folder with a space and non-ASCII characters in
+  its name, then checks what a new user's machine must have: every stage done or skipped, the key file 64 bytes and
+  its owner's alone, the key in no line of the log, `beringia doctor` without a failed check; it keeps each line with
+  the time it came (`-Exe`, `-KeyFile`, `-Package`, `-Root`, `-Distro`, `-Resume`).
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
 - `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
 - `fs/`: BeringiaFS without macOS through `native/linux/host/fs.c` (`run.sh`, the module in `kmod/`; the protocol tests themselves are `crates/fsd/tests/protocol.rs`,
