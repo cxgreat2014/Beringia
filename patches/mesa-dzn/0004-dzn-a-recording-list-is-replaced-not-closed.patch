@@ -16,8 +16,9 @@ buffer refers to and then reset it, so the list's contents cannot be relied on a
 
 The list is now released as it is and a new one made, closed, the way dzn_cmd_buffer_create makes it
 (dzn_cmd_buffer_create_list). If making it fails the command buffer has no list, and dzn_BeginCommandBuffer makes
-one or returns VK_ERROR_OUT_OF_HOST_MEMORY. A secondary command buffer has no list of its own and is not touched,
-as before.
+one or returns VK_ERROR_OUT_OF_HOST_MEMORY (a reset that finds the command buffer recording without a list
+releases none). A secondary command buffer has no list of its own and is not touched, as before. The release comes
+where the Close was, after the command buffer's internal buffers are dropped.
 
 ---
 --- a/src/microsoft/vulkan/dzn_cmd_buffer.c
@@ -48,7 +49,7 @@ as before.
  static void
  dzn_cmd_buffer_reset(struct vk_command_buffer *cbuf, VkCommandBufferResetFlags flags)
  {
-@@ -520,14 +539,32 @@
+@@ -520,14 +539,34 @@
     dzn_descriptor_heap_pool_reset(&cmdbuf->cbv_srv_uav_pool);
     dzn_descriptor_heap_pool_reset(&cmdbuf->sampler_pool);
  
@@ -59,7 +60,8 @@ as before.
 +    * application has destroyed since (it may, of a command buffer it then resets), and
 +    * the driver goes through them in Close. The list is released as it is and a new one
 +    * made, closed as a new command buffer's is. If that fails the command buffer has no
-+    * list until dzn_BeginCommandBuffer makes one or returns the error.
++    * list until dzn_BeginCommandBuffer makes one or returns the error (and may come here
++    * again, recording, without one).
 +    */
 +   bool replace_list = cmdbuf->vk.state == MESA_VK_COMMAND_BUFFER_STATE_RECORDING &&
 +                       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -68,7 +70,8 @@ as before.
 +         ID3D12GraphicsCommandList9_Release(cmdbuf->cmdlist9);
 +      if (cmdbuf->cmdlist8)
 +         ID3D12GraphicsCommandList8_Release(cmdbuf->cmdlist8);
-+      ID3D12GraphicsCommandList1_Release(cmdbuf->cmdlist);
++      if (cmdbuf->cmdlist)
++         ID3D12GraphicsCommandList1_Release(cmdbuf->cmdlist);
 +      cmdbuf->cmdlist9 = NULL;
 +      cmdbuf->cmdlist8 = NULL;
 +      cmdbuf->cmdlist = NULL;
@@ -84,7 +87,7 @@ as before.
  }
  
  static uint32_t
-@@ -736,8 +773,12 @@
+@@ -736,8 +775,12 @@
  {
     VK_FROM_HANDLE(dzn_cmd_buffer, cmdbuf, commandBuffer);
     vk_command_buffer_begin(&cmdbuf->vk, info);
