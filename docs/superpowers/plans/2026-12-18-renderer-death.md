@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** gpud's serving process no longer dies when metal2vulkan resets a command pool that holds a recording command buffer, and when a renderer does die, `beringia start`'s error says so.
+**Goal:** gpud's serving process no longer dies when metal2vulkan resets a command pool that holds a recording command buffer, and when a renderer does die, `beringia start`'s error says so; and Setup Assistant can be walked by a script that uses neither the user's keyboard and pointer nor the window.
 
-**Architecture:** A C test program drives the bridge in its own process on dozen (as `bench-local` does) through the sequence the core dump shows: a command buffer abandoned while recording, then new command buffers that take its pool back. With that test failing, dozen's `dzn_cmd_buffer_reset` is patched (`patches/mesa-dzn/0004`). Separately, a pure function reads gpud's log for a serving process's death, and a failed start appends it to its error.
+**Architecture:** A C test program drives the bridge in its own process on dozen (as `bench-local` does) through the sequence the core dump shows: a command buffer abandoned while recording, then new command buffers that take its pool back. With that test failing, dozen's `dzn_cmd_buffer_reset` is patched (`patches/mesa-dzn/0004`). Separately, a pure function reads gpud's log for a serving process's death, and a failed start appends it to its error. The boot check's walk reads macOS's framebuffer (`beringia debug fbshot`) and answers through macOS's own input device (`beringia input`), all inside WSL, so the user can keep working on the PC while it runs.
 
 **Tech Stack:** C (Mesa dozen, the xm2v bridge API), Rust (`crates/cli`, `xtask`), bash test scripts; Ubuntu-24.04 on the user's PC with `/dev/dxg` (NVIDIA GeForce RTX 3060 Ti).
 
@@ -21,6 +21,28 @@
 - **Opening a new ring for an application whose renderer died.** The client's handles are ids of objects that lived in the dead process (`gpu/dzn/remote-client/src/client.c`: one connection, `xr_dead` for good). A new connection would serve new objects only; every texture, pipeline and layer the application already holds would stay dead, and the plugin's one `MTLDevice` would need its handle swapped under running code. That is a design of its own and is not needed if the death does not happen. It stays in the issue row.
 - metal2vulkan is not changed: what it does is legal.
 
+## Everything open on 2026-12-18, and where it goes
+
+Nothing below is dropped; each line says which plan owns it.
+
+| Open item | Evidence | Where |
+|---|---|---|
+| gpud's serving process dies in the D3D12 driver | `docs/current-issues.md`, core dump | **this plan**, Tasks 1–2 |
+| A failed start does not say a renderer died | run `20261218-000812`: the error was only "XNU halted" | **this plan**, Task 3 |
+| The scripted walk takes the user's keyboard, pointer and window focus | `r0/…/e2e/sa-auto.ps1` sends Windows input | **this plan**, Task 4 |
+| The walk's account check assumed the short name `ada` | `s-result.txt` S6 | **this plan**, Task 4 (the walk prints the account it made) |
+| An application whose renderer died cannot draw again (no reconnect) | `client.c`, `xr_die` | not planned: see "Not in this plan"; stays in the issue row |
+| A hosted CPU wedges and the WSL VM resets (seen again 2026-12-18 00:19) | `docs/current-issues.md` row | its own plan (kernel module; nothing here touches it) |
+| The macOS window stays on its last frame after macOS shuts down | GitHub issue #1 | its own plan, with the installer track (window and tray code) |
+| Language Chooser sometimes never shows its window | `docs/current-issues.md` row; not seen since the Metal fixes | no plan until it is seen again |
+| Deferred minor: root writes `macos.img.tmp` in a user-owned tree | self-setup ledger | next plan "first-user leftovers" |
+| Deferred minor: `spans-displays` forced on at every start; each stop copies the user's macOS logs | self-setup ledger | next plan "first-user leftovers" |
+| Deferred minor: a short name with a space or non-ASCII letters gets root as the channel's session | self-setup ledger | next plan "first-user leftovers" |
+| Deferred minor: a compute descriptor with stage input and linked functions drops the stage input; `tessellation.present = 1` on every render pipeline | self-setup ledger | next plan "first-user leftovers" |
+| Deferred minor: the plugin's and the loader's tests assert source text only | self-setup ledger | next plan "first-user leftovers" |
+| The Ubuntu VHDX on C: holds about 95 GiB of freed space | `r0/diskwatch/relief-20261217-2350.md` | the user's (WSL stopped, elevated session) |
+| Installer track B and v0.1.0; migration steps 7–8; frame rate; tracks C/D; PCs without a discrete GPU | work order of 2026-12-16 | after this plan and "first-user leftovers", in that order |
+
 ## Global Constraints
 
 - Work on a branch `tmp/renderer-death` cut from `main`; merge fast-forward, push `main`, delete the branch.
@@ -28,7 +50,7 @@
 - Changes to Mesa live only in `patches/mesa-dzn/NNNN-*.patch` (applied by `gpu/dxg/scripts/build-dzn.sh`, `apply_patches "$src" mesa-dzn`); no upstream tree, build output, core dump or log is committed.
 - The dozen tests run only in `Ubuntu-24.04` on the user's PC, in the check tree `/home/solar/wt/check` (never `/home/solar/wt/gpu-main`), with `BERINGIA_WORK`'s dozen (`$BERINGIA_WORK/gpu/dzn`) and `cargo xtask gpud`'s output.
 - State lines in docs cite a run id, commit or file:line, else say 未核实.
-- One macOS at a time; boots are combined into Task 4's single session.
+- One macOS at a time; boots are combined into Task 5's single session.
 - Before merging: `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked --exclude beringia-app --exclude beringia-viewer -- -D warnings`; `cargo test -p beringia -p xtask`; `cargo xtask docs` (0 findings).
 
 ## Review Focus
@@ -38,6 +60,9 @@
 3. **gpud's log is missing or unreadable when a start fails** → the start's error is what it is today, nothing added. Task 3 test `no_log_adds_nothing`.
 4. **Several serving processes died in one run** → the error names the last one and says how many. Task 3 test `several_deaths_name_the_last_and_count`.
 5. **A serving process that exited because its client closed the ring** (`exited (0)` lines, and rings closed with `closing`) → not a death; nothing is added. Task 3 test `a_clean_exit_is_not_a_death`.
+
+6. **The walk meets a screen it has no rule for, or OCR reads nothing for many rounds** → it stops with exit 4 and names the last screenshot; it never clicks blindly more than 3 rounds running. Task 4 Step 2's rule and Step 4's check.
+7. **The user is typing or has another window in front while the walk runs** → nothing of the walk reaches Windows; the walk's result is the same. Task 4 Step 5 runs it with the window minimized.
 
 ---
 
@@ -185,7 +210,39 @@ git add crates/cli/src/desktop/desktop.rs
 git commit -m "feat(start): a failed start names the renderer that died before it"
 ```
 
-### Task 4: One boot session, docs, merge
+### Task 4: The walk without the user's keyboard, pointer or window
+
+**Files:**
+- Create: `tests/acceptance/setup-walk.sh`
+- Create: `tests/acceptance/setup-walk-rules.txt`
+- Modify: `tests/README.md` (one entry beside `display-acceptance.sh`'s: what the walk is, its arguments, that it needs `tesseract-ocr`)
+
+**Interfaces:**
+- Produces: `tests/acceptance/setup-walk.sh [--name "Ada Tester"] [--password PW] [--transfer new|mac] [--rounds 70] [--done-file PATH] [--out DIR] [--ocr-only]`, run as the installing user inside the distribution where macOS runs. Exit 0 when the done file shows the desktop phase; 4 when it stops without a rule; 6 when the done file shows a failed start. Its last line is `setup-walk: account SHORTNAME` (read with `beringia exec -u root -n -- /usr/bin/stat -f %Su /dev/console`). `--out DIR` gets `walk.log` and `shot-NN.png`.
+
+- [ ] **Step 1: The rules file** — one rule per line, `PATTERN<TAB>ACTION`, in the order `sa-auto.ps1` tries them (`r0/scratchpad/sdd/2026-12-17-self-setup/e2e/sa-auto.ps1`, which this replaces): the language screen's arrow, "Set up as new" (only with `--transfer new`), the account form (click "Full Name", type the name, Tab, Tab, password, Tab, password, Continue), then the first present of `Don't Use, Skip, Sign in Later in Settings, Other Sign-In Options, Set Up Later, Not Now, Only Download Automatically, Agree, Adult, Get Started, Continue`; nothing readable → the welcome screen's button at fractions 0.504 0.826 of the screen, at most 3 rounds running.
+
+- [ ] **Step 2: The script** — each round: `sudo beringia debug fbshot DIR/shot-NN.png`; `tesseract shot-NN.png - --psm 11 tsv` for words with their boxes (join words of one line; a button's point is its box's centre); the first matching rule's action through `sudo beringia input`: `move FX FY` with `FX = x / width`, `FY = y / height` (fractions: `crates/cli/src/input.rs`, "Fractions of the screen when both are within 0..1"), then `click`, `text STRING`, `key tab`, `key return`. After each action `move 0.95 0.95` so the pointer covers no word. 3 s between rounds. No Windows program is called anywhere in it.
+
+- [ ] **Step 3: See it read a screen before it acts (the test that can fail)**
+
+Run, at a Setup Assistant screen of Task 5's install: `tests/acceptance/setup-walk.sh --ocr-only --rounds 1 --out /tmp/w`
+Expected: `walk.log` lists the screen's title and its buttons with coordinates inside the picture. If tesseract misses the buttons on two different screens, switch the reader, not the design: the script then writes the PNG to `/mnt/c/Users/Public/beringia-walk/` and calls Windows' OCR on the file (`powershell.exe -File tests/acceptance/ocr-file.ps1 PNG`, the `Windows.Media.Ocr` part of `sa-auto.ps1`, which needs no focus); record which reader is used in the README entry.
+
+- [ ] **Step 4: See a pointer move and a key arrive**
+
+Run: `setup-walk.sh --rounds 2 --out /tmp/w` at the welcome screen. Expected: `shot-02.png` shows the next screen (the language list). If the click lands elsewhere, the fraction mapping is wrong: compare `beringia input state` with the framebuffer's geometry and correct `FX`, `FY` before going on.
+
+- [ ] **Step 5: One whole walk with the window minimized** — this is Task 5 Step 2's first walk; expected there.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add tests/acceptance/setup-walk.sh tests/acceptance/setup-walk-rules.txt tests/README.md
+git commit -m "test(acceptance): Setup Assistant walked from inside WSL, without the window"
+```
+
+### Task 5: One boot session, docs, merge
 
 **Files:**
 - Modify: `docs/current-issues.md` (the row named under Spec), `docs/superpowers/plans/INDEX.md` (this plan's row), `r0/experiments.tsv` (one row, not in git)
@@ -194,8 +251,8 @@ git commit -m "feat(start): a failed start names the renderer that died before i
 
 - [ ] **Step 2: Boot check (one session, a new test distribution)**
 
-Make a package from the branch (`rel2.sh`'s steps: `prep-self.sh`, `cargo xtask release`) and install it in a new distribution under `D:\wsl\` as session S did (`r0/scratchpad/sdd/2026-12-17-self-setup/e2e/s.sh`, its unpack and setup part). Then three times: `beringia disk reset --yes`, `beringia start --json`, and the walk `e2e/sa-auto.ps1 -DoneFile … -Transfer mac` (the path of the crash). After each: `grep -c 'died of signal' ~/beringia-work/desktop/<newest>/gpud-desktop.log`.
-Expected, each of the three: the walk ends with the desktop phase; the count is 0; no crash report. Three clean walks do not prove a 1-in-5 fault gone (chance of three clean walks with it present: about half); Task 2's test is the proof, this is the check that the patched dozen draws the real screens. Remove the distribution afterwards (ask the user first: deletions are confirmed per item).
+Make a package from the branch (`rel2.sh`'s steps: `prep-self.sh`, `cargo xtask release`) and install it in a new distribution under `D:\wsl\` as session S did (`r0/scratchpad/sdd/2026-12-17-self-setup/e2e/s.sh`, its unpack and setup part). Install `tesseract-ocr` there. Minimize the macOS window as soon as it appears and leave the PC to the user. Do Task 4's Steps 3 and 4 on the first start. Then three times: `beringia disk reset --yes`, `beringia start --json > start.json &`, and `tests/acceptance/setup-walk.sh --transfer mac --done-file start.json --out ~/walk-N` (the path of the crash). After each: `grep -c 'died of signal' ~/beringia-work/desktop/<newest>/gpud-desktop.log`.
+Expected, each of the three: the walk exits 0 and prints `setup-walk: account adatester`; `id -u adatester` in macOS is 501; the count is 0; no crash report; the window's log has no line of input from Windows. Three clean walks do not prove a 1-in-5 fault gone (chance of three clean walks with it present: about half); Task 2's test is the proof, this is the check that the patched dozen draws the real screens. Remove the distribution afterwards (ask the user first: deletions are confirmed per item).
 
 - [ ] **Step 3: The issue row**
 
