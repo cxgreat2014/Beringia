@@ -987,13 +987,13 @@ mod superseded_surface_copies {
     #[test]
     fn a_copy_another_waits_to_make_is_skipped() {
         let text = read(PLUGIN);
-        let sync = body(&text, "- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
         let asked = sync
             .find("_syncAsked.fetch_add(1)")
             .expect("each request takes a number");
         let lock = sync.find("@synchronized(_sync)").expect("the surface's lock");
         let skip = sync
-            .find("if (maySkip && _syncAsked.load() != ticket) return;")
+            .find("if (maySkip && _syncAsked.load() != ticket) return NO;")
             .expect("the skip");
         let copy = sync.find("IOSurfaceLock(").expect("the copy");
         assert!(asked < lock, "the number is taken before waiting for the lock");
@@ -1015,6 +1015,32 @@ mod superseded_surface_copies {
         let plain = body(&text, "- (void)syncToIOSurface {");
         assert!(plain.contains("[self syncToIOSurfaceUnlessSuperseded:NO];"));
         let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
-        assert!(flush.contains("[tex syncToIOSurfaceUnlessSuperseded:maySkip];"));
+        assert!(flush.contains("[tex syncToIOSurfaceUnlessSuperseded:maySkip]"));
+    }
+
+    /// commit's queue may get to the flush first and skip a copy; a caller that then waits on the same command
+    /// buffer reads the surface when its call returns, so the wait makes the copies that were left to others.
+    #[test]
+    fn a_wait_after_a_skipped_copy_makes_it() {
+        let text = read(PLUGIN);
+        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        assert!(
+            sync.contains("if (maySkip && _syncAsked.load() != ticket) return NO;"),
+            "a skipped copy says so"
+        );
+        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
+        let skipped = flush
+            .find("if (![tex syncToIOSurfaceUnlessSuperseded:maySkip]) [_skippedIOSurfaceTextures addObject:tex];")
+            .expect("the textures whose copy was skipped are kept");
+        let again = flush
+            .find("for (XcmTexture *tex in _skippedIOSurfaceTextures) [tex syncToIOSurfaceUnlessSuperseded:NO];")
+            .expect("a flush that may not skip makes them");
+        let done = flush.find("if (_iosurfaceFlushed) return;").expect("the once");
+        assert!(again < done, "before the return of a flush already made");
+        assert!(done < skipped);
+        assert!(
+            text.contains("_skippedIOSurfaceTextures = [NSHashTable weakObjectsHashTable];"),
+            "kept without holding them: a held texture is the memory the skip was made to free"
+        );
     }
 }

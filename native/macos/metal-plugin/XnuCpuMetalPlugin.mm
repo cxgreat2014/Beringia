@@ -574,7 +574,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 - (instancetype)initWithHandle:(Xm2vTexture *)h device:(id)dev descriptor:(MTLTextureDescriptor *)desc;
 - (void)syncFromIOSurfaceIfNeeded;
 - (void)syncToIOSurface;
-- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip;
+- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip;   // NO: left to a later request (maySkip only)
 - (uint32_t)iosurfaceID;
 - (size_t)iosurfaceAllocSize;
 /* ADR 0008 stage 3, Cut 1: after a sync, name this texture's IOSurface to the daemon (xnu_m2v.h). The seed is the
@@ -872,13 +872,15 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
  * whole of an 8 GB GPU; D3D12 then removed the device and Setup Assistant died at its next screen; run
  * 20261217-153322). With maySkip, a request that finds a later one waiting for the lock leaves the copy to it: every
  * request here comes after its command buffer has completed, so the later copy holds this one's pixels too. A caller
- * that reads the surface when its own call returns (waitUntilCompleted, replaceRegion) passes NO. */
-- (void)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {
-    if (!_sync) return;
+ * that reads the surface when its own call returns (waitUntilCompleted, replaceRegion) passes NO. Returns NO when
+ * the copy was left to a later request: the command buffer remembers the texture, and a wait on it makes the copy
+ * (commit's queue can reach the flush before a caller's waitUntilCompleted does). */
+- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {
+    if (!_sync) return YES;
     uint64_t ticket = _syncAsked.fetch_add(1) + 1;
     @synchronized(_sync) {
-        if (!_iosurface || !_handle) return;
-        if (maySkip && _syncAsked.load() != ticket) return;
+        if (!_iosurface || !_handle) return YES;
+        if (maySkip && _syncAsked.load() != ticket) return NO;
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
@@ -959,6 +961,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             if (ok) [self noteDisplay2Frame:regSeed];
         }
     }
+    return YES;
 }
 - (uint32_t)iosurfaceID {
     return _iosurface ? IOSurfaceGetID(_iosurface) : 0;
@@ -1978,6 +1981,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
     NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
     NSMutableArray<XcmTexture *> *_dirtyIOSurfaceTextures;
+    NSHashTable<XcmTexture *> *_skippedIOSurfaceTextures;   // their copy was left to a later command buffer's; not held
     NSMutableArray *_retainedResources;
     dispatch_group_t _handlersGroup;
     pthread_t _handlersThread;
@@ -2744,6 +2748,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
         _scheduledHandlers = [NSMutableArray array];
         _completedHandlers = [NSMutableArray array];
         _dirtyIOSurfaceTextures = [NSMutableArray array];
+        _skippedIOSurfaceTextures = [NSHashTable weakObjectsHashTable];
         _retainedResources = [NSMutableArray array];
         _handlersGroup = dispatch_group_create();
     }
@@ -2806,6 +2811,11 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
 - (void)_flushIOSurfacesOnce:(BOOL)maySkip {
     uint64_t perf = xcmPerfStart();
     @synchronized(self) {
+        if (!maySkip) {
+            /* the caller reads the surfaces when this returns: the copies an earlier flush left to others are made */
+            for (XcmTexture *tex in _skippedIOSurfaceTextures) [tex syncToIOSurfaceUnlessSuperseded:NO];
+            [_skippedIOSurfaceTextures removeAllObjects];
+        }
         if (_iosurfaceFlushed) return;
         _iosurfaceFlushed = YES;
         for (XcmTexture *tex in _dirtyIOSurfaceTextures) {
@@ -2813,7 +2823,7 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                 os_log_error(OS_LOG_DEFAULT, "XCM FLUSH cb=0x%{public}llx sid=0x%{public}x bytes=%{public}zu",
                              (unsigned long long)(uintptr_t)(__bridge void *)self,
                              [tex iosurfaceID], [tex iosurfaceAllocSize]);
-            [tex syncToIOSurfaceUnlessSuperseded:maySkip];
+            if (![tex syncToIOSurfaceUnlessSuperseded:maySkip]) [_skippedIOSurfaceTextures addObject:tex];
         }
         [_dirtyIOSurfaceTextures removeAllObjects];
         _iosurfaceFlushDone.store(true);
