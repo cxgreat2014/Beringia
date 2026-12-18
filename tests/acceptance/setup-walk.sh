@@ -24,8 +24,9 @@
 # --out         where walk.log and the framebuffer's shot-NN.png go (default: a new directory under $TMPDIR)
 # --ocr-only    read and log every round, act on none
 # Exit 0: the screen shows Finder's menu bar (the desktop); 3: the rounds are over before that; 4: a screen with no rule
-# that applies for a minute (five after the account form), or nothing to read for two; 6: the start failed. The last
-# line is "setup-walk: account NAME", the console user's short name (macOS makes it from the full name: "Ada Tester" is adatester).
+# that applies for a minute (five after the account form), or nothing to read for two; 5: the desktop is shown but
+# macOS did not say who is logged in; 6: the start failed (--done-file); 7: `beringia input` failed. On exit 0 the
+# last line is "setup-walk: account NAME", the console user's short name (macOS makes it from the full name: "Ada Tester" is adatester).
 # Needs tesseract-ocr, and sudo without a password for beringia (as `beringia start` itself does).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -82,7 +83,10 @@ find_phrase() {
 	}' "$1"
 }
 size() { od -An -tu1 -j16 -N8 "$1" | awk '{ print $1 * 16777216 + $2 * 65536 + $3 * 256 + $4, $5 * 16777216 + $6 * 65536 + $7 * 256 + $8 }'; }
-input() { "${B[@]}" input "$@" > /dev/null 2>> "$log"; }
+input() {
+	"${B[@]}" input "$@" > /dev/null 2>> "$log" && return
+	say "beringia input $* failed: $(tail -1 "$log" | cut -c1-200)"; finish 7
+}
 # A click at a picture's pixel: the pointer there, the button, then the pointer out of the words' way.
 click_at() {
 	input move "$(awk -v a="$1" -v b="$W" 'BEGIN { printf "%.4f", a / b }')" "$(awk -v a="$2" -v b="$H" 'BEGIN { printf "%.4f", a / b }')"
@@ -91,10 +95,13 @@ click_at() {
 # The pointer out of the words' way (over a button it splits the button's word for the reader). Twice: macOS does not
 # always take a move that follows a click at once.
 away() { input move 0.96 0.96; sleep 0.2; input move 0.97 0.97; }
-ended() {
-	[ -n "$done_file" ] && [ -f "$done_file" ] || return 1
+# The start's own word, every round: a failed state ends the walk, the desktop phase is remembered.
+start_says() {
+	[ -n "$done_file" ] && [ -f "$done_file" ] || return 0
 	if grep -q '"state": *"failed"' "$done_file"; then say "the start failed: $(tail -1 "$done_file" | cut -c1-300)"; finish 6; fi
-	grep -q '"phase": *"desktop"' "$done_file"
+	if [ "$desktop_seen" = 0 ] && grep -q '"phase": *"desktop"' "$done_file"; then
+		desktop_seen=1; say "round $r: the desktop phase is reported"
+	fi
 }
 finish() {
 	if [ "$1" = 0 ]; then
@@ -106,16 +113,17 @@ finish() {
 			[ -z "$who" ] || break
 			sleep 3
 		done
+		[ -n "$who" ] || { say "the desktop is shown, but macOS did not answer who is logged in"; exit 5; }
 		say "setup-walk: account $who"
 	fi
 	exit "$1"
 }
 
-account_done=0 blank=0 norule=0 desktop_seen=0
+account_done=0 blank=0 norule=0 desktop_seen=0 welcome=0 giveup=0
 for ((r = 1; r <= rounds; r++)); do
 	# the start reports the desktop while Setup Assistant still has screens to answer (the new account's session is
 	# up behind them): the walk ends when Finder's menu bar is what the screen shows
-	if [ "$desktop_seen" = 0 ] && ended; then desktop_seen=1; say "round $r: the desktop phase is reported"; fi
+	start_says
 	if [ -n "$frames" ]; then
 		png=$(find "$frames" -maxdepth 1 -name 'present-*.png' | sort | tail -1)
 		[ -n "$png" ] || { say "round $r: no frame in $frames yet"; sleep 3; continue; }
@@ -141,20 +149,22 @@ for ((r = 1; r <= rounds; r++)); do
 		act=$action
 		break
 	done < "$here/setup-walk-rules.txt"
-	if [ -z "$act" ] && [ -n "$text" ] && [ "$(wc -l < "$out/words.txt")" -le 2 ] && [[ "$text" != *" | "* ]]; then
-		# one short line and nothing else: the welcome screen's button, in whichever language it shows this second
-		act="click $text" where=$(find_phrase "$out/words.txt" "$text")
+	if [ -z "$act" ] && [ -n "$text" ] && [ "$(wc -l < "$out/words.txt")" -le 2 ] && [[ "$text" != *" | "* ]] &&
+		[ "$account_done" = 0 ] && [ "$welcome" -lt 12 ]; then
+		# one short line and nothing else: the welcome screen's button, in whichever language it shows this second.
+		# Twelve times at most, and not after the account form: another screen that reads so is a screen with no rule.
+		act="click $text" where=$(find_phrase "$out/words.txt" "$text") welcome=$((welcome + 1))
 	fi
 	if [ -z "$act" ]; then
 		# nothing to read: macOS is between screens (or still coming up); wait, for two minutes at most
-		if [ -z "$text" ]; then blank=$((blank + 1)); [ "$blank" -lt 40 ] || norule=20; else norule=$((norule + 1)); fi
+		if [ -z "$text" ]; then blank=$((blank + 1)); [ "$blank" -lt 40 ] || giveup=1; else norule=$((norule + 1)); fi
 	else
 		blank=0 norule=0
 	fi
 	say "round $r: $(basename "$png") [$(cut -c1-140 <<< "$text")] -> ${act:-no rule} ${where:+at $where}"
 	# a screen between two others shows its buttons grey for some seconds: a minute without a rule before giving up
 	# and macOS takes minutes over "Creating account..." and the first login behind it
-	if [ "$norule" -ge $((account_done ? 100 : 20)) ]; then say "no rule applies to this screen for a minute (five after the account form), or nothing to read for two: $png"; finish 4; fi
+	if [ "$giveup" = 1 ] || [ "$norule" -ge $((account_done ? 100 : 20)) ]; then say "no rule applies to this screen for a minute (five after the account form), or nothing to read for two: $png"; finish 4; fi
 	if [ "$ocr_only" = 1 ]; then sleep 3; continue; fi
 	if [ -z "$act" ]; then away; sleep 3; continue; fi
 	case "$act" in
