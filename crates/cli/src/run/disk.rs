@@ -399,6 +399,19 @@ pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
     if !machine::loaded(sys).is_empty() {
         return Err((1, "a run is loaded: end it with beringia stop".into()));
     }
+    // a start copies and patches the disk before any module is loaded, under the experiment's lock
+    let state = var(env, "BERINGIA_STATE");
+    let _lock = match super::lock::Flock::take(&sys.path(format!("{state}/experiment.lock")), 0) {
+        Ok(None) => {
+            return Err((
+                1,
+                "a start is under way: wait for it, or end it with beringia stop".into(),
+            ))
+        }
+        Ok(Some(l)) => Some(l),
+        // no state directory yet: nothing has started
+        Err(_) => None,
+    };
     let mut gone = false;
     for f in [
         disk.clone(),
@@ -492,7 +505,16 @@ pub fn attach(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
 pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
     match var(env, "BERINGIA_DISK_MODE") {
         "device" => return device(env, sys),
-        "file" => return system_file(env, sys),
+        "file" => {
+            // one macOS at a time on the user's system: the start's image patch mounts this disk read-write
+            let disk = system_file(env, sys)?;
+            if machine::disk_in_use(sys, &disk) {
+                return Err(format!(
+                    "{disk} is the disk of a macOS that is running (another instance): end it with beringia stop"
+                ));
+            }
+            return Ok(disk);
+        }
         _ => {}
     }
     let golden_var = var(env, "BERINGIA_GOLDEN");

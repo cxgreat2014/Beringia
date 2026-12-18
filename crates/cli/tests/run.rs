@@ -702,6 +702,58 @@ mod system_disk {
         assert!(disk.exists());
     }
 
+    /// One macOS at a time on the user's system: a second instance's start is refused the disk a running one has
+    /// (its image patch would mount it read-write under the running macOS).
+    #[test]
+    fn a_start_is_refused_the_disk_a_running_macos_has() {
+        let m = Machine::new("sysdisk-busy");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let disk = m.p("work/system/macos.img");
+        m.load("beringia_xnu", &[("disk", &disk.display().to_string())]);
+        let o = m.run(&["disk", "copy", "20261217-130000-i1"], &env(&g, &[]));
+        assert!(!o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("is the disk of a macOS that is running"),
+            "{}",
+            text(&o)
+        );
+        // the run's own harvest still finds it
+        let o = m.run(&["disk", "attach", "20261217-120000"], &env(&g, &[]));
+        assert!(o.status.success(), "{}", text(&o));
+    }
+
+    /// A start holds the experiment's lock while it copies and patches the disk, before any module is loaded: a
+    /// reset then would remove the disk under the start.
+    #[test]
+    fn reset_is_refused_while_a_start_prepares_the_disk() {
+        use std::os::fd::AsRawFd;
+        let m = Machine::new("sysdisk-reset-lock");
+        let g = golden(&m);
+        assert!(m
+            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
+            .status
+            .success());
+        let disk = m.p("work/system/macos.img");
+        fs::create_dir_all(m.p("root/run/beringia")).unwrap();
+        let lock = fs::File::create(m.p("root/run/beringia/experiment.lock")).unwrap();
+        // SAFETY: flock on a descriptor this test holds
+        assert_eq!(
+            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(text(&o).contains("a start is under way"), "{}", text(&o));
+        assert!(disk.exists());
+        drop(lock);
+        assert!(m.run(&["disk", "reset", "--yes"], &env(&g, &[])).status.success());
+        assert!(!disk.exists());
+    }
+
     #[test]
     fn reset_removes_the_disk_and_the_next_start_makes_a_new_one() {
         let m = Machine::new("sysdisk-reset-ok");
