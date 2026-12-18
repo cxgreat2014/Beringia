@@ -154,6 +154,7 @@ fn shots_install() {
             a.state.install_form.free = Some(("D:\\Beringia".into(), 281 << 30));
             a.state.install_form.key = "0123456789abcdef".repeat(3);
             a.state.install_form.show_key = true;
+            a.state.install_form.wslconfig = Some("[wsl2]\nmemory=8GB\nprocessors=12\n".into());
             a.state.install_pending = pending;
             let mut h = harness_of(a, 1.0);
             save(&mut h, &format!("{name}{suffix}"), light);

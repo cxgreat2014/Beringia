@@ -878,8 +878,20 @@ fn install_is_disabled_until_the_key_has_64_characters() {
 
 #[test]
 fn the_memory_section_shows_only_without_a_reservation() {
-    let mut h = harness(first_run("first_run_no_memory.json", true));
-    has(&h, &["Memory", "Change it and restart WSL"]);
+    let mut a = first_run("first_run_no_memory.json", true);
+    // .wslconfig as it is now: the page shows what Install would make of it
+    a.state.install_form.wslconfig = Some("[wsl2]\nmemory=8GB\n".into());
+    let mut h = harness(a);
+    has(
+        &h,
+        &[
+            "Memory",
+            "Change it and restart WSL",
+            "memory=8GB",
+            "memory=16GB",
+            "memmap=3G$0x20000000",
+        ],
+    );
     type_key(&mut h, &"k".repeat(64));
     press(&mut h, "Install");
     assert!(

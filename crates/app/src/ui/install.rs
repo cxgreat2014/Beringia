@@ -9,7 +9,7 @@ use super::kit::{self, rich, Weight};
 use crate::app::App;
 use crate::backend::install::{drive, NO_KEY, RESERVE_GIB};
 use crate::i18n::{t, Strings};
-use crate::install::{enough, gb, Key, KeyProblem, KEY_LEN, NEED_FREE};
+use crate::install::{enough, gb, Key, KeyProblem, NEED_FREE};
 use crate::model::install::{Line, STAGES};
 use crate::model::Action;
 use crate::theme::Palette;
@@ -31,6 +31,8 @@ pub struct InstallForm {
     pub agreed: bool,
     /// the folder that was measured and the bytes free on its drive (None: not measured, as off Windows)
     pub free: Option<(String, u64)>,
+    /// .wslconfig as it is now (None: not read yet; an absent file is ""), for the lines Install would change
+    pub wslconfig: Option<String>,
 }
 
 /// What the page asks the app to do once its borrow of the state is over.
@@ -191,11 +193,37 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 });
             }
             if ask_memory {
+                let changes = f
+                    .wslconfig
+                    .as_deref()
+                    .map(|old| crate::wslconfig::changed_lines(old, &crate::wslconfig::reserve(old, RESERVE_GIB)));
                 form::section(ui, p, s.install_memory, None, |l| {
                     l.row(s.install_memory_why, None, |r: &mut Row| {
                         r.switch(s.install_memory_agree, &mut f.agreed);
                         r.value(s.install_memory_agree, 12.0, Weight::Regular, r.p.text2);
                     });
+                    // what changes: the line as it is (if there is one) and as it will be
+                    for (before, after) in changes.iter().flatten() {
+                        let h = if before.is_empty() || after.is_empty() {
+                            28.0
+                        } else {
+                            44.0
+                        };
+                        l.custom(h, |ui, p, rect| {
+                            let mut y = rect.top() + 6.0;
+                            for (text, color) in [(before, p.text2), (after, p.text)] {
+                                if !text.is_empty() {
+                                    let r = kit::label_clipped(
+                                        ui,
+                                        Pos2::new(rect.left() + 16.0, y),
+                                        rect.width() - 32.0,
+                                        kit::mono(text.as_str(), 11.0, color),
+                                    );
+                                    y = r.bottom() + 2.0;
+                                }
+                            }
+                        });
+                    }
                 });
             }
             let ready = !f.dir.is_empty() && fits && key_ok && (!ask_memory || f.agreed);
@@ -362,12 +390,16 @@ fn measure(f: &mut InstallForm) {
                 .unwrap_or_default(),
         };
     }
+    if f.wslconfig.is_none() {
+        f.wslconfig = Some(
+            crate::wslconfig::path()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .unwrap_or_default(),
+        );
+    }
     if f.free.as_ref().map(|(d, _)| d) != Some(&f.dir) && !f.dir.is_empty() {
         if let Some(l) = free_of(&f.dir) {
             f.free = Some((f.dir.clone(), l.free));
         }
     }
 }
-
-/// The length a key has, for the page's "n of 64".
-pub const KEY_CHARS: usize = KEY_LEN;
