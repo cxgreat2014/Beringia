@@ -11,9 +11,11 @@
   the desktop on the GPU display path with the capture probe on a test window) and the checker of its evidence
   (`beringia check display-check`, `crates/checks`); docs/development/testing.md.
   `tests/acceptance/setup-walk.sh` walks macOS's Setup Assistant on a new install from inside the distribution: it
-  reads the framebuffer (`beringia debug fbshot`), finds the words with tesseract (`apt install tesseract-ocr`) and
-  answers by `setup-walk-rules.txt` through `beringia input`, so it uses neither the window nor the keyboard and
-  pointer of the person at the PC (`--transfer new|mac`, `--done-file` the output of `beringia start --json`, `--out`).
+  reads the newest frame of beringia-gpud's present dump (`--frames DIR`; the start must be made as root with the
+  dump on, the script's header has the line; the framebuffer, `beringia debug fbshot`, is blank on the GPU display
+  path), finds the words with tesseract (`apt install tesseract-ocr`) and answers by `setup-walk-rules.txt` through
+  `beringia input`, so it uses neither the window nor the keyboard and pointer of the person at the PC
+  (`--transfer new|mac`, `--done-file` the output of `beringia start --json`, `--out`).
 - `e2e/`: end-to-end tests of a whole run, from the boot to the shutdown, against a real hosted macOS.
 - `stress/`: the 30-minute stress test of the desktop (applications, Spotlight, the disk, CPU and memory churn).
 - `fs/`: BeringiaFS without macOS through `native/linux/host/fs.c` (`run.sh`, the module in `kmod/`; the protocol tests themselves are `crates/fsd/tests/protocol.rs`,

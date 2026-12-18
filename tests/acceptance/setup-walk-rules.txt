@@ -6,14 +6,20 @@
 #   new            choose "Set up as new" and continue (only with --transfer new; skipped otherwise)
 #   account        fill the account form, once: the name, Tab, Tab, the password, Tab, the password, Return
 #   click PHRASE   click the phrase where the screen has it (the rule does not apply where it has not)
-# A screen on which no rule applies and nothing can be read gets Return, at most three rounds running.
+# A screen with one short line and nothing else is the welcome screen: its button is clicked. A screen with
+# nothing to read is waited out.
 Language \|.*English \(Australia\)	key return
 Transfer Your Data.*Set up as new	new
-Create a (Mac|Computer) Account.*Full Name	account
+You haven't provided all	click OK
+Create a (Mac|Computer) Account.*Account Name	account
+# a question whose answer is the blue button (white on blue is not read): Return presses it
+Are you sure you don't want	key return
 *	click Don't Use
 *	click Skip
 *	click Sign in Later in Settings
 *	click Other Sign-In Options
+# the reader sometimes drops the button's last word
+Sign In to Your Apple Account	click Other Sign-In
 *	click Set Up Later
 *	click Not Now
 *	click Only Download Automatically
