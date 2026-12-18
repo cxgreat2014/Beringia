@@ -169,7 +169,12 @@ for ((r = 1; r <= rounds; r++)); do
 	if [ -z "$act" ]; then away; sleep 3; continue; fi
 	case "$act" in
 	key\ *) input key "${act#key }" ;;
-	new) click_at $where; sleep 1; input key return ;;
+	new)
+		# the choice, then the screen's Continue: Return does not press it here (the keyboard is on the list of
+		# choices; seen 2026-12-18 on a first boot of 26.5.1, where Return left the screen as it was for 20 rounds)
+		click_at $where; sleep 1
+		where=$(find_phrase "$out/words.txt" "Continue")
+		if [ -n "$where" ]; then click_at $where; else input key return; fi ;;
 	account)
 		# "Account Name" is the second field's own grey text; the full name's field is the row above it (34 of a
 		# screen 800 high), and its grey text is not there to read once the field has the keyboard
