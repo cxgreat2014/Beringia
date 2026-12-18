@@ -28,7 +28,10 @@ fn reserved_gib_adds_the_memmaps() {
     assert_eq!(reserved_gib(c), 8);
     assert_eq!(reserved_gib("[wsl2]\nmemory=16GB\n"), 0);
     assert_eq!(reserved_gib("# kernelCommandLine=memmap=3G$0x20000000\n"), 0);
-    assert_eq!(reserved_gib("[wsl2]\r\nkernelCommandLine = memmap=2048M$0x20000000\r\n"), 2);
+    assert_eq!(
+        reserved_gib("[wsl2]\r\nkernelCommandLine = memmap=2048M$0x20000000\r\n"),
+        2
+    );
 }
 
 #[test]

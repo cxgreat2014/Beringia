@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! What the window shows, built only from the backend's events; what the user asks for, as actions. The model
 //! refuses an action that cannot be carried out now (with the reason), so the backend never sees it.
+pub mod install;
 pub mod machine;
 pub mod queue;
 pub mod settings;
@@ -85,6 +86,15 @@ pub enum Action {
     InstallMacosUpdate {
         snapshot: bool,
     },
+    /// the first-run install (backend/install.rs): everything of Beringia's under `dir`. `key`: the DSMOS key, None
+    /// when a try before this one stored it; `package`: a runtime package on this PC, None for the release's
+    Install {
+        dir: String,
+        key: Option<crate::install::Key>,
+        package: Option<String>,
+    },
+    /// the distribution and everything in it removed (macOS off; the user confirmed)
+    Uninstall,
 }
 
 impl Action {
@@ -112,6 +122,8 @@ impl Action {
             Action::CheckUpdates => "check_updates",
             Action::UpdateBeringia => "update_beringia",
             Action::InstallMacosUpdate { .. } => "install_macos_update",
+            Action::Install { .. } => "install",
+            Action::Uninstall => "uninstall",
         }
     }
 }
@@ -159,6 +171,10 @@ pub struct Model {
     pub preview_gen: u64,
     /// a macOS update's install, while it runs and after (its last line)
     pub macos_install: Option<updates::MacosInstall>,
+    /// what Windows says about the machine (None until it was asked)
+    pub host: Option<install::Host>,
+    /// the first-run install's stages
+    pub install: install::Install,
 }
 
 impl Model {
@@ -180,6 +196,8 @@ impl Model {
 
     fn apply_one(&mut self, e: Event) {
         match e {
+            Event::Host(h) => self.host = Some(h),
+            Event::Install(l) => self.install.apply(l),
             Event::Wsl { up, cli_missing } => {
                 self.wsl_up = up;
                 self.cli_missing = !up && cli_missing;
@@ -378,6 +396,13 @@ impl Model {
         Ok(())
     }
 
+    /// Nothing of Beringia's can run here yet: the panel's distribution is not there (and no beringia answers from
+    /// WSL's default one: a development machine has none by that name), or it is and has no beringia.
+    /// The model does not outlive the program: an install begun and not finished is AppState::install_pending.
+    pub fn needs_install(&self) -> bool {
+        self.cli_missing || (!self.wsl_up && self.host.as_ref().is_some_and(|h| !h.distro))
+    }
+
     /// Why Start cannot be sent now, if it cannot.
     pub fn start_blocked(&self) -> Option<Blocked> {
         if !self.wsl_up {
@@ -460,6 +485,19 @@ impl Model {
                     progress: 0.0,
                     message: String::new(),
                 });
+            }
+            // Windows' side: it is what makes WSL answer
+            Action::Install { .. } => {
+                if self.install.busy() {
+                    return Err(Blocked::AlreadyRunning);
+                }
+                self.install.begin();
+            }
+            Action::Uninstall => {
+                if self.install.busy() || !matches!(self.machine.power, Power::Off { .. }) {
+                    return Err(Blocked::AlreadyRunning);
+                }
+                self.install = install::Install::default();
             }
             Action::CreateDisk { .. } => {
                 if !self.wsl_up {

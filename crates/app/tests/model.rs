@@ -296,3 +296,126 @@ fn a_first_start_waits_at_macoss_setup() {
     });
     assert!(!m.machine.setup);
 }
+
+// --- the first-run install (plan 2026-12-18-first-run-install) ---
+
+fn after(json: &str) -> Model {
+    let mut b = FakeBackend::from_json(json).unwrap();
+    let mut m = Model::default();
+    drain(&mut m, &mut b);
+    m
+}
+
+#[test]
+fn needs_install_without_a_distribution() {
+    let host = |distro: bool| {
+        format!(
+            r#"{{"kind":"host","wsl":true,"distro":{distro},"kernel":"6.18.58.1-microsoft-standard-WSL2","reserved_gib":8,"memory_gb":64}}"#
+        )
+    };
+    assert!(
+        !Model::default().needs_install(),
+        "nothing known yet: no install page flashes up"
+    );
+    assert!(after(&format!(r#"{{"frames":[[{}]]}}"#, host(false))).needs_install());
+    assert!(!after(&format!(
+        r#"{{"frames":[[{},{{"kind":"wsl","up":true}}]]}}"#,
+        host(true)
+    ))
+    .needs_install());
+    // a development machine: no distribution of that name, and beringia answers from WSL's default one
+    assert!(!after(&format!(
+        r#"{{"frames":[[{{"kind":"wsl","up":true}},{}]]}}"#,
+        host(false)
+    ))
+    .needs_install());
+    assert!(after(&format!(
+        r#"{{"frames":[[{},{{"kind":"wsl","up":false,"cli_missing":true}}]]}}"#,
+        host(true)
+    ))
+    .needs_install());
+}
+
+fn line(stage: &str, state: &str, progress: f32, message: &str) -> String {
+    format!(r#"{{"kind":"install","stage":"{stage}","state":"{state}","progress":{progress},"message":"{message}"}}"#)
+}
+
+#[test]
+fn overall_counts_done_stages_and_the_running_ones_share() {
+    let m = after(&format!(
+        r#"{{"frames":[[{},{},{},{},{}]]}}"#,
+        line("runtime.fetch", "running", 0.5, ""),
+        line("runtime.fetch", "done", 1.0, ""),
+        line("runtime.import", "done", 1.0, ""),
+        line("memory", "skipped", 1.0, ""),
+        line("downloads", "running", 0.5, "7.4 of 19.5 GB"),
+    ));
+    assert!((m.install.overall() - 0.23).abs() < 0.001, "{}", m.install.overall());
+    assert_eq!(
+        m.install.lines.len(),
+        4,
+        "a stage's later line replaces its earlier one"
+    );
+    assert_eq!(m.install.current().unwrap().stage, "downloads");
+    assert!(m.install.busy());
+    assert!(!m.install.finished());
+}
+
+#[test]
+fn a_failed_line_is_the_install_s_failure() {
+    let m = after(&format!(
+        r#"{{"frames":[[{},{}]]}}"#,
+        line("runtime.fetch", "done", 1.0, ""),
+        line("runtime.import", "failed", 0.0, "wsl --import failed"),
+    ));
+    let f = m.install.failed().unwrap();
+    assert_eq!(
+        (f.stage.as_str(), f.message.as_str()),
+        ("runtime.import", "wsl --import failed")
+    );
+    assert!(!m.install.finished());
+    assert!(!m.install.busy());
+}
+
+#[test]
+fn paused_downloads_are_neither_busy_nor_failed() {
+    let m = after(&format!(r#"{{"frames":[[{}]]}}"#, line("downloads", "paused", 0.0, "")));
+    assert!(m.install.paused());
+    assert!(!m.install.busy());
+    assert!(m.install.failed().is_none());
+}
+
+#[test]
+fn the_last_setup_line_done_finishes_it() {
+    let m = after(&format!(
+        r#"{{"frames":[[{},{}]]}}"#,
+        line("setup", "running", 0.9, "image.prepare: writing"),
+        line("setup", "done", 1.0, "image.prepare: image.prepare complete"),
+    ));
+    assert!(m.install.finished());
+    assert!((m.install.overall() - 1.0).abs() < 0.001);
+    assert!(!m.install.busy());
+}
+
+#[test]
+fn an_install_is_sent_with_wsl_down_and_a_new_one_clears_the_old_lines() {
+    let mut b = FakeBackend::from_json(&format!(
+        r#"{{"frames":[[{}]]}}"#,
+        line("runtime.import", "failed", 0.0, "x")
+    ))
+    .unwrap();
+    let mut m = Model::default();
+    drain(&mut m, &mut b);
+    let a = Action::Install {
+        dir: "D:\\Beringia".into(),
+        key: None,
+        package: None,
+    };
+    assert_eq!(m.act(a.clone(), &mut b), Ok(()));
+    assert_eq!(b.acted(), vec![a]);
+    assert!(m.install.failed().is_none());
+    assert!(
+        m.install.busy(),
+        "from the click until the first line the page shows it running"
+    );
+}

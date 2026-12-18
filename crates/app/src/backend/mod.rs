@@ -49,6 +49,10 @@ pub enum Event {
         #[serde(default)]
         error: String,
     },
+    /// what Windows says about the machine: WSL, the panel's distribution, the kernel, the reservation
+    Host(crate::model::install::Host),
+    /// one line of the first-run install (backend/install.rs)
+    Install(crate::model::install::Line),
     /// the active output devices of Windows, by name (the configuration page's list)
     AudioOutputs {
         names: Vec<String>,
