@@ -49,6 +49,12 @@ const PROGRAMS: &[Program] = &[
         extra: false,
     },
     Program {
+        name: "abandon-local",
+        sources: &["@tests/abandon.c"],
+        link: Link::Bridge,
+        extra: false,
+    },
+    Program {
         name: "bgr10-ring",
         sources: &["@tests/bgr10.c"],
         link: Link::Ring,
