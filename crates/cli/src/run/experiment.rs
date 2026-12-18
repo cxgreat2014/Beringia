@@ -157,6 +157,9 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
     if var(env, "BERINGIA_GOLDEN").is_empty() {
         return Err("BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)".into());
     }
+    if let Some(why) = disk::golden_gone(env) {
+        return Err(why);
+    }
     let bi: u32 = num(env, "bi", 0);
     let instance = if var(env, "BERINGIA_INSTANCE").is_empty() {
         String::new()

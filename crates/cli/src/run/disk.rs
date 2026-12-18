@@ -383,6 +383,25 @@ pub fn system_file(env: &Env, sys: &Sys) -> Result<String, String> {
     Ok(disk.display().to_string())
 }
 
+/// Why a start of the user's own system cannot go on without the golden image, when that is so: the disk exists and
+/// the image is gone. Every start's image patch reads macOS's System volume from the golden image (the disk's own
+/// cannot be mounted beside its Data volume), so the image stays needed after the disk is made.
+pub fn golden_gone(env: &Env) -> Option<String> {
+    let golden = var(env, "BERINGIA_GOLDEN");
+    if var(env, "BERINGIA_DISK_MODE") != "file"
+        || golden.is_empty()
+        || Path::new(golden).is_file()
+        || !system_path(env).is_file()
+    {
+        return None;
+    }
+    Some(format!(
+        "the golden image {golden} is gone: your system disk is kept ({}), but every start reads macOS's System \
+         volume from the golden image; make it again with beringia setup --only image.prepare",
+        system_path(env).display()
+    ))
+}
+
 /// `beringia disk reset --yes`: the system disk removed, so that the next start makes a new one from the golden
 /// image (macOS's setup starts over; everything in the old one is gone). Refused while a run is loaded.
 pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
@@ -506,6 +525,9 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
     match var(env, "BERINGIA_DISK_MODE") {
         "device" => return device(env, sys),
         "file" => {
+            if let Some(why) = golden_gone(env) {
+                return Err(why);
+            }
             // one macOS at a time on the user's system: the start's image patch mounts this disk read-write
             let disk = system_file(env, sys)?;
             if machine::disk_in_use(sys, &disk) {
