@@ -15,7 +15,8 @@ shows the state and starts or stops macOS.
 
 On a PC where Beringia is not installed the panel shows one page instead of its pages (`crates/app/src/ui/install.rs`):
 the folder everything goes under (the drive's free room is shown against what Beringia needs, `install::NEED_FREE`),
-the DSMOS key (`docs/setup/macos-assets.md`; the page counts its 64 characters and checks nothing else about it), and,
+the DSMOS key (`docs/setup/macos-assets.md`; **Get the key** opens a public page that shows it; the page counts its
+64 characters and checks nothing else about it), and,
 only when `.wslconfig` does not reserve 8 GiB for macOS yet, the lines of it that Install changes with a switch to
 agree to WSL's restart. **Install** then runs six stages in order (`crates/app/src/backend/install.rs`), each skipped
 when its work is there already:

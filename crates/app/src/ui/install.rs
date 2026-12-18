@@ -14,9 +14,10 @@ use crate::model::install::{Line, STAGES};
 use crate::model::Action;
 use crate::theme::Palette;
 
-/// Where the page's link explains the key.
-const KEY_DOC: &str =
-    "https://github.com/cxgreat2014/Beringia/blob/main/docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file";
+/// A public page that shows the key (it is the same on every Intel Mac): the line `osk="…"` of OSX-KVM's start
+/// script, at a fixed commit. Beringia holds the link, never the key (docs/setup/macos-assets.md).
+pub const KEY_PAGE: &str =
+    "https://github.com/kholia/OSX-KVM/blob/4c378a4b5e0b219783683012bec680325eb40719/OpenCore-Boot.sh#L50";
 
 /// What the user chose on the page. The key is here only while it is typed: Install takes it out.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -368,7 +369,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             app.act(Action::Uninstall { dir });
         }
         Some(Ask::Copy(text)) => ui.ctx().copy_text(text),
-        Some(Ask::OpenKeyDoc) => ui.ctx().open_url(egui::OpenUrl::new_tab(KEY_DOC)),
+        Some(Ask::OpenKeyDoc) => ui.ctx().open_url(egui::OpenUrl::new_tab(KEY_PAGE)),
         None => {}
     }
 }

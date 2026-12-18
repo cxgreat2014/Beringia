@@ -24,6 +24,13 @@ Apple's `Dont Steal Mac OS X.kext` (DSMOS) decrypts protected system binaries wi
 so it is not in this repository, in any build output, or in any log: read it from your own Mac's SMC (any SMC key
 reader that can read `OSK0` and `OSK1`; QEMU's `applesmc` device asks for the same value).
 
+**Where to get it.** The key is the same on every Intel Mac and has been public for years. The control panel's
+first-run page has a **Get the key** button that opens a page showing it: the line `osk="…"` of the OSX-KVM project's
+start script
+([OpenCore-Boot.sh, line 50](https://github.com/kholia/OSX-KVM/blob/4c378a4b5e0b219783683012bec680325eb40719/OpenCore-Boot.sh#L50)).
+Copy the 64 characters between the quotes and paste them into the page. Beringia holds that link and nothing of the
+key itself.
+
 An install from a release takes the key on the control panel's first-run page: paste the 64 characters (spaces and
 line ends are dropped), and the panel writes them to `~/beringia-work/secrets/dsmos-osk.txt` in its distribution
 (mode 600) and names that file in the configuration (`paths.osk_file`); it keeps the key nowhere on the Windows side.

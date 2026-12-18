@@ -46,7 +46,7 @@ Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 ma
 | 一台装了 WSL2 的 x86_64 Windows PC（开发环境：Ubuntu 24.04、Intel CPU、32 GiB 内存） | 目前唯一支持的主机。Apple Silicon / arm64 是 [xnulinux](https://github.com/AFK-surf/xnulinux) 的范围。 |
 | 可以改动自己的 WSL 配置 | 在 WSL 启动时给 macOS 留出 8 GiB 内存，内核命令行加三个选项；内核用微软自带的（[setup/wsl2.md](../setup/wsl2.md)）。 |
 | **你自己的** macOS 26.5.1（25F80，Intel 版）文件和 Kernel Debug Kit | 仓库里没有任何苹果的软件，需要你自己提供（[setup/macos-assets.md](../setup/macos-assets.md)）。 |
-| 你自己那台 Intel Mac 的 DSMOS 密钥 | macOS 用它解密受保护的系统程序；它属于苹果，所以永远不会出现在仓库里。 |
+| DSMOS 密钥（64 个字符，每台 Intel Mac 都相同） | macOS 用它解密受保护的系统程序；它属于苹果，所以永远不会出现在仓库里。安装页面上有显示它的网页链接。 |
 | WSL2 能通过 D3D12 用到的显卡（可选） | 用于 GPU 显示路径（开发用的是 RTX 3060 Ti）。没有的话 macOS 用软件绘制。 |
 | 约 20 GB 的下载、100 GB 磁盘空间和大约 50 分钟 | 控制面板会下载苹果的更新包和 Kernel Debug Kit，并在你的电脑上构建 XNU 和系统镜像（[control-panel.md](../control-panel.md#first-run)）。从源码构建则要用命令行，还要多编译几样东西（LLVM、Mesa）。 |
 
@@ -57,7 +57,7 @@ Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 ma
 ### 从发布版安装
 
 1. 从 [releases](https://github.com/cxgreat2014/Beringia/releases) 下载 `beringia-ui.exe` 并打开。
-2. 选择一个文件夹，粘贴你自己那台 Intel Mac 的 DSMOS 密钥（[说明](../setup/macos-assets.md#the-dsmos-key-beringia_osk_file)），点**安装**。
+2. 选择一个文件夹，粘贴 DSMOS 密钥（页面上的**获取密钥**会打开显示它的网页；[说明](../setup/macos-assets.md#the-dsmos-key-beringia_osk_file)），点**安装**。
 3. 面板会把 Beringia 的运行环境导入 WSL，为 macOS 保留内存（先显示 `.wslconfig` 里要改的行，重启 WSL 之前会征得同意），
    从苹果下载 macOS 26.5.1 并在你的电脑上完成构建。安装失败或中途关闭，再打开会从停下的地方继续。
 4. 点**启动**。首次启动会进入 macOS 自己的设置：选择语言并创建你的账户。

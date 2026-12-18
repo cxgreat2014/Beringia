@@ -1049,3 +1049,12 @@ fn a_failed_install_can_be_removed_to_start_over() {
     );
     assert!(!h.state().state.install_pending);
 }
+
+#[test]
+fn the_key_is_one_link_away() {
+    // a new user has no key at hand: the page says where it is shown and opens that page
+    let h = harness(first_run("first_run.json", true));
+    has(&h, &["Get the key", "between the quotes after osk="]);
+    let page = beringia_app::ui::install::KEY_PAGE;
+    assert!(page.starts_with("https://github.com/kholia/OSX-KVM/blob/") && page.ends_with("#L50"));
+}

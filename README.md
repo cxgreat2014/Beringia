@@ -54,7 +54,7 @@ it is not a finished product yet. Before you start, check the list:
 | An x86_64 Windows PC with WSL2 (developed on Ubuntu 24.04, an Intel CPU, 32 GiB of RAM) | The first and only host so far. Apple Silicon and arm64 are the business of [xnulinux](https://github.com/AFK-surf/xnulinux). |
 | Permission to change your WSL setup | 8 GiB of RAM set aside for macOS at WSL's boot, and three options on its kernel command line; WSL keeps the kernel Microsoft ships ([docs/setup/wsl2.md](docs/setup/wsl2.md)). |
 | **Your own** macOS 26.5.1 (25F80, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
-| The DSMOS key of your own Intel Mac | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. |
+| The DSMOS key (64 characters, the same on every Intel Mac) | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. The install page links to where it is shown. |
 | A GPU that WSL2 exposes through D3D12 (optional) | For the GPU display path (developed with an RTX 3060 Ti). Without it macOS draws in software. |
 | About 20 GB of downloads, 100 GB of disk and about 50 minutes | The control panel downloads Apple's update package and the Kernel Debug Kit and builds XNU and the system image on your PC ([docs/control-panel.md](docs/control-panel.md#first-run)). Building from source instead takes the command line and several more builds (LLVM, Mesa). |
 
@@ -65,8 +65,8 @@ If that is fine: welcome, and please tell us where the guide failed you ([CONTRI
 ### Install from a release
 
 1. Download `beringia-ui.exe` from the [releases](https://github.com/cxgreat2014/Beringia/releases) and open it.
-2. Choose a folder, paste the DSMOS key of your own Intel Mac
-   ([what it is](docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file)), press **Install**.
+2. Choose a folder, paste the DSMOS key (**Get the key** on the page opens where it is shown;
+   [what it is](docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file)), press **Install**.
 3. The panel fetches Beringia's runtime into WSL, reserves the memory macOS needs (it shows the lines of
    `.wslconfig` it changes and asks before it restarts WSL), downloads macOS 26.5.1 from Apple and builds it for your
    PC. An install that fails or is closed goes on from where it stopped.
