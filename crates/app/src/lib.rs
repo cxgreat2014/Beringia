@@ -8,6 +8,7 @@ pub mod disk;
 pub mod download;
 pub mod fonts;
 pub mod i18n;
+pub mod install;
 pub mod icon;
 pub mod instance;
 pub mod manifest;
