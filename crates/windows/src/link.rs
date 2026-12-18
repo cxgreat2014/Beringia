@@ -19,7 +19,8 @@ pub struct Link {
     pub sent: u64,
 }
 
-/// The command that runs the agent's `--ctl` in macOS through WSL.
+/// The command that runs the agent's `--ctl` in macOS through WSL, as the account the channel's daemon runs
+/// sessions as (the system's own account: `beringia image patch chan-daemon`).
 pub fn wsl_command(distro: &str, user: &str, cli: &str, instance: u32) -> Vec<String> {
     let mut v = vec!["wsl.exe".to_string()];
     if !distro.is_empty() {
@@ -35,8 +36,6 @@ pub fn wsl_command(distro: &str, user: &str, cli: &str, instance: u32) -> Vec<St
     v.extend(
         [
             "exec",
-            "-u",
-            "beringia",
             "--",
             "/usr/local/libexec/beringia/beringia-displays-agent",
             "--ctl",
@@ -170,9 +169,12 @@ mod tests {
 
     #[test]
     fn the_wsl_command_runs_the_agents_ctl_as_the_account() {
+        // no user named: the channel's daemon runs a session as the system's account, whatever its name (a system the
+        // user set up has no "beringia": "beringia: no user beringia", run 20261218-153510, and no window left the
+        // desktop)
         assert_eq!(
             wsl_command("Ubuntu-24.04", "u", "/home/u/beringia", 1).join(" "),
-            "wsl.exe -d Ubuntu-24.04 -u u -- /home/u/beringia -i 1 exec -u beringia -- \
+            "wsl.exe -d Ubuntu-24.04 -u u -- /home/u/beringia -i 1 exec -- \
              /usr/local/libexec/beringia/beringia-displays-agent --ctl"
         );
         assert_eq!(wsl_command("", "", "beringia", 0)[..3], ["wsl.exe", "--", "beringia"]);

@@ -91,7 +91,7 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
     let (mode, menubar) = display_mode();
     let (_, _, owner) = owner(env);
     let bi: u32 = num(env, "bi", 0);
-    let distro = std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
+    let distro = machine::wsl_distro(&Sys::from_env());
     for a in window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi) {
         println!("{a}");
     }
@@ -390,7 +390,7 @@ fn go(
     let options = window_options(
         &mode,
         &menubar,
-        &std::env::var("WSL_DISTRO_NAME").unwrap_or_default(),
+        &machine::wsl_distro(sys),
         owner,
         &exe().display().to_string(),
         run.bi,
@@ -812,6 +812,16 @@ mod tests {
             "--mode borderless --menubar hidden --distro Ubuntu-24.04 --agent-user u --agent-cli /b/beringia \
              --agent-instance 1"
         );
+    }
+
+    /// Under sudo WSL_DISTRO_NAME is gone (env_reset), and a window told no distribution asked the default one for the
+    /// displays agent: "getpwnam(beringia) failed", run 20261218-153244, started from the distribution BeringiaFirstRun.
+    #[test]
+    fn the_window_is_told_the_distribution_also_under_sudo() {
+        let c = include_str!("desktop.rs");
+        let code = &c[..c.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains("WSL_DISTRO_NAME"));
+        assert_eq!(code.matches("machine::wsl_distro(").count(), 2);
     }
 
     #[test]
