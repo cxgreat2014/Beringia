@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$KeyFile,
     [string]$Package,
+    [switch]$ReserveMemory,
     [string]$Root = (Get-Location).Path,
     [string]$Dir,
     [string]$Distro = 'BeringiaFirstRun',
@@ -32,6 +33,8 @@ Remove-Item $log -ErrorAction SilentlyContinue
 
 $a = @('--install', '--dir', "`"$Dir`"", '--key-file', "`"$KeyFile`"", '--distro', $Distro, '--log', "`"$log`"")
 if ($Package) { $a += @('--package', "`"$Package`"") }
+# .wslconfig changed and WSL restarted, on a PC where the memory is not reserved: only when asked for
+if ($ReserveMemory) { $a += '--reserve-memory' }
 $started = Get-Date
 $p = Start-Process -FilePath $Exe -ArgumentList $a -PassThru -WindowStyle Hidden
 # each line with the time it came; a build without --install opens its window and writes none
