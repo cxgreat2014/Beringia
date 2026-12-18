@@ -38,7 +38,7 @@
 
 ## 适合我吗？
 
-Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 macOS 26 启动到桌面并运行真实的应用，但还不是一键安装的产品。
+Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 macOS 26 启动到桌面并运行真实的应用，但还不是成品。
 动手之前先对一下这张表：
 
 | 你需要 | 原因 |
@@ -48,11 +48,24 @@ Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 ma
 | **你自己的** macOS 26.5.1（25F80，Intel 版）文件和 Kernel Debug Kit | 仓库里没有任何苹果的软件，需要你自己提供（[setup/macos-assets.md](../setup/macos-assets.md)）。 |
 | 你自己那台 Intel Mac 的 DSMOS 密钥 | macOS 用它解密受保护的系统程序；它属于苹果，所以永远不会出现在仓库里。 |
 | WSL2 能通过 D3D12 用到的显卡（可选） | 用于 GPU 显示路径（开发用的是 RTX 3060 Ti）。没有的话 macOS 用软件绘制。 |
-| 对命令行有耐心 | 要编译几样东西（XNU、LLVM、Mesa）；之后 `beringia setup` 从苹果的更新包构建系统镜像。 |
+| 约 20 GB 的下载、100 GB 磁盘空间和大约 50 分钟 | 控制面板会下载苹果的更新包和 Kernel Debug Kit，并在你的电脑上构建 XNU 和系统镜像（[control-panel.md](../control-panel.md#first-run)）。从源码构建则要用命令行，还要多编译几样东西（LLVM、Mesa）。 |
 
 都没问题的话：欢迎。哪一步文档没讲清楚，请告诉我们（[CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 
 ## 快速上手
+
+### 从发布版安装
+
+1. 从 [releases](https://github.com/cxgreat2014/Beringia/releases) 下载 `beringia-ui.exe` 并打开。
+2. 选择一个文件夹，粘贴你自己那台 Intel Mac 的 DSMOS 密钥（[说明](../setup/macos-assets.md#the-dsmos-key-beringia_osk_file)），点**安装**。
+3. 面板会把 Beringia 的运行环境导入 WSL，为 macOS 保留内存（先显示 `.wslconfig` 里要改的行，重启 WSL 之前会征得同意），
+   从苹果下载 macOS 26.5.1 并在你的电脑上完成构建。安装失败或中途关闭，再打开会从停下的地方继续。
+4. 点**启动**。首次启动会进入 macOS 自己的设置：选择语言并创建你的账户。
+
+各个阶段的说明见 [control-panel.md](../control-panel.md#first-run)。目前还没有发布版（第一个是 v0.1.0）：在那之前，页面上的
+“使用本机的运行环境包…”可以选用 `cargo xtask release` 生成的包（[release.md](../release.md)）。
+
+### 从源码构建
 
 所有命令都在 WSL 里执行，源码要克隆到 Linux 文件系统（`~/…`，不要放在 `/mnt/c`）。每一步后面的链接是完整说明。
 

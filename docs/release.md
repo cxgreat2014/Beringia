@@ -6,8 +6,10 @@ from the KDK).
 
 ## What a release carries
 
-1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: the WSL distribution a user's control panel imports
-   (`wsl --import Beringia <folder> <package>`). Canonical's Ubuntu 24.04 WSL root file system with the packages
+1. `beringia-runtime-<version>-wsl<kernel>.tar.zst`: the WSL distribution a user's control panel imports on its
+   first run (`wsl --import Beringia <folder>\wsl <package>`; `docs/control-panel.md` "First run": the panel asks the
+   release of its own version, `releases/tags/vX.Y.Z`, for the package of the PC's WSL kernel and checks it against
+   `SHA256SUMS`; without the window: `beringia-ui.exe --install`). Canonical's Ubuntu 24.04 WSL root file system with the packages
    Beringia's scripts and local builds need (no Python of its own: Ubuntu's `python3` stays in the base, Beringia adds
    neither it nor `pip`), `/opt/beringia` (the released commit's source without its `*.py`, the display path's prebuilt
    artifacts under `prebuilt/`, the WSL kernel's module build tree and `apfs.ko` under `kernel/<kernel>/`), a user

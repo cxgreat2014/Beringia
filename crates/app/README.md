@@ -18,6 +18,11 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
   of differencing VHDX files beside it (`src/snapshots.rs`); moved, grown and compacted while macOS is off.
 - Installing fetches Apple's full update package and the KDK with Windows' own curl.exe, resumable, checked by size
   and digest (`src/download.rs`, `src/manifest.rs`); Beringia distributes neither.
+- On a PC without Beringia the window is the installer (`src/ui/install.rs`, `docs/control-panel.md` "First run"):
+  the stages are `backend::install::run` over the trait `Host`, so the tests drive them with a scripted host
+  (`tests/install.rs`) and Windows' one (`wsl.exe`, curl.exe, `.wslconfig`) is `backend::install::win`; the key is a
+  `install::Key`, whose `Debug` prints no character of it. `--install` runs the same stages without a window
+  (`install::parse_args`, `main.rs`).
 - Light or dark follows Windows unless Settings pins one; colors and sizes only from `src/theme.rs`.
 - Every string in `src/i18n/{zh,en}.rs` (简体中文, English).
 - Built for Windows by `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`); the library and its tests run
@@ -34,6 +39,9 @@ developer mode the test queue. The design is the GUI v1.0 canvas (r0 plan `2026-
 Static instances: egui draws a variable font at its default instance only. The canvas's weights are 400 to 800, so
 each has its own file (`src/fonts.rs`). Lines with Chinese take Noto Sans SC's height, as Chromium lays out the
 canvas: `fonts::with_metrics_of` gives Inter Noto's vertical metrics at start-up (no file of its own).
+
+A new Chinese character in `src/i18n/zh.rs` needs the four subsets made again (`cargo test -p beringia-app --test
+fonts` fails until then; last made 2026-12-18 for the first-run page's strings).
 
 How the files were made (fontTools 4.69, opentype-feature-freezer 1.32), from
 `https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip` (sha256 `9883fdd4…6b11e`) and

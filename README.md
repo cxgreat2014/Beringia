@@ -47,7 +47,7 @@ CPU from one kernel to the other and back in about 1.4 microseconds.
 ## Is this for me?
 
 Beringia is **research software in bring-up**. It boots a real macOS 26 to its desktop and runs real applications, but
-it is not a product you install with one click yet. Before you start, check the list:
+it is not a finished product yet. Before you start, check the list:
 
 | You need | Why |
 |---|---|
@@ -56,11 +56,27 @@ it is not a product you install with one click yet. Before you start, check the 
 | **Your own** macOS 26.5.1 (25F80, Intel) files and Kernel Debug Kit | Beringia ships no Apple software. You bring it ([docs/setup/macos-assets.md](docs/setup/macos-assets.md)). |
 | The DSMOS key of your own Intel Mac | macOS needs it to decrypt protected system binaries; it is Apple's, so it is never in this repository. |
 | A GPU that WSL2 exposes through D3D12 (optional) | For the GPU display path (developed with an RTX 3060 Ti). Without it macOS draws in software. |
-| Patience with the command line | Several builds (XNU, LLVM, Mesa); `beringia setup` then builds the system image from Apple's update. |
+| About 20 GB of downloads, 100 GB of disk and about 50 minutes | The control panel downloads Apple's update package and the Kernel Debug Kit and builds XNU and the system image on your PC ([docs/control-panel.md](docs/control-panel.md#first-run)). Building from source instead takes the command line and several more builds (LLVM, Mesa). |
 
 If that is fine: welcome, and please tell us where the guide failed you ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Quick start
+
+### Install from a release
+
+1. Download `beringia-ui.exe` from the [releases](https://github.com/cxgreat2014/Beringia/releases) and open it.
+2. Choose a folder, paste the DSMOS key of your own Intel Mac
+   ([what it is](docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file)), press **Install**.
+3. The panel fetches Beringia's runtime into WSL, reserves the memory macOS needs (it shows the lines of
+   `.wslconfig` it changes and asks before it restarts WSL), downloads macOS 26.5.1 from Apple and builds it for your
+   PC. An install that fails or is closed goes on from where it stopped.
+4. Press **Start**. The first start opens macOS's own setup: choose a language and make your account.
+
+[docs/control-panel.md](docs/control-panel.md#first-run) describes each stage. No release is published yet
+(v0.1.0 is the first): until then the page's "Use a runtime package from a file…" takes a package made with
+`cargo xtask release` ([docs/release.md](docs/release.md)).
+
+### Build from source
 
 All commands run inside WSL, in a clone on the Linux file system (`~/…`, not `/mnt/c`). Each step links to the page
 that explains it in full.

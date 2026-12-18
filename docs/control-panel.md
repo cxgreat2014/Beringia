@@ -11,6 +11,54 @@ Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`, 
 the window while macOS runs hides it in the notification area (with macOS off, it ends the program); the icon's panel
 shows the state and starts or stops macOS.
 
+## First run
+
+On a PC where Beringia is not installed the panel shows one page instead of its pages (`crates/app/src/ui/install.rs`):
+the folder everything goes under (the drive's free room is shown against what Beringia needs, `install::NEED_FREE`),
+the DSMOS key (`docs/setup/macos-assets.md`; the page counts its 64 characters and checks nothing else about it), and,
+only when `.wslconfig` does not reserve 8 GiB for macOS yet, the lines of it that Install changes with a switch to
+agree to WSL's restart. **Install** then runs six stages in order (`crates/app/src/backend/install.rs`), each skipped
+when its work is there already:
+
+| Stage | What it does |
+|---|---|
+| Get Beringia's runtime | The release of the panel's own version is asked for the runtime package of this PC's WSL kernel (`wsl.exe --version`); it is fetched into `<folder>\downloads` and checked against the release's `SHA256SUMS`. "Use a runtime package from a file…" takes one from this PC instead (refused when its name is for another kernel). |
+| Add it to WSL | `wsl.exe --import Beringia <folder>\wsl <package>` (`BERINGIA_WSL_DISTRO` names another distribution); `<folder>\wsl\beringia-install.txt` records that the panel imported it. |
+| Reserve memory | `.wslconfig` gets the reservation (the old file is kept beside it), WSL is shut down so that it reads it, the distribution's configuration is told. |
+| Store your key | The key goes to the distribution on standard input and is kept in `~/beringia-work/secrets/dsmos-osk.txt` there (readable by its owner alone); the configuration's `paths.osk_file` names it. The panel keeps the key nowhere else: not in its settings, not in a log, not on a command line. |
+| Download macOS 26.5.1 from Apple | Apple's full update package and the Kernel Debug Kit (`crates/app/src/manifest.rs`), resumable, each checked by size and digest; a whole file with the wrong digest is removed and fetched again. **Pause** stops it for now. |
+| Build macOS for this PC | `beringia setup --json` with the two downloads; the page shows the step it is in. |
+
+A stage that fails says why on its row; **Try again** runs the stages again, and those done are skipped (the key is
+asked for again until a try has stored it). When the distribution is there and cannot be finished, **Remove and start
+over…** removes it (asked twice). The panel
+remembers an install that was begun (`prefs.json`: its folder and that it is pending, never the key), so closing it or
+restarting the PC leaves a page with **Continue**. At the end **Start** boots macOS, whose own setup asks for a
+language and an account.
+
+The same install without the window, for scripts and for testing:
+`beringia-ui.exe --install --dir <folder> --key-file <file> [--package <file>] [--distro <name>] [--log <file>]
+[--reserve-memory]` writes each stage's lines as JSON and exits 0 when macOS is set up, 1 when a stage failed, 2 for
+bad arguments; without `--reserve-memory` it fails at the memory stage rather than change `.wslconfig` and restart
+WSL on a PC where the memory is not reserved yet;
+`--uninstall --distro <name>` removes that distribution. `tests/acceptance/first-run-install.ps1` runs it and checks
+the result.
+
+Measured on the development PC (2026-12-18, `tests/acceptance/first-run-install.ps1` at `8ea3872d`, a runtime package
+from a file, the memory reserved already, both downloads from the network at about 11 MB/s): 48 minutes in all —
+import 5 s, the key under a second, the downloads 32 minutes, the build 16 minutes (the toolchain 3, XNU 3, the
+cryptexes 5, the image 4) — and 94.7 GB in the folder afterwards, the 19.5 GB of downloads among them. Not measured
+on a real machine: the runtime fetched from a release (none is published), the reservation made by the panel, a
+folder with characters outside ASCII, and the changes made after that run (review fixes, `5268e4fa`).
+
+安装与更新 has **Remove Beringia from this PC** (asked twice, only while macOS is off): the distribution is
+unregistered with everything in it; the downloads and `.wslconfig`'s reservation stay. The row is there only when
+this panel installed Beringia, the confirmation names the distribution, and only the one the panel itself imported
+into its folder (the record above) is removed: never WSL's default one, nor one a development tree was pointed at.
+
+Once `beringia` has answered on a PC (`prefs.json`: `installed`), a WSL that stops answering is shown as WSL being
+down, not as Beringia missing.
+
 ## Pages
 
 | Page | What it shows and does |
@@ -36,9 +84,10 @@ Alt+Space system menu (it would put Windows' caption buttons on the glass).
 ## When it cannot reach macOS's side
 
 The panel runs `wsl.exe -- beringia status --json` every two seconds. "WSL 不可用" means WSL does not answer; it
-updates by itself when WSL is back. "找不到 beringia" means WSL answers but has no `beringia` command: the runtime is
-not installed (reinstall it), or, on a development tree, `cargo xtask install` was not run (`BERINGIA_CLI` names
-another path, `BERINGIA_WSL_DISTRO` another distribution).
+updates by itself when WSL is back. A distribution that answers but has no `beringia` command, or no distribution
+named `Beringia` while nothing answers from WSL's default one, brings the first-run page ("First run" above); on a
+development tree run `cargo xtask install` (`BERINGIA_CLI` names another path, `BERINGIA_WSL_DISTRO` another
+distribution).
 
 ## What asks first, and what waits for macOS to be off
 
@@ -63,9 +112,10 @@ deleted.
 | What | Where |
 |---|---|
 | The configuration of macOS | `~/.config/beringia/config.toml` in WSL (`docs/config.md`) |
-| The program's own settings (language, theme, the pill, developer mode, the update switches) | `%APPDATA%\Beringia\prefs.json` |
+| The program's own settings (language, theme, the pill, developer mode, the update switches, a first-run install's folder, whether it is pending, whether beringia has answered here) | `%APPDATA%\Beringia\prefs.json` |
 | Starting at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Beringia` |
-| Downloads | `%LOCALAPPDATA%\Beringia\downloads` |
+| Downloads | `%LOCALAPPDATA%\Beringia\downloads` (安装与更新); a first-run install's are in `<its folder>\downloads` and stay there: `beringia setup` checks its steps against them |
+| A first-run install's distribution | `<its folder>\wsl\ext4.vhdx` |
 | The system disk and its snapshots | where you chose (`*.vhdx`, and `*.avhdx` beside it); the snapshot list in `<disk name>.snapshots.json` beside it |
 
 ## Not yet
@@ -75,8 +125,8 @@ deleted.
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk. Building it from the
   downloaded package on a machine without one needs a booted macOS once (Apple's `RawImagePatch` restores the OS
   cryptex): a bootstrap stage, with the runtime package (r0 install plan B1, B3).
-- Importing the runtime package on a machine that has no Beringia distribution yet (`wsl --import Beringia ...`,
-  `docs/release.md`) is not a button yet (r0 install plan B2, host preparation).
+- A first-run install's downloads and 安装与更新's are kept in two places: the reinstall card does not find the
+  first run's files and would fetch them again.
 
 ## Updates
 

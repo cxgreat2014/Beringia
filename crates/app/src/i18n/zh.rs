@@ -274,7 +274,7 @@ pub static STRINGS: Strings = Strings {
     nav_install: "安装",
     not_installed: "尚未安装",
     install_title: "安装 Beringia",
-    install_sub: "需要下载约 20 GB，构建约 30 分钟。期间可以照常使用电脑。",
+    install_sub: "需要下载约 20 GB，构建约 20 分钟。期间可以照常使用电脑。",
     install_checking: "正在检查这台电脑…",
     install_where: "安装位置",
     install_folder: "文件夹",

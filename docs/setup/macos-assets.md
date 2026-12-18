@@ -24,7 +24,13 @@ Apple's `Dont Steal Mac OS X.kext` (DSMOS) decrypts protected system binaries wi
 so it is not in this repository, in any build output, or in any log: read it from your own Mac's SMC (any SMC key
 reader that can read `OSK0` and `OSK1`; QEMU's `applesmc` device asks for the same value).
 
-Put the 64 characters, OSK0 then OSK1, in a file outside the repository and name it in `local.env`:
+An install from a release takes the key on the control panel's first-run page: paste the 64 characters (spaces and
+line ends are dropped), and the panel writes them to `~/beringia-work/secrets/dsmos-osk.txt` in its distribution
+(mode 600) and names that file in the configuration (`paths.osk_file`); it keeps the key nowhere on the Windows side.
+The same page downloads Apple's update package and the KDK, so nothing else on this page is done by hand there.
+
+For a source build, put the 64 characters, OSK0 then OSK1, in a file outside the repository and name it in
+`local.env`:
 
 ```sh
 install -d -m 700 ~/beringia-work/secrets

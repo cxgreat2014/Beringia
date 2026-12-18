@@ -23,7 +23,8 @@ opaque handles. XNU-side code talks to the host through `native/include/beringia
 
 ## Build once
 
-On a new machine (the runtime distribution a release carries, [release.md](release.md)), one command builds
+On a new machine (the runtime distribution a release carries, [release.md](release.md)), the control panel's
+first-run page does all of this ([control-panel.md](control-panel.md#first-run)); by hand, one command builds
 everything from what the control panel downloaded (the KDK's disk image and Apple's full update package):
 
 ```sh

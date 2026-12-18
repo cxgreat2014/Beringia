@@ -32,6 +32,10 @@ the one thing that needs it is the unvalidated `cma=` variant below.
 
 ## 2. `.wslconfig`
 
+An install from a release needs none of this by hand: the control panel's first-run page writes the reservation
+(8 GiB for macOS, `memory=` 8 GB above it), shows the lines it changes, keeps the old file beside it and restarts WSL
+after you agree (`docs/control-panel.md` "First run"). What follows is for a source build and for other sizes.
+
 `%USERPROFILE%\.wslconfig` (example for a 32 GiB PC, 20 CPUs: 8 GiB for macOS, 8 GiB left for Linux):
 
 ```ini
