@@ -59,7 +59,7 @@ Expected: Setup Assistant's first screen within 2 minutes, an account made, a se
 
 **Gate:** if Setup Assistant does not appear or cannot be finished, stop, write what was seen in `docs/current-issues.md`, and bring it to the user: the remaining tasks assume it works. If it works only with a change (for example a setting that must be written first), add that to Task 3's `image.prepare`.
 
-**Result (2026-12-17): the gate is not passed.** Setup Assistant starts and is driven through five screens, with two changes (NVRAM `lca_has_keyboard=1`/`lca_has_mouse=1` before the Language Chooser starts; `AppleDiskImages2.kext` in the kernel collection), and then crashes at the account screen in Apple's avatar renderer on Beringia's Metal layer. Evidence and what is unverified: `docs/current-issues.md`, the row "macOS's own Setup Assistant cannot be finished". Tasks 2 to 8 wait for the user's decision.
+**Result (2026-12-17): the gate first failed, then passed.** At first Setup Assistant crashed at the account screen in Apple's avatar renderer on Beringia's Metal layer (runs `20261217-131312` to `20261217-141409`). The user chose to fix what blocks it. With five fixes (NVRAM `lca_has_keyboard=1`/`lca_has_mouse=1`, `AppleDiskImages2.kext`, the compute-stage input, `syncToIOSurfaceUnlessSuperseded:`, tessellation with `maxTessellationFactor` 64) run `20261217-162339` went from the welcome screen to the desktop with an account made in the window, and run `20261217-163705` logged that account in on the next boot. Tasks 2 to 8 followed; the end-to-end result is at the end of Task 8.
 
 ### Task 2: The account mode
 
@@ -180,6 +180,29 @@ A new user's path from nothing, on the PC, in a new distribution `BeringiaSelf` 
 **The run fails** on any row that does not pass. A row that cannot be driven by input and needs a person is reported as such, not counted as passed.
 
 - [ ] **Step 1:** write `e2e.sh` and the input helper. **Step 2:** sessions A, B, C through the queue. **Step 3:** rows into `r0/experiments.tsv`; results section in this plan; `docs/current-issues.md` for anything that failed and is not fixed. **Step 4:** fix pass for failures (each with a failing test first), re-run only the failed session.
+
+**Result of the end-to-end test (2026-12-17, the package of the branch's head, a new distribution on the user's PC; evidence `r0/scratchpad/sdd/2026-12-17-self-setup/e2e/`: `a-result.txt`, `b-result.txt`, `b1-result.txt`, `c-result.txt`, `c3.txt`, `a-setup.log`):**
+
+| Row | Result |
+|---|---|
+| A1 | passed: `beringia --version` names the commit |
+| A2 | passed: setup 17 min 08 s (33 min 08 s before), last step `image.prepare`, no `image.warm` line |
+| A3 | passed: doctor clean, "the system disk: not made yet (the first start makes it)" |
+| A4 | passed: `setup`, `waiting` with its hint 41 s after the start (run `20261217-222617`); alive 775 s after the start with nobody at the window |
+| A5 | **done by a person, not counted as driven by input**: the user went through Setup Assistant at the window and made the account. The same walk driven by input was seen before, in Task 1's gate (run `20261217-162339`) |
+| A6 | phases `login` and `desktop` followed; relay `acks` 18359. **Not passed as written**: the window's log has three "minimized" lines; whether the window was minimized by hand is 未核实 |
+| A7 | passed: the account is uid 501, an HTTPS request returns 200, TextEdit and Safari open, no crash report |
+| A8 | passed: stop in 35 s, no module, process or window left |
+| B1 | passed in two parts: on the second start (run `20261217-225813`) there is no `setup` phase and the desktop came 67 s after the start, after the password was typed at the login window (by the user); the wait at the login window was checked on a start of its own (`b1-result.txt`): 703 s after the start (run `20261217-231559`) nobody is logged in, there is no `login` line and the run is alive |
+| B2 | passed: the displays agent says "AX trusted false" on the first start and "AX trusted true" on the second |
+| B3 | passed: the file made in session A is there |
+| B4 | passed: the third start ended with exit 0 when its window was closed mid-boot, nothing left; the fourth start booted the same disk, the password was typed by input, desktop 89 s after the start |
+| B5 | passed: doctor clean, "the system disk: set up" |
+| C1 | run in the distribution `BeringiaTest` (the one planned had been moved off a full disk). Mode `ready` found and written to the configuration; doctor clean as the user. **Not passed as written**: `kc.link` ran again (8 s), because the kext list is that step's input and gained `AppleDiskImages2`; no image step ran again |
+| C2 | passed: desktop 75 s after the start (58 s of it the modules, after a WSL restart), account `beringia`, five phase lines, no disk file made |
+| C3 | passed for the image: with the boot arguments cut short so that no boot follows, the `display-acceptance` preflight in the check tree names only the missing arguments in mode `ready`, and adds "golden is system.warm.img, expected system.own.img" in mode `own` |
+
+Setup's steps in session A: `kdk.import` 13 s, `toolchain` 176 s, `xnu.build` 164 s, `kc.link` 20 s, `update.unpack` 116 s, `cryptexes` 283 s, `image.build` 173 s, `image.prepare` 83 s. Setup Assistant's first screen was up within 74 s of `beringia start` (first screenshot). The settle measurement of the first login was not taken (a person was at the window): 未核实. No screen needed a second try in Task 1's walk by input; the first click after a screenshot is sometimes lost (the helper's, not macOS's).
 
 ## After the tasks
 
