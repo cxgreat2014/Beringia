@@ -109,6 +109,47 @@ pub fn boot_failure(exp_text: &str, exp_log: &Path) -> String {
     format!("{why} ({})", exp_log.display())
 }
 
+/// The serving processes of gpud that a signal ended, from its log (`beringia-gpud: ring N: process P died of signal
+/// S; the ring is dead`): "ring N: process P died of signal S" each. One that exited is not among them.
+pub fn renderer_deaths(gpud_log: &str) -> Vec<String> {
+    gpud_log
+        .lines()
+        .filter_map(|l| l.strip_prefix("beringia-gpud: ")?.strip_suffix("; the ring is dead"))
+        .filter(|l| l.contains(" died of signal "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// `error` with the renderer that died before it, where gpud's log has one: the application that renderer drew for
+/// could not draw again, and what the start then saw (macOS shut down, a phase never reached) may be what followed.
+pub fn with_renderer_death(error: &str, gpud_log: &Path) -> String {
+    let deaths = renderer_deaths(&std::fs::read_to_string(gpud_log).unwrap_or_default());
+    let Some(last) = deaths.last() else {
+        return error.to_string();
+    };
+    let more = if deaths.len() > 1 {
+        format!(", {} in all", deaths.len())
+    } else {
+        String::new()
+    };
+    format!(
+        "{error}; before that a renderer died ({last}{more}; {}): the application it drew for could not draw again",
+        gpud_log.display()
+    )
+}
+
+/// A line of the phases' watcher as the start passes it on: a failed phase's with [`with_renderer_death`].
+pub fn phase_line_out(line: &str, gpud_log: &Path) -> String {
+    let failed = line
+        .strip_prefix("BERINGIA_PHASE ")
+        .is_some_and(|rest| rest.split_whitespace().nth(1) == Some("failed"));
+    if failed {
+        with_renderer_death(line, gpud_log)
+    } else {
+        line.to_string()
+    }
+}
+
 /// The phases watcher's arguments. Where the user sets macOS up (account mode `own`) the time limit ends when
 /// WindowServer runs: macOS's own setup, and its login window after it, take as long as the person at them does, and
 /// a boot ended for being slow there would end their setup. The ready-made account logs in by itself: its boot keeps
@@ -388,9 +429,11 @@ fn go(
     let phases_log = log_dir.join("phases.log");
     let tee = {
         let phases_log = phases_log.clone();
+        let gpud_log = log_dir.join("gpud-desktop.log");
         std::thread::spawn(move || {
             let mut f = std::fs::File::create(&phases_log).ok();
             for line in BufReader::new(std::fs::File::from(r)).lines().map_while(Result::ok) {
+                let line = phase_line_out(&line, &gpud_log);
                 if let Some(f) = f.as_mut() {
                     let _ = writeln!(f, "{line}");
                 }
@@ -574,6 +617,86 @@ fn finish(sys: &Sys, run: &mut Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A serving process's death is read from gpud's own line (crates/gpud/src/supervisor.rs), the run of
+    /// 2026-12-18 00:08 being the case: Setup Assistant's renderer died and the start said only "XNU halted".
+    #[test]
+    fn a_death_is_read_from_gpuds_log() {
+        let log = "x\nberingia-gpud: ring 7: process 6593 died of signal 11; the ring is dead\ny\n";
+        assert_eq!(renderer_deaths(log), ["ring 7: process 6593 died of signal 11"]);
+    }
+
+    #[test]
+    fn a_clean_exit_is_not_a_death() {
+        let log = "beringia-gpud: ring 2: process 9 exited (0); the ring is dead\nberingia-gpud: ring 2 closed\n";
+        assert!(renderer_deaths(log).is_empty());
+    }
+
+    #[test]
+    fn several_deaths_name_the_last_and_count() {
+        let d = std::env::temp_dir().join(format!("beringia-deaths-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("gpud-desktop.log");
+        std::fs::write(
+            &p,
+            "beringia-gpud: ring 3: process 5 died of signal 6; the ring is dead\n\
+             beringia-gpud: ring 7: process 8 died of signal 11; the ring is dead\n",
+        )
+        .unwrap();
+        let e = with_renderer_death("login failed: XNU halted", &p);
+        assert!(
+            e.starts_with(
+                "login failed: XNU halted; before that a renderer died (ring 7: process 8 died of signal 11, 2 in all; "
+            ),
+            "{e}"
+        );
+        assert!(
+            e.ends_with("): the application it drew for could not draw again"),
+            "{e}"
+        );
+        std::fs::write(
+            &p,
+            "beringia-gpud: ring 7: process 8 died of signal 11; the ring is dead\n",
+        )
+        .unwrap();
+        let one = with_renderer_death("x", &p);
+        assert!(
+            one.starts_with("x; before that a renderer died (ring 7: process 8 died of signal 11; "),
+            "{one}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_log_adds_nothing() {
+        assert_eq!(
+            with_renderer_death("login failed", Path::new("/nonexistent/gpud.log")),
+            "login failed"
+        );
+    }
+
+    /// Only a failed phase's line gets the note; the lines of phases reached pass as they are.
+    #[test]
+    fn only_a_failed_phase_line_is_given_the_death() {
+        let d = std::env::temp_dir().join(format!("beringia-deaths-line-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("gpud-desktop.log");
+        std::fs::write(
+            &p,
+            "beringia-gpud: ring 7: process 8 died of signal 11; the ring is dead\n",
+        )
+        .unwrap();
+        assert_eq!(
+            phase_line_out("BERINGIA_PHASE login done 12.0", &p),
+            "BERINGIA_PHASE login done 12.0"
+        );
+        let f = phase_line_out("BERINGIA_PHASE login failed 99.0 XNU halted", &p);
+        assert!(
+            f.starts_with("BERINGIA_PHASE login failed 99.0 XNU halted; before that a renderer died ("),
+            "{f}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// What a failed boot is called: the experiment's own last error, not only where its log is (the start's JSON
     /// error and the panel show this line).
