@@ -21,9 +21,9 @@
 //!   Data volume keeps everything of the user's and gets only what the update writes through the firmlinks (the
 //!   update's entries replace the old system's of the same names, a bundle whole); the template is not applied again.
 //! - The hosted deviations, each with its reason, and nothing else differs from what the update writes:
-//!   * BTAudioHALPlugin.driver moved out of /System/Library/Audio/Plug-Ins/HAL: there is no Bluetooth controller, and
-//!     the plug-in retries bluetoothd's service without pause, about 7000 log entries a second;
-//!   * bluetoothd disabled on the Data volume: it waits forever for a controller and Language Chooser blocks on it;
+//!   * BTAudioHALPlugin.driver moved out of /System/Library/Audio/Plug-Ins/HAL: with bluetoothd disabled (as it was
+//!     until 2026-12-18) the plug-in retried bluetoothd's service without pause, about 7000 log entries a second;
+//!     whether it is quiet now that bluetoothd runs is not verified;
 //!   * cloudd disabled: it aborts at boot on a volume without data protection (SIGILL, run 20261203-134432).
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -299,14 +299,11 @@ pub fn write_volumes(v: &mut dyn Volumes, i: &Inputs, say: &mut dyn FnMut(String
             fs::create_dir_all(t.join(target)).map_err(e(&t))?;
         }
     }
-    // deviations: bluetoothd and cloudd disabled
-    let d = crate::settings::launchd_disabled(
-        &t,
-        &["com.apple.bluetoothd", "com.apple.cloudd"],
-        Some(true),
-        None,
-        i.owner,
-    )?;
+    // deviation: cloudd disabled. bluetoothd runs (IOBluetoothFamily is in the kernel collection, so it finds its
+    // controller and answers "Unsupported"); an image of before 2026-12-18 had it disabled, and an update takes that
+    // override away: with bluetoothd disabled IOBluetooth's clients can lose their one wake-up and wait forever
+    crate::settings::launchd_disabled(&t, &["com.apple.bluetoothd"], None, None, i.owner)?;
+    let d = crate::settings::launchd_disabled(&t, &["com.apple.cloudd"], Some(true), None, i.owner)?;
     say(crate::settings::overrides_summary(&t, None, &d));
     let kept = inodes(&t)?;
     flags[1].retain(|ino, _| kept.contains(ino));

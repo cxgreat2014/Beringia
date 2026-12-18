@@ -205,7 +205,11 @@ fn a_new_image_has_the_firmlinked_content_on_data_the_cryptexes_on_preboot_and_t
         "{said:?}"
     );
     let off = fs::read_to_string(data.join("private/var/db/com.apple.xpc.launchd/disabled.plist")).unwrap();
-    assert!(off.contains("com.apple.bluetoothd") && off.contains("com.apple.cloudd"));
+    assert!(off.contains("com.apple.cloudd"));
+    assert!(
+        !off.contains("com.apple.bluetoothd"),
+        "bluetoothd runs: IOBluetoothFamily is in the kernel collection and it answers Unsupported"
+    );
     // Preboot: cryptex1 and the clone of os.dmg, a file of its own
     let c = pre.join("0A1B2C3D-0000-4000-8000-00000000AAAA/cryptex1/current");
     for f in CRYPTEX1.iter().chain(&["os.clone.dmg"]) {
@@ -260,7 +264,17 @@ fn an_update_keeps_the_users_data_and_replaces_the_systems_entries() {
     fs::write(data.join("Applications/Safari.app/stale"), b"old").unwrap();
     fs::create_dir_all(data.join("Applications/Mine.app")).unwrap();
     fs::create_dir_all(data.join("Users/beringia")).unwrap();
-    fs::create_dir_all(data.join("private/var/db")).unwrap();
+    // an image of before 2026-12-18 has bluetoothd disabled
+    let off = data.join("private/var/db/com.apple.xpc.launchd/disabled.plist");
+    fs::create_dir_all(off.parent().unwrap()).unwrap();
+    fs::write(
+        &off,
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#,
+            "<key>com.apple.bluetoothd</key><true/><key>com.apple.mine</key><true/></dict></plist>"
+        ),
+    )
+    .unwrap();
     let mut v = Dirs {
         root: d.join("vol"),
         cur: None,
@@ -282,6 +296,15 @@ fn an_update_keeps_the_users_data_and_replaces_the_systems_entries() {
     assert!(
         said.iter().any(|s| s == "the update replaces Applications/Safari.app"),
         "{said:?}"
+    );
+    let off = fs::read_to_string(off).unwrap();
+    assert!(
+        !off.contains("com.apple.bluetoothd"),
+        "the old image's override goes: {off}"
+    );
+    assert!(
+        off.contains("com.apple.mine") && off.contains("com.apple.cloudd"),
+        "{off}"
     );
 }
 

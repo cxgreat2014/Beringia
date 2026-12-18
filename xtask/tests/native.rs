@@ -795,6 +795,23 @@ mod first_run {
         assert!(images.is_some(), "AppleDiskImages2.kext is not in the list");
         assert!(storage < images, "AppleDiskImages2 links against IOStorageFamily");
     }
+
+    /// Without IOBluetoothHCIController (it matches IOResources) bluetoothd waits forever for one, and with bluetoothd
+    /// disabled IOBluetooth's clients can lose a wake-up and hang (Language Chooser, docs/current-issues.md).
+    #[test]
+    fn the_kernel_collection_has_the_bluetooth_family() {
+        let list = read("scripts/kc/full-system.kexts");
+        let kexts: Vec<&str> = list
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .collect();
+        let at = |k: &str| kexts.iter().position(|l| *l == k);
+        let bt = at("IOBluetoothFamily.kext");
+        assert!(bt.is_some(), "IOBluetoothFamily.kext is not in the list");
+        for dep in ["IOUSBHostFamily.kext", "IOReportFamily.kext"] {
+            assert!(at(dep) < bt, "IOBluetoothFamily links against {dep}");
+        }
+    }
 }
 
 /// A compute kernel with [[stage_in]] attributes compiles only under the descriptor's stage input, and its caller

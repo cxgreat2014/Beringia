@@ -27,6 +27,11 @@
 #                                      (_mbsetupuser) on a disk image; without the controller it exits at once
 #                                      ("MBSetupUser: createHomeDirectory failed ... DiskImages2 ... code 153") and the
 #                                      first-run flow starts over (run 20261217-135123)
+#   IOBluetoothFamily                  IOBluetoothHCIController (matches IOResources): without it bluetoothd waits
+#                                      forever ("Couldn't find IOBluetoothHCIController service, waiting for it to
+#                                      appear") and its clients with it; with it bluetoothd answers "Unsupported"
+#                                      at once (BeringiaFirstRun, run 20261218-114744). Disabling bluetoothd instead
+#                                      left Language Chooser stuck on some first boots (docs/current-issues.md)
 #   lifs                               LiveFS, FSKit's kernel side: without its user client fskitd exits ("sending
 #                                      mach port to kernel"), and diskarbitrationd -> storagekitd -> loginwindow's
 #                                      desktop picture wait for it
@@ -74,6 +79,7 @@ IOHIDFamily.kext
 IOHIDFamily.kext/Contents/PlugIns/IOHIDSystem.kext
 # IOHIDEventDriver (personalities only; the class is in IOHIDFamily): parses BeringiaInput's report descriptor
 IOHIDFamily.kext/Contents/PlugIns/IOHIDEventDriver.kext
+IOBluetoothFamily.kext
 # IONetworkingFamily: IOEthernetController, which BeringiaNet subclasses (en0 through the host's beringia0)
 IONetworkingFamily.kext
 IOGraphicsFamily.kext
