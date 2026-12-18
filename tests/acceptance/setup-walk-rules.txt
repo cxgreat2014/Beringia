@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The rules of tests/acceptance/setup-walk.sh, tried in this order; the first that applies is the round's action.
+# WHEN<TAB>ACTION. WHEN is an extended regular expression matched against the screen's lines joined by " | ", or *
+# for any screen. ACTION is one of
+#   key NAME       press a key (beringia input key NAME)
+#   new            choose "Set up as new" and continue (only with --transfer new; skipped otherwise)
+#   account        fill the account form, once: the name, Tab, Tab, the password, Tab, the password, Return
+#   click PHRASE   click the phrase where the screen has it (the rule does not apply where it has not)
+# A screen on which no rule applies and nothing can be read gets Return, at most three rounds running.
+Language \|.*English \(Australia\)	key return
+Transfer Your Data.*Set up as new	new
+Create a (Mac|Computer) Account.*Full Name	account
+*	click Don't Use
+*	click Skip
+*	click Sign in Later in Settings
+*	click Other Sign-In Options
+*	click Set Up Later
+*	click Not Now
+*	click Only Download Automatically
+*	click Agree
+*	click Adult
+*	click Get Started
+*	click Continue
