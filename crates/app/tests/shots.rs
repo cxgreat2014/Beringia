@@ -161,3 +161,98 @@ fn shots_install() {
         }
     }
 }
+
+/// The first-run install as a sequence of pictures, for a film of it: the key typed into the form, the stages as
+/// they went on the development PC (2026-12-18), the end. `<SHOT_DIR>/film-<zh|en>/NNN.png`, in order.
+#[test]
+#[ignore]
+fn shots_film() {
+    use beringia_app::i18n::Lang;
+    const HOST: &str = r#"{"kind":"host","wsl":true,"distro":false,"kernel":"6.18.58.1-microsoft-standard-WSL2","reserved_gib":8,"memory_gb":64}"#;
+    let line = |stage: &str, state: &str, progress: f32, message: &str| {
+        format!(
+            r#"{{"kind":"install","stage":"{stage}","state":"{state}","progress":{progress},"message":"{message}"}}"#
+        )
+    };
+    for (lang, tag) in [(Lang::Zh, "zh"), (Lang::En, "en")] {
+        let mut n = 0;
+        let mut shot = |events: &[String], key: usize, pending: bool| {
+            let json = format!(
+                r#"{{"frames":[[{HOST},{{"kind":"wsl","up":false}}{}{}]]}}"#,
+                if events.is_empty() { "" } else { "," },
+                events.join(",")
+            );
+            let mut a = App::new(Box::new(FakeBackend::from_json(&json).unwrap()));
+            a.state.theme_pin = Some(true);
+            a.state.lang = lang;
+            a.state.install_form.dir = "D:\\Beringia".into();
+            a.state.install_form.free = Some(("D:\\Beringia".into(), 281 << 30));
+            a.state.install_form.key = "k".repeat(key);
+            a.state.install_pending = pending;
+            let mut h = harness_of(a, 1.0);
+            let dir = PathBuf::from(std::env::var("SHOT_DIR").expect("SHOT_DIR")).join(format!("film-{tag}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            h.render()
+                .expect("render")
+                .save(dir.join(format!("{n:03}.png")))
+                .unwrap();
+            n += 1;
+        };
+        // the form: the key pasted
+        for key in [0, 0, 64, 64] {
+            shot(&[], key, false);
+        }
+        // the stages
+        let mut done: Vec<String> = Vec::new();
+        for stage in ["runtime.fetch", "runtime.import", "memory", "key"] {
+            let mut now = done.clone();
+            now.push(line(stage, "running", 0.0, ""));
+            shot(&now, 0, true);
+            done.push(line(stage, if stage == "memory" { "skipped" } else { "done" }, 1.0, ""));
+        }
+        for tenth in 0..=39 {
+            let gb = 19.5 * tenth as f32 / 39.0;
+            let mut now = done.clone();
+            now.push(line("downloads", "running", gb / 19.5, &format!("{gb:.1} of 19.5 GB")));
+            shot(&now, 0, true);
+        }
+        done.push(line("downloads", "done", 1.0, ""));
+        let steps = [
+            "runtime.link",
+            "kdk.import",
+            "key.check",
+            "toolchain",
+            "xnu.build",
+            "kc.link",
+            "update.unpack",
+            "cryptexes",
+            "image.build",
+            "image.prepare",
+        ];
+        for (i, step) in steps.iter().enumerate() {
+            let mut now = done.clone();
+            now.push(line(
+                "setup",
+                "running",
+                i as f32 / 10.0,
+                &format!("{step}: starting {step}"),
+            ));
+            shot(&now, 0, true);
+            shot(&now, 0, true);
+        }
+        done.push(line("setup", "done", 1.0, ""));
+        // the end: the distribution is there
+        let json = format!(
+            r#"{{"frames":[[{},{{"kind":"wsl","up":true}},{{"kind":"status","state":"stopped","run_id":""}},{}]]}}"#,
+            HOST.replace(r#""distro":false"#, r#""distro":true"#),
+            done.join(",")
+        );
+        let mut a = App::new(Box::new(FakeBackend::from_json(&json).unwrap()));
+        a.state.theme_pin = Some(true);
+        a.state.lang = lang;
+        a.state.install_form.dir = "D:\\Beringia".into();
+        let mut h = harness_of(a, 1.0);
+        let dir = PathBuf::from(std::env::var("SHOT_DIR").expect("SHOT_DIR")).join(format!("film-{tag}"));
+        h.render().expect("render").save(dir.join("999.png")).unwrap();
+    }
+}
