@@ -140,7 +140,7 @@ decoder. [debugging.md](debugging.md#migrated-log-archives-refstsv) has the comm
 ### Running the desktop
 
 ```sh
-sudo beringia desktop            # boots to the desktop in a Windows window; close the window (or Ctrl-C) to end
+sudo beringia desktop            # boots to the desktop in a Windows window; close the window (or Ctrl-C, or close the terminal) to end
 sudo beringia desktop --stop     # the same end, from another terminal
 ```
 

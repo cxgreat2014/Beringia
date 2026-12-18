@@ -66,6 +66,7 @@ The plans that these notes fed, with their state, are in [../superpowers/plans/I
 - [一键安装计划第 0 阶段：调研记录](2026-12-09-launcher-phase0.md)
 - [安装器路线调研（2026-12-13 至 12-14，结题）](2026-12-14-installer-route.md)
 - [Language Chooser stuck on a first boot: IOBluetooth's lost wake-up, and bluetoothd without its controller](2026-12-18-language-chooser-bluetooth.md)
+- [WindowServer's abort on 2026-12-18: `beringia start` died of a hangup and took the renderer with it](2026-12-18-windowserver-abort.md)
 
 ## The project: builds, branches, cleanup, audits
 
