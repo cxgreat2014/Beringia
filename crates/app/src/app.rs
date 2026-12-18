@@ -424,7 +424,7 @@ impl App {
         ui::overview::paint_gradient(ui, avatar, 10.0);
         let name = kit::rich(s.mac_name, 13.0, kit::Weight::Semibold, p.text);
         let installing = self.installing();
-        let (state, on) = if installing {
+        let (state, on) = if installing && !self.model.install.finished() {
             (s.not_installed, false)
         } else {
             power_text(s, &self.model)

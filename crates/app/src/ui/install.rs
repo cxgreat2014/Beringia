@@ -98,7 +98,15 @@ fn key_line(s: &Strings, text: &str) -> (String, Option<Key>) {
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
-    form::head(ui, p, s.install_sub, s.install_title, |_, _| {});
+    // how long it takes is said before it begins
+    let begun = !app.model.install.lines.is_empty();
+    form::head(
+        ui,
+        p,
+        if begun { "" } else { s.install_sub },
+        s.install_title,
+        |_, _| {},
+    );
     let Some(host) = app.model.host.clone() else {
         kit::label_at(
             ui,
@@ -119,10 +127,25 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             });
         } else if install.finished() {
             form::list(ui, p, |l| {
-                l.row(s.install_ready, Some(s.install_ready_hint), |r: &mut Row| {
-                    if r.tinted(s.start, true) {
+                l.custom(60.0, |ui, p, rect| {
+                    let cy = rect.center().y;
+                    let (go, b) = form::sheet_button(ui, p, rect.right() - 16.0, cy, s.start, true);
+                    if go.clicked() {
                         ask = Some(Ask::Start);
                     }
+                    let w = b.left() - 12.0 - rect.left() - 16.0;
+                    let t = kit::label_clipped(
+                        ui,
+                        Pos2::new(rect.left() + 16.0, cy - 17.0),
+                        w,
+                        rich(s.install_ready, 13.0, Weight::Semibold, p.text),
+                    );
+                    kit::label_clipped(
+                        ui,
+                        Pos2::new(rect.left() + 16.0, t.bottom() + 1.0),
+                        w,
+                        rich(s.install_ready_hint, 11.0, Weight::Regular, p.text2),
+                    );
                 });
             });
         } else if install.busy() {
@@ -167,7 +190,8 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                     let (text, show_key) = (&mut f.key, &mut f.show_key);
                     l.custom(46.0, |ui, p, rect| {
                         let toggle = if *show_key { s.hide } else { s.show };
-                        let (resp, b) = form::sheet_button(ui, p, rect.right() - 16.0, rect.center().y, toggle, true);
+                        let (resp, b) =
+                            form::head_button(ui, p, rect.right() - 16.0, rect.center().y, toggle, false, true);
                         if resp.clicked() {
                             *show_key = !*show_key;
                         }
@@ -246,16 +270,48 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                     (None, false) => (s.install_package_release, Some(s.install_package)),
                     (None, true) => ("", None),
                 };
-                l.row(title, sub, |r: &mut Row| {
-                    if r.tinted(label, ready) {
+                // the page's one action, in the accent; what else can be done beside it
+                l.custom(56.0, |ui, p, rect| {
+                    let cy = rect.center().y;
+                    let (go, b) = form::sheet_button(ui, p, rect.right() - 16.0, cy, label, ready);
+                    if go.clicked() {
                         ask = Some(Ask::Install);
                     }
-                    if !host.distro && r.plain(s.install_from_file, true) {
-                        ask = Some(Ask::PickPackage);
+                    let mut right = b.left() - 10.0;
+                    if !host.distro {
+                        let (r, b) = form::head_button(ui, p, right, cy, s.install_from_file, false, true);
+                        if r.clicked() {
+                            ask = Some(Ask::PickPackage);
+                        }
+                        right = b.left() - 10.0;
                     }
                     if let Some(l) = &failed {
-                        if r.plain(s.install_copy, true) {
+                        let (r, b) = form::head_button(ui, p, right, cy, s.install_copy, false, true);
+                        if r.clicked() {
                             ask = Some(Ask::Copy(format!("{}: {}", l.stage, l.message)));
+                        }
+                        right = b.left() - 10.0;
+                    }
+                    let w = right - rect.left() - 16.0;
+                    let tg = kit::measure(ui, rich(title, 13.0, Weight::Regular, p.text));
+                    let sh = sub.map_or(0.0, |x| {
+                        kit::measure(ui, rich(x, 11.0, Weight::Regular, p.text2)).y + 1.0
+                    });
+                    let top = cy - (tg.y + sh) / 2.0;
+                    if !title.is_empty() {
+                        let t = kit::label_clipped(
+                            ui,
+                            Pos2::new(rect.left() + 16.0, top),
+                            w,
+                            rich(title, 13.0, Weight::Regular, p.text),
+                        );
+                        if let Some(x) = sub {
+                            kit::label_clipped(
+                                ui,
+                                Pos2::new(rect.left() + 16.0, t.bottom() + 1.0),
+                                w,
+                                rich(x, 11.0, Weight::Regular, p.text2),
+                            );
                         }
                     }
                 });
