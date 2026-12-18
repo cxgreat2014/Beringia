@@ -185,6 +185,7 @@ fn register(instance: HINSTANCE) {
         for (name, proc_) in [
             (SURFACE_CLASS, events::surface_proc as _),
             (DESKTOP_CLASS, events::desktop_proc as _),
+            (events::BAR_CLASS, events::bar_proc as _),
         ] {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc_),
@@ -199,11 +200,15 @@ fn register(instance: HINSTANCE) {
     }
 }
 
+/// The size of macOS's part of a window: its client area, less the desktop window's title bar.
 fn client(hwnd: HWND) -> (u32, u32) {
     let mut r = RECT::default();
     // SAFETY: the window's client area
     let _ = unsafe { GetClientRect(hwnd, &mut r) };
-    ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+    (
+        (r.right - r.left).max(1) as u32,
+        (r.bottom - r.top - events::bar_of(hwnd)).max(1) as u32,
+    )
 }
 
 /// Input from the windows, as records for macOS.
@@ -350,7 +355,11 @@ fn primary() -> (Rect, u32) {
 }
 
 fn screen_point(hwnd: HWND, x: i32, y: i32) -> (i32, i32) {
-    let mut p = POINT { x, y };
+    // a point of macOS's part: below the desktop window's title bar
+    let mut p = POINT {
+        x,
+        y: y + events::bar_of(hwnd),
+    };
     // SAFETY: a client point of the window
     let _ = unsafe { ClientToScreen(hwnd, &mut p) };
     (p.x, p.y)

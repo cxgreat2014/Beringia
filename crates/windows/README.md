@@ -33,7 +33,9 @@ DWM composes a window at its next refresh) and ACKs it on the control connection
 relay's AF_VSOCK port 47839 + N). A frame not yet ACKed is never overwritten; one never ACKed is released by the relay
 after 500 ms. If the relay restarts, the section is opened again.
 
-- **The desktop** (`src/desktop.rs`): an ordinary window with a title bar, maximized when it opens; macOS's picture is
+- **The desktop** (`src/desktop.rs`): a window with a Mac's title bar in the place of Windows' caption (`src/chrome.rs`:
+  the close, minimize and zoom buttons at the left, the title in the middle; it is moved by the bar, sized by its edges and
+  snapped as any window), maximized when it opens; macOS's picture is
   scaled to fit with its aspect kept and centred on black (`src/input.rs`, `letterbox`). Until the first frame it says
   it is waiting for macOS. Its title carries the rate (`Beringia - 59.8 fps`; `Beringia N` for instance N). Minimized,
   it shows and ACKs nothing; restored, it shows the newest frame.

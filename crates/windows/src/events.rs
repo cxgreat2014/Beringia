@@ -2,19 +2,27 @@
 //! The window procedures and the keyboard hook only note what happened; the main loop acts on it after each round of
 //! messages, with everything in reach. (A procedure runs inside CreateWindow, ShowWindow and DispatchMessage, while the
 //! loop holds its state: it must not touch that state itself.)
+use crate::chrome::{self, Hit};
 use std::cell::{Cell, RefCell};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, DrawTextW, EndPaint, FillRect, GetStockObject, SetBkMode, SetTextColor, BLACK_BRUSH, DT_CENTER,
-    DT_SINGLELINE, DT_VCENTER, HBRUSH, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateFontW, DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, InvalidateRect,
+    ScreenToClient, SelectObject, SetBkMode, SetDIBitsToDevice, SetTextColor, BITMAPINFO, BITMAPINFOHEADER,
+    BLACK_BRUSH, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, HBRUSH, PAINTSTRUCT,
+    TRANSPARENT,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_F11, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, PostQuitMessage, RegisterWindowMessageW, HTCAPTION, HTCLIENT,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetParent, GetSystemMetrics, GetWindowTextW, IsZoomed, PostMessageW,
+    PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
+    HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
+    SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -78,6 +86,149 @@ thread_local! {
     pub static DESKTOP_DRAWN: Cell<bool> = const { Cell::new(false) };
     /// The line the desktop window shows until macOS's first frame.
     pub static WAITING: RefCell<Vec<u16>> = RefCell::new("等待 macOS…".encode_utf16().collect());
+    /// The desktop window and its title bar (a child window over the top of its client area), once they exist.
+    static DESKTOP: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static BAR: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    /// Whether the desktop window is the active one: its bar's buttons are grey when it is not.
+    static ACTIVE: Cell<bool> = const { Cell::new(true) };
+}
+
+/// The window property that holds the title bar's height in pixels, for examples/poke.rs.
+pub const BAR_PROP: windows::core::PCWSTR = w!("BeringiaBar");
+
+/// The desktop window and its bar are made (desktop.rs).
+pub fn set_desktop(desktop: HWND, bar: HWND) {
+    DESKTOP.set(desktop);
+    BAR.set(bar);
+    place_bar(desktop);
+}
+
+/// The height of the title bar in `hwnd`'s client area: the desktop window's bar, 0 for every other window. macOS's
+/// picture and the pointer's points start below it.
+pub fn bar_of(hwnd: HWND) -> i32 {
+    if hwnd.0.is_null() || hwnd != DESKTOP.get() {
+        return 0;
+    }
+    // SAFETY: the window's DPI
+    chrome::bar_height(unsafe { GetDpiForWindow(hwnd) }.max(96))
+}
+
+/// The bar across the top of the desktop window's client area, at the window's DPI.
+fn place_bar(hwnd: HWND) {
+    let bar = BAR.get();
+    if bar.0.is_null() {
+        return;
+    }
+    let h = bar_of(hwnd);
+    // SAFETY: the child window's place, and the window's property (an integer in a handle)
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetClientRect(hwnd, &mut r);
+        let _ = SetWindowPos(bar, None, 0, 0, r.right - r.left, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = InvalidateRect(Some(bar), None, false);
+        let _ = SetPropW(
+            hwnd,
+            BAR_PROP,
+            Some(windows::Win32::Foundation::HANDLE(h as usize as *mut _)),
+        );
+    }
+}
+
+fn repaint_bar() {
+    let bar = BAR.get();
+    if !bar.0.is_null() {
+        // SAFETY: the child window painted again
+        let _ = unsafe { InvalidateRect(Some(bar), None, false) };
+    }
+}
+
+/// The title bar: its picture (chrome.rs) and the window's title over it. The pointer goes through it to the desktop
+/// window, which says what each part of the bar is (WM_NCHITTEST there).
+pub extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            // SAFETY: GDI painting of this window from a buffer that outlives the call
+            unsafe {
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut ps);
+                let mut r = RECT::default();
+                let _ = GetClientRect(hwnd, &mut r);
+                let dpi = GetDpiForWindow(hwnd).max(96);
+                let (w, h) = (r.right - r.left, chrome::bar_height(dpi));
+                let active = ACTIVE.get();
+                let pic = chrome::picture(w, dpi, active);
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w.max(1),
+                        biHeight: -h, // the top row first
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                SetDIBitsToDevice(
+                    dc,
+                    0,
+                    0,
+                    w.max(1) as u32,
+                    h as u32,
+                    0,
+                    0,
+                    0,
+                    h as u32,
+                    pic.as_ptr() as *const _,
+                    &bmi,
+                    DIB_RGB_COLORS,
+                );
+                let mut title = [0u16; 256];
+                let n = GetWindowTextW(GetParent(hwnd).unwrap_or_default(), &mut title) as usize;
+                let font = CreateFontW(
+                    -(13 * dpi as i32 / 96),
+                    0,
+                    0,
+                    0,
+                    600,
+                    0,
+                    0,
+                    0,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    0,
+                    w!("Segoe UI"),
+                );
+                let old = SelectObject(dc, font.into());
+                let c = if active { chrome::TITLE } else { chrome::TITLE_INACTIVE };
+                SetTextColor(dc, COLORREF((c & 0xff) << 16 | (c & 0xff00) | (c >> 16)));
+                SetBkMode(dc, TRANSPARENT);
+                // clear of the three buttons at the left, and as far from the right: the title stays in the middle
+                let side = h * 3;
+                let mut tr = RECT {
+                    left: side,
+                    top: 0,
+                    right: (w - side).max(side),
+                    bottom: h - 1,
+                };
+                DrawTextW(
+                    dc,
+                    &mut title[..n],
+                    &mut tr,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                SelectObject(dc, old);
+                let _ = DeleteObject(font.into());
+                let _ = EndPaint(hwnd, &ps);
+            }
+            LRESULT(0)
+        }
+        // SAFETY: the default handling of everything else
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
 }
 
 pub fn push(e: Ev) {
@@ -189,9 +340,100 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         return LRESULT(0);
     }
     match msg {
+        // no caption of Windows': the client area goes up to the window's top edge, and the bar is drawn there. The
+        // left, right and bottom frames stay Windows' (a maximized window keeps its top frame off the screen too).
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            // SAFETY: lParam is the message's NCCALCSIZE_PARAMS
+            unsafe {
+                let p = lp.0 as *mut NCCALCSIZE_PARAMS;
+                let top = (*p).rgrc[0].top;
+                DefWindowProcW(hwnd, msg, wp, lp);
+                (*p).rgrc[0].top = top
+                    + if IsZoomed(hwnd).as_bool() {
+                        GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER)
+                    } else {
+                        0
+                    };
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            // SAFETY: the default answer first (the frames), then the bar's parts for a point of the client area
+            unsafe {
+                let d = DefWindowProcW(hwnd, msg, wp, lp);
+                if d.0 != HTCLIENT as isize {
+                    return d;
+                }
+                let (x, y) = xy(lp);
+                let mut p = POINT { x, y };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let mut r = RECT::default();
+                let _ = GetClientRect(hwnd, &mut r);
+                let dpi = GetDpiForWindow(hwnd).max(96);
+                LRESULT(
+                    match chrome::hit(p.x, p.y, r.right - r.left, dpi, IsZoomed(hwnd).as_bool()) {
+                        Hit::Picture => HTCLIENT,
+                        Hit::Bar => HTCAPTION,
+                        Hit::Close => HTCLOSE,
+                        Hit::Minimize => HTMINBUTTON,
+                        Hit::Zoom => HTMAXBUTTON,
+                        Hit::Top => HTTOP,
+                        Hit::TopLeft => HTTOPLEFT,
+                        Hit::TopRight => HTTOPRIGHT,
+                    } as isize,
+                )
+            }
+        }
+        // the three buttons are this program's: Windows would draw its own over them on a press
+        WM_NCLBUTTONDOWN if [HTCLOSE, HTMINBUTTON, HTMAXBUTTON].contains(&(wp.0 as u32)) => LRESULT(0),
+        WM_NCLBUTTONUP if [HTCLOSE, HTMINBUTTON, HTMAXBUTTON].contains(&(wp.0 as u32)) => {
+            // SAFETY: this window closed, minimized, or maximized and back
+            unsafe {
+                match wp.0 as u32 {
+                    HTCLOSE => {
+                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                    HTMINBUTTON => {
+                        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                    }
+                    _ => {
+                        let _ = ShowWindow(
+                            hwnd,
+                            if IsZoomed(hwnd).as_bool() {
+                                SW_RESTORE
+                            } else {
+                                SW_MAXIMIZE
+                            },
+                        );
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCACTIVATE => {
+            ACTIVE.set(wp.0 != 0);
+            repaint_bar();
+            // SAFETY: the default handling
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_SETTEXT => {
+            // SAFETY: the default handling: the title kept
+            let r = unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            repaint_bar();
+            r
+        }
         WM_SIZE => {
+            place_bar(hwnd);
             push(Ev::Size { hwnd });
             LRESULT(0)
+        }
+        // the pointer's points count from the picture's top, below the bar
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
+        | WM_MBUTTONUP => {
+            let (x, y) = xy(lp);
+            let y = y - bar_of(hwnd);
+            let lp = LPARAM(((y as u16 as isize) << 16) | (x as u16 as isize));
+            input(hwnd, msg, wp, lp).unwrap_or(LRESULT(0))
         }
         WM_ERASEBKGND if DESKTOP_DRAWN.get() => LRESULT(1),
         WM_PAINT if !DESKTOP_DRAWN.get() => {
@@ -235,3 +477,4 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 /// The window class names.
 pub const SURFACE_CLASS: windows::core::PCWSTR = w!("BeringiaSurface");
 pub const DESKTOP_CLASS: windows::core::PCWSTR = w!("BeringiaDesktop");
+pub const BAR_CLASS: windows::core::PCWSTR = w!("BeringiaBar");

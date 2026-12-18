@@ -4,6 +4,7 @@
 //! depend on Windows is here for every platform and tested on Linux: the section's reading ([`vail`]), the input's
 //! mapping ([`input`]), the frame rate's line ([`fps`]), the sound stream ([`sound`]).
 pub mod borderless;
+pub mod chrome;
 pub mod fps;
 pub mod input;
 pub mod link;

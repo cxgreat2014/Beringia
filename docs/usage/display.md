@@ -133,7 +133,8 @@ gestures.
 ### The desktop's window
 
 On the GPU display path (`beringia desktop`, the display acceptance test) the desktop is shown by `beringia-windows.exe`, a
-Windows program ([crates/windows/README.md](../../crates/windows/README.md)): an ordinary window with a title bar, which
+Windows program ([crates/windows/README.md](../../crates/windows/README.md)): a window with a Mac's title bar (the red,
+yellow and green buttons close, minimize and maximize it; drag the bar to move it), which
 opens maximized, says it is waiting for macOS until the first frame, then shows the desktop scaled to fit with its
 aspect kept (black bars around it), its frame rate in the title. The keys go by position (macOS applies its own
 layout); the Windows key is Command while the window has the focus (the Start menu stays shut), Alt is Option, Alt+F4

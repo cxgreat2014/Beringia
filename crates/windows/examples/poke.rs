@@ -89,7 +89,11 @@ mod poke {
             let _ = GetClientRect(hwnd, &mut r);
             let g = GetPropW(hwnd, GUEST_SIZE_PROP).0 as usize;
             (
-                ((r.right - r.left) as u32, (r.bottom - r.top) as u32),
+                // macOS's part of the client area: below the title bar, whose height the window says (events.rs)
+                (
+                    (r.right - r.left) as u32,
+                    (r.bottom - r.top - GetPropW(hwnd, windows::core::w!("BeringiaBar")).0 as i32).max(1) as u32,
+                ),
                 ((g >> 16) as u32, (g & 0xffff) as u32),
             )
         };

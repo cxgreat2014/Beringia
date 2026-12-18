@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The desktop window: surface 0, macOS's display, in an ordinary window with a title bar that can be moved, sized,
-//! minimized, maximized (it starts maximized). The picture is scaled to fit with its aspect kept, centred on black
+//! The desktop window: surface 0, macOS's display, in a window with a Mac's title bar (chrome.rs, events.rs: the three
+//! round buttons and the title, in the place of Windows' caption) that can be moved, sized, minimized, maximized (it
+//! starts maximized). The bar lies over the top of the client area; the picture and the pointer's points start below it. The picture is scaled to fit with its aspect kept, centred on black
 //! ([`crate::input::letterbox`]); until the first frame the window says it is waiting for macOS. Its title carries the
 //! frame rate. A minimized window shows nothing and ACKs nothing: the relay releases the frames after its stall time,
 //! gpud drops what it cannot place, and the window shows the newest frame when it comes back.
-use crate::events::{DESKTOP_CLASS, DESKTOP_DRAWN};
+use crate::events::{self, BAR_CLASS, DESKTOP_CLASS, DESKTOP_DRAWN};
 use crate::fps::Meter;
 use crate::input::letterbox;
 use crate::render::{Gpu, Target};
@@ -13,8 +14,9 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClientRect, GetWindowRect, IsIconic, IsZoomed, SetPropW, SetWindowPos, SetWindowTextW,
-    ShowWindow, CW_USEDEFAULT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_RESTORE, SW_SHOWMAXIMIZED,
-    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
+    ShowWindow, CW_USEDEFAULT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+    SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_MAXIMIZE,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 /// The window property that holds the guest's size (width << 16 | height), for examples/poke.rs.
@@ -42,7 +44,7 @@ impl Desktop {
                 WINDOW_EX_STYLE(0),
                 DESKTOP_CLASS,
                 &HSTRING::from(title),
-                WS_OVERLAPPEDWINDOW | if activate { WINDOW_STYLE(0) } else { WS_MAXIMIZE },
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | if activate { WINDOW_STYLE(0) } else { WS_MAXIMIZE },
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1280,
@@ -54,6 +56,32 @@ impl Desktop {
             )
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
             let _ = SetPropW(h, INSTANCE_PROP, Some(HANDLE((n as usize + 1) as *mut _)));
+            // the title bar, and the frame worked out again now that the window has it (WM_NCCALCSIZE)
+            let bar = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                BAR_CLASS,
+                None,
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                1280,
+                28,
+                Some(h),
+                None,
+                Some(instance),
+                None,
+            )
+            .map_err(|e| format!("CreateWindowExW (the title bar): {e}"))?;
+            events::set_desktop(h, bar);
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             let _ = ShowWindow(h, if activate { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
             h
         };
@@ -68,11 +96,24 @@ impl Desktop {
         })
     }
 
-    fn client(&self) -> (u32, u32) {
+    /// The whole client area: the bar and the picture's place below it.
+    fn full(&self) -> (u32, u32) {
         let mut r = RECT::default();
         // SAFETY: the window's client area
         let _ = unsafe { GetClientRect(self.hwnd, &mut r) };
         ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
+    }
+
+    /// The picture's place: the client area below the bar.
+    fn client(&self) -> (u32, u32) {
+        let (w, h) = self.full();
+        (w, (h as i32 - events::bar_of(self.hwnd)).max(1) as u32)
+    }
+
+    /// Where the picture goes in the swap chain, which covers the whole client area.
+    fn place(&self, guest: (u32, u32)) -> (i32, i32, u32, u32) {
+        let (x, y, w, h) = letterbox(self.client(), guest);
+        (x, y + events::bar_of(self.hwnd), w, h)
     }
 
     pub fn minimized(&self) -> bool {
@@ -103,7 +144,8 @@ impl Desktop {
             return Ok(false);
         }
         self.note_guest(s);
-        let client = self.client();
+        let client = self.full();
+        let dst = self.place((s.width, s.height));
         if self.target.is_none() {
             self.target = Some(Target::new(gpu, self.hwnd, client.0, client.1)?);
             DESKTOP_DRAWN.set(true);
@@ -111,7 +153,7 @@ impl Desktop {
         let t = self.target.as_mut().unwrap();
         t.resize(gpu, client.0, client.1)?;
         t.upload(gpu, view.pixels(s), s.width, s.height, s.stride)?;
-        if !t.draw(gpu, letterbox(client, (s.width, s.height))) {
+        if !t.draw(gpu, dst) {
             return Err("the desktop window's Present failed".into());
         }
         self.last = Some((s.frame, s.epoch));
@@ -156,10 +198,11 @@ impl Desktop {
         if self.minimized() {
             return;
         }
-        let client = self.client();
-        if let (Some(t), Some(g)) = (self.target.as_mut(), self.guest) {
+        let client = self.full();
+        let dst = self.guest.map(|g| self.place(g));
+        if let (Some(t), Some(dst)) = (self.target.as_mut(), dst) {
             if t.resize(gpu, client.0, client.1).is_ok() {
-                t.draw(gpu, letterbox(client, g));
+                t.draw(gpu, dst);
             }
         }
     }
