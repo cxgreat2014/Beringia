@@ -1214,6 +1214,10 @@ pub fn main() -> ExitCode {
             }),
             #[cfg(unix)]
             DiskCommand::Reset { yes } => with_env(|env, sys| {
+                if yes && run::disk::reset_needs_root(run::disk::system_owner(env), install::euid()) {
+                    // the disk is root's: as a user's start and stop do
+                    return Err(install::again_as_root("BERINGIA_CONFIG,BERINGIA_INSTANCE"));
+                }
                 Ok(match run::disk::reset(env, sys, yes) {
                     Ok(said) => {
                         println!("{said}");

@@ -98,6 +98,17 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
     Ok(0)
 }
 
+/// What a failed boot is called: the last `error:` line of the experiment's log (its own reason), with the log's
+/// path; "the boot failed" when it left none.
+pub fn boot_failure(exp_text: &str, exp_log: &Path) -> String {
+    let why = exp_text
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("error: "))
+        .unwrap_or("the boot failed");
+    format!("{why} ({})", exp_log.display())
+}
+
 /// The phases watcher's arguments. Where the user sets macOS up (account mode `own`) the time limit ends when
 /// WindowServer runs: macOS's own setup, and its login window after it, take as long as the person at them does, and
 /// a boot ended for being slow there would end their setup. The ready-made account logs in by itself: its boot keeps
@@ -404,7 +415,7 @@ fn go(
         for l in &lines[lines.len().saturating_sub(5)..] {
             eprintln!("{l}");
         }
-        return Err(format!("the boot failed ({})", exp_log.display()));
+        return Err(boot_failure(&exp_text, &exp_log));
     }
     let run_id = run_id_in(&exp_text).ok_or_else(|| format!("no run id in {}", exp_log.display()))?;
     let run_dir = PathBuf::from(var(env, "BERINGIA_RUNS_DIR")).join(&run_id);
@@ -558,6 +569,28 @@ fn finish(sys: &Sys, run: &mut Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a failed boot is called: the experiment's own last error, not only where its log is (the start's JSON
+    /// error and the panel show this line).
+    #[test]
+    fn a_failed_boot_is_named_by_the_experiments_last_error() {
+        let log = Path::new("/w/desktop/1/experiment.log");
+        assert_eq!(
+            boot_failure(
+                "==> experiment 1\nerror: the golden image /g is gone: make it again\n",
+                log
+            ),
+            "the golden image /g is gone: make it again (/w/desktop/1/experiment.log)"
+        );
+        assert_eq!(
+            boot_failure("==> experiment 1\nerror: first\nmore\nerror: the boot failed\n", log),
+            "the boot failed (/w/desktop/1/experiment.log)"
+        );
+        assert_eq!(
+            boot_failure("==> experiment 1\n", log),
+            "the boot failed (/w/desktop/1/experiment.log)"
+        );
+    }
 
     #[test]
     fn the_boot_has_no_time_limit_at_macoss_setup_where_the_user_sets_it_up() {

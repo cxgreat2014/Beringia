@@ -402,6 +402,17 @@ pub fn golden_gone(env: &Env) -> Option<String> {
     ))
 }
 
+/// Whether `beringia disk reset` must run again through sudo: the disk exists (`owner`, its uid) and is not the
+/// caller's, who is not root. Every boot writes the disk as root, so a user's own disk is root's.
+pub fn reset_needs_root(owner: Option<u32>, euid: u32) -> bool {
+    euid != 0 && owner.is_some_and(|o| o != euid)
+}
+
+/// The uid that owns the file mode's disk; None while there is none.
+pub fn system_owner(env: &Env) -> Option<u32> {
+    fs::metadata(system_path(env)).ok().map(|m| m.uid())
+}
+
 /// `beringia disk reset --yes`: the system disk removed, so that the next start makes a new one from the golden
 /// image (macOS's setup starts over; everything in the old one is gone). Refused while a run is loaded.
 pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
@@ -682,6 +693,17 @@ pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system disk is root's (every boot writes it as root): a user's `beringia disk reset` goes through sudo,
+    /// as their start and stop do. A disk that is the caller's own (a test's) is removed as they are.
+    #[test]
+    fn a_users_reset_of_roots_disk_goes_through_sudo() {
+        assert!(reset_needs_root(Some(0), 1000));
+        assert!(!reset_needs_root(Some(0), 0));
+        assert!(!reset_needs_root(Some(1000), 1000));
+        // no disk: nothing to remove, said as the user
+        assert!(!reset_needs_root(None, 1000));
+    }
 
     #[test]
     fn where_the_system_disk_stands() {
