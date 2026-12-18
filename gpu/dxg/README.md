@@ -177,10 +177,12 @@ The same fault ended beringia-gpud's process for Setup Assistant on 2026-12-18 (
 under `dzn_cmd_buffer_reset` is the `Close` of a D3D12 list that was still recording when its pool was reset.
 `patches/mesa-dzn/0004` takes the `Close` away: the recording list is released and a new one made. Its test is a
 walk of Setup Assistant (`tests/acceptance/setup-walk.sh --transfer mac`), which reaches the reset some seconds
-after "Transfer Your Data": without the patch the process died in 3 walks of 3, with it in none of 6
-(with the `Close` only moved to the top of the reset, in 1 of 6). `crates/gpud/scripts/test-abandon.sh` abandons
-command buffers in the three ways Metal allows and does not reach the fault (2,000 rounds each, with and without
-the patch); it stays as the guard of that sequence.
+after "Transfer Your Data": without the patch the process died in 3 walks of 3, with it in none of 7
+(with the `Close` only moved to the top of the reset, in 1 of 6; the faulting call is no longer made, which is
+what the count alone would not show). `crates/gpud/scripts/test-abandon.sh` abandons command buffers in the three
+ways Metal allows and does not reach the fault (200 rounds of each, with and without the patch; at 2,000 rounds
+its `unended` and `freed` variants fail near round 1,800 either way, from what the test itself piles up); it
+stays as the guard of that sequence.
 
 ### Conformance replay (verified)
 
