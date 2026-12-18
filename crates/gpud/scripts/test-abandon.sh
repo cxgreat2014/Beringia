@@ -7,6 +7,10 @@
 # after it had dropped what the list refers to; patches/mesa-dzn/0004 is the fix this test holds. Prints one line a
 # variant, "abandon: VARIANT ok" or "abandon: VARIANT died of signal N in round R"; fails when one died, hung
 # (VARIANT_TIMEOUT seconds, default 900) or failed.
+# Result on 2026-12-18 (RTX 3060 Ti, dzn with patches 0001-0003): no variant faults in 200 rounds, so the sequence as
+# modelled here is not what the driver faulted on, and the test guards a sequence that is legal and works. Keep
+# ROUNDS at a few hundred: a command buffer released with its encoder never ended is never given back (about 4.9 MB
+# of address space each, its upload buffer), and near 1,700 rounds of unended or freed D3D12 removes the device.
 # Needs `cargo xtask gpud`'s output, gpu/dxg/scripts/build-dzn.sh's dzn and test-m2v-remote.sh's t2.metallib.
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/env.sh"
