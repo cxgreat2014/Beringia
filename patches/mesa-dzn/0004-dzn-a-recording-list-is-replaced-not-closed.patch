@@ -1,0 +1,100 @@
+From: Beringia contributors
+Subject: [PATCH] dzn: a recording list is replaced, not closed
+SPDX-License-Identifier: MIT
+
+Against Mesa 26.3.1 with 0001 to 0003, src/microsoft/vulkan (MIT); applied by gpu/dxg/scripts/build-dzn.sh.
+
+dzn_cmd_buffer_reset closed the D3D12 list of a primary command buffer that is reset while it records
+(vkResetCommandPool on a pool one of whose buffers was begun and never ended). NVIDIA's driver faults in that Close:
+beringia-gpud's process for Setup Assistant died there on 2026-12-18 in four of five walks of Setup Assistant that
+chose "From a Mac" on "Transfer Your Data" and then "Not Now", the last three of them one after another (signal 11
+in libnvwgf2umx.so reading 0x28 of a null pointer, under libd3d12core.so, under dzn_cmd_buffer_reset, under
+vk_common_ResetCommandPool; docs/current-issues.md). Closing the list first, before the command buffer's internal
+buffers and descriptor heaps are dropped, did not help (one death in six walks, the same stack). What the list had recorded
+that the driver trips over is not known (the driver has no symbols); an application may destroy what a command
+buffer refers to and then reset it, so the list's contents cannot be relied on at this point.
+
+The list is now released as it is and a new one made, closed, the way dzn_cmd_buffer_create makes it
+(dzn_cmd_buffer_create_list). If making it fails the command buffer has no list, and dzn_BeginCommandBuffer makes
+one or returns VK_ERROR_OUT_OF_HOST_MEMORY. A secondary command buffer has no list of its own and is not touched,
+as before.
+
+---
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -480,6 +480,25 @@
+    vk_free(&cbuf->pool->alloc, cmdbuf);
+ }
+ 
++/* The D3D12 list of a primary command buffer, made closed, and its newer interfaces. */
++static bool
++dzn_cmd_buffer_create_list(struct dzn_cmd_buffer *cmdbuf)
++{
++   struct dzn_device *device = container_of(cmdbuf->vk.base.device, struct dzn_device, vk);
++
++   if (FAILED(ID3D12Device4_CreateCommandList1(device->dev, 0, cmdbuf->type,
++                                               D3D12_COMMAND_LIST_FLAG_NONE,
++                                               &IID_ID3D12GraphicsCommandList1,
++                                               (void **)&cmdbuf->cmdlist))) {
++      cmdbuf->cmdlist = NULL;
++      return false;
++   }
++
++   (void)ID3D12GraphicsCommandList_QueryInterface(cmdbuf->cmdlist, &IID_ID3D12GraphicsCommandList8, (void **)&cmdbuf->cmdlist8);
++   (void)ID3D12GraphicsCommandList_QueryInterface(cmdbuf->cmdlist, &IID_ID3D12GraphicsCommandList9, (void **)&cmdbuf->cmdlist9);
++   return true;
++}
++
+ static void
+ dzn_cmd_buffer_reset(struct vk_command_buffer *cbuf, VkCommandBufferResetFlags flags)
+ {
+@@ -520,14 +539,32 @@
+    dzn_descriptor_heap_pool_reset(&cmdbuf->cbv_srv_uav_pool);
+    dzn_descriptor_heap_pool_reset(&cmdbuf->sampler_pool);
+ 
+-   if (cmdbuf->vk.state == MESA_VK_COMMAND_BUFFER_STATE_RECORDING &&
+-       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+-      ID3D12GraphicsCommandList1_Close(cmdbuf->cmdlist);
++   /* A list still recording is not closed: what it recorded may refer to objects the
++    * application has destroyed since (it may, of a command buffer it then resets), and
++    * the driver goes through them in Close. The list is released as it is and a new one
++    * made, closed as a new command buffer's is. If that fails the command buffer has no
++    * list until dzn_BeginCommandBuffer makes one or returns the error.
++    */
++   bool replace_list = cmdbuf->vk.state == MESA_VK_COMMAND_BUFFER_STATE_RECORDING &&
++                       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++   if (replace_list) {
++      if (cmdbuf->cmdlist9)
++         ID3D12GraphicsCommandList9_Release(cmdbuf->cmdlist9);
++      if (cmdbuf->cmdlist8)
++         ID3D12GraphicsCommandList8_Release(cmdbuf->cmdlist8);
++      ID3D12GraphicsCommandList1_Release(cmdbuf->cmdlist);
++      cmdbuf->cmdlist9 = NULL;
++      cmdbuf->cmdlist8 = NULL;
++      cmdbuf->cmdlist = NULL;
++   }
+ 
+    vk_command_buffer_reset(&cmdbuf->vk);
+ 
+    if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+       ID3D12CommandAllocator_Reset(cmdbuf->cmdalloc);
++
++   if (replace_list)
++      (void)dzn_cmd_buffer_create_list(cmdbuf);
+ }
+ 
+ static uint32_t
+@@ -736,8 +773,12 @@
+ {
+    VK_FROM_HANDLE(dzn_cmd_buffer, cmdbuf, commandBuffer);
+    vk_command_buffer_begin(&cmdbuf->vk, info);
+-   if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY)
++   if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
++      /* the reset of a recording command buffer could not make its new list */
++      if (!cmdbuf->cmdlist && !dzn_cmd_buffer_create_list(cmdbuf))
++         return vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_HOST_MEMORY);
+       ID3D12GraphicsCommandList1_Reset(cmdbuf->cmdlist, cmdbuf->cmdalloc, NULL);
++   }
+    return vk_command_buffer_get_record_result(&cmdbuf->vk);
+ }
+ 
