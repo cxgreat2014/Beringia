@@ -95,11 +95,11 @@ beringia kc full                   # Beringia's drivers + Apple's (from your KDK
 cargo xtask artifacts build --gate display-acceptance   # everything the desktop needs, in dependency order
 ```
 
-**5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), about 15 minutes)
+**5. Make the system image, once** ([docs/usage.md](docs/usage.md#run), a few minutes)
 
 ```sh
 beringia setup --only image.build    # the container, from Apple's update package (beringia image build)
-beringia setup --only image.warm     # the golden image: booted until its first-time work is done (beringia image warm)
+beringia setup --only image.prepare  # the golden image: the container with Beringia's settings, no account (beringia image prepare)
 ```
 
 `beringia setup` with no step runs every step from the KDK to the golden image, each skipped when it is done already.
@@ -111,9 +111,15 @@ sudo beringia selftest    # 10 seconds: the world switch alone, without macOS. R
 sudo beringia desktop     # boots macOS to the desktop and opens a window with its screen
 ```
 
-Log in as `beringia`, password `beringia` (the image's test account). In the window the Windows key is Command and Alt
-is Option. Close the window, or run `sudo beringia desktop --stop`, and macOS shuts down in order. Every run
-starts from a copy-on-write snapshot, so nothing you do changes the image.
+The first start shows macOS's own setup: choose a language, make your account (skip the Apple Account sign-in), and
+you are at the desktop. It is your system from then on: every later start boots the same disk
+(`$BERINGIA_WORK/system/macos.img`) and stops at macOS's login window. `beringia disk reset --yes` throws it away and
+the next start begins the setup again. In the window the Windows key is Command and Alt is Option. Close the window,
+or run `sudo beringia desktop --stop`, and macOS shuts down in order.
+
+A machine that must reach the desktop with nobody at it (tests, the acceptance gates) uses the ready-made account
+instead: `beringia setup --account ready` ends with `image.warm`, the account is `beringia` / `beringia`, and every
+run starts from a copy-on-write snapshot of that image ([ADR 0018](docs/adr/0018-the-user-sets-macos-up.md)).
 
 Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the symptoms, and
 [docs/current-issues.md](docs/current-issues.md) lists what is known to be broken.

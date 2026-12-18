@@ -7,7 +7,11 @@ would not, with the reason and where it is done. The image builder writes what A
 rows are the image builder's own deviations, for the user's confirmation (work order item 12); the rest follow from
 running macOS under Linux instead of on a Mac's firmware.
 
-## 1. In the system image (made once: `beringia image build`, then `beringia image warm`)
+## 1. In the system image (made once: `beringia image build`, then `beringia image prepare` or `beringia image warm`)
+
+Where the user sets macOS up themselves (the default, [ADR 0018](adr/0018-the-user-sets-macos-up.md)) the image has
+no account: rows 5 and 6 are only in a warmed image (`beringia setup --account ready`), and the hosted settings of
+rows 7 to 11 are written by `beringia image prepare` (`crates/cli/src/install/prepare.rs`).
 
 | # | What | Why | Where |
 |---|---|---|---|

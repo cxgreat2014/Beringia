@@ -34,7 +34,11 @@ Its steps (`crates/cli/src/install/setup.rs`), each skipped when its inputs and 
 where it stopped: runtime.link (the runtime's prebuilt artifacts into `BERINGIA_WORK`/`BERINGIA_BUILD`), kdk.import
 (the KDK's package checked for Apple's signature, then expanded), key.check, toolchain, xnu.build, kc.link,
 update.unpack, cryptexes (one bootstrap boot runs macOS's own RawImagePatch: `beringia image cryptexes`),
-image.build (`beringia image build`) and image.warm (`beringia image warm`). A development tree runs the
+image.build (`beringia image build`) and the golden image: image.prepare (`beringia image prepare`, no boot) where
+the user makes their account in macOS's own setup at the first start, which is the default, or image.warm
+(`beringia image warm`, three boots) for the ready-made account `beringia` (`beringia setup --account ready`;
+[ADR 0018](adr/0018-the-user-sets-macos-up.md)). `beringia doctor` names the image the mode wants and, in the first
+mode, where the user's system disk stands. A development tree runs the
 builders itself:
 
 ```sh
