@@ -268,6 +268,18 @@ fn the_grant_is_made_once_the_database_exists() {
         said.contains("spans-displays skipped: the account's name \"../ada\""),
         "{said}"
     );
+    // a preference file of the user's that cannot be read is left alone, and the start goes on
+    fs::write(
+        mnt.join("Users/ada/Library/Preferences/com.apple.spaces.plist"),
+        b"garbage",
+    )
+    .unwrap();
+    let said = displays_agent(&prog, &mnt, me(&d), ada()).unwrap();
+    assert!(said.contains("spans-displays skipped: "), "{said}");
+    assert_eq!(
+        fs::read(mnt.join("Users/ada/Library/Preferences/com.apple.spaces.plist")).unwrap(),
+        b"garbage"
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -310,9 +322,9 @@ fn the_account_is_found_by_uid_and_odd_names_are_kept() {
     fs::remove_file(users.join("ada.lovelace-2.plist")).unwrap();
     record("ada l.plist", "ada l", "501", "20");
     assert_eq!(find(&mnt), Ok(Some(("ada l".to_string(), Owner { uid: 501, gid: 20 }))));
-    // a record that cannot be read is said, not skipped: the patches would go to the wrong account
+    // a record that cannot be read is passed over: it must not fail every start of the user's own system
     fs::write(users.join("broken.plist"), b"garbage").unwrap();
-    assert!(find(&mnt).unwrap_err().contains("broken.plist"));
+    assert_eq!(find(&mnt), Ok(Some(("ada l".to_string(), Owner { uid: 501, gid: 20 }))));
     fs::remove_dir_all(&d).unwrap();
 }
 

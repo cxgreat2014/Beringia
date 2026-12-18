@@ -373,7 +373,10 @@ pub fn displays_agent(
         Some((name, _)) if !mount.join("Users").join(&name).is_dir() => {
             format!("spans-displays pending: no home of {name} yet (set on the next start)")
         }
-        Some((name, user)) => spans_displays(mount, &name, user)?,
+        // a preference file of the user's that cannot be read or written does not end the start
+        Some((name, user)) => {
+            spans_displays(mount, &name, user).unwrap_or_else(|e| format!("spans-displays skipped: {e}"))
+        }
     };
     Ok(format!(
         "displays-agent: {DISPLAYS_LABEL} -> /{CHAND_LIBEXEC}/beringia-displays-agent, the user's session, log \

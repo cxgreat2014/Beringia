@@ -114,7 +114,9 @@ pub const DEFAULT: Account<'static> = Account {
 /// (private/var/db/dslocal/nodes/Default/users/*.plist): the lowest uid from 501 up (macOS gives 501 to the first
 /// account its setup makes; the system's own are below, and nobody's is 4294967294), with its short name and its
 /// group. None while there is none (an image whose user has not finished macOS's setup). A record that cannot be read
-/// is an error: skipping it could hand another account's files the patches.
+/// is passed over (said on stderr): this runs at every start of the user's own system, and one damaged record must
+/// not keep that system from starting. What an account is given by it is small (the displays agent's grant, a
+/// preference, the channel's default session).
 pub fn find(mount: &Path) -> Result<Option<(String, Owner)>, String> {
     let users = mount.join("private/var/db/dslocal/nodes/Default/users");
     let entries = match fs::read_dir(&users) {
@@ -128,7 +130,13 @@ pub fn find(mount: &Path) -> Result<Option<(String, Owner)>, String> {
         if path.extension().and_then(|x| x.to_str()) != Some("plist") {
             continue;
         }
-        let v = Value::from_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let v = match Value::from_file(&path) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("account: {} passed over: {e}", path.display());
+                continue;
+            }
+        };
         let first = |key: &str| -> Option<String> {
             match v.as_dictionary()?.get(key)? {
                 Value::Array(a) => a.first()?.as_string().map(str::to_string),
