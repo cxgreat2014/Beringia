@@ -2,6 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+## Outcome (2026-12-18)
+
+Done, with three departures from the text below; each was recorded as a ruling when it was made.
+
+- **Task 1** — `test-abandon.sh` does not reach the fault: 200 rounds of each variant are `ok`, with and without the patch. At 2,000 rounds `unended` and `freed` fail near round 1,800 from what the test itself piles up (a command buffer released with an un-ended encoder is never given back). The test stays as the guard of the sequence.
+- **Task 2** — skipped by its own rule at first, then reopened when the death came back at 03:14 in a walk of Setup Assistant that chose "From a Mac…" and "Not Now": that walk became the failing test (dozen as it was: 3 deaths in 3 walks). The first form (the `Close` moved to the top of the reset) still died once in 6 walks, in the same `Close`. The second form is what `patches/mesa-dzn/0004-dzn-a-recording-list-is-replaced-not-closed.patch` holds (`49948256`): no death in 6 walks with it. `test-m2v.sh` was not run on the patched dozen.
+- **Task 3** — as written (`576c2d6c`); seen in the field on the three control walks.
+- **Task 4** — `tests/acceptance/setup-walk.sh` reads the newest frame of beringia-gpud's present dump (`--frames`), not `beringia debug fbshot`, which is blank on the GPU display path; it ends when the screen shows Finder's menu bar, because the start reports the desktop while Setup Assistant still has screens.
+- **Task 5** — the walks were made in the distribution `BeringiaWalk` (package of `57e619f1`, the patched dozen put in its place). Seen on the way and left where they belong: a VM reset in a boot's first seconds (03:31), one first boot that showed nothing (the Language Chooser row), one start whose window process ended at once.
+
 **Goal:** gpud's serving process no longer dies when metal2vulkan resets a command pool that holds a recording command buffer, and when a renderer does die, `beringia start`'s error says so; and Setup Assistant can be walked by a script that uses neither the user's keyboard and pointer nor the window.
 
 **Architecture:** A C test program drives the bridge in its own process on dozen (as `bench-local` does) through the sequence the core dump shows: a command buffer abandoned while recording, then new command buffers that take its pool back. With that test failing, dozen's `dzn_cmd_buffer_reset` is patched (`patches/mesa-dzn/0004`). Separately, a pure function reads gpud's log for a serving process's death, and a failed start appends it to its error. The boot check's walk reads macOS's framebuffer (`beringia debug fbshot`) and answers through macOS's own input device (`beringia input`), all inside WSL, so the user can keep working on the PC while it runs.

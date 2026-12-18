@@ -173,6 +173,15 @@ runtime reused a command pool (`Spares::command_pool`), in the `surface_fills` c
 hundred cases had run in the process. Run alone, that case does not crash; only `integer-vertex-attributes` does
 (below).
 
+The same fault ended beringia-gpud's process for Setup Assistant on 2026-12-18 (`docs/current-issues.md`): the call
+under `dzn_cmd_buffer_reset` is the `Close` of a D3D12 list that was still recording when its pool was reset.
+`patches/mesa-dzn/0004` takes the `Close` away: the recording list is released and a new one made. Its test is a
+walk of Setup Assistant (`tests/acceptance/setup-walk.sh --transfer mac`), which reaches the reset some seconds
+after "Transfer Your Data": without the patch the process died in 3 walks of 3, with it in none of 6
+(with the `Close` only moved to the top of the reset, in 1 of 6). `crates/gpud/scripts/test-abandon.sh` abandons
+command buffers in the three ways Metal allows and does not reach the fault (2,000 rounds each, with and without
+the patch); it stays as the guard of that sequence.
+
 ### Conformance replay (verified)
 
 `conformance replay` compares each case's observations against the committed Metal recordings. All cases in one
