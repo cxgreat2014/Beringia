@@ -859,7 +859,7 @@ fn install_is_disabled_until_the_key_has_64_characters() {
     press(&mut h, "Install");
     let acted = h.state().backend_actions();
     assert!(
-        matches!(acted.last(), Some(Action::Install { dir, key: Some(_), package: None }) if dir == "D:\\Beringia"),
+        matches!(acted.last(), Some(Action::Install { dir, key: Some(_), package: None, .. }) if dir == "D:\\Beringia"),
         "{acted:?}"
     );
     assert!(
@@ -980,11 +980,72 @@ fn removing_beringia_asks_twice() {
     let mut a = app("demo_off.json", true);
     a.state.lang = beringia_app::i18n::Lang::En;
     a.state.page = Page::Updates;
+    // not installed by this panel (a development tree): nothing of its to remove
+    let mut none = app("demo_off.json", true);
+    none.state.lang = beringia_app::i18n::Lang::En;
+    none.state.page = Page::Updates;
+    assert!(harness(none).query_by_label("Remove Beringia from this PC").is_none());
+    a.state.install_form.dir = "D:\\Beringia".into();
     let mut h = harness(a);
     has(&h, &["Remove Beringia from this PC"]);
     press(&mut h, "Remove…");
     assert!(h.state().backend_actions().is_empty(), "one press removes nothing");
-    press(&mut h, "Remove for good");
-    assert_eq!(h.state().backend_actions(), vec![Action::Uninstall]);
+    // the second press names what goes
+    press(&mut h, "Remove Beringia for good");
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Uninstall {
+            dir: "D:\\Beringia".into()
+        }]
+    );
+    assert!(!h.state().state.install_pending);
+}
+
+// --- what the review found (2026-12-18) ---
+
+#[test]
+fn a_resumed_install_is_not_held_by_the_room_a_new_one_needs() {
+    // the distribution and part of the downloads are on the drive already: 61 GB free is no reason to stop
+    let mut a = first_run("first_run_resume.json", true);
+    a.state.install_pending = true;
+    a.state.install_form.free = Some(("D:\\Beringia".into(), 61 << 30));
+    let mut h = harness(a);
+    press(&mut h, "Continue");
+    assert!(
+        matches!(h.state().backend_actions().last(), Some(Action::Install { .. })),
+        "{:?}",
+        h.state().backend_actions()
+    );
+}
+
+#[test]
+fn a_failure_before_the_key_was_stored_keeps_the_key_field_and_the_folder() {
+    let mut a = first_run("first_run_failed_early.json", true);
+    a.state.install_pending = true;
+    let mut h = harness(a);
+    has(&h, &["Try again", "Choose…", "Use a runtime package from a file…"]);
+    type_key(&mut h, &"k".repeat(64));
+    press(&mut h, "Try again");
+    let acted = h.state().backend_actions();
+    assert!(
+        matches!(acted.last(), Some(Action::Install { key: Some(_), .. })),
+        "{acted:?}"
+    );
+}
+
+#[test]
+fn a_failed_install_can_be_removed_to_start_over() {
+    let mut a = first_run("first_run_failed.json", true);
+    a.state.install_pending = true;
+    let mut h = harness(a);
+    press(&mut h, "Remove and start over…");
+    assert!(h.state().backend_actions().is_empty(), "one press removes nothing");
+    press(&mut h, "Remove Beringia for good");
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Uninstall {
+            dir: "D:\\Beringia".into()
+        }]
+    );
     assert!(!h.state().state.install_pending);
 }

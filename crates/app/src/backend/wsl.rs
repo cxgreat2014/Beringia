@@ -300,7 +300,7 @@ pub fn install_distro(c: &WslCommand) -> String {
 
 /// What Windows says about the machine now.
 #[cfg(windows)]
-fn host_event(c: &WslCommand) -> Event {
+fn host_event(c: &WslCommand, removed: bool) -> Event {
     use super::install::Host as _;
     let h = super::install::Windows {
         pause: Arc::new(AtomicBool::new(false)),
@@ -313,6 +313,8 @@ fn host_event(c: &WslCommand) -> Event {
         kernel,
         reserved_gib: h.reserved_gib(),
         memory_gb: host_memory_gb(),
+        name: install_distro(c),
+        removed,
     })
 }
 
@@ -658,7 +660,7 @@ impl WslBackend {
                 if since_doctor >= DOCTOR_EVERY {
                     // after the first answer (or none) of beringia: the page asks both before it offers an install
                     #[cfg(windows)]
-                    let _ = t.send(host_event(&c));
+                    let _ = t.send(host_event(&c, false));
                     #[cfg(windows)]
                     let _ = t.send(Event::AudioOutputs {
                         names: beringia_windows::sound::win::output_devices(),
@@ -1485,7 +1487,12 @@ impl Backend for WslBackend {
                 self.pause.store(true, Ordering::SeqCst);
             }
             #[cfg(windows)]
-            Action::Install { dir, key, package } => {
+            Action::Install {
+                dir,
+                key,
+                package,
+                reserve,
+            } => {
                 let (c, t, pause) = (self.cmd.clone(), self.tx.clone(), self.pause.clone());
                 pause.store(false, Ordering::SeqCst);
                 std::thread::spawn(move || {
@@ -1494,6 +1501,7 @@ impl Backend for WslBackend {
                         distro: install_distro(&c),
                         key,
                         package: package.map(Into::into),
+                        reserve,
                     };
                     let host = super::install::Windows {
                         pause,
@@ -1502,25 +1510,22 @@ impl Backend for WslBackend {
                     super::install::run(&req, &host, &mut |l| {
                         let _ = t.send(Event::Install(l));
                     });
-                    let _ = t.send(host_event(&c));
+                    let _ = t.send(host_event(&c, false));
                 });
             }
-            // only a distribution the panel was pointed at by name: never WSL's default one
+            // only the distribution this panel imported into `dir` (install::made_here)
             #[cfg(windows)]
-            Action::Uninstall => {
+            Action::Uninstall { dir } => {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || {
-                    let line = match &c.distro {
-                        Some(name) => match super::install::unregister(name) {
-                            Ok(()) => format!("uninstall: {name} removed from WSL"),
-                            Err(e) => format!("uninstall: {e}"),
-                        },
-                        None => {
-                            "uninstall: this panel uses WSL's default distribution, which it does not remove".into()
-                        }
+                    let name = install_distro(&c);
+                    let end = super::install::remove(std::path::Path::new(&dir), &name);
+                    let line = match &end {
+                        Ok(()) => format!("uninstall: {name} removed from WSL"),
+                        Err(e) => format!("uninstall: {e}"),
                     };
                     let _ = t.send(Event::Log { lines: vec![line] });
-                    let _ = t.send(host_event(&c));
+                    let _ = t.send(host_event(&c, end.is_ok()));
                 });
             }
             Action::MoveDisk(_) | Action::GrowDisk(_) | Action::CompactDisk => {

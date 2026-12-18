@@ -25,6 +25,8 @@ pub struct Prefs {
     /// the first-run install's folder, and whether an install was begun and has not finished (never its key)
     pub install_dir: String,
     pub install_pending: bool,
+    /// beringia has answered on this PC
+    pub installed: bool,
 }
 
 impl Prefs {
@@ -42,6 +44,7 @@ impl Prefs {
             updates: Some(st.update_switches),
             install_dir: st.install_form.dir.clone(),
             install_pending: st.install_pending,
+            installed: st.installed,
         }
     }
 
@@ -58,6 +61,7 @@ impl Prefs {
         st.update_switches = self.updates.unwrap_or_default();
         st.install_form.dir = self.install_dir.clone();
         st.install_pending = self.install_pending;
+        st.installed = self.installed;
     }
 }
 

@@ -96,13 +96,20 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
 
 /// 移除: the distribution removed from WSL, asked twice; only while macOS is off and no install runs.
 fn uninstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
+    // only what this panel installed (the folder is known from its first run)
+    let dir = app.state.install_form.dir.clone();
+    if dir.is_empty() {
+        return;
+    }
+    let name = app.model.host.as_ref().map_or("Beringia", |h| h.name.as_str());
+    let sure = s.uninstall_confirm.replace("{n}", name);
     let off = matches!(app.model.machine.power, crate::model::machine::Power::Off { .. });
     let confirm = app.state.uninstall_confirm;
     let (mut ask, mut cancel, mut go) = (false, false, false);
     form::section(ui, p, s.uninstall, Some(s.uninstall_hint), |l| {
         l.row(s.uninstall, if off { None } else { Some(s.off_only) }, |r: &mut Row| {
             if confirm {
-                go = r.tinted(s.uninstall_confirm, off);
+                go = r.tinted(&sure, off);
                 cancel = r.plain(s.cancel, true);
             } else {
                 ask = r.plain(s.uninstall_button, off);
@@ -118,7 +125,7 @@ fn uninstall(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings) {
     if go {
         app.state.install_pending = false;
         app.state.install_closed = false;
-        app.act(crate::model::Action::Uninstall);
+        app.act(crate::model::Action::Uninstall { dir });
     }
 }
 

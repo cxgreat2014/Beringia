@@ -315,7 +315,8 @@ pub static STRINGS: Strings = Strings {
     install_ready_hint: "首次启动会进入 macOS 自己的设置：选择语言并创建你的账户。",
     install_no_wsl: "没有安装 WSL，或者版本太旧：在管理员终端里运行 “wsl --install”（或 “wsl --update”），重启 Windows，然后再打开 Beringia。此页面每分钟重新检查一次。",
     uninstall: "从这台电脑移除 Beringia",
-    uninstall_hint: "移除 WSL 发行版，连同其中的 macOS 和所有数据。下载的文件会保留。",
+    uninstall_hint: "移除 WSL 发行版，连同其中的 macOS 和所有数据。下载的文件和 .wslconfig 里保留的内存不会改动。",
     uninstall_button: "移除…",
-    uninstall_confirm: "确认移除",
+    uninstall_confirm: "确认移除 {n}",
+    install_start_over: "移除并重新开始…",
 };

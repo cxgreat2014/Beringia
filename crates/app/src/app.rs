@@ -104,6 +104,8 @@ pub struct AppState {
     pub install_closed: bool,
     /// 移除 was pressed once: the next press removes
     pub uninstall_confirm: bool,
+    /// beringia has answered on this PC (Model::answered, kept between runs)
+    pub installed: bool,
 }
 
 pub struct App {
@@ -169,6 +171,7 @@ impl App {
     pub fn keep_prefs(&mut self, path: std::path::PathBuf) {
         if let Some(p) = crate::prefs_file::load(&path) {
             p.apply(&mut self.state);
+            self.model.answered = self.state.installed;
         }
         self.prefs = Some((path, crate::prefs_file::Prefs::of(&self.state)));
         // a real start (its settings kept): Beringia's releases are asked once, when the user lets it check
@@ -257,6 +260,7 @@ impl App {
         if self.model.install.finished() {
             self.state.install_pending = false;
         }
+        self.state.installed = self.model.answered;
         // the first-run page instead of the pages (设置 stays: the language is chosen there)
         let installing = self.installing();
         if installing && !matches!(self.state.page, Page::Install | Page::Prefs) {

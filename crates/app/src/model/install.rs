@@ -53,6 +53,16 @@ pub struct Host {
     /// the PC's memory
     #[serde(default)]
     pub memory_gb: u32,
+    /// the distribution the panel installs into and addresses
+    #[serde(default = "runtime_name")]
+    pub name: String,
+    /// the distribution was just removed from WSL by this panel
+    #[serde(default)]
+    pub removed: bool,
+}
+
+fn runtime_name() -> String {
+    "Beringia".into()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

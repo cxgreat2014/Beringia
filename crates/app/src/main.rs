@@ -360,6 +360,7 @@ fn headless(h: beringia_app::install::Headless) -> i32 {
                 package,
                 distro,
                 log,
+                reserve,
             } => {
                 let mut log = log.and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
                 let mut say = |l: Line| {
@@ -392,6 +393,7 @@ fn headless(h: beringia_app::install::Headless) -> i32 {
                         .unwrap_or_else(|| RUNTIME_DISTRO.to_string()),
                     key,
                     package: package.map(Into::into),
+                    reserve,
                 };
                 let host = Windows {
                     pause: Arc::new(AtomicBool::new(false)),

@@ -315,7 +315,8 @@ pub static STRINGS: Strings = Strings {
     install_ready_hint: "The first start opens macOS's own setup: choose a language and make your account.",
     install_no_wsl: "WSL is not installed, or is too old: run \"wsl --install\" (or \"wsl --update\") in an administrator terminal, restart Windows, then open Beringia again. This page looks again every minute.",
     uninstall: "Remove Beringia from this PC",
-    uninstall_hint: "Removes the WSL distribution with macOS and everything in it. The downloaded files stay.",
+    uninstall_hint: "Removes the WSL distribution with macOS and everything in it. The downloaded files and the memory reserved in .wslconfig stay.",
     uninstall_button: "Remove…",
-    uninstall_confirm: "Remove for good",
+    uninstall_confirm: "Remove {n} for good",
+    install_start_over: "Remove and start over…",
 };

@@ -42,6 +42,9 @@ enum Ask {
     Start,
     PickFolder,
     PickPackage,
+    /// 移除并重新开始 (asked twice)
+    StartOver,
+    Remove,
     Copy(String),
     OpenKeyDoc,
 }
@@ -118,6 +121,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     #[cfg(windows)]
     measure(&mut app.state.install_form);
     let install = app.model.install.clone();
+    let confirm = app.state.uninstall_confirm;
     let mut ask: Option<Ask> = None;
     let mut cols = form::columns(ui, 0.62);
     cols.left(ui, |ui| {
@@ -157,13 +161,22 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             // stage says it was not)
             let again = host.distro || !install.lines.is_empty();
             let key_missing = failed.as_ref().is_some_and(|l| l.stage == "key" && l.message == NO_KEY);
-            let ask_key = !again || key_missing;
+            // the key is asked for until a try stored it (this run saw the stage done, or the distribution is from a
+            // run before and the key stage has not said it is missing)
+            let key_stored = install
+                .line("key")
+                .is_some_and(|l| matches!(l.state.as_str(), "done" | "skipped"))
+                || (host.distro && !key_missing);
+            let ask_key = !key_stored;
             let ask_memory = host.reserved_gib < RESERVE_GIB;
             if !install.lines.is_empty() {
                 stages(ui, p, s, &install, &mut ask, false);
             }
             let (room_line, fits) = room(s, f);
-            if !again || f.dir.is_empty() {
+            // what a new install needs: one that has its distribution has used part of it already (the stages
+            // check what each still needs)
+            let fits = fits || host.distro;
+            if !host.distro || f.dir.is_empty() {
                 form::section(ui, p, s.install_where, Some(s.install_folder_hint), |l| {
                     let title = if f.dir.is_empty() {
                         s.install_folder
@@ -291,6 +304,16 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                             ask = Some(Ask::Copy(format!("{}: {}", l.stage, l.message)));
                         }
                         right = b.left() - 10.0;
+                        // the way out of a distribution that cannot be finished
+                        if host.distro {
+                            let sure = s.uninstall_confirm.replace("{n}", &host.name);
+                            let label = if confirm { sure.as_str() } else { s.install_start_over };
+                            let (r, b) = form::head_button(ui, p, right, cy, label, false, true);
+                            if r.clicked() {
+                                ask = Some(if confirm { Ask::Remove } else { Ask::StartOver });
+                            }
+                            right = b.left() - 10.0;
+                        }
                     }
                     let w = right - rect.left() - 16.0;
                     let tg = kit::measure(ui, rich(title, 13.0, Weight::Regular, p.text));
@@ -337,6 +360,13 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 app.state.install_form.package = Some(f);
             }
         }
+        Some(Ask::StartOver) => app.state.uninstall_confirm = true,
+        Some(Ask::Remove) => {
+            app.state.uninstall_confirm = false;
+            app.state.install_pending = false;
+            let dir = app.state.install_form.dir.clone();
+            app.act(Action::Uninstall { dir });
+        }
         Some(Ask::Copy(text)) => ui.ctx().copy_text(text),
         Some(Ask::OpenKeyDoc) => ui.ctx().open_url(egui::OpenUrl::new_tab(KEY_DOC)),
         None => {}
@@ -353,6 +383,7 @@ fn begin(app: &mut App) {
         dir: f.dir.clone(),
         key,
         package: f.package.clone(),
+        reserve: f.agreed,
     };
     app.state.install_pending = true;
     app.state.install_closed = false;

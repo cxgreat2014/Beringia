@@ -163,6 +163,7 @@ fn request(key: bool) -> Request {
         distro: "Beringia".into(),
         key: key.then(|| Key::parse(&"k".repeat(64)).unwrap()),
         package: None,
+        reserve: true,
     }
 }
 
@@ -417,6 +418,7 @@ fn install_arguments() {
             package: Some("D:\\p.tar.zst".into()),
             distro: Some("BeringiaFirstRun".into()),
             log: Some("D:\\lines.jsonl".into()),
+            reserve: false,
         }
     );
     // a retry needs no key
@@ -456,4 +458,73 @@ fn a_line_as_json() {
     assert_eq!(v["progress"], 0.5);
     assert_eq!(v["message"], "7.4 of 19.5 GB \"x\"");
     assert!(!line_json(&l).contains('\n'));
+}
+
+// --- what the review found (2026-12-18) ---
+
+#[test]
+fn memory_is_not_reserved_without_the_user_s_word() {
+    // .wslconfig is changed and WSL restarted only when the request says the user agreed
+    let h = Scripted::empty();
+    let req = Request {
+        reserve: false,
+        ..request(true)
+    };
+    let (ok, lines) = go(&req, &h);
+    assert!(!ok);
+    let last = lines.last().unwrap();
+    assert_eq!((last.stage.as_str(), last.state.as_str()), ("memory", "failed"));
+    assert!(last.message.contains(".wslconfig"), "{}", last.message);
+    assert!(!h.calls().iter().any(|c| c.starts_with("reserve")), "{:?}", h.calls());
+    // reserved already: nothing to agree to
+    let h = Scripted {
+        reserved: 8,
+        ..Scripted::empty()
+    };
+    assert!(go(&req, &h).0);
+}
+
+#[test]
+fn a_path_is_quoted_for_the_shell_wsl_gives_the_line_to() {
+    use beringia_app::install::sh_quote;
+    assert_eq!(
+        sh_quote("/mnt/d/Beringia/downloads/a.zip"),
+        "'/mnt/d/Beringia/downloads/a.zip'"
+    );
+    assert_eq!(sh_quote("/mnt/c/Users/O'Brien/x"), r"'/mnt/c/Users/O'\''Brien/x'");
+    assert_eq!(sh_quote("/mnt/d/R&D (x);$y `z`/张 三"), "'/mnt/d/R&D (x);$y `z`/张 三'");
+}
+
+#[test]
+fn only_a_distribution_this_panel_imported_is_its_to_remove() {
+    use beringia_app::install::{made_here, mark};
+    let dir = std::env::temp_dir().join(format!("beringia-mark-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!made_here(&dir, "Beringia"), "no folder");
+    std::fs::create_dir_all(dir.join("wsl")).unwrap();
+    assert!(!made_here(&dir, "Beringia"), "no mark");
+    mark(&dir, "Beringia").unwrap();
+    assert!(made_here(&dir, "Beringia"));
+    assert!(!made_here(&dir, "Ubuntu-24.04"), "another distribution");
+    assert!(!made_here(std::path::Path::new(""), "Beringia"), "no folder known");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_key_file_with_a_byte_order_mark_is_a_key() {
+    let k = format!("\u{feff}{}\r\n", "k".repeat(64));
+    assert!(Key::parse(&k).is_ok());
+}
+
+#[test]
+fn headless_install_reserves_memory_only_when_told() {
+    let Ok(Some(Headless::Install { reserve, .. })) = args(&["--install", "--dir", "D:\\b"]) else {
+        panic!()
+    };
+    assert!(!reserve);
+    let Ok(Some(Headless::Install { reserve, .. })) = args(&["--install", "--dir", "D:\\b", "--reserve-memory"]) else {
+        panic!()
+    };
+    assert!(reserve);
+    assert!(args(&["--install", "--uninstall", "--distro", "X", "--dir", "D:\\b"]).is_err());
 }

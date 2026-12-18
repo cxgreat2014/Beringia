@@ -63,7 +63,11 @@ pub const KEY_LEN: usize = 64;
 impl Key {
     /// The key in what was typed or pasted: spaces and line ends anywhere are not part of it.
     pub fn parse(text: &str) -> Result<Key, KeyProblem> {
-        let k: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        // a file saved by Notepad or PowerShell begins with a byte order mark
+        let k: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\u{feff}')
+            .collect();
         let n = k.chars().count();
         if n == 0 {
             Err(KeyProblem::Empty)
@@ -144,6 +148,8 @@ pub enum Headless {
         package: Option<String>,
         distro: Option<String>,
         log: Option<String>,
+        /// `--reserve-memory`: .wslconfig may be changed and WSL restarted (the window asks; a script says so)
+        reserve: bool,
     },
     /// `--uninstall --distro <name>`: that distribution removed from WSL
     Uninstall { distro: String },
@@ -157,11 +163,19 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Option<Headless>
     if !install && !uninstall {
         return Ok(None);
     }
+    if install && uninstall {
+        return Err("--install and --uninstall are two commands".into());
+    }
+    let mut reserve = false;
     let (mut dir, mut key_file, mut package, mut distro, mut log) = (None, None, None, None, None);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
             "--install" | "--uninstall" => continue,
+            "--reserve-memory" => {
+                reserve = true;
+                continue;
+            }
             "--dir" => &mut dir,
             "--key-file" => &mut key_file,
             "--package" => &mut package,
@@ -184,10 +198,30 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Option<Headless>
         package,
         distro,
         log,
+        reserve,
     }))
 }
 
 /// One line of the install as one line of JSON (the shape of `beringia setup --json`'s, with `stage` for `step`).
 pub fn line_json(l: &crate::model::install::Line) -> String {
     serde_json::json!({"stage": l.stage, "state": l.state, "progress": l.progress, "message": l.message}).to_string()
+}
+
+/// A path as one word of the line `wsl.exe -- …` hands to the distribution's shell: in single quotes, a single quote
+/// in it closed, escaped and opened again.
+pub fn sh_quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
+/// The file in an install's `wsl` folder that names the distribution this panel imported there.
+const MARK: &str = "beringia-install.txt";
+
+/// Record that the distribution `distro` was imported into `dir` by this panel.
+pub fn mark(dir: &std::path::Path, distro: &str) -> std::io::Result<()> {
+    std::fs::write(dir.join("wsl").join(MARK), distro)
+}
+
+/// Whether `distro` is the distribution this panel imported into `dir`: only that one is the panel's to remove.
+pub fn made_here(dir: &std::path::Path, distro: &str) -> bool {
+    !dir.as_os_str().is_empty() && std::fs::read_to_string(dir.join("wsl").join(MARK)).is_ok_and(|t| t.trim() == distro)
 }

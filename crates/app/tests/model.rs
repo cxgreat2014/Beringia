@@ -410,6 +410,7 @@ fn an_install_is_sent_with_wsl_down_and_a_new_one_clears_the_old_lines() {
         dir: "D:\\Beringia".into(),
         key: None,
         package: None,
+        reserve: false,
     };
     assert_eq!(m.act(a.clone(), &mut b), Ok(()));
     assert_eq!(b.acted(), vec![a]);
@@ -418,4 +419,27 @@ fn an_install_is_sent_with_wsl_down_and_a_new_one_clears_the_old_lines() {
         m.install.busy(),
         "from the click until the first line the page shows it running"
     );
+}
+
+#[test]
+fn a_machine_where_beringia_answered_is_not_asked_to_install_when_wsl_stops() {
+    // a development machine (no distribution named Beringia) whose WSL hangs or restarts
+    let host = r#"{"kind":"host","wsl":true,"distro":false,"kernel":"6.18.58.1-microsoft-standard-WSL2","reserved_gib":8,"memory_gb":64}"#;
+    let m = after(&format!(
+        r#"{{"frames":[[{{"kind":"wsl","up":true}},{host}],[{{"kind":"wsl","up":false}}]]}}"#
+    ));
+    assert!(m.answered);
+    assert!(!m.needs_install());
+    // known from the run before (prefs.json)
+    let mut m = after(&format!(r#"{{"frames":[[{host},{{"kind":"wsl","up":false}}]]}}"#));
+    assert!(m.needs_install());
+    m.answered = true;
+    assert!(!m.needs_install());
+    // removed from WSL: nothing is installed again
+    let gone = host.replace(r#""wsl":true,"#, r#""wsl":true,"removed":true,"#);
+    let m = after(&format!(
+        r#"{{"frames":[[{{"kind":"wsl","up":true}},{host}],[{gone}]]}}"#
+    ));
+    assert!(!m.answered);
+    assert!(m.needs_install());
 }

@@ -51,6 +51,8 @@ fn kept_between_runs() {
             dev_mode: true,
             pill: false,
             updates: Some(beringia_app::model::updates::Switches::default()),
+            // beringia answered in this run
+            installed: true,
             ..Default::default()
         }
     );
@@ -154,6 +156,11 @@ fn the_install_s_folder_and_pending_flag_round_trip() {
     back.apply(&mut st2);
     assert!(st2.install_pending);
     assert_eq!(st2.install_form.dir, "D:\\Beringia");
+    assert!(!st2.installed);
+    st.installed = true;
+    let mut st4 = AppState::default();
+    Prefs::of(&st).apply(&mut st4);
+    assert!(st4.installed, "beringia answered on this PC once");
     assert!(st2.install_form.key.is_empty());
     // a file from before has neither
     let old: Prefs = serde_json::from_str(r#"{"lang":"en","theme":"auto","dev_mode":false,"pill":false}"#).unwrap();

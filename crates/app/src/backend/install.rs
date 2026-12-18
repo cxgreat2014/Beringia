@@ -27,7 +27,13 @@ pub struct Request {
     pub key: Option<Key>,
     /// a runtime package on this PC, instead of the release's
     pub package: Option<PathBuf>,
+    /// the user agreed that .wslconfig is changed and WSL restarted, if the memory is not reserved yet
+    pub reserve: bool,
 }
+
+/// The memory stage's failure when the reservation is missing and nobody agreed to make it.
+pub const NO_CONSENT: &str = "Beringia needs 8 GB reserved for macOS in .wslconfig, and WSL restarted: agree to it \
+                              first (--reserve-memory)";
 
 /// What a stage does to the machine.
 pub trait Host {
@@ -145,6 +151,9 @@ pub fn run(req: &Request, host: &dyn Host, emit: &mut dyn FnMut(Line)) -> bool {
         if host.reserved_gib() >= RESERVE_GIB {
             return Ok(End::Skipped("the memory is reserved already"));
         }
+        if !req.reserve {
+            return Err(NO_CONSENT.into());
+        }
         host.reserve(&req.distro, RESERVE_GIB)?;
         Ok(End::Done)
     }) {
@@ -209,7 +218,7 @@ pub fn of_gb(done: u64, total: u64) -> String {
 }
 
 #[cfg(windows)]
-pub use win::{unregister, Windows};
+pub use win::{remove, unregister, Windows};
 
 #[cfg(windows)]
 mod win {
@@ -246,6 +255,43 @@ mod win {
         let mut t = wsl_text(&o.stdout);
         t.push_str(&wsl_text(&o.stderr));
         Some((o.status.success(), t))
+    }
+
+    /// How long a question to wsl.exe (its version, its list) may take: a WSL that hangs must not hang the asker.
+    const PROBE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// [`text_of`] for a command that says little, given up (and killed) after `limit`.
+    fn text_within(mut c: Command, limit: std::time::Duration) -> Option<(bool, String)> {
+        let mut child = c
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let end = std::time::Instant::now() + limit;
+        while child.try_wait().ok()?.is_none() {
+            if std::time::Instant::now() >= end {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let o = child.wait_with_output().ok()?;
+        let mut t = wsl_text(&o.stdout);
+        t.push_str(&wsl_text(&o.stderr));
+        Some((o.status.success(), t))
+    }
+
+    /// The distribution removed, if it is the one this panel imported into `dir`.
+    pub fn remove(dir: &Path, name: &str) -> Result<(), String> {
+        if !crate::install::made_here(dir, name) {
+            return Err(format!(
+                "{name} was not installed by this panel into {}: it is left alone (wsl --unregister {name} removes it)",
+                dir.display()
+            ));
+        }
+        unregister(name)
     }
 
     pub(super) fn last_line(t: &str) -> String {
@@ -366,11 +412,11 @@ mod win {
 
     impl Host for Windows {
         fn kernel(&self) -> Option<String> {
-            text_of(wsl(&["--version"])).and_then(|(_, t)| kernel_of(&t))
+            text_within(wsl(&["--version"]), PROBE).and_then(|(_, t)| kernel_of(&t))
         }
 
         fn has_distro(&self, name: &str) -> bool {
-            text_of(wsl(&["-l", "-q"])).is_some_and(|(_, t)| t.lines().any(|l| l.trim() == name))
+            text_within(wsl(&["-l", "-q"]), PROBE).is_some_and(|(_, t)| t.lines().any(|l| l.trim() == name))
         }
 
         fn free(&self, dir: &Path) -> Result<u64, String> {
@@ -424,7 +470,11 @@ mod win {
             let mut c = wsl(&["--import", name]);
             c.arg(&disk).arg(package).args(["--version", "2"]);
             match text_of(c) {
-                Some((true, _)) => Ok(()),
+                // without the mark the panel will not remove it: not a reason to fail the install
+                Some((true, _)) => {
+                    let _ = crate::install::mark(dir, name);
+                    Ok(())
+                }
                 Some((false, t)) => Err(format!("wsl --import: {}", last_line(&t))),
                 None => Err(NO_WSL.into()),
             }
@@ -506,10 +556,18 @@ mod win {
                 wsl_path(&w).ok_or_else(|| format!("{w} is not on a drive WSL sees"))
             };
             let (kdk, update) = (at(kdk)?, at(update)?);
-            setup_lines(
-                c.command(&["setup", "--json", "--kdk-file", &kdk, "--update-file", &update]),
-                line,
-            )
+            // wsl.exe hands the line to the distribution's shell: the paths quoted for it, and given as they are
+            // (std's own quoting is Windows')
+            let mut cmd = c.command(&["setup", "--json"]);
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.raw_arg(format!(
+                    "--kdk-file {} --update-file {}",
+                    crate::install::sh_quote(&kdk),
+                    crate::install::sh_quote(&update)
+                ));
+            }
+            setup_lines(cmd, line)
         }
     }
 }

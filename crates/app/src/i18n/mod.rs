@@ -335,6 +335,7 @@ pub struct Strings {
     pub uninstall_hint: &'static str,
     pub uninstall_button: &'static str,
     pub uninstall_confirm: &'static str,
+    pub install_start_over: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

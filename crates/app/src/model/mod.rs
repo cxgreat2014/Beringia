@@ -92,9 +92,14 @@ pub enum Action {
         dir: String,
         key: Option<crate::install::Key>,
         package: Option<String>,
+        /// the user agreed that .wslconfig is changed and WSL restarted, if the memory is not reserved yet
+        reserve: bool,
     },
-    /// the distribution and everything in it removed (macOS off; the user confirmed)
-    Uninstall,
+    /// the distribution this panel imported into `dir`, and everything in it, removed (macOS off; the user
+    /// confirmed)
+    Uninstall {
+        dir: String,
+    },
 }
 
 impl Action {
@@ -123,7 +128,7 @@ impl Action {
             Action::UpdateBeringia => "update_beringia",
             Action::InstallMacosUpdate { .. } => "install_macos_update",
             Action::Install { .. } => "install",
-            Action::Uninstall => "uninstall",
+            Action::Uninstall { .. } => "uninstall",
         }
     }
 }
@@ -175,6 +180,9 @@ pub struct Model {
     pub host: Option<install::Host>,
     /// the first-run install's stages
     pub install: install::Install,
+    /// beringia has answered on this PC (in this run, or in one before: AppState::installed): a WSL that stops
+    /// answering is then WSL being down, not Beringia missing
+    pub answered: bool,
 }
 
 impl Model {
@@ -196,11 +204,19 @@ impl Model {
 
     fn apply_one(&mut self, e: Event) {
         match e {
-            Event::Host(h) => self.host = Some(h),
+            Event::Host(h) => {
+                if h.removed {
+                    self.answered = false;
+                    self.wsl_up = false;
+                }
+                self.host = Some(h);
+            }
             Event::Install(l) => self.install.apply(l),
             Event::Wsl { up, cli_missing } => {
                 self.wsl_up = up;
                 self.cli_missing = !up && cli_missing;
+                // not the answer of a distribution that was removed a moment ago
+                self.answered |= up && !self.host.as_ref().is_some_and(|h| h.removed);
             }
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
                 (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
@@ -400,7 +416,7 @@ impl Model {
     /// WSL's default one: a development machine has none by that name), or it is and has no beringia.
     /// The model does not outlive the program: an install begun and not finished is AppState::install_pending.
     pub fn needs_install(&self) -> bool {
-        self.cli_missing || (!self.wsl_up && self.host.as_ref().is_some_and(|h| !h.distro))
+        self.cli_missing || (!self.wsl_up && !self.answered && self.host.as_ref().is_some_and(|h| !h.distro))
     }
 
     /// Why Start cannot be sent now, if it cannot.
@@ -493,7 +509,7 @@ impl Model {
                 }
                 self.install.begin();
             }
-            Action::Uninstall => {
+            Action::Uninstall { .. } => {
                 if self.install.busy() || !matches!(self.machine.power, Power::Off { .. }) {
                     return Err(Blocked::AlreadyRunning);
                 }

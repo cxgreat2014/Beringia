@@ -1,0 +1,3 @@
+{ "frames": [[{"kind": "host", "wsl": true, "distro": false, "kernel": "6.18.58.1-microsoft-standard-WSL2", "reserved_gib": 8, "memory_gb": 64},
+              {"kind": "wsl", "up": false},
+              {"kind": "install", "stage": "runtime.fetch", "state": "failed", "progress": 0.0, "message": "Beringia 0.1.0 has no release to download yet: use a runtime package from a file"}]] }
