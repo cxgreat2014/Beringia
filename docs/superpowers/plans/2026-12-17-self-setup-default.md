@@ -189,8 +189,8 @@ A new user's path from nothing, on the PC, in a new distribution `BeringiaSelf` 
 | A2 | passed: setup 17 min 08 s (33 min 08 s before), last step `image.prepare`, no `image.warm` line |
 | A3 | passed: doctor clean, "the system disk: not made yet (the first start makes it)" |
 | A4 | passed: `setup`, `waiting` with its hint 41 s after the start (run `20261217-222617`); alive 775 s after the start with nobody at the window |
-| A5 | **done by a person, not counted as driven by input**: the user went through Setup Assistant at the window and made the account. The same walk driven by input was seen before, in Task 1's gate (run `20261217-162339`) |
-| A6 | phases `login` and `desktop` followed; relay `acks` 18359. **Not passed as written**: the window's log has three "minimized" lines; whether the window was minimized by hand is 未核实 |
+| A5 | passed on a later start (2026-12-18, run `20261218-002515`): a script that reads each screen with Windows' OCR and answers it with pointer and keyboard input (`r0/scratchpad/sdd/2026-12-17-self-setup/e2e/sa-auto.ps1`, its log `sa-auto.log` and the `try` logs before it) went from the welcome screen to the desktop: language, region, "Set up as new", the account `Ada Tester`, no Apple Account, the licence, and the rest declined; `login` 544 s and `desktop` 712 s after the start, no crash report. On the session's own first start the user went through Setup Assistant by hand. A walk before this one crashed Setup Assistant at the account screen (`docs/current-issues.md`) |
+| A6 | passed: phases `login` and `desktop` followed; relay `acks` 18359. The window's log has three "minimized" lines: the user minimized the window (their answer) |
 | A7 | passed: the account is uid 501, an HTTPS request returns 200, TextEdit and Safari open, no crash report |
 | A8 | passed: stop in 35 s, no module, process or window left |
 | B1 | passed in two parts: on the second start (run `20261217-225813`) there is no `setup` phase and the desktop came 67 s after the start, after the password was typed at the login window (by the user); the wait at the login window was checked on a start of its own (`b1-result.txt`): 703 s after the start (run `20261217-231559`) nobody is logged in, there is no `login` line and the run is alive |
@@ -203,6 +203,8 @@ A new user's path from nothing, on the PC, in a new distribution `BeringiaSelf` 
 | C3 | passed for the image: with the boot arguments cut short so that no boot follows, the `display-acceptance` preflight in the check tree names only the missing arguments in mode `ready`, and adds "golden is system.warm.img, expected system.own.img" in mode `own` |
 
 Setup's steps in session A: `kdk.import` 13 s, `toolchain` 176 s, `xnu.build` 164 s, `kc.link` 20 s, `update.unpack` 116 s, `cryptexes` 283 s, `image.build` 173 s, `image.prepare` 83 s. Setup Assistant's first screen was up within 74 s of `beringia start` (first screenshot). The settle measurement of the first login was not taken (a person was at the window): 未核实. No screen needed a second try in Task 1's walk by input; the first click after a screenshot is sometimes lost (the helper's, not macOS's).
+
+**After the test (2026-12-18):** three deferred findings were fixed and checked on the same install (`s-result.txt`): a start whose golden image is gone says so and how to make it again; the first start's copy of the golden image is outside the boot's time limit (the copy took 57 to 66 s there); `image patch fs-mount` and `windows-share` take the image's account. The check itself found two more, fixed too: a user's `beringia disk reset --yes` failed with "Permission denied" (the disk is root's; it now goes through sudo), and a failed start's JSON error named only the log (it now carries the experiment's own last error).
 
 ## After the tasks
 
