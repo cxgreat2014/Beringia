@@ -4,9 +4,8 @@
 #
 #   first-run-install.ps1 -Exe <beringia-ui.exe> -Package <beringia-runtime-....tar.zst> -KeyFile <key.txt> -Root D:\wsl
 #
-# The distribution (default BeringiaFirstRun) must not exist; the folder is <Root>\Beringia <two Chinese characters>
-# (a space and non-ASCII characters on purpose; written by code point below, so this file stays ASCII: Windows
-# PowerShell reads a script without a byte order mark in the system's code page). Apple's two downloads are fetched into <Dir>\downloads unless they are there
+# The distribution (default BeringiaFirstRun) must not exist; the folder is <Root>\<Distro> unless -Dir names one.
+# Apple's two downloads are fetched into <Dir>\downloads unless they are there
 # already. Exit 0: every check passed; 1: one did not; 2: it could not start.
 param(
     [Parameter(Mandatory)][string]$Exe,
@@ -19,7 +18,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
-if (-not $Dir) { $Dir = Join-Path $Root ('Beringia ' + [char]0x6D4B + [char]0x8BD5) }
+if (-not $Dir) { $Dir = Join-Path $Root $Distro }
 $failed = 0
 function Check($name, $ok, $detail) {
     if ($ok) { Write-Output "PASS $name $detail" } else { Write-Output "FAIL $name $detail"; $script:failed++ }
