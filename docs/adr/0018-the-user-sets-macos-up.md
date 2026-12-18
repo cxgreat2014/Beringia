@@ -31,9 +31,10 @@ A person who installs macOS expects macOS's own first start: choose a language, 
 - The first start says `setup` between `windowserver` and `login` (`BERINGIA_PHASE setup waiting`, with the hint
   "finish macOS's setup in the window"), and from WindowServer on the boot has no time limit in `own` mode: a person
   is at macOS's setup or at its login window for as long as they like.
-- Nothing in Beringia names the account: the per-account patches (the displays agent's grant, the folders' daemon,
-  the channel's default session) find the first account with uid 501 or more on the disk, and do nothing while there
-  is none.
+- The per-account patches of a start (the displays agent's grant and its Spaces preference, the channel's default
+  session) do not name the account: they find the first account with uid 501 or more on the disk, and do nothing
+  while there is none; a record that cannot be read is passed over. The folders' patches (`image patch fs-mount`,
+  `windows-share`) still take `beringia` unless told the account.
 - `beringia doctor` checks the mode's image, and in `own` mode says where the system disk stands: not made yet, being
   set up, set up (a mark beside the disk, written when a start of it reaches the desktop).
 

@@ -629,7 +629,10 @@ fn check_golden_image(s: &Settings, p: &Probes) -> Item {
             _ => (true, format!("{name} and provenance present ({})", img.display())),
         }
     });
-    if ok && own {
+    let uuid = s.get("BERINGIA_SYSTEM_UUID");
+    if ok && own && !uuid.is_empty() {
+        detail += &format!("; the system disk: the configured one (disk.uuid {uuid})");
+    } else if ok && own {
         detail += match crate::run::disk::system_state(s.get("BERINGIA_WORK")) {
             "set up" => "; the system disk: set up",
             "being set up" => "; the system disk: being set up (macOS's setup is not finished)",
@@ -701,6 +704,7 @@ pub fn settings(config: Option<&Path>) -> Settings {
                 "BERINGIA_OSK_FILE",
                 "BERINGIA_GOLDEN",
                 "BERINGIA_ACCOUNT_MODE",
+                "BERINGIA_SYSTEM_UUID",
                 "BERINGIA_APFS_KO",
                 "LINUX_KDIR",
                 "BERINGIA_CARVE",
@@ -998,6 +1002,15 @@ mod tests {
         let i = check_golden_image(&s, &p);
         assert!(
             i.state == "ok" && i.detail.ends_with("the system disk: set up"),
+            "{i:?}"
+        );
+        // a configured system disk (disk.uuid) is the one booted: the file's state is not it
+        s.vars.insert("BERINGIA_SYSTEM_UUID".into(), "0A0B".into());
+        let i = check_golden_image(&s, &p);
+        assert!(
+            i.state == "ok"
+                && i.detail
+                    .ends_with("the system disk: the configured one (disk.uuid 0A0B)"),
             "{i:?}"
         );
         // the ready-made account has no such disk: nothing is said of one
