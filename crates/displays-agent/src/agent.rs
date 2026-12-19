@@ -40,12 +40,14 @@ pub trait Platform {
     }
 }
 
-/// A press on a window of display 1: the window, where it was then, and the pointer's last display 1 point.
+/// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
 #[derive(Clone, Copy)]
 struct Drag1 {
     wid: u32,
     was: (f64, f64),
     at: (f64, f64),
+    /// the pressed point within the window
+    grab: (f64, f64),
 }
 
 pub struct Agent<P: Platform> {
@@ -155,7 +157,8 @@ impl<P: Platform> Agent<P> {
     /// of macOS is beyond the other edges, so until the carry that part showed at the wrong place or not at all (the
     /// user's report, 2026-12-19). True when a window was carried.
     fn carry_at_the_edge(&mut self, raws: &[RawWin]) -> bool {
-        let (Some((a, _)), Some(i), Some(Drag1 { wid, was, at })) = (self.display, self.inputs, self.drag1) else {
+        let (Some((a, _)), Some(i), Some(Drag1 { wid, was, at, grab })) = (self.display, self.inputs, self.drag1)
+        else {
             return false;
         };
         if i.mode != Mode::Borderless || self.edge.is_some() || self.buttons & crate::logic::LEFT == 0 {
@@ -171,7 +174,7 @@ impl<P: Platform> Agent<P> {
             return false;
         }
         let w = w.clone();
-        if self.carry_window(&i, &a, &w, at.0, at.1) {
+        if self.carry_window(&i, &a, &w, at, grab) {
             self.edge = Some(wid);
         }
         self.drag1 = None;
@@ -362,6 +365,7 @@ impl<P: Platform> Agent<P> {
                     wid: w.wid,
                     was: (w.x, w.y),
                     at: (x, y),
+                    grab: (x - w.x, y - w.y),
                 }),
                 false => None,
             };
@@ -403,12 +407,14 @@ impl<P: Platform> Agent<P> {
             self.errors.push(format!("carry {x} {y}: no window there"));
             return;
         };
-        self.carry_window(&i, &a, &w, x, y);
+        self.carry_window(&i, &a, &w, (x, y), (x - w.x, y - w.y));
     }
 
-    /// `w` of display 1, dragged with the pointer at (x, y): see [`Agent::carry`]. False when it could not be moved.
-    fn carry_window(&mut self, i: &Inputs, a: &Arrangement, w: &RawWin, x: f64, y: f64) -> bool {
-        self.p.post(MouseEv::LeftUp, x, y);
+    /// `w` of display 1, dragged by its point `grab` with the pointer now at `at`: see [`Agent::carry`]. The press on
+    /// display 2 is at `grab` in the window where it then is, not at the pointer's place: the window follows the
+    /// pointer late, and a press beside the grabbed point can be on a button. False when it could not be moved.
+    fn carry_window(&mut self, i: &Inputs, a: &Arrangement, w: &RawWin, at: (f64, f64), grab: (f64, f64)) -> bool {
+        self.p.post(MouseEv::LeftUp, at.0, at.1);
         let to = d1_to_d2(i, a, w.x, w.y);
         if let Err(e) = self.p.act(w.wid, Action::Move(to.0, to.1)) {
             self.errors.push(format!("carry {}: {e}", w.wid));
@@ -434,8 +440,7 @@ impl<P: Platform> Agent<P> {
             }
             self.p.wait(std::time::Duration::from_millis(10));
         }
-        let p = d1_to_d2(i, a, x, y);
-        self.p.post(MouseEv::LeftDown, p.0, p.1);
+        self.p.post(MouseEv::LeftDown, to.0 + grab.0, to.1 + grab.1);
         self.buttons = crate::logic::LEFT;
         self.last = None;
         true
@@ -776,6 +781,26 @@ pub mod tests {
             "display 2's points as they are"
         );
         assert!(a.errors.is_empty(), "{:?}", a.errors);
+    }
+
+    #[test]
+    fn the_press_on_display_2_is_at_the_point_of_the_window_the_drag_began_at() {
+        // the window follows the pointer a frame late: the pointer is 30 further than the window has come. A press
+        // at the pointer's place would be 30 off in the window, on a button of its title bar (run 20261219-024637:
+        // the calculator was carried and then stood still)
+        let mut a = dragged(800.0, 100.0);
+        a.handle(Msg::Pointer {
+            x: 1030.0,
+            y: 215.0,
+            buttons: 1,
+        });
+        a.p.posted.clear();
+        a.poll();
+        assert_eq!(a.p.acts, vec![(37, Action::Move(2280.0, 300.0))]);
+        assert_eq!(
+            a.p.posted,
+            vec![(MouseEv::LeftUp, 1030.0, 215.0), (MouseEv::LeftDown, 2380.0, 315.0)]
+        );
     }
 
     #[test]
