@@ -485,10 +485,10 @@ impl Supervisor {
     /// Display 2's frame (a mark on the image channel): the image it names to viewer link v2 as surface
     /// BGR_LINK2_DISPLAY2. A frame whose image is gone, or that the relay has no free slot for, is counted and dropped.
     fn display2_frame(&mut self, mark: &Reg) {
-        // the machine's time-stamp counter as the mark arrives: the same counter beringia-displays-agent reads in
-        // macOS before each window list, so the presenter can put a frame and the lists in order
-        // SAFETY: RDTSC reads a register; every x86_64 processor has it
-        let time = unsafe { core::arch::x86_64::_rdtsc() };
+        // the machine's time-stamp counter as the plugin read it when the frame's canvas was first drawn into: the same
+        // counter beringia-displays-agent reads in macOS before each window list, so the presenter can tell which
+        // list the frame shows
+        let time = crate::display::images::display2_time(mark);
         let Supervisor { images, link2, .. } = self;
         let (Some(e), Some(l)) = (images.display2_frame(mark), link2.as_mut()) else {
             DISPLAY2_MISSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

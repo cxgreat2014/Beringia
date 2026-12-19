@@ -222,9 +222,14 @@ pub unsafe extern "C" fn xm2v_texture_display_register(
 /// # Safety
 /// `tex` is a texture server.c holds.
 #[no_mangle]
-pub unsafe extern "C" fn xm2v_texture_display2_frame(tex: *const Xm2vTexture, surface_id: u32, seed: u64) -> bool {
+pub unsafe extern "C" fn xm2v_texture_display2_frame(
+    tex: *const Xm2vTexture,
+    surface_id: u32,
+    seed: u64,
+    time: u64,
+) -> bool {
     let _ = tex;
-    crate::display::serving::display2_frame(surface_id, seed)
+    crate::display::serving::display2_frame(surface_id, seed, time)
 }
 
 /// server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).

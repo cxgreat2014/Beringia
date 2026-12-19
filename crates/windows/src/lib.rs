@@ -8,6 +8,7 @@ pub mod chrome;
 pub mod fps;
 pub mod input;
 pub mod link;
+pub mod pairing;
 pub mod sound;
 pub mod vail;
 

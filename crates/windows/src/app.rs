@@ -12,6 +12,7 @@ use crate::fps::end_line;
 use crate::input::{self, Held};
 use crate::keyhook::KeyHook;
 use crate::link::{wsl_command, Link};
+use crate::pairing::{Choice, Pairing};
 use crate::pieces::Pieces;
 use crate::render::Gpu;
 use crate::section::{object_name, Section};
@@ -322,22 +323,36 @@ struct Side {
     /// the pair log's probe: a row of display 2's frame whose first dark pixel is logged with each frame (where a
     /// dark window on a light desktop really is in that frame)
     pair_row: Option<u32>,
+    /// the frame the pair log has its line for
+    pair_logged: u64,
+    /// which list each frame of display 2 is cut with
+    pairing: Pairing,
 }
 
-/// The pair log's file and probe row: BERINGIA_PAIR_LOG (`FILE` or `FILE,ROW`), or the same as the first line of a
-/// file `beringia-windows.pair` beside the program (the program is started from WSL, where setting its environment
-/// is not at hand). A measuring aid (docs/research/2026-12-18-drag-shake.md); nothing is logged without it.
-fn pair_setting() -> Option<(String, Option<u32>)> {
+/// From the first drawing into display 2's canvas (the frame's time) back to the read of the windows that frame shows
+/// (docs/research/2026-12-18-drag-shake.md has the measure).
+const PAIR_DELAY: Duration = Duration::from_millis(0);
+/// How long a frame waits for the agent's reads to reach its time, and how long without a read means the windows rest.
+const PAIR_WAIT: Duration = Duration::from_millis(100);
+
+/// The pair log's file, its probe row and another delay for the pairing: BERINGIA_PAIR_LOG (`FILE`, `FILE,ROW` or
+/// `FILE,ROW,DELAY_MS`; an empty FILE logs nothing), or the same as the first line of a file `beringia-windows.pair`
+/// beside the program (the program is started from WSL, where setting its environment is not at hand). A measuring
+/// aid (docs/research/2026-12-18-drag-shake.md); without it nothing is logged and the delay is [`PAIR_DELAY`].
+fn pair_setting() -> (Option<String>, Option<u32>, Duration) {
     let v = std::env::var("BERINGIA_PAIR_LOG").ok().or_else(|| {
         let p = std::env::current_exe().ok()?.with_file_name("beringia-windows.pair");
         std::fs::read_to_string(p).ok()
-    })?;
-    let v = v.lines().next()?.trim();
-    match v.rsplit_once(',') {
-        Some((f, row)) if row.parse::<u32>().is_ok() => Some((f.to_string(), row.parse().ok())),
-        _ if !v.is_empty() => Some((v.to_string(), None)),
-        _ => None,
-    }
+    });
+    let line = v.as_deref().and_then(|v| v.lines().next()).unwrap_or("").trim();
+    let mut f = line.split(',').map(str::trim);
+    let file = f.next().filter(|p| !p.is_empty()).map(String::from);
+    let row = f.next().and_then(|r| r.parse().ok());
+    let delay = f
+        .next()
+        .and_then(|d| d.parse().ok())
+        .map_or(PAIR_DELAY, Duration::from_millis);
+    (file, row, delay)
 }
 
 /// The first pixel of row `row` darker than 70 in each of blue, green and red (BGRX), from the left.
@@ -505,6 +520,7 @@ impl Side {
         use std::io::Write;
         if let Some((f, t0)) = self.pair_log.as_mut() {
             let _ = writeln!(f, "{what} {}", t0.elapsed().as_micros());
+            let _ = f.flush();
         }
     }
 
@@ -516,9 +532,14 @@ impl Side {
                 Msg::Clock { hz } => {
                     println!("beringia-windows: the time-stamp counter runs at {hz} a second");
                     self.pair(format_args!("c {hz}"));
+                    self.pairing.clock(hz);
                 }
-                Msg::Tick { time } => self.pair(format_args!("t {time}")),
+                Msg::Tick { time } => {
+                    self.pair(format_args!("t {time}"));
+                    self.pairing.tick(time);
+                }
                 Msg::Windows { list, seq, time } => {
+                    self.pairing.list(time, &list);
                     if self.pair_log.is_some() {
                         let w: Vec<String> = list
                             .iter()
@@ -604,6 +625,13 @@ impl Side {
             },
             f1 as f64 / dt
         );
+        if self.pairing.on() {
+            println!(
+                "beringia-windows: display 2's frames so far: {} cut with their own window list, {} held for it, {} of \
+                 those shown late with the newest",
+                self.pairing.paired, self.pairing.held_frames, self.pairing.late
+            );
+        }
         self.stat = (Instant::now(), self.pieces.frames, d1_frames);
     }
 
@@ -612,14 +640,22 @@ impl Side {
         let Some(g) = self.geom.filter(|_| self.on()) else {
             return Ok(false);
         };
-        if self.pair_log.is_some() {
+        if self.pair_log.is_some() && self.pair_logged != s.frame {
+            self.pair_logged = s.frame;
             let dark = self
                 .pair_row
                 .and_then(|row| first_dark(view.pixels(s), s.stride, s.width, row))
                 .map_or(-1, |x| x as i64);
             self.pair(format_args!("f {} {} {dark}", s.frame, s.time));
         }
-        let list = pieces(&g, &self.wins, (s.width, s.height), self.menubar);
+        // the frame's own list: the windows where they were when it was composed, so that each piece's edges and
+        // its Windows window's place are the picture's; the newest list is ahead of the frame
+        let wins = match self.pairing.frame(s.time, Instant::now()) {
+            Choice::Use(l) => l,
+            Choice::Hold => return Ok(false),
+            Choice::Latest => &self.wins,
+        };
+        let list = pieces(&g, wins, (s.width, s.height), self.menubar);
         self.pieces.show(gpu, view, s, &list)
     }
 
@@ -738,10 +774,13 @@ pub fn main() -> i32 {
         pieces1: Pieces::new(instance, 1),
         stat: (Instant::now(), 0, 0),
         pair_log: pair
+            .0
             .as_ref()
-            .and_then(|(f, _)| std::fs::File::create(f).ok())
+            .and_then(|f| std::fs::File::create(f).ok())
             .map(|f| (std::io::BufWriter::new(f), Instant::now())),
-        pair_row: pair.and_then(|(_, row)| row),
+        pair_row: pair.1,
+        pair_logged: 0,
+        pairing: Pairing::new(pair.2, PAIR_WAIT),
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it

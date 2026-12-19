@@ -87,7 +87,10 @@ bool xm2v_texture_display_register(Xm2vTexture *tex,
  * # Safety
  * `tex` is a texture server.c holds.
  */
-bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed);
+bool xm2v_texture_display2_frame(const Xm2vTexture *tex,
+                                 uint32_t surface_id,
+                                 uint64_t seed,
+                                 uint64_t time);
 
 /**
  * server.c's XR_DISPLAY_ACQUIRE: the fused display readback's image (crate::display::serving::acquire).

@@ -2903,7 +2903,12 @@ pub extern "C" fn xm2v_texture_display_register(
 
 /* Display 2's frames (xnu_m2v.h): nothing to publish them to without the daemon. */
 #[no_mangle]
-pub extern "C" fn xm2v_texture_display2_frame(_tex: *const Texture, _surface_id: u32, _seed: u64) -> bool {
+pub extern "C" fn xm2v_texture_display2_frame(
+    _tex: *const Texture,
+    _surface_id: u32,
+    _seed: u64,
+    _time: u64,
+) -> bool {
     false
 }
 

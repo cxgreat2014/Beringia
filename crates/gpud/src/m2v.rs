@@ -1830,5 +1830,6 @@ unsafe extern "C" {
         tex: *const Xm2vTexture,
         surface_id: u32,
         seed: u64,
+        time: u64,
     ) -> bool;
 }

@@ -1070,13 +1070,19 @@ mod superseded_surface_copies {
     #[test]
     fn display_2s_canvas_is_not_copied_while_a_later_command_buffer_writes_it() {
         let text = read(PLUGIN);
-        let later = body(&text, "static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {");
+        let later = body(
+            &text,
+            "static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {",
+        );
         for needed in [
             "writer != cmdBuf",
             "writerSync == sync",
             "![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone]",
         ] {
-            assert!(later.contains(needed), "{needed}: another, same remote texture, not yet copied");
+            assert!(
+                later.contains(needed),
+                "{needed}: another, same remote texture, not yet copied"
+            );
         }
         assert!(
             !later.contains("xcmCommitted"),
@@ -1106,7 +1112,45 @@ mod superseded_surface_copies {
             sync.contains("_sync->leftToLater.store(false);"),
             "a copy that was made ends the turn: the next first command buffer may leave its own again"
         );
-        let note = body(&text, "- (void)noteDisplay2Frame:(uint32_t)seed {");
-        assert!(note.contains("[self isDisplay2Canvas]"), "the same canvases the frames are taken from");
+        let note = body(
+            &text,
+            "- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {",
+        );
+        assert!(
+            note.contains("[self isDisplay2Canvas]"),
+            "the same canvases the frames are taken from"
+        );
+    }
+
+    /// A frame of display 2 is stamped where it is composed, not where its copy ends: the copy takes 10 to 20 ms and
+    /// the time to it varied from 20 to 70 ms (run 20261219-004308), too loose to say which window list the frame
+    /// belongs to. The stamp is the counter at the first render pass into the canvas since its last copy.
+    #[test]
+    fn display_2s_frame_carries_the_time_its_canvas_was_first_drawn_into() {
+        let text = read(PLUGIN);
+        let dirty = body(&text, "- (void)markDirtyIOSurfaceTexture:(XcmTexture *)tex {");
+        assert!(
+            dirty.contains("tex->_sync->composedAt.compare_exchange_strong(none, __builtin_ia32_rdtsc());"),
+            "only the first since the last copy"
+        );
+        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let taken = sync
+            .find("uint64_t composed = _sync->composedAt.exchange(0);")
+            .expect("the copy takes the stamp");
+        let copy = sync.find("IOSurfaceLock(").expect("the copy");
+        assert!(
+            taken < copy,
+            "before the copy: a render pass during it belongs to the next frame"
+        );
+        assert!(sync.contains("if (ok) [self noteDisplay2Frame:regSeed composedAt:composed];"));
+        let note = body(
+            &text,
+            "- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {",
+        );
+        assert!(note.contains("xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed, composed)"));
+        let header = read("gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h");
+        assert!(header.contains(
+            "bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed, uint64_t time);"
+        ));
     }
 }

@@ -30,6 +30,28 @@ pub struct Reg {
 /// Reg.flags: xnu_m2v.h's xm2v_texture_display2_frame.
 pub const REG_DISPLAY2: u64 = 1;
 
+/// The mark that `ring`'s image of `surface_id` at `seed` is a frame of display 2, composed at `time` (the machine's
+/// time-stamp counter as the plugin read it; it travels in `resource_id`, which a mark has no other use for).
+pub fn display2_mark(ring: u32, surface_id: u32, seed: u64, time: u64) -> Reg {
+    Reg {
+        ring,
+        surface_id,
+        seed,
+        resource_id: time,
+        flags: REG_DISPLAY2,
+        ..Default::default()
+    }
+}
+
+/// The time a display 2 mark carries (0: none, or not a mark).
+pub fn display2_time(mark: &Reg) -> u64 {
+    if mark.flags & REG_DISPLAY2 != 0 {
+        mark.resource_id
+    } else {
+        0
+    }
+}
+
 /// The supervisor's answer to a fused registration.
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,6 +324,19 @@ mod tests {
             "another ring's surface"
         );
         assert!(t.display2_frame(&Reg { flags: 0, ..mark(10) }).is_none(), "not marked");
+    }
+
+    #[test]
+    fn display_2s_mark_carries_the_time_its_frame_was_composed_at() {
+        let m = display2_mark(2, 9, 10, 777);
+        assert_eq!((m.ring, m.surface_id, m.seed, m.flags), (2, 9, 10, REG_DISPLAY2));
+        assert_eq!(display2_time(&m), 777);
+        assert_eq!(m.reserved, 0, "not a fused registration: nothing is ACKed");
+        assert_eq!(
+            display2_time(&reg(2, 9, 10)),
+            0,
+            "an image's registration is not a mark"
+        );
     }
 
     #[test]

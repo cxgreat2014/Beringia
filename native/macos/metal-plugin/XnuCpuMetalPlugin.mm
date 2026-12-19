@@ -540,6 +540,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     uint32_t seed;
     BOOL syncedIn;
     std::atomic<bool> leftToLater;   // display 2's canvas: the last flush left its copy to a later command buffer
+    std::atomic<uint64_t> composedAt;   // the time-stamp counter at the first render into the texture since its last copy
 }
 @end
 @implementation XcmSurfaceSync
@@ -583,7 +584,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
  * one the kext's PRESENT will carry (the pre-write lock seed for a sync-to), not the seed this process's own write
  * leaves behind. */
 - (void)registerDisplayImage:(uint32_t)seed;
-- (void)noteDisplay2Frame:(uint32_t)seed;
+- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed;
 @end
 
 @implementation XcmTexture
@@ -903,6 +904,8 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
     @synchronized(_sync) {
         if (!_iosurface || !_handle) return YES;
         if (maySkip && _syncAsked.load() != ticket) return NO;
+        /* when this copy's picture was begun (markDirtyIOSurfaceTexture:); a render pass from here on is the next's */
+        uint64_t composed = _sync->composedAt.exchange(0);
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
@@ -981,7 +984,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
                 regSeed = _sync->seed;
                 [self registerDisplayImage:regSeed];
             }
-            if (ok) [self noteDisplay2Frame:regSeed];
+            if (ok) [self noteDisplay2Frame:regSeed composedAt:composed];
         }
     }
     return YES;
@@ -1035,7 +1038,7 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return NO;
     return xcmDisplay2Size((uint32_t)IOSurfaceGetWidth(_iosurface), (uint32_t)IOSurfaceGetHeight(_iosurface));
 }
-- (void)noteDisplay2Frame:(uint32_t)seed {
+- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {
     /* the decisions counted, the first 20 and every 1000th logged: where display 2's frames are lost, if they are */
     static std::atomic<uint64_t> calls{0}, marked{0}, sent{0};
     uint64_t n = ++calls;
@@ -1043,7 +1046,7 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return;
     uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface), h = (uint32_t)IOSurfaceGetHeight(_iosurface);
     bool d2 = [self isDisplay2Canvas];
-    bool ok = d2 && xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed);
+    bool ok = d2 && xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed, composed);
     uint64_t m = d2 ? ++marked : marked.load(), s = ok ? ++sent : sent.load();
     if (n <= 20 || n % 1000 == 0)
         os_log_error(OS_LOG_DEFAULT, "XCM D2 calls=%{public}llu display2=%{public}llu sent=%{public}llu last sid=0x%{public}x %{public}ux%{public}u seed=0x%{public}x",
@@ -2807,6 +2810,11 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
             [_dirtyIOSurfaceTextures addObject:tex];
             added = YES;
         }
+    }
+    if (tex->_sync) {
+        /* a frame's time is when its canvas was first drawn into (noteDisplay2Frame:composedAt:) */
+        uint64_t none = 0;
+        tex->_sync->composedAt.compare_exchange_strong(none, __builtin_ia32_rdtsc());
     }
     if (added) xcmRecordIOSurfaceWriter(tex->_iosurface, self, tex->_sync);
 }

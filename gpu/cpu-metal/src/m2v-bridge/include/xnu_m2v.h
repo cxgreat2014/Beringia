@@ -489,9 +489,11 @@ bool xm2v_texture_display_upload_register(const Xm2vTexture *tex, const void *by
  * display registration installed (display_readback, display_upload_register or display_register of surface_id at
  * seed) is a frame of display 2, the virtual display beringia-displays-agent made beside display 1. The plugin says so
  * for WindowServer's canvases of that display; beringia-gpud publishes the image as viewer link v2's surface
- * BGR_LINK2_DISPLAY2. No answer. The local bridge and a plain TCP server have nothing to publish it to (false).
+ * BGR_LINK2_DISPLAY2. time: the machine's time-stamp counter when the canvas was first drawn into for this frame
+ * (0: not known), which travels with the frame so that the presenter can tell which of the agent's window lists it
+ * shows. No answer. The local bridge and a plain TCP server have nothing to publish it to (false).
  */
-bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed);
+bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed, uint64_t time);
 
 #ifdef __cplusplus
 }

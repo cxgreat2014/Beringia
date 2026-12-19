@@ -251,16 +251,12 @@ fn displayable(
 /// # Safety
 /// `tex` is a texture server.c holds (or null).
 /// xnu_m2v.h's xm2v_texture_display2_frame: tells the supervisor that this ring's image of `surface_id` at `seed` (just
-/// registered) is a frame of display 2.
-pub fn display2_frame(surface_id: u32, seed: u64) -> bool {
-    let reg = Reg {
-        ring: RING_ID.load(Ordering::Relaxed),
-        surface_id,
-        seed,
-        flags: REG_DISPLAY2,
-        ..Default::default()
-    };
-    register(&reg, -1)
+/// registered) is a frame of display 2, first drawn into at `time` (the machine's time-stamp counter; 0: not known).
+pub fn display2_frame(surface_id: u32, seed: u64, time: u64) -> bool {
+    register(
+        &super::images::display2_mark(RING_ID.load(Ordering::Relaxed), surface_id, seed, time),
+        -1,
+    )
 }
 
 pub unsafe fn display_register(
