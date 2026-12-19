@@ -11,7 +11,7 @@
 //! question Windows asks under the pointer) and must name the part. A button then gets the press and release Windows
 //! sends for that answer. drag and top stop at the answer (the caption; the top edge) and then move the window by
 //! DX DY, or its top edge by DY, themselves: Windows' own move and size loops follow the real pointer, which is the
-//! user's. restore brings a minimized window back (the taskbar's command); where only prints the window's place.
+//! user's. restore brings a minimized window back without making it the active one; where only prints the window's place.
 //!
 //! down and up press and let go of the left button at the point (a drag: down, moves, up). X Y are a point of macOS's
 //! display (its pixels), beyond it for a point outside the picture; the window's guest size comes from its BeringiaGuestSize property.
@@ -38,8 +38,8 @@ mod poke {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetClientRect, GetPropW, GetWindowRect, IsIconic, IsZoomed, PostMessageW, SendMessageW,
-        SetWindowPos, HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, SC_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER,
-        WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND,
+        SetWindowPos, ShowWindowAsync, HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, SWP_NOACTIVATE,
+        SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
     };
 
     /// `poke bar ...`: see the head of this file.
@@ -202,7 +202,9 @@ mod poke {
                 post(hwnd, WM_KEYDOWN, 0, lp) && post(hwnd, WM_KEYUP, 0, lp | (3 << 30))
             }
             ["bar", part @ ("close" | "minimize" | "zoom")] => bar(hwnd, part, (0, 0)),
-            ["bar", "restore"] => post(hwnd, WM_SYSCOMMAND, SC_RESTORE as usize, 0),
+            // without making it the active window: the user's own window keeps the keyboard
+            // SAFETY: another process's window is shown
+            ["bar", "restore"] => unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) }.as_bool(),
             ["bar", "where"] => {
                 let mut w = RECT::default();
                 // SAFETY: the window's rectangle and state
