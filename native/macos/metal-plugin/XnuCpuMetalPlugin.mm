@@ -698,9 +698,10 @@ static void xcmRecordIOSurfaceWriter(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSyn
     w.sync = sync;
 }
 
-/* A command buffer that has completed is about to copy a texture into its surface: whether another one, committed
- * after it and not yet at its own copy, rendered into the same remote texture. That one's copy holds this one's
- * pixels too (the daemon runs the commands in the order they were committed). */
+/* A command buffer that has completed is about to copy a texture into its surface: whether another one that has
+ * not made its own copy yet rendered into the same remote texture after it (committed or still being encoded). That
+ * one's copy holds this one's pixels too (the daemon runs the commands in the order they were committed); one that
+ * is never committed makes the copy when it goes (XcmCommandBuffer's dealloc). */
 static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {
     if (!surf || !cmdBuf || !sync) return false;
     uint32_t sid = IOSurfaceGetID(surf);
@@ -714,7 +715,6 @@ static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *s
     }
     return writer && writer != cmdBuf && writerSync == sync &&
            [writer conformsToProtocol:@protocol(XcmIOSurfaceWriting)] &&
-           [(id<XcmIOSurfaceWriting>)writer xcmCommitted] &&
            ![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone];
 }
 
@@ -1031,7 +1031,7 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     return dw && w == dw && h == dh;
 }
 - (BOOL)isDisplay2Canvas {
-    if (!_iosurface || !_handle || _iosurfacePlane != 0) return NO;
+    if (!_iosurface || !_handle || !_sync || _iosurfacePlane != 0) return NO;
     if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return NO;
     return xcmDisplay2Size((uint32_t)IOSurfaceGetWidth(_iosurface), (uint32_t)IOSurfaceGetHeight(_iosurface));
 }
@@ -2782,7 +2782,17 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
     }
     return self;
 }
-- (void)dealloc { if (_handle) { xm2v_command_buffer_release(_handle); _handle = nullptr; } }
+- (void)dealloc { // XcmCommandBuffer
+    /* never committed, with display 2's canvas among its textures: a copy an earlier command buffer left to this
+     * one (_flushIOSurfacesOnce:) is made now, or nobody would make it */
+    if (!_iosurfaceFlushed) {
+        for (XcmTexture *tex in _dirtyIOSurfaceTextures) {
+            if (!tex->_sync) continue;
+            if (tex->_sync->leftToLater.load()) [tex syncToIOSurfaceUnlessSuperseded:NO];
+        }
+    }
+    if (_handle) { xm2v_command_buffer_release(_handle); _handle = nullptr; }
+}
 - (void)retainResource:(id)obj {
     if (!obj) return;
     @synchronized(self) {
@@ -2852,9 +2862,10 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                              (unsigned long long)(uintptr_t)(__bridge void *)self,
                              [tex iosurfaceID], [tex iosurfaceAllocSize]);
             /* Display 2's frames are taken where its canvas is copied, and WindowServer renders one frame of it with
-             * two command buffers: the copy after the first held the canvas's old picture, two frames back, and went
-             * out as a frame before every real one (run 20261219-001654). Left to the second when that is already
-             * committed; never twice in a row, so that a canvas always written by a later one is still copied. */
+             * two command buffers, the second still being encoded when the first completes: the copy after the first
+             * held the canvas's old picture, two frames back, and went out as a frame before every real one (runs
+             * 20261219-001654, 20261219-002754). Left to the second; never twice in a row, so that a canvas always
+             * written by a later one is still copied. */
             if (maySkip && [tex isDisplay2Canvas] && !tex->_sync->leftToLater.exchange(true) &&
                 xcmLaterWriterCopies(tex->_iosurface, self, tex->_sync)) {
                 static std::atomic<uint64_t> left{0};

@@ -1062,21 +1062,34 @@ mod superseded_surface_copies {
     }
 
     /// Display 2's frames are taken where its canvas is copied (noteDisplay2Frame), and WindowServer renders one frame
-    /// of it with two command buffers: the copy after the first held the canvas's old picture, two frames back, and
-    /// was shown as a frame before every real one (run 20261219-001654: a moving window jumped back at every other
-    /// frame). The first one's copy is left to the second when that one is already committed.
+    /// of it with two command buffers: one render pass in the first, the picture in the second, which is still being
+    /// encoded when the first completes (run 20261219-002754: dirty at 4.8 ms and 5.1 to 5.6 ms, the first's copy
+    /// from 6.9 ms, the second's from 36.6 ms). The copy after the first held the canvas's old picture, two frames
+    /// back, and was shown as a frame before every real one: a moving window jumped back at every other frame. The
+    /// first one's copy is left to the second; a second that is never committed makes the copy when it goes.
     #[test]
-    fn display_2s_canvas_is_not_copied_while_a_later_committed_command_buffer_writes_it() {
+    fn display_2s_canvas_is_not_copied_while_a_later_command_buffer_writes_it() {
         let text = read(PLUGIN);
         let later = body(&text, "static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {");
         for needed in [
             "writer != cmdBuf",
             "writerSync == sync",
-            "[(id<XcmIOSurfaceWriting>)writer xcmCommitted]",
             "![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone]",
         ] {
-            assert!(later.contains(needed), "{needed}: another, committed, same remote texture, not yet copied");
+            assert!(later.contains(needed), "{needed}: another, same remote texture, not yet copied");
         }
+        assert!(
+            !later.contains("xcmCommitted"),
+            "the second command buffer is still being encoded when the first completes"
+        );
+        let gone = body(&text, "- (void)dealloc { // XcmCommandBuffer");
+        let owed = gone
+            .find("if (!_iosurfaceFlushed)")
+            .expect("a command buffer that goes without having copied");
+        assert!(
+            gone[owed..].contains("if (tex->_sync->leftToLater.load()) [tex syncToIOSurfaceUnlessSuperseded:NO];"),
+            "makes the copies that were left to it"
+        );
         let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
         let left = flush
             .find("if (maySkip && [tex isDisplay2Canvas] && !tex->_sync->leftToLater.exchange(true) &&")
