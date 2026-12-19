@@ -93,14 +93,18 @@ in the frame and the place the frame was cut with, in every frame shown while th
 
 | Take | Run | Moving frames | Mean off | 90 % within | Largest | Over 4 px |
 | --- | --- | --- | --- | --- | --- | --- |
-| borderless, 500 px/s (3 px steps) | `20261219-012829` | 315 | 0.9 px | 2 px | 3 px | 0 |
-| borderless, 1500 px/s (9 px steps) | `20261219-012829` | 159 | 3.7 px | 8 px | 14 px | 52 |
-| borderless, two windows, 500 px/s each | `20261219-012829` | 301 | 2.3 px | 5 px | 6 px | 31 |
+| borderless, 500 px/s (3 px steps) | `20261219-015758` | 278 | 1.2 px | 3 px | 4 px | 0 |
+| borderless, 1500 px/s (9 px steps) | `20261219-015758` | 164 | 3.9 px | 8 px | 18 px | 61 |
+| borderless, two windows, 500 px/s each | `20261219-015758` | 312 | 2.2 px | 4 px | 8 px | 19 |
 | windows mode, 500 px/s | `20261219-014032` | 248 | 1.3 px | 3 px | 12 px | 2 |
 
 Before, the piece was off in 25 to 39 of about 50 pictures after a move, by up to 60 px, and every second frame was
-the stale one. Moving frames are 16.9 ms apart at the median in all four takes; of 812 frames of the borderless run
-20 waited for their list and none was shown late. What is left is about one step of the script: the place between
+the stale one. Moving frames are 16.9 ms apart at the median in all four takes; of 798 frames of the borderless run
+13 waited for their list and none was shown late. The windows-mode take is from before the last change to the
+pairing (the rules for a picture at rest); the borderless ones are from after it, and the take before it measured
+the same (run `20261219-012829`: 0.9, 3.7 and 2.3 px). In one run between them the whole guest ran at half its
+rate (frames 33 ms apart, the agent's reads 32; run `20261219-015334`, the PC's load not examined): 58 of 316
+frames were then cut with the newest list and the mean was 1.5 px. What is left is about one step of the script: the place between
 two reads cannot know a step. The best constant between a frame's time and its list's is 0 (`fit.py`: -1 to 0 ms),
 which is what `PAIR_DELAY` is.
 
