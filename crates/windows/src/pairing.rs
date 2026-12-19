@@ -3,7 +3,9 @@
 //! the newest list is ahead of the frame the presenter holds: the frame was composed `delay` before the time gpud
 //! stamped it with, and its windows are where the agent read them at that moment, not where it reads them now. Both
 //! carry the machine's time-stamp counter (the agent just before it reads the windows; gpud when it is told of the
-//! frame), so the list for a frame is the one whose read is nearest the frame's time less the delay. Nothing here
+//! frame), so the list for a frame is the one whose read is nearest the frame's time less the delay; and since the
+//! agent reads less often than frames are composed (every 13 ms against a read's 5 to 20, run 20261219-010418), a
+//! window that only moved between the two reads around that moment is put between its two places. Nothing here
 //! depends on Windows (docs/research/2026-12-18-drag-shake.md).
 use beringia_displays::proto::Win;
 use std::collections::VecDeque;
@@ -39,6 +41,10 @@ pub struct Pairing {
     off: bool,
     /// the frame held now (its time) and since when
     held: Option<(u64, Instant)>,
+    /// the list made for the last frame that fell between two reads
+    mix: Vec<Win>,
+    /// the last frame counted in `paired`
+    counted: u64,
     /// frames cut with their own list, frames held (once each), frames shown with the newest list after the wait
     pub paired: u64,
     pub held_frames: u64,
@@ -48,6 +54,9 @@ pub struct Pairing {
 impl Pairing {
     /// How long the reads are kept.
     const KEEP: Duration = Duration::from_secs(1);
+    /// Two reads further apart than this are not joined: the agent was not following a move (it reads still windows
+    /// every 100 ms), and when between them a window went from one place to the other is not known.
+    const JOIN: Duration = Duration::from_millis(50);
 
     pub fn new(delay: Duration, wait: Duration) -> Pairing {
         Pairing {
@@ -59,6 +68,8 @@ impl Pairing {
             next: 0,
             off: false,
             held: None,
+            mix: Vec::new(),
+            counted: 0,
             paired: 0,
             held_frames: 0,
             late: 0,
@@ -146,21 +157,62 @@ impl Pairing {
             };
         }
         self.held = None;
-        // the read nearest the frame's moment
         let i = self.reads.partition_point(|r| r.time <= at);
-        let pick = match (i.checked_sub(1).map(|k| self.reads[k]), self.reads.get(i).copied()) {
+        let before = i.checked_sub(1).map(|k| self.reads[k]);
+        let after = self.reads.get(i).copied();
+        // the read nearest the frame's moment
+        let pick = match (before, after) {
             (Some(a), Some(b)) if b.time - at < at - a.time => b,
             (Some(a), _) => a,
             (None, Some(b)) => b,
             (None, None) => return Choice::Latest,
         };
-        match self.lists.iter().find(|(n, _)| *n == pick.list) {
-            Some((_, l)) => {
-                self.paired += 1;
-                Choice::Use(l)
+        let Some(base) = self.list_of(pick.list) else {
+            return Choice::Latest;
+        };
+        let between = match (before, after) {
+            (Some(a), Some(b)) if a.list != b.list && at > a.time && b.time - a.time <= self.ticks(Self::JOIN) => {
+                self.list_of(a.list).zip(self.list_of(b.list)).map(|(la, lb)| {
+                    let part = |p: i32, q: i32| {
+                        let (num, den) = ((at - a.time) as i64, (b.time - a.time) as i64);
+                        (p as i64 + ((q - p) as i64 * num + den / 2).div_euclid(den)) as i32
+                    };
+                    base.iter()
+                        .map(|w| {
+                            let same =
+                                |l: &[Win]| l.iter().find(|o| o.wid == w.wid && (o.w, o.h) == (w.w, w.h)).cloned();
+                            match (same(la), same(lb)) {
+                                (Some(p), Some(q)) => Win {
+                                    x: part(p.x, q.x),
+                                    y: part(p.y, q.y),
+                                    ..w.clone()
+                                },
+                                _ => w.clone(),
+                            }
+                        })
+                        .collect::<Vec<Win>>()
+                })
             }
-            None => Choice::Latest,
+            _ => None,
+        };
+        if self.counted != time {
+            self.counted = time;
+            self.paired += 1;
         }
+        match between {
+            Some(l) => {
+                self.mix = l;
+                Choice::Use(&self.mix)
+            }
+            None => match self.list_of(pick.list) {
+                Some(l) => Choice::Use(l),
+                None => Choice::Latest,
+            },
+        }
+    }
+
+    fn list_of(&self, n: u64) -> Option<&[Win]> {
+        self.lists.iter().find(|(k, _)| *k == n).map(|(_, l)| l.as_slice())
     }
 }
 
@@ -205,13 +257,62 @@ mod tests {
         }
         // stamped 1050, composed 30 ms before: the windows as read at 1020, though two newer lists are here
         assert_eq!(x(p.frame(1050, now)), 120);
-        assert_eq!(
-            x(p.frame(1056, now)),
-            130,
-            "the nearer read, also when it is the later one"
-        );
         assert_eq!(x(p.frame(1001, now)), 100, "older than every read kept: the oldest");
-        assert_eq!(p.paired, 3);
+        assert_eq!(x(p.frame(1001, now)), 100);
+        assert_eq!(p.paired, 2, "a frame counts once, however often it is asked for");
+    }
+
+    #[test]
+    fn a_frame_between_two_reads_has_its_windows_between_their_places() {
+        let mut p = pairing();
+        let now = Instant::now();
+        let mut a = at(100);
+        a[0].y = 40;
+        let mut b = at(120);
+        b[0].y = 30;
+        b[0].title = "later".into();
+        p.list(1000, &a);
+        p.list(1020, &b);
+        // composed at 1005, a quarter of the way: the agent reads less often than frames are composed, and the
+        // window was at neither place
+        match p.frame(1035, now) {
+            Choice::Use(l) => assert_eq!((l[0].x, l[0].y, l[0].title.as_str()), (105, 38, "")),
+            other => panic!("{other:?}"),
+        }
+        match p.frame(1046, now) {
+            Choice::Use(l) => assert_eq!((l[0].x, l[0].y, l[0].title.as_str()), (116, 32, "later")),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_window_of_another_size_or_in_one_read_only_stays_where_the_nearer_read_had_it() {
+        let mut p = pairing();
+        let now = Instant::now();
+        let mut b = at(120);
+        b[0].w = 140;
+        b.push(Win {
+            wid: 8,
+            ..at(500)[0].clone()
+        });
+        p.list(1000, &at(100));
+        p.list(1020, &b);
+        assert_eq!(x(p.frame(1035, now)), 100, "resized between the reads: not a move");
+        match p.frame(1046, now) {
+            Choice::Use(l) => assert_eq!((l.len(), l[0].x, l[0].w, l[1].x), (2, 120, 140, 500)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn reads_far_apart_are_not_joined() {
+        let mut p = pairing();
+        let now = Instant::now();
+        // the agent reads still windows every 100 ms: when between two such reads the window jumped is not known
+        p.list(1000, &at(100));
+        p.list(1051, &at(151));
+        assert_eq!(x(p.frame(1050, now)), 100);
+        assert_eq!(x(p.frame(1060, now)), 151);
     }
 
     #[test]
@@ -223,10 +324,11 @@ mod tests {
         p.tick(1020);
         p.list(1030, &at(130));
         assert_eq!(
-            x(p.frame(1052, now)),
+            x(p.frame(1050, now)),
             100,
-            "at 1022 the windows were still as the list of 1000 had them"
+            "at 1020 the windows were still as the list of 1000 had them"
         );
+        assert_eq!(x(p.frame(1055, now)), 115, "and moved from there, not from 1000 on");
     }
 
     #[test]
@@ -243,7 +345,8 @@ mod tests {
         assert_eq!(p.frame(1060, now + Duration::from_millis(5)), Choice::Hold);
         assert_eq!(p.held_frames, 1, "one frame, however often it is asked for");
         p.list(1032, &at(132));
-        assert_eq!(x(p.frame(1060, now + Duration::from_millis(8))), 132);
+        // between the reads of 1010 and 1032, where the window was at 1030
+        assert_eq!(x(p.frame(1060, now + Duration::from_millis(8))), 130);
     }
 
     #[test]

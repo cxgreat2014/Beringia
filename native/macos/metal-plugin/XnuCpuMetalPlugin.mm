@@ -906,6 +906,10 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
         if (maySkip && _syncAsked.load() != ticket) return NO;
         /* when this copy's picture was begun (markDirtyIOSurfaceTexture:); a render pass from here on is the next's */
         uint64_t composed = _sync->composedAt.exchange(0);
+        /* this copy is the one a first command buffer left to a later one: the next first one may leave its own.
+         * Said here, where the copy begins: said where it ends, 10 to 20 ms on, the canvas's next frame had begun and
+         * its first command buffer made the stale copy after all (run 20261219-010418) */
+        _sync->leftToLater.store(false);
         if (IOSurfaceLock(_iosurface, 0, nullptr) == kIOReturnSuccess) {
             void *base = nullptr;
             size_t bpr = 0;
@@ -979,7 +983,6 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             IOSurfaceUnlock(_iosurface, 0, nullptr);
             _sync->seed = IOSurfaceGetSeed(_iosurface);
             _sync->syncedIn = YES;
-            _sync->leftToLater.store(false);
             if (ok && !fused) {
                 regSeed = _sync->seed;
                 [self registerDisplayImage:regSeed];

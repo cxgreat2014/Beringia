@@ -1108,9 +1108,15 @@ mod superseded_surface_copies {
             .expect("the copy");
         assert!(left < copy && left + kept < copy, "decided before the copy");
         let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        // where the copy begins, not where it ends: it takes 10 to 20 ms, the canvas's next frame begins within that,
+        // and its first command buffer then made the stale copy again (16 of 246 frames, run 20261219-010418)
+        let turn = sync
+            .find("_sync->leftToLater.store(false);")
+            .expect("a copy ends the turn: the next first command buffer may leave its own again");
+        assert_eq!(sync.matches("_sync->leftToLater.store(false);").count(), 1);
         assert!(
-            sync.contains("_sync->leftToLater.store(false);"),
-            "a copy that was made ends the turn: the next first command buffer may leave its own again"
+            turn < sync.find("IOSurfaceLock(").expect("the copy"),
+            "as the copy begins"
         );
         let note = body(
             &text,
