@@ -319,6 +319,35 @@ struct Side {
     stat: (Instant, u64, u64),
     /// BERINGIA_PAIR_LOG: every list and every frame of display 2 with its time, for measuring how they pair
     pair_log: Option<(std::io::BufWriter<std::fs::File>, Instant)>,
+    /// the pair log's probe: a row of display 2's frame whose first dark pixel is logged with each frame (where a
+    /// dark window on a light desktop really is in that frame)
+    pair_row: Option<u32>,
+}
+
+/// The pair log's file and probe row: BERINGIA_PAIR_LOG (`FILE` or `FILE,ROW`), or the same as the first line of a
+/// file `beringia-windows.pair` beside the program (the program is started from WSL, where setting its environment
+/// is not at hand). A measuring aid (docs/research/2026-12-18-drag-shake.md); nothing is logged without it.
+fn pair_setting() -> Option<(String, Option<u32>)> {
+    let v = std::env::var("BERINGIA_PAIR_LOG").ok().or_else(|| {
+        let p = std::env::current_exe().ok()?.with_file_name("beringia-windows.pair");
+        std::fs::read_to_string(p).ok()
+    })?;
+    let v = v.lines().next()?.trim();
+    match v.rsplit_once(',') {
+        Some((f, row)) if row.parse::<u32>().is_ok() => Some((f.to_string(), row.parse().ok())),
+        _ if !v.is_empty() => Some((v.to_string(), None)),
+        _ => None,
+    }
+}
+
+/// The first pixel of row `row` darker than 70 in each of blue, green and red (BGRX), from the left.
+fn first_dark(px: &[u8], stride: u32, width: u32, row: u32) -> Option<u32> {
+    let line = px.get((row * stride) as usize..)?.get(..(width * 4) as usize)?;
+    line.as_chunks::<4>()
+        .0
+        .iter()
+        .position(|p| p[0] < 70 && p[1] < 70 && p[2] < 70)
+        .map(|x| x as u32)
 }
 
 /// Windows wheel units (120 a notch) as lines, three a notch, at least one.
@@ -583,7 +612,13 @@ impl Side {
         let Some(g) = self.geom.filter(|_| self.on()) else {
             return Ok(false);
         };
-        self.pair(format_args!("f {} {}", s.frame, s.time));
+        if self.pair_log.is_some() {
+            let dark = self
+                .pair_row
+                .and_then(|row| first_dark(view.pixels(s), s.stride, s.width, row))
+                .map_or(-1, |x| x as i64);
+            self.pair(format_args!("f {} {} {dark}", s.frame, s.time));
+        }
         let list = pieces(&g, &self.wins, (s.width, s.height), self.menubar);
         self.pieces.show(gpu, view, s, &list)
     }
@@ -686,6 +721,7 @@ pub fn main() -> i32 {
     );
 
     let mut surfaces = Surfaces::new(instance, o.window_cap);
+    let pair = pair_setting();
     let mut side = Side {
         mode: o.mode,
         menubar: o.menubar,
@@ -701,9 +737,11 @@ pub fn main() -> i32 {
         wins1: Vec::new(),
         pieces1: Pieces::new(instance, 1),
         stat: (Instant::now(), 0, 0),
-        pair_log: std::env::var_os("BERINGIA_PAIR_LOG")
-            .and_then(|p| std::fs::File::create(p).ok())
+        pair_log: pair
+            .as_ref()
+            .and_then(|(f, _)| std::fs::File::create(f).ok())
             .map(|f| (std::io::BufWriter::new(f), Instant::now())),
+        pair_row: pair.and_then(|(_, row)| row),
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it
