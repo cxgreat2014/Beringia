@@ -459,6 +459,8 @@ impl Side {
         self.pieces.clear();
         self.wins1.clear();
         self.pieces1.clear();
+        // or the next frame of display 2 brings the windows back from a list of before
+        self.pairing.gone();
         self.pointer = Pointer::default();
     }
 
@@ -550,9 +552,11 @@ impl Side {
                 Msg::Tick { time } => {
                     self.pair(format_args!("t {time}"));
                     self.pairing.tick(time);
+                    self.pairing.heard(Instant::now());
                 }
                 Msg::Windows { list, seq, time } => {
                     self.pairing.list(time, &list);
+                    self.pairing.heard(Instant::now());
                     if self.pair_log.is_some() {
                         self.pair(format_args!("l {seq} {time} {}", places(&list)));
                     }

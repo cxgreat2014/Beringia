@@ -105,7 +105,7 @@ struct vail2_surface {
 	uint64_t slot_size;             /* capacity of each slot, page aligned */
 	uint64_t publish_seq;           /* +2 per publish; odd means a copy is in flight */
 	uint64_t time;                  /* bgr_link2_surface::time of latest_frame: for display 2 the machine's
-	                                 * time-stamp counter when gpud was told of the frame (0: none) */
+	                                 * time-stamp counter when its canvas was first drawn into (0: none) */
 	uint64_t reserved[4];
 };
 

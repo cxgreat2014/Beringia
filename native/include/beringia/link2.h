@@ -163,7 +163,7 @@ struct bgr_link2_surface {
 	uint64_t slot_size;             /* capacity of each slot_off[] region */
 	uint64_t slot_off[BGR_LINK2_SLOTS];
 	uint64_t time;                  /* capture_frame_meta::display_time of the published frame; for display 2 the
-	                                 * machine's time-stamp counter when gpud was told of the frame (0: none) */
+	                                 * machine's time-stamp counter when its canvas was first drawn into (0: none) */
 };
 
 /* The resident header; the writer owns everything in it, readers never write. */

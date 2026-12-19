@@ -26,7 +26,7 @@ pub struct Snapshot {
     pub stride: u32,
     pub format: u32,
     pub frame: u64,
-    /// the frame's time (vail2.h: for display 2 the machine's time-stamp counter when gpud was told of it; 0: none)
+    /// the frame's time (vail2.h: for display 2 the machine's time-stamp counter when its canvas was first drawn into; 0: none)
     pub time: u64,
     pub slot: u32,
     pub slot_size: u64,

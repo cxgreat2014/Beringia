@@ -79,7 +79,9 @@ takes 10 to 20 ms and waits for the second command buffer. beringia-windows keep
 second and gives each frame the list read nearest its time; a window that only moved between the two reads around
 that time is put between its two places, because the agent reads every 13 ms at the median while a frame is
 composed every 17 (`crates/windows/src/pairing.rs`). A frame composed after the newest read waits for the next one
-(at most 100 ms, then it is shown with the newest list). The agent says when a read found the windows as they were
+(frames that follow each other wait at most 100 ms together, then they are shown with the newest list; none waits
+once the agent has said nothing for 40 ms), and a frame that stays the newest for 100 ms gets the newest list: a
+picture at rest. The agent says when a read found the windows as they were
 (`tick`), reads at once when the presenter presses or moves a window instead of up to 100 ms later, and a run of
 messages that take long no longer keeps it from reading (`crates/displays-agent/src/server.rs`: `stirs`,
 `Pace::stir`, `Server::step`).
