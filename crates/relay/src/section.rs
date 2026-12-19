@@ -522,6 +522,7 @@ impl Section {
             Self::store_u64(seq_p, seq + 1);
             (*r).id = m.id;
             (*r).window_id = m.window_id;
+            (*r).time = m.time;
             (*r).window_x = m.window_x;
             (*r).window_y = m.window_y;
             (*r).epoch = f.epoch;

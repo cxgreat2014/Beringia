@@ -431,6 +431,32 @@ impl Platform for Mac {
         pump(d);
     }
 
+    fn ticks(&mut self) -> u64 {
+        // SAFETY: RDTSC reads a register; every x86_64 processor has it
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+
+    /// The counter's rate as the kernel has it (sysctl machdep.tsc.frequency).
+    fn tick_hz(&mut self) -> u64 {
+        let mut hz: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: a NUL-terminated name, and a u64 with its size for the value
+        let r = unsafe {
+            libc::sysctlbyname(
+                c"machdep.tsc.frequency".as_ptr(),
+                &mut hz as *mut u64 as *mut c_void,
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if r == 0 && len == std::mem::size_of::<u64>() {
+            hz
+        } else {
+            0
+        }
+    }
+
     fn post(&mut self, ev: MouseEv, x: f64, y: f64) {
         let (t, button) = match ev {
             MouseEv::LeftDown => (1, 0),

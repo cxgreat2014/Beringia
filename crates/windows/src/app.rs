@@ -317,6 +317,8 @@ struct Side {
     pieces1: Pieces,
     /// the figures' last line: when, and display 2's frames then
     stat: (Instant, u64, u64),
+    /// BERINGIA_PAIR_LOG: every list and every frame of display 2 with its time, for measuring how they pair
+    pair_log: Option<(std::io::BufWriter<std::fs::File>, Instant)>,
 }
 
 /// Windows wheel units (120 a notch) as lines, three a notch, at least one.
@@ -469,12 +471,32 @@ impl Side {
         }
     }
 
+    /// A line of the pair log: `what` and the microseconds since the log began.
+    fn pair(&mut self, what: std::fmt::Arguments) {
+        use std::io::Write;
+        if let Some((f, t0)) = self.pair_log.as_mut() {
+            let _ = writeln!(f, "{what} {}", t0.elapsed().as_micros());
+        }
+    }
+
     /// The agent's messages.
     fn take(&mut self) {
         let Some(l) = self.link.as_ref() else { return };
         for m in l.take() {
             match m {
-                Msg::Windows { list, .. } => {
+                Msg::Clock { hz } => {
+                    println!("beringia-windows: the time-stamp counter runs at {hz} a second");
+                    self.pair(format_args!("c {hz}"));
+                }
+                Msg::Tick { time } => self.pair(format_args!("t {time}")),
+                Msg::Windows { list, seq, time } => {
+                    if self.pair_log.is_some() {
+                        let w: Vec<String> = list
+                            .iter()
+                            .map(|w| format!("{}:{},{},{},{}", w.wid, w.x, w.y, w.w, w.h))
+                            .collect();
+                        self.pair(format_args!("l {seq} {time} {}", w.join(";")));
+                    }
                     let says: Vec<String> = list
                         .iter()
                         .map(|w| format!("{} {:?} {},{} {}x{}", w.wid, w.title, w.x, w.y, w.w, w.h))
@@ -561,6 +583,7 @@ impl Side {
         let Some(g) = self.geom.filter(|_| self.on()) else {
             return Ok(false);
         };
+        self.pair(format_args!("f {} {}", s.frame, s.time));
         let list = pieces(&g, &self.wins, (s.width, s.height), self.menubar);
         self.pieces.show(gpu, view, s, &list)
     }
@@ -678,6 +701,9 @@ pub fn main() -> i32 {
         wins1: Vec::new(),
         pieces1: Pieces::new(instance, 1),
         stat: (Instant::now(), 0, 0),
+        pair_log: std::env::var_os("BERINGIA_PAIR_LOG")
+            .and_then(|p| std::fs::File::create(p).ok())
+            .map(|f| (std::io::BufWriter::new(f), Instant::now())),
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it

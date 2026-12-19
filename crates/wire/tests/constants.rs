@@ -10,7 +10,7 @@ fn sizes_the_headers_assert() {
     assert_eq!(size_of::<bgr_display_present>(), 88);
     assert_eq!(size_of::<bgr_display_ans>(), 16);
     assert_eq!(size_of::<bgr_display_presented>(), 24);
-    assert_eq!(size_of::<bgr_link2_surface>(), 88);
+    assert_eq!(size_of::<bgr_link2_surface>(), 96);
     assert_eq!(size_of::<bgr_link2_setup>(), 48);
     assert_eq!(size_of::<bgr_link2_frame>(), 32);
     assert_eq!(size_of::<bgr_link2_ack>(), 24);
@@ -19,8 +19,8 @@ fn sizes_the_headers_assert() {
 
 #[test]
 fn values_the_two_sides_share() {
-    assert_eq!(BGR_LINK2_VERSION, 4);
-    assert_eq!(VAIL2_VERSION, 4);
+    assert_eq!(BGR_LINK2_VERSION, 5);
+    assert_eq!(VAIL2_VERSION, 5);
     // surface 0 is the desktop, 1..16 the captured windows
     assert_eq!(BGR_LINK2_MAX_SURFACES, 17);
     assert_eq!(VAIL2_MAX_SURFACES, 17);

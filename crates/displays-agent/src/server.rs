@@ -190,6 +190,20 @@ impl Pace {
     }
 }
 
+/// One read of the windows: what to tell the clients, and whether anything changed. While the windows move
+/// (`moving`), a read that found display 2's as they were says so with its time (`tick`): the presenter then knows
+/// the last list still held at that time.
+pub fn read<P: Platform>(agent: &mut Agent<P>, moving: bool) -> (Vec<Msg>, bool) {
+    let (d2, d1) = (agent.poll(), agent.poll_display1());
+    let changed = d2.is_some() || d1.is_some();
+    let mut out = Vec::new();
+    if d2.is_none() && agent.read != 0 && moving {
+        out.push(Msg::Tick { time: agent.read });
+    }
+    out.extend(d2.into_iter().chain(d1));
+    (out, changed)
+}
+
 /// Serve until `stop`: `pump` turns the platform's run loop for up to the time given; display 2's windows are read
 /// every `every`; at the end every client gets `gone`.
 pub fn run<P: Platform>(
@@ -206,10 +220,9 @@ pub fn run<P: Platform>(
         srv.step(agent, &mut log);
         let now = Instant::now();
         if pace.due(now) {
-            let mut changed = false;
-            for m in agent.poll().into_iter().chain(agent.poll_display1()) {
-                changed = true;
-                srv.broadcast(&m);
+            let (out, changed) = read(agent, pace.moving(now));
+            for m in &out {
+                srv.broadcast(m);
             }
             pace.polled(now, changed);
         }
@@ -250,6 +263,20 @@ mod tests {
     }
 
     #[test]
+    fn a_read_that_finds_the_windows_as_they_were_says_so_while_they_move() {
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            ..Default::default()
+        });
+        a.handle(layout());
+        assert_eq!(read(&mut a, false), (vec![], false), "at rest: nothing is sent");
+        assert_eq!(read(&mut a, true), (vec![Msg::Tick { time: 30 }], false));
+        a.p.wins = vec![textedit(1600.0)];
+        let (out, changed) = read(&mut a, true);
+        assert!(changed && matches!(out[..], [Msg::Windows { time: 40, .. }]), "{out:?}");
+    }
+
+    #[test]
     fn a_client_gets_display_2_its_windows_and_gone_at_the_end() {
         let dir = std::env::temp_dir().join(format!("beringia-displays-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -270,7 +297,7 @@ mod tests {
         c.write_all(format(&layout()).as_bytes()).unwrap();
         let mut lines = BufReader::new(c.try_clone().unwrap()).lines();
         assert_eq!(lines.next().unwrap().unwrap(), "display 2560 1440 1280 0 4128833");
-        assert_eq!(lines.next().unwrap().unwrap(), "windows 1 1");
+        assert_eq!(lines.next().unwrap().unwrap(), "windows 1 1 10");
         assert_eq!(lines.next().unwrap().unwrap(), "w 37 527 0 220 300 603 505 0 Untitled");
         stop.store(true, Ordering::SeqCst);
         assert_eq!(lines.next().unwrap().unwrap(), "gone");

@@ -24,7 +24,7 @@ pub const BGR_CAPTURE_OP_FRAME: u32 = 2;
 pub const BGR_CAPTURE_OP_UNMAP: u32 = 3;
 pub const BGR_CAPTURE_FMT_BGRA: u32 = 1111970369;
 pub const BGR_LINK2_MAGIC: u32 = 843859778;
-pub const BGR_LINK2_VERSION: u32 = 4;
+pub const BGR_LINK2_VERSION: u32 = 5;
 pub const BGR_LINK2_HDR: u32 = 4096;
 pub const BGR_LINK2_MAX_SURFACES: u32 = 17;
 pub const BGR_LINK2_DESKTOP: u32 = 0;
@@ -47,7 +47,7 @@ pub const BGR_LINK2_BYE_SERVER_EXIT: u32 = 1;
 pub const BGR_LINK2_BYE_VERSION: u32 = 2;
 pub const BGR_LINK2_BYE_DENIED: u32 = 3;
 pub const VAIL2_MAGIC: u32 = 1279869270;
-pub const VAIL2_VERSION: u32 = 4;
+pub const VAIL2_VERSION: u32 = 5;
 pub const VAIL2_MAX_SURFACES: u32 = 17;
 pub const VAIL2_DESKTOP: u32 = 0;
 pub const VAIL2_DISPLAY2: u32 = 4294967250;
@@ -519,10 +519,11 @@ pub struct bgr_link2_surface {
     pub publish_seq: u64,
     pub slot_size: u64,
     pub slot_off: [u64; 2usize],
+    pub time: u64,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of bgr_link2_surface"][::core::mem::size_of::<bgr_link2_surface>() - 88usize];
+    ["Size of bgr_link2_surface"][::core::mem::size_of::<bgr_link2_surface>() - 96usize];
     [
         "Alignment of bgr_link2_surface",
     ][::core::mem::align_of::<bgr_link2_surface>() - 8usize];
@@ -571,6 +572,9 @@ const _: () = {
     [
         "Offset of field: bgr_link2_surface::slot_off",
     ][::core::mem::offset_of!(bgr_link2_surface, slot_off) - 72usize];
+    [
+        "Offset of field: bgr_link2_surface::time",
+    ][::core::mem::offset_of!(bgr_link2_surface, time) - 88usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -589,7 +593,7 @@ pub struct bgr_link2_shm {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of bgr_link2_shm"][::core::mem::size_of::<bgr_link2_shm>() - 1552usize];
+    ["Size of bgr_link2_shm"][::core::mem::size_of::<bgr_link2_shm>() - 1688usize];
     ["Alignment of bgr_link2_shm"][::core::mem::align_of::<bgr_link2_shm>() - 8usize];
     [
         "Offset of field: bgr_link2_shm::magic",
@@ -894,7 +898,8 @@ pub struct vail2_surface {
     pub slot_off: [u64; 2usize],
     pub slot_size: u64,
     pub publish_seq: u64,
-    pub reserved: [u64; 5usize],
+    pub time: u64,
+    pub reserved: [u64; 4usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -946,8 +951,11 @@ const _: () = {
         "Offset of field: vail2_surface::publish_seq",
     ][::core::mem::offset_of!(vail2_surface, publish_seq) - 80usize];
     [
+        "Offset of field: vail2_surface::time",
+    ][::core::mem::offset_of!(vail2_surface, time) - 88usize];
+    [
         "Offset of field: vail2_surface::reserved",
-    ][::core::mem::offset_of!(vail2_surface, reserved) - 88usize];
+    ][::core::mem::offset_of!(vail2_surface, reserved) - 96usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]

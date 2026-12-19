@@ -40,6 +40,7 @@ fn meta(sid: u32, frame: u64, epoch: u64, w: u32, h: u32) -> capture_frame_meta 
         window_y: 40,
         frame,
         epoch,
+        display_time: 9000 + frame,
         width: w,
         height: h,
         stride: w * 4,
@@ -334,6 +335,7 @@ fn setup_maps_the_pool() {
             )
         );
         assert_eq!(s.slot_size, ((w * h * 4) as u64).div_ceil(4096) * 4096);
+        assert_eq!(s.time, 9001, "the frame's time reaches the section");
         for off in s.slot_off {
             assert!(off >= VAIL2_DATA_OFF as u64 && off % 4096 == 0 && off + s.slot_size <= SECTION_BYTES);
         }

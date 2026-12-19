@@ -551,7 +551,7 @@ impl Link2Server {
     /// One frame of display 2 (the borderless windows' virtual display) as surface BGR_LINK2_DISPLAY2, as
     /// [`Link2Server::publish_desktop`] does for surface 0: the next frame number, a new epoch with a new geometry,
     /// dropped and counted when both slots are in flight.
-    pub fn publish_display2(&mut self, pixels: &[u8], width: u32, height: u32, stride: u32) -> i32 {
+    pub fn publish_display2(&mut self, pixels: &[u8], width: u32, height: u32, stride: u32, time: u64) -> i32 {
         let (frame, mut epoch, geom, dropped) = self.display2;
         if geom != (width, height, stride) || epoch == 0 {
             epoch += 1;
@@ -560,6 +560,7 @@ impl Link2Server {
             surface_id: BGR_LINK2_DISPLAY2,
             frame: frame + 1,
             epoch,
+            display_time: time,
             width,
             height,
             stride,
@@ -639,6 +640,7 @@ impl Link2Server {
             (*sh).slots = BGR_LINK2_SLOTS;
             (*sh).epoch = m.epoch;
             (*sh).window_id = m.window_id;
+            (*sh).time = m.display_time;
             (*sh).window_x = m.window_x;
             (*sh).window_y = m.window_y;
             (*sh).slot_size = s.slot_size;

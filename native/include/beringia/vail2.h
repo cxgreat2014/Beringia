@@ -41,9 +41,9 @@
 
 #define VAIL2_MAGIC             0x4c494156u     /* "VAIL" in little endian */
 /* Wire version. 4 since the desktop became surface 0 (the table grew to 17 entries) and the input record became
- * abi.h's struct beringia_input_event. The surface record moves in lockstep with viewer link v2's (link2.h): bump
+ * abi.h's struct beringia_input_event; 5 since the surface record carries its frame's time. The surface record moves in lockstep with viewer link v2's (link2.h): bump
  * this and BGR_LINK2_VERSION together, so an older peer is refused instead of misreading the table. */
-#define VAIL2_VERSION           4u
+#define VAIL2_VERSION           5u
 #define VAIL2_MAX_SURFACES      17u             /* surface 0 (the desktop) and 16 windows */
 #define VAIL2_DESKTOP           0u              /* the desktop's surface id */
 #define VAIL2_DISPLAY2          0xffffffd2u     /* display 2 (link2.h's BGR_LINK2_DISPLAY2) */
@@ -104,7 +104,9 @@ struct vail2_surface {
 	uint64_t slot_off[VAIL2_SLOTS]; /* offsets from the section's base, 4 KiB aligned */
 	uint64_t slot_size;             /* capacity of each slot, page aligned */
 	uint64_t publish_seq;           /* +2 per publish; odd means a copy is in flight */
-	uint64_t reserved[5];
+	uint64_t time;                  /* bgr_link2_surface::time of latest_frame: for display 2 the machine's
+	                                 * time-stamp counter when gpud was told of the frame (0: none) */
+	uint64_t reserved[4];
 };
 
 /* The reader -> relay control message; 32 bytes, one write per record. */

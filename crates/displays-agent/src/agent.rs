@@ -30,6 +30,14 @@ pub trait Platform {
     fn scroll(&mut self, dx: i32, dy: i32);
     /// Let the window server work for `d` (the run loop turns).
     fn wait(&mut self, d: std::time::Duration);
+    /// The machine's time-stamp counter now (0: none), and its rate (0: not known). The counter is the one clock
+    /// macOS and beringia-gpud both read: a list and a frame of display 2 are put in order by it.
+    fn ticks(&mut self) -> u64 {
+        0
+    }
+    fn tick_hz(&mut self) -> u64 {
+        0
+    }
 }
 
 pub struct Agent<P: Platform> {
@@ -41,6 +49,8 @@ pub struct Agent<P: Platform> {
     inputs: Option<Inputs>,
     last: Option<Vec<Win>>,
     seq: u64,
+    /// the counter just before display 2's windows were last read
+    pub read: u64,
     /// windows-only: display 1's menus last sent, their sequence, and the windows moved off display 1 that have not
     /// yet been seen off it
     last1: Option<Vec<Win>>,
@@ -63,6 +73,7 @@ impl<P: Platform> Agent<P> {
             seq: 0,
             last1: None,
             seq1: 0,
+            read: 0,
             carried: Vec::new(),
             buttons: 0,
             menubar: true,
@@ -80,11 +91,26 @@ impl<P: Platform> Agent<P> {
         })
     }
 
+    /// Display 2 as it is, and the counter's rate when macOS tells it.
+    fn greeting(&mut self) -> Vec<Msg> {
+        let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
+        match self.p.tick_hz() {
+            0 => {}
+            hz if !v.is_empty() => v.push(Msg::Clock { hz }),
+            _ => {}
+        }
+        v
+    }
+
     /// What a new client gets first: display 2 as it is, and its windows.
     pub fn hello(&mut self) -> Vec<Msg> {
-        let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
+        let mut v = self.greeting();
         if let Some(list) = self.current() {
-            v.push(Msg::Windows { seq: self.seq, list });
+            v.push(Msg::Windows {
+                seq: self.seq,
+                time: self.read,
+                list,
+            });
         }
         if let Some(list) = self.last1.clone() {
             v.push(Msg::Windows1 { seq: self.seq1, list });
@@ -94,6 +120,7 @@ impl<P: Platform> Agent<P> {
 
     fn current(&mut self) -> Option<Vec<Win>> {
         let (a, _) = self.display?;
+        self.read = self.p.ticks();
         Some(on_display(&self.p.windows(), (a.d2_x, a.d2_y, a.d2_w, a.d2_h)))
     }
 
@@ -138,7 +165,11 @@ impl<P: Platform> Agent<P> {
         }
         self.seq += 1;
         self.last = Some(list.clone());
-        Some(Msg::Windows { seq: self.seq, list })
+        Some(Msg::Windows {
+            seq: self.seq,
+            time: self.read,
+            list,
+        })
     }
 
     /// A message from the presenter; the replies for every client.
@@ -165,7 +196,7 @@ impl<P: Platform> Agent<P> {
                     return vec![];
                 };
                 if self.display.is_some() && self.asked == Some(a) {
-                    return self.display_msg().into_iter().collect();
+                    return self.greeting();
                 }
                 match self.p.arrange(&a) {
                     Ok((id, x, y)) if (x - a.d2_x).abs() > 2 || (y - a.d2_y).abs() > 2 => {
@@ -182,7 +213,7 @@ impl<P: Platform> Agent<P> {
                         self.inputs = Some(inputs);
                         self.last = None;
                         self.last1 = None;
-                        let mut v: Vec<Msg> = self.display_msg().into_iter().collect();
+                        let mut v = self.greeting();
                         v.extend(self.poll());
                         v.extend(self.poll_display1());
                         v
@@ -216,7 +247,12 @@ impl<P: Platform> Agent<P> {
                 self.carry(x, y);
                 vec![]
             }
-            Msg::Display { .. } | Msg::Windows { .. } | Msg::Windows1 { .. } | Msg::Gone => {
+            Msg::Display { .. }
+            | Msg::Clock { .. }
+            | Msg::Windows { .. }
+            | Msg::Tick { .. }
+            | Msg::Windows1 { .. }
+            | Msg::Gone => {
                 self.errors.push(format!("not a presenter's message: {m:?}"));
                 vec![]
             }
@@ -300,6 +336,9 @@ pub mod tests {
         /// an AX move the window server never shows
         pub stuck: bool,
         pub waited: u32,
+        /// the counter, stepped by 10 at each read; 0 rate: no counter
+        pub ticks: u64,
+        pub hz: u64,
     }
 
     impl Platform for Fake {
@@ -315,6 +354,13 @@ pub mod tests {
         }
         fn windows(&mut self) -> Vec<RawWin> {
             self.wins.clone()
+        }
+        fn ticks(&mut self) -> u64 {
+            self.ticks += 10;
+            self.ticks
+        }
+        fn tick_hz(&mut self) -> u64 {
+            self.hz
         }
         fn act(&mut self, wid: u32, a: Action) -> Result<(), String> {
             self.acts.push((wid, a));
@@ -389,7 +435,7 @@ pub mod tests {
             }
         );
         match &r[1] {
-            Msg::Windows { seq: 1, list } => assert_eq!((list[0].wid, list[0].x), (37, 220)),
+            Msg::Windows { seq: 1, list, .. } => assert_eq!((list[0].wid, list[0].x), (37, 220)),
             other => panic!("{other:?}"),
         }
         assert_eq!(a.p.arranged.len(), 1);
@@ -399,6 +445,27 @@ pub mod tests {
             "the same layout again: display 2 as it is, nothing remade"
         );
         assert_eq!(a.p.arranged.len(), 1);
+    }
+
+    #[test]
+    fn a_list_carries_the_counter_read_just_before_its_windows() {
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            hz: 1000,
+            ..Default::default()
+        });
+        let r = a.handle(layout());
+        assert_eq!(r[1], Msg::Clock { hz: 1000 }, "the rate after display 2: {r:?}");
+        assert!(matches!(r[2], Msg::Windows { time: 10, .. }), "{r:?}");
+        assert_eq!(a.poll(), None);
+        assert_eq!(a.read, 20, "a read that found nothing new has its time too");
+        a.p.wins = vec![textedit(1600.0)];
+        assert!(matches!(a.poll(), Some(Msg::Windows { seq: 2, time: 30, .. })));
+        let quiet = Agent::new(Fake::default()).hello();
+        assert!(
+            !quiet.iter().any(|m| matches!(m, Msg::Clock { .. })),
+            "no rate known: no clock line"
+        );
     }
 
     #[test]
@@ -413,7 +480,7 @@ pub mod tests {
         assert!(matches!(a.poll(), Some(Msg::Windows { seq: 2, .. })));
         assert_eq!(a.poll(), None);
         a.p.wins = vec![textedit(100.0)]; // moved back onto display 1
-        assert_eq!(a.poll(), Some(Msg::Windows { seq: 3, list: vec![] }));
+        assert!(matches!(a.poll(), Some(Msg::Windows { seq: 3, list, .. }) if list.is_empty()));
     }
 
     #[test]

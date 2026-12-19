@@ -111,6 +111,7 @@ pub fn surface(id: u32, epoch: u64, w: u32, h: u32, origin: (i32, i32)) -> Surfa
         epoch,
         width: w,
         height: h,
+        time: 0,
     }
 }
 

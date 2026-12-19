@@ -101,10 +101,11 @@
 #include "beringia/abi.h"
 
 #define BGR_LINK2_MAGIC         0x324c4742u     /* "BGL2" */
-/* Wire version. 4 since the desktop became surface 0 (17 table entries) and INPUT was added. The surface record
+/* Wire version. 4 since the desktop became surface 0 (17 table entries) and INPUT was added; 5 since the surface record carries
+ * its frame's time. The surface record
  * moves in lockstep with VAIL v2's (vail2.h): bump this and VAIL2_VERSION together, so an older peer is refused by
  * the version check instead of misreading the table. */
-#define BGR_LINK2_VERSION       4
+#define BGR_LINK2_VERSION       5
 
 #define BGR_LINK2_HDR           4096u           /* the resident header's page */
 #define BGR_LINK2_MAX_SURFACES  17u             /* the desktop and 16 windows */
@@ -161,6 +162,8 @@ struct bgr_link2_surface {
 	uint64_t publish_seq;           /* +1 per publish (the seqlock word) */
 	uint64_t slot_size;             /* capacity of each slot_off[] region */
 	uint64_t slot_off[BGR_LINK2_SLOTS];
+	uint64_t time;                  /* capture_frame_meta::display_time of the published frame; for display 2 the
+	                                 * machine's time-stamp counter when gpud was told of the frame (0: none) */
 };
 
 /* The resident header; the writer owns everything in it, readers never write. */
@@ -243,7 +246,7 @@ struct bgr_link2_bye {
 #endif
 
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_shm) <= BGR_LINK2_HDR, "viewer link v2: header fits its page");
-BGR_LINK2_ASSERT(sizeof(struct bgr_link2_surface) == 88, "viewer link v2: surface record");
+BGR_LINK2_ASSERT(sizeof(struct bgr_link2_surface) == 96, "viewer link v2: surface record");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_hello) == 16, "viewer link v2: HELLO");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_setup) == 48, "viewer link v2: SETUP");
 BGR_LINK2_ASSERT(sizeof(struct bgr_link2_frame) == 32, "viewer link v2: FRAME");

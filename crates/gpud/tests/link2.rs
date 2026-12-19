@@ -537,9 +537,30 @@ fn display_2s_frames_are_a_surface_of_their_own() {
     let mut pool = None;
     let (w, h) = (64u32, 40u32);
     let px = pixels(6, (w * 4 * h) as usize);
-    assert_eq!(s.publish_display2(&px, w, h, w * 4), 0);
+    assert_eq!(s.publish_display2(&px, w, h, w * 4, 99), 0);
     let fr = next_frame(c, &mut s, &mut acks, &mut pool);
     assert_eq!((fr.surface_id, fr.frame, fr.epoch), (BGR_LINK2_DISPLAY2, 1, 1));
+    let (fd, size) = pool.expect("the pool came with SETUP");
+    // SAFETY: the pool's header page, read-only, unmapped below
+    let hdr: bgr_link2_shm = unsafe {
+        let base = libc::mmap(
+            std::ptr::null_mut(),
+            size as usize,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        );
+        let h = std::ptr::read(base as *const bgr_link2_shm);
+        libc::munmap(base, size as usize);
+        h
+    };
+    let e = hdr
+        .surf
+        .iter()
+        .find(|e| e.id == BGR_LINK2_DISPLAY2)
+        .expect("display 2's entry");
+    assert_eq!(e.time, 99, "the frame carries the time gpud was told of it");
     ack(c, BGR_LINK2_DISPLAY2, fr.frame, fr.epoch);
     settle(&mut s, &mut acks);
     assert_eq!(
@@ -550,7 +571,11 @@ fn display_2s_frames_are_a_surface_of_their_own() {
     let fr = next_frame(c, &mut s, &mut acks, &mut pool);
     assert_eq!((fr.surface_id, fr.frame), (0, 1));
     let px2 = pixels(7, (32 * 4 * 20) as usize);
-    assert_eq!(s.publish_display2(&px2, 32, 20, 32 * 4), 0, "a new size of display 2");
+    assert_eq!(
+        s.publish_display2(&px2, 32, 20, 32 * 4, 0),
+        0,
+        "a new size of display 2"
+    );
     let fr = next_frame(c, &mut s, &mut acks, &mut pool);
     assert_eq!((fr.surface_id, fr.frame, fr.epoch), (BGR_LINK2_DISPLAY2, 2, 2));
 }

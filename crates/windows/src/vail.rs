@@ -26,6 +26,8 @@ pub struct Snapshot {
     pub stride: u32,
     pub format: u32,
     pub frame: u64,
+    /// the frame's time (vail2.h: for display 2 the machine's time-stamp counter when gpud was told of it; 0: none)
+    pub time: u64,
     pub slot: u32,
     pub slot_size: u64,
     pub slot_off: [u64; SLOTS],
@@ -210,6 +212,7 @@ unsafe fn plain(r: *const vail2_surface) -> Snapshot {
         stride: load32(std::ptr::addr_of!((*r).stride)),
         format: load32(std::ptr::addr_of!((*r).format)),
         frame: load64(std::ptr::addr_of!((*r).latest_frame)),
+        time: load64(std::ptr::addr_of!((*r).time)),
         slot: load32(std::ptr::addr_of!((*r).latest_slot)),
         slot_size: load64(std::ptr::addr_of!((*r).slot_size)),
         slot_off: [
@@ -231,6 +234,7 @@ pub mod fake {
         pub epoch: u64,
         pub width: u32,
         pub height: u32,
+        pub time: u64,
     }
 
     /// The header of a `bytes` section at `base`, with no surface.
@@ -274,6 +278,7 @@ pub mod fake {
         (*(std::ptr::addr_of_mut!((*r).publish_seq) as *const AtomicU64)).store(seq + 1, Ordering::Release);
         (*r).id = s.id;
         (*r).window_id = s.window_id;
+        (*r).time = s.time;
         (*r).window_x = s.window_x;
         (*r).window_y = s.window_y;
         (*r).epoch = s.epoch;
@@ -328,6 +333,18 @@ mod tests {
             epoch: 11,
             width: 64,
             height: 32,
+            time: 0,
+        }
+    }
+
+    #[test]
+    fn a_snapshot_has_the_frames_time() {
+        let mut mem = section(0x9000);
+        let base = mem.as_mut_ptr() as *mut u8;
+        unsafe {
+            init(base, 0x9000);
+            publish(base, 3, 0x1000, &Surface { time: 777, ..a() }, 41, 1, &|p| p.fill(1));
+            assert_eq!(View::new(base, 0x9000).unwrap().latest(3).unwrap().time, 777);
         }
     }
 

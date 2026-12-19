@@ -18,6 +18,7 @@ fn section(width: u32, height: u32) -> Vec<u64> {
         epoch: 1,
         width,
         height,
+        time: 0,
     };
     // SAFETY: buf is BYTES long, writable; the two slots fit after the header
     unsafe {
