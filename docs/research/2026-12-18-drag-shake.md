@@ -112,6 +112,27 @@ One frame of the windows-mode take was still a stale one (561, 555, 567). In the
 the agent read nothing for 704 ms at the start of a move while the script's messages queued (run
 `20261219-012321`); `Server::step` now returns after 8 ms.
 
+## A window across the desktop window's edge (2026-12-19)
+
+The user's own try of the borderless mode (run `20261219-021450`): the drag outside the desktop window was smooth, but
+a window dragged over the desktop window's left edge lost the part beyond it, and one dragged over the right edge had
+that part at the Windows screen's left, both until the pointer itself left the desktop window. Display 2 is right of
+display 1 in macOS (`crates/displays/src/layout.rs`, `arrange`), so what is beyond display 1's right edge is on
+display 2's left columns, which stand for the Windows screen's left; nothing of macOS is beyond the other edges. The
+window was carried to display 2 only when the pointer left the desktop window (`Pointer::event` in
+`crates/windows/src/borderless.rs`).
+
+Now the agent carries the window when its edge leaves display 1 during a drag (`carry_at_the_edge` in
+`crates/displays-agent/src/agent.rs`), and puts it back on display 1 when it is let go wholly inside. The press that
+goes on with the drag on display 2 is at the point of the window it was grabbed at: in the first try (run
+`20261219-024637`) it was at the pointer's place, 30 points further along the title bar than the window had come, on
+a button, and the carried window stood still.
+
+Checked with a scripted pointer drag of Calculator (run `20261219-025541`, the desktop window at 32,32): dragged right
+with the pointer still inside, it is one Windows window of its own at 1408,443, 287 x 510, the whole window; dragged
+back and let go inside, it is on display 1 again at 485,301; dragged over the left edge, it is a Windows window at
+the Windows screen's left edge (0,444). Not checked: the top and bottom edges, a drag by the user's own pointer.
+
 ## Open
 
 Not measured: a drag by the user's own pointer (every take moves the window with the agent's `move`); a window
