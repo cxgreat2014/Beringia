@@ -539,6 +539,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 @public
     uint32_t seed;
     BOOL syncedIn;
+    std::atomic<bool> leftToLater;   // display 2's canvas: the last flush left its copy to a later command buffer
 }
 @end
 @implementation XcmSurfaceSync
@@ -575,6 +576,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
 - (void)syncFromIOSurfaceIfNeeded;
 - (void)syncToIOSurface;
 - (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip;   // NO: left to a later request (maySkip only)
+- (BOOL)isDisplay2Canvas;   // a canvas WindowServer composes display 2 into (its frames: noteDisplay2Frame)
 - (uint32_t)iosurfaceID;
 - (size_t)iosurfaceAllocSize;
 /* ADR 0008 stage 3, Cut 1: after a sync, name this texture's IOSurface to the daemon (xnu_m2v.h). The seed is the
@@ -694,6 +696,26 @@ static void xcmRecordIOSurfaceWriter(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSyn
     XcmSurfaceWriter &w = gIOSurfaceLastWriter[sid];
     w.cmdBuf = cmdBuf;
     w.sync = sync;
+}
+
+/* A command buffer that has completed is about to copy a texture into its surface: whether another one, committed
+ * after it and not yet at its own copy, rendered into the same remote texture. That one's copy holds this one's
+ * pixels too (the daemon runs the commands in the order they were committed). */
+static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {
+    if (!surf || !cmdBuf || !sync) return false;
+    uint32_t sid = IOSurfaceGetID(surf);
+    if (!sid) return false;
+    id writer = nil;
+    XcmSurfaceSync *writerSync = nil;
+    {
+        std::lock_guard<std::mutex> lk(gIOSurfaceWriterLock);
+        auto it = gIOSurfaceLastWriter.find(sid);
+        if (it != gIOSurfaceLastWriter.end()) { writer = it->second.cmdBuf; writerSync = it->second.sync; }
+    }
+    return writer && writer != cmdBuf && writerSync == sync &&
+           [writer conformsToProtocol:@protocol(XcmIOSurfaceWriting)] &&
+           [(id<XcmIOSurfaceWriting>)writer xcmCommitted] &&
+           ![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone];
 }
 
 /*
@@ -954,6 +976,7 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
             IOSurfaceUnlock(_iosurface, 0, nullptr);
             _sync->seed = IOSurfaceGetSeed(_iosurface);
             _sync->syncedIn = YES;
+            _sync->leftToLater.store(false);
             if (ok && !fused) {
                 regSeed = _sync->seed;
                 [self registerDisplayImage:regSeed];
@@ -1007,6 +1030,11 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     }
     return dw && w == dw && h == dh;
 }
+- (BOOL)isDisplay2Canvas {
+    if (!_iosurface || !_handle || _iosurfacePlane != 0) return NO;
+    if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return NO;
+    return xcmDisplay2Size((uint32_t)IOSurfaceGetWidth(_iosurface), (uint32_t)IOSurfaceGetHeight(_iosurface));
+}
 - (void)noteDisplay2Frame:(uint32_t)seed {
     /* the decisions counted, the first 20 and every 1000th logged: where display 2's frames are lost, if they are */
     static std::atomic<uint64_t> calls{0}, marked{0}, sent{0};
@@ -1014,7 +1042,7 @@ static bool xcmDisplay2Size(uint32_t w, uint32_t h) {
     if (!_iosurface || !_handle || _iosurfacePlane != 0) return;
     if (![self.label hasPrefix:@"com.apple.CoreDisplay"]) return;
     uint32_t w = (uint32_t)IOSurfaceGetWidth(_iosurface), h = (uint32_t)IOSurfaceGetHeight(_iosurface);
-    bool d2 = xcmDisplay2Size(w, h);
+    bool d2 = [self isDisplay2Canvas];
     bool ok = d2 && xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed);
     uint64_t m = d2 ? ++marked : marked.load(), s = ok ? ++sent : sent.load();
     if (n <= 20 || n % 1000 == 0)
@@ -2823,6 +2851,20 @@ static void xcmSharedEventNotified(void *context, uint64_t value) {
                 os_log_error(OS_LOG_DEFAULT, "XCM FLUSH cb=0x%{public}llx sid=0x%{public}x bytes=%{public}zu",
                              (unsigned long long)(uintptr_t)(__bridge void *)self,
                              [tex iosurfaceID], [tex iosurfaceAllocSize]);
+            /* Display 2's frames are taken where its canvas is copied, and WindowServer renders one frame of it with
+             * two command buffers: the copy after the first held the canvas's old picture, two frames back, and went
+             * out as a frame before every real one (run 20261219-001654). Left to the second when that is already
+             * committed; never twice in a row, so that a canvas always written by a later one is still copied. */
+            if (maySkip && [tex isDisplay2Canvas] && !tex->_sync->leftToLater.exchange(true) &&
+                xcmLaterWriterCopies(tex->_iosurface, self, tex->_sync)) {
+                static std::atomic<uint64_t> left{0};
+                uint64_t n = ++left;
+                if (n <= 5 || n % 1000 == 0)
+                    os_log_error(OS_LOG_DEFAULT, "XCM D2 copies left to a later command buffer: %{public}llu",
+                                 (unsigned long long)n);
+                [_skippedIOSurfaceTextures addObject:tex];
+                continue;
+            }
             if (![tex syncToIOSurfaceUnlessSuperseded:maySkip]) [_skippedIOSurfaceTextures addObject:tex];
         }
         [_dirtyIOSurfaceTextures removeAllObjects];

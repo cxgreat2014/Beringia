@@ -1060,4 +1060,40 @@ mod superseded_surface_copies {
             "kept without holding them: a held texture is the memory the skip was made to free"
         );
     }
+
+    /// Display 2's frames are taken where its canvas is copied (noteDisplay2Frame), and WindowServer renders one frame
+    /// of it with two command buffers: the copy after the first held the canvas's old picture, two frames back, and
+    /// was shown as a frame before every real one (run 20261219-001654: a moving window jumped back at every other
+    /// frame). The first one's copy is left to the second when that one is already committed.
+    #[test]
+    fn display_2s_canvas_is_not_copied_while_a_later_committed_command_buffer_writes_it() {
+        let text = read(PLUGIN);
+        let later = body(&text, "static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {");
+        for needed in [
+            "writer != cmdBuf",
+            "writerSync == sync",
+            "[(id<XcmIOSurfaceWriting>)writer xcmCommitted]",
+            "![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone]",
+        ] {
+            assert!(later.contains(needed), "{needed}: another, committed, same remote texture, not yet copied");
+        }
+        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
+        let left = flush
+            .find("if (maySkip && [tex isDisplay2Canvas] && !tex->_sync->leftToLater.exchange(true) &&")
+            .expect("only a copy nobody waits for, only display 2's canvas, and never twice in a row");
+        let kept = flush[left..]
+            .find("[_skippedIOSurfaceTextures addObject:tex];")
+            .expect("a wait on this command buffer still makes the copy");
+        let copy = flush
+            .find("if (![tex syncToIOSurfaceUnlessSuperseded:maySkip])")
+            .expect("the copy");
+        assert!(left < copy && left + kept < copy, "decided before the copy");
+        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        assert!(
+            sync.contains("_sync->leftToLater.store(false);"),
+            "a copy that was made ends the turn: the next first command buffer may leave its own again"
+        );
+        let note = body(&text, "- (void)noteDisplay2Frame:(uint32_t)seed {");
+        assert!(note.contains("[self isDisplay2Canvas]"), "the same canvases the frames are taken from");
+    }
 }
