@@ -70,11 +70,26 @@ stops 10 s after audiod is gone. `--no-sound` turns it off.
 `BERINGIA_WINDOWS_DUMP_MS` (default 1000): the desktop's picture every so often as `DIR/cap-<epoch_ms>.png` and its
 line in `DIR/frames.tsv` (crates/shots writes it and reads it back; its `src/lib.rs` has the format).
 
+## Which window list a frame of display 2 is cut with
+
+`src/pairing.rs`: the list the agent read when the frame was composed, by the machine's time-stamp counter that both
+carry (the agent's `clock`, `windows` and `tick` lines; `Snapshot::time`), a window that moved between two reads put
+between its places; a frame ahead of the reads waits up to 100 ms. Without a time on either, the newest list. The
+window's log says every 5 s how many frames were cut with their own list, waited, or were shown late.
+
+`BERINGIA_PAIR_LOG=FILE[,ROW[,DELAY_MS]]`, or that as the first line of a file `beringia-windows.pair` beside the
+program (it is started from WSL, where its environment is not at hand), writes every list (`l`), unchanged read (`t`),
+frame with its time and the first dark pixel of row ROW (`f`), and the places each frame was cut with (`u`) to FILE: a
+measuring aid, `docs/research/2026-12-18-drag-shake.md`.
+
 ## poke
 
 `poke [--instance N] move X Y | click X Y | key NAME` (examples/poke.rs) posts the desktop's window synthetic input:
 the pointer at macOS's pixel (X, Y), through the window's letterbox; it reaches a `--view-only` window too. The display
-acceptance test's input check uses it.
+acceptance test's input check uses it. `poke bar close | minimize | zoom | drag DX DY | top DY | restore | where` is for
+the window's own title bar: the window is asked what the part's point is (`WM_NCHITTEST`) and must name the part; a
+button then gets its press and release, `drag` and `top` move the window or its top edge themselves (Windows' own
+loops follow the real pointer).
 
 ## Tests
 

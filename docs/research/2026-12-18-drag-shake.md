@@ -48,11 +48,67 @@ off, the largest unchanged, and the presenter's own count had the window at none
 times in 5 seconds, each a frame not drawn. Why the frame so often has the window at a place no list gave was not
 found. It was not committed.
 
+## 2026-12-19: the two causes, and what closed them
+
+Measured with one clock on both roads (plan `docs/superpowers/plans/2026-12-18-drag-shake-one-clock.md`): the agent
+stamps each `windows` list with the machine's time-stamp counter read just before it reads the windows
+(`crates/displays-agent/src/agent.rs`, `current`), each frame of display 2 carries the same counter
+(`bgr_link2_surface.time`, `vail2_surface.time`), and beringia-windows writes both, with the place of the
+calculator's left edge in the frame, to a log (`BERINGIA_PAIR_LOG`, `crates/windows/README.md`). The logs and the
+scripts that read them are on the PC in `r0/scratchpad/sdd/2026-12-18-drag-clock/` (`pair-*.log`, `use.py`,
+`fit.py`); the runs are on `BeringiaFirstRun`.
+
+**A stale picture before every real one (the flash).** WindowServer renders one frame of display 2 with two command
+buffers on the same canvas (two canvases take turns): the first has one render pass and is committed while the
+second, with the frame's other passes, is still being encoded. The Metal plugin took a frame of display 2 wherever
+it copied the canvas into its IOSurface, so the first command buffer's copy went out as a frame of its own, with
+the canvas's picture of two frames back: a moving window stood at 504, 492, 516, 504, ... in successive frames
+(run `20261219-000847`; the marks in pairs on one surface, run `20261219-001654`; the two command buffers' times,
+run `20261219-002754`). This is the place "no list gave" above. Now the first command buffer leaves the copy of
+display 2's canvas to a later one that draws into the same texture and has not copied yet
+(`native/macos/metal-plugin/XnuCpuMetalPlugin.mm`, `_flushIOSurfacesOnce:`, `xcmLaterWriterCopies`); a command
+buffer that is never committed makes the copies left to it when it is released. After it the frames come in order,
+one per composed frame (run `20261219-003221`: 52 frames, the only turns the script's own).
+
+**The list and the frame are of different moments (the shake).** Each frame is now cut with the windows where they
+were when it was composed, not where the newest list has them. The frame's time is the counter at the first render
+pass into its canvas (the plugin, `composedAt`; it goes to beringia-gpud as the fourth argument of
+`xm2v_texture_display2_frame`). A stamp taken where the copy ends was tried first and was too loose: from the
+window's place to that stamp took 20 to 71 ms (5th to 95th percentile, run `20261219-004308`), because the copy
+takes 10 to 20 ms and waits for the second command buffer. beringia-windows keeps the agent's reads of the last
+second and gives each frame the list read nearest its time; a window that only moved between the two reads around
+that time is put between its two places, because the agent reads every 13 ms at the median while a frame is
+composed every 17 (`crates/windows/src/pairing.rs`). A frame composed after the newest read waits for the next one
+(at most 100 ms, then it is shown with the newest list). The agent says when a read found the windows as they were
+(`tick`), reads at once when the presenter presses or moves a window instead of up to 100 ms later, and a run of
+messages that take long no longer keeps it from reading (`crates/displays-agent/src/server.rs`: `stirs`,
+`Pace::stir`, `Server::step`).
+
+### The numbers after
+
+The same scripted move (the agent's `move`, a step every 6 ms). "Off" is the distance between the calculator's edge
+in the frame and the place the frame was cut with, in every frame shown while the window moved (`use.py`).
+
+| Take | Run | Moving frames | Mean off | 90 % within | Largest | Over 4 px |
+| --- | --- | --- | --- | --- | --- | --- |
+| borderless, 500 px/s (3 px steps) | `20261219-012829` | 315 | 0.9 px | 2 px | 3 px | 0 |
+| borderless, 1500 px/s (9 px steps) | `20261219-012829` | 159 | 3.7 px | 8 px | 14 px | 52 |
+| borderless, two windows, 500 px/s each | `20261219-012829` | 301 | 2.3 px | 5 px | 6 px | 31 |
+| windows mode, 500 px/s | `20261219-014032` | 248 | 1.3 px | 3 px | 12 px | 2 |
+
+Before, the piece was off in 25 to 39 of about 50 pictures after a move, by up to 60 px, and every second frame was
+the stale one. Moving frames are 16.9 ms apart at the median in all four takes; of 812 frames of the borderless run
+20 waited for their list and none was shown late. What is left is about one step of the script: the place between
+two reads cannot know a step. The best constant between a frame's time and its list's is 0 (`fit.py`: -1 to 0 ms),
+which is what `PAIR_DELAY` is.
+
+One frame of the windows-mode take was still a stale one (561, 555, 567). In the run before the last agent change
+the agent read nothing for 704 ms at the start of a move while the script's messages queued (run
+`20261219-012321`); `Server::step` now returns after 8 ms.
+
 ## Open
 
-The flash stays (`docs/current-issues.md`). What would close it is one clock: the list stamped with macOS's time when
-it is read, each frame with the time it was presented, and the presenter pairing them. The frame's record has no
-such time today (`crates/windows/src/vail.rs`, `Snapshot`).
-
-Not measured: a drag by the user's own pointer (the recordings move the window with the agent's `move`, 25 steps a
-second); the measure is from pictures taken every 70 ms with `PrintWindow`, which was not checked against a camera.
+Not measured: a drag by the user's own pointer (every take moves the window with the agent's `move`); a window
+resized by its corner (the agent has no message for it, and a window whose size differs between two reads is not
+placed between them); display 1's menus in the windows mode after this change (its road was not touched). The
+measure reads the frame as beringia-windows receives it, not the screen.

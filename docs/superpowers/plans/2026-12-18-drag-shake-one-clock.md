@@ -16,6 +16,11 @@ built only if the measurement says pairing closes the gap.
 **Tech Stack:** Rust (crates `displays`, `displays-agent`, `gpud`, `relay`, `wire`, `windows`), C headers
 `native/include/beringia/{link2,vail2}.h`, no change to the Metal plugin or to `xnu_m2v.h`.
 
+> 2026-12-19, in execution: this line did not hold. The measurement of Task 1 found the stale frame in the Metal
+> plugin, which was fixed there, and the gate's second outcome moved the frame's stamp into the plugin
+> (`xm2v_texture_display2_frame` has a fourth argument). The result is in
+> `docs/research/2026-12-18-drag-shake.md`.
+
 **Spec:** `docs/research/2026-12-18-drag-shake.md` (what was measured, what was tried and not kept) and the open row
 in `docs/current-issues.md` ("A window outside the desktop window shakes and flashes while it is dragged").
 
