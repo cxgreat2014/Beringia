@@ -341,6 +341,8 @@ pub mod tests {
         /// an AX move the window server never shows
         pub stuck: bool,
         pub waited: u32,
+        /// how long an action on a window takes
+        pub slow: std::time::Duration,
         /// the counter, stepped by 10 at each read; 0 rate: no counter
         pub ticks: u64,
         pub hz: u64,
@@ -369,6 +371,7 @@ pub mod tests {
         }
         fn act(&mut self, wid: u32, a: Action) -> Result<(), String> {
             self.acts.push((wid, a));
+            std::thread::sleep(self.slow);
             if let (Action::Move(x, y), false) = (a, self.stuck) {
                 for w in self.wins.iter_mut().filter(|w| w.wid == wid) {
                     (w.x, w.y) = (x, y);

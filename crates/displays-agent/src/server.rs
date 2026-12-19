@@ -126,9 +126,12 @@ impl Server {
         std::mem::take(&mut self.stirred)
     }
 
-    /// Everything the clients sent since the last call; problems for the log.
+    /// What the clients sent since the last call, for at most [`Pace::QUICK`] (the rest at the next call: messages
+    /// that take long, one after another, must not keep the loop from reading the windows); problems for the log.
     pub fn step<P: Platform>(&mut self, agent: &mut Agent<P>, log: &mut impl FnMut(&str)) {
-        while let Ok(ev) = self.rx.try_recv() {
+        let begun = Instant::now();
+        while begun.elapsed() < Pace::QUICK {
+            let Ok(ev) = self.rx.try_recv() else { break };
             match ev {
                 Ev::New(id, s) => {
                     log(&format!("client {id}: in"));
@@ -357,6 +360,39 @@ mod tests {
         .unwrap();
         assert!(until(&mut srv, &mut a, &|srv, _| srv.take_stirred()));
         assert!(!srv.take_stirred(), "once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_of_slow_messages_does_not_keep_the_windows_from_being_read() {
+        let dir = std::env::temp_dir().join(format!("beringia-displays-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let mut srv = listen(&path).unwrap();
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            slow: Duration::from_millis(10),
+            ..Default::default()
+        });
+        let mut c = UnixStream::connect(&path).unwrap();
+        c.write_all(format(&layout()).as_bytes()).unwrap();
+        for i in 0..12 {
+            let m = Msg::Move {
+                wid: 37,
+                x: 1500.0 + i as f64,
+                y: 300.0,
+            };
+            c.write_all(format(&m).as_bytes()).unwrap();
+        }
+        thread::sleep(Duration::from_millis(300));
+        // twelve moves of 10 ms each are waiting: a turn takes a few and goes back to the loop, where the windows
+        // are read (the agent read nothing for 700 ms while a scripted move's messages queued, run 20261219-012321)
+        srv.step(&mut a, &mut |_| {});
+        assert!((1..12).contains(&a.p.acts.len()), "{}", a.p.acts.len());
+        for _ in 0..12 {
+            srv.step(&mut a, &mut |_| {});
+        }
+        assert_eq!(a.p.acts.len(), 12, "none is lost");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
