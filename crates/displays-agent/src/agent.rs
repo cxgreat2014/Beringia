@@ -2,7 +2,7 @@
 //! What the agent does with each message, over a [`Platform`] (macOS's CoreGraphics and AX in mac.rs; a stand-in in
 //! the tests).
 use crate::logic::{menus_on, on_display, pointer_events, to_carry, MouseEv, RawWin};
-use beringia_displays::layout::{arrange, d1_to_d2, Arrangement, Inputs, Mode};
+use beringia_displays::layout::{arrange, d1_to_d2, d2_to_d1, Arrangement, Inputs, Mode};
 use beringia_displays::proto::{Msg, Win};
 
 /// The window actions the presenter asks for.
@@ -40,6 +40,14 @@ pub trait Platform {
     }
 }
 
+/// A press on a window of display 1: the window, where it was then, and the pointer's last display 1 point.
+#[derive(Clone, Copy)]
+struct Drag1 {
+    wid: u32,
+    was: (f64, f64),
+    at: (f64, f64),
+}
+
 pub struct Agent<P: Platform> {
     pub p: P,
     /// display 2 as WindowServer placed it, and its id
@@ -57,6 +65,11 @@ pub struct Agent<P: Platform> {
     seq1: u64,
     carried: Vec<u32>,
     buttons: u32,
+    /// borderless: the window of display 1 the left button went down on
+    drag1: Option<Drag1>,
+    /// the window carried to display 2 because its edge left display 1 ([`Agent::carry_at_the_edge`]), until the
+    /// button is let go: the presenter's display 1 points are display 2's meanwhile
+    edge: Option<u32>,
     pub menubar: bool,
     /// What went wrong last (logged by the caller).
     pub errors: Vec<String>,
@@ -76,6 +89,8 @@ impl<P: Platform> Agent<P> {
             read: 0,
             carried: Vec::new(),
             buttons: 0,
+            drag1: None,
+            edge: None,
             menubar: true,
             errors: Vec::new(),
         }
@@ -126,7 +141,41 @@ impl<P: Platform> Agent<P> {
     fn current(&mut self) -> Option<Vec<Win>> {
         let (a, _) = self.display?;
         self.read = self.p.ticks();
-        Some(on_display(&self.p.windows(), (a.d2_x, a.d2_y, a.d2_w, a.d2_h)))
+        let mut raws = self.p.windows();
+        if self.carry_at_the_edge(&raws) {
+            self.read = self.p.ticks();
+            raws = self.p.windows();
+        }
+        Some(on_display(&raws, (a.d2_x, a.d2_y, a.d2_w, a.d2_h)))
+    }
+
+    /// Borderless: the window being dragged on display 1 has an edge beyond it. It is carried to display 2 now, at
+    /// the same Windows screen place, and not when the pointer leaves the desktop window: what of it is beyond
+    /// display 1's right edge is on display 2's left columns, which are the Windows screen's left side, and nothing
+    /// of macOS is beyond the other edges, so until the carry that part showed at the wrong place or not at all (the
+    /// user's report, 2026-12-19). True when a window was carried.
+    fn carry_at_the_edge(&mut self, raws: &[RawWin]) -> bool {
+        let (Some((a, _)), Some(i), Some(Drag1 { wid, was, at })) = (self.display, self.inputs, self.drag1) else {
+            return false;
+        };
+        if i.mode != Mode::Borderless || self.edge.is_some() || self.buttons & crate::logic::LEFT == 0 {
+            return false;
+        }
+        let Some(w) = raws.iter().find(|r| r.wid == wid) else {
+            return false;
+        };
+        let moved = (w.x - was.0).abs() >= 1.0 || (w.y - was.1).abs() >= 1.0;
+        let (left, top) = (a.d1_x as f64, a.d1_y as f64);
+        let beyond = w.x < left || w.y < top || w.x + w.w > left + i.d1_w as f64 || w.y + w.h > top + i.d1_h as f64;
+        if !moved || !beyond {
+            return false;
+        }
+        let w = w.clone();
+        if self.carry_window(&i, &a, &w, at.0, at.1) {
+            self.edge = Some(wid);
+        }
+        self.drag1 = None;
+        true
     }
 
     /// The windows-only mode's display 1: each window that appeared on it is moved to display 2 at the Windows place
@@ -234,10 +283,7 @@ impl<P: Platform> Agent<P> {
             Msg::Close(w) => self.act(w, Action::Close),
             Msg::Minimize(w) => self.act(w, Action::Minimize),
             Msg::Pointer { x, y, buttons } => {
-                for ev in pointer_events(self.buttons, buttons) {
-                    self.p.post(ev, x, y);
-                }
-                self.buttons = buttons;
+                self.pointer(x, y, buttons);
                 vec![]
             }
             Msg::Menubar(shown) => {
@@ -249,7 +295,11 @@ impl<P: Platform> Agent<P> {
                 vec![]
             }
             Msg::Carry { x, y } => {
-                self.carry(x, y);
+                // the window the pointer leaves the desktop window with was carried when its edge left display 1
+                if self.edge.is_none() {
+                    self.carry(x, y);
+                }
+                self.drag1 = None;
                 vec![]
             }
             Msg::Display { .. }
@@ -264,13 +314,8 @@ impl<P: Platform> Agent<P> {
         }
     }
 
-    /// The front window of layer 0 on display 1 under (x, y): its drag there ends, it moves to display 2 at the same
-    /// Windows screen place, and the drag goes on there from the same point of its title bar.
-    fn carry(&mut self, x: f64, y: f64) {
-        let (Some((a, _)), Some(i)) = (self.display, self.inputs) else {
-            self.errors.push("carry before a layout".into());
-            return;
-        };
+    /// The front window of layer 0 on display 1 under (x, y).
+    fn on_display1(&mut self, i: &Inputs, a: &Arrangement, x: f64, y: f64) -> Option<RawWin> {
         let (d1w, d1h) = (i.d1_w as f64, i.d1_h as f64);
         let on_d1 = |r: &RawWin| {
             r.x < a.d1_x as f64 + d1w
@@ -278,41 +323,122 @@ impl<P: Platform> Agent<P> {
                 && r.y < a.d1_y as f64 + d1h
                 && r.y + r.h > a.d1_y as f64
         };
-        let Some(w) = self.p.windows().into_iter().find(|r| {
+        self.p.windows().into_iter().find(|r| {
             r.layer == 0 && r.alpha > 0.0 && on_d1(r) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
-        }) else {
+        })
+    }
+
+    /// The pointer at (x, y) with `buttons` held. Borderless: a press on a window of display 1 is remembered (its
+    /// drag may take the window over display 1's edge), and once that window was carried there the presenter's
+    /// display 1 points are display 2's until the button is let go; let go with the window wholly inside the desktop
+    /// window, it goes back to display 1.
+    fn pointer(&mut self, x: f64, y: f64, buttons: u32) {
+        use crate::logic::LEFT;
+        let geometry = self.display.map(|(a, _)| a).zip(self.inputs);
+        let in_d1 = |i: &Inputs, a: &Arrangement| {
+            x >= a.d1_x as f64
+                && x < a.d1_x as f64 + i.d1_w as f64
+                && y >= a.d1_y as f64
+                && y < a.d1_y as f64 + i.d1_h as f64
+        };
+        let (mut px, mut py) = (x, y);
+        if let (Some(_), Some((a, i))) = (self.edge, geometry) {
+            if in_d1(&i, &a) {
+                (px, py) = d1_to_d2(&i, &a, x, y);
+            }
+        }
+        for ev in pointer_events(self.buttons, buttons) {
+            self.p.post(ev, px, py);
+        }
+        let (pressed, released) = (buttons & !self.buttons & LEFT != 0, self.buttons & !buttons & LEFT != 0);
+        self.buttons = buttons;
+        let Some((a, i)) = geometry else { return };
+        if i.mode != Mode::Borderless {
+            return;
+        }
+        if pressed && self.edge.is_none() {
+            self.drag1 = match in_d1(&i, &a) {
+                true => self.on_display1(&i, &a, x, y).map(|w| Drag1 {
+                    wid: w.wid,
+                    was: (w.x, w.y),
+                    at: (x, y),
+                }),
+                false => None,
+            };
+        } else if let (Some(d), true) = (self.drag1.as_mut(), in_d1(&i, &a)) {
+            d.at = (x, y);
+        }
+        if released {
+            self.drag1 = None;
+            if let Some(wid) = self.edge.take() {
+                self.back_to_display1(&i, &a, wid);
+            }
+        }
+    }
+
+    /// The window on display 2 goes to display 1 at the same Windows screen place when all of it is within the
+    /// desktop window there; else it stays the window of its own it is.
+    fn back_to_display1(&mut self, i: &Inputs, a: &Arrangement, wid: u32) {
+        let Some(w) = self.p.windows().into_iter().find(|r| r.wid == wid) else {
+            return;
+        };
+        let to = d2_to_d1(i, a, w.x, w.y);
+        let (left, top) = (a.d1_x as f64, a.d1_y as f64);
+        if to.0 >= left && to.1 >= top && to.0 + w.w <= left + i.d1_w as f64 && to.1 + w.h <= top + i.d1_h as f64 {
+            if let Err(e) = self.p.act(wid, Action::Move(to.0, to.1)) {
+                self.errors.push(format!("window {wid} back to display 1: {e}"));
+            }
+            self.last = None;
+        }
+    }
+
+    /// The front window of layer 0 on display 1 under (x, y): its drag there ends, it moves to display 2 at the same
+    /// Windows screen place, and the drag goes on there from the same point of its title bar.
+    fn carry(&mut self, x: f64, y: f64) {
+        let (Some((a, _)), Some(i)) = (self.display, self.inputs) else {
+            self.errors.push("carry before a layout".into());
+            return;
+        };
+        let Some(w) = self.on_display1(&i, &a, x, y) else {
             self.errors.push(format!("carry {x} {y}: no window there"));
             return;
         };
+        self.carry_window(&i, &a, &w, x, y);
+    }
+
+    /// `w` of display 1, dragged with the pointer at (x, y): see [`Agent::carry`]. False when it could not be moved.
+    fn carry_window(&mut self, i: &Inputs, a: &Arrangement, w: &RawWin, x: f64, y: f64) -> bool {
         self.p.post(MouseEv::LeftUp, x, y);
-        let to = d1_to_d2(&i, &a, w.x, w.y);
+        let to = d1_to_d2(i, a, w.x, w.y);
         if let Err(e) = self.p.act(w.wid, Action::Move(to.0, to.1)) {
             self.errors.push(format!("carry {}: {e}", w.wid));
             self.buttons = 0;
-            return;
+            return false;
         }
         // WindowServer shows an AX move some time after it returns (up to 300 ms, run 20261214-232734): the press on
         // display 2 waits for the window, else it lands beside it and the drag moves nothing (run 20261215-010124)
+        let wid = w.wid;
         let there = |p: &mut P| {
             p.windows()
                 .iter()
-                .any(|r| r.wid == w.wid && (r.x - to.0).abs() < 2.0 && (r.y - to.1).abs() < 2.0)
+                .any(|r| r.wid == wid && (r.x - to.0).abs() < 2.0 && (r.y - to.1).abs() < 2.0)
         };
         let mut n = 0;
         while !there(&mut self.p) {
             n += 1;
             if n > 60 {
                 self.errors
-                    .push(format!("carry {}: the window did not reach {},{}", w.wid, to.0, to.1));
+                    .push(format!("carry {wid}: the window did not reach {},{}", to.0, to.1));
                 self.buttons = 0;
-                return;
+                return false;
             }
             self.p.wait(std::time::Duration::from_millis(10));
         }
-        let p = d1_to_d2(&i, &a, x, y);
+        let p = d1_to_d2(i, a, x, y);
         self.p.post(MouseEv::LeftDown, p.0, p.1);
         self.buttons = crate::logic::LEFT;
         self.last = None;
+        true
     }
 
     fn act(&mut self, wid: u32, a: Action) -> Vec<Msg> {
@@ -588,6 +714,129 @@ pub mod tests {
             buttons: 1,
         });
         assert_eq!(a.p.posted[3].0, MouseEv::LeftDragged);
+    }
+
+    /// A window 400 wide on display 1 at (x, 200), pressed on its title bar and dragged by `by`: WindowServer has
+    /// moved it when the windows are next read.
+    fn dragged(x: f64, by: f64) -> Agent<Fake> {
+        let mut te = textedit(x);
+        (te.y, te.w, te.h) = (200.0, 400.0, 300.0);
+        let mut a = Agent::new(Fake {
+            wins: vec![te],
+            ..Default::default()
+        });
+        a.handle(layout());
+        let press = (x + 100.0, 215.0);
+        a.handle(Msg::Pointer {
+            x: press.0,
+            y: press.1,
+            buttons: 1,
+        });
+        a.handle(Msg::Pointer {
+            x: press.0 + by,
+            y: press.1,
+            buttons: 1,
+        });
+        a.p.wins[0].x = x + by;
+        a.p.acts.clear();
+        a.p.posted.clear();
+        a
+    }
+
+    #[test]
+    fn a_window_dragged_over_display_1s_right_edge_is_carried_when_its_edge_crosses() {
+        // 800..1200, dragged 100 to the right: 80 of it past display 1's 1280, the pointer still at 1000
+        let mut a = dragged(800.0, 100.0);
+        a.poll();
+        // display 1 (900, 200) is Windows (1000, 300) is display 2 (1280 + 1000, 300)
+        assert_eq!(a.p.acts, vec![(37, Action::Move(2280.0, 300.0))]);
+        assert_eq!(
+            a.p.posted,
+            vec![(MouseEv::LeftUp, 1000.0, 215.0), (MouseEv::LeftDown, 2380.0, 315.0)],
+            "the drag goes on from the same point of the title bar"
+        );
+        // the presenter still sends display 1's points while the pointer is in the desktop window
+        a.handle(Msg::Pointer {
+            x: 1010.0,
+            y: 220.0,
+            buttons: 1,
+        });
+        assert_eq!(a.p.posted[2], (MouseEv::LeftDragged, 2390.0, 320.0));
+        // and its own carry, when the pointer leaves the desktop window, is this one: not made again
+        a.handle(Msg::Carry { x: 1279.0, y: 220.0 });
+        a.handle(Msg::Pointer {
+            x: 2700.0,
+            y: 320.0,
+            buttons: 1,
+        });
+        assert_eq!(a.p.acts.len(), 1);
+        assert_eq!(
+            a.p.posted[3],
+            (MouseEv::LeftDragged, 2700.0, 320.0),
+            "display 2's points as they are"
+        );
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+    }
+
+    #[test]
+    fn a_window_dragged_over_display_1s_left_edge_is_carried_too() {
+        // nothing of macOS is left of display 1: the part beyond the edge was not drawn at all
+        let mut a = dragged(50.0, -100.0);
+        a.poll();
+        // display 1 (-50, 200) is Windows (50, 300) is display 2 (1280 + 50, 300)
+        assert_eq!(a.p.acts, vec![(37, Action::Move(1330.0, 300.0))]);
+    }
+
+    #[test]
+    fn a_window_within_display_1_or_one_only_pressed_is_not_carried() {
+        let mut a = dragged(300.0, 100.0);
+        a.poll();
+        assert!(a.p.acts.is_empty(), "wholly on display 1");
+        // over the edge already and pressed, not moved: a click in it
+        let mut a = dragged(1000.0, 0.0);
+        a.poll();
+        assert!(a.p.acts.is_empty());
+        // the button let go before the windows were read
+        let mut a = dragged(800.0, 100.0);
+        a.handle(Msg::Pointer {
+            x: 1000.0,
+            y: 215.0,
+            buttons: 0,
+        });
+        a.poll();
+        assert!(a.p.acts.is_empty());
+    }
+
+    #[test]
+    fn a_window_carried_by_its_edge_and_let_go_wholly_inside_goes_back_to_display_1() {
+        let mut a = dragged(800.0, 100.0);
+        a.poll();
+        a.p.acts.clear();
+        // dragged back: at display 2 (2000, 300), Windows (720, 300), display 1 (620, 200): 620..1020 of 1280
+        a.p.wins[0].x = 2000.0;
+        a.handle(Msg::Pointer {
+            x: 720.0,
+            y: 215.0,
+            buttons: 0,
+        });
+        assert_eq!(a.p.acts, vec![(37, Action::Move(620.0, 200.0))]);
+        // let go with a part outside: it stays the window of its own it is
+        let mut a = dragged(800.0, 100.0);
+        a.poll();
+        a.p.acts.clear();
+        a.handle(Msg::Pointer {
+            x: 1000.0,
+            y: 215.0,
+            buttons: 0,
+        });
+        assert!(a.p.acts.is_empty());
+        // and a later press is a new one: display 1's points are display 1's again
+        a.handle(Msg::Pointer {
+            x: 500.0,
+            y: 500.0,
+            buttons: 0,
+        });
+        assert_eq!(a.p.posted.last(), Some(&(MouseEv::Moved, 500.0, 500.0)));
     }
 
     #[test]
