@@ -323,8 +323,9 @@ struct Side {
     /// the pair log's probe: a row of display 2's frame whose first dark pixel is logged with each frame (where a
     /// dark window on a light desktop really is in that frame)
     pair_row: Option<u32>,
-    /// the frame the pair log has its line for
+    /// the frames the pair log has its `f` and its `u` line for
     pair_logged: u64,
+    pair_used: u64,
     /// which list each frame of display 2 is cut with
     pairing: Pairing,
 }
@@ -353,6 +354,18 @@ fn pair_setting() -> (Option<String>, Option<u32>, Duration) {
         .and_then(|d| d.parse().ok())
         .map_or(PAIR_DELAY, Duration::from_millis);
     (file, row, delay)
+}
+
+/// The windows' places as the pair log writes them: `WID:X,Y,W,H;...` (`-` for none).
+fn places(wins: &[Win]) -> String {
+    if wins.is_empty() {
+        return "-".into();
+    }
+    let w: Vec<String> = wins
+        .iter()
+        .map(|w| format!("{}:{},{},{},{}", w.wid, w.x, w.y, w.w, w.h))
+        .collect();
+    w.join(";")
 }
 
 /// The first pixel of row `row` darker than 70 in each of blue, green and red (BGRX), from the left.
@@ -541,11 +554,7 @@ impl Side {
                 Msg::Windows { list, seq, time } => {
                     self.pairing.list(time, &list);
                     if self.pair_log.is_some() {
-                        let w: Vec<String> = list
-                            .iter()
-                            .map(|w| format!("{}:{},{},{},{}", w.wid, w.x, w.y, w.w, w.h))
-                            .collect();
-                        self.pair(format_args!("l {seq} {time} {}", w.join(";")));
+                        self.pair(format_args!("l {seq} {time} {}", places(&list)));
                     }
                     let says: Vec<String> = list
                         .iter()
@@ -650,12 +659,19 @@ impl Side {
         }
         // the frame's own list: the windows where they were when it was composed, so that each piece's edges and
         // its Windows window's place are the picture's; the newest list is ahead of the frame
-        let wins = match self.pairing.frame(s.time, Instant::now()) {
-            Choice::Use(l) => l,
+        let (how, wins) = match self.pairing.frame(s.time, Instant::now()) {
+            Choice::Use(l) => ("own", l),
             Choice::Hold => return Ok(false),
-            Choice::Latest => &self.wins,
+            Choice::Latest => ("newest", self.wins.as_slice()),
         };
         let list = pieces(&g, wins, (s.width, s.height), self.menubar);
+        if self.pair_used != s.frame {
+            self.pair_used = s.frame;
+            if let Some((f, t0)) = self.pair_log.as_mut() {
+                use std::io::Write;
+                let _ = writeln!(f, "u {} {how} {} {}", s.frame, places(wins), t0.elapsed().as_micros());
+            }
+        }
         self.pieces.show(gpu, view, s, &list)
     }
 
@@ -780,6 +796,7 @@ pub fn main() -> i32 {
             .map(|f| (std::io::BufWriter::new(f), Instant::now())),
         pair_row: pair.1,
         pair_logged: 0,
+        pair_used: 0,
         pairing: Pairing::new(pair.2, PAIR_WAIT),
     };
     if o.mode == Mode::Windows {
