@@ -1148,6 +1148,10 @@ mod superseded_surface_copies {
             taken < copy,
             "before the copy: a render pass during it belongs to the next frame"
         );
+        // a second copy of the same picture (a wait on the first command buffer made the one it had left to the
+        // second, which then copies too) has the time of the first: 1 frame in 64 came without one (run
+        // 20261219-011553) and was cut with the newest list
+        assert!(sync.contains("if (composed) _sync->composedLast = composed; else composed = _sync->composedLast;"));
         assert!(sync.contains("if (ok) [self noteDisplay2Frame:regSeed composedAt:composed];"));
         let note = body(
             &text,

@@ -102,6 +102,11 @@ impl<P: Platform> Agent<P> {
         v
     }
 
+    /// Whether display 2 is arranged (a layout was taken).
+    pub fn arranged(&self) -> bool {
+        self.display.is_some()
+    }
+
     /// What a new client gets first: display 2 as it is, and its windows.
     pub fn hello(&mut self) -> Vec<Msg> {
         let mut v = self.greeting();

@@ -44,6 +44,20 @@ pub struct Server {
     clients: HashMap<u64, UnixStream>,
     /// what happened to the clients, for the log
     notes: Vec<String>,
+    /// a client sent a message that may move a window ([`stirs`]) since [`Server::take_stirred`]
+    stirred: bool,
+}
+
+/// Whether the presenter's message may move, reorder or remove a window: a button held on one (a drag begins with
+/// it), a move, a carry, a raise, a close, a minimize. The windows are then read at once and at every turn
+/// ([`Pace::stir`]), so that the list keeps up with the picture from the first frame of the move: with the read 100 ms
+/// off, the first frames of a move were cut where the window had been (run 20261219-011553).
+pub fn stirs(m: &Msg) -> bool {
+    match m {
+        Msg::Pointer { buttons, .. } => *buttons != 0,
+        Msg::Move { .. } | Msg::Carry { .. } | Msg::Raise(_) | Msg::Close(_) | Msg::Minimize(_) => true,
+        _ => false,
+    }
 }
 
 fn read_client(id: u64, s: UnixStream, tx: Sender<Ev>) {
@@ -85,6 +99,7 @@ pub fn listen(path: &Path) -> io::Result<Server> {
         rx,
         clients: HashMap::new(),
         notes: Vec::new(),
+        stirred: false,
     })
 }
 
@@ -106,6 +121,11 @@ impl Server {
         }
     }
 
+    /// Whether a client's message since the last call may have moved a window.
+    pub fn take_stirred(&mut self) -> bool {
+        std::mem::take(&mut self.stirred)
+    }
+
     /// Everything the clients sent since the last call; problems for the log.
     pub fn step<P: Platform>(&mut self, agent: &mut Agent<P>, log: &mut impl FnMut(&str)) {
         while let Ok(ev) = self.rx.try_recv() {
@@ -119,6 +139,7 @@ impl Server {
                 }
                 Ev::Msg(m) => {
                     trace(&format!("handling {}", format(&m).trim_end()));
+                    self.stirred |= stirs(&m);
                     for r in agent.handle(m) {
                         self.broadcast(&r);
                     }
@@ -181,6 +202,11 @@ impl Pace {
         self.moving(now) || now.duration_since(self.polled) >= self.every
     }
 
+    /// The presenter did something at `now` that may move a window: quick reads from now, as after a changed read.
+    pub fn stir(&mut self, now: Instant) {
+        self.changed = Some(now);
+    }
+
     /// The windows were read at `now`; `changed`: the list was another than the last one sent.
     pub fn polled(&mut self, now: Instant, changed: bool) {
         self.polled = now;
@@ -219,6 +245,9 @@ pub fn run<P: Platform>(
         pump(pace.pump(Instant::now()));
         srv.step(agent, &mut log);
         let now = Instant::now();
+        if srv.take_stirred() {
+            pace.stir(now);
+        }
         if pace.due(now) {
             let (out, changed) = read(agent, pace.moving(now));
             for m in &out {
@@ -260,6 +289,75 @@ mod tests {
         assert!(!p.due(t0 + ms(950)));
         assert_eq!(p.pump(t0 + ms(950)), ms(20));
         assert!(p.due(t0 + ms(1000)));
+    }
+
+    #[test]
+    fn a_press_or_a_move_from_the_presenter_starts_the_quick_reads_before_a_window_has_moved() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let mut p = Pace::new(ms(100), t0);
+        p.polled(t0 + ms(100), false);
+        // the button goes down on a window: the next read is at once, not up to 100 ms on, and the reads that find
+        // the windows still say so (the presenter then knows what a frame composed now shows)
+        p.stir(t0 + ms(110));
+        assert!(p.due(t0 + ms(111)));
+        assert_eq!(p.pump(t0 + ms(111)), Pace::QUICK);
+        assert!(p.due(t0 + ms(600)));
+        p.polled(t0 + ms(605), false);
+        assert!(!p.due(t0 + ms(611)), "500 ms after the last one: slow again");
+
+        let pointer = |buttons| Msg::Pointer {
+            x: 1.0,
+            y: 1.0,
+            buttons,
+        };
+        assert!(stirs(&pointer(1)) && stirs(&pointer(4)));
+        assert!(!stirs(&pointer(0)), "the pointer over a window moves nothing");
+        assert!(stirs(&Msg::Move { wid: 7, x: 1.0, y: 1.0 }));
+        assert!(stirs(&Msg::Carry { x: 1.0, y: 1.0 }));
+        assert!(stirs(&Msg::Raise(7)) && stirs(&Msg::Close(7)) && stirs(&Msg::Minimize(7)));
+        assert!(!stirs(&Msg::Scroll { dx: 0, dy: 1 }) && !stirs(&Msg::Menubar(true)) && !stirs(&layout()));
+    }
+
+    #[test]
+    fn a_message_that_may_move_a_window_is_noted_for_the_pace() {
+        let dir = std::env::temp_dir().join(format!("beringia-displays-stir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let mut srv = listen(&path).unwrap();
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            ..Default::default()
+        });
+        let mut c = UnixStream::connect(&path).unwrap();
+        let until = |srv: &mut Server, a: &mut Agent<Fake>, what: &dyn Fn(&mut Server, &Agent<Fake>) -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                srv.step(a, &mut |_| {});
+                if what(srv, a) {
+                    return true;
+                }
+                if Instant::now() > end {
+                    return false;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+        c.write_all(format(&layout()).as_bytes()).unwrap();
+        assert!(until(&mut srv, &mut a, &|_, a| a.arranged()));
+        assert!(!srv.take_stirred(), "a layout moves no window");
+        c.write_all(
+            format(&Msg::Pointer {
+                x: 1.0,
+                y: 1.0,
+                buttons: 1,
+            })
+            .as_bytes(),
+        )
+        .unwrap();
+        assert!(until(&mut srv, &mut a, &|srv, _| srv.take_stirred()));
+        assert!(!srv.take_stirred(), "once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

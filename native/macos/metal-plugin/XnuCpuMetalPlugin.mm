@@ -540,6 +540,7 @@ static BOOL xcmRangeIsFullyWritable(void *ptr, size_t len) {
     uint32_t seed;
     BOOL syncedIn;
     std::atomic<bool> leftToLater;   // display 2's canvas: the last flush left its copy to a later command buffer
+    uint64_t composedLast;   // composedAt as the last copy took it
     std::atomic<uint64_t> composedAt;   // the time-stamp counter at the first render into the texture since its last copy
 }
 @end
@@ -906,6 +907,8 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
         if (maySkip && _syncAsked.load() != ticket) return NO;
         /* when this copy's picture was begun (markDirtyIOSurfaceTexture:); a render pass from here on is the next's */
         uint64_t composed = _sync->composedAt.exchange(0);
+        /* nothing drawn since the last copy: the same picture again, begun when that one was (under _sync's lock) */
+        if (composed) _sync->composedLast = composed; else composed = _sync->composedLast;
         /* this copy is the one a first command buffer left to a later one: the next first one may leave its own.
          * Said here, where the copy begins: said where it ends, 10 to 20 ms on, the canvas's next frame had begun and
          * its first command buffer made the stale copy after all (run 20261219-010418) */
