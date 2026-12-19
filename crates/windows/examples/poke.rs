@@ -5,13 +5,13 @@
 //! the control connection, the relay, gpud and the input device. A key goes as WM_KEYDOWN/WM_KEYUP (input on only).
 //!
 //!   poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME
-//!   poke [--instance N] bar close | minimize | zoom | drag DX DY | top DY
+//!   poke [--instance N] bar close | minimize | zoom | drag DX DY | top DY | restore | where
 //!
 //! bar: the window's own title bar (chrome.rs). The window is asked what the part's point is (WM_NCHITTEST, the
 //! question Windows asks under the pointer) and must name the part. A button then gets the press and release Windows
 //! sends for that answer. drag and top stop at the answer (the caption; the top edge) and then move the window by
 //! DX DY, or its top edge by DY, themselves: Windows' own move and size loops follow the real pointer, which is the
-//! user's.
+//! user's. restore brings a minimized window back (the taskbar's command); where only prints the window's place.
 //!
 //! down and up press and let go of the left button at the point (a drag: down, moves, up). X Y are a point of macOS's
 //! display (its pixels), beyond it for a point outside the picture; the window's guest size comes from its BeringiaGuestSize property.
@@ -37,9 +37,9 @@ mod poke {
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetClientRect, GetPropW, GetWindowRect, IsZoomed, PostMessageW, SendMessageW, SetWindowPos,
-        HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, SWP_NOACTIVATE, SWP_NOZORDER, WM_KEYDOWN, WM_KEYUP,
-        WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+        FindWindowExW, GetClientRect, GetPropW, GetWindowRect, IsIconic, IsZoomed, PostMessageW, SendMessageW,
+        SetWindowPos, HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, SC_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER,
+        WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND,
     };
 
     /// `poke bar ...`: see the head of this file.
@@ -202,6 +202,27 @@ mod poke {
                 post(hwnd, WM_KEYDOWN, 0, lp) && post(hwnd, WM_KEYUP, 0, lp | (3 << 30))
             }
             ["bar", part @ ("close" | "minimize" | "zoom")] => bar(hwnd, part, (0, 0)),
+            ["bar", "restore"] => post(hwnd, WM_SYSCOMMAND, SC_RESTORE as usize, 0),
+            ["bar", "where"] => {
+                let mut w = RECT::default();
+                // SAFETY: the window's rectangle and state
+                let (zoomed, iconic) = unsafe {
+                    let _ = GetWindowRect(hwnd, &mut w);
+                    (IsZoomed(hwnd).as_bool(), IsIconic(hwnd).as_bool())
+                };
+                println!(
+                    "poke: window {},{} {}x{}, picture {}x{}{}{}",
+                    w.left,
+                    w.top,
+                    w.right - w.left,
+                    w.bottom - w.top,
+                    client.0,
+                    client.1,
+                    if zoomed { " maximized" } else { "" },
+                    if iconic { " minimized" } else { "" }
+                );
+                true
+            }
             ["bar", "drag", dx, dy] => match (dx.parse(), dy.parse()) {
                 (Ok(dx), Ok(dy)) => bar(hwnd, "drag", (dx, dy)),
                 _ => {
@@ -219,7 +240,7 @@ mod poke {
             _ => {
                 eprintln!(
                     "usage: poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME | bar close | bar \
-                     minimize | bar zoom | bar drag DX DY | bar top DY"
+                     minimize | bar zoom | bar drag DX DY | bar top DY | bar restore | bar where"
                 );
                 return 2;
             }
