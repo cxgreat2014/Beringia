@@ -5,6 +5,13 @@
 //! the control connection, the relay, gpud and the input device. A key goes as WM_KEYDOWN/WM_KEYUP (input on only).
 //!
 //!   poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME
+//!   poke [--instance N] bar close | minimize | zoom | drag DX DY | top DY
+//!
+//! bar: the window's own title bar (chrome.rs). The window is asked what the part's point is (WM_NCHITTEST, the
+//! question Windows asks under the pointer) and must name the part. A button then gets the press and release Windows
+//! sends for that answer. drag and top stop at the answer (the caption; the top edge) and then move the window by
+//! DX DY, or its top edge by DY, themselves: Windows' own move and size loops follow the real pointer, which is the
+//! user's.
 //!
 //! down and up press and let go of the left button at the point (a drag: down, moves, up). X Y are a point of macOS's
 //! display (its pixels), beyond it for a point outside the picture; the window's guest size comes from its BeringiaGuestSize property.
@@ -22,13 +29,73 @@ fn main() {
 
 #[cfg(windows)]
 mod poke {
+    use beringia_windows::chrome::{self, Hit};
     use beringia_windows::desktop::{GUEST_SIZE_PROP, INSTANCE_PROP};
     use beringia_windows::events::poke_message;
     use beringia_windows::input::letterbox;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetClientRect, GetPropW, PostMessageW, WM_KEYDOWN, WM_KEYUP,
+        FindWindowExW, GetClientRect, GetPropW, GetWindowRect, IsZoomed, PostMessageW, SendMessageW, SetWindowPos,
+        HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, SWP_NOACTIVATE, SWP_NOZORDER, WM_KEYDOWN, WM_KEYUP,
+        WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
     };
+
+    /// `poke bar ...`: see the head of this file.
+    fn bar(hwnd: HWND, part: &str, by: (i32, i32)) -> bool {
+        let (hit, want) = match part {
+            "close" => (Hit::Close, HTCLOSE),
+            "minimize" => (Hit::Minimize, HTMINBUTTON),
+            "zoom" => (Hit::Zoom, HTMAXBUTTON),
+            "drag" => (Hit::Bar, HTCAPTION),
+            _ => (Hit::Top, HTTOP),
+        };
+        let (mut c, mut w) = (RECT::default(), RECT::default());
+        // SAFETY: the window's rectangles, its DPI and state, and a point of it in screen coordinates
+        let (dpi, zoomed, at) = unsafe {
+            let _ = GetClientRect(hwnd, &mut c);
+            let _ = GetWindowRect(hwnd, &mut w);
+            let dpi = GetDpiForWindow(hwnd).max(96);
+            let (x, y) = chrome::point_of(hit, c.right - c.left, dpi);
+            let mut p = POINT { x, y };
+            let _ = ClientToScreen(hwnd, &mut p);
+            (dpi, IsZoomed(hwnd).as_bool(), p)
+        };
+        if zoomed && hit == Hit::Top {
+            eprintln!("poke: bar top: a maximized window has no edge");
+            return false;
+        }
+        let lp = ((at.y as isize & 0xffff) << 16) | (at.x as isize & 0xffff);
+        // SAFETY: the question Windows asks the window under the pointer
+        let got = unsafe { SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(lp))) }.0 as u32;
+        println!(
+            "poke: bar {part}: screen ({}, {}) at {dpi} dpi is part {got} (wanted {want}); window {},{} {}x{}{}",
+            at.x,
+            at.y,
+            w.left,
+            w.top,
+            w.right - w.left,
+            w.bottom - w.top,
+            if zoomed { " maximized" } else { "" }
+        );
+        if got != want {
+            return false;
+        }
+        let (width, height) = (w.right - w.left, w.bottom - w.top);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        match hit {
+            Hit::Bar => {
+                // SAFETY: the window's place
+                unsafe { SetWindowPos(hwnd, None, w.left + by.0, w.top + by.1, width, height, flags) }.is_ok()
+            }
+            Hit::Top => {
+                // SAFETY: the window's top edge
+                unsafe { SetWindowPos(hwnd, None, w.left, w.top + by.1, width, height - by.1, flags) }.is_ok()
+            }
+            _ => post(hwnd, WM_NCLBUTTONDOWN, want as usize, lp) && post(hwnd, WM_NCLBUTTONUP, want as usize, lp),
+        }
+    }
 
     fn scan(name: &str) -> Option<u32> {
         let letters = "qwertyuiop\0\0\0\0asdfghjkl\0\0\0\0\0zxcvbnm";
@@ -134,8 +201,26 @@ mod poke {
                 let lp = (sc as isize) << 16 | 1;
                 post(hwnd, WM_KEYDOWN, 0, lp) && post(hwnd, WM_KEYUP, 0, lp | (3 << 30))
             }
+            ["bar", part @ ("close" | "minimize" | "zoom")] => bar(hwnd, part, (0, 0)),
+            ["bar", "drag", dx, dy] => match (dx.parse(), dy.parse()) {
+                (Ok(dx), Ok(dy)) => bar(hwnd, "drag", (dx, dy)),
+                _ => {
+                    eprintln!("poke: DX DY are numbers");
+                    return 2;
+                }
+            },
+            ["bar", "top", dy] => match dy.parse() {
+                Ok(dy) => bar(hwnd, "top", (0, dy)),
+                _ => {
+                    eprintln!("poke: DY is a number");
+                    return 2;
+                }
+            },
             _ => {
-                eprintln!("usage: poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME");
+                eprintln!(
+                    "usage: poke [--instance N] move X Y | click X Y | down X Y | up X Y | key NAME | bar close | bar \
+                     minimize | bar zoom | bar drag DX DY | bar top DY"
+                );
                 return 2;
             }
         };

@@ -75,6 +75,24 @@ pub fn hit(x: i32, y: i32, width: i32, dpi: u32, maximized: bool) -> Hit {
     Hit::Bar
 }
 
+/// A client point of a window `width` pixels wide that is on `part`: where a test aims to reach it
+/// (examples/poke.rs).
+pub fn point_of(part: Hit, width: i32, dpi: u32) -> (i32, i32) {
+    let bar = bar_height(dpi);
+    let light = |i: f64| (px(LIGHT_X0 + LIGHT_STEP * i, dpi) as i32, px(BAR / 2.0, dpi) as i32);
+    match part {
+        Hit::Picture => (width / 2, bar),
+        // below the grip, clear of the buttons
+        Hit::Bar => (width / 2, bar - 2),
+        Hit::Close => light(0.0),
+        Hit::Minimize => light(1.0),
+        Hit::Zoom => light(2.0),
+        Hit::Top => (width / 2, 0),
+        Hit::TopLeft => (0, 0),
+        Hit::TopRight => (width - 1, 0),
+    }
+}
+
 /// The bar's picture, `width` x [`bar_height`] pixels of B, G, R, X from the top row down: the ground, the line under
 /// it and the three buttons (grey in a window that is not the active one). The title is text; events.rs draws it.
 pub fn picture(width: i32, dpi: u32, active: bool) -> Vec<u8> {
@@ -161,6 +179,37 @@ mod tests {
         assert_eq!(hit(68, 17, 1600, 120, false), Hit::Zoom);
         assert_eq!(hit(800, 34, 1600, 120, false), Hit::Bar);
         assert_eq!(hit(800, 35, 1600, 120, false), Hit::Picture);
+    }
+
+    #[test]
+    fn the_parts_poke_aims_at_hit_what_they_are_named() {
+        let parts = [
+            Hit::Close,
+            Hit::Minimize,
+            Hit::Zoom,
+            Hit::Bar,
+            Hit::Top,
+            Hit::TopLeft,
+            Hit::TopRight,
+            Hit::Picture,
+        ];
+        for dpi in [96, 120, 144, 192] {
+            for width in [400, 1280, 3840] {
+                for part in parts {
+                    let (x, y) = point_of(part, width, dpi);
+                    assert_eq!(
+                        hit(x, y, width, dpi, false),
+                        part,
+                        "{part:?} at {dpi} dpi, {width} wide"
+                    );
+                }
+                // a maximized window has no edge: its buttons and bar are where they were
+                for part in [Hit::Close, Hit::Minimize, Hit::Zoom, Hit::Bar] {
+                    let (x, y) = point_of(part, width, dpi);
+                    assert_eq!(hit(x, y, width, dpi, true), part);
+                }
+            }
+        }
     }
 
     #[test]
