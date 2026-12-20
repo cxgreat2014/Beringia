@@ -45,7 +45,7 @@ fetch_xnulinux
 # The bridge beside the tree (its manifest names ../metal2vulkan), in place of xnulinux's copy of it (the same
 # source), where build.sh looks for it
 mkdir -p "$dzn/m2v-bridge" "$xnulinux/gpu/xnu-cpu-metal/src"
-rsync -a "$here/../cpu-metal/src/m2v-bridge/" "$dzn/m2v-bridge/"
+rsync -a "$here/../../crates/m2v-bridge/" "$dzn/m2v-bridge/"
 [ -L "$xnulinux/gpu/xnu-cpu-metal/src/xnu-m2v-bridge" ] || rm -rf "$xnulinux/gpu/xnu-cpu-metal/src/xnu-m2v-bridge"
 ln -sfn "$dzn/m2v-bridge" "$xnulinux/gpu/xnu-cpu-metal/src/xnu-m2v-bridge"
 cp "$here/m2v-bridge.Cargo.lock" "$dzn/m2v-bridge/Cargo.lock"

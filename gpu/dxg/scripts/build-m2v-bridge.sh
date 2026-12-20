@@ -33,6 +33,6 @@ rsync -a --delete --exclude /target --exclude /Cargo.lock "$src/" "$tree/"
 cp "$dxg/metal2vulkan.Cargo.lock" "$tree/Cargo.lock"
 
 mkdir -p "$dzn/m2v-bridge"
-rsync -a "$root/gpu/cpu-metal/src/m2v-bridge/" "$dzn/m2v-bridge/"
+rsync -a "$root/crates/m2v-bridge/" "$dzn/m2v-bridge/"
 cp "$dxg/m2v-bridge.Cargo.lock" "$dzn/m2v-bridge/Cargo.lock"
 (cd "$dzn/m2v-bridge" && cargo build --release --locked)

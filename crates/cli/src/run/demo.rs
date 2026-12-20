@@ -153,7 +153,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         return Err(format!("no {app} (scripts/apps/fetch-chrome.sh)"));
     }
     if !Path::new(&bundle).is_dir() {
-        return Err(format!("no {bundle} (gpu/cpu-metal/scripts/build-bundle.sh)"));
+        return Err(format!("no {bundle} (cargo xtask metal bundle)"));
     }
     if !is_exec(&cgprobe) {
         return Err(format!("no {cgprobe} (cargo xtask macos cgprobe)"));

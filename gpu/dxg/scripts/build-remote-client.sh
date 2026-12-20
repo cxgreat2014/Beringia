@@ -26,7 +26,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${BERINGIA_REMOTE_CLIENT_OUT:-$BERINGIA_WORK/gpu/dzn/remote-client}
 cpu_bundle=$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
-include=$here/../cpu-metal/src/m2v-bridge/include
+include=$here/../../crates/m2v-bridge/include
 agent_flags=()
 [ -z "${BERINGIA_CPU_METAL_AGENTS:-}" ] || agent_flags=(-DXR_CPU_AGENT="\"${BERINGIA_CPU_METAL_AGENTS}\"")
 otool=$BERINGIA_TOOLCHAIN/toolchain/bin/x86_64-apple-darwin-otool

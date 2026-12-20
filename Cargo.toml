@@ -3,6 +3,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "xtask"]
+# m2v-bridge depends on the externally fetched ../metal2vulkan tree ($BERINGIA_WORK/gpu/src/metal2vulkan)
+exclude = ["crates/m2v-bridge"]
 
 [workspace.package]
 version = "0.1.0"

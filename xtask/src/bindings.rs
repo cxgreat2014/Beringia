@@ -45,7 +45,7 @@ pub const BINDINGS: [Binding; 3] = [
     Binding {
         name: "m2v",
         output: "crates/gpud/src/m2v.rs",
-        include: "gpu/cpu-metal/src/m2v-bridge/include",
+        include: "crates/m2v-bridge/include",
         headers: &["xnu_m2v.h"],
         uses: None,
     },

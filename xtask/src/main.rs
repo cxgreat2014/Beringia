@@ -32,6 +32,8 @@
 //! - `test-windows`: crates/windows' tests, run on Windows through WSL's interop (xtask::windows).
 //! - `macos [NAME...]`: the Rust programs that run in macOS (displays-agent, chand, fs-mount, audio-hal, capture and
 //!   probe tools) for x86_64-apple-darwin into $BERINGIA_BUILD (xtask::macos).
+//! - `metal [fetch|m2v|llvm|vkloader|lavapipe|bundle|all]`: cross-build `XnuCpuMetal.bundle` and its dependencies
+//!   into $BERINGIA_WORK/gpu/dist (xtask::metal).
 //! - `release --version VER [--kernel KVER] [--out DIR]`: the runtime package and beringia-ui.exe with SHA256SUMS, as root
 //! - `release --check PACKAGE`: a runtime package checked as the release pipeline checks it, as root
 //!   (xtask::release, docs/release.md).
@@ -51,7 +53,7 @@ cargo xtask artifacts [--list | --gate NAME | --order NAME...] [--json] | \
 cargo xtask artifacts build [NAME...] [--gate NAME | --names a,b] [--dry-run] | \
 cargo xtask artifacts check (--gate NAME | --need a,b | --all) [--json] | \
 cargo xtask artifacts manifest write|check NAME | cargo xtask artifacts provenance | \
-cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos [NAME...] | cargo xtask release --version VER [--kernel KVER] \
+cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos [NAME...] | cargo xtask metal [STEP...] | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
 fn main() {
@@ -93,6 +95,7 @@ fn main() {
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
         Some("macos") => exit(xtask::macos::build(&root(), &args[1..])),
+        Some("metal") => exit(xtask::metal::run(&root(), &args[1..])),
         Some("test-windows") if args.len() == 1 => exit(xtask::windows::test(&root())),
         Some("release") => exit(xtask::release::run(&root(), &args[1..])),
         Some("-h" | "--help") => println!("{USAGE}"),

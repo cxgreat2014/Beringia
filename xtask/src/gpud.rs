@@ -199,7 +199,7 @@ fn try_build(root: &Path) -> Result<(), String> {
             xnulinux.display()
         ));
     }
-    let header = root.join("gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h");
+    let header = root.join("crates/m2v-bridge/include/xnu_m2v.h");
     run(
         "gen.py",
         Command::new("python3")
@@ -263,7 +263,7 @@ fn try_build(root: &Path) -> Result<(), String> {
         root.join(TESTS),
         root.join("tests/gpu/kmod"),
         remote.clone(),
-        root.join("gpu/cpu-metal/src/m2v-bridge/include"),
+        root.join("crates/m2v-bridge/include"),
     ];
     // Rust staticlibs and the system libraries they need (cargo rustc -- --print native-static-libs)
     let sys_libs = ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl"];

@@ -6,6 +6,7 @@ pub mod docs;
 pub mod gpud;
 pub mod icons;
 pub mod macos;
+pub mod metal;
 pub mod release;
 pub mod route_c_docs;
 pub mod route_c_e2e;

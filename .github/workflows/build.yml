@@ -63,13 +63,13 @@ jobs:
             ${{ runner.temp }}/beringia-work/gpu/build/*.tar.xz
             ${{ runner.temp }}/beringia-work/gpu/src/metal2vulkan
             ${{ runner.temp }}/beringia-work/gpu/src/Vulkan-Loader
-          key: gpu-src-${{ hashFiles('gpu/cpu-metal/scripts/fetch-sources.sh', 'patches/mesa-lavapipe/**', 'patches/metal2vulkan/**') }}
+          key: gpu-src-${{ hashFiles('xtask/src/metal.rs', 'patches/mesa-lavapipe/**', 'patches/metal2vulkan/**') }}
       - name: cache LLVM for macOS
         if: steps.sdk.outputs.have == '1'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/beringia-work/gpu/dist/llvm
-          key: llvm-darwin-${{ hashFiles('gpu/cpu-metal/scripts/build-llvm.sh', 'gpu/cpu-metal/scripts/darwin.cmake', 'gpu/cpu-metal/scripts/darwin-cc', 'gpu/cpu-metal/scripts/fetch-sources.sh') }}
+          key: llvm-darwin-${{ hashFiles('xtask/src/metal.rs', 'gpu/cpu-metal/scripts/darwin.cmake', 'gpu/cpu-metal/scripts/darwin-cc') }}
       - name: cache cargo's registry
         if: steps.sdk.outputs.have == '1'
         uses: actions/cache@v4
@@ -77,7 +77,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: cargo-darwin-${{ hashFiles('gpu/cpu-metal/src/m2v-bridge/Cargo.toml', 'patches/metal2vulkan/**') }}
+          key: cargo-darwin-${{ hashFiles('crates/m2v-bridge/Cargo.toml', 'patches/metal2vulkan/**') }}
       - name: build
         if: steps.sdk.outputs.have == '1'
         run: bash scripts/ci/macos-cross.sh

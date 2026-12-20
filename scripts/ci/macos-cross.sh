@@ -46,17 +46,13 @@ if [ ! -x "$otool" ]; then
 	log "x86_64-apple-darwin-otool: llvm-otool-21 (no DroidVM toolchain)"
 fi
 step() { log "$*"; local t0=$SECONDS; "$@"; log "$1: $((SECONDS - t0)) s"; }
-cm=$root/gpu/cpu-metal/scripts
-step "$cm/fetch-sources.sh"
+step cargo xtask metal fetch
 if [ -x "$BERINGIA_WORK/gpu/dist/llvm/bin/llvm-config" ]; then
 	log "LLVM for macOS already in $BERINGIA_WORK/gpu/dist/llvm (cached)"
 else
-	step "$cm/build-llvm.sh"
+	step cargo xtask metal llvm
 fi
-step "$cm/build-m2v.sh"
-step "$cm/build-vkloader.sh"
-step "$cm/build-lavapipe.sh"
-step "$cm/build-bundle.sh"
+step cargo xtask metal m2v vkloader lavapipe bundle
 step "$root/gpu/dxg/scripts/build-remote-client.sh"
 mo=$BERINGIA_WORK/ci/macos
 step env BERINGIA_MACOS_OUT="$mo" BERINGIA_CHAND_OUT="$mo" BERINGIA_FSD_OUT="$mo" BERINGIA_AUDIO_OUT="$mo" \

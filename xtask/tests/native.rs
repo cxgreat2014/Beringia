@@ -569,8 +569,8 @@ mod tessellation {
     use super::*;
 
     const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
-    const HEADER: &str = "gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h";
-    const BRIDGE: &str = "gpu/cpu-metal/src/m2v-bridge/src/lib.rs";
+    const HEADER: &str = "crates/m2v-bridge/include/xnu_m2v.h";
+    const BRIDGE: &str = "crates/m2v-bridge/src/lib.rs";
     const PATCH: &str = "patches/xnulinux/0012-xnu-m2v-remote-tessellation.patch";
     const FUNCTIONS: [&str; 4] = [
         "xm2v_render_encoder_set_tessellation_factor_buffer",
@@ -794,8 +794,8 @@ mod compute_stage_input {
     use super::*;
 
     const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
-    const HEADER: &str = "gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h";
-    const BRIDGE: &str = "gpu/cpu-metal/src/m2v-bridge/src/lib.rs";
+    const HEADER: &str = "crates/m2v-bridge/include/xnu_m2v.h";
+    const BRIDGE: &str = "crates/m2v-bridge/src/lib.rs";
     const FUNCTIONS: [&str; 2] = [
         "xm2v_compute_pipeline_new_with_stage_in",
         "xm2v_compute_encoder_set_stage_in_region",
@@ -837,13 +837,13 @@ mod compute_stage_input {
     /// 'xm2v_compute_pipeline_new_with_stage_in'").
     #[test]
     fn the_bundle_build_rebuilds_a_bridge_older_than_its_source() {
-        let sh = read("gpu/cpu-metal/scripts/build-bundle.sh");
-        let check = sh.find("-newer \"$m2v\"").expect("no check of the bridge's age");
-        let build = sh
-            .find("bash \"$here/scripts/build-m2v.sh\"")
-            .expect("the bridge is not rebuilt");
-        let used = sh.find("for f in \"$dist/m2v/lib/libxnu_m2v.dylib\"").unwrap();
-        assert!(check < build && build < used);
+        let src = read("xtask/src/metal.rs");
+        let check = src
+            .find("dir_has_newer_file(&ctx.root.join(\"crates/m2v-bridge\")")
+            .expect("no check of the bridge's age");
+        let build = src[check..].find("build_m2v(ctx)?").expect("the bridge is not rebuilt");
+        let used = src[check..].find("\"libxnu_m2v.dylib\"").unwrap();
+        assert!(build < used);
     }
 
     #[test]
@@ -1129,7 +1129,7 @@ mod superseded_surface_copies {
             "- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {",
         );
         assert!(note.contains("xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed, composed)"));
-        let header = read("gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h");
+        let header = read("crates/m2v-bridge/include/xnu_m2v.h");
         assert!(header.contains(
             "bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed, uint64_t time);"
         ));

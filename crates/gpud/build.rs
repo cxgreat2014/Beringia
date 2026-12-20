@@ -62,7 +62,7 @@ fn main() {
         .file("c/server_glue.c")
         .include("c")
         .include(&remote)
-        .include(root.join("gpu/cpu-metal/src/m2v-bridge/include"))
+        .include(root.join("crates/m2v-bridge/include"))
         .flag("-pthread")
         .flag("-Wno-discarded-qualifiers") // xnulinux's own flags (its build.sh)
         .flag("-Wno-unused-function")

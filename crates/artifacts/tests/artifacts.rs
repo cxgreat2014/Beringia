@@ -123,10 +123,10 @@ const CROSS_INPUTS: [(&str, &[&str]); 2] = [
             "native/include",
             "native/linux/host/include",
             "tests/gpu/kmod",
-            "gpu/cpu-metal/src/m2v-bridge/include",
+            "crates/m2v-bridge/include",
         ],
     ),
-    ("m2v-bridge", &["gpu/cpu-metal/src/m2v-bridge", "patches/metal2vulkan"]),
+    ("m2v-bridge", &["crates/m2v-bridge", "patches/metal2vulkan"]),
 ];
 
 #[test]
