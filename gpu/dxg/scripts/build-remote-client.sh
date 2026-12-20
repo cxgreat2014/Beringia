@@ -17,7 +17,7 @@
 # - $out/XnuCpuMetal.bundle is a copy of build-bundle.sh's with the real bridge renamed and the switch in its place.
 #   The real bridge keeps its install name and signature (switch.c opens it by path). Installed in place of the CPU
 #   bundle it changes nothing for a process without XM2V_REMOTE.
-# - tools/macos/metaltest and gpuring are built into $out/macos, not into $BERINGIA_BUILD (shared between work trees).
+# - metaltest and gpuring (crates/guest-probes) are built into $out/macos, not into $BERINGIA_BUILD (shared between work trees).
 # Output: $BERINGIA_WORK/gpu/dzn/remote-client/{libxnu_m2v.dylib,XnuCpuMetal.bundle,macos/metaltest}, or
 # $BERINGIA_REMOTE_CLIENT_OUT (a work tree's own).
 set -euo pipefail
@@ -72,4 +72,4 @@ mv "$bundle/Contents/Frameworks/libxnu_m2v.dylib" "$bundle/Contents/Frameworks/l
 cp "$lib" "$bundle/Contents/Frameworks/libxnu_m2v.dylib"
 log "built $bundle (the CPU bundle of $(date -r "$cpu_bundle/Contents/MacOS/XnuCpuMetal" '+%F %T') with the switch)"
 
-BERINGIA_MACOS_OUT=$out/macos "$here/../../tools/macos/build.sh" metaltest gpuring
+(cd "$here/../.." && BERINGIA_MACOS_OUT=$out/macos cargo xtask macos metaltest gpuring)

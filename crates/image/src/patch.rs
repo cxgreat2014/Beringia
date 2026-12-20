@@ -248,15 +248,15 @@ pub fn folders_user(given: Option<String>, found: Option<(String, Owner)>) -> Re
     }
 }
 
-/// `chan-daemon`: PROGRAM (tools/beringia/build.sh's beringia-chand, a Mach-O) to /usr/local/libexec/beringia/ in the
-/// image and its LaunchDaemon org.beringia.chand; it holds /dev/beringia-chan (native/macos/kexts/BeringiaChannel) and
-/// runs what Linux's beringia asks for, a session that names no user as `user` (the golden image's account). Its log
-/// is /var/tmp/org.beringia.chand.log (tools/debug/run-files.sh reads it after a run).
+/// `chan-daemon`: PROGRAM (`cargo xtask macos chand`'s beringia-chand, a Mach-O) to /usr/local/libexec/beringia/ in
+/// the image and its LaunchDaemon org.beringia.chand; it holds /dev/beringia-chan (native/macos/kexts/BeringiaChannel)
+/// and runs what Linux's beringia asks for, a session that names no user as `user` (the golden image's account). Its
+/// log is /var/tmp/org.beringia.chand.log (tools/debug/run-files.sh reads it after a run).
 pub fn chan_daemon(program: &Path, mount: &Path, user: &str, owner: Owner) -> Result<String, String> {
     if !valid_user(user) {
         return Err(format!("bad user name {user:?}"));
     }
-    macho(program, "tools/beringia/build.sh")?;
+    macho(program, "cargo xtask macos chand")?;
     system_volume(mount)?;
     install(program, "beringia-chand", mount, owner)?;
     launchd_plist(

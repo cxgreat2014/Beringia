@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The console channel without macOS: beringia-chand built for Linux (tools/beringia/chand.c, with cc, unless
+//! The console channel without macOS: beringia-chand built for Linux (crates/guest-chand, unless
 //! BERINGIA_TEST_CHAND names one), this program's exec, console, ping and multiplexer. Over a Unix socket by default
 //! (any user); with BERINGIA_TEST_CHAN_DEVICE=HOST_DEV,GUEST_DEV the daemon holds GUEST_DEV (beringia_chantest.ko's
 //! stand-in for the kext) and the CLI HOST_DEV (native/linux/host/chan.c's device), so the stream crosses the real host
@@ -23,19 +23,17 @@ fn chand() -> PathBuf {
                 return PathBuf::from(p);
             }
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("beringia-chand-{}", std::process::id()));
-            let ok = Command::new("cc")
-                .args(["-O2", "-Wall", "-Wextra", "-Werror", "-I"])
-                .arg(root.join("native/include"))
-                .arg("-o")
-                .arg(&out)
-                .arg(root.join("tools/beringia/chand.c"))
-                .arg("-lutil")
+            let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("chand-target-{}", std::process::id()));
+            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+            let ok = Command::new(cargo)
+                .args(["build", "--locked", "-p", "beringia-guest-chand", "--target-dir"])
+                .arg(&target)
+                .current_dir(&root)
                 .status()
                 .unwrap()
                 .success();
-            assert!(ok, "cc tools/beringia/chand.c failed");
-            out
+            assert!(ok, "cargo build -p beringia-guest-chand failed");
+            target.join("debug/beringia-chand")
         })
         .clone()
 }

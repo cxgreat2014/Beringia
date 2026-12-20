@@ -4,8 +4,8 @@
 #
 #   bash tests/gpu/build-agent-check.sh
 #
-# The build is tools/macos/build.sh beringia-capture (the host clang, the macOS SDK and ld64.lld, as for
-# capture-probe). This does not run the agent: the guest that has ScreenCaptureKit and the capture ring is a macOS
+# The build is `cargo xtask macos beringia-capture` (crates/guest-capture, linked by darwin-cc with the macOS SDK and
+# ld64.lld). This does not run the agent: the guest that has ScreenCaptureKit and the capture ring is a macOS
 # run, not this Linux side. What it can prove here is that the source compiles and links against ScreenCaptureKit
 # and IOSurface, is a 64-bit Mach-O, and carries the --synthetic path that tells the ring/agent apart from SCK/TCC.
 # llvm-objdump reads the load commands when it is available; otherwise the dylib paths and the usage strings are
@@ -30,7 +30,7 @@ fail() {
 }
 
 echo "==> building beringia-capture into $out"
-BERINGIA_MACOS_OUT="$out" bash "$root/tools/macos/build.sh" beringia-capture || fail "tools/macos/build.sh beringia-capture"
+(cd "$root" && BERINGIA_MACOS_OUT="$out" cargo xtask macos beringia-capture) || fail "cargo xtask macos beringia-capture"
 
 [ -f "$bin" ] || fail "no $bin"
 [ -x "$bin" ] || fail "$bin is not executable"

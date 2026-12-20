@@ -246,9 +246,9 @@ fn valid_drive(d: &str) -> bool {
         && c.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '-'))
 }
 
-/// `fs-mount`: beringia-mount (tools/fs/build.sh's, a Mach-O) into the image and its LaunchDaemon org.beringia.fs,
-/// which mounts each of BeringiaFS's `drives` that Linux's beringia-fsd serves at /Volumes/DRIVE for `user`, trying
-/// again until the server answers, and unmounts them at the shutdown (ExitTimeOut 30).
+/// `fs-mount`: beringia-mount (`cargo xtask macos fs-mount`, a Mach-O) into the image and its LaunchDaemon
+/// org.beringia.fs, which mounts each of BeringiaFS's `drives` that Linux's beringia-fsd serves at /Volumes/DRIVE for
+/// `user`, trying again until the server answers, and unmounts them at the shutdown (ExitTimeOut 30).
 pub fn fs_mount(program: &Path, drives: &[String], mount: &Path, user: &str, owner: Owner) -> Result<String, String> {
     if !valid_user(user) {
         return Err(format!("fs-mount: bad user name {user:?}"));
@@ -256,7 +256,7 @@ pub fn fs_mount(program: &Path, drives: &[String], mount: &Path, user: &str, own
     if let Some(d) = drives.iter().find(|d| !valid_drive(d)) {
         return Err(format!("fs-mount: bad drive name {d:?}"));
     }
-    macho(program, "tools/fs/build.sh")?;
+    macho(program, "cargo xtask macos fs-mount")?;
     system_volume(mount)?;
     install(program, "beringia-mount", mount, owner)?;
     let log = format!("/var/tmp/{FS_LABEL}.log");

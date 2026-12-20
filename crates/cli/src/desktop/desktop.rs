@@ -302,7 +302,7 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     }
     let chand = format!("{}/tools/beringia/beringia-chand", var(env, "BERINGIA_BUILD"));
     if !Path::new(&chand).is_file() {
-        return Err(format!("no {chand} (as {owner}: tools/beringia/build.sh)"));
+        return Err(format!("no {chand} (as {owner}: cargo xtask macos chand)"));
     }
     let agent = format!("{}/macos/beringia-displays-agent", var(env, "BERINGIA_BUILD"));
     if !Path::new(&agent).is_file() {
@@ -310,7 +310,7 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     }
     let sound = format!("{}/tools/audio/BeringiaAudio.driver", var(env, "BERINGIA_BUILD"));
     if !Path::new(&sound).is_dir() {
-        return Err(format!("no {sound} (as {owner}: tools/audio/hal/build.sh)"));
+        return Err(format!("no {sound} (as {owner}: cargo xtask macos audio-hal)"));
     }
     let prep_t1 = epoch();
     let stamp = sys.text("date", ["+%Y%m%d-%H%M%S"]).unwrap_or_default();

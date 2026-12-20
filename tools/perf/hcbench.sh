@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# The kernel paths a hosted CPU pays for, timed from user space (tools/macos/hcbench.c: getppid, a pipe round trip,
-# fork, posix_spawn, mmap, page faults, a thread round trip) on Linux and inside the hosted macOS, into the armed
-# run's perf/hcbench.txt (or BERINGIA_PERF_OUT), labelled. Run as root, or as an experiment action:
+# The kernel paths a hosted CPU pays for, timed from user space (crates/guest-probes/src/bin/hcbench.rs: getppid, a pipe
+# round trip, fork, posix_spawn, mmap, page faults, a thread round trip) on Linux and inside the hosted macOS, into the
+# armed run's perf/hcbench.txt (or BERINGIA_PERF_OUT), labelled. Run as root, or as an experiment action:
 #
 #   tools/perf/hcbench.sh linux [LABEL]    build it for Linux (once) and run it on a CPU that runs no hosted CPU
 #   tools/perf/hcbench.sh macos [LABEL]    run it in macOS over the console channel (beringia exec),
@@ -11,7 +11,7 @@
 #   BERINGIA_HCBENCH_ARGS: hcbench's arguments (-q, test names); BERINGIA_HCBENCH_OUT: where the Linux build goes
 #   (default $BERINGIA_BUILD/tools/linux)
 #
-# Build the macOS binary first: tools/macos/build.sh hcbench.
+# Build the macOS binary first: cargo xtask macos hcbench.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -27,11 +27,13 @@ out=${BERINGIA_PERF_OUT:-${rd:+$rd/perf}}
 args=(${BERINGIA_HCBENCH_ARGS:-})
 case $where in
 linux)
-	bin=${BERINGIA_HCBENCH_OUT:-$BERINGIA_BUILD/tools/linux}/hcbench
-	src=$root/tools/macos/hcbench.c
-	if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ]; then
-		mkdir -p "$(dirname "$bin")"
-		cc -O2 -Wall -Wextra -Werror -pthread -o "$bin" "$src"
+	bin=${BERINGIA_HCBENCH_OUT:-$BERINGIA_BUILD/target/release}/hcbench
+	if [ ! -x "$bin" ]; then
+		(cd "$root" && cargo xtask build --release -p beringia-guest-probes --bin hcbench)
+		if [ -n "${BERINGIA_HCBENCH_OUT:-}" ]; then
+			mkdir -p "$BERINGIA_HCBENCH_OUT"
+			cp "$BERINGIA_BUILD/target/release/hcbench" "$bin"
+		fi
 	fi
 	# a Linux CPU that runs no hosted CPU: the last online one but one (fbperf takes the last), as chrome-set does
 	n=$(getconf _NPROCESSORS_ONLN)

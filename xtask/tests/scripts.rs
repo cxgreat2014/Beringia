@@ -940,7 +940,7 @@ mod audio_install {
     #[test]
     fn the_customer_entry_refuses_to_start_without_it() {
         assert!(read("crates/cli/src/desktop/desktop.rs")
-            .contains("return Err(format!(\"no {sound} (as {owner}: tools/audio/hal/build.sh)\"));"));
+            .contains("return Err(format!(\"no {sound} (as {owner}: cargo xtask macos audio-hal)\"));"));
     }
 
     #[test]

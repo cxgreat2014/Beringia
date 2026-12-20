@@ -30,7 +30,8 @@
 //!   (xtask::gpud).
 //! - `windows`: beringia-windows.exe, poke.exe and beringia-relay into $BERINGIA_BUILD/windows (xtask::windows).
 //! - `test-windows`: crates/windows' tests, run on Windows through WSL's interop (xtask::windows).
-//! - `macos`: the Rust programs that run in macOS (beringia-displays-agent) into $BERINGIA_BUILD/macos (xtask::macos).
+//! - `macos [NAME...]`: the Rust programs that run in macOS (displays-agent, chand, fs-mount, audio-hal, capture and
+//!   probe tools) for x86_64-apple-darwin into $BERINGIA_BUILD (xtask::macos).
 //! - `release --version VER [--kernel KVER] [--out DIR]`: the runtime package and beringia-ui.exe with SHA256SUMS, as root
 //! - `release --check PACKAGE`: a runtime package checked as the release pipeline checks it, as root
 //!   (xtask::release, docs/release.md).
@@ -50,7 +51,7 @@ cargo xtask artifacts [--list | --gate NAME | --order NAME...] [--json] | \
 cargo xtask artifacts build [NAME...] [--gate NAME | --names a,b] [--dry-run] | \
 cargo xtask artifacts check (--gate NAME | --need a,b | --all) [--json] | \
 cargo xtask artifacts manifest write|check NAME | cargo xtask artifacts provenance | \
-cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos | cargo xtask release --version VER [--kernel KVER] \
+cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos [NAME...] | cargo xtask release --version VER [--kernel KVER] \
 [--out DIR] | cargo xtask release --check PACKAGE";
 
 fn main() {
@@ -91,7 +92,7 @@ fn main() {
         Some("artifacts") => exit(artifacts(&args[1..])),
         Some("gpud") if args.len() == 1 => exit(xtask::gpud::build(&root())),
         Some("windows") if args.len() == 1 => exit(xtask::windows::build(&root())),
-        Some("macos") if args.len() == 1 => exit(xtask::macos::build(&root())),
+        Some("macos") => exit(xtask::macos::build(&root(), &args[1..])),
         Some("test-windows") if args.len() == 1 => exit(xtask::windows::test(&root())),
         Some("release") => exit(xtask::release::run(&root(), &args[1..])),
         Some("-h" | "--help") => println!("{USAGE}"),

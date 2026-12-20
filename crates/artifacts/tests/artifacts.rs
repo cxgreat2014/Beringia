@@ -118,10 +118,10 @@ const CROSS_INPUTS: [(&str, &[&str]); 2] = [
         &[
             "crates/gpud",
             "crates/gpud-loopclient",
+            "crates/guest-capture",
             "crates/shots",
             "native/include",
             "native/linux/host/include",
-            "tools/macos/capture_ring.c",
             "tests/gpu/kmod",
             "gpu/cpu-metal/src/m2v-bridge/include",
         ],

@@ -156,7 +156,7 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         return Err(format!("no {bundle} (gpu/cpu-metal/scripts/build-bundle.sh)"));
     }
     if !is_exec(&cgprobe) {
-        return Err(format!("no {cgprobe} (tools/macos/build.sh)"));
+        return Err(format!("no {cgprobe} (cargo xtask macos cgprobe)"));
     }
     let mut key = var("BERINGIA_SSH_KEY");
     if !key.is_empty() {
@@ -208,21 +208,21 @@ pub fn chrome(i: &Inputs) -> Result<Chrome, String> {
         );
     } else {
         notes.push(format!(
-            "no {sound} (tools/audio/hal/build.sh): no sound card in this run"
+            "no {sound} (cargo xtask macos audio-hal): no sound card in this run"
         ));
     }
     if is_exec(&chand) {
         patch += &format!(" && \"$BERINGIA_CLI\" image patch chan-daemon {} {mnt}", q(&chand));
     } else {
         notes.push(format!(
-            "no {chand} (tools/beringia/build.sh): no console channel daemon in this run"
+            "no {chand} (cargo xtask macos chand): no console channel daemon in this run"
         ));
     }
     let mut fs_do = Vec::new();
     let drives = var("BERINGIA_FS_DRIVES");
     if !drives.is_empty() {
         if !is_exec(&fsmount) {
-            return Err(format!("no {fsmount} (tools/fs/build.sh)"));
+            return Err(format!("no {fsmount} (cargo xtask macos fs-mount)"));
         }
         let names: Vec<String> = drives
             .split(';')

@@ -10,8 +10,8 @@
 //!   libxnu_m2v_ring.a (crates/gpud-loopclient, feature client): two cargo runs, so that the features stay apart
 //!   (the client's library must not carry the daemon's exported names);
 //! - the C programs that drive the daemon as the guest's Metal API does, against that library or the bridge itself
-//!   (crates/gpud-loopclient/tests/c, xnulinux's t2.c and t3.c), and the capture agent's sender test
-//!   (tools/macos/test/capture_ring_test.c): the programs crates/gpud/scripts/test-loopback.sh, tests/gpu/run.sh and
+//!   (crates/gpud-loopclient/tests/c, xnulinux's t2.c and t3.c), and the Rust capture ring library and sender test
+//!   (crates/guest-capture): the programs crates/gpud/scripts/test-loopback.sh, tests/gpu/run.sh and
 //!   tests/gpu/route-c-chain.sh run.
 use beringia_core::Env;
 use std::path::{Path, PathBuf};
@@ -27,9 +27,10 @@ struct Program {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Link {
-    None,   // nothing of the GPU
-    Ring,   // the loopback client's library: the daemon through the ring (or TCP without XM2V_RING)
-    Bridge, // the bridge itself, in the process
+    None,        // nothing of the GPU
+    Ring,        // the loopback client's library: the daemon through the ring (or TCP without XM2V_RING)
+    Bridge,      // the bridge itself, in the process
+    CaptureRing, // crates/guest-capture's staticlib (bgr_capture_send / bgr_capture_parse)
 }
 
 const TESTS: &str = "crates/gpud-loopclient/tests/c";
@@ -98,18 +99,8 @@ const PROGRAMS: &[Program] = &[
     },
     Program {
         name: "capture-chain-test",
-        sources: &[
-            "@tests/capture_chain_test.c",
-            "tools/macos/capture_ring.c",
-            "@tests/viewer_link2.c",
-        ],
-        link: Link::None,
-        extra: true,
-    },
-    Program {
-        name: "capture-ring-test",
-        sources: &["tools/macos/test/capture_ring_test.c", "tools/macos/capture_ring.c"],
-        link: Link::None,
+        sources: &["@tests/capture_chain_test.c", "@tests/viewer_link2.c"],
+        link: Link::CaptureRing,
         extra: true,
     },
     Program {
@@ -224,11 +215,15 @@ fn try_build(root: &Path) -> Result<(), String> {
     for (what, args) in [
         (
             "beringia-gpud (crates/gpud)",
-            ["-p", "beringia-gpud", "--features", "server"],
+            &["-p", "beringia-gpud", "--features", "server"][..],
         ),
         (
             "libxnu_m2v_ring.a (crates/gpud-loopclient)",
-            ["-p", "beringia-gpud-loopclient", "--features", "client"],
+            &["-p", "beringia-gpud-loopclient", "--features", "client"][..],
+        ),
+        (
+            "beringia-guest-capture (crates/guest-capture)",
+            &["-p", "beringia-guest-capture", "--lib", "--bin", "capture-ring-test"][..],
         ),
     ] {
         log(what);
@@ -247,6 +242,10 @@ fn try_build(root: &Path) -> Result<(), String> {
     let gpud = out.join("beringia-gpud");
     let _ = std::fs::remove_file(&gpud);
     std::fs::copy(release.join("beringia-gpud"), &gpud).map_err(|e| format!("{}: {e}", gpud.display()))?;
+    let capture_test = out.join("capture-ring-test");
+    let _ = std::fs::remove_file(&capture_test);
+    std::fs::copy(release.join("capture-ring-test"), &capture_test)
+        .map_err(|e| format!("{}: {e}", capture_test.display()))?;
     // the bridge beside the programs that load it (their RUNPATH is $ORIGIN): the directory is whole by itself, on
     // this machine and in a release (build/gpud)
     let lib = out.join("libxnu_m2v.so");
@@ -261,14 +260,17 @@ fn try_build(root: &Path) -> Result<(), String> {
     let include = [
         root.join("native/include"),
         root.join("native/linux/host/include"),
-        root.join("tools/macos"),
+        root.join(TESTS),
         root.join("tests/gpu/kmod"),
         remote.clone(),
         root.join("gpu/cpu-metal/src/m2v-bridge/include"),
     ];
-    // a Rust staticlib and the system libraries it needs (cargo rustc -- --print native-static-libs)
+    // Rust staticlibs and the system libraries they need (cargo rustc -- --print native-static-libs)
+    let sys_libs = ["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl"];
     let mut ring = vec![release.join("libxnu_m2v_ring.a").display().to_string()];
-    ring.extend(["-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl"].map(String::from));
+    ring.extend(sys_libs.map(String::from));
+    let mut capture_ring = vec![release.join("libberingia_guest_capture.a").display().to_string()];
+    capture_ring.extend(sys_libs.map(String::from));
     for p in PROGRAMS {
         let mut c = Command::new(&cc);
         // xnulinux's own flags (its build.sh), under which these are kept warning-free
@@ -294,6 +296,9 @@ fn try_build(root: &Path) -> Result<(), String> {
                 c.arg(format!("-L{}", bridge.display()))
                     .arg("-lxnu_m2v")
                     .arg("-Wl,-rpath,$ORIGIN");
+            }
+            Link::CaptureRing => {
+                c.args(&capture_ring);
             }
         }
         c.arg("-lm").arg("-o").arg(out.join(p.name));

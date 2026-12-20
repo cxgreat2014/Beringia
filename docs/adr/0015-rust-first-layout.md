@@ -329,6 +329,23 @@ traceback became `<tool>: <message>` and exit 1 (7 cases), and the runner runs i
 The repository's last Python file is `tools/build/gen_ioaf2_aux.py`: it reads a KDK, and moves when it can be checked
 against one.
 
+## Where things moved (step 7, macOS guest programs, 2026-12-20)
+
+Every program that runs inside macOS (except XNU kexts and `XnuCpuMetal.bundle`, which is step 8) is now a Rust crate
+in the root workspace, cross-compiled for `x86_64-apple-darwin` by `cargo xtask macos [NAME...]` using
+`gpu/cpu-metal/scripts/darwin-cc` (host clang, `BERINGIA_SDK`, `ld64.lld` with ad-hoc signing). Output paths under
+`$BERINGIA_BUILD` stay unchanged so CLI entries, release packaging and tests work without path churn.
+
+| Before | Now |
+|---|---|
+| `tools/beringia/chand.c`, `tools/beringia/build.sh` | `crates/guest-chand` (`beringia-chand`, built by `cargo xtask macos chand` for macOS and `cargo build -p beringia-guest-chand` for Linux tests) |
+| `tools/fs/beringia-mount.c`, `tools/fs/build.sh` | `crates/guest-mount` (`beringia-mount`, built by `cargo xtask macos fs-mount`) |
+| `tools/audio/hal/{BeringiaAudioPlugIn.c,halcore.h,Info.plist,build.sh}`, `xtask/tests/c/halcore.c` | `crates/guest-audio` (`BeringiaAudio.driver` Mach-O `MH_BUNDLE`, built by `cargo xtask macos audio-hal`, plist validated in Rust) |
+| `tools/macos/{beringia-capture.m,capture-probe.m,sck-window.{m,h},capture-start.{c,h},capture_ring.c,test/capture_ring_test.c}`, `xtask/tests/c/capture_start_test.c` | `crates/guest-capture` (`beringia-capture`, `capture-probe`, `capture-ring-test`, and `libberingia_guest_capture.a` linked by `capture-chain-test`; `capture_ring.h` moved to `crates/gpud-loopclient/tests/c/`) |
+| `tools/macos/{redwindow.m,windowlist.c,cgprobe.c,rawimgpatch.c,metaltest.m,gpuring.c,hcbench.c,fbpaint.c}`, `tools/macos/build.sh` | `crates/guest-probes` (built by `cargo xtask macos [NAME...]`) |
+| `tools/macos/{ax-agent.m,ax-probe.m,vdisplay.m,ws-flatten.c,inputprobe.m,launch-app.sh}` | Removed (superseded by `crates/displays-agent` and `crates/guest-probes`) |
+| `tools/init/`, `scripts/ramdisk/` | Archived in `experiments/early-boot/{init,ramdisk}` |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

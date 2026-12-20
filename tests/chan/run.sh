@@ -11,17 +11,17 @@
 # Then it prints the device's counters, checks Linux's log, and unloads the module. The check that a listener of
 # another uid is refused needs root and the socket path, not the device: cargo test -p beringia --test chan as root
 # covers it.
-# Before, as the tree's owner: make -C tests/chan/kmod KDIR=$LINUX_KDIR, tools/beringia/build.sh --linux, and
-# cargo test -p beringia --test chan --no-run.
+# Before, as the tree's owner: make -C tests/chan/kmod KDIR=$LINUX_KDIR,
+# cargo xtask build --release -p beringia-guest-chand, and cargo test -p beringia --test chan --no-run.
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/env.sh"
 [ "$(id -u)" = 0 ] || die "run as root"
 root=$BERINGIA_ROOT
 ko=$root/tests/chan/kmod/beringia_chantest.ko
-daemon=${BERINGIA_CHAND_OUT:-$BERINGIA_BUILD/tools/beringia}/beringia-chand-linux
+daemon=${BERINGIA_CHAND_OUT:-$BERINGIA_BUILD/target/release}/beringia-chand
 owner=$(stat -c %U "$root")
 [ -f "$ko" ] || die "no $ko (make -C tests/chan/kmod KDIR=\$LINUX_KDIR)"
-[ -x "$daemon" ] || die "no $daemon (tools/beringia/build.sh --linux)"
+[ -x "$daemon" ] || die "no $daemon (cargo xtask build --release -p beringia-guest-chand)"
 # beringia_host exports the same functions once it has the channel
 grep -q -E '^beringia_(xnu|host)[0-9]* ' /proc/modules && die "a run is active: the test needs the machine to itself"
 grep -q '^beringia_chantest ' /proc/modules && rmmod beringia_chantest

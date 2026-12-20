@@ -3,7 +3,7 @@
 # CI: the CPU Metal plugin (gpu/cpu-metal) and the remote client (gpu/dxg) cross-compiled for x86_64 macOS on Linux by
 # the repository's own scripts and toolchain path: the host's clang-21 and ld64.lld-21 through
 # gpu/cpu-metal/scripts/darwin-cc, the macOS SDK (BERINGIA_SDK), rustup's x86_64-apple-darwin target. Then the
-# programs that run inside macOS (tools/macos, tools/beringia when present), with the same driver.
+# programs that run inside macOS (cargo xtask macos: crates/guest-* and crates/displays-agent), with the same driver.
 #
 #   scripts/ci/macos-cross.sh
 #
@@ -18,7 +18,7 @@
 #   cctools, whose setup also fetches the SDK); without that toolchain, LLVM's llvm-otool-21 takes its place there, as
 #   build-lavapipe.sh already uses it for meson.
 # Output in $BERINGIA_WORK as the scripts make it: gpu/dist/XnuCpuMetal.bundle, gpu/dzn/remote-client, and
-# $BERINGIA_WORK/ci/macos (tools/macos, tools/beringia).
+# $BERINGIA_WORK/ci/macos (cargo xtask macos).
 set -euo pipefail
 . "$(dirname "$0")/../lib/env.sh"
 root=$BERINGIA_ROOT
@@ -59,13 +59,12 @@ step "$cm/build-lavapipe.sh"
 step "$cm/build-bundle.sh"
 step "$root/gpu/dxg/scripts/build-remote-client.sh"
 mo=$BERINGIA_WORK/ci/macos
-step env BERINGIA_MACOS_OUT="$mo" "$root/tools/macos/build.sh"
-if [ -f "$root/tools/beringia/build.sh" ]; then
-	step env BERINGIA_CHAND_OUT="$mo" "$root/tools/beringia/build.sh"
-fi
+step env BERINGIA_MACOS_OUT="$mo" BERINGIA_CHAND_OUT="$mo" BERINGIA_FSD_OUT="$mo" BERINGIA_AUDIO_OUT="$mo" \
+	cargo xtask macos
 # what came out: Mach-O x86_64, signed
 for f in "$BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal" \
-	"$BERINGIA_WORK/gpu/dzn/remote-client/libxnu_m2v.dylib" "$BERINGIA_WORK/gpu/dzn/remote-client/macos/metaltest" "$mo"/*; do
+	"$BERINGIA_WORK/gpu/dzn/remote-client/libxnu_m2v.dylib" "$BERINGIA_WORK/gpu/dzn/remote-client/macos/metaltest" \
+	"$mo/BeringiaAudio.driver/Contents/MacOS/BeringiaAudio" "$BERINGIA_BUILD/macos/beringia-displays-agent" "$mo"/*; do
 	[ -f "$f" ] || continue
 	file -b "$f" | grep -q 'Mach-O 64-bit x86_64' || die "$f: not an x86_64 Mach-O ($(file -b "$f"))"
 	llvm-otool-21 -l "$f" | grep -q LC_CODE_SIGNATURE || die "$f: not signed"

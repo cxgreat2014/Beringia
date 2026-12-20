@@ -74,26 +74,7 @@ fn plist(rel: &str) -> plist::Dictionary {
         .unwrap()
 }
 
-/// The capture-start retry state machine (tools/macos/capture-start.c), built and run on Linux: a TIMEOUT is retried,
-/// an OK or an ERROR stops at once, attempts < 1 still attempts once.
-mod capture_start {
-    use super::*;
-
-    #[test]
-    fn retries_timeouts_only() {
-        let (ok, out) = build_and_run(
-            "capture_start_test",
-            "capture_start_test.c",
-            "tools/macos",
-            &["tools/macos/capture-start.c"],
-            &["-std=c99", "-Wall", "-Wextra", "-Werror"],
-        );
-        assert!(ok, "{out}");
-        for case in ["ok 1 timeout", "ok 2 timeout", "ok 3 error", "ok 4 zero"] {
-            assert!(out.contains(case), "{out}");
-        }
-    }
-}
+// Capture-start retry state machine tests live in crates/guest-capture/src/start.rs.
 
 /// The guest's disk is read and written past Linux's page cache.
 ///
@@ -277,32 +258,16 @@ mod audio_host {
     }
 }
 
-/// macOS's sound card, tools/audio/hal (docs/superpowers/plans/2026-12-12-sound.md, Task 4): its arithmetic run on
-/// Linux (halcore.h), and what can be checked of the plug-in without macOS.
+/// macOS's sound card, crates/guest-audio (docs/superpowers/plans/2026-12-12-sound.md, Task 4; ADR 0015 step 7):
+/// its arithmetic runs in crates/guest-audio's unit tests, and what can be checked of the plug-in without macOS.
 mod audio_hal {
     use super::*;
 
-    const SRC: &str = "tools/audio/hal/BeringiaAudioPlugIn.c";
-
-    #[test]
-    fn volume_mute_and_the_clock() {
-        let (ok, out) = build_and_run("hal", "halcore.c", "tools/audio/hal", &[], &["-Wall", "-Werror", "-O1"]);
-        assert!(ok);
-        assert_eq!(
-            out.lines().collect::<Vec<_>>(),
-            [
-                "gain 0.0000 0.0251 1.0000 0.0000",
-                "db -64.0 -32.0 0.0 scalar 0.500 0.000",
-                "muted 0 -0 0 0",
-                "full 1 -0.5 0.25 1",
-                "clock ok 1; after 1 s: sample 32768 host 682667666",
-            ]
-        );
-    }
+    const SRC: &str = "crates/guest-audio/src/lib.rs";
 
     #[test]
     fn the_info_plist_makes_it_a_hal_plugin_that_loads_with_the_driver() {
-        let p = plist("tools/audio/hal/Info.plist");
+        let p = plist("crates/guest-audio/Info.plist");
         let strings = |v: &plist::Value| -> Vec<String> {
             v.as_array()
                 .unwrap()
@@ -328,7 +293,7 @@ mod audio_hal {
         let types = p["CFPlugInTypes"].as_dictionary().unwrap();
         assert_eq!(types.len(), 1);
         assert_eq!(strings(&types["443ABAB8-E7B3-491A-B985-BEB9187030DB"]), keys);
-        assert!(read(SRC).contains("void *BeringiaAudio_Create("));
+        assert!(read(SRC).contains("pub unsafe extern \"C\" fn BeringiaAudio_Create("));
         assert_eq!(p["CFBundleExecutable"].as_string(), Some("BeringiaAudio"));
     }
 
@@ -336,10 +301,14 @@ mod audio_hal {
     fn the_user_client_and_its_methods_are_the_kexts() {
         let src = read(SRC);
         let kext = read("native/macos/kexts/BeringiaAudio/BeringiaAudio.cpp");
-        assert!(src.contains("IOServiceMatching(\"BeringiaAudio\")"));
+        assert!(src.contains("IOServiceMatching(c\"BeringiaAudio\".as_ptr())"));
         assert!(kext.contains("{ &BeringiaAudioUserClient::methodWrite,"));
-        assert!(Regex::new(r"#define METHOD_WRITE\s+0\b").unwrap().is_match(&src));
-        assert!(Regex::new(r"#define METHOD_RESET\s+1\b").unwrap().is_match(&src));
+        assert!(Regex::new(r"pub const METHOD_WRITE:\s*u32\s*=\s*0;")
+            .unwrap()
+            .is_match(&src));
+        assert!(Regex::new(r"pub const METHOD_RESET:\s*u32\s*=\s*1;")
+            .unwrap()
+            .is_match(&src));
         assert!(src.contains("4096"));
     }
 
@@ -348,16 +317,16 @@ mod audio_hal {
         let src = read(SRC);
         assert!(src.contains("IOConnectCallMethod("));
         for head in [
-            "static OSStatus hal_start_io(",
-            "static OSStatus hal_stop_io(",
-            "static OSStatus hal_do_io(",
+            "unsafe extern \"C\" fn hal_start_io(",
+            "unsafe extern \"C\" fn hal_stop_io(",
+            "unsafe extern \"C\" fn hal_do_io(",
         ] {
             assert!(src.contains(head), "{head}");
         }
-        let do_io = body(&src, "static OSStatus hal_do_io(");
+        let do_io = body(&src, "unsafe extern \"C\" fn hal_do_io(");
         assert!(do_io.contains("kAudioServerPlugInIOOperationWriteMix"));
         assert!(do_io.contains("g.connection"));
-        assert!(body(&src, "static void driver_close(").contains("g.connection = IO_OBJECT_NULL;"));
+        assert!(src.contains("g.connection = IO_OBJECT_NULL;"));
     }
 
     #[test]
@@ -381,22 +350,24 @@ mod audio_hal {
     #[test]
     fn the_devices_input_streams_are_an_empty_list_not_a_missing_property() {
         let src = read(SRC);
-        let empty = body(&src, "static bool empty_list(");
-        assert!(empty.contains("a->mScope == kAudioObjectPropertyScopeInput"));
+        let empty = body(&src, "pub fn empty_list(");
+        assert!(empty.contains("a.mScope == kAudioObjectPropertyScopeInput"));
         assert!(empty.contains("kAudioDevicePropertyStreams"));
     }
 
     #[test]
     fn a_missing_property_is_logged_in_public() {
         let src = read(SRC);
-        assert!(src.contains("unknown(\"GetPropertyDataSize\", obj, a);"));
-        assert!(src.contains("%{public}s: object %u has no property"));
+        assert!(src.contains("log_unknown(\"GetPropertyDataSize\", obj, addr);"));
+        assert!(src.contains("%{public}s"));
+        assert!(src.contains("{what}: object {obj} has no property"));
     }
 
     #[test]
     fn the_format_is_the_abis() {
         let src = read(SRC);
-        assert!(src.contains("#include \"beringia/abi.h\""));
+        assert!(src
+            .contains("use beringia_abi::{BERINGIA_AUDIO_CHANNELS, BERINGIA_AUDIO_FRAME_BYTES, BERINGIA_AUDIO_RATE};"));
         assert!(src.contains("BERINGIA_AUDIO_RATE"));
         assert!(src.contains("kAudioFormatFlagIsFloat"));
     }

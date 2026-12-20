@@ -9,10 +9,11 @@ which hands it to the desktop's window (`crates/windows/src/sound`). The whole p
 
 ## hal: macOS's end
 
-`hal/` is the sound card inside macOS, `BeringiaAudio.driver`: an AudioServerPlugIn that coreaudiod's driver host
-loads once the kernel driver `native/macos/kexts/BeringiaAudio` has registered its service. It publishes one output device,
-"Beringia Audio" (48 000 Hz, two 32-bit floats a frame), with a volume and a mute control, and passes the mixed
-sound to the driver's user client a page at a time while I/O runs. Its clock is the host's, at exactly 48 000
-frames a second. The arithmetic (volume curve, gain, clock) is `hal/halcore.h`, tested on Linux by
-`xtask/tests/native.rs` (audio_hal). Build it with `tools/audio/hal/build.sh` (the macOS SDK, as the CPU Metal plugin):
+`crates/guest-audio` is the sound card inside macOS, `BeringiaAudio.driver` (migrated from `tools/audio/hal/` in ADR
+0015 step 7): an AudioServerPlugIn that coreaudiod's driver host loads once the kernel driver
+`native/macos/kexts/BeringiaAudio` has registered its service. It publishes one output device, "Beringia Audio" (48 000
+Hz, two 32-bit floats a frame), with a volume and a mute control, and passes the mixed sound to the driver's user client
+a page at a time while I/O runs. Its clock is the host's, at exactly 48 000 frames a second. The arithmetic (volume
+curve, gain, clock) is `crates/guest-audio/src/halcore.rs`, tested on Linux by `cargo test -p beringia-guest-audio` and
+`xtask/tests/native.rs` (audio_hal). Build it with `cargo xtask macos audio-hal`:
 `$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver`, installed at `/Library/Audio/Plug-Ins/HAL/`.

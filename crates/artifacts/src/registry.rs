@@ -78,7 +78,10 @@ pub fn builtin() -> Registry {
                 "patches/xnulinux",
                 "gpu/dxg/src",
                 "gpu/cpu-metal/src/m2v-bridge",
-                "tools/macos",
+                "crates/guest-probes",
+                "xtask/src/macos.rs",
+                "Cargo.toml",
+                "Cargo.lock",
                 "native/include",
                 "native/macos/kexts/BeringiaFramebuffer",
                 "scripts/lib/env.sh",
@@ -112,6 +115,7 @@ pub fn builtin() -> Registry {
             &[
                 "crates/gpud",
                 "crates/gpud-loopclient",
+                "crates/guest-capture",
                 "crates/wire",
                 "crates/abi",
                 "crates/core",
@@ -121,9 +125,6 @@ pub fn builtin() -> Registry {
                 "Cargo.lock",
                 "native/include",
                 "native/linux/host/include",
-                "tools/macos/capture_ring.c",
-                "tools/macos/capture_ring.h",
-                "tools/macos/test",
                 "tests/gpu/kmod",
                 "gpu/cpu-metal/src/m2v-bridge/include",
                 "gpu/dxg/scripts/xnulinux.sh",
@@ -138,8 +139,9 @@ pub fn builtin() -> Registry {
         artifact(
             "macos",
             &[
-                "bash",
-                "tools/macos/build.sh",
+                "cargo",
+                "xtask",
+                "macos",
                 "capture-probe",
                 "redwindow",
                 "beringia-capture",
@@ -156,41 +158,72 @@ pub fn builtin() -> Registry {
                 "cgprobe",
             ],
             &[
-                "tools/macos",
-                "tools/macos/build.sh",
+                "crates/guest-capture",
+                "crates/guest-probes",
+                "crates/abi",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
                 "native/include",
-                "native/macos/kexts/BeringiaFramebuffer",
                 "scripts/lib/env.sh",
             ],
             "{build}/tools/macos",
             &[],
         ),
-        // macOS's sound card (tools/audio/hal): the desktop and the display acceptance test copy it into the run's disk
-        // when it is there and go on without sound when it is not; a release ships it built
+        // macOS's sound card (crates/guest-audio): the desktop and the display acceptance test copy it into the run's
+        // disk when it is there and go on without sound when it is not; a release ships it built
         artifact(
             "audio-hal",
-            &["bash", "tools/audio/hal/build.sh"],
+            &["cargo", "xtask", "macos", "audio-hal"],
             &["BeringiaAudio.driver"],
-            &["tools/audio/hal", "native/include", "scripts/lib/env.sh"],
+            &[
+                "crates/guest-audio",
+                "crates/abi",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
+                "native/include",
+                "scripts/lib/env.sh",
+            ],
             "{build}/tools/audio",
             &[],
         ),
-        // the console channel's daemon in macOS (tools/beringia; its Linux build, --linux, is for tests/chan only): the
-        // desktop, beringia demo chrome and the cryptex step write it into the disk; a release ships it built
+        // the console channel's daemon in macOS (crates/guest-chand): the desktop, beringia demo chrome and the
+        // cryptex step write it into the disk; a release ships it built
         artifact(
             "chand",
-            &["bash", "tools/beringia/build.sh"],
+            &["cargo", "xtask", "macos", "chand"],
             &["beringia-chand"],
-            &["tools/beringia", "native/include", "scripts/lib/env.sh"],
+            &[
+                "crates/guest-chand",
+                "crates/abi",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
+                "native/include",
+                "scripts/lib/env.sh",
+            ],
             "{build}/tools/beringia",
             &[],
         ),
-        // BeringiaFS's mount helper in macOS (tools/fs): beringia demo chrome writes it into the disk
+        // BeringiaFS's mount helper in macOS (crates/guest-mount): beringia demo chrome writes it into the disk
         artifact(
             "fs-mount",
-            &["bash", "tools/fs/build.sh"],
+            &["cargo", "xtask", "macos", "fs-mount"],
             &["beringia-mount"],
-            &["tools/fs", "native/include", "scripts/lib/env.sh"],
+            &[
+                "crates/guest-mount",
+                "crates/abi",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
+                "native/include",
+                "scripts/lib/env.sh",
+            ],
             "{build}/fs",
             &[],
         ),
@@ -199,7 +232,7 @@ pub fn builtin() -> Registry {
         // ships it built
         artifact(
             "displays-agent",
-            &["cargo", "xtask", "macos"],
+            &["cargo", "xtask", "macos", "displays-agent"],
             &["beringia-displays-agent"],
             &[
                 "crates/displays-agent",

@@ -10,9 +10,9 @@ BeringiaFS shows Windows drives, or folders on them, as macOS volumes at `/Volum
 | `BeringiaFS.kext` | `native/macos/kexts/BeringiaFS` | The file system `beringiafs` in macOS: vnode operations, each a FUSE request on a ring in XNU's RAM (calls 44-46) |
 | `/dev/beringia-fs` | `native/linux/host/fs.c` | The ring as a byte stream for the server (instance 1: `/dev/beringia-fs1`) |
 | `beringia-fsd` | `crates/fsd` ([README](../../crates/fsd/README.md)) | The Linux server: carries out each request on the drvfs folder, as the folder's owner, never root (`cargo xtask build --release`: `$BERINGIA_FSD`) |
-| `beringia-mount` | `tools/fs/beringia-mount.c` | macOS's mount helper: mounts the drives at boot, unmounts them at the shutdown (`beringia image patch fs-mount` installs it) |
+| `beringia-mount` | `crates/guest-mount` | macOS's mount helper (replaced `tools/fs/beringia-mount.c` in migration step 7): mounts the drives at boot, unmounts them at the shutdown (`beringia image patch fs-mount` installs it) |
 | `beringia-fs.sh` | `tools/fs/beringia-fs.sh` | Starts the server for a run (`up`, `down`, `status`) |
-| `build.sh` | `tools/fs/build.sh` | Builds the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
+| `cargo xtask macos fs-mount` | `xtask/src/macos.rs` | Builds the mount helper (macOS) into `$BERINGIA_BUILD/fs` (or `$BERINGIA_FSD_OUT`) |
 
 The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by name), in
 `native/include/beringia/bfs.h`; the ring is ADR 0008's layout (`native/include/beringia/abi.h`).
@@ -39,7 +39,7 @@ The protocol is FUSE 7.31 for the operations used, plus `BFS_ATTACH` (a drive by
 ## Use
 
 ```sh
-cargo xtask build --release; tools/fs/build.sh       # once: the server, then the mount helper
+cargo xtask build --release; cargo xtask macos fs-mount  # once: the server, then the mount helper
 mkdir /mnt/c/Users/me/Desktop/shared                 # a folder to show to macOS
 sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' beringia demo chrome
 beringia exec ls -la /Volumes/C       # macOS sees it (or Finder: /Volumes/C)

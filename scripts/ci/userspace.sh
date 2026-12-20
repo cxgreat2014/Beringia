@@ -8,15 +8,14 @@
 #   tested in Rust: cargo test -p beringia-gpud --test ring, CI's rust job).
 # - gpu/dxg/test/ring (the macOS client's ring transport against a stand-in kext and daemon), when the tree has it: its
 #   own run.sh, which builds a sanitized variant itself.
-# - the console channel's tests (cargo test -p beringia --test chan: the CLI and its multiplexer over a Unix socket),
-#   with beringia-chand built sanitized.
+# - the console channel's tests (cargo test -p beringia --test chan: the CLI, its multiplexer and crates/guest-chand
+#   over a Unix socket).
 # Each part prints PASS, FAIL or SKIP; the exit status is the number of failures.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 export ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 fails=0
 res() { printf '%-4s %-28s %s\n' "$1" "$2" "${3:-}"; [ "$1" != FAIL ] || fails=$((fails + 1)); }
@@ -42,17 +41,9 @@ else
 	res SKIP dxg-ring "no gpu/dxg/test/ring in this tree"
 fi
 
-# ---- the console channel (crates/cli/tests/chan.rs) against beringia-chand sanitized
-if [ -f crates/cli/tests/chan.rs ] && [ -f tools/beringia/chand.c ]; then
-	# build.sh takes CC as one word: the sanitizer flags go in a wrapper
-	printf '#!/bin/sh\nexec %s %s "$@"\n' "$cc" "${san[*]}" > "$out/cc-san"
-	chmod +x "$out/cc-san"
-	if CC=$out/cc-san BERINGIA_CHAND_OUT="$out/chand" bash tools/beringia/build.sh --linux > "$out/chand-build.log" 2>&1; then
-		run chan-loopback "$out/chan-loopback.log" env BERINGIA_TEST_CHAND="$out/chand/beringia-chand-linux" \
-			timeout 900 cargo test -q -p beringia --test chan
-	else
-		res FAIL chan-loopback "building beringia-chand: $(tail -2 "$out/chand-build.log" | tr '\n' ' ')"
-	fi
+# ---- the console channel (crates/cli/tests/chan.rs) against crates/guest-chand
+if [ -f crates/cli/tests/chan.rs ] && [ -f crates/guest-chand/src/main.rs ]; then
+	run chan-loopback "$out/chan-loopback.log" timeout 900 cargo test -q -p beringia --test chan
 else
 	res SKIP chan-loopback "no crates/cli/tests/chan.rs in this tree"
 fi
