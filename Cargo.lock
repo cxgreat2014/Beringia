@@ -705,6 +705,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-guest-probes"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+]
+
+[[package]]
 name = "beringia-icon"
 version = "0.1.0"
 

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-guest-probes: the macOS bring-up probes, test windows and helpers (replaces tools/macos/*.{c,m},
+# migration step 7). `hcbench` also builds and runs on Linux so host and guest can be compared directly.
+[package]
+name = "beringia-guest-probes"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[[bin]]
+name = "redwindow"
+path = "src/bin/redwindow.rs"
+
+[[bin]]
+name = "windowlist"
+path = "src/bin/windowlist.rs"
+
+[[bin]]
+name = "cgprobe"
+path = "src/bin/cgprobe.rs"
+
+[[bin]]
+name = "rawimgpatch"
+path = "src/bin/rawimgpatch.rs"
+
+[[bin]]
+name = "metaltest"
+path = "src/bin/metaltest.rs"
+
+[[bin]]
+name = "gpuring"
+path = "src/bin/gpuring.rs"
+
+[[bin]]
+name = "hcbench"
+path = "src/bin/hcbench.rs"
+
+[[bin]]
+name = "fbpaint"
+path = "src/bin/fbpaint.rs"
+
+[dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+beringia-abi = { path = "../abi" }
+block2 = "0.6"
+objc2 = "0.6"
