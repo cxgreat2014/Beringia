@@ -679,6 +679,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-guest-capture"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "beringia-wire",
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+]
+
+[[package]]
 name = "beringia-guest-chand"
 version = "0.1.0"
 dependencies = [

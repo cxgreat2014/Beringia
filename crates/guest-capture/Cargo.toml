@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-guest-capture: the Route C capture ring producer, capture-probe and beringia-capture
+# (docs/research/2026-12-05-route-c-v1-acceptance.md). Replaces tools/macos/{beringia-capture.m,
+# capture-probe.m,sck-window.{m,h},capture-start.{c,h},capture_ring.{c,h},test/capture_ring_test.c}
+# (migration step 7).
+[package]
+name = "beringia-guest-capture"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "capture-ring-test"
+path = "src/bin/capture-ring-test.rs"
+
+[[bin]]
+name = "capture-probe"
+path = "src/bin/capture-probe.rs"
+
+[[bin]]
+name = "beringia-capture"
+path = "src/bin/beringia-capture.rs"
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+beringia-wire = { path = "../wire" }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
