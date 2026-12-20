@@ -99,10 +99,15 @@ pub struct Xm2vArgumentEncoder {
     _unused: [u8; 0],
 }
 pub type Xm2vDeallocatorFn = ::core::option::Option<
-    unsafe extern "C" fn(ptr: *mut ::core::ffi::c_void, length: u64, ctx: *mut ::core::ffi::c_void),
+    unsafe extern "C" fn(
+        ptr: *mut ::core::ffi::c_void,
+        length: u64,
+        ctx: *mut ::core::ffi::c_void,
+    ),
 >;
-pub type Xm2vSharedEventNotifyFn =
-    ::core::option::Option<unsafe extern "C" fn(ctx: *mut ::core::ffi::c_void, value: u64)>;
+pub type Xm2vSharedEventNotifyFn = ::core::option::Option<
+    unsafe extern "C" fn(ctx: *mut ::core::ffi::c_void, value: u64),
+>;
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct Xm2vTextureDesc {
@@ -120,21 +125,39 @@ pub struct Xm2vTextureDesc {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vTextureDesc"][::core::mem::size_of::<Xm2vTextureDesc>() - 80usize];
-    ["Alignment of Xm2vTextureDesc"][::core::mem::align_of::<Xm2vTextureDesc>() - 8usize];
-    ["Offset of field: Xm2vTextureDesc::texture_type"][::core::mem::offset_of!(Xm2vTextureDesc, texture_type) - 0usize];
-    ["Offset of field: Xm2vTextureDesc::pixel_format"][::core::mem::offset_of!(Xm2vTextureDesc, pixel_format) - 8usize];
-    ["Offset of field: Xm2vTextureDesc::width"][::core::mem::offset_of!(Xm2vTextureDesc, width) - 16usize];
-    ["Offset of field: Xm2vTextureDesc::height"][::core::mem::offset_of!(Xm2vTextureDesc, height) - 24usize];
-    ["Offset of field: Xm2vTextureDesc::depth"][::core::mem::offset_of!(Xm2vTextureDesc, depth) - 32usize];
-    ["Offset of field: Xm2vTextureDesc::mipmap_level_count"]
-        [::core::mem::offset_of!(Xm2vTextureDesc, mipmap_level_count) - 40usize];
-    ["Offset of field: Xm2vTextureDesc::sample_count"]
-        [::core::mem::offset_of!(Xm2vTextureDesc, sample_count) - 48usize];
-    ["Offset of field: Xm2vTextureDesc::array_length"]
-        [::core::mem::offset_of!(Xm2vTextureDesc, array_length) - 56usize];
-    ["Offset of field: Xm2vTextureDesc::resource_options"]
-        [::core::mem::offset_of!(Xm2vTextureDesc, resource_options) - 64usize];
-    ["Offset of field: Xm2vTextureDesc::usage"][::core::mem::offset_of!(Xm2vTextureDesc, usage) - 72usize];
+    [
+        "Alignment of Xm2vTextureDesc",
+    ][::core::mem::align_of::<Xm2vTextureDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vTextureDesc::texture_type",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, texture_type) - 0usize];
+    [
+        "Offset of field: Xm2vTextureDesc::pixel_format",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, pixel_format) - 8usize];
+    [
+        "Offset of field: Xm2vTextureDesc::width",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, width) - 16usize];
+    [
+        "Offset of field: Xm2vTextureDesc::height",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, height) - 24usize];
+    [
+        "Offset of field: Xm2vTextureDesc::depth",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, depth) - 32usize];
+    [
+        "Offset of field: Xm2vTextureDesc::mipmap_level_count",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, mipmap_level_count) - 40usize];
+    [
+        "Offset of field: Xm2vTextureDesc::sample_count",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, sample_count) - 48usize];
+    [
+        "Offset of field: Xm2vTextureDesc::array_length",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, array_length) - 56usize];
+    [
+        "Offset of field: Xm2vTextureDesc::resource_options",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, resource_options) - 64usize];
+    [
+        "Offset of field: Xm2vTextureDesc::usage",
+    ][::core::mem::offset_of!(Xm2vTextureDesc, usage) - 72usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -151,26 +174,39 @@ pub struct Xm2vColorAttachmentDesc {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vColorAttachmentDesc"][::core::mem::size_of::<Xm2vColorAttachmentDesc>() - 72usize];
-    ["Alignment of Xm2vColorAttachmentDesc"][::core::mem::align_of::<Xm2vColorAttachmentDesc>() - 8usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::pixel_format"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, pixel_format) - 0usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::blending_enabled"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, blending_enabled) - 8usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::rgb_blend_op"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, rgb_blend_op) - 16usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::alpha_blend_op"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, alpha_blend_op) - 24usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::src_rgb_blend"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, src_rgb_blend) - 32usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::dst_rgb_blend"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, dst_rgb_blend) - 40usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::src_alpha_blend"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, src_alpha_blend) - 48usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::dst_alpha_blend"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, dst_alpha_blend) - 56usize];
-    ["Offset of field: Xm2vColorAttachmentDesc::write_mask"]
-        [::core::mem::offset_of!(Xm2vColorAttachmentDesc, write_mask) - 64usize];
+    [
+        "Size of Xm2vColorAttachmentDesc",
+    ][::core::mem::size_of::<Xm2vColorAttachmentDesc>() - 72usize];
+    [
+        "Alignment of Xm2vColorAttachmentDesc",
+    ][::core::mem::align_of::<Xm2vColorAttachmentDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::pixel_format",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, pixel_format) - 0usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::blending_enabled",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, blending_enabled) - 8usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::rgb_blend_op",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, rgb_blend_op) - 16usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::alpha_blend_op",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, alpha_blend_op) - 24usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::src_rgb_blend",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, src_rgb_blend) - 32usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::dst_rgb_blend",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, dst_rgb_blend) - 40usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::src_alpha_blend",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, src_alpha_blend) - 48usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::dst_alpha_blend",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, dst_alpha_blend) - 56usize];
+    [
+        "Offset of field: Xm2vColorAttachmentDesc::write_mask",
+    ][::core::mem::offset_of!(Xm2vColorAttachmentDesc, write_mask) - 64usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -182,13 +218,24 @@ pub struct Xm2vVertexAttribute {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vVertexAttribute"][::core::mem::size_of::<Xm2vVertexAttribute>() - 24usize];
-    ["Alignment of Xm2vVertexAttribute"][::core::mem::align_of::<Xm2vVertexAttribute>() - 8usize];
-    ["Offset of field: Xm2vVertexAttribute::index"][::core::mem::offset_of!(Xm2vVertexAttribute, index) - 0usize];
-    ["Offset of field: Xm2vVertexAttribute::format"][::core::mem::offset_of!(Xm2vVertexAttribute, format) - 8usize];
-    ["Offset of field: Xm2vVertexAttribute::offset"][::core::mem::offset_of!(Xm2vVertexAttribute, offset) - 16usize];
-    ["Offset of field: Xm2vVertexAttribute::buffer_index"]
-        [::core::mem::offset_of!(Xm2vVertexAttribute, buffer_index) - 20usize];
+    [
+        "Size of Xm2vVertexAttribute",
+    ][::core::mem::size_of::<Xm2vVertexAttribute>() - 24usize];
+    [
+        "Alignment of Xm2vVertexAttribute",
+    ][::core::mem::align_of::<Xm2vVertexAttribute>() - 8usize];
+    [
+        "Offset of field: Xm2vVertexAttribute::index",
+    ][::core::mem::offset_of!(Xm2vVertexAttribute, index) - 0usize];
+    [
+        "Offset of field: Xm2vVertexAttribute::format",
+    ][::core::mem::offset_of!(Xm2vVertexAttribute, format) - 8usize];
+    [
+        "Offset of field: Xm2vVertexAttribute::offset",
+    ][::core::mem::offset_of!(Xm2vVertexAttribute, offset) - 16usize];
+    [
+        "Offset of field: Xm2vVertexAttribute::buffer_index",
+    ][::core::mem::offset_of!(Xm2vVertexAttribute, buffer_index) - 20usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -202,14 +249,24 @@ pub struct Xm2vVertexLayout {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vVertexLayout"][::core::mem::size_of::<Xm2vVertexLayout>() - 32usize];
-    ["Alignment of Xm2vVertexLayout"][::core::mem::align_of::<Xm2vVertexLayout>() - 8usize];
-    ["Offset of field: Xm2vVertexLayout::index"][::core::mem::offset_of!(Xm2vVertexLayout, index) - 0usize];
-    ["Offset of field: Xm2vVertexLayout::stride"][::core::mem::offset_of!(Xm2vVertexLayout, stride) - 8usize];
-    ["Offset of field: Xm2vVertexLayout::step_function"]
-        [::core::mem::offset_of!(Xm2vVertexLayout, step_function) - 16usize];
-    ["Offset of field: Xm2vVertexLayout::step_rate"][::core::mem::offset_of!(Xm2vVertexLayout, step_rate) - 24usize];
-    ["Offset of field: Xm2vVertexLayout::dynamic_stride"]
-        [::core::mem::offset_of!(Xm2vVertexLayout, dynamic_stride) - 28usize];
+    [
+        "Alignment of Xm2vVertexLayout",
+    ][::core::mem::align_of::<Xm2vVertexLayout>() - 8usize];
+    [
+        "Offset of field: Xm2vVertexLayout::index",
+    ][::core::mem::offset_of!(Xm2vVertexLayout, index) - 0usize];
+    [
+        "Offset of field: Xm2vVertexLayout::stride",
+    ][::core::mem::offset_of!(Xm2vVertexLayout, stride) - 8usize];
+    [
+        "Offset of field: Xm2vVertexLayout::step_function",
+    ][::core::mem::offset_of!(Xm2vVertexLayout, step_function) - 16usize];
+    [
+        "Offset of field: Xm2vVertexLayout::step_rate",
+    ][::core::mem::offset_of!(Xm2vVertexLayout, step_rate) - 24usize];
+    [
+        "Offset of field: Xm2vVertexLayout::dynamic_stride",
+    ][::core::mem::offset_of!(Xm2vVertexLayout, dynamic_stride) - 28usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -221,13 +278,24 @@ pub struct Xm2vStageInAttribute {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vStageInAttribute"][::core::mem::size_of::<Xm2vStageInAttribute>() - 16usize];
-    ["Alignment of Xm2vStageInAttribute"][::core::mem::align_of::<Xm2vStageInAttribute>() - 4usize];
-    ["Offset of field: Xm2vStageInAttribute::index"][::core::mem::offset_of!(Xm2vStageInAttribute, index) - 0usize];
-    ["Offset of field: Xm2vStageInAttribute::format"][::core::mem::offset_of!(Xm2vStageInAttribute, format) - 4usize];
-    ["Offset of field: Xm2vStageInAttribute::offset"][::core::mem::offset_of!(Xm2vStageInAttribute, offset) - 8usize];
-    ["Offset of field: Xm2vStageInAttribute::buffer_index"]
-        [::core::mem::offset_of!(Xm2vStageInAttribute, buffer_index) - 12usize];
+    [
+        "Size of Xm2vStageInAttribute",
+    ][::core::mem::size_of::<Xm2vStageInAttribute>() - 16usize];
+    [
+        "Alignment of Xm2vStageInAttribute",
+    ][::core::mem::align_of::<Xm2vStageInAttribute>() - 4usize];
+    [
+        "Offset of field: Xm2vStageInAttribute::index",
+    ][::core::mem::offset_of!(Xm2vStageInAttribute, index) - 0usize];
+    [
+        "Offset of field: Xm2vStageInAttribute::format",
+    ][::core::mem::offset_of!(Xm2vStageInAttribute, format) - 4usize];
+    [
+        "Offset of field: Xm2vStageInAttribute::offset",
+    ][::core::mem::offset_of!(Xm2vStageInAttribute, offset) - 8usize];
+    [
+        "Offset of field: Xm2vStageInAttribute::buffer_index",
+    ][::core::mem::offset_of!(Xm2vStageInAttribute, buffer_index) - 12usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -240,12 +308,21 @@ pub struct Xm2vStageInLayout {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vStageInLayout"][::core::mem::size_of::<Xm2vStageInLayout>() - 16usize];
-    ["Alignment of Xm2vStageInLayout"][::core::mem::align_of::<Xm2vStageInLayout>() - 4usize];
-    ["Offset of field: Xm2vStageInLayout::index"][::core::mem::offset_of!(Xm2vStageInLayout, index) - 0usize];
-    ["Offset of field: Xm2vStageInLayout::stride"][::core::mem::offset_of!(Xm2vStageInLayout, stride) - 4usize];
-    ["Offset of field: Xm2vStageInLayout::step_function"]
-        [::core::mem::offset_of!(Xm2vStageInLayout, step_function) - 8usize];
-    ["Offset of field: Xm2vStageInLayout::step_rate"][::core::mem::offset_of!(Xm2vStageInLayout, step_rate) - 12usize];
+    [
+        "Alignment of Xm2vStageInLayout",
+    ][::core::mem::align_of::<Xm2vStageInLayout>() - 4usize];
+    [
+        "Offset of field: Xm2vStageInLayout::index",
+    ][::core::mem::offset_of!(Xm2vStageInLayout, index) - 0usize];
+    [
+        "Offset of field: Xm2vStageInLayout::stride",
+    ][::core::mem::offset_of!(Xm2vStageInLayout, stride) - 4usize];
+    [
+        "Offset of field: Xm2vStageInLayout::step_function",
+    ][::core::mem::offset_of!(Xm2vStageInLayout, step_function) - 8usize];
+    [
+        "Offset of field: Xm2vStageInLayout::step_rate",
+    ][::core::mem::offset_of!(Xm2vStageInLayout, step_rate) - 12usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -260,15 +337,27 @@ pub struct Xm2vStageInDesc {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vStageInDesc"][::core::mem::size_of::<Xm2vStageInDesc>() - 1008usize];
-    ["Alignment of Xm2vStageInDesc"][::core::mem::align_of::<Xm2vStageInDesc>() - 4usize];
-    ["Offset of field: Xm2vStageInDesc::attribute_count"]
-        [::core::mem::offset_of!(Xm2vStageInDesc, attribute_count) - 0usize];
-    ["Offset of field: Xm2vStageInDesc::layout_count"][::core::mem::offset_of!(Xm2vStageInDesc, layout_count) - 4usize];
-    ["Offset of field: Xm2vStageInDesc::index_type"][::core::mem::offset_of!(Xm2vStageInDesc, index_type) - 8usize];
-    ["Offset of field: Xm2vStageInDesc::index_buffer_index"]
-        [::core::mem::offset_of!(Xm2vStageInDesc, index_buffer_index) - 12usize];
-    ["Offset of field: Xm2vStageInDesc::attributes"][::core::mem::offset_of!(Xm2vStageInDesc, attributes) - 16usize];
-    ["Offset of field: Xm2vStageInDesc::layouts"][::core::mem::offset_of!(Xm2vStageInDesc, layouts) - 512usize];
+    [
+        "Alignment of Xm2vStageInDesc",
+    ][::core::mem::align_of::<Xm2vStageInDesc>() - 4usize];
+    [
+        "Offset of field: Xm2vStageInDesc::attribute_count",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, attribute_count) - 0usize];
+    [
+        "Offset of field: Xm2vStageInDesc::layout_count",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, layout_count) - 4usize];
+    [
+        "Offset of field: Xm2vStageInDesc::index_type",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, index_type) - 8usize];
+    [
+        "Offset of field: Xm2vStageInDesc::index_buffer_index",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, index_buffer_index) - 12usize];
+    [
+        "Offset of field: Xm2vStageInDesc::attributes",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, attributes) - 16usize];
+    [
+        "Offset of field: Xm2vStageInDesc::layouts",
+    ][::core::mem::offset_of!(Xm2vStageInDesc, layouts) - 512usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -284,23 +373,36 @@ pub struct Xm2vTessellationDesc {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vTessellationDesc"][::core::mem::size_of::<Xm2vTessellationDesc>() - 32usize];
-    ["Alignment of Xm2vTessellationDesc"][::core::mem::align_of::<Xm2vTessellationDesc>() - 4usize];
-    ["Offset of field: Xm2vTessellationDesc::present"][::core::mem::offset_of!(Xm2vTessellationDesc, present) - 0usize];
-    ["Offset of field: Xm2vTessellationDesc::max_tessellation_factor"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, max_tessellation_factor) - 4usize];
-    ["Offset of field: Xm2vTessellationDesc::partition_mode"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, partition_mode) - 8usize];
-    ["Offset of field: Xm2vTessellationDesc::factor_format"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, factor_format) - 12usize];
-    ["Offset of field: Xm2vTessellationDesc::factor_step_function"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, factor_step_function) - 16usize];
-    ["Offset of field: Xm2vTessellationDesc::output_winding_order"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, output_winding_order) - 20usize];
-    ["Offset of field: Xm2vTessellationDesc::control_point_index_type"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, control_point_index_type) - 24usize];
-    ["Offset of field: Xm2vTessellationDesc::factor_scale_enabled"]
-        [::core::mem::offset_of!(Xm2vTessellationDesc, factor_scale_enabled) - 28usize];
+    [
+        "Size of Xm2vTessellationDesc",
+    ][::core::mem::size_of::<Xm2vTessellationDesc>() - 32usize];
+    [
+        "Alignment of Xm2vTessellationDesc",
+    ][::core::mem::align_of::<Xm2vTessellationDesc>() - 4usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::present",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, present) - 0usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::max_tessellation_factor",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, max_tessellation_factor) - 4usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::partition_mode",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, partition_mode) - 8usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_format",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_format) - 12usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_step_function",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_step_function) - 16usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::output_winding_order",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, output_winding_order) - 20usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::control_point_index_type",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, control_point_index_type) - 24usize];
+    [
+        "Offset of field: Xm2vTessellationDesc::factor_scale_enabled",
+    ][::core::mem::offset_of!(Xm2vTessellationDesc, factor_scale_enabled) - 28usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -328,48 +430,85 @@ pub struct Xm2vRenderPipelineDesc {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vRenderPipelineDesc"][::core::mem::size_of::<Xm2vRenderPipelineDesc>() - 752usize];
-    ["Alignment of Xm2vRenderPipelineDesc"][::core::mem::align_of::<Xm2vRenderPipelineDesc>() - 8usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_function"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_function) - 0usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::fragment_function"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_function) - 8usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::color_attachment_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, color_attachment_count) - 16usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::color_attachments"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, color_attachments) - 24usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::depth_attachment_pixel_format"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, depth_attachment_pixel_format) - 600usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::stencil_attachment_pixel_format"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, stencil_attachment_pixel_format) - 608usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::sample_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, sample_count) - 616usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_linked_functions"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_linked_functions) - 624usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_linked_function_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_linked_function_count) - 632usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_private_linked_functions"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_private_linked_functions) - 640usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_private_linked_function_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_private_linked_function_count) - 648usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::fragment_linked_functions"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_linked_functions) - 656usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::fragment_linked_function_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_linked_function_count) - 664usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::fragment_private_linked_functions"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_private_linked_functions) - 672usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::fragment_private_linked_function_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_private_linked_function_count) - 680usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_attributes"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_attributes) - 688usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_attribute_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_attribute_count) - 696usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_layouts"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_layouts) - 704usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::vertex_layout_count"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_layout_count) - 712usize];
-    ["Offset of field: Xm2vRenderPipelineDesc::tessellation"]
-        [::core::mem::offset_of!(Xm2vRenderPipelineDesc, tessellation) - 716usize];
+    [
+        "Size of Xm2vRenderPipelineDesc",
+    ][::core::mem::size_of::<Xm2vRenderPipelineDesc>() - 752usize];
+    [
+        "Alignment of Xm2vRenderPipelineDesc",
+    ][::core::mem::align_of::<Xm2vRenderPipelineDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_function",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_function) - 0usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::fragment_function",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_function) - 8usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::color_attachment_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, color_attachment_count) - 16usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::color_attachments",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, color_attachments) - 24usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::depth_attachment_pixel_format",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, depth_attachment_pixel_format)
+        - 600usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::stencil_attachment_pixel_format",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, stencil_attachment_pixel_format)
+        - 608usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::sample_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, sample_count) - 616usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_linked_functions",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_linked_functions)
+        - 624usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_linked_function_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_linked_function_count)
+        - 632usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_private_linked_functions",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_private_linked_functions)
+        - 640usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_private_linked_function_count",
+    ][::core::mem::offset_of!(
+        Xm2vRenderPipelineDesc, vertex_private_linked_function_count
+    ) - 648usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::fragment_linked_functions",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_linked_functions)
+        - 656usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::fragment_linked_function_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_linked_function_count)
+        - 664usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::fragment_private_linked_functions",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, fragment_private_linked_functions)
+        - 672usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::fragment_private_linked_function_count",
+    ][::core::mem::offset_of!(
+        Xm2vRenderPipelineDesc, fragment_private_linked_function_count
+    ) - 680usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_attributes",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_attributes) - 688usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_attribute_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_attribute_count)
+        - 696usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_layouts",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_layouts) - 704usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::vertex_layout_count",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, vertex_layout_count) - 712usize];
+    [
+        "Offset of field: Xm2vRenderPipelineDesc::tessellation",
+    ][::core::mem::offset_of!(Xm2vRenderPipelineDesc, tessellation) - 716usize];
 };
 impl Default for Xm2vRenderPipelineDesc {
     fn default() -> Self {
@@ -395,26 +534,39 @@ pub struct Xm2vRenderPassColorAttachment {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vRenderPassColorAttachment"][::core::mem::size_of::<Xm2vRenderPassColorAttachment>() - 72usize];
-    ["Alignment of Xm2vRenderPassColorAttachment"][::core::mem::align_of::<Xm2vRenderPassColorAttachment>() - 8usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::texture"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, texture) - 0usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::level"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, level) - 8usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::slice"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, slice) - 16usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::load_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, load_action) - 24usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::store_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, store_action) - 32usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::clear_r"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_r) - 40usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::clear_g"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_g) - 48usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::clear_b"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_b) - 56usize];
-    ["Offset of field: Xm2vRenderPassColorAttachment::clear_a"]
-        [::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_a) - 64usize];
+    [
+        "Size of Xm2vRenderPassColorAttachment",
+    ][::core::mem::size_of::<Xm2vRenderPassColorAttachment>() - 72usize];
+    [
+        "Alignment of Xm2vRenderPassColorAttachment",
+    ][::core::mem::align_of::<Xm2vRenderPassColorAttachment>() - 8usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::texture",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, texture) - 0usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::level",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, level) - 8usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::slice",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, slice) - 16usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::load_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, load_action) - 24usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::store_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, store_action) - 32usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::clear_r",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_r) - 40usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::clear_g",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_g) - 48usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::clear_b",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_b) - 56usize];
+    [
+        "Offset of field: Xm2vRenderPassColorAttachment::clear_a",
+    ][::core::mem::offset_of!(Xm2vRenderPassColorAttachment, clear_a) - 64usize];
 };
 impl Default for Xm2vRenderPassColorAttachment {
     fn default() -> Self {
@@ -441,28 +593,42 @@ pub struct Xm2vRenderPassDesc {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vRenderPassDesc"][::core::mem::size_of::<Xm2vRenderPassDesc>() - 648usize];
-    ["Alignment of Xm2vRenderPassDesc"][::core::mem::align_of::<Xm2vRenderPassDesc>() - 8usize];
-    ["Offset of field: Xm2vRenderPassDesc::color_attachment_count"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, color_attachment_count) - 0usize];
-    ["Offset of field: Xm2vRenderPassDesc::color_attachments"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, color_attachments) - 8usize];
-    ["Offset of field: Xm2vRenderPassDesc::depth_texture"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, depth_texture) - 584usize];
-    ["Offset of field: Xm2vRenderPassDesc::depth_load_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, depth_load_action) - 592usize];
-    ["Offset of field: Xm2vRenderPassDesc::depth_store_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, depth_store_action) - 600usize];
-    ["Offset of field: Xm2vRenderPassDesc::clear_depth"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, clear_depth) - 608usize];
-    ["Offset of field: Xm2vRenderPassDesc::stencil_texture"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_texture) - 616usize];
-    ["Offset of field: Xm2vRenderPassDesc::stencil_load_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_load_action) - 624usize];
-    ["Offset of field: Xm2vRenderPassDesc::stencil_store_action"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_store_action) - 632usize];
-    ["Offset of field: Xm2vRenderPassDesc::clear_stencil"]
-        [::core::mem::offset_of!(Xm2vRenderPassDesc, clear_stencil) - 640usize];
+    [
+        "Size of Xm2vRenderPassDesc",
+    ][::core::mem::size_of::<Xm2vRenderPassDesc>() - 648usize];
+    [
+        "Alignment of Xm2vRenderPassDesc",
+    ][::core::mem::align_of::<Xm2vRenderPassDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::color_attachment_count",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, color_attachment_count) - 0usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::color_attachments",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, color_attachments) - 8usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::depth_texture",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, depth_texture) - 584usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::depth_load_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, depth_load_action) - 592usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::depth_store_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, depth_store_action) - 600usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::clear_depth",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, clear_depth) - 608usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::stencil_texture",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_texture) - 616usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::stencil_load_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_load_action) - 624usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::stencil_store_action",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, stencil_store_action) - 632usize];
+    [
+        "Offset of field: Xm2vRenderPassDesc::clear_stencil",
+    ][::core::mem::offset_of!(Xm2vRenderPassDesc, clear_stencil) - 640usize];
 };
 impl Default for Xm2vRenderPassDesc {
     fn default() -> Self {
@@ -491,26 +657,42 @@ pub struct Xm2vSamplerDesc {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vSamplerDesc"][::core::mem::size_of::<Xm2vSamplerDesc>() - 80usize];
-    ["Alignment of Xm2vSamplerDesc"][::core::mem::align_of::<Xm2vSamplerDesc>() - 8usize];
-    ["Offset of field: Xm2vSamplerDesc::min_filter"][::core::mem::offset_of!(Xm2vSamplerDesc, min_filter) - 0usize];
-    ["Offset of field: Xm2vSamplerDesc::mag_filter"][::core::mem::offset_of!(Xm2vSamplerDesc, mag_filter) - 8usize];
-    ["Offset of field: Xm2vSamplerDesc::mip_filter"][::core::mem::offset_of!(Xm2vSamplerDesc, mip_filter) - 16usize];
-    ["Offset of field: Xm2vSamplerDesc::s_address_mode"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, s_address_mode) - 24usize];
-    ["Offset of field: Xm2vSamplerDesc::t_address_mode"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, t_address_mode) - 32usize];
-    ["Offset of field: Xm2vSamplerDesc::r_address_mode"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, r_address_mode) - 40usize];
-    ["Offset of field: Xm2vSamplerDesc::max_anisotropy"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, max_anisotropy) - 48usize];
-    ["Offset of field: Xm2vSamplerDesc::compare_function"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, compare_function) - 56usize];
-    ["Offset of field: Xm2vSamplerDesc::lod_min_clamp"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, lod_min_clamp) - 64usize];
-    ["Offset of field: Xm2vSamplerDesc::lod_max_clamp"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, lod_max_clamp) - 68usize];
-    ["Offset of field: Xm2vSamplerDesc::normalized_coordinates"]
-        [::core::mem::offset_of!(Xm2vSamplerDesc, normalized_coordinates) - 72usize];
+    [
+        "Alignment of Xm2vSamplerDesc",
+    ][::core::mem::align_of::<Xm2vSamplerDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::min_filter",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, min_filter) - 0usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::mag_filter",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, mag_filter) - 8usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::mip_filter",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, mip_filter) - 16usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::s_address_mode",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, s_address_mode) - 24usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::t_address_mode",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, t_address_mode) - 32usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::r_address_mode",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, r_address_mode) - 40usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::max_anisotropy",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, max_anisotropy) - 48usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::compare_function",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, compare_function) - 56usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::lod_min_clamp",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, lod_min_clamp) - 64usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::lod_max_clamp",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, lod_max_clamp) - 68usize];
+    [
+        "Offset of field: Xm2vSamplerDesc::normalized_coordinates",
+    ][::core::mem::offset_of!(Xm2vSamplerDesc, normalized_coordinates) - 72usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -526,18 +708,30 @@ pub struct Xm2vStencilDesc {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of Xm2vStencilDesc"][::core::mem::size_of::<Xm2vStencilDesc>() - 48usize];
-    ["Alignment of Xm2vStencilDesc"][::core::mem::align_of::<Xm2vStencilDesc>() - 8usize];
-    ["Offset of field: Xm2vStencilDesc::enabled"][::core::mem::offset_of!(Xm2vStencilDesc, enabled) - 0usize];
-    ["Offset of field: Xm2vStencilDesc::stencil_compare_function"]
-        [::core::mem::offset_of!(Xm2vStencilDesc, stencil_compare_function) - 8usize];
-    ["Offset of field: Xm2vStencilDesc::stencil_failure_operation"]
-        [::core::mem::offset_of!(Xm2vStencilDesc, stencil_failure_operation) - 16usize];
-    ["Offset of field: Xm2vStencilDesc::depth_failure_operation"]
-        [::core::mem::offset_of!(Xm2vStencilDesc, depth_failure_operation) - 24usize];
-    ["Offset of field: Xm2vStencilDesc::depth_stencil_pass_operation"]
-        [::core::mem::offset_of!(Xm2vStencilDesc, depth_stencil_pass_operation) - 32usize];
-    ["Offset of field: Xm2vStencilDesc::read_mask"][::core::mem::offset_of!(Xm2vStencilDesc, read_mask) - 40usize];
-    ["Offset of field: Xm2vStencilDesc::write_mask"][::core::mem::offset_of!(Xm2vStencilDesc, write_mask) - 44usize];
+    [
+        "Alignment of Xm2vStencilDesc",
+    ][::core::mem::align_of::<Xm2vStencilDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vStencilDesc::enabled",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, enabled) - 0usize];
+    [
+        "Offset of field: Xm2vStencilDesc::stencil_compare_function",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, stencil_compare_function) - 8usize];
+    [
+        "Offset of field: Xm2vStencilDesc::stencil_failure_operation",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, stencil_failure_operation) - 16usize];
+    [
+        "Offset of field: Xm2vStencilDesc::depth_failure_operation",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, depth_failure_operation) - 24usize];
+    [
+        "Offset of field: Xm2vStencilDesc::depth_stencil_pass_operation",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, depth_stencil_pass_operation) - 32usize];
+    [
+        "Offset of field: Xm2vStencilDesc::read_mask",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, read_mask) - 40usize];
+    [
+        "Offset of field: Xm2vStencilDesc::write_mask",
+    ][::core::mem::offset_of!(Xm2vStencilDesc, write_mask) - 44usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -549,16 +743,24 @@ pub struct Xm2vDepthStencilDesc {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of Xm2vDepthStencilDesc"][::core::mem::size_of::<Xm2vDepthStencilDesc>() - 112usize];
-    ["Alignment of Xm2vDepthStencilDesc"][::core::mem::align_of::<Xm2vDepthStencilDesc>() - 8usize];
-    ["Offset of field: Xm2vDepthStencilDesc::depth_compare_function"]
-        [::core::mem::offset_of!(Xm2vDepthStencilDesc, depth_compare_function) - 0usize];
-    ["Offset of field: Xm2vDepthStencilDesc::depth_write_enabled"]
-        [::core::mem::offset_of!(Xm2vDepthStencilDesc, depth_write_enabled) - 8usize];
-    ["Offset of field: Xm2vDepthStencilDesc::front_face_stencil"]
-        [::core::mem::offset_of!(Xm2vDepthStencilDesc, front_face_stencil) - 16usize];
-    ["Offset of field: Xm2vDepthStencilDesc::back_face_stencil"]
-        [::core::mem::offset_of!(Xm2vDepthStencilDesc, back_face_stencil) - 64usize];
+    [
+        "Size of Xm2vDepthStencilDesc",
+    ][::core::mem::size_of::<Xm2vDepthStencilDesc>() - 112usize];
+    [
+        "Alignment of Xm2vDepthStencilDesc",
+    ][::core::mem::align_of::<Xm2vDepthStencilDesc>() - 8usize];
+    [
+        "Offset of field: Xm2vDepthStencilDesc::depth_compare_function",
+    ][::core::mem::offset_of!(Xm2vDepthStencilDesc, depth_compare_function) - 0usize];
+    [
+        "Offset of field: Xm2vDepthStencilDesc::depth_write_enabled",
+    ][::core::mem::offset_of!(Xm2vDepthStencilDesc, depth_write_enabled) - 8usize];
+    [
+        "Offset of field: Xm2vDepthStencilDesc::front_face_stencil",
+    ][::core::mem::offset_of!(Xm2vDepthStencilDesc, front_face_stencil) - 16usize];
+    [
+        "Offset of field: Xm2vDepthStencilDesc::back_face_stencil",
+    ][::core::mem::offset_of!(Xm2vDepthStencilDesc, back_face_stencil) - 64usize];
 };
 unsafe extern "C" {
     pub fn xm2v_last_error() -> *const ::core::ffi::c_char;
@@ -582,13 +784,20 @@ unsafe extern "C" {
     pub fn xm2v_device_release(dev: *mut Xm2vDevice);
 }
 unsafe extern "C" {
-    pub fn xm2v_device_name(dev: *const Xm2vDevice, out: *mut ::core::ffi::c_char, size: usize) -> usize;
+    pub fn xm2v_device_name(
+        dev: *const Xm2vDevice,
+        out: *mut ::core::ffi::c_char,
+        size: usize,
+    ) -> usize;
 }
 unsafe extern "C" {
     pub fn xm2v_device_max_buffer_length(dev: *const Xm2vDevice) -> u64;
 }
 unsafe extern "C" {
-    pub fn xm2v_device_max_threads_per_threadgroup(dev: *const Xm2vDevice, out: *mut u64) -> bool;
+    pub fn xm2v_device_max_threads_per_threadgroup(
+        dev: *const Xm2vDevice,
+        out: *mut u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_device_supports_family(dev: *const Xm2vDevice, family: i64) -> bool;
@@ -640,7 +849,11 @@ unsafe extern "C" {
     pub fn xm2v_buffer_gpu_address(buf: *const Xm2vBuffer) -> u64;
 }
 unsafe extern "C" {
-    pub fn xm2v_buffer_did_modify_range(buf: *const Xm2vBuffer, location: u64, length: u64);
+    pub fn xm2v_buffer_did_modify_range(
+        buf: *const Xm2vBuffer,
+        location: u64,
+        length: u64,
+    );
 }
 unsafe extern "C" {
     pub fn xm2v_buffer_new_texture(
@@ -679,7 +892,10 @@ unsafe extern "C" {
     ) -> *mut Xm2vTexture;
 }
 unsafe extern "C" {
-    pub fn xm2v_texture_new(dev: *mut Xm2vDevice, desc: *const Xm2vTextureDesc) -> *mut Xm2vTexture;
+    pub fn xm2v_texture_new(
+        dev: *mut Xm2vDevice,
+        desc: *const Xm2vTextureDesc,
+    ) -> *mut Xm2vTexture;
 }
 unsafe extern "C" {
     pub fn xm2v_texture_new_view(
@@ -743,11 +959,21 @@ pub struct Xm2vConstant {
 const _: () = {
     ["Size of Xm2vConstant"][::core::mem::size_of::<Xm2vConstant>() - 40usize];
     ["Alignment of Xm2vConstant"][::core::mem::align_of::<Xm2vConstant>() - 8usize];
-    ["Offset of field: Xm2vConstant::data_type"][::core::mem::offset_of!(Xm2vConstant, data_type) - 0usize];
-    ["Offset of field: Xm2vConstant::index"][::core::mem::offset_of!(Xm2vConstant, index) - 8usize];
-    ["Offset of field: Xm2vConstant::name"][::core::mem::offset_of!(Xm2vConstant, name) - 16usize];
-    ["Offset of field: Xm2vConstant::bytes"][::core::mem::offset_of!(Xm2vConstant, bytes) - 24usize];
-    ["Offset of field: Xm2vConstant::length"][::core::mem::offset_of!(Xm2vConstant, length) - 32usize];
+    [
+        "Offset of field: Xm2vConstant::data_type",
+    ][::core::mem::offset_of!(Xm2vConstant, data_type) - 0usize];
+    [
+        "Offset of field: Xm2vConstant::index",
+    ][::core::mem::offset_of!(Xm2vConstant, index) - 8usize];
+    [
+        "Offset of field: Xm2vConstant::name",
+    ][::core::mem::offset_of!(Xm2vConstant, name) - 16usize];
+    [
+        "Offset of field: Xm2vConstant::bytes",
+    ][::core::mem::offset_of!(Xm2vConstant, bytes) - 24usize];
+    [
+        "Offset of field: Xm2vConstant::length",
+    ][::core::mem::offset_of!(Xm2vConstant, length) - 32usize];
 };
 impl Default for Xm2vConstant {
     fn default() -> Self {
@@ -791,7 +1017,10 @@ unsafe extern "C" {
     ) -> usize;
 }
 unsafe extern "C" {
-    pub fn xm2v_library_new_function(lib: *mut Xm2vLibrary, name: *const ::core::ffi::c_char) -> *mut Xm2vFunction;
+    pub fn xm2v_library_new_function(
+        lib: *mut Xm2vLibrary,
+        name: *const ::core::ffi::c_char,
+    ) -> *mut Xm2vFunction;
 }
 unsafe extern "C" {
     pub fn xm2v_library_new_extern_function(
@@ -832,7 +1061,10 @@ unsafe extern "C" {
     pub fn xm2v_function_type(fn_: *const Xm2vFunction) -> u32;
 }
 unsafe extern "C" {
-    pub fn xm2v_function_new_argument_encoder(fn_: *mut Xm2vFunction, buffer_index: u32) -> *mut Xm2vArgumentEncoder;
+    pub fn xm2v_function_new_argument_encoder(
+        fn_: *mut Xm2vFunction,
+        buffer_index: u32,
+    ) -> *mut Xm2vArgumentEncoder;
 }
 unsafe extern "C" {
     pub fn xm2v_argument_encoder_release(enc: *mut Xm2vArgumentEncoder);
@@ -895,14 +1127,22 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_argument_encoder_constant_data(enc: *const Xm2vArgumentEncoder, index: u32)
-        -> *mut ::core::ffi::c_void;
+    pub fn xm2v_argument_encoder_constant_data(
+        enc: *const Xm2vArgumentEncoder,
+        index: u32,
+    ) -> *mut ::core::ffi::c_void;
 }
 unsafe extern "C" {
-    pub fn xm2v_argument_encoder_new_nested(enc: *const Xm2vArgumentEncoder, index: u32) -> *mut Xm2vArgumentEncoder;
+    pub fn xm2v_argument_encoder_new_nested(
+        enc: *const Xm2vArgumentEncoder,
+        index: u32,
+    ) -> *mut Xm2vArgumentEncoder;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_pipeline_new(dev: *mut Xm2vDevice, fn_: *mut Xm2vFunction) -> *mut Xm2vComputePipeline;
+    pub fn xm2v_compute_pipeline_new(
+        dev: *mut Xm2vDevice,
+        fn_: *mut Xm2vFunction,
+    ) -> *mut Xm2vComputePipeline;
 }
 unsafe extern "C" {
     pub fn xm2v_compute_pipeline_new_with_linked(
@@ -943,7 +1183,10 @@ unsafe extern "C" {
     pub fn xm2v_render_pipeline_release(pso: *mut Xm2vRenderPipeline);
 }
 unsafe extern "C" {
-    pub fn xm2v_sampler_new(dev: *mut Xm2vDevice, desc: *const Xm2vSamplerDesc) -> *mut Xm2vSampler;
+    pub fn xm2v_sampler_new(
+        dev: *mut Xm2vDevice,
+        desc: *const Xm2vSamplerDesc,
+    ) -> *mut Xm2vSampler;
 }
 unsafe extern "C" {
     pub fn xm2v_sampler_release(s: *mut Xm2vSampler);
@@ -952,7 +1195,10 @@ unsafe extern "C" {
     pub fn xm2v_sampler_gpu_resource_id(s: *const Xm2vSampler) -> u64;
 }
 unsafe extern "C" {
-    pub fn xm2v_depth_stencil_new(dev: *mut Xm2vDevice, desc: *const Xm2vDepthStencilDesc) -> *mut Xm2vDepthStencil;
+    pub fn xm2v_depth_stencil_new(
+        dev: *mut Xm2vDevice,
+        desc: *const Xm2vDepthStencilDesc,
+    ) -> *mut Xm2vDepthStencil;
 }
 unsafe extern "C" {
     pub fn xm2v_depth_stencil_release(ds: *mut Xm2vDepthStencil);
@@ -973,17 +1219,27 @@ unsafe extern "C" {
     pub fn xm2v_command_buffer_commit(cb: *mut Xm2vCommandBuffer) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_command_buffer_wait_until_completed(cb: *mut Xm2vCommandBuffer, timeout_ms: u64) -> bool;
+    pub fn xm2v_command_buffer_wait_until_completed(
+        cb: *mut Xm2vCommandBuffer,
+        timeout_ms: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_command_buffer_status(cb: *const Xm2vCommandBuffer) -> u32;
 }
 unsafe extern "C" {
-    pub fn xm2v_command_buffer_error(cb: *const Xm2vCommandBuffer, out: *mut ::core::ffi::c_char, size: usize)
-        -> usize;
+    pub fn xm2v_command_buffer_error(
+        cb: *const Xm2vCommandBuffer,
+        out: *mut ::core::ffi::c_char,
+        size: usize,
+    ) -> usize;
 }
 unsafe extern "C" {
-    pub fn xm2v_command_buffer_encode_signal_event(cb: *mut Xm2vCommandBuffer, ev: *mut Xm2vEvent, value: u64) -> bool;
+    pub fn xm2v_command_buffer_encode_signal_event(
+        cb: *mut Xm2vCommandBuffer,
+        ev: *mut Xm2vEvent,
+        value: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_command_buffer_encode_signal_event_scheduled(
@@ -993,7 +1249,11 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_command_buffer_encode_wait_event(cb: *mut Xm2vCommandBuffer, ev: *mut Xm2vEvent, value: u64) -> bool;
+    pub fn xm2v_command_buffer_encode_wait_event(
+        cb: *mut Xm2vCommandBuffer,
+        ev: *mut Xm2vEvent,
+        value: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_command_buffer_encode_signal_shared_event(
@@ -1017,10 +1277,15 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_new(cb: *mut Xm2vCommandBuffer) -> *mut Xm2vComputeEncoder;
+    pub fn xm2v_compute_encoder_new(
+        cb: *mut Xm2vCommandBuffer,
+    ) -> *mut Xm2vComputeEncoder;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_set_pipeline(enc: *mut Xm2vComputeEncoder, pso: *mut Xm2vComputePipeline) -> bool;
+    pub fn xm2v_compute_encoder_set_pipeline(
+        enc: *mut Xm2vComputeEncoder,
+        pso: *mut Xm2vComputePipeline,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_compute_encoder_set_buffer(
@@ -1039,10 +1304,18 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_set_texture(enc: *mut Xm2vComputeEncoder, tex: *mut Xm2vTexture, index: u32) -> bool;
+    pub fn xm2v_compute_encoder_set_texture(
+        enc: *mut Xm2vComputeEncoder,
+        tex: *mut Xm2vTexture,
+        index: u32,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_set_sampler(enc: *mut Xm2vComputeEncoder, samp: *mut Xm2vSampler, index: u32) -> bool;
+    pub fn xm2v_compute_encoder_set_sampler(
+        enc: *mut Xm2vComputeEncoder,
+        samp: *mut Xm2vSampler,
+        index: u32,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_compute_encoder_set_threadgroup_memory_length(
@@ -1063,10 +1336,18 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_use_buffer(enc: *mut Xm2vComputeEncoder, buf: *mut Xm2vBuffer, usage: u64) -> bool;
+    pub fn xm2v_compute_encoder_use_buffer(
+        enc: *mut Xm2vComputeEncoder,
+        buf: *mut Xm2vBuffer,
+        usage: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_use_texture(enc: *mut Xm2vComputeEncoder, tex: *mut Xm2vTexture, usage: u64) -> bool;
+    pub fn xm2v_compute_encoder_use_texture(
+        enc: *mut Xm2vComputeEncoder,
+        tex: *mut Xm2vTexture,
+        usage: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_compute_encoder_dispatch_threadgroups(
@@ -1091,10 +1372,16 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_update_fence(enc: *mut Xm2vComputeEncoder, fence: *mut Xm2vFence) -> bool;
+    pub fn xm2v_compute_encoder_update_fence(
+        enc: *mut Xm2vComputeEncoder,
+        fence: *mut Xm2vFence,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_compute_encoder_wait_fence(enc: *mut Xm2vComputeEncoder, fence: *mut Xm2vFence) -> bool;
+    pub fn xm2v_compute_encoder_wait_fence(
+        enc: *mut Xm2vComputeEncoder,
+        fence: *mut Xm2vFence,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_compute_encoder_end(enc: *mut Xm2vComputeEncoder) -> bool;
@@ -1106,10 +1393,16 @@ unsafe extern "C" {
     ) -> *mut Xm2vRenderEncoder;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_pipeline(enc: *mut Xm2vRenderEncoder, pso: *mut Xm2vRenderPipeline) -> bool;
+    pub fn xm2v_render_encoder_set_pipeline(
+        enc: *mut Xm2vRenderEncoder,
+        pso: *mut Xm2vRenderPipeline,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_depth_stencil(enc: *mut Xm2vRenderEncoder, ds: *mut Xm2vDepthStencil) -> bool;
+    pub fn xm2v_render_encoder_set_depth_stencil(
+        enc: *mut Xm2vRenderEncoder,
+        ds: *mut Xm2vDepthStencil,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_render_encoder_set_viewport(
@@ -1123,20 +1416,41 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_scissor(enc: *mut Xm2vRenderEncoder, x: u64, y: u64, w: u64, h: u64) -> bool;
+    pub fn xm2v_render_encoder_set_scissor(
+        enc: *mut Xm2vRenderEncoder,
+        x: u64,
+        y: u64,
+        w: u64,
+        h: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_cull_mode(enc: *mut Xm2vRenderEncoder, mode: u64) -> bool;
+    pub fn xm2v_render_encoder_set_cull_mode(
+        enc: *mut Xm2vRenderEncoder,
+        mode: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_front_facing_winding(enc: *mut Xm2vRenderEncoder, winding: u64) -> bool;
+    pub fn xm2v_render_encoder_set_front_facing_winding(
+        enc: *mut Xm2vRenderEncoder,
+        winding: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_stencil_reference_values(enc: *mut Xm2vRenderEncoder, front: u32, back: u32)
-        -> bool;
+    pub fn xm2v_render_encoder_set_stencil_reference_values(
+        enc: *mut Xm2vRenderEncoder,
+        front: u32,
+        back: u32,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_blend_color(enc: *mut Xm2vRenderEncoder, r: f32, g: f32, b: f32, a: f32) -> bool;
+    pub fn xm2v_render_encoder_set_blend_color(
+        enc: *mut Xm2vRenderEncoder,
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_render_encoder_set_vertex_buffer(
@@ -1264,7 +1578,10 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_render_encoder_set_tessellation_factor_scale(enc: *mut Xm2vRenderEncoder, scale: f32) -> bool;
+    pub fn xm2v_render_encoder_set_tessellation_factor_scale(
+        enc: *mut Xm2vRenderEncoder,
+        scale: f32,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_render_encoder_draw_patches(
@@ -1388,19 +1705,34 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_blit_encoder_generate_mipmaps(enc: *mut Xm2vBlitEncoder, tex: *mut Xm2vTexture) -> bool;
+    pub fn xm2v_blit_encoder_generate_mipmaps(
+        enc: *mut Xm2vBlitEncoder,
+        tex: *mut Xm2vTexture,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_blit_encoder_synchronize_buffer(enc: *mut Xm2vBlitEncoder, buf: *mut Xm2vBuffer) -> bool;
+    pub fn xm2v_blit_encoder_synchronize_buffer(
+        enc: *mut Xm2vBlitEncoder,
+        buf: *mut Xm2vBuffer,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_blit_encoder_synchronize_texture(enc: *mut Xm2vBlitEncoder, tex: *mut Xm2vTexture) -> bool;
+    pub fn xm2v_blit_encoder_synchronize_texture(
+        enc: *mut Xm2vBlitEncoder,
+        tex: *mut Xm2vTexture,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_blit_encoder_update_fence(enc: *mut Xm2vBlitEncoder, fence: *mut Xm2vFence) -> bool;
+    pub fn xm2v_blit_encoder_update_fence(
+        enc: *mut Xm2vBlitEncoder,
+        fence: *mut Xm2vFence,
+    ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_blit_encoder_wait_fence(enc: *mut Xm2vBlitEncoder, fence: *mut Xm2vFence) -> bool;
+    pub fn xm2v_blit_encoder_wait_fence(
+        enc: *mut Xm2vBlitEncoder,
+        fence: *mut Xm2vFence,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_blit_encoder_end(enc: *mut Xm2vBlitEncoder) -> bool;
@@ -1430,7 +1762,11 @@ unsafe extern "C" {
     pub fn xm2v_shared_event_set_signaled_value(ev: *const Xm2vSharedEvent, value: u64);
 }
 unsafe extern "C" {
-    pub fn xm2v_shared_event_wait_until(ev: *const Xm2vSharedEvent, value: u64, timeout_ms: u64) -> bool;
+    pub fn xm2v_shared_event_wait_until(
+        ev: *const Xm2vSharedEvent,
+        value: u64,
+        timeout_ms: u64,
+    ) -> bool;
 }
 unsafe extern "C" {
     pub fn xm2v_shared_event_notify(
@@ -1441,7 +1777,9 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_shared_event_new_handle(ev: *const Xm2vSharedEvent) -> *mut Xm2vSharedEventHandle;
+    pub fn xm2v_shared_event_new_handle(
+        ev: *const Xm2vSharedEvent,
+    ) -> *mut Xm2vSharedEventHandle;
 }
 unsafe extern "C" {
     pub fn xm2v_shared_event_handle_release(h: *mut Xm2vSharedEventHandle);
@@ -1488,5 +1826,10 @@ unsafe extern "C" {
     ) -> bool;
 }
 unsafe extern "C" {
-    pub fn xm2v_texture_display2_frame(tex: *const Xm2vTexture, surface_id: u32, seed: u64, time: u64) -> bool;
+    pub fn xm2v_texture_display2_frame(
+        tex: *const Xm2vTexture,
+        surface_id: u32,
+        seed: u64,
+        time: u64,
+    ) -> bool;
 }

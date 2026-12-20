@@ -60,10 +60,12 @@ pub fn builtin() -> Registry {
             &["cargo", "xtask", "metal", "bundle"],
             &["."],
             &[
-                "native/macos/metal-plugin",
+                "crates/metal-plugin",
                 "crates/m2v-bridge",
                 "xtask/src/metal.rs",
                 "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
                 "scripts/lib/env.sh",
             ],
             "{work}/gpu/dist/XnuCpuMetal.bundle",

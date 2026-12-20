@@ -346,6 +346,19 @@ in the root workspace, cross-compiled for `x86_64-apple-darwin` by `cargo xtask 
 | `tools/macos/{ax-agent.m,ax-probe.m,vdisplay.m,ws-flatten.c,inputprobe.m,launch-app.sh}` | Removed (superseded by `crates/displays-agent` and `crates/guest-probes`) |
 | `tools/init/`, `scripts/ramdisk/` | Archived in `experiments/early-boot/{init,ramdisk}` |
 
+## Where things moved (step 8, Metal plugin, 2026-12-20)
+
+`XnuCpuMetal.bundle` and its build orchestration are now Rust: `crates/metal-plugin` (`beringia-metal-plugin`,
+linked as a Mach-O `MH_BUNDLE` with `objc2` / `block2` and `bindgen`-generated `xnu_m2v.h` bindings),
+`crates/m2v-bridge`, and `cargo xtask metal [fetch|m2v|llvm|vkloader|lavapipe|bundle|all]`. The Darwin clang/CMake
+cross-compilation wrappers (`gpu/cpu-metal/scripts/darwin-{cc,c++}`, `darwin.cmake`) remain in place for cross builds.
+
+| Before | Now |
+|---|---|
+| `native/macos/metal-plugin/{XnuCpuMetalPlugin.mm,XnuCpuMetalShim.h,Info.plist}` | `crates/metal-plugin/` (`src/{device,shim,command,encoders,texture,buffer,library,pipeline,sync,codegen,object,oslog,mtl_types,format,metallib,perf,m2v}.rs`, `Info.plist`) |
+| `gpu/cpu-metal/src/m2v-bridge/` | `crates/m2v-bridge/` |
+| `gpu/cpu-metal/scripts/{fetch-sources,build-m2v,build-llvm,build-vkloader,build-lavapipe,build-bundle}.sh` | `cargo xtask metal [fetch\|m2v\|llvm\|vkloader\|lavapipe\|bundle\|all]` (`xtask/src/metal.rs`) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

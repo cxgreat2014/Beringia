@@ -14,16 +14,19 @@ ad-hoc-signed plugin only with `amfi_get_out_of_my_way=1`, as on xnulinux.
 
 Run `20261129-171848` (`beringia_pci=1 beringia_accel=0 beringia_metal=1 amfi_get_out_of_my_way=1`):
 `MTLCreateSystemDefaultDevice` is `llvmpipe (LLVM 22.1.8, 256 bits)`, a blit and a compute kernel compiled at run time
-give correct results (`tools/macos/metaltest.m`), and the first-boot welcome screen draws (it needs Metal).
+give correct results (`crates/guest-probes/src/bin/metaltest.rs`), and the first-boot welcome screen draws (it needs Metal).
 
 ## Build (on the Linux host)
 
-    gpu/cpu-metal/scripts/fetch-sources.sh     # pinned upstream sources into $BERINGIA_WORK/gpu/src (never committed)
-    gpu/cpu-metal/scripts/build-m2v.sh         # metal2vulkan bridge (Rust, target x86_64-apple-darwin)
-    gpu/cpu-metal/scripts/build-llvm.sh        # LLVM 22 static libraries (X86) + an llvm-config for the cross build
-    gpu/cpu-metal/scripts/build-lavapipe.sh    # Mesa lavapipe (meson cross build; meson from a venv)
-    gpu/cpu-metal/scripts/build-vkloader.sh    # the Vulkan loader
-    gpu/cpu-metal/scripts/build-bundle.sh      # -> $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
+The plugin (`crates/metal-plugin`) and bridge (`crates/m2v-bridge`) are built by `cargo xtask metal` (`xtask/src/metal.rs`):
+
+    cargo xtask metal fetch     # pinned upstream sources into $BERINGIA_WORK/gpu/src (never committed)
+    cargo xtask metal m2v       # metal2vulkan bridge (crates/m2v-bridge, target x86_64-apple-darwin)
+    cargo xtask metal llvm      # LLVM 22 static libraries (X86) + an llvm-config for the cross build
+    cargo xtask metal lavapipe  # Mesa lavapipe (meson cross build; meson from a venv)
+    cargo xtask metal vkloader  # the Vulkan loader
+    cargo xtask metal bundle    # -> $BERINGIA_WORK/gpu/dist/XnuCpuMetal.bundle
+    cargo xtask metal all       # run all steps in order (skips llvm if already cached)
 
 `BERINGIA_JOBS` (default 4) sets the parallelism; LLVM at -j12 ran the Windows host out of memory once. The C/C++ side
 uses `scripts/darwin-cc`/`darwin-c++` (host clang-21, the macOS SDK, ld64.lld) and `scripts/darwin.cmake`; Rust needs

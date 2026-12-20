@@ -476,13 +476,16 @@ mod metal_switch {
 
     #[test]
     fn it_asks_before_it_loads_the_local_driver() {
-        let src = read("native/macos/metal-plugin/XnuCpuMetalPlugin.mm");
-        let ask = src.find("dlsym(RTLD_DEFAULT, \"xm2v_switch_remote\")").unwrap();
+        let src = read("crates/metal-plugin/src/device.rs");
+        let ask = src
+            .find("libc::dlsym(libc::RTLD_DEFAULT, c\"xm2v_switch_remote\".as_ptr())")
+            .unwrap();
         let load = src
-            .find("void *directPfn = (directDylib.empty() || remote) ? nullptr : xcmLoadDirectDriver(directDylib);")
+            .find("let direct_pfn = if direct_dylib.is_empty() || remote")
             .unwrap();
         assert!(ask < load);
-        assert!(src.contains("if (!customDriver && !useVenus && !remote) configureLavapipeEnv();"));
+        assert!(src.contains("if !custom_driver && !use_venus && !remote {"));
+        assert!(src.contains("configure_lavapipe_env(&cache_dir);"));
     }
 }
 
@@ -516,14 +519,14 @@ mod metal_device_selectors {
 
     /// selector -> (function, type encoding) of the table XcmBackendDevice's methods are added from.
     fn device_entries() -> HashMap<String, (String, String)> {
-        let src = read("native/macos/metal-plugin/XnuCpuMetalPlugin.mm");
+        let src = read("crates/metal-plugin/src/device.rs");
         let start = src
-            .find("objc_allocateClassPair(base, \"XcmBackendDevice\", 0)")
+            .find("objc_allocateClassPair(base, c\"XcmBackendDevice\".as_ptr(), 0)")
             .unwrap();
-        let table_at = start + src[start..].find("static const Entry entries[] = {").unwrap();
+        let table_at = start + src[start..].find("let entries:").unwrap();
         let table = &src[table_at..];
-        let table = &table[..table.find("\n        };").unwrap()];
-        Regex::new(r#"\{"([^"]+)", \(IMP\)(\w+), "([^"]+)"\}"#)
+        let table = &table[..table.find("\n        ];").unwrap()];
+        Regex::new(r#"\(\s*c"([^"]+)",\s*(\w+)\s+as\s+\*const\s+c_void,\s*c"([^"]+)",?\s*\)"#)
             .unwrap()
             .captures_iter(table)
             .map(|c| (c[1].to_string(), (c[2].to_string(), c[3].to_string())))
@@ -568,7 +571,8 @@ mod metal_device_selectors {
 mod tessellation {
     use super::*;
 
-    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+    const DEVICE: &str = "crates/metal-plugin/src/device.rs";
+    const ENCODERS: &str = "crates/metal-plugin/src/encoders.rs";
     const HEADER: &str = "crates/m2v-bridge/include/xnu_m2v.h";
     const BRIDGE: &str = "crates/m2v-bridge/src/lib.rs";
     const PATCH: &str = "patches/xnulinux/0012-xnu-m2v-remote-tessellation.patch";
@@ -646,8 +650,8 @@ mod tessellation {
 
     #[test]
     fn the_device_says_it_tessellates() {
-        let src = read(PLUGIN);
-        assert!(src.contains("{\"supportsTessellation\", (IMP)xcmDev_yes, \"B16@0:8\"},"));
+        let src = read(DEVICE);
+        assert!(src.contains("(c\"supportsTessellation\", dev_yes as *const c_void, c\"B16@0:8\")"));
     }
 
     /// VFX's tessellator copies the device's limit into the pipeline descriptor, whose setter refuses _MTLDevice's 0
@@ -655,26 +659,28 @@ mod tessellation {
     /// run 20261217-161715). A Mac's limit is 64.
     #[test]
     fn the_device_states_the_largest_factor() {
-        let src = read(PLUGIN);
-        assert!(src.contains("static NSUInteger xcmDev_maxTessellationFactor(id, SEL) { return 64; }"));
-        assert!(src.contains("{\"maxTessellationFactor\", (IMP)xcmDev_maxTessellationFactor, \"Q16@0:8\"},"));
+        let src = read(DEVICE);
+        let limit = method(&src, "unsafe extern \"C\" fn dev_max_tessellation_factor(");
+        assert!(limit.contains("64"));
+        assert!(Regex::new(
+            r#"\(\s*c"maxTessellationFactor",\s*dev_max_tessellation_factor\s+as\s+\*const\s+c_void,\s*c"Q16@0:8",?\s*\)"#
+        )
+        .unwrap()
+        .is_match(&src));
     }
 
     #[test]
     fn the_pipeline_passes_the_tessellation_state_of_the_descriptor() {
-        let src = read(PLUGIN);
-        let body = method(
-            &src,
-            "static id xcmDev_newRenderPSO(id self, SEL, MTLRenderPipelineDescriptor *desc",
-        );
+        let src = read(DEVICE);
+        let body = method(&src, "unsafe extern \"C\" fn dev_new_render_pso(");
         for p in [
-            "desc.maxTessellationFactor",
-            "desc.tessellationPartitionMode",
-            "desc.tessellationFactorFormat",
-            "desc.tessellationFactorStepFunction",
-            "desc.tessellationOutputWindingOrder",
-            "desc.tessellationControlPointIndexType",
-            "desc.isTessellationFactorScaleEnabled",
+            "maxTessellationFactor",
+            "tessellationPartitionMode",
+            "tessellationFactorFormat",
+            "tessellationFactorStepFunction",
+            "tessellationOutputWindingOrder",
+            "tessellationControlPointIndexType",
+            "isTessellationFactorScaleEnabled",
         ] {
             assert!(body.contains(p), "{p} is not read");
         }
@@ -683,45 +689,43 @@ mod tessellation {
 
     #[test]
     fn the_render_encoder_answers_the_factors_and_the_patch_draws() {
-        let src = read(PLUGIN);
-        let at = src.find("@implementation XcmRenderEncoder").unwrap();
-        let class = &src[at..at + src[at..].find("\n@end\n").unwrap()];
-        for (head, call) in [
+        let src = read(ENCODERS);
+        for (sel, head, call) in [
             (
-                "- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset instanceStride:(NSUInteger)instanceStride {",
+                "c\"setTessellationFactorBuffer:offset:instanceStride:\"",
+                "unsafe extern \"C\" fn renc_set_tessellation_factor_buffer(",
                 "xm2v_render_encoder_set_tessellation_factor_buffer(",
             ),
             (
-                "- (void)setTessellationFactorScale:(float)scale {",
+                "c\"setTessellationFactorScale:\"",
+                "unsafe extern \"C\" fn renc_set_tessellation_factor_scale(",
                 "xm2v_render_encoder_set_tessellation_factor_scale(",
             ),
             (
-                "- (void)drawPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart",
+                "c\"drawPatches:patchStart:patchCount:patchIndexBuffer:patchIndexBufferOffset:instanceCount:baseInstance:\"",
+                "unsafe extern \"C\" fn renc_draw_patches(",
                 "xm2v_render_encoder_draw_patches(",
             ),
             (
-                "- (void)drawIndexedPatches:(NSUInteger)numberOfPatchControlPoints patchStart:(NSUInteger)patchStart",
+                "c\"drawIndexedPatches:patchStart:patchCount:patchIndexBuffer:patchIndexBufferOffset:controlPointIndexBuffer:controlPointIndexBufferOffset:instanceCount:baseInstance:\"",
+                "unsafe extern \"C\" fn renc_draw_indexed_patches(",
                 "xm2v_render_encoder_draw_indexed_patches(",
             ),
         ] {
-            assert!(method(class, head).contains(call), "{head} does not call {call}");
+            assert!(src.contains(sel), "XcmRenderEncoder does not register {sel}");
+            assert!(method(&src, head).contains(call), "{head} does not call {call}");
         }
     }
 
     /// A buffer the draw reads stays alive until the command buffer has run, as an index buffer does.
     #[test]
     fn the_buffers_of_a_patch_draw_are_kept_for_the_command_buffer() {
-        let src = read(PLUGIN);
-        let at = src.find("@implementation XcmRenderEncoder").unwrap();
-        let class = &src[at..at + src[at..].find("\n@end\n").unwrap()];
-        let set = method(class, "- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer");
-        assert!(set.contains("[_cmdBuf retainResource:buffer]"));
-        let indexed = method(
-            class,
-            "- (void)drawIndexedPatches:(NSUInteger)numberOfPatchControlPoints",
-        );
-        assert!(indexed.contains("[_cmdBuf retainResource:controlPointIndexBuffer]"));
-        assert!(indexed.contains("[_cmdBuf retainResource:patchIndexBuffer]"));
+        let src = read(ENCODERS);
+        let set = method(&src, "unsafe extern \"C\" fn renc_set_tessellation_factor_buffer(");
+        assert!(set.contains("cmd_buf_retain_resource(st.cmd_buf.as_ptr(), buffer)"));
+        let indexed = method(&src, "unsafe extern \"C\" fn renc_draw_indexed_patches(");
+        assert!(indexed.contains("cmd_buf_retain_resource(st.cmd_buf.as_ptr(), cp_index_buffer)"));
+        assert!(indexed.contains("cmd_buf_retain_resource(st.cmd_buf.as_ptr(), patch_index_buffer)"));
     }
 }
 
@@ -793,7 +797,8 @@ mod first_run {
 mod compute_stage_input {
     use super::*;
 
-    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+    const DEVICE: &str = "crates/metal-plugin/src/device.rs";
+    const ENCODERS: &str = "crates/metal-plugin/src/encoders.rs";
     const HEADER: &str = "crates/m2v-bridge/include/xnu_m2v.h";
     const BRIDGE: &str = "crates/m2v-bridge/src/lib.rs";
     const FUNCTIONS: [&str; 2] = [
@@ -848,13 +853,10 @@ mod compute_stage_input {
 
     #[test]
     fn the_device_passes_the_stage_input() {
-        let src = read(PLUGIN);
-        let at = src
-            .find("static id xcmDev_newComputePSODesc(id self, SEL, MTLComputePipelineDescriptor *desc")
-            .unwrap();
-        let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
+        let src = read(DEVICE);
+        let body = body(&src, "unsafe extern \"C\" fn dev_new_compute_pso_desc(");
         assert!(
-            body.contains("desc.stageInputDescriptor"),
+            body.contains("stageInputDescriptor"),
             "the descriptor's stage input is not read"
         );
         assert!(body.contains("xm2v_compute_pipeline_new_with_stage_in("));
@@ -862,16 +864,15 @@ mod compute_stage_input {
 
     #[test]
     fn the_compute_encoder_answers_the_stage_in_region() {
-        let src = read(PLUGIN);
-        let at = src.find("@implementation XcmComputeEncoder").unwrap();
-        let body = &src[at..at + src[at..].find("\n@end").unwrap()];
+        let src = read(ENCODERS);
         for sel in [
-            "- (void)setStageInRegion:(MTLRegion)region",
-            "- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)indirectBuffer indirectBufferOffset:(NSUInteger)offset",
+            "c\"setStageInRegion:\"",
+            "c\"setStageInRegionWithIndirectBuffer:indirectBufferOffset:\"",
         ] {
-            assert!(body.contains(sel), "XcmComputeEncoder has no {sel}");
+            assert!(src.contains(sel), "XcmComputeEncoder has no {sel}");
         }
-        assert!(body.contains("xm2v_compute_encoder_set_stage_in_region(_handle"));
+        let body = body(&src, "unsafe extern \"C\" fn cenc_set_stage_in_region(");
+        assert!(body.contains("xm2v_compute_encoder_set_stage_in_region("));
     }
 }
 
@@ -964,24 +965,27 @@ mod stackshot {
 mod superseded_surface_copies {
     use super::*;
 
-    const PLUGIN: &str = "native/macos/metal-plugin/XnuCpuMetalPlugin.mm";
+    const TEXTURE: &str = "crates/metal-plugin/src/texture.rs";
+    const COMMAND: &str = "crates/metal-plugin/src/command.rs";
 
     fn body<'a>(text: &'a str, start: &str) -> &'a str {
-        let from = text.find(start).unwrap_or_else(|| panic!("{start} is not in {PLUGIN}"));
+        let from = text.find(start).unwrap_or_else(|| panic!("{start} is not found"));
         let rest = &text[from..];
-        &rest[..rest.find("\n}\n").expect("the end of the method")]
+        &rest[..rest.find("\n}\n").expect("the end of the function")]
     }
 
     #[test]
     fn a_copy_another_waits_to_make_is_skipped() {
-        let text = read(PLUGIN);
-        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let text = read(TEXTURE);
+        let sync = body(&text, "pub unsafe fn texture_sync_to_iosurface_unless_superseded(");
         let asked = sync
-            .find("_syncAsked.fetch_add(1)")
+            .find("st.sync_asked.fetch_add(1")
             .expect("each request takes a number");
-        let lock = sync.find("@synchronized(_sync)").expect("the surface's lock");
+        let lock = sync
+            .find("ObjCSync::lock(st.sync.as_ptr())")
+            .expect("the surface's lock");
         let skip = sync
-            .find("if (maySkip && _syncAsked.load() != ticket) return NO;")
+            .find("if may_skip && st.sync_asked.load(Ordering::SeqCst) != ticket")
             .expect("the skip");
         let copy = sync.find("IOSurfaceLock(").expect("the copy");
         assert!(asked < lock, "the number is taken before waiting for the lock");
@@ -993,41 +997,45 @@ mod superseded_surface_copies {
 
     #[test]
     fn only_the_copy_nobody_waits_for_may_be_skipped() {
-        let text = read(PLUGIN);
+        let cmd = read(COMMAND);
+        let tex = read(TEXTURE);
         // commit's own wait, on its queue
-        let commit = body(&text, "- (void)commit {");
-        assert!(commit.contains("[self _flushIOSurfacesOnce:YES];"));
+        let commit = body(&cmd, "unsafe extern \"C\" fn cb_commit(");
+        assert!(commit.contains("cmd_buf_flush_iosurfaces_once(cb_ref.as_ptr(), true);"));
         // the caller that waits reads the surface when the call returns
-        let wait = body(&text, "- (void)waitUntilCompleted {");
-        assert!(wait.contains("[self _flushIOSurfacesOnce:NO];"));
-        let plain = body(&text, "- (void)syncToIOSurface {");
-        assert!(plain.contains("[self syncToIOSurfaceUnlessSuperseded:NO];"));
-        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
-        assert!(flush.contains("[tex syncToIOSurfaceUnlessSuperseded:maySkip]"));
+        let wait = body(&cmd, "unsafe extern \"C\" fn cb_wait_until_completed(");
+        assert!(wait.contains("cmd_buf_flush_iosurfaces_once(this, false);"));
+        let plain = body(&tex, "unsafe extern \"C\" fn tex_sync_to_iosurface(");
+        assert!(plain.contains("texture_sync_to_iosurface_unless_superseded(this, false);"));
+        let flush = body(&cmd, "unsafe fn cmd_buf_flush_iosurfaces_once(");
+        assert!(flush.contains("texture_sync_to_iosurface_unless_superseded(tex.as_ptr(), may_skip)"));
     }
 
     /// commit's queue may get to the flush first and skip a copy; a caller that then waits on the same command
     /// buffer reads the surface when its call returns, so the wait makes the copies that were left to others.
     #[test]
     fn a_wait_after_a_skipped_copy_makes_it() {
-        let text = read(PLUGIN);
-        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let tex = read(TEXTURE);
+        let cmd = read(COMMAND);
+        let sync = body(&tex, "pub unsafe fn texture_sync_to_iosurface_unless_superseded(");
         assert!(
-            sync.contains("if (maySkip && _syncAsked.load() != ticket) return NO;"),
+            sync.contains(
+                "if may_skip && st.sync_asked.load(Ordering::SeqCst) != ticket {\n        return false;\n    }"
+            ),
             "a skipped copy says so"
         );
-        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
+        let flush = body(&cmd, "unsafe fn cmd_buf_flush_iosurfaces_once(");
         let skipped = flush
-            .find("if (![tex syncToIOSurfaceUnlessSuperseded:maySkip]) [_skippedIOSurfaceTextures addObject:tex];")
+            .find("if !texture_sync_to_iosurface_unless_superseded(tex.as_ptr(), may_skip)")
             .expect("the textures whose copy was skipped are kept");
         let again = flush
-            .find("for (XcmTexture *tex in _skippedIOSurfaceTextures) [tex syncToIOSurfaceUnlessSuperseded:NO];")
+            .find("let skipped = std::mem::take(&mut st.skipped_iosurface_textures);")
             .expect("a flush that may not skip makes them");
-        let done = flush.find("if (_iosurfaceFlushed) return;").expect("the once");
+        let done = flush.find("if st.iosurface_flushed {").expect("the once");
         assert!(again < done, "before the return of a flush already made");
         assert!(done < skipped);
         assert!(
-            text.contains("_skippedIOSurfaceTextures = [NSHashTable weakObjectsHashTable];"),
+            cmd.contains("pub skipped_iosurface_textures: Vec<WeakObj>,"),
             "kept without holding them: a held texture is the memory the skip was made to free"
         );
     }
@@ -1040,15 +1048,13 @@ mod superseded_surface_copies {
     /// first one's copy is left to the second; a second that is never committed makes the copy when it goes.
     #[test]
     fn display_2s_canvas_is_not_copied_while_a_later_command_buffer_writes_it() {
-        let text = read(PLUGIN);
-        let later = body(
-            &text,
-            "static bool xcmLaterWriterCopies(IOSurfaceRef surf, id cmdBuf, XcmSurfaceSync *sync) {",
-        );
+        let tex = read(TEXTURE);
+        let cmd = read(COMMAND);
+        let later = body(&tex, "pub unsafe fn xcm_later_writer_copies(");
         for needed in [
-            "writer != cmdBuf",
-            "writerSync == sync",
-            "![(id<XcmIOSurfaceWriting>)writer xcmIOSurfaceFlushDone]",
+            "writer.as_ptr() == cmd_buf",
+            "writer_sync.as_ptr() != sync_obj",
+            "!cb.iosurface_flush_done.load(Ordering::SeqCst)",
         ] {
             assert!(
                 later.contains(needed),
@@ -1056,45 +1062,48 @@ mod superseded_surface_copies {
             );
         }
         assert!(
-            !later.contains("xcmCommitted"),
+            !later.contains("committed"),
             "the second command buffer is still being encoded when the first completes"
         );
-        let gone = body(&text, "- (void)dealloc { // XcmCommandBuffer");
+        let gone = body(&cmd, "unsafe extern \"C\" fn cb_dealloc(");
         let owed = gone
-            .find("if (!_iosurfaceFlushed)")
+            .find("if !st.iosurface_flushed")
             .expect("a command buffer that goes without having copied");
         assert!(
-            gone[owed..].contains("if (tex->_sync->leftToLater.load()) [tex syncToIOSurfaceUnlessSuperseded:NO];"),
+            gone[owed..].contains("if sync_st.left_to_later.load(Ordering::SeqCst)"),
             "makes the copies that were left to it"
         );
-        let flush = body(&text, "- (void)_flushIOSurfacesOnce:(BOOL)maySkip {");
+        assert!(
+            gone[owed..].contains("texture_sync_to_iosurface_unless_superseded(tex.as_ptr(), false);"),
+            "makes the copies that were left to it"
+        );
+        let flush = body(&cmd, "unsafe fn cmd_buf_flush_iosurfaces_once(");
         let left = flush
-            .find("if (maySkip && [tex isDisplay2Canvas] && !tex->_sync->leftToLater.exchange(true) &&")
-            .expect("only a copy nobody waits for, only display 2's canvas, and never twice in a row");
+            .find("if may_skip && texture_is_display2_canvas(tex.as_ptr())")
+            .expect("only a copy nobody waits for, only display 2's canvas");
+        assert!(
+            flush[left..].contains("!sync_st.left_to_later.swap(true, Ordering::SeqCst)"),
+            "never twice in a row"
+        );
         let kept = flush[left..]
-            .find("[_skippedIOSurfaceTextures addObject:tex];")
+            .find("st.skipped_iosurface_textures")
             .expect("a wait on this command buffer still makes the copy");
         let copy = flush
-            .find("if (![tex syncToIOSurfaceUnlessSuperseded:maySkip])")
+            .find("if !texture_sync_to_iosurface_unless_superseded(tex.as_ptr(), may_skip)")
             .expect("the copy");
         assert!(left < copy && left + kept < copy, "decided before the copy");
-        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
-        // where the copy begins, not where it ends: it takes 10 to 20 ms, the canvas's next frame begins within that,
-        // and its first command buffer then made the stale copy again (16 of 246 frames, run 20261219-010418)
+        let sync = body(&tex, "pub unsafe fn texture_sync_to_iosurface_unless_superseded(");
         let turn = sync
-            .find("_sync->leftToLater.store(false);")
+            .find("sync_st.left_to_later.store(false, Ordering::SeqCst);")
             .expect("a copy ends the turn: the next first command buffer may leave its own again");
-        assert_eq!(sync.matches("_sync->leftToLater.store(false);").count(), 1);
+        assert_eq!(sync.matches("sync_st.left_to_later.store(false").count(), 1);
         assert!(
             turn < sync.find("IOSurfaceLock(").expect("the copy"),
             "as the copy begins"
         );
-        let note = body(
-            &text,
-            "- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {",
-        );
+        let note = body(&tex, "pub unsafe fn texture_note_display2_frame(");
         assert!(
-            note.contains("[self isDisplay2Canvas]"),
+            note.contains("texture_is_display2_canvas(this)"),
             "the same canvases the frames are taken from"
         );
     }
@@ -1104,31 +1113,27 @@ mod superseded_surface_copies {
     /// belongs to. The stamp is the counter at the first render pass into the canvas since its last copy.
     #[test]
     fn display_2s_frame_carries_the_time_its_canvas_was_first_drawn_into() {
-        let text = read(PLUGIN);
-        let dirty = body(&text, "- (void)markDirtyIOSurfaceTexture:(XcmTexture *)tex {");
+        let tex = read(TEXTURE);
+        let cmd = read(COMMAND);
+        let dirty = body(&cmd, "pub unsafe fn cmd_buf_mark_dirty_iosurface(");
         assert!(
-            dirty.contains("tex->_sync->composedAt.compare_exchange_strong(none, __builtin_ia32_rdtsc());"),
+            dirty.contains(".compare_exchange(0, rdtsc(), Ordering::SeqCst, Ordering::SeqCst)"),
             "only the first since the last copy"
         );
-        let sync = body(&text, "- (BOOL)syncToIOSurfaceUnlessSuperseded:(BOOL)maySkip {");
+        let sync = body(&tex, "pub unsafe fn texture_sync_to_iosurface_unless_superseded(");
         let taken = sync
-            .find("uint64_t composed = _sync->composedAt.exchange(0);")
+            .find("let mut composed = sync_st.composed_at.swap(0, Ordering::SeqCst);")
             .expect("the copy takes the stamp");
         let copy = sync.find("IOSurfaceLock(").expect("the copy");
         assert!(
             taken < copy,
             "before the copy: a render pass during it belongs to the next frame"
         );
-        // a second copy of the same picture (a wait on the first command buffer made the one it had left to the
-        // second, which then copies too) has the time of the first: 1 frame in 64 came without one (run
-        // 20261219-011553) and was cut with the newest list
-        assert!(sync.contains("if (composed) _sync->composedLast = composed; else composed = _sync->composedLast;"));
-        assert!(sync.contains("if (ok) [self noteDisplay2Frame:regSeed composedAt:composed];"));
-        let note = body(
-            &text,
-            "- (void)noteDisplay2Frame:(uint32_t)seed composedAt:(uint64_t)composed {",
-        );
-        assert!(note.contains("xm2v_texture_display2_frame(_handle, IOSurfaceGetID(_iosurface), seed, composed)"));
+        assert!(sync.contains("if composed != 0 {\n        sync_st.composed_last = composed;\n    } else {\n        composed = sync_st.composed_last;\n    }"));
+        assert!(sync.contains("texture_note_display2_frame(this, reg_seed, composed);"));
+        let note = body(&tex, "pub unsafe fn texture_note_display2_frame(");
+        assert!(note
+            .contains("xm2v_texture_display2_frame(st.handle, IOSurfaceGetID(st.iosurface), seed as u64, composed)"));
         let header = read("crates/m2v-bridge/include/xnu_m2v.h");
         assert!(header.contains(
             "bool xm2v_texture_display2_frame(const Xm2vTexture *tex, uint32_t surface_id, uint64_t seed, uint64_t time);"

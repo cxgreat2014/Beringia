@@ -81,7 +81,6 @@ fn native_and_patches_in_place() {
         "native/linux/host",
         "native/linux/loader",
         "native/macos/kexts",
-        "native/macos/metal-plugin",
         "native/include/beringia",
         "patches/xnu",
         "patches/mesa-dzn",

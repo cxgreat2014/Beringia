@@ -806,12 +806,7 @@ fn build_bundle(ctx: &Ctx) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", bundle.display()))?;
     fs::create_dir_all(tmp.join("stubs/IOGPU.framework")).map_err(|e| format!("{}: {e}", tmp.display()))?;
 
-    let rust_plugin_manifest = ctx.root.join("crates/metal-plugin/Cargo.toml");
-    let plist_src = if rust_plugin_manifest.is_file() {
-        ctx.root.join("crates/metal-plugin/Info.plist")
-    } else {
-        ctx.root.join("native/macos/metal-plugin/Info.plist")
-    };
+    let plist_src = ctx.root.join("crates/metal-plugin/Info.plist");
     let plist_dst = bundle.join("Contents/Info.plist");
     fs::copy(&plist_src, &plist_dst).map_err(|e| format!("{} -> {}: {e}", plist_src.display(), plist_dst.display()))?;
     plist::Value::from_file(&plist_dst).map_err(|e| format!("invalid {}: {e}", plist_dst.display()))?;
@@ -865,90 +860,44 @@ fn build_bundle(ctx: &Ctx) -> Result<(), String> {
     let perf_default = std::env::var("BERINGIA_XCM_PERF_DEFAULT").is_ok_and(|v| !v.is_empty());
     let flush_default = std::env::var("BERINGIA_XCM_FLUSH_TRACE_DEFAULT").is_ok_and(|v| !v.is_empty());
 
-    if rust_plugin_manifest.is_file() {
-        let target = ctx.build.join("target");
-        let cc = ctx.scripts().join("darwin-cc");
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut features: Vec<&str> = Vec::new();
-        if perf_default {
-            features.push("perf-default");
-        }
-        if flush_default {
-            features.push("flush-trace-default");
-        }
-        let mut cmd = Command::new(&cargo);
-        cmd.args([
-            "build",
-            "--locked",
-            "--release",
-            "--target",
-            DARWIN,
-            "-p",
-            "beringia-metal-plugin",
-            "--lib",
-        ]);
-        if !features.is_empty() {
-            cmd.arg("--features").arg(features.join(","));
-        }
-        cmd.env("CARGO_TARGET_DIR", &target)
-            .env("CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER", &cc)
-            .env("BERINGIA_SDK", &ctx.sdk)
-            .env("SDKROOT", &ctx.sdk)
-            .env("MACOSX_DEPLOYMENT_TARGET", "26.0")
-            .current_dir(&ctx.root);
-        run_cmd("cargo build beringia-metal-plugin", &mut cmd)?;
+    let target = ctx.build.join("target");
+    let cc = ctx.scripts().join("darwin-cc");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut features: Vec<&str> = Vec::new();
+    if perf_default {
+        features.push("perf-default");
+    }
+    if flush_default {
+        features.push("flush-trace-default");
+    }
+    let mut cmd = Command::new(&cargo);
+    cmd.args([
+        "build",
+        "--locked",
+        "--release",
+        "--target",
+        DARWIN,
+        "-p",
+        "beringia-metal-plugin",
+        "--lib",
+    ]);
+    if !features.is_empty() {
+        cmd.arg("--features").arg(features.join(","));
+    }
+    cmd.env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER", &cc)
+        .env("BERINGIA_SDK", &ctx.sdk)
+        .env("SDKROOT", &ctx.sdk)
+        .env("MACOSX_DEPLOYMENT_TARGET", "26.0")
+        .current_dir(&ctx.root);
+    run_cmd("cargo build beringia-metal-plugin", &mut cmd)?;
 
-        let archive = target.join(DARWIN).join("release/libberingia_metal_plugin.a");
-        run_cmd(
-            "darwin-cc -bundle XnuCpuMetal",
-            Command::new(&cc)
-                .arg("-bundle")
-                .arg(format!("-Wl,-force_load,{}", archive.display()))
-                .arg(format!("-L{}", bundle.join("Contents/Frameworks").display()))
-                .arg("-lxnu_m2v")
-                .arg("-Wl,-rpath,@loader_path/../Frameworks")
-                .arg("-Wl,-adhoc_codesign")
-                .arg(format!("-F{}", tmp.join("stubs").display()))
-                .args([
-                    "-framework",
-                    "IOGPU",
-                    "-framework",
-                    "Foundation",
-                    "-framework",
-                    "Metal",
-                    "-framework",
-                    "IOKit",
-                    "-framework",
-                    "IOSurface",
-                    "-o",
-                ])
-                .arg(&out_bin)
-                .env("BERINGIA_SDK", &ctx.sdk)
-                .env("SDKROOT", &ctx.sdk)
-                .env("MACOSX_DEPLOYMENT_TARGET", "26.0")
-                .current_dir(&ctx.root),
-        )?;
-    } else {
-        let cxx = ctx.scripts().join("darwin-c++");
-        let mut cmd = Command::new(&cxx);
-        cmd.args([
-            "-bundle",
-            "-O2",
-            "-std=c++20",
-            "-fobjc-arc",
-            "-x",
-            "objective-c++",
-            "-Wno-deprecated-declarations",
-        ]);
-        if perf_default {
-            cmd.arg("-DXCM_PERF_DEFAULT=1");
-        }
-        if flush_default {
-            cmd.arg("-DXCM_FLUSH_TRACE_DEFAULT=1");
-        }
-        cmd.arg(format!("-I{}", dist.join("m2v/include").display()))
-            .arg(format!("-I{}", ctx.root.join("native/macos/metal-plugin").display()))
-            .arg(ctx.root.join("native/macos/metal-plugin/XnuCpuMetalPlugin.mm"))
+    let archive = target.join(DARWIN).join("release/libberingia_metal_plugin.a");
+    run_cmd(
+        "darwin-cc -bundle XnuCpuMetal",
+        Command::new(&cc)
+            .arg("-bundle")
+            .arg(format!("-Wl,-force_load,{}", archive.display()))
             .arg(format!("-L{}", bundle.join("Contents/Frameworks").display()))
             .arg("-lxnu_m2v")
             .arg("-Wl,-rpath,@loader_path/../Frameworks")
@@ -971,9 +920,8 @@ fn build_bundle(ctx: &Ctx) -> Result<(), String> {
             .env("BERINGIA_SDK", &ctx.sdk)
             .env("SDKROOT", &ctx.sdk)
             .env("MACOSX_DEPLOYMENT_TARGET", "26.0")
-            .current_dir(&ctx.root);
-        run_cmd("darwin-c++ -bundle XnuCpuMetal", &mut cmd)?;
-    }
+            .current_dir(&ctx.root),
+    )?;
 
     println!("==> built {}", bundle.display());
     Ok(())
