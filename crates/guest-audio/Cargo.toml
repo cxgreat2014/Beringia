@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# BeringiaAudio.driver: macOS's sound card as an AudioServerPlugIn (docs/superpowers/plans/2026-12-12-sound.md).
+# Replaces tools/audio/hal/ (migration step 7). The core arithmetic (halcore) and property/state machine run and are
+# tested on Linux; `cargo xtask macos` builds the staticlib for x86_64-apple-darwin and links the MH_BUNDLE
+# BeringiaAudio.driver/Contents/MacOS/BeringiaAudio exporting BeringiaAudio_Create.
+[package]
+name = "beringia-guest-audio"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+libc = "0.2"

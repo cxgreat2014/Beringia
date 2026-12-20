@@ -671,6 +671,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-guest-audio"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "libc",
+]
+
+[[package]]
 name = "beringia-guest-chand"
 version = "0.1.0"
 dependencies = [
