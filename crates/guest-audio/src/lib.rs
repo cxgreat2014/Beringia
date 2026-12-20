@@ -99,6 +99,7 @@ mod sys {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
+        fn CFRetain(cf: *const c_void) -> *const c_void;
         fn CFStringCreateWithCString(alloc: CFAllocatorRef, c_str: *const c_char, enc: u32) -> CFStringRef;
         fn CFStringCompare(a: CFStringRef, b: CFStringRef, opts: usize) -> isize;
         fn CFUUIDGetUUIDBytes(uuid: CFUUIDRef) -> CFUUIDBytes;
@@ -218,33 +219,47 @@ mod sys {
         .0 as CFStringRef
     }
 
+    /// CoreAudio's GetPropertyData owns the returned CFStringRef and calls CFRelease on it;
+    /// unlike C's compile-time CFSTR(), a heap CFString must be retained for each caller.
+    fn intern_retained(cell: &'static OnceLock<CfRef>, s: &std::ffi::CStr) -> CFStringRef {
+        let p = intern(cell, s);
+        if !p.is_null() {
+            unsafe {
+                CFRetain(p);
+            }
+        }
+        p
+    }
+
+    static DEVICE_UID_CF: OnceLock<CfRef> = OnceLock::new();
+
     pub fn cf_beringia() -> CFStringRef {
         static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"Beringia")
+        intern_retained(&S, c"Beringia")
     }
     pub fn cf_empty() -> CFStringRef {
         static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"")
+        intern_retained(&S, c"")
     }
     pub fn cf_device_name() -> CFStringRef {
         static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"Beringia Audio")
+        intern_retained(&S, c"Beringia Audio")
     }
     pub fn cf_device_uid() -> CFStringRef {
-        static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"com.beringia.audio.output")
+        intern_retained(&DEVICE_UID_CF, c"com.beringia.audio.output")
     }
     pub fn cf_model_uid() -> CFStringRef {
         static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"com.beringia.audio.model")
+        intern_retained(&S, c"com.beringia.audio.model")
     }
     pub fn cf_config_app() -> CFStringRef {
         static S: OnceLock<CfRef> = OnceLock::new();
-        intern(&S, c"com.apple.audio.AudioMIDISetup")
+        intern_retained(&S, c"com.apple.audio.AudioMIDISetup")
     }
 
     pub fn cf_str_eq_device_uid(s: CFStringRef) -> bool {
-        !s.is_null() && unsafe { CFStringCompare(s, cf_device_uid(), 0) == 0 }
+        let uid = intern(&DEVICE_UID_CF, c"com.beringia.audio.output");
+        !s.is_null() && unsafe { CFStringCompare(s, uid, 0) == 0 }
     }
 
     pub fn uuid_matches_plugin_type(uuid: CFUUIDRef) -> bool {
