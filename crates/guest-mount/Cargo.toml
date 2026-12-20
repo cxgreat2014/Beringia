@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-mount: macOS's mount helper for BeringiaFS (docs/adr/0010-host-filesystem.md).
+# Replaces tools/fs/beringia-mount.c (migration step 7).
+[package]
+name = "beringia-guest-mount"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish = false
+
+[[bin]]
+name = "beringia-mount"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"

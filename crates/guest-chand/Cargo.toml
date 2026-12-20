@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-chand: the console channel's macOS daemon (native/include/beringia/chan.h, tools/beringia/README.md).
+# Replaces tools/beringia/chand.c (migration step 7). Built for x86_64-apple-darwin by `cargo xtask macos` and for
+# Linux tests (`cargo test -p beringia --test chan`).
+[package]
+name = "beringia-guest-chand"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish = false
+
+[[bin]]
+name = "beringia-chand"
+path = "src/main.rs"
+
+[dependencies]
+beringia-abi = { path = "../abi" }
+libc = "0.2"

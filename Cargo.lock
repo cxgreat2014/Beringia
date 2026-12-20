@@ -671,6 +671,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-guest-chand"
+version = "0.1.0"
+dependencies = [
+ "beringia-abi",
+ "libc",
+]
+
+[[package]]
+name = "beringia-guest-mount"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "beringia-icon"
 version = "0.1.0"
 
