@@ -752,6 +752,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "beringia-metal-plugin"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-encode",
+]
+
+[[package]]
 name = "beringia-perf"
 version = "0.1.0"
 dependencies = [

@@ -18,7 +18,7 @@ pub struct Binding {
     pub uses: Option<(&'static str, &'static str)>,
 }
 
-pub const BINDINGS: [Binding; 3] = [
+pub const BINDINGS: [Binding; 4] = [
     Binding {
         name: "abi",
         output: "crates/abi/src/generated.rs",
@@ -45,6 +45,14 @@ pub const BINDINGS: [Binding; 3] = [
     Binding {
         name: "m2v",
         output: "crates/gpud/src/m2v.rs",
+        include: "crates/m2v-bridge/include",
+        headers: &["xnu_m2v.h"],
+        uses: None,
+    },
+    // the same Metal bridge C API for crates/metal-plugin (XnuCpuMetal.bundle)
+    Binding {
+        name: "metal-plugin-m2v",
+        output: "crates/metal-plugin/src/m2v.rs",
         include: "crates/m2v-bridge/include",
         headers: &["xnu_m2v.h"],
         uses: None,

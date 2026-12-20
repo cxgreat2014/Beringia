@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# XnuCpuMetal.bundle: pure-CPU / remote Metal plugin for macOS (ADR 0015 step 8).
+# Replaces native/macos/metal-plugin/{XnuCpuMetalPlugin.mm,XnuCpuMetalShim.h,Info.plist}.
+[package]
+name = "beringia-metal-plugin"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+publish.workspace = true
+
+[lib]
+name = "beringia_metal_plugin"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+perf-default = []
+flush-trace-default = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+objc2-encode = "4"
