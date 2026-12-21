@@ -95,7 +95,7 @@ The container is still one raw APFS container on BeringiaDisk's `disk0`. The loa
 
 ## Consequences
 
-- The image is reproducible from the user's inputs (the P3 goal of [plan.md](../plan.md)), and what was learned by hand
+- The image is reproducible from the user's inputs (the P3 goal, now tracked in [ROADMAP.md](../../ROADMAP.md)), and what was learned by hand
   (hard links, symlinks, cryptexes) becomes build steps.
 - Expected to end: mds's crash loop when a volume is mounted, the Preboot hide, the per-run cryptex copies, the merged
   cryptex in the System volume.

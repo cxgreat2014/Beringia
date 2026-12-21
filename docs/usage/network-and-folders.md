@@ -40,7 +40,7 @@ and the command waits for it. (Both from the notes of the stress test's first ve
 
 `beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
 the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
-([tools/beringia/README.md](../../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `beringia desktop` installs
+([crates/guest-chand/README.md](../../crates/guest-chand/README.md)). macOS's end is `beringia-chand`, which `beringia desktop` installs
 in its run's snapshot, and `beringia demo chrome` whenever `cargo xtask macos chand` has built it.
 
 ```sh
@@ -61,7 +61,7 @@ up on it). Several commands and a console run at once: the first `beringia` star
 device for all of them and exits after 30 s without clients. The device, `/dev/beringia-chan` (instance 1:
 `/dev/beringia-chan1`, `-i 1` or `BERINGIA_INSTANCE=1`), is mode 0600 and `beringia boot` gives it to the owner of the tree;
 root can use it too, though not while the owner's multiplexer holds it: each user has their own, on a socket in a
-directory only that user can enter ([tools/beringia/README.md](../../tools/beringia/README.md)). A run's end hangs the
+directory only that user can enter ([crates/guest-chand/README.md](../../crates/guest-chand/README.md)). A run's end hangs the
 channel up (the loader's unload), so the multiplexer lets go of the device and `beringia stop --run` can unload the host module.
 
 Tested in macOS in run `20261202-002732` (exec with stdin, stdout, stderr and exit statuses, `-u root`, a console

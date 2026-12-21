@@ -10,7 +10,7 @@ Goals:
 
 - macOS 26 (x86_64) userspace runs **natively** on the host's CPUs: no hypervisor, no binary translation, no
   instruction emulation. A macOS process and a Linux process can run on the same core one after the other.
-- The XNU that runs is built from Apple's published source (`xnu-12377.1.9`, the macOS 26.0 kernel) with a
+- The XNU that runs is built from Apple's published source (`xnu-12377.121.6`, the macOS 26.5.1 kernel; [ADR 0016](adr/0016-macos-26-5-1.md)) with a
   **small, reviewable** set of patches. XNU's native x86_64 machine layer (traps, syscalls, pmap, context switch)
   is used as-is wherever possible.
 - Linux stays in charge of the machine: it owns interrupts, timers, devices and scheduling, and it survives a crash
@@ -49,6 +49,41 @@ than 26.x x86_64.
 The two modules exist because of licensing, as in xnulinux: code that is derived from or links against XNU is APSL;
 code that uses Linux internals is GPL. They meet only at `host.h`, a small, versioned C interface of plain integer
 types and opaque handles.
+
+End-to-end user-space and device data paths across Windows, WSL2 Linux, and hosted macOS:
+
+```mermaid
+flowchart LR
+    subgraph WIN["Windows Host"]
+        UI["beringia-ui.exe\n(crates/app)"]
+        WND["beringia-windows.exe\nDisplay + Input + WASAPI\n(crates/windows)"]
+    end
+
+    subgraph WSL["WSL2 Linux"]
+        RLY["beringia-relay\nVAIL v2 shared section\n(crates/relay)"]
+        GPUD["beringia-gpud\nMesa dzn / D3D12\n(crates/gpud)"]
+        DAEM["beringia-audiod / fsd / cli\n(crates/audiod, fsd, cli)"]
+        HOST["beringia_host.ko\nGPL-2.0-only\n(native/linux/host)"]
+        LDR["beringia_xnu.ko\nAPSL-2.0\n(native/linux/loader)"]
+    end
+
+    subgraph MAC["Hosted macOS (x86_64 XNU)"]
+        KEXT["XNU + Paravirtual Kexts\nAPSL-2.0\n(patches/xnu, native/macos/kexts)"]
+        MTL["XnuCpuMetal.bundle\n(crates/metal-plugin, m2v-bridge)"]
+        GST["Guest Daemons\n(crates/guest-*, displays-agent)"]
+    end
+
+    UI -->|CLI / status| DAEM
+    WND <-->|VAIL v2 + Input| RLY
+    WND <-->|AF_VSOCK audio| DAEM
+    RLY <-->|viewer-link v2| GPUD
+    GPUD <-->|/dev/beringia-gpu| HOST
+    DAEM <-->|/dev/beringia-{audio,fs,chan,input}| HOST
+    HOST <-->|host.h MIT| LDR
+    LDR <-->|abi.h MIT hostcalls| KEXT
+    KEXT <-->|IOKit rings| MTL
+    KEXT <-->|char devs & IOKit| GST
+```
 
 ## 3. The two worlds
 

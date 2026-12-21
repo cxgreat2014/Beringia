@@ -230,7 +230,7 @@ records) are in `native/include/beringia/abi.h`; its version (`BERINGIA_ABI_VERS
 - [architecture.md](architecture.md) — the two-world model, memory layout, interrupt model, devices.
 - [current-issues.md](current-issues.md) — what works, what is open, every known limitation.
 - [debugging.md](debugging.md) — how to boot, read panics, symbolize, and recover.
-- [plan.md](plan.md) and [../ROADMAP.md](../ROADMAP.md) — where the project is going and the milestones.
+- [../ROADMAP.md](../ROADMAP.md) — where the project is going and the milestones.
 - [adr/](adr/) — why the design is this way (real physical memory, full world switch, interrupt forwarding, …).
 
 ## Ground rules for contributions

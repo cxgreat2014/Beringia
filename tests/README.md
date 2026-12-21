@@ -160,7 +160,7 @@ sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/stress/desktop-30
 sudo BERINGIA_SSH_KEY=... tests/stress/desktop-30min.sh --attach [--minutes N] [--keep-running]   # the run that is going
 ```
 
-Beringia's version of xnulinux's 30-minute stress run ([docs/plan.md](../docs/plan.md), Stability). No run has completed
+Beringia's version of xnulinux's 30-minute stress run ([ROADMAP.md](../ROADMAP.md)). No run has completed
 it yet: it was written on the single-volume image of 2026-12-01 and has not run on the container image, so its checks
 and limits are not validated. The acceptance run is self-booting and whole-slot: runq holds a run's slot while it goes,
 so an `--attach` job would wait (attach is for a run booted outside the queue). It boots the Chrome demo
@@ -226,7 +226,7 @@ allowed by default (`BERINGIA_STRESS_ALLOW=remotemanagementd` allows it for a co
 sudo BERINGIA_SSH_KEY=$HOME/beringia-work/ssh/id_ed25519 tests/e2e/developer-tools.sh [--install]
 ```
 
-The check for [docs/plan.md](../docs/plan.md)'s row 3 (Command Line Tools, Homebrew): in the run that is going (the
+The check for Command Line Tools and Homebrew ([ROADMAP.md](../ROADMAP.md)): in the run that is going (the
 armed one, booted with the key), over ssh, it checks `xcode-select -p`, clang, git, Homebrew and `brew install jq`, and
 `xcodebuild` when Xcode is there (SKIP otherwise). With `--install` it first tries to install the Command Line Tools
 (`softwareupdate`) and Homebrew (its install script) when they are missing. It does not stop the run. Results:

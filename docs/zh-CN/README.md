@@ -177,7 +177,7 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 | 理解设计 | [architecture.md](../architecture.md)、[adr/](../adr/) 里的各项决定 |
 | 查某个现象的原因 | [debugging.md](../debugging.md)、[current-issues.md](../current-issues.md) |
 | 了解这里的 macOS 和 Mac 上的有什么不同 | [image-deviations.md](../image-deviations.md) |
-| 看计划 | [ROADMAP.md](../../ROADMAP.md)、[plan.md](../plan.md) |
+| 看计划 | [ROADMAP.md](../../ROADMAP.md) |
 | 看做过什么（按日期） | [history.md](../history.md) |
 | 看测量和调查记录 | [research/](../research/README.md)（按当时的情况记录） |
 

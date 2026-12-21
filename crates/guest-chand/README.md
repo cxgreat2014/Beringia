@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-# tools/beringia: a shell and commands in macOS without the network
+# crates/guest-chand: a shell and commands in macOS without the network
 
 `beringia exec` runs a command in the hosted macOS and `beringia console` opens a login shell there, over the
 console channel: a byte stream between Linux's `/dev/beringia-chan` (`native/linux/host/chan.c`) and macOS's `/dev/beringia-chan`
@@ -9,8 +9,8 @@ Darling's `darling shell` and xnulinux's `/dev/xnu-chan0`.
 
 | File | What |
 |---|---|
-| [`crates/cli/src/chan`](../../crates/cli/src/chan) | Linux's end: `beringia exec`, `console`, `ping` and `mux` (the Python command here until migration step 5) |
-| [`crates/guest-chand`](../../crates/guest-chand) | `beringia-chand`, macOS's end (replaced `chand.c` in migration step 7): holds macOS's `/dev/beringia-chan` and runs the sessions; also builds on Linux for the tests |
+| [`crates/cli/src/chan`](../cli/src/chan) | Linux's end: `beringia exec`, `console`, `ping` and `mux` (the Python command here until migration step 5) |
+| [`crates/guest-chand`](.) | `beringia-chand`, macOS's end (replaced `chand.c` in migration step 7): holds macOS's `/dev/beringia-chan` and runs the sessions; also builds on Linux for the tests |
 | [`native/include/beringia/chan.h`](../../native/include/beringia/chan.h) | The protocol's numbers; the Rust side has them from `crates/abi` |
 | `cargo xtask macos chand` | Builds `beringia-chand` for the image (`$BERINGIA_BUILD/tools/beringia/beringia-chand`); `cargo build -p beringia-guest-chand` builds it for Linux |
 

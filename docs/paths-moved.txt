@@ -392,3 +392,9 @@ gpu/cpu-metal/scripts/build-bundle.sh xtask/src/metal.rs
 # 2026-12-21: last Python file (gen_ioaf2_aux.py) moved to Rust (ADR 0015, step 9): cargo xtask ioaf2-aux.
 tools/build/gen_ioaf2_aux.py xtask/src/ioaf2_aux.rs
 tools/build/ xtask/src/
+# 2026-12-21: doc consolidation and removal of empty tools/{audio,beringia} shells.
+docs/plan.md ROADMAP.md
+tools/audio/README.md crates/guest-audio/README.md
+tools/audio/ crates/guest-audio/
+tools/beringia/README.md crates/guest-chand/README.md
+tools/beringia/ crates/guest-chand/

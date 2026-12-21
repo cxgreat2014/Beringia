@@ -197,12 +197,13 @@ The full story: [docs/architecture.md](docs/architecture.md).
 
 | If you want to | Read |
 |---|---|
+| Browse all docs (guides vs archive) | [docs/README.md](docs/README.md) |
 | Set up the host | [docs/setup/wsl2.md](docs/setup/wsl2.md), [docs/setup/macos-assets.md](docs/setup/macos-assets.md) |
-| Build, run and change it | [docs/usage.md](docs/usage.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Build, run and contribute (no-hardware guide included) | [docs/usage.md](docs/usage.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Understand the design | [docs/architecture.md](docs/architecture.md), the decisions in [docs/adr/](docs/adr/) |
 | Find out why something fails | [docs/debugging.md](docs/debugging.md), [docs/current-issues.md](docs/current-issues.md) |
 | Know how its macOS differs from a Mac's | [docs/image-deviations.md](docs/image-deviations.md) |
-| See what is planned | [ROADMAP.md](ROADMAP.md), [docs/plan.md](docs/plan.md) |
+| See what is planned | [ROADMAP.md](ROADMAP.md) |
 | See what was done, day by day | [docs/history.md](docs/history.md) |
 | Read the measurements and investigations | [docs/research/](docs/research/README.md) (records of their day) |
 | 阅读中文说明 | [docs/zh-CN/README.md](docs/zh-CN/README.md) |
