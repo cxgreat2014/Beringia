@@ -10,14 +10,14 @@
 //! 0x108b6), the plane-0 geometry and fourcc. Only 'BGRA' is registered: the viewer pool is XRGB8888, the same bytes.
 //! A fused readback or an upload registers synchronously ([`register_sync`]): complete only once the supervisor has
 //! installed and mapped the image (its ACK).
-use super::images::{Ack, Reg, BGRA};
+use super::images::{reg_with_pool_slot, Ack, Reg, BGRA};
 use crate::m2v::{xm2v_last_error, xm2v_texture_get_bytes, xm2v_texture_gpu_resource_id, Xm2vTexture};
 use crate::metrics;
 use std::ffi::{c_void, CStr};
 use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// A CU-wide sanity bound, not an ABI value.
 const IMAGE_MAX: u64 = 256 << 20;
@@ -81,12 +81,184 @@ pub fn register(reg: &Reg, fd: RawFd) -> bool {
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static TURN: Mutex<()> = Mutex::new(());
 
-/// A fused registration, complete only once the supervisor has installed and mapped its image: 0, or -errno (an ACK's
-/// own status, ETIMEDOUT after BERINGIA_DISPLAY_ACK_TIMEOUT_MS, ECONNRESET when the supervisor closed the channel). A
-/// sequence rejects late ACKs. The channel carries one registration at a time: the display readbacks run on threads
-/// of their own and the upload in the serving loop, so they take turns.
-pub fn register_sync(reg: &mut Reg, fd: RawFd) -> i32 {
-    let _turn = TURN.lock().unwrap();
+/// Persistent pre-faulted memfd pool for display readback and upload.
+/// Eliminates per-frame memfd_create, ftruncate, page-fault zeroing, SCM_RIGHTS, mmap/munmap, and TLB shootdowns.
+const POOL_MAX_PER_LEN: usize = 16;
+const POOL_MAX_SLOTS: usize = 64;
+const POOL_MAX_BYTES: usize = 256 << 20;
+
+struct PoolSlot {
+    id: u32,
+    fd: RawFd,
+    map: *mut u8,
+    len: usize,
+    registered: bool,
+    in_server: bool,
+    in_supervisor: bool,
+    active_sid: u32,
+    last_used: u64,
+}
+
+// SAFETY: PoolSlot holds a shared memfd mapping valid for the lifetime of this serving process;
+// exclusive write access to `map` is coordinated by `in_server` and `in_supervisor` under `POOL`.
+unsafe impl Send for PoolSlot {}
+
+#[derive(Default)]
+struct SurfacePool {
+    slots: Vec<PoolSlot>,
+    total_bytes: usize,
+    next_id: u32,
+    tick: u64,
+}
+
+enum Borrowed {
+    Pooled { id: u32, map: *mut u8 },
+    NeedRetire { id: u32, old_sid: u32, map: *mut u8 },
+    AllocNew,
+    Fallback,
+}
+
+static POOL: OnceLock<Mutex<SurfacePool>> = OnceLock::new();
+
+fn pool() -> &'static Mutex<SurfacePool> {
+    POOL.get_or_init(|| Mutex::new(SurfacePool::default()))
+}
+
+enum AcquiredBuf {
+    Pooled { id: u32, map: *mut u8 },
+    AdHoc { fd: RawFd, map: *mut u8, len: usize },
+}
+
+impl AcquiredBuf {
+    fn map(&self) -> *mut u8 {
+        match *self {
+            AcquiredBuf::Pooled { map, .. } => map,
+            AcquiredBuf::AdHoc { map, .. } => map,
+        }
+    }
+}
+
+fn pool_acquire_buf(len: usize, adhoc_name: &CStr) -> Option<AcquiredBuf> {
+    let decision = {
+        let mut p = pool().lock().unwrap();
+        p.tick += 1;
+        let tick = p.tick;
+        // 1. Prefer an idle slot of matching size that neither server.c nor the supervisor holds.
+        let free_idx = p
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.len == len && !s.in_server && !s.in_supervisor)
+            .max_by_key(|(_, s)| (s.registered, s.last_used))
+            .map(|(i, _)| i);
+        if let Some(i) = free_idx {
+            let s = &mut p.slots[i];
+            s.in_server = true;
+            s.last_used = tick;
+            Borrowed::Pooled { id: s.id, map: s.map }
+        } else {
+            let count_len = p.slots.iter().filter(|s| s.len == len).count();
+            if count_len < POOL_MAX_PER_LEN
+                && p.slots.len() < POOL_MAX_SLOTS
+                && p.total_bytes.saturating_add(len) <= POOL_MAX_BYTES
+            {
+                Borrowed::AllocNew
+            } else {
+                // 2. Evict the least-recently-used slot of matching size that server.c is done with;
+                //    retire its old surface in the supervisor before writing new pixels into it.
+                let victim = p
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.len == len && !s.in_server && s.in_supervisor && s.active_sid != 0)
+                    .min_by_key(|(_, s)| s.last_used)
+                    .map(|(i, _)| i);
+                if let Some(i) = victim {
+                    let s = &mut p.slots[i];
+                    s.in_server = true;
+                    s.last_used = tick;
+                    Borrowed::NeedRetire {
+                        id: s.id,
+                        old_sid: s.active_sid,
+                        map: s.map,
+                    }
+                } else {
+                    Borrowed::Fallback
+                }
+            }
+        }
+    };
+
+    match decision {
+        Borrowed::Pooled { id, map } => Some(AcquiredBuf::Pooled { id, map }),
+        Borrowed::NeedRetire { id, old_sid, map } => {
+            let mut retire = Reg {
+                ring: RING_ID.load(Ordering::Relaxed),
+                surface_id: old_sid,
+                ..Default::default()
+            };
+            if register_sync(&mut retire, -1) == 0 {
+                let mut p = pool().lock().unwrap();
+                if let Some(s) = p.slots.iter_mut().find(|s| s.id == id) {
+                    s.in_supervisor = false;
+                    s.active_sid = 0;
+                }
+                return Some(AcquiredBuf::Pooled { id, map });
+            }
+            pool_release_slot(id);
+            image_memfd(adhoc_name, len as u64).map(|(fd, map)| AcquiredBuf::AdHoc { fd, map, len })
+        }
+        Borrowed::AllocNew => {
+            let (fd, map) = image_memfd(c"beringia-display-pool", len as u64)?;
+            let mut p = pool().lock().unwrap();
+            let count_len = p.slots.iter().filter(|s| s.len == len).count();
+            if count_len < POOL_MAX_PER_LEN
+                && p.slots.len() < POOL_MAX_SLOTS
+                && p.total_bytes.saturating_add(len) <= POOL_MAX_BYTES
+            {
+                p.next_id = p.next_id.wrapping_add(1).max(1);
+                let id = p.next_id;
+                p.tick += 1;
+                let tick = p.tick;
+                p.total_bytes += len;
+                p.slots.push(PoolSlot {
+                    id,
+                    fd,
+                    map,
+                    len,
+                    registered: false,
+                    in_server: true,
+                    in_supervisor: false,
+                    active_sid: 0,
+                    last_used: tick,
+                });
+                Some(AcquiredBuf::Pooled { id, map })
+            } else {
+                Some(AcquiredBuf::AdHoc { fd, map, len })
+            }
+        }
+        Borrowed::Fallback => image_memfd(adhoc_name, len as u64).map(|(fd, map)| AcquiredBuf::AdHoc { fd, map, len }),
+    }
+}
+
+fn pool_release_slot(id: u32) {
+    let mut p = pool().lock().unwrap();
+    if let Some(s) = p.slots.iter_mut().find(|s| s.id == id) {
+        s.in_server = false;
+    }
+}
+
+fn pool_release_ptr(pixels: *mut u8) -> bool {
+    let mut p = pool().lock().unwrap();
+    if let Some(s) = p.slots.iter_mut().find(|s| s.map == pixels) {
+        s.in_server = false;
+        true
+    } else {
+        false
+    }
+}
+
+fn register_sync_locked(reg: &mut Reg, fd: RawFd) -> i32 {
     let timeout = std::env::var("BERINGIA_DISPLAY_ACK_TIMEOUT_MS")
         .ok()
         .filter(|s| !s.is_empty())
@@ -149,6 +321,54 @@ pub fn register_sync(reg: &mut Reg, fd: RawFd) -> i32 {
         }
         return ack.status;
     }
+}
+
+/// A fused registration, complete only once the supervisor has installed and mapped its image: 0, or -errno (an ACK's
+/// own status, ETIMEDOUT after BERINGIA_DISPLAY_ACK_TIMEOUT_MS, ECONNRESET when the supervisor closed the channel). A
+/// sequence rejects late ACKs. The channel carries one registration at a time: the display readbacks run on threads
+/// of their own and the upload in the serving loop, so they take turns.
+pub fn register_sync(reg: &mut Reg, fd: RawFd) -> i32 {
+    let _turn = TURN.lock().unwrap();
+    register_sync_locked(reg, fd)
+}
+
+/// Registers a pooled slot synchronously. Lock order is strictly `TURN` -> `POOL` so that supervisor
+/// replacement order and `in_supervisor` state always agree without deadlock.
+fn register_sync_pooled(reg: &mut Reg, slot_id: u32) -> i32 {
+    let _turn = TURN.lock().unwrap();
+    let fd_to_send = {
+        let p = pool().lock().unwrap();
+        let Some(s) = p.slots.iter().find(|s| s.id == slot_id) else {
+            return -libc::EIO;
+        };
+        if s.registered {
+            -1
+        } else {
+            // SAFETY: dup the pool slot's memfd so register_sync_locked can close its copy after sending
+            let d = unsafe { libc::dup(s.fd) };
+            if d < 0 {
+                return -std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+            }
+            d
+        }
+    };
+    reg_with_pool_slot(reg, slot_id);
+    let ack = register_sync_locked(reg, fd_to_send);
+    if ack == 0 {
+        let sid = reg.surface_id;
+        let mut p = pool().lock().unwrap();
+        for s in p.slots.iter_mut() {
+            if s.id == slot_id {
+                s.registered = true;
+                s.in_supervisor = true;
+                s.active_sid = sid;
+            } else if s.active_sid == sid {
+                s.in_supervisor = false;
+                s.active_sid = 0;
+            }
+        }
+    }
+    ack
 }
 
 fn reg_of(
@@ -334,24 +554,33 @@ pub unsafe fn acquire(
         return fail();
     }
     let len = bytes_per_row as u64 * height as u64;
-    let Some((fd, map)) = image_memfd(c"beringia-display-fused", len) else {
+    let Some(buf) = pool_acquire_buf(len as usize, c"beringia-display-fused") else {
         return fail();
     };
+    let map = buf.map();
     let t0 = now_ns();
     // SAFETY: map holds len bytes
     let ok = unsafe { readback(tex, map, width, height, bytes_per_row) };
     metrics::FUSED_READBACK.record(now_ns() - t0);
     if !ok {
-        // SAFETY: this function's mapping and memfd
-        unsafe {
-            libc::munmap(map as *mut c_void, len as usize);
-            libc::close(fd);
+        match buf {
+            AcquiredBuf::Pooled { id, .. } => pool_release_slot(id),
+            AcquiredBuf::AdHoc { fd, map, len } => {
+                // SAFETY: this function's mapping and memfd
+                unsafe {
+                    libc::munmap(map as *mut c_void, len);
+                    libc::close(fd);
+                }
+            }
         }
         metrics::FUSED_TOTAL.record(now_ns() - started);
         return fail();
     }
     let mut reg = reg_of(tex, surface_id, seed, width, height, pixel_format, bytes_per_row);
-    let ack = register_sync(&mut reg, fd); // takes and closes fd on every path
+    let ack = match buf {
+        AcquiredBuf::Pooled { id, .. } => register_sync_pooled(&mut reg, id),
+        AcquiredBuf::AdHoc { fd, .. } => register_sync(&mut reg, fd), // takes and closes fd on every path
+    };
     if ack != 0 {
         static LOGS: AtomicU32 = AtomicU32::new(0);
         if LOGS.fetch_add(1, Ordering::Relaxed) < 8 {
@@ -362,8 +591,13 @@ pub unsafe fn acquire(
                 std::io::Error::from_raw_os_error(-ack)
             );
         }
-        // SAFETY: this function's mapping
-        unsafe { libc::munmap(map as *mut c_void, len as usize) };
+        match buf {
+            AcquiredBuf::Pooled { id, .. } => pool_release_slot(id),
+            AcquiredBuf::AdHoc { map, len, .. } => {
+                // SAFETY: this function's mapping
+                unsafe { libc::munmap(map as *mut c_void, len) };
+            }
+        }
         metrics::FUSED_TOTAL.record(now_ns() - started);
         return fail();
     }
@@ -379,7 +613,10 @@ pub unsafe fn acquire(
 /// # Safety
 /// `pixels` and `len` are what [`acquire`] handed out, released once.
 pub unsafe fn release(pixels: *mut u8, len: u64) {
-    // SAFETY: the mapping acquire handed out
+    if pool_release_ptr(pixels) {
+        return;
+    }
+    // SAFETY: non-pooled fallback mapping acquire handed out
     unsafe { libc::munmap(pixels as *mut c_void, len as usize) };
 }
 
@@ -413,9 +650,10 @@ pub unsafe fn upload(
     {
         return fail();
     }
-    let Some((fd, map)) = image_memfd(c"beringia-display-upload", len) else {
+    let Some(buf) = pool_acquire_buf(len as usize, c"beringia-display-upload") else {
         return fail();
     };
+    let map = buf.map();
     let t0 = now_ns();
     // SAFETY: packed holds rowlen * height bytes (server.c's message), map holds len bytes
     unsafe {
@@ -433,9 +671,19 @@ pub unsafe fn upload(
     }
     metrics::UPLOAD_COPY.record(now_ns() - t0);
     let mut reg = reg_of(tex, surface_id, seed, width, height, pixel_format, bytes_per_row);
-    let ack = register_sync(&mut reg, fd);
-    // SAFETY: this function's mapping
-    unsafe { libc::munmap(map as *mut c_void, len as usize) };
+    let ack = match buf {
+        AcquiredBuf::Pooled { id, .. } => {
+            let a = register_sync_pooled(&mut reg, id);
+            pool_release_slot(id);
+            a
+        }
+        AcquiredBuf::AdHoc { fd, map, len } => {
+            let a = register_sync(&mut reg, fd);
+            // SAFETY: this function's mapping
+            unsafe { libc::munmap(map as *mut c_void, len) };
+            a
+        }
+    };
     metrics::UPLOAD_TOTAL.record(now_ns() - started);
     if ack != 0 {
         static LOGS: AtomicU32 = AtomicU32::new(0);

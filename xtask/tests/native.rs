@@ -1054,11 +1054,11 @@ mod superseded_surface_copies {
         for needed in [
             "writer.as_ptr() == cmd_buf",
             "writer_sync.as_ptr() != sync_obj",
-            "!cb.iosurface_flush_done.load(Ordering::SeqCst)",
+            "cb.cb_seq > this_seq",
         ] {
             assert!(
                 later.contains(needed),
-                "{needed}: another, same remote texture, not yet copied"
+                "{needed}: another, newer command buffer on the same remote texture"
             );
         }
         assert!(
@@ -1079,11 +1079,11 @@ mod superseded_surface_copies {
         );
         let flush = body(&cmd, "unsafe fn cmd_buf_flush_iosurfaces_once(");
         let left = flush
-            .find("if may_skip && texture_is_display2_canvas(tex.as_ptr())")
-            .expect("only a copy nobody waits for, only display 2's canvas");
+            .find("if may_skip && !had_shared_event")
+            .expect("only a copy nobody waits for");
         assert!(
-            flush[left..].contains("!sync_st.left_to_later.swap(true, Ordering::SeqCst)"),
-            "never twice in a row"
+            flush[left..].contains("is_d2 && !sync_st.left_to_later.swap(true, Ordering::SeqCst)"),
+            "display 2 never skips twice in a row"
         );
         let kept = flush[left..]
             .find("st.skipped_iosurface_textures")

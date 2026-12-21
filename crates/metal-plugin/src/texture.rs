@@ -43,6 +43,8 @@ pub struct SurfaceSyncState {
     pub left_to_later: AtomicBool,
     pub composed_last: u64,
     pub composed_at: AtomicU64,
+    pub gpu_consumed_seq: AtomicU64,
+    pub ever_gpu_consumed: AtomicBool,
 }
 
 static XCM_SURFACE_SYNC_CLASS: OnceLock<usize> = OnceLock::new();
@@ -67,6 +69,8 @@ pub unsafe fn new_surface_sync() -> StrongObj {
         left_to_later: AtomicBool::new(false),
         composed_last: 0,
         composed_at: AtomicU64::new(0),
+        gpu_consumed_seq: AtomicU64::new(0),
+        ever_gpu_consumed: AtomicBool::new(false),
     };
     alloc_init_with_state(xcm_surface_sync_class(), &SURFACE_SYNC_IVAR_OFF, state)
 }
@@ -127,8 +131,8 @@ pub unsafe fn xcm_record_iosurface_writer(surf: IOSurfaceRef, cmd_buf: *mut AnyO
     }
 }
 
-/// Whether a later command buffer (committed or still being encoded) rendered into the same
-/// remote texture after `cmd_buf` and has not yet completed its IOSurface flush.
+/// Whether a later command buffer (committed, still encoding, or already flushed) rendered into
+/// the same remote texture after `cmd_buf`, superseding `cmd_buf`'s pixels.
 pub unsafe fn xcm_later_writer_copies(surf: IOSurfaceRef, cmd_buf: *mut AnyObject, sync_obj: *mut AnyObject) -> bool {
     if surf.is_null() || cmd_buf.is_null() || sync_obj.is_null() {
         return false;
@@ -137,6 +141,9 @@ pub unsafe fn xcm_later_writer_copies(surf: IOSurfaceRef, cmd_buf: *mut AnyObjec
     if sid == 0 {
         return false;
     }
+    let Some(this_seq) = xcm_command_buffer_state(cmd_buf).map(|cb| cb.cb_seq) else {
+        return false;
+    };
     let (writer, writer_sync) = {
         let map = writer_map().lock().unwrap();
         match map.get(&sid) {
@@ -152,7 +159,7 @@ pub unsafe fn xcm_later_writer_copies(surf: IOSurfaceRef, cmd_buf: *mut AnyObjec
         return false;
     }
     xcm_command_buffer_state(writer.as_ptr())
-        .map(|cb| !cb.iosurface_flush_done.load(Ordering::SeqCst))
+        .map(|cb| cb.cb_seq > this_seq)
         .unwrap_or(false)
 }
 
@@ -181,6 +188,10 @@ pub unsafe fn xcm_settle_iosurface_writer(surf: IOSurfaceRef, reader_sync: *mut 
         return false;
     }
     if !reader_sync.is_null() && writer_sync.as_ptr() == reader_sync {
+        if let Some(ss) = xcm_surface_sync_state(reader_sync) {
+            ss.gpu_consumed_seq.store(cb.cb_seq, Ordering::Release);
+            ss.ever_gpu_consumed.store(true, Ordering::Release);
+        }
         perf_record(PerfKind::WriterSame, 1);
         return true;
     }
@@ -303,6 +314,338 @@ pub unsafe fn xcm_record_surface_root(surface: IOSurfaceRef, plane: usize, tex: 
     } else {
         map.insert(key, WeakObj::new(tex));
     }
+}
+
+struct RecycledSurface {
+    device_ptr: usize,
+    sid: u32,
+    plane: usize,
+    alloc_size: usize,
+    bpr: usize,
+    texture_type: usize,
+    pixel_format: usize,
+    width: usize,
+    height: usize,
+    depth: usize,
+    mip_levels: usize,
+    sample_count: usize,
+    array_length: usize,
+    usage: usize,
+    seed: u32,
+    content_hash: u64,
+    handle: *mut Xm2vTexture,
+    last_used: u64,
+}
+
+// SAFETY: Xm2vTexture handles are process-global remote handle pointers synchronized by client.c's xr_mu.
+unsafe impl Send for RecycledSurface {}
+
+#[derive(Default)]
+struct SurfaceRecycleCache {
+    entries: Vec<RecycledSurface>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+const RECYCLE_MAX_ENTRIES: usize = 16;
+const RECYCLE_MAX_BYTES: usize = 64 << 20;
+const RECYCLE_MAX_SINGLE: usize = 16 << 20;
+
+static SURFACE_RECYCLE: OnceLock<Mutex<SurfaceRecycleCache>> = OnceLock::new();
+
+fn surface_recycle() -> &'static Mutex<SurfaceRecycleCache> {
+    SURFACE_RECYCLE.get_or_init(|| Mutex::new(SurfaceRecycleCache::default()))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.2")]
+unsafe fn fast_surface_hash_sse42(mut p: *const u8, mut n: usize) -> u64 {
+    use core::arch::x86_64::{_mm_crc32_u64, _mm_crc32_u8};
+    let mut h0: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut h1: u64 = 0xc2b2_ae3d_27d4_eb4f;
+    let mut h2: u64 = 0x1656_67b1_9e37_79f9;
+    let mut h3: u64 = 0x27d4_eb2f_1656_67c5;
+    while n >= 32 {
+        h0 = _mm_crc32_u64(h0, (p as *const u64).read_unaligned());
+        h1 = _mm_crc32_u64(h1, (p.add(8) as *const u64).read_unaligned());
+        h2 = _mm_crc32_u64(h2, (p.add(16) as *const u64).read_unaligned());
+        h3 = _mm_crc32_u64(h3, (p.add(24) as *const u64).read_unaligned());
+        p = p.add(32);
+        n -= 32;
+    }
+    while n >= 8 {
+        h0 = _mm_crc32_u64(h0, (p as *const u64).read_unaligned());
+        p = p.add(8);
+        n -= 8;
+    }
+    while n > 0 {
+        h0 = _mm_crc32_u8(h0 as u32, *p) as u64;
+        p = p.add(1);
+        n -= 1;
+    }
+    let mut r = (h0 ^ (h2 << 32)) ^ ((h1 << 13) | (h3 << 45)) ^ (h1 >> 19) ^ (h3 >> 7);
+    r ^= r >> 32;
+    r = r.wrapping_mul(0xd6e8_feb8_6659_fd93);
+    r ^= r >> 32;
+    r
+}
+
+unsafe fn fast_surface_hash(mut p: *const u8, mut n: usize) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("sse4.2") {
+            return fast_surface_hash_sse42(p, n);
+        }
+    }
+    let mut h0: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut h1: u64 = 0xc2b2_ae3d_27d4_eb4f;
+    while n >= 16 {
+        h0 = (h0 ^ (p as *const u64).read_unaligned()).wrapping_mul(0x9fb2_1c65_1e98_df25);
+        h0 ^= h0 >> 29;
+        h1 = (h1 ^ (p.add(8) as *const u64).read_unaligned()).wrapping_mul(0x9fb2_1c65_1e98_df25);
+        h1 ^= h1 >> 29;
+        p = p.add(16);
+        n -= 16;
+    }
+    while n > 0 {
+        h0 = (h0 ^ (*p as u64)).wrapping_mul(0x0100_0000_01b3);
+        p = p.add(1);
+        n -= 1;
+    }
+    let mut r = h0 ^ h1.rotate_left(19);
+    r ^= r >> 32;
+    r = r.wrapping_mul(0xd6e8_feb8_6659_fd93);
+    r ^= r >> 32;
+    r
+}
+
+/// Attempts to reuse a recently-released remote `Xm2vTexture` handle for a pooled IOSurface
+/// without retaining the `IOSurfaceRef` while idle. Content identity is verified with both
+/// `IOSurfaceGetSeed` and a full 64-bit CRC32 hash so recycled kernel IOSurface IDs can never
+/// alias stale pixels.
+pub unsafe fn xcm_take_recycled_surface_texture(
+    device: *mut AnyObject,
+    surface: IOSurfaceRef,
+    plane: usize,
+    desc: *mut AnyObject,
+) -> StrongObj {
+    if surface.is_null() || plane != 0 {
+        return StrongObj::null();
+    }
+    let sid = IOSurfaceGetID(surface);
+    if sid == 0 {
+        return StrongObj::null();
+    }
+    let alloc_size = IOSurfaceGetAllocSize(surface);
+    let bpr = IOSurfaceGetBytesPerRow(surface);
+    let d_type: usize = msg_send![desc, textureType];
+    let d_fmt: usize = msg_send![desc, pixelFormat];
+    let d_w: usize = msg_send![desc, width];
+    let d_h: usize = msg_send![desc, height];
+    let d_d: usize = msg_send![desc, depth];
+    let d_mip: usize = msg_send![desc, mipmapLevelCount];
+    let d_samp: usize = msg_send![desc, sampleCount];
+    let d_arr: usize = msg_send![desc, arrayLength];
+    let d_usage: usize = msg_send![desc, usage];
+    let dev_ptr = device as usize;
+
+    let popped = {
+        let mut cache = surface_recycle().lock().unwrap();
+        let idx = cache.entries.iter().position(|e| {
+            e.device_ptr == dev_ptr
+                && e.sid == sid
+                && e.plane == plane
+                && e.alloc_size == alloc_size
+                && e.bpr == bpr
+                && e.texture_type == d_type
+                && e.pixel_format == d_fmt
+                && e.width == d_w
+                && e.height == d_h
+                && e.depth == d_d
+                && e.mip_levels == d_mip
+                && e.sample_count == d_samp
+                && e.array_length == d_arr
+                && e.usage == d_usage
+        });
+        idx.map(|i| {
+            let e = cache.entries.swap_remove(i);
+            cache.total_bytes = cache.total_bytes.saturating_sub(e.alloc_size);
+            e
+        })
+    };
+    let Some(entry) = popped else {
+        return StrongObj::null();
+    };
+
+    let tex = new_xcm_texture(entry.handle, device, desc);
+    if tex.is_null() {
+        xm2v_texture_release(entry.handle);
+        return StrongObj::null();
+    }
+    let mut verified = false;
+    let mut verified_seed = 0u32;
+    let cur_seed = IOSurfaceGetSeed(surface);
+    if cur_seed != 0 && cur_seed == entry.seed {
+        if IOSurfaceLock(surface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) == K_IORETURN_SUCCESS {
+            if let Some((base, plane_bpr)) = xcm_iosurface_plane_layout(surface, plane, d_w, d_h, d_fmt) {
+                let total = plane_bpr.saturating_mul(d_h);
+                if !base.is_null() && total > 0 && fast_surface_hash(base as *const u8, total) == entry.content_hash {
+                    let s2 = IOSurfaceGetSeed(surface);
+                    if s2 == entry.seed {
+                        verified = true;
+                        verified_seed = s2;
+                    }
+                }
+            }
+            IOSurfaceUnlock(surface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
+        }
+    }
+    if let Some(tst) = xcm_texture_state_mut(tex.as_ptr()) {
+        CFRetain(surface);
+        tst.iosurface = surface;
+        tst.iosurface_plane = plane;
+        tst.sync = new_surface_sync();
+        if verified {
+            if let Some(ss) = xcm_surface_sync_state_mut(tst.sync.as_ptr()) {
+                ss.seed = verified_seed;
+                ss.synced_in = true;
+            }
+        }
+    }
+    xcm_record_surface_root(surface, plane, tex.as_ptr());
+    tex
+}
+
+unsafe fn park_recycled_surface_handle(st: &mut TextureState) -> bool {
+    if st.handle.is_null()
+        || st.iosurface.is_null()
+        || !st.surface_root.is_null()
+        || st.iosurface_is_ycbcr_backing
+        || st.iosurface_plane != 0
+        || st.sync.is_null()
+    {
+        return false;
+    }
+    let sid = IOSurfaceGetID(st.iosurface);
+    let alloc_size = IOSurfaceGetAllocSize(st.iosurface);
+    let bpr = IOSurfaceGetBytesPerRow(st.iosurface);
+    if sid == 0 || alloc_size == 0 || alloc_size > RECYCLE_MAX_SINGLE || bpr == 0 {
+        return false;
+    }
+    let Some(sync_st) = xcm_surface_sync_state(st.sync.as_ptr()) else {
+        return false;
+    };
+    let mut parked_seed = 0u32;
+    let mut content_hash = 0u64;
+    if sync_st.synced_in && sync_st.seed != 0 && IOSurfaceGetSeed(st.iosurface) == sync_st.seed {
+        if IOSurfaceLock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) == K_IORETURN_SUCCESS {
+            if let Some((base, plane_bpr)) =
+                xcm_iosurface_plane_layout(st.iosurface, st.iosurface_plane, st.width, st.height, st.pixel_format)
+            {
+                let total = plane_bpr.saturating_mul(st.height);
+                if !base.is_null() && total > 0 {
+                    let h = fast_surface_hash(base as *const u8, total);
+                    if IOSurfaceGetSeed(st.iosurface) == sync_st.seed {
+                        parked_seed = sync_st.seed;
+                        content_hash = h;
+                    }
+                }
+            }
+            IOSurfaceUnlock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
+        }
+    }
+    let handle = st.handle;
+    st.handle = ptr::null_mut();
+    let mut evicted: Vec<*mut Xm2vTexture> = Vec::new();
+    {
+        let mut cache = surface_recycle().lock().unwrap();
+        // Drop any older entry for the same (device, sid, plane) before inserting.
+        let dev_ptr = st.device.as_ptr() as usize;
+        let mut i = 0;
+        while i < cache.entries.len() {
+            if cache.entries[i].device_ptr == dev_ptr
+                && cache.entries[i].sid == sid
+                && cache.entries[i].plane == st.iosurface_plane
+            {
+                let old = cache.entries.swap_remove(i);
+                cache.total_bytes = cache.total_bytes.saturating_sub(old.alloc_size);
+                evicted.push(old.handle);
+            } else {
+                i += 1;
+            }
+        }
+        while cache.entries.len() >= RECYCLE_MAX_ENTRIES
+            || cache.total_bytes.saturating_add(alloc_size) > RECYCLE_MAX_BYTES
+        {
+            let Some((lru_idx, _)) = cache.entries.iter().enumerate().min_by_key(|(_, e)| e.last_used) else {
+                break;
+            };
+            let old = cache.entries.swap_remove(lru_idx);
+            cache.total_bytes = cache.total_bytes.saturating_sub(old.alloc_size);
+            evicted.push(old.handle);
+        }
+        cache.tick += 1;
+        let tick = cache.tick;
+        cache.total_bytes += alloc_size;
+        cache.entries.push(RecycledSurface {
+            device_ptr: dev_ptr,
+            sid,
+            plane: st.iosurface_plane,
+            alloc_size,
+            bpr,
+            texture_type: st.texture_type,
+            pixel_format: st.pixel_format,
+            width: st.width,
+            height: st.height,
+            depth: st.depth,
+            mip_levels: st.mip_levels,
+            sample_count: st.sample_count,
+            array_length: st.array_length,
+            usage: st.usage,
+            seed: parked_seed,
+            content_hash,
+            handle,
+            last_used: tick,
+        });
+    }
+    for h in evicted {
+        xm2v_texture_release(h);
+    }
+    true
+}
+
+/// Whether the hosted kernel booted with `beringia_present=2` (host supervisor reads scanout
+/// pixels from its own registered memfd table rather than guest scanout RAM).
+pub fn present_v2_active() -> bool {
+    static ACTIVE: OnceLock<bool> = OnceLock::new();
+    *ACTIVE.get_or_init(|| unsafe {
+        let mut buf = [0u8; 1024];
+        let mut len = buf.len() - 1;
+        if crate::mtl_types::sysctlbyname(
+            c"kern.bootargs".as_ptr(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut len,
+            ptr::null_mut(),
+            0,
+        ) == 0
+        {
+            let s = std::str::from_utf8(&buf[..len]).unwrap_or("");
+            s.split_whitespace().any(|tok| tok == "beringia_present=2")
+        } else {
+            false
+        }
+    })
+}
+
+pub unsafe fn texture_is_coredisplay_surface(this: *mut AnyObject) -> bool {
+    let Some(st) = xcm_texture_state(this) else {
+        return false;
+    };
+    if st.iosurface.is_null() || st.handle.is_null() || st.iosurface_plane != 0 {
+        return false;
+    }
+    let label: *mut AnyObject = msg_send![this, label];
+    ns_utf8(label).is_some_and(|ls| ls.starts_with("com.apple.CoreDisplay"))
 }
 
 // ---- Plane Layout & Display 2 ----
@@ -510,6 +853,102 @@ pub unsafe fn new_xcm_texture(handle: *mut Xm2vTexture, device: *mut AnyObject, 
     alloc_init_with_state(xcm_texture_class(), &TEXTURE_IVAR_OFF, state)
 }
 
+unsafe fn bytes_all_zero(ptr: *const u8, len: usize) -> bool {
+    let words = len / 8;
+    let wp = ptr as *const u64;
+    let mut i = 0usize;
+    while i < words {
+        if wp.add(i).read_unaligned() != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    let mut b = words * 8;
+    while b < len {
+        if *ptr.add(b) != 0 {
+            return false;
+        }
+        b += 1;
+    }
+    true
+}
+
+/// Syncs an IOSurface-backed color attachment before a render pass with `MTLLoadActionLoad`.
+/// Returns `true` when the surface is freshly created and guaranteed all-zero, allowing the
+/// caller to substitute `MTLLoadActionClear(0, 0, 0, 0)` on the GPU instead of streaming 4 MiB
+/// of zero pixels over the ring. When `will_store` is true and the surface is non-zero, uploads
+/// asynchronously via `xm2v_texture_replace_region` instead of blocking on a synchronous display
+/// upload+register (this render pass will render into the surface and register it on completion).
+pub unsafe fn texture_sync_for_render_load(this: *mut AnyObject, will_store: bool) -> bool {
+    let Some(st) = xcm_texture_state(this) else {
+        return false;
+    };
+    if st.iosurface.is_null() || st.handle.is_null() || st.sync.is_null() {
+        return false;
+    }
+    if xcm_settle_iosurface_writer(st.iosurface, st.sync.as_ptr()) {
+        return false;
+    }
+    let _lock = ObjCSync::lock(st.sync.as_ptr());
+    if st.iosurface.is_null() || st.handle.is_null() {
+        return false;
+    }
+    let Some(sync_st) = xcm_surface_sync_state_mut(st.sync.as_ptr()) else {
+        return false;
+    };
+    let seed = IOSurfaceGetSeed(st.iosurface);
+    if sync_st.synced_in && seed == sync_st.seed {
+        return false;
+    }
+    if !st.iosurface_is_ycbcr_backing {
+        if !sync_st.synced_in && seed == 0 {
+            // Freshly allocated IOSurface never locked for write: pages are kernel demand-zero.
+            sync_st.seed = 0;
+            sync_st.synced_in = true;
+            return true;
+        }
+        if IOSurfaceLock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) == K_IORETURN_SUCCESS {
+            if let Some((base, bpr)) =
+                xcm_iosurface_plane_layout(st.iosurface, st.iosurface_plane, st.width, st.height, st.pixel_format)
+            {
+                let total = bpr.saturating_mul(st.height);
+                if !sync_st.synced_in && !base.is_null() && total > 0 && bytes_all_zero(base as *const u8, total) {
+                    let cur_seed = IOSurfaceGetSeed(st.iosurface);
+                    IOSurfaceUnlock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
+                    sync_st.seed = cur_seed;
+                    sync_st.synced_in = true;
+                    return true;
+                }
+                if will_store && !base.is_null() && bpr > 0 {
+                    xm2v_texture_replace_region(
+                        st.handle,
+                        0,
+                        0,
+                        0,
+                        st.width as u64,
+                        st.height as u64,
+                        1,
+                        0,
+                        0,
+                        base,
+                        bpr as u64,
+                        0,
+                    );
+                    let cur_seed = IOSurfaceGetSeed(st.iosurface);
+                    IOSurfaceUnlock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
+                    sync_st.seed = cur_seed;
+                    sync_st.synced_in = true;
+                    return false;
+                }
+            }
+            IOSurfaceUnlock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
+        }
+    }
+    drop(_lock);
+    texture_sync_from_iosurface_if_needed(this);
+    false
+}
+
 pub unsafe fn texture_sync_from_iosurface_if_needed(this: *mut AnyObject) {
     let Some(st) = xcm_texture_state(this) else {
         return;
@@ -596,9 +1035,6 @@ pub unsafe fn texture_sync_from_iosurface_if_needed(this: *mut AnyObject) {
         IOSurfaceUnlock(st.iosurface, K_IOSURFACE_LOCK_READ_ONLY, ptr::null_mut());
         sync_st.seed = IOSurfaceGetSeed(st.iosurface);
         sync_st.synced_in = true;
-        if !uploaded {
-            texture_register_display_image(this, sync_st.seed);
-        }
     }
 }
 
@@ -652,7 +1088,21 @@ pub unsafe fn texture_sync_to_iosurface_unless_superseded(this: *mut AnyObject, 
             {
                 let perf = perf_start();
                 reg_seed = IOSurfaceGetSeed(st.iosurface);
-                fused = xm2v_texture_display_readback(st.handle, base, sid, reg_seed as u64, w, h, pf, bpr as u32);
+                if present_v2_active() && texture_is_coredisplay_surface(this) {
+                    fused = xm2v_texture_display_readback(
+                        st.handle,
+                        ptr::null_mut(),
+                        sid,
+                        reg_seed as u64,
+                        w,
+                        h,
+                        pf,
+                        bpr as u32,
+                    );
+                }
+                if !fused {
+                    fused = xm2v_texture_display_readback(st.handle, base, sid, reg_seed as u64, w, h, pf, bpr as u32);
+                }
                 perf_record(PerfKind::DisplayFused, perf_elapsed(perf));
                 ok = fused;
                 if !fused {
@@ -735,7 +1185,6 @@ pub unsafe fn texture_sync_to_iosurface_unless_superseded(this: *mut AnyObject, 
         sync_st.synced_in = true;
         if ok && !fused {
             reg_seed = sync_st.seed;
-            texture_register_display_image(this, reg_seed);
         }
         if ok {
             texture_note_display2_frame(this, reg_seed, composed);
@@ -833,7 +1282,7 @@ pub unsafe fn texture_register_display_image(this: *mut AnyObject, seed: u32) {
 
 unsafe extern "C" fn tex_dealloc(this: *mut AnyObject, _cmd: Sel) {
     if let Some(mut st) = take_state::<TextureState>(this, &TEXTURE_IVAR_OFF) {
-        if !st.handle.is_null() {
+        if !st.handle.is_null() && !park_recycled_surface_handle(&mut st) {
             xm2v_texture_release(st.handle);
             st.handle = ptr::null_mut();
         }
@@ -990,6 +1439,14 @@ unsafe extern "C" fn tex_replace_region_slice(
         return;
     };
     if !st.handle.is_null() {
+        let partial = region.origin.x != 0
+            || region.origin.y != 0
+            || region.origin.z != 0
+            || region.size.width < st.width
+            || region.size.height < st.height;
+        if !st.iosurface.is_null() && level == 0 && slice == 0 && partial {
+            texture_sync_from_iosurface_if_needed(this);
+        }
         xm2v_texture_replace_region(
             st.handle,
             region.origin.x as u64,

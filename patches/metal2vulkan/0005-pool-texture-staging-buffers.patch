@@ -1,0 +1,125 @@
+Upstream: steelbrain/metal2vulkan (d9236a8a11d3b90a1aa27b54e2d74d3891c4d2e5)
+Upstream-License: GPL-2.0-or-later OR LGPL-3.0-or-later
+Patch-License: GPL-2.0-or-later OR LGPL-3.0-or-later (provided under the same license as upstream)
+Subject: Pool host-visible Staging buffers on DeviceShared across Texture::get_bytes / replace_region
+
+Every Texture::get_bytes and Texture::replace_region previously created and destroyed a fresh
+Vulkan buffer and memory placement via Staging::new / Drop (67,000+ vkCreateBuffer/vkDestroyBuffer
+cycles per 5-minute desktop run on Mesa dzn/D3D12). Cache idle host-visible Staging buffers (up to
+16 buffers / 128 MiB per device) on DeviceShared and release them cleanly during DeviceShared::drop.
+
+diff --git a/crates/metal2vulkan-runtime/src/device/mod.rs b/crates/metal2vulkan-runtime/src/device/mod.rs
+--- a/crates/metal2vulkan-runtime/src/device/mod.rs
++++ b/crates/metal2vulkan-runtime/src/device/mod.rs
+@@ -333,6 +333,8 @@ pub(super) struct DeviceShared {
+     /// Parked buffers of the runtime's own memory, and the makings of the live recyclable ones
+     /// (`recycle.rs`).
+     pub(super) recycled_buffers: Arc<Mutex<Recycler<vk::Buffer, BufferMaking>>>,
++    /// Pooled host-visible staging buffers for `Texture::get_bytes` and `replace_region`.
++    pub(super) staging_pool: Mutex<Vec<(u64, vk::Buffer, crate::memory::Placement)>>,
+     /// The resource IDs of textures and sampler states (`resource_ids.rs`).
+     pub(super) resource_ids: Arc<Mutex<ResourceIds>>,
+     /// The runtime's passing holds of the program's textures and sampler states, which a
+@@ -1301,6 +1303,11 @@ impl Drop for DeviceShared {
+         lock(&self.textures.neutrals).destroy(self.vk(), &mut lock(&self.memory));
+         lock(&self.textures.recycled).destroy(self.vk(), &mut lock(&self.memory));
+         lock(&self.recycled_buffers).destroy(self.vk(), &mut lock(&self.memory));
++        for (_, raw, placement) in lock(&self.staging_pool).drain(..) {
++            // SAFETY: the device is idle and nothing uses the pooled staging buffer.
++            unsafe { release::object(self.vk(), raw) };
++            lock(&self.memory).free(self.vk(), &placement);
++        }
+         // No framebuffer is left to hold a placeholder (`storage_placeholder.rs`).
+         lock(&self.textures.storage_placeholders).destroy(self.vk(), &mut lock(&self.memory));
+         // The zeros new resources' first work copied from (`texture/first_move.rs`).
+@@ -3094,6 +3101,7 @@ impl Device {
+             ],
+             memory: Arc::new(Mutex::new(memory)),
+             recycled_buffers: Arc::new(Mutex::new(Recycler::new(recycle::BUFFERS))),
++            staging_pool: Mutex::new(Vec::new()),
+             resource_ids,
+             passing_holds,
+             keepers: Keepers::default(),
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -5511,30 +5511,51 @@ pub(crate) fn staging_buffer(device: &Device, len: u64) -> Result<(vk::Buffer, P
+     Ok((raw, placement))
+ }
+ 
+-/// A host-visible buffer `replace_region` and `get_bytes` copy through, released when dropped.
++/// A host-visible buffer `replace_region` and `get_bytes` copy through, pooled on the device when dropped.
+ struct Staging<'a> {
+     device: &'a Device,
+     raw: vk::Buffer,
+-    placement: Placement,
++    placement: Option<Placement>,
++    cap: u64,
+     len: usize,
+ }
+ 
+ impl Staging<'_> {
+-    /// A staging buffer of `len` bytes.
++    /// A staging buffer of at least `len` bytes, reusing an idle pooled buffer when available.
+     fn new(device: &Device, len: u64) -> Result<Staging<'_>, Error> {
+         let size = usize::try_from(len).map_err(|_| Error::OutOfMemory(MemoryKind::Host))?;
++        let max_cap = len.saturating_mul(2).max(65536);
++        if let Some((cap, raw, placement)) = {
++            let mut pool = lock(&device.shared().staging_pool);
++            let best = pool
++                .iter()
++                .enumerate()
++                .filter(|(_, (cap, _, _))| *cap >= len && *cap <= max_cap)
++                .min_by_key(|(_, (cap, _, _))| *cap)
++                .map(|(i, _)| i);
++            best.map(|i| pool.swap_remove(i))
++        } {
++            return Ok(Staging {
++                device,
++                raw,
++                placement: Some(placement),
++                cap,
++                len: size,
++            });
++        }
+         let (raw, placement) = staging_buffer(device, len)?;
+         Ok(Staging {
+             device,
+             raw,
+-            placement,
++            placement: Some(placement),
++            cap: len,
+             len: size,
+         })
+     }
+ 
+     /// The staging bytes, through the mapping.
+     fn bytes(&mut self) -> &mut [u8] {
+-        let Some(mapped) = self.placement.mapped else {
++        let Some(mapped) = self.placement.as_ref().and_then(|p| p.mapped) else {
+             unreachable!("checked when the staging buffer was made");
+         };
+         // SAFETY: the mapping covers the placement's `len` bytes, which only this staging buffer
+@@ -5550,10 +5571,21 @@ impl Drop for Staging<'_> {
+         let Some(_busy) = exit_guard::enter() else {
+             return;
+         };
++        let Some(placement) = self.placement.take() else {
++            return;
++        };
+         let shared = self.device.shared();
++        if self.cap <= (64 << 20) {
++            let mut pool = lock(&shared.staging_pool);
++            let pooled_bytes: u64 = pool.iter().map(|(c, _, _)| *c).sum();
++            if pool.len() < 16 && pooled_bytes.saturating_add(self.cap) <= (128 << 20) {
++                pool.push((self.cap, self.raw, placement));
++                return;
++            }
++        }
+         // SAFETY: every submission that used the buffer completed.
+         unsafe { release::object(shared.vk(), self.raw) };
+-        lock(&shared.memory).free(shared.vk(), &self.placement);
++        lock(&shared.memory).free(shared.vk(), &placement);
+     }
+ }
+ 

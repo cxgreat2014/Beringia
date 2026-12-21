@@ -13,6 +13,8 @@
 
 extern bool bgr_server_is_wait(void *(*f)(void*));
 
+extern bool bgr_server_is_pooled(void *(*f)(void*));
+
 extern bool bgr_server_wait_done(void *arg);
 
 /**

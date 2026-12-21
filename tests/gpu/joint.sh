@@ -293,7 +293,10 @@ metal_check() {   # metal_check NAME SANDBOX-PROFILE ARGS...: metaltest on the r
 		res "$name" PASS "$dev; $(grep -m1 'xm2v ring: device' "$out/$name.txt" | cut -c1-80)"
 	fi
 }
-metal_check metal-ring "(version 1)(allow default)" --repeat 100 --render 200
+metal_check metal-ring "(version 1)(allow default)" --repeat 100 --render 200 --iosurface
+ios_ok=$(grep -c 'metaltest: iosurface .* -> ok' "$out/metal-ring.txt" 2>/dev/null || echo 0)
+if [ "$ios_ok" = 5 ]; then res metal-iosurface PASS "5/5 iosurface cases ok"
+else res metal-iosurface FAIL "only $ios_ok/5 iosurface cases ok"; fi
 metal_check metal-no-network "$no_net" --repeat 100 --render 200
 metal_check metal-strict-sandbox "$strict" --repeat 10   # A10: what it finds is the answer
 

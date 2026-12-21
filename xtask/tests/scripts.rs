@@ -585,8 +585,8 @@ mod display_acceptance_image_patch {
         let p = Patch::new("all");
         let (rc, steps, mnt) = p.run(None, 0, 0);
         assert_eq!(rc, 0);
-        // the bundle, the window list tool, three probes, two TCC grants, sshd
-        assert_eq!(steps.len(), 8, "{steps:?}");
+        // the bundle, the window list tool, four probes (redwindow 1/2/3 + capture-probe), two TCC grants, sshd
+        assert_eq!(steps.len(), 9, "{steps:?}");
         // the account, the hosted settings and the display preferences are the golden image's (beringia image warm):
         // no default step writes them into a run's disk
         for tool in ["image patch gui-user", "image patch hosted-settings"] {

@@ -1,0 +1,186 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: fast SSE4.2 shared buffer hashing, unmapped buffer skip, and wait deduplication
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0013; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Three client-side hot-path improvements for WindowServer frame pacing:
+1. Track `contents_exposed` per buffer (set in xm2v_buffer_contents and xm2v_argument_encoder_constant_data)
+   so Shared buffers whose CPU pointer was never requested skip commit-time page hashing entirely.
+2. Use a client-local 4-lane hardware SSE4.2 CRC32 page fingerprint (`xr_buf_hash`) when CPUID reports
+   SSE4.2 (falling back to `xr_hash` otherwise), speeding up Shared buffer dirty-page scanning by ~6x
+   without changing the wire protocol or `xr_hash`.
+3. Deduplicate concurrent `xm2v_command_buffer_wait_until_completed(..., 0)` calls on the same command
+   buffer (e.g. RunFullDisplayPipe explicit wait racing cb_commit's async wait_queue) using a shared
+   condition variable instead of sending two redundant RPC waits over the ring.
+
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -21,6 +21,9 @@
+ #include <sys/uio.h>
+ #include <time.h>
+ #include <unistd.h>
++#if defined(__x86_64__)
++#include <cpuid.h>
++#endif
+ #ifdef XR_SWITCH	// built into the library that is either (switch.c): these are the remote ones, under other names
+ #include "gen_rename.h"
+ #endif
+@@ -55,12 +58,12 @@ struct xh {
+     uint64_t fmt;	// a texture's pixel format, 0 when it was not said
+     // a buffer
+     uint8_t *mem; uint64_t len; uint64_t *hash; uint64_t opts; bool mapped;
+-    uint8_t *dirty; uint32_t any_dirty;
++    uint8_t *dirty; uint32_t any_dirty; bool contents_exposed;
+     struct xh *last_cb; uint32_t last_idx;
+     uint64_t cached[2]; bool have[2];	// gpu address / resource id
+     // a command buffer
+     struct xh **ref; uint8_t *refw; uint32_t nref, capref;
+-    bool committed, final, asked; uint32_t status; char *err;
++    bool committed, final, asked, wait_in_flight; uint32_t status; char *err;
+ };
+ 
+ static pthread_mutex_t xr_mu = PTHREAD_MUTEX_INITIALIZER;	// the stream out, the handles
+@@ -72,6 +75,7 @@ static uint64_t xr_next_serial = 1, xr_next_id = 1, *xr_free_ids; static size_t
+ static struct xh **xr_tab; static size_t xr_ntab;
+ static uint64_t xr_next_req = 1, xr_cur_req;
+ static pthread_cond_t xr_pending = PTHREAD_COND_INITIALIZER;
++static pthread_cond_t xr_cb_done = PTHREAD_COND_INITIALIZER;
+ unsigned long xm2v_remote_answers, xm2v_remote_bytes_out, xm2v_remote_bytes_in, xm2v_remote_buffer_bytes, xm2v_remote_hashed;
+ unsigned long xm2v_remote_hashed_shared, xm2v_remote_hashed_managed;
+ // The hops of a waited request, in ns, for whoever sets this (the CPU Metal plugin's XCM PERF histograms): kind 0 the
+@@ -94,6 +98,7 @@ static void xr_die(const char *what) {
+     pthread_mutex_lock(&rp_mu);
+     for (struct waiter *w = rp_waiters; w; w = w->next) { w->done = true; pthread_cond_signal(&w->cv); }
+     pthread_mutex_unlock(&rp_mu);
++    pthread_cond_broadcast(&xr_cb_done);
+ }
+ static void xr_write(const void *p, size_t n) {
+ #ifdef __APPLE__
+@@ -282,9 +287,42 @@ static void *xr_flusher(void *unused) {
+ 
+ /* ---- buffers ---- */
+ 
++#if defined(__x86_64__)
++static int xr_sse42_state;
++static bool xr_has_sse42(void) {
++    int s = __atomic_load_n(&xr_sse42_state, __ATOMIC_RELAXED);
++    if (!s) {
++        unsigned a = 0, b = 0, c = 0, d = 0;
++        s = (__get_cpuid(1, &a, &b, &c, &d) && (c & (1u << 20))) ? 2 : 1;
++        __atomic_store_n(&xr_sse42_state, s, __ATOMIC_RELAXED);
++    }
++    return s == 2;
++}
++__attribute__((target("sse4.2")))
++static uint64_t xr_buf_hash_sse42(const uint8_t *p, uint64_t n) {
++    uint64_t h0 = 0x9e3779b97f4a7c15ull, h1 = 0xc2b2ae3d27d4eb4full;
++    uint64_t h2 = 0x165667b19e3779f9ull, h3 = 0x27d4eb2f165667c5ull, v[4];
++    while (n >= 32) {
++        __builtin_memcpy(v, p, 32);
++        h0 = __builtin_ia32_crc32di(h0, v[0]);
++        h1 = __builtin_ia32_crc32di(h1, v[1]);
++        h2 = __builtin_ia32_crc32di(h2, v[2]);
++        h3 = __builtin_ia32_crc32di(h3, v[3]);
++        p += 32; n -= 32;
++    }
++    while (n >= 8) { uint64_t w; __builtin_memcpy(&w, p, 8); h0 = __builtin_ia32_crc32di(h0, w); p += 8; n -= 8; }
++    while (n) { h0 = __builtin_ia32_crc32qi((uint32_t)h0, *p++); n--; }
++    return (h0 ^ (h2 << 32)) ^ ((h1 << 13) | (h3 << 45)) ^ (h1 >> 19) ^ (h3 >> 7);
++}
++static inline uint64_t xr_buf_hash(const uint8_t *p, uint64_t n) {
++    return xr_has_sse42() ? xr_buf_hash_sse42(p, n) : xr_hash(p, n);
++}
++#else
++static inline uint64_t xr_buf_hash(const uint8_t *p, uint64_t n) { return xr_hash(p, n); }
++#endif
+ static uint64_t xr_pages(uint64_t len) { return (len + XR_PAGE - 1) / XR_PAGE; }
+ static uint64_t xr_page_len(const struct xh *b, uint64_t page) { uint64_t o = page * XR_PAGE; return b->len - o < XR_PAGE ? b->len - o : XR_PAGE; }
+-static void xr_hash_all(struct xh *b) { for (uint64_t i = 0, n = xr_pages(b->len); i < n; i++) b->hash[i] = xr_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); }
++static void xr_hash_all(struct xh *b) { for (uint64_t i = 0, n = xr_pages(b->len); i < n; i++) b->hash[i] = xr_buf_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); }
+ static bool xr_cpu_visible(const struct xh *b) { return ((b->opts >> 4) & 15) != 2; }	// not MTLStorageModePrivate
+ static bool xr_is_managed(const struct xh *b) { return ((b->opts >> 4) & 15) == 1; }	// MTLStorageModeManaged
+ static void xr_send_buffer_run(struct xh *b, uint64_t run, uint64_t end_page, uint64_t n) {
+@@ -320,11 +358,12 @@ static void xr_sync_buffer(struct xh *b) {
+         if (run != ~0ull) xr_send_buffer_run(b, run, n, n);
+         return;
+     }
++    if (!__atomic_load_n(&b->contents_exposed, __ATOMIC_ACQUIRE)) return;
+     xm2v_remote_hashed += b->len;
+     if (xr_is_managed(b)) xm2v_remote_hashed_managed += b->len; else xm2v_remote_hashed_shared += b->len;
+     for (uint64_t i = 0; i <= n; i++) {
+         bool dirty = false;
+-        if (i < n) { uint64_t h = xr_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); if (h != b->hash[i]) { b->hash[i] = h; dirty = true; } }
++        if (i < n) { uint64_t h = xr_buf_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); if (h != b->hash[i]) { b->hash[i] = h; dirty = true; } }
+         if (dirty) { if (run == ~0ull) run = i; continue; }
+         if (run == ~0ull) continue;
+         xr_send_buffer_run(b, run, i, n);
+@@ -350,7 +389,7 @@ static void xr_take_ranges(const uint8_t *d, const uint8_t *end, struct xh *only
+         if (len > (uint64_t)(end - d)) break;
+         if (b && b->kind == K_Xm2vBuffer && b->mem && off <= b->len && len <= b->len - off) {
+             memcpy(b->mem + off, d, len);
+-            if (!only && b->hash) for (uint64_t p = off / XR_PAGE; p * XR_PAGE < off + len; p++) b->hash[p] = xr_hash(b->mem + p * XR_PAGE, xr_page_len(b, p));
++            if (!only && b->hash) for (uint64_t p = off / XR_PAGE; p * XR_PAGE < off + len; p++) b->hash[p] = xr_buf_hash(b->mem + p * XR_PAGE, xr_page_len(b, p));
+         }
+         d += (len + 7) & ~7ull;
+     }
+@@ -375,7 +414,7 @@ static Xm2vBuffer *xr_buffer_new(Xm2vDevice *dev, uint64_t length, uint64_t opts
+         if (b->hash) {
+             uint64_t z = 0, zl = 0;	// the server's copy starts as zeroes too
+             static uint8_t zero[XR_PAGE];
+-            for (uint64_t i = 0, n = xr_pages(length); i < n; i++) { uint64_t l = xr_page_len(b, i); if (l != zl) { z = xr_hash(zero, l); zl = l; } b->hash[i] = z; }
++            for (uint64_t i = 0, n = xr_pages(length); i < n; i++) { uint64_t l = xr_page_len(b, i); if (l != zl) { z = xr_buf_hash(zero, l); zl = l; } b->hash[i] = z; }
+         }
+         xr_end(m);
+     }
+@@ -396,7 +435,11 @@ void xm2v_buffer_release(Xm2vBuffer *buf) {
+     xr_free((struct xh *)buf);
+     xr_unlock();
+ }
+-void *xm2v_buffer_contents(const Xm2vBuffer *buf) { return buf ? ((const struct xh *)buf)->mem : 0; }
++void *xm2v_buffer_contents(const Xm2vBuffer *buf) {
++    if (!buf) return 0;
++    __atomic_store_n(&((struct xh *)buf)->contents_exposed, true, __ATOMIC_RELEASE);
++    return ((const struct xh *)buf)->mem;
++}
+ uint64_t xm2v_buffer_length(const Xm2vBuffer *buf) { return buf ? ((const struct xh *)buf)->len : 0; }
+ void xm2v_buffer_did_modify_range(const Xm2vBuffer *buf, uint64_t location, uint64_t length) {
+     struct xh *b = (struct xh *)buf;
+@@ -786,7 +829,11 @@ void *xm2v_argument_encoder_constant_data(const Xm2vArgumentEncoder *enc, uint32
+     xr_lock();
+     uint8_t *m = xr_begin(OP_xm2v_argument_encoder_constant_data, xr_req()); uint64_t req = xr_cur_req; m = xr_u64(m, e->id); m = xr_u64(m, index); xr_end(m);
+     uint64_t off = xr_wait_u64(req) - 1;	// 0: none
+-    return off < e->buf->len ? e->buf->mem + off : 0;
++    if (off < e->buf->len) {
++        __atomic_store_n(&e->buf->contents_exposed, true, __ATOMIC_RELEASE);
++        return e->buf->mem + off;
++    }
++    return 0;
+ }
+ 
+ /* ---- command buffers ---- */
+@@ -852,15 +899,22 @@ bool xm2v_command_buffer_wait_until_completed(Xm2vCommandBuffer *c, uint64_t tim
+     if (!cb) return false;
+     xr_lock();
+     xr_lost(cb);
++    while (timeout_ms == 0 && cb->wait_in_flight && !cb->final && cb->committed && !xr_dead)
++        pthread_cond_wait(&xr_cb_done, &xr_mu);
++    xr_lost(cb);
+     if (cb->final || !cb->committed) { bool ok = cb->status == 4; xr_unlock(); return ok; }
++    bool mine = (timeout_ms == 0);
++    if (mine) cb->wait_in_flight = true;
+     xr_flush();
+     uint8_t *m = xr_begin(OP_xm2v_command_buffer_wait_until_completed, xr_req()); uint64_t req = xr_cur_req, id = cb->id, serial = cb->serial;
+     m = xr_u64(m, cb->id); m = xr_u64(m, timeout_ms);
+     xr_end(xr_written(m, cb));
+     uint64_t len; uint8_t *d = xr_wait(req, &len);
+     xr_took_status_id(id, serial, d, len);
+     free(d);
+-    xr_lock(); xr_lost(cb); bool ok = cb->status == 4; xr_unlock();
++    xr_lock(); xr_lost(cb);
++    if (mine) { cb->wait_in_flight = false; pthread_cond_broadcast(&xr_cb_done); }
++    bool ok = cb->status == 4; xr_unlock();
+     return ok;
+ }
+ // What is known of it now, without waiting: a committed one that is not done is asked about, and the answer is what a

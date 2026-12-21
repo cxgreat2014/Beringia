@@ -1,0 +1,117 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: fuse command buffer wait + register-only display readback (mode 4)
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0016; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Adds mode 4 to OP_xm2v_texture_display_readback (carrying the command buffer id in a[2], which is
+unused in modes 0..3) and exports xm2v_remote_wait_and_display_register() from client.c. On the host,
+answer_display waits for the command buffer to complete and immediately runs XR_DISPLAY_ACQUIRE on
+the same pooled worker thread, collapsing CoreDisplay RunFullDisplayPipe's two serial round-trips
+(wait_until_completed + display_readback) into a single round-trip with zero serve()-loop queueing
+delay in between.
+
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -931,6 +931,41 @@ bool xm2v_command_buffer_wait_until_completed(Xm2vCommandBuffer *c, uint64_t tim
+     bool ok = cb->status == 4; xr_unlock();
+     return ok;
+ }
++__attribute__((visibility("default")))
++bool xm2v_remote_wait_and_display_register(Xm2vCommandBuffer *c, const Xm2vTexture *tex, uint32_t surface_id,
++                                           uint64_t seed, uint32_t width, uint32_t height,
++                                           uint32_t pixel_format, uint32_t bpr) {
++    struct xh *cb = (struct xh *)c;
++    struct xr_lay L;
++    if (!cb || !tex || !surface_id || !width || !height || pixel_format != 0x42475241u ||
++        bpr < (uint64_t)width * 4 || (uint64_t)bpr * height > (256ull << 20)) return false;
++    if (!xr_tex_layout(tex, &L, bpr, 0, width, height, 1) || L.rowlen != (uint64_t)width * 4 ||
++        L.rows != height || L.mem != (uint64_t)bpr * height) return false;
++    xr_lock();
++    xr_lost(cb);
++    if (!cb->committed || cb->final || cb->wait_in_flight || xr_dead) { xr_unlock(); return false; }
++    for (uint32_t i = 0; i < cb->nref; i++)
++        if (cb->refw[i] && cb->ref[i]->kind == K_Xm2vBuffer && xr_cpu_visible(cb->ref[i])) { xr_unlock(); return false; }
++    cb->wait_in_flight = true;
++    xr_flush();
++    uint64_t id = cb->id, serial = cb->serial;
++    uint64_t a[17] = { XID(tex), bpr, id, 0, 0, 0, width, height, 1, 0, 0, L.rowlen, L.rows,
++                       surface_id, seed, pixel_format, 4 };
++    uint8_t *m = xr_begin(OP_xm2v_texture_display_readback, xr_req()); uint64_t req = xr_cur_req;
++    m = xr_bytes(m, a, sizeof a); xr_end(m);
++    uint64_t len = 0; uint8_t *p = xr_wait(req, &len);
++    bool ok = p && len == 8 && p[0];
++    free(p);
++    xr_lock();
++    struct xh *cur = id < xr_ntab ? xr_tab[id] : 0;
++    if (cur && cur->serial == serial) {
++        if (ok) { cur->final = true; cur->status = 4; }
++        cur->wait_in_flight = false;
++    }
++    pthread_cond_broadcast(&xr_cb_done);
++    xr_unlock();
++    return ok;
++}
+ // What is known of it now, without waiting: a committed one that is not done is asked about, and the answer is what a
+ // later call gives (a caller that goes on to wait gets it from the wait; one that polls sees it a call later).
+ uint32_t xm2v_command_buffer_status(const Xm2vCommandBuffer *c) {
+--- a/gpu/xnu-m2v-remote/server.c
++++ b/gpu/xnu-m2v-remote/server.c
+@@ -255,19 +255,24 @@ static bool sv_display_upload(Xm2vTexture *tex, const uint8_t *packed, uint64_t
+ // one at a time (the client waits for each answer). Mode 2 writes the texture and stays in the loop, in the stream's
+ // order.
+-struct display_job { uint64_t req, a[17], np; Xm2vTexture *tex; uint8_t *have; struct xr_lay L; };
++struct display_job { uint64_t req, a[17], np; Xm2vTexture *tex; Xm2vCommandBuffer *cb; uint8_t *have; struct xr_lay L; };
+ static void answer_display(struct display_job *j) {
+     const uint64_t *a = j->a; struct xr_lay L = j->L; uint64_t ok, np = j->np;
+     uint8_t *px = 0, *packed, *scratch = 0, *out = 0; void *owner = 0;
++    if (a[16] == 4) {
++        if (!xm2v_command_buffer_wait_until_completed(j->cb, 0) || xm2v_command_buffer_status(j->cb) != 4) {
++            ok = 0; sv_answer(j->req, &ok, 8); return;
++        }
++    }
+     ok = XR_DISPLAY_ACQUIRE(j->tex, a[13], a[14], a[6], a[7], a[15], a[1], &px, &owner);
+     if (!ok) { sv_fail(OP_xm2v_texture_display_readback); sv_answer(j->req, &ok, 8); return; }
+     packed = px;
+-    if (a[16] != 3 && !xr_lay_dense(&L)) {
++    if (a[16] != 3 && a[16] != 4 && !xr_lay_dense(&L)) {
+         scratch = malloc(L.packed + 8);
+         if (!scratch) ok = 0;
+         else { xr_lay_pack(&L, scratch, px); packed = scratch; }
+     }
+     if (!ok) { XR_DISPLAY_RELEASE(owner, px, L.mem); sv_answer(j->req, &ok, 8); return; }
+-    if (a[16] == 3) {
++    if (a[16] == 3 || a[16] == 4) {
+         sv_answer(j->req, &ok, 8);
+     } else if (a[16] == 0) {
+         answer2(j->req, &ok, 8, packed, L.packed);
+@@ -387,14 +392,15 @@ static void serve(void) {
+         case OP_xm2v_texture_display_readback: {
+             uint64_t *a = sv_blob(&m, 136), ok = 0; struct xr_lay L;
+             Xm2vTexture *t = sv_bad ? 0 : sv_obj(a[0]);
+-            bool shape = t && a[2] == 0 && !a[3] && !a[4] && !a[5] && a[8] == 1 && !a[9] && !a[10] &&
++            Xm2vCommandBuffer *cb = (!sv_bad && a[16] == 4) ? sv_obj(a[2]) : 0;
++            bool shape = t && (a[16] == 4 ? (cb != 0) : (a[2] == 0)) && !a[3] && !a[4] && !a[5] && a[8] == 1 && !a[9] && !a[10] &&
+                 a[6] && a[6] <= (256ull << 20) / 4 && a[7] && a[1] >= a[6] * 4 && a[1] <= (256ull << 20) &&
+                 a[7] <= (256ull << 20) / a[1] && a[11] == a[6] * 4 && a[12] == a[7] && a[13] &&
+-                a[15] == 0x42475241u && a[16] <= 3 && !sv_bad;
+-            if (shape) shape = xr_layout(&L, a[1], a[2], a[7], a[8], a[11], a[12]) &&
++                a[15] == 0x42475241u && a[16] <= 4 && !sv_bad;
++            if (shape) shape = xr_layout(&L, a[1], 0, a[7], a[8], a[11], a[12]) &&
+                 L.mem == a[1] * a[7] && L.mem <= (256ull << 20) && L.rowlen == a[6] * 4 && L.rows == a[7];
+             uint64_t np = shape ? (L.packed + XR_PAGE - 1) / XR_PAGE : 0;
+-            uint64_t tail = (a[16] == 0 || a[16] == 3) ? 0 : a[16] == 1 ? np * 8 : L.packed;
++            uint64_t tail = (a[16] == 0 || a[16] == 3 || a[16] == 4) ? 0 : a[16] == 1 ? np * 8 : L.packed;
+             if (!shape || sv_left(m) != tail) {
+                 sv_null(h.op, 0); sv_answer(h.req, &ok, 8); break;
+             }
+@@ -407,7 +413,7 @@ static void serve(void) {
+             // modes 0 and 1 read the texture back: on a thread of their own, like a get_bytes
+             struct display_job *j = calloc(1, sizeof *j); uint8_t *have = tail ? malloc(tail) : 0;
+             if (!j || (tail && !have)) { free(j); free(have); sv_answer(h.req, &ok, 8); break; }
+-            j->req = h.req; j->tex = t; j->np = np; j->L = L; memcpy(j->a, a, sizeof j->a);
++            j->req = h.req; j->tex = t; j->cb = cb; j->np = np; j->L = L; memcpy(j->a, a, sizeof j->a);
+             if (tail) memcpy(have, m, tail);
+             j->have = have;
+             start_display(j); break; }

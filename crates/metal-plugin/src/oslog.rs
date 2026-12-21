@@ -138,22 +138,30 @@ pub fn perf_elapsed(start: u64) -> u64 {
 pub fn perf_log_buffers() {
     static LOOKED: AtomicBool = AtomicBool::new(false);
     static mut HASHED: *const libc::c_ulong = std::ptr::null();
+    static mut HASHED_SHARED: *const libc::c_ulong = std::ptr::null();
+    static mut HASHED_MANAGED: *const libc::c_ulong = std::ptr::null();
     static mut SENT: *const libc::c_ulong = std::ptr::null();
     if !LOOKED.swap(true, Ordering::AcqRel) {
         unsafe {
             HASHED = libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_hashed".as_ptr()) as *const libc::c_ulong;
+            HASHED_SHARED =
+                libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_hashed_shared".as_ptr()) as *const libc::c_ulong;
+            HASHED_MANAGED =
+                libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_hashed_managed".as_ptr()) as *const libc::c_ulong;
             SENT = libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_buffer_bytes".as_ptr()) as *const libc::c_ulong;
         }
     }
     let mb = |b: u64| b >> 20;
-    let (h, s) = unsafe {
+    let (h, hs, hm, s) = unsafe {
         (
             if !HASHED.is_null() { *HASHED } else { 0 },
+            if !HASHED_SHARED.is_null() { *HASHED_SHARED } else { 0 },
+            if !HASHED_MANAGED.is_null() { *HASHED_MANAGED } else { 0 },
             if !SENT.is_null() { *SENT } else { 0 },
         )
     };
     os_log_error(&format!(
-        "XCM PERF buffers shared={}/{}MB managed={}/{}MB private={}/{}MB did_modify={}/{}MB hashed={}MB sent={}MB",
+        "XCM PERF buffers shared={}/{}MB managed={}/{}MB private={}/{}MB did_modify={}/{}MB hashed={}MB(shared={}MB,managed={}MB) sent={}MB",
         BUF_NEW[0].load(Ordering::Relaxed),
         mb(BUF_NEW_BYTES[0].load(Ordering::Relaxed)),
         BUF_NEW[1].load(Ordering::Relaxed),
@@ -163,6 +171,8 @@ pub fn perf_log_buffers() {
         BUF_MODIFIED.load(Ordering::Relaxed),
         mb(BUF_MODIFIED_BYTES.load(Ordering::Relaxed)),
         mb(h),
+        mb(hs),
+        mb(hm),
         mb(s),
     ));
 }

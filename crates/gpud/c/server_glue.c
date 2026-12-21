@@ -157,6 +157,11 @@ bool bgr_server_is_wait(void *(*f)(void *))
 	return f == wait_thread;
 }
 
+bool bgr_server_is_pooled(void *(*f)(void *))
+{
+	return f == wait_thread || f == display_thread || f == readback_thread;
+}
+
 bool bgr_server_wait_done(void *arg)
 {
 	struct wait_job *j = arg;

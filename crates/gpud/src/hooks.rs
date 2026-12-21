@@ -46,6 +46,7 @@ pub fn set_warm_device(d: *mut Xm2vDevice) {
 
 extern "C" {
     fn bgr_server_is_wait(f: extern "C" fn(*mut c_void) -> *mut c_void) -> bool;
+    fn bgr_server_is_pooled(f: extern "C" fn(*mut c_void) -> *mut c_void) -> bool;
     fn bgr_server_wait_done(arg: *mut c_void) -> bool;
 }
 
@@ -172,10 +173,10 @@ pub unsafe extern "C" fn gpud_spawn(
     let Some(f) = f else {
         return libc::EINVAL;
     };
-    if !bgr_server_is_wait(f) {
+    if !bgr_server_is_pooled(f) {
         return libc::pthread_create(t, a, f, arg);
     }
-    if bgr_server_wait_done(arg) {
+    if bgr_server_is_wait(f) && bgr_server_wait_done(arg) {
         f(arg);
         return 0;
     }

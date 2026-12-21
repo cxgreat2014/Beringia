@@ -101,8 +101,9 @@ patch="patch() { m=\$1; \
 \"\$BERINGIA_CLI\" image patch copy-into \"$mac/windowlist\" /usr/local/bin/beringia-windowlist \"\$m\" && \
 { [ ! -d \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" ] || \"\$BERINGIA_CLI\" image patch copy-into \"$BERINGIA_BUILD/tools/audio/BeringiaAudio.driver\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"\$m\"; } && \
 { [ $boot_seconds -le 0 ] || \"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.windowlist \"$mac/windowlist\" \"\$m\"; } && \
-\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 300 --animate 120 \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow \"$mac/redwindow\" --level 0 --seconds 480 --animate 120 \"\$m\" && \
 \"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow2 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow2-go --level 0 --seconds 120 --animate 120 --resize 45 --hide 55 --show 60 --close 85 \"\$m\" && \
+\"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.redwindow3 \"$repo/tools/macos/wait-go.sh\" /var/tmp/redwindow3-go --level 0 --seconds 120 --animate 120 \"\$m\" && \
 \"\$BERINGIA_CLI\" image patch probe-daemon --aqua org.beringia.capture-probe \"$mac/capture-probe\" --owner redwindow --delay 30 --seconds 60 --fps 120 --verbose \"\$m\" && \
 \"\$BERINGIA_CLI\" image patch tcc-grant kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
 \"\$BERINGIA_CLI\" image patch tcc-grant --user kTCCServiceScreenCapture /usr/local/libexec/beringia/capture-probe \"\$m\" && \
@@ -165,12 +166,12 @@ ssh_run() { ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   "beringia@$ip" "$1"; }
 ip=
 for _ in $(seq 180); do
-  ip=$(awk '{print $3}' /run/beringia/dnsmasq.leases 2>/dev/null | grep '^192\.168\.77\.' | tail -1)
+  ip=$(awk '{print $3}' "$BERINGIA_STATE/dnsmasq.leases" 2>/dev/null | grep '^192\.168\.77\.' | tail -1)
   if [ -n "$ip" ] && timeout 3 bash -c "echo >/dev/tcp/$ip/22" 2>/dev/null; then break; fi
   ip=; sleep 2
 done
 if [ -z "$ip" ]; then
-  say "no ssh to the guest (leases: $(tr '\n' ' ' < /run/beringia/dnsmasq.leases 2>/dev/null))"
+  say "no ssh to the guest (leases: $(tr '\n' ' ' < "$BERINGIA_STATE/dnsmasq.leases" 2>/dev/null))"
   stop_side; exit 1
 fi
 for _ in $(seq 20); do ssh_run 'echo ssh-ok' >/dev/null 2>&1 && break; sleep 2; done
@@ -213,6 +214,14 @@ off=${off:-0}
 say "phase B: redwindow2 + probe relaunch (log offset $off)"
 ssh_run 'date; touch /var/tmp/redwindow2-go; sleep 2; launchctl kickstart -k gui/501/org.beringia.capture-probe 2>&1 || echo beringia | sudo -S launchctl kickstart -k gui/501/org.beringia.capture-probe 2>&1' >"$ev/phase-b.log" 2>&1
 sleep 3
+if [ "$tccd_restarted" = 0 ] && [ -n "$before" ]; then
+  after=$(ssh_run 'pgrep -x tccd' 2>/dev/null | tr -d '[:space:]')
+  printf 'before=%s after=%s\n' "${before:-none}" "${after:-none}" >"$ev/tccd-restart.log"
+  if [ -n "$after" ] && [ "$before" != "$after" ]; then
+    tccd_restarted=1
+  fi
+  say "phase B: tccd after-probe=${after:-none} restarted=$tccd_restarted"
+fi
 ssh_run 'launchctl print gui/501/org.beringia.capture-probe 2>&1 | head -30; tail -n 5 /var/tmp/org.beringia.redwindow2.log 2>/dev/null' >>"$ev/phase-b.log" 2>&1
 sleep 30
 ssh_run 'hostname; sysctl -n hw.ncpu; top -l 2 -s 1 -o cpu' >"$ev/guest-top.log" 2>&1
@@ -232,6 +241,43 @@ if [ "${ACCEPT_FLUSH_TRACE:-0}" = 1 ]; then
   say "flush trace: $(grep -c 'XCM FLUSH' "$ev/xcm-flush.log" 2>/dev/null) lines"
 fi
 say "run 2 log: $(grep -c . "$ev/probe2.log") lines; $(grep -m1 'TCC preflight' "$ev/probe2.log")"
+
+# ---- phase B2: no-capture desktop frame rate (Task 13) -----------------------------------------
+# redwindow continues animating with no capture-probe running; measure host FRAME sent delta and
+# viewer per-second fps over ACCEPT_NOCAPTURE_SECONDS (default 60 s).
+nocapture_fps='' nocapture_viewer_fps=''
+nc_sec=${ACCEPT_NOCAPTURE_SECONDS:-60}
+if [ "$nc_sec" -gt 0 ]; then
+  glog=$ev/gpud-acceptance.log
+  wlog=$ev/windows-acceptance.log
+  say "phase B2: measuring no-capture frame rate for ${nc_sec}s"
+  ssh_run 'touch /var/tmp/redwindow3-go; for _ in $(seq 15); do grep -q "animating a layer" /var/tmp/org.beringia.redwindow3.log 2>/dev/null && break; sleep 1; done' >/dev/null 2>&1 || true
+  sleep 2
+  nc_sent0=$(grep ' FRAME ' "$glog" 2>/dev/null | tail -1 | grep -o 'sent=[0-9]*' | cut -d= -f2)
+  nc_wlines0=$(wc -l < "$wlog" 2>/dev/null || echo 0)
+  nc_t0=$(date +%s%N)
+  sleep "$nc_sec"
+  nc_t1=$(date +%s%N)
+  nc_sent1=$(grep ' FRAME ' "$glog" 2>/dev/null | tail -1 | grep -o 'sent=[0-9]*' | cut -d= -f2)
+  if [ -n "$nc_sent0" ] && [ -n "$nc_sent1" ] && [ "$nc_sent1" -ge "$nc_sent0" ]; then
+    nocapture_fps=$(awk -v d="$((nc_sent1 - nc_sent0))" -v dt="$((nc_t1 - nc_t0))" 'BEGIN { if (dt > 0) printf "%.1f", d * 1e9 / dt }')
+  fi
+  nocapture_viewer_fps=$(tail -n +"$((nc_wlines0 + 1))" "$wlog" 2>/dev/null | awk '/beringia-windows: [0-9.]+ fps$/ { s += $2; n++ } END { if (n > 0) printf "%.1f", s / n }')
+  say "phase B2: nocapture_fps=${nocapture_fps:-?} viewer_fps=${nocapture_viewer_fps:-?} (sent ${nc_sent0:-?} -> ${nc_sent1:-?})"
+fi
+
+metaltest_iosurface=''
+if [ "${ACCEPT_METALTEST_IOSURFACE:-0}" = 1 ]; then
+  if [ -x "$bundle_dir/macos/metaltest" ]; then
+    ssh_run 'cat > /tmp/metaltest-ios && chmod +x /tmp/metaltest-ios && /tmp/metaltest-ios --iosurface' < "$bundle_dir/macos/metaltest" >"$ev/metaltest-iosurface.log" 2>&1 || true
+    ok_n=$(grep -c 'metaltest: iosurface .* -> ok' "$ev/metaltest-iosurface.log" 2>/dev/null || true)
+    fail_n=$(grep -c 'metaltest: iosurface .* -> FAIL' "$ev/metaltest-iosurface.log" 2>/dev/null || true)
+    metaltest_iosurface="ok=${ok_n:-0} fail=${fail_n:-0}"
+    say "metaltest --iosurface: $metaltest_iosurface"
+  else
+    metaltest_iosurface="missing"
+  fi
+fi
 
 # ---- summary ------------------------------------------------------------------------------------
 # ---- phase C: the input check ------------------------------------------------------------------
@@ -287,6 +333,9 @@ fi
   echo "phaseB_selected=$(grep -m1 -o "selected id=[0-9]* owner='[^']*'" "$ev/probe2.log" 2>/dev/null)"
   echo "phaseB_summary=$(grep -m1 'SUMMARY' "$ev/probe2.log" 2>/dev/null)"
   echo "phaseB_min_fps=$(awk '/ t=.* fps=/{match($0,/fps=[0-9.]+/); f=substr($0,RSTART+4,RLENGTH-4)+0; if(n==0||f<min)min=f; n++} END{if(n)printf "%.1f",min}' "$ev/probe2.log" 2>/dev/null)"
+  echo "nocapture_fps=$nocapture_fps"
+  echo "nocapture_viewer_fps=$nocapture_viewer_fps"
+  echo "metaltest_iosurface=$metaltest_iosurface"
   echo "redwindow_events=$(grep -E 'resize|hide|show|close|done' "$ev/redwindow.log" 2>/dev/null | tr '\n' ';')"
   echo "tccd_restarted=$tccd_restarted"
   echo "input_inputs=$input_inputs"

@@ -23,12 +23,14 @@ use crate::m2v::{
     Xm2vRenderPassDesc,
 };
 use crate::mtl_types::{
-    _dispatch_queue_attr_concurrent, add_method, add_state_ivar, alloc_init_with_state, dispatch_async_closure,
-    dispatch_group_create, dispatch_group_enter, dispatch_group_leave, dispatch_group_wait, dispatch_queue_create,
-    get_state, get_state_mut, is_kind_of_class, objc_allocateClassPair, objc_registerClassPair, rdtsc,
-    record_ivar_offset, super_dealloc, take_state, xcm_error, DispatchQueue, IOSurfaceGetAllocSize, IOSurfaceGetID,
-    MTLClearColor, MTLCommandBufferErrorDomain, ObjCSync, OwnedBlock, StrongObj, WeakObj, DISPATCH_TIME_FOREVER,
-    MTL_COMMAND_BUFFER_ERROR_INTERNAL, MTL_COMMAND_BUFFER_STATUS_ERROR, MTL_LOAD_ACTION_LOAD,
+    _dispatch_queue_attr_concurrent, add_method, add_state_ivar, alloc_init_with_state, dispatch_after_closure,
+    dispatch_async_closure, dispatch_get_global_queue, dispatch_group_create, dispatch_group_enter,
+    dispatch_group_leave, dispatch_group_wait, dispatch_queue_create, get_state, get_state_mut, is_kind_of_class,
+    objc_allocateClassPair, objc_registerClassPair, rdtsc, record_ivar_offset, super_dealloc, take_state, xcm_error,
+    DispatchQueue, IOSurfaceGetAllocSize, IOSurfaceGetBytesPerRow, IOSurfaceGetHeight, IOSurfaceGetID,
+    IOSurfaceGetPixelFormat, IOSurfaceGetSeed, IOSurfaceGetWidth, IOSurfaceLock, IOSurfaceUnlock, MTLClearColor,
+    MTLCommandBufferErrorDomain, ObjCSync, OwnedBlock, StrongObj, WeakObj, DISPATCH_TIME_FOREVER, K_IORETURN_SUCCESS,
+    MTL_COMMAND_BUFFER_ERROR_INTERNAL, MTL_COMMAND_BUFFER_STATUS_ERROR, MTL_LOAD_ACTION_CLEAR, MTL_LOAD_ACTION_LOAD,
     MTL_STORE_ACTION_DONT_CARE,
 };
 use crate::object::xcm_object_class;
@@ -39,9 +41,28 @@ use crate::oslog::{
 use crate::perf::PerfKind;
 use crate::sync::{xcm_event_class, xcm_event_state, xcm_shared_event_class, xcm_shared_event_state};
 use crate::texture::{
-    texture_is_display2_canvas, texture_sync_from_iosurface_if_needed, texture_sync_to_iosurface_unless_superseded,
-    xcm_later_writer_copies, xcm_record_iosurface_writer, xcm_surface_sync_state, xcm_texture_class, xcm_texture_state,
+    present_v2_active, texture_is_coredisplay_surface, texture_is_display2_canvas, texture_note_display2_frame,
+    texture_sync_for_render_load, texture_sync_to_iosurface_unless_superseded, xcm_iosurface_plane_layout,
+    xcm_later_writer_copies, xcm_record_iosurface_writer, xcm_surface_sync_state, xcm_surface_sync_state_mut,
+    xcm_texture_class, xcm_texture_state,
 };
+
+type FusedWaitDisplayFn =
+    unsafe extern "C" fn(*mut Xm2vCommandBuffer, *const crate::m2v::Xm2vTexture, u32, u64, u32, u32, u32, u32) -> bool;
+
+fn fused_wait_display_fn() -> Option<FusedWaitDisplayFn> {
+    static FN: OnceLock<Option<FusedWaitDisplayFn>> = OnceLock::new();
+    *FN.get_or_init(|| unsafe {
+        let p = libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_wait_and_display_register".as_ptr());
+        if p.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut c_void, FusedWaitDisplayFn>(p))
+        }
+    })
+}
+
+static NEXT_CB_SEQ: AtomicU64 = AtomicU64::new(1);
 
 // ======================== XcmCommandBuffer ========================
 
@@ -61,6 +82,9 @@ pub struct CommandBufferState {
     pub iosurface_flushed: bool,
     pub iosurface_flush_done: AtomicBool,
     pub retained_released: bool,
+    pub had_handlers: bool,
+    pub had_shared_event: bool,
+    pub cb_seq: u64,
     pub protection_options: usize,
 }
 
@@ -108,6 +132,9 @@ pub unsafe fn new_xcm_command_buffer(
         iosurface_flushed: false,
         iosurface_flush_done: AtomicBool::new(false),
         retained_released: false,
+        had_handlers: false,
+        had_shared_event: false,
+        cb_seq: NEXT_CB_SEQ.fetch_add(1, Ordering::Relaxed),
         protection_options: 0,
     };
     alloc_init_with_state(xcm_command_buffer_class(), &CMD_BUF_IVAR_OFF, state)
@@ -175,34 +202,63 @@ unsafe fn cmd_buf_flush_iosurfaces_once(this: *mut AnyObject, may_skip: bool) {
             return;
         }
         st.iosurface_flushed = true;
+        let had_handlers = st.had_handlers;
+        let had_shared_event = st.had_shared_event;
+        let this_cb_seq = st.cb_seq;
         let dirty = std::mem::take(&mut st.dirty_iosurface_textures);
         for tex in dirty {
             if flush_trace_on() {
-                let (sid, sz) = xcm_texture_state(tex.as_ptr())
+                let (sid, sz, w, h) = xcm_texture_state(tex.as_ptr())
                     .filter(|t| !t.iosurface.is_null())
-                    .map(|t| (IOSurfaceGetID(t.iosurface), IOSurfaceGetAllocSize(t.iosurface)))
-                    .unwrap_or((0, 0));
-                os_log_error(&format!("XCM FLUSH cb=0x{:x} sid=0x{sid:x} bytes={sz}", this as usize));
+                    .map(|t| {
+                        (
+                            IOSurfaceGetID(t.iosurface),
+                            IOSurfaceGetAllocSize(t.iosurface),
+                            t.width,
+                            t.height,
+                        )
+                    })
+                    .unwrap_or((0, 0, 0, 0));
+                let lbl_obj: *mut AnyObject = msg_send![tex.as_ptr(), label];
+                let lbl = crate::mtl_types::ns_utf8(lbl_obj).unwrap_or_default();
+                os_log_error(&format!(
+                    "XCM FLUSH cb=0x{:x} sid=0x{sid:x} {w}x{h} bytes={sz} skip={} lbl={lbl}",
+                    this as usize, may_skip as u8
+                ));
             }
-            let mut left_to_later_skip = false;
-            if may_skip && texture_is_display2_canvas(tex.as_ptr()) {
+            let mut skip_flush = false;
+            if may_skip && !had_shared_event {
+                let is_d2 = texture_is_display2_canvas(tex.as_ptr());
+                let is_cd = texture_is_coredisplay_surface(tex.as_ptr());
                 if let Some(tst) = xcm_texture_state(tex.as_ptr()) {
                     if let Some(sync_st) = xcm_surface_sync_state(tst.sync.as_ptr()) {
-                        if !sync_st.left_to_later.swap(true, Ordering::SeqCst)
-                            && xcm_later_writer_copies(tst.iosurface, this, tst.sync.as_ptr())
-                        {
-                            static LEFT: AtomicU64 = AtomicU64::new(0);
-                            let n = LEFT.fetch_add(1, Ordering::Relaxed) + 1;
-                            if n <= 5 || n.is_multiple_of(1000) {
-                                os_log_error(&format!("XCM D2 copies left to a later command buffer: {n}"));
-                            }
+                        // 1. A later command buffer on the same remote texture already supersedes these pixels.
+                        //    Display 2 canvases never leave two copies in a row to prevent starving frames.
+                        let allow_later =
+                            !had_handlers || (is_d2 && !sync_st.left_to_later.swap(true, Ordering::SeqCst));
+                        if allow_later && xcm_later_writer_copies(tst.iosurface, this, tst.sync.as_ptr()) {
+                            sync_st.left_to_later.store(true, Ordering::SeqCst);
                             st.skipped_iosurface_textures.push(WeakObj::new(tex.as_ptr()));
-                            left_to_later_skip = true;
+                            skip_flush = true;
+                        } else if sync_st.gpu_consumed_seq.load(Ordering::Acquire) == this_cb_seq
+                            || sync_st.ever_gpu_consumed.load(Ordering::Acquire)
+                        {
+                            // 2. This surface is consumed on the GPU by a later pass in this process
+                            //    (writer_same): skip async readback for Display 1 compositor back-buffers under
+                            //    beringia_present=2 and for private staging surfaces not in use externally.
+                            let safe_intermediate = (is_cd && !is_d2 && present_v2_active())
+                                || (!is_cd
+                                    && !tst.iosurface.is_null()
+                                    && !crate::mtl_types::IOSurfaceIsInUse(tst.iosurface));
+                            if safe_intermediate {
+                                st.skipped_iosurface_textures.push(WeakObj::new(tex.as_ptr()));
+                                skip_flush = true;
+                            }
                         }
                     }
                 }
             }
-            if left_to_later_skip {
+            if skip_flush {
                 continue;
             }
             if !texture_sync_to_iosurface_unless_superseded(tex.as_ptr(), may_skip) {
@@ -424,9 +480,9 @@ unsafe extern "C" fn cb_release_retained_once(this: *mut AnyObject, _cmd: Sel) {
 }
 
 unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
-    let (needs_wait, n_sched, n_comp, n_dirty, n_ret, ret_snapshot, handle) = {
+    let (needs_wait, defer_to_utility, n_sched, n_comp, n_dirty, n_ret, ret_snapshot, handle) = {
         let _lock = ObjCSync::lock(this);
-        let Some(st) = xcm_command_buffer_state(this) else {
+        let Some(st) = xcm_command_buffer_state_mut(this) else {
             return;
         };
         if st.committed.swap(true, Ordering::SeqCst) {
@@ -434,6 +490,9 @@ unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
         }
         let n_sched = st.scheduled_handlers.len();
         let n_comp = st.completed_handlers.len();
+        if n_sched > 0 || n_comp > 0 {
+            st.had_handlers = true;
+        }
         let n_dirty = st.dirty_iosurface_textures.len();
         let n_ret = st.retained_resources.len();
         let snap = if n_ret > 0 {
@@ -441,8 +500,24 @@ unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
         } else {
             Vec::new()
         };
+        let defer_to_utility = n_sched == 0
+            && n_comp == 0
+            && !st.had_shared_event
+            && n_dirty == 1
+            && present_v2_active()
+            && texture_is_coredisplay_surface(st.dirty_iosurface_textures[0].as_ptr())
+            && !texture_is_display2_canvas(st.dirty_iosurface_textures[0].as_ptr());
         let needs_wait = n_sched > 0 || n_comp > 0 || n_dirty > 0 || n_ret > 0;
-        (needs_wait, n_sched, n_comp, n_dirty, n_ret, snap, st.handle)
+        (
+            needs_wait,
+            defer_to_utility,
+            n_sched,
+            n_comp,
+            n_dirty,
+            n_ret,
+            snap,
+            st.handle,
+        )
     };
 
     for res in &ret_snapshot {
@@ -465,7 +540,11 @@ unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
     if needs_wait {
         let cb_ref = StrongObj::retain(this);
         let handle_addr = handle as usize;
-        dispatch_async_closure(wait_queue(), move || {
+        // Bare CoreDisplay Display 1 CBs are normally waited on immediately by RunFullDisplayPipe
+        // via fused wait+display_register; defer the fallback async waiter by 1 ms on UTILITY QoS
+        // so the caller's USER_INTERACTIVE waitUntilCompleted reliably wins the 1-round-trip path
+        // while any non-waited CB is still flushed promptly.
+        let run_waiter = move || {
             let h = handle_addr as *mut Xm2vCommandBuffer;
             if !h.is_null() {
                 let perf = perf_start();
@@ -496,7 +575,12 @@ unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
             cmd_buf_flush_iosurfaces_once(cb_ref.as_ptr(), true);
             cmd_buf_fire_handlers_once(cb_ref.as_ptr());
             cmd_buf_release_retained_once(cb_ref.as_ptr());
-        });
+        };
+        if defer_to_utility {
+            dispatch_after_closure(1_000_000, dispatch_get_global_queue(0x11, 0), run_waiter);
+        } else {
+            dispatch_async_closure(wait_queue(), run_waiter);
+        }
     }
 }
 
@@ -507,6 +591,91 @@ unsafe extern "C" fn cb_wait_until_scheduled(this: *mut AnyObject, cmd: Sel) {
     cb_wait_until_completed(this, cmd);
 }
 unsafe extern "C" fn cb_wait_until_completed(this: *mut AnyObject, _cmd: Sel) {
+    // Fast path (Task 7 Step 2): for a single CoreDisplay BGRA surface under beringia_present=2,
+    // collapse wait_until_completed + mode-3 register-only display_readback into one RPC round-trip.
+    if present_v2_active() {
+        if let Some(fused_fn) = fused_wait_display_fn() {
+            let candidate = {
+                let _lock = ObjCSync::lock(this);
+                xcm_command_buffer_state(this).and_then(|st| {
+                    if !st.handle.is_null() && !st.iosurface_flushed && st.dirty_iosurface_textures.len() == 1 {
+                        let tex = st.dirty_iosurface_textures[0].as_ptr();
+                        if texture_is_coredisplay_surface(tex) {
+                            Some((st.handle, StrongObj::retain(tex)))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                })
+            };
+            if let Some((cb_handle, tex)) = candidate {
+                if let Some(tst) = xcm_texture_state(tex.as_ptr()) {
+                    let sid = IOSurfaceGetID(tst.iosurface);
+                    let pf = IOSurfaceGetPixelFormat(tst.iosurface);
+                    let w = IOSurfaceGetWidth(tst.iosurface) as u32;
+                    let h = IOSurfaceGetHeight(tst.iosurface) as u32;
+                    let surface_bpr = IOSurfaceGetBytesPerRow(tst.iosurface);
+                    if sid != 0
+                        && pf == 0x4247_5241
+                        && w as usize == tst.width
+                        && h as usize == tst.height
+                        && w > 0
+                        && h > 0
+                        && surface_bpr <= u32::MAX as usize
+                        && xcm_iosurface_plane_layout(tst.iosurface, 0, tst.width, tst.height, tst.pixel_format)
+                            .is_some_and(|(_, bpr)| bpr == surface_bpr)
+                    {
+                        let reg_seed = IOSurfaceGetSeed(tst.iosurface);
+                        let perf = perf_start();
+                        let ok = fused_fn(
+                            cb_handle,
+                            tst.handle,
+                            sid,
+                            reg_seed as u64,
+                            w,
+                            h,
+                            pf,
+                            surface_bpr as u32,
+                        );
+                        if ok {
+                            perf_record(PerfKind::WaitExplicit, perf_elapsed(perf));
+                            let mut composed = 0u64;
+                            if !tst.sync.is_null() {
+                                let _sl = ObjCSync::lock(tst.sync.as_ptr());
+                                if IOSurfaceLock(tst.iosurface, 0, ptr::null_mut()) == K_IORETURN_SUCCESS {
+                                    IOSurfaceUnlock(tst.iosurface, 0, ptr::null_mut());
+                                }
+                                if let Some(sync_st) = xcm_surface_sync_state_mut(tst.sync.as_ptr()) {
+                                    let c = sync_st.composed_at.swap(0, Ordering::SeqCst);
+                                    if c != 0 {
+                                        sync_st.composed_last = c;
+                                    }
+                                    composed = sync_st.composed_last;
+                                    sync_st.left_to_later.store(false, Ordering::SeqCst);
+                                    sync_st.seed = IOSurfaceGetSeed(tst.iosurface);
+                                    sync_st.synced_in = true;
+                                }
+                            }
+                            {
+                                let _lock = ObjCSync::lock(this);
+                                if let Some(st) = xcm_command_buffer_state_mut(this) {
+                                    st.iosurface_flushed = true;
+                                    st.dirty_iosurface_textures.clear();
+                                    st.iosurface_flush_done.store(true, Ordering::SeqCst);
+                                }
+                            }
+                            texture_note_display2_frame(tex.as_ptr(), reg_seed, composed);
+                            cmd_buf_fire_handlers_once(this);
+                            cmd_buf_release_retained_once(this);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(st) = xcm_command_buffer_state(this) {
         if !st.handle.is_null() {
             let perf = perf_start();
@@ -566,9 +735,8 @@ unsafe extern "C" fn cb_render_encoder(this: *mut AnyObject, _cmd: Sel, desc: *m
             cmd_buf_retain_resource(this, tex);
             let load_action: usize = msg_send![ca, loadAction];
             let store_action: usize = msg_send![ca, storeAction];
-            if load_action == MTL_LOAD_ACTION_LOAD {
-                texture_sync_from_iosurface_if_needed(tex);
-            }
+            let will_store = store_action != MTL_STORE_ACTION_DONT_CARE;
+            let clear_zero = load_action == MTL_LOAD_ACTION_LOAD && texture_sync_for_render_load(tex, will_store);
             if let Some(tst) = xcm_texture_state(tex) {
                 if !tst.iosurface.is_null() && store_action != MTL_STORE_ACTION_DONT_CARE {
                     cmd_buf_mark_dirty_iosurface(this, tex);
@@ -579,12 +747,20 @@ unsafe extern "C" fn cb_render_encoder(this: *mut AnyObject, _cmd: Sel, desc: *m
                 dst_ca.texture = tst.handle;
                 dst_ca.level = level as u64;
                 dst_ca.slice = slice as u64;
-                dst_ca.load_action = load_action as u64;
+                if clear_zero {
+                    dst_ca.load_action = MTL_LOAD_ACTION_CLEAR as u64;
+                    dst_ca.clear_r = 0.0;
+                    dst_ca.clear_g = 0.0;
+                    dst_ca.clear_b = 0.0;
+                    dst_ca.clear_a = 0.0;
+                } else {
+                    dst_ca.load_action = load_action as u64;
+                    dst_ca.clear_r = clear.red;
+                    dst_ca.clear_g = clear.green;
+                    dst_ca.clear_b = clear.blue;
+                    dst_ca.clear_a = clear.alpha;
+                }
                 dst_ca.store_action = store_action as u64;
-                dst_ca.clear_r = clear.red;
-                dst_ca.clear_g = clear.green;
-                dst_ca.clear_b = clear.blue;
-                dst_ca.clear_a = clear.alpha;
             }
         }
     }
@@ -706,6 +882,12 @@ unsafe extern "C" fn cb_encode_signal(this: *mut AnyObject, _cmd: Sel, event: *m
     }
     cmd_buf_retain_resource(this, event);
     if is_kind_of_class(event, xcm_shared_event_class()) {
+        {
+            let _lock = ObjCSync::lock(this);
+            if let Some(stm) = xcm_command_buffer_state_mut(this) {
+                stm.had_shared_event = true;
+            }
+        }
         if let Some(ev) = xcm_shared_event_state(event) {
             if !xm2v_command_buffer_encode_signal_shared_event(st.handle, ev.handle, value) {
                 os_log_error(&format!(
@@ -731,6 +913,12 @@ unsafe extern "C" fn cb_encode_signal_scheduled(this: *mut AnyObject, _cmd: Sel,
     }
     cmd_buf_retain_resource(this, event);
     if is_kind_of_class(event, xcm_shared_event_class()) {
+        {
+            let _lock = ObjCSync::lock(this);
+            if let Some(stm) = xcm_command_buffer_state_mut(this) {
+                stm.had_shared_event = true;
+            }
+        }
         if let Some(ev) = xcm_shared_event_state(event) {
             xm2v_command_buffer_encode_signal_shared_event_scheduled(st.handle, ev.handle, value);
         }
@@ -749,6 +937,12 @@ unsafe extern "C" fn cb_encode_wait(this: *mut AnyObject, _cmd: Sel, event: *mut
     }
     cmd_buf_retain_resource(this, event);
     if is_kind_of_class(event, xcm_shared_event_class()) {
+        {
+            let _lock = ObjCSync::lock(this);
+            if let Some(stm) = xcm_command_buffer_state_mut(this) {
+                stm.had_shared_event = true;
+            }
+        }
         if let Some(ev) = xcm_shared_event_state(event) {
             if !xm2v_command_buffer_encode_wait_shared_event(st.handle, ev.handle, value) {
                 os_log_error(&format!(

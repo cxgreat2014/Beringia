@@ -1,0 +1,76 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: hardware SSE4.2 4-lane CRC32 for xr_hash
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0014; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Both display_readback (client.c) and answer_display (server.c) hash 4 MiB textures per frame
+(~1.1 GB/s total) using xr_hash to find changed pages. Replace scalar xr_hash with a runtime-checked
+4-lane hardware SSE4.2 CRC32 implementation on x86_64 (falling back to the scalar implementation when
+SSE4.2 is unavailable). Both client and server run on the same physical x86_64 CPU and include proto.h,
+so both sides compute identical 64-bit page fingerprints at ~6-8x higher throughput.
+
+--- a/gpu/xnu-m2v-remote/proto.h
++++ b/gpu/xnu-m2v-remote/proto.h
+@@ -8,6 +8,9 @@
+ #ifndef XR_PROTO_H
+ #define XR_PROTO_H
+ #include <stdint.h>
++#if defined(__x86_64__)
++#include <cpuid.h>
++#endif
+ #include "gen_ops.h"
+ struct xr_hdr { uint32_t op; uint32_t pad; uint64_t len; uint64_t req; };	// len: the bytes after the header
+ struct xr_ans { uint64_t req; uint64_t len; };
+@@ -16,7 +19,7 @@ struct xr_ans { uint64_t req; uint64_t len; };
+ #define XR_VERSION 4
+ #define XR_MAX_MSG ((4ull << 30) + (1 << 20))	// a buffer's first contents are one message, and a buffer is 4 GB at most
+ // A page's fingerprint: what changed since it was last sent is found by comparing these.
+-static inline uint64_t xr_hash(const uint8_t *p, uint64_t n) {
++static inline uint64_t xr_hash_scalar(const uint8_t *p, uint64_t n) {
+     uint64_t h0 = 0x9e3779b97f4a7c15ull, h1 = 0xc2b2ae3d27d4eb4full, h2 = 0x165667b19e3779f9ull, h3 = 0x27d4eb2f165667c5ull, v[4];
+     while (n >= 32) {
+         __builtin_memcpy(v, p, 32);
+@@ -31,6 +34,41 @@ static inline uint64_t xr_hash(const uint8_t *p, uint64_t n) {
+     h0 ^= h0 >> 32; h0 *= 0xd6e8feb86659fd93ull; h0 ^= h0 >> 32;
+     return h0;
+ }
++#if defined(__x86_64__)
++static int xr_proto_sse42_state;
++static inline bool xr_proto_has_sse42(void) {
++    int s = __atomic_load_n(&xr_proto_sse42_state, __ATOMIC_RELAXED);
++    if (!s) {
++        unsigned a = 0, b = 0, c = 0, d = 0;
++        s = (__get_cpuid(1, &a, &b, &c, &d) && (c & (1u << 20))) ? 2 : 1;
++        __atomic_store_n(&xr_proto_sse42_state, s, __ATOMIC_RELAXED);
++    }
++    return s == 2;
++}
++__attribute__((target("sse4.2")))
++static uint64_t xr_hash_sse42(const uint8_t *p, uint64_t n) {
++    uint64_t h0 = 0x9e3779b97f4a7c15ull, h1 = 0xc2b2ae3d27d4eb4full;
++    uint64_t h2 = 0x165667b19e3779f9ull, h3 = 0x27d4eb2f165667c5ull, v[4];
++    while (n >= 32) {
++        __builtin_memcpy(v, p, 32);
++        h0 = __builtin_ia32_crc32di(h0, v[0]);
++        h1 = __builtin_ia32_crc32di(h1, v[1]);
++        h2 = __builtin_ia32_crc32di(h2, v[2]);
++        h3 = __builtin_ia32_crc32di(h3, v[3]);
++        p += 32; n -= 32;
++    }
++    while (n >= 8) { uint64_t w; __builtin_memcpy(&w, p, 8); h0 = __builtin_ia32_crc32di(h0, w); p += 8; n -= 8; }
++    while (n) { h0 = __builtin_ia32_crc32qi((uint32_t)h0, *p++); n--; }
++    uint64_t r = (h0 ^ (h2 << 32)) ^ ((h1 << 13) | (h3 << 45)) ^ (h1 >> 19) ^ (h3 >> 7);
++    r ^= r >> 32; r *= 0xd6e8feb86659fd93ull; r ^= r >> 32;
++    return r;
++}
++static inline uint64_t xr_hash(const uint8_t *p, uint64_t n) {
++    return xr_proto_has_sse42() ? xr_hash_sse42(p, n) : xr_hash_scalar(p, n);
++}
++#else
++static inline uint64_t xr_hash(const uint8_t *p, uint64_t n) { return xr_hash_scalar(p, n); }
++#endif
+ 
+ // A region of a texture in the caller's memory: `rows` rows of `rowlen` bytes, `stride` apart, in each of `d` images
+ // `image` apart; the caller need have no more than up to the last row's end. On the wire the rows go packed

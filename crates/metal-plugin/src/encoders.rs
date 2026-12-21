@@ -2053,6 +2053,11 @@ unsafe extern "C" fn benc_copy_b2t(
     cmd_buf_retain_resource(st.cmd_buf.as_ptr(), dst);
     if let (Some(sb), Some(dt)) = (xcm_buffer_state(src), xcm_texture_state(dst)) {
         if !dt.iosurface.is_null() {
+            let partial =
+                origin.x != 0 || origin.y != 0 || origin.z != 0 || sz.width < dt.width || sz.height < dt.height;
+            if partial {
+                texture_sync_from_iosurface_if_needed(dst);
+            }
             cmd_buf_mark_dirty_iosurface(st.cmd_buf.as_ptr(), dst);
         }
         xm2v_blit_encoder_copy_buffer_to_texture(
@@ -2172,6 +2177,10 @@ unsafe extern "C" fn benc_copy_t2t(
     texture_sync_from_iosurface_if_needed(src);
     if let (Some(stex), Some(dtex)) = (xcm_texture_state(src), xcm_texture_state(dst)) {
         if !dtex.iosurface.is_null() {
+            let partial = do_.x != 0 || do_.y != 0 || do_.z != 0 || sz.width < dtex.width || sz.height < dtex.height;
+            if partial {
+                texture_sync_from_iosurface_if_needed(dst);
+            }
             cmd_buf_mark_dirty_iosurface(st.cmd_buf.as_ptr(), dst);
         }
         xm2v_blit_encoder_copy_texture_to_texture(
@@ -2230,6 +2239,7 @@ unsafe extern "C" fn benc_gen_mipmaps(this: *mut AnyObject, _cmd: Sel, tex: *mut
         return;
     }
     cmd_buf_retain_resource(st.cmd_buf.as_ptr(), tex);
+    texture_sync_from_iosurface_if_needed(tex);
     if let Some(tst) = xcm_texture_state(tex) {
         xm2v_blit_encoder_generate_mipmaps(st.handle, tst.handle);
     }

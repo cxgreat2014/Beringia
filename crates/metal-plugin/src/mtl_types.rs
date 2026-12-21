@@ -38,6 +38,7 @@ pub const MTL_RENDER_STAGE_VERTEX: usize = 1;
 pub const MTL_RENDER_STAGE_FRAGMENT: usize = 2;
 
 pub const MTL_LOAD_ACTION_LOAD: usize = 1;
+pub const MTL_LOAD_ACTION_CLEAR: usize = 2;
 pub const MTL_STORE_ACTION_DONT_CARE: usize = 0;
 
 pub const MTL_COMMAND_BUFFER_STATUS_ERROR: usize = 5;
@@ -333,6 +334,8 @@ extern "C" {
     // IOSurface
     pub fn IOSurfaceGetID(buffer: IOSurfaceRef) -> u32;
     pub fn IOSurfaceGetSeed(buffer: IOSurfaceRef) -> u32;
+    pub fn IOSurfaceIsInUse(buffer: IOSurfaceRef) -> bool;
+    pub fn IOSurfaceGetUseCount(buffer: IOSurfaceRef) -> i32;
     pub fn IOSurfaceGetWidth(buffer: IOSurfaceRef) -> usize;
     pub fn IOSurfaceGetHeight(buffer: IOSurfaceRef) -> usize;
     pub fn IOSurfaceGetBytesPerRow(buffer: IOSurfaceRef) -> usize;
@@ -387,6 +390,8 @@ extern "C" {
     pub fn dispatch_get_global_queue(identifier: isize, flags: usize) -> DispatchQueue;
     pub fn dispatch_queue_create(label: *const c_char, attr: *const u8) -> DispatchQueue;
     pub fn dispatch_async_f(queue: DispatchQueue, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    pub fn dispatch_time(when: u64, delta: i64) -> u64;
+    pub fn dispatch_after_f(when: u64, queue: DispatchQueue, context: *mut c_void, work: extern "C" fn(*mut c_void));
     pub fn dispatch_group_create() -> DispatchGroup;
     pub fn dispatch_group_enter(group: DispatchGroup);
     pub fn dispatch_group_leave(group: DispatchGroup);
@@ -878,6 +883,19 @@ where
     }
     let ctx = Box::into_raw(Box::new(f)) as *mut c_void;
     dispatch_async_f(queue, ctx, trampoline::<F>);
+}
+
+pub unsafe fn dispatch_after_closure<F>(delay_ns: i64, queue: DispatchQueue, f: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    extern "C" fn trampoline<F: FnOnce() + Send + 'static>(ctx: *mut c_void) {
+        let _pool = AutoreleasePool::push();
+        let boxed = unsafe { Box::from_raw(ctx as *mut F) };
+        boxed();
+    }
+    let ctx = Box::into_raw(Box::new(f)) as *mut c_void;
+    dispatch_after_f(dispatch_time(0, delay_ns), queue, ctx, trampoline::<F>);
 }
 
 pub fn rdtsc() -> u64 {

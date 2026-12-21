@@ -94,3 +94,26 @@ BENCH_N=2000 BENCH_IDLE=11 bash gpu/remote/scripts/test-loopback.sh     # 含 di
 bash gpu/remote/scripts/test-alloc-churn.sh                              # 稳态的 D3D12 分配次数
 # 端到端：P1（走 run 队列），然后读 summary.txt、xcm-perf.log、gpud.log、windowserver-sample.txt
 ```
+
+## 8. 2026-12-21 收口：Route C ≥ 55 fps 达标（连续 3 次 PASS）
+
+在 2026-12-09 三项根因修复（~35 fps 基线）基础上，本轮按计划逐项消除了第 6 节列出的主要剩余瓶颈：
+
+1. **预分配 memfd 表面池 + 线程池化（主机侧 `crates/gpud`）**：`SurfacePool` 复用已缺页清零的 memfd（`REG_POOL_SLOT`），消除每帧 memfd 缺页清零；`bgr_server_is_pooled` 将 `display_thread` 与 `readback_thread` 一并纳入常驻线程池，消除 ~275 次/秒 `pthread_create` 开销；同时修正 `crates/gpud/src/display/link2.rs` 中过期的 `/dev/beringia-input` 路径为按实例路径 `/dev/beringia/<N>/input`。
+2. **纹理暂存缓冲池化（`patches/metal2vulkan/0005-pool-texture-staging-buffers.patch`）**：在 `DeviceShared` 上复用 host-visible `Staging` 缓冲，避免每次读回/上传反复创建销毁 D3D12 资源。
+3. **缓冲区脏追踪与 SSE4.2 哈希（`patches/xnulinux/0013`–`0015`）**：Managed 缓冲区按 `didModifyRange:` 脏页追踪（`managed_hashed` 降至 `0 MB`），Shared 缓冲区改为 4 路 SSE4.2 CRC32 校验与按引用同步，同时去重并发 `wait_until_completed`，总哈希量由 230+ GB 降至 ~24 MB。
+4. **IOSurface 复用、无用读回跳过与融合等待登记（`crates/metal-plugin` + `patches/xnulinux/0016`–`0017`）**：
+   - 新增有界 `SURFACE_RECYCLE` 远端纹理句柄回收缓存（按 `IOSurfaceGetSeed` + SSE4.2 哈希校验），窗口捕获新建纹理与同步上传降至近零；移除新建纹理时的急切同步，对全零新表面将 `Load` 转为 `Clear`。
+   - 跳过已被同进程后续渲染消费（`writer_same`）的 Display 1 合成器中间缓冲及未被外部占用的私有暂存表面的异步读回，将 `display_fused` 从 6.4 次/帧降至 < 2 次/帧。
+   - 对 `beringia_present=2` 下 Display 1 `CoreDisplay` scanout 表面新增 mode 3 仅登记模式（`0016`）与 mode 4 融合 `wait_until_completed + display_register`（`0017`），通过 1 ms 延迟兜底 waiter 将 `RunFullDisplayPipe` 的两次串行往返折叠为单次往返。
+5. **IOSurface 正确性测试（`crates/guest-probes/src/bin/metaltest.rs` `--iosurface` + `tests/gpu/joint.sh`）**：覆盖共享渲染采样、CPU 写入失效、GPU 渲染 CPU 读回、sRGB/只读视图与句柄释放重建 5 个用例，在 RTX 3060 Ti 真机 5/5 通过。
+
+### 连续 3 次 `tests/acceptance/display-acceptance.sh` 验收结果（RTX 3060 Ti，1280×800）
+
+| Run 目录 | Phase A (`avg` / `complete` / `best`) | Phase B (`avg` / `complete` / `best`) | Phase B2 无捕获 | `metaltest --iosurface` | `ring 1 (display)` | 结果 |
+|---|---|---|---|---|---|---|
+| `display-20261221-173303` | 65.4 / 62.4 / 74.0 fps | 71.0 / 68.4 / 77.0 fps | 60.9 fps (viewer 60.2) | `ok=5 fail=0` | `24492 sent, unknown=0, dropped=0` | **PASS** |
+| `display-20261221-173956` | 67.6 / 63.9 / 75.9 fps | 65.9 / 63.0 / 77.5 fps | 55.7 fps (viewer 56.1) | — | `23689 sent, unknown=0, dropped=0` | **PASS** |
+| `display-20261221-174645` | 61.4 / 59.4 / 71.0 fps | 65.3 / 62.5 / 76.0 fps | 58.2 fps (viewer 57.7) | — | `22380 sent, unknown=0, dropped=0` | **PASS** |
+
+注：三次运行均为 `tccd_restarted=1`、`input_inputs=6`、`input_queued=0`、`input_kext_first_record=1`、`sound_player_connected=1`、`FUSED`/`UPLOAD` `ack_fail=0`。另外需注意在 Windows 11 混合大小核（i5-13600KF）+ 平衡电源方案下，若后台 `vmmemWSL` 被调度至 E-core 且 GPU 停留在 P8，单核 Vulkan 录制会慢约 1.8–2.5×；处于正常 P-core / GPU 升频状态时捕获帧率稳定在 61–71 fps（无捕获开窗启动初期可达 110–130 fps）。

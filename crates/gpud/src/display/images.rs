@@ -5,6 +5,7 @@
 //! texture's pixels: a regular file the supervisor maps). `resource_id` is dzn's id for the same image, for a later
 //! same-device import. The table holds [`CAPACITY`] images; the oldest is replaced when it is full (a daemon-local
 //! capacity, not an ABI value: image-lookup.md section 3/8).
+use std::collections::HashMap;
 use std::os::fd::RawFd;
 
 pub const CAPACITY: usize = 128;
@@ -29,6 +30,26 @@ pub struct Reg {
 
 /// Reg.flags: xnu_m2v.h's xm2v_texture_display2_frame.
 pub const REG_DISPLAY2: u64 = 1;
+/// Reg.flags: pooled display memfd slot (1-based slot id in the upper 32 bits of `flags`).
+/// First registration of a slot carries its memfd via SCM_RIGHTS; subsequent uses pass fd = -1
+/// and reuse the supervisor's cached mapping.
+pub const REG_POOL_SLOT: u64 = 1 << 1;
+
+/// Marks `reg` as using persistent pooled memfd `slot_id` (1-based).
+pub fn reg_with_pool_slot(reg: &mut Reg, slot_id: u32) {
+    debug_assert!(slot_id != 0);
+    reg.flags = (reg.flags & 0xffff_ffff) | REG_POOL_SLOT | ((slot_id as u64) << 32);
+}
+
+/// The 1-based pool slot id carried by `reg`, if any.
+pub fn reg_pool_slot(reg: &Reg) -> Option<u32> {
+    if reg.flags & REG_POOL_SLOT != 0 {
+        let slot = (reg.flags >> 32) as u32;
+        (slot != 0).then_some(slot)
+    } else {
+        None
+    }
+}
 
 /// The mark that `ring`'s image of `surface_id` at `seed` is a frame of display 2, composed at `time` (the machine's
 /// time-stamp counter as the plugin read it; it travels in `resource_id`, which a mark has no other use for).
@@ -76,32 +97,60 @@ pub struct Entry {
     pub resource_id: u64,
     fd: RawFd,
     shm: Option<(*const u8, usize)>, // the image mapped here, read-only
+    pooled: bool,                    // true: shm is owned by Table::pool, not this Entry
     order: u64,                      // registration order: the oldest is replaced when the table is full
     pub visible_at_ns: u64,          // B7 fault injection: hidden from lookup until this time (0: now)
+}
+
+struct PooledMem {
+    fd: RawFd,
+    shm: (*const u8, usize),
+}
+
+impl PooledMem {
+    fn close(&mut self) {
+        if self.fd >= 0 {
+            // SAFETY: this pool slot's fd
+            unsafe { libc::close(self.fd) };
+            self.fd = -1;
+        }
+        let (p, len) = self.shm;
+        if !p.is_null() && len != 0 {
+            // SAFETY: this pool slot's mapping
+            unsafe { libc::munmap(p as *mut libc::c_void, len) };
+            self.shm = (std::ptr::null(), 0);
+        }
+    }
 }
 
 impl Entry {
     /// The image's pixels as this process maps them.
     pub fn pixels(&self) -> Option<&[u8]> {
-        // SAFETY: shm is a read-only mapping of len bytes, unmapped only by close()
+        // SAFETY: shm is a read-only mapping of len bytes, unmapped only by close() or Table::drop_ring/drop
         self.shm.map(|(p, len)| unsafe { std::slice::from_raw_parts(p, len) })
     }
 
     fn close(&mut self) {
-        if self.fd >= 0 {
-            // SAFETY: the image's fd, this entry's
-            unsafe { libc::close(self.fd) };
-        }
-        if let Some((p, len)) = self.shm.take() {
-            // SAFETY: this entry's mapping
-            unsafe { libc::munmap(p as *mut libc::c_void, len) };
+        if !self.pooled {
+            if self.fd >= 0 {
+                // SAFETY: the image's fd, this entry's
+                unsafe { libc::close(self.fd) };
+            }
+            if let Some((p, len)) = self.shm.take() {
+                // SAFETY: this entry's mapping
+                unsafe { libc::munmap(p as *mut libc::c_void, len) };
+            }
+        } else {
+            self.shm = None;
         }
         self.fd = -1;
+        self.pooled = false;
     }
 }
 
 pub struct Table {
     slots: Vec<Option<Entry>>,
+    pool: HashMap<(u32, u32), PooledMem>,
     order: u64,
     /// BERINGIA_DISPLAY_PENDING_HOLD_MS (B7 fault injection), in ns; 0 leaves images visible at once.
     pub hold_ns: u64,
@@ -111,6 +160,7 @@ impl Default for Table {
     fn default() -> Self {
         Table {
             slots: (0..CAPACITY).map(|_| None).collect(),
+            pool: HashMap::new(),
             order: 0,
             hold_ns: 0,
         }
@@ -121,6 +171,9 @@ impl Drop for Table {
     fn drop(&mut self) {
         for s in self.slots.iter_mut().flatten() {
             s.close();
+        }
+        for (_, mut pm) in self.pool.drain() {
+            pm.close();
         }
     }
 }
@@ -200,6 +253,48 @@ impl Table {
             return true;
         }
         let visible_at = self.visible_at(now_ns);
+        if let Some(slot_id) = reg_pool_slot(reg) {
+            if fd >= 0 {
+                let Some(shm) = map_regular(fd) else {
+                    close_fd(fd);
+                    return false;
+                };
+                if let Some(mut prev) = self.pool.insert((reg.ring, slot_id), PooledMem { fd, shm }) {
+                    prev.close();
+                }
+            }
+            let Some(pm) = self.pool.get(&(reg.ring, slot_id)) else {
+                return false;
+            };
+            let shm = pm.shm;
+            let i = at
+                .or_else(|| self.slots.iter().position(Option::is_none))
+                .unwrap_or_else(|| {
+                    (0..CAPACITY)
+                        .min_by_key(|&i| self.slots[i].as_ref().map(|e| e.order).unwrap_or(0))
+                        .unwrap()
+                });
+            if let Some(mut old) = self.slots[i].take() {
+                old.close();
+            }
+            self.order += 1;
+            self.slots[i] = Some(Entry {
+                ring: reg.ring,
+                surface_id: reg.surface_id,
+                seed: reg.seed,
+                width: reg.width,
+                height: reg.height,
+                pixel_format: reg.pixel_format,
+                bytes_per_row: reg.bytes_per_row,
+                resource_id: reg.resource_id,
+                fd: -1,
+                shm: Some(shm),
+                pooled: true,
+                order: self.order,
+                visible_at_ns: visible_at,
+            });
+            return true;
+        }
         if let Some(i) = at {
             let e = self.slots[i].as_mut().unwrap();
             if fd < 0 {
@@ -242,6 +337,7 @@ impl Table {
             resource_id: reg.resource_id,
             fd,
             shm,
+            pooled: false,
             order: self.order,
             visible_at_ns: visible_at,
         });
@@ -253,6 +349,12 @@ impl Table {
         for s in self.slots.iter_mut() {
             if matches!(s, Some(e) if e.ring == ring) {
                 s.take().unwrap().close();
+            }
+        }
+        let keys: Vec<(u32, u32)> = self.pool.keys().copied().filter(|&(r, _)| r == ring).collect();
+        for k in keys {
+            if let Some(mut pm) = self.pool.remove(&k) {
+                pm.close();
             }
         }
     }
@@ -406,5 +508,46 @@ mod tests {
         t.hold_ns = 5_000_000;
         t.put(&reg(1, 1, 1), memfd(&[0; 8]), 100);
         assert_eq!(t.find(1, 1).unwrap().visible_at_ns, 5_000_100);
+    }
+
+    #[test]
+    fn pooled_slot_reuses_mapping_without_fd_and_frees_on_drop_ring() {
+        let mut t = Table::default();
+        let fd1 = memfd(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let fd1_dup = unsafe { libc::dup(fd1) };
+        assert!(fd1_dup >= 0);
+
+        let mut r1 = reg(2, 10, 1);
+        reg_with_pool_slot(&mut r1, 1);
+        assert_eq!(reg_pool_slot(&r1), Some(1));
+        assert!(t.put(&r1, fd1, 0));
+        assert_eq!(t.find(2, 10).unwrap().pixels().unwrap(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // Rewrite slot 1 in place via fd1_dup, then register slot 1 again with fd = -1.
+        unsafe {
+            assert_eq!(libc::pwrite(fd1_dup, [9u8; 8].as_ptr() as *const libc::c_void, 8, 0), 8);
+        }
+        let mut r2 = reg(2, 10, 2);
+        reg_with_pool_slot(&mut r2, 1);
+        assert!(t.put(&r2, -1, 0));
+        assert_eq!(t.find(2, 10).unwrap().seed, 2);
+        assert_eq!(t.find(2, 10).unwrap().pixels().unwrap(), &[9; 8]);
+
+        // Unregistered slot with fd = -1 fails cleanly.
+        let mut r_bad = reg(2, 11, 1);
+        reg_with_pool_slot(&mut r_bad, 99);
+        assert!(!t.put(&r_bad, -1, 0));
+
+        // Another surface can reuse slot 1 after retirement; drop_ring clears pool entries for ring 2 only.
+        let mut r_other_ring = reg(3, 10, 1);
+        reg_with_pool_slot(&mut r_other_ring, 1);
+        assert!(t.put(&r_other_ring, memfd(&[4; 8]), 0));
+
+        t.drop_ring(2);
+        assert!(t.find(2, 10).is_none());
+        assert!(!t.pool.contains_key(&(2, 1)));
+        assert_eq!(t.find(3, 10).unwrap().pixels().unwrap(), &[4; 8]);
+        assert!(t.pool.contains_key(&(3, 1)));
+        unsafe { libc::close(fd1_dup) };
     }
 }

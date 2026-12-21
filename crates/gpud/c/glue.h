@@ -13,6 +13,8 @@ void bgr_server_config(const char *loader, const char *icd, const char *cache, b
 void bgr_server_serve(int fd);
 /* fn is server.c's wait_thread: a wait (a command buffer's, a shared event's) */
 bool bgr_server_is_wait(void *(*fn)(void *));
+/* fn is one of server.c's short-lived worker threads (wait_thread, display_thread, readback_thread) */
+bool bgr_server_is_pooled(void *(*fn)(void *));
 /* the wait arg stands for is over already: its command buffer completed or failed */
 bool bgr_server_wait_done(void *arg);
 

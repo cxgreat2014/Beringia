@@ -77,9 +77,9 @@ use crate::sync::{
     xcm_shared_event_class, xcm_shared_event_handle_class, xcm_shared_event_handle_state,
 };
 use crate::texture::{
-    fill_texture_desc, new_surface_sync, new_xcm_texture, texture_sync_from_iosurface_if_needed,
-    xcm_new_shared_surface_texture, xcm_record_surface_root, xcm_surface_sync_class, xcm_surface_sync_state_mut,
-    xcm_texture_class, xcm_texture_state_mut,
+    fill_texture_desc, new_surface_sync, new_xcm_texture, xcm_new_shared_surface_texture, xcm_record_surface_root,
+    xcm_surface_sync_class, xcm_surface_sync_state_mut, xcm_take_recycled_surface_texture, xcm_texture_class,
+    xcm_texture_state_mut,
 };
 
 extern "C" {
@@ -630,8 +630,12 @@ unsafe extern "C" fn dev_new_texture_iosurface(
         let shared = xcm_new_shared_surface_texture(surface, plane, copy.as_ptr());
         if !shared.is_null() {
             perf_record(PerfKind::SurfaceShared, 1);
-            texture_sync_from_iosurface_if_needed(shared.as_ptr());
             return shared.into_raw_owned();
+        }
+        let recycled = xcm_take_recycled_surface_texture(this, surface, plane, copy.as_ptr());
+        if !recycled.is_null() {
+            perf_record(PerfKind::SurfaceShared, 1);
+            return recycled.into_raw_owned();
         }
     }
     let tex_raw = dev_new_texture(this, cmd, copy.as_ptr());
@@ -665,7 +669,6 @@ unsafe extern "C" fn dev_new_texture_iosurface(
         }
         perf_record(PerfKind::SurfaceNew, 1);
         xcm_record_surface_root(surface, plane, tex_raw);
-        texture_sync_from_iosurface_if_needed(tex_raw);
     }
     tex_raw
 }
@@ -2210,7 +2213,7 @@ fn create_backend_device_class() -> *const AnyClass {
             (c"isLowPower", dev_no as *const c_void, c"B16@0:8"),
             (c"isHeadless", dev_no as *const c_void, c"B16@0:8"),
             (c"isRemovable", dev_no as *const c_void, c"B16@0:8"),
-            (c"hasUnifiedMemory", dev_yes as *const c_void, c"B16@0:8"),
+            (c"hasUnifiedMemory", dev_no as *const c_void, c"B16@0:8"),
             (c"maxBufferLength", dev_max_buffer_length as *const c_void, c"Q16@0:8"),
             (
                 c"maxThreadsPerThreadgroup",

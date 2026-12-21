@@ -1,0 +1,147 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: track dirty pages on MTLStorageModeManaged buffers via didModifyRange
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0012; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Previously xm2v_buffer_did_modify_range was a no-op and xr_sync_buffer hashed every page of every
+referenced CPU-visible buffer at commit time (over 200 GB hashed per 120 s in display-acceptance to
+send ~320 MB of changed pages). For MTLStorageModeManaged buffers (storage mode 1), Metal requires
+callers to invoke didModifyRange: after CPU writes. Maintain an atomic per-page dirty bitmap and
+summary flag on Managed buffers so commit sends only pages marked dirty without hashing clean pages,
+while keeping page-hash synchronization for MTLStorageModeShared buffers. Also split hashed-byte
+counters by storage mode (xm2v_remote_hashed_shared / xm2v_remote_hashed_managed) for XCM PERF.
+
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -55,6 +55,7 @@ struct xh {
+     uint64_t fmt;	// a texture's pixel format, 0 when it was not said
+     // a buffer
+     uint8_t *mem; uint64_t len; uint64_t *hash; uint64_t opts; bool mapped;
++    uint8_t *dirty; uint32_t any_dirty;
+     struct xh *last_cb; uint32_t last_idx;
+     uint64_t cached[2]; bool have[2];	// gpu address / resource id
+     // a command buffer
+@@ -72,6 +73,7 @@ static struct xh **xr_tab; static size_t xr_ntab;
+ static uint64_t xr_next_req = 1, xr_cur_req;
+ static pthread_cond_t xr_pending = PTHREAD_COND_INITIALIZER;
+ unsigned long xm2v_remote_answers, xm2v_remote_bytes_out, xm2v_remote_bytes_in, xm2v_remote_buffer_bytes, xm2v_remote_hashed;
++unsigned long xm2v_remote_hashed_shared, xm2v_remote_hashed_managed;
+ // The hops of a waited request, in ns, for whoever sets this (the CPU Metal plugin's XCM PERF histograms): kind 0 the
+ // request's send (xr_wait's flush, with the transport's wait for room), 1 from there until the reader thread has the
+ // answer's header, 2 the answer's body (a long one streams through the ring), 3 from then until the waiter runs again.
+@@ -138,7 +140,7 @@ static void xr_free(struct xh *h) {
+     xr_free_ids[xr_nfree++] = h->id;
+     xr_tab[h->id] = 0;
+     if (h->mem) { if (h->mapped) munmap(h->mem, (h->len + 16383) & ~16383ull); else free(h->mem); }
+-    free(h->hash); free(h->ref); free(h->refw); free(h->err);
++    free(h->hash); free(h->dirty); free(h->ref); free(h->refw); free(h->err);
+     h->id = 0; h->kind = 0;
+     free(h);
+ }
+@@ -284,21 +286,48 @@ static uint64_t xr_pages(uint64_t len) { return (len + XR_PAGE - 1) / XR_PAGE; }
+ static uint64_t xr_page_len(const struct xh *b, uint64_t page) { uint64_t o = page * XR_PAGE; return b->len - o < XR_PAGE ? b->len - o : XR_PAGE; }
+ static void xr_hash_all(struct xh *b) { for (uint64_t i = 0, n = xr_pages(b->len); i < n; i++) b->hash[i] = xr_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); }
+ static bool xr_cpu_visible(const struct xh *b) { return ((b->opts >> 4) & 15) != 2; }	// not MTLStorageModePrivate
++static bool xr_is_managed(const struct xh *b) { return ((b->opts >> 4) & 15) == 1; }	// MTLStorageModeManaged
++static void xr_send_buffer_run(struct xh *b, uint64_t run, uint64_t end_page, uint64_t n) {
++    uint64_t off = run * XR_PAGE, len = (end_page < n ? end_page * XR_PAGE : b->len) - off;
++    uint8_t *m = xr_begin(OP_BUFFER_WRITE, 0);
++    m = xr_u64(m, b->id); m = xr_u64(m, off); m = xr_u64(m, len);
++    xr_end_raw(m, b->mem + off, len);
++    xm2v_remote_buffer_bytes += len;
++}
+ // Sends the pages of a buffer that are not what the server has.
+ static void xr_sync_buffer(struct xh *b) {
+     if (!b->mem || !xr_cpu_visible(b)) return;
+     uint64_t n = xr_pages(b->len), run = ~0ull;
++    if (xr_is_managed(b) && b->dirty) {
++        if (!__atomic_exchange_n(&b->any_dirty, 0u, __ATOMIC_ACQ_REL)) return;
++        uint64_t nb = (n + 7) / 8;
++        for (uint64_t idx = 0; idx < nb; idx++) {
++            uint8_t bits = __atomic_exchange_n(&b->dirty[idx], 0u, __ATOMIC_ACQ_REL);
++            if (!bits) {
++                if (run != ~0ull) { xr_send_buffer_run(b, run, idx * 8, n); run = ~0ull; }
++                continue;
++            }
++            for (uint64_t k = 0; k < 8 && idx * 8 + k < n; k++) {
++                uint64_t p = idx * 8 + k;
++                if (bits & (uint8_t)(1u << k)) {
++                    if (run == ~0ull) run = p;
++                } else if (run != ~0ull) {
++                    xr_send_buffer_run(b, run, p, n);
++                    run = ~0ull;
++                }
++            }
++        }
++        if (run != ~0ull) xr_send_buffer_run(b, run, n, n);
++        return;
++    }
+     xm2v_remote_hashed += b->len;
++    if (xr_is_managed(b)) xm2v_remote_hashed_managed += b->len; else xm2v_remote_hashed_shared += b->len;
+     for (uint64_t i = 0; i <= n; i++) {
+         bool dirty = false;
+         if (i < n) { uint64_t h = xr_hash(b->mem + i * XR_PAGE, xr_page_len(b, i)); if (h != b->hash[i]) { b->hash[i] = h; dirty = true; } }
+         if (dirty) { if (run == ~0ull) run = i; continue; }
+         if (run == ~0ull) continue;
+-        uint64_t off = run * XR_PAGE, len = (i < n ? i * XR_PAGE : b->len) - off;
+-        uint8_t *m = xr_begin(OP_BUFFER_WRITE, 0);
+-        m = xr_u64(m, b->id); m = xr_u64(m, off); m = xr_u64(m, len);
+-        xr_end_raw(m, b->mem + off, len);
+-        xm2v_remote_buffer_bytes += len;
++        xr_send_buffer_run(b, run, i, n);
+         run = ~0ull;
+     }
+ }
+@@ -321,7 +350,7 @@ static void xr_take_ranges(const uint8_t *d, const uint8_t *end, struct xh *only
+         if (len > (uint64_t)(end - d)) break;
+         if (b && b->kind == K_Xm2vBuffer && b->mem && off <= b->len && len <= b->len - off) {
+             memcpy(b->mem + off, d, len);
+-            if (!only) for (uint64_t p = off / XR_PAGE; p * XR_PAGE < off + len; p++) b->hash[p] = xr_hash(b->mem + p * XR_PAGE, xr_page_len(b, p));
++            if (!only && b->hash) for (uint64_t p = off / XR_PAGE; p * XR_PAGE < off + len; p++) b->hash[p] = xr_hash(b->mem + p * XR_PAGE, xr_page_len(b, p));
+         }
+         d += (len + 7) & ~7ull;
+     }
+@@ -335,16 +364,19 @@ static Xm2vBuffer *xr_buffer_new(Xm2vDevice *dev, uint64_t length, uint64_t opts
+     if (length >= 16384) { b->mem = mmap(0, (length + 16383) & ~16383ull, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); b->mapped = true; if (b->mem == MAP_FAILED) b->mem = 0; }
+     else b->mem = calloc(1, (length + 63) & ~63ull);
+     if (!b->mem) { xr_free(b); xr_unlock(); return 0; }
+-    b->hash = malloc(xr_pages(length) * 8);
++    if (xr_is_managed(b)) b->dirty = calloc((xr_pages(length) + 7) / 8, 1);
++    if (!b->dirty) b->hash = malloc(xr_pages(length) * 8);
+     uint8_t *m = xr_begin(OP_xm2v_buffer_new, 0);
+     m = xr_u64(m, b->id); m = xr_u64(m, XID(dev)); m = xr_u64(m, length); m = xr_u64(m, opts); m = xr_u64(m, aligned); m = xr_u64(m, bytes != 0);
+     if (bytes) {
+-        memcpy(b->mem, bytes, length); xr_hash_all(b);
++        memcpy(b->mem, bytes, length); if (b->hash) xr_hash_all(b);
+         xr_end_raw(m, b->mem, length); xm2v_remote_buffer_bytes += length;
+     } else {
+-        uint64_t z = 0, zl = 0;	// the server's copy starts as zeroes too
+-        static uint8_t zero[XR_PAGE];
+-        for (uint64_t i = 0, n = xr_pages(length); i < n; i++) { uint64_t l = xr_page_len(b, i); if (l != zl) { z = xr_hash(zero, l); zl = l; } b->hash[i] = z; }
++        if (b->hash) {
++            uint64_t z = 0, zl = 0;	// the server's copy starts as zeroes too
++            static uint8_t zero[XR_PAGE];
++            for (uint64_t i = 0, n = xr_pages(length); i < n; i++) { uint64_t l = xr_page_len(b, i); if (l != zl) { z = xr_hash(zero, l); zl = l; } b->hash[i] = z; }
++        }
+         xr_end(m);
+     }
+     xr_unlock();
+@@ -366,7 +398,15 @@ void xm2v_buffer_release(Xm2vBuffer *buf) {
+ }
+ void *xm2v_buffer_contents(const Xm2vBuffer *buf) { return buf ? ((const struct xh *)buf)->mem : 0; }
+ uint64_t xm2v_buffer_length(const Xm2vBuffer *buf) { return buf ? ((const struct xh *)buf)->len : 0; }
+-void xm2v_buffer_did_modify_range(const Xm2vBuffer *buf, uint64_t location, uint64_t length) { (void)buf; (void)location; (void)length; }	// found at commit
++void xm2v_buffer_did_modify_range(const Xm2vBuffer *buf, uint64_t location, uint64_t length) {
++    struct xh *b = (struct xh *)buf;
++    if (!b || !b->dirty || !length || location >= b->len) return;
++    uint64_t end = length > b->len - location ? b->len : location + length;
++    uint64_t p0 = location / XR_PAGE, p1 = (end - 1) / XR_PAGE;
++    for (uint64_t p = p0; p <= p1; p++)
++        __atomic_or_fetch(&b->dirty[p >> 3], (uint8_t)(1u << (p & 7)), __ATOMIC_RELEASE);
++    __atomic_store_n(&b->any_dirty, 1u, __ATOMIC_RELEASE);
++}
+ static uint64_t xr_cached_u64(struct xh *h, int which, uint32_t op) {
+     if (!h) return 0;
+     xr_lock();

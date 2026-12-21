@@ -137,13 +137,9 @@ fn private_dir(dir: &str, owner: u32) -> bool {
     }
 }
 
-/// The instance's input device: /dev/beringia-input (instance N >= 1: /dev/beringia-inputN; host.h).
+/// The instance's input device: /dev/beringia/<N>/input (host.h).
 pub fn input_device(instance: u32) -> String {
-    if instance > 0 {
-        format!("/dev/beringia-input{instance}")
-    } else {
-        "/dev/beringia-input".to_string()
-    }
+    format!("/dev/beringia/{instance}/input")
 }
 
 /// The check an INPUT's event passes before it is written (the host's own rules for /dev/beringia-input, abi.h): a
