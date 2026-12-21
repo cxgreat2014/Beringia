@@ -173,11 +173,13 @@ class BeringiaAppleParavirtFramebuffer : public IOFramebuffer
 	 * (0x7214) and setVBLTimer (0x5800).
 	 *
 	 * The vertical blank. fVBLLock (a spin lock: setInterruptState comes from the display pipe with the pipe's gate
-	 * held, and the graphics gate cannot be taken there without risking a lock-order inversion) guards the clients,
-	 * fVBLTimer and the arming; the tick runs on the work loop, under the graphics gate, and calls the handlers
-	 * outside the spin lock (the pipe's handler never takes the pipe's gate: BeringiaDisplayPipe::vblInterrupt). The
-	 * graphics gate is taken only on IOFramebuffer's paths: the timer is added for IOFramebuffer's own handler, at
-	 * open, and unregisterInterrupt's barrier runs from IOFramebuffer (gate held) or the pipe's free (no pipe gate).
+	 * held) guards the clients, fVBLTimer, fVBLWorkLoop, and the arming. fVBLTimer runs on its own dedicated work
+	 * loop (fVBLWorkLoop), NOT on IOFramebuffer's graphics work loop (getWorkLoop()): during shutdown
+	 * (kPEPagingOff) or display teardown WindowServer can hold the graphics gate while sleeping in the display
+	 * pipe's transaction_queue_idle_gated waiting for the next VBL (run 20261217-090431 stall-threads.txt), which
+	 * deadlocked when the VBL timer also needed the graphics gate. Both VBL handlers (IOFramebuffer::handleVBL and
+	 * BeringiaDisplayPipe::vblInterrupt) are hardware-interrupt-style leaf handlers that never take either the
+	 * graphics gate or the pipe's gate, so fVBLWorkLoop sits at the bottom of the lock order.
 	 * VBL n is due at fVBLBase + n * fVBLPeriod, so the phase holds across disable and enable.
 	 */
 	struct VBLClient {
@@ -188,6 +190,7 @@ class BeringiaAppleParavirtFramebuffer : public IOFramebuffer
 		bool held;         /* one VBL wanted whatever the enable state (beringia_framebuffer_hold_vbl) */
 	} fVBL[kVBLClients];
 	IOSimpleLock *fVBLLock;
+	IOWorkLoop *fVBLWorkLoop;
 	IOTimerEventSource *fVBLTimer;
 	UInt64 fVBLBase;           /* absolute time of VBL 0: beringia_vblphase, or the first arm with beringia_vblgrid=0 */
 	UInt64 fVBLPeriod;         /* absolute time from one VBL to the next, IOFramebuffer's own (setVBLTiming) */
@@ -554,6 +557,13 @@ BeringiaFramebuffer::start(IOService *provider)
 	if (!fVBLLock) {
 		return false;
 	}
+	if (fVBLMode) {
+		fVBLWorkLoop = IOWorkLoop::workLoop();
+		if (!fVBLWorkLoop) {
+			IOLog("BeringiaFramebuffer: no work loop for the vertical blank\n");
+			return false;
+		}
+	}
 	IOLog("BeringiaFramebuffer: %ux%u, %u bytes per row, at %#llx; %u lines of vertical blanking, %llu Hz pixel clock; "
 	    "VBL %s, grid %s +%llu, period %llu; %s\n", fWidth, fHeight, fStride,
 	    (unsigned long long)fVRAM->getPhysicalAddress(), fVBlank, (unsigned long long)pixelClock(),
@@ -695,24 +705,29 @@ BeringiaFramebuffer::stop(IOService *provider)
 	}
 	if (fVBLLock) {
 		IOTimerEventSource *timer;
+		IOWorkLoop *wl;
 
-		/* the timer leaves under the lock, so setInterruptState and registerVBL cannot arm it again; disabled
-		 * first, so a tick's own wakeAtTime after this is a no-op and a callout already queued finds it disabled;
-		 * removeEventSource takes the gate, so it also waits for a tick that is running */
+		/* the timer and its dedicated work loop leave under the lock, so setInterruptState and registerVBL
+		 * cannot arm it again; disabled first, so a tick's own wakeAtTime after this is a no-op and a callout
+		 * already queued finds it disabled; removeEventSource takes fVBLWorkLoop's gate, so it also waits for
+		 * any tick currently running */
 		IOSimpleLockLock(fVBLLock);
 		timer = fVBLTimer;
 		fVBLTimer = NULL;
+		wl = fVBLWorkLoop;
+		fVBLWorkLoop = NULL;
 		bzero(fVBL, sizeof(fVBL));
 		fVBLArmed = false;
 		IOSimpleLockUnlock(fVBLLock);
 		if (timer) {
 			timer->disable();
 			timer->cancelTimeout();
-			if (getWorkLoop()) {
-				getWorkLoop()->removeEventSource(timer);
+			if (wl) {
+				wl->removeEventSource(timer);
 			}
 			timer->release();
 		}
+		OSSafeReleaseNULL(wl);
 	}
 	IOFramebuffer::stop(provider);
 }
@@ -728,6 +743,7 @@ BeringiaFramebuffer::free(void)
 		IOSimpleLockFree(fVBLLock);
 		fVBLLock = NULL;
 	}
+	OSSafeReleaseNULL(fVBLWorkLoop);
 	OSSafeReleaseNULL(fVRAM);
 	IOFramebuffer::free();
 }
@@ -905,18 +921,14 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 	}
 	IOSimpleLockLock(fVBLLock);
 	have = fVBLTimer != NULL;
+	IOWorkLoop *wl = (!have && !fStopping && fVBLWorkLoop) ? fVBLWorkLoop : NULL;
+	if (wl) {
+		wl->retain();
+	}
 	IOSimpleLockUnlock(fVBLLock);
 	if (!have) {
-		IOWorkLoop *wl = getWorkLoop();
-
-		/*
-		 * Adding the timer takes the graphics gate, which the display pipe must not take from its own gated paths
-		 * (fVBLLock). So it is added only for IOFramebuffer's own handler (target == this; IOFramebuffer registers it
-		 * at open, before the pipe can register) or with the gate already held; a pipe that comes first does
-		 * without the VBL (its transactions then complete at once).
-		 */
-		if (!wl || (target != this && !wl->inGate())) {
-			IOLog("BeringiaFramebuffer: no vertical blank for %s yet\n",
+		if (!wl) {
+			IOLog("BeringiaFramebuffer: no work loop for the vertical blank (%s)\n",
 			    target ? target->getMetaClass()->getClassName() : "(no target)");
 			return kIOReturnNotReady;
 		}
@@ -926,6 +938,7 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 			OSSafeReleaseNULL(timer);
 		}
 		if (!timer) {
+			wl->release();
 			IOLog("BeringiaFramebuffer: no timer for the vertical blank\n");
 			return kIOReturnNoResources;
 		}
@@ -935,7 +948,7 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 		 * framebuffer (the pipe registers again from displayModeDidChange during termination).
 		 */
 		IOSimpleLockLock(fVBLLock);
-		if (!fVBLTimer && !fStopping) {
+		if (!fVBLTimer && !fStopping && fVBLWorkLoop == wl) {
 			fVBLTimer = timer;      /* the reference timerEventSource returned */
 			timer = NULL;
 		}
@@ -944,6 +957,7 @@ BeringiaFramebuffer::registerVBL(IOFBInterruptProc proc, OSObject *target, void 
 			wl->removeEventSource(timer);
 			OSSafeReleaseNULL(timer);
 		}
+		wl->release();
 	}
 	IOSimpleLockLock(fVBLLock);
 	if (fStopping) {
@@ -1877,14 +1891,20 @@ BeringiaFramebuffer::unregisterInterrupt(void *interruptRef)
 	VBLClient *c = vblClient(interruptRef);
 
 	if (c) {
+		IOWorkLoop *wl;
+
 		IOSimpleLockLock(fVBLLock);
 		bzero(c, sizeof(*c));
+		wl = fVBLWorkLoop;
+		if (wl) {
+			wl->retain();
+		}
 		IOSimpleLockUnlock(fVBLLock);
-		/* a tick that copied this handler before may still be calling it: it runs under the gate, so taking the
-		 * gate (recursive: IOFramebuffer unregisters with it held already, the pipe from its free, which holds no
-		 * pipe gate) waits for it */
-		if (getWorkLoop()) {
-			getWorkLoop()->runAction(&BeringiaFramebuffer::gateBarrier, this);
+		/* a tick that copied this handler before may still be calling it: it runs under fVBLWorkLoop's gate, so
+		 * taking that leaf gate waits for it without contending with the graphics or pipe gates */
+		if (wl) {
+			wl->runAction(&BeringiaFramebuffer::gateBarrier, this);
+			wl->release();
 		}
 		return kIOReturnSuccess;
 	}

@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 21 Dec 2026 14:49:12 -0500
+Subject: [PATCH 80/81] hosted: yield to host in inter-CPU spin barriers
+
+---
+ osfmk/i386/mp.c     | 94 ++++++++++++++++++++++++++++++---------------
+ osfmk/x86_64/pmap.c |  3 ++
+ 2 files changed, 65 insertions(+), 32 deletions(-)
+
+diff --git a/osfmk/i386/mp.c b/osfmk/i386/mp.c
+index 9eb9a2b..8fa37a4 100644
+--- a/osfmk/i386/mp.c
++++ b/osfmk/i386/mp.c
+@@ -267,11 +267,16 @@ static volatile uint64_t        tsc_target        __attribute__((aligned(64)));
+ static void
+ mp_wait_for_cpu_up(int slot_num, unsigned int iters, unsigned int usecdelay)
+ {
++	unsigned int beringia_spins = 0;
++
+ 	while (iters-- > 0) {
+ 		if (cpu_datap(slot_num)->cpu_running) {
+ 			break;
+ 		}
+ 		delay(usecdelay);
++		if (beringia_hosted() && (++beringia_spins % 16) == 0) {
++			(void)beringia_call(BERINGIA_CALL_YIELD, 0, 0);
++		}
+ 	}
+ }
+ 
+@@ -338,10 +343,12 @@ started_cpu(void)
+ 		 * I've just started-up, synchronize again with the starter cpu
+ 		 * and then snap my TSC.
+ 		 */
++		unsigned int beringia_spins = 0;
++
+ 		tsc_target   = 0;
+ 		atomic_decl(&tsc_entry_barrier, 1);
+ 		while (tsc_entry_barrier != 0) {
+-			;       /* spin for starter and target at barrier */
++			beringia_spin_yield(&beringia_spins);   /* spin for starter and target at barrier */
+ 		}
+ 		tsc_target = rdtsc64();
+ 		atomic_decl(&tsc_exit_barrier, 1);
+@@ -393,14 +400,16 @@ start_cpu(void *arg)
+ 		 */
+ 		uint64_t        tsc_starter;
+ 		int64_t         tsc_delta;
++		unsigned int    beringia_spins = 0;
+ 		atomic_decl(&tsc_entry_barrier, 1);
+ 		while (tsc_entry_barrier != 0) {
+-			;       /* spin for both processors at barrier */
++			beringia_spin_yield(&beringia_spins);   /* spin for both processors at barrier */
+ 		}
+ 		tsc_starter = rdtsc64();
+ 		atomic_decl(&tsc_exit_barrier, 1);
++		beringia_spins = 0;
+ 		while (tsc_exit_barrier != 0) {
+-			;       /* spin for target to store its TSC */
++			beringia_spin_yield(&beringia_spins);   /* spin for target to store its TSC */
+ 		}
+ 		tsc_delta = tsc_target - tsc_starter;
+ 		kprintf("TSC sync for cpu %d: 0x%016llx delta 0x%llx (%lld)\n",
+@@ -786,11 +795,13 @@ i386_signal_cpu(int cpu, mp_event_t event, mp_sync_t mode)
+ 	i_bit_set(event, signals);
+ 	i386_cpu_IPI(cpu);
+ 	if (mode == SYNC) {
++		unsigned int beringia_spins = 0;
+ again:
+ 		tsc_timeout = !machine_timeout_suspended() ?
+ 		    rdtsc64() + (1000 * 1000 * 1000) :
+ 		    ~0ULL;
+ 		while (i_bit(event, signals) && rdtsc64() < tsc_timeout) {
++			beringia_spin_yield(&beringia_spins);
+ 			cpu_pause();
+ 		}
+ 		if (i_bit(event, signals)) {
+@@ -899,14 +910,18 @@ mp_rendezvous_action(__unused void *null)
+ 	/* spin on entry rendezvous */
+ 	atomic_incl(&mp_rv_entry, 1);
+ 	tsc_spin_start = rdtsc64();
++	{
++		unsigned int beringia_spins = 0;
+ 
+-	while (mp_rv_entry < mp_rv_ncpus) {
+-		/* poll for pesky tlb flushes if interrupts disabled */
+-		if (!intrs_enabled) {
+-			handle_pending_TLB_flushes();
+-		}
+-		if (mp_spin_timeout(tsc_spin_start)) {
+-			panic("mp_rv_action() entry: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_entry, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++		while (mp_rv_entry < mp_rv_ncpus) {
++			/* poll for pesky tlb flushes if interrupts disabled */
++			if (!intrs_enabled) {
++				handle_pending_TLB_flushes();
++			}
++			beringia_spin_yield(&beringia_spins);
++			if (mp_spin_timeout(tsc_spin_start)) {
++				panic("mp_rv_action() entry: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_entry, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++			}
+ 		}
+ 	}
+ 
+@@ -918,12 +933,17 @@ mp_rendezvous_action(__unused void *null)
+ 	/* spin on exit rendezvous */
+ 	atomic_incl(&mp_rv_exit, 1);
+ 	tsc_spin_start = rdtsc64();
+-	while (mp_rv_exit < mp_rv_ncpus) {
+-		if (!intrs_enabled) {
+-			handle_pending_TLB_flushes();
+-		}
+-		if (mp_spin_timeout(tsc_spin_start)) {
+-			panic("mp_rv_action() exit: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_exit, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++	{
++		unsigned int beringia_spins = 0;
++
++		while (mp_rv_exit < mp_rv_ncpus) {
++			if (!intrs_enabled) {
++				handle_pending_TLB_flushes();
++			}
++			beringia_spin_yield(&beringia_spins);
++			if (mp_spin_timeout(tsc_spin_start)) {
++				panic("mp_rv_action() exit: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_exit, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++			}
+ 		}
+ 	}
+ 
+@@ -987,9 +1007,14 @@ mp_rendezvous(void (*setup_func)(void *),
+ 	 * from the exit barrier before we release the rendezvous structure.
+ 	 */
+ 	tsc_spin_start = rdtsc64();
+-	while (mp_rv_complete < mp_rv_ncpus) {
+-		if (mp_spin_timeout(tsc_spin_start)) {
+-			panic("mp_rendezvous() timeout: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_complete, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++	{
++		unsigned int beringia_spins = 0;
++
++		while (mp_rv_complete < mp_rv_ncpus) {
++			beringia_spin_yield(&beringia_spins);
++			if (mp_spin_timeout(tsc_spin_start)) {
++				panic("mp_rendezvous() timeout: %ld of %d responses, start: 0x%llx, cur: 0x%llx", mp_rv_complete, mp_rv_ncpus, tsc_spin_start, rdtsc64());
++			}
+ 		}
+ 	}
+ 
+@@ -1293,21 +1318,26 @@ mp_cpus_call_wait(boolean_t     intrs_enabled,
+ 	cqp = &mp_cpus_call_head[cpu_number()];
+ 
+ 	tsc_spin_start = rdtsc64();
+-	while (*cpus_responded != cpus_called) {
+-		if (!intrs_enabled) {
+-			/* Sniffing w/o locking */
+-			if (!queue_empty(&cqp->queue)) {
+-				mp_cpus_call_action();
++	{
++		unsigned int beringia_spins = 0;
++
++		while (*cpus_responded != cpus_called) {
++			if (!intrs_enabled) {
++				/* Sniffing w/o locking */
++				if (!queue_empty(&cqp->queue)) {
++					mp_cpus_call_action();
++				}
++				cpu_signal_handler(NULL);
+ 			}
+-			cpu_signal_handler(NULL);
+-		}
+-		if (mp_spin_timeout(tsc_spin_start)) {
+-			cpumask_t       cpus_unresponsive;
++			beringia_spin_yield(&beringia_spins);
++			if (mp_spin_timeout(tsc_spin_start)) {
++				cpumask_t       cpus_unresponsive;
+ 
+-			cpus_unresponsive = cpus_called & ~(*cpus_responded);
+-			NMIPI_panic(cpus_unresponsive, CROSSCALL_TIMEOUT);
+-			panic("mp_cpus_call_wait() timeout, cpus: 0x%llx",
+-			    cpus_unresponsive);
++				cpus_unresponsive = cpus_called & ~(*cpus_responded);
++				NMIPI_panic(cpus_unresponsive, CROSSCALL_TIMEOUT);
++				panic("mp_cpus_call_wait() timeout, cpus: 0x%llx",
++				    cpus_unresponsive);
++			}
+ 		}
+ 	}
+ }
+diff --git a/osfmk/x86_64/pmap.c b/osfmk/x86_64/pmap.c
+index a472d3d..9cfeb56 100644
+--- a/osfmk/x86_64/pmap.c
++++ b/osfmk/x86_64/pmap.c
+@@ -2857,6 +2857,8 @@ pmap_flush(
+ 		/*
+ 		 * Wait for those other cpus to acknowledge
+ 		 */
++		unsigned int beringia_spins = 0;
++
+ 		while (cpus_to_respond != 0) {
+ 			long orig_acks = 0;
+ 
+@@ -2874,6 +2876,7 @@ pmap_flush(
+ 					break;
+ 				}
+ 			}
++			beringia_spin_yield(&beringia_spins);
+ 			if (cpus_to_respond && (mach_absolute_time() > deadline)) {
+ 				if (machine_timeout_suspended()) {
+ 					continue;

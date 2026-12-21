@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Weiyi Feng <fwy1998@gmail.com>
+Date: Mon, 21 Dec 2026 14:49:12 -0500
+Subject: [PATCH 81/81] hosted: scrub leaked user PTEs before pmap_destroy
+ frees pmap
+
+---
+ osfmk/x86_64/pmap.c | 113 ++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 110 insertions(+), 3 deletions(-)
+
+diff --git a/osfmk/x86_64/pmap.c b/osfmk/x86_64/pmap.c
+index 9cfeb56..26f05aa 100644
+--- a/osfmk/x86_64/pmap.c
++++ b/osfmk/x86_64/pmap.c
+@@ -1804,6 +1804,113 @@ pmap_destroy(pmap_t     p)
+ 		return; /* still in use */
+ 	}
+ 
++	/*
++	 * BERINGIA: scrub any managed user PTEs that were still mapped when pmap_destroy() ran
++	 * (e.g., objectless or teardown-raced mappings skipped by vm_map_delete). Freeing p
++	 * (pmap_zone has ZC_ZFREE_CLEARMEM) while a pv_e still points to it leaves pm_cr3 == 0
++	 * and pm_eptp == 0 on pv_head_table, causing a later is_ept_pmap() panic (pmap.h:624).
++	 */
++	if (beringia_hosted() && p != kernel_pmap && !is_ept_pmap(p) && p->pm_pml4 != NULL) {
++		unsigned int scrubbed = 0;
++
++		for (unsigned int i = 0; i < 256; i++) {
++			pml4_entry_t pml4e = p->pm_pml4[i];
++			pdpt_entry_t *pdpt;
++
++			if (!(pml4e & INTEL_PTE_VALID)) {
++				continue;
++			}
++			pdpt = (pdpt_entry_t *)PHYSMAP_PTOV(pte_to_pa(pml4e));
++			for (unsigned int j = 0; j < NPDPTPG; j++) {
++				pdpt_entry_t pdpte = pdpt[j];
++				pd_entry_t *pd;
++
++				if (!(pdpte & INTEL_PTE_VALID)) {
++					continue;
++				}
++				if (!p->pm_shared && (pdpte & INTEL_PDPTE_NESTED)) {
++					continue;
++				}
++				pd = (pd_entry_t *)PHYSMAP_PTOV(pte_to_pa(pdpte));
++				for (unsigned int k = 0; k < NPDEPG; k++) {
++					pd_entry_t pde = pd[k];
++					uint64_t va_base = ((uint64_t)i << PML4SHIFT) |
++					    ((uint64_t)j << PDPTSHIFT) |
++					    ((uint64_t)k << PDESHIFT);
++
++					if (!(pde & INTEL_PTE_VALID)) {
++						continue;
++					}
++					if (pde & INTEL_PTE_PS) {
++						pmap_paddr_t pa = pte_to_pa(pde);
++						if (pa != 0 && IS_MANAGED_PAGE(pa_index(pa))) {
++							ppnum_t pai = pa_index(pa);
++							bool owned = false;
++
++							LOCK_PVH(pai);
++							pv_rooted_entry_t pv_h = pai_to_pvh(pai);
++							if (pv_h->pmap != PMAP_NULL) {
++								pv_hashed_entry_t pv_e = (pv_hashed_entry_t)pv_h;
++								do {
++									if (pv_e->pmap == p) {
++										owned = true;
++										break;
++									}
++									pv_e = (pv_hashed_entry_t)queue_next(&pv_e->qlink);
++								} while (pv_e != (pv_hashed_entry_t)pv_h);
++							}
++							UNLOCK_PVH(pai);
++							if (owned) {
++								if (scrubbed == 0) {
++									kprintf("BERINGIA pmap_destroy: pmap %p (shared=%d) leaked 2M PTE va=0x%llx pa=0x%llx\n",
++									    p, p->pm_shared, (unsigned long long)va_base, (unsigned long long)pa);
++								}
++								pmap_remove_options(p, va_base, va_base + NBPDE, PMAP_OPTIONS_REMOVE);
++								scrubbed++;
++							}
++						}
++						continue;
++					}
++					pt_entry_t *pt = (pt_entry_t *)PHYSMAP_PTOV(pte_to_pa(pde));
++					for (unsigned int m = 0; m < NPTEPG; m++) {
++						pmap_paddr_t pa = pte_to_pa(pt[m]);
++						if (pa == 0 || !IS_MANAGED_PAGE(pa_index(pa))) {
++							continue;
++						}
++						ppnum_t pai = pa_index(pa);
++						bool owned = false;
++
++						LOCK_PVH(pai);
++						pv_rooted_entry_t pv_h = pai_to_pvh(pai);
++						if (pv_h->pmap != PMAP_NULL) {
++							pv_hashed_entry_t pv_e = (pv_hashed_entry_t)pv_h;
++							do {
++								if (pv_e->pmap == p) {
++									owned = true;
++									break;
++								}
++								pv_e = (pv_hashed_entry_t)queue_next(&pv_e->qlink);
++							} while (pv_e != (pv_hashed_entry_t)pv_h);
++						}
++						UNLOCK_PVH(pai);
++						if (owned) {
++							uint64_t va = va_base + ((uint64_t)m << PAGE_SHIFT);
++							if (scrubbed == 0) {
++								kprintf("BERINGIA pmap_destroy: pmap %p (shared=%d) leaked PTE va=0x%llx pa=0x%llx\n",
++								    p, p->pm_shared, (unsigned long long)va, (unsigned long long)pa);
++							}
++							pmap_remove_options(p, va, va + PAGE_SIZE, PMAP_OPTIONS_REMOVE);
++							scrubbed++;
++						}
++					}
++				}
++			}
++		}
++		if (scrubbed > 0) {
++			kprintf("BERINGIA pmap_destroy: pmap %p scrubbed %u leaked PTE(s)\n", p, scrubbed);
++		}
++	}
++
+ 	/*
+ 	 *	Free the memory maps, then the
+ 	 *	pmap structure.
+@@ -2857,8 +2964,6 @@ pmap_flush(
+ 		/*
+ 		 * Wait for those other cpus to acknowledge
+ 		 */
+-		unsigned int beringia_spins = 0;
+-
+ 		while (cpus_to_respond != 0) {
+ 			long orig_acks = 0;
+ 
+@@ -2876,7 +2981,6 @@ pmap_flush(
+ 					break;
+ 				}
+ 			}
+-			beringia_spin_yield(&beringia_spins);
+ 			if (cpus_to_respond && (mach_absolute_time() > deadline)) {
+ 				if (machine_timeout_suspended()) {
+ 					continue;
+@@ -3069,6 +3173,8 @@ pmap_flush_tlbs(pmap_t  pmap, vm_map_offset_t startv, vm_map_offset_t endv, int
+ 		/*
+ 		 * Wait for those other cpus to acknowledge
+ 		 */
++		unsigned int beringia_spins = 0;
++
+ 		while (cpus_to_respond != 0) {
+ 			long orig_acks = 0;
+ 
+@@ -3085,6 +3191,7 @@ pmap_flush_tlbs(pmap_t  pmap, vm_map_offset_t startv, vm_map_offset_t endv, int
+ 					break;
+ 				}
+ 			}
++			beringia_spin_yield(&beringia_spins);
+ 			if (cpus_to_respond && (mach_absolute_time() > deadline)) {
+ 				if (machine_timeout_suspended()) {
+ 					continue;
