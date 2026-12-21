@@ -19,10 +19,12 @@ set -euo pipefail
 [ -z "$(beringia_loaded)" ] || die "active instance(s) present: end them before running multi-instance acceptance"
 
 N=3
+LOW_RAM=256M
 WITH_XNU=1
 while [ $# -gt 0 ]; do
 	case $1 in
 	--instances) N=${2:?want count}; shift 2 ;;
+	--low-ram) LOW_RAM=${2:?want size}; shift 2 ;;
 	--no-xnu) WITH_XNU=0; shift ;;
 	-h|--help) sed -n '2,15p' "$0"; exit 0 ;;
 	*) die "unknown option: $1" ;;
@@ -70,7 +72,7 @@ if [ "$WITH_XNU" = 1 ] && [ -f "$kernel" ]; then
 	mkdir -p "$tmp/runs"
 
 	for ((i = 0; i < N; i++)); do
-		"$BERINGIA_CLI" -i "$i" boot 1 --cpus 2 --ram 1G --low-ram 160M >/dev/null
+		"$BERINGIA_CLI" -i "$i" boot 1 --cpus 2 --ram 1G --low-ram "$LOW_RAM" >/dev/null
 	done
 	"$BERINGIA_CLI" ps
 
@@ -87,7 +89,7 @@ if [ "$WITH_XNU" = 1 ] && [ -f "$kernel" ]; then
 		"$BERINGIA_CLI" -i 1 stop --run >/dev/null
 		[ ! -d /sys/class/beringia/inst1 ] || die "inst1 still exists after stop"
 		[ -d /sys/class/beringia/inst0 ] || die "inst0 vanished when stopping inst1"
-		"$BERINGIA_CLI" -i 1 boot 1 --cpus 2 --ram 1G --low-ram 160M >/dev/null
+		"$BERINGIA_CLI" -i 1 boot 1 --cpus 2 --ram 1G --low-ram "$LOW_RAM" >/dev/null
 		[ -d /sys/class/beringia/inst1 ] || die "inst1 failed to re-create"
 	fi
 

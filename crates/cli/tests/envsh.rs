@@ -573,16 +573,17 @@ mod one_golden {
 
     /// An entry point that chooses its own golden image: a golden variable of its own (the plan's two names, or any
     /// BERINGIA_<ENTRY>_GOLDEN), a golden default under $BERINGIA_ASSETS, one of the single-volume images by name, or
-    /// any assignment to BERINGIA_GOLDEN itself, wherever it is on the line (NAME=, export NAME=, env NAME=, a ; or
+    /// any non-empty assignment to BERINGIA_GOLDEN itself, wherever it is on the line (NAME=, export NAME=, env NAME=, a ; or
     /// && before it, ${NAME=}, ${NAME:=}), whatever image it names, unless a # comes first: a header that documents
-    /// the variable (BERINGIA_GOLDEN=PATH) assigns nothing. Reading the variable, as in ${BERINGIA_GOLDEN:-} or
-    /// "$BERINGIA_GOLDEN", does not match: the default must follow directly. In Python, a dict entry
+    /// the variable (BERINGIA_GOLDEN=PATH) assigns nothing. Clearing it to empty (`BERINGIA_GOLDEN=""`) for a diskless
+    /// kernel-only boot chooses no image, and reading the variable (`${BERINGIA_GOLDEN:-}`, `"$BERINGIA_GOLDEN"`) does
+    /// not match either: the default must follow directly. In Python, a dict entry
     /// ("BERINGIA_GOLDEN": ...) and an item assignment (env["BERINGIA_GOLDEN"] = ...) choose one too; a lookup
     /// (env["BERINGIA_GOLDEN"], .get("BERINGIA_GOLDEN")) or a comparison (== ...) does not. (grep -E's syntax.)
     const OWN_GOLDEN: &str = concat!(
         r"(CHROME|REMOTE)_GOLDEN|BERINGIA_[A-Z0-9]+_GOLDEN|GOLDEN[:=-]+[$]BERINGIA_ASSETS",
         r"|system[.](cryptex|golden)[.]img",
-        r"|^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?=",
+        r#"|^([^#]*[^A-Za-z0-9_$#])?BERINGIA_GOLDEN:?=([^"'[:space:]]|"[^"]|'[^'])"#,
         "|[\"']BERINGIA_GOLDEN[\"'][[:space:]]*:",
         "|[[][\"']BERINGIA_GOLDEN[\"']][[:space:]]*=([^=]|$)"
     );
@@ -688,6 +689,8 @@ mod one_golden {
             "g = os.environ[\"BERINGIA_GOLDEN\"]",
             "g = env.get(\"BERINGIA_GOLDEN\", \"\")",
             "if env[\"BERINGIA_GOLDEN\"] == img:",
+            "\texport BERINGIA_GOLDEN=\"\"",
+            "BERINGIA_GOLDEN='' boot",
         ];
         let cases = chooses
             .iter()

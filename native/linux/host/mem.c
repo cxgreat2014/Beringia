@@ -496,8 +496,8 @@ int bh_pool_alloc(struct bh_instance *inst, u64 low_bytes, u64 ram_bytes)
 			want_high -= c->size;
 	}
 
-	/* 3. If explicit ram_bytes still needs more, allow remaining <4 GiB carve-out chunks (non-adjacent to low). */
-	if (!err && !take_all_high && want_high > 0) {
+	/* 3. Claim remaining <4 GiB carve-out chunks if still needed (or for single-instance full-pool mode). */
+	if (!err && want_high > 0) {
 		for (i = 0; i < nchunks && want_high > 0; i++) {
 			struct bh_pool_chunk *c = &pool_chunks[i];
 			u64 take;
@@ -505,10 +505,11 @@ int bh_pool_alloc(struct bh_instance *inst, u64 low_bytes, u64 ram_bytes)
 			if (c->owner != -1 || c->pa >= SZ_4G)
 				continue;
 			if (inst->nmem >= BH_INST_MAX_RANGES) {
-				err = -ENOSPC;
+				if (!take_all_high)
+					err = -ENOSPC;
 				break;
 			}
-			take = min(c->size, want_high);
+			take = take_all_high ? c->size : min(c->size, want_high);
 			err = split_chunk_locked(i, take);
 			if (err)
 				break;
@@ -521,7 +522,8 @@ int bh_pool_alloc(struct bh_instance *inst, u64 low_bytes, u64 ram_bytes)
 				.kind = c->kind,
 			};
 			inst->total_ram += c->size;
-			want_high -= c->size;
+			if (!take_all_high)
+				want_high -= c->size;
 		}
 	}
 

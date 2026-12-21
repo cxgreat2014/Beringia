@@ -419,8 +419,8 @@ pub fn cmd_start(instance: u32, instance_asked: bool, as_json: bool) -> i32 {
     }
     write_status(&sdir, "starting", "");
     let mut c = entry(false);
-    // BERINGIA_INSTANCE unset is one run with all of the machine; 0 or 1 is one of two that share it, half each
-    // (docs/adr/0009-two-instances.md): set only when an instance was asked for
+    // BERINGIA_INSTANCE unset is one run with the full default budget; an explicit 0..63 shares the machine
+    // (docs/adr/0019-dynamic-multi-instance.md): set only when an instance was asked for
     if instance != 0 || instance_asked {
         c.env("BERINGIA_INSTANCE", instance.to_string());
     }

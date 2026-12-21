@@ -92,7 +92,7 @@ kc=${BERINGIA_KERNEL:-}
 klog_mark() { dmesg | tail -1 | sed -n 's/^\[ *\([0-9]*\.[0-9]*\)\].*/\1/p'; }
 klog_since() { dmesg | awk -v t="${1:-0}" '{ s = $0; sub(/^\[ */, "", s); if (s + 0 > t + 0) print }'; }
 log0=$(klog_mark)
-stats() { cat "/sys/class/misc/beringia-gpu$BERINGIA_SFX/stats" 2> /dev/null; }
+stats() { cat "/sys/class/beringia/beringia${bi}-gpu/stats" 2> /dev/null; }
 stat_of() { stats | sed -n "s/.* $1 \\([0-9]*\\).*/\\1/p"; }   # stat_of FIELD
 as_owner=(setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups
 	env HOME="$(getent passwd "$owner" | cut -d: -f6)" USER="$owner")
@@ -112,8 +112,10 @@ gpud='' glog='' starts=0
 # start_gpud DIR: the daemon for this instance, as the owner, on the Linux CPUs XNU does not use (the loader's
 # linux_cpu and ncpus); its log DIR/gpud-N.log ($glog), its pid $gpud
 start_gpud() {
-	local p=/sys/module/$BERINGIA_XNU_MOD/parameters first count others
-	first=$(cat "$p/linux_cpu" 2> /dev/null) count=$(cat "$p/ncpus" 2> /dev/null)
+	local cpus first count others
+	cpus=$(cat "$BERINGIA_INST_SYSFS/cpus" 2> /dev/null)
+	first=$(echo "$cpus" | sed -n 's/.*first_linux_cpu=\([0-9]*\).*/\1/p')
+	count=$(echo "$cpus" | sed -n 's/^ncpus=\([0-9]*\).*/\1/p')
 	others=$(seq 0 $(($(nproc) - 1)) | awk -v a="${first:-1}" -v b="$((${first:-1} + ${count:-4} - 1))" '$1 < a || $1 > b' |
 		paste -sd,)
 	starts=$((starts + 1))
@@ -122,7 +124,7 @@ start_gpud() {
 		"$dzn/cache/m2v" > "$glog" 2>&1 &
 	gpud=$!
 	for _ in $(seq 100); do
-		grep -q "rings of /dev/beringia-gpu$BERINGIA_SFX" "$glog" && return 0
+		grep -q "rings of $BERINGIA_GPU_DEV" "$glog" && return 0
 		kill -0 "$gpud" 2> /dev/null || return 1
 		sleep 0.1
 	done
@@ -141,7 +143,7 @@ part_a() {
 	(
 		for _ in $(seq 1200); do
 			[ -c "$BERINGIA_GPU_DEV" ] && [ "$(stat -c %U "$BERINGIA_GPU_DEV")" = "$owner" ] &&
-				[ -r "/sys/module/$BERINGIA_XNU_MOD/parameters/ncpus" ] && break
+				[ -r "$BERINGIA_INST_SYSFS/cpus" ] && break
 			sleep 0.25
 		done
 		start_gpud "$tmp" && echo "$gpud" > "$tmp/gpud.pid"
@@ -345,7 +347,7 @@ ended_within() {   # ended_within PID SECONDS: wait for it; its time in ms in $t
 # The process that serves the newest ring, from the daemon's log: not any child of the daemon, which keeps a warm one
 # forked ahead of the next ring (crates/gpud/src/supervisor.rs, warm_start)
 serving_in() { grep -o 'ring [0-9]* ([0-9]* bytes): process [0-9]*' "$1" | tail -1 | awk '{print $NF}'; }
-xnu_ok() { [ "$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2> /dev/null)" = running ] &&
+xnu_ok() { [ "$(awk '{ print $1 }' "$BERINGIA_INST_SYSFS/state" 2> /dev/null)" = running ] &&
 	! klog_since "$log0" | grep -q 'XNU PANIC'; }
 
 if client kill-client; then
@@ -369,7 +371,7 @@ if client kill-serving; then
 	if ended_within "$cpid" 5 && [ "$took" -lt 1000 ] && xnu_ok; then
 		res kill-serving-process PASS "the client failed $took ms later: $(grep -m1 'FAIL\|renderer is gone\|ring is dead' "$out/kill-serving.txt" | cut -c1-80)"
 	else
-		res kill-serving-process FAIL "the client ${took:+ended after $took ms}${took:-runs on}, XNU $(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state") (A8)"
+		res kill-serving-process FAIL "the client ${took:+ended after $took ms}${took:-runs on}, XNU $(awk '{ print $1 }' "$BERINGIA_INST_SYSFS/state" 2> /dev/null) (A8)"
 		kill "$cpid" 2> /dev/null
 	fi
 	sleep 2

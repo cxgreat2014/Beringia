@@ -13,7 +13,7 @@ sandboxed process (which may not open sockets) can use it. This crate is the Lin
 - the same test through the host module's code: `tests/gpu`, where a test module builds `native/linux/host/gpu.c` with a stand-in
   for the guest's end.
 
-The host module's half is `native/linux/host/gpu.c` ([below](#devberingia-gpu-nativelinuxhostgpuc)): `/dev/beringia-gpu` for each instance and
+The host module's half is `native/linux/host/gpu.c` ([below](#per-instance-gpu-device-nativelinuxhostgpuc)): `/dev/beringia/<N>/gpu` for each instance and
 the guest's calls 39-41, which the loader dispatches. The macOS half (the kext's user client, the XNU device events,
 `client.c`'s ring transport on macOS) is not here. Everything below was measured on 2026-12-01 and 02 in WSL
 (Ubuntu-24.04, 20 CPUs) on the RTX 3060 Ti, with the daemon then written in C; where a hosted macOS run used 4 of the
@@ -169,13 +169,13 @@ and runs `server.c`'s `serve()` on it, as `xm2v-server` forks one per connection
 - It warns if run as root. It needs `/dev/dxg` and the device (0600; `beringia boot` gives it to the tree's owner), nothing
   else. Keeping it off XNU's CPUs is the launcher's job (`taskset`).
 
-## /dev/beringia-gpu (native/linux/host/gpu.c)
+## Per-instance GPU device (native/linux/host/gpu.c)
 
-Part of each instance's host module ([ADR 0009](../../docs/adr/0009-two-instances.md)): `gpu.o` is in `native/linux/host/Kbuild`'s
-list, so `beringia_host.ko` has `/dev/beringia-gpu` and `beringia_host1.ko` `/dev/beringia-gpu1`, and the exports are
-in `host.h`'s rename list (`bh1_gpu_*`, `bh1_device_event*` for instance 1). The loader dispatches calls 39-41 to its
-own host, and resets the rings when it unloads. `beringia boot` gives the device to the tree's owner, and `beringia stop --run` ends a
-daemon that still holds it before it unloads the host module (which its open file holds). The user-space interface
+Part of the single resident host module ([ADR 0019](../../docs/adr/0019-dynamic-multi-instance.md)): `gpu.o` is in
+`native/linux/host/Kbuild`, and each created instance `N` (`0..63`) gets its own `/dev/beringia/<N>/gpu` device and
+`struct bh_instance`-scoped ring table (`bh_gpu_*`, `bh_device_event*`). The loader dispatches calls 39-41 to the
+instance's ring table, and resets the rings when the instance stops. `beringia boot` gives the device to the tree's
+owner, and `beringia stop --run` ends any daemon that still holds `/dev/beringia/<N>/gpu` open. The user-space interface
 is [`gpu_dev.h`](../../native/include/beringia/gpu_dev.h). What it adds to T1 as first written (all in the amended text):
 
 - `mmap` offsets are `id * 16 MiB`: the largest ring (data_size 4 MiB) is 8 MiB + 4 KiB, and rings must not share
@@ -199,7 +199,7 @@ is [`gpu_dev.h`](../../native/include/beringia/gpu_dev.h). What it adds to T1 as
   which the supervisor takes by putting anonymous pages where the ring was; it stops serving it and confirms the
   `CLOSE` as usual (`src/revoke.rs`). Until 2026-12-07 that SIGBUS ended the daemon at the end of display acceptance and
   T12 trial runs (root-fix Task 7: four of WSL's core dumps read, all in the display ring's `bgr_sleep_end`).
-- `/sys/class/misc/beringia-gpu/stats`: `daemon N open N closing-or-dead N events N dropped N forced N kicks N rung N`
+- `/sys/class/beringia/beringia<N>-gpu/stats`: `daemon N open N closing-or-dead N events N dropped N forced N kicks N rung N`
   (whether a daemon has the device; rings open, and closing or dead; device events raised, and counted before the
   attach; rings revoked by force; the guest's doorbells, `BERINGIA_CALL_GPU_KICK`; the daemon's, `IOC_KICK`).
 

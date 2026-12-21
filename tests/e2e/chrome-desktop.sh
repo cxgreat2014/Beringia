@@ -22,8 +22,8 @@
 # spinning on the missing Bluetooth service; URL in Chrome's own log; the crash reports listed; no process with three
 # or more of them.
 #
-# With BERINGIA_INSTANCE=N it boots or attaches to instance N's run (docs/adr/0009-two-instances.md), and checks that
-# instance's display, input, network and modules; another instance can run its own test at the same time.
+# With BERINGIA_INSTANCE=N it boots or attaches to instance N's run (docs/adr/0019-dynamic-multi-instance.md), and checks that
+# instance's display, input, network and devices; another instance can run its own test at the same time.
 #
 # Results: <run dir>/e2e/result.txt, one PASS, FAIL or SKIP line per check, and the frames compared. Exit status 0
 # only if no check failed. The input checks assume beringia demo chrome's Chrome window, Chrome's menu layout and, for the
@@ -75,7 +75,7 @@ res() {	# res CHECK PASS|FAIL|SKIP DETAIL
 echo "e2e run $run_id, $url, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null)" | tee -a "$out/result.txt"
 
 # ---- while the run goes
-st=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo "not loaded")
+st=$(awk '{ print $1 }' "$BERINGIA_INST_SYSFS/state" 2>/dev/null || echo "not active")
 if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; fi
 
 first=$(sed -n 's/^linux_cpu=//p' "$rd/meta.txt") count=$(sed -n 's/^ncpus=//p' "$rd/meta.txt")
@@ -351,7 +351,7 @@ elif ! grep -q 'BeringiaAudio\.driver' "$rd/meta.txt"; then
 elif [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res sound-plays SKIP "no $BERINGIA_CHAN_DEV: no way to play in macOS"
 else
-	stats=/sys/class/misc/$(basename "$BERINGIA_AUDIO_DEV")/stats
+	stats=/sys/class/beringia/beringia${BERINGIA_INSTANCE:-0}-audio/stats
 	taken() { awk '$1 == "bytes" || $1 == "dropped" { n += $2 } END { print n + 0 }' "$stats"; }
 	python3 -I -c 'import math, struct, sys, wave
 w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)

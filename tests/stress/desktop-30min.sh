@@ -111,7 +111,7 @@ boot_id=$(cat /proc/sys/kernel/random/boot_id)
 echo "stress run $run_id, $minutes min, $(date -Is), tree $(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null), VM boot $boot_id" |
 	tee -a "$out/result.txt"
 
-st=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo "not loaded")
+st=$(awk '{ print $1 }' "$BERINGIA_INST_SYSFS/state" 2>/dev/null || echo "not active")
 if [ "$st" = running ]; then res xnu-running PASS "state $st"; else res xnu-running FAIL "state $st"; finish; fi
 
 # ---- ssh into macOS: the newest DHCP lease given during this run (12 h leases, beringia net)
@@ -192,7 +192,7 @@ monitor() {	# T0
 		b=$(busy_between "$c0" "$c1")
 		c0=$c1
 		bad=$(dmesg | grep -c -E "$badre")
-		line="t=$t state=$(cat "/sys/module/$BERINGIA_XNU_MOD/parameters/state" 2>/dev/null || echo unloaded)"
+		line="t=$t state=$(awk '{ print $1 }' "$BERINGIA_INST_SYSFS/state" 2>/dev/null || echo unloaded)"
 		# this instance's panic since its run began (beringia_panicked), not another instance's or an earlier run's
 		line+=" busy=${b% *} busy-mean=${b##* } linux-bad=$bad panic=$(beringia_panicked && echo 1 || echo 0)"
 		[ "$bad" = 0 ] || [ -s "$out/dmesg-bad.txt" ] || dmesg | grep -E "$badre" > "$out/dmesg-bad.txt"

@@ -371,8 +371,8 @@ fn start_records_instance(extra: &[(&str, &str)], argv: &[&str]) -> String {
 
 #[test]
 fn a_start_of_the_one_machine_leaves_the_instance_unset() {
-    // BERINGIA_INSTANCE unset is one run with all of the machine; 0 or 1 is one of two that share it, half each. The
-    // panel's start (no instance asked for) got the half (run 20261214-145947, meta.txt "instance=0 (of 2)", ncpus=4).
+    // BERINGIA_INSTANCE unset is one run with the full default budget; an explicit 0..63 shares the machine. The
+    // panel's start (no instance asked for) previously got half (run 20261214-145947, meta.txt "instance=0 (of 2)", ncpus=4).
     assert_eq!(start_records_instance(&[], &[]), "unset");
 }
 

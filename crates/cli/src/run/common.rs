@@ -123,6 +123,18 @@ pub fn owner(env: &Env) -> (u32, u32, String) {
 /// the owner's next build). Built, not only found: make rebuilds only what changed, and a loader left from an older
 /// build once answered the disk's unmaps with EINVAL (runs of 2026-12-14).
 pub fn build_modules(env: &Env, sys: &Sys) -> Result<(), String> {
+    if var(env, "BERINGIA_NO_BUILD") == "1" {
+        return Ok(());
+    }
+    let mstate = var(env, "BERINGIA_MACHINE_STATE");
+    let _lock = if !mstate.is_empty() && !sys.is_test() {
+        let _ = std::fs::create_dir_all(sys.path(mstate));
+        super::lock::Flock::take(&sys.path(format!("{mstate}/build.lock")), 120)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let (uid, _, name) = owner(env);
     // SAFETY: geteuid has no preconditions.
     let me = unsafe { libc::geteuid() };
