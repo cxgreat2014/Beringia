@@ -423,8 +423,11 @@ long ldr_hostcall(struct bh_instance *inst, int cpu, unsigned long nr, unsigned 
 
 static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
-	if (++l->hc_count <= 40)
-		bh_logf(l->inst, "xnu: hc %lu nr=%#lx", l->hc_count, nr);
+	if (unlikely(READ_ONCE(l->hc_count) < 40)) {
+		unsigned long c = ++l->hc_count;
+		if (c <= 40)
+			bh_logf(l->inst, "xnu: hc %lu nr=%#lx", c, nr);
+	}
 	ldr_stats_call(l, cpu, nr, a1);
 	if (nr == BERINGIA_CALL_FORWARD_IRQ)
 		return ldr_forward(l, cpu, a1, a2);
@@ -436,7 +439,10 @@ static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned
 		WRITE_ONCE(l->events_attached, 1);
 		bh_device_events_attach(l->inst, &l->shared->device_events, &l->shared->cpu[0].pending,
 					BERINGIA_PENDING_DEVICE, 0);
-		bh_logf(l->inst, "xnu: kernel ABI %u: device events on CPU 0", l->shared->kernel_abi);
+		if (l->shared->kernel_abi >= 6)
+			bh_set_polling_mask(l->inst, &l->shared->polling_mask);
+		bh_logf(l->inst, "xnu: kernel ABI %u: device events on CPU 0%s", l->shared->kernel_abi,
+			l->shared->kernel_abi >= 6 ? ", polling mask" : "");
 	}
 	switch (nr) {
 	case BERINGIA_CALL_CONSOLE:
@@ -458,29 +464,48 @@ static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned
 		bh_logf(l->inst, "xnu: mark %lu %#lx", a1, a2);
 		return 0;
 	case BERINGIA_CALL_SET_TIMER:
-		l->tmr_count++;
-		if (l->tmr_count <= 5 || l->tmr_count % 100 == 0)
-			bh_logf(l->inst, "xnu: set_timer %lu (deadline %#lx)", l->tmr_count, a1);
+		if (unlikely(READ_ONCE(l->tmr_count) < 5)) {
+			unsigned long c = ++l->tmr_count;
+			if (c <= 5)
+				bh_logf(l->inst, "xnu: set_timer %lu (deadline %#lx)", c, a1);
+		}
 		l->shared->cpu[cpu].timer_deadline = a1;
 		bh_timer_set(l->inst, cpu, a1, ldr_timer_fire);
 		return 0;
 	case BERINGIA_CALL_IDLE: {
 		u64 t0;
+		bool log_ret = false;
 
-		if (++l->idle_count <= 10 || l->idle_count % 1000 == 0)
-			bh_logf(l->inst, "xnu: idle %lu (deadline %#lx, pending %#x)",
-				l->idle_count, a1, l->shared->cpu[cpu].pending);
+		if (unlikely(READ_ONCE(l->idle_count) < 10)) {
+			unsigned long c = ++l->idle_count;
+			if (c <= 10) {
+				bh_logf(l->inst, "xnu: idle %lu (deadline %#lx, pending %#x)",
+					c, a1, l->shared->cpu[cpu].pending);
+				log_ret = true;
+			}
+		}
 		t0 = rdtsc();
 		bh_idle(l->inst, cpu, a1, &l->shared->cpu[cpu].pending);
 		ldr_stats_idle(l, cpu, rdtsc() - t0);
-		if (l->idle_count <= 10)
-			bh_logf(l->inst, "xnu: idle return %lu (pending %#x)",
-				l->idle_count, l->shared->cpu[cpu].pending);
+		if (unlikely(log_ret))
+			bh_logf(l->inst, "xnu: idle return (pending %#x)",
+				l->shared->cpu[cpu].pending);
 		return bh_stop_requested(l->inst, cpu) ? BH_ABORT : 0;
 	}
 	case BERINGIA_CALL_IPI:
-		if (a1 < BERINGIA_MAX_CPUS)
+		if (a1 == ~0UL) {
+			unsigned long mask = a2;
+
+			while (mask) {
+				int t = __builtin_ctzl(mask);
+
+				mask &= mask - 1;
+				if (t < BERINGIA_MAX_CPUS)
+					bh_kick(l->inst, t);
+			}
+		} else if (a1 < BERINGIA_MAX_CPUS) {
 			bh_kick(l->inst, (int)a1);
+		}
 		return 0;
 	case BERINGIA_CALL_CPU_START: {
 		struct beringia_cpu_start *s = bh_phys(l->inst, a2, sizeof(*s));

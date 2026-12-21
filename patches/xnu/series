@@ -81,3 +81,6 @@ hosted/0076-sync-the-shared-headers-from-native-include-beri.patch
 hosted/0077-the-thread-dump-with-several-cpus-from-a-thread-.patch
 hosted/0078-sync-the-shared-headers-from-native-include-beri.patch
 hosted/0079-expand-nkpt-for-multi-instance.patch
+hosted/0080-yield-to-host-in-inter-cpu-spin-barriers.patch
+hosted/0081-scrub-leaked-user-ptes-before-pmap-destroy-frees.patch
+hosted/0082-batched-ipi-mask-and-polling-mask-wakeup-abi-6.patch

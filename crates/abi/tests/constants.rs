@@ -4,7 +4,7 @@ use beringia_abi::*;
 
 #[test]
 fn constants_from_the_header() {
-    assert_eq!(BERINGIA_ABI_VERSION, 5);
+    assert_eq!(BERINGIA_ABI_VERSION, 6);
     assert_eq!(BERINGIA_MAX_CPUS, 64);
     assert_eq!(BERINGIA_AUDIO_RATE, 48000);
     assert_eq!(BERINGIA_AUDIO_FRAME_BYTES, 8);

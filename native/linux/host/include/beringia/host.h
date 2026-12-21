@@ -136,6 +136,8 @@ void bh_reinject_irq(unsigned int vector);
 void bh_yield(void);
 /* From a handler: wait until the TSC passes deadline (0: no deadline), *wake becomes nonzero, or a kick. */
 void bh_idle(struct bh_instance *inst, int cpu, bh_u64 tsc_deadline, const volatile unsigned int *wake);
+/* Publish the guest-visible polling bitmask (ABI 6; NULL to detach): bit i is set while CPU i is in bh_idle_poll. */
+void bh_set_polling_mask(struct bh_instance *inst, volatile bh_u64 *mask);
 /* Make a CPU of inst look at its pending work (from any context): wake it from bh_idle, or interrupt it if it runs. */
 void bh_kick(struct bh_instance *inst, int cpu);
 /* Arm (or with 0 cancel) this CPU's one-shot timer; fire(inst, cpu) runs in hard-interrupt context when it expires. */

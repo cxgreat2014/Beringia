@@ -20,8 +20,9 @@
 #ifndef BERINGIA_ABI_H
 #define BERINGIA_ABI_H
 
-#define BERINGIA_ABI_VERSION    5       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP;
-                                         * 5: device_events and BERINGIA_PENDING_DEVICE */
+#define BERINGIA_ABI_VERSION    6       /* 1: block calls 34/35; 2: dump_filter; 3: kernel_abi; 4: STOP/ESTOP;
+                                         * 5: device_events and BERINGIA_PENDING_DEVICE;
+                                         * 6: polling_mask and batched mask BERINGIA_CALL_IPI */
 /* The version guards what the kernel and the loader share (struct beringia_shared, the calls XNU itself makes). A call
  * that only a hosted kext makes (BERINGIA_CALL_INPUT_READ, _NET_SEND, _NET_RECV) does not change it: an older loader answers -ENOSYS and the
  * kext carries on without that service. */
@@ -48,7 +49,7 @@ enum beringia_call {
 	BERINGIA_CALL_FORWARD_IRQ   = 16,   /* a1 = vector: re-deliver this hardware vector to Linux (from interrupt()) */
 	BERINGIA_CALL_SET_TIMER     = 17,   /* a1 = TSC deadline of this CPU's next XNU timer (0 = none) */
 	BERINGIA_CALL_IDLE          = 18,   /* a1 = TSC deadline: run Linux until then, a kick, or a forwarded interrupt */
-	BERINGIA_CALL_IPI           = 19,   /* a1 = target cpu: its pending word has bits set; make it look */
+	BERINGIA_CALL_IPI           = 19,   /* a1 = target cpu (or ~0UL with a2 = cpu bitmask): make target(s) look */
 	BERINGIA_CALL_CPU_START     = 20,   /* a1 = cpu, a2 = PA of struct beringia_cpu_start: start that CPU's thread */
 	BERINGIA_CALL_YIELD         = 21,   /* a busy CPU offers Linux the chance to run (spin loops, long kernel paths) */
 
@@ -157,6 +158,10 @@ struct beringia_shared {
 	 * the handler a kext registered for each bit. A kernel whose kernel_abi is below 5 ends before this word: the host
 	 * must not write it then. Appended last. */
 	volatile unsigned long long device_events;
+	/* CPUs currently polling in bh_idle_poll (ABI 6). Bit i is set while hosted CPU i polls pending/kicked in
+	 * host memory with smp_mb() around entry and exit, so another CPU sending an IPI to CPU i can skip the
+	 * BERINGIA_CALL_IPI host call after atomically ORing BERINGIA_PENDING_IPI. Appended last. */
+	volatile unsigned long long polling_mask;
 };
 
 /* BERINGIA_CALL_CPU_START: where a secondary CPU enters XNU. */

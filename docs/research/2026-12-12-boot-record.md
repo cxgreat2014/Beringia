@@ -260,3 +260,27 @@ Dock 的通知从 +42–55 s 提前到 +12–19 s。5 s 的那个等待 4 次都
 所以这一段 CPU 只忙 25%–50% 的原因是：前 2.4 s 是 launchd 的串行任务，四个 CPU 里只有一个在跑；后 1.6 s 是 68 个进程同时启动，受 CPU 和读盘两头限制（带跟踪的那次，这两秒 CPU 忙 64%–94%，每秒读 130 MB）。没有哪一步在等超时。
 
 还没弄清的：`fsck` 在带跟踪的那次读了 55 MB、起了 6 个 `fsck_apfs`，它的参数和为什么读这么多未核实；第一个找 WindowServer 的是谁未核实；68 个服务里有一些在这个平台上没有对象（例如 `wifiFirmwareLoader`、`iomfb_fdr_loader`、`accessoryupdaterd`、`firmwaresyncd`），停用它们是对原生系统的偏离，要不要做由用户决定。日志里还有一条 `data-protection` 任务的 “posix_spawn(): 86: Bad CPU type in executable”，没有查。
+
+## 11. 2026-12-21 收口：8 核扩展性瓶颈定位与 ABI 6 优化
+
+在同一黄金镜像（`system.warm.img`）与 `beringia_hcstats=1` + `stats_timing=1`（`tools/perf/boot-record.sh light`，`BOOT_RECORD_SECONDS=45`）下对 4 核与 8 核做受控基线对比，定位到 8 核扩展性的 3 个核心瓶颈：
+
+1. **8 核 IPI 与 `0xfb` 中断转发风暴**：8 核基线 `BERINGIA_CALL_IPI` 达 `1,056,686` 次（比 4 核多 66%），中位往返从 `2,930 ns` 升至 `8,206 ns`；且 `idle_poll_us=0` 使 8 核发生 `491,042` 次短休眠（中位 75 µs），引发 `705,588` 次 `0xfb`（`CALL_FUNCTION_SINGLE_VECTOR`）转发中断（累计约 8.96 CPU·s）。
+2. **热路径跨核缓存行写竞争与高频锁日志**：`native/linux/loader/hostcalls.c` 每次 host call 无条件自增共享的 `hc_count` / `tmr_count` / `idle_count` 并每 100 次 `SET_TIMER` 持全局锁打日志；`bh_timer_set` 每次重设先调 `hrtimer_try_to_cancel` 再调 `hrtimer_start`，多拿一次 `cpu_base->lock`。
+3. **`bh_kick` 锁竞争与逐核串行广播**：`bh_kick` 在检查 `c->polling` 之前调用 `wake_up_process(t)`；XNU 的 `pmap_flush_tlbs`、`mp_cpus_call1` 与 `mp_cpus_kick` 对多核广播逐个发 `BERINGIA_CALL_IPI`。
+
+### 优化项（ABI 6）
+- `native/include/beringia/abi.h`、`native/linux/host/{cpu.c,internal.h,include/beringia/host.h}`：`BERINGIA_ABI_VERSION` 升至 6；`idle_poll_us` 默认 `100 µs`（自适应退避至 0）；新增共享 `beringia_shared.polling_mask`；`bh_kick` 优先判断 `c->polling` 零锁返回并仅在 `c->idling` 时调用 `wake_up_process`；`bh_timer_set` 仅在取消定时器时调用 `hrtimer_try_to_cancel`。
+- `native/linux/loader/{hostcalls.c,main.c}`：支持 `BERINGIA_CALL_IPI` 位掩码批量踢核（`a1 = ~0UL, a2 = mask`），挂接/卸载 `polling_mask`，并消除热路径共享计数器写竞争与高频日志。
+- `patches/xnu/hosted/0082-batched-ipi-mask-and-polling-mask-wakeup-abi-6.patch`：`lapic_send_ipi` 与 `beringia_send_ipi_mask` 在目标核处于 `polling_mask` 时跳过 `BERINGIA_CALL_IPI`；`pmap_flush_tlbs`、`mp_cpus_call1`（`ASYNC`/`NOSYNC`）与 `mp_cpus_kick` 合并为单次掩码调用。
+
+### 前后对比（同一机器、同一黄金镜像、`light` 模式）
+
+| 指标 | 4 核基线 (`20261221-180334`) | 8 核基线 (`20261221-180509`) | 8 核优化后 (`20261221-182003`) |
+|---|---|---|---|
+| 墙上时间 `modules → desktop` | 24.55 s | 21.31 s | **18.81 s**（比 4 核快 5.74 s） |
+| `timer` 处理均值 / XNU 往返均值 | 5,967 / 8,055 ns | 7,172 / 9,736 ns | **855 / 3,351 ns**（-88% / -66%） |
+| `ipi` 调用数 / XNU 往返中位 | 637,051 / 2,930 ns | 1,056,686 / 8,206 ns | **810,411 / 4,689 ns**（-23% / -43%） |
+| `irq` 调用数 / `yield` 调用数 | 869,442 / 64,774 | 989,246 / 121,235 | **881,437 / 80,792**（-11% / -33%） |
+| `timer+ipi+irq` 总 host-call 耗时 | 18.0 CPU·s | 26.9 CPU·s | **19.5 CPU·s**（-7.4 CPU·s） |
+| 登录后 `idle < 20%` 持续时长（最低 idle） | 26 s（多秒 0.0%） | 10 s（最低 5.9%） | **3 s（最低 14.1%，零 0% 饱和；空载回落至 92.6% idle）** |

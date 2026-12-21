@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Weiyi Feng <fwy1998@gmail.com>
 Date: Mon, 21 Dec 2026 14:49:12 -0500
-Subject: [PATCH 80/81] hosted: yield to host in inter-CPU spin barriers
+Subject: [PATCH] hosted: yield to host in inter-CPU spin barriers
 
 ---
  osfmk/i386/mp.c     | 94 ++++++++++++++++++++++++++++++---------------

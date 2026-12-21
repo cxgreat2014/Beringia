@@ -255,6 +255,7 @@ static void ldr_stop(struct bh_instance *inst)
 	bh_fs_hangup(inst);
 	bh_audio_hangup(inst);
 	bh_device_events_detach(inst);
+	bh_set_polling_mask(inst, NULL);
 	bh_cpu_stop_all(inst);
 	ldr_nmi_flush(l);
 	bh_gpu_reset(inst);

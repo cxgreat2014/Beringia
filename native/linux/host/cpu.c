@@ -1068,19 +1068,35 @@ void bh_kick(struct bh_instance *inst, int cpu)
 		return;
 	WRITE_ONCE(c->kicked, 1);
 	smp_mb();
+	if (READ_ONCE(c->polling))
+		return;
 	rcu_read_lock();
 	t = READ_ONCE(c->thread);
-	if (t && !wake_up_process(t) && !READ_ONCE(c->polling) && READ_ONCE(c->running) &&
-	    c->linux_cpu != raw_smp_processor_id() &&
-	    !atomic_xchg(&c->kick_inflight, 1) && smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
-		atomic_set(&c->kick_inflight, 0);
+	if (t) {
+		if (READ_ONCE(c->idling) && wake_up_process(t)) {
+			rcu_read_unlock();
+			return;
+		}
+		if (READ_ONCE(c->running) &&
+		    c->linux_cpu != raw_smp_processor_id() &&
+		    !atomic_xchg(&c->kick_inflight, 1) &&
+		    smp_call_function_single_async(c->linux_cpu, &c->kick_csd))
+			atomic_set(&c->kick_inflight, 0);
+	}
 	rcu_read_unlock();
 }
 EXPORT_SYMBOL(bh_kick);
 
-static unsigned int idle_poll_us;
+void bh_set_polling_mask(struct bh_instance *inst, volatile bh_u64 *mask)
+{
+	if (inst)
+		WRITE_ONCE(inst->polling_mask, mask);
+}
+EXPORT_SYMBOL(bh_set_polling_mask);
+
+static unsigned int idle_poll_us = 100;
 module_param(idle_poll_us, uint, 0644);
-MODULE_PARM_DESC(idle_poll_us, "longest poll for a wakeup before an idle foreign CPU sleeps, in microseconds (0: none)");
+MODULE_PARM_DESC(idle_poll_us, "longest poll for a wakeup before an idle foreign CPU sleeps, in microseconds (0: none, default: 100)");
 #define BH_POLL_START_US	10
 
 static bool bh_idle_ready(struct bh_cpu *c, u64 now, bh_u64 tsc_deadline, const volatile unsigned int *wake)
@@ -1090,10 +1106,15 @@ static bool bh_idle_ready(struct bh_cpu *c, u64 now, bh_u64 tsc_deadline, const 
 
 static bool bh_idle_poll(struct bh_cpu *c, bh_u64 tsc_deadline, const volatile unsigned int *wake)
 {
+	struct bh_instance *inst = c->inst;
+	volatile bh_u64 *pm = inst ? READ_ONCE(inst->polling_mask) : NULL;
+	u64 bit = (pm && c->guest_cpu >= 0 && c->guest_cpu < 64) ? (1ULL << c->guest_cpu) : 0;
 	u64 end = rdtsc() + c->poll_cycles;
 	bool ready = false;
 
 	WRITE_ONCE(c->polling, 1);
+	if (bit)
+		__atomic_fetch_or(pm, bit, __ATOMIC_RELAXED);
 	smp_mb();
 	for (;;) {
 		u64 now = rdtsc();
@@ -1103,7 +1124,10 @@ static bool bh_idle_poll(struct bh_cpu *c, bh_u64 tsc_deadline, const volatile u
 			break;
 		cpu_relax();
 	}
+	if (bit)
+		__atomic_fetch_and(pm, ~bit, __ATOMIC_RELAXED);
 	WRITE_ONCE(c->polling, 0);
+	smp_mb();
 	return ready;
 }
 
@@ -1115,6 +1139,7 @@ void bh_idle(struct bh_instance *inst, int cpu, bh_u64 tsc_deadline, const volat
 	if (!c)
 		return;
 	WRITE_ONCE(c->idling, 1);
+	smp_mb();
 	preempt_enable();
 	local_irq_enable();
 	c->poll_cycles = min(c->poll_cycles, max);
@@ -1176,9 +1201,10 @@ void bh_timer_set(struct bh_instance *inst, int cpu, bh_u64 tsc_deadline, void (
 
 	if (!c)
 		return;
-	hrtimer_try_to_cancel(&c->timer);
-	if (!tsc_deadline)
+	if (!tsc_deadline) {
+		hrtimer_try_to_cancel(&c->timer);
 		return;
+	}
 	WRITE_ONCE(c->fire, fire);
 	hrtimer_start(&c->timer, ns_to_ktime(tsc_deadline > now ? tsc_to_ns(tsc_deadline - now) : 0),
 		      HRTIMER_MODE_REL_PINNED_HARD);

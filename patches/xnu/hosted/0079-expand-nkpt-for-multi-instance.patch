@@ -16,7 +16,7 @@ without changing NPGPTD (ADR 0019).
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/osfmk/i386/pmap.h b/osfmk/i386/pmap.h
-index a37fe26..b71e94c 100644
+index a37fe26..36bc1e6 100644
 --- a/osfmk/i386/pmap.h
 +++ b/osfmk/i386/pmap.h
 @@ -228,7 +228,7 @@ extern int      kernDblmapPML4Index;
@@ -28,5 +28,3 @@ index a37fe26..b71e94c 100644
  #endif
  
  
--- 
-2.43.0

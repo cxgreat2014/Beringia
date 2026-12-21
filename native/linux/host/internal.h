@@ -78,6 +78,7 @@ struct bh_instance {
 	u64 cpu_mask;
 	int wslot[BH_MAX_CPUS];
 	int linux_cpu[BH_MAX_CPUS];
+	volatile bh_u64 *polling_mask;
 
 	/* Per-instance subsystems (private definitions inside each .c file). */
 	struct bh_fb *fb;
