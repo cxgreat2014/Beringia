@@ -59,6 +59,6 @@ SIL Open Font License 1.1, each with its license beside it (`Inter-OFL.txt`, `No
   by Walter Holt Rose, from Wikimedia Commons, licensed
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0). Changes: scaled to 1920 pixels wide and cropped to
   1920x864. The changed picture is under the same license.
-- `docs/images/readme/desktop.png` and `docs/images/readme/lock-screen.png` are unedited frames of the hosted macOS as
+- `docs/images/readme/desktop.webp` and `docs/images/readme/lock-screen.webp` are unedited frames of the hosted macOS as
   Beringia's display server presented them (run `20261209-155152`). The software shown in them is its owners' (macOS and its applications: Apple Inc.); the
   screenshots are here to show what the project does.

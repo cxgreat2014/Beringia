@@ -28,8 +28,8 @@
 ## 长什么样
 
 <p align="center">
-  <img src="../images/readme/desktop.png" alt="托管的 macOS 登录后的桌面：菜单栏、小组件和 Dock" width="49%">
-  <img src="../images/readme/lock-screen.png" alt="托管的 macOS 的锁屏界面，等待输入账号 beringia 的密码" width="49%">
+  <img src="../images/readme/desktop.webp" alt="托管的 macOS 登录后的桌面：菜单栏、小组件和 Dock" width="49%">
+  <img src="../images/readme/lock-screen.webp" alt="托管的 macOS 的锁屏界面，等待输入账号 beringia 的密码" width="49%">
 </p>
 <p align="center"><sub>
   Windows PC 的 WSL2 里托管的 macOS 26，1280x800，由 PC 的显卡绘制：登录后的桌面（左）和锁屏界面（右）。

@@ -36,8 +36,8 @@ CPU from one kernel to the other and back in about 1.4 microseconds.
 ## What it looks like
 
 <p align="center">
-  <img src="docs/images/readme/desktop.png" alt="The hosted macOS desktop after login: menu bar, widgets and the Dock" width="49%">
-  <img src="docs/images/readme/lock-screen.png" alt="The hosted macOS lock screen, asking for the password of the account beringia" width="49%">
+  <img src="docs/images/readme/desktop.webp" alt="The hosted macOS desktop after login: menu bar, widgets and the Dock" width="49%">
+  <img src="docs/images/readme/lock-screen.webp" alt="The hosted macOS lock screen, asking for the password of the account beringia" width="49%">
 </p>
 <p align="center"><sub>
   macOS 26 hosted in WSL2 on a Windows PC, 1280x800, drawn on the PC's GPU: the desktop after login (left) and the

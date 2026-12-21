@@ -398,3 +398,5 @@ tools/audio/README.md crates/guest-audio/README.md
 tools/audio/ crates/guest-audio/
 tools/beringia/README.md crates/guest-chand/README.md
 tools/beringia/ crates/guest-chand/
+docs/images/readme/desktop.png docs/images/readme/desktop.webp
+docs/images/readme/lock-screen.png docs/images/readme/lock-screen.webp
