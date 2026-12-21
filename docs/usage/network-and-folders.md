@@ -41,10 +41,10 @@ and the command waits for it. (Both from the notes of the stress test's first ve
 `beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
 the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
 ([tools/beringia/README.md](../../tools/beringia/README.md)). macOS's end is `beringia-chand`, which `beringia desktop` installs
-in its run's snapshot, and `beringia demo chrome` whenever `tools/beringia/build.sh` has built it.
+in its run's snapshot, and `beringia demo chrome` whenever `cargo xtask macos chand` has built it.
 
 ```sh
-tools/beringia/build.sh                                  # once: beringia-chand for the image
+cargo xtask macos chand                                  # once: beringia-chand for the image
 sudo beringia desktop                              # or beringia demo chrome, or any run whose image has it (beringia image patch chan-daemon)
 beringia exec uname -a                    # stdout and stderr here, the exit status as its own
 echo hi | beringia exec tr a-z A-Z        # stdin goes to the command (-n: none)
@@ -133,7 +133,7 @@ macOS shows a process's arguments to its own user and root only. Against a copy 
 the network ([tools/fs/README.md](../../tools/fs/README.md), ADR 0010):
 
 ```sh
-cargo xtask build --release; tools/fs/build.sh                    # once: the server, then the mount helper
+cargo xtask build --release; cargo xtask macos fs-mount           # once: the server, then the mount helper
 sudo BERINGIA_FS_DRIVES='C=/mnt/c/Users/me/Desktop/shared' beringia demo chrome
 sudo BERINGIA_FS_DRIVES='Docs=C:/Users/me/Documents;Data=/mnt/d/data:ro' beringia demo chrome
 sudo tools/fs/beringia-fs.sh status                                # the server and its counters

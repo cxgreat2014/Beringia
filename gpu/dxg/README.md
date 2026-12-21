@@ -227,7 +227,7 @@ Making a device costs about 0.5 s on dzn against 0.1 s on lavapipe, which is mos
 
 `xnulinux:gpu/xnu-m2v-remote` at xnulinux `4a9ff2d` is the cut the later stages need: the plugin's C interface (`xnu_m2v.h`)
 as messages over TCP to `xm2v-server`, which makes the calls on the bridge library on the machine with the GPU. Its
-server, client library and tests build unchanged on Linux against the bridge (Beringia's `gpu/cpu-metal/src/m2v-bridge`,
+server, client library and tests build unchanged on Linux against the bridge (Beringia's `crates/m2v-bridge`,
 the same source) built for Linux (`libxnu_m2v.so`, 4 min 6 s at -j4, release with thin LTO). Its tests read
 `t2.metal`'s library, which needs Apple's compiler: `gpu/dxg/test/t2/*.ll` are its three functions (a kernel, a
 vertex function with stage-in attributes, a fragment function with a constant buffer, a texture and a sampler)
@@ -411,7 +411,7 @@ writes each message in random pieces, and every publish while the daemon is stil
 
 `ring-run.sh` boots the desktop as `remote-run.sh` does, with the remote-capable bundle, `gpuring` and `metaltest`
 from build-remote-client.sh (`BERINGIA_REMOTE_CLIENT_OUT` for a tree's own copy), and a root LaunchDaemon
-(`tools/macos/metal-ring.sh`). It runs `tools/macos/gpuring` (the user client without Metal: refusals before OPEN,
+(`tools/macos/metal-ring.sh`). It runs `gpuring` (`crates/guest-probes/src/bin/gpuring.rs`, the user client without Metal: refusals before OPEN,
 OPEN, the mapping, a WAIT that times out, KICK; also in a sandbox that admits only `AGXDeviceUserClient`, and in one
 that admits no user client), then `metaltest` on the CPU device and with `XM2V_REMOTE=ring`. Results:
 

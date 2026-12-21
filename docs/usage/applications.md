@@ -74,14 +74,14 @@ cargo xtask build --release          # $BERINGIA_BUILD/target/release/beringia-a
 ```
 
 Without it the desktop starts without sound. macOS's end is the sound card
-`BeringiaAudio.driver` (build it with `tools/audio/hal/build.sh`; the desktop entry refuses to start without it) and
+`BeringiaAudio.driver` (build it with `cargo xtask macos audio-hal`; the desktop entry refuses to start without it) and
 the kext `BeringiaAudio` in the prelinked kernel (`beringia kc full`). In macOS the output device is
 "Beringia Audio"; the volume and mute in macOS act on it. No microphone yet. The whole path:
 [the sound plan](../superpowers/plans/2026-12-12-sound.md).
 
 ## Probes inside macOS
 
-`tools/macos/` holds small macOS programs (window list, Metal test, input and network probes), built on Linux by
-`tools/macos/build.sh`. `beringia image patch probe-daemon` installs one in a run's image as a LaunchDaemon (or, with
+`crates/guest-probes` and `crates/guest-capture` hold small macOS programs (window list, Metal test, capture, drawing
+and benchmark probes), cross-built on Linux by `cargo xtask macos` into `$BERINGIA_BUILD/tools/macos/`. `beringia image patch probe-daemon` installs one in a run's image as a LaunchDaemon (or, with
 `--agent`/`--aqua`, a LaunchAgent in the login window's or the user's session); its output goes to
 `/var/tmp/LABEL.log`, which `tools/debug/run-files.sh RUN_ID /var/tmp/LABEL.log` copies out after the run.

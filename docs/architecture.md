@@ -265,7 +265,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   `/dev/beringia-chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
   `beringia-chand` holds it and runs what `beringia exec` and `console` ask for, without the network.
 - `BeringiaAudio` — the sound card's driver end. The card itself is a plug-in in user space,
-  `/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver` (`tools/audio/hal`, an AudioServerPlugIn), which coreaudiod loads
+  `/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver` (`crates/guest-audio`, an AudioServerPlugIn), which coreaudiod loads
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.
   It hands the mixed sound to the kext's user client a page at a time, and the kext passes it to Linux with
   `BERINGIA_CALL_AUDIO_WRITE`; the host never makes macOS wait for it (a reader that is behind loses the piece).

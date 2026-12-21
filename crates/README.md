@@ -43,6 +43,13 @@ the scripts under `scripts/` and `tools/`.
 | `shots/` | `beringia-shots` | Screenshots as lossless PNGs and `frames.tsv` (the format: `src/lib.rs`), which gpud's present dump, the window's frame dump and `beringia debug fbshot` write; the older BMP and raw series read and migrated (`beringia debug shots-to-png`). GPL-2.0-or-later. |
 | `displays/` | `beringia-displays` | The borderless and windows-only modes' logic both ends share: macOS's second, virtual display placed over the Windows screen, and the line protocol between the macOS agent and beringia-windows. |
 | `displays-agent/` | `beringia-displays-agent` | macOS's end of those modes, an Aqua LaunchAgent: it makes the virtual display, reports the windows on it and carries out beringia-windows' window actions and pointer. Built for macOS by `cargo xtask macos`; its logic is tested on Linux. |
+| `guest-chand/` | `beringia-guest-chand` | `beringia-chand`, macOS's end of the console channel (`/dev/beringia-chan`); cross-built by `cargo xtask macos chand` and also builds on Linux for loopback tests. |
+| `guest-mount/` | `beringia-guest-mount` | `beringia-mount`, BeringiaFS's macOS mount helper; cross-built by `cargo xtask macos fs-mount`. |
+| `guest-audio/` | `beringia-guest-audio` | `BeringiaAudio.driver`, macOS's CoreAudio AudioServerPlugIn Mach-O `MH_BUNDLE`; pure arithmetic (`halcore.rs`) tested on Linux, cross-built by `cargo xtask macos audio-hal`. |
+| `guest-capture/` | `beringia-guest-capture` | ScreenCaptureKit guest capture agent (`beringia-capture`), `capture-probe`, `capture-ring-test` and capture ring static library; cross-built by `cargo xtask macos`. |
+| `guest-probes/` | `beringia-guest-probes` | macOS diagnostic and benchmark probes (`cgprobe`, `fbpaint`, `gpuring`, `hcbench`, `metaltest`, `rawimgpatch`, `redwindow`, `windowlist`); cross-built by `cargo xtask macos`. |
+| `m2v-bridge/` | `beringia-m2v-bridge` | C ABI bridge (`xnu_m2v.h`) over `metal2vulkan`, built as `libxnu_m2v.dylib` for macOS by `cargo xtask metal m2v` and `libxnu_m2v.so` for Linux `beringia-gpud`. |
+| `metal-plugin/` | `beringia-metal-plugin` | `XnuCpuMetal.bundle`, the macOS Metal driver plugin in Rust (`objc2`/`block2`, `bindgen` bindings to `xnu_m2v.h`); cross-built by `cargo xtask metal bundle`. |
 | `gpud-loopclient/` | `beringia-gpud-loopclient` | `libxnu_m2v_ring.a`: xnulinux's `client.c` on gpud's ring for Linux, which the daemon's C test programs (`gpud-loopclient/tests/c`) link. GPL-2.0-or-later. |
 
 ## Commands
@@ -75,6 +82,9 @@ cargo run -p beringia-formats --example aar-list < ARCHIVE      # a developer's 
 beringia image pkg-expand PKG MEMBER DIR                          # a package member's payload into DIR (the KDK)
 cargo xtask windows               # beringia-windows.exe, poke.exe, beringia-relay into $BERINGIA_BUILD/windows
 cargo xtask test-windows          # crates/windows' tests, on Windows through WSL's interop
+cargo xtask macos [NAME...]       # macOS guest binaries & BeringiaAudio.driver into $BERINGIA_BUILD
+cargo xtask metal [STEP...]       # cross-build XnuCpuMetal.bundle & deps into $BERINGIA_WORK/gpu/dist
+cargo xtask ioaf2-aux [--out DIR] # regenerate BeringiaFramebuffer's IOAF2 aux tables from your KDK
 cargo xtask artifacts --gate display-acceptance        # the artifacts a gate needs, in dependency order
 cargo xtask artifacts build --gate display-acceptance  # built, each with its manifest
 cargo xtask artifacts check --gate display-acceptance  # STALE lines and exit 2 when one is not current
@@ -109,7 +119,7 @@ Test data is made by the tests: no file of Apple's, and no piece of one, is in t
 | `raw-window-handle` | 0.6 | MIT OR Apache-2.0 OR Zlib | beringia-ui.exe's Win32 window handle |
 | `tray-icon` | 0.28 | MIT OR Apache-2.0 | beringia-ui.exe's notification-area icon |
 | `windows` | 0.62 | MIT OR Apache-2.0 | The Win32 calls of beringia-ui.exe, beringia-windows.exe and beringia-winhost |
-| `objc2` | 0.6 | MIT | beringia-displays-agent's calls into macOS |
+| `objc2`, `block2` | 0.6 | MIT | `beringia-displays-agent`, `beringia-guest-capture`, `beringia-guest-probes` and `beringia-metal-plugin`'s calls into macOS |
 | `png` | 0.18 | MIT OR Apache-2.0 | beringia-ui.exe's icon and previews |
 | `resvg` | 0.50 | Apache-2.0 OR MIT | `cargo xtask icons`: the icon's SVGs to PNGs |
 | `plist` | 1 | MIT | Property lists: the system image's accounts and settings, the warm-up's checks, the kexts' and the prelinked kernel's |

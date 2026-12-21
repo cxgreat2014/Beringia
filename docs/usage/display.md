@@ -236,10 +236,10 @@ sudo beringia demo chrome URL --do "250:tools/perf/chrome-set.sh before"   # the
   execute"), and `BERINGIA_SELFTEST_ARGS='selftest_trip_ns=4000' beringia selftest` fails if a round trip takes
   longer. `beringia_host.ko statecheck_us=N` (writable) sets how often the state safety net reads the MSRs it guards
   (default 1000; 0: at every exit).
-- Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `tools/macos/hcbench.c` (getppid, a
+- Kernel paths from user space: `tools/perf/hcbench.sh linux|macos [LABEL]` runs `crates/guest-probes/src/bin/hcbench.rs` (getppid, a
   pipe round trip, fork, posix_spawn, mmap, page faults, a thread round trip) on Linux, on a CPU that runs no hosted
   CPU, or in macOS over the console channel, into the run's `perf/hcbench.txt`. For macOS, build it
-  (`tools/macos/build.sh hcbench`) and put it into the image at `/usr/local/bin/hcbench` (`image patch copy-into`, an image
+  (`cargo xtask macos hcbench`) and put it into the image at `/usr/local/bin/hcbench` (`image patch copy-into`, an image
   patch).
 - Linux's side of the CPUs: `tools/perf/linux-cpu.sh [SECONDS [LABEL]]` gives every Linux CPU's busy share over
   SECONDS from `/proc/stat`, the hosted ones marked, into the run's `perf/linux-cpu.txt`, with the loader's last line

@@ -28,13 +28,13 @@ in [docs/current-issues.md](docs/current-issues.md), each task's state in [docs/
   macOS 26.5.1 (25F80) on XNU `12377.121.6` ([ADR 0016](docs/adr/0016-macos-26-5-1.md)), a usable desktop about
   18 s after the start, the control panel and the desktop as Windows windows, with sound.
 - **The Rust migration** ([ADR 0015](docs/adr/0015-rust-first-layout.md),
-  [plan](docs/superpowers/plans/2026-12-13-rust-migration.md)): steps 1 to 6 done (the layout, `beringia-gpud`, the
-  Windows side, the daemons, the entries, the image and the kernel's and the kernel collection's build); step 9 under
-  way (2026-12-16: the docs' evidence check and the run archiver in `crates/runs`, the offline analysers in
-  `crates/perf`; step 9b's evidence checkers in `crates/checks` and
-  debug tools as `beringia debug`, the input injector as `beringia input` and the viewer as `beringia-viewer`, tests/tools' Python tests as Rust tests); steps 7 and 8 not started.
-  debug tools as `beringia debug`, the input injector as `beringia input`, tests/tools' Python tests as Rust tests, Route C's runner as `cargo xtask route-c-e2e`; only `tools/build/gen_ioaf2_aux.py` is still Python; the artifact registry and the gate
-  preflight in `crates/artifacts`, checked in three boots on the user's PC on 2026-12-16); steps 7 and 8 not started.
+  [plan](docs/superpowers/plans/2026-12-13-rust-migration.md)): all 9 steps done (2026-12-21): steps 1 to 6 (the
+  layout, `beringia-gpud`, the Windows side, the daemons, the entries, the image and the kernel's and kernel
+  collection's build), step 7 (`crates/guest-{chand,mount,audio,capture,probes}`, `cargo xtask macos`), step 8
+  (`crates/m2v-bridge`, `crates/metal-plugin`, `cargo xtask metal`, verified on real hardware at `6d561f76`: e2e 27/27,
+  display acceptance 35.8/35.6 fps, metaltest CPU + remote dzn, 30 min stress), and step 9 (`crates/{runs,perf,artifacts,
+  checks,shots,input,viewer}`, 29 Python tests ported to Rust, `cargo xtask route-c-e2e` and `cargo xtask ioaf2-aux`;
+  zero Python files remain in the repository).
 - **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
   second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
   memory doubled, and a window that never saw the relay's surface (both 2026-12-15, [current issues](docs/current-issues.md)).

@@ -77,12 +77,13 @@ macOS SDK, Rust's `x86_64-apple-darwin` target and `glslangValidator` (`glslang-
 `-j4`:
 
 ```sh
-gpu/cpu-metal/scripts/fetch-sources.sh     # metal2vulkan, Mesa, LLVM, Vulkan-Loader at pinned revisions
-gpu/cpu-metal/scripts/build-m2v.sh         # the Metal-to-Vulkan bridge (Rust)
-gpu/cpu-metal/scripts/build-llvm.sh        # LLVM for llvmpipe's JIT
-gpu/cpu-metal/scripts/build-lavapipe.sh    # Mesa lavapipe
-gpu/cpu-metal/scripts/build-vkloader.sh    # the Vulkan loader
-gpu/cpu-metal/scripts/build-bundle.sh      # XnuCpuMetal.bundle in $BERINGIA_WORK/gpu/dist/
+cargo xtask metal fetch     # metal2vulkan, Mesa, LLVM, Vulkan-Loader at pinned revisions
+cargo xtask metal m2v       # the Metal-to-Vulkan bridge (crates/m2v-bridge)
+cargo xtask metal llvm      # LLVM for llvmpipe's JIT
+cargo xtask metal lavapipe  # Mesa lavapipe
+cargo xtask metal vkloader  # the Vulkan loader
+cargo xtask metal bundle    # XnuCpuMetal.bundle (crates/metal-plugin) in $BERINGIA_WORK/gpu/dist/
+# or run all steps in order: cargo xtask metal all
 ```
 
 ## Run

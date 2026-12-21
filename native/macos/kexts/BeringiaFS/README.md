@@ -23,7 +23,7 @@ operation is a FUSE request (`native/include/beringia/bfs.h`) on one ring in XNU
 - **Not supported:** extended attributes (`ENOTSUP`: XNU keeps them in `._` files), FIFOs, sockets and devices, and
   locks that Windows sees (`vfs_setlocklocal`: macOS's own).
 - **Mounting.** `mount(2)` of `beringiafs` with `struct bfs_mount_args` (version 1, the drive's name, the user's uid and
-  gid); `tools/fs/beringia-mount.c` does it at boot. The volume is `nosuid`, `nodev`, ignores ownership, and is not
+  gid); `crates/guest-mount` (`beringia-mount`) does it at boot. The volume is `nosuid`, `nodev`, ignores ownership, and is not
   marked local (so Spotlight leaves it alone).
 
     native/macos/kexts/BeringiaFS/build.sh        # $BERINGIA_BUILD/kexts/BeringiaFS/BeringiaFS.kext

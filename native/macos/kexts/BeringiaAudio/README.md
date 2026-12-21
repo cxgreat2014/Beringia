@@ -2,7 +2,7 @@
 # BeringiaAudio
 
 The driver end of macOS's sound card ([the sound plan](../../../../docs/superpowers/plans/2026-12-12-sound.md)). The card
-itself is a plug-in in user space (`tools/audio/hal`) that coreaudiod's driver host loads once this service is
+itself is a plug-in in user space (`crates/guest-audio`) that coreaudiod's driver host loads once this service is
 registered; through the user client `BeringiaAudioUserClient` (the only class the plug-in's sandbox lets it open) it
 hands each mixed piece of sound here, and this driver passes it to Linux with host call 48,
 `BERINGIA_CALL_AUDIO_WRITE`, from one physically contiguous page. On Linux it comes out of `/dev/beringia-audio`

@@ -359,6 +359,17 @@ cross-compilation wrappers (`gpu/cpu-metal/scripts/darwin-{cc,c++}`, `darwin.cma
 | `gpu/cpu-metal/src/m2v-bridge/` | `crates/m2v-bridge/` |
 | `gpu/cpu-metal/scripts/{fetch-sources,build-m2v,build-llvm,build-vkloader,build-lavapipe,build-bundle}.sh` | `cargo xtask metal [fetch\|m2v\|llvm\|vkloader\|lavapipe\|bundle\|all]` (`xtask/src/metal.rs`) |
 
+## Where things moved (step 9 final, IOAF2 aux generator, 2026-12-21)
+
+The repository's last Python file, `tools/build/gen_ioaf2_aux.py`, was ported to `cargo xtask ioaf2-aux`
+(`xtask/src/ioaf2_aux.rs`, reusing `crates/kc/src/macho.rs`) and checked side by side against the 25F80 KDK on disk:
+stdout and both generated files (`BeringiaIOAF2Aux.h`, `BeringiaIOAF2AuxStubs.inc`) match byte for byte apart from the
+generator name comment. Zero `.py` files remain in the repository.
+
+| Before | Now |
+|---|---|
+| `tools/build/gen_ioaf2_aux.py` | `cargo xtask ioaf2-aux` (`xtask/src/ioaf2_aux.rs`) |
+
 ## Consequences
 
 - Shell and Python remain only as bootstraps until their parts are moved. The documents that describe them change with them.

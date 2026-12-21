@@ -2,7 +2,6 @@
 
 | Directory | What |
 |---|---|
-| `build/` | `gen_ioaf2_aux.py`, which generates BeringiaFramebuffer's IOAccelerator2D tables from your KDK (the artifact registry and its manifests are `crates/artifacts`, `cargo xtask artifacts`) |
 | `kc/` | Prelinked kernel builder: the kernel plus Apple kexts linked with OpenCorePkg ([kc/README.md](kc/README.md)); `beringia kc full` drives it |
 | `disk/` | The system image: the native builder (`beringia image build`, setup's image.build), the cryptexes' restore and the warm-up; changes to a mounted system image (`beringia image patch`): the test account and automatic login (`image patch gui-user`), hosted settings, Remote Login (`image patch remote-login`), the Windows folders (`image patch windows-share`), the console channel's daemon (`image patch chan-daemon`), copying files in, probes, TCC grants ([disk/README.md](disk/README.md)) |
 | `debug/` | Run-time debugging ([../docs/debugging.md](../docs/debugging.md)): `beringia debug symbolize` (kernel addresses), `beringia debug dyldsym` (user addresses in the dyld shared cache), `beringia debug peek2bin` (memory peeks to a binary), `beringia debug fbshot` (screenshots of the framebuffer, one or a series), `shots.cs` (the screenshot series' format for `boot-visual.ps1`: lossless PNGs and `frames.tsv`, a repeated frame a line and not a file; `crates/shots` has the format and writes it for beringia-gpud, the desktop's window and fbshot, and reads it, and the BMPs of directories from before the PNGs), `vail-probe.bt` and `vail-capture.sh` (the host's VAIL capability bit; `beringia debug vail-probe` decodes it), `beringia debug flush-trace` (XnuCpuMetal's flush trace), `beringia debug harvest` (macOS's own logs from the image), `run-files.sh` (files from a finished run's image) |
@@ -16,5 +15,4 @@ instance from `BERINGIA_INSTANCE`: `beringia net` sets up `beringiaN` on 192.168
 `beringia-viewer` and `beringia debug fbshot` (`--instance N`) and `fbperf` use `/dev/beringia-fbN` and
 `/dev/beringia-inputN`, `fbperf.sh` and `chrome-set.sh` the instance's run directory. An explicit device path still
 wins.
-| `macos/` | Small macOS programs used as probes (window list, Metal test, input, network, drawing; `hcbench.c`, kernel-path microbenchmarks that also build for Linux), cross-built on Linux by `build.sh` and installed with `disk/probe-daemon.py`; `metal-remote.sh` runs the Metal test on the CPU device and on the host's GPU in turns ([../gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified)) |
-| `init/` | A minimal hand-written `launchd` and `hello` for early ramdisk bring-up |
+| `macos/` | Small macOS shell launch helpers and offline page (`beringia.html`, `metal-remote.sh`, `metal-ring.sh`, `open-app.sh`, `wait-go.sh`); the compiled macOS probes and capture agent moved to `crates/guest-probes` and `crates/guest-capture`, built by `cargo xtask macos` ([../gpu/dxg/README.md](../gpu/dxg/README.md#the-macos-half-verified)) |

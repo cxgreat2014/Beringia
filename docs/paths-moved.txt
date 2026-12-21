@@ -101,7 +101,7 @@ tests/tools/test_metal_switch.py xtask/tests/native.rs
 tests/tools/test_metal_device_selectors.py xtask/tests/native.rs
 tests/tools/test_work_interval.py xtask/tests/native.rs
 tests/tools/test_stackshot.py xtask/tests/native.rs
-tests/tools/capture_start_test.c xtask/tests/c/capture_start_test.c
+tests/tools/capture_start_test.c crates/guest-capture/src/start.rs
 tests/tools/test_wslconfig.py xtask/tests/scripts.rs
 tests/tools/test_wsl_logs.py xtask/tests/scripts.rs
 tests/tools/test_open_app.py xtask/tests/scripts.rs
@@ -149,7 +149,7 @@ tools/disk/windowserver-env.py - a14530ba53
 gpu/cpu-metal/patches/ - b58936352e
 gpu/cpu-metal/patches/mesa/ patches/mesa-lavapipe/
 gpu/cpu-metal/patches/metal2vulkan/ patches/metal2vulkan/
-gpu/cpu-metal/src/bundle/ native/macos/metal-plugin/
+gpu/cpu-metal/src/bundle/ crates/metal-plugin/
 gpu/dxg/patches/ - b58936352e
 gpu/dxg/patches/mesa/ patches/mesa-dzn/
 gpu/dxg/patches/xnulinux/ patches/xnulinux/
@@ -164,13 +164,13 @@ gpu/remote/ring.h native/include/beringia/ring.h
 # 2026-12-13, 7d7fe9dd78: gpud: the C daemon removed; cargo xtask gpud builds the daemon, its loopback client and the C programs that drive it; the link clients beside their users (native/linux/link, tools/viewer, tools/macos); the loopback device's messages in native/include (gpu_loop.h); BERINGIA_GPUD_OUT per worktree; vail-feed in Rust; docs (step 2, task 2.8)
 gpu/remote/ - 7d7fe9dd78
 gpu/remote/README.md crates/gpud/README.md
-gpu/remote/capture_ring.c tools/macos/capture_ring.c
-gpu/remote/capture_ring.h tools/macos/capture_ring.h
+gpu/remote/capture_ring.c crates/guest-capture/src/ring.rs
+gpu/remote/capture_ring.h crates/gpud-loopclient/tests/c/capture_ring.h
 gpu/remote/scripts/snap2png.py crates/gpud/src/snap.rs
 gpu/remote/scripts/test-alloc-churn.sh crates/gpud/scripts/test-alloc-churn.sh
 gpu/remote/scripts/test-loopback.sh crates/gpud/scripts/test-loopback.sh
 gpu/remote/test/bench.c crates/gpud-loopclient/tests/c/bench.c
-gpu/remote/test/capture_ring_test.c tools/macos/test/capture_ring_test.c
+gpu/remote/test/capture_ring_test.c crates/guest-capture/src/bin/capture-ring-test.rs
 gpu/remote/test/display_readback.c crates/gpud-loopclient/tests/c/display_readback.c
 gpu/remote/test/readback_offload.c crates/gpud-loopclient/tests/c/readback_offload.c
 tests/gpu/present-dump.c - 7d7fe9dd78
@@ -320,7 +320,7 @@ tools/disk/tcc-mdm.py never
 tests/windows/present_test.py never
 # Named in a plan under another name than the one it got.
 docs/research/2026-12-08-boot-speed.md docs/research/2026-12-09-boot-speed.md
-gpu/dxg/src/xnu_m2v.h gpu/cpu-metal/src/m2v-bridge/include/xnu_m2v.h
+gpu/dxg/src/xnu_m2v.h crates/m2v-bridge/include/xnu_m2v.h
 # 2026-12-16, 5e0aac18b8: chore(experiments): experiments/windows-display removed (the user's decision; ADR 0015, step 9b).
 experiments/windows-display/ - 5e0aac18b8
 # 2026-12-16, 1bb4f7b6a0: test: scripts_lib_copy.py removed with test_artifacts.py, its last user; tests/tools/ is empty (ADR 0015, step 9b).
@@ -329,3 +329,66 @@ tests/tools/ - 1bb4f7b6a0
 tests/gpu/route-c-e2e.py xtask/src/route_c_e2e.rs
 tests/gpu/route-c-docs-check.py xtask/src/route_c_docs.rs
 tools/disk/remote-login.py - 54a9be1adb
+# 2026-12-20: macOS guest programs moved to Rust (ADR 0015, step 7): crates/guest-{chand,mount,audio,capture,probes}, cargo xtask macos.
+tools/beringia/chand.c crates/guest-chand/src/main.rs
+tools/beringia/build.sh xtask/src/macos.rs
+tools/fs/beringia-mount.c crates/guest-mount/src/main.rs
+tools/fs/build.sh xtask/src/macos.rs
+tools/audio/hal/ crates/guest-audio/
+tools/audio/hal crates/guest-audio
+tools/audio/hal/BeringiaAudioPlugIn.c crates/guest-audio/src/lib.rs
+tools/audio/hal/halcore.h crates/guest-audio/src/halcore.rs
+tools/audio/hal/Info.plist crates/guest-audio/Info.plist
+tools/audio/hal/build.sh xtask/src/macos.rs
+xtask/tests/c/halcore.c crates/guest-audio/src/halcore.rs
+xtask/tests/c/capture_start_test.c crates/guest-capture/src/start.rs
+tools/macos/beringia-capture.m crates/guest-capture/src/bin/beringia-capture.rs
+tools/macos/capture-probe.m crates/guest-capture/src/bin/capture-probe.rs
+tools/macos/capture-probe crates/guest-capture/src/bin/capture-probe.rs
+tools/macos/sck-window.m crates/guest-capture/src/sck.rs
+tools/macos/sck-window.h crates/guest-capture/src/sck.rs
+tools/macos/capture-start.c crates/guest-capture/src/start.rs
+tools/macos/capture-start.h crates/guest-capture/src/start.rs
+tools/macos/capture_ring.c crates/guest-capture/src/ring.rs
+tools/macos/capture_ring.h crates/gpud-loopclient/tests/c/capture_ring.h
+tools/macos/test/capture_ring_test.c crates/guest-capture/src/bin/capture-ring-test.rs
+tools/macos/redwindow.m crates/guest-probes/src/bin/redwindow.rs
+tools/macos/windowlist.c crates/guest-probes/src/bin/windowlist.rs
+tools/macos/cgprobe.c crates/guest-probes/src/bin/cgprobe.rs
+tools/macos/cgprobe crates/guest-probes/src/bin/cgprobe.rs
+tools/macos/rawimgpatch.c crates/guest-probes/src/bin/rawimgpatch.rs
+tools/macos/metaltest.m crates/guest-probes/src/bin/metaltest.rs
+tools/macos/gpuring.c crates/guest-probes/src/bin/gpuring.rs
+tools/macos/gpuring crates/guest-probes/src/bin/gpuring.rs
+tools/macos/hcbench.c crates/guest-probes/src/bin/hcbench.rs
+tools/macos/fbpaint.c crates/guest-probes/src/bin/fbpaint.rs
+tools/macos/build.sh xtask/src/macos.rs
+tools/macos/ax-agent crates/displays-agent/src/main.rs
+tools/macos/vdisplay crates/displays-agent/src/main.rs
+tools/macos/ws-flatten crates/displays-agent/src/main.rs
+tools/macos/ax-agent.m - 8af3ea5e
+tools/macos/ax-probe.m - 8af3ea5e
+tools/macos/vdisplay.m - 8af3ea5e
+tools/macos/ws-flatten.c - 8af3ea5e
+tools/macos/inputprobe.m - 8af3ea5e
+tools/macos/launch-app.sh - 8af3ea5e
+tools/init/ experiments/early-boot/init/
+scripts/ramdisk/ experiments/early-boot/ramdisk/
+# 2026-12-20: XnuCpuMetal.bundle, m2v-bridge and Metal build scripts moved to Rust (ADR 0015, step 8): crates/metal-plugin, crates/m2v-bridge, cargo xtask metal.
+gpu/cpu-metal/src/bundle crates/metal-plugin
+gpu/cpu-metal/src/bundle/XnuCpuMetalPlugin.mm crates/metal-plugin/src/lib.rs
+native/macos/metal-plugin/ crates/metal-plugin/
+native/macos/metal-plugin/XnuCpuMetalPlugin.mm crates/metal-plugin/src/lib.rs
+native/macos/metal-plugin/XnuCpuMetalShim.h crates/metal-plugin/src/shim.rs
+native/macos/metal-plugin/Info.plist crates/metal-plugin/Info.plist
+gpu/cpu-metal/src/m2v-bridge/ crates/m2v-bridge/
+gpu/cpu-metal/src/m2v-bridge crates/m2v-bridge
+gpu/cpu-metal/scripts/fetch-sources.sh xtask/src/metal.rs
+gpu/cpu-metal/scripts/build-m2v.sh xtask/src/metal.rs
+gpu/cpu-metal/scripts/build-llvm.sh xtask/src/metal.rs
+gpu/cpu-metal/scripts/build-vkloader.sh xtask/src/metal.rs
+gpu/cpu-metal/scripts/build-lavapipe.sh xtask/src/metal.rs
+gpu/cpu-metal/scripts/build-bundle.sh xtask/src/metal.rs
+# 2026-12-21: last Python file (gen_ioaf2_aux.py) moved to Rust (ADR 0015, step 9): cargo xtask ioaf2-aux.
+tools/build/gen_ioaf2_aux.py xtask/src/ioaf2_aux.rs
+tools/build/ xtask/src/
