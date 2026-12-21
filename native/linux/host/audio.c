@@ -1,23 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * /dev/beringia-audio: the sound the foreign kernel plays, for a Linux process to play on (crates/audiod). One fixed
- * format, 48 000 Hz, two channels, 32-bit little-endian floats (native/include/beringia/abi.h).
- *
- * The foreign kernel's end is one host call, bh_audio_write, made by its sound driver (native/macos/kexts/BeringiaAudio) once for
- * each piece its sound card plug-in mixed. It runs with interrupts off and never sleeps, and it never holds the
- * foreign kernel back: with no process holding the device the bytes are taken and dropped, and a piece that does not
- * fit the ring (the reader is 0.68 s behind) is dropped whole. Both are counted. bh_audio_write(NULL, 0) says that the
- * foreign kernel's stream stopped or starts again: what is still queued is not played.
- *
- * Linux's end reads whole frames, sleeping while there are none; poll works. One process holds the device at a time
- * (EBUSY), and a new holder starts with new sound: what was queued before it came is dropped. bh_audio_hangup, when
- * the run ends: reads return 0, so the holder lets go of the device (and of the module) on its own.
- *
- * /sys/class/misc/beringia-audio/stats: queued bytes, the totals taken and dropped, resets. Instance N's device is
- * /dev/beringia-audioN (docs/adr/0009-two-instances.md); its state is this file's statics.
+ * /dev/beringia/<N>/audio: per-instance PCM audio stream (48 kHz, stereo, f32le) for beringia-audiod.
+ * Sysfs stats: /sys/class/beringia/beringia<N>-audio/stats.
  */
 #include <linux/fs.h>
-#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/poll.h>
@@ -32,35 +18,30 @@
 #include "audioring.h"
 
 #ifndef BH_AUDIO_NAME
-#define BH_AUDIO_NAME   BH_DEV_NAME("beringia-audio")      /* instance N: beringia-audioN (internal.h) */
+#define BH_AUDIO_NAME   "beringia-audio"
 #endif
-#define AUDIO_CALL_MAX  4096            /* one host call moves at most a page (abi.h) */
+#define AUDIO_CALL_MAX  4096
 
 struct bh_audio {
-	spinlock_t lock;                /* the ring and the state; taken in the host-call context, interrupts off */
+	struct bh_instance *inst;
+	spinlock_t lock;
 	struct bh_audio_ring ring;
-	bool open;                      /* a Linux process holds the device */
-	bool hung_up;                   /* the run ended */
-	wait_queue_head_t wq;           /* Linux's reader */
-	struct mutex io;                /* one read at a time: the bounce page */
+	bool open;
+	bool hung_up;
+	wait_queue_head_t wq;
+	struct mutex io;
 	u8 *bounce;
 	bool published;
-	struct miscdevice misc;
+	struct bh_dev dev;
 };
 
-static struct bh_audio audio0;
-
-/* ---- the foreign kernel's end: a host call, interrupts off, never sleeping ---- */
-
-/* Sound from the foreign kernel, whole frames: how many bytes were taken (0: the ring is full, they are dropped).
- * buf NULL and len 0: its stream stopped or starts again. */
-long bh_audio_write(const void *buf, unsigned long len)
+long bh_audio_write(struct bh_instance *inst, const void *buf, unsigned long len)
 {
-	struct bh_audio *a = &audio0;
+	struct bh_audio *a = inst ? inst->audio : NULL;
 	unsigned long flags;
 	long ret;
 
-	if (!READ_ONCE(a->published))
+	if (!a || !READ_ONCE(a->published))
 		return -ENODEV;
 	if (len > AUDIO_CALL_MAX || len % BH_AUDIO_FRAME || (!buf) != (!len))
 		return -EINVAL;
@@ -70,7 +51,7 @@ long bh_audio_write(const void *buf, unsigned long len)
 		ret = 0;
 	} else if (!a->open) {
 		a->ring.dropped += len;
-		ret = len;
+		ret = (long)len;
 	} else {
 		ret = bh_audio_put(&a->ring, buf, len);
 	}
@@ -81,13 +62,12 @@ long bh_audio_write(const void *buf, unsigned long len)
 }
 EXPORT_SYMBOL(bh_audio_write);
 
-/* The run ended: Linux's end sees end of file, and the holder of the device lets it go. Any context. */
-void bh_audio_hangup(void)
+void bh_audio_hangup(struct bh_instance *inst)
 {
-	struct bh_audio *a = &audio0;
+	struct bh_audio *a = inst ? inst->audio : NULL;
 	unsigned long flags;
 
-	if (!READ_ONCE(a->published))
+	if (!a || !READ_ONCE(a->published))
 		return;
 	spin_lock_irqsave(&a->lock, flags);
 	a->hung_up = true;
@@ -97,16 +77,22 @@ void bh_audio_hangup(void)
 }
 EXPORT_SYMBOL(bh_audio_hangup);
 
-/* ---- Linux's end: the device ---- */
-
 static int audio_open(struct inode *inode, struct file *file)
 {
-	struct bh_audio *a = container_of(file->private_data, struct bh_audio, misc);
+	struct bh_instance *inst = bh_dev_open_inst(inode, file);
+	struct bh_audio *a;
 	unsigned long flags;
 	int err = 0;
 
-	if ((file->f_mode & FMODE_WRITE))
-		return -EACCES;         /* the microphone is not there yet */
+	if (!inst || !inst->audio) {
+		bh_inst_put(inst);
+		return -ENODEV;
+	}
+	if ((file->f_mode & FMODE_WRITE)) {
+		bh_inst_put(inst);
+		return -EACCES;
+	}
+	a = inst->audio;
 	spin_lock_irqsave(&a->lock, flags);
 	if (a->open) {
 		err = -EBUSY;
@@ -114,11 +100,13 @@ static int audio_open(struct inode *inode, struct file *file)
 		err = -ENXIO;
 	} else {
 		a->open = true;
-		bh_audio_reset(&a->ring);       /* what came before this holder is not played late */
+		bh_audio_reset(&a->ring);
 	}
 	spin_unlock_irqrestore(&a->lock, flags);
-	if (err)
+	if (err) {
+		bh_inst_put(inst);
 		return err;
+	}
 	file->private_data = a;
 	return stream_open(inode, file);
 }
@@ -132,10 +120,10 @@ static int audio_release(struct inode *inode, struct file *file)
 	a->open = false;
 	bh_audio_reset(&a->ring);
 	spin_unlock_irqrestore(&a->lock, flags);
+	bh_inst_put(a->inst);
 	return 0;
 }
 
-/* Under the lock: a read would not sleep (a frame is queued, or the run ended). */
 static bool audio_readable(struct bh_audio *a)
 {
 	unsigned long flags;
@@ -167,7 +155,7 @@ static ssize_t audio_read(struct file *file, char __user *ubuf, size_t len, loff
 		spin_unlock_irqrestore(&a->lock, flags);
 		if (!n) {
 			if (done || hup)
-				break;                  /* a hangup reads as end of file */
+				break;
 			if (file->f_flags & O_NONBLOCK) {
 				done = -EAGAIN;
 				break;
@@ -180,7 +168,7 @@ static ssize_t audio_read(struct file *file, char __user *ubuf, size_t len, loff
 			continue;
 		}
 		if (copy_to_user(ubuf + done, a->bounce, n)) {
-			done = done ? done : -EFAULT;   /* those frames are lost: a broken reader's sound */
+			done = done ? done : -EFAULT;
 			break;
 		}
 		done += n;
@@ -215,12 +203,15 @@ static const struct file_operations audio_fops = {
 
 static ssize_t stats_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	struct bh_audio *a = &audio0;
+	struct bh_instance *inst = bh_dev_sysfs_inst(dev);
+	struct bh_audio *a = inst ? inst->audio : NULL;
 	unsigned long flags;
 	unsigned int queued;
 	u64 bytes, dropped, resets;
 	bool open;
 
+	if (!a)
+		return -ENODEV;
 	spin_lock_irqsave(&a->lock, flags);
 	queued = bh_audio_used(&a->ring);
 	bytes = a->ring.bytes;
@@ -228,8 +219,8 @@ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, cha
 	resets = a->ring.resets;
 	open = a->open;
 	spin_unlock_irqrestore(&a->lock, flags);
-	return sysfs_emit(buf, "open %d\nqueued %u\nbytes %llu\ndropped %llu\nresets %llu\n", open, queued, bytes, dropped,
-	    resets);
+	return sysfs_emit(buf, "open %d\nqueued %u\nbytes %llu\ndropped %llu\nresets %llu\n", open, queued, bytes,
+			  dropped, resets);
 }
 static DEVICE_ATTR_RO(stats);
 
@@ -239,11 +230,17 @@ static struct attribute *audio_attrs[] = {
 };
 ATTRIBUTE_GROUPS(audio);
 
-int bh_audio_init(void)
+int bh_audio_init(struct bh_instance *inst)
 {
-	struct bh_audio *a = &audio0;
+	struct bh_audio *a;
 	int err;
 
+	if (!inst)
+		return -EINVAL;
+	a = kzalloc(sizeof(*a), GFP_KERNEL);
+	if (!a)
+		return -ENOMEM;
+	a->inst = inst;
 	spin_lock_init(&a->lock);
 	mutex_init(&a->io);
 	init_waitqueue_head(&a->wq);
@@ -253,35 +250,40 @@ int bh_audio_init(void)
 		err = -ENOMEM;
 		goto fail;
 	}
-	a->misc.minor = MISC_DYNAMIC_MINOR;
-	a->misc.name = BH_AUDIO_NAME;
-	a->misc.fops = &audio_fops;
-	a->misc.groups = audio_groups;
-	a->misc.mode = 0600;
-	err = misc_register(&a->misc);
-	if (err)
+	inst->audio = a;
+	err = bh_dev_register(inst, &a->dev, BH_DEV_AUDIO, &audio_fops, audio_groups, BH_AUDIO_NAME, 0600);
+	if (err) {
+		inst->audio = NULL;
 		goto fail;
+	}
 	WRITE_ONCE(a->published, true);
 	return 0;
 fail:
 	vfree(a->ring.buf);
 	kfree(a->bounce);
-	a->ring.buf = NULL;
-	a->bounce = NULL;
+	kfree(a);
 	return err;
 }
 
-void bh_audio_exit(void)
+void bh_audio_exit(struct bh_instance *inst)
 {
-	struct bh_audio *a = &audio0;
+	struct bh_audio *a = inst ? inst->audio : NULL;
 
-	if (!a->published)
+	if (!a || !a->published)
 		return;
-	/* the foreign kernel no longer runs (its CPUs are gone before the module unloads): no host call races this */
+	bh_audio_hangup(inst);
 	WRITE_ONCE(a->published, false);
-	misc_deregister(&a->misc);
+	bh_dev_unregister(&a->dev);
+}
+
+void bh_audio_free(struct bh_instance *inst)
+{
+	struct bh_audio *a = inst ? inst->audio : NULL;
+
+	if (!a)
+		return;
 	vfree(a->ring.buf);
 	kfree(a->bounce);
-	a->ring.buf = NULL;
-	a->bounce = NULL;
+	kfree(a);
+	inst->audio = NULL;
 }

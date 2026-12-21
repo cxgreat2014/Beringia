@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * beringia_host.ko: the Linux side of Beringia. Lends a foreign kernel (a hosted x86_64 XNU) memory, CPUs, time,
- * interrupts and files. The interface is native/linux/host/include/beringia/host.h.
+ * beringia_host.ko: the Linux side of Beringia (ADR 0019 dynamic multi-instance host).
+ *
+ * One resident host module manages the RAM pool (carve=, ram=), global CPU ownership, world switch,
+ * /dev/beringia-ctl control device, and dynamic per-instance devices /dev/beringia/<N>/{fb,input,chan,gpu,fs,audio}.
  *
  * Parameters:
- *   carve=BASE:SIZE[,BASE:SIZE...]   physical RAM reserved with memmap= for the foreign kernel
- *   ram=SIZE                         more RAM taken from Linux at load (the CMA area, else alloc_contig_pages), given
- *                                    back at unload (mem.c)
- *   trace=PATH                       also append log lines to this file (survives a VM crash on a drvfs path)
+ *   carve=BASE:SIZE[,BASE:SIZE...]   physical RAM reserved with memmap= for the global pool
+ *   ram=SIZE                         additional RAM taken from Linux at load (CMA or alloc_contig_pages)
+ *   trace=PATH                       optional host-global trace log file
  *   selftest=SECONDS                 run the world-switch self-test at load (no foreign kernel needed)
- *   selftest_cpus=N                  on N CPUs at once (default 1)
- *
- * Built once per instance (docs/adr/0009-two-instances.md): instance N >= 1 is beringia_hostN.ko, whose exports,
- * devices and log prefix carry the number (internal.h, host.h).
+ *   selftest_cpus=N                  CPUs per self-test instance (default 1)
+ *   selftest_instances=M             concurrent self-test instances at load (default 1)
+ *   selftest_spin=K                  pause iterations between self-test host calls (default 20000)
  */
 #include <linux/module.h>
 #include <linux/kthread.h>
@@ -27,7 +27,6 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
-#include <linux/workqueue.h>
 #include <linux/spinlock.h>
 #include <asm/tsc.h>
 #include <asm/pgtable.h>
@@ -38,50 +37,48 @@
 
 static char *carve;
 module_param(carve, charp, 0444);
-MODULE_PARM_DESC(carve, "BASE:SIZE[,BASE:SIZE...] of RAM reserved with memmap= for the foreign kernel");
+MODULE_PARM_DESC(carve, "BASE:SIZE[,BASE:SIZE...] of RAM reserved with memmap= for the host RAM pool");
 static char *ram;
 module_param(ram, charp, 0444);
-MODULE_PARM_DESC(ram, "SIZE (e.g. 4G) of RAM taken from Linux at load for the foreign kernel: the CMA area, else alloc_contig_pages");
+MODULE_PARM_DESC(ram, "SIZE (e.g. 8G) of RAM taken from Linux at load into the host RAM pool");
 static char *trace;
 module_param(trace, charp, 0444);
-MODULE_PARM_DESC(trace, "append log lines to this file");
+MODULE_PARM_DESC(trace, "append host-global log lines to this file");
 static unsigned int selftest;
 module_param(selftest, uint, 0444);
 MODULE_PARM_DESC(selftest, "run the world-switch self-test for this many seconds at load");
 static unsigned int selftest_cpus = 1;
 module_param(selftest_cpus, uint, 0444);
+static unsigned int selftest_instances = 1;
+module_param(selftest_instances, uint, 0444);
+MODULE_PARM_DESC(selftest_instances, "concurrent self-test instances at load (default 1)");
 static unsigned int selftest_spin = 20000;
 module_param(selftest_spin, uint, 0444);
 MODULE_PARM_DESC(selftest_spin, "pause iterations between the self-test's host calls");
 
-static struct file *trace_file;
+/* ---- asynchronous trace file ring (one optional global + one optional per instance) ---- */
 
-/*
- * The trace file's lines go through a ring to a thread of their own, whatever the caller's context: bh_log never
- * writes the file itself. It did when the caller could sleep, and the callers that can are host calls (the loader's
- * CPU_START turns interrupts and preemption on around bh_cpu_start) and a hosted CPU's thread before it enters the
- * foreign world. The file is on the Windows side (9p), where a write is two round trips to the host: half a second in
- * the self-test, and in run 20261207-162831 for good, because another hosted CPU was waiting for the caller in XNU's
- * rendezvous with interrupts off (docs/research/2026-12-08-cpu-wedge-cross-world-deadlock.md). The thread keeps off
- * the Linux CPUs that hosted CPUs run on (trace_keep_off_hosted), writes each line as it comes, so that the last
- * lines before a crash of the VM still reach the Windows side, and says how many lines a full ring lost.
- */
 #define TRACE_RING 256
-static char trace_ring[TRACE_RING][240];
-static unsigned int trace_head, trace_tail;
-static unsigned long trace_lost;		/* lines a full ring refused since the thread last looked */
-static DEFINE_SPINLOCK(trace_ring_lock);
-static struct task_struct *trace_task;
 
-static void trace_write(const char *s)
+struct bh_trace {
+	struct file *file;
+	struct task_struct *task;
+	spinlock_t lock;
+	char ring[TRACE_RING][240];
+	unsigned int head, tail;
+	unsigned long lost;
+};
+
+static struct bh_trace *global_trace;
+
+static void trace_write_line(struct file *f, const char *s)
 {
-	loff_t pos = i_size_read(file_inode(trace_file));
+	loff_t pos = i_size_read(file_inode(f));
 
-	kernel_write(trace_file, s, strlen(s), &pos);
-	kernel_write(trace_file, "\n", 1, &pos);
+	kernel_write(f, s, strlen(s), &pos);
+	kernel_write(f, "\n", 1, &pos);
 }
 
-/* Run where no hosted CPU does: such a Linux CPU is in the foreign world, and what waits on its run queue waits. */
 static void trace_keep_off_hosted(struct cpumask *mask)
 {
 	bh_cpu_hosted(mask);
@@ -90,8 +87,9 @@ static void trace_keep_off_hosted(struct cpumask *mask)
 		set_cpus_allowed_ptr(current, mask);
 }
 
-static int trace_thread(void *unused)
+static int trace_thread(void *arg)
 {
+	struct bh_trace *tr = arg;
 	char line[240];
 	unsigned long flags, lost;
 	cpumask_var_t mask;
@@ -99,17 +97,17 @@ static int trace_thread(void *unused)
 
 	for (;;) {
 		set_current_state(TASK_INTERRUPTIBLE);
-		spin_lock_irqsave(&trace_ring_lock, flags);
-		got = trace_tail != trace_head;
-		lost = trace_lost;
-		trace_lost = 0;
+		spin_lock_irqsave(&tr->lock, flags);
+		got = tr->tail != tr->head;
+		lost = tr->lost;
+		tr->lost = 0;
 		if (got) {
-			memcpy(line, trace_ring[trace_tail % TRACE_RING], sizeof(line));
-			trace_tail++;
+			memcpy(line, tr->ring[tr->tail % TRACE_RING], sizeof(line));
+			tr->tail++;
 		}
-		spin_unlock_irqrestore(&trace_ring_lock, flags);
+		spin_unlock_irqrestore(&tr->lock, flags);
 		if (!got && !lost) {
-			if (kthread_should_stop())	/* only once the ring is empty: the stop drains it */
+			if (kthread_should_stop())
 				break;
 			schedule();
 			continue;
@@ -118,10 +116,10 @@ static int trace_thread(void *unused)
 		if (have_mask)
 			trace_keep_off_hosted(mask);
 		if (got)
-			trace_write(line);
+			trace_write_line(tr->file, line);
 		if (lost) {
 			snprintf(line, sizeof(line), "trace: %lu line(s) lost here: the ring was full", lost);
-			trace_write(line);
+			trace_write_line(tr->file, line);
 		}
 	}
 	__set_current_state(TASK_RUNNING);
@@ -130,41 +128,72 @@ static int trace_thread(void *unused)
 	return 0;
 }
 
-/* The end of the trace file: the thread writes what the ring still holds, then the file is closed. */
-static void trace_stop(void)
+struct bh_trace *bh_trace_start(const char *path, const char *thread_name)
 {
-	struct task_struct *t = trace_task;
+	struct bh_trace *tr;
+	struct file *f;
 
-	if (t) {
-		kthread_stop(t);
-		trace_task = NULL;	/* after the stop: a line logged meanwhile is still written */
+	if (!path || !*path)
+		return NULL;
+	f = filp_open(path, O_WRONLY | O_CREAT | O_APPEND | O_LARGEFILE, 0644);
+	if (IS_ERR(f))
+		return NULL;
+	tr = kzalloc(sizeof(*tr), GFP_KERNEL);
+	if (!tr) {
+		filp_close(f, NULL);
+		return NULL;
 	}
-	if (trace_file)
-		filp_close(trace_file, NULL);
-	trace_file = NULL;
+	spin_lock_init(&tr->lock);
+	tr->file = f;
+	tr->task = kthread_run(trace_thread, tr, "%s", thread_name);
+	if (IS_ERR(tr->task)) {
+		filp_close(f, NULL);
+		kfree(tr);
+		return NULL;
+	}
+	return tr;
 }
 
-/* One line to the kernel log, and to the trace file when there is one. Never sleeps, from any context but an NMI. */
-void bh_log(const char *s)
+void bh_trace_stop(struct bh_trace *tr)
+{
+	if (!tr)
+		return;
+	if (tr->task)
+		kthread_stop(tr->task);
+	if (tr->file)
+		filp_close(tr->file, NULL);
+	kfree(tr);
+}
+
+static void trace_push(struct bh_trace *tr, const char *s)
 {
 	unsigned long flags;
 
-	pr_info(BH_NAME ": %s\n", s);
-	if (!trace_task)
+	if (!tr || !READ_ONCE(tr->task))
 		return;
-	spin_lock_irqsave(&trace_ring_lock, flags);
-	if (trace_head - trace_tail < TRACE_RING) {
-		strscpy(trace_ring[trace_head % TRACE_RING], s, sizeof(trace_ring[0]));
-		trace_head++;
+	spin_lock_irqsave(&tr->lock, flags);
+	if (tr->head - tr->tail < TRACE_RING) {
+		strscpy(tr->ring[tr->head % TRACE_RING], s, sizeof(tr->ring[0]));
+		tr->head++;
 	} else {
-		trace_lost++;
+		tr->lost++;
 	}
-	spin_unlock_irqrestore(&trace_ring_lock, flags);
-	wake_up_process(trace_task);
+	spin_unlock_irqrestore(&tr->lock, flags);
+	wake_up_process(tr->task);
+}
+
+void bh_log(struct bh_instance *inst, const char *s)
+{
+	const char *prefix = (inst && inst->name[0]) ? inst->name : BH_NAME;
+	struct bh_trace *tr = (inst && READ_ONCE(inst->trace)) ? READ_ONCE(inst->trace) : READ_ONCE(global_trace);
+
+	pr_info("%s: %s\n", prefix, s);
+	if (tr)
+		trace_push(tr, s);
 }
 EXPORT_SYMBOL(bh_log);
 
-void bh_logf(const char *fmt, ...)
+void bh_logf(struct bh_instance *inst, const char *fmt, ...)
 {
 	char buf[256];
 	va_list ap;
@@ -172,17 +201,17 @@ void bh_logf(const char *fmt, ...)
 	va_start(ap, fmt);
 	vscnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
-	bh_log(buf);
+	bh_log(inst, buf);
 }
 EXPORT_SYMBOL(bh_logf);
 
-/* Console output from a foreign CPU's host call: to dmesg immediately, and queued for the trace file.
- * Interrupts are NOT enabled here (the world switch is mid-transition), so the file write is deferred to the work item. */
-void bh_console(const char *s)
+void bh_console(struct bh_instance *inst, const char *s)
 {
-	bh_log(s);
+	bh_log(inst, s);
 }
 EXPORT_SYMBOL(bh_console);
+
+/* ---- host facts, files, disks, random, clock ---- */
 
 bh_u64 bh_tsc_hz(void)
 {
@@ -219,7 +248,6 @@ void *bh_file_open(const char *path, int writable, bh_u64 *size)
 
 	if (IS_ERR(f))
 		return NULL;
-	/* the mapping's host: the file itself, or for a block device its bdev inode (the device node's own size is 0) */
 	if (size)
 		*size = i_size_read(f->f_mapping->host);
 	return f;
@@ -247,18 +275,12 @@ void bh_file_close(void *f)
 }
 EXPORT_SYMBOL(bh_file_close);
 
-/*
- * The guest's disk, past Linux's page cache (O_DIRECT). The guest keeps its own cache of what it reads, and a second
- * copy in Linux only takes the host's memory: 7 to 14 GiB of it in one boot of macOS before this (2026-12-12). The
- * guest's memory is not memory Linux can do I/O on (the reservation has no struct page), so a transfer goes through
- * one buffer of the disk's own; that copy takes the place of the one the page cache made.
- */
-#define BH_DISK_BUF	(1UL << 20)	/* a multiple of any block size */
+#define BH_DISK_BUF	(1UL << 20)
 
 struct bh_disk {
 	struct file *f;
 	u8 *buf;
-	struct mutex lock;	/* the buffer's: one transfer at a time */
+	struct mutex lock;
 };
 
 void *bh_disk_open(const char *path, int writable, bh_u64 *size, int *direct)
@@ -277,14 +299,13 @@ void *bh_disk_open(const char *path, int writable, bh_u64 *size, int *direct)
 	mutex_init(&d->lock);
 	d->f = filp_open(path, flags | O_DIRECT, 0);
 	dio = !IS_ERR(d->f);
-	if (!dio)	/* a file system without direct I/O: through the page cache, and the caller is told */
+	if (!dio)
 		d->f = filp_open(path, flags, 0);
 	if (IS_ERR(d->f)) {
 		vfree(d->buf);
 		kfree(d);
 		return NULL;
 	}
-	/* the mapping's host: the file itself, or for a block device its bdev inode (the device node's own size is 0) */
 	if (size)
 		*size = i_size_read(d->f->f_mapping->host);
 	if (direct)
@@ -337,12 +358,6 @@ long bh_disk_sync(void *disk)
 }
 EXPORT_SYMBOL(bh_disk_sync);
 
-/*
- * macOS's TRIM. A block device (the user's VHDX, attached bare): blkdev_issue_discard, which itself counts a device that
- * turns the discard down as done (block/blk-lib.c:85-103); one that takes no discard at all, as a dm-snapshot of the
- * golden image, is left alone (bdev_max_discard_sectors 0, include/linux/blkdev.h:1416). A file: a hole
- * (FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE); a file system without holes keeps the data.
- */
 long bh_disk_discard(void *disk, bh_u64 off, bh_u64 len)
 {
 	struct bh_disk *d = disk;
@@ -396,24 +411,16 @@ void bh_wallclock(bh_u64 *sec, bh_u64 *nsec)
 }
 EXPORT_SYMBOL(bh_wallclock);
 
+/* ---- module init / exit ---- */
+
 static int __init bh_init(void)
 {
 	int err;
 
-	if (trace) {
-		trace_file = filp_open(trace, O_WRONLY | O_CREAT | O_APPEND | O_LARGEFILE, 0644);
-		if (IS_ERR(trace_file))
-			trace_file = NULL;
-		if (trace_file) {
-			trace_task = kthread_run(trace_thread, NULL, BH_NAME "-trace");
-			if (IS_ERR(trace_task)) {
-				trace_task = NULL;
-				filp_close(trace_file, NULL);
-				trace_file = NULL;
-			}
-		}
-	}
-	bh_logf("beringia_host %d loading, instance %d (tsc %llu Hz)", BH_VERSION, BERINGIA_INSTANCE, bh_tsc_hz());
+	if (trace && *trace)
+		global_trace = bh_trace_start(trace, BH_NAME "-trace");
+	bh_logf(NULL, "beringia_host %d loading (dynamic multi-instance, max %u, tsc %llu Hz)",
+		BH_VERSION, BERINGIA_MAX_INSTANCES, bh_tsc_hz());
 	err = bh_world_init();
 	if (err)
 		goto out;
@@ -424,65 +431,38 @@ static int __init bh_init(void)
 	if (err)
 		goto out_cpu;
 	if (selftest) {
-		err = bh_selftest(selftest, selftest_cpus, selftest_spin);
+		if (selftest_instances > 1)
+			err = bh_selftest_multi(selftest_instances, selftest_cpus, selftest, selftest_spin);
+		else
+			err = bh_selftest(selftest, selftest_cpus, selftest_spin);
 		if (err)
 			goto out_mem;
 	}
-	err = bh_input_init();
+	err = bh_ctl_init();
 	if (err)
 		goto out_mem;
-	err = bh_net_init();
-	if (err)
-		goto out_input;
-	err = bh_chan_init();
-	if (err)
-		goto out_net;
-	err = bh_audio_init();
-	if (err)
-		goto out_chan;
-	err = bh_gpu_init();
-	if (err)
-		goto out_audio;
-	err = bh_fs_init();
-	if (err)
-		goto out_gpu;
 	return 0;
-out_gpu:
-	bh_gpu_exit();
-out_audio:
-	bh_audio_exit();
-out_chan:
-	bh_chan_exit();
-out_net:
-	bh_net_exit();
-out_input:
-	bh_input_exit();
 out_mem:
 	bh_mem_exit();
 out_cpu:
 	bh_cpu_exit();
 out:
-	trace_stop();
+	bh_trace_stop(global_trace);
+	global_trace = NULL;
 	return err;
 }
 
 static void __exit bh_exit(void)
 {
-	bh_cpu_stop_all();
+	bh_ctl_exit();
 	bh_cpu_exit();
-	bh_fb_unpublish();	/* normally the loader's job; never leave the device pointing at unmapped memory */
-	bh_fs_exit();
-	bh_gpu_exit();		/* no daemon is left (its open file holds the module), nor a host call to come */
-	bh_audio_exit();
-	bh_chan_exit();
-	bh_net_exit();
-	bh_input_exit();
 	bh_mem_exit();
-	bh_log("beringia_host unloaded");
-	trace_stop();
+	bh_log(NULL, "beringia_host unloaded");
+	bh_trace_stop(global_trace);
+	global_trace = NULL;
 }
 
 module_init(bh_init);
 module_exit(bh_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Beringia: host side of a hosted x86_64 XNU");
+MODULE_DESCRIPTION("Beringia: dynamic multi-instance host for hosted x86_64 XNU");

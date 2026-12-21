@@ -19,7 +19,53 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
-#include "protos.h"
+#include "internal.h"
+
+static struct bh_instance test_inst;
+
+int bh_dev_register(struct bh_instance *inst, struct bh_dev *d, unsigned int slot,
+		    const struct file_operations *fops, const struct attribute_group **groups,
+		    const char *test_name, umode_t test_mode)
+{
+	int err;
+
+	d->inst = inst;
+	d->slot = slot;
+	d->misc.minor = MISC_DYNAMIC_MINOR;
+	d->misc.name = test_name;
+	d->misc.fops = fops;
+	d->misc.groups = groups;
+	d->misc.mode = test_mode;
+	err = misc_register(&d->misc);
+	if (!err)
+		d->registered = true;
+	return err;
+}
+
+void bh_dev_unregister(struct bh_dev *d)
+{
+	if (!d || !d->registered)
+		return;
+	d->registered = false;
+	misc_deregister(&d->misc);
+}
+
+struct bh_instance *bh_dev_open_inst(struct inode *inode, struct file *file)
+{
+	struct bh_dev *d = container_of(file->private_data, struct bh_dev, misc);
+
+	return d->inst;
+}
+
+struct bh_instance *bh_dev_sysfs_inst(struct device *dev)
+{
+	struct miscdevice *m = dev_get_drvdata(dev);
+	struct bh_dev *d = m ? container_of(m, struct bh_dev, misc) : NULL;
+
+	return d ? d->inst : NULL;
+}
+
+void bh_inst_put(struct bh_instance *inst) {}
 
 #define G_RING  65536
 #define G_CALL  4096
@@ -69,7 +115,7 @@ static long hc_write(const void *buf, unsigned long len)
 	long r;
 
 	local_irq_save(flags);
-	r = bh_chan_write(buf, len);
+	r = bh_chan_write(&test_inst, buf, len);
 	local_irq_restore(flags);
 	return r;
 }
@@ -80,7 +126,7 @@ static long hc_read(void *buf, unsigned long size)
 	long r;
 
 	local_irq_save(flags);
-	r = bh_chan_read(buf, size);
+	r = bh_chan_read(&test_inst, buf, size);
 	local_irq_restore(flags);
 	return r;
 }
@@ -361,7 +407,7 @@ static int __init chantest_init(void)
 	err = -ENOMEM;
 	if (!g.rx.buf || !g.tx.buf || !g.page)
 		goto fail;
-	err = bh_chan_init();
+	err = bh_chan_init(&test_inst);
 	if (err)
 		goto fail;
 	err = misc_register(&g_dev);
@@ -378,7 +424,8 @@ static int __init chantest_init(void)
 fail_dev:
 	misc_deregister(&g_dev);
 fail_chan:
-	bh_chan_exit();
+	bh_chan_exit(&test_inst);
+	bh_chan_free(&test_inst);
 fail:
 	kfree(g.rx.buf);
 	kfree(g.tx.buf);
@@ -390,7 +437,8 @@ static void __exit chantest_exit(void)
 {
 	kthread_stop(g.thread);
 	misc_deregister(&g_dev);
-	bh_chan_exit();
+	bh_chan_exit(&test_inst);
+	bh_chan_free(&test_inst);
 	kfree(g.rx.buf);
 	kfree(g.tx.buf);
 	kfree(g.page);

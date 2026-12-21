@@ -177,8 +177,8 @@ void bh_tidt_other(void);
 /* world.c */
 long bh_world_dispatch(struct bh_world *w);            /* a host call, in the Linux world */
 int bh_world_init(void);                               /* IDTs; checks the CPU */
-/* Run foreign CPU index from st until the run ends; called on the CPU thread. */
-long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi, long (*fn)(int, unsigned long, unsigned long, unsigned long));
+/* Run world slot wslot from st until the run ends; called on the CPU thread. */
+long bh_world_run(int wslot, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi);
 /* Install a foreign IDT for the first entry (default: the boot IDT); IST1 stack top for the boot TSS (0: 64 bytes
  * below its IST2, the world's own NMI stack). */
 void bh_world_set_entry_idt(struct bh_world *w, void *idt, unsigned int limit, u64 ist1);

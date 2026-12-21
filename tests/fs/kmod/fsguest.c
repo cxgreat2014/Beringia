@@ -32,8 +32,54 @@ static u8 *g_tx, *g_rx;
 static unsigned int g_id;
 static bool g_open;
 
+static struct bh_instance test_inst;
+
+int bh_dev_register(struct bh_instance *inst, struct bh_dev *d, unsigned int slot,
+		    const struct file_operations *fops, const struct attribute_group **groups,
+		    const char *test_name, umode_t test_mode)
+{
+	int err;
+
+	d->inst = inst;
+	d->slot = slot;
+	d->misc.minor = MISC_DYNAMIC_MINOR;
+	d->misc.name = test_name;
+	d->misc.fops = fops;
+	d->misc.groups = groups;
+	d->misc.mode = test_mode;
+	err = misc_register(&d->misc);
+	if (!err)
+		d->registered = true;
+	return err;
+}
+
+void bh_dev_unregister(struct bh_dev *d)
+{
+	if (!d || !d->registered)
+		return;
+	d->registered = false;
+	misc_deregister(&d->misc);
+}
+
+struct bh_instance *bh_dev_open_inst(struct inode *inode, struct file *file)
+{
+	struct bh_dev *d = container_of(file->private_data, struct bh_dev, misc);
+
+	return d->inst;
+}
+
+struct bh_instance *bh_dev_sysfs_inst(struct device *dev)
+{
+	struct miscdevice *m = dev_get_drvdata(dev);
+	struct bh_dev *d = m ? container_of(m, struct bh_dev, misc) : NULL;
+
+	return d ? d->inst : NULL;
+}
+
+void bh_inst_put(struct bh_instance *inst) {}
+
 /* native/linux/host/fs.c logs through the host module's bh_logf; here, the kernel log */
-void bh_logf(const char *fmt, ...)
+void bh_logf(struct bh_instance *inst, const char *fmt, ...)
 {
 	va_list ap;
 
@@ -50,7 +96,7 @@ static void g_kick_if_sleeping(void)
 	smp_mb();
 	if (READ_ONCE(g_hdr->host_sleeping)) {
 		local_irq_save(flags);
-		bh_fs_kick(g_id);
+		bh_fs_kick(&test_inst, g_id);
 		local_irq_restore(flags);
 	}
 }
@@ -76,7 +122,7 @@ static int g_open_fn(struct inode *inode, struct file *file)
 	g_tx = (u8 *)g_hdr + 4096;
 	g_rx = g_tx + G_DATA;
 	local_irq_save(flags);
-	r = bh_fs_open(g_hdr, G_RING, &g_id);
+	r = bh_fs_open(&test_inst, g_hdr, G_RING, &g_id);
 	local_irq_restore(flags);
 	if (r) {
 		vfree(g_hdr);
@@ -95,7 +141,7 @@ static int g_release(struct inode *inode, struct file *file)
 
 	mutex_lock(&g_open_lock);
 	local_irq_save(flags);
-	bh_fs_close(g_id);
+	bh_fs_close(&test_inst, g_id);
 	local_irq_restore(flags);
 	vfree(g_hdr);                   /* the host does not touch it after bh_fs_close */
 	g_hdr = NULL;
@@ -205,13 +251,14 @@ static struct miscdevice g_dev = {
 
 static int __init fstest_init(void)
 {
-	int err = bh_fs_init();
+	int err = bh_fs_init(&test_inst);
 
 	if (err)
 		return err;
 	err = misc_register(&g_dev);
 	if (err) {
-		bh_fs_exit();
+		bh_fs_exit(&test_inst);
+		bh_fs_free(&test_inst);
 		return err;
 	}
 	pr_info("beringia_fstest: /dev/%s (the server's end) and /dev/beringia-fs-guest (the stand-in kext's)\n",
@@ -222,7 +269,8 @@ static int __init fstest_init(void)
 static void __exit fstest_exit(void)
 {
 	misc_deregister(&g_dev);
-	bh_fs_exit();
+	bh_fs_exit(&test_inst);
+	bh_fs_free(&test_inst);
 }
 
 module_init(fstest_init);

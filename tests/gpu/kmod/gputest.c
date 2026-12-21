@@ -27,13 +27,56 @@
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
-#include <beringia/host.h>
+#include "internal.h"
 #include <beringia/abi.h>
 #include "beringia/ring.h"
 #include "gputest.h"
 
-int bh_gpu_init(void);          /* native/linux/host/internal.h's, for native/linux/host/gpu.c's own module */
-void bh_gpu_exit(void);
+static struct bh_instance test_inst;
+
+int bh_dev_register(struct bh_instance *inst, struct bh_dev *d, unsigned int slot,
+		    const struct file_operations *fops, const struct attribute_group **groups,
+		    const char *test_name, umode_t test_mode)
+{
+	int err;
+
+	d->inst = inst;
+	d->slot = slot;
+	d->misc.minor = MISC_DYNAMIC_MINOR;
+	d->misc.name = test_name;
+	d->misc.fops = fops;
+	d->misc.groups = groups;
+	d->misc.mode = test_mode;
+	err = misc_register(&d->misc);
+	if (!err)
+		d->registered = true;
+	return err;
+}
+
+void bh_dev_unregister(struct bh_dev *d)
+{
+	if (!d || !d->registered)
+		return;
+	d->registered = false;
+	misc_deregister(&d->misc);
+}
+
+struct bh_instance *bh_dev_open_inst(struct inode *inode, struct file *file)
+{
+	struct bh_dev *d = container_of(file->private_data, struct bh_dev, misc);
+
+	return d->inst;
+}
+
+struct bh_instance *bh_dev_sysfs_inst(struct device *dev)
+{
+	struct miscdevice *m = dev_get_drvdata(dev);
+	struct bh_dev *d = m ? container_of(m, struct bh_dev, misc) : NULL;
+
+	return d ? d->inst : NULL;
+}
+
+void bh_inst_put(struct bh_instance *inst) {}
 
 struct gring {
 	struct list_head link;
@@ -58,7 +101,7 @@ static volatile unsigned int g_pending;
 static atomic_long_t g_count;       /* GPU events taken */
 static DECLARE_WAIT_QUEUE_HEAD(g_wq);
 
-void *bh_phys(bh_u64 pa, bh_u64 len)
+void *bh_phys(struct bh_instance *inst, bh_u64 pa, bh_u64 len)
 {
 	struct gring *r;
 	unsigned long flags;
@@ -79,7 +122,7 @@ void *bh_phys(bh_u64 pa, bh_u64 len)
 
 /* What XNU's interrupt path does with BERINGIA_PENDING_DEVICE (take the word with an exchange, call the handler of
  * each bit) and what the kext's GPU handler does (wake the waiters, who look at their rings). */
-void bh_kick(int cpu)
+void bh_kick(struct bh_instance *inst, int cpu)
 {
 	if (!(__atomic_exchange_n(&g_pending, 0, __ATOMIC_SEQ_CST) & 1))
 		return;
@@ -89,7 +132,7 @@ void bh_kick(int cpu)
 	}
 }
 
-void bh_logf(const char *fmt, ...)
+void bh_logf(struct bh_instance *inst, const char *fmt, ...)
 {
 	char buf[256];
 	va_list ap;
@@ -151,7 +194,7 @@ static int g_release(struct inode *inode, struct file *file)
 
 	if (r) {
 		local_irq_save(flags);
-		ret = bh_gpu_close(r->id);
+		ret = bh_gpu_close(&test_inst, r->id);
 		local_irq_restore(flags);
 		if (ret)
 			pr_warn("beringia9: closing ring %u: %ld\n", r->id, ret);
@@ -200,7 +243,7 @@ static long g_make(struct gfile *f, struct gputest_open __user *arg)
 	spin_unlock_irqrestore(&g_lock, flags);
 	/* the loader's BERINGIA_CALL_GPU_OPEN: in a host call, interrupts off */
 	local_irq_save(flags);
-	ret = bh_gpu_open(r->pa, r->size, o.flags, 0, &id);	/* no state word: no process maps the stand-in's rings */
+	ret = bh_gpu_open(&test_inst, r->pa, r->size, o.flags, 0, &id);	/* no state word: no process maps the stand-in's rings */
 	local_irq_restore(flags);
 	o.ring_size = r->size;
 	o.id = id;
@@ -230,7 +273,7 @@ static long g_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		if (!f->ring)
 			return -EINVAL;
 		local_irq_save(flags);
-		ret = bh_gpu_kick(f->ring->id);
+		ret = bh_gpu_kick(&test_inst, f->ring->id);
 		local_irq_restore(flags);
 		return ret;
 	}
@@ -309,14 +352,21 @@ static struct miscdevice g_dev = {
 
 static int __init g_init(void)
 {
-	int err = bh_gpu_init();
+	int err = bh_event_init(&test_inst);
 
 	if (err)
 		return err;
-	bh_device_events_attach(&g_events, &g_pending, 1, 0);
+	err = bh_gpu_init(&test_inst);
+	if (err) {
+		bh_event_free(&test_inst);
+		return err;
+	}
+	bh_device_events_attach(&test_inst, &g_events, &g_pending, 1, 0);
 	err = misc_register(&g_dev);
 	if (err) {
-		bh_gpu_exit();
+		bh_gpu_exit(&test_inst);
+		bh_gpu_free(&test_inst);
+		bh_event_free(&test_inst);
 		return err;
 	}
 	pr_info("beringia9: /dev/beringia-gpu9 and its guest stand-in /dev/beringia-gpu9-guest\n");
@@ -328,12 +378,14 @@ static void __exit g_exit(void)
 	struct gring *r, *n;
 
 	misc_deregister(&g_dev);        /* no file of it is open: they hold the module */
-	bh_gpu_reset();
+	bh_gpu_reset(&test_inst);
 	list_for_each_entry_safe(r, n, &g_rings, link) {
 		cancel_delayed_work_sync(&r->free_work);
 		g_free(r);
 	}
-	bh_gpu_exit();
+	bh_gpu_exit(&test_inst);
+	bh_gpu_free(&test_inst);
+	bh_event_free(&test_inst);
 }
 
 module_init(g_init);

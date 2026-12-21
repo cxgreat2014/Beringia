@@ -1,32 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * /dev/beringia-chan: the console channel, one byte stream between a Linux process and the foreign kernel (ADR 0008,
- * "Stage 1 interface"). The foreign kernel's end is a host call each way (bh_chan_write: its bytes for Linux;
- * bh_chan_read: Linux's bytes for it), made by its channel driver (native/macos/kexts/BeringiaChannel); what the bytes mean is
- * user space's business at both ends (tools/beringia).
- *
- * Two rings of CHAN_RING bytes, one each way, under one spinlock: the host calls run with interrupts off and never
- * sleep. Linux's read and write go through a bounce page outside the lock, and sleep while their ring is empty or full.
- * Nothing is dropped while both ends are there: a full ring holds its writer back (-EAGAIN to the foreign kernel, a
- * sleep or EAGAIN for Linux). With no Linux process holding the device, the foreign kernel's bytes are taken and
- * dropped, like a line nobody listens on.
- *
- * One process holds the device at a time (EBUSY), a multiplexer when there are several users (tools/beringia).
- *
- * Resets. Either end restarts on its own: a Linux process opens or closes the device; the foreign kernel's user of
- * the channel opens or closes its end, which its driver reports as bh_chan_write(NULL, 0). A restart empties both rings
- * and tells the other end, once, by failing its next read or write with ECONNRESET. Until it has been told, the other
- * end's writes are refused with that error too, so every byte after a reset belongs to the new stream: neither side
- * needs a way to find the start of a message in the middle of one.
- *
- * Hangup. bh_chan_hangup, when the run ends: Linux's reads return 0 and its writes EPIPE, so a process holding the
- * device lets go of it (and of the module) on its own.
- *
- * /sys/class/misc/beringia-chan/stats: queued bytes each way, totals, resets, the bytes dropped with nobody listening.
- * Instance N's device is /dev/beringia-chanN (docs/adr/0009-two-instances.md); its state is this file's statics.
+ * /dev/beringia/<N>/chan: per-instance console channel byte stream between Linux and the foreign kernel (ADR 0008, ADR 0019).
+ * Sysfs stats: /sys/class/beringia/beringia<N>-chan/stats.
  */
 #include <linux/fs.h>
-#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/poll.h>
@@ -38,34 +15,33 @@
 #include "internal.h"
 
 #ifndef BH_CHAN_NAME
-#define BH_CHAN_NAME    BH_DEV_NAME("beringia-chan")       /* instance N: beringia-chanN (internal.h) */
+#define BH_CHAN_NAME    "beringia-chan"
 #endif
-#define CHAN_RING       (64 * 1024)     /* each way; a power of two: head and tail run free */
-#define CHAN_CALL_MAX   4096            /* one host call moves at most a page (abi.h) */
+#define CHAN_RING       (64 * 1024)
+#define CHAN_CALL_MAX   4096
 
 struct chan_ring {
 	u8 *buf;
-	unsigned int head, tail;        /* head - tail bytes queued */
+	unsigned int head, tail;
 };
 
 struct bh_chan {
-	spinlock_t lock;                /* rings and state; taken in the host-call context, interrupts off */
+	struct bh_instance *inst;
+	spinlock_t lock;
 	struct chan_ring to_guest, to_linux;
-	bool open;                      /* a Linux process holds the device */
-	bool linux_reset;               /* Linux's next read or write fails with ECONNRESET */
-	bool guest_reset;               /* the foreign kernel's next host call fails with ECONNRESET */
-	bool hung_up;                   /* the run ended */
-	unsigned int gen;               /* counts resets: a read that copied out across one does not consume */
+	bool open;
+	bool linux_reset;
+	bool guest_reset;
+	bool hung_up;
+	unsigned int gen;
 	u64 bytes_to_guest, bytes_to_linux, resets_linux, resets_guest, dropped;
-	u64 guest_calls;                /* host calls of the foreign kernel's end: its driver is there (the first is its probe) */
-	wait_queue_head_t wq;           /* Linux's readers and writers */
-	struct mutex io;                /* one Linux read or write at a time: the bounce page */
+	u64 guest_calls;
+	wait_queue_head_t wq;
+	struct mutex io;
 	u8 *bounce;
 	bool published;
-	struct miscdevice misc;
+	struct bh_dev dev;
 };
-
-static struct bh_chan chan0;
 
 static unsigned int ring_used(const struct chan_ring *r)
 {
@@ -94,7 +70,6 @@ static void ring_peek(const struct chan_ring *r, u8 *dst, unsigned int n)
 	memcpy(dst + first, r->buf, n - first);
 }
 
-/* Both directions start empty: a reset of either end. Lock held. */
 static void chan_clear(struct bh_chan *c)
 {
 	c->to_guest.head = c->to_guest.tail = 0;
@@ -102,17 +77,15 @@ static void chan_clear(struct bh_chan *c)
 	c->gen++;
 }
 
-/* ---- the foreign kernel's end: host calls, interrupts off, never sleeping ---- */
+/* ---- foreign kernel end: host calls (interrupts off, never sleeping) ---- */
 
-/* Bytes from the foreign kernel for Linux: how many were taken, -EAGAIN when Linux's ring is full, -ECONNRESET once
- * after Linux's end restarted (nothing is taken until then). buf NULL and len 0: the foreign kernel's end restarted. */
-long bh_chan_write(const void *buf, unsigned long len)
+long bh_chan_write(struct bh_instance *inst, const void *buf, unsigned long len)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_chan *c = inst ? inst->chan : NULL;
 	unsigned long flags;
 	long ret;
 
-	if (!c->published)
+	if (!c || !READ_ONCE(c->published))
 		return -ENODEV;
 	if (len > CHAN_CALL_MAX)
 		return -EINVAL;
@@ -120,7 +93,7 @@ long bh_chan_write(const void *buf, unsigned long len)
 	c->guest_calls++;
 	if (!buf && !len) {
 		chan_clear(c);
-		c->guest_reset = false;         /* a pending reset from Linux is part of this one */
+		c->guest_reset = false;
 		c->linux_reset = c->open;
 		c->resets_guest++;
 		ret = 0;
@@ -133,7 +106,7 @@ long bh_chan_write(const void *buf, unsigned long len)
 		ret = -EPIPE;
 	} else if (!c->open) {
 		c->dropped += len;
-		ret = len;
+		ret = (long)len;
 	} else {
 		unsigned int n = min_t(unsigned long, len, ring_free(&c->to_linux));
 
@@ -150,17 +123,15 @@ long bh_chan_write(const void *buf, unsigned long len)
 		wake_up_interruptible(&c->wq);
 	return ret;
 }
-EXPORT_SYMBOL(bh_chan_write);
+BH_EXPORT_SYMBOL(bh_chan_write);
 
-/* Linux's bytes for the foreign kernel, at most size into buf: how many (0: none waits), -ECONNRESET once after
- * Linux's end restarted. */
-long bh_chan_read(void *buf, unsigned long size)
+long bh_chan_read(struct bh_instance *inst, void *buf, unsigned long size)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_chan *c = inst ? inst->chan : NULL;
 	unsigned long flags;
 	long ret;
 
-	if (!c->published)
+	if (!c || !READ_ONCE(c->published))
 		return -ENODEV;
 	if (size > CHAN_CALL_MAX || (!buf && size))
 		return -EINVAL;
@@ -179,18 +150,17 @@ long bh_chan_read(void *buf, unsigned long size)
 	}
 	spin_unlock_irqrestore(&c->lock, flags);
 	if (ret > 0)
-		wake_up_interruptible(&c->wq);  /* room for Linux's writer */
+		wake_up_interruptible(&c->wq);
 	return ret;
 }
-EXPORT_SYMBOL(bh_chan_read);
+BH_EXPORT_SYMBOL(bh_chan_read);
 
-/* The run ended: Linux's end sees end of file, and the holder of the device lets it go. Any context. */
-void bh_chan_hangup(void)
+void bh_chan_hangup(struct bh_instance *inst)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_chan *c = inst ? inst->chan : NULL;
 	unsigned long flags;
 
-	if (!c->published)
+	if (!c || !READ_ONCE(c->published))
 		return;
 	spin_lock_irqsave(&c->lock, flags);
 	c->hung_up = true;
@@ -198,16 +168,22 @@ void bh_chan_hangup(void)
 	spin_unlock_irqrestore(&c->lock, flags);
 	wake_up_interruptible(&c->wq);
 }
-EXPORT_SYMBOL(bh_chan_hangup);
+BH_EXPORT_SYMBOL(bh_chan_hangup);
 
-/* ---- Linux's end: the device ---- */
+/* ---- Linux end: the device ---- */
 
 static int chan_open(struct inode *inode, struct file *file)
 {
-	struct bh_chan *c = container_of(file->private_data, struct bh_chan, misc);
+	struct bh_instance *inst = bh_dev_open_inst(inode, file);
+	struct bh_chan *c;
 	unsigned long flags;
 	int err = 0;
 
+	if (!inst || !inst->chan) {
+		bh_inst_put(inst);
+		return -ENODEV;
+	}
+	c = inst->chan;
 	spin_lock_irqsave(&c->lock, flags);
 	if (c->open) {
 		err = -EBUSY;
@@ -215,14 +191,16 @@ static int chan_open(struct inode *inode, struct file *file)
 		err = -ENXIO;
 	} else {
 		c->open = true;
-		chan_clear(c);                  /* what an earlier holder left behind is not this stream's */
+		chan_clear(c);
 		c->guest_reset = true;
 		c->linux_reset = false;
 		c->resets_linux++;
 	}
 	spin_unlock_irqrestore(&c->lock, flags);
-	if (err)
+	if (err) {
+		bh_inst_put(inst);
 		return err;
+	}
 	file->private_data = c;
 	return stream_open(inode, file);
 }
@@ -235,13 +213,13 @@ static int chan_release(struct inode *inode, struct file *file)
 	spin_lock_irqsave(&c->lock, flags);
 	c->open = false;
 	chan_clear(c);
-	c->guest_reset = true;                  /* the foreign kernel's end drops what this holder had open */
+	c->guest_reset = true;
 	c->linux_reset = false;
 	spin_unlock_irqrestore(&c->lock, flags);
+	bh_inst_put(c->inst);
 	return 0;
 }
 
-/* What Linux may do now, under the lock: 1 read, 2 write; with reset or hangup both (the call reports it). */
 static int chan_ready(struct bh_chan *c)
 {
 	unsigned long flags;
@@ -278,7 +256,7 @@ static ssize_t chan_read(struct file *file, char __user *ubuf, size_t len, loff_
 		if (!reset && n)
 			ring_peek(&c->to_linux, c->bounce, n);
 		if (reset && !done)
-			c->linux_reset = false;         /* reported now; with bytes already read, by the next call */
+			c->linux_reset = false;
 		spin_unlock_irqrestore(&c->lock, flags);
 		if (reset) {
 			if (!done)
@@ -287,7 +265,7 @@ static ssize_t chan_read(struct file *file, char __user *ubuf, size_t len, loff_
 		}
 		if (!n) {
 			if (done || hup)
-				break;                  /* a hangup reads as end of file */
+				break;
 			if (file->f_flags & O_NONBLOCK) {
 				done = -EAGAIN;
 				break;
@@ -305,7 +283,7 @@ static ssize_t chan_read(struct file *file, char __user *ubuf, size_t len, loff_
 			break;
 		}
 		spin_lock_irqsave(&c->lock, flags);
-		if (c->gen == gen)              /* else a reset emptied the ring meanwhile: nothing to consume */
+		if (c->gen == gen)
 			c->to_linux.tail += n;
 		spin_unlock_irqrestore(&c->lock, flags);
 		done += n;
@@ -354,7 +332,6 @@ static ssize_t chan_write(struct file *file, const char __user *ubuf, size_t len
 		done += n;
 		if (n)
 			continue;
-		/* the ring is full: the foreign kernel takes bytes when it polls (every 1 to 10 ms) */
 		if (file->f_flags & O_NONBLOCK) {
 			if (!done)
 				done = -EAGAIN;
@@ -405,12 +382,15 @@ static const struct file_operations chan_fops = {
 
 static ssize_t stats_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_instance *inst = bh_dev_sysfs_inst(dev);
+	struct bh_chan *c = inst ? inst->chan : NULL;
 	unsigned long flags;
 	unsigned int qg, ql;
 	u64 tg, tl, rl, rg, dr, gc;
 	bool open, hup;
 
+	if (!c)
+		return -ENODEV;
 	spin_lock_irqsave(&c->lock, flags);
 	qg = ring_used(&c->to_guest);
 	ql = ring_used(&c->to_linux);
@@ -435,11 +415,17 @@ static struct attribute *chan_attrs[] = {
 };
 ATTRIBUTE_GROUPS(chan);
 
-int bh_chan_init(void)
+int bh_chan_init(struct bh_instance *inst)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_chan *c;
 	int err;
 
+	if (!inst)
+		return -EINVAL;
+	c = kzalloc(sizeof(*c), GFP_KERNEL);
+	if (!c)
+		return -ENOMEM;
+	c->inst = inst;
 	spin_lock_init(&c->lock);
 	mutex_init(&c->io);
 	init_waitqueue_head(&c->wq);
@@ -450,35 +436,42 @@ int bh_chan_init(void)
 		err = -ENOMEM;
 		goto fail;
 	}
-	c->misc.minor = MISC_DYNAMIC_MINOR;
-	c->misc.name = BH_CHAN_NAME;
-	c->misc.fops = &chan_fops;
-	c->misc.groups = chan_groups;
-	c->misc.mode = 0600;
-	err = misc_register(&c->misc);
-	if (err)
+	inst->chan = c;
+	err = bh_dev_register(inst, &c->dev, BH_DEV_CHAN, &chan_fops, chan_groups, BH_CHAN_NAME, 0600);
+	if (err) {
+		inst->chan = NULL;
 		goto fail;
+	}
 	WRITE_ONCE(c->published, true);
 	return 0;
 fail:
 	kfree(c->to_guest.buf);
 	kfree(c->to_linux.buf);
 	kfree(c->bounce);
-	c->to_guest.buf = c->to_linux.buf = c->bounce = NULL;
+	kfree(c);
 	return err;
 }
 
-void bh_chan_exit(void)
+void bh_chan_exit(struct bh_instance *inst)
 {
-	struct bh_chan *c = &chan0;
+	struct bh_chan *c = inst ? inst->chan : NULL;
 
-	if (!c->published)
+	if (!c || !c->published)
 		return;
-	/* the foreign kernel no longer runs (its CPUs are gone before the module unloads): no host call races this */
+	bh_chan_hangup(inst);
 	WRITE_ONCE(c->published, false);
-	misc_deregister(&c->misc);
+	bh_dev_unregister(&c->dev);
+}
+
+void bh_chan_free(struct bh_instance *inst)
+{
+	struct bh_chan *c = inst ? inst->chan : NULL;
+
+	if (!c)
+		return;
 	kfree(c->to_guest.buf);
 	kfree(c->to_linux.buf);
 	kfree(c->bounce);
-	c->to_guest.buf = c->to_linux.buf = c->bounce = NULL;
+	kfree(c);
+	inst->chan = NULL;
 }

@@ -196,8 +196,9 @@ static bool hw_check(struct bh_world *w, bool last)
 		atomic_long_inc(&hw_diffs);
 		if (!(s->reported & BIT(HW_CR4))) {
 			s->reported |= BIT(HW_CR4);
-			bh_logf("cpu %llu: the foreign kernel changed CR4 in its world: %#llx -> %#llx (Linux's restored)",
-				w->index, w->l_cr4 & ~(u64)X86_CR4_UMIP, w->x_cr4);
+			bh_logf(bh_cpu_wslot_inst((int)w->index),
+				"cpu %d: the foreign kernel changed CR4 in its world: %#llx -> %#llx (Linux's restored)",
+				bh_cpu_wslot_guest((int)w->index), w->l_cr4 & ~(u64)X86_CR4_UMIP, w->x_cr4);
 		}
 	}
 	for (i = 0; i < HW_N; i++) {
@@ -216,7 +217,9 @@ static bool hw_check(struct bh_world *w, bool last)
 			err = hw_write(i, s->v[i]);
 		if (!(s->reported & BIT(i))) {
 			s->reported |= BIT(i);
-			bh_logf("cpu %llu: the foreign kernel changed %s: %#llx -> %#llx (%s)", w->index, hw_regs[i].name,
+			bh_logf(bh_cpu_wslot_inst((int)w->index),
+				"cpu %d: the foreign kernel changed %s: %#llx -> %#llx (%s)",
+				bh_cpu_wslot_guest((int)w->index), hw_regs[i].name,
 				s->v[i], now, hw_regs[i].fatal ? "cannot be repaired, ending the run" :
 				err ? "restore FAILED, ending the run" : "restored");
 		}
@@ -313,8 +316,9 @@ static bool bh_lazy_to_foreign(struct bh_lazy *lz)
 		return true;
 	rdmsrq(MSR_TSC_AUX, aux);
 	if (aux != w->l_lazy[BHW_LAZY_TSC_AUX]) {
-		bh_logf("cpu %llu: TSC_AUX on its Linux CPU is %#llx, not Linux's %#llx: something else keeps its MSRs loaded there (another hosted CPU?). A hosted CPU needs a Linux CPU of its own; ending the run",
-			w->index, aux, w->l_lazy[BHW_LAZY_TSC_AUX]);
+		bh_logf(bh_cpu_wslot_inst((int)w->index),
+			"cpu %d: TSC_AUX on its Linux CPU is %#llx, not Linux's %#llx: something else keeps its MSRs loaded there (another hosted CPU?). A hosted CPU needs a Linux CPU of its own; ending the run",
+			bh_cpu_wslot_guest((int)w->index), aux, w->l_lazy[BHW_LAZY_TSC_AUX]);
 		return false;
 	}
 	for (i = 0; i < BHW_LAZY_N; i++)
@@ -340,8 +344,9 @@ static bool bh_lazy_start(struct bh_world *w)
 	lz->urn.on_user_return = bh_lazy_on_user_return;
 	lz->foreign = false;
 	if ((w->l_lazy[BHW_LAZY_TSC_AUX] & ~0xffffULL) == BHW_TSC_AUX_MAGIC) {
-		bh_logf("cpu %llu: TSC_AUX on its Linux CPU is %#llx, a hosted CPU's: another one runs there. A hosted CPU needs a Linux CPU of its own; not started",
-			w->index, w->l_lazy[BHW_LAZY_TSC_AUX]);
+		bh_logf(bh_cpu_wslot_inst((int)w->index),
+			"cpu %d: TSC_AUX on its Linux CPU is %#llx, a hosted CPU's: another one runs there. A hosted CPU needs a Linux CPU of its own; not started",
+			bh_cpu_wslot_guest((int)w->index), w->l_lazy[BHW_LAZY_TSC_AUX]);
 		return false;
 	}
 	return bh_lazy_to_foreign(lz);
@@ -583,12 +588,12 @@ static void bh_world_redeliver(int index)
 		left += hweight32(apic->read(APIC_ISR + i * 0x10));
 	for (i = 0; i < left; i++)
 		apic->eoi();
-	bh_logf("cpu %d: vector(s)%s in service when it left the foreign world: handed to Linux's handler%s", index,
-		list, left ? ", and an EOI sent for what its handler left" : "");
+	bh_logf(bh_cpu_wslot_inst(index),
+		"cpu %d: vector(s)%s in service when it left the foreign world: handed to Linux's handler%s",
+		bh_cpu_wslot_guest(index), list, left ? ", and an EOI sent for what its handler left" : "");
 }
 
-long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
-		  long (*fn)(int, unsigned long, unsigned long, unsigned long))
+long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi)
 {
 	struct bh_world *w = &bh_worlds[index];
 	struct desc_ptr idtr, trg;
@@ -601,7 +606,7 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	w->self = (u64)w;
 	w->index = index;
 	w->tstack_top = ((u64)w->tstack + sizeof(w->tstack)) & ~15ULL;
-	w->fn = (u64)fn;
+	w->fn = 0;
 	w->start_rip = rip;
 	w->start_rsp = rsp;
 	w->start_rdi = rdi;
@@ -659,12 +664,15 @@ long bh_world_run(int index, u64 cr3, u64 rip, u64 rsp, u64 rdi, u64 rsi,
 	/* an injected NMI nobody claimed must not take a later one of Linux's */
 	w->dbg_unclaimed = max_t(s64, atomic64_xchg(&w->dbg_pending, 0), 0);
 	if (w->nmi_in || w->nmi_back)
-		bh_logf("cpu %d: %llu NMI(s) held in its host calls' switches (%llu on the way in, %llu on the way back; the last at %pS), handed to Linux with %llu self-NMI(s), %llu round trip(s) for them",
-			index, w->nmi_in + w->nmi_back, w->nmi_in, w->nmi_back, (void *)w->nmi_rip, w->nmi_handovers,
-			w->nmi_trips);
+		bh_logf(bh_cpu_wslot_inst(index),
+			"cpu %d: %llu NMI(s) held in its host calls' switches (%llu on the way in, %llu on the way back; the last at %pS), handed to Linux with %llu self-NMI(s), %llu round trip(s) for them",
+			bh_cpu_wslot_guest(index), w->nmi_in + w->nmi_back, w->nmi_in, w->nmi_back, (void *)w->nmi_rip,
+			w->nmi_handovers, w->nmi_trips);
 	if (w->dbg_done[0] || w->dbg_done[1] || w->dbg_done[2] || w->dbg_done[3] || w->dbg_unclaimed)
-		bh_logf("cpu %d: debug_hc_nmi: %llu software NMI(s) at 1, %llu at 2, %llu at 4, %llu at 8; %llu not claimed",
-			index, w->dbg_done[0], w->dbg_done[1], w->dbg_done[2], w->dbg_done[3], w->dbg_unclaimed);
+		bh_logf(bh_cpu_wslot_inst(index),
+			"cpu %d: debug_hc_nmi: %llu software NMI(s) at 1, %llu at 2, %llu at 4, %llu at 8; %llu not claimed",
+			bh_cpu_wslot_guest(index), w->dbg_done[0], w->dbg_done[1], w->dbg_done[2], w->dbg_done[3],
+			w->dbg_unclaimed);
 out:
 	preempt_enable();
 	local_irq_enable();
@@ -698,7 +706,6 @@ static void bh_world_hand_over(struct bh_world *w)
 /* A host call, in the Linux world on the CPU thread's stack, interrupts off. */
 long bh_world_dispatch(struct bh_world *w)
 {
-	long (*fn)(int, unsigned long, unsigned long, unsigned long) = (void *)w->fn;
 	bool ok = true;
 	long r;
 
@@ -713,9 +720,9 @@ long bh_world_dispatch(struct bh_world *w)
 		return BH_ABORT_VALUE;
 	if (w->nr == BH_HC_NMI) {	/* the trampoline's own: the NMIs it held on the way back went above */
 		w->nmi_trips++;
-		r = bh_stop_requested((int)w->index) ? BH_ABORT_VALUE : 0;
+		r = bh_cpu_dispatch((int)w->index, BH_HC_NMI, 0, 0);
 	} else {
-		r = fn((int)w->index, w->nr, w->a1, w->a2);
+		r = bh_cpu_dispatch((int)w->index, w->nr, w->a1, w->a2);
 	}
 	local_irq_disable();
 	if (r == BH_ABORT_VALUE)

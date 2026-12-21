@@ -1,29 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * /dev/beringia-fs: BeringiaFS's ring (docs/adr/0010-host-filesystem.md) as a byte stream for its Linux server
- * (crates/fsd, beringia-fsd). The foreign kernel's file system (native/macos/kexts/BeringiaFS) registers a ring in its own RAM
- * (bh_fs_open, from BERINGIA_CALL_FS_OPEN): requests flow guest to host in its first area, replies host to guest in
- * its second (struct bh_ring_hdr, the counters and the sleeping flags of ADR 0008's rings). The server reads requests
- * from the device and writes replies to it; this file copies between the ring and the server's buffers, under one
- * spinlock and through bounce pages, so the server never maps the foreign kernel's memory and nothing touches the
- * ring once it is closed (bh_fs_close and the copies take the same lock).
- *
- * The server's end: one process at a time (EBUSY). read(2) returns request bytes (blocking unless O_NONBLOCK, at
- * least one byte), write(2) takes reply bytes (as many as fit), poll(2) says which. A new ring is a new stream: the
- * next read fails once with ECONNRESET (writes fail with it until that read), and the server forgets everything of
- * the old one. While no ring is registered, reads wait and writes fail with ENXIO.
- *
- * State the server's presence: the ring's state is BERINGIA_FS_SERVED while the device is held, else
- * BERINGIA_FS_NO_SERVER. When the server lets go, the ring is forgotten too (the kext then fails what was in flight
- * and opens a new one), so a new server never reads the rest of an old stream.
- *
- * Doorbells: the guest kicks (bh_fs_kick) when host_sleeping is set; this side sets it before it waits. The guest's
- * wakeup is device event bit 2, which is not there yet (ABI 5): until then the kext polls while it waits for replies.
- *
- * Instance N's device is /dev/beringia-fsN (docs/adr/0009-two-instances.md); its state is this file's statics.
+ * /dev/beringia/<N>/fs: per-instance BeringiaFS ring server end (ADR 0010, ADR 0019).
+ * Sysfs stats: /sys/class/beringia/beringia<N>-fs/stats.
  */
 #include <linux/fs.h>
-#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/poll.h>
@@ -35,44 +15,49 @@
 #include "internal.h"
 
 #ifndef BH_FS_NAME
-#define BH_FS_NAME      BH_DEV_NAME("beringia-fs")         /* instance N: beringia-fsN (internal.h) */
+#define BH_FS_NAME      "beringia-fs"
 #endif
 #define FS_BOUNCE       (64 * 1024)
-#define FS_SERVED       1               /* abi.h's BERINGIA_FS_SERVED */
-#define FS_NO_SERVER    4               /* BERINGIA_FS_NO_SERVER */
-#define FS_MAGIC        0x4e524642u     /* "BFRN" */
+#define FS_SERVED       1
+#define FS_NO_SERVER    4
+#define FS_MAGIC        0x4e524642u
 
-static DEFINE_SPINLOCK(fs_lock);        /* the ring pointer and everything below; the host calls take it, irqs off */
-static struct bh_ring_hdr *fs_hdr;      /* the registered ring, or NULL */
-static u8 *fs_tx, *fs_rx;               /* its two areas */
-static u32 fs_size;                     /* data_size */
-static unsigned int fs_id, fs_gen;      /* the ring's id; a new ring bumps the generation */
-static bool fs_server;                  /* the device is held */
-static bool fs_hung_up;
-static unsigned int fs_seen_gen;        /* the generation the server's reads have reported */
-static u64 fs_requests, fs_replies;     /* bytes */
-static unsigned int fs_sleepers;        /* the server's threads waiting for the guest: host_sleeping while > 0 */
-static DECLARE_WAIT_QUEUE_HEAD(fs_wq);
-static DEFINE_MUTEX(fs_rmutex);         /* one reader, one writer at a time: their bounce pages */
-static DEFINE_MUTEX(fs_wmutex);
-static u8 *fs_rbounce, *fs_wbounce;
-static bool fs_published;
+struct bh_fs {
+	struct bh_instance *inst;
+	spinlock_t lock;
+	struct bh_ring_hdr *hdr;
+	u8 *tx, *rx;
+	u32 size;
+	unsigned int id, gen;
+	bool server;
+	bool hung_up;
+	unsigned int seen_gen;
+	u64 requests, replies;
+	unsigned int sleepers;
+	wait_queue_head_t wq;
+	struct mutex rmutex;
+	struct mutex wmutex;
+	u8 *rbounce, *wbounce;
+	bool published;
+	struct bh_dev dev;
+};
 
-static void fs_set_state(unsigned int state)
+static void fs_set_state(struct bh_fs *f, unsigned int state)
 {
-	if (fs_hdr)
-		WRITE_ONCE(fs_hdr->state, state);
+	if (f->hdr)
+		WRITE_ONCE(f->hdr->state, state);
 }
 
-/* ---- the foreign kernel's end: host calls (interrupts off, never sleeping) ---- */
+/* ---- foreign kernel end: host calls (interrupts off, never sleeping) ---- */
 
-long bh_fs_open(void *ring, unsigned long size, unsigned int *id)
+long bh_fs_open(struct bh_instance *inst, void *ring, unsigned long size, unsigned int *id)
 {
+	struct bh_fs *f = inst ? inst->fs : NULL;
 	struct bh_ring_hdr *h = ring;
 	unsigned long flags;
 	u32 ds;
 
-	if (!fs_published)
+	if (!f || !READ_ONCE(f->published))
 		return -ENODEV;
 	if (!ring || ((unsigned long)ring & (PAGE_SIZE - 1)))
 		return -EINVAL;
@@ -81,178 +66,193 @@ long bh_fs_open(void *ring, unsigned long size, unsigned int *id)
 	    (ds & (ds - 1)) || size != 4096 + 2 * (unsigned long)ds)
 		return -EINVAL;
 	if (READ_ONCE(h->tx_head) || READ_ONCE(h->tx_tail) || READ_ONCE(h->rx_head) || READ_ONCE(h->rx_tail))
-		return -EINVAL;         /* a new ring starts empty */
-	spin_lock_irqsave(&fs_lock, flags);
-	fs_hdr = h;                     /* one at a time: a new one replaces the old */
-	fs_tx = (u8 *)ring + 4096;
-	fs_rx = fs_tx + ds;
-	fs_size = ds;
-	fs_id++;
-	fs_gen++;
-	*id = fs_id;
-	WRITE_ONCE(h->host_sleeping, fs_sleepers ? 1 : 0);
-	fs_set_state(fs_server ? FS_SERVED : FS_NO_SERVER);
-	spin_unlock_irqrestore(&fs_lock, flags);
-	wake_up_interruptible(&fs_wq);
+		return -EINVAL;
+	spin_lock_irqsave(&f->lock, flags);
+	f->hdr = h;
+	f->tx = (u8 *)ring + 4096;
+	f->rx = f->tx + ds;
+	f->size = ds;
+	f->id++;
+	f->gen++;
+	*id = f->id;
+	WRITE_ONCE(h->host_sleeping, f->sleepers ? 1 : 0);
+	fs_set_state(f, f->server ? FS_SERVED : FS_NO_SERVER);
+	spin_unlock_irqrestore(&f->lock, flags);
+	wake_up_interruptible(&f->wq);
 	return 0;
 }
-EXPORT_SYMBOL(bh_fs_open);
+BH_EXPORT_SYMBOL(bh_fs_open);
 
-long bh_fs_kick(unsigned int id)
+long bh_fs_kick(struct bh_instance *inst, unsigned int id)
 {
+	struct bh_fs *f = inst ? inst->fs : NULL;
 	bool ok;
 
-	ok = READ_ONCE(fs_hdr) && READ_ONCE(fs_id) == id;
+	if (!f)
+		return -ENODEV;
+	ok = READ_ONCE(f->hdr) && READ_ONCE(f->id) == id;
 	if (ok)
-		wake_up_interruptible(&fs_wq);
+		wake_up_interruptible(&f->wq);
 	return ok ? 0 : -ENODEV;
 }
-EXPORT_SYMBOL(bh_fs_kick);
+BH_EXPORT_SYMBOL(bh_fs_kick);
 
-long bh_fs_close(unsigned int id)
+long bh_fs_close(struct bh_instance *inst, unsigned int id)
 {
+	struct bh_fs *f = inst ? inst->fs : NULL;
 	unsigned long flags;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	if (fs_hdr && fs_id == id) {
-		fs_hdr = NULL;          /* no copy touches the ring after this: they all hold the lock */
-		fs_tx = fs_rx = NULL;
+	if (!f)
+		return 0;
+	spin_lock_irqsave(&f->lock, flags);
+	if (f->hdr && f->id == id) {
+		f->hdr = NULL;
+		f->tx = f->rx = NULL;
 	}
-	spin_unlock_irqrestore(&fs_lock, flags);
-	wake_up_interruptible(&fs_wq);
+	spin_unlock_irqrestore(&f->lock, flags);
+	wake_up_interruptible(&f->wq);
 	return 0;
 }
-EXPORT_SYMBOL(bh_fs_close);
+BH_EXPORT_SYMBOL(bh_fs_close);
 
-/* The run ended: the server sees end of file and lets the device (and the module) go. Any context. */
-void bh_fs_hangup(void)
+void bh_fs_hangup(struct bh_instance *inst)
 {
+	struct bh_fs *f = inst ? inst->fs : NULL;
 	unsigned long flags;
 
-	if (!fs_published)
+	if (!f || !READ_ONCE(f->published))
 		return;
-	spin_lock_irqsave(&fs_lock, flags);
-	fs_hung_up = true;
-	fs_hdr = NULL;
-	fs_tx = fs_rx = NULL;
-	spin_unlock_irqrestore(&fs_lock, flags);
-	wake_up_interruptible(&fs_wq);
+	spin_lock_irqsave(&f->lock, flags);
+	f->hung_up = true;
+	f->hdr = NULL;
+	f->tx = f->rx = NULL;
+	spin_unlock_irqrestore(&f->lock, flags);
+	wake_up_interruptible(&f->wq);
 }
-EXPORT_SYMBOL(bh_fs_hangup);
+BH_EXPORT_SYMBOL(bh_fs_hangup);
 
-/* ---- the server's end ---- */
+/* ---- server end ---- */
 
-/* Lock held: a ring whose counters say more than its size is broken; it is forgotten (the kext opens a new one). */
-static bool fs_broken(u64 head, u64 tail)
+static bool fs_broken(struct bh_fs *f, u64 head, u64 tail)
 {
-	if (head - tail <= fs_size)
+	if (head - tail <= f->size)
 		return false;
-	bh_logf("fs: ring %u broken (head %llu, tail %llu): forgotten", fs_id, head, tail);
-	fs_set_state(FS_NO_SERVER);
-	fs_hdr = NULL;
-	fs_tx = fs_rx = NULL;
+	bh_logf(f->inst, "fs: ring %u broken (head %llu, tail %llu): forgotten", f->id, head, tail);
+	fs_set_state(f, FS_NO_SERVER);
+	f->hdr = NULL;
+	f->tx = f->rx = NULL;
 	return true;
 }
 
-/* 1: requests (or news) to read; 2: room for replies (or news). */
-static int fs_ready(void)
+static int fs_ready(struct bh_fs *f)
 {
 	unsigned long flags;
 	int ready = 0;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	if (fs_hung_up || (fs_hdr && fs_seen_gen != fs_gen)) {
+	spin_lock_irqsave(&f->lock, flags);
+	if (f->hung_up || (f->hdr && f->seen_gen != f->gen)) {
 		ready = 3;
-	} else if (fs_hdr) {
-		u64 txh = smp_load_acquire(&fs_hdr->tx_head), rxt = smp_load_acquire(&fs_hdr->rx_tail);
+	} else if (f->hdr) {
+		u64 txh = smp_load_acquire(&f->hdr->tx_head), rxt = smp_load_acquire(&f->hdr->rx_tail);
 
-		if (txh != fs_hdr->tx_tail)
+		if (txh != f->hdr->tx_tail)
 			ready |= 1;
-		if (fs_hdr->rx_head - rxt < fs_size)
+		if (f->hdr->rx_head - rxt < f->size)
 			ready |= 2;
 	}
-	spin_unlock_irqrestore(&fs_lock, flags);
+	spin_unlock_irqrestore(&f->lock, flags);
 	return ready;
 }
 
-static void fs_unsleep_locked(void)
+static void fs_unsleep_locked(struct bh_fs *f)
 {
-	if (fs_sleepers)
-		fs_sleepers--;
-	if (!fs_sleepers && fs_hdr)
-		WRITE_ONCE(fs_hdr->host_sleeping, 0);
+	if (f->sleepers)
+		f->sleepers--;
+	if (!f->sleepers && f->hdr)
+		WRITE_ONCE(f->hdr->host_sleeping, 0);
 }
 
-/* Lock held, before waiting: count this waiter, tell the guest to kick, then look once more (ADR 0008's doorbell
- * order). 1: it is there after all (not counted any more), 0: wait, then fs_awake. The reader (requests) and the
- * writers (room for replies) wait independently, so the flag stays set until the last of them is awake: one that
- * woke must not silence the guest for another still asleep. */
-static int fs_sleepy(int want)
+static int fs_sleepy(struct bh_fs *f, int want)
 {
 	bool ready;
 
-	if (!fs_hdr)
+	if (!f->hdr)
 		return 0;
-	fs_sleepers++;
-	WRITE_ONCE(fs_hdr->host_sleeping, 1);
+	f->sleepers++;
+	WRITE_ONCE(f->hdr->host_sleeping, 1);
 	smp_mb();
 	if (want == 1)
-		ready = smp_load_acquire(&fs_hdr->tx_head) != fs_hdr->tx_tail;
+		ready = smp_load_acquire(&f->hdr->tx_head) != f->hdr->tx_tail;
 	else
-		ready = fs_hdr->rx_head - smp_load_acquire(&fs_hdr->rx_tail) < fs_size;
+		ready = f->hdr->rx_head - smp_load_acquire(&f->hdr->rx_tail) < f->size;
 	if (ready)
-		fs_unsleep_locked();
+		fs_unsleep_locked(f);
 	return ready;
 }
 
-static void fs_awake(void)
+static void fs_awake(struct bh_fs *f)
 {
 	unsigned long flags;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	fs_unsleep_locked();
-	spin_unlock_irqrestore(&fs_lock, flags);
+	spin_lock_irqsave(&f->lock, flags);
+	fs_unsleep_locked(f);
+	spin_unlock_irqrestore(&f->lock, flags);
 }
 
 static int fs_open(struct inode *inode, struct file *file)
 {
+	struct bh_instance *inst = bh_dev_open_inst(inode, file);
+	struct bh_fs *f;
 	unsigned long flags;
 	int err = 0;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	if (fs_server)
-		err = -EBUSY;
-	else if (fs_hung_up)
-		err = -ENXIO;
-	else {
-		fs_server = true;
-		fs_seen_gen = fs_gen;   /* a ring registered before the server came is fresh: no news to report */
-		fs_set_state(FS_SERVED);
+	if (!inst || !inst->fs) {
+		bh_inst_put(inst);
+		return -ENODEV;
 	}
-	spin_unlock_irqrestore(&fs_lock, flags);
-	return err ? err : stream_open(inode, file);
+	f = inst->fs;
+	spin_lock_irqsave(&f->lock, flags);
+	if (f->server) {
+		err = -EBUSY;
+	} else if (f->hung_up) {
+		err = -ENXIO;
+	} else {
+		f->server = true;
+		f->seen_gen = f->gen;
+		fs_set_state(f, FS_SERVED);
+	}
+	spin_unlock_irqrestore(&f->lock, flags);
+	if (err) {
+		bh_inst_put(inst);
+		return err;
+	}
+	file->private_data = f;
+	return stream_open(inode, file);
 }
 
 static int fs_release(struct inode *inode, struct file *file)
 {
+	struct bh_fs *f = file->private_data;
 	unsigned long flags;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	fs_server = false;
-	fs_set_state(FS_NO_SERVER);
-	fs_hdr = NULL;                  /* the rest of this stream is no new server's */
-	fs_tx = fs_rx = NULL;
-	spin_unlock_irqrestore(&fs_lock, flags);
+	spin_lock_irqsave(&f->lock, flags);
+	f->server = false;
+	fs_set_state(f, FS_NO_SERVER);
+	f->hdr = NULL;
+	f->tx = f->rx = NULL;
+	spin_unlock_irqrestore(&f->lock, flags);
+	bh_inst_put(f->inst);
 	return 0;
 }
 
 static ssize_t fs_read(struct file *file, char __user *ubuf, size_t len, loff_t *ppos)
 {
+	struct bh_fs *f = file->private_data;
 	ssize_t ret;
 
 	if (!len)
 		return 0;
-	if (mutex_lock_interruptible(&fs_rmutex))
+	if (mutex_lock_interruptible(&f->rmutex))
 		return -ERESTARTSYS;
 	for (;;) {
 		unsigned long flags;
@@ -261,70 +261,70 @@ static ssize_t fs_read(struct file *file, char __user *ubuf, size_t len, loff_t 
 		bool wait = false, counted = false;
 		int intr;
 
-		spin_lock_irqsave(&fs_lock, flags);
-		if (fs_hung_up) {
+		spin_lock_irqsave(&f->lock, flags);
+		if (f->hung_up) {
 			ret = 0;
-		} else if (fs_hdr && fs_seen_gen != fs_gen) {
-			fs_seen_gen = fs_gen;
+		} else if (f->hdr && f->seen_gen != f->gen) {
+			f->seen_gen = f->gen;
 			ret = -ECONNRESET;
-		} else if (!fs_hdr) {
+		} else if (!f->hdr) {
 			ret = -EAGAIN;
 			wait = true;
 		} else {
-			head = smp_load_acquire(&fs_hdr->tx_head);
-			tail = fs_hdr->tx_tail;
-			if (fs_broken(head, tail)) {
+			head = smp_load_acquire(&f->hdr->tx_head);
+			tail = f->hdr->tx_tail;
+			if (fs_broken(f, head, tail)) {
 				ret = -EAGAIN;
 				wait = true;
 			} else if (head == tail) {
 				ret = -EAGAIN;
-				wait = counted = !fs_sleepy(1);
+				wait = counted = !fs_sleepy(f, 1);
 				if (!wait) {
-					spin_unlock_irqrestore(&fs_lock, flags);
+					spin_unlock_irqrestore(&f->lock, flags);
 					continue;
 				}
 			} else {
 				n = (u32)min_t(u64, head - tail, min_t(size_t, len, FS_BOUNCE));
-				at = (u32)(tail & (fs_size - 1));
-				first = min(n, fs_size - at);
-				memcpy(fs_rbounce, fs_tx + at, first);
-				memcpy(fs_rbounce + first, fs_tx, n - first);
-				smp_store_release(&fs_hdr->tx_tail, tail + n);
-				fs_requests += n;
+				at = (u32)(tail & (f->size - 1));
+				first = min(n, f->size - at);
+				memcpy(f->rbounce, f->tx + at, first);
+				memcpy(f->rbounce + first, f->tx, n - first);
+				smp_store_release(&f->hdr->tx_tail, tail + n);
+				f->requests += n;
 				ret = n;
-				/* the guest's producer waits for room only by polling now; device event bit 2 comes later */
 			}
 		}
-		spin_unlock_irqrestore(&fs_lock, flags);
+		spin_unlock_irqrestore(&f->lock, flags);
 		if (!wait)
 			break;
 		if (file->f_flags & O_NONBLOCK) {
 			if (counted)
-				fs_awake();
+				fs_awake(f);
 			break;
 		}
-		mutex_unlock(&fs_rmutex);
-		intr = wait_event_interruptible(fs_wq, fs_ready() & 1);
+		mutex_unlock(&f->rmutex);
+		intr = wait_event_interruptible(f->wq, fs_ready(f) & 1);
 		if (counted)
-			fs_awake();
+			fs_awake(f);
 		if (intr)
 			return -ERESTARTSYS;
-		if (mutex_lock_interruptible(&fs_rmutex))
+		if (mutex_lock_interruptible(&f->rmutex))
 			return -ERESTARTSYS;
 	}
-	if (ret > 0 && copy_to_user(ubuf, fs_rbounce, ret))
-		ret = -EFAULT;          /* the bytes are gone from the ring: the server's own bug, and its stream is lost */
-	mutex_unlock(&fs_rmutex);
+	if (ret > 0 && copy_to_user(ubuf, f->rbounce, ret))
+		ret = -EFAULT;
+	mutex_unlock(&f->rmutex);
 	return ret;
 }
 
 static ssize_t fs_write(struct file *file, const char __user *ubuf, size_t len, loff_t *ppos)
 {
+	struct bh_fs *f = file->private_data;
 	ssize_t done = 0;
 
 	if (!len)
 		return 0;
-	if (mutex_lock_interruptible(&fs_wmutex))
+	if (mutex_lock_interruptible(&f->wmutex))
 		return -ERESTARTSYS;
 	while ((size_t)done < len) {
 		unsigned long flags;
@@ -333,37 +333,37 @@ static ssize_t fs_write(struct file *file, const char __user *ubuf, size_t len, 
 		bool wait = false;
 		int intr;
 
-		if (copy_from_user(fs_wbounce, ubuf + done, n)) {
+		if (copy_from_user(f->wbounce, ubuf + done, n)) {
 			err = -EFAULT;
 			goto stop;
 		}
-		spin_lock_irqsave(&fs_lock, flags);
-		if (fs_hung_up) {
+		spin_lock_irqsave(&f->lock, flags);
+		if (f->hung_up) {
 			err = -EPIPE;
-		} else if (!fs_hdr) {
-			err = -ENXIO;           /* the ring went: these replies are nobody's */
-		} else if (fs_seen_gen != fs_gen) {
-			err = -ECONNRESET;      /* the reader reports it; until then nothing goes into the new ring */
+		} else if (!f->hdr) {
+			err = -ENXIO;
+		} else if (f->seen_gen != f->gen) {
+			err = -ECONNRESET;
 		} else {
-			u64 head = fs_hdr->rx_head, tail = smp_load_acquire(&fs_hdr->rx_tail);
+			u64 head = f->hdr->rx_head, tail = smp_load_acquire(&f->hdr->rx_tail);
 
-			if (fs_broken(head, tail)) {
+			if (fs_broken(f, head, tail)) {
 				err = -ENXIO;
 			} else {
-				room = min(n, fs_size - (u32)(head - tail));
+				room = min(n, f->size - (u32)(head - tail));
 				if (room) {
-					at = (u32)(head & (fs_size - 1));
-					first = min(room, fs_size - at);
-					memcpy(fs_rx + at, fs_wbounce, first);
-					memcpy(fs_rx, fs_wbounce + first, room - first);
-					smp_store_release(&fs_hdr->rx_head, head + room);
-					fs_replies += room;
+					at = (u32)(head & (f->size - 1));
+					first = min(room, f->size - at);
+					memcpy(f->rx + at, f->wbounce, first);
+					memcpy(f->rx, f->wbounce + first, room - first);
+					smp_store_release(&f->hdr->rx_head, head + room);
+					f->replies += room;
 				} else {
-					wait = !fs_sleepy(2);  /* counted when it waits */
+					wait = !fs_sleepy(f, 2);
 				}
 			}
 		}
-		spin_unlock_irqrestore(&fs_lock, flags);
+		spin_unlock_irqrestore(&f->lock, flags);
 stop:
 		if (err) {
 			if (!done)
@@ -374,20 +374,20 @@ stop:
 		if (room || !wait)
 			continue;
 		if (file->f_flags & O_NONBLOCK) {
-			fs_awake();
+			fs_awake(f);
 			if (!done)
 				done = -EAGAIN;
 			break;
 		}
-		mutex_unlock(&fs_wmutex);
-		intr = wait_event_interruptible(fs_wq, fs_ready() & 2);
-		fs_awake();
+		mutex_unlock(&f->wmutex);
+		intr = wait_event_interruptible(f->wq, fs_ready(f) & 2);
+		fs_awake(f);
 		if (intr)
 			return done ? done : -ERESTARTSYS;
-		if (mutex_lock_interruptible(&fs_wmutex))
+		if (mutex_lock_interruptible(&f->wmutex))
 			return done ? done : -ERESTARTSYS;
 	}
-	mutex_unlock(&fs_wmutex);
+	mutex_unlock(&f->wmutex);
 	if (done == -EPIPE)
 		send_sig(SIGPIPE, current, 0);
 	return done;
@@ -395,22 +395,23 @@ stop:
 
 static __poll_t fs_poll(struct file *file, poll_table *wait)
 {
+	struct bh_fs *f = file->private_data;
 	unsigned long flags;
 	__poll_t mask = 0;
 	int ready;
 
-	poll_wait(file, &fs_wq, wait);
-	ready = fs_ready();
+	poll_wait(file, &f->wq, wait);
+	ready = fs_ready(f);
 	if (ready & 1)
 		mask |= EPOLLIN | EPOLLRDNORM;
 	if (ready & 2)
 		mask |= EPOLLOUT | EPOLLWRNORM;
-	spin_lock_irqsave(&fs_lock, flags);
-	if (fs_hung_up)
+	spin_lock_irqsave(&f->lock, flags);
+	if (f->hung_up)
 		mask |= EPOLLHUP;
-	else if (!(ready & 1) && fs_hdr)
-		WRITE_ONCE(fs_hdr->host_sleeping, 1);  /* a poller waits for requests: the guest kicks (not counted) */
-	spin_unlock_irqrestore(&fs_lock, flags);
+	else if (!(ready & 1) && f->hdr)
+		WRITE_ONCE(f->hdr->host_sleeping, 1);
+	spin_unlock_irqrestore(&f->lock, flags);
 	return mask;
 }
 
@@ -425,22 +426,26 @@ static const struct file_operations fs_fops = {
 
 static ssize_t stats_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
+	struct bh_instance *inst = bh_dev_sysfs_inst(dev);
+	struct bh_fs *f = inst ? inst->fs : NULL;
 	unsigned long flags;
 	unsigned int id, state = 0;
 	u64 rq, rp;
 	bool server, ring;
 
-	spin_lock_irqsave(&fs_lock, flags);
-	id = fs_id;
-	ring = fs_hdr != NULL;
-	if (fs_hdr)
-		state = READ_ONCE(fs_hdr->state);
-	server = fs_server;
-	rq = fs_requests;
-	rp = fs_replies;
-	spin_unlock_irqrestore(&fs_lock, flags);
-	return sysfs_emit(buf, "server %d ring %d id %u state %u request_bytes %llu reply_bytes %llu\n", server, ring,
-			  id, state, rq, rp);
+	if (!f)
+		return -ENODEV;
+	spin_lock_irqsave(&f->lock, flags);
+	id = f->id;
+	ring = f->hdr != NULL;
+	if (f->hdr)
+		state = READ_ONCE(f->hdr->state);
+	server = f->server;
+	rq = f->requests;
+	rp = f->replies;
+	spin_unlock_irqrestore(&f->lock, flags);
+	return sysfs_emit(buf, "server %d ring %d id %u state %u request_bytes %llu reply_bytes %llu\n",
+			  server, ring, id, state, rq, rp);
 }
 static DEVICE_ATTR_RO(stats);
 
@@ -450,43 +455,61 @@ static struct attribute *fs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(fs);
 
-static struct miscdevice fs_dev = {
-	.minor = MISC_DYNAMIC_MINOR,
-	.name = BH_FS_NAME,
-	.fops = &fs_fops,
-	.groups = fs_groups,
-	.mode = 0600,
-};
-
-int bh_fs_init(void)
+int bh_fs_init(struct bh_instance *inst)
 {
+	struct bh_fs *f;
 	int err;
 
-	fs_rbounce = kmalloc(FS_BOUNCE, GFP_KERNEL);
-	fs_wbounce = kmalloc(FS_BOUNCE, GFP_KERNEL);
-	if (!fs_rbounce || !fs_wbounce) {
+	if (!inst)
+		return -EINVAL;
+	f = kzalloc(sizeof(*f), GFP_KERNEL);
+	if (!f)
+		return -ENOMEM;
+	f->inst = inst;
+	spin_lock_init(&f->lock);
+	mutex_init(&f->rmutex);
+	mutex_init(&f->wmutex);
+	init_waitqueue_head(&f->wq);
+	f->rbounce = kmalloc(FS_BOUNCE, GFP_KERNEL);
+	f->wbounce = kmalloc(FS_BOUNCE, GFP_KERNEL);
+	if (!f->rbounce || !f->wbounce) {
 		err = -ENOMEM;
 		goto fail;
 	}
-	err = misc_register(&fs_dev);
-	if (err)
+	inst->fs = f;
+	err = bh_dev_register(inst, &f->dev, BH_DEV_FS, &fs_fops, fs_groups, BH_FS_NAME, 0600);
+	if (err) {
+		inst->fs = NULL;
 		goto fail;
-	WRITE_ONCE(fs_published, true);
+	}
+	WRITE_ONCE(f->published, true);
 	return 0;
 fail:
-	kfree(fs_rbounce);
-	kfree(fs_wbounce);
-	fs_rbounce = fs_wbounce = NULL;
+	kfree(f->rbounce);
+	kfree(f->wbounce);
+	kfree(f);
 	return err;
 }
 
-void bh_fs_exit(void)
+void bh_fs_exit(struct bh_instance *inst)
 {
-	if (!fs_published)
+	struct bh_fs *f = inst ? inst->fs : NULL;
+
+	if (!f || !f->published)
 		return;
-	WRITE_ONCE(fs_published, false);
-	misc_deregister(&fs_dev);
-	kfree(fs_rbounce);
-	kfree(fs_wbounce);
-	fs_rbounce = fs_wbounce = NULL;
+	bh_fs_hangup(inst);
+	WRITE_ONCE(f->published, false);
+	bh_dev_unregister(&f->dev);
+}
+
+void bh_fs_free(struct bh_instance *inst)
+{
+	struct bh_fs *f = inst ? inst->fs : NULL;
+
+	if (!f)
+		return;
+	kfree(f->rbounce);
+	kfree(f->wbounce);
+	kfree(f);
+	inst->fs = NULL;
 }

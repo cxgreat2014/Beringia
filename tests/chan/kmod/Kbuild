@@ -2,4 +2,4 @@
 # native/linux/host/chan.c and a stand-in for the foreign kernel's end (chantest.c), for tests/chan/run.sh.
 obj-m += beringia_chantest.o
 beringia_chantest-y := chantest.o chanhost.o
-ccflags-y += -I$(src)/../../../native/linux/host/include -include $(src)/protos.h -DBH_CHAN_NAME='"beringia-chan-test"'
+ccflags-y += -I$(src)/../../../native/linux/host -I$(src)/../../../native/linux/host/include -I$(src)/../../../native/include -DBH_TEST_STANDALONE -DBH_CHAN_NAME='"beringia-chan-test"'
