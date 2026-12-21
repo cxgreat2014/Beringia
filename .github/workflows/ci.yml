@@ -17,8 +17,14 @@ jobs:
           sudo apt-get install -y shellcheck
           # every shell script in the tree, bash or POSIX sh by its first line (scripts/ci/shellcheck.sh)
           bash scripts/ci/shellcheck.sh
-      - name: python syntax
-        run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
+      - name: no python files
+        run: |
+          py=$(git ls-files '*.py')
+          if [ -n "$py" ]; then
+            echo "unexpected Python files in repository (ADR 0015):"
+            printf '%s\n' "$py"
+            exit 1
+          fi
 
   xnu-patches:
     runs-on: ubuntu-24.04

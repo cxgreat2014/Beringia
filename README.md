@@ -190,8 +190,6 @@ checks (AMFI off, parts of SIP off), a System volume without Apple's seal. Where
 - **The desktop in a Windows window.** gpud hands the frames to `beringia-relay` in WSLg's system distribution, which
   writes them into a section Windows maps; `beringia-windows.exe` shows them in an ordinary window and sends the
   keyboard and pointer back, and plays macOS's sound ([crates/windows/README.md](crates/windows/README.md)).
-- **Two at once.** The modules are built once per instance, so two hosted macOS can run side by side; each run's disk
-  is a copy-on-write snapshot of the golden image.
 
 The full story: [docs/architecture.md](docs/architecture.md).
 
@@ -226,8 +224,8 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | `tests/` | GPL-2.0-only | Tests and recorded results |
 | `docs/` | GPL-2.0-only (pictures: see [NOTICE.md](NOTICE.md)) | Design, plan, ADRs, setup guides, research notes |
 
-What is not Rust yet moves in the order of [the migration plan](docs/superpowers/plans/2026-12-13-rust-migration.md);
-`native/` and `patches/` hold what the platforms require in other languages.
+All user-space tooling, daemons, macOS guest programs and the Metal plugin are Rust ([ADR 0015](docs/adr/0015-rust-first-layout.md));
+`native/` and `patches/` hold what the platforms require in C, C++ or assembly.
 
 Interface headers shared across the license line (`native/linux/host/include/beringia/host.h`, `native/include/beringia/abi.h`) are
 MIT. Every source file carries an `SPDX-License-Identifier`; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

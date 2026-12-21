@@ -78,15 +78,15 @@ git clone https://github.com/cxgreat2014/Beringia.git && cd Beringia
 **2. 准备主机**（[setup/wsl2.md](../setup/wsl2.md)）
 
 ```sh
-scripts/host/wsl-kernel.sh     # 编译 WSL2 内核，模块必须和它匹配
+scripts/host/wsl-kernel.sh     # 编译当前运行的 WSL2 内核源码，供内核模块匹配符号版本
 scripts/host/wslconfig.sh      # 打印要写进 .wslconfig 的内存预留行
 ```
 
-把内核路径和打印出的那一行写进 `%USERPROFILE%\.wslconfig`，然后重启 WSL。
+把打印出的那一行写进 `%USERPROFILE%\.wslconfig`（继续使用微软自带的 WSL2 内核，**不要**写 `kernel=` 行），然后重启 WSL。
 
 **3. 放好你的 macOS 文件和密钥**（[setup/macos-assets.md](../setup/macos-assets.md)）
 
-macOS 26.0（25A353）的文件放到 `~/beringia-work/assets/25A353`；64 个字符的 DSMOS 密钥放进一个文件，在 `local.env` 里用
+将 macOS 26.5.1（25F80）的文件放到 `~/beringia-work/assets/25F80`；64 个字符的 DSMOS 密钥放进一个文件，在 `local.env` 里用
 `BERINGIA_OSK_FILE` 指向它。
 
 **4. 构建**（[usage.md](../usage.md#build-once)）
@@ -99,11 +99,11 @@ beringia kc full                   # Beringia 的驱动 + 苹果的驱动（来�
 cargo xtask artifacts build --gate display-acceptance   # 桌面需要的全部产物，按依赖顺序构建
 ```
 
-**5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，约 15 分钟）
+**5. 制作系统镜像，只做一次**（[usage.md](../usage.md#run)，几分钟）
 
 ```sh
 beringia setup --only image.build    # 从苹果的更新包构建容器（beringia image build）
-beringia setup --only image.warm     # 黄金镜像：反复开机，直到首次开机才做的事都做完（beringia image warm）
+beringia setup --only image.prepare  # 黄金镜像：写入 Beringia 设置、不预建账号（beringia image prepare）
 ```
 
 不带步骤的 `beringia setup` 从 KDK 一直做到黄金镜像，已经做完的步骤会跳过。
@@ -115,8 +115,9 @@ sudo beringia selftest    # 10 秒：只测 world switch，不需要 macOS。先
 sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它屏幕的窗口
 ```
 
-登录账号 `beringia`，密码 `beringia`（镜像自带的测试账号）。窗口里 Windows 键是 Command，Alt 是 Option。关掉窗口，或者执行
-`sudo beringia desktop --stop`，macOS 会正常关机。每次运行用的都是镜像的写时复制快照，你做的任何改动都不会进镜像。
+首次启动会进入 macOS 自己的 Setup Assistant：选择语言并创建你的账号（跳过 Apple Account 登录）即可进入桌面。之后每次启动都会直接引导同一块系统盘（`$BERINGIA_WORK/system/macos.img`）并停在登录界面；运行 `beringia disk reset --yes` 可清空重来。窗口里 Windows 键是 Command，Alt 是 Option；关掉窗口或执行 `sudo beringia desktop --stop`，macOS 会正常关机。
+
+如果需要在无人值守的测试/门控中自动进入桌面，改用预热账号镜像：`beringia setup --account ready`（末尾执行 `image.warm`，账号 `beringia` / `beringia`，每次运行使用写时复制快照；见 [ADR 0018](../adr/0018-the-user-sets-macos-up.md)）。
 
 遇到问题：[debugging.md](../debugging.md) 按现象排查，[current-issues.md](../current-issues.md) 列着已知的问题。
 

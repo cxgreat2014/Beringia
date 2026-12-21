@@ -18,7 +18,7 @@ Beringia is developed in the open; issues and pull requests are welcome.
 
 ## CI
 
-`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, Python syntax, that `patches/xnu/series` applies, that the
+`.github/workflows/ci.yml` checks the SPDX lines, shellcheck, that no Python files remain, that `patches/xnu/series` applies, that the
 modules build against the runner's own kernel, and the Rust workspace: `cargo xtask bindings --check`, `cargo xtask docs` (the Markdown files' links and anchors, and
 no machine's paths in the current documents), `cargo fmt --check`,
 `cargo clippy -D warnings` and `cargo test`. `.github/workflows/build.yml` runs one script of `scripts/ci/` per
@@ -35,9 +35,9 @@ first line.
 
 ## Style
 
+- Rust: `cargo fmt` (`rustfmt.toml`, 120-column lines) and `cargo clippy --workspace --all-targets -- -D warnings`.
 - C: Linux kernel style in `native/linux/host/`; XNU style (tabs, XNU's brace style) in `patches/xnu` and `native/linux/loader/`.
 - Shell: `bash`, `set -euo pipefail`, source `scripts/lib/env.sh`, no hard-coded user paths.
-- Python: standard library only where possible, run with `python3 -I`.
 
 ## Commit messages
 

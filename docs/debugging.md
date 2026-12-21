@@ -10,9 +10,9 @@ How to boot the hosted XNU, read its console and panics, symbolize a backtrace, 
 make -C native/linux/host    KDIR=$LINUX_KDIR
 make -C native/linux/loader  KDIR=$LINUX_KDIR
 # boot as root (wsl -u root), watch the console for N seconds (default 10):
-BERINGIA_NO_BUILD=1 bash beringia boot [N]
+BERINGIA_NO_BUILD=1 beringia boot [N]
 # end the run: save dmesg, unload, disarm the watchdog
-bash beringia stop --run
+beringia stop --run
 ```
 
 `beringia boot` installs the unstripped kernel to `/lib/firmware/beringia/kernel`, creates a run directory (below), arms the
@@ -25,7 +25,7 @@ running after the command returns. Settings (in `local.env` or the environment; 
 | `BERINGIA_KERNEL` | kernel/prelinked-kernel image to install and boot (default: the XNU build output). |
 | `BERINGIA_RAMDISK` | optional HFS+/APFS image loaded as memdev `pmd0`, with `rd=md0` appended. |
 | `BERINGIA_DISK` | optional raw host file exposed through BeringiaDisk as block unit 0. For the recovery container, add `rd=disk0` to `BERINGIA_BOOT_ARGS`. |
-| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `beringia disk copy` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.container.img`, set in `scripts/lib/env.sh` for every entry point; local.env may name another image; empty: no copy. |
+| `BERINGIA_GOLDEN` | with no `BERINGIA_DISK`: boot a fresh copy of this image, made by `beringia disk copy` (see "Experiments" below). Default `$BERINGIA_ASSETS/system.warm.img`, set by `beringia env` for every entry point; `local.env` may name another image; empty: no copy. |
 | `BERINGIA_RUN_ID`, `BERINGIA_NOTE` | the run's id (default: the date and time) and a note for `meta.txt`; `beringia experiment` sets both. |
 | `BERINGIA_OSK_FILE` | the DSMOS key from your own Mac, for BeringiaSMC ([setup/macos-assets.md](setup/macos-assets.md)); `meta.txt` records only whether one was supplied. |
 | `BERINGIA_FB` | the boot framebuffer, `WIDTHxHEIGHT` at 32 bpp (default: the loader's, 1280x800; empty: none). See "The screen" below. |
